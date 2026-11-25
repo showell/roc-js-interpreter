@@ -56,6 +56,7 @@ import OperatorLowering
 import Runtime
 import RuntimeBuilders
 import RuntimeCode
+import StackCopies
 
 Lowering :: [].{
 
@@ -78,7 +79,8 @@ Lowering :: [].{
 		var $parameters = Dict.empty()
 		known = { program, makers, statics }
 		for _ in 0..<most_passes {
-			var $items = Runtime.start_items(LoweringBasics.code_label(program.main))
+			start = Runtime.start_items(LoweringBasics.code_label(program.main))
+			var $functions = []
 			var $found = $returns
 			var $called = Dict.empty()
 			var $escaped = $escaped_codes
@@ -97,7 +99,7 @@ Lowering :: [].{
 				}
 				match code_items(context) {
 					Ok(lowered) => {
-						$items = $items.concat(lowered.statements)
+						$functions = $functions.append(lowered.statements)
 						$found = match lowered.result {
 							Gives(kind) => $found.insert(index, kind)
 							GivesNothing => $found
@@ -129,22 +131,20 @@ Lowering :: [].{
 			settled = $found == $returns and $called == $parameters
 			if settled and $escaped.len() == $escaped_codes.len() {
 				return match $first_refusal {
-					Ok({}) =>
-						Ok(
-							Forwarding.forward_loads(
-								$items
-									.concat(RuntimeCode.items)
-									.concat(literal_statements(literals))
-									.concat(
-										KnownFunctions.closure_statements({
-											program,
-											makers,
-											statics,
-											escaped_codes: $escaped_codes,
-										}),
-									),
-							),
-						)
+					Ok({}) => {
+						rest = RuntimeCode.items
+							.concat(literal_statements(literals))
+							.concat(
+								KnownFunctions.closure_statements({
+									program,
+									makers,
+									statics,
+									escaped_codes: $escaped_codes,
+								}),
+							)
+						functions = StackCopies.without_stack_copies($functions, start.concat(rest))
+						Ok(Forwarding.forward_loads(start.concat(functions).concat(rest)))
+					}
 					Err(refused) => Err(refused)
 				}
 			}
