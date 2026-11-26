@@ -3803,6 +3803,29 @@ picked_with = |ends|
 # one return is a fraction and the result a double.
 expect picked_with("1") < picked_with("1.5")
 
+## The conversions of a loop whose counter, in 0..3, is tested by the
+## `if` statement `test`, which may take it less 1 by `%` (`odd`).
+apart_with : Str -> U64
+apart_with = |test|
+	conversions_in_code([
+		"function main() {",
+		"  let t = 0;",
+		"  for (let i = 0; i < 4; i++) { ${test} }",
+		"  console.log(t);",
+		"}",
+		"main();",
+	])
+
+# Where `i === 0` fails, `i` is in 1..3, so `i - 1` can't be negative and
+# `%` takes it as an `Integer`: fewer conversions than where `i === 2`
+# fails, which drops nothing; and the same where `i !== 0` holds.
+expect {
+	dropped = apart_with("if (i === 0) t = t + 9; else t = t + (i - 1) % 2;")
+	inside = apart_with("if (i === 2) t = t + 9; else t = t + (i - 1) % 2;")
+	differs = apart_with("if (i !== 0) t = t + (i - 1) % 2; else t = t + 9;")
+	dropped < inside and differs == dropped
+}
+
 # A recursion that steps its parameter settles, its range widened.
 expect conversions_in_code([
 	"function down(n) { if (n === 0) return 0; return 1 + down(n - 1); }",

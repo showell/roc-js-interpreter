@@ -618,7 +618,9 @@ OperatorLowering :: [].{
 	## IndexLowering's) has its range narrowed by the other side's
 	## (x86/README.md, "A loop's head"): `i < n` leaves `i` at most `n`'s most
 	## less 1, and `n` at least `i`'s least and 1; `i === n` leaves each in
-	## both ranges; `!==` narrows nothing.
+	## both ranges. Where an equality fails (the jump of `===`, the fall of
+	## `!==`), a side that is one value `k` drops `k` from the other's range
+	## when it is an end of it (`narrowed_apart`).
 	integer_jump_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -689,7 +691,7 @@ OperatorLowering :: [].{
 					},
 				)
 			}
-			StrictNotEqual => after
+			StrictNotEqual => narrowed_apart(after, { one: side(1), other: side(0) })
 			_ => narrowed_below(
 				after,
 				{
@@ -699,6 +701,11 @@ OperatorLowering :: [].{
 				},
 			)
 		}
+		# What holds on the way the jump takes, where the answer is false.
+		jumped = match operator {
+			StrictEqual => narrowed_apart(after, { one: side(1), other: side(0) })
+			_ => after
+		}
 		{
 			statements: [
 				Emit.load(Rax, left),
@@ -707,7 +714,7 @@ OperatorLowering :: [].{
 				Emit.jcc(falsy, label),
 			],
 			falls: Falls(narrowed),
-			branch: Branch({ target, state: after }),
+			branch: Branch({ target, state: jumped }),
 			result: GivesNothing,
 		}
 	}
@@ -1284,6 +1291,43 @@ narrowed_below = |state, { lower, upper, gap }| {
 	}
 }
 
+## `state` with what `one !== other` says, on the way an equality of two
+## `Integer`s fails: where one side is a single value `k` and the slot the
+## other was loaded from holds a range with `k` at one end, that end is
+## dropped (`op` in 0..3 that isn't 0 is in 1..3). A `k` inside the range,
+## or a range that is `k` alone, says nothing a range can hold.
+narrowed_apart : LoweringBasics.State,
+{
+	one : OrderedSide,
+	other : OrderedSide,
+} -> LoweringBasics.State
+narrowed_apart = |state, { one, other }| {
+	dropped = |slots, { side, known }|
+		match (known.kind, side.origin) {
+			(Integer({ low: value, high }), Local(slot)) if value == high =>
+				match slots.get(slot) {
+					Ok(Ready(Integer(range))) => {
+						kept =
+							if range.low == value and range.high > value {
+								{ ..range, low: value + 1 }
+							} else if range.high == value and range.low < value {
+								{ ..range, high: value - 1 }
+							} else {
+								range
+							}
+						slots.set(
+							slot,
+							Ready(Integer(kept)),
+						) ?? crash "OperatorLowering.narrowed_apart: a slot"
+					}
+					_ => slots
+				}
+			_ => slots
+		}
+	slots = dropped(dropped(state.slots, { side: one, known: other }), { side: other, known: one })
+	{ ..state, slots }
+}
+
 ## The load of an arm's bits into `to`.
 arm_load : OperatorLowering.Arm, X86.Register -> X86.Instruction
 arm_load = |arm, to|
@@ -1751,4 +1795,46 @@ expect {
 		},
 	)
 	narrowed.slots == [Ready(Integer({ low: 0, high: 99 }))]
+}
+
+## What a slot holding `range` holds where it isn't the literal `tested`,
+## the same with the slot on either side of the equality (else `Unsure`),
+## for the expects.
+range_apart_from : { low : I64, high : I64 }, I64 -> LoweringBasics.Slot
+range_apart_from = |range, tested| {
+	held = Integer(range)
+	state = { slots: [Ready(held)], stack_kinds: [] }
+	slot = { kind: held, origin: Local(0) }
+	point = Integer({ low: tested, high: tested })
+	literal = { kind: point, origin: Literal(I64.to_f64(tested)) }
+	left = narrowed_apart(state, { one: slot, other: literal }).slots
+	right = narrowed_apart(state, { one: literal, other: slot }).slots
+	match (left, right) {
+		([one], [other]) if one == other => one
+		_ => Unsure
+	}
+}
+
+# `op !== 0` with `op` in 0..3 leaves 1..3, and `op !== 3` leaves 0..2,
+# whichever side the literal is on.
+expect range_apart_from({ low: 0, high: 3 }, 0) == Ready(Integer({ low: 1, high: 3 }))
+expect range_apart_from({ low: 0, high: 3 }, 3) == Ready(Integer({ low: 0, high: 2 }))
+
+# A value inside the range, outside it, or the range's one value drops
+# nothing.
+expect range_apart_from({ low: 0, high: 3 }, 2) == Ready(Integer({ low: 0, high: 3 }))
+expect range_apart_from({ low: 0, high: 3 }, 7) == Ready(Integer({ low: 0, high: 3 }))
+expect range_apart_from({ low: 5, high: 5 }, 5) == Ready(Integer({ low: 5, high: 5 }))
+
+# A side that is a range, not one value, drops nothing from the other.
+expect {
+	state = { slots: [Ready(Integer({ low: 0, high: 3 }))], stack_kinds: [] }
+	narrowed = narrowed_apart(
+		state,
+		{
+			one: { kind: Integer({ low: 0, high: 3 }), origin: Local(0) },
+			other: { kind: Integer({ low: 0, high: 1 }), origin: Other },
+		},
+	)
+	narrowed.slots == state.slots
 }
