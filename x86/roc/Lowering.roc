@@ -3784,6 +3784,25 @@ counted_to = |calls|
 # which leaves `k` a double and demotes the counter.
 expect counted_to("steps(4), steps(9)") < counted_to("steps(4), steps(9.5)")
 
+## The conversions of a loop over an inlined leaf whose returns are `ends`,
+## its result taken by `%`.
+picked_with : Str -> U64
+picked_with = |ends|
+	conversions_in_code([
+		"function pick(x) { if (x > 2) return ${ends}; return 3; }",
+		"function main() {",
+		"  let t = 0;",
+		"  for (let i = 0; i < 10; i++) t = t + pick(i) % 2;",
+		"  console.log(t);",
+		"}",
+		"main();",
+	])
+
+# An inlined leaf's returns meet in its result slot, so returns that are all
+# `Integer`s give one, which `%` takes as it is: fewer conversions than when
+# one return is a fraction and the result a double.
+expect picked_with("1") < picked_with("1.5")
+
 # A recursion that steps its parameter settles, its range widened.
 expect conversions_in_code([
 	"function down(n) { if (n === 0) return 0; return 1 + down(n - 1); }",

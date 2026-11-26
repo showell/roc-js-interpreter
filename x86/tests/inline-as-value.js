@@ -1,4 +1,4 @@
-// inlined: 2 sites, 8 instructions
+// inlined: 2 sites, 12 instructions
 // A leaf that is also used as a value (passed to `map`, stored in an
 // object, printed) is inlined where it is called directly in a loop, and
 // its closure record serves the other uses.

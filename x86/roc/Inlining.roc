@@ -2,9 +2,12 @@
 ## in the bytecode, before anything is lowered. At a direct call it takes
 ## out the load of the function and puts in its place, at the call, the
 ## callee's own instructions: each argument set into a slot of its own,
-## the callee's slots appended to the caller's frame, each `return` a jump
-## to the instruction after the call, with the result on the stack where
-## the call's result would be. The lowering then walks the inlined body as
+## the callee's slots appended to the caller's frame, each `return` a set
+## of a result slot of its own and a jump to the end of the body, where a
+## load of that slot leaves the result on the stack as the call's would.
+## The returns meet in the slot, not on the stack, so two `Integer` results
+## meet as the `Integer` of both ranges (the stack never carries an
+## `Integer` across a meeting). The lowering then walks the inlined body as
 ## any of the caller's own code, so it sees this call's exact argument
 ## kinds (an inlined `step(run, op)` sees `op` as an `Integer` of 0 to 3),
 ## and the call's pushes, frame and saves are gone.
@@ -127,8 +130,8 @@ Inlining :: [].{
 Effect : { taken : U64, given : U64 }
 
 ## A leaf's body, ready to be placed: its instructions, each jump's target a
-## place in the body (its length the place after its last), how many of the
-## leaf's own instructions some way reaches, and its frame.
+## place in the body, how many of the leaf's own instructions some way
+## reaches, and its frame, the result's slot last.
 Body : {
 	instructions : List(Placed),
 	reached : U64,
@@ -379,8 +382,9 @@ site_at = |known, { code, index, call, count }| {
 }
 
 ## A leaf's body, placed from its own place 0: each instruction some way
-## reaches, each captured number read as the number, each `return` a jump
-## to the place after the body (and the last, which falls there, left out).
+## reaches, each captured number read as the number, each `return` a set of
+## the result's slot and a jump to the body's last instruction (the last
+## `return`'s set falls there), which loads the slot.
 leaf_body : LoweringBasics.Known, U64 -> Try(Body, [NotLeaf])
 leaf_body = |known, made| {
 	code = known.program.codes.get(made) ?? crash "Inlining.leaf_body: a code"
@@ -407,7 +411,11 @@ leaf_body = |known, made| {
 	if kept.len() > Inlining.most_leaf_instructions {
 		return Err(NotLeaf)
 	}
-	# Each kept place's place in the body; the last `return` falls to the end.
+	# The result's slot, one past the callee's own: every `return` sets it,
+	# so the ways meet at the end in a slot, where two `Integer`s meet as
+	# the hull of their ranges (the stack never carries one across a
+	# meeting).
+	result = code.frame_size
 	last_return = match kept.last() {
 		Ok(at) =>
 			match code.ops.get(at) {
@@ -416,43 +424,49 @@ leaf_body = |known, made| {
 			}
 		Err(_) => Err(NoReturn)
 	}
-	placed_at = |old|
-		match kept.find_first_index(|at| at == old) {
+	# How many body instructions each kept place becomes: a `return` its set
+	# and a jump to the end, the last `return` its set alone, which falls
+	# there.
+	width = |at|
+		match code.ops.get(at) {
+			Ok(Return) if last_return != Ok(at) => 2
+			_ => 1
+		}
+	placed_at = |old| {
+		index = match kept.find_first_index(|at| at == old) {
 			Ok(place) => place
 			Err(_) => crash "Inlining.leaf_body: a jump to a place no way reaches"
 		}
-	var $instructions = []
-	end = match last_return {
-		Ok(_) => kept.len() - 1
-		Err(NoReturn) => kept.len()
+		kept.take_first(index).map(width).sum()
 	}
+	end = kept.map(width).sum()
+	var $instructions = []
 	for at in kept {
 		instruction = code.ops.get(at) ?? crash "Inlining.leaf_body: a kept place"
-		if last_return != Ok(at) {
-			placed = match instruction {
-				Return => { instruction: Jump(0), target: Toward(end) }
-				LoadBoxed({ slot, name: _, at: _ }) =>
-					match numbers.get(slot) {
-						Ok(number) => { instruction: PushNumber(number), target: Nowhere }
-						Err(_) => return Err(NotLeaf)
-					}
-				_ =>
-					match jump_target(instruction, at) {
-						Ok(target) => {
-							instruction: instruction,
-							target: Toward(placed_at(target)),
-						}
-						Err(NoJump) => { instruction: instruction, target: Nowhere }
-					}
-			}
-			$instructions = $instructions.append(placed)
+		placed = match instruction {
+			Return if last_return == Ok(at) => [{ instruction: SetLocal(result), target: Nowhere }]
+			Return => [
+				{ instruction: SetLocal(result), target: Nowhere },
+				{ instruction: Jump(0), target: Toward(end) },
+			]
+			LoadBoxed({ slot, name: _, at: _ }) =>
+				match numbers.get(slot) {
+					Ok(number) => [{ instruction: PushNumber(number), target: Nowhere }]
+					Err(_) => return Err(NotLeaf)
+				}
+			_ =>
+				match jump_target(instruction, at) {
+					Ok(target) => [{ instruction, target: Toward(placed_at(target)) }]
+					Err(NoJump) => [{ instruction: instruction, target: Nowhere }]
+				}
 		}
+		$instructions = $instructions.concat(placed)
 	}
 	Ok({
-		instructions: $instructions,
+		instructions: $instructions.append({ instruction: LoadLocal(result), target: Nowhere }),
 		reached: kept.len(),
 		parameters,
-		frame_size: code.frame_size,
+		frame_size: code.frame_size + 1,
 	})
 }
 

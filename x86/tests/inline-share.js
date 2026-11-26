@@ -1,4 +1,4 @@
-// inlined: 3 sites, 126 instructions
+// inlined: 3 sites, 132 instructions
 // Inlining's share of a large caller (x86/roc/Inlining.roc's
 // `most_growth_percent`): `spread`, whose literal of 560 numbers makes it
 // large, may grow by a quarter of its own instructions, past the floor of

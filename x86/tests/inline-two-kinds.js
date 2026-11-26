@@ -1,4 +1,4 @@
-// inlined: 3 sites, 15 instructions
+// inlined: 3 sites, 21 instructions
 // A leaf inlined at three sites whose arguments have different kinds: at
 // one an `Integer` from a counter, at another a string, at a third a
 // fraction. Each inlined body is lowered with its own site's kinds, and
