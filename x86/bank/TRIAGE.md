@@ -130,7 +130,25 @@ The plan as first written:
 - **Risk:** medium. The `escaping` analysis must still see a method read as a value (`const f = a.withdraw`), and a subclass that overrides a method must not take the parent's direct call. Testing the exact class key handles that.
 - **Conflict with the Integer lane:** real. Integer parameters change how call arguments are converted and how parameter kinds settle across the program, and this fix adds a new kind of direct call whose parameters settle the same way. Land it after Integer parameters, or agree first on how the direct method entry takes its argument kinds.
 
-### 3. Runtime routines that keep r9 to r11 (about 220 instructions, ~8%; about 100 after fix 1)
+### 3. Runtime routines that keep r9 to r11 (about 220 instructions, ~8%; about 100 after fix 1): done
+
+**Done (2026-11-26, x86/roc/SpareKeeping.roc), with no routine changed.** The marks are worked out from the runtime's statements each time it is put together, never written by hand: a routine keeps the spare registers (r9, r10, r11 and rbx) when no way from its label to a `ret` of its own writes one, or calls anything that may come back and doesn't keep them. A way that ends the program (an exit `syscall`, or a call of a routine that never comes back, such as the stops) costs nothing; a call through a register (a callback), a call of the program's code, any other `syscall`, and a jump that can't be followed spoil the routine. Registers then stores and loads nothing around a call of a kept routine. Of the runtime's labels, 282 are kept: `===`, truthiness, the function check, `runtime_text_equal`, the throw, and most of the small routines and stops. The property search (`runtime_get_property_hashed` and the rest, r9 to r11 in the entry search), the dictionary's `o[k]`, the method lookup, and `map`, `sort` and `forEach` (callbacks) are not. An expect in RuntimeCode holds both sides, and `x86/tests/spare-registers-callbacks.js` fails when `map`, `forEach` and `sort` are marked by hand (tried once: its executable stopped on a `%` of a spoiled register).
+
+Counted the same way, by static objdump of the small race (master 2f6f510 against the lane):
+
+| | before | after |
+|---|---|---|
+| calls a transfer makes on its common path | 9: 5 method calls (the program's), 2 `o[k]` lookups, `===`, truthiness | the same 9 |
+| of those, with spills (3 stores, 3 loads each: `transfers` keeps r9 to r11) | 9 | 7 |
+| a transfer | ~1,390 instructions | ~1,378 (12 fewer, under 1%) |
+| `transfers`, static instructions | 879 | 835 |
+| the whole executable, static | 10,200 instructions, 124 call sites spilled | 10,125, 110 |
+
+The saving is far below the 100 estimated after fix 1, because fixes 1 and 2 already took most of a transfer's runtime calls away: the field accesses are in line and the method calls are direct. What is left spills for good reasons. The five method calls go to the program's code, whose functions may hand a closure record to a callee in rbx without saving it, so the marks cover the runtime alone. The two `o[k]` lookups hash and probe the table with r9 to r11; saving them in the routine would cost the same six instructions the caller spends, so they stay unmarked.
+
+`shale x86/bank.shale size=small runs=5`, master and the lane back to back at load about 3.4 (other lanes compiling and a SAT solve running): compiled 0.59 s before, 0.67 s after; node 0.44 and 0.59. Single runs ranged from 0.44 to 0.90 s on each side, so the timing shows nothing either way; 12 instructions of about 1,390 is below what the small size can see. The fib race (F(100,000), runs=3) and fourteen (400 rounds, runs=3) matched on both sides and timed within the same noise (fourteen 1.35 s before, 1.31 s after); their executables shrank by 24 and 32 bytes.
+
+The plan as first written:
 
 Every call site stores r9, r10 and r11 and loads them back, including the ~30 calls of runtime routines per transfer. The property routines use r9 to r11 inside the entry search (0x403c87 and the table probe), so the caller has to save them. If the runtime's leaf routines (the property get and set, the method lookup, `strict_equal`, `truthy`, the function check) saved what they use, or used other scratch registers, the lowering could skip the spills around calls of those routines.
 
