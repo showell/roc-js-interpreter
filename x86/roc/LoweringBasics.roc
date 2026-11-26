@@ -334,7 +334,7 @@ LoweringBasics :: [].{
 			_ => {}
 		}
 		given = LoweringBasics.kind_below(state, 0)
-		if !LoweringBasics.is_value_kind(given) {
+		if !LoweringBasics.is_value_kind(given) and !LoweringBasics.is_integer(given) {
 			return LoweringBasics.refusal(
 				site,
 				"a variable is given a function, `console` or a method",

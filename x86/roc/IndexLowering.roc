@@ -281,9 +281,20 @@ IndexLowering :: [].{
 	{
 		kind : LoweringBasics.Kind,
 		place : X86.Mem,
+		integer : Bool,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	length_items = |site, { kind, place, slow_items }| {
+	length_items = |site, { kind, place, integer, slow_items }| {
+		# The length as it is, an `Integer`, or made a double.
+		stored =
+			if integer {
+				[Emit.store(place, Rax)]
+			} else {
+				[
+					Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+					Instruction(MovsdStore({ to: place, from: Xmm0 })),
+				]
+			}
 		slow_label = LoweringBasics.inner_label(site, "slow")
 		done_label = LoweringBasics.inner_label(site, "done")
 		array_label = LoweringBasics.inner_label(site, "array")
@@ -307,8 +318,9 @@ IndexLowering :: [].{
 					.concat(RuntimeBuilders.unboxed_items(Rdi))
 					.concat([
 						Emit.load(Rax, Emit.mem(Rdi, 0)),
-						Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-						Instruction(MovsdStore({ to: place, from: Xmm0 })),
+					])
+					.concat(stored)
+					.concat([
 						Emit.jmp(done_label),
 						Emit.mark(slow_label),
 					])
@@ -444,12 +456,15 @@ is_arithmetic = |operator|
 		_ => False
 	}
 
-## Whether the stack's two top places hold known numbers.
+## Whether the stack's two top places hold known numbers, as doubles or as
+## `Integer`s.
 numbers_on_top : LoweringBasics.State -> Bool
-numbers_on_top = |state|
+numbers_on_top = |state| {
+	known = |kind| kind == Number or LoweringBasics.is_integer(kind)
 	state.stack_kinds.len() >= 2
-		and LoweringBasics.kind_below(state, 0) == Number
-		and LoweringBasics.kind_below(state, 1) == Number
+		and known(LoweringBasics.kind_below(state, 0))
+		and known(LoweringBasics.kind_below(state, 1))
+}
 
 ## The item `rcx` of the items whose address is in `r8`.
 item_place : X86.Mem
@@ -480,16 +495,19 @@ item_address_items = |{ kinds, receiver, index, checks, label }| {
 		])
 		_ => Err(Untested)
 	}?
+	# An `Integer` index is a whole number already, its bits the integer.
+	integer_index = LoweringBasics.is_integer(kinds.1)
 	index_tested = match kinds.1 {
 		Number | Value => Ok(
 			LoweringBasics.unless_number_items({ kind: kinds.1, place: index, label }),
 		)
+		Integer(_) => Ok([])
 		_ => Err(Untested)
 	}?
 	# A whole number survives the round trip through an integer; a negative
 	# one is a huge unsigned, past every length.
 	whole_tested =
-		if checks.whole {
+		if checks.whole or integer_index {
 			[]
 		} else {
 			[
@@ -518,10 +536,16 @@ item_address_items = |{ kinds, receiver, index, checks, label }| {
 					index_tested
 				},
 			)
-			.concat([
-				Instruction(MovsdLoad({ to: Xmm0, from: index })),
-				Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
-			])
+			.concat(
+				if integer_index {
+					[Emit.load(Rcx, index)]
+				} else {
+					[
+						Instruction(MovsdLoad({ to: Xmm0, from: index })),
+						Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
+					]
+				},
+			)
 			.concat(whole_tested)
 			.append(Emit.load(Rdi, receiver))
 			.concat(RuntimeBuilders.unboxed_items(Rdi))

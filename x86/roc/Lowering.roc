@@ -105,9 +105,11 @@ import Moves
 import ObjectTable
 import CallLowering
 import IndexLowering
+import IntegerLowering
 import OperatorLowering
 import Registers
 import Runtime
+import X86
 import RuntimeBuilders
 import RuntimeCode
 
@@ -675,6 +677,21 @@ code_items = |context| {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
 				}
 				$demoted = $demoted.concat(slots)
+				# A loop's head widened before holds the slots' `Integer`s,
+				# which are doubles now.
+				demoted_now = $demoted
+				$heads = $heads.map(
+					|_, head| {
+						..head,
+						slots: head.slots.map_with_index(
+							|slot, at|
+								match slot {
+									Ready(Integer(_)) if demoted_now.contains(at) => Ready(Number)
+									_ => slot
+								},
+						),
+					},
+				)
 				$walks = $walks - 1
 			}
 			Ok(Widened({ at, state })) => {
@@ -752,7 +769,7 @@ code_walk = |context, { heads, doubted, demoted }| {
 		# converts its own, and every jump converts before it goes.
 		$flowing = match $flowing {
 			Flowing(state) if meets => {
-				converted = integers_met(code, state)
+				converted = integers_met(code, { state, kept: [] })
 				$body = $body.concat(converted.statements)
 				Flowing(converted.state)
 			}
@@ -820,11 +837,13 @@ code_walk = |context, { heads, doubted, demoted }| {
 							_ => IndexLowering.nothing_proved(depth_here)
 						}
 					}
+				joined_at = |place| $pending.contains(place) or looped_to.contains(place)
+				joined = joined_at(at + 1)
 				valued =
 					if skipped.contains(at) or $fused.contains(at) {
 						{ statements: [], state, escaped: [] }
 					} else {
-						converted = integers_made(site, { instruction, state, demoted })
+						converted = integers_made(site, { instruction, state, demoted, joined })
 						made = values_made(site, { instruction, state: converted.state })
 						{ ..made, statements: converted.statements.concat(made.statements) }
 					}
@@ -833,10 +852,30 @@ code_walk = |context, { heads, doubted, demoted }| {
 					Ok(call) => $calls.append(call)
 					Err(NoCall) => $calls
 				}
-				joined_at = |place| $pending.contains(place) or looped_to.contains(place)
-				joined = joined_at(at + 1)
 				ahead = [1, 2, 3, 4, 5].any(|step| joined_at(at + step))
-				fused = fused_jump(site, { instruction, joined, ahead, state: valued.state })
+				fused = fused_jump(
+					site,
+					{
+						instruction,
+						joined,
+						ahead,
+						state: valued.state,
+						origins: checked.origins,
+					},
+				)
+				# A whole literal an instruction that takes an `Integer` uses next
+				# is one (x86/README.md, "An integer kind").
+				pushed_number = match instruction {
+					PushNumber(number) => Ok(number)
+					LoadBoxed({ slot, name: _, at: _ }) => context.numbers.get(slot)
+					_ => Err(KeyNotFound)
+				}
+				literal = match pushed_number {
+					Ok(number) if !joined and !joined_at(at + 2) =>
+						integer_literal(site, { number, state: valued.state, demoted })
+							.map_ok(|kind| (number, kind))
+					_ => Err(NotInteger)
+				}
 				lowered =
 					if $fused.contains(at) {
 						LoweringBasics.falling([], valued.state)
@@ -847,6 +886,14 @@ code_walk = |context, { heads, doubted, demoted }| {
 									$fused = $fused.append(at + 1 + step)
 								}
 								done
+							}
+							Unfused if literal.is_ok() => {
+								(number, kind) = literal ?? crash "Lowering.code_walk: an Integer literal"
+								place = LoweringBasics.stack_place(code, valued.state.stack_kinds.len())
+								LoweringBasics.falling(
+									IntegerLowering.literal_items(number, place),
+									LoweringBasics.with_top(valued.state, kind),
+								)
 							}
 							Unfused =>
 								match instruction_items(
@@ -1052,10 +1099,19 @@ fused_jump : LoweringBasics.Site,
 	joined : Bool,
 	ahead : Bool,
 	state : LoweringBasics.State,
+	origins : List(IndexLowering.Origin),
 } -> [Fused({ done : LoweringBasics.Lowered, through : U64 }), Unfused]
-fused_jump = |site, { instruction, joined, ahead, state }| {
+fused_jump = |site, { instruction, joined, ahead, state, origins }| {
 	following = |step| site.code.ops.get(site.at + step)
+	both_integers =
+		state.stack_kinds.len() >= 2
+			and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 1))
+			and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0))
 	match (instruction, following(1)) {
+		(Binary(operator, _), Ok(JumpIfFalse(skip))) if !joined and both_integers and is_ordering(operator) => {
+			done = IntegerLowering.ordered_jump_items(site, { state, operator, skip, origins })
+			Fused({ done, through: 1 })
+		}
 		(Binary(operator, _), Ok(JumpIfFalse(skip))) if !joined and is_ordering(operator) => {
 			kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
 			arms = match (
@@ -1105,6 +1161,47 @@ fused_jump = |site, { instruction, joined, ahead, state }| {
 				Unfused
 			}
 		_ => Unfused
+	}
+}
+
+## The `Integer` a number literal pushes when the instruction after it
+## takes one as it is (x86/README.md, "An integer kind"): a store to a
+## slot that may hold one, `+ - *` with an `Integer` below that stays one,
+## an ordering of an `Integer` below that a `JumpIfFalse` follows, or an
+## item read of an array at it.
+integer_literal : LoweringBasics.Site,
+{
+	number : F64,
+	state : LoweringBasics.State,
+	demoted : List(U64),
+} -> Try(LoweringBasics.Kind, [NotInteger])
+integer_literal = |site, { number, state, demoted }| {
+	kind = IntegerLowering.literal_kind(number)?
+	beneath =
+		if state.stack_kinds.is_empty() {
+			Undefined
+		} else {
+			LoweringBasics.kind_below(state, 0)
+		}
+	taken = match site.code.ops.get(site.at + 1) {
+		Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) =>
+			!demoted.contains(slot) and !site.context.cells.contains(slot)
+		Ok(Binary(operator, _)) if is_ordering(operator) =>
+			LoweringBasics.is_integer(beneath)
+				and (
+					match site.code.ops.get(site.at + 2) {
+						Ok(JumpIfFalse(_)) => True
+						_ => False
+					}
+				)
+		Ok(Binary(operator, _)) => IntegerLowering.arithmetic_kind(operator, beneath, kind).is_ok()
+		Ok(GetIndex(_)) => [Numbers, Array, Value].contains(beneath)
+		_ => False
+	}
+	if taken {
+		Ok(kind)
+	} else {
+		Err(NotInteger)
 	}
 }
 
@@ -1390,38 +1487,43 @@ values_met = |context, { state, waiting }| {
 }
 
 ## Each `Integer` an instruction can't take made a double first (x86/README.md,
-## "An integer kind"): every `Integer` on the stack, unless the instruction
-## takes them (`takes_integers`), and the slot it reads or steps in place
-## (`UpdateLocal`, `AppendLocal`) when that slot holds one.
+## "An integer kind"): the stack's places it doesn't keep (`integers_kept`),
+## and the slot it steps in place (`UpdateLocal`, `AppendLocal`) when that
+## slot holds one it can't step as one.
 integers_made : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
 	state : LoweringBasics.State,
 	demoted : List(U64),
+	joined : Bool,
 } -> { statements : List(Assembly.Statement), state : LoweringBasics.State }
-integers_made = |site, { instruction, state, demoted }| {
-	stacked =
-		if takes_integers(instruction, demoted) {
-			{ statements: [], state }
-		} else {
-			integers_met(site.code, state)
-		}
+integers_made = |site, { instruction, state, demoted, joined }| {
+	kept = integers_kept(site, { instruction, state, demoted, joined })
+	stacked = integers_met(site.code, { state, kept })
 	stepped = match instruction {
-		UpdateLocal({ slot, step: _ }) => Ok(slot)
-		AppendLocal({ slot, at: _ }) => Ok(slot)
+		UpdateLocal({ slot, step }) => Ok((slot, Ok(step.delta)))
+		AppendLocal({ slot, at: _ }) => Ok((slot, Err(NoStep)))
 		_ => Err(NoSlot)
 	}
 	match stepped {
-		Ok(slot) =>
+		Ok((slot, delta)) =>
 			match stacked.state.slots.get(slot) {
-				Ok(Ready(Integer(_))) => {
-					slots = stacked.state.slots.set(slot, Ready(Number))
-						?? crash "Lowering.integers_made: a slot"
-					{
-						statements: stacked.statements.concat(
-							LoweringBasics.integer_converted_items(LoweringBasics.slot_place(slot)),
-						),
-						state: { ..stacked.state, slots },
+				Ok(Ready(Integer(range))) => {
+					steps = match delta {
+						Ok(by) => IntegerLowering.stepped_kind(Integer(range), by).is_ok()
+						Err(NoStep) => False
+					}
+					if steps {
+						stacked
+					} else {
+						slots = stacked.state.slots.set(slot, Ready(Number))
+							?? crash "Lowering.integers_made: a slot"
+						{
+							statements: stacked.statements.concat(
+								LoweringBasics.integer_converted_items(LoweringBasics.slot_place(slot)),
+							),
+							state: { ..stacked.state, slots },
+						}
 					}
 				}
 				_ => stacked
@@ -1430,28 +1532,73 @@ integers_made = |site, { instruction, state, demoted }| {
 	}
 }
 
-## Whether an instruction takes the `Integer`s on the stack as they are: it
-## copies or drops them, or (`StoreLocal`, `SetLocal`) stores one to a slot
-## that may hold one.
-takes_integers : Bytecode.Op, List(U64) -> Bool
-takes_integers = |instruction, demoted|
+## Which of the stack's places, bottom first, an instruction keeps as
+## `Integer`s; the rest are made doubles. One that only pushes, drops,
+## loads, steps a slot or reads an item keeps them all; a store keeps them
+## all when its slot may hold an `Integer` (no cell, not demoted); `+ - *`
+## of two `Integer`s whose result stays one keeps them all; an item write
+## all but the value written; an ordering of two `Integer`s that its
+## `JumpIfFalse` alone follows (`joined` says whether another way reaches
+## it) only those two, since its jump carries none below; anything else
+## none.
+integers_kept : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+	demoted : List(U64),
+	joined : Bool,
+} -> List(Bool)
+integers_kept = |site, { instruction, state, demoted, joined }| {
+	depth = state.stack_kinds.len()
+	all = List.repeat(True, depth)
+	none = List.repeat(False, depth)
+	# Every place but the `count` on top.
+	under = |count| List.repeat(True, depth - count).concat(List.repeat(False, count))
+	below = |down|
+		if depth > down {
+			LoweringBasics.kind_below(state, down)
+		} else {
+			Undefined
+		}
+	storable = |slot| !demoted.contains(slot) and !site.context.cells.contains(slot)
 	match instruction {
-		LoadLocal(_) | Pop => True
-		StoreLocal(slot) | SetLocal(slot) => !demoted.contains(slot)
-		_ => False
+		LoadLocal(_) | Pop | PushNumber(_) | PushText(_) | PushBoolean(_) => all
+		PushNull | PushUndefined | UpdateLocal(_) => all
+		StoreLocal(slot) | SetLocal(slot) =>
+			if storable(slot) or depth == 0 {
+				all
+			} else {
+				under(1)
+			}
+		Binary(operator, _) if depth >= 2 and IntegerLowering.arithmetic_kind(operator, below(1), below(0)).is_ok() =>
+			all
+		Binary(operator, _) if depth >= 2 and IntegerLowering.is_ordering(operator) =>
+			match site.code.ops.get(site.at + 1) {
+				Ok(JumpIfFalse(_)) if !joined and LoweringBasics.is_integer(below(0)) and LoweringBasics.is_integer(below(1)) =>
+					List.repeat(False, depth - 2).concat([True, True])
+				_ => none
+			}
+		GetIndex(_) if !LoweringBasics.is_integer(below(1)) => all
+		SetIndex(_) if depth >= 3 and !LoweringBasics.is_integer(below(2)) => under(1)
+		_ => none
 	}
+}
 
-## Each `Integer` on the stack made a double, in its place.
+## Each `Integer` on the stack made a double, in its place, but those
+## `kept`.
 integers_met : Bytecode.Code,
-LoweringBasics.State -> {
+{
+	state : LoweringBasics.State,
+	kept : List(Bool),
+} -> {
 	statements : List(Assembly.Statement),
 	state : LoweringBasics.State,
 }
-integers_met = |code, state| {
+integers_met = |code, { state, kept }| {
 	var $items = []
 	var $kinds = state.stack_kinds
 	for (kind, place) in state.stack_kinds.map_with_index(|kind, place| (kind, place)) {
-		if LoweringBasics.is_integer(kind) {
+		if LoweringBasics.is_integer(kind) and kept.get(place) != Ok(True) {
 			at = LoweringBasics.stack_place(code, place)
 			$items = $items.concat(LoweringBasics.integer_converted_items(at))
 			$kinds = $kinds.set(place, Number) ?? crash "Lowering.integers_met: a place"
@@ -1523,6 +1670,7 @@ numbers_escaping = |site, { instruction, state }| {
 	below = |down| LoweringBasics.kind_below(state, down)
 	within = |reach| kinds.drop_first(kinds.len() - U64.min(reach, kinds.len())).contains(Numbers)
 	held = |slot| state.slots.get(slot) == Ok(Ready(Numbers))
+	numeric_index = |kind| kind == Number or LoweringBasics.is_integer(kind)
 	all_numbers = |count| kinds.drop_first(kinds.len() - count).all(|kind| kind == Number)
 	takes_each = |made, count|
 		match site.context.program.codes.get(made) {
@@ -1539,10 +1687,10 @@ numbers_escaping = |site, { instruction, state }| {
 		Unary(_, _) | JumpIfFalse(_) => within(1)
 		GetProperty(key, _) => below(0) == Numbers and key != "length"
 		MethodLookup(name, _) => below(0) == Numbers and name != "push"
-		GetIndex(_) => below(0) == Numbers or (below(1) == Numbers and below(0) != Number)
+		GetIndex(_) => below(0) == Numbers or (below(1) == Numbers and !numeric_index(below(0)))
 		SetIndex(_) =>
 			if below(2) == Numbers {
-				below(1) != Number or below(0) != Number
+				!numeric_index(below(1)) or below(0) != Number
 			} else {
 				within(2)
 			}
@@ -1646,6 +1794,17 @@ meeting_state = |context, { at, one, other }| {
 	Ok({ slots: $slots, stack_kinds: $stack_kinds })
 }
 
+## The index on top of `state`'s stack, at `place`, made a double for the
+## runtime's routine when it is an `Integer`, as the slow way of an item
+## read or write begins.
+index_made_double : LoweringBasics.State, X86.Mem -> List(Assembly.Statement)
+index_made_double = |state, place|
+	if LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
+		LoweringBasics.integer_converted_items(place)
+	} else {
+		[]
+	}
+
 ## The machine code of one instruction, and the kinds after it.
 instruction_items : LoweringBasics.Site,
 {
@@ -1732,8 +1891,10 @@ instruction_items = |site, { instruction, state, checked }| {
 			)
 		GetProperty(key, _) => {
 			kind = LoweringBasics.kind_below(state, 0)
+			# The length of a known array or string is an `Integer`; it can't
+			# pass 2^32 in a heap of 1 GiB.
 			given = match (kind, key) {
-				(String, "length") | (Array, "length") | (Numbers, "length") => Number
+				(String, "length") | (Array, "length") | (Numbers, "length") => Integer({ low: 0, high: 4294967296 })
 				_ => Value
 			}
 			# The key's hash, worked out here, saves hashing it as it runs
@@ -1756,6 +1917,7 @@ instruction_items = |site, { instruction, state, checked }| {
 									{
 										kind: array_kind(kind),
 										place: top_place(0),
+										integer: LoweringBasics.is_integer(given),
 										slow_items: called,
 									},
 								)
@@ -1920,12 +2082,12 @@ instruction_items = |site, { instruction, state, checked }| {
 		GetIndex(_) =>
 			match LoweringBasics.kind_below(state, 1) {
 				Array | String | Object | Value | Null | Undefined => {
-					called = [
+					called = index_made_double(state, top_place(0)).concat([
 						Emit.load(Rdi, top_place(1)),
 						Emit.load(Rsi, top_place(0)),
 						Emit.call(Runtime.get_index),
 						Emit.store(top_place(1), Rax),
-					]
+					])
 					Ok(
 						LoweringBasics.falling(
 							IndexLowering.item_read_items(
@@ -1954,12 +2116,12 @@ instruction_items = |site, { instruction, state, checked }| {
 			match LoweringBasics.kind_below(state, 2) {
 				Array | Numbers | Object | Value | Null | Undefined => {
 					value = LoweringBasics.kind_below(state, 0)
-					called = [
+					called = index_made_double({ ..state, stack_kinds: state.stack_kinds.drop_last(1) }, top_place(1)).concat([
 						Emit.load(Rdi, top_place(2)),
 						Emit.load(Rsi, top_place(1)),
 						Emit.load(Rdx, top_place(0)),
 						Emit.call(Runtime.set_index),
-					]
+					])
 					Ok(
 						LoweringBasics.falling(
 							IndexLowering.item_write_items(
@@ -2344,7 +2506,16 @@ instruction_items = |site, { instruction, state, checked }| {
 				Ok(LoweringBasics.falling([], state))
 			}
 		LoadBuiltin(place) => BuiltinLowering.builtin_items(site, { state, place })
-		UpdateLocal({ slot, step }) => LoweringBasics.update_items(site, { state, slot, step })
+		UpdateLocal({ slot, step }) =>
+			match state.slots.get(slot) {
+				Ok(Ready(Integer(range))) => {
+					kind = Integer(range)
+					stepped = IntegerLowering.stepped_kind(kind, step.delta)
+						?? crash "Lowering.instruction_items: an Integer stepped is one (integers_made)"
+					Ok(IntegerLowering.update_items(site, { state, slot, step, kind, stepped }))
+				}
+				_ => LoweringBasics.update_items(site, { state, slot, step })
+			}
 		UpdateBoxed({ slot, name: _, kind, step }) =>
 			match kind {
 				Fixed => Ok(BuiltinLowering.constant_assigned_items)
@@ -2376,7 +2547,15 @@ instruction_items = |site, { instruction, state, checked }| {
 			Ok(LoweringBasics.falling(items, state))
 		}
 		Unary(operator, _) => OperatorLowering.unary_items(site, { state, operator })
-		Binary(operator, _) => OperatorLowering.binary_items(site, { state, operator, checked })
+		Binary(operator, _) =>
+			match IntegerLowering.arithmetic_kind(
+				operator,
+				LoweringBasics.kind_below(state, 1),
+				LoweringBasics.kind_below(state, 0),
+			) {
+				Ok(kind) => Ok(IntegerLowering.arithmetic_items(site, { state, operator, kind }))
+				Err(NotInteger) => OperatorLowering.binary_items(site, { state, operator, checked })
+			}
 		Jump(skip) => {
 			target = LoweringBasics.forward(site, skip)
 			Ok({
