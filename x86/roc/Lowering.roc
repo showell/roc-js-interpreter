@@ -1302,6 +1302,7 @@ code_walk = |context, { heads, doubted, demoted }| {
 				statements: made,
 				frame_bytes,
 				worth_renaming: !looped_to.is_empty() or !code.ops.any(calls_code),
+				keeping: RuntimeCode.spare_keeping_labels,
 			})
 		}
 	Ok(

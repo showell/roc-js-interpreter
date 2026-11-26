@@ -18,6 +18,7 @@ import LanguageRoutines
 import ObjectTable
 import Runtime
 import RuntimeTexts
+import SpareKeeping
 import StringMethods
 import Timers
 
@@ -37,4 +38,22 @@ RuntimeCode :: [].{
 			.concat(Collections.items)
 			.concat(Timers.items)
 			.concat(RuntimeTexts.text_statements)
+
+	## The labels of `items` whose routines keep the spare registers
+	## (SpareKeeping's rule), so Registers stores and loads none of them
+	## around a call of one.
+	spare_keeping_labels : Set(Str)
+	spare_keeping_labels = SpareKeeping.spare_keeping_labels(RuntimeCode.items)
+
+	# `===` and truthiness, which the bank race calls each transfer, keep
+	# them; the methods that call back, and the property search, which uses
+	# r9 to r11, don't.
+	expect {
+		kept = RuntimeCode.spare_keeping_labels
+		calling_back = [Runtime.map, Runtime.for_each, Runtime.sort, "runtime_collection_for_each"]
+		kept.contains(Runtime.strict_equal)
+			and kept.contains(Runtime.truthy)
+			and !calling_back.any(|label| kept.contains(label))
+			and !kept.contains("runtime_get_property_hashed")
+	}
 }

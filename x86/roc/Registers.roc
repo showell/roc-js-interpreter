@@ -45,10 +45,16 @@
 ## `syscall` (which spoils `r11`), each register is stored to its place
 ## before and loaded back after, so the callee may use them freely and a
 ## routine that reads the frame through a call (none does) would still see
-## it. The function saves the registers it uses below its frame at its
-## entries and puts them back before its `ret`, so a routine of the runtime
-## that holds one across a call of the program's code (a callback) gets it
-## back as it was.
+## it. The one exception is a call of a runtime routine that keeps all four
+## (`keeping`, SpareKeeping's marks, worked out from the routines' own
+## statements): no way through it to its `ret` writes one or calls anything
+## that may, so it is called with no store and no load. `===`, truthiness
+## and the function check are among them; the property search, which uses
+## `r9` to `r11`, the methods that call back (`map`, `sort`, `forEach`) and
+## every function of the program are not. The function saves the registers
+## it uses below its frame at its entries and puts them back before its
+## `ret`, so a routine of the runtime that holds one across a call of the
+## program's code (a callback) gets it back as it was.
 import Assembly
 import X86
 
@@ -57,13 +63,16 @@ Registers :: [].{
 	## One function's statements, its busiest places at `rbp` kept in
 	## registers, with its frame of `frame_bytes` made room below for the
 	## registers it saves; the statements as they are when the rule above
-	## keeps it from renaming any.
+	## keeps it from renaming any. A call of a label `keeping` holds (the
+	## runtime's routines that keep the spare registers, SpareKeeping's)
+	## stores and loads none of them.
 	promote_statements : {
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
 		worth_renaming : Bool,
+		keeping : Set(Str),
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming }| {
+	promote_statements = |{ statements, frame_bytes, worth_renaming, keeping }| {
 		if !worth_renaming {
 			return statements
 		}
@@ -74,7 +83,7 @@ Registers :: [].{
 		for statement in statements {
 			match statement {
 				Instruction(instruction) => {
-					named_here = registers_named(instruction).keep_if(is_spare)
+					named_here = registers_named(instruction).keep_if(Registers.is_spare)
 					$named_spares = $named_spares.concat(named_here)
 					match plain_place(instruction) {
 						Ok(displacement) => {
@@ -105,7 +114,9 @@ Registers :: [].{
 			}
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
-		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
+		free = Registers.spare_registers.drop_if(
+			|spare| $named_spares.any(|named| same(named, spare)),
+		)
 		carried = loop_carried(statements)
 		chosen =
 			$counts
@@ -201,6 +212,9 @@ Registers :: [].{
 							)
 							.append(statement)
 				}
+				CallTo(label) if keeping.contains(label) => {
+					$out = $out.append(statement)
+				}
 				Instruction(Call(_)) | CallTo(_) => {
 					$out = $out.concat(spills).append(statement).concat(reloads)
 				}
@@ -217,6 +231,15 @@ Registers :: [].{
 		}
 		$out
 	}
+
+	## The registers a function's places may be kept in.
+	spare_registers : List(X86.Register)
+	spare_registers = [R9, R10, R11, Rbx]
+
+	## Whether a register is one of the spare ones.
+	is_spare : X86.Register -> Bool
+	is_spare = |register|
+		Registers.spare_registers.any(|one| X86.register_index(one) == X86.register_index(register))
 }
 
 ## The places an innermost loop carries from one time round to the next:
@@ -287,15 +310,6 @@ carried_between = |body_statements| {
 	$loaded_first.intersection($stored)
 }
 
-## The registers a function's places may be kept in.
-spare_registers : List(X86.Register)
-spare_registers = [R9, R10, R11, Rbx]
-
-## Whether a register is one of the spare ones.
-is_spare : X86.Register -> Bool
-is_spare = |register|
-	spare_registers.any(|one| X86.register_index(one) == X86.register_index(register))
-
 ## Whether a register is `rbp`, the frame's.
 is_frame_pointer : X86.Register -> Bool
 is_frame_pointer = |register| X86.register_index(register) == X86.register_index(Rbp)
@@ -305,7 +319,12 @@ is_frame_pointer = |register| X86.register_index(register) == X86.register_index
 promotes_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
 promotes_to = |statements, expected|
 	Assembly.assemble(
-		Registers.promote_statements({ statements, frame_bytes: 16, worth_renaming: True }),
+		Registers.promote_statements({
+			statements,
+			frame_bytes: 16,
+			worth_renaming: True,
+			keeping: Set.empty().insert("kept"),
+		}),
 	)
 		== Assembly.assemble(expected)
 
@@ -425,7 +444,8 @@ direct_registers = |instruction|
 
 expect {
 	# A loop's place loaded and stored often is kept in r9, spilled around a
-	# call, and r9 is saved below the frame and put back before the `ret`.
+	# call but not around one of a routine that keeps it, and r9 is saved
+	# below the frame and put back before the `ret`.
 	slot = place(-8)
 	body = [
 		Assembly.Statement.Instruction(Push(Rbp)),
@@ -442,6 +462,7 @@ expect {
 		Instruction(MovsdLoad({ to: Xmm0, from: slot })),
 		Instruction(MovsdStore({ to: slot, from: Xmm0 })),
 		CallTo("routine"),
+		CallTo("kept"),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
@@ -465,6 +486,7 @@ expect {
 		Instruction(MovMemReg({ to: slot, from: R9 })),
 		CallTo("routine"),
 		Instruction(MovRegMem({ to: R9, from: slot })),
+		CallTo("kept"),
 		Instruction(MovRegMem({ to: R9, from: save })),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
@@ -490,6 +512,7 @@ expect {
 			statements: unlooped,
 			frame_bytes: 16,
 			worth_renaming: False,
+			keeping: Set.empty(),
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
