@@ -128,6 +128,7 @@ import IndexLowering
 import Inlining
 import OperatorLowering
 import Registers
+import Remarks
 import Runtime
 import RuntimeBuilders
 import RuntimeCode
@@ -155,28 +156,26 @@ Lowering :: [].{
 	## to version is lowered once.
 	##
 	## `posts` says how the post-passes ran (RuntimePosts.posts' `way`).
-	program_lowering : Bytecode.Program -> Try(
-		{
-			statements : List(Assembly.Statement),
-			inlined : { sites : U64, instructions : U64 },
-			versioned : { loops : U64, instructions : U64 },
-			posts : Str,
-		},
-		[Refused(Str)],
-	)
+	program_lowering : Bytecode.Program -> Try(Lowering.ProgramLowered, [Refused(Str)])
 	program_lowering = |compiled| Lowering.program_lowering_with(compiled, { flip: False })
+
+	## A program lowered: its machine code, what Inlining and Versioning
+	## did, how the post-passes ran, and the remarks of the lowering whose
+	## code it is (Remarks.roc), which change no byte of it.
+	ProgramLowered : {
+		statements : List(Assembly.Statement),
+		inlined : { sites : U64, instructions : U64 },
+		versioned : { loops : U64, instructions : U64 },
+		posts : Str,
+		remarks : List(Remarks.Remark),
+	}
 
 	## The same, with each side exit of a versioned loop's fast copy also
 	## taken at every eighth of its tests the program makes when `flip` says
 	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`).
 	program_lowering_with : Bytecode.Program,
 	{ flip : Bool } -> Try(
-		{
-			statements : List(Assembly.Statement),
-			inlined : { sites : U64, instructions : U64 },
-			versioned : { loops : U64, instructions : U64 },
-			posts : Str,
-		},
+		Lowering.ProgramLowered,
 		[Refused(Str)],
 	)
 	program_lowering_with = |compiled, { flip }| {
@@ -218,18 +217,14 @@ versions_tried : Bytecode.Program,
 	lowered : RulesLowered,
 	inlined : { sites : U64, instructions : U64 },
 	flip : Bool,
-} -> {
-	statements : List(Assembly.Statement),
-	inlined : { sites : U64, instructions : U64 },
-	versioned : { loops : U64, instructions : U64 },
-	posts : Str,
-}
+} -> Lowering.ProgramLowered
 versions_tried = |program, { lowered, inlined, flip }| {
 	unversioned = {
 		statements: lowered.statements,
 		inlined,
 		versioned: { loops: 0, instructions: 0 },
 		posts: lowered.posts,
+		remarks: lowered.remarks,
 	}
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
@@ -265,6 +260,7 @@ versions_tried = |program, { lowered, inlined, flip }| {
 			inlined,
 			versioned: { loops: versioning.loops, instructions: versioning.instructions },
 			posts: again.posts,
+			remarks: again.remarks,
 		}
 		Err(_) => unversioned
 	}
@@ -278,6 +274,7 @@ RulesLowered : {
 	heads : List(Dict(U64, LoweringBasics.State)),
 	rule : LoweringBasics.ArrayRule,
 	settled : Settled,
+	remarks : List(Remarks.Remark),
 }
 
 ## The kinds a lowering's passes settled at: each function's result, its
@@ -318,6 +315,7 @@ rules_items = |program| {
 				heads: lowered.heads,
 				rule,
 				settled: lowered.settled,
+				remarks: lowered.remarks,
 			})
 			Err(refused) => {
 				$answer = Err(refused)
@@ -387,6 +385,7 @@ items_with_numbers : Bytecode.Program,
 		posts : Str,
 		heads : List(Dict(U64, LoweringBasics.State)),
 		settled : Settled,
+		remarks : List(Remarks.Remark),
 	},
 	[Refused(Str)],
 )
@@ -471,6 +470,7 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 		var $calls = []
 		var $refused = []
 		var $heads = []
+		var $remarks = []
 		for index in 0..<program.codes.len() {
 			cells = cells_by_code.get(index) ?? crash "Lowering.items_with_numbers: cells"
 			numbers = numbers_by_code.get(index) ?? crash "Lowering.items_with_numbers: numbers"
@@ -501,6 +501,7 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 				Ok(lowered) => {
 					$functions = $functions.append({ index, statements: lowered.statements })
 					$heads = $heads.append(lowered.heads)
+					$remarks = $remarks.concat(lowered.remarks)
 					$found = match lowered.result {
 						Gives(kind) =>
 							if $rising {
@@ -580,6 +581,7 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 							parameters: $parameters,
 							escaped: $escaped_codes,
 						},
+						remarks: $remarks,
 					})
 				}
 				Err(refused) => Err(refused)
@@ -1078,6 +1080,8 @@ CodeItems : {
 	escaped : List(U64),
 	# The kinds at each loop's head, by the head's place.
 	heads : Dict(U64, LoweringBasics.State),
+	# What its passes did and didn't do, place by place (Remarks.roc).
+	remarks : List(Remarks.Remark),
 }
 
 ## One function's machine code: its entry, which makes its frame and
@@ -1283,6 +1287,9 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 	# were loaded at their way in (LoopInvariants).
 	var $origins = []
 	var $active = []
+	# The bounds checks' remarks, place by place (IndexLowering's
+	# `access_remarks`).
+	var $remarks = []
 	for at in 0..<code.ops.len() {
 		fell = match $flowing {
 			Stopped => False
@@ -1523,7 +1530,15 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 									},
 								) {
 									Ok(done) => done
-									Err(Unversioned) =>
+									Err(Unversioned) => {
+										if !skipped.contains(at) {
+											$remarks = $remarks.concat(
+												IndexLowering.access_remarks(
+													site,
+													{ instruction, state: valued.state, checked },
+												),
+											)
+										}
 										match instruction_items(
 											site,
 											{
@@ -1538,6 +1553,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 												Halted({ refused, calls: $calls }),
 											)
 										}
+									}
 								}
 						}
 					}
@@ -1723,6 +1739,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 			calls: $calls,
 			escaped: $escaped,
 			heads: $heads,
+			remarks: $remarks,
 		}),
 	)
 }
@@ -3658,6 +3675,19 @@ array_kind = |kind|
 		kind
 	}
 
+## The item read's or write's access (`IndexLowering.access_of`), in an arm
+## of `instruction_items` whose kinds take one.
+item_access : LoweringBasics.State,
+{
+	checked : IndexLowering.Checked,
+	instruction : Bytecode.Op,
+} -> IndexLowering.ItemAccess
+item_access = |state, { checked, instruction }|
+	match IndexLowering.access_of(state, { checked, instruction }) {
+		Ok(access) => access
+		Err(_) => crash "Lowering.item_access: an arm whose kinds take an access"
+	}
+
 ## What an item of the kind `stored`, written into an array of the kind
 ## `array`, is known to be, for the code that keeps the array's element kind
 ## true (`Heap.ItemStored`). An array of numbers the lowering knows
@@ -4090,7 +4120,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 			)
 			done = LoweringBasics.inner_label(site, "done")
 			read = IndexLowering.int32_read_items({
-				index_kind: LoweringBasics.kind_below(state, 0),
+				access: item_access(state, { checked, instruction }),
 				receiver: top_place(1),
 				index: top_place(0),
 				hoisted: hoisted_receiver(site, { state, down: 1 }),
@@ -4126,19 +4156,18 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Ok(Integer(range)) => range.low >= -2147483648 and range.high <= 2147483647
 				_ => False
 			}
-			written =
-				if LoweringBasics.is_value_kind(value) {
+			written = match IndexLowering.access_of(state, { checked, instruction }) {
+				Ok(access) =>
 					IndexLowering.int32_write_items({
-						index_kind: LoweringBasics.kind_below(state, 1),
+						access,
 						receiver: top_place(2),
 						index: top_place(1),
 						value_place: top_place(0),
 						int32,
 						exit: exit.label,
 					}).concat(LoweringBasics.copy_items({ from: top_place(0), to: top_place(2) }))
-				} else {
-					[Emit.jmp(exit.label)]
-				}
+				Err(_) => [Emit.jmp(exit.label)]
+			}
 			Ok({
 				statements: flip_items(site, exit.label)
 					.concat(written)
@@ -4151,13 +4180,14 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 			})
 		}
 		GetIndex(_) if LoweringBasics.holds_numbers(LoweringBasics.kind_below(state, 1)) => {
+			access = item_access(state, { checked, instruction })
 			read = IndexLowering.item_read_items(
 				site,
 				{
-					kinds: (Array, LoweringBasics.kind_below(state, 0)),
+					kinds: access.kinds,
 					receiver: top_place(1),
 					index: top_place(0),
-					checks: IndexLowering.checks_for(checked, instruction),
+					checks: access.checks,
 					hoisted: hoisted_receiver(site, { state, down: 1 }),
 					slow_items: [Emit.jmp(Runtime.numbers_read_not_compiled)],
 				},
@@ -4179,18 +4209,16 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 						Emit.call(Runtime.get_index),
 						Emit.store(top_place(1), Rax),
 					])
+					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
 							IndexLowering.item_read_items(
 								site,
 								{
-									kinds: (
-										LoweringBasics.kind_below(state, 1),
-										LoweringBasics.kind_below(state, 0),
-									),
+									kinds: access.kinds,
 									receiver: top_place(1),
 									index: top_place(0),
-									checks: IndexLowering.all_checks,
+									checks: access.checks,
 									hoisted: hoisted_receiver(site, { state, down: 1 }),
 									slow_items: called,
 								},
@@ -4219,25 +4247,19 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 							Emit.call(Runtime.set_index),
 						])
 						.concat(LoopInvariants.refresh_items(site))
+					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
 							IndexLowering.item_write_items(
 								site,
 								{
-									kinds: (
-										array_kind(LoweringBasics.kind_below(state, 2)),
-										LoweringBasics.kind_below(state, 1),
-									),
+									kinds: access.kinds,
 									receiver: top_place(2),
 									index: top_place(1),
 									value_place: top_place(0),
 									stored: item_stored({ array: written, stored: value }),
 									hoisted: hoisted_receiver(site, { state, down: 2 }),
-									checks: if LoweringBasics.holds_numbers(written) {
-										IndexLowering.checks_for(checked, instruction)
-									} else {
-										IndexLowering.all_checks
-									},
+									checks: access.checks,
 									slow_items: called,
 								},
 							).concat(
