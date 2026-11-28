@@ -24,8 +24,10 @@
 ## LoopInvariants, the counted loop untags the array twice a step (its
 ## length and its item read), where the in-line step (IndexLowering's
 ## `walk_step_items`) untags it once, so a walk whose counted loop
-## LoopInvariants can't plan (one with a call in it, `Math.floor`'s among
-## them) is left as it was.
+## LoopInvariants can't plan (one with a call in it, but a pure one of
+## `Math`) is left as it was. Lowering counts the walks again once Inlining
+## has put calls in line (`inlined_lowering`), so a walk whose only call
+## was inlined is counted then.
 ##
 ## **ONLY AN ARRAY'S WALK IS COUNTED.** A Map's, a Set's and an iterator's
 ## walks are live, and an item read of one isn't its next entry, so the
