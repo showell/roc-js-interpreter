@@ -69,8 +69,11 @@ X86 :: [].{
 	ShiftOperation := [Shl, Shr, Sar]
 
 	## The doubles' arithmetic, `to` the first operand and the answer;
-	## `Sqrtsd` is the square root of `from` alone.
-	SseOperation := [Addsd, Subsd, Mulsd, Divsd, Sqrtsd]
+	## `Sqrtsd` is the square root of `from` alone. `Cvtsd2ss` rounds the
+	## double `from` to a single in `to`'s low 32 bits, and `Cvtss2sd` widens
+	## the single in `from`'s low 32 bits back to a double: the two in turn
+	## are `Math.fround`.
+	SseOperation := [Addsd, Subsd, Mulsd, Divsd, Sqrtsd, Cvtsd2ss, Cvtss2sd]
 
 	## A jump's condition, as the flags read after a `Cmp`: `L`, `Le`, `G`,
 	## `Ge` for signed integers; `B`, `Be`, `A`, `Ae` for unsigned ones and
@@ -487,13 +490,18 @@ X86 :: [].{
 					Sqrtsd => 0x51
 					Addsd => 0x58
 					Mulsd => 0x59
+					Cvtsd2ss | Cvtss2sd => 0x5A
 					Subsd => 0x5C
 					Divsd => 0x5E
+				}
+				prefix = match operation {
+					Cvtss2sd => 0xF3
+					_ => 0xF2
 				}
 				append_encoded(
 					out,
 					double_layout({
-						prefix: [0xF2],
+						prefix: [prefix],
 						opcode: [0x0F, opcode],
 						reg: xmm_number(to),
 						operand: Direct(xmm_number(from)),
@@ -905,6 +913,8 @@ X86 :: [].{
 			from: Xmm8,
 		}),
 	) == "f2 41 0f 51 c8"
+	expect hex_of(Sse({ operation: Cvtsd2ss, to: Xmm0, from: Xmm0 })) == "f2 0f 5a c0"
+	expect hex_of(Sse({ operation: Cvtss2sd, to: Xmm9, from: Xmm1 })) == "f3 44 0f 5a c9"
 	expect hex_of(Ucomisd({ left: Xmm0, right: Xmm1 })) == "66 0f 2e c1"
 	expect hex_of(Cvtsi2sd({ to: Xmm0, from: Rax })) == "f2 48 0f 2a c0"
 	expect hex_of(Cvtsi2sd({ to: Xmm9, from: R10 })) == "f2 4d 0f 2a ca"

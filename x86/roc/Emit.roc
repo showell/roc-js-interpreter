@@ -136,6 +136,14 @@ Emit :: [].{
 	square_root : X86.Xmm, X86.Xmm -> Assembly.Statement
 	square_root = |to, from| Instruction(Sse({ operation: Sqrtsd, to, from }))
 
+	## The double in `xmm` rounded to the nearest single and back, in place:
+	## `cvtsd2ss` then `cvtss2sd`, `Math.fround`.
+	single_rounded : X86.Xmm -> List(Assembly.Statement)
+	single_rounded = |xmm| [
+		Instruction(Sse({ operation: Cvtsd2ss, to: xmm, from: xmm })),
+		Instruction(Sse({ operation: Cvtss2sd, to: xmm, from: xmm })),
+	]
+
 	## One xmm register's double copied to another: `movsd`.
 	double_copy : X86.Xmm, X86.Xmm -> Assembly.Statement
 	double_copy = |to, from| Instruction(MovsdRegReg({ to, from }))

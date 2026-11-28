@@ -593,7 +593,7 @@ BuiltinLowering :: [].{
 	static_members : Str -> List(Str)
 	static_members = |owner|
 		match owner {
-			"Math" => Runtime.math_functions.concat(["pow", "sin", "cos", "tan", "atan"])
+			"Math" => Runtime.math_functions.concat(["pow", "sin", "cos", "tan", "atan", "fround"])
 			"Object" => ["keys", "values", "entries"]
 			"String" => ["fromCharCode"]
 			"Array" => ["isArray", "from", "of"]
@@ -715,6 +715,20 @@ BuiltinLowering :: [].{
 				called = [Emit.call(Runtime.power), Emit.store(receiver, Rax)]
 				Ok(LoweringBasics.falling(loaded.concat(called), after(Number)))
 			}
+			# The nearest single, in line: no routine.
+			("Math", "fround") if count > 0 => {
+				loaded = number_in({ at: 0, reg: Rax })?
+				rounded = [Emit.to_xmm(Xmm0, Rax)]
+					.concat(Emit.single_rounded(Xmm0))
+					.concat([Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })), Emit.store(receiver, Rax)])
+				Ok(LoweringBasics.falling(loaded.concat(rounded), after(Number)))
+			}
+			("Math", "fround") => Ok(
+				LoweringBasics.falling(
+					LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: receiver }),
+					after(Number),
+				),
+			)
 			("Math", _) if Runtime.math_functions.contains(name) =>
 				if count == 0 {
 					not_a_number = LoweringBasics.constant_items({
