@@ -82,10 +82,7 @@ InstructionTable :: [].{
 	## are left out: no form here names one it does not take as an operand,
 	## and a call is taken to change `xmm0` and `xmm1` (Runtime.roc's
 	## header), which no code holds a value in across one.
-	Implicit : {
-		reads : List(X86.Register),
-		writes : List(X86.Register),
-	}
+	Implicit : { reads : List(X86.Register), writes : List(X86.Register) }
 
 	## An encoding's shape, in the order of its bytes: the mandatory prefix,
 	## a REX byte (there when it says anything, and REX.W as `rex_w` says),
@@ -106,74 +103,160 @@ InstructionTable :: [].{
 	## Every form X86.roc encodes, in the order of `X86.Instruction`.
 	forms : List(InstructionTable.Form)
 	forms = [
-		plain({ mnemonic: "mov", operands: [Register64, Register64], encoding: by_register([0x89]) }),
-		plain({ mnemonic: "mov", operands: [Register64, Immediate32], encoding: { ..by_digit([0xC7], 0), immediate: Imm32 } }),
+		plain({
+			mnemonic: "mov",
+			operands: [Register64, Register64],
+			encoding: by_register([0x89]),
+		}),
+		plain({
+			mnemonic: "mov",
+			operands: [Register64, Immediate32],
+			encoding: { ..by_digit([0xC7], 0), immediate: Imm32 },
+		}),
 		plain({
 			mnemonic: "movabs",
 			operands: [Register64, Immediate64],
-			encoding: { ..opcode_only([0xB8]), opcode_adds: RegisterLow3, immediate: Imm64 },
+			encoding: {
+				..opcode_only([0xB8]),
+				opcode_adds: RegisterLow3,
+				immediate: Imm64,
+			},
 		}),
-		plain({ mnemonic: "mov", operands: [Register64, Memory64], encoding: by_register([0x8B]) }),
-		plain({ mnemonic: "mov", operands: [Memory64, Register64], encoding: by_register([0x89]) }),
-		plain({ mnemonic: "lea", operands: [Register64, Address], encoding: by_register([0x8D]) }),
+		plain({
+			mnemonic: "mov",
+			operands: [Register64, Memory64],
+			encoding: by_register([0x8B]),
+		}),
+		plain({
+			mnemonic: "mov",
+			operands: [Memory64, Register64],
+			encoding: by_register([0x89]),
+		}),
+		plain({
+			mnemonic: "lea",
+			operands: [Register64, Address],
+			encoding: by_register([0x8D]),
+		}),
 	]
 		.concat(alu_forms)
 		.concat([
 			flagging({ mnemonic: "imul", operands: [Register64, Register64], flags: multiplying, encoding: by_register([0x0F, 0xAF]) }),
 			flagging({ mnemonic: "bsr", operands: [Register64, Register64], flags: bit_scanning, encoding: by_register([0x0F, 0xBD]) }),
 			{
-				..flagging({ mnemonic: "imul", operands: [Register64], flags: multiplying, encoding: by_digit([0xF7], 5) }),
+				..flagging({
+					mnemonic: "imul",
+					operands: [Register64],
+					flags: multiplying,
+					encoding: by_digit([0xF7], 5),
+				}),
 				implicit: { reads: [Rax], writes: [Rax, Rdx] },
 			},
 			{
-				..flagging({ mnemonic: "div", operands: [Register64], flags: dividing, encoding: by_digit([0xF7], 6) }),
+				..flagging({
+					mnemonic: "div",
+					operands: [Register64],
+					flags: dividing,
+					encoding: by_digit([0xF7], 6),
+				}),
 				implicit: rdx_rax,
 			},
 			{
-				..flagging({ mnemonic: "idiv", operands: [Register64], flags: dividing, encoding: by_digit([0xF7], 7) }),
+				..flagging({
+					mnemonic: "idiv",
+					operands: [Register64],
+					flags: dividing,
+					encoding: by_digit([0xF7], 7),
+				}),
 				implicit: rdx_rax,
 			},
 			{
-				..flagging({ mnemonic: "div", operands: [Register32], flags: dividing, encoding: { ..by_digit([0xF7], 6), rex_w: W0 } }),
+				..flagging({
+					mnemonic: "div",
+					operands: [Register32],
+					flags: dividing,
+					encoding: { ..by_digit([0xF7], 6), rex_w: W0 },
+				}),
 				implicit: rdx_rax,
 			},
 			{
-				..plain({ mnemonic: "cqo", operands: [], encoding: opcode_only([0x99]) }),
+				..plain({
+					mnemonic: "cqo",
+					operands: [],
+					encoding: opcode_only([0x99]),
+				}),
 				implicit: { reads: [Rax], writes: [Rdx] },
 			},
-			flagging({ mnemonic: "neg", operands: [Register64], flags: arithmetic, encoding: by_digit([0xF7], 3) }),
+			flagging({
+				mnemonic: "neg",
+				operands: [Register64],
+				flags: arithmetic,
+				encoding: by_digit([0xF7], 3),
+			}),
 			{
 				..plain({
 					mnemonic: "setcc",
 					operands: [Register8],
-					encoding: { ..by_digit([0x0F, 0x90], 0), rex_w: W0, opcode_adds: Condition },
+					encoding: {
+						..by_digit([0x0F, 0x90], 0),
+						rex_w: W0,
+						opcode_adds: Condition,
+					},
 				}),
 				reads: ByCondition,
 			},
 			plain({ mnemonic: "movzx", operands: [Register64, Register8], encoding: by_register([0x0F, 0xB6]) }),
-			plain({ mnemonic: "mov", operands: [Memory8, Register8], encoding: { ..by_register([0x88]), rex_w: W0 } }),
+			plain({
+				mnemonic: "mov",
+				operands: [Memory8, Register8],
+				encoding: { ..by_register([0x88]), rex_w: W0 },
+			}),
 			plain({ mnemonic: "movzx", operands: [Register64, Memory8], encoding: by_register([0x0F, 0xB6]) }),
 			{
 				..plain({
 					mnemonic: "rep movsb",
 					operands: [],
-					encoding: { ..opcode_only([0xA4]), prefix: [0xF3], rex_w: W0 },
+					encoding: {
+						..opcode_only([0xA4]),
+						prefix: [0xF3],
+						rex_w: W0,
+					},
 				}),
 				reads: Reads([Direction]),
 				implicit: { reads: [Rcx, Rsi, Rdi], writes: [Rcx, Rsi, Rdi] },
 			},
-			flagging({ mnemonic: "test", operands: [Register64, Register64], flags: logical, encoding: by_register([0x85]) }),
+			flagging({
+				mnemonic: "test",
+				operands: [Register64, Register64],
+				flags: logical,
+				encoding: by_register([0x85]),
+			}),
 		])
 		.concat(shift_forms)
 		.concat([
-			plain({ mnemonic: "movsxd", operands: [Register64, Register32], encoding: by_register([0x63]) }),
-			plain({ mnemonic: "mov", operands: [Register32, Register32], encoding: { ..by_register([0x89]), rex_w: W0 } }),
-			plain({ mnemonic: "not", operands: [Register64], encoding: by_digit([0xF7], 2) }),
+			plain({
+				mnemonic: "movsxd",
+				operands: [Register64, Register32],
+				encoding: by_register([0x63]),
+			}),
+			plain({
+				mnemonic: "mov",
+				operands: [Register32, Register32],
+				encoding: { ..by_register([0x89]), rex_w: W0 },
+			}),
+			plain({
+				mnemonic: "not",
+				operands: [Register64],
+				encoding: by_digit([0xF7], 2),
+			}),
 			{
 				..plain({
 					mnemonic: "push",
 					operands: [Register64],
-					encoding: { ..opcode_only([0x50]), rex_w: W0, opcode_adds: RegisterLow3 },
+					encoding: {
+						..opcode_only([0x50]),
+						rex_w: W0,
+						opcode_adds: RegisterLow3,
+					},
 				}),
 				implicit: stack_pointer,
 			},
@@ -181,25 +264,45 @@ InstructionTable :: [].{
 				..plain({
 					mnemonic: "pop",
 					operands: [Register64],
-					encoding: { ..opcode_only([0x58]), rex_w: W0, opcode_adds: RegisterLow3 },
+					encoding: {
+						..opcode_only([0x58]),
+						rex_w: W0,
+						opcode_adds: RegisterLow3,
+					},
 				}),
 				implicit: stack_pointer,
 			},
-			plain({ mnemonic: "jmp", operands: [Rel32], encoding: relative([0xE9]) }),
+			plain({
+				mnemonic: "jmp",
+				operands: [Rel32],
+				encoding: relative([0xE9]),
+			}),
 			{
 				..plain({ mnemonic: "jcc", operands: [Rel32], encoding: { ..relative([0x0F, 0x80]), opcode_adds: Condition } }),
 				reads: ByCondition,
 			},
 			{
-				..plain({ mnemonic: "call", operands: [Rel32], encoding: relative([0xE8]) }),
+				..plain({
+					mnemonic: "call",
+					operands: [Rel32],
+					encoding: relative([0xE8]),
+				}),
 				implicit: calling,
 			},
 			{
-				..plain({ mnemonic: "call", operands: [Register64], encoding: { ..by_digit([0xFF], 2), rex_w: W0 } }),
+				..plain({
+					mnemonic: "call",
+					operands: [Register64],
+					encoding: { ..by_digit([0xFF], 2), rex_w: W0 },
+				}),
 				implicit: calling,
 			},
 			{
-				..plain({ mnemonic: "ret", operands: [], encoding: { ..opcode_only([0xC3]), rex_w: W0 } }),
+				..plain({
+					mnemonic: "ret",
+					operands: [],
+					encoding: { ..opcode_only([0xC3]), rex_w: W0 },
+				}),
 				implicit: stack_pointer,
 			},
 			# The instruction writes rcx (the return address) and r11 (RFLAGS);
@@ -282,7 +385,11 @@ InstructionTable :: [].{
 		addressing_size = match encoding.modrm {
 			NoModRm => Ok(0)
 			RegisterField => modrm_size({ form, bytes: after_opcode, digit: NoDigit })
-			Digit(digit) => modrm_size({ form, bytes: after_opcode, digit: Is(digit) })
+			Digit(digit) => modrm_size({
+				form,
+				bytes: after_opcode,
+				digit: Is(digit),
+			})
 		}
 		match addressing_size {
 			Ok(size) => {
@@ -305,24 +412,150 @@ InstructionTable :: [].{
 	expect agrees("mov r64, m64", MovRegMem({ to: Rax, from: at_base(R12, 8) }))
 	expect agrees("mov m64, r64", MovMemReg({ to: at_base(Rdi, -8), from: Rsi }))
 	expect agrees("lea r64, m", Lea({ to: Rsi, from: Rip(16) }))
-	expect agrees("add r64, r64", Alu({ operation: Add, to: Rax, from: Rbx }))
-	expect agrees("or r64, r64", Alu({ operation: Or, to: Rax, from: Rcx }))
-	expect agrees("and r64, r64", Alu({ operation: And, to: Rax, from: Rcx }))
-	expect agrees("sub r64, r64", Alu({ operation: Sub, to: Rcx, from: Rdx }))
-	expect agrees("xor r64, r64", Alu({ operation: Xor, to: Rdi, from: Rdi }))
-	expect agrees("cmp r64, r64", Alu({ operation: Cmp, to: R8, from: R9 }))
-	expect agrees("add r64, imm8", AluImm({ operation: Add, to: Rsp, value: 8 }))
-	expect agrees("or r64, imm8", AluImm({ operation: Or, to: Rdx, value: 1 }))
-	expect agrees("and r64, imm8", AluImm({ operation: And, to: R9, value: 127 }))
-	expect agrees("sub r64, imm8", AluImm({ operation: Sub, to: Rsp, value: -128 }))
-	expect agrees("xor r64, imm8", AluImm({ operation: Xor, to: Rbx, value: -1 }))
-	expect agrees("cmp r64, imm8", AluImm({ operation: Cmp, to: Rax, value: -1 }))
-	expect agrees("add r64, imm32", AluImm({ operation: Add, to: Rax, value: 128 }))
-	expect agrees("or r64, imm32", AluImm({ operation: Or, to: Rdx, value: 128 }))
-	expect agrees("and r64, imm32", AluImm({ operation: And, to: R11, value: 0x7FFFFFFF }))
-	expect agrees("sub r64, imm32", AluImm({ operation: Sub, to: Rsp, value: 4096 }))
-	expect agrees("xor r64, imm32", AluImm({ operation: Xor, to: Rbx, value: -129 }))
-	expect agrees("cmp r64, imm32", AluImm({ operation: Cmp, to: R14, value: 1000 }))
+	expect agrees(
+		"add r64, r64",
+		Alu({
+			operation: Add,
+			to: Rax,
+			from: Rbx,
+		}),
+	)
+	expect agrees(
+		"or r64, r64",
+		Alu({
+			operation: Or,
+			to: Rax,
+			from: Rcx,
+		}),
+	)
+	expect agrees(
+		"and r64, r64",
+		Alu({
+			operation: And,
+			to: Rax,
+			from: Rcx,
+		}),
+	)
+	expect agrees(
+		"sub r64, r64",
+		Alu({
+			operation: Sub,
+			to: Rcx,
+			from: Rdx,
+		}),
+	)
+	expect agrees(
+		"xor r64, r64",
+		Alu({
+			operation: Xor,
+			to: Rdi,
+			from: Rdi,
+		}),
+	)
+	expect agrees(
+		"cmp r64, r64",
+		Alu({
+			operation: Cmp,
+			to: R8,
+			from: R9,
+		}),
+	)
+	expect agrees(
+		"add r64, imm8",
+		AluImm({
+			operation: Add,
+			to: Rsp,
+			value: 8,
+		}),
+	)
+	expect agrees(
+		"or r64, imm8",
+		AluImm({
+			operation: Or,
+			to: Rdx,
+			value: 1,
+		}),
+	)
+	expect agrees(
+		"and r64, imm8",
+		AluImm({
+			operation: And,
+			to: R9,
+			value: 127,
+		}),
+	)
+	expect agrees(
+		"sub r64, imm8",
+		AluImm({
+			operation: Sub,
+			to: Rsp,
+			value: -128,
+		}),
+	)
+	expect agrees(
+		"xor r64, imm8",
+		AluImm({
+			operation: Xor,
+			to: Rbx,
+			value: -1,
+		}),
+	)
+	expect agrees(
+		"cmp r64, imm8",
+		AluImm({
+			operation: Cmp,
+			to: Rax,
+			value: -1,
+		}),
+	)
+	expect agrees(
+		"add r64, imm32",
+		AluImm({
+			operation: Add,
+			to: Rax,
+			value: 128,
+		}),
+	)
+	expect agrees(
+		"or r64, imm32",
+		AluImm({
+			operation: Or,
+			to: Rdx,
+			value: 128,
+		}),
+	)
+	expect agrees(
+		"and r64, imm32",
+		AluImm({
+			operation: And,
+			to: R11,
+			value: 0x7FFFFFFF,
+		}),
+	)
+	expect agrees(
+		"sub r64, imm32",
+		AluImm({
+			operation: Sub,
+			to: Rsp,
+			value: 4096,
+		}),
+	)
+	expect agrees(
+		"xor r64, imm32",
+		AluImm({
+			operation: Xor,
+			to: Rbx,
+			value: -129,
+		}),
+	)
+	expect agrees(
+		"cmp r64, imm32",
+		AluImm({
+			operation: Cmp,
+			to: R14,
+			value: 1000,
+		}),
+	)
 	expect agrees("imul r64, r64", Imul({ to: R8, from: R15 }))
 	expect agrees("bsr r64, r64", Bsr({ to: R9, from: Rax }))
 	expect agrees("imul r64", ImulWide(R8))
@@ -337,9 +570,30 @@ InstructionTable :: [].{
 	expect agrees("movzx r64, m8", MovzxByteLoad({ to: Rdx, from: at_index(Rsi, R8, 8) }))
 	expect agrees("rep movsb", RepMovsb)
 	expect agrees("test r64, r64", Test({ left: R12, right: Rcx }))
-	expect agrees("shl r64, imm8", Shift({ operation: Shl, reg: Rax, count: 3 }))
-	expect agrees("shr r64, imm8", Shift({ operation: Shr, reg: Rcx, count: 48 }))
-	expect agrees("sar r64, imm8", Shift({ operation: Sar, reg: R11, count: 63 }))
+	expect agrees(
+		"shl r64, imm8",
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 3,
+		}),
+	)
+	expect agrees(
+		"shr r64, imm8",
+		Shift({
+			operation: Shr,
+			reg: Rcx,
+			count: 48,
+		}),
+	)
+	expect agrees(
+		"sar r64, imm8",
+		Shift({
+			operation: Sar,
+			reg: R11,
+			count: 63,
+		}),
+	)
 	expect agrees("shl r64, cl", ShiftCl({ operation: Shl, reg: Rax }))
 	expect agrees("shr r64, cl", ShiftCl({ operation: Shr, reg: R10 }))
 	expect agrees("sar r64, cl", ShiftCl({ operation: Sar, reg: Rax }))
@@ -355,14 +609,56 @@ InstructionTable :: [].{
 	expect agrees("ret", Ret)
 	expect agrees("syscall", Syscall)
 	expect agrees("movsd xmm, xmm", MovsdRegReg({ to: Xmm8, from: Xmm1 }))
-	expect agrees("cmovcc r64, r64", Cmov({ condition: A, to: R9, from: R10 }))
+	expect agrees(
+		"cmovcc r64, r64",
+		Cmov({
+			condition: A,
+			to: R9,
+			from: R10,
+		}),
+	)
 	expect agrees("movsd xmm, m64", MovsdLoad({ to: Xmm0, from: at_base(Rbp, 0) }))
 	expect agrees("movsd m64, xmm", MovsdStore({ to: at_base(Rbx, 200), from: Xmm9 }))
-	expect agrees("addsd xmm, xmm", Sse({ operation: Addsd, to: Xmm0, from: Xmm1 }))
-	expect agrees("subsd xmm, xmm", Sse({ operation: Subsd, to: Xmm0, from: Xmm1 }))
-	expect agrees("mulsd xmm, xmm", Sse({ operation: Mulsd, to: Xmm3, from: Xmm4 }))
-	expect agrees("divsd xmm, xmm", Sse({ operation: Divsd, to: Xmm2, from: Xmm15 }))
-	expect agrees("sqrtsd xmm, xmm", Sse({ operation: Sqrtsd, to: Xmm1, from: Xmm8 }))
+	expect agrees(
+		"addsd xmm, xmm",
+		Sse({
+			operation: Addsd,
+			to: Xmm0,
+			from: Xmm1,
+		}),
+	)
+	expect agrees(
+		"subsd xmm, xmm",
+		Sse({
+			operation: Subsd,
+			to: Xmm0,
+			from: Xmm1,
+		}),
+	)
+	expect agrees(
+		"mulsd xmm, xmm",
+		Sse({
+			operation: Mulsd,
+			to: Xmm3,
+			from: Xmm4,
+		}),
+	)
+	expect agrees(
+		"divsd xmm, xmm",
+		Sse({
+			operation: Divsd,
+			to: Xmm2,
+			from: Xmm15,
+		}),
+	)
+	expect agrees(
+		"sqrtsd xmm, xmm",
+		Sse({
+			operation: Sqrtsd,
+			to: Xmm1,
+			from: Xmm8,
+		}),
+	)
 	expect agrees("ucomisd xmm, xmm", Ucomisd({ left: Xmm0, right: Xmm1 }))
 	expect agrees("cvtsi2sd xmm, r64", Cvtsi2sd({ to: Xmm9, from: R10 }))
 	expect agrees("cvttsd2si r64, xmm", Cvttsd2si({ to: Rax, from: Xmm0 }))
@@ -376,7 +672,14 @@ InstructionTable :: [].{
 	expect !agrees("div r64", Div32(Rcx))
 	expect !agrees("neg r64", Not(Rax))
 	expect !agrees("mov r64, m64", MovRegReg({ to: Rax, from: Rbx }))
-	expect !agrees("add r64, imm32", AluImm({ operation: Add, to: Rax, value: 1 }))
+	expect !agrees(
+		"add r64, imm32",
+		AluImm({
+			operation: Add,
+			to: Rax,
+			value: 1,
+		}),
+	)
 
 	# Each form's flag effects name only status flags, each at most once.
 	expect InstructionTable.forms.all(|form| honest_flags(form.writes))
@@ -420,16 +723,28 @@ arithmetic = { written: status_flags, undefined: [], may_keep: [] }
 ## `and`, `or`, `xor` and `test`: OF and CF cleared, SF, ZF and PF from the
 ## result, AF undefined.
 logical : InstructionTable.FlagWrites
-logical = { written: [Carry, Parity, Zero, Sign, Overflow], undefined: [Adjust], may_keep: [] }
+logical = {
+	written: [Carry, Parity, Zero, Sign, Overflow],
+	undefined: [Adjust],
+	may_keep: [],
+}
 
 ## `imul`, both forms: CF and OF say whether the product fit, and SF, ZF, AF
 ## and PF are undefined.
 multiplying : InstructionTable.FlagWrites
-multiplying = { written: [Carry, Overflow], undefined: [Parity, Adjust, Zero, Sign], may_keep: [] }
+multiplying = {
+	written: [Carry, Overflow],
+	undefined: [Parity, Adjust, Zero, Sign],
+	may_keep: [],
+}
 
 ## `bsr`: ZF says whether the source was 0; the rest are undefined.
 bit_scanning : InstructionTable.FlagWrites
-bit_scanning = { written: [Zero], undefined: [Carry, Parity, Adjust, Sign, Overflow], may_keep: [] }
+bit_scanning = {
+	written: [Zero],
+	undefined: [Carry, Parity, Adjust, Sign, Overflow],
+	may_keep: [],
+}
 
 ## `div` and `idiv`: all six undefined.
 dividing : InstructionTable.FlagWrites
@@ -441,7 +756,11 @@ dividing = { written: [], undefined: status_flags, may_keep: [] }
 ## both are undefined. By an immediate the count is in the bytes, so a reader
 ## of them can tell; by `cl` it cannot.
 shifting : InstructionTable.FlagWrites
-shifting = { written: [], undefined: [Adjust, Overflow], may_keep: [Carry, Parity, Zero, Sign] }
+shifting = {
+	written: [],
+	undefined: [Adjust, Overflow],
+	may_keep: [Carry, Parity, Zero, Sign],
+}
 
 ## `div`'s, `idiv`'s and `div r32`'s rdx:rax (edx:eax), read and written.
 rdx_rax : InstructionTable.Implicit
@@ -518,7 +837,11 @@ by_digit = |opcode, digit| { ..opcode_only(opcode), modrm: Digit(digit) }
 
 ## A jump or a call: the opcode and a rel32.
 relative : List(U8) -> InstructionTable.Shape
-relative = |opcode| { ..opcode_only(opcode), rex_w: W0, immediate: Rel32 }
+relative = |opcode| {
+	..opcode_only(opcode),
+	rex_w: W0,
+	immediate: Rel32,
+}
 
 ## An SSE2 form between doubles: a mandatory prefix, `opcode /r`, no REX.W.
 sse2 : List(U8), List(U8) -> InstructionTable.Shape
@@ -529,10 +852,38 @@ sse2 = |prefix, opcode| { ..by_register(opcode), prefix, rex_w: W0 }
 ## /digit`) or 32 (`81 /digit`).
 alu_forms : List(InstructionTable.Form)
 alu_forms = {
-	operations = [("add", 0, arithmetic), ("or", 1, logical), ("and", 4, logical), ("sub", 5, arithmetic), ("xor", 6, logical), ("cmp", 7, arithmetic)]
-	registers = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Register64], flags, encoding: by_register([digit * 8 + 1]) }))
-	bytes = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Immediate8], flags, encoding: { ..by_digit([0x83], digit), immediate: Imm8 } }))
-	words = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Immediate32], flags, encoding: { ..by_digit([0x81], digit), immediate: Imm32 } }))
+	operations = [
+		("add", 0, arithmetic),
+		("or", 1, logical),
+		("and", 4, logical),
+		("sub", 5, arithmetic),
+		("xor", 6, logical),
+		("cmp", 7, arithmetic),
+	]
+	registers = operations.map(
+		|(mnemonic, digit, flags)| flagging({
+			mnemonic,
+			operands: [Register64, Register64],
+			flags,
+			encoding: by_register([digit * 8 + 1]),
+		}),
+	)
+	bytes = operations.map(
+		|(mnemonic, digit, flags)| flagging({
+			mnemonic,
+			operands: [Register64, Immediate8],
+			flags,
+			encoding: { ..by_digit([0x83], digit), immediate: Imm8 },
+		}),
+	)
+	words = operations.map(
+		|(mnemonic, digit, flags)| flagging({
+			mnemonic,
+			operands: [Register64, Immediate32],
+			flags,
+			encoding: { ..by_digit([0x81], digit), immediate: Imm32 },
+		}),
+	)
 	registers.concat(bytes).concat(words)
 }
 
@@ -540,9 +891,27 @@ alu_forms = {
 ## /digit`).
 shift_forms : List(InstructionTable.Form)
 shift_forms = {
-	operations = [("shl", 4), ("shr", 5), ("sar", 7)]
-	by_count = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Immediate8], flags: shifting, encoding: { ..by_digit([0xC1], digit), immediate: Imm8 } }))
-	by_cl = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, ClCount], flags: shifting, encoding: by_digit([0xD3], digit) }))
+	operations = [
+		("shl", 4),
+		("shr", 5),
+		("sar", 7),
+	]
+	by_count = operations.map(
+		|(mnemonic, digit)| flagging({
+			mnemonic,
+			operands: [Register64, Immediate8],
+			flags: shifting,
+			encoding: { ..by_digit([0xC1], digit), immediate: Imm8 },
+		}),
+	)
+	by_cl = operations.map(
+		|(mnemonic, digit)| flagging({
+			mnemonic,
+			operands: [Register64, ClCount],
+			flags: shifting,
+			encoding: by_digit([0xD3], digit),
+		}),
+	)
 	by_count.concat(by_cl)
 }
 
@@ -651,7 +1020,10 @@ modrm_size = |{ form, bytes, digit }| {
 agrees : Str, X86.Instruction -> Bool
 agrees = |form_name, instruction| {
 	form = InstructionTable.form_of(instruction)
-	InstructionTable.name(form) == form_name and InstructionTable.fits(form, X86.instruction_bytes(instruction))
+	InstructionTable.name(form) == form_name and InstructionTable.fits(
+		form,
+		X86.instruction_bytes(instruction),
+	)
 }
 
 ## Where `forms` holds an instruction's form. The expects' `agrees` holds

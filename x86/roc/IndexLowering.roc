@@ -327,8 +327,14 @@ IndexLowering :: [].{
 			}
 		sides = (checked.origins.get(count - 2), checked.origins.get(count - 1))
 		proved = match (instruction, sides) {
-			(Binary(Less, _), (Ok(Local(index)), Ok(Length(array)))) if not_negative(1) => Ok((array, index))
-			(Binary(Greater, _), (Ok(Length(array)), Ok(Local(index)))) if not_negative(0) => Ok((array, index))
+			(
+				Binary(Less, _),
+				(Ok(Local(index)), Ok(Length(array))),
+			) if not_negative(1) => Ok((array, index))
+			(
+				Binary(Greater, _),
+				(Ok(Length(array)), Ok(Local(index))),
+			) if not_negative(0) => Ok((array, index))
 			_ => Err(NoProof)
 		}
 		match proved {
@@ -868,7 +874,11 @@ tested_by = |{ operator, kind, swapped }| {
 				[
 					(LoadLocal(1), [], 1),
 					(LoadLocal(0), [kind], 2),
-					(GetProperty("length", at), [kind, Numbers], 2),
+					(
+						GetProperty("length", at),
+						[kind, Numbers],
+						2,
+					),
 				],
 				[kind, length],
 			)
@@ -887,11 +897,53 @@ expect {
 	# sides swapped prove nothing.
 	counter = Integer({ low: 0, high: 99 })
 	in_range = |checked| checked.slots_in_range.contains((0, 1))
-	in_range(tested_by({ operator: Less, kind: counter, swapped: False }))
-		and in_range(tested_by({ operator: Greater, kind: counter, swapped: True }))
-		and !in_range(tested_by({ operator: Less, kind: Integer({ low: -1, high: 99 }), swapped: False }))
-		and !in_range(tested_by({ operator: Less, kind: Number, swapped: False }))
-		and !in_range(tested_by({ operator: LessOrEqual, kind: counter, swapped: False }))
-		and !in_range(tested_by({ operator: Greater, kind: counter, swapped: False }))
-		and !in_range(tested_by({ operator: Less, kind: counter, swapped: True }))
+	in_range(
+		tested_by({
+			operator: Less,
+			kind: counter,
+			swapped: False,
+		}),
+	)
+		and in_range(
+			tested_by({
+				operator: Greater,
+				kind: counter,
+				swapped: True,
+			}),
+		)
+		and !in_range(
+			tested_by({
+				operator: Less,
+				kind: Integer({ low: -1, high: 99 }),
+				swapped: False,
+			}),
+		)
+		and !in_range(
+			tested_by({
+				operator: Less,
+				kind: Number,
+				swapped: False,
+			}),
+		)
+		and !in_range(
+			tested_by({
+				operator: LessOrEqual,
+				kind: counter,
+				swapped: False,
+			}),
+		)
+		and !in_range(
+			tested_by({
+				operator: Greater,
+				kind: counter,
+				swapped: False,
+			}),
+		)
+		and !in_range(
+			tested_by({
+				operator: Less,
+				kind: counter,
+				swapped: True,
+			}),
+		)
 }

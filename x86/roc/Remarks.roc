@@ -125,29 +125,87 @@ Remarks :: [].{
 	## The counter's dynamic count for the place, joined after the run.
 	Count : [Counted(U64), Uncounted]
 
-	Outcome(applied, declined, missed) : [Applied(applied), Declined(declined), Missed(missed)]
+	Outcome(applied, declined, missed) : [
+		Applied(applied),
+		Declined(declined),
+		Missed(missed),
+	]
 
 	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
 		## An item read's or write's test, taken out or kept.
-		Bounds({ check : Remarks.BoundsCheck, outcome : Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed) }),
+		Bounds(
+			{
+				check : Remarks.BoundsCheck,
+				outcome : Remarks.Outcome(
+					Remarks.BoundsApplied,
+					Remarks.BoundsDeclined,
+					Remarks.BoundsMissed,
+				),
+			},
+		),
 
 		## A direct call of the function `callee`, put in line or not.
-		Inlining({ callee : U64, outcome : Remarks.Outcome(Remarks.InliningApplied, Remarks.InliningDeclined, Remarks.InliningMissed) }),
+		Inlining(
+			{
+				callee : U64,
+				outcome : Remarks.Outcome(
+					Remarks.InliningApplied,
+					Remarks.InliningDeclined,
+					Remarks.InliningMissed,
+				),
+			},
+		),
 
 		## A loop's array or field fact, kept out of its trips or not.
-		Invariants({ kept : Remarks.Kept, outcome : Remarks.Outcome(Remarks.InvariantsApplied, Remarks.InvariantsDeclined, Remarks.InvariantsMissed) }),
+		Invariants(
+			{
+				kept : Remarks.Kept,
+				outcome : Remarks.Outcome(
+					Remarks.InvariantsApplied,
+					Remarks.InvariantsDeclined,
+					Remarks.InvariantsMissed,
+				),
+			},
+		),
 
 		## A frame place's load made a move, or its store dropped.
-		FrameValues({ trim : Remarks.Trim, outcome : Remarks.Outcome(Remarks.FrameApplied, Remarks.FrameDeclined, Remarks.FrameMissed) }),
+		FrameValues(
+			{
+				trim : Remarks.Trim,
+				outcome : Remarks.Outcome(
+					Remarks.FrameApplied,
+					Remarks.FrameDeclined,
+					Remarks.FrameMissed,
+				),
+			},
+		),
 
 		## The frame place at `rbp - offset` kept in a register.
-		Registers({ offset : U64, outcome : Remarks.Outcome(Remarks.RegistersApplied, Remarks.RegistersDeclined, Remarks.RegistersMissed) }),
+		Registers(
+			{
+				offset : U64,
+				outcome : Remarks.Outcome(
+					Remarks.RegistersApplied,
+					Remarks.RegistersDeclined,
+					Remarks.RegistersMissed,
+				),
+			},
+		),
 
 		## A slot's kind kept at a loop's head, not widened.
-		Widening({ slot : U64, outcome : Remarks.Outcome(Remarks.WideningApplied, Remarks.WideningDeclined, Remarks.WideningMissed) }),
+		Widening(
+			{
+				slot : U64,
+				outcome : Remarks.Outcome(
+					Remarks.WideningApplied,
+					Remarks.WideningDeclined,
+					Remarks.WideningMissed,
+				),
+			},
+		),
 	]
 
 	## IndexLowering's three tests (`item_address_items`).
@@ -243,12 +301,7 @@ Remarks :: [].{
 
 	FrameDeclined : []
 
-	FrameMissed : [
-		ProgramHasTry,
-		FrameAddressTaken,
-		PlaceNotTracked,
-		LabelReachedFromOutside,
-	]
+	FrameMissed : [ProgramHasTry, FrameAddressTaken, PlaceNotTracked, LabelReachedFromOutside]
 
 	## Chosen as an innermost loop's carried place, or by its count of moves.
 	RegistersApplied : [LoopCarried, Busiest]
@@ -261,11 +314,7 @@ Remarks :: [].{
 		NoLoopAndCalls,
 	]
 
-	RegistersMissed : [
-		ProgramHasTry,
-		PlaceNotPlainMove,
-		RbpNamedOtherwise,
-	]
+	RegistersMissed : [ProgramHasTry, PlaceNotPlainMove, RbpNamedOtherwise]
 
 	## The kind settled as it was, or an `Integer`'s range at a threshold.
 	WideningApplied : [Settled, AtThreshold]
@@ -356,7 +405,17 @@ Remarks :: [].{
 	remark_of = |text| {
 		bad = Err(BadRemark(text))
 		match text.split_on(" ") {
-			[pass_text, label_text, source_text, inlined_text, subject, outcome, saved_text, budget_text, count_text] => {
+			[
+				pass_text,
+				label_text,
+				source_text,
+				inlined_text,
+				subject,
+				outcome,
+				saved_text,
+				budget_text,
+				count_text,
+			] => {
 				fields = (
 					place_of(label_text, source_text, inlined_text),
 					act_of(pass_text, subject, outcome),
@@ -365,7 +424,13 @@ Remarks :: [].{
 					count_of(count_text),
 				)
 				match fields {
-					(Ok(place), Ok(act), Ok(saved), Ok(budget), Ok(count)) => Ok({ place, act, saved, budget, count })
+					(
+						Ok(place),
+						Ok(act),
+						Ok(saved),
+						Ok(budget),
+						Ok(count),
+					) => Ok({ place, act, saved, budget, count })
 					_ => bad
 				}
 			}
@@ -450,9 +515,21 @@ outcome_word = |outcome, words|
 outcome_of : Str, Words(a, d, m) -> Try(Remarks.Outcome(a, d, m), [NoWord])
 outcome_of = |text, words|
 	match text.split_on(":") {
-		["applied", word] => tag_of(words.applied, words.applied_word, word).map_ok(|how| Applied(how))
-		["declined", word] => tag_of(words.declined, words.declined_word, word).map_ok(|reason| Declined(reason))
-		["missed", word] => tag_of(words.missed, words.missed_word, word).map_ok(|reason| Missed(reason))
+		["applied", word] => tag_of(
+			words.applied,
+			words.applied_word,
+			word,
+		).map_ok(|how| Applied(how))
+		["declined", word] => tag_of(
+			words.declined,
+			words.declined_word,
+			word,
+		).map_ok(|reason| Declined(reason))
+		["missed", word] => tag_of(
+			words.missed,
+			words.missed_word,
+			word,
+		).map_ok(|reason| Missed(reason))
 		_ => Err(NoWord)
 	}
 
@@ -466,7 +543,10 @@ act_words : Remarks.Act -> (Str, Str)
 act_words = |act|
 	match act {
 		Bounds({ check, outcome }) => (check_word(check), outcome_word(outcome, bounds_words))
-		Inlining({ callee, outcome }) => ("inline-call:${callee.to_str()}", outcome_word(outcome, inlining_words))
+		Inlining({ callee, outcome }) => (
+			"inline-call:${callee.to_str()}",
+			outcome_word(outcome, inlining_words),
+		)
 		Invariants({ kept, outcome }) => {
 			subject = match kept {
 				KeptArray({ slot }) => "kept-array:${slot.to_str()}"
@@ -481,8 +561,14 @@ act_words = |act|
 			}
 			(subject, outcome_word(outcome, frame_words))
 		}
-		Registers({ offset, outcome }) => ("promote:${offset.to_str()}", outcome_word(outcome, registers_words))
-		Widening({ slot, outcome }) => ("keep-kind:${slot.to_str()}", outcome_word(outcome, widening_words))
+		Registers({ offset, outcome }) => (
+			"promote:${offset.to_str()}",
+			outcome_word(outcome, registers_words),
+		)
+		Widening({ slot, outcome }) => (
+			"keep-kind:${slot.to_str()}",
+			outcome_word(outcome, widening_words),
+		)
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -549,7 +635,10 @@ place_of = |label_text, source_text, inlined_text| {
 	}?
 	inlined = match inlined_text.split_on(":") {
 		["direct"] => Ok(Direct)
-		["from", callee_text] => U64.from_str(callee_text).map_ok(|callee| From(callee)).map_err(|_| NoWord)
+		[
+			"from",
+			callee_text,
+		] => U64.from_str(callee_text).map_ok(|callee| From(callee)).map_err(|_| NoWord)
 		_ => Err(NoWord)
 	}?
 	match label_text.split_on("_") {
@@ -560,7 +649,12 @@ place_of = |label_text, source_text, inlined_text| {
 		["code", function_text, at_text] => {
 			function = U64.from_str(function_text).map_err(|_| NoWord)?
 			at = U64.from_str(at_text).map_err(|_| NoWord)?
-			Ok({ function, at: Instruction(at), source, inlined })
+			Ok({
+				function,
+				at: Instruction(at),
+				source,
+				inlined,
+			})
 		}
 		_ => Err(NoWord)
 	}
@@ -621,7 +715,14 @@ bounds_words = {
 		},
 	declined: [],
 	declined_word: never_word,
-	missed: [ReceiverNotArray, IndexNotNumber, KindsUntested, ReceiverNotFromSlot, IndexNotFromSlot, NoProof],
+	missed: [
+		ReceiverNotArray,
+		IndexNotNumber,
+		KindsUntested,
+		ReceiverNotFromSlot,
+		IndexNotFromSlot,
+		NoProof,
+	],
 	missed_word: |reason|
 		match reason {
 			ReceiverNotArray => "receiver-not-array"
@@ -673,7 +774,11 @@ inlining_words = {
 		},
 }
 
-invariants_words : Words(Remarks.InvariantsApplied, Remarks.InvariantsDeclined, Remarks.InvariantsMissed)
+invariants_words : Words(
+	Remarks.InvariantsApplied,
+	Remarks.InvariantsDeclined,
+	Remarks.InvariantsMissed,
+)
 invariants_words = {
 	applied: [AtPreheader],
 	applied_word: |how|
@@ -725,7 +830,11 @@ frame_words = {
 		},
 }
 
-registers_words : Words(Remarks.RegistersApplied, Remarks.RegistersDeclined, Remarks.RegistersMissed)
+registers_words : Words(
+	Remarks.RegistersApplied,
+	Remarks.RegistersDeclined,
+	Remarks.RegistersMissed,
+)
 registers_words = {
 	applied: [LoopCarried, Busiest],
 	applied_word: |how|
@@ -762,7 +871,13 @@ widening_words = {
 			WideningsExhausted => "widenings-exhausted"
 			ThresholdWalksExhausted => "threshold-walks-exhausted"
 		},
-	missed: [ProgramHasTry, MetOtherKind, RangeGrewPastThresholds, ComparedWithDouble, CapturedInCell],
+	missed: [
+		ProgramHasTry,
+		MetOtherKind,
+		RangeGrewPastThresholds,
+		ComparedWithDouble,
+		CapturedInCell,
+	],
 	missed_word: |reason|
 		match reason {
 			ProgramHasTry => "program-has-try"
@@ -797,9 +912,20 @@ outcome_words_round_trip = |words|
 		and words_round_trip(words.missed, words.missed_word)
 
 # A bounds remark at instruction `at` of function 3, line 4, column 12.
-bounds_remark : U64, Remarks.BoundsCheck, Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed) -> Remarks.Remark
+bounds_remark : U64,
+Remarks.BoundsCheck,
+Remarks.Outcome(
+	Remarks.BoundsApplied,
+	Remarks.BoundsDeclined,
+	Remarks.BoundsMissed,
+) -> Remarks.Remark
 bounds_remark = |at, check, outcome| {
-	place: { function: 3, at: Instruction(at), source: At({ line: 4, column: 12 }), inlined: Direct },
+	place: {
+		function: 3,
+		at: Instruction(at),
+		source: At({ line: 4, column: 12 }),
+		inlined: Direct,
+	},
 	act: Bounds({ check, outcome }),
 	saved: 3,
 	budget: NoBudget,
@@ -823,7 +949,12 @@ expect {
 # An inlining refused by its growth cap, a function's whole place, no line.
 expect {
 	remark = {
-		place: { function: 2, at: Function, source: Unknown, inlined: Direct },
+		place: {
+			function: 2,
+			at: Function,
+			source: Unknown,
+			inlined: Direct,
+		},
 		act: Inlining({ callee: 5, outcome: Declined(OverGrowthCap) }),
 		saved: 0,
 		budget: Budget({ used: 300, most: 256 }),
@@ -837,14 +968,27 @@ expect {
 # dropped store, round trip.
 expect {
 	kept = {
-		place: { function: 0, at: Instruction(9), source: Unknown, inlined: From(6) },
-		act: Invariants({ kept: KeptField({ slot: 4, entry: 2 }), outcome: Missed(LoopWritesSlot) }),
+		place: {
+			function: 0,
+			at: Instruction(9),
+			source: Unknown,
+			inlined: From(6),
+		},
+		act: Invariants({
+			kept: KeptField({ slot: 4, entry: 2 }),
+			outcome: Missed(LoopWritesSlot),
+		}),
 		saved: 14,
 		budget: NoBudget,
 		count: Uncounted,
 	}
 	dropped = {
-		place: { function: 1, at: Function, source: Unknown, inlined: Direct },
+		place: {
+			function: 1,
+			at: Function,
+			source: Unknown,
+			inlined: Direct,
+		},
 		act: FrameValues({ trim: DropStore({ offset: 472 }), outcome: Applied(Trimmed) }),
 		saved: 1,
 		budget: NoBudget,
@@ -857,7 +1001,12 @@ expect {
 # A golden is sorted by function, then place (the whole first), then pass.
 expect {
 	whole = {
-		place: { function: 3, at: Function, source: Unknown, inlined: Direct },
+		place: {
+			function: 3,
+			at: Function,
+			source: Unknown,
+			inlined: Direct,
+		},
 		act: Registers({ offset: 16, outcome: Applied(LoopCarried) }),
 		saved: 2,
 		budget: NoBudget,
@@ -865,9 +1014,20 @@ expect {
 	}
 	late = bounds_remark(21, InRange, Missed(NoProof))
 	early = bounds_remark(17, ArrayTag, Applied(ByKind))
-	first = { ..bounds_remark(40, Whole, Applied(ByKind)), place: { function: 1, at: Instruction(40), source: Unknown, inlined: Direct } }
+	first = {
+		..bounds_remark(40, Whole, Applied(ByKind)),
+		place: {
+			function: 1,
+			at: Instruction(40),
+			source: Unknown,
+			inlined: Direct,
+		},
+	}
 	Remarks.text_of([late, whole, early, first])
-		== Str.join_with([first, whole, early, late].map(|remark| "${Remarks.line_of(remark)}\n"), "")
+		== Str.join_with(
+			[first, whole, early, late].map(|remark| "${Remarks.line_of(remark)}\n"),
+			"",
+		)
 }
 
 # Every tag's word is its own and reads back as it.

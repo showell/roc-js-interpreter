@@ -269,10 +269,7 @@ RuntimeBuilders :: [].{
 expect {
 	# Both labels over a stop's code are stops; one over other code isn't.
 	stops = RuntimeBuilders.stop_labels(
-		[
-			Emit.mark("a"),
-			Emit.mark("b"),
-		]
+		[Emit.mark("a"), Emit.mark("b")]
 			.concat(RuntimeBuilders.stopping_items("text"))
 			.concat([Emit.mark("c"), Emit.ret]),
 	)

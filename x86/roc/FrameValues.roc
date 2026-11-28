@@ -811,14 +811,24 @@ settle_labels = |statements, { marked, jumped, stops }| {
 						Err(NotPlain) => {
 							$live = live_before_flow(
 								statement,
-								{ after: $live, labels: $labels, marked, stops },
+								{
+									after: $live,
+									labels: $labels,
+									marked,
+									stops,
+								},
 							)
 						}
 					}
 				_ => {
 					$live = live_before_flow(
 						statement,
-						{ after: $live, labels: $labels, marked, stops },
+						{
+							after: $live,
+							labels: $labels,
+							marked,
+							stops,
+						},
 					)
 				}
 			}
@@ -870,7 +880,12 @@ drop_dead_stores = |statements, stops| {
 						$kept = $kept.append(statement)
 						$live = live_before_flow(
 							statement,
-							{ after: $live, labels, marked: $marked, stops },
+							{
+								after: $live,
+								labels,
+								marked: $marked,
+								stops,
+							},
 						)
 					}
 				}
@@ -881,7 +896,12 @@ drop_dead_stores = |statements, stops| {
 				$kept = $kept.append(statement)
 				$live = live_before_flow(
 					statement,
-					{ after: $live, labels, marked: $marked, stops },
+					{
+						after: $live,
+						labels,
+						marked: $marked,
+						stops,
+					},
 				)
 			}
 		}
