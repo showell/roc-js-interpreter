@@ -13,7 +13,7 @@ const VARS = 4000;
 const DECIDED = 7;
 const LEVELS = 40;
 const LEARNT = 12;
-const CONFLICTS = 60000;
+const CONFLICTS = 280000;
 
 const none = 0;
 const size_mask = 268435455;

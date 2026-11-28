@@ -13,8 +13,9 @@
 // search's do. No clause is learnt. sat_watch.roc is its twin.
 const VARS = 300;
 const RATIO = 5;
-const DECISIONS = 200000;
+const DECISIONS = 280000;
 const BACKJUMP = 2;
+const FLIP = 8;
 
 const unassigned = 0;
 const true_val = 1;
@@ -174,8 +175,15 @@ function next_seed(seed) {
   return (seed * 75 + 74) % 65537;
 }
 
+// The planted assignment's sign of variable v: every clause holds a literal
+// it makes true, so the formula is satisfiable.
+function planted(v) {
+  return ((v * 37) >> 2) & 1;
+}
+
 // A random 3-SAT formula: three distinct variables a clause, each signed by
-// the seed, stored and watched as sat.js's learn does.
+// the seed (the third by the planted assignment when the first two miss
+// it), stored and watched as sat.js's learn does.
 function formula(st, clauses) {
   const arena = st.arena;
   let seed = 12345;
@@ -187,12 +195,16 @@ function formula(st, clauses) {
     seed = next_seed(seed);
     let d = seed % VARS;
     while (d === a || d === b) d = (d + 1) % VARS;
+    const sa = (seed >> 3) & 1;
+    const sb = (seed >> 5) & 1;
+    let sd = (seed >> 7) & 1;
+    if (sa !== planted(a) && sb !== planted(b)) sd = planted(d);
     const cref = arena.length;
     arena.push(3);
     arena.push(0);
-    arena.push(2 * a + ((seed >> 3) & 1));
-    arena.push(2 * b + ((seed >> 5) & 1));
-    arena.push(2 * d + ((seed >> 7) & 1));
+    arena.push(2 * a + sa);
+    arena.push(2 * b + sb);
+    arena.push(2 * d + sd);
     push_watch(st, arena[cref + 2] ^ 1, arena[cref + 3], cref);
     push_watch(st, arena[cref + 3] ^ 1, arena[cref + 2], cref);
   }
@@ -216,6 +228,7 @@ function main() {
     qhead: 0,
     propagations: 0,
   };
+  for (let v = 0; v < VARS; v++) st.phase[v] = planted(v);
   formula(st, RATIO * VARS);
   let seed = 777;
   let v = 0;
@@ -226,7 +239,7 @@ function main() {
     while (st.value[2 * v] !== unassigned) v = (v + 1) % VARS;
     seed = next_seed(seed);
     let sign = st.phase[v];
-    if (seed % 8 === 0) sign = sign ^ 1;
+    if (seed % FLIP === 0) sign = sign ^ 1;
     st.trail_lim[st.dl] = st.trail_len;
     st.dl = st.dl + 1;
     assign(st, 2 * v + sign, none, st.dl);

@@ -1,8 +1,11 @@
 # sat_redundant.roc: x86/kernels/sat_redundant.js in Roc, `st` a record of
 # lists handed through lit_redundant and back, its loops `var` and `while`,
-# so the shapes match. `1 << (lv & 31)` is a lookup in a list of the powers
-# of two, and `x >> 1` is `x // 2`. JavaScript's `&` takes its operands to 32
-# bits, so the abstraction of levels is taken modulo 2^32 here.
+# so the shapes match. The JS keeps sat.js's names; here they are spelled
+# out: the arena is `clause_words`, `min_clear` is `marked`, `stack` is
+# `pending`, a cref is a `clause`. `1 << (lv & 31)` is a lookup in a list
+# of the powers of two, and `x >> 1` is `x // 2`. JavaScript's `&` takes its
+# operands to 32 bits, so the abstraction of levels is taken modulo 2^32
+# here.
 # Each size comes from the command line, in the order of the JS file's
 # `const` lines, so nothing of the work is known when Roc compiles it: Roc
 # runs at compile time any call whose arguments are all known then.
@@ -25,142 +28,215 @@ item_at = |items, place|
 		Err(_) => crash "no item at ${place.to_str()}"
 	}
 
-item_set : List(U64), U64, U64 -> List(U64)
-item_set = |items, place, item| items.set(place, item) ?? crash "no item to set at ${place.to_str()}"
+## An item written at its place, which must be in the list.
+Put : { place : U64, item : U64 }
 
-Graph : { arena : List(U64), level : List(U64), reason : List(U64), seen : List(U64), stack : List(U64), powers : List(U64) }
+item_put : List(U64), Put -> List(U64)
+item_put = |items, put| items.set(
+	put.place,
+	put.item,
+) ?? crash "no item to set at ${put.place.to_str()}"
+
+Graph : {
+	clause_words : List(U64),
+	levels : List(U64),
+	reasons : List(U64),
+	seen_marks : List(U64),
+	pending : List(U64),
+	powers : List(U64),
+}
+
+## One test: the variables marked so far this conflict, the literal tested
+## and the abstraction of the learnt clause's levels.
+Test : {
+	marked : List(U64),
+	candidate : U64,
+	abstract_levels : U64,
+}
 
 ## lit_redundant's answer: the state, the variables marked on the way, and
 ## the verdict.
-Walked : { st : Graph, min_clear : List(U64), redundant : Bool }
+Walked : {
+	state : Graph,
+	marked : List(U64),
+	redundant : Bool,
+}
 
-lit_redundant : Graph, List(U64), U64, U64 -> Walked
-lit_redundant = |st, min_clear, candidate, abstract_levels| {
-	{ arena, level, reason, seen, stack, powers } = st
-	var $seen = seen
-	var $min_clear = min_clear
-	top = $min_clear.len()
-	var $stack = stack.take_first(0).append(candidate)
-	var $i = 0
+lit_redundant : Graph, Test -> Walked
+lit_redundant = |state, test| {
+	{
+		clause_words,
+		levels,
+		reasons,
+		seen_marks,
+		pending,
+		powers,
+	} = state
+	var $seen_marks = seen_marks
+	var $marked = test.marked
+	top = $marked.len()
+	var $pending = pending.take_first(0).append(test.candidate)
+	var $next = 0
 	var $redundant = Bool.True
-	while $i < $stack.len() and $redundant {
-		p = item_at($stack, $i)
-		$i = $i + 1
-		c = item_at(reason, p // 2)
-		end = c + 2 + item_at(arena, c).bitwise_and(268435455)
-		var $k = c + 3
-		while $k < end and $redundant {
-			q = item_at(arena, $k)
-			v = q // 2
-			lv = item_at(level, v)
-			if item_at($seen, v) == 0 and lv > 0 {
-				r = item_at(reason, v)
-				if r != 0 and item_at(powers, lv.bitwise_and(31)).bitwise_and(abstract_levels) != 0 {
-					$seen = item_set($seen, v, 1)
-					$min_clear = $min_clear.append(v)
-					$stack = $stack.append(q)
+	while $next < $pending.len() and $redundant {
+		literal = item_at($pending, $next)
+		$next = $next + 1
+		clause = item_at(reasons, literal // 2)
+		end = clause + 2 + item_at(clause_words, clause).bitwise_and(268435455)
+		var $place = clause + 3
+		while $place < end and $redundant {
+			other = item_at(clause_words, $place)
+			variable = other // 2
+			variable_level = item_at(levels, variable)
+			if item_at($seen_marks, variable) == 0 and variable_level > 0 {
+				cause = item_at(reasons, variable)
+				level_bit = item_at(powers, variable_level.bitwise_and(31))
+				if cause != 0 and level_bit.bitwise_and(test.abstract_levels) != 0 {
+					$seen_marks = item_put($seen_marks, { place: variable, item: 1 })
+					$marked = $marked.append(variable)
+					$pending = $pending.append(other)
 				} else {
 					$redundant = Bool.False
 				}
 			}
-			$k = $k + 1
+			$place = $place + 1
 		}
 	}
 	if !$redundant {
-		var $j = top
-		while $j < $min_clear.len() {
-			$seen = item_set($seen, item_at($min_clear, $j), 0)
-			$j = $j + 1
+		var $cleared = top
+		while $cleared < $marked.len() {
+			$seen_marks = item_put($seen_marks, { place: item_at($marked, $cleared), item: 0 })
+			$cleared = $cleared + 1
 		}
 	}
-	{ st: { arena, level, reason, seen: $seen, stack: $stack, powers }, min_clear: $min_clear, redundant: $redundant }
+	{
+		state: {
+			clause_words,
+			levels,
+			reasons,
+			seen_marks: $seen_marks,
+			pending: $pending,
+			powers,
+		},
+		marked: $marked,
+		redundant: $redundant,
+	}
 }
 
+## The seed's next value, as the JS's next_seed gives it.
 next_seed : U64 -> U64
 next_seed = |seed| (seed * 75 + 74) % 65537
 
-main! = |arguments| {
-	vars = size_given(arguments, 0)
-	decided = size_given(arguments, 1)
-	levels = size_given(arguments, 2)
-	learnt_size = size_given(arguments, 3)
-	conflicts = size_given(arguments, 4)
-	var $arena = [0]
-	var $level = List.repeat(0, vars)
-	var $reason = List.repeat(0, vars)
+## The shape of the implication graph, from the command line.
+Shape : {
+	variable_count : U64,
+	decided : U64,
+	level_count : U64,
+}
+
+## The implication graph: a reason clause for each variable past the first
+## few that is no decision, its own literal first, then earlier variables'
+## negated literals, as a reason clause's are.
+graph : Shape -> Graph
+graph = |shape| {
+	{ variable_count, decided, level_count } = shape
+	var $words = [0]
+	var $levels = List.repeat(0, variable_count)
+	var $reasons = List.repeat(0, variable_count)
 	var $seed = 99
-	var $v = 0
-	while $v < vars {
-		$level = item_set($level, $v, 1 + ($v * levels) // vars)
+	var $variable = 0
+	while $variable < variable_count {
+		level = 1 + ($variable * level_count) // variable_count
+		$levels = item_put($levels, { place: $variable, item: level })
 		$seed = next_seed($seed)
-		if $v >= 8 and $seed % decided != 0 {
+		if $variable >= 8 and $seed % decided != 0 {
 			size = 2 + ($seed // 8) % 3
-			cref = $arena.len()
-			$arena = $arena.append(size).append(0).append(2 * $v)
-			var $t = 1
-			while $t < size {
+			clause = $words.len()
+			$words = $words.append(size).append(0).append(2 * $variable)
+			var $taken = 1
+			while $taken < size {
 				$seed = next_seed($seed)
 				back = 1 + $seed % 24
-				u = if $v > back {
-					$v - back
+				earlier = if $variable > back {
+					$variable - back
 				} else {
 					0
 				}
-				$arena = $arena.append(2 * u + 1)
-				$t = $t + 1
+				$words = $words.append(2 * earlier + 1)
+				$taken = $taken + 1
 			}
-			$reason = item_set($reason, $v, cref)
+			$reasons = item_put($reasons, { place: $variable, item: clause })
 		}
-		$v = $v + 1
+		$variable = $variable + 1
 	}
-	var $powers = []
-	var $b = 0
-	while $b < 32 {
-		$powers = $powers.append(if $b == 0 {
-			1
-		} else {
-			2 * item_at($powers, $b - 1)
-		})
-		$b = $b + 1
+	var $powers = [1]
+	while $powers.len() < 32 {
+		$powers = $powers.append(2 * item_at($powers, $powers.len() - 1))
 	}
-	var $st = { arena: $arena, level: $level, reason: $reason, seen: List.repeat(0, vars), stack: [], powers: $powers }
-	$seed = 31337
+	{
+		clause_words: $words,
+		levels: $levels,
+		reasons: $reasons,
+		seen_marks: List.repeat(0, variable_count),
+		pending: [],
+		powers: $powers,
+	}
+}
+
+main! = |arguments| {
+	variable_count = size_given(arguments, 0)
+	decided = size_given(arguments, 1)
+	level_count = size_given(arguments, 2)
+	learnt_size = size_given(arguments, 3)
+	conflicts = size_given(arguments, 4)
+	var $state = graph({ variable_count, decided, level_count })
+	var $seed = 31337
 	var $kept = 0
 	var $cleared = 0
-	var $n = 0
-	while $n < conflicts {
+	var $conflict = 0
+	while $conflict < conflicts {
 		var $learnt = []
-		var $t = 0
-		while $t < learnt_size {
+		var $tried = 0
+		while $tried < learnt_size {
 			$seed = next_seed($seed)
-			v = 8 + $seed % (vars - 8)
-			if item_at($st.seen, v) == 0 and item_at($st.reason, v) != 0 {
-				$st = { ..$st, seen: item_set($st.seen, v, 1) }
-				$learnt = $learnt.append(2 * v)
+			variable = 8 + $seed % (variable_count - 8)
+			fresh = item_at($state.seen_marks, variable) == 0
+			if fresh and item_at($state.reasons, variable) != 0 {
+				$state = {
+					..$state,
+					seen_marks: item_put($state.seen_marks, { place: variable, item: 1 }),
+				}
+				$learnt = $learnt.append(2 * variable)
 			}
-			$t = $t + 1
+			$tried = $tried + 1
 		}
 		$seed = next_seed($seed)
 		low = $seed.bitwise_or(next_seed($seed))
 		$seed = next_seed(next_seed($seed))
 		abstract_levels = ($seed.bitwise_or(next_seed($seed)) * 65536 + low) % 4294967296
-		var $min_clear = []
-		for lit in $learnt {
-			walked = lit_redundant($st, $min_clear, lit, abstract_levels)
-			$st = walked.st
-			$min_clear = walked.min_clear
+		var $marked = []
+		for candidate in $learnt {
+			walked = lit_redundant($state, { marked: $marked, candidate, abstract_levels })
+			$state = walked.state
+			$marked = walked.marked
 			if walked.redundant {
 				$kept = $kept + 1
 			}
 		}
-		for lit in $learnt {
-			$st = { ..$st, seen: item_set($st.seen, lit // 2, 0) }
+		for literal in $learnt {
+			$state = {
+				..$state,
+				seen_marks: item_put($state.seen_marks, { place: literal // 2, item: 0 }),
+			}
 		}
-		for v in $min_clear {
-			$st = { ..$st, seen: item_set($st.seen, v, 0) }
+		for variable in $marked {
+			$state = {
+				..$state,
+				seen_marks: item_put($state.seen_marks, { place: variable, item: 0 }),
+			}
 		}
-		$cleared = $cleared + $min_clear.len()
-		$n = $n + 1
+		$cleared = $cleared + $marked.len()
+		$conflict = $conflict + 1
 	}
 	echo!("${($kept * 100000 + $cleared).to_str()}\n")
 	Ok({})

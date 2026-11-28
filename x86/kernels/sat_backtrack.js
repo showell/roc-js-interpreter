@@ -9,9 +9,9 @@
 // The activities are fixed, sixteenths of whole numbers below a thousand.
 // sat_backtrack.roc is its twin.
 const VARS = 2000;
-const DECIDED = 4;
-const FOLLOWED = 15;
-const ROUNDS = 200000;
+const DECIDED = 2;
+const FOLLOWED = 47;
+const ROUNDS = 400000;
 
 const unassigned = 0;
 const absent = -1;

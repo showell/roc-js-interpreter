@@ -6,12 +6,14 @@
 // rocsat's rebuild does (a new pool of the zero seed, the tables zeroed;
 // sat.js truncates its pool instead, whose pops would be this kernel's
 // hottest loop) and PUSHES watches are pushed onto literals picked
-// pseudo-randomly among LITS, so a list ends a round about PUSHES / LITS long
-// and about one push in ten grows its block, as in the race. sat_push.roc
+// pseudo-randomly among LITS, each push after one watch dropped from another
+// list, as propagate's moves leave a list (its `j` behind its `i`). So the
+// lists stay short and about one push in ten grows its block, copying about
+// 17 words, as in the race. sat_push.roc
 // is its twin.
-const LITS = 600;
+const LITS = 1200;
 const PUSHES = 24000;
-const ROUNDS = 120;
+const ROUNDS = 360;
 
 function filled(n, x) {
   const out = [];
@@ -65,6 +67,8 @@ function main() {
     }
     for (let k = 0; k < PUSHES; k++) {
       seed = next_seed(seed);
+      const gone = (seed >> 6) % LITS;
+      if (st.wlen[gone] > 0) st.wlen[gone] = st.wlen[gone] - 1;
       push_watch(st, seed % LITS, (seed >> 4) % LITS, 1 + 5 * k);
     }
     const pool = st.pool;

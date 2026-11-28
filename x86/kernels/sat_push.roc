@@ -1,6 +1,8 @@
 # sat_push.roc: x86/kernels/sat_push.js in Roc, `st` a record of lists
 # handed through push_watch and back, its loops `var` and `while`, so the
-# shapes match.
+# shapes match. The JS keeps sat.js's names; here they are spelled out: the
+# pool is `entries`, wofs, wlen and wcap are `offsets`, `lengths` and
+# `capacities`, a cref is a `clause`.
 # Each size comes from the command line, in the order of the JS file's
 # `const` lines, so nothing of the work is known when Roc compiles it: Roc
 # runs at compile time any call whose arguments are all known then.
@@ -23,75 +25,129 @@ item_at = |items, place|
 		Err(_) => crash "no item at ${place.to_str()}"
 	}
 
-item_set : List(U64), U64, U64 -> List(U64)
-item_set = |items, place, item| items.set(place, item) ?? crash "no item to set at ${place.to_str()}"
+## An item written at its place, which must be in the list.
+Put : { place : U64, item : U64 }
 
-Watches : { pool : List(U64), wofs : List(U64), wlen : List(U64), wcap : List(U64) }
+item_put : List(U64), Put -> List(U64)
+item_put = |items, put| items.set(
+	put.place,
+	put.item,
+) ?? crash "no item to set at ${put.place.to_str()}"
 
-push_watch : Watches, U64, U64, U64 -> Watches
-push_watch = |st, lit, blocker, cref| {
-	{ pool, wofs, wlen, wcap } = st
-	var $pool = pool
-	var $wofs = wofs
-	var $wcap = wcap
-	n = item_at(wlen, lit)
-	cap = item_at($wcap, lit)
-	if n == cap {
-		newcap = if 2 * cap > 4 {
-			2 * cap
+Watches : {
+	entries : List(U64),
+	offsets : List(U64),
+	lengths : List(U64),
+	capacities : List(U64),
+}
+
+## A watch: the list of the literal it watches, its blocker and its clause.
+Watch : {
+	literal : U64,
+	blocker : U64,
+	clause : U64,
+}
+
+push_watch : Watches, Watch -> Watches
+push_watch = |state, watch| {
+	{ entries, offsets, lengths, capacities } = state
+	{ literal, blocker, clause } = watch
+	var $entries = entries
+	var $offsets = offsets
+	var $capacities = capacities
+	count = item_at(lengths, literal)
+	room = item_at($capacities, literal)
+	if count == room {
+		new_room = if 2 * room > 4 {
+			2 * room
 		} else {
 			4
 		}
-		newofs = $pool.len()
-		if n > 0 {
-			oldofs = item_at($wofs, lit)
-			var $i = 0
-			while $i < 2 * n {
-				$pool = $pool.append(item_at($pool, oldofs + $i))
-				$i = $i + 1
+		new_offset = $entries.len()
+		if count > 0 {
+			old_offset = item_at($offsets, literal)
+			var $copied = 0
+			while $copied < 2 * count {
+				$entries = $entries.append(item_at($entries, old_offset + $copied))
+				$copied = $copied + 1
 			}
-			var $f = 0
-			while $f < 2 * (newcap - n) {
-				$pool = $pool.append(item_at($pool, newofs + $f))
-				$f = $f + 1
+			var $filled = 0
+			while $filled < 2 * (new_room - count) {
+				$entries = $entries.append(item_at($entries, new_offset + $filled))
+				$filled = $filled + 1
 			}
 		} else {
-			var $z = 0
-			while $z < 2 * newcap {
-				$pool = $pool.append(item_at($pool, $z))
-				$z = $z + 1
+			var $seeded = 0
+			while $seeded < 2 * new_room {
+				$entries = $entries.append(item_at($entries, $seeded))
+				$seeded = $seeded + 1
 			}
 		}
-		$wofs = item_set($wofs, lit, newofs)
-		$wcap = item_set($wcap, lit, newcap)
+		$offsets = item_put($offsets, { place: literal, item: new_offset })
+		$capacities = item_put($capacities, { place: literal, item: new_room })
 	}
-	j = item_at($wofs, lit) + 2 * n
-	$pool = item_set(item_set($pool, j, blocker), j + 1, cref)
-	{ pool: $pool, wofs: $wofs, wlen: item_set(wlen, lit, n + 1), wcap: $wcap }
+	at = item_at($offsets, literal) + 2 * count
+	$entries = item_put($entries, { place: at, item: blocker })
+	$entries = item_put($entries, { place: at + 1, item: clause })
+	{
+		entries: $entries,
+		offsets: $offsets,
+		lengths: item_put(lengths, { place: literal, item: count + 1 }),
+		capacities: $capacities,
+	}
 }
 
+## The seed's next value, as the JS's next_seed gives it.
 next_seed : U64 -> U64
 next_seed = |seed| (seed * 75 + 74) % 65537
 
+## Fresh watch lists of `literals` literals: the pool its zero seed alone.
+fresh_watches : U64 -> Watches
+fresh_watches = |literals| {
+	entries: List.repeat(0, 8),
+	offsets: List.repeat(0, literals),
+	lengths: List.repeat(0, literals),
+	capacities: List.repeat(0, literals),
+}
+
 main! = |arguments| {
-	lits = size_given(arguments, 0)
+	literals = size_given(arguments, 0)
 	pushes = size_given(arguments, 1)
 	rounds = size_given(arguments, 2)
-	var $st = { pool: List.repeat(0, 8), wofs: List.repeat(0, lits), wlen: List.repeat(0, lits), wcap: List.repeat(0, lits) }
+	var $state = fresh_watches(literals)
 	var $seed = 4242
 	var $total = 0
-	var $r = 0
-	while $r < rounds {
-		$st = { pool: List.repeat(0, 8), wofs: List.repeat(0, lits), wlen: List.repeat(0, lits), wcap: List.repeat(0, lits) }
-		var $k = 0
-		while $k < pushes {
+	var $round = 0
+	while $round < rounds {
+		$state = fresh_watches(literals)
+		var $pushed = 0
+		while $pushed < pushes {
 			$seed = next_seed($seed)
-			$st = push_watch($st, $seed % lits, ($seed // 16) % lits, 1 + 5 * $k)
-			$k = $k + 1
+			gone = ($seed // 64) % literals
+			gone_count = item_at($state.lengths, gone)
+			if gone_count > 0 {
+				$state = {
+					..$state,
+					lengths: item_put($state.lengths, { place: gone, item: gone_count - 1 }),
+				}
+			}
+			watch = {
+				literal: $seed % literals,
+				blocker: ($seed // 16) % literals,
+				clause: 1 + 5 * $pushed,
+			}
+			$state = push_watch($state, watch)
+			$pushed = $pushed + 1
 		}
-		pool = $st.pool
-		$total = ($total + pool.len() + item_at(pool, pool.len() - 1) + item_at($st.wlen, $seed % lits)) % 1000000007
-		$r = $r + 1
+		entries = $state.entries
+		last = item_at(entries, entries.len() - 1)
+		$total = (
+			$total + entries.len() + last + item_at(
+				$state.lengths,
+				$seed % literals,
+			)
+		) % 1000000007
+		$round = $round + 1
 	}
 	echo!("${$total.to_str()}\n")
 	Ok({})
