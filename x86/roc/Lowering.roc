@@ -124,6 +124,7 @@ import Heap
 import MethodTables
 import ObjectTable
 import CallLowering
+import CountedWalks
 import IndexLowering
 import Inlining
 import OperatorLowering
@@ -181,16 +182,38 @@ Lowering :: [].{
 	)
 	program_lowering_with = |compiled, { flip }| {
 		threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
-		inlining = Inlining.inlined_program(threaded)
-		if inlining.sites > 0 {
-			match rules_items(inlining.program) {
+		# The walks counted first (CountedWalks), and the program as it was
+		# when a counted walk's value isn't known to be an array.
+		counted = CountedWalks.counted_program(threaded)
+		if counted.walks > 0 {
+			match inlined_lowering(counted.program, { flip: flip }) {
+				Ok(lowered) => return Ok(lowered)
+				Err(_) => {}
+			}
+		}
+		inlined_lowering(threaded, { flip: flip })
+	}
+}
+
+## A program lowered by `program_lowering_with`'s rule after its walks are
+## counted or not: the inlined program first, then the program as it was.
+inlined_lowering : Bytecode.Program, { flip : Bool } -> Try(Lowering.ProgramLowered, [Refused(Str)])
+inlined_lowering = |threaded, { flip }| {
+	inlining = Inlining.inlined_program(threaded)
+	if inlining.sites > 0 {
+		# The walks counted again once the calls are in line: a walk whose
+		# loop held a call LoopInvariants can't plan may keep its facts now.
+		# The inlined program is taken as it was when that one is refused.
+		recounted = CountedWalks.counted_program(inlining.program)
+		if recounted.walks > 0 {
+			match rules_items(recounted.program) {
 				Ok(lowered) => return Ok(
 					versions_tried(
-						inlining.program,
+						recounted.program,
 						{
 							lowered,
 							inlined: { sites: inlining.sites, instructions: inlining.instructions },
-							inlining_remarks: inlining.remarks,
+							inlining_remarks: counted_remarks(inlining.remarks, recounted.steps),
 							flip,
 						},
 					),
@@ -198,18 +221,32 @@ Lowering :: [].{
 				Err(_) => {}
 			}
 		}
-		rules_items(threaded).map_ok(
-			|lowered| versions_tried(
-				threaded,
-				{
-					lowered,
-					inlined: { sites: 0, instructions: 0 },
-					inlining_remarks: inlining.plain_remarks,
-					flip,
-				},
-			),
-		)
+		match rules_items(inlining.program) {
+			Ok(lowered) => return Ok(
+				versions_tried(
+					inlining.program,
+					{
+						lowered,
+						inlined: { sites: inlining.sites, instructions: inlining.instructions },
+						inlining_remarks: inlining.remarks,
+						flip,
+					},
+				),
+			)
+			Err(_) => {}
+		}
 	}
+	rules_items(threaded).map_ok(
+		|lowered| versions_tried(
+			threaded,
+			{
+				lowered,
+				inlined: { sites: 0, instructions: 0 },
+				inlining_remarks: inlining.plain_remarks,
+				flip,
+			},
+		),
+	)
 }
 
 ## A program lowered (`lowered`, by `rule`), and then with its loops
@@ -279,6 +316,22 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 		Err(_) => unversioned({})
 	}
 }
+
+## Remarks made before walks were counted, each at its place once each
+## code's `steps` (CountedWalks' `Counted`) are counted.
+counted_remarks : List(Remarks.Remark), List(List(U64)) -> List(Remarks.Remark)
+counted_remarks = |remarks, steps|
+	remarks.map(
+		|remark|
+			match remark.place.at {
+				Function => remark
+				Instruction(old) => {
+					counted = steps.get(remark.place.function) ?? crash "Lowering.counted_remarks: a code's steps"
+					at = CountedWalks.counted_place(counted, old)
+					{ ..remark, place: { ..remark.place, at: Instruction(at) } }
+				}
+			},
+	)
 
 ## Remarks made before versioning, each at its place in the versioned
 ## program: a place in a versioned loop is in both copies, so its remark is
@@ -3755,6 +3808,15 @@ numbers_escaping = |site, { instruction, state }| {
 	}
 }
 
+## Whether the value a `for ... of` walks, on top of the stack, is known to
+## be an array or a string, which `IterStart` makes one.
+is_walked_array : LoweringBasics.State -> Bool
+is_walked_array = |state|
+	match LoweringBasics.kind_below(state, 0) {
+		Array | Numbers | Integers(_) | String => True
+		_ => False
+	}
+
 ## Whether the instruction may write into an array of whole numbers
 ## (`Integers`) a number outside its range, which its reads would take as an
 ## `Integer` within it (`INTEGER ARRAYS` in the header): an item written, or
@@ -4509,7 +4571,16 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		# A walk of a Map, a Set or an iterator is live, so only a string is
-		# made an array.
+		# made an array; a counted walk (CountedWalks) of anything else is
+		# refused, and the program is lowered with its walks as they were.
+		IterStart(_) if CountedWalks.is_counted_start(
+			site.code,
+			site.at,
+		) and !is_walked_array(state) =>
+			LoweringBasics.refusal(
+				site,
+				"a counted `for ... of` over a value not known to be an array",
+			)
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
 				Array | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
