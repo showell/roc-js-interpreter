@@ -67,6 +67,7 @@ import Emit
 import LoweringBasics
 import Runtime
 import RuntimeBuilders
+import ShapeGuards
 import Versioning
 import X86
 
@@ -80,13 +81,19 @@ LoopInvariants :: [].{
 	}
 
 	## The code's planned loops (the header's rules), and its frame's size
-	## with their slots. `field_slots` is FieldSlots' places for each key.
+	## with their slots. `field_slots` is FieldSlots' places for each key;
+	## `held` the fields the function keeps already (ShapeGuards), which no
+	## loop keeps again.
 	plans : Bytecode.Code,
-	{ excluded : List(U64), field_slots : Dict(Str, List(U64)) } -> {
+	{
+		excluded : List(U64),
+		field_slots : Dict(Str, List(U64)),
+		held : List(LoweringBasics.KeptField),
+	} -> {
 		plans : List(LoopInvariants.LoopPlan),
 		frame_size : U64,
 	}
-	plans = |code, { excluded, field_slots }| {
+	plans = |code, { excluded, field_slots, held }| {
 		var $plans = []
 		var $frame = code.frame_size
 		landed = landings(code.ops)
@@ -122,7 +129,8 @@ LoopInvariants :: [].{
 											kept_around = around.any(
 												|plan| holds_field(plan.kept.fields, named),
 											)
-											if !holds_field($fields, named) and !kept_around {
+											kept_before = kept_around or holds_field(held, named)
+											if !holds_field($fields, named) and !kept_before {
 												$fields = $fields.append({
 													slot,
 													key,
@@ -144,7 +152,7 @@ LoopInvariants :: [].{
 					$plans = $plans.append({
 						head,
 						back,
-						kept: { arrays: $arrays, fields: $fields },
+						kept: { arrays: $arrays, fields: $fields, shapes: [] },
 					})
 				}
 			}
@@ -183,6 +191,7 @@ LoopInvariants :: [].{
 						_ => False
 					},
 			),
+			shapes: kept.shapes,
 		}
 	}
 
@@ -210,16 +219,32 @@ LoopInvariants :: [].{
 						Emit.store(LoweringBasics.slot_place(array.items), Rax),
 					]),
 		)
-		fields = kept.fields.map_with_index(|field, at| (field, at)).join_map(
-			|(field, at)| field_guard_items(site, { field, label: "kept_${piece}_${at.to_str()}" }),
-		)
+		in_shape = |field| kept.shapes.any(|shape| shape.fields.contains(field))
+		fields =
+			kept.fields
+				.drop_if(in_shape)
+				.map_with_index(|field, at| (field, at))
+				.join_map(
+					|(field, at)| field_guard_items(
+						site,
+						{ field, label: "kept_${piece}_${at.to_str()}" },
+					),
+				)
 		arrays.concat(fields)
 	}
 
 	## The loads again of every fact the loops around a site keep, for a slow
-	## way whose runtime's call may have changed them; nothing outside them.
+	## way whose runtime's call may have changed them, and the function's kept
+	## shapes tested again (ShapeGuards); nothing outside them.
 	refresh_items : LoweringBasics.Site -> List(Assembly.Statement)
-	refresh_items = |site| LoopInvariants.preheader_items(site, { kept: site.kept, piece: "again" })
+	refresh_items = |site|
+		LoopInvariants.preheader_items(site, { kept: site.kept, piece: "again" })
+			.concat(ShapeGuards.check_items(site, { shapes: site.kept.shapes, piece: "again" }))
+
+	## Whether an instruction keeps every fact (the header's list, and
+	## `keeps_facts_of` below).
+	keeps_facts : Bytecode.Op -> Bool
+	keeps_facts = |instruction| keeps_facts_of(instruction)
 
 	## Whether a slot's kind says it holds an array, whose record has a
 	## length and an items' address.
@@ -239,6 +264,7 @@ LoopInvariants :: [].{
 		{
 			arrays: holding.join_map(|plan| plan.kept.arrays),
 			fields: holding.join_map(|plan| plan.kept.fields),
+			shapes: [],
 		}
 	}
 
@@ -421,7 +447,7 @@ is_planned = |code, { head, back, excluded, landed }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts(instruction) and !is_pure_math(code.ops, { at, landed }) {
+		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) {
 			return False
 		}
 		crossing = match Versioning.target_of(instruction, at) {
@@ -452,8 +478,8 @@ is_array_use = |body_instructions, at|
 ## address and adds no key to an object, whatever it is given, and runs no
 ## code of the program: what changes them is a slow way's runtime call,
 ## after which the facts are loaded again (the header's list).
-keeps_facts : Bytecode.Op -> Bool
-keeps_facts = |instruction|
+keeps_facts_of : Bytecode.Op -> Bool
+keeps_facts_of = |instruction|
 	match instruction {
 		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => True
 		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => True

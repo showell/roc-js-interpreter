@@ -40,8 +40,10 @@
 -- the first whose time per unit of work (a limb for fib, whose work grows
 -- as N squared; a transfer; a round) is within 5% of full size's is the
 -- size. When none is, by 10%, the size is 10% and the line says so. The
--- SAT race has no size between its small workload and its race workload,
--- so it has no rung 2 yet.
+-- SAT race's sizes are named workloads, not a count: its rung 2 runs the
+-- `medium` workload (sat.js), and its `calibrate=1` is a warm-up check
+-- instead, node at medium for one round against medium for SAT_ROUNDS
+-- rounds (a round: each instance solved once), and the per-round ratio.
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
 -- another (x86/race.shale, bank.shale, fourteen.shale, satrace.shale,
@@ -51,8 +53,12 @@
 -- it and commits it. It takes about half an hour for all five.
 --
 -- `plan=1` beside any rung prints what the rung would run and runs nothing.
+--
+-- Every rung but a `plan=1` takes the box's heavy lock (x86/heavy_lock.shale)
+-- for its whole run; rung 1's x86/cost.shale runs go on under it.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/ladder.shale"
 const MAIN = "repos:roc-js-interpreter"
@@ -72,7 +78,10 @@ const ORDER = {"fib", "bank", "fourteen", "sat", "bigdaddy"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
 -- race's README says so); "" until then.
-const RUNG2 = {fib = "", bank = "", fourteen = "", sat = "", bigdaddy = ""}
+const RUNG2 = {fib = "", bank = "", fourteen = "", sat = "medium", bigdaddy = ""}
+
+-- The rounds of SAT's warm-up check, against one round.
+const SAT_ROUNDS = 5
 
 -- The calibration's sizes, in thousandths of full size.
 const PERMILLE = {5, 10, 20, 50, 100}
@@ -148,8 +157,10 @@ function race_names(named)
   return out
 end
 
--- The race's program with its sizing const set to `value`.
+-- The race's program with its sizing const set to `value` (for SAT, a
+-- workload's name, written as a string).
 function sized(spec, value)
+  if spec.grows == "none" then value = "\"" .. value .. "\"" end
   local text = read(spec.path)
   local pattern = "\nconst " .. spec.line .. " = [^;\n]+;"
   if re_find(text, pattern) == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
@@ -295,7 +306,6 @@ end
 function rung2_size(name)
   local size = arg("size", "")
   if size == "" then size = RUNG2[name] end
-  if name == "sat" then fail(WHO .. ": the SAT race has no rung-2 size: it has no size between its small workload and its race workload (x86/LADDER.md)") end
   if size == "" then fail(WHO .. ": " .. name .. " has no rung-2 size yet: `rung=2 calibrate=1 race=" .. name .. "` measures it, or give `size=`") end
   return size
 end
@@ -344,9 +354,43 @@ function node_ms(name, spec, size, runs)
   return median(times)
 end
 
+-- SAT's warm-up check: node at its rung-2 workload for one round, then for
+-- SAT_ROUNDS rounds, and the time a round takes in the second against the
+-- first. Within 5%, node's warm-up is a small part of one round.
+function sat_warmup(name, spec, plan)
+  local workload = RUNG2[name]
+  local runs = arg("runs", 3)
+  if plan then
+    print(name .. ": node at WORKLOAD = " .. workload .. " for 1 round, then " .. SAT_ROUNDS .. " rounds, " .. runs .. " runs each; a round's time at " .. SAT_ROUNDS .. " rounds against at 1")
+    return nil
+  end
+  local before = load_now()
+  local dir = executables_dir() .. "/ladder"
+  mkdir(dir)
+  local ms = {one = 0, many = 0}
+  for rounds in {1, SAT_ROUNDS} do
+    local copy = dir .. "/" .. name .. "-" .. workload .. "-x" .. rounds .. ".js"
+    local text = re_replace(sized(spec, workload), "\nconst ROUNDS = [^;\n]+;", "\nconst ROUNDS = " .. rounds .. ";")
+    replace(copy, text)
+    local times = {}
+    for i = 1, runs do push(times, timed({"node", real(copy)}, WANT_NODE).ms) end
+    local key = "many"
+    if rounds == 1 then key = "one" end
+    ms[key] = median(times)
+    print(name .. " " .. workload .. " x" .. rounds .. ": node " .. secs(ms[key]))
+    yield()
+  end
+  -- A round's time at SAT_ROUNDS rounds against at one, in thousandths.
+  local per = (ms.many * 1000 + (SAT_ROUNDS * ms.one) // 2) // (SAT_ROUNDS * ms.one)
+  local verdict = "within 5%: node's warm-up is a small part of a round"
+  if magnitude(per - 1000) > 50 then verdict = "past 5%: node's warm-up weighs at " .. workload .. "; a larger workload is wanted" end
+  print(name .. ": a round at x" .. SAT_ROUNDS .. " takes " .. ratio(per, 1000) .. " of a round at x1, " .. verdict)
+  print("load " .. before .. " to " .. load_now())
+end
+
 function calibrate(name, plan)
   local spec = RACES[name]
-  if spec.grows == "none" then fail(WHO .. ": the SAT race has no size between its small workload and its race workload, so it has no calibration yet (x86/LADDER.md)") end
+  if spec.grows == "none" then return sat_warmup(name, spec, plan) end
   local full = tonumber(full_size(spec))
   local runs = arg("runs", 3)
   local sizes = {}
@@ -472,6 +516,8 @@ function main()
   local names = race_names(arg("race", "all"))
   local rung = arg("rung", 1)
   local plan = arg("plan", false)
+  local held = {took = false}
+  if not plan then held = heavy_lock(WHO) end
   if rung == 1 then
     if plan then
       for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's") end
@@ -492,6 +538,8 @@ function main()
   else
     fail(WHO .. ": rung=" .. rung .. " is not 1, 2 or 3")
   end
+  heavy_unlock(held)
+  return nil
 end
 
 main()

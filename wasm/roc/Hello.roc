@@ -52,8 +52,11 @@ printing_module = |message| {
 			],
 		},
 	],
+	tables: [],
 	memories: [{ min_pages: 1 }],
+	globals: [],
 	exports: [{ name: "memory", target: Memory(0) }, { name: "main", target: Function(1) }],
+	element_segments: [],
 	data_segments: [{ offset: 0, bytes: message }],
 }
 

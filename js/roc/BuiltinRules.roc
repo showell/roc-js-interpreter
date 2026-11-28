@@ -308,6 +308,14 @@ BuiltinRules :: [].{
 				|x| x.tan(),
 				site,
 			)
+			# The nearest single: F32's rounding, to nearest, ties to even.
+			Fround => BuiltinRules.math(
+				machine,
+				"fround",
+				arguments,
+				|x| x.to_f32_wrap().to_f64(),
+				site,
+			)
 			Atan => BuiltinRules.math(
 				machine,
 				"atan",
@@ -450,6 +458,7 @@ BuiltinRules :: [].{
 			Cos,
 			Tan,
 			Atan,
+			Fround,
 		] {
 			made = ValueRules.alloc($s, Builtin(native, []))
 			$s = made.machine

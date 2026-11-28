@@ -61,6 +61,7 @@ Heap :: [].{
 		Cos,
 		Tan,
 		Atan,
+		Fround,
 		Keys,
 		Values,
 		Entries,
@@ -466,6 +467,7 @@ Heap :: [].{
 		Cos => "cos"
 		Tan => "tan"
 		Atan => "atan"
+		Fround => "fround"
 		Keys => "keys"
 		Values => "values"
 		Entries => "entries"

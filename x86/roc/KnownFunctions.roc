@@ -15,6 +15,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Assembly
+import LoopInvariants
 import LoweringBasics
 import Runtime
 
@@ -244,6 +245,27 @@ KnownFunctions :: [].{
 		}
 		Err(Unfound)
 	}
+
+	## The effect summary of a call to code `made`: whether it may add a key
+	## to an object (ShapeGuards' header) that the caller holds. It may
+	## unless every instruction it runs is one that keeps every fact
+	## (LoopInvariants' `keeps_facts`) and is no property or index write,
+	## whose slow way may add a key: so it calls nothing, and a key it sets
+	## is set on an object literal it makes itself (`SetField`), which no
+	## caller holds.
+	adds_no_key : Bytecode.Program, U64 -> Bool
+	adds_no_key = |program, made|
+		match program.codes.get(made) {
+			Ok(code) =>
+				code.ops.all(
+					|instruction|
+						match instruction {
+							SetProperty(_, _) | SetIndex(_) => False
+							_ => LoopInvariants.keeps_facts(instruction)
+						},
+				)
+			Err(_) => False
+		}
 
 	## Whether `key` names some class's method in the program (a code whose
 	## form is `Method`, or a parent's method kept for `super`), so that a

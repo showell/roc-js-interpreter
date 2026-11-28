@@ -56,8 +56,12 @@
 --
 -- prints each corpus program's verdict and the reasons the rest fail,
 -- grouped, and holds nothing.
+--
+-- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/programs.shale"
 const CORPUS = "x86/corpus.txt"
@@ -66,7 +70,7 @@ const REPORT = arg("corpus", "held") == "report"
 -- it says why.
 const INLINED = "inlined: 52 sites, 759 instructions" -- held: measured
 -- The loops versioned across x86/tests/: a commit that moves it says why.
-const VERSIONED = "versioned: 59 loops, 1425 instructions" -- held: measured
+const VERSIONED = "versioned: 44 loops, 1079 instructions" -- held: measured
 -- Every executable here runs with this first argument: it walks the heap at
 -- its exit and at a stop and checks every block's header, so a header an
 -- allocation wrote wrong stops the program, and its output can't be node's.
@@ -333,4 +337,6 @@ function main()
   print("x86/programs: " .. #held .. " programs and " .. #RACES .. " race at a small size printed what node prints, " .. #refused .. " came to their refusals, and " .. corpus.matched .. " of the corpus's " .. corpus.all .. " match node, held exactly to " .. CORPUS)
 end
 
+const HELD = heavy_lock(WHO)
 main()
+heavy_unlock(HELD)
