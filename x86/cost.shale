@@ -817,7 +817,7 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   out.loop = false
   out.remarks = false
   if REMARKS and not count then fail(WHO .. ": remarks=1 joins the counts, so it goes with counted=1") end
-  if count and SKIP_SAME and same == "yes" then
+  if count and SKIP_SAME and first ~= nil and same == "yes" then
     replace(path .. ".count.json", json_write({same = true}))
   elseif count then
     local c = counted(race, d, path, cpu)
