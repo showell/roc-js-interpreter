@@ -24,13 +24,24 @@ A frame is 63 normalised spins, 62 composes, 63 `between`s and 1,000 point moves
 
 All from rocco-engine at `b1194ae` (Steve's fork's checkout), `packages/linalg/`:
 
-| routine | file | in rocco.js | in the Roc |
+| routine | Rocco's file | in rocco.js | in the Roc |
 |---|---|---|---|
-| `add`, `scale`, `dot`, `cross`, `length`, `normalize` | Vec3.roc | `vec3Add`, `vec3Scale`, `vec3Dot`, `vec3Cross`, `vec3Length`, `vec3Normalize` | x86/rocco/Vec3.roc, Rocco's file |
-| `mul`, `between`, `rotate` | Quat.roc | `quatMul`, `quatBetween`, `quatRotate` | x86/rocco/Quat.roc, Rocco's file |
-| `compose` | Pose.roc | `poseCompose` | x86/rocco/Pose.roc, Rocco's file |
+| `add`, `scale`, `dot`, `cross`, `length`, `normalize` | Vec3.roc | `vec3Add`, `vec3Scale`, `vec3Dot`, `vec3Cross`, `vec3Length`, `vec3Normalize` | x86/rocco/Vector.roc, the same names |
+| `mul`, `between`, `rotate` | Quat.roc | `quatMul`, `quatBetween`, `quatRotate` | x86/rocco/Rotation.roc: `multiply`, `between`, `rotate` |
+| `compose` | Pose.roc | `poseCompose` | x86/rocco/Pose.roc, `compose` |
 
-x86/rocco/Vec3.roc, Quat.roc and Pose.roc are Rocco's files copied whole, Rocco's expects included, with a three-line comment at the top and every `F32` made `F64` (7 in Vec3.roc, 7 in Quat.roc, 1 in Pose.roc). Nothing else changed, since Rocco pins the same Roc we do (below). The JS functions are the same expressions in the same order, a record a plain object.
+The JS functions are Rocco's expressions in Rocco's order, a record a plain object, with Rocco's names.
+
+**The Roc copies are restyled** (Steve's call, 2026-11-28), so that they pass this repository's lints (tools/lints.shale runs over every .roc file git tracks) and no folder is held apart from them. Each of x86/rocco/Vector.roc, Rotation.roc and Pose.roc is the whole of Rocco's file, every routine and all 30 of its expects (`roc test x86/rocco/Pose.roc` runs them), with:
+
+- every `F32` made `F64`;
+- the modules and their types renamed: `Vec3` is `Vector`, `Quat` is `Rotation`;
+- the names spelled out: `sub` is `subtract`, `neg` is `negate`, `mul` is `multiply`, `one` is `identity_scale`, Pose's fields `pos` and `rot` are `position` and `rotation`, and the one-letter parameters and locals have names (`a`, `b` are `left`, `right` or `from`, `to` or `outer`, `inner`; `v` is `vector`, `q` is `turn`, `s` is `factor` or `sine`, `w` in `between` is `scalar`, `c` is `crossed`, `n` is `norm` or `unit_axis`, `u` and `t` in `rotate` are `axis_part` and `twice_cross`, `len` is `size`);
+- `lerp`'s last two arguments a record (`{ toward, fraction }`), as the stacking rule wants for three bare arguments;
+- groups stacked by the stacking recipe's own `write=1`, and the expects given named vectors (`plus_x`, `vector_of`) in place of calls nested four deep;
+- `between`'s norm split in two lines, `crossed_squared` the first three terms of Rocco's one left-to-right sum, so the additions happen in the same order.
+
+No expression changed its operations or their order. **The checksum is the proof of that:** rocco.js is Rocco's text, and the restyled Roc prints the same checksum, bit for bit, at 40 and 300 rounds.
 
 **One routine isn't Rocco's:** a quaternion normalise (`quatNormalize` in the JS, `normalized_turn` in rocco.roc). Rocco has none; its Odin host normalises. Ours is Vec3.normalize's shape over four components, with a zero length giving the identity.
 
@@ -38,7 +49,7 @@ x86/rocco/Vec3.roc, Quat.roc and Pose.roc are Rocco's files copied whole, Rocco'
 
 - **compiled:** rocco.js, compiled by js-x86 (this tree's, its dev build) into an x86-64 executable. Its sizes are `const`s of the source, so js-x86 knows them when it compiles.
 - **node:** the same rocco.js (the same copy, when `rounds=` or `size=` writes one) under node, its JIT warming up as it runs.
-- **roc:** x86/rocco/rocco.roc, which imports Rocco's three files, built by Roc's release build (LLVM, `--opt=speed`, through the prelude's `built_roc`, from the shared cache). Its sizes are its three arguments (`rocco-roc ROUNDS NODES POINTS`, NODES and POINTS read from rocco.js's lines by x86/rocco.shale), so nothing of the race is known when Roc compiles it: Roc runs at compile time any call whose arguments are all known then. rocco.roc's scene and frame are written as rocco.js's are, its loops as `var` and `while`, so their shapes match.
+- **roc:** x86/rocco/rocco.roc, which imports the three restyled copies of Rocco's files, built by Roc's release build (LLVM, `--opt=speed`, through the prelude's `built_roc`, from the shared cache). Its sizes are its three arguments (`rocco-roc ROUNDS NODES POINTS`, NODES and POINTS read from rocco.js's lines by x86/rocco.shale), so nothing of the race is known when Roc compiles it: Roc runs at compile time any call whose arguments are all known then. rocco.roc's scene and frame are written as rocco.js's are, its loops as `var` and `while`, so their shapes match.
 
 **The Roc is RC1 for every Roc contestant,** this repo's pin (`roc-version`, `0.1.0_RC1`). Rocco pins the same release: its `scripts/linux/Dockerfile` names `ROC_RELEASE=0.1.0_RC1` (commit 15177e91), so Rocco's Roc needed no syntax changes for it. Rocco's Tour builds with patches of its own on that Roc (`tour/roc-patches/`); this race uses none of them.
 
@@ -71,10 +82,6 @@ Named before any number is read:
 The three checksums agree bit for bit. At 40 rounds the same day (load 3.0), all three matched again (checksum -27649710216): compiled 0.04 s, node 0.10 s, Roc under 0.01 s.
 
 **The times don't scale with the rounds, and that isn't explained yet.** The compiled program took 0.04 s for 40 rounds and 7.59 s for 300, about 1 ms a round against 25 ms a round. Roc took under 0.01 s for 40 and 0.40 s for 300. These are single runs on a busy box. A guess for the compiled program is its collector: a frame makes about 24,000 short-lived objects, since every Rocco record is a heap object to it (about 20 for each vector rotated), where V8 takes most of them out and Roc never makes them. Roc has no such cause, so its 300-round time needs a second look. Until both are measured, the full size of 3,000 rounds is a guess, and rung 2's calibration and a `rounds=` sweep should come before rung 3.
-
-## Open: Rocco's files against this repo's lints
-
-tools/lints.shale runs over every .roc file git tracks, so it reads Rocco's three files too. rocco.roc is at zero (apart from its `main!`, which HELD's `dead` count of 18 names, as it does every race twin's). Rocco's files, as Rocco wrote them, are not at zero. On the first run: `short_name` 50 (`a`, `b`, `v`, `q`, `s`, `t`, ...), `taken_word` 1, `stack` 73, `unstack` 1, `long` 1, `nested` 3 and `abbreviation` 8. Bringing them to zero means renaming Rocco's parameters and restacking its groups. The math would stay the same, but the files would no longer be Rocco's text. Holding the counts in HELD, or leaving the folder out of the lints, is the vendoring that the SAT race was retired for. Which way to go is Steve's call; until then, tools/lints.shale fails on this branch.
 
 ## The F32 row
 

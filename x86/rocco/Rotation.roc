@@ -1,0 +1,229 @@
+# Rocco's packages/linalg/Quat.roc (rocco-engine, Braeden Foster's,
+# github.com/Pixelsprout/rocco-engine, at b1194ae), in F64 and restyled to
+# this repository's lints: names spelled out, groups stacked. Every
+# expression is Rocco's, in Rocco's order; x86/rocco/README.md lists the
+# renames.
+
+import Vector
+
+## Rotations as unit quaternions (Rocco's Quat). The record has the same shape
+## as Rocco's `Vocabulary.Quat`. Angles are in radians.
+Rotation := [].{
+
+	## A rotation as a unit quaternion.
+	Rotation : {
+		x : F64,
+		y : F64,
+		z : F64,
+		w : F64,
+	}
+
+	## No rotation.
+	identity : Rotation.Rotation
+	identity = {
+		x: 0.0,
+		y: 0.0,
+		z: 0.0,
+		w: 1.0,
+	}
+
+	## A turn of `yaw` about `+y`, the way the host turns a Draw, so `+z` goes
+	## to (sin, 0, cos).
+	from_yaw : F64 -> Rotation.Rotation
+	from_yaw = |yaw| {
+		up = {
+			x: 0.0,
+			y: 1.0,
+			z: 0.0,
+		}
+		from_axis_angle(up, yaw)
+	}
+
+	## A turn of `angle` about `axis`. The axis need not be unit length.
+	from_axis_angle : Vector.Vector, F64 -> Rotation.Rotation
+	from_axis_angle = |axis, angle| {
+		half = angle / 2.0
+		sine = half.sin()
+		unit_axis = Vector.normalize(axis)
+		{
+			x: unit_axis.x * sine,
+			y: unit_axis.y * sine,
+			z: unit_axis.z * sine,
+			w: half.cos(),
+		}
+	}
+
+	# The Hamilton product, the same as Odin's outer * inner (Rocco's `mul`).
+	## The two turns as one. The result applies `inner` first, then `outer`.
+	multiply : Rotation.Rotation, Rotation.Rotation -> Rotation.Rotation
+	multiply = |outer, inner| {
+		x: outer.w * inner.x + outer.x * inner.w + outer.y * inner.z - outer.z * inner.y,
+		y: outer.w * inner.y - outer.x * inner.z + outer.y * inner.w + outer.z * inner.x,
+		z: outer.w * inner.z + outer.x * inner.y - outer.y * inner.x + outer.z * inner.w,
+		w: outer.w * inner.w - outer.x * inner.x - outer.y * inner.y - outer.z * inner.z,
+	}
+
+	## The turn that undoes `turn`, which must be unit length.
+	conjugate : Rotation.Rotation -> Rotation.Rotation
+	conjugate = |turn| {
+		x: -turn.x,
+		y: -turn.y,
+		z: -turn.z,
+		w: turn.w,
+	}
+
+	## The shortest turn that sends `from` to `to`. Both must be unit length.
+	between : Vector.Vector, Vector.Vector -> Rotation.Rotation
+	between = |from, to| {
+		scalar = 1.0 + Vector.dot(from, to)
+		if scalar < 0.000001 {
+			side = if from.x.abs() < 0.9 {
+				{
+					x: 1.0,
+					y: 0.0,
+					z: 0.0,
+				}
+			} else {
+				{
+					x: 0.0,
+					y: 0.0,
+					z: 1.0,
+				}
+			}
+			axis = Vector.normalize(Vector.cross(from, side))
+			{
+				x: axis.x,
+				y: axis.y,
+				z: axis.z,
+				w: 0.0,
+			}
+		} else {
+			crossed = Vector.cross(from, to)
+			# Rocco's one sum, left to right, its first three terms named.
+			crossed_squared = crossed.x * crossed.x + crossed.y * crossed.y + crossed.z * crossed.z
+			norm = (crossed_squared + scalar * scalar).sqrt()
+			{
+				x: crossed.x / norm,
+				y: crossed.y / norm,
+				z: crossed.z / norm,
+				w: scalar / norm,
+			}
+		}
+	}
+
+	## Turns `vector` by `turn`, which must be unit length.
+	rotate : Vector.Vector, Rotation.Rotation -> Vector.Vector
+	rotate = |vector, turn| {
+		axis_part = {
+			x: turn.x,
+			y: turn.y,
+			z: turn.z,
+		}
+		twice_cross = Vector.scale(Vector.cross(axis_part, vector), 2.0)
+		Vector.add(
+			vector,
+			Vector.add(Vector.scale(twice_cross, turn.w), Vector.cross(axis_part, twice_cross)),
+		)
+	}
+}
+
+pi : F64
+pi = 3.1415927
+
+near : Vector.Vector, Vector.Vector -> Bool
+near = |left, right| Vector.length(Vector.subtract(left, right)) < 0.0001
+
+plus_x : Vector.Vector
+plus_x = {
+	x: 1.0,
+	y: 0.0,
+	z: 0.0,
+}
+
+plus_y : Vector.Vector
+plus_y = {
+	x: 0.0,
+	y: 1.0,
+	z: 0.0,
+}
+
+plus_z : Vector.Vector
+plus_z = {
+	x: 0.0,
+	y: 0.0,
+	z: 1.0,
+}
+
+one_two_three : Vector.Vector
+one_two_three = {
+	x: 1.0,
+	y: 2.0,
+	z: 3.0,
+}
+
+expect Rotation.rotate(one_two_three, Rotation.identity) == one_two_three
+
+# Turning +z a quarter turn about +y gives +x.
+expect near(Rotation.rotate(plus_z, Rotation.from_yaw(pi / 2.0)), plus_x)
+
+# The axis need not be unit length.
+expect {
+	long_z = {
+		x: 0.0,
+		y: 0.0,
+		z: 2.0,
+	}
+	near(Rotation.rotate(plus_x, Rotation.from_axis_angle(long_z, pi / 2.0)), plus_y)
+}
+
+# multiply(about_x, about_y) applies about_y first. about_y turns +z to +x and
+# about_x keeps it. The other order sends +z to -y.
+expect {
+	about_x = Rotation.from_axis_angle(plus_x, pi / 2.0)
+	about_y = Rotation.from_yaw(pi / 2.0)
+	near(Rotation.rotate(plus_z, Rotation.multiply(about_x, about_y)), plus_x)
+}
+
+# rotate matches the closed-form turn about +y.
+expect {
+	point = one_two_three
+	yaw = 0.7
+	cosine = yaw.cos()
+	sine = yaw.sin()
+	closed_form = {
+		x: point.x * cosine + point.z * sine,
+		y: point.y,
+		z: point.z * cosine - point.x * sine,
+	}
+	near(Rotation.rotate(point, Rotation.from_yaw(yaw)), closed_form)
+}
+
+# The conjugate undoes the turn.
+expect {
+	turn = Rotation.from_axis_angle(one_two_three, 0.8)
+	point = {
+		x: 0.3,
+		y: -1.0,
+		z: 2.0,
+	}
+	near(Rotation.rotate(Rotation.rotate(point, turn), Rotation.conjugate(turn)), point)
+}
+
+expect {
+	minus_z = Vector.negate(plus_z)
+	near(Rotation.rotate(plus_y, Rotation.between(plus_y, minus_z)), minus_z)
+}
+
+expect Rotation.between(plus_y, plus_y) == Rotation.identity
+
+# Opposite vectors have no single axis. Any half turn that sends start to its
+# opposite will do.
+expect {
+	opposite = Vector.negate(plus_y)
+	near(Rotation.rotate(plus_y, Rotation.between(plus_y, opposite)), opposite)
+}
+
+expect {
+	opposite = Vector.negate(plus_x)
+	near(Rotation.rotate(plus_x, Rotation.between(plus_x, opposite)), opposite)
+}

@@ -1,13 +1,13 @@
 # The rocco race, x86/rocco/rocco.js, in Roc: a frame's 3D math from Rocco,
-# in F64. Vec3.roc, Quat.roc and Pose.roc beside it are Rocco's own
-# packages/linalg/ files with F32 made F64, so the routines are Rocco's
-# code itself; this file is the scene and the frame, written as rocco.js
+# in F64. Vector.roc, Rotation.roc and Pose.roc beside it are Rocco's own
+# packages/linalg/ files (Vec3, Quat, Pose at b1194ae) in F64, restyled to
+# this repository's lints with every expression kept (README.md); this file is the scene and the frame, written as rocco.js
 # writes them, its loops as `var` and `while` so their shapes match.
 # `normalized_turn` is the one routine that isn't Rocco's, as in the JS.
 # Built with --opt=speed for the race.
 
-import Vec3
-import Quat
+import Vector
+import Rotation
 import Pose
 
 ## The Park-Miller generator's modulus: every product is below 2^46.
@@ -22,12 +22,12 @@ next_seed = |seed| (seed * 16807) % modulus
 unit_of : U64 -> F64
 unit_of = |seed| seed.to_f64() / 1073741823.5 - 1.0
 
-## Not Rocco's: Vec3.normalize's shape over a quaternion's four components.
-normalized_turn : Quat.Quat -> Quat.Quat
+## Not Rocco's: Vector.normalize's shape over a quaternion's four components.
+normalized_turn : Rotation.Rotation -> Rotation.Rotation
 normalized_turn = |turn| {
 	length = (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w).sqrt()
 	if length == 0.0 {
-		Quat.identity
+		Rotation.identity
 	} else {
 		{
 			x: turn.x / length,
@@ -42,9 +42,9 @@ normalized_turn = |turn| {
 ## every point.
 Scene : {
 	locals : List(Pose.Pose),
-	spins : List(Quat.Quat),
-	axes : List(Vec3.Vec3),
-	points : List(Vec3.Vec3),
+	spins : List(Rotation.Rotation),
+	axes : List(Vector.Vector),
+	points : List(Vector.Vector),
 }
 
 item_at : List(a), U64 -> a
@@ -76,7 +76,7 @@ draws = |seed, count| {
 	{ numbers: $numbers, seed: $seed }
 }
 
-vector_at : List(F64), U64 -> Vec3.Vec3
+vector_at : List(F64), U64 -> Vector.Vector
 vector_at = |numbers, place| {
 	x: item_at(numbers, place),
 	y: item_at(numbers, place + 1),
@@ -96,13 +96,13 @@ scene = |nodes, points| {
 		$seed = drawn.seed
 		numbers = drawn.numbers
 		position = vector_at(numbers, 0)
-		from = Vec3.normalize(vector_at(numbers, 3))
-		to = Vec3.normalize(vector_at(numbers, 6))
-		$locals = $locals.append({ pos: position, rot: Quat.between(from, to) })
-		nudge = Vec3.scale(vector_at(numbers, 9), 0.05)
-		nudged = Vec3.normalize(Vec3.add(to, nudge))
-		$spins = $spins.append(Quat.between(to, nudged))
-		$axes = $axes.append(Vec3.normalize(vector_at(numbers, 12)))
+		from = Vector.normalize(vector_at(numbers, 3))
+		to = Vector.normalize(vector_at(numbers, 6))
+		$locals = $locals.append({ position, rotation: Rotation.between(from, to) })
+		nudge = Vector.scale(vector_at(numbers, 9), 0.05)
+		nudged = Vector.normalize(Vector.add(to, nudge))
+		$spins = $spins.append(Rotation.between(to, nudged))
+		$axes = $axes.append(Vector.normalize(vector_at(numbers, 12)))
 		$i = $i + 1
 	}
 	var $j = 0
@@ -148,8 +148,11 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	var $i = 0
 	while $i < nodes {
 		local = item_at($locals, $i)
-		turned = normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i)))
-		$locals = pose_set($locals, { place: $i, pose: { pos: local.pos, rot: turned } })
+		turned = normalized_turn(Rotation.multiply(local.rotation, item_at(given.spins, $i)))
+		$locals = pose_set(
+			$locals,
+			{ place: $i, pose: { position: local.position, rotation: turned } },
+		)
 		$i = $i + 1
 	}
 	$worlds = pose_set($worlds, { place: 0, pose: item_at($locals, 0) })
@@ -162,9 +165,9 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	$i = 0
 	while $i < nodes {
 		world = item_at($worlds, $i)
-		turn = Quat.between(
-			Vec3.normalize(world.pos),
-			Quat.rotate(item_at(given.axes, $i), world.rot),
+		turn = Rotation.between(
+			Vector.normalize(world.position),
+			Rotation.rotate(item_at(given.axes, $i), world.rotation),
 		)
 		$sum = $sum + turn.x + turn.y + turn.z + turn.w
 		$i = $i + 1
@@ -172,7 +175,10 @@ frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	var $j = 0
 	while $j < points {
 		world = item_at($worlds, $j % nodes)
-		moved = Vec3.add(world.pos, Quat.rotate(item_at(given.points, $j), world.rot))
+		moved = Vector.add(
+			world.position,
+			Rotation.rotate(item_at(given.points, $j), world.rotation),
+		)
 		$sum = $sum + moved.x + moved.y + moved.z
 		$j = $j + 1
 	}
