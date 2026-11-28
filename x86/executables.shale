@@ -67,7 +67,8 @@ end
 -- What a driver run printed and how it ended: `{code, out}`, the code -1
 -- when it didn't exit. `mode`, when given, is the driver's second argument
 -- (js-x86's `inlined`). Its limit is 120 s: about three times the slowest
--- compile measured, the dev js-x86 lowering the SAT race in 36 to 40 s of
+-- compile measured, the dev js-x86 lowering the SAT race (retired since, tag
+-- parked/sat-race) in 36 to 40 s of
 -- wall time (28 to 34 s of CPU) at a load of 3 to 4 on the box's 2 cores
 -- (2026-11-28; 25 s of wall time and 22 s of CPU at a load of 2.3 once the
 -- lowering's post-passes ran only on its answer and its frame plans were

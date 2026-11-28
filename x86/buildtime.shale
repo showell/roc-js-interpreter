@@ -12,7 +12,7 @@
 -- (the prelude's `built_roc`, made only when its cache holds none). The
 -- parts (`parts=`, any of these, all three unset):
 --
--- - `phases`: each race (fib, bank, fourteen, big daddy, sat) compiled as far
+-- - `phases`: each race (fib, bank, fourteen, big daddy) compiled as far
 --   as each phase (js-x86's `stop=<phase>`, JsToX86.roc's `stopped_at`), and
 --   the whole compile, `runs` times each (5); the medians of CPU and wall
 --   time, and each phase's own CPU time, the difference from the phase
@@ -21,7 +21,7 @@
 --   (25,50,100,200), each lowered (`stop=lower`) and compiled whole, so a
 --   phase whose time grows faster than the program shows.
 -- - `identity`: every program in x86/tests/, x86/tests/refused/, js/tests/
---   and the five races compiled, its output's sha256 and exit code written to
+--   and the four races compiled, its output's sha256 and exit code written to
 --   `save=` (a TSV), or held to `against=`'s, each one that differs named.
 --
 -- Everything runs niced (19), one program at a time, and each table says the
@@ -41,7 +41,6 @@ const RACES = {
   {name = "bank", js = "x86/bank/bank_race.js"},
   {name = "fourteen", js = "x86/fourteen/fourteen.js"},
   {name = "bigdaddy", js = "x86/bigdaddy/bigdaddy_race.js"},
-  {name = "sat", js = "x86/satrace/sat.js"},
 }
 
 -- The phases, in order: each runs the ones before it.

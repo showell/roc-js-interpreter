@@ -4,12 +4,12 @@
 -- repository's root:
 --
 --   shale x86/cost.shale                              # every race, this tree's js-x86: its bytes
---   shale x86/cost.shale races=sat --args-stdin <<'ARGS'
+--   shale x86/cost.shale races=fourteen --args-stdin <<'ARGS'
 --   drivers=master:/path/master-js-x86,lane3:/path/lane3-js-x86
---   places=master:code_16_70-80,lane3:code_16_71-81
+--   places=master:code_1_70-80,lane3:code_1_71-81
 --   ARGS
 --   shale x86/cost.shale twice=1 ...                  # the same tier run twice, held equal
---   shale x86/cost.shale counted=1 races=sat          # and each race's exact dynamic count
+--   shale x86/cost.shale counted=1 races=fourteen     # and each race's exact dynamic count
 --   shale x86/cost.shale proof=1                      # the counter held to a loop's counts, by hand
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 loop=1   # a kernel, and its hot loop
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 remarks=1   # its remarks, each with its count
@@ -24,8 +24,8 @@
 --
 -- Three parts:
 --   - **The bytes.** Each race (fib at N = 100,000, bank at 2,000,000
---     transfers, fourteen and big daddy at 300 rounds, the SAT race at its
---     small workload: x86/collector.shale's sizes) compiled by each driver:
+--     transfers, fourteen and big daddy at 300 rounds: x86/collector.shale's
+--     sizes) compiled by each driver:
 --     the executable's size, its code's static instruction count (objdump),
 --     and whether its bytes are the first driver's. Two drivers that write
 --     the same bytes for a race run the same program: any time between them
@@ -118,7 +118,6 @@ function races(names)
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
     fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", value = "300"},
     bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
-    sat = {path = "x86/satrace/sat.js", line = "WORKLOAD", value = "\"small\""},
   }
   local out = {}
   for name in split(names, ",") do
@@ -127,9 +126,9 @@ function races(names)
       local file = basename(name)
       push(out, {name = sub(file, 1, #file - 3), size = "", text = read(name)})
     else
-      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, sat or a .js file's path") end
+      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy or a .js file's path") end
       local f = fixed[name]
-      push(out, {name = name, size = re_replace(f.value, "\"", ""), text = set_const(read(f.path), f.line, f.value)})
+      push(out, {name = name, size = f.value, text = set_const(read(f.path), f.line, f.value)})
     end
   end
   return out
@@ -940,7 +939,7 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   if first ~= nil and read(path) ~= read(first) then same = "no" end
   local instructions = instructions_of(path)
   local out = {path = path, bytes = {race = race.name .. " " .. race.size, driver = d.label, bytes = size, code_instructions = #instructions, same = same}, place = false, kinds = false, shown = false}
-  if has_key(places, d.label) and race.name == "sat" then
+  if has_key(places, d.label) then
     local place = places[d.label]
     local rows = labels_of(d.exe, race.text, place.f)
     local fp = fast_path(instructions, rows, place)
@@ -1149,10 +1148,12 @@ function main()
     value_entry_proof(d, arg("mcpu", "cascadelake"))
     return nil
   end
-  local named = arg("races", "fib,bank,fourteen,bigdaddy,sat")
+  local named = arg("races", "fib,bank,fourteen,bigdaddy")
   local list = races(named)
   local ds = drivers(arg("drivers", ""))
   local places = places_of(arg("places", ""))
+  -- A place range is one function's of one program, so it goes with one race.
+  if #keys(places) > 0 and #list ~= 1 then fail(WHO .. ": places= names one race's function, so it goes with one race in races=, not " .. named) end
   local cpu = arg("mcpu", "cascadelake")
   local show = arg("show", false)
   local count = arg("counted", false)
