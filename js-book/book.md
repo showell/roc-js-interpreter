@@ -407,7 +407,7 @@ The representation accounts for most of the rest. The limbs are JavaScript doubl
 
 ## What the compiler leaves to an optimizer
 
-The compiler's code is plain, and {{chapter The compiler against node}} measures what that costs against V8. A few standard optimizations make it cheaper, and the rest is made the plainest way.
+The compiler makes a set of standard optimizations, each a general rule with its own tests, and writes the rest of its code the plainest way. Eight small kernels measure what the plain parts cost against LLVM, and an instruction counter measures each change.
 
 ### What makes code cheaper
 
@@ -415,36 +415,67 @@ Each optimization the compiler makes is a standard technique (`x86/roc/Lowering.
 
 | what the compiler does | where | the technique |
 |---|---|---|
-| a known kind skips the tag's test, so two known numbers add with one `addsd`; a whole number proved in range is an `Integer`, so a loop's counter steps with `add` and indexes an array as it is | `Lowering.roc`; `x86/README.md`, "An integer kind" | kinds found by iterating to a fixed point, as in dataflow analysis (Kildall, 1973) |
+| a known kind lets the executable skip the tag's test, so two known numbers add with one `addsd`; a whole number proved in range is an `Integer`, so a loop's counter steps with `add` and indexes an array as it is | `Lowering.roc`; `x86/README.md`, "An integer kind" | kinds found by iterating to a fixed point, as in dataflow analysis (Kildall, 1973) |
+| at a loop's head, an `Integer` that grows widens first to the bounds that the function's own `%` and `&` supply, and to ±2^53 only past them, so `(a + b) % M` stays an `Integer` | `Lowering.roc`'s `integer_thresholds`; `x86/README.md`, "A loop's head" | widening with thresholds, from abstract interpretation (Cousot and Cousot, 1977) |
 | a function known by its code is called directly, and keeps the parameter kinds its calls give it | `Lowering.roc` | a direct call of a known function |
 | a function known before the program runs takes zero bytes in a slot, and becomes a closure record only where it is used as a value | `Lowering.roc` | a closure made only where it escapes |
-| a class's field is read at the place its constructor gives it, and a method from its class's table, each tested in line | `FieldSlots.roc`, `MethodTables.roc` | Self's maps (Chambers, Ungar and Lee, 1989), which V8 calls hidden classes |
-| for what is unknown, the commonest cases are tested in line, and the runtime's routine is called only when the test fails: `+` and the comparisons of two numbers, a number's tag test, and an array's `length`, item read and item write | `OperatorLowering.roc`, `IndexLowering.roc`; `17cb2b0`, `d6ecebd` | an inline cache (Deutsch and Schiffman, 1984, for Smalltalk-80) |
+| a class's field is read at the place its constructor gives it, and a method from its class's table, each guarded by a test the executable runs in line | `FieldSlots.roc`, `MethodTables.roc` | Self's maps (Chambers, Ungar and Lee, 1989), which V8 calls hidden classes |
+| for what is unknown, the executable tests the commonest case in line and calls the runtime's routine only when the test fails: `+` and the comparisons of two numbers, a number's tag test, an array's `length`, item read and item write, and a Map's or a Set's `get`, `set`, `has`, `delete` and `add` | `OperatorLowering.roc`, `IndexLowering.roc`, `BuiltinLowering.roc` | an inline cache (Deutsch and Schiffman, 1984, for Smalltalk-80) |
 | a small leaf function called inside a loop is put in line in the bytecode, within a budget of instructions | `Inlining.roc` | inlining, a textbook optimization |
-| a loop that reads, as numbers, values whose kind only the run decides is placed twice: a guard at its head tests that each such value is a whole number of 32 bits and that each array it reads holds items of one kind; the fast copy after it treats them so, and a failed test runs the general copy | `Versioning.roc`; `x86/SPECIALIZATION.md` | loop versioning |
+| a loop that reads, as numbers, values whose kind only the run decides is placed twice; at its head the executable tests that each such value is a whole number of 32 bits and that each array it reads has items of one kind, the fast copy after the test trusts those facts, and a failed test runs the general copy | `Versioning.roc`; `x86/SPECIALIZATION.md` | loop versioning |
+| for an array that a loop never writes, its untagged address, its length and its items' address are loaded once, before the loop, and so is an object's field guard | `LoopInvariants.roc`; `x86/README.md`, "Loop invariants" | loop-invariant code motion |
+| an item read or write whose index the loop's own condition proves in range, `i < a.length` with `i` at least 0, drops its range test | `IndexLowering.roc`'s `fall_through_checks` | bounds-check elimination |
 | after the lowering, a looping function's four busiest frame places live in registers | `Registers.roc` | register allocation by usage counts (Freiburghouse, 1974), the plainest kind, short of graph coloring (Chaitin, 1982) |
-| a load of a frame place that a register already holds becomes a move from that register, and a dead store, one that every later path stores over or leaves unread, is dropped | `FrameValues.roc`; `x86/COST.md` | value numbering (Cocke and Schwartz, 1970) and dead-store elimination by backward liveness |
+| a load of a frame place that a register already holds becomes a move from that register, a load of a place copied from a slot reads the slot, and a dead store, one that every later path stores over or leaves unread, is dropped | `FrameValues.roc`; `x86/COST.md` | value numbering (Cocke and Schwartz, 1970) and dead-store elimination by backward liveness |
 | three passes take out loads of what a register already holds, dead register moves, and jumps to jumps | `Forwarding.roc`, `Moves.roc`, `Jumps.roc` | peephole optimization (McKeeman, 1965) and jump threading |
+
+The compiler also says what it did. For each item read or write, `js-x86 "<program>" remarks` prints one remark for each of the three tests the access may need, the array's tag, a whole-number index and the range, saying whether the compiler dropped it and, for each one kept, why (`Remarks.roc`). These are optimization remarks, as LLVM's `-Rpass` prints them, and `shale x86/remarks.shale` checks each kernel's remarks against a golden.
 
 ### The plain parts
 
-Everything else is done the plainest way. Each function's frame is fixed: every slot, and every place on the bytecode's stack, has its own address below `rbp`, and an instruction loads its operands from there into `rax` or `xmm0`, works, and stores the result back, or uses the register Registers gave the place; FrameValues then thins that traffic, as its row above says, though it leaves alone any program that holds a `try`. Each bytecode instruction becomes its own machine code, in order, and a call stays a call but for the inlined leaves. Registers renames at most four places a function, chosen by how often plain moves name them; a search of `x86/roc/` on 2026-11-28 finds zero mentions of constant folding.
+Everything else is done the plainest way. Each function's frame is fixed: every slot, and every place on the bytecode's stack, has its own address below `rbp`. An instruction loads its operands from there into `rax` or `xmm0`, works, and stores the result back, or it uses the register that Registers gave the place. FrameValues then thins that traffic, as its row above says, in every program free of `try`. Each bytecode instruction becomes its own machine code, in order, and a call stays a call, apart from the inlined leaves. Registers renames at most four places per function, chosen by how often plain moves name them. Between operations a double lives in a general register or in the frame, and a call into the runtime saves and reloads all four spare registers.
 
-### Where an optimizer would pay
+### What the kernels measure
 
-An optimizer would pay most on loops. The loops program has the widest gap, 6 to 8 times. `x86/BENCH.md` offers an unmeasured guess: a tight loop over a local array is where V8's registers and small integers help most, and where the executable's trips through memory cost most. A second guess, also unmeasured, is that loops and collatz both use `%`, which the executable lowers to `idiv`, one of the processor's slower instructions. The README's milestone 6, type specialization for long numeric loops, is aimed at the first. In the fib race the cost was measured, by reading the machine code: eleven calls into the runtime for each limb, since an array's items are of unknown kind, which the in-line paths cut (`x86/race/README.md`).
+`x86/kernels/` holds eight small loops, each written in JavaScript and in Roc with the same shape, and `shale x86/kernels.shale` checks that js-x86's executable, node and the Roc twin print the same checksum. js-x86's column is the counter's exact count per trip of the loop's own code (`shale x86/cost.shale counted=1 loop=1`, at `45cc256`), and Roc's is the static count of its release build's loop, read with `objdump` (`x86/kernels/README.md`):
+
+| kernel | the loop | js-x86, per trip | Roc, per trip |
+|---|---|---|---|
+| sum_array | `s = s + a[i]` over a thousand whole numbers | 14 | 5 |
+| dot | `d = d + x[i] * y[i]` over two arrays of doubles | 25 | 8 |
+| fibonacci_remainder | `t = (a + b) % M; a = b; b = t` | 19 | 44 for 8 trips, unrolled |
+| call | `s = mix(s, i)`, a small function put in line | 16 | 7 for 8 trips, composed into one multiply |
+| fields | two fields of one class instance, read and written | 94 | 24 |
+| push | `a.push(i + r)` onto a new array | 30, and 37 with the runtime | 10 |
+| map_get | `s = s + m.get(i % KEYS)` | 56, and 144 with the runtime | 102, and two calls to drop a reference |
+| concat | `s = s + "ab"` | 22, and 531 with the runtime | 12, and a call |
+
+The kernels rank the costs that remain (`x86/kernels/README.md`, "The codegen gaps, ranked"):
+
+- **Doubles live in general registers and in the frame.** One `addsd` costs four instructions with its `movq`s, and dot's product goes through the frame. The branch that keeps doubles in the spare `xmm` registers is parked at the tag `parked/x86-xmm`: the counter predicts it slower, because every copy between `xmm` registers goes to one port, port 5.
+- **A runtime call saves and reloads the four spare registers, live or dead**, and every push calls into the runtime, where Roc's loop stores in line and calls only to grow its list.
+- **A field's value is a `Value`**, so the fields kernel tests each value's tag before its arithmetic, and the arithmetic is a double's.
+- **`s = s + x` in a loop copies the whole string**, so concat's copies grow with the square of the string's length.
+
+LLVM also unrolls loops, reduces strength and composes recurrences, as call's column shows. Each cost in the list costs more per trip than unrolling would save.
 
 ### Counting in place of timing
 
-The races run on the development box, a shared two-core virtual machine in the cloud, where every timing moves with the load, and the cloud's hypervisor hides the processor's own counters from `perf` (`x86/COST.md`, "What the box has"). So the executable counts for itself. js-x86's `counted` mode (`x86/roc/Counter.roc`, `87d3a96`) writes a second executable with one `inc` of a counter at the start of every block of the code, the runtime's included, and `shale x86/cost.shale counted=1` multiplies each block's count by its instructions (`b4bb941`). The answer is the exact number of instructions the run executed, by place and by function, and it reads the same on a busy box as on a quiet one: run twice, each race's counts matched byte for byte (`x86/COST.md`, "The counter"). A count is blind to cache misses, so it compares two builds of one race, and the stopwatch still gives the verdict.
+The races run on the development box, a shared two-core virtual machine in the cloud, where every timing moves with the load, and the cloud's hypervisor hides the processor's own counters from `perf` (`x86/COST.md`, "What the box has"). So the executable counts for itself. js-x86's `counted` mode (`x86/roc/Counter.roc`, `87d3a96`) writes a second executable with one `inc` of a counter at the start of every block of the code, the runtime's included, and `shale x86/cost.shale counted=1` multiplies each block's count by its instructions (`b4bb941`). The answer is the exact number of instructions the run executed, by place and by function. It reads the same on a busy box as on a quiet one: run twice, each race's counts match byte for byte (`x86/COST.md`, "The counter"). A count is blind to cache misses, so it compares two builds of one race, and the stopwatch gives the verdict.
 
-Big daddy at 300 rounds shows how a count is read. It ran 6,917,983,458 instructions, 90% of them in the runtime: 31.6% of the run in a Map's or a Set's search for a key, a walk of the entries in order, and 15.3% in comparing strings a byte at a time, most of it for that search (`x86/bigdaddy/README.md`, "Where we're weak against node"). So the next change was a hashed index (`8fc3ab7`), which finds a key past 8 entries by its hash, as an object's table already did, and compares strings 8 bytes a step. The run fell to 4,085,933,251 instructions, 40.9% fewer, and the two shares to 3.9% and 2.0%.
+The counts at `45cc256` (`shale x86/cost.shale counted=1 races=fib,bigdaddy,sat`) show where each race spends its instructions:
 
-The same index took the SAT race's count down by 33.1%, and FrameValues, the change before it, by 21% (`x86/bigdaddy/README.md`; `x86/COST.md`). Both came between the SAT race's two timings of {{chapter The fib race}}, whose ratio to node fell from 2.29 to 1.95 (`x86/RACES.md`).
+| race, at its small size | instructions run | where most of them run |
+|---|---|---|
+| fib, F(100000) | 7,027,520,381 | the program's own code, all but 0.01% |
+| big daddy, 300 rounds | 3,248,008,886 | the runtime, 78%: the allocator's two routines 8.9%, the splitting of strings 5.9% |
+| SAT, the small workload | 2,530,243,303 | `propagate`, the function of the watch loop, 47.0%; the runtime 8.9% |
 
-### What comes next
+Beside them, the races' timings of {{chapter The compiler against node}} put fib at 0.44 of node's time, SAT at 1.61 and big daddy at 1.37 (`x86/RACES.md`, `227ba1d`). A count names the place to work on, and a timing on a quiet box says what the work bought.
 
-Of the milestones listed in {{chapter The compiler to x86-64}}, milestone 4 comes next: the runtime written in the subset, whose number printing the corpus programs that print fractions wait on. Milestone 6, the type specialization the loops above ask for, is begun: the integer kind, each array's element kind in its header, and the versioned loops (`x86/README.md`; `x86/SPECIALIZATION.md`).
+### What it lacks
+
+The kernels' costs above give the compiler's next levers: doubles in `xmm` registers, a call that saves only the registers still live, an append in line, a field's value with a kind of its own, and a string appended to in place. `x86/satrace/STUDY.md` ranks the SAT race's own costs the same way. The largest of them are the fields of one state object, each read through FieldSlots' guard, and the inner loop's guard, which the executable runs again at every trip of the outer loop. Past them lies a larger step: the runtime written in the subset itself, whose number printing would let the executables print fractions.
 
 ## Roc's copy rule
 
