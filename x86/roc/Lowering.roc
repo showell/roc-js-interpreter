@@ -326,7 +326,8 @@ counted_remarks = |remarks, steps|
 			match remark.place.at {
 				Function => remark
 				Instruction(old) => {
-					counted = steps.get(remark.place.function) ?? crash "Lowering.counted_remarks: a code's steps"
+					function = remark.place.function
+					counted = steps.get(function) ?? crash "Lowering.counted_remarks: no steps"
 					at = CountedWalks.counted_place(counted, old)
 					{ ..remark, place: { ..remark.place, at: Instruction(at) } }
 				}

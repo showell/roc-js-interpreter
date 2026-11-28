@@ -48,7 +48,11 @@ CountedWalks :: [].{
 
 	## A program with its walks counted, how many it counted, and each
 	## code's counted steps, by their places before the count.
-	Counted : { program : Bytecode.Program, walks : U64, steps : List(List(U64)) }
+	Counted : {
+		program : Bytecode.Program,
+		walks : U64,
+		steps : List(List(U64)),
+	}
 
 	## The program with each walk whose `IterStart` sets its slot counted.
 	counted_program : Bytecode.Program -> CountedWalks.Counted
@@ -62,7 +66,11 @@ CountedWalks :: [].{
 			$walks = $walks + done.walks
 			$steps = $steps.append(done.steps)
 		}
-		{ program: { ..program, codes: $codes }, walks: $walks, steps: $steps }
+		{
+			program: { ..program, codes: $codes },
+			walks: $walks,
+			steps: $steps,
+		}
 	}
 
 	## Where the instruction at `place` of a code lies once the code's
@@ -98,7 +106,11 @@ walks_slot = |instruction, slot|
 ## can't keep them steps in line as it was (IndexLowering's
 ## `walk_step_items`), which untags the array once a step where the counted
 ## loop's length and item read untag it twice.
-code_counted : Bytecode.Code -> { code : Bytecode.Code, walks : U64, steps : List(U64) }
+code_counted : Bytecode.Code -> {
+	code : Bytecode.Code,
+	walks : U64,
+	steps : List(U64),
+}
 code_counted = |code| {
 	var $starts = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
@@ -143,7 +155,11 @@ code_counted = |code| {
 	if kept.is_empty() {
 		return { code, walks: 0, steps: [] }
 	}
-	{ code: steps_counted(code, { steps: kept, where_of }), walks: kept.len(), steps: kept }
+	{
+		code: steps_counted(code, { steps: kept, where_of }),
+		walks: kept.len(),
+		steps: kept,
+	}
 }
 
 ## Where the instruction at `place` lies once each of `steps` is counted.
