@@ -9,6 +9,7 @@
 -- repository's root:
 --
 --   shale x86/satrace.shale                   # the file's own workload, "race": node about 40 s of CPU
+--   shale x86/satrace.shale workload=medium   # x86/ladder.shale's rung 2
 --   shale x86/satrace.shale workload=small    # x86/programs.shale's, about 1 s under node
 --   shale x86/satrace.shale rounds=2          # each instance solved twice in every contestant
 --   shale x86/satrace.shale runs=3            # three runs of each in turn, and the medians

@@ -29,6 +29,7 @@ Each instance prints its verdict and its conflict, decision and propagation coun
 | workload | instances | node |
 |---|---|---|
 | `race` (as written) | hole8, plus191-13, plus191-14, plus49151-27, plus49151-28 | about 41 s of CPU |
+| `medium` (x86/ladder.shale's rung 2) | hole7, plus47-9, plus191-13, plus191-14 | not timed yet |
 | `small` (x86/programs.shale) | hole5, hole7, plus11-5, plus11-6, plus47-9 | about 1 s |
 | `tiny` (js-vm) | hole4, plus11-5, plus11-6 | under 1 s |
 

@@ -1133,6 +1133,7 @@ function plus_search(lang, k) {
 function instances() {
   if (WORKLOAD === "tiny") return [hole(4), plus_search(11, 5), plus_search(11, 6)];
   if (WORKLOAD === "small") return [hole(5), hole(7), plus_search(11, 5), plus_search(11, 6), plus_search(47, 9)];
+  if (WORKLOAD === "medium") return [hole(7), plus_search(47, 9), plus_search(191, 13), plus_search(191, 14)];
   return [hole(8), plus_search(191, 13), plus_search(191, 14), plus_search(49151, 27), plus_search(49151, 28)];
 }
 
