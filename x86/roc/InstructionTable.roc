@@ -12,16 +12,30 @@
 ## condition (`jcc`, `setcc`, `cmovcc`) are one form each, the condition's
 ## code added to the opcode's last byte.
 ##
-## The table is the first slice of the instruction table; LLVM's TableGen
-## files are an oracle for it, never a dependency.
+## A form also says what it does besides its operands: the registers it
+## reads and writes by its nature (`implicit`: `div`'s rdx:rax, what a call
+## spoils), and its flags as the Intel manual gives them, written, undefined
+## or kept when a shift's count is 0 (`FlagWrites`). An expect holds the
+## implicit registers to Registers.roc's rule: no form but a call and
+## `syscall`, around which Registers stores and loads its registers, uses
+## `rbp` or a register Registers keeps a place in. **The gap:** that rule
+## lives in Registers.roc's private `spare_registers` and its match on
+## `Call`, `CallTo`, `CallReg` and `Syscall`, so the expect checks a copy of
+## both (`kept_in_places`, `spilled_around`). Tying them for good means
+## Registers reading the table, or exposing its list, which is outside this
+## module. Registers' own rule is also wider than the instructions: it
+## stores every kept register around `syscall`, which spoils r11 alone.
+##
+## LLVM's TableGen files are an oracle for the table, never a dependency.
 import X86
 
 InstructionTable :: [].{
 	Form : {
 		mnemonic : Str,
 		operands : List(InstructionTable.OperandForm),
-		writes : List(InstructionTable.Flag),
+		writes : InstructionTable.FlagWrites,
 		reads : InstructionTable.FlagReads,
+		implicit : InstructionTable.Implicit,
 		encoding : InstructionTable.Shape,
 	}
 
@@ -29,7 +43,8 @@ InstructionTable :: [].{
 	## `imm8`. `Address` is `lea`'s memory operand, which is never read.
 	## `ClCount` is the shift count in `cl`. A register an instruction uses
 	## without naming it (`div`'s rdx:rax, `rep movsb`'s rcx, rsi and rdi)
-	## is not an operand here.
+	## is not an operand here but in the form's `implicit`. `Register8` is
+	## one of `X86.ByteRegister`'s, al, cl, dl or bl (`byte_registers`).
 	OperandForm : [
 		Register64,
 		Register32,
@@ -52,6 +67,29 @@ InstructionTable :: [].{
 	## The flags a form reads: a fixed list, or those its condition names
 	## (`jcc`, `setcc`, `cmovcc`).
 	FlagReads : [Reads(List(InstructionTable.Flag)), ByCondition]
+
+	## What a form does to the status flags, as the Intel manual says it:
+	## `written` from the result (a flag the manual says is cleared, as
+	## `ucomisd`'s OF, SF and AF, is written too), `undefined` after it (a
+	## reader may find anything there, the old value included), and
+	## `may_keep`, written but left as they were in one case: a shift whose
+	## count is 0. A flag in none of the three is unchanged.
+	FlagWrites : {
+		written : List(InstructionTable.Flag),
+		undefined : List(InstructionTable.Flag),
+		may_keep : List(InstructionTable.Flag),
+	}
+
+	## The general registers a form reads and writes besides its operands:
+	## `div`'s rdx:rax, `rep movsb`'s rcx, rsi and rdi, the stack pointer a
+	## `push` moves, what a `call` or a `syscall` spoils. The xmm registers
+	## are left out: no form here names one it does not take as an operand,
+	## and a call is taken to change `xmm0` and `xmm1` (Runtime.roc's
+	## header), which no code holds a value in across one.
+	Implicit : {
+		reads : List(X86.Register),
+		writes : List(X86.Register),
+	}
 
 	## An encoding's shape, in the order of its bytes: the mandatory prefix,
 	## a REX byte (there when it says anything, and REX.W as `rex_w` says),
@@ -85,67 +123,99 @@ InstructionTable :: [].{
 	]
 		.concat(alu_forms)
 		.concat([
-			flagging({ mnemonic: "imul", operands: [Register64, Register64], encoding: by_register([0x0F, 0xAF]) }),
-			flagging({ mnemonic: "bsr", operands: [Register64, Register64], encoding: by_register([0x0F, 0xBD]) }),
-			flagging({ mnemonic: "imul", operands: [Register64], encoding: by_digit([0xF7], 5) }),
-			flagging({ mnemonic: "div", operands: [Register64], encoding: by_digit([0xF7], 6) }),
-			flagging({ mnemonic: "idiv", operands: [Register64], encoding: by_digit([0xF7], 7) }),
-			flagging({ mnemonic: "div", operands: [Register32], encoding: { ..by_digit([0xF7], 6), rex_w: W0 } }),
-			plain({ mnemonic: "cqo", operands: [], encoding: opcode_only([0x99]) }),
-			flagging({ mnemonic: "neg", operands: [Register64], encoding: by_digit([0xF7], 3) }),
+			flagging({ mnemonic: "imul", operands: [Register64, Register64], flags: multiplying, encoding: by_register([0x0F, 0xAF]) }),
+			flagging({ mnemonic: "bsr", operands: [Register64, Register64], flags: bit_scanning, encoding: by_register([0x0F, 0xBD]) }),
 			{
-				mnemonic: "setcc",
-				operands: [Register8],
-				writes: [],
+				..flagging({ mnemonic: "imul", operands: [Register64], flags: multiplying, encoding: by_digit([0xF7], 5) }),
+				implicit: { reads: [Rax], writes: [Rax, Rdx] },
+			},
+			{
+				..flagging({ mnemonic: "div", operands: [Register64], flags: dividing, encoding: by_digit([0xF7], 6) }),
+				implicit: rdx_rax,
+			},
+			{
+				..flagging({ mnemonic: "idiv", operands: [Register64], flags: dividing, encoding: by_digit([0xF7], 7) }),
+				implicit: rdx_rax,
+			},
+			{
+				..flagging({ mnemonic: "div", operands: [Register32], flags: dividing, encoding: { ..by_digit([0xF7], 6), rex_w: W0 } }),
+				implicit: rdx_rax,
+			},
+			{
+				..plain({ mnemonic: "cqo", operands: [], encoding: opcode_only([0x99]) }),
+				implicit: { reads: [Rax], writes: [Rdx] },
+			},
+			flagging({ mnemonic: "neg", operands: [Register64], flags: arithmetic, encoding: by_digit([0xF7], 3) }),
+			{
+				..plain({
+					mnemonic: "setcc",
+					operands: [Register8],
+					encoding: { ..by_digit([0x0F, 0x90], 0), rex_w: W0, opcode_adds: Condition },
+				}),
 				reads: ByCondition,
-				encoding: { ..by_digit([0x0F, 0x90], 0), rex_w: W0, opcode_adds: Condition },
 			},
 			plain({ mnemonic: "movzx", operands: [Register64, Register8], encoding: by_register([0x0F, 0xB6]) }),
 			plain({ mnemonic: "mov", operands: [Memory8, Register8], encoding: { ..by_register([0x88]), rex_w: W0 } }),
 			plain({ mnemonic: "movzx", operands: [Register64, Memory8], encoding: by_register([0x0F, 0xB6]) }),
 			{
-				mnemonic: "rep movsb",
-				operands: [],
-				writes: [],
+				..plain({
+					mnemonic: "rep movsb",
+					operands: [],
+					encoding: { ..opcode_only([0xA4]), prefix: [0xF3], rex_w: W0 },
+				}),
 				reads: Reads([Direction]),
-				encoding: { ..opcode_only([0xA4]), prefix: [0xF3], rex_w: W0 },
+				implicit: { reads: [Rcx, Rsi, Rdi], writes: [Rcx, Rsi, Rdi] },
 			},
-			flagging({ mnemonic: "test", operands: [Register64, Register64], encoding: by_register([0x85]) }),
+			flagging({ mnemonic: "test", operands: [Register64, Register64], flags: logical, encoding: by_register([0x85]) }),
 		])
 		.concat(shift_forms)
 		.concat([
 			plain({ mnemonic: "movsxd", operands: [Register64, Register32], encoding: by_register([0x63]) }),
 			plain({ mnemonic: "mov", operands: [Register32, Register32], encoding: { ..by_register([0x89]), rex_w: W0 } }),
 			plain({ mnemonic: "not", operands: [Register64], encoding: by_digit([0xF7], 2) }),
-			plain({
-				mnemonic: "push",
-				operands: [Register64],
-				encoding: { ..opcode_only([0x50]), rex_w: W0, opcode_adds: RegisterLow3 },
-			}),
-			plain({
-				mnemonic: "pop",
-				operands: [Register64],
-				encoding: { ..opcode_only([0x58]), rex_w: W0, opcode_adds: RegisterLow3 },
-			}),
+			{
+				..plain({
+					mnemonic: "push",
+					operands: [Register64],
+					encoding: { ..opcode_only([0x50]), rex_w: W0, opcode_adds: RegisterLow3 },
+				}),
+				implicit: stack_pointer,
+			},
+			{
+				..plain({
+					mnemonic: "pop",
+					operands: [Register64],
+					encoding: { ..opcode_only([0x58]), rex_w: W0, opcode_adds: RegisterLow3 },
+				}),
+				implicit: stack_pointer,
+			},
 			plain({ mnemonic: "jmp", operands: [Rel32], encoding: relative([0xE9]) }),
 			{
-				mnemonic: "jcc",
-				operands: [Rel32],
-				writes: [],
+				..plain({ mnemonic: "jcc", operands: [Rel32], encoding: { ..relative([0x0F, 0x80]), opcode_adds: Condition } }),
 				reads: ByCondition,
-				encoding: { ..relative([0x0F, 0x80]), opcode_adds: Condition },
 			},
-			plain({ mnemonic: "call", operands: [Rel32], encoding: relative([0xE8]) }),
-			plain({ mnemonic: "call", operands: [Register64], encoding: { ..by_digit([0xFF], 2), rex_w: W0 } }),
-			plain({ mnemonic: "ret", operands: [], encoding: { ..opcode_only([0xC3]), rex_w: W0 } }),
-			plain({ mnemonic: "syscall", operands: [], encoding: { ..opcode_only([0x0F, 0x05]), rex_w: W0 } }),
+			{
+				..plain({ mnemonic: "call", operands: [Rel32], encoding: relative([0xE8]) }),
+				implicit: calling,
+			},
+			{
+				..plain({ mnemonic: "call", operands: [Register64], encoding: { ..by_digit([0xFF], 2), rex_w: W0 } }),
+				implicit: calling,
+			},
+			{
+				..plain({ mnemonic: "ret", operands: [], encoding: { ..opcode_only([0xC3]), rex_w: W0 } }),
+				implicit: stack_pointer,
+			},
+			# The instruction writes rcx (the return address) and r11 (RFLAGS);
+			# Linux answers in rax.
+			{
+				..plain({ mnemonic: "syscall", operands: [], encoding: { ..opcode_only([0x0F, 0x05]), rex_w: W0 } }),
+				implicit: { reads: [Rax], writes: [Rax, Rcx, R11] },
+			},
 			plain({ mnemonic: "movsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x10]) }),
 			{
-				mnemonic: "cmovcc",
-				operands: [Register64, Register64],
-				writes: [],
+				..plain({ mnemonic: "cmovcc", operands: [Register64, Register64], encoding: { ..by_register([0x0F, 0x40]), opcode_adds: Condition } }),
 				reads: ByCondition,
-				encoding: { ..by_register([0x0F, 0x40]), opcode_adds: Condition },
 			},
 			plain({ mnemonic: "movsd", operands: [Xmm, Memory64], encoding: sse2([0xF2], [0x0F, 0x10]) }),
 			plain({ mnemonic: "movsd", operands: [Memory64, Xmm], encoding: sse2([0xF2], [0x0F, 0x11]) }),
@@ -155,7 +225,7 @@ InstructionTable :: [].{
 			plain({ mnemonic: "divsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x5E]) }),
 			plain({ mnemonic: "sqrtsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x51]) }),
 			# ucomisd sets ZF, PF and CF and clears OF, SF and AF.
-			flagging({ mnemonic: "ucomisd", operands: [Xmm, Xmm], encoding: sse2([0x66], [0x0F, 0x2E]) }),
+			flagging({ mnemonic: "ucomisd", operands: [Xmm, Xmm], flags: arithmetic, encoding: sse2([0x66], [0x0F, 0x2E]) }),
 			plain({ mnemonic: "cvtsi2sd", operands: [Xmm, Register64], encoding: { ..sse2([0xF2], [0x0F, 0x2A]), rex_w: W1 } }),
 			plain({ mnemonic: "cvttsd2si", operands: [Register64, Xmm], encoding: { ..sse2([0xF2], [0x0F, 0x2C]), rex_w: W1 } }),
 			plain({ mnemonic: "cvtsi2sd", operands: [Xmm, Register32], encoding: sse2([0xF2], [0x0F, 0x2A]) }),
@@ -296,16 +366,130 @@ InstructionTable :: [].{
 	expect !agrees("neg r64", Not(Rax))
 	expect !agrees("mov r64, m64", MovRegReg({ to: Rax, from: Rbx }))
 	expect !agrees("add r64, imm32", AluImm({ operation: Add, to: Rax, value: 1 }))
+
+	# Each form's flag effects name only status flags, each at most once.
+	expect InstructionTable.forms.all(|form| honest_flags(form.writes))
+	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "ucomisd xmm, xmm") ?? crash "no ucomisd").writes == arithmetic
+	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "shl r64, cl") ?? crash "no shl").writes.may_keep == [Carry, Parity, Zero, Sign]
+
+	# Registers.roc's rule for the registers it keeps places in: no form
+	# names `rbp` or one of them but by its operands, except those it stores
+	# and loads the registers around (a call and `syscall`), and each of
+	# those changes at least one of them.
+	expect InstructionTable.forms.all(
+		|form| {
+			implicit = form.implicit.reads.concat(form.implicit.writes)
+			if spilled_around(form) {
+				names_any(form.implicit.writes, kept_in_places)
+			} else {
+				!names_any(implicit, kept_in_places.append(Rbp))
+			}
+		},
+	)
+
+	# The byte registers need no REX byte.
+	expect byte_registers.all(
+		|byte| {
+			set = X86.instruction_bytes(Setcc({ condition: Np, to: byte }))
+			stored = X86.instruction_bytes(MovByteStore({ to: at_base(Rax, 0), from: byte }))
+			!starts_with_rex(set) and !starts_with_rex(stored)
+		},
+	)
 }
 
-## The six status flags, which every flag-setting form here may write: those
-## the manual leaves undefined after it (`imul`'s SF, `div`'s all six) and
-## those a shift by `cl` of 0 leaves alone are written too, as far as anything
-## that reads them can tell.
+## Whether a form's flag effects name only status flags, each in one list
+## once.
+honest_flags : InstructionTable.FlagWrites -> Bool
+honest_flags = |{ written, undefined, may_keep }| {
+	named = written.concat(undefined).concat(may_keep)
+	named.all(|flag| status_flags.contains(flag) and named.count_if(|other| other == flag) == 1)
+}
+
+## The registers Registers.roc keeps a function's places in, a copy of its
+## `spare_registers`, which is private to it (the gap in the header).
+kept_in_places : List(X86.Register)
+kept_in_places = [R9, R10, R11, Rbx]
+
+## Whether Registers.roc stores and loads its registers around the form: a
+## call (`Call`, `CallReg` or a call by name) and `syscall`.
+spilled_around : InstructionTable.Form -> Bool
+spilled_around = |form| form.mnemonic == "call" or form.mnemonic == "syscall"
+
+## Whether any register of `registers` is one of `others`.
+names_any : List(X86.Register), List(X86.Register) -> Bool
+names_any = |registers, others|
+	registers.any(|one| others.any(|other| X86.register_index(one) == X86.register_index(other)))
+
+## Whether the bytes start with a REX byte.
+starts_with_rex : List(U8) -> Bool
+starts_with_rex = |bytes| {
+	first = bytes.get(0) ?? 0
+	first >= 0x40 and first <= 0x4F
+}
+
+## The six status flags.
 status_flags : List(InstructionTable.Flag)
 status_flags = [Carry, Parity, Adjust, Zero, Sign, Overflow]
 
-## A form that neither writes nor reads a flag.
+## `add`, `sub`, `cmp`, `neg` and `ucomisd` (which clears OF, SF and AF):
+## all six written.
+arithmetic : InstructionTable.FlagWrites
+arithmetic = { written: status_flags, undefined: [], may_keep: [] }
+
+## `and`, `or`, `xor` and `test`: OF and CF cleared, SF, ZF and PF from the
+## result, AF undefined.
+logical : InstructionTable.FlagWrites
+logical = { written: [Carry, Parity, Zero, Sign, Overflow], undefined: [Adjust], may_keep: [] }
+
+## `imul`, both forms: CF and OF say whether the product fit, and SF, ZF, AF
+## and PF are undefined.
+multiplying : InstructionTable.FlagWrites
+multiplying = { written: [Carry, Overflow], undefined: [Parity, Adjust, Zero, Sign], may_keep: [] }
+
+## `bsr`: ZF says whether the source was 0; the rest are undefined.
+bit_scanning : InstructionTable.FlagWrites
+bit_scanning = { written: [Zero], undefined: [Carry, Parity, Adjust, Sign, Overflow], may_keep: [] }
+
+## `div` and `idiv`: all six undefined.
+dividing : InstructionTable.FlagWrites
+dividing = { written: [], undefined: status_flags, may_keep: [] }
+
+## `shl`, `shr` and `sar`, by an immediate or by `cl`: CF, PF, ZF and SF
+## written unless the count (masked to six bits) is 0, which leaves every
+## flag as it was; OF is defined for a count of 1 alone and AF never, so
+## both are undefined. By an immediate the count is in the bytes, so a reader
+## of them can tell; by `cl` it cannot.
+shifting : InstructionTable.FlagWrites
+shifting = { written: [], undefined: [Adjust, Overflow], may_keep: [Carry, Parity, Zero, Sign] }
+
+## `div`'s, `idiv`'s and `div r32`'s rdx:rax (edx:eax), read and written.
+rdx_rax : InstructionTable.Implicit
+rdx_rax = { reads: [Rax, Rdx], writes: [Rax, Rdx] }
+
+## `push`'s, `pop`'s and `ret`'s rsp.
+stack_pointer : InstructionTable.Implicit
+stack_pointer = { reads: [Rsp], writes: [Rsp] }
+
+## A call's: rsp, and every general register the callee may change, as
+## Runtime.roc's header states the convention. A routine of the runtime may
+## change every general register but `rbx`, `rbp`, `rsp` and the runtime's
+## four (`r12` to `r15`); a routine that calls a function, and a function
+## of the program, change `rbx` too (the closure record a call passes). So
+## a call is taken to change rax, rcx, rdx, rbx, rsi, rdi and r8 to r11.
+## Registers.roc agrees: it stores every register it keeps a place in
+## (`r9`, `r10`, `r11` and `rbx`) before a call and loads it back after.
+calling : InstructionTable.Implicit
+calling = { reads: [Rsp], writes: [Rsp, Rax, Rcx, Rdx, Rbx, Rsi, Rdi, R8, R9, R10, R11] }
+
+## The byte registers X86.roc encodes (`X86.ByteRegister`), al, cl, dl and bl:
+## numbers 0 to 3, which need no REX byte. (spl, bpl, sil and dil, 4 to 7,
+## would need one, since without it those numbers are ah, ch, dh and bh; r8b
+## and up need REX.B.) A `setcc r8` or a `mov m8, r8` by itself has no REX.
+byte_registers : List(X86.ByteRegister)
+byte_registers = [Al, Cl, Dl, Bl]
+
+## A form that neither writes nor reads a flag, and uses no register but its
+## operands.
 plain : {
 	mnemonic : Str,
 	operands : List(InstructionTable.OperandForm),
@@ -314,23 +498,22 @@ plain : {
 plain = |{ mnemonic, operands, encoding }| {
 	mnemonic,
 	operands,
-	writes: [],
+	writes: { written: [], undefined: [], may_keep: [] },
 	reads: Reads([]),
+	implicit: { reads: [], writes: [] },
 	encoding,
 }
 
-## A form that writes the six status flags and reads none.
+## A form that writes the status flags as `flags` says and reads none.
 flagging : {
 	mnemonic : Str,
 	operands : List(InstructionTable.OperandForm),
+	flags : InstructionTable.FlagWrites,
 	encoding : InstructionTable.Shape,
 } -> InstructionTable.Form
-flagging = |{ mnemonic, operands, encoding }| {
-	mnemonic,
-	operands,
-	writes: status_flags,
-	reads: Reads([]),
-	encoding,
+flagging = |{ mnemonic, operands, flags, encoding }| {
+	..plain({ mnemonic, operands, encoding }),
+	writes: flags,
 }
 
 ## An opcode alone, REX.W set, as `cqo`'s; the others change what they need.
@@ -365,10 +548,10 @@ sse2 = |prefix, opcode| { ..by_register(opcode), prefix, rex_w: W0 }
 ## /digit`) or 32 (`81 /digit`).
 alu_forms : List(InstructionTable.Form)
 alu_forms = {
-	operations = [("add", 0), ("or", 1), ("and", 4), ("sub", 5), ("xor", 6), ("cmp", 7)]
-	registers = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Register64], encoding: by_register([digit * 8 + 1]) }))
-	bytes = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Immediate8], encoding: { ..by_digit([0x83], digit), immediate: Imm8 } }))
-	words = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Immediate32], encoding: { ..by_digit([0x81], digit), immediate: Imm32 } }))
+	operations = [("add", 0, arithmetic), ("or", 1, logical), ("and", 4, logical), ("sub", 5, arithmetic), ("xor", 6, logical), ("cmp", 7, arithmetic)]
+	registers = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Register64], flags, encoding: by_register([digit * 8 + 1]) }))
+	bytes = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Immediate8], flags, encoding: { ..by_digit([0x83], digit), immediate: Imm8 } }))
+	words = operations.map(|(mnemonic, digit, flags)| flagging({ mnemonic, operands: [Register64, Immediate32], flags, encoding: { ..by_digit([0x81], digit), immediate: Imm32 } }))
 	registers.concat(bytes).concat(words)
 }
 
@@ -377,8 +560,8 @@ alu_forms = {
 shift_forms : List(InstructionTable.Form)
 shift_forms = {
 	operations = [("shl", 4), ("shr", 5), ("sar", 7)]
-	by_count = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Immediate8], encoding: { ..by_digit([0xC1], digit), immediate: Imm8 } }))
-	by_cl = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, ClCount], encoding: by_digit([0xD3], digit) }))
+	by_count = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, Immediate8], flags: shifting, encoding: { ..by_digit([0xC1], digit), immediate: Imm8 } }))
+	by_cl = operations.map(|(mnemonic, digit)| flagging({ mnemonic, operands: [Register64, ClCount], flags: shifting, encoding: by_digit([0xD3], digit) }))
 	by_count.concat(by_cl)
 }
 
