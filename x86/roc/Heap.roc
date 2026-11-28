@@ -243,6 +243,7 @@ Heap :: [].{
 		lowered = "${label}_kind_lowered"
 		numbers = "${label}_kind_numbers"
 		number = "${label}_kind_number"
+		other = "${label}_kind_other"
 		# A whole number of 32 bits, not -0: the double made back from its
 		# 32-bit integer has its bits (a value that is no number is a NaN to
 		# `cvttsd2si`, as `X86.Cvttsd2si32` says). It is stored as that
@@ -284,19 +285,21 @@ Heap :: [].{
 						Emit.call(Heap.lower_kind),
 						Emit.mark(kept),
 					])
-			# Values holds any item, with no test; an Int32 array takes a whole
-			# number of 32 bits as its integer; a number keeps Numbers or lowers
+			# An Int32 array, the commonest the SAT race stores into, is tested
+			# first and takes a whole number of 32 bits as its integer; Values
+			# holds any item, with no test of it; a number keeps Numbers or lowers
 			# Int32 to it, and any other value lowers either to Values.
 			Value =>
 				[
 					Emit.byte_load(Rdx, place),
-					Emit.cmp_imm(Rdx, Heap.element_code(Values)),
-					Emit.jcc(E, kept),
 					Emit.cmp_imm(Rdx, Heap.element_code(Int32)),
-					Emit.jcc(Ne, numbers),
+					Emit.jcc(Ne, other),
 				]
 					.concat(int32_stored(numbers))
 					.concat([
+						Emit.mark(other),
+						Emit.cmp_imm(Rdx, Heap.element_code(Values)),
+						Emit.jcc(E, kept),
 						Emit.mark(numbers),
 						Emit.mov(Rcx, bits),
 						Emit.shr(Rcx, Boxing.tag_shift),
