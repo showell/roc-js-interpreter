@@ -21,7 +21,7 @@
 -- cases, or a stop that says what differed.
 
 const WHO = "wasm/fibonacci_remainder.shale"
-const EXPECTS = 172 -- held: additive
+const EXPECTS = 174 -- held: additive
 const CASES = {
   {n = "0", m = "1000"},
   {n = "10", m = "1000"},
