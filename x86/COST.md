@@ -308,3 +308,15 @@ lists every place. The predicted cycles are a model. Each block's
 `rthroughput` lets its own passes overlap and no two blocks overlap, and
 there is no cache, so the model is for comparing two builds of one race, not
 a clock.
+
+## Counting another compiler's executable: `stepped=` (exact, slow)
+
+js-x86's counter works only on js-x86's own executables. For another compiler's (rocsat, a kernel's Roc twin), x86/stepcount.c runs the program under ptrace one instruction at a time (`PTRACE_SINGLESTEP`) and counts each address it stops at. Each stop is an instruction about to run, and each runs, so the count is exact apart from the kernel's own work. Address randomization is off in the child, so two runs count the same addresses.
+
+```
+shale x86/cost.shale stepped=<exe> argv=solve,/abs/path/hole5.cnf name=rocsat-solve-hole5
+```
+
+`stepped=` builds stepcount (gcc), runs the program under it inside the heavy lock, and symbolizes each address with llvm-addr2line. It prints the instructions by the function they were compiled into (for Roc, a numbered `roc__proc_*`: Roc's code has no line tables, only the C's does), by innermost inlined function and by source line. It writes `<name>.stepped.json` beside the counts, and stops unless the addresses' counts add up to the steps.
+
+**It is slow: about 88,000 instructions a second on this VM** (`rocsat solve hole5.cnf`, 6,579,704 instructions, took 74.7 s, against 1 ms alone). Each step is a debug trap, two system calls and a register read. Keep a run to a few tens of millions of instructions: count a kernel at two small sizes and take the difference, so the setup cancels and the result is exact per unit of work.
