@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-The bank race runs at 1.51 times node's time and 0.83 times Roc's on a quiet box at 227ba1d (x86/RACES.md). Its last study, x86/bank/TRIAGE.md, read the machine code by hand before FieldSlots, MethodTables and most of today's passes. This study counts it again on today's master with the counter, ranks the five largest costs, and proposes a general compiler change for each, in the shape of x86/satrace/STUDY.md and x86/fourteen/STUDY.md. No compiler code changed.
+The bank race runs at 1.51 times node's time and 0.83 times Roc's on a quiet box at 227ba1d (x86/RACES.md). Its last study, x86/bank/TRIAGE.md, read the machine code by hand before FieldSlots, MethodTables and most of today's passes. This study counts it again on today's master with the counter, ranks the five largest costs, and proposes a general compiler change for each, in the shape of x86/satrace/STUDY.md at tag parked/sat-race and x86/fourteen/STUDY.md. No compiler code changed.
 
 ## The runs
 
@@ -80,7 +80,7 @@ The remarks (run B) are small here: the bounds checks of `names[...]` at 117:33 
 
 **Where:** each of the 31.9M accesses of `this.seed`, `this.balance`, `this.deposits`, `this.withdrawals` and `this.declined` is FieldSlots' guarded access, 17 instructions: `this` tested to be an object, untagged, its count compared with the key's place, the key at the place compared with the literal's address, then the load or the store. Next's three are 306M (lines 81 and 82), withdraw's 146.4M (lines 62-68), deposit's 89.2M (lines 55-56). Two of the reads repeat what was just done: `return this.seed` reads the seed that line 81 wrote (102M), and withdraw reads `this.balance` again for `-=` after the compare (22.3M).
 
-**The change: guard `this`'s shape once at the method's entry, in FieldSlots.** This is SAT's fix 2 (x86/satrace/STUDY.md, cost 2; the x86-shapeguard lane), with `this` as the parameter: a method never reassigns `this`. After one guard at the entry, each access is a load or a store at the place's offset, and the guard is tested again only after a call that may reshape (none of these three methods makes one). With the guard held, TRIAGE.md's fix 5 is a load saved, not a lookup: a read of `this.k` after a write of it, with no call between, takes the value written. **What makes it sound:** FieldSlots writes a key the shape has in place, so a write never changes the shape; only adding or deleting a key does, and the methods do neither. **What it saves:** about 15 of 17 at each access less one guard a call, near 338M.
+**The change: guard `this`'s shape once at the method's entry, in FieldSlots.** This is SAT's fix 2 (x86/satrace/STUDY.md at tag parked/sat-race, cost 2; the x86-shapeguard lane), with `this` as the parameter: a method never reassigns `this`. After one guard at the entry, each access is a load or a store at the place's offset, and the guard is tested again only after a call that may reshape (none of these three methods makes one). With the guard held, TRIAGE.md's fix 5 is a load saved, not a lookup: a read of `this.k` after a write of it, with no call between, takes the value written. **What makes it sound:** FieldSlots writes a key the shape has in place, so a write never changes the shape; only adding or deleting a key does, and the methods do neither. **What it saves:** about 15 of 17 at each access less one guard a call, near 338M.
 
 **Kernel:** method.js again: its `next` is 109 instructions a call, 51 of them its three field accesses.
 

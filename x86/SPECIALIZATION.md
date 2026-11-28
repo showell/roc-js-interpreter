@@ -18,7 +18,7 @@ This is the design for milestone 6: values that keep known number kinds through 
 - **runtime kinds**: a routine whose job is a kind found as the program runs (`runtime_add`, `runtime_strict_equal`, `runtime_truthy`, `runtime_word_of`, `runtime_check_number`, and the like);
 - **runtime lookups**: a property's or key's search (hashing, probes, key compares); **runtime heap**: the allocator and the collector.
 
-The classes are a lower bound. The moves that feed a tag test, and an index computed with `mulsd` and `addsd` because it is a double, count as "other". `x86/profile.shale` takes over from x86/satprofile.shale, which profiled the SAT race alone; `race=sat size=race` does what that script's `workload=race` did.
+The classes are a lower bound. The moves that feed a tag test, and an index computed with `mulsd` and `addsd` because it is a double, count as "other". `x86/profile.shale` took over from x86/satprofile.shale, which profiled the SAT race alone; the SAT race was retired on 2026-11-28 (tag parked/sat-race), and its readings here are history.
 
 ### Where each race's time goes
 
@@ -34,7 +34,7 @@ In sat, `propagate` holds 53% of the samples. Within it the kind classes are 33%
 
 ### Known after a guard, or unknowable
 
-- **sat: all of it is known after a guard.** Every array the solver keeps in `st` holds only whole numbers below 2^31 for the whole run (`unassigned`, `true_val` and `false_val` are 0, 1 and 2; literals, clause references, offsets and bit fields are all integers). `activity` is the exception: it holds doubles, but only doubles. No array in the program ever changes kind. The tests are paid because the arrays live in an object, so each local that holds one is a `Value` (satrace/TRIAGE.md, fix 4).
+- **sat: all of it is known after a guard.** Every array the solver keeps in `st` holds only whole numbers below 2^31 for the whole run (`unassigned`, `true_val` and `false_val` are 0, 1 and 2; literals, clause references, offsets and bit fields are all integers). `activity` is the exception: it holds doubles, but only doubles. No array in the program ever changes kind. The tests are paid because the arrays live in an object, so each local that holds one is a `Value` (x86/satrace/TRIAGE.md at tag parked/sat-race, fix 4).
 - **bank: known, but through fields and method results, not arrays.** The converts are `random.next() % COUNT` and its use as `names[...]`'s index (code 3 at 12, 13, 22, 23), `seed * MULTIPLIER % MODULUS` in `next` (code 9 at 6), and `step % AUDIT_EVERY`. `seed` only ever holds a whole number below 2^31, but it is a field, and `next` is a method, whose result is always a `Value`. Nothing here is an array's item.
 - **fourteen: already known.** Its arrays are `Integers` today (x86/README.md, "An integer kind", step 4). What is left is representation: an item is kept as a double and made an integer by a `cvttsd2si` on each read.
 - **fib: already known.** Its arrays are `Numbers`. The 4.7% is each item access untagging the array's address again, which is loop-invariant code motion, not specialization.

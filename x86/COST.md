@@ -5,6 +5,9 @@ This tier measures what doesn't move: what the bytes are, and what a model of
 the box's CPU says those bytes cost. It is a measurement, not a gate, so
 check.shale doesn't run it.
 
+The SAT race was retired on 2026-11-28 (tag parked/sat-race). Its rows and
+readings below are history: what was measured while it raced.
+
 ## What the box has
 
 The tier can only use what is installed on the box. On 2026-11-27 that was:
@@ -32,8 +35,8 @@ llvm-mca only reads our disassembly.
 
 | part | for | what | deterministic because |
 |---|---|---|---|
-| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, fourteen and big daddy 300 rounds, SAT small), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
-| the places | a bytecode range of one SAT function, given per driver (`places=`) | the fast path of each bytecode instruction in the range, read by llvm-mca: instructions, micro-ops, block throughput, one pass's latency (two ways) | the same bytes give the same model |
+| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, fourteen and big daddy 300 rounds), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
+| the places | a bytecode range of one function of one race, given per driver (`places=`) | the fast path of each bytecode instruction in the range, read by llvm-mca: instructions, micro-ops, block throughput, one pass's latency (two ways) | the same bytes give the same model |
 
 A place's **fast path** runs from its label to its first `jmp` or to the next
 label (its own `_slow` or `_read_exit`, or the next place's). The fast paths
@@ -57,21 +60,19 @@ From the repository's root:
 
 ```
 shale x86/cost.shale                                # every race, this tree's js-x86: the bytes
-shale x86/cost.shale races=sat show=1 --args-stdin <<'ARGS'
-drivers=master:/home/steve/build/scratch/kinds6-l3/master-js-x86,lane3:/home/steve/build/scratch/kinds6-l3/lane3final-js-x86
-places=master:code_16_72-78,lane3:code_16_73-79
+shale x86/cost.shale races=fourteen show=1 --args-stdin <<'ARGS'
+drivers=master:/path/master-js-x86,lane:/path/lane-js-x86
+places=master:code_1_19-29,lane:code_1_19-29
 ARGS
 shale x86/cost.shale twice=1 ...                    # runs the tier twice and fails unless the tables match
 ```
 
 `show=1` writes each fast path, with llvm-mca's timeline, to a `.mca.txt` file
 beside the executable and prints its path. A versioned loop renumbers a
-function's bytecode, so each driver gets its own range. In the SAT race,
-lane 3's `code_16_<n+1>` is master's `code_16_<n>` from about 65 on. To find
-the hot places, use profile.shale's samples or the counter below. The SAT
-compile takes about 20 s per driver, and the tier compiles it twice (the
-executable, then its labels). A two-driver run with `twice=1` takes about
-2.5 minutes.
+function's bytecode, so each driver gets its own range: in the SAT race,
+lane 3's `code_16_<n+1>` was master's `code_16_<n>` from about 65 on. To find
+the hot places, use profile.shale's samples or the counter below. The tier
+compiles each race twice per driver (the executable, then its labels).
 
 **Deterministic:** the `twice=1` run below printed `twice: the second pass's
 tables are the first's, byte for byte`.
@@ -311,12 +312,12 @@ a clock.
 
 ## Counting another compiler's executable: `stepped=` (exact, slow)
 
-js-x86's counter works only on js-x86's own executables. For another compiler's (rocsat, a kernel's Roc twin), x86/stepcount.c runs the program under ptrace one instruction at a time (`PTRACE_SINGLESTEP`) and counts each address it stops at. Each stop is an instruction about to run, and each runs, so the count is exact apart from the kernel's own work. Address randomization is off in the child, so two runs count the same addresses.
+js-x86's counter works only on js-x86's own executables. For another compiler's (a kernel's Roc twin), x86/stepcount.c runs the program under ptrace one instruction at a time (`PTRACE_SINGLESTEP`) and counts each address it stops at. Each stop is an instruction about to run, and each runs, so the count is exact apart from the kernel's own work. Address randomization is off in the child, so two runs count the same addresses.
 
 ```
-shale x86/cost.shale stepped=<exe> argv=solve,/abs/path/hole5.cnf name=rocsat-solve-hole5
+shale x86/cost.shale stepped=<exe> argv=<size>,<size> name=<kernel>-small
 ```
 
 `stepped=` builds stepcount (gcc), runs the program under it inside the heavy lock, and symbolizes each address with llvm-addr2line. It prints the instructions by the function they were compiled into (for Roc, a numbered `roc__proc_*`: Roc's code has no line tables, only the C's does), by innermost inlined function and by source line. It writes `<name>.stepped.json` beside the counts, and stops unless the addresses' counts add up to the steps.
 
-**It is slow: about 88,000 instructions a second on this VM** (`rocsat solve hole5.cnf`, 6,579,704 instructions, took 74.7 s, against 1 ms alone). Each step is a debug trap, two system calls and a register read. Keep a run to a few tens of millions of instructions: count a kernel at two small sizes and take the difference, so the setup cancels and the result is exact per unit of work.
+**It is slow: about 88,000 instructions a second on this VM** (measured on the retired SAT race's Roc solver, 6,579,704 instructions in 74.7 s, against 1 ms alone). Each step is a debug trap, two system calls and a register read. Keep a run to a few tens of millions of instructions: count a kernel at two small sizes and take the difference, so the setup cancels and the result is exact per unit of work.

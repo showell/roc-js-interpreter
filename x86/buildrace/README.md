@@ -62,7 +62,7 @@ Every executable here is static: js-x86's are `statically linked, no section hea
 
 Stripped, js-x86's executables are 0.80 of Roc's speed builds on fib, 0.27 on bank and 1.13 on fourteen, and 27 to 39 times smaller than the dev builds. Each carries js-x86's runtime, as each of Roc's carries the platform's host.
 
-The SAT race (x86/satrace) isn't in the build race: its Roc is rocsat, another repository on another pin. Its js-x86 executable was 163,180 bytes when x86/satrace/README.md was written.
+The SAT race (retired on 2026-11-28, tag parked/sat-race) was never in the build race: its Roc was rocsat, another repository on another pin. Its js-x86 executable was 163,180 bytes when its README was written.
 
 Where js-x86's own time goes, phase by phase, and what was done about it, is x86/buildrace/PROFILE.md (x86/buildtime.shale measures it).
 

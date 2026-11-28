@@ -1,6 +1,6 @@
 ## This module is the executables' sampling profiler, for reading where a
 ## compiled program spends its time on a box where `perf` may not sample
-## (x86/satrace/TRIAGE.md). Given the first argument `profile`, the start
+## (x86/profile.shale). Given the first argument `profile`, the start
 ## opens `x86.prof` in the working folder, maps it at `counts_address`,
 ## eight bytes for each byte of code, and asks the kernel for SIGPROF at
 ## every millisecond of the process's CPU time. The handler adds one to the
