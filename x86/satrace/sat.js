@@ -1,4 +1,4 @@
-// The SAT race: rocsat's CDCL solver (github.com/showell/rocsat, src/), in
+// The SAT race: rocsat's CDCL solver (github.com/mpizenberg/rocsat, src/), in
 // the JavaScript subset. It is a transliteration of rocsat's one-shot solve
 // path, function for function, so the race compares one algorithm in three
 // runners: node, js-x86's executable and rocsat itself (Roc on LLVM).
@@ -39,7 +39,7 @@
 // Each prints its verdict and its conflict, decision and propagation counts,
 // which rocsat's `c conflicts=...` line prints too; a SAT model is checked
 // against the instance's clauses. With MODE "dimacs" the program prints each
-// instance as DIMACS instead, for rocsat to read (x86/satrace.shale).
+// instance as DIMACS instead, held to the Roc twin's (x86/satrace.shale).
 
 const WORKLOAD = "race";
 const ROUNDS = 1;

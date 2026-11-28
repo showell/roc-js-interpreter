@@ -1,12 +1,16 @@
 -- budget: steps=200000000 arena_bytes=1000000000
 -- x86/satrace.shale: the SAT race, x86/satrace/sat.js (rocsat's CDCL solver
 -- in the JavaScript subset), compiled by js-x86, against node and against
--- rocsat itself, its Roc, built by Roc's release build (LLVM, --opt=speed)
--- from the rocsat checkout at `rocsat=` (build:rocsat unset) with the Roc
--- its roc-version pins. Each contestant solves the workload's instances; the
--- race is the wall time of each one's whole run, in whole hundredths of a
--- second. check.shale does not run it: its numbers are timings. From the
--- repository's root:
+-- rocsat itself. rocsat's contestant is x86/satrace/twin/SatTwin.roc: a
+-- driver of ours around rocsat's own solver modules, vendored unmodified in
+-- x86/satrace/rocsat/ (its README says from which commit), and built by
+-- Roc's release build (LLVM, --opt=speed) with the Roc rocsat pins.
+-- Every contestant does the same work in one process: it makes the
+-- workload's instances in memory, by the same generators in the same order,
+-- and solves each ROUNDS times. The race is the wall time of each one's
+-- whole run, in whole hundredths of a second; x86/satrace/README.md lists
+-- what still differs between them. check.shale does not run it: its numbers
+-- are timings. From the repository's root:
 --
 --   shale x86/satrace.shale                   # the file's own workload, "race": node about 40 s of CPU
 --   shale x86/satrace.shale workload=medium   # x86/ladder.shale's rung 2
@@ -16,26 +20,38 @@
 --
 -- `workload=` and `rounds=` write a copy of sat.js with its `const WORKLOAD`
 -- and `const ROUNDS` lines changed, under the build mount, and the two JS
--- contestants run the copy. rocsat reads DIMACS: node runs the copy with
--- `const MODE = "dimacs"`, which prints each instance's clauses, and each
--- becomes a file rocsat solves, one run an instance (ROUNDS runs each), its
--- time the sum of those runs. Where cook-levin's plus_sat is built
--- (`repos:cook-levin/out/tcc/plus_sat`), each Nibble++ instance's clauses
--- are held to its `plus_sat search W K`, byte for byte.
+-- contestants run the copy; the twin takes the two as its arguments.
+--
+-- Before the race, outside its times, the instances are held to each other:
+-- node runs the copy with `const MODE = "dimacs"`, which prints each
+-- instance's clauses, and the twin's `dimacs` mode must print the same text.
+-- Where cook-levin's plus_sat is built (`repos:cook-levin/out/tcc/plus_sat`),
+-- each Nibble++ instance's clauses are held to its `plus_sat search W K`,
+-- byte for byte, too.
 --
 -- Every contestant prints, an instance a line, its verdict and its conflict,
--- decision and propagation counts; the compiled program's whole output must
--- be node's, and rocsat's counts (its `c conflicts=...` line) and verdicts
--- must be node's lines too, its SAT models checked by `rocsat check`. The
--- contestants run niced (19), one after the other, and the load average is
--- printed before and after, since these numbers are only as quiet as the box.
+-- decision and propagation counts (the twin's are rocsat's own `Core.Stats`),
+-- and the count of rounds; the compiled program's and the twin's whole
+-- output must be node's. A SAT model is checked in each, inside its time.
+-- The contestants run niced (19), one after the other, under the box's
+-- heavy lock (x86/heavy_lock.shale), and the load average is printed before
+-- and after, since these numbers are only as quiet as the box.
+--
+-- rocsat's old contestant, its own executable run once an instance on a
+-- DIMACS file node wrote, is gone: it parsed files and started a process a
+-- solve, work the others don't do.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/satrace.shale"
 const RACE = "x86/satrace/sat.js"
-const WANT_ROCSAT = "x86: rocsat's release executable, a contestant"
-const WANT_ROC_PIN = "x86: rocsat's pinned Roc, to build its release executable"
+const TWIN = "x86/satrace/twin/SatTwin.roc"
+-- rocsat's solver, vendored, and the Roc its commit pins (its README).
+const ROCSAT = "x86/satrace/rocsat"
+const ROC_PIN = "nightly-2026-08-18-e9be50a"
+const WANT_TWIN = "x86: the SAT race's Roc twin, rocsat's solver built by its pinned Roc, a contestant"
+const WANT_ROC_PIN = "x86: rocsat's pinned Roc, to build the twin's release executable"
 const WANT_PLUS_SAT = "x86: cook-levin's plus_sat, the instances' reference CNFs"
 const TIMEOUT_MS = 600000
 
@@ -87,27 +103,55 @@ function const_of(text, name)
   return m.group
 end
 
--- rocsat's release executable for the checkout at `repo`, built under `dir`
--- once for each of its commits, by the Roc its roc-version pins (fetched to
--- build:roc-pin-dl, as roc-pin-dl's own folder names it).
-function rocsat_exe(repo, dir)
-  local head = git_head(repo)
-  local exe = dir .. "/rocsat-" .. head
+-- rocsat's pinned Roc, build:roc-pin-dl/roc_<pin>/roc, as roc-pin-dl's own
+-- folder names it; unpacked from build:roc-pin-dl/roc.tar.gz when the folder
+-- is missing (tar names the pin's folder, so a tarball of another pin stops).
+function rocsat_roc()
+  local folder = "roc_" .. re_replace(ROC_PIN, "^nightly-", "nightly-linux_x86_64-")
+  local roc = "build:roc-pin-dl/" .. folder .. "/roc"
+  if exists(roc) then return roc end
+  local tarball = "build:roc-pin-dl/roc.tar.gz"
+  if not exists(tarball) then fail(WHO .. ": rocsat pins " .. ROC_PIN .. ", and neither " .. roc .. " nor " .. tarball .. " is there") end
+  local r = run({"tar", "-xzf", real(tarball), "-C", real("build:roc-pin-dl"), folder}, {timeout_ms = 120000, tail = 5})
+  if r.code ~= 0 or not exists(roc) then fail(WHO .. ": " .. tarball .. " holds no " .. folder .. ": " .. trim(r.out)) end
+  print("rocsat: unpacked " .. folder .. " from " .. tarball)
+  return roc
+end
+
+-- The git blob hash of each file, joined: what the twin is built from.
+function sources_key(paths)
+  local r = must(run({"git", "hash-object", "--stdin-paths"}, {stdin = join(paths, "\n") .. "\n", timeout_ms = 10000, whole = 20000}))
+  local joined = must(run({"git", "hash-object", "--stdin"}, {stdin = r.out, timeout_ms = 10000, whole = 200}))
+  return sub(trim(joined.out), 1, 12)
+end
+
+-- The twin's release executable under `dir`, built once for each state of
+-- its sources: the vendored modules of ROCSAT, unmodified, and the twin,
+-- copied into one folder, since Roc finds a module only beside the app that
+-- imports it.
+function twin_exe(dir)
+  local paths = {TWIN}
+  for p in glob(ROCSAT .. "/*.roc") do push(paths, p) end
+  local key = sources_key(paths)
+  local exe = dir .. "/twin-" .. key
   if exists(exe) then
-    print("rocsat: reused the release build of " .. head)
+    print("twin: reused the release build of " .. key .. " (the twin and " .. (#paths - 1) .. " vendored rocsat modules)")
     return real(exe)
   end
-  local pin = trim(read(repo .. "/roc-version"))
-  local roc = "build:roc-pin-dl/roc_" .. re_replace(pin, "^nightly-", "nightly-linux_x86_64-") .. "/roc"
-  if not exists(roc) then fail(WHO .. ": rocsat pins " .. pin .. ", and " .. roc .. " is not there") end
-  local r = run({real(roc), "build", "--opt=speed", "--output=" .. real(dir) .. "/rocsat-" .. head, "src/main.roc"}, {cwd = repo, timeout_ms = 900000, tail = 20, want = WANT_ROC_PIN, nice = 19})
-  if r.code ~= 0 or not exists(exe) then fail(WHO .. ": rocsat's release build failed:\n" .. trim(r.out)) end
-  print("rocsat: built the release build of " .. head .. " in " .. secs(r.ms))
+  local roc = rocsat_roc()
+  local src = dir .. "/twin-src-" .. key
+  if exists(src) then remove_tree(src) end
+  mkdir(src)
+  for p in paths do copy(p, src .. "/" .. basename(p)) end
+  local r = run({real(roc), "build", "--opt=speed", "--output=" .. real(dir) .. "/twin-" .. key, "SatTwin.roc"}, {cwd = src, timeout_ms = 900000, tail = 40, want = WANT_ROC_PIN, nice = 19})
+  if r.code ~= 0 or not exists(exe) then fail(WHO .. ": the twin's release build failed:\n" .. trim(r.out)) end
+  print("twin: built the release build of " .. key .. " (the twin and " .. (#paths - 1) .. " vendored rocsat modules) in " .. secs(r.ms))
   return real(exe)
 end
 
--- The instances' DIMACS files under `dir`, from node's run of the copy in
--- "dimacs" mode: a list of {name, path}, in the workload's order.
+-- The instances' DIMACS, from node's run of the copy in "dimacs" mode:
+-- `{text, files}`, its whole text and a file under `dir` an instance, each
+-- `{name, path}`, in the workload's order.
 function dimacs_files(text, dir)
   local copy = dir .. "/satrace-dimacs.js"
   replace(copy, with_const(text, "MODE", "\"dimacs\""))
@@ -123,7 +167,7 @@ function dimacs_files(text, dir)
       push(out, {name = name, path = path})
     end
   end
-  return out
+  return {text = r.out, files = out}
 end
 
 -- Each Nibble++ instance (`plus<W>-<K>`) held to plus_sat's clauses, from
@@ -150,44 +194,14 @@ function plus_sat_held(files)
   return nil
 end
 
--- rocsat's contestant: each instance solved `rounds` times, one process a
--- solve. Its time is the sum; its lines are the JS's, from its stats line,
--- each SAT model checked by `rocsat check` outside the time.
-function rocsat_run(exe, files, rounds, dir)
-  local ms = 0
-  local lines_out = {}
-  for f in files do
-    for round = 1, rounds do
-      local r = run({exe, "solve", real(f.path)}, {timeout_ms = TIMEOUT_MS, whole = 10000000, want = WANT_ROCSAT, nice = 19})
-      if r.ended ~= "exit" or (r.code ~= 10 and r.code ~= 20) then fail(WHO .. ": rocsat on " .. f.name .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
-      ms = ms + r.ms
-      if round == 1 then
-        local m = re_find(r.out, "c conflicts=([0-9]+) decisions=([0-9]+) propagations=([0-9]+) ")
-        if m == nil then fail(WHO .. ": rocsat printed no stats line for " .. f.name .. ": " .. sub(r.out, 1, 400)) end
-        local line = f.name .. ": "
-        if r.code == 10 then line = line .. "SAT" else line = line .. "UNSAT" end
-        line = line .. ", conflicts " .. m.groups[1] .. ", decisions " .. m.groups[2] .. ", propagations " .. m.groups[3]
-        if r.code == 10 then
-          local model = dir .. "/" .. f.name .. ".model"
-          replace(model, r.out)
-          local c = run({exe, "check", real(f.path), real(model)}, {timeout_ms = 60000, whole = 10000, want = WANT_ROCSAT})
-          if c.code == 0 and trim(c.out) == "c model ok" then line = line .. ", model checked" else line = line .. ", MODEL WRONG" end
-        end
-        push(lines_out, line)
-      end
-      yield()
-    end
-  end
-  return {who = "rocsat", out = join(lines_out, "\n") .. "\n", ms = ms}
-end
-
--- node's lines without its last (the count of rounds), which rocsat has no
--- part in.
-function instance_lines(out)
-  local ls = lines(trim(out))
-  local kept = {}
-  for i = 1, #ls - 1 do push(kept, ls[i]) end
-  return join(kept, "\n") .. "\n"
+-- The twin's instances held to node's: its `dimacs` mode's text must be
+-- node's "dimacs" mode's, byte for byte.
+function twin_instances_held(exe, workload, node_text)
+  local r = run({exe, workload, "dimacs"}, {timeout_ms = TIMEOUT_MS, whole = 200000000, want = WANT_TWIN})
+  if r.code ~= 0 then fail(WHO .. ": the twin's dimacs run exited " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
+  if r.out ~= node_text then fail(WHO .. ": the twin's instances are not node's: its dimacs text is " .. #r.out .. " bytes, node's " .. #node_text) end
+  print("twin: its instances are node's, byte for byte (" .. #node_text .. " bytes of DIMACS)")
+  return nil
 end
 
 function main()
@@ -205,35 +219,36 @@ function main()
   local dir = executables_dir() .. "/satrace"
   mkdir(dir)
   local path = dir .. "/satrace"
-  local copy = dir .. "/satrace.js"
-  replace(copy, text)
+  local copy_path = dir .. "/satrace.js"
+  replace(copy_path, text)
   local bytes = written_executable(WHO, exe, text, path)
-  local roc_exe = rocsat_exe(arg("rocsat", "build:rocsat"), dir)
-  local files = dimacs_files(text, dir)
-  plus_sat_held(files)
+  local twin = twin_exe(dir)
+  local dimacs = dimacs_files(text, dir)
+  twin_instances_held(twin, workload, dimacs.text)
+  plus_sat_held(dimacs.files)
   local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local names = {}
-  for f in files do push(names, f.name) end
+  for f in dimacs.files do push(names, f.name) end
   print("workload " .. workload .. ", " .. rounds .. " rounds of " .. join(names, " ") .. "; the executable: " .. bytes .. " bytes; node " .. trim(node.out))
   print("before: " .. uptime())
   local times = {compiled = {}, node = {}, roc = {}}
   for i = 1, runs do
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
-    local roc = rocsat_run(roc_exe, files, rounds, dir)
+    local js = raced("node", {"node", real(copy_path)}, WANT_NODE)
+    local roc = raced("rocsat", {twin, workload, "" .. rounds}, WANT_TWIN)
     push(times.compiled, compiled.ms)
     push(times.node, js.ms)
     push(times.roc, roc.ms)
     local c_ok = "WRONG"
     if compiled.out == js.out then c_ok = "matched node" end
     local r_ok = "WRONG"
-    if roc.out == instance_lines(js.out) then r_ok = "matched node's verdicts and counts" end
+    if roc.out == js.out then r_ok = "matched node's verdicts and counts" end
     if i == 1 then print(trim(js.out)) end
     print("compiled: " .. secs(compiled.ms) .. ", " .. c_ok)
     print("node: " .. secs(js.ms) .. "; compiled/node " .. ratio(compiled.ms, js.ms))
     print("rocsat: " .. secs(roc.ms) .. ", " .. r_ok .. "; compiled/rocsat " .. ratio(compiled.ms, roc.ms) .. ", node/rocsat " .. ratio(js.ms, roc.ms))
     if c_ok == "WRONG" then fail(WHO .. ": the compiled program printed " .. json_write(sub(compiled.out, 1, 2000))) end
-    if r_ok == "WRONG" then fail(WHO .. ": rocsat printed " .. json_write(roc.out) .. ", node " .. json_write(instance_lines(js.out))) end
+    if r_ok == "WRONG" then fail(WHO .. ": the twin printed " .. json_write(roc.out) .. ", node " .. json_write(js.out)) end
   end
   if runs > 1 then
     local c = median(times.compiled)
@@ -244,4 +259,6 @@ function main()
   print("after: " .. uptime())
 end
 
+const HELD = heavy_lock(WHO)
 main()
+heavy_unlock(HELD)
