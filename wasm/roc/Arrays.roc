@@ -60,10 +60,20 @@ Arrays :: [].{
 	push_routine : U64
 	push_routine = 4
 
+	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
+	## follow them.
+	routines_count : U64
+	routines_count = 5
+
 	## The bits an array's record address is or-ed with to box it, Boxing's
 	## `tag_bits(array_tag)`.
 	tag_bits : I64
-	tag_bits = (array_tag.to_u64_wrap() * 0x1000000000000).to_i64_wrap()
+	tag_bits = Arrays.header_bits(array_tag)
+
+	## A code in a word's top 16 bits: a block kind's in a header, or a tag
+	## in a boxed value.
+	header_bits : I64 -> I64
+	header_bits = |code| (code.to_u64_wrap() * 0x1000000000000).to_i64_wrap()
 
 	## The length word's place in a record.
 	length_place : Wasm.MemoryArgument
@@ -126,10 +136,6 @@ numbers_code = 14
 
 items_code : I64
 items_code = 3
-
-## A kind's code in its place in a header.
-header_bits : I64 -> I64
-header_bits = |code| (code.to_u64_wrap() * 0x1000000000000).to_i64_wrap()
 
 ## A word of a record, whole.
 record_word : U64 -> Wasm.MemoryArgument
@@ -199,7 +205,7 @@ new_instructions = |allocate| {
 			LocalTee(block),
 		])
 		.concat([
-			I64Const(header_bits(whole_kind_code)),
+			I64Const(Arrays.header_bits(whole_kind_code)),
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -373,7 +379,7 @@ appending_instructions = |{ kind_kept, allocate }| {
 			LocalTee(items),
 		])
 		.concat([
-			I64Const(header_bits(items_code)),
+			I64Const(Arrays.header_bits(items_code)),
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -431,4 +437,7 @@ appending_instructions = |{ kind_kept, allocate }| {
 expect Arrays.tag_bits.to_u64_wrap() == 0xFFFB000000000000
 
 # An Int32Array's header bits: code 15 in the top 16.
-expect header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
+expect Arrays.header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
+
+# `routines_count` is the routines' count.
+expect Arrays.routines({ first: 0, allocate: 0 }).len() == Arrays.routines_count

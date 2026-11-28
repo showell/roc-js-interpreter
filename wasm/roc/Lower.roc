@@ -5,9 +5,10 @@
 ## and `===` read, `if`, the loops with `break` and `continue`, calls
 ## between the program's function declarations, `return`, and
 ## `console.log` of numbers and strings, which the host prints
-## (wasm/host.mjs) with JavaScript's own number-to-text. Anything else (an
-## object, an array, a closure, a `try`) is refused with a line naming the
-## construct, never compiled to a wrong answer.
+## (wasm/host.mjs) with JavaScript's own number-to-text. Arrays of numbers
+## (wasm/roc/Arrays.roc) and plain objects (wasm/roc/Objects.roc) are their
+## own kinds. Anything else (a closure, a `try`, a class) is refused with a
+## line naming the construct, never compiled to a wrong answer.
 ##
 ## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
 ## layout): a literal, `+` of two strings or of a string and a number (the
@@ -45,6 +46,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Objects
 import Strings
 import Structure
 import Wasm
@@ -91,6 +93,9 @@ Kind : [
 	Array,
 	# An array's `push`, which a method lookup on it finds.
 	ArrayPush,
+	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
+	# the keys its literal writes and what each holds.
+	Object(Str),
 	Function(U64),
 	Console,
 	Log,
@@ -109,7 +114,7 @@ StackEntry : { kind : Kind, held : Held }
 
 ## What a slot holds once it is assigned: nothing yet, numbers, or
 ## strings. A slot's local has one type in all its function.
-Holds : [Unset, HoldsNumber, HoldsText, HoldsArray]
+Holds : [Unset, HoldsNumber, HoldsText, HoldsArray, HoldsObject(Str)]
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -209,12 +214,17 @@ mixed_said = |one, other| {
 	rank = |held| match held {
 		HoldsNumber => 0
 		HoldsText => 1
-		_ => 2
+		HoldsArray => 2
+		_ => 3
 	}
 	said = |held| match held {
 		HoldsNumber => "a number"
 		HoldsText => "a string"
-		_ => "an array"
+		HoldsArray => "an array"
+		_ => "an object"
+	}
+	if rank(one) == 3 and rank(other) == 3 {
+		return "a variable holding objects of two shapes"
 	}
 	(first, second) = if rank(one) <= rank(other) {
 		(one, other)
@@ -231,6 +241,7 @@ holds_of = |kind| match kind {
 	Number => Holding(HoldsNumber)
 	Text => Holding(HoldsText)
 	Array => Holding(HoldsArray)
+	Object(shape) => Holding(HoldsObject(shape))
 	_ => NotHeld
 }
 
@@ -239,7 +250,7 @@ holds_of = |kind| match kind {
 value_type : Kind -> Wasm.ValueType
 value_type = |kind| match kind {
 	Boolean => I32
-	Text | Array => I64
+	Text | Array | Object(_) => I64
 	_ => F64
 }
 
@@ -247,7 +258,7 @@ value_type = |kind| match kind {
 value_code : Kind -> U8
 value_code = |kind| match kind {
 	Boolean => 1
-	Text | Array => 2
+	Text | Array | Object(_) => 2
 	Undefined => 3
 	_ => 0
 }
@@ -273,8 +284,9 @@ program_module : Bytecode.Program -> Try(Wasm.Module, Str)
 program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
-	heap = !constants.places.is_empty() or has_arrays(program)
+	heap = !constants.places.is_empty() or makes_blocks(program)
 	shared = { constants: constants.places, routines, heap }
+	classless(program)?
 	signatures = signatures_of(program, shared)?
 	var $types = [
 		{ parameters: [F64], results: [] },
@@ -370,7 +382,8 @@ program_module = |program| {
 		first: routines + Strings.routines_count,
 		allocate: routines + Strings.allocate_routine,
 	}
-	for routine in Arrays.routines(arrays_places) {
+	objects = Objects.routines(routines + Strings.allocate_routine)
+	for routine in Arrays.routines(arrays_places).concat(objects) {
 		made = {
 			type_index: $types.len(),
 			locals: routine.locals,
@@ -397,14 +410,15 @@ program_module = |program| {
 	})
 }
 
-## Each text the program pushes, once, in the order first met.
+## Each text the program pushes and each key an object literal writes,
+## once, in the order first met.
 program_texts : Bytecode.Program -> List(Str)
 program_texts = |program| {
 	var $texts = []
 	for code in program.codes {
 		for instruction in code.ops {
 			match instruction {
-				PushText(text) =>
+				PushText(text) | SetField(text) =>
 					if !$texts.contains(text) {
 						$texts = $texts.append(text)
 					}
@@ -415,19 +429,39 @@ program_texts = |program| {
 	$texts
 }
 
-## Whether the program makes an array.
-has_arrays : Bytecode.Program -> Bool
-has_arrays = |program|
+## Whether the program makes an array or an object.
+makes_blocks : Bytecode.Program -> Bool
+makes_blocks = |program|
 	program.codes.any(
 		|code|
 			code.ops.any(
 				|instruction|
 					match instruction {
-						MakeArray(_) => True
+						MakeArray(_) | NewObject => True
 						_ => False
 					},
 			),
 	)
+
+## Nothing, or the refusal of the program's first class instance made: a
+## class's constructor sets `this`'s fields, which no object's literal
+## writes, so its code would be refused first, by a less telling name.
+classless : Bytecode.Program -> Try({}, Str)
+classless = |program| {
+	for index in 0..<program.codes.len() {
+		ops = item_at(program.codes, index).ops
+		for at in 0..<ops.len() {
+			match item_at(ops, at) {
+				NewInstance(_) | Construct(_) => {
+					place = "code ${index.to_str()}, instruction ${at.to_str()}"
+					return Err("refused: a class or `new` (${place})")
+				}
+				_ => {}
+			}
+		}
+	}
+	Ok({})
+}
 
 ## What every code's lowering shares: the string constants, the first
 ## routine's function index, and whether the module has a heap.
@@ -644,7 +678,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	var $locals = []
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
-			HoldsText | HoldsArray => I64
+			HoldsText | HoldsArray | HoldsObject(_) => I64
 			_ => F64
 		}
 		$locals = $locals.append(local)
@@ -777,8 +811,12 @@ states_of = |context, parameters| {
 		if slot < frame {
 			$assigned = item_set($assigned, { index: slot, replacement: True })
 			held = match context.signature.parameters.get(slot) {
-				Ok(Array) => HoldsArray
-				_ => HoldsNumber
+				Ok(kind) =>
+					match holds_of(kind) {
+						Holding(found) => found
+						NotHeld => HoldsNumber
+					}
+				Err(_) => HoldsNumber
 			}
 			$holds = item_set($holds, { index: slot, replacement: held })
 		}
@@ -1010,7 +1048,7 @@ run_start = |state, { layout, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Text | Boolean | Array => InLocal
+	Number | Text | Boolean | Array | Object(_) => InLocal
 	_ => Virtual
 }
 
@@ -1022,6 +1060,7 @@ kind_said = |kind| match kind {
 	Boolean => "a boolean"
 	Array => "an array"
 	ArrayPush => "an array's `push`"
+	Object(_) => "an object"
 	Function(_) => "a function"
 	Console => "console"
 	Log => "console.log"
@@ -1034,7 +1073,7 @@ kind_said = |kind| match kind {
 depth_local : Low, { depth : U64, kind : Kind } -> U64
 depth_local = |low, { depth, kind }| match kind {
 	Boolean => low.frame + 3 + 2 * depth
-	Text | Array => low.texts + 1 + depth
+	Text | Array | Object(_) => low.texts + 1 + depth
 	_ => low.frame + 2 + 2 * depth
 }
 
@@ -1190,6 +1229,7 @@ slot_read = |context, { low, slot }| match slot_use(context, slot) {
 			kind = match held_by(low, slot) {
 				HoldsText => Text
 				HoldsArray => Array
+				HoldsObject(shape) => Object(shape)
 				_ => Number
 			}
 			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
@@ -1211,10 +1251,10 @@ slot_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (slot_use(context, slot), kind) {
-		(Plain, Number) | (Plain, Text) | (Plain, Array) => {
+		(Plain, Number) | (Plain, Text) | (Plain, Array) | (Plain, Object(_)) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
-				NotHeld => crash "Lower.slot_written: a number, a string or an array is held"
+				NotHeld => crash "Lower.slot_written: a number, a string, an array or an object is held"
 			}
 			had = held_by(taken.low, slot)
 			if had != Unset and had != held {
@@ -1262,6 +1302,7 @@ update_slot = |context, { low, slot, step }| {
 	match held_by(low, changed) {
 		HoldsText => return Err("`++` or `--` of a string")
 		HoldsArray => return Err("`++` or `--` of an array")
+		HoldsObject(_) => return Err("`++` or `--` of an object")
 		_ => {}
 	}
 	code = match step.fixity {
@@ -1307,6 +1348,7 @@ slot_sum = |context, { low, slot }| {
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
 		(HoldsArray, _) => Err("`+=` to an array")
+		(HoldsObject(_), _) => Err("`+=` to an object")
 		(_, Text) => Err(mixed_slot)
 		(_, Number) => Ok(
 			push(
@@ -1345,8 +1387,8 @@ test_instructions = |frame, { kind, falsy }| {
 			I32Ne,
 		]
 		Boolean => []
-		# An array is always truthy.
-		Array => [Drop, I32Const(1)]
+		# An array and an object are always truthy.
+		Array | Object(_) => [Drop, I32Const(1)]
 		other => return Err("a test of ${kind_said(other)}")
 	}
 	if falsy {
@@ -1495,8 +1537,8 @@ binary_lowered = |low, operator| {
 				} else {
 					[equal, I32Eqz]
 				}
-				# Two arrays are the same when they are one array.
-				(Array, Array) => if same {
+				# Two arrays or two objects are the same when they are one.
+				(Array, Array) | (Object(_), Object(_)) => if same {
 					[I64Eq]
 				} else {
 					[I64Ne]
@@ -1519,19 +1561,23 @@ binary_lowered = |low, operator| {
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
 is_value : Kind -> Bool
 is_value = |kind| match kind {
-	Number | Text | Boolean | Array => True
+	Number | Text | Boolean | Array | Object(_) => True
 	_ => False
 }
 
 ## A string constant's boxed bits.
 text_bits : Context, Str -> I64
-text_bits = |context, text| {
+text_bits = |context, text| Strings.boxed_bits(text_address(context, text))
+
+## A string constant's address.
+text_address : Context, Str -> U64
+text_address = |context, text| {
 	for each in context.constants {
 		if each.text == text {
-			return Strings.boxed_bits(each.at)
+			return each.at
 		}
 	}
-	crash "Lower.text_bits: every text the program pushes is a constant"
+	crash "Lower.text_address: every text the program pushes and every key it writes is a constant"
 }
 
 ## One instruction at a place that isn't a jump, lowered onto the run.
@@ -1561,6 +1607,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Number, instructions: code }))
 			}
 			Ok({ kind: Array, .. }) => Err("the property `${name}` of an array")
+			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
 			_ => Err("an object")
 		}
 	PushBoolean(truth) => {
@@ -1663,7 +1710,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			taken = operands(low, 1)
 			returned = taken.kinds.first() ?? Undefined
 			match returned {
-				Number | Boolean | Array | Undefined =>
+				Number | Boolean | Array | Object(_) | Undefined =>
 					if context.gathering or returned == context.signature.result {
 						Ok({ ..taken.low, out: taken.low.out.append(Return) })
 					} else {
@@ -1679,8 +1726,11 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
 	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
-	NewObject | SetField(_) | SpreadFields(_) => Err("an object")
-	SetProperty(_, _) | UpdateProperty(_) => Err("an object")
+	NewObject => Ok(push(low, { kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] }))
+	SetField(key) => field_set(context, { low, key })
+	SpreadFields(_) => Err("an object spread `{...}`")
+	SetProperty(key, _) => property_written(low, key)
+	UpdateProperty({ key, step }) => property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(count) => array_made(low, count)
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
@@ -1775,7 +1825,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Array => {}
+			Number | Array | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -1839,6 +1889,165 @@ push_lowered = |low, count| {
 		[Array, ArrayPush, other] => Err("a `push` of ${kind_said(other)}")
 		_ => Err("the method `push` of a value but an array")
 	}
+}
+
+## The function index of an object routine (wasm/roc/Objects.roc), past the
+## strings' and the arrays'.
+objects_routine : Low, U64 -> U64
+objects_routine = |low, number| low.routines + Strings.routines_count + Arrays.routines_count + number
+
+## What an object's field holds for a value of a kind, or the refusal of a
+## kind no field holds.
+field_of_kind : Kind -> Try(Objects.Field, Str)
+field_of_kind = |kind| match kind {
+	Number => Ok(Number)
+	Boolean => Ok(Boolean)
+	Text => Ok(Text)
+	Array => Ok(Array)
+	Object(shape) => Ok(Object(shape))
+	other => Err("an object's field holding ${kind_said(other)}")
+}
+
+## The kind of the value a field holds.
+kind_of_field : Objects.Field -> Kind
+kind_of_field = |field| match field {
+	Number => Number
+	Boolean => Boolean
+	Text => Text
+	Array => Array
+	Object(shape) => Object(shape)
+}
+
+## A refusal of a field written with a value of another kind than its own.
+field_mixed : { key : Str, had : Objects.Field, given : Kind } -> Str
+field_mixed = |{ key, had, given }|
+	"the field `${key}` holding ${kind_said(kind_of_field(had))} and ${kind_said(given)}"
+
+## An object literal's field `key: value`, the value on top and the object
+## under it: a key new to the literal added at the next entry, and the
+## object's kind its shape with the key; a key written twice keeps its
+## first entry, as node keeps it.
+field_set : Context, { low : Low, key : Str } -> Try(Low, Str)
+field_set = |context, { low, key }| {
+	if !Objects.is_name(key) {
+		return Err("an object's key `${key}`, which isn't a name")
+	}
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 2).kind {
+		Object(found) => found
+		_ => crash "Lower.field_set: a literal's object under its value"
+	}
+	given = item_at(ready.stack_entries, size - 1).kind
+	field = field_of_kind(given)?
+	object = read_instructions(ready, size - 2)
+	value = read_instructions(ready, size - 1)
+	(code, made) = match Objects.field_of(shape, key) {
+		Ok(found) if found.field == field => (
+			Objects.store_instructions({ object, value, slot: found.slot, field }),
+			shape,
+		)
+		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
+		Err(Missing) => {
+			added = {
+				object,
+				value,
+				slot: Objects.fields_of(shape).len(),
+				field,
+				key_at: text_address(context, key),
+				grow: objects_routine(ready, Objects.grow_routine),
+			}
+			(Objects.added_instructions(added), Objects.shape_with(shape, { key, field }))
+		}
+	}
+	stack = ready.stack_entries.take_first(size - 2).append({ kind: Object(made), held: InLocal })
+	Ok({ ..ready, stack_entries: stack, out: ready.out.concat(code) })
+}
+
+## The entry of `key` in an object of `shape`, or the refusal of a key its
+## literal didn't write.
+object_entry : { shape : Str, key : Str } -> Try({ slot : U64, field : Objects.Field }, Str)
+object_entry = |{ shape, key }| match Objects.field_of(shape, key) {
+	Ok(found) => Ok(found)
+	Err(Missing) => Err("the property `${key}`, which the object's literal doesn't write")
+}
+
+## `o.k` of the object on top: its entry's value, read where its key is.
+property_read : Low, { shape : Str, key : Str } -> Try(Low, Str)
+property_read = |low, { shape, key }| {
+	found = object_entry({ shape, key })?
+	taken = operands(low, 1)
+	Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: Objects.load_instructions(found) }))
+}
+
+## `o.k = v`, the value on top and the object under it: the value stored in
+## the key's entry, and left. A key the object lacks would change its shape,
+## so it is refused.
+property_written : Low, Str -> Try(Low, Str)
+property_written = |low, key| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 2).kind {
+		Object(found) => found
+		other => return Err("the property `${key}` set on ${kind_said(other)}")
+	}
+	found = match Objects.field_of(shape, key) {
+		Ok(entry) => entry
+		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
+	}
+	given = item_at(ready.stack_entries, size - 1).kind
+	if field_of_kind(given)? != found.field {
+		return Err(field_mixed({ key, had: found.field, given }))
+	}
+	value = read_instructions(ready, size - 1)
+	stored = Objects.store_instructions(
+		{
+			object: read_instructions(ready, size - 2),
+			value,
+			slot: found.slot,
+			field: found.field,
+		},
+	)
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2),
+		out: ready.out.concat(stored),
+	}
+	Ok(push(rest, { kind: given, instructions: value }))
+}
+
+## `o.k++` and its kin of the object on top, a number's field: the number
+## read, stepped and stored, the old one left (postfix) or the new one
+## (prefix), through the first scratch `f64`.
+property_updated : Low, { key : Str, step : Bytecode.Update } -> Try(Low, Str)
+property_updated = |low, { key, step }| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 1).kind {
+		Object(found) => found
+		other => return Err("`++` or `--` of the property `${key}` of ${kind_said(other)}")
+	}
+	found = object_entry({ shape, key })?
+	if found.field != Number {
+		return Err("`++` or `--` of the field `${key}`, which isn't a number")
+	}
+	object = read_instructions(ready, size - 1)
+	old = ready.frame
+	stepped = [LocalGet(old), F64Const(step.delta), F64Add]
+	stored = Objects.store_instructions(
+		{
+			object,
+			value: object.concat(Objects.load_instructions(found)).append(LocalTee(old)).concat(stepped.drop_first(1)),
+			slot: found.slot,
+			field: Number,
+		},
+	)
+	answer = match step.fixity {
+		Postfix => [LocalGet(old)]
+		Prefix => stepped
+	}
+	rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 1), out: ready.out.concat(stored) }
+	Ok(push(rest, { kind: Number, instructions: answer }))
 }
 
 ## `console.log` of `count` numbers and strings: each but the last written
@@ -2031,19 +2240,31 @@ expect {
 	said == "refused: `<` of a string (code 0, instruction 4)"
 }
 
-# A program with a string has the string routines after its codes, a
-# memory exported, and its constants in a data segment from address 8.
+# A program with a string has the string, array and object routines
+# after its codes (7, 5 and 2), a memory exported, and its constants in a
+# data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 13 and exported == ["main", "memory"] and data.offset == 8
+	made.functions.len() == 15 and exported == ["main", "memory"] and data.offset == 8
 }
 
-# An object is refused.
+# An object literal compiles, its fields read, written and stepped, and so
+# does an object passed to a function and returned.
 expect {
-	said = Lower.refusal_text("let o = {}; console.log(1);")
-	said == "refused: an object (code 0, instruction 0)"
+	src = [
+		"function f(o) { o.n += o.a.length; o.n++; return o; }",
+		"const o = { n: 1, a: [2], s: \"x\", ok: true, p: { q: 3 } };",
+		"if (f(o) === o && o.ok) console.log(o.n, o.s, o.p.q);",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
+}
+
+# A key the literal didn't write is refused where it is added.
+expect {
+	said = Lower.refusal_text("const o = { a: 1 }; o.b = 2; console.log(o.a);")
+	said.starts_with("refused: the key `b` added to an object after its literal (code 0, ")
 }
 
 # A function that reads a variable around it is refused at the read.
