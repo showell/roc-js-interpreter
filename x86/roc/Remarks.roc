@@ -418,8 +418,8 @@ Remarks :: [].{
 				count_text,
 			] => {
 				fields = (
-					place_of(label_text, source_text, inlined_text),
-					act_of(pass_text, subject, outcome),
+					place_of({ label_text, source_text, inlined_text }),
+					act_of({ pass_text, subject, outcome_text: outcome }),
 					number_after_key("saved=", saved_text),
 					budget_of(budget_text),
 					count_of(count_text),
@@ -516,27 +516,31 @@ outcome_word = |outcome, words|
 outcome_of : Str, Words(a, d, m) -> Try(Remarks.Outcome(a, d, m), [NoWord])
 outcome_of = |text, words|
 	match text.split_on(":") {
-		["applied", word] => tag_of(
-			words.applied,
-			words.applied_word,
+		["applied", word] => tag_of({
+			tags: words.applied,
+			word_of: words.applied_word,
 			word,
-		).map_ok(|how| Applied(how))
-		["declined", word] => tag_of(
-			words.declined,
-			words.declined_word,
+		}).map_ok(|how| Applied(how))
+		["declined", word] => tag_of({
+			tags: words.declined,
+			word_of: words.declined_word,
 			word,
-		).map_ok(|reason| Declined(reason))
-		["missed", word] => tag_of(
-			words.missed,
-			words.missed_word,
+		}).map_ok(|reason| Declined(reason))
+		["missed", word] => tag_of({
+			tags: words.missed,
+			word_of: words.missed_word,
 			word,
-		).map_ok(|reason| Missed(reason))
+		}).map_ok(|reason| Missed(reason))
 		_ => Err(NoWord)
 	}
 
 # The tag of `tags` whose word is `word`.
-tag_of : List(a), (a -> Str), Str -> Try(a, [NoWord])
-tag_of = |tags, word_of, word|
+tag_of : {
+	tags : List(a),
+	word_of : a -> Str,
+	word : Str,
+} -> Try(a, [NoWord])
+tag_of = |{ tags, word_of, word }|
 	tags.find_first(|tag| word_of(tag) == word).map_err(|_| NoWord)
 
 # The subject's word and the outcome's word of an act.
@@ -573,13 +577,21 @@ act_words = |act|
 	}
 
 # The act a pass's word, a subject and an outcome name.
-act_of : Str, Str, Str -> Try(Remarks.Act, [NoWord])
-act_of = |pass_text, subject, outcome_text| {
-	pass = tag_of(all_passes, pass_word, pass_text)?
+act_of : {
+	pass_text : Str,
+	subject : Str,
+	outcome_text : Str,
+} -> Try(Remarks.Act, [NoWord])
+act_of = |{ pass_text, subject, outcome_text }| {
+	pass = tag_of({
+		tags: all_passes,
+		word_of: pass_word,
+		word: pass_text,
+	})?
 	parts = subject.split_on(":")
 	match (pass, parts) {
 		(Bounds, [word]) => {
-			check = tag_of(all_checks, check_word, word)?
+			check = tag_of({ tags: all_checks, word_of: check_word, word })?
 			outcome = outcome_of(outcome_text, bounds_words)?
 			Ok(Bounds({ check, outcome }))
 		}
@@ -624,8 +636,12 @@ act_of = |pass_text, subject, outcome_text| {
 }
 
 # The place a label, a line and an inlining's word name.
-place_of : Str, Str, Str -> Try(Remarks.Place, [NoWord])
-place_of = |label_text, source_text, inlined_text| {
+place_of : {
+	label_text : Str,
+	source_text : Str,
+	inlined_text : Str,
+} -> Try(Remarks.Place, [NoWord])
+place_of = |{ label_text, source_text, inlined_text }| {
 	source = match source_text.split_on(":") {
 		["-"] => Ok(Unknown)
 		[line_text, column_text] => match (U64.from_str(line_text), U64.from_str(column_text)) {
@@ -894,7 +910,7 @@ words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |tags, word_of| {
 	words = tags.map(word_of)
 	words.all(|word| words.count_if(|other| other == word) == 1)
-		and words.all(|word| tag_of(tags, word_of, word).map_ok(word_of) == Ok(word))
+		and words.all(|word| tag_of({ tags, word_of, word }).map_ok(word_of) == Ok(word))
 }
 
 # Whether a pass's three lists of words each round trip.
@@ -905,14 +921,12 @@ outcome_words_round_trip = |words|
 		and words_round_trip(words.missed, words.missed_word)
 
 # A bounds remark at instruction `at` of function 3, line 4, column 12.
-bounds_remark : U64,
-Remarks.BoundsCheck,
-Remarks.Outcome(
-	Remarks.BoundsApplied,
-	Remarks.BoundsDeclined,
-	Remarks.BoundsMissed,
-) -> Remarks.Remark
-bounds_remark = |at, check, outcome| {
+bounds_remark : {
+	at : U64,
+	check : Remarks.BoundsCheck,
+	outcome : Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed),
+} -> Remarks.Remark
+bounds_remark = |{ at, check, outcome }| {
 	place: {
 		function: 3,
 		at: Instruction(at),
@@ -927,14 +941,25 @@ bounds_remark = |at, check, outcome| {
 
 # A range test a loop's `i < a.length` proved away, counted.
 expect {
-	remark = { ..bounds_remark(17, InRange, Applied(ByProof)), count: Counted(99999) }
+	remark = {
+		..bounds_remark({
+			at: 17,
+			check: InRange,
+			outcome: Applied(ByProof),
+		}),
+		count: Counted(99999),
+	}
 	line = "bounds code_3_17 4:12 direct in-range applied:by-proof saved=3 budget=- count=99999"
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
 # A range test kept: nothing proved it, not yet counted.
 expect {
-	remark = bounds_remark(21, InRange, Missed(NoProof))
+	remark = bounds_remark({
+		at: 21,
+		check: InRange,
+		outcome: Missed(NoProof),
+	})
 	line = "bounds code_3_21 4:12 direct in-range missed:no-proof saved=3 budget=- count=-"
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
@@ -953,7 +978,13 @@ expect {
 		budget: Budget({ used: 300, most: 256 }),
 		count: Counted(1),
 	}
-	line = "inlining code_2 - direct inline-call:5 declined:over-growth-cap saved=0 budget=300/256 count=1"
+	line = Str.join_with(
+		[
+			"inlining code_2 - direct inline-call:5",
+			"declined:over-growth-cap saved=0 budget=300/256 count=1",
+		],
+		" ",
+	)
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
@@ -987,7 +1018,14 @@ expect {
 		budget: NoBudget,
 		count: Counted(7),
 	}
-	Remarks.line_of(kept) == "invariants code_0_9 - from:6 kept-field:4:2 missed:loop-writes-slot saved=14 budget=- count=-"
+	kept_line = Str.join_with(
+		[
+			"invariants code_0_9 - from:6 kept-field:4:2",
+			"missed:loop-writes-slot saved=14 budget=- count=-",
+		],
+		" ",
+	)
+	Remarks.line_of(kept) == kept_line
 		and [kept, dropped].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
 }
 
@@ -1005,10 +1043,22 @@ expect {
 		budget: NoBudget,
 		count: Uncounted,
 	}
-	late = bounds_remark(21, InRange, Missed(NoProof))
-	early = bounds_remark(17, ArrayTag, Applied(ByKind))
+	late = bounds_remark({
+		at: 21,
+		check: InRange,
+		outcome: Missed(NoProof),
+	})
+	early = bounds_remark({
+		at: 17,
+		check: ArrayTag,
+		outcome: Applied(ByKind),
+	})
 	first = {
-		..bounds_remark(40, Whole, Applied(ByKind)),
+		..bounds_remark({
+			at: 40,
+			check: Whole,
+			outcome: Applied(ByKind),
+		}),
 		place: {
 			function: 1,
 			at: Instruction(40),

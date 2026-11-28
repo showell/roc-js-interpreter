@@ -246,7 +246,9 @@ List(
 spoiled_places = |form, chosen|
 	chosen.keep_if(
 		|{ displacement: _, register }|
-			form.implicit.writes.any(|written| X86.register_index(written) == X86.register_index(register)),
+			form.implicit.writes.any(
+				|written| X86.register_index(written) == X86.register_index(register),
+			),
 	)
 
 ## The statement with each spoiled place's register stored to the place
@@ -582,7 +584,7 @@ expect {
 
 # InstructionTable's forms against the rule: no form reads a spare
 # register or `rbp` besides its operands, or writes `rbp`, so what spoils a
-# place's register is an implicit write, which `kept_around` covers; and a
+# place's register is an implicit write, which `kept_around_statements` covers; and a
 # call, either form, spoils all four, by the convention.
 expect InstructionTable.forms.all(
 	|form|

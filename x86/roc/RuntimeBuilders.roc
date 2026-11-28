@@ -273,5 +273,6 @@ expect {
 			.concat(RuntimeBuilders.stopping_items("text"))
 			.concat([Emit.mark("c"), Emit.ret]),
 	)
-	stops.contains("a") and stops.contains("b") and !stops.contains("c") and stops.contains(RuntimeBuilders.stop)
+	over_stop = stops.contains("a") and stops.contains("b")
+	over_stop and !stops.contains("c") and stops.contains(RuntimeBuilders.stop)
 }
