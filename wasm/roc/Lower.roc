@@ -49,6 +49,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Kinds
 import Math
 import Objects
 import Strings
@@ -73,7 +74,14 @@ Lower :: [].{
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
 		}
-		program_module(program)
+		# The program js-x86's lowering lowered (Kinds.roc), so each place
+		# here is the place its facts name. A program js-x86 refuses (a text
+		# that isn't ASCII, `Math.random`) has no facts: it is lowered as
+		# compiled, every number an `f64`, and refused here by its own name.
+		match Kinds.analysis_of(program) {
+			Ok(analysis) => program_module(analysis.program)
+			Err(_) => program_module(program)
+		}
 	}
 
 	## The refusal's line for a program's text, or `compiled` when it
