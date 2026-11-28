@@ -67,10 +67,13 @@ supervision.
   `&&`, an early `return` inside a loop, and the refusals.
 - **[roc/Lower.roc](roc/Lower.roc)** lowers a program's bytecode to a
   module, for programs of numbers and strings: a number an `f64` (locals,
-  parameters, arguments, results), `+ - * / %`, the comparisons (booleans
-  as `i32`s that only tests and `===` read), `if`, loops with `break` and
-  `continue`, `&&` and `||`, calls between function declarations, `return`,
-  and `console.log` of numbers and strings. A string is an `i64` (below,
+  parameters, arguments, results), `+ - * / %`, the comparisons, `if`,
+  loops with `break` and `continue`, `&&` and `||`, calls between function
+  declarations, `return`, and `console.log` of numbers, strings and
+  booleans. A boolean is an `i32`, 0 or 1: comparisons, `!`, `===` and
+  `!==` make one, a variable or a top-level constant holds one, it passes
+  to a function and returns from one, and console.log prints `true` or
+  `false`. A string is an `i64` (below,
   "Values"): literals, `+` of two strings or of a string and a number,
   `+=` onto a variable holding strings, `===` and `!==`, a `switch` on
   strings, `.length`, a string's test, and console.log of strings mixed
@@ -98,7 +101,7 @@ supervision.
   `===`; an array passes to a function and returns from one. Each code's
   signature, its parameters' and result's kinds, is gathered by passes over
   every code until none changes, and the last lowering holds every call and
-  return to it: a parameter is a number, an array or an object, a result a
+  return to it: a parameter is a number, a boolean, an array or an object, a result a
   number, a boolean, an array, an object or `undefined` (a function with no
   `return`). A string passed to a function or returned is still refused.
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
@@ -118,7 +121,8 @@ supervision.
   one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
   memory (its header lays it out), `write_all`, console.log's
   `print_number` and `write_number`, and the list of every routine a
-  module gets after its codes, at fixed places. A module carries only the
+  module gets after its codes, at fixed places (console.log's booleans
+  among them, `true` and `false` from "falsetrue" in the area). A module carries only the
   routines its codes can call: the rest are stubs (`unreachable`), so
   NumberText and its 9,872-byte table come only with a printed number or a
   string's `+` of one.
@@ -189,7 +193,8 @@ supervision.
 pass over each function, so each kind has its own wasm type and no value
 carries a test of its tag: a number is an `f64`, a boolean an `i32`, and a
 string an `i64`. A variable's local has one type in all its function, so
-a variable holds one kind: numbers or strings.
+a variable holds one kind: numbers, strings, booleans, arrays or objects
+of one shape.
 
 **A string's `i64` is js-x86's NaN-boxed value** (x86/roc/Boxing.roc): the
 tag 0xFFFA in the top 16 bits and the string's address in the low 48, 32
@@ -267,7 +272,10 @@ must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
 0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, `.length` of text that isn't ASCII, the empty string, printing
-strings and numbers mixed, and a string grown past many pages of memory; top-level constants read in
+strings and numbers mixed, and a string grown past many pages of memory;
+booleans: flags in loops, `!`, `&&`, `||`, `===` between them, booleans
+passed, returned and kept in a top-level constant, and printed alone and
+mixed with numbers and strings; top-level constants read in
 functions (numbers, a string, an array pushed to through its const, a
 const shadowed by a parameter), and Math's methods at their edges (±0.5,
 -0, the infinities, NaN, numbers about 2^52 and 2^53, min and max with NaN
@@ -277,7 +285,7 @@ and `===`, an object of 19 keys whose entries grow past 4, 8 and 16,
 nested objects, and SAT's `push_watch` on a state object of arrays. Each
 program in [tests/refused/](tests/refused/) names in its first line,
 `// refused: <text>`, the refusal it must come to (a variable holding a
-number and a string, a closure over a variable that changes, a constant a
+number and a string, or a number and a boolean, a closure over a variable that changes, a constant a
 function reads before it is set, `Math.random`, and for objects a key
 added, a key missing, a computed key, a method, printing, a spread, two
 shapes in one variable, a field given two kinds, a class). Then it holds

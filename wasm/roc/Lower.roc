@@ -1,10 +1,11 @@
 ## This module lowers a program's bytecode to a WebAssembly module, for
 ## programs of numbers and strings: a JavaScript number held as an `f64` (a
 ## parameter, a variable, an argument, a function's result), the arithmetic
-## `+ - * / %`, the comparisons, whose booleans are `i32`s that only tests
-## and `===` read, `if`, the loops with `break` and `continue`, calls
-## between the program's function declarations, `return`, and
-## `console.log` of numbers and strings, which the module prints itself
+## `+ - * / %`, the comparisons, whose booleans are `i32`s, 0 or 1, that
+## variables hold, functions take and return and console.log prints, `if`,
+## the loops with `break` and `continue`, calls between the program's
+## function declarations, `return`, and `console.log` of numbers, strings
+## and booleans, which the module prints itself
 ## through WASI (wasm/roc/Printing.roc, NumberText.roc), the methods of
 ## `Math` that are wasm instructions (wasm/roc/Math.roc), and top-level
 ## variables that functions read and nothing changes (`TopConstant`).
@@ -119,12 +120,14 @@ Held : [OnStack, InLocal, Virtual]
 
 StackEntry : { kind : Kind, held : Held }
 
-## What a slot holds once it is assigned: nothing yet, numbers, or
-## strings. A slot's local has one type in all its function.
+## What a slot holds once it is assigned: nothing yet, numbers, strings,
+## booleans, arrays or objects of one shape. A slot's local has one type in
+## all its function.
 Holds : [
 	Unset,
 	HoldsNumber,
 	HoldsText,
+	HoldsBoolean,
 	HoldsArray,
 	HoldsObject(Str),
 ]
@@ -227,22 +230,24 @@ mixed_slot : Str
 mixed_slot = "a variable holding a number and a string"
 
 ## A refusal of a variable that holds two kinds, a number first, then a
-## string, then an array.
+## string, a boolean, an array.
 mixed_said : Holds, Holds -> Str
 mixed_said = |one, other| {
 	rank = |held| match held {
 		HoldsNumber => 0
 		HoldsText => 1
-		HoldsArray => 2
-		_ => 3
+		HoldsBoolean => 2
+		HoldsArray => 3
+		_ => 4
 	}
 	said = |held| match held {
 		HoldsNumber => "a number"
 		HoldsText => "a string"
+		HoldsBoolean => "a boolean"
 		HoldsArray => "an array"
 		_ => "an object"
 	}
-	if rank(one) == 3 and rank(other) == 3 {
+	if rank(one) == 4 and rank(other) == 4 {
 		return "a variable holding objects of two shapes"
 	}
 	(first, second) = if rank(one) <= rank(other) {
@@ -259,6 +264,7 @@ holds_of : Kind -> [Holding(Holds), NotHeld]
 holds_of = |kind| match kind {
 	Number => Holding(HoldsNumber)
 	Text => Holding(HoldsText)
+	Boolean => Holding(HoldsBoolean)
 	Array => Holding(HoldsArray)
 	Object(shape) => Holding(HoldsObject(shape))
 	_ => NotHeld
@@ -485,7 +491,7 @@ zero_of = |kind| match value_type(kind) {
 ## The top-level constants of a program (`TopConstant`), each with the kind
 ## the program's own code sets in it, from a pass over that code: its sets
 ## come before any call, so the kinds there need no signature. A constant
-## holding anything but a number, a string or an array is left out, and a
+## holding anything but a value (`is_value`) is left out, and a
 ## function reading it is refused as a closure. Each that isn't a literal
 ## number gets a wasm global, after the heap's.
 top_constants_of : Bytecode.Program, Shared -> List(TopConstant)
@@ -530,7 +536,7 @@ top_constants_of = |program, unknown| {
 			Ok(Seen(state)) => state.kinds.last() ?? Undefined
 			_ => Undefined
 		}
-		if is_value(kind) and kind != Boolean {
+		if is_value(kind) {
 			match each.literal {
 				Literal(x) => {
 					$found = $found.append({
@@ -856,6 +862,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
 			HoldsText | HoldsArray | HoldsObject(_) => I64
+			HoldsBoolean => I32
 			_ => F64
 		}
 		$locals = $locals.append(local)
@@ -1446,6 +1453,7 @@ plain_read = |low, slot|
 	if is_assigned(low, slot) {
 		kind = match held_by(low, slot) {
 			HoldsText => Text
+			HoldsBoolean => Boolean
 			HoldsArray => Array
 			HoldsObject(shape) => Object(shape)
 			_ => Number
@@ -1506,7 +1514,7 @@ variable_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (written_use(context, slot), kind) {
-		(Plain, Number) | (Plain, Text) | (Plain, Array) | (Plain, Object(_)) => {
+		(Plain, value) if is_value(value) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
 				NotHeld => crash "Lower.slot_written: a value of these kinds is held"
@@ -1556,6 +1564,7 @@ update_slot = |context, { low, slot, step }| {
 	changed = changed_slot(context, { low, slot })?
 	match held_by(low, changed) {
 		HoldsText => return Err("`++` or `--` of a string")
+		HoldsBoolean => return Err("`++` or `--` of a boolean")
 		HoldsArray => return Err("`++` or `--` of an array")
 		HoldsObject(_) => return Err("`++` or `--` of an object")
 		_ => {}
@@ -1602,6 +1611,7 @@ slot_sum = |context, { low, slot }| {
 			Ok(push(taken.low, { kind: Text, instructions: code }))
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
+		(HoldsBoolean, _) => Err("`+=` to a boolean")
 		(HoldsArray, _) => Err("`+=` to an array")
 		(HoldsObject(_), _) => Err("`+=` to an object")
 		(_, Text) => Err(mixed_slot)
@@ -2102,7 +2112,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Array | Object(_) => {}
+			Number | Boolean | Array | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -2372,8 +2382,9 @@ property_updated = |low, { key, step }| {
 	Ok(push(rest, { kind: Number, instructions: answer }))
 }
 
-## `console.log` of `count` numbers and strings: each but the last written
-## with a space after it, the last with a newline, by the runtime.
+## `console.log` of `count` numbers, strings and booleans: each but the
+## last written with a space after it, the last with a newline, by the
+## runtime.
 log_values : {
 	low : Low,
 	name : Str,
@@ -2407,6 +2418,11 @@ log_values = |{ low, name, count }| {
 				ready.routines + Strings.print_routine
 			} else {
 				ready.routines + Strings.write_routine
+			}
+			Boolean => if last {
+				printing_routine(ready.routines, Printing.print_boolean_routine)
+			} else {
+				printing_routine(ready.routines, Printing.write_boolean_routine)
 			}
 			other => return Err("`console.log` of ${kind_said(other)}")
 		}
@@ -2562,14 +2578,14 @@ expect {
 	said == "refused: `<` of a string (code 0, instruction 4)"
 }
 
-# A program has the runtime's 23 routines after its codes (the strings'
-# 7, the arrays' 5, the objects' 2 and the printing's 9), a memory
+# A program has the runtime's 25 routines after its codes (the strings'
+# 7, the arrays' 5, the objects' 2 and the printing's 11), a memory
 # exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 24 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 26 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 # An object literal compiles, its fields read, written and stepped, and so
@@ -2658,10 +2674,21 @@ expect {
 	said.starts_with("refused: an array of a string (code 0, ")
 }
 
-# A boolean held in a variable is refused.
+# A boolean compiles held in a variable, passed, returned and printed.
 expect {
-	said = Lower.refusal_text("let b = 1 < 2; console.log(1);")
-	said == "refused: a variable holding a boolean (code 0, instruction 3)"
+	src = [
+		"function not(b) { return !b; }",
+		"let done = false; let n = 0;",
+		"while (!done) { n++; if (n > 3) done = true; }",
+		"console.log(done, not(done), n === 4, \"x\", 1);",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
+}
+
+# A variable holding a boolean and then a number is refused at the write.
+expect {
+	said = Lower.refusal_text("let b = 1 < 2; b = 3; console.log(b);")
+	said.starts_with("refused: a variable holding a number and a boolean (code 0, ")
 }
 
 # The module for `console.log(-0)`: WASI's one import, main as function 1,
