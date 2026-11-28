@@ -1,0 +1,169 @@
+# The rocco race, x86/rocco/rocco.js, in Roc: a frame's 3D math from Rocco,
+# in F64. Vec3.roc, Quat.roc and Pose.roc beside it are Rocco's own
+# packages/linalg/ files with F32 made F64, so the routines are Rocco's
+# code itself; this file is the scene and the frame, written as rocco.js
+# writes them, its loops as `var` and `while` so their shapes match.
+# `normalized_turn` is the one routine that isn't Rocco's, as in the JS.
+# Built with --opt=speed for the race.
+
+import Vec3
+import Quat
+import Pose
+
+# The Park-Miller generator: every product is below 2^46.
+modulus : U64
+modulus = 2147483647
+
+next_seed : U64 -> U64
+next_seed = |seed| (seed * 16807) % modulus
+
+# A seed as a number from -1 up to 1.
+unit_of : U64 -> F64
+unit_of = |seed| seed.to_f64() / 1073741823.5 - 1.0
+
+## Not Rocco's: Vec3.normalize's shape over a quaternion's four components.
+normalized_turn : Quat.Quat -> Quat.Quat
+normalized_turn = |q| {
+	len = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
+	if len == 0.0 {
+		Quat.identity
+	} else {
+		{ x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len }
+	}
+}
+
+## The scene's four lists: each node's local pose, its spin and its axis, and
+## every point.
+Scene : { locals : List(Pose.Pose), spins : List(Quat.Quat), axes : List(Vec3.Vec3), points : List(Vec3.Vec3) }
+
+item_at : List(a), U64 -> a
+item_at = |items, place|
+	match items.get(place) {
+		Ok(item) => item
+		Err(_) => crash "no item at ${place.to_str()}"
+	}
+
+## The next `count` numbers of the generator from `seed`, and the seed after.
+draws : U64, U64 -> { numbers : List(F64), seed : U64 }
+draws = |seed, count| {
+	var $seed = seed
+	var $numbers = List.with_capacity(count)
+	var $k = 0
+	while $k < count {
+		$seed = next_seed($seed)
+		$numbers = $numbers.append(unit_of($seed))
+		$k = $k + 1
+	}
+	{ numbers: $numbers, seed: $seed }
+}
+
+vector_at : List(F64), U64 -> Vec3.Vec3
+vector_at = |numbers, place| { x: item_at(numbers, place), y: item_at(numbers, place + 1), z: item_at(numbers, place + 2) }
+
+scene : U64, U64 -> Scene
+scene = |nodes, points| {
+	var $seed = 20261128
+	var $locals = []
+	var $spins = []
+	var $axes = []
+	var $points = []
+	var $i = 0
+	while $i < nodes {
+		drawn = draws($seed, 15)
+		$seed = drawn.seed
+		v = drawn.numbers
+		pos = vector_at(v, 0)
+		from = Vec3.normalize(vector_at(v, 3))
+		to = Vec3.normalize(vector_at(v, 6))
+		$locals = $locals.append({ pos, rot: Quat.between(from, to) })
+		nudged = Vec3.normalize(Vec3.add(to, Vec3.scale(vector_at(v, 9), 0.05)))
+		$spins = $spins.append(Quat.between(to, nudged))
+		$axes = $axes.append(Vec3.normalize(vector_at(v, 12)))
+		$i = $i + 1
+	}
+	var $j = 0
+	while $j < points {
+		drawn = draws($seed, 3)
+		$seed = drawn.seed
+		$points = $points.append(vector_at(drawn.numbers, 0))
+		$j = $j + 1
+	}
+	{ locals: $locals, spins: $spins, axes: $axes, points: $points }
+}
+
+## One frame: the locals turned, the world poses composed, and what the round
+## adds to the checksum. The locals and worlds go in and out on their own, not
+## inside the scene, so each is the one reference to its list and `set`
+## writes it in place; the scene's lists are only read.
+frame : List(Pose.Pose), List(Pose.Pose), Scene, U64, U64 -> { locals : List(Pose.Pose), worlds : List(Pose.Pose), sum : F64 }
+frame = |locals, worlds, given, nodes, points| {
+	var $sum = 0.0
+	var $locals = locals
+	var $worlds = worlds
+	var $i = 0
+	while $i < nodes {
+		local = item_at($locals, $i)
+		$locals = $locals.set($i, { pos: local.pos, rot: normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i))) })
+		$i = $i + 1
+	}
+	$worlds = $worlds.set(0, item_at($locals, 0))
+	$i = 1
+	while $i < nodes {
+		$worlds = $worlds.set($i, Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i)))
+		$i = $i + 1
+	}
+	$i = 0
+	while $i < nodes {
+		world = item_at($worlds, $i)
+		b = Quat.between(Vec3.normalize(world.pos), Quat.rotate(item_at(given.axes, $i), world.rot))
+		$sum = $sum + b.x + b.y + b.z + b.w
+		$i = $i + 1
+	}
+	var $j = 0
+	while $j < points {
+		world = item_at($worlds, $j % nodes)
+		p = Vec3.add(world.pos, Quat.rotate(item_at(given.points, $j), world.rot))
+		$sum = $sum + p.x + p.y + p.z
+		$j = $j + 1
+	}
+	{ locals: $locals, worlds: $worlds, sum: $sum }
+}
+
+size_given : List(Str), U64 -> U64
+size_given = |arguments, place|
+	match arguments.get(place) {
+		Ok(word) =>
+			match U64.from_str(word) {
+				Ok(given) if given >= 1 => given
+				_ => crash "usage: rocco ROUNDS NODES POINTS, each at least 1"
+			}
+		Err(_) => crash "usage: rocco ROUNDS NODES POINTS, each at least 1"
+	}
+
+# The sizes come from the command line, in the order of the JS file's
+# `const` lines, so nothing of the race is known when Roc compiles it: Roc
+# runs at compile time any call whose arguments are all known then.
+main! = |arguments| {
+	rounds = size_given(arguments, 0)
+	nodes = size_given(arguments, 1)
+	points = size_given(arguments, 2)
+	made = scene(nodes, points)
+	var $locals = made.locals
+	var $worlds = made.locals
+	var $sum = 0.0
+	var $r = 0
+	while $r < rounds {
+		framed = frame($locals, $worlds, made, nodes, points)
+		$locals = framed.locals
+		$worlds = framed.worlds
+		$sum = $sum + framed.sum
+		$r = $r + 1
+	}
+	checksum = match ($sum * 1000000.0).floor().to_i64_try() {
+		Ok(whole) => whole
+		Err(_) => crash "the checksum is past an I64"
+	}
+	echo!("${rounds.to_str()} rounds of ${nodes.to_str()} nodes and ${points.to_str()} points\n")
+	echo!("checksum ${checksum.to_str()}\n")
+	Ok({})
+}

@@ -34,6 +34,7 @@ RACES.md's method: full size, the median of three, a quiet box with its load rec
 | bank | 2,000,000 transfers | to be measured | 110,000,000 transfers | the runtime's share, where the Map's hashing is |
 | fourteen | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=fourteen`) |
 | big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
+| rocco | 300 rounds | to be measured | 20,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
 The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for fourteen, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 
