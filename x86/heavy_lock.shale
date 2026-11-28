@@ -39,7 +39,6 @@ const HEAVY_LOCK = "build:locks/heavy"
 const HEAVY_POLL_MS = 5000
 const HEAVY_WAIT_S = 5400
 const HEAVY_BARE_TRIES = 10
-const HEAVY_WANT_DD = "heavy lock: /proc/<pid>/stat read, a process's parent and start"
 
 -- The fields of /proc/<pid>/stat after its `(comm)`, from the state on, or
 -- nil when there is no such process.

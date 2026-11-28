@@ -77,8 +77,13 @@
 --     each trip.
 -- llvm-mca only reads our bytes' disassembly; nothing of LLVM enters the
 -- compiler.
+--
+-- A counted run (`counted=1`) takes the box's heavy lock
+-- (x86/heavy_lock.shale) for its whole run, so a second heavy tier waits for
+-- it rather than competing for the cores.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/cost.shale"
 const CODE_START = 4194424
@@ -1009,6 +1014,8 @@ function main()
   local cpu = arg("mcpu", "cascadelake")
   local show = arg("show", false)
   local count = arg("counted", false)
+  local held = {took = false}
+  if count then held = heavy_lock(WHO) end
   local top = arg("top", 8)
   local first = tier(list, ds, places, cpu, show, count, top)
   print(first.text)
@@ -1022,6 +1029,8 @@ function main()
     print("twice: the second pass's tables are the first's, byte for byte")
     if count then print("twice: and each of the " .. #first.raws .. " x86.counts files is the first's, byte for byte") end
   end
+  heavy_unlock(held)
+  return nil
 end
 
 main()

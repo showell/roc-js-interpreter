@@ -56,8 +56,12 @@
 --
 -- prints each corpus program's verdict and the reasons the rest fail,
 -- grouped, and holds nothing.
+--
+-- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/programs.shale"
 const CORPUS = "x86/corpus.txt"
@@ -333,4 +337,6 @@ function main()
   print("x86/programs: " .. #held .. " programs and " .. #RACES .. " race at a small size printed what node prints, " .. #refused .. " came to their refusals, and " .. corpus.matched .. " of the corpus's " .. corpus.all .. " match node, held exactly to " .. CORPUS)
 end
 
+const HELD = heavy_lock(WHO)
 main()
+heavy_unlock(HELD)
