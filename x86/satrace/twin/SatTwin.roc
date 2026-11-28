@@ -151,11 +151,17 @@ circuit_clause = |circuit, literals| {
 	if literals.contains(sat_true) {
 		circuit
 	} else {
+		# Taken apart first, so the list is the circuit's alone and grows in place.
+		{ variables, clauses, gates } = circuit
 		kept = literals.keep_if(|x| x != sat_false)
 		if kept.is_empty() {
-			{ ..circuit, clauses: circuit.clauses.append([1]).append([-1]) }
+			{
+				variables,
+				clauses: clauses.append([1]).append([-1]),
+				gates,
+			}
 		} else {
-			{ ..circuit, clauses: circuit.clauses.append(kept) }
+			{ variables, clauses: clauses.append(kept), gates }
 		}
 	}
 }
@@ -175,10 +181,11 @@ circuit_gate = |circuit, gate| {
 			if out >= 1048576 {
 				crash "plus_sat: too many variables for gate_key"
 			} else {
+				{ clauses, gates, .. } = circuit
 				made = {
-					..circuit,
 					variables: out,
-					gates: circuit.gates.insert(key, out),
+					clauses,
+					gates: gates.insert(key, out),
 				}
 				low = gate.low
 				high = gate.high
