@@ -74,7 +74,7 @@ what node prints for it is what the interpreter must print.
   values (line breaks past 80 columns, grouped columns for long arrays,
   depth 2, the quoting rules, `Map(2) { 'a' => 1 }` and `Set(1) { 1 }`);
   `Math`'s `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `pow`,
-  `min`, `max`, `sin`, `cos`, `tan`, `atan`, `PI` and `E`; arrays'
+  `min`, `max`, `sin`, `cos`, `tan`, `atan`, `fround`, `PI` and `E`; arrays'
   `length`, `push`, `pop`, `shift`, `unshift`, `splice`, `join`, `indexOf`,
   `lastIndexOf`, `includes`, `at`, `slice`, `concat`, `reverse`, `sort`,
   `fill`, `flat`, `flatMap`, `forEach`, `map`, `filter`, `some`, `every`,

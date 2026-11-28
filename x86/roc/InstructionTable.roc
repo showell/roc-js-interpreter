@@ -422,6 +422,16 @@ InstructionTable :: [].{
 				operands: [Register64, Xmm],
 				encoding: { ..sse2([0x66], [0x0F, 0x7E]), rex_w: W1 },
 			}),
+			plain({
+				mnemonic: "cvtsd2ss",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x5A]),
+			}),
+			plain({
+				mnemonic: "cvtss2sd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF3], [0x0F, 0x5A]),
+			}),
 		])
 
 	## A form's name as the manual writes it, `add r64, imm8`: its mnemonic,
@@ -497,7 +507,7 @@ InstructionTable :: [].{
 
 	expect {
 		names = InstructionTable.forms.map(InstructionTable.name)
-		names.len() == 71 and names.all(|one| names.count_if(|other| other == one) == 1)
+		names.len() == 73 and names.all(|one| names.count_if(|other| other == one) == 1)
 	}
 
 	# Each form held to the bytes X86.roc makes for one sample of it.
@@ -762,6 +772,22 @@ InstructionTable :: [].{
 			operation: Sqrtsd,
 			to: Xmm1,
 			from: Xmm8,
+		}),
+	)
+	expect agrees(
+		"cvtsd2ss xmm, xmm",
+		Sse({
+			operation: Cvtsd2ss,
+			to: Xmm0,
+			from: Xmm0,
+		}),
+	)
+	expect agrees(
+		"cvtss2sd xmm, xmm",
+		Sse({
+			operation: Cvtss2sd,
+			to: Xmm9,
+			from: Xmm1,
 		}),
 	)
 	expect agrees("ucomisd xmm, xmm", Ucomisd({ left: Xmm0, right: Xmm1 }))
@@ -1208,6 +1234,8 @@ form_index = |instruction|
 				Mulsd => 61
 				Divsd => 62
 				Sqrtsd => 63
+				Cvtsd2ss => 71
+				Cvtss2sd => 72
 			}
 		Ucomisd(_) => 64
 		Cvtsi2sd(_) => 65
