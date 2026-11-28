@@ -31,9 +31,10 @@ use("./executables.shale")
 
 const WHO = "x86/remarks.shale"
 
--- The kernels whose facts are held: the four SAT kernels, a counted walk
--- and a loop over an array of numbers.
-const FACTS = {"sat_backtrack", "sat_push", "sat_redundant", "sat_watch", "sum_array", "walk"}
+-- The kernels whose facts are held: the three that stand in for the SAT
+-- race's kernels (their versioned loops, side exits and shape guards), a
+-- counted walk and a loop over an array of numbers.
+const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
 
 -- `made`'s text held to `golden` (or written to it, with `freeze`): a line
 -- of how it went, or a stop naming the first line that differs.
