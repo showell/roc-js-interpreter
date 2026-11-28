@@ -1,6 +1,6 @@
 # The first module Roc writes for WebAssembly: one that prints a text
-# through the host and returns, every byte of it written here (Wasm.roc,
-# Leb128.roc). wasm/hello.shale hands it "hello, world" and a newline.
+# through the host and returns, every byte of it written here (Wasm.roc).
+# wasm/hello.shale hands it "hello, world" and a newline.
 #
 #   wasm-hello "<text>"
 #
@@ -18,7 +18,8 @@ import Wasm
 main! = |arguments| {
 	match arguments.get(0) {
 		Ok(text) => {
-			echo!(Wasm.hex_text(Wasm.module_bytes(printing_module(text.to_utf8()))))
+			bytes = Wasm.module_bytes(printing_module(text.to_utf8()))
+			echo!(Wasm.hex_text(bytes))
 			Ok({})
 		}
 		Err(_) => {
@@ -32,24 +33,28 @@ main! = |arguments| {
 ## its length: the import is function 0, so `main` is function 1.
 printing_module : List(U8) -> Wasm.Module
 printing_module = |message| {
-	types: [
-		{ params: [I32, I32], results: [] },
-		{ params: [], results: [] },
+	types: [{ parameters: [I32, I32], results: [] }, { parameters: [], results: [] }],
+	function_imports: [
+		{
+			module_name: "env",
+			name: "print",
+			type_index: 0,
+		},
 	],
-	function_imports: [{ module_name: "env", name: "print", type_index: 0 }],
 	functions: [
 		{
 			type_index: 1,
 			locals: [],
-			body: [I32Const(0), I32Const(message.len().to_i32_wrap()), Call(0)],
+			instructions: [
+				I32Const(0),
+				I32Const(message.len().to_i32_wrap()),
+				Call(0),
+			],
 		},
 	],
 	memories: [{ min_pages: 1 }],
-	exports: [
-		{ name: "memory", target: Memory(0) },
-		{ name: "main", target: Function(1) },
-	],
-	data: [{ offset: 0, bytes: message }],
+	exports: [{ name: "memory", target: Memory(0) }, { name: "main", target: Function(1) }],
+	data_segments: [{ offset: 0, bytes: message }],
 }
 
 # The whole module for "hi", section by section past the version: the two

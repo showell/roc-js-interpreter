@@ -1,7 +1,7 @@
 -- budget: steps=20000000
 -- wasm/hello.shale: the WebAssembly target's first module, checked end to
 -- end. It runs the writer's expects (`roc test wasm/roc/Hello.roc`, which
--- runs those of every module the driver imports: LEB128's edges, each
+-- runs those of Wasm.roc too: LEB128's edges, each
 -- section's and instruction's bytes, the hello module whole), holding their
 -- number to EXPECTS exactly. Then it builds wasm/roc/Hello.roc on the dev
 -- backend (tools/roc_build.shale, through the prelude's built_roc), asks it

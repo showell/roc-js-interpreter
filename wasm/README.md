@@ -11,13 +11,11 @@ supervision.
 
 ## What is here
 
-- **[roc/Leb128.roc](roc/Leb128.roc)** writes integers in LEB128, signed
-  and unsigned, the encoding the format gives every count, index, size and
-  integer immediate.
 - **[roc/Wasm.roc](roc/Wasm.roc)** writes a module from plain Roc data, a
   `Wasm.Module`: the magic and version, then the type, import, function,
   memory, export, code and data sections in the order the format fixes,
-  each left out when it is empty. Its instructions are the few a first
+  each left out when it is empty, with every count, index and integer
+  immediate in LEB128, signed or unsigned. Its instructions are the few a first
   module needs (`i32.const`, `i64.const`, `i32.add`, `call`, `local.get`,
   `local.set`, `drop`, `return`); the `end` that closes a function body or
   a data segment's offset is the writer's, so no expression can lack it.
@@ -35,8 +33,8 @@ supervision.
 ## How it is checked
 
 `shale wasm/hello.shale`, from the repository's root, runs
-`roc test wasm/roc/Hello.roc`, which runs every expect of the three
-modules, and holds their number exactly. The expects hold LEB128 at the
+`roc test wasm/roc/Hello.roc`, which runs every expect of Wasm.roc and
+Hello.roc, and holds their number exactly. The expects hold LEB128 at the
 edges of each byte count and at the 64-bit limits, each instruction's
 bytes, small modules byte for byte, and the hello module whole, section by
 section. Then it builds Hello.roc on the dev backend, writes the module for
