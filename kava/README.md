@@ -58,7 +58,11 @@ A claim is an upper bound: each doubling's ratio of counts must stay at or under
       counts 263168, 1050624, 4198400, 16785408: ratio 3.99, 4.00, 4.00 a doubling; O(n) allows at most 2.08
       the cliff: line 7, `includes` inside the loop at line 6, counts 262144, 1048576, 4194304, 16777216: ratio 4.00, 4.00, 4.00 a doubling
 
-A claim the runner can't measure fails, saying why (no generator, no name, another class, a loop's claim). The check is empirical, the first of the sketch's two; the static one, the table multiplied through loops and calls, is a later lane's, and can read the same table.
+A claim the runner can't measure fails, saying why (no generator, no name, another class, a loop's claim). That check is empirical. **The static one** (`roc/KavaCostCheck.roc`) comes first, in strip and checked modes, before anything runs, and reads the same table; its first slice is a deliberately simple rule. In a function whose claim is O(n) or O(1), a call of a builtin whose cost is its receiver's length (`includes`, `indexOf`, `shift`, `splice`, `concat`, `join`, `map` and the like) is refused inside any loop of that function, unless the receiver is a string or an array written out in place:
+
+    kava: cost: the loop at line 6 runs n times and `out.includes` at line 7 costs O(out.length) each time, so the loop can be O(n^2), not the declared O(n) (line 7, column 14)
+
+Claims of O(log n), O(n log n) and O(n^2) aren't checked statically yet, nor what a called function costs; the runner judges those. Counted mode skips the static check, so the runner still measures a claim it refuses, as a second opinion, and prints the refusal first as `FAIL statically (<file>): ...`.
 
 **The static rules** (`roc/KavaRules.roc`) refuse a program before it is written: ordinary code that names a ghost or declares a ghost's name, a ghost that writes ordinary state, and a use of a variable after its hand-over that the block shows, or a hand-over on every pass of a loop.
 

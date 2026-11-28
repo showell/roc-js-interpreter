@@ -19,7 +19,8 @@ app [main!] { js: "../../js/roc/main.roc" }
 # oracle and gives the benchmarks.
 #
 # The program is read (KavaReader.roc), its static rules judged
-# (KavaRules.roc), and its strip mode's text read by the subset's own parser,
+# (KavaRules.roc, and in strip and checked modes KavaCostCheck.roc), and
+# its strip mode's text read by the subset's own parser,
 # so what isn't an addition is held to the subset. A program refused at any
 # of these ends with a line `kava: <why> (line <n>, column <n>)` and exit 1.
 # It runs on Roc's default platform, whose one effect writes text to
@@ -30,6 +31,7 @@ import js.Parser
 import Edits
 import KavaChecks
 import KavaCost
+import KavaCostCheck
 import KavaReader
 import KavaRules
 import KavaTokens
@@ -112,6 +114,11 @@ output_of = |request| {
 	})?
 	KavaRules.ghosts_kept_apart(reader)?
 	KavaRules.handovers_held(reader)?
+	# Counted mode is the cost runner's build, which measures a claim this
+	# check refuses: the measurement is the second opinion.
+	if request.mode != Count {
+		KavaCostCheck.claims_held(reader)?
+	}
 	stripped = applied_or_fault(src, reader.strip_edits)?
 	match Parser.program_of(stripped, Core) {
 		Ok(_) => {}
