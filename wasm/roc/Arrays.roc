@@ -26,7 +26,7 @@
 ## **An index outside the array traps.** node reads one as `undefined` and
 ## writes one past the end as a hole, neither of which an array of numbers
 ## holds, so `item` traps for any index that isn't a whole number below the
-## length, and `set_item` for one that isn't below it or at it (at the length
+## length, and `store` for one that isn't below it or at it (at the length
 ## it is a `push`). A trap ends the run with node's RuntimeError, never a
 ## wrong value.
 import Strings
@@ -50,10 +50,10 @@ Arrays :: [].{
 	item_routine : U64
 	item_routine = 2
 
-	## `set_item(array, index, x)`: `x` stored at the index, or pushed when
+	## `store(array, index, x)`: `x` stored at the index, or pushed when
 	## the index is the length, and answered; any other index traps.
-	set_item_routine : U64
-	set_item_routine = 3
+	store_routine : U64
+	store_routine = 3
 
 	## `push(array, x)`: `x` after the last item, the items moved to twice
 	## the room when they are full, and the new length answered, an `f64`.
@@ -103,12 +103,12 @@ Arrays :: [].{
 			{
 				signature: { parameters: [I64, F64, F64], results: [F64] },
 				locals: [I32],
-				instructions: set_item_instructions({ kind_kept, push }),
+				instructions: storing_instructions({ kind_kept, push }),
 			},
 			{
 				signature: { parameters: [I64, F64], results: [F64] },
 				locals: [I32, I32, I32, I32, I32],
-				instructions: push_instructions({ kind_kept, allocate }),
+				instructions: appending_instructions({ kind_kept, allocate }),
 			},
 		]
 	}
@@ -118,8 +118,8 @@ array_tag : I64
 array_tag = 0xFFFB
 
 ## The kind codes of Heap.roc's `BlockKind`s, in a header's top 16 bits.
-int32_code : I64
-int32_code = 15
+whole_kind_code : I64
+whole_kind_code = 15
 
 numbers_code : I64
 numbers_code = 14
@@ -137,8 +137,8 @@ record_word = |offset| { align: 3, offset }
 
 ## The code that leaves the address of item `index` (an `f64` known to be a
 ## whole number below 2^32 in its local) of the record in `record`.
-item_address : { record : U64, index : U64 } -> List(Wasm.Instruction)
-item_address = |{ record, index }| [
+item_address_instructions : { record : U64, index : U64 } -> List(Wasm.Instruction)
+item_address_instructions = |{ record, index }| [
 	LocalGet(record),
 	I32Load(Arrays.items_place),
 	LocalGet(index),
@@ -199,7 +199,7 @@ new_instructions = |allocate| {
 			LocalTee(block),
 		])
 		.concat([
-			I64Const(header_bits(int32_code)),
+			I64Const(header_bits(whole_kind_code)),
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -250,7 +250,7 @@ kind_kept_instructions = {
 		I32Sub,
 		LocalTee(kind),
 		I32Load8U({ align: 0, offset: 0 }),
-		I32Const(int32_code.to_i32_wrap()),
+		I32Const(whole_kind_code.to_i32_wrap()),
 		I32Ne,
 		If(Empty),
 		Return,
@@ -284,14 +284,14 @@ item_instructions = {
 	[LocalGet(array), I32WrapI64, LocalSet(record)]
 		.concat(inside_instructions({ record, index }))
 		.concat([I32Eqz, If(Empty), Unreachable, End])
-		.concat(item_address({ record, index }))
+		.concat(item_address_instructions({ record, index }))
 		.append(F64Load(Arrays.item_place))
 }
 
-## `set_item(array, index, x)`: inside, the kind kept and `x` stored; at the
+## `store(array, index, x)`: inside, the kind kept and `x` stored; at the
 ## length, `push`; anywhere else, the trap.
-set_item_instructions : { kind_kept : U64, push : U64 } -> List(Wasm.Instruction)
-set_item_instructions = |{ kind_kept, push }| {
+storing_instructions : { kind_kept : U64, push : U64 } -> List(Wasm.Instruction)
+storing_instructions = |{ kind_kept, push }| {
 	array = 0
 	index = 1
 	x = 2
@@ -304,7 +304,7 @@ set_item_instructions = |{ kind_kept, push }| {
 			LocalGet(x),
 			Call(kind_kept),
 		])
-		.concat(item_address({ record, index }))
+		.concat(item_address_instructions({ record, index }))
 		.concat([
 			LocalGet(x),
 			F64Store(Arrays.item_place),
@@ -334,8 +334,8 @@ set_item_instructions = |{ kind_kept, push }| {
 ## `push(array, x)`: the kind kept; a full record's items copied to an
 ## Items block of twice the room, its address and room stored; then `x`
 ## stored past the last item and the length moved on.
-push_instructions : { kind_kept : U64, allocate : U64 } -> List(Wasm.Instruction)
-push_instructions = |{ kind_kept, allocate }| {
+appending_instructions : { kind_kept : U64, allocate : U64 } -> List(Wasm.Instruction)
+appending_instructions = |{ kind_kept, allocate }| {
 	array = 0
 	x = 1
 	record = 2
@@ -431,4 +431,4 @@ push_instructions = |{ kind_kept, allocate }| {
 expect Arrays.tag_bits.to_u64_wrap() == 0xFFFB000000000000
 
 # An Int32Array's header bits: code 15 in the top 16.
-expect header_bits(int32_code).to_u64_wrap() == 0x000F000000000000
+expect header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000

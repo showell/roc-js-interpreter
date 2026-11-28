@@ -493,14 +493,27 @@ signatures_of = |program, shared| {
 	)
 	var $signatures = first
 	for _ in 0..<(2 * program.codes.len() + 2) {
-		var $found = first.map(|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen })
+		var $found = first.map(
+			|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen },
+		)
 		for index in 0..<program.codes.len() {
-			made = context_of(program, { index, shared, signatures: $signatures, gathering: True })
+			made = context_of(
+				program,
+				{
+					index,
+					shared,
+					signatures: $signatures,
+					gathering: True,
+				},
+			)
 			match made {
 				Ok({ context, parameters }) =>
 					match states_of(context, parameters) {
 						Ok(states) => {
-							$found = found_in(context, { index, states, found: $found })?
+							$found = found_signatures(
+								context,
+								{ index, states, earlier_finds: $found },
+							)?
 						}
 						Err(_) => {}
 					}
@@ -541,14 +554,16 @@ seen_with = |seen, kind| match seen {
 
 ## The kinds a code's calls pass to each function and its returns answer,
 ## added to those found.
-found_in : Context,
+found_signatures : Context,
 {
 	index : U64,
 	states : States,
-	found : List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }),
+	earlier_finds : List(
+		{ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] },
+	),
 } -> Try(List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }), Str)
-found_in = |context, { index, states, found }| {
-	var $found = found
+found_signatures = |context, { index, states, earlier_finds }| {
+	var $found = earlier_finds
 	for at in 0..<states.len() {
 		match (item_at(states, at), item_at(context.code.ops, at)) {
 			(Seen(state), Call({ count, .. })) => {
@@ -563,7 +578,10 @@ found_in = |context, { index, states, found }| {
 								seen = seen_with(item_at($parameters, j), kind)
 								$parameters = item_set($parameters, { index: j, replacement: seen })
 							}
-							$found = item_set($found, { index: callee, replacement: { ..had, parameters: $parameters } })
+							$found = item_set(
+								$found,
+								{ index: callee, replacement: { ..had, parameters: $parameters } },
+							)
 						}
 					}
 					_ => {}
@@ -865,13 +883,9 @@ successors = |context, { at, state }| {
 			} else {
 				Err("a jump before the code's start")
 			}
-		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) | IterNext({ exit: count, .. }) => {
-			jumped = jump_lowered(low, instruction)?
-			Ok([
-				{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
-				{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
-			])
-		}
+		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
+			branch_successors(low, { instruction, at, count, state })
+		IterNext({ exit, .. }) => branch_successors(low, { instruction, at, count: exit, state })
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -882,6 +896,23 @@ successors = |context, { at, state }| {
 			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
 		}
 	}
+}
+
+## A conditional jump's two ways: the place `count` past it, with the
+## kinds the jump keeps, and the next place, with those that fall through.
+branch_successors : Low,
+{
+	instruction : Bytecode.Op,
+	at : U64,
+	count : U64,
+	state : State,
+} -> Try(List({ to : U64, state : State }), Str)
+branch_successors = |low, { instruction, at, count, state }| {
+	jumped = jump_lowered(low, instruction)?
+	Ok([
+		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
+		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
+	])
 }
 
 ## The function's body: the structure's items, each `Code` lowered, each
@@ -1601,7 +1632,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 		}
 	CallMethod({ name, site }) =>
 		if name == "push" {
-			pushed(low, site.count)
+			push_lowered(low, site.count)
 		} else {
 			log_values({ low, name, count: site.count })
 		}
@@ -1636,7 +1667,8 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 					if context.gathering or returned == context.signature.result {
 						Ok({ ..taken.low, out: taken.low.out.append(Return) })
 					} else {
-						Err("a function returning ${kind_said(returned)} and ${kind_said(context.signature.result)}")
+						both = "${kind_said(returned)} and ${kind_said(context.signature.result)}"
+						Err("a function returning ${both}")
 					}
 				other => Err("a function returning ${kind_said(other)}")
 			}
@@ -1668,7 +1700,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 		taken = operands(low, 3)
 		match taken.kinds {
 			[Array, Number, Number] => {
-				set = Call(low.routines + Strings.routines_count + Arrays.set_item_routine)
+				set = Call(low.routines + Strings.routines_count + Arrays.store_routine)
 				Ok(push(taken.low, { kind: Number, instructions: [set] }))
 			}
 			[Array, Number, other] => Err("an array's item that is ${kind_said(other)}")
@@ -1747,9 +1779,10 @@ call_declaration = |context, { low, count }| {
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
-	signature = context.signatures.get(callee_code) ?? crash "Lower.call_declaration: a signature a code"
+	signature = context.signatures.get(callee_code) ?? crash "Lower: a signature a code"
 	if !context.gathering and taken.kinds != signature.parameters {
-		return Err("a call whose arguments' kinds are not its parameters' (a parameter given two kinds)")
+		why = "a call whose arguments' kinds are not its parameters'"
+		return Err("${why} (a parameter given two kinds)")
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
 	Ok(push(rest, { kind: signature.result, instructions: [Call(code_function(callee_code))] }))
@@ -1762,8 +1795,12 @@ array_made = |low, count| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
 	base = size - count
-	routine = |r| Call(ready.routines + Strings.routines_count + r)
-	var $out = ready.out.concat([I32Const(count.to_i32_wrap()), routine(Arrays.new_routine), LocalSet(ready.texts)])
+	routine = |number| Call(ready.routines + Strings.routines_count + number)
+	var $out = ready.out.concat([
+		I32Const(count.to_i32_wrap()),
+		routine(Arrays.new_routine),
+		LocalSet(ready.texts),
+	])
 	for i in 0..<count {
 		entry = item_at(ready.stack_entries, base + i)
 		if entry.kind != Number {
@@ -1779,13 +1816,17 @@ array_made = |low, count| {
 			.concat(item)
 			.append(F64Store({ align: 3, offset: 24 + 8 * i }))
 	}
-	rest = { ..ready, stack_entries: ready.stack_entries.take_first(base), out: $out }
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(base),
+		out: $out,
+	}
 	Ok(push(rest, { kind: Array, instructions: [LocalGet(ready.texts)] }))
 }
 
 ## An array's `push` of one number: its new length.
-pushed : Low, U64 -> Try(Low, Str)
-pushed = |low, count| {
+push_lowered : Low, U64 -> Try(Low, Str)
+push_lowered = |low, count| {
 	if count != 1 {
 		return Err("a `push` of ${count.to_str()} items")
 	}
@@ -2021,8 +2062,12 @@ expect {
 # An array of numbers passed to a function compiles, and so does a
 # function with no `return`, whose call answers `undefined`.
 expect {
-	src = "function f(a) { a.push(a.length); } function g() { const a = [1]; f(a); for (const x of a) console.log(x); } g();"
-	Lower.refusal_text(src) == "compiled"
+	src = [
+		"function f(a) { a.push(a.length); }",
+		"function g() { const a = [1]; f(a); for (const x of a) console.log(x); }",
+		"g();",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
 # A string in an array literal is refused.
