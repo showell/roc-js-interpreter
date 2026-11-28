@@ -5,9 +5,12 @@
 ## and `===` read, `if`, the loops with `break` and `continue`, calls
 ## between the program's function declarations, `return`, and
 ## `console.log` of numbers and strings, which the host prints
-## (wasm/host.mjs) with JavaScript's own number-to-text. Anything else (an
-## object, an array, a closure, a `try`) is refused with a line naming the
-## construct, never compiled to a wrong answer.
+## (wasm/host.mjs) with JavaScript's own number-to-text, the methods of
+## `Math` that are wasm instructions (wasm/roc/Math.roc), and top-level
+## variables that functions read and nothing changes (`TopConstant`).
+## Anything else (an object, a closure over a variable that changes, a
+## `try`) is refused with a line naming the construct, never compiled to a
+## wrong answer.
 ##
 ## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
 ## layout): a literal, `+` of two strings or of a string and a number (the
@@ -45,6 +48,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Math
 import Strings
 import Structure
 import Wasm
@@ -95,6 +99,9 @@ Kind : [
 	Console,
 	Log,
 	Undefined,
+	# `Math`, and one of its methods that a method lookup on it finds.
+	MathObject,
+	MathMethod(Str),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -142,9 +149,28 @@ Low : {
 }
 
 ## How a code uses a slot: a plain variable (an `f64` local), a box that
-## holds a function declaration for good, or a box a closure captures,
-## which isn't compiled.
-SlotUse : [Plain, Known(U64), Captured]
+## holds a function declaration for good, a box of the program's own code
+## holding a top-level constant (`TopConstant`, by its slot there), or a box
+## a closure captures, which isn't compiled.
+SlotUse : [
+	Plain,
+	Known(U64),
+	Constant(U64),
+	Captured,
+]
+
+## A top-level variable of the program's own code that functions read and
+## nothing changes: set once, by a `SetBoxed` before the code's first call
+## or jump, so no function can run before it is set, and never written
+## again, there or in any function. The program's own code keeps it in its
+## local as a plain variable; a function reads it as a constant, a number
+## the program wrote as a literal, or else from its wasm global, which the
+## program's own code sets beside its local.
+TopConstant : {
+	slot : U64,
+	kind : Kind,
+	read_as : [Literal(F64), Global(U64)],
+}
 
 ## What lowering a code needs to know of it.
 Context : {
@@ -157,6 +183,7 @@ Context : {
 	# Each string constant's address in memory.
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
+	top_constants : List(TopConstant),
 	# Every code's signature, this one's among them.
 	signatures : List(Signature),
 	signature : Signature,
@@ -274,8 +301,21 @@ program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or has_arrays(program)
-	shared = { constants: constants.places, routines, heap }
+	unknown = { constants: constants.places, routines, heap, top_constants: [] }
+	top_constants = top_constants_of(program, unknown)
+	shared = { ..unknown, top_constants }
 	signatures = signatures_of(program, shared)?
+	constant_globals = top_constants.keep_oks(
+		|each|
+			match each.read_as {
+				Global(_) => Ok({
+					value_type: value_type(each.kind),
+					mutability: Mutable,
+					init: zero_of(each.kind),
+				})
+				Literal(_) => Err(NoGlobal)
+			},
+	)
 	var $types = [
 		{ parameters: [F64], results: [] },
 		{ parameters: [F64, F64], results: [F64] },
@@ -342,7 +382,7 @@ program_module = |program| {
 		functions: $functions,
 		tables: [],
 		memories: [],
-		globals: [],
+		globals: constant_globals,
 		exports: [main],
 		element_segments: [],
 		data_segments: [],
@@ -391,7 +431,7 @@ program_module = |program| {
 				mutability: Mutable,
 				init: I32Const(heap_start.to_i32_wrap()),
 			},
-		],
+		].concat(constant_globals),
 		exports: [main, { name: "memory", target: Memory(0) }],
 		data_segments: [{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }],
 	})
@@ -430,11 +470,182 @@ has_arrays = |program|
 	)
 
 ## What every code's lowering shares: the string constants, the first
-## routine's function index, and whether the module has a heap.
+## routine's function index, whether the module has a heap, and the
+## program's top-level constants.
 Shared : {
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
 	heap : Bool,
+	top_constants : List(TopConstant),
+}
+
+## A wasm global's first value, for a kind's type, before the program's own
+## code sets it.
+zero_of : Kind -> Wasm.Instruction
+zero_of = |kind| match value_type(kind) {
+	F64 => F64Const(0.0)
+	I32 => I32Const(0)
+	_ => I64Const(0)
+}
+
+## The top-level constants of a program (`TopConstant`), each with the kind
+## the program's own code sets in it, from a pass over that code: its sets
+## come before any call, so the kinds there need no signature. A constant
+## holding anything but a number, a string or an array is left out, and a
+## function reading it is refused as a closure. Each that isn't a literal
+## number gets a wasm global, after the heap's.
+top_constants_of : Bytecode.Program, Shared -> List(TopConstant)
+top_constants_of = |program, unknown| {
+	candidates = top_candidates(program)
+	if candidates.is_empty() {
+		return []
+	}
+	guessed = candidates.map(
+		|each| {
+			slot: each.slot,
+			kind: Number,
+			read_as: Global(0),
+		},
+	)
+	first = program.codes.map(
+		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+	)
+	made = context_of(
+		program,
+		{
+			index: program.main,
+			shared: { ..unknown, top_constants: guessed },
+			signatures: first,
+			gathering: True,
+		},
+	)
+	states = match made {
+		Ok({ context, parameters }) =>
+			match states_of(context, parameters) {
+				Ok(found) => found
+				Err(_) => return []
+			}
+		Err(_) => return []
+	}
+	var $found = []
+	var $global = if unknown.heap {
+		1
+	} else {
+		0
+	}
+	for each in candidates {
+		kind = match states.get(each.at) {
+			Ok(Seen(state)) => state.kinds.last() ?? Undefined
+			_ => Undefined
+		}
+		if is_value(kind) and kind != Boolean {
+			match each.literal {
+				Literal(x) => {
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Literal(x),
+					})
+				}
+				Computed => {
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Global($global),
+					})
+					$global = $global + 1
+				}
+			}
+		}
+	}
+	$found
+}
+
+## The slots of the program's own code that may be top-level constants:
+## each set by one `SetBoxed` before the code's first call or jump, written
+## nowhere else in that code, captured by a function, and not a function
+## declaration's. Each with its set's place, and the number it sets when
+## the instruction before is a literal.
+top_candidates : Bytecode.Program -> List(
+	{
+		slot : U64,
+		at : U64,
+		literal : [Literal(F64), Computed],
+	},
+)
+top_candidates = |program| {
+	code = item_at(program.codes, program.main)
+	declared = declarations(code.ops).map(|each| each.slot)
+	var $captured = []
+	var $writes = List.repeat(0, code.frame_size)
+	var $sets = []
+	var $open = True
+	for at in 0..<code.ops.len() {
+		instruction = item_at(code.ops, at)
+		match instruction {
+			MakeClosure({ captures, .. }) => {
+				$captured = $captured.concat(captures)
+			}
+			_ => {}
+		}
+		match slot_written_by(instruction) {
+			Writes(slot) if slot < code.frame_size => {
+				$writes = item_set(
+					$writes,
+					{ index: slot, replacement: item_at($writes, slot) + 1 },
+				)
+			}
+			_ => {}
+		}
+		match instruction {
+			SetBoxed(slot) =>
+				if $open {
+					literal = if at == 0 {
+						Computed
+					} else {
+						match item_at(code.ops, at - 1) {
+							PushNumber(x) => Literal(x)
+							_ => Computed
+						}
+					}
+					$sets = $sets.append({ slot, at, literal })
+				}
+			_ =>
+				if ends_prefix(instruction) {
+					$open = False
+				}
+		}
+	}
+	captured = $captured
+	writes = $writes
+	$sets.keep_if(
+		|each|
+			!declared.contains(each.slot)
+				and captured.contains(each.slot)
+				and item_at(writes, each.slot) == 1,
+	)
+}
+
+## The slot an instruction writes, if it writes one.
+slot_written_by : Bytecode.Op -> [Writes(U64), WritesNone]
+slot_written_by = |instruction| match instruction {
+	SetBoxed(slot) | SetLocal(slot) | StoreLocal(slot) => Writes(slot)
+	NewBox(slot) | CopyBox(slot) => Writes(slot)
+	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
+	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
+	_ => WritesNone
+}
+
+## Whether an instruction ends the run before a code's first call or jump:
+## a call, which may run a function, or any jump, past which a set may not
+## run.
+ends_prefix : Bytecode.Op -> Bool
+ends_prefix = |instruction| match instruction {
+	Call(_) | CallSpread(_) | CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
+	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => True
+	SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) => True
+	IterNext(_) | EnterTry(_) | Throw(_) | Return | Finish => True
+	_ => False
 }
 
 ## The count of a code's parameters, or none for packed ones.
@@ -467,11 +678,19 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	context = {
 		program,
 		code,
-		slots: slot_uses(program, { index, fuel: program.codes.len() }),
+		slots: slot_uses(
+			program,
+			{
+				index,
+				fuel: program.codes.len(),
+				top_slots: shared.top_constants.map(|each| each.slot),
+			},
+		),
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
 		constants: shared.constants,
 		routines: shared.routines,
+		top_constants: shared.top_constants,
 		signatures,
 		signature: item_at(signatures, index),
 		gathering,
@@ -684,10 +903,16 @@ declarations = |instructions| {
 	$found
 }
 
-## How the code at `index` uses each slot. A captured box is followed to
-## the code that made the closure, `fuel` codes deep at most.
-slot_uses : Bytecode.Program, { index : U64, fuel : U64 } -> List(SlotUse)
-slot_uses = |program, { index, fuel }| {
+## How the code at `index` uses each slot, `top_slots` the slots of the
+## program's own code that hold top-level constants. A captured box is
+## followed to the code that made the closure, `fuel` codes deep at most.
+slot_uses : Bytecode.Program,
+{
+	index : U64,
+	fuel : U64,
+	top_slots : List(U64),
+} -> List(SlotUse)
+slot_uses = |program, { index, fuel, top_slots }| {
 	code = item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
@@ -695,11 +920,18 @@ slot_uses = |program, { index, fuel }| {
 			$uses = item_set($uses, { index: each.slot, replacement: Known(each.made) })
 		}
 	}
+	if index == program.main {
+		for slot in top_slots {
+			if slot < code.frame_size {
+				$uses = item_set($uses, { index: slot, replacement: Constant(slot) })
+			}
+		}
+	}
 	for entry in code.entry {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel })
+					found = captured_use(program, { index, capture, fuel, top_slots })
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -709,14 +941,15 @@ slot_uses = |program, { index, fuel }| {
 }
 
 ## What a closure's captured box holds: the function its maker's box holds
-## for good, or `Captured`.
+## for good, the top-level constant it holds, or `Captured`.
 captured_use : Bytecode.Program,
 {
 	index : U64,
 	capture : U64,
 	fuel : U64,
+	top_slots : List(U64),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel }| {
+captured_use = |program, { index, capture, fuel, top_slots }| {
 	if fuel == 0 {
 		return Captured
 	}
@@ -726,8 +959,16 @@ captured_use = |program, { index, capture, fuel }| {
 				MakeClosure({ code, captures, .. }) if code == index =>
 					return match captures.get(capture) {
 						Ok(slot) =>
-							match slot_uses(program, { index: maker, fuel: fuel - 1 }).get(slot) {
+							match slot_uses(
+								program,
+								{
+									index: maker,
+									fuel: fuel - 1,
+									top_slots,
+								},
+							).get(slot) {
 								Ok(Known(made)) => Known(made)
+								Ok(Constant(held)) => Constant(held)
 								_ => Captured
 							}
 						Err(_) => Captured
@@ -1026,6 +1267,8 @@ kind_said = |kind| match kind {
 	Console => "console"
 	Log => "console.log"
 	Undefined => "undefined"
+	MathObject => "Math"
+	MathMethod(name) => "`Math.${name}`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -1182,25 +1425,56 @@ slot_use = |context, slot| context.slots.get(slot) ?? Plain
 is_assigned : Low, U64 -> Bool
 is_assigned = |low, slot| low.assigned.get(slot) ?? False
 
-## A read of a slot: a plain variable's value, or the function a box holds.
+## A read of a slot: a plain variable's value, a top-level constant's, or
+## the function a box holds.
 slot_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_read = |context, { low, slot }| match slot_use(context, slot) {
-	Plain =>
-		if is_assigned(low, slot) {
-			kind = match held_by(low, slot) {
-				HoldsText => Text
-				HoldsArray => Array
-				_ => Number
-			}
-			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
-		} else {
-			Err("a variable read where it may not be assigned yet")
+	Plain => plain_read(low, slot)
+	Constant(_) if context.is_main => plain_read(low, slot)
+	Constant(held) => {
+		constant = top_constant(context, held)
+		code = match constant.read_as {
+			Literal(x) => [F64Const(x)]
+			Global(index) => [GlobalGet(index)]
 		}
+		Ok(push(low, { kind: constant.kind, instructions: code }))
+	}
 	Known(made) => Ok(push(low, { kind: Function(made), instructions: [] }))
 	Captured => Err("a variable a closure captures")
 }
 
-## A write of the top value to a slot, kept on the stack when `keep`.
+## A plain variable's value, where it is certainly assigned.
+plain_read : Low, U64 -> Try(Low, Str)
+plain_read = |low, slot|
+	if is_assigned(low, slot) {
+		kind = match held_by(low, slot) {
+			HoldsText => Text
+			HoldsArray => Array
+			_ => Number
+		}
+		Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
+	} else {
+		Err("a variable read where it may not be assigned yet")
+	}
+
+## The top-level constant the program's own code keeps in `slot`.
+top_constant : Context, U64 -> TopConstant
+top_constant = |context, slot|
+	context.top_constants.find_first(|each| each.slot == slot)
+		?? crash "Lower.top_constant: a constant's slot is one of top_constants"
+
+## How a code uses a slot it writes: a top-level constant is a plain
+## variable in the program's own code, which sets it, and refused as a
+## closure's in a function, which may not.
+written_use : Context, U64 -> SlotUse
+written_use = |context, slot| match slot_use(context, slot) {
+	Constant(_) if context.is_main => Plain
+	Constant(_) => Captured
+	other => other
+}
+
+## A write of the top value to a slot, kept on the stack when `keep`; a
+## top-level constant's value is set in its global too.
 slot_written : Context,
 {
 	low : Low,
@@ -1208,9 +1482,32 @@ slot_written : Context,
 	keep : Bool,
 } -> Try(Low, Str)
 slot_written = |context, { low, slot, keep }| {
+	written = variable_written(context, { low, slot, keep })?
+	match slot_use(context, slot) {
+		Constant(held) if context.is_main =>
+			match top_constant(context, held).read_as {
+				Global(index) => Ok({
+					..written,
+					out: written.out.concat([LocalGet(slot), GlobalSet(index)]),
+				})
+				Literal(_) => Ok(written)
+			}
+		_ => Ok(written)
+	}
+}
+
+## A write of the top value to a variable's slot, kept on the stack when
+## `keep`.
+variable_written : Context,
+{
+	low : Low,
+	slot : U64,
+	keep : Bool,
+} -> Try(Low, Str)
+variable_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
-	match (slot_use(context, slot), kind) {
+	match (written_use(context, slot), kind) {
 		(Plain, Number) | (Plain, Text) | (Plain, Array) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
@@ -1233,13 +1530,13 @@ slot_written = |context, { low, slot, keep }| {
 		(Known(made), Function(written)) if made == written and !keep =>
 			Ok(with_assigned(taken.low, { slot, assigned: True }))
 		(Known(_), _) => Err("a function declaration's name assigned")
-		(Captured, _) => Err("a variable a closure captures")
+		(Constant(_), _) | (Captured, _) => Err("a variable a closure captures")
 	}
 }
 
 ## A plain variable a `++`, `--` or `+=` changes, or why it can't be.
 changed_slot : Context, { low : Low, slot : U64 } -> Try(U64, Str)
-changed_slot = |context, { low, slot }| match slot_use(context, slot) {
+changed_slot = |context, { low, slot }| match written_use(context, slot) {
 	Plain =>
 		if is_assigned(low, slot) {
 			Ok(slot)
@@ -1247,7 +1544,7 @@ changed_slot = |context, { low, slot }| match slot_use(context, slot) {
 			Err("a variable updated where it may not be assigned yet")
 		}
 	Known(_) => Err("a function declaration's name updated")
-	Captured => Err("a variable a closure captures")
+	Constant(_) | Captured => Err("a variable a closure captures")
 }
 
 ## `++` or `--` of a plain variable, the value it answers left.
@@ -1610,6 +1907,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	UpdateBoxed({ slot, step, .. }) => update_slot(context, { low, slot, step })
 	AppendLocal({ slot, .. }) => slot_sum(context, { low, slot })
 	LoadBuiltin(0) => Ok(push(low, { kind: Console, instructions: [] }))
+	LoadBuiltin(1) => Ok(push(low, { kind: MathObject, instructions: [] }))
 	LoadBuiltin(6) => Ok(push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }))
 	LoadBuiltin(7) => Ok(push(low, { kind: Number, instructions: [F64Const(1.0 / 0.0)] }))
 	LoadBuiltin(place) => {
@@ -1628,11 +1926,19 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				push(low, { kind: ArrayPush, instructions: [] }),
 			)
 			Ok({ kind: Array, .. }) => Err("the method `${name}` of an array")
+			Ok({ kind: MathObject, .. }) =>
+				if Math.is_compiled(name) {
+					Ok(push(low, { kind: MathMethod(name), instructions: [] }))
+				} else {
+					Err("the method `Math.${name}`")
+				}
 			_ => Err("the method `${name}`")
 		}
 	CallMethod({ name, site }) =>
 		if name == "push" {
 			push_lowered(low, site.count)
+		} else if is_math_call(low, site.count) {
+			math_lowered(low, { name, count: site.count })
 		} else {
 			log_values({ low, name, count: site.count })
 		}
@@ -1650,7 +1956,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
-		} else if !captures.all(|slot| is_known(slot_use(context, slot))) {
+		} else if !captures.all(|slot| is_fixed(slot_use(context, slot))) {
 			Err("a closure, a function that captures a variable")
 		} else {
 			Ok(push(low, { kind: Function(code), instructions: [] }))
@@ -1733,10 +2039,11 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	_ => Err("an instruction the lowering doesn't take yet")
 }
 
-## Whether a slot's box holds a function declaration for good.
-is_known : SlotUse -> Bool
-is_known = |slot_kind| match slot_kind {
-	Known(_) => True
+## Whether a slot's box holds a function declaration or a top-level
+## constant for good.
+is_fixed : SlotUse -> Bool
+is_fixed = |slot_kind| match slot_kind {
+	Known(_) | Constant(_) => True
 	_ => False
 }
 
@@ -1822,6 +2129,34 @@ array_made = |low, count| {
 		out: $out,
 	}
 	Ok(push(rest, { kind: Array, instructions: [LocalGet(ready.texts)] }))
+}
+
+## Whether the method a call of `count` arguments calls is one of Math's.
+is_math_call : Low, U64 -> Bool
+is_math_call = |low, count| {
+	size = low.stack_entries.len()
+	if size < count + 1 {
+		return False
+	}
+	match low.stack_entries.get(size - 1 - count) {
+		Ok({ kind: MathMethod(_), .. }) => True
+		_ => False
+	}
+}
+
+## A call of one of Math's methods on `count` numbers, `Math` and the
+## method under them (wasm/roc/Math.roc).
+math_lowered : Low, { name : Str, count : U64 } -> Try(Low, Str)
+math_lowered = |low, { name, count }| {
+	taken = operands(low, count)
+	for kind in taken.kinds {
+		if kind != Number {
+			return Err("`Math.${name}` of ${kind_said(kind)}")
+		}
+	}
+	code = Math.instructions(name, count)?
+	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
+	Ok(push(rest, { kind: Number, instructions: code }))
 }
 
 ## An array's `push` of one number: its new length.
@@ -2046,10 +2381,49 @@ expect {
 	said == "refused: an object (code 0, instruction 0)"
 }
 
-# A function that reads a variable around it is refused at the read.
+# A function that reads a top-level variable nothing changes compiles.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f());"
+	Lower.refusal_text(src) == "compiled"
+}
+
+# A function that changes a top-level variable is refused at the write.
+expect {
+	src = "let k = 1; function f() { k = k + 1; return k; } console.log(f());"
+	said = Lower.refusal_text(src)
+	said.starts_with("refused: a variable a closure captures (code 0, ")
+}
+
+# A top-level variable set again after a call is no constant, and a
+# function reading it is refused.
+expect {
+	src = "let k = 1; function f() { return k; } console.log(f()); k = 2; console.log(f());"
 	Lower.refusal_text(src) == "refused: a variable a closure captures (code 0, instruction 0)"
+}
+
+# A literal constant is a constant in the function that reads it, and a
+# computed one a wasm global the program's own code sets.
+expect {
+	src = "const A = 4; const B = A * 2; function f() { return A + B; } console.log(f());"
+	made = Lower.module_of(src) ?? crash "a module"
+	reader = made.functions.first() ?? crash "a function"
+	reads = reader.instructions.keep_if(
+		|each|
+			match each {
+				F64Const(x) => x == 4.0
+				GlobalGet(0) => True
+				_ => False
+			},
+	)
+	made.globals.len() == 1 and reads.len() == 2
+}
+
+# Math's floor, min and fround compile; its `random` is refused by name.
+expect {
+	src = "console.log(Math.floor(2.5), Math.min(1, 2, 3), Math.fround(0.1));"
+	random = Lower.refusal_text("console.log(Math.random());")
+	wanted = "refused: the method `Math.random` ("
+	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
 # `undefined` held in a variable, here a declaration's with no value, is

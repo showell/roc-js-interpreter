@@ -79,9 +79,19 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a template literal, `null`, an object, an array of anything but numbers, a closure,
-  a `try` and the rest are refused at compile time, naming the construct,
-  its code and its instruction. **Arrays of numbers** (roc/Arrays.roc):
+  a template literal, `null`, an object, an array of anything but numbers, a closure
+  over a variable that changes, a `try` and the rest are refused at compile
+  time, naming the construct, its code and its instruction. **A top-level
+  variable that functions read and nothing changes** (Lower.roc's
+  `TopConstant`: set once, before the program's first call or jump, and
+  written nowhere else) is compiled: the program's own code keeps it in its
+  local, and a function reads it as an `f64.const` when the program wrote a
+  number literal, else from a wasm global the program's code sets beside
+  its local. A function that writes one, or a variable set again after a
+  call, is still refused. **`Math`** (roc/Math.roc): `floor`, `ceil`,
+  `trunc`, `abs`, `sqrt`, `fround` and `min` and `max` of any count, each
+  one or two wasm instructions exact to JavaScript at every edge; its other
+  methods are refused by name. **Arrays of numbers** (roc/Arrays.roc):
   literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`, a test and
   `===`; an array passes to a function and returns from one. Each code's
   signature, its parameters' and result's kinds, is gathered by passes over
@@ -136,7 +146,9 @@ supervision.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
   on the programs long enough to time, among them the race candidate
   [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
-  at about a second of node's CPU. Timings are the orchestrator's to run.
+  at about a second of node's CPU, and the fourteen race,
+  x86/fourteen/fourteen.js, at `rounds=` (300 unset). Timings are the
+  orchestrator's to run.
 
 ## Values
 
@@ -205,10 +217,16 @@ must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
 0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, `.length` of text that isn't ASCII, the empty string, printing
-strings and numbers mixed, and a string grown past many pages of memory.
-Each program in [tests/refused/](tests/refused/) names in its first line,
-`// refused: <text>`, the refusal it must come to (a variable holding a
-number and a string, an object, a closure).
+strings and numbers mixed, and a string grown past many pages of memory; top-level constants read in
+functions (numbers, a string, an array pushed to through its const, a
+const shadowed by a parameter), and Math's methods at their edges (±0.5,
+-0, the infinities, NaN, numbers about 2^52 and 2^53, min and max with NaN
+and ±0, fround's ties). Each program in [tests/refused/](tests/refused/)
+names in its first line, `// refused: <text>`, the refusal it must come to
+(a variable holding a number and a string, an object, a closure over a
+variable that changes, a constant a function reads before it is set,
+`Math.random`). Then it holds the fourteen race, x86/fourteen/fourteen.js,
+at 2 rounds to node.
 
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n
