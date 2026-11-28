@@ -447,8 +447,24 @@ LoweringBasics :: [].{
 	StackOrigin : [Slot(U64), Unknown]
 
 	## What the loops around an instruction keep of their arrays and objects
-	## (LoopInvariants), each true at every instruction of the loop.
-	Kept : { arrays : List(LoweringBasics.KeptArray), fields : List(LoweringBasics.KeptField) }
+	## (LoopInvariants), each true at every instruction of the loop, and the
+	## objects whose shape the function keeps (ShapeGuards), whose fields are
+	## among `fields` too.
+	Kept : {
+		arrays : List(LoweringBasics.KeptArray),
+		fields : List(LoweringBasics.KeptField),
+		shapes : List(LoweringBasics.KeptShape),
+	}
+
+	## An object whose shape a function keeps (ShapeGuards): its slot, the
+	## slots holding its entries' address when it was guarded (0 when the
+	## guard missed) and their count then, and its fields.
+	KeptShape : {
+		slot : U64,
+		entries_seen : U64,
+		count_seen : U64,
+		fields : List(LoweringBasics.KeptField),
+	}
 
 	## An array a loop keeps: its slot, and the slots holding its untagged
 	## record's address, its length and its items' address.
