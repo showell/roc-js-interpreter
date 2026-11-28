@@ -20,6 +20,13 @@
 ## as the walk does. Items pushed during the walk are walked and a walk of
 ## an array made shorter ends at its new length, as in node.
 ##
+## **A WALK IS COUNTED WHEN ITS LOOP KEEPS ITS FACTS.** Without
+## LoopInvariants, the counted loop untags the array twice a step (its
+## length and its item read), where the in-line step (IndexLowering's
+## `walk_step_items`) untags it once, so a walk whose counted loop
+## LoopInvariants can't plan (one with a call in it, `Math.floor`'s among
+## them) is left as it was.
+##
 ## **ONLY AN ARRAY'S WALK IS COUNTED.** A Map's, a Set's and an iterator's
 ## walks are live, and an item read of one isn't its next entry, so the
 ## rewrite holds only when the walked slot holds an array, which only the
@@ -32,6 +39,7 @@
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
 import js.Bytecode
+import LoopInvariants
 import Versioning
 
 CountedWalks :: [].{
@@ -75,7 +83,11 @@ walks_slot = |instruction, slot|
 	}
 
 ## The code with each walk counted whose `IterStart` sets its slot (each
-## step's `at` is its `IterStart`'s), and how many.
+## step's `at` is its `IterStart`'s) and whose counted loop LoopInvariants
+## may keep the walked array's facts in, and how many. A walk whose loop
+## can't keep them steps in line as it was (IndexLowering's
+## `walk_step_items`), which untags the array once a step where the counted
+## loop's length and item read untag it twice.
 code_counted : Bytecode.Code -> { code : Bytecode.Code, walks : U64 }
 code_counted = |code| {
 	var $starts = []
@@ -98,11 +110,44 @@ code_counted = |code| {
 			_ => {}
 		}
 	}
-	steps = $steps
-	if steps.is_empty() {
+	# The steps whose counted loops keep their facts, found again until
+	# none is dropped: an outer walk's loop keeps them only when its inner
+	# walks are counted.
+	var $kept = $steps
+	var $settled = False
+	while !$settled {
+		tried = $kept
+		counted = steps_counted(code, { steps: tried, where_of })
+		$kept = tried.keep_if(
+			|step| {
+				head = moved_place(tried, step)
+				Versioning.loop_ranges(counted).any(
+					|(start, back)| start == head and LoopInvariants.keeps_loop(counted, { head, back }),
+				)
+			},
+		)
+		$settled = $kept.len() == tried.len()
+	}
+	kept = $kept
+	if kept.is_empty() {
 		return { code, walks: 0 }
 	}
-	moved = |place| place + grown * steps.keep_if(|step| step < place).len()
+	{ code: steps_counted(code, { steps: kept, where_of }), walks: kept.len() }
+}
+
+## Where the instruction at `place` lies once each of `steps` is counted.
+moved_place : List(U64), U64 -> U64
+moved_place = |steps, place| place + grown * steps.keep_if(|step| step < place).len()
+
+## The code with each walk's step at one of `steps` counted, `where_of`
+## giving each walked slot's `IterStart` place in the source.
+steps_counted : Bytecode.Code,
+{
+	steps : List(U64),
+	where_of : U64 -> Try(Ast.Where, [NotFound]),
+} -> Bytecode.Code
+steps_counted = |code, { steps, where_of }| {
+	moved = |place| moved_place(steps, place)
 	var $ops = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
 		match instruction {
@@ -130,7 +175,7 @@ code_counted = |code| {
 				}
 		}
 	}
-	{ code: { ..code, ops: $ops }, walks: steps.len() }
+	{ ..code, ops: $ops }
 }
 
 ## A counted step of the array in `slot`, its place in the slot after

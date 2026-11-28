@@ -147,6 +147,11 @@ LoopInvariants :: [].{
 		{ plans: $plans, frame_size: $frame }
 	}
 
+	## Whether the loop from `head` to `back` may be planned (the header's
+	## rules), no place excluded (for CountedWalks).
+	keeps_loop : Bytecode.Code, { head : U64, back : U64 } -> Bool
+	keeps_loop = |code, { head, back }| is_planned(code, { head, back, excluded: [] })
+
 	## What of a plan the way into its loop keeps, given the kinds there: its
 	## arrays whose slot holds an array, and its fields whose slot may hold
 	## an object.
