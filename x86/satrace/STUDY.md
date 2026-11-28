@@ -197,3 +197,17 @@ Next in line, outside the top five:
 - **The instrument:** cost.shale's function attribution, from the correction above.
 
 The order to try them in: cost 4's "copy only what is live" is the smallest change, with no new facts needed. If all eight of the body's `const`s are among the copies each way, it saves about 22M (eight copies of two instructions, in and out, at 702,693 entries). Then cost 1's forwarding, then costs 2 and 3 together, since cost 3 leans on cost 2.
+
+## Fix 1, as built (branch x86-stackfwd)
+
+FrameValues now loads a place from its value's home. A load that no register can stand in for reads the place that the value number was first loaded from, as long as that place still holds the number. A slot copied to a stack place is read from the slot, and the stack place's store goes with the other dead stores. The rule follows the numbering, so labels and side exits limit it as they already did. A value that a register computed has no home. Counted against master bebc506 (`shale x86/cost.shale counted=1`, then `shale x86/satstudy.shale`):
+
+| race | instructions before | after | predicted cycles before | after |
+|---|---|---|---|---|
+| fib 100,000 | 7,476,399,719 | 7,027,520,381 | 2,512,978,774 | 2,333,241,288 |
+| bank 2,000,000 | 2,760,715,560 | 2,746,608,638 | 770,937,703 | 758,832,787 |
+| fourteen 300 | 1,984,761,189 | 1,906,117,976 | 895,990,433 | 851,753,620 |
+| big daddy 300 | 3,248,008,886 | 3,248,008,886 | 985,708,938 | 985,708,938 |
+| SAT small | 2,651,666,236 | 2,530,243,303 | 799,400,171 | 741,409,997 |
+
+Big daddy has a `try`, so FrameValues leaves it alone. The frame-to-frame copies fall from 122.9M to 63.3M in propagate, from 22.3M to 5.6M in push_watch, and from 11.6M to 7.2M in the four functions counted as `code_21`. Most of what remains is a copy whose store only a side exit reads. Place 16_217 is one: `[rbp-0x210]` is stored for the range check's exit, 3,220,662 times. Taking those out would mean moving the store onto the exit's own path.
