@@ -1,4 +1,4 @@
-app [main!] { js: "../../js/roc/main.roc" }
+app [main!] { js: "../../js/roc/main.roc", x86: "../../x86/roc/main.roc" }
 
 # The JavaScript subset's programs of numbers compiled to a WebAssembly
 # module: the program is parsed and compiled to bytecode by js/roc's own
@@ -16,6 +16,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 # lowering refuses with `js-to-wasm: refused: <what> (code <k>,
 # instruction <place>)`.
 import Counter
+import Kinds
 import Lower
 import Wasm
 
@@ -23,6 +24,10 @@ main! = |arguments| {
 	match (arguments.get(0), arguments.get(1), arguments.len()) {
 		(Ok(src), _, 1) => write_module!(src, |made| made)
 		(Ok(src), Ok("counted"), 2) => write_module!(src, Counter.counted_module)
+		(Ok(src), Ok("facts"), 2) => {
+			echo!(Kinds.facts_text(src))
+			Ok({})
+		}
 		_ => {
 			echo!("usage: js-to-wasm \"<program>\" [counted]")
 			Err(Exit(2))
