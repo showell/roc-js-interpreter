@@ -6,6 +6,20 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-28, 16:19 to 16:42, master 227ba1d, load 1.0 to 1.5
+
+This run follows the lazy sweep, the map.get and push fast paths, the loop-invariant pass, integer kinds through `.length` and widening with thresholds, bounds-check elimination, and dead stores dropped before stops. The compiled executables came from the dev build of js-x86 at 227ba1d.
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| fib F(740000) | 33.07 s | 75.84 s | 51.59 s | 0.44 | 0.64 |
+| bank, 110M transfers | 21.32 s | 14.08 s | 25.58 s | 1.51 | 0.83 |
+| fourteen, 21,000 rounds | 30.04 s | 21.11 s | 17.81 s | 1.42 | 1.69 |
+| SAT (race workload) | 51.37 s | 31.91 s | 22.96 s (rocsat) | 1.61 | 2.24 |
+| big daddy, 15,000 rounds | 33.10 s | 24.11 s | not raced | 1.37 | not raced |
+
+Against the rows below, the compiled/node ratios moved: fib 0.63 to 0.44, bank 1.69 to 1.51, SAT 1.95 to 1.61, and big daddy 1.56 to 1.37. Fourteen held at 1.42 (1.40 on 2026-11-26). fib and bank now beat Roc's LLVM build.
+
 ## 2026-11-28, 01:19 to 01:29, master e5babdd, load 0.35 to 1.2
 
 This run comes after three merged changes: lane 4 (FrameValues), the hashed Map and Set, and cheaper allocation. The compiled executables came from the dev build of js-x86 at e5babdd.
