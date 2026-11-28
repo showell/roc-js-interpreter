@@ -779,6 +779,21 @@ function native(exe, range, cpu)
   print(table({{instructions = m.instructions, uops = m.uops, rthroughput = m.rthroughput, bound = m.bound, latency = m.latency, free = m.free}}, {"instructions", "uops", "rthroughput", "bound", "latency", "free"}))
 end
 
+-- The `top` largest of a map of counts, as rows with their share.
+function top_rows(by, total, top)
+  local rows = {}
+  for k in keys(by) do push(rows, {name = k, n = by[k]}) end
+  sort(rows, "n", "desc")
+  local out = {}
+  for i = 1, #rows do
+    if i <= top then
+      local tenths = (rows[i].n * 1000 + total // 2) // total
+      push(out, {name = rows[i].name, instructions = rows[i].n, share = (tenths // 10) .. "." .. (tenths % 10) .. "%"})
+    end
+  end
+  return out
+end
+
 -- ── Another compiler's executable, counted one instruction at a time ─────
 
 const WANT_STEPPED = "x86: another compiler's executable, counted one instruction at a time by x86/stepcount.c"
@@ -890,21 +905,6 @@ function stepped(exe, argv_text, name, top)
   print(table(top_rows(inner, steps, top), {"name", "instructions", "share"}))
   print(table(top_rows(by_line, steps, top), {"name", "instructions", "share"}))
   return nil
-end
-
--- The `top` largest of a map of counts, as rows with their share.
-function top_rows(by, total, top)
-  local rows = {}
-  for k in keys(by) do push(rows, {name = k, n = by[k]}) end
-  sort(rows, "n", "desc")
-  local out = {}
-  for i = 1, #rows do
-    if i <= top then
-      local tenths = (rows[i].n * 1000 + total // 2) // total
-      push(out, {name = rows[i].name, instructions = rows[i].n, share = (tenths // 10) .. "." .. (tenths % 10) .. "%"})
-    end
-  end
-  return out
 end
 
 -- One driver's race: its row of the bytes, and its row of the places (or
