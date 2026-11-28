@@ -36,8 +36,8 @@
 ## program as it was when that one is refused (Lowering's
 ## `program_lowering_with`), and it refuses a counted walk whose walked
 ## value isn't known to be an array or a string, which `IterStart` makes an
-## array (`is_counted_start`). That refusal is found at the first rule for
-## arrays of numbers whose passes settle, and ends every counted lowering
+## array (`is_counted_start`). That refusal under the last rule for arrays
+## of numbers, whose arrays are all one kind, ends every counted lowering
 ## at once (Lowering's `inlined_lowering`), so the program is lowered once
 ## more, with no walk counted. So a walk of anything else is lowered as it
 ## was, and counting never refuses a program. x86/tests/counted-walks.js

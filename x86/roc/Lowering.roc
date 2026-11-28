@@ -218,12 +218,13 @@ as_refused = |answer|
 ##
 ## **ONE WALK OVER A VALUE NOT KNOWN TO BE AN ARRAY UNCOUNTS THE PROGRAM.**
 ## A lowering of a counted program whose walk is over another value
-## (`Uncountable`, found at the first rule for arrays of numbers that
-## settles, `rules_items`) ends here, and the program is lowered with no
-## walk counted, again or at all: each counted program would count that
-## walk, and each lowering of one would be refused for it. Only the
-## recounted program's `Uncountable` goes on to the inlined program, whose
-## walks are the ones counted before inlining, which may not hold that one.
+## (`Uncountable`, found under the last rule for arrays of numbers,
+## `AnyItems`, whose arrays are all one kind, `rules_items`) ends here,
+## and the program is lowered with no walk counted, again or at all: each
+## counted program would count that walk, and each lowering of one would be
+## refused for it. Only the recounted program's `Uncountable` goes on to the
+## inlined program, whose walks are the ones counted before inlining, which
+## may not hold that one.
 inlined_lowering : Bytecode.Program,
 { flip : Bool, recount : Bool } -> Try(
 	Lowering.ProgramLowered,
@@ -425,15 +426,15 @@ Settled : {
 }
 
 ## The program's machine code under the first rule for arrays of numbers
-## that lowers it, or `Uncountable` when it found a counted walk over a
-## value not known to be an array, which no rule would lower.
+## that lowers it, or `Uncountable` when its last rule found a counted
+## walk over a value not known to be an array.
 rules_items : Bytecode.Program -> Try(RulesLowered, [Refused(Str), Uncountable])
 rules_items = |program| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
-	# or the code, is the program's. An `Uncountable` is the answer at once:
-	# fewer arrays of numbers make no value an array.
+	# or the code, is the program's. An `Uncountable` comes of the last rule
+	# alone (`items_unposted`).
 	rules =
 		if has_integer_items(program) {
 			[IntegerItems, NumberItems, AnyItems]
@@ -747,7 +748,11 @@ items_unposted = |program, { arrays, versions, seed }| {
 		$called = parameters_widened({ before: $parameters, called: $called })
 		settled = $found == $returns and $called == $parameters
 		if settled and $escaped.len() == $escaped_codes.len() {
-			if $uncountable {
+			# Under another rule, a walk's value may be no array only because an
+			# array of numbers met another array (`Numbers` and `Array` meet as
+			# `Value`), which a later rule's arrays would not: only the last
+			# rule's refusal of a counted walk holds under every rule.
+			if $uncountable and arrays == AnyItems {
 				return Err(Uncountable)
 			}
 			escaping = numbers_escape({
