@@ -175,6 +175,33 @@ const FOURTEEN_REGIONS = {
   },
 }
 
+-- bank's, by bank_race.js's lines, filled in for x86/bank/STUDY.md.
+-- transfers (function 3), deposit (5), withdraw (6) and Random's next (9).
+const BANK_REGIONS = {
+  f3 = {
+    {name = "step < to 116", from = 0, to = 4},
+    {name = "payer: random.next(), % COUNT, names[], accounts[] 117", from = 5, to = 15},
+    {name = "payee, the same 118", from = 16, to = 25},
+    {name = "amount: random.next() % MAX_AMOUNT + 1 119", from = 26, to = 33},
+    {name = "payer !== payee, withdraw, deposit 120", from = 34, to = 46},
+    {name = "step + 1, step % AUDIT_EVERY 121-122", from = 47, to = 57},
+    {name = "the audit 123-124", from = 58, to = 100000},
+  },
+  f5 = {
+    {name = "this.balance += amount 55", from = 0, to = 7},
+    {name = "this.deposits += 1 56", from = 8, to = 100000},
+  },
+  f6 = {
+    {name = "amount > this.balance 62", from = 0, to = 3},
+    {name = "the decline 63-64", from = 4, to = 14},
+    {name = "the money moved 66-68", from = 15, to = 100000},
+  },
+  f9 = {
+    {name = "this.seed = (this.seed * MULTIPLIER) % MODULUS 81", from = 0, to = 7},
+    {name = "return this.seed 82", from = 8, to = 100000},
+  },
+}
+
 -- A double's arithmetic, its converts, its constants and its moves between
 -- the two kinds of register: what an `Integer` in a general register leaves out.
 const DOUBLE_OPS = "^(cvtsi2sd|cvttsd2si|ucomisd|jp |mulsd|addsd|movsd|movq +xmm|movq +r[a-z0-9]+,xmm|movabs rax,0x4000000000000000|movabs rax,0x3ff0000000000000)"
@@ -197,8 +224,11 @@ function main()
   elseif race == "fourteen" then
     text = set_const(read("x86/fourteen/fourteen.js"), "ROUNDS", "300")
     regions_of = FOURTEEN_REGIONS
+  elseif race == "bank" then
+    text = set_const(read("x86/bank/bank_race.js"), "TRANSFERS", "2000000")
+    regions_of = BANK_REGIONS
   else
-    fail(WHO .. ": no race named " .. race .. ": sat or fourteen")
+    fail(WHO .. ": no race named " .. race .. ": sat, fourteen or bank")
   end
   local dir = executables_dir() .. "/cost"
   local path = dir .. "/" .. race .. "-1"

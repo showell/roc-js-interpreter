@@ -1,0 +1,15 @@
+bounds code_0_24 15:5 direct array-tag missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_24 15:5 direct whole missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_24 15:5 direct in-range missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_46 18:52 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_46 18:52 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
+bounds code_0_46 18:52 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+bounds code_0_47 18:46 direct array-tag missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_47 18:46 direct whole missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_47 18:46 direct in-range missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_68 18:52 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_68 18:52 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
+bounds code_0_68 18:52 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+bounds code_0_69 18:46 direct array-tag missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_69 18:46 direct whole missed:kinds-untested saved=0 budget=- count=-
+bounds code_0_69 18:46 direct in-range missed:kinds-untested saved=0 budget=- count=-
