@@ -28,14 +28,17 @@
 -- loop's instructions a trip (cost.shale's `loop=1`, the `addInto` loop),
 -- and big daddy's each executable's `heapstat` line (x86/collector.shale's
 -- reading: blocks, pages at most, collections). The counts are exact, so
--- the box's load moves none of it.
+-- the box's load moves none of it. Each line ends with the executables'
+-- sizes in bytes (reported, not held) and this tree's compile of the race,
+-- timed once: its CPU time is held to the race's `compile_budget_ms`, and a
+-- race over it fails the rung once every race's line is out.
 --
 -- **Rung 2** compiles the race at its rung-2 size (RUNG2, or `size=`) with
 -- both drivers and runs master's executable, this tree's and node, niced,
--- one at a time, in turn, five times (`runs=`), each timed from outside,
--- start to exit, and each compiled output held to node's. It prints the
--- medians, this tree against master and against node, and the load before
--- and after. `calibrate=1` measures the size instead: node at full size
+-- one at a time, in turn, five times (`runs=`), each pinned to core 1 as
+-- rung 3's are and timed from outside, start to exit, with its CPU time,
+-- and each compiled output held to node's. It prints the medians, this tree
+-- against master and against node, and the load before and after. `calibrate=1` measures the size instead: node at full size
 -- (`runs=` times, 3 unset), then at 0.5%, 1%, 2%, 5% and 10% of it, and
 -- the first whose time per unit of work (a limb for fib, whose work grows
 -- as N squared; a transfer; a round) is within 5% of full size's is the
@@ -43,8 +46,10 @@
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
 -- another (x86/race.shale, bank.shale, fourteen.shale,
--- bigdaddy.shale), with the load before and after each, and writes the
--- section RACES.md would get as a draft under
+-- bigdaddy.shale), with the load before and after each. Each script pins
+-- every contestant to core 1 and reports its wall time, CPU time and peak
+-- memory (x86/executables.shale's `pinned_run`); the rung writes the
+-- section RACES.md would get, with a table for each of the three, as a draft under
 -- build:roc-js-interpreter/ladder/, naming its file; the orchestrator reads
 -- it and commits it. It took about half an hour for all five races, the
 -- SAT race among them.
@@ -65,11 +70,15 @@ const LADDER_DIR = "build:roc-js-interpreter/ladder"
 -- x86/cost.shale's `races` sets it), the script that runs its verdict, and
 -- how its work grows with the size (`square` for fib's limbs).
 const RACES = {
-  fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)"},
-  bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers"},
-  fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds"},
-  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds"},
+  fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600},
+  bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
+  fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds", compile_budget_ms = 650},
+  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500},
 }
+-- `compile_budget_ms` is rung 1's hold on this tree's dev js-x86 compiling
+-- the race at its rung-1 size, in CPU time: about 1.5 times the median of
+-- three compiles measured on 2026-11-28 under one slot of the heavy lock
+-- (x86/LADDER.md, "Compile-time budgets", has the measurements).
 const ORDER = {"fib", "bank", "fourteen", "bigdaddy"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
@@ -232,12 +241,39 @@ function heapstat(path)
   return ls[#ls]
 end
 
+-- This tree's js-x86 compiling the race at its rung-1 size, once, timed:
+-- `{bytes, ms, cpu_ms}`, the executable's size from the driver's hex (n
+-- bytes are 3n - 1 characters).
+function lane_compile(name, d)
+  local spec = RACES[name]
+  if not has_key(spec, "compile_budget_ms") then fail(WHO .. ": " .. name .. " has no compile_budget_ms in RACES: measure its dev compile's CPU time under one lock slot and give it about 1.5 times that (x86/LADDER.md, \"Compile-time budgets\")") end
+  local made = driver_run(d.lane, sized(spec, spec.rung1))
+  if made.code ~= 0 then fail(WHO .. ": this tree's js-x86 did not compile " .. name .. ": " .. sub(trim(made.out), 1, 2000)) end
+  return {bytes = (#made.out + 1) // 3, ms = made.ms, cpu_ms = made.cpu_ms}
+end
+
+-- The race's size and compile line, and whether the compile is over its
+-- compile budget: `{text, over}`. `master_bytes` is master's executable's size, or
+-- nil when master's js-x86 is this tree's.
+function size_and_compile(name, c, master_bytes)
+  local spec = RACES[name]
+  local size = "size " .. commas(c.bytes) .. " bytes"
+  if master_bytes ~= nil then size = "size " .. commas(master_bytes) .. " -> " .. commas(c.bytes) .. " bytes (" .. percent(master_bytes, c.bytes) .. ")" end
+  local over = c.cpu_ms > spec.compile_budget_ms
+  local verdict = "within"
+  if over then verdict = "OVER" end
+  return {text = size .. "; compile " .. secs(c.cpu_ms) .. " of CPU (" .. secs(c.ms) .. " wall), " .. verdict .. " its budget of " .. secs(spec.compile_budget_ms), over = over}
+end
+
+-- One race's rung-1 lines; true when its compile is over its budget.
 function rung1(name, d)
   local spec = RACES[name]
   local tag = name .. " " .. re_replace(spec.rung1, "\"", "")
+  local c = lane_compile(name, d)
   if d.master == d.lane then
-    print(tag .. ": same bytes (master's js-x86 and this tree's are one build)")
-    return nil
+    local s = size_and_compile(name, c, nil)
+    print(tag .. ": same bytes (master's js-x86 and this tree's are one build); " .. s.text)
+    return s.over
   end
   local dir = executables_dir() .. "/cost"
   for i = 1, 2 do
@@ -250,9 +286,10 @@ function rung1(name, d)
   if r.code ~= 0 then fail(WHO .. ": x86/cost.shale for " .. name .. " exited " .. get(r, "code", -1) .. ":\n" .. trim(r.out)) end
   local m = json_read(read(dir .. "/" .. name .. "-1.count.json"))
   local l = json_read(read(dir .. "/" .. name .. "-2.count.json"))
+  local s = size_and_compile(name, c, stat(dir .. "/" .. name .. "-1").size)
   if get(l, "same", false) then
-    print(tag .. ": same bytes")
-    return nil
+    print(tag .. ": same bytes; " .. s.text)
+    return s.over
   end
   local a = m.row
   local b = l.row
@@ -265,7 +302,9 @@ function rung1(name, d)
   }
   if has_key(m, "loop") and has_key(l, "loop") then push(parts, "hottest loop a trip " .. m.loop.loop_per_trip .. " -> " .. l.loop.loop_per_trip) end
   if name == "bigdaddy" then push(parts, "heapstat master `" .. heapstat(dir .. "/bigdaddy-1") .. "`, lane `" .. heapstat(dir .. "/bigdaddy-2") .. "`") end
+  push(parts, s.text)
   print(tag .. ": " .. join(parts, "; "))
+  return s.over
 end
 
 -- ── Rung 2: warm ──────────────────────────────────────────────────────────
@@ -278,11 +317,13 @@ function load_now()
   return m.group
 end
 
--- One timed run: `{ms, out}`, stopping on a run that does not exit 0.
+-- One timed run, pinned to core 1 as rung 3's are (x86/executables.shale's
+-- `pinned_run`): `{ms, cpu_ms, rss_kb, out}`, stopping on a run that does
+-- not exit 0.
 function timed(argv, want)
-  local r = run(argv, {timeout_ms = 3600000, whole = 200000000, want = want, nice = 19})
-  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. join(argv, " ") .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 400)) end
-  return {ms = r.ms, out = r.out}
+  local r = pinned_run(argv, {timeout_ms = 3600000, whole = 200000000, want = want})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. join(argv, " ") .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 400)) end
+  return {ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb, out = r.out}
 end
 
 -- The race's text at `size` written beside its executables: the copy's path.
@@ -306,7 +347,7 @@ function rung2(name, plan)
   local size = rung2_size(name)
   local runs = arg("runs", 5)
   if plan then
-    print(name .. " " .. size .. ": master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then master, lane and node in turn, " .. runs .. " times, niced; medians")
+    print(name .. " " .. size .. ": master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then master, lane and node in turn, " .. runs .. " times, niced, each pinned to core 1; medians of wall time and of CPU time")
     return nil
   end
   local d = both_drivers()
@@ -318,23 +359,29 @@ function rung2(name, plan)
   written_executable(WHO, d.lane, text, exes.lane)
   local before = load_now()
   local times = {master = {}, lane = {}, node = {}}
+  local cpus = {master = {}, lane = {}, node = {}}
   local want = nil
   for i = 1, runs do
     local js = timed({"node", real(copy)}, WANT_NODE)
     if want == nil then want = js.out end
     if js.out ~= want then fail(WHO .. ": node's output changed between runs") end
     push(times.node, js.ms)
+    push(cpus.node, js.cpu_ms)
     for who in {"master", "lane"} do
       local c = timed({real(exes[who])}, WANT_BINARY)
       if c.out ~= want then fail(WHO .. ": " .. who .. "'s executable's output is not node's") end
       push(times[who], c.ms)
+      push(cpus[who], c.cpu_ms)
     end
     yield()
   end
   local m = median(times.master)
   local l = median(times.lane)
   local j = median(times.node)
-  print(name .. " " .. size .. ", medians of " .. runs .. ": master " .. secs(m) .. ", lane " .. secs(l) .. ", node " .. secs(j) .. "; lane/master " .. ratio(l, m) .. ", lane/node " .. ratio(l, j) .. ", master/node " .. ratio(m, j) .. "; load " .. before .. " to " .. load_now())
+  local cm = median(cpus.master)
+  local cl = median(cpus.lane)
+  local cj = median(cpus.node)
+  print(name .. " " .. size .. ", pinned to core 1, medians of " .. runs .. ": master " .. secs(m) .. ", lane " .. secs(l) .. ", node " .. secs(j) .. "; lane/master " .. ratio(l, m) .. ", lane/node " .. ratio(l, j) .. ", master/node " .. ratio(m, j) .. "; CPU master " .. secs(cm) .. ", lane " .. secs(cl) .. ", node " .. secs(cj) .. ", lane/node " .. ratio(cl, cj) .. "; load " .. before .. " to " .. load_now())
 end
 
 -- node's median time at `size` (`runs` runs).
@@ -401,6 +448,30 @@ function hundredths(s)
   return tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])
 end
 
+-- The CPU seconds and peak MiB the race's medians line gives after `who`
+-- (the race scripts' `usage_text`): `{cpu, peak}`, each "" when absent.
+function usage_figures(line, who)
+  local m = re_find(line, who .. " [0-9]+\\.[0-9]+ s \\(cpu ([0-9]+\\.[0-9]+) s, peak ([0-9]+\\.[0-9]) MiB\\)")
+  if m == nil then return {cpu = "", peak = ""} end
+  return {cpu = m.groups[1], peak = m.groups[2]}
+end
+
+-- A contestant's wall seconds with its CPU and peak, as rung 3's tables
+-- want them: `{wall, cpu, peak}`, each "" when the contestant didn't race.
+-- A contestant timed without its CPU and peak stops the rung.
+function contestant(script, line, who)
+  local wall = figure(line, who)
+  local u = usage_figures(line, who)
+  if wall ~= "" and u.cpu == "" then fail(WHO .. ": " .. script .. "'s medians line gives " .. who .. "'s wall time but not its CPU time and peak memory: " .. line) end
+  return {wall = wall, cpu = u.cpu, peak = u.peak}
+end
+
+-- A figure with its unit for a table's cell, or `none`.
+function cell(s, unit, none)
+  if s == "" then return none end
+  return s .. " " .. unit
+end
+
 function quotient(a, b)
   if a == "" or b == "" then return "not raced" end
   return ratio(hundredths(a), hundredths(b))
@@ -414,7 +485,7 @@ end
 
 function rung3(names, plan)
   if plan then
-    for name in names do print(name .. ": shale " .. RACES[name].script .. " runs=3, at the file's own size") end
+    for name in names do print(name .. ": shale " .. RACES[name].script .. " runs=3, at the file's own size, each contestant pinned to core 1 (taskset -c 1), with its wall time, CPU time and peak memory") end
     return nil
   end
   local head = git_head(".")
@@ -422,6 +493,8 @@ function rung3(names, plan)
   local start = date_now("+%Y-%m-%d, %H:%M")
   local loads = {}
   local rows = {}
+  local cpu_rows = {}
+  local peak_rows = {}
   local raw = {}
   for name in names do
     local spec = RACES[name]
@@ -435,14 +508,13 @@ function rung3(names, plan)
     push(raw, "- " .. spec.script .. ": " .. line)
     local size = full_size(spec)
     if name ~= "fib" then size = commas(tonumber(size)) end
-    local c = figure(line, "compiled")
-    local j = figure(line, "node")
-    local k = figure(line, "roc")
-    local roc = "not raced"
-    if k ~= "" then roc = k .. " s" end
-    local compiled = "not compiled"
-    if c ~= "" then compiled = c .. " s" end
-    push(rows, "| " .. replace_first(spec.label, "%s", size) .. " | " .. compiled .. " | " .. j .. " s | " .. roc .. " | " .. quotient(c, j) .. " | " .. quotient(c, k) .. " |")
+    local c = contestant(spec.script, line, "compiled")
+    local j = contestant(spec.script, line, "node")
+    local k = contestant(spec.script, line, "roc")
+    local label = replace_first(spec.label, "%s", size)
+    push(rows, "| " .. label .. " | " .. cell(c.wall, "s", "not compiled") .. " | " .. j.wall .. " s | " .. cell(k.wall, "s", "not raced") .. " | " .. quotient(c.wall, j.wall) .. " | " .. quotient(c.wall, k.wall) .. " |")
+    push(cpu_rows, "| " .. label .. " | " .. cell(c.cpu, "s", "not compiled") .. " | " .. j.cpu .. " s | " .. cell(k.cpu, "s", "not raced") .. " | " .. quotient(c.cpu, j.cpu) .. " | " .. quotient(c.cpu, k.cpu) .. " |")
+    push(peak_rows, "| " .. label .. " | " .. cell(c.peak, "MiB", "not compiled") .. " | " .. j.peak .. " MiB | " .. cell(k.peak, "MiB", "not raced") .. " |")
     yield()
   end
   local stop = date_now("+%H:%M")
@@ -454,8 +526,16 @@ function rung3(names, plan)
   end
   local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
     .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
+    .. "Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does; wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of three.\n\n"
+    .. "Wall time:\n\n"
     .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
     .. join(rows, "\n") .. "\n\n"
+    .. "CPU time (user + sys):\n\n"
+    .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
+    .. join(cpu_rows, "\n") .. "\n\n"
+    .. "Peak memory (RSS):\n\n"
+    .. "| race | compiled | node | Roc |\n|---|---|---|---|\n"
+    .. join(peak_rows, "\n") .. "\n\n"
     .. "(How the ratios moved against the section below.)\n\n"
     .. "The races' own lines, for checking:\n\n" .. join(raw, "\n") .. "\n"
   mkdir(LADDER_DIR)
@@ -476,14 +556,19 @@ function main()
   if not plan then held = heavy_lock(WHO, {whole = rung ~= 1}) end
   if rung == 1 then
     if plan then
-      for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's") end
+      for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's; this tree's compile timed, held to " .. secs(RACES[name].compile_budget_ms) .. " of CPU; the executables' sizes") end
       return nil
     end
     local d = both_drivers()
     print("master " .. sub(d.rev, 1, 12) .. " against this tree (" .. git_head(".") .. ", " .. (git_is_clean(".") and "clean" or "with changes") .. ")")
+    local over = {}
     for name in names do
-      rung1(name, d)
+      if rung1(name, d) then push(over, name) end
       yield()
+    end
+    if #over > 0 then
+      heavy_unlock(held)
+      fail(WHO .. ": over its compile budget: " .. join(over, ", ") .. ". A compile-time jump is a finding: find the phase that grew, or, once the growth is understood, move the budget in RACES and x86/LADDER.md with the measurement")
     end
   elseif rung == 2 then
     for name in names do

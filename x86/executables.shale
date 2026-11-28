@@ -64,8 +64,9 @@ function expects_passed(who, root)
   return tonumber(m.group)
 end
 
--- What a driver run printed and how it ended: `{code, out}`, the code -1
--- when it didn't exit. `mode`, when given, is the driver's second argument
+-- What a driver run printed and how it ended, and what it took: `{code,
+-- out, ms, cpu_ms}`, the code -1 when it didn't exit (x86/ladder.shale's
+-- rung 1 holds `cpu_ms` to each race's compile budget). `mode`, when given, is the driver's second argument
 -- (js-x86's `inlined`). Its limit is 120 s: about three times the slowest
 -- compile measured, the dev js-x86 lowering the SAT race (retired since, tag
 -- parked/sat-race) in 36 to 40 s of
@@ -77,17 +78,53 @@ function driver_run(exe, argument, mode?)
   local argv = {exe, argument}
   if mode ~= nil then push(argv, mode) end
   local r = run(argv, {timeout_ms = 120000, whole = 4000000, want = WANT_DRIVER})
-  if r.ended ~= "exit" then return {code = -1, out = r.out} end
-  return {code = r.code, out = r.out}
+  if r.ended ~= "exit" then return {code = -1, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms} end
+  return {code = r.code, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
 end
 
--- The executable the driver at `exe` writes for `argument`, written to
--- `path` and made executable; its size in bytes. A driver that fails stops
--- the run with what it printed.
-function written_executable(who, exe, argument, path)
-  local made = driver_run(exe, argument)
-  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
-  return hex_written(who, made.out, path)
+-- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
+
+const WANT_PINNED = "x86: taskset pins a timed contestant to core 1, and /usr/bin/time reads its peak memory"
+
+-- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
+-- cpu_ms, rss_kb}`. `taskset -c 1` sets the affinity before the program
+-- starts, and every thread it starts inherits it, so node's compiler and
+-- collector threads share the program's one core, as everything in our
+-- executable already does. `ms` is the wall time from outside, start to
+-- exit; `cpu_ms` is the kernel's user and system time for the whole run
+-- (run's own `cpu_ms`, from the child's rusage: taskset execs into
+-- /usr/bin/time, which waits for the program, so the program and every
+-- thread of it are in it; the two wrappers add about 3 ms of CPU and 7 ms of
+-- wall, measured 2026-11-28). `rss_kb` is the program's peak resident set in
+-- KiB, /usr/bin/time's `%M` (its rusage's ru_maxrss), written to a file of
+-- its own so it never mixes with the program's output. `opts` are
+-- `timeout_ms`, `whole` and `want` (the contestant's own, kept in the log
+-- beside the pin's); every run is niced to 19.
+function pinned_run(argv, opts)
+  local file = executables_dir() .. "/pinned.time"
+  if exists(file) then remove(file) end
+  local full = {"taskset", "-c", "1", "/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
+  for a in argv do push(full, a) end
+  local r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19})
+  local rss = -1
+  if exists(file) then
+    local ls = lines(trim(read(file)))
+    local m = re_find(ls[#ls], "^([0-9]+)$")
+    if m ~= nil then rss = tonumber(m.group) end
+  end
+  if r.ended == "exit" and r.code == 0 and rss < 0 then fail("x86/executables.shale: /usr/bin/time wrote no peak memory for " .. join(argv, " ")) end
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss}
+end
+
+-- A run's CPU time and peak memory as the races print them beside its wall
+-- time: `(cpu 30.80 s, peak 5.2 MiB)`, seconds to the hundredth and MiB
+-- to the tenth. x86/ladder.shale reads it back from the medians line.
+function usage_text(cpu_ms, rss_kb)
+  local hundredths = (cpu_ms + 5) // 10
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  local tenths = (rss_kb * 10 + 512) // 1024
+  return "(cpu " .. (hundredths // 100) .. "." .. frac .. " s, peak " .. (tenths // 10) .. "." .. (tenths % 10) .. " MiB)"
 end
 
 -- The bytes the hex text `spaced` spells (as `bytes_of_hex` reads it)
@@ -108,6 +145,15 @@ function hex_written(who, spaced, path)
   if size ~= wanted then fail(who .. ": the driver's hex made " .. size .. " bytes, not the " .. wanted .. " its " .. #spaced .. " characters spell: " .. sub(spaced, 1, 200)) end
   must(run({"chmod", "755", file}, {timeout_ms = 10000, whole = 4000}))
   return size
+end
+
+-- The executable the driver at `exe` writes for `argument`, written to
+-- `path` and made executable; its size in bytes. A driver that fails stops
+-- the run with what it printed.
+function written_executable(who, exe, argument, path)
+  local made = driver_run(exe, argument)
+  if made.code ~= 0 then fail(who .. ": the driver exited " .. made.code .. ": " .. trim(made.out)) end
+  return hex_written(who, made.out, path)
 end
 
 -- An executable's run: `{ended, code, out, ms, cpu_ms}`, stdout and stderr

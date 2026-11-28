@@ -23,8 +23,10 @@
 -- build mount, builds fibonacci_race.roc's release executable, then runs the
 -- compiled executable, `node fib_race.js` and `fib-race-roc N` (Roc's N is
 -- its argument, so nothing of the race is known when Roc compiles it),
--- niced, one after the other, never at once (the box has 2 cores), each timed from
--- outside by its wall clock, start to exit. Each contestant's whole output
+-- niced, one after the other, never at once (the box has 2 cores), each
+-- pinned to core 1 and timed from outside by its wall clock, start to exit,
+-- with its CPU time and peak memory beside (x86/executables.shale's
+-- `pinned_run`; x86/LADDER.md, rung 3). Each contestant's whole output
 -- is checked: for an N in HASHES, its sha256 must be the one stored there
 -- (BigInt's output for that N, computed once with x86/race/verify.js);
 -- for any other N, it must be verify.js's output exactly. Each
@@ -52,11 +54,12 @@ function sha256(text)
   return sub(trim(r.out), 1, 64)
 end
 
--- A contestant's run: its wall time and its whole output.
+-- A contestant's run, pinned to core 1: its wall time, CPU time, peak
+-- memory and whole output.
 function raced(who, argv, want)
-  local r = run(argv, {timeout_ms = TIMEOUT_MS, whole = 4000000, want = want, nice = 19})
-  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
-  return {who = who, out = r.out, ms = r.ms}
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 4000000, want = want})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
+  return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
 
 -- What an output must be for `n`: a hash, or verify.js's output.
@@ -110,6 +113,22 @@ function median(list)
   return sorted[(#sorted + 1) // 2]
 end
 
+-- A contestant's runs' medians, each measure's own: `{ms, cpu_ms, rss_kb,
+-- text}`, the text as the medians line gives it (x86/ladder.shale reads it).
+function medians(rs)
+  local ms = {}
+  local cpu = {}
+  local rss = {}
+  for r in rs do
+    push(ms, r.ms)
+    push(cpu, r.cpu_ms)
+    push(rss, r.rss_kb)
+  end
+  local m = {ms = median(ms), cpu_ms = median(cpu), rss_kb = median(rss)}
+  m.text = secs(m.ms) .. " " .. usage_text(m.cpu_ms, m.rss_kb)
+  return m
+end
+
 -- The race's text with N set to `n`, and the N it holds.
 function race_text(n)
   local text = read(RACE)
@@ -148,19 +167,19 @@ function main()
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
     local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
-    push(times.compiled, compiled.ms)
-    push(times.node, js.ms)
-    push(times.roc, roc.ms)
-    print("compiled: " .. secs(compiled.ms) .. ", " .. checked(compiled, want))
-    print("node: " .. secs(js.ms) .. ", " .. checked(js, want) .. "; compiled/node " .. ratio(compiled.ms, js.ms))
-    print("roc: " .. secs(roc.ms) .. ", " .. checked(roc, want) .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
+    push(times.compiled, compiled)
+    push(times.node, js)
+    push(times.roc, roc)
+    print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. checked(compiled, want))
+    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. checked(js, want) .. "; compiled/node " .. ratio(compiled.ms, js.ms))
+    print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. checked(roc, want) .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-    local c = median(times.compiled)
-    local j = median(times.node)
-    local k = median(times.roc)
-    print("medians of " .. runs .. ": compiled " .. secs(c) .. ", node " .. secs(j) .. ", roc " .. secs(k) .. "; compiled/node " .. ratio(c, j) .. ", compiled/roc " .. ratio(c, k) .. "; " .. after)
+    local c = medians(times.compiled)
+    local j = medians(times.node)
+    local k = medians(times.roc)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
 end
 

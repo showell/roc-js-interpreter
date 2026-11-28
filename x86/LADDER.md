@@ -12,7 +12,9 @@ Every race is measured on the same three rungs, in every lane. A lane climbs onl
 
 ## Rung 1: self
 
-The compiled program against its past self: master's js-x86, built from the shared build cache, and the lane's js-x86 each compile the race at its counted size, and `x86/cost.shale counted=1 skip_same=1` counts what each executable runs. Master's js-x86 is built from a worktree of the main checkout's master commit, made under the build mount for the build and removed after it. The rung reports one line a race: master's instructions and the lane's, in all, in the program's code and in the runtime, the predicted cycles, the change as a percent, and the three functions that moved most. The counts are exact, so the box's load doesn't move them, and one run is enough. When the two executables are the same bytes, the rung says so and stops.
+The compiled program against its past self: master's js-x86, built from the shared build cache, and the lane's js-x86 each compile the race at its counted size, and `x86/cost.shale counted=1 skip_same=1` counts what each executable runs. Master's js-x86 is built from a worktree of the main checkout's master commit, made under the build mount for the build and removed after it. The rung reports one line a race: master's instructions and the lane's, in all, in the program's code and in the runtime, the predicted cycles, the change as a percent, and the three functions that moved most. The counts are exact, so the box's load doesn't move them, and one run is enough. When the two executables are the same bytes, the rung says so and counts nothing.
+
+Each race's line also gives the executables' sizes in bytes, master's and the lane's, which are reported and not held, and the lane's js-x86 compiling the race once, timed. That compile's CPU time is held to the race's compile-time budget (below), so a compile-time jump shows at rung 1: a race over its budget fails the rung once every race's line is out.
 
 A lane's report quotes that line. It is what "faster" means in a lane report until rung 2 has run. The counter models no cache and no branch predictor, so a change that trades instructions for memory traffic goes on to rung 2.
 
@@ -20,11 +22,15 @@ A lane's report quotes that line. It is what "faster" means in a lane report unt
 
 The compiled program against node at a middle size, chosen per race so that node's warm-up is a small part of node's time: the smallest size at which node's time per unit of work (a round, a transfer, a limb) is within 5% of its time per unit at full size. A race where that size is too large takes 10% and says so. `x86/ladder.shale rung=2 calibrate=1` measures the size: node at full size, then at 0.5%, 1%, 2%, 5% and 10% of it. Each race's size is in the script's RUNG2 table, the measurement behind it in the race's README, and both are measured again when node changes.
 
-The rung runs master's executable, the lane's and node in turn, never at once, alternated, with medians of five, so the box's drift lands on all three alike. It reports the lane against master and the lane against node. Roc's port is left to rung 3, since its build has no warm-up and changes only when the port does. Lanes ask for rung 2 and the orchestrator runs it, one at a time.
+The rung runs master's executable, the lane's and node in turn, never at once, alternated, with medians of five, so the box's drift lands on all three alike. Every run is pinned to core 1, as rung 3's are (below), so rungs 2 and 3 measure the same way, and the line gives the medians of CPU time beside those of wall time. It reports the lane against master and the lane against node. Roc's port is left to rung 3, since its build has no warm-up and changes only when the port does. Lanes ask for rung 2 and the orchestrator runs it, one at a time.
 
 ## Rung 3: verdict
 
-RACES.md's method: full size, the median of three, a quiet box with its load recorded, all three contestants, each timed from outside from start to exit. The rung writes its RACES.md section as a draft, with the commit, the time window and the load, and the orchestrator commits it. It runs after a batch of merges that rung 1 says adds up to something.
+RACES.md's method: full size, the median of three, a quiet box with its load recorded, all three contestants, each timed from outside from start to exit. The rung writes its RACES.md section as a draft, with the commit, the time window and the load, and the orchestrator commits it.
+
+Every run is pinned to core 1 with `taskset -c 1`: the compiled executable, node and Roc's build alike. Every thread a contestant starts inherits the pin, so node's compiler and collector threads share the program's one core, as everything in our executable already does. Until 2026-11-28 they ran on the box's other core, and node's time moved with the box's load more than the single-threaded contestants' did (x86/RACES.md, the SAT row of 2026-11-28, 20:38: node 14% faster on a quieter box while rocsat held).
+
+Each contestant's run also reports its CPU time and its peak memory beside its wall time, the medians of each kept apart. CPU time is the kernel's user plus system time for the run, every thread of it included (Shale's `run` gives it as `cpu_ms`, from the child's rusage); peak memory is its maximum resident set, which `/usr/bin/time`'s `%M` reads from the same rusage. The two wrappers add about 3 ms of CPU and 7 ms of wall time a run. The peak is the guard against a contestant that wins by never freeing, as a bump allocator with no collector would. The draft gives three tables, wall time, CPU time and peak memory, and its method sentence says so. The runs go through x86/executables.shale's `pinned_run`, which every race script uses. It runs after a batch of merges that rung 1 says adds up to something.
 
 ## Each race's rungs
 
@@ -36,6 +42,19 @@ RACES.md's method: full size, the median of three, a quiet box with its load rec
 | big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
 
 The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for fourteen, since x86/study.shale reads only the first driver's executable, with this tree's labels.
+
+## Compile-time budgets
+
+Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 compiling the race at its rung-1 size, measured on 2026-11-28 at 23:50, three compiles each under one slot of the heavy lock, at a load of 1.55 to 1.80 (other lanes held the other slot). The budgets live in x86/ladder.shale's RACES, as `compile_budget_ms`. A budget moves only once the growth is understood, with its new measurement here.
+
+| race | CPU of three compiles | median | budget |
+|---|---|---|---|
+| fib | 449, 403, 405 ms | 405 ms | 600 ms |
+| bank | 927, 999, 992 ms | 992 ms | 1,500 ms |
+| fourteen | 428, 373, 444 ms | 428 ms | 650 ms |
+| big daddy | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
+
+A new race comes with its own measured budget; without one, rung 1 stops naming it.
 
 The kernels of x86/kernels/ sit below rung 1: a lane that cuts a hot spot out measures its kernel first, then the race's rung 1.
 
