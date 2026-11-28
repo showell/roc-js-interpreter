@@ -26,7 +26,7 @@
 ## below 2^53 takes the JDK's fast path: its digits are the integer's.
 ##
 ## **Its twin.** js-x86 writes only integers up to 2^53 (x86/roc/Runtime.roc,
-## `number_items`), stopping on the rest; this routine writes every double,
+## its number routine), stopping on the rest; this routine writes every double,
 ## so it is the one to port when js-x86 writes them all.
 ##
 ## The routines, each plain Roc data as Strings.roc's are, given the module's
@@ -104,7 +104,7 @@ NumberText :: [].{
 		instructions: rounded_product_instructions(places.high_product),
 	}
 
-	## `high_product(a : i64, b : i64) -> i64`, the high 64 bits of a * b,
+	## `high_product(left : i64, right : i64) -> i64`, the high 64 bits of left * right,
 	## unsigned.
 	high_product : NumberText.Body
 	high_product = { locals: List.repeat(I64, 7), instructions: high_product_instructions }
@@ -174,8 +174,8 @@ address_instructions = |address| [I32Const(address.to_i32_wrap())]
 
 high_product_instructions : List(Wasm.Instruction)
 high_product_instructions = {
-	a = 0
-	b = 1
+	left = 0
+	right = 1
 	a_low = 2
 	a_high = 3
 	b_low = 4
@@ -183,19 +183,81 @@ high_product_instructions = {
 	cross_low = 6
 	cross_high = 7
 	middle_sum = 8
-	[LocalGet(a), I64Const(low_32), I64And, LocalSet(a_low)]
-		.concat([LocalGet(a), I64Const(32), I64ShrU, LocalSet(a_high)])
-		.concat([LocalGet(b), I64Const(low_32), I64And, LocalSet(b_low)])
-		.concat([LocalGet(b), I64Const(32), I64ShrU, LocalSet(b_high)])
-		.concat([LocalGet(a_low), LocalGet(b_high), I64Mul, LocalSet(cross_low)])
-		.concat([LocalGet(a_high), LocalGet(b_low), I64Mul, LocalSet(cross_high)])
-		.concat([LocalGet(a_low), LocalGet(b_low), I64Mul, I64Const(32), I64ShrU])
-		.concat([LocalGet(cross_low), I64Const(low_32), I64And, I64Add])
-		.concat([LocalGet(cross_high), I64Const(low_32), I64And, I64Add, LocalSet(middle_sum)])
+	[
+		LocalGet(left),
+		I64Const(low_32),
+		I64And,
+		LocalSet(a_low),
+	]
+		.concat([
+			LocalGet(left),
+			I64Const(32),
+			I64ShrU,
+			LocalSet(a_high),
+		])
+		.concat([
+			LocalGet(right),
+			I64Const(low_32),
+			I64And,
+			LocalSet(b_low),
+		])
+		.concat([
+			LocalGet(right),
+			I64Const(32),
+			I64ShrU,
+			LocalSet(b_high),
+		])
+		.concat([
+			LocalGet(a_low),
+			LocalGet(b_high),
+			I64Mul,
+			LocalSet(cross_low),
+		])
+		.concat([
+			LocalGet(a_high),
+			LocalGet(b_low),
+			I64Mul,
+			LocalSet(cross_high),
+		])
+		.concat([
+			LocalGet(a_low),
+			LocalGet(b_low),
+			I64Mul,
+			I64Const(32),
+			I64ShrU,
+		])
+		.concat([
+			LocalGet(cross_low),
+			I64Const(low_32),
+			I64And,
+			I64Add,
+		])
+		.concat([
+			LocalGet(cross_high),
+			I64Const(low_32),
+			I64And,
+			I64Add,
+			LocalSet(middle_sum),
+		])
 		.concat([LocalGet(a_high), LocalGet(b_high), I64Mul])
-		.concat([LocalGet(cross_low), I64Const(32), I64ShrU, I64Add])
-		.concat([LocalGet(cross_high), I64Const(32), I64ShrU, I64Add])
-		.concat([LocalGet(middle_sum), I64Const(32), I64ShrU, I64Add])
+		.concat([
+			LocalGet(cross_low),
+			I64Const(32),
+			I64ShrU,
+			I64Add,
+		])
+		.concat([
+			LocalGet(cross_high),
+			I64Const(32),
+			I64ShrU,
+			I64Add,
+		])
+		.concat([
+			LocalGet(middle_sum),
+			I64Const(32),
+			I64ShrU,
+			I64Add,
+		])
 }
 
 ## The JDK's `rop`: g * bound / 2^127, rounded to odd, of the table's
@@ -209,12 +271,46 @@ rounded_product_instructions = |high_product| {
 	cross = 4
 	high_half = 5
 	sum = 6
-	[LocalGet(low), LocalGet(bound), Call(high_product), LocalSet(low_product)]
-		.concat([LocalGet(high), LocalGet(bound), I64Mul, LocalSet(cross)])
-		.concat([LocalGet(high), LocalGet(bound), Call(high_product), LocalSet(high_half)])
-		.concat([LocalGet(cross), I64Const(1), I64ShrU, LocalGet(low_product), I64Add, LocalSet(sum)])
-		.concat([LocalGet(high_half), LocalGet(sum), I64Const(63), I64ShrU, I64Add])
-		.concat([LocalGet(sum), I64Const(low_63), I64And, I64Const(low_63), I64Add])
+	[
+		LocalGet(low),
+		LocalGet(bound),
+		Call(high_product),
+		LocalSet(low_product),
+	]
+		.concat([
+			LocalGet(high),
+			LocalGet(bound),
+			I64Mul,
+			LocalSet(cross),
+		])
+		.concat([
+			LocalGet(high),
+			LocalGet(bound),
+			Call(high_product),
+			LocalSet(high_half),
+		])
+		.concat([
+			LocalGet(cross),
+			I64Const(1),
+			I64ShrU,
+			LocalGet(low_product),
+			I64Add,
+			LocalSet(sum),
+		])
+		.concat([
+			LocalGet(high_half),
+			LocalGet(sum),
+			I64Const(63),
+			I64ShrU,
+			I64Add,
+		])
+		.concat([
+			LocalGet(sum),
+			I64Const(low_63),
+			I64And,
+			I64Const(low_63),
+			I64Add,
+		])
 		.concat([I64Const(63), I64ShrU, I64Or])
 }
 
@@ -278,9 +374,17 @@ distance : U64
 distance = 20
 
 ## A bound scaled by the table's entry into `into`.
-scaled_instructions : { places : NumberText.Places, bound : U64, into : U64 } -> List(Wasm.Instruction)
+scaled_instructions : {
+	places : NumberText.Places,
+	bound : U64,
+	into : U64,
+} -> List(Wasm.Instruction)
 scaled_instructions = |{ places, bound, into }|
-	[LocalGet(table_high), LocalGet(table_low), LocalGet(bound)]
+	[
+		LocalGet(table_high),
+		LocalGet(table_low),
+		LocalGet(bound),
+	]
 		.concat([LocalGet(shift), I64ExtendI32U, I64Shl])
 		.concat([Call(places.rounded_product), LocalSet(into)])
 
@@ -289,15 +393,39 @@ scaled_instructions = |{ places, bound, into }|
 tested_instructions : U64, U64 -> List(Wasm.Instruction)
 tested_instructions = |below, above|
 	[LocalGet(scaled_lower), LocalGet(odd), I64Add]
-		.concat([LocalGet(below), I64Const(2), I64Shl, I64LeU, LocalSet(below_inside)])
-		.concat([LocalGet(above), I64Const(2), I64Shl, LocalGet(odd), I64Add])
+		.concat([
+			LocalGet(below),
+			I64Const(2),
+			I64Shl,
+			I64LeU,
+			LocalSet(below_inside),
+		])
+		.concat([
+			LocalGet(above),
+			I64Const(2),
+			I64Shl,
+			LocalGet(odd),
+			I64Add,
+		])
 		.concat([LocalGet(scaled_upper), I64LeU, LocalSet(above_inside)])
 
 ## The one candidate inside the interval returned, when only one is.
 chosen_instructions : U64, U64 -> List(Wasm.Instruction)
 chosen_instructions = |below, above|
-	[LocalGet(below_inside), LocalGet(above_inside), I32Ne, If(Empty)]
-		.concat([LocalGet(below), LocalGet(above), LocalGet(below_inside), Select, Return, End])
+	[
+		LocalGet(below_inside),
+		LocalGet(above_inside),
+		I32Ne,
+		If(Empty),
+	]
+		.concat([
+			LocalGet(below),
+			LocalGet(above),
+			LocalGet(below_inside),
+			Select,
+			Return,
+			End,
+		])
 
 ## The decimal exponent, from the binary one: floor(log10(2^q)), or
 ## floor(log10(3/4 2^q)) when the significand is the hidden bit alone and the
@@ -307,13 +435,50 @@ decimal_exponent_instructions = {
 	binary_exponent = 0
 	significand = 1
 	[LocalGet(significand), I64Const(hidden_bit), I64Ne]
-		.concat([LocalGet(binary_exponent), I32Const(-1074), I32Eq, I32Or, If(Empty)])
-		.concat([LocalGet(middle), I64Const(2), I64Sub, LocalSet(lower)])
-		.concat([LocalGet(binary_exponent), I64ExtendI32S, I64Const(log10_pow2), I64Mul])
-		.concat([I64Const(41), I64ShrS, I32WrapI64, LocalSet(decimal_exponent), Else])
-		.concat([LocalGet(middle), I64Const(1), I64Sub, LocalSet(lower)])
-		.concat([LocalGet(binary_exponent), I64ExtendI32S, I64Const(log10_pow2), I64Mul])
-		.concat([I64Const(log10_three_quarters), I64Sub, I64Const(41), I64ShrS])
+		.concat([
+			LocalGet(binary_exponent),
+			I32Const(-1074),
+			I32Eq,
+			I32Or,
+			If(Empty),
+		])
+		.concat([
+			LocalGet(middle),
+			I64Const(2),
+			I64Sub,
+			LocalSet(lower),
+		])
+		.concat([
+			LocalGet(binary_exponent),
+			I64ExtendI32S,
+			I64Const(log10_pow2),
+			I64Mul,
+		])
+		.concat([
+			I64Const(41),
+			I64ShrS,
+			I32WrapI64,
+			LocalSet(decimal_exponent),
+			Else,
+		])
+		.concat([
+			LocalGet(middle),
+			I64Const(1),
+			I64Sub,
+			LocalSet(lower),
+		])
+		.concat([
+			LocalGet(binary_exponent),
+			I64ExtendI32S,
+			I64Const(log10_pow2),
+			I64Mul,
+		])
+		.concat([
+			I64Const(log10_three_quarters),
+			I64Sub,
+			I64Const(41),
+			I64ShrS,
+		])
 		.concat([I32WrapI64, LocalSet(decimal_exponent), End])
 }
 
@@ -324,38 +489,130 @@ shortest_instructions : NumberText.Places -> List(Wasm.Instruction)
 shortest_instructions = |places| {
 	binary_exponent = 0
 	significand = 1
-	starts = [LocalGet(significand), I64Const(1), I64And, LocalSet(odd)]
-		.concat([LocalGet(significand), I64Const(2), I64Shl, LocalTee(middle)])
+	starts = [
+		LocalGet(significand),
+		I64Const(1),
+		I64And,
+		LocalSet(odd),
+	]
+		.concat([
+			LocalGet(significand),
+			I64Const(2),
+			I64Shl,
+			LocalTee(middle),
+		])
 		.concat([I64Const(2), I64Add, LocalSet(upper)])
 		.concat(decimal_exponent_instructions)
-	shifts = [LocalGet(binary_exponent), I32Const(0), LocalGet(decimal_exponent), I32Sub]
-		.concat([I64ExtendI32S, I64Const(log2_pow10), I64Mul, I64Const(38), I64ShrS])
-		.concat([I32WrapI64, I32Add, I32Const(2), I32Add, LocalSet(shift)])
+	shifts = [
+		LocalGet(binary_exponent),
+		I32Const(0),
+		LocalGet(decimal_exponent),
+		I32Sub,
+	]
+		.concat([
+			I64ExtendI32S,
+			I64Const(log2_pow10),
+			I64Mul,
+			I64Const(38),
+			I64ShrS,
+		])
+		.concat([
+			I32WrapI64,
+			I32Add,
+			I32Const(2),
+			I32Add,
+			LocalSet(shift),
+		])
 	entries = address_instructions(places.table)
-		.concat([LocalGet(decimal_exponent), I32Const(324), I32Add, I32Const(16), I32Mul])
-		.concat([I32Add, LocalTee(entry_address), I64Load(high_word_place), LocalSet(table_high)])
-		.concat([LocalGet(entry_address), I64Load(low_word_place), LocalSet(table_low)])
+		.concat([
+			LocalGet(decimal_exponent),
+			I32Const(324),
+			I32Add,
+			I32Const(16),
+			I32Mul,
+		])
+		.concat([
+			I32Add,
+			LocalTee(entry_address),
+			I64Load(high_word_place),
+			LocalSet(table_high),
+		])
+		.concat([
+			LocalGet(entry_address),
+			I64Load(low_word_place),
+			LocalSet(table_low),
+		])
 	scaled = scaled_instructions({ places, bound: middle, into: scaled_middle })
 		.concat(scaled_instructions({ places, bound: lower, into: scaled_lower }))
 		.concat(scaled_instructions({ places, bound: upper, into: scaled_upper }))
-	split = [LocalGet(scaled_middle), I64Const(2), I64ShrU, LocalSet(digits)]
+	split = [
+		LocalGet(scaled_middle),
+		I64Const(2),
+		I64ShrU,
+		LocalSet(digits),
+	]
 		.concat(address_instructions(places.exponent))
 		.concat([LocalGet(decimal_exponent), I32Store(word_place)])
-	shorter = [LocalGet(digits), I64Const(10), I64GeU, If(Empty), I64Const(10)]
-		.concat([LocalGet(digits), I64Const(tenth), Call(places.high_product), I64Mul])
-		.concat([LocalTee(shorter_below), I64Const(10), I64Add, LocalSet(shorter_above)])
+	shorter = [
+		LocalGet(digits),
+		I64Const(10),
+		I64GeU,
+		If(Empty),
+		I64Const(10),
+	]
+		.concat([
+			LocalGet(digits),
+			I64Const(tenth),
+			Call(places.high_product),
+			I64Mul,
+		])
+		.concat([
+			LocalTee(shorter_below),
+			I64Const(10),
+			I64Add,
+			LocalSet(shorter_above),
+		])
 		.concat(tested_instructions(shorter_below, shorter_above))
 		.concat(chosen_instructions(shorter_below, shorter_above))
 		.concat([End])
-	same_length = [LocalGet(digits), I64Const(1), I64Add, LocalSet(digits_above)]
+	same_length = [
+		LocalGet(digits),
+		I64Const(1),
+		I64Add,
+		LocalSet(digits_above),
+	]
 		.concat(tested_instructions(digits, digits_above))
 		.concat(chosen_instructions(digits, digits_above))
 	# Both lie in it: the closer, and the even one on a tie.
-	closer = [LocalGet(scaled_middle), LocalGet(digits), LocalGet(digits_above), I64Add]
-		.concat([I64Const(1), I64Shl, I64Sub, LocalSet(distance)])
+	closer = [
+		LocalGet(scaled_middle),
+		LocalGet(digits),
+		LocalGet(digits_above),
+		I64Add,
+	]
+		.concat([
+			I64Const(1),
+			I64Shl,
+			I64Sub,
+			LocalSet(distance),
+		])
 		.concat([LocalGet(digits), LocalGet(digits_above)])
-		.concat([LocalGet(distance), I64Const(0), I64LtS, LocalGet(distance), I64Eqz])
-		.concat([LocalGet(digits), I64Const(1), I64And, I64Eqz, I32And, I32Or, Select])
+		.concat([
+			LocalGet(distance),
+			I64Const(0),
+			I64LtS,
+			LocalGet(distance),
+			I64Eqz,
+		])
+		.concat([
+			LocalGet(digits),
+			I64Const(1),
+			I64And,
+			I64Eqz,
+			I32And,
+			I32Or,
+			Select,
+		])
 	starts
 		.concat(shifts)
 		.concat(entries)
@@ -366,44 +623,89 @@ shortest_instructions = |places| {
 		.concat(closer)
 }
 
-## The code that writes the byte `byte` at the local `pos` and moves it past.
+## The code that writes the byte `byte` at the local `position` and moves it past.
 put_byte_instructions : U64, U8 -> List(Wasm.Instruction)
-put_byte_instructions = |pos, byte|
-	[LocalGet(pos), I32Const(byte.to_i32()), I32Store8(byte_place)]
-		.concat([LocalGet(pos), I32Const(1), I32Add, LocalSet(pos)])
+put_byte_instructions = |position, byte|
+	[
+		LocalGet(position),
+		I32Const(byte.to_i32()),
+		I32Store8(byte_place),
+	]
+		.concat([
+			LocalGet(position),
+			I32Const(1),
+			I32Add,
+			LocalSet(position),
+		])
 
-## The code that writes the digit `value` leaves (an `i32` from 0 to 9) at
-## `pos` and moves it past.
+## The code that writes the digit `digit_instructions` leave (an `i32` from
+## 0 to 9) at `position` and moves it past.
 put_digit_instructions : U64, List(Wasm.Instruction) -> List(Wasm.Instruction)
-put_digit_instructions = |pos, value|
-	[LocalGet(pos)]
-		.concat(value)
+put_digit_instructions = |position, digit_instructions|
+	[LocalGet(position)]
+		.concat(digit_instructions)
 		.concat([I32Const('0'), I32Add, I32Store8(byte_place)])
-		.concat([LocalGet(pos), I32Const(1), I32Add, LocalSet(pos)])
+		.concat([
+			LocalGet(position),
+			I32Const(1),
+			I32Add,
+			LocalSet(position),
+		])
 
-## The code that copies `count` bytes from `from` to `pos` and moves it past.
-put_copy_instructions : U64, List(Wasm.Instruction), List(Wasm.Instruction) -> List(Wasm.Instruction)
-put_copy_instructions = |pos, from, count|
-	[LocalGet(pos)]
-		.concat(from)
-		.concat(count)
-		.concat([MemoryCopy, LocalGet(pos)])
-		.concat(count)
-		.concat([I32Add, LocalSet(pos)])
+## A copy's place, where its bytes come from and how many: the code that
+## leaves each.
+Copy : {
+	position : U64,
+	source_instructions : List(Wasm.Instruction),
+	count_instructions : List(Wasm.Instruction),
+}
 
-## The code that writes `count` zeros at `pos`, counting down `left`.
-put_zeros_instructions : { pos : U64, left : U64 }, List(Wasm.Instruction) -> List(Wasm.Instruction)
-put_zeros_instructions = |{ pos, left }, count|
-	count
-		.concat([LocalSet(left), Block(Empty), Loop(Empty)])
-		.concat([LocalGet(left), I32Const(0), I32LeS, BrIf(1)])
-		.concat(put_byte_instructions(pos, '0'))
-		.concat([LocalGet(left), I32Const(1), I32Sub, LocalSet(left), Br(0), End, End])
+## The code that copies a count of bytes from a source to `position` and moves it
+## past.
+put_copy_instructions : Copy -> List(Wasm.Instruction)
+put_copy_instructions = |{ position, source_instructions, count_instructions }|
+	[LocalGet(position)]
+		.concat(source_instructions)
+		.concat(count_instructions)
+		.concat([MemoryCopy, LocalGet(position)])
+		.concat(count_instructions)
+		.concat([I32Add, LocalSet(position)])
+
+## The code that writes as many zeros as `count_instructions` leave at
+## `position`, counting down `left`.
+put_zeros_instructions : {
+	position : U64,
+	left : U64,
+},
+List(Wasm.Instruction) -> List(Wasm.Instruction)
+put_zeros_instructions = |{ position, left }, count_instructions|
+	count_instructions
+		.concat([
+			LocalSet(left),
+			Block(Empty),
+			Loop(Empty),
+		])
+		.concat([
+			LocalGet(left),
+			I32Const(0),
+			I32LeS,
+			BrIf(1),
+		])
+		.concat(put_byte_instructions(position, '0'))
+		.concat([
+			LocalGet(left),
+			I32Const(1),
+			I32Sub,
+			LocalSet(left),
+			Br(0),
+			End,
+			End,
+		])
 
 ## The locals of `layout`, past its parameters `digits` (0), `exponent` (1)
 ## and `start` (2).
-layout_pos : U64
-layout_pos = 3
+layout_position : U64
+layout_position = 3
 
 first_digit : U64
 first_digit = 4
@@ -428,52 +730,150 @@ layout_digits_instructions = |places| {
 	layout_digits = 0
 	exponent = 1
 	start = 2
-	trimmed = [Block(Empty), Loop(Empty), LocalGet(layout_digits), I64Const(10), I64RemU]
+	trimmed = [
+		Block(Empty),
+		Loop(Empty),
+		LocalGet(layout_digits),
+		I64Const(10),
+		I64RemU,
+	]
 		.concat([I64Eqz, I32Eqz, BrIf(1)])
-		.concat([LocalGet(layout_digits), I64Const(10), I64DivU, LocalSet(layout_digits)])
-		.concat([LocalGet(exponent), I32Const(1), I32Add, LocalSet(exponent), Br(0), End, End])
+		.concat([
+			LocalGet(layout_digits),
+			I64Const(10),
+			I64DivU,
+			LocalSet(layout_digits),
+		])
+		.concat([
+			LocalGet(exponent),
+			I32Const(1),
+			I32Add,
+			LocalSet(exponent),
+			Br(0),
+			End,
+			End,
+		])
 	written = address_instructions(places.digits_end)
 		.concat([LocalSet(first_digit), Loop(Empty)])
-		.concat([LocalGet(first_digit), I32Const(1), I32Sub, LocalTee(first_digit)])
-		.concat([LocalGet(layout_digits), I64Const(10), I64RemU, I32WrapI64])
+		.concat([
+			LocalGet(first_digit),
+			I32Const(1),
+			I32Sub,
+			LocalTee(first_digit),
+		])
+		.concat([
+			LocalGet(layout_digits),
+			I64Const(10),
+			I64RemU,
+			I32WrapI64,
+		])
 		.concat([I32Const('0'), I32Add, I32Store8(byte_place)])
-		.concat([LocalGet(layout_digits), I64Const(10), I64DivU, LocalTee(layout_digits)])
-		.concat([LocalGet(digit_count), I32Const(1), I32Add, LocalSet(digit_count)])
-		.concat([I64Const(0), I64Ne, BrIf(0), End])
+		.concat([
+			LocalGet(layout_digits),
+			I64Const(10),
+			I64DivU,
+			LocalTee(layout_digits),
+		])
+		.concat([
+			LocalGet(digit_count),
+			I32Const(1),
+			I32Add,
+			LocalSet(digit_count),
+		])
+		.concat([
+			I64Const(0),
+			I64Ne,
+			BrIf(0),
+			End,
+		])
 	trimmed
 		.concat(written)
-		.concat([LocalGet(exponent), LocalGet(digit_count), I32Add, LocalSet(point)])
-		.concat([LocalGet(start), LocalSet(layout_pos)])
+		.concat([
+			LocalGet(exponent),
+			LocalGet(digit_count),
+			I32Add,
+			LocalSet(point),
+		])
+		.concat([LocalGet(start), LocalSet(layout_position)])
 }
 
 ## The exponent form: the first digit, the rest after a point, then `e`,
 ## the sign and the exponent's digits.
 exponent_form_instructions : List(Wasm.Instruction)
 exponent_form_instructions = {
-	pos = layout_pos
-	rest = put_byte_instructions(pos, '.')
-		.concat(put_copy_instructions(pos, [LocalGet(first_digit), I32Const(1), I32Add], [LocalGet(digit_count), I32Const(1), I32Sub]))
-	signed = put_byte_instructions(pos, 'e')
-		.concat([LocalGet(point), I32Const(1), I32Sub, LocalTee(shown_exponent)])
+	position = layout_position
+	rest = put_byte_instructions(position, '.')
+		.concat(
+			put_copy_instructions({
+				position,
+				source_instructions: [LocalGet(first_digit), I32Const(1), I32Add],
+				count_instructions: [LocalGet(digit_count), I32Const(1), I32Sub],
+			}),
+		)
+	signed = put_byte_instructions(position, 'e')
+		.concat([
+			LocalGet(point),
+			I32Const(1),
+			I32Sub,
+			LocalTee(shown_exponent),
+		])
 		.concat([I32Const(0), I32LtS, If(Empty)])
-		.concat(put_byte_instructions(pos, '-'))
-		.concat([I32Const(0), LocalGet(shown_exponent), I32Sub, LocalSet(shown_exponent), Else])
-		.concat(put_byte_instructions(pos, '+'))
+		.concat(put_byte_instructions(position, '-'))
+		.concat([
+			I32Const(0),
+			LocalGet(shown_exponent),
+			I32Sub,
+			LocalSet(shown_exponent),
+			Else,
+		])
+		.concat(put_byte_instructions(position, '+'))
 		.concat([End])
-	hundreds = [LocalGet(shown_exponent), I32Const(100), I32GeS, If(Empty)]
-		.concat(put_digit_instructions(pos, [LocalGet(shown_exponent), I32Const(100), I32DivU]))
+	hundreds = [
+		LocalGet(shown_exponent),
+		I32Const(100),
+		I32GeS,
+		If(Empty),
+	]
+		.concat(
+			put_digit_instructions(position, [LocalGet(shown_exponent), I32Const(100), I32DivU]),
+		)
 		.concat([End])
-	tens = [LocalGet(shown_exponent), I32Const(10), I32GeS, If(Empty)]
-		.concat(put_digit_instructions(pos, [LocalGet(shown_exponent), I32Const(10), I32DivU, I32Const(10), I32RemU]))
+	tens = [
+		LocalGet(shown_exponent),
+		I32Const(10),
+		I32GeS,
+		If(Empty),
+	]
+		.concat(
+			put_digit_instructions(
+				position,
+				[
+					LocalGet(shown_exponent),
+					I32Const(10),
+					I32DivU,
+					I32Const(10),
+					I32RemU,
+				],
+			),
+		)
 		.concat([End])
-	put_copy_instructions(pos, [LocalGet(first_digit)], [I32Const(1)])
-		.concat([LocalGet(digit_count), I32Const(1), I32GtS, If(Empty)])
+	put_copy_instructions({
+		position,
+		source_instructions: [LocalGet(first_digit)],
+		count_instructions: [I32Const(1)],
+	})
+		.concat([
+			LocalGet(digit_count),
+			I32Const(1),
+			I32GtS,
+			If(Empty),
+		])
 		.concat(rest)
 		.concat([End])
 		.concat(signed)
 		.concat(hundreds)
 		.concat(tens)
-		.concat(put_digit_instructions(pos, [LocalGet(shown_exponent), I32Const(10), I32RemU]))
+		.concat(put_digit_instructions(position, [LocalGet(shown_exponent), I32Const(10), I32RemU]))
 }
 
 ## `layout(digits, exponent, start)`: digits * 10^exponent written at
@@ -481,26 +881,68 @@ exponent_form_instructions = {
 ## digits are not 0.
 layout_instructions : NumberText.Places -> List(Wasm.Instruction)
 layout_instructions = |places| {
-	pos = layout_pos
+	position = layout_position
 	start = 2
-	zeros = { pos, left: zeros_left }
+	zeros = { position, left: zeros_left }
 	integer = [LocalGet(digit_count), LocalGet(point), I32LeS]
-		.concat([LocalGet(point), I32Const(21), I32LeS, I32And, If(Empty)])
-		.concat(put_copy_instructions(pos, [LocalGet(first_digit)], [LocalGet(digit_count)]))
+		.concat([
+			LocalGet(point),
+			I32Const(21),
+			I32LeS,
+			I32And,
+			If(Empty),
+		])
+		.concat(
+			put_copy_instructions({
+				position,
+				source_instructions: [LocalGet(first_digit)],
+				count_instructions: [LocalGet(digit_count)],
+			}),
+		)
 		.concat(put_zeros_instructions(zeros, [LocalGet(point), LocalGet(digit_count), I32Sub]))
 		.concat([Else])
 	pointed = [LocalGet(point), I32Const(0), I32GtS]
-		.concat([LocalGet(point), I32Const(21), I32LeS, I32And, If(Empty)])
-		.concat(put_copy_instructions(pos, [LocalGet(first_digit)], [LocalGet(point)]))
-		.concat(put_byte_instructions(pos, '.'))
-		.concat(put_copy_instructions(pos, [LocalGet(first_digit), LocalGet(point), I32Add], [LocalGet(digit_count), LocalGet(point), I32Sub]))
+		.concat([
+			LocalGet(point),
+			I32Const(21),
+			I32LeS,
+			I32And,
+			If(Empty),
+		])
+		.concat(
+			put_copy_instructions({
+				position,
+				source_instructions: [LocalGet(first_digit)],
+				count_instructions: [LocalGet(point)],
+			}),
+		)
+		.concat(put_byte_instructions(position, '.'))
+		.concat(
+			put_copy_instructions({
+				position,
+				source_instructions: [LocalGet(first_digit), LocalGet(point), I32Add],
+				count_instructions: [LocalGet(digit_count), LocalGet(point), I32Sub],
+			}),
+		)
 		.concat([Else])
 	small = [LocalGet(point), I32Const(-6), I32GtS]
-		.concat([LocalGet(point), I32Const(0), I32LeS, I32And, If(Empty)])
-		.concat(put_byte_instructions(pos, '0'))
-		.concat(put_byte_instructions(pos, '.'))
+		.concat([
+			LocalGet(point),
+			I32Const(0),
+			I32LeS,
+			I32And,
+			If(Empty),
+		])
+		.concat(put_byte_instructions(position, '0'))
+		.concat(put_byte_instructions(position, '.'))
 		.concat(put_zeros_instructions(zeros, [I32Const(0), LocalGet(point), I32Sub]))
-		.concat(put_copy_instructions(pos, [LocalGet(first_digit)], [LocalGet(digit_count)]))
+		.concat(
+			put_copy_instructions({
+				position,
+				source_instructions: [LocalGet(first_digit)],
+				count_instructions: [LocalGet(digit_count)],
+			}),
+		)
 		.concat([Else])
 	layout_digits_instructions(places)
 		.concat(integer)
@@ -508,7 +950,7 @@ layout_instructions = |places| {
 		.concat(small)
 		.concat(exponent_form_instructions)
 		.concat([End, End, End])
-		.concat([LocalGet(pos), LocalGet(start), I32Sub])
+		.concat([LocalGet(position), LocalGet(start), I32Sub])
 }
 
 ## The text at `offset` in the special texts, of `count` bytes, written at
@@ -517,14 +959,20 @@ special_instructions : NumberText.Places, { offset : U64, count : I32 } -> List(
 special_instructions = |places, { offset, count }|
 	[If(Empty), LocalGet(1)]
 		.concat(address_instructions(places.texts + offset))
-		.concat([I32Const(count), MemoryCopy, I32Const(count), Return, End])
+		.concat([
+			I32Const(count),
+			MemoryCopy,
+			I32Const(count),
+			Return,
+			End,
+		])
 
 ## The locals of `number_text`, past its parameters `x` (0) and `start` (1).
 bits : U64
 bits = 2
 
-text_pos : U64
-text_pos = 3
+text_position : U64
+text_position = 3
 
 fraction : U64
 fraction = 4
@@ -556,15 +1004,55 @@ shortest_called_instructions = |places|
 ## 2^53, else by `shortest`.
 normal_digits_instructions : NumberText.Places -> List(Wasm.Instruction)
 normal_digits_instructions = |places|
-	[I32Const(1075), LocalGet(biased), I32Sub, LocalSet(right_shift)]
-		.concat([LocalGet(fraction), I64Const(hidden_bit), I64Or, LocalSet(text_significand)])
-		.concat([LocalGet(text_significand), LocalGet(right_shift), I64ExtendI32U, I64ShrU])
-		.concat([LocalSet(text_digits), LocalGet(right_shift), I32Const(0), I32GtS])
-		.concat([LocalGet(right_shift), I32Const(53), I32LtS, I32And])
-		.concat([LocalGet(text_digits), LocalGet(right_shift), I64ExtendI32U, I64Shl])
-		.concat([LocalGet(text_significand), I64Eq, I32And, If(Empty)])
+	[
+		I32Const(1075),
+		LocalGet(biased),
+		I32Sub,
+		LocalSet(right_shift),
+	]
+		.concat([
+			LocalGet(fraction),
+			I64Const(hidden_bit),
+			I64Or,
+			LocalSet(text_significand),
+		])
+		.concat([
+			LocalGet(text_significand),
+			LocalGet(right_shift),
+			I64ExtendI32U,
+			I64ShrU,
+		])
+		.concat([
+			LocalSet(text_digits),
+			LocalGet(right_shift),
+			I32Const(0),
+			I32GtS,
+		])
+		.concat([
+			LocalGet(right_shift),
+			I32Const(53),
+			I32LtS,
+			I32And,
+		])
+		.concat([
+			LocalGet(text_digits),
+			LocalGet(right_shift),
+			I64ExtendI32U,
+			I64Shl,
+		])
+		.concat([
+			LocalGet(text_significand),
+			I64Eq,
+			I32And,
+			If(Empty),
+		])
 		.concat([I32Const(0), LocalSet(text_exponent), Else])
-		.concat([I32Const(0), LocalGet(right_shift), I32Sub, LocalGet(text_significand)])
+		.concat([
+			I32Const(0),
+			LocalGet(right_shift),
+			I32Sub,
+			LocalGet(text_significand),
+		])
 		.concat(shortest_called_instructions(places))
 		.concat([End])
 
@@ -576,25 +1064,68 @@ number_text_instructions = |places| {
 	start = 1
 	specials = [LocalGet(x), LocalGet(x), F64Ne]
 		.concat(special_instructions(places, { offset: 0, count: 3 }))
-		.concat([LocalGet(x), I64ReinterpretF64, I64Const(infinity_bits), I64Eq])
+		.concat([
+			LocalGet(x),
+			I64ReinterpretF64,
+			I64Const(infinity_bits),
+			I64Eq,
+		])
 		.concat(special_instructions(places, { offset: 4, count: 8 }))
-		.concat([LocalGet(x), I64ReinterpretF64, I64Const(negative_infinity_bits), I64Eq])
+		.concat([
+			LocalGet(x),
+			I64ReinterpretF64,
+			I64Const(negative_infinity_bits),
+			I64Eq,
+		])
 		.concat(special_instructions(places, { offset: 3, count: 9 }))
 		.concat([LocalGet(x), F64Const(0.0), F64Eq])
 		.concat(special_instructions(places, { offset: 13, count: 1 }))
-	signed = [LocalGet(start), LocalSet(text_pos), LocalGet(x), F64Const(0.0), F64Lt, If(Empty)]
-		.concat(put_byte_instructions(text_pos, '-'))
+	signed = [
+		LocalGet(start),
+		LocalSet(text_position),
+		LocalGet(x),
+		F64Const(0.0),
+		F64Lt,
+		If(Empty),
+	]
+		.concat(put_byte_instructions(text_position, '-'))
 		.concat([End])
-	split = [LocalGet(x), I64ReinterpretF64, I64Const(low_63), I64And, LocalTee(bits)]
-		.concat([I64Const(hidden_bit - 1), I64And, LocalSet(fraction)])
-		.concat([LocalGet(bits), I64Const(52), I64ShrU, I32WrapI64, LocalSet(biased)])
-	digits_found = [LocalGet(biased), I32Eqz, If(Empty), I32Const(-1074), LocalGet(fraction)]
+	split = [
+		LocalGet(x),
+		I64ReinterpretF64,
+		I64Const(low_63),
+		I64And,
+		LocalTee(bits),
+	]
+		.concat([
+			I64Const(hidden_bit - 1),
+			I64And,
+			LocalSet(fraction),
+		])
+		.concat([
+			LocalGet(bits),
+			I64Const(52),
+			I64ShrU,
+			I32WrapI64,
+			LocalSet(biased),
+		])
+	digits_found = [
+		LocalGet(biased),
+		I32Eqz,
+		If(Empty),
+		I32Const(-1074),
+		LocalGet(fraction),
+	]
 		.concat(shortest_called_instructions(places))
 		.concat([Else])
 		.concat(normal_digits_instructions(places))
 		.concat([End])
-	laid_out = [LocalGet(text_pos), LocalGet(start), I32Sub]
-		.concat([LocalGet(text_digits), LocalGet(text_exponent), LocalGet(text_pos)])
+	laid_out = [LocalGet(text_position), LocalGet(start), I32Sub]
+		.concat([
+			LocalGet(text_digits),
+			LocalGet(text_exponent),
+			LocalGet(text_position),
+		])
 		.concat([Call(places.layout), I32Add])
 	specials
 		.concat(signed)

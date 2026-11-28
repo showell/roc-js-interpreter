@@ -297,16 +297,21 @@ program_module = |program| {
 		function = code_lowered(program, { index, shared, signatures, type_index })?
 		$functions = $functions.append(function)
 	}
-	wasi = [
+	write_imports = [
 		{
-			module_name: Printing.fd_write.module_name,
-			name: Printing.fd_write.name,
+			module_name: Printing.write_import.module_name,
+			name: Printing.write_import.name,
 			type_index: $types.len(),
 		},
 	]
-	$types = $types.append(Printing.fd_write.signature)
+	$types = $types.append(Printing.write_import.signature)
 	area = Strings.data_start + constants.bytes.len()
-	runtime = Printing.runtime({ first: routines, area, heap, calls: Printing.calls_of($functions) })
+	runtime = Printing.runtime({
+		first: routines,
+		area,
+		heap,
+		calls: Printing.calls_of($functions),
+	})
 	for routine in runtime.routines {
 		made = {
 			type_index: $types.len(),
@@ -326,7 +331,7 @@ program_module = |program| {
 	main = Function(code_function(program.main))
 	Ok({
 		types: $types,
-		function_imports: wasi,
+		function_imports: write_imports,
 		functions: $functions,
 		tables: [],
 		element_segments: [],
@@ -1422,7 +1427,13 @@ binary_lowered = |low, operator| {
 		Subtract => numbers([F64Sub], Number)
 		Multiply => numbers([F64Mul], Number)
 		Divide => numbers([F64Div], Number)
-		Remainder => numbers(remainder_instructions(low.frame, printing_routine(low.routines, Printing.remainder_routine)), Number)
+		Remainder => numbers(
+			remainder_instructions(
+				low.frame,
+				printing_routine(low.routines, Printing.remainder_routine),
+			),
+			Number,
+		)
 		Less => numbers([F64Lt], Boolean)
 		LessOrEqual => numbers([F64Le], Boolean)
 		Greater => numbers([F64Gt], Boolean)
@@ -2048,7 +2059,10 @@ expect {
 		Call(15),
 		Return,
 	]
-	held = { ..made, functions: [{ ..main, instructions: wanted }].concat(made.functions.drop_first(1)) }
+	held = {
+		..made,
+		functions: [{ ..main, instructions: wanted }].concat(made.functions.drop_first(1)),
+	}
 	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
 	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (1, 1, 1)
 }

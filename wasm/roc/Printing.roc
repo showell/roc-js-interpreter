@@ -21,16 +21,15 @@
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
 ## program: Strings.roc's seven, Arrays.roc's five, then this module's nine,
-## `write_all`, `print_number`, `write_number`, `remainder`
-## (wasm/roc/Remainder.roc), and NumberText's `number_text`, `layout`,
-## `shortest`, `rounded_product` and `high_product`. **A module carries only
-## what its codes can call**: once the codes are lowered, their calls are
-## read, and a routine no path can reach is a stub, its type kept and its
-## body `unreachable`, so the places stay fixed and a wrong reading would
-## trap rather than print. NumberText and its table (9,872 bytes) come only
-## with a call of `print_number`, `write_number` or a string's
-## `number_text`; `remainder` only with its call; the strings' and arrays'
-## routines only with a heap.
+## writing all of a text, printing a number last or before another, the
+## remainder (wasm/roc/Remainder.roc), and NumberText's five. **A module
+## carries only what its codes can call**: once the codes are lowered,
+## their calls are read, and a routine no path can reach is unreachable,
+## its type kept and its body the one instruction `unreachable`, so the
+## places stay fixed and a wrong reading would trap rather than print.
+## NumberText and its table (9,872 bytes) come only with a call that prints
+## a number or a string's `+` of one; the remainder only with its call; the
+## strings' and arrays' routines only with a heap.
 import Arrays
 import NumberText
 import Remainder
@@ -66,8 +65,12 @@ Printing :: [].{
 	first_offset = Strings.routines_count + arrays_count
 
 	## The import every module has, function 0.
-	fd_write : { module_name : Str, name : Str, signature : Wasm.FunctionType }
-	fd_write = {
+	write_import : {
+		module_name : Str,
+		name : Str,
+		signature : Wasm.FunctionType,
+	}
+	write_import = {
 		module_name: "wasi_snapshot_preview1",
 		name: "fd_write",
 		signature: { parameters: [I32, I32, I32, I32], results: [I32] },
@@ -91,21 +94,27 @@ Printing :: [].{
 			or calls.contains(own + Printing.write_number_routine)
 			or (heap and calls.contains(first + Strings.number_text_routine))
 		remainder = calls.contains(own + Printing.remainder_routine)
-		strings = Strings.routines(
-			{
-				first,
-				heap: 0,
-				write: own + Printing.write_all_routine,
-				number_text: own + Printing.number_text_routine,
-				space: area + space_offset,
-				newline: area + space_offset + 1,
-			},
-		)
-		arrays = Arrays.routines({ first: first + Strings.routines_count, allocate: first + Strings.allocate_routine })
+		strings = Strings.routines({
+			first,
+			heap: 0,
+			write: own + Printing.write_all_routine,
+			number_text: own + Printing.number_text_routine,
+			space: area + space_offset,
+			newline: area + space_offset + 1,
+		})
+		arrays = Arrays.routines({
+			first: first + Strings.routines_count,
+			allocate: first + Strings.allocate_routine,
+		})
 		printing = own_routines({ own, area })
-		kept = |routine, wanted| if wanted { routine } else { stub(routine) }
-		heaped = strings.concat(arrays).map(|routine| kept(routine, heap))
-		mine = printing.map_with_index(|routine, index| kept(routine, own_wanted({ index, numbers, remainder })))
+		heaped = if heap {
+			strings.concat(arrays)
+		} else {
+			strings.concat(arrays).map(unreachable_routine)
+		}
+		mine = printing.map_with_index(
+			|routine, index| own_kept({ routine, index, numbers, remainder }),
+		)
 		area_bytes = if numbers {
 			small_area_bytes.concat(NumberText.table_bytes)
 		} else {
@@ -163,21 +172,33 @@ small_area_bytes =
 		.concat(NumberText.texts)
 		.concat([0, 0])
 
-## Whether this module's routine `index` is kept: `write_all` always,
-## `remainder` when it is called, and the rest when a number is printed.
-own_wanted : { index : U64, numbers : Bool, remainder : Bool } -> Bool
-own_wanted = |{ index, numbers, remainder }|
-	if index == Printing.write_all_routine {
+## This module's routine `index` as the module gets it: `write_all`
+## always, `remainder` when it is called, and the rest when a number is
+## printed; else unreachable.
+own_kept : {
+	routine : Strings.Routine,
+	index : U64,
+	numbers : Bool,
+	remainder : Bool,
+} -> Strings.Routine
+own_kept = |{ routine, index, numbers, remainder }| {
+	wanted = if index == Printing.write_all_routine {
 		True
 	} else if index == Printing.remainder_routine {
 		remainder
 	} else {
 		numbers
 	}
+	if wanted {
+		routine
+	} else {
+		unreachable_routine(routine)
+	}
+}
 
 ## A routine no path reaches: its type kept, its body `unreachable`.
-stub : Strings.Routine -> Strings.Routine
-stub = |routine| { ..routine, locals: [], instructions: [Unreachable] }
+unreachable_routine : Strings.Routine -> Strings.Routine
+unreachable_routine = |routine| { ..routine, locals: [], instructions: [Unreachable] }
 
 ## This module's routines, in the order of their numbers, given the first's
 ## function index and the area's address.
@@ -229,14 +250,43 @@ write_all_instructions = |area| {
 	wrote = 2
 	iovec = I32Const(area.to_i32_wrap())
 	written = I32Const((area + written_offset).to_i32_wrap())
-	[Block(Empty), Loop(Empty), LocalGet(count), I32Eqz, BrIf(1)]
+	[
+		Block(Empty),
+		Loop(Empty),
+		LocalGet(count),
+		I32Eqz,
+		BrIf(1),
+	]
 		.concat([iovec, LocalGet(address), I32Store(word_place)])
-		.concat([I32Const((area + 4).to_i32_wrap()), LocalGet(count), I32Store(word_place)])
-		.concat([I32Const(1), iovec, I32Const(1), written, Call(0)])
+		.concat([
+			I32Const((area + 4).to_i32_wrap()),
+			LocalGet(count),
+			I32Store(word_place),
+		])
+		.concat([
+			I32Const(1),
+			iovec,
+			I32Const(1),
+			written,
+			Call(0),
+		])
 		.concat([If(Empty), Unreachable, End])
 		.concat([written, I32Load(word_place), LocalSet(wrote)])
-		.concat([LocalGet(address), LocalGet(wrote), I32Add, LocalSet(address)])
-		.concat([LocalGet(count), LocalGet(wrote), I32Sub, LocalSet(count), Br(0), End, End])
+		.concat([
+			LocalGet(address),
+			LocalGet(wrote),
+			I32Add,
+			LocalSet(address),
+		])
+		.concat([
+			LocalGet(count),
+			LocalGet(wrote),
+			I32Sub,
+			LocalSet(count),
+			Br(0),
+			End,
+			End,
+		])
 }
 
 ## A number printed, then its separator: -0 as `-0`, any other by
@@ -250,21 +300,49 @@ number_printed_instructions : {
 number_printed_instructions = |{ write_all, number_text, area, separator }| {
 	buffer = I32Const((area + buffer_offset).to_i32_wrap())
 	minus_zero = I32Const((area + texts_offset + 12).to_i32_wrap())
-	[LocalGet(0), I64ReinterpretF64, I64Const(-0x7FFFFFFFFFFFFFFF - 1), I64Eq, If(Empty)]
-		.concat([minus_zero, I32Const(2), Call(write_all), Else])
-		.concat([buffer, LocalGet(0), buffer, Call(number_text), Call(write_all), End])
-		.concat([I32Const(separator.to_i32_wrap()), I32Const(1), Call(write_all)])
+	[
+		LocalGet(0),
+		I64ReinterpretF64,
+		I64Const(-0x7FFFFFFFFFFFFFFF - 1),
+		I64Eq,
+		If(Empty),
+	]
+		.concat([
+			minus_zero,
+			I32Const(2),
+			Call(write_all),
+			Else,
+		])
+		.concat([
+			buffer,
+			LocalGet(0),
+			buffer,
+			Call(number_text),
+			Call(write_all),
+			End,
+		])
+		.concat([
+			I32Const(separator.to_i32_wrap()),
+			I32Const(1),
+			Call(write_all),
+		])
 }
 
 # The area: the separators at 12, the texts at 80, the table after them.
 expect {
-	small_area_bytes.get(12) == Ok(' ') and small_area_bytes.get(80) == Ok('N') and small_area_bytes.len() == table_offset
+	separated = small_area_bytes.get(12) == Ok(' ')
+	separated and small_area_bytes.get(80) == Ok('N') and small_area_bytes.len() == table_offset
 }
 
-# A module that calls none of the routines gets stubs for all but write_all,
+# A module that calls none of the routines gets each unreachable but write_all,
 # and no table.
 expect {
-	made = Printing.runtime({ first: 10, area: 8, heap: False, calls: [] })
+	made = Printing.runtime({
+		first: 10,
+		area: 8,
+		heap: False,
+		calls: [],
+	})
 	reached = made.routines.keep_if(|routine| routine.instructions.len() > 1).len()
 	reached == 1 and made.area_bytes.len() == table_offset
 }

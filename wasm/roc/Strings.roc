@@ -135,7 +135,10 @@ Strings :: [].{
 			{
 				signature: { parameters: [I64], results: [] },
 				locals: [I32],
-				instructions: handed_instructions({ write: places.write, separator: places.newline }),
+				instructions: handed_instructions({
+					write: places.write,
+					separator: places.newline,
+				}),
 			},
 			{
 				signature: { parameters: [I64], results: [] },
@@ -498,7 +501,11 @@ handed_instructions = |{ write, separator }| {
 			I32Load(word),
 			Call(write),
 		])
-		.concat([I32Const(separator.to_i32_wrap()), I32Const(1), Call(write)])
+		.concat([
+			I32Const(separator.to_i32_wrap()),
+			I32Const(1),
+			Call(write),
+		])
 }
 
 # A string's layout: the length word, the bytes, the zeros to 8.
