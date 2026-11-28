@@ -31,6 +31,12 @@ ArrayMethods :: [].{
 ## (`[rbp - 8]`), the function (16), the kind (24), the place (32), the new
 ## array (40) and the item (48); a function called may change every
 ## register but `rbp`, `rsp` and `r12` to `r15`.
+## The statements that stop the program unless the value in `rdi` is an
+## array, then make its items values as the routine reads them
+## (`Heap.values_read`). They change `rcx`.
+values_checked_items : List(Assembly.Statement)
+values_checked_items = RuntimeBuilders.array_check_items.concat(Heap.values_read_items(Rdi))
+
 callback_items : List(Assembly.Statement)
 callback_items = {
 	call_back = [
@@ -72,7 +78,7 @@ callback_items = {
 		Emit.mov(Rbp, Rsp),
 		Emit.minus_imm(Rsp, 48),
 	]
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat([Emit.mov(Rax, Rsi), Emit.call(Runtime.check_function)])
 		.concat([
 			Emit.store(RuntimeBuilders.local(8), Rdi),
@@ -154,7 +160,7 @@ callback_items = {
 		Emit.minus_imm(Rsp, 32),
 		Emit.mov(R11, Rcx),
 	]
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat([
 			Emit.mov(Rax, Rsi),
 			Emit.call(Runtime.check_function),
@@ -243,7 +249,7 @@ slice_items = {
 		Emit.mov(Rbp, Rsp),
 		Emit.minus_imm(Rsp, 48),
 	]
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.store(RuntimeBuilders.local(8), Rdi),
@@ -367,7 +373,7 @@ slice_items = {
 			Emit.jmp("runtime_slice_listed"),
 			Emit.mark("runtime_slice_array"),
 		])
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat([Emit.mark("runtime_slice_listed")])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
@@ -495,7 +501,7 @@ search_items = {
 		Emit.mov(Rbp, Rsp),
 		Emit.minus_imm(Rsp, 48),
 	]
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat([
 			Emit.mov(Rax, Rsi),
 			Emit.call(Runtime.check_function),
@@ -623,6 +629,7 @@ search_items = {
 			Emit.jcc(Ne, "runtime_not_an_array"),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat(Heap.values_read_items(Rdi))
 		.concat([
 			Emit.load(R10, Emit.mem(Rdi, 0)),
 			Emit.test(R9, R9),
@@ -749,6 +756,7 @@ search_items = {
 				Emit.mark("runtime_concat_items"),
 			])
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
+			.concat(Heap.values_read_items(Rsi))
 			.concat([
 				Emit.mov(R9, Rsi),
 				Emit.zero(R11),
@@ -823,7 +831,7 @@ sort_items = {
 		Emit.mov(Rbp, Rsp),
 		Emit.minus_imm(Rsp, 96),
 	]
-		.concat(RuntimeBuilders.array_check_items)
+		.concat(values_checked_items)
 		.concat([
 			Emit.store(RuntimeBuilders.local(8), Rdi),
 			Emit.store(RuntimeBuilders.local(16), Rsi),
@@ -1096,7 +1104,7 @@ edit_items = {
 			Emit.mov(Rbp, Rsp),
 			Emit.minus_imm(Rsp, 64),
 		]
-			.concat(RuntimeBuilders.array_check_items)
+			.concat(values_checked_items)
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
 			.concat([
@@ -1253,7 +1261,7 @@ edit_items = {
 				Emit.cmp_imm(Rcx, Boxing.string_tag),
 				Emit.jcc(E, "runtime_last_index_of_string"),
 			])
-			.concat(RuntimeBuilders.array_check_items)
+			.concat(values_checked_items)
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.mov(R10, Rdi),

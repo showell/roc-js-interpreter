@@ -110,8 +110,18 @@ IndexLowering :: [].{
 		slot : U64,
 		stored : X86.Mem,
 		exit : Str,
+		int32 : Bool,
+		label : Str,
 	} -> List(Assembly.Statement)
-	walk_step_items = |{ slot, stored, exit }| {
+	walk_step_items = |{ slot, stored, exit, int32, label }| {
+		# An array the lowering doesn't know may be Int32, whose item is its
+		# integer (Heap's header).
+		valued =
+			if int32 {
+				Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label })
+			} else {
+				[]
+			}
 		place = LoweringBasics.slot_place(slot + 1)
 		[Emit.load(Rdi, LoweringBasics.slot_place(slot))]
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
@@ -128,8 +138,9 @@ IndexLowering :: [].{
 				Emit.shl(Rcx, 3),
 				Emit.plus(R8, Rcx),
 				Emit.load(Rax, Emit.mem(R8, 0)),
-				Emit.store(stored, Rax),
 			])
+			.concat(valued)
+			.append(Emit.store(stored, Rax))
 	}
 
 	## Nothing proved, the stack `depth` places deep.
@@ -344,11 +355,20 @@ IndexLowering :: [].{
 		receiver : X86.Mem,
 		index : X86.Mem,
 		checks : IndexLowering.Checks,
+		int32 : Bool,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	item_read_items = |site, { kinds, receiver, index, checks, slow_items }| {
+	item_read_items = |site, { kinds, receiver, index, checks, int32, slow_items }| {
 		slow_label = LoweringBasics.inner_label(site, "slow")
 		done_label = LoweringBasics.inner_label(site, "done")
+		# An array the lowering doesn't know of numbers may be Int32, whose
+		# item is its integer (Heap's header).
+		valued =
+			if int32 {
+				Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: LoweringBasics.inner_label(site, "valued") })
+			} else {
+				[]
+			}
 		match item_address_items({
 			kinds,
 			receiver,
@@ -358,8 +378,9 @@ IndexLowering :: [].{
 		}) {
 			Ok(addressed) =>
 				addressed
+					.append(Emit.load(Rax, item_place))
+					.concat(valued)
 					.concat([
-						Emit.load(Rax, item_place),
 						Emit.store(receiver, Rax),
 						Emit.jmp(done_label),
 						Emit.mark(slow_label),
@@ -372,8 +393,9 @@ IndexLowering :: [].{
 
 	## `receiver[index]` of an array whose header says Int32 (the kind
 	## `Int32Items`, in a versioned loop's fast copy), in the receiver's
-	## place: the item made the `Integer` it is, or a jump to `exit`, the
-	## side exit, when the index is no whole number below the length.
+	## place: the item, an integer already, as the `Integer` it is (Heap's
+	## header), or a jump to `exit`, the side exit, when the index is no
+	## whole number below the length.
 	int32_read_items : {
 		index_kind : LoweringBasics.Kind,
 		receiver : X86.Mem,
@@ -390,8 +412,7 @@ IndexLowering :: [].{
 		}) {
 			Ok(addressed) =>
 				addressed.concat([
-					Instruction(MovsdLoad({ to: Xmm0, from: item_place })),
-					Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+					Emit.load(Rax, item_place),
 					Emit.store(receiver, Rax),
 				])
 			Err(Untested) => [Emit.jmp(exit)]
@@ -402,6 +423,7 @@ IndexLowering :: [].{
 	## to `exit`, the side exit, when the index is no whole number below the
 	## length or the value no whole number of 32 bits, which would lower the
 	## kind. `int32` says the value is known to be one, so it isn't tested.
+	## The value is a double; its integer is what is stored (Heap's header).
 	int32_write_items : {
 		index_kind : LoweringBasics.Kind,
 		receiver : X86.Mem,
@@ -422,9 +444,14 @@ IndexLowering :: [].{
 	| {
 		# A whole number of 32 bits, not -0: the round trip through a 32-bit
 		# integer gives back its bits (`Heap.kind_kept_items`).
+		# The value's integer is left in `rsi`, which the address's
+		# statements keep.
 		value_tested =
 			if int32 {
-				[]
+				[
+					Instruction(MovsdLoad({ to: Xmm0, from: value_place })),
+					Instruction(Cvttsd2si({ to: Rsi, from: Xmm0 })),
+				]
 			} else {
 				[
 					Emit.load(Rax, value_place),
@@ -434,6 +461,7 @@ IndexLowering :: [].{
 					Instruction(MovqFromXmm({ to: Rdx, from: Xmm1 })),
 					Emit.cmp(Rdx, Rax),
 					Emit.jcc(Ne, exit),
+					Instruction(Movsxd({ to: Rsi, from: Rcx })),
 				]
 			}
 		match item_address_items({
@@ -446,7 +474,7 @@ IndexLowering :: [].{
 			Ok(addressed) =>
 				value_tested
 					.concat(addressed)
-					.concat([Emit.load(Rax, value_place), Emit.store(item_place, Rax)])
+					.append(Emit.store(item_place, Rsi))
 			Err(Untested) => [Emit.jmp(exit)]
 		}
 	}
@@ -487,9 +515,20 @@ IndexLowering :: [].{
 			checks,
 			label: slow_label,
 		}) {
-			Ok(addressed) =>
+			# The kind is kept first, which leaves in `rax` the word to store,
+			# an integer for an Int32 array (Heap's header); it changes `rcx`,
+			# so the item's address is made in `r8` before it.
+			# An array of numbers the lowering knows needs no upkeep, so its
+			# store is as it was.
+			Ok(addressed) if stored == InKind =>
 				addressed
 					.concat([Emit.load(Rax, value_place), Emit.store(item_place, Rax)])
+					.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
+					.concat(slow_items)
+					.append(Emit.mark(done_label))
+			Ok(addressed) =>
+				addressed
+					.concat([Emit.lea(R8, item_place), Emit.load(Rax, value_place)])
 					.concat(
 						Heap.kind_kept_items({
 							bits: Rax,
@@ -497,7 +536,7 @@ IndexLowering :: [].{
 							label: LoweringBasics.inner_label(site, "item"),
 						}),
 					)
-					.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
+					.concat([Emit.store(Emit.mem(R8, 0), Rax), Emit.jmp(done_label), Emit.mark(slow_label)])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
 			Err(Untested) => slow_items

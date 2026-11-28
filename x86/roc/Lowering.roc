@@ -3674,10 +3674,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 			# header): known here, or found from them as the program runs.
 			kinded =
 				match literal_element({ made_kind, item_kinds, unconverted: made_of.unconverted }) {
-					Int32 => LoweringBasics.array_made_items(
-						site,
-						{ base, count, made_by: Runtime.new_int32_array },
-					)
+					Int32 => LoweringBasics.int32_array_made_items(site, { base, count })
 					Numbers => LoweringBasics.array_made_items(
 						site,
 						{ base, count, made_by: Runtime.new_numbers_array },
@@ -3895,6 +3892,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 					receiver: top_place(1),
 					index: top_place(0),
 					checks: IndexLowering.checks_for(checked, instruction),
+					int32: Bool.False,
 					slow_items: [Emit.jmp(Runtime.numbers_read_not_compiled)],
 				},
 			)
@@ -3927,6 +3925,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 									receiver: top_place(1),
 									index: top_place(0),
 									checks: IndexLowering.all_checks,
+									int32: Bool.True,
 									slow_items: called,
 								},
 							),
@@ -4107,6 +4106,8 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 							slot,
 							stored: next_place,
 							exit: exit_label,
+							int32: walked == Array,
+							label: LoweringBasics.inner_label(site, "walked"),
 						}).concat(read.statements),
 						item: item_kind,
 					}

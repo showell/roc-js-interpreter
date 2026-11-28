@@ -419,6 +419,7 @@ Collections :: [].{
 				.concat(RuntimeBuilders.nullish_jump_items("runtime_new_collection_done"))
 				.concat([Emit.call(Runtime.items_of)])
 				.concat(RuntimeBuilders.unboxed_items(Rax))
+				.concat(Heap.values_read_items(Rax))
 				.concat([
 					Emit.store(RuntimeBuilders.local(16), Rax),
 					Emit.zero(Rax),
@@ -445,6 +446,7 @@ Collections :: [].{
 					Emit.mov(R9, Rsi),
 				])
 				.concat(RuntimeBuilders.unboxed_items(R9))
+				.concat(Heap.values_read_items(R9))
 				.concat([
 					Emit.load(Rcx, Emit.mem(R9, 0)),
 					Emit.imm(Rsi, Boxing.undefined_bits),
@@ -525,6 +527,9 @@ Collections :: [].{
 					Emit.jcc(Ae, "runtime_collection_next_none"),
 					Emit.load(R8, Emit.mem(Rdi, 16)),
 					Emit.load(R8, RuntimeBuilders.listed_item(R9)),
+				])
+				.concat(Heap.item_value_items({ reg: R8, record: Rdi, scratch: Rsi, label: "runtime_collection_next_valued" }))
+				.concat([
 					Instruction(Cvtsi2sd({ to: Xmm0, from: R9 })),
 					Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),
 					Emit.plus_imm(R9, 1),

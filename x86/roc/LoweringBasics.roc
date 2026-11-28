@@ -916,6 +916,26 @@ LoweringBasics :: [].{
 		}
 		$filled
 	}
+
+	## The same, the array made Int32 (`Runtime.new_int32_array`), each item
+	## a whole number of 32 bits, a double on the stack, stored as its
+	## integer (Heap's header, `INT32 ITEMS ARE INTEGERS`).
+	int32_array_made_items : LoweringBasics.Site,
+	{
+		base : U64,
+		count : U64,
+	} -> List(Assembly.Statement)
+	int32_array_made_items = |site, { base, count }| {
+		var $filled = [Emit.imm(Rdi, count.to_i64_wrap()), Emit.call(Runtime.new_int32_array)]
+		for item in 0..<count {
+			$filled = $filled.concat([
+				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.stack_place(site.code, base + item) })),
+				Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
+				Emit.store(Emit.mem(Rdx, (8 * item).to_i64_wrap()), Rcx),
+			])
+		}
+		$filled
+	}
 }
 
 ## The bits of -0.

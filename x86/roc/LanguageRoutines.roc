@@ -777,6 +777,7 @@ spread_items = {
 				Emit.save(Rdx),
 			])
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
+			.concat(Heap.values_read_items(Rsi))
 			.concat([
 				Emit.load(Rcx, Emit.mem(Rsi, 0)),
 				Emit.load(R8, Emit.mem(Rsi, 16)),
@@ -802,6 +803,7 @@ spread_items = {
 	log_spread =
 		framed({ label: Runtime.log_spread, size: 32 })
 			.concat(RuntimeBuilders.array_check_items)
+			.concat(Heap.values_read_items(Rdi))
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.store(RuntimeBuilders.local(8), Rdi),
@@ -828,6 +830,7 @@ spread_items = {
 	extreme_of =
 		framed({ label: Runtime.extreme_of, size: 32 })
 			.concat(RuntimeBuilders.array_check_items)
+			.concat(Heap.values_read_items(Rdi))
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.store(RuntimeBuilders.local(8), Rdi),
@@ -892,6 +895,7 @@ spread_items = {
 				Emit.mark("runtime_spread_fields_array"),
 			])
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
+			.concat(Heap.values_read_items(Rsi))
 			.concat([
 				Emit.store(RuntimeBuilders.local(8), Rsi),
 				Emit.zero(Rax),

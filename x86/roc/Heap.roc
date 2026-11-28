@@ -17,16 +17,35 @@
 ## list's link 8 bytes in, so a block the allocator answers is all 0.
 ##
 ## **AN ARRAY'S HEADER SAYS WHAT ITS ITEMS ARE** (`Heap.ElementKind`): its
-## record's block is an `Int32Array` (every item a double holding a whole
-## number from -2^31 to 2^31 - 1, never -0), a `NumbersArray` (every item a
-## double) or an `Array` (any values). The items stay NaN-boxed values
-## whichever it is, so every routine reads them as it would any array's. A
-## kind only falls, from Int32 to Numbers to Values, and every store keeps
-## it true (`Heap.kind_kept_items`, `Heap.keep_item_kind`): a store of a
-## number that isn't such a whole number lowers Int32 to Numbers, and a
-## store of anything but a number lowers either to Values. The kind's code
-## fits the header's byte 6, so a lowering is one byte stored. The heap
-## walk holds every Int32 and Numbers array's items to its kind.
+## record's block is an `Int32Array` (every item a whole number from -2^31
+## to 2^31 - 1), a `NumbersArray` (every item a double) or an `Array` (any
+## values). A kind only falls, from Int32 to Numbers to Values, and every
+## store keeps it true (`Heap.kind_kept_items`, `Heap.keep_item_kind`): a
+## store of a number that isn't such a whole number (a fraction, -0, NaN,
+## 2^31) lowers Int32 to Numbers, and a store of anything but a number
+## lowers either to Values. The kind's code fits the header's byte 6. The
+## heap walk holds every Int32 and Numbers array's items to its kind.
+##
+## **INT32 ITEMS ARE INTEGERS.** An Int32 array's items are not NaN-boxed:
+## each is its 32-bit integer sign-extended to 64 bits, so a read that knows
+## the kind (a versioned loop's fast copy) is a load with no convert. The
+## items keep 8 bytes each, so every routine that only moves items (the
+## growth's copy, `reverse`, `pop`'s and `splice`'s moves) is the same for
+## every kind. Every read of items as values must see JavaScript numbers,
+## so each is one of three: a read in line or of the hot routines
+## (`runtime_get_index`, `runtime_next_item`, `pop`, a `for ... of` step)
+## makes an Int32 array's item a double as it reads it
+## (`Heap.item_value_items`); every other routine that reads items as
+## values (printing, `join`, the searches, the callbacks, `sort`, `slice`,
+## `splice`, `concat`, the spreads, Map and Set from an array) first lowers
+## an Int32 array to Numbers (`Heap.values_read`), its items made doubles in
+## place, once, as a kind only falls; and a store keeps the kind, storing
+## the integer into an Int32 array. Lowering the kind from Int32, for a
+## store or a read, makes the items doubles first (`Heap.lower_kind`). The
+## collector traces an Int32 array as it does any other (x86/COLLECTOR.md,
+## "Int32 items"): an item's top 16 bits are 0 or 0xFFFF, so it is never a
+## tagged pointer, and as an address it lies below 2^31 or past user space,
+## where no block is.
 ##
 ## `r15` holds the heap's state for the whole run (`state_size` bytes,
 ## mapped with the rest), laid out as these places say: the next free page,
@@ -205,11 +224,14 @@ Heap :: [].{
 	ItemStored : [InKind, Number, Value, NotNumber]
 
 	## The statements that keep the element kind of the array whose record's
-	## address is in `rdi` true of the item whose bits are in `bits`, stored
-	## or about to be, known to be `stored`: they lower the kind where the
-	## item doesn't fit it. `label` starts their labels' names. They change
-	## `rcx`, `rdx`, `xmm0` and `xmm1`, so `bits` may be neither `rcx` nor
-	## `rdx`.
+	## address is in `rdi` true of the value whose bits are in `bits`, about
+	## to be stored, known to be `stored`, and leave in `bits` the word to
+	## store: the value's integer when the array is still Int32 after them
+	## (the module's header, `INT32 ITEMS ARE INTEGERS`), else its bits. They
+	## lower the kind where the value doesn't fit it (`Heap.lower_kind`, which
+	## makes an Int32 array's items doubles first). `label` starts their
+	## labels' names. They change `rcx`, `rdx`, `xmm0` and `xmm1`, so `bits`
+	## may be neither `rcx` nor `rdx`.
 	kind_kept_items : {
 		bits : X86.Register,
 		stored : Heap.ItemStored,
@@ -219,58 +241,76 @@ Heap :: [].{
 		place = Heap.element_kind_place
 		kept = "${label}_kind_kept"
 		lowered = "${label}_kind_lowered"
-		not_int32 = "${label}_kind_not_int32"
-		to_values = "${label}_kind_values"
-		# A whole number of 32 bits, not -0, which every kind holds: the
-		# double made back from its 32-bit integer has its bits (a value that
-		# is no number is a NaN to `cvttsd2si`, as `X86.Cvttsd2si32` says).
-		int32_tested = [
+		numbers = "${label}_kind_numbers"
+		number = "${label}_kind_number"
+		# A whole number of 32 bits, not -0: the double made back from its
+		# 32-bit integer has its bits (a value that is no number is a NaN to
+		# `cvttsd2si`, as `X86.Cvttsd2si32` says). It is stored as that
+		# integer, sign-extended to 64 bits.
+		int32_stored = |missed| [
 			Emit.to_xmm(Xmm0, bits),
 			Instruction(Cvttsd2si32({ to: Rcx, from: Xmm0 })),
 			Instruction(Cvtsi2sd32({ to: Xmm1, from: Rcx })),
 			Instruction(MovqFromXmm({ to: Rdx, from: Xmm1 })),
 			Emit.cmp(Rdx, bits),
-			Emit.jcc(E, kept),
-			Emit.mark(not_int32),
+			Emit.jcc(Ne, missed),
+			Instruction(Movsxd({ to: bits, from: Rcx })),
+			Emit.jmp(kept),
 		]
 		match stored {
+			# Only an array of numbers the lowering knows takes it, which
+			# starts at Numbers, so it is never Int32 (Lowering's
+			# `item_stored`).
 			InKind => []
-			NotNumber => [Emit.imm(Rdx, Heap.element_code(Values)), Emit.byte_store(place, Dl)]
+			NotNumber =>
+				[
+					Emit.byte_load(Rdx, place),
+					Emit.cmp_imm(Rdx, Heap.element_code(Values)),
+					Emit.jcc(E, kept),
+					Emit.imm(Rdx, Heap.element_code(Values)),
+					Emit.call(Heap.lower_kind),
+					Emit.mark(kept),
+				]
 			Number =>
 				[
 					Emit.byte_load(Rdx, place),
 					Emit.cmp_imm(Rdx, Heap.element_code(Int32)),
 					Emit.jcc(Ne, kept),
 				]
-					.concat(int32_tested)
+					.concat(int32_stored(lowered))
 					.concat([
+						Emit.mark(lowered),
 						Emit.imm(Rdx, Heap.element_code(Numbers)),
-						Emit.byte_store(place, Dl),
+						Emit.call(Heap.lower_kind),
 						Emit.mark(kept),
 					])
-			# An Int32 item fits any kind, so it is tested first, with no load
-			# of the header: a whole number, the commonest item the SAT race
-			# stores, takes 6 instructions. Then Values holds any item, a
-			# number keeps Numbers or lowers Int32 to it, and any other value
-			# lowers either to Values.
+			# Values holds any item, with no test; an Int32 array takes a whole
+			# number of 32 bits as its integer; a number keeps Numbers or lowers
+			# Int32 to it, and any other value lowers either to Values.
 			Value =>
-				int32_tested
+				[
+					Emit.byte_load(Rdx, place),
+					Emit.cmp_imm(Rdx, Heap.element_code(Values)),
+					Emit.jcc(E, kept),
+					Emit.cmp_imm(Rdx, Heap.element_code(Int32)),
+					Emit.jcc(Ne, numbers),
+				]
+					.concat(int32_stored(numbers))
 					.concat([
-						Emit.byte_load(Rdx, place),
-						Emit.cmp_imm(Rdx, Heap.element_code(Values)),
-						Emit.jcc(E, kept),
+						Emit.mark(numbers),
 						Emit.mov(Rcx, bits),
 						Emit.shr(Rcx, Boxing.tag_shift),
 						Emit.cmp_imm(Rcx, Boxing.first_tag),
-						Emit.jcc(Ae, to_values),
+						Emit.jcc(B, number),
+						Emit.imm(Rdx, Heap.element_code(Values)),
+						Emit.jmp(lowered),
+						Emit.mark(number),
+						Emit.byte_load(Rdx, place),
 						Emit.cmp_imm(Rdx, Heap.element_code(Numbers)),
 						Emit.jcc(E, kept),
 						Emit.imm(Rdx, Heap.element_code(Numbers)),
-						Emit.jmp(lowered),
-						Emit.mark(to_values),
-						Emit.imm(Rdx, Heap.element_code(Values)),
 						Emit.mark(lowered),
-						Emit.byte_store(place, Dl),
+						Emit.call(Heap.lower_kind),
 						Emit.mark(kept),
 					])
 		}
@@ -278,9 +318,53 @@ Heap :: [].{
 
 	## The routine that keeps the element kind of the array whose record's
 	## address is in `rdi` true of the value in `rsi`, as
-	## `Heap.kind_kept_items` does. It keeps every register.
+	## `Heap.kind_kept_items` does, `rsi` then the word to store. It keeps
+	## every other register.
 	keep_item_kind : Str
 	keep_item_kind = "runtime_keep_item_kind"
+
+	## The routine that lowers the element kind of the array whose record's
+	## address is in `rdi` to the code in `dl` (Numbers' or Values'), its
+	## items made doubles first when it is Int32. It keeps every register.
+	lower_kind : Str
+	lower_kind = "runtime_lower_element_kind"
+
+	## The routine that makes the items of the array in `rdi`, boxed or its
+	## record's address, values as every routine reads them: an Int32 array
+	## is lowered to Numbers, its items made doubles, and any other is left
+	## as it is. It keeps every register. A routine that reads an array's
+	## items as values, and isn't taught an Int32 array's integers, calls it
+	## first (`Heap.values_read_items`).
+	values_read : Str
+	values_read = "runtime_items_values_read"
+
+	## The statements that call `Heap.values_read` of the array in `reg`,
+	## keeping every register.
+	values_read_items : X86.Register -> List(Assembly.Statement)
+	values_read_items = |reg|
+		match reg {
+			Rdi => [Emit.call(Heap.values_read)]
+			_ => [Emit.save(Rdi), Emit.mov(Rdi, reg), Emit.call(Heap.values_read), Emit.restore(Rdi)]
+		}
+
+	## The statements that make the item in `reg`, just read from the array
+	## whose record's address is in `record`, the value it holds: its integer
+	## made a double when the array is Int32. `label` names their way past.
+	## They change `scratch` and `xmm0`.
+	item_value_items : {
+		reg : X86.Register,
+		record : X86.Register,
+		scratch : X86.Register,
+		label : Str,
+	} -> List(Assembly.Statement)
+	item_value_items = |{ reg, record, scratch, label }| [
+		Emit.byte_load(scratch, Emit.mem(record, -2)),
+		Emit.cmp_imm(scratch, Heap.element_code(Int32)),
+		Emit.jcc(Ne, label),
+		Instruction(Cvtsi2sd({ to: Xmm0, from: reg })),
+		Instruction(MovqFromXmm({ to: reg, from: Xmm0 })),
+		Emit.mark(label),
+	]
 
 	## The routine that gives the array whose boxed bits are in `rax`, its
 	## items just made, the element kind they hold: Int32 when each is a whole
@@ -527,6 +611,8 @@ Heap :: [].{
 	items = [
 		entry_items,
 		keep_item_kind_items,
+		lower_kind_items,
+		values_read_routine_items,
 		find_element_kind_items,
 		allocate_items,
 		take_pages_items,
@@ -842,7 +928,8 @@ threshold_items = [
 ]
 
 ## `runtime_keep_item_kind`: `Heap.kind_kept_items` of the record in `rdi`
-## and the value in `rsi`, with the registers it changes saved around it.
+## and the value in `rsi`, with the registers it changes but `rsi` saved
+## around it.
 keep_item_kind_items : List(Assembly.Statement)
 keep_item_kind_items =
 	[
@@ -871,33 +958,112 @@ keep_item_kind_items =
 			Emit.ret,
 		])
 
-## `runtime_find_element_kind`: the kind set to Int32, then kept true of
-## each item in turn, `r8` the item's address and `r9` the items left.
+## `runtime_lower_element_kind`: an Int32 array's items, from its items'
+## address to its length, each made the double of its integer in place,
+## then the code in `dl` stored; any other array's code stored alone.
+lower_kind_items : List(Assembly.Statement)
+lower_kind_items = [
+	Emit.mark(Heap.lower_kind),
+	Emit.save(Rcx),
+	Emit.save(R8),
+	Emit.save(Rax),
+	Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+	Emit.save(Rax),
+	Emit.byte_load(Rcx, Heap.element_kind_place),
+	Emit.cmp_imm(Rcx, Heap.element_code(Int32)),
+	Emit.jcc(Ne, "runtime_lower_element_kind_stored"),
+	Emit.load(Rcx, Emit.mem(Rdi, 0)),
+	Emit.load(R8, Emit.mem(Rdi, 16)),
+	Emit.mark("runtime_lower_element_kind_item"),
+	Emit.test(Rcx, Rcx),
+	Emit.jcc(E, "runtime_lower_element_kind_stored"),
+	Emit.load(Rax, Emit.mem(R8, 0)),
+	Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+	Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+	Emit.store(Emit.mem(R8, 0), Rax),
+	Emit.plus_imm(R8, 8),
+	Emit.minus_imm(Rcx, 1),
+	Emit.jmp("runtime_lower_element_kind_item"),
+	Emit.mark("runtime_lower_element_kind_stored"),
+	Emit.byte_store(Heap.element_kind_place, Dl),
+	Emit.restore(Rax),
+	Emit.to_xmm(Xmm0, Rax),
+	Emit.restore(Rax),
+	Emit.restore(R8),
+	Emit.restore(Rcx),
+	Emit.ret,
+]
+
+## `runtime_items_values_read`: the array in `rdi` lowered to Numbers when
+## its record says Int32 (`Heap.values_read`).
+values_read_routine_items : List(Assembly.Statement)
+values_read_routine_items = [
+	Emit.mark(Heap.values_read),
+	Emit.save(Rdi),
+	Emit.save(Rdx),
+]
+	.concat(RuntimeBuilders.unboxed_items(Rdi))
+	.concat([
+		Emit.byte_load(Rdx, Heap.element_kind_place),
+		Emit.cmp_imm(Rdx, Heap.element_code(Int32)),
+		Emit.jcc(Ne, "runtime_items_values_read_done"),
+		Emit.imm(Rdx, Heap.element_code(Numbers)),
+		Emit.call(Heap.lower_kind),
+		Emit.mark("runtime_items_values_read_done"),
+		Emit.restore(Rdx),
+		Emit.restore(Rdi),
+		Emit.ret,
+	])
+
+## `runtime_find_element_kind`: the kind each item allows, Int32 first,
+## found in one walk (`r8` the item's address, `r9` the items left, `rdx`
+## the kind so far), then stored; an Int32 array's items are made their
+## integers in a second walk.
 find_element_kind_items : List(Assembly.Statement)
 find_element_kind_items =
 	[
 		[Emit.mark(Heap.find_element_kind), Emit.mov(Rdi, Rax)],
 		RuntimeBuilders.unboxed_items(Rdi),
 		[
-			Emit.imm(Rcx, Heap.element_code(Int32)),
-			Emit.byte_store(Heap.element_kind_place, Cl),
+			Emit.imm(Rdx, Heap.element_code(Int32)),
 			Emit.load(R8, Emit.mem(Rdi, 16)),
 			Emit.load(R9, Emit.mem(Rdi, 0)),
 			Emit.mark("runtime_find_element_kind_item"),
 			Emit.test(R9, R9),
 			Emit.jcc(E, "runtime_find_element_kind_found"),
 			Emit.load(Rsi, Emit.mem(R8, 0)),
-		],
-		Heap.kind_kept_items({
-			bits: Rsi,
-			stored: Value,
-			label: Heap.find_element_kind,
-		}),
-		[
+			Emit.to_xmm(Xmm0, Rsi),
+			Instruction(Cvttsd2si32({ to: Rcx, from: Xmm0 })),
+			Instruction(Cvtsi2sd32({ to: Xmm1, from: Rcx })),
+			Instruction(MovqFromXmm({ to: Rcx, from: Xmm1 })),
+			Emit.cmp(Rcx, Rsi),
+			Emit.jcc(E, "runtime_find_element_kind_next"),
+			Emit.shr(Rsi, Boxing.tag_shift),
+			Emit.cmp_imm(Rsi, Boxing.first_tag),
+			Emit.jcc(Ae, "runtime_find_element_kind_values"),
+			Emit.imm(Rdx, Heap.element_code(Numbers)),
+			Emit.mark("runtime_find_element_kind_next"),
 			Emit.plus_imm(R8, 8),
 			Emit.minus_imm(R9, 1),
 			Emit.jmp("runtime_find_element_kind_item"),
+			Emit.mark("runtime_find_element_kind_values"),
+			Emit.imm(Rdx, Heap.element_code(Values)),
 			Emit.mark("runtime_find_element_kind_found"),
+			Emit.byte_store(Heap.element_kind_place, Dl),
+			Emit.cmp_imm(Rdx, Heap.element_code(Int32)),
+			Emit.jcc(Ne, "runtime_find_element_kind_done"),
+			Emit.load(R8, Emit.mem(Rdi, 16)),
+			Emit.load(R9, Emit.mem(Rdi, 0)),
+			Emit.mark("runtime_find_element_kind_integer"),
+			Emit.test(R9, R9),
+			Emit.jcc(E, "runtime_find_element_kind_done"),
+			Instruction(MovsdLoad({ to: Xmm0, from: Emit.mem(R8, 0) })),
+			Instruction(Cvttsd2si({ to: Rsi, from: Xmm0 })),
+			Emit.store(Emit.mem(R8, 0), Rsi),
+			Emit.plus_imm(R8, 8),
+			Emit.minus_imm(R9, 1),
+			Emit.jmp("runtime_find_element_kind_integer"),
+			Emit.mark("runtime_find_element_kind_done"),
 			Emit.ret,
 		],
 	].join()
@@ -1842,9 +2008,9 @@ page_mark_items = [
 ## `rdi` bytes with its header and at most the block size. The block's
 ## first byte past the header and its last byte must each find the block
 ## by `Heap.block_start`. It counts the block, its bytes asked and its
-## block size. An Int32 or a Numbers array's items, from its items' address
-## to its length, must each be a number, and an Int32 array's a whole
-## number of 32 bits that isn't -0. It changes `rax`, `rcx`, `rdx`, `rsi`,
+## block size. A Numbers array's items, from its items' address to its
+## length, must each be a number, and an Int32 array's each a 32-bit
+## integer sign-extended to 64 bits. It changes `rax`, `rcx`, `rdx`, `rsi`,
 ## `rdi`, `xmm0` and `xmm1`.
 block_check_items : List(Assembly.Statement)
 block_check_items = [
@@ -1860,16 +2026,16 @@ block_check_items = [
 		Emit.test(Rcx, Rcx),
 		Emit.jcc(E, "runtime_heap_block_checked"),
 		Emit.load(Rdx, Emit.mem(Rdi, 0)),
+		Emit.cmp_imm(Rax, Heap.element_code(Int32)),
+		Emit.jcc(E, "runtime_heap_block_integer"),
 		Emit.mov(Rsi, Rdx),
 		Emit.shr(Rsi, Boxing.tag_shift),
 		Emit.cmp_imm(Rsi, Boxing.first_tag),
 		Emit.jcc(Ae, "runtime_heap_bad_element"),
-		Emit.cmp_imm(Rax, Heap.element_code(Int32)),
-		Emit.jcc(Ne, "runtime_heap_block_next"),
-		Emit.to_xmm(Xmm0, Rdx),
-		Instruction(Cvttsd2si32({ to: Rsi, from: Xmm0 })),
-		Instruction(Cvtsi2sd32({ to: Xmm1, from: Rsi })),
-		Instruction(MovqFromXmm({ to: Rsi, from: Xmm1 })),
+		Emit.jmp("runtime_heap_block_next"),
+		# An Int32 array's item is a 32-bit integer sign-extended to 64 bits.
+		Emit.mark("runtime_heap_block_integer"),
+		Instruction(Movsxd({ to: Rsi, from: Rdx })),
 		Emit.cmp(Rsi, Rdx),
 		Emit.jcc(Ne, "runtime_heap_bad_element"),
 		Emit.mark("runtime_heap_block_next"),

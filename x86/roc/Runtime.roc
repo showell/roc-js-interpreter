@@ -1840,8 +1840,9 @@ container_items = {
 			Emit.store(Emit.mem(Rdi, 0), Rcx),
 		])
 		.concat(item_address_items)
+		.append(Emit.load(Rax, Emit.mem(R8, 0)))
+		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: "runtime_pop_read" }))
 		.concat([
-			Emit.load(Rax, Emit.mem(R8, 0)),
 			Emit.ret,
 			Emit.mark("runtime_not_an_array"),
 		])
@@ -1870,8 +1871,9 @@ container_items = {
 			Emit.jcc(Ae, "runtime_get_undefined"),
 		])
 		.concat(item_address_items)
+		.append(Emit.load(Rax, Emit.mem(R8, 0)))
+		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: "runtime_get_index_read" }))
 		.concat([
-			Emit.load(Rax, Emit.mem(R8, 0)),
 			Emit.ret,
 			Emit.mark("runtime_get_index_string"),
 		])
@@ -1955,7 +1957,7 @@ container_items = {
 		.concat([
 			Emit.mov(Rsi, Rdx),
 			Emit.call(Heap.keep_item_kind),
-			Emit.store(Emit.mem(R8, 0), Rdx),
+			Emit.store(Emit.mem(R8, 0), Rsi),
 			Emit.ret,
 			Emit.mark("runtime_set_index_append"),
 			Emit.mov(Rsi, Rdx),
@@ -2098,8 +2100,9 @@ loop_items = {
 			Emit.jcc(Ae, "runtime_next_item_none"),
 		])
 		.concat(item_address_items)
+		.append(Emit.load(Rax, Emit.mem(R8, 0)))
+		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rdx, label: "runtime_next_item_read" }))
 		.concat([
-			Emit.load(Rax, Emit.mem(R8, 0)),
 			Emit.imm(Rdx, 1),
 			Emit.mark("runtime_next_item_place"),
 			Instruction(Cvtsi2sd({ to: Xmm0, from: R11 })),
