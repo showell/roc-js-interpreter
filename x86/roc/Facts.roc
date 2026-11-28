@@ -176,7 +176,7 @@ code_lines_of = |analysis, { facts, index }| {
 				"exit",
 				at.to_str(),
 				"copies=${copies_text(exit.copies)}",
-				"dead=${places_text(exit.dead)}",
+				"dead=${places_text(exit.dead_slots)}",
 			]),
 	)
 	fast = sorted_pairs(facts.versions.fast).map(
