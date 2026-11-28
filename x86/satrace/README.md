@@ -78,6 +78,8 @@ Every contestant is one process a run that makes the same instances in memory an
 
 The checks outside the times (node's DIMACS text, the twin's, plus_sat's) run before the race and don't count.
 
+**Open (2026-11-28): the twin's own instance building is far too slow to race yet.** `SatTwin small dimacs`, which only makes the instances, takes 9.1 s, and `SatTwin race dimacs` 131 s, against node's 0.6 s for the whole small solve; the twin's small solve takes 4.5 to 6.3 s. Some list or Dict in the generator is still copied on every update. Until that is found, the twin's times measure our driver, not rocsat.
+
 ## The race (PRELIMINARY)
 
 One run of each, 2026-11-27, master 5b85772 plus this lane, niced, on the shared 2-core box with other lanes compiling (load average 2.17 before, 2.58 after). These are wall times of a busy box; run it again on a quiet one before reading much into them.
