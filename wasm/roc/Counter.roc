@@ -21,8 +21,8 @@
 ## - after an `else`, where a zero test lands;
 ## - after an `end`, where a `br` to a `block` lands, and where an `if`
 ##   with no `else` goes on when its test is zero;
-## - after a `br_if`, which falls through when its test is zero;
-## - after a `br`, a `br_table`, a `return` and an `unreachable`, which
+## - after a `BrIf`, which falls through when its test is zero;
+## - after a `br`, a `BrTable`, a `return` and an `unreachable`, which
 ##   never fall through: what follows them is reached only by a label, so
 ##   it is a block of its own (most often one no way reaches, whose counter
 ##   never runs).
@@ -46,14 +46,23 @@ Counter :: [].{
 
 	## The module with every function's blocks counted into a new exported
 	## global, `counted`.
-	counted : Wasm.Module -> Wasm.Module
-	counted = |wasm| {
+	counted_module : Wasm.Module -> Wasm.Module
+	counted_module = |wasm| {
 		global = wasm.globals.len()
+		total = {
+			value_type: I64,
+			mutability: Mutable,
+			init: I64Const(0),
+		}
+		count_into = |function| {
+			..function,
+			instructions: counted_body(function.instructions, global),
+		}
 		{
 			..wasm,
-			globals: wasm.globals.append({ value_type: I64, mutability: Mutable, init: I64Const(0) }),
+			globals: wasm.globals.append(total),
 			exports: wasm.exports.append({ name: "counted", target: Global(global) }),
-			functions: wasm.functions.map(|function| { ..function, instructions: counted_body(function.instructions, global) }),
+			functions: wasm.functions.map(count_into),
 		}
 	}
 
@@ -62,7 +71,8 @@ Counter :: [].{
 	counted_body = |instructions, global| {
 		var $out = []
 		for block in blocks_of(instructions) {
-			$out = $out.concat(counter_instructions(global, block.len())).concat(block)
+			counter = counter_instructions(global, block.len())
+			$out = $out.concat(counter).concat(block)
 		}
 		$out
 	}
@@ -110,10 +120,10 @@ counter_instructions = |global, count| [
 #     local.get 0, i32.const 1, i32.sub, local.set 0, br 0, end, end
 #
 # Its blocks start at the entry (`block`, `loop`: 2), after the `loop` (the
-# test, `local.get`, `i32.eqz`, `br_if`: 3), after the `br_if` (the step to
+# test, `local.get`, `i32.eqz`, `BrIf`: 3), after the `BrIf` (the step to
 # its `br`: 5), after the `br` (the loop's `end`: 1) and after that `end`
 # (the block's `end`: 1). Nothing reaches the last two: the loop is left
-# only by the `br_if`, whose label is the `block`'s, so it lands past both
+# only by the `BrIf`, whose label is the `block`'s, so it lands past both
 # `end`s. So N trips run 2 at the entry, 3 at the test N + 1 times and 5 at
 # the step N times: 5 + 8N. wasm/counted.shale holds the same arithmetic at
 # the host, for a loop js-to-wasm makes.
@@ -137,7 +147,15 @@ expect {
 
 # The counted body: each block's counter before it, into global 4.
 expect {
-	body = [I32Const(1), If(Empty), Nop, Else, Nop, End, Nop]
+	body = [
+		I32Const(1),
+		If(Empty),
+		Nop,
+		Else,
+		Nop,
+		End,
+		Nop,
+	]
 	wanted = [
 		GlobalGet(4),
 		I64Const(2),
@@ -168,13 +186,18 @@ expect {
 
 # An empty body has no counter, and a body ending in a block's start has
 # none after it.
-expect Counter.counted_body([], 0).is_empty() and Counter.blocks_of([Nop, Return]).map(|block| block.len()) == [2]
+expect {
+	sizes = Counter.blocks_of([Nop, Return]).map(|block| block.len())
+	Counter.counted_body([], 0).is_empty() and sizes == [2]
+}
 
 # The counted module has one global more, a mutable i64 from 0, exported as
 # `counted` by its index.
 expect {
-	bytes = Wasm.module_bytes(Counter.counted(empty_module))
-	Wasm.hex_text(bytes.drop_first(8)) == "06 06 01 7e 01 42 00 0b 07 0b 01 07 63 6f 75 6e 74 65 64 03 00"
+	bytes = Wasm.module_bytes(Counter.counted_module(empty_module))
+	global_section = "06 06 01 7e 01 42 00 0b"
+	export_section = "07 0b 01 07 63 6f 75 6e 74 65 64 03 00"
+	Wasm.hex_text(bytes.drop_first(8)) == "${global_section} ${export_section}"
 }
 
 ## A module of no parts, for the expects.
@@ -195,4 +218,7 @@ empty_module = {
 ## the expects: an instruction has no equality of its own (an `F64Const`'s
 ## double has none), so a body is held by its bytes, as Lower.roc's are.
 body_bytes : List(Wasm.Instruction) -> List(U8)
-body_bytes = |instructions| Wasm.module_bytes({ ..empty_module, functions: [{ type_index: 0, locals: [], instructions }] })
+body_bytes = |instructions| {
+	function = { type_index: 0, locals: [], instructions }
+	Wasm.module_bytes({ ..empty_module, functions: [function] })
+}

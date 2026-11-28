@@ -56,7 +56,11 @@ Wasm :: [].{
 	}
 
 	## What an export names: a function, a memory or a global, by its index.
-	ExportTarget := [Function(U64), Memory(U64), Global(U64)]
+	ExportTarget := [
+		Function(U64),
+		Memory(U64),
+		Global(U64),
+	]
 
 	Export : { name : Str, target : Wasm.ExportTarget }
 

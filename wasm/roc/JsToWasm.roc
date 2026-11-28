@@ -22,7 +22,7 @@ import Wasm
 main! = |arguments| {
 	match (arguments.get(0), arguments.get(1), arguments.len()) {
 		(Ok(src), _, 1) => write_module!(src, |made| made)
-		(Ok(src), Ok("counted"), 2) => write_module!(src, Counter.counted)
+		(Ok(src), Ok("counted"), 2) => write_module!(src, Counter.counted_module)
 		_ => {
 			echo!("usage: js-to-wasm \"<program>\" [counted]")
 			Err(Exit(2))
@@ -36,7 +36,8 @@ write_module! : Str, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |src, finish| {
 	match Lower.module_of(src) {
 		Ok(made) => {
-			echo!(Wasm.hex_text(Wasm.module_bytes(finish(made))))
+			bytes = Wasm.module_bytes(finish(made))
+			echo!(Wasm.hex_text(bytes))
 			Ok({})
 		}
 		Err(why) => {
