@@ -36,7 +36,10 @@
 ## program as it was when that one is refused (Lowering's
 ## `program_lowering_with`), and it refuses a counted walk whose walked
 ## value isn't known to be an array or a string, which `IterStart` makes an
-## array (`is_counted_start`). So a walk of anything else is lowered as it
+## array (`is_counted_start`). That refusal is found at the first rule for
+## arrays of numbers whose passes settle, and ends every counted lowering
+## at once (Lowering's `inlined_lowering`), so the program is lowered once
+## more, with no walk counted. So a walk of anything else is lowered as it
 ## was, and counting never refuses a program. x86/tests/counted-walks.js
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
@@ -48,7 +51,11 @@ CountedWalks :: [].{
 
 	## A program with its walks counted, how many it counted, and each
 	## code's counted steps, by their places before the count.
-	Counted : { program : Bytecode.Program, walks : U64, steps : List(List(U64)) }
+	Counted : {
+		program : Bytecode.Program,
+		walks : U64,
+		steps : List(List(U64)),
+	}
 
 	## The program with each walk whose `IterStart` sets its slot counted.
 	counted_program : Bytecode.Program -> CountedWalks.Counted
@@ -62,7 +69,11 @@ CountedWalks :: [].{
 			$walks = $walks + done.walks
 			$steps = $steps.append(done.steps)
 		}
-		{ program: { ..program, codes: $codes }, walks: $walks, steps: $steps }
+		{
+			program: { ..program, codes: $codes },
+			walks: $walks,
+			steps: $steps,
+		}
 	}
 
 	## Where the instruction at `place` of a code lies once the code's
@@ -98,7 +109,11 @@ walks_slot = |instruction, slot|
 ## can't keep them steps in line as it was (IndexLowering's
 ## `walk_step_items`), which untags the array once a step where the counted
 ## loop's length and item read untag it twice.
-code_counted : Bytecode.Code -> { code : Bytecode.Code, walks : U64, steps : List(U64) }
+code_counted : Bytecode.Code -> {
+	code : Bytecode.Code,
+	walks : U64,
+	steps : List(U64),
+}
 code_counted = |code| {
 	var $starts = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
@@ -143,7 +158,11 @@ code_counted = |code| {
 	if kept.is_empty() {
 		return { code, walks: 0, steps: [] }
 	}
-	{ code: steps_counted(code, { steps: kept, where_of }), walks: kept.len(), steps: kept }
+	{
+		code: steps_counted(code, { steps: kept, where_of }),
+		walks: kept.len(),
+		steps: kept,
+	}
 }
 
 ## Where the instruction at `place` lies once each of `steps` is counted.
