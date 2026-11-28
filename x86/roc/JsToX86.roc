@@ -37,6 +37,7 @@ import InstructionTable
 import Jumps
 import Lowering
 import Moves
+import Remarks
 import RuntimeCode
 import X86
 

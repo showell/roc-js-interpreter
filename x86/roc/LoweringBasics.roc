@@ -17,6 +17,7 @@ import Assembly
 import Boxing
 import Emit
 import ObjectTable
+import Remarks
 import Runtime
 import X86
 
@@ -543,16 +544,17 @@ LoweringBasics :: [].{
 			}
 		}
 
+	## A function's label, the counter's too (`Remarks.function_label`).
 	code_label : U64 -> Str
-	code_label = |index| "code_${index.to_str()}"
+	code_label = |index| Remarks.function_label(index)
 
 	## The entry of a call through a value, whose count of arguments is in `rcx`.
 	value_label : U64 -> Str
-	value_label = |index| "code_${index.to_str()}_value"
+	value_label = |index| "${LoweringBasics.code_label(index)}_value"
 
 	## Where both entries meet, once the parameters are in their slots.
 	start_label : U64 -> Str
-	start_label = |index| "code_${index.to_str()}_start"
+	start_label = |index| "${LoweringBasics.code_label(index)}_start"
 
 	## The closure record of a function known before the program runs.
 	closure_label : U64 -> Str
@@ -562,9 +564,10 @@ LoweringBasics :: [].{
 	function_text_label : U64 -> Str
 	function_text_label = |index| "function_text_${index.to_str()}"
 
-	## The label of an instruction of the code being lowered.
+	## The label of an instruction of the code being lowered, the counter's
+	## too (`Remarks.instruction_label`).
 	place_label : LoweringBasics.Context, U64 -> Str
-	place_label = |context, at| "code_${context.index.to_str()}_${at.to_str()}"
+	place_label = |context, at| Remarks.instruction_label(context.index, at)
 
 	slot_place : U64 -> X86.Mem
 	slot_place = |slot| Based({

@@ -1,0 +1,876 @@
+## This module holds the types of the compiler's optimization remarks, and
+## only the types and their text form: no pass makes a remark yet. A remark
+## is one record of what one pass did, or didn't, at one place of the
+## program, as data; a readable report, and the golden files the gate holds,
+## are made from the records, one line a remark (`line_of`, `remark_of` to
+## read one back, and `text_of` for a golden's whole text).
+##
+## **WHAT A REMARK SAYS.** Its place (`Place`: the function, the bytecode
+## instruction, the JavaScript line where the instruction has one, and
+## whether it lies in an inlined body), what the pass would change there and
+## how it came out (`Act`), how many static instructions the change takes
+## out or would have (`saved`), the budget a refusal by budget weighed
+## (`budget`), and the counter's dynamic count for the place (`count`),
+## joined after the run. Cycles and bytes are the report's to work out, not
+## a remark's.
+##
+## **WHY EACH CHOICE.**
+##
+## - **An outcome is `Applied(how)`, `Declined(reason)` or
+##   `Missed(reason)`.** `Missed` is a fact lacking: the pass couldn't prove
+##   the change safe. `Declined` is a change proved safe and refused by
+##   policy, budget or cost. The two are apart because they ask for
+##   different work: a miss asks for a stronger analysis, a decline for a
+##   different policy. So a program with a `try` is a miss (a throw's
+##   landing can't be proved safe), and Inlining's leaf rule a decline (a
+##   call could be inlined safely; the budget refuses cascades).
+## - **The reasons are per pass, and a pass's change and its outcome travel
+##   together** (`Act`: one tag a pass, each with its own subject and an
+##   `Outcome(applied, declined, missed)` of its own tags), so a bounds
+##   check can't carry an inlining reason. `Pass` is the act's tag without
+##   its payload, for filtering and ordering.
+## - **Only tags a pass can produce.** A tag nothing produces is a quiet
+##   lie, so a fine tag comes in only when the walk records why. The bounds
+##   checks' unions are what IndexLowering can tell today (below). **The
+##   other passes' unions are sketched; each pass's lane trims its union to
+##   what it produces.**
+## - **Reasons are tags with no payload, never text.** A tag's spelling is
+##   one `match` (`bounds_missed_word` and its kin), exhaustive, so a new tag
+##   can't go without a word; each union's `all_` list is what a word is read
+##   back by, and an expect holds every listed tag to a round trip and every
+##   word to being one tag's. **The gap:** Roc can't count a union's tags, so
+##   no expect sees a tag left out of its `all_` list; such a tag writes and
+##   doesn't read back. Keep each `all_` list beside its `match`. Numbers a
+##   reason weighs (a budget's used and most) are the remark's `budget`,
+##   apart from the tag.
+## - **A place's label is the counter's**, `code_<f>_<n>` for a bytecode
+##   instruction and `code_<f>` for a whole function (Registers and
+##   FrameValues decide per function and per frame place), which is how
+##   `x86/cost.shale counted=1` names its counts, so the join after the run
+##   is a lookup by label. The rule's one home is here
+##   (`instruction_label`, `function_label`): LoweringBasics' `place_label`
+##   and `code_label` call them, so the labels the code marks and the
+##   remarks' can't drift apart. A label is made from the place, never
+##   stored beside it.
+## - **The JavaScript line comes from the instruction**, where the bytecode
+##   gives one: `GetIndex(Ast.Where)` and `SetIndex(Ast.Where)` carry their
+##   line and column, which the bounds checks need; an instruction with no
+##   `Where`, and a function's whole, are `Unknown`, written `-`.
+## - **An inlined place says so** (`inlined`: `Direct`, or `From(callee)`):
+##   the bytecode index is the inlined program's, which the labels use, but
+##   the line is the callee's. Every place is `Direct` until Inlining is
+##   threaded; the field is in the text now so the goldens' format won't
+##   change then.
+## - **The text is nine fields, always all of them, one space apart, in a
+##   fixed order**: the pass, the label, the line, `direct` or `from:<f>`,
+##   the subject, the outcome, `saved=`, `budget=` and `count=`. A field with
+##   nothing to say is `-`, so every line has the same shape and the columns
+##   line up for a diff. Words are lowercase with `-`; a subject's number
+##   follows a `:` (`inline-call:5`, `promote:472`), and so does an outcome's
+##   tag (`applied:by-kind`, `missed:no-proof`).
+## - **A golden is sorted** (`text_of`): by the function, then the place (a
+##   function's whole before its instructions, the instructions by index),
+##   then the pass in `all_passes`' order, so reordering the passes leaves a
+##   golden alone.
+## - **The count is `Uncounted` until the join**, written `count=-`, so a
+##   golden can hold the remarks alone or the joined remarks; the counter's
+##   runs are deterministic, so either diffs well.
+##
+## **THE BOUNDS CHECKS.** An item read or write in line (IndexLowering's
+## `item_address_items`) has three tests, each a `BoundsCheck`: the
+## receiver's tag (`ArrayTag`), the index a whole number (`Whole`: the
+## number test and the round trip through an integer) and the index below
+## the length (`InRange`). At the site IndexLowering knows the kinds, the
+## stack places' origins and `Checks`, and nothing of where a proof came
+## from or why one went:
+##
+## - applied `ByKind`: the receiver an `Array` (`ArrayTag`), the index an
+##   `Integer` (`Whole`); applied `ByProof`: `Checks` says it was proved
+##   (`Whole` by a slot proved whole, `InRange` by an earlier read of an
+##   array of numbers or a fused `i < a.length`, which `Checked` doesn't tell
+##   apart);
+## - missed `ReceiverNotArray` and `IndexNotNumber`: a `Value`, so the test
+##   stays; `KindsUntested`: no fast way at all (`Untested`);
+##   `ReceiverNotFromSlot` and `IndexNotFromSlot`: the stack place came from
+##   no slot, so no proof could name it; `NoProof`: from slots, and nothing
+##   proved it. Finer misses (forgotten at a meeting, a slot written since,
+##   a test whose index may be negative) wait for `Checked` to keep why;
+## - declined: none. IndexLowering skips every test it has a proof for.
+Remarks :: [].{
+	Remark : {
+		place : Remarks.Place,
+		act : Remarks.Act,
+		saved : U64,
+		budget : Remarks.Budget,
+		count : Remarks.Count,
+	}
+
+	## Where a remark is: the function's index in the program's codes, the
+	## bytecode instruction (or the function as a whole), the JavaScript line
+	## and column the instruction came from, where it has one, and the callee
+	## whose body it is when it was inlined.
+	Place : {
+		function : U64,
+		at : [Instruction(U64), Function],
+		source : Remarks.Source,
+		inlined : [Direct, From(U64)],
+	}
+
+	Source : [At({ line : U64, column : U64 }), Unknown]
+
+	## The budget a refusal weighed: what the change would use, and the most
+	## the rule allows. `NoBudget` for every other remark.
+	Budget : [Budget({ used : U64, most : U64 }), NoBudget]
+
+	## The counter's dynamic count for the place, joined after the run.
+	Count : [Counted(U64), Uncounted]
+
+	Outcome(applied, declined, missed) : [Applied(applied), Declined(declined), Missed(missed)]
+
+	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening]
+
+	## What a pass would change at the place, and how it came out.
+	Act : [
+		## An item read's or write's test, taken out or kept.
+		Bounds({ check : Remarks.BoundsCheck, outcome : Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed) }),
+		## A direct call of the function `callee`, put in line or not.
+		Inlining({ callee : U64, outcome : Remarks.Outcome(Remarks.InliningApplied, Remarks.InliningDeclined, Remarks.InliningMissed) }),
+		## A loop's array or field fact, kept out of its trips or not.
+		Invariants({ kept : Remarks.Kept, outcome : Remarks.Outcome(Remarks.InvariantsApplied, Remarks.InvariantsDeclined, Remarks.InvariantsMissed) }),
+		## A frame place's load made a move, or its store dropped.
+		FrameValues({ trim : Remarks.Trim, outcome : Remarks.Outcome(Remarks.FrameApplied, Remarks.FrameDeclined, Remarks.FrameMissed) }),
+		## The frame place at `rbp - offset` kept in a register.
+		Registers({ offset : U64, outcome : Remarks.Outcome(Remarks.RegistersApplied, Remarks.RegistersDeclined, Remarks.RegistersMissed) }),
+		## A slot's kind kept at a loop's head, not widened.
+		Widening({ slot : U64, outcome : Remarks.Outcome(Remarks.WideningApplied, Remarks.WideningDeclined, Remarks.WideningMissed) }),
+	]
+
+	## IndexLowering's three tests (`item_address_items`).
+	BoundsCheck : [ArrayTag, Whole, InRange]
+
+	## A test left out because of the kinds, or because `Checks` proved it.
+	BoundsApplied : [ByKind, ByProof]
+
+	## IndexLowering skips every test it has a proof for.
+	BoundsDeclined : []
+
+	BoundsMissed : [
+		## The receiver is a `Value`, not a known array.
+		ReceiverNotArray,
+		## The index is a `Value`, so its number test stays.
+		IndexNotNumber,
+		## The kinds take no fast way (`Untested`): the runtime's routine.
+		KindsUntested,
+		## The receiver's stack place came from no slot (`Origin` not `Local`).
+		ReceiverNotFromSlot,
+		## The index's stack place came from no slot.
+		IndexNotFromSlot,
+		## Both from slots, and nothing in the run proved it.
+		NoProof,
+	]
+
+	# The unions below are sketched; each pass's lane trims its union to
+	# what it produces.
+
+	## Within the caller's share of growth, or past it as a small leaf
+	## (`always_leaf_instructions`).
+	InliningApplied : [WithinShare, SmallLeaf]
+
+	InliningDeclined : [
+		## The callee calls, loops or recurses (`leaf_effect`).
+		CalleeNotLeaf,
+		## Past `most_leaf_instructions`.
+		CalleeTooBig,
+		## The call isn't inside a loop of the caller.
+		CallNotInLoop,
+		## Past the caller's share of growth (`most_growth_percent`, `least_growth_instructions`).
+		OverGrowthShare,
+		## Past `most_growth_instructions`.
+		OverGrowthCap,
+	]
+
+	InliningMissed : [
+		ProgramHasTry,
+		CalleeCaptures,
+		CalleeMakesCell,
+		ArgumentsPacked,
+		ParameterCountDiffers,
+		ReturnLeavesMore,
+		ArgumentsNotStraight,
+		JumpIntoArguments,
+	]
+
+	## A planned loop's fact: an array's three, or a field's address.
+	Kept : [KeptArray({ slot : U64 }), KeptField({ slot : U64, entry : U64 })]
+
+	## The facts' loads placed before the head (`preheader_items`).
+	InvariantsApplied : [AtPreheader]
+
+	InvariantsDeclined : [
+		## A planned loop around it keeps it already.
+		KeptByOuterLoop,
+	]
+
+	InvariantsMissed : [
+		LoopWritesSlot,
+		InstructionMayChangeFacts,
+		JumpEntersMidLoop,
+		JumpLeavesBackwards,
+		VersionedGenericCopy,
+		HeadReachedFromBefore,
+		KindNotArrayOrObject,
+	]
+
+	## FrameValues' two trims of the frame place at `rbp - offset`.
+	Trim : [ForwardLoad({ offset : U64 }), DropStore({ offset : U64 })]
+
+	## The trim made; the `Trim` says which.
+	FrameApplied : [Trimmed]
+
+	FrameDeclined : []
+
+	FrameMissed : [
+		ProgramHasTry,
+		FrameAddressTaken,
+		PlaceNotTracked,
+		LabelReachedFromOutside,
+	]
+
+	## Chosen as an innermost loop's carried place, or by its count of moves.
+	RegistersApplied : [LoopCarried, Busiest]
+
+	RegistersDeclined : [
+		## Not among the four busiest places.
+		NotBusyEnough,
+		## The function has no loop and calls a function of the program.
+		NoLoopAndCalls,
+	]
+
+	RegistersMissed : [
+		ProgramHasTry,
+		PlaceNotPlainMove,
+		RbpNamedOtherwise,
+	]
+
+	## The kind settled as it was, or an `Integer`'s range at a threshold.
+	WideningApplied : [Settled, AtThreshold]
+
+	WideningDeclined : [
+		## Past `most_widenings`: the program is refused.
+		WideningsExhausted,
+		## Past `most_threshold_walks`: widened straight to ±2^53.
+		ThresholdWalksExhausted,
+	]
+
+	WideningMissed : [
+		ProgramHasTry,
+		MetOtherKind,
+		RangeGrewPastThresholds,
+		ComparedWithDouble,
+		CapturedInCell,
+	]
+
+	## The pass a remark is of.
+	pass : Remarks.Remark -> Remarks.Pass
+	pass = |remark|
+		match remark.act {
+			Bounds(_) => Bounds
+			Inlining(_) => Inlining
+			Invariants(_) => Invariants
+			FrameValues(_) => FrameValues
+			Registers(_) => Registers
+			Widening(_) => Widening
+		}
+
+	## The label of function `function`'s code, as the code marks it and
+	## the counter names it.
+	function_label : U64 -> Str
+	function_label = |function| "code_${function.to_str()}"
+
+	## The label of instruction `at` of function `function`'s code.
+	instruction_label : U64, U64 -> Str
+	instruction_label = |function, at| "${Remarks.function_label(function)}_${at.to_str()}"
+
+	## The counter's label for a place (`x86/cost.shale counted=1`).
+	label : Remarks.Place -> Str
+	label = |place|
+		match place.at {
+			Instruction(at) => Remarks.instruction_label(place.function, at)
+			Function => Remarks.function_label(place.function)
+		}
+
+	## A remark as one line of text, with no newline (the header's rule).
+	line_of : Remarks.Remark -> Str
+	line_of = |remark| {
+		(subject, outcome) = act_words(remark.act)
+		source = match remark.place.source {
+			At({ line, column }) => "${line.to_str()}:${column.to_str()}"
+			Unknown => "-"
+		}
+		inlined = match remark.place.inlined {
+			Direct => "direct"
+			From(callee) => "from:${callee.to_str()}"
+		}
+		budget = match remark.budget {
+			Budget({ used, most }) => "${used.to_str()}/${most.to_str()}"
+			NoBudget => "-"
+		}
+		count = match remark.count {
+			Counted(n) => n.to_str()
+			Uncounted => "-"
+		}
+		Str.join_with(
+			[
+				pass_word(Remarks.pass(remark)),
+				Remarks.label(remark.place),
+				source,
+				inlined,
+				subject,
+				outcome,
+				"saved=${remark.saved.to_str()}",
+				"budget=${budget}",
+				"count=${count}",
+			],
+			" ",
+		)
+	}
+
+	## The remark a line holds, as `line_of` writes it.
+	remark_of : Str -> Try(Remarks.Remark, [BadRemark(Str)])
+	remark_of = |text| {
+		bad = Err(BadRemark(text))
+		match text.split_on(" ") {
+			[pass_text, label_text, source_text, inlined_text, subject, outcome, saved_text, budget_text, count_text] => {
+				fields = (
+					place_of(label_text, source_text, inlined_text),
+					act_of(pass_text, subject, outcome),
+					numbered("saved=", saved_text),
+					budget_of(budget_text),
+					count_of(count_text),
+				)
+				match fields {
+					(Ok(place), Ok(act), Ok(saved), Ok(budget), Ok(count)) => Ok({ place, act, saved, budget, count })
+					_ => bad
+				}
+			}
+			_ => bad
+		}
+	}
+
+	## A golden's text: the remarks sorted (the header's rule), a line each,
+	## each ending in a newline.
+	text_of : List(Remarks.Remark) -> Str
+	text_of = |remarks|
+		remarks
+			.sort_with(order)
+			.map(|remark| "${Remarks.line_of(remark)}\n")
+			.fold("", |text, line| "${text}${line}")
+}
+
+# Before, after or the same as `other`, by function, place and pass.
+order : Remarks.Remark, Remarks.Remark -> [Before, Same, After]
+order = |one, other| {
+	key = |remark| {
+		at = match remark.place.at {
+			Function => 0
+			Instruction(n) => n + 1
+		}
+		rank = all_passes.find_first_index(|pass| pass == Remarks.pass(remark)) ?? 0
+		(remark.place.function, at, rank)
+	}
+	(f1, a1, r1) = key(one)
+	(f2, a2, r2) = key(other)
+	compare = |x, y|
+		if x < y {
+			Before
+		} else if x > y {
+			After
+		} else {
+			Same
+		}
+	match compare(f1, f2) {
+		Same => match compare(a1, a2) {
+			Same => compare(r1, r2)
+			by_place => by_place
+		}
+		by_function => by_function
+	}
+}
+
+pass_word : Remarks.Pass -> Str
+pass_word = |pass|
+	match pass {
+		Bounds => "bounds"
+		Inlining => "inlining"
+		Invariants => "invariants"
+		FrameValues => "frame-values"
+		Registers => "registers"
+		Widening => "widening"
+	}
+
+all_passes : List(Remarks.Pass)
+all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening]
+
+# A pass's words for its outcome's tags, and the tags they read back as.
+Words(a, d, m) : {
+	applied : List(a),
+	applied_word : a -> Str,
+	declined : List(d),
+	declined_word : d -> Str,
+	missed : List(m),
+	missed_word : m -> Str,
+}
+
+# An outcome's word, its tag spelled by the pass's own words.
+outcome_word : Remarks.Outcome(a, d, m), Words(a, d, m) -> Str
+outcome_word = |outcome, words|
+	match outcome {
+		Applied(how) => "applied:${(words.applied_word)(how)}"
+		Declined(reason) => "declined:${(words.declined_word)(reason)}"
+		Missed(reason) => "missed:${(words.missed_word)(reason)}"
+	}
+
+# The outcome a word names, its tag read back from the pass's lists.
+outcome_of : Str, Words(a, d, m) -> Try(Remarks.Outcome(a, d, m), [NoWord])
+outcome_of = |text, words|
+	match text.split_on(":") {
+		["applied", word] => tag_of(words.applied, words.applied_word, word).map_ok(|how| Applied(how))
+		["declined", word] => tag_of(words.declined, words.declined_word, word).map_ok(|reason| Declined(reason))
+		["missed", word] => tag_of(words.missed, words.missed_word, word).map_ok(|reason| Missed(reason))
+		_ => Err(NoWord)
+	}
+
+# The tag of `all` whose word is `word`.
+tag_of : List(a), (a -> Str), Str -> Try(a, [NoWord])
+tag_of = |all, word_of, word|
+	all.find_first(|tag| word_of(tag) == word).map_err(|_| NoWord)
+
+# The subject's word and the outcome's word of an act.
+act_words : Remarks.Act -> (Str, Str)
+act_words = |act|
+	match act {
+		Bounds({ check, outcome }) => (check_word(check), outcome_word(outcome, bounds_words))
+		Inlining({ callee, outcome }) => ("inline-call:${callee.to_str()}", outcome_word(outcome, inlining_words))
+		Invariants({ kept, outcome }) => {
+			subject = match kept {
+				KeptArray({ slot }) => "kept-array:${slot.to_str()}"
+				KeptField({ slot, entry }) => "kept-field:${slot.to_str()}:${entry.to_str()}"
+			}
+			(subject, outcome_word(outcome, invariants_words))
+		}
+		FrameValues({ trim, outcome }) => {
+			subject = match trim {
+				ForwardLoad({ offset }) => "forward-load:${offset.to_str()}"
+				DropStore({ offset }) => "drop-store:${offset.to_str()}"
+			}
+			(subject, outcome_word(outcome, frame_words))
+		}
+		Registers({ offset, outcome }) => ("promote:${offset.to_str()}", outcome_word(outcome, registers_words))
+		Widening({ slot, outcome }) => ("keep-kind:${slot.to_str()}", outcome_word(outcome, widening_words))
+	}
+
+# The act a pass's word, a subject and an outcome name.
+act_of : Str, Str, Str -> Try(Remarks.Act, [NoWord])
+act_of = |pass_text, subject, outcome_text| {
+	pass = tag_of(all_passes, pass_word, pass_text)?
+	parts = subject.split_on(":")
+	match (pass, parts) {
+		(Bounds, [word]) => {
+			check = tag_of(all_checks, check_word, word)?
+			outcome = outcome_of(outcome_text, bounds_words)?
+			Ok(Bounds({ check, outcome }))
+		}
+		(Inlining, ["inline-call", callee_text]) => {
+			callee = U64.from_str(callee_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, inlining_words)?
+			Ok(Inlining({ callee, outcome }))
+		}
+		(Invariants, ["kept-array", slot_text]) => {
+			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, invariants_words)?
+			Ok(Invariants({ kept: KeptArray({ slot: slot }), outcome }))
+		}
+		(Invariants, ["kept-field", slot_text, entry_text]) => {
+			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
+			entry = U64.from_str(entry_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, invariants_words)?
+			Ok(Invariants({ kept: KeptField({ slot, entry }), outcome }))
+		}
+		(FrameValues, [trim_word, offset_text]) => {
+			offset = U64.from_str(offset_text).map_err(|_| NoWord)?
+			trim = match trim_word {
+				"forward-load" => Ok(ForwardLoad({ offset: offset }))
+				"drop-store" => Ok(DropStore({ offset: offset }))
+				_ => Err(NoWord)
+			}?
+			outcome = outcome_of(outcome_text, frame_words)?
+			Ok(FrameValues({ trim, outcome }))
+		}
+		(Registers, ["promote", offset_text]) => {
+			offset = U64.from_str(offset_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, registers_words)?
+			Ok(Registers({ offset, outcome }))
+		}
+		(Widening, ["keep-kind", slot_text]) => {
+			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, widening_words)?
+			Ok(Widening({ slot, outcome }))
+		}
+		_ => Err(NoWord)
+	}
+}
+
+# The place a label, a line and an inlining's word name.
+place_of : Str, Str, Str -> Try(Remarks.Place, [NoWord])
+place_of = |label_text, source_text, inlined_text| {
+	source = match source_text.split_on(":") {
+		["-"] => Ok(Unknown)
+		[line_text, column_text] => match (U64.from_str(line_text), U64.from_str(column_text)) {
+			(Ok(line), Ok(column)) => Ok(At({ line, column }))
+			_ => Err(NoWord)
+		}
+		_ => Err(NoWord)
+	}?
+	inlined = match inlined_text.split_on(":") {
+		["direct"] => Ok(Direct)
+		["from", callee_text] => U64.from_str(callee_text).map_ok(|callee| From(callee)).map_err(|_| NoWord)
+		_ => Err(NoWord)
+	}?
+	match label_text.split_on("_") {
+		["code", function_text] => {
+			function = U64.from_str(function_text).map_err(|_| NoWord)?
+			Ok({ function, at: Function, source, inlined })
+		}
+		["code", function_text, at_text] => {
+			function = U64.from_str(function_text).map_err(|_| NoWord)?
+			at = U64.from_str(at_text).map_err(|_| NoWord)?
+			Ok({ function, at: Instruction(at), source, inlined })
+		}
+		_ => Err(NoWord)
+	}
+}
+
+# The number after `key` in `text`.
+numbered : Str, Str -> Try(U64, [NoWord])
+numbered = |key, text|
+	match text.split_on(key) {
+		["", number] => U64.from_str(number).map_err(|_| NoWord)
+		_ => Err(NoWord)
+	}
+
+budget_of : Str -> Try(Remarks.Budget, [NoWord])
+budget_of = |text|
+	match text.split_on("=") {
+		["budget", "-"] => Ok(NoBudget)
+		["budget", numbers] => match numbers.split_on("/") {
+			[used_text, most_text] => match (U64.from_str(used_text), U64.from_str(most_text)) {
+				(Ok(used), Ok(most)) => Ok(Budget({ used, most }))
+				_ => Err(NoWord)
+			}
+			_ => Err(NoWord)
+		}
+		_ => Err(NoWord)
+	}
+
+count_of : Str -> Try(Remarks.Count, [NoWord])
+count_of = |text|
+	match text.split_on("=") {
+		["count", "-"] => Ok(Uncounted)
+		["count", number] => U64.from_str(number).map_ok(|n| Counted(n)).map_err(|_| NoWord)
+		_ => Err(NoWord)
+	}
+
+# The word of a tag no remark can hold (an empty union's).
+never_word : [] -> Str
+never_word = |_| "never"
+
+check_word : Remarks.BoundsCheck -> Str
+check_word = |check|
+	match check {
+		ArrayTag => "array-tag"
+		Whole => "whole"
+		InRange => "in-range"
+	}
+
+all_checks : List(Remarks.BoundsCheck)
+all_checks = [ArrayTag, Whole, InRange]
+
+bounds_words : Words(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed)
+bounds_words = {
+	applied: [ByKind, ByProof],
+	applied_word: |how|
+		match how {
+			ByKind => "by-kind"
+			ByProof => "by-proof"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [ReceiverNotArray, IndexNotNumber, KindsUntested, ReceiverNotFromSlot, IndexNotFromSlot, NoProof],
+	missed_word: |reason|
+		match reason {
+			ReceiverNotArray => "receiver-not-array"
+			IndexNotNumber => "index-not-number"
+			KindsUntested => "kinds-untested"
+			ReceiverNotFromSlot => "receiver-not-from-slot"
+			IndexNotFromSlot => "index-not-from-slot"
+			NoProof => "no-proof"
+		},
+}
+
+inlining_words : Words(Remarks.InliningApplied, Remarks.InliningDeclined, Remarks.InliningMissed)
+inlining_words = {
+	applied: [WithinShare, SmallLeaf],
+	applied_word: |how|
+		match how {
+			WithinShare => "within-share"
+			SmallLeaf => "small-leaf"
+		},
+	declined: [CalleeNotLeaf, CalleeTooBig, CallNotInLoop, OverGrowthShare, OverGrowthCap],
+	declined_word: |reason|
+		match reason {
+			CalleeNotLeaf => "callee-not-leaf"
+			CalleeTooBig => "callee-too-big"
+			CallNotInLoop => "call-not-in-loop"
+			OverGrowthShare => "over-growth-share"
+			OverGrowthCap => "over-growth-cap"
+		},
+	missed: [
+		ProgramHasTry,
+		CalleeCaptures,
+		CalleeMakesCell,
+		ArgumentsPacked,
+		ParameterCountDiffers,
+		ReturnLeavesMore,
+		ArgumentsNotStraight,
+		JumpIntoArguments,
+	],
+	missed_word: |reason|
+		match reason {
+			ProgramHasTry => "program-has-try"
+			CalleeCaptures => "callee-captures"
+			CalleeMakesCell => "callee-makes-cell"
+			ArgumentsPacked => "arguments-packed"
+			ParameterCountDiffers => "parameter-count-differs"
+			ReturnLeavesMore => "return-leaves-more"
+			ArgumentsNotStraight => "arguments-not-straight"
+			JumpIntoArguments => "jump-into-arguments"
+		},
+}
+
+invariants_words : Words(Remarks.InvariantsApplied, Remarks.InvariantsDeclined, Remarks.InvariantsMissed)
+invariants_words = {
+	applied: [AtPreheader],
+	applied_word: |how|
+		match how {
+			AtPreheader => "at-preheader"
+		},
+	declined: [KeptByOuterLoop],
+	declined_word: |reason|
+		match reason {
+			KeptByOuterLoop => "kept-by-outer-loop"
+		},
+	missed: [
+		LoopWritesSlot,
+		InstructionMayChangeFacts,
+		JumpEntersMidLoop,
+		JumpLeavesBackwards,
+		VersionedGenericCopy,
+		HeadReachedFromBefore,
+		KindNotArrayOrObject,
+	],
+	missed_word: |reason|
+		match reason {
+			LoopWritesSlot => "loop-writes-slot"
+			InstructionMayChangeFacts => "instruction-may-change-facts"
+			JumpEntersMidLoop => "jump-enters-mid-loop"
+			JumpLeavesBackwards => "jump-leaves-backwards"
+			VersionedGenericCopy => "versioned-generic-copy"
+			HeadReachedFromBefore => "head-reached-from-before"
+			KindNotArrayOrObject => "kind-not-array-or-object"
+		},
+}
+
+frame_words : Words(Remarks.FrameApplied, Remarks.FrameDeclined, Remarks.FrameMissed)
+frame_words = {
+	applied: [Trimmed],
+	applied_word: |how|
+		match how {
+			Trimmed => "trimmed"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [ProgramHasTry, FrameAddressTaken, PlaceNotTracked, LabelReachedFromOutside],
+	missed_word: |reason|
+		match reason {
+			ProgramHasTry => "program-has-try"
+			FrameAddressTaken => "frame-address-taken"
+			PlaceNotTracked => "place-not-tracked"
+			LabelReachedFromOutside => "label-reached-from-outside"
+		},
+}
+
+registers_words : Words(Remarks.RegistersApplied, Remarks.RegistersDeclined, Remarks.RegistersMissed)
+registers_words = {
+	applied: [LoopCarried, Busiest],
+	applied_word: |how|
+		match how {
+			LoopCarried => "loop-carried"
+			Busiest => "busiest"
+		},
+	declined: [NotBusyEnough, NoLoopAndCalls],
+	declined_word: |reason|
+		match reason {
+			NotBusyEnough => "not-busy-enough"
+			NoLoopAndCalls => "no-loop-and-calls"
+		},
+	missed: [ProgramHasTry, PlaceNotPlainMove, RbpNamedOtherwise],
+	missed_word: |reason|
+		match reason {
+			ProgramHasTry => "program-has-try"
+			PlaceNotPlainMove => "place-not-plain-move"
+			RbpNamedOtherwise => "rbp-named-otherwise"
+		},
+}
+
+widening_words : Words(Remarks.WideningApplied, Remarks.WideningDeclined, Remarks.WideningMissed)
+widening_words = {
+	applied: [Settled, AtThreshold],
+	applied_word: |how|
+		match how {
+			Settled => "settled"
+			AtThreshold => "at-threshold"
+		},
+	declined: [WideningsExhausted, ThresholdWalksExhausted],
+	declined_word: |reason|
+		match reason {
+			WideningsExhausted => "widenings-exhausted"
+			ThresholdWalksExhausted => "threshold-walks-exhausted"
+		},
+	missed: [ProgramHasTry, MetOtherKind, RangeGrewPastThresholds, ComparedWithDouble, CapturedInCell],
+	missed_word: |reason|
+		match reason {
+			ProgramHasTry => "program-has-try"
+			MetOtherKind => "met-other-kind"
+			RangeGrewPastThresholds => "range-grew-past-thresholds"
+			ComparedWithDouble => "compared-with-double"
+			CapturedInCell => "captured-in-cell"
+		},
+}
+
+# Whether each word of `all` reads back as its own tag, and no two are one.
+words_round_trip : List(a), (a -> Str) -> Bool
+words_round_trip = |all, word_of| {
+	words = all.map(word_of)
+	distinct = words.fold([], |seen, word| if seen.contains(word) { seen } else { seen.append(word) })
+	distinct.len() == words.len()
+		and words.all(|word| tag_of(all, word_of, word).map_ok(word_of) == Ok(word))
+}
+
+# Whether a pass's three lists of words each round trip.
+outcome_words_round_trip : Words(a, d, m) -> Bool
+outcome_words_round_trip = |words|
+	words_round_trip(words.applied, words.applied_word)
+		and words_round_trip(words.declined, words.declined_word)
+		and words_round_trip(words.missed, words.missed_word)
+
+# A bounds remark at instruction `at` of function 3, line 4, column 12.
+bounds_remark : U64, Remarks.BoundsCheck, Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed) -> Remarks.Remark
+bounds_remark = |at, check, outcome| {
+	place: { function: 3, at: Instruction(at), source: At({ line: 4, column: 12 }), inlined: Direct },
+	act: Bounds({ check, outcome }),
+	saved: 3,
+	budget: NoBudget,
+	count: Uncounted,
+}
+
+# A range test a loop's `i < a.length` proved away, counted.
+expect {
+	remark = { ..bounds_remark(17, InRange, Applied(ByProof)), count: Counted(99999) }
+	line = "bounds code_3_17 4:12 direct in-range applied:by-proof saved=3 budget=- count=99999"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+# A range test kept: nothing proved it, not yet counted.
+expect {
+	remark = bounds_remark(21, InRange, Missed(NoProof))
+	line = "bounds code_3_21 4:12 direct in-range missed:no-proof saved=3 budget=- count=-"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+# An inlining refused by its growth cap, a function's whole place, no line.
+expect {
+	remark = {
+		place: { function: 2, at: Function, source: Unknown, inlined: Direct },
+		act: Inlining({ callee: 5, outcome: Declined(OverGrowthCap) }),
+		saved: 0,
+		budget: Budget({ used: 300, most: 256 }),
+		count: Counted(1),
+	}
+	line = "inlining code_2 - direct inline-call:5 declined:over-growth-cap saved=0 budget=300/256 count=1"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+# A field kept out of a loop in an inlined body, and a frame place's
+# dropped store, round trip.
+expect {
+	kept = {
+		place: { function: 0, at: Instruction(9), source: Unknown, inlined: From(6) },
+		act: Invariants({ kept: KeptField({ slot: 4, entry: 2 }), outcome: Missed(LoopWritesSlot) }),
+		saved: 14,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	dropped = {
+		place: { function: 1, at: Function, source: Unknown, inlined: Direct },
+		act: FrameValues({ trim: DropStore({ offset: 472 }), outcome: Applied(Trimmed) }),
+		saved: 1,
+		budget: NoBudget,
+		count: Counted(7),
+	}
+	Remarks.line_of(kept) == "invariants code_0_9 - from:6 kept-field:4:2 missed:loop-writes-slot saved=14 budget=- count=-"
+		and [kept, dropped].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
+}
+
+# A golden is sorted by function, then place (the whole first), then pass.
+expect {
+	whole = {
+		place: { function: 3, at: Function, source: Unknown, inlined: Direct },
+		act: Registers({ offset: 16, outcome: Applied(LoopCarried) }),
+		saved: 2,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	late = bounds_remark(21, InRange, Missed(NoProof))
+	early = bounds_remark(17, ArrayTag, Applied(ByKind))
+	first = { ..bounds_remark(40, Whole, Applied(ByKind)), place: { function: 1, at: Instruction(40), source: Unknown, inlined: Direct } }
+	Remarks.text_of([late, whole, early, first])
+		== Str.join_with([first, whole, early, late].map(|remark| "${Remarks.line_of(remark)}\n"), "")
+}
+
+# Every tag's word is its own and reads back as it.
+expect {
+	words_round_trip(all_passes, pass_word)
+		and words_round_trip(all_checks, check_word)
+		and outcome_words_round_trip(bounds_words)
+		and outcome_words_round_trip(inlining_words)
+		and outcome_words_round_trip(invariants_words)
+		and outcome_words_round_trip(frame_words)
+		and outcome_words_round_trip(registers_words)
+		and outcome_words_round_trip(widening_words)
+}
+
+# The labels are the counter's.
+expect Remarks.instruction_label(16, 76) == "code_16_76" and Remarks.function_label(16) == "code_16"
+
+# A line that isn't a remark is refused: a field short, a tag unknown, a
+# tag of another pass, a bad label, an applied with no how.
+expect {
+	refused = [
+		"bounds code_3_17 4:12 direct in-range applied:by-proof saved=3 budget=-",
+		"bounds code_3_17 4:12 direct in-range missed:no-such-reason saved=3 budget=- count=-",
+		"bounds code_3_17 4:12 direct in-range declined:over-growth-cap saved=3 budget=- count=-",
+		"bounds code_x_17 4:12 direct in-range applied:by-kind saved=3 budget=- count=-",
+		"bounds code_3_17 4:12 direct in-range applied saved=3 budget=- count=-",
+	]
+	refused.all(|line| Remarks.remark_of(line).is_err())
+}
