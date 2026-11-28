@@ -37,8 +37,9 @@
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
 ## function for good; reading it names the function, and a call of it is a
-## wasm `call`. Code k is function 3 + k: the host's three imports come
-## first.
+## wasm `call`. Code k is function 6 + k: the host's six imports come
+## first, and a program with a string has the string routines after its
+## codes.
 import js.Ast
 import js.Bytecode
 import js.Compile
@@ -246,7 +247,11 @@ program_module = |program| {
 		},
 	]
 	for each in Strings.host_imports {
-		$imports = $imports.append({ module_name: "env", name: each.name, type_index: $types.len() })
+		$imports = $imports.append({
+			module_name: "env",
+			name: each.name,
+			type_index: $types.len(),
+		})
 		$types = $types.append(each.signature)
 	}
 	main = { name: "main", target: Function(code_function(program.main)) }
@@ -272,7 +277,11 @@ program_module = |program| {
 		number_text: number_text_function,
 	}
 	for routine in Strings.routines(places) {
-		made = { type_index: $types.len(), locals: routine.locals, instructions: routine.instructions }
+		made = {
+			type_index: $types.len(),
+			locals: routine.locals,
+			instructions: routine.instructions,
+		}
 		$functions = $functions.append(made)
 		$types = $types.append(routine.signature)
 	}
@@ -282,7 +291,13 @@ program_module = |program| {
 		types: $types,
 		functions: $functions,
 		memories: [{ min_pages: heap // 65536 + 1 }],
-		globals: [{ value_type: I32, mutability: Mutable, init: I32Const(heap.to_i32_wrap()) }],
+		globals: [
+			{
+				value_type: I32,
+				mutability: Mutable,
+				init: I32Const(heap.to_i32_wrap()),
+			},
+		],
 		exports: [main, { name: "memory", target: Memory(0) }],
 		data_segments: [{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }],
 	})
@@ -354,7 +369,11 @@ code_lowered = |program, { index, constants, routines }| {
 		}
 	}
 	pairs = $depths + 3
-	layout = { frame: code.frame_size, texts: code.frame_size + 2 + 2 * pairs, routines }
+	layout = {
+		frame: code.frame_size,
+		texts: code.frame_size + 2 + 2 * pairs,
+		routines,
+	}
 	body = body_instructions(context, { states, items, layout }).map_err(refused)?
 	var $locals = []
 	for slot in parameters..<code.frame_size {
@@ -473,8 +492,10 @@ slot_holds = |states, frame| {
 					held = item_at(seen.holds, slot)
 					if had == Unset {
 						$holds = item_set($holds, { index: slot, replacement: held })
-					} else if held != Unset and held != had {
-						return Err({ at, why: mixed_slot })
+					} else {
+						if held != Unset and held != had {
+							return Err({ at, why: mixed_slot })
+						}
 					}
 				}
 			Unseen => {}
@@ -553,14 +574,20 @@ merged_state = |old, arriving| match old {
 				held = item_at(arriving.holds, slot)
 				if had == Unset {
 					$holds = item_set($holds, { index: slot, replacement: held })
-				} else if held != Unset and held != had {
-					return Clash(mixed_slot)
+				} else {
+					if held != Unset and held != had {
+						return Clash(mixed_slot)
+					}
 				}
 			}
 			if $merged == seen.assigned and $holds == seen.holds {
 				Same
 			} else {
-				Changed({ kinds: seen.kinds, assigned: $merged, holds: $holds })
+				Changed({
+					kinds: seen.kinds,
+					assigned: $merged,
+					holds: $holds,
+				})
 			}
 		}
 }
@@ -568,7 +595,11 @@ merged_state = |old, arriving| match old {
 ## The places an instruction goes on to, each with the state there.
 successors : Context, { at : U64, state : State } -> Try(List({ to : U64, state : State }), Str)
 successors = |context, { at, state }| {
-	layout = { frame: context.code.frame_size, texts: 0, routines: context.routines }
+	layout = {
+		frame: context.code.frame_size,
+		texts: 0,
+		routines: context.routines,
+	}
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
 	match instruction {
@@ -582,10 +613,7 @@ successors = |context, { at, state }| {
 		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) => {
 			jumped = jump_lowered(low, instruction)?
 			Ok([
-				{
-					to: at + 1 + count,
-					state: { ..state, kinds: jumped.taken_kinds },
-				},
+				{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
 				{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
 			])
 		}
@@ -1019,7 +1047,12 @@ test_instructions = |frame, { kind, falsy }| {
 	truthy = match kind {
 		Number => truthy_instructions(frame)
 		# A string is truthy when its length word isn't 0.
-		Text => [I32WrapI64, I32Load({ align: 2, offset: 0 }), I32Const(0), I32Ne]
+		Text => [
+			I32WrapI64,
+			I32Load({ align: 2, offset: 0 }),
+			I32Const(0),
+			I32Ne,
+		]
 		Boolean => []
 		other => return Err("a test of ${kind_said(other)}")
 	}
@@ -1126,11 +1159,18 @@ binary_lowered = |low, operator| {
 		Add =>
 			match (left, right) {
 				(Text, Text) => Ok(push(taken.low, { kind: Text, instructions: [concat] }))
-				(Text, Number) => Ok(push(taken.low, { kind: Text, instructions: [number_text, concat] }))
+				(Text, Number) => Ok(
+					push(taken.low, { kind: Text, instructions: [number_text, concat] }),
+				)
 				(Number, Text) => {
 					# The string waits in the scratch `i64` while the number
 					# under it is made its string.
-					code = [LocalSet(low.texts), number_text, LocalGet(low.texts), concat]
+					code = [
+						LocalSet(low.texts),
+						number_text,
+						LocalGet(low.texts),
+						concat,
+					]
 					Ok(push(taken.low, { kind: Text, instructions: code }))
 				}
 				_ => numbers([F64Add], Number)
@@ -1189,7 +1229,7 @@ text_bits : Context, Str -> I64
 text_bits = |context, text| {
 	for each in context.constants {
 		if each.text == text {
-			return Strings.boxed(each.at)
+			return Strings.boxed_bits(each.at)
 		}
 	}
 	crash "Lower.text_bits: every text the program pushes is a constant"
@@ -1204,7 +1244,9 @@ instruction_lowered : Context,
 } -> Try(Low, Str)
 instruction_lowered = |context, { at, instruction, low }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
-	PushText(text) => Ok(push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }))
+	PushText(text) => Ok(
+		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
+	)
 	GetProperty(name, _) =>
 		match low.stack_entries.last() {
 			Ok({ kind: Text, .. }) if name == "length" => {

@@ -85,8 +85,8 @@ Strings :: [].{
 	}
 
 	## A string's boxed bits, from its address.
-	boxed : U64 -> I64
-	boxed = |at| tag_bits + at.to_i64_wrap()
+	boxed_bits : U64 -> I64
+	boxed_bits = |at| tag_bits + at.to_i64_wrap()
 
 	## A routine: its type, its locals past its parameters, its body.
 	Routine : {
@@ -194,20 +194,51 @@ allocate_instructions = |heap| {
 	start = 1
 	end = 2
 	memory_end = [MemorySize, I32Const(16), I32Shl]
-	[GlobalGet(heap), LocalTee(start), LocalGet(count), I32Add]
-		.concat([I32Const(7), I32Add, I32Const(-8), I32And, LocalTee(end), GlobalSet(heap)])
+	[
+		GlobalGet(heap),
+		LocalTee(start),
+		LocalGet(count),
+		I32Add,
+	]
+		.concat([
+			I32Const(7),
+			I32Add,
+			I32Const(-8),
+			I32And,
+			LocalTee(end),
+			GlobalSet(heap),
+		])
 		.concat([LocalGet(end)])
 		.concat(memory_end)
 		.concat([I32GtU, If(Empty), LocalGet(end)])
 		.concat(memory_end)
-		.concat([I32Sub, I32Const(65535), I32Add, I32Const(16), I32ShrU])
-		.concat([MemoryGrow, I32Const(-1), I32Eq, If(Empty), Unreachable, End, End])
+		.concat([
+			I32Sub,
+			I32Const(65535),
+			I32Add,
+			I32Const(16),
+			I32ShrU,
+		])
+		.concat([
+			MemoryGrow,
+			I32Const(-1),
+			I32Eq,
+			If(Empty),
+			Unreachable,
+			End,
+			End,
+		])
 		.concat([LocalGet(start)])
 }
 
 ## The code that leaves the boxed bits of the address in `local`.
 boxed_instructions : U64 -> List(Wasm.Instruction)
-boxed_instructions = |local| [LocalGet(local), I64ExtendI32U, I64Const(Strings.tag_bits), I64Or]
+boxed_instructions = |local| [
+	LocalGet(local),
+	I64ExtendI32U,
+	I64Const(Strings.tag_bits),
+	I64Or,
+]
 
 ## `concat(a, b)`: a block of both lengths' bytes and its length word, a's
 ## bytes then b's copied in.
@@ -218,15 +249,57 @@ concat_instructions = |allocate| {
 	first_count = 4
 	second_count = 5
 	made = 6
-	[LocalGet(0), I32WrapI64, LocalTee(first), I32Load(word), LocalSet(first_count)]
-		.concat([LocalGet(1), I32WrapI64, LocalTee(second), I32Load(word), LocalSet(second_count)])
-		.concat([LocalGet(first_count), LocalGet(second_count), I32Add, I32Const(8), I32Add])
-		.concat([Call(allocate), LocalTee(made), LocalGet(first_count), LocalGet(second_count)])
+	[
+		LocalGet(0),
+		I32WrapI64,
+		LocalTee(first),
+		I32Load(word),
+		LocalSet(first_count),
+	]
+		.concat([
+			LocalGet(1),
+			I32WrapI64,
+			LocalTee(second),
+			I32Load(word),
+			LocalSet(second_count),
+		])
+		.concat([
+			LocalGet(first_count),
+			LocalGet(second_count),
+			I32Add,
+			I32Const(8),
+			I32Add,
+		])
+		.concat([
+			Call(allocate),
+			LocalTee(made),
+			LocalGet(first_count),
+			LocalGet(second_count),
+		])
 		.concat([I32Add, I64ExtendI32U, I64Store(length_word)])
-		.concat([LocalGet(made), I32Const(8), I32Add, LocalGet(first), I32Const(8), I32Add])
+		.concat([
+			LocalGet(made),
+			I32Const(8),
+			I32Add,
+			LocalGet(first),
+			I32Const(8),
+			I32Add,
+		])
 		.concat([LocalGet(first_count), MemoryCopy])
-		.concat([LocalGet(made), I32Const(8), I32Add, LocalGet(first_count), I32Add])
-		.concat([LocalGet(second), I32Const(8), I32Add, LocalGet(second_count), MemoryCopy])
+		.concat([
+			LocalGet(made),
+			I32Const(8),
+			I32Add,
+			LocalGet(first_count),
+			I32Add,
+		])
+		.concat([
+			LocalGet(second),
+			I32Const(8),
+			I32Add,
+			LocalGet(second_count),
+			MemoryCopy,
+		])
 		.concat(boxed_instructions(made))
 }
 
@@ -238,15 +311,71 @@ equal_instructions = {
 	second = 3
 	count = 4
 	place = 5
-	[LocalGet(0), LocalGet(1), I64Eq, If(Empty), I32Const(1), Return, End]
-		.concat([LocalGet(0), I32WrapI64, LocalTee(first), I32Load(word)])
-		.concat([LocalGet(1), I32WrapI64, LocalTee(second), I32Load(word), LocalTee(count)])
-		.concat([I32Ne, If(Empty), I32Const(0), Return, End])
-		.concat([Block(Empty), Loop(Empty), LocalGet(place), LocalGet(count), I32GeU, BrIf(1)])
-		.concat([LocalGet(first), LocalGet(place), I32Add, I32Load8U(text_byte)])
-		.concat([LocalGet(second), LocalGet(place), I32Add, I32Load8U(text_byte)])
-		.concat([I32Ne, If(Empty), I32Const(0), Return, End])
-		.concat([LocalGet(place), I32Const(1), I32Add, LocalSet(place), Br(0), End, End])
+	[
+		LocalGet(0),
+		LocalGet(1),
+		I64Eq,
+		If(Empty),
+		I32Const(1),
+		Return,
+		End,
+	]
+		.concat([
+			LocalGet(0),
+			I32WrapI64,
+			LocalTee(first),
+			I32Load(word),
+		])
+		.concat([
+			LocalGet(1),
+			I32WrapI64,
+			LocalTee(second),
+			I32Load(word),
+			LocalTee(count),
+		])
+		.concat([
+			I32Ne,
+			If(Empty),
+			I32Const(0),
+			Return,
+			End,
+		])
+		.concat([
+			Block(Empty),
+			Loop(Empty),
+			LocalGet(place),
+			LocalGet(count),
+			I32GeU,
+			BrIf(1),
+		])
+		.concat([
+			LocalGet(first),
+			LocalGet(place),
+			I32Add,
+			I32Load8U(text_byte),
+		])
+		.concat([
+			LocalGet(second),
+			LocalGet(place),
+			I32Add,
+			I32Load8U(text_byte),
+		])
+		.concat([
+			I32Ne,
+			If(Empty),
+			I32Const(0),
+			Return,
+			End,
+		])
+		.concat([
+			LocalGet(place),
+			I32Const(1),
+			I32Add,
+			LocalSet(place),
+			Br(0),
+			End,
+			End,
+		])
 		.concat([I32Const(1)])
 }
 
@@ -260,27 +389,100 @@ length_instructions = {
 	place = 3
 	units = 4
 	byte = 5
-	[LocalGet(0), I32WrapI64, LocalTee(text), I32Load(word), LocalSet(count)]
-		.concat([Block(Empty), Loop(Empty), LocalGet(place), LocalGet(count), I32GeU, BrIf(1)])
-		.concat([LocalGet(text), LocalGet(place), I32Add, I32Load8U(text_byte), LocalSet(byte)])
-		.concat([LocalGet(units), LocalGet(byte), I32Const(0xC0), I32And, I32Const(0x80), I32Ne])
-		.concat([I32Add, LocalGet(byte), I32Const(0xF0), I32GeU, I32Add, LocalSet(units)])
-		.concat([LocalGet(place), I32Const(1), I32Add, LocalSet(place), Br(0), End, End])
+	[
+		LocalGet(0),
+		I32WrapI64,
+		LocalTee(text),
+		I32Load(word),
+		LocalSet(count),
+	]
+		.concat([
+			Block(Empty),
+			Loop(Empty),
+			LocalGet(place),
+			LocalGet(count),
+			I32GeU,
+			BrIf(1),
+		])
+		.concat([
+			LocalGet(text),
+			LocalGet(place),
+			I32Add,
+			I32Load8U(text_byte),
+			LocalSet(byte),
+		])
+		.concat([
+			LocalGet(units),
+			LocalGet(byte),
+			I32Const(0xC0),
+			I32And,
+			I32Const(0x80),
+			I32Ne,
+		])
+		.concat([
+			I32Add,
+			LocalGet(byte),
+			I32Const(0xF0),
+			I32GeU,
+			I32Add,
+			LocalSet(units),
+		])
+		.concat([
+			LocalGet(place),
+			I32Const(1),
+			I32Add,
+			LocalSet(place),
+			Br(0),
+			End,
+			End,
+		])
 		.concat([LocalGet(units), F64ConvertI32U])
 }
 
 ## `number_text(x)`: a block of 40 bytes, the host's text of x written past
 ## its length word (a number's text is at most 25 bytes), its length set,
 ## and the heap's next address moved back to just past the text.
-number_text_instructions : { allocate : U64, heap : U64, host : U64 } -> List(Wasm.Instruction)
+number_text_instructions : {
+	allocate : U64,
+	heap : U64,
+	host : U64,
+} -> List(Wasm.Instruction)
 number_text_instructions = |{ allocate, heap, host }| {
 	made = 1
 	count = 2
-	[I32Const(40), Call(allocate), LocalSet(made)]
-		.concat([LocalGet(0), LocalGet(made), I32Const(8), I32Add, Call(host), LocalSet(count)])
-		.concat([LocalGet(made), LocalGet(count), I64ExtendI32U, I64Store(length_word)])
-		.concat([LocalGet(made), I32Const(8), I32Add, LocalGet(count), I32Add])
-		.concat([I32Const(7), I32Add, I32Const(-8), I32And, GlobalSet(heap)])
+	[
+		I32Const(40),
+		Call(allocate),
+		LocalSet(made),
+	]
+		.concat([
+			LocalGet(0),
+			LocalGet(made),
+			I32Const(8),
+			I32Add,
+			Call(host),
+			LocalSet(count),
+		])
+		.concat([
+			LocalGet(made),
+			LocalGet(count),
+			I64ExtendI32U,
+			I64Store(length_word),
+		])
+		.concat([
+			LocalGet(made),
+			I32Const(8),
+			I32Add,
+			LocalGet(count),
+			I32Add,
+		])
+		.concat([
+			I32Const(7),
+			I32Add,
+			I32Const(-8),
+			I32And,
+			GlobalSet(heap),
+		])
 		.concat(boxed_instructions(made))
 }
 
@@ -288,8 +490,18 @@ number_text_instructions = |{ allocate, heap, host }| {
 handed_instructions : U64 -> List(Wasm.Instruction)
 handed_instructions = |host| {
 	text = 1
-	[LocalGet(0), I32WrapI64, LocalTee(text), I32Const(8), I32Add]
-		.concat([LocalGet(text), I32Load(word), Call(host)])
+	[
+		LocalGet(0),
+		I32WrapI64,
+		LocalTee(text),
+		I32Const(8),
+		I32Add,
+	]
+		.concat([
+			LocalGet(text),
+			I32Load(word),
+			Call(host),
+		])
 }
 
 # A string's layout: the length word, the bytes, the zeros to 8.

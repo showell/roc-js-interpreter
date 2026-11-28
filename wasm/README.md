@@ -4,8 +4,9 @@ This folder holds the start of a WebAssembly target for the JavaScript
 subset: a writer of the WebAssembly binary format in Roc, a module it
 writes that prints "hello, world", a numeric module it writes that computes
 Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
-a first compiler of the subset's programs of numbers, js-to-wasm, and the
-node host that runs the modules.
+a first compiler of the subset's programs of numbers and strings,
+js-to-wasm, the runtime's first routines (strings), and the node host that
+runs the modules.
 
 The code here was written by AI coding agents (Claude), with human
 supervision.
@@ -63,19 +64,32 @@ supervision.
   `while`, `do ... while`, nested and labelled `break` and `continue`, a
   `&&`, an early `return` inside a loop, and the refusals.
 - **[roc/Lower.roc](roc/Lower.roc)** lowers a program's bytecode to a
-  module, for programs of numbers alone: every value an `f64` (locals,
+  module, for programs of numbers and strings: a number an `f64` (locals,
   parameters, arguments, results), `+ - * / %`, the comparisons (booleans
   as `i32`s that only tests and `===` read), `if`, loops with `break` and
   `continue`, `&&` and `||`, calls between function declarations, `return`,
-  and `console.log` of numbers. The bytecode's stack is wasm's own inside a
+  and `console.log` of numbers and strings. A string is an `i64` (below,
+  "Values"): literals, `+` of two strings or of a string and a number,
+  `+=` onto a variable holding strings, `===` and `!==`, a `switch` on
+  strings, `.length`, a string's test, and console.log of strings mixed
+  with numbers. The bytecode's stack is wasm's own inside a
   run of instructions, and locals, one a depth and a kind, across each
   control, so a `Skip*` jump's kept value is where both arms expect it. `%`
   is i64's exact `rem_s` for integers up to 2^53 and the host's `%`
-  otherwise. A pass over each function first finds the kinds at each place
-  and the variables certainly assigned, so a read that may come before an
-  assignment, a string, `null`, `undefined`, an object, an array, a
-  closure, a `try` and the rest are refused at compile time, naming the
-  construct, its code and its instruction.
+  otherwise. A pass over each function first finds the kinds at each place,
+  the variables certainly assigned and what each holds, so a read that may
+  come before an assignment, a variable holding a number and a string,
+  a template literal, `null`, `undefined`, an object, an array, a closure,
+  a `try` and the rest are refused at compile time, naming the construct,
+  its code and its instruction. A string passed to a function or returned
+  is refused too, for now: parameters and results are numbers.
+- **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
+  wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
+  `List(Wasm.Instruction)`. It lays out the constants and holds seven
+  routines, which a program with a string gets after its codes:
+  `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
+  `number_text`, and `print` and `write`, which hand a string's bytes to
+  the host.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   "<program>"`: the program's module as hex, as js-x86 prints its
   executable (Roc's default platform writes only stdout), or a line
@@ -91,8 +105,12 @@ supervision.
   bytes from the module's memory, written to stdout as they are),
   `env.print_number` (a number as console.log spells it, -0 as `-0`, and a
   newline), `env.write_number` (the same with a space in place of the
-  newline, for each but the last of console.log's numbers) and
-  `env.remainder` (JavaScript's own `%`), and calls `main`. A module that
+  newline, for each but the last of console.log's numbers),
+  `env.remainder` (JavaScript's own `%`), `env.print_text` and
+  `env.write_text` (a string's bytes from memory and a newline or a space)
+  and `env.number_text` (`String(x)`'s UTF-8 written into memory, for a
+  string's `+` of a number: node spells the number, Steve's decision while
+  wasm is young), and calls `main`. A module that
   fails to load or traps ends node with an error. A counted module's total
   goes to stderr, `counted: N`, when `main` returns.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
@@ -104,6 +122,43 @@ supervision.
   on the programs long enough to time, among them the race candidate
   [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
   at about a second of node's CPU. Timings are the orchestrator's to run.
+
+## Values
+
+**A value's kind is known before the module is made**, from Lower.roc's
+pass over each function, so each kind has its own wasm type and no value
+carries a test of its tag: a number is an `f64`, a boolean an `i32`, and a
+string an `i64`. A variable's local has one type in all its function, so
+a variable holds one kind: numbers or strings.
+
+**A string's `i64` is js-x86's NaN-boxed value** (x86/roc/Boxing.roc): the
+tag 0xFFFA in the top 16 bits and the string's address in the low 48, 32
+bits of it in wasm32, so `i32.wrap_i64` unboxes it. At the address are
+js-x86's 8 bytes of length, the count of bytes, and then the bytes, in
+UTF-8. Holding the layout and the tag now means a later lane that keeps a
+value of a kind not known before it runs (a `Value`, as js-x86 has) boxes a
+number as its double's bits and tests a tag with one `i64.lt_u`
+(wasm/SPLIT.md, "NaN-boxing"), and the two targets can share Boxing's
+facts. **The fast path doesn't change:** a number is never boxed, and a
+program of numbers compiles to the instructions it did before strings,
+its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
+holds). Its module only gains the strings' three imports, which it never
+calls, and so a call's function index is 3 more.
+
+**`.length` counts UTF-16's units from the bytes.** js-x86 refuses a text
+that isn't ASCII, since its length is the bytes'; here `length` walks the
+bytes and counts each that starts a character, and one more for each that
+starts four (a surrogate pair), so any text compiles. A walk per
+`.length` is O(n); a second word holding the count is for a lane that
+needs it, and would part from js-x86's layout.
+
+**Memory is a bump allocator with no collector yet.** The constants are
+in the data segment from address 8 (0 is never a string), each 8-aligned;
+the heap starts after them, its next free address global 0. `allocate`
+moves that address past the block and, when it passes the memory's end,
+grows the memory by the pages it lacks (`memory.grow`), trapping when the
+engine gives no more. Nothing is freed: `s += "x"` in a loop makes a new
+string each time, as js-x86's first heap did before its collector.
 
 ## How it is checked
 
@@ -129,10 +184,14 @@ show.
 holds what it printed to node running the program itself, exactly: a
 recursive and an iterative fib, F(n) mod m in doubles at
 fibonacci_remainder.js's moduli, nested and labelled loops with `break`
-and `continue`, calls between functions, and printing's edges (-0, NaN,
-the infinities, 1e21, 0.1 + 0.2, `%`'s signs). Each program in
-[tests/refused/](tests/refused/) names in its first line, `// refused:
-<text>`, the refusal it must come to (a string, an object, a closure).
+and `continue`, calls between functions, printing's edges (-0, NaN,
+the infinities, 1e21, 0.1 + 0.2, `%`'s signs), and strings: literals,
+`+` and `+=` in loops with numbers either way round, comparisons and a
+`switch`, `.length` of text that isn't ASCII, the empty string, printing
+strings and numbers mixed, and a string grown past many pages of memory.
+Each program in [tests/refused/](tests/refused/) names in its first line,
+`// refused: <text>`, the refusal it must come to (a variable holding a
+number and a string, an object, a closure).
 
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n
