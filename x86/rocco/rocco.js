@@ -14,7 +14,7 @@
 // every node's world pose from its parent's, takes `between` from each
 // node's position's direction to its turned axis, and moves every point to
 // the world. The checksum is the sum of every between's four components
-// and every world point's three, times a million, rounded down. Every
+// and every world point's three, times a million, truncated. Every
 // operation is + - * / and Math.sqrt, which IEEE rounds the same way in
 // all three contestants, so all three print the same checksum.
 //
@@ -22,7 +22,7 @@
 // is made in `main` and passed down, since js-x86 keeps a top-level
 // variable a function reads in a cell of unknown kind.
 
-const ROUNDS = 20000; // x86/rocco.shale's rounds= writes a copy with another
+const ROUNDS = 3000; // about 75 s compiled; x86/rocco.shale's rounds= writes a copy with another
 const NODES = 63;
 const POINTS = 1000;
 
@@ -190,7 +190,7 @@ function main() {
     sum = sum + frame(s.locals, s.spins, s.axes, s.points, worlds);
   }
   console.log(ROUNDS + " rounds of " + NODES + " nodes and " + POINTS + " points");
-  console.log("checksum " + Math.floor(sum * 1000000));
+  console.log("checksum " + Math.trunc(sum * 1000000));
 }
 
 main();

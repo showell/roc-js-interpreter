@@ -69,7 +69,7 @@ const RACES = {
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers"},
   fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds"},
   bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds"},
-  rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "300", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds"},
+  rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds"},
 }
 const ORDER = {"fib", "bank", "fourteen", "bigdaddy", "rocco"}
 

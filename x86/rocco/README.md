@@ -10,15 +10,15 @@ A fair fight on float code: what a frame of a game does with Rocco's 3D math, in
 
 - **The scene:** `NODES` poses (63) in a binary tree, node i's parent being node (i - 1) / 2 rounded down, so six levels. Each node has a local pose (a position, and a rotation made by `Quat.between` of two random unit vectors), a spin (a small rotation, `between` of a unit vector and a nudge of it), and an axis (a unit vector). There are `POINTS` points (1,000), point j in node j % 63's space.
 - **A frame:** each node's local rotation is turned by its spin (`Quat.mul`) and normalised. Then every node's world pose is composed from its parent's (`Pose.compose`, which is `Quat.rotate`, `Vec3.add` and `Quat.mul`). Then for each node, `Quat.between` from its world position's direction (`Vec3.normalize`) to its axis turned by its world rotation (`Quat.rotate`). Finally, every point is moved to the world (`Quat.rotate` and `Vec3.add`).
-- **The checksum:** the sum, over every frame, of each `between`'s four components and each world point's three, times a million, rounded down, printed as a whole number. Each frame's sum starts from 0 and is added to the total. Every operation in the workload is `+ - * /` or a square root. IEEE rounds those the same way everywhere, and the three contestants do them in the same order, so all three print the same checksum. No sine or cosine is used, since each library computes those its own way.
+- **The checksum:** the sum, over every frame, of each `between`'s four components and each world point's three, times a million, truncated toward zero (`Math.trunc`, and Roc's `to_i64_wrap`), printed as a whole number. Each frame's sum starts from 0 and is added to the total. Every operation in the workload is `+ - * /` or a square root. IEEE rounds those the same way everywhere, and the three contestants do them in the same order, so all three print the same checksum. No sine or cosine is used, since each library computes those its own way.
 
 A frame is 63 normalised spins, 62 composes, 63 `between`s and 1,000 point moves: about 1,190 rotations of a vector by a quaternion.
 
 | size | rounds | used by |
 |---|---|---|
-| full | 20,000 (`const ROUNDS` in rocco.js) | rung 3, `shale x86/rocco.shale runs=3` |
-| medium | 1,000 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
-| small | 300 (`size=small`) | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
+| full | 3,000 (`const ROUNDS` in rocco.js), about 75 s compiled, as the other races' full sizes take about a minute compiled | rung 3, `shale x86/rocco.shale runs=3` |
+| medium | 150 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
+| small | 40 (`size=small`), about a second compiled | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
 
 ## Rocco's routines, and where each came from
 
@@ -58,6 +58,18 @@ Named before any number is read:
 - **The compilers and their flags:** js-x86's dev build compiles rocco.js with its defaults (it has no flags). node runs with none. Roc is `roc build --opt=speed` (LLVM). Whether LLVM fuses a multiply and an add (FMA) would change the checksum, and the checksums are held equal, so it doesn't.
 - **The quaternion normalise** is ours in all three, the same expression in each.
 
+## The first run (2026-11-28, not a verdict)
+
+`shale x86/rocco.shale size=small`'s first run, at 300 rounds (since cut to 40), one run of each, on a shared box (load 2.66), master 772514f's compiler:
+
+    300 rounds of 63 nodes and 1000 points; the executable: 71152 bytes; node v22.23.2
+    checksum -205615632042
+    compiled: 7.59 s, matched
+    node: 0.29 s, matched; compiled/node 26.17
+    roc: 0.40 s, matched; compiled/roc 18.78
+
+The three checksums agree bit for bit. The compiled program is far behind on this race: every Rocco record is a heap object to it, about 20 of them per vector rotated, where V8 takes most of them out and Roc never makes them. Rung 1's per-function counts say where its time goes. That Roc is behind node at this size is not yet explained; it is one run on a busy box.
+
 ## The F32 row
 
 Not built. Rocco's own math is F32; a JS F32 version would need `Math.fround` after every operation, which would mostly measure that conversion. It would be a second, clearly labelled row: the JS with `Math.fround` where Rocco rounds, against the Roc in F32 (Rocco's files as they are). It was left for time.
@@ -66,7 +78,7 @@ Not built. Rocco's own math is F32; a JS F32 version would need `Math.fround` af
 
 From the repository's root:
 
-    shale x86/rocco.shale size=small          # 300 rounds, the checksums checked
+    shale x86/rocco.shale size=small          # 40 rounds, the checksums checked
     shale x86/rocco.shale runs=3              # full size, rung 3's run, the medians
     shale x86/ladder.shale race=rocco rung=1  # counted against master's js-x86
 

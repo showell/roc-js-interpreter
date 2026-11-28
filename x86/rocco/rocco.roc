@@ -43,6 +43,13 @@ item_at = |items, place|
 		Err(_) => crash "no item at ${place.to_str()}"
 	}
 
+item_set : List(a), U64, a -> List(a)
+item_set = |items, place, item|
+	match items.set(place, item) {
+		Ok(written) => written
+		Err(OutOfBounds) => crash "no item at ${place.to_str()} to set"
+	}
+
 ## The next `count` numbers of the generator from `seed`, and the seed after.
 draws : U64, U64 -> { numbers : List(F64), seed : U64 }
 draws = |seed, count| {
@@ -103,13 +110,13 @@ frame = |locals, worlds, given, nodes, points| {
 	var $i = 0
 	while $i < nodes {
 		local = item_at($locals, $i)
-		$locals = $locals.set($i, { pos: local.pos, rot: normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i))) })
+		$locals = item_set($locals, $i, { pos: local.pos, rot: normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i))) })
 		$i = $i + 1
 	}
-	$worlds = $worlds.set(0, item_at($locals, 0))
+	$worlds = item_set($worlds, 0, item_at($locals, 0))
 	$i = 1
 	while $i < nodes {
-		$worlds = $worlds.set($i, Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i)))
+		$worlds = item_set($worlds, $i, Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i)))
 		$i = $i + 1
 	}
 	$i = 0
@@ -159,10 +166,8 @@ main! = |arguments| {
 		$sum = $sum + framed.sum
 		$r = $r + 1
 	}
-	checksum = match ($sum * 1000000.0).floor().to_i64_try() {
-		Ok(whole) => whole
-		Err(_) => crash "the checksum is past an I64"
-	}
+	# Truncated toward zero, as the JS's Math.trunc: far below 2^53 here.
+	checksum = ($sum * 1000000.0).to_i64_wrap()
 	echo!("${rounds.to_str()} rounds of ${nodes.to_str()} nodes and ${points.to_str()} points\n")
 	echo!("checksum ${checksum.to_str()}\n")
 	Ok({})

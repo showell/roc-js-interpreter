@@ -118,7 +118,7 @@ function races(names)
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
     fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", value = "300"},
     bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
-    rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "300"},
+    rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
   }
   local out = {}
   for name in split(names, ",") do
