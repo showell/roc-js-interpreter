@@ -21,3 +21,6 @@ rotl   -- an instruction's name (i32.rotl: rotate left), in the specification's 
 rotr   -- an instruction's name (i32.rotr: rotate right), in the specification's spelling
 neg    -- an instruction's name (f64.neg), in the specification's spelling
 ceil   -- an instruction's name (f64.ceil), in the specification's spelling
+ops    -- Bytecode.Code's field (js/roc/Bytecode.roc), the bytecode's own spelling, which a lowering reads by name
+null   -- JavaScript's `null`, as Bytecode.Op's PushNull spells it
+iter   -- Bytecode.Op's IterStart and IterNext, the bytecode's own spelling, which a match on it must spell

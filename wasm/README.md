@@ -3,9 +3,9 @@
 This folder holds the start of a WebAssembly target for the JavaScript
 subset: a writer of the WebAssembly binary format in Roc, a module it
 writes that prints "hello, world", a numeric module it writes that computes
-Fibonacci numbers modulo m in doubles, and the node host that runs them. Nothing
-here compiles JavaScript yet; it is to WebAssembly what x86/hello.shale is to
-x86-64.
+Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
+a first compiler of the subset's programs of numbers, js-to-wasm, and the
+node host that runs the modules.
 
 The code here was written by AI coding agents (Claude), with human
 supervision.
@@ -62,11 +62,32 @@ supervision.
   `roc test` runs Structure.roc's expects: straight code, `if` and `else`,
   `while`, `do ... while`, nested and labelled `break` and `continue`, a
   `&&`, an early `return` inside a loop, and the refusals.
+- **[roc/Lower.roc](roc/Lower.roc)** lowers a program's bytecode to a
+  module, for programs of numbers alone: every value an `f64` (locals,
+  parameters, arguments, results), `+ - * / %`, the comparisons (booleans
+  as `i32`s that only tests and `===` read), `if`, loops with `break` and
+  `continue`, `&&` and `||`, calls between function declarations, `return`,
+  and `console.log` of numbers. The bytecode's stack is wasm's own inside a
+  run of instructions, and locals, one a depth and a kind, across each
+  control, so a `Skip*` jump's kept value is where both arms expect it. `%`
+  is i64's exact `rem_s` for integers up to 2^53 and the host's `%`
+  otherwise. A pass over each function first finds the kinds at each place
+  and the variables certainly assigned, so a read that may come before an
+  assignment, a string, `null`, `undefined`, an object, an array, a
+  closure, a `try` and the rest are refused at compile time, naming the
+  construct, its code and its instruction.
+- **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
+  "<program>"`: the program's module as hex, as js-x86 prints its
+  executable (Roc's default platform writes only stdout), or a line
+  `js-to-wasm: refused: ...` and exit 1. Its `roc test` runs Lower.roc's
+  expects with Structure.roc's and Wasm.roc's.
 - **[host.mjs](host.mjs)** is the host, in node: it instantiates a module,
   supplies `env.print` (the bytes from the module's memory, written to
-  stdout as they are) and `env.print_number` (a number as JavaScript spells
-  it, and a newline), and calls `main`. A module that fails to load or
-  traps ends node with an error.
+  stdout as they are), `env.print_number` (a number as console.log spells
+  it, -0 as `-0`, and a newline), `env.write_number` (the same with a space
+  in place of the newline, for each but the last of console.log's numbers)
+  and `env.remainder` (JavaScript's own `%`), and calls `main`. A module
+  that fails to load or traps ends node with an error.
 
 ## How it is checked
 
@@ -87,8 +108,18 @@ holds what it printed to what fibonacci_remainder.js prints under node,
 exactly. The cases include m = 2^52 - 1, where an inexact remainder would
 show.
 
-`check.shale` runs both, and runs `roc check` and `roc test` of Hello.roc
-and FibonacciRemainder.roc as roots. wasm/lints.shale gives the Roc lints
+`shale wasm/programs.shale` builds js-to-wasm, compiles each program in
+[tests/](tests/) to a module, runs it under node through host.mjs and
+holds what it printed to node running the program itself, exactly: a
+recursive and an iterative fib, F(n) mod m in doubles at
+fibonacci_remainder.js's moduli, nested and labelled loops with `break`
+and `continue`, calls between functions, and printing's edges (-0, NaN,
+the infinities, 1e21, 0.1 + 0.2, `%`'s signs). Each program in
+[tests/refused/](tests/refused/) names in its first line, `// refused:
+<text>`, the refusal it must come to (a string, an object, a closure).
+
+`check.shale` runs all three, and runs `roc check` and `roc test` of Hello.roc,
+FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 
