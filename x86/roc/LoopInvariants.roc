@@ -16,8 +16,10 @@
 ##   arrays and objects (which no older name reaches), and item and
 ##   property writes, whose ways in line change no length, no items'
 ##   address and no key, and whose slow ways find every fact again
-##   (`refresh_items`, below); no call, no method, no `++` of an item or a
-##   property, no `for ... of`, no spread, no closure, no `try`;
+##   (`refresh_items`, below); no call, no method but a pure one of the
+##   global `Math` (`is_pure_math`: `Math.floor(a / b)` runs no code of the
+##   program), no `++` of an item or a property, no `for ... of`, no spread,
+##   no closure, no `try`;
 ## - no jump enters it but at its head, and none leaves it backwards
 ##   (Versioning's rule);
 ## - no place of it is a versioned loop's generic copy (`excluded`), which a
@@ -57,11 +59,13 @@
 ## Registers renames the facts' places like any other (they are plain
 ## moves), and FrameValues drops the stack places' stores nothing loads any
 ## longer.
+import js.Ast
 import js.Bytecode
 import Assembly
 import Boxing
 import Emit
 import LoweringBasics
+import Runtime
 import RuntimeBuilders
 import Versioning
 import X86
@@ -335,6 +339,8 @@ LoopInvariants :: [].{
 			Unary(_, _) | GetProperty(_, _) => replaced(1, 1)
 			Binary(_, _) | GetIndex(_) | SetProperty(_, _) => replaced(2, 1)
 			SetIndex(_) => replaced(3, 1)
+			MethodLookup(_, _) => replaced(1, 2)
+			CallMethod({ name: _, site: { count, written: _, at: _ } }) => replaced(count + 2, 1)
 			_ => Err(Unsure)
 		}
 		match made {
@@ -411,7 +417,7 @@ is_planned = |code, { head, back, excluded }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts(instruction) {
+		if inside(at) and !keeps_facts(instruction) and !is_pure_math(code.ops, at) {
 			return False
 		}
 		crossing = match Versioning.target_of(instruction, at) {
@@ -459,3 +465,100 @@ keeps_facts = |instruction|
 		Return | Throw(_) | Finish => True
 		_ => False
 	}
+
+## The functions of `Math` that only compute a number from numbers: the
+## runtime's routines and `pow`.
+pure_math_names : List(Str)
+pure_math_names = Runtime.math_functions.append("pow")
+
+## Whether the instruction at `at` is a look-up or a call of one of
+## `pure_math_names` on the global `Math`, which keeps every fact. The
+## receiver is the builtin itself (`LoadBuiltin` of its place), which no
+## program can shadow or assign: a local or a parameter named `Math` is a
+## `LoadLocal`, and an assignment to the builtin throws. A call's arguments
+## are found back through their straight run to its look-up. Such a call
+## runs no code of the program: the lowering takes each argument as a
+## number, an `Integer` as it is, and stops the program at any other value
+## before the call (BuiltinLowering's `static_call_items`), so no `valueOf`
+## runs; and the routine reads only the numbers it is given.
+is_pure_math : List(Bytecode.Op), U64 -> Bool
+is_pure_math = |instructions, at|
+	match instructions.get(at) {
+		Ok(MethodLookup(name, _)) =>
+			at > 0 and is_math_load(instructions, at - 1) and pure_math_names.contains(name)
+		Ok(CallMethod({ name, site: { count, written: _, at: _ } })) =>
+			match lookup_of_call(instructions, { at, count }) {
+				Ok(lookup) =>
+					lookup > 0
+						and is_math_load(instructions, lookup - 1)
+						and pure_math_names.contains(name)
+						and !jump_lands(instructions, { from: lookup, last: at })
+				Err(_) => False
+			}
+		_ => False
+	}
+
+## Whether the instruction at `at` reads the global `Math`.
+is_math_load : List(Bytecode.Op), U64 -> Bool
+is_math_load = |instructions, at|
+	match instructions.get(at) {
+		Ok(LoadBuiltin(place)) =>
+			match Ast.global_names_of(Core).get(place) {
+				Ok("Math") => True
+				_ => False
+			}
+		_ => False
+	}
+
+## The place of the `MethodLookup` whose function the `CallMethod` at `at`
+## calls, `count` arguments above it: followed back through the straight
+## run of instructions that make the arguments, the first whose value is
+## the one at that depth.
+lookup_of_call : List(Bytecode.Op), { at : U64, count : U64 } -> Try(U64, [NotFound])
+lookup_of_call = |instructions, { at, count }| {
+	var $depth = count
+	var $place = at
+	while $place > 0 {
+		$place = $place - 1
+		instruction = instructions.get($place) ?? crash "LoopInvariants.lookup_of_call: a place"
+		effect = straight_effect(instruction)?
+		if $depth < effect.given {
+			return match instruction {
+				MethodLookup(_, _) if $depth == 0 => Ok($place)
+				_ => Err(NotFound)
+			}
+		}
+		$depth = $depth - effect.given + effect.taken
+	}
+	Err(NotFound)
+}
+
+## How an instruction that may make a call's arguments moves the stack, for
+## straight instructions alone: no jump.
+straight_effect : Bytecode.Op -> Try({ taken : U64, given : U64 }, [NotFound])
+straight_effect = |instruction| {
+	pushed = Ok({ taken: 0, given: 1 })
+	match instruction {
+		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => pushed
+		LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => pushed
+		Unary(_, _) | GetProperty(_, _) => Ok({ taken: 1, given: 1 })
+		Binary(_, _) | GetIndex(_) => Ok({ taken: 2, given: 1 })
+		Duplicate => Ok({ taken: 1, given: 2 })
+		Swap => Ok({ taken: 2, given: 2 })
+		MethodLookup(_, _) => Ok({ taken: 1, given: 2 })
+		CallMethod({ name: _, site: { count, written: _, at: _ } }) =>
+			Ok({ taken: count + 2, given: 1 })
+		_ => Err(NotFound)
+	}
+}
+
+## Whether a jump of the code lands from `from` to `last`.
+jump_lands : List(Bytecode.Op), { from : U64, last : U64 } -> Bool
+jump_lands = |instructions, { from, last }|
+	instructions.map_with_index(|instruction, at| (instruction, at)).any(
+		|(instruction, at)|
+			match Versioning.target_of(instruction, at) {
+				Ok(target) => target >= from and target <= last
+				Err(NoJump) => False
+			},
+	)
