@@ -1,0 +1,497 @@
+-- budget: steps=200000000 arena_bytes=1000000000 output_bytes=200000
+-- x86/ladder.shale: the benchmark ladder (x86/LADDER.md), each rung run
+-- over the races' own scripts and libraries. From the repository's root:
+--
+--   shale x86/ladder.shale race=fourteen rung=1      # master's js-x86 against this tree's, counted
+--   shale x86/ladder.shale race=all rung=1           # every race
+--   shale x86/ladder.shale race=bank rung=2 plan=1   # what rung 2 would run, running nothing
+--   shale x86/ladder.shale race=bank rung=2          # master, this tree and node, warm, medians of 5
+--   shale x86/ladder.shale race=bank rung=2 size=8000000   # at a size not yet in RUNG2
+--   shale x86/ladder.shale race=bank rung=2 calibrate=1    # the rung-2 size, measured
+--   shale x86/ladder.shale race=all rung=3           # the verdict, and RACES.md's section as a draft
+--
+-- "Master" is the main checkout's master commit (repos:roc-js-interpreter).
+-- Its js-x86 is built from a worktree of that commit made for the build
+-- under build:roc-js-interpreter/ladder/ and removed after it, through
+-- tools/roc_build.shale's cache, so a second rung against the same master
+-- pays a checkout and a hash, not a compile. This tree's js-x86 comes from
+-- the same cache.
+--
+-- **Rung 1** runs `x86/cost.shale counted=1 skip_same=1` for the race with
+-- the two drivers, master's first, and reads the `.count.json` files it
+-- writes beside each executable. When the two drivers are one build, or the
+-- race's two executables are the same bytes, the race's line says "same
+-- bytes" and nothing is counted. Otherwise the line gives master's
+-- instructions and this tree's, in all, in the program's code and in the
+-- runtime, the predicted cycles, each change in percent, and the three
+-- functions whose instructions moved most. fib's line adds the hottest
+-- loop's instructions a trip (cost.shale's `loop=1`, the `addInto` loop),
+-- and big daddy's each executable's `heapstat` line (x86/collector.shale's
+-- reading: blocks, pages at most, collections). The counts are exact, so
+-- the box's load moves none of it.
+--
+-- **Rung 2** compiles the race at its rung-2 size (RUNG2, or `size=`) with
+-- both drivers and runs master's executable, this tree's and node, niced,
+-- one at a time, in turn, five times (`runs=`), each timed from outside,
+-- start to exit, and each compiled output held to node's. It prints the
+-- medians, this tree against master and against node, and the load before
+-- and after. `calibrate=1` measures the size instead: node at full size
+-- (`runs=` times, 3 unset), then at 0.5%, 1%, 2%, 5% and 10% of it, and
+-- the first whose time per unit of work (a limb for fib, whose work grows
+-- as N squared; a transfer; a round) is within 5% of full size's is the
+-- size. When none is, by 10%, the size is 10% and the line says so. The
+-- SAT race has no size between its small workload and its race workload,
+-- so it has no rung 2 yet.
+--
+-- **Rung 3** runs each race's own script at full size, `runs=3`, one after
+-- another (x86/race.shale, bank.shale, fourteen.shale, satrace.shale,
+-- bigdaddy.shale), with the load before and after each, and writes the
+-- section RACES.md would get as a draft under
+-- build:roc-js-interpreter/ladder/, naming its file; the orchestrator reads
+-- it and commits it. It takes about half an hour for all five.
+--
+-- `plan=1` beside any rung prints what the rung would run and runs nothing.
+
+use("./executables.shale")
+
+const WHO = "x86/ladder.shale"
+const MAIN = "repos:roc-js-interpreter"
+const LADDER_DIR = "build:roc-js-interpreter/ladder"
+
+-- Each race: its program, the const that sizes it, its rung-1 size (as
+-- x86/cost.shale's `races` sets it), the script that runs its verdict, and
+-- how its work grows with the size (`square` for fib's limbs).
+const RACES = {
+  fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)"},
+  bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers"},
+  fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds"},
+  sat = {path = "x86/satrace/sat.js", line = "WORKLOAD", rung1 = "\"small\"", script = "x86/satrace.shale", grows = "none", label = "SAT (%s workload)"},
+  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds"},
+}
+const ORDER = {"fib", "bank", "fourteen", "sat", "bigdaddy"}
+
+-- Each race's rung-2 size, once `calibrate=1` has measured it (and the
+-- race's README says so); "" until then.
+const RUNG2 = {fib = "", bank = "", fourteen = "", sat = "", bigdaddy = ""}
+
+-- The calibration's sizes, in thousandths of full size.
+const PERMILLE = {5, 10, 20, 50, 100}
+
+-- ── Numbers ───────────────────────────────────────────────────────────────
+
+function magnitude(n)
+  if n < 0 then return -n end
+  return n
+end
+
+-- An integer with commas: 1,234,567.
+function commas(n)
+  local s = "" .. magnitude(n)
+  local out = ""
+  while #s > 3 do
+    out = "," .. sub(s, #s - 2, #s) .. out
+    s = sub(s, 1, #s - 3)
+  end
+  if n < 0 then return "-" .. s .. out end
+  return s .. out
+end
+
+-- A change with its sign and commas: +1,234 or -1,234.
+function signed(n)
+  if n > 0 then return "+" .. commas(n) end
+  return commas(n)
+end
+
+-- The change from `a` to `b` in percent, to the tenth: +1.2% or -0.4%.
+function percent(a, b)
+  if a == 0 then return "n/a" end
+  local d = (b - a) * 1000
+  local tenths = (magnitude(d) * 2 + a) // (2 * a)
+  local sign = "+"
+  if d < 0 then sign = "-" end
+  if tenths == 0 then sign = "" end
+  return sign .. (tenths // 10) .. "." .. (tenths % 10) .. "%"
+end
+
+-- Milliseconds as seconds, to the hundredth (the races' `secs`).
+function secs(ms)
+  local hundredths = (ms + 5) // 10
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac .. " s"
+end
+
+-- a / b to the hundredth (the races' `ratio`).
+function ratio(a, b)
+  local hundredths = (a * 100 + b // 2) // b
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
+function median(list)
+  local sorted = {}
+  for x in list do push(sorted, x) end
+  sort(sorted)
+  return sorted[(#sorted + 1) // 2]
+end
+
+-- ── The races' texts ──────────────────────────────────────────────────────
+
+function race_names(named)
+  if named == "all" then return ORDER end
+  local out = {}
+  for name in split(named, ",") do
+    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, sat, bigdaddy or all") end
+    push(out, name)
+  end
+  return out
+end
+
+-- The race's program with its sizing const set to `value`.
+function sized(spec, value)
+  local text = read(spec.path)
+  local pattern = "\nconst " .. spec.line .. " = [^;\n]+;"
+  if re_find(text, pattern) == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
+  return re_replace(text, pattern, "\nconst " .. spec.line .. " = " .. value .. ";")
+end
+
+-- The size the race's file holds: its full size, the verdict's.
+function full_size(spec)
+  local m = re_find(read(spec.path), "\nconst " .. spec.line .. " = ([^;\n]+);")
+  if m == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
+  return re_replace(m.group, "\"", "")
+end
+
+-- ── The drivers ───────────────────────────────────────────────────────────
+
+-- The main checkout's master commit, whole.
+function master_rev()
+  local r = must(run({"git", "-C", real(MAIN), "rev-parse", "master"}, {timeout_ms = 10000, whole = 1000}))
+  return trim(r.out)
+end
+
+-- Master's js-x86 (dev), by its real path: tools/roc_build.shale run in a
+-- worktree of master's commit, made for it and removed after.
+function master_driver(rev)
+  mkdir(LADDER_DIR)
+  local dir = LADDER_DIR .. "/master-" .. sub(rev, 1, 12)
+  if not exists(dir) then
+    mkdir(dir)
+    git_worktree_add(MAIN, dir, {rev = rev})
+  end
+  local r = run({"shale", "--root", ".", "tools/roc_build.shale", "--args-stdin"}, {cwd = dir, timeout_ms = 1800000, tail = 60, stdin = "app=x86/roc/JsToX86.roc\nname=js-x86\nmode=dev\n"})
+  local exe = nil
+  for l in lines(r.out) do
+    if starts_with(l, "exe\t") then exe = sub(l, 5) else print("master: " .. l) end
+  end
+  if r.code ~= 0 or exe == nil then fail(WHO .. ": master's js-x86 did not build in " .. dir) end
+  git_worktree_remove(MAIN, dir, {force = true})
+  return exe
+end
+
+-- Both drivers: `{rev, master, lane}`.
+function both_drivers()
+  local rev = master_rev()
+  local lane = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  return {rev = rev, master = master_driver(rev), lane = lane}
+end
+
+-- ── Rung 1: self ──────────────────────────────────────────────────────────
+
+-- The three functions whose instructions moved most, master to lane.
+function moved_most(a, b)
+  local rows = {}
+  local seen = {}
+  for k in keys(a) do seen[k] = true end
+  for k in keys(b) do seen[k] = true end
+  for k in keys(seen) do
+    local d = get(b, k, 0) - get(a, k, 0)
+    if d ~= 0 then push(rows, {name = k, d = d, size = magnitude(d)}) end
+  end
+  sort(rows, "size", "desc")
+  local out = {}
+  for i = 1, #rows do
+    if i <= 3 then push(out, rows[i].name .. " " .. signed(rows[i].d)) end
+  end
+  if #out == 0 then return "none" end
+  return join(out, ", ")
+end
+
+-- One measure's part of the line: `name a -> b (+x%)`.
+function measure(name, a, b)
+  return name .. " " .. commas(a) .. " -> " .. commas(b) .. " (" .. percent(a, b) .. ")"
+end
+
+-- The last line an executable's `heapstat` run writes.
+function heapstat(path)
+  local s = run({real(path), "heapstat"}, {timeout_ms = 600000, whole = 400000, want = WANT_BINARY, nice = 19})
+  local ls = lines(trim(s.out))
+  return ls[#ls]
+end
+
+function rung1(name, d)
+  local spec = RACES[name]
+  local tag = name .. " " .. re_replace(spec.rung1, "\"", "")
+  if d.master == d.lane then
+    print(tag .. ": same bytes (master's js-x86 and this tree's are one build)")
+    return nil
+  end
+  local dir = executables_dir() .. "/cost"
+  for i = 1, 2 do
+    local f = dir .. "/" .. name .. "-" .. i .. ".count.json"
+    if exists(f) then remove(f) end
+  end
+  local argv = {"shale", "x86/cost.shale", "--args-stdin", "races=" .. name, "counted=1", "skip_same=1"}
+  if name == "fib" then push(argv, "loop=1") end
+  local r = run(argv, {timeout_ms = 1200000, tail = 60, nice = 19, stdin = "drivers=master:" .. d.master .. ",lane:" .. d.lane .. "\n"})
+  if r.code ~= 0 then fail(WHO .. ": x86/cost.shale for " .. name .. " exited " .. get(r, "code", -1) .. ":\n" .. trim(r.out)) end
+  local m = json_read(read(dir .. "/" .. name .. "-1.count.json"))
+  local l = json_read(read(dir .. "/" .. name .. "-2.count.json"))
+  if get(l, "same", false) then
+    print(tag .. ": same bytes")
+    return nil
+  end
+  local a = m.row
+  local b = l.row
+  local parts = {
+    measure("instructions", a.instructions_run, b.instructions_run),
+    measure("program", a.in_program, b.in_program),
+    measure("runtime", a.in_runtime, b.in_runtime),
+    measure("predicted cycles", a.predicted_cycles, b.predicted_cycles),
+    "moved most: " .. moved_most(m.functions, l.functions),
+  }
+  if has_key(m, "loop") and has_key(l, "loop") then push(parts, "hottest loop a trip " .. m.loop.loop_per_trip .. " -> " .. l.loop.loop_per_trip) end
+  if name == "bigdaddy" then push(parts, "heapstat master `" .. heapstat(dir .. "/bigdaddy-1") .. "`, lane `" .. heapstat(dir .. "/bigdaddy-2") .. "`") end
+  print(tag .. ": " .. join(parts, "; "))
+end
+
+-- ── Rung 2: warm ──────────────────────────────────────────────────────────
+
+-- The load average over the last minute, as uptime says it.
+function load_now()
+  local u = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
+  local m = re_find(u, "load average: ([0-9.]+)")
+  if m == nil then return u end
+  return m.group
+end
+
+-- One timed run: `{ms, out}`, stopping on a run that does not exit 0.
+function timed(argv, want)
+  local r = run(argv, {timeout_ms = 3600000, whole = 200000000, want = want, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. join(argv, " ") .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 400)) end
+  return {ms = r.ms, out = r.out}
+end
+
+-- The race's text at `size` written beside its executables: the copy's path.
+function written_copy(name, spec, size)
+  local dir = executables_dir() .. "/ladder"
+  mkdir(dir)
+  local copy = dir .. "/" .. name .. "-" .. size .. ".js"
+  replace(copy, sized(spec, size))
+  return copy
+end
+
+function rung2_size(name)
+  local size = arg("size", "")
+  if size == "" then size = RUNG2[name] end
+  if name == "sat" then fail(WHO .. ": the SAT race has no rung-2 size: it has no size between its small workload and its race workload (x86/LADDER.md)") end
+  if size == "" then fail(WHO .. ": " .. name .. " has no rung-2 size yet: `rung=2 calibrate=1 race=" .. name .. "` measures it, or give `size=`") end
+  return size
+end
+
+function rung2(name, plan)
+  local spec = RACES[name]
+  local size = rung2_size(name)
+  local runs = arg("runs", 5)
+  if plan then
+    print(name .. " " .. size .. ": master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then master, lane and node in turn, " .. runs .. " times, niced; medians")
+    return nil
+  end
+  local d = both_drivers()
+  local copy = written_copy(name, spec, size)
+  local text = read(copy)
+  local dir = executables_dir() .. "/ladder"
+  local exes = {master = dir .. "/" .. name .. "-" .. size .. "-master", lane = dir .. "/" .. name .. "-" .. size .. "-lane"}
+  written_executable(WHO, d.master, text, exes.master)
+  written_executable(WHO, d.lane, text, exes.lane)
+  local before = load_now()
+  local times = {master = {}, lane = {}, node = {}}
+  local want = nil
+  for i = 1, runs do
+    local js = timed({"node", real(copy)}, WANT_NODE)
+    if want == nil then want = js.out end
+    if js.out ~= want then fail(WHO .. ": node's output changed between runs") end
+    push(times.node, js.ms)
+    for who in {"master", "lane"} do
+      local c = timed({real(exes[who])}, WANT_BINARY)
+      if c.out ~= want then fail(WHO .. ": " .. who .. "'s executable's output is not node's") end
+      push(times[who], c.ms)
+    end
+    yield()
+  end
+  local m = median(times.master)
+  local l = median(times.lane)
+  local j = median(times.node)
+  print(name .. " " .. size .. ", medians of " .. runs .. ": master " .. secs(m) .. ", lane " .. secs(l) .. ", node " .. secs(j) .. "; lane/master " .. ratio(l, m) .. ", lane/node " .. ratio(l, j) .. ", master/node " .. ratio(m, j) .. "; load " .. before .. " to " .. load_now())
+end
+
+-- node's median time at `size` (`runs` runs).
+function node_ms(name, spec, size, runs)
+  local copy = written_copy(name, spec, size)
+  local times = {}
+  for i = 1, runs do push(times, timed({"node", real(copy)}, WANT_NODE).ms) end
+  return median(times)
+end
+
+function calibrate(name, plan)
+  local spec = RACES[name]
+  if spec.grows == "none" then fail(WHO .. ": the SAT race has no size between its small workload and its race workload, so it has no calibration yet (x86/LADDER.md)") end
+  local full = tonumber(full_size(spec))
+  local runs = arg("runs", 3)
+  local sizes = {}
+  for p in PERMILLE do push(sizes, full * p // 1000) end
+  if plan then
+    print(name .. ": node at " .. spec.line .. " = " .. full .. " (full), then at " .. join(sizes, ", ") .. ", " .. runs .. " runs each, until one's time per unit is within 5% of full size's")
+    return nil
+  end
+  local before = load_now()
+  local at_full = node_ms(name, spec, "" .. full, runs)
+  print(name .. " " .. full .. " (full): node " .. secs(at_full))
+  local chosen = ""
+  for i = 1, #PERMILLE do
+    local size = sizes[i]
+    local ms = node_ms(name, spec, "" .. size, runs)
+    -- The per-unit time against full size's, in thousandths: the work at
+    -- full size is `scale` times the work at this size.
+    local scale = 1000 // PERMILLE[i]
+    if spec.grows == "square" then scale = scale * scale end
+    local per = (ms * scale * 1000 + at_full // 2) // at_full
+    print(name .. " " .. size .. ": node " .. secs(ms) .. ", a unit's time " .. ratio(per, 1000) .. " of full size's")
+    if chosen == "" and magnitude(per - 1000) <= 50 then chosen = "" .. size end
+    yield()
+    if chosen ~= "" then break end
+  end
+  if chosen == "" then
+    chosen = "" .. sizes[#sizes]
+    print(name .. ": no size up to 10% is within 5% of full size's per-unit time, so the rung-2 size is 10%: " .. chosen)
+  else
+    print(name .. ": the rung-2 size is " .. chosen .. " (put it in RUNG2 here and in the race's README)")
+  end
+  print("load " .. before .. " to " .. load_now())
+end
+
+-- ── Rung 3: verdict ───────────────────────────────────────────────────────
+
+-- The time now, as `date` writes it in `form`.
+function date_now(form)
+  return trim(must(run({"date", form}, {timeout_ms = 10000, whole = 1000})).out)
+end
+
+-- A seconds figure the race's medians line gives after `who`, or "".
+function figure(line, who)
+  local m = re_find(line, who .. " ([0-9]+\\.[0-9]+) s")
+  if m == nil then return "" end
+  return m.group
+end
+
+-- A whole number's digits in hundredths: 33.07 is 3307.
+function hundredths(s)
+  local m = re_find(s, "^([0-9]+)\\.([0-9][0-9])$")
+  return tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])
+end
+
+function quotient(a, b)
+  if a == "" or b == "" then return "not raced" end
+  return ratio(hundredths(a), hundredths(b))
+end
+-- `s` with its first `old` made `new`, literally.
+function replace_first(s, old, new)
+  local at = find(s, old)
+  if at == nil then return s end
+  return sub(s, 1, at - 1) .. new .. sub(s, at + #old)
+end
+
+function rung3(names, plan)
+  if plan then
+    for name in names do print(name .. ": shale " .. RACES[name].script .. " runs=3, at the file's own size") end
+    return nil
+  end
+  local head = git_head(".")
+  local branch = trim(must(run({"git", "rev-parse", "--abbrev-ref", "HEAD"}, {timeout_ms = 10000, whole = 1000})).out)
+  local start = date_now("+%Y-%m-%d, %H:%M")
+  local loads = {}
+  local rows = {}
+  local raw = {}
+  for name in names do
+    local spec = RACES[name]
+    push(loads, load_now())
+    local r = run({"shale", spec.script, "runs=3"}, {timeout_ms = 3600000, tail = 200})
+    if r.code ~= 0 then fail(WHO .. ": " .. spec.script .. " runs=3 exited " .. get(r, "code", -1) .. ":\n" .. trim(r.out)) end
+    local line = ""
+    for l in lines(r.out) do if starts_with(l, "medians of 3:") then line = l end end
+    if line == "" then fail(WHO .. ": " .. spec.script .. " printed no medians line:\n" .. trim(r.out)) end
+    push(loads, load_now())
+    push(raw, "- " .. spec.script .. ": " .. line)
+    local size = full_size(spec)
+    if spec.grows ~= "none" and name ~= "fib" then size = commas(tonumber(size)) end
+    local c = figure(line, "compiled")
+    local j = figure(line, "node")
+    local k = figure(line, "roc")
+    if k == "" then k = figure(line, "rocsat") end
+    local roc = "not raced"
+    if k ~= "" then roc = k .. " s" end
+    if name == "sat" and k ~= "" then roc = roc .. " (rocsat)" end
+    local compiled = "not compiled"
+    if c ~= "" then compiled = c .. " s" end
+    push(rows, "| " .. replace_first(spec.label, "%s", size) .. " | " .. compiled .. " | " .. j .. " s | " .. roc .. " | " .. quotient(c, j) .. " | " .. quotient(c, k) .. " |")
+    yield()
+  end
+  local stop = date_now("+%H:%M")
+  local low = loads[1]
+  local high = loads[1]
+  for x in loads do
+    if tonumber(re_replace(x, "\\.", "")) < tonumber(re_replace(low, "\\.", "")) then low = x end
+    if tonumber(re_replace(x, "\\.", "")) > tonumber(re_replace(high, "\\.", "")) then high = x end
+  end
+  local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
+    .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
+    .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
+    .. join(rows, "\n") .. "\n\n"
+    .. "(How the ratios moved against the section below.)\n\n"
+    .. "The races' own lines, for checking:\n\n" .. join(raw, "\n") .. "\n"
+  mkdir(LADDER_DIR)
+  local file = LADDER_DIR .. "/RACES-" .. date_now("+%Y-%m-%d-%H%M") .. "-" .. head .. ".md"
+  replace(file, text)
+  print(text)
+  print("the draft: " .. real(file))
+end
+
+
+function main()
+  local names = race_names(arg("race", "all"))
+  local rung = arg("rung", 1)
+  local plan = arg("plan", false)
+  if rung == 1 then
+    if plan then
+      for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's") end
+      return nil
+    end
+    local d = both_drivers()
+    print("master " .. sub(d.rev, 1, 12) .. " against this tree (" .. git_head(".") .. ", " .. (git_is_clean(".") and "clean" or "with changes") .. ")")
+    for name in names do
+      rung1(name, d)
+      yield()
+    end
+  elseif rung == 2 then
+    for name in names do
+      if arg("calibrate", false) then calibrate(name, plan) else rung2(name, plan) end
+    end
+  elseif rung == 3 then
+    rung3(names, plan)
+  else
+    fail(WHO .. ": rung=" .. rung .. " is not 1, 2 or 3")
+  end
+end
+
+main()
