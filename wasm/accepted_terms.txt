@@ -1,0 +1,23 @@
+-- Short terms the WebAssembly writer's Roc names may hold though no word
+-- list has them, one a line, each with its reason after `--`: the words of
+-- the WebAssembly core specification, whose instruction names they spell
+-- (`i32.eqz` is `I32Eqz`), and which a reader of the writer looks up there.
+-- tools/lints.shale hands it to find_names_and_docs_that_say_too_little
+-- (`accepted=`), through wasm/lints.shale.
+nop    -- an instruction's name (nop), in the specification's spelling
+tee    -- an instruction's name (local.tee), in the specification's spelling
+eqz    -- an instruction's name (i32.eqz: equal to zero), in the specification's spelling
+ne     -- a comparison's name (i32.ne: not equal), in the specification's spelling
+le     -- a comparison's name (i32.le_s: less or equal), in the specification's spelling
+ge     -- a comparison's name (i32.ge_s: greater or equal), in the specification's spelling
+clz    -- an instruction's name (i32.clz: count leading zeros), in the specification's spelling
+ctz    -- an instruction's name (i32.ctz: count trailing zeros), in the specification's spelling
+sub    -- an instruction's name (i32.sub), in the specification's spelling
+mul    -- an instruction's name (i32.mul), in the specification's spelling
+xor    -- an instruction's name (i32.xor), in the specification's spelling
+shl    -- an instruction's name (i32.shl: shift left), in the specification's spelling
+shr    -- an instruction's name (i32.shr_s: shift right), in the specification's spelling
+rotl   -- an instruction's name (i32.rotl: rotate left), in the specification's spelling
+rotr   -- an instruction's name (i32.rotr: rotate right), in the specification's spelling
+neg    -- an instruction's name (f64.neg), in the specification's spelling
+ceil   -- an instruction's name (f64.ceil), in the specification's spelling

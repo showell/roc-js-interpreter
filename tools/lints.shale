@@ -27,7 +27,7 @@
 --
 -- budget: steps=400000000 arena_bytes=1000000000 output_bytes=1000000
 
-const SETTINGS_SOURCES = {"js/lints.shale", "kava/lints.shale", "x86/lints.shale"}
+const SETTINGS_SOURCES = {"js/lints.shale", "kava/lints.shale", "wasm/lints.shale", "x86/lints.shale"}
 const FINDING_RE = "^([^ :]+\\.roc):[0-9]+(?::[0-9]+)?: ([a-z_]+(?: [a-z_]+)?): "
 
 -- Each recipe, with each count's name in its summary and the name its
@@ -110,8 +110,9 @@ const HELD = {
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
   ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 15,
-  -- wasm/roc/Hello.roc's `main!`, the same finding as x86's.
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 1,
+  -- wasm/roc/Hello.roc's and wasm/roc/FibonacciRemainder.roc's `main!`, the same
+  -- finding as x86's.
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 2,
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for
