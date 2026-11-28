@@ -1363,11 +1363,12 @@ word_constant = |kind, origin|
 
 ## The statements that make a bitwise operand at `place` its 32-bit integer
 ## in place, as 64 bits whose low 32 are its ToInt32: none for a constant
-## or an `Integer`, whose bits are its integer already; for a number, a
-## `cvttsd2si` in line, which `runtime_word_of` stands in for when it gives
-## -2^63 (NaN, an infinity, or 2^63 or more in size: `cmp rax, 1`
-## overflows on it alone); for a value, `runtime_word_of`, which stops the
-## program unless it is a number.
+## or an `Integer`, whose bits are its integer already; for a number or a
+## value, a `cvttsd2si` in line, which `runtime_word_of` stands in for when
+## it gives -2^63 (NaN, an infinity, or 2^63 or more in size: `cmp rax, 1`
+## overflows on it alone). A value needs no test of its tag first: one that
+## isn't a number is a NaN's bits (Boxing), which `cvttsd2si` makes -2^63
+## too, so it reaches `runtime_word_of`, which stops the program.
 word_items : LoweringBasics.Site,
 {
 	kind : LoweringBasics.Kind,
@@ -1375,24 +1376,30 @@ word_items : LoweringBasics.Site,
 	constant : Try(I64, [Unknown]),
 	piece : Str,
 } -> List(Assembly.Statement)
-word_items = |site, { kind, place, constant, piece }| {
-	called = [Emit.load(Rdi, place), Emit.call(Runtime.word_of)]
+word_items = |site, { kind, place, constant, piece }|
 	match (kind, constant) {
 		(_, Ok(_)) | (Integer(_), _) => []
-		(Number, _) => {
+		_ => {
 			done = LoweringBasics.inner_label(site, piece)
 			[
 				Instruction(MovsdLoad({ to: Xmm0, from: place })),
 				Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
 				Emit.cmp_imm(Rax, 1),
 				Emit.jcc(No, done),
+				Emit.load(Rdi, place),
+				Emit.call(Runtime.word_of),
+				Emit.mark(done),
+				Emit.store(place, Rax),
 			]
-				.concat(called)
-				.concat([Emit.mark(done), Emit.store(place, Rax)])
 		}
-		_ => called.append(Emit.store(place, Rax))
 	}
-}
+
+# `word_items` sends a value that isn't a number to `runtime_word_of` by
+# `cvttsd2si`'s -2^63 alone, which holds while every tag, shifted into a
+# value's top 16 bits, sets every bit of a double's exponent (0x7FF0 and
+# up): such bits are an infinity's or a NaN's, never a double below 2^63
+# in size.
+expect Boxing.first_tag.bitwise_and(0x7FF0) == 0x7FF0 and Boxing.collection_tag <= 0xFFFF
 
 ## A bitwise operator on `rax`'s low 32 bits and the second operand's (an
 ## immediate when `count` knows it, else `rcx`, loaded from `right`), its
