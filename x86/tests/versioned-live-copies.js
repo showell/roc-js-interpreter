@@ -1,10 +1,11 @@
+// versioned: 4 loops, 136 instructions
 // Versioned loops whose guards copy in only the slots live at the head, and
 // whose exits copy back only those live where they leave to: a `const` of
 // the loop's body is set before it is read, so it is dead at the head and
 // past the exit. The near misses beside them: slots the loop sets before
 // each read but that are read past its exits, and one live only on a side
-// exit, where the fast copy leaves for the
-// generic one mid-iteration. Every case runs both copies.
+// exit, where the fast copy leaves for the generic one mid-iteration. Every
+// case runs both copies.
 
 // The SAT race's shape: an inner loop entered at each trip of an outer one,
 // its body's `const`s dead at its head and past its exit, `i` dead past it
@@ -41,8 +42,9 @@ for (let k = 0; k < 24; k++) pool.push(k % 5);
 const keep = [1, 0, 1, 1, 0, 1, 0, 1, 1, 1];
 console.log(compacted({ rows: 4, width: 6, pool, keep }));
 console.log(pool.join(","));
-// The guard fails: a fraction for the width, so the generic copy runs.
-console.log(compacted({ rows: 2, width: 2.5, pool, keep }));
+// The guard fails: `keep` holds a string, so its header doesn't say Int32,
+// and the generic copy runs.
+console.log(compacted({ rows: 2, width: 6, pool, keep: [1, 0, 1, 1, 0, "x"] }));
 
 // `last` is set before each read in the loop, but the exit reads it, and a
 // loop of no trips leaves it as it was: it is live at the head.

@@ -845,7 +845,7 @@ placed_code = |code, chosen_loops| {
 				generic: layout.generic,
 			},
 		)
-		copies_back =loop.written.map(|slot| { from: renamed_slot(loop, slot), to: slot })
+		copies_back = loop.written.map(|slot| { from: renamed_slot(loop, slot), to: slot })
 		fast_arrays = loop.arrays.map(|slot| renamed_slot(loop, slot))
 		for old in loop.head..<(loop.back + 1) {
 			$fast = $fast.insert(
