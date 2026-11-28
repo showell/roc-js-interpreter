@@ -18,7 +18,16 @@
 ##   `mov rcx, rbx` even once `rax` is written again, which Forwarding, which
 ##   knows only the register a store came from, can't see. A place stored
 ##   from a register that holds an immediate is loaded as the immediate
-##   (`mov rax, 2`). A label all of whose jumps come before it (an item
+##   (`mov rax, 2`). A place whose number no register holds is loaded from
+##   the number's home, the place a load first gave it, while the home still
+##   holds it: so a slot copied to a bytecode stack place (`mov rax, [rbp-a]`,
+##   `mov [rbp-b], rax`) is read from the slot, `[rbp-b]` is never loaded,
+##   and the copy's store goes with the stores below. Nothing tells a stack
+##   place from a slot here, since none needs to: the numbering says which
+##   places hold one value, at labels and side exits as everywhere, and only
+##   the plain moves write a place. A number a register made (a sum stored)
+##   has no home, so a slot it was stored to is never read from a stack place
+##   whose store would otherwise go. A label all of whose jumps come before it (an item
 ##   read's `done`, a side exit's way back) starts with what every way to it
 ##   knows; any other label a statement names starts with nothing known.
 ## - **A STORE NO WAY LOADS BACK IS DROPPED** (`drop_dead_stores`, backward).
@@ -136,11 +145,13 @@ frame_offset = |mem|
 
 ## What is known at a point: each register's value number (a general
 ## register's index, an xmm register's 16 more; 0 for none), each place's,
-## and the immediates some numbers are.
+## the immediates some numbers are, and the homes of the numbers a load
+## made: the place each was first loaded from.
 Numbering : {
 	units : List(U64),
 	places : Dict(I32, U64),
 	immediates : Dict(U64, I64),
+	homes : Dict(U64, I32),
 }
 
 ## Nothing known: every register's number 0, no place's.
@@ -149,6 +160,7 @@ fresh_numbering = {
 	units: List.repeat(0, 32),
 	places: Dict.empty(),
 	immediates: Dict.empty(),
+	homes: Dict.empty(),
 }
 
 ## A general register's place among a numbering's units.
@@ -227,10 +239,17 @@ meet = |one, other| {
 	for (number, value) in other.immediates.to_list() {
 		$immediates = $immediates.insert(number, value)
 	}
+	# A home is only a place to look: a load trusts it when the place still
+	# holds the number there, so either way's home will do.
+	var $homes = other.homes
+	for (number, home) in one.homes.to_list() {
+		$homes = $homes.insert(number, home)
+	}
 	{
 		units: $units,
 		places: $places,
 		immediates: $immediates,
+		homes: $homes,
 	}
 }
 
@@ -309,9 +328,25 @@ forward_only = |statements, outside| {
 	$jumped.keep_if(|label| !$spoiled.contains(label) and !outside(label))
 }
 
+## The load of a place whose number is known, made a load of the number's
+## home when the home still holds it: so a value copied from one place to
+## another (a slot pushed onto the bytecode's stack) is loaded from where it
+## came from, and the copy's store is left for `drop_dead_stores`.
+from_home : Numbering, { number : U64, load : X86.Instruction } -> X86.Instruction
+from_home = |numbering, { number, load }|
+	match numbering.homes.get(number) {
+		Ok(home) if numbering.places.get(home) == Ok(number) =>
+			match load {
+				MovRegMem({ to, from: _ }) => MovRegMem({ to, from: slot(home) })
+				MovsdLoad({ to, from: _ }) => MovsdLoad({ to, from: slot(home) })
+				_ => load
+			}
+		_ => load
+	}
+
 ## A load of a general register from a place whose number is known: a move
-## from a register holding it, or its immediate, or the load as it was; or
-## nothing, when the load's own register holds it.
+## from a register holding it, or its immediate, or a load of its home, or
+## the load as it was; or nothing, when the load's own register holds it.
 general_load_instructions : Numbering,
 {
 	to : X86.Register,
@@ -330,7 +365,7 @@ general_load_instructions = |numbering, { to, number, load }| {
 				Err(NotHeld) =>
 					match numbering.immediates.get(number) {
 						Ok(value) => [MovRegImm({ to, value })]
-						Err(_) => [load]
+						Err(_) => [from_home(numbering, { number, load })]
 					}
 			}
 	}
@@ -353,7 +388,7 @@ xmm_load_instructions = |numbering, { to, number, load }| {
 		Err(NotHeld) =>
 			match general_holder(numbering, number) {
 				Ok(register) => [MovqToXmm({ to, from: register })]
-				Err(NotHeld) => [load]
+				Err(NotHeld) => [from_home(numbering, { number, load })]
 			}
 	}
 }
@@ -384,12 +419,15 @@ load_step = |numbering, { unit, offset, next, load, made_of }|
 			next,
 		}
 		Err(_) => {
-			made: [load],
-			numbering: with_place(
+			numbered = with_place(
 				with_number(numbering, { unit, number: next }),
 				{ offset, number: next },
-			),
-			next: next + 1,
+			)
+			{
+				made: [load],
+				numbering: { ..numbered, homes: numbered.homes.insert(next, offset) },
+				next: next + 1,
+			}
 		}
 	}
 
@@ -920,7 +958,7 @@ reverse_kept = |statements| {
 	$out
 }
 
-## The frame's place at `displacement`, for the expects.
+## The frame's place at `displacement`.
 slot : I32 -> X86.Mem
 slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
 
@@ -1035,6 +1073,64 @@ expect {
 	})
 	marks = [Assembly.Statement.Mark("stop"), Mark("away")]
 	Assembly.assemble(trimmed.concat(marks)) == Assembly.assemble(expected.concat(marks))
+}
+
+expect {
+	# A slot copied to a stack place, its register written before the stack
+	# place is read: the read is a load of the slot, and the stack place's
+	# store goes.
+	body = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
+		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
+		Instruction(sum),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-24) })),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
+		Instruction(sum),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-16) })),
+		Instruction(Ret),
+	]
+	trims_to(body, expected)
+}
+
+expect {
+	# The slot is stored again before the stack place is read, so the slot
+	# no longer holds the copy: the read stays, and so does its store.
+	body = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
+		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
+		Instruction(sum),
+		Instruction(MovMemReg({ to: slot(-16), from: Rcx })),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-24) })),
+		Instruction(MovRegMem({ to: Rsi, from: slot(-16) })),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
+		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
+		Instruction(sum),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-24) })),
+		Instruction(MovRegReg({ to: Rsi, from: Rcx })),
+		Instruction(Ret),
+	]
+	trims_to(body, expected)
+}
+
+expect {
+	# A copy carried over a label that a way from before the copy reaches is
+	# not known there: the read after the label stays.
+	body = [
+		Assembly.Statement.JccTo({ condition: E, label: "join" }),
+		Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
+		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
+		Instruction(sum),
+		Mark("join"),
+		Instruction(MovRegMem({ to: Rdx, from: slot(-24) })),
+		Instruction(Ret),
+	]
+	trims_to(body, body)
 }
 
 expect {
