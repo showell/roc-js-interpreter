@@ -40,16 +40,22 @@
 ## loads register moves. In the fib race's addInto this keeps `i` and
 ## `carry` in registers, with the two busiest stack places.
 ##
-## **WHAT THE FRAME STILL HOLDS.** Around every call (a routine of the
-## runtime, a function of the program, through a value too) and every
-## `syscall` (which spoils `r11`), each register is stored to its place
-## before and loaded back after, so the callee may use them freely and a
-## routine that reads the frame through a call (none does) would still see
-## it. The function saves the registers it uses below its frame at its
-## entries and puts them back before its `ret`, so a routine of the runtime
+## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
+## register holding a place, as InstructionTable.roc's form of it says
+## (`implicit`'s writes, `InstructionTable.form_of`), that register is
+## stored to its place before and loaded back after. A call (a routine of
+## the runtime, a function of the program, through a value too) spoils all
+## four, by the calling convention (`calling`), so the callee may use them
+## freely and a routine that reads the frame through a call (none does)
+## would still see it; `syscall` spoils `r11` alone, so only its place is
+## stored and loaded around one. (Every `syscall` today is in a routine of
+## the runtime, which is never renamed.) The function saves the registers
+## it uses below its frame at its entries and puts them back before its
+## `ret`, so a routine of the runtime
 ## that holds one across a call of the program's code (a callback) gets it
 ## back as it was.
 import Assembly
+import InstructionTable
 import X86
 
 Registers :: [].{
@@ -172,16 +178,6 @@ Registers :: [].{
 				{ register, save }
 			},
 		)
-		spills = chosen.map(
-			|{ displacement, register }| Instruction(
-				MovMemReg({ to: place(displacement), from: register }),
-			),
-		)
-		reloads = chosen.map(
-			|{ displacement, register }| Instruction(
-				MovRegMem({ to: register, from: place(displacement) }),
-			),
-		)
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
 		for statement in statements {
@@ -223,14 +219,12 @@ Registers :: [].{
 							)
 							.append(statement)
 				}
-				Instruction(Call(_)) | CallTo(_) => {
-					$out = $out.concat(spills).append(statement).concat(reloads)
-				}
-				Instruction(CallReg(_)) | Instruction(Syscall) => {
-					$out = $out.concat(spills).append(statement).concat(reloads)
+				CallTo(_) => {
+					$out = $out.concat(kept_around(statement, spoiled(InstructionTable.form_of(Call(0)), chosen)))
 				}
 				Instruction(instruction) => {
-					$out = $out.append(Instruction(rename_place(instruction, chosen)))
+					renamed = Instruction(rename_place(instruction, chosen))
+					$out = $out.concat(kept_around(renamed, spoiled(InstructionTable.form_of(instruction), chosen)))
 				}
 				_ => {
 					$out = $out.append(statement)
@@ -239,6 +233,32 @@ Registers :: [].{
 		}
 		$out
 	}
+}
+
+## The chosen places whose registers the form writes besides its operands
+## (`implicit`): those it spoils.
+spoiled : InstructionTable.Form, List({ displacement : I32, register : X86.Register }) -> List({ displacement : I32, register : X86.Register })
+spoiled = |form, chosen|
+	chosen.keep_if(
+		|{ displacement: _, register }|
+			form.implicit.writes.any(|written| X86.register_index(written) == X86.register_index(register)),
+	)
+
+## The statement with each spoiled place's register stored to the place
+## before it and loaded back after.
+kept_around : Assembly.Statement, List({ displacement : I32, register : X86.Register }) -> List(Assembly.Statement)
+kept_around = |statement, places| {
+	spills = places.map(
+		|{ displacement, register }| Assembly.Statement.Instruction(
+			MovMemReg({ to: place(displacement), from: register }),
+		),
+	)
+	reloads = places.map(
+		|{ displacement, register }| Assembly.Statement.Instruction(
+			MovRegMem({ to: register, from: place(displacement) }),
+		),
+	)
+	spills.append(statement).concat(reloads)
 }
 
 ## The statements but those of the places in `cold` (a versioned loop's
@@ -550,6 +570,64 @@ expect {
 		Instruction(Ret),
 	]
 	promotes_to(body, expected)
+}
+
+# InstructionTable's forms against the rule: no form reads a spare
+# register or `rbp` besides its operands, or writes `rbp`, so what spoils a
+# place's register is an implicit write, which `kept_around` covers; and a
+# call, either form, spoils all four, by the convention.
+expect InstructionTable.forms.all(
+	|form|
+		!form.implicit.reads.any(|one| is_spare(one) or is_frame_pointer(one))
+			and !form.implicit.writes.any(is_frame_pointer),
+)
+expect [Call(0), CallReg(Rax)].all(
+	|call| spoiled(
+		InstructionTable.form_of(call),
+		spare_registers.map(|register| { displacement: 0, register }),
+	).len()
+		== spare_registers.len(),
+)
+
+expect {
+	# Three places in registers around a `syscall`: only r11's is stored
+	# before it and loaded back after, since `syscall` spoils r11 alone.
+	load = |displacement| Assembly.Statement.Instruction(
+		MovRegMem({ to: Rcx, from: place(displacement) }),
+	)
+	body = [-8, -16, -24].join_map(|displacement| List.repeat(load(displacement), 4))
+	statements = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(AluImm({ operation: Sub, to: Rsp, value: 32 })),
+	]
+		.concat(body)
+		.append(Instruction(Syscall))
+		.concat([
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		])
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 32,
+		worth_renaming: True,
+		cold: Set.empty(),
+	})
+	# The plain moves of the frame's places left (the saves lie below it).
+	var $kept = []
+	for statement in promoted {
+		match statement {
+			Instruction(MovMemReg({ to: Based({ base: Rbp, index: NoIndex, displacement }), from })) if displacement > -32 => {
+				$kept = $kept.append(X86.register_index(from))
+			}
+			Instruction(MovRegMem({ to, from: Based({ base: Rbp, index: NoIndex, displacement }) })) if displacement > -32 => {
+				$kept = $kept.append(X86.register_index(to))
+			}
+			_ => {}
+		}
+	}
+	$kept == [X86.register_index(R11), X86.register_index(R11)]
 }
 
 expect {
