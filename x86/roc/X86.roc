@@ -13,6 +13,10 @@
 ## to the end of the instruction, and so does a memory operand at `Rip`: the
 ## rel32 is always the instruction's last four bytes, which is what lets
 ## `Assembly` write a placeholder and patch it once the target is known.
+##
+## InstructionTable.roc holds each form encoded here as data (its operands,
+## its flags and its encoding's shape), and its expects hold that table to
+## these encoders' bytes: a form added here wants a record there.
 X86 :: [].{
 	Register := [Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15]
 

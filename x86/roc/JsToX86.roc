@@ -33,6 +33,7 @@ import Assembly
 import Counter
 import Elf
 import Forwarding
+import InstructionTable
 import Jumps
 import Lowering
 import Moves
