@@ -100,7 +100,7 @@ console.log(withUnknown(new State(1), addIndex, 5));
 function reads(st, n) {
   let s = "";
   for (let i = 0; i < n; i++) {
-    s = s + st.count + ",";
+    s = s + st.count + "," + st.count;
     addKey(st, i);
   }
   return s;
@@ -109,7 +109,7 @@ console.log(reads({ total: 1, count: 2 }, 3), reads({ total: 1 }, 2), reads(new 
 function gains(st, n) {
   let s = "";
   for (let i = 0; i < n; i++) {
-    s = s + st.count + ",";
+    s = s + st.count + "," + st.count;
     if (i === 1) writeOnly(st, i);
     st.count = 7;
   }
@@ -134,7 +134,7 @@ function local(n) {
   const st = new State(n);
   let s = 0;
   for (let i = 0; i < n; i++) {
-    s = s + st.count + st.total;
+    s = s + st.count + st.total * st.count;
     addKey(st, i);
     writeOnly(st, i);
   }

@@ -15,7 +15,9 @@
 ## a guard it skips leaves the 0s the entry stored); no instruction makes
 ## or names a cell in it; and the function reads at least one of its keys
 ## that FieldSlots expects at some place (`LoadLocal` then `GetProperty`)
-## inside a loop with an instruction that may change a shape. A function is planned only when
+## inside a loop with an instruction that may change a shape, more often
+## than such instructions appear in those loops (each costs a test, below,
+## so a slot read less often there is left alone). A function is planned only when
 ## no instruction that may change a shape (one LoopInvariants'
 ## `keeps_facts` doesn't name) also jumps, so each test again below stands
 ## on every way out of it. A function with a `try` is never planned (the
@@ -88,7 +90,14 @@ ShapeGuards :: [].{
 		hot = |at| changing.any(|(head, back)| head <= at and at <= back)
 		# Most functions read no field in such a loop: they stop here, before
 		# any walk of a slot's own.
-		candidates = hot_read_slots(code.ops, { field_slots, hot })
+		# A slot's reads in those loops must outnumber the instructions there
+		# that may change a shape, each of which costs a test.
+		changers = code.ops.map_with_index(|instruction, at| (instruction, at)).count_if(
+			|(instruction, at)| hot(at) and !keeps_facts(instruction),
+		)
+		candidates = hot_read_slots(code.ops, { field_slots, hot }).keep_if(
+			|slot| hot_reads(code.ops, { slot, field_slots, hot }) > changers,
+		)
 		if candidates.is_empty() {
 			return nothing
 		}
@@ -358,6 +367,24 @@ read_keys = |instructions, { slot, field_slots, hot }| {
 	$keys
 }
 
+## How many reads of `slot`'s keys (`LoadLocal` then `GetProperty`, a key
+## FieldSlots expects) there are at places `hot` names.
+hot_reads : List(Bytecode.Op),
+{
+	slot : U64,
+	field_slots : Dict(Str, List(U64)),
+	hot : U64 -> Bool,
+} -> U64
+hot_reads = |instructions, { slot, field_slots, hot }|
+	instructions.map_with_index(|instruction, at| (instruction, at)).count_if(
+		|(instruction, at)|
+			match (instruction, instructions.get(at + 1)) {
+				(LoadLocal(read), Ok(GetProperty(key, _))) =>
+					read == slot and key != "length" and hot(at) and field_slots.contains(key)
+				_ => False
+			},
+	)
+
 ## Whether an instruction writes a slot of the frame in any way.
 writes_slot : Bytecode.Op, U64 -> Bool
 writes_slot = |instruction, slot|
@@ -438,13 +465,13 @@ planned_keys = |source_lines| {
 	)
 }
 
-# A parameter's key read in a loop with a call is kept; one read only
-# outside it is not.
+# A parameter's key read in a loop with a call is kept, read there more
+# often than the call is made; one read only outside it is not.
 expect planned_keys([
 	"function g() { return 1; }",
 	"function f(st, n) {",
 	"  let s = st.b;",
-	"  for (let i = 0; i < n; i++) { s = s + st.a + g(); }",
+	"  for (let i = 0; i < n; i++) { s = s + st.a * st.a + g(); }",
 	"  return s;",
 	"}",
 	"console.log(f({ a: 1, b: 2 }, 3));",
