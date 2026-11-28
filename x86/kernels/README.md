@@ -321,6 +321,13 @@ x86/fourteen/STUDY.md (2026-11-28, master ada637c) cut two of its top costs out 
 - **walk** is sum_array's loop written as a `for ... of` over the same array. By the counter it runs 22.99 instructions a trip at rthroughput 4.3 (Port 0, 5.98), against sum_array's 17 at 2.8. The walk's index is a double in the frame, and the array is reloaded and untagged every trip, since LoopInvariants keeps no loop in a program with a `for ... of`. Its item read makes no remark.
 - **threaded** is fourteen's decr line alone: `if (op === 2 && r === 0) r = 3; else if (op === 2) r = r - 1;`, 50 million times. It runs 36.42 instructions a trip at rthroughput 6.0 (Port 0, 9.41). `r` is a double, because only a fact that ties `op === 2` to `r === 0` keeps `r - 1` from being negative, and `op === 2` is tested twice on the way that the first test already decided.
 
+## method and text_keys: two of the bank race's costs, cut out
+
+x86/bank/STUDY.md (2026-11-28, master 24115cf) cut two of its top costs out as kernels. Both check against node and their Roc twins; neither has been timed.
+
+- **method** is bank_race.js's `Random.next` alone, called 20 million times on one instance. By the counter it runs 231 instructions a trip, 122 in the loop (the method's lookup in line, the test of its code, the call, two `%`s of values with no kind) and 109 in `next` (three guarded field accesses of 17 each, the prologue and epilogue), at rthroughput 22.5 (Port 0, 29.5).
+- **text_keys** is the race's `accounts[names[...]]`: a plain object of 500 names, looked up 10 million times by names kept in an array. It runs 269.13 instructions a trip, 157 of them in the runtime, and `runtime_text_hash_byte` hashes the name's bytes at every lookup, 23.9% of the run.
+
 ## The codegen gaps, ranked
 
 Ranked by how many kernels pay each gap and how much it costs them.
