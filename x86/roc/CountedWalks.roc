@@ -122,7 +122,8 @@ code_counted = |code| {
 			|step| {
 				head = moved_place(tried, step)
 				Versioning.loop_ranges(counted).any(
-					|(start, back)| start == head and LoopInvariants.keeps_loop(counted, { head, back }),
+					|(start, back)|
+						start == head and LoopInvariants.is_plannable(counted, { head, back }),
 				)
 			},
 		)
@@ -148,12 +149,12 @@ steps_counted : Bytecode.Code,
 } -> Bytecode.Code
 steps_counted = |code, { steps, where_of }| {
 	moved = |place| moved_place(steps, place)
-	var $ops = []
+	var $instructions = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
 		match instruction {
 			IterNext({ slot, exit }) if steps.contains(at) => {
 				spot = where_of(slot) ?? crash "CountedWalks.code_counted: a step's start"
-				$ops = $ops.concat(
+				$instructions = $instructions.concat(
 					step_instructions({
 						slot,
 						spot,
@@ -165,17 +166,20 @@ steps_counted = |code, { steps, where_of }| {
 			_ =>
 				match Versioning.target_of(instruction, at) {
 					Ok(target) => {
-						$ops = $ops.append(
-							Versioning.aimed_at(instruction, { at: moved(at), target: moved(target) }),
+						$instructions = $instructions.append(
+							Versioning.aimed_at(
+								instruction,
+								{ at: moved(at), target: moved(target) },
+							),
 						)
 					}
 					Err(NoJump) => {
-						$ops = $ops.append(instruction)
+						$instructions = $instructions.append(instruction)
 					}
 				}
 		}
 	}
-	{ ..code, ops: $ops }
+	{ ..code, ops: $instructions }
 }
 
 ## A counted step of the array in `slot`, its place in the slot after
@@ -199,7 +203,14 @@ step_instructions = |{ slot, spot, start, exit }| {
 		LoadLocal(slot),
 		LoadLocal(place),
 		GetIndex(spot),
-		UpdateLocal({ slot: place, step: { delta: 1.0, fixity: Postfix, at: spot } }),
+		UpdateLocal({
+			slot: place,
+			step: {
+				delta: 1.0,
+				fixity: Postfix,
+				at: spot,
+			},
+		}),
 		Pop,
 	]
 }

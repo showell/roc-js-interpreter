@@ -196,11 +196,7 @@ Lowering :: [].{
 
 ## A program lowered by `program_lowering_with`'s rule after its walks are
 ## counted or not: the inlined program first, then the program as it was.
-inlined_lowering : Bytecode.Program,
-{ flip : Bool } -> Try(
-	Lowering.ProgramLowered,
-	[Refused(Str)],
-)
+inlined_lowering : Bytecode.Program, { flip : Bool } -> Try(Lowering.ProgramLowered, [Refused(Str)])
 inlined_lowering = |threaded, { flip }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
@@ -3544,8 +3540,8 @@ numbers_escaping = |site, { instruction, state }| {
 
 ## Whether the value a `for ... of` walks, on top of the stack, is known to
 ## be an array or a string, which `IterStart` makes one.
-walked_as_array : LoweringBasics.State -> Bool
-walked_as_array = |state|
+is_walked_array : LoweringBasics.State -> Bool
+is_walked_array = |state|
 	match LoweringBasics.kind_below(state, 0) {
 		Array | Numbers | Integers(_) | String => True
 		_ => False
@@ -4307,8 +4303,14 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 		# A walk of a Map, a Set or an iterator is live, so only a string is
 		# made an array; a counted walk (CountedWalks) of anything else is
 		# refused, and the program is lowered with its walks as they were.
-		IterStart(_) if CountedWalks.is_counted_start(site.code, site.at) and !walked_as_array(state) =>
-			LoweringBasics.refusal(site, "a counted `for ... of` over a value not known to be an array")
+		IterStart(_) if CountedWalks.is_counted_start(
+			site.code,
+			site.at,
+		) and !is_walked_array(state) =>
+			LoweringBasics.refusal(
+				site,
+				"a counted `for ... of` over a value not known to be an array",
+			)
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
 				Array | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
