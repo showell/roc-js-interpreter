@@ -38,9 +38,9 @@ The counter credits each instruction to the last `code_<n>` label before it. Thr
 | pick (23) | 48,397,147 | 1.8% |
 | backtrack (24) | 140,352,167 | 5.3% |
 
-They add up to 349,622,309 exactly. TRIAGE.md's "11.1% in `lit_redundant` (code 21)" was attributed by the same labels, so it included the other three as well. `backtrack` costs more than `lit_redundant`. cost.shale's `functions` pattern should take `code_<n>_value` as a function's start. That is a one-line fix to the instrument, left for its own commit. Functions 26 and 27 have the same problem.
+They add up to 349,622,309 exactly. TRIAGE.md's "11.1% in `lit_redundant` (code 21)" was attributed by the same labels, so it included the other three as well. `backtrack` costs more than `lit_redundant`. Functions 26 and 27 had the same problem. cost.shale now takes `code_<n>_value` as a function's start, so its function table splits them as above.
 
-The same rule puts each function's prologue under the last place label of the function before it, so push_watch's 17-instruction prologue shows as `code_12_10`. The function totals are right, and only that one place's name is wrong.
+The same rule put each function's prologue under the last place label of the function before it, so push_watch's 17-instruction prologue showed as `code_12_10`. cost.shale now starts a place at each of a function's entries, so the prologue shows as `code_13`.
 
 Two of the brief's guesses don't hold:
 
@@ -77,7 +77,7 @@ By kind: frame loads and stores 377.4M (29.9%), jumps 165.7M (13.1%), untags 92.
 | 217-220 | `j`, `pool[j]`, `pool[j + 1]`, `st.wlen[lit]` | 174,597,828 | 41.9% |
 | 198-202 | `st.pool`, `st.wofs`, `st.wlen[lit]`, `st.wcap[lit]` | 121,279,490 | 29.1% |
 | 203-216 | growth (93,724 times, 10% of calls) | 105,216,448 | 25.2% |
-| | the prologue (labelled `code_12_10`) | 15,957,866 | 3.8% |
+| | the prologue (the place `code_13`) | 15,957,866 | 3.8% |
 
 Field reads are 81.4M (19.5%), and double operations 72.2M (17.3%). `Math.max` is a call to `runtime_math_max`, 187,448 times.
 
@@ -194,7 +194,6 @@ Next in line, outside the top five:
 - **The call to push_watch** (about 87M). Six array headers are tested again after each call (36 instructions), because the callee may lower a kind. Two levers would cut it. An effect summary would say push_watch stores only whole numbers into Int32 arrays, so no header needs testing again. Or saving only the live spare registers around a call, which gap 4 names: here both the caller and the callee save the same four.
 - **`runtime_word_of`** (about 62M across the program). A value's ToInt32 could be done in line: test the tag for a number, then `cvttsd2si` and a check that it round-trips, calling the runtime only for what fails. This is OperatorLowering's `word_items`, whose `Number` case already does it for a double.
 - **`truncate`'s pops** (26.9M in `runtime_pop`). A loop of `pop` that ends at a known length could be one store of the length. That is a pattern for ArrayMethods, or a reason to compile a write of `length`.
-- **The instrument:** cost.shale's function attribution, from the correction above.
 
 The order to try them in: cost 4's "copy only what is live" is the smallest change, with no new facts needed. If all eight of the body's `const`s are among the copies each way, it saves about 22M (eight copies of two instructions, in and out, at 702,693 entries). Then cost 1's forwarding, then costs 2 and 3 together, since cost 3 leans on cost 2.
 
