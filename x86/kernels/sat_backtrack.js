@@ -11,7 +11,7 @@
 const VARS = 2000;
 const DECIDED = 2;
 const FOLLOWED = 47;
-const ROUNDS = 400000;
+const ROUNDS = 200000;
 
 const unassigned = 0;
 const absent = -1;

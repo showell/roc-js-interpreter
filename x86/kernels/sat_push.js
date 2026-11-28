@@ -13,7 +13,7 @@
 // is its twin.
 const LITS = 1200;
 const PUSHES = 24000;
-const ROUNDS = 360;
+const ROUNDS = 640;
 
 function filled(n, x) {
   const out = [];
