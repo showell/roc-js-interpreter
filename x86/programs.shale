@@ -17,7 +17,7 @@
 --     the instructions their fast copies hold, must be VERSIONED exactly; a
 --     program whose first line is `// versioned: <loops> loops,
 --     <instructions> instructions` is held to its own count too;
---   - each of them must have its post-passes run with
+--   - each of them, and each race below, must have its post-passes run with
 --     the runtime's done once, when js-x86 was built (`js-x86 "<program>"
 --     posts` says `posts: beside`; x86/roc/RuntimePosts.roc), so a change
 --     that sends programs back to passing the whole runtime is seen;
@@ -26,6 +26,10 @@
 --     without writing an executable, or `// stops: <text>`, a line the
 --     executable it writes prints as it exits 1 (a number console.log can't
 --     write yet), where node would print the number;
+--   - each race of RACES (a program outside x86/tests/, too long a run at
+--     its own size) is compiled and run at a small size, a copy with its
+--     `const` line set written under the build mount, and held to node's
+--     run of the copy the same way;
 --   - each program of the interpreter's corpus, js/tests/, is compiled and
 --     run the same way, and the ones that print what node prints must be
 --     exactly those x86/corpus.txt lists, one a line: a program that stops
@@ -76,13 +80,14 @@ const HEAP_WALK = "heapwalk"
 const TORTURE = "gcalways"
 -- The programs too big for it, which run with SAMPLED instead: a collection
 -- at each of join.js's 620,000 allocations, over a heap of 335 pages, takes
--- minutes.
+-- minutes, and so do big daddy's 1,124,000 at its small size (3 rounds took
+-- 16.5 s; 30 take 0.3 s with gcsample, and collect 12 times).
 const SAMPLED = "gcsample"
 -- And each program compiled with its side exits taken often, held to node
 -- with HEAP_WALK; `flipped.count` counts those whose bytes differ.
 const FLIP = "guardsflip"
 const flipped = {count = 0}
-const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js"}
+const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "x86/bigdaddy/bigdaddy_race.js"}
 -- The heapstat lines of four corpus programs that make garbage, held
 -- exactly: what each allocates, collects and keeps live to its exit
 -- (x86/COLLECTOR.md, "Lane 3", reads them beside the interpreter's). A
@@ -92,6 +97,17 @@ const HEAP_HELD = {
   ["55-garbage.js"] = "heap: 9073 allocations, 0 collections, 17 pages at most; live at the exit: 74 blocks, 4424 bytes asked, 5824 bytes in blocks, 6 pages", -- held: measured
   ["57-map-set-churn.js"] = "heap: 20383 allocations, 0 collections, 38 pages at most; live at the exit: 56 blocks, 334176 bytes asked, 535552 bytes in blocks, 17 pages", -- held: measured
   ["60-many-instances.js"] = "heap: 14160 allocations, 0 collections, 28 pages at most; live at the exit: 191 blocks, 16008 bytes asked, 23840 bytes in blocks, 11 pages", -- held: measured
+}
+-- The races held here, each at a small size: its file, and the `const` line
+-- the copy sets. Each runs in well under a second compiled, all four tiers
+-- together, so they cost programs.shale little but their compiles (big
+-- daddy's, about 8 s, is most of it). Bank's is its least, CHECK_AT; big
+-- daddy's is x86/bigdaddy.shale's SMALL_ROUNDS.
+const RACES = {
+  {path = "x86/race/fib_race.js", name = "N", value = "10000"},
+  {path = "x86/bank/bank_race.js", name = "TRANSFERS", value = "100000"},
+  {path = "x86/fourteen/fourteen.js", name = "ROUNDS", value = "20"},
+  {path = "x86/bigdaddy/bigdaddy_race.js", name = "ROUNDS", value = "30"},
 }
 function js_files(dir)
   local out = {}
@@ -109,16 +125,23 @@ function executable_path(dir, js_path)
   return dir .. "/" .. re_replace(re_replace(js_path, "^x86/", ""), "[/.]", "-")
 end
 
--- Why the program at `js_path` failed, or nil.
-function held_to_node(exe, dir, js_path)
+-- Why the program at `js_path` failed, or nil. `copy`, when given, is the
+-- `{path, text}` of the copy to compile and to run under node in its place
+-- (a race's, at its small size).
+function held_to_node(exe, dir, js_path, copy?)
   local path = executable_path(dir, js_path)
-  local text = read(js_path)
+  local text = nil
+  local node_path = js_path
+  if copy == nil then text = read(js_path) else
+    text = copy.text
+    node_path = copy.path
+  end
   local made = driver_run(exe, text)
   if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. trim(made.out) end
   replace(path, bytes_of_hex(WHO, made.out))
   must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
   local r = executable_run(path, HEAP_WALK)
-  local n = node_run(js_path)
+  local n = node_run(node_path)
   if n.code ~= 0 then return "node exited " .. n.code .. ": " .. trim(n.out) end
   if r.ended ~= "exit" or r.code ~= 0 then return "the executable ended " .. r.ended .. " " .. r.code .. ": " .. trim(r.out) end
   if r.out ~= n.out then return "it printed " .. json_write(r.out) .. ", node " .. json_write(n.out) end
@@ -293,14 +316,29 @@ function main()
     if why ~= nil then push(wrong, p .. ": " .. why) end
     yield()
   end
-  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
+  for race in RACES do
+    local pattern = "\nconst " .. race.name .. " = [^;\n]+;"
+    local text = read(race.path)
+    if re_find(text, pattern) == nil then
+      push(wrong, race.path .. ": no line `const " .. race.name .. " = ...;` to set")
+    else
+      local copy = {path = executable_path(dir, race.path) .. "-small.js", text = re_replace(text, pattern, "\nconst " .. race.name .. " = " .. race.value .. ";")}
+      replace(copy.path, copy.text)
+      local why = held_to_node(exe, dir, race.path, copy)
+      if why ~= nil then push(wrong, race.path .. " (" .. race.name .. " " .. race.value .. "): " .. why) end
+      local posts = posts_why(exe, copy.text)
+      if posts ~= nil then push(wrong, race.path .. " (" .. race.name .. " " .. race.value .. "): " .. posts) end
+    end
+    yield()
+  end
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused + #RACES) .. " programs failed:\n" .. join(wrong, "\n")) end
   local corpus = corpus_check(exe, dir)
   if #corpus.wrong > 0 and not REPORT then fail(WHO .. ": the corpus differs from " .. CORPUS .. ":\n" .. join(corpus.wrong, "\n")) end
   print("x86/programs: " .. inlined .. " across x86/tests/")
   print("x86/programs: " .. versioned .. " across x86/tests/")
   print("x86/programs: " .. TORTURE .. " held every program to node too, " .. SAMPLED .. " in its place for " .. join(TORTURE_SAMPLED, ", "))
   print("x86/programs: " .. FLIP .. " held the " .. flipped.count .. " programs with side exits to node too")
-  print("x86/programs: " .. #held .. " programs printed what node prints, " .. #refused .. " came to their refusals, and " .. corpus.matched .. " of the corpus's " .. corpus.all .. " match node, held exactly to " .. CORPUS)
+  print("x86/programs: " .. #held .. " programs and " .. #RACES .. " races at a small size printed what node prints, " .. #refused .. " came to their refusals, and " .. corpus.matched .. " of the corpus's " .. corpus.all .. " match node, held exactly to " .. CORPUS)
 end
 
 const HELD = heavy_lock(WHO)
