@@ -18,16 +18,16 @@ size_given = |arguments, place|
 main! = |arguments| {
 	size = size_given(arguments, 0)
 	rounds = size_given(arguments, 1)
-	var $a = []
+	var $items = []
 	var $i = 0
 	while $i < size {
-		$a = $a.append(($i * 7) % 1000)
+		$items = $items.append(($i * 7) % 1000)
 		$i = $i + 1
 	}
 	var $sum = 0
 	var $r = 0
 	while $r < rounds {
-		for item in $a {
+		for item in $items {
 			$sum = $sum + item
 		}
 		$r = $r + 1

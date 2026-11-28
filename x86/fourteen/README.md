@@ -85,6 +85,9 @@ The third contestant is `fourteen.roc`, the race ported to Roc from cook-levin-r
 
 ## What is left
 
+x86/fourteen/STUDY.md (2026-11-28) counts where the instructions go on today's master and says which of the points below still hold.
+
+
 Measured in the same copies after fixes 1 to 4 and the in-line rounding (300 rounds): f with no loop 115 ms, the walk 196 ms (about 2.7 ns a line), the op's arithmetic 546 ms (about 12 ns a line more), `step(run, 1)` 362 ms, the program 894 ms. Read in the machine code, not yet fixed:
 
 - **The op's arithmetic is the largest part,** about 12 ns a line (measured with the in-line rounding): a `divsd`, `Math.floor`'s call, then `% 4`'s truncation, its whole-number test and its multiply, and back to a double. The integer floor makes is turned into a double and straight back into an integer by `%`; a lowering that kept a known whole number as an integer in a register would take out both conversions. That is the integer-kind work fix 17 of the fib race left for a round of its own.

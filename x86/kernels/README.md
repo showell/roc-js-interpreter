@@ -314,6 +314,13 @@ Roc (12 instructions and a call): `Str.concat` of a string only this loop holds 
 
 **The gap:** **`s = s + x` in a loop is quadratic** in bytes copied and in garbage. A string a local variable alone holds, appended to in a loop, could be a buffer with room to spare: an append in place, like Roc's or like V8's ropes. The other half is the sweep's zeroing of freed blocks. The lazy sweep merged into master after these numbers, so this kernel should be measured again on master before that half is worked on.
 
+## walk and threaded: two of the fourteen race's costs, cut out
+
+x86/fourteen/STUDY.md (2026-11-28, master ada637c) cut two of its top costs out as kernels. Their Roc twins check, but neither has been timed or built by the release build yet.
+
+- **walk** is sum_array's loop written as a `for ... of` over the same array. By the counter it runs 22.99 instructions a trip at rthroughput 4.3 (Port 0, 5.98), against sum_array's 17 at 2.8. The walk's index is a double in the frame, and the array is reloaded and untagged every trip, since LoopInvariants keeps no loop in a program with a `for ... of`. Its item read makes no remark.
+- **threaded** is fourteen's decr line alone: `if (op === 2 && r === 0) r = 3; else if (op === 2) r = r - 1;`, 50 million times. It runs 36.42 instructions a trip at rthroughput 6.0 (Port 0, 9.41). `r` is a double, because only a fact that ties `op === 2` to `r === 0` keeps `r - 1` from being negative, and `op === 2` is tested twice on the way that the first test already decided.
+
 ## The codegen gaps, ranked
 
 Ranked by how many kernels pay each gap and how much it costs them.
