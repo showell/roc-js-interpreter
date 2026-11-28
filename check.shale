@@ -63,7 +63,7 @@ const EXPECTS = {
   {root = "js/roc/JsCanvas.roc", count = 20},
   {root = "js/roc/JsDump.roc", count = 11},
   {root = "js/roc/JsVm.roc", count = 20},
-  {root = "kava/roc/Kava.roc", count = 26},
+  {root = "kava/roc/Kava.roc", count = 29},
 }
 
 const board = {lines = {}, failed = 0}
