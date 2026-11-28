@@ -27,6 +27,9 @@
 --   - js/oracle.shale, which grades the bytecode VM against node on every
 --     program in js/tests/, and js/canvas.shale, which holds each canvas
 --     sample in js/canvas/ to its golden log of effects;
+--   - wasm/hello.shale, which runs the WebAssembly writer's expects and
+--     runs the hello module it writes under node, its output and exit code
+--     held exactly;
 --   - x86/hello.shale, which runs the x86-64 backend's expects and runs the
 --     hello-world executable it writes, its output and exit code held exactly;
 --   - x86/fib.shale timing=0, which runs the compiler's expects and compiles
@@ -55,7 +58,7 @@
 -- own gate.
 
 const WANT = "roc-pin: the repository's pinned nightly"
-const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/call.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc"}
+const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/call.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/race/fibonacci_race.roc", "wasm/roc/Hello.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc"}
 -- The expects `roc test` runs from each of js/'s roots: Canvas.roc's 8 and
 -- NumberText.roc's 11, and NumberText.roc's alone from JsDump.roc, which
 -- imports no Canvas; and kava's, its own 19 (KavaCost.roc's 5 hold the
@@ -66,6 +69,7 @@ const EXPECTS = {
   {root = "js/roc/JsDump.roc", count = 11}, -- held: additive
   {root = "js/roc/JsVm.roc", count = 20}, -- held: additive
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
+  {root = "wasm/roc/Hello.roc", count = 37}, -- held: additive
 }
 
 const board = {lines = {}, failed = 0}
@@ -182,6 +186,7 @@ function all()
   script_check("js/dump.shale", "the bytecode dumper's output for one program")
   script_check("tools/machine_size.shale", "the VM's machine held to its size inline")
   script_check("tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
+  script_check("wasm/hello.shale", "the WebAssembly writer's expects and its hello module, run under node")
   script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
   script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals")

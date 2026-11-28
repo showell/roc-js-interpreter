@@ -1,0 +1,75 @@
+-- budget: steps=20000000
+-- wasm/hello.shale: the WebAssembly target's first module, checked end to
+-- end. It runs the writer's expects (`roc test wasm/roc/Hello.roc`, which
+-- runs those of every module the driver imports: LEB128's edges, each
+-- section's and instruction's bytes, the hello module whole), holding their
+-- number to EXPECTS exactly. Then it builds wasm/roc/Hello.roc on the dev
+-- backend (tools/roc_build.shale, through the prelude's built_roc), asks it
+-- for the module that prints "hello, world" and a newline, writes that
+-- module under the build mount as hello.wasm, runs it under node through
+-- wasm/host.mjs, and holds what it printed and its exit code exactly. From
+-- the repository's root:
+--
+--   shale wasm/hello.shale
+--
+-- wasm-hello prints the module's bytes as hex, two lowercase digits a byte
+-- and a space between, which xxd turns back into the file.
+--
+-- The last line is `wasm/hello: ...` with the expects' count and the
+-- module's size, or a stop that says what differed.
+
+const WHO = "wasm/hello.shale"
+const EXPECTS = 37 -- held: additive
+const TEXT = "hello, world\n"
+const EXPECTED_OUTPUT = "hello, world\n"
+const EXPECTED_CODE = 0
+const WANT_ROC = "roc-pin: the repository's pinned nightly"
+const WANT_DRIVER = "wasm: the writer's driver, built here"
+const WANT_NODE = "node: the host the WebAssembly module runs under"
+
+-- The number of expects `roc test` ran and passed from wasm/roc/Hello.roc,
+-- or a stop.
+function expects_passed()
+  local r = run({pinned_roc(WHO), "test", "Hello.roc"}, {cwd = "wasm/roc", timeout_ms = 300000, tail = 40, want = WANT_ROC, nice = 19})
+  local m = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
+  if r.code ~= 0 or m == nil then fail(WHO .. ": roc test wasm/roc/Hello.roc failed:\n" .. trim(r.out)) end
+  return tonumber(m.group)
+end
+
+-- The module the driver at `exe` writes for TEXT, written to `path`; its
+-- size in bytes. n bytes of spaced hex are 3n - 1 characters, and xxd
+-- passes over what isn't a hex digit, so the file is held to the text's
+-- shape by its size. xxd patches a file rather than replacing it, so the
+-- old one goes first.
+function written_module(exe, path)
+  local made = run({exe, TEXT}, {timeout_ms = 60000, whole = 1000000, want = WANT_DRIVER})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": the driver ended " .. made.ended .. ": " .. trim(made.out)) end
+  local spaced = made.out
+  if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200)) end
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
+  local size = stat(path).size
+  local wanted = (#spaced + 1) // 3
+  if size ~= wanted then fail(WHO .. ": the driver's hex made " .. size .. " bytes, not the " .. wanted .. " its " .. #spaced .. " characters spell") end
+  return size
+end
+
+function main()
+  local expects = expects_passed()
+  if expects ~= EXPECTS then fail(WHO .. ": roc test wasm/roc/Hello.roc ran " .. expects .. " expects, held at " .. EXPECTS) end
+  local exe = built_roc(WHO, "wasm/roc/Hello.roc", "wasm-hello", "dev")
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real("."))
+  mkdir(dir)
+  local path = dir .. "/hello.wasm"
+  local size = written_module(exe, path)
+  local r = run({"node", real("wasm/host.mjs"), real(path)}, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
+  local wrong = {}
+  if r.ended ~= "exit" then push(wrong, "it ended " .. r.ended) end
+  local code = get(r, "code", -1)
+  if code ~= EXPECTED_CODE then push(wrong, "it exited " .. code .. ", not " .. EXPECTED_CODE) end
+  if r.out ~= EXPECTED_OUTPUT then push(wrong, "it printed " .. json_write(r.out) .. ", not " .. json_write(EXPECTED_OUTPUT)) end
+  if #wrong > 0 then fail(WHO .. ": the " .. size .. "-byte module at " .. path .. " was wrong: " .. join(wrong, "; ")) end
+  print("wasm/hello: " .. expects .. " expects passed; a " .. size .. "-byte WebAssembly module, every byte the Roc's, printed " .. json_write(EXPECTED_OUTPUT) .. " under node and exited " .. EXPECTED_CODE)
+end
+
+main()
