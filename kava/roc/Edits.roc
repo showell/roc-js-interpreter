@@ -139,8 +139,8 @@ Edits :: [].{
 	## it, whose every name keeps its line and column for the facts placed
 	## by them (KavaOwnership). Only deletions are taken: an edit with a text
 	## is a fault of kava's own.
-	blanked : List(U8), List(Edits.Edit) -> Try(Str, [Unblankable(U64)])
-	blanked = |src, edits| {
+	blank_additions : List(U8), List(Edits.Edit) -> Try(Str, [Unblankable(U64)])
+	blank_additions = |src, edits| {
 		var $out = src
 		for each in edits {
 			if !each.text.is_empty() {
@@ -149,15 +149,19 @@ Edits :: [].{
 			var $at = each.start
 			while $at < each.end {
 				if $out.get($at) != Ok('\n') {
-					$out = $out.set($at, ' ') ?? $out
+					$out = $out.set(
+						$at,
+						' ',
+					) ?? crash "Edits.blank_additions: an edit's bytes are the program's"
 				}
 				$at = $at + 1
 			}
 		}
-		Ok(Str.from_utf8($out) ?? crash "Edits.blanked: a space stands for whole characters")
+		whole = "Edits.blank_additions: a space stands for whole characters"
+		Ok(Str.from_utf8($out) ?? crash whole)
 	}
 
-	expect Edits.blanked(
+	expect Edits.blank_additions(
 		"f(own a,\n b)".to_utf8(),
 		[
 			{

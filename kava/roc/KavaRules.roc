@@ -106,7 +106,8 @@ KavaRules :: [].{
 		moved_names = moved.map(
 			|index| KavaState.one_line(reader, { first: index, past: index + 1 }),
 		)
-		handed = reader.uses.keep_if(|met| met.role == Handed).map(|met| met.name).concat(moved_names)
+		handed_names = reader.uses.keep_if(|met| met.role == Handed).map(|met| met.name)
+		handed = handed_names.concat(moved_names)
 		var $edits = moved.map(
 			|index| {
 				here = KavaState.token_at(reader, index)

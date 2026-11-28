@@ -169,7 +169,8 @@ owned_of = |reader| {
 	found = KavaOwnership.found_in(reader)?.found
 	index_of = |place| {
 		is_here = |token| token.line == place.line and token.column == place.column
-		reader.tokens.find_first_index(is_here) ?? crash "Kava.owned_of: the rules place names at tokens"
+		placed = "Kava.owned_of: the rules place names at tokens"
+		reader.tokens.find_first_index(is_here) ?? crash placed
 	}
 	Ok({
 		moved: found.moves.map(index_of),

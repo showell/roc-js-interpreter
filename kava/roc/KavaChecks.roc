@@ -40,7 +40,8 @@ KavaChecks :: [].{
 	} -> Str
 	handed_over = |handing| {
 		place = "${handing.file}, line ${handing.line.to_str()}"
-		said = KavaChecks.string_literal("kava: ${handing.name} is spent: it was handed over (${place})")
+		spent = "${handing.name} is spent: it was handed over"
+		said = KavaChecks.string_literal("kava: ${spent} (${place})")
 		"((v) => (${handing.name} = $kava_poison(${said}), v))($kava_live(${handing.name}))"
 	}
 
