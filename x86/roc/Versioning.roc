@@ -139,6 +139,10 @@ Versioning :: [].{
 	target_of : Bytecode.Op, U64 -> Try(U64, [NoJump])
 	target_of = |instruction, at| jump_target(instruction, at)
 
+	## The jump at `at` aimed at `target` (for CountedWalks).
+	aimed_at : Bytecode.Op, { at : U64, target : U64 } -> Bytecode.Op
+	aimed_at = |instruction, place| jump_with_target(instruction, place)
+
 	## The slots the instructions write, each once.
 	slots_written : List(Bytecode.Op) -> List(U64)
 	slots_written = |body_instructions| written_slots(body_instructions)

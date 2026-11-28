@@ -124,6 +124,7 @@ import Heap
 import MethodTables
 import ObjectTable
 import CallLowering
+import CountedWalks
 import IndexLowering
 import Inlining
 import OperatorLowering
@@ -180,33 +181,53 @@ Lowering :: [].{
 	)
 	program_lowering_with = |compiled, { flip }| {
 		threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
-		inlining = Inlining.inlined_program(threaded)
-		if inlining.sites > 0 {
-			match rules_items(inlining.program) {
-				Ok(lowered) => return Ok(
-					versions_tried(
-						inlining.program,
-						{
-							lowered,
-							inlined: { sites: inlining.sites, instructions: inlining.instructions },
-							flip,
-						},
-					),
-				)
+		# The walks counted first (CountedWalks), and the program as it was
+		# when a counted walk's value isn't known to be an array.
+		counted = CountedWalks.counted_program(threaded)
+		if counted.walks > 0 {
+			match inlined_lowering(counted.program, { flip: flip }) {
+				Ok(lowered) => return Ok(lowered)
 				Err(_) => {}
 			}
 		}
-		rules_items(threaded).map_ok(
-			|lowered| versions_tried(
-				threaded,
-				{
-					lowered,
-					inlined: { sites: 0, instructions: 0 },
-					flip,
-				},
-			),
-		)
+		inlined_lowering(threaded, { flip: flip })
 	}
+}
+
+## A program lowered by `program_lowering_with`'s rule after its walks are
+## counted or not: the inlined program first, then the program as it was.
+inlined_lowering : Bytecode.Program,
+{ flip : Bool } -> Try(
+	Lowering.ProgramLowered,
+	[Refused(Str)],
+)
+inlined_lowering = |threaded, { flip }| {
+	inlining = Inlining.inlined_program(threaded)
+	if inlining.sites > 0 {
+		match rules_items(inlining.program) {
+			Ok(lowered) => return Ok(
+				versions_tried(
+					inlining.program,
+					{
+						lowered,
+						inlined: { sites: inlining.sites, instructions: inlining.instructions },
+						flip,
+					},
+				),
+			)
+			Err(_) => {}
+		}
+	}
+	rules_items(threaded).map_ok(
+		|lowered| versions_tried(
+			threaded,
+			{
+				lowered,
+				inlined: { sites: 0, instructions: 0 },
+				flip,
+			},
+		),
+	)
 }
 
 ## A program lowered (`lowered`, by `rule`), and then with its loops
@@ -3521,6 +3542,15 @@ numbers_escaping = |site, { instruction, state }| {
 	}
 }
 
+## Whether the value a `for ... of` walks, on top of the stack, is known to
+## be an array or a string, which `IterStart` makes one.
+walked_as_array : LoweringBasics.State -> Bool
+walked_as_array = |state|
+	match LoweringBasics.kind_below(state, 0) {
+		Array | Numbers | Integers(_) | String => True
+		_ => False
+	}
+
 ## Whether the instruction may write into an array of whole numbers
 ## (`Integers`) a number outside its range, which its reads would take as an
 ## `Integer` within it (`INTEGER ARRAYS` in the header): an item written, or
@@ -4275,7 +4305,10 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		# A walk of a Map, a Set or an iterator is live, so only a string is
-		# made an array.
+		# made an array; a counted walk (CountedWalks) of anything else is
+		# refused, and the program is lowered with its walks as they were.
+		IterStart(_) if CountedWalks.is_counted_start(site.code, site.at) and !walked_as_array(state) =>
+			LoweringBasics.refusal(site, "a counted `for ... of` over a value not known to be an array")
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
 				Array | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
