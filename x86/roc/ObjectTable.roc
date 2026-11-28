@@ -356,7 +356,11 @@ hash_items = [
 ## The hash's word of the string `rdx` whose length rounded up to 8 is in
 ## `rcx` (`Runtime.text_hash_place`).
 kept_hash : X86.Mem
-kept_hash = Emit.mem_index({ base: Rdx, index: Rcx, displacement: 8 })
+kept_hash = Emit.mem_index({
+	base: Rdx,
+	index: Rcx,
+	displacement: 8,
+})
 
 ## `runtime_get_property_hashed` and `runtime_set_property_hashed`: on an
 ## object, the key `rsi` found by its hash in `r8`, its value read into `rax`

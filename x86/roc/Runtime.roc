@@ -507,9 +507,9 @@ Runtime :: [].{
 	}
 
 	## **A STRING KEEPS ITS HASH** in the word past its bytes, rounded up to
-	## 8: `length + 7` rounded down to 8, then 8 past the length's word. It is
-	## 0 until `runtime_text_hash` first works it out and stores it there;
-	## the hash always has its top bit set, so none is 0. A string never
+	## 8: `length + 7` rounded down to 8, then 8 past the length's word. It
+	## is 0 until ObjectTable's hash routine first works it out and stores it
+	## there; the hash always has its top bit set, so none is 0. A string never
 	## changes, and the collector moves nothing, so the word never goes
 	## stale. The allocator gives every string's block that word
 	## (`Heap.allocate(String)` takes 8 bytes more than asked), all 0, and a
@@ -518,8 +518,9 @@ Runtime :: [].{
 	text_hash_place = |length| (length + 7) // 8 * 8 + 8
 
 	## FNV-1a of `bytes`, its top half folded into its bottom and its top
-	## bit set, as `runtime_text_hash` works it out: a mask keeps only low
-	## bits, so the top bit moves no key's slot, and makes 0 mean "not yet".
+	## bit set, as ObjectTable's hash routine works it out: a mask keeps only
+	## low bits, so the top bit moves no key's slot, and makes 0 mean "not
+	## yet".
 	bytes_hash : List(U8) -> I64
 	bytes_hash = |bytes| {
 		var $hash = Runtime.hash_offset
