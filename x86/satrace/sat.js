@@ -39,7 +39,7 @@
 // Each prints its verdict and its conflict, decision and propagation counts,
 // which rocsat's `c conflicts=...` line prints too; a SAT model is checked
 // against the instance's clauses. With MODE "dimacs" the program prints each
-// instance as DIMACS instead, for rocsat to read (x86/satrace.shale).
+// instance as DIMACS instead, held to the Roc twin's (x86/satrace.shale).
 
 const WORKLOAD = "race";
 const ROUNDS = 1;

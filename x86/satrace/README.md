@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-`sat.js` is rocsat's CDCL solver ([github.com/showell/rocsat](https://github.com/showell/rocsat), `src/`) transliterated into the JavaScript subset, so the race runs one algorithm three ways: compiled by js-x86, under node, and as rocsat itself, Roc on LLVM. The fib, bank, fourteen and big-daddy races are arithmetic, method calls and breadth; this one is a real program's hot loops: unit propagation over a flat clause arena, conflict analysis, a heap, and bit fields in every clause header.
+`sat.js` is rocsat's CDCL solver ([github.com/showell/rocsat](https://github.com/showell/rocsat), `src/`) transliterated into the JavaScript subset, so the race runs one algorithm three ways: compiled by js-x86, under node, and as rocsat itself, Roc on LLVM. rocsat's contestant is `twin/SatTwin.roc`, a driver of ours around rocsat's own solver modules, which it uses unchanged ("The Roc twin", below). The fib, bank, fourteen and big-daddy races are arithmetic, method calls and breadth; this one is a real program's hot loops: unit propagation over a flat clause arena, conflict analysis, a heap, and bit fields in every clause header.
 
 ## What was transliterated
 
@@ -48,7 +48,35 @@ From the repository's root:
     shale x86/satrace.shale runs=3            # three runs of each in turn, and the medians
     shale x86/satrace.shale rounds=2          # each instance solved twice by every contestant
 
-The script builds js-x86 on the dev backend and writes the executable; builds rocsat's release executable (`roc build --opt=speed`, by the nightly rocsat's roc-version pins, from build:roc-pin-dl) under the build mount, once a rocsat commit; and has node write each instance as DIMACS for rocsat, one process an instance. The three run niced, one after another, and the load average is printed before and after. The compiled program's output must be node's, and rocsat's lines node's. x86/programs.shale holds the small workload's executable to node in the gate.
+The script builds js-x86 on the dev backend and writes the executable, and builds the twin's release executable (below) under the build mount, once for each rocsat commit and twin source. Before the race it holds the instances to each other: node's "dimacs" mode and the twin's must print the same text, and each Nibble++ instance must be plus_sat's where cook-levin's plus_sat is built. The three run niced, one after another, under the box's heavy lock, and the load average is printed before and after. The compiled program's whole output and the twin's must be node's. x86/programs.shale holds the small workload's executable to node in the gate.
+
+`shale x86/satslices.shale` races the four SAT kernels of x86/kernels/ (sat_watch, sat_push, sat_redundant and sat_backtrack) the same three ways, their Roc twins built by the release build, with the whole solve through this script beside them, always all five together: `plan=1` says what it would run, `runs=1` is a quick check (the whole at the small workload), and unset it takes medians of 3.
+
+## The Roc twin
+
+`twin/SatTwin.roc` is rocsat's contestant. When it is built, rocsat's `src/*.roc` (every module but its `main.roc`) are copied unchanged into a folder beside it, as rocsat's own `scripts/check-api-consumer` builds its API example, and `roc build --opt=speed` builds it with the Roc rocsat's `roc-version` pins (nightly-2026-08-18-e9be50a, unpacked from build:roc-pin-dl/roc.tar.gz when its folder is missing) on rocsat's platform, basic-cli 0.22.0. So the solver is rocsat's, compiled as rocsat compiles it, and only the driver is ours. The driver makes the instances by sat.js's generators, with the same parameters and in the same order, then solves each ROUNDS times in one process through rocsat's public facade, `Rocsat.from_cnf` and `Rocsat.solve` with no assumptions: the path rocsat's own `solve` command takes after it has parsed its file. It prints sat.js's lines, the counts from rocsat's own `Core.Stats`. `SatTwin <workload> <rounds>` races; `SatTwin <workload> dimacs` prints the instances as sat.js's "dimacs" mode does.
+
+rocsat's old contestant, its own executable run once an instance and round on a DIMACS file node wrote, is gone: it started a process for every solve and parsed a file each time, work the other two never do.
+
+## What still differs between the contestants
+
+Every contestant is one process a run that makes the same instances in memory and solves each ROUNDS times. What is left:
+
+| difference | size |
+|---|---|
+| **Warm-up.** node compiles its hot functions as it runs, inside its time; js-x86's executable and the twin are compiled ahead of time. | not measured here; x86/LADDER.md's rung 2 measures node's warm-up on the medium workload |
+| **Process start.** One start each: node's own start (its runtime and the script's parse) is far the largest. | not measured |
+| **The workload's size is known when the JS is compiled, not when the Roc is.** The two JS contestants run a copy of sat.js with its `WORKLOAD` and `ROUNDS` constants written in; the twin reads them from its arguments, since Roc runs at compile time any call whose arguments are all known then. | not measured |
+| **The gate table.** sat.js finds a gate again in a `Map`; the twin in a `Dict`, updated as a value. | not measured |
+| **Lists reused or rebuilt.** sat.js reuses its working lists in place ("Deliberate differences", above); rocsat threads its lists through its calls, as Roc copies a list a record shares. That is part of each contestant's own way of running one algorithm, not extra work. | part of the race |
+| **The facade.** The twin's `Rocsat.solve` decodes its empty list of assumptions and takes the state to its root level before it solves; sat.js calls its solve directly. | a few calls an instance; not measured |
+| **The model check.** sat.js checks a SAT model against the literals' values; the twin builds rocsat's model (`Solver.model`, a list a variable) and checks it with `Model.satisfies`. Both inside the time, once an instance and round. | not measured |
+| **Later rounds held to the first.** The twin compares each later round's line with the first round's (a string compare an instance), so no round's work is unused and LLVM can't drop it; sat.js makes the line and drops it. | a string compare an instance and round |
+| **Printing.** The same lines from each: node's `console.log`, the executable's runtime, basic-cli's `Stdout.line!`. | a few lines a run |
+| **Memory.** node's collector, the executable's own collector, Roc's reference counts: each manages memory its own way. | part of the race |
+| **The compilers.** The twin is built by rocsat's pinned nightly on basic-cli; the kernels' Roc twins (x86/kernels.shale, x86/satslices.shale) by this repository's pinned Roc on its default platform. | not measured |
+
+The checks outside the times (node's DIMACS text, the twin's, plus_sat's) run before the race and don't count.
 
 ## The race (PRELIMINARY)
 
