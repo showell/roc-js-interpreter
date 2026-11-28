@@ -261,8 +261,16 @@ InstructionTable :: [].{
 		after_prefix = bytes.drop_first(prefix_size)
 		first = after_prefix.get(0) ?? 0
 		has_rex = first >= 0x40 and first <= 0x4F
-		rex_byte = if has_rex { first } else { 0x40 }
-		rex_size = if has_rex { 1 } else { 0 }
+		rex_byte = if has_rex {
+			first
+		} else {
+			0x40
+		}
+		rex_size = if has_rex {
+			1
+		} else {
+			0
+		}
 		wide_ok = match encoding.rex_w {
 			W1 => rex_byte.bitwise_and(8) == 8
 			W0 => rex_byte.bitwise_and(8) == 0
@@ -618,7 +626,11 @@ modrm_size = |{ form, bytes, digit }| {
 	} else if mode == 3 {
 		Ok(1)
 	} else {
-		sib_size = if rm == 4 { 1 } else { 0 }
+		sib_size = if rm == 4 {
+			1
+		} else {
+			0
+		}
 		sib_base = (bytes.get(1) ?? 0).bitwise_and(7)
 		displacement_size =
 			if mode == 1 {
@@ -648,14 +660,22 @@ form_index : X86.Instruction -> U64
 form_index = |instruction|
 	match instruction {
 		MovRegReg(_) => 0
-		MovRegImm({ to: _, value }) => if value >= -2147483648 and value <= 2147483647 { 1 } else { 2 }
+		MovRegImm({ to: _, value }) => if value >= -2147483648 and value <= 2147483647 {
+			1
+		} else {
+			2
+		}
 		MovRegMem(_) => 3
 		MovMemReg(_) => 4
 		Lea(_) => 5
 		Alu({ operation, to: _, from: _ }) => 6 + alu_offset(operation)
 		AluImm({ operation, to: _, value }) => {
 			wide = value.to_i64()
-			if wide >= -128 and wide <= 127 { 12 + alu_offset(operation) } else { 18 + alu_offset(operation) }
+			if wide >= -128 and wide <= 127 {
+				12 + alu_offset(operation)
+			} else {
+				18 + alu_offset(operation)
+			}
 		}
 		Imul(_) => 24
 		Bsr(_) => 25
