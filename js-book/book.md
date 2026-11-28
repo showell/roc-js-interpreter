@@ -302,9 +302,9 @@ Many compilers hand their last step to a C compiler or to LLVM. This one hands i
 
 ### A pure function is plain to test
 
-Each of the encoder's 122 `expect`s holds one instruction's bytes, `rsp` and `r12` as a base and the displacements at the edges of 8 and 32 bits among them (`X86.roc`, counted on 2026-11-28). The 119 that existed on 2026-11-27 were each read back through `objdump` during development (`x86/README.md`). An `expect` of a pure function needs a value in and a value out, and the host stays out of it.
+Each of the encoder's 122 `expect`s holds one instruction's bytes, `rsp` and `r12` as a base and the displacements at the edges of 8 and 32 bits among them (`X86.roc`, counted on 2026-11-28). `x86/README.md` records 119 of them read back through `objdump` during development, the last on 2026-11-27. An `expect` of a pure function needs a value in and a value out, and the host stays out of it.
 
-Purity moved some of the work into the runtime. A routine that the interpreter writes as a Roc function, such as `console.log`'s layout of an array in columns, is in the compiler a list of x86-64 instructions, written one a line in Roc (`x86/roc/Inspect.roc`, 1,185 lines).
+Compiling moves some of the work into the runtime. A routine that the interpreter writes as a Roc function, such as `console.log`'s layout of an array in columns, is in the compiler a list of x86-64 instructions, written one a line in Roc (`x86/roc/Inspect.roc`, 1,185 lines).
 
 ### A Roc aside: the code list written in place
 
@@ -449,7 +449,7 @@ The bank and fourteen races are object and call heavy, where node's hidden class
 
 ## What the compiler leaves to an optimizer
 
-The compiler's code is plain, and {{chapter The compiler against node}} measures what that costs against V8. A few standard optimizations make it cheaper, and the rest of the code is made the plainest way, which leaves an optimizer plenty to find.
+The compiler's code is plain, and {{chapter The compiler against node}} measures what that costs against V8. A few standard optimizations make it cheaper, and the rest is made the plainest way.
 
 ### What makes code cheaper
 
@@ -463,7 +463,7 @@ Each optimization the compiler makes is a standard technique (`x86/roc/Lowering.
 | a class's field is read at the place its constructor gives it, and a method from its class's table, each tested in line | `FieldSlots.roc`, `MethodTables.roc` | Self's maps (Chambers, Ungar and Lee, 1989), which V8 calls hidden classes |
 | for what is unknown, the commonest cases are tested in line, and the runtime's routine is called only when the test fails: `+` and the comparisons of two numbers, a number's tag test, and an array's `length`, item read and item write | `OperatorLowering.roc`, `IndexLowering.roc`; `17cb2b0`, `d6ecebd` | an inline cache (Deutsch and Schiffman, 1984, for Smalltalk-80) |
 | a small leaf function called inside a loop is put in line in the bytecode, within a budget of instructions | `Inlining.roc` | inlining, a textbook optimization |
-| a loop that reads, as numbers, values whose kind only the run decides is placed twice: a guard at its head tests that each is a whole number of 32 bits, and an array's items of one kind, then runs a fast copy that treats them so, or else the general copy | `Versioning.roc`; `x86/SPECIALIZATION.md` | loop versioning |
+| a loop that reads, as numbers, values whose kind only the run decides is placed twice: a guard at its head tests that each such value is a whole number of 32 bits and that each array it reads holds items of one kind; the fast copy after it treats them so, and a failed test runs the general copy | `Versioning.roc`; `x86/SPECIALIZATION.md` | loop versioning |
 | after the lowering, a looping function's four busiest frame places live in registers | `Registers.roc` | register allocation by usage counts (Freiburghouse, 1974), the plainest kind, short of graph coloring (Chaitin, 1982) |
 | a load of a frame place that a register already holds becomes a move from that register, and a dead store, one that every later path stores over or leaves unread, is dropped | `FrameValues.roc`; `x86/COST.md` | value numbering (Cocke and Schwartz, 1970) and dead-store elimination by backward liveness |
 | three passes take out loads of what a register already holds, dead register moves, and jumps to jumps | `Forwarding.roc`, `Moves.roc`, `Jumps.roc` | peephole optimization (McKeeman, 1965) and jump threading |
@@ -482,7 +482,7 @@ The races run on the development box, a shared two-core virtual machine in the c
 
 Big daddy at 300 rounds shows how a count is read. It ran 6,917,983,458 instructions, 90% of them in the runtime: 31.6% of the run in a Map's or a Set's search for a key, a walk of the entries in order, and 15.3% in comparing strings a byte at a time, most of it for that search (`x86/bigdaddy/README.md`, "Where we're weak against node"). So the next change was a hashed index (`8fc3ab7`), which finds a key past 8 entries by its hash, as an object's table already did, and compares strings 8 bytes a step. The run fell to 4,085,933,251 instructions, 40.9% fewer, and the two shares to 3.9% and 2.0%.
 
-The same index took the SAT race's count down by 33.1%, and FrameValues had taken it down by 21% the day before (`x86/bigdaddy/README.md`; `x86/COST.md`). Both came between the SAT race's two timings of {{chapter The fib race}}, whose ratio to node fell from 2.29 to 1.95 (`x86/RACES.md`).
+The same index took the SAT race's count down by 33.1%, and FrameValues, the change before it, by 21% (`x86/bigdaddy/README.md`; `x86/COST.md`). Both came between the SAT race's two timings of {{chapter The fib race}}, whose ratio to node fell from 2.29 to 1.95 (`x86/RACES.md`).
 
 ### What comes next
 
