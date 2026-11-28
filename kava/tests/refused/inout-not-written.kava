@@ -1,0 +1,6 @@
+// refused: `push2` lends its parameter `xs` for change: write `inout items` (line 6, column 7)
+function push2(inout xs) {
+  xs.push(2);
+}
+let items = [1];
+push2(items);

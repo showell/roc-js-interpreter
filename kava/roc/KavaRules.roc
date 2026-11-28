@@ -8,17 +8,18 @@
 ##   can't change what the program does. A ghost's name is one name in the
 ##   whole file, so the rule needs no scopes. A ghost's calls are trusted:
 ##   a ghost that calls a method that writes ordinary state isn't seen.
-## - **Hand-overs:** after `own a`, `a` is not used again in the block it
-##   was handed over in (a plain `a = ...` there gives it a new value), and
-##   a hand-over inside a loop gives `a` a new value before the next pass or
-##   declares `a` inside the loop. A use these miss (in another block, or
-##   through a closure) meets a checked build's poison.
-## - `own` hands over a `let` or a parameter: a `const` can't be poisoned.
+## - `own` hands over a `let` or a parameter: a `const` can't be poisoned
+##   (an owned `const` is written as a `let` in a checked build, and so may
+##   be). The rules of what is spent where are KavaOwnership's, on every
+##   path.
 ##
 ## It also writes the checked build's reads of a handed-over name, each
-## through `$kava_live`, which throws when the name holds the poison.
+## through `$kava_live`, which throws when the name holds the poison, and
+## the poison at each hand-over KavaOwnership found that the reader didn't
+## write (`let t = s` of an owned `s`).
 import js.Lexer
 import Edits
+import KavaChecks
 import KavaState
 
 KavaRules :: [].{
@@ -81,10 +82,6 @@ KavaRules :: [].{
 		Ok({})
 	}
 
-	## The name met at a token, when one was.
-	use_at : KavaState.State, U64 -> Try(KavaState.Use, [NotFound])
-	use_at = |reader, index| reader.uses.find_first(|met| met.index == index)
-
 	handovers_held : KavaState.State -> Try({}, Lexer.Fault)
 	handovers_held = |reader| {
 		for met in reader.uses {
@@ -97,111 +94,37 @@ KavaRules :: [].{
 						KavaRules.fault_at(met, "${hands_over}, and ${named} is a ${constant}"),
 					)
 				}
-				KavaRules.unused_after(reader, met)?
-				KavaRules.renewal_each_pass(reader, met)?
 			}
 		}
 		Ok({})
-	}
-
-	## Nothing, or a fault at the first use of the handed-over name later in
-	## its block, before a plain assignment in that block gives it a new value.
-	unused_after : KavaState.State, KavaState.Use -> Try({}, Lexer.Fault)
-	unused_after = |reader, handed| {
-		var $at = handed.index + 1
-		var $braces = 0
-		var $open = True
-		while $open {
-			kind = KavaState.token_at(reader, $at).kind
-			match kind {
-				End => {
-					$open = False
-				}
-				Punct("{") => {
-					$braces = $braces + 1
-				}
-				Punct("}") => if $braces == 0 {
-					$open = False
-				} else {
-					$braces = $braces - 1
-				}
-				Name(word) if word == handed.name => {
-					match KavaRules.use_at(reader, $at) {
-						Ok(met) => match met.role {
-							Assigned if $braces == 0 => {
-								$open = False
-							}
-							Read => {
-								return Err(KavaRules.used_after(met, handed))
-							}
-							Updated => {
-								return Err(KavaRules.used_after(met, handed))
-							}
-							Shorthand => {
-								return Err(KavaRules.used_after(met, handed))
-							}
-							Handed => {
-								return Err(KavaRules.used_after(met, handed))
-							}
-							_ => {}
-						}
-						Err(NotFound) => {}
-					}
-				}
-				_ => {}
-			}
-			$at = $at + 1
-		}
-		Ok({})
-	}
-
-	used_after : KavaState.Use, KavaState.Use -> Lexer.Fault
-	used_after = |met, handed| KavaRules.fault_at(
-		met,
-		"`${met.name}` is used after it was handed over at line ${handed.line.to_str()}",
-	)
-
-	## Nothing, or a fault when the name is handed over inside a loop that
-	## neither declares it nor gives it a new value after the hand-over.
-	renewal_each_pass : KavaState.State, KavaState.Use -> Try({}, Lexer.Fault)
-	renewal_each_pass = |reader, handed| {
-		at = handed.index
-		# A loop is recorded once its body is read, so of the loops around a
-		# place the innermost comes first.
-		innermost = reader.loops.keep_if(|loop| loop.first < at and at < loop.past).first()
-		match innermost {
-			Ok(loop) => {
-				is_in_loop = |index| index > loop.first and index < loop.past
-				in_function = reader.bodies.any(
-					|body| body.first > loop.first and body.first <= at and at < body.past,
-				)
-				is_named = |met| met.name == handed.name and is_in_loop(met.index)
-				declared = reader.uses.any(|met| met.role == Bound and is_named(met))
-				is_renewal = |met| met.role == Assigned and is_named(met) and met.index > at
-				renewed = reader.uses.any(is_renewal)
-				if in_function or declared or renewed {
-					Ok({})
-				} else {
-					line = KavaState.token_at(reader, loop.first).line
-					named = "`${handed.name}`"
-					loop_line = "the loop at line ${line.to_str()}"
-					every_pass = "${named} is handed over on every pass of ${loop_line}"
-					nothing = "nothing in it gives ${named} a new value"
-					Err(KavaRules.fault_at(handed, "${every_pass}, and ${nothing}"))
-				}
-			}
-			Err(ListWasEmpty) => Ok({})
-		}
 	}
 
 	## A checked build's reads of each handed-over name, each through
-	## `$kava_live`.
-	live_reads : KavaState.State -> List(Edits.Edit)
-	live_reads = |reader| {
-		handed = reader.uses.keep_if(|met| met.role == Handed).map(|met| met.name)
-		var $edits = []
+	## `$kava_live`, and its hand-over at each token of `moved`.
+	live_reads : KavaState.State, List(U64) -> List(Edits.Edit)
+	live_reads = |reader, moved| {
+		moved_names = moved.map(
+			|index| KavaState.one_line(reader, { first: index, past: index + 1 }),
+		)
+		handed_names = reader.uses.keep_if(|met| met.role == Handed).map(|met| met.name)
+		handed = handed_names.concat(moved_names)
+		var $edits = moved.map(
+			|index| {
+				here = KavaState.token_at(reader, index)
+				name = KavaState.one_line(reader, { first: index, past: index + 1 })
+				{
+					start: here.start,
+					end: here.end,
+					text: KavaChecks.handed_over({
+						file: reader.file,
+						name: name,
+						line: here.line,
+					}),
+				}
+			},
+		)
 		for met in reader.uses {
-			if handed.contains(met.name) and met.code != Clausal {
+			if handed.contains(met.name) and met.code != Clausal and !moved.contains(met.index) {
 				here = KavaState.token_at(reader, met.index)
 				match met.role {
 					Read => {

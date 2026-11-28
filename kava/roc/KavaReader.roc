@@ -214,6 +214,9 @@ KavaReader :: [].{
 			Punct(";") => Ok(KavaState.advance(reader))
 			Name("let") => KavaReader.declaration_statement(reader, Let)
 			Name("const") => KavaReader.declaration_statement(reader, Const)
+			Name("own") if on_line and (next_kind == Name("let") or next_kind == Name("const")) => {
+				KavaReader.owned_declaration(reader)
+			}
 			Name("function") => KavaReader.function_rest(KavaState.advance(reader))
 			Name("class") => KavaReader.class_rest(KavaState.advance(reader))
 			Name("if") => {
@@ -407,6 +410,58 @@ KavaReader :: [].{
 			}
 			Ok(KavaState.with_edits(ended, { strip_edits: [], checked_edits: [inserted] }))
 		}
+	}
+
+	## `own let` or `own const` and its declaration, of one name: both modes
+	## delete `own`, and a checked build declares a `const` as a `let`, so a
+	## hand-over can leave its poison there (KavaOwnership refuses every other
+	## new value for it).
+	owned_declaration : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	owned_declaration = |reader| {
+		keyword = KavaState.token(reader)
+		declaring = KavaState.next_token(reader)
+		is_const = declaring.kind == Name("const")
+		if reader.code != Ordinary {
+			return Err(
+				KavaState.fault_here(reader, "a ghost or a clause can't declare an owned value"),
+			)
+		}
+		is_named = match KavaState.token_at(reader, reader.at + 2).kind {
+			Name(word) => !KavaReader.is_keyword(word)
+			_ => False
+		}
+		if !is_named {
+			return Err(
+				KavaState.fault_here(
+					reader,
+					"`own let` and `own const` declare a name: write `own let <name> = ...`",
+				),
+			)
+		}
+		cut = Edits.deletion(
+			reader.src,
+			{
+				start: keyword.start,
+				end: keyword.end,
+				side: SpacesAfter,
+			},
+		)
+		as_let = {
+			start: declaring.start,
+			end: declaring.end,
+			text: "let",
+		}
+		checked = if is_const {
+			[cut, as_let]
+		} else {
+			[cut]
+		}
+		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: checked })
+		marked = {
+			..edited,
+			owned_declared: edited.owned_declared.append({ index: reader.at + 2, fixed: is_const }),
+		}
+		KavaReader.declaration_statement(KavaState.advance(marked), Let)
 	}
 
 	## A declaration's names, each typed one with its type (for a check).
@@ -645,7 +700,11 @@ KavaReader :: [].{
 				)
 				KavaReader.arrow_rest(
 					{ ..bound, at: reader.at + 1 },
-					{ parameters: [parameter], stop: stop },
+					{
+						parameters: [parameter],
+						stop: stop,
+						site: reader.at,
+					},
 				)
 			}
 			Name("own") if is_held => {
@@ -661,6 +720,14 @@ KavaReader :: [].{
 					KavaState.fault_here(
 						reader,
 						"`lent` goes before a parameter or a call's argument",
+					),
+				)
+			}
+			Name("inout") if is_held => {
+				Err(
+					KavaState.fault_here(
+						reader,
+						"`inout` goes before a parameter or a call's argument",
 					),
 				)
 			}
@@ -822,7 +889,14 @@ KavaReader :: [].{
 		}
 		if KavaReader.is_arrow(reader) {
 			parameters = KavaReader.parameter_list(reader)?
-			KavaReader.arrow_rest(parameters.reader, { parameters: parameters.parsed, stop: stop })
+			KavaReader.arrow_rest(
+				parameters.reader,
+				{
+					parameters: parameters.parsed,
+					stop: stop,
+					site: reader.at,
+				},
+			)
 		} else if is_callee {
 			KavaReader.arguments(reader)
 		} else {
@@ -867,6 +941,11 @@ KavaReader :: [].{
 				"lent",
 			) and on_line and KavaReader.is_clause_start(next.kind) {
 				KavaReader.lending($reader)?
+			} else if KavaState.is_word(
+				$reader,
+				"inout",
+			) and on_line and KavaReader.is_clause_start(next.kind) {
+				KavaReader.lending_for_change($reader)?
 			} else if KavaState.is_punct($reader, "...") {
 				KavaReader.expression(KavaReader.spread_met($reader), AtElementEnd)?
 			} else {
@@ -894,13 +973,14 @@ KavaReader :: [].{
 		if reader.code != Ordinary {
 			return Err(KavaState.fault_here(reader, "a ghost or a clause can't hand a value over"))
 		}
-		place = "${reader.file}, line ${keyword.line.to_str()}"
-		failed = "own ${name} failed: ${name} was used after it was handed over"
-		said = KavaChecks.string_literal("kava: ${failed} (${place})")
 		poisoned = {
 			start: keyword.start,
 			end: named.end,
-			text: "((v) => (${name} = $kava_poison(${said}), v))($kava_live(${name}))",
+			text: KavaChecks.handed_over({
+				file: reader.file,
+				name: name,
+				line: keyword.line,
+			}),
 		}
 		cut = Edits.deletion(
 			reader.src,
@@ -919,7 +999,58 @@ KavaReader :: [].{
 				role: Handed,
 			},
 		)
-		Ok({ ..handed, at: reader.at + 2 })
+		held = handed.argument_holds.append({ index: reader.at + 1, hold: Owned })
+		Ok({
+			..handed,
+			at: reader.at + 2,
+			argument_holds: held,
+		})
+	}
+
+	## `inout a` among a call's arguments, a variable lent for change: both
+	## modes delete `inout` (KavaOwnership holds the loan to its rules).
+	lending_for_change : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	lending_for_change = |reader| {
+		keyword = KavaState.token(reader)
+		named = KavaState.next_token(reader)
+		after = KavaState.token_at(reader, reader.at + 2).kind
+		name = match named.kind {
+			Name(word) if after == Punct(",") or after == Punct(")") => Ok(word)
+			_ => Err(
+				KavaState.fault_here(
+					reader,
+					"`inout` lends a variable for change: write `inout <name>`",
+				),
+			)
+		}?
+		if reader.code != Ordinary {
+			return Err(
+				KavaState.fault_here(reader, "a ghost or a clause can't lend a value for change"),
+			)
+		}
+		cut = Edits.deletion(
+			reader.src,
+			{
+				start: keyword.start,
+				end: keyword.end,
+				side: SpacesAfter,
+			},
+		)
+		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] })
+		used = KavaState.with_use(
+			edited,
+			{
+				index: reader.at + 1,
+				name: name,
+				role: Read,
+			},
+		)
+		held = used.argument_holds.append({ index: reader.at + 1, hold: InOut })
+		Ok({
+			..used,
+			at: reader.at + 2,
+			argument_holds: held,
+		})
 	}
 
 	## `lent e` among a call's arguments: strip mode deletes `lent`; a
@@ -946,7 +1077,8 @@ KavaReader :: [].{
 				side: SpacesAfter,
 			},
 		)
-		Ok(KavaState.with_edits(lent, { strip_edits: [cut], checked_edits: [opened, closed] }))
+		marked = KavaState.with_edits(lent, { strip_edits: [cut], checked_edits: [opened, closed] })
+		Ok({ ..marked, argument_holds: marked.argument_holds.append({ index: first, hold: Lent }) })
 	}
 
 	skip_brackets : KavaState.State -> Try(KavaState.State, Lexer.Fault)
@@ -1007,12 +1139,25 @@ KavaReader :: [].{
 			} else if after == Punct("(") {
 				KavaReader.method(
 					KavaState.advance($reader),
-					{ contract_of: Plain, invariants: [], name: "" },
+					{
+						contract_of: Plain,
+						invariants: [],
+						name: "",
+						site: $reader.at,
+					},
 				)?
 			} else if KavaState.is_punct($reader, "[") {
 				keyed = KavaReader.skip_brackets($reader)?
 				if KavaState.is_punct(keyed, "(") {
-					KavaReader.method(keyed, { contract_of: Plain, invariants: [], name: "" })?
+					KavaReader.method(
+						keyed,
+						{
+							contract_of: Plain,
+							invariants: [],
+							name: "",
+							site: $reader.at,
+						},
+					)?
 				} else {
 					KavaReader.expression(KavaState.expect_punct(keyed, ":")?, AtElementEnd)?
 				}
@@ -1056,6 +1201,9 @@ KavaReader :: [].{
 		contract_of : KavaReader.Member,
 		invariants : List(KavaChecks.Clause),
 		name : Str,
+		# The token the function starts at as the subset's parser places it:
+		# `function`, a method's key, an arrow's first token.
+		site : U64,
 	}
 
 	## A function after its `function` keyword: an optional name, then the
@@ -1079,14 +1227,26 @@ KavaReader :: [].{
 			)
 			_ => reader
 		}
-		KavaReader.method(named, { contract_of: Plain, invariants: [], name: name })
+		KavaReader.method(
+			named,
+			{
+				contract_of: Plain,
+				invariants: [],
+				name: name,
+				site: reader.at.minus_saturated(1),
+			},
+		)
 	}
 
 	## A function from its parameters' `(` to its body's `}`.
 	method : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)
 	method = |reader, placing| {
 		parameters = KavaReader.parameter_list(reader)?
-		result = KavaReader.result_type(parameters.reader)?
+		held = KavaReader.with_holds(
+			parameters.reader,
+			{ site: placing.site, parameters: parameters.parsed },
+		)
+		result = KavaReader.result_type(held)?
 		clauses = KavaReader.function_clauses(result.reader)?
 		invariants = match placing.contract_of {
 			Plain => []
@@ -1114,9 +1274,14 @@ KavaReader :: [].{
 	{
 		parameters : List(KavaChecks.Parameter),
 		stop : KavaReader.Stop,
+		site : U64,
 	} -> Try(KavaState.State, Lexer.Fault)
-	arrow_rest = |reader, arrow_head| {
+	arrow_rest = |unheld, arrow_head| {
 		stop = arrow_head.stop
+		reader = KavaReader.with_holds(
+			unheld,
+			{ site: arrow_head.site, parameters: arrow_head.parameters },
+		)
 		result = KavaReader.result_type(reader)?
 		clauses = KavaReader.function_clauses(result.reader)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
@@ -1169,8 +1334,35 @@ KavaReader :: [].{
 		}
 	}
 
+	## The reader having met a function's parameters, their holds recorded
+	## for the ownership rules when any is held.
+	with_holds : KavaState.State,
+	{
+		site : U64,
+		parameters : List(KavaChecks.Parameter),
+	} -> KavaState.State
+	with_holds = |reader, met| {
+		if met.parameters.all(|parameter| parameter.hold == Shared) {
+			reader
+		} else {
+			holds = met.parameters.map(
+				|parameter| {
+					name: match parameter.name {
+						Named(word) => word
+						Patterned => ""
+					},
+					hold: parameter.hold,
+				},
+			)
+			{
+				..reader,
+				parameter_holds: reader.parameter_holds.append({ site: met.site, holds: holds }),
+			}
+		}
+	}
+
 	## A function's parameters, from their `(`, each with its type and
-	## whether it is handed over or lent.
+	## whether it is handed over, lent or lent for change.
 	parameter_list : KavaState.State -> Try(
 		KavaReader.Parsed(List(KavaChecks.Parameter)),
 		Lexer.Fault,
@@ -1180,7 +1372,10 @@ KavaReader :: [].{
 		var $parameters = []
 		while !KavaState.is_punct($reader, ")") and KavaState.token($reader).kind != End {
 			first = KavaState.token($reader)
-			is_hold_word = KavaState.is_word($reader, "own") or KavaState.is_word($reader, "lent")
+			is_hold_word = KavaState.is_word($reader, "own") or KavaState.is_word(
+				$reader,
+				"lent",
+			) or KavaState.is_word($reader, "inout")
 			held_kind = KavaState.next_token($reader).kind
 			is_pattern = [
 				Punct("{"),
@@ -1193,6 +1388,8 @@ KavaReader :: [].{
 				Shared
 			} else if KavaState.is_word($reader, "own") {
 				Owned
+			} else if KavaState.is_word($reader, "inout") {
+				InOut
 			} else {
 				Lent
 			}
@@ -1215,6 +1412,14 @@ KavaReader :: [].{
 			name = match KavaState.token($reader).kind {
 				Name(word) => Named(word)
 				_ => Patterned
+			}
+			if hold == InOut and name == Patterned {
+				return Err(
+					KavaState.fault_here(
+						$reader,
+						"`inout` goes before a parameter's name, not a pattern",
+					),
+				)
 			}
 			if hold == Lent and name == Patterned {
 				return Err(
@@ -1963,6 +2168,7 @@ KavaReader :: [].{
 					contract_of: placing,
 					invariants: invariants,
 					name: "",
+					site: key.at,
 				},
 			)
 		} else {
@@ -2098,7 +2304,15 @@ KavaReader :: [].{
 			{ ..reader, at: reader.at + 2 },
 			{ strip_edits: [], checked_edits: [renamed] },
 		)
-		read = KavaReader.method(at_parameters, { contract_of: Plain, invariants: [], name: "" })?
+		read = KavaReader.method(
+			at_parameters,
+			{
+				contract_of: Plain,
+				invariants: [],
+				name: "",
+				site: reader.at,
+			},
+		)?
 		whole = Edits.deletion(
 			reader.src,
 			{

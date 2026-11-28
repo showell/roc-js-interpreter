@@ -134,6 +134,44 @@ Edits :: [].{
 		Ok(Str.from_utf8($out) ?? crash "Edits.text_with: edits cut only between characters")
 	}
 
+	## The text with every deletion's bytes made spaces, each line break kept,
+	## so each byte stands where it stood: the program as the compiler reads
+	## it, whose every name keeps its line and column for the facts placed
+	## by them (KavaOwnership). Only deletions are taken: an edit with a text
+	## is a fault of kava's own.
+	blank_additions : List(U8), List(Edits.Edit) -> Try(Str, [Unblankable(U64)])
+	blank_additions = |src, edits| {
+		var $out = src
+		for each in edits {
+			if !each.text.is_empty() {
+				return Err(Unblankable(each.start))
+			}
+			var $at = each.start
+			while $at < each.end {
+				if $out.get($at) != Ok('\n') {
+					$out = $out.set(
+						$at,
+						' ',
+					) ?? crash "Edits.blank_additions: an edit's bytes are the program's"
+				}
+				$at = $at + 1
+			}
+		}
+		whole = "Edits.blank_additions: a space stands for whole characters"
+		Ok(Str.from_utf8($out) ?? crash whole)
+	}
+
+	expect Edits.blank_additions(
+		"f(own a,\n b)".to_utf8(),
+		[
+			{
+				start: 2,
+				end: 6,
+				text: "",
+			},
+		],
+	) == Ok("f(    a,\n b)")
+
 	expect {
 		src = "function f(a) requires a > 0 {\n".to_utf8()
 		cut = Edits.deletion(

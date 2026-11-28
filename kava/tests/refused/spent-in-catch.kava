@@ -1,0 +1,9 @@
+// refused: `xs` may be spent here: it was handed over at line 5 on a way that reaches here (line 8, column 15)
+function keep(own list) { return list.length; }
+let xs = [1, 2];
+try {
+  keep(own xs);
+  throw new Error("late");
+} catch (e) {
+  console.log(xs.length);
+}

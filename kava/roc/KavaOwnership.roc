@@ -1,0 +1,2092 @@
+## This module holds KavaScript's ownership rules, judged on the program's
+## tree: the subset's own parse of the program with every addition blanked
+## out (`found_in`), each byte where it was, so a name's line and column are
+## the ones the reader saw. The reader's facts (`Facts`) say where the
+## annotations stood; the rules follow every value they touch.
+##
+## **THE MODEL IS MUTABLE VALUE SEMANTICS, WITH NO LIFETIMES.** A variable
+## is held one of four ways (`Mode`): plainly, as today's JavaScript holds
+## it; owned (`own let s`, `own const s`, an `own` parameter), a value with
+## one owner; lent for change (an `inout` parameter), an exclusive loan the
+## callee changes in place; or lent (a `lent` parameter), a read-only loan.
+## A loan never escapes, so no lifetime is needed.
+##
+## **A USE OF AN OWNED VARIABLE IS ONE OF THREE THINGS** (`Handling`):
+##
+## - a lend, which reads the value in place and keeps nothing of it: a
+##   property or an item read (`s.length`, `s[i]`), a method called on it
+##   that can't give the value itself back (`s.indexOf(x)`, not `s.slice()`),
+##   an operator whose answer is a new value (`s === t`, `!s`, `"a" + s`), a
+##   test, console.log's argument, a `lent` argument, and its own append,
+##   `s = s + e` or `s += e`;
+## - a hand-over, after which the variable is **spent**: `let t = s`,
+##   `t = s`, `return s`, `[s]`, `{ k: s }`, `o.k = s`, a call's `own s`,
+##   and a closure that captures it (the closure takes it);
+## - anything else, which would share the value, and is refused.
+##
+## A spent variable is used again only after a plain assignment gives it a
+## new value. **The rule holds on every path:** each statement is walked
+## with the state of every variable it can reach (`Flow`), the states joined
+## where two ways meet (an `if`'s, a loop's head, a `switch`, a `catch`), so
+## a use after a hand-over on some way there is refused (`MaybeSpent`). A
+## plain variable handed over with `own a` is held to the same rule in its
+## own function; a closure's use of one is the checked build's poison's to
+## catch.
+##
+## An `inout` parameter is read and changed in place, never given a new
+## value (code would not carry it back), handed over, shared or captured;
+## an `inout a` argument is a variable the call uses nowhere else. A call
+## of a function declared in the program is held to its parameters' holds:
+## an `own` parameter takes `own a` or a new value, an `inout` one
+## `inout a`, a `lent` one lends a bare name.
+##
+## It answers where each owned variable was handed over by a hand-over the
+## reader didn't write (`moves`, the checked build's poison goes there) and
+## each owned append (`appends`), which costs O(1) amortized and which
+## js-x86 is to make in place.
+import js.Ast
+import js.Lexer
+import js.Parser
+import Edits
+import KavaState
+
+KavaOwnership :: [].{
+
+	Hold : [Shared, Owned, Lent, InOut]
+
+	## A place in the program's text.
+	Place : { line : U64, column : U64 }
+
+	## A parameter's name and how it is held.
+	Held : { name : Str, hold : KavaOwnership.Hold }
+
+	## What the reader found of the annotations, by their places: each name
+	## `own let` or `own const` declares, each function's parameters' holds
+	## (by the place its function starts at, as the subset's parser places
+	## it), and each argument written `own`, `lent` or `inout`.
+	Facts : {
+		owned : List(
+			{
+				line : U64,
+				column : U64,
+				fixed : Bool,
+			},
+		),
+		parameters : List(
+			{
+				line : U64,
+				column : U64,
+				holds : List(KavaOwnership.Held),
+			},
+		),
+		arguments : List(
+			{
+				line : U64,
+				column : U64,
+				hold : KavaOwnership.Hold,
+			},
+		),
+	}
+
+	## An owned append: the place of the name appended to, where its `+`
+	## stands as the compiled code places it, and its form.
+	Append : {
+		name : KavaOwnership.Place,
+		operator : KavaOwnership.Place,
+		form : [Plus, PlusAssign],
+	}
+
+	## What the rules found in a program they let be.
+	Found : { moves : List(KavaOwnership.Place), appends : List(KavaOwnership.Append) }
+
+	Mode : [Plain, Owned, OwnedConst, InOut, LentParameter]
+
+	Status : [Live, Spent(U64), MaybeSpent(U64)]
+
+	## A variable, by the scope it lives in (numbered as the walk meets
+	## scopes) and its place there (Resolve's).
+	Variable : { scope : U64, index : U64 }
+
+	Tracked : {
+		variable : KavaOwnership.Variable,
+		name : Str,
+		mode : KavaOwnership.Mode,
+		status : KavaOwnership.Status,
+		# The function the variable belongs to, by its scope's number.
+		owner : U64,
+	}
+
+	## What a way through the program knows: each variable it tracks.
+	Path : List(KavaOwnership.Tracked)
+
+	## A function the program declares, by the variable that names it, and
+	## its parameters' holds.
+	Callee : {
+		variable : KavaOwnership.Variable,
+		name : Str,
+		holds : List(KavaOwnership.Held),
+	}
+
+	## What the walk gathers whatever way it takes.
+	Gathered : {
+		serial : U64,
+		moves : List(KavaOwnership.Place),
+		appends : List(KavaOwnership.Append),
+		captured : List(KavaOwnership.Variable),
+		callees : List(KavaOwnership.Callee),
+		matched : List(KavaOwnership.Place),
+		# Each variable spent anywhere, as it was then, for a `catch`.
+		spent : List(KavaOwnership.Tracked),
+	}
+
+	## Where the walk stands: the facts, the scopes around it by number
+	## (innermost last), the function it is in, and whether a pattern being
+	## bound declares its names, which takes no assignment's checks.
+	Walk : {
+		facts : KavaOwnership.Facts,
+		scopes : List(U64),
+		function : U64,
+		declaring : Bool,
+	}
+
+	## The walk at a place in the program: its path, what it gathered, and
+	## where it stands.
+	Flow : {
+		path : KavaOwnership.Path,
+		gathered : KavaOwnership.Gathered,
+		walk : KavaOwnership.Walk,
+	}
+
+	Jump : {
+		kind : [Breaks, Continues],
+		label : Ast.Label,
+		path : KavaOwnership.Path,
+	}
+
+	## Where a statement leaves: the path that falls out of it, if any, its
+	## jumps, and what was gathered.
+	Out : {
+		falls : [Falls(KavaOwnership.Path), Ends],
+		jumps : List(KavaOwnership.Jump),
+		gathered : KavaOwnership.Gathered,
+	}
+
+	## One pass of a loop, from its head: the paths that leave the loop, those
+	## that come back to its head, and how the pass ended.
+	Pass : {
+		leaving_paths : List(KavaOwnership.Path),
+		back_paths : List(KavaOwnership.Path),
+		out : KavaOwnership.Out,
+	}
+
+	## What the value a name stands for is to the code around it.
+	Handling : [Kept, Lent, Moved, Handed, LentForChange, Test]
+
+	# ---- the whole program -----------------------------------------------------
+
+	## The refusal of a program whose text without its additions the subset's
+	## parser refuses.
+	not_in_subset : Str
+	not_in_subset = "the program without its additions is not in the JavaScript subset"
+
+	## The program a reader read, as the compiler reads it: the subset's
+	## parse of its text with every addition blanked out (each byte where it
+	## was, so the reader's tokens place the facts), and its ownership rules
+	## judged.
+	found_in : KavaState.State -> Try(
+		{ tree : Ast.Program, found : KavaOwnership.Found },
+		Lexer.Fault,
+	)
+	found_in = |reader| {
+		blank = match Edits.blank_additions(reader.src, reader.strip_edits) {
+			Ok(text) => text
+			Err(Unblankable(at)) => {
+				why = "strip mode's edit at byte ${at.to_str()} writes text, a fault of kava's own"
+				return Err({
+					why: why,
+					line: 0,
+					column: 0,
+				})
+			}
+		}
+		tree = match Parser.program_of(blank, Core) {
+			Ok(parsed) => parsed
+			Err(fault) => {
+				return Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
+			}
+		}
+		placed = |index| {
+			here = KavaState.token_at(reader, index)
+			{ line: here.line, column: here.column }
+		}
+		facts = {
+			owned: reader.owned_declared.map(
+				|declared| {
+					here = placed(declared.index)
+					{
+						line: here.line,
+						column: here.column,
+						fixed: declared.fixed,
+					}
+				},
+			),
+			parameters: reader.parameter_holds.map(
+				|held| {
+					here = placed(held.site)
+					{
+						line: here.line,
+						column: here.column,
+						holds: held.holds,
+					}
+				},
+			),
+			arguments: reader.argument_holds.map(
+				|held| {
+					here = placed(held.index)
+					{
+						line: here.line,
+						column: here.column,
+						hold: held.hold,
+					}
+				},
+			),
+		}
+		found = KavaOwnership.findings(tree, facts)?
+		Ok({ tree: tree, found: found })
+	}
+
+	## The program's ownership rules judged: what they found, or the first
+	## fault.
+	findings : Ast.Program, KavaOwnership.Facts -> Try(KavaOwnership.Found, Lexer.Fault)
+	findings = |tree, facts| {
+		start = {
+			path: [],
+			gathered: {
+				serial: 0,
+				moves: [],
+				appends: [],
+				captured: [],
+				callees: [],
+				matched: [],
+				spent: [],
+			},
+			walk: {
+				facts: facts,
+				scopes: [],
+				function: 0,
+				declaring: False,
+			},
+		}
+		out = KavaOwnership.block({ code: tree, flow: start })?
+		for parameters in facts.parameters {
+			place = { line: parameters.line, column: parameters.column }
+			if !out.gathered.matched.contains(place) {
+				line = parameters.line.to_str()
+				unmatched = "the parameters' holds at line ${line} match no function"
+				why = "${unmatched}, a fault of kava's own"
+				return Err({
+					why: why,
+					line: parameters.line,
+					column: parameters.column,
+				})
+			}
+		}
+		Ok({ moves: out.gathered.moves, appends: out.gathered.appends })
+	}
+
+	# ---- paths -----------------------------------------------------------------
+
+	status_join : KavaOwnership.Status, KavaOwnership.Status -> KavaOwnership.Status
+	status_join = |one, other| match (one, other) {
+		(Live, Live) => Live
+		(Spent(line), Spent(_)) => Spent(line)
+		(MaybeSpent(line), _) => MaybeSpent(line)
+		(_, MaybeSpent(line)) => MaybeSpent(line)
+		(Spent(line), Live) => MaybeSpent(line)
+		(Live, Spent(line)) => MaybeSpent(line)
+	}
+
+	## Two ways met: each variable spent on both is spent, and one spent on
+	## one of them only is maybe spent.
+	join : KavaOwnership.Path, KavaOwnership.Path -> KavaOwnership.Path
+	join = |one, other| {
+		var $variables = []
+		for mine in one {
+			status = match other.find_first(|theirs| theirs.variable == mine.variable) {
+				Ok(theirs) => KavaOwnership.status_join(mine.status, theirs.status)
+				Err(NotFound) => KavaOwnership.status_join(mine.status, Live)
+			}
+			$variables = $variables.append({ ..mine, status: status })
+		}
+		for theirs in other {
+			if !one.any(|mine| mine.variable == theirs.variable) {
+				status = KavaOwnership.status_join(Live, theirs.status)
+				$variables = $variables.append({ ..theirs, status: status })
+			}
+		}
+		$variables
+	}
+
+	join_all : KavaOwnership.Path, List(KavaOwnership.Path) -> KavaOwnership.Path
+	join_all = |first, others| {
+		var $path = first
+		for other in others {
+			$path = KavaOwnership.join($path, other)
+		}
+		$path
+	}
+
+	## The paths joined, or `Ends` when there are none.
+	join_falls : List(KavaOwnership.Path) -> [Falls(KavaOwnership.Path), Ends]
+	join_falls = |paths| match paths.first() {
+		Ok(first) => Falls(KavaOwnership.join_all(first, paths.drop_first(1)))
+		Err(ListWasEmpty) => Ends
+	}
+
+	is_same : KavaOwnership.Path, KavaOwnership.Path -> Bool
+	is_same = |one, other| {
+		is_in_other = |mine| other.any(
+			|theirs| theirs.variable == mine.variable and theirs.status == mine.status,
+		)
+		one.len() == other.len() and one.all(is_in_other)
+	}
+
+	## The path without the variables of the scope numbered `serial`, which
+	## it has left.
+	prune : KavaOwnership.Path, U64 -> KavaOwnership.Path
+	prune = |path, serial| path.drop_if(|tracked| tracked.variable.scope == serial)
+
+	prune_out : KavaOwnership.Out, U64 -> KavaOwnership.Out
+	prune_out = |out, serial| {
+		falls: match out.falls {
+			Falls(path) => Falls(KavaOwnership.prune(path, serial))
+			Ends => Ends
+		},
+		jumps: out.jumps.map(|jump| { ..jump, path: KavaOwnership.prune(jump.path, serial) }),
+		gathered: out.gathered,
+	}
+
+	falling : KavaOwnership.Flow -> KavaOwnership.Out
+	falling = |flow| {
+		falls: Falls(flow.path),
+		jumps: [],
+		gathered: flow.gathered,
+	}
+
+	## The flow a statement after `out` starts from, when one falls there,
+	## standing where `walk` stands.
+	next_flow : KavaOwnership.Out, KavaOwnership.Walk -> [Reached(KavaOwnership.Flow), Unreached]
+	next_flow = |out, walk| match out.falls {
+		Falls(path) => Reached({
+			path: path,
+			gathered: out.gathered,
+			walk: walk,
+		})
+		Ends => Unreached
+	}
+
+	tracked_of : KavaOwnership.Path,
+	KavaOwnership.Variable -> Try(
+		KavaOwnership.Tracked,
+		[NotFound],
+	)
+	tracked_of = |path, variable| path.find_first(|tracked| tracked.variable == variable)
+
+	with_tracked : KavaOwnership.Path, KavaOwnership.Tracked -> KavaOwnership.Path
+	with_tracked = |
+		path,
+		tracked,
+	| path.drop_if(|other| other.variable == tracked.variable).append(tracked)
+
+	## The flow with the variable spent at `line`, on its path and among
+	## those spent anywhere.
+	spend : KavaOwnership.Flow,
+	{
+		tracked : KavaOwnership.Tracked,
+		line : U64,
+	} -> KavaOwnership.Flow
+	spend = |flow, { tracked, line }| {
+		spent = { ..tracked, status: Spent(line) }
+		gathered = flow.gathered
+		{
+			..flow,
+			path: KavaOwnership.with_tracked(flow.path, spent),
+			gathered: { ..gathered, spent: gathered.spent.append(spent) },
+		}
+	}
+
+	## The path with the variable live again: given a new value.
+	renew : KavaOwnership.Path, KavaOwnership.Variable -> KavaOwnership.Path
+	renew = |path, variable| match KavaOwnership.tracked_of(path, variable) {
+		Ok(tracked) => KavaOwnership.with_tracked(path, { ..tracked, status: Live })
+		Err(NotFound) => path
+	}
+
+	with_path : KavaOwnership.Flow, KavaOwnership.Path -> KavaOwnership.Flow
+	with_path = |flow, path| { ..flow, path: path }
+
+	# ---- names -----------------------------------------------------------------
+
+	variable_of : KavaOwnership.Walk, Ast.Slot -> Try(KavaOwnership.Variable, [Unplaced])
+	variable_of = |walk, slot| match slot {
+		Local({ hops, index }) => {
+			count = walk.scopes.len()
+			if hops < count {
+				why = "KavaOwnership.variable_of: a local's scope is among the walk's"
+				serial = walk.scopes.get(count - 1 - hops) ?? crash why
+				Ok({ scope: serial, index: index })
+			} else {
+				Err(Unplaced)
+			}
+		}
+		_ => Err(Unplaced)
+	}
+
+	fault_at : Ast.Where, Str -> Lexer.Fault
+	fault_at = |at, why| {
+		why: why,
+		line: at.line,
+		column: at.column,
+	}
+
+	is_place : Ast.Where, KavaOwnership.Place -> Bool
+	is_place = |at, place| at.line == place.line and at.column == place.column
+
+	place_of : Ast.Where -> KavaOwnership.Place
+	place_of = |at| { line: at.line, column: at.column }
+
+	## The hold an argument at `at` was written with.
+	argument_hold : KavaOwnership.Walk, Ast.Where -> KavaOwnership.Hold
+	argument_hold = |walk, at| {
+		is_here = |fact| KavaOwnership.is_place(at, { line: fact.line, column: fact.column })
+		match walk.facts.arguments.find_first(is_here) {
+			Ok(fact) => fact.hold
+			Err(NotFound) => Shared
+		}
+	}
+
+	spent_why : Str, KavaOwnership.Status -> Try({}, Str)
+	spent_why = |name, status| match status {
+		Live => Ok({})
+		Spent(line) => Err("`${name}` is spent: it was handed over at line ${line.to_str()}")
+		MaybeSpent(line) => {
+			handed = "it was handed over at line ${line.to_str()}"
+			Err("`${name}` may be spent here: ${handed} on a way that reaches here")
+		}
+	}
+
+	## A name read in its handling: the flow after, or why the rules refuse
+	## it.
+	name_used : {
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		handling : KavaOwnership.Handling,
+	},
+	KavaOwnership.Flow -> Try(KavaOwnership.Flow, Lexer.Fault)
+	name_used = |used, flow| {
+		{ name, slot, at, handling } = used
+		walk = flow.walk
+		named = "`${name}`"
+		refused = |why| Err(KavaOwnership.fault_at(at, why))
+		variable = match KavaOwnership.variable_of(walk, slot) {
+			Ok(found) => found
+			Err(Unplaced) => return Ok(flow)
+		}
+		match KavaOwnership.tracked_of(flow.path, variable) {
+			Err(NotFound) =>
+				if handling == Handed {
+					tracked = {
+						variable: variable,
+						name: name,
+						mode: Plain,
+						status: Live,
+						owner: walk.function,
+					}
+					Ok(KavaOwnership.spend(flow, { tracked, line: at.line }))
+				} else {
+					Ok(flow)
+				}
+			Ok(tracked) => {
+				is_outer = tracked.owner != walk.function
+				if !is_outer {
+					match KavaOwnership.spent_why(name, tracked.status) {
+						Ok({}) => {}
+						Err(why) => {
+							return refused(why)
+						}
+					}
+				}
+				hand_or_lend = "hand it over (`own ${name}`) or lend it (`lent ${name}`)"
+				shares = "${named} is owned, and this use would share it: ${hand_or_lend}"
+				lent_change = "${named} is lent for change (`inout`)"
+				no_loan = "a closure can't take a loan"
+				belongs = "${named} belongs to the closure that took it, which may run again"
+				closure_hands = "${belongs}: it can't be handed over there"
+				match (tracked.mode, handling) {
+					(Plain, Handed) if !is_outer => Ok(
+						KavaOwnership.spend(flow, { tracked, line: at.line }),
+					)
+					(Plain, _) => Ok(flow)
+					(InOut, _) if is_outer => refused("${lent_change}, and ${no_loan}")
+					(LentParameter, _) if is_outer => refused("${named} is lent, and ${no_loan}")
+					(InOut, Moved) => refused("${lent_change}: it can't be handed over")
+					(InOut, Handed) => refused("${lent_change}: it can't be handed over")
+					(InOut, Kept) => refused("${lent_change}, and this use would share it")
+					(InOut, _) => Ok(flow)
+					(LentParameter, Moved) => refused("${named} is lent: it can't be handed over")
+					(LentParameter, Handed) => refused("${named} is lent: it can't be handed over")
+					(
+						LentParameter,
+						LentForChange,
+					) => refused("${named} is lent: it can't be lent for change")
+					(LentParameter, Kept) => refused("${named} is lent, and this use would keep it")
+					(LentParameter, _) => Ok(flow)
+					(_, Kept) => refused(shares)
+					(_, Moved) if is_outer => refused(closure_hands)
+					(_, Handed) if is_outer => refused(closure_hands)
+					(_, _) if is_outer => {
+						gathered = flow.gathered
+						captured = if gathered.captured.contains(variable) {
+							gathered.captured
+						} else {
+							gathered.captured.append(variable)
+						}
+						Ok({ ..flow, gathered: { ..gathered, captured: captured } })
+					}
+					(_, Moved) => {
+						spent = KavaOwnership.spend(flow, { tracked, line: at.line })
+						gathered = spent.gathered
+						moves = gathered.moves.append(KavaOwnership.place_of(at))
+						Ok({ ..spent, gathered: { ..gathered, moves: moves } })
+					}
+					(_, Handed) => Ok(KavaOwnership.spend(flow, { tracked, line: at.line }))
+					(_, _) => Ok(flow)
+				}
+			}
+		}
+	}
+
+	## A name given a new value: refused for an owned `const` and an `inout`
+	## parameter, and otherwise live again.
+	name_assigned : {
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+	},
+	KavaOwnership.Flow -> Try(KavaOwnership.Flow, Lexer.Fault)
+	name_assigned = |assigned, flow| {
+		variable = match KavaOwnership.variable_of(flow.walk, assigned.slot) {
+			Ok(found) => found
+			Err(Unplaced) => return Ok(flow)
+		}
+		named = "`${assigned.name}`"
+		match KavaOwnership.tracked_of(flow.path, variable) {
+			Ok(tracked) =>
+				match tracked.mode {
+					OwnedConst => {
+						why = "${named} is an owned `const`: it can't be given a new value"
+						Err(KavaOwnership.fault_at(assigned.at, why))
+					}
+					InOut => {
+						lost = "a new value wouldn't reach the caller, so change it in place"
+						why = "${named} is lent for change (`inout`): ${lost}"
+						Err(KavaOwnership.fault_at(assigned.at, why))
+					}
+					_ => Ok(KavaOwnership.with_path(flow, KavaOwnership.renew(flow.path, variable)))
+				}
+			Err(NotFound) => Ok(flow)
+		}
+	}
+
+	## The flow with the variable of a name tracked from here with `mode`,
+	## live.
+	declared_in : {
+		name : Str,
+		slot : Ast.Slot,
+		mode : KavaOwnership.Mode,
+	},
+	KavaOwnership.Flow -> KavaOwnership.Flow
+	declared_in = |declaring, flow| match KavaOwnership.variable_of(flow.walk, declaring.slot) {
+		Ok(variable) => {
+			tracked = {
+				variable: variable,
+				name: declaring.name,
+				mode: declaring.mode,
+				status: Live,
+				owner: flow.walk.function,
+			}
+			KavaOwnership.with_path(flow, KavaOwnership.with_tracked(flow.path, tracked))
+		}
+		Err(Unplaced) => flow
+	}
+
+	# ---- statements ------------------------------------------------------------
+
+	## The flow inside a new scope, and the scope's number.
+	scope_entered : KavaOwnership.Flow -> { flow : KavaOwnership.Flow, serial : U64 }
+	scope_entered = |flow| {
+		serial = flow.gathered.serial + 1
+		walk = flow.walk
+		inside = {
+			..flow,
+			gathered: { ..flow.gathered, serial: serial },
+			walk: { ..walk, scopes: walk.scopes.append(serial) },
+		}
+		{ flow: inside, serial: serial }
+	}
+
+	block : { code : Ast.Block, flow : KavaOwnership.Flow } -> Try(KavaOwnership.Out, Lexer.Fault)
+	block = |{ code, flow }| match code.scoping {
+		Scoped(_) => {
+			entered = KavaOwnership.scope_entered(flow)
+			out = KavaOwnership.statements({ codes: code.statements, flow: entered.flow })?
+			Ok(KavaOwnership.prune_out(out, entered.serial))
+		}
+		Unscoped => KavaOwnership.statements({ codes: code.statements, flow })
+	}
+
+	## The statements in order, the scope's owned names and functions met
+	## first (a function declaration is hoisted, and a closure in it may take
+	## an owned name declared after it).
+	statements : {
+		codes : List(Ast.Statement),
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	statements = |{ codes, flow }| {
+		var $flow = KavaOwnership.with_hoisted({ codes, flow })?
+		var $jumps = []
+		for each in codes {
+			out = KavaOwnership.statement({ code: each, flow: $flow })?
+			$jumps = List.concat($jumps, out.jumps)
+			match KavaOwnership.next_flow(out, flow.walk) {
+				Reached(next) => {
+					$flow = next
+				}
+				Unreached => {
+					return Ok({
+						falls: Ends,
+						jumps: $jumps,
+						gathered: out.gathered,
+					})
+				}
+			}
+		}
+		Ok({
+			falls: Falls($flow.path),
+			jumps: $jumps,
+			gathered: $flow.gathered,
+		})
+	}
+
+	## The flow with a scope's owned declarations tracked and its declared
+	## functions' holds known, before its first statement.
+	with_hoisted : {
+		codes : List(Ast.Statement),
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	with_hoisted = |{ codes, flow }| {
+		var $flow = flow
+		for each in codes {
+			match each {
+				Declare(_, declarators) => {
+					for declarator in declarators {
+						match declarator.pattern {
+							Leaf(ToName(name, slot, at)) => {
+								$flow = KavaOwnership.owned_declared(
+									{ name, slot, at, count: declarators.len() },
+									$flow,
+								)?
+								match declarator.init {
+									Initialized(Function(definition)) => {
+										known = { name, slot, definition: definition.unbox() }
+										$flow = KavaOwnership.callee_known(known, $flow)
+									}
+									_ => {}
+								}
+							}
+							_ => {}
+						}
+					}
+				}
+				FunctionDeclaration(definition, slot) => {
+					known = { name: definition.unbox().name, slot, definition: definition.unbox() }
+					$flow = KavaOwnership.callee_known(known, $flow)
+				}
+				_ => {}
+			}
+		}
+		Ok($flow)
+	}
+
+	## The flow with a declared name tracked as owned when `own let` or
+	## `own const` declared it, of `count` declarators.
+	owned_declared : {
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		count : U64,
+	},
+	KavaOwnership.Flow -> Try(KavaOwnership.Flow, Lexer.Fault)
+	owned_declared = |declaring, flow| {
+		{ name, slot, at, count } = declaring
+		is_here = |fact| KavaOwnership.is_place(at, { line: fact.line, column: fact.column })
+		match flow.walk.facts.owned.find_first(is_here) {
+			Ok(fact) => {
+				if count > 1 {
+					return Err(
+						KavaOwnership.fault_at(at, "`own let` and `own const` declare one name"),
+					)
+				}
+				mode = if fact.fixed {
+					OwnedConst
+				} else {
+					Owned
+				}
+				Ok(KavaOwnership.declared_in({ name, slot, mode }, flow))
+			}
+			Err(NotFound) => Ok(flow)
+		}
+	}
+
+	## The flow knowing a function's parameters' holds, by the variable that
+	## names it: the reader's, or plain for each.
+	callee_known : {
+		name : Str,
+		slot : Ast.Slot,
+		definition : Ast.FunctionDefinition,
+	},
+	KavaOwnership.Flow -> KavaOwnership.Flow
+	callee_known = |known, flow| {
+		at = known.definition.at
+		is_here = |fact| KavaOwnership.is_place(at, { line: fact.line, column: fact.column })
+		holds = match flow.walk.facts.parameters.find_first(is_here) {
+			Ok(fact) => fact.holds
+			Err(NotFound) => known.definition.parameters.map(|name| { name: name, hold: Shared })
+		}
+		match KavaOwnership.variable_of(flow.walk, known.slot) {
+			Ok(variable) => {
+				gathered = flow.gathered
+				callee = {
+					variable: variable,
+					name: known.name,
+					holds: holds,
+				}
+				others = gathered.callees.drop_if(|other| other.variable == variable)
+				callees = others.append(callee)
+				{ ..flow, gathered: { ..gathered, callees: callees } }
+			}
+			Err(Unplaced) => flow
+		}
+	}
+
+	statement : {
+		code : Ast.Statement,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	statement = |{ code, flow }| match code {
+		Expression(tree) => {
+			read = KavaOwnership.expression({ code: tree, handling: Lent, flow })?
+			Ok(KavaOwnership.falling(read))
+		}
+		Declare(_, declarators) => {
+			var $flow = flow
+			for declarator in declarators {
+				$flow = match declarator.init {
+					Initialized(tree) => KavaOwnership.expression({
+						code: tree,
+						handling: Moved,
+						flow: $flow,
+					})?
+					Uninitialized => $flow
+				}
+				$flow = KavaOwnership.pattern_declared({ code: declarator.pattern, flow: $flow })?
+			}
+			Ok(KavaOwnership.falling($flow))
+		}
+		FunctionDeclaration(definition, _) => {
+			made = KavaOwnership.function_made({ code: definition.unbox(), flow })?
+			Ok(KavaOwnership.falling(made))
+		}
+		If(test, yes, no) => {
+			tested = KavaOwnership.expression({ code: test, handling: Test, flow })?
+			yes_out = KavaOwnership.statement({ code: yes, flow: tested })?
+			no_flow = { ..tested, gathered: yes_out.gathered }
+			no_out = KavaOwnership.statement({ code: no, flow: no_flow })?
+			paths = List.concat(
+				KavaOwnership.falls_paths(yes_out),
+				KavaOwnership.falls_paths(no_out),
+			)
+			Ok({
+				falls: KavaOwnership.join_falls(paths),
+				jumps: List.concat(yes_out.jumps, no_out.jumps),
+				gathered: no_out.gathered,
+			})
+		}
+		While(loop) => KavaOwnership.while_statement({ code: loop, flow })
+		For(loop) => KavaOwnership.for_statement({ code: loop, flow })
+		ForOf(loop) => KavaOwnership.for_of_statement({ code: loop, flow })
+		BlockStatement(tree_block) => KavaOwnership.block({ code: tree_block, flow })
+		Return(tree) => {
+			given = KavaOwnership.expression({ code: tree, handling: Moved, flow })?
+			Ok({ falls: Ends, jumps: [], gathered: given.gathered })
+		}
+		Throw(tree, _) => {
+			given = KavaOwnership.expression({ code: tree, handling: Moved, flow })?
+			Ok({ falls: Ends, jumps: [], gathered: given.gathered })
+		}
+		Try(tried) => KavaOwnership.try_statement({ code: tried, flow })
+		Switch(switch) => KavaOwnership.switch_statement({ code: switch, flow })
+		Break(label) => {
+			jump = {
+				kind: Breaks,
+				label: label,
+				path: flow.path,
+			}
+			Ok({
+				falls: Ends,
+				jumps: [jump],
+				gathered: flow.gathered,
+			})
+		}
+		Continue(label) => {
+			jump = {
+				kind: Continues,
+				label: label,
+				path: flow.path,
+			}
+			Ok({
+				falls: Ends,
+				jumps: [jump],
+				gathered: flow.gathered,
+			})
+		}
+		Labelled(label, body) => {
+			out = KavaOwnership.statement({ code: body, flow })?
+			is_mine = |jump| jump.kind == Breaks and jump.label == Named(label)
+			mine = out.jumps.keep_if(is_mine).map(|jump| jump.path)
+			Ok({
+				falls: KavaOwnership.join_falls(List.concat(KavaOwnership.falls_paths(out), mine)),
+				jumps: out.jumps.drop_if(is_mine),
+				gathered: out.gathered,
+			})
+		}
+		Empty => Ok(KavaOwnership.falling(flow))
+	}
+
+	## Whether a jump is a loop's own: unlabelled, or to one of its labels.
+	is_loop_jump : List(U64), KavaOwnership.Jump -> Bool
+	is_loop_jump = |labels, jump| match jump.label {
+		Unlabelled => True
+		Named(label) => labels.contains(label)
+	}
+
+	## The paths of a loop's own continues among `jumps`.
+	continue_paths : List(U64), List(KavaOwnership.Jump) -> List(KavaOwnership.Path)
+	continue_paths = |labels, jumps| {
+		is_mine = |jump| jump.kind == Continues and KavaOwnership.is_loop_jump(labels, jump)
+		jumps.keep_if(is_mine).map(|jump| jump.path)
+	}
+
+	## The jumps but a loop's own continues.
+	jumps_kept : List(U64), List(KavaOwnership.Jump) -> List(KavaOwnership.Jump)
+	jumps_kept = |labels, jumps| {
+		is_mine = |jump| jump.kind == Continues and KavaOwnership.is_loop_jump(labels, jump)
+		jumps.drop_if(is_mine)
+	}
+
+	## A loop, its head's path settled: `pass` walks one pass from the head to
+	## the head again, from `entry`.
+	loop_out : {
+		entry_flow : KavaOwnership.Flow,
+		labels : List(U64),
+		pass : KavaOwnership.Flow -> Try(KavaOwnership.Pass, Lexer.Fault),
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	loop_out = |{ entry_flow, labels, pass }| {
+		entry = entry_flow
+		var $head = entry.path
+		var $gathered = entry.gathered
+		var $rounds = 0
+		while $rounds < 16 {
+			walked = pass({ ..entry, path: $head, gathered: $gathered })?
+			$gathered = walked.out.gathered
+			continues = KavaOwnership.continue_paths(labels, walked.out.jumps)
+			next = KavaOwnership.join_all(entry.path, List.concat(walked.back_paths, continues))
+			if KavaOwnership.is_same(next, $head) {
+				is_break = |jump| jump.kind == Breaks and KavaOwnership.is_loop_jump(labels, jump)
+				breaks = walked.out.jumps.keep_if(is_break).map(|jump| jump.path)
+				outer = walked.out.jumps.drop_if(|jump| KavaOwnership.is_loop_jump(labels, jump))
+				leaving = List.concat(walked.leaving_paths, breaks)
+				return Ok({
+					falls: KavaOwnership.join_falls(leaving),
+					jumps: outer,
+					gathered: $gathered,
+				})
+			}
+			$head = next
+			$rounds = $rounds + 1
+		}
+		rises = "KavaOwnership.loop_out: a head settles, as a state only rises"
+		crash rises
+	}
+
+	falls_paths : KavaOwnership.Out -> List(KavaOwnership.Path)
+	falls_paths = |out| match out.falls {
+		Falls(path) => [path]
+		Ends => []
+	}
+
+	while_statement : {
+		code : Ast.WhileLoop,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	while_statement = |{ code, flow }| {
+		labels = code.labels
+		pass = |head| match code.order {
+			TestFirst => {
+				tested = KavaOwnership.expression({
+					code: code.test,
+					handling: Test,
+					flow: head,
+				})?
+				out = KavaOwnership.statement({ code: code.body, flow: tested })?
+				Ok({
+					leaving_paths: [tested.path],
+					back_paths: KavaOwnership.falls_paths(out),
+					out: out,
+				})
+			}
+			TestAfter => {
+				out = KavaOwnership.statement({ code: code.body, flow: head })?
+				reached = KavaOwnership.falls_paths(out).concat(
+					KavaOwnership.continue_paths(labels, out.jumps),
+				)
+				match KavaOwnership.join_falls(reached) {
+					Falls(path) => {
+						before_test = { ..head, path: path, gathered: out.gathered }
+						tested = KavaOwnership.expression({
+							code: code.test,
+							handling: Test,
+							flow: before_test,
+						})?
+						kept = {
+							..out,
+							jumps: KavaOwnership.jumps_kept(labels, out.jumps),
+							gathered: tested.gathered,
+						}
+						Ok({
+							leaving_paths: [tested.path],
+							back_paths: [tested.path],
+							out: kept,
+						})
+					}
+					Ends => Ok({ leaving_paths: [], back_paths: [], out: out })
+				}
+			}
+		}
+		KavaOwnership.loop_out({ entry_flow: flow, labels, pass })
+	}
+
+	for_statement : {
+		code : Ast.ForLoop,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	for_statement = |{ code, flow }| {
+		entered = KavaOwnership.scope_entered(flow)
+		labels = code.labels
+		started = KavaOwnership.statement({ code: code.init, flow: entered.flow })?
+		begun = match KavaOwnership.next_flow(started, entered.flow.walk) {
+			Reached(next) => next
+			Unreached => return Ok(KavaOwnership.prune_out(started, entered.serial))
+		}
+		pass = |head| {
+			tested = match code.test {
+				Tested(tree) => KavaOwnership.expression({
+					code: tree,
+					handling: Test,
+					flow: head,
+				})?
+				Always => head
+			}
+			body = KavaOwnership.statement({ code: code.body, flow: tested })?
+			reached = KavaOwnership.falls_paths(body).concat(
+				KavaOwnership.continue_paths(labels, body.jumps),
+			)
+			leaving = match code.test {
+				Tested(_) => [tested.path]
+				Always => []
+			}
+			kept_jumps = KavaOwnership.jumps_kept(labels, body.jumps)
+			match KavaOwnership.join_falls(reached) {
+				Falls(path) => {
+					before_step = { ..head, path: path, gathered: body.gathered }
+					stepped = match code.update {
+						Updated(tree) => KavaOwnership.expression({
+							code: tree,
+							handling: Lent,
+							flow: before_step,
+						})?
+						NoUpdate => before_step
+					}
+					kept = { ..body, jumps: kept_jumps, gathered: stepped.gathered }
+					Ok({
+						leaving_paths: leaving,
+						back_paths: [stepped.path],
+						out: kept,
+					})
+				}
+				Ends => Ok({
+					leaving_paths: leaving,
+					back_paths: [],
+					out: { ..body, jumps: kept_jumps },
+				})
+			}
+		}
+		out = KavaOwnership.loop_out({ entry_flow: begun, labels, pass })?
+		Ok(KavaOwnership.prune_out(out, entered.serial))
+	}
+
+	for_of_statement : {
+		code : Ast.ForOfLoop,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	for_of_statement = |{ code, flow }| {
+		walked = KavaOwnership.expression({ code: code.iterable, handling: Lent, flow })?
+		entered = KavaOwnership.scope_entered(walked)
+		pass = |head| {
+			bound = KavaOwnership.pattern_declared({ code: code.pattern, flow: head })?
+			body = KavaOwnership.statement({ code: code.body, flow: bound })?
+			Ok({
+				leaving_paths: [head.path],
+				back_paths: KavaOwnership.falls_paths(body),
+				out: body,
+			})
+		}
+		out = KavaOwnership.loop_out({ entry_flow: entered.flow, labels: code.labels, pass })?
+		Ok(KavaOwnership.prune_out(out, entered.serial))
+	}
+
+	## Where a `catch` starts: any way out of its block, and anything spent in
+	## the block maybe spent, since a throw may come from anywhere in it.
+	caught_path : { tried : KavaOwnership.Out, flow : KavaOwnership.Flow } -> KavaOwnership.Path
+	caught_path = |{ tried, flow }| {
+		ways_out = KavaOwnership.falls_paths(tried).concat(tried.jumps.map(|jump| jump.path))
+		var $path = KavaOwnership.join_all(flow.path, ways_out)
+		for spent in tried.gathered.spent.drop_first(flow.gathered.spent.len()) {
+			line = match spent.status {
+				Spent(at) => at
+				MaybeSpent(at) => at
+				Live => crash "KavaOwnership.caught_path: a variable spent is spent"
+			}
+			if flow.walk.scopes.contains(spent.variable.scope) {
+				$path = KavaOwnership.with_tracked($path, { ..spent, status: MaybeSpent(line) })
+			}
+		}
+		$path
+	}
+
+	try_statement : {
+		code : Ast.TryStatement,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	try_statement = |{ code, flow }| {
+		tried = KavaOwnership.block({ code: code.block, flow })?
+		caught = KavaOwnership.caught_path({ tried, flow })
+		handled = match code.handler {
+			Caught(clause) => {
+				caught_flow = { ..flow, path: caught, gathered: tried.gathered }
+				out = match clause.parameter {
+					Bound(bound) => {
+						entered = KavaOwnership.scope_entered(caught_flow)
+						given = KavaOwnership.pattern_declared({ code: bound, flow: entered.flow })?
+						inside = KavaOwnership.block({ code: clause.body, flow: given })?
+						KavaOwnership.prune_out(inside, entered.serial)
+					}
+					Unbound => KavaOwnership.block({ code: clause.body, flow: caught_flow })?
+				}
+				paths = List.concat(
+					KavaOwnership.falls_paths(tried),
+					KavaOwnership.falls_paths(out),
+				)
+				{
+					falls: KavaOwnership.join_falls(paths),
+					jumps: List.concat(tried.jumps, out.jumps),
+					gathered: out.gathered,
+				}
+			}
+			Uncaught => tried
+		}
+		match code.finalizer {
+			Finally(final_block) => {
+				jumped = handled.jumps.map(|jump| jump.path)
+				every = KavaOwnership.falls_paths(handled).concat(jumped)
+				start = {
+					..flow,
+					path: KavaOwnership.join_all(caught, every),
+					gathered: handled.gathered,
+				}
+				final_out = KavaOwnership.block({ code: final_block, flow: start })?
+				falls = match (handled.falls, final_out.falls) {
+					(Falls(_), Falls(path)) => Falls(path)
+					_ => Ends
+				}
+				jumps = List.concat(handled.jumps, final_out.jumps)
+				Ok({
+					falls: falls,
+					jumps: jumps,
+					gathered: final_out.gathered,
+				})
+			}
+			NoFinally => Ok(handled)
+		}
+	}
+
+	switch_statement : {
+		code : Ast.SwitchStatement,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Out, Lexer.Fault)
+	switch_statement = |{ code, flow }| {
+		compared = KavaOwnership.expression({ code: code.discriminant, handling: Lent, flow })?
+		(start, serial) = match code.scoping {
+			Scoped(_) => {
+				entered = KavaOwnership.scope_entered(compared)
+				(entered.flow, Ok(entered.serial))
+			}
+			Unscoped => (compared, Err(Unscoped))
+		}
+		var $tests = start
+		for each in code.cases {
+			match each.test {
+				Matches(tree) => {
+					$tests = KavaOwnership.expression({
+						code: tree,
+						handling: Lent,
+						flow: $tests,
+					})?
+				}
+				Otherwise => {}
+			}
+		}
+		var $falling = []
+		var $jumps = []
+		var $gathered = $tests.gathered
+		for each in code.cases {
+			entry = KavaOwnership.join_all($tests.path, $falling)
+			out = KavaOwnership.statements({
+				codes: each.statements,
+				flow: { ..$tests, path: entry, gathered: $gathered },
+			})?
+			$falling = KavaOwnership.falls_paths(out)
+			$jumps = List.concat($jumps, out.jumps)
+			$gathered = out.gathered
+		}
+		is_default = |each| match each.test {
+			Otherwise => True
+			Matches(_) => False
+		}
+		is_mine = |jump| jump.kind == Breaks and jump.label == Unlabelled
+		leaving = List.concat($falling, $jumps.keep_if(is_mine).map(|jump| jump.path))
+		all_leaving = if code.cases.any(is_default) {
+			leaving
+		} else {
+			leaving.append($tests.path)
+		}
+		out = {
+			falls: KavaOwnership.join_falls(all_leaving),
+			jumps: $jumps.drop_if(is_mine),
+			gathered: $gathered,
+		}
+		match serial {
+			Ok(number) => Ok(KavaOwnership.prune_out(out, number))
+			Err(Unscoped) => Ok(out)
+		}
+	}
+
+	## A pattern's names declared: each live, with no assignment's checks.
+	pattern_declared : {
+		code : Ast.Pattern,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	pattern_declared = |{ code, flow }| {
+		walk = flow.walk
+		bound = KavaOwnership.pattern_bound({
+			code,
+			flow: { ..flow, walk: { ..walk, declaring: True } },
+		})?
+		Ok({ ..bound, walk: walk })
+	}
+
+	## A pattern's names given values: each live again, or refused when it
+	## can't take one.
+	pattern_bound : {
+		code : Ast.Pattern,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	pattern_bound = |{ code, flow }| match code {
+		Leaf(ToName(name, slot, at)) =>
+			if flow.walk.declaring {
+				match KavaOwnership.variable_of(flow.walk, slot) {
+					Ok(variable) => Ok(
+						KavaOwnership.with_path(flow, KavaOwnership.renew(flow.path, variable)),
+					)
+					Err(Unplaced) => Ok(flow)
+				}
+			} else {
+				KavaOwnership.name_assigned({ name, slot, at }, flow)
+			}
+		Leaf(ToMember(object, _)) => KavaOwnership.expression({
+			code: object,
+			handling: Lent,
+			flow,
+		})
+		Leaf(ToIndex(object, key)) => {
+			read = KavaOwnership.expression({ code: object, handling: Lent, flow })?
+			KavaOwnership.expression({
+				code: key,
+				handling: Lent,
+				flow: read,
+			})
+		}
+		ArrayPattern(items, rest) => {
+			var $flow = flow
+			for item in items {
+				match item {
+					Item(inner, default) => {
+						$flow = KavaOwnership.default_walked({ code: default, flow: $flow })?
+						$flow = KavaOwnership.pattern_bound({ code: inner, flow: $flow })?
+					}
+					Hole => {}
+				}
+			}
+			KavaOwnership.rest_bound({ code: rest, flow: $flow })
+		}
+		ObjectPattern(properties, rest) => {
+			var $flow = flow
+			for property in properties {
+				$flow = KavaOwnership.default_walked({ code: property.default, flow: $flow })?
+				$flow = KavaOwnership.pattern_bound({ code: property.pattern, flow: $flow })?
+			}
+			KavaOwnership.rest_bound({ code: rest, flow: $flow })
+		}
+	}
+
+	default_walked : {
+		code : Ast.Default,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	default_walked = |{ code, flow }| match code {
+		Defaulted(tree) => KavaOwnership.expression({ code: tree, handling: Moved, flow })
+		NoDefault => Ok(flow)
+	}
+
+	rest_bound : {
+		code : Ast.Rest,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	rest_bound = |{ code, flow }| match code {
+		RestOf(inner) => KavaOwnership.pattern_bound({ code: inner, flow })
+		NoRest => Ok(flow)
+	}
+
+	# ---- functions -------------------------------------------------------------
+
+	## The path with each held parameter of a function tracked, its scope
+	## numbered `serial`.
+	parameters_tracked : {
+		definition : Ast.FunctionDefinition,
+		holds : List(KavaOwnership.Held),
+		serial : U64,
+	},
+	KavaOwnership.Path -> KavaOwnership.Path
+	parameters_tracked = |function, path| {
+		var $path = path
+		var $number = 0
+		for held in function.holds {
+			mode = match held.hold {
+				Shared => Plain
+				Owned => Owned
+				Lent => LentParameter
+				InOut => InOut
+			}
+			match (mode, KavaOwnership.parameter_index(function.definition, $number)) {
+				(Plain, _) => {}
+				(_, Ok(index)) => {
+					tracked = {
+						variable: { scope: function.serial, index: index },
+						name: held.name,
+						mode: mode,
+						status: Live,
+						owner: function.serial,
+					}
+					$path = KavaOwnership.with_tracked($path, tracked)
+				}
+				(_, Err(NoName)) => {}
+			}
+			$number = $number + 1
+		}
+		$path
+	}
+
+	## A function made here: its body judged in a walk of its own, and each
+	## owned variable it captures taken by it, spent here.
+	function_made : {
+		code : Ast.FunctionDefinition,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	function_made = |{ code, flow }| {
+		entered = KavaOwnership.scope_entered(flow)
+		serial = entered.serial
+		is_here = |fact| KavaOwnership.is_place(code.at, { line: fact.line, column: fact.column })
+		(holds, matched) = match flow.walk.facts.parameters.find_first(is_here) {
+			Ok(fact) => (
+				fact.holds,
+				entered.flow.gathered.matched.append({ line: fact.line, column: fact.column }),
+			)
+			Err(NotFound) => ([], entered.flow.gathered.matched)
+		}
+		path = KavaOwnership.parameters_tracked({ definition: code, holds, serial }, flow.path)
+		outer_captured = entered.flow.gathered.captured
+		inside = {
+			path: path,
+			gathered: { ..entered.flow.gathered, captured: [], matched: matched },
+			walk: { ..entered.flow.walk, function: serial },
+		}
+		bound = match code.binding {
+			Plain => inside
+			Patterned({ items, rest }) => {
+				var $flow = inside
+				for item in items {
+					$flow = KavaOwnership.default_walked({ code: item.default, flow: $flow })?
+					$flow = KavaOwnership.pattern_declared({ code: item.pattern, flow: $flow })?
+				}
+				match rest {
+					RestOf(inner) => KavaOwnership.pattern_declared({ code: inner, flow: $flow })?
+					NoRest => $flow
+				}
+			}
+		}
+		out = KavaOwnership.statements({ codes: code.statements, flow: bound })?
+		var $after = {
+			path: flow.path,
+			gathered: out.gathered,
+			walk: flow.walk,
+		}
+		var $still = outer_captured
+		for variable in out.gathered.captured {
+			match KavaOwnership.tracked_of(flow.path, variable) {
+				Ok(tracked) if tracked.owner == flow.walk.function => {
+					match KavaOwnership.spent_why(tracked.name, tracked.status) {
+						Ok({}) => {}
+						Err(why) => {
+							return Err(
+								KavaOwnership.fault_at(
+									code.at,
+									"${why}, and the closure here would take it",
+								),
+							)
+						}
+					}
+					$after = KavaOwnership.spend($after, { tracked, line: code.at.line })
+				}
+				_ => if !$still.contains(variable) {
+					$still = $still.append(variable)
+				}
+			}
+		}
+		Ok({ ..$after, gathered: { ..$after.gathered, captured: $still } })
+	}
+
+	## The place in a function's scope of its parameter numbered `number`,
+	## when that parameter is a name.
+	parameter_index : Ast.FunctionDefinition, U64 -> Try(U64, [NoName])
+	parameter_index = |definition, number| match definition.binding {
+		Plain =>
+			if number < definition.parameters.len() {
+				Ok(number)
+			} else {
+				Err(NoName)
+			}
+		Patterned({ items, rest }) => {
+			leaf = match items.get(number) {
+				Ok(item) => item.pattern
+				Err(OutOfBounds) =>
+					match rest {
+						RestOf(inner) if number == items.len() => inner
+						_ => return Err(NoName)
+					}
+			}
+			match leaf {
+				Leaf(
+					ToName(
+						_,
+						Local({ hops: 0, index }),
+						_,
+					),
+				) => Ok(index)
+				_ => Err(NoName)
+			}
+		}
+	}
+
+	# ---- expressions -----------------------------------------------------------
+
+	## Methods that may give back their receiver itself (a string's `slice`
+	## of the whole, `trim` of nothing to trim): called on an owned value,
+	## they would share it.
+	self_giving_methods : List(Str)
+	self_giving_methods = [
+		"slice",
+		"substring",
+		"trim",
+		"trimStart",
+		"trimEnd",
+		"concat",
+		"padStart",
+		"padEnd",
+		"replace",
+		"replaceAll",
+		"repeat",
+		"toString",
+		"valueOf",
+		"toUpperCase",
+		"toLowerCase",
+		"split",
+		"at",
+	]
+
+	## Whether an operand of `+` makes the sum a new value whatever the other
+	## is: a string of at least one character, or a number.
+	is_lengthening : Ast.Expression -> Bool
+	is_lengthening = |tree| match tree {
+		Text(text) => !text.is_empty()
+		Number(_) => True
+		_ => False
+	}
+
+	is_console_log : Ast.Expression -> Bool
+	is_console_log = |callee| match callee {
+		Member(
+			Name("console", Global(_), _),
+			"log",
+			_,
+		) => True
+		_ => False
+	}
+
+	## Where an expression's text starts, for the ones an argument's hold can
+	## be read at.
+	first_place : Ast.Expression -> Try(Ast.Where, [Unplaced])
+	first_place = |tree| match tree {
+		Name(_, _, at) => Ok(at)
+		Member(object, _, _) => KavaOwnership.first_place(object)
+		Index(object, _, _) => KavaOwnership.first_place(object)
+		Call(callee, _, _) => KavaOwnership.first_place(callee)
+		New(_, _, at) => Ok(at)
+		_ => Err(Unplaced)
+	}
+
+	expressions : {
+		codes : List(Ast.Expression),
+		handling : KavaOwnership.Handling,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	expressions = |{ codes, handling, flow }| {
+		var $flow = flow
+		for tree in codes {
+			$flow = KavaOwnership.expression({ code: tree, handling, flow: $flow })?
+		}
+		Ok($flow)
+	}
+
+	## Two ways an expression may take, joined.
+	either : KavaOwnership.Flow, KavaOwnership.Flow -> KavaOwnership.Flow
+	either = |one, other| { ..other, path: KavaOwnership.join(one.path, other.path) }
+
+	## Two operands read in turn, each in its handling.
+	operands : {
+		code : (Ast.Expression, Ast.Expression),
+		handlings : (KavaOwnership.Handling, KavaOwnership.Handling),
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	operands = |{ code, handlings, flow }| {
+		(left, right) = code
+		(left_handling, right_handling) = handlings
+		read = KavaOwnership.expression({ code: left, handling: left_handling, flow })?
+		KavaOwnership.expression({
+			code: right,
+			handling: right_handling,
+			flow: read,
+		})
+	}
+
+	## An expression walked, the value it gives in its handling.
+	expression : {
+		code : Ast.Expression,
+		handling : KavaOwnership.Handling,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	expression = |{ code, handling, flow }| match code {
+		Name(name, slot, at) => KavaOwnership.name_used({ name, slot, at, handling }, flow)
+		Template(texts, parts) => {
+			part_handling = if texts.any(|text| !text.is_empty()) {
+				Lent
+			} else {
+				Kept
+			}
+			KavaOwnership.expressions({ codes: parts, handling: part_handling, flow })
+		}
+		ArrayLit(items) => KavaOwnership.elements({ codes: items, handling: Moved, flow })
+		ObjectLit(parts) => {
+			var $flow = flow
+			for part in parts {
+				$flow = match part {
+					Field(property) => KavaOwnership.expression({
+						code: property.value,
+						handling: Moved,
+						flow: $flow,
+					})?
+					Spread(spread, _) => KavaOwnership.expression({
+						code: spread,
+						handling: Lent,
+						flow: $flow,
+					})?
+				}
+			}
+			Ok($flow)
+		}
+		Unary(_, operand, _) => KavaOwnership.expression({ code: operand, handling: Lent, flow })
+		Binary(Add, left, right, _) => {
+			left_handling = if KavaOwnership.is_lengthening(right) {
+				Lent
+			} else {
+				Kept
+			}
+			right_handling = if KavaOwnership.is_lengthening(left) {
+				Lent
+			} else {
+				Kept
+			}
+			KavaOwnership.operands({
+				code: (left, right),
+				handlings: (left_handling, right_handling),
+				flow,
+			})
+		}
+		Binary(_, left, right, _) => KavaOwnership.operands({
+			code: (left, right),
+			handlings: (Lent, Lent),
+			flow,
+		})
+		Logical(_, left, right) => {
+			side = if handling == Test {
+				Test
+			} else {
+				Kept
+			}
+			read = KavaOwnership.expression({ code: left, handling: side, flow })?
+			taken = KavaOwnership.expression({
+				code: right,
+				handling: side,
+				flow: read,
+			})?
+			Ok(KavaOwnership.either(read, taken))
+		}
+		Conditional(test, yes, no) => {
+			tested = KavaOwnership.expression({ code: test, handling: Test, flow })?
+			yes_flow = KavaOwnership.expression({ code: yes, handling, flow: tested })?
+			no_start = { ..tested, gathered: yes_flow.gathered }
+			no_flow = KavaOwnership.expression({ code: no, handling, flow: no_start })?
+			Ok(KavaOwnership.either(yes_flow, no_flow))
+		}
+		Assign(target, operator, given, at) => KavaOwnership.assignment({
+			code: { target, operator, given, at },
+			flow,
+		})
+		Update(target, _, _, _) =>
+			match target {
+				ToName(name, slot, at) => {
+					read = KavaOwnership.name_used({ name, slot, at, handling: Lent }, flow)?
+					KavaOwnership.name_assigned({ name, slot, at }, read)
+				}
+				ToMember(object, _) => KavaOwnership.expression({
+					code: object,
+					handling: Lent,
+					flow,
+				})
+				ToIndex(object, key) => KavaOwnership.operands({
+					code: (object, key),
+					handlings: (Lent, Lent),
+					flow,
+				})
+			}
+		Member(object, _, _) => KavaOwnership.expression({ code: object, handling: Lent, flow })
+		OptionalMember(object, _, _) => KavaOwnership.expression({
+			code: object,
+			handling: Lent,
+			flow,
+		})
+		Index(object, key, _) => KavaOwnership.operands({
+			code: (object, key),
+			handlings: (Lent, Lent),
+			flow,
+		})
+		OptionalIndex(object, key, _) => KavaOwnership.operands({
+			code: (object, key),
+			handlings: (Lent, Lent),
+			flow,
+		})
+		Call(callee, arguments, _) => KavaOwnership.call({ code: { callee, arguments }, flow })
+		OptionalCall(callee, arguments, _) => KavaOwnership.call({
+			code: { callee, arguments },
+			flow,
+		})
+		Chain(chain) => KavaOwnership.expression({ code: chain, handling, flow })
+		Function(definition) => KavaOwnership.function_made({ code: definition.unbox(), flow })
+		Destructure(pattern, given, _) => {
+			read = KavaOwnership.expression({ code: given, handling: Moved, flow })?
+			KavaOwnership.pattern_bound({ code: pattern, flow: read })
+		}
+		New(callee, arguments, _) => {
+			read = KavaOwnership.expression({ code: callee, handling: Lent, flow })?
+			KavaOwnership.elements({
+				codes: arguments,
+				handling: Kept,
+				flow: read,
+			})
+		}
+		Instance(_, methods) => KavaOwnership.expression({ code: methods, handling: Moved, flow })
+		InstanceOf(given, class, _, _) => KavaOwnership.operands({
+			code: (given, class),
+			handlings: (Lent, Lent),
+			flow,
+		})
+		_ => Ok(flow)
+	}
+
+	elements : {
+		codes : List(Ast.Element),
+		handling : KavaOwnership.Handling,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	elements = |{ codes, handling, flow }| {
+		var $flow = flow
+		for item in codes {
+			$flow = match item {
+				Single(tree) => KavaOwnership.expression({ code: tree, handling, flow: $flow })?
+				Spread(tree, _) => KavaOwnership.expression({
+					code: tree,
+					handling: Lent,
+					flow: $flow,
+				})?
+			}
+		}
+		Ok($flow)
+	}
+
+	## Whether an expression names the variable anywhere outside a function
+	## written in it.
+	names_variable : {
+		code : Ast.Expression,
+		variable : KavaOwnership.Variable,
+	},
+	KavaOwnership.Walk -> Bool
+	names_variable = |{ code, variable }, walk| {
+		inside = |inner| KavaOwnership.names_variable({ code: inner, variable }, walk)
+		element_names = |items| items.any(
+			|item| match item {
+				Single(inner) => inside(inner)
+				Spread(inner, _) => inside(inner)
+			},
+		)
+		match code {
+			Name(_, slot, _) => KavaOwnership.variable_of(walk, slot) == Ok(variable)
+			Template(_, parts) => parts.any(inside)
+			ArrayLit(items) => element_names(items)
+			Unary(_, operand, _) => inside(operand)
+			Binary(_, left, right, _) => inside(left) or inside(right)
+			Logical(_, left, right) => inside(left) or inside(right)
+			Conditional(test, yes, no) => inside(test) or inside(yes) or inside(no)
+			Member(object, _, _) => inside(object)
+			Index(object, key, _) => inside(object) or inside(key)
+			Call(callee, arguments, _) => inside(callee) or element_names(arguments)
+			Chain(chain) => inside(chain)
+			_ => False
+		}
+	}
+
+	## The owned variable an assignment's name stands for, when it is one of
+	## the walk's own function.
+	owned_variable : Ast.Slot, KavaOwnership.Flow -> Try(KavaOwnership.Variable, [NotOwned])
+	owned_variable = |slot, flow| match KavaOwnership.variable_of(flow.walk, slot) {
+		Ok(variable) =>
+			match KavaOwnership.tracked_of(flow.path, variable) {
+				Ok(tracked) => {
+					is_owned = tracked.mode == Owned or tracked.mode == OwnedConst
+					if is_owned and tracked.owner == flow.walk.function {
+						Ok(variable)
+					} else {
+						Err(NotOwned)
+					}
+				}
+				Err(NotFound) => Err(NotOwned)
+			}
+		Err(Unplaced) => Err(NotOwned)
+	}
+
+	## An owned append (`s = s + piece`, or `s += piece` with `piece` the
+	## whole `given`): the name read as a lend, the piece lent, the name
+	## given its new value, and the append recorded.
+	owned_append : {
+		name : {
+			name : Str,
+			slot : Ast.Slot,
+			at : Ast.Where,
+		},
+		appended_at : Ast.Where,
+		piece : Ast.Expression,
+		append : KavaOwnership.Append,
+	},
+	KavaOwnership.Flow -> Try(KavaOwnership.Flow, Lexer.Fault)
+	owned_append = |made, flow| {
+		{ name, appended_at, piece, append } = made
+		used = {
+			name: name.name,
+			slot: name.slot,
+			at: appended_at,
+			handling: Lent,
+		}
+		read = KavaOwnership.name_used(used, flow)?
+		pieced = KavaOwnership.expression({
+			code: piece,
+			handling: Lent,
+			flow: read,
+		})?
+		assigned = KavaOwnership.name_assigned(name, pieced)?
+		Ok(KavaOwnership.with_append(assigned, append))
+	}
+
+	assignment : {
+		code : {
+			target : Ast.Target,
+			operator : Ast.AssignmentOperator,
+			given : Ast.Expression,
+			at : Ast.Where,
+		},
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	assignment = |{ code, flow }| {
+		{ target, operator, given, at } = code
+		given_handling = match operator {
+			Combine(_) => Lent
+			_ => Moved
+		}
+		match target {
+			ToName(name, slot, name_at) => {
+				named = { name, slot, at: name_at }
+				owned = KavaOwnership.owned_variable(slot, flow)
+				is_owned = match owned {
+					Ok(_) => True
+					Err(NotOwned) => False
+				}
+				is_self = |appended| match owned {
+					Ok(variable) => KavaOwnership.names_variable(
+						{ code: appended, variable },
+						flow.walk,
+					)
+					Err(NotOwned) => False
+				}
+				match (operator, given) {
+					(
+						Set,
+						Binary(
+							Add,
+							Name(appended, appended_slot, appended_at),
+							piece,
+							operator_at,
+						),
+					) if is_self(Name(appended, appended_slot, appended_at)) => {
+						append = {
+							name: KavaOwnership.place_of(appended_at),
+							operator: KavaOwnership.place_of(operator_at),
+							form: Plus,
+						}
+						KavaOwnership.owned_append(
+							{ name: named, appended_at, piece, append },
+							flow,
+						)
+					}
+					(Combine(Add), _) if is_owned => {
+						append = {
+							name: KavaOwnership.place_of(name_at),
+							operator: KavaOwnership.place_of(at),
+							form: PlusAssign,
+						}
+						KavaOwnership.owned_append(
+							{
+								name: named,
+								appended_at: name_at,
+								piece: given,
+								append,
+							},
+							flow,
+						)
+					}
+					(Set, _) => {
+						given_flow = KavaOwnership.expression({
+							code: given,
+							handling: Moved,
+							flow,
+						})?
+						KavaOwnership.name_assigned(named, given_flow)
+					}
+					(Combine(_), _) => {
+						read = KavaOwnership.name_used(
+							{
+								name,
+								slot,
+								at: name_at,
+								handling: Lent,
+							},
+							flow,
+						)?
+						given_flow = KavaOwnership.expression({
+							code: given,
+							handling: Lent,
+							flow: read,
+						})?
+						KavaOwnership.name_assigned(named, given_flow)
+					}
+					(Logically(_), _) => {
+						read = KavaOwnership.name_used(
+							{
+								name,
+								slot,
+								at: name_at,
+								handling: Test,
+							},
+							flow,
+						)?
+						given_flow = KavaOwnership.expression({
+							code: given,
+							handling: Moved,
+							flow: read,
+						})?
+						assigned = KavaOwnership.name_assigned(named, given_flow)?
+						Ok(KavaOwnership.either(read, assigned))
+					}
+				}
+			}
+			ToMember(object, _) => {
+				read = KavaOwnership.expression({ code: object, handling: Lent, flow })?
+				KavaOwnership.expression({
+					code: given,
+					handling: given_handling,
+					flow: read,
+				})
+			}
+			ToIndex(object, key) => {
+				keyed = KavaOwnership.operands({
+					code: (object, key),
+					handlings: (Lent, Lent),
+					flow,
+				})?
+				KavaOwnership.expression({
+					code: given,
+					handling: given_handling,
+					flow: keyed,
+				})
+			}
+		}
+	}
+
+	with_append : KavaOwnership.Flow, KavaOwnership.Append -> KavaOwnership.Flow
+	with_append = |flow, made| {
+		gathered = flow.gathered
+		if gathered.appends.contains(made) {
+			flow
+		} else {
+			{ ..flow, gathered: { ..gathered, appends: gathered.appends.append(made) } }
+		}
+	}
+
+	## The callee's parameter numbered `number`, when the program declares
+	## the callee.
+	parameter_of : { callee : Ast.Expression, number : U64 },
+	KavaOwnership.Flow -> Try(
+		{
+			callee : Str,
+			name : Str,
+			hold : KavaOwnership.Hold,
+		},
+		[Unknown],
+	)
+	parameter_of = |{ callee, number }, flow| match callee {
+		Name(_, slot, _) =>
+			match KavaOwnership.variable_of(flow.walk, slot) {
+				Ok(variable) =>
+					match flow.gathered.callees.find_first(|known| known.variable == variable) {
+						Ok(found) =>
+							match found.holds.get(number) {
+								Ok(held) => Ok({
+									callee: found.name,
+									name: held.name,
+									hold: held.hold,
+								})
+								Err(OutOfBounds) => Err(Unknown)
+							}
+						Err(NotFound) => Err(Unknown)
+					}
+				Err(Unplaced) => Err(Unknown)
+			}
+		_ => Err(Unknown)
+	}
+
+	## How a call's argument is handled, given its hold and the callee's
+	## parameter: or why the rules refuse it.
+	argument_handling : {
+		tree : Ast.Expression,
+		hold : KavaOwnership.Hold,
+		parameter : Try(
+			{
+				callee : Str,
+				name : Str,
+				hold : KavaOwnership.Hold,
+			},
+			[Unknown],
+		),
+	},
+	Bool -> Try(KavaOwnership.Handling, Str)
+	argument_handling = |{ tree, hold, parameter }, is_log| {
+		written = match tree {
+			Name(name, _, _) => name
+			_ => "the argument"
+		}
+		match (hold, parameter) {
+			(InOut, Ok(held)) if held.hold != InOut => {
+				Err("`${held.callee}`'s parameter `${held.name}` is not `inout`")
+			}
+			(_, Ok(held)) if held.hold == InOut and hold != InOut => {
+				lends = "`${held.callee}` lends its parameter `${held.name}` for change"
+				Err("${lends}: write `inout ${written}`")
+			}
+			(Shared, Ok(held)) if held.hold == Owned and KavaOwnership.is_name(tree) => {
+				takes = "`${held.callee}` takes its parameter `${held.name}`"
+				Err("${takes}: hand `${written}` over (`own ${written}`)")
+			}
+			(Owned, _) => Ok(Handed)
+			(Lent, _) => Ok(Lent)
+			(InOut, _) => Ok(LentForChange)
+			(Shared, Ok(held)) if held.hold == Lent => Ok(Lent)
+			(Shared, _) if is_log => Ok(Lent)
+			(Shared, _) => Ok(Kept)
+		}
+	}
+
+	## Whether a call names the variable of its `inout` argument numbered
+	## `number` anywhere else.
+	is_lent_twice : {
+		callee : Ast.Expression,
+		arguments : List(Ast.Element),
+		number : U64,
+		variable : KavaOwnership.Variable,
+	},
+	KavaOwnership.Walk -> Bool
+	is_lent_twice = |{ callee, arguments, number, variable }, walk| {
+		names = |inner| KavaOwnership.names_variable({ code: inner, variable }, walk)
+		others = arguments.drop_at(number)
+		is_named_again = others.any(
+			|other| match other {
+				Single(inner) => names(inner)
+				Spread(inner, _) => names(inner)
+			},
+		)
+		is_named_again or names(callee)
+	}
+
+	## A call: its callee read, and each argument in the handling its hold
+	## and the callee's parameter give it.
+	call : {
+		code : { callee : Ast.Expression, arguments : List(Ast.Element) },
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	call = |{ code, flow }| {
+		{ callee, arguments } = code
+		called = match callee {
+			Member(object, method, _) => {
+				object_handling = if KavaOwnership.self_giving_methods.contains(method) {
+					Kept
+				} else {
+					Lent
+				}
+				KavaOwnership.expression({ code: object, handling: object_handling, flow })?
+			}
+			_ => KavaOwnership.expression({ code: callee, handling: Lent, flow })?
+		}
+		is_log = KavaOwnership.is_console_log(callee)
+		var $flow = called
+		var $number = 0
+		for argument in arguments {
+			$flow = match argument {
+				Spread(tree, _) => KavaOwnership.expression({
+					code: tree,
+					handling: Lent,
+					flow: $flow,
+				})?
+				Single(tree) => {
+					place = match KavaOwnership.first_place(tree) {
+						Ok(at) => Ok(at)
+						Err(Unplaced) => Err(Unplaced)
+					}
+					hold = match place {
+						Ok(at) => KavaOwnership.argument_hold(flow.walk, at)
+						Err(Unplaced) => Shared
+					}
+					parameter = KavaOwnership.parameter_of({ callee, number: $number }, flow)
+					# A refusal names a callee the program declares, which has a place.
+					nowhere = "KavaOwnership.call: a refused call's callee is a name"
+					refused = |why| {
+						refused_at = match place {
+							Ok(at) => at
+							Err(Unplaced) => KavaOwnership.first_place(callee) ?? crash nowhere
+						}
+						Err(KavaOwnership.fault_at(refused_at, why))
+					}
+					handling = match KavaOwnership.argument_handling(
+						{ tree, hold, parameter },
+						is_log,
+					) {
+						Ok(found) => found
+						Err(why) => return refused(why)
+					}
+					lent_variable = match (hold, tree) {
+						(InOut, Name(_, slot, _)) => KavaOwnership.variable_of(flow.walk, slot)
+						_ => Err(Unplaced)
+					}
+					match lent_variable {
+						Ok(variable) => {
+							twice = { callee, arguments, number: $number, variable }
+							if KavaOwnership.is_lent_twice(twice, flow.walk) {
+								written = match tree {
+									Name(name, _, _) => name
+									_ => "the argument"
+								}
+								again = "is lent for change in this call, and used in it again"
+								return refused("`${written}` ${again}")
+							}
+						}
+						Err(Unplaced) => {}
+					}
+					KavaOwnership.expression({ code: tree, handling, flow: $flow })?
+				}
+			}
+			$number = $number + 1
+		}
+		Ok($flow)
+	}
+
+	is_name : Ast.Expression -> Bool
+	is_name = |tree| match tree {
+		Name(_, _, _) => True
+		_ => False
+	}
+}
