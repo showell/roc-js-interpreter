@@ -4,9 +4,9 @@ A small book about [roc-js-interpreter](https://github.com/showell/roc-js-interp
 
 ## Introduction
 
-roc-js-interpreter holds two programs that run one subset of JavaScript, and [Roc](https://www.roc-lang.org/) is the language of both. This book starts with the compiler, `js-x86` in `x86/`, because it is the easier of the two for Roc. A compiler reads a text and gives back bytes: one pure function, `executable_of`, from a program's text to the bytes of a static Linux x86-64 executable.
+roc-js-interpreter has two programs that run one subset of JavaScript, and [Roc](https://www.roc-lang.org/) is the language of both. This book starts with the compiler, `js-x86` in `x86/`, because it asks less of Roc: it is one pure function, `executable_of`, from a program's text to the bytes of a static Linux x86-64 executable.
 
-The interpreter, `js-vm` in `js/`, turns the program into bytecode and runs it on a virtual machine inside the Roc call, effects and all. It keeps the program's JavaScript heap in one Roc list, and guards that list against copies. Roc writes a list in place while one owner holds it, and makes a copy of the whole list whenever a second owner holds it, so most of the interpreter's chapters are about keeping the heap's owner single.
+The interpreter, `js-vm` in `js/`, turns the program into bytecode and runs it on a virtual machine inside the Roc call, effects and all. It keeps the program's JavaScript heap in one Roc list, and guards that list against copies. Roc writes a list in place while the list has one owner, and copies the whole list whenever it has a second. Most of the interpreter's chapters are about keeping the heap's owner single.
 
 The project has two garbage collectors, one for the interpreter's heap and one built into every compiled program. The two programs share a front end (the lexer, the parser, the resolver and the bytecode compiler), so they read a program's text the same way.
 
@@ -128,7 +128,7 @@ The parser writes each class declaration as plain functions (`ClassDesugaring.ro
 - the constructor, a function of the instance and the constructor's parameters, whose `super(...)` calls P's;
 - `C` itself, the function `new C(...)` calls: it makes the instance, marked with the names of C and of each class C extends and carrying C's table, constructs it and returns it.
 
-A method is one function for the whole class, made once, and its first parameter is the receiver. An instance holds only its fields; any other property is read from its class's table. So the stages after the parser see functions and objects, and two instructions, `NewInstance` and `InstanceOf`, which make a marked instance and test its mark.
+A method is one function for the whole class, made once, and its first parameter is the receiver. An instance has only its own fields; any other property is read from its class's table. So the stages after the parser see functions and objects, and two instructions, `NewInstance` and `InstanceOf`, which make a marked instance and test its mark.
 
 ### The frame
 
@@ -138,11 +138,11 @@ A method is one function for the whole class, made once, and its first parameter
 
 `js-x86`, in `x86/`, turns a program into a static Linux x86-64 executable, and Roc writes every byte of that file. The instruction encoder (`X86.roc`), the assembler (`Assembly.roc`) and the ELF writer (`Elf.roc`) are Roc modules, and the executable talks to the kernel directly, by the `syscall` instruction. The product holds no assembler, linker, LLVM or libc, and the executable needs none of them to run (`x86/README.md`).
 
-### What it has, and what it lacks
+### What it has, and what it leaves out
 
 The compiler covers most of the subset, by feature (`x86/README.md`):
 
-| feature | what the compiler has | what it lacks |
+| feature | what the compiler has | what it leaves out |
 |---|---|---|
 | the machine | an instruction encoder, an ELF writer, and the kernel's `write`, exit, `mmap` and clock calls | |
 | numbers | doubles, an `Integer` kind for whole numbers proved in range, the bitwise operators | printing a fraction or an integer past 2^53; `Math.sin`, `cos`, `tan` and `atan` |
@@ -151,8 +151,6 @@ The compiler covers most of the subset, by feature (`x86/README.md`):
 | memory | a mark-and-sweep collector with conservative roots | |
 | speed | inlining, loop versioning, kept loop invariants, dropped bounds checks, four registers per function | doubles kept in `xmm` registers; a call that saves only the registers still live |
 | the runtime | written in Roc, as lists of instructions | the runtime written in the subset itself |
-
-{{chapter Limitations}} lists the rest, and {{chapter What the compiler leaves to an optimizer}} measures the costs in the last two rows.
 
 ### The pipeline
 
@@ -197,7 +195,7 @@ A slot of the frame that `Compile` lays out has to hold any JavaScript value. Th
 
 The two NaNs the processor makes lie below every tag, so a value is a number exactly when its bits are below the first tag shifted into place: one unsigned compare.
 
-The compiler decides each value's kind where it can, and the executable tests a tag only where the compiler could not decide. The lowering walks each function's instructions keeping the kind of each slot and each place on the bytecode's stack: a number, an `Integer`, a boolean, a string, an array and so on, or `Value`, a value whose kind only the run decides. Where `+` meets two known numbers, the code is one `addsd`. For a `Value`, the executable tests the tag in line for `+` and the comparisons, and the runtime does the rest (`runtime_add`, `runtime_compare` and their kin).
+The compiler decides each value's kind where it can, and the executable tests a tag only where the run decides the kind. The lowering walks each function's instructions keeping the kind of each slot and each place on the bytecode's stack: a number, an `Integer`, a boolean, a string, an array and so on, or `Value`, a value whose kind only the run decides. Where `+` meets two known numbers, the code is one `addsd`. For a `Value`, the executable tests the tag in line for `+` and the comparisons, and the runtime does the rest (`runtime_add`, `runtime_compare` and their kin).
 
 Two paths of control join at a jump's target, such as a loop's head. A place that holds a number on one path and a string on the other becomes a `Value` there. The widening is free: it changes what the compiler knows, and the value's bits stay as they are. A function's parameters and its result take their kinds from the whole program: the lowering runs pass after pass until every call's argument kinds and every return's kind settle (`Lowering`'s `items_with_numbers`).
 
@@ -209,7 +207,7 @@ At its start the runtime maps 3 GiB of memory: a heap of 2 GiB, then the collect
 
 {{function x86/roc/Heap.roc allocate_items}}
 
-Two cheaper paths sit beside it (`276d088`; `x86/COLLECTOR.md`, "Cheaper allocation"). A block whose size the runtime knows when it is built, such as a new object or a small array, is allocated by code in line, where every other block takes a call. And the 256 strings of one byte are made once, in the read-only segment, so taking one character of a string hands out one of those.
+Two cheaper paths sit beside it (`276d088`; `x86/COLLECTOR.md`, "Cheaper allocation"). A block whose size the compiler knows, such as a new object or a small array, is allocated by code in line, where every other block takes a call. The 256 strings of one byte are made once, in the read-only segment, so taking one character of a string hands out one of those.
 
 Four registers belong to the runtime for the whole run:
 
@@ -240,7 +238,7 @@ Every executable carries a garbage collector in its runtime, a mark and sweep de
 
 A root may be a number that only looks like an address, so the collector leaves every block where it was allocated, and such a root costs at most some garbage kept alive. A torture tier, `gcalways`, runs every test with a collection at every allocation (`460b606`).
 
-Its test of endurance is big daddy, the broadest race of {{chapter The compiler against node}}: a fork of program 54 that lives one day of its small city per round. Floors on the trigger from 2 to 64 MiB keep its CPU time within 8%, and the floor is 8 MiB (`x86/COLLECTOR.md`, its section on the trigger). At big daddy's full size, 15,000 rounds, the run makes 561,743,033 allocations and 6,429 collections, and the heap stays within 137 pages, 9.0 MB, with a peak resident size of 8.9 MB (`shale x86/collector.shale races=bigdaddy rounds=15000`, at `45cc256`). node's peak on 10,000 rounds is 105.9 MB (`x86/bigdaddy/README.md`).
+Its test of endurance is big daddy, the broadest race of {{chapter The compiler against node}}: a fork of program 54 that lives one day of its small city per round. At big daddy's full size, 15,000 rounds, the run makes 561,743,033 allocations and 6,429 collections, and the heap stays within 137 pages, 9.0 MB, with a peak resident size of 8.9 MB (`shale x86/collector.shale races=bigdaddy rounds=15000`, at `45cc256`). node's peak on 10,000 rounds is 105.9 MB (`x86/bigdaddy/README.md`).
 
 ### What it compiles
 
@@ -313,7 +311,7 @@ Compiling moves some of the work into the runtime. The interpreter writes some r
 
 ### A Roc aside: the code list written in place
 
-Roc writes a list in place while it has one owner, and copies it whole when a second owner holds it ({{chapter Roc's copy rule}} gives the rule and its shapes). The compiler meets that rule once, mildly. The lowering's state is the kinds of one function's slots, made afresh for each function on each pass, and the passes are a plain loop over values that ends when the kinds settle. The one large value that grows is the code itself. `Assembly.roc` builds the bytes by appending to one list, then patches each jump's placeholder with `set`:
+Roc writes a list in place while it has one owner, and copies it whole when it has a second ({{chapter Roc's copy rule}} gives the rule and its shapes). The compiler meets that rule once, mildly. The lowering's state is the kinds of one function's slots, made afresh for each function on each pass. The passes are a plain loop over values, which ends when the kinds settle. The one large value that grows is the code itself. `Assembly.roc` builds the bytes by appending to one list, then patches each jump's placeholder with `set`:
 
 {{function x86/roc/Assembly.roc patched_rel32}}
 
@@ -335,7 +333,7 @@ Each race is ordinary JavaScript, and a change to the compiler counts only if it
 | SAT | rocsat, a SAT solver written in Roc, carried line for line into the subset: its CDCL search (conflict-driven clause learning, the algorithm of modern SAT solvers) over a fixed workload of instances | `x86/satrace/README.md` |
 | big daddy | a fork of program 54 that lives one day of its small city per round, every feature of the subset at once, for 15,000 rounds | `x86/bigdaddy/README.md` |
 
-Each race's Roc contestant is its port to Roc, line for line, built by LLVM (`--opt=speed`). For the SAT race it is rocsat itself. Big daddy has no Roc port.
+Each race's Roc contestant is its port to Roc, line for line, built by LLVM (`--opt=speed`). For the SAT race it is rocsat itself. Big daddy races node alone.
 
 ### The table
 
@@ -353,7 +351,7 @@ Runs on this box move by about a tenth. The timings stay outside `check.shale`, 
 
 ### Where js-x86 leads
 
-The compiler knows the kind of every value in fib's hot loop, so the executable runs straight arithmetic on the limbs and tests no tag. {{chapter The fib race}} reads that loop instruction by instruction: 47 instructions per limb, against Roc's 46 to 51.
+The compiler knows the kind of every value in fib's hot loop, so the executable runs straight arithmetic on the limbs: the compiler settles every tag test before the program runs. {{chapter The fib race}} reads that loop instruction by instruction: 47 instructions per limb, against Roc's 46 to 51.
 
 Start-up is the other place where the executables lead. `node file.js` spends about 45 ms before it runs a line of the program, and a small executable runs whole in about a millisecond (`x86/BENCH.md`). Each race runs for 14 s or more, so start-up is a small part of it. V8 also optimizes a hot loop while the loop is still running (on-stack replacement), so node's warm-up is a small part of a race too.
 
@@ -399,7 +397,7 @@ General rules make js-x86's loop short, each with its own test (`x86/race/README
 
 - the counter `i` and the array's length are `Integer`s, so `i` steps with one `add` and indexes each array directly;
 - the comparison that ends the loop is fused with its jump;
-- the carry is chosen with a conditional move, `cmovae`, so the limbs' values decide no branch;
+- the carry is chosen with a conditional move, `cmovae`, so the carry costs the same on every limb, whatever its value;
 - the values the loop carries round, `i` and `carry`, live in registers;
 - each array's length and items' address are loaded once, before the loop (`LoopInvariants.roc`).
 
@@ -423,7 +421,7 @@ Each optimization the compiler makes is a standard technique (`x86/roc/Lowering.
 | for what is unknown, the executable tests the commonest case in line and calls the runtime's routine only when the test fails: `+` and the comparisons of two numbers, a number's tag test, an array's `length`, item read and item write, and a Map's or a Set's `get`, `set`, `has`, `delete` and `add` | `OperatorLowering.roc`, `IndexLowering.roc`, `BuiltinLowering.roc` | an inline cache (Deutsch and Schiffman, 1984, for Smalltalk-80) |
 | a small leaf function called inside a loop is put in line in the bytecode, within a budget of instructions | `Inlining.roc` | inlining, a textbook optimization |
 | a loop that reads, as numbers, values whose kind only the run decides is placed twice; at its head the executable tests that each such value is a whole number of 32 bits and that each array it reads has items of one kind, the fast copy after the test trusts those facts, and a failed test runs the general copy | `Versioning.roc`; `x86/SPECIALIZATION.md` | loop versioning |
-| for an array that a loop never writes, its untagged address, its length and its items' address are loaded once, before the loop, and so is an object's field guard | `LoopInvariants.roc`; `x86/README.md`, "Loop invariants" | loop-invariant code motion |
+| for an array in a slot that the loop leaves unassigned, its untagged address, its length and its items' address are loaded once, before the loop, and so is an object's field guard | `LoopInvariants.roc`; `x86/README.md`, "Loop invariants" | loop-invariant code motion |
 | an item read or write whose index the loop's own condition proves in range, `i < a.length` with `i` at least 0, drops its range test | `IndexLowering.roc`'s `fall_through_checks` | bounds-check elimination |
 | after the lowering, a looping function's four busiest frame places live in registers | `Registers.roc` | register allocation by usage counts (Freiburghouse, 1974), the plainest kind, short of graph coloring (Chaitin, 1982) |
 | a load of a frame place that a register already holds becomes a move from that register, a load of a place copied from a slot reads the slot, and a dead store, one that every later path stores over or leaves unread, is dropped | `FrameValues.roc`; `x86/COST.md` | value numbering (Cocke and Schwartz, 1970) and dead-store elimination by backward liveness |
@@ -473,7 +471,7 @@ The counts at `45cc256` (`shale x86/cost.shale counted=1 races=fib,bigdaddy,sat`
 
 Beside them, the races' timings of {{chapter The compiler against node}} put fib at 0.44 of node's time, SAT at 1.61 and big daddy at 1.37 (`x86/RACES.md`, `227ba1d`). A count names the place to work on, and a timing on a quiet box says what the work bought.
 
-### What it lacks
+### The next levers
 
 The kernels' costs above give the compiler's next levers: doubles in `xmm` registers, a call that saves only the registers still live, an append in line, a field's value with a kind of its own, and a string appended to in place. `x86/satrace/STUDY.md` ranks the SAT race's own costs the same way. The largest of them are the fields of one state object, each read through FieldSlots' guard, and the inner loop's guard, which the executable runs again at every trip of the outer loop. Past them lies a larger step: the runtime written in the subset itself, whose number printing would let the executables print fractions.
 
@@ -642,7 +640,7 @@ JavaScript shares arrays, objects and closures by reference, and Roc has only va
 
 ### The machine
 
-Everything a run holds is one record, `Machine.Machine`, handed to each instruction's handler and handed back:
+Everything a run keeps is one record, `Machine.Machine`, handed to each instruction's handler and handed back:
 
 {{lines js/roc/Machine.roc from "Machine : {" to "turtle : Box(Canvas.Turtle),"}}
 
@@ -653,16 +651,16 @@ The boxes in it are the subject of {{chapter Handing the machine on}}: each boxe
 Three costs are known:
 
 - Beside the compiler it is slow, as {{chapter The compiler against node}} measures.
-- Each instruction is a fetch, a match in `dispatch!` and a handler's call, and the handler copies the machine record on the way in; {{chapter Handing the machine on}} gives that copy's cost and the one profile taken.
+- Each instruction is a fetch, a match in `dispatch!` and a handler's call, and the handler copies the machine record on the way in. {{chapter Handing the machine on}} gives that copy's cost and the one profile taken.
 - Every instruction also passes the collector's check and the step count, and a property read or write searches the object's own properties, O(p) ({{chapter Memory strategy}}).
 
 The development box closes `perf` to an unprivileged user (`perf_event_paranoid` is 4, `x86/buildrace/PROFILE.md`). The project's own two samplers, one by ptrace and one built into the executables (`x86/satrace/TRIAGE.md`), profile the compiler's executables.
 
 ### The interpreter has effects of its own
 
-The VM runs the program inside the Roc call. When the program calls `console.log`, the VM hands the line to its host's `emit!` then and there; a timer waits on the event queue; a click arrives from the page ({{chapter A canvas in the browser}}). So the VM's loop is effectful, and Roc marks every function on that path with `!` and `=>`: 25 lines of `Vm.roc` declare such a function, and 38 lines across `js/roc/` (lines of the form `name! :`, counted at `45cc256`).
+The VM runs the program inside the Roc call. When the program calls `console.log`, the VM hands the line to its host's `emit!` then and there. A timer waits on the event queue, and a click arrives from the page ({{chapter A canvas in the browser}}). So the VM's loop is effectful, and Roc marks every function on that path with `!` and `=>`: 25 lines of `Vm.roc` declare such a function, and 38 lines across `js/roc/` (lines of the form `name! :`, counted at `45cc256`).
 
-The run's whole state travels with those calls as one value, the machine, and most of the interpreter's performance work is in handing it on cheaply. The heap's cells are handed to the code that writes them as their one owner and taken back after, so a write to the heap stays in place ({{chapter JavaScript's rules for values}}). Every shape that would put a second owner on the heap is a copy cliff, and the machine record is kept small so that handing it to each instruction stays cheap ({{chapter Handing the machine on}}).
+The run's whole state travels with those calls as one value, the machine, and most of the interpreter's performance work is in handing it on cheaply. The heap's cells are handed to the code that writes them as their one owner and taken back after, so a write to the heap stays in place ({{chapter JavaScript's rules for values}}). Every shape that would put a second owner on the heap is a copy cliff. The machine record is kept small, so handing it to each instruction stays cheap ({{chapter Handing the machine on}}).
 
 ## Memory strategy
 
@@ -713,7 +711,7 @@ In the VM, a call's frame ({{chapter The front end}}) is a run of slots on the o
 
 {{function js/roc/Machine.roc pushed}}
 
-A variable a closure may capture lives in a box, a `Variable` cell the frame and its closures share; the parser marks each scope that holds a function literal (`Ast.Capture`), and only those box their variables. A closure's `Fun` cell names an `Environment` cell, its code's number and the boxes it captures.
+A variable that a closure may capture lives in a box, a `Variable` cell that the frame and its closures share. The parser marks each scope that contains a function literal (`Ast.Capture`), and only those scopes box their variables. A closure's `Fun` cell names an `Environment` cell, its code's number and the boxes it captures.
 
 ### What each operation costs
 
@@ -724,7 +722,7 @@ A control is one of the small programs of `js/controls/`, each a loop of one kin
 | allocate, a cell free | O(1), one `set` | 08-garbage-in-a-call: 1 per pass in release (the object's property list), its cells reused |
 | allocate, the free list empty | amortized O(1), an append | the code alone: every control's heap stays one size |
 | read a property | O(p) in the object's p properties | 08-garbage-in-a-call reads one per pass; the O(p) is the code's search, `find_first` |
-| write a property | O(p) | 04-property-write: 0 release, 1 dev; the probe's write took 14, 12 and 12 µs beside 2,000, 4,000 and 8,000 objects |
+| write a property | O(p) | 04-property-write: 0 release, 1 dev; the probe's write takes 14, 12 and 12 µs beside 2,000, 4,000 and 8,000 objects |
 | read an item | O(1), a `get` | the code alone |
 | store an item | O(1) | 01-array-store: 0 release, 1 dev; probe flat to 8,000 items |
 | push | amortized O(1) | 05-array-push: 1 release (the argument list); probe flat to 160,000 pushes |
@@ -866,7 +864,7 @@ The allocation controls check it ({{chapter Roc's two builds}}). 05-array-push p
 
 ## The garbage collector
 
-The interpreter's collector visits every cell of the heap in one pass, so it is where a second owner of the cells would cost the most, and its design follows from that. The compiled programs carry a collector of their own, over raw memory ({{chapter The compiler to x86-64}}).
+The interpreter's collector visits every cell of the heap in one pass. A second owner of the cells would cost the most there, and the collector's design follows from that. The compiled programs carry a collector of their own, over raw memory ({{chapter The compiler to x86-64}}).
 
 ### What it does
 
@@ -1037,7 +1035,7 @@ digraph {
 
 The memory view, `js_memory.js`, is a popup with two small charts of the last run. The top one is the heap's cells in use, which climb as the program allocates and drop at each collection, a sawtooth; the bottom one is the wasm memory's size.
 
-The page runs a program on the browser's main thread, so it limits the program to step budgets: 3,000,000 steps before the first frame and 300,000 a frame, where the VM counts calls and loop passes (`js/README.md`, "Pitfalls").
+The page runs a program on the browser's main thread, so it limits the program to step budgets: 3,000,000 steps before the first frame and 300,000 per frame, where the VM counts calls and loop passes (`js/README.md`, "Pitfalls").
 
 `js/build.shale` names every file but `index.html` after a hash of its contents, so a browser always loads the scripts that match its page. The build replaces the page only after `js/page_check.mjs` passes.
 
@@ -1073,7 +1071,7 @@ digraph {
 
 ### The queue and its clock
 
-`Events.roc` holds the one queue every callback goes through. A timer's callback, a click, the canvas's next `frame(t)` and a call of the `onCollect` handler after a collection are each an event, due at a time in milliseconds. The earliest runs first, and of two due at one time, the one queued first.
+`Events.roc` has the one queue that every callback goes through. A timer's callback, a click, the canvas's next `frame(t)` and a call of the `onCollect` handler after a collection are each an event, due at a time in milliseconds. The earliest runs first, and of two due at one time, the one queued first.
 
 The clock is virtual. It reads 0 while the program's own code runs, and moves to each event's time as that event runs: on the page, a tick moves it on to the frame's time (`Vm.tick!`), and `js-vm` moves it from event to event until the queue is empty. So the order of the callbacks follows from the program alone: a program prints the same on every run, and the same as node. Take this program:
 
@@ -1093,19 +1091,19 @@ console.log("x");
 
 ## Roc's two builds
 
-Roc has two backends. The dev backend (`--opt=dev`) compiles in about a second and emits code that is mostly stack moves. The release build (`--opt=speed`) goes through LLVM, compiles slowly, and runs the VM's fib(22) about nine times faster: 99 ms of CPU against about 860 (`js/README.md`, 2026-11-24). Three findings about the pair have lasted, and each tells a reader which build answers which question.
+Roc has two backends. The dev backend (`--opt=dev`) compiles in about a second and emits code that is mostly stack moves. The release build (`--opt=speed`) goes through LLVM and compiles slowly, and the VM it makes runs fib(22) about nine times faster: 99 ms of CPU against about 860 (`js/README.md`). Three findings about the pair tell a reader which build answers which question.
 
 ### A dev timing says little
 
-Dev timings fail to predict release timings, even in direction. On 2026-11-23 a branch of the walker, `js-run`, the project's first interpreter, which walked the program's tree and has since been deleted, ran fib(22) in 642 ms on the dev build against master's 676, and in 169 ms on the release build against master's 121: faster than master on dev, and 40% slower in release (`3b4f9bd1`).
+Dev timings can disagree with release timings, even in direction. In one measured case, a change to `js-run`, a tree-walking interpreter of the subset, ran fib(22) in 642 ms on the dev build against master's 676, and in 169 ms on the release build against master's 121: faster than master on dev, and 40% slower in release (`3b4f9bd1`).
 
 ### Some copies happen only in dev
 
-The dev build makes some copies the release build skips, at a helper's boundary ({{chapter Roc's copy rule}} lists three such shapes). The project met one in its own code. When `ValueRules` was split out, its first version took the engine's whole machine as an open record, and the dev build copied the cells on every write through it: 05-array-push's dev count rose from 3 to 12.73 allocations a pass (`d8d6b7fe`). The rules now take a small machine of the cells, which the VM lends them ({{chapter JavaScript's rules for values}}). Such a shape tends to copy in release too once the code around it changes, so the dev counts are held as exactly as the release counts.
+The dev build makes some copies the release build skips, at a helper's boundary ({{chapter Roc's copy rule}} lists three such shapes). The project's own code shows one. A rule that takes the VM's whole machine as an open record makes the dev build copy the cells on every write through it: in that shape, 05-array-push's dev count is 12.73 allocations per pass, against 3 with the small machine that the rules take (`d8d6b7fe`). The VM lends that small machine to the rules ({{chapter JavaScript's rules for values}}). Such a shape tends to copy in release too once the code around it changes, so the project checks the dev counts as exactly as the release counts.
 
 ### Count on dev, time on release
 
-`js/controls/` holds nine small programs, each a loop that does one kind of write. `js/controls.shale` runs each at 1,000 and 10,000 passes and holds what one more pass allocates, exactly, in both builds: `expected.txt` for release and `expected-dev.txt` for dev, where each line explains its allocation. Counts are deterministic, so a change that moves one shows in the dev build's counts within seconds, and most trials end there. Times are taken on the release build, once a change's counts hold, from one shared build (`tools/roc_build.shale` keys each build by its inputs), as roc-apps' `CLAUDE.md` (section 9) and `js/README.md` say.
+`js/controls/` has nine small programs, each a loop that does one kind of write. `js/controls.shale` runs each at 1,000 and 10,000 passes and checks what one more pass allocates, exactly, in both builds: `expected.txt` for release and `expected-dev.txt` for dev, where each line explains its allocation. Counts are deterministic, so a change that moves one shows in the dev build's counts within seconds, and most trials end there. Times are taken on the release build, once a change's counts stay put, from one shared build (`tools/roc_build.shale` keys each build by its inputs), as roc-apps' `CLAUDE.md` (section 9) and `js/README.md` say.
 
 One round of a change
 ```dot
@@ -1118,16 +1116,16 @@ digraph {
   time [label="the timing"];
   change -> dev;
   dev -> change [label="a count moved"];
-  dev -> release [label="counts held"];
+  dev -> release [label="counts unchanged"];
   release -> time;
 }
 ```
 
 ### The interpreter's release build
 
-A build's time sets the pace of every change, and RC1's release builds were the slowest step in the project's loop. `js-vm`'s release build takes 91 s today (`js/README.md`'s status line). Its first release build took 670 s (`29cb46ec`), while the VM still imported the walker's module for the value rules. Once those rules moved into a module of their own and the import went (`d8d6b7fe`), the build fell to 84 s (`15686d94`). The commits leave the cause of the drop unstated.
+A build's time sets the pace of every change, and RC1's release build is the slowest step in the project's loop: `js-vm`'s takes 91 s (`js/README.md`'s status line).
 
-The interpreter works RC1's release pipeline harder than most Roc projects do. Jack Scully profiled the compiler on this code at roc-apps' [`762c7d3a`](https://github.com/showell/roc-apps/commit/762c7d3a), where most of a build's time went to SpecConstr, a pass of RC1's release pipeline, and he opened three pull requests against that pass. Each is measured alone, on his machine, against the walker's 271 s release build before them (the pull requests' descriptions):
+The interpreter works RC1's release pipeline harder than most Roc projects do. Jack Scully profiled the compiler on this code at roc-apps' [`762c7d3a`](https://github.com/showell/roc-apps/commit/762c7d3a): most of a build's time goes to SpecConstr, a pass of RC1's release pipeline. His three pull requests speed up that pass. Each is measured alone, on his machine, against the 271 s release build of `js-run`, the tree-walking interpreter (the pull requests' descriptions):
 
 | pull request | what it changes | `js-run`'s release build |
 |---|---|---|
@@ -1135,79 +1133,87 @@ The interpreter works RC1's release pipeline harder than most Roc projects do. J
 | [#13409](https://github.com/roc-lang/roc/pull/13409) | restructures the walk those queries run | 63 s |
 | [#13410](https://github.com/roc-lang/roc/pull/13410) | stops a recursive function from unrolling into its own body; `fib.js` runs 12% faster and `loops.js` 14% | 83 s |
 
-He put the three together at about 12 times faster for this repository's code specifically (Zulip, #off topic > LLVM). They are expected to merge after Roc 0.10, so every build time above is RC1's own.
+He puts the three together at about 12 times faster for this repository's code specifically (Zulip, #off topic > LLVM). They are expected to merge after Roc 0.10, so every build time above is RC1's own.
 
-### js-x86 building a program, as of 2026-11-27
+### js-x86 building a program
 
-The compiler turns the question around: how long from a program's source to an executable on the disk? `x86/buildrace.shale` times js-x86 against `roc build` of the same race written in Roc, at `--opt=dev` and at `--opt=speed`, the build whose executables the races run (`x86/buildrace/README.md`). The latest verdict, warm builds on a quiet box on 2026-11-27, the medians of three (`x86/RACES.md`; for the executables, `x86/RC2.md`, a trial of Roc's next release candidate beside the pinned RC1):
+The compiler turns the question around: how long from a program's source to an executable on the disk? `x86/buildrace.shale` times js-x86 against `roc build` of the same race written in Roc, at `--opt=dev` and at `--opt=speed`, the build whose executables the races run (`x86/buildrace/README.md`). These are warm builds on a quiet box, the medians of three (`x86/RACES.md`, the run at `6949841`; for the executables, `x86/RC2.md`, a trial of Roc's next release candidate beside the pinned RC1):
 
 | from a race's source to an executable | build time | the executable it makes |
 |---|---|---|
-| js-x86 | 30 to 600 ms, big daddy the longest | 30 to 45 KB stripped for fib, bank and fourteen (`x86/RACES.md`); across the races, 0.63 to 1.95 times node's time ({{chapter The fib race}}) |
-| `roc build --opt=dev`, warm | 0.02 to 0.03 s | about 2.3 MB, 10 to 25 times slower than `--opt=speed`'s |
+| js-x86 | 30 to 600 ms, big daddy the longest | 30 to 45 KB stripped for fib, bank and fourteen (`x86/RACES.md`); across the races, 0.44 to 1.61 times node's time ({{chapter The compiler against node}}) |
+| `roc build --opt=dev`, warm | 0.02 to 0.03 s | about 2.3 MB, and 10 to 25 times slower than `--opt=speed`'s |
 | `roc build --opt=speed`, warm | 1.05 to 3.50 s | 32 to 180 KB, the races' Roc contestants |
 
 Only js-x86 builds big daddy. On the three races ported to Roc, js-x86 builds 15 to 50 times faster than `--opt=speed` (`x86/buildrace/PROFILE.md`, "The build race, before and after"). Roc's dev build is faster still, and its executables run 10 to 25 times slower than `--opt=speed`'s.
 
 ## How it is tested
 
-A check is trusted once it has been seen to fail. Each check below holds the code to a fixed answer, and each count is exact.
+A check is trusted once it has been seen to fail. Each check below compares the code with a fixed answer, and each count is exact.
 
 ### The compiler's checks
 
-`x86/programs.shale`, a tier of the default `check.shale`, compiles each program in `x86/tests/` and holds what its executable prints, and its exit code, to node's; each program in `x86/tests/refused/` names the refusal `js-x86` must print or the line its executable must stop with. Then it holds the corpus to `x86/corpus.txt`, the list of programs whose executables match node, so a program that starts or stops matching fails the gate until the list moves. It holds the count of calls the inliner puts in line across `x86/tests/` exactly (its `INLINED`), and runs every executable with `heapwalk`, which checks every block's header at the exit (`x86/COLLECTOR.md`). `x86/hello.shale` runs the backend's 137 expects, the encoder's 122 among them, each holding one instruction's bytes, and `x86/fib.shale` the compiler's 249 (each script's `EXPECTS`, held exactly, as of 2026-11-28). `x86/cost.shale proof=1`, another tier, holds the instruction counter to a loop of 10, 20 and 30 trips, whose head must run one time more than its trips and whose body once a trip (`b4bb941`).
+`x86/programs.shale`, a tier of the default `check.shale`, compiles each of the 97 programs in `x86/tests/` and checks what its executable prints, and its exit code, against node's. Each of the 51 programs in `x86/tests/refused/` names the refusal `js-x86` must print, or the line its executable must stop with. Then the script compiles the corpus and checks that its matches are exactly those of `x86/corpus.txt`, so a program that starts or stops matching fails the gate until the list moves. Every executable runs under the torture tiers too:
+
+| tier | what it does |
+|---|---|
+| `heapwalk` | checks every block's header at the exit (`x86/COLLECTOR.md`) |
+| `gcalways` | collects at every allocation, and walks the heap after each collection |
+| `gcsample` | collects each time 64 KiB more are taken, for a program too big for `gcalways` |
+| `guardsflip` | takes every side exit of a versioned loop at every eighth of its tests, so the general copies run too |
+
+The script also pins two counts across `x86/tests/`: the calls the inliner puts in line, 52 sites and 759 instructions (its `INLINED`), and the loops placed twice, 39 loops and 989 instructions (its `VERSIONED`).
+
+`x86/hello.shale` runs the backend's 137 expects, the encoder's 122 among them, each of those checking one instruction's bytes, and `x86/fib.shale` runs the compiler's 348 (each script's `EXPECTS` pins its count). `x86/cost.shale proof=1`, another tier, checks the instruction counter on a loop of 10, 20 and 30 trips, whose head must run one time more than its trips and whose body once per trip (`b4bb941`). `x86/remarks.shale` checks each kernel's optimization remarks against a golden ({{chapter What the compiler leaves to an optimizer}}).
 
 ### The interpreter against node
 
-`js/oracle.shale`, also a tier of `check.shale`, holds `js-vm`'s transcript and exit code on every corpus program to node's, 63 of them, and every refusal to its message. Every program runs, and the run fails if any one fails. It also runs with `collect=every`, which collects after every instruction that allocates, and programs 51 to 53 hold values through each kind of root while collections run.
+`js/oracle.shale`, also a tier of `check.shale`, checks `js-vm`'s transcript and exit code on every corpus program, all 63, against node's, and every refusal against its message. Every program runs, and the run fails if any one fails. It also runs with `collect=every`, which collects after every instruction that allocates, and programs 51 to 53 keep values in each kind of root while collections run.
 
 `check.shale js=1`, the allocation tier, runs the nine allocation controls of {{chapter Roc's two builds}}, in both builds. A missing expected file fails the run (`80b5e681`).
 
 ### Golden logs for the canvas
 
-`js/canvas.shale` holds each of the 9 canvas samples to its log of effects for scripted frames, keys and clicks, and a log moves only by an explicit freeze.
+`js/canvas.shale` checks each of the 9 canvas samples against its log of effects for scripted frames, keys and clicks, and a log moves only by an explicit freeze.
 
 ### The page check
 
-`js/page_check.mjs` drives the page's own JavaScript under node. It holds the wasm to node on every corpus program and refusal, holds the samples to their golden logs, and checks the memory view. The page is replaced only after it passes.
+`js/page_check.mjs` drives the page's own JavaScript under node. It checks the wasm against node on every corpus program and refusal, checks the samples against their golden logs, and checks the memory view. The build replaces the page only after it passes.
 
 ### Planted faults
 
-A planted fault is a deliberate bug, committed to show that a check catches it, then reverted. The compiler's commits list four:
+A planted fault is a deliberate bug that shows a check catches it. Each is planted once, recorded in its commit and taken out. The compiler's checks catch these:
 
-| the fault planted | commit |
+| the fault | commit |
 |---|---|
 | a wrong expected byte of `lea`'s encoding, and a wrong hello-world text | `c3ff721` |
 | `<` lowered with the wrong condition | `0c5ea7e` |
 | each rule of the inliner's budget | `22361e1` |
 | three faults in the heap's headers and pages | `a328636` |
+| a block after a conditional jump left uncounted, and the counters' addresses halved | `x86/COST.md`, the counter's proof |
 
-`x86/COST.md` records two more, for the counter's proof: a block after a conditional jump left uncounted, and the counters' addresses halved.
+The interpreter's checks catch these:
 
-The interpreter's record lists five, each reverted too:
-
-| the fault planted | what turned red | commit |
+| the fault | the check that fails | commit |
 |---|---|---|
 | `console.log`'s line width at 72 instead of 80 | one program | `278631d8` |
 | the event queue left out of the roots | program 52 | `b623437d` |
 | `filter`'s item left off the stack | program 53 | `b623437d` |
 | a wrong expected count | 00-loop, by name | `80b5e681` |
 | a memory view with its collection marks taken out | page_check | `668c52ca` |
-
-`tools/machine_size.shale`'s header records one more: the machine's size held at 247 went red naming 248.
+| the machine's expected size set to 247 | `tools/machine_size.shale`, naming 248 | its header |
 
 ## Limitations
 
-The subset covers a part of JavaScript on purpose, and it will never cover every corner of the language. A program that steps outside it is refused with a message naming what it used. Inside it, each program of the corpus prints what node prints, and the differences from node that the record knows of are listed below, beside the refusals.
+The subset covers a part of JavaScript on purpose, and it will never cover every corner of the language. A program that steps outside it is refused with a message naming what it used. Inside it, the interpreter prints what node prints on every corpus program, and the compiler's executables do on 51 of the 63. The differences from node that the record knows of are listed below, beside the refusals.
 
 The limits fall in four groups, in the book's order: the compiler, which runs less of the subset; the runtime, small on purpose; the language, with a few known differences from node; and a few that come from the tools.
 
 ### The compiler
 
-The compiler runs less of the subset than the interpreter does, and says where. A program it has yet to compile is refused by name before a byte is written; what only a value can decide stops the executable with a line `x86: ... is not compiled yet` and exit 1 (`x86/README.md`). As of 2026-11-27:
+The compiler runs less of the subset than the interpreter does, and says where. It refuses a program that uses what it leaves out, by name and before it writes a byte. What only a value can decide, the executable checks as it runs, and it stops with a line `x86: ... is not compiled yet` and exit 1 (`x86/README.md`):
 
-- It matches node on 51 of the 63 corpus programs; {{chapter The compiler to x86-64}} gives the first reason each of the other 12 meets.
-- `console.log` writes a number only when it is an integer of at most 2^53, `NaN`, an infinity or -0. Fractions wait on milestone 4's shortest round-trip printing, where some of those 12 programs stop.
+- `console.log` writes a number only when it is an integer of at most 2^53, `NaN`, an infinity or -0. A fraction stops the executable, and four of the 12 corpus programs it misses stop there ({{chapter The compiler to x86-64}}).
 - `Math.sin`, `cos`, `tan` and `atan` are refused, since node's last digits are those of V8's port of fdlibm; so are `Number`, `JSON`, `new Date()` and the array methods `at`, `fill` and `flat`.
 - A string must be ASCII: a length here counts bytes, where JavaScript counts UTF-16 units.
 - An uncaught error stops the executable with exit 1, where node also prints its report of the source line; `console.log` of an error, or of an array or object of more than 100 items, stops it too.
@@ -1217,23 +1223,24 @@ The compiler runs less of the subset than the interpreter does, and says where. 
 
 ### Runtime
 
-- At the command line, both programs give a program a small runtime: `console.log`, the timers, and the builtins `js/README.md` lists under "The subset" (`Math`, the methods of strings, arrays, Maps and Sets, `Object.keys` and its kin). Files, processes, `require`, the network and node's other modules are out of reach. The compiler's executables add `Date.now()`, which `js-vm` refuses (`x86/README.md`).
-- In the browser, where the interpreter alone runs, a program gets only the playground's small API: one 400 by 400 canvas, the mouse and keys, the timers, `frame(t)`, `onCollect` and `console.log` ({{chapter A canvas in the browser}}). Every statement of the program runs in the Roc VM, compiled to wasm. The page's own JavaScript paints the lines the VM emits and passes clicks and keys in; the program's code runs only in the VM.
+- At the command line, both programs give a program a small runtime: `console.log`, the timers, and the builtins `js/README.md` lists under "The subset" (`Math`, the methods of strings, arrays, Maps and Sets, `Object.keys` and its kin). Files, processes, `require`, the network and node's other modules are out of reach.
+- The compiler accepts two things that `js-vm` refuses: `Date.now()`, and `+` of a boolean, `undefined` or `null`, which it makes a number as node does, so `true + 1` is 2 (`x86/README.md`).
+- In the browser, where the interpreter alone runs, a program gets only the playground's small API: one 400 by 400 canvas, the mouse and keys, the timers, `frame(t)`, `onCollect` and `console.log` ({{chapter A canvas in the browser}}). Every statement of the program runs in the Roc VM, compiled to wasm, and the page's own JavaScript paints the lines the VM emits.
 - Promises, `async` and `await` are refused, so timers are the one way to wait, on a virtual clock that runs each callback after the program, in node's order.
 - An interval never cleared stops after 100,000 callbacks with a message, where node runs it for good (`js/README.md`, "The subset").
-- On the page, a program is held to step budgets, 3,000,000 before the first frame and 300,000 a frame ({{chapter A canvas in the browser}}).
+- On the page, a program is limited to step budgets, 3,000,000 before the first frame and 300,000 per frame ({{chapter A canvas in the browser}}).
 
 ### Language
 
-The language covers numbers, strings, arrays, objects, closures, `let` and `const`, `try` and `finally`, `switch`, destructuring, optional chains, spread, Maps, Sets and classes ({{chapter Introduction}}). These are its known differences from node:
+The language covers numbers, strings, arrays, objects, closures, `let` and `const`, `try` and `finally`, `switch`, destructuring, optional chains, spread, Maps, Sets and classes ({{chapter Introduction}}). These are the interpreter's known differences from node:
 
 - Printing or listing a class instance, or printing a class, is refused: node prints an instance by its class's name first (`js/README.md`, "Classes are syntax sugar").
-- An instance's property named `"þsuper m"` reads its class's parent's method `m`, which is the key `super.m` is written as, where node's is `undefined` (the same section). The key starts with þ, outside ASCII, so only a program that spells that letter can reach it.
-- An exhausted Map iterator still sees entries added after it finished, where node's stays done. No corpus program holds this yet.
+- An instance's property named `"þsuper m"` reads the method `m` of the parent of its class, since `super.m` is written as that key; in node it is `undefined` (the same section). The key starts with þ, outside ASCII, so only a program that spells that letter can reach it.
+- An exhausted Map iterator still sees entries added after it finished, where node's stays done. No corpus program tests this yet.
 - A builtin's callback (`map`, `sort`, a Map's `forEach`) throws a RangeError once 400 calls wait under it, where a plain call goes 10,000 deep, near node's own limit (`f4320451`).
 - A string method that counts positions is refused on non-ASCII text: JavaScript counts UTF-16 units, and these strings are UTF-8 (`js/README.md`, "The subset").
 
-The parser refuses these forms, each with a message that names it: getters and setters, `#private` names, class fields, static blocks, computed method names, class expressions, `this` outside a class's code or in a static method, `super` misused, a constructor that returns a value, `extends` of anything but a class declared above, a class's name declared again or assigned, `new` on a program's own function, `var`, `in`, `eval`, regular expressions, async and modules. A run refuses `==` and the other coercions, and the rest of `js/README.md`'s list, "The subset", where only the run can see them.
+The parser refuses these forms, each with a message that names it: getters and setters, `#private` names, class fields, static blocks, computed method names, class expressions, `this` outside a class's code or in a static method, `super` misused, a constructor that returns a value, `extends` of anything but a class declared above, a class's name declared again or assigned, `new` on a program's own function, `var`, `in`, `eval`, regular expressions, async and modules. The interpreter's run refuses `==` and the other coercions, and the rest of `js/README.md`'s list, "The subset", where only the run can see them.
 
 ### The tools
 
@@ -1250,19 +1257,21 @@ Each of these runs in [the playground](https://roc.lynrummy.com/js/), where it c
 
 ### The corpus
 
-Each program prints what node prints, and `js/oracle.shale` holds the VM to it. Each name links to the program; the three the playground features are in full in Appendix A.
+The interpreter prints what node prints for each program, which `js/oracle.shale` checks, and the compiler's executables do for the 51 that `x86/corpus.txt` lists. Each name links to the program; the three that the playground features are in full in Appendix A.
+
+The compiler has tests of its own beside these: the 97 programs of `x86/tests/`, each checked against node, and the 51 of `x86/tests/refused/`, each checked against its refusal or its stop (`x86/programs.shale`, {{chapter How it is tested}}).
 
 {{listing corpus}}
 
 ### The refused programs
 
-The VM refuses each program with the message under its name, which the program's first line gives.
+The interpreter refuses each program with the message under its name, which the program's first line gives.
 
 {{listing refused}}
 
 ## Appendix C: The tools
 
-The project leans on these outside tools for its builds, its checks, its measurements and this book. Each row names a tool, what the project uses it for, and the files that run it, as of 2026-11-27.
+The project leans on these outside tools for its builds, its checks, its measurements and this book. Each row names a tool, what the project uses it for, and the files that run it.
 
 | tool | what it is used for | where |
 |---|---|---|
@@ -1281,6 +1290,6 @@ The project leans on these outside tools for its builds, its checks, its measure
 
 The races run on a shared two-core virtual machine, and their timings move with its load. `x86/cost.shale` measures what the bytes alone decide: it compiles each race, disassembles the executable with objdump, and hands llvm-mca the fast path of a range of bytecode instructions. Run twice, it prints the same tables byte for byte (`x86/COST.md`, "How to run it"). LLVM stays outside the compiler: llvm-mca reads only the disassembly of the bytes js-x86 writes (`07e599b`).
 
-Its first table explained a result the timings left open. A branch of milestone 6's work cut the SAT race's watch loop, the loop of its search that visits each clause watching a literal just made false, from 348 instructions to 222 on its fast path, and the race ran at about the same speed. Over that fast path the stores grew from 42 to 63, 61 of them to the frame, and llvm-mca put both builds' block throughput at 63.0 cycles a pass: about half of the instructions cut were tag tests and their branches, cheap and off the loop's bound (`x86/COST.md`). The next branch took the loop's frame stores from 61 to 21, and its throughput to 31.8 cycles (`044070b`).
+Its tables say what an instruction count alone misses: which instructions bound a loop. The SAT race's watch loop is the loop of its search that visits each clause watching a literal just made false. Its hot path is 67 instructions, its own code runs 88.33 instructions per trip, and llvm-mca puts the hot path at 11.7 cycles per pass, bound by port 0 (`shale x86/cost.shale counted=1 loop=1 races=sat`, at `45cc256`). Tag tests and their branches are cheap there, since they run in parallel, off the loop's bound. Frame stores weigh more, since Cascade Lake retires one store per cycle, and a loop with many of them is bound by the store port (`x86/COST.md`).
 
 The counter of {{chapter What the compiler leaves to an optimizer}} is the tier's other half, and it is js-x86's own code. With `counted=1`, `x86/cost.shale` also hands llvm-mca every block that ran, and each block's count times its throughput, summed, is the run's predicted cycles, a model for comparing two builds of one race (`x86/COST.md`, "The counter"). A counted executable is a separate file from the race's, and runs 3 to 10 times as long.
