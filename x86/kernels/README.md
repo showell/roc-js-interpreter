@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-Each kernel here is a small loop written twice: a JS file that js-x86 compiles, and a Roc twin beside it that Roc's release build (`--opt=speed`, LLVM) compiles. The Roc uses `var` and `while`, so the two loops have the same shape. Each kernel's sizes keep its hot loop dominant, and each prints one checksum. `shale x86/kernels.shale` holds js-x86's executable, node and the Roc twin to the same line. The point is to read the two compilers' hot loops instruction by instruction, so the next compiler work can be aimed at what LLVM does and we don't.
+Each kernel here is a small loop written twice (all but three, which have no twin: "Three kernels with no Roc twin", below): a JS file that js-x86 compiles, and a Roc twin beside it that Roc's release build (`--opt=speed`, LLVM) compiles. The Roc uses `var` and `while`, so the two loops have the same shape. Each kernel's sizes keep its hot loop dominant, and each prints one checksum. `shale x86/kernels.shale` holds js-x86's executable, node and the Roc twin to the same line. The point is to read the two compilers' hot loops instruction by instruction, so the next compiler work can be aimed at what LLVM does and we don't.
 
 **When and what:** 2026-11-28. Our side is js-x86 at master 70f8542, the lane's base, before the lazy sweep merged. Roc's side is the pinned Roc, 0.1.0_RC1. Neither compiler was changed for this.
 
@@ -328,35 +328,23 @@ x86/bank/STUDY.md (2026-11-28, master 24115cf) cut two of its top costs out as k
 - **method** is bank_race.js's `Random.next` alone, called 20 million times on one instance. By the counter it runs 231 instructions a trip, 122 in the loop (the method's lookup in line, the test of its code, the call, two `%`s of values with no kind) and 109 in `next` (three guarded field accesses of 17 each, the prologue and epilogue), at rthroughput 22.5 (Port 0, 29.5).
 - **text_keys** is the race's `accounts[names[...]]`: a plain object of 500 names, looked up 10 million times by names kept in an array. It runs 269.13 instructions a trip, 157 of them in the runtime, and `runtime_text_hash_byte` hashes the name's bytes at every lookup, 23.9% of the run.
 
-## The SAT kernels: four of the SAT race's hot spots, cut out
+## Three kernels with no Roc twin: the SAT kernels' stand-ins
 
-x86/satrace/STUDY.md found SAT's instructions in propagate's watch loop, push_watch, lit_redundant and backtrack. Each of those is now a kernel: sat.js's own functions, line for line, on the same data. That means the flat clause arena, literals as 2 * var + sign, the watch lists in one pool with `wofs`, `wlen` and `wcap`, the trail, and every array read out of the `st` record's fields. Each kernel runs a seeded workload sized to about 3 billion predicted cycles and prints a checksum. Its Roc twin threads `st` as a record of lists and spells out sat.js's names, which the lints want. The JS keeps sat.js's names.
+The SAT race is retired (2026-11-28; its race, its study and its four kernels, sat_watch, sat_push, sat_redundant and sat_backtrack, are kept at the tag `parked/sat-race`). Its kernels were sat.js's functions line for line, and what they exercised in the compiler is kept here by three short programs with plain names. Each reads its arrays out of an object's fields, as sat.js read them out of `st`, and each prints a checksum. **They have no Roc twins:** a twin written today would be sat.js's shapes again, and the Roc worth racing against is better code of its own (Rocco's math, for one), still to come. So `x86/kernels.shale` holds them to node alone (its `NODE_ONLY`), and `x86/remarks.shale` holds their remarks and facts.
 
-- **sat_watch** is propagate and push_watch on a random 3-SAT formula over 300 variables, with 5 clauses a variable and a satisfying assignment planted in it. Each decision takes the variable's saved phase, flipped one time in eight. A conflict undoes the last 2 levels. Under node, the watch loop runs 3.1 trips for each entry, finds the blocker true 43% of the time and moves the watch 15% of the time. In the race those are 4.8, 52% and 20%.
-- **sat_push** is push_watch with its growth path. Each round gets a fresh pool, as rocsat's rebuild does, and then 24,000 pushes onto 1,200 literals. Each push comes after one watch is dropped from another list. 10.5% of pushes grow a block, copying about 17 words each, against 10% in the race.
-- **sat_redundant** is lit_redundant over an implication graph of 4,000 variables, 40 levels and reason clauses of size 2 to 4. A learnt clause of 12 variables is marked seen, and each of its literals is tested against an abstraction of about three levels in four. A call makes 3.27 trips of the outer loop and 1.72 of the inner loop for each outer trip, against the race's 3.1 and 1.7.
-- **sat_backtrack** is backtrack's unassign loop and sift up. sat.js's pick takes 2 decisions off the heap, and 47 implied literals follow each one, so about one trail entry in 48 goes back into the heap.
+- **list_moves** (for sat_watch and sat_push) keeps lists of pairs in one pool, each found by its start, length and room. `append` moves a full list to the pool's end at twice the room, in three loops of pushes; each is a versioned loop whose guard checks its `Int32` arrays and whose side exit leaves its slots dead, the same guards and exits sat_push's `push_watch` had (they were the same function in sat_watch). `scan` is a loop inside a loop: the inner loop is versioned on its arrays and its exit copies live slots back, its search loop is planned inside the fast copy, `st` is shape-guarded at its fields, and the call of `append` in it is declined (`callee-not-leaf`). The list a pair moves to is `k ^ (1 + ((b >> 1) & 31) + ...)` of a pool item, a value of no kind, so `>>` and `^` make it a word in line. sat_push and sat_watch exercised the same `push_watch`, so one kernel keeps both.
+- **stack_walk** (for sat_redundant) is a walk with an explicit stack over a graph in one flat array: the stack emptied by pops (`truncate`) and pushed onto as the walk goes, an inner loop over a node's edges inside the loop over the stack, `entry >> 1` and a mask's `&` on items of no kind, a small leaf inlined in the loop (`bit`), and three `for ... of` walks in `main`, two of them counted and planned with `st.seen` kept as a field.
+- **heap_reset** (for sat_backtrack, with sat_watch's backwards undo) is a binary heap of doubles' scores: `take` sifts down, and `reset` walks a log backwards, saving `entry & 1`, clearing `state[entry >> 1]` and sifting an item that is out of the heap back up. Both loops are versioned and planned; `main`'s loop is versioned with live copies at its exit, and `st` is shape-guarded there.
 
-Counted on this branch, after master d04a037 (`shale x86/cost.shale counted=1 loop=1`, before the last sizing of sat_push and sat_backtrack; per-trip figures don't depend on the sizes):
+Counted on branch simple-kernels, from master d1ad057 (`shale x86/cost.shale races=x86/kernels/<name>.js counted=1 loop=1`):
 
-| kernel | hot loop | hot | per trip | rt | bound | the function, a call or an entry | the race (STUDY.md, before fix 1) |
+| kernel | the hot loop | hot | per trip | all a trip | rt | bound | instructions a round |
 |---|---|---|---|---|---|---|---|
-| sat_watch | propagate's inner loop | 67 | 75.9 a head | 11.7 | Port0 12.97 | | 96.4 a head, rt 12.8, Port1 13.99 |
-| sat_push | the driver's push loop | 204 | 185.1 | 37.3 | Port0 34.51 | push_watch: 446 a call | 444 a call |
-| sat_redundant | lit_redundant's inner loop | 82 | 117.3 a head | 14.3 | Port1 14.99 | lit_redundant: about 2,320 a call | 2,039 a call; about 128 a head of the inner loop |
-| sat_backtrack | backtrack's trail loop | 162 | 216.6 | 30.0 | Port0 32.50 | backtrack: 222 a trail entry | about 185 a trail entry |
+| list_moves | scan's search loop | 53 | 39.7 | 301.8 | 9.8 | Port1 13.00 | 3,062,482 (a round of 512 lists, 4,096 pairs) |
+| stack_walk | walk_from's edge loop | 64 | 113.9 | 372.3 | 11.2 | Port1 12.00 | 33,930 (a round of up to 12 walks) |
+| heap_reset | reset's backwards walk | 147 | 145.6 | 423.4 | 26.2 | Port0 32.02 | 41,077 (a round of 2 takes and 96 entries undone) |
 
-How close each comes to the study:
-- **sat_watch** runs about 20% fewer instructions a head. Fix 1 alone took about 15 a head off the race's loop, which puts the race near 82 today. Its workload has fewer trips an entry and more of them are cheap, so it underweights the clause visit a little.
-- **sat_push** matches: 446 instructions a call against 444.
-- **sat_redundant** is about 14% over the study a call and 9% under it a head.
-- **sat_backtrack** is about 20% over. Its driver's `%` makes runtime_remainder 9.5% of the run, which is outside backtrack.
-
-The study's proposed fix each would test:
-- **sat_watch:** fix 4, the inner loop's guard. That means copying only live slots and letting versions nest. Then fix 5, the relational bound `j <= i`.
-- **sat_push:** fix 2, guarding `st`'s shape once at entry, and then fix 3, versioning the function's body on `pool` and `wofs`.
-- **sat_redundant:** fix 3. Its arrays read from fields have no kind, and the `>>` and `&` on those values go through `runtime_word_of`. truncate's pops are 2.3% of the run.
-- **sat_backtrack:** fix 3. `trail[k]` and the heap arrays have no kind, and `lit >> 1` and `lit & 1` are two `runtime_word_of` calls an entry, as in the race.
+In heap_reset, `runtime_remainder` is 10.8% of the run, from `main`'s `%`, outside the heap; in stack_walk, `runtime_pop` is 2.5%.
 
 ## The codegen gaps, ranked
 

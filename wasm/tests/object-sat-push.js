@@ -1,4 +1,4 @@
-// The SAT race's push_watch (x86/kernels/sat_push.js) at a small size,
+// The SAT race's push_watch (x86/kernels/sat_push.js, at tag parked/sat-race) at a small size,
 // its constants written in place and `>>` and Math.max spelled with what
 // wasm compiles: the arrays of one state object `st`, read out of its
 // fields, grown and written back.
