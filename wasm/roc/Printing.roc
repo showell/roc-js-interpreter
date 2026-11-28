@@ -20,7 +20,8 @@
 ## and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
-## program: Strings.roc's seven, Arrays.roc's five, then this module's nine,
+## program: Strings.roc's seven, Arrays.roc's five, Objects.roc's two, then
+## this module's nine,
 ## writing all of a text, printing a number last or before another, the
 ## remainder (wasm/roc/Remainder.roc), and NumberText's five. **A module
 ## carries only what its codes can call**: once the codes are lowered,
@@ -29,9 +30,10 @@
 ## places stay fixed and a wrong reading would trap rather than print.
 ## NumberText and its table (9,872 bytes) come only with a call that prints
 ## a number or a string's `+` of one; the remainder only with its call; the
-## strings' and arrays' routines only with a heap.
+## strings', arrays' and objects' routines only with a heap.
 import Arrays
 import NumberText
+import Objects
 import Remainder
 import Strings
 import Wasm
@@ -62,7 +64,7 @@ Printing :: [].{
 
 	## Where this module's routines start, counted from the strings' first.
 	first_offset : U64
-	first_offset = Strings.routines_count + arrays_count
+	first_offset = Strings.routines_count + Arrays.routines_count + Objects.routines_count
 
 	## The import every module has, function 0.
 	write_import : {
@@ -107,10 +109,12 @@ Printing :: [].{
 			allocate: first + Strings.allocate_routine,
 		})
 		printing = own_routines({ own, area })
+		objects = Objects.routines(first + Strings.allocate_routine)
+		blocks = strings.concat(arrays).concat(objects)
 		heaped = if heap {
-			strings.concat(arrays)
+			blocks
 		} else {
-			strings.concat(arrays).map(unreachable_routine)
+			blocks.map(unreachable_routine)
 		}
 		mine = printing.map_with_index(
 			|routine, index| own_kept({ routine, index, numbers, remainder }),
@@ -140,9 +144,6 @@ Printing :: [].{
 		$calls
 	}
 }
-
-arrays_count : U64
-arrays_count = Arrays.routines({ first: 0, allocate: 0 }).len()
 
 written_offset : U64
 written_offset = 8

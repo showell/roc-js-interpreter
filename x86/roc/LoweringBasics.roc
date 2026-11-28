@@ -131,9 +131,10 @@ LoweringBasics :: [].{
 
 	## The loops `Versioning` placed twice in one code: at each guard's place,
 	## what the guard tests and copies; at each exit's place, the fast copy's
-	## slots copied back to their own and those left (`Exit`); at each place of a fast copy, where its
-	## side exits go (`Fast`). `flip` is js-x86's `guardsflip` mode: every
-	## side exit's test is also taken at every eighth test the program makes.
+	## slots copied back to their own and those left (`Exit`); at each place
+	## of a fast copy, where its side exits go (`Fast`). `flip` is js-x86's
+	## `guardsflip` mode: every side exit's test is also taken at every eighth
+	## test the program makes.
 	Versions : {
 		guards : Dict(U64, LoweringBasics.Guard),
 		exits : Dict(U64, LoweringBasics.Exit),
@@ -166,9 +167,9 @@ LoweringBasics :: [].{
 
 	## A versioned loop's exit to one place past it: the fast slots copied
 	## back to their own (those the loop writes that are live there), and the
-	## slots the loop writes that are dead there (`dead`), left as they were
+	## slots the loop writes that are dead there (`dead_slots`), left as they were
 	## and held unsure, since no way from there reads one before it is set.
-	Exit : { copies : List(LoweringBasics.SlotCopy), dead : List(U64) }
+	Exit : { copies : List(LoweringBasics.SlotCopy), dead_slots : List(U64) }
 
 	## A slot's value moved to another slot.
 	SlotCopy : { from : U64, to : U64 }

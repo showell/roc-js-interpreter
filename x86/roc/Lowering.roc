@@ -125,6 +125,7 @@ import MethodTables
 import ObjectTable
 import CallLowering
 import CountedWalks
+import Facts
 import IndexLowering
 import Inlining
 import OperatorLowering
@@ -170,6 +171,9 @@ Lowering :: [].{
 		versioned : { loops : U64, instructions : U64 },
 		posts : Str,
 		remarks : List(Remarks.Remark),
+		# What the lowering whose code it is proved of the program, whatever
+		# the target (Facts.roc), which changes no byte of it either.
+		analysis : Facts.Analysis,
 	}
 
 	## The same, with each side exit of a versioned loop's fast copy also
@@ -313,6 +317,7 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 			versioned: { loops: 0, instructions: 0 },
 			posts: finished.posts,
 			remarks: lowered.remarks.concat(inlining_remarks),
+			analysis: lowered.analysis,
 		}
 	}
 	makers = match KnownFunctions.makers_of(program) {
@@ -352,6 +357,7 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 				versioned: { loops: versioning.loops, instructions: versioning.instructions },
 				posts: finished.posts,
 				remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
+				analysis: again.analysis,
 			}
 		}
 		Err(_) => unversioned({})
@@ -408,22 +414,19 @@ placed_remarks = |remarks, versioning|
 	)
 
 ## A program's lowering: its code before the post-passes, the kinds at
-## each code's loops' heads, and the rule for arrays of numbers it took.
+## each code's loops' heads, the rule for arrays of numbers it took, and
+## what it proved (Facts.roc).
 RulesLowered : {
 	unposted : Unposted,
 	heads : List(Dict(U64, LoweringBasics.State)),
 	rule : LoweringBasics.ArrayRule,
 	settled : Settled,
 	remarks : List(Remarks.Remark),
+	analysis : Facts.Analysis,
 }
 
-## The kinds a lowering's passes settled at: each function's result, its
-## parameters', and the functions a value may hold.
-Settled : {
-	returns : Dict(U64, LoweringBasics.Kind),
-	parameters : Dict(U64, List(LoweringBasics.Kind)),
-	escaped : List(U64),
-}
+## The kinds a lowering's passes settled at (Facts.Settled, its one home).
+Settled : Facts.Settled
 
 ## The program's machine code under the first rule for arrays of numbers
 ## that lowers it, or `Uncountable` when its last rule found a counted
@@ -457,6 +460,7 @@ rules_items = |program| {
 				rule,
 				settled: lowered.settled,
 				remarks: lowered.remarks,
+				analysis: lowered.analysis,
 			})
 			Err(Uncountable) => return Err(Uncountable)
 			Err(Refused(why)) => {
@@ -557,7 +561,8 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 ## The program's machine code before the post-passes, with array literals
 ## of numbers made `Numbers` or `Integers` as `arrays` says and each code's
 ## loops placed twice as `versions` says, and the kinds at each code's loops'
-## heads and those its passes settled at. The passes start from `seed`'s
+## heads and those its passes settled at, and what the settled pass proved
+## (Facts.roc). The passes start from `seed`'s
 ## kinds when it has some (`Seeded`), else from every result and parameter
 ## a number.
 items_unposted : Bytecode.Program,
@@ -571,6 +576,7 @@ items_unposted : Bytecode.Program,
 		heads : List(Dict(U64, LoweringBasics.State)),
 		settled : Settled,
 		remarks : List(Remarks.Remark),
+		analysis : Facts.Analysis,
 	},
 	[Refused(Str), Uncountable],
 )
@@ -670,6 +676,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 		var $refused = []
 		var $heads = []
 		var $remarks = []
+		var $facts = []
 		for index in 0..<program.codes.len() {
 			cells = cells_by_code.get(index) ?? crash "Lowering.items_with_numbers: cells"
 			numbers = numbers_by_code.get(index) ?? crash "Lowering.items_with_numbers: numbers"
@@ -702,6 +709,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 					$functions = $functions.append({ index, statements: lowered.statements })
 					$heads = $heads.append(lowered.heads)
 					$remarks = $remarks.concat(lowered.remarks)
+					$facts = $facts.append(lowered.facts)
 					$found = match lowered.result {
 						Gives(kind) =>
 							if $rising {
@@ -771,6 +779,11 @@ items_unposted = |program, { arrays, versions, seed }| {
 						statics,
 						escaped_codes: $escaped_codes,
 					})
+					settled_kinds = {
+						returns: $returns,
+						parameters: $parameters,
+						escaped: $escaped_codes,
+					}
 					Ok({
 						unposted: {
 							functions: $functions,
@@ -779,12 +792,16 @@ items_unposted = |program, { arrays, versions, seed }| {
 							tail_statements: literal_statements(literals).concat(closures),
 						},
 						heads: $heads,
-						settled: {
-							returns: $returns,
-							parameters: $parameters,
-							escaped: $escaped_codes,
-						},
+						settled: settled_kinds,
 						remarks: $remarks,
+						analysis: {
+							program,
+							rule: arrays,
+							settled: settled_kinds,
+							makers,
+							statics,
+							codes: $facts,
+						},
 					})
 				}
 				Err(Refused(why)) => Err(Refused(why))
@@ -1341,6 +1358,8 @@ CodeItems : {
 	heads : Dict(U64, LoweringBasics.State),
 	# What its passes did and didn't do, place by place (Remarks.roc).
 	remarks : List(Remarks.Remark),
+	# What its walk knew, place by place (Facts.roc).
+	facts : Facts.CodeFacts,
 }
 
 ## One function's machine code: its entry, which makes its frame and
@@ -1575,6 +1594,10 @@ code_walk = |
 	var $body = []
 	var $pending = Dict.empty()
 	var $seen = Dict.empty()
+	# The state each reached instruction is lowered with, and the one it
+	# arrived with where the lowering changed it first (Facts.CodeFacts).
+	var $states = Dict.empty()
+	var $arrived = Dict.empty()
 	var $flowing = Flowing(start)
 	var $deepest = 0
 	var $result = GivesNothing
@@ -1774,6 +1797,10 @@ code_walk = |
 						}
 					}
 				$escaped = $escaped.concat(valued.escaped)
+				$states = $states.insert(at, valued.state)
+				if !valued.converted.is_empty() or !valued.statements.is_empty() {
+					$arrived = $arrived.insert(at, state)
+				}
 				# A call's kinds are its arguments' before any was made a double.
 				# With no `Integer` before, of a stack as deep, the kinds after are
 				# the call's, and no list is made of them.
@@ -2083,6 +2110,18 @@ code_walk = |
 			escaped: $escaped,
 			heads: $heads,
 			remarks: $remarks,
+			facts: {
+				states: $states,
+				arrived: $arrived,
+				heads: $heads,
+				skipped,
+				fused: $fused,
+				cells: context.cells,
+				demoted,
+				versions: context.versions,
+				plans: $active,
+				shapes: shaped.shapes,
+			},
 		}),
 	)
 }
@@ -2719,7 +2758,7 @@ exit_items = |site, { state, exit, demoted, target, waiting }| {
 	}
 	copied = exit_copies_items({ state, copies, generic_integers })
 	var $slots = copied.state.slots
-	for slot in exit.dead {
+	for slot in exit.dead_slots {
 		$slots = $slots.set(slot, Unsure) ?? crash "Lowering.exit_items: a slot"
 	}
 	{

@@ -5,9 +5,13 @@
 ## and `===` read, `if`, the loops with `break` and `continue`, calls
 ## between the program's function declarations, `return`, and
 ## `console.log` of numbers and strings, which the module prints itself
-## through WASI (wasm/roc/Printing.roc, NumberText.roc). Anything else (an
-## object, an array, a closure, a `try`) is refused with a line naming the
-## construct, never compiled to a wrong answer.
+## through WASI (wasm/roc/Printing.roc, NumberText.roc), the methods of
+## `Math` that are wasm instructions (wasm/roc/Math.roc), and top-level
+## variables that functions read and nothing changes (`TopConstant`).
+## Arrays of numbers (wasm/roc/Arrays.roc) and plain objects
+## (wasm/roc/Objects.roc) are their own kinds. Anything else (a closure over
+## a variable that changes, a `try`, a class) is refused with a line naming
+## the construct, never compiled to a wrong answer.
 ##
 ## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
 ## layout): a literal, `+` of two strings or of a string and a number (the
@@ -44,6 +48,8 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Math
+import Objects
 import Printing
 import Strings
 import Structure
@@ -91,10 +97,16 @@ Kind : [
 	Array,
 	# An array's `push`, which a method lookup on it finds.
 	ArrayPush,
+	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
+	# the keys its literal writes and what each holds.
+	Object(Str),
 	Function(U64),
 	Console,
 	Log,
 	Undefined,
+	# `Math`, and one of its methods that a method lookup on it finds.
+	MathObject,
+	MathMethod(Str),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -109,7 +121,13 @@ StackEntry : { kind : Kind, held : Held }
 
 ## What a slot holds once it is assigned: nothing yet, numbers, or
 ## strings. A slot's local has one type in all its function.
-Holds : [Unset, HoldsNumber, HoldsText, HoldsArray]
+Holds : [
+	Unset,
+	HoldsNumber,
+	HoldsText,
+	HoldsArray,
+	HoldsObject(Str),
+]
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -142,9 +160,28 @@ Low : {
 }
 
 ## How a code uses a slot: a plain variable (an `f64` local), a box that
-## holds a function declaration for good, or a box a closure captures,
-## which isn't compiled.
-SlotUse : [Plain, Known(U64), Captured]
+## holds a function declaration for good, a box of the program's own code
+## holding a top-level constant (`TopConstant`, by its slot there), or a box
+## a closure captures, which isn't compiled.
+SlotUse : [
+	Plain,
+	Known(U64),
+	Constant(U64),
+	Captured,
+]
+
+## A top-level variable of the program's own code that functions read and
+## nothing changes: set once, by a `SetBoxed` before the code's first call
+## or jump, so no function can run before it is set, and never written
+## again, there or in any function. The program's own code keeps it in its
+## local as a plain variable; a function reads it as a constant, a number
+## the program wrote as a literal, or else from its wasm global, which the
+## program's own code sets beside its local.
+TopConstant : {
+	slot : U64,
+	kind : Kind,
+	read_as : [Literal(F64), Global(U64)],
+}
 
 ## What lowering a code needs to know of it.
 Context : {
@@ -157,6 +194,7 @@ Context : {
 	# Each string constant's address in memory.
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
+	top_constants : List(TopConstant),
 	# Every code's signature, this one's among them.
 	signatures : List(Signature),
 	signature : Signature,
@@ -195,12 +233,17 @@ mixed_said = |one, other| {
 	rank = |held| match held {
 		HoldsNumber => 0
 		HoldsText => 1
-		_ => 2
+		HoldsArray => 2
+		_ => 3
 	}
 	said = |held| match held {
 		HoldsNumber => "a number"
 		HoldsText => "a string"
-		_ => "an array"
+		HoldsArray => "an array"
+		_ => "an object"
+	}
+	if rank(one) == 3 and rank(other) == 3 {
+		return "a variable holding objects of two shapes"
 	}
 	(first, second) = if rank(one) <= rank(other) {
 		(one, other)
@@ -217,6 +260,7 @@ holds_of = |kind| match kind {
 	Number => Holding(HoldsNumber)
 	Text => Holding(HoldsText)
 	Array => Holding(HoldsArray)
+	Object(shape) => Holding(HoldsObject(shape))
 	_ => NotHeld
 }
 
@@ -225,7 +269,7 @@ holds_of = |kind| match kind {
 value_type : Kind -> Wasm.ValueType
 value_type = |kind| match kind {
 	Boolean => I32
-	Text | Array => I64
+	Text | Array | Object(_) => I64
 	_ => F64
 }
 
@@ -233,7 +277,7 @@ value_type = |kind| match kind {
 value_code : Kind -> U8
 value_code = |kind| match kind {
 	Boolean => 1
-	Text | Array => 2
+	Text | Array | Object(_) => 2
 	Undefined => 3
 	_ => 0
 }
@@ -260,9 +304,23 @@ program_module : Bytecode.Program -> Try(Wasm.Module, Str)
 program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
-	heap = !constants.places.is_empty() or has_arrays(program)
-	shared = { constants: constants.places, routines, heap }
+	heap = !constants.places.is_empty() or makes_blocks(program)
+	unknown = { constants: constants.places, routines, heap, top_constants: [] }
+	top_constants = top_constants_of(program, unknown)
+	shared = { ..unknown, top_constants }
+	classless(program)?
 	signatures = signatures_of(program, shared)?
+	constant_globals = top_constants.keep_oks(
+		|each|
+			match each.read_as {
+				Global(_) => Ok({
+					value_type: value_type(each.kind),
+					mutability: Mutable,
+					init: zero_of(each.kind),
+				})
+				Literal(_) => Err(NoGlobal)
+			},
+	)
 	var $types = [
 		{ parameters: [F64], results: [] },
 		{ parameters: [F64, F64], results: [F64] },
@@ -342,7 +400,7 @@ program_module = |program| {
 				mutability: Mutable,
 				init: I32Const(heap_start.to_i32_wrap()),
 			},
-		],
+		].concat(constant_globals),
 		exports: [
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
@@ -352,14 +410,15 @@ program_module = |program| {
 	})
 }
 
-## Each text the program pushes, once, in the order first met.
+## Each text the program pushes and each key an object literal writes,
+## once, in the order first met.
 program_texts : Bytecode.Program -> List(Str)
 program_texts = |program| {
 	var $texts = []
 	for code in program.codes {
 		for instruction in code.ops {
 			match instruction {
-				PushText(text) =>
+				PushText(text) | SetField(text) =>
 					if !$texts.contains(text) {
 						$texts = $texts.append(text)
 					}
@@ -370,26 +429,215 @@ program_texts = |program| {
 	$texts
 }
 
-## Whether the program makes an array.
-has_arrays : Bytecode.Program -> Bool
-has_arrays = |program|
+## Whether the program makes an array or an object.
+makes_blocks : Bytecode.Program -> Bool
+makes_blocks = |program|
 	program.codes.any(
 		|code|
 			code.ops.any(
 				|instruction|
 					match instruction {
-						MakeArray(_) => True
+						MakeArray(_) | NewObject => True
 						_ => False
 					},
 			),
 	)
 
+## Nothing, or the refusal of the program's first class instance made: a
+## class's constructor sets `this`'s fields, which no object's literal
+## writes, so its code would be refused first, by a less telling name.
+classless : Bytecode.Program -> Try({}, Str)
+classless = |program| {
+	for index in 0..<program.codes.len() {
+		ops = item_at(program.codes, index).ops
+		for at in 0..<ops.len() {
+			match item_at(ops, at) {
+				NewInstance(_) | Construct(_) => {
+					place = "code ${index.to_str()}, instruction ${at.to_str()}"
+					return Err("refused: a class or `new` (${place})")
+				}
+				_ => {}
+			}
+		}
+	}
+	Ok({})
+}
+
 ## What every code's lowering shares: the string constants, the first
-## routine's function index, and whether the module has a heap.
+## routine's function index, whether the module has a heap, and the
+## program's top-level constants.
 Shared : {
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
 	heap : Bool,
+	top_constants : List(TopConstant),
+}
+
+## A wasm global's first value, for a kind's type, before the program's own
+## code sets it.
+zero_of : Kind -> Wasm.Instruction
+zero_of = |kind| match value_type(kind) {
+	F64 => F64Const(0.0)
+	I32 => I32Const(0)
+	_ => I64Const(0)
+}
+
+## The top-level constants of a program (`TopConstant`), each with the kind
+## the program's own code sets in it, from a pass over that code: its sets
+## come before any call, so the kinds there need no signature. A constant
+## holding anything but a number, a string or an array is left out, and a
+## function reading it is refused as a closure. Each that isn't a literal
+## number gets a wasm global, after the heap's.
+top_constants_of : Bytecode.Program, Shared -> List(TopConstant)
+top_constants_of = |program, unknown| {
+	candidates = top_candidates(program)
+	if candidates.is_empty() {
+		return []
+	}
+	guessed = candidates.map(
+		|each| {
+			slot: each.slot,
+			kind: Number,
+			read_as: Global(0),
+		},
+	)
+	first = program.codes.map(
+		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+	)
+	made = context_of(
+		program,
+		{
+			index: program.main,
+			shared: { ..unknown, top_constants: guessed },
+			signatures: first,
+			gathering: True,
+		},
+	)
+	states = match made {
+		Ok({ context, parameters }) =>
+			match states_of(context, parameters) {
+				Ok(found) => found
+				Err(_) => return []
+			}
+		Err(_) => return []
+	}
+	var $found = []
+	# Global 0 is the heap's next address in every module (the runtime's
+	# area is in every memory), so the constants' globals start at 1.
+	var $global = 1
+	for each in candidates {
+		kind = match states.get(each.at) {
+			Ok(Seen(state)) => state.kinds.last() ?? Undefined
+			_ => Undefined
+		}
+		if is_value(kind) and kind != Boolean {
+			match each.literal {
+				Literal(x) => {
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Literal(x),
+					})
+				}
+				Computed => {
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Global($global),
+					})
+					$global = $global + 1
+				}
+			}
+		}
+	}
+	$found
+}
+
+## The slots of the program's own code that may be top-level constants:
+## each set by one `SetBoxed` before the code's first call or jump, written
+## nowhere else in that code, captured by a function, and not a function
+## declaration's. Each with its set's place, and the number it sets when
+## the instruction before is a literal.
+top_candidates : Bytecode.Program -> List(
+	{
+		slot : U64,
+		at : U64,
+		literal : [Literal(F64), Computed],
+	},
+)
+top_candidates = |program| {
+	code = item_at(program.codes, program.main)
+	declared = declarations(code.ops).map(|each| each.slot)
+	var $captured = []
+	var $writes = List.repeat(0, code.frame_size)
+	var $sets = []
+	var $open = True
+	for at in 0..<code.ops.len() {
+		instruction = item_at(code.ops, at)
+		match instruction {
+			MakeClosure({ captures, .. }) => {
+				$captured = $captured.concat(captures)
+			}
+			_ => {}
+		}
+		match slot_written_by(instruction) {
+			Writes(slot) if slot < code.frame_size => {
+				$writes = item_set(
+					$writes,
+					{ index: slot, replacement: item_at($writes, slot) + 1 },
+				)
+			}
+			_ => {}
+		}
+		match instruction {
+			SetBoxed(slot) =>
+				if $open {
+					literal = if at == 0 {
+						Computed
+					} else {
+						match item_at(code.ops, at - 1) {
+							PushNumber(x) => Literal(x)
+							_ => Computed
+						}
+					}
+					$sets = $sets.append({ slot, at, literal })
+				}
+			_ =>
+				if ends_prefix(instruction) {
+					$open = False
+				}
+		}
+	}
+	captured = $captured
+	writes = $writes
+	$sets.keep_if(
+		|each|
+			!declared.contains(each.slot)
+				and captured.contains(each.slot)
+				and item_at(writes, each.slot) == 1,
+	)
+}
+
+## The slot an instruction writes, if it writes one.
+slot_written_by : Bytecode.Op -> [Writes(U64), WritesNone]
+slot_written_by = |instruction| match instruction {
+	SetBoxed(slot) | SetLocal(slot) | StoreLocal(slot) => Writes(slot)
+	NewBox(slot) | CopyBox(slot) => Writes(slot)
+	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
+	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
+	_ => WritesNone
+}
+
+## Whether an instruction ends the run before a code's first call or jump:
+## a call, which may run a function, or any jump, past which a set may not
+## run.
+ends_prefix : Bytecode.Op -> Bool
+ends_prefix = |instruction| match instruction {
+	Call(_) | CallSpread(_) | CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
+	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => True
+	SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) => True
+	IterNext(_) | EnterTry(_) | Throw(_) | Return | Finish => True
+	_ => False
 }
 
 ## The count of a code's parameters, or none for packed ones.
@@ -422,11 +670,19 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	context = {
 		program,
 		code,
-		slots: slot_uses(program, { index, fuel: program.codes.len() }),
+		slots: slot_uses(
+			program,
+			{
+				index,
+				fuel: program.codes.len(),
+				top_slots: shared.top_constants.map(|each| each.slot),
+			},
+		),
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
 		constants: shared.constants,
 		routines: shared.routines,
+		top_constants: shared.top_constants,
 		signatures,
 		signature: item_at(signatures, index),
 		gathering,
@@ -599,7 +855,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	var $locals = []
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
-			HoldsText | HoldsArray => I64
+			HoldsText | HoldsArray | HoldsObject(_) => I64
 			_ => F64
 		}
 		$locals = $locals.append(local)
@@ -639,10 +895,16 @@ declarations = |instructions| {
 	$found
 }
 
-## How the code at `index` uses each slot. A captured box is followed to
-## the code that made the closure, `fuel` codes deep at most.
-slot_uses : Bytecode.Program, { index : U64, fuel : U64 } -> List(SlotUse)
-slot_uses = |program, { index, fuel }| {
+## How the code at `index` uses each slot, `top_slots` the slots of the
+## program's own code that hold top-level constants. A captured box is
+## followed to the code that made the closure, `fuel` codes deep at most.
+slot_uses : Bytecode.Program,
+{
+	index : U64,
+	fuel : U64,
+	top_slots : List(U64),
+} -> List(SlotUse)
+slot_uses = |program, { index, fuel, top_slots }| {
 	code = item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
@@ -650,11 +912,18 @@ slot_uses = |program, { index, fuel }| {
 			$uses = item_set($uses, { index: each.slot, replacement: Known(each.made) })
 		}
 	}
+	if index == program.main {
+		for slot in top_slots {
+			if slot < code.frame_size {
+				$uses = item_set($uses, { index: slot, replacement: Constant(slot) })
+			}
+		}
+	}
 	for entry in code.entry {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel })
+					found = captured_use(program, { index, capture, fuel, top_slots })
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -664,14 +933,15 @@ slot_uses = |program, { index, fuel }| {
 }
 
 ## What a closure's captured box holds: the function its maker's box holds
-## for good, or `Captured`.
+## for good, the top-level constant it holds, or `Captured`.
 captured_use : Bytecode.Program,
 {
 	index : U64,
 	capture : U64,
 	fuel : U64,
+	top_slots : List(U64),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel }| {
+captured_use = |program, { index, capture, fuel, top_slots }| {
 	if fuel == 0 {
 		return Captured
 	}
@@ -681,8 +951,16 @@ captured_use = |program, { index, capture, fuel }| {
 				MakeClosure({ code, captures, .. }) if code == index =>
 					return match captures.get(capture) {
 						Ok(slot) =>
-							match slot_uses(program, { index: maker, fuel: fuel - 1 }).get(slot) {
+							match slot_uses(
+								program,
+								{
+									index: maker,
+									fuel: fuel - 1,
+									top_slots,
+								},
+							).get(slot) {
 								Ok(Known(made)) => Known(made)
+								Ok(Constant(held)) => Constant(held)
 								_ => Captured
 							}
 						Err(_) => Captured
@@ -732,8 +1010,12 @@ states_of = |context, parameters| {
 		if slot < frame {
 			$assigned = item_set($assigned, { index: slot, replacement: True })
 			held = match context.signature.parameters.get(slot) {
-				Ok(Array) => HoldsArray
-				_ => HoldsNumber
+				Ok(kind) =>
+					match holds_of(kind) {
+						Holding(found) => found
+						NotHeld => HoldsNumber
+					}
+				Err(_) => HoldsNumber
 			}
 			$holds = item_set($holds, { index: slot, replacement: held })
 		}
@@ -965,7 +1247,7 @@ run_start = |state, { layout, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Text | Boolean | Array => InLocal
+	Number | Text | Boolean | Array | Object(_) => InLocal
 	_ => Virtual
 }
 
@@ -977,10 +1259,13 @@ kind_said = |kind| match kind {
 	Boolean => "a boolean"
 	Array => "an array"
 	ArrayPush => "an array's `push`"
+	Object(_) => "an object"
 	Function(_) => "a function"
 	Console => "console"
 	Log => "console.log"
 	Undefined => "undefined"
+	MathObject => "Math"
+	MathMethod(name) => "`Math.${name}`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -989,7 +1274,7 @@ kind_said = |kind| match kind {
 depth_local : Low, { depth : U64, kind : Kind } -> U64
 depth_local = |low, { depth, kind }| match kind {
 	Boolean => low.frame + 3 + 2 * depth
-	Text | Array => low.texts + 1 + depth
+	Text | Array | Object(_) => low.texts + 1 + depth
 	_ => low.frame + 2 + 2 * depth
 }
 
@@ -1137,25 +1422,57 @@ slot_use = |context, slot| context.slots.get(slot) ?? Plain
 is_assigned : Low, U64 -> Bool
 is_assigned = |low, slot| low.assigned.get(slot) ?? False
 
-## A read of a slot: a plain variable's value, or the function a box holds.
+## A read of a slot: a plain variable's value, a top-level constant's, or
+## the function a box holds.
 slot_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_read = |context, { low, slot }| match slot_use(context, slot) {
-	Plain =>
-		if is_assigned(low, slot) {
-			kind = match held_by(low, slot) {
-				HoldsText => Text
-				HoldsArray => Array
-				_ => Number
-			}
-			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
-		} else {
-			Err("a variable read where it may not be assigned yet")
+	Plain => plain_read(low, slot)
+	Constant(_) if context.is_main => plain_read(low, slot)
+	Constant(held) => {
+		constant = top_constant(context, held)
+		code = match constant.read_as {
+			Literal(x) => [F64Const(x)]
+			Global(index) => [GlobalGet(index)]
 		}
+		Ok(push(low, { kind: constant.kind, instructions: code }))
+	}
 	Known(made) => Ok(push(low, { kind: Function(made), instructions: [] }))
 	Captured => Err("a variable a closure captures")
 }
 
-## A write of the top value to a slot, kept on the stack when `keep`.
+## A plain variable's value, where it is certainly assigned.
+plain_read : Low, U64 -> Try(Low, Str)
+plain_read = |low, slot|
+	if is_assigned(low, slot) {
+		kind = match held_by(low, slot) {
+			HoldsText => Text
+			HoldsArray => Array
+			HoldsObject(shape) => Object(shape)
+			_ => Number
+		}
+		Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
+	} else {
+		Err("a variable read where it may not be assigned yet")
+	}
+
+## The top-level constant the program's own code keeps in `slot`.
+top_constant : Context, U64 -> TopConstant
+top_constant = |context, slot|
+	context.top_constants.find_first(|each| each.slot == slot)
+		?? crash "Lower.top_constant: a constant's slot is one of top_constants"
+
+## How a code uses a slot it writes: a top-level constant is a plain
+## variable in the program's own code, which sets it, and refused as a
+## closure's in a function, which may not.
+written_use : Context, U64 -> SlotUse
+written_use = |context, slot| match slot_use(context, slot) {
+	Constant(_) if context.is_main => Plain
+	Constant(_) => Captured
+	other => other
+}
+
+## A write of the top value to a slot, kept on the stack when `keep`; a
+## top-level constant's value is set in its global too.
 slot_written : Context,
 {
 	low : Low,
@@ -1163,13 +1480,36 @@ slot_written : Context,
 	keep : Bool,
 } -> Try(Low, Str)
 slot_written = |context, { low, slot, keep }| {
+	written = variable_written(context, { low, slot, keep })?
+	match slot_use(context, slot) {
+		Constant(held) if context.is_main =>
+			match top_constant(context, held).read_as {
+				Global(index) => Ok({
+					..written,
+					out: written.out.concat([LocalGet(slot), GlobalSet(index)]),
+				})
+				Literal(_) => Ok(written)
+			}
+		_ => Ok(written)
+	}
+}
+
+## A write of the top value to a variable's slot, kept on the stack when
+## `keep`.
+variable_written : Context,
+{
+	low : Low,
+	slot : U64,
+	keep : Bool,
+} -> Try(Low, Str)
+variable_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
-	match (slot_use(context, slot), kind) {
-		(Plain, Number) | (Plain, Text) | (Plain, Array) => {
+	match (written_use(context, slot), kind) {
+		(Plain, Number) | (Plain, Text) | (Plain, Array) | (Plain, Object(_)) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
-				NotHeld => crash "Lower.slot_written: a number, a string or an array is held"
+				NotHeld => crash "Lower.slot_written: a value of these kinds is held"
 			}
 			had = held_by(taken.low, slot)
 			if had != Unset and had != held {
@@ -1188,13 +1528,13 @@ slot_written = |context, { low, slot, keep }| {
 		(Known(made), Function(written)) if made == written and !keep =>
 			Ok(with_assigned(taken.low, { slot, assigned: True }))
 		(Known(_), _) => Err("a function declaration's name assigned")
-		(Captured, _) => Err("a variable a closure captures")
+		(Constant(_), _) | (Captured, _) => Err("a variable a closure captures")
 	}
 }
 
 ## A plain variable a `++`, `--` or `+=` changes, or why it can't be.
 changed_slot : Context, { low : Low, slot : U64 } -> Try(U64, Str)
-changed_slot = |context, { low, slot }| match slot_use(context, slot) {
+changed_slot = |context, { low, slot }| match written_use(context, slot) {
 	Plain =>
 		if is_assigned(low, slot) {
 			Ok(slot)
@@ -1202,7 +1542,7 @@ changed_slot = |context, { low, slot }| match slot_use(context, slot) {
 			Err("a variable updated where it may not be assigned yet")
 		}
 	Known(_) => Err("a function declaration's name updated")
-	Captured => Err("a variable a closure captures")
+	Constant(_) | Captured => Err("a variable a closure captures")
 }
 
 ## `++` or `--` of a plain variable, the value it answers left.
@@ -1217,6 +1557,7 @@ update_slot = |context, { low, slot, step }| {
 	match held_by(low, changed) {
 		HoldsText => return Err("`++` or `--` of a string")
 		HoldsArray => return Err("`++` or `--` of an array")
+		HoldsObject(_) => return Err("`++` or `--` of an object")
 		_ => {}
 	}
 	code = match step.fixity {
@@ -1262,6 +1603,7 @@ slot_sum = |context, { low, slot }| {
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
 		(HoldsArray, _) => Err("`+=` to an array")
+		(HoldsObject(_), _) => Err("`+=` to an object")
 		(_, Text) => Err(mixed_slot)
 		(_, Number) => Ok(
 			push(
@@ -1300,8 +1642,8 @@ test_instructions = |frame, { kind, falsy }| {
 			I32Ne,
 		]
 		Boolean => []
-		# An array is always truthy.
-		Array => [Drop, I32Const(1)]
+		# An array and an object are always truthy.
+		Array | Object(_) => [Drop, I32Const(1)]
 		other => return Err("a test of ${kind_said(other)}")
 	}
 	if falsy {
@@ -1457,8 +1799,8 @@ binary_lowered = |low, operator| {
 				} else {
 					[equal, I32Eqz]
 				}
-				# Two arrays are the same when they are one array.
-				(Array, Array) => if same {
+				# Two arrays or two objects are the same when they are one.
+				(Array, Array) | (Object(_), Object(_)) => if same {
 					[I64Eq]
 				} else {
 					[I64Ne]
@@ -1481,19 +1823,23 @@ binary_lowered = |low, operator| {
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
 is_value : Kind -> Bool
 is_value = |kind| match kind {
-	Number | Text | Boolean | Array => True
+	Number | Text | Boolean | Array | Object(_) => True
 	_ => False
 }
 
 ## A string constant's boxed bits.
 text_bits : Context, Str -> I64
-text_bits = |context, text| {
+text_bits = |context, text| Strings.boxed_bits(text_address(context, text))
+
+## A string constant's address.
+text_address : Context, Str -> U64
+text_address = |context, text| {
 	for each in context.constants {
 		if each.text == text {
-			return Strings.boxed_bits(each.at)
+			return each.at
 		}
 	}
-	crash "Lower.text_bits: every text the program pushes is a constant"
+	crash "Lower.text_address: every text the program pushes and every key it writes is a constant"
 }
 
 ## One instruction at a place that isn't a jump, lowered onto the run.
@@ -1523,6 +1869,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Number, instructions: code }))
 			}
 			Ok({ kind: Array, .. }) => Err("the property `${name}` of an array")
+			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
 			_ => Err("an object")
 		}
 	PushBoolean(truth) => {
@@ -1572,6 +1919,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	UpdateBoxed({ slot, step, .. }) => update_slot(context, { low, slot, step })
 	AppendLocal({ slot, .. }) => slot_sum(context, { low, slot })
 	LoadBuiltin(0) => Ok(push(low, { kind: Console, instructions: [] }))
+	LoadBuiltin(1) => Ok(push(low, { kind: MathObject, instructions: [] }))
 	LoadBuiltin(6) => Ok(push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }))
 	LoadBuiltin(7) => Ok(push(low, { kind: Number, instructions: [F64Const(1.0 / 0.0)] }))
 	LoadBuiltin(place) => {
@@ -1590,11 +1938,19 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				push(low, { kind: ArrayPush, instructions: [] }),
 			)
 			Ok({ kind: Array, .. }) => Err("the method `${name}` of an array")
+			Ok({ kind: MathObject, .. }) =>
+				if Math.is_compiled(name) {
+					Ok(push(low, { kind: MathMethod(name), instructions: [] }))
+				} else {
+					Err("the method `Math.${name}`")
+				}
 			_ => Err("the method `${name}`")
 		}
 	CallMethod({ name, site }) =>
 		if name == "push" {
 			push_lowered(low, site.count)
+		} else if is_math_call(low, site.count) {
+			math_lowered(low, { name, count: site.count })
 		} else {
 			log_values({ low, name, count: site.count })
 		}
@@ -1612,7 +1968,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
-		} else if !captures.all(|slot| is_known(slot_use(context, slot))) {
+		} else if !captures.all(|slot| is_fixed(slot_use(context, slot))) {
 			Err("a closure, a function that captures a variable")
 		} else {
 			Ok(push(low, { kind: Function(code), instructions: [] }))
@@ -1625,7 +1981,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			taken = operands(low, 1)
 			returned = taken.kinds.first() ?? Undefined
 			match returned {
-				Number | Boolean | Array | Undefined =>
+				Number | Boolean | Array | Object(_) | Undefined =>
 					if context.gathering or returned == context.signature.result {
 						Ok({ ..taken.low, out: taken.low.out.append(Return) })
 					} else {
@@ -1641,8 +1997,16 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
 	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
-	NewObject | SetField(_) | SpreadFields(_) => Err("an object")
-	SetProperty(_, _) | UpdateProperty(_) => Err("an object")
+	NewObject => Ok(
+		push(
+			low,
+			{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
+		),
+	)
+	SetField(key) => field_set(context, { low, key })
+	SpreadFields(_) => Err("an object spread `{...}`")
+	SetProperty(key, _) => property_written(low, key)
+	UpdateProperty({ key, step }) => property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(count) => array_made(low, count)
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
@@ -1695,10 +2059,11 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	_ => Err("an instruction the lowering doesn't take yet")
 }
 
-## Whether a slot's box holds a function declaration for good.
-is_known : SlotUse -> Bool
-is_known = |slot_kind| match slot_kind {
-	Known(_) => True
+## Whether a slot's box holds a function declaration or a top-level
+## constant for good.
+is_fixed : SlotUse -> Bool
+is_fixed = |slot_kind| match slot_kind {
+	Known(_) | Constant(_) => True
 	_ => False
 }
 
@@ -1737,7 +2102,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Array => {}
+			Number | Array | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -1786,6 +2151,34 @@ array_made = |low, count| {
 	Ok(push(rest, { kind: Array, instructions: [LocalGet(ready.texts)] }))
 }
 
+## Whether the method a call of `count` arguments calls is one of Math's.
+is_math_call : Low, U64 -> Bool
+is_math_call = |low, count| {
+	size = low.stack_entries.len()
+	if size < count + 1 {
+		return False
+	}
+	match low.stack_entries.get(size - 1 - count) {
+		Ok({ kind: MathMethod(_), .. }) => True
+		_ => False
+	}
+}
+
+## A call of one of Math's methods on `count` numbers, `Math` and the
+## method under them (wasm/roc/Math.roc).
+math_lowered : Low, { name : Str, count : U64 } -> Try(Low, Str)
+math_lowered = |low, { name, count }| {
+	taken = operands(low, count)
+	for kind in taken.kinds {
+		if kind != Number {
+			return Err("`Math.${name}` of ${kind_said(kind)}")
+		}
+	}
+	code = Math.instructions(name, count)?
+	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
+	Ok(push(rest, { kind: Number, instructions: code }))
+}
+
 ## An array's `push` of one number: its new length.
 push_lowered : Low, U64 -> Try(Low, Str)
 push_lowered = |low, count| {
@@ -1801,6 +2194,182 @@ push_lowered = |low, count| {
 		[Array, ArrayPush, other] => Err("a `push` of ${kind_said(other)}")
 		_ => Err("the method `push` of a value but an array")
 	}
+}
+
+## The function index of an object routine (wasm/roc/Objects.roc), past the
+## strings' and the arrays'.
+objects_routine : Low, U64 -> U64
+objects_routine = |
+	low,
+	number,
+| low.routines + Strings.routines_count + Arrays.routines_count + number
+
+## What an object's field holds for a value of a kind, or the refusal of a
+## kind no field holds.
+field_of_kind : Kind -> Try(Objects.Field, Str)
+field_of_kind = |kind| match kind {
+	Number => Ok(Number)
+	Boolean => Ok(Boolean)
+	Text => Ok(Text)
+	Array => Ok(Array)
+	Object(shape) => Ok(Object(shape))
+	other => Err("an object's field holding ${kind_said(other)}")
+}
+
+## The kind of the value a field holds.
+kind_of_field : Objects.Field -> Kind
+kind_of_field = |field| match field {
+	Number => Number
+	Boolean => Boolean
+	Text => Text
+	Array => Array
+	Object(shape) => Object(shape)
+}
+
+## A refusal of a field written with a value of another kind than its own.
+field_mixed : {
+	key : Str,
+	had : Objects.Field,
+	given : Kind,
+} -> Str
+field_mixed = |{ key, had, given }|
+	"the field `${key}` holding ${kind_said(kind_of_field(had))} and ${kind_said(given)}"
+
+## An object literal's field `key: value`, the value on top and the object
+## under it: a key new to the literal added at the next entry, and the
+## object's kind its shape with the key; a key written twice keeps its
+## first entry, as node keeps it.
+field_set : Context, { low : Low, key : Str } -> Try(Low, Str)
+field_set = |context, { low, key }| {
+	if !Objects.is_name(key) {
+		return Err("an object's key `${key}`, which isn't a name")
+	}
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 2).kind {
+		Object(found) => found
+		_ => crash "Lower.field_set: a literal's object under its value"
+	}
+	given = item_at(ready.stack_entries, size - 1).kind
+	field = field_of_kind(given)?
+	object_instructions = read_instructions(ready, size - 2)
+	value_instructions = read_instructions(ready, size - 1)
+	(code, made) = match Objects.field_of(shape, key) {
+		Ok(found) if found.field == field => {
+			stored = { object_instructions, value_instructions, slot: found.slot, field }
+			(Objects.store_instructions(stored), shape)
+		}
+		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
+		Err(Missing) => {
+			added = {
+				object_instructions,
+				value_instructions,
+				slot: Objects.fields_of(shape).len(),
+				field,
+				key_at: text_address(context, key),
+				grow: objects_routine(ready, Objects.grow_routine),
+			}
+			(Objects.added_instructions(added), Objects.shape_with(shape, { key, field }))
+		}
+	}
+	object_entry_made = { kind: Object(made), held: InLocal }
+	stack = ready.stack_entries.take_first(size - 2).append(object_entry_made)
+	Ok({
+		..ready,
+		stack_entries: stack,
+		out: ready.out.concat(code),
+	})
+}
+
+## The entry of `key` in an object of `shape`, or the refusal of a key its
+## literal didn't write.
+object_entry : { shape : Str, key : Str } -> Try({ slot : U64, field : Objects.Field }, Str)
+object_entry = |{ shape, key }| match Objects.field_of(shape, key) {
+	Ok(found) => Ok(found)
+	Err(Missing) => Err("the property `${key}`, which the object's literal doesn't write")
+}
+
+## `o.k` of the object on top: its entry's value, read where its key is.
+property_read : Low, { shape : Str, key : Str } -> Try(Low, Str)
+property_read = |low, { shape, key }| {
+	found = object_entry({ shape, key })?
+	taken = operands(low, 1)
+	loaded = Objects.load_instructions(found)
+	Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: loaded }))
+}
+
+## `o.k = v`, the value on top and the object under it: the value stored in
+## the key's entry, and left. A key the object lacks would change its shape,
+## so it is refused.
+property_written : Low, Str -> Try(Low, Str)
+property_written = |low, key| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 2).kind {
+		Object(found) => found
+		other => return Err("the property `${key}` set on ${kind_said(other)}")
+	}
+	found = match Objects.field_of(shape, key) {
+		Ok(entry) => entry
+		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
+	}
+	given = item_at(ready.stack_entries, size - 1).kind
+	if field_of_kind(given)? != found.field {
+		return Err(field_mixed({ key, had: found.field, given }))
+	}
+	value_instructions = read_instructions(ready, size - 1)
+	stored = Objects.store_instructions({
+		object_instructions: read_instructions(ready, size - 2),
+		value_instructions,
+		slot: found.slot,
+		field: found.field,
+	})
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2),
+		out: ready.out.concat(stored),
+	}
+	Ok(push(rest, { kind: given, instructions: value_instructions }))
+}
+
+## `o.k++` and its kin of the object on top, a number's field: the number
+## read, stepped and stored, the old one left (postfix) or the new one
+## (prefix), through the first scratch `f64`.
+property_updated : Low, { key : Str, step : Bytecode.Update } -> Try(Low, Str)
+property_updated = |low, { key, step }| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	shape = match item_at(ready.stack_entries, size - 1).kind {
+		Object(found) => found
+		other => return Err("`++` or `--` of the property `${key}` of ${kind_said(other)}")
+	}
+	found = object_entry({ shape, key })?
+	if found.field != Number {
+		return Err("`++` or `--` of the field `${key}`, which isn't a number")
+	}
+	object_instructions = read_instructions(ready, size - 1)
+	old = ready.frame
+	stepped = [LocalGet(old), F64Const(step.delta), F64Add]
+	value_instructions = object_instructions
+		.concat(Objects.load_instructions(found))
+		.append(LocalTee(old))
+		.concat(stepped.drop_first(1))
+	stored = Objects.store_instructions({
+		object_instructions,
+		value_instructions,
+		slot: found.slot,
+		field: Number,
+	})
+	answer = match step.fixity {
+		Postfix => [LocalGet(old)]
+		Prefix => stepped
+	}
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 1),
+		out: ready.out.concat(stored),
+	}
+	Ok(push(rest, { kind: Number, instructions: answer }))
 }
 
 ## `console.log` of `count` numbers and strings: each but the last written
@@ -1993,25 +2562,76 @@ expect {
 	said == "refused: `<` of a string (code 0, instruction 4)"
 }
 
-# A program has the runtime's 21 routines after its codes, a memory
+# A program has the runtime's 23 routines after its codes (the strings'
+# 7, the arrays' 5, the objects' 2 and the printing's 9), a memory
 # exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 22 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 24 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
-# An object is refused.
+# An object literal compiles, its fields read, written and stepped, and so
+# does an object passed to a function and returned.
 expect {
-	said = Lower.refusal_text("let o = {}; console.log(1);")
-	said == "refused: an object (code 0, instruction 0)"
+	src = [
+		"function f(o) { o.n += o.a.length; o.n++; return o; }",
+		"const o = { n: 1, a: [2], s: \"x\", ok: true, p: { q: 3 } };",
+		"if (f(o) === o && o.ok) console.log(o.n, o.s, o.p.q);",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A function that reads a variable around it is refused at the read.
+# A key the literal didn't write is refused where it is added.
+expect {
+	said = Lower.refusal_text("const o = { a: 1 }; o.b = 2; console.log(o.a);")
+	said.starts_with("refused: the key `b` added to an object after its literal (code 0, ")
+}
+
+# A function that reads a top-level variable nothing changes compiles.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f());"
+	Lower.refusal_text(src) == "compiled"
+}
+
+# A function that changes a top-level variable is refused at the write.
+expect {
+	src = "let k = 1; function f() { k = k + 1; return k; } console.log(f());"
+	said = Lower.refusal_text(src)
+	said.starts_with("refused: a variable a closure captures (code 0, ")
+}
+
+# A top-level variable set again after a call is no constant, and a
+# function reading it is refused.
+expect {
+	src = "let k = 1; function f() { return k; } console.log(f()); k = 2; console.log(f());"
 	Lower.refusal_text(src) == "refused: a variable a closure captures (code 0, instruction 0)"
+}
+
+# A literal constant is a constant in the function that reads it, and a
+# computed one a wasm global the program's own code sets.
+expect {
+	src = "const A = 4; const B = A * 2; function f() { return A + B; } console.log(f());"
+	made = Lower.module_of(src) ?? crash "a module"
+	reader = made.functions.first() ?? crash "a function"
+	reads = reader.instructions.keep_if(
+		|each|
+			match each {
+				F64Const(x) => x == 4.0
+				GlobalGet(1) => True
+				_ => False
+			},
+	)
+	made.globals.len() == 2 and reads.len() == 2
+}
+
+# Math's floor, min and fround compile; its `random` is refused by name.
+expect {
+	src = "console.log(Math.floor(2.5), Math.min(1, 2, 3), Math.fround(0.1));"
+	random = Lower.refusal_text("console.log(Math.random());")
+	wanted = "refused: the method `Math.random` ("
+	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
 # `undefined` held in a variable, here a declaration's with no value, is
@@ -2046,7 +2666,7 @@ expect {
 
 # The module for `console.log(-0)`: WASI's one import, main as function 1,
 # its body the constant, its negation set into depth 2's local and read
-# back for the runtime's print_number, function 2 + 12 + 1; one memory, and the
+# back for the runtime's print_number, function 2 + 14 + 1; one memory, and the
 # runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -2056,7 +2676,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(15),
+		Call(17),
 		Return,
 	]
 	held = {

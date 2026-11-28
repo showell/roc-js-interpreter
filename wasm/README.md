@@ -81,16 +81,32 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a template literal, `null`, an object, an array of anything but numbers, a closure,
-  a `try` and the rest are refused at compile time, naming the construct,
-  its code and its instruction. **Arrays of numbers** (roc/Arrays.roc):
+  a template literal, `null`, an array of anything but numbers, a closure
+  over a variable that changes, a `try` and the rest are refused at compile
+  time, naming the construct, its code and its instruction. **A top-level
+  variable that functions read and nothing changes** (Lower.roc's
+  `TopConstant`: set once, before the program's first call or jump, and
+  written nowhere else) is compiled: the program's own code keeps it in its
+  local, and a function reads it as an `f64.const` when the program wrote a
+  number literal, else from a wasm global the program's code sets beside
+  its local. A function that writes one, or a variable set again after a
+  call, is still refused. **`Math`** (roc/Math.roc): `floor`, `ceil`,
+  `trunc`, `abs`, `sqrt`, `fround` and `min` and `max` of any count, each
+  one or two wasm instructions exact to JavaScript at every edge; its other
+  methods are refused by name. **Arrays of numbers** (roc/Arrays.roc):
   literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`, a test and
   `===`; an array passes to a function and returns from one. Each code's
   signature, its parameters' and result's kinds, is gathered by passes over
   every code until none changes, and the last lowering holds every call and
-  return to it: a parameter is a number or an array, a result a number, a
-  boolean, an array or `undefined` (a function with no `return`). A string
-  passed to a function or returned is still refused.
+  return to it: a parameter is a number, an array or an object, a result a
+  number, a boolean, an array, an object or `undefined` (a function with no
+  `return`). A string passed to a function or returned is still refused.
+  **Plain objects** (roc/Objects.roc): literals with names as keys whose
+  values are numbers, booleans, strings, arrays of numbers and objects;
+  `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
+  object passed to a function and returned, `===` and a test. A key added
+  after the literal, a computed key `o[k]`, a method, a spread, printing an
+  object and a class are refused by name.
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
   `List(Wasm.Instruction)`. It lays out the constants and holds seven
@@ -125,6 +141,14 @@ supervision.
   `push` (a full array copied to twice its room). An index outside the
   array traps: node's `undefined` and holes have no place in an array of
   numbers, so a run that would see one stops rather than print a wrong value.
+- **[roc/Objects.roc](roc/Objects.roc)** is the runtime's plain objects,
+  js-x86's layout exactly: the heap's header (kind 4, Object), the record
+  of five words (the count of keys, the capacity, the entries' address, the
+  table's address and the count it covers), then room for 4 entries of 16
+  bytes, a key's address and a NaN-boxed value; a boxed object has the tag
+  0xFFFC. Its routines are `new` and `grow` (the entries copied to an
+  Entries block of twice the capacity, as js-x86's `runtime_set_property`
+  grows them). Below, "Values", says why no key is looked up as it runs.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   "<program>"`: the program's module as hex, as js-x86 prints its
   executable (Roc's default platform writes only stdout), or a line
@@ -155,7 +179,9 @@ supervision.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
   on the programs long enough to time, among them the race candidate
   [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
-  at about a second of node's CPU. Timings are the orchestrator's to run.
+  at about a second of node's CPU, and the fourteen race,
+  x86/fourteen/fourteen.js, at `rounds=` (300 unset). Timings are the
+  orchestrator's to run.
 
 ## Values
 
@@ -186,6 +212,19 @@ bytes and counts each that starts a character, and one more for each that
 starts four (a surrogate pair), so any text compiles. A walk per
 `.length` is O(n); a second word holding the count is for a lane that
 needs it, and would part from js-x86's layout.
+
+**An object's kind is its shape**: the keys its literal writes, in order,
+and what each holds (Objects.roc spells it as a text, so kinds compare by
+`==`). So every key a program reads or writes has its entry known before
+the module is made: `o.k` is two loads, the entries' address and the
+value, at the place js-x86's FieldSlots guesses for a literal's key and
+tests in line. Here the kind makes the test needless. A key the literal
+didn't write would change the shape, and is refused; so is a variable that
+holds objects of two shapes. With no lookup as the program runs, no string
+needs js-x86's hash word, and no object its table: the table's two words
+stay 0, as a js-x86 object's do until its first lookup. Dictionaries
+(bank's accounts, keyed by a string made as it runs) are what would need
+both, a lane of their own.
 
 **Memory is a bump allocator with no collector yet.** The constants are
 in the data segment from address 8 (0 is never a string), each 8-aligned;
@@ -228,10 +267,21 @@ must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
 0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, `.length` of text that isn't ASCII, the empty string, printing
-strings and numbers mixed, and a string grown past many pages of memory.
-Each program in [tests/refused/](tests/refused/) names in its first line,
+strings and numbers mixed, and a string grown past many pages of memory; top-level constants read in
+functions (numbers, a string, an array pushed to through its const, a
+const shadowed by a parameter), and Math's methods at their edges (±0.5,
+-0, the infinities, NaN, numbers about 2^52 and 2^53, min and max with NaN
+and ±0, fround's ties); objects: literals of each kind of field, a key
+written twice, writes, `+=` and `++` of fields, objects through functions
+and `===`, an object of 19 keys whose entries grow past 4, 8 and 16,
+nested objects, and SAT's `push_watch` on a state object of arrays. Each
+program in [tests/refused/](tests/refused/) names in its first line,
 `// refused: <text>`, the refusal it must come to (a variable holding a
-number and a string, an object, a closure).
+number and a string, a closure over a variable that changes, a constant a
+function reads before it is set, `Math.random`, and for objects a key
+added, a key missing, a computed key, a method, printing, a spread, two
+shapes in one variable, a field given two kinds, a class). Then it holds
+the fourteen race, x86/fourteen/fourteen.js, at 2 rounds to node.
 
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n

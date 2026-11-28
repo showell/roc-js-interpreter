@@ -254,6 +254,10 @@ Wasm :: [].{
 		F64ConvertI64U,
 		I64ReinterpretF64,
 		F64ReinterpretI64,
+		# f64 to f32 and back, IEEE's rounding to nearest, ties to even
+		# (JavaScript's `Math.fround` is the two in turn).
+		F32DemoteF64,
+		F64PromoteF32,
 		# The saturating truncations.
 		I32TruncSatF64S,
 		I32TruncSatF64U,
@@ -648,6 +652,8 @@ Wasm :: [].{
 	expect instruction_hex(F64ConvertI64U) == "ba"
 	expect instruction_hex(I64ReinterpretF64) == "bd"
 	expect instruction_hex(F64ReinterpretI64) == "bf"
+	expect instruction_hex(F32DemoteF64) == "b6"
+	expect instruction_hex(F64PromoteF32) == "bb"
 
 	# The saturating truncations: the prefix 0xFC, then the operation's
 	# number as an unsigned LEB128.
@@ -1100,6 +1106,8 @@ append_instruction = |out, instruction|
 		F64ConvertI64U => out.append(0xBA)
 		I64ReinterpretF64 => out.append(0xBD)
 		F64ReinterpretI64 => out.append(0xBF)
+		F32DemoteF64 => out.append(0xB6)
+		F64PromoteF32 => out.append(0xBB)
 		I32TruncSatF64S => append_unsigned(out.append(extension_prefix), 2)
 		I32TruncSatF64U => append_unsigned(out.append(extension_prefix), 3)
 		I64TruncSatF64S => append_unsigned(out.append(extension_prefix), 6)

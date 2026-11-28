@@ -84,10 +84,10 @@ const EXPECTS = {
   {root = "js/roc/JsDump.roc", count = 11}, -- held: additive
   {root = "js/roc/JsVm.roc", count = 20}, -- held: additive
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
-  {root = "wasm/roc/FibonacciRemainder.roc", count = 172}, -- held: additive
-  {root = "wasm/roc/Hello.roc", count = 166}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 217}, -- held: additive
-  {root = "wasm/roc/WasmStructure.roc", count = 188}, -- held: additive
+  {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
+  {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
+  {root = "wasm/roc/JsToWasm.roc", count = 237}, -- held: additive
+  {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 
 const board = {lines = {}, failed = 0}
