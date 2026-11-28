@@ -16,10 +16,47 @@
 -- compiles and runs nothing else; the counts are cost.shale's
 -- (`counted=1 remarks=1`). A kernel with no golden fails, and so does a
 -- golden with no kernel.
+--
+-- **The facts beside the remarks.** For each kernel of FACTS it also prints
+-- `js-x86 "<kernel>" facts`, the lowering's analysis (x86/roc/Facts.roc's
+-- `text_of`: the kinds at every reached place, the skipped and fused
+-- places, the cells, the versioned loops, the loop plans and shapes), held
+-- to x86/kernels/<kernel>.facts the same way, so a change that loses a fact
+-- (a versioned loop, an `Integer` slot) shows as a diff of facts before any
+-- assembly. A `.facts` golden of a kernel not in FACTS fails. The facts are
+-- the remarks' sibling, in the same tier and the same build: both are what
+-- the compiler knew, and neither changes a byte of the executable.
 
 use("./executables.shale")
 
 const WHO = "x86/remarks.shale"
+
+-- The kernels whose facts are held: the four SAT kernels, a counted walk
+-- and a loop over an array of numbers.
+const FACTS = {"sat_backtrack", "sat_push", "sat_redundant", "sat_watch", "sum_array", "walk"}
+
+-- `made`'s text held to `golden` (or written to it, with `freeze`): a line
+-- of how it went, or a stop naming the first line that differs.
+function held_text(golden, made, freeze, what, p)
+  local n = #lines(trim(made))
+  if trim(made) == "" then n = 0 end
+  if freeze then
+    replace(golden, made)
+    print("froze " .. golden .. ": " .. n .. " " .. what)
+    return nil
+  end
+  if not exists(golden) then fail(WHO .. ": no golden " .. golden .. " (freeze=1 writes it)") end
+  local want = read(golden)
+  if want ~= made then
+    local got_lines = lines(made)
+    local want_lines = lines(want)
+    local at = 1
+    while at <= #got_lines and at <= #want_lines and got_lines[at] == want_lines[at] do at = at + 1 end
+    fail(WHO .. ": " .. p .. "'s " .. what .. " are not its golden's, from line " .. at .. ":\n  golden: " .. get(want_lines, at, "(none)") .. "\n  now:    " .. get(got_lines, at, "(none)"))
+  end
+  print("PASS " .. golden .. ": " .. n .. " " .. what)
+  return nil
+end
 
 function main()
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
@@ -32,27 +69,25 @@ function main()
     push(held, golden)
     local made = driver_run(exe, read(p), "remarks")
     if made.code ~= 0 then fail(WHO .. ": js-x86 " .. p .. " remarks exited " .. made.code .. ": " .. trim(made.out)) end
-    local n = #lines(trim(made.out))
-    if trim(made.out) == "" then n = 0 end
-    if freeze then
-      replace(golden, made.out)
-      print("froze " .. golden .. ": " .. n .. " remarks")
-    else
-      if not exists(golden) then fail(WHO .. ": no golden " .. golden .. " (freeze=1 writes it)") end
-      local want = read(golden)
-      if want ~= made.out then
-        local got_lines = lines(made.out)
-        local want_lines = lines(want)
-        local at = 1
-        while at <= #got_lines and at <= #want_lines and got_lines[at] == want_lines[at] do at = at + 1 end
-        fail(WHO .. ": " .. p .. "'s remarks are not its golden's, from line " .. at .. ":\n  golden: " .. get(want_lines, at, "(none)") .. "\n  now:    " .. get(got_lines, at, "(none)"))
-      end
-      print("PASS " .. golden .. ": " .. n .. " remarks")
+    held_text(golden, made.out, freeze, "remarks", p)
+    local name = basename(sub(p, 1, #p - 3))
+    if has_item(FACTS, name) then
+      local facts_golden = sub(p, 1, #p - 3) .. ".facts"
+      push(held, facts_golden)
+      local facts = driver_run(exe, read(p), "facts")
+      if facts.code ~= 0 then fail(WHO .. ": js-x86 " .. p .. " facts exited " .. facts.code .. ": " .. trim(facts.out)) end
+      held_text(facts_golden, facts.out, freeze, "facts", p)
     end
     yield()
   end
+  for name in FACTS do
+    if not exists("x86/kernels/" .. name .. ".js") then fail(WHO .. ": FACTS names " .. name .. ", which is no kernel") end
+  end
   for g in glob("x86/kernels/*.remarks") do
     if not has_item(held, g) then fail(WHO .. ": " .. g .. " is a golden with no kernel") end
+  end
+  for g in glob("x86/kernels/*.facts") do
+    if not has_item(held, g) then fail(WHO .. ": " .. g .. " is a facts golden of no kernel in FACTS") end
   end
   if freeze then
     print("remarks: " .. #kernels .. " goldens written")
