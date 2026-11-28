@@ -149,6 +149,9 @@ Wasm :: [].{
 		I32Store8(Wasm.MemoryArgument),
 		MemorySize,
 		MemoryGrow,
+		# `memory.copy` (bulk memory, which node runs): the destination, the
+		# source and the count of bytes, on the stack in that order.
+		MemoryCopy,
 		# Constants.
 		I32Const(I32),
 		I64Const(I64),
@@ -653,6 +656,10 @@ Wasm :: [].{
 	expect instruction_hex(I64TruncSatF64S) == "fc 06"
 	expect instruction_hex(I64TruncSatF64U) == "fc 07"
 
+	# `memory.copy` is the prefix's operation 10, then the two memories'
+	# indexes, both memory 0.
+	expect instruction_hex(MemoryCopy) == "fc 0a 00 00"
+
 	# A code entry: its size, its locals one group each, its body and `end`.
 	expect {
 		function = {
@@ -1097,6 +1104,7 @@ append_instruction = |out, instruction|
 		I32TruncSatF64U => append_unsigned(out.append(extension_prefix), 3)
 		I64TruncSatF64S => append_unsigned(out.append(extension_prefix), 6)
 		I64TruncSatF64U => append_unsigned(out.append(extension_prefix), 7)
+		MemoryCopy => append_unsigned(out.append(extension_prefix), 10).append(0x00).append(0x00)
 	}
 
 ## The lowercase hex digit of a nibble, below 16.
