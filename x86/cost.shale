@@ -794,6 +794,142 @@ function top_rows(by, total, top)
   return out
 end
 
+-- ── Another compiler's executable, counted one instruction at a time ─────
+
+const WANT_STEPPED = "x86: another compiler's executable, counted one instruction at a time by x86/stepcount.c"
+
+-- `n` in hex, lower case, no prefix.
+function hex_of(n)
+  local digits = "0123456789abcdef"
+  if n == 0 then return "0" end
+  local out = ""
+  while n > 0 do
+    out = sub(digits, n % 16 + 1, n % 16 + 1) .. out
+    n = n // 16
+  end
+  return out
+end
+
+-- x86/stepcount.c built under the build mount: its path.
+function stepcount_exe()
+  local dir = executables_dir() .. "/cost"
+  mkdir(dir)
+  local exe = dir .. "/stepcount"
+  must(run({"gcc", "-O2", "-Wall", "-Werror", "-o", real(dir) .. "/stepcount", "x86/stepcount.c"}, {timeout_ms = 60000, tail = 20}))
+  return exe
+end
+
+-- Each address that ran, symbolized by the executable's line tables (its
+-- debug info), inlined frames included: `{at = {inner, file, line, outer}}`,
+-- `inner` the innermost function's name, `file` and `line` its place, and
+-- `outer` the function the code was compiled into.
+function symbolized(exe, addresses, base)
+  local r = run({"llvm-addr2line-18", "-e", real(exe), "-f", "-i", "-a"}, {timeout_ms = 300000, whole = 400000000, stdin = join(addresses, "\n") .. "\n", want = WANT_OBJDUMP})
+  if r.code ~= 0 then fail(WHO .. ": llvm-addr2line exited " .. r.code .. ": " .. sub(r.out, 1, 400)) end
+  local out = {}
+  local at = ""
+  local frames = {}
+  local ls = lines(r.out)
+  local n = 1
+  while n <= #ls do
+    local l = ls[n]
+    if starts_with(l, "0x") then
+      if at ~= "" then out[at] = frames end
+      at = tostring(unhex(sub(l, 3)) + base)
+      frames = {}
+      n = n + 1
+    else
+      local loc = ""
+      if n + 1 <= #ls then loc = ls[n + 1] end
+      local m = re_find(loc, "([^/]*):([0-9?]+)(:[0-9]+)?$")
+      local file = loc
+      local line = "?"
+      if m ~= nil then
+        file = m.groups[1]
+        line = m.groups[2]
+      end
+      push(frames, {fn = l, file = file, line = line})
+      n = n + 2
+    end
+    yield()
+  end
+  if at ~= "" then out[at] = frames end
+  return out
+end
+
+-- `stepped=<exe>` with `argv=` (its arguments, joined by `,`) and `name=`:
+-- the executable run under x86/stepcount.c, every instruction it runs
+-- counted at its address, exact. Prints its instructions by the function
+-- they were compiled into, by the innermost function (inlining undone by
+-- the line tables) and by source line, and writes `<name>.stepped.json`
+-- beside the counts: `{steps, exit, outer, inner, lines, addresses}`. It
+-- runs about a million instructions a second, so keep a run under a few
+-- hundred million.
+function stepped(exe, argv_text, name, top)
+  local dir = executables_dir() .. "/cost"
+  local counter = stepcount_exe()
+  local steps_file = dir .. "/" .. name .. ".steps"
+  local argv = {real(counter), real(steps_file), real(exe)}
+  if argv_text ~= "" then
+    for a in split(argv_text, ",") do push(argv, a) end
+  end
+  local held = heavy_lock(WHO .. " stepped=" .. name)
+  local r = run(argv, {timeout_ms = 3600000, tail = 5, want = WANT_STEPPED, nice = 19})
+  heavy_unlock(held)
+  if not exists(steps_file) or #grep(steps_file, "steps ") == 0 then fail(WHO .. ": stepcount wrote no count for " .. name .. ": " .. r.out) end
+  local counts = {}
+  local addresses = {}
+  local steps = 0
+  -- A position-independent executable is symbolized by its offset from
+  -- where it was loaded: its mapping at file offset 0.
+  local base = 0
+  local kind = must(run({"file", "-b", real(exe)}, {timeout_ms = 10000, tail = 2})).out
+  if contains(kind, "pie") then
+    for l in lines(read(steps_file)) do
+      local m = re_find(l, "^map ([0-9a-f]+)-[0-9a-f]+ [^ ]+ 00000000 [^ ]+ [0-9]+ +(/.*)$")
+      if m ~= nil and m.groups[2] == real(exe) and base == 0 then base = unhex(m.groups[1]) end
+    end
+    if base == 0 then fail(WHO .. ": " .. exe .. " is position-independent and its mapping is not in " .. steps_file) end
+  end
+  local hexes = {}
+  for l in lines(read(steps_file)) do
+    local m = re_find(l, "^count ([0-9a-f]+) ([0-9]+)$")
+    if m ~= nil then
+      local a = tostring(unhex(m.groups[1]))
+      counts[a] = tonumber(m.groups[2])
+      push(addresses, a)
+      push(hexes, "0x" .. hex_of(unhex(m.groups[1]) - base))
+    end
+    local s = re_find(l, "^steps ([0-9]+)$")
+    if s ~= nil then steps = tonumber(s.group) end
+  end
+  local sym = symbolized(exe, hexes, base)
+  local outer = {}
+  local inner = {}
+  local by_line = {}
+  local sum = 0
+  for a in addresses do
+    local n = counts[a]
+    sum = sum + n
+    local frames = get(sym, a, {})
+    if #frames == 0 then
+      incr(outer, "(outside the executable)", n)
+      incr(inner, "(outside the executable)", n)
+    else
+      incr(outer, frames[#frames].fn, n)
+      incr(inner, frames[1].file .. " " .. frames[1].fn, n)
+      incr(by_line, frames[1].file .. ":" .. frames[1].line, n)
+    end
+  end
+  if sum ~= steps then fail(WHO .. ": the addresses' counts add to " .. sum .. ", not the " .. steps .. " steps") end
+  replace(dir .. "/" .. name .. ".stepped.json", json_write({steps = steps, exit = r.code, outer = outer, inner = inner, lines = by_line, addresses = counts}))
+  print(name .. ": " .. steps .. " instructions, exit " .. r.code .. " (" .. real(dir) .. "/" .. name .. ".stepped.json); its output ends: " .. trim(r.out))
+  print(table(top_rows(outer, steps, top), {"name", "instructions", "share"}))
+  print(table(top_rows(inner, steps, top), {"name", "instructions", "share"}))
+  print(table(top_rows(by_line, steps, top), {"name", "instructions", "share"}))
+  return nil
+end
+
 -- One driver's race: its row of the bytes, and its row of the places (or
 -- false) with llvm-mca's text when `show` (else false). `first` is the first driver's
 -- executable's path, or nil for the first.
@@ -1000,6 +1136,11 @@ function main()
   local native_exe = arg("native", "")
   if native_exe ~= "" then
     native(native_exe, arg("range", ""), arg("mcpu", "cascadelake"))
+    return nil
+  end
+  local stepped_exe = arg("stepped", "")
+  if stepped_exe ~= "" then
+    stepped(stepped_exe, arg("argv", ""), arg("name", "stepped"), arg("top", 8))
     return nil
   end
   if arg("proof", false) then

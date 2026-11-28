@@ -86,7 +86,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 172}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 166}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 213}, -- held: additive
+  {root = "wasm/roc/JsToWasm.roc", count = 217}, -- held: additive
   {root = "wasm/roc/WasmStructure.roc", count = 188}, -- held: additive
 }
 
@@ -100,11 +100,19 @@ function say(ok, what)
   return nil
 end
 
+-- The SAT race's Roc contestant, x86/satrace/: rocsat's vendored modules
+-- (x86/satrace/rocsat/, not ours to restyle) and the twin that drives them,
+-- both built by rocsat's own pinned Roc, not this repository's. So this
+-- script's roots, `roc fmt --check` and `roc check`, which use our pin,
+-- leave them out; x86/satrace.shale builds them with their pin and holds
+-- the twin's output to node's.
+const OWN_PIN_ELSEWHERE = "x86/satrace/"
+
 function tracked_roc_files()
   local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
   local kept = {}
   for f in lines(trim(r.out)) do
-    if f ~= "" then push(kept, f) end
+    if f ~= "" and not starts_with(f, OWN_PIN_ELSEWHERE) then push(kept, f) end
   end
   return kept
 end

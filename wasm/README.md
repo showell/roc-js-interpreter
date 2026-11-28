@@ -81,10 +81,16 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a template literal, `null`, `undefined`, an object, an array, a closure,
+  a template literal, `null`, an object, an array of anything but numbers, a closure,
   a `try` and the rest are refused at compile time, naming the construct,
-  its code and its instruction. A string passed to a function or returned
-  is refused too, for now: parameters and results are numbers.
+  its code and its instruction. **Arrays of numbers** (roc/Arrays.roc):
+  literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`, a test and
+  `===`; an array passes to a function and returns from one. Each code's
+  signature, its parameters' and result's kinds, is gathered by passes over
+  every code until none changes, and the last lowering holds every call and
+  return to it: a parameter is a number or an array, a result a number, a
+  boolean, an array or `undefined` (a function with no `return`). A string
+  passed to a function or returned is still refused.
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
   `List(Wasm.Instruction)`. It lays out the constants and holds seven
@@ -96,7 +102,10 @@ supervision.
   one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
   memory (its header lays it out), `write_all`, console.log's
   `print_number` and `write_number`, and the list of every routine a
-  module gets after its codes.
+  module gets after its codes, at fixed places. A module carries only the
+  routines its codes can call: the rest are stubs (`unreachable`), so
+  NumberText and its 9,872-byte table come only with a printed number or a
+  string's `+` of one.
 - **[roc/NumberText.roc](roc/NumberText.roc)** writes a double's text as
   JavaScript's Number::toString does, on every double: Giulietti's
   Schubfach for the shortest digits that round-trip (the closest, the even
@@ -107,8 +116,15 @@ supervision.
 - **[roc/Remainder.roc](roc/Remainder.roc)** is JavaScript's `%` of two
   doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
   doesn't take.
-- **[roc/Code.roc](roc/Code.roc)** holds the builders those three routines
-  are written with, so a routine reads as nested expressions.
+- **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays of numbers,
+  js-x86's layout exactly: the heap's 8-byte header (the kind code, 15
+  Int32Array or 14 NumbersArray, kept true on every store as js-x86 keeps
+  it, and the bytes asked), then the record (length, capacity, items'
+  address) with room for at least 4 items, each a double's bits, boxed with
+  the tag 0xFFFB. Its routines are `new`, `kind_kept`, `item`, `store` and
+  `push` (a full array copied to twice its room). An index outside the
+  array traps: node's `undefined` and holes have no place in an array of
+  numbers, so a run that would see one stops rather than print a wrong value.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   "<program>"`: the program's module as hex, as js-x86 prints its
   executable (Roc's default platform writes only stdout), or a line
@@ -160,9 +176,9 @@ number as its double's bits and tests a tag with one `i64.lt_u`
 facts. **The fast path doesn't change:** a number is never boxed, and a
 program of numbers compiles to the instructions it did before strings,
 its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
-holds). Every module has the same one import, WASI's `fd_write`, and the
-runtime's routines, memory and area, which a program of numbers needs for
-its printing.
+holds). Every module has the same one import, WASI's `fd_write`, a memory
+and the runtime's area, and the runtime's routines at fixed places, each
+a stub where the codes never call it.
 
 **`.length` counts UTF-16's units from the bytes.** js-x86 refuses a text
 that isn't ASCII, since its length is the bytes'; here `length` walks the
@@ -207,7 +223,9 @@ held the same: a
 recursive and an iterative fib, F(n) mod m in doubles at
 fibonacci_remainder.js's moduli, nested and labelled loops with `break`
 and `continue`, calls between functions, printing's edges (-0, NaN,
-the infinities, 1e21, 0.1 + 0.2, `%`'s signs), and strings: literals,
+the infinities, 1e21, 0.1 + 0.2, `%`'s signs), the edges an integer kind
+must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
+0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, `.length` of text that isn't ASCII, the empty string, printing
 strings and numbers mixed, and a string grown past many pages of memory.

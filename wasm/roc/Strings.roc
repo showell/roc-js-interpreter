@@ -50,6 +50,11 @@ Strings :: [].{
 	write_routine : U64
 	write_routine = 6
 
+	## How many routines `routines` gives; the arrays' (wasm/roc/Arrays.roc)
+	## follow them.
+	routines_count : U64
+	routines_count = 7
+
 	## Where the constants start in memory: address 0 is never a string.
 	data_start : U64
 	data_start = 8
