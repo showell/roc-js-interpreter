@@ -114,7 +114,13 @@ StackEntry : { kind : Kind, held : Held }
 
 ## What a slot holds once it is assigned: nothing yet, numbers, or
 ## strings. A slot's local has one type in all its function.
-Holds : [Unset, HoldsNumber, HoldsText, HoldsArray, HoldsObject(Str)]
+Holds : [
+	Unset,
+	HoldsNumber,
+	HoldsText,
+	HoldsArray,
+	HoldsObject(Str),
+]
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -1254,7 +1260,7 @@ slot_written = |context, { low, slot, keep }| {
 		(Plain, Number) | (Plain, Text) | (Plain, Array) | (Plain, Object(_)) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
-				NotHeld => crash "Lower.slot_written: a number, a string, an array or an object is held"
+				NotHeld => crash "Lower.slot_written: a value of these kinds is held"
 			}
 			had = held_by(taken.low, slot)
 			if had != Unset and had != held {
@@ -1726,7 +1732,12 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
 	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
-	NewObject => Ok(push(low, { kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] }))
+	NewObject => Ok(
+		push(
+			low,
+			{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
+		),
+	)
 	SetField(key) => field_set(context, { low, key })
 	SpreadFields(_) => Err("an object spread `{...}`")
 	SetProperty(key, _) => property_written(low, key)
@@ -1894,7 +1905,10 @@ push_lowered = |low, count| {
 ## The function index of an object routine (wasm/roc/Objects.roc), past the
 ## strings' and the arrays'.
 objects_routine : Low, U64 -> U64
-objects_routine = |low, number| low.routines + Strings.routines_count + Arrays.routines_count + number
+objects_routine = |
+	low,
+	number,
+| low.routines + Strings.routines_count + Arrays.routines_count + number
 
 ## What an object's field holds for a value of a kind, or the refusal of a
 ## kind no field holds.
@@ -1919,7 +1933,11 @@ kind_of_field = |field| match field {
 }
 
 ## A refusal of a field written with a value of another kind than its own.
-field_mixed : { key : Str, had : Objects.Field, given : Kind } -> Str
+field_mixed : {
+	key : Str,
+	had : Objects.Field,
+	given : Kind,
+} -> Str
 field_mixed = |{ key, had, given }|
 	"the field `${key}` holding ${kind_said(kind_of_field(had))} and ${kind_said(given)}"
 
@@ -1940,18 +1958,18 @@ field_set = |context, { low, key }| {
 	}
 	given = item_at(ready.stack_entries, size - 1).kind
 	field = field_of_kind(given)?
-	object = read_instructions(ready, size - 2)
-	value = read_instructions(ready, size - 1)
+	object_instructions = read_instructions(ready, size - 2)
+	value_instructions = read_instructions(ready, size - 1)
 	(code, made) = match Objects.field_of(shape, key) {
-		Ok(found) if found.field == field => (
-			Objects.store_instructions({ object, value, slot: found.slot, field }),
-			shape,
-		)
+		Ok(found) if found.field == field => {
+			stored = { object_instructions, value_instructions, slot: found.slot, field }
+			(Objects.store_instructions(stored), shape)
+		}
 		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
 		Err(Missing) => {
 			added = {
-				object,
-				value,
+				object_instructions,
+				value_instructions,
 				slot: Objects.fields_of(shape).len(),
 				field,
 				key_at: text_address(context, key),
@@ -1960,8 +1978,13 @@ field_set = |context, { low, key }| {
 			(Objects.added_instructions(added), Objects.shape_with(shape, { key, field }))
 		}
 	}
-	stack = ready.stack_entries.take_first(size - 2).append({ kind: Object(made), held: InLocal })
-	Ok({ ..ready, stack_entries: stack, out: ready.out.concat(code) })
+	object_entry_made = { kind: Object(made), held: InLocal }
+	stack = ready.stack_entries.take_first(size - 2).append(object_entry_made)
+	Ok({
+		..ready,
+		stack_entries: stack,
+		out: ready.out.concat(code),
+	})
 }
 
 ## The entry of `key` in an object of `shape`, or the refusal of a key its
@@ -1977,7 +2000,8 @@ property_read : Low, { shape : Str, key : Str } -> Try(Low, Str)
 property_read = |low, { shape, key }| {
 	found = object_entry({ shape, key })?
 	taken = operands(low, 1)
-	Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: Objects.load_instructions(found) }))
+	loaded = Objects.load_instructions(found)
+	Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: loaded }))
 }
 
 ## `o.k = v`, the value on top and the object under it: the value stored in
@@ -1999,21 +2023,19 @@ property_written = |low, key| {
 	if field_of_kind(given)? != found.field {
 		return Err(field_mixed({ key, had: found.field, given }))
 	}
-	value = read_instructions(ready, size - 1)
-	stored = Objects.store_instructions(
-		{
-			object: read_instructions(ready, size - 2),
-			value,
-			slot: found.slot,
-			field: found.field,
-		},
-	)
+	value_instructions = read_instructions(ready, size - 1)
+	stored = Objects.store_instructions({
+		object_instructions: read_instructions(ready, size - 2),
+		value_instructions,
+		slot: found.slot,
+		field: found.field,
+	})
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(size - 2),
 		out: ready.out.concat(stored),
 	}
-	Ok(push(rest, { kind: given, instructions: value }))
+	Ok(push(rest, { kind: given, instructions: value_instructions }))
 }
 
 ## `o.k++` and its kin of the object on top, a number's field: the number
@@ -2031,22 +2053,28 @@ property_updated = |low, { key, step }| {
 	if found.field != Number {
 		return Err("`++` or `--` of the field `${key}`, which isn't a number")
 	}
-	object = read_instructions(ready, size - 1)
+	object_instructions = read_instructions(ready, size - 1)
 	old = ready.frame
 	stepped = [LocalGet(old), F64Const(step.delta), F64Add]
-	stored = Objects.store_instructions(
-		{
-			object,
-			value: object.concat(Objects.load_instructions(found)).append(LocalTee(old)).concat(stepped.drop_first(1)),
-			slot: found.slot,
-			field: Number,
-		},
-	)
+	value_instructions = object_instructions
+		.concat(Objects.load_instructions(found))
+		.append(LocalTee(old))
+		.concat(stepped.drop_first(1))
+	stored = Objects.store_instructions({
+		object_instructions,
+		value_instructions,
+		slot: found.slot,
+		field: Number,
+	})
 	answer = match step.fixity {
 		Postfix => [LocalGet(old)]
 		Prefix => stepped
 	}
-	rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 1), out: ready.out.concat(stored) }
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 1),
+		out: ready.out.concat(stored),
+	}
 	Ok(push(rest, { kind: Number, instructions: answer }))
 }
 

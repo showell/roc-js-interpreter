@@ -11,8 +11,8 @@
 ## address, its table's address (0, none yet) and the count of entries the
 ## table covers. Room for its first 4 entries follows. An entry is 16 bytes:
 ## its key's address, a string's, raw, then its value, NaN-boxed as Boxing
-## boxes every value (a number its double's bits, a boolean `false_bits` or
-## `true_bits`, a string, an array or an object its tag and address). A
+## boxes every value (a number its double's bits, a boolean Boxing's false
+## or true constant, a string, an array or an object its tag and address). A
 ## value that is an object is boxed with the tag 0xFFFC and the record's
 ## address, an `i64`.
 ##
@@ -43,7 +43,13 @@ import Wasm
 Objects :: [].{
 
 	## What a field of an object holds.
-	Field : [Number, Boolean, Text, Array, Object(Str)]
+	Field : [
+		Number,
+		Boolean,
+		Text,
+		Array,
+		Object(Str),
+	]
 
 	## A field of a shape, by its key.
 	Keyed : { key : Str, field : Objects.Field }
@@ -86,7 +92,7 @@ Objects :: [].{
 	is_name = |key| {
 		bytes = key.to_utf8()
 		match bytes.first() {
-			Ok(first) => is_name_start(first) and bytes.all(|byte| is_name_start(byte) or is_digit(byte))
+			Ok(first) => is_name_start(first) and bytes.all(is_name_byte)
 			Err(_) => False
 		}
 	}
@@ -111,17 +117,17 @@ Objects :: [].{
 		}
 		var $fields = []
 		var $start = 0
+		var $at = 0
 		var $depth = 0
-		for at in 0..<bytes.len() {
-			byte = bytes.get(at) ?? 0
-			if byte == '{' {
-				$depth = $depth + 1
-			} else if byte == '}' {
-				$depth = $depth - 1
-			} else if byte == ',' and $depth == 0 {
-				$fields = $fields.append(keyed_of(bytes.sublist({ start: $start, len: at - $start })))
-				$start = at + 1
+		for byte in bytes {
+			if byte == ',' and $depth == 0 {
+				$fields = $fields.append(
+					keyed_of(bytes.sublist({ start: $start, len: $at - $start })),
+				)
+				$start = $at + 1
 			}
+			$depth = $depth + depth_change(byte)
+			$at = $at + 1
 		}
 		$fields.append(keyed_of(bytes.drop_first($start)))
 	}
@@ -147,61 +153,89 @@ Objects :: [].{
 		entries = [I32WrapI64, I32Load(entries_place)]
 		match field {
 			Number => entries.append(F64Load(value_place(slot)))
-			# The low word of `false_bits` is 2, of `true_bits` 3.
-			Boolean => entries.concat([I32Load({ align: 2, offset: 16 * slot + 8 }), I32Const(1), I32And])
+			# The low word of `false_bits` is 2, of the true constant 3.
+			Boolean => entries.concat([
+				I32Load({ align: 2, offset: 16 * slot + 8 }),
+				I32Const(1),
+				I32And,
+			])
 			_ => entries.append(I64Load(value_place(slot)))
 		}
 	}
 
-	## The code that stores `value`'s wasm value, boxed, in the entry at
-	## `slot` of the object `object` reads.
+	## The code that stores the wasm value `value_instructions` leave, boxed,
+	## in the entry at `slot` of the object `object_instructions` reads.
 	store_instructions : {
-		object : List(Wasm.Instruction),
-		value : List(Wasm.Instruction),
+		object_instructions : List(Wasm.Instruction),
+		value_instructions : List(Wasm.Instruction),
 		slot : U64,
 		field : Objects.Field,
 	} -> List(Wasm.Instruction)
-	store_instructions = |{ object, value, slot, field }| {
+	store_instructions = |{ object_instructions, value_instructions, slot, field }| {
 		place = value_place(slot)
 		stored = match field {
 			Number => [F64Store(place)]
-			Boolean => [I64ExtendI32U, I64Const(false_bits), I64Or, I64Store(place)]
+			Boolean => [
+				I64ExtendI32U,
+				I64Const(false_bits),
+				I64Or,
+				I64Store(place),
+			]
 			_ => [I64Store(place)]
 		}
-		object.concat([I32WrapI64, I32Load(entries_place)]).concat(value).concat(stored)
+		object_instructions
+			.concat([I32WrapI64, I32Load(entries_place)])
+			.concat(value_instructions)
+			.concat(stored)
 	}
 
 	## The code that adds the key at `key_at` as the entry at `slot`, the
 	## object's count before it: the entries grown first when they are full,
 	## the key's address and the value stored, and the count moved on.
 	added_instructions : {
-		object : List(Wasm.Instruction),
-		value : List(Wasm.Instruction),
+		object_instructions : List(Wasm.Instruction),
+		value_instructions : List(Wasm.Instruction),
 		slot : U64,
 		field : Objects.Field,
 		key_at : U64,
 		grow : U64,
 	} -> List(Wasm.Instruction)
-	added_instructions = |{ object, value, slot, field, key_at, grow }| {
+	added_instructions = |
+		{
+			object_instructions,
+			value_instructions,
+			slot,
+			field,
+			key_at,
+			grow,
+		},
+	| {
 		grown = if is_full(slot) {
-			object.concat([I32WrapI64, Call(grow)])
+			object_instructions.concat([I32WrapI64, Call(grow)])
 		} else {
 			[]
 		}
-		key = object.concat([
+		key = object_instructions.concat([
 			I32WrapI64,
 			I32Load(entries_place),
 			I64Const(key_at.to_i64_wrap()),
 			I64Store({ align: 3, offset: 16 * slot }),
 		])
-		count = object.concat([
+		count = object_instructions.concat([
 			I32WrapI64,
 			I64Const((slot + 1).to_i64_wrap()),
 			I64Store(record_word(0)),
 		])
 		grown
 			.concat(key)
-			.concat(Objects.store_instructions({ object, value, slot, field }))
+			.concat(
+				Objects.store_instructions({
+					object_instructions,
+					value_instructions,
+					slot,
+					field,
+				}),
+			)
 			.concat(count)
 	}
 
@@ -213,10 +247,22 @@ Objects :: [].{
 
 ## A first byte of a name: a letter, `_` or `$`.
 is_name_start : U8 -> Bool
-is_name_start = |byte| (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or byte == '_' or byte == '$'
+is_name_start = |byte| {
+	letter = (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z')
+	letter or byte == '_' or byte == '$'
+}
 
-is_digit : U8 -> Bool
-is_digit = |byte| byte >= '0' and byte <= '9'
+## A byte of a name past its first: those or a digit.
+is_name_byte : U8 -> Bool
+is_name_byte = |byte| is_name_start(byte) or (byte >= '0' and byte <= '9')
+
+## How a byte of a shape's text moves the depth of the braces.
+depth_change : U8 -> I64
+depth_change = |byte| match byte {
+	'{' => 1
+	'}' => -1
+	_ => 0
+}
 
 ## A field's mark in a shape's text.
 field_text : Objects.Field -> Str
@@ -281,8 +327,8 @@ entries_code = 5
 object_asked : I64
 object_asked = 40 + 4 * 16
 
-## `false_bits`, Boxing's: the tag 0xFFF9 and the payload 2 (`true_bits`
-## is 3).
+## `false_bits`, Boxing's: the tag 0xFFF9 and the payload 2 (true's is
+## 3).
 false_bits : I64
 false_bits = Arrays.header_bits(0xFFF9) + 2
 
@@ -318,10 +364,25 @@ new_instructions = |allocate| {
 	]
 		.concat(stored(0, [I64Const(0)]))
 		.concat(stored(8, [I64Const(4)]))
-		.concat(stored(16, [LocalGet(record), I32Const(40), I32Add, I64ExtendI32U]))
+		.concat(
+			stored(
+				16,
+				[
+					LocalGet(record),
+					I32Const(40),
+					I32Add,
+					I64ExtendI32U,
+				],
+			),
+		)
 		.concat(stored(24, [I64Const(0)]))
 		.concat(stored(32, [I64Const(0)]))
-		.concat([LocalGet(record), I64ExtendI32U, I64Const(Objects.tag_bits), I64Or])
+		.concat([
+			LocalGet(record),
+			I64ExtendI32U,
+			I64Const(Objects.tag_bits),
+			I64Or,
+		])
 }
 
 ## `grow(record)`: an Entries block of the capacity's 32 bytes (twice the
@@ -385,19 +446,34 @@ expect false_bits.to_u64_wrap() == 0xFFF9000000000002
 # A shape's text and its fields, a nested object's shape among them.
 expect {
 	inner = Objects.shape_with("", { key: "x", field: Number })
-	shape = Objects.shape_with(Objects.shape_with("", { key: "ok", field: Boolean }), { key: "at", field: Object(inner) })
+	shape = Objects.shape_with(
+		Objects.shape_with("", { key: "ok", field: Boolean }),
+		{ key: "at", field: Object(inner) },
+	)
 	fields = Objects.fields_of(shape)
-	shape == "ok:b,at:{x:n}" and fields == [{ key: "ok", field: Boolean }, { key: "at", field: Object("x:n") }]
+	shape == "ok:b,at:{x:n}" and fields == [
+		{ key: "ok", field: Boolean },
+		{ key: "at", field: Object("x:n") },
+	]
 }
 
 # A key's entry is its place in the shape; a key not there is missing.
 expect {
 	shape = "a:n,b:{c:a,d:t},e:a"
-	Objects.field_of(shape, "e") == Ok({ slot: 2, field: Array }) and Objects.field_of(shape, "c") == Err(Missing)
+	Objects.field_of(shape, "e") == Ok({
+		slot: 2,
+		field: Array,
+	}) and Objects.field_of(shape, "c") == Err(Missing)
 }
 
 # The entries are full at 4 keys, then 8, 16 and so on.
 expect [3, 4, 5, 8, 12, 16, 32].map(is_full) == [False, True, False, True, False, True, True]
 
 # A key is a name.
-expect [Objects.is_name("num_vars"), Objects.is_name("$x1"), Objects.is_name("7"), Objects.is_name("a b"), Objects.is_name("")] == [True, True, False, False, False]
+expect [
+	Objects.is_name("num_vars"),
+	Objects.is_name("$x1"),
+	Objects.is_name("7"),
+	Objects.is_name("a b"),
+	Objects.is_name(""),
+] == [True, True, False, False, False]
