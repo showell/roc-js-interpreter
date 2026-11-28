@@ -127,6 +127,25 @@ The build race (`x86/buildrace.shale parts=build runs=5`, RC1, master's release 
 
 **A wider seed (2026-11-27, later):** every unit of a shared path (two or more entries, each ending with a jump to the label the next unit starts with, and that unit: the allocator's kind entries, the trims and `runtime_string_trim_ends`) and the units of the string methods' dispatch and `filter` are now always passed with the program, 42 units from the start instead of 19, so big daddy and every program of x86/tests take one try. Byte identity held (184 of 184 against master's manifest, release build). Whole compiles, the 19-unit seed's release js-x86 against the 42-unit one, alternated, CPU medians of 7, niced, load 2.1 (preliminary: a book lane was running): fib 24 ms to 27, bank 48 to 50, fourteen 23 to 23, big daddy 505 to 482, sat 1195 to 1211. Big daddy's second try is gone (about 23 ms); the small races pay 0 to 3 ms for the 23 units more they pass. Not re-run: the build race (`parts=build runs=5`) and `x86/buildtime.shale`'s phases on this build.
 
+## The dev build's SAT compile (lane x86-compiletime, 2026-11-28)
+
+The ladder and cost tiers build js-x86 on the dev backend, which ran the SAT race's compile in 36 s of wall time (32 s of CPU) at a load of 2.3, against about 1 s for the release build, and the drivers' 60 s limit (x86/executables.shale) failed SAT on a loaded box. A scratch sampler (ptrace, a sample each 4 ms, the stack by its frame pointers; the dev build's DWARF names each function) took 9,004 samples of `stop=lower`:
+
+| where | share |
+|---|---|
+| the walks of the rule that lowers (`rules_items`' `code_items`) | 41% |
+| the post-passes and the frames' trim of the unversioned lowering, thrown away once the versioned one lowers | 19% |
+| the same for the versioned lowering, the answer | 22% |
+| the versioned lowering's walks | 11% |
+| ShapeGuards.plan, LoopInvariants.plans and loop_targets, made again in every walk of every pass | 8% (inside the walks) |
+
+Two cuts, neither changing a byte (217 of 217 programs against base bfe63f4's release manifest, on the lane's dev build):
+
+- **The post-passes run only on the answer.** `items_unposted` gives a lowering's code before the post-passes (`Unposted`), and `finished_code` runs RuntimePosts and the frames' trim on the one lowering the program keeps, never on an unversioned one a versioned lowering replaces.
+- **Each code's frame plans are made once** (`frame_plans_of`) for all the walks and passes of a lowering, not in every walk.
+
+The whole SAT compile on the dev build, one run each, niced, load 2.3: **36.1 s wall, 31.6 s CPU before; 25.4 s wall, 22.0 s CPU after** (30% less CPU). The drivers' limit is now 120 s, about three times the slowest compile measured. What is left is the walks themselves (cause 1 above) and the dev backend's own cost: records built and slots stored (`roc_desc_build_record`, `roc_desc_slot_store`) are 15% of the samples by themselves.
+
 ## What is left
 
 - **What a small race's compile still spends on the post-passes**: the program's own statements through all four (cause 3's copies aside, they are most of what is left of a small race's lowering after its walks), the 19 or so units passed with it, and the emulation's rounds over the 480 units (a list of booleans by label number a round). A narrower seed for the small races (the kind entries a program can't reach passed only when it allocates) would win back their few ms.

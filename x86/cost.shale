@@ -78,7 +78,7 @@
 -- llvm-mca only reads our bytes' disassembly; nothing of LLVM enters the
 -- compiler.
 --
--- A counted run (`counted=1`) takes the box's heavy lock
+-- A counted run (`counted=1`) of any race, not of x86/kernels/ alone, takes the box's heavy lock
 -- (x86/heavy_lock.shale) for its whole run, so a second heavy tier waits for
 -- it rather than competing for the cores.
 
@@ -1008,14 +1008,21 @@ function main()
     value_entry_proof(d, arg("mcpu", "cascadelake"))
     return nil
   end
-  local list = races(arg("races", "fib,bank,fourteen,bigdaddy,sat"))
+  local named = arg("races", "fib,bank,fourteen,bigdaddy,sat")
+  local list = races(named)
   local ds = drivers(arg("drivers", ""))
   local places = places_of(arg("places", ""))
   local cpu = arg("mcpu", "cascadelake")
   local show = arg("show", false)
   local count = arg("counted", false)
+  -- A kernel's counted run takes about a second, so a run of kernels alone
+  -- never waits behind a heavy tier: only a race's counted run is heavy.
+  local kernels_only = true
+  for n in split(named, ",") do
+    if not starts_with(trim(n), "x86/kernels/") then kernels_only = false end
+  end
   local held = {took = false}
-  if count then held = heavy_lock(WHO) end
+  if count and not kernels_only then held = heavy_lock(WHO) end
   local top = arg("top", 8)
   local first = tier(list, ds, places, cpu, show, count, top)
   print(first.text)
