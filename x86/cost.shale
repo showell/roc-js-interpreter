@@ -798,7 +798,19 @@ end
 
 const WANT_STEPPED = "x86: another compiler's executable, counted one instruction at a time by x86/stepcount.c"
 
--- x86/stepcount.c built once a source under the build mount: its path.
+-- `n` in hex, lower case, no prefix.
+function hex_of(n)
+  local digits = "0123456789abcdef"
+  if n == 0 then return "0" end
+  local out = ""
+  while n > 0 do
+    out = sub(digits, n % 16 + 1, n % 16 + 1) .. out
+    n = n // 16
+  end
+  return out
+end
+
+-- x86/stepcount.c built under the build mount: its path.
 function stepcount_exe()
   local dir = executables_dir() .. "/cost"
   mkdir(dir)
@@ -811,7 +823,7 @@ end
 -- debug info), inlined frames included: `{at = {inner, file, line, outer}}`,
 -- `inner` the innermost function's name, `file` and `line` its place, and
 -- `outer` the function the code was compiled into.
-function symbolized(exe, addresses)
+function symbolized(exe, addresses, base)
   local r = run({"llvm-addr2line-18", "-e", real(exe), "-f", "-i", "-a"}, {timeout_ms = 300000, whole = 400000000, stdin = join(addresses, "\n") .. "\n", want = WANT_OBJDUMP})
   if r.code ~= 0 then fail(WHO .. ": llvm-addr2line exited " .. r.code .. ": " .. sub(r.out, 1, 400)) end
   local out = {}
@@ -823,7 +835,7 @@ function symbolized(exe, addresses)
     local l = ls[n]
     if starts_with(l, "0x") then
       if at ~= "" then out[at] = frames end
-      at = tostring(unhex(sub(l, 3)))
+      at = tostring(unhex(sub(l, 3)) + base)
       frames = {}
       n = n + 1
     else
@@ -868,6 +880,17 @@ function stepped(exe, argv_text, name, top)
   local counts = {}
   local addresses = {}
   local steps = 0
+  -- A position-independent executable is symbolized by its offset from
+  -- where it was loaded: its mapping at file offset 0.
+  local base = 0
+  local kind = must(run({"file", "-b", real(exe)}, {timeout_ms = 10000, tail = 2})).out
+  if contains(kind, "pie") then
+    for l in lines(read(steps_file)) do
+      local m = re_find(l, "^map ([0-9a-f]+)-[0-9a-f]+ [^ ]+ 00000000 [^ ]+ [0-9]+ +(/.*)$")
+      if m ~= nil and m.groups[2] == real(exe) and base == 0 then base = unhex(m.groups[1]) end
+    end
+    if base == 0 then fail(WHO .. ": " .. exe .. " is position-independent and its mapping is not in " .. steps_file) end
+  end
   local hexes = {}
   for l in lines(read(steps_file)) do
     local m = re_find(l, "^count ([0-9a-f]+) ([0-9]+)$")
@@ -875,12 +898,12 @@ function stepped(exe, argv_text, name, top)
       local a = tostring(unhex(m.groups[1]))
       counts[a] = tonumber(m.groups[2])
       push(addresses, a)
-      push(hexes, "0x" .. m.groups[1])
+      push(hexes, "0x" .. hex_of(unhex(m.groups[1]) - base))
     end
     local s = re_find(l, "^steps ([0-9]+)$")
     if s ~= nil then steps = tonumber(s.group) end
   end
-  local sym = symbolized(exe, hexes)
+  local sym = symbolized(exe, hexes, base)
   local outer = {}
   local inner = {}
   local by_line = {}
@@ -900,7 +923,7 @@ function stepped(exe, argv_text, name, top)
   end
   if sum ~= steps then fail(WHO .. ": the addresses' counts add to " .. sum .. ", not the " .. steps .. " steps") end
   replace(dir .. "/" .. name .. ".stepped.json", json_write({steps = steps, exit = r.code, outer = outer, inner = inner, lines = by_line, addresses = counts}))
-  print(name .. ": " .. steps .. " instructions, exit " .. r.code .. " (" .. real(dir) .. "/" .. name .. ".stepped.json)")
+  print(name .. ": " .. steps .. " instructions, exit " .. r.code .. " (" .. real(dir) .. "/" .. name .. ".stepped.json); its output ends: " .. trim(r.out))
   print(table(top_rows(outer, steps, top), {"name", "instructions", "share"}))
   print(table(top_rows(inner, steps, top), {"name", "instructions", "share"}))
   print(table(top_rows(by_line, steps, top), {"name", "instructions", "share"}))
