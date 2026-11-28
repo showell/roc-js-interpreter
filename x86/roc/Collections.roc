@@ -528,7 +528,13 @@ Collections :: [].{
 					Emit.load(R8, Emit.mem(Rdi, 16)),
 					Emit.load(R8, RuntimeBuilders.listed_item(R9)),
 				])
-				.concat(Heap.item_value_items({ reg: R8, record: Rdi, scratch: Rsi, label: "runtime_collection_next_valued" }))
+				.concat(
+					Heap.item_value_items({
+						reg: R8,
+						scratch: Rsi,
+						label: "runtime_collection_next_valued",
+					}),
+				)
 				.concat([
 					Instruction(Cvtsi2sd({ to: Xmm0, from: R9 })),
 					Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),

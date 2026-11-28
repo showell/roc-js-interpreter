@@ -60,10 +60,7 @@ Inspect :: [].{
 				Emit.mark("runtime_inspect_string"),
 			])
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
-			.concat([
-				Emit.jmp("runtime_inspect_text"),
-				Emit.mark("runtime_inspect_array"),
-			])
+			.concat([Emit.jmp("runtime_inspect_text"), Emit.mark("runtime_inspect_array")])
 			.concat(Heap.values_read_items(Rdi))
 			.concat([
 				Emit.zero(Rdx),

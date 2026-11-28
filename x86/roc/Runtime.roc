@@ -1841,11 +1841,14 @@ container_items = {
 		])
 		.concat(item_address_items)
 		.append(Emit.load(Rax, Emit.mem(R8, 0)))
-		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: "runtime_pop_read" }))
-		.concat([
-			Emit.ret,
-			Emit.mark("runtime_not_an_array"),
-		])
+		.concat(
+			Heap.item_value_items({
+				reg: Rax,
+				scratch: Rcx,
+				label: "runtime_pop_read",
+			}),
+		)
+		.concat([Emit.ret, Emit.mark("runtime_not_an_array")])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_not_an_array"))
 	get_index = [Emit.mark(Runtime.get_index)]
 		.concat(RuntimeBuilders.nullish_jump_items("runtime_get_index_nullish"))
@@ -1872,11 +1875,14 @@ container_items = {
 		])
 		.concat(item_address_items)
 		.append(Emit.load(Rax, Emit.mem(R8, 0)))
-		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: "runtime_get_index_read" }))
-		.concat([
-			Emit.ret,
-			Emit.mark("runtime_get_index_string"),
-		])
+		.concat(
+			Heap.item_value_items({
+				reg: Rax,
+				scratch: Rcx,
+				label: "runtime_get_index_read",
+			}),
+		)
+		.concat([Emit.ret, Emit.mark("runtime_get_index_string")])
 		.concat(
 			RuntimeBuilders.unless_number_items({ reg: Rsi, label: "runtime_index_not_compiled" }),
 		)
@@ -2101,7 +2107,13 @@ loop_items = {
 		])
 		.concat(item_address_items)
 		.append(Emit.load(Rax, Emit.mem(R8, 0)))
-		.concat(Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rdx, label: "runtime_next_item_read" }))
+		.concat(
+			Heap.item_value_items({
+				reg: Rax,
+				scratch: Rdx,
+				label: "runtime_next_item_read",
+			}),
+		)
 		.concat([
 			Emit.imm(Rdx, 1),
 			Emit.mark("runtime_next_item_place"),

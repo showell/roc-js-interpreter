@@ -118,7 +118,7 @@ IndexLowering :: [].{
 		# integer (Heap's header).
 		valued =
 			if int32 {
-				Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label })
+				Heap.item_value_items({ reg: Rax, scratch: Rcx, label })
 			} else {
 				[]
 			}
@@ -358,14 +358,28 @@ IndexLowering :: [].{
 		int32 : Bool,
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
-	item_read_items = |site, { kinds, receiver, index, checks, int32, slow_items }| {
+	item_read_items = |
+		site,
+		{
+			kinds,
+			receiver,
+			index,
+			checks,
+			int32,
+			slow_items,
+		},
+	| {
 		slow_label = LoweringBasics.inner_label(site, "slow")
 		done_label = LoweringBasics.inner_label(site, "done")
 		# An array the lowering doesn't know of numbers may be Int32, whose
 		# item is its integer (Heap's header).
 		valued =
 			if int32 {
-				Heap.item_value_items({ reg: Rax, record: Rdi, scratch: Rcx, label: LoweringBasics.inner_label(site, "valued") })
+				Heap.item_value_items({
+					reg: Rax,
+					scratch: Rcx,
+					label: LoweringBasics.inner_label(site, "valued"),
+				})
 			} else {
 				[]
 			}
@@ -411,10 +425,7 @@ IndexLowering :: [].{
 			label: exit,
 		}) {
 			Ok(addressed) =>
-				addressed.concat([
-					Emit.load(Rax, item_place),
-					Emit.store(receiver, Rax),
-				])
+				addressed.concat([Emit.load(Rax, item_place), Emit.store(receiver, Rax)])
 			Err(Untested) => [Emit.jmp(exit)]
 		}
 
@@ -536,7 +547,11 @@ IndexLowering :: [].{
 							label: LoweringBasics.inner_label(site, "item"),
 						}),
 					)
-					.concat([Emit.store(Emit.mem(R8, 0), Rax), Emit.jmp(done_label), Emit.mark(slow_label)])
+					.concat([
+						Emit.store(Emit.mem(R8, 0), Rax),
+						Emit.jmp(done_label),
+						Emit.mark(slow_label),
+					])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
 			Err(Untested) => slow_items

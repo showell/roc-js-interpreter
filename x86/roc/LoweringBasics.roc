@@ -929,7 +929,12 @@ LoweringBasics :: [].{
 		var $filled = [Emit.imm(Rdi, count.to_i64_wrap()), Emit.call(Runtime.new_int32_array)]
 		for item in 0..<count {
 			$filled = $filled.concat([
-				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.stack_place(site.code, base + item) })),
+				Instruction(
+					MovsdLoad({
+						to: Xmm0,
+						from: LoweringBasics.stack_place(site.code, base + item),
+					}),
+				),
 				Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
 				Emit.store(Emit.mem(Rdx, (8 * item).to_i64_wrap()), Rcx),
 			])

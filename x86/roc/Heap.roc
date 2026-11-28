@@ -344,21 +344,25 @@ Heap :: [].{
 	values_read_items = |reg|
 		match reg {
 			Rdi => [Emit.call(Heap.values_read)]
-			_ => [Emit.save(Rdi), Emit.mov(Rdi, reg), Emit.call(Heap.values_read), Emit.restore(Rdi)]
+			_ => [
+				Emit.save(Rdi),
+				Emit.mov(Rdi, reg),
+				Emit.call(Heap.values_read),
+				Emit.restore(Rdi),
+			]
 		}
 
 	## The statements that make the item in `reg`, just read from the array
-	## whose record's address is in `record`, the value it holds: its integer
+	## whose record's address is in `rdi`, the value it holds: its integer
 	## made a double when the array is Int32. `label` names their way past.
 	## They change `scratch` and `xmm0`.
 	item_value_items : {
 		reg : X86.Register,
-		record : X86.Register,
 		scratch : X86.Register,
 		label : Str,
 	} -> List(Assembly.Statement)
-	item_value_items = |{ reg, record, scratch, label }| [
-		Emit.byte_load(scratch, Emit.mem(record, -2)),
+	item_value_items = |{ reg, scratch, label }| [
+		Emit.byte_load(scratch, Heap.element_kind_place),
 		Emit.cmp_imm(scratch, Heap.element_code(Int32)),
 		Emit.jcc(Ne, label),
 		Instruction(Cvtsi2sd({ to: Xmm0, from: reg })),
