@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=200000000 programs=1400
+-- budget: steps=300000000 arena_bytes=200000000 programs=1500
 -- x86/programs.shale: the x86-64 backend's programs, each held to node or to
 -- its refusal. From the repository's root:
 --
@@ -64,9 +64,9 @@ const CORPUS = "x86/corpus.txt"
 const REPORT = arg("corpus", "held") == "report"
 -- The sites and instructions inlined across x86/tests/: a commit that moves
 -- it says why.
-const INLINED = "inlined: 47 sites, 683 instructions" -- held: measured
+const INLINED = "inlined: 52 sites, 759 instructions" -- held: measured
 -- The loops versioned across x86/tests/: a commit that moves it says why.
-const VERSIONED = "versioned: 32 loops, 777 instructions" -- held: measured
+const VERSIONED = "versioned: 38 loops, 941 instructions" -- held: measured
 -- Every executable here runs with this first argument: it walks the heap at
 -- its exit and at a stop and checks every block's header, so a header an
 -- allocation wrote wrong stops the program, and its output can't be node's.
