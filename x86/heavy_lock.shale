@@ -1,0 +1,165 @@
+-- x86/heavy_lock.shale: the box-wide lock a heavy tier takes, so two heavy
+-- tiers on this 2-core box run one after the other instead of side by side
+-- (three x86/programs.shale runs at once pushed the load to 5 and made SAT
+-- compiles time out). x86/programs.shale, x86/buildtime.shale,
+-- x86/kernels.shale, x86/ladder.shale's rungs, x86/cost.shale's counted runs
+-- and check.shale take it; x86/heavy_lock_test.shale holds it to its rules.
+--
+--   local held = heavy_lock(WHO)     -- at the tier's start
+--   ...
+--   heavy_unlock(held)               -- at its end
+--
+-- **The lock is a folder**, build:locks/heavy, made by the `mkdir` program,
+-- which only one taker can make, holding a file, `holder`: the holder's pid,
+-- its start (field 22 of /proc/<pid>/stat, so a reused pid is never taken for
+-- it), the time it took the lock and its script.
+--
+-- **A taker that finds it held** looks at the holder:
+--   - **a run above this one** (check.shale running x86/programs.shale,
+--     x86/ladder.shale running x86/cost.shale): its process is alive but
+--     `procs()` does not list it, as `procs()` never lists this run or a
+--     process above it. The taker goes on under its lock, saying so, and
+--     its `heavy_unlock` leaves the lock to the holder. (Shale can't read
+--     an environment variable, so a parent can't hand the child a word that
+--     way; the process tree is the word.)
+--   - **another live run**: the taker prints one line, `waiting for <script>
+--     (pid <pid>, started at <time>)`, and tries again every HEAVY_POLL_MS,
+--     for at most HEAVY_WAIT_S, then fails: it never goes on unlocked.
+--   - **a run that is gone** (no such process, or another process with its
+--     pid): the lock is stale, a stopped run's. The taker says so, removes
+--     it and takes it.
+--   - **no `holder` yet**: a taker is between its `mkdir` and its write;
+--     the next try decides, and a folder that stays without one for
+--     HEAVY_BARE_TRIES tries is a taker stopped there, taken over.
+--
+-- A run that stops while it holds the lock leaves it behind; the next taker
+-- finds its pid gone and takes it over.
+
+const HEAVY_LOCK = "build:locks/heavy"
+const HEAVY_POLL_MS = 5000
+const HEAVY_WAIT_S = 5400
+const HEAVY_BARE_TRIES = 10
+const HEAVY_WANT_DD = "heavy lock: /proc/<pid>/stat read, a process's parent and start"
+
+-- The fields of /proc/<pid>/stat after its `(comm)`, from the state on, or
+-- nil when there is no such process.
+function heavy_stat(pid)
+  local r = run({"dd", "if=/proc/" .. pid .. "/stat", "status=none"}, {timeout_ms = 10000, whole = 4096})
+  if r.code ~= 0 then return nil end
+  local m = re_find(r.out, "\\) (.*)")
+  if m == nil then fail("x86/heavy_lock.shale: /proc/" .. pid .. "/stat has no `) `: " .. r.out) end
+  return words(m.group)
+end
+
+-- This run's own process: `{pid, start}`. dd's /proc/self/stat names its
+-- parent, which is this run (`run` starts a program as its own child).
+function heavy_self()
+  local r = run({"dd", "if=/proc/self/stat", "status=none"}, {timeout_ms = 10000, whole = 4096})
+  if r.code ~= 0 then fail("x86/heavy_lock.shale: dd of /proc/self/stat exited " .. r.code .. ": " .. r.out) end
+  local m = re_find(r.out, "\\) (.*)")
+  local pid = words(m.group)[2]
+  local f = heavy_stat(pid)
+  if f == nil then fail("x86/heavy_lock.shale: this run's own /proc/" .. pid .. "/stat is missing") end
+  return {pid = pid, start = f[20]}
+end
+
+-- The lock's holder, from its `holder` file: `{pid, start, at, script}`, or
+-- nil when the file is not there yet.
+function heavy_holder(lock)
+  local p = lock .. "/holder"
+  if not exists(p) then return nil end
+  local parts = split(trim(read(p)), "\t")
+  if #parts < 4 then return nil end
+  return {pid = parts[1], start = parts[2], at = parts[3], script = parts[4]}
+end
+
+-- Whether the holder's process is alive, and whether `procs()` lists it
+-- (it doesn't list this run or a process above it).
+function heavy_listed(h)
+  for p in procs() do
+    if tostring(p.pid) == h.pid and tostring(p.start) == h.start then return true end
+  end
+  return false
+end
+
+function heavy_alive(h)
+  local f = heavy_stat(h.pid)
+  return f ~= nil and f[20] == h.start
+end
+
+function heavy_remove(lock)
+  remove_tree(lock)
+  return nil
+end
+
+function heavy_clock()
+  local r = must(run({"date", "+%Y-%m-%d %H:%M:%S"}, {timeout_ms = 10000, tail = 2}))
+  return trim(r.out)
+end
+
+-- The heavy lock taken for `who`, a script's name; `opts` are `path` (the
+-- lock's folder, HEAVY_LOCK unset), `poll_ms` and `wait_s`. Gives what
+-- `heavy_unlock` takes.
+function heavy_lock(who, opts?)
+  if opts == nil then opts = {} end
+  local lock = get(opts, "path", HEAVY_LOCK)
+  local poll = get(opts, "poll_ms", HEAVY_POLL_MS)
+  local wait_s = get(opts, "wait_s", HEAVY_WAIT_S)
+  local me = heavy_self()
+  mkdir(dirname(lock))
+  local where = real(dirname(lock)) .. "/" .. basename(lock)
+  local waited_ms = 0
+  local said = false
+  local bare = 0
+  while true do
+    local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
+    if r.code == 0 then
+      create(lock .. "/holder", me.pid .. "\t" .. me.start .. "\t" .. heavy_clock() .. "\t" .. who .. "\n")
+      if said then print("heavy lock: " .. who .. " took it after " .. (waited_ms // 1000) .. " s") end
+      return {path = lock, took = true, pid = me.pid, start = me.start}
+    end
+    local h = heavy_holder(lock)
+    if h == nil then
+      bare = bare + 1
+      if bare >= HEAVY_BARE_TRIES then
+        print("heavy lock: " .. lock .. " has had no holder for " .. bare .. " tries, a taker stopped while taking it; taking it over")
+        attempt(heavy_remove, lock)
+        bare = 0
+      end
+      sleep(1000)
+      waited_ms = waited_ms + 1000
+    elseif h.pid == me.pid and h.start == me.start then
+      return {path = lock, took = false}
+    elseif not heavy_alive(h) then
+      print("heavy lock: taking over a stale lock of " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), whose run is gone")
+      -- Another taker may remove it first; either way the next try decides.
+      attempt(heavy_remove, lock)
+    elseif not heavy_listed(h) then
+      print("heavy lock: held by " .. h.script .. " (pid " .. h.pid .. "), a run above this one; " .. who .. " goes on under it")
+      return {path = lock, took = false}
+    else
+      if not said then
+        print("waiting for " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. ")")
+        said = true
+      end
+      if waited_ms >= wait_s * 1000 then
+        fail("x86/heavy_lock.shale: " .. who .. " waited " .. wait_s .. " s for the heavy lock, held by " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), and stops: it never runs unlocked")
+      end
+      sleep(poll)
+      waited_ms = waited_ms + poll
+    end
+  end
+end
+
+-- The lock let go, when `held` took it; a run under a run above it leaves
+-- it to that run. A lock this run took that now names another holder stops
+-- the run: someone took it over while it was held.
+function heavy_unlock(held)
+  if not held.took then return nil end
+  local h = heavy_holder(held.path)
+  if h == nil or h.pid ~= held.pid or h.start ~= held.start then
+    fail("x86/heavy_lock.shale: " .. held.path .. " no longer names this run (pid " .. held.pid .. ") as its holder")
+  end
+  remove_tree(held.path)
+  return nil
+end

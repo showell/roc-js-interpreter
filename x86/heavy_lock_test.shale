@@ -1,0 +1,143 @@
+-- x86/heavy_lock_test.shale: x86/heavy_lock.shale held to its rules, on a
+-- lock of its own under build:scratch (never the box's). From the
+-- repository's root:
+--
+--   shale x86/heavy_lock_test.shale
+--
+-- Four cases, each with child runs of this script (`role=`):
+--   - a second taker waits for the first, saying for whom, then takes it;
+--   - a lock whose holder's pid is gone is taken over, and said so;
+--   - a run under the holder (its child) goes on without waiting;
+--   - a taker that waits past its `wait_s` stops, never running unlocked.
+-- It takes about 15 seconds, most of it the holders' sleeps.
+
+use("./heavy_lock.shale")
+
+const WHO = "x86/heavy_lock_test.shale"
+
+const ROLE = arg("role", "")
+const LOCK = arg("lock", "")
+const HOLD_MS = arg("hold_ms", 0)
+const WAIT_S = arg("wait_s", 60)
+
+function check(t, ok, what)
+  if ok then print("ok: " .. what) else
+    print("FAIL: " .. what)
+    t.failed = t.failed + 1
+  end
+  return nil
+end
+
+function child(role, lock, extra)
+  local argv = {"shale", "--root", ".", WHO, "role=" .. role, "lock=" .. lock}
+  for e in extra do push(argv, e) end
+  return argv
+end
+
+function take_run(lock, wait_s)
+  return run(child("take", lock, {"wait_s=" .. wait_s}), {timeout_ms = 60000, tail = 40})
+end
+
+function start_holder(scratch, lock, name, hold_ms)
+  local log = scratch .. "/" .. name .. ".log"
+  local job = job_start(child("hold", lock, {"hold_ms=" .. hold_ms}), {log = log})
+  -- A run's output reaches its log when it ends, so the holder file says
+  -- it holds the lock.
+  for i = 1, 100 do
+    if exists(lock .. "/holder") then return job end
+    sleep(100)
+  end
+  fail(WHO .. ": the holder never took the lock:\n" .. read(log))
+  return job
+end
+
+function the_wait(t, scratch)
+  local lock = scratch .. "/wait"
+  local job = start_holder(scratch, lock, "wait-holder", 4000)
+  local r = take_run(lock, 60)
+  check(t, r.code == 0, "a second taker took the lock once the first let it go")
+  check(t, find(r.out, "waiting for " .. WHO .. " hold (pid ") ~= nil, "it said whom it waited for")
+  check(t, find(r.out, "took it after ") ~= nil, "it said how long it waited")
+  local w = job_wait(job, {timeout_ms = 20000})
+  check(t, w.ended == "exited" and w.code == 0, "the first holder ended well")
+  check(t, not exists(lock), "the lock was let go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function the_stale(t, scratch)
+  local lock = scratch .. "/stale"
+  mkdir(lock)
+  create(lock .. "/holder", "999999999\t1\t2026-01-01 00:00:00\tx86/gone.shale\n")
+  local r = take_run(lock, 60)
+  check(t, r.code == 0, "a stale lock's taker took it")
+  check(t, find(r.out, "taking over a stale lock of x86/gone.shale (pid 999999999") ~= nil, "it said it took a stale lock over")
+  check(t, find(r.out, "waiting for") == nil, "it did not wait for a gone run")
+  check(t, not exists(lock), "the lock was let go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function the_nest(t, scratch)
+  local lock = scratch .. "/nest"
+  local r = run(child("nest", lock, {}), {timeout_ms = 60000, tail = 40})
+  check(t, r.code == 0, "a run under the holder went on")
+  check(t, find(r.out, "a run above this one; " .. WHO .. " take goes on under it") ~= nil, "it said it went on under the run above it")
+  check(t, find(r.out, "waiting for") == nil, "it did not wait for its own parent")
+  check(t, find(r.out, "nest: the lock is still the parent's") ~= nil, "the child left the lock to its parent")
+  check(t, not exists(lock), "the parent let the lock go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function the_limit(t, scratch)
+  local lock = scratch .. "/limit"
+  local job = start_holder(scratch, lock, "limit-holder", 5000)
+  local r = take_run(lock, 1)
+  check(t, r.code ~= 0, "a taker past its wait stopped")
+  check(t, find(r.out, "never runs unlocked") ~= nil, "it said it never runs unlocked")
+  check(t, find(r.out, "took") == nil, "it never took the lock")
+  job_wait(job, {timeout_ms = 20000})
+  check(t, not exists(lock), "the holder let the lock go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function main()
+  if ROLE == "hold" then
+    local held = heavy_lock(WHO .. " hold", {path = LOCK, poll_ms = 500})
+    print("held")
+    sleep(HOLD_MS)
+    heavy_unlock(held)
+    return nil
+  end
+  if ROLE == "take" then
+    local held = heavy_lock(WHO .. " take", {path = LOCK, poll_ms = 500, wait_s = WAIT_S})
+    print("took")
+    heavy_unlock(held)
+    return nil
+  end
+  if ROLE == "nest" then
+    local held = heavy_lock(WHO .. " nest", {path = LOCK, poll_ms = 500})
+    local r = run(child("take", LOCK, {"wait_s=2"}), {timeout_ms = 60000, tail = 40})
+    print(r.out)
+    if r.code ~= 0 then fail(WHO .. ": the nested taker exited " .. r.code) end
+    if heavy_holder(LOCK) ~= nil and heavy_holder(LOCK).pid == held.pid then print("nest: the lock is still the parent's") end
+    heavy_unlock(held)
+    return nil
+  end
+  if ROLE ~= "" then fail(WHO .. ": role=" .. ROLE .. " is hold, take or nest") end
+  mkdir("build:scratch")
+  local scratch = fresh_dir("build:scratch", "heavy_lock_test")
+  local t = {failed = 0}
+  the_wait(t, scratch)
+  the_stale(t, scratch)
+  the_nest(t, scratch)
+  the_limit(t, scratch)
+  remove_tree(scratch)
+  if t.failed > 0 then fail(WHO .. ": " .. t.failed .. " checks failed") end
+  print("heavy_lock_test: every check passed")
+  return nil
+end
+
+main()
