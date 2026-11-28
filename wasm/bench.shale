@@ -95,7 +95,8 @@ function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/bench"
   mkdir(dir)
-  local held = heavy_lock(WHO)
+  -- A timing: the whole box (x86/heavy_lock.shale's two slots).
+  local held = heavy_lock(WHO, {whole = true})
   local rows = {}
   local said_tier = ""
   for p in programs do

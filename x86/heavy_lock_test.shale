@@ -4,12 +4,15 @@
 --
 --   shale x86/heavy_lock_test.shale
 --
--- Four cases, each with child runs of this script (`role=`):
---   - a second taker waits for the first, saying for whom, then takes it;
+-- Six cases, each with child runs of this script (`role=`):
+--   - a one-slot taker waits for a timing (`whole=1`), saying for whom,
+--     then takes a slot;
+--   - two one-slot runs hold the two slots at once, neither waiting;
+--   - a timing waits for a one-slot holder, then takes both slots;
 --   - a lock whose holder's pid is gone is taken over, and said so;
 --   - a run under the holder (its child) goes on without waiting;
 --   - a taker that waits past its `wait_s` stops, never running unlocked.
--- It takes about 15 seconds, most of it the holders' sleeps.
+-- It takes about 25 seconds, most of it the holders' sleeps.
 
 use("./heavy_lock.shale")
 
@@ -19,6 +22,7 @@ const ROLE = arg("role", "")
 const LOCK = arg("lock", "")
 const HOLD_MS = arg("hold_ms", 0)
 const WAIT_S = arg("wait_s", 60)
+const WHOLE = arg("whole", 0) == 1
 
 function check(t, ok, what)
   if ok then print("ok: " .. what) else
@@ -34,13 +38,17 @@ function child(role, lock, extra)
   return argv
 end
 
-function take_run(lock, wait_s)
-  return run(child("take", lock, {"wait_s=" .. wait_s}), {timeout_ms = 60000, tail = 40})
+function take_run(lock, wait_s, whole?)
+  local w = 0
+  if whole then w = 1 end
+  return run(child("take", lock, {"wait_s=" .. wait_s, "whole=" .. w}), {timeout_ms = 60000, tail = 40})
 end
 
-function start_holder(scratch, lock, name, hold_ms)
+function start_holder(scratch, lock, name, hold_ms, whole?)
   local log = scratch .. "/" .. name .. ".log"
-  local job = job_start(child("hold", lock, {"hold_ms=" .. hold_ms}), {log = log})
+  local w = 0
+  if whole then w = 1 end
+  local job = job_start(child("hold", lock, {"hold_ms=" .. hold_ms, "whole=" .. w}), {log = log})
   -- A run's output reaches its log when it ends, so the holder file says
   -- it holds the lock.
   for i = 1, 100 do
@@ -53,14 +61,40 @@ end
 
 function the_wait(t, scratch)
   local lock = scratch .. "/wait"
-  local job = start_holder(scratch, lock, "wait-holder", 4000)
+  local job = start_holder(scratch, lock, "wait-holder", 4000, true)
+  check(t, exists(lock .. "2/holder"), "a timing holds both slots")
   local r = take_run(lock, 60)
-  check(t, r.code == 0, "a second taker took the lock once the first let it go")
+  check(t, r.code == 0, "a one-slot taker took a slot once the timing let them go")
   check(t, find(r.out, "waiting for " .. WHO .. " hold (pid ") ~= nil, "it said whom it waited for")
   check(t, find(r.out, "took it after ") ~= nil, "it said how long it waited")
   local w = job_wait(job, {timeout_ms = 20000})
-  check(t, w.ended == "exited" and w.code == 0, "the first holder ended well")
-  check(t, not exists(lock), "the lock was let go")
+  check(t, w.ended == "exited" and w.code == 0, "the timing ended well")
+  check(t, not exists(lock) and not exists(lock .. "2"), "both slots were let go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function the_two(t, scratch)
+  local lock = scratch .. "/two"
+  local job = start_holder(scratch, lock, "two-holder", 4000)
+  local r = take_run(lock, 60)
+  check(t, r.code == 0, "a second one-slot taker took the other slot")
+  check(t, find(r.out, "waiting for") == nil, "it did not wait")
+  check(t, exists(lock .. "/holder"), "the first holder still held slot 1 meanwhile")
+  job_wait(job, {timeout_ms = 20000})
+  check(t, not exists(lock) and not exists(lock .. "2"), "both slots were let go")
+  if t.failed > 0 then print(r.out) end
+  return nil
+end
+
+function the_whole_waits(t, scratch)
+  local lock = scratch .. "/whole"
+  local job = start_holder(scratch, lock, "whole-holder", 4000)
+  local r = take_run(lock, 60, true)
+  check(t, r.code == 0, "a timing took both slots once the one-slot holder let go")
+  check(t, find(r.out, "waiting for " .. WHO .. " hold (pid ") ~= nil, "the timing waited for the one-slot holder")
+  job_wait(job, {timeout_ms = 20000})
+  check(t, not exists(lock) and not exists(lock .. "2"), "both slots were let go")
   if t.failed > 0 then print(r.out) end
   return nil
 end
@@ -92,7 +126,7 @@ end
 
 function the_limit(t, scratch)
   local lock = scratch .. "/limit"
-  local job = start_holder(scratch, lock, "limit-holder", 5000)
+  local job = start_holder(scratch, lock, "limit-holder", 5000, true)
   local r = take_run(lock, 1)
   check(t, r.code ~= 0, "a taker past its wait stopped")
   check(t, find(r.out, "never runs unlocked") ~= nil, "it said it never runs unlocked")
@@ -105,14 +139,14 @@ end
 
 function main()
   if ROLE == "hold" then
-    local held = heavy_lock(WHO .. " hold", {path = LOCK, poll_ms = 500})
+    local held = heavy_lock(WHO .. " hold", {path = LOCK, poll_ms = 500, whole = WHOLE})
     print("held")
     sleep(HOLD_MS)
     heavy_unlock(held)
     return nil
   end
   if ROLE == "take" then
-    local held = heavy_lock(WHO .. " take", {path = LOCK, poll_ms = 500, wait_s = WAIT_S})
+    local held = heavy_lock(WHO .. " take", {path = LOCK, poll_ms = 500, wait_s = WAIT_S, whole = WHOLE})
     print("took")
     heavy_unlock(held)
     return nil
@@ -131,6 +165,8 @@ function main()
   local scratch = fresh_dir("build:scratch", "heavy_lock_test")
   local t = {failed = 0}
   the_wait(t, scratch)
+  the_two(t, scratch)
+  the_whole_waits(t, scratch)
   the_stale(t, scratch)
   the_nest(t, scratch)
   the_limit(t, scratch)

@@ -517,7 +517,9 @@ function main()
   local rung = arg("rung", 1)
   local plan = arg("plan", false)
   local held = {took = false}
-  if not plan then held = heavy_lock(WHO) end
+  -- Rung 1 counts, which sharing the box can't move: one slot. Rungs 2
+  -- and 3 time, so they take the whole box (x86/heavy_lock.shale).
+  if not plan then held = heavy_lock(WHO, {whole = rung ~= 1}) end
   if rung == 1 then
     if plan then
       for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's") end

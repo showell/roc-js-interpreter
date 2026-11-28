@@ -34,6 +34,15 @@
 --
 -- A run that stops while it holds the lock leaves it behind; the next taker
 -- finds its pid gone and takes it over.
+--
+-- **Two slots** (Steve, 2026-11-28), one for each core: build:locks/heavy
+-- and build:locks/heavy2. A build, a counted run or a gate takes one, so
+-- two can run at once (a count is exact, so sharing the box moves only its
+-- wall time). A timing (`{whole = true}`: ladder rungs 2 and 3, a bench)
+-- takes slot 1 and then slot 2, so it has the box alone. While a timing
+-- holds slot 1 and waits for slot 2, a one-slot taker leaves slot 2 to it.
+-- Slot 1 is the folder older copies of this file use, so a lane on an older
+-- branch still waits for slot 1 and never runs beside a timing.
 
 const HEAVY_LOCK = "build:locks/heavy"
 const HEAVY_POLL_MS = 5000
@@ -96,69 +105,130 @@ function heavy_clock()
   return trim(r.out)
 end
 
--- The heavy lock taken for `who`, a script's name; `opts` are `path` (the
--- lock's folder, HEAVY_LOCK unset), `poll_ms` and `wait_s`. Gives what
--- `heavy_unlock` takes.
+-- One look at a slot: what a taker may do with it. `{state, holder}`,
+-- `state` one of "free" (made it just now: this run holds it), "mine" (this
+-- run's), "above" (a run above this one's), "stale" (a gone run's, removed:
+-- try again), "bare" (no holder yet) or "busy" (another live run's).
+function heavy_try(slot, where, me, who, whole)
+  local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
+  if r.code == 0 then
+    local mark = "one"
+    if whole then mark = "whole" end
+    create(slot .. "/holder", me.pid .. "\t" .. me.start .. "\t" .. heavy_clock() .. "\t" .. who .. "\t" .. mark .. "\n")
+    return {state = "free"}
+  end
+  local h = heavy_holder(slot)
+  if h == nil then return {state = "bare"} end
+  if h.pid == me.pid and h.start == me.start then return {state = "mine", holder = h} end
+  if not heavy_alive(h) then
+    print("heavy lock: taking over a stale lock of " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), whose run is gone")
+    -- Another taker may remove it first; either way the next try decides.
+    attempt(heavy_remove, slot)
+    return {state = "stale"}
+  end
+  if not heavy_listed(h) then return {state = "above", holder = h} end
+  return {state = "busy", holder = h}
+end
+
+-- Whether a slot's holder took the whole box (a timing): its holder line's
+-- fifth field. A holder written by an older copy of this file has none.
+function heavy_whole_held(slot)
+  if not exists(slot .. "/holder") then return false end
+  local parts = split(trim(read(slot .. "/holder")), "\t")
+  return #parts >= 5 and parts[5] == "whole"
+end
+
+-- The heavy lock taken for `who`, a script's name. `opts`:
+--   - `whole`: true for a timing (rung 2 or 3, a bench), which takes both
+--     slots, so nothing else runs beside it; unset, the run takes one slot;
+--   - `path`: slot 1's folder (HEAVY_LOCK unset); slot 2 is it with "2"
+--     appended;
+--   - `poll_ms` and `wait_s`.
+-- Gives what `heavy_unlock` takes.
 function heavy_lock(who, opts?)
   if opts == nil then opts = {} end
-  local lock = get(opts, "path", HEAVY_LOCK)
+  local first = get(opts, "path", HEAVY_LOCK)
+  local whole = get(opts, "whole", false)
   local poll = get(opts, "poll_ms", HEAVY_POLL_MS)
   local wait_s = get(opts, "wait_s", HEAVY_WAIT_S)
   local me = heavy_self()
-  mkdir(dirname(lock))
-  local where = real(dirname(lock)) .. "/" .. basename(lock)
+  mkdir(dirname(first))
+  local slots = {first, first .. "2"}
+  local wheres = {}
+  for s in slots do push(wheres, real(dirname(s)) .. "/" .. basename(s)) end
+  local taken = {}
   local waited_ms = 0
   local said = false
   local bare = 0
   while true do
-    local r = run({"mkdir", where}, {timeout_ms = 10000, tail = 3})
-    if r.code == 0 then
-      create(lock .. "/holder", me.pid .. "\t" .. me.start .. "\t" .. heavy_clock() .. "\t" .. who .. "\n")
+    -- A run above this one, or this run itself, holding either slot: go on
+    -- under it, taking nothing (a nested tier, or a second call).
+    for s in slots do
+      local h = heavy_holder(s)
+      if h ~= nil and #taken == 0 then
+        if h.pid == me.pid and h.start == me.start then return {took = false, paths = {}} end
+        if heavy_alive(h) and not heavy_listed(h) then
+          print("heavy lock: held by " .. h.script .. " (pid " .. h.pid .. "), a run above this one; " .. who .. " goes on under it")
+          return {took = false, paths = {}}
+        end
+      end
+    end
+    local busy = nil
+    local i = 0
+    for s in slots do
+      i = i + 1
+      if not has_item(taken, s) then
+        -- A one-slot taker leaves slot 2 to a timing that holds slot 1 and
+        -- waits for it, so a timing is never starved.
+        local skip = not whole and i == 2 and heavy_whole_held(slots[1])
+        if not skip then
+          local t = heavy_try(s, wheres[i], me, who, whole)
+          if t.state == "free" then push(taken, s) end
+          if t.state == "busy" then busy = t.holder end
+          if t.state == "bare" then bare = bare + 1 end
+          if t.state == "bare" and bare >= HEAVY_BARE_TRIES then
+            print("heavy lock: " .. s .. " has had no holder for " .. bare .. " tries, a taker stopped while taking it; taking it over")
+            attempt(heavy_remove, s)
+            bare = 0
+          end
+        end
+        -- A whole taker takes slot 1 before slot 2, and one-slot takers
+        -- stop at the first slot they get.
+        if whole and not has_item(taken, s) then break end
+        if not whole and #taken > 0 then break end
+      end
+    end
+    local done = (whole and #taken == 2) or (not whole and #taken == 1)
+    if done then
       if said then print("heavy lock: " .. who .. " took it after " .. (waited_ms // 1000) .. " s") end
-      return {path = lock, took = true, pid = me.pid, start = me.start}
+      return {took = true, paths = taken, pid = me.pid, start = me.start}
     end
-    local h = heavy_holder(lock)
-    if h == nil then
-      bare = bare + 1
-      if bare >= HEAVY_BARE_TRIES then
-        print("heavy lock: " .. lock .. " has had no holder for " .. bare .. " tries, a taker stopped while taking it; taking it over")
-        attempt(heavy_remove, lock)
-        bare = 0
-      end
-      sleep(1000)
-      waited_ms = waited_ms + 1000
-    elseif h.pid == me.pid and h.start == me.start then
-      return {path = lock, took = false}
-    elseif not heavy_alive(h) then
-      print("heavy lock: taking over a stale lock of " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), whose run is gone")
-      -- Another taker may remove it first; either way the next try decides.
-      attempt(heavy_remove, lock)
-    elseif not heavy_listed(h) then
-      print("heavy lock: held by " .. h.script .. " (pid " .. h.pid .. "), a run above this one; " .. who .. " goes on under it")
-      return {path = lock, took = false}
-    else
-      if not said then
-        print("waiting for " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. ")")
-        said = true
-      end
-      if waited_ms >= wait_s * 1000 then
-        fail("x86/heavy_lock.shale: " .. who .. " waited " .. wait_s .. " s for the heavy lock, held by " .. h.script .. " (pid " .. h.pid .. ", started at " .. h.at .. "), and stops: it never runs unlocked")
-      end
-      sleep(poll)
-      waited_ms = waited_ms + poll
+    if busy ~= nil and not said then
+      print("waiting for " .. busy.script .. " (pid " .. busy.pid .. ", started at " .. busy.at .. ")")
+      said = true
     end
+    if waited_ms >= wait_s * 1000 then
+      for s in taken do remove_tree(s) end
+      local by = "another run"
+      if busy ~= nil then by = busy.script .. " (pid " .. busy.pid .. ", started at " .. busy.at .. ")" end
+      fail("x86/heavy_lock.shale: " .. who .. " waited " .. wait_s .. " s for the heavy lock, held by " .. by .. ", and stops: it never runs unlocked")
+    end
+    sleep(poll)
+    waited_ms = waited_ms + poll
   end
 end
 
 -- The lock let go, when `held` took it; a run under a run above it leaves
--- it to that run. A lock this run took that now names another holder stops
+-- it to that run. A slot this run took that now names another holder stops
 -- the run: someone took it over while it was held.
 function heavy_unlock(held)
   if not held.took then return nil end
-  local h = heavy_holder(held.path)
-  if h == nil or h.pid ~= held.pid or h.start ~= held.start then
-    fail("x86/heavy_lock.shale: " .. held.path .. " no longer names this run (pid " .. held.pid .. ") as its holder")
+  for p in held.paths do
+    local h = heavy_holder(p)
+    if h == nil or h.pid ~= held.pid or h.start ~= held.start then
+      fail("x86/heavy_lock.shale: " .. p .. " no longer names this run (pid " .. held.pid .. ") as its holder")
+    end
   end
-  remove_tree(held.path)
+  for p in held.paths do remove_tree(p) end
   return nil
 end
