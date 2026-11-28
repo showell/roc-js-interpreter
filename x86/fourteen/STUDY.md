@@ -11,10 +11,10 @@ Every number here comes from one of these runs, from the lane's tree (js-x86 dev
 | run | command | what it gave |
 |---|---|---|
 | A | `shale x86/cost.shale counted=1 races=fourteen remarks=1 loop=1 top=30` | the counts, the remarks (there are none), and the hottest loop read by llvm-mca |
-| B | `shale x86/satstudy.shale race=fourteen fs=1,2` | each function's instructions by place, by kind and by fourteen.js line, and a listing a line an instruction |
+| B | `shale x86/study.shale race=fourteen fs=1,2` | each function's instructions by place, by kind and by fourteen.js line, and a listing a line an instruction |
 | C | `shale x86/cost.shale counted=1 loop=1 remarks=1 races=x86/kernels/walk.js`, and the same for threaded.js | the two kernels' hot loops |
 
-`x86/satstudy.shale` takes `race=fourteen` since this study, with fourteen's regions by fourteen.js line. It reads what run A left under the build mount, as it does for SAT.
+`x86/study.shale` (then `x86/satstudy.shale`) takes `race=fourteen` since this study, with fourteen's regions by fourteen.js line. It reads what run A left under the build mount, as it does for SAT.
 
 Run A counts 1,906,117,976 instructions, 1,906,085,067 of them in the program's code, and 851,753,620 predicted cycles. That is 387.8 instructions and 173 predicted cycles a point. `f` (function 1, with `step` inlined into it) runs 1,787,868,000 of them (93.8%), and `main` (function 2) 118,217,028 (6.2%). The runtime runs 32,909, all of it at the start and the end.
 

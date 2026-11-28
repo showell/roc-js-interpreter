@@ -12,10 +12,10 @@ Every number comes from these runs, from the lane's tree at master 24115cf (js-x
 |---|---|---|
 | A | `shale x86/cost.shale races=bank counted=1 loop=1` | 2,746,608,638 instructions, 2,049,684,420 in the program's code and 696,924,218 in the runtime; the hottest loop read by llvm-mca |
 | B | `shale x86/cost.shale races=bank counted=1 remarks=1` | the same counts, and every remark with its count |
-| C | `shale x86/satstudy.shale race=bank fs=3,9,6,5` (and `fs=1,2`) | each function by place, by kind and by bank_race.js line |
+| C | `shale x86/study.shale race=bank fs=3,9,6,5` (and `fs=1,2`) | each function by place, by kind and by bank_race.js line |
 | D | `shale x86/cost.shale counted=1 loop=1 remarks=1` with `races=x86/kernels/method.js,x86/kernels/text_keys.js` | the two kernels cut from this study |
 
-x86/satstudy.shale now takes `race=bank`, with regions for transfers (function 3), deposit (5), withdraw (6) and Random's next (9). Functions 1 and 2 are audit and checksum; 4 is race.
+x86/study.shale (then x86/satstudy.shale) now takes `race=bank`, with regions for transfers (function 3), deposit (5), withdraw (6) and Random's next (9). Functions 1 and 2 are audit and checksum; 4 is race.
 
 A transfer costs 1,373 instructions, against TRIAGE.md's estimate of about 1,390 after its fixes 1 and 2. The hot loop, transfers' `while`, runs 480 instructions of its own a transfer; llvm-mca puts its hot path (562 micro-ops) at a reciprocal throughput of 93.7 cycles, bound on port 0.
 
