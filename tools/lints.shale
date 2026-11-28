@@ -30,8 +30,8 @@
 const SETTINGS_SOURCES = {"js/lints.shale", "kava/lints.shale", "wasm/lints.shale", "x86/lints.shale"}
 -- Folders of code vendored from another project, unmodified (each has a
 -- README saying whose it is): the recipes read their files, so the files'
--- counts stay git's, but no finding in them is counted. It isn't our code to
--- restyle.
+-- counts stay git's, but no finding in them is counted, nor one of ours that
+-- cites them (a name both declare). It isn't our code to restyle.
 const VENDORED = {"x86/satrace/rocsat"}
 const FINDING_RE = "^([^ :]+\\.roc):[0-9]+(?::[0-9]+)?: ([a-z_]+(?: [a-z_]+)?): "
 
@@ -134,10 +134,10 @@ function count_in_summary(summary, label)
   return nil
 end
 
--- Whether `path` is in a VENDORED folder.
-function vendored(path)
+-- Whether a finding's line is in a VENDORED folder or cites one.
+function vendored(line)
   for folder in VENDORED do
-    if starts_with(path, folder .. "/") then return true end
+    if contains(line, folder .. "/") then return true end
   end
   return false
 end
@@ -228,7 +228,7 @@ function run_lint(lint, place, extra, files, leave_out)
       if not has_key(labels, m.groups[2]) then push(wrong, "a finding of a check this gate doesn't know: " .. l) end
       incr(seen, m.groups[2])
       local left = leave_out ~= nil and starts_with(m.groups[1], leave_out .. "/")
-      if not left and not vendored(m.groups[1]) then incr(kept, m.groups[2]) end
+      if not left and not vendored(l) then incr(kept, m.groups[2]) end
     end
   end
   for c in lint.checks do
