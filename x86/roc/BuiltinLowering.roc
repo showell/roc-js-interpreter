@@ -17,6 +17,7 @@ import js.ValueRules
 import Assembly
 import Boxing
 import Emit
+import Heap
 import LoweringBasics
 import Runtime
 import RuntimeBuilders
@@ -272,6 +273,20 @@ BuiltinLowering :: [].{
 				BuiltinLowering.string_method_items(site, { state, name, count })
 			("concat", _) if LoweringBasics.kind_below(state, count + 1) == String =>
 				Ok(BuiltinLowering.string_concat_items(site, { state, count }))
+			("push", 1) if is_pushed_in_line(LoweringBasics.kind_below(state, count + 1)) => {
+				items = push_fast_items(
+					site,
+					{
+						receiver_kind: LoweringBasics.kind_below(state, count + 1),
+						item_kind: LoweringBasics.kind_below(state, 0),
+						receiver,
+						base,
+					},
+				)
+				# An object's own `push` answers any value.
+				answer = if LoweringBasics.kind_below(state, count + 1) == Value { Value } else { Number }
+				Ok(LoweringBasics.falling(items, after(answer)))
+			}
 			("push", given) if given > 0 => {
 				var $pushed = []
 				for item in 0..<given {
@@ -955,6 +970,114 @@ string_method_kind = |name|
 		"startsWith" | "endsWith" => Boolean
 		_ => String
 	}
+
+## Whether `a.push(x)` on a receiver of this kind takes `push_fast_items`:
+## an array (of any items, of numbers or of whole numbers), or a value that
+## may be one.
+is_pushed_in_line : LoweringBasics.Kind -> Bool
+is_pushed_in_line = |kind|
+	match kind {
+		Array | Numbers | Integers(_) | Value => True
+		_ => False
+	}
+
+## `a.push(x)` of one argument, its store in line when the guard holds: the
+## receiver's tag is an array's (known already for an array's kinds) and its length
+## is below its capacity. The element kind is kept true of the item first, as
+## `runtime_push_item` keeps it (`Heap.kind_kept_items`, which lowers it where
+## the item doesn't fit), then the item is stored, the length stepped, and the
+## answer is the new length as a double. Nothing is allocated, so no
+## collection can come between; the store needs no more upkeep than an item
+## written in line (IndexLowering's `item_write_items`). An array at its
+## capacity takes `Runtime.push`, which grows it; an object (an instance with
+## a `push` of its own) has its property named `push` called, through
+## `Runtime.collection_method`'s property path; any other receiver takes
+## `Runtime.push`, which stops as it always did.
+push_fast_items : LoweringBasics.Site,
+{
+	receiver_kind : LoweringBasics.Kind,
+	item_kind : LoweringBasics.Kind,
+	receiver : X86.Mem,
+	base : U64,
+} -> List(Assembly.Statement)
+push_fast_items = |site, { receiver_kind, item_kind, receiver, base }| {
+	slow_label = LoweringBasics.inner_label(site, "push_slow")
+	object_label = LoweringBasics.inner_label(site, "push_object")
+	done_label = LoweringBasics.inner_label(site, "push_done")
+	item = LoweringBasics.stack_place(site.code, base)
+	known_array = receiver_kind != Value
+	stored = if item_kind == Number { Number } else { Value }
+	tag_tested =
+		if known_array {
+			[]
+		} else {
+			RuntimeBuilders.tag_load_items(Rdi)
+				.concat([Emit.cmp_imm(Rcx, Boxing.array_tag), Emit.jcc(Ne, slow_label)])
+		}
+	# The property path's method number: none of a Map's or a Set's, so a
+	# receiver that is neither has its own property called.
+	number = BuiltinLowering.collection_methods.len().to_i64_wrap()
+	(object_tested, object_items) =
+		if known_array {
+			([], [])
+		} else {
+			(
+				[Emit.load(Rdi, receiver)]
+					.concat(RuntimeBuilders.tag_load_items(Rdi))
+					.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(E, object_label)]),
+				[Emit.mark(object_label)]
+					.concat(LoweringBasics.arguments_array_items(site, { base, count: 1 }))
+					.concat([
+						Emit.mov(Rdx, Rax),
+						Emit.load(Rdi, receiver),
+						Emit.address_of(Rsi, LoweringBasics.text_label(site, "push")),
+						Emit.imm(Rcx, number),
+						Emit.call(Runtime.collection_method),
+						Emit.store(receiver, Rax),
+						Emit.jmp(done_label),
+					]),
+			)
+		}
+	[Emit.load(Rdi, receiver)]
+		.concat(tag_tested)
+		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat([
+			Emit.load(Rcx, Emit.mem(Rdi, 0)),
+			Emit.load(R8, Emit.mem(Rdi, 8)),
+			Emit.cmp(Rcx, R8),
+			Emit.jcc(Ae, slow_label),
+			Emit.load(Rsi, item),
+		])
+		.concat(
+			Heap.kind_kept_items({
+				bits: Rsi,
+				stored,
+				label: LoweringBasics.inner_label(site, "push_item"),
+			}),
+		)
+		.concat([
+			Emit.load(Rcx, Emit.mem(Rdi, 0)),
+			Emit.load(R8, Emit.mem(Rdi, 16)),
+			Emit.store(RuntimeBuilders.listed_item(Rcx), Rsi),
+			Emit.plus_imm(Rcx, 1),
+			Emit.store(Emit.mem(Rdi, 0), Rcx),
+			Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+			Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+			Emit.store(receiver, Rax),
+			Emit.jmp(done_label),
+			Emit.mark(slow_label),
+		])
+		.concat(object_tested)
+		.concat([
+			Emit.load(Rdi, receiver),
+			Emit.load(Rsi, item),
+			Emit.call(Runtime.push),
+			Emit.store(receiver, Rax),
+			Emit.jmp(done_label),
+		])
+		.concat(object_items)
+		.append(Emit.mark(done_label))
+}
 
 ## A call site's fast path of a Map's or a Set's method (`collection_fast_items`):
 ## the record's first word it holds for (a Map's 0, a Set's 1, or either),
