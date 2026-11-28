@@ -26,8 +26,12 @@
 --
 -- Everything runs niced (19), one program at a time, and each table says the
 -- load average before it, since other work on the box moves every number.
+--
+-- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- so a second heavy tier waits for it rather than competing for the cores.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/buildtime.shale"
 const JS_X86_APP = "x86/roc/JsToX86.roc"
@@ -238,4 +242,6 @@ function main()
   return nil
 end
 
+const HELD = heavy_lock(WHO)
 main()
+heavy_unlock(HELD)

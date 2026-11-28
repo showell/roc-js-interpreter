@@ -23,7 +23,10 @@
 --     program exactly, and tools/machine_size.shale, which holds the VM's
 --     machine to its size inline exactly (past 256 bytes every instruction
 --     calls memcpy), and tools/roc_build_cache_test.shale, which holds the
---     shared build cache's prune to never removing a build in use;
+--     shared build cache's prune to never removing a build in use, and
+--     x86/heavy_lock_test.shale, which holds the heavy tiers' box-wide lock
+--     to waiting, taking a stale lock over and letting a run under its
+--     holder go on;
 --   - js/oracle.shale, which grades the bytecode VM against node on every
 --     program in js/tests/, and js/canvas.shale, which holds each canvas
 --     sample in js/canvas/ to its golden log of effects;
@@ -55,9 +58,15 @@
 -- js/controls.shale holds the VM's release build's allocations a pass to
 -- js/controls/expected.txt and its dev build's to expected-dev.txt.
 --
+-- Either run takes the box's heavy lock (x86/heavy_lock.shale) once, for
+-- the whole run: a heavy tier it runs goes on under it, and another heavy
+-- tier elsewhere on the box waits for it.
+--
 -- The playground's build (js/build.shale) and the book's (js-book/book.shale)
 -- are not run here: each writes into the box's dev channel, and each is its
 -- own gate.
+
+use("./x86/heavy_lock.shale")
 
 const WANT = "roc-pin: the repository's pinned nightly"
 const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "wasm/roc/FibonacciRemainder.roc", "wasm/roc/Hello.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc"}
@@ -189,6 +198,7 @@ function all()
   script_check("js/dump.shale", "the bytecode dumper's output for one program")
   script_check("tools/machine_size.shale", "the VM's machine held to its size inline")
   script_check("tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
+  script_check("x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
   script_check("wasm/hello.shale", "the WebAssembly writer's expects and its hello module, run under node")
   script_check("wasm/fibonacci_remainder.shale", "the WebAssembly writer's numeric module, run under node and held to the same JavaScript")
   script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
@@ -226,6 +236,8 @@ function js_tier()
 end
 
 const JS = arg("js", false)
+const HELD = heavy_lock("check.shale")
 if JS then js_tier() else all() end
+heavy_unlock(HELD)
 if board.failed > 0 then fail("check: " .. board.failed .. " of " .. #board.lines .. " checks failed") end
 print("check: " .. #board.lines .. " of " .. #board.lines .. " passed")

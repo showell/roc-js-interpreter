@@ -17,8 +17,12 @@
 -- SIZES names, in that order; the Roc twin reads them from its arguments.
 -- check.shale does not run this script: a Roc release build takes a
 -- minute or more on this box.
+--
+-- It takes the box's heavy lock (x86/heavy_lock.shale) for its whole run,
+-- its Roc release builds above all, so a second heavy tier waits for it.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
@@ -98,4 +102,6 @@ function main()
   print("kernels: " .. #rows .. " of " .. #names .. " print node's checksum, compiled and in Roc")
 end
 
+const HELD = heavy_lock(WHO)
 main()
+heavy_unlock(HELD)

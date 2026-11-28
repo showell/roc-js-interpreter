@@ -53,8 +53,12 @@
 -- it and commits it. It takes about half an hour for all five.
 --
 -- `plan=1` beside any rung prints what the rung would run and runs nothing.
+--
+-- Every rung but a `plan=1` takes the box's heavy lock (x86/heavy_lock.shale)
+-- for its whole run; rung 1's x86/cost.shale runs go on under it.
 
 use("./executables.shale")
+use("./heavy_lock.shale")
 
 const WHO = "x86/ladder.shale"
 const MAIN = "repos:roc-js-interpreter"
@@ -512,6 +516,8 @@ function main()
   local names = race_names(arg("race", "all"))
   local rung = arg("rung", 1)
   local plan = arg("plan", false)
+  local held = {took = false}
+  if not plan then held = heavy_lock(WHO) end
   if rung == 1 then
     if plan then
       for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's") end
@@ -532,6 +538,8 @@ function main()
   else
     fail(WHO .. ": rung=" .. rung .. " is not 1, 2 or 3")
   end
+  heavy_unlock(held)
+  return nil
 end
 
 main()
