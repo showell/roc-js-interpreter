@@ -254,10 +254,11 @@ as_refused = |answer|
 ## inlined program, whose walks are the ones counted before inlining, which
 ## may not hold that one.
 inlined_lowering : Bytecode.Program,
-{ flip : Bool, limits : LoweringBasics.Limits, recount : Bool } -> Try(
-	Lowering.ProgramLowered,
-	[Refused(Str), Uncountable],
-)
+{
+	flip : Bool,
+	limits : LoweringBasics.Limits,
+	recount : Bool,
+} -> Try(Lowering.ProgramLowered, [Refused(Str), Uncountable])
 inlined_lowering = |threaded, { flip, limits, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
@@ -460,7 +461,11 @@ Settled : Facts.Settled
 ## The program's machine code under the first rule for arrays of numbers
 ## that lowers it, or `Uncountable` when its last rule found a counted
 ## walk over a value not known to be an array.
-rules_items : Bytecode.Program, LoweringBasics.Limits -> Try(RulesLowered, [Refused(Str), Uncountable])
+rules_items : Bytecode.Program,
+LoweringBasics.Limits -> Try(
+	RulesLowered,
+	[Refused(Str), Uncountable],
+)
 rules_items = |program, limits| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
@@ -553,7 +558,15 @@ items_with_numbers : Bytecode.Program,
 	versions : List(LoweringBasics.Versions),
 } -> Try({ statements : List(Assembly.Statement) }, [Refused(Str)])
 items_with_numbers = |program, { arrays, versions }| {
-	match items_unposted(program, { arrays, versions, seed: Unseeded, limits: X86Limits }) {
+	match items_unposted(
+		program,
+		{
+			arrays,
+			versions,
+			seed: Unseeded,
+			limits: X86Limits,
+		},
+	) {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
 		Err(Refused(why)) => Err(Refused(why))
 		Err(Uncountable) => Err(Refused(uncounted_walk_text))
@@ -5218,7 +5231,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(String, _) | (Value, _) if BuiltinLowering.string_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(Static(owner), _) if BuiltinLowering.static_members(owner).contains(name) =>
+				(Static(owner), _) if BuiltinLowering.is_looked_up(site, { owner, name }) =>
 					Ok(
 						LoweringBasics.falling(
 							[],
@@ -5691,3 +5704,24 @@ is_uncounted_walk = |refused|
 	match refused {
 		Refused(why) => why.ends_with(uncounted_walk_text)
 	}
+
+## Whether js-x86 refuses a program's text and its analysis types it: a
+## refusal of x86's own (LoweringBasics.Limits), for the expects.
+x86_alone_refuses : Str -> Bool
+x86_alone_refuses = |src| {
+	tree = Parser.program_of(src, Core) ?? crash "Lowering.x86_alone_refuses: a program that parses"
+	program = match Compile.program(tree) {
+		Ok(compiled) => compiled
+		Err(_) => crash "Lowering.x86_alone_refuses: a program that compiles"
+	}
+	Lowering.program_lowering(program).is_err() and Lowering.program_analysis(program).is_ok()
+}
+
+# A text that isn't ASCII, and `Math.random` and `Math.sin`, are x86's own
+# refusals: the analysis types each program.
+expect x86_alone_refuses("console.log(\"é\".length);")
+expect x86_alone_refuses("let x = Math.random(); console.log(x < 1);")
+expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
+
+# A refusal of the analysis's is both's.
+expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")

@@ -143,7 +143,7 @@ A wasm backend then calls `Lowering.program_lowering`, ignores the statements an
 | a string that is not ASCII is not compiled yet | Lowering `literals_of` | **x86's**: its string routines count bytes, JavaScript counts UTF-16 units |
 | its frame is over a megabyte (`FrameTooLarge`) | Lowering `code_items` | **x86's**: the frame below `rbp` |
 | `Math.sin`, `cos`, `tan`, `atan`: node's last digits are V8's port of fdlibm's | BuiltinLowering `static_call_items` | **x86's**: its runtime has no fdlibm port; the result is a number |
-| the property `random` of `Math` is not compiled yet | BuiltinLowering `static_property_items` | **x86's**: its runtime has no generator; the result is a number |
+| the method `random` of a `Math` is not compiled yet (called), the property `random` of `Math` (read) | Lowering's `MethodLookup`, BuiltinLowering `static_property_items` (`analysis_member`) | **x86's**: its runtime has no generator; the result is a number |
 | a side exit beside another way out | Lowering `fast_after` | **x86's**, but internal: it only makes `versions_tried` keep the unversioned lowering, never refuses a program (below) |
 | the function is made at two places | KnownFunctions `makers_of` | analysis |
 | a loop's kinds don't settle, it returns a value and a function, two ways reach an instruction with different stacks, a variable holds values of two kinds | Lowering's `CodeFault` | analysis |
