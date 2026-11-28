@@ -70,9 +70,11 @@ OperatorLowering :: [].{
 		left = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
 		right = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
+		# The right first: it was pushed last, so the register that made it
+		# (FrameValues' numbering) most likely still holds it.
 		loaded = [
-			Instruction(MovsdLoad({ to: Xmm0, from: left })),
 			Instruction(MovsdLoad({ to: Xmm1, from: right })),
+			Instruction(MovsdLoad({ to: Xmm0, from: left })),
 		]
 		arithmetic = |operation|
 			LoweringBasics.falling(

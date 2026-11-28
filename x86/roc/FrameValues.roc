@@ -21,6 +21,11 @@
 ##   (`mov rax, 2`). A label all of whose jumps come before it (an item
 ##   read's `done`, a side exit's way back) starts with what every way to it
 ##   knows; any other label a statement names starts with nothing known.
+## - **A COPY ACROSS KINDS OF REGISTER IS MADE FROM ONE OF ITS OWN KIND**
+##   when one holds the value: a `movq xmm0, r11` whose value `xmm4` holds
+##   too is `movsd xmm0, xmm4`, so a double kept in an xmm register isn't
+##   read back through a general one that Registers keeps a stack place in,
+##   and that place's copy may go (Moves).
 ## - **A STORE NO WAY LOADS BACK IS DROPPED** (`drop_dead_stores`, backward).
 ##   A place is live where some way from there loads it before it is stored
 ##   again; a store to a place that isn't live there is taken out. Every
@@ -508,7 +513,13 @@ instruction_step = |numbering, { instruction, next }| {
 				from: general_unit(from),
 				to: xmm_unit(to),
 				next,
-				copy: instruction,
+				copy: match xmm_holder(numbering, number_of(numbering, general_unit(from))) {
+					Ok(xmm) if number_of(
+						numbering,
+						general_unit(from),
+					) != 0 => MovsdRegReg({ to, from: xmm })
+					_ => instruction
+				},
 			},
 		)
 		MovqFromXmm({ to, from }) => copy_step(
@@ -517,7 +528,13 @@ instruction_step = |numbering, { instruction, next }| {
 				from: xmm_unit(from),
 				to: general_unit(to),
 				next,
-				copy: instruction,
+				copy: match general_holder(numbering, number_of(numbering, xmm_unit(from))) {
+					Ok(register) if number_of(
+						numbering,
+						xmm_unit(from),
+					) != 0 => MovRegReg({ to, from: register })
+					_ => instruction
+				},
 			},
 		)
 		MovsdRegReg({ to, from }) => copy_step(

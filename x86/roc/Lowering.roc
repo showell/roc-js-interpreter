@@ -4413,7 +4413,11 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 		Pop => Ok(LoweringBasics.falling([], LoweringBasics.without_top(state, 1)))
 		Duplicate => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.copy_items({ from: top_place(0), to: next_place }),
+				LoweringBasics.kind_copy_items({
+					from: top_place(0),
+					to: next_place,
+					kind: LoweringBasics.kind_below(state, 0),
+				}),
 				LoweringBasics.with_top(state, LoweringBasics.kind_below(state, 0)),
 			),
 		)

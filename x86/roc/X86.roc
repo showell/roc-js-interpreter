@@ -190,6 +190,15 @@ X86 :: [].{
 		Cvttsd2si32({ to : X86.Register, from : X86.Xmm }),
 		MovqToXmm({ to : X86.Xmm, from : X86.Register }),
 		MovqFromXmm({ to : X86.Register, from : X86.Xmm }),
+		# An operation on doubles whose source is 8 bytes of memory (`addsd
+		# xmm, m64`): the load folded into it.
+		SseMem(
+			{
+				operation : X86.SseOperation,
+				to : X86.Xmm,
+				from : X86.Mem,
+			},
+		),
 	]
 
 	## The bytes of `instruction` appended to `out`.
@@ -482,24 +491,24 @@ X86 :: [].{
 					operand: Memory(to),
 				}),
 			)
-			Sse({ operation, to, from }) => {
-				opcode = match operation {
-					Sqrtsd => 0x51
-					Addsd => 0x58
-					Mulsd => 0x59
-					Subsd => 0x5C
-					Divsd => 0x5E
-				}
-				append_encoded(
-					out,
-					double_layout({
-						prefix: [0xF2],
-						opcode: [0x0F, opcode],
-						reg: xmm_number(to),
-						operand: Direct(xmm_number(from)),
-					}),
-				)
-			}
+			Sse({ operation, to, from }) => append_encoded(
+				out,
+				double_layout({
+					prefix: [0xF2],
+					opcode: [0x0F, sse_opcode(operation)],
+					reg: xmm_number(to),
+					operand: Direct(xmm_number(from)),
+				}),
+			)
+			SseMem({ operation, to, from }) => append_encoded(
+				out,
+				double_layout({
+					prefix: [0xF2],
+					opcode: [0x0F, sse_opcode(operation)],
+					reg: xmm_number(to),
+					operand: Memory(from),
+				}),
+			)
 			Ucomisd({ left, right }) => append_encoded(
 				out,
 				double_layout({
@@ -915,7 +924,36 @@ X86 :: [].{
 	expect hex_of(MovqToXmm({ to: Xmm0, from: Rax })) == "66 48 0f 6e c0"
 	expect hex_of(MovqFromXmm({ to: Rax, from: Xmm0 })) == "66 48 0f 7e c0"
 	expect hex_of(MovqFromXmm({ to: R9, from: Xmm10 })) == "66 4d 0f 7e d1"
+	expect hex_of(
+		SseMem({
+			operation: Addsd,
+			to: Xmm0,
+			from: at_base(Rbp, -8),
+		}),
+	) == "f2 0f 58 45 f8"
+	expect hex_of(
+		SseMem({
+			operation: Mulsd,
+			to: Xmm9,
+			from: Based({
+				base: R8,
+				index: Scaled({ reg: Rcx, scale: Times8 }),
+				displacement: 0,
+			}),
+		}),
+	) == "f2 45 0f 59 0c c8"
 }
+
+## An SSE2 operation's opcode byte, after `f2 0f`.
+sse_opcode : X86.SseOperation -> U8
+sse_opcode = |operation|
+	match operation {
+		Sqrtsd => 0x51
+		Addsd => 0x58
+		Mulsd => 0x59
+		Subsd => 0x5C
+		Divsd => 0x5E
+	}
 
 ## A shift's /digit, the ModRM reg field that names it.
 shift_digit : X86.ShiftOperation -> U8

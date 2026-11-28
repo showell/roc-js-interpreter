@@ -79,9 +79,8 @@ InstructionTable :: [].{
 	## The general registers a form reads and writes besides its operands:
 	## `div`'s rdx:rax, `rep movsb`'s rcx, rsi and rdi, the stack pointer a
 	## `push` moves, what a `call` or a `syscall` spoils. The xmm registers
-	## are left out: no form here names one it does not take as an operand,
-	## and a call is taken to change `xmm0` and `xmm1` (Runtime.roc's
-	## header), which no code holds a value in across one.
+	## are left out: no form here names one it does not take as an operand
+	## but a call, whose are `xmm_spoiled`'s.
 	Implicit : { reads : List(X86.Register), writes : List(X86.Register) }
 
 	## An encoding's shape, in the order of its bytes: the mandatory prefix,
@@ -332,6 +331,49 @@ InstructionTable :: [].{
 			plain({ mnemonic: "movq", operands: [Xmm, Register64], encoding: { ..sse2([0x66], [0x0F, 0x6E]), rex_w: W1 } }),
 			plain({ mnemonic: "movq", operands: [Register64, Xmm], encoding: { ..sse2([0x66], [0x0F, 0x7E]), rex_w: W1 } }),
 		])
+		.concat(sse_memory_forms)
+
+	## The xmm registers the lowered code and the runtime's routines work in:
+	## every operation on doubles they make is in `xmm0` to `xmm3` (the
+	## collector pushes all sixteen and puts them back, and keeps them).
+	## Registers.roc's expect holds the runtime's routines to it.
+	working_xmm_registers : List(X86.Xmm)
+	working_xmm_registers = [Xmm0, Xmm1, Xmm2, Xmm3]
+
+	## The xmm registers no lowered instruction and no routine of the runtime
+	## names, which Registers.roc keeps a function's places of doubles in:
+	## `xmm4` to `xmm15`.
+	spare_xmm_registers : List(X86.Xmm)
+	spare_xmm_registers = [
+		Xmm4,
+		Xmm5,
+		Xmm6,
+		Xmm7,
+		Xmm8,
+		Xmm9,
+		Xmm10,
+		Xmm11,
+		Xmm12,
+		Xmm13,
+		Xmm14,
+		Xmm15,
+	]
+
+	## The xmm registers a form changes besides its operands. Only a call's
+	## are any: on the System V ABI the caller saves every xmm register, but
+	## this program calls no code but its own. A routine of the runtime
+	## changes `working_xmm_registers` alone, and a function of the program
+	## changes those and the spare ones it keeps places in, which it saves at
+	## its entry and puts back before its `ret` (Registers.roc), as it does
+	## its general ones. So a call is taken to change `working_xmm_registers`,
+	## and no spare one is stored and loaded back around a call.
+	xmm_spoiled : InstructionTable.Form -> List(X86.Xmm)
+	xmm_spoiled = |form|
+		if form.mnemonic == "call" {
+			InstructionTable.working_xmm_registers
+		} else {
+			[]
+		}
 
 	## A form's name as the manual writes it, `add r64, imm8`: its mnemonic,
 	## then its operands. No two forms share one.
@@ -401,7 +443,7 @@ InstructionTable :: [].{
 
 	expect {
 		names = InstructionTable.forms.map(InstructionTable.name)
-		names.len() == 71 and names.all(|one| names.count_if(|other| other == one) == 1)
+		names.len() == 76 and names.all(|one| names.count_if(|other| other == one) == 1)
 	}
 
 	# Each form held to the bytes X86.roc makes for one sample of it.
@@ -665,6 +707,46 @@ InstructionTable :: [].{
 	expect agrees("cvttsd2si r32, xmm", Cvttsd2si32({ to: Rcx, from: Xmm0 }))
 	expect agrees("movq xmm, r64", MovqToXmm({ to: Xmm0, from: Rax }))
 	expect agrees("movq r64, xmm", MovqFromXmm({ to: R9, from: Xmm10 }))
+	expect agrees(
+		"addsd xmm, m64",
+		SseMem({
+			operation: Addsd,
+			to: Xmm4,
+			from: memory_at_base(Rbp, -16),
+		}),
+	)
+	expect agrees(
+		"subsd xmm, m64",
+		SseMem({
+			operation: Subsd,
+			to: Xmm0,
+			from: memory_at_base(R8, 0),
+		}),
+	)
+	expect agrees(
+		"mulsd xmm, m64",
+		SseMem({
+			operation: Mulsd,
+			to: Xmm12,
+			from: memory_at_base(R12, 8),
+		}),
+	)
+	expect agrees(
+		"divsd xmm, m64",
+		SseMem({
+			operation: Divsd,
+			to: Xmm1,
+			from: Rip(64),
+		}),
+	)
+	expect agrees(
+		"sqrtsd xmm, m64",
+		SseMem({
+			operation: Sqrtsd,
+			to: Xmm15,
+			from: memory_at_base(Rsp, 0),
+		}),
+	)
 
 	# The check refuses bytes of another shape: a missing REX.W, another
 	# /digit, a register where memory belongs, a short immediate.
@@ -1102,7 +1184,39 @@ form_index = |instruction|
 		Cvttsd2si32(_) => 68
 		MovqToXmm(_) => 69
 		MovqFromXmm(_) => 70
+		SseMem({ operation, to: _, from: _ }) => 71 + sse_offset(operation)
 	}
+
+## An SSE2 operation's place among `sse_memory_forms`' five.
+sse_offset : X86.SseOperation -> U64
+sse_offset = |operation|
+	match operation {
+		Addsd => 0
+		Subsd => 1
+		Mulsd => 2
+		Divsd => 3
+		Sqrtsd => 4
+	}
+
+## The five operations on doubles with a source in memory (`addsd xmm,
+## m64`), a load folded into the operation, in `sse_offset`'s order.
+sse_memory_forms : List(InstructionTable.Form)
+sse_memory_forms = {
+	operations = [
+		("addsd", 0x58),
+		("subsd", 0x5C),
+		("mulsd", 0x59),
+		("divsd", 0x5E),
+		("sqrtsd", 0x51),
+	]
+	operations.map(
+		|(mnemonic, opcode)| plain({
+			mnemonic,
+			operands: [Xmm, Memory64],
+			encoding: sse2([0xF2], [0x0F, opcode]),
+		}),
+	)
+}
 
 ## An ALU operation's place among `alu_forms`' six of a kind.
 alu_offset : X86.AluOperation -> U64

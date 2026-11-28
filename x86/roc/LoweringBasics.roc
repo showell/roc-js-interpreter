@@ -623,6 +623,23 @@ LoweringBasics :: [].{
 		Instruction(MovMemReg({ to, from: Rax })),
 	]
 
+	## A copy of a value of `kind` from one place to another: a number's
+	## through `xmm0`, so a place that holds numbers is moved by `movsd`s,
+	## which Registers reads as a place of doubles; any other through `rax`.
+	kind_copy_items : {
+		from : X86.Mem,
+		to : X86.Mem,
+		kind : LoweringBasics.Kind,
+	} -> List(Assembly.Statement)
+	kind_copy_items = |{ from, to, kind }|
+		match kind {
+			Number => [
+				Instruction(MovsdLoad({ to: Xmm0, from })),
+				Instruction(MovsdStore({ to, from: Xmm0 })),
+			]
+			_ => LoweringBasics.copy_items({ from, to })
+		}
+
 	## The bits of a constant stored at a place.
 	constant_items : { bits : U64, to : X86.Mem } -> List(Assembly.Statement)
 	constant_items = |{ bits, to }| [
@@ -696,9 +713,10 @@ LoweringBasics :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 	} -> List(Assembly.Statement)
-	store_items = |site, { state, slot }| LoweringBasics.copy_items({
+	store_items = |site, { state, slot }| LoweringBasics.kind_copy_items({
 		from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
 		to: LoweringBasics.slot_place(slot),
+		kind: LoweringBasics.kind_below(state, 0),
 	})
 
 	## A slot's value pushed.
@@ -707,9 +725,13 @@ LoweringBasics :: [].{
 		state : LoweringBasics.State,
 		slot : U64,
 	} -> List(Assembly.Statement)
-	load_items = |site, { state, slot }| LoweringBasics.copy_items({
+	load_items = |site, { state, slot }| LoweringBasics.kind_copy_items({
 		from: LoweringBasics.slot_place(slot),
 		to: LoweringBasics.stack_place(site.code, state.stack_kinds.len()),
+		kind: match state.slots.get(slot) {
+			Ok(Ready(kind)) => kind
+			_ => Value
+		},
 	})
 
 	## A truth test of the value on top of the stack: the flags set so that

@@ -58,6 +58,7 @@
 ## operation on doubles is scalar), so a `movq` into one counts as a copy
 ## of the whole.
 import Assembly
+import InstructionTable
 import X86
 
 Moves :: [].{
@@ -202,6 +203,13 @@ register_accesses = |instruction|
 			writes: general_unit(to),
 		})
 		Neg(register) => Ok({ reads: general_unit(register), writes: general_unit(register) })
+		# `imul r64` reads rax and its operand and writes rdx:rax; `cqo` reads
+		# rax and writes rdx (InstructionTable's `implicit`).
+		ImulWide(register) => Ok({
+			reads: both(general_unit(Rax), general_unit(register)),
+			writes: both(general_unit(Rax), general_unit(Rdx)),
+		})
+		Cqo => Ok({ reads: general_unit(Rax), writes: general_unit(Rdx) })
 		# `div r32` reads edx:eax and its divisor, and writes eax and edx,
 		# each zero-extended into its whole register.
 		Div32(register) => Ok({
@@ -259,6 +267,10 @@ register_accesses = |instruction|
 		Cvttsd2si32({ to, from }) => Ok({ reads: xmm_unit(from), writes: general_unit(to) })
 		MovqToXmm({ to, from }) => Ok({ reads: general_unit(from), writes: xmm_unit(to) })
 		MovqFromXmm({ to, from }) => Ok({ reads: xmm_unit(from), writes: general_unit(to) })
+		SseMem({ operation: _, to, from }) => Ok({
+			reads: both(xmm_unit(to), mem_units(from)),
+			writes: xmm_unit(to),
+		})
 		_ => Err(Opaque)
 	}
 
@@ -292,8 +304,38 @@ read_before = |instruction, after|
 			kept = U32.bitwise_and(after, U32.bitwise_xor(writes, every_unit))
 			both(both(kept, reads), frame_units)
 		}
-		Err(Opaque) => every_unit
+		Err(Opaque) =>
+			match instruction {
+				Call(_) | CallReg(_) => read_before_call(after)
+				Ret => both(general_units, spare_xmm_units)
+				_ => every_unit
+			}
 	}
+
+## Every general register, as bits.
+general_units : U32
+general_units = 0xFFFF
+
+## The spare xmm registers (`InstructionTable.spare_xmm_registers`), as bits.
+spare_xmm_units : U32
+spare_xmm_units = {
+	var $units = 0
+	for xmm in InstructionTable.spare_xmm_registers {
+		$units = both($units, xmm_unit(xmm))
+	}
+	$units
+}
+
+## The registers read before a call, given those read after it: every
+## general register, and no xmm register but the spare ones read after, which
+## the callee keeps. No routine and no function takes an argument in an xmm
+## register (Runtime.roc's header: `rdi`, `rsi` and `rdx`, or `rax`), and a
+## call changes the working ones (`InstructionTable.xmm_spoiled`), so what
+## they hold before it is never read after. A `ret` reads every general
+## register and the spare xmm ones, which its caller keeps, for the same
+## reasons. Registers.roc's expects hold the runtime's routines to it.
+read_before_call : U32 -> U32
+read_before_call = |after| both(general_units, U32.bitwise_and(after, spare_xmm_units))
 
 ## One move into the register `through` and the move out of it after,
 ## joined into one move, when nothing reads `through` after the second;
@@ -304,20 +346,47 @@ one_move_of : X86.Instruction,
 	after : U32,
 } -> Try(X86.Instruction, [Apart])
 one_move_of = |first, { next, after }| {
-	through = match first {
-		MovRegReg({ to, from: _ }) | MovRegImm({ to, value: _ }) | MovRegMem({ to, from: _ }) => to
-		Lea({ to, from: _ }) | MovqFromXmm({ to, from: _ }) => to
+	through_unit = match first {
+		MovRegReg({ to, from: _ })
+		| MovRegImm({ to, value: _ })
+		| MovRegMem({ to, from: _ }) => general_unit(to)
+		Lea({ to, from: _ }) | MovqFromXmm({ to, from: _ }) => general_unit(to)
+		MovsdRegReg({ to, from: _ })
+		| MovsdLoad({ to, from: _ })
+		| MovqToXmm({ to, from: _ }) => xmm_unit(to)
 		_ => return Err(Apart)
 	}
-	through_unit = general_unit(through)
 	if U32.bitwise_and(
 		after,
 		through_unit,
 	) != 0 or through_unit == general_unit(Rsp) or through_unit == general_unit(Rbp) {
 		return Err(Apart)
 	}
-	reads_through = |register| X86.register_index(register) == X86.register_index(through)
+	reads_through = |register| general_unit(register) == through_unit
 	match (first, next) {
+		(MovRegMem(_), _)
+		| (MovRegReg(_), _)
+		| (MovRegImm(_), _)
+		| (Lea(_), _)
+		| (MovqFromXmm(_), _) =>
+			general_move_of(first, { next, reads_through, through_unit })
+		_ => xmm_move_of(first, { next, reads_through: |xmm| xmm_unit(xmm) == through_unit })
+	}
+}
+
+## `one_move_of` through a general register.
+general_move_of : X86.Instruction,
+{
+	next : X86.Instruction,
+	reads_through : X86.Register -> Bool,
+	through_unit : U32,
+} -> Try(X86.Instruction, [Apart])
+general_move_of = |first, { next, reads_through, through_unit }|
+	match (first, next) {
+		# An 8-byte load into an xmm register through a general one is one
+		# load.
+		(MovRegMem({ to: _, from: place }), MovqToXmm({ to, from })) if reads_through(from) =>
+			Ok(MovsdLoad({ to, from: place }))
 		(MovRegReg({ to: _, from: source }), MovRegReg({ to, from })) if reads_through(from) =>
 			Ok(MovRegReg({ to, from: source }))
 		(MovRegImm({ to: _, value }), MovRegReg({ to, from })) if reads_through(from) =>
@@ -348,7 +417,48 @@ one_move_of = |first, { next, after }| {
 			Ok(Alu({ operation: Cmp, to: source, from }))
 		_ => Err(Apart)
 	}
-}
+
+## `one_move_of` through an xmm register: a copy into it read from its
+## source, and a load into it folded into the operation that reads it
+## (`movsd xmm1, [m]` then `addsd xmm0, xmm1` is `addsd xmm0, [m]`). The
+## load stays a load of the same 8 bytes, where it would have run.
+xmm_move_of : X86.Instruction,
+{
+	next : X86.Instruction,
+	reads_through : X86.Xmm -> Bool,
+} -> Try(X86.Instruction, [Apart])
+xmm_move_of = |first, { next, reads_through }|
+	match (first, next) {
+		(MovsdRegReg({ to: _, from: source }), MovsdRegReg({ to, from })) if reads_through(from) =>
+			Ok(MovsdRegReg({ to, from: source }))
+		(MovsdRegReg({ to: _, from: source }), MovqFromXmm({ to, from })) if reads_through(from) =>
+			Ok(MovqFromXmm({ to, from: source }))
+		(MovsdRegReg({ to: _, from: source }), MovsdStore({ to, from })) if reads_through(from) =>
+			Ok(MovsdStore({ to, from: source }))
+		(MovsdRegReg({ to: _, from: source }), Sse({ operation, to, from }))
+		if reads_through(from) and !reads_through(to) =>
+			Ok(Sse({ operation, to, from: source }))
+		(MovsdRegReg({ to: _, from: source }), Cvttsd2si({ to, from })) if reads_through(from) =>
+			Ok(Cvttsd2si({ to, from: source }))
+		(MovsdRegReg({ to: _, from: source }), Ucomisd({ left, right }))
+		if reads_through(right) and !reads_through(left) =>
+			Ok(Ucomisd({ left, right: source }))
+		(MovsdRegReg({ to: _, from: source }), Ucomisd({ left, right }))
+		if reads_through(left) and !reads_through(right) =>
+			Ok(Ucomisd({ left: source, right }))
+		(MovqToXmm({ to: _, from: source }), MovsdRegReg({ to, from })) if reads_through(from) =>
+			Ok(MovqToXmm({ to, from: source }))
+		(MovqToXmm({ to: _, from: source }), MovqFromXmm({ to, from })) if reads_through(from) =>
+			Ok(MovRegReg({ to, from: source }))
+		(MovsdLoad({ to: _, from: place }), MovsdRegReg({ to, from })) if reads_through(from) =>
+			Ok(MovsdLoad({ to, from: place }))
+		(MovsdLoad({ to: _, from: place }), MovqFromXmm({ to, from })) if reads_through(from) =>
+			Ok(MovRegMem({ to, from: place }))
+		(MovsdLoad({ to: _, from: place }), Sse({ operation, to, from }))
+		if reads_through(from) and !reads_through(to) =>
+			Ok(SseMem({ operation, to, from: place }))
+		_ => Err(Apart)
+	}
 
 ## Whether an immediate fits an instruction's sign-extended 32 bits.
 fits_i32 : I64 -> Bool
@@ -455,6 +565,7 @@ stepped_in_place : X86.Instruction,
 stepped_in_place = |first, { following, last }| {
 	(through, source) = match first {
 		MovRegReg({ to, from }) => (to, from)
+		MovsdRegReg(_) => return xmm_stepped_in_place(first, { following, last })
 		_ => return Err(Apart)
 	}
 	same = |one, other| X86.register_index(one) == X86.register_index(other)
@@ -473,6 +584,39 @@ stepped_in_place = |first, { following, last }| {
 			Ok(Alu({ operation, to: source, from }))
 		AluImm({ operation, to, value }) if !is_compare(operation) and same(to, through) =>
 			Ok(AluImm({ operation, to: source, value }))
+		_ => Err(Apart)
+	}?
+	Ok({ made, after: last.after })
+}
+
+## `stepped_in_place` of a double: `movsd xmm0, xmm4; addsd xmm0, xmm1;
+## movsd xmm4, xmm0` is `addsd xmm4, xmm1`, when nothing reads `xmm0`
+## after; the operation's source may be memory too.
+xmm_stepped_in_place : X86.Instruction,
+{
+	following : { next : X86.Instruction, after : U32 },
+	last : { next : X86.Instruction, after : U32 },
+} -> Try({ made : X86.Instruction, after : U32 }, [Apart])
+xmm_stepped_in_place = |first, { following, last }| {
+	(through, source) = match first {
+		MovsdRegReg({ to, from }) => (to, from)
+		_ => return Err(Apart)
+	}
+	same = |one, other| X86.xmm_index(one) == X86.xmm_index(other)
+	moved_back = match last.next {
+		MovsdRegReg({ to, from }) => same(to, source) and same(from, through)
+		_ => False
+	}
+	unread = U32.bitwise_and(last.after, xmm_unit(through)) == 0
+	if !moved_back or !unread or same(through, source) {
+		return Err(Apart)
+	}
+	made = match following.next {
+		Sse({ operation, to, from }) if same(to, through) and !same(from, through) =>
+			Ok(Sse({ operation, to: source, from }))
+		SseMem({ operation, to, from }) if same(to, through) => Ok(
+			SseMem({ operation, to: source, from }),
+		)
 		_ => Err(Apart)
 	}?
 	Ok({ made, after: last.after })
@@ -555,6 +699,7 @@ read_before_flow = |statement, { after, labels }|
 	match statement {
 		JmpTo(label) => label_reads(labels, label)
 		JccTo({ condition: _, label }) => both(after, label_reads(labels, label))
+		CallTo(_) => read_before_call(after)
 		_ => every_unit
 	}
 
@@ -665,6 +810,10 @@ copy_of = |instruction|
 		})
 		MovqFromXmm({ to, from }) => Ok({
 			to: X86.register_index(to),
+			from: 16 + X86.xmm_index(from),
+		})
+		MovsdRegReg({ to, from }) => Ok({
+			to: 16 + X86.xmm_index(to),
 			from: 16 + X86.xmm_index(from),
 		})
 		_ => Err(NotCopy)
@@ -850,6 +999,42 @@ expect {
 	)
 }
 
+# A load into a working xmm register is folded into the operation that
+# reads it, and a double stepped through `xmm0` is stepped in place: a `ret`
+# reads no working xmm register, so `xmm0` and `xmm1` are free after.
+expect {
+	item = Based({
+		base: R8,
+		index: Scaled({ reg: Rcx, scale: Times8 }),
+		displacement: 0,
+	})
+	trims_to(
+		[
+			Instruction(MovsdRegReg({ to: Xmm0, from: Xmm4 })),
+			Instruction(MovsdLoad({ to: Xmm1, from: item })),
+			Instruction(
+				Sse({
+					operation: Addsd,
+					to: Xmm0,
+					from: Xmm1,
+				}),
+			),
+			Instruction(MovsdRegReg({ to: Xmm4, from: Xmm0 })),
+			Instruction(Ret),
+		],
+		[
+			Instruction(
+				SseMem({
+					operation: Addsd,
+					to: Xmm4,
+					from: item,
+				}),
+			),
+			Instruction(Ret),
+		],
+	)
+}
+
 # A second `cvttsd2si` of the same value into the same register goes, past
 # a conditional jump, which writes no register; with that register written
 # between, it stays.
@@ -861,8 +1046,11 @@ expect {
 		Instruction(MovRegReg({ to: Rax, from: R9 })),
 		Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
 	]
+	# The store of `xmm1` reads it, since a `ret` reads no working xmm
+	# register (`read_before_call`).
 	tail = [
 		Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: Rcx })),
+		Instruction(MovsdStore({ to: slot(-16), from: Xmm1 })),
 		Instruction(Ret),
 		Mark("out"),
 		Instruction(Ret),
