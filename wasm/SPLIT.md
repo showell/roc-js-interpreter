@@ -80,55 +80,54 @@ Of 36,992 lines, about 3,400 are target-independent (Inlining, Versioning, Known
 A wasm backend branches off **after the settled lowering, at the bytecode with a table of facts per place**. It does not branch at the plain bytecode, because then it would have to redo the fixpoint, the integer ranges, the loop-head widening, the index proofs and versioning, which is the work that makes js-x86 fast. It cannot branch at `Assembly.Statement`, which is x86 already.
 
 ### The smallest data type
+**Built** (lane facts-out, 2026-11-28): x86/roc/Facts.roc, on `Lowering.ProgramLowered` as `analysis`. Its header is the type's home; this is its shape:
 
 ```roc
-## What the lowering proved of a program, whatever the target.
 Analysis : {
-    # The program actually lowered: after threaded_skips, Inlining and,
-    # when it was kept, Versioning.
+    # The program actually lowered: after the threaded skips, the counted
+    # walks (CountedWalks), Inlining and, when it was kept, Versioning.
     program : Bytecode.Program,
     rule : LoweringBasics.ArrayRule,
-    # Each function's result and parameters, and the functions a value may hold.
-    settled : { returns, parameters, escaped },
+    # Each function's result and parameters (an `Integer` parameter among
+    # them), and the functions a value may hold.
+    settled : Facts.Settled,
     makers : Dict(U64, LoweringBasics.Maker),
     statics : List(U64),
     codes : List(CodeFacts),
 }
 
 CodeFacts : {
-    # The kinds each reached instruction is lowered with (`valued.state`,
-    # after its Integers are made doubles), by place; a place absent is
-    # unreached.
+    # The state each reached instruction is lowered with (`valued.state`:
+    # its Integers made doubles where it takes none, its functions known by
+    # code made values), by place; a place absent is unreached.
     states : Dict(U64, LoweringBasics.State),
-    # The places whose instruction lowers to nothing: skipped declarations
-    # and the jumps an ordering fused with.
+    # The state it arrived with, where the lowering changed it first: with
+    # `states`, the conversions.
+    arrived : Dict(U64, LoweringBasics.State),
+    # The kinds at each loop's head (what Versioning reads).
+    heads : Dict(U64, LoweringBasics.State),
     skipped : List(U64),
     fused : List(U64),
     cells : List(U64),
+    # The slots that never hold an Integer.
+    demoted : List(U64),
     versions : LoweringBasics.Versions,
+    # The loop plans whose facts the walk loaded (LoopInvariants), and the
+    # objects whose shapes the function keeps (ShapeGuards).
     plans : List(LoopInvariants.LoopPlan),
+    shapes : List(LoweringBasics.KeptShape),
 }
 ```
 
-With a state before each instruction and the one at its successor, a backend knows each conversion the x86 lowering made (an `Integer` below, a `Number` after: convert), each fast path it may take (`Number, Number` under `Add`: `f64.add`), and each place where only the runtime will do. The bounds-check facts are left out of the first cut: a wasm backend can get them from the remarks (`Remarks.BoundsApplied` by place) or from a second field once it needs them.
+Against the first sketch: `arrived`, `heads`, `demoted` and `shapes` are new (the conversions, the heads Versioning reads, the slots no Integer reaches, and ShapeGuards, which landed after the sketch); `versions` now carries the live copies at a versioned loop's exits (`Exit.dead`); `plans` are the plans the walk loaded, not all those planned. The thresholds and widenings stay inside the walk: only the settled kinds are facts. With a state before each instruction and the one at its successor, a backend knows each conversion the x86 lowering made, each fast path it may take, and each place where only the runtime will do. The bounds-check facts are left out: a backend gets them from the remarks (`Remarks.BoundsApplied` by place).
 
-### The first refactor
+**The dump.** `js-x86 "<program>" facts` prints `Facts.text_of`, a fact a line, sorted, with no address; x86/remarks.shale holds it to x86/kernels/<kernel>.facts for the kernels of its FACTS, beside the remarks, so a change that loses a fact shows as a diff before any assembly. Each code's `slot` lines summarize each slot's kinds over every reached place (`kinds=int` alone is an Integer everywhere), for a backend that gives a local one type.
 
-The first refactor keeps the map `code_walk` already builds and hands it out. It changes no byte of any executable.
+### The first refactor (done)
 
-| change | where | lines |
-|---|---|---|
-| `Analysis` and `CodeFacts`, the types above | a new x86/roc/Facts.roc | about 50 |
-| record `valued.state` per place, beside `$seen`, and the fused list | `code_walk`, Lowering.roc:1409, 1772 | about 10 |
-| a `states` field on `CodeItems` | Lowering.roc:1112 | about 3 |
-| collect each code's facts in the settled pass, return them | `items_with_numbers`, Lowering.roc:537, 612 | about 15 |
-| pass them through `RulesLowered` and `versions_tried`, with the program lowered | Lowering.roc:226, 308, 349 | about 15 |
-| an `analysis` field on `ProgramLowered` | Lowering.roc:165 | about 3 |
-| x86/roc/main.roc, a package exposing Lowering, LoweringBasics, Facts, KnownFunctions and Boxing to wasm/roc, as js/roc/main.roc exposes the front end | a new file | about 15 |
+It kept the map `code_walk` builds and handed it out, and changed no byte of any executable. One `Dict.insert` per reached instruction per walk is its cost; the lane's report measured it on SAT's dev compile.
 
-That is one existing file (Lowering.roc), two new files, and about 110 lines. The gate is "the same bytes": fib, bank, fourteen, SAT and big daddy compile as on master, and `x86/buildtime.shale` holds the compile's time (one `Dict.insert` per reached instruction per walk).
-
-A wasm backend then calls `Lowering.program_lowering`, ignores the statements and walks `analysis`. It runs the x86 emission as a side effect, about doubling its compile time, and it refuses what x86 refuses. Both are acceptable while wasm is young: the subset is the same, and the corpus is held to node either way.
+A wasm backend then calls `Lowering.program_lowering`, ignores the statements and walks `analysis`. It runs the x86 emission as a side effect, about doubling its compile time, and it refuses what x86 refuses. Both are acceptable while wasm is young: the subset is the same, and the corpus is held to node either way. The package x86/roc/main.roc that would expose these modules to wasm/roc is not made yet.
 
 ### The second refactor, later
 
