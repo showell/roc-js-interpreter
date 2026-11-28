@@ -1,13 +1,22 @@
 ## This module lowers a program's bytecode to a WebAssembly module, for
-## programs of numbers alone: every value a JavaScript number held as an
-## `f64` (a parameter, a variable, an argument, a function's result), the
-## arithmetic `+ - * / %`, the comparisons, whose booleans are `i32`s that
-## only tests and `===` read, `if`, the loops with `break` and `continue`,
-## calls between the program's function declarations, `return`, and
-## `console.log` of numbers, which the host prints (wasm/host.mjs) with
-## JavaScript's own number-to-text. Anything else (a string, an object, an
-## array, a closure, a `try`) is refused with a line naming the construct,
-## never compiled to a wrong answer.
+## programs of numbers and strings: a JavaScript number held as an `f64` (a
+## parameter, a variable, an argument, a function's result), the arithmetic
+## `+ - * / %`, the comparisons, whose booleans are `i32`s that only tests
+## and `===` read, `if`, the loops with `break` and `continue`, calls
+## between the program's function declarations, `return`, and
+## `console.log` of numbers and strings, which the host prints
+## (wasm/host.mjs) with JavaScript's own number-to-text. Anything else (an
+## object, an array, a closure, a `try`) is refused with a line naming the
+## construct, never compiled to a wrong answer.
+##
+## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
+## layout): a literal, `+` of two strings or of a string and a number (the
+## host spells the number), `===` and `!==`, `.length`, a test, a variable
+## that holds strings, and console.log. Every value's kind is known before
+## the module is made, so a number is never boxed: its local is an `f64` and
+## its code what it was before strings, and a string's local is an `i64`. A
+## variable holds one kind in all its function, so a variable holding a
+## number at one place and a string at another is refused.
 ##
 ## **The bytecode's stack is wasm's own where it maps directly.** Inside a
 ## run of instructions with no control between them, a value is left on
@@ -28,12 +37,14 @@
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
 ## function for good; reading it names the function, and a call of it is a
-## wasm `call`. Code k is function 3 + k: the host's three imports come
-## first.
+## wasm `call`. Code k is function 6 + k: the host's six imports come
+## first, and a program with a string has the string routines after its
+## codes.
 import js.Ast
 import js.Bytecode
 import js.Compile
 import js.Parser
+import Strings
 import Structure
 import Wasm
 
@@ -67,12 +78,13 @@ Lower :: [].{
 	}
 }
 
-## What a value on the stack is: a number, a boolean, a function by its
-## code, `console`, its `log`, or the `undefined` a call of it answers.
-## Only numbers and booleans are wasm values; the rest are known at compile
-## time and have no code.
+## What a value on the stack is: a number, a string, a boolean, a function
+## by its code, `console`, its `log`, or the `undefined` a call of it
+## answers. Only numbers, strings and booleans are wasm values; the rest are
+## known at compile time and have no code.
 Kind : [
 	Number,
+	Text,
 	Boolean,
 	Function(U64),
 	Console,
@@ -86,17 +98,37 @@ Held : [OnStack, InLocal, Virtual]
 
 StackEntry : { kind : Kind, held : Held }
 
-## What a code's pass knows at a place: the kinds on the stack, bottom
-## first, and which slots are certainly assigned.
-State : { kinds : List(Kind), assigned : List(Bool) }
+## What a slot holds once it is assigned: nothing yet, numbers, or
+## strings. A slot's local has one type in all its function.
+Holds : [Unset, HoldsNumber, HoldsText]
 
-## The lowering of a run so far: the code's frame size (where the scratch
-## and depth locals start), the stack, the slots assigned, and the
-## instructions made.
+## What a code's pass knows at a place: the kinds on the stack, bottom
+## first, which slots are certainly assigned, and what each holds.
+State : {
+	kinds : List(Kind),
+	assigned : List(Bool),
+	holds : List(Holds),
+}
+
+## Where a code's locals are: its frame size, where the scratch `f64`s and
+## the number and boolean depth locals start; `texts`, the scratch `i64`,
+## with a string's depth locals after it; and `routines`, the first string
+## routine's function index.
+Layout : {
+	frame : U64,
+	texts : U64,
+	routines : U64,
+}
+
+## The lowering of a run so far: the code's layout, the stack, the slots
+## assigned and what they hold, and the instructions made.
 Low : {
 	frame : U64,
+	texts : U64,
+	routines : U64,
 	stack_entries : List(StackEntry),
 	assigned : List(Bool),
+	holds : List(Holds),
 	out : List(Wasm.Instruction),
 }
 
@@ -113,6 +145,9 @@ Context : {
 	# The places of the declarations' `MakeClosure`s at the code's start.
 	declared : List(U64),
 	is_main : Bool,
+	# Each string constant's address in memory.
+	constants : List({ text : Str, at : U64 }),
+	routines : U64,
 }
 
 ## A refusal, at a place.
@@ -131,9 +166,26 @@ write_number_function = 1
 remainder_function : U64
 remainder_function = 2
 
+## The strings' imports (Strings.host_imports) follow the first three.
+print_text_function : U64
+print_text_function = 3
+
+write_text_function : U64
+write_text_function = 4
+
+number_text_function : U64
+number_text_function = 5
+
+imports_count : U64
+imports_count = 6
+
 ## The function index of code `index`, after the imports.
 code_function : U64 -> U64
-code_function = |index| index + 3
+code_function = |index| index + imports_count
+
+## A refusal of a variable that holds both kinds.
+mixed_slot : Str
+mixed_slot = "a variable holding a number and a string"
 
 ## The largest double up to which every integer is exact, 2^53.
 exact_limit : F64
@@ -149,13 +201,17 @@ item_set = |items, { index, replacement }|
 	items.set(index, replacement) ?? crash "Lower.item_set: an index inside its list"
 
 ## The module of a compiled program: the imports, a type for `main`, one for
-## each arity, and every code a function.
+## each arity, and every code a function. A program with a string gets the
+## string routines after its codes, a memory exported as `memory`, its
+## constants in a data segment and the heap's next address in global 0.
 program_module : Bytecode.Program -> Try(Wasm.Module, Str)
 program_module = |program| {
+	constants = Strings.constants(program_texts(program))
+	routines = imports_count + program.codes.len()
 	var $functions = []
 	var $widest = 0
 	for index in 0..<program.codes.len() {
-		function = code_lowered(program, index)?
+		function = code_lowered(program, { index, constants: constants.places, routines })?
 		$functions = $functions.append(function)
 		match item_at(program.codes, index).arguments {
 			Each(count) =>
@@ -173,38 +229,106 @@ program_module = |program| {
 	for count in 0..<($widest + 1) {
 		$types = $types.append({ parameters: List.repeat(F64, count), results: [F64] })
 	}
-	Ok({
+	var $imports = [
+		{
+			module_name: "env",
+			name: "print_number",
+			type_index: 0,
+		},
+		{
+			module_name: "env",
+			name: "write_number",
+			type_index: 0,
+		},
+		{
+			module_name: "env",
+			name: "remainder",
+			type_index: 1,
+		},
+	]
+	for each in Strings.host_imports {
+		$imports = $imports.append({
+			module_name: "env",
+			name: each.name,
+			type_index: $types.len(),
+		})
+		$types = $types.append(each.signature)
+	}
+	main = { name: "main", target: Function(code_function(program.main)) }
+	plain = {
 		types: $types,
-		function_imports: [
-			{
-				module_name: "env",
-				name: "print_number",
-				type_index: 0,
-			},
-			{
-				module_name: "env",
-				name: "write_number",
-				type_index: 0,
-			},
-			{
-				module_name: "env",
-				name: "remainder",
-				type_index: 1,
-			},
-		],
+		function_imports: $imports,
 		functions: $functions,
 		tables: [],
 		memories: [],
 		globals: [],
-		exports: [{ name: "main", target: Function(code_function(program.main)) }],
+		exports: [main],
 		element_segments: [],
 		data_segments: [],
+	}
+	if constants.places.is_empty() {
+		return Ok(plain)
+	}
+	places = {
+		first: routines,
+		heap: 0,
+		print_text: print_text_function,
+		write_text: write_text_function,
+		number_text: number_text_function,
+	}
+	for routine in Strings.routines(places) {
+		made = {
+			type_index: $types.len(),
+			locals: routine.locals,
+			instructions: routine.instructions,
+		}
+		$functions = $functions.append(made)
+		$types = $types.append(routine.signature)
+	}
+	heap = Strings.data_start + constants.bytes.len()
+	Ok({
+		..plain,
+		types: $types,
+		functions: $functions,
+		memories: [{ min_pages: heap // 65536 + 1 }],
+		globals: [
+			{
+				value_type: I32,
+				mutability: Mutable,
+				init: I32Const(heap.to_i32_wrap()),
+			},
+		],
+		exports: [main, { name: "memory", target: Memory(0) }],
+		data_segments: [{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }],
 	})
 }
 
+## Each text the program pushes, once, in the order first met.
+program_texts : Bytecode.Program -> List(Str)
+program_texts = |program| {
+	var $texts = []
+	for code in program.codes {
+		for instruction in code.ops {
+			match instruction {
+				PushText(text) =>
+					if !$texts.contains(text) {
+						$texts = $texts.append(text)
+					}
+				_ => {}
+			}
+		}
+	}
+	$texts
+}
+
 ## The function of the code at `index`, or its refusal's line.
-code_lowered : Bytecode.Program, U64 -> Try(Wasm.Function, Str)
-code_lowered = |program, index| {
+code_lowered : Bytecode.Program,
+{
+	index : U64,
+	constants : List({ text : Str, at : U64 }),
+	routines : U64,
+} -> Try(Wasm.Function, Str)
+code_lowered = |program, { index, constants, routines }| {
 	code = item_at(program.codes, index)
 	is_main = index == program.main
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
@@ -221,6 +345,8 @@ code_lowered = |program, index| {
 		slots: slot_uses(program, { index, fuel: program.codes.len() }),
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
+		constants,
+		routines,
 	}
 	refused = |{ at, why }| "refused: ${why} (${placed(at)})"
 	states = states_of(context, parameters).map_err(refused)?
@@ -231,7 +357,7 @@ code_lowered = |program, index| {
 			return Err("refused: ${said} (code ${index.to_str()})")
 		}
 	}
-	body = body_instructions(context, { states, items }).map_err(refused)?
+	holds = slot_holds(states, code.frame_size).map_err(refused)?
 	var $depths = 0
 	for state in states {
 		match state {
@@ -242,9 +368,27 @@ code_lowered = |program, index| {
 			Unseen => {}
 		}
 	}
-	var $locals = List.repeat(F64, code.frame_size - parameters).concat([F64, F64])
-	for _ in 0..<($depths + 3) {
+	pairs = $depths + 3
+	layout = {
+		frame: code.frame_size,
+		texts: code.frame_size + 2 + 2 * pairs,
+		routines,
+	}
+	body = body_instructions(context, { states, items, layout }).map_err(refused)?
+	var $locals = []
+	for slot in parameters..<code.frame_size {
+		local = match item_at(holds, slot) {
+			HoldsText => I64
+			_ => F64
+		}
+		$locals = $locals.append(local)
+	}
+	$locals = $locals.concat([F64, F64])
+	for _ in 0..<pairs {
 		$locals = $locals.concat([F64, I32])
+	}
+	if !constants.is_empty() {
+		$locals = $locals.concat(List.repeat(I64, pairs + 1))
 	}
 	type_index = if is_main {
 		2
@@ -334,6 +478,32 @@ captured_use = |program, { index, capture, fuel }| {
 	Captured
 }
 
+## What each slot holds in all the function, from every place's state, or
+## the refusal where one holds a number at one place and a string at
+## another, which no join of the two ways met.
+slot_holds : States, U64 -> Try(List(Holds), Refusal)
+slot_holds = |states, frame| {
+	var $holds = List.repeat(Unset, frame)
+	for at in 0..<states.len() {
+		match item_at(states, at) {
+			Seen(seen) =>
+				for slot in 0..<frame {
+					had = item_at($holds, slot)
+					held = item_at(seen.holds, slot)
+					if had == Unset {
+						$holds = item_set($holds, { index: slot, replacement: held })
+					} else {
+						if held != Unset and held != had {
+							return Err({ at, why: mixed_slot })
+						}
+					}
+				}
+			Unseen => {}
+		}
+	}
+	Ok($holds)
+}
+
 ## The state at each place of the code, or the first refusal: a worklist
 ## over the places until no state changes.
 states_of : Context, U64 -> Try(States, Refusal)
@@ -341,21 +511,24 @@ states_of = |context, parameters| {
 	size = context.code.ops.len()
 	frame = context.code.frame_size
 	var $assigned = List.repeat(False, frame)
+	var $holds = List.repeat(Unset, frame)
 	for slot in 0..<parameters {
 		if slot < frame {
 			$assigned = item_set($assigned, { index: slot, replacement: True })
+			$holds = item_set($holds, { index: slot, replacement: HoldsNumber })
 		}
 	}
 	var $states = List.repeat(Unseen, size)
 	if size == 0 {
 		return Ok($states)
 	}
-	first = Seen({ kinds: [], assigned: $assigned })
+	first = Seen({ kinds: [], assigned: $assigned, holds: $holds })
 	$states = item_set($states, { index: 0, replacement: first })
 	var $work = [0]
-	# Each pass of a place can only take slots out of its assigned ones, so
-	# the work ends; the bound is that many passes over every place.
-	for _ in 0..<(size * (frame + 2) + 1) {
+	# Each pass of a place can only take slots out of its assigned ones and
+	# give a slot that held nothing a kind, so the work ends; the bound is
+	# that many passes over every place.
+	for _ in 0..<(size * (2 * frame + 2) + 1) {
 		match $work.last() {
 			Err(_) => return Ok($states)
 			Ok(at) => {
@@ -373,10 +546,7 @@ states_of = |context, parameters| {
 							$states = item_set($states, { index: next.to, replacement: Seen(made) })
 							$work = $work.append(next.to)
 						}
-						Clash => {
-							why = "values of different kinds meeting at one place"
-							return Err({ at: next.to, why })
-						}
+						Clash(why) => return Err({ at: next.to, why })
 					}
 				}
 			}
@@ -386,23 +556,38 @@ states_of = |context, parameters| {
 }
 
 ## A state arriving at a place merged with what the place had: the slots
-## assigned on both ways, and the same kinds on the stack, or a clash.
-merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash]
+## assigned on both ways, each slot's kind from either, and the same kinds
+## on the stack, or a clash and why.
+merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash(Str)]
 merged_state = |old, arriving| match old {
 	Unseen => Changed(arriving)
 	Seen(seen) =>
 		if seen.kinds != arriving.kinds {
-			Clash
+			Clash("values of different kinds meeting at one place")
 		} else {
 			var $merged = seen.assigned
+			var $holds = seen.holds
 			for slot in 0..<seen.assigned.len() {
 				both = item_at(seen.assigned, slot) and item_at(arriving.assigned, slot)
 				$merged = item_set($merged, { index: slot, replacement: both })
+				had = item_at(seen.holds, slot)
+				held = item_at(arriving.holds, slot)
+				if had == Unset {
+					$holds = item_set($holds, { index: slot, replacement: held })
+				} else {
+					if held != Unset and held != had {
+						return Clash(mixed_slot)
+					}
+				}
 			}
-			if $merged == seen.assigned {
+			if $merged == seen.assigned and $holds == seen.holds {
 				Same
 			} else {
-				Changed({ kinds: seen.kinds, assigned: $merged })
+				Changed({
+					kinds: seen.kinds,
+					assigned: $merged,
+					holds: $holds,
+				})
 			}
 		}
 }
@@ -410,7 +595,12 @@ merged_state = |old, arriving| match old {
 ## The places an instruction goes on to, each with the state there.
 successors : Context, { at : U64, state : State } -> Try(List({ to : U64, state : State }), Str)
 successors = |context, { at, state }| {
-	low = run_start(state, { frame: context.code.frame_size, out: [] })
+	layout = {
+		frame: context.code.frame_size,
+		texts: 0,
+		routines: context.routines,
+	}
+	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
 	match instruction {
 		Jump(count) => Ok([{ to: at + 1 + count, state }])
@@ -423,11 +613,8 @@ successors = |context, { at, state }| {
 		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) => {
 			jumped = jump_lowered(low, instruction)?
 			Ok([
-				{
-					to: at + 1 + count,
-					state: { kinds: jumped.taken_kinds, assigned: state.assigned },
-				},
-				{ to: at + 1, state: { kinds: jumped.fall_kinds, assigned: state.assigned } },
+				{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
+				{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
 			])
 		}
 		Return | Finish => {
@@ -437,7 +624,7 @@ successors = |context, { at, state }| {
 		_ => {
 			after = instruction_lowered(context, { at, instruction, low })?
 			kinds = after.stack_entries.map(|entry| entry.kind)
-			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned } }])
+			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
 		}
 	}
 }
@@ -450,10 +637,18 @@ body_instructions : Context,
 {
 	states : States,
 	items : List(Structure.Item),
+	layout : Layout,
 } -> Try(List(Wasm.Instruction), Refusal)
-body_instructions = |context, { states, items }| {
-	frame = context.code.frame_size
-	var $low = { frame, stack_entries: [], assigned: [], out: [] }
+body_instructions = |context, { states, items, layout }| {
+	var $low = {
+		frame: layout.frame,
+		texts: layout.texts,
+		routines: layout.routines,
+		stack_entries: [],
+		assigned: [],
+		holds: [],
+		out: [],
+	}
 	var $running = False
 	for item in items {
 		match item {
@@ -461,7 +656,7 @@ body_instructions = |context, { states, items }| {
 				low = if $running {
 					$low
 				} else {
-					run_start(state_at(states, at), { frame, out: $low.out })
+					run_start(state_at(states, at), { layout, out: $low.out })
 				}
 				instruction = item_at(context.code.ops, at)
 				lowered = instruction_lowered(context, { at, instruction, low })
@@ -472,7 +667,7 @@ body_instructions = |context, { states, items }| {
 				low = if $running {
 					$low
 				} else {
-					run_start(state_at(states, at), { frame, out: $low.out })
+					run_start(state_at(states, at), { layout, out: $low.out })
 				}
 				jumped = jump_lowered(
 					low,
@@ -512,13 +707,16 @@ state_at = |states, at| match item_at(states, at) {
 }
 
 ## A run's start at a place: every value in its depth's local.
-run_start : State, { frame : U64, out : List(Wasm.Instruction) } -> Low
-run_start = |state, { frame, out }| {
+run_start : State, { layout : Layout, out : List(Wasm.Instruction) } -> Low
+run_start = |state, { layout, out }| {
 	stack = state.kinds.map(|kind| { kind, held: resting(kind) })
 	{
-		frame,
+		frame: layout.frame,
+		texts: layout.texts,
+		routines: layout.routines,
 		stack_entries: stack,
 		assigned: state.assigned,
+		holds: state.holds,
 		out,
 	}
 }
@@ -526,7 +724,7 @@ run_start = |state, { frame, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Boolean => InLocal
+	Number | Text | Boolean => InLocal
 	_ => Virtual
 }
 
@@ -534,6 +732,7 @@ resting = |kind| match kind {
 kind_said : Kind -> Str
 kind_said = |kind| match kind {
 	Number => "a number"
+	Text => "a string"
 	Boolean => "a boolean"
 	Function(_) => "a function"
 	Console => "console"
@@ -541,12 +740,14 @@ kind_said = |kind| match kind {
 	Undefined => "undefined"
 }
 
-## The local holding the value of a kind at a depth of the stack_entries: past the
-## frame's slots and the two scratch `f64`s, an `f64` and an `i32` a depth.
-depth_local : U64, { depth : U64, kind : Kind } -> U64
-depth_local = |frame, { depth, kind }| match kind {
-	Boolean => frame + 3 + 2 * depth
-	_ => frame + 2 + 2 * depth
+## The local holding the value of a kind at a depth of the stack: past the
+## frame's slots and the two scratch `f64`s, an `f64` and an `i32` a depth;
+## a string's past the scratch `i64`, an `i64` a depth.
+depth_local : Low, { depth : U64, kind : Kind } -> U64
+depth_local = |low, { depth, kind }| match kind {
+	Boolean => low.frame + 3 + 2 * depth
+	Text => low.texts + 1 + depth
+	_ => low.frame + 2 + 2 * depth
 }
 
 ## The code that reads the entry at a depth back from its local, or none
@@ -556,7 +757,7 @@ read_instructions = |low, depth| {
 	entry = item_at(low.stack_entries, depth)
 	match entry.held {
 		Virtual => []
-		_ => [LocalGet(depth_local(low.frame, { depth, kind: entry.kind }))]
+		_ => [LocalGet(depth_local(low, { depth, kind: entry.kind }))]
 	}
 }
 
@@ -572,7 +773,7 @@ spill = |low| {
 		entry = item_at($stack, depth)
 		match entry.held {
 			OnStack => {
-				$out = $out.append(LocalSet(depth_local(low.frame, { depth, kind: entry.kind })))
+				$out = $out.append(LocalSet(depth_local(low, { depth, kind: entry.kind })))
 				$stack = item_set(
 					$stack,
 					{ index: depth, replacement: { kind: entry.kind, held: InLocal } },
@@ -652,7 +853,7 @@ shuffle = |low, { count, picks }| {
 		entry = item_at(made, place)
 		if entry.held != Virtual {
 			$out = $out.append(
-				LocalSet(depth_local(ready.frame, { depth: base + place, kind: entry.kind })),
+				LocalSet(depth_local(ready, { depth: base + place, kind: entry.kind })),
 			)
 		}
 	}
@@ -672,6 +873,19 @@ with_assigned = |low, { slot, assigned }|
 		low
 	}
 
+## The run with what a slot holds set.
+with_held : Low, { slot : U64, held : Holds } -> Low
+with_held = |low, { slot, held }|
+	if slot < low.holds.len() {
+		{ ..low, holds: item_set(low.holds, { index: slot, replacement: held }) }
+	} else {
+		low
+	}
+
+## What a slot of the run holds.
+held_by : Low, U64 -> Holds
+held_by = |low, slot| low.holds.get(slot) ?? Unset
+
 ## How the code uses a slot.
 slot_use : Context, U64 -> SlotUse
 slot_use = |context, slot| context.slots.get(slot) ?? Plain
@@ -685,7 +899,11 @@ slot_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_read = |context, { low, slot }| match slot_use(context, slot) {
 	Plain =>
 		if is_assigned(low, slot) {
-			Ok(push(low, { kind: Number, instructions: [LocalGet(slot)] }))
+			kind = match held_by(low, slot) {
+				HoldsText => Text
+				_ => Number
+			}
+			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
 		} else {
 			Err("a variable read where it may not be assigned yet")
 		}
@@ -704,13 +922,23 @@ slot_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (slot_use(context, slot), kind) {
-		(Plain, Number) => {
+		(Plain, Number) | (Plain, Text) => {
+			held = if kind == Text {
+				HoldsText
+			} else {
+				HoldsNumber
+			}
+			had = held_by(taken.low, slot)
+			if had != Unset and had != held {
+				return Err(mixed_slot)
+			}
 			written = if keep {
-				push(taken.low, { kind: Number, instructions: [LocalTee(slot)] })
+				push(taken.low, { kind, instructions: [LocalTee(slot)] })
 			} else {
 				{ ..taken.low, out: taken.low.out.append(LocalSet(slot)) }
 			}
-			Ok(with_assigned(written, { slot, assigned: True }))
+			assigned = with_assigned(written, { slot, assigned: True })
+			Ok(with_held(assigned, { slot, held }))
 		}
 		(Plain, Function(_)) => Err("a function used as a value")
 		(Plain, other) => Err("a variable holding ${kind_said(other)}")
@@ -743,6 +971,9 @@ update_slot : Context,
 } -> Try(Low, Str)
 update_slot = |context, { low, slot, step }| {
 	changed = changed_slot(context, { low, slot })?
+	if held_by(low, changed) == HoldsText {
+		return Err("`++` or `--` of a string")
+	}
 	code = match step.fixity {
 		Postfix => [
 			LocalGet(changed),
@@ -761,20 +992,38 @@ update_slot = |context, { low, slot, step }| {
 	Ok(push(low, { kind: Number, instructions: code }))
 }
 
-## `+=` of a plain variable that holds a number: the sum set and left.
-## A double's `+` is commutative, so the variable's value can go second.
+## `+=` of a plain variable: the sum set and left. A double's `+` is
+## commutative, so the variable's value can go second; a string's is not,
+## so the value added waits in the scratch `i64` (a number made its string
+## first) while the variable's goes under it.
 slot_sum : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_sum = |context, { low, slot }| {
 	changed = changed_slot(context, { low, slot })?
 	taken = operands(low, 1)
-	match taken.kinds.first() ?? Undefined {
-		Number => Ok(
+	operand = taken.kinds.first() ?? Undefined
+	concat = [
+		LocalSet(low.texts),
+		LocalGet(changed),
+		LocalGet(low.texts),
+		Call(low.routines + Strings.concat_routine),
+		LocalTee(changed),
+	]
+	number_text = Call(low.routines + Strings.number_text_routine)
+	match (held_by(low, changed), operand) {
+		(HoldsText, Text) => Ok(push(taken.low, { kind: Text, instructions: concat }))
+		(HoldsText, Number) => {
+			code = [number_text].concat(concat)
+			Ok(push(taken.low, { kind: Text, instructions: code }))
+		}
+		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
+		(_, Text) => Err(mixed_slot)
+		(_, Number) => Ok(
 			push(
 				taken.low,
 				{ kind: Number, instructions: [LocalGet(changed), F64Add, LocalTee(changed)] },
 			),
 		)
-		other => Err("`+=` of ${kind_said(other)}")
+		(_, other) => Err("`+=` of ${kind_said(other)}")
 	}
 }
 
@@ -797,6 +1046,13 @@ test_instructions : U64, { kind : Kind, falsy : Bool } -> Try(List(Wasm.Instruct
 test_instructions = |frame, { kind, falsy }| {
 	truthy = match kind {
 		Number => truthy_instructions(frame)
+		# A string is truthy when its length word isn't 0.
+		Text => [
+			I32WrapI64,
+			I32Load({ align: 2, offset: 0 }),
+			I32Const(0),
+			I32Ne,
+		]
 		Boolean => []
 		other => return Err("a test of ${kind_said(other)}")
 	}
@@ -897,8 +1153,28 @@ binary_lowered = |low, operator| {
 			(Number, Number) => Ok(push(taken.low, { kind, instructions: code }))
 			(Number, other) | (other, _) => Err("`${said}` of ${kind_said(other)}")
 		}
+	concat = Call(low.routines + Strings.concat_routine)
+	number_text = Call(low.routines + Strings.number_text_routine)
 	match operator {
-		Add => numbers([F64Add], Number)
+		Add =>
+			match (left, right) {
+				(Text, Text) => Ok(push(taken.low, { kind: Text, instructions: [concat] }))
+				(Text, Number) => Ok(
+					push(taken.low, { kind: Text, instructions: [number_text, concat] }),
+				)
+				(Number, Text) => {
+					# The string waits in the scratch `i64` while the number
+					# under it is made its string.
+					code = [
+						LocalSet(low.texts),
+						number_text,
+						LocalGet(low.texts),
+						concat,
+					]
+					Ok(push(taken.low, { kind: Text, instructions: code }))
+				}
+				_ => numbers([F64Add], Number)
+			}
 		Subtract => numbers([F64Sub], Number)
 		Multiply => numbers([F64Mul], Number)
 		Divide => numbers([F64Div], Number)
@@ -909,24 +1185,54 @@ binary_lowered = |low, operator| {
 		GreaterOrEqual => numbers([F64Ge], Boolean)
 		StrictEqual | StrictNotEqual => {
 			same = operator == StrictEqual
+			equal = Call(low.routines + Strings.equal_routine)
 			compared = match (left, right) {
 				(Number, Number) => if same {
-					F64Eq
+					[F64Eq]
 				} else {
-					F64Ne
+					[F64Ne]
 				}
 				(Boolean, Boolean) => if same {
-					I32Eq
+					[I32Eq]
 				} else {
-					I32Ne
+					[I32Ne]
+				}
+				(Text, Text) => if same {
+					[equal]
+				} else {
+					[equal, I32Eqz]
+				}
+				# Two values of different kinds are never the same.
+				_ if is_value(left) and is_value(right) => if same {
+					[Drop, Drop, I32Const(0)]
+				} else {
+					[Drop, Drop, I32Const(1)]
 				}
 				_ => return Err("`${said}` of ${kind_said(left)} and ${kind_said(right)}")
 			}
-			Ok(push(taken.low, { kind: Boolean, instructions: [compared] }))
+			Ok(push(taken.low, { kind: Boolean, instructions: compared }))
 		}
 		Power => Err("`**`")
 		_ => Err("the bitwise operator `${said}`")
 	}
+}
+
+## Whether a kind is a value wasm holds: a number, a string or a boolean.
+is_value : Kind -> Bool
+is_value = |kind| match kind {
+	Number | Text | Boolean => True
+	_ => False
+}
+
+## A string constant's boxed bits.
+text_bits : Context, Str -> I64
+text_bits = |context, text| {
+	for each in context.constants {
+		if each.text == text {
+			return Strings.boxed_bits(each.at)
+		}
+	}
+	crash "Lower.text_bits: every text the program pushes is a constant"
 }
 
 ## One instruction at a place that isn't a jump, lowered onto the run.
@@ -938,6 +1244,19 @@ instruction_lowered : Context,
 } -> Try(Low, Str)
 instruction_lowered = |context, { at, instruction, low }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
+	PushText(text) => Ok(
+		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
+	)
+	GetProperty(name, _) =>
+		match low.stack_entries.last() {
+			Ok({ kind: Text, .. }) if name == "length" => {
+				taken = operands(low, 1)
+				length = Call(low.routines + Strings.length_routine)
+				Ok(push(taken.low, { kind: Number, instructions: [length] }))
+			}
+			Ok({ kind: Text, .. }) => Err("the property `${name}` of a string")
+			_ => Err("an object")
+		}
 	PushBoolean(truth) => {
 		bit = if truth {
 			1
@@ -1000,7 +1319,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			)
 			_ => Err("the method `${name}`")
 		}
-	CallMethod({ name, site }) => log_numbers({ low, name, count: site.count })
+	CallMethod({ name, site }) => log_values({ low, name, count: site.count })
 	Unary(Negate, _) => unary_lowered(low, { said: "-", instructions: [F64Neg] })
 	Unary(Plus, _) => unary_lowered(low, { said: "+", instructions: [] })
 	Unary(Not, _) => {
@@ -1032,11 +1351,11 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
-	PushText(_) | TemplatePart(_) => Err("a string")
+	TemplatePart(_) => Err("a template literal")
 	PushNull => Err("`null`")
 	PushUndefined => Err("`undefined`")
 	NewObject | SetField(_) | SpreadFields(_) => Err("an object")
-	GetProperty(_, _) | SetProperty(_, _) | UpdateProperty(_) => Err("an object")
+	SetProperty(_, _) | UpdateProperty(_) => Err("an object")
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(_) | NewArray | AppendItem | AppendSpread(_) => Err("an array")
 	GetIndex(_) | SetIndex(_) | UpdateIndex(_) => Err("an index `[...]`")
@@ -1103,14 +1422,14 @@ call_declaration = |context, { low, count }| {
 	Ok(push(rest, { kind: Number, instructions: [Call(code_function(callee_code))] }))
 }
 
-## `console.log` of `count` numbers: each but the last written with a space
-## after it, the last with a newline, by the host.
-log_numbers : {
+## `console.log` of `count` numbers and strings: each but the last written
+## with a space after it, the last with a newline, by the host.
+log_values : {
 	low : Low,
 	name : Str,
 	count : U64,
 } -> Try(Low, Str)
-log_numbers = |{ low, name, count }| {
+log_values = |{ low, name, count }| {
 	if name != "log" {
 		return Err("the method `${name}`")
 	}
@@ -1127,13 +1446,19 @@ log_numbers = |{ low, name, count }| {
 	var $out = ready.out
 	for i in 0..<count {
 		entry = item_at(ready.stack_entries, base + i)
-		if entry.kind != Number {
-			return Err("`console.log` of ${kind_said(entry.kind)}")
-		}
-		host = if i + 1 == count {
-			print_number_function
-		} else {
-			write_number_function
+		last = i + 1 == count
+		host = match entry.kind {
+			Number => if last {
+				print_number_function
+			} else {
+				write_number_function
+			}
+			Text => if last {
+				ready.routines + Strings.print_routine
+			} else {
+				ready.routines + Strings.write_routine
+			}
+			other => return Err("`console.log` of ${kind_said(other)}")
 		}
 		$out = $out.concat(read_instructions(ready, base + i)).append(Call(host))
 	}
@@ -1185,6 +1510,7 @@ jump_lowered = |low, instruction| {
 			same = match (under, top) {
 				(Number, Number) => F64Eq
 				(Boolean, Boolean) => I32Eq
+				(Text, Text) => Call(ready.routines + Strings.equal_routine)
 				_ => return Err("a `switch` case of ${kind_said(under)} and ${kind_said(top)}")
 			}
 			both = kinds.drop_last(2)
@@ -1228,8 +1554,32 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A string is refused, naming it and its place.
-expect Lower.refusal_text("console.log(\"hi\");") == "refused: a string (code 0, instruction 2)"
+# Strings compile: a literal, `+` with a number, `===`, `.length`, a test.
+expect {
+	src = "let s = \"a\" + 1; if (s === \"a1\") { if (s) console.log(s, s.length); }"
+	Lower.refusal_text(src) == "compiled"
+}
+
+# A variable holding a number and then a string is refused at the write.
+expect {
+	said = Lower.refusal_text("let x = 1; x = \"a\"; console.log(x);")
+	said == "refused: a variable holding a number and a string (code 0, instruction 3)"
+}
+
+# A string's `<` is refused.
+expect {
+	said = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
+	said == "refused: `<` of a string (code 0, instruction 4)"
+}
+
+# A program with a string has the string routines after its codes, a
+# memory exported, and its constants in a data segment from address 8.
+expect {
+	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
+	data = made.data_segments.first() ?? crash "a data segment"
+	exported = made.exports.map(|each| each.name)
+	made.functions.len() == 8 and exported == ["main", "memory"] and data.offset == 8
+}
 
 # An object is refused.
 expect {
@@ -1270,5 +1620,6 @@ expect {
 		Return,
 	]
 	held = { ..made, functions: [{ ..main, instructions: wanted }] }
-	Wasm.module_bytes(made) == Wasm.module_bytes(held) and made.function_imports.len() == 3
+	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
+	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (6, 0, 0)
 }
