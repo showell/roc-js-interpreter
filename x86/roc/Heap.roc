@@ -102,7 +102,9 @@ Heap :: [].{
 	## What a block holds, so a collector can trace it and the heap walk can
 	## check it. Every allocation names one.
 	BlockKind := [
-		# Its length in 8 bytes, then its bytes; no pointer.
+		# Its length in 8 bytes, then its bytes, then its hash's word
+		# (`Runtime.text_hash_place`), which its entry adds to the bytes
+		# asked; no pointer.
 		String,
 		# An array's record: its length, its capacity and its items' address,
 		# then room for its first items, the address pointing past the record.
@@ -324,7 +326,7 @@ Heap :: [].{
 		label : Str,
 	} -> List(Assembly.Statement)
 	allocate_known_items = |{ kind, size, label }| {
-		asked = (size + 7) // 8 * 8
+		asked = (size + kept_bytes(kind) + 7) // 8 * 8
 		class = class_of(asked)
 		block = class_block(class)
 		slow = "${label}_alloc_shared"
@@ -970,19 +972,34 @@ find_element_kind_items =
 		],
 	].join()
 
-## Each kind's entry: its header bits in `rax`, then the shared path.
+## Each kind's entry: the bytes it keeps past those asked
+## (`kept_bytes`) added, its header bits in `rax`, then the shared path.
 entry_items : List(Assembly.Statement)
 entry_items = {
 	var $out = []
 	for kind in Heap.kinds {
+		kept = kept_bytes(kind)
+		$out = $out.concat([Emit.mark(Heap.allocate(kind))])
+		if kept > 0 {
+			$out = $out.append(Emit.plus_imm(Rdi, kept))
+		}
 		$out = $out.concat([
-			Emit.mark(Heap.allocate(kind)),
 			Emit.imm(Rax, Heap.kind_code(kind) * kind_place),
 			Emit.jmp("runtime_allocate_kind"),
 		])
 	}
 	$out
 }
+
+## The bytes a kind's block keeps past those its caller asks for: a
+## string's hash's word, past its bytes (`Runtime.text_hash_place`), so
+## every caller asks for its length and its bytes alone.
+kept_bytes : Heap.BlockKind -> I64
+kept_bytes = |kind|
+	match kind {
+		String => 8
+		_ => 0
+	}
 
 ## The allocator: `rdi` rounded up to 8, the header that and the kind in
 ## `rax` make, and the class whose block holds them both (the highest bit

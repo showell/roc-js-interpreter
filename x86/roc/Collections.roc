@@ -27,7 +27,8 @@
 ##   double here (an `Integer` is made one before any call), so a whole
 ##   number has one form however it was made.
 ## - **The hash** (`runtime_collection_hash`) is a string's bytes' FNV-1a
-##   (`runtime_text_hash`) and any other key's bits mixed, so an object is
+##   (`runtime_text_hash`, which the string keeps once worked out) and any
+##   other key's bits mixed, so an object is
 ##   found by its identity.
 ## - **The index** is a Table block: its mask (its slots less one, a power
 ##   of two), the count of its slots taken, then its slots, an entry's

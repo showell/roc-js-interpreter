@@ -490,12 +490,62 @@ Runtime :: [].{
 	}
 
 	## A string's bytes as the runtime holds one: its length in 8 bytes,
-	## then its bytes.
+	## then its bytes, padded with 0 to a multiple of 8, then its hash's word
+	## (`Runtime.text_hash_place`), worked out here, since a literal lies in
+	## the read-only segment.
 	string_data : Str -> List(U8)
-	string_data = |text| {
-		bytes = text.to_utf8()
-		X86.append_little_endian([], { value: bytes.len().to_i64_wrap(), size: 8 }).concat(bytes)
+	string_data = |text| Runtime.bytes_data(text.to_utf8())
+
+	## `string_data` of any bytes, for a key no `Str` holds (0xFF, 0xFE).
+	bytes_data : List(U8) -> List(U8)
+	bytes_data = |bytes| {
+		padding = (8 - bytes.len() % 8) % 8
+		X86.append_little_endian([], { value: bytes.len().to_i64_wrap(), size: 8 })
+			.concat(bytes)
+			.concat(List.repeat(0, padding))
+			.concat(X86.append_little_endian([], { value: Runtime.bytes_hash(bytes), size: 8 }))
 	}
+
+	## **A STRING KEEPS ITS HASH** in the word past its bytes, rounded up to
+	## 8: `length + 7` rounded down to 8, then 8 past the length's word. It
+	## is 0 until ObjectTable's hash routine first works it out and stores it
+	## there; the hash always has its top bit set, so none is 0. A string never
+	## changes, and the collector moves nothing, so the word never goes
+	## stale. The allocator gives every string's block that word
+	## (`Heap.allocate(String)` takes 8 bytes more than asked), all 0, and a
+	## literal carries its hash already (`string_data`).
+	text_hash_place : I64 -> I64
+	text_hash_place = |length| (length + 7) // 8 * 8 + 8
+
+	## FNV-1a of `bytes`, its top half folded into its bottom and its top
+	## bit set, as ObjectTable's hash routine works it out: a mask keeps only
+	## low bits, so the top bit moves no key's slot, and makes 0 mean "not
+	## yet".
+	bytes_hash : List(U8) -> I64
+	bytes_hash = |bytes| {
+		var $hash = Runtime.hash_offset
+		for byte in bytes {
+			$hash = U64.bitwise_xor($hash, byte.to_u64()).times_wrap(Runtime.hash_prime)
+		}
+		folded = U64.bitwise_xor($hash, $hash.div_trunc_by(4294967296))
+		U64.bitwise_or(folded, Runtime.hash_top_bit).to_i64_wrap()
+	}
+
+	## FNV-1a's 64-bit offset basis and prime, and the bit every hash has.
+	hash_offset : U64
+	hash_offset = 0xcbf29ce484222325
+
+	hash_prime : U64
+	hash_prime = 0x100000001b3
+
+	hash_top_bit : U64
+	hash_top_bit = 0x8000000000000000
+
+	expect Runtime.text_hash_place(0) == 8
+	expect Runtime.text_hash_place(1) == 16
+	expect Runtime.text_hash_place(8) == 16
+	expect Runtime.string_data("").len() == 16
+	expect Runtime.string_data("abc").len() == 24
 
 	## The program's first statements: the heap mapped, the four registers
 	## set, the heap's state laid out (`Heap.start_items`), then a call of the
