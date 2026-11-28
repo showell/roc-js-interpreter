@@ -142,7 +142,8 @@ function scene() {
     const from = vec3Normalize({ x: v[3], y: v[4], z: v[5] });
     const to = vec3Normalize({ x: v[6], y: v[7], z: v[8] });
     locals.push({ pos: pos, rot: quatBetween(from, to) });
-    const nudged = vec3Normalize(vec3Add(to, vec3Scale({ x: v[9], y: v[10], z: v[11] }, 0.05)));
+    const nudge = vec3Scale({ x: v[9], y: v[10], z: v[11] }, 0.05);
+    const nudged = vec3Normalize(vec3Add(to, nudge));
     spins.push(quatBetween(to, nudged));
     axes.push(vec3Normalize({ x: v[12], y: v[13], z: v[14] }));
   }

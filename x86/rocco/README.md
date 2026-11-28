@@ -16,9 +16,9 @@ A frame is 63 normalised spins, 62 composes, 63 `between`s and 1,000 point moves
 
 | size | rounds | used by |
 |---|---|---|
-| full | 3,000 (`const ROUNDS` in rocco.js), about 75 s compiled, as the other races' full sizes take about a minute compiled | rung 3, `shale x86/rocco.shale runs=3` |
+| full | 3,000 (`const ROUNDS` in rocco.js), aimed at about a minute compiled, as the other races' full sizes are, from the 300-round run below; not yet run at full size | rung 3, `shale x86/rocco.shale runs=3` |
 | medium | 150 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
-| small | 40 (`size=small`), about a second compiled | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
+| small | 40 (`size=small`) | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
 
 ## Rocco's routines, and where each came from
 
@@ -68,7 +68,13 @@ Named before any number is read:
     node: 0.29 s, matched; compiled/node 26.17
     roc: 0.40 s, matched; compiled/roc 18.78
 
-The three checksums agree bit for bit. The compiled program is far behind on this race: every Rocco record is a heap object to it, about 20 of them per vector rotated, where V8 takes most of them out and Roc never makes them. Rung 1's per-function counts say where its time goes. That Roc is behind node at this size is not yet explained; it is one run on a busy box.
+The three checksums agree bit for bit. At 40 rounds the same day (load 3.0), all three matched again (checksum -27649710216): compiled 0.04 s, node 0.10 s, Roc under 0.01 s.
+
+**The times don't scale with the rounds, and that isn't explained yet.** The compiled program took 0.04 s for 40 rounds and 7.59 s for 300, about 1 ms a round against 25 ms a round. Roc took under 0.01 s for 40 and 0.40 s for 300. These are single runs on a busy box. A guess for the compiled program is its collector: a frame makes about 24,000 short-lived objects, since every Rocco record is a heap object to it (about 20 for each vector rotated), where V8 takes most of them out and Roc never makes them. Roc has no such cause, so its 300-round time needs a second look. Until both are measured, the full size of 3,000 rounds is a guess, and rung 2's calibration and a `rounds=` sweep should come before rung 3.
+
+## Open: Rocco's files against this repo's lints
+
+tools/lints.shale runs over every .roc file git tracks, so it reads Rocco's three files too. rocco.roc is at zero (apart from its `main!`, which HELD's `dead` count of 18 names, as it does every race twin's). Rocco's files, as Rocco wrote them, are not at zero. On the first run: `short_name` 50 (`a`, `b`, `v`, `q`, `s`, `t`, ...), `taken_word` 1, `stack` 73, `unstack` 1, `long` 1, `nested` 3 and `abbreviation` 8. Bringing them to zero means renaming Rocco's parameters and restacking its groups. The math would stay the same, but the files would no longer be Rocco's text. Holding the counts in HELD, or leaving the folder out of the lints, is the vendoring that the SAT race was retired for. Which way to go is Steve's call; until then, tools/lints.shale fails on this branch.
 
 ## The F32 row
 

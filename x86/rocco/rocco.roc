@@ -10,31 +10,42 @@ import Vec3
 import Quat
 import Pose
 
-# The Park-Miller generator: every product is below 2^46.
+## The Park-Miller generator's modulus: every product is below 2^46.
 modulus : U64
 modulus = 2147483647
 
+## The generator's next seed, as rocco.js's `nextSeed`.
 next_seed : U64 -> U64
 next_seed = |seed| (seed * 16807) % modulus
 
-# A seed as a number from -1 up to 1.
+## A seed as a number from -1 up to 1, as rocco.js's `unitOf`.
 unit_of : U64 -> F64
 unit_of = |seed| seed.to_f64() / 1073741823.5 - 1.0
 
 ## Not Rocco's: Vec3.normalize's shape over a quaternion's four components.
 normalized_turn : Quat.Quat -> Quat.Quat
-normalized_turn = |q| {
-	len = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
-	if len == 0.0 {
+normalized_turn = |turn| {
+	length = (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w).sqrt()
+	if length == 0.0 {
 		Quat.identity
 	} else {
-		{ x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len }
+		{
+			x: turn.x / length,
+			y: turn.y / length,
+			z: turn.z / length,
+			w: turn.w / length,
+		}
 	}
 }
 
 ## The scene's four lists: each node's local pose, its spin and its axis, and
 ## every point.
-Scene : { locals : List(Pose.Pose), spins : List(Quat.Quat), axes : List(Vec3.Vec3), points : List(Vec3.Vec3) }
+Scene : {
+	locals : List(Pose.Pose),
+	spins : List(Quat.Quat),
+	axes : List(Vec3.Vec3),
+	points : List(Vec3.Vec3),
+}
 
 item_at : List(a), U64 -> a
 item_at = |items, place|
@@ -43,9 +54,10 @@ item_at = |items, place|
 		Err(_) => crash "no item at ${place.to_str()}"
 	}
 
-item_set : List(a), U64, a -> List(a)
-item_set = |items, place, item|
-	match items.set(place, item) {
+## `poses` with `pose` at `place`, which must be there.
+pose_set : List(Pose.Pose), { place : U64, pose : Pose.Pose } -> List(Pose.Pose)
+pose_set = |poses, { place, pose }|
+	match poses.set(place, pose) {
 		Ok(written) => written
 		Err(OutOfBounds) => crash "no item at ${place.to_str()} to set"
 	}
@@ -65,7 +77,11 @@ draws = |seed, count| {
 }
 
 vector_at : List(F64), U64 -> Vec3.Vec3
-vector_at = |numbers, place| { x: item_at(numbers, place), y: item_at(numbers, place + 1), z: item_at(numbers, place + 2) }
+vector_at = |numbers, place| {
+	x: item_at(numbers, place),
+	y: item_at(numbers, place + 1),
+	z: item_at(numbers, place + 2),
+}
 
 scene : U64, U64 -> Scene
 scene = |nodes, points| {
@@ -78,14 +94,15 @@ scene = |nodes, points| {
 	while $i < nodes {
 		drawn = draws($seed, 15)
 		$seed = drawn.seed
-		v = drawn.numbers
-		pos = vector_at(v, 0)
-		from = Vec3.normalize(vector_at(v, 3))
-		to = Vec3.normalize(vector_at(v, 6))
-		$locals = $locals.append({ pos, rot: Quat.between(from, to) })
-		nudged = Vec3.normalize(Vec3.add(to, Vec3.scale(vector_at(v, 9), 0.05)))
+		numbers = drawn.numbers
+		position = vector_at(numbers, 0)
+		from = Vec3.normalize(vector_at(numbers, 3))
+		to = Vec3.normalize(vector_at(numbers, 6))
+		$locals = $locals.append({ pos: position, rot: Quat.between(from, to) })
+		nudge = Vec3.scale(vector_at(numbers, 9), 0.05)
+		nudged = Vec3.normalize(Vec3.add(to, nudge))
 		$spins = $spins.append(Quat.between(to, nudged))
-		$axes = $axes.append(Vec3.normalize(vector_at(v, 12)))
+		$axes = $axes.append(Vec3.normalize(vector_at(numbers, 12)))
 		$i = $i + 1
 	}
 	var $j = 0
@@ -95,45 +112,75 @@ scene = |nodes, points| {
 		$points = $points.append(vector_at(drawn.numbers, 0))
 		$j = $j + 1
 	}
-	{ locals: $locals, spins: $spins, axes: $axes, points: $points }
+	{
+		locals: $locals,
+		spins: $spins,
+		axes: $axes,
+		points: $points,
+	}
+}
+
+## What a frame changes: the local and world poses, and what it adds to the
+## checksum.
+Frame : {
+	locals : List(Pose.Pose),
+	worlds : List(Pose.Pose),
+	sum : F64,
+}
+
+## What a frame only reads: the scene's lists and the two sizes.
+Fixed : {
+	given : Scene,
+	nodes : U64,
+	points : U64,
 }
 
 ## One frame: the locals turned, the world poses composed, and what the round
 ## adds to the checksum. The locals and worlds go in and out on their own, not
 ## inside the scene, so each is the one reference to its list and `set`
-## writes it in place; the scene's lists are only read.
-frame : List(Pose.Pose), List(Pose.Pose), Scene, U64, U64 -> { locals : List(Pose.Pose), worlds : List(Pose.Pose), sum : F64 }
-frame = |locals, worlds, given, nodes, points| {
+## writes it in place; the scene's lists are only read. The sum given is not
+## read: each frame's sum starts at 0, as rocco.js's does.
+frame : Frame, Fixed -> Frame
+frame = |{ locals, worlds, .. }, { given, nodes, points }| {
 	var $sum = 0.0
 	var $locals = locals
 	var $worlds = worlds
 	var $i = 0
 	while $i < nodes {
 		local = item_at($locals, $i)
-		$locals = item_set($locals, $i, { pos: local.pos, rot: normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i))) })
+		turned = normalized_turn(Quat.mul(local.rot, item_at(given.spins, $i)))
+		$locals = pose_set($locals, { place: $i, pose: { pos: local.pos, rot: turned } })
 		$i = $i + 1
 	}
-	$worlds = item_set($worlds, 0, item_at($locals, 0))
+	$worlds = pose_set($worlds, { place: 0, pose: item_at($locals, 0) })
 	$i = 1
 	while $i < nodes {
-		$worlds = item_set($worlds, $i, Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i)))
+		composed = Pose.compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i))
+		$worlds = pose_set($worlds, { place: $i, pose: composed })
 		$i = $i + 1
 	}
 	$i = 0
 	while $i < nodes {
 		world = item_at($worlds, $i)
-		b = Quat.between(Vec3.normalize(world.pos), Quat.rotate(item_at(given.axes, $i), world.rot))
-		$sum = $sum + b.x + b.y + b.z + b.w
+		turn = Quat.between(
+			Vec3.normalize(world.pos),
+			Quat.rotate(item_at(given.axes, $i), world.rot),
+		)
+		$sum = $sum + turn.x + turn.y + turn.z + turn.w
 		$i = $i + 1
 	}
 	var $j = 0
 	while $j < points {
 		world = item_at($worlds, $j % nodes)
-		p = Vec3.add(world.pos, Quat.rotate(item_at(given.points, $j), world.rot))
-		$sum = $sum + p.x + p.y + p.z
+		moved = Vec3.add(world.pos, Quat.rotate(item_at(given.points, $j), world.rot))
+		$sum = $sum + moved.x + moved.y + moved.z
 		$j = $j + 1
 	}
-	{ locals: $locals, worlds: $worlds, sum: $sum }
+	{
+		locals: $locals,
+		worlds: $worlds,
+		sum: $sum,
+	}
 }
 
 size_given : List(Str), U64 -> U64
@@ -160,7 +207,14 @@ main! = |arguments| {
 	var $sum = 0.0
 	var $r = 0
 	while $r < rounds {
-		framed = frame($locals, $worlds, made, nodes, points)
+		framed = frame(
+			{
+				locals: $locals,
+				worlds: $worlds,
+				sum: 0.0,
+			},
+			{ given: made, nodes, points },
+		)
 		$locals = framed.locals
 		$worlds = framed.worlds
 		$sum = $sum + framed.sum
