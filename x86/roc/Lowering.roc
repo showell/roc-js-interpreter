@@ -130,6 +130,7 @@ import OperatorLowering
 import Registers
 import Runtime
 import RuntimeBuilders
+import RuntimeCode
 import RuntimePosts
 import Versioning
 import X86
@@ -1720,11 +1721,14 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 ## carries nothing taken out (FrameValues), but in a program with a `try`,
 ## whose handlers read the frame where no jump shows it. Run once, on the
 ## pass whose kinds settled, so the passes before it pay nothing for it.
+## A jump to one of the runtime's stops reads none of the frame.
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
 } -> List(Assembly.Statement)
-functions_trimmed = |{ functions, trying }|
+functions_trimmed = |{ functions, trying }| {
+	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
+	stops = |label| stop_labels.contains(label)
 	functions.join_map(
 		|{ index, statements }|
 			if trying {
@@ -1734,9 +1738,10 @@ functions_trimmed = |{ functions, trying }|
 				# statements alone; its entries are named from outside it.
 				own = "${LoweringBasics.code_label(index)}_"
 				outside = |label| !is_place_label(label, own)
-				FrameValues.trim_frame_statements({ statements, outside })
+				FrameValues.trim_frame_statements({ statements, outside, stops })
 			},
 	)
+}
 
 ## The facts a loop keeps hoisted (LoopInvariants) of the array `down`
 ## places below the stack's top, when the walk knows that place holds an
