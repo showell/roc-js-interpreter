@@ -321,6 +321,36 @@ x86/fourteen/STUDY.md (2026-11-28, master ada637c) cut two of its top costs out 
 - **walk** is sum_array's loop written as a `for ... of` over the same array. By the counter it runs 22.99 instructions a trip at rthroughput 4.3 (Port 0, 5.98), against sum_array's 17 at 2.8. The walk's index is a double in the frame, and the array is reloaded and untagged every trip, since LoopInvariants keeps no loop in a program with a `for ... of`. Its item read makes no remark.
 - **threaded** is fourteen's decr line alone: `if (op === 2 && r === 0) r = 3; else if (op === 2) r = r - 1;`, 50 million times. It runs 36.42 instructions a trip at rthroughput 6.0 (Port 0, 9.41). `r` is a double, because only a fact that ties `op === 2` to `r === 0` keeps `r - 1` from being negative, and `op === 2` is tested twice on the way that the first test already decided.
 
+## The SAT kernels: four of the SAT race's hot spots, cut out
+
+x86/satrace/STUDY.md found SAT's instructions in propagate's watch loop, push_watch, lit_redundant and backtrack. Each of those is now a kernel: sat.js's own functions, line for line, on the same data. That means the flat clause arena, literals as 2 * var + sign, the watch lists in one pool with `wofs`, `wlen` and `wcap`, the trail, and every array read out of the `st` record's fields. Each kernel runs a seeded workload sized to about 3 billion predicted cycles and prints a checksum. Its Roc twin threads `st` as a record of lists and spells out sat.js's names, which the lints want. The JS keeps sat.js's names.
+
+- **sat_watch** is propagate and push_watch on a random 3-SAT formula over 300 variables, with 5 clauses a variable and a satisfying assignment planted in it. Each decision takes the variable's saved phase, flipped one time in eight. A conflict undoes the last 2 levels. Under node, the watch loop runs 3.1 trips for each entry, finds the blocker true 43% of the time and moves the watch 15% of the time. In the race those are 4.8, 52% and 20%.
+- **sat_push** is push_watch with its growth path. Each round gets a fresh pool, as rocsat's rebuild does, and then 24,000 pushes onto 1,200 literals. Each push comes after one watch is dropped from another list. 10.5% of pushes grow a block, copying about 17 words each, against 10% in the race.
+- **sat_redundant** is lit_redundant over an implication graph of 4,000 variables, 40 levels and reason clauses of size 2 to 4. A learnt clause of 12 variables is marked seen, and each of its literals is tested against an abstraction of about three levels in four. A call makes 3.27 trips of the outer loop and 1.72 of the inner loop for each outer trip, against the race's 3.1 and 1.7.
+- **sat_backtrack** is backtrack's unassign loop and sift up. sat.js's pick takes 2 decisions off the heap, and 47 implied literals follow each one, so about one trail entry in 48 goes back into the heap.
+
+Counted on this branch, after master d04a037 (`shale x86/cost.shale counted=1 loop=1`, before the last sizing of sat_push and sat_backtrack; per-trip figures don't depend on the sizes):
+
+| kernel | hot loop | hot | per trip | rt | bound | the function, a call or an entry | the race (STUDY.md, before fix 1) |
+|---|---|---|---|---|---|---|---|
+| sat_watch | propagate's inner loop | 67 | 75.9 a head | 11.7 | Port0 12.97 | | 96.4 a head, rt 12.8, Port1 13.99 |
+| sat_push | the driver's push loop | 204 | 185.1 | 37.3 | Port0 34.51 | push_watch: 446 a call | 444 a call |
+| sat_redundant | lit_redundant's inner loop | 82 | 117.3 a head | 14.3 | Port1 14.99 | lit_redundant: about 2,320 a call | 2,039 a call; about 128 a head of the inner loop |
+| sat_backtrack | backtrack's trail loop | 162 | 216.6 | 30.0 | Port0 32.50 | backtrack: 222 a trail entry | about 185 a trail entry |
+
+How close each comes to the study:
+- **sat_watch** runs about 20% fewer instructions a head. Fix 1 alone took about 15 a head off the race's loop, which puts the race near 82 today. Its workload has fewer trips an entry and more of them are cheap, so it underweights the clause visit a little.
+- **sat_push** matches: 446 instructions a call against 444.
+- **sat_redundant** is about 14% over the study a call and 9% under it a head.
+- **sat_backtrack** is about 20% over. Its driver's `%` makes runtime_remainder 9.5% of the run, which is outside backtrack.
+
+The study's proposed fix each would test:
+- **sat_watch:** fix 4, the inner loop's guard. That means copying only live slots and letting versions nest. Then fix 5, the relational bound `j <= i`.
+- **sat_push:** fix 2, guarding `st`'s shape once at entry, and then fix 3, versioning the function's body on `pool` and `wofs`.
+- **sat_redundant:** fix 3. Its arrays read from fields have no kind, and the `>>` and `&` on those values go through `runtime_word_of`. truncate's pops are 2.3% of the run.
+- **sat_backtrack:** fix 3. `trail[k]` and the heap arrays have no kind, and `lit >> 1` and `lit & 1` are two `runtime_word_of` calls an entry, as in the race.
+
 ## The codegen gaps, ranked
 
 Ranked by how many kernels pay each gap and how much it costs them.
