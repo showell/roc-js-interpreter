@@ -1,6 +1,11 @@
 # sat_watch.roc: x86/kernels/sat_watch.js in Roc, `st` a record of lists
 # handed through propagate, push_watch and cancel_until and back, its loops
-# `var` and `while`, so the shapes match. `x >> 1` is `x // 2`.
+# `var` and `while`, so the shapes match. The JS keeps sat.js's names; here
+# they are spelled out: the arena is `clause_words`, the pool `watch_words`,
+# wofs, wlen and wcap `offsets`, `lengths` and `capacities`, a cref a
+# `clause`, dl the `decision_level`, trail_lim the `level_starts`.
+# propagate reads its level from the state, as every call of the JS's
+# passes `st.dl`. `x >> 1` is `x // 2`.
 # Each size comes from the command line, in the order of the JS file's
 # `const` lines, so nothing of the work is known when Roc compiles it: Roc
 # runs at compile time any call whose arguments are all known then.
@@ -23,279 +28,434 @@ item_at = |items, place|
 		Err(_) => crash "no item at ${place.to_str()}"
 	}
 
-item_set : List(U64), U64, U64 -> List(U64)
-item_set = |items, place, item| items.set(place, item) ?? crash "no item to set at ${place.to_str()}"
+## An item written at its place, which must be in the list.
+Put : { place : U64, item : U64 }
 
-Watches : { pool : List(U64), wofs : List(U64), wlen : List(U64), wcap : List(U64) }
+item_put : List(U64), Put -> List(U64)
+item_put = |items, put| items.set(
+	put.place,
+	put.item,
+) ?? crash "no item to set at ${put.place.to_str()}"
 
-push_watch : Watches, U64, U64, U64 -> Watches
-push_watch = |st, lit, blocker, cref| {
-	{ pool, wofs, wlen, wcap } = st
-	var $pool = pool
-	var $wofs = wofs
-	var $wcap = wcap
-	n = item_at(wlen, lit)
-	cap = item_at($wcap, lit)
-	if n == cap {
-		newcap = if 2 * cap > 4 {
-			2 * cap
+Watches : {
+	watch_words : List(U64),
+	offsets : List(U64),
+	lengths : List(U64),
+	capacities : List(U64),
+}
+
+## A watch: the list of the literal it watches, its blocker and its clause.
+Watch : {
+	literal : U64,
+	blocker : U64,
+	clause : U64,
+}
+
+push_watch : Watches, Watch -> Watches
+push_watch = |state, watch| {
+	{ watch_words, offsets, lengths, capacities } = state
+	{ literal, blocker, clause } = watch
+	var $watch_words = watch_words
+	var $offsets = offsets
+	var $capacities = capacities
+	count = item_at(lengths, literal)
+	room = item_at($capacities, literal)
+	if count == room {
+		new_room = if 2 * room > 4 {
+			2 * room
 		} else {
 			4
 		}
-		newofs = $pool.len()
-		if n > 0 {
-			oldofs = item_at($wofs, lit)
-			var $i = 0
-			while $i < 2 * n {
-				$pool = $pool.append(item_at($pool, oldofs + $i))
-				$i = $i + 1
+		new_offset = $watch_words.len()
+		if count > 0 {
+			old_offset = item_at($offsets, literal)
+			var $copied = 0
+			while $copied < 2 * count {
+				$watch_words = $watch_words.append(item_at($watch_words, old_offset + $copied))
+				$copied = $copied + 1
 			}
-			var $f = 0
-			while $f < 2 * (newcap - n) {
-				$pool = $pool.append(item_at($pool, newofs + $f))
-				$f = $f + 1
+			var $filled = 0
+			while $filled < 2 * (new_room - count) {
+				$watch_words = $watch_words.append(item_at($watch_words, new_offset + $filled))
+				$filled = $filled + 1
 			}
 		} else {
-			var $z = 0
-			while $z < 2 * newcap {
-				$pool = $pool.append(item_at($pool, $z))
-				$z = $z + 1
+			var $seeded = 0
+			while $seeded < 2 * new_room {
+				$watch_words = $watch_words.append(item_at($watch_words, $seeded))
+				$seeded = $seeded + 1
 			}
 		}
-		$wofs = item_set($wofs, lit, newofs)
-		$wcap = item_set($wcap, lit, newcap)
+		$offsets = item_put($offsets, { place: literal, item: new_offset })
+		$capacities = item_put($capacities, { place: literal, item: new_room })
 	}
-	j = item_at($wofs, lit) + 2 * n
-	$pool = item_set(item_set($pool, j, blocker), j + 1, cref)
-	{ pool: $pool, wofs: $wofs, wlen: item_set(wlen, lit, n + 1), wcap: $wcap }
+	at = item_at($offsets, literal) + 2 * count
+	$watch_words = item_put($watch_words, { place: at, item: blocker })
+	$watch_words = item_put($watch_words, { place: at + 1, item: clause })
+	{
+		watch_words: $watch_words,
+		offsets: $offsets,
+		lengths: item_put(lengths, { place: literal, item: count + 1 }),
+		capacities: $capacities,
+	}
+}
+
+## A literal and its negation set true and false.
+both_set : List(U64), U64 -> List(U64)
+both_set = |values, literal| {
+	once = item_put(values, { place: literal, item: 1 })
+	item_put(once, { place: literal.bitwise_xor(1), item: 2 })
+}
+
+## An entry of a watch list written at its place.
+KeptWatch : {
+	at : U64,
+	blocker : U64,
+	clause : U64,
+}
+
+kept_watch_put : List(U64), KeptWatch -> List(U64)
+kept_watch_put = |watch_words, entry| {
+	once = item_put(watch_words, { place: entry.at, item: entry.blocker })
+	item_put(once, { place: entry.at + 1, item: entry.clause })
 }
 
 Search : {
-	arena : List(U64),
+	clause_words : List(U64),
 	watches : Watches,
-	value : List(U64),
-	level : List(U64),
-	reason : List(U64),
-	trail : List(U64),
-	trail_lim : List(U64),
-	phase : List(U64),
-	dl : U64,
-	trail_len : U64,
-	qhead : U64,
+	values : List(U64),
+	levels : List(U64),
+	reasons : List(U64),
+	trail_literals : List(U64),
+	level_starts : List(U64),
+	phases : List(U64),
+	decision_level : U64,
+	trail_size : U64,
+	queue_head : U64,
 	propagations : U64,
 }
 
-assign : Search, U64, U64, U64 -> Search
-assign = |st, lit, from, dl| {
-	v = lit // 2
+## A decision: its literal, made true at the next level with no reason.
+decide : Search, U64 -> Search
+decide = |state, literal| {
+	variable = literal // 2
+	level = state.decision_level + 1
 	{
-		..st,
-		value: item_set(item_set(st.value, lit, 1), lit.bitwise_xor(1), 2),
-		level: item_set(st.level, v, dl),
-		reason: item_set(st.reason, v, from),
-		trail: item_set(st.trail, st.trail_len, lit),
-		trail_len: st.trail_len + 1,
+		..state,
+		values: both_set(state.values, literal),
+		levels: item_put(state.levels, { place: variable, item: level }),
+		reasons: item_put(state.reasons, { place: variable, item: 0 }),
+		trail_literals: item_put(state.trail_literals, { place: state.trail_size, item: literal }),
+		level_starts: item_put(
+			state.level_starts,
+			{ place: state.decision_level, item: state.trail_size },
+		),
+		decision_level: level,
+		trail_size: state.trail_size + 1,
 	}
 }
 
 cancel_until : Search, U64 -> Search
-cancel_until = |st, lvl| {
-	start = if st.dl > lvl {
-		item_at(st.trail_lim, lvl)
+cancel_until = |state, level_kept| {
+	start = if state.decision_level > level_kept {
+		item_at(state.level_starts, level_kept)
 	} else {
-		st.trail_len
+		state.trail_size
 	}
-	var $value = st.value
-	var $phase = st.phase
-	var $i = st.trail_len
-	while $i > start {
-		$i = $i - 1
-		lit = item_at(st.trail, $i)
-		$value = item_set(item_set($value, lit, 0), lit.bitwise_xor(1), 0)
-		$phase = item_set($phase, lit // 2, lit.bitwise_and(1))
+	var $values = state.values
+	var $phases = state.phases
+	var $erased = state.trail_size
+	while $erased > start {
+		$erased = $erased - 1
+		literal = item_at(state.trail_literals, $erased)
+		$values = item_put($values, { place: literal, item: 0 })
+		$values = item_put($values, { place: literal.bitwise_xor(1), item: 0 })
+		$phases = item_put($phases, { place: literal // 2, item: literal.bitwise_and(1) })
 	}
-	dl = if st.dl < lvl {
-		st.dl
+	level = if state.decision_level < level_kept {
+		state.decision_level
 	} else {
-		lvl
+		level_kept
 	}
-	{ ..st, value: $value, phase: $phase, trail_len: start, dl, qhead: start }
+	{
+		..state,
+		values: $values,
+		phases: $phases,
+		trail_size: start,
+		decision_level: level,
+		queue_head: start,
+	}
 }
 
-propagate : Search, U64 -> { st : Search, confl : U64 }
-propagate = |st, dl| {
-	{ arena, watches, value, level, reason, trail, trail_lim, phase, dl: st_dl, trail_len, qhead, propagations } = st
-	var $arena = arena
-	var $watches = watches
-	var $value = value
-	var $level = level
-	var $reason = reason
-	var $trail = trail
-	var $trail_len = trail_len
-	var $qhead = qhead
-	var $props = propagations
-	var $confl = 0
-	while $qhead < $trail_len {
-		p = item_at($trail, $qhead)
-		$qhead = $qhead + 1
-		$props = $props + 1
-		false_lit = p.bitwise_xor(1)
-		base = item_at($watches.wofs, p)
-		nw = item_at($watches.wlen, p)
-		var $pool = $watches.pool
-		$watches = { ..$watches, pool: [] }
-		var $i = 0
-		var $j = 0
-		while $i < nw {
-			blocker = item_at($pool, base + 2 * $i)
-			c = item_at($pool, base + 2 * $i + 1)
-			$i = $i + 1
-			if item_at($value, blocker) == 1 {
-				$pool = item_set(item_set($pool, base + 2 * $j, blocker), base + 2 * $j + 1, c)
-				$j = $j + 1
+propagate : Search -> { state : Search, conflict : U64 }
+propagate = |state| {
+	level = state.decision_level
+	var $words = state.clause_words
+	var $watches = state.watches
+	var $values = state.values
+	var $levels = state.levels
+	var $reasons = state.reasons
+	var $trail = state.trail_literals
+	var $trail_size = state.trail_size
+	var $queue_head = state.queue_head
+	var $propagations = state.propagations
+	var $conflict = 0
+	while $queue_head < $trail_size {
+		true_literal = item_at($trail, $queue_head)
+		$queue_head = $queue_head + 1
+		$propagations = $propagations + 1
+		false_literal = true_literal.bitwise_xor(1)
+		base = item_at($watches.offsets, true_literal)
+		watch_count = item_at($watches.lengths, true_literal)
+		var $watch_words = $watches.watch_words
+		$watches = { ..$watches, watch_words: [] }
+		var $read = 0
+		var $kept = 0
+		while $read < watch_count {
+			blocker = item_at($watch_words, base + 2 * $read)
+			clause = item_at($watch_words, base + 2 * $read + 1)
+			$read = $read + 1
+			if item_at($values, blocker) == 1 {
+				$watch_words = kept_watch_put(
+					$watch_words,
+					{
+						at: base + 2 * $kept,
+						blocker,
+						clause,
+					},
+				)
+				$kept = $kept + 1
 			} else {
-				l0 = item_at($arena, c + 2)
-				l1 = item_at($arena, c + 3)
-				var $first = l0
-				if l0 == false_lit {
-					$arena = item_set(item_set($arena, c + 2, l1), c + 3, false_lit)
-					$first = l1
+				first_watched = item_at($words, clause + 2)
+				second_watched = item_at($words, clause + 3)
+				var $other = first_watched
+				if first_watched == false_literal {
+					$words = item_put($words, { place: clause + 2, item: second_watched })
+					$words = item_put($words, { place: clause + 3, item: false_literal })
+					$other = second_watched
 				}
-				first = $first
-				if first != blocker and item_at($value, first) == 1 {
-					$pool = item_set(item_set($pool, base + 2 * $j, first), base + 2 * $j + 1, c)
-					$j = $j + 1
+				other = $other
+				if other != blocker and item_at($values, other) == 1 {
+					$watch_words = kept_watch_put(
+						$watch_words,
+						{
+							at: base + 2 * $kept,
+							blocker: other,
+							clause,
+						},
+					)
+					$kept = $kept + 1
 				} else {
-					end = c + 2 + item_at($arena, c).bitwise_and(268435455)
-					var $k = c + 4
-					while $k < end and item_at($value, item_at($arena, $k)) == 2 {
-						$k = $k + 1
+					end = clause + 2 + item_at($words, clause).bitwise_and(268435455)
+					var $scan = clause + 4
+					while $scan < end and item_at($values, item_at($words, $scan)) == 2 {
+						$scan = $scan + 1
 					}
-					if $k < end {
-						lk = item_at($arena, $k)
-						$arena = item_set(item_set($arena, c + 3, lk), $k, false_lit)
-						$watches = push_watch({ ..$watches, pool: $pool }, lk.bitwise_xor(1), first, c)
-						$pool = $watches.pool
-						$watches = { ..$watches, pool: [] }
+					if $scan < end {
+						replacement = item_at($words, $scan)
+						$words = item_put($words, { place: clause + 3, item: replacement })
+						$words = item_put($words, { place: $scan, item: false_literal })
+						moved = {
+							literal: replacement.bitwise_xor(1),
+							blocker: other,
+							clause,
+						}
+						$watches = push_watch({ ..$watches, watch_words: $watch_words }, moved)
+						$watch_words = $watches.watch_words
+						$watches = { ..$watches, watch_words: [] }
 					} else {
-						$pool = item_set(item_set($pool, base + 2 * $j, first), base + 2 * $j + 1, c)
-						$j = $j + 1
-						if item_at($value, first) == 2 {
-							$confl = c
-							$qhead = $trail_len
-							while $i < nw {
-								$pool = item_set(item_set($pool, base + 2 * $j, item_at($pool, base + 2 * $i)), base + 2 * $j + 1, item_at($pool, base + 2 * $i + 1))
-								$i = $i + 1
-								$j = $j + 1
+						$watch_words = kept_watch_put(
+							$watch_words,
+							{
+								at: base + 2 * $kept,
+								blocker: other,
+								clause,
+							},
+						)
+						$kept = $kept + 1
+						if item_at($values, other) == 2 {
+							$conflict = clause
+							$queue_head = $trail_size
+							while $read < watch_count {
+								copied = {
+									at: base + 2 * $kept,
+									blocker: item_at($watch_words, base + 2 * $read),
+									clause: item_at($watch_words, base + 2 * $read + 1),
+								}
+								$watch_words = kept_watch_put($watch_words, copied)
+								$read = $read + 1
+								$kept = $kept + 1
 							}
 						} else {
-							$value = item_set(item_set($value, first, 1), first.bitwise_xor(1), 2)
-							$level = item_set($level, first // 2, dl)
-							$reason = item_set($reason, first // 2, c)
-							$trail = item_set($trail, $trail_len, first)
-							$trail_len = $trail_len + 1
+							$values = both_set($values, other)
+							$levels = item_put($levels, { place: other // 2, item: level })
+							$reasons = item_put($reasons, { place: other // 2, item: clause })
+							$trail = item_put($trail, { place: $trail_size, item: other })
+							$trail_size = $trail_size + 1
 						}
 					}
 				}
 			}
 		}
-		$watches = { ..$watches, pool: $pool, wlen: item_set($watches.wlen, p, $j) }
+		lengths = item_put($watches.lengths, { place: true_literal, item: $kept })
+		$watches = { ..$watches, watch_words: $watch_words, lengths }
 	}
 	{
-		st: { arena: $arena, watches: $watches, value: $value, level: $level, reason: $reason, trail: $trail, trail_lim, phase, dl: st_dl, trail_len: $trail_len, qhead: $qhead, propagations: $props },
-		confl: $confl,
+		state: {
+			..state,
+			clause_words: $words,
+			watches: $watches,
+			values: $values,
+			levels: $levels,
+			reasons: $reasons,
+			trail_literals: $trail,
+			trail_size: $trail_size,
+			queue_head: $queue_head,
+			propagations: $propagations,
+		},
+		conflict: $conflict,
 	}
 }
 
+## The seed's next value, as the JS's next_seed gives it.
 next_seed : U64 -> U64
 next_seed = |seed| (seed * 75 + 74) % 65537
 
-formula : Search, U64, U64 -> Search
-formula = |st, vars, clauses| {
-	var $arena = st.arena
-	var $watches = st.watches
+## The planted_sign assignment's sign of a variable: every clause holds a literal
+## it makes true, so the formula is satisfiable.
+planted_sign : U64 -> U64
+planted_sign = |variable| ((variable * 37) // 4).bitwise_and(1)
+
+## The formula's size: its variables and its clauses.
+Size : { variable_count : U64, clauses : U64 }
+
+## A random 3-SAT formula: three distinct variables a clause, each signed by
+## the seed (the third by the planted_sign assignment when the first two miss
+## it), stored and watched as sat.js's learn does.
+formula : Search, Size -> Search
+formula = |state, size| {
+	{ variable_count, clauses } = size
+	var $words = state.clause_words
+	var $watches = state.watches
 	var $seed = 12345
-	var $c = 0
-	while $c < clauses {
+	var $made = 0
+	while $made < clauses {
 		$seed = next_seed($seed)
-		a = $seed % vars
+		first_variable = $seed % variable_count
 		$seed = next_seed($seed)
-		b = (a + 1 + $seed % (vars - 1)) % vars
+		second_variable = (first_variable + 1 + $seed % (variable_count - 1)) % variable_count
 		$seed = next_seed($seed)
-		var $d = $seed % vars
-		while $d == a or $d == b {
-			$d = ($d + 1) % vars
+		var $third_variable = $seed % variable_count
+		while $third_variable == first_variable or $third_variable == second_variable {
+			$third_variable = ($third_variable + 1) % variable_count
 		}
-		cref = $arena.len()
-		la = 2 * a + ($seed // 8).bitwise_and(1)
-		lb = 2 * b + ($seed // 32).bitwise_and(1)
-		ld = 2 * $d + ($seed // 128).bitwise_and(1)
-		$arena = $arena.append(3).append(0).append(la).append(lb).append(ld)
-		$watches = push_watch($watches, la.bitwise_xor(1), lb, cref)
-		$watches = push_watch($watches, lb.bitwise_xor(1), la, cref)
-		$c = $c + 1
+		third_variable = $third_variable
+		first_sign = ($seed // 8).bitwise_and(1)
+		second_sign = ($seed // 32).bitwise_and(1)
+		first_missed = first_sign != planted_sign(first_variable)
+		missed = first_missed and second_sign != planted_sign(second_variable)
+		third_sign = if missed {
+			planted_sign(third_variable)
+		} else {
+			($seed // 128).bitwise_and(1)
+		}
+		clause = $words.len()
+		first_literal = 2 * first_variable + first_sign
+		second_literal = 2 * second_variable + second_sign
+		third_literal = 2 * third_variable + third_sign
+		$words = $words.append(3).append(0).append(first_literal)
+		$words = $words.append(second_literal).append(third_literal)
+		first_watch = {
+			literal: first_literal.bitwise_xor(1),
+			blocker: second_literal,
+			clause,
+		}
+		$watches = push_watch($watches, first_watch)
+		second_watch = {
+			literal: second_literal.bitwise_xor(1),
+			blocker: first_literal,
+			clause,
+		}
+		$watches = push_watch($watches, second_watch)
+		$made = $made + 1
 	}
-	{ ..st, arena: $arena, watches: $watches }
+	{ ..state, clause_words: $words, watches: $watches }
+}
+
+## The search before its formula: nothing assigned, each phase the planted_sign
+## sign.
+empty_search : U64 -> Search
+empty_search = |variable_count| {
+	var $phases = []
+	while $phases.len() < variable_count {
+		$phases = $phases.append(planted_sign($phases.len()))
+	}
+	{
+		clause_words: [0],
+		watches: {
+			watch_words: List.repeat(0, 8),
+			offsets: List.repeat(0, 2 * variable_count),
+			lengths: List.repeat(0, 2 * variable_count),
+			capacities: List.repeat(0, 2 * variable_count),
+		},
+		values: List.repeat(0, 2 * variable_count),
+		levels: List.repeat(0, variable_count),
+		reasons: List.repeat(0, variable_count),
+		trail_literals: List.repeat(0, variable_count),
+		level_starts: List.repeat(0, variable_count),
+		phases: $phases,
+		decision_level: 0,
+		trail_size: 0,
+		queue_head: 0,
+		propagations: 0,
+	}
 }
 
 main! = |arguments| {
-	vars = size_given(arguments, 0)
+	variable_count = size_given(arguments, 0)
 	ratio = size_given(arguments, 1)
 	decisions = size_given(arguments, 2)
 	backjump = size_given(arguments, 3)
-	var $st = formula(
-		{
-			arena: [0],
-			watches: { pool: List.repeat(0, 8), wofs: List.repeat(0, 2 * vars), wlen: List.repeat(0, 2 * vars), wcap: List.repeat(0, 2 * vars) },
-			value: List.repeat(0, 2 * vars),
-			level: List.repeat(0, vars),
-			reason: List.repeat(0, vars),
-			trail: List.repeat(0, vars),
-			trail_lim: List.repeat(0, vars),
-			phase: List.repeat(1, vars),
-			dl: 0,
-			trail_len: 0,
-			qhead: 0,
-			propagations: 0,
-		},
-		vars,
-		ratio * vars,
+	flip = size_given(arguments, 4)
+	var $state = formula(
+		empty_search(variable_count),
+		{ variable_count, clauses: ratio * variable_count },
 	)
 	var $seed = 777
-	var $v = 0
+	var $variable = 0
 	var $conflicts = 0
 	var $assigned = 0
-	var $r = 0
-	while $r < decisions {
-		if $st.trail_len == vars {
-			$st = cancel_until($st, 0)
+	var $decided = 0
+	while $decided < decisions {
+		if $state.trail_size == variable_count {
+			$state = cancel_until($state, 0)
 		}
-		while item_at($st.value, 2 * $v) != 0 {
-			$v = ($v + 1) % vars
+		while item_at($state.values, 2 * $variable) != 0 {
+			$variable = ($variable + 1) % variable_count
 		}
 		$seed = next_seed($seed)
-		var $sign = item_at($st.phase, $v)
-		if $seed % 8 == 0 {
-			$sign = $sign.bitwise_xor(1)
+		saved = item_at($state.phases, $variable)
+		sign = if $seed % flip == 0 {
+			saved.bitwise_xor(1)
+		} else {
+			saved
 		}
-		$st = { ..$st, trail_lim: item_set($st.trail_lim, $st.dl, $st.trail_len), dl: $st.dl + 1 }
-		$st = assign($st, 2 * $v + $sign, 0, $st.dl)
-		propagated = propagate($st, $st.dl)
-		$st = propagated.st
-		if propagated.confl != 0 {
+		$state = decide($state, 2 * $variable + sign)
+		propagated = propagate($state)
+		$state = propagated.state
+		if propagated.conflict != 0 {
 			$conflicts = $conflicts + 1
-			$st = cancel_until(
-				$st,
-				if $st.dl > backjump {
-					$st.dl - backjump
-				} else {
-					0
-				},
-			)
+			level_kept = if $state.decision_level > backjump {
+				$state.decision_level - backjump
+			} else {
+				0
+			}
+			$state = cancel_until($state, level_kept)
 		}
-		$assigned = $assigned + $st.trail_len
-		$r = $r + 1
+		$assigned = $assigned + $state.trail_size
+		$decided = $decided + 1
 	}
-	echo!("${($st.propagations + $conflicts * 1000 + $assigned * 7 + $st.watches.pool.len()).to_str()}\n")
+	pool_size = $state.watches.watch_words.len()
+	echo!("${($state.propagations + $conflicts * 1000 + $assigned * 7 + pool_size).to_str()}\n")
 	Ok({})
 }

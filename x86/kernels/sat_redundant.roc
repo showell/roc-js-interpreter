@@ -1,8 +1,8 @@
 # sat_redundant.roc: x86/kernels/sat_redundant.js in Roc, `st` a record of
 # lists handed through lit_redundant and back, its loops `var` and `while`,
 # so the shapes match. The JS keeps sat.js's names; here they are spelled
-# out: the arena is `clause_words`, `min_clear` is `marked`, `stack` is
-# `pending`, a cref is a `clause`. `1 << (lv & 31)` is a lookup in a list
+# out: the arena is `clause_words`, min_clear is `marked`, stack is
+# `pending_literals`, a cref is a `clause`. `1 << (lv & 31)` is a lookup in a list
 # of the powers of two, and `x >> 1` is `x // 2`. JavaScript's `&` takes its
 # operands to 32 bits, so the abstraction of levels is taken modulo 2^32
 # here.
@@ -42,7 +42,7 @@ Graph : {
 	levels : List(U64),
 	reasons : List(U64),
 	seen_marks : List(U64),
-	pending : List(U64),
+	pending_literals : List(U64),
 	powers : List(U64),
 }
 
@@ -69,17 +69,17 @@ lit_redundant = |state, test| {
 		levels,
 		reasons,
 		seen_marks,
-		pending,
+		pending_literals,
 		powers,
 	} = state
 	var $seen_marks = seen_marks
 	var $marked = test.marked
 	top = $marked.len()
-	var $pending = pending.take_first(0).append(test.candidate)
+	var $pending_literals = pending_literals.take_first(0).append(test.candidate)
 	var $next = 0
 	var $redundant = Bool.True
-	while $next < $pending.len() and $redundant {
-		literal = item_at($pending, $next)
+	while $next < $pending_literals.len() and $redundant {
+		literal = item_at($pending_literals, $next)
 		$next = $next + 1
 		clause = item_at(reasons, literal // 2)
 		end = clause + 2 + item_at(clause_words, clause).bitwise_and(268435455)
@@ -94,7 +94,7 @@ lit_redundant = |state, test| {
 				if cause != 0 and level_bit.bitwise_and(test.abstract_levels) != 0 {
 					$seen_marks = item_put($seen_marks, { place: variable, item: 1 })
 					$marked = $marked.append(variable)
-					$pending = $pending.append(other)
+					$pending_literals = $pending_literals.append(other)
 				} else {
 					$redundant = Bool.False
 				}
@@ -115,7 +115,7 @@ lit_redundant = |state, test| {
 			levels,
 			reasons,
 			seen_marks: $seen_marks,
-			pending: $pending,
+			pending_literals: $pending_literals,
 			powers,
 		},
 		marked: $marked,
@@ -128,7 +128,7 @@ next_seed : U64 -> U64
 next_seed = |seed| (seed * 75 + 74) % 65537
 
 ## The shape of the implication graph, from the command line.
-Shape : {
+GraphShape : {
 	variable_count : U64,
 	decided : U64,
 	level_count : U64,
@@ -137,7 +137,7 @@ Shape : {
 ## The implication graph: a reason clause for each variable past the first
 ## few that is no decision, its own literal first, then earlier variables'
 ## negated literals, as a reason clause's are.
-graph : Shape -> Graph
+graph : GraphShape -> Graph
 graph = |shape| {
 	{ variable_count, decided, level_count } = shape
 	var $words = [0]
@@ -178,7 +178,7 @@ graph = |shape| {
 		levels: $levels,
 		reasons: $reasons,
 		seen_marks: List.repeat(0, variable_count),
-		pending: [],
+		pending_literals: [],
 		powers: $powers,
 	}
 }

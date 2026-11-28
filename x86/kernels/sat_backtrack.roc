@@ -1,8 +1,8 @@
 # sat_backtrack.roc: x86/kernels/sat_backtrack.js in Roc, `st` a record of
 # lists handed through pick and backtrack and back, its loops `var` and
 # `while`, so the shapes match. The JS keeps sat.js's names; here they are
-# spelled out: `heap` is `heap_variables`, `hpos` is `heap_places`,
-# `heap_len` is `heap_size`. Every backtrack here erases the trail from its
+# spelled out: sat.js's heap is `heap_variables`, its hpos `heap_places`,
+# its heap length `heap_size`. Every backtrack here erases the trail from its
 # start, so its `start` is no parameter. An activity is held as sixteen
 # times the JS's, a whole number, which orders the heap the same; a place
 # that is absent is the variable count, which no place is; `x >> 1` is
@@ -60,8 +60,8 @@ above = |
 	low,
 | high.score > low.score or (high.score == low.score and high.variable < low.variable)
 
-ranked : List(U64), U64 -> Ranked
-ranked = |activities, variable| { score: item_at(activities, variable), variable }
+rank_of : List(U64), U64 -> Ranked
+rank_of = |activities, variable| { score: item_at(activities, variable), variable }
 
 pick : Order -> { state : Order, picked : U64 }
 pick = |state| {
@@ -101,14 +101,14 @@ pick = |state| {
 					if right < $size {
 						right_variable = item_at($heap, right)
 						if above(
-							ranked(activities, right_variable),
-							ranked(activities, left_variable),
+							rank_of(activities, right_variable),
+							rank_of(activities, left_variable),
 						) {
 							$best = right
 						}
 					}
 					best_variable = item_at($heap, $best)
-					if above(ranked(activities, best_variable), ranked(activities, moved)) {
+					if above(rank_of(activities, best_variable), rank_of(activities, moved)) {
 						$heap = item_put($heap, { place: $at, item: best_variable })
 						$heap = item_put($heap, { place: $best, item: moved })
 						$places = item_put($places, { place: best_variable, item: $at })
@@ -164,13 +164,13 @@ backtrack = |state, end| {
 		if item_at($places, variable) == absent {
 			$heap = item_put($heap, { place: $size, item: variable })
 			$places = item_put($places, { place: variable, item: $size })
-			rising = ranked(activities, variable)
+			rising = rank_of(activities, variable)
 			var $at = $size
 			$size = $size + 1
 			while $at > 0 {
 				parent = ($at - 1) // 2
 				parent_variable = item_at($heap, parent)
-				if above(rising, ranked(activities, parent_variable)) {
+				if above(rising, rank_of(activities, parent_variable)) {
 					$heap = item_put($heap, { place: $at, item: parent_variable })
 					$heap = item_put($heap, { place: parent, item: variable })
 					$places = item_put($places, { place: parent_variable, item: $at })
