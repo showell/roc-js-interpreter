@@ -81,13 +81,29 @@ supervision.
   executable (Roc's default platform writes only stdout), or a line
   `js-to-wasm: refused: ...` and exit 1. Its `roc test` runs Lower.roc's
   expects with Structure.roc's and Wasm.roc's.
-- **[host.mjs](host.mjs)** is the host, in node: it instantiates a module,
-  supplies `env.print` (the bytes from the module's memory, written to
-  stdout as they are), `env.print_number` (a number as console.log spells
-  it, -0 as `-0`, and a newline), `env.write_number` (the same with a space
-  in place of the newline, for each but the last of console.log's numbers)
-  and `env.remainder` (JavaScript's own `%`), and calls `main`. A module
-  that fails to load or traps ends node with an error.
+- **[roc/Counter.roc](roc/Counter.roc)** is js-to-wasm's counted mode,
+  `js-to-wasm "<program>" counted`, wasm's rung 1: an exported `i64` global,
+  `counted`, which each block adds its static instruction count to at its
+  start, so the total is exactly the instructions the module ran, whatever
+  the box's load. Its header says where a block starts.
+- **[host.mjs](host.mjs)** is the host, in node: it instantiates a module
+  with [host_imports.mjs](host_imports.mjs)'s imports, `env.print` (the
+  bytes from the module's memory, written to stdout as they are),
+  `env.print_number` (a number as console.log spells it, -0 as `-0`, and a
+  newline), `env.write_number` (the same with a space in place of the
+  newline, for each but the last of console.log's numbers) and
+  `env.remainder` (JavaScript's own `%`), and calls `main`. A module that
+  fails to load or traps ends node with an error. A counted module's total
+  goes to stderr, `counted: N`, when `main` returns.
+- **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
+  module and its program's JavaScript run alternately in one node, the
+  warm-up runs left out, the first run reported apart, and the medians of
+  wall and CPU time; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
+  tier, and the report says which tier was asked for.
+  [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
+  on the programs long enough to time, among them the race candidate
+  [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
+  at about a second of node's CPU. Timings are the orchestrator's to run.
 
 ## How it is checked
 
@@ -118,7 +134,12 @@ the infinities, 1e21, 0.1 + 0.2, `%`'s signs). Each program in
 [tests/refused/](tests/refused/) names in its first line, `// refused:
 <text>`, the refusal it must come to (a string, an object, a closure).
 
-`check.shale` runs all three, and runs `roc check` and `roc test` of Hello.roc,
+`shale wasm/counted.shale` holds the counted mode to a loop whose count
+is worked out by hand in its header: a loop of n trips runs 17 + 15 n
+instructions, at n = 0, 1, 10 and 1,000, the same on a second run, and the
+uncounted module prints the program's lines alone.
+
+`check.shale` runs all four, and runs `roc check` and `roc test` of Hello.roc,
 FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.

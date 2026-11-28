@@ -5,7 +5,8 @@ app [main!] { js: "../../js/roc/main.roc" }
 # front end, structured (Structure.roc) and lowered (Lower.roc), and the
 # module written (Wasm.roc), every byte here.
 #
-#   js-to-wasm "<program>"
+#   js-to-wasm "<program>"           # the module
+#   js-to-wasm "<program>" counted   # the module, counting its blocks (Counter)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
@@ -14,25 +15,34 @@ app [main!] { js: "../../js/roc/main.roc" }
 # refuses ends with a line `js-to-wasm: <why>` and exit 1, and one the
 # lowering refuses with `js-to-wasm: refused: <what> (code <k>,
 # instruction <place>)`.
+import Counter
 import Lower
 import Wasm
 
 main! = |arguments| {
-	match arguments.get(0) {
-		Ok(src) =>
-			match Lower.module_of(src) {
-				Ok(made) => {
-					echo!(Wasm.hex_text(Wasm.module_bytes(made)))
-					Ok({})
-				}
-				Err(why) => {
-					echo!("js-to-wasm: ${why}")
-					Err(Exit(1))
-				}
-			}
-		Err(_) => {
-			echo!("usage: js-to-wasm \"<program>\"")
+	match (arguments.get(0), arguments.get(1), arguments.len()) {
+		(Ok(src), _, 1) => write_module!(src, |made| made)
+		(Ok(src), Ok("counted"), 2) => write_module!(src, Counter.counted_module)
+		_ => {
+			echo!("usage: js-to-wasm \"<program>\" [counted]")
 			Err(Exit(2))
+		}
+	}
+}
+
+## The module of `src`, through `finish`, printed as hex, or the line that
+## says why there is none.
+write_module! : Str, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
+write_module! = |src, finish| {
+	match Lower.module_of(src) {
+		Ok(made) => {
+			bytes = Wasm.module_bytes(finish(made))
+			echo!(Wasm.hex_text(bytes))
+			Ok({})
+		}
+		Err(why) => {
+			echo!("js-to-wasm: ${why}")
+			Err(Exit(1))
 		}
 	}
 }

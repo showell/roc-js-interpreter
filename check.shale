@@ -37,7 +37,8 @@
 --     (F(n) mod m in doubles) under node, held to the same loop in plain
 --     JavaScript, and wasm/programs.shale, which compiles each program in
 --     wasm/tests/ with js-to-wasm and holds it under node to node, and each
---     in wasm/tests/refused/ to its refusal;
+--     in wasm/tests/refused/ to its refusal, and wasm/counted.shale, which
+--     holds js-to-wasm's counted mode to a loop's count worked out by hand;
 --   - x86/hello.shale, which runs the x86-64 backend's expects and runs the
 --     hello-world executable it writes, its output and exit code held exactly;
 --   - x86/fib.shale timing=0, which runs the compiler's expects and compiles
@@ -85,7 +86,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 171}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 165}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 195}, -- held: additive
+  {root = "wasm/roc/JsToWasm.roc", count = 199}, -- held: additive
   {root = "wasm/roc/WasmStructure.roc", count = 187}, -- held: additive
 }
 
@@ -207,6 +208,7 @@ function all()
   script_check("wasm/hello.shale", "the WebAssembly writer's expects and its hello module, run under node")
   script_check("wasm/fibonacci_remainder.shale", "the WebAssembly writer's numeric module, run under node and held to the same JavaScript")
   script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
+  script_check("wasm/counted.shale", "js-to-wasm's counted mode held to a loop's count worked out by hand")
   script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
   script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals")
