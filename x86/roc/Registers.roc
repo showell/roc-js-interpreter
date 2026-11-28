@@ -40,6 +40,16 @@
 ## loads register moves. In the fib race's addInto this keeps `i` and
 ## `carry` in registers, with the two busiest stack places.
 ##
+## **PLACES OF DOUBLES IN XMM REGISTERS.** A place most of whose plain
+## moves are `movsd`s (the lowering copies a number through `xmm0`) holds a
+## double, and goes to one of the twelve spare xmm registers,
+## `InstructionTable.spare_xmm_registers` (`xmm4` to `xmm15`), which neither
+## the lowering nor the runtime's routines name; so does a place the general
+## registers had no room for that holds a double some of the time. A call
+## changes no spare xmm register (`InstructionTable.xmm_spoiled`), so none is
+## stored around one: the function saves the ones it uses below its frame
+## and puts them back, as it does its general ones.
+##
 ## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
 ## register holding a place, as InstructionTable.roc's form of it says
 ## (`implicit`'s writes, `InstructionTable.form_of`), that register is
