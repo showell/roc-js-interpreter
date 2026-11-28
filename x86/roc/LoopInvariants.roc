@@ -89,8 +89,9 @@ LoopInvariants :: [].{
 	plans = |code, { excluded, field_slots }| {
 		var $plans = []
 		var $frame = code.frame_size
+		landed = landings(code.ops)
 		for (head, back) in Versioning.loop_ranges(code) {
-			if is_planned(code, { head, back, excluded }) {
+			if is_planned(code, { head, back, excluded, landed }) {
 				body = code.ops.sublist({ start: head, len: back - head + 1 })
 				written = Versioning.slots_written(body)
 				around = $plans.keep_if(|plan| plan.head <= head and plan.back >= back)
@@ -154,7 +155,8 @@ LoopInvariants :: [].{
 	## Whether the loop from `head` to `back` may be planned (the header's
 	## rules), no place excluded (for CountedWalks).
 	is_plannable : Bytecode.Code, { head : U64, back : U64 } -> Bool
-	is_plannable = |code, { head, back }| is_planned(code, { head, back, excluded: [] })
+	is_plannable = |code, { head, back }|
+		is_planned(code, { head, back, excluded: [], landed: landings(code.ops) })
 
 	## What of a plan the way into its loop keeps, given the kinds there: its
 	## arrays whose slot holds an array, and its fields whose slot may hold
@@ -401,14 +403,16 @@ holds_field = |fields, { slot, key }| fields.any(|field| field.slot == slot and 
 
 ## Whether a loop may be planned: at least one instruction besides its
 ## `Loop`, each one `keeps_facts` names, no jump into it but at its head and
-## none out backwards, and no place excluded.
+## none out backwards, and no place excluded. `landed` is the code's
+## `landings`.
 is_planned : Bytecode.Code,
 {
 	head : U64,
 	back : U64,
 	excluded : List(U64),
+	landed : List(Bool),
 } -> Bool
-is_planned = |code, { head, back, excluded }| {
+is_planned = |code, { head, back, excluded, landed }| {
 	if back < head + 1 {
 		return False
 	}
@@ -417,7 +421,7 @@ is_planned = |code, { head, back, excluded }| {
 		return False
 	}
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		if inside(at) and !keeps_facts(instruction) and !is_pure_math(code.ops, at) {
+		if inside(at) and !keeps_facts(instruction) and !is_pure_math(code.ops, { at, landed }) {
 			return False
 		}
 		crossing = match Versioning.target_of(instruction, at) {
@@ -481,8 +485,8 @@ pure_math_names = Runtime.math_functions.append("pow")
 ## number, an `Integer` as it is, and stops the program at any other value
 ## before the call (BuiltinLowering's `static_call_items`), so no `valueOf`
 ## runs; and the routine reads only the numbers it is given.
-is_pure_math : List(Bytecode.Op), U64 -> Bool
-is_pure_math = |instructions, at|
+is_pure_math : List(Bytecode.Op), { at : U64, landed : List(Bool) } -> Bool
+is_pure_math = |instructions, { at, landed }|
 	match instructions.get(at) {
 		Ok(MethodLookup(name, _)) =>
 			at > 0 and is_math_load(instructions, at - 1) and pure_math_names.contains(name)
@@ -492,7 +496,7 @@ is_pure_math = |instructions, at|
 					lookup > 0
 						and is_math_load(instructions, lookup - 1)
 						and pure_math_names.contains(name)
-						and !jump_lands(instructions, { from: lookup, last: at })
+						and !landed.sublist({ start: lookup, len: at - lookup + 1 }).any(|lands| lands)
 				Err(_) => False
 			}
 		_ => False
@@ -552,13 +556,19 @@ straight_effect = |instruction| {
 	}
 }
 
-## Whether a jump of the code lands from `from` to `last`.
-jump_lands : List(Bytecode.Op), { from : U64, last : U64 } -> Bool
-jump_lands = |instructions, { from, last }|
-	instructions.map_with_index(|instruction, at| (instruction, at)).any(
-		|(instruction, at)|
-			match Versioning.target_of(instruction, at) {
-				Ok(target) => target >= from and target <= last
-				Err(NoJump) => False
-			},
-	)
+## For each place of the code, and the place past its end, whether a jump
+## lands there: found once for the code, so each call's test of its run
+## looks at those places alone.
+landings : List(Bytecode.Op) -> List(Bool)
+landings = |instructions| {
+	var $landed = List.repeat(False, instructions.len() + 1)
+	for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
+		match Versioning.target_of(instruction, at) {
+			Ok(target) => {
+				$landed = $landed.set(target, True) ?? crash "LoopInvariants.landings: a jump past the code"
+			}
+			Err(NoJump) => {}
+		}
+	}
+	$landed
+}

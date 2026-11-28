@@ -44,21 +44,29 @@ import Versioning
 
 CountedWalks :: [].{
 
-	## A program with its walks counted, and how many it counted.
-	Counted : { program : Bytecode.Program, walks : U64 }
+	## A program with its walks counted, how many it counted, and each
+	## code's counted steps, by their places before the count.
+	Counted : { program : Bytecode.Program, walks : U64, steps : List(List(U64)) }
 
 	## The program with each walk whose `IterStart` sets its slot counted.
 	counted_program : Bytecode.Program -> CountedWalks.Counted
 	counted_program = |program| {
 		var $codes = []
 		var $walks = 0
+		var $steps = []
 		for code in program.codes {
 			done = code_counted(code)
 			$codes = $codes.append(done.code)
 			$walks = $walks + done.walks
+			$steps = $steps.append(done.steps)
 		}
-		{ program: { ..program, codes: $codes }, walks: $walks }
+		{ program: { ..program, codes: $codes }, walks: $walks, steps: $steps }
 	}
+
+	## Where the instruction at `place` of a code lies once the code's
+	## `steps` (a `Counted`'s) are counted.
+	counted_place : List(U64), U64 -> U64
+	counted_place = |steps, place| moved_place(steps, place)
 
 	## Whether the `IterStart` at `at` starts a counted walk: no `IterNext`
 	## walks the slot it sets.
@@ -88,7 +96,7 @@ walks_slot = |instruction, slot|
 ## can't keep them steps in line as it was (IndexLowering's
 ## `walk_step_items`), which untags the array once a step where the counted
 ## loop's length and item read untag it twice.
-code_counted : Bytecode.Code -> { code : Bytecode.Code, walks : U64 }
+code_counted : Bytecode.Code -> { code : Bytecode.Code, walks : U64, steps : List(U64) }
 code_counted = |code| {
 	var $starts = []
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
@@ -131,9 +139,9 @@ code_counted = |code| {
 	}
 	kept = $kept
 	if kept.is_empty() {
-		return { code, walks: 0 }
+		return { code, walks: 0, steps: [] }
 	}
-	{ code: steps_counted(code, { steps: kept, where_of }), walks: kept.len() }
+	{ code: steps_counted(code, { steps: kept, where_of }), walks: kept.len(), steps: kept }
 }
 
 ## Where the instruction at `place` lies once each of `steps` is counted.

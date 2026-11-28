@@ -200,6 +200,26 @@ inlined_lowering : Bytecode.Program, { flip : Bool } -> Try(Lowering.ProgramLowe
 inlined_lowering = |threaded, { flip }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
+		# The walks counted again once the calls are in line: a walk whose
+		# loop held a call LoopInvariants can't plan may keep its facts now.
+		# The inlined program is taken as it was when that one is refused.
+		recounted = CountedWalks.counted_program(inlining.program)
+		if recounted.walks > 0 {
+			match rules_items(recounted.program) {
+				Ok(lowered) => return Ok(
+					versions_tried(
+						recounted.program,
+						{
+							lowered,
+							inlined: { sites: inlining.sites, instructions: inlining.instructions },
+							inlining_remarks: counted_remarks(inlining.remarks, recounted.steps),
+							flip,
+						},
+					),
+				)
+				Err(_) => {}
+			}
+		}
 		match rules_items(inlining.program) {
 			Ok(lowered) => return Ok(
 				versions_tried(
@@ -287,6 +307,22 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 		Err(_) => unversioned
 	}
 }
+
+## Remarks made before walks were counted, each at its place once each
+## code's `steps` (CountedWalks' `Counted`) are counted.
+counted_remarks : List(Remarks.Remark), List(List(U64)) -> List(Remarks.Remark)
+counted_remarks = |remarks, steps|
+	remarks.map(
+		|remark|
+			match remark.place.at {
+				Function => remark
+				Instruction(old) => {
+					counted = steps.get(remark.place.function) ?? crash "Lowering.counted_remarks: a code's steps"
+					at = CountedWalks.counted_place(counted, old)
+					{ ..remark, place: { ..remark.place, at: Instruction(at) } }
+				}
+			},
+	)
 
 ## Remarks made before versioning, each at its place in the versioned
 ## program: a place in a versioned loop is in both copies, so its remark is
