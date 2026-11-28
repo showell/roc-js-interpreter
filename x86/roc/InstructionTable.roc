@@ -774,8 +774,22 @@ InstructionTable :: [].{
 			from: Xmm8,
 		}),
 	)
-	expect agrees("cvtsd2ss xmm, xmm", Sse({ operation: Cvtsd2ss, to: Xmm0, from: Xmm0 }))
-	expect agrees("cvtss2sd xmm, xmm", Sse({ operation: Cvtss2sd, to: Xmm9, from: Xmm1 }))
+	expect agrees(
+		"cvtsd2ss xmm, xmm",
+		Sse({
+			operation: Cvtsd2ss,
+			to: Xmm0,
+			from: Xmm0,
+		}),
+	)
+	expect agrees(
+		"cvtss2sd xmm, xmm",
+		Sse({
+			operation: Cvtss2sd,
+			to: Xmm9,
+			from: Xmm1,
+		}),
+	)
 	expect agrees("ucomisd xmm, xmm", Ucomisd({ left: Xmm0, right: Xmm1 }))
 	expect agrees("cvtsi2sd xmm, r64", Cvtsi2sd({ to: Xmm9, from: R10 }))
 	expect agrees("cvttsd2si r64, xmm", Cvttsd2si({ to: Rax, from: Xmm0 }))

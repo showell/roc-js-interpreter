@@ -140,8 +140,20 @@ Emit :: [].{
 	## `cvtsd2ss` then `cvtss2sd`, `Math.fround`.
 	single_rounded : X86.Xmm -> List(Assembly.Statement)
 	single_rounded = |xmm| [
-		Instruction(Sse({ operation: Cvtsd2ss, to: xmm, from: xmm })),
-		Instruction(Sse({ operation: Cvtss2sd, to: xmm, from: xmm })),
+		Instruction(
+			Sse({
+				operation: Cvtsd2ss,
+				to: xmm,
+				from: xmm,
+			}),
+		),
+		Instruction(
+			Sse({
+				operation: Cvtss2sd,
+				to: xmm,
+				from: xmm,
+			}),
+		),
 	]
 
 	## One xmm register's double copied to another: `movsd`.

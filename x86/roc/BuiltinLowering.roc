@@ -718,10 +718,12 @@ BuiltinLowering :: [].{
 			# The nearest single, in line: no routine.
 			("Math", "fround") if count > 0 => {
 				loaded = number_in({ at: 0, reg: Rax })?
-				rounded = [Emit.to_xmm(Xmm0, Rax)]
-					.concat(Emit.single_rounded(Xmm0))
-					.concat([Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })), Emit.store(receiver, Rax)])
-				Ok(LoweringBasics.falling(loaded.concat(rounded), after(Number)))
+				rounded = [Emit.to_xmm(Xmm0, Rax)].concat(Emit.single_rounded(Xmm0))
+				stored = [
+					Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+					Emit.store(receiver, Rax),
+				]
+				Ok(LoweringBasics.falling(loaded.concat(rounded).concat(stored), after(Number)))
 			}
 			("Math", "fround") => Ok(
 				LoweringBasics.falling(

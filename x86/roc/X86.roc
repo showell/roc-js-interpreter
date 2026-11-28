@@ -913,8 +913,20 @@ X86 :: [].{
 			from: Xmm8,
 		}),
 	) == "f2 41 0f 51 c8"
-	expect hex_of(Sse({ operation: Cvtsd2ss, to: Xmm0, from: Xmm0 })) == "f2 0f 5a c0"
-	expect hex_of(Sse({ operation: Cvtss2sd, to: Xmm9, from: Xmm1 })) == "f3 44 0f 5a c9"
+	expect hex_of(
+		Sse({
+			operation: Cvtsd2ss,
+			to: Xmm0,
+			from: Xmm0,
+		}),
+	) == "f2 0f 5a c0"
+	expect hex_of(
+		Sse({
+			operation: Cvtss2sd,
+			to: Xmm9,
+			from: Xmm1,
+		}),
+	) == "f3 44 0f 5a c9"
 	expect hex_of(Ucomisd({ left: Xmm0, right: Xmm1 })) == "66 0f 2e c1"
 	expect hex_of(Cvtsi2sd({ to: Xmm0, from: Rax })) == "f2 48 0f 2a c0"
 	expect hex_of(Cvtsi2sd({ to: Xmm9, from: R10 })) == "f2 4d 0f 2a ca"
