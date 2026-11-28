@@ -14,8 +14,9 @@ import RuntimeBuilders
 
 RuntimeTexts :: [].{
 
-	## The texts' bytes, each a string as the heap holds one: its length in
-	## 8 bytes, then its bytes, and last the error's key.
+	## The texts' bytes, each a string as the heap holds one
+	## (`Runtime.string_data`: its length in 8 bytes, its bytes, its hash),
+	## and last the error's key.
 	text_statements : List(Assembly.Statement)
 	text_statements = {
 		var $out = []
@@ -29,24 +30,25 @@ RuntimeTexts :: [].{
 			Mark(RuntimeBuilders.one_byte_texts),
 			Data(one_byte_data),
 			Mark(RuntimeBuilders.error_mark),
-			Data([1, 0, 0, 0, 0, 0, 0, 0, 0xFF]),
+			Data(Runtime.bytes_data([0xFF])),
 			Mark(RuntimeBuilders.instance_mark),
-			Data([1, 0, 0, 0, 0, 0, 0, 0, 0xFE]),
+			Data(Runtime.bytes_data([0xFE])),
 		])
 	}
 }
 
-## The 256 one-byte strings (`RuntimeBuilders.one_byte_texts`), each its
-## length then its byte, 9 bytes apart.
+## The 256 one-byte strings (`RuntimeBuilders.one_byte_texts`), each laid
+## out as `Runtime.string_data` lays one, 24 bytes apart.
 one_byte_data : List(U8)
 one_byte_data = {
-	one_length = [1, 0, 0, 0, 0, 0, 0, 0]
-	var $out = List.with_capacity(256 * 9)
+	var $out = List.with_capacity(256 * 24)
 	for byte in 0..<256 {
-		$out = $out.concat(one_length).append(byte.to_u8_wrap())
+		$out = $out.concat(Runtime.bytes_data([byte.to_u8_wrap()]))
 	}
 	$out
 }
+
+expect one_byte_data.len() == 256 * 24
 
 ## Every text, with its label.
 texts : List((Str, Str))

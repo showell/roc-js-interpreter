@@ -86,8 +86,9 @@ RuntimeBuilders :: [].{
 
 	## The label of the one-byte strings, made once in the read-only segment
 	## (RuntimeTexts lays them down): the string of each byte from 0 to 255,
-	## in order, each its length (1) in 8 bytes then its byte, so the string
-	## of byte `b` is at the label plus `9 * b`. A one-byte string made as the
+	## in order, each its length (1) in 8 bytes, its byte padded to 8 and its
+	## hash's word (`Runtime.string_data`), so the string of byte `b` is at
+	## the label plus `24 * b`. A one-byte string made as the
 	## program runs (an index or `charAt` of a string, a walk of its
 	## characters, a split piece, a slice) is one of them, so it takes no
 	## block; the collector never marks one, as it never marks a literal,
@@ -103,10 +104,11 @@ RuntimeBuilders :: [].{
 			Rax,
 			Based({
 				base: Rax,
-				index: Scaled({ reg: Rax, scale: Times8 }),
+				index: Scaled({ reg: Rax, scale: Times2 }),
 				displacement: 0,
 			}),
 		),
+		Emit.shl(Rax, 3),
 		Emit.address_of(Rcx, RuntimeBuilders.one_byte_texts),
 		Emit.plus(Rax, Rcx),
 	]

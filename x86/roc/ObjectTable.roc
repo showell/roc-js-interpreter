@@ -101,17 +101,11 @@ ObjectTable :: [].{
 	## immediate takes it: worked out ahead of time for a key the program
 	## writes.
 	key_hash : Str -> I64
-	key_hash = |text| {
-		var $hash = hash_offset
-		for byte in text.to_utf8() {
-			$hash = U64.bitwise_xor($hash, byte.to_u64()).times_wrap(hash_prime)
-		}
-		U64.bitwise_xor($hash, $hash.div_trunc_by(4294967296)).to_i64_wrap()
-	}
+	key_hash = |text| Runtime.bytes_hash(text.to_utf8())
 
 	expect ObjectTable.key_hash("") == (14695981038468906945).to_i64_wrap()
-	expect ObjectTable.key_hash("balance") == 4756422021403512235
-	expect ObjectTable.key_hash("acct-217") == 2167080111786900480
+	expect ObjectTable.key_hash("balance") == -4466950015451263573
+	expect ObjectTable.key_hash("acct-217") == -7056291925067875328
 
 	## The count of keys from which an object's keys are found by its table.
 	threshold : I64
@@ -126,13 +120,6 @@ table_place = 24
 ## covers.
 covered_place : I64
 covered_place = 32
-
-## FNV-1a's 64-bit offset basis and prime.
-hash_offset : U64
-hash_offset = 0xcbf29ce484222325
-
-hash_prime : U64
-hash_prime = 0x100000001b3
 
 ## Slot `reg` of the table at `r11`.
 slot : X86.Register -> X86.Mem
@@ -305,15 +292,27 @@ index_items = [
 	Emit.ret,
 ]
 
-## `runtime_text_hash`: FNV-1a of the bytes of the string `rdx`, its top
-## half folded into its bottom, in `rax`. It keeps every other register.
+## `runtime_text_hash`: the hash of the string `rdx` in `rax`
+## (`Runtime.bytes_hash`), the one its hash's word keeps
+## (`Runtime.text_hash_place`), or, while that is 0, FNV-1a of its bytes,
+## its top half folded into its bottom and its top bit set, stored there
+## first. It keeps every other register.
 hash_items : List(Assembly.Statement)
 hash_items = [
 	Emit.mark("runtime_text_hash"),
 	Emit.save(Rcx),
+	Emit.load(Rcx, Emit.mem(Rdx, 0)),
+	Emit.plus_imm(Rcx, 7),
+	Emit.bit_and_imm(Rcx, -8),
+	Emit.load(Rax, kept_hash),
+	Emit.test(Rax, Rax),
+	Emit.jcc(E, "runtime_text_hash_new"),
+	Emit.restore(Rcx),
+	Emit.ret,
+	Emit.mark("runtime_text_hash_new"),
 	Emit.save(R8),
 	Emit.save(R9),
-	Emit.imm(Rax, hash_offset.to_i64_wrap()),
+	Emit.imm(Rax, Runtime.hash_offset.to_i64_wrap()),
 	Emit.load(Rcx, Emit.mem(Rdx, 0)),
 	Emit.zero(R8),
 	Emit.mark("runtime_text_hash_byte"),
@@ -328,7 +327,7 @@ hash_items = [
 		}),
 	),
 	fold_r9,
-	Emit.imm(R9, hash_prime.to_i64_wrap()),
+	Emit.imm(R9, Runtime.hash_prime.to_i64_wrap()),
 	Instruction(Imul({ to: Rax, from: R9 })),
 	Emit.plus_imm(R8, 1),
 	Emit.jmp("runtime_text_hash_byte"),
@@ -336,11 +335,28 @@ hash_items = [
 	Emit.mov(R9, Rax),
 	Emit.shr(R9, 32),
 	fold_r9,
+	Emit.imm(R9, Runtime.hash_top_bit.to_i64_wrap()),
+	Instruction(
+		Alu({
+			operation: Or,
+			to: Rax,
+			from: R9,
+		}),
+	),
+	# `rcx` is the length, which the loop reached.
+	Emit.plus_imm(Rcx, 7),
+	Emit.bit_and_imm(Rcx, -8),
+	Emit.store(kept_hash, Rax),
 	Emit.restore(R9),
 	Emit.restore(R8),
 	Emit.restore(Rcx),
 	Emit.ret,
 ]
+
+## The hash's word of the string `rdx` whose length rounded up to 8 is in
+## `rcx` (`Runtime.text_hash_place`).
+kept_hash : X86.Mem
+kept_hash = Emit.mem_index({ base: Rdx, index: Rcx, displacement: 8 })
 
 ## `runtime_get_property_hashed` and `runtime_set_property_hashed`: on an
 ## object, the key `rsi` found by its hash in `r8`, its value read into `rax`
