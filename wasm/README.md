@@ -5,8 +5,10 @@ subset: a writer of the WebAssembly binary format in Roc, a module it
 writes that prints "hello, world", a numeric module it writes that computes
 Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
 a first compiler of the subset's programs of numbers and strings,
-js-to-wasm, the runtime's first routines (strings), and the node host that
-runs the modules.
+js-to-wasm, the runtime's routines (strings, a number's text, `%`, and
+printing through WASI), and the node host that runs the modules. A
+js-to-wasm module imports WASI's `fd_write` alone, so it runs under
+wasmtime as it does under node.
 
 The code here was written by AI coding agents (Claude), with human
 supervision.
@@ -89,7 +91,24 @@ supervision.
   routines, which a program with a string gets after its codes:
   `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
   `number_text`, and `print` and `write`, which hand a string's bytes to
-  the host.
+  Printing.roc's `write_all`.
+- **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
+  one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
+  memory (its header lays it out), `write_all`, console.log's
+  `print_number` and `write_number`, and the list of every routine a
+  module gets after its codes.
+- **[roc/NumberText.roc](roc/NumberText.roc)** writes a double's text as
+  JavaScript's Number::toString does, on every double: Giulietti's
+  Schubfach for the shortest digits that round-trip (the closest, the even
+  one on a tie), with [roc/NumberTable.roc](roc/NumberTable.roc), its 617
+  powers of ten, written by [number_table.mjs](number_table.mjs); then the
+  language's layout. Its header says why Schubfach and what changed from
+  the JDK's.
+- **[roc/Remainder.roc](roc/Remainder.roc)** is JavaScript's `%` of two
+  doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
+  doesn't take.
+- **[roc/Code.roc](roc/Code.roc)** holds the builders those three routines
+  are written with, so a routine reads as nested expressions.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   "<program>"`: the program's module as hex, as js-x86 prints its
   executable (Roc's default platform writes only stdout), or a line
@@ -101,20 +120,19 @@ supervision.
   start, so the total is exactly the instructions the module ran, whatever
   the box's load. Its header says where a block starts.
 - **[host.mjs](host.mjs)** is the host, in node: it instantiates a module
-  with [host_imports.mjs](host_imports.mjs)'s imports, `env.print` (the
-  bytes from the module's memory, written to stdout as they are),
-  `env.print_number` (a number as console.log spells it, -0 as `-0`, and a
-  newline), `env.write_number` (the same with a space in place of the
-  newline, for each but the last of console.log's numbers),
-  `env.remainder` (JavaScript's own `%`), `env.print_text` and
-  `env.write_text` (a string's bytes from memory and a newline or a space)
-  and `env.number_text` (`String(x)`'s UTF-8 written into memory, for a
-  string's `+` of a number: node spells the number, Steve's decision while
-  wasm is young), and calls `main`. A module that
-  fails to load or traps ends node with an error. A counted module's total
-  goes to stderr, `counted: N`, when `main` returns.
+  with node's WASI (`node:wasi`) and [host_imports.mjs](host_imports.mjs)'s
+  `env` imports, which only Hello.roc's and FibonacciRemainder.roc's
+  modules use (`env.print`, the bytes from the module's memory, and
+  `env.print_number`, a number as console.log spells it). A module that
+  exports `_start`, as js-to-wasm's do, is started by node's WASI; any
+  other has `main` called. A module that fails to load or traps ends node
+  with an error. A counted module's total goes to stderr, `counted: N`,
+  when it returns.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
-  module and its program's JavaScript run alternately in one node, the
+  module and its program's JavaScript run alternately in one node (the
+  module's `fd_write` is host_imports.mjs's `wasi_kept`, which keeps the
+  bytes as the JavaScript's console.log is kept, so neither side's timing
+  holds a write to a file), the
   warm-up runs left out, the first run reported apart, and the medians of
   wall and CPU time; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
   tier, and the report says which tier was asked for.
@@ -142,8 +160,9 @@ number as its double's bits and tests a tag with one `i64.lt_u`
 facts. **The fast path doesn't change:** a number is never boxed, and a
 program of numbers compiles to the instructions it did before strings,
 its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
-holds). Its module only gains the strings' three imports, which it never
-calls, and so a call's function index is 3 more.
+holds). Every module has the same one import, WASI's `fd_write`, and the
+runtime's routines, memory and area, which a program of numbers needs for
+its printing.
 
 **`.length` counts UTF-16's units from the bytes.** js-x86 refuses a text
 that isn't ASCII, since its length is the bytes'; here `length` walks the
@@ -154,7 +173,8 @@ needs it, and would part from js-x86's layout.
 
 **Memory is a bump allocator with no collector yet.** The constants are
 in the data segment from address 8 (0 is never a string), each 8-aligned;
-the heap starts after them, its next free address global 0. `allocate`
+the runtime's area (wasm/roc/Printing.roc) follows them, and the heap
+starts after it, its next free address global 0. `allocate`
 moves that address past the block and, when it passes the memory's end,
 grows the memory by the pages it lacks (`memory.grow`), trapping when the
 engine gives no more. Nothing is freed: `s += "x"` in a loop makes a new
@@ -181,7 +201,9 @@ show.
 
 `shale wasm/programs.shale` builds js-to-wasm, compiles each program in
 [tests/](tests/) to a module, runs it under node through host.mjs and
-holds what it printed to node running the program itself, exactly: a
+holds what it printed to node running the program itself, exactly, and
+runs it again under wasmtime (the `wasmtime:` mount) with nothing of ours,
+held the same: a
 recursive and an iterative fib, F(n) mod m in doubles at
 fibonacci_remainder.js's moduli, nested and labelled loops with `break`
 and `continue`, calls between functions, printing's edges (-0, NaN,
@@ -196,7 +218,9 @@ number and a string, an object, a closure).
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n
 instructions, at n = 0, 1, 10 and 1,000, the same on a second run, and the
-uncounted module prints the program's lines alone.
+uncounted module prints the program's lines alone. The module prints by
+itself, so its printing's instructions count too; they are measured from
+`console.log(n);` and held beside the loop's hand count.
 
 `check.shale` runs all four, and runs `roc check` and `roc test` of Hello.roc,
 FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc lints

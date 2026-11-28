@@ -8,9 +8,17 @@
 -- It builds js-to-wasm on the dev backend, compiles LOOP at each of TRIPS
 -- in its counted mode, runs each module under node through wasm/host.mjs,
 -- and holds the `counted: N` line the host writes to ONCE + PER_TRIP *
--- trips exactly, and what the program printed to the trips. Two runs of
--- one module must count the same, and the uncounted module must print the
--- same lines with no count.
+-- trips + PRINTED(trips) exactly, and what the program printed to the
+-- trips. Two runs of one module must count the same, and the uncounted
+-- module must print the same lines with no count.
+--
+-- **The printing is the module's own** (wasm/roc/Printing.roc), so its
+-- instructions count too, and they depend on the number printed. They are
+-- measured, not worked out by hand: PRINTED(n) is the count of the program
+-- `console.log(n);` less its main's own PRINT_MAIN instructions (f64.const
+-- n, local.set, local.get, call, return; Lower.roc's `console.log(-0)`
+-- expect holds that shape), so the loop's own 17 + 15 n stays a hand count
+-- and is held exactly beside the printing.
 --
 -- The count, by hand. js-to-wasm lowers LOOP's main to (wasm/roc/Lower.roc)
 --
@@ -21,7 +29,7 @@
 --     drop, br 1                                                    step, 7
 --   end                                                    the if's end, 1
 --   end                                                  the loop's end, 1
---   local.get 0, local.set 7, local.get 7, call 0, return            exit, 5
+--   local.get 0, local.set 7, local.get 7, call print_number, return  exit, 5
 --
 -- and Counter's blocks start after the `loop`, the `if`, the `br` and each
 -- `end`. The test runs n + 1 times and the step n times; the `if`'s `end`
@@ -37,6 +45,7 @@ const WHO = "wasm/counted.shale"
 const LOOP = "let i = 0; while (i < TRIPS) { i++; } console.log(i);"
 const ONCE = 17
 const PER_TRIP = 15
+const PRINT_MAIN = 5
 const TRIPS = {0, 1, 10, 1000}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under"
@@ -62,6 +71,16 @@ function hosted(path)
   return r.out
 end
 
+-- The count of `console.log(n);`'s module less its main's own: what
+-- printing n costs.
+function printed_cost(exe, dir, n)
+  local path = dir .. "/print-" .. n .. ".wasm"
+  module_written(exe, "console.log(" .. n .. ");", "counted", path)
+  local m = re_find(hosted(path), "^" .. n .. "\ncounted: ([0-9]+)\n$")
+  if m == nil then fail(WHO .. ": console.log(" .. n .. ") printed " .. json_write(hosted(path))) end
+  return tonumber(m.group) - PRINT_MAIN
+end
+
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/counted"
@@ -72,17 +91,18 @@ function main()
     local path = dir .. "/loop-" .. trips .. ".wasm"
     module_written(exe, src, "counted", path)
     local out = hosted(path)
-    local wanted = ONCE + PER_TRIP * trips
+    local printing = printed_cost(exe, dir, trips)
+    local wanted = ONCE + PER_TRIP * trips + printing
     local expected = trips .. "\ncounted: " .. wanted .. "\n"
-    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. ONCE .. " + " .. PER_TRIP .. " a trip)") end
+    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. ONCE .. " + " .. PER_TRIP .. " a trip + " .. printing .. " printing)") end
     if hosted(path) ~= out then fail(WHO .. ": two runs of a loop of " .. trips .. " trips counted differently") end
-    push(said, trips .. ": " .. wanted)
+    push(said, trips .. ": " .. wanted .. ", " .. printing .. " of them printing")
     yield()
   end
   local plain = dir .. "/loop-plain.wasm"
   module_written(exe, re_replace(LOOP, "TRIPS", "10"), nil, plain)
   if hosted(plain) ~= "10\n" then fail(WHO .. ": the uncounted loop printed " .. json_write(hosted(plain))) end
-  print("wasm/counted: a loop of n trips counted " .. ONCE .. " + " .. PER_TRIP .. " n instructions, worked out by hand (" .. join(said, ", ") .. "), the same on a second run; uncounted, it printed its line alone")
+  print("wasm/counted: a loop of n trips counted " .. ONCE .. " + " .. PER_TRIP .. " n instructions, worked out by hand, plus the printing's, measured (" .. join(said, ", ") .. "), the same on a second run; uncounted, it printed its line alone")
 end
 
 main()
