@@ -66,6 +66,11 @@
 --     cache. The counted executable runs in a folder of its own, its output
 --     and exit held to the race's; it runs about 3 to 10 times as long,
 --     one memory increment a block.
+--     Each counted executable's numbers are also written beside it as
+--     `<race>-<n>.count.json` (its row, every function's instructions, and
+--     with `loop=1` its loop's row), for x86/ladder.shale to read; with
+--     `skip_same=1` a driver whose executable is the first's is not counted,
+--     and its file is `{"same":true}`.
 --     `proof=1` is the counter's own check, in check.shale: a loop of 10,
 --     20 and 30 trips, its head held to trips + 1 runs, its body to trips,
 --     and the program's code to one trip's static instructions more for
@@ -83,6 +88,9 @@ const WANT_MCA = "x86: llvm-mca reads our bytes' disassembly, outside the compil
 const HOT_LOOP = arg("loop", false)
 -- `remarks=1`, beside `counted=1`: each race's remarks joined with its counts.
 const REMARKS = arg("remarks", false)
+-- `skip_same=1`, beside `counted=1`: a driver whose executable is the first
+-- driver's, byte for byte, is not counted again (x86/ladder.shale's rung 1).
+const SKIP_SAME = arg("skip_same", false)
 -- The labels that start a function: `code_<n>`, the entry of a direct call,
 -- and `code_<n>_value`, the entry of a call through a value, which comes
 -- first. A function called only through values has no `code_<n>`.
@@ -809,7 +817,9 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   out.loop = false
   out.remarks = false
   if REMARKS and not count then fail(WHO .. ": remarks=1 joins the counts, so it goes with counted=1") end
-  if count then
+  if count and SKIP_SAME and same == "yes" then
+    replace(path .. ".count.json", json_write({same = true}))
+  elseif count then
     local c = counted(race, d, path, cpu)
     local all = top_rows(c.by_place, c.total, 1000000)
     replace(path .. ".places.txt", table(all, {"name", "instructions", "share"}) .. "\n")
@@ -819,6 +829,9 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
       replace(path .. ".loop.txt", join(out.loop.listing, "\n") .. "\n")
     end
     if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, d, c)) end
+    local saved = {same = same == "yes", row = c.row, functions = c.by_function}
+    if out.loop then saved.loop = out.loop.row end
+    replace(path .. ".count.json", json_write(saved))
   end
   return out
 end
