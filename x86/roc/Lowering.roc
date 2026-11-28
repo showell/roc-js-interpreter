@@ -183,42 +183,81 @@ Lowering :: [].{
 	program_lowering_with = |compiled, { flip }| {
 		threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
 		# The walks counted first (CountedWalks), and the program as it was
-		# when a counted walk's value isn't known to be an array.
+		# when a counted walk's value isn't known to be an array, or the counted
+		# program is refused.
 		counted = CountedWalks.counted_program(threaded)
 		if counted.walks > 0 {
-			match inlined_lowering(counted.program, { flip: flip }) {
+			match inlined_lowering(counted.program, { flip, recount: True }) {
 				Ok(lowered) => return Ok(lowered)
-				Err(_) => {}
+				Err(Uncountable) => return as_refused(
+					inlined_lowering(threaded, { flip, recount: False }),
+				)
+				Err(Refused(_)) => {}
 			}
 		}
-		inlined_lowering(threaded, { flip: flip })
+		as_refused(inlined_lowering(threaded, { flip, recount: True }))
 	}
 }
 
+## A lowering's answer with an `Uncountable` (of a lowering whose walks were
+## not counted, so it holds none) a refusal.
+as_refused : Try(
+	Lowering.ProgramLowered,
+	[Refused(Str), Uncountable],
+) -> Try(Lowering.ProgramLowered, [Refused(Str)])
+as_refused = |answer|
+	match answer {
+		Ok(lowered) => Ok(lowered)
+		Err(Refused(why)) => Err(Refused(why))
+		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+	}
+
 ## A program lowered by `program_lowering_with`'s rule after its walks are
-## counted or not: the inlined program first, then the program as it was.
-inlined_lowering : Bytecode.Program, { flip : Bool } -> Try(Lowering.ProgramLowered, [Refused(Str)])
-inlined_lowering = |threaded, { flip }| {
+## counted or not: the inlined program first, with its walks counted again
+## when `recount` says so, then the program as it was.
+##
+## **ONE WALK OVER A VALUE NOT KNOWN TO BE AN ARRAY UNCOUNTS THE PROGRAM.**
+## A lowering of a counted program whose walk is over another value
+## (`Uncountable`, found at the first rule for arrays of numbers that
+## settles, `rules_items`) ends here, and the program is lowered with no
+## walk counted, again or at all: each counted program would count that
+## walk, and each lowering of one would be refused for it. Only the
+## recounted program's `Uncountable` goes on to the inlined program, whose
+## walks are the ones counted before inlining, which may not hold that one.
+inlined_lowering : Bytecode.Program,
+{ flip : Bool, recount : Bool } -> Try(
+	Lowering.ProgramLowered,
+	[Refused(Str), Uncountable],
+)
+inlined_lowering = |threaded, { flip, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
 		# The walks counted again once the calls are in line: a walk whose
 		# loop held a call LoopInvariants can't plan may keep its facts now.
 		# The inlined program is taken as it was when that one is refused.
-		recounted = CountedWalks.counted_program(inlining.program)
-		if recounted.walks > 0 {
-			match rules_items(recounted.program) {
-				Ok(lowered) => return Ok(
-					versions_tried(
-						recounted.program,
-						{
-							lowered,
-							inlined: { sites: inlining.sites, instructions: inlining.instructions },
-							inlining_remarks: counted_remarks(inlining.remarks, recounted.steps),
-							flip,
-						},
-					),
-				)
-				Err(_) => {}
+		if recount {
+			recounted = CountedWalks.counted_program(inlining.program)
+			if recounted.walks > 0 {
+				match rules_items(recounted.program) {
+					Ok(lowered) => return Ok(
+						versions_tried(
+							recounted.program,
+							{
+								lowered,
+								inlined: {
+									sites: inlining.sites,
+									instructions: inlining.instructions,
+								},
+								inlining_remarks: counted_remarks(
+									inlining.remarks,
+									recounted.steps,
+								),
+								flip,
+							},
+						),
+					)
+					Err(_) => {}
+				}
 			}
 		}
 		match rules_items(inlining.program) {
@@ -233,7 +272,8 @@ inlined_lowering = |threaded, { flip }| {
 					},
 				),
 			)
-			Err(_) => {}
+			Err(Uncountable) => return Err(Uncountable)
+			Err(Refused(_)) => {}
 		}
 	}
 	rules_items(threaded).map_ok(
@@ -326,7 +366,8 @@ counted_remarks = |remarks, steps|
 			match remark.place.at {
 				Function => remark
 				Instruction(old) => {
-					counted = steps.get(remark.place.function) ?? crash "Lowering.counted_remarks: a code's steps"
+					function = remark.place.function
+					counted = steps.get(function) ?? crash "Lowering.counted_remarks: no steps"
 					at = CountedWalks.counted_place(counted, old)
 					{ ..remark, place: { ..remark.place, at: Instruction(at) } }
 				}
@@ -384,13 +425,15 @@ Settled : {
 }
 
 ## The program's machine code under the first rule for arrays of numbers
-## that lowers it.
-rules_items : Bytecode.Program -> Try(RulesLowered, [Refused(Str)])
+## that lowers it, or `Uncountable` when it found a counted walk over a
+## value not known to be an array, which no rule would lower.
+rules_items : Bytecode.Program -> Try(RulesLowered, [Refused(Str), Uncountable])
 rules_items = |program| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
-	# or the code, is the program's.
+	# or the code, is the program's. An `Uncountable` is the answer at once:
+	# fewer arrays of numbers make no value an array.
 	rules =
 		if has_integer_items(program) {
 			[IntegerItems, NumberItems, AnyItems]
@@ -414,8 +457,9 @@ rules_items = |program| {
 				settled: lowered.settled,
 				remarks: lowered.remarks,
 			})
-			Err(refused) => {
-				$answer = Err(refused)
+			Err(Uncountable) => return Err(Uncountable)
+			Err(Refused(why)) => {
+				$answer = Err(Refused(why))
 			}
 		}
 	}
@@ -474,8 +518,11 @@ items_with_numbers : Bytecode.Program,
 	versions : List(LoweringBasics.Versions),
 } -> Try({ statements : List(Assembly.Statement) }, [Refused(Str)])
 items_with_numbers = |program, { arrays, versions }| {
-	lowered = items_unposted(program, { arrays, versions, seed: Unseeded })?
-	Ok({ statements: finished_code(lowered.unposted).statements })
+	match items_unposted(program, { arrays, versions, seed: Unseeded }) {
+		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
+		Err(Refused(why)) => Err(Refused(why))
+		Err(Uncountable) => Err(Refused(uncounted_walk_text))
+	}
 }
 
 ## A lowering's code before the post-passes: its functions' statements
@@ -524,7 +571,7 @@ items_unposted : Bytecode.Program,
 		settled : Settled,
 		remarks : List(Remarks.Remark),
 	},
-	[Refused(Str)],
+	[Refused(Str), Uncountable],
 )
 items_unposted = |program, { arrays, versions, seed }| {
 	makers = KnownFunctions.makers_of(program)?
@@ -617,6 +664,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 		})
 		var $escaped = $escaped_codes
 		var $first_refusal = Ok({})
+		var $uncountable = False
 		var $calls = []
 		var $refused = []
 		var $heads = []
@@ -682,6 +730,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 					# what follows it.
 					$found = $found.insert(index, Value)
 					$refused = $refused.append(index)
+					$uncountable = $uncountable or is_uncounted_walk(refused)
 					if $first_refusal == Ok({}) {
 						$first_refusal = Err(refused)
 					}
@@ -698,6 +747,9 @@ items_unposted = |program, { arrays, versions, seed }| {
 		$called = parameters_widened({ before: $parameters, called: $called })
 		settled = $found == $returns and $called == $parameters
 		if settled and $escaped.len() == $escaped_codes.len() {
+			if $uncountable {
+				return Err(Uncountable)
+			}
 			escaping = numbers_escape({
 				calls: $calls,
 				parameters: $parameters,
@@ -730,7 +782,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 						remarks: $remarks,
 					})
 				}
-				Err(refused) => Err(refused)
+				Err(Refused(why)) => Err(Refused(why))
 			}
 		}
 		# Kinds that go round would go round for good, and so would kinds
@@ -4577,10 +4629,7 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 			site.code,
 			site.at,
 		) and !is_walked_array(state) =>
-			LoweringBasics.refusal(
-				site,
-				"a counted `for ... of` over a value not known to be an array",
-			)
+			LoweringBasics.refusal(site, uncounted_walk_text)
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
 				Array | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
@@ -5545,3 +5594,16 @@ integers_widened_text = "an array of whole numbers may take another number here"
 ## may hold another value.
 numbers_escape_text : Str
 numbers_escape_text = "an array of numbers is passed where a parameter may hold another value"
+
+## A refusal's words when a counted walk (CountedWalks) is over a value not
+## known to be an array.
+uncounted_walk_text : Str
+uncounted_walk_text = "a counted `for ... of` over a value not known to be an array"
+
+## Whether a function's refusal is a counted walk's over a value not known to
+## be an array (`uncounted_walk_text`, after LoweringBasics.refusal's place).
+is_uncounted_walk : [Refused(Str)] -> Bool
+is_uncounted_walk = |refused|
+	match refused {
+		Refused(why) => why.ends_with(uncounted_walk_text)
+	}

@@ -6,6 +6,19 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-28, 20:45 to 21:03, master 693a095, load 0.15 to 1.30
+
+The other four races, one after another right after SAT's row below (x86/ladder.shale rung=3 for each). This run follows SAT fixes 1 and 2, counted `for ... of` walks after inlining with Math calls kept pure (fourteen), and a string's hash kept with it (bank). The compiled executables came from the dev build of js-x86 at 693a095, whose compiled code is 7a3a4d7's.
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| fib F(740000) | 30.86 s | 75.66 s | 49.21 s | 0.41 | 0.63 |
+| bank, 110M transfers | 18.83 s | 13.40 s | 25.63 s | 1.41 | 0.73 |
+| fourteen, 21,000 rounds | 26.63 s | 22.22 s | 18.95 s | 1.20 | 1.41 |
+| big daddy, 15,000 rounds | 34.35 s | 25.72 s | not raced | 1.34 | not raced |
+
+Against 227ba1d's rows, compiled/node moved: fib 0.44 to 0.41, bank 1.51 to 1.41, fourteen 1.42 to 1.20, big daddy 1.37 to 1.34. compiled/Roc moved: fib 0.64 to 0.63, bank 0.83 to 0.73, fourteen 1.69 to 1.41. For fib and bank, node's and Roc's own times held within 5%, so their ratios are the compiled side moving. For fourteen and big daddy, the yardsticks ran 5% to 7% slower than before (fourteen's node 21.11 s to 22.22 s and Roc 17.81 s to 18.95 s, big daddy's node 24.11 s to 25.72 s), so part of their gain is the box, and the compiled times themselves fell 11% (fourteen) and rose 4% (big daddy).
+
 ## 2026-11-28, 20:38 to 20:43, master 7a3a4d7, load 0.73 to 1.05
 
 SAT alone, in its quiet window (x86/ladder.shale race=sat rung=3). This run follows SAT fix 1 (stack forwarding in FrameValues), fix 2 (shape guards), counted `for ... of` walks, and a string's hash kept with it. The compiled executables came from the dev build of js-x86 at 7a3a4d7.

@@ -164,7 +164,15 @@ LoopInvariants :: [].{
 	## rules), no place excluded (for CountedWalks).
 	is_plannable : Bytecode.Code, { head : U64, back : U64 } -> Bool
 	is_plannable = |code, { head, back }|
-		is_planned(code, { head, back, excluded: [], landed: landings(code.ops) })
+		is_planned(
+			code,
+			{
+				head,
+				back,
+				excluded: [],
+				landed: landings(code.ops),
+			},
+		)
 
 	## What of a plan the way into its loop keeps, given the kinds there: its
 	## arrays whose slot holds an array, and its fields whose slot may hold
@@ -522,7 +530,10 @@ is_pure_math = |instructions, { at, landed }|
 					lookup > 0
 						and is_math_load(instructions, lookup - 1)
 						and pure_math_names.contains(name)
-						and !landed.sublist({ start: lookup, len: at - lookup + 1 }).any(|lands| lands)
+						and !landed.sublist({
+							start: lookup,
+							len: at - lookup + 1,
+						}).any(|lands| lands)
 				Err(_) => False
 			}
 		_ => False
@@ -591,7 +602,10 @@ landings = |instructions| {
 	for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
 		match Versioning.target_of(instruction, at) {
 			Ok(target) => {
-				$landed = $landed.set(target, True) ?? crash "LoopInvariants.landings: a jump past the code"
+				$landed = $landed.set(
+					target,
+					True,
+				) ?? crash "LoopInvariants.landings: a jump past the code"
 			}
 			Err(NoJump) => {}
 		}
