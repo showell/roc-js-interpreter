@@ -35,7 +35,7 @@
 ##   other passes' unions are sketched; each pass's lane trims its union to
 ##   what it produces.**
 ## - **Reasons are tags with no payload, never text.** A tag's spelling is
-##   one `match` (`bounds_missed_word` and its kin), exhaustive, so a new tag
+##   one `match` (`check_word`, `outcome_word` and their kin), exhaustive, so a new tag
 ##   can't go without a word; each union's `all_` list is what a word is read
 ##   back by, and an expect holds every listed tag to a round trip and every
 ##   word to being one tag's. **The gap:** Roc can't count a union's tags, so
@@ -48,8 +48,8 @@
 ##   FrameValues decide per function and per frame place), which is how
 ##   `x86/cost.shale counted=1` names its counts, so the join after the run
 ##   is a lookup by label. The rule's one home is here
-##   (`instruction_label`, `function_label`): LoweringBasics' `place_label`
-##   and `code_label` call them, so the labels the code marks and the
+##   (`instruction_label`, `function_label`): `LoweringBasics.place_label`
+##   and `LoweringBasics.code_label` call them, so the labels the code marks and the
 ##   remarks' can't drift apart. A label is made from the place, never
 ##   stored beside it.
 ## - **The JavaScript line comes from the instruction**, where the bytecode
@@ -162,7 +162,7 @@ Remarks :: [].{
 		## A loop's array or field fact, kept out of its trips or not.
 		Invariants(
 			{
-				kept : Remarks.Kept,
+				kept : Remarks.KeptFact,
 				outcome : Remarks.Outcome(
 					Remarks.InvariantsApplied,
 					Remarks.InvariantsDeclined,
@@ -208,7 +208,7 @@ Remarks :: [].{
 		),
 	]
 
-	## IndexLowering's three tests (`item_address_items`).
+	## IndexLowering's three tests (`IndexLowering.item_address_items`).
 	BoundsCheck : [ArrayTag, Whole, InRange]
 
 	## A test left out because of the kinds, or because `Checks` proved it.
@@ -241,23 +241,24 @@ Remarks :: [].{
 	# what it produces.
 
 	## Within the caller's share of growth, or past it as a small leaf
-	## (`always_leaf_instructions`).
+	## (`Inlining.always_leaf_instructions`).
 	InliningApplied : [WithinShare, SmallLeaf]
 
 	InliningDeclined : [
-		## The callee calls, loops or recurses (`leaf_effect`).
+		## The callee calls, loops or recurses (`Inlining.leaf_effect`).
 		CalleeNotLeaf,
 
-		## Past `most_leaf_instructions`.
+		## Past `Inlining.most_leaf_instructions`.
 		CalleeTooBig,
 
 		## The call isn't inside a loop of the caller.
 		CallNotInLoop,
 
-		## Past the caller's share of growth (`most_growth_percent`, `least_growth_instructions`).
+		## Past the caller's share of growth (`Inlining.most_growth_percent`,
+		## `Inlining.least_growth_instructions`).
 		OverGrowthShare,
 
-		## Past `most_growth_instructions`.
+		## Past `Inlining.most_growth_instructions`.
 		OverGrowthCap,
 	]
 
@@ -273,9 +274,9 @@ Remarks :: [].{
 	]
 
 	## A planned loop's fact: an array's three, or a field's address.
-	Kept : [KeptArray({ slot : U64 }), KeptField({ slot : U64, entry : U64 })]
+	KeptFact : [KeptArray({ slot : U64 }), KeptField({ slot : U64, entry : U64 })]
 
-	## The facts' loads placed before the head (`preheader_items`).
+	## The facts' loads placed before the head (`LoopInvariants.preheader_items`).
 	InvariantsApplied : [AtPreheader]
 
 	InvariantsDeclined : [
@@ -320,10 +321,10 @@ Remarks :: [].{
 	WideningApplied : [Settled, AtThreshold]
 
 	WideningDeclined : [
-		## Past `most_widenings`: the program is refused.
+		## Past `Lowering.most_widenings`: the program is refused.
 		WideningsExhausted,
 
-		## Past `most_threshold_walks`: widened straight to ±2^53.
+		## Past `Lowering.most_threshold_walks`: widened straight to ±2^53.
 		ThresholdWalksExhausted,
 	]
 
@@ -381,7 +382,7 @@ Remarks :: [].{
 			NoBudget => "-"
 		}
 		count = match remark.count {
-			Counted(n) => n.to_str()
+			Counted(total) => total.to_str()
 			Uncounted => "-"
 		}
 		Str.join_with(
@@ -419,7 +420,7 @@ Remarks :: [].{
 				fields = (
 					place_of(label_text, source_text, inlined_text),
 					act_of(pass_text, subject, outcome),
-					numbered("saved=", saved_text),
+					number_after_key("saved=", saved_text),
 					budget_of(budget_text),
 					count_of(count_text),
 				)
@@ -454,7 +455,7 @@ order = |one, other| {
 	key = |remark| {
 		at = match remark.place.at {
 			Function => 0
-			Instruction(n) => n + 1
+			Instruction(index) => index + 1
 		}
 		rank = all_passes.find_first_index(|pass| pass == Remarks.pass(remark)) ?? 0
 		(remark.place.function, at, rank)
@@ -533,10 +534,10 @@ outcome_of = |text, words|
 		_ => Err(NoWord)
 	}
 
-# The tag of `all` whose word is `word`.
+# The tag of `tags` whose word is `word`.
 tag_of : List(a), (a -> Str), Str -> Try(a, [NoWord])
-tag_of = |all, word_of, word|
-	all.find_first(|tag| word_of(tag) == word).map_err(|_| NoWord)
+tag_of = |tags, word_of, word|
+	tags.find_first(|tag| word_of(tag) == word).map_err(|_| NoWord)
 
 # The subject's word and the outcome's word of an act.
 act_words : Remarks.Act -> (Str, Str)
@@ -661,8 +662,8 @@ place_of = |label_text, source_text, inlined_text| {
 }
 
 # The number after `key` in `text`.
-numbered : Str, Str -> Try(U64, [NoWord])
-numbered = |key, text|
+number_after_key : Str, Str -> Try(U64, [NoWord])
+number_after_key = |key, text|
 	match text.split_on(key) {
 		["", number] => U64.from_str(number).map_err(|_| NoWord)
 		_ => Err(NoWord)
@@ -686,7 +687,7 @@ count_of : Str -> Try(Remarks.Count, [NoWord])
 count_of = |text|
 	match text.split_on("=") {
 		["count", "-"] => Ok(Uncounted)
-		["count", number] => U64.from_str(number).map_ok(|n| Counted(n)).map_err(|_| NoWord)
+		["count", number] => U64.from_str(number).map_ok(|total| Counted(total)).map_err(|_| NoWord)
 		_ => Err(NoWord)
 	}
 
@@ -888,20 +889,12 @@ widening_words = {
 		},
 }
 
-# Whether each word of `all` reads back as its own tag, and no two are one.
+# Whether each word of `tags` reads back as its own tag, and no two are one.
 words_round_trip : List(a), (a -> Str) -> Bool
-words_round_trip = |all, word_of| {
-	words = all.map(word_of)
-	distinct = words.fold(
-		[],
-		|seen, word| if seen.contains(word) {
-			seen
-		} else {
-			seen.append(word)
-		},
-	)
-	distinct.len() == words.len()
-		and words.all(|word| tag_of(all, word_of, word).map_ok(word_of) == Ok(word))
+words_round_trip = |tags, word_of| {
+	words = tags.map(word_of)
+	words.all(|word| words.count_if(|other| other == word) == 1)
+		and words.all(|word| tag_of(tags, word_of, word).map_ok(word_of) == Ok(word))
 }
 
 # Whether a pass's three lists of words each round trip.

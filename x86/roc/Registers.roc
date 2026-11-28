@@ -220,18 +220,13 @@ Registers :: [].{
 							.append(statement)
 				}
 				CallTo(_) => {
-					$out = $out.concat(
-						kept_around(statement, spoiled(InstructionTable.form_of(Call(0)), chosen)),
-					)
+					places = spoiled_places(InstructionTable.form_of(Call(0)), chosen)
+					$out = $out.concat(kept_around_statements(statement, places))
 				}
 				Instruction(instruction) => {
 					renamed = Instruction(rename_place(instruction, chosen))
-					$out = $out.concat(
-						kept_around(
-							renamed,
-							spoiled(InstructionTable.form_of(instruction), chosen),
-						),
-					)
+					places = spoiled_places(InstructionTable.form_of(instruction), chosen)
+					$out = $out.concat(kept_around_statements(renamed, places))
 				}
 				_ => {
 					$out = $out.append(statement)
@@ -244,11 +239,11 @@ Registers :: [].{
 
 ## The chosen places whose registers the form writes besides its operands
 ## (`implicit`): those it spoils.
-spoiled : InstructionTable.Form,
+spoiled_places : InstructionTable.Form,
 List(
 	{ displacement : I32, register : X86.Register },
 ) -> List({ displacement : I32, register : X86.Register })
-spoiled = |form, chosen|
+spoiled_places = |form, chosen|
 	chosen.keep_if(
 		|{ displacement: _, register }|
 			form.implicit.writes.any(|written| X86.register_index(written) == X86.register_index(register)),
@@ -256,11 +251,11 @@ spoiled = |form, chosen|
 
 ## The statement with each spoiled place's register stored to the place
 ## before it and loaded back after.
-kept_around : Assembly.Statement,
+kept_around_statements : Assembly.Statement,
 List(
 	{ displacement : I32, register : X86.Register },
 ) -> List(Assembly.Statement)
-kept_around = |statement, places| {
+kept_around_statements = |statement, places| {
 	spills = places.map(
 		|{ displacement, register }| Assembly.Statement.Instruction(
 			MovMemReg({ to: place(displacement), from: register }),
@@ -595,7 +590,7 @@ expect InstructionTable.forms.all(
 			and !form.implicit.writes.any(is_frame_pointer),
 )
 expect [Call(0), CallReg(Rax)].all(
-	|call| spoiled(
+	|call| spoiled_places(
 		InstructionTable.form_of(call),
 		spare_registers.map(|register| { displacement: 0, register }),
 	).len()

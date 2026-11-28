@@ -274,7 +274,7 @@ BuiltinLowering :: [].{
 			("concat", _) if LoweringBasics.kind_below(state, count + 1) == String =>
 				Ok(BuiltinLowering.string_concat_items(site, { state, count }))
 			("push", 1) if is_pushed_in_line(LoweringBasics.kind_below(state, count + 1)) => {
-				items = push_fast_items(
+				items = fast_push_items(
 					site,
 					{
 						receiver_kind: LoweringBasics.kind_below(state, count + 1),
@@ -975,7 +975,7 @@ string_method_kind = |name|
 		_ => String
 	}
 
-## Whether `a.push(x)` on a receiver of this kind takes `push_fast_items`:
+## Whether `a.push(x)` on a receiver of this kind takes `fast_push_items`:
 ## an array (of any items, of numbers or of whole numbers), or a value that
 ## may be one.
 is_pushed_in_line : LoweringBasics.Kind -> Bool
@@ -997,14 +997,14 @@ is_pushed_in_line = |kind|
 ## a `push` of its own) has its property named `push` called, through
 ## `Runtime.collection_method`'s property path; any other receiver takes
 ## `Runtime.push`, which stops as it always did.
-push_fast_items : LoweringBasics.Site,
+fast_push_items : LoweringBasics.Site,
 {
 	receiver_kind : LoweringBasics.Kind,
 	item_kind : LoweringBasics.Kind,
 	receiver : X86.Mem,
 	base : U64,
 } -> List(Assembly.Statement)
-push_fast_items = |site, { receiver_kind, item_kind, receiver, base }| {
+fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
 	slow_label = LoweringBasics.inner_label(site, "push_slow")
 	object_label = LoweringBasics.inner_label(site, "push_object")
 	done_label = LoweringBasics.inner_label(site, "push_done")

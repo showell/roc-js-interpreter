@@ -68,12 +68,12 @@ InstructionTable :: [].{
 	## `written` from the result (a flag the manual says is cleared, as
 	## `ucomisd`'s OF, SF and AF, is written too), `undefined` after it (a
 	## reader may find anything there, the old value included), and
-	## `may_keep`, written but left as they were in one case: a shift whose
+	## `may_keep_flags`, written but left as they were in one case: a shift whose
 	## count is 0. A flag in none of the three is unchanged.
 	FlagWrites : {
 		written : List(InstructionTable.Flag),
 		undefined : List(InstructionTable.Flag),
-		may_keep : List(InstructionTable.Flag),
+		may_keep_flags : List(InstructionTable.Flag),
 	}
 
 	## The general registers a form reads and writes besides its operands:
@@ -362,10 +362,9 @@ InstructionTable :: [].{
 		encoding = form.encoding
 		prefix_size = encoding.prefix.len()
 		after_prefix = bytes.drop_first(prefix_size)
-		first = after_prefix.get(0) ?? 0
-		has_rex = first >= 0x40 and first <= 0x4F
+		has_rex = starts_with_rex(after_prefix)
 		rex_byte = if has_rex {
-			first
+			after_prefix.get(0) ?? crash "starts_with_rex saw a first byte"
 		} else {
 			0x40
 		}
@@ -409,8 +408,8 @@ InstructionTable :: [].{
 	expect agrees("mov r64, r64", MovRegReg({ to: R8, from: Rax }))
 	expect agrees("mov r64, imm32", MovRegImm({ to: R15, value: -1 }))
 	expect agrees("movabs r64, imm64", MovRegImm({ to: R10, value: 0x123456789 }))
-	expect agrees("mov r64, m64", MovRegMem({ to: Rax, from: at_base(R12, 8) }))
-	expect agrees("mov m64, r64", MovMemReg({ to: at_base(Rdi, -8), from: Rsi }))
+	expect agrees("mov r64, m64", MovRegMem({ to: Rax, from: memory_at_base(R12, 8) }))
+	expect agrees("mov m64, r64", MovMemReg({ to: memory_at_base(Rdi, -8), from: Rsi }))
 	expect agrees("lea r64, m", Lea({ to: Rsi, from: Rip(16) }))
 	expect agrees(
 		"add r64, r64",
@@ -566,8 +565,8 @@ InstructionTable :: [].{
 	expect agrees("neg r64", Neg(R11))
 	expect agrees("setcc r8", Setcc({ condition: Np, to: Cl }))
 	expect agrees("movzx r64, r8", MovzxByte({ to: R8, from: Dl }))
-	expect agrees("mov m8, r8", MovByteStore({ to: at_base(Rsp, 8), from: Al }))
-	expect agrees("movzx r64, m8", MovzxByteLoad({ to: Rdx, from: at_index(Rsi, R8, 8) }))
+	expect agrees("mov m8, r8", MovByteStore({ to: memory_at_base(Rsp, 8), from: Al }))
+	expect agrees("movzx r64, m8", MovzxByteLoad({ to: Rdx, from: memory_at_index({ base: Rsi, index: R8, displacement: 8 }) }))
 	expect agrees("rep movsb", RepMovsb)
 	expect agrees("test r64, r64", Test({ left: R12, right: Rcx }))
 	expect agrees(
@@ -617,8 +616,8 @@ InstructionTable :: [].{
 			from: R10,
 		}),
 	)
-	expect agrees("movsd xmm, m64", MovsdLoad({ to: Xmm0, from: at_base(Rbp, 0) }))
-	expect agrees("movsd m64, xmm", MovsdStore({ to: at_base(Rbx, 200), from: Xmm9 }))
+	expect agrees("movsd xmm, m64", MovsdLoad({ to: Xmm0, from: memory_at_base(Rbp, 0) }))
+	expect agrees("movsd m64, xmm", MovsdStore({ to: memory_at_base(Rbx, 200), from: Xmm9 }))
 	expect agrees(
 		"addsd xmm, xmm",
 		Sse({
@@ -684,13 +683,13 @@ InstructionTable :: [].{
 	# Each form's flag effects name only status flags, each at most once.
 	expect InstructionTable.forms.all(|form| honest_flags(form.writes))
 	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "ucomisd xmm, xmm") ?? crash "no ucomisd").writes == arithmetic
-	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "shl r64, cl") ?? crash "no shl").writes.may_keep == [Carry, Parity, Zero, Sign]
+	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "shl r64, cl") ?? crash "no shl").writes.may_keep_flags == [Carry, Parity, Zero, Sign]
 
 	# The byte registers need no REX byte.
 	expect byte_registers.all(
 		|byte| {
 			set = X86.instruction_bytes(Setcc({ condition: Np, to: byte }))
-			stored = X86.instruction_bytes(MovByteStore({ to: at_base(Rax, 0), from: byte }))
+			stored = X86.instruction_bytes(MovByteStore({ to: memory_at_base(Rax, 0), from: byte }))
 			!starts_with_rex(set) and !starts_with_rex(stored)
 		},
 	)
@@ -699,16 +698,18 @@ InstructionTable :: [].{
 ## Whether a form's flag effects name only status flags, each in one list
 ## once.
 honest_flags : InstructionTable.FlagWrites -> Bool
-honest_flags = |{ written, undefined, may_keep }| {
-	named = written.concat(undefined).concat(may_keep)
+honest_flags = |{ written, undefined, may_keep_flags }| {
+	named = written.concat(undefined).concat(may_keep_flags)
 	named.all(|flag| status_flags.contains(flag) and named.count_if(|other| other == flag) == 1)
 }
 
 ## Whether the bytes start with a REX byte.
 starts_with_rex : List(U8) -> Bool
 starts_with_rex = |bytes| {
-	first = bytes.get(0) ?? 0
-	first >= 0x40 and first <= 0x4F
+	match bytes.get(0) {
+		Ok(first) => first >= 0x40 and first <= 0x4F
+		Err(_) => False
+	}
 }
 
 ## The six status flags.
@@ -718,7 +719,7 @@ status_flags = [Carry, Parity, Adjust, Zero, Sign, Overflow]
 ## `add`, `sub`, `cmp`, `neg` and `ucomisd` (which clears OF, SF and AF):
 ## all six written.
 arithmetic : InstructionTable.FlagWrites
-arithmetic = { written: status_flags, undefined: [], may_keep: [] }
+arithmetic = { written: status_flags, undefined: [], may_keep_flags: [] }
 
 ## `and`, `or`, `xor` and `test`: OF and CF cleared, SF, ZF and PF from the
 ## result, AF undefined.
@@ -726,7 +727,7 @@ logical : InstructionTable.FlagWrites
 logical = {
 	written: [Carry, Parity, Zero, Sign, Overflow],
 	undefined: [Adjust],
-	may_keep: [],
+	may_keep_flags: [],
 }
 
 ## `imul`, both forms: CF and OF say whether the product fit, and SF, ZF, AF
@@ -735,7 +736,7 @@ multiplying : InstructionTable.FlagWrites
 multiplying = {
 	written: [Carry, Overflow],
 	undefined: [Parity, Adjust, Zero, Sign],
-	may_keep: [],
+	may_keep_flags: [],
 }
 
 ## `bsr`: ZF says whether the source was 0; the rest are undefined.
@@ -743,12 +744,12 @@ bit_scanning : InstructionTable.FlagWrites
 bit_scanning = {
 	written: [Zero],
 	undefined: [Carry, Parity, Adjust, Sign, Overflow],
-	may_keep: [],
+	may_keep_flags: [],
 }
 
 ## `div` and `idiv`: all six undefined.
 dividing : InstructionTable.FlagWrites
-dividing = { written: [], undefined: status_flags, may_keep: [] }
+dividing = { written: [], undefined: status_flags, may_keep_flags: [] }
 
 ## `shl`, `shr` and `sar`, by an immediate or by `cl`: CF, PF, ZF and SF
 ## written unless the count (masked to six bits) is 0, which leaves every
@@ -759,7 +760,7 @@ shifting : InstructionTable.FlagWrites
 shifting = {
 	written: [],
 	undefined: [Adjust, Overflow],
-	may_keep: [Carry, Parity, Zero, Sign],
+	may_keep_flags: [Carry, Parity, Zero, Sign],
 }
 
 ## `div`'s, `idiv`'s and `div r32`'s rdx:rax (edx:eax), read and written.
@@ -798,7 +799,7 @@ plain : {
 plain = |{ mnemonic, operands, encoding }| {
 	mnemonic,
 	operands,
-	writes: { written: [], undefined: [], may_keep: [] },
+	writes: { written: [], undefined: [], may_keep_flags: [] },
 	reads: Reads([]),
 	implicit: { reads: [], writes: [] },
 	encoding,
@@ -961,8 +962,8 @@ opcode_fits = |{ encoding, got }| {
 		False
 	} else {
 		leading_ok = got.take_first(size - 1) == encoding.opcode.take_first(size - 1)
-		want = encoding.opcode.get(size - 1) ?? 0
-		last = got.get(size - 1) ?? 0
+		want = encoding.opcode.get(size - 1) ?? crash "opcode_fits: the opcode has a last byte"
+		last = got.get(size - 1) ?? crash "opcode_fits: got is the opcode's size"
 		most = match encoding.opcode_adds {
 			Nothing => 0
 			RegisterLow3 => 7
@@ -980,40 +981,46 @@ modrm_size : {
 	bytes : List(U8),
 	digit : [NoDigit, Is(U8)],
 } -> Try(U64, [Mismatch])
-modrm_size = |{ form, bytes, digit }| {
-	byte = bytes.get(0) ?? 0
-	mode = byte.div_trunc_by(64)
-	reg = byte.div_trunc_by(8).bitwise_and(7)
-	rm = byte.bitwise_and(7)
-	digit_ok = match digit {
-		NoDigit => True
-		Is(wanted) => reg == wanted
-	}
-	in_memory = form.operands.any(is_memory)
-	if bytes.is_empty() or !digit_ok or (mode == 3) == in_memory {
-		Err(Mismatch)
-	} else if mode == 3 {
-		Ok(1)
-	} else {
-		sib_size = if rm == 4 {
-			1
-		} else {
-			0
-		}
-		sib_base = (bytes.get(1) ?? 0).bitwise_and(7)
-		displacement_size =
-			if mode == 1 {
-				1
-			} else if mode == 2 {
-				4
-			} else if rm == 5 or (rm == 4 and sib_base == 5) {
-				4
-			} else {
-				0
+modrm_size = |{ form, bytes, digit }|
+	match bytes.get(0) {
+		Err(_) => Err(Mismatch)
+		Ok(byte) => {
+			mode = byte.div_trunc_by(64)
+			reg = byte.div_trunc_by(8).bitwise_and(7)
+			rm = byte.bitwise_and(7)
+			digit_ok = match digit {
+				NoDigit => True
+				Is(wanted) => reg == wanted
 			}
-		Ok(1 + sib_size + displacement_size)
+			in_memory = form.operands.any(is_memory)
+			if !digit_ok or (mode == 3) == in_memory {
+				Err(Mismatch)
+			} else if mode == 3 {
+				Ok(1)
+			} else {
+				sib_size = if rm == 4 {
+					1
+				} else {
+					0
+				}
+				sib_base_is_5 = match bytes.get(1) {
+					Ok(sib) => sib.bitwise_and(7) == 5
+					Err(_) => False
+				}
+				displacement_size =
+					if mode == 1 {
+						1
+					} else if mode == 2 {
+						4
+					} else if rm == 5 or (rm == 4 and sib_base_is_5) {
+						4
+					} else {
+						0
+					}
+				Ok(1 + sib_size + displacement_size)
+			}
+		}
 	}
-}
 
 ## Whether the form named `form_name` is `form_of(instruction)` and fits the
 ## bytes X86.roc makes for it, for the expects.
@@ -1118,11 +1125,11 @@ shift_offset = |operation|
 		Sar => 2
 	}
 
-at_base : X86.Register, I32 -> X86.Mem
-at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
+memory_at_base : X86.Register, I32 -> X86.Mem
+memory_at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
 
-at_index : X86.Register, X86.Register, I32 -> X86.Mem
-at_index = |base, index, displacement| Based({
+memory_at_index : { base : X86.Register, index : X86.Register, displacement : I32 } -> X86.Mem
+memory_at_index = |{ base, index, displacement }| Based({
 	base,
 	index: Scaled({ reg: index, scale: Times1 }),
 	displacement,

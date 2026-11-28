@@ -41,7 +41,7 @@
 ## `a.length > i`) fused with its `JumpIfFalse`, `i` an `Integer` of no
 ## negative value, proves `(a, i)` on the way that falls past the jump, as
 ## a loop's own condition does for its body, and nothing on the jump's way
-## (`tested_after`). x86/tests/loop-bounds.js holds it to node.
+## (`fall_through_checks`). x86/tests/loop-bounds.js holds it to node.
 ##
 ## **A LOOP'S COUNTER IS KNOWN TO HOLD NO FRACTION.** A slot's whole-number
 ## proof means it holds no fraction: a whole number, or an infinity or a
@@ -307,13 +307,13 @@ IndexLowering :: [].{
 	## value, proves the slots in range on the way that falls, where it held,
 	## and nothing on the jump's way, where it failed. `after` is what
 	## `checked_after` gave, `checked` what held before the instruction.
-	tested_after : IndexLowering.Checked,
+	fall_through_checks : IndexLowering.Checked,
 	{
 		checked : IndexLowering.Checked,
 		instruction : Bytecode.Op,
 		before : LoweringBasics.State,
 	} -> IndexLowering.Checked
-	tested_after = |after, { checked, instruction, before }| {
+	fall_through_checks = |after, { checked, instruction, before }| {
 		count = checked.origins.len()
 		# Fused with its jump, the ordering leaves neither side on the stack.
 		fused = count == before.stack_kinds.len() and after.origins.len() + 2 == count
@@ -887,7 +887,7 @@ tested_by = |{ operator, kind, swapped }| {
 	checked = walked_checks(run)
 	instruction = Binary(operator, at)
 	after = IndexLowering.checked_after(checked, { instruction, before, depth: 0 })
-	IndexLowering.tested_after(after, { checked, instruction, before })
+	IndexLowering.fall_through_checks(after, { checked, instruction, before })
 }
 
 expect {
