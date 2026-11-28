@@ -22,7 +22,7 @@ const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
 const WANT_KERNEL = "x86: a kernel's Roc twin, built by the release build, run to check it"
 
-const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "fields", "push", "map_get", "concat"}
+const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "fields", "push", "map_get", "concat", "walk", "threaded"}
 const SIZES = {
   sum_array = {"SIZE", "ROUNDS"},
   dot = {"SIZE", "ROUNDS"},
@@ -32,6 +32,8 @@ const SIZES = {
   push = {"SIZE", "ROUNDS"},
   map_get = {"KEYS", "N"},
   concat = {"SIZE", "ROUNDS"},
+  walk = {"SIZE", "ROUNDS"},
+  threaded = {"N"},
 }
 
 -- The kernel's sizes, read from its JS text in SIZES' order.

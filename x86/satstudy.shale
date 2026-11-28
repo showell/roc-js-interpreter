@@ -1,13 +1,16 @@
 -- budget: steps=2000000000 arena_bytes=2000000000 output_bytes=200000 kept_bytes=100000000
--- x86/satstudy.shale: the SAT race's hottest functions read place by place,
--- for x86/satrace/STUDY.md. It reads what `shale x86/cost.shale counted=1
--- races=sat` left under the build mount (the race's executable, its copy
--- with the data made `nop`s, and the counted run's x86.counts), so run that
--- first, from the same tree; this script compiles nothing and runs no race.
+-- x86/satstudy.shale: a race's hottest functions read place by place, for
+-- x86/satrace/STUDY.md and x86/fourteen/STUDY.md. It reads what `shale
+-- x86/cost.shale counted=1 races=<race>` left under the build mount (the
+-- race's executable, its copy with the data made `nop`s, and the counted
+-- run's x86.counts), so run that first, from the same tree; this script
+-- compiles nothing and runs no race.
 --
 --   shale x86/cost.shale counted=1 races=sat
 --   shale x86/satstudy.shale                 # functions 16, 13 and 21
 --   shale x86/satstudy.shale fs=16 top=40    # one function, its 40 hottest places
+--   shale x86/cost.shale counted=1 races=fourteen
+--   shale x86/satstudy.shale race=fourteen fs=0,1,2,3
 --
 -- For each function: what its instructions ran, by kind (a call; the four
 -- spare registers saved before a call and reloaded after; another frame
@@ -76,7 +79,7 @@ function counts_of(file, n)
   for l in lines(r.out) do
     for w in words(l) do push(out, tonumber(w)) end
   end
-  if #out ~= n then fail(WHO .. ": " .. file .. " holds " .. #out .. " counts, not the map's " .. n .. ": run cost.shale counted=1 races=sat from this tree first") end
+  if #out ~= n then fail(WHO .. ": " .. file .. " holds " .. #out .. " counts, not the map's " .. n .. ": run cost.shale counted=1 races=<race> from this tree first") end
   return out
 end
 
@@ -114,7 +117,7 @@ end
 -- bytecode's instructions, js-dump's places), each named by sat.js's lines.
 -- A function's prologue carries the place label before it (the last place
 -- of the function laid out before), so it counts as no region of its own.
-const REGIONS = {
+const SAT_REGIONS = {
   f16 = {
     {name = "entry 262-270", from = 0, to = 25},
     {name = "outer head: p, p ^ 1, base, nw, pool 271-283", from = 26, to = 64},
@@ -148,6 +151,30 @@ const REGIONS = {
   },
 }
 
+-- fourteen's, by fourteen.js's lines: f (function 1, with step inlined)
+-- and main (function 2). f's prologue carries step's last place label
+-- (`code_0_43`), as above.
+const FOURTEEN_REGIONS = {
+  f1 = {
+    {name = "entry: input, program, run, the walk's start 38-41", from = 0, to = 17},
+    {name = "the walk's step, for (const place of places) 41", from = 18, to = 18},
+    {name = "Math.floor(program / place) % 4 41", from = 19, to = 29},
+    {name = "run > 3 26", from = 30, to = 36},
+    {name = "op === 1 && run === 0 27", from = 37, to = 46},
+    {name = "op === 2 && run === 0 28", from = 47, to = 56},
+    {name = "op === 2, run - 1 29", from = 57, to = 64},
+    {name = "op === 3, run % 2 30", from = 65, to = 71},
+    {name = "return run, run = step(...), the jump back 31 41", from = 72, to = 76},
+    {name = "run === ACCEPTED, the return 42", from = 77, to = 100000},
+  },
+  f2 = {
+    {name = "bits < POINTS 52", from = 24, to = 26},
+    {name = "f(bits, places), the call 53", from = 27, to = 31},
+    {name = "the if, count + 1 53", from = 32, to = 35},
+    {name = "bits++ 52", from = 36, to = 40},
+  },
+}
+
 -- A double's arithmetic, its converts, its constants and its moves between
 -- the two kinds of register: what an `Integer` in a general register leaves out.
 const DOUBLE_OPS = "^(cvtsi2sd|cvttsd2si|ucomisd|jp |mulsd|addsd|movsd|movq +xmm|movq +r[a-z0-9]+,xmm|movabs rax,0x4000000000000000|movabs rax,0x3ff0000000000000)"
@@ -157,12 +184,24 @@ const FRAME_STORE_RAX = "^mov +QWORD PTR \\[rbp-0x[0-9a-f]+\\],rax$"
 const KINDS = {"call", "call_save", "call_restore", "frame", "untag", "tag_test", "convert", "jump", "other"}
 
 function main()
+  local race = arg("race", "sat")
   local fs = split(arg("fs", "16,13,21"), ",")
   local top = arg("top", 25)
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
-  local text = set_const(read("x86/satrace/sat.js"), "WORKLOAD", "\"small\"")
+  -- The race's text as cost.shale's `races` writes it, at its size there.
+  local text = ""
+  local regions_of = {}
+  if race == "sat" then
+    text = set_const(read("x86/satrace/sat.js"), "WORKLOAD", "\"small\"")
+    regions_of = SAT_REGIONS
+  elseif race == "fourteen" then
+    text = set_const(read("x86/fourteen/fourteen.js"), "ROUNDS", "300")
+    regions_of = FOURTEEN_REGIONS
+  else
+    fail(WHO .. ": no race named " .. race .. ": sat or fourteen")
+  end
   local dir = executables_dir() .. "/cost"
-  local path = dir .. "/sat-1"
+  local path = dir .. "/" .. race .. "-1"
   local made = driver_run(exe, text, "labels")
   if made.code ~= 0 then fail(WHO .. ": js-x86 labels exited " .. made.code) end
   local labels = {}
@@ -249,7 +288,7 @@ function main()
     local total = 0
     local doubles = 0
     local copies = 0
-    local regions = get(REGIONS, "f" .. f, {})
+    local regions = get(regions_of, "f" .. f, {})
     local in_region = {}
     local region_doubles = {}
     for n = 1, #ins do
