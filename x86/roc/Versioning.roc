@@ -41,6 +41,15 @@
 ## meet: the guard copies each in, and each exit copies back those the loop
 ## writes.
 ##
+## **ONLY WHAT IS LIVE IS COPIED.** Of the slots the loop writes, the guard
+## copies in only those live at the loop's head, and each exit copies back
+## only those live where it leaves to (`live_masks`: some way from there
+## reads the slot before it sets it). A slot dead at the head is set before
+## it is read in both copies, so its value there can't matter; one dead past
+## an exit keeps its old value, which nothing reads. A side exit, which goes
+## into the generic copy mid-iteration, still copies back every slot the
+## loop writes: a `const` of the loop's body is live there.
+##
 ## **WHEN IN DOUBT, NOT VERSIONED.** A program with a `try` is left as it
 ## is, and so is a loop that makes a closure or a cell, steps a `for ... of`
 ## (whose slot holds a second slot's place), names a cell in a slot it
@@ -438,6 +447,167 @@ read_first = |body_instructions, slot| {
 	False
 }
 
+## Of the slots `tracked`, those live at each place of the code's
+## instructions, and at the place past the last (the code's end, where none
+## is): a mask whose bit `n` is `tracked`'s `n`th slot. A slot is live at a
+## place when some way from there reads it before it is set. A `StoreLocal`
+## or a `SetLocal` sets it; every other instruction that names it reads it
+## (`slot_named`). The ways are the code's jumps and falls; a `try` is never
+## versioned, so none goes to a handler. With more than 64 slots tracked,
+## each is live everywhere.
+live_masks : List(Bytecode.Op), List(U64) -> List(U64)
+live_masks = |instructions, tracked| {
+	count = instructions.len()
+	if tracked.len() > 64 {
+		return List.repeat(all_slots, count + 1)
+	}
+	bit = |slot|
+		match tracked.find_first_index(|one| one == slot) {
+			Ok(index) => U64.shl_wrap(1, index.to_u8_wrap())
+			Err(_) => 0
+		}
+	# Each instruction's reads and sets, as masks, then the places it goes on to.
+	steps = instructions.map_with_index(
+		|instruction, at| {
+			named = slot_named(instruction)
+			{
+				reads: named.reads.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
+				sets: named.sets.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
+				next: next_places(instruction, at),
+			}
+		},
+	)
+	var $live = List.repeat(0, count + 1)
+	var $changed = True
+	while $changed {
+		$changed = False
+		var $at = count
+		while $at > 0 {
+			$at = $at - 1
+			step = steps.get($at) ?? crash "Versioning.live_masks: a step"
+			var $after = 0
+			for next in step.next {
+				$after = U64.bitwise_or($after, $live.get(next) ?? 0)
+			}
+			before = U64.bitwise_or(
+				step.reads,
+				U64.bitwise_and($after, U64.bitwise_xor(step.sets, all_slots)),
+			)
+			if before != ($live.get($at) ?? 0) {
+				$live = $live.set($at, before) ?? crash "Versioning.live_masks: a place"
+				$changed = True
+			}
+		}
+	}
+	$live
+}
+
+## Every tracked slot's bit.
+all_slots : U64
+all_slots = 0xFFFF_FFFF_FFFF_FFFF
+
+## Whether `slot` is live at `place` by the masks `live_masks` made for
+## `tracked`: a slot it didn't track is taken to be.
+slot_live : List(U64), { tracked : List(U64), slot : U64, place : U64 } -> Bool
+slot_live = |live, { tracked, slot, place }|
+	match tracked.find_first_index(|one| one == slot) {
+		Ok(index) if index < 64 => {
+			mask = live.get(place) ?? 0
+			U64.bitwise_and(mask, U64.shl_wrap(1, index.to_u8_wrap())) != 0
+		}
+		_ => True
+	}
+
+## The slots an instruction reads and those it sets, for `live_masks`: a
+## step, an append, a walk's next item and each instruction on a cell's
+## slot read their slot (and a step and a walk set it after), so only a
+## store or a set sets one outright.
+slot_named : Bytecode.Op -> { reads : List(U64), sets : List(U64) }
+slot_named = |instruction|
+	match instruction {
+		StoreLocal(slot) | SetLocal(slot) => { reads: [], sets: [slot] }
+		LoadLocal(slot) | PeekBoxed(slot) | SetBoxed(slot) | NewBox(slot) | CopyBox(slot) =>
+			{ reads: [slot], sets: [] }
+		LoadBoxed({ slot, name: _, at: _ }) => { reads: [slot], sets: [] }
+		StoreBoxed({ slot, name: _, kind: _, at: _ }) => { reads: [slot], sets: [] }
+		UpdateBoxed({ slot, name: _, kind: _, step: _ }) => { reads: [slot], sets: [] }
+		AppendLocal({ slot, at: _ }) | UpdateLocal({ slot, step: _ }) => { reads: [slot], sets: [] }
+		IterNext({ slot, exit: _ }) => { reads: [slot], sets: [] }
+		MakeClosure({ code: _, captures, definition: _ }) => { reads: captures, sets: [] }
+		_ => { reads: [], sets: [] }
+	}
+
+## The places an instruction at `at` goes on to: where it jumps, and the
+## next place unless it never falls through (a `Jump`, a `Loop`, a return,
+## a throw or the program's end).
+next_places : Bytecode.Op, U64 -> List(U64)
+next_places = |instruction, at| {
+	jumped = match jump_target(instruction, at) {
+		Ok(target) => [target]
+		Err(NoJump) => []
+	}
+	falls = match instruction {
+		Jump(_) | Loop(_) | Return | Throw(_) | Finish | Rethrow => False
+		_ => True
+	}
+	if falls {
+		jumped.append(at + 1)
+	} else {
+		jumped
+	}
+}
+
+expect {
+	# let s0; while (s1 < 3) { s2 = s1; s1 = s2 + 1 } s3 = s1; return s0
+	# s2 is set before each read, so dead at the head and past the exit; s1 is
+	# live at both, and s0, never written in the loop, is live everywhere.
+	code = [
+		LoadLocal(1),
+		PushNumber(3),
+		JumpIfFalse(6),
+		LoadLocal(1),
+		SetLocal(2),
+		LoadLocal(2),
+		PushNumber(1),
+		SetLocal(1),
+		Loop(9),
+		LoadLocal(1),
+		SetLocal(3),
+		LoadLocal(0),
+		Return,
+	]
+	live = live_masks(code, [0, 1, 2, 3])
+	is_live = |slot, place| slot_live(live, { tracked: [0, 1, 2, 3], slot, place })
+	is_live(1, 0) and !is_live(2, 0) and is_live(0, 0) and is_live(1, 9) and !is_live(2, 9) and !is_live(3, 9)
+}
+
+expect {
+	# while (s1) { s2 = 1; if (s0) break } return s2: the loop reads s2
+	# nowhere, but both its exits lead to the read, so s2 is live at the head
+	# (a way from there leaves at once, with s2 not set in the loop).
+	code = [
+		LoadLocal(1),
+		JumpIfFalse(6),
+		PushNumber(1),
+		SetLocal(2),
+		LoadLocal(0),
+		JumpIfFalse(1),
+		Jump(1),
+		Loop(8),
+		LoadLocal(2),
+		Return,
+	]
+	live = live_masks(code, [2])
+	slot_live(live, { tracked: [2], slot: 2, place: 0 }) and slot_live(live, { tracked: [2], slot: 2, place: 8 })
+}
+
+expect {
+	# A slot it didn't track is live, and so is each past 64 tracked.
+	many = List.repeat(0, 65).map_with_index(|_, at| at)
+	live = live_masks([PushNumber(1), SetLocal(64), Return], many)
+	slot_live(live, { tracked: [], slot: 5, place: 0 }) and slot_live(live, { tracked: many, slot: 64, place: 1 })
+}
+
 ## The slots some `LoadLocal` of the instructions pushes a value that is
 ## used as a number (`is_numeric_use`), each once.
 numeric_slots : List(Bytecode.Op) -> List(U64)
@@ -656,6 +826,8 @@ placed_code = |code, chosen_loops| {
 			$out = $out.append(moved_outside(code, { placement, old: $old_at }))
 			$old_at = $old_at + 1
 		}
+		live = live_masks(code.ops, loop.written)
+		is_live = |slot, place| slot_live(live, { tracked: loop.written, slot, place })
 		guard_place = $out.len()
 		$out = $out.append(Jump(layout.generic - guard_place - 1))
 		$guards = $guards.insert(
@@ -667,13 +839,13 @@ placed_code = |code, chosen_loops| {
 					.keep_if(
 						|
 							(slot, _),
-						| !loop.checked.contains(slot) and !loop.arrays.contains(slot),
+						| !loop.checked.contains(slot) and !loop.arrays.contains(slot) and is_live(slot, loop.head),
 					)
 					.map(|(slot, to)| { from: slot, to }),
 				generic: layout.generic,
 			},
 		)
-		copies_back = loop.written.map(|slot| { from: renamed_slot(loop, slot), to: slot })
+		copies_back =loop.written.map(|slot| { from: renamed_slot(loop, slot), to: slot })
 		fast_arrays = loop.arrays.map(|slot| renamed_slot(loop, slot))
 		for old in loop.head..<(loop.back + 1) {
 			$fast = $fast.insert(
@@ -693,7 +865,13 @@ placed_code = |code, chosen_loops| {
 			exit_place = $out.len()
 			landing = landing_place(placement, target)
 			$out = $out.append(Jump(landing - exit_place - 1))
-			$exits = $exits.insert(exit_place, copies_back)
+			$exits = $exits.insert(
+				exit_place,
+				{
+					copies: copies_back.keep_if(|{ from: _, to }| is_live(to, target)),
+					dead: loop.written.drop_if(|slot| is_live(slot, target)),
+				},
+			)
 		}
 		$old_at = loop.back + 1
 	}

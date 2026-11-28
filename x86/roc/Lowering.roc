@@ -2117,14 +2117,14 @@ versioned_items = |site, { instruction, state, demoted, pending }| {
 		Ok(guard) => Ok(guard_items(site, { state, guard, demoted }))
 		Err(_) =>
 			match (versions.exits.get(site.at), instruction) {
-				(Ok(copies), Jump(skip)) => {
+				(Ok(exit), Jump(skip)) => {
 					target = LoweringBasics.forward(site, skip)
 					Ok(
 						exit_items(
 							site,
 							{
 								state,
-								copies,
+								exit,
 								demoted,
 								target,
 								waiting: pending.get(target),
@@ -2630,20 +2630,23 @@ int32_tested_items = |{ from, to, failed }| [
 	Emit.store(to, Rcx),
 ]
 
-## A versioned loop's exit: each slot the loop writes copied back from its
-## fast slot, then the jump to where the loop leaves to. An `Integer` stays
-## one where the generic copy's way there (`waiting`) holds an `Integer` in
-## that slot; anywhere else it is made a double, so the two ways' kinds
-## meet with no slot demoted.
+## A versioned loop's exit: each slot the loop writes that is live where it
+## leaves to copied back from its fast slot, then the jump there. An
+## `Integer` stays one where the generic copy's way there (`waiting`) holds
+## an `Integer` in that slot; anywhere else it is made a double, so the two
+## ways' kinds meet with no slot demoted. Each slot it writes that is dead
+## there keeps its old value and is held `Unsure`, so its old kind meets the
+## generic copy's with no clash, and a read the liveness missed is refused.
 exit_items : LoweringBasics.Site,
 {
 	state : LoweringBasics.State,
-	copies : List(LoweringBasics.SlotCopy),
+	exit : LoweringBasics.Exit,
 	demoted : List(U64),
 	target : U64,
 	waiting : Try(LoweringBasics.State, _),
 } -> LoweringBasics.Lowered
-exit_items = |site, { state, copies, demoted, target, waiting }| {
+exit_items = |site, { state, exit, demoted, target, waiting }| {
+	copies = exit.copies
 	generic_integers = match waiting {
 		Ok(other) =>
 			copies
@@ -2658,12 +2661,16 @@ exit_items = |site, { state, copies, demoted, target, waiting }| {
 		Err(_) => []
 	}
 	copied = exit_copies_items({ state, copies, generic_integers })
+	var $slots = copied.state.slots
+	for slot in exit.dead {
+		$slots = $slots.set(slot, Unsure) ?? crash "Lowering.exit_items: a slot"
+	}
 	{
 		statements: copied.statements.append(
 			JmpTo(LoweringBasics.place_label(site.context, target)),
 		),
 		falls: Ends,
-		branch: Branch({ target, state: copied.state }),
+		branch: Branch({ target, state: { ..copied.state, slots: $slots } }),
 		result: GivesNothing,
 	}
 }
