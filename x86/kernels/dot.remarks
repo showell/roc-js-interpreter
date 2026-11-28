@@ -1,0 +1,6 @@
+bounds code_0_49 17:49 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_49 17:49 direct whole applied:by-kind saved=4 budget=- count=-
+bounds code_0_49 17:49 direct in-range applied:by-proof saved=3 budget=- count=-
+bounds code_0_52 17:56 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_52 17:56 direct whole applied:by-kind saved=4 budget=- count=-
+bounds code_0_52 17:56 direct in-range missed:no-proof saved=3 budget=- count=-

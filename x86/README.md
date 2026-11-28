@@ -164,6 +164,15 @@ Before those numbers (40 instructions, 25%), `step` was not inlined. With the li
 
 x86/tests/loop-invariants.js and loop-invariant-fields.js hold the kept loops and their near misses to node: an array resized by a push, by a write past its end and by a call; one reassigned; a key added partway through another name; many keys added, so the entries move; objects of other shapes, whose guards miss; a call that adds a field; nested loops; a `continue` to the head and a head a jump from before reaches; versioned loops whose guard fails at the entry and whose side exits leave partway. `programs.shale` runs them under `heapwalk`, `gcalways` and `guardsflip` too.
 
+## Optimization remarks (2026-11-28)
+
+A remark is one record of what one pass did, or didn't do, at one place of the program: structured data (`roc/Remarks.roc`, whose header has the design), from which the text and the reports are made. The bounds checks are the first pass that makes them.
+
+- **What the bounds checks say.** Every item read or write lowered in line has three tests: the receiver's tag, the index a whole number, and the index below the length. IndexLowering makes a remark for each (`access_remarks`), from the same rule its code is laid out by (`fates_of`, which `item_address_items` reads too, so the remarks and the bytes can't disagree): applied `by-kind` or `by-proof` where the test is left out, or missed, with why it stays (`receiver-not-array`, `index-not-number`, `receiver-not-numbers`, `receiver-not-from-slot`, `index-not-from-slot`, `no-proof`, `kinds-untested`). `saved` is the instructions the test takes.
+- **Pure output.** The walk gathers each function's remarks and Lowering keeps those of the lowering whose code it is (the inlined or versioned program's when that one is taken), beside the statements. No byte of any executable changes: every program of x86/tests/, the corpus, the kernels and the races compiles to the same bytes as before, plain and `guardsflip`.
+- **`js-x86 "<program>" remarks`** prints them sorted, a line each (`Remarks.text_of`), each `count=-`. A place is the counter's label (`code_<f>_<n>`), so `shale x86/cost.shale races=x86/kernels/sum_array.js counted=1 remarks=1` fills each `count` with how often its place ran and prints a row a remark (`saved` times the count: what the test took out of the run, or costs it) and a row a JavaScript line.
+- **Goldens.** Each kernel's remarks are held as x86/kernels/<kernel>.remarks by `shale x86/remarks.shale`, a tier of check.shale (`freeze=1` writes them anew: a re-freeze is a stated change in its commit, as the other held counts are).
+
 ## Running it
 
 From the repository's root:

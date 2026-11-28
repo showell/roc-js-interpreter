@@ -79,6 +79,7 @@ import Boxing
 import Emit
 import Heap
 import LoweringBasics
+import Remarks
 import RuntimeBuilders
 import X86
 
@@ -182,23 +183,150 @@ IndexLowering :: [].{
 	## What an item read or write (`GetIndex`, `SetIndex`) of the stack's
 	## places may skip, from what the run has proved.
 	checks_for : IndexLowering.Checked, Bytecode.Op -> IndexLowering.Checks
-	checks_for = |checked, instruction| {
-		depth = checked.origins.len()
-		below = match instruction {
-			GetIndex(_) => 2
-			SetIndex(_) => 3
-			_ => return all_checks
-		}
-		if depth < below {
-			return all_checks
-		}
-		match (checked.origins.get(depth - below), checked.origins.get(depth - below + 1)) {
-			(Ok(Local(array)), Ok(Local(index))) => {
+	checks_for = |checked, instruction|
+		match sides_of(checked, instruction) {
+			Ok((Local(array), Local(index))) => {
 				whole: checked.whole_slots.contains(index),
 				in_range: checked.slots_in_range.contains((array, index)),
 			}
 			_ => all_checks
 		}
+
+	## An item read's or write's kinds as its tests take them (an array of
+	## numbers is an `Array` there), what the run's proofs let it skip, and
+	## whether they were asked (`proved`): only an array of numbers' are, the
+	## one kind whose item read's slow way stops the program (the header's
+	## rule). An `Int32Items` array, in a versioned loop's fast copy, asks
+	## none.
+	ItemAccess : {
+		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
+		checks : IndexLowering.Checks,
+		proved : Bool,
+	}
+
+	## The access `instruction` makes of the stack's places, as Lowering
+	## lowers it in line, before it with `state`: `NoFastWay` for a write
+	## into an `Int32Items` array of a value with no value's bits (always the
+	## side exit), `NotAccess` for any other instruction, or a receiver
+	## Lowering refuses.
+	access_of : LoweringBasics.State,
+	{
+		checked : IndexLowering.Checked,
+		instruction : Bytecode.Op,
+	} -> Try(IndexLowering.ItemAccess, [NoFastWay, NotAccess])
+	access_of = |state, { checked, instruction }| {
+		unproved = |kinds| Ok({ kinds, checks: IndexLowering.all_checks, proved: False })
+		by_proofs = |kinds| Ok({
+			kinds,
+			checks: IndexLowering.checks_for(checked, instruction),
+			proved: True,
+		})
+		below = |down| LoweringBasics.kind_below(state, down)
+		match instruction {
+			GetIndex(_) => {
+				receiver = below(1)
+				index = below(0)
+				as_it_is = unproved((receiver, index))
+				match receiver {
+					Int32Items => unproved((Array, index))
+					Numbers | Integers(_) => by_proofs((Array, index))
+					Array | String | Object | Value | Null | Undefined => as_it_is
+					_ => Err(NotAccess)
+				}
+			}
+			SetIndex(_) => {
+				receiver = below(2)
+				index = below(1)
+				valued = LoweringBasics.is_value_kind(below(0))
+				as_it_is = unproved((receiver, index))
+				match receiver {
+					Int32Items if valued => unproved((Array, index))
+					Int32Items => Err(NoFastWay)
+					Numbers | Integers(_) => by_proofs((Array, index))
+					Array | Object | Value | Null | Undefined => as_it_is
+					_ => Err(NotAccess)
+				}
+			}
+			_ => Err(NotAccess)
+		}
+	}
+
+	## The remarks of the item read or write `instruction` makes at `site`,
+	## before it with `state` and `checked` (Remarks' header, "THE BOUNDS
+	## CHECKS"): one for each of its three tests, applied where the kinds or a
+	## proof took the test out, missed where it stays, with the instructions
+	## the test takes (`saved`). Where the kinds take no fast way at all, each
+	## is missed `KindsUntested`, saving nothing. None for any other
+	## instruction.
+	access_remarks : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+		checked : IndexLowering.Checked,
+	} -> List(Remarks.Remark)
+	access_remarks = |site, { instruction, state, checked }| {
+		source = match instruction {
+			GetIndex(written) | SetIndex(written) => At(written)
+			_ => return []
+		}
+		place = {
+			function: site.context.index,
+			at: Instruction(site.at),
+			source,
+			inlined: Direct,
+		}
+		remark = |{ check, outcome, saved }| {
+			place,
+			act: Bounds({ check, outcome }),
+			saved,
+			budget: NoBudget,
+			count: Uncounted,
+		}
+		untested = [ArrayTag, Whole, InRange].map(
+			|check| remark({
+				check,
+				outcome: Missed(KindsUntested),
+				saved: 0,
+			}),
+		)
+		access = match IndexLowering.access_of(state, { checked, instruction }) {
+			Ok(found) => found
+			Err(NoFastWay) => return untested
+			Err(NotAccess) => return []
+		}
+		fates = match fates_of(access.kinds, access.checks) {
+			Ok(found) => found
+			Err(Untested) => return untested
+		}
+		unproved = proof_missed(checked, { instruction, proved: access.proved })
+		outcome = |fate, missed|
+			match fate {
+				Dropped(how) => Applied(how)
+				Kept => Missed(missed)
+			}
+		whole_missed =
+			if access.kinds.1 == Value {
+				IndexNotNumber
+			} else {
+				unproved
+			}
+		[
+			remark({
+				check: ArrayTag,
+				outcome: outcome(fates.array_tag, ReceiverNotArray),
+				saved: receiver_test_items(Emit.mem(Rdi, 0), "").len(),
+			}),
+			remark({
+				check: Whole,
+				outcome: outcome(fates.whole, whole_missed),
+				saved: whole_items_saved(access.kinds.1),
+			}),
+			remark({
+				check: InRange,
+				outcome: outcome(fates.in_range, unproved),
+				saved: range_test_items(Emit.mem(Rdi, 0), "").len(),
+			}),
+		]
 	}
 
 	## What is proved after `instruction`, lowered from `before`, falls to the
@@ -463,18 +591,18 @@ IndexLowering :: [].{
 	## place: the item made the `Integer` it is, or a jump to `exit`, the
 	## side exit, when the index is no whole number below the length.
 	int32_read_items : {
-		index_kind : LoweringBasics.Kind,
+		access : IndexLowering.ItemAccess,
 		receiver : X86.Mem,
 		index : X86.Mem,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 		exit : Str,
 	} -> List(Assembly.Statement)
-	int32_read_items = |{ index_kind, receiver, index, hoisted, exit }|
+	int32_read_items = |{ access, receiver, index, hoisted, exit }|
 		match item_address_items({
-			kinds: (Array, index_kind),
+			kinds: access.kinds,
 			receiver,
 			index,
-			checks: IndexLowering.all_checks,
+			checks: access.checks,
 			hoisted,
 			label: exit,
 		}) {
@@ -493,7 +621,7 @@ IndexLowering :: [].{
 	## length or the value no whole number of 32 bits, which would lower the
 	## kind. `int32` says the value is known to be one, so it isn't tested.
 	int32_write_items : {
-		index_kind : LoweringBasics.Kind,
+		access : IndexLowering.ItemAccess,
 		receiver : X86.Mem,
 		index : X86.Mem,
 		value_place : X86.Mem,
@@ -502,7 +630,7 @@ IndexLowering :: [].{
 	} -> List(Assembly.Statement)
 	int32_write_items = |
 		{
-			index_kind,
+			access,
 			receiver,
 			index,
 			value_place,
@@ -527,10 +655,10 @@ IndexLowering :: [].{
 				]
 			}
 		match item_address_items({
-			kinds: (Array, index_kind),
+			kinds: access.kinds,
 			receiver,
 			index,
-			checks: IndexLowering.all_checks,
+			checks: access.checks,
 			hoisted: Err(NotHoisted),
 			label: exit,
 		}) {
@@ -694,24 +822,19 @@ item_address_items = |
 		label,
 	},
 | {
-	receiver_tested = match kinds.0 {
-		Array => Ok([])
-		Value => Ok([
-			Emit.load(Rax, receiver),
-			Emit.mov(Rcx, Rax),
-			Emit.shr(Rcx, Boxing.tag_shift),
-			Emit.cmp_imm(Rcx, Boxing.array_tag),
-			Emit.jcc(Ne, label),
-		])
-		_ => Err(Untested)
-	}?
-	index_tested = match kinds.1 {
-		Number | Value => Ok(
-			LoweringBasics.unless_number_items({ kind: kinds.1, place: index, label }),
-		)
-		Integer(_) => Ok([])
-		_ => Err(Untested)
-	}?
+	fates = fates_of(kinds, checks)?
+	receiver_tested =
+		if fates.array_tag == Kept {
+			receiver_test_items(receiver, label)
+		} else {
+			[]
+		}
+	index_tested =
+		if fates.whole == Kept {
+			LoweringBasics.unless_number_items({ kind: kinds.1, place: index, label })
+		} else {
+			[]
+		}
 	# An `Integer` index is a whole number already, its bits the integer: a
 	# negative one is a huge unsigned, past every length, as below.
 	integer_index = LoweringBasics.is_integer(kinds.1)
@@ -727,15 +850,10 @@ item_address_items = |
 	# A whole number survives the round trip through an integer; a negative
 	# one is a huge unsigned, past every length.
 	whole_tested =
-		if checks.whole or integer_index {
-			[]
+		if fates.whole == Kept {
+			whole_test_items(label)
 		} else {
-			[
-				Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
-				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-				Emit.jcc(P, label),
-				Emit.jcc(Ne, label),
-			]
+			[]
 		}
 	# A loop that keeps the array's facts hoisted holds its length and its
 	# items' address, so the record isn't loaded or untagged.
@@ -748,14 +866,10 @@ item_address_items = |
 		Err(_) => Emit.mem(Rdi, 0)
 	}
 	range_tested =
-		if checks.in_range {
-			[]
+		if fates.in_range == Kept {
+			range_test_items(length_place, label)
 		} else {
-			[
-				Emit.load(Rdx, length_place),
-				Emit.cmp(Rcx, Rdx),
-				Emit.jcc(Ae, label),
-			]
+			[]
 		}
 	opened = match kept {
 		Ok(facts) => range_tested.append(Emit.load(R8, facts.items_address))
@@ -767,17 +881,142 @@ item_address_items = |
 	}
 	Ok(
 		receiver_tested
-			.concat(
-				if checks.whole {
-					[]
-				} else {
-					index_tested
-				},
-			)
+			.concat(index_tested)
 			.concat(loaded)
 			.concat(whole_tested)
 			.concat(opened),
 	)
+}
+
+## How one of an item access's three tests comes out: left out, by the
+## kinds or by a proof, or kept.
+Fate : [Dropped(Remarks.BoundsApplied), Kept]
+
+## The fates of an access's three tests, by the test (Remarks.BoundsCheck).
+Fates : {
+	array_tag : Fate,
+	whole : Fate,
+	in_range : Fate,
+}
+
+## The fates of an access's tests, the one rule `item_address_items` lays
+## its code out by and `IndexLowering.access_remarks` reports: the
+## receiver's tag goes for an `Array`; the index's number and whole-number
+## tests go for an `Integer`, or for a slot proved whole; the range test
+## goes where a proof holds. `Untested` when the kinds take no fast way.
+fates_of : (
+	LoweringBasics.Kind,
+	LoweringBasics.Kind,
+),
+IndexLowering.Checks -> Try(Fates, [Untested])
+fates_of = |kinds, checks| {
+	by_proof = |proved|
+		if proved {
+			Dropped(ByProof)
+		} else {
+			Kept
+		}
+	array_tag = match kinds.0 {
+		Array => Ok(Dropped(ByKind))
+		Value => Ok(Kept)
+		_ => Err(Untested)
+	}?
+	whole = match kinds.1 {
+		Integer(_) => Ok(Dropped(ByKind))
+		Number | Value => Ok(by_proof(checks.whole))
+		_ => Err(Untested)
+	}?
+	Ok({ array_tag, whole, in_range: by_proof(checks.in_range) })
+}
+
+## The stack places an item read or write takes as its receiver and index,
+## by their origins, when the run knows them.
+sides_of : IndexLowering.Checked,
+Bytecode.Op -> Try(
+	(IndexLowering.Origin, IndexLowering.Origin),
+	[NoSides],
+)
+sides_of = |checked, instruction| {
+	depth = checked.origins.len()
+	below = match instruction {
+		GetIndex(_) => 2
+		SetIndex(_) => 3
+		_ => return Err(NoSides)
+	}
+	if depth < below {
+		return Err(NoSides)
+	}
+	match (checked.origins.get(depth - below), checked.origins.get(depth - below + 1)) {
+		(Ok(receiver), Ok(index)) => Ok((receiver, index))
+		_ => Err(NoSides)
+	}
+}
+
+## Why a test a proof could take out stays (`checks_for`'s rule): the
+## access asked no proof, or its receiver or index came from no slot, or
+## nothing proved it.
+proof_missed : IndexLowering.Checked,
+{
+	instruction : Bytecode.Op,
+	proved : Bool,
+} -> Remarks.BoundsMissed
+proof_missed = |checked, { instruction, proved }|
+	if !proved {
+		ReceiverNotNumbers
+	} else {
+		match sides_of(checked, instruction) {
+			Ok((Local(_), Local(_))) => NoProof
+			Ok((Local(_), _)) => IndexNotFromSlot
+			_ => ReceiverNotFromSlot
+		}
+	}
+
+## The receiver's tag test: a jump to `label` unless the value at
+## `receiver` is an array.
+receiver_test_items : X86.Mem, Str -> List(Assembly.Statement)
+receiver_test_items = |receiver, label| [
+	Emit.load(Rax, receiver),
+	Emit.mov(Rcx, Rax),
+	Emit.shr(Rcx, Boxing.tag_shift),
+	Emit.cmp_imm(Rcx, Boxing.array_tag),
+	Emit.jcc(Ne, label),
+]
+
+## The whole-number test of the index in `xmm0`, made the integer in `rcx`:
+## a whole number survives the round trip.
+whole_test_items : Str -> List(Assembly.Statement)
+whole_test_items = |label| [
+	Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
+	Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+	Emit.jcc(P, label),
+	Emit.jcc(Ne, label),
+]
+
+## The range test of the index in `rcx` against the length at
+## `length_place`.
+range_test_items : X86.Mem, Str -> List(Assembly.Statement)
+range_test_items = |length_place, label| [
+	Emit.load(Rdx, length_place),
+	Emit.cmp(Rcx, Rdx),
+	Emit.jcc(Ae, label),
+]
+
+## The instructions an index of `kind` takes for its number and
+## whole-number tests when they stay: an `Integer`'s as a double's.
+whole_items_saved : LoweringBasics.Kind -> U64
+whole_items_saved = |kind| {
+	tested =
+		if LoweringBasics.is_integer(kind) {
+			Number
+		} else {
+			kind
+		}
+	number = LoweringBasics.unless_number_items({
+		kind: tested,
+		place: Emit.mem(Rdi, 0),
+		label: "",
+	})
+	number.len() + whole_test_items("").len()
 }
 
 ## A run of instructions walked as Lowering walks one with no meeting of
@@ -846,6 +1085,47 @@ expect {
 		}
 		and checks(read.concat(called).concat(write_of(0))) == IndexLowering.all_checks
 		and checks(read.concat(write_of(2))) == { whole: True, in_range: False }
+}
+
+expect {
+	# The tests' fates: an `Array` and an `Integer` take out the tag and the
+	# whole-number tests by their kinds, a proof the range test; two
+	# `Value`s keep all three; a string takes no fast way.
+	integer = Integer({ low: 0, high: 9 })
+	fates_of((Array, integer), { whole: False, in_range: True })
+		== Ok({
+			array_tag: Dropped(ByKind),
+			whole: Dropped(ByKind),
+			in_range: Dropped(ByProof),
+		})
+		and fates_of((Array, Number), { whole: True, in_range: False })
+			== Ok({
+				array_tag: Dropped(ByKind),
+				whole: Dropped(ByProof),
+				in_range: Kept,
+			})
+		and fates_of((Value, Value), IndexLowering.all_checks)
+			== Ok({
+				array_tag: Kept,
+				whole: Kept,
+				in_range: Kept,
+			})
+		and fates_of((String, Number), IndexLowering.all_checks) == Err(Untested)
+}
+
+expect {
+	# Why a proof's test stays: no proof asked, a receiver or an index from
+	# no slot, or both from slots and nothing proved.
+	at = { line: 1, column: 1 }
+	missed = |origins, proved|
+		proof_missed(
+			{ origins, whole_slots: [], slots_in_range: [] },
+			{ instruction: GetIndex(at), proved },
+		)
+	missed([Local(0), Local(1)], True) == NoProof
+		and missed([Local(0), Other], True) == IndexNotFromSlot
+		and missed([Other, Local(1)], True) == ReceiverNotFromSlot
+		and missed([Local(0), Local(1)], False) == ReceiverNotNumbers
 }
 
 ## `i < a.length`, or `a.length > i` when `swapped`, fused with its

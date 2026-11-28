@@ -13,6 +13,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 #   js-x86 "<program>" posts      # how the post-passes ran (RuntimePosts)
 #   js-x86 "<program>" counted    # the executable, counting its blocks (Counter)
 #   js-x86 "<program>" countmap   # each counter's place in the uncounted code
+#   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the executable's bytes as hex (X86.hex_text: two
@@ -36,6 +37,7 @@ import Forwarding
 import Jumps
 import Lowering
 import Moves
+import Remarks
 import RuntimeCode
 import X86
 
@@ -49,10 +51,11 @@ main! = |arguments| {
 		(Ok(src), Ok("posts")) => write_posts!(src)
 		(Ok(src), Ok("counted")) => write_counted!(src)
 		(Ok(src), Ok("countmap")) => write_count_map!(src)
+		(Ok(src), Ok("remarks")) => write_remarks!(src)
 
 		(Ok(src), Ok(phase)) => write_stopped!(src, phase)
 		_ => {
-			lowerings = "inlined | versioned | guardsflip | labels | posts"
+			lowerings = "inlined | versioned | guardsflip | labels | posts | remarks"
 			modes = "${lowerings} | counted | countmap | stop=<phase>"
 			echo!("usage: js-x86 \"<program>\" [${modes}]\n")
 			Err(Exit(2))
@@ -215,6 +218,23 @@ write_posts! = |src| {
 	}
 }
 
+## The remarks of the program's lowering (Remarks.roc), sorted, a line each
+## (`Remarks.text_of`), each `count=-`: x86/remarks.shale joins them with
+## the counter's counts.
+write_remarks! : Str => Try({}, [Exit(I8)])
+write_remarks! = |src| {
+	match lowering_of(src, { flip: False }) {
+		Ok(lowered) => {
+			echo!(Remarks.text_of(lowered.remarks))
+			Ok({})
+		}
+		Err(why) => {
+			echo!("js-x86: ${why}\n")
+			Err(Exit(1))
+		}
+	}
+}
+
 ## A line `<offset> <label>` for each label of the program's code, the
 ## offset in bytes from the code's start (the executable's 0x400078), for
 ## reading the code back with a disassembler (x86/satrace/TRIAGE.md).
@@ -291,16 +311,7 @@ executable_of = |src| {
 
 ## A program's lowering, its side exits taken often with `flip`
 ## (`write_program!`), or why it has none.
-lowering_of : Str,
-{ flip : Bool } -> Try(
-	{
-		statements : List(Assembly.Statement),
-		inlined : { sites : U64, instructions : U64 },
-		versioned : { loops : U64, instructions : U64 },
-		posts : Str,
-	},
-	Str,
-)
+lowering_of : Str, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
 lowering_of = |src, { flip }| {
 	tree = match Parser.program_of(src, Core) {
 		Ok(parsed) => parsed

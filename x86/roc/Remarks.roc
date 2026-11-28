@@ -1,5 +1,6 @@
 ## This module holds the types of the compiler's optimization remarks, and
-## only the types and their text form: no pass makes a remark yet. A remark
+## only the types and their text form: the bounds checks are the one pass
+## that makes remarks yet ("THE BOUNDS CHECKS", below). A remark
 ## is one record of what one pass did, or didn't, at one place of the
 ## program, as data; a readable report, and the golden files the gate holds,
 ## are made from the records, one line a remark (`line_of`, `remark_of` to
@@ -91,11 +92,16 @@
 ##   apart);
 ## - missed `ReceiverNotArray` and `IndexNotNumber`: a `Value`, so the test
 ##   stays; `KindsUntested`: no fast way at all (`Untested`);
+##   `ReceiverNotNumbers`: no array of numbers, so no proof was asked;
 ##   `ReceiverNotFromSlot` and `IndexNotFromSlot`: the stack place came from
 ##   no slot, so no proof could name it; `NoProof`: from slots, and nothing
 ##   proved it. Finer misses (forgotten at a meeting, a slot written since,
 ##   a test whose index may be negative) wait for `Checked` to keep why;
 ## - declined: none. IndexLowering skips every test it has a proof for.
+##
+## IndexLowering makes them (`IndexLowering.access_remarks`, from the rule
+## its code is laid out by), Lowering's walk keeps those of the walk whose
+## kinds settled, and `js-x86 "<program>" remarks` prints their text.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -235,6 +241,11 @@ Remarks :: [].{
 
 		## Both from slots, and nothing in the run proved it.
 		NoProof,
+
+		## The receiver is no array of numbers (`Numbers`, `Integers`), the
+		## one kind whose proofs the walk asks; an `Int32Items` array, in a
+		## versioned loop's fast copy, asks none either.
+		ReceiverNotNumbers,
 	]
 
 	# The unions below are sketched; each pass's lane trims its union to
@@ -739,6 +750,7 @@ bounds_words = {
 		ReceiverNotFromSlot,
 		IndexNotFromSlot,
 		NoProof,
+		ReceiverNotNumbers,
 	],
 	missed_word: |reason|
 		match reason {
@@ -748,6 +760,7 @@ bounds_words = {
 			ReceiverNotFromSlot => "receiver-not-from-slot"
 			IndexNotFromSlot => "index-not-from-slot"
 			NoProof => "no-proof"
+			ReceiverNotNumbers => "receiver-not-numbers"
 		},
 }
 
