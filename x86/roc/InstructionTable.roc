@@ -16,15 +16,11 @@
 ## reads and writes by its nature (`implicit`: `div`'s rdx:rax, what a call
 ## spoils), and its flags as the Intel manual gives them, written, undefined
 ## or kept when a shift's count is 0 (`FlagWrites`). An expect holds the
-## implicit registers to Registers.roc's rule: no form but a call and
-## `syscall`, around which Registers stores and loads its registers, uses
-## `rbp` or a register Registers keeps a place in. **The gap:** that rule
-## lives in Registers.roc's private `spare_registers` and its match on
-## `Call`, `CallTo`, `CallReg` and `Syscall`, so the expect checks a copy of
-## both (`kept_in_places`, `spilled_around`). Tying them for good means
-## Registers reading the table, or exposing its list, which is outside this
-## module. Registers' own rule is also wider than the instructions: it
-## stores every kept register around `syscall`, which spoils r11 alone.
+## `form_of` gives an instruction's form, and Registers.roc reads it: around
+## an instruction it stores and loads back exactly the registers it keeps a
+## place in that the form's `implicit` writes (all four around a call, by
+## `calling`; r11 alone around `syscall`), and its expect holds every form's
+## implicit registers to its rule.
 ##
 ## LLVM's TableGen files are an oracle for the table, never a dependency.
 import X86
@@ -246,6 +242,13 @@ InstructionTable :: [].{
 		}
 	}
 
+	## The form an instruction is encoded as: `MovRegImm`'s by its value,
+	## `AluImm`'s by its immediate's size, as X86.roc chooses them. The
+	## expects hold each to its name (`agrees`).
+	form_of : X86.Instruction -> InstructionTable.Form
+	form_of = |instruction|
+		InstructionTable.forms.get(form_index(instruction)) ?? crash "InstructionTable.form_of: no form at its index"
+
 	## Whether `bytes` are exactly one instruction of `form`'s shape: its
 	## prefix, a REX byte whose W bit is `rex_w`'s, its opcode (the last byte
 	## plus what `opcode_adds` says), a ModRM byte with its /digit, its SIB
@@ -372,21 +375,6 @@ InstructionTable :: [].{
 	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "ucomisd xmm, xmm") ?? crash "no ucomisd").writes == arithmetic
 	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "shl r64, cl") ?? crash "no shl").writes.may_keep == [Carry, Parity, Zero, Sign]
 
-	# Registers.roc's rule for the registers it keeps places in: no form
-	# names `rbp` or one of them but by its operands, except those it stores
-	# and loads the registers around (a call and `syscall`), and each of
-	# those changes at least one of them.
-	expect InstructionTable.forms.all(
-		|form| {
-			implicit = form.implicit.reads.concat(form.implicit.writes)
-			if spilled_around(form) {
-				names_any(form.implicit.writes, kept_in_places)
-			} else {
-				!names_any(implicit, kept_in_places.append(Rbp))
-			}
-		},
-	)
-
 	# The byte registers need no REX byte.
 	expect byte_registers.all(
 		|byte| {
@@ -404,21 +392,6 @@ honest_flags = |{ written, undefined, may_keep }| {
 	named = written.concat(undefined).concat(may_keep)
 	named.all(|flag| status_flags.contains(flag) and named.count_if(|other| other == flag) == 1)
 }
-
-## The registers Registers.roc keeps a function's places in, a copy of its
-## `spare_registers`, which is private to it (the gap in the header).
-kept_in_places : List(X86.Register)
-kept_in_places = [R9, R10, R11, Rbx]
-
-## Whether Registers.roc stores and loads its registers around the form: a
-## call (`Call`, `CallReg` or a call by name) and `syscall`.
-spilled_around : InstructionTable.Form -> Bool
-spilled_around = |form| form.mnemonic == "call" or form.mnemonic == "syscall"
-
-## Whether any register of `registers` is one of `others`.
-names_any : List(X86.Register), List(X86.Register) -> Bool
-names_any = |registers, others|
-	registers.any(|one| others.any(|other| X86.register_index(one) == X86.register_index(other)))
 
 ## Whether the bytes start with a REX byte.
 starts_with_rex : List(U8) -> Bool
@@ -476,7 +449,7 @@ stack_pointer = { reads: [Rsp], writes: [Rsp] }
 ## four (`r12` to `r15`); a routine that calls a function, and a function
 ## of the program, change `rbx` too (the closure record a call passes). So
 ## a call is taken to change rax, rcx, rdx, rbx, rsi, rdi and r8 to r11.
-## Registers.roc agrees: it stores every register it keeps a place in
+## Registers.roc reads it: it stores every register it keeps a place in
 ## (`r9`, `r10`, `r11` and `rbx`) before a call and loads it back after.
 calling : InstructionTable.Implicit
 calling = { reads: [Rsp], writes: [Rsp, Rax, Rcx, Rdx, Rbx, Rsi, Rdi, R8, R9, R10, R11] }
@@ -661,13 +634,97 @@ modrm_size = |{ form, bytes, digit }| {
 	}
 }
 
-## Whether the form named `form_name` fits the bytes X86.roc makes for
-## `instruction`, for the expects.
+## Whether the form named `form_name` is `form_of(instruction)` and fits the
+## bytes X86.roc makes for it, for the expects.
 agrees : Str, X86.Instruction -> Bool
 agrees = |form_name, instruction| {
-	form = InstructionTable.forms.find_first(|one| InstructionTable.name(one) == form_name) ?? crash "InstructionTable.agrees: no form ${form_name}"
-	InstructionTable.fits(form, X86.instruction_bytes(instruction))
+	form = InstructionTable.form_of(instruction)
+	InstructionTable.name(form) == form_name and InstructionTable.fits(form, X86.instruction_bytes(instruction))
 }
+
+## Where `forms` holds an instruction's form. The expects' `agrees` holds
+## every constructor, and every operation of each, to the form's name.
+form_index : X86.Instruction -> U64
+form_index = |instruction|
+	match instruction {
+		MovRegReg(_) => 0
+		MovRegImm({ to: _, value }) => if value >= -2147483648 and value <= 2147483647 { 1 } else { 2 }
+		MovRegMem(_) => 3
+		MovMemReg(_) => 4
+		Lea(_) => 5
+		Alu({ operation, to: _, from: _ }) => 6 + alu_offset(operation)
+		AluImm({ operation, to: _, value }) => {
+			wide = value.to_i64()
+			if wide >= -128 and wide <= 127 { 12 + alu_offset(operation) } else { 18 + alu_offset(operation) }
+		}
+		Imul(_) => 24
+		Bsr(_) => 25
+		ImulWide(_) => 26
+		Div(_) => 27
+		Idiv(_) => 28
+		Div32(_) => 29
+		Cqo => 30
+		Neg(_) => 31
+		Setcc(_) => 32
+		MovzxByte(_) => 33
+		MovByteStore(_) => 34
+		MovzxByteLoad(_) => 35
+		RepMovsb => 36
+		Test(_) => 37
+		Shift({ operation, reg: _, count: _ }) => 38 + shift_offset(operation)
+		ShiftCl({ operation, reg: _ }) => 41 + shift_offset(operation)
+		Movsxd(_) => 44
+		Mov32(_) => 45
+		Not(_) => 46
+		Push(_) => 47
+		Pop(_) => 48
+		Jmp(_) => 49
+		Jcc(_) => 50
+		Call(_) => 51
+		CallReg(_) => 52
+		Ret => 53
+		Syscall => 54
+		MovsdRegReg(_) => 55
+		Cmov(_) => 56
+		MovsdLoad(_) => 57
+		MovsdStore(_) => 58
+		Sse({ operation, to: _, from: _ }) =>
+			match operation {
+				Addsd => 59
+				Subsd => 60
+				Mulsd => 61
+				Divsd => 62
+				Sqrtsd => 63
+			}
+		Ucomisd(_) => 64
+		Cvtsi2sd(_) => 65
+		Cvttsd2si(_) => 66
+		Cvtsi2sd32(_) => 67
+		Cvttsd2si32(_) => 68
+		MovqToXmm(_) => 69
+		MovqFromXmm(_) => 70
+	}
+
+## An ALU operation's place among `alu_forms`' six of a kind.
+alu_offset : X86.AluOperation -> U64
+alu_offset = |operation|
+	match operation {
+		Add => 0
+		Or => 1
+		And => 2
+		Sub => 3
+		Xor => 4
+		Cmp => 5
+	}
+
+## A shift's place among `shift_forms`' three of a kind.
+shift_offset : X86.ShiftOperation -> U64
+shift_offset = |operation|
+	match operation {
+		Shl => 0
+		Shr => 1
+		Sar => 2
+	}
 
 at_base : X86.Register, I32 -> X86.Mem
 at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
