@@ -5,6 +5,7 @@
 --
 --   shale check.shale            the default run
 --   shale check.shale js=1       the allocation tier instead
+--   shale check.shale counts=1   the held counts alone, after every merge
 --
 -- The default run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
@@ -236,9 +237,34 @@ function js_tier()
   return nil
 end
 
+-- The counts tier (`counts=1`), run after every merge: only the checks that
+-- hold a count a lane can move without seeing the others' (each root's
+-- expects, x86/hello.shale's and x86/fib.shale's, the canvas logs' cells),
+-- so a sum two lanes' additions drifted shows at the merge that made it,
+-- not hours later in the full run. A few minutes; it takes no lock.
+function counts_tier()
+  local roc = pinned_roc("check")
+  for e in EXPECTS do
+    local m = re_find(e.root, "^(.*)/([^/]+)$")
+    local r = run({roc, "test", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 300000, tail = 40, want = WANT, nice = 19})
+    local passed = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
+    local n = passed == nil and -1 or tonumber(passed.group)
+    say(r.code == 0 and passed ~= nil and n == e.count, "roc test " .. e.root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or (n .. " expects passed")) .. ", held at " .. e.count)
+  end
+  script_check("js/canvas.shale", "the canvas samples against their logs")
+  script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
+  script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
+  return nil
+end
+
 const JS = arg("js", false)
-const HELD = heavy_lock("check.shale")
-if JS then js_tier() else all() end
-heavy_unlock(HELD)
+const COUNTS = arg("counts", false)
+if COUNTS then
+  counts_tier()
+else
+  local held = heavy_lock("check.shale")
+  if JS then js_tier() else all() end
+  heavy_unlock(held)
+end
 if board.failed > 0 then fail("check: " .. board.failed .. " of " .. #board.lines .. " checks failed") end
 print("check: " .. #board.lines .. " of " .. #board.lines .. " passed")
