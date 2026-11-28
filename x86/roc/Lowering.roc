@@ -225,16 +225,21 @@ versions_tried : Bytecode.Program,
 	flip : Bool,
 } -> Lowering.ProgramLowered
 versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
-	unversioned = {
-		statements: lowered.statements,
-		inlined,
-		versioned: { loops: 0, instructions: 0 },
-		posts: lowered.posts,
-		remarks: lowered.remarks.concat(inlining_remarks),
+	# The program's code as it was, through its post-passes only when it is
+	# the answer: a versioned lowering that lowers replaces it.
+	unversioned = |{}| {
+		finished = finished_code(lowered.unposted)
+		{
+			statements: finished.statements,
+			inlined,
+			versioned: { loops: 0, instructions: 0 },
+			posts: finished.posts,
+			remarks: lowered.remarks.concat(inlining_remarks),
+		}
 	}
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
-		Err(_) => return unversioned
+		Err(_) => return unversioned({})
 	}
 	known = {
 		program,
@@ -248,12 +253,12 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 	cells = $cells
 	versioning = Versioning.versioned_program({ program, heads: lowered.heads, cells, flip })
 	if versioning.loops == 0 {
-		return unversioned
+		return unversioned({})
 	}
 	# The versioned program has the codes and parameters of the program as
 	# it was, so its passes start from that lowering's settled kinds: most
 	# settle at the first pass.
-	match items_with_numbers(
+	match items_unposted(
 		versioning.program,
 		{
 			arrays: lowered.rule,
@@ -262,13 +267,16 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 		},
 	) {
 		Ok(again) => {
-			statements: again.statements,
-			inlined,
-			versioned: { loops: versioning.loops, instructions: versioning.instructions },
-			posts: again.posts,
-			remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
+			finished = finished_code(again.unposted)
+			{
+				statements: finished.statements,
+				inlined,
+				versioned: { loops: versioning.loops, instructions: versioning.instructions },
+				posts: finished.posts,
+				remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
+			}
 		}
-		Err(_) => unversioned
+		Err(_) => unversioned({})
 	}
 }
 
@@ -304,11 +312,10 @@ placed_remarks = |remarks, versioning|
 			},
 	)
 
-## A program's lowering: its code, how its post-passes ran, the kinds at
+## A program's lowering: its code before the post-passes, the kinds at
 ## each code's loops' heads, and the rule for arrays of numbers it took.
 RulesLowered : {
-	statements : List(Assembly.Statement),
-	posts : Str,
+	unposted : Unposted,
 	heads : List(Dict(U64, LoweringBasics.State)),
 	rule : LoweringBasics.ArrayRule,
 	settled : Settled,
@@ -339,7 +346,7 @@ rules_items = |program| {
 		}
 	var $answer = Err(Refused("Lowering.program_items: no rule"))
 	for rule in rules {
-		match items_with_numbers(
+		match items_unposted(
 			program,
 			{
 				arrays: rule,
@@ -348,8 +355,7 @@ rules_items = |program| {
 			},
 		) {
 			Ok(lowered) => return Ok({
-				statements: lowered.statements,
-				posts: lowered.posts,
+				unposted: lowered.unposted,
 				heads: lowered.heads,
 				rule,
 				settled: lowered.settled,
@@ -407,27 +413,67 @@ threaded_skips = |code| {
 	{ ..code, ops: threaded }
 }
 
-## The program's machine code, with array literals of numbers made
-## `Numbers` or `Integers` as `arrays` says and each code's loops placed
-## twice as `versions` says, and the kinds at each code's loops' heads and
-## those its passes settled at. The passes start from `seed`'s kinds when it
-## has some (`Seeded`), else from every result and parameter a number.
+## The program's machine code, as `items_unposted` lowers it, through the
+## post-passes: for the expects, which compare two rules' code.
 items_with_numbers : Bytecode.Program,
+{
+	arrays : LoweringBasics.ArrayRule,
+	versions : List(LoweringBasics.Versions),
+} -> Try({ statements : List(Assembly.Statement) }, [Refused(Str)])
+items_with_numbers = |program, { arrays, versions }| {
+	lowered = items_unposted(program, { arrays, versions, seed: Unseeded })?
+	Ok({ statements: finished_code(lowered.unposted).statements })
+}
+
+## A lowering's code before the post-passes: its functions' statements
+## (`functions_trimmed`'s), whether the program has a `try`, the entry's
+## label, and the texts and closure records that end the code. The
+## post-passes are the costliest piece of a lowering after its walks, so
+## they run only on the lowering that is the program's answer
+## (`finished_code`),
+## never on one a versioned lowering replaces.
+Unposted : {
+	functions : List({ index : U64, statements : List(Assembly.Statement) }),
+	trying : Bool,
+	main_label : Str,
+	tail_statements : List(Assembly.Statement),
+}
+
+## The program's code, the runtime's, then the texts and the closure
+## records, through the post-passes, the runtime's done once when js-x86 is
+## built where they may be (RuntimePosts), and how they ran.
+finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str }
+finished_code = |{ functions, trying, main_label, tail_statements }| {
+	finished = RuntimePosts.posts({
+		program_statements: Runtime.start_items(main_label).concat(
+			functions_trimmed({ functions, trying }),
+		),
+		tail_statements,
+	})
+	{ statements: finished.statements, posts: finished.way }
+}
+
+## The program's machine code before the post-passes, with array literals
+## of numbers made `Numbers` or `Integers` as `arrays` says and each code's
+## loops placed twice as `versions` says, and the kinds at each code's loops'
+## heads and those its passes settled at. The passes start from `seed`'s
+## kinds when it has some (`Seeded`), else from every result and parameter
+## a number.
+items_unposted : Bytecode.Program,
 {
 	arrays : LoweringBasics.ArrayRule,
 	versions : List(LoweringBasics.Versions),
 	seed : [Unseeded, Seeded(Settled)],
 } -> Try(
 	{
-		statements : List(Assembly.Statement),
-		posts : Str,
+		unposted : Unposted,
 		heads : List(Dict(U64, LoweringBasics.State)),
 		settled : Settled,
 		remarks : List(Remarks.Remark),
 	},
 	[Refused(Str)],
 )
-items_with_numbers = |program, { arrays, versions, seed }| {
+items_unposted = |program, { arrays, versions, seed }| {
 	makers = KnownFunctions.makers_of(program)?
 	literals = literals_of(program)?
 	field_slots = FieldSlots.with_literal_slots(FieldSlots.field_slots(program, makers), program)
@@ -485,6 +531,19 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 					},
 			),
 	)
+	# Each code's kept shapes, its loops' hoisted facts and its loops' heads
+	# are the same in every walk of every pass, so they are planned once.
+	frames_by_code = program.codes.map_with_index(
+		|code, index|
+			frame_plans_of(
+				code,
+				{
+					trying,
+					field_slots,
+					versions: versions.get(index) ?? LoweringBasics.plain_versions,
+				},
+			),
+	)
 	# Whether each pass's kinds are met with the last pass's (`KINDS ONLY
 	# RISE` above), and the kinds each pass began with before then.
 	var $rising = False
@@ -535,7 +594,8 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 				versions: versions.get(index) ?? LoweringBasics.plain_versions,
 				index,
 			}
-			match code_items(context) {
+			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
+			match code_items(context, frames) {
 				Ok(lowered) => {
 					$functions = $functions.append({ index, statements: lowered.statements })
 					$heads = $heads.append(lowered.heads)
@@ -601,18 +661,13 @@ items_with_numbers = |program, { arrays, versions, seed }| {
 						statics,
 						escaped_codes: $escaped_codes,
 					})
-					# The program's code, the runtime's, then the texts and the
-					# closure records, through the post-passes, the runtime's done
-					# once when js-x86 is built where they may be (RuntimePosts).
-					posted = RuntimePosts.posts({
-						program_statements: Runtime.start_items(
-							LoweringBasics.code_label(program.main),
-						).concat(functions_trimmed({ functions: $functions, trying })),
-						tail_statements: literal_statements(literals).concat(closures),
-					})
 					Ok({
-						statements: posted.statements,
-						posts: posted.way,
+						unposted: {
+							functions: $functions,
+							trying,
+							main_label: LoweringBasics.code_label(program.main),
+							tail_statements: literal_statements(literals).concat(closures),
+						},
 						heads: $heads,
 						settled: {
 							returns: $returns,
@@ -1184,11 +1239,12 @@ CodeItems : {
 ## widens the head to `Value` and lowers the function again. A function
 ## refused still gives the calls it made before the refusal, so the
 ## functions it calls learn their parameters' kinds.
-code_items : LoweringBasics.Context -> Try(
+code_items : LoweringBasics.Context,
+FramePlans -> Try(
 	CodeItems,
 	{ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) },
 )
-code_items = |context| {
+code_items = |context, frames| {
 	var $heads = Dict.empty()
 	# The slots each loop's head may not take to hold no fraction
 	# (IndexLowering's header).
@@ -1215,6 +1271,7 @@ code_items = |context| {
 		walk = code_walk(
 			context,
 			{
+				frames,
 				heads: $heads,
 				doubted: $doubted,
 				demoted: $demoted,
@@ -1316,9 +1373,53 @@ without_integers = |state, slots| {
 	),
 }
 
+## What a code's walks share of its frame, planned once (`frame_plans_of`):
+## the objects whose shapes the function keeps (ShapeGuards), their slots
+## past the frame's, then the loops whose arrays' facts are kept hoisted
+## (LoopInvariants), their slots past those, and the places its loops go
+## back to.
+FramePlans : {
+	shaped : ShapeGuards.ShapePlan,
+	planned : { plans : List(LoopInvariants.LoopPlan), frame_size : U64 },
+	looped_to : List(U64),
+}
+
+## A code's `FramePlans`: none of shapes or loops' facts in a program with
+## a `try`, whose handler may land inside a loop. The loops' facts leave out
+## the generic copies of versioned loops (`generic_places`).
+frame_plans_of : Bytecode.Code,
+{
+	trying : Bool,
+	field_slots : Dict(Str, List(U64)),
+	versions : LoweringBasics.Versions,
+} -> FramePlans
+frame_plans_of = |original, { trying, field_slots, versions }| {
+	shaped =
+		if trying {
+			{ shapes: [], written_once_slots: [], frame_size: original.frame_size }
+		} else {
+			ShapeGuards.plan(original, { field_slots, keeps_facts: LoopInvariants.keeps_facts })
+		}
+	planned =
+		if trying {
+			{ plans: [], frame_size: original.frame_size }
+		} else {
+			LoopInvariants.plans(
+				{ ..original, frame_size: shaped.frame_size },
+				{
+					excluded: generic_places(versions),
+					field_slots,
+					held: ShapeGuards.kept_of(shaped).fields,
+				},
+			)
+		}
+	{ shaped, planned, looped_to: loop_targets(original) }
+}
+
 ## One pass of `code_items` with the loop heads widened so far.
 code_walk : LoweringBasics.Context,
 {
+	frames : FramePlans,
 	heads : Dict(U64, LoweringBasics.State),
 	doubted : Dict(U64, List(U64)),
 	demoted : List(U64),
@@ -1340,41 +1441,24 @@ code_walk : LoweringBasics.Context,
 	],
 	[Refused(Str)],
 )
-code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
+code_walk = |
+	context,
+	{
+		frames,
+		heads,
+		doubted,
+		demoted,
+		thresholds,
+		spent,
+	},
+| {
+	{ shaped, planned, looped_to } = frames
 	original = context.program.codes.get(context.index) ?? crash "Lowering.code_walk: a code"
-	# The loops whose arrays' facts are kept hoisted (LoopInvariants), their
-	# slots past the frame's; none in a program with a `try`, whose handler
-	# may land inside a loop.
-	# The objects whose shapes the function keeps (ShapeGuards), their slots
-	# past the frame's, then the loops'.
-	shaped =
-		if context.trying {
-			{ shapes: [], written_once_slots: [], frame_size: original.frame_size }
-		} else {
-			ShapeGuards.plan(
-				original,
-				{ field_slots: context.field_slots, keeps_facts: LoopInvariants.keeps_facts },
-			)
-		}
 	function_kept = ShapeGuards.kept_of(shaped)
-	planned =
-		if context.trying {
-			{ plans: [], frame_size: original.frame_size }
-		} else {
-			LoopInvariants.plans(
-				{ ..original, frame_size: shaped.frame_size },
-				{
-					excluded: generic_places(context),
-					field_slots: context.field_slots,
-					held: function_kept.fields,
-				},
-			)
-		}
 	code = { ..original, frame_size: planned.frame_size }
 	entered = entry_doubles(context, { code, demoted })
 	start = start_state(context, { code, entered })?
 	skipped = context.skipped
-	looped_to = loop_targets(code)
 	# The places of the `JumpIfFalse`s an ordering before took as its own.
 	var $fused = []
 	var $escaped = []
@@ -1896,7 +1980,8 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 ## The settled functions' statements, each with its frame traffic that
 ## carries nothing taken out (FrameValues), but in a program with a `try`,
 ## whose handlers read the frame where no jump shows it. Run once, on the
-## pass whose kinds settled, so the passes before it pay nothing for it.
+## lowering that is the program's answer (`finished_code`), so the passes before
+## it, and a lowering a versioned one replaces, pay nothing for it.
 ## A jump to one of the runtime's stops reads none of the frame.
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
@@ -1936,8 +2021,8 @@ hoisted_receiver = |site, { state, down }|
 
 ## The places of a versioned loop's generic copy: each fast place's twin,
 ## where its side exits go, past anything placed before its head.
-generic_places : LoweringBasics.Context -> List(U64)
-generic_places = |context| context.versions.fast.to_list().map(|(_, fast)| fast.generic)
+generic_places : LoweringBasics.Versions -> List(U64)
+generic_places = |versions| versions.fast.to_list().map(|(_, fast)| fast.generic)
 
 ## The labels of a versioned loop's generic copy's places: each fast place's
 ## twin, where its side exits go. Registers counts only the rest.
@@ -5132,19 +5217,11 @@ keeps_numbers = |source_lines| {
 	}
 	plain = items_with_numbers(
 		program,
-		{
-			arrays: AnyItems,
-			versions: plain_versions_of(program),
-			seed: Unseeded,
-		},
+		{ arrays: AnyItems, versions: plain_versions_of(program) },
 	) ?? crash "Lowering.keeps_numbers: it lowers"
 	match items_with_numbers(
 		program,
-		{
-			arrays: NumberItems,
-			versions: plain_versions_of(program),
-			seed: Unseeded,
-		},
+		{ arrays: NumberItems, versions: plain_versions_of(program) },
 	) {
 		Ok(items) => items.statements.len() != plain.statements.len()
 		Err(_) => False
@@ -5225,19 +5302,11 @@ keeps_integers = |source_lines| {
 	}
 	doubles = items_with_numbers(
 		program,
-		{
-			arrays: NumberItems,
-			versions: plain_versions_of(program),
-			seed: Unseeded,
-		},
+		{ arrays: NumberItems, versions: plain_versions_of(program) },
 	) ?? crash "Lowering.keeps_integers: it lowers"
 	match items_with_numbers(
 		program,
-		{
-			arrays: IntegerItems,
-			versions: plain_versions_of(program),
-			seed: Unseeded,
-		},
+		{ arrays: IntegerItems, versions: plain_versions_of(program) },
 	) {
 		Ok(items) => items.statements.len() != doubles.statements.len()
 		Err(_) => False
