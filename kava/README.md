@@ -30,7 +30,8 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | `invariant e` | after a `while`'s or a `for`'s head, before its block; `invariant e;` among a class's members, holding after its constructor and each method that isn't static |
 | `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`, a class's `ghost f = e;` | where a statement or a member goes |
 | `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name |
-| `own`, `lent` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)` |
+| `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)` |
+| `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` |
 | `law name(...) { ... }` | where a statement goes; carried whole |
 
 ## The three modes
@@ -43,7 +44,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 - Each `return e` becomes `{ const result = e; <the result's type, each ensures, the class's invariants> return result; }`, and the end of a body the same with `undefined`.
 - A loop's invariant is checked at the head of every pass.
 - Ghosts are ordinary code (strip mode deletes them).
-- `own a` hands `a`'s value over and leaves a poison in `a`, which throws at any use, and every later read of `a` is checked; `lent` passes a view whose every write throws.
+- `own a` hands `a`'s value over and leaves a poison in `a`, which throws at any use, and every later read of `a` is checked; so does a hand-over of an owned value by assignment (`const t = s`), and an `own const` is written as a `let` so the poison can land. `lent` passes a view whose every write throws. `inout` writes nothing: its rules are all static.
 
 **`counted`** is the checked build with a counter of the program's work written in (`roc/KavaCost.roc`, whose header and cost table say what counts): every trip of an ordinary loop counts one, every call of a builtin the table names counts its cost at run time (`includes`, `indexOf`, `lastIndexOf`, `shift`, `join`, `map`, `filter`, `forEach` and `reduce` the receiver's length; `unshift` and `splice` that and their arguments; `concat` the receiver's and every argument's length; `slice` its result's; a Map's or a Set's `get`, `set`, `has`, `add` and `delete` one), a spread `...v` counts `v`'s length, and a string grown by name (`s += e` as a statement, `s = s + e`) counts `s`'s length. A function with a `cost` clause is framed, its entry to its every way out, so its count holds every call it makes, a helper's with no claim included; a helper with its own claim is measured on its own as well. Ghosts and clauses count nothing. A counted build prints what its checked build prints; only an error that quotes a counted expression reads differently.
 
@@ -72,7 +73,7 @@ A claim the runner can't measure fails, saying why (no generator, no name, anoth
 
 Claims of O(log n), O(n log n) and O(n^2) aren't checked statically yet, nor what a called function costs; the runner judges those. Counted mode skips the static check, so the runner still measures a claim it refuses, as a second opinion, and prints the refusal first as `FAIL statically (<file>): ...`.
 
-**The static rules** (`roc/KavaRules.roc`) refuse a program before it is written: ordinary code that names a ghost or declares a ghost's name, a ghost that writes ordinary state, and a use of a variable after its hand-over that the block shows, or a hand-over on every pass of a loop.
+**The static rules** refuse a program before it is written. `roc/KavaRules.roc` refuses ordinary code that names a ghost or declares a ghost's name, a ghost that writes ordinary state, and a hand-over of a plain `const`. **The ownership rules** (`roc/KavaOwnership.roc`, whose header has them whole) are Swift's and Hylo's mutable value semantics, with no lifetimes, and run on the subset's parse of the program with its additions blanked out, every byte where it was, so the reader's facts land on the tree by line and column. A use of an owned value is a lend (a property or item read, a method that can't give the value back, an operator whose answer is new, a test, console.log, `lent`, and its own append, `s = s + e` or `s += e`), a hand-over (`let t = s`, `return s`, `[s]`, `o.k = s`, `own s`, a closure's capture), after which the variable is **spent**, or a refusal: `` `s` is owned, and this use would share it ``. A spent variable's use is refused on every path, the paths joined at an `if`'s merge, a loop's head, a `switch` and a `catch`: `` `xs` may be spent here: it was handed over at line 5 on a way that reaches here ``. An `inout` parameter is lent for change: changed in place, never given a new value (node wouldn't carry it back), handed over, shared or captured; an `inout a` argument is used nowhere else in its call. A call of a function the program declares is held to its parameters' holds. In counted mode an owned append is charged nothing past its loop's trip, since it appends in place, O(1) amortized: kava/tests/cost/owned.kava's owned builder holds O(n), and the same code on a plain string fails as the cliff.
 
 ## The tests
 
