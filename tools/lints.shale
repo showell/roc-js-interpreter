@@ -87,6 +87,9 @@ const HELD = {
   ["js/check_and_fix_group_stacking/long"] = 118,
   ["js/check_and_fix_group_stacking/wide string"] = 142,
   ["js-book/check_and_fix_group_stacking/long"] = 1,
+  -- x86/satrace/twin/SatTwin.roc's app header: basic-cli 0.22.0's URL,
+  -- rocsat's own platform, which no break can shorten.
+  ["x86/check_and_fix_group_stacking/wide string"] = 1,
   ["js/find_and_remove_extra_parentheses/paren_if"] = 1,
   ["js/find_and_remove_extra_parentheses/lambda_if"] = 1,
   ["js/check_how_failure_is_reported/optional_tag"] = 1,
