@@ -292,7 +292,7 @@ code_inlined = |known, { code, index, trying }| {
 								seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }),
 							)
 						} else {
-							match leaf_body(known, made) {
+							match leaf_body(known, { made, count }) {
 								Ok(body) => {
 									growth = body.instructions.len() + body.parameters
 									limit = if body.reached <= Inlining.always_leaf_instructions {
@@ -558,14 +558,18 @@ site_at = |known, { code, index, call, count }| {
 ## A leaf's body, placed from its own place 0: each instruction some way
 ## reaches, each captured number read as the number, each `return` a jump
 ## to the place after the body (and the last, which falls there, left out).
-## Not a leaf says which rule refused it.
-leaf_body : LoweringBasics.Known, U64 -> Try(Body, [NotLeaf(Refusal)])
-leaf_body = |known, made| {
+## Not a leaf says which rule refused it, a call of `count` arguments to a
+## callee of another count of parameters among them.
+leaf_body : LoweringBasics.Known, { made : U64, count : U64 } -> Try(Body, [NotLeaf(Refusal)])
+leaf_body = |known, { made, count }| {
 	code = known.program.codes.get(made) ?? crash "Inlining.leaf_body: a code"
 	refused = |outcome| Err(NotLeaf({ outcome, budget: NoBudget }))
 	parameters = match code.arguments {
-		Each(count) => count
+		Each(taken) => taken
 		Packed(_) => return refused(Missed(ArgumentsPacked))
+	}
+	if parameters != count {
+		return refused(Missed(ParameterCountDiffers))
 	}
 	numbers = KnownFunctions.constant_numbers(known, made)
 	if code.entry.any(
