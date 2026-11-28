@@ -36,10 +36,10 @@ Math :: [].{
 	instructions = |name, count| {
 		infinity = 1.0 / 0.0
 		if name == "min" {
-			return Ok(folded({ step: F64Min, empty: infinity, count }))
+			return Ok(fold_instructions({ step: F64Min, empty: infinity, count }))
 		}
 		if name == "max" {
-			return Ok(folded({ step: F64Max, empty: -infinity, count }))
+			return Ok(fold_instructions({ step: F64Max, empty: -infinity, count }))
 		}
 		match unary_methods.find_first(|each| each.name == name) {
 			Ok(found) if count == 1 => Ok(found.instructions)
@@ -61,8 +61,12 @@ unary_methods = [
 ]
 
 ## `step` folded over `count` numbers on the stack, or `empty` for none.
-folded : { step : Wasm.Instruction, empty : F64, count : U64 } -> List(Wasm.Instruction)
-folded = |{ step, empty, count }|
+fold_instructions : {
+	step : Wasm.Instruction,
+	empty : F64,
+	count : U64,
+} -> List(Wasm.Instruction)
+fold_instructions = |{ step, empty, count }|
 	if count == 0 {
 		[F64Const(empty)]
 	} else {

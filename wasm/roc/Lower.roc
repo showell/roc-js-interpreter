@@ -152,7 +152,12 @@ Low : {
 ## holds a function declaration for good, a box of the program's own code
 ## holding a top-level constant (`TopConstant`, by its slot there), or a box
 ## a closure captures, which isn't compiled.
-SlotUse : [Plain, Known(U64), Constant(U64), Captured]
+SlotUse : [
+	Plain,
+	Known(U64),
+	Constant(U64),
+	Captured,
+]
 
 ## A top-level variable of the program's own code that functions read and
 ## nothing changes: set once, by a `SetBoxed` before the code's first call
@@ -164,7 +169,7 @@ SlotUse : [Plain, Known(U64), Constant(U64), Captured]
 TopConstant : {
 	slot : U64,
 	kind : Kind,
-	value : [Literal(F64), Global(U64)],
+	read_as : [Literal(F64), Global(U64)],
 }
 
 ## What lowering a code needs to know of it.
@@ -302,8 +307,12 @@ program_module = |program| {
 	signatures = signatures_of(program, shared)?
 	constant_globals = top_constants.keep_oks(
 		|each|
-			match each.value {
-				Global(_) => Ok({ value_type: value_type(each.kind), mutability: Mutable, init: zero_of(each.kind) })
+			match each.read_as {
+				Global(_) => Ok({
+					value_type: value_type(each.kind),
+					mutability: Mutable,
+					init: zero_of(each.kind),
+				})
 				Literal(_) => Err(NoGlobal)
 			},
 	)
@@ -491,7 +500,13 @@ top_constants_of = |program, unknown| {
 	if candidates.is_empty() {
 		return []
 	}
-	guessed = candidates.map(|each| { slot: each.slot, kind: Number, value: Global(0) })
+	guessed = candidates.map(
+		|each| {
+			slot: each.slot,
+			kind: Number,
+			read_as: Global(0),
+		},
+	)
 	first = program.codes.map(
 		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
 	)
@@ -526,10 +541,18 @@ top_constants_of = |program, unknown| {
 		if is_value(kind) and kind != Boolean {
 			match each.literal {
 				Literal(x) => {
-					$found = $found.append({ slot: each.slot, kind, value: Literal(x) })
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Literal(x),
+					})
 				}
 				Computed => {
-					$found = $found.append({ slot: each.slot, kind, value: Global($global) })
+					$found = $found.append({
+						slot: each.slot,
+						kind,
+						read_as: Global($global),
+					})
 					$global = $global + 1
 				}
 			}
@@ -567,7 +590,10 @@ top_candidates = |program| {
 		}
 		match slot_written_by(instruction) {
 			Writes(slot) if slot < code.frame_size => {
-				$writes = item_set($writes, { index: slot, replacement: item_at($writes, slot) + 1 })
+				$writes = item_set(
+					$writes,
+					{ index: slot, replacement: item_at($writes, slot) + 1 },
+				)
 			}
 			_ => {}
 		}
@@ -595,15 +621,16 @@ top_candidates = |program| {
 	$sets.keep_if(
 		|each|
 			!declared.contains(each.slot)
-			and captured.contains(each.slot)
-			and item_at(writes, each.slot) == 1,
+				and captured.contains(each.slot)
+				and item_at(writes, each.slot) == 1,
 	)
 }
 
 ## The slot an instruction writes, if it writes one.
 slot_written_by : Bytecode.Op -> [Writes(U64), WritesNone]
 slot_written_by = |instruction| match instruction {
-	SetBoxed(slot) | SetLocal(slot) | StoreLocal(slot) | NewBox(slot) | CopyBox(slot) => Writes(slot)
+	SetBoxed(slot) | SetLocal(slot) | StoreLocal(slot) => Writes(slot)
+	NewBox(slot) | CopyBox(slot) => Writes(slot)
 	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
 	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
 	_ => WritesNone
@@ -656,7 +683,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 			{
 				index,
 				fuel: program.codes.len(),
-				top: shared.top_constants.map(|each| each.slot),
+				top_slots: shared.top_constants.map(|each| each.slot),
 			},
 		),
 		declared: declarations(code.ops).map(|each| each.place),
@@ -876,11 +903,16 @@ declarations = |instructions| {
 	$found
 }
 
-## How the code at `index` uses each slot, `top` the slots of the
+## How the code at `index` uses each slot, `top_slots` the slots of the
 ## program's own code that hold top-level constants. A captured box is
 ## followed to the code that made the closure, `fuel` codes deep at most.
-slot_uses : Bytecode.Program, { index : U64, fuel : U64, top : List(U64) } -> List(SlotUse)
-slot_uses = |program, { index, fuel, top }| {
+slot_uses : Bytecode.Program,
+{
+	index : U64,
+	fuel : U64,
+	top_slots : List(U64),
+} -> List(SlotUse)
+slot_uses = |program, { index, fuel, top_slots }| {
 	code = item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
@@ -889,7 +921,7 @@ slot_uses = |program, { index, fuel, top }| {
 		}
 	}
 	if index == program.main {
-		for slot in top {
+		for slot in top_slots {
 			if slot < code.frame_size {
 				$uses = item_set($uses, { index: slot, replacement: Constant(slot) })
 			}
@@ -899,7 +931,7 @@ slot_uses = |program, { index, fuel, top }| {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel, top })
+					found = captured_use(program, { index, capture, fuel, top_slots })
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -915,9 +947,9 @@ captured_use : Bytecode.Program,
 	index : U64,
 	capture : U64,
 	fuel : U64,
-	top : List(U64),
+	top_slots : List(U64),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel, top }| {
+captured_use = |program, { index, capture, fuel, top_slots }| {
 	if fuel == 0 {
 		return Captured
 	}
@@ -927,7 +959,14 @@ captured_use = |program, { index, capture, fuel, top }| {
 				MakeClosure({ code, captures, .. }) if code == index =>
 					return match captures.get(capture) {
 						Ok(slot) =>
-							match slot_uses(program, { index: maker, fuel: fuel - 1, top }).get(slot) {
+							match slot_uses(
+								program,
+								{
+									index: maker,
+									fuel: fuel - 1,
+									top_slots,
+								},
+							).get(slot) {
 								Ok(Known(made)) => Known(made)
 								Ok(Constant(held)) => Constant(held)
 								_ => Captured
@@ -1394,7 +1433,7 @@ slot_read = |context, { low, slot }| match slot_use(context, slot) {
 	Constant(_) if context.is_main => plain_read(low, slot)
 	Constant(held) => {
 		constant = top_constant(context, held)
-		code = match constant.value {
+		code = match constant.read_as {
 			Literal(x) => [F64Const(x)]
 			Global(index) => [GlobalGet(index)]
 		}
@@ -1422,7 +1461,7 @@ plain_read = |low, slot|
 top_constant : Context, U64 -> TopConstant
 top_constant = |context, slot|
 	context.top_constants.find_first(|each| each.slot == slot)
-	?? crash "Lower.top_constant: a constant's slot is one of top_constants"
+		?? crash "Lower.top_constant: a constant's slot is one of top_constants"
 
 ## How a code uses a slot it writes: a top-level constant is a plain
 ## variable in the program's own code, which sets it, and refused as a
@@ -1446,8 +1485,11 @@ slot_written = |context, { low, slot, keep }| {
 	written = variable_written(context, { low, slot, keep })?
 	match slot_use(context, slot) {
 		Constant(held) if context.is_main =>
-			match top_constant(context, held).value {
-				Global(index) => Ok({ ..written, out: written.out.concat([LocalGet(slot), GlobalSet(index)]) })
+			match top_constant(context, held).read_as {
+				Global(index) => Ok({
+					..written,
+					out: written.out.concat([LocalGet(slot), GlobalSet(index)]),
+				})
 				Literal(_) => Ok(written)
 			}
 		_ => Ok(written)
@@ -2364,8 +2406,8 @@ expect {
 expect {
 	src = "const A = 4; const B = A * 2; function f() { return A + B; } console.log(f());"
 	made = Lower.module_of(src) ?? crash "a module"
-	f = made.functions.first() ?? crash "a function"
-	reads = f.instructions.keep_if(
+	reader = made.functions.first() ?? crash "a function"
+	reads = reader.instructions.keep_if(
 		|each|
 			match each {
 				F64Const(x) => x == 4.0
@@ -2380,7 +2422,8 @@ expect {
 expect {
 	src = "console.log(Math.floor(2.5), Math.min(1, 2, 3), Math.fround(0.1));"
 	random = Lower.refusal_text("console.log(Math.random());")
-	Lower.refusal_text(src) == "compiled" and random.starts_with("refused: the method `Math.random` (")
+	wanted = "refused: the method `Math.random` ("
+	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
 # `undefined` held in a variable, here a declaration's with no value, is
