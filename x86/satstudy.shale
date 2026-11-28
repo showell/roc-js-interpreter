@@ -1,0 +1,330 @@
+-- budget: steps=2000000000 arena_bytes=2000000000 output_bytes=200000 kept_bytes=100000000
+-- x86/satstudy.shale: the SAT race's hottest functions read place by place,
+-- for x86/satrace/STUDY.md. It reads what `shale x86/cost.shale counted=1
+-- races=sat` left under the build mount (the race's executable, its copy
+-- with the data made `nop`s, and the counted run's x86.counts), so run that
+-- first, from the same tree; this script compiles nothing and runs no race.
+--
+--   shale x86/cost.shale counted=1 races=sat
+--   shale x86/satstudy.shale                 # functions 16, 13 and 21
+--   shale x86/satstudy.shale fs=16 top=40    # one function, its 40 hottest places
+--
+-- For each function: what its instructions ran, by kind (a call; the four
+-- spare registers saved before a call and reloaded after; another frame
+-- load or store; an untag, `shl`/`shr` by 16; a tag test, `shr` by 48 and
+-- a `cmp` with 0xfff.; a convert, `cvt..`; a jump; the rest), its calls by
+-- target with how often each ran, and its hottest places with the kinds
+-- of their instructions. Each function's listing, an instruction a line
+-- with its place and how often it ran, is written beside the executable
+-- (`sat-1.f<n>.listing.txt`), and its file named.
+
+use("./executables.shale")
+
+const WHO = "x86/satstudy.shale"
+const CODE_START = 4194424
+const WANT_OBJDUMP = "x86: the compiled race read back for its cost"
+const SPARES = "(r9|r10|r11|rbx)"
+
+function set_const(text, name, value)
+  local pattern = "\nconst " .. name .. " = [^;\n]+;"
+  if re_find(text, pattern) == nil then fail(WHO .. ": no line `const " .. name .. " = ...;` to set") end
+  return re_replace(text, pattern, "\nconst " .. name .. " = " .. value .. ";")
+end
+
+function unhex(s)
+  local digits = "0123456789abcdef"
+  local n = 0
+  for i = 1, #s do n = n * 16 + find(digits, sub(s, i, i)) - 1 end
+  return n
+end
+
+-- cost.shale's `instructions_of`: `{at, text}`, `at` from the code's start.
+function instructions_of(path)
+  local d = run({"objdump", "-D", "-b", "binary", "-mi386:x86-64", "-M", "intel", "--adjust-vma=0x400000", "--start-address=0x400078", real(path)}, {timeout_ms = 120000, whole = 200000000, want = WANT_OBJDUMP})
+  if d.code ~= 0 then fail(WHO .. ": objdump exited " .. d.code) end
+  local out = {}
+  for l in lines(d.out) do
+    local m = re_find(l, "^ *([0-9a-f]+):\t[0-9a-f ]+\t(.*)$")
+    if m ~= nil then push(out, {at = unhex(m.groups[1]) - CODE_START, text = trim(m.groups[2])}) end
+  end
+  return out
+end
+
+-- cost.shale's `count_map`, the points' offsets and the data's.
+function bounds_of(exe, text)
+  local made = driver_run(exe, text, "countmap")
+  if made.code ~= 0 then fail(WHO .. ": js-x86 countmap exited " .. made.code) end
+  local bounds = {}
+  local points = 0
+  for l in lines(made.out) do
+    local w = words(l)
+    if #w > 0 and w[1] == "point" then
+      points = points + 1
+      push(bounds, {at = tonumber(w[3]), k = tonumber(w[2]) + 1})
+    elseif #w > 0 and w[1] == "data" then
+      push(bounds, {at = tonumber(w[2]), k = 0})
+    end
+  end
+  sort(bounds, "at")
+  return {bounds = bounds, points = points}
+end
+
+function counts_of(file, n)
+  local r = run({"od", "-A", "n", "-v", "-t", "u8", real(file)}, {timeout_ms = 120000, whole = 100000000})
+  if r.code ~= 0 then fail(WHO .. ": od exited " .. r.code) end
+  local out = {}
+  for l in lines(r.out) do
+    for w in words(l) do push(out, tonumber(w)) end
+  end
+  if #out ~= n then fail(WHO .. ": " .. file .. " holds " .. #out .. " counts, not the map's " .. n .. ": run cost.shale counted=1 races=sat from this tree first") end
+  return out
+end
+
+-- The kind of one instruction, `n` its index: the call saves and restores
+-- are the spare registers' frame stores just before a call and loads just
+-- after it.
+function kind_of(ins, n)
+  local t = ins[n].text
+  if starts_with(t, "call") then return "call" end
+  if re_find(t, "^mov +QWORD PTR \\[rbp-0x[0-9a-f]+\\]," .. SPARES .. "$") ~= nil then
+    local m = n + 1
+    while m <= #ins and re_find(ins[m].text, "^mov +QWORD PTR \\[rbp-0x[0-9a-f]+\\]," .. SPARES .. "$") ~= nil do m = m + 1 end
+    if m <= #ins and starts_with(ins[m].text, "call") then return "call_save" end
+  end
+  if re_find(t, "^mov +" .. SPARES .. ",QWORD PTR \\[rbp-0x[0-9a-f]+\\]$") ~= nil then
+    local m = n - 1
+    while m >= 1 and re_find(ins[m].text, "^mov +" .. SPARES .. ",QWORD PTR \\[rbp-0x[0-9a-f]+\\]$") ~= nil do m = m - 1 end
+    if m >= 1 and starts_with(ins[m].text, "call") then return "call_restore" end
+  end
+  if find(t, "[rbp-") ~= nil then return "frame" end
+  if re_find(t, "^sh[lr] +[a-z0-9]+,0x10$") ~= nil then return "untag" end
+  if re_find(t, "^shr +[a-z0-9]+,0x30$") ~= nil or re_find(t, "^cmp +[a-z0-9]+,0xfff[0-9a-f]$") ~= nil then return "tag_test" end
+  if starts_with(t, "cvt") then return "convert" end
+  if starts_with(t, "j") then return "jump" end
+  return "other"
+end
+
+function values_share(part, whole)
+  if whole == 0 then return "-" end
+  local tenths = (part * 1000 + whole // 2) // whole
+  return (tenths // 10) .. "." .. (tenths % 10) .. "%"
+end
+
+-- The regions of the three functions, by their places' numbers (the
+-- bytecode's instructions, js-dump's places), each named by sat.js's lines.
+-- A function's prologue carries the place label before it (the last place
+-- of the function laid out before), so it counts as no region of its own.
+const REGIONS = {
+  f16 = {
+    {name = "entry 262-270", from = 0, to = 25},
+    {name = "outer head: p, p ^ 1, base, nw, pool 271-283", from = 26, to = 64},
+    {name = "inner loop's guard 284", from = 65, to = 65},
+    {name = "inner head i < nw 284", from = 66, to = 68},
+    {name = "blocker, c, value[blocker] 285-288", from = 70, to = 97},
+    {name = "keep the watch 289-291", from = 99, to = 124},
+    {name = "l0, l1, the swap, first's test 293-301", from = 125, to = 162},
+    {name = "keep with first 302-304", from = 164, to = 195},
+    {name = "end, the k loop 306-309", from = 196, to = 232},
+    {name = "a new watch, push_watch 310-314", from = 234, to = 261},
+    {name = "unit or conflict 316-319", from = 264, to = 293},
+    {name = "the conflict's drain 320-327", from = 295, to = 349},
+    {name = "the assignment 329-334", from = 351, to = 387},
+    {name = "the loop's generic copy", from = 388, to = 709},
+    {name = "inner loop's exit, st.wlen[p] = j 340", from = 710, to = 715},
+    {name = "exit 342-345", from = 716, to = 100000},
+  },
+  f13 = {
+    {name = "st.pool, st.wofs, st.wlen[lit], st.wcap[lit] 198-202", from = 0, to = 18},
+    {name = "growth 203-216", from = 19, to = 169},
+    {name = "j, pool[j], pool[j + 1], st.wlen[lit] 217-220", from = 170, to = 100000},
+  },
+  f21 = {
+    {name = "entry: fields, truncate, push 481-490", from = 0, to = 31},
+    {name = "outer loop: p, c, end 491-496", from = 32, to = 69},
+    {name = "inner loop's guard 497", from = 70, to = 70},
+    {name = "inner loop 497-512", from = 71, to = 216},
+    {name = "inner loop's exit 497", from = 217, to = 218},
+    {name = "the clearing and return 514-517", from = 219, to = 100000},
+  },
+}
+
+-- A double's arithmetic, its converts, its constants and its moves between
+-- the two kinds of register: what an `Integer` in a general register leaves out.
+const DOUBLE_OPS = "^(cvtsi2sd|cvttsd2si|ucomisd|jp |mulsd|addsd|movsd|movq +xmm|movq +r[a-z0-9]+,xmm|movabs rax,0x4000000000000000|movabs rax,0x3ff0000000000000)"
+const FRAME_LOAD_RAX = "^mov +rax,QWORD PTR \\[rbp-0x[0-9a-f]+\\]$"
+const FRAME_STORE_RAX = "^mov +QWORD PTR \\[rbp-0x[0-9a-f]+\\],rax$"
+
+const KINDS = {"call", "call_save", "call_restore", "frame", "untag", "tag_test", "convert", "jump", "other"}
+
+function main()
+  local fs = split(arg("fs", "16,13,21"), ",")
+  local top = arg("top", 25)
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local text = set_const(read("x86/satrace/sat.js"), "WORKLOAD", "\"small\"")
+  local dir = executables_dir() .. "/cost"
+  local path = dir .. "/sat-1"
+  local made = driver_run(exe, text, "labels")
+  if made.code ~= 0 then fail(WHO .. ": js-x86 labels exited " .. made.code) end
+  local labels = {}
+  local label_at = {}
+  for l in lines(made.out) do
+    local m = re_find(l, "^([0-9]+) (.+)$")
+    if m ~= nil then
+      push(labels, {at = tonumber(m.groups[1]), label = m.groups[2]})
+      if not has_key(label_at, m.groups[1]) or re_find(m.groups[2], "^(code_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then label_at[m.groups[1]] = m.groups[2] end
+    end
+  end
+  sort(labels, "at")
+  local shown = arg("labels", "")
+  if shown ~= "" then
+    -- `labels=code_2`: the labels so named that are not a place's, with their offsets;
+    -- `labels=@16221`: every label at that offset, in the driver's order.
+    for r in labels do
+      if starts_with(shown, "@") then
+        if "@" .. r.at == shown then print(r.at, r.label) end
+      elseif starts_with(r.label, shown) and re_find(r.label, "^code_[0-9]+_[0-9]+$") == nil then print(r.at, r.label) end
+    end
+    return nil
+  end
+  local map = bounds_of(exe, text)
+  local counts = counts_of(path .. ".counted/x86.counts", map.points)
+  local ins = instructions_of(path .. ".code")
+  -- Each instruction's block's count, its place and its function.
+  local runs = {}
+  local places = {}
+  local funcs = {}
+  local j = 0
+  local block = 0
+  local k = 0
+  local place = "(the start)"
+  local func = "(the start)"
+  for i in ins do
+    while j < #map.bounds and map.bounds[j + 1].at <= i.at do
+      j = j + 1
+      block = map.bounds[j].k
+    end
+    while k < #labels and labels[k + 1].at <= i.at do
+      k = k + 1
+      local lab = labels[k].label
+      if re_find(lab, "^(code_[0-9]+_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then place = lab end
+      -- A function whose code starts at `code_<n>_value` (one that reads
+      -- its arguments as values) has no `code_<n>` label: cost.shale counts
+      -- it in the function before it.
+      local fm = re_find(lab, "^(code_[0-9]+)_value$")
+      if fm ~= nil then func = fm.groups[1] end
+      if re_find(lab, "^(code_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then func = lab end
+    end
+    if block == 0 then push(runs, 0) else push(runs, counts[block]) end
+    push(places, place)
+    push(funcs, func)
+  end
+  if arg("routines", false) then
+    -- `routines=1`: each runtime routine that ran, how often it was entered
+    -- (its first instruction's count) and the instructions it ran.
+    local by = {}
+    local order = {}
+    for n = 1, #ins do
+      local pl = places[n]
+      if starts_with(pl, "runtime_") then
+        if not has_key(by, pl) then
+          by[pl] = {routine = pl, entries = runs[n], instructions = 0}
+          push(order, pl)
+        end
+        by[pl].instructions = by[pl].instructions + runs[n]
+      end
+    end
+    local rows = {}
+    for pl in order do if by[pl].instructions > 0 then push(rows, by[pl]) end end
+    sort(rows, "instructions", "desc")
+    print(table(slice(rows, 1, top), {"routine", "entries", "instructions"}))
+    return nil
+  end
+  for f in fs do
+    local name = "code_" .. f
+    local by_kind = {}
+    local calls = {}
+    local by_place = {}
+    local order = {}
+    local listing = {}
+    local total = 0
+    local doubles = 0
+    local copies = 0
+    local regions = get(REGIONS, "f" .. f, {})
+    local in_region = {}
+    local region_doubles = {}
+    for n = 1, #ins do
+      if funcs[n] == name then
+        local kind = kind_of(ins, n)
+        local c = runs[n]
+        total = total + c
+        incr(by_kind, kind, c)
+        if re_find(ins[n].text, DOUBLE_OPS) ~= nil then doubles = doubles + c end
+        -- A frame-to-frame copy: a load of rax from the frame, then its store to another place.
+        if n > 1 and re_find(ins[n].text, FRAME_STORE_RAX) ~= nil and re_find(ins[n - 1].text, FRAME_LOAD_RAX) ~= nil then copies = copies + 2 * c end
+        local pm = re_find(places[n], "^" .. name .. "_([0-9]+)$")
+        if pm ~= nil then
+          local at = tonumber(pm.groups[1])
+          for r in regions do
+            if at >= r.from and at <= r.to then
+              incr(in_region, r.name, c)
+              if re_find(ins[n].text, DOUBLE_OPS) ~= nil then incr(region_doubles, r.name, c) end
+            end
+          end
+        end
+        if kind == "call" then
+          local m = re_find(ins[n].text, "^call +0x([0-9a-f]+)")
+          local target = "?"
+          if m ~= nil then target = get(label_at, "" .. (unhex(m.groups[1]) - CODE_START), "?") end
+          incr(calls, target, c)
+        end
+        local p = places[n]
+        if not has_key(by_place, p) then
+          by_place[p] = {place = p, runs = c, instructions = 0}
+          for kk in KINDS do by_place[p][kk] = 0 end
+          push(order, p)
+        end
+        by_place[p].instructions = by_place[p].instructions + c
+        by_place[p][kind] = by_place[p][kind] + c
+        push(listing, p .. "\t" .. c .. "\t" .. kind .. "\t" .. ins[n].text)
+      end
+    end
+    replace(path .. ".f" .. f .. ".listing.txt", join(listing, "\n") .. "\n")
+    print("── " .. name .. ": " .. total .. " instructions run; listing in " .. real(path) .. ".f" .. f .. ".listing.txt")
+    local krows = {}
+    for kk in KINDS do push(krows, {kind = kk, instructions = get(by_kind, kk, 0), share = values_share(get(by_kind, kk, 0), total)}) end
+    print(table(krows, {"kind", "instructions", "share"}))
+    -- The field reads: the places FieldSlots guarded (each has a `_field_slow` label).
+    local fields = 0
+    local field_places = 0
+    for r in labels do
+      local fm = re_find(r.label, "^(" .. name .. "_[0-9]+)_field_slow$")
+      if fm ~= nil and has_key(by_place, fm.groups[1]) then
+        fields = fields + by_place[fm.groups[1]].instructions
+        field_places = field_places + 1
+      end
+    end
+    print(table({
+      {measure = "field reads (" .. field_places .. " places)", instructions = fields, share = values_share(fields, total)},
+      {measure = "frame-to-frame copies", instructions = copies, share = values_share(copies, total)},
+      {measure = "double operations", instructions = doubles, share = values_share(doubles, total)},
+    }, {"measure", "instructions", "share"}))
+    if #regions > 0 then
+      local rrows = {}
+      for r in regions do push(rrows, {region = r.name, instructions = get(in_region, r.name, 0), share = values_share(get(in_region, r.name, 0), total), double_ops = get(region_doubles, r.name, 0)}) end
+      print(table(rrows, {"region", "instructions", "share", "double_ops"}))
+    end
+    local crows = {}
+    for t in keys(calls) do push(crows, {target = t, calls = calls[t]}) end
+    sort(crows, "calls", "desc")
+    print(table(crows, {"target", "calls"}))
+    local prows = {}
+    for p in order do push(prows, by_place[p]) end
+    sort(prows, "instructions", "desc")
+    local cols = {"place", "runs", "instructions"}
+    for kk in KINDS do push(cols, kk) end
+    print(table(slice(prows, 1, top), cols))
+  end
+end
+
+
+main()
