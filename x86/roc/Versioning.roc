@@ -487,13 +487,14 @@ live_masks = |instructions, tracked| {
 			step = steps.get($at) ?? crash "Versioning.live_masks: a step"
 			var $after = 0
 			for next in step.next {
-				$after = U64.bitwise_or($after, $live.get(next) ?? 0)
+				mask = $live.get(next) ?? crash "Versioning.live_masks: a jump past the code's end"
+				$after = U64.bitwise_or($after, mask)
 			}
 			before = U64.bitwise_or(
 				step.reads,
 				U64.bitwise_and($after, U64.bitwise_xor(step.sets, all_slots)),
 			)
-			if before != ($live.get($at) ?? 0) {
+			if before != ($live.get($at) ?? crash "Versioning.live_masks: a place's mask") {
 				$live = $live.set($at, before) ?? crash "Versioning.live_masks: a place"
 				$changed = True
 			}
@@ -508,11 +509,16 @@ all_slots = 0xFFFF_FFFF_FFFF_FFFF
 
 ## Whether `slot` is live at `place` by the masks `live_masks` made for
 ## `tracked`: a slot it didn't track is taken to be.
-slot_live : List(U64), { tracked : List(U64), slot : U64, place : U64 } -> Bool
-slot_live = |live, { tracked, slot, place }|
+slot_live : List(U64),
+{
+	tracked : List(U64),
+	slot : U64,
+	place : U64,
+} -> Bool
+slot_live = |masks, { tracked, slot, place }|
 	match tracked.find_first_index(|one| one == slot) {
 		Ok(index) if index < 64 => {
-			mask = live.get(place) ?? 0
+			mask = masks.get(place) ?? crash "Versioning.slot_live: a place past the code's end"
 			U64.bitwise_and(mask, U64.shl_wrap(1, index.to_u8_wrap())) != 0
 		}
 		_ => True
@@ -529,8 +535,22 @@ slot_named = |instruction|
 		LoadLocal(slot) | PeekBoxed(slot) | SetBoxed(slot) | NewBox(slot) | CopyBox(slot) =>
 			{ reads: [slot], sets: [] }
 		LoadBoxed({ slot, name: _, at: _ }) => { reads: [slot], sets: [] }
-		StoreBoxed({ slot, name: _, kind: _, at: _ }) => { reads: [slot], sets: [] }
-		UpdateBoxed({ slot, name: _, kind: _, step: _ }) => { reads: [slot], sets: [] }
+		StoreBoxed(
+			{
+				slot,
+				name: _,
+				kind: _,
+				at: _,
+			},
+		) => { reads: [slot], sets: [] }
+		UpdateBoxed(
+			{
+				slot,
+				name: _,
+				kind: _,
+				step: _,
+			},
+		) => { reads: [slot], sets: [] }
 		AppendLocal({ slot, at: _ }) | UpdateLocal({ slot, step: _ }) => { reads: [slot], sets: [] }
 		IterNext({ slot, exit: _ }) => { reads: [slot], sets: [] }
 		MakeClosure({ code: _, captures, definition: _ }) => { reads: captures, sets: [] }
@@ -576,9 +596,18 @@ expect {
 		LoadLocal(0),
 		Return,
 	]
-	live = live_masks(code, [0, 1, 2, 3])
-	is_live = |slot, place| slot_live(live, { tracked: [0, 1, 2, 3], slot, place })
-	is_live(1, 0) and !is_live(2, 0) and is_live(0, 0) and is_live(1, 9) and !is_live(2, 9) and !is_live(3, 9)
+	masks = live_masks(code, [0, 1, 2, 3])
+	is_live = |slot, place| slot_live(
+		masks,
+		{
+			tracked: [0, 1, 2, 3],
+			slot,
+			place,
+		},
+	)
+	live_at_head = is_live(1, 0) and is_live(0, 0) and !is_live(2, 0)
+	live_past_exit = is_live(1, 9) and !is_live(2, 9) and !is_live(3, 9)
+	live_at_head and live_past_exit
 }
 
 expect {
@@ -597,15 +626,24 @@ expect {
 		LoadLocal(2),
 		Return,
 	]
-	live = live_masks(code, [2])
-	slot_live(live, { tracked: [2], slot: 2, place: 0 }) and slot_live(live, { tracked: [2], slot: 2, place: 8 })
+	masks = live_masks(code, [2])
+	is_live = |place| slot_live(masks, { tracked: [2], slot: 2, place })
+	is_live(0) and is_live(8)
 }
 
 expect {
 	# A slot it didn't track is live, and so is each past 64 tracked.
 	many = List.repeat(0, 65).map_with_index(|_, at| at)
-	live = live_masks([PushNumber(1), SetLocal(64), Return], many)
-	slot_live(live, { tracked: [], slot: 5, place: 0 }) and slot_live(live, { tracked: many, slot: 64, place: 1 })
+	masks = live_masks([PushNumber(1), SetLocal(64), Return], many)
+	untracked = slot_live(masks, { tracked: [], slot: 5, place: 0 })
+	untracked and slot_live(
+		masks,
+		{
+			tracked: many,
+			slot: 64,
+			place: 1,
+		},
+	)
 }
 
 ## The slots some `LoadLocal` of the instructions pushes a value that is
@@ -826,8 +864,8 @@ placed_code = |code, chosen_loops| {
 			$out = $out.append(moved_outside(code, { placement, old: $old_at }))
 			$old_at = $old_at + 1
 		}
-		live = live_masks(code.ops, loop.written)
-		is_live = |slot, place| slot_live(live, { tracked: loop.written, slot, place })
+		masks = live_masks(code.ops, loop.written)
+		is_live = |slot, place| slot_live(masks, { tracked: loop.written, slot, place })
 		guard_place = $out.len()
 		$out = $out.append(Jump(layout.generic - guard_place - 1))
 		$guards = $guards.insert(
@@ -839,7 +877,10 @@ placed_code = |code, chosen_loops| {
 					.keep_if(
 						|
 							(slot, _),
-						| !loop.checked.contains(slot) and !loop.arrays.contains(slot) and is_live(slot, loop.head),
+						| !loop.checked.contains(slot) and !loop.arrays.contains(slot) and is_live(
+							slot,
+							loop.head,
+						),
 					)
 					.map(|(slot, to)| { from: slot, to }),
 				generic: layout.generic,
@@ -869,7 +910,7 @@ placed_code = |code, chosen_loops| {
 				exit_place,
 				{
 					copies: copies_back.keep_if(|{ from: _, to }| is_live(to, target)),
-					dead: loop.written.drop_if(|slot| is_live(slot, target)),
+					dead_slots: loop.written.drop_if(|slot| is_live(slot, target)),
 				},
 			)
 		}

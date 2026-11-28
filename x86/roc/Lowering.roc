@@ -2719,7 +2719,7 @@ exit_items = |site, { state, exit, demoted, target, waiting }| {
 	}
 	copied = exit_copies_items({ state, copies, generic_integers })
 	var $slots = copied.state.slots
-	for slot in exit.dead {
+	for slot in exit.dead_slots {
 		$slots = $slots.set(slot, Unsure) ?? crash "Lowering.exit_items: a slot"
 	}
 	{
