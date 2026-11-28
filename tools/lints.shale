@@ -111,8 +111,12 @@ const HELD = {
   -- entry.
   ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 15,
   -- wasm/roc/Hello.roc's and wasm/roc/FibonacciRemainder.roc's `main!`, the same
-  -- finding as x86's.
+  -- finding as x86's (wasm/roc/WasmStructure.roc has an `app` header, whose
+  -- entry the recipe knows).
   ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 2,
+  -- wasm/roc/Structure.roc's IterNext, Bytecode.Op's own tag name, which
+  -- its match on the bytecode must spell as js/ does.
+  ["wasm/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 1,
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for

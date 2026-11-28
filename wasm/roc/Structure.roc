@@ -12,7 +12,7 @@
 ## - An edge to a block numbered no later than its source is a back edge,
 ##   and its target is a loop's head. **A back edge whose target doesn't
 ##   dominate its source makes the graph irreducible**, which this method
-##   can't place, and `structured` refuses it, naming the jump.
+##   can't place, and `structured_items` refuses it, naming the jump.
 ## - A block two or more forward edges reach is a merge. Each block's code
 ##   is placed inside its immediate dominator's: a `block` for each merge
 ##   the dominator immediately dominates, the latest merge outermost, ends
@@ -32,9 +32,10 @@
 ##
 ## Before the placement, a jump to a block that only jumps on (a `break`'s
 ## or a `continue`'s `Jump` alone) goes where that block goes, so no
-## `block` is made for a pad. After it, three tidyings: a `br` to the `block` whose end the code falls to
-## anyway is dropped, a `block` no `br` names any more is taken away, and an
-## `if` with an arm left empty is a `br_if` or an `if` of `i32.eqz`.
+## `block` is made for a pad. After it, three tidyings: a `br` to the
+## `block` whose end the code falls to anyway is dropped, a `block` no `br`
+## names any more is taken away, and an `if` with an arm left empty is a
+## `br_if` or an `if` of `i32.eqz`.
 ##
 ## What goes between the branches is out of this module's hands: each
 ## bytecode instruction that isn't a jump is a `Code` item naming its place,
@@ -49,29 +50,33 @@ import Wasm
 
 Structure :: [].{
 
-	## A piece of a structured body: a bytecode instruction by its place, a
+	## A structured body's item: a bytecode instruction by its place, a
 	## conditional jump's test by its place, or WebAssembly's own control.
-	Item := [Code(U64), Taken(U64), Wasm(Wasm.Instruction)]
-
-	## Why a function's code has no structure here: a jump that makes the
-	## graph irreducible (from the jump's place to its target's), a jump
-	## past the code, the code running off its end after a place, or an
-	## instruction the structure doesn't take yet.
-	Refusal : [
-		Irreducible({ from : U64, to : U64 }),
-		OutOfRange(U64),
-		FallsOffTheEnd(U64),
-		Unsupported({ at : U64, why : Str }),
+	Item := [
+		Code(U64),
+		Taken(U64),
+		Wasm(Wasm.Instruction),
 	]
 
-	## The structured body of a function's bytecode.
-	structured : List(Bytecode.Op) -> Try(List(Structure.Item), Structure.Refusal)
-	structured = |ops| {
-		cut = blocks_of(ops)?
+	## The structured body of a function's bytecode, or why it has none: a
+	## jump that makes the graph irreducible (from the jump's place to its
+	## target's), a jump past the code, the code running off its end after a
+	## place, or an instruction the structure doesn't take yet.
+	structured_items : List(Bytecode.Op) -> Try(
+		List(Structure.Item),
+		[
+			Irreducible({ from : U64, to : U64 }),
+			OutOfRange(U64),
+			FallsOffTheEnd(U64),
+			Unsupported({ at : U64, why : Str }),
+		],
+	)
+	structured_items = |instructions| {
+		cut = blocks_of(instructions)?
 		plan = plan_of(cut)?
-		tree = do_tree(plan, 0)
-		tidied = unbranched_blocks_flattened(simplified(elided(tree, Opens)))
-		Ok(lowered(tidied, []))
+		trees = dominated_trees(plan, 0)
+		tidied = unbranched_blocks_flattened(ifs_simplified(falls_elided(trees, Opens)))
+		Ok(items_lowered(tidied, []))
 	}
 
 	## A structured body as words, for the expects and for wasm-structure:
@@ -118,7 +123,7 @@ Structure :: [].{
 	## or the refusal's name: what the expects hold.
 	main_text : Str -> Str
 	main_text = |src| {
-		program = compiled(src)
+		program = program_compiled(src)
 		code_text(src, program.main)
 	}
 
@@ -126,24 +131,35 @@ Structure :: [].{
 	## spells it.
 	code_text : Str, U64 -> Str
 	code_text = |src, index| {
-		program = compiled(src)
+		program = program_compiled(src)
 		code = program.codes.get(index) ?? crash "Structure.code_text: a code the program has"
-		refusal_or_text(structured(code.ops))
+		refusal_or_text(structured_items(code.ops))
 	}
 
 	## A structured body's words, or its refusal's.
-	refusal_or_text : Try(List(Structure.Item), Structure.Refusal) -> Str
+	refusal_or_text : Try(
+		List(Structure.Item),
+		[
+			Irreducible({ from : U64, to : U64 }),
+			OutOfRange(U64),
+			FallsOffTheEnd(U64),
+			Unsupported({ at : U64, why : Str }),
+		],
+	) -> Str
 	refusal_or_text = |made| match made {
 		Ok(items) => text(items)
-		Err(Irreducible({ from, to })) => "irreducible: the jump at ${from.to_str()} to ${to.to_str()}"
+		Err(Irreducible({ from, to })) => {
+			jump = "the jump at ${from.to_str()}"
+			"irreducible: ${jump} to ${to.to_str()}"
+		}
 		Err(OutOfRange(at)) => "out of range: the jump at ${at.to_str()}"
 		Err(FallsOffTheEnd(at)) => "falls off the end after ${at.to_str()}"
 		Err(Unsupported({ at, why })) => "unsupported at ${at.to_str()}: ${why}"
 	}
 
-	## What `structured` builds before it lowers: branches name what they
-	## go to, a merge's `block` (`Follows`) or a head's `loop` (`Heads`),
-	## by the block's number, rather than by depth.
+	## What `structured_items` builds before it lowers: branches name what they go
+	## to, a merge's `block` (`Follows`) or a head's `loop` (`Heads`), by
+	## the block's number, rather than by depth.
 	Tree := [
 		Code(U64),
 		Taken(U64),
@@ -160,16 +176,35 @@ Structure :: [].{
 }
 
 ## How control leaves one instruction: to the next (`Plain`), by a jump to a
-## place (`Goto`), by a conditional jump to a place or the next (`Branch`),
-## or out of the function (`Stop`).
-Flow : [Plain, Goto(U64), Branch(U64), Stop]
+## place (`JumpTo`), by a conditional jump to a place or the next
+## (`Branch`), or out of the function (`Stop`).
+Flow : [
+	Plain,
+	JumpTo(U64),
+	Branch(U64),
+	Stop,
+]
 
 ## How control leaves a basic block, its targets by block number.
-Ending : [Goto(U64), Branch({ at : U64, taken : U64, fall : U64 }), Stop]
+Ending : [
+	JumpTo(U64),
+	Branch(
+		{
+			at : U64,
+			taken : U64,
+			fall : U64,
+		},
+	),
+	Stop,
+]
 
 ## The code cut into basic blocks, numbered by their first place: each
 ## block's `Code` places, how it ends, and its first place.
-Cut : { places : List(List(U64)), endings : List(Ending), starts : List(U64) }
+Cut : {
+	places : List(List(U64)),
+	endings : List(Ending),
+	starts : List(U64),
+}
 
 ## The blocks a path from the first reaches, renumbered in reverse
 ## postorder, and what the placement needs of each.
@@ -184,9 +219,22 @@ Plan : {
 	merges : List(List(U64)),
 }
 
+## The item at an index every caller knows is inside the list.
+item_at : List(item), U64 -> item
+item_at = |items, index| items.get(index) ?? crash "Structure.item_at: an index inside its list"
+
+## The list with the item at an index every caller knows is inside it set.
+item_set : List(item), { index : U64, replacement : item } -> List(item)
+item_set = |items, { index, replacement }|
+	items.set(index, replacement) ?? crash "Structure.item_set: an index inside its list"
+
 ## The place a forward jump of `count` at `at` lands on, inside the code.
-forward_target : U64, U64, U64 -> Try(U64, Structure.Refusal)
-forward_target = |at, count, size| {
+forward_target : {
+	at : U64,
+	count : U64,
+	size : U64,
+} -> Try(U64, _)
+forward_target = |{ at, count, size }| {
 	target = at + 1 + count
 	if target < size {
 		Ok(target)
@@ -196,49 +244,49 @@ forward_target = |at, count, size| {
 }
 
 ## How control leaves the instruction at `at`.
-flow_of : Bytecode.Op, U64, U64 -> Try(Flow, Structure.Refusal)
-flow_of = |op, at, size| match op {
-	Jump(count) => Ok(Goto(forward_target(at, count, size)?))
-	Loop(count) =>
-		if count <= at + 1 {
-			Ok(Goto(at + 1 - count))
-		} else {
-			Err(OutOfRange(at))
-		}
-	JumpIfFalse(count) => Ok(Branch(forward_target(at, count, size)?))
-	SkipIfFalsy(count) => Ok(Branch(forward_target(at, count, size)?))
-	SkipIfTruthy(count) => Ok(Branch(forward_target(at, count, size)?))
-	SkipIfDefined(count) => Ok(Branch(forward_target(at, count, size)?))
-	SkipIfNotUndefined(count) => Ok(Branch(forward_target(at, count, size)?))
-	JumpIfSame(count) => Ok(Branch(forward_target(at, count, size)?))
-	ShortIfNullish(count) => Ok(Branch(forward_target(at, count, size)?))
-	IterNext({ exit, .. }) => Ok(Branch(forward_target(at, exit, size)?))
-	EnterTry(_) => Err(Unsupported({ at, why: "a try's handler" }))
-	Return | Throw(_) | Finish | Rethrow => Ok(Stop)
-	_ => Ok(Plain)
+flow_of : Bytecode.Op, { at : U64, size : U64 } -> Try(Flow, _)
+flow_of = |instruction, { at, size }| {
+	forward = |count| forward_target({ at, count, size })
+	match instruction {
+		Jump(count) => Ok(JumpTo(forward(count)?))
+		Loop(count) =>
+			if count <= at + 1 {
+				Ok(JumpTo(at + 1 - count))
+			} else {
+				Err(OutOfRange(at))
+			}
+		JumpIfFalse(count) => Ok(Branch(forward(count)?))
+		SkipIfFalsy(count) => Ok(Branch(forward(count)?))
+		SkipIfTruthy(count) => Ok(Branch(forward(count)?))
+		SkipIfDefined(count) => Ok(Branch(forward(count)?))
+		SkipIfNotUndefined(count) => Ok(Branch(forward(count)?))
+		JumpIfSame(count) => Ok(Branch(forward(count)?))
+		ShortIfNullish(count) => Ok(Branch(forward(count)?))
+		IterNext({ exit, .. }) => Ok(Branch(forward(exit)?))
+		EnterTry(_) => Err(Unsupported({ at, why: "a try's handler" }))
+		Return | Throw(_) | Finish | Rethrow => Ok(Stop)
+		_ => Ok(Plain)
+	}
 }
 
 ## The code cut into basic blocks: one starts at the first place, at each
 ## jump's target, and after each jump and each instruction that stops.
-blocks_of : List(Bytecode.Op) -> Try(Cut, Structure.Refusal)
-blocks_of = |ops| {
-	size = ops.len()
+blocks_of : List(Bytecode.Op) -> Try(Cut, _)
+blocks_of = |instructions| {
+	size = instructions.len()
 	var $flows = List.with_capacity(size)
 	for at in 0..<size {
-		op = ops.get(at) ?? crash "Structure.blocks_of: an instruction"
-		$flows = $flows.append(flow_of(op, at, size)?)
+		$flows = $flows.append(flow_of(item_at(instructions, at), { at, size })?)
 	}
-	var $leads = List.repeat(False, size)
-	$leads = $leads.set(0, True) ?? $leads
+	var $leads = leaders_marked(List.repeat(False, size), 0)
 	for at in 0..<size {
-		match $flows.get(at) ?? crash "Structure.blocks_of: a flow" {
+		match item_at($flows, at) {
 			Plain => {}
-			Goto(target) | Branch(target) => {
-				$leads = led($leads, target)
-				$leads = led($leads, at + 1)
+			JumpTo(target) | Branch(target) => {
+				$leads = leaders_marked(leaders_marked($leads, target), at + 1)
 			}
 			Stop => {
-				$leads = led($leads, at + 1)
+				$leads = leaders_marked($leads, at + 1)
 			}
 		}
 	}
@@ -246,39 +294,43 @@ blocks_of = |ops| {
 	var $starts = []
 	var $block_at = List.with_capacity(size)
 	for at in 0..<size {
-		if $leads.get(at) ?? False {
+		if item_at($leads, at) {
 			$starts = $starts.append(at)
 		}
 		$block_at = $block_at.append($starts.len() - 1)
 	}
-	block_of = |place| $block_at.get(place) ?? crash "Structure.blocks_of: a place inside"
+	block_of = |place| item_at($block_at, place)
 	var $places = []
 	var $endings = []
 	for block in 0..<$starts.len() {
-		first = $starts.get(block) ?? crash "Structure.blocks_of: a start"
+		first = item_at($starts, block)
 		after = $starts.get(block + 1) ?? size
 		last = after - 1
 		var $codes = []
 		for at in first..<after {
-			match $flows.get(at) ?? crash "Structure.blocks_of: a flow" {
+			match item_at($flows, at) {
 				Plain | Stop => {
 					$codes = $codes.append(at)
 				}
-				Goto(_) | Branch(_) => {}
+				JumpTo(_) | Branch(_) => {}
 			}
 		}
-		ending = match $flows.get(last) ?? crash "Structure.blocks_of: a flow" {
-			Goto(target) => Goto(block_of(target))
+		ending = match item_at($flows, last) {
+			JumpTo(target) => JumpTo(block_of(target))
 			Branch(target) =>
 				if after < size {
-					Branch({ at: last, taken: block_of(target), fall: block_of(after) })
+					Branch({
+						at: last,
+						taken: block_of(target),
+						fall: block_of(after),
+					})
 				} else {
 					return Err(FallsOffTheEnd(last))
 				}
 			Stop => Stop
 			Plain =>
 				if after < size {
-					Goto(block_of(after))
+					JumpTo(block_of(after))
 				} else {
 					return Err(FallsOffTheEnd(last))
 				}
@@ -287,14 +339,25 @@ blocks_of = |ops| {
 		$endings = $endings.append(ending)
 	}
 	pads = { places: $places, endings: $endings }
-	threaded = $endings.map(
-		|ending| match ending {
-			Goto(target) => Goto(past_pads(pads, target))
-			Branch({ at, taken, fall }) => Branch({ at, taken: past_pads(pads, taken), fall: past_pads(pads, fall) })
-			Stop => Stop
-		},
-	)
-	Ok({ places: $places, endings: threaded, starts: $starts })
+	threaded = $endings.map(|ending| ending_past_pads(pads, ending))
+	Ok({
+		places: $places,
+		endings: threaded,
+		starts: $starts,
+	})
+}
+
+## An ending with each target taken past the pads.
+ending_past_pads : { places : List(List(U64)), endings : List(Ending) }, Ending -> Ending
+ending_past_pads = |pads, ending| match ending {
+	JumpTo(target) => JumpTo(past_pads(pads, target))
+	Branch({ at, taken, fall }) =>
+		Branch({
+			at,
+			taken: past_pads(pads, taken),
+			fall: past_pads(pads, fall),
+		})
+	Stop => Stop
 }
 
 ## Where a jump to `block` ends up past the blocks that only jump on (a
@@ -304,8 +367,8 @@ past_pads : { places : List(List(U64)), endings : List(Ending) }, U64 -> U64
 past_pads = |{ places, endings }, block| {
 	var $at = block
 	for _ in 0..<endings.len() {
-		match (places.get($at) ?? [], endings.get($at) ?? Stop) {
-			([], Goto(next)) if next != $at => {
+		match (item_at(places, $at), item_at(endings, $at)) {
+			([], JumpTo(next)) if next != $at => {
 				$at = next
 			}
 			_ => return $at
@@ -314,97 +377,114 @@ past_pads = |{ places, endings }, block| {
 	$at
 }
 
-## The leaders with the place at `at` one, when it is inside the code.
-led : List(Bool), U64 -> List(Bool)
-led = |leads, at| leads.set(at, True) ?? leads
+## The leaders with the place at `at` one, when it is inside the code (the
+## place after the last instruction is none).
+leaders_marked : List(Bool), U64 -> List(Bool)
+leaders_marked = |leads, at|
+	if at < leads.len() {
+		item_set(leads, { index: at, replacement: True })
+	} else {
+		leads
+	}
 
 ## A block's successors, in the order its ending names them.
 successors_of : Ending -> List(U64)
 successors_of = |ending| match ending {
-	Goto(target) => [target]
+	JumpTo(target) => [target]
 	Branch({ taken, fall, .. }) => [taken, fall]
 	Stop => []
 }
 
-## Ending's targets renumbered.
-renumbered : Ending, List(U64) -> Ending
-renumbered = |ending, number| {
-	of = |block| number.get(block) ?? crash "Structure.renumbered: a reached block"
-	match ending {
-		Goto(target) => Goto(of(target))
-		Branch({ at, taken, fall }) => Branch({ at, taken: of(taken), fall: of(fall) })
-		Stop => Stop
-	}
+## An ending's targets renumbered.
+ending_renumbered : Ending, List(U64) -> Ending
+ending_renumbered = |ending, numbers| match ending {
+	JumpTo(target) => JumpTo(item_at(numbers, target))
+	Branch({ at, taken, fall }) =>
+		Branch({
+			at,
+			taken: item_at(numbers, taken),
+			fall: item_at(numbers, fall),
+		})
+	Stop => Stop
 }
 
 ## The blocks a depth-first walk from `block` finishes, in the order it
 ## finishes them, after those already walked.
-postorder : List(List(U64)), U64, { seen : List(Bool), order : List(U64) } -> { seen : List(Bool), order : List(U64) }
-postorder = |successors, block, walked| {
-	var $now = { ..walked, seen: walked.seen.set(block, True) ?? walked.seen }
-	for next in successors.get(block) ?? [] {
-		if !($now.seen.get(next) ?? True) {
-			$now = postorder(successors, next, $now)
+postorder : { successors : List(List(U64)), block : U64 }, Walk -> Walk
+postorder = |{ successors, block }, walked| {
+	var $now = { ..walked, seen: item_set(walked.seen, { index: block, replacement: True }) }
+	for next in item_at(successors, block) {
+		if !item_at($now.seen, next) {
+			$now = postorder({ successors, block: next }, $now)
 		}
 	}
-	{ ..$now, order: $now.order.append(block) }
+	{ ..$now, finished_blocks: $now.finished_blocks.append(block) }
 }
+
+## A depth-first walk so far: the blocks it has seen, and those it has
+## finished, in order.
+Walk : { seen : List(Bool), finished_blocks : List(U64) }
 
 ## The placement of the reached blocks: their order, dominators, loops,
 ## merges, and which blocks go inside or after which.
-plan_of : Cut -> Try(Plan, Structure.Refusal)
+plan_of : Cut -> Try(Plan, _)
 plan_of = |cut| {
 	count = cut.endings.len()
-	walked = postorder(cut.endings.map(successors_of), 0, { seen: List.repeat(False, count), order: [] })
-	reached = walked.order.len()
+	walked = postorder(
+		{ successors: cut.endings.map(successors_of), block: 0 },
+		{ seen: List.repeat(False, count), finished_blocks: [] },
+	)
+	reached = walked.finished_blocks.len()
 	# A block's number in reverse postorder, `count` for one unreached.
-	var $number = List.repeat(count, count)
-	for i in 0..<reached {
-		block = walked.order.get(reached - 1 - i) ?? crash "Structure.plan_of: a walked block"
-		$number = $number.set(block, i) ?? $number
+	var $numbers = List.repeat(count, count)
+	for number in 0..<reached {
+		block = item_at(walked.finished_blocks, reached - 1 - number)
+		$numbers = item_set($numbers, { index: block, replacement: number })
 	}
 	var $places = []
 	var $endings = []
 	var $starts = []
-	for i in 0..<reached {
-		block = walked.order.get(reached - 1 - i) ?? crash "Structure.plan_of: a walked block"
-		$places = $places.append(cut.places.get(block) ?? [])
-		$endings = $endings.append(renumbered(cut.endings.get(block) ?? Stop, $number))
-		$starts = $starts.append(cut.starts.get(block) ?? 0)
+	for number in 0..<reached {
+		block = item_at(walked.finished_blocks, reached - 1 - number)
+		$places = $places.append(item_at(cut.places, block))
+		$endings = $endings.append(ending_renumbered(item_at(cut.endings, block), $numbers))
+		$starts = $starts.append(item_at(cut.starts, block))
 	}
 	var $predecessors = List.repeat([], reached)
 	for from in 0..<reached {
-		for to in successors_of($endings.get(from) ?? Stop) {
-			$predecessors = $predecessors.set(to, ($predecessors.get(to) ?? []).append(from)) ?? $predecessors
+		for to in successors_of(item_at($endings, from)) {
+			grown = item_at($predecessors, to).append(from)
+			$predecessors = item_set($predecessors, { index: to, replacement: grown })
 		}
 	}
-	idom = dominators($predecessors)
+	dominators = immediate_dominators_of($predecessors)
 	# The back edges, each checked, and each block's forward edges in.
 	var $heads = List.repeat(False, reached)
 	var $forward_in = List.repeat(0, reached)
 	for to in 0..<reached {
-		for from in $predecessors.get(to) ?? [] {
+		for from in item_at($predecessors, to) {
 			if to <= from {
-				if !dominates(idom, to, from) {
-					jump = match $endings.get(from) ?? Stop {
+				if !dominates(dominators, { head: to, block: from }) {
+					jump = match item_at($endings, from) {
 						Branch({ at, .. }) => at
-						_ => last_place($places.get(from) ?? [], $starts.get(from) ?? 0)
+						_ => last_place(item_at($places, from), item_at($starts, from))
 					}
-					return Err(Irreducible({ from: jump, to: $starts.get(to) ?? 0 }))
+					return Err(Irreducible({ from: jump, to: item_at($starts, to) }))
 				}
-				$heads = $heads.set(to, True) ?? $heads
+				$heads = item_set($heads, { index: to, replacement: True })
 			} else {
-				$forward_in = $forward_in.set(to, ($forward_in.get(to) ?? 0) + 1) ?? $forward_in
+				more = item_at($forward_in, to) + 1
+				$forward_in = item_set($forward_in, { index: to, replacement: more })
 			}
 		}
 	}
 	var $loops = []
 	for head in 0..<reached {
-		if $heads.get(head) ?? False {
+		if item_at($heads, head) {
 			var $members = Set.empty().insert(head)
-			for from in $predecessors.get(head) ?? [] {
+			for from in item_at($predecessors, head) {
 				if head <= from {
-					$members = gathered($predecessors, from, $members)
+					$members = members_gathered($predecessors, { block: from, members: $members })
 				}
 			}
 			$loops = $loops.append({ head, members: $members })
@@ -416,22 +496,34 @@ plan_of = |cut| {
 	var $exits = List.repeat([], reached)
 	var $merges = List.repeat([], reached)
 	for block in 1..<reached {
-		parent = idom.get(block) ?? 0
-		left = $loops.keep_if(|l| l.members.contains(parent) and !l.members.contains(block)).first()
-		merge = ($forward_in.get(block) ?? 0) >= 2
+		parent = item_at(dominators, block)
+		left_loops = $loops.keep_if(
+			|each| each.members.contains(parent) and !each.members.contains(block),
+		)
+		left = left_loops.first()
+		merge = item_at($forward_in, block) >= 2
 		match left {
 			Ok({ head, .. }) => {
-				$followers = $followers.set(block, True) ?? $followers
-				$exits = $exits.set(head, [block].concat($exits.get(head) ?? [])) ?? $exits
+				$followers = item_set($followers, { index: block, replacement: True })
+				placed = [block].concat(item_at($exits, head))
+				$exits = item_set($exits, { index: head, replacement: placed })
 			}
 			Err(_) =>
 				if merge {
-					$followers = $followers.set(block, True) ?? $followers
-					$merges = $merges.set(parent, [block].concat($merges.get(parent) ?? [])) ?? $merges
+					$followers = item_set($followers, { index: block, replacement: True })
+					placed = [block].concat(item_at($merges, parent))
+					$merges = item_set($merges, { index: parent, replacement: placed })
 				}
 		}
 	}
-	Ok({ places: $places, endings: $endings, heads: $heads, followers: $followers, exits: $exits, merges: $merges })
+	Ok({
+		places: $places,
+		endings: $endings,
+		heads: $heads,
+		followers: $followers,
+		exits: $exits,
+		merges: $merges,
+	})
 }
 
 ## The place of a block's last instruction, for a refusal: a jump has no
@@ -445,14 +537,14 @@ last_place = |places, start| match places.last() {
 ## The members of a loop with `block` and the blocks that reach it without
 ## passing a member already there; the head is in from the start, so the
 ## walk stops there.
-gathered : List(List(U64)), U64, Set(U64) -> Set(U64)
-gathered = |predecessors, block, members| {
+members_gathered : List(List(U64)), { block : U64, members : Set(U64) } -> Set(U64)
+members_gathered = |predecessors, { block, members }| {
 	if members.contains(block) {
 		members
 	} else {
 		var $now = members.insert(block)
-		for from in predecessors.get(block) ?? [] {
-			$now = gathered(predecessors, from, $now)
+		for from in item_at(predecessors, block) {
+			$now = members_gathered(predecessors, { block: from, members: $now })
 		}
 		$now
 	}
@@ -461,102 +553,119 @@ gathered = |predecessors, block, members| {
 ## Each block's immediate dominator, the blocks numbered in reverse
 ## postorder and the first its own: Cooper, Harvey and Kennedy's iteration,
 ## until a pass changes nothing.
-dominators : List(List(U64)) -> List(U64)
-dominators = |predecessors| {
+immediate_dominators_of : List(List(U64)) -> List(U64)
+immediate_dominators_of = |predecessors| {
 	count = predecessors.len()
-	var $idom = List.repeat(count, count).set(0, 0) ?? []
+	var $known = item_set(List.repeat(count, count), { index: 0, replacement: 0 })
 	for _ in 0..<(count + 1) {
 		var $changed = False
 		for block in 1..<count {
 			var $found = count
-			for from in predecessors.get(block) ?? [] {
-				if ($idom.get(from) ?? count) != count {
+			for from in item_at(predecessors, block) {
+				if item_at($known, from) != count {
 					$found = if $found == count {
 						from
 					} else {
-						common_dominator($idom, from, $found)
+						common_dominator($known, { one: from, other: $found })
 					}
 				}
 			}
-			if $found != ($idom.get(block) ?? count) {
-				$idom = $idom.set(block, $found) ?? $idom
+			if $found != item_at($known, block) {
+				$known = item_set($known, { index: block, replacement: $found })
 				$changed = True
 			}
 		}
 		if !$changed {
-			return $idom
+			return $known
 		}
 	}
-	$idom
+	$known
 }
 
 ## The nearest block that dominates both: each walks up its dominators
 ## until they meet, the later-numbered first.
-common_dominator : List(U64), U64, U64 -> U64
-common_dominator = |idom, a, b|
-	if a == b {
-		a
-	} else if a > b {
-		common_dominator(idom, idom.get(a) ?? 0, b)
+common_dominator : List(U64), { one : U64, other : U64 } -> U64
+common_dominator = |dominators, { one, other }|
+	if one == other {
+		one
+	} else if one > other {
+		common_dominator(dominators, { one: item_at(dominators, one), other })
 	} else {
-		common_dominator(idom, a, idom.get(b) ?? 0)
+		common_dominator(dominators, { one, other: item_at(dominators, other) })
 	}
 
 ## Whether `head` dominates `block`: it is on the way up `block`'s
 ## dominators.
-dominates : List(U64), U64, U64 -> Bool
-dominates = |idom, head, block|
+dominates : List(U64), { head : U64, block : U64 } -> Bool
+dominates = |dominators, { head, block }|
 	if block == head {
 		True
 	} else if block == 0 {
 		False
 	} else {
-		dominates(idom, head, idom.get(block) ?? 0)
+		dominates(dominators, { head, block: item_at(dominators, block) })
 	}
 
 ## A block's code with what it dominates placed inside: Ramsey's `doTree`,
 ## with the loop's exits after its `loop`.
-do_tree : Plan, U64 -> List(Structure.Tree)
-do_tree = |plan, block| {
-	inside = within_blocks(plan, plan.merges.get(block) ?? [], node_code(plan, block))
-	if plan.heads.get(block) ?? False {
-		within_blocks(plan, plan.exits.get(block) ?? [], [Loop(block, inside)])
+dominated_trees : Plan, U64 -> List(Structure.Tree)
+dominated_trees = |plan, block| {
+	inside_trees = trees_in_blocks(
+		plan,
+		{ followers: item_at(plan.merges, block), inside_trees: own_trees(plan, block) },
+	)
+	if item_at(plan.heads, block) {
+		trees_in_blocks(
+			plan,
+			{ followers: item_at(plan.exits, block), inside_trees: [Loop(block, inside_trees)] },
+		)
 	} else {
-		inside
+		inside_trees
 	}
 }
 
-## `inside` in a `block` for each follower, the latest outermost, each
+## The trees inside a `block` for each follower, the latest outermost, each
 ## follower's code right after its `block` ends.
-within_blocks : Plan, List(U64), List(Structure.Tree) -> List(Structure.Tree)
-within_blocks = |plan, followers, inside| match followers.first() {
-	Err(_) => inside
-	Ok(follower) => [Block(follower, within_blocks(plan, followers.drop_first(1), inside))].concat(do_tree(plan, follower))
+trees_in_blocks : Plan,
+{
+	followers : List(U64),
+	inside_trees : List(Structure.Tree),
+} -> List(Structure.Tree)
+trees_in_blocks = |plan, { followers, inside_trees }| match followers.first() {
+	Err(_) => inside_trees
+	Ok(follower) => {
+		rest = trees_in_blocks(plan, { followers: followers.drop_first(1), inside_trees })
+		[Block(follower, rest)].concat(dominated_trees(plan, follower))
+	}
 }
 
 ## A block's own code and its ending: an `if` for a conditional jump, a
 ## branch for each edge.
-node_code : Plan, U64 -> List(Structure.Tree)
-node_code = |plan, block| {
-	own = (plan.places.get(block) ?? []).map(|at| Code(at))
-	ending = match plan.endings.get(block) ?? Stop {
-		Goto(target) => branch(plan, block, target)
-		Branch({ at, taken, fall }) => [Taken(at), If(branch(plan, block, taken), branch(plan, block, fall))]
+own_trees : Plan, U64 -> List(Structure.Tree)
+own_trees = |plan, block| {
+	codes = item_at(plan.places, block).map(|at| Code(at))
+	ending = match item_at(plan.endings, block) {
+		JumpTo(target) => edge_trees(plan, { from: block, to: target })
+		Branch({ at, taken, fall }) => {
+			taken_trees = edge_trees(plan, { from: block, to: taken })
+			fall_trees = edge_trees(plan, { from: block, to: fall })
+			[Taken(at), If(taken_trees, fall_trees)]
+		}
 		Stop => []
 	}
-	own.concat(ending)
+	codes.concat(ending)
 }
 
 ## An edge from `from` to `to`: a `br` back to a loop, a `br` out to a
 ## follower, or the target's code in place.
-branch : Plan, U64, U64 -> List(Structure.Tree)
-branch = |plan, from, to|
+edge_trees : Plan, { from : U64, to : U64 } -> List(Structure.Tree)
+edge_trees = |plan, { from, to }|
 	if to <= from {
 		[Br(Heads(to))]
-	} else if plan.followers.get(to) ?? False {
+	} else if item_at(plan.followers, to) {
 		[Br(Follows(to))]
 	} else {
-		do_tree(plan, to)
+		dominated_trees(plan, to)
 	}
 
 ## Where the end of a piece of code goes: out of the `block` of a follower,
@@ -564,37 +673,37 @@ branch = |plan, from, to|
 Fall : [Falls(U64), Opens]
 
 ## The code with each `br` dropped that goes where the code falls anyway.
-elided : List(Structure.Tree), Fall -> List(Structure.Tree)
-elided = |items, fall| {
+falls_elided : List(Structure.Tree), Fall -> List(Structure.Tree)
+falls_elided = |trees, fall| {
 	var $kept = []
-	for at in 0..<items.len() {
-		item = items.get(at) ?? crash "Structure.elided: an item"
-		here = if at + 1 == items.len() {
+	for at in 0..<trees.len() {
+		tree = item_at(trees, at)
+		here = if at + 1 == trees.len() {
 			fall
 		} else {
 			Opens
 		}
-		match item {
+		match tree {
 			Br(Follows(follower)) => {
 				dropped = match here {
 					Falls(to) => to == follower
 					Opens => False
 				}
 				if !dropped {
-					$kept = $kept.append(item)
+					$kept = $kept.append(tree)
 				}
 			}
 			Block(follower, body) => {
-				$kept = $kept.append(Block(follower, elided(body, Falls(follower))))
+				$kept = $kept.append(Block(follower, falls_elided(body, Falls(follower))))
 			}
 			Loop(head, body) => {
-				$kept = $kept.append(Loop(head, elided(body, here)))
+				$kept = $kept.append(Loop(head, falls_elided(body, here)))
 			}
 			If(taken, fallen) => {
-				$kept = $kept.append(If(elided(taken, here), elided(fallen, here)))
+				$kept = $kept.append(If(falls_elided(taken, here), falls_elided(fallen, here)))
 			}
 			_ => {
-				$kept = $kept.append(item)
+				$kept = $kept.append(tree)
 			}
 		}
 	}
@@ -605,22 +714,22 @@ elided = |items, fall| {
 ## only branches a `br_if`, the other arm after it (a `br_if` not taken
 ## goes on), nothing in either arm a `drop` of its test, and nothing when
 ## the test holds an `if` of `i32.eqz`.
-simplified : List(Structure.Tree) -> List(Structure.Tree)
-simplified = |items| {
+ifs_simplified : List(Structure.Tree) -> List(Structure.Tree)
+ifs_simplified = |trees| {
 	var $kept = []
-	for item in items {
-		match item {
+	for tree in trees {
+		match tree {
 			Block(follower, body) => {
-				$kept = $kept.append(Block(follower, simplified(body)))
+				$kept = $kept.append(Block(follower, ifs_simplified(body)))
 			}
 			Loop(head, body) => {
-				$kept = $kept.append(Loop(head, simplified(body)))
+				$kept = $kept.append(Loop(head, ifs_simplified(body)))
 			}
 			If(taken, fallen) => {
-				$kept = $kept.concat(if_of(simplified(taken), simplified(fallen)))
+				$kept = $kept.concat(if_of(ifs_simplified(taken), ifs_simplified(fallen)))
 			}
 			_ => {
-				$kept = $kept.append(item)
+				$kept = $kept.append(tree)
 			}
 		}
 	}
@@ -644,14 +753,14 @@ if_of = |taken, fallen|
 	}
 
 ## The labels some `br` or `br_if` names.
-branched : List(Structure.Tree), Set(Structure.Label) -> Set(Structure.Label)
-branched = |items, named| {
+branch_labels : List(Structure.Tree), Set(Structure.Label) -> Set(Structure.Label)
+branch_labels = |trees, named| {
 	var $now = named
-	for item in items {
-		$now = match item {
+	for tree in trees {
+		$now = match tree {
 			Br(label) | BrIf(label) => $now.insert(label)
-			Block(_, body) | Loop(_, body) => branched(body, $now)
-			If(taken, fallen) => branched(fallen, branched(taken, $now))
+			Block(_, body) | Loop(_, body) => branch_labels(body, $now)
+			If(taken, fallen) => branch_labels(fallen, branch_labels(taken, $now))
 			_ => $now
 		}
 	}
@@ -660,72 +769,84 @@ branched = |items, named| {
 
 ## The code with each `block` no branch names taken away, its code kept.
 unbranched_blocks_flattened : List(Structure.Tree) -> List(Structure.Tree)
-unbranched_blocks_flattened = |items| flattened(items, branched(items, Set.empty()))
+unbranched_blocks_flattened = |trees| blocks_flattened(trees, branch_labels(trees, Set.empty()))
 
-flattened : List(Structure.Tree), Set(Structure.Label) -> List(Structure.Tree)
-flattened = |items, named| {
+## The code with each `block` whose label isn't in `named` taken away.
+blocks_flattened : List(Structure.Tree), Set(Structure.Label) -> List(Structure.Tree)
+blocks_flattened = |trees, named| {
 	var $kept = []
-	for item in items {
-		match item {
+	for tree in trees {
+		match tree {
 			Block(follower, body) =>
 				if named.contains(Follows(follower)) {
-					$kept = $kept.append(Block(follower, flattened(body, named)))
+					$kept = $kept.append(Block(follower, blocks_flattened(body, named)))
 				} else {
-					$kept = $kept.concat(flattened(body, named))
+					$kept = $kept.concat(blocks_flattened(body, named))
 				}
 			Loop(head, body) => {
-				$kept = $kept.append(Loop(head, flattened(body, named)))
+				$kept = $kept.append(Loop(head, blocks_flattened(body, named)))
 			}
 			If(taken, fallen) => {
-				$kept = $kept.append(If(flattened(taken, named), flattened(fallen, named)))
+				taken_trees = blocks_flattened(taken, named)
+				$kept = $kept.append(If(taken_trees, blocks_flattened(fallen, named)))
 			}
 			_ => {
-				$kept = $kept.append(item)
+				$kept = $kept.append(tree)
 			}
 		}
 	}
 	$kept
 }
 
-## What encloses a piece of code, innermost last: a labelled `block` or
-## `loop`, or an `if`'s arm, which a branch counts but never names.
-Around : [Labelled(Structure.Label), Arm]
+## What encloses a piece of code: a labelled `block` or `loop`, or an
+## `if`'s arm, which a branch counts but never names.
+Enclosure : [Labelled(Structure.Label), Arm]
 
-## The tree as items, each branch's label its depth.
-lowered : List(Structure.Tree), List(Around) -> List(Structure.Item)
-lowered = |items, around| {
+## The trees as items, each branch's label its depth; `enclosures` is what
+## encloses them, innermost last.
+items_lowered : List(Structure.Tree), List(Enclosure) -> List(Structure.Item)
+items_lowered = |trees, enclosures| {
 	var $out = []
-	for item in items {
-		$out = $out.concat(
-			match item {
-				Code(at) => [Code(at)]
-				Taken(at) => [Taken(at)]
-				Eqz => [Wasm(I32Eqz)]
-				Dropped => [Wasm(Drop)]
-				Block(follower, body) => [Wasm(Block(Empty))].concat(lowered(body, around.append(Labelled(Follows(follower))))).append(Wasm(End))
-				Loop(head, body) => [Wasm(Loop(Empty))].concat(lowered(body, around.append(Labelled(Heads(head))))).append(Wasm(End))
-				If(taken, fallen) => {
-					arms = if fallen.is_empty() {
-						lowered(taken, around.append(Arm))
-					} else {
-						lowered(taken, around.append(Arm)).append(Wasm(Else)).concat(lowered(fallen, around.append(Arm)))
-					}
-					[Wasm(If(Empty))].concat(arms).append(Wasm(End))
-				}
-				Br(label) => [Wasm(Br(depth_of(around, label)))]
-				BrIf(label) => [Wasm(BrIf(depth_of(around, label)))]
-			},
-		)
+	for tree in trees {
+		$out = $out.concat(tree_items(tree, enclosures))
 	}
 	$out
 }
 
+## One tree as items, inside `enclosures`.
+tree_items : Structure.Tree, List(Enclosure) -> List(Structure.Item)
+tree_items = |tree, enclosures| match tree {
+	Code(at) => [Code(at)]
+	Taken(at) => [Taken(at)]
+	Eqz => [Wasm(I32Eqz)]
+	Dropped => [Wasm(Drop)]
+	Block(follower, body) => {
+		inner = items_lowered(body, enclosures.append(Labelled(Follows(follower))))
+		[Wasm(Block(Empty))].concat(inner).append(Wasm(End))
+	}
+	Loop(head, body) => {
+		inner = items_lowered(body, enclosures.append(Labelled(Heads(head))))
+		[Wasm(Loop(Empty))].concat(inner).append(Wasm(End))
+	}
+	If(taken, fallen) => {
+		taken_items = items_lowered(taken, enclosures.append(Arm))
+		arms = if fallen.is_empty() {
+			taken_items
+		} else {
+			taken_items.append(Wasm(Else)).concat(items_lowered(fallen, enclosures.append(Arm)))
+		}
+		[Wasm(If(Empty))].concat(arms).append(Wasm(End))
+	}
+	Br(label) => [Wasm(Br(depth_of(enclosures, label)))]
+	BrIf(label) => [Wasm(BrIf(depth_of(enclosures, label)))]
+}
+
 ## A label's depth from the innermost of what encloses the branch.
-depth_of : List(Around), Structure.Label -> U64
-depth_of = |around, label| {
-	count = around.len()
+depth_of : List(Enclosure), Structure.Label -> U64
+depth_of = |enclosures, label| {
+	count = enclosures.len()
 	for depth in 0..<count {
-		match around.get(count - 1 - depth) {
+		match enclosures.get(count - 1 - depth) {
 			Ok(Labelled(named)) if named == label => return depth
 			_ => {}
 		}
@@ -760,17 +881,23 @@ item_word = |item| match item {
 }
 
 ## A program's bytecode, for the expects.
-compiled : Str -> Bytecode.Program
-compiled = |src| {
-	tree = Parser.program_of(src, Core) ?? crash "Structure.compiled: a program that parses"
-	Compile.program(tree) ?? crash "Structure.compiled: a program that compiles"
+program_compiled : Str -> Bytecode.Program
+program_compiled = |src| {
+	tree = Parser.program_of(src, Core) ?? crash "Structure.program_compiled: a program that parses"
+	Compile.program(tree) ?? crash "Structure.program_compiled: a program that compiles"
 }
+
+## A program's text from its statements, a space between, so each expect's
+## program reads a statement a line.
+program_text : List(Str) -> Str
+
+program_text = |statements| Str.join_with(statements, " ")
 
 # Straight code: one run of places, no control.
 expect {
-	ops : List(Bytecode.Op)
-	ops = [PushNull, Pop, PushUndefined, Return]
-	Structure.refusal_or_text(Structure.structured(ops)) == "0-3"
+	instructions : List(Bytecode.Op)
+	instructions = [PushBoolean(True), Pop, PushUndefined, Return]
+	Structure.refusal_or_text(Structure.structured_items(instructions)) == "0-3"
 }
 
 # A program with no jumps is one run too.
@@ -778,67 +905,118 @@ expect Structure.main_text("let a = 1; console.log(a + 2);") == "0-9"
 
 # `if` and `else`: the test's jump is taken to the `else` arm (10-12), so
 # that is the `if`'s first arm, and both arms fall to the code after.
-expect Structure.main_text("let a = 1; if (a < 2) { a = 3; } else { a = 4; } console.log(a);") == "0-4 t5 if 10-12 else 6-8 end 13-18"
+expect {
+	src = program_text(["let a = 1;", "if (a < 2) { a = 3; } else { a = 4; }", "console.log(a);"])
+	Structure.main_text(src) == "0-4 t5 if 10-12 else 6-8 end 13-18"
+}
 
 # A `while`: the head is a `loop`, the test's jump leaves it by falling off
 # its end, and the body's `Loop` is a `br` back to it.
-expect Structure.main_text("let i = 0; while (i < 3) { i = i + 1; } console.log(i);") == "0-1 loop 2-4 t5 i32.eqz if 6-10 br 1 end end 12-17"
+expect {
+	src = program_text(["let i = 0;", "while (i < 3) { i = i + 1; }", "console.log(i);"])
+	Structure.main_text(src) == "0-1 loop 2-4 t5 i32.eqz if 6-10 br 1 end end 12-17"
+}
 
 # A `do ... while`: the test at the bottom branches back to the `loop`.
-expect Structure.main_text("let k = 0; do { k++; } while (k < 3); console.log(k);") == "0-1 loop 2-6 t7 i32.eqz br_if 0 end 9-14"
+expect {
+	src = program_text(["let k = 0;", "do { k++; } while (k < 3);", "console.log(k);"])
+	Structure.main_text(src) == "0-1 loop 2-6 t7 i32.eqz br_if 0 end 9-14"
+}
 
 # Nested loops: the inner `continue` falls to the update (28-29), the
 # inner `break` is a `br_if` out of the `block` around the inner loop to
 # the outer update (31-32), each update a `br` back to its own `loop`.
 expect {
-	src = "for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j === 1) continue; if (i === 2) break; console.log(i, j); } }"
+	src = program_text([
+		"for (let i = 0; i < 3; i++) {",
+		"for (let j = 0; j < 3; j++) {",
+		"if (j === 1) continue;",
+		"if (i === 2) break;",
+		"console.log(i, j);",
+		"} }",
+	])
 	words = [
 		"0-1 loop 2-4 t5 i32.eqz if 6-7",
-		"block loop 8-10 t11 i32.eqz if 12-14 t15 if 17-19 t20 i32.eqz br_if 3 22-27 end 28-29 br 1 end end end",
+		"block loop 8-10 t11 i32.eqz if 12-14 t15 if 17-19",
+		"t20 i32.eqz br_if 3 22-27 end 28-29 br 1 end end end",
 		"31-32 br 1 end end 34",
 	]
-	Structure.main_text(src) == Str.join_with(words, " ")
+	Structure.main_text(src) == program_text(words)
 }
 
 # A labelled `continue` and `break` reach past the inner loop: `continue
 # outer` falls off it to the outer update (25-26), and `break outer` is a
 # `br_if` out of the `block` around the outer loop.
 expect {
-	src = "outer: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j === i) continue outer; if (j === 2) break outer; } } console.log(1);"
+	src = program_text([
+		"outer: for (let i = 0; i < 3; i++) {",
+		"for (let j = 0; j < 3; j++) {",
+		"if (j === i) continue outer;",
+		"if (j === 2) break outer;",
+		"} }",
+		"console.log(1);",
+	])
 	words = [
 		"0-1 block loop 2-4 t5 i32.eqz if 6-7",
-		"loop 8-10 t11 i32.eqz if 12-14 t15 if 17-19 t20 i32.eqz br_if 5 22-23 br 2 end end end",
+		"loop 8-10 t11 i32.eqz if 12-14 t15 if 17-19",
+		"t20 i32.eqz br_if 5 22-23 br 2 end end end",
 		"25-26 br 1 end end end 28-33",
 	]
-	Structure.main_text(src) == Str.join_with(words, " ")
+	Structure.main_text(src) == program_text(words)
 }
 
 # `&&` short-circuits: `SkipIfFalsy` jumps over the right side to the
 # `if`'s test, a merge of the two ways.
-expect Structure.main_text("let a = 1; let b = 2; if (a && b) { console.log(a); }") == "0-4 t5 i32.eqz if 6 end t7 i32.eqz if 8-12 end 13"
+expect {
+	src = program_text(["let a = 1;", "let b = 2;", "if (a && b) { console.log(a); }"])
+	Structure.main_text(src) == "0-4 t5 i32.eqz if 6 end t7 i32.eqz if 8-12 end 13"
+}
 
 # An early return inside a loop: the `return` (8-9) is placed after the
 # `loop`, which the test falls off to reach it, and the loop's exit (13-14)
 # after the `block` the head's test leaves by.
-expect Structure.code_text("function f(n) { let i = 0; while (true) { if (i === n) return i; i++; } } console.log(f(3));", 0) == "0-1 block loop 2 t3 br_if 1 4-6 t7 if 10-11 br 1 end end 8-9 end 13-14"
+expect {
+	src = program_text([
+		"function f(n) {",
+		"let i = 0;",
+		"while (true) { if (i === n) return i; i++; }",
+		"}",
+		"console.log(f(3));",
+	])
+	words = "0-1 block loop 2 t3 br_if 1 4-6 t7 if 10-11 br 1 end end 8-9 end 13-14"
+	Structure.code_text(src, 0) == words
+}
 
 # A `try` is refused: its handler is a way in no jump names.
-expect Structure.main_text("try { console.log(1); } catch (e) { console.log(2); }") == "unsupported at 0: a try's handler"
+expect {
+	src = "try { console.log(1); } catch (e) { console.log(2); }"
+	Structure.main_text(src) == "unsupported at 0: a try's handler"
+}
 
 # Two blocks that each jump into the other, both reached from the first:
 # the back edge's target (3) doesn't dominate the jump at 2, so the graph
 # is irreducible and refused.
 expect {
-	ops : List(Bytecode.Op)
-	ops = [JumpIfFalse(2), Pop, Jump(0), JumpIfFalse(1), Loop(4), Return]
-	Structure.refusal_or_text(Structure.structured(ops)) == "irreducible: the jump at 2 to 3"
+	instructions : List(Bytecode.Op)
+	instructions = [
+		JumpIfFalse(2),
+		Pop,
+		Jump(0),
+		JumpIfFalse(1),
+		Loop(4),
+		Return,
+	]
+	said = Structure.refusal_or_text(Structure.structured_items(instructions))
+	said == "irreducible: the jump at 2 to 3"
 }
 
 # Code that runs off its end, and a jump past it, are refused.
 expect {
 	falls : List(Bytecode.Op)
-	falls = [PushNull]
+	falls = [PushUndefined]
 	past : List(Bytecode.Op)
 	past = [Jump(5), Return]
-	Structure.refusal_or_text(Structure.structured(falls)) == "falls off the end after 0" and Structure.refusal_or_text(Structure.structured(past)) == "out of range: the jump at 0"
+	falls_said = Structure.refusal_or_text(Structure.structured_items(falls))
+	past_said = Structure.refusal_or_text(Structure.structured_items(past))
+	falls_said == "falls off the end after 0" and past_said == "out of range: the jump at 0"
 }

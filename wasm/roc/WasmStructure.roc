@@ -38,7 +38,10 @@ lines_of : Str -> Try(Str, Str)
 lines_of = |src| {
 	tree = match Parser.program_of(src, Core) {
 		Ok(parsed) => parsed
-		Err(fault) => return Err("${fault.why} (line ${fault.line.to_str()}, column ${fault.column.to_str()})")
+		Err(fault) => {
+			place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
+			return Err("${fault.why} (${place})")
+		}
 	}
 	program = match Compile.program(tree) {
 		Ok(compiled) => compiled
@@ -47,7 +50,8 @@ lines_of = |src| {
 	var $lines = []
 	for index in 0..<program.codes.len() {
 		code = program.codes.get(index) ?? crash "wasm-structure: a code the program has"
-		$lines = $lines.append("code ${index.to_str()}: ${Structure.refusal_or_text(Structure.structured(code.ops))}")
+		said = Structure.refusal_or_text(Structure.structured_items(code.ops))
+		$lines = $lines.append("code ${index.to_str()}: ${said}")
 	}
 	Ok(Str.join_with($lines, "\n"))
 }
