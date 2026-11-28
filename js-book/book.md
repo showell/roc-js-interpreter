@@ -479,13 +479,13 @@ The kernels' costs above give the compiler's next levers: doubles in `xmm` regis
 
 ## Roc's copy rule
 
-Roc has only values, yet it writes a list in place whenever it safely can, and quietly copies the list first otherwise. The compiler meets the rule once, mildly ({{chapter The compiler is one function}}). The interpreter meets it at nearly every instruction: it keeps a JavaScript program's whole heap in one Roc list, which many of its instructions write, and the run travels through its loop as one record that holds that list. A second owner of the list at the moment of a write turns that write into a copy of the heap. Every later chapter that weighs a cost comes back to the rule, and {{chapter Handing the machine on}} gives the three habits the interpreter took from it.
+Roc has only values, yet it writes a list in place whenever it safely can, and quietly copies the list first otherwise. The compiler meets the rule once, mildly ({{chapter The compiler is one function}}). The interpreter meets it at nearly every instruction. It keeps a JavaScript program's whole heap in one Roc list, which many of its instructions write, and the run travels through its loop as one record that contains that list. A second owner of the list at the moment of a write turns that write into a copy of the heap. Every later chapter that weighs a cost comes back to the rule, and {{chapter Handing the machine on}} gives the three habits the interpreter took from it.
 
 ### When a write copies
 
-Roc writes a list in place only while the list has a single owner, and a copy is silent. A write (`List.set`, `append`, `Dict.insert`) consumes its list: it takes the value and answers the written one. On RC1 every copy is a use after a consume, a read of the old value after the write took it. The copy allocates the whole list again on every such write, so its cost grows with the list.
+Roc writes a list in place only while the list has a single owner, and a copy is silent. A write (`List.set`, `append`, `Dict.insert`) consumes its list: it takes the value and returns the written one. On RC1 every copy is a use after a consume, a read of the old value after the write took it. The copy allocates the whole list again on every such write, so its cost grows with the list.
 
-This book calls that drop the copy cliff. A loop that writes in place pays O(1) a write; the same loop with a second owner pays O(n) a write, and the code reads the same either way.
+This book calls that jump in cost, from O(1) per write to O(n), the copy cliff. A loop that writes in place pays O(1) per write. The same loop with a second owner pays O(n) per write, and its code reads the same either way.
 
 One write, two outcomes
 ```dot
@@ -503,7 +503,7 @@ digraph {
 
 The technique behind the rule is reference counting with in-place update of a value held once, as in Lean 4 (Ullrich and de Moura, "Counting Immutable Beans", 2019) and Koka's Perceus (Reinking, Xie, de Moura and Leijen, 2021).
 
-Each shape below is a loop in roc-apps' `tools/copy_shapes/CopyShapes.roc`, held to its count of allocations a write in the release and dev builds (`expected.txt` and `expected-dev.txt` beside it, measured on RC1). The listings are lines of those loops, each loop's call of itself written on one line; each copying shape sits beside its twin that writes in place. In brief:
+Each shape below is a loop in roc-apps' `tools/copy_shapes/CopyShapes.roc`, checked against its count of allocations per write in the release and dev builds (`expected.txt` and `expected-dev.txt` beside it, measured on RC1). The listings are lines of those loops, with each loop's call of itself written on one line. Each copying shape sits beside its twin, which writes in place. In brief:
 
 | the shape that copies | it copies in | its twin, written in place |
 |---|---|---|
@@ -520,7 +520,7 @@ Each shape below is a loop in roc-apps' `tools/copy_shapes/CopyShapes.roc`, held
 
 The first shape reads the old list after its write. The write takes the list only while it is the list's one reader:
 
-```roc get-after-set: a copy a write
+```roc get-after-set: a copy per write
 ys = xs.set(j, i) ?? xs
 v = xs.get(j) ?? crash "get_after_set: in range"
 ```
@@ -532,19 +532,19 @@ v = xs.get(j) ?? crash "set_restored: in range"
 ys = xs.set(j, v + 1) ?? xs
 ```
 
-In the second, a closure over the list is called after the write, and the closure holds the old list:
+In the second, a closure over the list is called after the write, and the closure keeps the old list:
 
-```roc closure-called-after: a copy a write
+```roc closure-called-after: a copy per write
 at = |k| xs.get(k) ?? crash "closure_called_after: in range"
 ys = xs.set(j, i) ?? xs
 closure_called_after(i + 1, steps, size, ys, sum + at(j))
 ```
 
-Called inside the write's own arguments, the same closure is free (`closure-called-before`): `ys = xs.set(j, at(j) + 1) ?? xs`.
+The same closure is free when the write's own arguments call it (`closure-called-before`): `ys = xs.set(j, at(j) + 1) ?? xs`.
 
-In the third, an inner list is got, written and set back while the outer list still holds it:
+In the third, an inner list is read out, written and set back while the outer list still refers to it:
 
-```roc nested-get-then-set: a copy a write
+```roc nested-get-then-set: a copy per write
 inner = rows.get(0) ?? crash "nested_get_then_set: outer in range"
 written = rows.set(0, inner.set(j, i) ?? crash "nested_get_then_set: inner in range") ?? crash "nested_get_then_set: outer in range"
 ```
@@ -557,14 +557,14 @@ written = rows.update(0, |inner| inner.set(j, i) ?? crash "nested_update: inner 
 
 A dict copies the same way when the old dict is read after an insert, even for its length:
 
-```roc dict-length-after-insert: a copy a write
+```roc dict-length-after-insert: a copy per write
 d2 = d.insert(j, i)
 dict_length_after_insert(i + 1, steps, size, d2, sum + d.len())
 ```
 
-It copies too when a value is got from the dict, written and inserted back while the dict still holds it:
+It copies too when a value is read from the dict, written and inserted back while the dict still refers to it:
 
-```roc dict-get-then-insert: a copy a write
+```roc dict-get-then-insert: a copy per write
 l = d.get(0) ?? crash "dict_get_then_insert: key 0 is there"
 dict_get_then_insert(i + 1, steps, size, d.insert(0, l.set(j, i) ?? l), sum + j)
 ```
@@ -579,11 +579,11 @@ dict_take_then_insert(i + 1, steps, size, d0.insert(0, l.set(j, i) ?? l), sum + 
 
 ### Shapes that copy in the dev build only
 
-In the dev build a helper stays a call that owns its arguments, where the release build specializes the helper first and writes in place. The shapes are held anyway, since a dev-only copy often becomes a release copy once the code around it changes; {{chapter Roc's two builds}} has the project's own case.
+In the dev build a helper stays a call that owns its arguments, where the release build specializes the helper first and writes in place. The project checks these shapes too, since a dev-only copy often becomes a release copy once the code around it changes; {{chapter Roc's two builds}} has the project's own case.
 
 The first is a helper that reads its list after writing it:
 
-```roc helper-length-after-set: a copy a write, dev only
+```roc helper-length-after-set: a copy per write, dev only
 bump_length_after = |xs, j, v| (xs.set(j, v) ?? xs, xs.len())
 ```
 
@@ -598,16 +598,16 @@ bump_length_first = |xs, j, v| {
 
 The second is a helper that reads the whole record inside the write of one of its fields:
 
-```roc helper-reads-record: a copy a write, dev only
+```roc helper-reads-record: a copy per write, dev only
 kept = |d, a| (a + d.base) % d.cells.len()
 helper_reads_record(i + 1, steps, size, { ..d, cells: d.cells.set(kept(d, j), i) ?? crash "helper_reads_record: in range" })
 ```
 
-Bound on the line before, the same index is free (`index-bound-before`): `k = kept(d, j)`, then `d.cells.set(k, i)`.
+The same index is free when it is bound on the line before (`index-bound-before`): `k = kept(d, j)`, then `d.cells.set(k, i)`.
 
 The third is `?? xs` on a list whose entries hold a reference count, such as a list of strings:
 
-```roc str-list-restored: a copy a write, dev only
+```roc str-list-restored: a copy per write, dev only
 ys = xs.set(j, "x") ?? xs
 ```
 
@@ -615,15 +615,15 @@ ys = xs.set(j, "x") ?? xs
 
 ### Records and boxes
 
-A record update copies the record around the field it writes, inline sub-records included. A `Box` is Roc's pointer to a value kept apart on the heap. A box carried untouched is free, but every write re-boxes it, one allocation a write. {{chapter Handing the machine on}} shows both at work on the record that carries the interpreter's run.
+A record update copies the record around the field it writes, inline sub-records included. A `Box` is Roc's pointer to a value kept apart on the heap. A box carried untouched is free, but every write re-boxes it, one allocation per write. {{chapter Handing the machine on}} shows both at work on the record that carries the interpreter's run.
 
 ## The interpreter
 
-The interpreter, js-vm, is the other way to run the subset. Where the compiler turns a program into an executable, the interpreter runs it directly: the front end's bytecode ({{chapter The front end}}) goes to `Vm.roc`, a stack machine written in Roc. It runs all 63 corpus programs as node does, so it is also the project's reference for what the subset means. It runs in two places:
+The interpreter, js-vm, is the other way to run the subset. Where the compiler turns a program into an executable, the interpreter runs it directly: the front end's bytecode ({{chapter The front end}}) goes to `Vm.roc`, a stack machine written in Roc. Node is the oracle for both programs. The interpreter runs all 63 corpus programs as node does, and the compiler runs 51 of them; each also accepts a little that the other refuses, such as the compiler's `true + 1` ({{chapter Limitations}}). The interpreter runs in two places:
 
-| where | what runs | held by |
+| where | what runs | checked by |
 |---|---|---|
-| the command line | `js/roc/JsVm.roc`, on a file | `js/oracle.shale`, which holds every corpus program's output to node's |
+| the command line | `js/roc/JsVm.roc`, on a file | `js/oracle.shale`, which checks every corpus program's output against node's |
 | the browser | the same VM compiled to wasm, the engine of [the playground](https://roc.lynrummy.com/js/), where a program draws on a canvas ({{chapter A canvas in the browser}}) | `js/page_check.mjs` ({{chapter How it is tested}}) |
 
 The interpreter keeps a whole run in Roc values, so it needs its own memory, its own collector and its own care with copies, the subjects of {{chapter Memory strategy}}, {{chapter The garbage collector}} and {{chapter Handing the machine on}}. At its centre are the VM's loop and the one value the run works on, the machine.
@@ -632,7 +632,7 @@ Beside it, `Inspect.roc` formats `console.log`'s output as node's `util.inspect`
 
 ### The loop only dispatches
 
-The VM's loop fetches the next instruction and hands the machine to `dispatch!`, whose match calls one top-level handler an arm. Each handler is a small function of its own, so the language grows by adding handlers and every function stays small. Here is the heart of the loop. A collection comes first when one is due, and the VM's host, the record of effectful functions it runs on ({{chapter A canvas in the browser}}), hears of it through `host.collected!`:
+The VM's loop fetches the next instruction and hands the machine to `dispatch!`, whose match calls one top-level handler per arm. Each handler is a small function of its own, so the language grows by adding handlers and every function stays small. Here is the heart of the loop. A collection comes first when one is due, and the VM's host, the record of effectful functions it runs on ({{chapter A canvas in the browser}}), hears of it through `host.collected!`:
 
 {{lines js/roc/Vm.roc from "while Machine.is_running($machine)" to "$machine = dispatch!("}}
 
@@ -650,19 +650,19 @@ The boxes in it are the subject of {{chapter Handing the machine on}}: each boxe
 
 ### Where its time goes
 
-The interpreter has yet to be profiled instruction by instruction. What is known, as of 2026-11-27:
+Three costs are known:
 
 - Beside the compiler it is slow, as {{chapter The compiler against node}} measures.
 - Each instruction is a fetch, a match in `dispatch!` and a handler's call, and the handler copies the machine record on the way in; {{chapter Handing the machine on}} gives that copy's cost and the one profile taken.
 - Every instruction also passes the collector's check and the step count, and a property read or write searches the object's own properties, O(p) ({{chapter Memory strategy}}).
 
-Measuring further is left for later. `perf` is closed to an unprivileged user on the development box (`perf_event_paranoid` is 4, `x86/buildrace/PROFILE.md`), and the samplers that profiled the compiler's code there, one by ptrace and one built into the executables (`x86/satrace/TRIAGE.md`), have only been pointed at the compiler so far.
+The development box closes `perf` to an unprivileged user (`perf_event_paranoid` is 4, `x86/buildrace/PROFILE.md`). The project's own two samplers, one by ptrace and one built into the executables (`x86/satrace/TRIAGE.md`), profile the compiler's executables.
 
 ### The interpreter has effects of its own
 
-The VM runs the program inside the Roc call. When the program calls `console.log`, the VM hands the line to its host's `emit!` then and there; a timer waits on the event queue; a click arrives from the page ({{chapter A canvas in the browser}}). So the VM's loop is effectful, and Roc marks every function on that path with `!` and `=>`: 25 lines of `Vm.roc` declare such a function, and 38 lines across `js/roc/` (lines of the form `name! :`, counted for this chapter on 2026-11-25).
+The VM runs the program inside the Roc call. When the program calls `console.log`, the VM hands the line to its host's `emit!` then and there; a timer waits on the event queue; a click arrives from the page ({{chapter A canvas in the browser}}). So the VM's loop is effectful, and Roc marks every function on that path with `!` and `=>`: 25 lines of `Vm.roc` declare such a function, and 38 lines across `js/roc/` (lines of the form `name! :`, counted at `45cc256`).
 
-The run's whole state travels with those calls as one value, the machine, and most of the interpreter's performance work went into handing it on cheaply. The heap's cells are handed to the code that writes them as their one owner and taken back after, so a write to the heap stays in place ({{chapter JavaScript's rules for values}}). Every shape that would put a second owner on the heap is a copy cliff, and the machine record is kept small so that handing it to each instruction stays cheap ({{chapter Handing the machine on}}).
+The run's whole state travels with those calls as one value, the machine, and most of the interpreter's performance work is in handing it on cheaply. The heap's cells are handed to the code that writes them as their one owner and taken back after, so a write to the heap stays in place ({{chapter JavaScript's rules for values}}). Every shape that would put a second owner on the heap is a copy cliff, and the machine record is kept small so that handing it to each instruction stays cheap ({{chapter Handing the machine on}}).
 
 ## Memory strategy
 
@@ -717,21 +717,21 @@ A variable a closure may capture lives in a box, a `Variable` cell the frame and
 
 ### What each operation costs
 
-A control is one of the small programs of `js/controls/`, each a loop of one kind of write, held to what one more pass allocates ({{chapter Roc's two builds}} says how). A write that copies its list allocates once a pass, so a flat count rules the copy out. A probe times a write at three sizes on the dev build (`js/README.md`, "What the probes say", 2026-11-24).
+A control is one of the small programs of `js/controls/`, each a loop of one kind of write, checked against what one more pass allocates ({{chapter Roc's two builds}} says how). A write that copies its list adds an allocation to every pass, so a control's count shows a copy at once. A probe times a write at three sizes on the dev build (`js/README.md`, "What the probes say").
 
-| operation | cost | how it is checked |
+| operation | cost | the evidence |
 |---|---|---|
-| allocate, a cell free | O(1), one `set` | 08-garbage-in-a-call: 1 a pass in release (the object's property list), its cells reused |
-| allocate, the free list empty | amortized O(1), an append | unchecked: every control's heap stays one size |
-| read a property | O(p) in the object's p properties | 08-garbage-in-a-call reads one a pass; O(p) unchecked (`find_first`) |
+| allocate, a cell free | O(1), one `set` | 08-garbage-in-a-call: 1 per pass in release (the object's property list), its cells reused |
+| allocate, the free list empty | amortized O(1), an append | the code alone: every control's heap stays one size |
+| read a property | O(p) in the object's p properties | 08-garbage-in-a-call reads one per pass; the O(p) is the code's search, `find_first` |
 | write a property | O(p) | 04-property-write: 0 release, 1 dev; the probe's write took 14, 12 and 12 µs beside 2,000, 4,000 and 8,000 objects |
-| read an item | O(1), a `get` | unchecked by a control |
+| read an item | O(1), a `get` | the code alone |
 | store an item | O(1) | 01-array-store: 0 release, 1 dev; probe flat to 8,000 items |
 | push | amortized O(1) | 05-array-push: 1 release (the argument list); probe flat to 160,000 pushes |
 | read or write a slot | O(1) | 00-loop: 0 in both builds |
 | a boxed variable | O(1) | 02-closure-call's `++c`; probe flat beside 8,000 closures |
 | call a closure | O(frame size) | 02-closure-call: 0 release, 1 dev |
-| write a shared list | O(n), the list's length: the copy cliff | roc-apps' `get-after-set` copy shape: 1 whole-list allocation a write, every build |
+| write a shared list | O(n), the list's length: the copy cliff | roc-apps' `get-after-set` copy shape: 1 whole-list allocation per write, every build |
 
 `js/controls/expected-dev.txt` names the cause of each dev count, line by line.
 
@@ -772,16 +772,16 @@ digraph {
 }
 ```
 
-Each instruction is O(1) but the two property lookups, O(p). The reads copy one `Value` onto the stack and leave the cells alone. The store hands `Heap.with_property` the list straight from the record it updates, `{ ..machine, cells: Heap.with_property(machine.cells, ...) }`, and `List.update` hands its function cell 0 as its sole owner, so the property is written in place. The stack is written in place too, by `set` at `top`.
+Each instruction is O(1), apart from the two property lookups, which are O(p). The reads copy one `Value` onto the stack and leave the cells alone. The store hands `Heap.with_property` the list straight from the record it updates, `{ ..machine, cells: Heap.with_property(machine.cells, ...) }`, and `List.update` hands its function cell 0 as its sole owner, so the property is written in place. The stack is written in place too, by `set` at `top`.
 
-That holds while the cells have one owner. `js/README.md`, "Why the heap is one value", lists the shapes that keep it so, each with a comment where it is used:
+The cells stay in place while they have one owner. `js/README.md`, "Why the heap is one value", lists the shapes that keep them so, each with a comment where it is used:
 
-- a writer gets the list straight from the record it updates, so only one of the two holds it at a time;
-- a result is taken apart where it is answered, so its machine lives on alone, where a result kept whole for its value would keep a second machine;
+- a writer gets the list straight from the record it updates, so only one of the two refers to it at a time;
+- a result is taken apart where it is returned, so its machine lives on alone, where a result kept whole for its value would keep a second machine;
 - a writer asks what a cell is (`ValueRules.kind_of`) and leaves the cell in the heap, since a cell matched out of the heap is a second reference to its items while the match's arm runs;
 - a stack place given up is cleared to `Null`, so a value given up lets go of its strings and lists at once;
-- a loop over the machine is a `var $st` loop, so the machine stays out of every closure, where a closure would hold it a second time;
-- the host travels as an argument of its own, since a record holding both the host and the machine would be a second reference to the heap.
+- a loop over the machine is a `var $st` loop, so the machine stays out of every closure, where a closure would refer to it a second time;
+- the host travels as an argument of its own, since a record of both the host and the machine would be a second reference to the heap.
 
 ## JavaScript's rules for values
 
@@ -789,7 +789,7 @@ The compiler's runtime gives values their JavaScript meanings in machine code (`
 
 In JavaScript, one operator means different things for different values. `1 + 2` adds, and gives `3`. `"a" + 1` turns the number into text, and gives `"a1"`. `"5" * 2` asks for a string to become a number. A property read varies too: with `o` holding `{ x: 1 }`, `o.x` gives `1`, `o.y` gives `undefined`, and `[1, 2].length` reads a property every array has.
 
-Here it is carried by plain Roc functions, one for each piece of meaning: what `+` makes of two values, what a property read gives, what a store does, and the words of each error. The project calls each of these functions a rule. A rule takes values and gives back a value, or stops the run with a message, or throws. The rules live in `ValueRules.roc` and four modules built on it, so each piece of meaning, and each message, has one home.
+In the interpreter, plain Roc functions carry it, one for each piece of meaning: what `+` makes of two values, what a property read gives, what a store does, and the words of each error. The project calls each of these functions a rule. A rule takes values and gives back a value, or stops the run with a message, or throws. The rules live in `ValueRules.roc` and four modules built on it, so each piece of meaning, and each message, has one home.
 
 ### The common cases, and the rest
 
@@ -811,7 +811,7 @@ For `+` and the other operators, the check is one match on two numbers:
 
 The left value is a `Text`, so the match falls through to `Instructions.combined`, which calls `ValueRules.binary`, whose `Add` arm calls `ValueRules.add`. There a string on either side makes both sides text. `ValueRules.text_of` writes the number 1 as `"1"`, as `String(1)` does, and the two join into `Text("a1")`. The VM puts that value in place of the two operands.
 
-`true + 1` and `"5" * 2` reach the same rules, which mark the subset's edge: each stops the run with a message naming the coercion.
+In the interpreter, `true + 1` and `"5" * 2` reach the same rules, which mark the subset's edge: each stops the run with a message naming the coercion. The compiler gives `true + 1` node's answer, 2, and refuses `"5" * 2` by name before it writes a byte ({{chapter Limitations}}).
 
 ### A missing property
 
@@ -821,13 +821,13 @@ The eight names of `Object.prototype` in `ValueRules.is_prototype_name`, such as
 
 ### The cells are lent
 
-`List.set(list, i, x)` writes the list's own memory while the list has one holder; with two, Roc first copies the whole list, the copy cliff of {{chapter Roc's copy rule}}.
+`List.set(list, i, x)` writes the list's own memory while the list has one owner. With two, Roc first copies the whole list, the copy cliff of {{chapter Roc's copy rule}}.
 
-The heap is one list of cells, and the VM's machine record holds it ({{chapter Memory strategy}}). Some rules write it: `a.push(1)` reaches `ArrayRules.array_method`, which writes the array's cell, and a method that makes a new array allocates a cell.
+The heap is one list of cells, a field of the VM's machine record ({{chapter Memory strategy}}). Some rules write it: `a.push(1)` reaches `ArrayRules.array_method`, which writes the array's cell, and a method that makes a new array allocates a cell.
 
-If a rule received the cells while the machine still held them, two values would refer to the heap, and the rule's first write would copy all of it. Every `push` would cost the whole heap.
+If a rule received the cells while the machine still had them, two values would refer to the heap, and the rule's first write would copy all of it. Every `push` would cost the whole heap.
 
-So the VM takes the cells out of its machine, which is left holding an empty list, and hands them to the rule as their one holder. The rule writes in place, and the VM puts back the cells the rule returns. That is all lending means: a hand-off of the only reference, for one call. `Machine.lent` takes the cells out:
+So the VM takes the cells out of its machine, which is left with an empty list, and hands them to the rule as their one owner. The rule writes in place, and the VM puts back the cells the rule returns. That is all lending means: a hand-off of the only reference, for one call. `Machine.lent` takes the cells out:
 
 {{function js/roc/Machine.roc lent}}
 
@@ -835,27 +835,27 @@ So the VM takes the cells out of its machine, which is left holding an empty lis
 
 {{function js/roc/Machine.roc shell}}
 
-The rule answers a `ValueRules.Got`, its value and that record after it. `Machine.with_got` puts the cells and the free list back, and the value on the stack, or takes on the fault or the throw.
+The rule returns a `ValueRules.Got`, its value and that record after it. `Machine.with_got` puts the cells and the free list back, and the value on the stack, or takes on the fault or the throw.
 
-Who holds the cells around a rule
+Who owns the cells around a rule
 ```dot
 digraph {
   node [shape=box, style=rounded];
-  before [label="before: the machine\nholds the cells"];
-  during [label="during: the machine holds []\nthe rule holds the cells"];
-  after [label="after: the machine holds\nthe rule's cells"];
+  before [label="before: the machine\nowns the cells"];
+  during [label="during: the machine has []\nthe rule owns the cells"];
+  after [label="after: the machine owns\nthe rule's cells"];
   before -> during [label="Machine.lent"];
   during -> after [label="Machine.with_got"];
 }
 ```
 
-The allocation controls check it ({{chapter Roc's two builds}}). 05-array-push pushes through this path, and the release build is held to exactly one allocation a pass, its list of arguments (`js/controls/expected.txt`); a copy of the heap at each push would be a second.
+The allocation controls check it ({{chapter Roc's two builds}}). 05-array-push pushes through this path, and its release build makes exactly one allocation per pass, its list of arguments (`js/controls/expected.txt`). A copy of the heap at each push would add a second.
 
 ### The four modules on it
 
-`ValueRules` holds the operators, the property reads and writes, and the patterns. Four modules hold the rest, one kind of value each, and each takes the lent cells and answers a `Got`:
+`ValueRules` has the operators, the property reads and writes, and the patterns. Four modules have the rest, one kind of value each, and each takes the lent cells and returns a `Got`:
 
-| module | what it holds |
+| module | what it has |
 |---|---|
 | `StringRules` | the methods of strings (`text_method`), those that count by position on ASCII text alone |
 | `ArrayRules` | `push`, `pop`, `splice` and the other array methods that take only values; `map`, `filter`, `sort` and the others that call the program back run the VM's loop, so the VM runs them |
@@ -891,11 +891,11 @@ The sweep is where memory comes back:
 
 {{lines js/roc/Collector.roc from "swept : " to "{ cells: $cells, free: $free, live: $live }"}}
 
-Writing `Freed` over a garbage cell drops the cell that was there, and Roc's reference counting returns what it held (an object's properties, an array's items, a closure's boxes) to the allocator at that write. The heap's list keeps its length, and {{chapter Memory strategy}} shows an allocation taking a freed place. That is how the programs in `js/heaps/` went from peaks of 40 to 164 MB to about 4 MB each (`62110109`).
+Writing `Freed` over a garbage cell drops the cell that was there, and Roc's reference counting returns what the cell referred to (an object's properties, an array's items, a closure's boxes) to the allocator at that write. The heap's list keeps its length, and {{chapter Memory strategy}} shows an allocation taking a freed place. So each program in `js/heaps/`, which makes an object per pass, peaks at about 4 MB (`62110109`).
 
 ### Shaped around the copy cliff
 
-The collector is shaped around Roc's copy cliff, where a write to a list that something else still refers to copies the whole list first ({{chapter Roc's copy rule}} lists the shapes):
+Roc's copy cliff shapes the collector: a write to a list that something else still refers to copies the whole list first ({{chapter Roc's copy rule}} lists the shapes). Three rules keep every write in place:
 
 - The marks are a list of their own. `marked` reads the cells and writes only its marks and its stack of cells waiting to be visited, each in place, so every list it writes is its own. A mark bit inside each cell would make the first mark copy the heap.
 - The sweep owns the cells. `collected` takes the cells out of the machine with `lent` before it calls `swept`, so each `set` in the sweep is the list's only reference and writes in place:
@@ -904,7 +904,7 @@ The collector is shaped around Roc's copy cliff, where a write to a list that so
 
 - The waiting stack reuses its places. A visited cell's place is written over by the next one pushed, so the stack grows only to the mark's deepest point.
 
-The controls see these three shapes poorly. A collection comes about once in a thousand passes of 08-garbage-in-a-call (`js/controls/expected-dev.txt`), so a copy of the heap at each would add about a thousandth of an allocation a pass, inside the 0.05 a pass either way that `tools/alloc_ladder.shale` allows a count. The nearest measure of the three is the heap programs' peaks of about 4 MB (`62110109`).
+The heap programs' peaks of about 4 MB measure these three rules most closely (`62110109`). The controls give a coarser measure. A collection comes about once in a thousand passes of 08-garbage-in-a-call (`js/controls/expected-dev.txt`), so a copy of the heap at each would add about a thousandth of an allocation per pass, well inside the 0.05 per pass, either way, that `tools/alloc_ladder.shale` allows a count.
 
 ### Its roots, and when it runs
 
@@ -912,7 +912,7 @@ The roots are the machine's data:
 
 {{function js/roc/Machine.roc roots}}
 
-A collection is due when the free list is empty and the heap has reached its threshold. After each one, the threshold is twice what the collection kept, and at least 1,024 cells, so a collection's cost, O(heap), comes to amortized O(1) a cell allocated (unchecked by a timing):
+A collection is due when the free list is empty and the heap has reached its threshold. After each one, the threshold is twice what the collection kept, and at least 1,024 cells, so a collection's cost, O(heap), comes to amortized O(1) per cell allocated:
 
 {{function js/roc/Machine.roc is_collection_due}}
 
@@ -920,27 +920,27 @@ Between two instructions every value the program holds is in the machine. The on
 
 ### The collector on the page
 
-Two samples show the collector at work. `js/tests/55-garbage.js` makes 1,800 short-lived pieces, an object, an array and a closure each, in 12 rounds, so the memory view's sawtooth shows its teeth; node holds it like every corpus program, and the page lists it third (`a57db770`). Here is the memory view's top chart after one run on the page: the cells in use climb as the program allocates and drop at each collection, a dashed line, and the dots are what each collection kept.
+Two samples show the collector at work. `js/tests/55-garbage.js` makes 1,800 short-lived pieces, an object, an array and a closure each, in 12 rounds, so the memory view's sawtooth shows its teeth. node checks it as it checks every corpus program, and the page lists it third (`a57db770`). Here is the memory view's top chart after one run on the page: the cells in use climb as the program allocates and drop at each collection, a dashed line, and the dots are what each collection kept.
 
 ```shot garbage-memory
-The memory view's chart of the cells in use over one run of the garbage sample (js-book/canvas_shots.mjs, 2026-11-27).
+The memory view's chart of the cells in use over one run of the garbage sample (js-book/canvas_shots.mjs).
 ```
 
-`onCollect(fn)` is a playground extra, like `onClick` and outside JavaScript: its handler hears each collection after the sweep, as an event that runs between instructions, as a timer does. Node keeps its own collector hidden from a program, so the canvas log `9-garbage-heard` holds that sample, in `js-canvas` and on the page (`aa391df8`). The handler sits in the boxed event queue, so a program that ignores `onCollect` pays one match inside each collection and runs every instruction as before.
+`onCollect(fn)` is a playground extra, like `onClick` and outside JavaScript: its handler hears each collection after the sweep, as an event that runs between instructions, as a timer does. Node keeps its own collector hidden from a program, so the canvas log `9-garbage-heard` records that sample, in `js-canvas` and on the page (`aa391df8`). The handler sits in the boxed event queue, so a program that ignores `onCollect` pays one match inside each collection, and each of its instructions costs what it costs in any other program.
 
 ## Handing the machine on
 
-The interpreter's performance work came down to {{chapter Roc's copy rule}} and three habits that follow from it, each about the machine record of {{chapter The interpreter}}. They apply to any Roc program that threads one large record through a loop:
+The interpreter's performance work comes down to {{chapter Roc's copy rule}} and three habits that follow from it, each about the machine record of {{chapter The interpreter}}. They apply to any Roc program that threads one large record through a loop:
 
-| habit | why | what it bought |
+| habit | why | what it saves |
 |---|---|---|
 | know that a value is copied when it is handed on | each instruction copies the whole inline record once | - |
-| box what is rarely written | a boxed part is one pointer in that copy | fib(22) from 123 ms to 82 (`15686d94`) |
-| stay under 256 bytes | LLVM copies a record of up to 256 bytes with vector moves, and calls `memcpy` past it | fib(22) from 110 ms to 99 (`3aba5cf7`) |
+| box what is rarely written | a boxed part is one pointer in that copy | fib(22) takes 82 ms with the event queue boxed, 123 ms with it inline (`15686d94`) |
+| stay under 256 bytes | LLVM copies a record of up to 256 bytes with vector moves, and calls `memcpy` past it | fib(22) takes 99 ms with the machine at 248 bytes, 110 ms at 312 (`3aba5cf7`) |
 
 ### A value is copied when it is handed on
 
-Every VM instruction takes the machine and hands it back: `dispatch!` passes it to the instruction's handler, which answers an update of it, `{ ..machine, pc: ... }` or the like. A record update copies the record around the field it writes, so each instruction copies the whole inline record once, however little it changes. That cost is the record's size, paid at every instruction, and the next two habits keep the size down.
+Every VM instruction takes the machine and hands it back: `dispatch!` passes it to the instruction's handler, which returns an update of it, `{ ..machine, pc: ... }` or the like. A record update copies the record around the field it writes, so each instruction copies the whole inline record once, however little it changes. That cost is the record's size, paid at every instruction, and the next two habits keep the size down.
 
 One instruction's copy of the machine
 ```dot
@@ -961,37 +961,33 @@ digraph {
 
 ### Box what is rarely written
 
-A part of the machine that most instructions leave alone still adds its bytes to that copy on every instruction while it sits inline. Behind a `Box` it is one pointer. The event queue was the first example: only timers and clicks touch it. Before `15686d94` it sat inline, and a timer's clear wrote it so:
+A part of the machine that most instructions leave alone still adds its bytes to that copy on every instruction while it sits inline. Behind a `Box` it is one pointer. The event queue is the plainest example: only timers and clicks touch it. Inline, the field and a timer's clear read so:
 
-```roc Vm.roc before 15686d94: the queue inline
+```roc Vm.roc: the queue inline
 events : Events.Queue,
 
 Timer(number) => { ..machine, events: Events.without_timer(machine.events, number) }
 ```
 
-After it, the field is boxed, and each of its few writers unboxes it, writes, and boxes the result:
+Boxed, as in `15686d94`, each of its few writers unboxes it, writes, and boxes the result:
 
-```roc Vm.roc at 15686d94: the queue boxed
+```roc Vm.roc: the queue boxed
 events : Box(Events.Queue),
 
 Timer(number) => { ..machine, events: Box.box(Events.without_timer(Box.unbox(machine.events), number)) }
 ```
 
-The release build's fib(22) went from 123 ms to 82, and the loops from 441 ms to 350, with every allocation count as it was (`15686d94`'s message). Since every write re-boxes, a box suits a part that is rarely written after it is made.
+With the queue boxed, the release build runs fib(22) in 82 ms and the loops in 350 ms, against 123 ms and 441 ms with it inline, and every allocation count is the same either way (`15686d94`'s message). Since every write re-boxes, a box suits a part that is rarely written after it is made.
 
-To find a field worth boxing, list each field of the record beside the handlers that write it. A field that only a few rare instructions write is a candidate: the event queue (the timer builtins and the event loop), the turtle (the turtle's builtins), the collector's schedule (a collection). A field that most instructions write, such as the program counter or the stack's top, stays inline, since boxing it would add an allocation to most instructions. Then weigh the record's size against the line below; `tools/machine_size.shale` holds the machine's size exactly, so a change that moves it fails the gate until the commit says why.
+To find a field worth boxing, list each field of the record beside the handlers that write it. A field that only a few rare instructions write is a candidate: the event queue (the timer builtins and the event loop), the turtle (the turtle's builtins), the collector's schedule (a collection). A field that most instructions write, such as the program counter or the stack's top, stays inline, since boxing it would add an allocation to most instructions. Then weigh the record's size against the line below. `tools/machine_size.shale` pins the machine's size exactly, so a change that moves it fails the gate until the commit says why.
 
 ### Stay under 256 bytes
 
-LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. After the boxing of `15686d94`, the collector's fields, the budget and the boxed turtle took the machine from 232 to 312 bytes, so every instruction paid a `memcpy` call, and the release build's fib(22), 82 ms just after the boxing, measured 110 ms by then (`3aba5cf7`, the table below). Boxing the collector's schedule alone left it at 288 bytes, still past the line, which is why that change left the times as they were. Boxing the builtins, the collector's schedule and count, and the step and effect budgets brought it to 248 bytes (`3aba5cf7`):
+LLVM copies a record of up to 256 bytes with eight vector moves, and calls `memcpy` for a bigger one. The machine is 248 bytes, with the builtins, the collector's schedule and count, and the step and effect budgets boxed (`3aba5cf7`). With those parts inline it is 312 bytes, and every instruction pays a `memcpy` call. Boxing the collector's schedule alone leaves 288 bytes, still past the line, and the times stay where they are at 312.
 
-| release build, best of five, CPU | 312 bytes | 248 bytes |
-|---|---|---|
-| fib(22) | 110 ms | 99 ms |
-| nested loops | 495 ms | 439 ms |
-| `memcpy` in fib's profile | 16% | absent |
+On the release build, best of five CPU times, fib(22) takes 99 ms at 248 bytes and 110 ms at 312, and the nested loops 439 ms and 495 ms. At 312 bytes, `memcpy` is 16% of fib's profile (`3aba5cf7`).
 
-The lesson in `js/README.md` is that a field added inline counts against the 256, and boxing one part pays off only once the whole machine is back under the line. The line is a cliff: a machine past it pays the whole `memcpy`.
+`js/README.md` draws the lesson: a field added inline counts against the 256. Boxing one part pays off only once the whole machine is under the line. The line is a cliff: a machine past it pays the whole `memcpy`.
 
 ## A canvas in the browser
 
@@ -1015,15 +1011,15 @@ That is the whole of it: a program draws, listens and waits, and the page's DOM,
 {{file js/canvas/7-click-dots.js}}
 
 ```shot click-dots
-The click-dots sample after six clicks on its canvas (js-book/canvas_shots.mjs, 2026-11-27).
+The click-dots sample after six clicks on its canvas (js-book/canvas_shots.mjs).
 ```
 
 ### The page
 
-The page is `js/web/`. `js_page.js` makes everything the page shows, its styles included, so the HTML is only a door: an editor, the canvas and the console. `js_runner.js` loads `js.wasm`, the interpreter compiled from Roc, starts a program, then calls it a frame at a time, about 30 times a second. Each frame is a tick of the program's clock (`Vm.tick!`) that runs the clicks queued since the last tick, the timers due and `frame(t)`. `js_painter.js` paints each effect's line on a 2D canvas as it arrives, and the browser shows the canvas when the frame's call returns. The page's JavaScript only loads, ticks and paints; the program itself runs in the wasm. What reaches the canvas is the program's drawing alone, as here for the fractal tree sample:
+The page is `js/web/`. `js_page.js` makes everything the page shows, its styles included, so the HTML is only a door: an editor, the canvas and the console. `js_runner.js` loads `js.wasm`, the interpreter compiled from Roc, and starts a program. Then it calls the program one frame at a time, about 30 times a second. Each frame is a tick of the program's clock (`Vm.tick!`) that runs the clicks queued since the last tick, the timers due and `frame(t)`. `js_painter.js` paints each effect's line on a 2D canvas as it arrives, and the browser shows the canvas when the frame's call returns. The page's JavaScript only loads, ticks and paints; the program itself runs in the wasm. What reaches the canvas is the program's drawing alone, as here for the fractal tree sample:
 
 ```shot fractal-tree
-The fractal tree sample's canvas, each branch two smaller ones (js-book/canvas_shots.mjs, 2026-11-27).
+The fractal tree sample's canvas, each branch two smaller ones (js-book/canvas_shots.mjs).
 ```
 
 One frame on the page
@@ -1041,9 +1037,9 @@ digraph {
 
 The memory view, `js_memory.js`, is a popup with two small charts of the last run. The top one is the heap's cells in use, which climb as the program allocates and drop at each collection, a sawtooth; the bottom one is the wasm memory's size.
 
-The page runs a program on the browser's main thread, so it holds the program to step budgets: 3,000,000 steps before the first frame and 300,000 a frame, where the VM counts calls and loop passes (`js/README.md`, "Pitfalls").
+The page runs a program on the browser's main thread, so it limits the program to step budgets: 3,000,000 steps before the first frame and 300,000 a frame, where the VM counts calls and loop passes (`js/README.md`, "Pitfalls").
 
-`js/build.shale` names every file but `index.html` by its bytes, so a browser always loads the scripts that match its page, and it replaces the page only after `js/page_check.mjs` passes.
+`js/build.shale` names every file but `index.html` after a hash of its contents, so a browser always loads the scripts that match its page. The build replaces the page only after `js/page_check.mjs` passes.
 
 ### How an effect travels
 
@@ -1079,7 +1075,7 @@ digraph {
 
 `Events.roc` holds the one queue every callback goes through. A timer's callback, a click, the canvas's next `frame(t)` and a call of the `onCollect` handler after a collection are each an event, due at a time in milliseconds. The earliest runs first, and of two due at one time, the one queued first.
 
-The clock is virtual. It reads 0 while the program's own code runs, and moves to each event's time as that event runs: on the page, a tick moves it on to the frame's time (`Vm.tick!`), and `js-vm` moves it from event to event until the queue is empty. So the order of the callbacks follows from the program alone, and a program prints the same on every run, and the same as node. Take this program:
+The clock is virtual. It reads 0 while the program's own code runs, and moves to each event's time as that event runs: on the page, a tick moves it on to the frame's time (`Vm.tick!`), and `js-vm` moves it from event to event until the queue is empty. So the order of the callbacks follows from the program alone: a program prints the same on every run, and the same as node. Take this program:
 
 ```js
 setTimeout(function f() { console.log("f"); }, 10);
@@ -1093,7 +1089,7 @@ console.log("x");
 | the first event | 1 | `g` | `g` |
 | the second event | 10 | `f` | `f` |
 
-`g` is due at 1: `Events.timer_requested` raises a delay below 1 ms to 1 ms, as node does. Node 22 and the dev build of `js-vm` each print `x`, `g`, `f` for it, run side by side for this chapter on 2026-11-25. The clock's column is read from `Events.roc`: an event is due at the clock plus its delay, and `with_event_taken` moves the clock to the due time of the event it takes.
+`g` is due at 1: `Events.timer_requested` raises a delay below 1 ms to 1 ms, as node does. Node 22 and the dev build of `js-vm` each print `x`, `g`, `f` for it. The clock's column is read from `Events.roc`: an event is due at the clock plus its delay, and `with_event_taken` moves the clock to the due time of the event it takes.
 
 ## Roc's two builds
 
