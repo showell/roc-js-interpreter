@@ -44,6 +44,12 @@
 -- class, a `where` without `n`, or a `cost` clause on a loop, which isn't
 -- checked yet. The run fails when any claim does.
 --
+-- **THE STATIC CHECK COMES FIRST:** `kava checked` judges the program before
+-- it runs (kava/roc/KavaCostCheck.roc: a builtin that walks its receiver
+-- inside a loop of an O(n) or O(1) function), and its refusal is a line
+-- `FAIL statically (<file>): <why>` that fails the run. Counted mode
+-- doesn't judge it, so the measurement still runs, the second opinion.
+--
 -- kava is built on the dev backend by tools/roc_build.shale (the prelude's
 -- built_roc), only when its cache holds no build of these inputs; the
 -- written JavaScript goes under the build mount, and node runs niced.
@@ -201,6 +207,18 @@ function judge(report, file, base)
   return nil
 end
 
+-- The static check's refusal of the program (kava/roc/KavaCostCheck.roc),
+-- which `kava checked` judges before anything runs, or nil when it passes;
+-- any other refusal stops the run.
+function static_check(exe, file)
+  local s = run({exe, "checked", basename(file), read(file)}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
+  if s.code == 0 then return nil end
+  local said = lines(trim(s.out))
+  local last = get(said, #said, "")
+  if not starts_with(last, "kava: cost: ") then fail(WHO .. ": " .. trim(s.out)) end
+  return sub(last, 7)
+end
+
 function main()
   local file = arg("file", "")
   local base = arg("base", 1024)
@@ -208,6 +226,7 @@ function main()
   local k = log2_of(base)
   if k == nil or base < 16 then fail(WHO .. ": base= is a power of two of 16 or more, not " .. base) end
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local static_fault = static_check(exe, file)
   local r = run({exe, "counted", basename(file), read(file)}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/cost"
@@ -218,6 +237,7 @@ function main()
   if n.code ~= 0 then fail(WHO .. ": node exited " .. n.code .. " on " .. file .. ": " .. trim(n.out)) end
   local big_k = k + DOUBLINGS - 1
   print("kava cost: " .. basename(file) .. " at n = " .. base .. " to " .. (base * 8) .. ", each ratio within 1/" .. (2 * big_k) .. " of its class's")
+  if static_fault ~= nil then print("FAIL statically (" .. basename(file) .. "): " .. static_fault) end
   local claims = 0
   for l in lines(n.out) do
     if starts_with(l, "kava-cost ") then
@@ -228,6 +248,7 @@ function main()
   if claims == 0 then fail(WHO .. ": " .. file .. " makes no cost claim") end
   print("kava cost: " .. board.held .. " of " .. claims .. " claims hold")
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. claims .. " claims fail") end
+  if static_fault ~= nil then fail(WHO .. ": the static check refuses " .. file) end
 end
 
 main()

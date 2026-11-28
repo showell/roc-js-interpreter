@@ -27,8 +27,8 @@
 --   - **kava/tests/cost/:** each program's cost claims checked by
 --     kava/cost.shale, its report (the `kava cost:`, `PASS`, `FAIL` and
 --     detail lines) and its exit held exactly to `<name>.cost.out`: the
---     sketch's good `dedupe` holds, its cliff fails naming the loop, and
---     costs compose through calls;
+--     sketch's good `dedupe` holds, its cliff fails statically and measured,
+--     each naming the loop, and costs compose through calls;
 --   - **kava/tests/refused/:** each program names in its first line, `//
 --     refused: <text>`, what kava's last line must say, a static rule's
 --     fault (a ghost read by ordinary code, a use after a hand-over) or a

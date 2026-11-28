@@ -1,0 +1,7 @@
+// refused: cost: the loop at line 3 runs n times and `ys.includes` at line 4 costs O(ys.length) each time, so the loop can be O(n^2), not the declared O(1) (line 4, column 12)
+function firstOf(xs: number[], ys: number[]): number cost O(1) where n = ys.length {
+  for (let i = 0; i < 3; i++) {
+    if (ys.includes(xs[i])) return i;
+  }
+  return -1;
+}

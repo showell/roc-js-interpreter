@@ -1,0 +1,9 @@
+// refused: cost: the loop at line 4 runs n times and `seen.indexOf` at line 6 costs O(seen.length) each time, so the loop can be O(n^2), not the declared O(n) (line 6, column 24)
+function consonants(xs: string[]): number cost O(n) where n = xs.length {
+  const seen = [];
+  for (const x of xs) {
+    const vowel = "aeiou".indexOf(x) >= 0 || ["y", "w"].includes(x);
+    if (!vowel && seen.indexOf(x) < 0) seen.push(x);
+  }
+  return seen.length;
+}
