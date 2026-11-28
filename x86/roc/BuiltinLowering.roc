@@ -619,6 +619,18 @@ BuiltinLowering :: [].{
 			# The doubles nearest pi and e.
 			("Math", "PI") => constant(0x400921FB54442D18)
 			("Math", "E") => constant(0x4005BF0A8B145769)
+			# x86's runtime has no generator; the analysis types it all the same
+			# (LoweringBasics.Limits).
+			("Math", "random") if site.context.limits == AnalysisLimits =>
+				Ok(
+					LoweringBasics.falling(
+						[],
+						LoweringBasics.with_top(
+							LoweringBasics.without_top(state, 1),
+							StaticMethod({ owner, name: key }),
+						),
+					),
+				)
 			("Date", _) if key != "now" => LoweringBasics.refusal(
 				site,
 				"`Date.${key}` is not compiled yet: of `Date`, only `Date.now()` is",
@@ -794,6 +806,10 @@ BuiltinLowering :: [].{
 					])
 				Ok(LoweringBasics.falling(called, after(String)))
 			}
+			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
+			# is given, which the analysis types as one.
+			("Math", "random") | ("Math", "sin") | ("Math", "cos") | ("Math", "tan") | ("Math", "atan") if site.context.limits == AnalysisLimits =>
+				Ok(LoweringBasics.falling([], after(Number)))
 			("Math", "sin") | ("Math", "cos") | ("Math", "tan") | ("Math", "atan") => {
 				why = "node's last digits are V8's port of fdlibm's"
 				LoweringBasics.refusal(site, "`Math.${name}` is not compiled yet: ${why}")

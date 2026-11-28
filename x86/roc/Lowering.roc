@@ -184,23 +184,47 @@ Lowering :: [].{
 		Lowering.ProgramLowered,
 		[Refused(Str)],
 	)
-	program_lowering_with = |compiled, { flip }| {
-		threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
-		# The walks counted first (CountedWalks), and the program as it was
-		# when a counted walk's value isn't known to be an array, or the counted
-		# program is refused.
-		counted = CountedWalks.counted_program(threaded)
-		if counted.walks > 0 {
-			match inlined_lowering(counted.program, { flip, recount: True }) {
-				Ok(lowered) => return Ok(lowered)
-				Err(Uncountable) => return as_refused(
-					inlined_lowering(threaded, { flip, recount: False }),
-				)
-				Err(Refused(_)) => {}
-			}
+	program_lowering_with = |compiled, { flip }|
+		limited_lowering(compiled, { flip, limits: X86Limits })
+
+	## What the lowering proves of a program, whatever the target, or the
+	## analysis's refusal: the program lowered as `program_lowering` lowers
+	## it, but refused only for what the analysis can't type, never for
+	## x86's own limits (LoweringBasics.Limits), so a backend that reads the
+	## facts has them for every program the analysis types. Its choices
+	## (counted walks, Inlining, the rule, Versioning) are the ones the
+	## analysis's refusals alone make, so where x86's own refusal sent
+	## js-x86 to a fallback, this analysis is the program's before the
+	## fallback.
+	program_analysis : Bytecode.Program -> Try(Facts.Analysis, [Refused(Str)])
+	program_analysis = |compiled|
+		limited_lowering(compiled, { flip: False, limits: AnalysisLimits }).map_ok(
+			|lowered| lowered.analysis,
+		)
+}
+
+## A program lowered under `limits` (`program_lowering_with`'s rule).
+limited_lowering : Bytecode.Program,
+{ flip : Bool, limits : LoweringBasics.Limits } -> Try(
+	Lowering.ProgramLowered,
+	[Refused(Str)],
+)
+limited_lowering = |compiled, { flip, limits }| {
+	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
+	# The walks counted first (CountedWalks), and the program as it was
+	# when a counted walk's value isn't known to be an array, or the counted
+	# program is refused.
+	counted = CountedWalks.counted_program(threaded)
+	if counted.walks > 0 {
+		match inlined_lowering(counted.program, { flip, limits, recount: True }) {
+			Ok(lowered) => return Ok(lowered)
+			Err(Uncountable) => return as_refused(
+				inlined_lowering(threaded, { flip, limits, recount: False }),
+			)
+			Err(Refused(_)) => {}
 		}
-		as_refused(inlined_lowering(threaded, { flip, recount: True }))
 	}
+	as_refused(inlined_lowering(threaded, { flip, limits, recount: True }))
 }
 
 ## A lowering's answer with an `Uncountable` (of a lowering whose walks were
@@ -230,11 +254,11 @@ as_refused = |answer|
 ## inlined program, whose walks are the ones counted before inlining, which
 ## may not hold that one.
 inlined_lowering : Bytecode.Program,
-{ flip : Bool, recount : Bool } -> Try(
+{ flip : Bool, limits : LoweringBasics.Limits, recount : Bool } -> Try(
 	Lowering.ProgramLowered,
 	[Refused(Str), Uncountable],
 )
-inlined_lowering = |threaded, { flip, recount }| {
+inlined_lowering = |threaded, { flip, limits, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
 		# The walks counted again once the calls are in line: a walk whose
@@ -243,7 +267,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 		if recount {
 			recounted = CountedWalks.counted_program(inlining.program)
 			if recounted.walks > 0 {
-				match rules_items(recounted.program) {
+				match rules_items(recounted.program, limits) {
 					Ok(lowered) => return Ok(
 						versions_tried(
 							recounted.program,
@@ -258,6 +282,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 									recounted.steps,
 								),
 								flip,
+								limits,
 							},
 						),
 					)
@@ -265,7 +290,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 				}
 			}
 		}
-		match rules_items(inlining.program) {
+		match rules_items(inlining.program, limits) {
 			Ok(lowered) => return Ok(
 				versions_tried(
 					inlining.program,
@@ -274,6 +299,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 						inlined: { sites: inlining.sites, instructions: inlining.instructions },
 						inlining_remarks: inlining.remarks,
 						flip,
+						limits,
 					},
 				),
 			)
@@ -281,7 +307,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 			Err(Refused(_)) => {}
 		}
 	}
-	rules_items(threaded).map_ok(
+	rules_items(threaded, limits).map_ok(
 		|lowered| versions_tried(
 			threaded,
 			{
@@ -289,6 +315,7 @@ inlined_lowering = |threaded, { flip, recount }| {
 				inlined: { sites: 0, instructions: 0 },
 				inlining_remarks: inlining.plain_remarks,
 				flip,
+				limits,
 			},
 		),
 	)
@@ -305,8 +332,9 @@ versions_tried : Bytecode.Program,
 	inlined : { sites : U64, instructions : U64 },
 	inlining_remarks : List(Remarks.Remark),
 	flip : Bool,
+	limits : LoweringBasics.Limits,
 } -> Lowering.ProgramLowered
-versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
+versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits }| {
 	# The program's code as it was, through its post-passes only when it is
 	# the answer: a versioned lowering that lowers replaces it.
 	unversioned = |{}| {
@@ -347,6 +375,7 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 			arrays: lowered.rule,
 			versions: versioning.versions,
 			seed: Seeded(lowered.settled),
+			limits,
 		},
 	) {
 		Ok(again) => {
@@ -431,8 +460,8 @@ Settled : Facts.Settled
 ## The program's machine code under the first rule for arrays of numbers
 ## that lowers it, or `Uncountable` when its last rule found a counted
 ## walk over a value not known to be an array.
-rules_items : Bytecode.Program -> Try(RulesLowered, [Refused(Str), Uncountable])
-rules_items = |program| {
+rules_items : Bytecode.Program, LoweringBasics.Limits -> Try(RulesLowered, [Refused(Str), Uncountable])
+rules_items = |program, limits| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
@@ -452,6 +481,7 @@ rules_items = |program| {
 				arrays: rule,
 				versions: plain_versions_of(program),
 				seed: Unseeded,
+				limits,
 			},
 		) {
 			Ok(lowered) => return Ok({
@@ -523,7 +553,7 @@ items_with_numbers : Bytecode.Program,
 	versions : List(LoweringBasics.Versions),
 } -> Try({ statements : List(Assembly.Statement) }, [Refused(Str)])
 items_with_numbers = |program, { arrays, versions }| {
-	match items_unposted(program, { arrays, versions, seed: Unseeded }) {
+	match items_unposted(program, { arrays, versions, seed: Unseeded, limits: X86Limits }) {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
 		Err(Refused(why)) => Err(Refused(why))
 		Err(Uncountable) => Err(Refused(uncounted_walk_text))
@@ -570,6 +600,7 @@ items_unposted : Bytecode.Program,
 	arrays : LoweringBasics.ArrayRule,
 	versions : List(LoweringBasics.Versions),
 	seed : [Unseeded, Seeded(Settled)],
+	limits : LoweringBasics.Limits,
 } -> Try(
 	{
 		unposted : Unposted,
@@ -580,9 +611,9 @@ items_unposted : Bytecode.Program,
 	},
 	[Refused(Str), Uncountable],
 )
-items_unposted = |program, { arrays, versions, seed }| {
+items_unposted = |program, { arrays, versions, seed, limits }| {
 	makers = KnownFunctions.makers_of(program)?
-	literals = literals_of(program)?
+	literals = literals_of(program, limits)?
 	field_slots = FieldSlots.with_literal_slots(FieldSlots.field_slots(program, makers), program)
 	statics = KnownFunctions.statics_of(program, makers)
 	var $escaped_codes =
@@ -702,6 +733,7 @@ items_unposted = |program, { arrays, versions, seed }| {
 				methods,
 				versions: versions.get(index) ?? LoweringBasics.plain_versions,
 				index,
+				limits,
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -957,11 +989,11 @@ parameter_kind = |context, slot|
 	}
 
 ## Each text the program names (its strings, a template's pieces and the
-## properties it reads and writes), numbered for its label. A text that
-## isn't ASCII is refused: a string's length is its bytes here, and
-## JavaScript's counts UTF-16's units.
-literals_of : Bytecode.Program -> Try(Dict(Str, U64), [Refused(Str)])
-literals_of = |program| {
+## properties it reads and writes), numbered for its label. Under x86's
+## limits a text that isn't ASCII is refused: a string's length is its
+## bytes in x86's runtime, and JavaScript's counts UTF-16's units.
+literals_of : Bytecode.Program, LoweringBasics.Limits -> Try(Dict(Str, U64), [Refused(Str)])
+literals_of = |program, limits| {
 	var $found = Dict.empty()
 	for code in program.codes {
 		for instruction in code.ops {
@@ -1004,7 +1036,8 @@ literals_of = |program| {
 				if !$found.contains(text) {
 					# A key the class desugaring writes (`super_key`) starts with
 					# `þ`, as the class keys do, and no program's text does.
-					if text.to_utf8().any(|byte| byte >= 0x80) and !text.starts_with("þsuper ") {
+					ascii = !text.to_utf8().any(|byte| byte >= 0x80) or text.starts_with("þsuper ")
+					if limits == X86Limits and !ascii {
 						return Err(Refused("a string that is not ASCII is not compiled yet"))
 					}
 					$found = $found.insert(text, $found.len())
@@ -2078,7 +2111,7 @@ code_walk = |
 		}
 	}
 	frame_bytes = 8 * (code.frame_size + $deepest)
-	if frame_bytes > 1048576 {
+	if context.limits == X86Limits and frame_bytes > 1048576 {
 		return Err(code_refusal(context, FrameTooLarge))
 	}
 	made = entry_items(context, { code, frame_bytes, entered }).concat($body)

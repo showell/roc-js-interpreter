@@ -129,6 +129,29 @@ It kept the map `code_walk` builds and handed it out, and changed no byte of any
 
 A wasm backend then calls `Lowering.program_lowering`, ignores the statements and walks `analysis`. It runs the x86 emission as a side effect, about doubling its compile time, and it refuses what x86 refuses. Both are acceptable while wasm is young: the subset is the same, and the corpus is held to node either way. The package x86/roc/main.roc that would expose these modules to wasm/roc is not made yet.
 
+### The refusals
+
+**Built** (lane wasm-kinds3, 2026-11-28). The analysis and the emission are one walk, so a refusal of x86's own (its runtime's or its encoding's) used to leave no facts for a program the analysis types well, and wasm lowered such a program without them. Each refusal the lowering makes is now one of two:
+
+- **the analysis's**: the walk has no rule for the construct's kinds, so the state after it, and the facts, can't be computed;
+- **x86's own**: the facts are fine, and only x86's emission or runtime can't do it.
+
+`LoweringBasics.Limits` says which a lowering makes. js-x86 lowers under `X86Limits`, every refusal as before, by the same code, so its bytes and refusal texts are what they were. `Lowering.program_analysis` lowers under `AnalysisLimits`, which makes the analysis's refusals alone: where x86 would refuse, it emits nothing and goes on with the kinds the instruction gives (its statements are never assembled; only the `Analysis` is handed out). wasm reads its facts from `program_analysis` for every program it lowers, and a program the analysis refuses is refused by wasm with the analysis's text: `js-to-wasm: refused: <the text js-x86 prints>`.
+
+| refusal | where | class |
+|---|---|---|
+| a string that is not ASCII is not compiled yet | Lowering `literals_of` | **x86's**: its string routines count bytes, JavaScript counts UTF-16 units |
+| its frame is over a megabyte (`FrameTooLarge`) | Lowering `code_items` | **x86's**: the frame below `rbp` |
+| `Math.sin`, `cos`, `tan`, `atan`: node's last digits are V8's port of fdlibm's | BuiltinLowering `static_call_items` | **x86's**: its runtime has no fdlibm port; the result is a number |
+| the property `random` of `Math` is not compiled yet | BuiltinLowering `static_property_items` | **x86's**: its runtime has no generator; the result is a number |
+| a side exit beside another way out | Lowering `fast_after` | **x86's**, but internal: it only makes `versions_tried` keep the unversioned lowering, never refuses a program (below) |
+| the function is made at two places | KnownFunctions `makers_of` | analysis |
+| a loop's kinds don't settle, it returns a value and a function, two ways reach an instruction with different stacks, a variable holds values of two kinds | Lowering's `CodeFault` | analysis |
+| an array of numbers may escape, or of whole numbers take another number; a counted `for ... of` over a value not known to be an array | Lowering (the rules for arrays, CountedWalks) | analysis |
+| every refusal at an instruction by the kinds it meets (`+`, `===`, the bitwise operators and `~` of kinds, a call of a kind, an arity, an argument that is a function, console.log of a kind, a template's substitution, `instanceof`, `for ... of`, a spread, `++` and `--`, `new`, a method call, a method or builtin or static not compiled, `Date` but `Date.now()`, a timer's arguments, `join`'s separator, a read before the declaration, a function's name assigned) | Lowering `instruction_items`, OperatorLowering, CallLowering, BuiltinLowering, LoweringBasics | analysis: the walk has no rule for those kinds |
+
+What stays tangled: the fallbacks. A refusal of either class sends the lowering to its next try (the program before its walks were counted, before Inlining, a later rule for arrays, the unversioned program), and the side exit's refusal and `FrameTooLarge` are x86's. Under `AnalysisLimits` the frame no longer decides, but the side exit still does, so the analysis of a versioned loop whose fast copy x86 can't lay out is the unversioned program's: facts that hold, of the variant x86's emission picked. Many of the analysis's refusals are analysis-shaped only because the walk has no transfer rule yet (`Array.fill` is a method the VM runs); each one given a rule moves out of the table, and the second refactor gives them all a home apart from the emission.
+
 ### The second refactor, later
 
 The full split separates each family's transfer function (the next state) from its emission, so that a wasm compile never builds x86. It touches `instruction_items` (about 1,170 lines), `code_walk` (about 500), OperatorLowering, IndexLowering, CallLowering, BuiltinLowering and half of LoweringBasics: about 8 files, 8,000 lines read and 3,000 to 4,000 changed, over perhaps six lanes, every one of them colliding with the compiler-speed lanes. It is worth doing only once a wasm backend exists and its compile time matters. Until then the first refactor gives the same facts for 110 lines.

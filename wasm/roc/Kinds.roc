@@ -19,11 +19,13 @@ import x86.LoweringBasics
 
 Kinds :: [].{
 
-	## What js-x86's lowering proved of a compiled program, or its refusal.
+	## What js-x86's analysis proved of a compiled program, or the
+	## analysis's refusal: never one of x86's own limits
+	## (`Lowering.program_analysis`).
 	analysis_of : Bytecode.Program -> Try(Facts.Analysis, Str)
 	analysis_of = |program|
-		match Lowering.program_lowering(program) {
-			Ok(lowered) => Ok(lowered.analysis)
+		match Lowering.program_analysis(program) {
+			Ok(analysis) => Ok(analysis)
 			Err(Refused(why)) => Err(why)
 		}
 
