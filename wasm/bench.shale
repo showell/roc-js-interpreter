@@ -1,0 +1,114 @@
+-- budget: steps=20000000
+-- wasm/bench.shale: wasm's warm bench, each program's WebAssembly module and
+-- its own JavaScript timed in one node by wasm/bench.mjs (wasm/SPLIT.md,
+-- "The benchmarks"; x86/LADDER.md's rungs 2 and 3). From the repository's
+-- root:
+--
+--   shale wasm/bench.shale                         # every program, the default tier
+--   shale wasm/bench.shale tier=turbofan runs=9     # node --no-liftoff
+--   shale wasm/bench.shale tier=liftoff programs=fib-recursive
+--
+-- It builds js-to-wasm on the dev backend (the module's bytes are the same
+-- whichever backend built the compiler), compiles each of PROGRAMS to its
+-- module under the build mount, and runs bench.mjs on the module and the
+-- program, `runs` timed runs each after `warmups`, niced, under the box's
+-- heavy lock (x86/heavy_lock.shale), so no other heavy tier runs beside it.
+-- `tier` picks V8's wasm compiler: `default` (Liftoff, then TurboFan on
+-- tier-up), `turbofan` (`--no-liftoff`) or `liftoff` (`--liftoff-only`).
+-- `programs` is a comma list of PROGRAMS' names, all of them unset.
+--
+-- PROGRAMS are those that run long enough to time: the race candidate,
+-- wasm/race/fib_remainder_race.js (about a second of node's CPU), and the
+-- two tests that run a few milliseconds. The others of wasm/tests/ run in
+-- microseconds, below what a run's timer says.
+--
+-- The heavy lock is reached through the `repos` mount, the main checkout's
+-- x86/heavy_lock.shale: a library is `use`d beside its script or through a
+-- mount, and wasm/ is not beside x86/. The lock is the box's, one folder
+-- under build:locks, so the main checkout's copy takes the same lock as
+-- this tree's.
+--
+-- It prints one row a program: its CPU times in milliseconds, the first run
+-- apart and the medians, and wasm's median over node's. bench.mjs holds
+-- every run's output to the JavaScript's first, so a module that prints
+-- wrong stops the bench.
+use("repos:roc-js-interpreter/x86/heavy_lock.shale")
+
+const WHO = "wasm/bench.shale"
+const PROGRAMS = {
+  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js"},
+  {name = "fib-recursive", path = "wasm/tests/fib-recursive.js"},
+  {name = "fib-remainder", path = "wasm/tests/fib-remainder.js"},
+}
+const TIERS = {default = {}, turbofan = {"--no-liftoff"}, liftoff = {"--liftoff-only"}}
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the one-process bench, wasm/bench.mjs, the module and the program in one engine"
+
+-- The module js-to-wasm makes of the program at `js_path`, written to `path`.
+function module_written(exe, js_path, path)
+  local made = run({exe, read(js_path)}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm refused " .. js_path .. ": " .. trim(made.out)) end
+  local spaced = trim(made.out)
+  if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": js-to-wasm printed no spaced hex for " .. js_path) end
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
+  if stat(path).size ~= (#spaced + 1) // 3 then fail(WHO .. ": the hex for " .. js_path .. " made " .. stat(path).size .. " bytes") end
+end
+
+-- bench.mjs's fields for one program, by name.
+function benched(flags, wasm_path, js_path, runs, warmups)
+  local argv = {"node"}
+  for f in flags do push(argv, f) end
+  for a in {real("wasm/bench.mjs"), real(wasm_path), real(js_path), "" .. runs, "" .. warmups} do push(argv, a) end
+  local r = run(argv, {timeout_ms = 600000, tail = 40, want = WANT_NODE, nice = 19})
+  if get(r, "code", -1) ~= 0 then fail(WHO .. ": bench.mjs on " .. js_path .. " ended " .. get(r, "code", -1) .. ": " .. trim(r.out)) end
+  local fields = {}
+  for l in lines(r.out) do
+    local parts = split(l, "\t")
+    if #parts == 2 then fields[parts[1]] = parts[2] end
+  end
+  if not has_key(fields, "ratio_cpu") then fail(WHO .. ": bench.mjs on " .. js_path .. " reported no ratio: " .. trim(r.out)) end
+  return fields
+end
+
+function chosen()
+  local said = arg("programs", "")
+  if said == "" then return PROGRAMS end
+  local out = {}
+  for name in split(said, ",") do
+    local found = nil
+    for p in PROGRAMS do
+      if p.name == name then found = p end
+    end
+    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive and fib-remainder") end
+    push(out, found)
+  end
+  return out
+end
+
+function main()
+  local tier = arg("tier", "default")
+  if not has_key(TIERS, tier) then fail(WHO .. ": tier is default, turbofan or liftoff, not " .. tier) end
+  local runs = arg("runs", 5)
+  local warmups = arg("warmups", 2)
+  local programs = chosen()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/bench"
+  mkdir(dir)
+  local held = heavy_lock(WHO)
+  local rows = {}
+  local said_tier = ""
+  for p in programs do
+    local path = dir .. "/" .. p.name .. ".wasm"
+    module_written(exe, p.path, path)
+    local f = benched(TIERS[tier], path, p.path, runs, warmups)
+    said_tier = f.tier
+    push(rows, {program = p.name, wasm_first = f.wasm_first_cpu_ms, wasm = f.wasm_cpu_ms, js_first = f.js_first_cpu_ms, js = f.js_cpu_ms, ratio = f.ratio_cpu})
+    yield()
+  end
+  heavy_unlock(held)
+  print("wasm/bench: CPU ms, the first run apart, then the median of " .. runs .. " after " .. warmups .. " warm-up runs; tier " .. said_tier)
+  print(table(rows, {"program", "wasm_first", "wasm", "js_first", "js", "ratio"}))
+end
+
+main()
