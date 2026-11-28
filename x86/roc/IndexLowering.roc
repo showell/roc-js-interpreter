@@ -37,7 +37,11 @@
 ## loaded from, which the ordering narrows), so a call, a method (`push`,
 ## `pop`, `splice`) and any instruction that makes code run are among those
 ## that forget it. A length only grows between, so an index below it stays
-## below it.
+## below it. Besides an item read, a test proves it: `i < a.length` (or
+## `a.length > i`) fused with its `JumpIfFalse`, `i` an `Integer` of no
+## negative value, proves `(a, i)` on the way that falls past the jump, as
+## a loop's own condition does for its body, and nothing on the jump's way
+## (`tested_after`). x86/tests/loop-bounds.js holds it to node.
 ##
 ## **A LOOP'S COUNTER IS KNOWN TO HOLD NO FRACTION.** A slot's whole-number
 ## proof means it holds no fraction: a whole number, or an infinity or a
@@ -92,10 +96,12 @@ IndexLowering :: [].{
 	## Where a stack place came from: a variable's slot (`LoadLocal`), a
 	## number literal (`PushNumber`), a boxed variable (`LoadBoxed`, which
 	## holds a known number for good when `KnownFunctions.constant_numbers`
-	## says so), an arithmetic step that keeps whole numbers whole, or
-	## anything else.
+	## says so), an arithmetic step that keeps whole numbers whole, the
+	## `length` of a known array or string in a slot (`Length`), or anything
+	## else.
 	Origin : [
 		Local(U64),
+		Length(U64),
 		Literal(F64),
 		Boxed(U64),
 		Whole,
@@ -286,8 +292,51 @@ IndexLowering :: [].{
 			SetIndex(_) if is_numbers(2) => pushed(1, Other)
 			# A known array's or string's length is read in line, or by a
 			# routine that runs no code of the program's and changes nothing.
-			GetProperty("length", _) if length_known => pushed(1, Other)
+			GetProperty("length", _) if length_known =>
+				match checked.origins.last() {
+					Ok(Local(slot)) => pushed(1, Length(slot))
+					_ => pushed(1, Other)
+				}
 			_ => IndexLowering.nothing_proved(depth)
+		}
+	}
+
+	## What falls past `instruction` beyond what its jump sends (the
+	## header's rule): an ordering fused with its `JumpIfFalse` that says
+	## `i < a.length`, or `a.length > i`, with `i` an `Integer` of no negative
+	## value, proves the slots in range on the way that falls, where it held,
+	## and nothing on the jump's way, where it failed. `after` is what
+	## `checked_after` gave, `checked` what held before the instruction.
+	tested_after : IndexLowering.Checked,
+	{
+		checked : IndexLowering.Checked,
+		instruction : Bytecode.Op,
+		before : LoweringBasics.State,
+	} -> IndexLowering.Checked
+	tested_after = |after, { checked, instruction, before }| {
+		count = checked.origins.len()
+		# Fused with its jump, the ordering leaves neither side on the stack.
+		fused = count == before.stack_kinds.len() and after.origins.len() + 2 == count
+		if !fused {
+			return after
+		}
+		not_negative = |down|
+			match LoweringBasics.kind_below(before, down) {
+				Integer({ low, high: _ }) => low >= 0
+				_ => False
+			}
+		sides = (checked.origins.get(count - 2), checked.origins.get(count - 1))
+		proved = match (instruction, sides) {
+			(Binary(Less, _), (Ok(Local(index)), Ok(Length(array)))) if not_negative(1) => Ok((array, index))
+			(Binary(Greater, _), (Ok(Length(array)), Ok(Local(index)))) if not_negative(0) => Ok((array, index))
+			_ => Err(NoProof)
+		}
+		match proved {
+			Ok(pair) if !after.slots_in_range.contains(pair) => {
+				..after,
+				slots_in_range: after.slots_in_range.append(pair),
+			}
+			_ => after
 		}
 	}
 
@@ -558,7 +607,7 @@ without_slot = |checked, slot| {
 	origins: checked.origins.map(
 		|origin|
 			match origin {
-				Local(held) if held == slot => Other
+				Local(held) | Length(held) if held == slot => Other
 				_ => origin
 			},
 	),
@@ -791,4 +840,58 @@ expect {
 		}
 		and checks(read.concat(called).concat(write_of(0))) == IndexLowering.all_checks
 		and checks(read.concat(write_of(2))) == { whole: True, in_range: False }
+}
+
+## `i < a.length`, or `a.length > i` when `swapped`, fused with its
+## `JumpIfFalse`: `i` from slot 1, of `kind`, and `a` from slot 0, an array
+## of numbers. What falls past it.
+tested_by : {
+	operator : Ast.BinaryOperator,
+	kind : LoweringBasics.Kind,
+	swapped : Bool,
+} -> IndexLowering.Checked
+tested_by = |{ operator, kind, swapped }| {
+	at = { line: 1, column: 1 }
+	length = Integer({ low: 0, high: 4294967296 })
+	(run, sides) =
+		if swapped {
+			(
+				[
+					(LoadLocal(0), [], 1),
+					(GetProperty("length", at), [Numbers], 1),
+					(LoadLocal(1), [length], 2),
+				],
+				[length, kind],
+			)
+		} else {
+			(
+				[
+					(LoadLocal(1), [], 1),
+					(LoadLocal(0), [kind], 2),
+					(GetProperty("length", at), [kind, Numbers], 2),
+				],
+				[kind, length],
+			)
+		}
+	before = { slots: [], stack_kinds: sides }
+	checked = walked_checks(run)
+	instruction = Binary(operator, at)
+	after = IndexLowering.checked_after(checked, { instruction, before, depth: 0 })
+	IndexLowering.tested_after(after, { checked, instruction, before })
+}
+
+expect {
+	# The loop's own `i < a.length` proves `a[i]` in range on the way that
+	# falls, with `i` an `Integer` of no negative value; so does
+	# `a.length > i`. A negative least, a double counter, `<=` and the
+	# sides swapped prove nothing.
+	counter = Integer({ low: 0, high: 99 })
+	in_range = |checked| checked.slots_in_range.contains((0, 1))
+	in_range(tested_by({ operator: Less, kind: counter, swapped: False }))
+		and in_range(tested_by({ operator: Greater, kind: counter, swapped: True }))
+		and !in_range(tested_by({ operator: Less, kind: Integer({ low: -1, high: 99 }), swapped: False }))
+		and !in_range(tested_by({ operator: Less, kind: Number, swapped: False }))
+		and !in_range(tested_by({ operator: LessOrEqual, kind: counter, swapped: False }))
+		and !in_range(tested_by({ operator: Greater, kind: counter, swapped: False }))
+		and !in_range(tested_by({ operator: Less, kind: counter, swapped: True }))
 }

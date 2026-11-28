@@ -1559,7 +1559,9 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 				}
 				$body = $body.concat(valued.converted)
 				$body = $body.concat(valued.statements).concat(lowered.statements)
-				$checked = match lowered.falls {
+				# What the instruction's jump sends: what falls, less what only the
+				# falling way proved (`IndexLowering.tested_after`).
+				jumping = match lowered.falls {
 					Falls(next) => {
 						depth = next.stack_kinds.len()
 						if $fused.contains(at) and depth == checked.origins.len() {
@@ -1577,6 +1579,14 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 						}
 					}
 					Ends => IndexLowering.nothing_proved(0)
+				}
+				$checked = match lowered.falls {
+					Falls(_) if !skipped.contains(at) and valued.statements.is_empty() =>
+						IndexLowering.tested_after(
+							jumping,
+							{ checked, instruction, before: valued.state },
+						)
+					_ => jumping
 				}
 				$flowing = match lowered.falls {
 					Falls(next) => {
@@ -1597,7 +1607,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 					Branch({ target, state: sent }) =>
 						if target > at {
 							proved = match lowered.falls {
-								Falls(_) => $checked
+								Falls(_) => jumping
 								Ends => checked
 							}
 							$arrivals = $arrivals.insert(
