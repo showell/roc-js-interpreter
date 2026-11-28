@@ -34,7 +34,9 @@
 --     x86/programs.shale, which holds each program in x86/tests/ to node and
 --     each in x86/tests/refused/ to its refusal;
 --   - x86/cost.shale proof=1, which holds js-x86's `counted` mode to a
---     loop's counts worked out by hand;
+--     loop's counts worked out by hand, and x86/remarks.shale, which holds
+--     each tiny kernel's optimization remarks (js-x86's `remarks` mode) to
+--     its golden, x86/kernels/<kernel>.remarks;
 --   - kava/programs.shale, which holds KavaScript's front end: its strip and
 --     checked modes the identity on every program of js/tests/ and
 --     x86/tests/, its counted mode printing what each of them prints, each
@@ -184,6 +186,7 @@ function all()
   script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals")
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
+  script_check("x86/remarks.shale", "each kernel's optimization remarks held to its golden")
   script_check("kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals")
   return nil
 end

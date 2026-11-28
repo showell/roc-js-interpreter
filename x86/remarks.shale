@@ -1,0 +1,64 @@
+-- budget: steps=200000000 arena_bytes=400000000
+-- x86/remarks.shale: each tiny kernel's optimization remarks held to its
+-- golden (x86/README.md, "Optimization remarks"). From the repository's
+-- root:
+--
+--   shale x86/remarks.shale             # each kernel's remarks held to its golden
+--   shale x86/remarks.shale freeze=1    # each golden written anew
+--
+-- It builds js-x86 on the dev backend and, for each kernel of x86/kernels/
+-- (x86/kernels/README.md), prints `js-x86 "<kernel>" remarks`, the remarks'
+-- sorted text (x86/roc/Remarks.roc's `text_of`): what each pass did and
+-- didn't do, place by place, each `count=-`. Each must be its golden,
+-- x86/kernels/<kernel>.remarks, byte for byte: a remark that comes, goes or
+-- changes fails, until the golden (and the commit that moves it, which
+-- says why) says so. A golden is the static remarks alone, so the tier
+-- compiles and runs nothing else; the counts are cost.shale's
+-- (`counted=1 remarks=1`). A kernel with no golden fails, and so does a
+-- golden with no kernel.
+
+use("./executables.shale")
+
+const WHO = "x86/remarks.shale"
+
+function main()
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local freeze = arg("freeze", false)
+  local kernels = glob("x86/kernels/*.js")
+  if #kernels == 0 then fail(WHO .. ": no kernel in x86/kernels/") end
+  local held = {}
+  for p in kernels do
+    local golden = sub(p, 1, #p - 3) .. ".remarks"
+    push(held, golden)
+    local made = driver_run(exe, read(p), "remarks")
+    if made.code ~= 0 then fail(WHO .. ": js-x86 " .. p .. " remarks exited " .. made.code .. ": " .. trim(made.out)) end
+    local n = #lines(trim(made.out))
+    if trim(made.out) == "" then n = 0 end
+    if freeze then
+      replace(golden, made.out)
+      print("froze " .. golden .. ": " .. n .. " remarks")
+    else
+      if not exists(golden) then fail(WHO .. ": no golden " .. golden .. " (freeze=1 writes it)") end
+      local want = read(golden)
+      if want ~= made.out then
+        local got_lines = lines(made.out)
+        local want_lines = lines(want)
+        local at = 1
+        while at <= #got_lines and at <= #want_lines and got_lines[at] == want_lines[at] do at = at + 1 end
+        fail(WHO .. ": " .. p .. "'s remarks are not its golden's, from line " .. at .. ":\n  golden: " .. get(want_lines, at, "(none)") .. "\n  now:    " .. get(got_lines, at, "(none)"))
+      end
+      print("PASS " .. golden .. ": " .. n .. " remarks")
+    end
+    yield()
+  end
+  for g in glob("x86/kernels/*.remarks") do
+    if not has_item(held, g) then fail(WHO .. ": " .. g .. " is a golden with no kernel") end
+  end
+  if freeze then
+    print("remarks: " .. #kernels .. " goldens written")
+  else
+    print("remarks: " .. #kernels .. " kernels held to their goldens")
+  end
+end
+
+main()
