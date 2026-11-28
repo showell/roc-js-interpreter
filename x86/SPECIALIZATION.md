@@ -265,3 +265,24 @@ Lane 3's arrays add loops (the SAT race versions 26 loops, 1,597 instructions, n
 
 fib, bank, fourteen and big daddy are the same bytes on all three, so their columns are the box's noise. The SAT race's small workload is 6% below master's and 14% below lane 2's; its profile (`x86/profile.shale race=sat`, one run at load 1.6) has 3,131 samples, against lane 2's 3,248 and master's 3,734 (loads differ); the converts, tags and untags are 604 of them (19%), against lane 2's 665 (20%) and the design's 25% on master. The race workload, 2 alternated runs each at load about 1.0: 90.1 and 84.9 s of CPU on master's executable, 78.3 and 88.1 s on this lane's (5% less on the means, inside the box's spread). The kinds share fell less than the design's estimate: what converts are left are outside the item reads (the doubles of values read from `st`, the generic copies, `p ^ 1`'s `runtime_word_of`), and the hottest samples are still the two cache-missing loads, now on the `cvttsd2si` after them.
 **For lane 4.** The gain is real on the small workload and about a third of the design's 15 to 25%. What holds the rest, by the profile: the fast copy's values live in frame slots, so each read is a dozen loads and stores around its 4 working instructions (the registers pass doesn't reach the stack places), and the record is untagged again at every read; the values read from `st` outside the watch loop (`st.wofs[p]`, `st.wlen[p]`) are still `Value`s; and a Numbers array (`activity`) is never guarded. The budget is nearly spent by the SAT race (1,597 of 1,600), so loops past it are left as they were.
+
+## Int32 items, as built (2026-11-28)
+
+An Int32 array's items are integers in memory (Heap.roc's header, "INT32 ITEMS ARE INTEGERS"): each its 32-bit integer sign-extended to 64 bits, so the fast copy's item read is a load, with no `cvttsd2si`, and its write stores the integer. **64 bits, not 32:** the items keep 8 bytes, so every routine that only moves items is the same for every kind, and an item's top 16 bits are 0 or 0xFFFF, never a pointer's tag, so the collector traces every array as before (x86/COLLECTOR.md, "Int32 items"). 32-bit items would halve the bytes but would need every mover taught a second stride, and two packed items can look like a tagged pointer.
+
+**Escape.** A read in line or of the hot routines (`runtime_get_index`, `runtime_next_item`, `pop`, an array iterator's step, a `for ... of` step) makes an Int32 item a double as it reads it (`Heap.item_value_items`, 3 instructions on a non-Int32 array). Every other routine that reads items as values first lowers an Int32 array to Numbers, its items made doubles in place (`Heap.values_read`). **Widening** is the same lowering: a store that doesn't fit Int32 (a fraction, -0, 2^31, a string, `undefined`) makes the items doubles first (`Heap.lower_kind`), then lowers the kind, once, as a kind only falls. The fast copy's guards and re-tests after calls already leave it when the kind falls.
+
+**What the counter says** (`x86/cost.shale counted=1`, SAT small): the item reads got cheaper and everything around them dearer.
+
+| | master a9d436c | this lane | change |
+|---|---|---|---|
+| instructions run | 2,715,687,136 | 2,776,137,899 | +2.2% |
+| in the program's code | 2,412,566,480 | 2,447,983,924 | +1.5% |
+| in the runtime | 303,120,656 | 328,153,975 | +8.3% |
+| predicted cycles | 823,183,592 | 873,032,906 | +6.1% |
+| propagate (function 16) | 1,263,899,707 | 1,238,668,584 | -2.0% |
+| each watch-loop read (code_16_76, 86, 95) | 40,701,156 | 33,917,630 | -16.7% |
+| push_watch (function 13) | 402,530,644 | 438,961,434 | +9.0% |
+| lit_redundant (function 21) | 348,672,669 | 372,011,214 | +6.7% |
+
+The cost is the generic paths: a value's store into an array now loads the kind to choose the word to store (11 instructions for a whole number into an Int32 array, against 6), each generic read tests the kind, and some 25,000 of the race's arrays are lowered to Numbers by routines that read them as values, about 106,000 items converted, after which their loops' guards fail. The other four races change bytes but barely run differently: fib and fourteen keep their instruction counts exactly (their arrays are the lowering's own Numbers), bank runs 0.4% more (its in-line stores), big daddy 0.7% more.
