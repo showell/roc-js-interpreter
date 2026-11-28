@@ -299,6 +299,9 @@ Remarks :: [].{
 		## The callee's arguments are packed.
 		ArgumentsPacked,
 
+		## The call's count of arguments isn't the callee's count of parameters.
+		ParameterCountDiffers,
+
 		## A `return` of the callee leaves more than its result on the stack.
 		ReturnLeavesMore,
 
@@ -834,6 +837,7 @@ inlining_words = {
 		CalleeCaptures,
 		CalleeMakesCell,
 		ArgumentsPacked,
+		ParameterCountDiffers,
 		ReturnLeavesMore,
 		DepthsDisagree,
 		TakesBelowEntry,
@@ -848,6 +852,7 @@ inlining_words = {
 			CalleeCaptures => "callee-captures"
 			CalleeMakesCell => "callee-makes-cell"
 			ArgumentsPacked => "arguments-packed"
+			ParameterCountDiffers => "parameter-count-differs"
 			ReturnLeavesMore => "return-leaves-more"
 			DepthsDisagree => "depths-disagree"
 			TakesBelowEntry => "takes-below-entry"
