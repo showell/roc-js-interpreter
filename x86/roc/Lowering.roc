@@ -133,6 +133,7 @@ import Runtime
 import RuntimeBuilders
 import RuntimeCode
 import RuntimePosts
+import ShapeGuards
 import Versioning
 import X86
 
@@ -806,6 +807,62 @@ property_reader = |site, key|
 		ObjectTable.get_property_hashed
 	}
 
+## What the function keeps (ShapeGuards) beside what the loops around a site
+## keep.
+with_function_kept : LoweringBasics.Kept, LoweringBasics.Kept -> LoweringBasics.Kept
+with_function_kept = |function_kept, loops_kept|
+	if function_kept.shapes.is_empty() {
+		loops_kept
+	} else {
+		{
+			arrays: loops_kept.arrays,
+			fields: function_kept.fields.concat(loops_kept.fields),
+			shapes: function_kept.shapes,
+		}
+	}
+
+## The kept shapes after an instruction (ShapeGuards): a slot written once
+## guarded after its write, and every shape tested again after an
+## instruction that may add a key, unless it is a call of a function that
+## adds none (`KnownFunctions.adds_no_key`).
+shapes_after_items : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	before : LoweringBasics.State,
+	after : LoweringBasics.State,
+	planned : ShapeGuards.ShapePlan,
+} -> List(Assembly.Statement)
+shapes_after_items = |site, { instruction, before, after, planned }| {
+	written = match ShapeGuards.plain_write(instruction) {
+		Ok(slot) => {
+			kind = match after.slots.get(slot) {
+				Ok(Ready(held)) => held
+				_ => Undefined
+			}
+			ShapeGuards.written_items(site, { planned, slot, kind })
+		}
+		Err(NoWrite) => []
+	}
+	harmless = match instruction {
+		Call({ count, written: _, at: _ }) =>
+			match LoweringBasics.kind_below(before, count) {
+				Function(made) | Closure(made) => KnownFunctions.adds_no_key(
+					site.context.program,
+					made,
+				)
+				_ => False
+			}
+		_ => LoopInvariants.keeps_facts(instruction)
+	}
+	checked =
+		if harmless {
+			[]
+		} else {
+			ShapeGuards.check_items(site, { shapes: planned.shapes, piece: "after" })
+		}
+	written.concat(checked)
+}
+
 ## A property's read, `o.key`, on top: the field read in line at a place
 ## an instance is expected to hold it at (FieldSlots' header), the
 ## runtime's call `slow_items` when the test misses or no place is known.
@@ -1251,13 +1308,29 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 	# The loops whose arrays' facts are kept hoisted (LoopInvariants), their
 	# slots past the frame's; none in a program with a `try`, whose handler
 	# may land inside a loop.
+	# The objects whose shapes the function keeps (ShapeGuards), their slots
+	# past the frame's, then the loops'.
+	shaped =
+		if context.trying {
+			{ shapes: [], written_once_slots: [], frame_size: original.frame_size }
+		} else {
+			ShapeGuards.plan(
+				original,
+				{ field_slots: context.field_slots, keeps_facts: LoopInvariants.keeps_facts },
+			)
+		}
+	function_kept = ShapeGuards.kept_of(shaped)
 	planned =
 		if context.trying {
 			{ plans: [], frame_size: original.frame_size }
 		} else {
 			LoopInvariants.plans(
-				original,
-				{ excluded: generic_places(context), field_slots: context.field_slots },
+				{ ..original, frame_size: shaped.frame_size },
+				{
+					excluded: generic_places(context),
+					field_slots: context.field_slots,
+					held: function_kept.fields,
+				},
 			)
 		}
 	code = { ..original, frame_size: planned.frame_size }
@@ -1331,6 +1404,28 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 			(Stopped, Ok(waiting)) => Arrives(waiting)
 			(Stopped, Err(_)) => Unreached
 		}
+		# The kept shapes guarded, or their addresses 0, at the function's entry.
+		match arriving {
+			Arrives(reached) if at == 0 and !shaped.shapes.is_empty() => {
+				entry_site = {
+					context,
+					code,
+					at,
+					skipped,
+					origins: [],
+					kept: { arrays: [], fields: [], shapes: [] },
+				}
+				kind_of = |slot|
+					match reached.slots.get(slot) {
+						Ok(Ready(kind)) => kind
+						_ => Undefined
+					}
+				$body = $body.concat(
+					ShapeGuards.entry_items(entry_site, { planned: shaped, kind_of }),
+				)
+			}
+			_ => {}
+		}
 		# A planned loop's facts, loaded on the way in alone, before its head.
 		match (planned.plans.find_first(|plan| plan.head == at), arriving) {
 			(Ok(plan), Arrives(reached)) if fell and !$pending.contains(at) => {
@@ -1342,7 +1437,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 						at,
 						skipped,
 						origins: [],
-						kept: { arrays: [], fields: [] },
+						kept: { arrays: [], fields: [], shapes: [] },
 					}
 					$body = $body.concat(
 						LoopInvariants.preheader_items(head_site, { kept, piece: "in" }),
@@ -1384,7 +1479,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 					at,
 					skipped,
 					origins: origins_here,
-					kept: LoopInvariants.kept_at($active, at),
+					kept: with_function_kept(function_kept, LoopInvariants.kept_at($active, at)),
 				}
 				head_alone = looped_to.contains(at) and fell and !$pending.contains(at)
 				checked =
@@ -1498,7 +1593,7 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 							},
 						)
 					}
-				lowered_here =
+				lowered_base =
 					if $fused.contains(at) {
 						LoweringBasics.falling([], valued.state)
 					} else {
@@ -1557,6 +1652,23 @@ code_walk = |context, { heads, doubted, demoted, thresholds, spent }| {
 								}
 						}
 					}
+				# The kept shapes after an instruction that may change one, before a
+				# fast copy's tests after it (whose exits take this way too).
+				lowered_here = match lowered_base.falls {
+					Falls(next) if !shaped.shapes.is_empty() => {
+						after = shapes_after_items(
+							site,
+							{
+								instruction,
+								before: valued.state,
+								after: next,
+								planned: shaped,
+							},
+						)
+						{ ..lowered_base, statements: lowered_base.statements.concat(after) }
+					}
+					_ => lowered_base
+				}
 				lowered = match fast {
 					Ok(info) if !skipped.contains(at) =>
 						match fast_after(
