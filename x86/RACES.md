@@ -6,6 +6,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-28, about 23:50, master 05997f2: fourteen on wasm, the first wasm row
+
+`shale wasm/bench.shale programs=fourteen rounds=21000 runs=3 warmups=1`. The method differs from the x86 rows: one node process runs our wasm module and node's JIT on the same JavaScript alternately, timed by CPU, the median of 3 after 1 warm-up, with wasm tiered by V8 (Liftoff, then TurboFan). The two outputs are held equal, and the race's own PASS line is required. The box held the whole heavy lock for the run.
+
+| race | our wasm on V8 | node's JIT | wasm/node |
+|---|---|---|---|
+| fourteen, 21,000 rounds | 89.36 s | 28.52 s | 3.13 |
+
+This is the first wasm build that runs a race: every number is still an `f64` and every array access is generic, and the integer kinds from the facts aren't read yet. For scale, the x86 row below has our executable at 26.63 s against node's 22.22 s, but that is wall time from outside the program, not this method's CPU time, so the two rows don't compare exactly. Node's first run here took 23.31 s and its median 28.52 s.
+
 ## 2026-11-28, 20:45 to 21:03, master 693a095, load 0.15 to 1.30
 
 The other four races, one after another right after SAT's row below (x86/ladder.shale rung=3 for each). This run follows SAT fixes 1 and 2, counted `for ... of` walks after inlining with Math calls kept pure (fourteen), and a string's hash kept with it (bank). The compiled executables came from the dev build of js-x86 at 693a095, whose compiled code is 7a3a4d7's.
