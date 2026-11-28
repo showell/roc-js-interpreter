@@ -700,7 +700,7 @@ heap_exit_items = {
 stop_items : List(Assembly.Statement)
 stop_items =
 	[
-		Emit.mark("runtime_stop"),
+		Emit.mark(RuntimeBuilders.stop),
 		Emit.save(Rsi),
 		# The heap walked when the program's first argument asked for it,
 		# the mode cleared first so the walk's own stop doesn't walk again.

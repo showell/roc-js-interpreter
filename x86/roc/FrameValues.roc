@@ -27,7 +27,9 @@
 ##   jump is followed (to a label this function marks; a jump anywhere else
 ##   is taken to load every place), and what is live at each label is found
 ##   by walking the statements backward again until no label's set grows.
-##   A `ret` loads nothing. A call loads nothing of this frame: no routine
+##   A `ret` loads nothing, and nor does a jump to a stop (`stops`: a
+##   routine that writes its text and exits, reading no frame's places, so
+##   a store only a stop's way passes is dead). A call loads nothing of this frame: no routine
 ##   and no function reads a caller's places, since no place's address is
 ##   ever handed out (below).
 ##
@@ -55,16 +57,18 @@ FrameValues :: [].{
 	## One function's statements with the loads a register holds made moves
 	## and the stores nothing loads taken out; the statements as they are when
 	## the rule above keeps it from either. `outside` says whether a label the
-	## function marks may be reached from elsewhere.
+	## function marks may be reached from elsewhere; `stops` whether a label
+	## it doesn't mark is a stop, which never comes back and reads no frame.
 	trim_frame_statements : {
 		statements : List(Assembly.Statement),
 		outside : Str -> Bool,
+		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	trim_frame_statements = |{ statements, outside }| {
+	trim_frame_statements = |{ statements, outside, stops }| {
 		if !plain_frame(statements) {
 			return statements
 		}
-		drop_dead_stores(forward_frame_loads(statements, outside))
+		drop_dead_stores(forward_frame_loads(statements, outside), stops)
 	}
 }
 
@@ -731,18 +735,22 @@ place_move = |instruction|
 
 ## The places live before a statement that is no plain move, given those
 ## live after it and at each label: a jump's are its label's (every place,
-## for a label this function doesn't mark), a conditional jump's both, none
-## before a `ret`, and every one before a jump by offset or data.
+## for a label this function doesn't mark, but none for a stop), a
+## conditional jump's both, none before a `ret`, and every one before a jump
+## by offset or data.
 live_before_flow : Assembly.Statement,
 {
 	after : Live,
 	labels : Dict(Str, Live),
 	marked : Set(Str),
+	stops : Str -> Bool,
 } -> Live
-live_before_flow = |statement, { after, labels, marked }| {
+live_before_flow = |statement, { after, labels, marked, stops }| {
 	at_label = |label|
 		if marked.contains(label) {
 			labels.get(label) ?? all_dead
+		} else if stops(label) {
+			all_dead
 		} else {
 			all_live
 		}
@@ -775,8 +783,9 @@ settle_labels : List(Assembly.Statement),
 {
 	marked : Set(Str),
 	jumped : Set(Str),
+	stops : Str -> Bool,
 } -> Dict(Str, Live)
-settle_labels = |statements, { marked, jumped }| {
+settle_labels = |statements, { marked, jumped, stops }| {
 	var $labels = Dict.empty()
 	for _ in 0..<statements.len() {
 		var $live = all_live
@@ -802,12 +811,15 @@ settle_labels = |statements, { marked, jumped }| {
 						Err(NotPlain) => {
 							$live = live_before_flow(
 								statement,
-								{ after: $live, labels: $labels, marked },
+								{ after: $live, labels: $labels, marked, stops },
 							)
 						}
 					}
 				_ => {
-					$live = live_before_flow(statement, { after: $live, labels: $labels, marked })
+					$live = live_before_flow(
+						statement,
+						{ after: $live, labels: $labels, marked, stops },
+					)
 				}
 			}
 		}
@@ -820,8 +832,8 @@ settle_labels = |statements, { marked, jumped }| {
 
 ## The statements with each store to a tracked place that isn't live after
 ## it taken out.
-drop_dead_stores : List(Assembly.Statement) -> List(Assembly.Statement)
-drop_dead_stores = |statements| {
+drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
+drop_dead_stores = |statements, stops| {
 	var $marked = Set.empty()
 	var $jumped = Set.empty()
 	for statement in statements {
@@ -835,7 +847,7 @@ drop_dead_stores = |statements| {
 			_ => {}
 		}
 	}
-	labels = settle_labels(statements, { marked: $marked, jumped: $jumped })
+	labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
 	var $kept = List.with_capacity(statements.len())
 	var $live = all_live
 	for back in 0..<statements.len() {
@@ -858,7 +870,7 @@ drop_dead_stores = |statements| {
 						$kept = $kept.append(statement)
 						$live = live_before_flow(
 							statement,
-							{ after: $live, labels, marked: $marked },
+							{ after: $live, labels, marked: $marked, stops },
 						)
 					}
 				}
@@ -867,7 +879,10 @@ drop_dead_stores = |statements| {
 			}
 			_ => {
 				$kept = $kept.append(statement)
-				$live = live_before_flow(statement, { after: $live, labels, marked: $marked })
+				$live = live_before_flow(
+					statement,
+					{ after: $live, labels, marked: $marked, stops },
+				)
 			}
 		}
 	}
@@ -892,7 +907,13 @@ slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
 ## Whether `trim_frame_statements` makes of `statements` the code of `expected`.
 trims_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
 trims_to = |statements, expected|
-	Assembly.assemble(FrameValues.trim_frame_statements({ statements, outside: |_| False }))
+	Assembly.assemble(
+		FrameValues.trim_frame_statements({
+			statements,
+			outside: |_| False,
+			stops: |_| False,
+		}),
+	)
 		== Assembly.assemble(expected)
 
 ## `rcx` plus `rdx` into `rcx`, for the expects.
@@ -961,9 +982,39 @@ expect {
 		FrameValues.trim_frame_statements({
 			statements: body.append(Mark("elsewhere")),
 			outside: |_| False,
+			stops: |_| False,
 		}),
 	)
 		== Assembly.assemble(expected)
+}
+
+expect {
+	# A store that only a jump to a stop passes before it is stored again
+	# goes, since a stop reads no frame; a store before a jump to a label
+	# that is no stop, and that this function doesn't mark, stays. Neither label is marked in
+	# what is trimmed; both are marked after, so the code assembles.
+	body = [
+		Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: Rax })),
+		JccTo({ condition: E, label: "stop" }),
+		Instruction(MovMemReg({ to: slot(-8), from: Rcx })),
+		Instruction(MovMemReg({ to: slot(-16), from: Rax })),
+		JccTo({ condition: E, label: "away" }),
+		Instruction(Ret),
+	]
+	expected = [
+		Assembly.Statement.JccTo({ condition: E, label: "stop" }),
+		Instruction(MovMemReg({ to: slot(-8), from: Rcx })),
+		Instruction(MovMemReg({ to: slot(-16), from: Rax })),
+		JccTo({ condition: E, label: "away" }),
+		Instruction(Ret),
+	]
+	trimmed = FrameValues.trim_frame_statements({
+		statements: body,
+		outside: |_| False,
+		stops: |label| label == "stop",
+	})
+	marks = [Assembly.Statement.Mark("stop"), Mark("away")]
+	Assembly.assemble(trimmed.concat(marks)) == Assembly.assemble(expected.concat(marks))
 }
 
 expect {

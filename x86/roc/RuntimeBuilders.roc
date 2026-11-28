@@ -24,7 +24,53 @@ RuntimeBuilders :: [].{
 
 	## The statements that stop the program with the text at `label`.
 	stopping_items : Str -> List(Assembly.Statement)
-	stopping_items = |label| [Emit.address_of(Rsi, label), Emit.jmp("runtime_stop")]
+	stopping_items = |label| [Emit.address_of(Rsi, label), Emit.jmp(RuntimeBuilders.stop)]
+
+	## The routine every stop ends in (`Runtime`'s `stop_items`): it writes
+	## what was buffered and the text at `rsi`, walks the heap when the mode
+	## asks, and exits 1. It reads no frame's places: the walk reads the
+	## heap's pages, not the stack, and nothing it calls comes back to the
+	## code that jumped to it.
+	stop : Str
+	stop = "runtime_stop"
+
+	## The labels of `statements` that stop the program: `stop` itself, and
+	## each label whose code is `stopping_items`' (with other labels marked
+	## between it and that code). None reads a frame's places, so a jump to
+	## one reads none (FrameValues).
+	stop_labels : List(Assembly.Statement) -> Set(Str)
+	stop_labels = |statements| {
+		var $stops = Set.empty().insert(RuntimeBuilders.stop)
+		var $marks = []
+		var $leaned = False
+		for statement in statements {
+			match statement {
+				Mark(label) => {
+					$marks = if $leaned {
+						[label]
+					} else {
+						$marks.append(label)
+					}
+					$leaned = False
+				}
+				LeaTo({ to: Rsi, label: _ }) if !$leaned and !$marks.is_empty() => {
+					$leaned = True
+				}
+				JmpTo(label) if $leaned and label == RuntimeBuilders.stop => {
+					for mark in $marks {
+						$stops = $stops.insert(mark)
+					}
+					$marks = []
+					$leaned = False
+				}
+				_ => {
+					$marks = []
+					$leaned = False
+				}
+			}
+		}
+		$stops
+	}
 
 	## The label of an error's key, the one-byte string every error object
 	## holds as its first key, which `not_an_error_items` looks for.
@@ -218,4 +264,17 @@ RuntimeBuilders :: [].{
 			Emit.cmp_imm(Rcx, Boxing.array_tag),
 			Emit.jcc(Ne, "runtime_not_an_array"),
 		])
+}
+
+expect {
+	# Both labels over a stop's code are stops; one over other code isn't.
+	stops = RuntimeBuilders.stop_labels(
+		[
+			Emit.mark("a"),
+			Emit.mark("b"),
+		]
+			.concat(RuntimeBuilders.stopping_items("text"))
+			.concat([Emit.mark("c"), Emit.ret]),
+	)
+	stops.contains("a") and stops.contains("b") and !stops.contains("c") and stops.contains(RuntimeBuilders.stop)
 }
