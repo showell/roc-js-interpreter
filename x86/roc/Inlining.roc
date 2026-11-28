@@ -187,10 +187,14 @@ InlineSite : {
 }
 
 ## An inlining's outcome (Remarks.roc's `Inlining` act).
-Outcome : Remarks.Outcome(Remarks.InliningApplied, Remarks.InliningDeclined, Remarks.InliningMissed)
+InliningOutcome : Remarks.Outcome(
+	Remarks.InliningApplied,
+	Remarks.InliningDeclined,
+	Remarks.InliningMissed,
+)
 
 ## A site's outcome when it isn't inlined, and the budget its rule weighed.
-Refusal : { outcome : Outcome, budget : Remarks.Budget }
+Refusal : { outcome : InliningOutcome, budget : Remarks.Budget }
 
 ## What a site came to: the call's place in the code as it was, its callee,
 ## where in the JavaScript it is, its outcome and the budget weighed.
@@ -198,13 +202,17 @@ Seen : {
 	call : U64,
 	callee : U64,
 	source : Remarks.Source,
-	outcome : Outcome,
+	outcome : InliningOutcome,
 	budget : Remarks.Budget,
 }
 
 ## A site's remark, at `place` of function `function`'s code.
-site_remark : U64, U64, Seen -> Remarks.Remark
-site_remark = |function, place, seen| {
+site_remark : {
+	function : U64,
+	place : U64,
+	seen : Seen,
+} -> Remarks.Remark
+site_remark = |{ function, place, seen }| {
 	place: {
 		function,
 		at: Instruction(place),
@@ -219,7 +227,7 @@ site_remark = |function, place, seen| {
 
 ## A site's outcome in the program as it was, which the lowering takes when
 ## it refuses the inlined one.
-plain_outcome : Outcome -> Outcome
+plain_outcome : InliningOutcome -> InliningOutcome
 plain_outcome = |outcome|
 	match outcome {
 		Applied(_) => Missed(InlinedProgramRefused)
@@ -240,7 +248,11 @@ has_try = |code|
 ## site's remark; with `trying` (a program with a `try`), none inlined and
 ## each site missed `ProgramHasTry`.
 code_inlined : LoweringBasics.Known,
-{ code : Bytecode.Code, index : U64, trying : Bool } -> {
+{
+	code : Bytecode.Code,
+	index : U64,
+	trying : Bool,
+} -> {
 	code : Bytecode.Code,
 	sites : U64,
 	instructions : U64,
@@ -276,7 +288,9 @@ code_inlined = |known, { code, index, trying }| {
 				match site_at(known, { code, index, call: at, count }) {
 					Ok({ load, made }) =>
 						if trying {
-							$seen = $seen.append(seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }))
+							$seen = $seen.append(
+								seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }),
+							)
 						} else {
 							match leaf_body(known, made) {
 								Ok(body) => {
@@ -298,7 +312,9 @@ code_inlined = |known, { code, index, trying }| {
 										} else {
 											WithinShare
 										}
-										$seen = $seen.append(seen(made, { outcome: Applied(how), budget }))
+										$seen = $seen.append(
+											seen(made, { outcome: Applied(how), budget }),
+										)
 										$chosen = $chosen.append({
 											load,
 											call: at,
@@ -313,7 +329,9 @@ code_inlined = |known, { code, index, trying }| {
 										} else {
 											OverGrowthShare
 										}
-										$seen = $seen.append(seen(made, { outcome: Declined(over), budget }))
+										$seen = $seen.append(
+											seen(made, { outcome: Declined(over), budget }),
+										)
 									}
 								}
 								Err(NotLeaf(refusal)) => {
@@ -331,7 +349,11 @@ code_inlined = |known, { code, index, trying }| {
 		}
 	}
 	plain_remarks = $seen.map(
-		|one| site_remark(index, one.call, { ..one, outcome: plain_outcome(one.outcome) }),
+		|one| site_remark({
+			function: index,
+			place: one.call,
+			seen: { ..one, outcome: plain_outcome(one.outcome) },
+		}),
 	)
 	if $chosen.is_empty() {
 		return {
@@ -346,15 +368,11 @@ code_inlined = |known, { code, index, trying }| {
 	remarks = $seen.map(
 		|one| {
 			place = placed.starts.get(one.call) ?? crash "Inlining.code_inlined: a call's new place"
-			site_remark(index, place, one)
+			site_remark({ function: index, place, seen: one })
 		},
 	)
 	{
-		code: {
-			..code,
-			ops: placed.instructions,
-			frame_size: $frame,
-		},
+		code: { ..code, ops: placed.instructions, frame_size: $frame },
 		sites: $chosen.len(),
 		instructions: $grown,
 		remarks,
@@ -452,7 +470,7 @@ site_at : LoweringBasics.Known,
 	index : U64,
 	call : U64,
 	count : U64,
-} -> Try({ load : U64, made : U64 }, [NoSite, Refused({ made : U64, outcome : Outcome })])
+} -> Try({ load : U64, made : U64 }, [NoSite, Refused({ made : U64, outcome : InliningOutcome })])
 site_at = |known, { code, index, call, count }| {
 	# Walk back from the call until the run from here on leaves `count`
 	# values: the first such place is where the arguments start, since the
@@ -630,7 +648,7 @@ leaf_body = |known, made| {
 ## knows, takes what isn't there, two ways bring two depths, a `return`
 ## leaves more than its result, or a way runs past the code's end, each its
 ## own outcome.
-reached_depths : Bytecode.Code -> Try(List([Reached(U64), Unreached]), [Uneven(Outcome)])
+reached_depths : Bytecode.Code -> Try(List([Reached(U64), Unreached]), [Uneven(InliningOutcome)])
 reached_depths = |code| {
 	var $depths = List.repeat(Unreached, code.ops.len())
 	var $waiting = [(0, 0)]

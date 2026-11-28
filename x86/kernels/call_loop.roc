@@ -19,13 +19,13 @@ size_given = |arguments, place|
 ## kernel is a call that isn't a leaf.
 spin : U64, U64 -> U64
 spin = |state, step| {
-	var $s = state
+	var $mixed = state
 	var $j = 0
 	while $j < 8 {
-		$s = ($s * 31 + step + $j) % 65536
+		$mixed = ($mixed * 31 + step + $j) % 65536
 		$j = $j + 1
 	}
-	$s
+	$mixed
 }
 
 main! = |arguments| {
