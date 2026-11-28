@@ -6,6 +6,16 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-28, 20:38 to 20:43, master 7a3a4d7, load 0.73 to 1.05
+
+SAT alone, in its quiet window (x86/ladder.shale race=sat rung=3). This run follows SAT fix 1 (stack forwarding in FrameValues), fix 2 (shape guards), counted `for ... of` walks, and a string's hash kept with it. The compiled executables came from the dev build of js-x86 at 7a3a4d7.
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| SAT (race workload) | 48.70 s | 27.36 s | 22.75 s (rocsat) | 1.78 | 2.14 |
+
+Against the row below, compiled/node rose from 1.61 to 1.78, while compiled/Roc fell from 2.24 to 2.14. The compiled time fell 5% (51.37 s to 48.70 s), but node's fell 14% (31.91 s to 27.36 s) on a quieter box, and rocsat's hardly moved (22.96 s to 22.75 s). node runs its compiler and collector on threads beside the program, so on two cores it plausibly gains the most when the load drops (a guess, not measured). Here the steadier yardstick is rocsat, a single-threaded native build, against which the compiled race gained about 5%.
+
 ## 2026-11-28, 16:19 to 16:42, master 227ba1d, load 1.0 to 1.5
 
 This run follows the lazy sweep, the map.get and push fast paths, the loop-invariant pass, integer kinds through `.length` and widening with thresholds, bounds-check elimination, and dead stores dropped before stops. The compiled executables came from the dev build of js-x86 at 227ba1d.
