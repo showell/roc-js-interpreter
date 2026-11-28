@@ -174,9 +174,8 @@ gate_key = |gate| (gate.kind * 2097152 + (gate.low + 1048576)) * 2097152 + (gate
 circuit_gate : Circuit, Gate -> (Circuit, I64)
 circuit_gate = |circuit, gate| {
 	key = gate_key(gate)
-	# Taken apart before the lookup, so the Dict is this call's alone and the
-	# insert below grows it in place: looked up through `circuit`, it was
-	# shared, and each insert copied it (plus47-9 took 3.4 s to make).
+	# Taken apart before the lookup, so the Dict is this call's alone when the
+	# insert below grows it.
 	{ variables, clauses, gates } = circuit
 	match gates.get(key) {
 		Ok(found) => ({ variables, clauses, gates }, found)

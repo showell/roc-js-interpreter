@@ -2,10 +2,9 @@
 -- x86/satrace.shale: the SAT race, x86/satrace/sat.js (rocsat's CDCL solver
 -- in the JavaScript subset), compiled by js-x86, against node and against
 -- rocsat itself. rocsat's contestant is x86/satrace/twin/SatTwin.roc: a
--- driver of ours around rocsat's own solver modules, copied unchanged from
--- the rocsat checkout at `rocsat=` (build:rocsat unset) as its tag race-1
--- holds them, and built by Roc's release build (LLVM, --opt=speed) with the
--- Roc that tag's roc-version pins.
+-- driver of ours around rocsat's own solver modules, vendored unmodified in
+-- x86/satrace/rocsat/ (its README says from which commit), and built by
+-- Roc's release build (LLVM, --opt=speed) with the Roc rocsat pins.
 -- Every contestant does the same work in one process: it makes the
 -- workload's instances in memory, by the same generators in the same order,
 -- and solves each ROUNDS times. The race is the wall time of each one's
@@ -48,9 +47,9 @@ use("./heavy_lock.shale")
 const WHO = "x86/satrace.shale"
 const RACE = "x86/satrace/sat.js"
 const TWIN = "x86/satrace/twin/SatTwin.roc"
--- rocsat's race tag: its branch `race`, the solver the race builds
--- (x86/satrace/README.md, "The Roc twin").
-const RACE_TAG = "race-1"
+-- rocsat's solver, vendored, and the Roc its commit pins (its README).
+const ROCSAT = "x86/satrace/rocsat"
+const ROC_PIN = "nightly-2026-08-18-e9be50a"
 const WANT_TWIN = "x86: the SAT race's Roc twin, rocsat's solver built by its pinned Roc, a contestant"
 const WANT_ROC_PIN = "x86: rocsat's pinned Roc, to build the twin's release executable"
 const WANT_PLUS_SAT = "x86: cook-levin's plus_sat, the instances' reference CNFs"
@@ -104,53 +103,49 @@ function const_of(text, name)
   return m.group
 end
 
--- rocsat's pinned Roc at the race tag, build:roc-pin-dl/roc_<pin>/roc, as
--- roc-pin-dl's own folder names it; unpacked from build:roc-pin-dl/roc.tar.gz
--- when the folder is missing (tar names the pin's folder, so a tarball of
--- another pin stops).
-function rocsat_roc(repo)
-  local pin = trim(git_show(repo, RACE_TAG .. ":roc-version"))
-  local folder = "roc_" .. re_replace(pin, "^nightly-", "nightly-linux_x86_64-")
+-- rocsat's pinned Roc, build:roc-pin-dl/roc_<pin>/roc, as roc-pin-dl's own
+-- folder names it; unpacked from build:roc-pin-dl/roc.tar.gz when the folder
+-- is missing (tar names the pin's folder, so a tarball of another pin stops).
+function rocsat_roc()
+  local folder = "roc_" .. re_replace(ROC_PIN, "^nightly-", "nightly-linux_x86_64-")
   local roc = "build:roc-pin-dl/" .. folder .. "/roc"
   if exists(roc) then return roc end
   local tarball = "build:roc-pin-dl/roc.tar.gz"
-  if not exists(tarball) then fail(WHO .. ": rocsat pins " .. pin .. ", and neither " .. roc .. " nor " .. tarball .. " is there") end
+  if not exists(tarball) then fail(WHO .. ": rocsat pins " .. ROC_PIN .. ", and neither " .. roc .. " nor " .. tarball .. " is there") end
   local r = run({"tar", "-xzf", real(tarball), "-C", real("build:roc-pin-dl"), folder}, {timeout_ms = 120000, tail = 5})
   if r.code ~= 0 or not exists(roc) then fail(WHO .. ": " .. tarball .. " holds no " .. folder .. ": " .. trim(r.out)) end
   print("rocsat: unpacked " .. folder .. " from " .. tarball)
   return roc
 end
 
--- The twin's release executable under `dir`, built once for each commit of
--- the race tag and twin source: rocsat's src/*.roc but main.roc as the tag
--- holds them (never the checkout's working tree), and the twin beside them
--- in a folder of their own, as rocsat's scripts/check-api-consumer builds
--- its API example.
-function twin_exe(repo, dir)
-  local head = sub(trim(must(run({"git", "rev-parse", RACE_TAG .. "^{commit}"}, {cwd = repo, timeout_ms = 10000, whole = 200})).out), 1, 7)
-  local source = trim(must(run({"git", "hash-object", TWIN}, {timeout_ms = 10000, whole = 200})).out)
-  local key = head .. "-" .. sub(source, 1, 12)
+-- The git blob hash of each file, joined: what the twin is built from.
+function sources_key(paths)
+  local r = must(run({"git", "hash-object", "--stdin-paths"}, {stdin = join(paths, "\n") .. "\n", timeout_ms = 10000, whole = 20000}))
+  local joined = must(run({"git", "hash-object", "--stdin"}, {stdin = r.out, timeout_ms = 10000, whole = 200}))
+  return sub(trim(joined.out), 1, 12)
+end
+
+-- The twin's release executable under `dir`, built once for each state of
+-- its sources: the vendored modules of ROCSAT, unmodified, and the twin,
+-- copied into one folder, since Roc finds a module only beside the app that
+-- imports it.
+function twin_exe(dir)
+  local paths = {TWIN}
+  for p in glob(ROCSAT .. "/*.roc") do push(paths, p) end
+  local key = sources_key(paths)
   local exe = dir .. "/twin-" .. key
   if exists(exe) then
-    print("twin: reused the release build of rocsat " .. RACE_TAG .. " (" .. head .. ")" .. " and the twin " .. sub(source, 1, 12))
+    print("twin: reused the release build of " .. key .. " (the twin and " .. (#paths - 1) .. " vendored rocsat modules)")
     return real(exe)
   end
-  local roc = rocsat_roc(repo)
+  local roc = rocsat_roc()
   local src = dir .. "/twin-src-" .. key
   if exists(src) then remove_tree(src) end
   mkdir(src)
-  local copied = 0
-  local listed = must(run({"git", "ls-tree", "--name-only", RACE_TAG, "src/"}, {cwd = repo, timeout_ms = 10000, whole = 20000})).out
-  for p in lines(trim(listed)) do
-    if ends_with(p, ".roc") and basename(p) ~= "main.roc" then
-      create(src .. "/" .. basename(p), git_show(repo, RACE_TAG .. ":" .. p))
-      copied = copied + 1
-    end
-  end
-  copy(TWIN, src .. "/SatTwin.roc")
+  for p in paths do copy(p, src .. "/" .. basename(p)) end
   local r = run({real(roc), "build", "--opt=speed", "--output=" .. real(dir) .. "/twin-" .. key, "SatTwin.roc"}, {cwd = src, timeout_ms = 900000, tail = 40, want = WANT_ROC_PIN, nice = 19})
   if r.code ~= 0 or not exists(exe) then fail(WHO .. ": the twin's release build failed:\n" .. trim(r.out)) end
-  print("twin: built the release build of rocsat " .. RACE_TAG .. " (" .. head .. ")" .. " (" .. copied .. " modules) and the twin " .. sub(source, 1, 12) .. " in " .. secs(r.ms))
+  print("twin: built the release build of " .. key .. " (the twin and " .. (#paths - 1) .. " vendored rocsat modules) in " .. secs(r.ms))
   return real(exe)
 end
 
@@ -227,7 +222,7 @@ function main()
   local copy_path = dir .. "/satrace.js"
   replace(copy_path, text)
   local bytes = written_executable(WHO, exe, text, path)
-  local twin = twin_exe(arg("rocsat", "build:rocsat"), dir)
+  local twin = twin_exe(dir)
   local dimacs = dimacs_files(text, dir)
   twin_instances_held(twin, workload, dimacs.text)
   plus_sat_held(dimacs.files)

@@ -1,4 +1,4 @@
-// The SAT race: rocsat's CDCL solver (github.com/showell/rocsat, src/), in
+// The SAT race: rocsat's CDCL solver (github.com/mpizenberg/rocsat, src/), in
 // the JavaScript subset. It is a transliteration of rocsat's one-shot solve
 // path, function for function, so the race compares one algorithm in three
 // runners: node, js-x86's executable and rocsat itself (Roc on LLVM).
