@@ -55,8 +55,8 @@ Wasm :: [].{
 		init : Wasm.Instruction,
 	}
 
-	## What an export names: a function or a memory, by its index.
-	ExportTarget := [Function(U64), Memory(U64)]
+	## What an export names: a function, a memory or a global, by its index.
+	ExportTarget := [Function(U64), Memory(U64), Global(U64)]
 
 	Export : { name : Str, target : Wasm.ExportTarget }
 
@@ -896,6 +896,7 @@ append_export = |out, export| {
 	match export.target {
 		Function(index) => append_unsigned(named.append(0x00), index)
 		Memory(index) => append_unsigned(named.append(0x02), index)
+		Global(index) => append_unsigned(named.append(0x03), index)
 	}
 }
 

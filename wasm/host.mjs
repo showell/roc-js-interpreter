@@ -13,7 +13,8 @@
 // module's inline remainder doesn't take (wasm/roc/Lower.roc). A module
 // imports any of them; one that imports none prints nothing. A module that
 // fails to load, lacks an export or traps ends node with an error, so the
-// exit code is 0 only when `main` returned.
+// exit code is 0 only when `main` returned. A counted module's total goes to
+// stderr after (below).
 import { readFileSync, writeSync } from "node:fs";
 
 const path = process.argv[2];
@@ -50,3 +51,10 @@ const imports = {
 const { instance } = await WebAssembly.instantiate(readFileSync(path), imports);
 memory = instance.exports.memory;
 instance.exports.main();
+// A counted module (js-to-wasm's `counted` mode, wasm/roc/Counter.roc)
+// exports `counted`, the instructions its blocks ran, an i64 global: its
+// value is a BigInt, written whole to stderr once `main` returns, so that
+// stdout stays the program's own.
+if (instance.exports.counted instanceof WebAssembly.Global) {
+  writeSync(2, `counted: ${instance.exports.counted.value}\n`);
+}
