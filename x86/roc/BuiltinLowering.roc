@@ -601,6 +601,21 @@ BuiltinLowering :: [].{
 			_ => []
 		}
 
+	## Whether `owner.name` is a function only x86 refuses, which the
+	## analysis types all the same under `AnalysisLimits`
+	## (LoweringBasics.Limits): `Math.random`, since x86's runtime has no
+	## generator.
+	analysis_member : LoweringBasics.Site, { owner : Str, name : Str } -> Bool
+	analysis_member = |site, { owner, name }|
+		site.context.limits == AnalysisLimits and owner == "Math" and name == "random"
+
+	## Whether a builtin object's function is looked up by name: one of its
+	## members, or one the analysis types (`analysis_member`).
+	is_looked_up : LoweringBasics.Site, { owner : Str, name : Str } -> Bool
+	is_looked_up = |site, { owner, name }|
+		BuiltinLowering.static_members(owner).contains(name)
+			or BuiltinLowering.analysis_member(site, { owner, name })
+
 	## A property of a builtin object read: `Math.PI` and `Math.E`, or one of
 	## its functions, which takes no bytes (`typeof Math.floor`).
 	static_property_items : LoweringBasics.Site,
@@ -619,6 +634,16 @@ BuiltinLowering :: [].{
 			# The doubles nearest pi and e.
 			("Math", "PI") => constant(0x400921FB54442D18)
 			("Math", "E") => constant(0x4005BF0A8B145769)
+			_ if BuiltinLowering.analysis_member(site, { owner, name: key }) =>
+				Ok(
+					LoweringBasics.falling(
+						[],
+						LoweringBasics.with_top(
+							LoweringBasics.without_top(state, 1),
+							StaticMethod({ owner, name: key }),
+						),
+					),
+				)
 			("Date", _) if key != "now" => LoweringBasics.refusal(
 				site,
 				"`Date.${key}` is not compiled yet: of `Date`, only `Date.now()` is",
@@ -794,6 +819,10 @@ BuiltinLowering :: [].{
 					])
 				Ok(LoweringBasics.falling(called, after(String)))
 			}
+			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
+			# is given, which the analysis types as one.
+			("Math", _) if analysis_number(site, name) =>
+				Ok(LoweringBasics.falling([], after(Number)))
 			("Math", "sin") | ("Math", "cos") | ("Math", "tan") | ("Math", "atan") => {
 				why = "node's last digits are V8's port of fdlibm's"
 				LoweringBasics.refusal(site, "`Math.${name}` is not compiled yet: ${why}")
@@ -1194,3 +1223,9 @@ collection_fast_items = |site, { fast, receiver, base, slow_items }| {
 		.concat(slow_items)
 		.append(Emit.mark(done_label))
 }
+
+## Whether a call of `Math.<name>` is one x86 refuses and the analysis,
+## under `AnalysisLimits`, types as a number (LoweringBasics.Limits).
+analysis_number : LoweringBasics.Site, Str -> Bool
+analysis_number = |site, name|
+	site.context.limits == AnalysisLimits and ["random", "sin", "cos", "tan", "atan"].contains(name)

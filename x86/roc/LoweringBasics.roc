@@ -127,7 +127,19 @@ LoweringBasics :: [].{
 		# The loops of this code placed twice (`Versioning`).
 		versions : LoweringBasics.Versions,
 		index : U64,
+		# Whether x86's own refusals are made (`Limits`).
+		limits : LoweringBasics.Limits,
 	}
+
+	## Which refusals a lowering makes. `X86Limits` is js-x86's: the
+	## analysis's and its backend's, whose emission and runtime refuse what
+	## the analysis types well (a text that isn't ASCII, `Math.random`,
+	## `Math.sin` and its kin, a frame over a megabyte; wasm/SPLIT.md, "The
+	## refusals"). `AnalysisLimits` makes the analysis's alone, for a backend
+	## that reads the facts (`Lowering.program_analysis`): its statements are
+	## never assembled, so where x86 would refuse it emits nothing and goes on
+	## with the kinds the instruction gives.
+	Limits : [X86Limits, AnalysisLimits]
 
 	## The loops `Versioning` placed twice in one code: at each guard's place,
 	## what the guard tests and copies; at each exit's place, the fast copy's

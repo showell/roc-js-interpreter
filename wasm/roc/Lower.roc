@@ -49,6 +49,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Kinds
 import Math
 import Objects
 import Printing
@@ -59,7 +60,8 @@ import Wasm
 Lower :: [].{
 
 	## The module a program's text compiles to, or the line that says why it
-	## has none: the parser's fault, the bytecode compiler's, or a refusal
+	## has none: the parser's fault, the bytecode compiler's, the analysis's
+	## refusal (`refused: <x86's text>`, Kinds.roc), or this lowering's
 	## (`refused: <what> (code <k>, instruction <place>)`).
 	module_of : Str -> Try(Wasm.Module, Str)
 	module_of = |src| {
@@ -74,7 +76,14 @@ Lower :: [].{
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
 		}
-		program_module(program)
+		# The program the analysis lowered (Kinds.roc), so each place here is
+		# the place its facts name. No program is lowered without facts: one
+		# the analysis refuses is refused here with its reason, whose rules
+		# have one home.
+		match Kinds.analysis_of(program) {
+			Ok(analysis) => program_module(analysis.program)
+			Err(why) => Err("refused: ${why}")
+		}
 	}
 
 	## The refusal's line for a program's text, or `compiled` when it
