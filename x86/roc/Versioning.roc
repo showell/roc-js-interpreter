@@ -64,12 +64,15 @@ Versioning :: [].{
 
 	## A program with its loops versioned, each code's guards and exits, how
 	## many loops were versioned and how many instructions their fast copies
-	## hold.
+	## hold, and where each code's old places went (`placed`: the generic
+	## copy's place, in a loop; empty for a code left as it was), for the
+	## remarks made before versioning (Inlining's).
 	Versioned : {
 		program : Bytecode.Program,
 		versions : List(LoweringBasics.Versions),
 		loops : U64,
 		instructions : U64,
+		placed : List(List(U64)),
 	}
 
 	## The program with each loop the rules and the budget allow versioned,
@@ -88,6 +91,7 @@ Versioning :: [].{
 			versions: program.codes.map(|_| LoweringBasics.plain_versions),
 			loops: 0,
 			instructions: 0,
+			placed: program.codes.map(|_| []),
 		}
 		if program.codes.any(has_try) {
 			return unversioned
@@ -96,6 +100,7 @@ Versioning :: [].{
 		var $versions = []
 		var $loops = 0
 		var $instructions = 0
+		var $placed = []
 		for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
 			done = code_versioned(
 				code,
@@ -109,6 +114,7 @@ Versioning :: [].{
 			$versions = $versions.append({ ..done.versions, flip })
 			$loops = $loops + done.loops
 			$instructions = $instructions + done.instructions
+			$placed = $placed.append(done.placed)
 		}
 		if $loops == 0 {
 			return unversioned
@@ -118,6 +124,7 @@ Versioning :: [].{
 			versions: $versions,
 			loops: $loops,
 			instructions: $instructions,
+			placed: $placed,
 		}
 	}
 
@@ -184,6 +191,7 @@ code_versioned : Bytecode.Code,
 	versions : LoweringBasics.Versions,
 	loops : U64,
 	instructions : U64,
+	placed : List(U64),
 }
 code_versioned = |code, { heads, cells, left }| {
 	budget = U64.min(Versioning.most_function_instructions, left)
@@ -229,6 +237,7 @@ code_versioned = |code, { heads, cells, left }| {
 			versions: LoweringBasics.plain_versions,
 			loops: 0,
 			instructions: 0,
+			placed: [],
 		}
 	}
 	placed = placed_code(code, $chosen.sort_with(|a, b| place_order(a.head, b.head)))
@@ -237,6 +246,7 @@ code_versioned = |code, { heads, cells, left }| {
 		versions: placed.versions,
 		loops: $chosen.len(),
 		instructions: $used,
+		placed: placed.placed_at,
 	}
 }
 
@@ -573,11 +583,13 @@ Placement : {
 }
 
 ## The code's instructions with each chosen loop (in the order of their
-## heads) placed twice, and their guards and exits.
+## heads) placed twice, their guards and exits, and where each old place
+## went.
 placed_code : Bytecode.Code,
 List(Chosen) -> {
 	instructions : List(Bytecode.Op),
 	versions : LoweringBasics.Versions,
+	placed_at : List(U64),
 }
 placed_code = |code, chosen_loops| {
 	# Where each instruction, guard and exit goes.
@@ -693,6 +705,7 @@ placed_code = |code, chosen_loops| {
 			fast: $fast,
 			flip: False,
 		},
+		placed_at: placement.placed_at,
 	}
 }
 
