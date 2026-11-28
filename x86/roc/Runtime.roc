@@ -1651,7 +1651,13 @@ container_items = {
 			Emit.ret,
 			# An index key goes before the first key that isn't one or is a
 			# greater one, as node orders them: r11 the entries, r10 their
-			# bytes, r9 the place, the entries from it moved up one.
+			# bytes, r9 the place, the entries from it moved up one. It goes
+			# after every hidden key: an error's or an instance's mark and an
+			# instance's classes' keys, which lead its entries and begin with
+			# a byte past ASCII, which no key a program writes does
+			# (RuntimeTexts, Lowering's `class_key`). Put before them, it
+			# would hide the mark, and the instance would be listed, printed
+			# and spread as a plain object with its hidden keys.
 			Emit.mark("runtime_set_property_index"),
 			Emit.load(R10, Emit.mem(Rdi, 0)),
 			Emit.shl(R10, 4),
@@ -1668,9 +1674,17 @@ container_items = {
 					displacement: 0,
 				}),
 			),
+			Emit.load(R8, Emit.mem(Rcx, 0)),
+			Emit.test(R8, R8),
+			Emit.jcc(E, "runtime_set_property_shown"),
+			Emit.byte_load(R8, Emit.mem(Rcx, 8)),
+			Emit.cmp_imm(R8, 0x80),
+			Emit.jcc(Ae, "runtime_set_property_hidden"),
+			Emit.mark("runtime_set_property_shown"),
 			Emit.call("runtime_index_before"),
 			Emit.test(Rax, Rax),
 			Emit.jcc(Ne, "runtime_set_property_insert"),
+			Emit.mark("runtime_set_property_hidden"),
 			Emit.plus_imm(R9, 16),
 			Emit.jmp("runtime_set_property_place"),
 			Emit.mark("runtime_set_property_insert"),
