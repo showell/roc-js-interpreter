@@ -14,6 +14,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 #   js-x86 "<program>" counted    # the executable, counting its blocks (Counter)
 #   js-x86 "<program>" countmap   # each counter's place in the uncounted code
 #   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
+#   js-x86 "<program>" facts      # what the lowering proved, place by place (Facts)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the executable's bytes as hex (X86.hex_text: two
@@ -33,6 +34,7 @@ import js.Parser
 import Assembly
 import Counter
 import Elf
+import Facts
 import Forwarding
 import Jumps
 import Lowering
@@ -52,10 +54,11 @@ main! = |arguments| {
 		(Ok(src), Ok("counted")) => write_counted!(src)
 		(Ok(src), Ok("countmap")) => write_count_map!(src)
 		(Ok(src), Ok("remarks")) => write_remarks!(src)
+		(Ok(src), Ok("facts")) => write_facts!(src)
 
 		(Ok(src), Ok(phase)) => write_stopped!(src, phase)
 		_ => {
-			lowerings = "inlined | versioned | guardsflip | labels | posts | remarks"
+			lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
 			modes = "${lowerings} | counted | countmap | stop=<phase>"
 			echo!("usage: js-x86 \"<program>\" [${modes}]\n")
 			Err(Exit(2))
@@ -226,6 +229,23 @@ write_remarks! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
 			echo!(Remarks.text_of(lowered.remarks))
+			Ok({})
+		}
+		Err(why) => {
+			echo!("js-x86: ${why}\n")
+			Err(Exit(1))
+		}
+	}
+}
+
+## The analysis of the program's lowering (Facts.roc), a fact a line
+## (`Facts.text_of`): x86/remarks.shale holds it to the kernels' goldens
+## beside their remarks.
+write_facts! : Str => Try({}, [Exit(I8)])
+write_facts! = |src| {
+	match lowering_of(src, { flip: False }) {
+		Ok(lowered) => {
+			echo!(Facts.text_of(lowered.analysis))
 			Ok({})
 		}
 		Err(why) => {

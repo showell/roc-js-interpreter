@@ -10,7 +10,10 @@
 --     and its exit code must be node's running the program itself, exactly;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
---     module, with a line `js-to-wasm: refused: ...` holding the text.
+--     module, with a line `js-to-wasm: refused: ...` holding the text;
+--   - each race of RACES, a copy of its program with its `const ROUNDS`
+--     line set to a few rounds, is held to node as the tests are, so the
+--     race wasm/bench.shale times still compiles and prints node's lines.
 -- Nothing is skipped: the run fails unless every program passes, and a
 -- folder with no program in it fails too.
 --
@@ -20,6 +23,17 @@
 const WHO = "wasm/programs.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
+const RACES = {{name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = 2}}
+
+-- A race's program with its `const ROUNDS` line set to `rounds`, written
+-- under `dir`; its path.
+function race_copy(race, dir)
+  local text = read(race.path)
+  if re_find(text, "\nconst ROUNDS = [0-9]+;") == nil then fail(WHO .. ": " .. race.path .. " has no line `const ROUNDS = <digits>;`") end
+  local path = dir .. "/" .. race.name .. "-race.js"
+  replace(path, re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. race.rounds .. ";"))
+  return path
+end
 
 function js_files(dir)
   local out = {}
@@ -98,8 +112,12 @@ function main()
     local why = held_to_refusal(exe, p)
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
-  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. #held .. " programs printed under node what node prints running them, and " .. #refused .. " came to their refusals")
+  for race in RACES do
+    local why = held_to_node(exe, dir, race_copy(race, dir))
+    if why ~= nil then push(wrong, race.path .. " at " .. race.rounds .. " rounds: " .. why) end
+  end
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused + #RACES) .. " programs failed:\n" .. join(wrong, "\n")) end
+  print("wasm/programs: " .. #held .. " programs printed under node what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " race at a few rounds printed node's lines")
 end
 
 main()
