@@ -10,6 +10,14 @@ KavaScript (a code name: K comes after J) is the JavaScript subset that `js/` in
     shale kava/cost.shale file=kava/tests/cost/cliff.kava   # its cost claims, checked
     shale kava/programs.shale          # the tier check.shale runs
 
+## The principles
+
+- **Stripping is only for node.** Strip mode feeds node, as the oracle and for benchmarks, and is never on the compiler's path. The compiler is to read `.kava` itself and carry every annotation forward as a fact for its lowering: ownership, types, cost claims, ghosts and contracts. Facts the program states are never thrown away and inferred again.
+- **An annotation is strict.** The compiler proves an annotation or refuses the program, naming why. Nothing is advisory, and no annotation falls back to a guard at run time. Checked mode still runs its checks under node, because that is the oracle's job.
+- **Strictness is local and deep.** Each annotation makes the compiler stricter at once, along every path its value takes: no silent slow path, no generic fallback, no hidden copy. Code with no annotation compiles as it does today.
+- **A desugaring is a first form.** Checked mode writes `requires` as a throw and `own` as a poisoned variable. Any of these may move down into the bytecode, the lowering or the runtime when the code shows that is better.
+- **Plain JavaScript is KavaScript without annotations.** There is no boundary between the two: the whole program compiles as one. An owned value goes to a parameter with no annotation only by an explicit hand-over (`own` at the call).
+
 ## The additions
 
 Each stands where today's JavaScript has a syntax error, or where TypeScript writes a type, so no JavaScript program changes meaning. `roc/KavaReader.roc`'s header has the grammar, and `roc/KavaTypes.roc`'s the types'.
