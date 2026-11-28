@@ -17,7 +17,7 @@ The other four races, one after another right after SAT's row below (x86/ladder.
 | fourteen, 21,000 rounds | 26.63 s | 22.22 s | 18.95 s | 1.20 | 1.41 |
 | big daddy, 15,000 rounds | 34.35 s | 25.72 s | not raced | 1.34 | not raced |
 
-Against 227ba1d's rows, compiled/node moved: fib 0.44 to 0.41, bank 1.51 to 1.41, fourteen 1.42 to 1.20, big daddy 1.37 to 1.34. compiled/Roc moved: fib 0.64 to 0.63, bank 0.83 to 0.73, fourteen 1.69 to 1.41. Node's and Roc's own times held within 5% in each race except fourteen's node (21.11 s to 22.22 s), so these ratios are mostly the compiled side moving, unlike SAT's.
+Against 227ba1d's rows, compiled/node moved: fib 0.44 to 0.41, bank 1.51 to 1.41, fourteen 1.42 to 1.20, big daddy 1.37 to 1.34. compiled/Roc moved: fib 0.64 to 0.63, bank 0.83 to 0.73, fourteen 1.69 to 1.41. For fib and bank, node's and Roc's own times held within 5%, so their ratios are the compiled side moving. For fourteen and big daddy, the yardsticks ran 5% to 7% slower than before (fourteen's node 21.11 s to 22.22 s and Roc 17.81 s to 18.95 s, big daddy's node 24.11 s to 25.72 s), so part of their gain is the box, and the compiled times themselves fell 11% (fourteen) and rose 4% (big daddy).
 
 ## 2026-11-28, 20:38 to 20:43, master 7a3a4d7, load 0.73 to 1.05
 
