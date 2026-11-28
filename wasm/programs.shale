@@ -6,8 +6,10 @@
 --
 -- It builds js-to-wasm (wasm/roc/JsToWasm.roc) on the dev backend, then:
 --   - each program in wasm/tests/ is compiled to a module under the build
---     mount and run under node through wasm/host.mjs, and what it printed
---     and its exit code must be node's running the program itself, exactly;
+--     mount and run twice, under node through wasm/host.mjs (node's WASI)
+--     and under wasmtime (the `wasmtime:` mount, 51.0.0) with nothing of
+--     ours, and what each printed and its exit code must be node's running
+--     the program itself, exactly;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
 --     module, with a line `js-to-wasm: refused: ...` holding the text;
@@ -23,6 +25,7 @@
 const WHO = "wasm/programs.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
+const WASMTIME = "wasmtime:bin/wasmtime"
 const RACES = {{name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = 2}}
 
 -- A race's program with its `const ROUNDS` line set to `rounds`, written
@@ -77,11 +80,17 @@ function held_to_node(exe, dir, js_path)
   local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
   local bad = hex_written(trim(made.out), path)
   if bad ~= nil then return bad end
-  local got = node_run({"node", real("wasm/host.mjs"), real(path)})
   local wanted = node_run({"node", real(js_path)})
   if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
-  if got.code ~= 0 then return "the module ended " .. got.code .. ": " .. trim(got.out) end
-  if got.out ~= wanted.out then return "it printed " .. json_write(got.out) .. ", node " .. json_write(wanted.out) end
+  local runners = {
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+  }
+  for runner in runners do
+    local got = node_run(runner.argv)
+    if got.code ~= 0 then return "under " .. runner.who .. " the module ended " .. got.code .. ": " .. trim(got.out) end
+    if got.out ~= wanted.out then return "under " .. runner.who .. " it printed " .. json_write(got.out) .. ", node " .. json_write(wanted.out) end
+  end
   return nil
 end
 
@@ -117,7 +126,7 @@ function main()
     if why ~= nil then push(wrong, race.path .. " at " .. race.rounds .. " rounds: " .. why) end
   end
   if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused + #RACES) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. #held .. " programs printed under node what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " race at a few rounds printed node's lines")
+  print("wasm/programs: " .. #held .. " programs printed under node and under wasmtime what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " race at a few rounds printed node's lines under both")
 end
 
 main()

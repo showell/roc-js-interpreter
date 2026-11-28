@@ -257,7 +257,7 @@ write_facts! = |src| {
 
 ## A line `<offset> <label>` for each label of the program's code, the
 ## offset in bytes from the code's start (the executable's 0x400078), for
-## reading the code back with a disassembler (x86/satrace/TRIAGE.md).
+## reading the code back with a disassembler (x86/profile.shale).
 write_labels! : Str => Try({}, [Exit(I8)])
 write_labels! = |src| {
 	laid = match lowering_of(src, { flip: False }) {

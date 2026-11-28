@@ -330,7 +330,7 @@ Each race is ordinary JavaScript, and a change to the compiler counts only if it
 | fib | F(740000) by the ordinary iterative algorithm, on arrays of base-10^7 limbs ({{chapter The fib race}}) | `x86/race/README.md` |
 | bank | 110 million transfers between 500 accounts, each an instance of a class kept in an object keyed by name | `x86/bank/README.md` |
 | fourteen | a tiny machine of 14 bits, written as one function, over all 16,384 inputs for 21,000 rounds | `x86/fourteen/README.md` |
-| SAT | rocsat, a SAT solver written in Roc, carried line for line into the subset: its CDCL search (conflict-driven clause learning, the algorithm of modern SAT solvers) over a fixed workload of instances | `x86/satrace/README.md` |
+| SAT | rocsat, a SAT solver written in Roc, carried line for line into the subset: its CDCL search (conflict-driven clause learning, the algorithm of modern SAT solvers) over a fixed workload of instances | `x86/satrace/README.md` at tag `parked/sat-race` |
 | big daddy | a fork of program 54 that lives one day of its small city per round, every feature of the subset at once, for 15,000 rounds | `x86/bigdaddy/README.md` |
 
 Each race's Roc contestant is its port to Roc, line for line, built by LLVM (`--opt=speed`). For the SAT race it is rocsat itself. Big daddy races node alone.
@@ -357,7 +357,7 @@ Start-up is the other place where the executables lead. `node file.js` spends ab
 
 ### Where node leads
 
-The other four races need the executable to check kinds at run time, and that is the bigger challenge. The bank and fourteen races are heavy in objects and calls, where node's hidden classes and inlining pay. The SAT race reads arrays whose items have kinds the compiler can prove only in part, so many of its item reads test the array's tag and the index first (`x86/satrace/STUDY.md`). Big daddy leans on the runtime: at 300 rounds, 78% of its instructions run in the runtime's routines, and the allocator and the splitting of strings are the largest of them (`shale x86/cost.shale counted=1 races=bigdaddy`, at `45cc256`).
+The other four races need the executable to check kinds at run time, and that is the bigger challenge. The bank and fourteen races are heavy in objects and calls, where node's hidden classes and inlining pay. The SAT race reads arrays whose items have kinds the compiler can prove only in part, so many of its item reads test the array's tag and the index first (`x86/satrace/STUDY.md` at tag `parked/sat-race`). Big daddy leans on the runtime: at 300 rounds, 78% of its instructions run in the runtime's routines, and the allocator and the splitting of strings are the largest of them (`shale x86/cost.shale counted=1 races=bigdaddy`, at `45cc256`).
 
 Big daddy prints a distance in whole hundredths where program 54 prints a fraction, since the executables print whole numbers alone, and its executable prints node's output byte for byte.
 
@@ -473,7 +473,7 @@ Beside them, the races' timings of {{chapter The compiler against node}} put fib
 
 ### The next levers
 
-The kernels' costs above give the compiler's next levers: doubles in `xmm` registers, a call that saves only the registers still live, an append in line, a field's value with a kind of its own, and a string appended to in place. `x86/satrace/STUDY.md` ranks the SAT race's own costs the same way. The largest of them are the fields of one state object, each read through FieldSlots' guard, and the inner loop's guard, which the executable runs again at every trip of the outer loop. Past them lies a larger step: the runtime written in the subset itself, whose number printing would let the executables print fractions.
+The kernels' costs above give the compiler's next levers: doubles in `xmm` registers, a call that saves only the registers still live, an append in line, a field's value with a kind of its own, and a string appended to in place. `x86/satrace/STUDY.md` at tag `parked/sat-race` ranks the SAT race's own costs the same way. The largest of them are the fields of one state object, each read through FieldSlots' guard, and the inner loop's guard, which the executable runs again at every trip of the outer loop. Past them lies a larger step: the runtime written in the subset itself, whose number printing would let the executables print fractions.
 
 ## Roc's copy rule
 
@@ -654,7 +654,7 @@ Three costs are known:
 - Each instruction is a fetch, a match in `dispatch!` and a handler's call, and the handler copies the machine record on the way in. {{chapter Handing the machine on}} gives that copy's cost and the one profile taken.
 - Every instruction also passes the collector's check and the step count, and a property read or write searches the object's own properties, O(p) ({{chapter Memory strategy}}).
 
-The development box closes `perf` to an unprivileged user (`perf_event_paranoid` is 4, `x86/buildrace/PROFILE.md`). The project's own two samplers, one by ptrace and one built into the executables (`x86/satrace/TRIAGE.md`), profile the compiler's executables.
+The development box closes `perf` to an unprivileged user (`perf_event_paranoid` is 4, `x86/buildrace/PROFILE.md`). The project's own two samplers, one by ptrace and one built into the executables (`x86/satrace/TRIAGE.md` at tag `parked/sat-race`), profile the compiler's executables.
 
 ### The interpreter has effects of its own
 

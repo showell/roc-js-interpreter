@@ -4,8 +4,8 @@
 ## `+ - * / %`, the comparisons, whose booleans are `i32`s that only tests
 ## and `===` read, `if`, the loops with `break` and `continue`, calls
 ## between the program's function declarations, `return`, and
-## `console.log` of numbers and strings, which the host prints
-## (wasm/host.mjs) with JavaScript's own number-to-text, the methods of
+## `console.log` of numbers and strings, which the module prints itself
+## through WASI (wasm/roc/Printing.roc, NumberText.roc), the methods of
 ## `Math` that are wasm instructions (wasm/roc/Math.roc), and top-level
 ## variables that functions read and nothing changes (`TopConstant`).
 ## Arrays of numbers (wasm/roc/Arrays.roc) and plain objects
@@ -15,7 +15,7 @@
 ##
 ## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
 ## layout): a literal, `+` of two strings or of a string and a number (the
-## host spells the number), `===` and `!==`, `.length`, a test, a variable
+## runtime spells the number), `===` and `!==`, `.length`, a test, a variable
 ## that holds strings, and console.log. Every value's kind is known before
 ## the module is made, so a number is never boxed: its local is an `f64` and
 ## its code what it was before strings, and a string's local is an `i64`. A
@@ -41,9 +41,8 @@
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
 ## function for good; reading it names the function, and a call of it is a
-## wasm `call`. Code k is function 6 + k: the host's six imports come
-## first, and a program with a string has the string routines after its
-## codes.
+## wasm `call`. Code k is function 1 + k: WASI's `fd_write` comes first,
+## and the runtime's routines (Printing.roc's list) after the codes.
 import js.Ast
 import js.Bytecode
 import js.Compile
@@ -52,6 +51,7 @@ import Arrays
 import Kinds
 import Math
 import Objects
+import Printing
 import Strings
 import Structure
 import Wasm
@@ -217,28 +217,14 @@ Refusal : { at : U64, why : Str }
 ## Each place's state, `Unseen` where no path reaches.
 States : List([Unseen, Seen(State)])
 
-## The host's imports, by their function index.
-print_number_function : U64
-print_number_function = 0
-
-write_number_function : U64
-write_number_function = 1
-
-remainder_function : U64
-remainder_function = 2
-
-## The strings' imports (Strings.host_imports) follow the first three.
-print_text_function : U64
-print_text_function = 3
-
-write_text_function : U64
-write_text_function = 4
-
-number_text_function : U64
-number_text_function = 5
-
+## The one import, WASI's `fd_write`, is function 0.
 imports_count : U64
-imports_count = 6
+imports_count = 1
+
+## The function index of Printing.roc's routine `number`, given the
+## strings' first.
+printing_routine : U64, U64 -> U64
+printing_routine = |routines, number| routines + Printing.first_offset + number
 
 ## The function index of code `index`, after the imports.
 code_function : U64 -> U64
@@ -317,10 +303,11 @@ item_set : List(item), { index : U64, replacement : item } -> List(item)
 item_set = |items, { index, replacement }|
 	items.set(index, replacement) ?? crash "Lower.item_set: an index inside its list"
 
-## The module of a compiled program: the imports, a type for `main`, one for
-## each arity, and every code a function. A program with a string gets the
-## string routines after its codes, a memory exported as `memory`, its
-## constants in a data segment and the heap's next address in global 0.
+## The module of a compiled program: the import, a type for `main`, one for
+## each arity, and every code a function, then the runtime's routines, a
+## memory exported as `memory`, the string constants and the runtime's area
+## in data segments, and the heap's next address in global 0. `main` is
+## exported as `_start` too, the name a WASI host calls.
 program_module : Bytecode.Program -> Try(Wasm.Module, Str)
 program_module = |program| {
 	constants = Strings.constants(program_texts(program))
@@ -376,81 +363,44 @@ program_module = |program| {
 		function = code_lowered(program, { index, shared, signatures, type_index })?
 		$functions = $functions.append(function)
 	}
-	var $imports = [
+	write_imports = [
 		{
-			module_name: "env",
-			name: "print_number",
-			type_index: 0,
-		},
-		{
-			module_name: "env",
-			name: "write_number",
-			type_index: 0,
-		},
-		{
-			module_name: "env",
-			name: "remainder",
-			type_index: 1,
+			module_name: Printing.write_import.module_name,
+			name: Printing.write_import.name,
+			type_index: $types.len(),
 		},
 	]
-	for each in Strings.host_imports {
-		$imports = $imports.append({
-			module_name: "env",
-			name: each.name,
+	$types = $types.append(Printing.write_import.signature)
+	area = Strings.data_start + constants.bytes.len()
+	runtime = Printing.runtime({
+		first: routines,
+		area,
+		heap,
+		calls: Printing.calls_of($functions),
+	})
+	for routine in runtime.routines {
+		made = {
 			type_index: $types.len(),
-		})
-		$types = $types.append(each.signature)
+			locals: routine.locals,
+			instructions: routine.instructions,
+		}
+		$functions = $functions.append(made)
+		$types = $types.append(routine.signature)
 	}
-	main = { name: "main", target: Function(code_function(program.main)) }
-	plain = {
+	heap_start = area + runtime.area_bytes.len()
+	area_segment = { offset: area.to_i32_wrap(), bytes: runtime.area_bytes }
+	data_segments = if constants.places.is_empty() {
+		[area_segment]
+	} else {
+		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }, area_segment]
+	}
+	main = Function(code_function(program.main))
+	Ok({
 		types: $types,
-		function_imports: $imports,
+		function_imports: write_imports,
 		functions: $functions,
 		tables: [],
-		memories: [],
-		globals: constant_globals,
-		exports: [main],
 		element_segments: [],
-		data_segments: [],
-	}
-	if !heap {
-		return Ok(plain)
-	}
-	places = {
-		first: routines,
-		heap: 0,
-		print_text: print_text_function,
-		write_text: write_text_function,
-		number_text: number_text_function,
-	}
-	for routine in Strings.routines(places) {
-		made = {
-			type_index: $types.len(),
-			locals: routine.locals,
-			instructions: routine.instructions,
-		}
-		$functions = $functions.append(made)
-		$types = $types.append(routine.signature)
-	}
-	arrays_places = {
-		first: routines + Strings.routines_count,
-		allocate: routines + Strings.allocate_routine,
-	}
-	objects = Objects.routines(routines + Strings.allocate_routine)
-	for routine in Arrays.routines(arrays_places).concat(objects) {
-		made = {
-			type_index: $types.len(),
-			locals: routine.locals,
-			instructions: routine.instructions,
-		}
-		$functions = $functions.append(made)
-		$types = $types.append(routine.signature)
-	}
-	heap_start = Strings.data_start + constants.bytes.len()
-	Ok({
-		..plain,
-		types: $types,
-		functions: $functions,
 		memories: [{ min_pages: heap_start // 65536 + 1 }],
 		globals: [
 			{
@@ -459,8 +409,12 @@ program_module = |program| {
 				init: I32Const(heap_start.to_i32_wrap()),
 			},
 		].concat(constant_globals),
-		exports: [main, { name: "memory", target: Memory(0) }],
-		data_segments: [{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }],
+		exports: [
+			{ name: "main", target: main },
+			{ name: "_start", target: main },
+			{ name: "memory", target: Memory(0) },
+		],
+		data_segments,
 	})
 }
 
@@ -576,11 +530,9 @@ top_constants_of = |program, unknown| {
 		Err(_) => return []
 	}
 	var $found = []
-	var $global = if unknown.heap {
-		1
-	} else {
-		0
-	}
+	# Global 0 is the heap's next address in every module (the runtime's
+	# area is in every memory), so the constants' globals start at 1.
+	var $global = 1
 	for each in candidates {
 		kind = match states.get(each.at) {
 			Ok(Seen(state)) => state.kinds.last() ?? Undefined
@@ -1727,9 +1679,10 @@ whole_instructions = |local| [
 ## JavaScript's `%` of the two numbers on top. When both are integers no
 ## larger than 2^53 and the divisor isn't 0, it is i64's `rem_s`, exact; the
 ## result takes the dividend's sign, so a zero is -0 after a negative one,
-## as in JavaScript. Any other pair goes to the host's `%`.
-remainder_instructions : U64 -> List(Wasm.Instruction)
-remainder_instructions = |frame| {
+## as in JavaScript. Any other pair goes to the runtime's `remainder`
+## (wasm/roc/Remainder.roc), function `remainder`.
+remainder_instructions : U64, U64 -> List(Wasm.Instruction)
+remainder_instructions = |frame, remainder| {
 	dividend = frame
 	divisor = frame + 1
 	tested = [LocalSet(divisor), LocalSet(dividend)]
@@ -1757,7 +1710,7 @@ remainder_instructions = |frame| {
 		Else,
 		LocalGet(dividend),
 		LocalGet(divisor),
-		Call(remainder_function),
+		Call(remainder),
 		End,
 	])
 }
@@ -1824,7 +1777,13 @@ binary_lowered = |low, operator| {
 		Subtract => numbers([F64Sub], Number)
 		Multiply => numbers([F64Mul], Number)
 		Divide => numbers([F64Div], Number)
-		Remainder => numbers(remainder_instructions(low.frame), Number)
+		Remainder => numbers(
+			remainder_instructions(
+				low.frame,
+				printing_routine(low.routines, Printing.remainder_routine),
+			),
+			Number,
+		)
 		Less => numbers([F64Lt], Boolean)
 		LessOrEqual => numbers([F64Le], Boolean)
 		Greater => numbers([F64Gt], Boolean)
@@ -2422,7 +2381,7 @@ property_updated = |low, { key, step }| {
 }
 
 ## `console.log` of `count` numbers and strings: each but the last written
-## with a space after it, the last with a newline, by the host.
+## with a space after it, the last with a newline, by the runtime.
 log_values : {
 	low : Low,
 	name : Str,
@@ -2448,9 +2407,9 @@ log_values = |{ low, name, count }| {
 		last = i + 1 == count
 		host = match entry.kind {
 			Number => if last {
-				print_number_function
+				printing_routine(ready.routines, Printing.print_number_routine)
 			} else {
-				write_number_function
+				printing_routine(ready.routines, Printing.write_number_routine)
 			}
 			Text => if last {
 				ready.routines + Strings.print_routine
@@ -2611,14 +2570,14 @@ expect {
 	said == "refused: `<` of a string (code 0, instruction 4)"
 }
 
-# A program with a string has the string, array and object routines
-# after its codes (7, 5 and 2), a memory exported, and its constants in a
-# data segment from address 8.
+# A program has the runtime's 23 routines after its codes (the strings'
+# 7, the arrays' 5, the objects' 2 and the printing's 9), a memory
+# exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 15 and exported == ["main", "memory"] and data.offset == 8
+	made.functions.len() == 24 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 # An object literal compiles, its fields read, written and stepped, and so
@@ -2668,11 +2627,11 @@ expect {
 		|each|
 			match each {
 				F64Const(x) => x == 4.0
-				GlobalGet(0) => True
+				GlobalGet(1) => True
 				_ => False
 			},
 	)
-	made.globals.len() == 1 and reads.len() == 2
+	made.globals.len() == 2 and reads.len() == 2
 }
 
 # Math's floor, min and fround compile; its `random` is refused by name.
@@ -2713,9 +2672,10 @@ expect {
 	said == "refused: a variable holding a boolean (code 0, instruction 3)"
 }
 
-# The module for `console.log(-0)`: the three imports, main as function 3,
+# The module for `console.log(-0)`: WASI's one import, main as function 1,
 # its body the constant, its negation set into depth 2's local and read
-# back for print_number.
+# back for the runtime's print_number, function 2 + 14 + 1; one memory, and the
+# runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
 	main = made.functions.first() ?? crash "a function"
@@ -2724,10 +2684,13 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(0),
+		Call(17),
 		Return,
 	]
-	held = { ..made, functions: [{ ..main, instructions: wanted }] }
+	held = {
+		..made,
+		functions: [{ ..main, instructions: wanted }].concat(made.functions.drop_first(1)),
+	}
 	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
-	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (6, 0, 0)
+	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (1, 1, 1)
 }

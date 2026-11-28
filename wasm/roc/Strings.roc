@@ -38,15 +38,15 @@ Strings :: [].{
 	length_routine : U64
 	length_routine = 3
 
-	## A number's string, boxed: its text is the host's `String(x)`.
+	## A number's string, boxed: its text is `String(x)`, NumberText.roc's.
 	number_text_routine : U64
 	number_text_routine = 4
 
-	## A string's bytes to the host and a newline: console.log's last value.
+	## A string's bytes and a newline to file 1: console.log's last value.
 	print_routine : U64
 	print_routine = 5
 
-	## A string's bytes to the host and a space: each value but the last.
+	## A string's bytes and a space: each value but the last.
 	write_routine : U64
 	write_routine = 6
 
@@ -63,17 +63,6 @@ Strings :: [].{
 	## `tag_bits(string_tag)`.
 	tag_bits : I64
 	tag_bits = (string_tag.to_u64_wrap() * 0x1000000000000).to_i64_wrap()
-
-	## The imports the routines call, in the order the module imports them:
-	## `env.print_text(ptr, len)` and `env.write_text(ptr, len)`, the bytes
-	## and a newline or a space, and `env.number_text(x, at)`, which writes
-	## `String(x)`'s UTF-8 at `at` and answers its count (wasm/host_imports.mjs).
-	host_imports : List({ name : Str, signature : Wasm.FunctionType })
-	host_imports = [
-		{ name: "print_text", signature: { parameters: [I32, I32], results: [] } },
-		{ name: "write_text", signature: { parameters: [I32, I32], results: [] } },
-		{ name: "number_text", signature: { parameters: [F64, I32], results: [I32] } },
-	]
 
 	## The constants' bytes, laid out from `data_start`, each a string 8-aligned,
 	## and each text's address.
@@ -102,14 +91,16 @@ Strings :: [].{
 
 	## The routines, in the order of their numbers above, given where the
 	## module puts them: `first`, the first routine's function index; `heap`,
-	## the global holding the heap's next free address; and the imports'
-	## function indexes.
+	## the global holding the heap's next free address; the function indexes
+	## of wasm/roc/Printing.roc's `write_all` and NumberText's `number_text`;
+	## and the addresses of the separators " " and "\n".
 	routines : {
 		first : U64,
 		heap : U64,
-		print_text : U64,
-		write_text : U64,
+		write : U64,
 		number_text : U64,
+		space : U64,
+		newline : U64,
 	} -> List(Strings.Routine)
 	routines = |places| {
 		allocate = places.first + Strings.allocate_routine
@@ -138,18 +129,21 @@ Strings :: [].{
 				signature: { parameters: [F64], results: [I64] },
 				locals: [I32, I32],
 				instructions: number_text_instructions(
-					{ allocate, heap: places.heap, host: places.number_text },
+					{ allocate, heap: places.heap, text: places.number_text },
 				),
 			},
 			{
 				signature: { parameters: [I64], results: [] },
 				locals: [I32],
-				instructions: handed_instructions(places.print_text),
+				instructions: handed_instructions({
+					write: places.write,
+					separator: places.newline,
+				}),
 			},
 			{
 				signature: { parameters: [I64], results: [] },
 				locals: [I32],
-				instructions: handed_instructions(places.write_text),
+				instructions: handed_instructions({ write: places.write, separator: places.space }),
 			},
 		]
 	}
@@ -444,15 +438,15 @@ length_instructions = {
 		.concat([LocalGet(units), F64ConvertI32U])
 }
 
-## `number_text(x)`: a block of 40 bytes, the host's text of x written past
+## `number_text(x)`: a block of 40 bytes, x's text written past
 ## its length word (a number's text is at most 25 bytes), its length set,
 ## and the heap's next address moved back to just past the text.
 number_text_instructions : {
 	allocate : U64,
 	heap : U64,
-	host : U64,
+	text : U64,
 } -> List(Wasm.Instruction)
-number_text_instructions = |{ allocate, heap, host }| {
+number_text_instructions = |{ allocate, heap, text }| {
 	made = 1
 	count = 2
 	[
@@ -465,7 +459,7 @@ number_text_instructions = |{ allocate, heap, host }| {
 			LocalGet(made),
 			I32Const(8),
 			I32Add,
-			Call(host),
+			Call(text),
 			LocalSet(count),
 		])
 		.concat([
@@ -491,9 +485,9 @@ number_text_instructions = |{ allocate, heap, host }| {
 		.concat(boxed_instructions(made))
 }
 
-## A string's bytes and their count handed to a host import.
-handed_instructions : U64 -> List(Wasm.Instruction)
-handed_instructions = |host| {
+## A string's bytes, then a separator's one byte, handed to `write`.
+handed_instructions : { write : U64, separator : U64 } -> List(Wasm.Instruction)
+handed_instructions = |{ write, separator }| {
 	text = 1
 	[
 		LocalGet(0),
@@ -505,7 +499,12 @@ handed_instructions = |host| {
 		.concat([
 			LocalGet(text),
 			I32Load(word),
-			Call(host),
+			Call(write),
+		])
+		.concat([
+			I32Const(separator.to_i32_wrap()),
+			I32Const(1),
+			Call(write),
 		])
 }
 

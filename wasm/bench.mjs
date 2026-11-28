@@ -6,7 +6,8 @@
 //   node [--liftoff-only | --no-liftoff] wasm/bench.mjs <file.wasm> <file.js> [runs] [warmups]
 //
 // The module is compiled and instantiated once, with wasm/host_imports.mjs's
-// imports, and its `main` called once a run; the JavaScript is made a
+// `wasi_kept`, a WASI `fd_write` that keeps what the module prints, and its
+// `main` called once a run; the JavaScript is made a
 // function once (`new Function("console", text)`) and called once a run,
 // with a `console` whose `log` keeps the line. So a run is the program's
 // work alone, and what V8 learned in one run (its tier-up, its feedback)
@@ -37,7 +38,7 @@
 // the lines the program printed.
 import { readFileSync } from "node:fs";
 import { format } from "node:util";
-import { host_imports } from "./host_imports.mjs";
+import { wasi_kept } from "./host_imports.mjs";
 
 const [wasm_path, js_path, runs_said, warmups_said] = process.argv.slice(2);
 if (wasm_path === undefined || js_path === undefined) {
@@ -65,8 +66,8 @@ let memory = null;
 const module = new WebAssembly.Module(readFileSync(wasm_path));
 const instance = new WebAssembly.Instance(
   module,
-  host_imports(
-    (text) => printed.push(typeof text === "string" ? text : decoder.decode(text)),
+  wasi_kept(
+    (bytes) => printed.push(decoder.decode(bytes, { stream: true })),
     () => memory,
   ),
 );

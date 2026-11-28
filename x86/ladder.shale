@@ -39,18 +39,15 @@
 -- (`runs=` times, 3 unset), then at 0.5%, 1%, 2%, 5% and 10% of it, and
 -- the first whose time per unit of work (a limb for fib, whose work grows
 -- as N squared; a transfer; a round) is within 5% of full size's is the
--- size. When none is, by 10%, the size is 10% and the line says so. The
--- SAT race's sizes are named workloads, not a count: its rung 2 runs the
--- `medium` workload (sat.js), and its `calibrate=1` is a warm-up check
--- instead, node at medium for one round against medium for SAT_ROUNDS
--- rounds (a round: each instance solved once), and the per-round ratio.
+-- size. When none is, by 10%, the size is 10% and the line says so.
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
--- another (x86/race.shale, bank.shale, fourteen.shale, satrace.shale,
+-- another (x86/race.shale, bank.shale, fourteen.shale,
 -- bigdaddy.shale), with the load before and after each, and writes the
 -- section RACES.md would get as a draft under
 -- build:roc-js-interpreter/ladder/, naming its file; the orchestrator reads
--- it and commits it. It takes about half an hour for all five.
+-- it and commits it. It took about half an hour for all five races, the
+-- SAT race among them.
 --
 -- `plan=1` beside any rung prints what the rung would run and runs nothing.
 --
@@ -71,17 +68,13 @@ const RACES = {
   fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)"},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers"},
   fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds"},
-  sat = {path = "x86/satrace/sat.js", line = "WORKLOAD", rung1 = "\"small\"", script = "x86/satrace.shale", grows = "none", label = "SAT (%s workload)"},
   bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds"},
 }
-const ORDER = {"fib", "bank", "fourteen", "sat", "bigdaddy"}
+const ORDER = {"fib", "bank", "fourteen", "bigdaddy"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
 -- race's README says so); "" until then.
-const RUNG2 = {fib = "", bank = "", fourteen = "", sat = "medium", bigdaddy = ""}
-
--- The rounds of SAT's warm-up check, against one round.
-const SAT_ROUNDS = 5
+const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = ""}
 
 -- The calibration's sizes, in thousandths of full size.
 const PERMILLE = {5, 10, 20, 50, 100}
@@ -151,16 +144,14 @@ function race_names(named)
   if named == "all" then return ORDER end
   local out = {}
   for name in split(named, ",") do
-    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, sat, bigdaddy or all") end
+    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy or all") end
     push(out, name)
   end
   return out
 end
 
--- The race's program with its sizing const set to `value` (for SAT, a
--- workload's name, written as a string).
+-- The race's program with its sizing const set to `value`.
 function sized(spec, value)
-  if spec.grows == "none" then value = "\"" .. value .. "\"" end
   local text = read(spec.path)
   local pattern = "\nconst " .. spec.line .. " = [^;\n]+;"
   if re_find(text, pattern) == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
@@ -171,7 +162,7 @@ end
 function full_size(spec)
   local m = re_find(read(spec.path), "\nconst " .. spec.line .. " = ([^;\n]+);")
   if m == nil then fail(WHO .. ": " .. spec.path .. " has no line `const " .. spec.line .. " = ...;`") end
-  return re_replace(m.group, "\"", "")
+  return m.group
 end
 
 -- ── The drivers ───────────────────────────────────────────────────────────
@@ -354,43 +345,8 @@ function node_ms(name, spec, size, runs)
   return median(times)
 end
 
--- SAT's warm-up check: node at its rung-2 workload for one round, then for
--- SAT_ROUNDS rounds, and the time a round takes in the second against the
--- first. Within 5%, node's warm-up is a small part of one round.
-function sat_warmup(name, spec, plan)
-  local workload = RUNG2[name]
-  local runs = arg("runs", 3)
-  if plan then
-    print(name .. ": node at WORKLOAD = " .. workload .. " for 1 round, then " .. SAT_ROUNDS .. " rounds, " .. runs .. " runs each; a round's time at " .. SAT_ROUNDS .. " rounds against at 1")
-    return nil
-  end
-  local before = load_now()
-  local dir = executables_dir() .. "/ladder"
-  mkdir(dir)
-  local ms = {one = 0, many = 0}
-  for rounds in {1, SAT_ROUNDS} do
-    local copy = dir .. "/" .. name .. "-" .. workload .. "-x" .. rounds .. ".js"
-    local text = re_replace(sized(spec, workload), "\nconst ROUNDS = [^;\n]+;", "\nconst ROUNDS = " .. rounds .. ";")
-    replace(copy, text)
-    local times = {}
-    for i = 1, runs do push(times, timed({"node", real(copy)}, WANT_NODE).ms) end
-    local key = "many"
-    if rounds == 1 then key = "one" end
-    ms[key] = median(times)
-    print(name .. " " .. workload .. " x" .. rounds .. ": node " .. secs(ms[key]))
-    yield()
-  end
-  -- A round's time at SAT_ROUNDS rounds against at one, in thousandths.
-  local per = (ms.many * 1000 + (SAT_ROUNDS * ms.one) // 2) // (SAT_ROUNDS * ms.one)
-  local verdict = "within 5%: node's warm-up is a small part of a round"
-  if magnitude(per - 1000) > 50 then verdict = "past 5%: node's warm-up weighs at " .. workload .. "; a larger workload is wanted" end
-  print(name .. ": a round at x" .. SAT_ROUNDS .. " takes " .. ratio(per, 1000) .. " of a round at x1, " .. verdict)
-  print("load " .. before .. " to " .. load_now())
-end
-
 function calibrate(name, plan)
   local spec = RACES[name]
-  if spec.grows == "none" then return sat_warmup(name, spec, plan) end
   local full = tonumber(full_size(spec))
   local runs = arg("runs", 3)
   local sizes = {}
@@ -478,14 +434,12 @@ function rung3(names, plan)
     push(loads, load_now())
     push(raw, "- " .. spec.script .. ": " .. line)
     local size = full_size(spec)
-    if spec.grows ~= "none" and name ~= "fib" then size = commas(tonumber(size)) end
+    if name ~= "fib" then size = commas(tonumber(size)) end
     local c = figure(line, "compiled")
     local j = figure(line, "node")
     local k = figure(line, "roc")
-    if k == "" then k = figure(line, "rocsat") end
     local roc = "not raced"
     if k ~= "" then roc = k .. " s" end
-    if name == "sat" and k ~= "" then roc = roc .. " (rocsat)" end
     local compiled = "not compiled"
     if c ~= "" then compiled = c .. " s" end
     push(rows, "| " .. replace_first(spec.label, "%s", size) .. " | " .. compiled .. " | " .. j .. " s | " .. roc .. " | " .. quotient(c, j) .. " | " .. quotient(c, k) .. " |")

@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-The bank race runs at 1.51 times node's time and 0.83 times Roc's on a quiet box at 227ba1d (x86/RACES.md). Its last study, x86/bank/TRIAGE.md, read the machine code by hand before FieldSlots, MethodTables and most of today's passes. This study counts it again on today's master with the counter, ranks the five largest costs, and proposes a general compiler change for each, in the shape of x86/satrace/STUDY.md and x86/fourteen/STUDY.md. No compiler code changed.
+The bank race runs at 1.51 times node's time and 0.83 times Roc's on a quiet box at 227ba1d (x86/RACES.md). Its last study, x86/bank/TRIAGE.md, read the machine code by hand before FieldSlots, MethodTables and most of today's passes. This study counts it again on today's master with the counter, ranks the five largest costs, and proposes a general compiler change for each, in the shape of x86/satrace/STUDY.md at tag parked/sat-race and x86/fourteen/STUDY.md. No compiler code changed.
 
 ## The runs
 
@@ -12,10 +12,10 @@ Every number comes from these runs, from the lane's tree at master 24115cf (js-x
 |---|---|---|
 | A | `shale x86/cost.shale races=bank counted=1 loop=1` | 2,746,608,638 instructions, 2,049,684,420 in the program's code and 696,924,218 in the runtime; the hottest loop read by llvm-mca |
 | B | `shale x86/cost.shale races=bank counted=1 remarks=1` | the same counts, and every remark with its count |
-| C | `shale x86/satstudy.shale race=bank fs=3,9,6,5` (and `fs=1,2`) | each function by place, by kind and by bank_race.js line |
+| C | `shale x86/study.shale race=bank fs=3,9,6,5` (and `fs=1,2`) | each function by place, by kind and by bank_race.js line |
 | D | `shale x86/cost.shale counted=1 loop=1 remarks=1` with `races=x86/kernels/method.js,x86/kernels/text_keys.js` | the two kernels cut from this study |
 
-x86/satstudy.shale now takes `race=bank`, with regions for transfers (function 3), deposit (5), withdraw (6) and Random's next (9). Functions 1 and 2 are audit and checksum; 4 is race.
+x86/study.shale (then x86/satstudy.shale) now takes `race=bank`, with regions for transfers (function 3), deposit (5), withdraw (6) and Random's next (9). Functions 1 and 2 are audit and checksum; 4 is race.
 
 A transfer costs 1,373 instructions, against TRIAGE.md's estimate of about 1,390 after its fixes 1 and 2. The hot loop, transfers' `while`, runs 480 instructions of its own a transfer; llvm-mca puts its hot path (562 micro-ops) at a reciprocal throughput of 93.7 cycles, bound on port 0.
 
@@ -80,7 +80,7 @@ The remarks (run B) are small here: the bounds checks of `names[...]` at 117:33 
 
 **Where:** each of the 31.9M accesses of `this.seed`, `this.balance`, `this.deposits`, `this.withdrawals` and `this.declined` is FieldSlots' guarded access, 17 instructions: `this` tested to be an object, untagged, its count compared with the key's place, the key at the place compared with the literal's address, then the load or the store. Next's three are 306M (lines 81 and 82), withdraw's 146.4M (lines 62-68), deposit's 89.2M (lines 55-56). Two of the reads repeat what was just done: `return this.seed` reads the seed that line 81 wrote (102M), and withdraw reads `this.balance` again for `-=` after the compare (22.3M).
 
-**The change: guard `this`'s shape once at the method's entry, in FieldSlots.** This is SAT's fix 2 (x86/satrace/STUDY.md, cost 2; the x86-shapeguard lane), with `this` as the parameter: a method never reassigns `this`. After one guard at the entry, each access is a load or a store at the place's offset, and the guard is tested again only after a call that may reshape (none of these three methods makes one). With the guard held, TRIAGE.md's fix 5 is a load saved, not a lookup: a read of `this.k` after a write of it, with no call between, takes the value written. **What makes it sound:** FieldSlots writes a key the shape has in place, so a write never changes the shape; only adding or deleting a key does, and the methods do neither. **What it saves:** about 15 of 17 at each access less one guard a call, near 338M.
+**The change: guard `this`'s shape once at the method's entry, in FieldSlots.** This is SAT's fix 2 (x86/satrace/STUDY.md at tag parked/sat-race, cost 2; the x86-shapeguard lane), with `this` as the parameter: a method never reassigns `this`. After one guard at the entry, each access is a load or a store at the place's offset, and the guard is tested again only after a call that may reshape (none of these three methods makes one). With the guard held, TRIAGE.md's fix 5 is a load saved, not a lookup: a read of `this.k` after a write of it, with no call between, takes the value written. **What makes it sound:** FieldSlots writes a key the shape has in place, so a write never changes the shape; only adding or deleting a key does, and the methods do neither. **What it saves:** about 15 of 17 at each access less one guard a call, near 338M.
 
 **Kernel:** method.js again: its `next` is 109 instructions a call, 51 of them its three field accesses.
 

@@ -15,18 +15,12 @@
 -- sample for an unprivileged user on the box, hence the executable's own
 -- sampler.
 --
---   shale x86/profile.shale race=sat                  # sat.js, WORKLOAD small, ROUNDS 4
---   shale x86/profile.shale race=sat size=race top=60 # ROUNDS 1 (rounds= sets it)
 --   shale x86/profile.shale race=fib size=200000
 --   shale x86/profile.shale race=bank size=10000000
 --   shale x86/profile.shale race=fourteen size=1000
 --   shale x86/profile.shale race=bigdaddy size=300
 --   shale x86/profile.shale race=heapkinds size=40000   # x86/specialization/'s two kernels
 --   shale x86/profile.shale race=localkinds size=40000
---
--- It took over x86/satprofile.shale's work (the SAT race alone, for
--- x86/satrace/TRIAGE.md): `race=sat size=race` is that script's
--- `workload=race`.
 
 use("./executables.shale")
 
@@ -40,10 +34,9 @@ function race_of(name)
   if name == "bank" then return {path = "x86/bank/bank_race.js", line = "TRANSFERS", size = "10000000"} end
   if name == "fourteen" then return {path = "x86/fourteen/fourteen.js", line = "ROUNDS", size = "1000"} end
   if name == "bigdaddy" then return {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", size = "300"} end
-  if name == "sat" then return {path = "x86/satrace/sat.js", line = "WORKLOAD", size = "small"} end
   if name == "heapkinds" then return {path = "x86/specialization/heap_kinds.js", line = "REPS", size = "4000"} end
   if name == "localkinds" then return {path = "x86/specialization/local_kinds.js", line = "REPS", size = "4000"} end
-  fail(WHO .. ": race= is fib, bank, fourteen, bigdaddy, sat, heapkinds or localkinds, not " .. name)
+  fail(WHO .. ": race= is fib, bank, fourteen, bigdaddy, heapkinds or localkinds, not " .. name)
 end
 
 -- `text` with its line `const NAME = <old>;` set to `value`.
@@ -199,19 +192,11 @@ function shown(title, by, total, top)
 end
 
 function main()
-  local name = arg("race", "sat")
+  local name = arg("race", "")
   local race = race_of(name)
   local size = arg("size", race.size)
-  -- The small workload solves each instance 4 times unset, for samples
-  -- enough; the race's needs no repeat.
-  local rounds_unset = 1
-  if size == "small" then rounds_unset = 4 end
-  local rounds = arg("rounds", rounds_unset)
   local top = arg("top", 30)
-  local value = size
-  if name == "sat" then value = "\"" .. size .. "\"" end
-  local text = const_set(read(race.path), race.line, value)
-  if name == "sat" then text = const_set(text, "ROUNDS", "" .. rounds) end
+  local text = const_set(read(race.path), race.line, size)
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir() .. "/profile"
   mkdir(dir)
