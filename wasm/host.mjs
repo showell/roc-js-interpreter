@@ -4,8 +4,10 @@
 //
 //   node wasm/host.mjs <file.wasm>
 //
-// The one import is `env.print(ptr, len)`: the `len` bytes at `ptr` in the
-// module's exported `memory`, written to stdout as they are. A module that
+// The imports are `env.print(ptr, len)`: the `len` bytes at `ptr` in the
+// module's exported `memory`, written to stdout as they are; and
+// `env.print_number(x)`: an f64 and a newline. A module imports either or
+// both; one that imports neither prints nothing. A module that
 // fails to load, lacks an export or traps ends node with an error, so the
 // exit code is 0 only when `main` returned.
 import { readFileSync, writeSync } from "node:fs";
@@ -21,6 +23,11 @@ const imports = {
   env: {
     print(ptr, len) {
       writeSync(1, new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0));
+    },
+    // A number as JavaScript spells it (`String`, as console.log does a
+    // number), then a newline.
+    print_number(x) {
+      writeSync(1, `${x}\n`);
     },
   },
 };

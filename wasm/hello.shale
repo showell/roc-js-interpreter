@@ -19,7 +19,7 @@
 -- module's size, or a stop that says what differed.
 
 const WHO = "wasm/hello.shale"
-const EXPECTS = 37 -- held: additive
+const EXPECTS = 165 -- held: additive
 const TEXT = "hello, world\n"
 const EXPECTED_OUTPUT = "hello, world\n"
 const EXPECTED_CODE = 0
