@@ -367,7 +367,9 @@ List(
 spoiled_places = |form, chosen|
 	chosen.keep_if(
 		|{ displacement: _, register }|
-			form.implicit.writes.any(|written| X86.register_index(written) == X86.register_index(register)),
+			form.implicit.writes.any(
+				|written| X86.register_index(written) == X86.register_index(register),
+			),
 	)
 
 ## The statement with each spoiled place's register stored to the place

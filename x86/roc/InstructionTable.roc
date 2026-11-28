@@ -139,8 +139,18 @@ InstructionTable :: [].{
 	]
 		.concat(alu_forms)
 		.concat([
-			flagging({ mnemonic: "imul", operands: [Register64, Register64], flags: multiplying, encoding: by_register([0x0F, 0xAF]) }),
-			flagging({ mnemonic: "bsr", operands: [Register64, Register64], flags: bit_scanning, encoding: by_register([0x0F, 0xBD]) }),
+			flagging({
+				mnemonic: "imul",
+				operands: [Register64, Register64],
+				flags: multiplying,
+				encoding: by_register([0x0F, 0xAF]),
+			}),
+			flagging({
+				mnemonic: "bsr",
+				operands: [Register64, Register64],
+				flags: bit_scanning,
+				encoding: by_register([0x0F, 0xBD]),
+			}),
 			{
 				..flagging({
 					mnemonic: "imul",
@@ -203,13 +213,21 @@ InstructionTable :: [].{
 				}),
 				reads: ByCondition,
 			},
-			plain({ mnemonic: "movzx", operands: [Register64, Register8], encoding: by_register([0x0F, 0xB6]) }),
+			plain({
+				mnemonic: "movzx",
+				operands: [Register64, Register8],
+				encoding: by_register([0x0F, 0xB6]),
+			}),
 			plain({
 				mnemonic: "mov",
 				operands: [Memory8, Register8],
 				encoding: { ..by_register([0x88]), rex_w: W0 },
 			}),
-			plain({ mnemonic: "movzx", operands: [Register64, Memory8], encoding: by_register([0x0F, 0xB6]) }),
+			plain({
+				mnemonic: "movzx",
+				operands: [Register64, Memory8],
+				encoding: by_register([0x0F, 0xB6]),
+			}),
 			{
 				..plain({
 					mnemonic: "rep movsb",
@@ -277,7 +295,11 @@ InstructionTable :: [].{
 				encoding: relative([0xE9]),
 			}),
 			{
-				..plain({ mnemonic: "jcc", operands: [Rel32], encoding: { ..relative([0x0F, 0x80]), opcode_adds: Condition } }),
+				..plain({
+					mnemonic: "jcc",
+					operands: [Rel32],
+					encoding: { ..relative([0x0F, 0x80]), opcode_adds: Condition },
+				}),
 				reads: ByCondition,
 			},
 			{
@@ -307,29 +329,98 @@ InstructionTable :: [].{
 			# The instruction writes rcx (the return address) and r11 (RFLAGS);
 			# Linux answers in rax.
 			{
-				..plain({ mnemonic: "syscall", operands: [], encoding: { ..opcode_only([0x0F, 0x05]), rex_w: W0 } }),
+				..plain({
+					mnemonic: "syscall",
+					operands: [],
+					encoding: { ..opcode_only([0x0F, 0x05]), rex_w: W0 },
+				}),
 				implicit: { reads: [Rax], writes: [Rax, Rcx, R11] },
 			},
-			plain({ mnemonic: "movsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x10]) }),
+			plain({
+				mnemonic: "movsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x10]),
+			}),
 			{
-				..plain({ mnemonic: "cmovcc", operands: [Register64, Register64], encoding: { ..by_register([0x0F, 0x40]), opcode_adds: Condition } }),
+				..plain({
+					mnemonic: "cmovcc",
+					operands: [Register64, Register64],
+					encoding: { ..by_register([0x0F, 0x40]), opcode_adds: Condition },
+				}),
 				reads: ByCondition,
 			},
-			plain({ mnemonic: "movsd", operands: [Xmm, Memory64], encoding: sse2([0xF2], [0x0F, 0x10]) }),
-			plain({ mnemonic: "movsd", operands: [Memory64, Xmm], encoding: sse2([0xF2], [0x0F, 0x11]) }),
-			plain({ mnemonic: "addsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x58]) }),
-			plain({ mnemonic: "subsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x5C]) }),
-			plain({ mnemonic: "mulsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x59]) }),
-			plain({ mnemonic: "divsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x5E]) }),
-			plain({ mnemonic: "sqrtsd", operands: [Xmm, Xmm], encoding: sse2([0xF2], [0x0F, 0x51]) }),
+			plain({
+				mnemonic: "movsd",
+				operands: [Xmm, Memory64],
+				encoding: sse2([0xF2], [0x0F, 0x10]),
+			}),
+			plain({
+				mnemonic: "movsd",
+				operands: [Memory64, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x11]),
+			}),
+			plain({
+				mnemonic: "addsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x58]),
+			}),
+			plain({
+				mnemonic: "subsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x5C]),
+			}),
+			plain({
+				mnemonic: "mulsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x59]),
+			}),
+			plain({
+				mnemonic: "divsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x5E]),
+			}),
+			plain({
+				mnemonic: "sqrtsd",
+				operands: [Xmm, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x51]),
+			}),
 			# ucomisd sets ZF, PF and CF and clears OF, SF and AF.
-			flagging({ mnemonic: "ucomisd", operands: [Xmm, Xmm], flags: arithmetic, encoding: sse2([0x66], [0x0F, 0x2E]) }),
-			plain({ mnemonic: "cvtsi2sd", operands: [Xmm, Register64], encoding: { ..sse2([0xF2], [0x0F, 0x2A]), rex_w: W1 } }),
-			plain({ mnemonic: "cvttsd2si", operands: [Register64, Xmm], encoding: { ..sse2([0xF2], [0x0F, 0x2C]), rex_w: W1 } }),
-			plain({ mnemonic: "cvtsi2sd", operands: [Xmm, Register32], encoding: sse2([0xF2], [0x0F, 0x2A]) }),
-			plain({ mnemonic: "cvttsd2si", operands: [Register32, Xmm], encoding: sse2([0xF2], [0x0F, 0x2C]) }),
-			plain({ mnemonic: "movq", operands: [Xmm, Register64], encoding: { ..sse2([0x66], [0x0F, 0x6E]), rex_w: W1 } }),
-			plain({ mnemonic: "movq", operands: [Register64, Xmm], encoding: { ..sse2([0x66], [0x0F, 0x7E]), rex_w: W1 } }),
+			flagging({
+				mnemonic: "ucomisd",
+				operands: [Xmm, Xmm],
+				flags: arithmetic,
+				encoding: sse2([0x66], [0x0F, 0x2E]),
+			}),
+			plain({
+				mnemonic: "cvtsi2sd",
+				operands: [Xmm, Register64],
+				encoding: { ..sse2([0xF2], [0x0F, 0x2A]), rex_w: W1 },
+			}),
+			plain({
+				mnemonic: "cvttsd2si",
+				operands: [Register64, Xmm],
+				encoding: { ..sse2([0xF2], [0x0F, 0x2C]), rex_w: W1 },
+			}),
+			plain({
+				mnemonic: "cvtsi2sd",
+				operands: [Xmm, Register32],
+				encoding: sse2([0xF2], [0x0F, 0x2A]),
+			}),
+			plain({
+				mnemonic: "cvttsd2si",
+				operands: [Register32, Xmm],
+				encoding: sse2([0xF2], [0x0F, 0x2C]),
+			}),
+			plain({
+				mnemonic: "movq",
+				operands: [Xmm, Register64],
+				encoding: { ..sse2([0x66], [0x0F, 0x6E]), rex_w: W1 },
+			}),
+			plain({
+				mnemonic: "movq",
+				operands: [Register64, Xmm],
+				encoding: { ..sse2([0x66], [0x0F, 0x7E]), rex_w: W1 },
+			}),
 		])
 		.concat(sse_memory_forms)
 
@@ -392,7 +483,10 @@ InstructionTable :: [].{
 	## expects hold each to its name (`agrees`).
 	form_of : X86.Instruction -> InstructionTable.Form
 	form_of = |instruction|
-		InstructionTable.forms.get(form_index(instruction)) ?? crash "InstructionTable.form_of: no form at its index"
+		match InstructionTable.forms.get(form_index(instruction)) {
+			Ok(form) => form
+			Err(_) => crash "InstructionTable.form_of: no form at its index"
+		}
 
 	## Whether `bytes` are exactly one instruction of `form`'s shape: its
 	## prefix, a REX byte whose W bit is `rex_w`'s, its opcode (the last byte
@@ -434,8 +528,10 @@ InstructionTable :: [].{
 		}
 		match addressing_size {
 			Ok(size) => {
-				whole = prefix_size + rex_size + opcode_size + size + immediate_size(encoding.immediate)
-				bytes.take_first(prefix_size) == encoding.prefix and wide_ok and opcode_ok and bytes.len() == whole
+				after_opcode_size = size + immediate_size(encoding.immediate)
+				whole = prefix_size + rex_size + opcode_size + after_opcode_size
+				prefix_ok = bytes.take_first(prefix_size) == encoding.prefix
+				prefix_ok and wide_ok and opcode_ok and bytes.len() == whole
 			}
 			Err(_) => False
 		}
@@ -608,7 +704,17 @@ InstructionTable :: [].{
 	expect agrees("setcc r8", Setcc({ condition: Np, to: Cl }))
 	expect agrees("movzx r64, r8", MovzxByte({ to: R8, from: Dl }))
 	expect agrees("mov m8, r8", MovByteStore({ to: memory_at_base(Rsp, 8), from: Al }))
-	expect agrees("movzx r64, m8", MovzxByteLoad({ to: Rdx, from: memory_at_index({ base: Rsi, index: R8, displacement: 8 }) }))
+	expect agrees(
+		"movzx r64, m8",
+		MovzxByteLoad({
+			to: Rdx,
+			from: memory_at_index({
+				base: Rsi,
+				index: R8,
+				displacement: 8,
+			}),
+		}),
+	)
 	expect agrees("rep movsb", RepMovsb)
 	expect agrees("test r64, r64", Test({ left: R12, right: Rcx }))
 	expect agrees(
@@ -764,8 +870,8 @@ InstructionTable :: [].{
 
 	# Each form's flag effects name only status flags, each at most once.
 	expect InstructionTable.forms.all(|form| honest_flags(form.writes))
-	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "ucomisd xmm, xmm") ?? crash "no ucomisd").writes == arithmetic
-	expect (InstructionTable.forms.find_first(|one| InstructionTable.name(one) == "shl r64, cl") ?? crash "no shl").writes.may_keep_flags == [Carry, Parity, Zero, Sign]
+	expect form_named("ucomisd xmm, xmm").writes == arithmetic
+	expect form_named("shl r64, cl").writes.may_keep_flags == [Carry, Parity, Zero, Sign]
 
 	# The byte registers need no REX byte.
 	expect byte_registers.all(
@@ -1115,6 +1221,14 @@ agrees = |form_name, instruction| {
 	)
 }
 
+## The form named `form_name`, for the expects.
+form_named : Str -> InstructionTable.Form
+form_named = |form_name|
+	match InstructionTable.forms.find_first(|one| InstructionTable.name(one) == form_name) {
+		Ok(form) => form
+		Err(_) => crash "no form ${form_name}"
+	}
+
 ## Where `forms` holds an instruction's form. The expects' `agrees` holds
 ## every constructor, and every operation of each, to the form's name.
 form_index : X86.Instruction -> U64
@@ -1242,7 +1356,11 @@ shift_offset = |operation|
 memory_at_base : X86.Register, I32 -> X86.Mem
 memory_at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
 
-memory_at_index : { base : X86.Register, index : X86.Register, displacement : I32 } -> X86.Mem
+memory_at_index : {
+	base : X86.Register,
+	index : X86.Register,
+	displacement : I32,
+} -> X86.Mem
 memory_at_index = |{ base, index, displacement }| Based({
 	base,
 	index: Scaled({ reg: index, scale: Times1 }),
