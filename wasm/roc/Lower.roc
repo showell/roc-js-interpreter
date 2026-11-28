@@ -44,6 +44,7 @@ import js.Ast
 import js.Bytecode
 import js.Compile
 import js.Parser
+import Arrays
 import Strings
 import Structure
 import Wasm
@@ -86,11 +87,19 @@ Kind : [
 	Number,
 	Text,
 	Boolean,
+	# An array of numbers (wasm/roc/Arrays.roc), a NaN-boxed `i64`.
+	Array,
+	# An array's `push`, which a method lookup on it finds.
+	ArrayPush,
 	Function(U64),
 	Console,
 	Log,
 	Undefined,
 ]
+
+## A code's parameters' kinds and its result's, from its calls and its
+## returns (`signatures_of`).
+Signature : { parameters : List(Kind), result : Kind }
 
 ## Where a value on the stack is now: on wasm's stack, in its depth's
 ## local, or nowhere, for a kind with no wasm value.
@@ -100,7 +109,7 @@ StackEntry : { kind : Kind, held : Held }
 
 ## What a slot holds once it is assigned: nothing yet, numbers, or
 ## strings. A slot's local has one type in all its function.
-Holds : [Unset, HoldsNumber, HoldsText]
+Holds : [Unset, HoldsNumber, HoldsText, HoldsArray]
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -148,6 +157,12 @@ Context : {
 	# Each string constant's address in memory.
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
+	# Every code's signature, this one's among them.
+	signatures : List(Signature),
+	signature : Signature,
+	# While the signatures are gathered, a call's arguments and a return's
+	# value aren't held to them.
+	gathering : Bool,
 }
 
 ## A refusal, at a place.
@@ -187,6 +202,56 @@ code_function = |index| index + imports_count
 mixed_slot : Str
 mixed_slot = "a variable holding a number and a string"
 
+## A refusal of a variable that holds two kinds, a number first, then a
+## string, then an array.
+mixed_said : Holds, Holds -> Str
+mixed_said = |one, other| {
+	rank = |held| match held {
+		HoldsNumber => 0
+		HoldsText => 1
+		_ => 2
+	}
+	said = |held| match held {
+		HoldsNumber => "a number"
+		HoldsText => "a string"
+		_ => "an array"
+	}
+	(first, second) = if rank(one) <= rank(other) {
+		(one, other)
+	} else {
+		(other, one)
+	}
+	"a variable holding ${said(first)} and ${said(second)}"
+}
+
+## What a variable holds once a value of a kind is set in it, for a kind a
+## variable may hold.
+holds_of : Kind -> [Holding(Holds), NotHeld]
+holds_of = |kind| match kind {
+	Number => Holding(HoldsNumber)
+	Text => Holding(HoldsText)
+	Array => Holding(HoldsArray)
+	_ => NotHeld
+}
+
+## A value kind's wasm type: a number's `f64`, a boolean's `i32`, a string's
+## or an array's NaN-boxed `i64`.
+value_type : Kind -> Wasm.ValueType
+value_type = |kind| match kind {
+	Boolean => I32
+	Text | Array => I64
+	_ => F64
+}
+
+## A number for each of `value_type`'s types, to compare them by.
+value_code : Kind -> U8
+value_code = |kind| match kind {
+	Boolean => 1
+	Text | Array => 2
+	Undefined => 3
+	_ => 0
+}
+
 ## The largest double up to which every integer is exact, 2^53.
 exact_limit : F64
 exact_limit = 9007199254740992.0
@@ -208,26 +273,42 @@ program_module : Bytecode.Program -> Try(Wasm.Module, Str)
 program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
-	var $functions = []
-	var $widest = 0
-	for index in 0..<program.codes.len() {
-		function = code_lowered(program, { index, constants: constants.places, routines })?
-		$functions = $functions.append(function)
-		match item_at(program.codes, index).arguments {
-			Each(count) =>
-				if count > $widest {
-					$widest = count
-				}
-			Packed(_) => {}
-		}
-	}
+	heap = !constants.places.is_empty() or has_arrays(program)
+	shared = { constants: constants.places, routines, heap }
+	signatures = signatures_of(program, shared)?
 	var $types = [
 		{ parameters: [F64], results: [] },
 		{ parameters: [F64, F64], results: [F64] },
 		{ parameters: [], results: [] },
 	]
-	for count in 0..<($widest + 1) {
-		$types = $types.append({ parameters: List.repeat(F64, count), results: [F64] })
+	var $functions = []
+	# Each code type made so far, by its kinds' wasm types, as `value_type`
+	# names them, its result's last.
+	var $made = []
+	for index in 0..<program.codes.len() {
+		signature = item_at(signatures, index)
+		type_index = if index == program.main {
+			2
+		} else {
+			key = signature.parameters.append(signature.result).map(value_code)
+			match $made.find_first(|each| each.key == key) {
+				Ok(found) => found.type_index
+				Err(_) => {
+					results = if signature.result == Undefined {
+						[]
+					} else {
+						[value_type(signature.result)]
+					}
+					wanted = { parameters: signature.parameters.map(value_type), results }
+					made_index = $types.len()
+					$types = $types.append(wanted)
+					$made = $made.append({ key, type_index: made_index })
+					made_index
+				}
+			}
+		}
+		function = code_lowered(program, { index, shared, signatures, type_index })?
+		$functions = $functions.append(function)
 	}
 	var $imports = [
 		{
@@ -266,7 +347,7 @@ program_module = |program| {
 		element_segments: [],
 		data_segments: [],
 	}
-	if constants.places.is_empty() {
+	if !heap {
 		return Ok(plain)
 	}
 	places = {
@@ -285,17 +366,30 @@ program_module = |program| {
 		$functions = $functions.append(made)
 		$types = $types.append(routine.signature)
 	}
-	heap = Strings.data_start + constants.bytes.len()
+	arrays_places = {
+		first: routines + Strings.routines_count,
+		allocate: routines + Strings.allocate_routine,
+	}
+	for routine in Arrays.routines(arrays_places) {
+		made = {
+			type_index: $types.len(),
+			locals: routine.locals,
+			instructions: routine.instructions,
+		}
+		$functions = $functions.append(made)
+		$types = $types.append(routine.signature)
+	}
+	heap_start = Strings.data_start + constants.bytes.len()
 	Ok({
 		..plain,
 		types: $types,
 		functions: $functions,
-		memories: [{ min_pages: heap // 65536 + 1 }],
+		memories: [{ min_pages: heap_start // 65536 + 1 }],
 		globals: [
 			{
 				value_type: I32,
 				mutability: Mutable,
-				init: I32Const(heap.to_i32_wrap()),
+				init: I32Const(heap_start.to_i32_wrap()),
 			},
 		],
 		exports: [main, { name: "memory", target: Memory(0) }],
@@ -321,14 +415,45 @@ program_texts = |program| {
 	$texts
 }
 
-## The function of the code at `index`, or its refusal's line.
-code_lowered : Bytecode.Program,
-{
-	index : U64,
+## Whether the program makes an array.
+has_arrays : Bytecode.Program -> Bool
+has_arrays = |program|
+	program.codes.any(
+		|code|
+			code.ops.any(
+				|instruction|
+					match instruction {
+						MakeArray(_) => True
+						_ => False
+					},
+			),
+	)
+
+## What every code's lowering shares: the string constants, the first
+## routine's function index, and whether the module has a heap.
+Shared : {
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
-} -> Try(Wasm.Function, Str)
-code_lowered = |program, { index, constants, routines }| {
+	heap : Bool,
+}
+
+## The count of a code's parameters, or none for packed ones.
+parameter_count : Bytecode.Code -> U64
+parameter_count = |code| match code.arguments {
+	Each(count) => count
+	Packed(_) => 0
+}
+
+## The context of the code at `index`, and its parameters' count, or the
+## refusal's line of a code whose parameters aren't compiled.
+context_of : Bytecode.Program,
+{
+	index : U64,
+	shared : Shared,
+	signatures : List(Signature),
+	gathering : Bool,
+} -> Try({ context : Context, parameters : U64 }, Str)
+context_of = |program, { index, shared, signatures, gathering }| {
 	code = item_at(program.codes, index)
 	is_main = index == program.main
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
@@ -345,9 +470,150 @@ code_lowered = |program, { index, constants, routines }| {
 		slots: slot_uses(program, { index, fuel: program.codes.len() }),
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
-		constants,
-		routines,
+		constants: shared.constants,
+		routines: shared.routines,
+		signatures,
+		signature: item_at(signatures, index),
+		gathering,
 	}
+	Ok({ context, parameters })
+}
+
+## Each code's signature, from the kinds its calls pass and its returns
+## answer: every parameter and result a number at first, then passes over
+## every code, each finding the kinds at its calls and its returns, until
+## no signature changes. A code that is refused in a pass, as one whose
+## parameter is still taken for a number may be, adds nothing to it; the
+## last lowering holds every call and return to the signatures, so a pass
+## bound that ends early never compiles a wrong one.
+signatures_of : Bytecode.Program, Shared -> Try(List(Signature), Str)
+signatures_of = |program, shared| {
+	first = program.codes.map(
+		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+	)
+	var $signatures = first
+	for _ in 0..<(2 * program.codes.len() + 2) {
+		var $found = first.map(
+			|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen },
+		)
+		for index in 0..<program.codes.len() {
+			made = context_of(
+				program,
+				{
+					index,
+					shared,
+					signatures: $signatures,
+					gathering: True,
+				},
+			)
+			match made {
+				Ok({ context, parameters }) =>
+					match states_of(context, parameters) {
+						Ok(states) => {
+							$found = found_signatures(
+								context,
+								{ index, states, earlier_finds: $found },
+							)?
+						}
+						Err(_) => {}
+					}
+				Err(_) => {}
+			}
+		}
+		next = $found.map(
+			|each| {
+				parameters: each.parameters.map(|seen| seen_or_number(seen)),
+				result: seen_or_number(each.result),
+			},
+		)
+		if next == $signatures {
+			return Ok($signatures)
+		}
+		$signatures = next
+	}
+	Ok($signatures)
+}
+
+## A kind found, or a number where none was.
+seen_or_number : [Unseen, Seen(Kind)] -> Kind
+seen_or_number = |seen| match seen {
+	Seen(kind) => kind
+	Unseen => Number
+}
+
+## A kind met at one more place. A number is every kind's first guess, so
+## a pass may find one where a later pass finds another kind: any other
+## kind wins over it, and of two others the first stays. The last lowering
+## refuses a call or a return that still differs from its signature.
+seen_with : [Unseen, Seen(Kind)], Kind -> [Unseen, Seen(Kind)]
+seen_with = |seen, kind| match seen {
+	Unseen => Seen(kind)
+	Seen(Number) => Seen(kind)
+	Seen(_) => seen
+}
+
+## The kinds a code's calls pass to each function and its returns answer,
+## added to those found.
+found_signatures : Context,
+{
+	index : U64,
+	states : States,
+	earlier_finds : List(
+		{ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] },
+	),
+} -> Try(List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }), Str)
+found_signatures = |context, { index, states, earlier_finds }| {
+	var $found = earlier_finds
+	for at in 0..<states.len() {
+		match (item_at(states, at), item_at(context.code.ops, at)) {
+			(Seen(state), Call({ count, .. })) => {
+				size = state.kinds.len()
+				match state.kinds.get(size - 1 - count) {
+					Ok(Function(callee)) => {
+						had = item_at($found, callee)
+						if had.parameters.len() == count {
+							var $parameters = had.parameters
+							for j in 0..<count {
+								kind = item_at(state.kinds, size - count + j)
+								seen = seen_with(item_at($parameters, j), kind)
+								$parameters = item_set($parameters, { index: j, replacement: seen })
+							}
+							$found = item_set(
+								$found,
+								{ index: callee, replacement: { ..had, parameters: $parameters } },
+							)
+						}
+					}
+					_ => {}
+				}
+			}
+			(Seen(state), Return) =>
+				match state.kinds.last() {
+					Ok(kind) if !context.is_main => {
+						had = item_at($found, index)
+						result = seen_with(had.result, kind)
+						$found = item_set($found, { index, replacement: { ..had, result } })
+					}
+					_ => {}
+				}
+			_ => {}
+		}
+	}
+	Ok($found)
+}
+
+## The function of the code at `index`, or its refusal's line.
+code_lowered : Bytecode.Program,
+{
+	index : U64,
+	shared : Shared,
+	signatures : List(Signature),
+	type_index : U64,
+} -> Try(Wasm.Function, Str)
+code_lowered = |program, { index, shared, signatures, type_index }| {
+	{ context, parameters } = context_of(program, { index, shared, signatures, gathering: False })?
+	code = context.code
+	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
 	refused = |{ at, why }| "refused: ${why} (${placed(at)})"
 	states = states_of(context, parameters).map_err(refused)?
 	items = match Structure.structured_items(code.ops) {
@@ -372,13 +638,13 @@ code_lowered = |program, { index, constants, routines }| {
 	layout = {
 		frame: code.frame_size,
 		texts: code.frame_size + 2 + 2 * pairs,
-		routines,
+		routines: shared.routines,
 	}
 	body = body_instructions(context, { states, items, layout }).map_err(refused)?
 	var $locals = []
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
-			HoldsText => I64
+			HoldsText | HoldsArray => I64
 			_ => F64
 		}
 		$locals = $locals.append(local)
@@ -387,13 +653,8 @@ code_lowered = |program, { index, constants, routines }| {
 	for _ in 0..<pairs {
 		$locals = $locals.concat([F64, I32])
 	}
-	if !constants.is_empty() {
+	if shared.heap {
 		$locals = $locals.concat(List.repeat(I64, pairs + 1))
-	}
-	type_index = if is_main {
-		2
-	} else {
-		3 + parameters
 	}
 	Ok({ type_index, locals: $locals, instructions: body })
 }
@@ -494,7 +755,7 @@ slot_holds = |states, frame| {
 						$holds = item_set($holds, { index: slot, replacement: held })
 					} else {
 						if held != Unset and held != had {
-							return Err({ at, why: mixed_slot })
+							return Err({ at, why: mixed_said(had, held) })
 						}
 					}
 				}
@@ -515,7 +776,11 @@ states_of = |context, parameters| {
 	for slot in 0..<parameters {
 		if slot < frame {
 			$assigned = item_set($assigned, { index: slot, replacement: True })
-			$holds = item_set($holds, { index: slot, replacement: HoldsNumber })
+			held = match context.signature.parameters.get(slot) {
+				Ok(Array) => HoldsArray
+				_ => HoldsNumber
+			}
+			$holds = item_set($holds, { index: slot, replacement: held })
 		}
 	}
 	var $states = List.repeat(Unseen, size)
@@ -534,7 +799,14 @@ states_of = |context, parameters| {
 			Ok(at) => {
 				$work = $work.drop_last(1)
 				state = state_at($states, at)
-				nexts = successors(context, { at, state }).map_err(|why| { at, why })?
+				# While signatures are gathered, a refused instruction ends its
+				# way and the rest of the code is still walked, so a kind the
+				# next pass corrects never hides the calls past it.
+				nexts = match successors(context, { at, state }) {
+					Ok(found) => found
+					Err(_) if context.gathering => []
+					Err(why) => return Err({ at, why })
+				}
 				for next in nexts {
 					if next.to >= size {
 						return Err({ at, why: "code that runs past its end" })
@@ -546,6 +818,7 @@ states_of = |context, parameters| {
 							$states = item_set($states, { index: next.to, replacement: Seen(made) })
 							$work = $work.append(next.to)
 						}
+						Clash(_) if context.gathering => {}
 						Clash(why) => return Err({ at: next.to, why })
 					}
 				}
@@ -576,7 +849,7 @@ merged_state = |old, arriving| match old {
 					$holds = item_set($holds, { index: slot, replacement: held })
 				} else {
 					if held != Unset and held != had {
-						return Clash(mixed_slot)
+						return Clash(mixed_said(had, held))
 					}
 				}
 			}
@@ -610,13 +883,9 @@ successors = |context, { at, state }| {
 			} else {
 				Err("a jump before the code's start")
 			}
-		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) => {
-			jumped = jump_lowered(low, instruction)?
-			Ok([
-				{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
-				{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
-			])
-		}
+		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
+			branch_successors(low, { instruction, at, count, state })
+		IterNext({ exit, .. }) => branch_successors(low, { instruction, at, count: exit, state })
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -627,6 +896,23 @@ successors = |context, { at, state }| {
 			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
 		}
 	}
+}
+
+## A conditional jump's two ways: the place `count` past it, with the
+## kinds the jump keeps, and the next place, with those that fall through.
+branch_successors : Low,
+{
+	instruction : Bytecode.Op,
+	at : U64,
+	count : U64,
+	state : State,
+} -> Try(List({ to : U64, state : State }), Str)
+branch_successors = |low, { instruction, at, count, state }| {
+	jumped = jump_lowered(low, instruction)?
+	Ok([
+		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
+		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
+	])
 }
 
 ## The function's body: the structure's items, each `Code` lowered, each
@@ -724,7 +1010,7 @@ run_start = |state, { layout, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Text | Boolean => InLocal
+	Number | Text | Boolean | Array => InLocal
 	_ => Virtual
 }
 
@@ -734,6 +1020,8 @@ kind_said = |kind| match kind {
 	Number => "a number"
 	Text => "a string"
 	Boolean => "a boolean"
+	Array => "an array"
+	ArrayPush => "an array's `push`"
 	Function(_) => "a function"
 	Console => "console"
 	Log => "console.log"
@@ -746,7 +1034,7 @@ kind_said = |kind| match kind {
 depth_local : Low, { depth : U64, kind : Kind } -> U64
 depth_local = |low, { depth, kind }| match kind {
 	Boolean => low.frame + 3 + 2 * depth
-	Text => low.texts + 1 + depth
+	Text | Array => low.texts + 1 + depth
 	_ => low.frame + 2 + 2 * depth
 }
 
@@ -901,6 +1189,7 @@ slot_read = |context, { low, slot }| match slot_use(context, slot) {
 		if is_assigned(low, slot) {
 			kind = match held_by(low, slot) {
 				HoldsText => Text
+				HoldsArray => Array
 				_ => Number
 			}
 			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
@@ -922,15 +1211,14 @@ slot_written = |context, { low, slot, keep }| {
 	taken = operands(low, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (slot_use(context, slot), kind) {
-		(Plain, Number) | (Plain, Text) => {
-			held = if kind == Text {
-				HoldsText
-			} else {
-				HoldsNumber
+		(Plain, Number) | (Plain, Text) | (Plain, Array) => {
+			held = match holds_of(kind) {
+				Holding(found) => found
+				NotHeld => crash "Lower.slot_written: a number, a string or an array is held"
 			}
 			had = held_by(taken.low, slot)
 			if had != Unset and had != held {
-				return Err(mixed_slot)
+				return Err(mixed_said(had, held))
 			}
 			written = if keep {
 				push(taken.low, { kind, instructions: [LocalTee(slot)] })
@@ -971,8 +1259,10 @@ update_slot : Context,
 } -> Try(Low, Str)
 update_slot = |context, { low, slot, step }| {
 	changed = changed_slot(context, { low, slot })?
-	if held_by(low, changed) == HoldsText {
-		return Err("`++` or `--` of a string")
+	match held_by(low, changed) {
+		HoldsText => return Err("`++` or `--` of a string")
+		HoldsArray => return Err("`++` or `--` of an array")
+		_ => {}
 	}
 	code = match step.fixity {
 		Postfix => [
@@ -1016,6 +1306,7 @@ slot_sum = |context, { low, slot }| {
 			Ok(push(taken.low, { kind: Text, instructions: code }))
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
+		(HoldsArray, _) => Err("`+=` to an array")
 		(_, Text) => Err(mixed_slot)
 		(_, Number) => Ok(
 			push(
@@ -1054,6 +1345,8 @@ test_instructions = |frame, { kind, falsy }| {
 			I32Ne,
 		]
 		Boolean => []
+		# An array is always truthy.
+		Array => [Drop, I32Const(1)]
 		other => return Err("a test of ${kind_said(other)}")
 	}
 	if falsy {
@@ -1202,6 +1495,12 @@ binary_lowered = |low, operator| {
 				} else {
 					[equal, I32Eqz]
 				}
+				# Two arrays are the same when they are one array.
+				(Array, Array) => if same {
+					[I64Eq]
+				} else {
+					[I64Ne]
+				}
 				# Two values of different kinds are never the same.
 				_ if is_value(left) and is_value(right) => if same {
 					[Drop, Drop, I32Const(0)]
@@ -1220,7 +1519,7 @@ binary_lowered = |low, operator| {
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
 is_value : Kind -> Bool
 is_value = |kind| match kind {
-	Number | Text | Boolean => True
+	Number | Text | Boolean | Array => True
 	_ => False
 }
 
@@ -1255,6 +1554,13 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Number, instructions: [length] }))
 			}
 			Ok({ kind: Text, .. }) => Err("the property `${name}` of a string")
+			# An array's length word, a whole number, made a double.
+			Ok({ kind: Array, .. }) if name == "length" => {
+				taken = operands(low, 1)
+				code = [I32WrapI64, I64Load(Arrays.length_place), F64ConvertI64U]
+				Ok(push(taken.low, { kind: Number, instructions: code }))
+			}
+			Ok({ kind: Array, .. }) => Err("the property `${name}` of an array")
 			_ => Err("an object")
 		}
 	PushBoolean(truth) => {
@@ -1317,9 +1623,19 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Console, .. }) if name == "log" => Ok(
 				push(low, { kind: Log, instructions: [] }),
 			)
+			# The array stays under its method, the receiver of the call.
+			Ok({ kind: Array, .. }) if name == "push" => Ok(
+				push(low, { kind: ArrayPush, instructions: [] }),
+			)
+			Ok({ kind: Array, .. }) => Err("the method `${name}` of an array")
 			_ => Err("the method `${name}`")
 		}
-	CallMethod({ name, site }) => log_values({ low, name, count: site.count })
+	CallMethod({ name, site }) =>
+		if name == "push" {
+			push_lowered(low, site.count)
+		} else {
+			log_values({ low, name, count: site.count })
+		}
 	Unary(Negate, _) => unary_lowered(low, { said: "-", instructions: [F64Neg] })
 	Unary(Plus, _) => unary_lowered(low, { said: "+", instructions: [] })
 	Unary(Not, _) => {
@@ -1345,22 +1661,64 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			Err("a `return` outside a function")
 		} else {
 			taken = operands(low, 1)
-			match taken.kinds.first() ?? Undefined {
-				Number => Ok({ ..taken.low, out: taken.low.out.append(Return) })
+			returned = taken.kinds.first() ?? Undefined
+			match returned {
+				Number | Boolean | Array | Undefined =>
+					if context.gathering or returned == context.signature.result {
+						Ok({ ..taken.low, out: taken.low.out.append(Return) })
+					} else {
+						both = "${kind_said(returned)} and ${kind_said(context.signature.result)}"
+						Err("a function returning ${both}")
+					}
 				other => Err("a function returning ${kind_said(other)}")
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
 	TemplatePart(_) => Err("a template literal")
 	PushNull => Err("`null`")
-	PushUndefined => Err("`undefined`")
+	# `undefined` has no wasm value: a function's end returns it, and a call
+	# of that function answers it, for a statement to drop.
+	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
 	NewObject | SetField(_) | SpreadFields(_) => Err("an object")
 	SetProperty(_, _) | UpdateProperty(_) => Err("an object")
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
-	MakeArray(_) | NewArray | AppendItem | AppendSpread(_) => Err("an array")
-	GetIndex(_) | SetIndex(_) | UpdateIndex(_) => Err("an index `[...]`")
+	MakeArray(count) => array_made(low, count)
+	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
+	GetIndex(_) => {
+		taken = operands(low, 2)
+		match taken.kinds {
+			[Array, Number] => {
+				item = Call(low.routines + Strings.routines_count + Arrays.item_routine)
+				Ok(push(taken.low, { kind: Number, instructions: [item] }))
+			}
+			[Array, other] => Err("an array's index that is ${kind_said(other)}")
+			[other, _] => Err("an index `[...]` of ${kind_said(other)}")
+			_ => crash "Lower.instruction_lowered: two operands"
+		}
+	}
+	SetIndex(_) => {
+		taken = operands(low, 3)
+		match taken.kinds {
+			[Array, Number, Number] => {
+				set = Call(low.routines + Strings.routines_count + Arrays.store_routine)
+				Ok(push(taken.low, { kind: Number, instructions: [set] }))
+			}
+			[Array, Number, other] => Err("an array's item that is ${kind_said(other)}")
+			[Array, other, _] => Err("an array's index that is ${kind_said(other)}")
+			[other, _, _] => Err("an index `[...]` of ${kind_said(other)}")
+			_ => crash "Lower.instruction_lowered: three operands"
+		}
+	}
+	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
-	IterStart(_) | IterNext(_) => Err("a `for ... of`")
+	# A `for ... of` walks an array as it is.
+	IterStart(_) =>
+		match low.stack_entries.last() {
+			Ok({ kind: Array, .. }) => Ok(low)
+			Ok({ kind, .. }) => Err("a `for ... of` of ${kind_said(kind)}")
+			Err(_) => crash "Lower.instruction_lowered: a value to walk"
+		}
+	IterNext(_) => crash "Lower.instruction_lowered: a `for ... of`'s step is a jump"
 	NewInstance(_) | InstanceOf(_) | Construct(_) => Err("a class or `new`")
 	CallSpread(_) | CallMethodSpread(_) => Err("a call with a spread")
 	CallIndexed(_) => Err("a method call by a computed key")
@@ -1415,11 +1773,72 @@ call_declaration = |context, { low, count }| {
 		Packed(_) => return Err("a call of a function with default, rest or patterned parameters")
 	}
 	taken = operands(low, count)
-	if !taken.kinds.all(|kind| kind == Number) {
-		return Err("an argument that is not a number")
+	for kind in taken.kinds {
+		match kind {
+			Number | Array => {}
+			other => return Err("an argument that is ${kind_said(other)}")
+		}
+	}
+	signature = context.signatures.get(callee_code) ?? crash "Lower: a signature a code"
+	if !context.gathering and taken.kinds != signature.parameters {
+		why = "a call whose arguments' kinds are not its parameters'"
+		return Err("${why} (a parameter given two kinds)")
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	Ok(push(rest, { kind: Number, instructions: [Call(code_function(callee_code))] }))
+	Ok(push(rest, { kind: signature.result, instructions: [Call(code_function(callee_code))] }))
+}
+
+## An array literal of `count` numbers: the array made, each item's kind
+## kept and the item stored in its place, through the scratch `i64`.
+array_made : Low, U64 -> Try(Low, Str)
+array_made = |low, count| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	base = size - count
+	routine = |number| Call(ready.routines + Strings.routines_count + number)
+	var $out = ready.out.concat([
+		I32Const(count.to_i32_wrap()),
+		routine(Arrays.new_routine),
+		LocalSet(ready.texts),
+	])
+	for i in 0..<count {
+		entry = item_at(ready.stack_entries, base + i)
+		if entry.kind != Number {
+			return Err("an array of ${kind_said(entry.kind)}")
+		}
+		item = read_instructions(ready, base + i)
+		record = [LocalGet(ready.texts), I32WrapI64]
+		$out = $out
+			.concat(record)
+			.concat(item)
+			.append(routine(Arrays.kind_kept_routine))
+			.concat(record)
+			.concat(item)
+			.append(F64Store({ align: 3, offset: 24 + 8 * i }))
+	}
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(base),
+		out: $out,
+	}
+	Ok(push(rest, { kind: Array, instructions: [LocalGet(ready.texts)] }))
+}
+
+## An array's `push` of one number: its new length.
+push_lowered : Low, U64 -> Try(Low, Str)
+push_lowered = |low, count| {
+	if count != 1 {
+		return Err("a `push` of ${count.to_str()} items")
+	}
+	taken = operands(low, 3)
+	match taken.kinds {
+		[Array, ArrayPush, Number] => {
+			push_call = Call(low.routines + Strings.routines_count + Arrays.push_routine)
+			Ok(push(taken.low, { kind: Number, instructions: [push_call] }))
+		}
+		[Array, ArrayPush, other] => Err("a `push` of ${kind_said(other)}")
+		_ => Err("the method `push` of a value but an array")
+	}
 }
 
 ## `console.log` of `count` numbers and strings: each but the last written
@@ -1486,7 +1905,8 @@ jump_lowered = |low, instruction| {
 	ready = spill(low)
 	kinds = ready.stack_entries.map(|entry| entry.kind)
 	size = kinds.len()
-	top = kinds.last() ?? crash "Lower.jump_lowered: a value to test"
+	# A `for ... of`'s step tests no value, and may find the stack empty.
+	top = kinds.last() ?? Undefined
 	popped = kinds.drop_last(1)
 	tested = |falsy| test_instructions(ready.frame, { kind: top, falsy })
 	(test, taken, fall) = match instruction {
@@ -1522,6 +1942,45 @@ jump_lowered = |low, instruction| {
 				both,
 				both,
 			)
+		}
+		# A `for ... of`'s step: the array in `slot`, its place, a number, in
+		# the slot after. Past the end the jump is taken; before it, the item
+		# is set into the local of the depth it takes and the place moved on.
+		IterNext({ slot, .. }) => {
+			place = slot + 1
+			if held_by(ready, slot) != HoldsArray or held_by(ready, place) != HoldsNumber {
+				return Err("a `for ... of` of a value but an array")
+			}
+			past = depth_local(ready, { depth: size, kind: Boolean })
+			item = depth_local(ready, { depth: size, kind: Number })
+			step = [
+				LocalGet(place),
+				LocalGet(slot),
+				I32WrapI64,
+				I64Load(Arrays.length_place),
+				F64ConvertI64U,
+				F64Ge,
+				LocalTee(past),
+				I32Eqz,
+				If(Empty),
+				LocalGet(slot),
+				I32WrapI64,
+				I32Load(Arrays.items_place),
+				LocalGet(place),
+				I32TruncF64U,
+				I32Const(3),
+				I32Shl,
+				I32Add,
+				F64Load(Arrays.item_place),
+				LocalSet(item),
+				LocalGet(place),
+				F64Const(1.0),
+				F64Add,
+				LocalSet(place),
+				End,
+				LocalGet(past),
+			]
+			(step, kinds, kinds.append(Number))
 		}
 		_ => crash "Lower.jump_lowered: a conditional jump"
 	}
@@ -1578,7 +2037,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 8 and exported == ["main", "memory"] and data.offset == 8
+	made.functions.len() == 13 and exported == ["main", "memory"] and data.offset == 8
 }
 
 # An object is refused.
@@ -1593,10 +2052,28 @@ expect {
 	Lower.refusal_text(src) == "refused: a variable a closure captures (code 0, instruction 0)"
 }
 
-# `undefined`, here a declaration's with no value, is refused.
+# `undefined` held in a variable, here a declaration's with no value, is
+# refused at the write.
 expect {
 	said = Lower.refusal_text("let t; console.log(t);")
-	said == "refused: `undefined` (code 0, instruction 0)"
+	said == "refused: a variable holding undefined (code 0, instruction 1)"
+}
+
+# An array of numbers passed to a function compiles, and so does a
+# function with no `return`, whose call answers `undefined`.
+expect {
+	src = [
+		"function f(a) { a.push(a.length); }",
+		"function g() { const a = [1]; f(a); for (const x of a) console.log(x); }",
+		"g();",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
+}
+
+# A string in an array literal is refused.
+expect {
+	said = Lower.refusal_text("const a = [1, \"b\"]; console.log(a.length);")
+	said.starts_with("refused: an array of a string (code 0, ")
 }
 
 # A boolean held in a variable is refused.

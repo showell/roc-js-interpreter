@@ -79,10 +79,16 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a template literal, `null`, `undefined`, an object, an array, a closure,
+  a template literal, `null`, an object, an array of anything but numbers, a closure,
   a `try` and the rest are refused at compile time, naming the construct,
-  its code and its instruction. A string passed to a function or returned
-  is refused too, for now: parameters and results are numbers.
+  its code and its instruction. **Arrays of numbers** (roc/Arrays.roc):
+  literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`, a test and
+  `===`; an array passes to a function and returns from one. Each code's
+  signature, its parameters' and result's kinds, is gathered by passes over
+  every code until none changes, and the last lowering holds every call and
+  return to it: a parameter is a number or an array, a result a number, a
+  boolean, an array or `undefined` (a function with no `return`). A string
+  passed to a function or returned is still refused.
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
   `List(Wasm.Instruction)`. It lays out the constants and holds seven
@@ -90,6 +96,15 @@ supervision.
   `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
   `number_text`, and `print` and `write`, which hand a string's bytes to
   the host.
+- **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays of numbers,
+  js-x86's layout exactly: the heap's 8-byte header (the kind code, 15
+  Int32Array or 14 NumbersArray, kept true on every store as js-x86 keeps
+  it, and the bytes asked), then the record (length, capacity, items'
+  address) with room for at least 4 items, each a double's bits, boxed with
+  the tag 0xFFFB. Its routines are `new`, `kind_kept`, `item`, `store` and
+  `push` (a full array copied to twice its room). An index outside the
+  array traps: node's `undefined` and holes have no place in an array of
+  numbers, so a run that would see one stops rather than print a wrong value.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   "<program>"`: the program's module as hex, as js-x86 prints its
   executable (Roc's default platform writes only stdout), or a line
