@@ -185,7 +185,9 @@ holds what it printed to node running the program itself, exactly: a
 recursive and an iterative fib, F(n) mod m in doubles at
 fibonacci_remainder.js's moduli, nested and labelled loops with `break`
 and `continue`, calls between functions, printing's edges (-0, NaN,
-the infinities, 1e21, 0.1 + 0.2, `%`'s signs), and strings: literals,
+the infinities, 1e21, 0.1 + 0.2, `%`'s signs), the edges an integer kind
+must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
+0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, `.length` of text that isn't ASCII, the empty string, printing
 strings and numbers mixed, and a string grown past many pages of memory.
