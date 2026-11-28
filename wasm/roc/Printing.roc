@@ -15,22 +15,25 @@
 ##     48  24 bytes NumberText's `layout` writes digits into, to 72
 ##     72  the exponent NumberText's `shortest` leaves, an i32
 ##     80  "NaN-Infinity-0", the special numbers' texts
-##     96  Schubfach's table, 617 entries of 16 bytes (wasm/roc/NumberTable.roc)
+##     96  "falsetrue", a boolean's texts
+##     112 Schubfach's table, 617 entries of 16 bytes (wasm/roc/NumberTable.roc)
 ##
 ## and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
 ## program: Strings.roc's seven, Arrays.roc's five, Objects.roc's two, then
-## this module's nine,
+## this module's eleven,
 ## writing all of a text, printing a number last or before another, the
-## remainder (wasm/roc/Remainder.roc), and NumberText's five. **A module
+## remainder (wasm/roc/Remainder.roc), NumberText's five, and printing a
+## boolean last or before another. **A module
 ## carries only what its codes can call**: once the codes are lowered,
 ## their calls are read, and a routine no path can reach is unreachable,
 ## its type kept and its body the one instruction `unreachable`, so the
 ## places stay fixed and a wrong reading would trap rather than print.
 ## NumberText and its table (9,872 bytes) come only with a call that prints
-## a number or a string's `+` of one; the remainder only with its call; the
-## strings', arrays' and objects' routines only with a heap.
+## a number or a string's `+` of one; the remainder and the booleans' two
+## only with their calls; the strings', arrays' and objects' routines only
+## with a heap.
 import Arrays
 import NumberText
 import Objects
@@ -61,6 +64,14 @@ Printing :: [].{
 	## `number_text(x, at) -> count`: String(x)'s UTF-8 at `at`.
 	number_text_routine : U64
 	number_text_routine = 4
+
+	## console.log's last boolean, `true` or `false`, and a newline.
+	print_boolean_routine : U64
+	print_boolean_routine = 9
+
+	## Each boolean but the last, and a space.
+	write_boolean_routine : U64
+	write_boolean_routine = 10
 
 	## Where this module's routines start, counted from the strings' first.
 	first_offset : U64
@@ -96,6 +107,8 @@ Printing :: [].{
 			or calls.contains(own + Printing.write_number_routine)
 			or (heap and calls.contains(first + Strings.number_text_routine))
 		remainder = calls.contains(own + Printing.remainder_routine)
+		booleans = calls.contains(own + Printing.print_boolean_routine)
+			or calls.contains(own + Printing.write_boolean_routine)
 		strings = Strings.routines({
 			first,
 			heap: 0,
@@ -117,7 +130,7 @@ Printing :: [].{
 			blocks.map(unreachable_routine)
 		}
 		mine = printing.map_with_index(
-			|routine, index| own_kept({ routine, index, numbers, remainder }),
+			|routine, index| own_kept({ routine, index, numbers, remainder, booleans }),
 		)
 		area_bytes = if numbers {
 			small_area_bytes.concat(NumberText.table_bytes)
@@ -160,8 +173,11 @@ exponent_offset = 72
 texts_offset : U64
 texts_offset = 80
 
+booleans_offset : U64
+booleans_offset = 96
+
 table_offset : U64
-table_offset = 96
+table_offset = 112
 
 ## The area's bytes before the table, as the module's data segment holds
 ## them.
@@ -172,21 +188,26 @@ small_area_bytes =
 		.concat(List.repeat(0, texts_offset - space_offset - 2))
 		.concat(NumberText.texts)
 		.concat([0, 0])
+		.concat(Str.to_utf8("falsetrue"))
+		.concat(List.repeat(0, table_offset - booleans_offset - 9))
 
 ## This module's routine `index` as the module gets it: `write_all`
-## always, `remainder` when it is called, and the rest when a number is
-## printed; else unreachable.
+## always, `remainder` when it is called, the booleans' two when a boolean
+## is printed, and the rest when a number is printed; else unreachable.
 own_kept : {
 	routine : Strings.Routine,
 	index : U64,
 	numbers : Bool,
 	remainder : Bool,
+	booleans : Bool,
 } -> Strings.Routine
-own_kept = |{ routine, index, numbers, remainder }| {
+own_kept = |{ routine, index, numbers, remainder, booleans }| {
 	wanted = if index == Printing.write_all_routine {
 		True
 	} else if index == Printing.remainder_routine {
 		remainder
+	} else if index == Printing.print_boolean_routine or index == Printing.write_boolean_routine {
+		booleans
 	} else {
 		numbers
 	}
@@ -223,6 +244,11 @@ own_routines = |{ own, area }| {
 		instructions: number_printed_instructions({ write_all, number_text, area, separator }),
 	}
 	typed = |made, signature| { signature, locals: made.locals, instructions: made.instructions }
+	boolean = |separator| {
+		signature: { parameters: [I32], results: [] },
+		locals: [],
+		instructions: boolean_printed_instructions({ write_all, area, separator }),
+	}
 	[
 		{
 			signature: { parameters: [I32, I32], results: [] },
@@ -237,6 +263,8 @@ own_routines = |{ own, area }| {
 		typed(NumberText.shortest(places), { parameters: [I32, I64], results: [I64] }),
 		typed(NumberText.rounded_product(places), { parameters: [I64, I64, I64], results: [I64] }),
 		typed(NumberText.high_product, { parameters: [I64, I64], results: [I64] }),
+		boolean(area + space_offset + 1),
+		boolean(area + space_offset),
 	]
 }
 
@@ -329,10 +357,37 @@ number_printed_instructions = |{ write_all, number_text, area, separator }| {
 		])
 }
 
-# The area: the separators at 12, the texts at 80, the table after them.
+## A boolean printed, then its separator. A boolean's `i32` is 0 or 1, so
+## "falsetrue" gives its text: `false` from the start, 5 bytes, or `true`
+## 5 bytes on, 4 bytes.
+boolean_printed_instructions : {
+	write_all : U64,
+	area : U64,
+	separator : U64,
+} -> List(Wasm.Instruction)
+boolean_printed_instructions = |{ write_all, area, separator }| [
+	I32Const((area + booleans_offset).to_i32_wrap()),
+	LocalGet(0),
+	I32Const(5),
+	I32Mul,
+	I32Add,
+	I32Const(5),
+	LocalGet(0),
+	I32Sub,
+	Call(write_all),
+	I32Const(separator.to_i32_wrap()),
+	I32Const(1),
+	Call(write_all),
+]
+
+# The area: the separators at 12, the texts at 80, the booleans' at 96, the
+# table after them.
 expect {
 	separated = small_area_bytes.get(12) == Ok(' ')
-	separated and small_area_bytes.get(80) == Ok('N') and small_area_bytes.len() == table_offset
+	texts_of_booleans = Str.to_utf8("falsetrue")
+	booleans = small_area_bytes.drop_first(booleans_offset).take_first(9) == texts_of_booleans
+	texts = separated and small_area_bytes.get(80) == Ok('N')
+	texts and booleans and small_area_bytes.len() == table_offset
 }
 
 # A module that calls none of the routines gets each unreachable but write_all,
