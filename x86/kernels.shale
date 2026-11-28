@@ -11,6 +11,8 @@
 --   shale x86/kernels.shale only=sum_array,dot  # some of them
 --   shale x86/kernels.shale time=1              # and one timing of each, niced: a guide
 --
+-- call_loop is call with a loop in its callee, so Inlining declines it
+-- (its remarks' `callee-not-leaf`).
 -- A kernel's sizes are the JS file's `const NAME = <digits>;` lines that
 -- SIZES names, in that order; the Roc twin reads them from its arguments.
 -- check.shale does not run this script: a Roc release build takes a
@@ -22,12 +24,13 @@ const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
 const WANT_KERNEL = "x86: a kernel's Roc twin, built by the release build, run to check it"
 
-const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "fields", "push", "map_get", "concat", "walk", "threaded"}
+const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "call_loop", "fields", "push", "map_get", "concat", "walk", "threaded"}
 const SIZES = {
   sum_array = {"SIZE", "ROUNDS"},
   dot = {"SIZE", "ROUNDS"},
   fibonacci_remainder = {"N"},
   call = {"N"},
+  call_loop = {"N"},
   fields = {"N"},
   push = {"SIZE", "ROUNDS"},
   map_get = {"KEYS", "N"},

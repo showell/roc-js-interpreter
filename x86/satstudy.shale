@@ -247,8 +247,8 @@ function main()
       local lab = labels[k].label
       if re_find(lab, "^(code_[0-9]+_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then place = lab end
       -- A function whose code starts at `code_<n>_value` (one that reads
-      -- its arguments as values) has no `code_<n>` label: cost.shale counts
-      -- it in the function before it.
+      -- its arguments as values) has no `code_<n>` label, so that label
+      -- starts it, as in cost.shale.
       local fm = re_find(lab, "^(code_[0-9]+)_value$")
       if fm ~= nil then func = fm.groups[1] end
       if re_find(lab, "^(code_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then func = lab end

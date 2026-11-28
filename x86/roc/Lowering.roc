@@ -207,6 +207,7 @@ inlined_lowering = |threaded, { flip }| {
 					{
 						lowered,
 						inlined: { sites: inlining.sites, instructions: inlining.instructions },
+						inlining_remarks: inlining.remarks,
 						flip,
 					},
 				),
@@ -220,6 +221,7 @@ inlined_lowering = |threaded, { flip }| {
 			{
 				lowered,
 				inlined: { sites: 0, instructions: 0 },
+				inlining_remarks: inlining.plain_remarks,
 				flip,
 			},
 		),
@@ -228,20 +230,23 @@ inlined_lowering = |threaded, { flip }| {
 
 ## A program lowered (`lowered`, by `rule`), and then with its loops
 ## versioned where `Versioning` finds some, lowered again by the same rule:
-## that lowering's code when it lowers, else the program's as it was.
+## that lowering's code when it lowers, else the program's as it was. The
+## Inlining remarks of `program` join the lowering's, each moved where
+## versioning placed its call (`placed_remarks`).
 versions_tried : Bytecode.Program,
 {
 	lowered : RulesLowered,
 	inlined : { sites : U64, instructions : U64 },
+	inlining_remarks : List(Remarks.Remark),
 	flip : Bool,
 } -> Lowering.ProgramLowered
-versions_tried = |program, { lowered, inlined, flip }| {
+versions_tried = |program, { lowered, inlined, inlining_remarks, flip }| {
 	unversioned = {
 		statements: lowered.statements,
 		inlined,
 		versioned: { loops: 0, instructions: 0 },
 		posts: lowered.posts,
-		remarks: lowered.remarks,
+		remarks: lowered.remarks.concat(inlining_remarks),
 	}
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
@@ -277,11 +282,43 @@ versions_tried = |program, { lowered, inlined, flip }| {
 			inlined,
 			versioned: { loops: versioning.loops, instructions: versioning.instructions },
 			posts: again.posts,
-			remarks: again.remarks,
+			remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
 		}
 		Err(_) => unversioned
 	}
 }
+
+## Remarks made before versioning, each at its place in the versioned
+## program: a place in a versioned loop is in both copies, so its remark is
+## made twice, at the fast copy's place and at the generic copy's.
+placed_remarks : List(Remarks.Remark), Versioning.Versioned -> List(Remarks.Remark)
+placed_remarks = |remarks, versioning|
+	remarks.join_map(
+		|remark|
+			match remark.place.at {
+				Function => [remark]
+				Instruction(old) => {
+					function = remark.place.function
+					placed = versioning.placed.get(function) ?? []
+					if placed.is_empty() {
+						[remark]
+					} else {
+						generic = placed.get(old) ?? crash "Lowering.placed_remarks: an old place"
+						fast = match versioning.versions.get(function) {
+							Ok(versions) =>
+								versions.fast
+									.to_list()
+									.keep_if(|(_, twin)| twin.generic == generic)
+									.map(|(place, _)| place)
+							Err(_) => []
+						}
+						fast.append(generic).map(
+							|at| { ..remark, place: { ..remark.place, at: Instruction(at) } },
+						)
+					}
+				}
+			},
+	)
 
 ## A program's lowering: its code, how its post-passes ran, the kinds at
 ## each code's loops' heads, and the rule for arrays of numbers it took.

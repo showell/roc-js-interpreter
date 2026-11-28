@@ -66,6 +66,11 @@
 --     cache. The counted executable runs in a folder of its own, its output
 --     and exit held to the race's; it runs about 3 to 10 times as long,
 --     one memory increment a block.
+--     Each counted executable's numbers are also written beside it as
+--     `<race>-<n>.count.json` (its row, every function's instructions, and
+--     with `loop=1` its loop's row), for x86/ladder.shale to read; with
+--     `skip_same=1` a driver whose executable is the first's is not counted,
+--     and its file is `{"same":true}`.
 --     `proof=1` is the counter's own check, in check.shale: a loop of 10,
 --     20 and 30 trips, its head held to trips + 1 runs, its body to trips,
 --     and the program's code to one trip's static instructions more for
@@ -83,6 +88,17 @@ const WANT_MCA = "x86: llvm-mca reads our bytes' disassembly, outside the compil
 const HOT_LOOP = arg("loop", false)
 -- `remarks=1`, beside `counted=1`: each race's remarks joined with its counts.
 const REMARKS = arg("remarks", false)
+-- `skip_same=1`, beside `counted=1`: a driver whose executable is the first
+-- driver's, byte for byte, is not counted again (x86/ladder.shale's rung 1).
+const SKIP_SAME = arg("skip_same", false)
+-- The labels that start a function: `code_<n>`, the entry of a direct call,
+-- and `code_<n>_value`, the entry of a call through a value, which comes
+-- first. A function called only through values has no `code_<n>`.
+const FUNCTION_LABEL = "^(code_[0-9]+(_value)?|runtime_[a-z_0-9]+)$"
+-- The labels that start a place: a bytecode instruction's `code_<n>_<i>`, a
+-- runtime routine, and a function's entries and `code_<n>_start`, so its
+-- prologue and its parameters' moves are places of its own.
+const PLACE_LABEL = "^(code_[0-9]+(_[0-9]+|_value|_start)?|runtime_[a-z_0-9]+)$"
 
 function set_const(text, name, value)
   local pattern = "\nconst " .. name .. " = [^;\n]+;"
@@ -427,6 +443,12 @@ function blocks_of(instructions, map)
   return out
 end
 
+-- The function a label of FUNCTION_LABEL starts: `code_<n>` for both entries.
+function function_of(label)
+  if starts_with(label, "code_") and ends_with(label, "_value") then return sub(label, 1, #label - 6) end
+  return label
+end
+
 -- The last label of `rows` holding `pattern` at or before each offset of
 -- `instructions`: a list beside them.
 function labels_over(instructions, rows, pattern)
@@ -533,8 +555,9 @@ function counted(race, d, path, cpu)
   local ran = counted_run(race, d, path, #map.points)
   local blocks = blocks_of(instructions, map)
   local rows = all_labels(d.exe, race.text)
-  local places = labels_over(instructions, rows, "^(code_[0-9]+_[0-9]+|runtime_[a-z_0-9]+)$")
-  local functions = labels_over(instructions, rows, "^(code_[0-9]+|runtime_[a-z_0-9]+)$")
+  local places = labels_over(instructions, rows, PLACE_LABEL)
+  local functions = {}
+  for label in labels_over(instructions, rows, FUNCTION_LABEL) do push(functions, function_of(label)) end
   local rt = block_throughputs(instructions, blocks, ran.counts, cpu, path .. ".blocks.s")
   local total = 0
   local program = 0
@@ -794,7 +817,9 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   out.loop = false
   out.remarks = false
   if REMARKS and not count then fail(WHO .. ": remarks=1 joins the counts, so it goes with counted=1") end
-  if count then
+  if count and SKIP_SAME and first ~= nil and same == "yes" then
+    replace(path .. ".count.json", json_write({same = true}))
+  elseif count then
     local c = counted(race, d, path, cpu)
     local all = top_rows(c.by_place, c.total, 1000000)
     replace(path .. ".places.txt", table(all, {"name", "instructions", "share"}) .. "\n")
@@ -804,6 +829,9 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
       replace(path .. ".loop.txt", join(out.loop.listing, "\n") .. "\n")
     end
     if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, d, c)) end
+    local saved = {same = same == "yes", row = c.row, functions = c.by_function}
+    if out.loop then saved.loop = out.loop.row end
+    replace(path .. ".count.json", json_write(saved))
   end
   return out
 end
@@ -874,7 +902,7 @@ function loop_counted(d, dir, trips, cpu)
   local to = -1
   for r in c.labels do
     if r.label == "code_0" then from = r.at end
-    if from >= 0 and to < 0 and r.at > from and re_find(r.label, "^(code_[0-9]+|runtime_[a-z_0-9]+)$") ~= nil then to = r.at end
+    if from >= 0 and to < 0 and r.at > from and re_find(r.label, FUNCTION_LABEL) ~= nil then to = r.at end
   end
   if from < 0 or to < 0 then fail(WHO .. ": proof: no code_0 and a label after it") end
   local back = {}
@@ -923,6 +951,46 @@ function proof(d, cpu)
   print("proof: the counts are the loop's, worked out by hand")
 end
 
+-- Two functions called only through a value, by `apply`: each one's code
+-- starts at `code_<n>_value`, with no `code_<n>`. `twice` is code_0, the
+-- first label of the program's code, and `thrice` is code_1.
+const THROUGH_VALUE = "function twice(a) { return a + a; }\nfunction thrice(a) { return a + a + a; }\nfunction apply(h, x) { return h(x); }\nlet s = 0;\nfor (let i = 0; i < CALLS; i++) { s = s + apply(twice, i) + apply(thrice, i); }\nconsole.log(s);\n"
+
+-- THROUGH_VALUE at `calls` calls of each, counted: for code_0 and code_1,
+-- `{entries, instructions}`, `entries` its entry labels joined by `,`.
+function through_value_counted(d, dir, calls, cpu)
+  local race = {name = "value", size = "" .. calls, text = re_replace(THROUGH_VALUE, "CALLS", "" .. calls)}
+  local path = dir .. "/value-" .. calls
+  written_executable(WHO, d.exe, race.text, path)
+  local c = counted(race, d, path, cpu)
+  local out = {}
+  for f in {"code_0", "code_1"} do
+    local entries = {}
+    for r in c.labels do
+      if r.label == f or r.label == f .. "_value" then push(entries, r.label) end
+    end
+    out[f] = {entries = join(entries, ","), instructions = get(c.by_function, f, 0)}
+  end
+  return out
+end
+
+-- The counter credits a function entered through a value to itself: at 10
+-- and 20 calls, each of code_0 and code_1 (which start at their
+-- `code_<n>_value` alone) ran instructions, twice as many at twice the
+-- calls, since each call runs the same path.
+function value_entry_proof(d, cpu)
+  local dir = executables_dir() .. "/cost"
+  local ten = through_value_counted(d, dir, 10, cpu)
+  local twenty = through_value_counted(d, dir, 20, cpu)
+  for f in {"code_0", "code_1"} do
+    if ten[f].entries ~= f .. "_value" then fail(WHO .. ": proof: " .. f .. ", called through a value, has the entries `" .. ten[f].entries .. "`, not " .. f .. "_value alone") end
+    if ten[f].instructions == 0 then fail(WHO .. ": proof: " .. f .. ", called through a value, ran no instructions of its own") end
+    if twenty[f].instructions ~= 2 * ten[f].instructions then fail(WHO .. ": proof: " .. f .. " ran " .. twenty[f].instructions .. " instructions at 20 calls, not twice the " .. ten[f].instructions .. " at 10") end
+    print("through a value: " .. f .. " ran " .. ten[f].instructions .. " instructions at 10 calls, " .. twenty[f].instructions .. " at 20")
+  end
+  print("proof: a function entered at code_<n>_value is its own")
+end
+
 function main()
   local native_exe = arg("native", "")
   if native_exe ~= "" then
@@ -930,7 +998,9 @@ function main()
     return nil
   end
   if arg("proof", false) then
-    proof(drivers("")[1], arg("mcpu", "cascadelake"))
+    local d = drivers("")[1]
+    proof(d, arg("mcpu", "cascadelake"))
+    value_entry_proof(d, arg("mcpu", "cascadelake"))
     return nil
   end
   local list = races(arg("races", "fib,bank,fourteen,bigdaddy,sat"))

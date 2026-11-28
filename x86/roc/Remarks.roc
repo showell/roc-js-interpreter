@@ -1,6 +1,7 @@
 ## This module holds the types of the compiler's optimization remarks, and
-## only the types and their text form: the bounds checks are the one pass
-## that makes remarks yet ("THE BOUNDS CHECKS", below). A remark
+## only the types and their text form: the bounds checks and Inlining are
+## the passes that make remarks yet ("THE BOUNDS CHECKS" and "INLINING",
+## below). A remark
 ## is one record of what one pass did, or didn't, at one place of the
 ## program, as data; a readable report, and the golden files the gate holds,
 ## are made from the records, one line a remark (`line_of`, `remark_of` to
@@ -32,9 +33,9 @@
 ##   its payload, for filtering and ordering.
 ## - **Only tags a pass can produce.** A tag nothing produces is a quiet
 ##   lie, so a fine tag comes in only when the walk records why. The bounds
-##   checks' unions are what IndexLowering can tell today (below). **The
-##   other passes' unions are sketched; each pass's lane trims its union to
-##   what it produces.**
+##   checks' unions are what IndexLowering can tell today, and Inlining's
+##   what its rules tell (below). **The other passes' unions are sketched;
+##   each pass's lane trims its union to what it produces.**
 ## - **Reasons are tags with no payload, never text.** A tag's spelling is
 ##   one `match` (`check_word`, `outcome_word` and their kin), exhaustive, so a new tag
 ##   can't go without a word; each union's `all_` list is what a word is read
@@ -102,6 +103,18 @@
 ## IndexLowering makes them (`IndexLowering.access_remarks`, from the rule
 ## its code is laid out by), Lowering's walk keeps those of the walk whose
 ## kinds settled, and `js-x86 "<program>" remarks` prints their text.
+##
+## **INLINING.** Each direct call of a function the walk knows gets one
+## remark, from the rule that decided it (Inlining.roc's header, "THE
+## REMARKS"): applied `WithinShare` or `SmallLeaf`; declined by the leaf
+## rule, the size, the loop rule, a call of the caller itself, or the
+## growth's share or cap; missed by each rule of "when in doubt", and
+## `InlinedProgramRefused` where the lowering took the program as it was.
+## Its `budget` is the body's growth against what the caller's limit had
+## left (the callee's reached instructions against the size limit, for
+## `CalleeTooBig`), and `saved` is 0. Its place is the call's in the
+## program lowered; a call in a versioned loop has a remark in each copy
+## (`Lowering.placed_remarks`).
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -248,9 +261,6 @@ Remarks :: [].{
 		ReceiverNotNumbers,
 	]
 
-	# The unions below are sketched; each pass's lane trims its union to
-	# what it produces.
-
 	## Within the caller's share of growth, or past it as a small leaf
 	## (`Inlining.always_leaf_instructions`).
 	InliningApplied : [WithinShare, SmallLeaf]
@@ -265,6 +275,9 @@ Remarks :: [].{
 		## The call isn't inside a loop of the caller.
 		CallNotInLoop,
 
+		## The callee is the caller.
+		CallsItself,
+
 		## Past the caller's share of growth (`Inlining.most_growth_percent`,
 		## `Inlining.least_growth_instructions`).
 		OverGrowthShare,
@@ -274,15 +287,42 @@ Remarks :: [].{
 	]
 
 	InliningMissed : [
+		## The program has a `try`: a throw lands with every variable a value.
 		ProgramHasTry,
+
+		## The callee captures something but a number held for good.
 		CalleeCaptures,
+
+		## The callee's entry makes a cell.
 		CalleeMakesCell,
+
+		## The callee's arguments are packed.
 		ArgumentsPacked,
-		ParameterCountDiffers,
+
+		## A `return` of the callee leaves more than its result on the stack.
 		ReturnLeavesMore,
+
+		## Two ways reach an instruction of the callee with two depths.
+		DepthsDisagree,
+
+		## An instruction of the callee takes from below its entry's stack.
+		TakesBelowEntry,
+
+		## A way through the callee runs past its code's end.
+		RunsPastEnd,
+
+		## The arguments aren't a straight run that leaves the call's count.
 		ArgumentsNotStraight,
+
+		## Another jump of the caller lands among the arguments.
 		JumpIntoArguments,
+
+		## The lowering refused the inlined program and took it as it was.
+		InlinedProgramRefused,
 	]
+
+	# The unions below are sketched; each pass's lane trims its union to
+	# what it produces.
 
 	## A planned loop's fact: an array's three, or a field's address.
 	KeptFact : [KeptArray({ slot : U64 }), KeptField({ slot : U64, entry : U64 })]
@@ -772,12 +812,20 @@ inlining_words = {
 			WithinShare => "within-share"
 			SmallLeaf => "small-leaf"
 		},
-	declined: [CalleeNotLeaf, CalleeTooBig, CallNotInLoop, OverGrowthShare, OverGrowthCap],
+	declined: [
+		CalleeNotLeaf,
+		CalleeTooBig,
+		CallNotInLoop,
+		CallsItself,
+		OverGrowthShare,
+		OverGrowthCap,
+	],
 	declined_word: |reason|
 		match reason {
 			CalleeNotLeaf => "callee-not-leaf"
 			CalleeTooBig => "callee-too-big"
 			CallNotInLoop => "call-not-in-loop"
+			CallsItself => "calls-itself"
 			OverGrowthShare => "over-growth-share"
 			OverGrowthCap => "over-growth-cap"
 		},
@@ -786,10 +834,13 @@ inlining_words = {
 		CalleeCaptures,
 		CalleeMakesCell,
 		ArgumentsPacked,
-		ParameterCountDiffers,
 		ReturnLeavesMore,
+		DepthsDisagree,
+		TakesBelowEntry,
+		RunsPastEnd,
 		ArgumentsNotStraight,
 		JumpIntoArguments,
+		InlinedProgramRefused,
 	],
 	missed_word: |reason|
 		match reason {
@@ -797,10 +848,13 @@ inlining_words = {
 			CalleeCaptures => "callee-captures"
 			CalleeMakesCell => "callee-makes-cell"
 			ArgumentsPacked => "arguments-packed"
-			ParameterCountDiffers => "parameter-count-differs"
 			ReturnLeavesMore => "return-leaves-more"
+			DepthsDisagree => "depths-disagree"
+			TakesBelowEntry => "takes-below-entry"
+			RunsPastEnd => "runs-past-end"
 			ArgumentsNotStraight => "arguments-not-straight"
 			JumpIntoArguments => "jump-into-arguments"
+			InlinedProgramRefused => "inlined-program-refused"
 		},
 }
 

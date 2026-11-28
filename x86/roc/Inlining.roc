@@ -46,26 +46,51 @@
 ##
 ## Frames: an inlined body takes no frame, and only leaves are inlined, so
 ## how deep a recursion goes before node's `RangeError` is unchanged.
+##
+## **THE REMARKS.** Each call site whose callee the walk knows (a load of a
+## slot holding a function known before the program runs, the load found by
+## a straight run of arguments) gets one remark (Remarks.roc), from the rule
+## that decided it, in the order the rules are tried: applied
+## `WithinShare` or `SmallLeaf`, with the body's growth against what the
+## caller's limit had left as its `budget`; declined by the leaf rule, the
+## callee's size (its reached instructions against
+## `most_leaf_instructions`), the loop rule, a call of the caller itself, or
+## the growth's share or cap; missed by each rule of "when in doubt". Its
+## place is the call's in the program the lowering is handed: the inlined
+## program's (an applied site's place is where its body starts), or the
+## program's as it was, where an applied site is missed
+## `InlinedProgramRefused` (`Inlined`'s `plain_remarks`). A call whose
+## callee isn't known gets none: a remark names its callee. `saved` is 0:
+## the bytecode doesn't say what a call costs.
 import js.Bytecode
 import KnownFunctions
 import LoweringBasics
+import Remarks
 
 Inlining :: [].{
 
-	## A program with its sites inlined, how many sites, and how many
-	## instructions their bodies placed (each body's, and a set a parameter).
+	## A program with its sites inlined, how many sites, how many
+	## instructions their bodies placed (each body's, and a set a parameter),
+	## and each site's remark (the header's "THE REMARKS"): placed in the
+	## inlined program (`remarks`), and in the program as it was
+	## (`plain_remarks`), for the lowering to take the one whose code it is.
 	Inlined : {
 		program : Bytecode.Program,
 		sites : U64,
 		instructions : U64,
+		remarks : List(Remarks.Remark),
+		plain_remarks : List(Remarks.Remark),
 	}
 
 	## The program with each site the budget allows inlined.
 	inlined_program : Bytecode.Program -> Inlining.Inlined
 	inlined_program = |program| {
-		unchanged = { program, sites: 0, instructions: 0 }
-		if program.codes.any(has_try) {
-			return unchanged
+		unchanged = {
+			program,
+			sites: 0,
+			instructions: 0,
+			remarks: [],
+			plain_remarks: [],
 		}
 		makers = match KnownFunctions.makers_of(program) {
 			Ok(found) => found
@@ -76,20 +101,31 @@ Inlining :: [].{
 			makers,
 			statics: KnownFunctions.statics_of(program, makers),
 		}
+		# A program with a `try` is left as it is; its sites are only remarked.
+		trying = program.codes.any(has_try)
 		var $codes = []
 		var $sites = 0
 		var $instructions = 0
+		var $remarks = []
+		var $plain_remarks = []
 		for index in 0..<program.codes.len() {
 			code = program.codes.get(index) ?? crash "Inlining.inlined_program: a code's index"
-			done = code_inlined(known, { code, index })
+			done = code_inlined(known, { code, index, trying })
 			$codes = $codes.append(done.code)
 			$sites = $sites + done.sites
 			$instructions = $instructions + done.instructions
+			$remarks = $remarks.concat(done.remarks)
+			$plain_remarks = $plain_remarks.concat(done.plain_remarks)
+		}
+		if trying {
+			return { ..unchanged, remarks: $remarks, plain_remarks: $plain_remarks }
 		}
 		{
 			program: { ..program, codes: $codes },
 			sites: $sites,
 			instructions: $instructions,
+			remarks: $remarks,
+			plain_remarks: $plain_remarks,
 		}
 	}
 
@@ -150,6 +186,54 @@ InlineSite : {
 	body : Body,
 }
 
+## An inlining's outcome (Remarks.roc's `Inlining` act).
+InliningOutcome : Remarks.Outcome(
+	Remarks.InliningApplied,
+	Remarks.InliningDeclined,
+	Remarks.InliningMissed,
+)
+
+## A site's outcome when it isn't inlined, and the budget its rule weighed.
+Refusal : { outcome : InliningOutcome, budget : Remarks.Budget }
+
+## What a site came to: the call's place in the code as it was, its callee,
+## where in the JavaScript it is, its outcome and the budget weighed.
+Seen : {
+	call : U64,
+	callee : U64,
+	source : Remarks.Source,
+	outcome : InliningOutcome,
+	budget : Remarks.Budget,
+}
+
+## A site's remark, at `place` of function `function`'s code.
+site_remark : {
+	function : U64,
+	place : U64,
+	seen : Seen,
+} -> Remarks.Remark
+site_remark = |{ function, place, seen }| {
+	place: {
+		function,
+		at: Instruction(place),
+		source: seen.source,
+		inlined: Direct,
+	},
+	act: Inlining({ callee: seen.callee, outcome: seen.outcome }),
+	saved: 0,
+	budget: seen.budget,
+	count: Uncounted,
+}
+
+## A site's outcome in the program as it was, which the lowering takes when
+## it refuses the inlined one.
+plain_outcome : InliningOutcome -> InliningOutcome
+plain_outcome = |outcome|
+	match outcome {
+		Applied(_) => Missed(InlinedProgramRefused)
+		_ => outcome
+	}
+
 has_try : Bytecode.Code -> Bool
 has_try = |code|
 	code.ops.any(
@@ -160,68 +244,150 @@ has_try = |code|
 			},
 	)
 
-## One code with the sites the budget allows inlined, and how many.
+## One code with the sites the budget allows inlined, how many, and each
+## site's remark; with `trying` (a program with a `try`), none inlined and
+## each site missed `ProgramHasTry`.
 code_inlined : LoweringBasics.Known,
-{ code : Bytecode.Code, index : U64 } -> {
+{
+	code : Bytecode.Code,
+	index : U64,
+	trying : Bool,
+} -> {
 	code : Bytecode.Code,
 	sites : U64,
 	instructions : U64,
+	remarks : List(Remarks.Remark),
+	plain_remarks : List(Remarks.Remark),
 }
-code_inlined = |known, { code, index }| {
+code_inlined = |known, { code, index, trying }| {
 	quarter = code.ops.len() * Inlining.most_growth_percent // 100
 	floored = U64.max(quarter, Inlining.least_growth_instructions)
 	share = U64.min(floored, Inlining.most_growth_instructions)
 	var $chosen = []
+	var $seen = []
 	var $grown = 0
 	var $frame = code.frame_size
 	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
 		match instruction {
-			Call({ count, written: _, at: _ }) =>
+			Call({ count, written: _, at: written_at }) => {
+				seen = |callee, { outcome, budget }| {
+					call: at,
+					callee,
+					source: At(written_at),
+					outcome: if trying {
+						Missed(ProgramHasTry)
+					} else {
+						outcome
+					},
+					budget: if trying {
+						NoBudget
+					} else {
+						budget
+					},
+				}
 				match site_at(known, { code, index, call: at, count }) {
 					Ok({ load, made }) =>
-						match leaf_body(known, made) {
-							Ok(body) => {
-								growth = body.instructions.len() + body.parameters
-								limit = if body.reached <= Inlining.always_leaf_instructions {
-									Inlining.most_growth_instructions
-								} else {
-									share
+						if trying {
+							$seen = $seen.append(
+								seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }),
+							)
+						} else {
+							match leaf_body(known, made) {
+								Ok(body) => {
+									growth = body.instructions.len() + body.parameters
+									limit = if body.reached <= Inlining.always_leaf_instructions {
+										Inlining.most_growth_instructions
+									} else {
+										share
+									}
+									room = if $grown >= limit {
+										0
+									} else {
+										limit - $grown
+									}
+									budget = Budget({ used: growth, most: room })
+									if $grown + growth <= limit {
+										how = if $grown + growth > share {
+											SmallLeaf
+										} else {
+											WithinShare
+										}
+										$seen = $seen.append(
+											seen(made, { outcome: Applied(how), budget }),
+										)
+										$chosen = $chosen.append({
+											load,
+											call: at,
+											base: $frame,
+											body,
+										})
+										$frame = $frame + body.frame_size
+										$grown = $grown + growth
+									} else {
+										over = if limit == Inlining.most_growth_instructions {
+											OverGrowthCap
+										} else {
+											OverGrowthShare
+										}
+										$seen = $seen.append(
+											seen(made, { outcome: Declined(over), budget }),
+										)
+									}
 								}
-								if $grown + growth <= limit {
-									$chosen = $chosen.append({
-										load,
-										call: at,
-										base: $frame,
-										body,
-									})
-									$frame = $frame + body.frame_size
-									$grown = $grown + growth
+								Err(NotLeaf(refusal)) => {
+									$seen = $seen.append(seen(made, refusal))
 								}
 							}
-							Err(NotLeaf) => {}
 						}
+					Err(Refused({ made, outcome })) => {
+						$seen = $seen.append(seen(made, { outcome, budget: NoBudget }))
+					}
 					Err(NoSite) => {}
 				}
+			}
 			_ => {}
 		}
 	}
+	plain_remarks = $seen.map(
+		|one| site_remark({
+			function: index,
+			place: one.call,
+			seen: { ..one, outcome: plain_outcome(one.outcome) },
+		}),
+	)
 	if $chosen.is_empty() {
-		return { code, sites: 0, instructions: 0 }
+		return {
+			code,
+			sites: 0,
+			instructions: 0,
+			remarks: plain_remarks,
+			plain_remarks,
+		}
 	}
-	{
-		code: {
-			..code,
-			ops: placed_instructions(code, $chosen),
-			frame_size: $frame,
+	placed = placed_instructions(code, $chosen)
+	remarks = $seen.map(
+		|one| {
+			place = placed.starts.get(one.call) ?? crash "Inlining.code_inlined: a call's new place"
+			site_remark({ function: index, place, seen: one })
 		},
+	)
+	{
+		code: { ..code, ops: placed.instructions, frame_size: $frame },
 		sites: $chosen.len(),
 		instructions: $grown,
+		remarks,
+		plain_remarks,
 	}
 }
 
 ## The caller's instructions with each chosen site's load taken out and its
-## call made the callee's body, its slots from the site's `base` on.
-placed_instructions : Bytecode.Code, List(InlineSite) -> List(Bytecode.Op)
+## call made the callee's body, its slots from the site's `base` on, and
+## where each old place starts among them.
+placed_instructions : Bytecode.Code,
+List(InlineSite) -> {
+	instructions : List(Bytecode.Op),
+	starts : List(U64),
+}
 placed_instructions = |code, sites| {
 	# Each instruction placed, a caller's jump's target still its old place,
 	# and where each of the caller's old places starts.
@@ -264,7 +430,8 @@ placed_instructions = |code, sites| {
 		}
 	}
 	$starts = $starts.append($out.len())
-	$out.map_with_index(
+	starts = $starts
+	instructions = $out.map_with_index(
 		|placed, at|
 			match placed.target {
 				Old(old) => {
@@ -277,6 +444,7 @@ placed_instructions = |code, sites| {
 				Nowhere => placed.instruction
 			},
 	)
+	{ instructions, starts }
 }
 
 ## The instruction with each slot it names moved up by `base`.
@@ -294,14 +462,15 @@ slots_moved = |instruction, base|
 ## and that function's code: a load of a slot holding a function known
 ## before the program runs, then a straight run of instructions that leaves
 ## the call's `count` arguments on top of it, which no other jump lands in,
-## inside a loop.
+## inside a loop. Once the load is found and its function known, a rule that
+## refuses the site says which (`Refused`); before then, `NoSite`.
 site_at : LoweringBasics.Known,
 {
 	code : Bytecode.Code,
 	index : U64,
 	call : U64,
 	count : U64,
-} -> Try({ load : U64, made : U64 }, [NoSite])
+} -> Try({ load : U64, made : U64 }, [NoSite, Refused({ made : U64, outcome : InliningOutcome })])
 site_at = |known, { code, index, call, count }| {
 	# Walk back from the call until the run from here on leaves `count`
 	# values: the first such place is where the arguments start, since the
@@ -329,18 +498,36 @@ site_at = |known, { code, index, call, count }| {
 		return Err(NoSite)
 	}
 	load = $at - 1
+	slot = match code.ops.get(load) {
+		Ok(LoadLocal(held)) => held
+		Ok(
+			LoadBoxed(
+				{
+					slot: held,
+					name: _,
+					at: _,
+				},
+			),
+		) => held
+		_ => return Err(NoSite)
+	}
+	made = match KnownFunctions.held_function(known, { code: index, slot }) {
+		Ok(found) => found
+		_ => return Err(NoSite)
+	}
+	refused = |outcome| Err(Refused({ made, outcome }))
 	# Each instruction of the run must find what it takes above the load.
 	var $depth = 0
 	for place in $at..<call {
 		instruction = code.ops.get(place) ?? crash "Inlining.site_at: a place in the run"
 		effect = window_effect(instruction) ?? crash "Inlining.site_at: a known effect"
 		if effect.taken > $depth {
-			return Err(NoSite)
+			return refused(Missed(ArgumentsNotStraight))
 		}
 		$depth = $depth - effect.taken + effect.given
 	}
 	if $depth != count {
-		return Err(NoSite)
+		return refused(Missed(ArgumentsNotStraight))
 	}
 	landed = code.ops.map_with_index(|instruction, at| (instruction, at)).any(
 		|(instruction, at)|
@@ -356,37 +543,29 @@ site_at = |known, { code, index, call, count }| {
 				_ => False
 			},
 	)
-	if landed or !looped {
-		return Err(NoSite)
+	if landed {
+		return refused(Missed(JumpIntoArguments))
 	}
-	slot = match code.ops.get(load) {
-		Ok(LoadLocal(held)) => held
-		Ok(
-			LoadBoxed(
-				{
-					slot: held,
-					name: _,
-					at: _,
-				},
-			),
-		) => held
-		_ => return Err(NoSite)
+	if !looped {
+		return refused(Declined(CallNotInLoop))
 	}
-	match KnownFunctions.held_function(known, { code: index, slot }) {
-		Ok(made) if made != index => Ok({ load, made })
-		_ => Err(NoSite)
+	if made == index {
+		return refused(Declined(CallsItself))
 	}
+	Ok({ load, made })
 }
 
 ## A leaf's body, placed from its own place 0: each instruction some way
 ## reaches, each captured number read as the number, each `return` a jump
 ## to the place after the body (and the last, which falls there, left out).
-leaf_body : LoweringBasics.Known, U64 -> Try(Body, [NotLeaf])
+## Not a leaf says which rule refused it.
+leaf_body : LoweringBasics.Known, U64 -> Try(Body, [NotLeaf(Refusal)])
 leaf_body = |known, made| {
 	code = known.program.codes.get(made) ?? crash "Inlining.leaf_body: a code"
+	refused = |outcome| Err(NotLeaf({ outcome, budget: NoBudget }))
 	parameters = match code.arguments {
 		Each(count) => count
-		Packed(_) => return Err(NotLeaf)
+		Packed(_) => return refused(Missed(ArgumentsPacked))
 	}
 	numbers = KnownFunctions.constant_numbers(known, made)
 	if code.entry.any(
@@ -395,9 +574,12 @@ leaf_body = |known, made| {
 			_ => True
 		},
 	) {
-		return Err(NotLeaf)
+		return refused(Missed(CalleeMakesCell))
 	}
-	depths = reached_depths(code)?
+	depths = match reached_depths(code) {
+		Ok(found) => found
+		Err(Uneven(outcome)) => return refused(outcome)
+	}
 	kept = depths.map_with_index(
 		|
 			depth,
@@ -405,7 +587,12 @@ leaf_body = |known, made| {
 		| (depth, at),
 	).keep_if(|(depth, _)| depth != Unreached).map(|(_, at)| at)
 	if kept.len() > Inlining.most_leaf_instructions {
-		return Err(NotLeaf)
+		return Err(
+			NotLeaf({
+				outcome: Declined(CalleeTooBig),
+				budget: Budget({ used: kept.len(), most: Inlining.most_leaf_instructions }),
+			}),
+		)
 	}
 	# Each kept place's place in the body; the last `return` falls to the end.
 	last_return = match kept.last() {
@@ -434,7 +621,7 @@ leaf_body = |known, made| {
 				LoadBoxed({ slot, name: _, at: _ }) =>
 					match numbers.get(slot) {
 						Ok(number) => { instruction: PushNumber(number), target: Nowhere }
-						Err(_) => return Err(NotLeaf)
+						Err(_) => return refused(Missed(CalleeCaptures))
 					}
 				_ =>
 					match jump_target(instruction, at) {
@@ -458,9 +645,10 @@ leaf_body = |known, made| {
 
 ## The stack's depth at each instruction of a leaf, from its entry, or
 ## `Unreached`; not a leaf when an instruction isn't one `leaf_effect`
-## knows, takes what isn't there, two ways bring two depths, or a `return`
-## leaves more than its result.
-reached_depths : Bytecode.Code -> Try(List([Reached(U64), Unreached]), [NotLeaf])
+## knows, takes what isn't there, two ways bring two depths, a `return`
+## leaves more than its result, or a way runs past the code's end, each its
+## own outcome.
+reached_depths : Bytecode.Code -> Try(List([Reached(U64), Unreached]), [Uneven(InliningOutcome)])
 reached_depths = |code| {
 	var $depths = List.repeat(Unreached, code.ops.len())
 	var $waiting = [(0, 0)]
@@ -470,7 +658,7 @@ reached_depths = |code| {
 		match $depths.get(at) {
 			Ok(Reached(before)) =>
 				if before != depth {
-					return Err(NotLeaf)
+					return Err(Uneven(Missed(DepthsDisagree)))
 				}
 			Ok(Unreached) => {
 				$depths = $depths.set(
@@ -478,15 +666,18 @@ reached_depths = |code| {
 					Reached(depth),
 				) ?? crash "Inlining.reached_depths: a place"
 				instruction = code.ops.get(at) ?? crash "Inlining.reached_depths: an instruction"
-				effect = leaf_effect(instruction)?
+				effect = match leaf_effect(instruction) {
+					Ok(found) => found
+					Err(NotLeaf) => return Err(Uneven(Declined(CalleeNotLeaf)))
+				}
 				if effect.taken > depth {
-					return Err(NotLeaf)
+					return Err(Uneven(Missed(TakesBelowEntry)))
 				}
 				after = depth - effect.taken + effect.given
 				match instruction {
 					Return =>
 						if depth != 1 {
-							return Err(NotLeaf)
+							return Err(Uneven(Missed(ReturnLeavesMore)))
 						}
 					Jump(skip) => {
 						$waiting = $waiting.append((at + 1 + skip, depth))
@@ -504,7 +695,7 @@ reached_depths = |code| {
 					}
 				}
 			}
-			Err(_) => return Err(NotLeaf)
+			Err(_) => return Err(Uneven(Missed(RunsPastEnd)))
 		}
 	}
 	Ok($depths)
