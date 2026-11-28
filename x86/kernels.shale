@@ -1,4 +1,4 @@
--- budget: steps=50000000
+-- budget: steps=50000000 arena_bytes=400000000
 -- x86/kernels.shale: the tiny kernels of x86/kernels/README.md, each
 -- written twice, held to one checksum. Each kernel's JS file is compiled by
 -- js-x86 (its dev build, from the shared build cache) and run, run by node,
