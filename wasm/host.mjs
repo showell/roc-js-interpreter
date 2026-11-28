@@ -5,9 +5,13 @@
 //   node wasm/host.mjs <file.wasm>
 //
 // The imports are `env.print(ptr, len)`: the `len` bytes at `ptr` in the
-// module's exported `memory`, written to stdout as they are; and
-// `env.print_number(x)`: an f64 and a newline. A module imports either or
-// both; one that imports neither prints nothing. A module that
+// module's exported `memory`, written to stdout as they are;
+// `env.print_number(x)`: an f64 as console.log writes a number, and a
+// newline; `env.write_number(x)`: the same with a space after it in place
+// of the newline, for each but the last of console.log's numbers; and
+// `env.remainder(a, b)`: JavaScript's own `a % b`, for the pairs the
+// module's inline remainder doesn't take (wasm/roc/Lower.roc). A module
+// imports any of them; one that imports none prints nothing. A module that
 // fails to load, lacks an export or traps ends node with an error, so the
 // exit code is 0 only when `main` returned.
 import { readFileSync, writeSync } from "node:fs";
@@ -18,16 +22,27 @@ if (path === undefined) {
   process.exit(2);
 }
 
+// A number as console.log writes it: `String`'s spelling, but for -0,
+// which console.log writes as `-0` and `String` as `0`.
+function spelled(x) {
+  return Object.is(x, -0) ? "-0" : String(x);
+}
+
 let memory = null;
 const imports = {
   env: {
     print(ptr, len) {
       writeSync(1, new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0));
     },
-    // A number as JavaScript spells it (`String`, as console.log does a
-    // number), then a newline.
+    // A number as console.log spells it, then a newline.
     print_number(x) {
-      writeSync(1, `${x}\n`);
+      writeSync(1, `${spelled(x)}\n`);
+    },
+    write_number(x) {
+      writeSync(1, `${spelled(x)} `);
+    },
+    remainder(a, b) {
+      return a % b;
     },
   },
 };

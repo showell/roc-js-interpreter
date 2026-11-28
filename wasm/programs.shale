@@ -1,0 +1,105 @@
+-- budget: steps=50000000
+-- wasm/programs.shale: the WebAssembly target's programs, each held to node
+-- or to its refusal. From the repository's root:
+--
+--   shale wasm/programs.shale
+--
+-- It builds js-to-wasm (wasm/roc/JsToWasm.roc) on the dev backend, then:
+--   - each program in wasm/tests/ is compiled to a module under the build
+--     mount and run under node through wasm/host.mjs, and what it printed
+--     and its exit code must be node's running the program itself, exactly;
+--   - each program in wasm/tests/refused/ names in its first line what it
+--     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
+--     module, with a line `js-to-wasm: refused: ...` holding the text.
+-- Nothing is skipped: the run fails unless every program passes, and a
+-- folder with no program in it fails too.
+--
+-- The last line is `wasm/programs: ...` with the counts, or a stop that
+-- lists what differed.
+
+const WHO = "wasm/programs.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
+
+function js_files(dir)
+  local out = {}
+  for name in ls(dir) do
+    if ends_with(name, ".js") then push(out, dir .. "/" .. name) end
+  end
+  sort(out)
+  if #out == 0 then fail(WHO .. ": " .. dir .. " holds no program") end
+  return out
+end
+
+-- What the driver printed for the program `text`, and how it ended.
+function driver_run(exe, text)
+  local r = run({exe, text}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+  if r.ended ~= "exit" then return {code = -1, out = r.out} end
+  return {code = r.code, out = r.out}
+end
+
+-- The bytes of the hex `spaced` written to `path` by xxd, held to the
+-- count its characters spell (xxd passes over what isn't a hex digit).
+-- xxd patches a file rather than replacing it, so the old one goes first.
+function hex_written(spaced, path)
+  if spaced == "" or #spaced % 3 ~= 2 then return "the driver printed " .. #spaced .. " characters, which no spaced hex of whole bytes is: " .. sub(spaced, 1, 200) end
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dirname(path)) .. "/" .. basename(path)}, {stdin = spaced, timeout_ms = 60000, whole = 4000}))
+  local wanted = (#spaced + 1) // 3
+  if stat(path).size ~= wanted then return "the driver's hex made " .. stat(path).size .. " bytes, not " .. wanted end
+  return nil
+end
+
+-- node's run of `argv`: `{code, out}`, stdout and stderr together.
+function node_run(argv)
+  local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
+  return {code = get(r, "code", -1), out = r.out}
+end
+
+-- Why the program at `js_path` failed, or nil.
+function held_to_node(exe, dir, js_path)
+  local made = driver_run(exe, read(js_path))
+  if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
+  local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
+  local bad = hex_written(trim(made.out), path)
+  if bad ~= nil then return bad end
+  local got = node_run({"node", real("wasm/host.mjs"), real(path)})
+  local wanted = node_run({"node", real(js_path)})
+  if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
+  if got.code ~= 0 then return "the module ended " .. got.code .. ": " .. trim(got.out) end
+  if got.out ~= wanted.out then return "it printed " .. json_write(got.out) .. ", node " .. json_write(wanted.out) end
+  return nil
+end
+
+-- Why the refused program at `js_path` failed, or nil.
+function held_to_refusal(exe, js_path)
+  local refused = re_find(lines(read(js_path))[1], "^// refused: (.+)$")
+  if refused == nil then return "its first line is not `// refused: <text>`" end
+  local made = driver_run(exe, read(js_path))
+  if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1" end
+  local said = trim(made.out)
+  if not starts_with(said, "js-to-wasm: refused: ") or not contains(said, refused.group) then return "js-to-wasm said " .. json_write(said) .. ", not a refusal holding " .. json_write(refused.group) end
+  return nil
+end
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/programs"
+  mkdir(dir)
+  local wrong = {}
+  local held = js_files("wasm/tests")
+  local refused = js_files("wasm/tests/refused")
+  for p in held do
+    local why = held_to_node(exe, dir, p)
+    if why ~= nil then push(wrong, p .. ": " .. why) end
+    yield()
+  end
+  for p in refused do
+    local why = held_to_refusal(exe, p)
+    if why ~= nil then push(wrong, p .. ": " .. why) end
+  end
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
+  print("wasm/programs: " .. #held .. " programs printed under node what node prints running them, and " .. #refused .. " came to their refusals")
+end
+
+main()
