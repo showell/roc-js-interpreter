@@ -1,0 +1,7 @@
+// refused: `s` is spent: it was handed over at line 4 (line 5, column 15)
+function main() {
+  own let s = "kava";
+  const f = () => s.length;
+  console.log(s.length, f());
+}
+main();

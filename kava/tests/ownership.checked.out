@@ -1,5 +1,5 @@
-use after hand-over threw: kava: own items failed: items was used after it was handed over (ownership.kava, line 44)
-printing it threw: kava: own items failed: items was used after it was handed over (ownership.kava, line 44)
+use after hand-over threw: kava: items is spent: it was handed over (ownership.kava, line 44)
+printing it threw: kava: items is spent: it was handed over (ownership.kava, line 44)
 a new value gave 2
 lent reads gave 9
 lent parameter written threw: kava: lent xs failed: it was written (ownership.kava, line 22)

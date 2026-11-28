@@ -1,0 +1,4 @@
+// refused: `s` is owned, and this use would share it: hand it over (`own s`) or lend it (`lent s`) (line 3, column 11)
+own let s = "ab";
+const t = s.slice(0);
+console.log(t);

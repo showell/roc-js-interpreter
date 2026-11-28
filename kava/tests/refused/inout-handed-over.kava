@@ -1,0 +1,6 @@
+// refused: `xs` is lent for change (`inout`): it can't be handed over (line 3, column 10)
+function grab(inout xs) {
+  return xs;
+}
+let items = [1];
+grab(inout items);

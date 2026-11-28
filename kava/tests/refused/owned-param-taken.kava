@@ -1,0 +1,4 @@
+// refused: `keep` takes its parameter `list`: hand `xs` over (`own xs`) (line 4, column 6)
+function keep(own list) { return list.length; }
+let xs = [1];
+keep(xs);

@@ -20,20 +20,22 @@ app [main!] { js: "../../js/roc/main.roc" }
 #
 # The program is read (KavaReader.roc), its static rules judged
 # (KavaRules.roc, and in strip and checked modes KavaCostCheck.roc), and
-# its strip mode's text read by the subset's own parser,
-# so what isn't an addition is held to the subset. A program refused at any
+# its text with the additions blanked out read by the subset's own parser
+# (so what isn't an addition is held to the subset) and its ownership rules
+# judged on that tree (KavaOwnership.roc). A program refused at any
 # of these ends with a line `kava: <why> (line <n>, column <n>)` and exit 1.
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so the program comes as an argument (kava/kava.shale reads the
 # file and writes the output).
 import js.Lexer
-import js.Parser
 import Edits
 import KavaChecks
 import KavaCost
 import KavaCostCheck
+import KavaOwnership
 import KavaReader
 import KavaRules
+import KavaState
 import KavaTokens
 
 main! = |arguments| {
@@ -120,16 +122,11 @@ output_of = |request| {
 		KavaCostCheck.claims_held(reader)?
 	}
 	stripped = applied_or_fault(src, reader.strip_edits)?
-	match Parser.program_of(stripped, Core) {
-		Ok(_) => {}
-		Err(fault) => {
-			return Err({ ..fault, why: "${not_in_subset}: ${fault.why}" })
-		}
-	}
+	owned = owned_of(reader)?
 	match request.mode {
 		Strip => Ok(stripped)
 		Check => {
-			edits = List.concat(reader.checked_edits, KavaRules.live_reads(reader))
+			edits = List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))
 			if edits.is_empty() {
 				Ok(text)
 			} else {
@@ -143,9 +140,15 @@ output_of = |request| {
 			}
 		}
 		Count => {
+			# An owned append is O(1) amortized (it appends in place), so the
+			# counter charges it nothing past its loop's trip.
+			counted_reader = {
+				..reader,
+				sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
+			}
 			edits = List.concat(
-				List.concat(reader.checked_edits, KavaRules.live_reads(reader)),
-				KavaCost.edits(reader),
+				List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved)),
+				KavaCost.edits(counted_reader),
 			)
 			counted = applied_or_fault(src, edits)?
 			ended = if counted.ends_with("\n") {
@@ -153,15 +156,26 @@ output_of = |request| {
 			} else {
 				"${counted}\n"
 			}
-			Ok("${ended}${KavaChecks.helpers}${KavaCost.helpers(reader)}")
+			Ok("${ended}${KavaChecks.helpers}${KavaCost.helpers(counted_reader)}")
 		}
 	}
 }
 
-## The refusal of a program whose text without its additions the subset's
-## parser refuses.
-not_in_subset : Str
-not_in_subset = "the program without its additions is not in the JavaScript subset"
+## The ownership rules judged (KavaOwnership) on the subset's parse of the
+## program with its additions blanked out, every byte where it was: the
+## tokens of each hand-over they found, and of each owned append's name.
+owned_of : KavaState.State -> Try({ moved : List(U64), appended : List(U64) }, Lexer.Fault)
+owned_of = |reader| {
+	found = KavaOwnership.found_in(reader)?.found
+	index_of = |place| {
+		is_here = |token| token.line == place.line and token.column == place.column
+		reader.tokens.find_first_index(is_here) ?? crash "Kava.owned_of: the rules place names at tokens"
+	}
+	Ok({
+		moved: found.moves.map(index_of),
+		appended: found.appends.map(|made| index_of(made.name)),
+	})
+}
 
 applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)
 applied_or_fault = |src, edits| match Edits.text_with(src, edits) {

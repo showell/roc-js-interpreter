@@ -1,4 +1,4 @@
-// refused: `xs` is handed over on every pass of the loop at line 4, and nothing in it gives `xs` a new value (line 5, column 12)
+// refused: `xs` may be spent here: it was handed over at line 5 on a way that reaches here (line 5, column 12)
 function keep(own list) { return list.length; }
 let xs = [1, 2];
 for (let i = 0; i < 3; i++) {

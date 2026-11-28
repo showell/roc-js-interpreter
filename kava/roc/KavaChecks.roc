@@ -21,12 +21,27 @@ KavaChecks :: [].{
 	}
 
 	## A parameter: its name, or a pattern, which no check names; its type;
-	## and whether it is handed over (`own`) or lent (`lent`).
+	## and whether it is handed over (`own`), lent (`lent`) or lent for change
+	## (`inout`).
 	Parameter : {
 		name : [Named(Str), Patterned],
 		shape : [Typed(KavaTypes.Shape, Str), Untyped],
-		hold : [Shared, Owned, Lent],
+		hold : [Shared, Owned, Lent, InOut],
 		line : U64,
+	}
+
+	## A checked build's hand-over of `name` at `line`, written in place of
+	## the name: its value, with a poison left in the variable, which throws
+	## at any use (`helpers`' `$kava_poison`) naming the hand-over.
+	handed_over : {
+		file : Str,
+		name : Str,
+		line : U64,
+	} -> Str
+	handed_over = |handing| {
+		place = "${handing.file}, line ${handing.line.to_str()}"
+		said = KavaChecks.string_literal("kava: ${handing.name} is spent: it was handed over (${place})")
+		"((v) => (${handing.name} = $kava_poison(${said}), v))($kava_live(${handing.name}))"
 	}
 
 	## The local an `old(x)` reads, and the code that saves it at entry.
