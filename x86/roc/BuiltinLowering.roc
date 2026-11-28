@@ -284,7 +284,11 @@ BuiltinLowering :: [].{
 					},
 				)
 				# An object's own `push` answers any value.
-				answer = if LoweringBasics.kind_below(state, count + 1) == Value { Value } else { Number }
+				answer = if LoweringBasics.kind_below(state, count + 1) == Value {
+					Value
+				} else {
+					Number
+				}
 				Ok(LoweringBasics.falling(items, after(answer)))
 			}
 			("push", given) if given > 0 => {
@@ -1006,7 +1010,11 @@ push_fast_items = |site, { receiver_kind, item_kind, receiver, base }| {
 	done_label = LoweringBasics.inner_label(site, "push_done")
 	item = LoweringBasics.stack_place(site.code, base)
 	known_array = receiver_kind != Value
-	stored = if item_kind == Number { Number } else { Value }
+	stored = if item_kind == Number {
+		Number
+	} else {
+		Value
+	}
 	tag_tested =
 		if known_array {
 			[]

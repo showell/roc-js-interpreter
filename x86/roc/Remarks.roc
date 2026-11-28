@@ -133,14 +133,19 @@ Remarks :: [].{
 	Act : [
 		## An item read's or write's test, taken out or kept.
 		Bounds({ check : Remarks.BoundsCheck, outcome : Remarks.Outcome(Remarks.BoundsApplied, Remarks.BoundsDeclined, Remarks.BoundsMissed) }),
+
 		## A direct call of the function `callee`, put in line or not.
 		Inlining({ callee : U64, outcome : Remarks.Outcome(Remarks.InliningApplied, Remarks.InliningDeclined, Remarks.InliningMissed) }),
+
 		## A loop's array or field fact, kept out of its trips or not.
 		Invariants({ kept : Remarks.Kept, outcome : Remarks.Outcome(Remarks.InvariantsApplied, Remarks.InvariantsDeclined, Remarks.InvariantsMissed) }),
+
 		## A frame place's load made a move, or its store dropped.
 		FrameValues({ trim : Remarks.Trim, outcome : Remarks.Outcome(Remarks.FrameApplied, Remarks.FrameDeclined, Remarks.FrameMissed) }),
+
 		## The frame place at `rbp - offset` kept in a register.
 		Registers({ offset : U64, outcome : Remarks.Outcome(Remarks.RegistersApplied, Remarks.RegistersDeclined, Remarks.RegistersMissed) }),
+
 		## A slot's kind kept at a loop's head, not widened.
 		Widening({ slot : U64, outcome : Remarks.Outcome(Remarks.WideningApplied, Remarks.WideningDeclined, Remarks.WideningMissed) }),
 	]
@@ -157,14 +162,19 @@ Remarks :: [].{
 	BoundsMissed : [
 		## The receiver is a `Value`, not a known array.
 		ReceiverNotArray,
+
 		## The index is a `Value`, so its number test stays.
 		IndexNotNumber,
+
 		## The kinds take no fast way (`Untested`): the runtime's routine.
 		KindsUntested,
+
 		## The receiver's stack place came from no slot (`Origin` not `Local`).
 		ReceiverNotFromSlot,
+
 		## The index's stack place came from no slot.
 		IndexNotFromSlot,
+
 		## Both from slots, and nothing in the run proved it.
 		NoProof,
 	]
@@ -179,12 +189,16 @@ Remarks :: [].{
 	InliningDeclined : [
 		## The callee calls, loops or recurses (`leaf_effect`).
 		CalleeNotLeaf,
+
 		## Past `most_leaf_instructions`.
 		CalleeTooBig,
+
 		## The call isn't inside a loop of the caller.
 		CallNotInLoop,
+
 		## Past the caller's share of growth (`most_growth_percent`, `least_growth_instructions`).
 		OverGrowthShare,
+
 		## Past `most_growth_instructions`.
 		OverGrowthCap,
 	]
@@ -242,6 +256,7 @@ Remarks :: [].{
 	RegistersDeclined : [
 		## Not among the four busiest places.
 		NotBusyEnough,
+
 		## The function has no loop and calls a function of the program.
 		NoLoopAndCalls,
 	]
@@ -258,6 +273,7 @@ Remarks :: [].{
 	WideningDeclined : [
 		## Past `most_widenings`: the program is refused.
 		WideningsExhausted,
+
 		## Past `most_threshold_walks`: widened straight to ±2^53.
 		ThresholdWalksExhausted,
 	]
@@ -761,7 +777,14 @@ widening_words = {
 words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |all, word_of| {
 	words = all.map(word_of)
-	distinct = words.fold([], |seen, word| if seen.contains(word) { seen } else { seen.append(word) })
+	distinct = words.fold(
+		[],
+		|seen, word| if seen.contains(word) {
+			seen
+		} else {
+			seen.append(word)
+		},
+	)
 	distinct.len() == words.len()
 		and words.all(|word| tag_of(all, word_of, word).map_ok(word_of) == Ok(word))
 }
