@@ -12,6 +12,7 @@
 --   shale x86/cost.shale counted=1 races=sat          # and each race's exact dynamic count
 --   shale x86/cost.shale proof=1                      # the counter held to a loop's counts, by hand
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 loop=1   # a kernel, and its hot loop
+--   shale x86/cost.shale races=x86/kernels/dot.js counted=1 remarks=1   # its remarks, each with its count
 --   shale x86/cost.shale native=<exe>                  # another compiler's jumps back, to find its loop by
 --   shale x86/cost.shale native=<exe> range=14c0-14e1  # and that loop read by llvm-mca
 --
@@ -80,6 +81,8 @@ const WANT_OBJDUMP = "x86: the compiled race read back for its cost"
 const WANT_MCA = "x86: llvm-mca reads our bytes' disassembly, outside the compiler, for the cost tier"
 -- `loop=1`, beside `counted=1`: each race's hottest loop, read as a kernel's.
 const HOT_LOOP = arg("loop", false)
+-- `remarks=1`, beside `counted=1`: each race's remarks joined with its counts.
+const REMARKS = arg("remarks", false)
 
 function set_const(text, name, value)
   local pattern = "\nconst " .. name .. " = [^;\n]+;"
@@ -607,6 +610,88 @@ function hot_loop(name, c, cpu, path)
   return {row = row, listing = listing}
 end
 
+-- ── The remarks, joined with the counts (x86/README.md, "Optimization remarks") ──
+
+-- How many times each place ran: a map from a place's label
+-- (`code_<f>_<n>`) to the count of the block its first instruction is in.
+-- An empty place's label shares the next place's address, and the next
+-- place's first instruction runs as often, since the empty one falls to it.
+function place_runs(c)
+  local out = {}
+  local n = 1
+  for r in c.labels do
+    if re_find(r.label, "^code_[0-9]+_[0-9]+$") ~= nil then
+      while n <= #c.instructions and c.instructions[n].at < r.at do n = n + 1 end
+      if n <= #c.instructions and c.blocks[n] ~= 0 then out[r.label] = c.counts[c.blocks[n]] end
+    end
+  end
+  return out
+end
+
+-- A JavaScript place `line:column` as a number to sort by; `-` first.
+function source_key(s)
+  local m = re_find(s, "^([0-9]+):([0-9]+)$")
+  if m == nil then return 0 end
+  return tonumber(m.groups[1]) * 100000 + tonumber(m.groups[2])
+end
+
+-- js-x86's `remarks` for the race, each remark's `count` filled from how
+-- many times its place ran: `{lines, rows, by_line}`, the remarks' lines as
+-- Remarks.roc writes them, a row a remark with the instructions its test
+-- saved or costs (`saved` times the count), and a row a JavaScript line. A
+-- remark whose place has no label in the code stops the run.
+function remarks_joined(race, d, c)
+  local made = driver_run(d.exe, race.text, "remarks")
+  if made.code ~= 0 then fail(WHO .. ": js-x86 remarks exited " .. made.code .. ": " .. trim(made.out)) end
+  local runs = place_runs(c)
+  local out = {}
+  local rows = {}
+  local by = {}
+  local order = {}
+  for l in lines(trim(made.out)) do
+    if l ~= "" then
+      local w = words(l)
+      if #w ~= 9 or not starts_with(w[7], "saved=") then fail(WHO .. ": a remark is nine fields, not: " .. l) end
+      if not has_key(runs, w[2]) then fail(WHO .. ": " .. race.name .. ": the remark's place " .. w[2] .. " has no label in the code: " .. l) end
+      local count = runs[w[2]]
+      local saved = tonumber(sub(w[7], 7))
+      w[9] = "count=" .. count
+      push(out, join(w, " "))
+      local applied = starts_with(w[6], "applied:")
+      push(rows, {line = w[3], place = w[2], check = w[5], outcome = w[6], saved = saved, runs = count, instructions = saved * count})
+      if not has_key(by, w[3]) then
+        by[w[3]] = {line = w[3], remarks = 0, applied = 0, missed = 0, saved_run = 0, cost_run = 0}
+        push(order, w[3])
+      end
+      local b = by[w[3]]
+      b.remarks = b.remarks + 1
+      if applied then
+        b.applied = b.applied + 1
+        b.saved_run = b.saved_run + saved * count
+      else
+        b.missed = b.missed + 1
+        b.cost_run = b.cost_run + saved * count
+      end
+    end
+  end
+  local by_line = {}
+  for k in order do
+    by[k].key = source_key(k)
+    push(by_line, by[k])
+  end
+  sort(by_line, "key")
+  return {lines = out, rows = rows, by_line = by_line}
+end
+
+-- One race's remarks, joined: the lines, the rows a remark, then a row a
+-- JavaScript line (the instructions its applied tests saved, and its
+-- missed ones cost, in the run).
+function remarks_text(name, driver, j)
+  local head = "── " .. name .. ", " .. driver .. ": the remarks, joined with the counts (saved × count: the instructions a test took out of the run, or costs it)"
+  if #j.lines == 0 then return head .. "\n(no remarks)" end
+  return head .. "\n" .. join(j.lines, "\n") .. "\n" .. table(j.rows, {"line", "place", "check", "outcome", "saved", "runs", "instructions"}) .. "\n" .. table(j.by_line, {"line", "remarks", "applied", "missed", "saved_run", "cost_run"})
+end
+
 -- ── Another compiler's loop, read the same way ───────────────────────────
 
 -- An executable's instructions from `from` to `to` (addresses, hex), by
@@ -707,6 +792,8 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   end
   out.count = false
   out.loop = false
+  out.remarks = false
+  if REMARKS and not count then fail(WHO .. ": remarks=1 joins the counts, so it goes with counted=1") end
   if count then
     local c = counted(race, d, path, cpu)
     local all = top_rows(c.by_place, c.total, 1000000)
@@ -716,6 +803,7 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
       out.loop = hot_loop(race.name, c, cpu, path)
       replace(path .. ".loop.txt", join(out.loop.listing, "\n") .. "\n")
     end
+    if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, d, c)) end
   end
   return out
 end
@@ -734,6 +822,7 @@ function tier(list, ds, places, cpu, show, count, top)
   local shown = {}
   local loop_rows = {}
   local listings = {}
+  local remark_texts = {}
   for race in list do
     local first = nil
     for i = 1, #ds do
@@ -747,6 +836,7 @@ function tier(list, ds, places, cpu, show, count, top)
         push(loop_rows, o.loop.row)
         push(listings, "── " .. race.name .. ", " .. ds[i].label .. ": the hot loop (place, runs, instruction)\n" .. join(o.loop.listing, "\n"))
       end
+      if o.remarks then push(remark_texts, o.remarks) end
       if o.count then
         push(count_rows, o.count.row)
         push(raws, o.count.raw)
@@ -760,6 +850,7 @@ function tier(list, ds, places, cpu, show, count, top)
   if #kind_rows > 0 then text = text .. "\n" .. table(kind_rows, {"driver", "places", "all", "branches", "shifts", "converts", "loads", "frame_loads", "stores", "frame_stores"}) end
   if #count_rows > 0 then text = text .. "\n" .. table(count_rows, {"race", "driver", "blocks", "kept", "instructions_run", "in_program", "in_runtime", "predicted_cycles"}) .. "\n" .. join(tops, "\n") end
   if #loop_rows > 0 then text = text .. "\n" .. table(loop_rows, {"kernel", "loop", "hot", "head_runs", "loop_per_trip", "all_per_trip", "instructions_run", "uops", "rthroughput", "bound", "latency", "free"}) .. "\n" .. join(listings, "\n") end
+  if #remark_texts > 0 then text = text .. "\n" .. join(remark_texts, "\n") end
   return {text = text, shown = shown, raws = raws}
 end
 
