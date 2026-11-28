@@ -41,6 +41,27 @@ supervision.
   x - trunc(x / m) * m, which is JavaScript's `%` exactly for m up to 2^52;
   [fibonacci_remainder.js](fibonacci_remainder.js) is the same loop in
   plain JavaScript.
+- **[roc/Structure.roc](roc/Structure.roc)** turns a function's bytecode,
+  whose jumps go by offsets, into WebAssembly's structured control: nested
+  `block`, `loop` and `if`, and `br` and `br_if` by depth. It is Norman
+  Ramsey's "Beyond Relooper" (ICFP 2022) dominator-tree method, with one
+  change: a loop's exits are placed after its `loop`, not inside it. An
+  irreducible graph is refused, naming the jump, and so is a `try`, whose
+  handler no jump names. `Structure.structured_items` gives the skeleton
+  only: each bytecode instruction that isn't a jump is a `Code` item by its
+  place, and each conditional jump a `Taken` item, an `i32` that is nonzero
+  when the jump is taken, before the `if` or `br_if` that reads it. **A
+  `Skip*`-style jump** (`SkipIfFalsy`, `SkipIfTruthy`, `SkipIfDefined`,
+  `SkipIfNotUndefined`) keeps its value on the stack on the taken arm and
+  drops it on the other, which the skeleton doesn't mark, so a backend
+  keeps that value in a local or drops it in the arm that falls through.
+- **[roc/WasmStructure.roc](roc/WasmStructure.roc)** is the app
+  `wasm-structure "<program>"`: it compiles a program with js/roc's front
+  end and prints each code's skeleton, a line a code, as `Structure.text`
+  spells it (`0-1 loop 2-4 t5 i32.eqz if 6-10 br 1 end end 12-17`). Its
+  `roc test` runs Structure.roc's expects: straight code, `if` and `else`,
+  `while`, `do ... while`, nested and labelled `break` and `continue`, a
+  `&&`, an early `return` inside a loop, and the refusals.
 - **[host.mjs](host.mjs)** is the host, in node: it instantiates a module,
   supplies `env.print` (the bytes from the module's memory, written to
   stdout as they are) and `env.print_number` (a number as JavaScript spells
