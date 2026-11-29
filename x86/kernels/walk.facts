@@ -84,6 +84,7 @@ f0 at 56 slots=numbers,number,int[0..9007199254740992],value,int[0..900719925474
 f0 at 57 slots=numbers,number,int[0..9007199254740992],value,int[0..9007199254740992],value,unsure,unsure,unsure,unready,unready,unready stack=undefined
 f0 at 58 slots=numbers,number,int[0..9007199254740992],value,int[0..9007199254740992],value,unsure,unsure,unsure,unready,unready,unready stack=-
 f0 at 59 slots=numbers,number,int[0..9007199254740992],value,int[0..9007199254740992],value,unsure,unsure,unsure,unready,unready,unready stack=undefined
+f0 alloc 0 array local
 f1 code name=<main> returns=number parameters=-
 f1 cells 0,1
 f1 skipped 0,1

@@ -31,6 +31,7 @@ f0 at 14 slots=int[4000..4000],int[0..0],array,int[1..4000] stack=int[0..3999]
 f0 at 15 slots=int[4000..4000],int[0..0],array,int[1..4000] stack=-
 f0 at 16 slots=int[4000..4000],int[0..0],array,int[0..9007199254740992] stack=-
 f0 at 17 slots=int[4000..4000],int[0..0],array,int[0..9007199254740992] stack=array
+f0 alloc 0 array escapes returned
 f1 code name=truncate returns=undefined parameters=value,int[0..0]
 f1 cells -
 f1 skipped -
@@ -995,6 +996,11 @@ f6 at 281 slots=object,int[0..65536],number,number,function:0,value,function:5,i
 f6 at 282 slots=object,int[0..65536],number,number,function:0,value,function:5,int[0..9007199254740992],value,unsure,unsure,unsure,unsure,unsure,value,unsure,function:4,unsure,unsure,unsure,function:3,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready stack=undefined
 f6 at 283 slots=object,int[0..65536],number,number,function:0,value,function:5,int[0..9007199254740992],value,unsure,unsure,unsure,unsure,unsure,value,unsure,function:4,unsure,unsure,unsure,function:3,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready stack=-
 f6 at 284 slots=object,int[0..65536],number,number,function:0,value,function:5,int[0..9007199254740992],value,unsure,unsure,unsure,unsure,unsure,value,unsure,function:4,unsure,unsure,unsure,function:3,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready stack=undefined
+f6 alloc 0 object passed-down to=f3,f5
+f6 alloc 2 array escapes stored-into
+f6 alloc 19 array escapes stored-into
+f6 alloc 38 array local
+f6 alloc 153 array escapes passed-to-unknown
 f7 code name=<main> returns=number parameters=-
 f7 cells 0,1,2
 f7 skipped 0,1,2,3,4,5,6,7,8,9,10,11,12,13
