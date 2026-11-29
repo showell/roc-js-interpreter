@@ -122,6 +122,7 @@ import LoweringBasics
 import FieldSlots
 import Heap
 import MethodTables
+import ObjectLiterals
 import ObjectTable
 import CallLowering
 import CountedWalks
@@ -4430,12 +4431,21 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 				),
 			)
 		}
-		NewObject => Ok(
-			LoweringBasics.falling(
-				[Emit.call(Runtime.new_object), Emit.store(next_place, Rax)],
-				LoweringBasics.with_top(state, Object),
-			),
-		)
+		NewObject => {
+			# A literal built in line has its entries' room made now
+			# (ObjectLiterals).
+			grown =
+				match ObjectLiterals.plan_at(site.code.ops, site.at) {
+					InLine(count) => ObjectLiterals.made_items({ count, place: next_place })
+					General => []
+				}
+			Ok(
+				LoweringBasics.falling(
+					[Emit.call(Runtime.new_object), Emit.store(next_place, Rax)].concat(grown),
+					LoweringBasics.with_top(state, Object),
+				),
+			)
+		}
 		# A class's instance, made from its class's table on top: an object
 		# whose first key is the instance's mark, holding the table, where a
 		# property the instance lacks is read (ObjectTable's
@@ -4504,17 +4514,25 @@ instruction_items = |site, { instruction, state, unconverted, checked }| {
 			site,
 			{ state, instruction },
 		)
-		SetField(key) => Ok(
-			LoweringBasics.falling(
-				[
-					Emit.load(Rdi, top_place(1)),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-					Emit.load(Rdx, top_place(0)),
-					Emit.call(Runtime.set_property),
-				],
-				LoweringBasics.without_top(state, 1),
-			),
-		)
+		SetField(key) => {
+			key_label = LoweringBasics.text_label(site, key)
+			stored =
+				match ObjectLiterals.entry_at(site.code.ops, site.at) {
+					Entry(written) => ObjectLiterals.stored_items({
+						written,
+						object: top_place(1),
+						value_place: top_place(0),
+						key_label,
+					})
+					General => [
+						Emit.load(Rdi, top_place(1)),
+						Emit.address_of(Rsi, key_label),
+						Emit.load(Rdx, top_place(0)),
+						Emit.call(Runtime.set_property),
+					]
+				}
+			Ok(LoweringBasics.falling(stored, LoweringBasics.without_top(state, 1)))
+		}
 		SetProperty(key, _) =>
 			match LoweringBasics.kind_below(state, 1) {
 				Object | Value | Null | Undefined => {
