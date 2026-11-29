@@ -96,11 +96,11 @@ end
 
 -- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
 
-const WANT_PINNED = "x86: taskset pins a timed contestant to core 1, and /usr/bin/time reads its peak memory"
+const WANT_PINNED = "x86: /usr/bin/time reads a timed contestant's peak memory"
 
 -- ── The box's health over a timed run ─────────────────────────────────────
 --
--- `taskset -c 1` keeps our contestant on core 1, but nothing keeps the
+-- `run`'s `cpus = {1}` keeps our contestant on core 1, but nothing keeps the
 -- box's other processes off it (that takes root: isolcpus or a cpuset), and
 -- the hypervisor may take core 1's time for another guest (steal). So each
 -- pinned run reads /proc/stat and /proc/loadavg just before and just after
@@ -237,35 +237,81 @@ function health_breaches(h)
   return join(out, "; ")
 end
 
+-- **A refused run is tried again**, at most HEALTH_RETRIES times, each
+-- after HEALTH_RETRY_WAIT_MS: a disturbance on core 1 is often a moment's
+-- (x86/LADDER.md, "The box's health"), and a timing of half an hour should
+-- not die of one. Each refused try prints a `box refused` line (never a
+-- `box:` line, which rung 3 counts one a kept run), and the run that is
+-- kept says how many tries were refused before it. A run refused on its
+-- last try stops, as before.
+const HEALTH_RETRIES = 2
+const HEALTH_RETRY_WAIT_MS = 10000
+
+-- What a guarded run does with one try's health, `retries` tries refused
+-- before it: `{action, line, why}`, `action` "keep" (its `box:` line),
+-- "retry" (a `box refused` line, wait and run again) or "refuse" (`why`,
+-- the stop's text, the line its last refusal).
+function guard_verdict(label, h, retries, ms, cpu_ms)
+  local past = health_breaches(h)
+  if past == "" then
+    local line = "box: " .. label .. ": " .. health_text(h)
+    if retries > 0 then line = line .. "; kept after " .. retries .. " refused" end
+    return {action = "keep", line = line, why = ""}
+  end
+  local line = "box refused, try " .. (retries + 1) .. " of " .. (HEALTH_RETRIES + 1) .. ": " .. label .. ": " .. past .. " (" .. health_text(h) .. ")"
+  if retries < HEALTH_RETRIES then return {action = "retry", line = line .. "; again in " .. secs_of(HEALTH_RETRY_WAIT_MS), why = ""} end
+  return {action = "refuse", line = line, why = "the box was not quiet in " .. (HEALTH_RETRIES + 1) .. " tries, the last: " .. past .. " (" .. health_text(h) .. "; " .. secs_of(ms) .. " wall, " .. secs_of(cpu_ms) .. " CPU)"}
+end
+
+-- The refused tries a timing's output tells of: its `box refused` lines.
+function refused_tries(out)
+  local n = 0
+  for l in lines(out) do
+    if starts_with(l, "box refused, ") then n = n + 1 end
+  end
+  return n
+end
+
 -- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
--- cpu_ms, rss_kb, health}`. `taskset -c 1` sets the affinity before the program
+-- cpu_ms, rss_kb, health, retries}`. `run`'s `cpus = {1}` sets the affinity before the program
 -- starts, and every thread it starts inherits it, so node's compiler and
 -- collector threads share the program's one core, as everything in our
 -- executable already does. `ms` is the wall time from outside, start to
 -- exit; `cpu_ms` is the kernel's user and system time for the whole run
--- (run's own `cpu_ms`, from the child's rusage: taskset execs into
+-- (run's own `cpu_ms`, from the child's rusage: `run` starts
 -- /usr/bin/time, which waits for the program, so the program and every
--- thread of it are in it; the two wrappers add about 3 ms of CPU and 7 ms of
--- wall, measured 2026-11-28). `rss_kb` is the program's peak resident set in
+-- thread of it are in it; taskset and /usr/bin/time together added about 3 ms
+-- of CPU and 7 ms of wall, measured 2026-11-28, before `cpus` took
+-- taskset's place on 2026-11-29). `rss_kb` is the program's peak resident set in
 -- KiB, /usr/bin/time's `%M` (its rusage's ru_maxrss), written to a file of
 -- its own so it never mixes with the program's output. `health` is the
 -- box's over the run (`box_health`, above). `opts` are `timeout_ms`,
 -- `whole` and `want` (the contestant's own, kept in the log beside the
 -- pin's), and `guard`: true for a timing, which stops on a run past the
--- health bounds, naming them; every run is niced to 19.
+-- health bounds, naming them, once its retries are spent (`guard_verdict`,
+-- above); `retries` is how many tries were refused before the one kept.
+-- Every run is niced to 19.
 function pinned_run(argv, opts)
   local file = executables_dir() .. "/pinned.time"
-  if exists(file) then remove(file) end
-  local full = {"taskset", "-c", "1", "/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
+  local full = {"/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
   for a in argv do push(full, a) end
-  local before = box_sample()
-  local r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19})
-  local health = box_health(before, box_sample(), r.cpu_ms)
-  if get(opts, "guard", false) then
-    -- One line a guarded run, which x86/ladder.shale's rung 3 reads back.
-    print("box: " .. basename(argv[1]) .. ": " .. health_text(health))
-    local past = health_breaches(health)
-    if past ~= "" then fail("x86/executables.shale: a timed run of " .. join(argv, " ") .. " is refused, the box was not quiet: " .. past .. " (" .. health_text(health) .. "; " .. secs_of(r.ms) .. " wall, " .. secs_of(r.cpu_ms) .. " CPU)") end
+  local retries = 0
+  local r = nil
+  local health = nil
+  while true do
+    if exists(file) then remove(file) end
+    local before = box_sample()
+    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19, cpus = {1}})
+    health = box_health(before, box_sample(), r.cpu_ms)
+    if not get(opts, "guard", false) then break end
+    -- One `box:` line a kept run, which x86/ladder.shale's rung 3 reads
+    -- back, and a `box refused` line a refused try.
+    local v = guard_verdict(basename(argv[1]), health, retries, r.ms, r.cpu_ms)
+    print(v.line)
+    if v.action == "keep" then break end
+    if v.action == "refuse" then fail("x86/executables.shale: a timed run of " .. join(argv, " ") .. " is refused: " .. v.why) end
+    retries = retries + 1
+    sleep(HEALTH_RETRY_WAIT_MS)
   end
   local rss = -1
   if exists(file) then
@@ -274,7 +320,7 @@ function pinned_run(argv, opts)
     if m ~= nil then rss = tonumber(m.group) end
   end
   if r.ended == "exit" and r.code == 0 and rss < 0 then fail("x86/executables.shale: /usr/bin/time wrote no peak memory for " .. join(argv, " ")) end
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss, health = health}
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss, health = health, retries = retries}
 end
 
 -- A run's CPU time and peak memory as the races print them beside its wall
@@ -286,6 +332,17 @@ function usage_text(cpu_ms, rss_kb)
   if #frac < 2 then frac = "0" .. frac end
   local tenths = (rss_kb * 10 + 512) // 1024
   return "(cpu " .. (hundredths // 100) .. "." .. frac .. " s, peak " .. (tenths // 10) .. "." .. (tenths % 10) .. " MiB)"
+end
+
+-- **A timing's first round is a warm-up, discarded** (x86/LADDER.md,
+-- "Repeats and spread"): the ladder-clean lane saw a first, cold round
+-- (the files and the caches cold) inflate a contestant's spread to 36.9%.
+-- Each contestant runs once before the measured runs, unguarded, and its
+-- line says it was discarded: `warm-up, discarded: compiled 1.23 s (cpu
+-- 1.20 s, peak 8.5 MiB)`. Its words come before the contestant's name, so
+-- no reading of a race's per-run lines (`compiled: ...`) takes it for a run.
+function warm_up_text(who, ms, cpu_ms, rss_kb)
+  return "warm-up, discarded: " .. who .. " " .. secs_of(ms) .. " " .. usage_text(cpu_ms, rss_kb)
 end
 
 -- The bytes the hex text `spaced` spells (as `bytes_of_hex` reads it)

@@ -37,10 +37,10 @@ const LEDGERS = {
   ["30"] = "ledgers: census 399094, clerk 620346, sort 800951, streets 942957, sieve 783853, words 921042, evening 553857\nmidnight: { rounds: 30, size: 10, done: true, combined: 358237 }\n",
 }
 
--- A contestant's run, pinned to core 1: its wall time, CPU time, peak
--- memory and output.
-function raced(who, argv, want)
-  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = arg("runs", 1) > 1})
+-- A contestant's run, pinned to core 1 (`warm`: a warm-up run, discarded,
+-- so unguarded): its wall time, CPU time, peak memory and output.
+function raced(who, argv, want, warm?)
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = warm ~= true and arg("runs", 1) > 1})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
@@ -127,6 +127,16 @@ function main()
   print(race.n .. " rounds of the city; the executable: " .. what .. "; node " .. trim(node.out) .. "; " .. uptime)
   if not compiled then print("compiled: not compiled yet: " .. trim(made.out)) end
   local times = {compiled = {}, node = {}}
+  if runs > 1 then
+    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
+    local line = warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb)
+    if compiled then
+      local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+      line = line .. "; " .. warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb)
+    end
+    print(line)
+  end
   for i = 1, runs do
     local js = raced("node", {"node", real(copy)}, WANT_NODE)
     push(times.node, js)
