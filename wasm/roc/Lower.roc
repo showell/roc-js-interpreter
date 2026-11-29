@@ -56,6 +56,7 @@ import Printing
 import Strings
 import Structure
 import Wasm
+import x86.Facts
 
 Lower :: [].{
 
@@ -81,7 +82,7 @@ Lower :: [].{
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
 		match Kinds.analysis_of(program) {
-			Ok(analysis) => program_module(analysis.program)
+			Ok(analysis) => program_module(analysis)
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -101,6 +102,10 @@ Lower :: [].{
 ## known at compile time and have no code.
 Kind : [
 	Number,
+	# A number js-x86's facts prove whole (x86/README.md, "An integer kind"),
+	# an `i64`: its range and where it widens are the facts', never this
+	# lowering's (Kinds.roc).
+	Integer,
 	Text,
 	Boolean,
 	# An array of numbers (wasm/roc/Arrays.roc), a NaN-boxed `i64`.
@@ -157,6 +162,8 @@ Layout : {
 	frame : U64,
 	texts : U64,
 	routines : U64,
+	# The first `Integer` depth local, an `i64` a depth.
+	integers : U64,
 }
 
 ## The lowering of a run so far: the code's layout, the stack, the slots
@@ -165,6 +172,7 @@ Low : {
 	frame : U64,
 	texts : U64,
 	routines : U64,
+	integers : U64,
 	stack_entries : List(StackEntry),
 	assigned : List(Bool),
 	holds : List(Holds),
@@ -213,6 +221,10 @@ Context : {
 	# While the signatures are gathered, a call's arguments and a return's
 	# value aren't held to them.
 	gathering : Bool,
+	# js-x86's facts of the code (Kinds.roc), and the plain variables they
+	# keep `Integer`s in, each an `i64` local.
+	facts : [Facts(Facts.CodeFacts), NoFacts],
+	integer_slots : List(U64),
 }
 
 ## A refusal, at a place.
@@ -271,7 +283,7 @@ mixed_said = |one, other| {
 ## variable may hold.
 holds_of : Kind -> [Holding(Holds), NotHeld]
 holds_of = |kind| match kind {
-	Number => Holding(HoldsNumber)
+	Number | Integer => Holding(HoldsNumber)
 	Text => Holding(HoldsText)
 	Boolean => Holding(HoldsBoolean)
 	Array => Holding(HoldsArray)
@@ -284,7 +296,7 @@ holds_of = |kind| match kind {
 value_type : Kind -> Wasm.ValueType
 value_type = |kind| match kind {
 	Boolean => I32
-	Text | Array | Object(_) => I64
+	Text | Array | Object(_) | Integer => I64
 	_ => F64
 }
 
@@ -294,6 +306,7 @@ value_code = |kind| match kind {
 	Boolean => 1
 	Text | Array | Object(_) => 2
 	Undefined => 3
+	Integer => 4
 	_ => 0
 }
 
@@ -315,12 +328,13 @@ item_set = |items, { index, replacement }|
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
 ## exported as `_start` too, the name a WASI host calls.
-program_module : Bytecode.Program -> Try(Wasm.Module, Str)
-program_module = |program| {
+program_module : Facts.Analysis -> Try(Wasm.Module, Str)
+program_module = |analysis| {
+	program = analysis.program
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
-	unknown = { constants: constants.places, routines, heap, top_constants: [] }
+	unknown = { constants: constants.places, routines, heap, top_constants: [], codes: analysis.codes }
 	top_constants = top_constants_of(program, unknown)
 	shared = { ..unknown, top_constants }
 	classless(program)?
@@ -486,6 +500,8 @@ Shared : {
 	routines : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
+	# js-x86's facts of each code, by its index.
+	codes : List(Facts.CodeFacts),
 }
 
 ## A wasm global's first value, for a kind's type, before the program's own
@@ -682,17 +698,22 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	if is_main and parameters > 0 {
 		return Err("refused: a program with parameters (${placed(0)})")
 	}
+	slots = slot_uses(
+		program,
+		{
+			index,
+			fuel: program.codes.len(),
+			top_slots: shared.top_constants.map(|each| each.slot),
+		},
+	)
+	(facts, integer_slots) = match shared.codes.get(index) {
+		Ok(found) => (Facts(found), integer_locals(code, { facts: found, slots, parameters }))
+		Err(_) => (NoFacts, [])
+	}
 	context = {
 		program,
 		code,
-		slots: slot_uses(
-			program,
-			{
-				index,
-				fuel: program.codes.len(),
-				top_slots: shared.top_constants.map(|each| each.slot),
-			},
-		),
+		slots,
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
 		constants: shared.constants,
@@ -701,8 +722,37 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		signatures,
 		signature: item_at(signatures, index),
 		gathering,
+		facts,
+		integer_slots,
 	}
 	Ok({ context, parameters })
+}
+
+## The slots of a code an `i64` local holds: those js-x86's facts keep an
+## `Integer` in at every place (`Kinds.integer_slots`), of the plain
+## variables that are no parameter (a parameter's type is its signature's)
+## and no `for ... of`'s array or place (its step's code is a double's).
+integer_locals : Bytecode.Code,
+{
+	facts : Facts.CodeFacts,
+	slots : List(SlotUse),
+	parameters : U64,
+} -> List(U64)
+integer_locals = |code, { facts, slots, parameters }| {
+	walked = code.ops.join_map(
+		|instruction|
+			match instruction {
+				IterNext({ slot, .. }) => [slot, slot + 1]
+				_ => []
+			},
+	)
+	Kinds.integer_slots(facts).keep_if(
+		|slot|
+			slot >= parameters
+			and slot < code.frame_size
+			and slots.get(slot) == Ok(Plain)
+			and !walked.contains(slot),
+	)
 }
 
 ## Each code's signature, from the kinds its calls pass and its returns
@@ -861,10 +911,17 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 		}
 	}
 	pairs = $depths + 3
+	texts = code.frame_size + 2 + 2 * pairs
+	integers = if shared.heap {
+		texts + pairs + 1
+	} else {
+		texts
+	}
 	layout = {
 		frame: code.frame_size,
-		texts: code.frame_size + 2 + 2 * pairs,
+		texts,
 		routines: shared.routines,
+		integers,
 	}
 	body = body_instructions(context, { states, items, layout }).map_err(refused)?
 	var $locals = []
@@ -872,6 +929,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 		local = match item_at(holds, slot) {
 			HoldsText | HoldsArray | HoldsObject(_) => I64
 			HoldsBoolean => I32
+			_ if context.integer_slots.contains(slot) => I64
 			_ => F64
 		}
 		$locals = $locals.append(local)
@@ -883,6 +941,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	if shared.heap {
 		$locals = $locals.concat(List.repeat(I64, pairs + 1))
 	}
+	$locals = $locals.concat(List.repeat(I64, pairs))
 	Ok({ type_index, locals: $locals, instructions: body })
 }
 
@@ -1125,6 +1184,7 @@ successors = |context, { at, state }| {
 		frame: context.code.frame_size,
 		texts: 0,
 		routines: context.routines,
+		integers: 0,
 	}
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
@@ -1145,7 +1205,10 @@ successors = |context, { at, state }| {
 		}
 		_ => {
 			after = instruction_lowered(context, { at, instruction, low })?
-			kinds = after.stack_entries.map(|entry| entry.kind)
+			# A place's kinds are those its run starts with, where every
+			# `Integer` rests as a number (`settled`), so two ways that meet
+			# there hold the same kinds.
+			kinds = after.stack_entries.map(|entry| resting_kind(entry.kind))
 			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
 		}
 	}
@@ -1183,6 +1246,7 @@ body_instructions = |context, { states, items, layout }| {
 		frame: layout.frame,
 		texts: layout.texts,
 		routines: layout.routines,
+		integers: layout.integers,
 		stack_entries: [],
 		assigned: [],
 		holds: [],
@@ -1217,7 +1281,7 @@ body_instructions = |context, { states, items, layout }| {
 			}
 			Wasm(instruction) => {
 				ready = if $running {
-					spill($low)
+					settled($low)
 				} else {
 					$low
 				}
@@ -1227,7 +1291,7 @@ body_instructions = |context, { states, items, layout }| {
 		}
 	}
 	finished = if $running {
-		spill($low)
+		settled($low)
 	} else {
 		$low
 	}
@@ -1253,6 +1317,7 @@ run_start = |state, { layout, out }| {
 		frame: layout.frame,
 		texts: layout.texts,
 		routines: layout.routines,
+		integers: layout.integers,
 		stack_entries: stack,
 		assigned: state.assigned,
 		holds: state.holds,
@@ -1263,14 +1328,22 @@ run_start = |state, { layout, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Text | Boolean | Array | Object(_) => InLocal
+	Number | Integer | Text | Boolean | Array | Object(_) => InLocal
 	_ => Virtual
+}
+
+## The kind a value of `kind` rests as between runs: an `Integer` as a
+## number, its double's `f64` local, so each place's kinds are one.
+resting_kind : Kind -> Kind
+resting_kind = |kind| match kind {
+	Integer => Number
+	other => other
 }
 
 ## A kind's name, for a refusal.
 kind_said : Kind -> Str
 kind_said = |kind| match kind {
-	Number => "a number"
+	Number | Integer => "a number"
 	Text => "a string"
 	Boolean => "a boolean"
 	Array => "an array"
@@ -1291,6 +1364,7 @@ depth_local : Low, { depth : U64, kind : Kind } -> U64
 depth_local = |low, { depth, kind }| match kind {
 	Boolean => low.frame + 3 + 2 * depth
 	Text | Array | Object(_) => low.texts + 1 + depth
+	Integer => low.integers + depth
 	_ => low.frame + 2 + 2 * depth
 }
 
@@ -1329,6 +1403,87 @@ spill = |low| {
 	{ ..low, stack_entries: $stack, out: $out }
 }
 
+## The run with every value set into its depth's local as `spill` sets it,
+## and each `Integer` then made a number, as every run's start reads it
+## (`run_start`): before a control, whose way on may be met by another.
+settled : Low -> Low
+settled = |low| {
+	var $low = spill(low)
+	for depth in 0..<$low.stack_entries.len() {
+		$low = number_at($low, depth)
+	}
+	$low
+}
+
+## The run with the `Integer` at a depth made a number (exactly: js-x86's
+## `Integer`s are within 2^53, `kind_converted`). Any other kind is left.
+number_at : Low, U64 -> Low
+number_at = |low, depth| kind_converted(low, { depth, from: Integer, to: Number })
+
+## The run with the number on top made an `Integer` (`integer_at`).
+integer_top : Low -> Low
+integer_top = |low| integer_at(low, low.stack_entries.len() - 1)
+
+## The run with the number at a depth made an `Integer`, where js-x86's
+## facts prove it one, so `i64.trunc_f64_s` is exact and never traps
+## (`kind_converted`). Any other kind is left.
+integer_at : Low, U64 -> Low
+integer_at = |low, depth| kind_converted(low, { depth, from: Number, to: Integer })
+
+## The run with the value at a depth, of kind `from`, made one of `to`, a
+## number and an `Integer` either way. In its local, it goes from its depth's
+## local of the one kind to the other's. On wasm's stack, the values over it
+## are set into their locals first, so it is the top, and it is converted
+## there; a literal is made the other kind's literal.
+kind_converted : Low, { depth : U64, from : Kind, to : Kind } -> Low
+kind_converted = |low, { depth, from, to }| {
+	entry = item_at(low.stack_entries, depth)
+	if entry.kind != from {
+		return low
+	}
+	conversion = if to == Integer {
+		I64TruncF64S
+	} else {
+		F64ConvertI64S
+	}
+	match entry.held {
+		InLocal => {
+			code = [
+				LocalGet(depth_local(low, { depth, kind: from })),
+				conversion,
+				LocalSet(depth_local(low, { depth, kind: to })),
+			]
+			stack = item_set(low.stack_entries, { index: depth, replacement: { kind: to, held: InLocal } })
+			{ ..low, stack_entries: stack, out: low.out.concat(code) }
+		}
+		OnStack => {
+			var $stack = low.stack_entries
+			var $out = low.out
+			count = low.stack_entries.len()
+			for back in 0..<(count - 1 - depth) {
+				above = count - 1 - back
+				over = item_at($stack, above)
+				if over.held == OnStack {
+					$out = $out.append(LocalSet(depth_local(low, { depth: above, kind: over.kind })))
+					$stack = item_set($stack, { index: above, replacement: { ..over, held: InLocal } })
+				}
+			}
+			converted = match ($out.last(), to) {
+				(Ok(F64Const(x)), Integer) =>
+					match x.to_i64_try() {
+						Ok(whole) if whole.to_f64() == x => $out.drop_last(1).append(I64Const(whole))
+						_ => $out.append(conversion)
+					}
+				(Ok(I64Const(whole)), Number) => $out.drop_last(1).append(F64Const(whole.to_f64()))
+				_ => $out.append(conversion)
+			}
+			stack = item_set($stack, { index: depth, replacement: { kind: to, held: OnStack } })
+			{ ..low, stack_entries: stack, out: converted }
+		}
+		Virtual => low
+	}
+}
+
 ## The top `count` values' kinds, bottom first, taken off the stack with
 ## their values on wasm's stack in that picks.
 operands : Low, U64 -> { low : Low, kinds : List(Kind) }
@@ -1339,15 +1494,29 @@ operands = |low, count| {
 	}
 	base = size - count
 	top = low.stack_entries.drop_first(base)
-	loaded = top.all(|entry| entry.held != InLocal)
-	ready = if loaded {
+	# The values on wasm's stack stay there when none in a local is under
+	# one of them: those in locals are read on top of them.
+	var $local = False
+	var $ordered = True
+	for entry in top {
+		match entry.held {
+			InLocal => {
+				$local = True
+			}
+			OnStack if $local => {
+				$ordered = False
+			}
+			_ => {}
+		}
+	}
+	ready = if $ordered {
 		low
 	} else {
 		spill(low)
 	}
 	var $out = ready.out
-	if !loaded {
-		for i in 0..<count {
+	for i in 0..<count {
+		if item_at(ready.stack_entries, base + i).held == InLocal {
 			$out = $out.concat(read_instructions(ready, base + i))
 		}
 	}
@@ -1442,8 +1611,8 @@ is_assigned = |low, slot| low.assigned.get(slot) ?? False
 ## the function a box holds.
 slot_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_read = |context, { low, slot }| match slot_use(context, slot) {
-	Plain => plain_read(low, slot)
-	Constant(_) if context.is_main => plain_read(low, slot)
+	Plain => plain_read(context, { low, slot })
+	Constant(_) if context.is_main => plain_read(context, { low, slot })
 	Constant(held) => {
 		constant = top_constant(context, held)
 		code = match constant.read_as {
@@ -1456,15 +1625,17 @@ slot_read = |context, { low, slot }| match slot_use(context, slot) {
 	Captured => Err("a variable a closure captures")
 }
 
-## A plain variable's value, where it is certainly assigned.
-plain_read : Low, U64 -> Try(Low, Str)
-plain_read = |low, slot|
+## A plain variable's value, where it is certainly assigned: an `Integer`
+## from an integer local (`integer_locals`).
+plain_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
+plain_read = |context, { low, slot }|
 	if is_assigned(low, slot) {
 		kind = match held_by(low, slot) {
 			HoldsText => Text
 			HoldsBoolean => Boolean
 			HoldsArray => Array
 			HoldsObject(shape) => Object(shape)
+			_ if context.integer_slots.contains(slot) => Integer
 			_ => Number
 		}
 		Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
@@ -1520,7 +1691,16 @@ variable_written : Context,
 	keep : Bool,
 } -> Try(Low, Str)
 variable_written = |context, { low, slot, keep }| {
-	taken = operands(low, 1)
+	# An integer local takes an `Integer` (a number the facts prove one there
+	# made one); any other local a number.
+	given = if low.stack_entries.is_empty() {
+		low
+	} else if context.integer_slots.contains(slot) {
+		integer_top(low)
+	} else {
+		number_at(low, low.stack_entries.len() - 1)
+	}
+	taken = operands(given, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (written_use(context, slot), kind) {
 		(Plain, value) if is_value(value) => {
@@ -1578,6 +1758,15 @@ update_slot = |context, { low, slot, step }| {
 		HoldsObject(_) => return Err("`++` or `--` of an object")
 		_ => {}
 	}
+	if context.integer_slots.contains(changed) {
+		# The facts keep an `Integer` in the slot, stepped or not.
+		delta = I64Const(step.delta.to_i64_try() ?? crash "Lower.update_slot: a step of 1 or -1")
+		stepped = match step.fixity {
+			Postfix => [LocalGet(changed), LocalGet(changed), delta, I64Add, LocalSet(changed)]
+			Prefix => [LocalGet(changed), delta, I64Add, LocalTee(changed)]
+		}
+		return Ok(push(low, { kind: Integer, instructions: stepped }))
+	}
 	code = match step.fixity {
 		Postfix => [
 			LocalGet(changed),
@@ -1603,7 +1792,16 @@ update_slot = |context, { low, slot, step }| {
 slot_sum : Context, { low : Low, slot : U64 } -> Try(Low, Str)
 slot_sum = |context, { low, slot }| {
 	changed = changed_slot(context, { low, slot })?
-	taken = operands(low, 1)
+	size = low.stack_entries.len()
+	if context.integer_slots.contains(changed) {
+		# The facts keep an `Integer` in the slot, so the sum is one.
+		summed = operands(integer_top(low), 1)
+		if summed.kinds == [Integer] {
+			code = [LocalGet(changed), I64Add, LocalTee(changed)]
+			return Ok(push(summed.low, { kind: Integer, instructions: code }))
+		}
+	}
+	taken = operands(number_at(low, size - 1), 1)
 	operand = taken.kinds.first() ?? Undefined
 	concat = [
 		LocalSet(low.texts),
@@ -1749,9 +1947,41 @@ operator_said = |operator| match operator {
 	ShiftRightUnsigned => ">>>"
 }
 
-## A binary operator of the two values on top.
-binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
-binary_lowered = |low, operator| {
+## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`),
+## `integer` whether the facts have its result an `Integer`.
+exact_in_integers : Ast.BinaryOperator, Bool -> Bool
+exact_in_integers = |operator, integer| match operator {
+	Add | Subtract | Less | LessOrEqual | Greater | GreaterOrEqual | StrictEqual | StrictNotEqual => True
+	Multiply | Remainder => integer
+	_ => False
+}
+
+## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
+## and the comparisons are `i64`'s, exact within 2^53 whatever the facts
+## have the result be; `*` and `%` are `i64`'s where the facts have the
+## result an `Integer` too (`integer`), so it can't pass 2^53 or be -0, and
+## `%`'s divisor isn't 0. Any other pair is numbers.
+binary_lowered : Low, { operator : Ast.BinaryOperator, integer : Bool } -> Try(Low, Str)
+binary_lowered = |given, { operator, integer }| {
+	size = given.stack_entries.len()
+	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+	if both and exact_in_integers(operator, integer) {
+		taken = operands(given, 2)
+		(kind, code) = match operator {
+			Add => (Integer, I64Add)
+			Subtract => (Integer, I64Sub)
+			Multiply => (Integer, I64Mul)
+			Remainder => (Integer, I64RemS)
+			Less => (Boolean, I64LtS)
+			LessOrEqual => (Boolean, I64LeS)
+			Greater => (Boolean, I64GtS)
+			GreaterOrEqual => (Boolean, I64GeS)
+			StrictEqual => (Boolean, I64Eq)
+			_ => (Boolean, I64Ne)
+		}
+		return Ok(push(taken.low, { kind, instructions: [code] }))
+	}
+	low = number_at(number_at(given, size - 2), size - 1)
 	taken = operands(low, 2)
 	(left, right) = match taken.kinds {
 		[first_kind, second_kind] => (first_kind, second_kind)
@@ -1842,7 +2072,7 @@ binary_lowered = |low, operator| {
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
 is_value : Kind -> Bool
 is_value = |kind| match kind {
-	Number | Text | Boolean | Array | Object(_) => True
+	Number | Integer | Text | Boolean | Array | Object(_) => True
 	_ => False
 }
 
@@ -1861,14 +2091,89 @@ text_address = |context, text| {
 	crash "Lower.text_address: every text the program pushes and every key it writes is a constant"
 }
 
-## One instruction at a place that isn't a jump, lowered onto the run.
+## One instruction at a place that isn't a jump, lowered onto the run, its
+## `Integer`s as js-x86's facts have them where it takes them
+## (`Kinds.integers_taken`). An operator's operands are each made the
+## `Integer` or the number the facts have there; a move, a write or a drop
+## takes its values as they are; any other instruction takes numbers, so
+## each `Integer` among its operands (`operand_count`) is made one first. A
+## value is made an `Integer` or a number only where an instruction takes
+## it so, never at the place it is made.
 instruction_lowered : Context,
 {
 	at : U64,
 	instruction : Bytecode.Op,
 	low : Low,
 } -> Try(Low, Str)
-instruction_lowered = |context, { at, instruction, low }| match instruction {
+instruction_lowered = |context, { at, instruction, low }| {
+	(taken, arriving) = match context.facts {
+		Facts(facts) => (
+			Kinds.integers_taken(facts, at) ?? [],
+			Kinds.integers_arriving(facts, at + 1) ?? [],
+		)
+		NoFacts => ([], [])
+	}
+	size = low.stack_entries.len()
+	var $low = low
+	match instruction {
+		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => {}
+		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) | AppendLocal(_) => {}
+		Binary(operator, _) if size >= 2 => {
+			exact = exact_in_integers(operator, integer_on_top(arriving, size - 1))
+			for depth in (size - 2)..<size {
+				if exact and taken.len() == size and taken.get(depth) == Ok(True) {
+					$low = integer_at($low, depth)
+				} else {
+					$low = number_at($low, depth)
+				}
+			}
+		}
+		_ => {
+			first = match operand_count(instruction) {
+				Takes(count) if count <= size => size - count
+				_ => 0
+			}
+			for depth in first..<size {
+				$low = number_at($low, depth)
+			}
+		}
+	}
+	instruction_made(context, { at, instruction, low: $low, arriving })
+}
+
+## How many values on top of the stack an instruction takes, or `All`
+## where this lowering doesn't say.
+operand_count : Bytecode.Op -> [Takes(U64), All]
+operand_count = |instruction| match instruction {
+	PushNumber(_) | PushText(_) | PushBoolean(_) | PushUndefined | PushNull => Takes(0)
+	LoadLocal(_) | LoadBoxed(_) | PeekBoxed(_) | LoadBuiltin(_) => Takes(0)
+	UpdateLocal(_) | UpdateBoxed(_) | NewBox(_) | CopyBox(_) => Takes(0)
+	MakeClosure(_) | NewObject => Takes(0)
+	GetProperty(_, _) | MethodLookup(_, _) | Unary(_, _) | IterStart(_) => Takes(1)
+	UpdateProperty(_) | Return => Takes(1)
+	SetProperty(_, _) | SetField(_) | GetIndex(_) => Takes(2)
+	SetIndex(_) => Takes(3)
+	MakeArray(count) => Takes(count)
+	Call({ count, .. }) => Takes(count + 1)
+	CallMethod({ site, .. }) => Takes(site.count + 2)
+	_ => All
+}
+
+## Whether the facts have an `Integer` on top of a stack of `size` values
+## arriving at the next place.
+integer_on_top : List(Bool), U64 -> Bool
+integer_on_top = |arriving, size| size > 0 and arriving.len() == size and arriving.get(size - 1) == Ok(True)
+
+## One instruction lowered onto the run, `arriving` the facts' `Integer`s
+## as the next place is reached (`instruction_lowered`).
+instruction_made : Context,
+{
+	at : U64,
+	instruction : Bytecode.Op,
+	low : Low,
+	arriving : List(Bool),
+} -> Try(Low, Str)
+instruction_made = |context, { at, instruction, low, arriving }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
 	PushText(text) => Ok(
 		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
@@ -1881,11 +2186,11 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Number, instructions: [length] }))
 			}
 			Ok({ kind: Text, .. }) => Err("the property `${name}` of a string")
-			# An array's length word, a whole number, made a double.
+			# An array's length word, a whole number, an `Integer` as it is.
 			Ok({ kind: Array, .. }) if name == "length" => {
 				taken = operands(low, 1)
-				code = [I32WrapI64, I64Load(Arrays.length_place), F64ConvertI64U]
-				Ok(push(taken.low, { kind: Number, instructions: code }))
+				code = [I32WrapI64, I64Load(Arrays.length_place)]
+				Ok(push(taken.low, { kind: Integer, instructions: code }))
 			}
 			Ok({ kind: Array, .. }) => Err("the property `${name}` of an array")
 			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
@@ -1983,7 +2288,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
 	Unary(BitNot, _) => Err("the bitwise operator `~`")
-	Binary(operator, _) => binary_lowered(low, operator)
+	Binary(operator, _) => binary_lowered(low, { operator, integer: integer_on_top(arriving, low.stack_entries.len() - 1) })
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -2458,7 +2763,7 @@ Bytecode.Op -> Try(
 	Str,
 )
 jump_lowered = |low, instruction| {
-	ready = spill(low)
+	ready = settled(low)
 	kinds = ready.stack_entries.map(|entry| entry.kind)
 	size = kinds.len()
 	# A `for ... of`'s step tests no value, and may find the stack empty.

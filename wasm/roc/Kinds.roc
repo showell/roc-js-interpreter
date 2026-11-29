@@ -67,6 +67,26 @@ Kinds :: [].{
 		$slots
 	}
 
+	## Which depths of the stack (0 the bottom) hold an `Integer` in the state
+	## js-x86 lowers the instruction at `at` with (`states`), or none for a
+	## place it never reached.
+	integers_taken : Facts.CodeFacts, U64 -> Try(List(Bool), [Unreached])
+	integers_taken = |facts, at|
+		match facts.states.get(at) {
+			Ok(state) => Ok(state.stack_kinds.map(|kind| is_integer(Ok(kind))))
+			Err(_) => Err(Unreached)
+		}
+
+	## Which depths of the stack hold an `Integer` as the instruction at `at`
+	## is reached: the state it arrived with (`arrived`, where the lowering
+	## changed it first, else `states`), or none for a place never reached.
+	integers_arriving : Facts.CodeFacts, U64 -> Try(List(Bool), [Unreached])
+	integers_arriving = |facts, at|
+		match facts.arrived.get(at) {
+			Ok(state) => Ok(state.stack_kinds.map(|kind| is_integer(Ok(kind))))
+			Err(_) => integers_taken(facts, at)
+		}
+
 	## The stack depths (0 the bottom) whose `Integer` js-x86 makes a double
 	## before it lowers the instruction at `at`, ascending.
 	conversion_depths : Facts.CodeFacts, U64 -> List(U64)
