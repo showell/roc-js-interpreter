@@ -2793,7 +2793,9 @@ jump_lowered = |context, low, instruction| {
 				_ => return Err("a `for ... of` of a value but an array")
 			}
 			kind = item_kind(context, items)?
-			past = depth_local(ready, { depth: size, kind: Boolean })
+			# The test's flag is a depth above the item, whose local a boolean
+			# item takes.
+			past = depth_local(ready, { depth: size + 1, kind: Boolean })
 			item = depth_local(ready, { depth: size, kind })
 			step = [
 				LocalGet(place),
