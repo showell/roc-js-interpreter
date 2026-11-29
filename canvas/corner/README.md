@@ -15,6 +15,22 @@ with their hands on their hips. The camera is a broadcast view from high
 behind the corner flag. It eases after the ball, pushes in for the header
 and then follows the celebration.
 
+It is shown as a TV broadcast. The scoring side ends the celebration in a
+line in front of their fans, facing them, and the director cuts to a low
+camera by the corner to watch the line form. The announcer waits a full
+second after the line is set, and only then does GOAL come up, its Ls
+growing, while the line breaks up and jogs slowly back toward the halfway
+line. A score bug sits in the top right: the match clock, deep in added
+time at 91:23 with "+7" beside it and never stopping, and ROC 1-1 ZIG,
+which turns to 2-1 a second after the ball goes in. Then come two slowed
+replays, the first from the far side and the second from behind the net,
+each brought in by a stinger: red, gold and navy bands wipe across the
+screen with a spinning ball and the word REPLAY, hiding the cut. In a
+replay a REPLAY badge with the camera's name takes the score's place, and
+the clock runs on beside it. In the first replay the analyst's pen draws
+the scorer's run on the grass as a dashed yellow line, with a yellow ring
+under him and a blue ring under the marker he loses.
+
 It is the same kind of program as the [robot campfire](../campfire/README.md):
 plain JavaScript drawing flat-shaded low-poly polygons on an HTML canvas.
 The players are the campfire's robot rig at human proportions, with no
@@ -32,7 +48,12 @@ control: the page has no hidden options or address parameters.
   invariants: the polygon count stays in range, every number is finite, the
   painter's order holds, the same t gives the same frame, the play loops,
   the ball touches the scorer's head at the header and is in the net at the
-  goal time, and a frame at 960 by 600 takes under 25 ms.
+  goal time, and a frame at 960 by 600 takes under 25 ms. It holds the
+  broadcast's beats too: the line-up in place and facing the fans, no GOAL
+  until a second after it, the jog back under way as GOAL grows, the score
+  1-1 before the goal and 2-1 a second after, the clock from 91:23 never
+  stopping, the replay badge in the replays alone, and a stinger over each
+  cut into a replay that covers the screen at the cut.
 - `node canvas/corner/shots.mjs OUT_DIR 0.9 2.55 6` saves stills from
   headless Chromium, through `tools/chromium.mjs`.
 
@@ -42,7 +63,14 @@ The first 70 lines of `corner.js` are the play, written to be edited by
 hand: where each player stands and runs (a path of `[seconds, x, z]`
 keys), who shadows whom and how far behind, who pulls whose shirt, who
 shoves whom and when, who jumps, and the play's times (the kick, the
-header, the goal, the celebration). The header sets the scorer's jump, the
+header, the goal, the celebration). The broadcast's knobs are there too:
+`lineup` (where the line stands, in what order, which way it faces, when
+it is set and when the director cuts to it), `announce` (the silent pause
+before GOAL, how long its Ls grow and hold), `jog_back` (the pace, the
+stagger and the halfway-line target), `bug` (the teams, the score before
+the goal, the clock at the start, the added time, and how long after the
+goal the score changes), `stinger` (its length) and `pen` (which replay
+the analyst draws on, from when, and whom). The header sets the scorer's jump, the
 ball's flight is aimed at his forehead, and the keeper dives a set time
 after it, so changing a time or moving a runner in the story keeps the
 play whole.
@@ -59,6 +87,16 @@ gives.
 DOM, no `Math.random` and no `Map`, and its output depends only on t.
 `frame(t, width, height)` returns the polygons to paint, already in
 painter's order, in the campfire's record shape.
+
+**The broadcast.** `timeline(t)` maps the page's clock to the story's time
+and a shot: the live play, then each replay slowed. `banner(t)` spells
+GOAL, and `overlay(t)` gives the rest of what lies over the picture: the
+clock, the added time, the teams and the score (with a flash as it
+changes), the replay badge's camera name, and the stinger's progress and
+its word's fade. The page prints these in DOM elements, so the text is
+crisp; the core decides what shows when, so `check.mjs` can hold it. The
+stinger's bands and ball and the analyst's pen are polygons in `frame`, on
+a layer above the fade and on the grass under the players.
 
 **Shared code.** Below the story come sections copied byte for byte from
 `campfire.js`, each headed with the lines it came from: Vec3 and Quat, the

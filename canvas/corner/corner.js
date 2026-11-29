@@ -2,7 +2,9 @@
 // `frame(t, width, height)` gives the polygons to paint at `t` seconds, in
 // screen space and painter's order, each { pts, r, g, b, a, add, layer,
 // depth } as campfire.js gives them. `banner(t)` gives the announcer's GOAL
-// for the page to print. The broadcast loops: the live play, then its replay.
+// and `overlay(t)` the score bug, the replay badge and the stinger's word,
+// for the page to print. The broadcast loops: the live play, then two
+// replays, each brought in by a stinger.
 //
 // ═══ THE STORY OF THE PLAY: edit this part ═══
 //
@@ -546,6 +548,7 @@ var LAYER_LINES = 4;
 var LAYER_SHADOW = 5;
 var LAYER_SCENE = 6;
 var LAYER_FADE = 7;
+var LAYER_WIPE = 8;
 
 var X_AXIS = vec3(1, 0, 0);
 var Z_AXIS = vec3(0, 0, 1);
@@ -633,10 +636,11 @@ function play() {
 	return s;
 }
 
-// The line-up and the jog back, as path keys after each scorer's-side
-// player's own: he walks into his place in the line by `lineup.at`, stands
-// facing the fans until GOAL (his own `jog_from`, a stagger after the man
-// before him), then jogs off toward the halfway line, still going at the cut.
+// The line-up and the jog back for each of the scorer's side: a last key
+// on his path, his place in the line at `lineup.at`, where he stands facing
+// the fans until GOAL (his own `jog_from`, a stagger after the man before
+// him); then a path of its own, `jog`, off toward the halfway line, still
+// going at the cut. Two paths, so each starts and ends at rest.
 function lined_up(s) {
 	var L = s.lineup;
 	var J = s.jog_back;
@@ -647,10 +651,13 @@ function lined_up(s) {
 		var dir = flat_dir(vec3(J.toward[0] - x, 0, J.toward[1] - z), Z_AXIS);
 		var go = s.banner_at + J.stagger * i;
 		var ramp = 0.5 * J.speed;
-		var far = J.speed * 10;
 		p.jog_from = go;
-		p.path.push([L.at, x, z], [go, x, z], [go + 1, x + dir.x * ramp, z + dir.z * ramp],
-			[go + 11, x + dir.x * (ramp + far), z + dir.z * (ramp + far)]);
+		p.path.push([L.at, x, z]);
+		p.jog = [[go, x, z]];
+		for (var k = 1; k <= 11; k += 2) {
+			var run = ramp + J.speed * (k - 1);
+			p.jog.push([go + k, x + dir.x * run, z + dir.z * run]);
+		}
 	}
 }
 
@@ -675,7 +682,130 @@ function banner(t) {
 	var since = tl.story - S.banner_at;
 	if (tl.replay || since < 0) return { text: "", alpha: 0 };
 	var ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / S.announce.grow * (GOAL_LS - 1)));
-	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) };
+	// It gives way to the replay's stinger as the bands come in.
+	var sting = stinger_at(tl.wall);
+	var going = sting < 0 ? 0 : room_smooth(sting / 0.3);
+	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) * (1 - going) };
+}
+
+// What the broadcast lays over the picture at wall-clock `t`, for the page
+// to print: the score bug (the match clock, which never stops, the added
+// time, the teams and the score, its 2 flashing as it goes up), the replay
+// badge that takes the score's place in a replay (empty live), and the
+// stinger's progress (from 0 to 1 while one plays, else -1) with its word's
+// alpha. The stinger's bands are polygons in `frame`.
+var REPLAY_NAMES = { far_side: "FAR SIDE", behind_net: "BEHIND THE GOAL" };
+function overlay(t) {
+	var S = play();
+	var tl = timeline(t);
+	var B = S.bug;
+	var secs = B.clock[0] * 60 + B.clock[1] + Math.floor(tl.wall);
+	var ss = secs % 60;
+	var since = tl.story - S.goal_at - B.score_after;
+	var up = tl.replay || since >= 0;
+	var u = stinger_at(tl.wall);
+	return {
+		clock: Math.floor(secs / 60) + ":" + (ss < 10 ? "0" : "") + ss,
+		added: "+" + B.added,
+		home: B.home,
+		away: B.away,
+		score: [B.before[0] + (up ? 1 : 0), B.before[1]],
+		flash: tl.replay ? 0 : crew_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 }),
+		replay: tl.replay ? REPLAY_NAMES[tl.shot] : "",
+		replay_blink: tl.replay && tl.wall % 1 < 0.6,
+		stinger: u,
+		stinger_word: u < 0 ? 0 : crew_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }),
+	};
+}
+
+// How far through a stinger the broadcast is at `wall` seconds into its
+// cycle (0 to 1), or -1 when none is playing. One plays over each cut into
+// a replay, the cut at its middle.
+function stinger_at(wall) {
+	var S = PLAY;
+	for (var n = 0; n < S.replay.shots.length; n++) {
+		var cut = S.live_length + n * S.replay_length;
+		var u = (wall - cut) / S.stinger + 0.5;
+		if (u >= 0 && u <= 1) return u;
+	}
+	return -1;
+}
+
+// The stinger: three slanted bands, red, gold and navy, wipe in from the
+// left one after another until the navy covers the screen, then leave to
+// the right, navy first, and a ball spins in the middle while it is covered.
+var STING_BANDS = [[196, 22, 30], [255, 198, 28], [12, 22, 50]];
+function emit_stinger(u, width, height, out) {
+	var k = 0.45 * height;
+	var x_at = function (s) { return -k + (width + 2 * k) * room_ease(s); };
+	for (var i = 0; i < STING_BANDS.length; i++) {
+		var front = x_at((u - 0.07 * i) / 0.32);
+		var back = x_at((u - 0.54 - 0.07 * (STING_BANDS.length - 1 - i)) / 0.32);
+		if (front - back < 0.5) continue;
+		var c = STING_BANDS[i];
+		out.push({ pts: [back + k / 2, 0, front + k / 2, 0, front - k / 2, height, back - k / 2, height],
+			r: c[0], g: c[1], b: c[2], a: 1, add: 0, layer: LAYER_WIPE, depth: 10 - i });
+	}
+	var show = crew_window(u, { from: 0.3, to: 0.7, fade_in: 0.08, fade_out: 0.08 });
+	if (show <= 0) return;
+	var cx = width / 2 - 0.16 * height;
+	var cy = height / 2;
+	var r = 0.09 * height * (0.6 + 0.4 * show);
+	var spin = 9 * u;
+	var disc = [];
+	var patch = [];
+	for (var j = 0; j < 16; j++) {
+		var a = spin + 2 * Math.PI * j / 16;
+		disc.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+	}
+	for (var m = 0; m < 5; m++) {
+		var b = spin + 2 * Math.PI * m / 5;
+		patch.push(cx + 0.42 * r * Math.cos(b), cy + 0.42 * r * Math.sin(b));
+	}
+	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
+	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
+}
+
+// The analyst's pen, drawn on the grass in the first replay: the scorer's
+// run since `pen.from` as a dashed yellow trail, a yellow ring under him,
+// a blue ring under his marker and a dashed white line between them, the
+// gap he made. It all fades once the ball is headed.
+var PEN_YELLOW = rgb(1.0, 0.78, 0.04);
+var PEN_WHITE = rgb(0.95, 0.95, 0.95);
+var PEN_BLUE = rgb(0.35, 0.75, 1.0);
+function emit_pen(cam, t, out) {
+	var S = PLAY;
+	var P = S.pen;
+	var ink = room_smooth((t - P.from) / 0.3) * (1 - room_smooth((t - S.header_at - 0.15) / 0.35));
+	if (ink <= 0.004) return;
+	var who = S.by[P.who];
+	var step = 0.06;
+	var last = player_pos(who, P.from);
+	var n = 0;
+	for (var s = P.from + step; s <= t; s += step) {
+		var at = player_pos(who, s);
+		if (n % 2 === 0) emit_line(cam, vec3(last.x, 0.03, last.z), vec3(at.x, 0.03, at.z), 4, PEN_YELLOW, 0.9 * ink, LAYER_SHADOW, out);
+		last = at;
+		n++;
+	}
+	var here = player_pos(who, t);
+	var marker = player_pos(S.by[P.lost], t);
+	pen_ring(cam, here, 0.75, PEN_YELLOW, ink, out);
+	pen_ring(cam, marker, 0.65, PEN_BLUE, ink, out);
+	var gap = vec3_sub(here, marker);
+	for (var g = 0; g < 8; g += 2) {
+		var a = vec3_add(marker, vec3_scale(gap, g / 8));
+		var b = vec3_add(marker, vec3_scale(gap, (g + 1) / 8));
+		emit_line(cam, vec3(a.x, 0.03, a.z), vec3(b.x, 0.03, b.z), 2.5, PEN_WHITE, 0.8 * ink, LAYER_SHADOW, out);
+	}
+}
+function pen_ring(cam, at, radius, colour, alpha, out) {
+	for (var k = 0; k < 20; k++) {
+		var a = 2 * Math.PI * k / 20;
+		var b = 2 * Math.PI * (k + 1) / 20;
+		emit_line(cam, vec3(at.x + radius * Math.cos(a), 0.03, at.z + radius * Math.sin(a)),
+			vec3(at.x + radius * Math.cos(b), 0.03, at.z + radius * Math.sin(b)), 3, colour, alpha, LAYER_SHADOW, out);
+	}
 }
 
 // Every time in the story after the kick, moved for the ball's slower
@@ -747,7 +877,7 @@ function flat_dir(v, otherwise) {
 // into a shadow of another player, a taker's set-up at the ball, a dive.
 function player_base(p, t) {
 	var S = PLAY;
-	var at = path_at(p.path, t);
+	var at = p.jog && t > p.jog[0][0] ? path_at(p.jog, t) : path_at(p.path, t);
 	var sh = p.does.shadow;
 	if (sh) {
 		var w = (sh.from <= 0 ? 1 : room_smooth((t - sh.from) / 0.4)) * room_smooth((sh.to - t) / 0.5);
@@ -1603,7 +1733,10 @@ function frame(t, width, height) {
 	for (var d = 0; d < draws.length; d++) emit_draw(cam, draws[d], LIGHT, out);
 	emit_net(cam, now, ball, out);
 	emit_flag(cam, now, out);
+	if (tl.shot === S.pen.shot) emit_pen(cam, now, out);
 	var fade = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
+	var sting = stinger_at(tl.wall);
+	if (sting >= 0) emit_stinger(sting, width, height, out);
 	return painter_sort(out);
 }

@@ -49,6 +49,30 @@ function announce(t) {
 	goal.style.opacity = b.alpha;
 }
 
+// The score bug, the replay badge and the stinger's word, as the core's
+// `overlay(t)` says.
+var bug = document.getElementById("bug");
+var parts = {};
+["clock", "added", "home", "away", "score"].forEach(function (id) { parts[id] = document.getElementById(id); });
+var replay_angle = document.querySelector("#replay small");
+var replay_dot = document.querySelector("#replay i");
+var sting = document.getElementById("sting");
+function set_text(el, text) { if (el.textContent !== text) el.textContent = text; }
+function lay_over(t) {
+	var o = overlay(t);
+	set_text(parts.clock, o.clock);
+	set_text(parts.added, o.added);
+	set_text(parts.home, o.home);
+	set_text(parts.away, o.away);
+	set_text(parts.score, o.score[0] + "–" + o.score[1]);
+	parts.score.style.background = o.flash > 0 ? "rgb(255," + Math.round(242 - 32 * o.flash) + "," + Math.round(246 - 200 * o.flash) + ")" : "";
+	parts.score.style.transform = o.flash > 0 ? "scale(" + (1 + 0.12 * o.flash) + ")" : "";
+	bug.classList.toggle("replay", o.replay !== "");
+	set_text(replay_angle, o.replay);
+	replay_dot.style.opacity = o.replay_blink ? 1 : 0.25;
+	sting.style.opacity = o.stinger_word;
+}
+
 function tick(now) {
 	if (last !== null && !paused) clock += Math.min(0.1, (now - last) / 1000);
 	last = now;
@@ -56,6 +80,7 @@ function tick(now) {
 	var polys = frame(clock, canvas.width, canvas.height);
 	paint(polys);
 	announce(clock);
+	lay_over(clock);
 	average_ms = 0.9 * average_ms + 0.1 * (performance.now() - started);
 	info.textContent = polys.length + " polygons, " + average_ms.toFixed(1) + " ms a frame, t " + clock.toFixed(1) + " s" + (paused ? " (paused)" : "");
 	requestAnimationFrame(tick);

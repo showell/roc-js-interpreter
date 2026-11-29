@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope (a vm context's globals are slow).
 const source = readFileSync(join(here, "corner.js"), "utf8");
-const core = new Function(source + "\nreturn { frame, play, banner, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
+const core = new Function(source + "\nreturn { frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;
 const H = 600;
@@ -97,6 +97,45 @@ check("the ball is in the net at the goal time, and stays", inside(at_goal) && i
 const before = core.ball_at(S.header_at - 0.01);
 check("the ball is out of the goal before the header", before.z > 5, "z " + before.z.toFixed(2));
 
+// The line-up: each man of the scoring side in his place, facing the fans.
+const lined = S.lineup.order.map((name, i) => {
+	const st = core.player_state(S.by[name], S.lineup.at + 0.6);
+	const dx = st.root.x - (S.lineup.x + S.lineup.gap * i), dz = st.root.z - S.lineup.z;
+	return Math.hypot(dx, dz) < 0.15 && st.facing.x * S.lineup.face[0] + st.facing.z * S.lineup.face[1] > 0.98;
+});
+check("the celebration ends in a line facing the fans", lined.every((ok) => ok), lined.filter((ok) => ok).length + " of " + lined.length + " in place, at " + (S.lineup.at - S.start).toFixed(2) + " s");
+const wall = (story) => story - S.start;
+const silent = [];
+for (let t = 0; t < S.banner_at; t += 0.05) if (core.banner(wall(t)).text !== "") silent.push(t);
+check("no GOAL until a full second after the line-up", silent.length === 0 && S.banner_at - S.lineup.at >= 1 && core.banner(wall(S.banner_at + 0.05)).text.startsWith("GOAL"),
+	"GOAL at " + wall(S.banner_at).toFixed(2) + " s, the line set at " + wall(S.lineup.at).toFixed(2) + " s");
+const jog_start = core.player_state(S.scorer, S.banner_at - 0.05);
+const jog_end = core.player_state(S.scorer, S.cut_at);
+const toward = Math.hypot(S.jog_back.toward[0] - jog_end.root.x, S.jog_back.toward[1] - jog_end.root.z) < Math.hypot(S.jog_back.toward[0] - jog_start.root.x, S.jog_back.toward[1] - jog_start.root.z) - 5;
+check("as GOAL starts they jog slowly back toward the halfway line", jog_start.speed < 0.2 && toward && jog_end.speed > 1.5 && jog_end.speed < 3.5, "the scorer at " + jog_end.speed.toFixed(1) + " m/s at the cut");
+const before_score = core.overlay(wall(S.goal_at + 0.2));
+const after_score = core.overlay(wall(S.goal_at + S.bug.score_after + 0.1));
+const early = core.overlay(wall(S.goal_at + S.bug.score_after - 0.1));
+check("the score bug reads 1-1, then 2-1 a second after the goal", before_score.score.join("-") === "1-1" && early.score.join("-") === "1-1" && after_score.score.join("-") === "2-1" && after_score.flash > 0,
+	before_score.home + " " + before_score.score.join("-") + " " + before_score.away + ", then " + after_score.score.join("-") + " at " + wall(S.goal_at + S.bug.score_after).toFixed(2) + " s");
+const c0 = core.overlay(0).clock, c1 = core.overlay(S.live_length + 3.2).clock;
+const secs = (c) => Number(c.split(":")[0]) * 60 + Number(c.split(":")[1]);
+check("the match clock starts at 91:23 +7 and never stops, through the replays", c0 === "91:23" && core.overlay(0).added === "+7" && secs(c1) - secs(c0) === Math.floor(S.live_length + 3.2), c0 + " to " + c1);
+let badge_wrong = 0;
+let sting_wrong = 0;
+for (let t = 0; t < S.cycle; t += 0.05) {
+	const o = core.overlay(t);
+	const tl = core.timeline(t);
+	if ((o.replay !== "") !== tl.replay) badge_wrong++;
+	const near_cut = [0, 1].some((n) => Math.abs(t - (S.live_length + n * S.replay_length)) <= S.stinger / 2);
+	if ((o.stinger >= 0) !== near_cut) sting_wrong++;
+}
+check("the replay badge shows in the replays and only there", badge_wrong === 0, badge_wrong + " wrong of " + Math.ceil(S.cycle / 0.05));
+const covered = [0, 1].map((n) => {
+	const f = core.frame(S.live_length + n * S.replay_length, W, H);
+	return f.some((p) => p.layer === 8 && p.a === 1 && p.r === 12 && Math.max(p.pts[0], p.pts[6]) <= 0 && Math.min(p.pts[2], p.pts[4]) >= W);
+});
+check("a stinger plays over each cut into a replay, covering the screen at the cut", sting_wrong === 0 && covered.every((c) => c), "at " + S.live_length.toFixed(2) + " and " + (S.live_length + S.replay_length).toFixed(2) + " s");
 const quiet = core.banner(S.banner_at - S.start - 0.05).text === "" && core.banner(S.live_length + 0.5).text === "";
 const grown = core.banner(S.cut_at - S.start - 0.05).text;
 check("GOAL waits for the celebration, grows its Ls, and is gone in the replay", quiet && grown === "GOA" + "L".repeat(20) + "!", grown);
