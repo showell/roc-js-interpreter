@@ -31,7 +31,11 @@
 -- "<program>" remarks`, held to the golden beside it (`<name>.remarks`):
 -- appends.kava holds the owned-key copy at `seen[s] = i`
 -- (x86/roc/OwnedLowering.roc), so the copy kava's model doesn't show is
--- seen.
+-- seen. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
+-- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's kinds,
+-- today sum_i32.js's own, since a parameter's type doesn't seed its kind
+-- yet; what its types add is its traps (x86/roc/TypedLowering.roc), which
+-- x86/cost.shale's counts show.
 
 use("./executables.shale")
 
@@ -44,6 +48,9 @@ const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
 
 -- The KavaScript programs whose remarks are held, each beside its golden.
 const KAVA = {"kava/tests/appends.kava"}
+
+-- The KavaScript kernels whose facts are held, each beside its golden.
+const KAVA_FACTS = {"x86/kernels/sum_i32.kava"}
 
 -- `made`'s text held to `golden` (or written to it, with `freeze`): a line
 -- of how it went, or a stop naming the first line that differs.
@@ -97,6 +104,13 @@ function main()
     if not freeze and not contains(made.out, " owned-key:") then fail(WHO .. ": " .. p .. "'s remarks show no owned key's copy") end
     held_text(golden, made.out, freeze, "remarks", p)
   end
+  for p in KAVA_FACTS do
+    local golden = sub(p, 1, #p - 5) .. ".kava.facts"
+    push(held, golden)
+    local made = driver_run(exe, kava_text(read(p), basename(p)), "facts")
+    if made.code ~= 0 then fail(WHO .. ": js-x86 kava " .. p .. " facts exited " .. made.code .. ": " .. trim(made.out)) end
+    held_text(golden, made.out, freeze, "facts", p)
+  end
   for name in FACTS do
     if not exists("x86/kernels/" .. name .. ".js") then fail(WHO .. ": FACTS names " .. name .. ", which is no kernel") end
   end
@@ -107,9 +121,9 @@ function main()
     if not has_item(held, g) then fail(WHO .. ": " .. g .. " is a facts golden of no kernel in FACTS") end
   end
   if freeze then
-    print("remarks: " .. (#kernels + #KAVA) .. " goldens written")
+    print("remarks: " .. (#kernels + #KAVA + #KAVA_FACTS) .. " goldens written")
   else
-    print("remarks: " .. #kernels .. " kernels and " .. #KAVA .. " KavaScript program held to their goldens")
+    print("remarks: " .. #kernels .. " kernels and " .. (#KAVA + #KAVA_FACTS) .. " KavaScript programs held to their goldens")
   end
 end
 
