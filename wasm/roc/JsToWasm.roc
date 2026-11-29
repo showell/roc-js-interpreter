@@ -12,8 +12,8 @@ app [main!] {
 # WebAssembly compiles only typed KavaScript (Steve, 2026-11-29): plain
 # JavaScript is js-x86's.
 #
-#   js-to-wasm [file=<name>] "<program>"           # the module
-#   js-to-wasm [file=<name>] "<program>" counted   # counting its blocks (Counter)
+#   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>"           # the module
+#   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" counted   # counting its blocks (Counter)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
@@ -24,7 +24,9 @@ app [main!] {
 # values disagree) with `js-to-wasm: refused: <what>: type it ...`; and one
 # the lowering refuses with `js-to-wasm: refused: <what> (code <k>,
 # instruction <place>)`. `file=` names the file kava's messages give
-# (`program.kava` unless named).
+# (`program.kava` unless named). `exports=` names the top-level functions a
+# browser's page calls, each exported by its name, with the heap's next
+# address as `heap` (wasm/README.md, "The browser's calling convention").
 import js.Ast
 import kava.KavaFacts
 import kava.KavaProgram
@@ -42,21 +44,38 @@ main! = |arguments| {
 		)
 		_ => ("program.kava", arguments)
 	}
-	match (rest.get(0), rest.get(1), rest.len()) {
-		(Ok(src), _, 1) => write_module!({ file, text: src }, |made| made)
-		(Ok(src), Ok("counted"), 2) => write_module!({ file, text: src }, Counter.counted_module)
+	(exports, given) = match rest.first() {
+		Ok(named) if named.starts_with("exports=") => (
+			named.drop_prefix("exports=").split_on(","),
+			rest.drop_first(1),
+		)
+		_ => ([], rest)
+	}
+	match (given.get(0), given.get(1), given.len()) {
+		(Ok(text), _, 1) => write_module!({ file, text, exports }, |made| made)
+		(Ok(text), Ok("counted"), 2) =>
+			write_module!({ file, text, exports }, Counter.counted_module)
 		_ => {
-			echo!("usage: js-to-wasm [file=<name>] \"<program>\" [counted]")
+			options = "[file=<name>] [exports=<f>,<g>]"
+			echo!("usage: js-to-wasm ${options} \"<program>\" [counted]")
 			Err(Exit(2))
 		}
 	}
 }
 
+## A program to compile: the file kava's messages name, its text, and the
+## top-level functions its module exports.
+Given : {
+	file : Str,
+	text : Str,
+	exports : List(Str),
+}
+
 ## The module of the program, through `finish`, printed as hex, or the line
 ## that says why there is none.
-write_module! : { file : Str, text : Str }, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
+write_module! : Given, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |given, finish| {
-	made = match typed_tree(given) {
+	made = match typed_tree({ file: given.file, text: given.text }) {
 		Ok(typed) => Lower.tree_module(
 			typed.tree,
 			{
@@ -64,6 +83,7 @@ write_module! = |given, finish| {
 				signatures: typed.typing.signatures,
 				bindings: typed.typing.bindings,
 				operations: typed.typing.expressions,
+				exports: given.exports,
 			},
 		)
 		Err(why) => Err(why)
@@ -261,6 +281,7 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		Converted(_) => Converted
 		Kept => Kept
 		Indexed => Indexed
+		Missing => Missing
 		# Each kind named: a new one of kava's is a compile error here, never
 		# lowered as another.
 		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic

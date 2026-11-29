@@ -120,6 +120,11 @@ the fill. `raster.kava` is its typed KavaScript port, held to the same
 hashes by `shale canvas/campfire/raster_kava_check.shale`;
 `RASTER_FRICTION.md` says where the types made it differ.
 
+`wasm.html` is the same scene filled by raster.kava compiled to wasm and
+blitted with putImageData. A fresh checkout builds what it loads with
+`shale canvas/campfire/raster_wasm_check.shale`, which also checks it; the
+module comes beside the page as `raster_wasm_module.js`, not kept in git.
+
 ## Good kernel material
 
 These are the loops a small KavaScript/wasm kernel could take first. Each is

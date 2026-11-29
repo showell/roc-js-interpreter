@@ -122,7 +122,9 @@ supervision.
   so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
   no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
   `i64.rem_s`, its zero divisor trapped first.
-  **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
+  **The bitwise operators** of two integers (kava's types give them `i32`s
+  alone) are the `i32` instruction on the two wrapped, the answer widened
+  back, `>>>`'s unsigned. Of
   numbers: each operand is made ToInt32's in line (Lower.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
@@ -343,6 +345,60 @@ by the pages lacked alone at first, a page most often, and V8's
 math race spent nearly all its time there (wasm/roc/Strings.roc's
 `allocate` has the numbers). Nothing is freed: `s += "x"` in a loop makes
 a new string each time, as js-x86's first heap did before its collector.
+
+## The browser's calling convention
+
+A module a page calls is still a WASI command, with one addition: the
+functions the page calls are exported by name. It was settled for the
+campfire's raster (canvas/campfire/raster_wasm.kava, raster_wasm.js and
+wasm.html), and a scene core adopts it as is.
+
+- **The compile names the exports:** `js-to-wasm exports=input,render
+  "<program>"`. Each name is a top-level function declaration, exported
+  under its own name and lowered even though the program never calls it
+  (Lower.roc's `exported_codes`); a name with no such function is refused.
+  With any export, global 0, the heap's next free address, is exported too,
+  as the mutable global `heap`.
+- **The program's own code calls each export once** (raster_wasm.kava's
+  `warm`, a render of no polygons at 0 by 0). js-x86's analysis, which wasm
+  reads, finds a function's kinds from its calls, and without one refuses a
+  typed array parameter's `.length` as a number's. This is the gap to close
+  next: the analysis should take an export's parameters from kava's types.
+- **An item read kava found the trap of** (`Indexed`) is tested once, by
+  `item_guarded` with checked mode's message, and then loaded in line; one
+  with no such trap still calls the `item` routine, which tests it again.
+- **Kinds at the boundary**, as the module's own signatures have them: an
+  `i32` or `i64` parameter is an `i64` (a BigInt in JS), a `number` an
+  `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
+  address. The record's first word (8 bytes) is the length, and the word at
+  16 is the items' address; each item is a double, `Float64Array`-readable
+  in place (Arrays.roc has the layout).
+- **The page brings data in through an array the module makes.** It calls
+  an export that answers a `number[]` of n zeros (`input(n)`), writes the
+  doubles into its items, and passes the boxed value back to the export
+  that does the work (`render(stream, w, h)`). The raster's stream is each
+  polygon as 6 + k numbers: k (the count of coordinates), r, g, b, a, add,
+  then the k coordinates. An array's header keeps its element kind for
+  js-x86's sake, and nothing in the module reads it, so the page writes
+  fractions into an array made as Int32 freely.
+- **Results come back as arrays** to read in place: the raster's is one
+  i32 a pixel, R in its low byte, one double each, which the page writes
+  into a Uint32Array over its ImageData (little-endian, so the bytes land
+  as R, G, B, A) and blits with putImageData.
+- **Each frame starts the heap again.** There is no collector, so the page
+  reads `heap` once after instantiating and sets it back before each
+  frame's first call; everything a frame made is then reused. A view of
+  memory is made after each call, since one that grows the memory detaches
+  the old buffer.
+- **`_start` is not called by the page.** It runs the program's top-level
+  code (raster_wasm.kava prints its hand-worked cases, so wasmtime and
+  wasm/host.mjs can check it); a top-level constant read as a literal needs
+  none of it.
+- **The page supplies the two imports as JS functions:** `fd_write` decodes
+  the iovecs and hands the text to the page, which puts it in the console
+  and a visible error line, and `proc_exit` throws, unwinding the module.
+  After a trap, raster_wasm.js's `render` answers false and the driver stops
+  drawing.
 
 ## Where wasm decides
 

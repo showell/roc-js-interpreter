@@ -113,21 +113,24 @@ Lower :: [].{
 				signatures: Dict.empty(),
 				bindings: Dict.empty(),
 				operations: Dict.empty(),
+				exports: [],
 			},
 		)
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
 	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
-	## says why it has none.
+	## says why it has none. `exports` names top-level functions the host
+	## calls (wasm/README.md, "The browser's calling convention").
 	tree_module : Ast.Program,
 	{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
 		bindings : Dict(Ast.Where, KavaTypes.Shape),
 		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		exports : List(Str),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures, bindings, operations }| {
+	tree_module = |tree, { proved, signatures, bindings, operations, exports }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -148,6 +151,7 @@ Lower :: [].{
 						whole_locals,
 						traps: proved.traps,
 						operations,
+						exports,
 						top_scope,
 					},
 				)
@@ -454,17 +458,29 @@ item_set = |items, { index, replacement }|
 ## each arity, and every code a function, then the runtime's routines, a
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
-## exported as `_start` too, the name a WASI host calls.
+## exported as `_start` too, the name a WASI host calls. Each function
+## `exports` names is exported by its name, lowered though the program never
+## calls it, and with any, global 0 as `heap`.
 program_module : Facts.Analysis,
 {
 	code_types : List(Typed),
 	whole_locals : List(List(U64)),
 	traps : List(LoweringBasics.Trap),
 	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+	exports : List(Str),
 	top_scope : U64,
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, { code_types, whole_locals, traps, operations, top_scope }| {
+program_module = |analysis, given| {
+	{
+		code_types,
+		whole_locals,
+		traps,
+		operations,
+		exports,
+		top_scope,
+	} = given
 	program = analysis.program
+	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
 	# An instance's mark (Classes.roc), after the constants, where the
@@ -550,7 +566,7 @@ program_module = |analysis, { code_types, whole_locals, traps, operations, top_s
 		}
 		# A code js-x86's lowered program never runs is a stub (Kinds.roc).
 		function =
-			if Kinds.is_unreached(analysis, index) {
+			if Kinds.is_unreached(analysis, index) and !exported.any(|each| each.code == index) {
 				{ type_index, locals: [], instructions: [Unreachable] }
 			} else {
 				code_lowered(program, { index, shared, signatures, type_index })?
@@ -594,6 +610,15 @@ program_module = |analysis, { code_types, whole_locals, traps, operations, top_s
 		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
 	main = Function(code_function(program.main))
+	# With any function exported, the heap's next address too: the page sets
+	# it back before each frame (wasm/README.md).
+	host_exports = if exported.is_empty() {
+		[]
+	} else {
+		exported
+			.map(|{ name, code }| { name, target: Function(code_function(code)) })
+			.append({ name: "heap", target: Global(0) })
+	}
 	Ok({
 		types: $types,
 		function_imports: write_imports,
@@ -612,9 +637,29 @@ program_module = |analysis, { code_types, whole_locals, traps, operations, top_s
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
 			{ name: "memory", target: Memory(0) },
-		],
+		].concat(host_exports),
 		data_segments,
 	})
+}
+
+## The codes of the top-level functions `names` names, each by its name, or
+## the refusal of a name no top-level function declaration has.
+exported_codes : Bytecode.Program, List(Str) -> Try(List({ name : Str, code : U64 }), Str)
+exported_codes = |program, names| {
+	declared = item_at(program.codes, program.main).ops.keep_oks(
+		|instruction|
+			match instruction {
+				MakeClosure({ code, definition, .. }) => Ok({ name: definition.unbox().name, code })
+				_ => Err(NotAFunction)
+			},
+	)
+	names.map_try(
+		|name|
+			match declared.find_first(|each| each.name == name) {
+				Ok(found) => Ok(found)
+				Err(_) => Err("refused: `${name}` is no top-level function to export")
+			},
+	)
 }
 
 ## Each text the program pushes, each key an object literal writes and each
@@ -2781,10 +2826,24 @@ exact_in_integers = |operator| match operator {
 	_ => False
 }
 
+## A bitwise operator's `i32` instruction and the widening of its answer
+## back to an `Integer` (`>>>`'s is unsigned).
+integer_bitwise : Ast.BinaryOperator -> Try((Wasm.Instruction, Wasm.Instruction), [NotBitwise])
+integer_bitwise = |operator| match operator {
+	BitAnd => Ok((I32And, I64ExtendI32S))
+	BitOr => Ok((I32Or, I64ExtendI32S))
+	BitExclusiveOr => Ok((I32Xor, I64ExtendI32S))
+	ShiftLeft => Ok((I32Shl, I64ExtendI32S))
+	ShiftRight => Ok((I32ShrS, I64ExtendI32S))
+	ShiftRightUnsigned => Ok((I32ShrU, I64ExtendI32U))
+	_ => Err(NotBitwise)
+}
+
 ## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
 ## and the comparisons are `i64`'s, exact within 2^53, the answer's range
-## trapped (`range_guarded`). `*` and `%` are a double's (their operands
-## are made numbers, `instruction_lowered`), which keeps JavaScript's -0;
+## trapped (`range_guarded`), and the bitwise operators `i32`'s. `*` and
+## `%` are a double's (their operands are made numbers,
+## `instruction_lowered`), which keeps JavaScript's -0;
 ## a double's product of two integers is exact up to 2^53, and past it the
 ## range trap fires as it must. Any other pair is numbers.
 binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
@@ -2804,6 +2863,26 @@ binary_lowered = |given, operator| {
 			_ => (Boolean, I64Ne)
 		}
 		return Ok(push(taken.low, { kind, instructions: [code] }))
+	}
+	if both {
+		match integer_bitwise(operator) {
+			Ok((code, widened)) => {
+				taken = operands(given, 2)
+				# kava's bitwise operators take `i32`s alone, so each `Integer`
+				# wraps to its `i32` exactly; the right one waits in the scratch
+				# `i64` while the left is wrapped.
+				wrapped = [
+					LocalSet(given.texts),
+					I32WrapI64,
+					LocalGet(given.texts),
+					I32WrapI64,
+					code,
+					widened,
+				]
+				return Ok(push(taken.low, { kind: Integer, instructions: wrapped }))
+			}
+			Err(NotBitwise) => {}
+		}
 	}
 	low = number_at(number_at(given, size - 2), size - 1)
 	taken = operands(low, 2)
@@ -3565,7 +3644,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(count) => array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
-	GetIndex(_) => item_read(context, low)
+	GetIndex(place) => item_read(context, { low, at: place })
 	SetIndex(_) => item_put(context, { low, place: AtIndex })
 	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
@@ -3967,14 +4046,32 @@ array_routine = |low, chosen| {
 }
 
 ## `a[i]` of the array and index on top: the item as its kind's wasm value.
-item_read : Context, Low -> Try(Low, Str)
-item_read = |context, low| {
+## Where kava found the read's trap, `item_guarded` has already tested the
+## index against the array, so the item is loaded in line, with no routine's
+## second test.
+item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
+item_read = |context, { low, at }| {
 	taken = operands(low, 2)
+	guarded = context.traps.any(|each| each.at == at and each.kind == Indexed)
 	match taken.kinds {
 		[Array(items), Number] => {
 			kind = item_kind(context, items)?
-			read = array_routine(low, { mark: items, number: Arrays.item_routine })
-			code = [read].concat(Arrays.unboxed_instructions(items))
+			# Every item is 8 bytes.
+			code = if guarded {
+				[
+					LocalSet(low.frame),
+					I32WrapI64,
+					I32Load(Arrays.items_place),
+					LocalGet(low.frame),
+					I32TruncF64U,
+					I32Const(3),
+					I32Shl,
+					I32Add,
+				].concat(Arrays.item_load_instructions(items))
+			} else {
+				read = array_routine(low, { mark: items, number: Arrays.item_routine })
+				[read].concat(Arrays.unboxed_instructions(items))
+			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
 		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
@@ -4760,6 +4857,7 @@ allocating_codes = |src| {
 			whole_locals: [],
 			traps: [],
 			operations: Dict.empty(),
+			exports: [],
 			top_scope,
 		},
 	) ?? crash "Lower.allocating_codes: a module"
