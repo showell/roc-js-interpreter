@@ -1,28 +1,35 @@
-// The page's exports of queens' WebAssembly module: math.kava, then
-// queens.kava, then this file, one program, compiled by js-to-wasm with
-// `exports=frame_stream,hud_numbers,strip_numbers,ledger_numbers,solution_columns,layout_numbers`.
-// wasm/README.md's "The browser's calling convention" is the contract; the
-// page (wasm.html, through queens_wasm.js) calls `_start` once, which makes
-// the plan, then reads each frame from these. Each answers an array of
-// numbers the page reads in place:
+// The exports of queens' WebAssembly module: math.kava, then queens.kava,
+// then this file, one program, compiled by js-to-wasm with
+// `exports=state_numbers,plan_numbers`. The module is the search and its
+// timing: the backtracking, the pacing (the speed's stretches, the victory
+// lap, the slow restart, the snap) and the list of solutions. The page's
+// plain JavaScript (queens.js's drawing, wasm.html) draws from what it
+// answers. wasm/README.md's "The browser's calling convention" is the
+// contract: the page calls `_start` once, which makes the plan, then each
+// frame resets the heap and reads `state_numbers(t)`, a number[] it reads
+// in place with a Float64Array.
 //
-// - `frame_stream(t, w, h)`: frame(t, w, h)'s polygons in painter's order,
-//   each as 6 + k numbers: k (the count of coordinates), r, g, b, a, add,
-//   then the k coordinates, the raster's stream.
-// - `hud_numbers(t)`: the counters and alphas, and the event's numbers the
-//   page writes the caption and the strap from (queens_wasm.js has the
-//   words): solutions, backtracks, dead ends, speed, fast, caption alpha,
-//   strap alpha, kind (KINDS' index), row, to, number, family, earlier,
-//   turn, victory, snap, the families' count.
-// - `strip_numbers(t)`: each row's column (-1 for none) and its state
-//   (STATES' index).
-// - `ledger_numbers(t)`: the lines' count, the flash, and 1 for green.
-// - `solution_columns()`: the 92 solutions' columns, eight a solution.
-// - `layout_numbers(w, h)`: layout()'s left, top, square, side and the
-//   panel's x, y, w and h.
+// `state_numbers(t)`, the state at t, flat, in this order (KINDS gives a
+// kind's index; a boolean is 1 or 0):
+//
+//   0 index of the event        1 u, how far through it, 0 to 1
+//   2 local, seconds into it    3 looped, t within the loop
+//   4 kind   5 row   6 from   7 to   8 start   9 dur   10 speed
+//   11 snap  12 victory  13 solutions  14 backtracks  15 dead ends
+//   16 number  17 family  18 earlier  19 turn
+//   then the event's `before` columns, `after` columns and `earlier_cols`,
+//   each as its count then its items;
+//   then `columns`, the strip's eight (-1 for none);
+//   then the queens as they stand: their count, then six numbers each,
+//   row, x, lift, alpha, scale, moving.
+//
+// `plan_numbers()`: the families' count, the solutions' count, then each
+// solution's eight columns.
+//
+// Its own run under wasmtime or node (`_start` with queens_state_check.kava
+// after it) prints state_numbers at the check's values of t.
 
 const KINDS: string[] = ["intro", "place", "stuck", "advance", "remove", "solution", "final"];
-const STATES: string[] = ["set", "empty", "changing", "stuck", "solved", "won"];
 
 function code_of(names: string[], name: string): number {
 	let i: number = 0;
@@ -37,95 +44,65 @@ function flag(b: boolean): number {
 	return b ? 1.0 : 0.0;
 }
 
-function frame_stream(t: number, w: number, h: number): own number[] {
-	own let out: number[] = [];
-	for (const p of frame(t, w, h)) {
-		out.push(toNumber(p.pts.length));
-		out.push(p.r);
-		out.push(p.g);
-		out.push(p.b);
-		out.push(p.a);
-		out.push(p.add);
-		for (const v of p.pts) out.push(v);
-	}
-	return out;
+function counted_into(inout out: number[], xs: i32[]): void {
+	out.push(toNumber(xs.length));
+	for (const x of xs) out.push(x);
 }
 
-function hud_numbers(t: number): own number[] {
-	const h: Hud = hud(t);
-	const e: Timed = event_at(t).event;
+function state_numbers(t: number): own number[] {
+	const B: Board = board_at(t);
+	const at: At = B.at;
+	const e: Timed = at.event;
 	own let out: number[] = [];
-	out.push(h.solutions);
-	out.push(h.backtracks);
-	out.push(h.dead_ends);
-	out.push(e.speed);
-	out.push(h.fast);
-	out.push(h.caption_alpha);
-	out.push(h.strap.alpha);
+	out.push(at.index);
+	out.push(at.u);
+	out.push(at.local);
+	out.push(at.looped);
 	out.push(code_of(KINDS, e.kind));
 	out.push(e.row);
+	out.push(e.from);
 	out.push(e.to);
+	out.push(e.start);
+	out.push(e.dur);
+	out.push(e.speed);
+	out.push(flag(e.snap));
+	out.push(flag(e.victory));
+	out.push(e.solutions);
+	out.push(e.backtracks);
+	out.push(e.dead_ends);
 	out.push(e.number);
 	out.push(e.family);
 	out.push(e.earlier);
 	out.push(e.turn);
-	out.push(flag(e.victory));
-	out.push(flag(e.snap));
-	out.push(plan().family_count);
-	return out;
-}
-
-function strip_numbers(t: number): own number[] {
-	const s: Strip = strip(t);
-	const B: Board = board_at(t);
-	own let out: number[] = [];
-	let r: i32 = 0;
-	for (const c of s.cells) {
-		out.push(B.columns[r]);
-		out.push(code_of(STATES, c.state));
-		r++;
+	counted_into(inout out, e.before);
+	counted_into(inout out, e.after);
+	counted_into(inout out, e.earlier_cols);
+	for (const c of B.columns) out.push(c);
+	out.push(toNumber(B.queens.length));
+	for (const q of B.queens) {
+		out.push(q.row);
+		out.push(q.x);
+		out.push(q.lift);
+		out.push(q.alpha);
+		out.push(q.scale);
+		out.push(flag(q.moving));
 	}
 	return out;
 }
 
-function ledger_numbers(t: number): own number[] {
-	const l: Ledger = ledger(t);
+function plan_numbers(): own number[] {
+	const P: Plan = plan();
 	own let out: number[] = [];
-	out.push(toNumber(l.lines.length));
-	out.push(l.flash);
-	out.push(flag(l.colour === "green"));
-	return out;
-}
-
-function solution_columns(): own number[] {
-	own let out: number[] = [];
-	for (const cols of plan().solutions) {
+	out.push(P.family_count);
+	out.push(toNumber(P.solutions.length));
+	for (const cols of P.solutions) {
 		for (const c of cols) out.push(c);
 	}
-	return out;
-}
-
-function layout_numbers(w: number, h: number): own number[] {
-	const L: Layout = layout(w, h, plan().story.n);
-	own let out: number[] = [];
-	out.push(L.left);
-	out.push(L.top);
-	out.push(L.sq);
-	out.push(L.side);
-	out.push(L.panel.x);
-	out.push(L.panel.y);
-	out.push(L.panel.w);
-	out.push(L.panel.h);
 	return out;
 }
 
 // The program's own call of each export, once: js-x86's analysis, which
 // wasm reads, finds a function's kinds from its calls (wasm/README.md, "The
 // browser's calling convention"). Its run (`_start`) also makes the plan.
-const warm_frame: number[] = frame_stream(0, 960, 600);
-const warm_hud: number[] = hud_numbers(0);
-const warm_strip: number[] = strip_numbers(0);
-const warm_ledger: number[] = ledger_numbers(0);
-const warm_solutions: number[] = solution_columns();
-const warm_layout: number[] = layout_numbers(960, 600);
-console.log("queens: " + warm_frame.length + " " + warm_hud.length + " " + warm_strip.length + " " + warm_ledger.length + " " + warm_solutions.length + " " + warm_layout.length);
+const warm_state: number[] = state_numbers(0);
+const warm_plan: number[] = plan_numbers();

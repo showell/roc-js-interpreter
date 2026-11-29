@@ -1,27 +1,28 @@
 // wasm.html's start: the module (queens_wasm_module.js's base64) made into
-// the core's five functions through queens_wasm.js, set as the globals
-// driver.js calls, then driver.js loaded to run over them. No JavaScript
-// core is loaded: the board, the pieces, the pacing and the search all
-// come from the module.
+// the search's three functions through queens_wasm.js, `event_at`,
+// `board_at` and `plan`, set over queens.js's own, so queens.js's drawing
+// reads the module's state; then wasm_driver.js loaded to draw. queens.js's
+// originals stay as `js_state`, for queens_wasm_check.mjs to draw the same
+// frame from queens.js's own search and compare.
 
 (async function () {
 	var error = document.getElementById("error");
-	// The module's own run says its warm-up line, `queens: ...`, which is
-	// no error; anything else it writes is (a trap's message).
+	// The module's own run prints its check lines (`t=...`, `plan ...`),
+	// which are no error; anything else it writes is (a trap's message).
 	var heard = "";
 	function say(text) {
 		heard += text;
-		var lines = heard.split("\n").filter(function (l) { return l !== "" && l.indexOf("queens: ") !== 0; });
+		var lines = heard.split("\n").filter(function (l) { return l !== "" && l.indexOf("t=") !== 0 && l.indexOf("plan ") !== 0; });
 		error.textContent = lines.join("\n");
 	}
 	var bytes = Uint8Array.from(atob(QUEENS_WASM_BASE64), function (c) { return c.charCodeAt(0); });
-	var core = await queens_wasm(bytes, say);
-	window.frame = core.frame;
-	window.hud = core.hud;
-	window.strip = core.strip;
-	window.ledger = core.ledger;
-	window.layout = core.layout;
+	document.getElementById("note").textContent = "The backtracking search and its timing are KavaScript compiled to wasm (" + Math.round(bytes.length / 1024) + " KB). The drawing is plain JavaScript.";
+	window.js_state = { event_at: event_at, board_at: board_at, plan: plan };
+	var state = await queens_wasm(bytes, say);
+	window.event_at = state.event_at;
+	window.board_at = state.board_at;
+	window.plan = state.plan;
 	var driver = document.createElement("script");
-	driver.src = "driver.js";
+	driver.src = "wasm_driver.js";
 	document.body.appendChild(driver);
 })();

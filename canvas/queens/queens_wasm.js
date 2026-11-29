@@ -1,15 +1,16 @@
 // The page's side of wasm/README.md's "The browser's calling convention",
-// for queens' module (math.kava, queens.kava and queens_wasm.kava): the
-// core's frame, hud, strip, ledger and layout, answered from the module, so
-// driver.js runs over it as it runs over queens.js. A plain script, so
-// wasm.html loads it and the check under node reads it the same way.
+// for queens' module (math.kava, queens.kava, queens_wasm.kava): the
+// search and its timing, answered by the module as numbers and made back
+// into what queens.js's drawing reads, `event_at(t)`, `board_at(t)` and
+// `plan()`. queens_wasm.kava's header has the numbers' layout. A plain
+// script, so wasm.html loads it and the check under node reads it alike.
 //
-//   const core = await queens_wasm(bytes, (text) => ...);
-//   core.frame(t, w, h); core.hud(t); core.strip(t); core.ledger(t); core.layout(w, h, 8);
+//   const state = await queens_wasm(bytes, (text) => ...);
+//   state.event_at(t); state.board_at(t); state.plan();
 //
-// The module crosses numbers alone (queens_wasm.kava's header says which);
-// the words of the caption, the strap and the strip are written here, as
-// queens.js writes them. `say(text)` hears what the module writes.
+// `say(text)` hears what the module writes: its own run's check lines
+// (`t=...`, `plan ...`) and, after a trap, the trap's message. `story()`,
+// the drawing's knobs, is queens.js's, loaded before this.
 
 function QueensExit(code) {
 	this.code = code;
@@ -56,108 +57,49 @@ async function queens_wasm(bytes, say) {
 	}
 
 	const KINDS = ["intro", "place", "stuck", "advance", "remove", "solution", "final"];
-	const STATES = ["set", "empty", "changing", "stuck", "solved", "won"];
-	const TURN_NAMES = ["the same", "a quarter turn of", "a half turn of", "three quarter turns of", "the mirror of", "the upside-down of", "the diagonal mirror of", "the other diagonal mirror of"];
+	const made = call("plan_numbers");
 	const solutions = [];
-	const columns = call("solution_columns");
-	for (let k = 0; k < columns.length; k += 8) solutions.push(columns.slice(k, k + 8));
+	for (let k = 0; k < made[1]; k++) solutions.push(made.slice(2 + 8 * k, 10 + 8 * k));
+	const the_plan = { story: story(), solutions: solutions, family_count: made[0] };
 
-	function frame(t, w, h) {
-		const s = call("frame_stream", t, w, h);
-		const polys = [];
-		let k = 0;
-		while (k < s.length) {
-			const n = s[k];
-			polys.push({ pts: s.slice(k + 6, k + 6 + n), r: s[k + 1], g: s[k + 2], b: s[k + 3], a: s[k + 4], add: s[k + 5] });
-			k += 6 + n;
+	function board_at(t) {
+		const v = call("state_numbers", t);
+		let k = 20;
+		function counted() {
+			const n = v[k];
+			const items = v.slice(k + 1, k + 1 + n);
+			k += 1 + n;
+			return items;
 		}
-		return polys;
-	}
-
-	function layout(w, h) {
-		const L = call("layout_numbers", w, h);
-		return { left: L[0], top: L[1], sq: L[2], side: L[3], panel: { x: L[4], y: L[5], w: L[6], h: L[7] } };
-	}
-
-	function square_name(col, row) {
-		return "abcdefgh".charAt(col) + String(row + 1);
-	}
-
-	function speed_text(s) {
-		if (s < 10) return "×" + String(Math.round(s * 10) / 10);
-		return "×" + String(Math.round(s));
-	}
-
-	function hud(t) {
-		const v = call("hud_numbers", t);
-		const kind = KINDS[v[7]];
-		const row = v[8];
-		const to = v[9];
-		const earlier = v[12];
-		const family_count = v[16];
-		let caption = "";
-		if (kind === "intro") caption = "One queen a row, none attacking another. Squares under attack are skipped.";
-		if (kind === "place") caption = "Queen " + String(row + 1) + " takes the first safe square in its row, " + square_name(to, row) + ".";
-		if (kind === "stuck") caption = "Row " + String(row + 1) + " has no safe square. Stuck: back up.";
-		if (kind === "advance") caption = "Queen " + String(row + 1) + " moves on to its next safe square, " + square_name(to, row) + ".";
-		if (kind === "remove") caption = "Queen " + String(row + 1) + " has no safe square left, so it comes off; the queen below moves on.";
-		if (kind === "solution") caption = "Eight queens, none attacking. The search goes on from here.";
-		let title = "";
-		let line = "";
-		if (kind === "intro") { title = "EIGHT QUEENS"; line = "every solution, by backtracking"; }
-		if (kind === "stuck") { title = "STUCK"; line = "row " + String(row + 1) + ": nowhere safe"; }
-		if (kind === "solution") {
-			if (earlier < 0) line = "a new family, " + String(v[11]) + " of " + String(family_count);
-			else line = TURN_NAMES[v[13]] + " #" + String(earlier + 1);
-			if (v[14] === 1) line = "the first one! family 1 of " + String(family_count);
-			title = "SOLUTION " + String(v[10]) + " OF 92";
-		}
-		if (kind === "final") { title = "ALL 92"; line = String(family_count) + " families, " + String(v[1]) + " backtracks"; }
-		return {
-			solutions: v[0],
-			of: 92,
-			backtracks: v[1],
-			dead_ends: v[2],
-			speed: speed_text(v[3]),
-			fast: v[4],
-			caption: caption,
-			caption_alpha: v[5],
-			strap: { title: title, line: line, alpha: v[6] },
+		const before = counted();
+		const after = counted();
+		const earlier_cols = counted();
+		const event = {
+			kind: KINDS[v[4]], row: v[5], from: v[6], to: v[7], before: before, after: after,
+			start: v[8], dur: v[9], speed: v[10], snap: v[11] === 1, victory: v[12] === 1,
+			solutions: v[13], backtracks: v[14], dead_ends: v[15],
+			number: v[16], family: v[17], earlier: v[18], turn: v[19],
+			earlier_cols: earlier_cols.length > 0 ? earlier_cols : null,
 		};
-	}
-
-	function strip(t) {
-		const v = call("strip_numbers", t);
-		const cells = [];
-		for (let k = 0; k < v.length; k += 2) {
-			const col = v[k];
-			const state = STATES[v[k + 1]];
-			let text = col >= 0 ? String(col + 1) : "_";
-			if (state === "stuck") text = "×";
-			cells.push({ text: text, state: state });
+		const columns = v.slice(k, k + 8);
+		k += 8;
+		const queens = [];
+		const count = v[k];
+		k += 1;
+		for (let q = 0; q < count; q++) {
+			queens.push({ row: v[k], x: v[k + 1], lift: v[k + 2], alpha: v[k + 3], scale: v[k + 4], moving: v[k + 5] === 1 });
+			k += 6;
 		}
-		return { cells: cells, text: cells.map((c) => c.text).join(" ") };
+		return { at: { index: v[0], event: event, u: v[1], local: v[2], looped: v[3] }, queens: queens, columns: columns };
 	}
 
-	function bits3(col) {
-		return String(Math.floor(col / 4)) + String(Math.floor(col / 2) % 2) + String(col % 2);
+	function event_at(t) {
+		return board_at(t).at;
 	}
 
-	function ledger(t) {
-		const v = call("ledger_numbers", t);
-		const lines = [];
-		for (let k = 0; k < v[0]; k++) {
-			const groups = solutions[k].map((c) => bits3(c));
-			const number = (k < 9 ? "#0" : "#") + String(k + 1);
-			lines.push({ number: number, groups: groups, text: number + " " + groups.join(" ") });
-		}
-		return {
-			header: "Each queen's column, 0 to 7, in 3 bits, bottom row first: 24 bits a solution.",
-			lines: lines,
-			flash: v[1],
-			colour: v[2] === 1 ? "green" : "gold",
-		};
+	function plan() {
+		return the_plan;
 	}
 
-	return { frame, hud, strip, ledger, layout };
+	return { board_at, event_at, plan };
 }

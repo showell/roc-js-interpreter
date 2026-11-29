@@ -1,37 +1,57 @@
 -- budget: steps=50000000
--- canvas/queens/queens_wasm_check.shale: queens' page module, held to
--- queens.js. From the repository's root:
+-- canvas/queens/queens_wasm_check.shale: queens' search and timing compiled
+-- to wasm, held to queens.kava and to queens.js. From the repository's root:
 --
 --   shale canvas/queens/queens_wasm_check.shale
 --
--- It builds js-to-wasm, compiles math.kava, queens.kava and
--- queens_wasm.kava as one program with the page's exports
--- (queens_wasm.kava's header; wasm/README.md, "The browser's calling
--- convention") and writes the module under the build mount. Then
--- queens_wasm_check.mjs, under node, writes queens_wasm_module.js for
--- wasm.html, holds the module's frame, hud, strip, ledger and layout
--- through the page's own queens_wasm.js to queens.js's at 22 values of t,
--- and holds wasm.html in headless Chromium to index.html, pixels and text.
+-- The module is math.kava, queens.kava, queens_wasm.kava and
+-- queens_state_check.kava as one program, compiled by js-to-wasm with the
+-- page's exports, `state_numbers` and `plan_numbers` (queens_wasm.kava's
+-- header; wasm/README.md, "The browser's calling convention"). Then:
+--   - the module's own run, under wasmtime with nothing of ours and under
+--     node through wasm/host.mjs, prints state_numbers(t) at kava_check's 22
+--     values of t and plan_numbers(), exactly as kava's checked build of the
+--     same program prints them under node;
+--   - queens_wasm_check.mjs, under node, writes queens_wasm_module.js for
+--     wasm.html, holds the state queens_wasm.js makes from the module (and
+--     queens.js's drawing from it) to queens.js's own, and holds wasm.html in
+--     headless Chromium to itself drawn from queens.js's search.
 
 const WHO = "canvas/queens/queens_wasm_check.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
-const WANT_NODE = "node: the page module's check, under node and headless Chromium"
-const EXPORTS = "exports=frame_stream,hud_numbers,strip_numbers,ledger_numbers,solution_columns,layout_numbers"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_NODE = "node: queens' module's host, and the oracle it is held to"
+const WASMTIME = "wasmtime:bin/wasmtime"
 
 function main()
-  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local source = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_wasm.kava") .. read("canvas/queens/queens_state_check.kava")
+  local kava = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local checked = run({kava, "checked", "queens_wasm.kava", source}, {timeout_ms = 120000, cpu_budget_ms = 30000, stage = "kava checked queens_wasm.kava", whole = 8000000, want = WANT_KAVA})
+  if checked.code ~= 0 then fail(WHO .. ": kava checked: " .. sub(trim(checked.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/queens"
   mkdir(dir)
-  local source = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_wasm.kava")
-  local made = run({exe, "file=queens_wasm.kava", EXPORTS, source}, {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "js-to-wasm queens_wasm.kava", whole = 8000000, want = WANT_DRIVER, nice = 10})
+  replace(dir .. "/queens_state.checked.js", checked.out)
+  local want = run({"node", real(dir .. "/queens_state.checked.js")}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node queens_state.checked.js", whole = 4000000, want = WANT_NODE})
+  if want.code ~= 0 then fail(WHO .. ": the checked build ended " .. want.code .. ": " .. sub(trim(want.out), -400)) end
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local made = run({exe, "file=queens_wasm.kava", "exports=state_numbers,plan_numbers", source}, {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "js-to-wasm queens_wasm.kava", whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.code ~= 0 then fail(WHO .. ": js-to-wasm exited " .. made.code .. ": " .. sub(trim(made.out), 1, 400)) end
-  local path = dir .. "/queens_page.wasm"
+  local path = dir .. "/queens_state.wasm"
   if exists(path) then remove(path) end
-  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/queens_page.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
-  local check = run({"node", real("canvas/queens/queens_wasm_check.mjs"), real(path)}, {timeout_ms = 300000, cpu_budget_ms = 120000, whole = 100000, want = WANT_NODE})
+  must(run({"xxd", "-r", "-p", "-", real(path)}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local runners = {
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+  }
+  for runner in runners do
+    local got = run(runner.argv, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = runner.who .. " queens_state.wasm", whole = 4000000, want = WANT_NODE})
+    if got.code ~= 0 or got.out ~= want.out then fail(WHO .. ": under " .. runner.who .. " the module ended " .. got.code .. ", its state not the checked build's") end
+    print("PASS " .. runner.who .. ": state_numbers at 22 values of t and plan_numbers, as queens.kava's checked build")
+  end
+  local check = run({"node", real("canvas/queens/queens_wasm_check.mjs"), real(path)}, {timeout_ms = 300000, cpu_budget_ms = 120000, stage = "node queens_wasm_check.mjs", whole = 100000, want = WANT_NODE})
   print(check.out)
   if check.code ~= 0 then fail(WHO .. ": queens_wasm_check.mjs exited " .. check.code) end
-  print("canvas/queens/queens_wasm_check: " .. stat(path).size .. " bytes of wasm (compiled in " .. made.ms .. " ms), its answers through the page's calling convention queens.js's, and wasm.html what index.html shows")
+  print("canvas/queens/queens_wasm_check: " .. stat(path).size .. " bytes of wasm (compiled in " .. made.ms .. " ms), its state queens.kava's and, drawn by queens.js, queens.js's, on the page too")
 end
 
 main()
