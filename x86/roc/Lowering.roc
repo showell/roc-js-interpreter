@@ -223,7 +223,11 @@ Lowering :: [].{
 	## (`toI32`, `toI64`, `toNumber`, `divTrunc`) are known by their places
 	## and not refused as names declared nowhere, and its proved kinds, under
 	## the analysis's limits alone, as `program_analysis` runs.
-	program_analysis_with : Bytecode.Program, LoweringBasics.Proved -> Try(Facts.Analysis, [Refused(Str)])
+	program_analysis_with : Bytecode.Program,
+	LoweringBasics.Proved -> Try(
+		Facts.Analysis,
+		[Refused(Str)],
+	)
 	program_analysis_with = |compiled, proved|
 		limited_lowering(
 			compiled,
@@ -1114,28 +1118,29 @@ proved_after : LoweringBasics.Context,
 {
 	instruction : Bytecode.Op,
 	lowered : LoweringBasics.Lowered,
-	items : Dict(U64, LoweringBasics.Kind),
+	walked_items : Dict(U64, LoweringBasics.Kind),
 } -> LoweringBasics.Lowered
-proved_after = |context, { instruction, lowered, items }| {
+proved_after = |context, { instruction, lowered, walked_items }| {
 	proved = context.proved_kinds
 	operation = |node, at| proved.operations.get({ node, at })
 	found = match instruction {
 		Binary(_, at) => operation(Binary, at)
 		Unary(_, at) => operation(Unary, at)
 		UpdateLocal({ slot: _, step }) => operation(Step, step.at)
-		UpdateBoxed({ slot: _, name: _, kind: _, step }) => operation(Step, step.at)
+		UpdateBoxed(boxed) => operation(Step, boxed.step.at)
 		UpdateProperty({ key: _, step }) => operation(Step, step.at)
 		UpdateIndex(step) => operation(Step, step.at)
 		Call(call) => operation(Call, call.at)
 		CallMethod({ name: _, site: call }) => operation(Call, call.at)
 		GetProperty(_, at) => operation(Member, at)
 		LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name)
-		IterNext({ slot, exit: _ }) => items.get(slot)
+		IterNext({ slot, exit: _ }) => walked_items.get(slot)
 		_ => Err(KeyNotFound)
 	}
 	match (found, lowered.falls) {
 		(Ok(kind), Falls(next)) if next.stack_kinds.last() == Ok(Value) => {
-			kinds = next.stack_kinds.set(next.stack_kinds.len() - 1, kind) ?? crash "Lowering.proved_after: a top"
+			top = next.stack_kinds.len() - 1
+			kinds = next.stack_kinds.set(top, kind) ?? crash "Lowering.proved_after: a top"
 			{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
 		}
 		_ => lowered
@@ -2127,7 +2132,7 @@ code_walk = |
 											Ok(done) if skipped.contains(at) => done
 											Ok(done) => proved_after(
 												context,
-												{ instruction, lowered: done, items: walked_items },
+												{ instruction, lowered: done, walked_items },
 											)
 											Err(refused) => return Ok(
 												Halted({ refused, calls: $calls }),

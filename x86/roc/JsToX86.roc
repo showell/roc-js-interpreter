@@ -167,7 +167,10 @@ read_of = |{ text, dialect }| {
 							found: read.found,
 							traps: read.traps,
 							signatures: read.typing.signatures.to_list().map(proved_signature),
-							kinds: proved_kinds(read.tree, { typing: read.typing, tokens: read.reader.tokens }),
+							kinds: proved_kinds(
+								read.tree,
+								{ typing: read.typing, tokens: read.reader.tokens },
+							),
 						})
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
@@ -618,7 +621,11 @@ statement_names = |statement|
 		}
 		FunctionDeclaration(definition, _) => function_names(Box.unbox(definition))
 		If(test, yes, no) =>
-			joined_names([expression_names(test), statement_names(yes), statement_names(no)])
+			joined_names([
+				expression_names(test),
+				statement_names(yes),
+				statement_names(no),
+			])
 		While(loop) => expression_names(loop.test).concat(statement_names(loop.body))
 		For(loop) => {
 			test = match loop.test {
@@ -709,7 +716,8 @@ pattern_names = |pattern|
 			for item in items {
 				match item {
 					Item(inner, default) => {
-						$names = joined_names([$names, pattern_names(inner), default_names(default)])
+						from_inner = pattern_names(inner)
+						$names = joined_names([$names, from_inner, default_names(default)])
 					}
 					Hole => {}
 				}
@@ -790,13 +798,18 @@ expression_names = |expression|
 		Binary(_, left, right, _) => expression_names(left).concat(expression_names(right))
 		Logical(_, left, right) => expression_names(left).concat(expression_names(right))
 		Conditional(test, yes, no) =>
-			joined_names([expression_names(test), expression_names(yes), expression_names(no)])
+			joined_names([
+				expression_names(test),
+				expression_names(yes),
+				expression_names(no),
+			])
 		Assign(target, _, value, _) => target_names(target).concat(expression_names(value))
 		Update(target, _, _, _) => target_names(target)
 		Member(object, _, _) | OptionalMember(object, _, _) => expression_names(object)
 		Index(object, key, _) | OptionalIndex(object, key, _) =>
 			expression_names(object).concat(expression_names(key))
-		Call(callee, arguments, _) | OptionalCall(callee, arguments, _) | New(callee, arguments, _) =>
+		Call(callee, arguments, _) => expression_names(callee).concat(elements_names(arguments))
+		OptionalCall(callee, arguments, _) | New(callee, arguments, _) =>
 			expression_names(callee).concat(elements_names(arguments))
 		Chain(inner) => expression_names(inner)
 		Function(definition) => function_names(Box.unbox(definition))
