@@ -112,13 +112,13 @@ A function with a typed parameter is called only by its name. Taking it as a val
 | writing `length` | refused: make a new array with `slice` | `refused/array-length-write.kava` |
 | `xs[i] += v` | refused: the old item may be `undefined` | `refused/array-item-compound.kava` |
 | `for (const x of xs)` | `x` has the item type | `refused/for-of-item.kava` |
-| `xs[i]` of scalars | unknown, since it may be `undefined` | `refused/type-item-write-back.kava`, `refused/type-item-boolean.kava` |
+| `xs[i]` of scalars (`i32[]`, `i64[]`, `number[]`, `string[]`, `boolean[]`) | the item type, at an integer index; a read outside the array traps | `kava/tests/reads.kava`, `kava/tests/trap-index.kava`, `refused/index-not-integer.kava`, `refused/type-item-write-back.kava` |
 | `xs[i]` of arrays or records | refused | `refused/array-item-read.kava` |
 | a record's field | read and written by its type; a missing field is refused | `refused/record-field-read.kava`, `refused/record-field-write.kava`, `refused/record-field-step.kava` |
 | a spread into a typed record | refused: write each field out | `refused/record-spread.kava` |
 | a pattern taking a typed array apart | refused | `refused/pattern-takes-apart.kava` |
 
-An item read of a scalar array is unknown, so to write items back the fix is a `for...of` loop with a counter beside it, as `refused/type-item-write-back.kava`'s refusal spells out.
+An item read of a scalar array is a copy, so ownership has nothing to say about it. Its index must be an integer (an `i32`, an `i64` or an integer literal), and checked mode traps a read outside the array as it traps an overflow, `kava: item read outside the array: xs[i] (trap-index.kava, line 4)`; js-x86 compiles the same test before the read (`x86/roc/TypedLowering.roc`). Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel, whose `at_i64` and `at_i32` helpers stood in for them (`canvas/campfire/raster.kava`).
 
 Arrays, records and class instances can change in place, so a typed one never reaches code the proof doesn't see. It may not go to an untyped parameter, an untyped function's result, a property or method of an unknown value, an untyped array or object literal, an untyped local whose values disagree, or a callback over its items (`refused/array-escape-call.kava`, `refused/array-escape-return.kava`, `refused/array-escape-property.kava`, `refused/array-escape-method.kava`, `refused/array-escape-literal.kava`, `refused/array-local-hides.kava`, `refused/array-callback.kava`). Numbers, strings, booleans and bigints never change in place, so they go anywhere, and `console.log` takes any typed value.
 
@@ -303,11 +303,9 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 `wrapI32` and `wrapI64` wrap explicitly, where the arithmetic operators trap. `divFloor` divides integers rounding toward negative infinity, beside `divTrunc`. Today the typed wasm ports write wrapping by hand (`wrap` in `kava/tests/wasm/bitwise.kava`).
 
-### Index reads
+### Index reads of arrays and records
 
-An index read into an array of `i32`, `i64`, `number` or `boolean` is allowed, with a bounds trap: a read out of range stops the program, as an overflow does. Such a read is a copy, so ownership has nothing to say about it. Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel.
-
-A typed index read into an array of arrays or records stays refused, since such a read is a loan, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
+An index read of an array of scalars is built (section 2.6). A typed index read into an array of arrays or records stays refused, since such a read is a loan, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
 
 ### Costs and checked mode
 

@@ -13,8 +13,8 @@
 // - The buffer is a `Pixels`, a class holding the i32[] of bytes. Checked
 //   mode guards an `i32[]` parameter by walking every item at every call; a
 //   class instance is guarded by `instanceof` alone.
-// - An item read of a scalar array has no type yet, so the scratch arrays
-//   are read through `at_i32` and the pixels through a 4-byte `slice`.
+// - The scratch arrays and the pixels are read by index, `xs[at - 1]`, each
+//   read trapping outside its array (LANGUAGE.md, "Index reads").
 // - Every helper returns what it made instead of filling an array it was
 //   handed, so `edge_setup` and `row_crossings` make theirs fresh.
 // - Subpixel coordinates and pixel indices are i64 (the crossing's products
@@ -32,18 +32,6 @@ class Pixels {
 const RASTER_SUB: Sub = 16;
 const RASTER_HALF: Sub = 8;
 const RASTER_FAR: number = 16777216; // 2^20 pixels, in subpixels
-
-// Item `k` of a scalar array, trapping past its end. Stands in for `xs[k]`,
-// whose type isn't proved yet.
-function at_i64(xs: i64[], k: i64): i64 {
-	for (const v of xs.slice(k, k + 1)) return v;
-	throw new Error("kava: at_i64: no item " + k + " in " + xs.length);
-}
-
-function at_i32(xs: i32[], k: i64): i32 {
-	for (const v of xs.slice(k, k + 1)) return v;
-	throw new Error("kava: at_i32: no item " + k + " in " + xs.length);
-}
 
 // a div b, rounded down, for b > 0.
 function floor_div(a: i64, b: i64): i64 {
@@ -143,9 +131,9 @@ function row_crossings(edges: Sub[], yc: Sub): Crossings {
 			const x: Sub = edge_column(x0, y0, dx, dy, yc);
 			const w: i32 = toI32(v);
 			let at: i64 = m;
-			while (at > 0 && at_i64(xs, at - 1) > x) {
-				xs[at] = at_i64(xs, at - 1);
-				ws[at] = at_i32(ws, at - 1);
+			while (at > 0 && xs[at - 1] > x) {
+				xs[at] = xs[at - 1];
+				ws[at] = ws[at - 1];
 				at--;
 			}
 			xs[at] = x;
@@ -168,8 +156,8 @@ function span_fill(px: Pixels, w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: B
 	const keep: Byte = 255 - alpha;
 	for (let x: i64 = x0; x < x1; x++) {
 		const i: i64 = 4 * (y * w + x);
-		let ch: i64 = 0;
-		for (const d of px.px.slice(i, i + 4)) {
+		for (let ch: i64 = 0; ch < 4; ch++) {
+			const d: Byte = px.px[i + ch];
 			const s: Byte = ch === 0 ? r : ch === 1 ? g : ch === 2 ? b : 255;
 			if (add === 1) {
 				const v: Byte = d + divTrunc(s * alpha + 127, 255);
@@ -177,7 +165,6 @@ function span_fill(px: Pixels, w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: B
 			} else {
 				px.px[i + ch] = divTrunc(s * alpha + d * keep + 127, 255);
 			}
-			ch++;
 		}
 	}
 	return px;
@@ -187,8 +174,8 @@ function span_fill(px: Pixels, w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: B
 function fill_polygon(p: Poly, w: i64, h: i64, px: Pixels): Pixels {
 	const edges: Sub[] = edge_setup(p.pts);
 	if (edges.length === 0) return px;
-	let top: Sub = at_i64(edges, 1);
-	let bottom: Sub = top + at_i64(edges, 3);
+	let top: Sub = edges[1];
+	let bottom: Sub = top + edges[3];
 	let field: i64 = 0;
 	let et: Sub = 0;
 	for (const v of edges) {
@@ -218,7 +205,7 @@ function fill_polygon(p: Poly, w: i64, h: i64, px: Pixels): Pixels {
 		let from: Sub = 0;
 		for (const x of cr.xs) {
 			if (c > 0 && winding !== 0) out = span_fill(out, w, y, from, x, r, g, b, alpha, p.add);
-			winding += at_i32(cr.ws, c);
+			winding += cr.ws[c];
 			from = x;
 			c++;
 		}

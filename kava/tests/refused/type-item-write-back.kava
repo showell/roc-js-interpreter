@@ -1,4 +1,4 @@
-// refused: type: `items[i] * k` has no known type (`items[i]` is an item read, which may be `undefined`), and the number[]'s item is number: loop `for (const item of items)`, where each item has its type, counting the index beside it to write an item back: `let i: i64 = 0; for (const item of items) { items[i] = ...; i++; }`
+// refused: type: `items[i] * k` has no known type (`items[i]` is an item read at `i`, which has no known type), and the number[]'s item is number: an index is a whole number, and a read outside the array traps: type the index `i32` where it is declared, or convert it: `toI32(...)`
 function scale(items: number[], k: number): number[] {
   for (let i = 0; i < items.length; i++) items[i] = items[i] * k;
   return items;

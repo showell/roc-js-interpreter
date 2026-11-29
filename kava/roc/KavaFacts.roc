@@ -6,7 +6,8 @@
 ##
 ## A message's text is checked mode's (`KavaTyping.helpers`): `kava: i32
 ## overflow: <what> (<file>, line <n>)`, `kava: i32 remainder by zero: ...`,
-## `kava: i64 division by zero: ...`, and a conversion's `kava: toI32 of
+## `kava: i64 division by zero: ...`, an item read's `kava: item read outside
+## the array: xs[i] (<file>, line <n>)`, and a conversion's `kava: toI32 of
 ## <value> traps: no i32 holds it (<file>, line <n>)`, whose value is only
 ## known as the program runs, so it comes as the text before it and the
 ## text after. `<what>` is the expression's own text on one line, the span
@@ -105,6 +106,13 @@ KavaFacts :: [].{
 			Absolute => {
 				close_index = KavaState.past_closing(reader, index) - 1
 				{ ..blank, overflow: message("overflow", said(index - 3, close_index)) }
+			}
+			# Thrown as the read lands outside the array: `overflow` is the
+			# message past the range, as js-x86 reads it.
+			Indexed => {
+				close_index = KavaState.past_closing(reader, index) - 1
+				first = KavaTyping.object_start(reader, index)
+				{ ..blank, overflow: "kava: item read outside the array: ${said(first, close_index)} (${place})" }
 			}
 		}
 	}

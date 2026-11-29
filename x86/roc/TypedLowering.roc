@@ -1,7 +1,9 @@
 ## This module compiles what KavaScript's types make an integer's operations
 ## mean: an `i32`'s or an `i64`'s arithmetic traps past its type's range, an
 ## integer's `%` and `divTrunc` trap on a zero divisor, and a conversion
-## (`toI32`, `toI64`) traps on a value its type can't hold, each throwing
+## (`toI32`, `toI64`) traps on a value its type can't hold, an item read of a
+## typed array of scalars traps outside the array (`bounds_items`, the
+## index tested before the read), each throwing
 ## the Error checked mode throws, with its message word for word (kava's
 ## `KavaFacts`), so a `catch` sees what it sees under node.
 ##
@@ -41,6 +43,7 @@ import Assembly
 import Emit
 import LoweringBasics
 import Runtime
+import RuntimeBuilders
 import X86
 
 TypedLowering :: [].{
@@ -171,6 +174,22 @@ TypedLowering :: [].{
 					},
 				)
 				Ok({ ..lowered, statements: List.concat(zeroed, lowered.statements) })
+			}
+			# An item read's trap (kava's `Indexed`, which reaches the lowering
+			# as `Arithmetic`, its message in `overflow`): the index tested
+			# whole and below the array's length before the read.
+			(GetIndex(_), Arithmetic) => {
+				bounded = bounds_items(
+					site,
+					{
+						receiver: LoweringBasics.stack_place(site.code, depth - 2),
+						index: LoweringBasics.stack_place(site.code, depth - 1),
+						index_kind: LoweringBasics.kind_below(state, 0),
+						message: trap.overflow,
+						label: ok_label(site, "item"),
+					},
+				)
+				Ok({ ..lowered, statements: List.concat(bounded, lowered.statements) })
 			}
 			(Binary(_, _), Arithmetic) | (Unary(Negate, _), Arithmetic) => {
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
@@ -314,6 +333,7 @@ place_of = |instruction|
 		UpdateIndex(step) => Ok(step.at)
 		AppendLocal({ slot: _, at }) => Ok(at)
 		MissingName({ name: _, at }) => Ok(at)
+		GetIndex(at) => Ok(at)
 		_ => Err(NoPlace)
 	}
 
@@ -426,6 +446,47 @@ zero_items = |site, { place, kind, message, label }| {
 		]
 	}
 	tested.concat(thrown_items(site, { message, label }))
+}
+
+## The statements that throw `message` unless the index at `place`, of
+## `index_kind`, is a whole number below the length of the array at
+## `receiver` (kava's types prove it an array; its record's first 8 bytes
+## are its length). A negative index is a huge unsigned, past every length.
+bounds_items : LoweringBasics.Site,
+{
+	receiver : X86.Mem,
+	index : X86.Mem,
+	index_kind : LoweringBasics.Kind,
+	message : Str,
+	label : Str,
+} -> List(Assembly.Statement)
+bounds_items = |site, { receiver, index, index_kind, message, label }| {
+	fail = "${label}_fail"
+	loaded =
+		if LoweringBasics.is_integer(index_kind) {
+			[Emit.load(Rcx, index)]
+		} else {
+			[
+				Instruction(MovsdLoad({ to: Xmm0, from: index })),
+				Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
+				Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
+				Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+				Emit.jcc(P, fail),
+				Emit.jcc(Ne, fail),
+			]
+		}
+	[
+		loaded,
+		[Emit.load(Rdi, receiver)],
+		RuntimeBuilders.unboxed_items(Rdi),
+		[
+			Emit.load(Rdx, Emit.mem(Rdi, 0)),
+			Emit.cmp(Rcx, Rdx),
+			Emit.jcc(B, label),
+			Emit.mark(fail),
+		],
+		thrown_items(site, { message, label }),
+	].join()
 }
 
 ## The throw of `message`, then `label`, where the test's way on lands.
