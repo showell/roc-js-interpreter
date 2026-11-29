@@ -301,7 +301,8 @@ keyed_of = |bytes| {
 ## The field a mark's bytes spell.
 mark_field : List(U8) -> Objects.Field
 mark_field = |mark| {
-	inner = Str.from_utf8(mark.drop_first(1).drop_last(1)) ?? crash "Objects.mark_field: a shape is names and marks"
+	inside = mark.drop_first(1).drop_last(1)
+	inner = Str.from_utf8(inside) ?? crash "Objects.mark_field: names and marks"
 	match mark.first() {
 		Ok('n') => Number
 		Ok('b') => Boolean
@@ -450,11 +451,13 @@ grow_instructions = |allocate| {
 		])
 }
 
-# The tag is Boxing's, 0xFFFC in the top 16 bits, and `false_bits` its.
+## The tag is Boxing's, 0xFFFC in the top 16 bits.
 expect Objects.tag_bits.to_u64_wrap() == 0xFFFC000000000000
+
+## `false_bits` is Boxing's `false`: the tag 0xFFF9 and the payload 2.
 expect false_bits.to_u64_wrap() == 0xFFF9000000000002
 
-# A shape's text and its fields, a nested object's shape among them.
+## A shape's text and its fields, a nested object's shape among them.
 expect {
 	inner = Objects.shape_with("", { key: "x", field: Number })
 	shape = Objects.shape_with(
@@ -468,7 +471,7 @@ expect {
 	]
 }
 
-# A key's entry is its place in the shape; a key not there is missing.
+## A key's entry is its place in the shape; a key not there is missing.
 expect {
 	shape = "a:n,b:{c:[n],d:t},e:[{x:n,y:[t]}]"
 	Objects.field_of(shape, "e") == Ok({
@@ -477,16 +480,23 @@ expect {
 	}) and Objects.field_of(shape, "c") == Err(Missing)
 }
 
-# A field's mark reads back as the field.
+## A field's mark reads back as the field.
 expect {
-	fields = [Number, Boolean, Text, Array("n"), Array("[{a:t}]"), Object("p:[b]")]
+	fields = [
+		Number,
+		Boolean,
+		Text,
+		Array("n"),
+		Array("[{a:t}]"),
+		Object("p:[b]"),
+	]
 	fields.map(|field| Objects.field_of_mark(Objects.mark_of(field))) == fields
 }
 
-# The entries are full at 4 keys, then 8, 16 and so on.
+## The entries are full at 4 keys, then 8, 16 and so on.
 expect [3, 4, 5, 8, 12, 16, 32].map(is_full) == [False, True, False, True, False, True, True]
 
-# A key is a name.
+## A key is a name.
 expect [
 	Objects.is_name("num_vars"),
 	Objects.is_name("$x1"),

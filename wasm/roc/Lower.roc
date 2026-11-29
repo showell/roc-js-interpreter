@@ -148,6 +148,10 @@ Holds : [
 ## signatures are.
 Hint : { site : Str, mark : Str }
 
+## Every code's signature and the hints of the empty array literals, as
+## `signatures_of` gathers them.
+Gathered : { signatures : List(Signature), hints : List(Hint) }
+
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
 State : {
@@ -334,7 +338,13 @@ program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
-	unknown = { constants: constants.places, routines, heap, top_constants: [], hints: [] }
+	unknown = {
+		constants: constants.places,
+		routines,
+		heap,
+		top_constants: [],
+		hints: [],
+	}
 	top_constants = top_constants_of(program, unknown)
 	classless(program)?
 	gathered = signatures_of(program, { ..unknown, top_constants })?
@@ -345,7 +355,11 @@ program_module = |program| {
 			result: resolved_kind(each.result, hints),
 		},
 	)
-	shared = { ..unknown, top_constants: resolved_constants(top_constants, hints), hints }
+	shared = {
+		..unknown,
+		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
+		hints,
+	}
 	constant_globals = shared.top_constants.keep_oks(
 		|each|
 			match each.read_as {
@@ -528,22 +542,17 @@ Shared : {
 ## A kind with every pending mark in it put as its hint's.
 resolved_kind : Kind, List(Hint) -> Kind
 resolved_kind = |kind, hints| match kind {
-	Array(items) => Array(Arrays.resolved(items, hints))
-	Object(shape) => Object(Arrays.resolved(shape, hints))
+	Array(items) => Array(Arrays.marks_resolved(items, hints))
+	Object(shape) => Object(Arrays.marks_resolved(shape, hints))
 	_ => kind
 }
-
-## The top-level constants with their kinds resolved.
-resolved_constants : List(TopConstant), List(Hint) -> List(TopConstant)
-resolved_constants = |constants, hints|
-	constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) })
 
 ## The hints gathered, with an array of numbers for every empty literal no
 ## push or store names, each mark resolved by the others: an array of
 ## arrays' mark names its inner literal's site until then.
 settled_hints : Bytecode.Program, List(Hint) -> List(Hint)
-settled_hints = |program, found| {
-	var $hints = found
+settled_hints = |program, gathered_hints| {
+	var $hints = gathered_hints
 	for index in 0..<program.codes.len() {
 		ops = item_at(program.codes, index).ops
 		for at in 0..<ops.len() {
@@ -560,7 +569,7 @@ settled_hints = |program, found| {
 	}
 	for _ in 0..<($hints.len() + 1) {
 		now = $hints
-		$hints = now.map(|each| { ..each, mark: Arrays.resolved(each.mark, now) })
+		$hints = now.map(|each| { ..each, mark: Arrays.marks_resolved(each.mark, now) })
 	}
 	$hints
 }
@@ -568,12 +577,13 @@ settled_hints = |program, found| {
 ## The hints a code's pushes and stores onto an empty literal's array give,
 ## added to those found: the mark of what is put in, the first that isn't
 ## a number's winning, as a signature's kind does.
-found_hints : Context, { states : States, earlier : List(Hint) } -> List(Hint)
-found_hints = |context, { states, earlier }| {
-	var $found = earlier
+found_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
+found_hints = |context, { states, earlier_hints }| {
+	var $found = earlier_hints
 	for at in 0..<states.len() {
 		put = match (item_at(states, at), item_at(context.code.ops, at)) {
-			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 => state.kinds.take_last(3)
+			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
+				state.kinds.take_last(3)
 			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
 			_ => []
 		}
@@ -584,7 +594,8 @@ found_hints = |context, { states, earlier }| {
 						mark = Objects.mark_of(field)
 						match $found.find_first(|each| each.site == items) {
 							Ok(had) if had.mark == Arrays.numbers_mark and mark != had.mark => {
-								$found = $found.drop_if(|each| each.site == items).append({ site: items, mark })
+								others = $found.drop_if(|each| each.site == items)
+								$found = others.append({ site: items, mark })
 							}
 							Ok(_) => {}
 							Err(_) => {
@@ -829,7 +840,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 ## array literals (`found_hints`) are gathered beside them, an array's kind
 ## naming its literal's site while they are, so a kind stays the same from
 ## pass to pass as its literal's items are found.
-signatures_of : Bytecode.Program, Shared -> Try({ signatures : List(Signature), hints : List(Hint) }, Str)
+signatures_of : Bytecode.Program, Shared -> Try(Gathered, Str)
 signatures_of = |program, shared| {
 	first = program.codes.map(
 		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
@@ -859,7 +870,10 @@ signatures_of = |program, shared| {
 								context,
 								{ index, states, earlier_finds: $found },
 							)?
-							$found_hints = found_hints(context, { states, earlier: $found_hints })
+							$found_hints = found_hints(
+								context,
+								{ states, earlier_hints: $found_hints },
+							)
 						}
 						Err(_) => {}
 					}
@@ -1258,8 +1272,18 @@ successors = |context, { at, state }| {
 				Err("a jump before the code's start")
 			}
 		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
-			branch_successors(context, low, { instruction, at, count, state })
-		IterNext({ exit, .. }) => branch_successors(context, low, { instruction, at, count: exit, state })
+			branch_successors(context, { low, instruction, at, count, state })
+		IterNext({ exit, .. }) =>
+			branch_successors(
+				context,
+				{
+					low,
+					instruction,
+					at,
+					count: exit,
+					state,
+				},
+			)
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -1275,15 +1299,15 @@ successors = |context, { at, state }| {
 ## A conditional jump's two ways: the place `count` past it, with the
 ## kinds the jump keeps, and the next place, with those that fall through.
 branch_successors : Context,
-Low,
 {
+	low : Low,
 	instruction : Bytecode.Op,
 	at : U64,
 	count : U64,
 	state : State,
 } -> Try(List({ to : U64, state : State }), Str)
-branch_successors = |context, low, { instruction, at, count, state }| {
-	jumped = jump_lowered(context, low, instruction)?
+branch_successors = |context, { low, instruction, at, count, state }| {
+	jumped = jump_lowered(context, { low, instruction })?
 	Ok([
 		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
 		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
@@ -1332,8 +1356,7 @@ body_instructions = |context, { states, items, layout }| {
 				}
 				jumped = jump_lowered(
 					context,
-					low,
-					item_at(context.code.ops, at),
+					{ low, instruction: item_at(context.code.ops, at) },
 				).map_err(|why| { at, why })?
 				$low = jumped.low
 				$running = False
@@ -2154,8 +2177,10 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			_ => Err("the method `${name}`")
 		}
 	CallMethod({ name, site }) =>
-		if name == "push" {
-			push_lowered(context, { low, count: site.count })
+		if name == "push" and site.count == 1 {
+			item_put(context, { low, place: AtEnd })
+		} else if name == "push" {
+			Err("a `push` of ${site.count.to_str()} items")
 		} else if is_math_call(low, site.count) {
 			math_lowered(low, { name, count: site.count })
 		} else {
@@ -2218,7 +2243,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	MakeArray(count) => array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
 	GetIndex(_) => item_read(context, low)
-	SetIndex(_) => item_written(context, low)
+	SetIndex(_) => item_put(context, { low, place: AtIndex })
 	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
 	# A `for ... of` walks an array as it is.
@@ -2302,7 +2327,12 @@ call_declaration = |context, { low, count }| {
 ## An array literal of `count` items of one kind: the array made, each
 ## item stored in its place, through the scratch `i64`. An empty literal's
 ## items are its hint's, or pending while there is none.
-array_made : Context, { low : Low, count : U64, at : U64 } -> Try(Low, Str)
+array_made : Context,
+{
+	low : Low,
+	count : U64,
+	at : U64,
+} -> Try(Low, Str)
 array_made = |context, { low, count, at }| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
@@ -2333,11 +2363,12 @@ array_made = |context, { low, count, at }| {
 			)?
 			# While the kinds are gathered, an empty literal among the items
 			# takes the others' mark.
-			chosen = marks.find_first(|each| !Arrays.is_pending(each)) ?? (marks.first() ?? Arrays.numbers_mark)
+			known = marks.find_first(|each| !Arrays.is_pending(each))
+			chosen = known ?? (marks.first() ?? Arrays.numbers_mark)
 			for i in 0..<marks.len() {
 				each_mark = item_at(marks, i)
-				pending = context.gathering and (Arrays.is_pending(each_mark) or Arrays.is_pending(chosen))
-				if each_mark != chosen and !pending {
+				pending = Arrays.is_pending(each_mark) or Arrays.is_pending(chosen)
+				if each_mark != chosen and !(context.gathering and pending) {
 					other = item_at(items, i)
 					return Err("an array literal of ${kind_said(kind)} and ${kind_said(other)}")
 				}
@@ -2350,26 +2381,20 @@ array_made = |context, { low, count, at }| {
 		routine(Arrays.new_routine),
 		LocalSet(ready.texts),
 	])
-	var $out = if count > 0 and mark != Arrays.numbers_mark {
-		made.concat(Arrays.values_kind_instructions(ready.texts))
-	} else {
-		made
+	var $item_codes = []
+	for depth in base..<size {
+		$item_codes = $item_codes.append(read_instructions(ready, depth))
 	}
-	for i in 0..<count {
-		$out = $out.concat(
-			Arrays.literal_item_instructions({
-				array: ready.texts,
-				index: i,
-				mark,
-				item: read_instructions(ready, base + i),
-				kind_kept: ready.routines + Strings.routines_count + Arrays.kind_kept_routine,
-			}),
-		)
-	}
+	stored = Arrays.literal_instructions({
+		array: ready.texts,
+		mark,
+		items: $item_codes,
+		kind_kept: ready.routines + Strings.routines_count + Arrays.kind_kept_routine,
+	})
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
-		out: $out,
+		out: made.concat(stored),
 	}
 	Ok(push(rest, { kind: Array(mark), instructions: [LocalGet(ready.texts)] }))
 }
@@ -2378,7 +2403,7 @@ array_made = |context, { low, count, at }| {
 ## push or store has named yet.
 item_kind : Context, Str -> Try(Kind, Str)
 item_kind = |context, items| {
-	mark = Arrays.resolved(items, context.hints)
+	mark = Arrays.marks_resolved(items, context.hints)
 	if mark.starts_with("?") {
 		Err("an item of an array nothing is put in")
 	} else {
@@ -2392,7 +2417,8 @@ item_fits : Context, { items : Str, given : Kind } -> Try({}, Str)
 item_fits = |context, { items, given }| {
 	field = field_of_kind(given).map_err(|_| "an array's item that is ${kind_said(given)}")?
 	mark = Objects.mark_of(field)
-	if mark == items or (context.gathering and (Arrays.is_pending(items) or Arrays.is_pending(mark))) {
+	pending = Arrays.is_pending(items) or Arrays.is_pending(mark)
+	if mark == items or (context.gathering and pending) {
 		Ok({})
 	} else {
 		match item_kind(context, items) {
@@ -2414,10 +2440,13 @@ items_said = |kind| match kind {
 	_ => "objects"
 }
 
-## The routine of an array's `number` for its items' mark, by function
-## index.
-array_routine : Low, U64 -> Wasm.Instruction
-array_routine = |low, number| Call(low.routines + Strings.routines_count + number)
+## The call of the array routine that does what the numbers' routine
+## `number` does, for an array of these items.
+array_routine : Low, { mark : Str, number : U64 } -> Wasm.Instruction
+array_routine = |low, chosen| {
+	first = low.routines + Strings.routines_count
+	Call(first + Arrays.routine_of(chosen))
+}
 
 ## `a[i]` of the array and index on top: the item as its kind's wasm value.
 item_read : Context, Low -> Try(Low, Str)
@@ -2426,7 +2455,8 @@ item_read = |context, low| {
 	match taken.kinds {
 		[Array(items), Number] => {
 			kind = item_kind(context, items)?
-			code = [array_routine(low, Arrays.item_routine_of(items))].concat(Arrays.unboxed_instructions(items))
+			read = array_routine(low, { mark: items, number: Arrays.item_routine })
+			code = [read].concat(Arrays.unboxed_instructions(items))
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
 		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
@@ -2435,21 +2465,33 @@ item_read = |context, low| {
 	}
 }
 
-## `a[i] = x` of the array, index and value on top: `x` stored, and left.
-item_written : Context, Low -> Try(Low, Str)
-item_written = |context, low| {
+## `a[i] = x` (`AtIndex`: the array, the index and `x` on top; `x` stored
+## and left) or `a.push(x)` (`AtEnd`: the array, its `push` and `x`; the
+## new length left), `x` of the array's items' kind.
+item_put : Context, { low : Low, place : [AtIndex, AtEnd] } -> Try(Low, Str)
+item_put = |context, { low, place }| {
 	taken = operands(low, 3)
-	match taken.kinds {
-		[Array(items), Number, given] => {
+	(items, given) = match (place, taken.kinds) {
+		(AtIndex, [Array(found), Number, kind]) => (found, kind)
+		(AtIndex, [Array(_), other, _]) =>
+			return Err("an array's index that is ${kind_said(other)}")
+		(AtIndex, [other, _, _]) => return Err("an index `[...]` of ${kind_said(other)}")
+		(AtEnd, [Array(found), ArrayPush, kind]) => (found, kind)
+		_ => return Err("the method `push` of a value but an array")
+	}
+	boxed = Arrays.boxed_instructions(items)
+	match place {
+		AtIndex => {
 			item_fits(context, { items, given })?
-			code = Arrays.boxed_instructions(items)
-				.append(array_routine(low, Arrays.store_routine_of(items)))
-				.concat(Arrays.unboxed_instructions(items))
+			store = array_routine(low, { mark: items, number: Arrays.store_routine })
+			code = boxed.append(store).concat(Arrays.unboxed_instructions(items))
 			Ok(push(taken.low, { kind: given, instructions: code }))
 		}
-		[Array(_), other, _] => Err("an array's index that is ${kind_said(other)}")
-		[other, _, _] => Err("an index `[...]` of ${kind_said(other)}")
-		_ => crash "Lower.item_written: three operands"
+		AtEnd => {
+			item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
+			appended = array_routine(low, { mark: items, number: Arrays.push_routine })
+			Ok(push(taken.low, { kind: Number, instructions: boxed.append(appended) }))
+		}
 	}
 }
 
@@ -2479,23 +2521,6 @@ math_lowered = |low, { name, count }| {
 	code = Math.instructions(name, count)?
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
 	Ok(push(rest, { kind: Number, instructions: code }))
-}
-
-## An array's `push` of one item of its items' kind: its new length.
-push_lowered : Context, { low : Low, count : U64 } -> Try(Low, Str)
-push_lowered = |context, { low, count }| {
-	if count != 1 {
-		return Err("a `push` of ${count.to_str()} items")
-	}
-	taken = operands(low, 3)
-	match taken.kinds {
-		[Array(items), ArrayPush, given] => {
-			item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
-			code = Arrays.boxed_instructions(items).append(array_routine(low, Arrays.push_routine_of(items)))
-			Ok(push(taken.low, { kind: Number, instructions: code }))
-		}
-		_ => Err("the method `push` of a value but an array")
-	}
 }
 
 ## The function index of an object routine (wasm/roc/Objects.roc), past the
@@ -2732,8 +2757,7 @@ log_values = |{ low, name, count }| {
 ## with every value set into its local first, and the kinds left on each
 ## way. A `Skip*` keeps its value on the way it jumps.
 jump_lowered : Context,
-Low,
-Bytecode.Op -> Try(
+{ low : Low, instruction : Bytecode.Op } -> Try(
 	{
 		low : Low,
 		taken_kinds : List(Kind),
@@ -2741,7 +2765,7 @@ Bytecode.Op -> Try(
 	},
 	Str,
 )
-jump_lowered = |context, low, instruction| {
+jump_lowered = |context, { low, instruction }| {
 	ready = spill(low)
 	kinds = ready.stack_entries.map(|entry| entry.kind)
 	size = kinds.len()
@@ -2842,10 +2866,10 @@ jump_lowered = |context, low, instruction| {
 	})
 }
 
-# A program of numbers compiles.
+## A program of numbers compiles.
 expect Lower.refusal_text("function f(n) { return n * 2; } console.log(f(21));") == "compiled"
 
-# Loops, `break` and `continue`, `&&`, `%` and `+=` compile.
+## Loops, `break` and `continue`, `&&`, `%` and `+=` compile.
 expect {
 	src = [
 		"let t = 0;",
@@ -2859,20 +2883,20 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# Strings compile: a literal, `+` with a number, `===`, `.length`, a test.
+## Strings compile: a literal, `+` with a number, `===`, `.length`, a test.
 expect {
 	src = "let s = \"a\" + 1; if (s === \"a1\") { if (s) console.log(s, s.length); }"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A variable holding a number and then a string is refused at the write.
+## A variable holding a number and then a string is refused at the write.
 expect {
 	said = Lower.refusal_text("let x = 1; x = \"a\"; console.log(x);")
 	said == "refused: a variable holding a number and a string (code 0, instruction 3)"
 }
 
-# A string's `<` of a string compiles; of a number, js-x86's analysis
-# refuses it first.
+## A string's `<` of a string compiles; of a number, js-x86's analysis
+## refuses it first.
 expect {
 	said = Lower.refusal_text("console.log(\"a\" < 1 ? 1 : 2);")
 	compiled = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
@@ -2880,16 +2904,16 @@ expect {
 	said == "refused: the program, instruction 4: ${wanted}" and compiled == "compiled"
 }
 
-# A string passed to a function, returned and made in a template literal
-# with a number, a boolean and a string in it compiles.
+## A string passed to a function, returned and made in a template literal
+## with a number, a boolean and a string in it compiles.
 expect {
 	src = "function f(s, n) { return `\${s}:\${n}\${n > 1} \${s}`; } console.log(f(\"a\", 2));"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A program has the runtime's 29 routines after its codes (the strings'
-# 8, the arrays' 8, the objects' 2 and the printing's 11), a memory
-# exported, and a string's constants in a data segment from address 8.
+## A program has the runtime's 29 routines after its codes (the strings'
+## 8, the arrays' 8, the objects' 2 and the printing's 11), a memory
+## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
@@ -2897,8 +2921,8 @@ expect {
 	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
-# An object literal compiles, its fields read, written and stepped, and so
-# does an object passed to a function and returned.
+## An object literal compiles, its fields read, written and stepped, and so
+## does an object passed to a function and returned.
 expect {
 	src = [
 		"function f(o) { o.n += o.a.length; o.n++; return o; }",
@@ -2908,34 +2932,34 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A key the literal didn't write is refused where it is added.
+## A key the literal didn't write is refused where it is added.
 expect {
 	said = Lower.refusal_text("const o = { a: 1 }; o.b = 2; console.log(o.a);")
 	said.starts_with("refused: the key `b` added to an object after its literal (code 0, ")
 }
 
-# A function that reads a top-level variable nothing changes compiles.
+## A function that reads a top-level variable nothing changes compiles.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f());"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A function that changes a top-level variable is refused at the write.
+## A function that changes a top-level variable is refused at the write.
 expect {
 	src = "let k = 1; function f() { k = k + 1; return k; } console.log(f());"
 	said = Lower.refusal_text(src)
 	said.starts_with("refused: a variable a closure captures (code 0, ")
 }
 
-# A top-level variable set again after a call is no constant, and a
-# function reading it is refused.
+## A top-level variable set again after a call is no constant, and a
+## function reading it is refused.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f()); k = 2; console.log(f());"
 	Lower.refusal_text(src) == "refused: a variable a closure captures (code 0, instruction 0)"
 }
 
-# A literal constant is a constant in the function that reads it, and a
-# computed one a wasm global the program's own code sets.
+## A literal constant is a constant in the function that reads it, and a
+## computed one a wasm global the program's own code sets.
 expect {
 	src = "const A = 4; const B = A * 2; function f() { return A + B; } console.log(f());"
 	made = Lower.module_of(src) ?? crash "a module"
@@ -2951,7 +2975,7 @@ expect {
 	made.globals.len() == 2 and reads.len() == 2
 }
 
-# Math's floor, min and fround compile; its `random` is refused by name.
+## Math's floor, min and fround compile; its `random` is refused by name.
 expect {
 	src = "console.log(Math.floor(2.5), Math.min(1, 2, 3), Math.fround(0.1));"
 	random = Lower.refusal_text("console.log(Math.random());")
@@ -2959,15 +2983,15 @@ expect {
 	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
-# `undefined` held in a variable, here a declaration's with no value, is
-# refused at the write.
+## `undefined` held in a variable, here a declaration's with no value, is
+## refused at the write.
 expect {
 	said = Lower.refusal_text("let t; console.log(t);")
 	said == "refused: a variable holding undefined (code 0, instruction 1)"
 }
 
-# An array of numbers passed to a function compiles, and so does a
-# function with no `return`, whose call answers `undefined`.
+## An array of numbers passed to a function compiles, and so does a
+## function with no `return`, whose call answers `undefined`.
 expect {
 	src = [
 		"function f(a) { a.push(a.length); }",
@@ -2977,14 +3001,14 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A number and a string in one array literal are refused.
+## A number and a string in one array literal are refused.
 expect {
 	said = Lower.refusal_text("const a = [1, \"b\"]; console.log(a.length);")
 	said.starts_with("refused: an array literal of a number and a string (code 0, ")
 }
 
-# An empty array's items are what its pushes put in: objects of one shape
-# made in a function, read back through a parameter as that shape.
+## An empty array's items are what its pushes put in: objects of one shape
+## made in a function, read back through a parameter as that shape.
 expect {
 	src = [
 		"function p(x) { return { x: x, y: [x] }; }",
@@ -2995,13 +3019,13 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# An object pushed onto an array of numbers is refused at the push.
+## An object pushed onto an array of numbers is refused at the push.
 expect {
 	said = Lower.refusal_text("const a = [1]; a.push({ x: 1 }); console.log(a.length);")
 	said.starts_with("refused: a `push`: an array of numbers given an object (code 0, ")
 }
 
-# A boolean compiles held in a variable, passed, returned and printed.
+## A boolean compiles held in a variable, passed, returned and printed.
 expect {
 	src = [
 		"function not(b) { return !b; }",
@@ -3012,16 +3036,16 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A variable holding a boolean and then a number is refused at the write.
+## A variable holding a boolean and then a number is refused at the write.
 expect {
 	said = Lower.refusal_text("let b = 1 < 2; b = 3; console.log(b);")
 	said.starts_with("refused: a variable holding a number and a boolean (code 0, ")
 }
 
-# The module for `console.log(-0)`: WASI's one import, main as function 1,
-# its body the constant, its negation set into depth 2's local and read
-# back for the runtime's print_number, function 2 + 18 + 1; one memory, and the
-# runtime's area its one data segment.
+## The module for `console.log(-0)`: WASI's one import, main as function 1,
+## its body the constant, its negation set into depth 2's local and read
+## back for the runtime's print_number, function 2 + 18 + 1; one memory, and the
+## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
 	main = made.functions.first() ?? crash "a function"

@@ -19,7 +19,8 @@
 ## to Numbers (`kind_kept`), the header's byte 6, one byte stored. An array
 ## of values (Heap.roc's kind 2, Array) is one whose items are strings,
 ## booleans, arrays or objects, NaN-boxed as Boxing boxes every value; its
-## routines are `value_item`, `value_store` and `value_push`, and every store
+## routines are `value_item_routine`, `value_store_routine` and
+## `value_push_routine`, and every store
 ## of an item sets its kind to Values, as js-x86's first store of a value
 ## that isn't a number does. An empty literal starts as Int32, as js-x86's.
 ##
@@ -74,17 +75,18 @@ Arrays :: [].{
 	push_routine : U64
 	push_routine = 4
 
-	## `value_item(array, index)`: `item`'s, the item a boxed `i64`.
+	## `value_item_routine(array, index)`: `item_routine`'s, the item a
+	## boxed `i64`.
 	value_item_routine : U64
 	value_item_routine = 5
 
-	## `value_store(array, index, x)`: `store`'s, `x` a boxed `i64`, the kind
-	## set to Values.
+	## `value_store_routine(array, index, x)`: `store_routine`'s, `x` a boxed
+	## `i64`, the kind set to Values.
 	value_store_routine : U64
 	value_store_routine = 6
 
-	## `value_push(array, x)`: `push`'s, `x` a boxed `i64`, the kind set to
-	## Values.
+	## `value_push_routine(array, x)`: `push_routine`'s, `x` a boxed `i64`,
+	## the kind set to Values.
 	value_push_routine : U64
 	value_push_routine = 7
 
@@ -109,37 +111,24 @@ Arrays :: [].{
 
 	## A text (a mark or a shape) with each pending mark a hint names put
 	## as the hint's mark.
-	resolved : Str, List({ site : Str, mark : Str }) -> Str
-	resolved = |text, hints| {
+	marks_resolved : Str, List({ site : Str, mark : Str }) -> Str
+	marks_resolved = |text, hints| {
 		if !Arrays.is_pending(text) {
 			return text
 		}
 		hints.fold(text, |made, hint| Str.join_with(made.split_on(hint.site), hint.mark))
 	}
 
-	## `item`'s routine for an array of these items.
-	item_routine_of : Str -> U64
-	item_routine_of = |mark| if mark == Arrays.numbers_mark {
-		Arrays.item_routine
-	} else {
-		Arrays.value_item_routine
-	}
-
-	## `store`'s routine for an array of these items.
-	store_routine_of : Str -> U64
-	store_routine_of = |mark| if mark == Arrays.numbers_mark {
-		Arrays.store_routine
-	} else {
-		Arrays.value_store_routine
-	}
-
-	## `push`'s routine for an array of these items.
-	push_routine_of : Str -> U64
-	push_routine_of = |mark| if mark == Arrays.numbers_mark {
-		Arrays.push_routine
-	} else {
-		Arrays.value_push_routine
-	}
+	## The routine for an array of these items that does what the numbers'
+	## routine `number` does (`item_routine`, `store_routine` or
+	## `push_routine`): that one for numbers, its value twin for any other.
+	routine_of : { mark : Str, number : U64 } -> U64
+	routine_of = |{ mark, number }|
+		if mark == Arrays.numbers_mark {
+			number
+		} else {
+			number + Arrays.value_item_routine - Arrays.item_routine
+		}
 
 	## The code that makes the wasm value an item of this mark has (`b` an
 	## `i32`, any other but a number an `i64`) its boxed `i64`, Boxing's.
@@ -168,38 +157,37 @@ Arrays :: [].{
 		[I64Load(Arrays.item_place)].concat(Arrays.unboxed_instructions(mark))
 	}
 
-	## The code that stores a literal's item `index`, its wasm value made by
-	## `item`, in the new array in local `array`: a number's kind kept, a
-	## value's boxed bits.
-	literal_item_instructions : {
+	## The code that stores a literal's items, each's wasm value made by its
+	## code in `items`, in the new array in local `array`: a number's kind
+	## kept, a value's boxed bits, the kind of an array of values set to
+	## Values first.
+	literal_instructions : {
 		array : U64,
-		index : U64,
 		mark : Str,
-		item : List(Wasm.Instruction),
+		items : List(List(Wasm.Instruction)),
 		kind_kept : U64,
 	} -> List(Wasm.Instruction)
-	literal_item_instructions = |{ array, index, mark, item, kind_kept }| {
+	literal_instructions = |{ array, mark, items, kind_kept }| {
 		record = [LocalGet(array), I32WrapI64]
-		place = { align: 3, offset: 24 + 8 * index }
-		if mark == Arrays.numbers_mark {
-			record
-				.concat(item)
-				.append(Call(kind_kept))
-				.concat(record)
-				.concat(item)
-				.append(F64Store(place))
+		numbers = mark == Arrays.numbers_mark
+		var $out = if numbers or items.is_empty() {
+			[]
 		} else {
-			record
-				.concat(item)
-				.concat(Arrays.boxed_instructions(mark))
-				.append(I64Store(place))
+			record.concat(values_kind_instructions)
 		}
+		for index in 0..<items.len() {
+			item_code = items.get(index) ?? []
+			place = { align: 3, offset: 24 + 8 * index }
+			value = record.concat(item_code)
+			stored = if numbers {
+				value.append(Call(kind_kept)).concat(value).append(F64Store(place))
+			} else {
+				value.concat(Arrays.boxed_instructions(mark)).append(I64Store(place))
+			}
+			$out = $out.concat(stored)
+		}
+		$out
 	}
-
-	## The code that sets a new array's kind to Values, in local `array`, for
-	## a literal of values with an item.
-	values_kind_instructions : U64 -> List(Wasm.Instruction)
-	values_kind_instructions = |array| [LocalGet(array), I32WrapI64].concat(values_kind_set)
 
 	## `false_bits`, Boxing's: the tag 0xFFF9 and the payload 2 (true's is
 	## 3).
@@ -236,8 +224,14 @@ Arrays :: [].{
 		kind_kept = first + Arrays.kind_kept_routine
 		push = first + Arrays.push_routine
 		value_push = first + Arrays.value_push_routine
-		numbers_kept = |record, x| [LocalGet(record), LocalGet(x), Call(kind_kept)]
-		values_kept = |record, _| [LocalGet(record)].concat(values_kind_set)
+		numbers_kept = |record, x| [
+			LocalGet(record),
+			LocalGet(x),
+			Call(kind_kept),
+		]
+		numbers_stored = F64Store(Arrays.item_place)
+		values_stored = I64Store(Arrays.item_place)
+		values_kept = |record, _| [LocalGet(record)].concat(values_kind_instructions)
 		[
 			{
 				signature: { parameters: [I32], results: [I64] },
@@ -252,32 +246,51 @@ Arrays :: [].{
 			{
 				signature: { parameters: [I64, F64], results: [F64] },
 				locals: [I32],
-				instructions: item_instructions,
+				instructions: reading_instructions({ shift: 3, load: F64Load(Arrays.item_place) }),
 			},
 			{
 				signature: { parameters: [I64, F64, F64], results: [F64] },
 				locals: [I32],
-				instructions: storing_instructions({ kept: numbers_kept, store: F64Store(Arrays.item_place), push }),
+				instructions: storing_instructions({
+					kept: numbers_kept,
+					store: numbers_stored,
+					push,
+				}),
 			},
 			{
 				signature: { parameters: [I64, F64], results: [F64] },
 				locals: [I32, I32, I32, I32, I32],
-				instructions: appending_instructions({ kept: numbers_kept, store: F64Store(Arrays.item_place), allocate }),
+				instructions: appending_instructions({
+					kept: numbers_kept,
+					store: numbers_stored,
+					allocate,
+				}),
 			},
 			{
 				signature: { parameters: [I64, F64], results: [I64] },
 				locals: [I32],
-				instructions: value_item_instructions,
+				instructions: reading_instructions({
+					shift: value_shift,
+					load: I64Load(Arrays.item_place),
+				}),
 			},
 			{
 				signature: { parameters: [I64, F64, I64], results: [I64] },
 				locals: [I32],
-				instructions: storing_instructions({ kept: values_kept, store: I64Store(Arrays.item_place), push: value_push }),
+				instructions: storing_instructions({
+					kept: values_kept,
+					store: values_stored,
+					push: value_push,
+				}),
 			},
 			{
 				signature: { parameters: [I64, I64], results: [F64] },
 				locals: [I32, I32, I32, I32, I32],
-				instructions: appending_instructions({ kept: values_kept, store: I64Store(Arrays.item_place), allocate }),
+				instructions: appending_instructions({
+					kept: values_kept,
+					store: values_stored,
+					allocate,
+				}),
 			},
 		]
 	}
@@ -306,8 +319,8 @@ value_shift = 3
 
 ## The code that sets the kind of the record whose address is on the stack
 ## to Values, its header's byte 6.
-values_kind_set : List(Wasm.Instruction)
-values_kind_set = [
+values_kind_instructions : List(Wasm.Instruction)
+values_kind_instructions = [
 	I32Const(2),
 	I32Sub,
 	I32Const(values_code),
@@ -320,38 +333,20 @@ record_word = |offset| { align: 3, offset }
 
 ## The code that leaves the address of item `index` (an `f64` known to be a
 ## whole number below 2^32 in its local) of the record in `record`.
-item_address_instructions : { record : U64, index : U64 } -> List(Wasm.Instruction)
-item_address_instructions = |{ record, index }| [
+item_address_instructions : {
+	record : U64,
+	index : U64,
+	shift : I32,
+} -> List(Wasm.Instruction)
+item_address_instructions = |{ record, index, shift }| [
 	LocalGet(record),
 	I32Load(Arrays.items_place),
 	LocalGet(index),
 	I32TruncF64U,
-	I32Const(3),
+	I32Const(shift),
 	I32Shl,
 	I32Add,
 ]
-
-## `value_item(array, index)`: the trap unless the index is inside, then the
-## item's boxed bits, at `value_shift`'s stride.
-value_item_instructions : List(Wasm.Instruction)
-value_item_instructions = {
-	array = 0
-	index = 1
-	record = 2
-	[LocalGet(array), I32WrapI64, LocalSet(record)]
-		.concat(inside_instructions({ record, index }))
-		.concat([I32Eqz, If(Empty), Unreachable, End])
-		.concat([
-			LocalGet(record),
-			I32Load(Arrays.items_place),
-			LocalGet(index),
-			I32TruncF64U,
-			I32Const(value_shift),
-			I32Shl,
-			I32Add,
-			I64Load(Arrays.item_place),
-		])
-}
 
 ## The code that leaves 1 when the `f64` in `index` is a whole number, not
 ## below 0 and below the length of the record in `record`. NaN fails every
@@ -480,17 +475,19 @@ kind_kept_instructions = {
 		])
 }
 
-## `item(array, index)`: the trap unless the index is inside, then the item.
-item_instructions : List(Wasm.Instruction)
-item_instructions = {
+## `item(array, index)` and `value_item_routine`'s: the trap unless the
+## index is inside, then the item at the index shifted by `shift`, loaded by
+## `load`.
+reading_instructions : { shift : I32, load : Wasm.Instruction } -> List(Wasm.Instruction)
+reading_instructions = |{ shift, load }| {
 	array = 0
 	index = 1
 	record = 2
 	[LocalGet(array), I32WrapI64, LocalSet(record)]
 		.concat(inside_instructions({ record, index }))
 		.concat([I32Eqz, If(Empty), Unreachable, End])
-		.concat(item_address_instructions({ record, index }))
-		.append(F64Load(Arrays.item_place))
+		.concat(item_address_instructions({ record, index, shift }))
+		.append(load)
 }
 
 ## `store(array, index, x)`: inside, the kind kept (`kept`, given the
@@ -510,7 +507,7 @@ storing_instructions = |{ kept, store, push }| {
 		.concat(inside_instructions({ record, index }))
 		.append(If(Empty))
 		.concat(kept(record, x))
-		.concat(item_address_instructions({ record, index }))
+		.concat(item_address_instructions({ record, index, shift: 3 }))
 		.concat([
 			LocalGet(x),
 			store,
@@ -553,11 +550,7 @@ appending_instructions = |{ kept, store, allocate }| {
 	room = 4
 	asked = 5
 	items = 6
-	[
-		LocalGet(array),
-		I32WrapI64,
-		LocalSet(record),
-	]
+	[LocalGet(array), I32WrapI64, LocalSet(record)]
 		.concat(kept(record, x))
 		.concat([
 			LocalGet(record),
@@ -636,18 +629,60 @@ appending_instructions = |{ kept, store, allocate }| {
 		])
 }
 
-# The tag is Boxing's, 0xFFFB in the top 16 bits.
+## The tag is Boxing's, 0xFFFB in the top 16 bits.
 expect Arrays.tag_bits.to_u64_wrap() == 0xFFFB000000000000
 
-# An Int32Array's header bits: code 15 in the top 16.
+## An Int32Array's header bits: code 15 in the top 16.
 expect Arrays.header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
 
-# A pending mark is resolved by its hint, inside a shape too, and a mark
-# that starts as another's prefix is left.
+## A pending mark is resolved by its hint, inside a shape too, and a mark
+## that starts as another's prefix is left.
 expect {
 	hints = [{ site: Arrays.pending_mark({ code: 1, at: 2 }), mark: "{x:n}" }]
-	Arrays.resolved("p:[?1.2;],q:[?1.23;]", hints) == "p:[{x:n}],q:[?1.23;]"
+	Arrays.marks_resolved("p:[?1.2;],q:[?1.23;]", hints) == "p:[{x:n}],q:[?1.23;]"
 }
 
-# `routines_count` is the routines' count.
+## A literal of two booleans: the kind set to Values, then each item boxed
+## and stored at 24 and 32 past the record.
+expect {
+	made = Arrays.literal_instructions({
+		array: 7,
+		mark: "b",
+		items: [[I32Const(1)], [I32Const(0)]],
+		kind_kept: 0,
+	})
+	stores = made.keep_oks(
+		|each|
+			match each {
+				I64Store(place) => Ok(place.offset)
+				I32Store8(_) => Ok(0)
+				_ => Err(NoStore)
+			},
+	)
+	stores == [0, 24, 32]
+}
+
+## A `for ... of` loads a number's double and a boolean's low bit.
+expect {
+	number = Arrays.item_load_instructions(Arrays.numbers_mark)
+	boolean = Arrays.item_load_instructions("b")
+	loads_double = match number {
+		[F64Load(_)] => True
+		_ => False
+	}
+	unboxes = match boolean.last() {
+		Ok(I32And) => True
+		_ => False
+	}
+	loads_double and unboxes
+}
+
+## Each numbers' routine has its value twin.
+expect {
+	numbers = [Arrays.item_routine, Arrays.store_routine, Arrays.push_routine]
+	twins = numbers.map(|number| Arrays.routine_of({ mark: "t", number }))
+	twins == [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
+}
+
+## `routines_count` is the routines' count.
 expect Arrays.routines({ first: 0, allocate: 0 }).len() == Arrays.routines_count
