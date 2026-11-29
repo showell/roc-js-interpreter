@@ -346,7 +346,8 @@ program_module = |analysis| {
 	top_constants = top_constants_of(program, unknown)
 	shared = { ..unknown, top_constants }
 	classless(program)?
-	signatures = signatures_of(program, shared)?
+	gathered = signatures_of(program, shared)?
+	signatures = integer_signatures(program, { gathered, analysis, shared })
 	constant_globals = top_constants.keep_oks(
 		|each|
 			match each.read_as {
@@ -729,8 +730,18 @@ context_of = |program, { index, shared, signatures, gathering }| {
 			top_slots: shared.top_constants.map(|each| each.slot),
 		},
 	)
+	signature = item_at(signatures, index)
+	# A parameter whose signature is an `Integer` is an `i64` parameter, read
+	# and written as the integer locals are.
+	integer_parameters = signature.parameters
+		.map_with_index(|kind, slot| (kind, slot))
+		.keep_if(|(kind, _)| kind == Integer)
+		.map(|(_, slot)| slot)
 	(facts, integer_slots) = match shared.codes.get(index) {
-		Ok(found) => (Facts(found), integer_locals(code, { facts: found, slots, parameters }))
+		Ok(found) => (
+			Facts(found),
+			integer_parameters.concat(integer_locals(code, { facts: found, slots, parameters })),
+		)
 		Err(_) => (NoFacts, [])
 	}
 	context = {
@@ -743,7 +754,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		routines: shared.routines,
 		top_constants: shared.top_constants,
 		signatures,
-		signature: item_at(signatures, index),
+		signature,
 		gathering,
 		facts,
 		integer_slots,
@@ -761,22 +772,68 @@ integer_locals : Bytecode.Code,
 	slots : List(SlotUse),
 	parameters : U64,
 } -> List(U64)
-integer_locals = |code, { facts, slots, parameters }| {
-	walked = code.ops.join_map(
+integer_locals = |code, { facts, slots, parameters }|
+	Kinds.integer_slots(facts).keep_if(
+		|slot| slot >= parameters and is_plain_integer(code, { slots, slot }),
+	)
+
+## Whether an `i64` local may hold a slot the facts keep an `Integer` in: a
+## plain variable of the frame, no `for ... of`'s array or place (its step's
+## code is a double's).
+is_plain_integer : Bytecode.Code, { slots : List(SlotUse), slot : U64 } -> Bool
+is_plain_integer = |code, { slots, slot }| {
+	walked = code.ops.any(
 		|instruction|
 			match instruction {
-				IterNext({ slot, .. }) => [slot, slot + 1]
-				_ => []
+				IterNext({ slot: walk, .. }) => slot == walk or slot == walk + 1
+				_ => False
 			},
 	)
-	Kinds.integer_slots(facts).keep_if(
-		|slot|
-			slot >= parameters
-				and slot < code.frame_size
-				and slots.get(slot) == Ok(Plain)
-				and !walked.contains(slot),
-	)
+	slot < code.frame_size and slots.get(slot) == Ok(Plain) and !walked
 }
+
+## The signatures gathered (`signatures_of`), each parameter of a function
+## that js-x86's facts settle at an `Integer` (`Kinds.integer_parameters`)
+## made one, where the lowering gathered a number and the slot is a plain
+## variable: its wasm type is an `i64`, and every call passes the raw
+## integer. A result stays as gathered, since js-x86 makes every returned
+## `Integer` a double (x86/README.md, "An integer kind"), so the facts
+## never settle a result at one.
+integer_signatures : Bytecode.Program,
+{
+	gathered : List(Signature),
+	analysis : Facts.Analysis,
+	shared : Shared,
+} -> List(Signature)
+integer_signatures = |program, { gathered, analysis, shared }|
+	gathered.map_with_index(
+		|signature, index| {
+			if index == program.main {
+				return signature
+			}
+			code = item_at(program.codes, index)
+			integers = Kinds.integer_parameters(analysis, index)
+			slots = slot_uses(
+				program,
+				{
+					index,
+					fuel: program.codes.len(),
+					top_slots: shared.top_constants.map(|each| each.slot),
+				},
+			)
+			parameters = signature.parameters.map_with_index(
+				|kind, slot| {
+					plain = is_plain_integer(code, { slots, slot })
+					if kind == Number and integers.contains(slot) and plain {
+						Integer
+					} else {
+						kind
+					}
+				},
+			)
+			{ ..signature, parameters }
+		},
+	)
 
 ## Each code's signature, from the kinds its calls pass and its returns
 ## answer: every parameter and result a number at first, then passes over
@@ -2232,15 +2289,45 @@ instruction_lowered = |context, { at, instruction, low }| {
 		)
 		NoFacts => ([], [])
 	}
+	# The call of `Math.floor` the `/` before it took as its own (`floored_at`)
+	# lowers to nothing: its quotient is on top already.
+	if is_floor_taken(context, at) {
+		return Ok(low)
+	}
 	size = low.stack_entries.len()
+	# Whether the facts keep an `Integer` at a depth of the stack here.
+	kept = |depth| taken.len() == size and taken.get(depth) == Ok(True)
 	var $low = low
 	match instruction {
 		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => {}
 		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) | AppendLocal(_) => {}
 		Binary(operator, _) if size >= 2 => {
-			exact = exact_in_integers(operator, integer_on_top(arriving_integers, size - 1))
+			exact =
+				floored_at(context, at) != Unfloored
+					or exact_in_integers(operator, integer_on_top(arriving_integers, size - 1))
 			for depth in (size - 2)..<size {
-				if exact and taken.len() == size and taken.get(depth) == Ok(True) {
+				if exact and kept(depth) {
+					$low = integer_at($low, depth)
+				} else {
+					$low = number_at($low, depth)
+				}
+			}
+		}
+		# A direct call's argument is an `Integer` where the callee's parameter
+		# is one (`integer_signatures`) and the facts keep one there; a number
+		# held in a local is made one at the call.
+		Call({ count, .. }) if size > count => {
+			wanted = match low.stack_entries.get(size - 1 - count) {
+				Ok({ kind: Function(callee), .. }) =>
+					match context.signatures.get(callee) {
+						Ok(signature) => signature.parameters
+						Err(_) => []
+					}
+				_ => []
+			}
+			for j in 0..<count {
+				depth = size - count + j
+				if wanted.get(j) == Ok(Integer) and kept(depth) {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -2258,6 +2345,72 @@ instruction_lowered = |context, { at, instruction, low }| {
 		}
 	}
 	instruction_made(context, { at, instruction, low: $low, arriving_integers })
+}
+
+## Whether js-x86 lowered the `/` at `at` and the call of `Math.floor` after
+## it as one integer division (`Kinds.floored_quotient`), and whether its
+## dividend may be below 0.
+floored_at : Context, U64 -> Kinds.Quotient
+floored_at = |context, at|
+	match context.facts {
+		Facts(facts) => Kinds.floored_quotient(facts, { at, code: context.code })
+		NoFacts => Unfloored
+	}
+
+## Whether the instruction at `at` is the call of `Math.floor` that the `/`
+## before it took as its own (`floored_at`).
+is_floor_taken : Context, U64 -> Bool
+is_floor_taken = |context, at|
+	if at == 0 {
+		False
+	} else {
+		floored_at(context, at - 1) != Unfloored
+	}
+
+## `Math.floor(a / b)` of the two `Integer`s on top, `b` at least 1, as the
+## facts prove it (`floored_at`): `i64.div_s`, which rounds toward 0, so a
+## dividend that may be below 0 is first moved by `1 - b` when it is, and
+## the quotient is rounded down, as JavaScript's floor is. The quotient, an
+## `Integer`, takes the place of `Math` and its method under the two. A
+## divisor that may be 0 or below is no such pair: its `/` is a double's and
+## its floor `f64.floor`, so `Infinity`, NaN and -0 are a double's.
+floor_quotient_lowered : Low, { signed : Bool } -> Try(Low, Str)
+floor_quotient_lowered = |low, { signed }| {
+	size = low.stack_entries.len()
+	if size < 4 {
+		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
+	}
+	under = low.stack_entries.drop_first(size - 4).take_first(2).map(|entry| entry.kind)
+	if under != [MathObject, MathMethod("floor")] {
+		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
+	}
+	taken = operands(low, 2)
+	if taken.kinds != [Integer, Integer] {
+		return Err("`Math.floor(a / b)` of numbers the facts have as integers")
+	}
+	dividend = depth_local(low, { depth: size - 2, kind: Integer })
+	divisor = depth_local(low, { depth: size - 1, kind: Integer })
+	code = if signed {
+		[
+			LocalSet(divisor),
+			LocalTee(dividend),
+			I64Const(1),
+			LocalGet(divisor),
+			I64Sub,
+			I64Const(0),
+			LocalGet(dividend),
+			I64Const(0),
+			I64LtS,
+			Select,
+			I64Add,
+			LocalGet(divisor),
+			I64DivS,
+		]
+	} else {
+		[I64DivS]
+	}
+	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
+	Ok(push(rest, { kind: Integer, instructions: code }))
 }
 
 ## How many values on top of the stack an instruction takes, or `All`
@@ -2410,10 +2563,14 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
 	Unary(BitNot, _) => Err("the bitwise operator `~`")
-	Binary(operator, _) => binary_lowered(
-		low,
-		{ operator, integer: integer_on_top(arriving_integers, low.stack_entries.len() - 1) },
-	)
+	Binary(operator, _) =>
+		match floored_at(context, at) {
+			Floored(signed) => floor_quotient_lowered(low, signed)
+			Unfloored => {
+				integer = integer_on_top(arriving_integers, low.stack_entries.len() - 1)
+				binary_lowered(low, { operator, integer })
+			}
+		}
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -2551,7 +2708,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Text | Boolean | Array | Object(_) => {}
+			Number | Integer | Text | Boolean | Array | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -2982,10 +3139,10 @@ jump_lowered = |low, instruction| {
 	})
 }
 
-# A program of numbers compiles.
+## A program of numbers compiles.
 expect Lower.refusal_text("function f(n) { return n * 2; } console.log(f(21));") == "compiled"
 
-# Loops, `break` and `continue`, `&&`, `%` and `+=` compile.
+## Loops, `break` and `continue`, `&&`, `%` and `+=` compile.
 expect {
 	src = [
 		"let t = 0;",
@@ -2999,20 +3156,20 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# Strings compile: a literal, `+` with a number, `===`, `.length`, a test.
+## Strings compile: a literal, `+` with a number, `===`, `.length`, a test.
 expect {
 	src = "let s = \"a\" + 1; if (s === \"a1\") { if (s) console.log(s, s.length); }"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A variable holding a number and then a string is refused at the write.
+## A variable holding a number and then a string is refused at the write.
 expect {
 	said = Lower.refusal_text("let x = 1; x = \"a\"; console.log(x);")
 	said == "refused: a variable holding a number and a string (code 0, instruction 3)"
 }
 
-# A string's `<` of a string compiles; of a number, js-x86's analysis
-# refuses it first.
+## A string's `<` of a string compiles; of a number, js-x86's analysis
+## refuses it first.
 expect {
 	said = Lower.refusal_text("console.log(\"a\" < 1 ? 1 : 2);")
 	compiled = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
@@ -3020,16 +3177,16 @@ expect {
 	said == "refused: the program, instruction 4: ${wanted}" and compiled == "compiled"
 }
 
-# A string passed to a function, returned and made in a template literal
-# with a number, a boolean and a string in it compiles.
+## A string passed to a function, returned and made in a template literal
+## with a number, a boolean and a string in it compiles.
 expect {
 	src = "function f(s, n) { return `\${s}:\${n}\${n > 1} \${s}`; } console.log(f(\"a\", 2));"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A program has the runtime's 26 routines after its codes (the strings'
-# 8, the arrays' 5, the objects' 2 and the printing's 11), a memory
-# exported, and a string's constants in a data segment from address 8.
+## A program has the runtime's 26 routines after its codes (the strings'
+## 8, the arrays' 5, the objects' 2 and the printing's 11), a memory
+## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
@@ -3037,8 +3194,8 @@ expect {
 	made.functions.len() == 27 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
-# An object literal compiles, its fields read, written and stepped, and so
-# does an object passed to a function and returned.
+## An object literal compiles, its fields read, written and stepped, and so
+## does an object passed to a function and returned.
 expect {
 	src = [
 		"function f(o) { o.n += o.a.length; o.n++; return o; }",
@@ -3048,34 +3205,34 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A key the literal didn't write is refused where it is added.
+## A key the literal didn't write is refused where it is added.
 expect {
 	said = Lower.refusal_text("const o = { a: 1 }; o.b = 2; console.log(o.a);")
 	said.starts_with("refused: the key `b` added to an object after its literal (code 0, ")
 }
 
-# A function that reads a top-level variable nothing changes compiles.
+## A function that reads a top-level variable nothing changes compiles.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f());"
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A function that changes a top-level variable is refused at the write.
+## A function that changes a top-level variable is refused at the write.
 expect {
 	src = "let k = 1; function f() { k = k + 1; return k; } console.log(f());"
 	said = Lower.refusal_text(src)
 	said.starts_with("refused: a variable a closure captures (code 0, ")
 }
 
-# A top-level variable set again after a call is no constant, and a
-# function reading it is refused.
+## A top-level variable set again after a call is no constant, and a
+## function reading it is refused.
 expect {
 	src = "let k = 1; function f() { return k; } console.log(f()); k = 2; console.log(f());"
 	Lower.refusal_text(src) == "refused: a variable a closure captures (code 0, instruction 0)"
 }
 
-# A literal constant is a constant in the function that reads it, and a
-# computed one a wasm global the program's own code sets.
+## A literal constant is a constant in the function that reads it, and a
+## computed one a wasm global the program's own code sets.
 expect {
 	src = "const A = 4; const B = A * 2; function f() { return A + B; } console.log(f());"
 	made = Lower.module_of(src) ?? crash "a module"
@@ -3091,7 +3248,7 @@ expect {
 	made.globals.len() == 2 and reads.len() == 2
 }
 
-# Math's floor, min and fround compile; its `random` is refused by name.
+## Math's floor, min and fround compile; its `random` is refused by name.
 expect {
 	src = "console.log(Math.floor(2.5), Math.min(1, 2, 3), Math.fround(0.1));"
 	random = Lower.refusal_text("console.log(Math.random());")
@@ -3099,15 +3256,71 @@ expect {
 	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
-# `undefined` held in a variable, here a declaration's with no value, is
-# refused at the write.
+## A parameter every call passes an `Integer` is an `i64` (js-x86's facts
+## settle it at one), and its function's `Math.floor(bits / place)` is one
+## `i64.div_s`, the dividend never below 0 there; a dividend that may be is
+## moved by `1 - b` through a `select` first, so it rounds down.
+expect {
+	src = [
+		"function digit(bits, place) { return Math.floor(bits / place) % 4; }",
+		"let s = 0;",
+		"for (let b = 0; b < 64; b++) s = s + digit(b, 4);",
+		"for (let i = 0; i < 18; i++) s = s + Math.floor((i - 9) / 2);",
+		"console.log(s);",
+	]
+	made = Lower.module_of(Str.join_with(src, " ")) ?? crash "a module"
+	digit = made.functions.first() ?? crash "a function"
+	main = made.functions.get(1) ?? crash "the program's code"
+	integers = match made.types.get(digit.type_index) {
+		Ok({ parameters: [I64, I64], .. }) => True
+		_ => False
+	}
+	integers and division_counts(digit) == (1, 0) and division_counts(main) == (1, 1)
+}
+
+## A function's `i64.div_s`es and `select`s, and its `f64.floor`s, for the
+## expects.
+division_counts : Wasm.Function -> (U64, U64)
+division_counts = |function|
+	function.instructions.fold(
+		(0, 0),
+		|(divides, selects), each|
+			match each {
+				I64DivS => (divides + 1, selects)
+				Select => (divides, selects + 1)
+				_ => (divides, selects)
+			},
+	)
+
+floor_count : Wasm.Function -> U64
+floor_count = |function|
+	function.instructions.fold(
+		0,
+		|floors, each|
+			match each {
+				F64Floor => floors + 1
+				_ => floors
+			},
+	)
+
+## `Math.floor(a / b)` of a divisor that may be 0 stays a double's division
+## and `f64.floor`: the facts fuse no such pair.
+expect {
+	src = "let s = 0; for (let d = -2; d < 3; d++) s = s + Math.floor(5 / d); console.log(s);"
+	made = Lower.module_of(src) ?? crash "a module"
+	main = made.functions.first() ?? crash "a function"
+	(floor_count(main), division_counts(main)) == (1, (0, 0))
+}
+
+## `undefined` held in a variable, here a declaration's with no value, is
+## refused at the write.
 expect {
 	said = Lower.refusal_text("let t; console.log(t);")
 	said == "refused: a variable holding undefined (code 0, instruction 1)"
 }
 
-# An array of numbers passed to a function compiles, and so does a
-# function with no `return`, whose call answers `undefined`.
+## An array of numbers passed to a function compiles, and so does a
+## function with no `return`, whose call answers `undefined`.
 expect {
 	src = [
 		"function f(a) { a.push(a.length); }",
@@ -3117,13 +3330,13 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A string in an array literal is refused.
+## A string in an array literal is refused.
 expect {
 	said = Lower.refusal_text("const a = [1, \"b\"]; console.log(a.length);")
 	said.starts_with("refused: an array of a string (code 0, ")
 }
 
-# A boolean compiles held in a variable, passed, returned and printed.
+## A boolean compiles held in a variable, passed, returned and printed.
 expect {
 	src = [
 		"function not(b) { return !b; }",
@@ -3134,16 +3347,16 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A variable holding a boolean and then a number is refused at the write.
+## A variable holding a boolean and then a number is refused at the write.
 expect {
 	said = Lower.refusal_text("let b = 1 < 2; b = 3; console.log(b);")
 	said.starts_with("refused: a variable holding a number and a boolean (code 0, ")
 }
 
-# The module for `console.log(-0)`: WASI's one import, main as function 1,
-# its body the constant, its negation set into depth 2's local and read
-# back for the runtime's print_number, function 2 + 15 + 1; one memory, and the
-# runtime's area its one data segment.
+## The module for `console.log(-0)`: WASI's one import, main as function 1,
+## its body the constant, its negation set into depth 2's local and read
+## back for the runtime's print_number, function 2 + 15 + 1; one memory, and the
+## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
 	main = made.functions.first() ?? crash "a function"

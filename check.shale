@@ -73,7 +73,7 @@
 use("./x86/heavy_lock.shale")
 
 const WANT = "roc-pin: the repository's pinned nightly"
-const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "wasm/roc/FibonacciRemainder.roc", "wasm/roc/Hello.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/rocco/rocco.roc", "x86/textrace/textrace.roc", "x86/roc/JsToX86.roc"}
+const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "wasm/roc/FibonacciRemainder.roc", "wasm/roc/Hello.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/rocco/rocco.roc", "x86/textrace/textrace.roc", "x86/roc/JsToX86.roc"}
 -- The expects `roc test` runs from each of js/'s roots: Canvas.roc's 8 and
 -- NumberText.roc's 11, and NumberText.roc's alone from JsDump.roc, which
 -- imports no Canvas; and kava's, its own 19 (KavaCost.roc's 5 hold the
@@ -86,7 +86,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 619}, -- held: additive (x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; escape-facts' 13 in Escapes.roc)
+  {root = "wasm/roc/JsToWasm.roc", count = 623}, -- held: additive (x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; escape-facts' 13 in Escapes.roc)
   {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 

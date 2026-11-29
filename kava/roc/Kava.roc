@@ -18,12 +18,13 @@ app [main!] { js: "../../js/roc/main.roc" }
 # check each `cost` claim. Each writes JavaScript for node, which is the
 # oracle and gives the benchmarks.
 #
-# The program is read (KavaReader.roc), its static rules judged
-# (KavaRules.roc, and in strip and checked modes KavaCostCheck.roc), and
-# its text with the additions blanked out read by the subset's own parser
-# (so what isn't an addition is held to the subset) and its ownership rules
-# judged on that tree (KavaOwnership.roc). A program refused at any
-# of these ends with a line `kava: <why> (line <n>, column <n>)` and exit 1.
+# The program is read as js-x86 reads it (KavaProgram.roc): the reader's
+# facts (KavaReader.roc), its static rules judged (KavaRules.roc, and in
+# strip and checked modes KavaCostCheck.roc), and its text with the
+# additions blanked out read by the subset's own parser (so what isn't an
+# addition is held to the subset) and its ownership rules judged on that
+# tree (KavaOwnership.roc). A program refused at any of these ends with a
+# line `kava: <why> (line <n>, column <n>)` and exit 1.
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so the program comes as an argument (kava/kava.shale reads the
 # file and writes the output).
@@ -31,12 +32,10 @@ import js.Lexer
 import Edits
 import KavaChecks
 import KavaCost
-import KavaCostCheck
 import KavaOwnership
-import KavaReader
+import KavaProgram
 import KavaRules
 import KavaState
-import KavaTokens
 
 main! = |arguments| {
 	match (
@@ -106,23 +105,18 @@ write_output! = |request| {
 output_of : Request -> Try(Str, Lexer.Fault)
 output_of = |request| {
 	text = request.text
-	file = request.file
 	src = text.to_utf8()
-	tokens = KavaTokens.spanned_tokens_of(src)?
-	reader = KavaReader.program({
-		src: src,
-		tokens: tokens,
-		file: file,
-	})?
-	KavaRules.ghosts_kept_apart(reader)?
-	KavaRules.handovers_held(reader)?
-	# Counted mode is the cost runner's build, which measures a claim this
-	# check refuses: the measurement is the second opinion.
-	if request.mode != Count {
-		KavaCostCheck.claims_held(reader)?
+	# Counted mode is the cost runner's build, which measures a claim the
+	# static check refuses: the measurement is the second opinion.
+	claims = if request.mode == Count {
+		Measured
+	} else {
+		Checked
 	}
+	read = KavaProgram.read({ file: request.file, text, claims })?
+	reader = read.reader
 	stripped = applied_or_fault(src, reader.strip_edits)?
-	owned = owned_of(reader)?
+	owned = owned_of(reader, read.found)
 	match request.mode {
 		Strip => Ok(stripped)
 		Check => {
@@ -161,21 +155,16 @@ output_of = |request| {
 	}
 }
 
-## The ownership rules judged (KavaOwnership) on the subset's parse of the
-## program with its additions blanked out, every byte where it was: the
-## tokens of each hand-over they found, and of each owned append's name.
-owned_of : KavaState.State -> Try({ moved : List(U64), appended : List(U64) }, Lexer.Fault)
-owned_of = |reader| {
-	found = KavaOwnership.found_in(reader)?.found
+## What the ownership rules found (KavaProgram.read's `found`), as the
+## reader's tokens: each hand-over's, and each owned append's name's.
+owned_of : KavaState.State, KavaOwnership.Found -> { moved : List(U64), appended : List(U64) }
+owned_of = |reader, found| {
 	index_of = |place| {
 		is_here = |token| token.line == place.line and token.column == place.column
 		placed = "Kava.owned_of: the rules place names at tokens"
 		reader.tokens.find_first_index(is_here) ?? crash placed
 	}
-	Ok({
-		moved: found.moves.map(index_of),
-		appended: found.appends.map(|made| index_of(made.name)),
-	})
+	{ moved: found.moves.map(index_of), appended: found.appends.map(|made| index_of(made.name)) }
 }
 
 applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)
