@@ -87,7 +87,10 @@ function story() {
 		players: [
 			// The attack, in red.
 			who("taker", "home", [[-7.2, 27.6, 7.3], [-5.3, 33.29, 0.75], [-4.4, 33.29, 0.75], [-1.9, 37.3, 4.1], [-0.7, 37.3, 4.1], [0, 36.4, 2.8], [0.5, 35.8, 2.1], [1.2, 33.95, 0.55], [2.0, 32.8, 1.9], [4.5, 28.5, 4.2], [8.2, 24.5, 4.4]], { kicks: true, places: -5.0 }),
-			who("scorer", "home", [[-7.2, -0.4, 10.2], [-5.4, -1.2, 11.6], [-3.9, -0.7, 10.8], [-2.6, -1.6, 11.9], [-1.6, -1.9, 11.4], [-0.8, -2.8, 12.2], [0, -3.2, 12.6], [0.9, -4.6, 13.4], [1.55, -3.9, 12.1], [2.2, -1.5, 8.9], [2.55, -0.8, 8.1], [3.2, 2.5, 8.8], [4.4, 10, 9], [6.2, 18.5, 6.4], [8.6, 24, 3.6]], { heads_it: true }),
+			who("scorer", "home", [[-7.2, -0.4, 10.2], [-5.4, -1.2, 11.6], [-3.9, -0.7, 10.8], [-2.6, -1.6, 11.9], [-1.6, -1.9, 11.4], [-0.8, -2.8, 12.2], [0, -3.2, 12.6], [0.9, -4.6, 13.4], [1.55, -3.9, 12.1], [2.2, -1.5, 8.9], [2.55, -0.8, 8.1], [3.2, 2.5, 8.8], [4.4, 10, 9], [6.2, 18.5, 6.4], [8.6, 24, 3.6]],
+				// The scorer, red hair and beard: the only man on the pitch with
+				// either, so he can be picked out; fair-skinned, of average height.
+				{ heads_it: true, looks: { skin: [0.8, 0.58, 0.46], hair: [0.58, 0.15, 0.03] } }),
 			who("decoy", "home", [[-7.2, 2.4, 8.8], [-5.0, 1.6, 9.9], [-3.2, 0.9, 9.2], [-1.6, 1.2, 9.6], [-0.7, 1.9, 10.4], [0, 2.2, 10.2], [0.8, 3.0, 10.6], [1.35, 4.6, 7.6], [2.05, 5.4, 3.0], [2.7, 5.2, 2.2], [3.6, 7.5, 4.0], [5.2, 15, 5.4], [8.6, 23, 2.8]], { jumps: 1.98 }),
 			who("far_runner", "home", [[-7.2, -4.4, 9.6], [-4.6, -5.2, 8.9], [-1.6, -5.6, 8.4], [-0.6, -6.2, 9.0], [0, -6.4, 9.2], [1.4, -6.8, 8.0], [2.35, -5.2, 4.2], [3.1, -4.2, 3.8], [4.8, 3, 6.4], [8.6, 21.5, 4.4]], {}),
 			who("screener", "home", [[-7.2, 2.0, 3.6], [-4.8, 1.5, 3.0], [-1.6, 1.1, 2.6], [-0.8, 0.7, 2.0], [0, 0.5, 1.7], [2.1, 0.7, 1.9], [3.3, 1.8, 3.2], [6, 13, 5.4], [8.4, 19, 4.6]], {}),
@@ -1375,8 +1378,15 @@ function human_leg(kit, skin, from, to, side) {
 }
 
 // A player built in `pose`, in his own frame: shorts, a shirt over a waist
-// and chest, a neck, a round head (no face, no hair), arms and legs.
-function human_parts(kit, skin, pose) {
+// and chest, a neck, a round head (no face, no hair), arms and legs. With
+// `hair` (a colour), a few faces more on the head: a cap of hair over its
+// top and back, and a beard round the jaw and chin.
+function human_parts(kit, skin, pose, hair) {
+	var head = [room_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)];
+	if (hair) {
+		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, 0.06, -0.018)), vec3(0.218, 0.17, 0.238), QI, hair));
+		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, -0.072, 0.038)), vec3(0.172, 0.14, 0.17), QI, hair));
+	}
 	var torso = human_torso_turn(pose);
 	var hips = human_hips_turn(pose);
 	var hip = function (side) { return vec3_add(pose.pelvis, quat_rotate(vec3(0.095 * side, -0.05, 0), hips)); };
@@ -1389,7 +1399,7 @@ function human_parts(kit, skin, pose) {
 			room_piece(SPHERE, vec3(0, 0.48, -0.01), vec3(0.45, 0.13, 0.21), QI, kit.shirt),
 			room_piece(LIMB, vec3(0, 0.575, 0), vec3(0.09, 0.1, 0.09), QI, skin),
 		]),
-		room_placed(human_neck(pose), human_head_turn(pose), [room_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)]),
+		room_placed(human_neck(pose), human_head_turn(pose), head),
 		human_arm(kit, skin, shoulder(LEFT), human_hand(pose, LEFT), LEFT),
 		human_arm(kit, skin, shoulder(RIGHT), human_hand(pose, RIGHT), RIGHT),
 		human_leg(kit, skin, hip(LEFT), pose.feet.left, LEFT),
@@ -1398,7 +1408,9 @@ function human_parts(kit, skin, pose) {
 }
 
 function player_draws(p, st, pose) {
-	var draws = human_parts(KITS[p.team], SKINS[Math.floor(hash01(p.index + 40) * SKINS.length)], pose);
+	var looks = p.does.looks;
+	var skin = looks ? rgb(looks.skin[0], looks.skin[1], looks.skin[2]) : SKINS[Math.floor(hash01(p.index + 40) * SKINS.length)];
+	var draws = human_parts(KITS[p.team], skin, pose, looks ? rgb(looks.hair[0], looks.hair[1], looks.hair[2]) : null);
 	if (pose.tilt !== 0) draws = room_turned_about(pose.pelvis, quat_from_axis_angle(Z_AXIS, pose.tilt), draws);
 	return room_placed(st.root, st.turn, draws);
 }

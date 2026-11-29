@@ -201,6 +201,8 @@ const hex = (c) => ((core.tone(c.r) << 16) | (core.tone(c.g) << 8) | core.tone(c
 const roc = hex(core.KITS.home.shirt);
 const zig = core.KITS.away.shirt;
 check("ROC wear the Roc logo's purple, ZIG wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && zig.r > 0.4 && zig.g < 0.1 && zig.b < 0.1, "ROC #" + roc + ", ZIG #" + hex(zig));
+const styled = S.players.filter((p) => p.does.looks);
+check("the scorer alone has hair, red, and a beard", styled.length === 1 && styled[0] === S.scorer && styled[0].does.looks.hair[0] > 2 * styled[0].does.looks.hair[1], styled.map((p) => p.name).join(", "));
 check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
