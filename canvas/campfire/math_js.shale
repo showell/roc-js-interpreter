@@ -1,0 +1,22 @@
+-- budget: steps=20000000
+-- canvas/campfire/math_js.shale: writes canvas/campfire/math.js, the
+-- classic script of KavaScript's math (kava/lib/math.kava) that campfire.js
+-- runs beside, from kava's strip mode. From the repository's root:
+--
+--   shale canvas/campfire/math_js.shale
+--
+-- canvas/campfire/kava_check.shale holds the committed math.js to what this
+-- writes, so the two never drift.
+
+const WHO = "canvas/campfire/math_js.shale"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local r = run({exe, "strip", "math.kava", read("kava/lib/math.kava")}, {timeout_ms = 60000, whole = 400000, want = WANT_KAVA})
+  if r.code ~= 0 then fail(WHO .. ": kava strip: " .. trim(r.out)) end
+  replace("canvas/campfire/math.js", r.out)
+  print("canvas/campfire/math_js: wrote canvas/campfire/math.js from kava/lib/math.kava")
+end
+
+main()

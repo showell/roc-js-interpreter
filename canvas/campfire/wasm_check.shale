@@ -1,0 +1,47 @@
+-- budget: steps=40000000
+-- canvas/campfire/wasm_check.shale: the campfire's typed core compiled to
+-- WebAssembly, held to its oracle. From the repository's root:
+--
+--   shale canvas/campfire/wasm_check.shale
+--
+-- js-to-wasm (wasm/roc/JsToWasm.roc) compiles campfire.kava, with
+-- KavaScript's math (kava/lib/math.kava) in front of it as kava_check.shale
+-- puts it, to a module under the build mount; the module runs under node
+-- through wasm/host.mjs and under wasmtime with nothing of ours, and each
+-- must print exactly what canvas/campfire/digest.mjs prints running
+-- campfire.js under node: for a few t, frame(t, 960, 600)'s polygon count
+-- and checksums of its coordinates, colours and order. Until wasm-page sets
+-- how a frame's polygons leave the module, the digest is what leaves it.
+--
+-- The compile takes minutes, most of it js-x86's analysis of this file.
+
+const WHO = "canvas/campfire/wasm_check.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the campfire's oracle and the module's host"
+const WASMTIME = "wasmtime:bin/wasmtime"
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local text = read("kava/lib/math.kava") .. read("canvas/campfire/campfire.kava")
+  local made = run({exe, "file=campfire.kava", text}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/campfire"
+  mkdir(dir)
+  local path = dir .. "/campfire.wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/campfire.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local want = run({"node", real("canvas/campfire/digest.mjs")}, {timeout_ms = 120000, whole = 100000, want = WANT_NODE})
+  if get(want, "code", -1) ~= 0 then fail(WHO .. ": digest.mjs ended " .. get(want, "code", -1) .. ": " .. trim(want.out)) end
+  local runners = {
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+  }
+  for runner in runners do
+    local got = run(runner.argv, {timeout_ms = 300000, whole = 100000, want = WANT_NODE, nice = 10})
+    if get(got, "code", -1) ~= 0 then fail(WHO .. ": under " .. runner.who .. " the module ended " .. get(got, "code", -1) .. ": " .. trim(got.out)) end
+    if got.out ~= want.out then fail(WHO .. ": under " .. runner.who .. " it printed\n" .. got.out .. "where digest.mjs prints\n" .. want.out) end
+  end
+  print("canvas/campfire/wasm_check: campfire.kava compiled to wasm prints under node and wasmtime what digest.mjs prints of campfire.js:\n" .. want.out)
+end
+
+main()

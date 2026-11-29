@@ -10,12 +10,17 @@
 -- under node: for a few t, frame(t, 960, 600)'s polygon count and
 -- checksums of its coordinates, colours and order. No type's guard may
 -- fire in the checked run. The port's header and FRICTION.md say where the
--- types made it differ.
+-- types made it differ. Its sin, cos, tan, atan2, exp and pow are
+-- kava/lib/math.kava's, whose text goes in front of the port's; the check
+-- holds canvas/campfire/math.js, which campfire.js runs beside, to kava's
+-- strip of it.
 
 const WHO = "canvas/campfire/kava_check.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/campfire/campfire.kava"
+-- KavaScript's math, put in front of the port until kava has modules.
+const MATH = "kava/lib/math.kava"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -27,10 +32,12 @@ function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local out_dir = "build:roc-js-interpreter/gen/campfire-kava/" .. basename(real("."))
   mkdir(out_dir)
+  local stripped = run({exe, "strip", "math.kava", read(MATH)}, {timeout_ms = 60000, whole = 400000, want = WANT_KAVA})
+  if stripped.code ~= 0 or stripped.out ~= read("canvas/campfire/math.js") then fail(WHO .. ": canvas/campfire/math.js is not kava's strip of " .. MATH .. ": run shale canvas/campfire/math_js.shale") end
   local want = node_transcript("canvas/campfire/digest.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run({exe, mode, basename(PORT), read(MATH) .. read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/campfire." .. mode .. ".js"
     replace(js, r.out)
