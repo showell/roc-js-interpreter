@@ -1,0 +1,104 @@
+# The robot campfire, on a canvas
+
+Three worker robots of a radio-tower company sit around a campfire at dusk,
+their work truck parked behind them. The **drinker** stands with a beer:
+it drinks, tells a story with the bottle wagging, then watches the
+**laugher** laugh. The laugher sits on an empty cable reel and, at the
+punch line, leans back with a hand to its belly and its grille glowing.
+The **stoker** kneels by the fire and every 7.2 seconds winds its stick
+back, drives it into the coals and levers the logs up. The fire answers
+each stoke with a flare, a shower of sparks and shifted logs. The flames,
+the hot core, the drifting sparks and the wood smoke are particles. The
+firelight flickers on the crew and the ground. The camera drifts slowly
+back and forth on the near side of the fire.
+
+The scene is a port of Safari Walk's robot campfire (`game/Campfire.roc`,
+`CampfireArt.roc`, `Camp.roc`, `CampCrew.roc`, `CampCrewArt.roc`,
+`WorkRobot.roc`, `WorkRobotArt.roc` and `Room.roc`, in
+[showell/safari-walk](https://github.com/showell/safari-walk)) and the parts
+of the Rocco engine it uses: the linalg quaternions and the particle system
+(`engine/particles.odin`). It is plain JavaScript that draws polygons on an
+HTML canvas. It is a first version, not a pixel-for-pixel copy. The aim is
+the same scene in typed KavaScript, compiled to wasm and drawing into a
+pixel buffer. Until then, this is a realistic program to borrow constructs
+from when writing small kernels.
+
+The code was written by AI coding agents (Claude), with human supervision.
+
+## Opening it
+
+Open `index.html` in a browser. It needs `campfire.js` and `driver.js`
+beside it, and nothing else. Space or a click pauses the scene, and
+`index.html?t=12.5` opens a still at 12.5 seconds.
+
+- `node canvas/campfire/check.mjs` runs the core under node and holds its
+  invariants: the polygon count stays in range, every number is finite,
+  the painter's order holds, the same t gives the same frame, the stoke
+  throws its shower, and a frame takes under 60 ms.
+- `node canvas/campfire/shots.mjs OUT_DIR 0 12 40` saves stills from
+  headless Chromium, through `tools/chromium.mjs`.
+
+## How it is built
+
+`campfire.js` is the pure core. It has no DOM, no `Math.random`, no `Map`
+and no exceptions, and its output depends only on t. Calling
+`frame(t, width, height)` returns the polygons to paint, already in
+painter's order. Each is a plain record:
+`{ pts: [x0, y0, ...], r, g, b, a, add, layer, depth }`. `driver.js` fills
+them with `requestAnimationFrame`, using additive blending (`lighter`)
+where `add` is 1.
+
+Each function keeps its Roc name behind its module's prefix. For example,
+`Room.piece` is `room_piece`, `CampCrew.stoke` is `crew_stoke`,
+`WorkRobot.bend` is `robot_bend` and `CampfireArt.flames` is
+`campfire_art_flames`. Scene parts are `Draw` records (a primitive, its
+place, size, turn, tint and glow), built in a figure's own frame and then
+grown, turned and set down, as in the Roc.
+
+## What was simplified
+
+- **No day cycle and no story.** The light is a fixed dusk, and the walk,
+  its chapters and the road's eye are gone. The drinker's nod to the
+  walker is still in the code, but the camera never comes close enough to
+  trigger it.
+- **The renderer.** Rocco draws lit meshes with shadows, materials and
+  bloom. Here each face gets one flat colour from a dusk sky light, the
+  fire's point light (its falloff is ours) and a distance haze. The colour
+  is tone-mapped to 0..255 in the core. Materials (roughness, metal) are
+  ignored, and nothing casts a shadow.
+- **Painter's order instead of a depth buffer.** Faces are sorted by their
+  mean depth, so a few faces overlap wrongly where parts interpenetrate. The
+  ground, the road and the hearth's ash disc are painted as layers beneath
+  everything else.
+- **Stateless particles.** Rocco keeps a pool of particles and steps it
+  every frame. Here, slot `j` of a source is born at `j / rate_most`. It
+  lives if a seeded draw falls under the rate the source asked for at that
+  moment. It is then integrated from birth in six fixed steps, using the
+  source's settings at its birth. The PRNG is a 32-bit integer hash rather
+  than Rocco's SplitMix64, so the scene needs no 64-bit integers. A particle
+  is an octagon, not a soft sprite, so the smoke is painted at half its
+  alpha.
+- **Our own backdrop.** The pines, the rocks, the road, the stars, the sky
+  gradient and the camera's drift are new. The truck is a few boxes in the
+  company's colours, not `WorkTruckArt.roc`.
+
+## Good kernel material
+
+These are the loops a small KavaScript/wasm kernel could take first. Each is
+numbers and flat arrays in, numbers out:
+
+- **The particle update** (`particle_at`, `particle_about_axis`, `mix32`):
+  a seeded draw, a spawn on a disc, and a fixed-step integration with
+  acceleration, drag and swirl.
+- **The vertex transform** (`rotate_into`, `emit_draw`): a quaternion
+  rotation inlined into a flat array, with back-face culling on a normal
+  passed through the inverse scale.
+- **The projection loop** (`emit_polygon`, `clip_near`): a world-to-camera
+  transform, a Sutherland-Hodgman clip against the near plane, and a
+  perspective divide.
+- **The painter's sort** (`painter_sort`, `poly_before`): a bottom-up merge
+  sort on two keys.
+- **The light** (`shade`, `tone`): a Lambert term from a point light, a
+  smoothstep falloff, an exponential tone curve and gamma.
+- **The two-bone IK** (`robot_bend`): a closed-form elbow or knee from a
+  shoulder, a hand and a pole.
