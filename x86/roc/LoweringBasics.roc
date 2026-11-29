@@ -142,20 +142,65 @@ LoweringBasics :: [].{
 		# (`Signature`), `Value` for one they leave untyped; none for
 		# JavaScript, or a code with no signature.
 		typed_parameters : List(LoweringBasics.Kind),
+		# The kinds kava's types prove of the values operations, cells and
+		# `for ... of` items give (`ProvedKinds`); none for JavaScript.
+		proved_kinds : LoweringBasics.ProvedKinds,
 	}
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
-	## `+` (OwnedLowering.roc), each trap (TypedLowering.roc) and each typed
-	## function's parameters (`Signature`).
+	## `+` (OwnedLowering.roc), each trap (TypedLowering.roc), each typed
+	## function's parameters (`Signature`) and the kinds of the values its
+	## operations, cells and items give (`ProvedKinds`).
 	Proved : {
 		appends : List(Ast.Where),
 		traps : List(LoweringBasics.Trap),
 		signatures : List(LoweringBasics.Signature),
+		kinds : LoweringBasics.ProvedKinds,
 	}
 
 	## A program's facts when it is JavaScript.
 	unannotated : LoweringBasics.Proved
-	unannotated = { appends: [], traps: [], signatures: [] }
+	unannotated = { appends: [], traps: [], signatures: [], kinds: LoweringBasics.nothing_proved }
+
+	## The kinds of values kava's types prove (kava/README.md's "What the
+	## type rules hand on"), each a value's kind, never `Value`:
+	##
+	##   - `operations`: what an operation gives, by its node and the place
+	##     its instruction carries (kava's `KavaTyping.Site`): a `Binary`'s, a
+	##     `Unary`'s, a step's (`UpdateLocal` and its kin, at `step.at`), a
+	##     call's (`Call`, `CallMethod`, at the call's `(`) and a property
+	##     read's (`GetProperty`, at its `.`);
+	##   - `bindings`: what a `let`, a `const` or a `for ... of`'s item
+	##     holds, by its name's place, which is a walk's `IterStart`'s `at`
+	##     too when its item is a plain name (the parser places the loop at
+	##     its pattern);
+	##   - `cells`: what a captured variable's box holds, by its name, for a
+	##     name the program declares once (so every read of it is of that
+	##     declaration).
+	##
+	## **A PROVED KIND ONLY NARROWS A VALUE**, as `Signature`'s does: the
+	## walk's kind stands wherever it knows one, and a `Value` the walk leaves
+	## on top after one of those instructions becomes the proved kind, whose
+	## bits are a value's bits too, so nothing is converted and no guard is
+	## made where kava's rules proved what it would test (Lowering's
+	## `proved_after`).
+	ProvedKinds : {
+		operations : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
+		bindings : Dict(Ast.Where, LoweringBasics.Kind),
+		cells : Dict(Str, LoweringBasics.Kind),
+	}
+
+	## An operation's site, as kava's `KavaTyping.Site` names it: the
+	## operation's node and the place its instruction carries.
+	Operation : { node : [Binary, Unary, Step, Call, Member], at : Ast.Where }
+
+	## Nothing proved: JavaScript's.
+	nothing_proved : LoweringBasics.ProvedKinds
+	nothing_proved = {
+		operations: Dict.empty(),
+		bindings: Dict.empty(),
+		cells: Dict.empty(),
+	}
 
 	## A function's parameters as kava's types prove them (kava's
 	## `KavaState.TypedFunction`), by the place its definition starts

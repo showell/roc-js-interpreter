@@ -217,6 +217,22 @@ Lowering :: [].{
 				proved: LoweringBasics.unannotated,
 			},
 		).map_ok(|lowered| lowered.analysis)
+
+	## `program_analysis` of a KavaScript program, with what kava's rules
+	## proved of it (`LoweringBasics.Proved`): its traps, so its conversions
+	## (`toI32`, `toI64`, `toNumber`, `divTrunc`) are known by their places
+	## and not refused as names declared nowhere, and its proved kinds, under
+	## the analysis's limits alone, as `program_analysis` runs.
+	program_analysis_with : Bytecode.Program,
+	LoweringBasics.Proved -> Try(
+		Facts.Analysis,
+		[Refused(Str)],
+	)
+	program_analysis_with = |compiled, proved|
+		limited_lowering(
+			compiled,
+			{ flip: False, limits: AnalysisLimits, proved },
+		).map_ok(|lowered| lowered.analysis)
 }
 
 ## A program lowered under `limits` (`program_lowering_with`'s rule).
@@ -791,6 +807,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				owned: owned_by_code.get(index) ?? crash "Lowering.items_unposted: owned",
 				traps: proved.traps,
 				typed_parameters: typed_by_code.get(index) ?? [],
+				proved_kinds: proved.kinds,
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -1092,6 +1109,67 @@ typed_parameters_of = |program, signatures| {
 		}
 	}
 	$typed
+}
+
+## An instruction's lowering with the value it leaves on top narrowed to
+## the kind kava's types prove it (`LoweringBasics.ProvedKinds`): only a
+## `Value`, and only when the instruction falls with its value on top.
+proved_after : LoweringBasics.Context,
+{
+	instruction : Bytecode.Op,
+	lowered : LoweringBasics.Lowered,
+	walked_items : Dict(U64, LoweringBasics.Kind),
+} -> LoweringBasics.Lowered
+proved_after = |context, { instruction, lowered, walked_items }| {
+	proved = context.proved_kinds
+	operation = |node, at| proved.operations.get({ node, at })
+	found = match instruction {
+		Binary(_, at) => operation(Binary, at)
+		Unary(_, at) => operation(Unary, at)
+		UpdateLocal({ slot: _, step }) => operation(Step, step.at)
+		UpdateBoxed(boxed) => operation(Step, boxed.step.at)
+		UpdateProperty({ key: _, step }) => operation(Step, step.at)
+		UpdateIndex(step) => operation(Step, step.at)
+		Call(call) => operation(Call, call.at)
+		CallMethod({ name: _, site: call }) => operation(Call, call.at)
+		GetProperty(_, at) => operation(Member, at)
+		LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name)
+		IterNext({ slot, exit: _ }) => walked_items.get(slot)
+		_ => Err(KeyNotFound)
+	}
+	match (found, lowered.falls) {
+		(Ok(kind), Falls(next)) if next.stack_kinds.last() == Ok(Value) => {
+			top = next.stack_kinds.len() - 1
+			kinds = next.stack_kinds.set(top, kind) ?? crash "Lowering.proved_after: a top"
+			{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
+		}
+		_ => lowered
+	}
+}
+
+## The kind kava's types prove of each `for ... of`'s items in a code
+## (its item's binding, by the loop's place), by the hidden slot its walk
+## keeps its array in: the slot its `IterStart` sets next, as Compile lays
+## a walk out (`IterStart`, `SetLocal(hidden)`).
+proved_items : LoweringBasics.Context, Bytecode.Code -> Dict(U64, LoweringBasics.Kind)
+proved_items = |context, code| {
+	var $items = Dict.empty()
+	if context.proved_kinds.bindings.is_empty() {
+		return $items
+	}
+	for at in 0..<code.ops.len() {
+		match (code.ops.get(at), code.ops.get(at + 1)) {
+			(Ok(IterStart({ source: _, at: place })), Ok(SetLocal(hidden))) =>
+				match context.proved_kinds.bindings.get(place) {
+					Ok(kind) => {
+						$items = $items.insert(hidden, kind)
+					}
+					Err(_) => {}
+				}
+			_ => {}
+		}
+	}
+	$items
 }
 
 ## Each text the program names (its strings, a template's pieces and the
@@ -1758,6 +1836,8 @@ code_walk = |
 	# The bounds checks' remarks, place by place (IndexLowering's
 	# `access_remarks`).
 	var $remarks = []
+	# The kind kava's types prove of each walk's items, by its hidden slot.
+	walked_items = proved_items(context, code)
 	for at in 0..<code.ops.len() {
 		fell = match $flowing {
 			Stopped => False
@@ -2049,7 +2129,11 @@ code_walk = |
 												checked,
 											},
 										) {
-											Ok(done) => done
+											Ok(done) if skipped.contains(at) => done
+											Ok(done) => proved_after(
+												context,
+												{ instruction, lowered: done, walked_items },
+											)
 											Err(refused) => return Ok(
 												Halted({ refused, calls: $calls }),
 											)
