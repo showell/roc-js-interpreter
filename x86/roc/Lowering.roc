@@ -1963,12 +1963,19 @@ code_walk = |
 									Ok(done) => done
 									Err(Unversioned) => {
 										if !skipped.contains(at) {
-											$remarks = $remarks.concat(
-												IndexLowering.access_remarks(
-													site,
-													{ instruction, state: valued.state, checked },
-												),
-											)
+											$remarks = $remarks
+												.concat(
+													IndexLowering.access_remarks(
+														site,
+														{ instruction, state: valued.state, checked },
+													),
+												)
+												.concat(
+													OwnedLowering.key_remarks(
+														site,
+														{ instruction, state: valued.state },
+													),
+												)
 										}
 										match instruction_items(
 											site,

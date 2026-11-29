@@ -30,7 +30,9 @@
 ## One lend keeps something in js-x86 that kava's model doesn't: an index
 ## write's key (`o[s] = v`, `o[s]++`, `o[s] += e`), whose string an object's
 ## entries keep by its address. So a key that comes from an owned slot is
-## copied at the write (`runtime_owned_take`), and the remark says so.
+## copied at the write (`runtime_owned_take`), and a remark says so
+## (`key_remarks`, Remarks.roc's "OWNED KEYS"), so the copy shows in
+## `js-x86 kava "<program>" remarks`.
 ##
 ## An owned variable a closure's scope boxes is refused by name: its slot
 ## holds a cell, and the append isn't compiled through one yet.
@@ -51,6 +53,7 @@ import Assembly
 import Emit
 import Heap
 import LoweringBasics
+import Remarks
 import Runtime
 import RuntimeBuilders
 import X86
@@ -197,6 +200,45 @@ OwnedLowering :: [].{
 			UpdateIndex(_) if depth >= 2 and is_owned_origin(site, { owned, place: depth - 1 }) =>
 				Ok(Before(taken_items(top(0))))
 			_ => Ok(Plain)
+		}
+	}
+
+	## The remark of an index write at `site` whose key comes from an owned
+	## slot, which `lowering_way` copies at the write: none for any other
+	## instruction.
+	key_remarks : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+	} -> List(Remarks.Remark)
+	key_remarks = |site, { instruction, state }| {
+		owned = site.context.owned
+		depth = state.stack_kinds.len()
+		keyed = match instruction {
+			SetIndex(written) if depth >= 3 => Ok((written, depth - 2))
+			UpdateIndex({ at: written, .. }) if depth >= 2 => Ok((written, depth - 1))
+			_ => Err(NoKey)
+		}
+		match keyed {
+			Ok((written, place)) =>
+				match site.origins.get(place) {
+					Ok(Slot(slot)) if owned.slots.contains(slot) => [
+						{
+							place: {
+								function: site.context.index,
+								at: Instruction(site.at),
+								source: At(written),
+								inlined: Direct,
+							},
+							act: Owned({ slot, outcome: Applied(Copied) }),
+							saved: 0,
+							budget: NoBudget,
+							count: Uncounted,
+						},
+					]
+					_ => []
+				}
+			Err(NoKey) => []
 		}
 	}
 

@@ -1,7 +1,7 @@
 ## This module holds the types of the compiler's optimization remarks, and
 ## only the types and their text form: the bounds checks and Inlining are
 ## the passes that make remarks yet ("THE BOUNDS CHECKS" and "INLINING",
-## below). A remark
+## below), with KavaScript's owned strings ("OWNED KEYS"). A remark
 ## is one record of what one pass did, or didn't, at one place of the
 ## program, as data; a readable report, and the golden files the gate holds,
 ## are made from the records, one line a remark (`line_of`, `remark_of` to
@@ -115,6 +115,13 @@
 ## `CalleeTooBig`), and `saved` is 0. Its place is the call's in the
 ## program lowered; a call in a versioned loop has a remark in each copy
 ## (`Lowering.placed_remarks`).
+##
+## **OWNED KEYS.** An index write keyed by an owned string (`o[s] = v`,
+## `o[s]++`, `o[s] += e`, OwnedLowering.roc's header) copies the key into a
+## buffer of its own, since an object's entries keep a key by its address
+## and the owned buffer changes in place. The copy is a cost kava's model
+## doesn't show, so each gets a remark: applied `Copied`, its subject the
+## owned slot the key came from (`owned-key:<slot>`), `saved` 0.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -150,7 +157,7 @@ Remarks :: [].{
 		Missed(missed),
 	]
 
-	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening]
+	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
@@ -222,6 +229,18 @@ Remarks :: [].{
 					Remarks.WideningApplied,
 					Remarks.WideningDeclined,
 					Remarks.WideningMissed,
+				),
+			},
+		),
+
+		## An index write's key, from owned slot `slot`, copied at the write.
+		Owned(
+			{
+				slot : U64,
+				outcome : Remarks.Outcome(
+					Remarks.OwnedApplied,
+					Remarks.OwnedDeclined,
+					Remarks.OwnedMissed,
 				),
 			},
 		),
@@ -390,6 +409,13 @@ Remarks :: [].{
 		CapturedInCell,
 	]
 
+	## The key copied into a buffer of its own (`OwnedLowering.take_routine`).
+	OwnedApplied : [Copied]
+
+	OwnedDeclined : []
+
+	OwnedMissed : []
+
 	## The pass a remark is of.
 	pass : Remarks.Remark -> Remarks.Pass
 	pass = |remark|
@@ -400,6 +426,7 @@ Remarks :: [].{
 			FrameValues(_) => FrameValues
 			Registers(_) => Registers
 			Widening(_) => Widening
+			Owned(_) => Owned
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -542,10 +569,11 @@ pass_word = |pass|
 		FrameValues => "frame-values"
 		Registers => "registers"
 		Widening => "widening"
+		Owned => "owned"
 	}
 
 all_passes : List(Remarks.Pass)
-all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening]
+all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
 Words(a, d, m) : {
@@ -628,6 +656,10 @@ act_words = |act|
 			"keep-kind:${slot.to_str()}",
 			outcome_word(outcome, widening_words),
 		)
+		Owned({ slot, outcome }) => (
+			"owned-key:${slot.to_str()}",
+			outcome_word(outcome, owned_words),
+		)
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -684,6 +716,11 @@ act_of = |{ pass_text, subject, outcome_text }| {
 			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
 			outcome = outcome_of(outcome_text, widening_words)?
 			Ok(Widening({ slot, outcome }))
+		}
+		(Owned, ["owned-key", slot_text]) => {
+			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, owned_words)?
+			Ok(Owned({ slot, outcome }))
 		}
 		_ => Err(NoWord)
 	}
@@ -977,6 +1014,19 @@ widening_words = {
 		},
 }
 
+owned_words : Words(Remarks.OwnedApplied, Remarks.OwnedDeclined, Remarks.OwnedMissed)
+owned_words = {
+	applied: [Copied],
+	applied_word: |how|
+		match how {
+			Copied => "copied"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [],
+	missed_word: never_word,
+}
+
 # Whether each word of `tags` reads back as its own tag, and no two are one.
 words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |tags, word_of| {
@@ -1155,6 +1205,25 @@ expect {
 		and outcome_words_round_trip(frame_words)
 		and outcome_words_round_trip(registers_words)
 		and outcome_words_round_trip(widening_words)
+		and outcome_words_round_trip(owned_words)
+}
+
+# An owned key's copy at an index write round trips.
+expect {
+	remark = {
+		place: {
+			function: 1,
+			at: Instruction(12),
+			source: At({ line: 27, column: 7 }),
+			inlined: Direct,
+		},
+		act: Owned({ slot: 0, outcome: Applied(Copied) }),
+		saved: 0,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	line = "owned code_1_12 27:7 direct owned-key:0 applied:copied saved=0 budget=- count=-"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
 # The labels are the counter's.
