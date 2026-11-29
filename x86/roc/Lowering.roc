@@ -1679,6 +1679,8 @@ code_walk = |
 	skipped = context.skipped
 	# The places of the `JumpIfFalse`s an ordering before took as its own.
 	var $fused = []
+	# The same places as a set, so each instruction's test is constant.
+	var $fused_at = Set.empty()
 	var $escaped = []
 	var $body = []
 	var $pending = Dict.empty()
@@ -1859,7 +1861,7 @@ code_walk = |
 				# fast copy keeps as one is tested first (`fast_before`).
 				fast = context.versions.fast.get(at)
 				valued =
-					if skipped.contains(at) or $fused.contains(at) {
+					if skipped.contains(at) or $fused_at.contains(at) {
 						{
 							statements: [],
 							state,
@@ -1941,13 +1943,14 @@ code_walk = |
 						)
 					}
 				lowered_base =
-					if $fused.contains(at) {
+					if $fused_at.contains(at) {
 						LoweringBasics.falling([], valued.state)
 					} else {
 						match (fused, literal) {
 							(Fused({ done, through }), _) => {
 								for step in 0..<through {
 									$fused = $fused.append(at + 1 + step)
+									$fused_at = $fused_at.insert(at + 1 + step)
 								}
 								done
 							}
@@ -2046,7 +2049,7 @@ code_walk = |
 				jumping = match lowered.falls {
 					Falls(next) => {
 						depth = next.stack_kinds.len()
-						if $fused.contains(at) and depth == checked.origins.len() {
+						if $fused_at.contains(at) and depth == checked.origins.len() {
 							checked
 						} else if context.versions.guards.contains(at) {
 							# A guard changes no slot of the generic copy's.
