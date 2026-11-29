@@ -60,7 +60,7 @@ Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 comp
 
 rocco's three were measured later, on 2026-11-29 at 00:02, on the rocco-race lane after its merge of master, under one slot, at a load of 0.24 to 0.41.
 
-The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but big daddy's for a 390-line program; why is not yet known (x86/textrace/README.md).
+The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but big daddy's for a 390-line program; about 3 s of it is the font's kerning-pairs literal (x86/textrace/README.md).
 
 A new race comes with its own measured budget; without one, rung 1 stops naming it.
 

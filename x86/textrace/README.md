@@ -100,7 +100,7 @@ Rocco's widths are F32, ours F64, and a rounding can move a line break. Measured
 
 **Building object literals key by key shows here too**: the four `set_property` routines, `object_entry_next`, `text_equal` and `is_index_key` are 27.7% of everything (41% in the rocco race), and allocating the objects' headers another 3.3%. Every pen, every tag and every piece is such a literal. `runtime_next_item` is the `for ... of` loops (over the pieces, the lines and the kerning rows). Which function each `code_N` is was not mapped.
 
-**js-x86 takes 7 to 9 s of CPU to compile textrace.js** (three compiles: 8,555, 8,107 and 7,251 ms), against 0.4 s for fourteen; why is not known. Its budget is 12,000 ms (x86/LADDER.md).
+**js-x86 takes 7 to 9 s of CPU to compile textrace.js** (three compiles: 8,555, 8,107 and 7,251 ms), against 0.4 s for fourteen. **The font's kerning literal is about 3 s of it**: a scratch copy with `kerns` cut from 95 rows to 5 (2026-11-29, 00:22, one slot, load 1.5, two compiles each) compiled in 3.9 and 4.0 s against 7.0 and 7.2 s for the whole file, and its executable was 79,434 bytes against 169,828, about 950 bytes of code a row of `{ second, advance }` literals. Cutting the 95 advances as well saved nothing more (3.9 and 4.2 s). The other 4 s is the program's own, not yet split. The budget is 12,000 ms (x86/LADDER.md).
 
 The first timed run (`size=small`, one run each, load 1.27): compiled 0.67 s, node 0.42 s, Roc 0.03 s, all three matched. Not a verdict.
 
