@@ -50,10 +50,15 @@ Strings :: [].{
 	write_routine : U64
 	write_routine = 6
 
+	## -1, 0 or 1 as a string is before, the same as or after another, an
+	## `i32`, by UTF-16's code units as JavaScript orders strings.
+	compare_routine : U64
+	compare_routine = 7
+
 	## How many routines `routines` gives; the arrays' (wasm/roc/Arrays.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 7
+	routines_count = 8
 
 	## Where the constants start in memory: address 0 is never a string.
 	data_start : U64
@@ -144,6 +149,11 @@ Strings :: [].{
 				signature: { parameters: [I64], results: [] },
 				locals: [I32],
 				instructions: handed_instructions({ write: places.write, separator: places.space }),
+			},
+			{
+				signature: { parameters: [I64, I64], results: [I32] },
+				locals: List.repeat(I32, 9),
+				instructions: compare_instructions,
 			},
 		]
 	}
@@ -376,6 +386,153 @@ equal_instructions = {
 			End,
 		])
 		.concat([I32Const(1)])
+}
+
+## `compare(a, b)`: -1 when a is before b, 0 when they are the same, 1 when
+## a is after, by UTF-16's code units, as JavaScript's `<` orders strings.
+## UTF-8's bytes compared one by one order the texts by code point, which is
+## UTF-16's order but at one pair: a character past U+FFFF, two surrogates
+## from 0xD800, is after one from U+E000 to U+FFFF by code point and before
+## it by code unit. So at the first byte that differs the walk goes back to
+## the start of its character; when one string's character there starts 4
+## bytes (a lead byte from 0xF0) and the other's is from U+E000 (a lead byte
+## 0xEE or 0xEF), the 4-byte one is first. Else the two bytes decide, and a
+## string that is the other's start is first.
+compare_instructions : List(Wasm.Instruction)
+compare_instructions = {
+	first = 2
+	second = 3
+	first_count = 4
+	second_count = 5
+	shorter = 6
+	place = 7
+	first_byte = 8
+	second_byte = 9
+	start = 10
+	byte_at = |text, at| [LocalGet(text), LocalGet(at), I32Add, I32Load8U(text_byte)]
+	# 1 when the lead byte in `local` starts 4 bytes, past U+FFFF.
+	astral = |local| [LocalGet(local), I32Const(0xF0), I32GeU]
+	# 1 when the lead byte in `local` starts a character from U+E000 to U+FFFF.
+	high = |local| [
+		LocalGet(local),
+		I32Const(0xEE),
+		I32GeU,
+		LocalGet(local),
+		I32Const(0xF0),
+		I32LtU,
+		I32And,
+	]
+	[
+		LocalGet(0),
+		I32WrapI64,
+		LocalTee(first),
+		I32Load(word),
+		LocalSet(first_count),
+	]
+		.concat([
+			LocalGet(1),
+			I32WrapI64,
+			LocalTee(second),
+			I32Load(word),
+			LocalSet(second_count),
+		])
+		.concat([
+			LocalGet(first_count),
+			LocalGet(second_count),
+			LocalGet(first_count),
+			LocalGet(second_count),
+			I32LtU,
+			Select,
+			LocalSet(shorter),
+		])
+		.concat([
+			Block(Empty),
+			Loop(Empty),
+			LocalGet(place),
+			LocalGet(shorter),
+			I32GeU,
+			BrIf(1),
+		])
+		.concat(byte_at(first, place))
+		.concat([LocalSet(first_byte)])
+		.concat(byte_at(second, place))
+		.concat([
+			LocalTee(second_byte),
+			LocalGet(first_byte),
+			I32Ne,
+			BrIf(1),
+		])
+		.concat([
+			LocalGet(place),
+			I32Const(1),
+			I32Add,
+			LocalSet(place),
+			Br(0),
+			End,
+			End,
+		])
+		# One string is the other's start: the shorter is first.
+		.concat([
+			LocalGet(place),
+			LocalGet(shorter),
+			I32Eq,
+			If(Empty),
+		])
+		.concat([
+			LocalGet(first_count),
+			LocalGet(second_count),
+			I32GtU,
+			LocalGet(first_count),
+			LocalGet(second_count),
+			I32LtU,
+			I32Sub,
+			Return,
+			End,
+		])
+		# Back to the start of the character holding the byte that differs:
+		# the bytes before it are the same in both, so is its start.
+		.concat([
+			LocalGet(place),
+			LocalSet(start),
+			Block(Empty),
+			Loop(Empty),
+		])
+		.concat(byte_at(first, start))
+		.concat([
+			I32Const(0xC0),
+			I32And,
+			I32Const(0x80),
+			I32Ne,
+			BrIf(1),
+		])
+		.concat([
+			LocalGet(start),
+			I32Const(1),
+			I32Sub,
+			LocalSet(start),
+			Br(0),
+			End,
+			End,
+		])
+		# The lead bytes there, in the counts' locals, done with.
+		.concat(byte_at(first, start))
+		.concat([LocalSet(first_count)])
+		.concat(byte_at(second, start))
+		.concat([LocalSet(second_count)])
+		.concat(astral(first_count))
+		.concat(high(second_count))
+		.concat([I32And, If(Empty), I32Const(-1), Return, End])
+		.concat(astral(second_count))
+		.concat(high(first_count))
+		.concat([I32And, If(Empty), I32Const(1), Return, End])
+		.concat([
+			I32Const(-1),
+			I32Const(1),
+			LocalGet(first_byte),
+			LocalGet(second_byte),
+			I32LtU,
+			Select,
+		])
 }
 
 ## `length(a)`: UTF-16's units of a's UTF-8, each byte that starts a

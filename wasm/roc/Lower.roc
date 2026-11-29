@@ -425,19 +425,34 @@ program_module = |program| {
 	})
 }
 
-## Each text the program pushes and each key an object literal writes,
-## once, in the order first met.
+## Each text the program pushes, each key an object literal writes and each
+## template literal's piece after a substitution, once, in the order first
+## met; and with a template literal, `true` and `false`, a boolean's texts.
 program_texts : Bytecode.Program -> List(Str)
 program_texts = |program| {
 	var $texts = []
+	var $templates = False
 	for code in program.codes {
 		for instruction in code.ops {
-			match instruction {
-				PushText(text) | SetField(text) =>
-					if !$texts.contains(text) {
-						$texts = $texts.append(text)
-					}
-				_ => {}
+			found = match instruction {
+				PushText(text) | SetField(text) => [text]
+				TemplatePart(piece) => {
+					$templates = True
+					[piece]
+				}
+				_ => []
+			}
+			for text in found {
+				if !$texts.contains(text) {
+					$texts = $texts.append(text)
+				}
+			}
+		}
+	}
+	if $templates {
+		for text in ["true", "false"] {
+			if !$texts.contains(text) {
+				$texts = $texts.append(text)
 			}
 		}
 	}
@@ -1795,10 +1810,16 @@ binary_lowered = |low, operator| {
 			),
 			Number,
 		)
-		Less => numbers([F64Lt], Boolean)
-		LessOrEqual => numbers([F64Le], Boolean)
-		Greater => numbers([F64Gt], Boolean)
-		GreaterOrEqual => numbers([F64Ge], Boolean)
+		Less => ordered({ low: taken.low, left, right, said }, { number: F64Lt, sign: (0, I32LtS) })
+		LessOrEqual => ordered(
+			{ low: taken.low, left, right, said },
+			{ number: F64Le, sign: (1, I32LtS) },
+		)
+		Greater => ordered({ low: taken.low, left, right, said }, { number: F64Gt, sign: (0, I32GtS) })
+		GreaterOrEqual => ordered(
+			{ low: taken.low, left, right, said },
+			{ number: F64Ge, sign: (-1, I32GtS) },
+		)
 		StrictEqual | StrictNotEqual => {
 			same = operator == StrictEqual
 			equal = Call(low.routines + Strings.equal_routine)
@@ -1837,6 +1858,49 @@ binary_lowered = |low, operator| {
 		Power => Err("`**`")
 		_ => Err("the bitwise operator `${said}`")
 	}
+}
+
+## An ordering, `<` and its kin, of the two values taken: two numbers by
+## the `f64` comparison, two strings by the runtime's `compare`, its -1, 0
+## or 1 held to a bound by `sign` (`<` is `compare(a, b) < 0`).
+ordered : { low : Low, left : Kind, right : Kind, said : Str }, { number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
+ordered = |{ low, left, right, said }, { number, sign }| {
+	(bound, test) = sign
+	code = match (left, right) {
+		(Number, Number) => [number]
+		(Text, Text) => [Call(low.routines + Strings.compare_routine), I32Const(bound), test]
+		(Number, other) | (other, _) => return Err("`${said}` of ${kind_said(other)}")
+	}
+	Ok(push(low, { kind: Boolean, instructions: code }))
+}
+
+## A template literal's substitution and the piece after it: the value on
+## top made a string (a number by the runtime's `number_text`, a boolean
+## `true` or `false`) and added to the string under it, then the piece.
+template_part : Context, { low : Low, piece : Str } -> Try(Low, Str)
+template_part = |context, { low, piece }| {
+	taken = operands(low, 2)
+	concat = Call(low.routines + Strings.concat_routine)
+	made = match taken.kinds {
+		[Text, Text] => [concat]
+		[Text, Number] => [Call(low.routines + Strings.number_text_routine), concat]
+		[Text, Boolean] => [
+			If(Value(I64)),
+			I64Const(text_bits(context, "true")),
+			Else,
+			I64Const(text_bits(context, "false")),
+			End,
+			concat,
+		]
+		[Text, other] => return Err("a template literal's substitution of ${kind_said(other)}")
+		_ => crash "Lower.template_part: a template's string under its substitution"
+	}
+	after = if piece == "" {
+		[]
+	} else {
+		[I64Const(text_bits(context, piece)), concat]
+	}
+	Ok(push(taken.low, { kind: Text, instructions: made.concat(after) }))
 }
 
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
@@ -2000,7 +2064,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			taken = operands(low, 1)
 			returned = taken.kinds.first() ?? Undefined
 			match returned {
-				Number | Boolean | Array | Object(_) | Undefined =>
+				Number | Text | Boolean | Array | Object(_) | Undefined =>
 					if context.gathering or returned == context.signature.result {
 						Ok({ ..taken.low, out: taken.low.out.append(Return) })
 					} else {
@@ -2011,7 +2075,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
-	TemplatePart(_) => Err("a template literal")
+	TemplatePart(piece) => template_part(context, { low, piece })
 	PushNull => Err("`null`")
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
@@ -2121,7 +2185,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Boolean | Array | Object(_) => {}
+			Number | Text | Boolean | Array | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -2581,20 +2645,30 @@ expect {
 	said == "refused: a variable holding a number and a string (code 0, instruction 3)"
 }
 
-# A string's `<` is refused.
+# A string's `<` of a string compiles; of a number, js-x86's analysis
+# refuses it first.
 expect {
-	said = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
-	said == "refused: `<` of a string (code 0, instruction 4)"
+	said = Lower.refusal_text("console.log(\"a\" < 1 ? 1 : 2);")
+	compiled = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
+	wanted = "refused: the program, instruction 4: `Less` of a string and a number is not compiled yet"
+	said == wanted and compiled == "compiled"
 }
 
-# A program has the runtime's 25 routines after its codes (the strings'
-# 7, the arrays' 5, the objects' 2 and the printing's 11), a memory
+# A string passed to a function, returned and made in a template literal
+# with a number, a boolean and a string in it compiles.
+expect {
+	src = "function f(s, n) { return `\${s}:\${n}\${n > 1} \${s}`; } console.log(f(\"a\", 2));"
+	Lower.refusal_text(src) == "compiled"
+}
+
+# A program has the runtime's 26 routines after its codes (the strings'
+# 8, the arrays' 5, the objects' 2 and the printing's 11), a memory
 # exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 26 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 27 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 # An object literal compiles, its fields read, written and stepped, and so
@@ -2702,7 +2776,7 @@ expect {
 
 # The module for `console.log(-0)`: WASI's one import, main as function 1,
 # its body the constant, its negation set into depth 2's local and read
-# back for the runtime's print_number, function 2 + 14 + 1; one memory, and the
+# back for the runtime's print_number, function 2 + 15 + 1; one memory, and the
 # runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -2712,7 +2786,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(17),
+		Call(18),
 		Return,
 	]
 	held = {

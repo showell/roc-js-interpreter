@@ -21,7 +21,7 @@
 ## and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
-## program: Strings.roc's seven, Arrays.roc's five, Objects.roc's two, then
+## program: Strings.roc's eight, Arrays.roc's five, Objects.roc's two, then
 ## this module's eleven,
 ## writing all of a text, printing a number last or before another, the
 ## remainder (wasm/roc/Remainder.roc), NumberText's five, and printing a
