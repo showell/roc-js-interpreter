@@ -6,7 +6,7 @@
 // `size` generators below, one for each claim, are deleted by strip mode and
 // each written as a function nothing calls by checked mode (kava refuses a claim
 // with no generator, which nothing would measure).
-function dedupe(xs) cost O(n) where n = xs.length {
+function dedupe(xs) cost linear(xs.length) {
   const seen = new Set();
   const out = [];
   for (const x of xs) {
@@ -15,7 +15,7 @@ function dedupe(xs) cost O(n) where n = xs.length {
   return out;
 }
 
-function dedupeSlowly(xs) cost O(n^2) where n = xs.length {
+function dedupeSlowly(xs) cost quadratic(xs.length) {
   const out = [];
   for (const x of xs) {
     if (!out.includes(x)) out.push(x);

@@ -1,0 +1,6 @@
+// refused: `lineer` is no claim's class: write `cost constant`, `cost linear(size)` or `cost quadratic(size)` (line 2, column 23)
+function sum(xs) cost lineer(xs.length) {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}

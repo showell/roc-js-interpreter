@@ -1,0 +1,6 @@
+// refused: `cost O(...)` is the old spelling of a claim: write `cost linear(xs.length)` (line 2, column 18)
+function sum(xs) cost O(n) where n = xs.length {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}

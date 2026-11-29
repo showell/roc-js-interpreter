@@ -1,0 +1,4 @@
+// refused: `constant` takes no size: write `cost constant` (line 2, column 33)
+function first(xs) cost constant(xs.length) {
+  return xs[0];
+}

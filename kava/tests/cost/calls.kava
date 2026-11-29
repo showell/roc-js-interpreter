@@ -1,0 +1,55 @@
+// Claims the static check proves, through calls and counted loops, each
+// measured too. `isVowel` has no claim, and is constant: its `includes`
+// walks a string written out in place, so `vowels` may call it once a
+// character. `firstThree` loops a counted three times, and so is constant.
+// `weighted` calls `sum`, claimed linear, inside a loop over n: quadratic, as
+// claimed.
+function isVowel(c) {
+  return "aeiou".includes(c);
+}
+
+function vowels(s) cost linear(s.length) {
+  let count = 0;
+  for (const c of s) {
+    if (isVowel(c)) count++;
+  }
+  return count;
+}
+
+size vowels(n) {
+  let s = "";
+  for (let i = 0; i < n; i++) s += "kava"[i % 4];
+  return [s];
+}
+
+function firstThree(xs) cost constant {
+  let t = 0;
+  for (let i = 0; i < 3; i++) t += xs[i];
+  return t;
+}
+
+size firstThree(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function sum(xs) cost linear(xs.length) {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}
+
+size sum(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function weighted(xs) cost quadratic(xs.length) {
+  let count = 0;
+  for (const x of xs) count += x * sum(xs);
+  return count;
+}
+
+size weighted(n) {
+  return [Array.from({ length: n }, (_, i) => i % 7)];
+}
+
+console.log(vowels("javascript"), firstThree([4, 5, 6, 7]), sum([1, 2]), weighted([1, 2, 3]));

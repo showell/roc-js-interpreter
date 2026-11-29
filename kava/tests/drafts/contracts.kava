@@ -46,10 +46,10 @@ function total(lent xs: number[]): number {
   return s;
 }
 
-function countEvens(xs: number[]): number cost O(n) where n = xs.length {
+function countEvens(xs: number[]): number cost linear(xs.length) {
   let evens = 0;
   ghost let seen = 0;
-  for (const x of xs) cost O(1) {
+  for (const x of xs) cost constant {
     if (x % 2 === 0) evens++;
     ghost seen++;
   }

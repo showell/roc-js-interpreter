@@ -1,7 +1,7 @@
 // refused: a loop's `cost` isn't enforced yet, so a program can't use it (line 4, column 21)
 const xs = [1, 2, 3];
 let s = 0;
-for (const x of xs) cost O(1) {
+for (const x of xs) cost constant {
   s += x;
 }
 console.log(s);

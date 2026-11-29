@@ -92,6 +92,15 @@ KavaState :: [].{
 		loop_claims : List(U64),
 		# The `size name(n) { ... }` generators, by the function each sizes.
 		sizes : List(Str),
+		# Each `function name(...) { ... }` declared, by its body's tokens, which
+		# the static cost check (KavaCostCheck) summarizes for its callers.
+		functions : List(
+			{
+				name : Str,
+				first : U64,
+				past : U64,
+			},
+		),
 		# The ownership rules' facts (KavaOwnership): each name `own let` or
 		# `own const` declares, by its token; each function's parameters'
 		# holds, by the token its function starts at as the subset's parser
@@ -163,12 +172,20 @@ KavaState :: [].{
 		],
 	}
 
-	## A cost clause, `cost O(claim) where name = code, ...`, and its line.
-	Claim : {
-		claim : Str,
-		wheres : List({ name : Str, code : Str }),
-		line : U64,
-	}
+	## A cost clause, `cost constant`, `cost linear(size)` or `cost
+	## quadratic(size)`, and its line. `Drafted` is a class whose enforcement
+	## isn't built (`logarithmic`, `linearithmic`, `cubic`), which
+	## KavaRules.enforced_only refuses.
+	Claim : { class : KavaState.CostClass, line : U64 }
+
+	## A claim's class, with its size's code, the expression the claim is
+	## over, read at the function's entry.
+	CostClass : [
+		Constant,
+		Linear(Str),
+		Quadratic(Str),
+		Drafted(Str, Str),
+	]
 
 	## A function's cost claim: its name ("" for none), and the bytes just
 	## inside its body's `{` and at its `}`; an arrow whose body is an
@@ -210,6 +227,7 @@ KavaState :: [].{
 		cost_claims: [],
 		loop_claims: [],
 		sizes: [],
+		functions: [],
 		owned_declared: [],
 		parameter_holds: [],
 		argument_holds: [],

@@ -1,0 +1,6 @@
+// refused: `linear` takes its size: `cost linear(xs.length)` (line 2, column 30)
+function sum(xs) cost linear {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}

@@ -1,0 +1,4 @@
+// refused: `cost O(...)` is the old spelling of a claim: write `cost constant` (line 2, column 20)
+function first(xs) cost O(1) {
+  return xs[0];
+}

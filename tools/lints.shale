@@ -125,7 +125,9 @@ const HELD = {
   -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
   -- one `List.join([...])` replaces.
   ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
-  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 12,
+  -- kava's 12 -> 10 with kava-cost: KavaCostCheck.claims_held and
+  -- KavaCost.frame_edits, each one caller's, grew past four statements.
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 10,
   -- wasm's 27 -> 25 with wasm-bank: Lower.roc's `classless` went with the
   -- classes it refused, and Objects.added_instructions gained a second caller,
   -- Lower.roc's instance_made.
