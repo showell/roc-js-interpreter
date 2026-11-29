@@ -1,5 +1,6 @@
 // The thin driver: each animation frame, ask the core (corner.js) for
-// frame(t)'s polygons and fill them on the canvas. Space or a click
+// frame(t)'s polygons and fill them on the canvas, which is 960 by 540
+// always; the page's CSS scales it to the window, letterboxed. Space or a click
 // pauses; the polygon count and the frame time show in the corner.
 // Adapted from canvas/campfire/driver.js.
 
@@ -18,12 +19,6 @@ var last = null;
 var MOST_STEP = 1;
 document.addEventListener("visibilitychange", function () { last = null; });
 var average_ms = 0;
-
-function fit() {
-	var scale = window.devicePixelRatio || 1;
-	canvas.width = Math.round(canvas.clientWidth * scale);
-	canvas.height = Math.round(canvas.clientHeight * scale);
-}
 
 function paint(polys) {
 	for (var i = 0; i < polys.length; i++) {
@@ -90,7 +85,7 @@ function tick(now) {
 	if (last !== null && !paused) clock += Math.min(MOST_STEP, (now - last) / 1000);
 	last = now;
 	var started = performance.now();
-	var polys = frame(clock, canvas.width, canvas.height);
+	var polys = frame(clock);
 	paint(polys);
 	announce(clock);
 	lay_over(clock);
@@ -99,10 +94,8 @@ function tick(now) {
 	requestAnimationFrame(tick);
 }
 
-window.addEventListener("resize", fit);
 window.addEventListener("keydown", function (event) {
 	if (event.code === "Space") { paused = !paused; event.preventDefault(); }
 });
 canvas.addEventListener("click", function () { paused = !paused; });
-fit();
 requestAnimationFrame(tick);

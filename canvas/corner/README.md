@@ -55,7 +55,10 @@ The code was written by AI coding agents (Claude), with human supervision.
 
 ## Opening it
 
-Open `index.html` in a browser. It needs `corner.js` and `driver.js` beside
+Open `index.html` in a browser. The picture is drawn at a fixed 960 by
+540 and scaled to fit the window, letterboxed and smoothed as video is,
+with the broadcast's graphics in crisp DOM text placed and sized against
+the picture, as a TV's are. It needs `corner.js` and `driver.js` beside
 it and KavaScript's math, `../campfire/math.js` (kava/lib/math.kava's
 sin, cos, tan, atan2, exp, pow and log, stripped), and nothing else. Space or a click pauses the play, which is its only
 control: the page has no hidden options or address parameters.
@@ -64,7 +67,7 @@ control: the page has no hidden options or address parameters.
   invariants: the polygon count stays in range, every number is finite, the
   painter's order holds, the same t gives the same frame, the play loops,
   the ball touches the scorer's head at the header and is in the net at the
-  goal time, and a frame at 960 by 600 takes under 25 ms of CPU (CPU, not
+  goal time, and a frame at 960 by 540 takes under 25 ms of CPU (CPU, not
   wall time, so a busy machine doesn't fail it). It holds the
   broadcast's beats too: the line-up in place and facing the fans, no GOAL
   until a second after it, the jog back under way as GOAL grows, the score
@@ -105,7 +108,8 @@ gives.
 
 `corner.js` is the pure core, built the way the campfire's is. It has no
 DOM, no `Math.random` and no `Map`, and its output depends only on t.
-`frame(t, width, height)` returns the polygons to paint, already in
+`frame(t)` returns the polygons to paint on the fixed 960 by 540 (16:9)
+picture, already in
 painter's order, in the campfire's record shape.
 
 **The broadcast.** `timeline(t)` maps the page's clock to the story's time

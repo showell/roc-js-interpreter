@@ -20,7 +20,7 @@ const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + 
 const core = new Function(source + "\nreturn { KITS, tone, player_time, player_pos, frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;
-const H = 600;
+const H = 540;
 const S = core.play();
 const times = [];
 for (let t = 0; t < S.cycle; t += 0.25) times.push(t);
@@ -33,7 +33,7 @@ function check(name, ok, detail) {
 	console.log((ok ? "PASS " : "FAIL ") + name + (detail ? ": " + detail : ""));
 }
 
-const frames = times.map((t) => core.frame(t, W, H));
+const frames = times.map((t) => core.frame(t));
 const counts = frames.map((f) => f.length);
 check("polygon count in range", counts.every((n) => n > 1000 && n < 6500), "from " + Math.min(...counts) + " to " + Math.max(...counts));
 
@@ -62,12 +62,12 @@ check("painter's order: layers rising, far before near", unordered === 0, unorde
 // The frame's cost is timed in CPU, not wall time: on a busy machine the
 // wall clock counts other programs' turns too.
 const started = process.cpuUsage();
-const repeated = times.map((t) => core.frame(t, W, H));
+const repeated = times.map((t) => core.frame(t));
 const spent = process.cpuUsage(started);
 const ms = (spent.user + spent.system) / 1000 / times.length;
 check("deterministic: the same t gives the same frame", repeated.every((f, i) => JSON.stringify(f) === JSON.stringify(frames[i])));
-const once = core.frame(2.6, W, H);
-const looped = core.frame(2.6 + S.cycle, W, H);
+const once = core.frame(2.6);
+const looped = core.frame(2.6 + S.cycle);
 // Taken round the loop, t picks up a rounding error, which can swap two
 // polygons of equal depth; so the frames are compared as sums.
 const total_of = (f) => f.reduce((s, p) => s + p.pts.reduce((a, b) => a + b, 0) + p.r + p.g + p.b, 0);
@@ -146,7 +146,7 @@ for (let t = 0; t < S.cycle; t += 0.05) {
 }
 check("the replay badge shows in the replays and only there", badge_wrong === 0, badge_wrong + " wrong of " + Math.ceil(S.cycle / 0.05));
 const covered = [0, 1].map((n) => {
-	const f = core.frame(S.live_length + n * S.replay_length, W, H);
+	const f = core.frame(S.live_length + n * S.replay_length);
 	return f.some((p) => p.layer === 8 && p.a === 1 && p.r === 12 && Math.max(p.pts[0], p.pts[6]) <= 0 && Math.min(p.pts[2], p.pts[4]) >= W);
 });
 check("a stinger plays over each cut into a replay, covering the screen at the cut", sting_wrong === 0 && covered.every((c) => c), "at " + S.live_length.toFixed(2) + " and " + (S.live_length + S.replay_length).toFixed(2) + " s");
@@ -213,7 +213,7 @@ const cpp = core.KITS.away.shirt;
 check("ROC wear the Roc logo's purple, CPP wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && cpp.r > 0.4 && cpp.g < 0.1 && cpp.b < 0.1, "ROC #" + roc + ", CPP #" + hex(cpp));
 const styled = S.players.filter((p) => p.does.looks);
 check("the scorer alone has hair, red, and a beard", styled.length === 1 && styled[0] === S.scorer && styled[0].does.looks.hair[0] > 2 * styled[0].does.looks.hair[1], styled.map((p) => p.name).join(", "));
-check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");
+check("a frame is under 25 ms at 960 by 540", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
 process.exit(passed === total ? 0 : 1);

@@ -2,7 +2,8 @@
 // Its sin, cos, tan, atan2, exp, pow and log are KavaScript's own
 // (math_sin and the rest, kava/lib/math.kava), from canvas/campfire/math.js,
 // which every loader puts in front of it, as campfire.js's do.
-// `frame(t, width, height)` gives the polygons to paint at `t` seconds, in
+// `frame(t)` gives the polygons to paint at `t` seconds on the fixed 960
+// by 540 (16:9) picture, which the page scales to the window, in
 // screen space and painter's order, each { pts, r, g, b, a, add, layer,
 // depth } as campfire.js gives them. `banner(t)` gives the announcer's GOAL
 // and `overlay(t)` the score bug, the replay badge and the stinger's word,
@@ -1934,10 +1935,16 @@ function emit_fan_flags(cam, t, out) {
 
 let STILL = null;
 
-// The polygons to paint at `t` seconds on a `width` by `height` screen, in
+// The picture's size, fixed: the page scales it to the window, letterboxed.
+const SCREEN_WIDTH = 960;
+const SCREEN_HEIGHT = 540;
+
+// The polygons to paint at `t` seconds on the 960 by 540 picture, in
 // painter's order. `t` is the broadcast's clock (`timeline`): the live
 // play, then the replay from behind the net, round and round.
-function frame(t, width, height) {
+function frame(t) {
+	const width = SCREEN_WIDTH;
+	const height = SCREEN_HEIGHT;
 	let S = play();
 	if (STILL === null) STILL = still_draws();
 	let tl = timeline(t);

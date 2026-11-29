@@ -1,4 +1,4 @@
-// The digest of corner.js's frames, as canvas/campfire/digest.mjs takes the
+// The digest of corner.js's frames, each on the fixed 960 by 540 picture, as canvas/campfire/digest.mjs takes the
 // campfire's: for each t, the polygon count and checksums of the
 // coordinates, the colours and the order. The typed port, corner.kava, is
 // held to these lines exactly (canvas/corner/kava_check.shale), and so is
@@ -17,7 +17,7 @@ const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + 
 const { frame } = new Function(source + "\nreturn { frame };")();
 
 function digest(t) {
-	const polys = frame(t, 960, 600);
+	const polys = frame(t);
 	let coords = 0;
 	let colours = 0;
 	let order = 0;
