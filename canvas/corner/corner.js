@@ -26,7 +26,7 @@ function story() {
 		celebrate_at: 3.15,
 		ball: { spot: [33.55, 0.45], peak: 4.6, curl: 1.7, drag: 0.8 },
 		aim: [-2.7, 0.55, -0.3], // where in the goal the header goes
-		keeper_late: 0.14, // how long after the header the keeper dives
+		keeper_late: 0.1, // how long after the header the keeper dives
 		players: [
 			// The attack, in red.
 			who("taker", "home", [[0, 36.4, 2.8], [0.5, 35.8, 2.1], [1.2, 33.95, 0.55], [2.0, 32.8, 1.9], [4.5, 28.5, 4.2], [8.2, 24.5, 4.4]], { kicks: true }),
@@ -523,9 +523,9 @@ var HEAD_SHAPE = 5;
 var MESHES = [mesh_faces(mesh_cube()), mesh_faces(mesh_sphere(8, 4)), mesh_faces(mesh_cylinder(10, 1)), mesh_faces(mesh_cylinder(8, 0)),
 	mesh_faces(mesh_cylinder(6, 1)), mesh_faces(mesh_sphere(9, 5))];
 
-var FIELD_OF_VIEW = 0.62;
+var FIELD_OF_VIEW = 0.55;
 var NEAR = 0.1;
-var EXPOSURE = 1.25;
+var EXPOSURE = 0.95;
 var SKY_KEYS = [[52, 92, 160], [78, 118, 182], [112, 148, 198], [150, 176, 210], [182, 198, 214]];
 
 // An afternoon: a sky light from above and the sun low over the near
@@ -545,7 +545,7 @@ function shade(tint, glow, n, p, light, eye) {
 		tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r,
 		tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g,
 		tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b);
-	var haze = 1 - Math.exp(-vec3_length(vec3_sub(p, eye)) / 240);
+	var haze = 1 - Math.exp(-vec3_length(vec3_sub(p, eye)) / 600);
 	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
 }
 
@@ -639,7 +639,7 @@ function player_base(p, t) {
 	}
 	if (p.does.dives) {
 		var side = S.aim_at.x < at.x ? -1 : 1;
-		var d = room_ease((t - S.dive_at) / 0.5);
+		var d = room_ease((t - S.dive_at) / DIVE_TIME);
 		at = vec3_add(at, vec3(side * 1.9 * d, 0, -0.25 * d));
 	}
 	return at;
@@ -744,6 +744,8 @@ function in_frame(st, world) { return quat_rotate(vec3_sub(world, st.root), st.u
 
 // A jump's time in the air: 0.66 s is a take-off of 3.2 m/s, 0.53 m up.
 var JUMP_AIR = 0.66;
+// A keeper's dive, from his push off to full stretch.
+var DIVE_TIME = 0.38;
 var KICK_BALL_FROM_ROOT = vec3(-0.1, 0, 0.56);
 var KICK_KEYS = [[0, -0.1, 0.09, -0.15], [0.35, -0.08, 0.45, -0.5], [0.615, -0.1, 0.12, 0.38], [0.9, -0.2, 0.62, 0.78], [1, -0.15, 0.3, 0.4]];
 
@@ -803,12 +805,12 @@ function player_pose(p, t, st, ball) {
 	}
 	if (p.does.dives) {
 		var tau = t - S.dive_at;
-		var d = room_ease(tau / 0.5);
+		var d = room_ease(tau / DIVE_TIME);
 		var toward = in_frame(st, vec3_add(st.root, vec3(S.aim_at.x < st.root.x ? -1 : 1, 0, 0)));
 		var sl = toward.x < 0 ? -1 : 1;
 		stepping *= 1 - d;
 		pose.tilt = -sl * 1.4 * d;
-		pose.pelvis = vec3(0, pose.pelvis.y + (0.26 - pose.pelvis.y) * d + (tau > 0 ? 0.45 * Math.sin(Math.PI * clamp01(tau / 0.6)) : 0), 0);
+		pose.pelvis = vec3(0, pose.pelvis.y + (0.26 - pose.pelvis.y) * d + (tau > 0 ? 0.45 * Math.sin(Math.PI * clamp01(tau / (DIVE_TIME + 0.1))) : 0), 0);
 		pose.stoop = pose.stoop * (1 - d);
 		pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(sl * 0.1 + side * 0.12, 0.98, 0.12); }), d);
 		idle_feet = {
@@ -1102,19 +1104,22 @@ function ball_at(t) {
 
 // ── The camera: broadcast, high behind the corner, easing after the ball ──
 
-var EYE_BASE = vec3(44, 16, -13);
-var BOX_AIM = vec3(6, 0.5, 8.5);
+// Behind the corner flag, on the line from the box through it, and up.
+var EYE_BASE = vec3(47.5, 11, -3.4);
+var BOX_AIM = vec3(24, -1.5, 3.2);
 
 function camera_at(t, width, height) {
 	var S = PLAY;
 	var follow = vec3(0, 0, 0);
 	for (var i = 0; i < 6; i++) follow = vec3_add(follow, vec3_scale(ball_at(t - 0.45 * i / 5), 1 / 6));
 	var started = room_smooth((t - S.kick_at + 0.2) / 0.9);
-	var aim = vec3_lerp(BOX_AIM, vec3(follow.x, 0.5 * follow.y, follow.z), 0.55 * started);
+	// After the kick it looks between the ball and the goal, so both show.
+	follow = vec3_lerp(follow, vec3(-1, 1, 0), 0.3);
+	var aim = vec3_lerp(BOX_AIM, vec3(follow.x, 0.5 * follow.y, follow.z), 0.62 * started);
 	var scorer = player_pos(S.scorer, t - 0.3);
 	aim = vec3_lerp(aim, vec3(scorer.x, 1, scorer.z), 0.75 * room_smooth((t - S.celebrate_at) / 1.8));
-	var push = crew_window(t, { from: S.header_at - 0.8, to: S.goal_at + 0.6, fade_in: 0.9, fade_out: 1.6 });
-	var eye = vec3_lerp(EYE_BASE, aim, 0.3 * push);
+	var push = crew_window(t, { from: S.header_at - 0.7, to: S.goal_at + 1.0, fade_in: 1.0, fade_out: 1.8 });
+	var eye = vec3_lerp(EYE_BASE, aim, 0.58 * push);
 	var forward = vec3_normalize(vec3_sub(aim, eye));
 	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
 	var up = vec3_cross(right, forward);
@@ -1139,10 +1144,12 @@ function flat_quad(cam, x0, z0, x1, z1, y, tint, layer, out) {
 
 // The grass: mown stripes across the pitch, a duller run-off round it.
 function pitch_ground(cam, out) {
-	var xs = [-40, -34, -17, 0, 17, 34, 60];
+	var xs = [-40, -34, -17, 0, 17, 34, 60, 300];
 	var zs = [-7, 0];
 	for (var z = 5.5; z < 61; z += 5.5) zs.push(z);
-	zs.push(110);
+	zs.push(110, 300);
+	// Behind the goal line past the end stand, where the camera looks down.
+	flat_quad(cam, 28, -300, 300, -7, 0, RUN_OFF, LAYER_GROUND, out);
 	for (var i = 0; i < xs.length - 1; i++) {
 		for (var j = 0; j < zs.length - 1; j++) {
 			var inside = xs[i] >= -34 && xs[i + 1] <= 34 && zs[j] >= 0;
@@ -1346,11 +1353,17 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 		emit_face(cam, [stand_point(o, along, out_dir, a, TIERS, top), stand_point(o, along, out_dir, b, TIERS, top),
 			stand_point(o, along, out_dir, b, 2, top - 0.6), stand_point(o, along, out_dir, a, 2, top - 0.6)], ROOF, vec3(0, -1, 0), LAYER_STAND, out);
 	}
+	// The stand's two ends, closed, so nothing shows through under the tiers.
+	var top_of = 1.3 + 0.7 * TIERS + 2.5;
+	emit_face(cam, [stand_point(o, along, out_dir, 0, 0, 0), stand_point(o, along, out_dir, 0, TIERS, 0),
+		stand_point(o, along, out_dir, 0, TIERS, top_of), stand_point(o, along, out_dir, 0, 0, 1.3)], CONCRETE, vec3_scale(along, -1), LAYER_STAND, out);
+	emit_face(cam, [stand_point(o, along, out_dir, length, 0, 0), stand_point(o, along, out_dir, length, TIERS, 0),
+		stand_point(o, along, out_dir, length, TIERS, top_of), stand_point(o, along, out_dir, length, 0, 1.3)], CONCRETE, along, LAYER_STAND, out);
 	var cheer = room_smooth((t - S.goal_at - 0.2) / 0.3) * (1 - room_smooth((t - S.goal_at - 5) / 1.5));
 	var n = 0;
 	for (var k2 = 0; k2 < TIERS; k2++) {
 		var y = 1.3 + 0.7 * k2;
-		for (var c = 0.2; c + 1.3 < length; c += 1.5) {
+		for (var c = 0.2; c + 1.7 < length; c += 2) {
 			n++;
 			var h = hash01(seed + n);
 			var colour = CROWD_COLOURS[Math.floor(h * CROWD_COLOURS.length)];
@@ -1358,8 +1371,8 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 			var hop = red ? cheer * 0.3 * Math.max(0, Math.sin(11 * t + 7 * h)) : 0;
 			var tall = 0.6 + 0.3 * hash01(seed + n + 5000) + hop;
 			var f = k2 + 0.45;
-			emit_face(cam, [stand_point(o, along, out_dir, c, f, y + hop), stand_point(o, along, out_dir, c + 1.3, f, y + hop),
-				stand_point(o, along, out_dir, c + 1.3, f, y + tall), stand_point(o, along, out_dir, c + 0.65, f, y + tall + 0.15),
+			emit_face(cam, [stand_point(o, along, out_dir, c, f, y + hop), stand_point(o, along, out_dir, c + 1.8, f, y + hop),
+				stand_point(o, along, out_dir, c + 1.8, f, y + tall), stand_point(o, along, out_dir, c + 0.9, f, y + tall + 0.15),
 				stand_point(o, along, out_dir, c, f, y + tall - 0.1)], colour, facing, LAYER_CROWD, out);
 		}
 	}
@@ -1378,7 +1391,7 @@ function frame(t, width, height) {
 	var cam = camera_at(now, width, height);
 	var out = [];
 	emit_sky(cam, out);
-	emit_stand(cam, now, vec3(-46, 0, -7), X_AXIS, vec3(0, 0, -1), 92, 100, out);
+	emit_stand(cam, now, vec3(-46, 0, -7), X_AXIS, vec3(0, 0, -1), 74, 100, out);
 	emit_stand(cam, now, vec3(-40, 0, -6), Z_AXIS, vec3(-1, 0, 0), 76, 9000, out);
 	pitch_ground(cam, out);
 	pitch_lines(cam, out);
