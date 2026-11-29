@@ -126,7 +126,7 @@ supervision.
   lost.
   **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
   numbers: each operand is made ToInt32's in line (Lower.roc's
-  `int32_instructions`: the number less its multiples of 2^32, each step
+  `integer_instructions`: the number less its multiples of 2^32, each step
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
   the infinities and -0 are 0), the `i32` operator, and the result a
   number again, read unsigned for `>>>`. Of a string or a boolean they are
@@ -301,7 +301,7 @@ start, and puts a 4-byte character first against a lead byte 0xEE or 0xEF.
 isn't ASCII, since its length is the bytes'; here every string carries its
 UTF-16 units, so any text compiles and `.length` is constant time. Each
 maker keeps the word true: a constant's is counted when the module is made
-(StringLayout.roc's `utf16_units`: each byte that starts a character, and
+(StringLayout.roc's `code_units`: each byte that starts a character, and
 one more for each that starts four, a surrogate pair), `+`, `+=` and a
 template literal add the two strings' counts, and a number's text, ASCII,
 counts its bytes. Anything that cuts a string (`slice`, refused for now)
