@@ -28,7 +28,7 @@ On the 63 programs of the corpus in `js/tests/`, the two programs stand here:
 
 | program | folder | corpus programs it runs as node does | checked by | source |
 |---|---|---|---|---|
-| `js-x86`, the compiler | `x86/` | 51 of 63 | `x86/programs.shale` | `x86/README.md`, "The corpus" |
+| `js-x86`, the compiler | `x86/` | 56 of 64 | `x86/programs.shale` | `x86/README.md`, "The corpus" |
 | `js-vm`, the interpreter | `js/` | 63 of 63 | `js/oracle.shale` | `js/README.md` |
 
 ### Node as the oracle

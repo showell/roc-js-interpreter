@@ -24,8 +24,8 @@
 --   - each program in x86/tests/refused/ names in its first line what it must
 --     come to: `// refused: <text>`, a line js-x86 prints as it exits 1
 --     without writing an executable, or `// stops: <text>`, a line the
---     executable it writes prints as it exits 1 (a number console.log can't
---     write yet), where node would print the number;
+--     executable it writes prints as it exits 1 (`%` of numbers that aren't
+--     whole), where node would print the answer;
 --   - each race of RACES (a program outside x86/tests/, too long a run at
 --     its own size) is compiled and run at a small size, a copy with its
 --     `const` line set written under the build mount, and held to node's
