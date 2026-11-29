@@ -4,7 +4,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 Each kernel here is a small loop written twice (all but three, which have no twin: "Three kernels with no Roc twin", below): a JS file that js-x86 compiles, and a Roc twin beside it that Roc's release build (`--opt=speed`, LLVM) compiles. The Roc uses `var` and `while`, so the two loops have the same shape. Each kernel's sizes keep its hot loop dominant, and each prints one checksum. `shale x86/kernels.shale` holds js-x86's executable, node and the Roc twin to the same line. The point is to read the two compilers' hot loops instruction by instruction, so the next compiler work can be aimed at what LLVM does and we don't.
 
-**When and what:** 2026-11-28. Our side is js-x86 at master 70f8542, the lane's base, before the lazy sweep merged. Roc's side is the pinned Roc, 0.1.0_RC1. Neither compiler was changed for this.
+**A dated study, kept as a record:** 2026-11-28; its table is not kept current, but its last section, "The codegen gaps, ranked", is the list later lanes work from. Our side is js-x86 at master 70f8542, the lane's base, before the lazy sweep merged. Roc's side is the pinned Roc, 0.1.0_RC1. Neither compiler was changed for this.
 
 ## How the numbers were taken
 

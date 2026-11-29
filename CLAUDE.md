@@ -1,8 +1,9 @@
 # roc-js-interpreter
 
-A subset of JavaScript run by a bytecode VM written in Roc, its playground,
-and the book about it ([README.md](README.md); the interpreter itself is
-[js/README.md](js/README.md)).
+A subset of JavaScript and KavaScript, its typed sibling, with an
+interpreter, two compilers (x86-64 and wasm), a playground and a book, all
+in Roc ([README.md](README.md) lists the parts). The docs orient and drift;
+the code and the tiers are what is true.
 
 The general habits are roc-apps' (its `CLAUDE.md`, `docs/roc-style.md` and
 `docs/roc-notes.md`): the Roc quality standard, the commit and gate rules,
