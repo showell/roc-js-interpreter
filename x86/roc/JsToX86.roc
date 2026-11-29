@@ -128,7 +128,10 @@ read_of = |{ text, dialect }| {
 	match dialect {
 		Plain =>
 			match Parser.program_of(text, Core) {
-				Ok(tree) => Ok({ tree, found: { moves: [], appends: [] }, traps: [] })
+				Ok(tree) => {
+					unannotated = { moves: [], appends: [], takes: [] }
+					Ok({ tree, found: unannotated, traps: [] })
+				}
 				Err(fault) => Err(placed(fault))
 			}
 		Annotated(file) =>
@@ -139,15 +142,20 @@ read_of = |{ text, dialect }| {
 				additions: EnforcedOnly,
 			}) {
 				# A class's declared field isn't compiled yet, so a program with one
-				# is refused (KavaTyping.compile_refusal).
+				# is refused (KavaTyping.compile_refusal); nor is kava's `take`
+				# (KavaChecks.take_method).
 				Ok(read) =>
-					match KavaTyping.compile_refusal(read.typing) {
-						Ok({}) => Ok({
+					match (KavaTyping.compile_refusal(read.typing), read.found.takes.first()) {
+						(Err(fault), _) => Err("kava: ${placed(fault)}")
+						(Ok({}), Ok(take)) => {
+							at = "(line ${take.line.to_str()}, column ${take.column.to_str()})"
+							Err("kava: `take` isn't compiled yet ${at}")
+						}
+						(Ok({}), Err(ListWasEmpty)) => Ok({
 							tree: read.tree,
 							found: read.found,
 							traps: read.traps,
 						})
-						Err(fault) => Err("kava: ${placed(fault)}")
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}

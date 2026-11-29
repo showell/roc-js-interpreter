@@ -26,7 +26,7 @@ function sneaky(lent xs) {
 
 function rename(lent person) {
   person.name = "someone else";
-  return person.name;
+  return person.name.length;
 }
 
 function count(lent m) {

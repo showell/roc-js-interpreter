@@ -1,0 +1,5 @@
+// refused: `own` after `=` hands over a variable: write `= own <name>` (line 4, column 7)
+const o = {};
+const box = { v: [1] };
+o.k = own box.v;
+console.log(o);

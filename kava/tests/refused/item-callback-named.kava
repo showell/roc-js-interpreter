@@ -1,0 +1,6 @@
+// refused: `rows.map`'s callback must be written in place, so its use of each item can be held: write `rows.map((item) => ...)` (line 6, column 22)
+function keep(row) {
+  return row.length;
+}
+own const rows = [[1], [2]];
+console.log(rows.map(keep));
