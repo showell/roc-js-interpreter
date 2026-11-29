@@ -373,11 +373,7 @@ KavaCostCheck :: [].{
 			{ key: |body| body.first, span },
 		) {
 			if body.past <= span.past {
-				trips = if KavaCostCheck.has_counted_trips(judging, body) {
-					KavaCostCheck.constant
-				} else {
-					KavaCostCheck.linear
-				}
+				trips = KavaCostCheck.loop_trips(judging, body)
 				$found = $found.append({
 					first: body.first,
 					past: body.past,
@@ -418,10 +414,11 @@ KavaCostCheck :: [].{
 			{ key: |body| body.first, span },
 		) {
 			if body.past <= span.past {
-				if !KavaCostCheck.has_counted_trips(judging, body) {
+				trips = KavaCostCheck.loop_trips(judging, body)
+				if trips != KavaCostCheck.constant {
 					$found = $found.append({
 						index: KavaCostCheck.keyword_of(judging.index, body),
-						degree: KavaCostCheck.linear,
+						degree: trips,
 						kind: Trips,
 					})
 				}
@@ -664,6 +661,92 @@ KavaCostCheck :: [].{
 			}
 		}
 		body.first.minus_saturated(1)
+	}
+
+	## How often a loop runs, as a degree: a counted number of times
+	## (`has_counted_trips`), log n times when its counter doubles
+	## (`has_doubling_trips`), else n times.
+	loop_trips : KavaCostCheck.Judging, KavaState.LoopBody -> KavaCostCheck.Degree
+	loop_trips = |judging, body|
+		if KavaCostCheck.has_counted_trips(judging, body) {
+			KavaCostCheck.constant
+		} else if KavaCostCheck.has_doubling_trips(judging, body) {
+			{ power: 0, logs: 1 }
+		} else {
+			KavaCostCheck.linear
+		}
+
+	## Whether a loop's counter doubles each trip from a whole number of at
+	## least 1 up to a bound, so it runs log n times: `for (let w = 1; w < n;
+	## w = w * 2)` (or `w *= 2`, a type on `w`), `w` written nowhere in its
+	## body. A bottom-up merge sort's passes are such a loop (the campfire's
+	## painter_sort, canvas/campfire/campfire.kava).
+	has_doubling_trips : KavaCostCheck.Judging, KavaState.LoopBody -> Bool
+	has_doubling_trips = |judging, body| {
+		reader = judging.reader
+		keyword = KavaCostCheck.keyword_of(judging.index, body)
+		kind = |offset| KavaState.token_at(reader, keyword + offset).kind
+		close = body.first.minus_saturated(1)
+		declared = ["let", "var"].any(|word| kind(2) == Name(word))
+		if kind(0) != Name("for") or kind(1) != Punct("(") or !declared {
+			return False
+		}
+		counter = match kind(3) {
+			Name(word) => word
+			_ => return False
+		}
+		# A type after the counter, `w: i64`, is two tokens.
+		at = if kind(4) == Punct(":") {
+			6
+		} else {
+			4
+		}
+		started = match (
+			kind(at),
+			kind(at + 1),
+			kind(at + 2),
+		) {
+			(
+				Punct("="),
+				Number(start),
+				Punct(";"),
+			) => start >= 1
+			_ => False
+		}
+		bounded = kind(at + 3) == Name(counter) and KavaCostCheck.is_bound(kind(at + 4))
+		if !started or !bounded {
+			return False
+		}
+		# The update, after the condition's `;`, to the head's `)`.
+		# The condition's `;`, the first outside the brackets it meets.
+		var $semicolon = keyword + at + 5
+		while $semicolon < close and kind($semicolon - keyword) != Punct(";") {
+			here = kind($semicolon - keyword)
+			opens = here == Punct("(") or here == Punct("[")
+			$semicolon = if opens {
+				KavaState.past_closing(reader, $semicolon)
+			} else {
+				$semicolon + 1
+			}
+		}
+		update = $semicolon + 1
+		said = |offset| KavaState.token_at(reader, update + offset).kind
+		is_two = |offset| KavaState.one_line(
+			reader,
+			{ first: update + offset, past: update + offset + 1 },
+		) == "2"
+		named = Name(counter)
+		length = close - update
+		doubles = if length == 3 {
+			said(0) == named and said(1) == Punct("*=") and is_two(2)
+		} else {
+			is_assigned = said(0) == named and said(1) == Punct("=")
+			is_times = said(2) == named and said(3) == Punct("*")
+			length == 5 and is_assigned and is_times and is_two(4)
+		}
+		body_span = { first: body.first, past: body.past }
+		is_written = |met| met.name == counter and (met.role == Assigned or met.role == Updated)
+		doubles and !KavaCostCheck.uses_in(judging.index, body_span).any(is_written)
 	}
 
 	## Whether a loop runs a counted number of times, whatever n is: `for

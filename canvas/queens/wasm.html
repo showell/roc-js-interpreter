@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eight Queens, wasm</title>
+<link rel="stylesheet" href="queens.css">
+</head>
+<body>
+<div id="stage">
+<canvas id="scene"></canvas>
+<div id="strip" aria-label="Each row's queen, bottom row first"></div>
+<div id="hud"><span>SOLUTIONS</span><b id="solutions"></b><span>BACKTRACKS</span><b id="backtracks"></b><span>SPEED</span><b id="speed"></b></div>
+<div id="ff">FAST FORWARD ▶▶</div>
+<div id="strap"><span id="strap-title"></span><span id="strap-line"></span></div>
+<div id="caption"></div>
+<div id="ledger" aria-label="The solutions found, in binary"><div id="ledger-head"></div><div id="ledger-list"></div></div>
+<div id="title">Eight Queens, by backtracking. Space or a click pauses.</div>
+<div id="note"></div>
+<div id="error"></div>
+<div id="info"></div>
+</div>
+<script src="../campfire/math.js"></script>
+<script src="queens.js"></script>
+<script src="queens_wasm.js"></script>
+<script src="queens_wasm_module.js"></script>
+<script src="wasm_boot.js"></script>
+</body>
+</html>

@@ -13,12 +13,18 @@
 -- frame(t, 960, 600) and frame(t, 400, 800), a line each, then hud(t),
 -- strip(t) and ledger(t) written out field by field. No type's guard or
 -- trap may fire in the checked run. The port's header says where the types
--- made it differ.
+-- made it differ. Then kava/cost.shale holds the port's cost claims, with
+-- math.kava in front.
 
 const WHO = "canvas/queens/kava_check.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/queens/queens.kava"
+-- KavaScript's math, put in front of the port until kava has modules; the
+-- page runs queens.js beside its strip, canvas/campfire/math.js.
+const MATH = "kava/lib/math.kava"
+-- The check's printing main, after the core.
+const MAIN = "canvas/queens/queens_check.kava"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 8000000, want = WANT_NODE, nice = 19})
@@ -47,7 +53,7 @@ function main()
   local want = node_transcript("canvas/queens/kava_oracle.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run({exe, mode, basename(PORT), read(MATH) .. read(PORT) .. read(MAIN)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/queens." .. mode .. ".js"
     replace(js, r.out)
@@ -63,7 +69,12 @@ function main()
     end
   end
   if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
-  print("canvas/queens/kava_check: queens.kava, checked and strip, prints under node what queens.js prints: every polygon, the hud, the strip and the ledger at 22 values of t")
+  -- The port's cost claims (the search's step, the event lookup), held by
+  -- kava/cost.shale: the static check, then the counts at n to 8n.
+  local cost = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. PORT, "before=" .. MATH, "base=128"}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/cost.shale " .. PORT, tail = 40, re = "^(PASS|FAIL|kava cost:)"})
+  print(trim(cost.out))
+  if cost.code ~= 0 then fail(WHO .. ": kava/cost.shale fails on " .. PORT) end
+  print("canvas/queens/kava_check: queens.kava, checked and strip, prints under node what queens.js prints: every polygon, the hud, the strip and the ledger at 22 values of t; its cost claims hold")
 end
 
 main()

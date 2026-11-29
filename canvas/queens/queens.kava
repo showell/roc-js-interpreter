@@ -9,12 +9,13 @@
 //   adds (`number`, `family`, `earlier`, `turn`, `earlier_cols`) from the
 //   start, `earlier_cols` empty where queens.js has `null`, and a beat's
 //   length by kind is a function (`beat_of`), not `S.beat[e.kind]`.
-// - An item read of an array of records or arrays stays refused (LANGUAGE.md,
-//   "Index reads of arrays and records"), so the turns are three arrays of
-//   scalars (`TURN_NAMES`, `TURN_ROTS`, `TURN_AXES`), the families three
-//   more, and an event, a solution or a colour is found by a walk
-//   (`event_numbered`, `solution_numbered`, `colour_numbered`); the binary
-//   search runs over the events' starts, an array of numbers.
+// - An item read of a record of fixed fields is typed (LANGUAGE.md 2.6), so
+//   `TURNS[k]` and `fam[solved - 1]` read as queens.js reads them; one of an
+//   array, or of a record holding one, would share the item and stays
+//   refused, so an event (its `before` and `after` are arrays), a solution
+//   or a colour is found by a walk (`event_numbered`, `solution_numbered`,
+//   `colour_numbered`), and the binary search runs over the events' starts,
+//   an array of numbers.
 // - The plan is a top-level `const PLAN`, made once after every function it
 //   calls, where queens.js caches it in a `let` that starts `null`.
 // - The closures (`note`, `speed_of`, `sx`, `sy`) are functions of their
@@ -39,8 +40,9 @@ type Timed = {
 	solutions: i32, backtracks: i32, dead_ends: i32,
 	number: i32, family: i32, earlier: i32, turn: i32, earlier_cols: i32[],
 };
-type Families = { family: i32[], earlier: i32[], turn: i32[] };
-type Plan = { story: Story, events: Timed[], starts: number[], cycle: number, solutions: i32[][], families: Families, family_count: i32 };
+type Family = { family: i32, earlier: i32, turn: i32 };
+type Turn = { name: string, rot: i32, axis: i32 };
+type Plan = { story: Story, events: Timed[], starts: number[], cycle: number, solutions: i32[][], families: Family[], family_count: i32 };
 type At = { index: i32, event: Timed, u: number, local: number, looped: number };
 type Queen = { row: i32, x: number, lift: number, alpha: number, scale: number, moving: boolean };
 type Board = { at: At, queens: Queen[], columns: i32[] };
@@ -96,30 +98,100 @@ function floor_of(floor: Floor, kind: string): number {
 
 // ═══ The search ═══
 
-function is_safe(cols: i32[], row: i32, col: i32): boolean {
+// How far apart two columns are, `Math.abs(a - b)` in queens.js: an i32's
+// `Math.abs` traps at -2^31, a trap on a call, which neither js-x86 nor
+// wasm compiles yet, so it is written out.
+function distance(a: i32, b: i32): i32 {
+	const d: i32 = a - b;
+	return d < 0 ? -d : d;
+}
+
+// Cost: one look at each queen below the row, so linear in the row.
+function is_safe(cols: i32[], row: i32, col: i32): boolean cost linear(row) {
 	for (let below: i32 = 0; below < row; below++) {
 		const other: i32 = cols[below];
-		if (other === col || Math.abs(other - col) === row - below) return false;
+		if (other === col || distance(other, col) === row - below) return false;
 	}
 	return true;
 }
 
-function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 {
+// The search's step. Cost: each column of the row against each queen
+// below it, so quadratic in the board's size (the row is below n).
+function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 cost quadratic(n) {
 	for (let col: i32 = from; col < n; col++) {
 		if (is_safe(cols, row, col)) return col;
 	}
 	return -1;
 }
 
+// is_safe's worst case: n queens below, none attacking the column, so it
+// looks at every one. (The column, n, is off the board, and each queen far
+// to its left: no diagonal reaches it.)
+size is_safe(n) {
+	const cols = [];
+	for (let i = 0; i < n; i++) cols.push(-2 * n);
+	return [cols, n, n];
+}
+
+// first_safe's worst case: a row with every column attacked, each by the
+// queen in its own column below, so every column is looked at, each past
+// the queens before its attacker.
+size first_safe(n) {
+	const cols = [];
+	for (let i = 0; i < n; i++) cols.push(i);
+	return [cols, n, 0, n];
+}
+
+// A copy of an array, its first `count` items, and the texts of a list
+// joined: queens.js's `slice`, `pop` and `join`, written out for wasm,
+// whose arrays have `push` alone (wasm/roc/Arrays.roc).
+function copied(xs: i32[]): i32[] {
+	const out: i32[] = [];
+	for (const x of xs) out.push(x);
+	return out;
+}
+
+function prefix(xs: i32[], count: i32): i32[] {
+	const out: i32[] = [];
+	for (let i: i32 = 0; i < count; i++) out.push(xs[i]);
+	return out;
+}
+
+function joined(texts: string[], between: string): string {
+	let said: string = "";
+	let first: boolean = true;
+	for (const text of texts) {
+		said = first ? text : said + between + text;
+		first = false;
+	}
+	return said;
+}
+
+function numbers_joined(values: number[], between: string): string {
+	let said: string = "";
+	let first: boolean = true;
+	for (const v of values) {
+		said = first ? spelled(v) : said + between + v;
+		first = false;
+	}
+	return said;
+}
+
+// A number as `String(v)` writes it, which wasm doesn't call: a string
+// joined to it writes it the same.
+function spelled(v: number): string {
+	return "" + v;
+}
+
 function noted(kind: string, row: i32, from: i32, to: i32, before: i32[], board: i32[]): Found {
-	return { kind: kind, row: row, from: from, to: to, before: before, after: board.slice() };
+	return { kind: kind, row: row, from: from, to: to, before: before, after: copied(board) };
 }
 
 function search(n: i32, limit: i32): Found[] {
 	const events: Found[] = [];
-	const board: i32[] = [];
+	let board: i32[] = [];
 	let found: i32 = 0;
-	let start: i32[] = board.slice();
+	let start: i32[] = copied(board);
 	board.push(0);
 	events.push(noted("place", 0, -1, 0, start, board));
 	let going: boolean = true;
@@ -127,30 +199,30 @@ function search(n: i32, limit: i32): Found[] {
 		const height: i32 = toI32(board.length);
 		if (height === n) {
 			found++;
-			events.push(noted("solution", n - 1, -1, -1, board.slice(), board));
+			events.push(noted("solution", n - 1, -1, -1, copied(board), board));
 			if (found === limit) break;
 		} else {
 			const col: i32 = first_safe(board, height, 0, n);
 			if (col >= 0) {
-				start = board.slice();
+				start = copied(board);
 				board.push(col);
 				events.push(noted("place", height, -1, col, start, board));
 				continue;
 			}
-			events.push(noted("stuck", height, -1, -1, board.slice(), board));
+			events.push(noted("stuck", height, -1, -1, copied(board), board));
 		}
 		let moved: boolean = false;
 		while (!moved && board.length > 0) {
 			const top: i32 = toI32(board.length - 1);
 			const was: i32 = board[top];
 			const next: i32 = first_safe(board, top, was + 1, n);
-			start = board.slice();
+			start = copied(board);
 			if (next >= 0) {
 				board[top] = next;
 				events.push(noted("advance", top, was, next, start, board));
 				moved = true;
 			} else {
-				board.pop();
+				board = prefix(board, top);
 				events.push(noted("remove", top, was, -1, start, board));
 			}
 		}
@@ -161,15 +233,24 @@ function search(n: i32, limit: i32): Found[] {
 
 // ═══ Symmetry: the families of solutions ═══
 
-// The eight turns, as three arrays: queens.js's TURNS, a record a turn.
-const TURN_NAMES: string[] = ["the same", "a quarter turn of", "a half turn of", "three quarter turns of", "the mirror of", "the upside-down of", "the diagonal mirror of", "the other diagonal mirror of"];
-const TURN_ROTS: i32[] = [0, 1, 2, 3, 0, 0, 0, 0];
-const TURN_AXES: i32[] = [-1, -1, -1, -1, 0, 1, 2, 3];
+// The eight ways to turn or mirror the board, each mapping (x, y), the
+// column and the row, to another square.
+const TURNS: Turn[] = [
+	{ name: "the same", rot: 0, axis: -1 },
+	{ name: "a quarter turn of", rot: 1, axis: -1 },
+	{ name: "a half turn of", rot: 2, axis: -1 },
+	{ name: "three quarter turns of", rot: 3, axis: -1 },
+	{ name: "the mirror of", rot: 0, axis: 0 },
+	{ name: "the upside-down of", rot: 0, axis: 1 },
+	{ name: "the diagonal mirror of", rot: 0, axis: 2 },
+	{ name: "the other diagonal mirror of", rot: 0, axis: 3 },
+];
 
 function turn_square(k: i32, x: i32, y: i32, n: i32): i32[] {
 	const m: i32 = n - 1;
-	const axis: i32 = TURN_AXES[k];
-	const rot: i32 = TURN_ROTS[k];
+	const tr: Turn = TURNS[k];
+	const axis: i32 = tr.axis;
+	const rot: i32 = tr.rot;
 	if (axis === 0) return [m - x, y];
 	if (axis === 1) return [x, m - y];
 	if (axis === 2) return [y, x];
@@ -207,17 +288,15 @@ function solution_numbered(solutions: i32[][], k: i32): i32[] {
 	return [];
 }
 
-function families(solutions: i32[][], n: i32): Families {
-	const family: i32[] = [];
-	const earlier: i32[] = [];
-	const turn: i32[] = [];
+function families(solutions: i32[][], n: i32): Family[] {
+	const out: Family[] = [];
 	let count: i32 = 0;
 	for (let i: i32 = 0; i < solutions.length; i++) {
 		let found_earlier: i32 = -1;
 		let found_turn: i32 = 0;
 		const mine: i32[] = solution_numbered(solutions, i);
 		for (let j: i32 = 0; j < i && found_earlier < 0; j++) {
-			if (earlier[j] >= 0) continue;
+			if (out[j].earlier >= 0) continue;
 			const theirs: i32[] = solution_numbered(solutions, j);
 			for (let k: i32 = 1; k < 8 && found_earlier < 0; k++) {
 				if (same_cols(turn_solution(k, theirs, n), mine)) {
@@ -228,16 +307,12 @@ function families(solutions: i32[][], n: i32): Families {
 		}
 		if (found_earlier < 0) {
 			count++;
-			family.push(count);
-			earlier.push(-1);
-			turn.push(0);
+			out.push({ family: count, earlier: -1, turn: 0 });
 		} else {
-			family.push(family[found_earlier]);
-			earlier.push(found_earlier);
-			turn.push(found_turn);
+			out.push({ family: out[found_earlier].family, earlier: found_earlier, turn: found_turn });
 		}
 	}
-	return { family: family, earlier: earlier, turn: turn };
+	return out;
 }
 
 // ═══ The plan: the events, timed ═══
@@ -250,9 +325,9 @@ function smooth(x: number): number {
 // The speed of event i, starting at `now`, stretch by stretch.
 function speed_of(pace: Pace, edges: i32[], ramps: number[], i: i32, now: number): number {
 	if (i <= edges[0]) return 1;
-	if (i < edges[1]) return Math.pow(pace.warm_to, smooth((now - ramps[0]) / pace.warm_seconds));
+	if (i < edges[1]) return math_pow(pace.warm_to, smooth((now - ramps[0]) / pace.warm_seconds));
 	if (i <= edges[2]) return 1;
-	return Math.pow(pace.cap, smooth((now - ramps[1]) / pace.run_seconds));
+	return math_pow(pace.cap, smooth((now - ramps[1]) / pace.run_seconds));
 }
 
 function timed_of(e: Found, start: number, dur: number, speed: number, snap: boolean, victory: boolean, counts: i32[]): Timed {
@@ -269,9 +344,9 @@ function plan_made(): Plan {
 	const found: Found[] = search(S.n, 92);
 	const solutions: i32[][] = [];
 	for (const e of found) {
-		if (e.kind === "solution") solutions.push(e.after.slice());
+		if (e.kind === "solution") solutions.push(copied(e.after));
 	}
-	const fam: Families = families(solutions, S.n);
+	const fam: Family[] = families(solutions, S.n);
 	let top_stuck: i32 = -1;
 	let first_win: i32 = -1;
 	let resumed: i32 = -1;
@@ -318,16 +393,16 @@ function plan_made(): Plan {
 		if (e.kind === "solution") {
 			if (i === first_win) dur = pace.victory;
 			else if (snap) dur = pace.flash;
-			else dur = Math.max(S.floor.solution, S.beat.solution * Math.pow(S.solution_decay, solved - 2));
+			else dur = Math.max(S.floor.solution, S.beat.solution * math_pow(S.solution_decay, solved - 2));
 		}
 		const timed: Timed = timed_of(e, clock, dur, speed, snap, i === first_win, [solved, backs, dead]);
 		if (e.kind === "solution") {
-			const earlier: i32 = fam.earlier[solved - 1];
+			const f: Family = fam[solved - 1];
 			timed.number = solved;
-			timed.family = fam.family[solved - 1];
-			timed.earlier = earlier;
-			timed.turn = fam.turn[solved - 1];
-			if (earlier >= 0) timed.earlier_cols = solution_numbered(solutions, earlier);
+			timed.family = f.family;
+			timed.earlier = f.earlier;
+			timed.turn = f.turn;
+			if (f.earlier >= 0) timed.earlier_cols = solution_numbered(solutions, f.earlier);
 		}
 		events.push(timed);
 		starts.push(clock);
@@ -336,7 +411,7 @@ function plan_made(): Plan {
 	}
 	const last: Timed = event_numbered(events, toI32(events.length - 1));
 	let family_count: i32 = 0;
-	for (const f of fam.family) family_count = Math.max(family_count, f);
+	for (const f of fam) family_count = Math.max(family_count, f.family);
 	events.push({
 		kind: "final", row: -1, from: -1, to: -1, before: last.after, after: [],
 		start: clock, dur: S.beat.final, speed: last.speed, snap: false, victory: false,
@@ -348,8 +423,9 @@ function plan_made(): Plan {
 	return { story: S, events: events, starts: starts, cycle: clock, solutions: solutions, families: fam, family_count: family_count };
 }
 
-// Event `k` of the plan, found by a walk.
-function event_numbered(events: Timed[], k: i32): Timed {
+// Event `k` of the plan, found by a walk (an index read of a record
+// holding arrays is refused). Cost: linear in the events.
+function event_numbered(events: Timed[], k: i32): Timed cost linear(events.length) {
 	let i: i32 = 0;
 	for (const e of events) {
 		if (i === k) return e;
@@ -363,21 +439,50 @@ function event_numbered(events: Timed[], k: i32): Timed {
 	};
 }
 
+// The walk's worst case: n events, and the last asked for.
+size event_numbered(n) {
+	const events = [];
+	for (let i = 0; i < n; i++) {
+		events.push({
+			kind: "place", row: 0, from: -1, to: 0, before: [], after: [0],
+			start: i, dur: 1, speed: 1, snap: false, victory: false,
+			solutions: 0, backtracks: 0, dead_ends: 0,
+			number: 0, family: 0, earlier: -1, turn: 0, earlier_cols: [],
+		});
+	}
+	return [events, n - 1];
+}
+
 function plan(): Plan {
 	return PLAN;
+}
+
+// The last event starting at or before `looped`, by halving. Cost: a
+// binary search is logarithmic in the events; `cost logarithmic(...)` isn't
+// enforced yet (LANGUAGE.md 2.11), so the claim is linear, which holds.
+function start_at(starts: number[], looped: number): i32 cost linear(starts.length) {
+	let lo: i32 = 0;
+	let hi: i32 = toI32(starts.length - 1);
+	while (lo < hi) {
+		const mid: i32 = divTrunc(lo + hi + 1, 2);
+		if (starts[mid] <= looped) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo;
+}
+
+// n events a second apart, and a time past the last.
+size start_at(n) {
+	const starts = [];
+	for (let i = 0; i < n; i++) starts.push(i);
+	return [starts, n + 0.5];
 }
 
 function event_at(t: number): At {
 	const P: Plan = plan();
 	const cycle: number = P.cycle;
 	const looped: number = t - Math.floor(t / cycle) * cycle;
-	let lo: i32 = 0;
-	let hi: i32 = toI32(P.starts.length - 1);
-	while (lo < hi) {
-		const mid: i32 = divTrunc(lo + hi + 1, 2);
-		if (P.starts[mid] <= looped) lo = mid;
-		else hi = mid - 1;
-	}
+	const lo: i32 = start_at(P.starts, looped);
 	const e: Timed = event_numbered(P.events, lo);
 	return { index: lo, event: e, u: Math.min(1, Math.max(0, (looped - e.start) / e.dur)), local: looped - e.start, looped: looped };
 }
@@ -386,7 +491,7 @@ function event_at(t: number): At {
 
 function ease(x: number): number {
 	const c: number = Math.min(1, Math.max(0, x));
-	return 0.5 - 0.5 * Math.cos(Math.PI * c);
+	return 0.5 - 0.5 * math_cos(Math.PI * c);
 }
 
 function board_at(t: number): Board {
@@ -474,7 +579,7 @@ function blob(out: Poly[], cx: number, cy: number, rx: number, ry: number, sides
 	const pts: number[] = [];
 	for (let k: i32 = 0; k < sides; k++) {
 		const ang: number = 2 * Math.PI * k / sides;
-		pts.push(cx + rx * Math.cos(ang), cy + ry * Math.sin(ang));
+		pts.push(cx + rx * math_cos(ang), cy + ry * math_sin(ang));
 	}
 	emit(out, pts, colour, alpha, layer, add);
 }
@@ -512,22 +617,14 @@ function queen(out: Poly[], x: number, y: number, size: number, k: number, alpha
 	emit(out, placed(SHINE, x, y, size, k), C.shine, alpha * 0.8, layer, 0);
 }
 
+// The board in the 16:9 picture, as queens.js's `layout` places it.
 function layout(width: number, height: number, n: i32): Layout {
 	const gap: number = height * 0.03;
-	if (width >= height * 1.15) {
-		const panel_w: number = Math.min(height * 0.42, width * 0.3);
-		const side: number = Math.min(height * 0.74, width - panel_w - 3 * gap);
-		const top: number = height * 0.56 - side / 2;
-		let left: number = (width - side) / 2;
-		if (left < panel_w + 2 * gap) left = (width - side - panel_w - gap) / 2;
-		const px: number = left + side + gap;
-		return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: Math.min(panel_w, width - px - gap / 2), h: side } };
-	}
-	const side: number = Math.min(width * 0.92, height * 0.52);
-	const top: number = height * 0.17;
-	const left: number = (width - side) / 2;
-	const py: number = top + side + gap * 1.2;
-	return { left: left, top: top, sq: side / n, side: side, panel: { x: left, y: py, w: side, h: height * 0.9 - py } };
+	const side: number = height * 0.78;
+	const top: number = height * 0.13;
+	const left: number = width * 0.18;
+	const px: number = left + side + gap;
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.86 } };
 }
 
 function attackers(cols: i32[], row: i32, n: i32): i32[] {
@@ -535,7 +632,7 @@ function attackers(cols: i32[], row: i32, n: i32): i32[] {
 	for (let col: i32 = 0; col < n; col++) {
 		let by: i32 = -1;
 		for (let r: i32 = 0; r < Math.min(row, cols.length); r++) {
-			if (cols[r] === col || Math.abs(cols[r] - col) === row - r) by = r;
+			if (cols[r] === col || distance(cols[r], col) === row - r) by = r;
 		}
 		out.push(by);
 	}
@@ -580,7 +677,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 
 	let focus: i32 = -1;
 	if (e.kind === "place" || e.kind === "advance" || e.kind === "stuck") focus = e.row;
-	const below_focus: i32[] = focus >= 0 ? e.before.slice(0, focus) : [];
+	const below_focus: i32[] = focus >= 0 ? prefix(e.before, focus) : [];
 	const settled_list: i32[] = [];
 	for (let r: i32 = 0; r < n && cols_settled[r] >= 0; r++) settled_list.push(toI32(cols_settled[r]));
 	if (e.snap) focus = -1;
@@ -594,7 +691,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 	if (focus >= 0) {
 		const hit: i32[] = attackers(below_focus, focus, n);
 		const stuck: boolean = e.kind === "stuck";
-		const pulse: number = stuck ? 0.55 + 0.45 * Math.cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0.0;
+		const pulse: number = stuck ? 0.55 + 0.45 * math_cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0.0;
 		for (let c: i32 = 0; c < n; c++) {
 			const x: number = sx(L, c);
 			const y: number = sy(L, n, focus);
@@ -619,7 +716,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 	}
 
 	const glowing: boolean = e.kind === "solution" || (e.kind === "final" && u < 0.8);
-	const glow: number = glowing ? 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, u * 1.4)) : 0.0;
+	const glow: number = glowing ? 0.55 + 0.45 * math_sin(Math.PI * Math.min(1, u * 1.4)) : 0.0;
 	const glow_colour: Colour = e.snap ? C.win : C.glow;
 
 	for (const q of B.queens) {
@@ -627,11 +724,11 @@ function frame(t: number, width: number, height: number): Poly[] {
 		let y: number = sy(L, n, q.row);
 		if (e.victory) {
 			const phase: number = u * 3.4 - q.row * 0.06;
-			y -= sq * 0.28 * Math.max(0, Math.sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
+			y -= sq * 0.28 * Math.max(0, math_sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
 		}
 		let jitter: number = 0.0;
 		if (e.kind === "stuck" && q.row === e.row - 1) {
-			jitter = S.stuck.shake * sq * Math.sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
+			jitter = S.stuck.shake * sq * math_sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
 		}
 		if (q.lift > 0.001) {
 			blob(out, x + sq / 2, y + sq * 0.8, sq * 0.32 * q.scale, sq * 0.09 * q.scale, 12, [0, 0, 0], 0.3 * q.alpha, LAYER_QUEENS, 0);
@@ -649,7 +746,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 }
 
 function hash01(k: i32): number {
-	const s: number = Math.sin(k * 12.9898 + 78.233) * 43758.5453;
+	const s: number = math_sin(k * 12.9898 + 78.233) * 43758.5453;
 	return s - Math.floor(s);
 }
 
@@ -670,12 +767,12 @@ function confetti(out: Poly[], u: number, width: number, height: number, C: Colo
 	for (let k: i32 = 0; k < CONFETTI; k++) {
 		const fall: number = u * (1.1 + 0.6 * hash01(k * 3 + 1)) - 0.35 * hash01(k * 3 + 2);
 		if (fall < 0) continue;
-		const cx: number = width * hash01(k * 3) + width * 0.04 * Math.sin(6 * fall + k);
+		const cx: number = width * hash01(k * 3) + width * 0.04 * math_sin(6 * fall + k);
 		const cy: number = -20 + (height + 40) * fall;
 		const size: number = 5 + 5 * hash01(k * 7);
 		const ang: number = 9 * fall + k;
-		const ca: number = Math.cos(ang) * size;
-		const sa: number = Math.sin(ang) * size * 0.5;
+		const ca: number = math_cos(ang) * size;
+		const sa: number = math_sin(ang) * size * 0.5;
 		emit(out, [cx - ca, cy - sa, cx + sa, cy - ca * 0.3, cx + ca, cy + sa, cx - sa, cy + ca * 0.3], colour_numbered(colours, toI32(k % colours.length)), fade, LAYER_FLASH, 0);
 	}
 }
@@ -691,8 +788,9 @@ function by_layer(polys: Poly[]): Poly[] {
 }
 
 function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours): void {
-	const axis: i32 = TURN_AXES[e.turn];
-	const rot: i32 = TURN_ROTS[e.turn];
+	const tr: Turn = TURNS[e.turn];
+	const axis: i32 = tr.axis;
+	const rot: i32 = tr.rot;
 	const p: number = ease((u - 0.15) / 0.6);
 	const alpha: number = Math.min(1, u / 0.15) * (1 - ease((u - 0.8) / 0.2)) * 0.75;
 	const mid: number = (n - 1) / 2;
@@ -703,8 +801,8 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 		let y1: number = y0;
 		if (axis < 0) {
 			const ang: number = -Math.PI / 2 * rot * p;
-			x1 = x0 * Math.cos(ang) - y0 * Math.sin(ang);
-			y1 = x0 * Math.sin(ang) + y0 * Math.cos(ang);
+			x1 = x0 * math_cos(ang) - y0 * math_sin(ang);
+			y1 = x0 * math_sin(ang) + y0 * math_cos(ang);
 		} else {
 			let ax: number = 0.0;
 			let ay: number = 1.0;
@@ -712,7 +810,7 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 			if (axis === 2) { ax = Math.sqrt(0.5); ay = Math.sqrt(0.5); }
 			if (axis === 3) { ax = Math.sqrt(0.5); ay = -Math.sqrt(0.5); }
 			const along: number = x0 * ax + y0 * ay;
-			const across: number = Math.cos(Math.PI * p);
+			const across: number = math_cos(Math.PI * p);
 			x1 = along * ax + (x0 - along * ax) * across;
 			y1 = along * ay + (y0 - along * ay) * across;
 		}
@@ -725,17 +823,21 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 
 // ═══ The text over the picture ═══
 
+// A column's letter, `"abcdefgh".charAt(col)` in queens.js, read from a
+// table: wasm's strings have no `charAt`.
+const FILE_LETTERS: string[] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
 function file_letter(col: i32): string {
-	return "abcdefgh".charAt(col);
+	return FILE_LETTERS[col];
 }
 
 function square_name(col: i32, row: i32): string {
-	return file_letter(col) + String(row + 1);
+	return file_letter(col) + spelled(row + 1);
 }
 
 function speed_text(s: number): string {
-	if (s < 10) return "×" + String(Math.round(s * 10) / 10);
-	return "×" + String(Math.round(s));
+	if (s < 10) return "×" + spelled(Math.round(s * 10) / 10);
+	return "×" + spelled(Math.round(s));
 }
 
 function hud(t: number): Hud {
@@ -747,24 +849,24 @@ function hud(t: number): Hud {
 	const fade: number = 1 - smooth((e.speed - S.caption_until) / S.caption_until);
 	let caption: string = "";
 	if (e.kind === "intro") caption = "One queen a row, none attacking another. Squares under attack are skipped.";
-	if (e.kind === "place") caption = "Queen " + String(e.row + 1) + " takes the first safe square in its row, " + square_name(e.to, e.row) + ".";
-	if (e.kind === "stuck") caption = "Row " + String(e.row + 1) + " has no safe square. Stuck: back up.";
-	if (e.kind === "advance") caption = "Queen " + String(e.row + 1) + " moves on to its next safe square, " + square_name(e.to, e.row) + ".";
-	if (e.kind === "remove") caption = "Queen " + String(e.row + 1) + " has no safe square left, so it comes off; the queen below moves on.";
+	if (e.kind === "place") caption = "Queen " + spelled(e.row + 1) + " takes the first safe square in its row, " + square_name(e.to, e.row) + ".";
+	if (e.kind === "stuck") caption = "Row " + spelled(e.row + 1) + " has no safe square. Stuck: back up.";
+	if (e.kind === "advance") caption = "Queen " + spelled(e.row + 1) + " moves on to its next safe square, " + square_name(e.to, e.row) + ".";
+	if (e.kind === "remove") caption = "Queen " + spelled(e.row + 1) + " has no safe square left, so it comes off; the queen below moves on.";
 	if (e.kind === "solution") caption = "Eight queens, none attacking. The search goes on from here.";
 	if (e.kind === "final") caption = "";
 	let strap: Strap = { title: "", line: "", alpha: 0 };
 	const in_out: number = smooth(u / 0.12) * (1 - smooth((u - 0.88) / 0.12));
 	if (e.kind === "intro") strap = { title: "EIGHT QUEENS", line: "every solution, by backtracking", alpha: in_out };
-	if (e.kind === "stuck") strap = { title: "STUCK", line: "row " + String(e.row + 1) + ": nowhere safe", alpha: Math.min(1, u * 8) * (1 - smooth((u - 0.9) / 0.1)) };
+	if (e.kind === "stuck") strap = { title: "STUCK", line: "row " + spelled(e.row + 1) + ": nowhere safe", alpha: Math.min(1, u * 8) * (1 - smooth((u - 0.9) / 0.1)) };
 	if (e.kind === "solution") {
 		let line_text: string = "";
-		if (e.earlier < 0) line_text = "a new family, " + String(e.family) + " of " + String(P.family_count);
-		else line_text = TURN_NAMES[e.turn] + " #" + String(e.earlier + 1);
-		if (e.victory) line_text = "the first one! family 1 of " + String(P.family_count);
-		strap = { title: "SOLUTION " + String(e.number) + " OF 92", line: line_text, alpha: e.snap ? 1 - 0.7 * u : in_out };
+		if (e.earlier < 0) line_text = "a new family, " + spelled(e.family) + " of " + spelled(P.family_count);
+		else line_text = TURNS[e.turn].name + " #" + spelled(e.earlier + 1);
+		if (e.victory) line_text = "the first one! family 1 of " + spelled(P.family_count);
+		strap = { title: "SOLUTION " + spelled(e.number) + " OF 92", line: line_text, alpha: e.snap ? 1 - 0.7 * u : in_out };
 	}
-	if (e.kind === "final") strap = { title: "ALL 92", line: String(P.family_count) + " families, " + String(e.backtracks) + " backtracks", alpha: in_out };
+	if (e.kind === "final") strap = { title: "ALL 92", line: spelled(P.family_count) + " families, " + spelled(e.backtracks) + " backtracks", alpha: in_out };
 	const fast: number = e.speed >= 2 ? Math.min(1, (e.speed - 2) / 2) : 0.0;
 	return {
 		solutions: e.solutions,
@@ -792,7 +894,7 @@ function strip(t: number): Strip {
 		if ((e.kind === "place" || e.kind === "advance" || e.kind === "remove") && r === e.row) state = "changing";
 		if (e.kind === "stuck" && r === e.row) state = "stuck";
 		if (e.kind === "solution" || (e.kind === "final" && col >= 0)) state = e.snap ? "won" : "solved";
-		let shown: string = col >= 0 ? String(col + 1) : "_";
+		let shown: string = col >= 0 ? spelled(col + 1) : "_";
 		if (state === "stuck") shown = "×";
 		cells.push({ text: shown, state: state });
 		text = r === 0 ? shown : text + " " + shown;
@@ -801,7 +903,7 @@ function strip(t: number): Strip {
 }
 
 function bits3(col: i32): string {
-	return String(divTrunc(col, 4)) + String(divTrunc(col, 2) % 2) + String(col % 2);
+	return spelled(divTrunc(col, 4)) + spelled(divTrunc(col, 2) % 2) + spelled(col % 2);
 }
 
 function ledger(t: number): Ledger {
@@ -812,8 +914,8 @@ function ledger(t: number): Ledger {
 	for (let k: i32 = 0; k < e.solutions; k++) {
 		const groups: string[] = [];
 		for (const c of solution_numbered(P.solutions, k)) groups.push(bits3(c));
-		const number: string = (k < 9 ? "#0" : "#") + String(k + 1);
-		lines.push({ number: number, groups: groups, text: number + " " + groups.join(" ") });
+		const number: string = (k < 9 ? "#0" : "#") + spelled(k + 1);
+		lines.push({ number: number, groups: groups, text: number + " " + joined(groups, " ") });
 	}
 	const flashing: boolean = e.kind === "solution";
 	return {
@@ -827,43 +929,3 @@ function ledger(t: number): Ledger {
 // The plan, made once, after every function and table it reads.
 const PLAN: Plan = plan_made();
 
-// ═══ The check (canvas/queens/kava_check.shale) ═══
-
-// What canvas/queens/kava_oracle.mjs prints of queens.js, at each t: every
-// polygon of the frame at two screen sizes, a line each, then the hud, the
-// strip and the ledger, written out field by field. (The subset has no
-// JSON; String of a number writes it as JSON does.)
-function poly_text(p: Poly): string {
-	return p.pts.join(",") + " " + p.r + " " + p.g + " " + p.b + " " + p.a + " " + p.add + " " + p.layer + " " + p.depth;
-}
-
-function hud_text(h: Hud): string {
-	const strap: string = h.strap.title + "|" + h.strap.line + "|" + h.strap.alpha;
-	return "hud " + h.solutions + " " + h.of + " " + h.backtracks + " " + h.dead_ends + " " + h.speed + " " + h.fast + " " + h.caption + "|" + h.caption_alpha + "|" + strap;
-}
-
-function strip_text(s: Strip): string {
-	let states: string = "";
-	for (const c of s.cells) states = states + " " + c.text + ":" + c.state;
-	return "strip " + s.text + "|" + states;
-}
-
-function ledger_text(l: Ledger): string {
-	let said: string = "ledger " + l.header + "|" + l.flash + "|" + l.colour;
-	for (const one of l.lines) said = said + "|" + one.number + ":" + one.groups.join("") + ":" + one.text;
-	return said;
-}
-
-function main(): void {
-	const times: number[] = [0, 2, 5, 9, 14, 21, 30, 38, 41, 44, 47, 52, 58, 66, 70, 75, 90, 110, 130, 170, 175.5, 200];
-	for (const t of times) {
-		console.log("t=" + t);
-		for (const q of frame(t, 960, 600)) console.log(poly_text(q));
-		for (const q of frame(t, 400, 800)) console.log(poly_text(q));
-		console.log(hud_text(hud(t)));
-		console.log(strip_text(strip(t)));
-		console.log(ledger_text(ledger(t)));
-	}
-}
-
-main();

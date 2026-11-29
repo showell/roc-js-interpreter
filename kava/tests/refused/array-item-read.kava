@@ -1,4 +1,4 @@
-// refused: type: `rs[0]`: an item read of a { a: number }[] isn't proved yet: it may be `undefined`, and untyped code could change it: loop with `for...of`
-const rs: { a: number }[] = [{ a: 1 }];
+// refused: type: `rs[0]`: an item read of a { a: number[] }[] would share the item, which can change: loop with `for (const item of ...)`, where each item is lent in place (line 3, column 11)
+const rs: { a: number[] }[] = [{ a: [1] }];
 const r = rs[0];
 console.log(r);

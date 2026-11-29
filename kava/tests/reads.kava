@@ -20,3 +20,8 @@ console.log(scale([1, 2], 3));
 console.log(both([true, false]), both([true, true]));
 console.log(corner([1, 2, 3, 4, 5, 6], 1, 2));
 console.log(word(["a", "bc"], 1), total);
+// A record of fixed fields is read by index too (queens.kava's turns).
+type Turn = { name: string, rot: i32 };
+const TURNS: Turn[] = [{ name: "same", rot: 0 }, { name: "quarter", rot: 1 }];
+const k: i32 = 1;
+console.log(TURNS[k].name, TURNS[k].rot + 1);

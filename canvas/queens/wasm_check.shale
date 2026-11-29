@@ -1,0 +1,59 @@
+-- budget: steps=200000000 arena_bytes=1000000000
+-- canvas/queens/wasm_check.shale: queens' typed core compiled to
+-- WebAssembly, held to its oracle. From the repository's root:
+--
+--   shale canvas/queens/wasm_check.shale
+--
+-- js-to-wasm (wasm/roc/JsToWasm.roc) compiles queens.kava, with
+-- KavaScript's math (kava/lib/math.kava) in front of it as kava_check.shale
+-- puts it, to a module under the build mount; the module runs under node
+-- through wasm/host.mjs and under wasmtime with nothing of ours, and each
+-- must print exactly what canvas/queens/kava_oracle.mjs prints running
+-- queens.js under node: every polygon at two screen sizes, the hud, the
+-- strip and the ledger at each of its values of t.
+
+const WHO = "canvas/queens/wasm_check.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: queens' oracle and the module's host"
+const WASMTIME = "wasmtime:bin/wasmtime"
+
+-- The first line two transcripts differ at, cut to a screen.
+function first_difference(want, got)
+  local a = lines(want)
+  local b = lines(got)
+  local i = 1
+  while i <= #a or i <= #b do
+    local x = get(a, i, "<none>")
+    local y = get(b, i, "<none>")
+    if x ~= y then return "line " .. i .. ":\n  queens.js: " .. sub(x, 1, 300) .. "\n  the module: " .. sub(y, 1, 300) end
+    i = i + 1
+  end
+  return "the same lines"
+end
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local text = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_check.kava")
+  local made = run({exe, "file=queens.kava", text}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10, stage = "js-to-wasm queens.kava", cpu_budget_ms = 600000})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/queens"
+  mkdir(dir)
+  local path = dir .. "/queens.wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/queens.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local want = run({"node", real("canvas/queens/kava_oracle.mjs")}, {timeout_ms = 120000, whole = 8000000, want = WANT_NODE})
+  if get(want, "code", -1) ~= 0 then fail(WHO .. ": kava_oracle.mjs ended " .. get(want, "code", -1)) end
+  local runners = {
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+  }
+  for runner in runners do
+    local got = run(runner.argv, {timeout_ms = 300000, whole = 8000000, want = WANT_NODE, nice = 10, stage = runner.who .. " queens.wasm", cpu_budget_ms = 120000})
+    if get(got, "code", -1) ~= 0 then fail(WHO .. ": under " .. runner.who .. " the module ended " .. get(got, "code", -1) .. ": " .. sub(trim(got.out), -400)) end
+    if got.out ~= want.out then fail(WHO .. ": under " .. runner.who .. ": " .. first_difference(want.out, got.out)) end
+    print("PASS " .. runner.who .. " (" .. #lines(got.out) .. " lines, " .. got.ms .. " ms)")
+  end
+  print("canvas/queens/wasm_check: queens.kava compiled to wasm prints under node and wasmtime what kava_oracle.mjs prints of queens.js (compiled in " .. made.ms .. " ms)")
+end
+
+main()

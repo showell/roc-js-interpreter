@@ -9,5 +9,6 @@
 
 # canvas/campfire/raster_wasm_check.mjs writes the wasm page's module here.
 /canvas/campfire/raster_wasm_module.js
+/canvas/queens/queens_wasm_module.js
 /canvas/campfire/kava_module.js
 /canvas/corner/kava_module.js
