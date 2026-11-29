@@ -48,6 +48,7 @@ one_byte_data = {
 	$out
 }
 
+## The one-byte strings take 24 bytes each, all 256 of them.
 expect one_byte_data.len() == 256 * 24
 
 ## Every text, with its label.

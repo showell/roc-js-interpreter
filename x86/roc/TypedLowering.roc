@@ -593,7 +593,9 @@ conversion_items = |site, { state, count, name, trap }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					whole.concat([Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)]),
+					whole.concat(
+						[Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)],
+					),
 					LoweringBasics.with_top(gone, Integer(range_of(Whole32))),
 				),
 			)
