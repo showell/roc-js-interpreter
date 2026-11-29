@@ -142,11 +142,11 @@ LoweringBasics :: [].{
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
 	## `+` (OwnedLowering.roc) and each trap (TypedLowering.roc).
-	Kava : { appends : List(Ast.Where), traps : List(LoweringBasics.Trap) }
+	Proved : { appends : List(Ast.Where), traps : List(LoweringBasics.Trap) }
 
 	## A program's facts when it is JavaScript.
-	no_kava : LoweringBasics.Kava
-	no_kava = { appends: [], traps: [] }
+	unannotated : LoweringBasics.Proved
+	unannotated = { appends: [], traps: [] }
 
 	## A place where an integer's operation traps, as kava's type rules found
 	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a

@@ -74,7 +74,10 @@ main! = |arguments| {
 				)
 				Err(_) => return write_usage!()
 			}
-		(Ok("kava"), Ok(text)) => ({ text, dialect: Annotated("program.kava") }, arguments.drop_first(2))
+		(Ok("kava"), Ok(text)) => {
+			unnamed = Annotated("program.kava")
+			({ text, dialect: unnamed }, arguments.drop_first(2))
+		}
 		(Ok(text), _) => ({ text, dialect: Plain }, arguments.drop_first(1))
 		_ => return write_usage!()
 	}
@@ -109,7 +112,11 @@ Source : { text : Str, dialect : [Plain, Annotated(Str)] }
 
 ## A program's tree, what kava's ownership rules found in it and the traps
 ## its type rules found (nothing for JavaScript), or why it has none.
-Read : { tree : Ast.Program, found : KavaOwnership.Found, traps : List(KavaFacts.Trapped) }
+Read : {
+	tree : Ast.Program,
+	found : KavaOwnership.Found,
+	traps : List(KavaFacts.Trapped),
+}
 
 ## The program read: JavaScript by the subset's parser, KavaScript by
 ## kava's front end, whose tree is the same parser's of its text with the
@@ -130,7 +137,11 @@ read_of = |{ text, dialect }| {
 				claims: Checked,
 				additions: EnforcedOnly,
 			}) {
-				Ok(read) => Ok({ tree: read.tree, found: read.found, traps: read.traps })
+				Ok(read) => Ok({
+					tree: read.tree,
+					found: read.found,
+					traps: read.traps,
+				})
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}
 	}
@@ -409,11 +420,11 @@ lowering_of = |src, { flip }| {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}
-	kava = {
+	proved = {
 		appends: read.found.appends.map(|append| append.operator),
 		traps: read.traps.map(lowered_trap),
 	}
-	match Lowering.program_lowering_with(program, { flip, kava }) {
+	match Lowering.program_lowering_with(program, { flip, proved }) {
 		Ok(lowered) => Ok(lowered)
 		Err(Refused(why)) => Err("refused: ${why}")
 	}
@@ -434,5 +445,13 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 	} else {
 		Whole64
 	}
-	{ at: trap.at, scalar, kind, overflow, zero, before, after }
+	{
+		at: trap.at,
+		scalar,
+		kind,
+		overflow,
+		zero,
+		before,
+		after,
+	}
 }

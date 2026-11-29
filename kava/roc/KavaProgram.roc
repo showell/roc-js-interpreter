@@ -77,7 +77,7 @@ KavaProgram :: [].{
 			tree: judged.tree,
 			found: judged.found,
 			typing: typing,
-			traps: KavaFacts.trapped(reader, typing),
+			traps: typing.traps.map(|trap| KavaFacts.trap_messages(reader, trap)),
 		})
 	}
 }

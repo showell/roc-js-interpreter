@@ -28,20 +28,22 @@ KavaFacts :: [].{
 		after : Str,
 	}
 
-	## Each trap of `found` with its messages.
-	trapped : KavaState.State, KavaTyping.Proved -> List(KavaFacts.Trapped)
-	trapped = |reader, found| found.traps.map(|trap| KavaFacts.trapped_one(reader, trap))
-
-	## One trap with its messages.
-	trapped_one : KavaState.State, KavaTyping.Trap -> KavaFacts.Trapped
-	trapped_one = |reader, trap| {
+	## A trap with its messages.
+	trap_messages : KavaState.State, KavaTyping.Trap -> KavaFacts.Trapped
+	trap_messages = |reader, trap| {
 		index = KavaTyping.index_at(reader, trap.at)
 		here = KavaState.token_at(reader, index)
 		named = KavaTyping.name_of(trap.scalar)
 		place = "${reader.file}, line ${here.line.to_str()}"
 		said = |first, last| KavaState.one_line(reader, { first, past: last + 1 })
 		message = |what, spoken| "kava: ${named} ${what}: ${spoken} (${place})"
-		blank = { trap, overflow: "", zero: "", before: "", after: "" }
+		blank = {
+			trap,
+			overflow: "",
+			zero: "",
+			before: "",
+			after: "",
+		}
 		match trap.kind {
 			Overflow => {
 				first = KavaTyping.left_start(reader, index)

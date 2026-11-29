@@ -72,9 +72,10 @@ TypedLowering :: [].{
 		$found
 	}
 
-	## A refusal for the first trap no instruction of the program carries.
-	unplaced : Bytecode.Program, List(LoweringBasics.Trap) -> Try({}, [Refused(Str)])
-	unplaced = |program, traps| {
+	## The traps' placement: a refusal for the first trap no instruction of
+	## the program carries.
+	trap_placement : Bytecode.Program, List(LoweringBasics.Trap) -> Try({}, [Refused(Str)])
+	trap_placement = |program, traps| {
 		var $places = []
 		for code in program.codes {
 			for instruction in code.ops {
@@ -90,11 +91,8 @@ TypedLowering :: [].{
 			if !$places.contains(trap.at) {
 				line = trap.at.line.to_str()
 				column = trap.at.column.to_str()
-				return Err(
-					Refused(
-						"an integer's trap at line ${line}, column ${column} isn't compiled yet",
-					),
-				)
+				place = "line ${line}, column ${column}"
+				return Err(Refused("an integer's trap at ${place} isn't compiled yet"))
 			}
 		}
 		Ok({})
@@ -112,14 +110,22 @@ TypedLowering :: [].{
 			return Ok(Plain)
 		}
 		match instruction {
-			MissingName({ name, at }) if TypedLowering.conversion_names.contains(name) =>
-				Ok(Lowered(LoweringBasics.falling([], LoweringBasics.with_top(state, Conversion({ name, at })))))
+			MissingName({ name, at }) if TypedLowering.conversion_names.contains(name) => {
+				named = LoweringBasics.with_top(state, Conversion({ name, at }))
+				Ok(Lowered(LoweringBasics.falling([], named)))
+			}
 			Call({ count, written: _, at: _ }) =>
 				match LoweringBasics.kind_below(state, count) {
 					Conversion({ name, at }) =>
 						match trap_at(site, at) {
-							Ok(trap) => conversion_items(site, { state, count, name, trap }).map_ok(|done| Lowered(done))
-							Err(NoTrap) => LoweringBasics.refusal(site, "`${name}` with no trap kava found")
+							Ok(trap) => {
+								done = conversion_items(site, { state, count, name, trap })?
+								Ok(Lowered(done))
+							}
+							Err(NoTrap) => LoweringBasics.refusal(
+								site,
+								"`${name}` with no trap found",
+							)
 						}
 					_ => Ok(Plain)
 				}
@@ -129,13 +135,13 @@ TypedLowering :: [].{
 
 	## `lowered`, the instruction as the lowering lowered it, with its trap
 	## around it when kava found one at its place.
-	trapped : LoweringBasics.Site,
+	trap_lowering : LoweringBasics.Site,
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
 		lowered : LoweringBasics.Lowered,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
-	trapped = |site, { instruction, state, lowered }| {
+	trap_lowering = |site, { instruction, state, lowered }| {
 		if site.context.traps.is_empty() {
 			return Ok(lowered)
 		}
@@ -183,12 +189,20 @@ TypedLowering :: [].{
 					LoweringBasics.without_top(after, 1),
 					narrowed_kind(kind, trap.scalar),
 				)
-				Ok({ ..lowered, statements: List.concat(lowered.statements, checked), falls: Falls(narrowed) })
+				Ok({
+					..lowered,
+					statements: List.concat(lowered.statements, checked),
+					falls: Falls(narrowed),
+				})
 			}
-			(UpdateLocal({ slot, step: _ }), Arithmetic) | (AppendLocal({ slot, at: _ }), Arithmetic) => {
+			(UpdateLocal({ slot, step: _ }), Arithmetic)
+			| (AppendLocal({ slot, at: _ }), Arithmetic) => {
 				kind = match after.slots.get(slot) {
 					Ok(Ready(held)) => held
-					_ => return LoweringBasics.refusal(site, "an integer's trap on a slot that isn't ready")
+					_ => {
+						unready = "an integer's trap on a slot that isn't ready"
+						return LoweringBasics.refusal(site, unready)
+					}
 				}
 				checked = range_items(
 					site,
@@ -200,7 +214,11 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
-				slots = after.slots.set(slot, Ready(narrowed_kind(kind, trap.scalar))) ?? crash "TypedLowering.trapped: a slot"
+				slot_narrowed = Ready(narrowed_kind(kind, trap.scalar))
+				slots = after.slots.set(
+					slot,
+					slot_narrowed,
+				) ?? crash "TypedLowering.trap_lowering: a slot"
 				narrowed = match instruction {
 					AppendLocal(_) =>
 						LoweringBasics.with_top(
@@ -209,16 +227,56 @@ TypedLowering :: [].{
 						)
 					_ => { ..after, slots }
 				}
-				Ok({ ..lowered, statements: List.concat(lowered.statements, checked), falls: Falls(narrowed) })
+				Ok({
+					..lowered,
+					statements: List.concat(lowered.statements, checked),
+					falls: Falls(narrowed),
+				})
 			}
 			_ => {
-				named = scalar_name(trap.scalar)
+				named = if trap.scalar == Whole32 {
+					"i32"
+				} else {
+					"i64"
+				}
+				stepped = "a step of a property, an item or a captured variable"
 				LoweringBasics.refusal(
 					site,
-					"an ${named}'s trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+					"an ${named}'s trap on this instruction isn't compiled yet: ${stepped}",
 				)
 			}
 		}
+	}
+
+	## A trap's messages are numbered among the program's texts, each once.
+	expect {
+		trap = {
+			at: { line: 3, column: 7 },
+			scalar: Whole32,
+			kind: Divided,
+			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
+			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
+			before: "",
+			after: "",
+		}
+		texts = TypedLowering.with_trap_texts(Dict.empty().insert("x", 0), [trap, trap])
+		texts.len() == 3 and texts.get(trap.zero) == Ok(2)
+	}
+
+	## A trap no instruction carries is refused, naming its place.
+	expect {
+		trap = {
+			at: { line: 3, column: 7 },
+			scalar: Whole64,
+			kind: Arithmetic,
+			overflow: "kava: i64 overflow: a + b (f.kava, line 3)",
+			zero: "",
+			before: "",
+			after: "",
+		}
+		program = { codes: [], main: 0, frame: Undeclared }
+		why = "an integer's trap at line 3, column 7 isn't compiled yet"
+		TypedLowering.trap_placement(program, [trap]) == Err(Refused(why))
 	}
 
 	## The two routines the traps throw by (the header's "THE TRAP THROWS").
@@ -270,13 +328,6 @@ trap_at = |site, at|
 ## A label of this instruction's own, past a test that holds.
 ok_label : LoweringBasics.Site, Str -> Str
 ok_label = |site, what| "${LoweringBasics.place_label(site.context, site.at)}_kava_${what}"
-
-scalar_name : [Whole32, Whole64] -> Str
-scalar_name = |scalar|
-	match scalar {
-		Whole32 => "i32"
-		Whole64 => "i64"
-	}
 
 ## A type's range: an `i32`'s, or an `i64`'s, a safe integer's.
 range_of : [Whole32, Whole64] -> { low : I64, high : I64 }
@@ -338,7 +389,11 @@ range_items = |site, { place, kind, scalar, message, label }| {
 			Emit.jcc(Be, label),
 		]
 	}
-	List.concat(loaded, tested).concat(thrown_items(site, { message, label }))
+	[
+		loaded,
+		tested,
+		thrown_items(site, { message, label }),
+	].join()
 }
 
 ## The statements that throw `message` when the value at `place`, of `kind`,
@@ -356,9 +411,19 @@ zero_items = |site, { place, kind, message, label }| {
 			if low > 0 or high < 0 {
 				return []
 			} else {
-				[Emit.load(Rax, place), Emit.test(Rax, Rax), Emit.jcc(Ne, label)]
+				[
+					Emit.load(Rax, place),
+					Emit.test(Rax, Rax),
+					Emit.jcc(Ne, label),
+				]
 			}
-		_ => [Emit.load(Rax, place), Emit.shl(Rax, 1), Emit.test(Rax, Rax), Emit.jcc(Ne, label)]
+		# The sign shifted out, so -0 tests as 0 does.
+		_ => [
+			Emit.load(Rax, place),
+			Emit.shl(Rax, 1),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, label),
+		]
 	}
 	tested.concat(thrown_items(site, { message, label }))
 }
@@ -372,8 +437,12 @@ thrown_items = |site, { message, label }| [
 ]
 
 ## The double at `place`, of `kind`, in `xmm`: an `Integer` converted.
-double_items : X86.Mem, LoweringBasics.Kind, X86.Xmm -> List(Assembly.Statement)
-double_items = |place, kind, xmm|
+double_items : {
+	place : X86.Mem,
+	kind : LoweringBasics.Kind,
+	xmm : X86.Xmm,
+} -> List(Assembly.Statement)
+double_items = |{ place, kind, xmm }|
 	if LoweringBasics.is_integer(kind) {
 		[Emit.load(Rax, place), Instruction(Cvtsi2sd({ to: xmm, from: Rax }))]
 	} else {
@@ -424,12 +493,22 @@ conversion_items = |site, { state, count, name, trap }| {
 					label: ok_label(site, "zero"),
 				},
 			)
-			divided = double_items(argument(1), left, Xmm0)
-				.concat(double_items(argument(0), right, Xmm1))
-				.concat([
+			divided = [
+				double_items({
+					place: argument(1),
+					kind: left,
+					xmm: Xmm0,
+				}),
+				double_items({
+					place: argument(0),
+					kind: right,
+					xmm: Xmm1,
+				}),
+				[
 					Emit.double_quotient(Xmm0, Xmm1),
 					Instruction(MovsdStore({ to: callee, from: Xmm0 })),
-				])
+				],
+			].join()
 			checked = range_items(
 				site,
 				{
@@ -446,12 +525,18 @@ conversion_items = |site, { state, count, name, trap }| {
 				Instruction(MovqFromXmm({ to: Rdx, from: Xmm0 })),
 				Emit.shr(Rdx, 63),
 				Emit.shl(Rdx, 63),
-				Instruction(Alu({ operation: Or, to: Rcx, from: Rdx })),
+				Instruction(
+					Alu({
+						operation: Or,
+						to: Rcx,
+						from: Rdx,
+					}),
+				),
 				Emit.store(callee, Rcx),
 			]
 			Ok(
 				LoweringBasics.falling(
-					zeroed.concat(divided).concat(checked).concat(truncated),
+					[zeroed, divided, checked, truncated].join(),
 					LoweringBasics.with_top(gone, Number),
 				),
 			)
@@ -470,13 +555,20 @@ conversion_items = |site, { state, count, name, trap }| {
 			range = range_of(trap.scalar)
 			label = ok_label(site, "converted")
 			# The value made a string by the routine is a double's bits.
-			thrown = double_items(argument(0), kind, Xmm0).concat([
-				Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
-				Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
-				Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
-				Emit.jmp(TypedLowering.conversion_routine),
-				Emit.mark(label),
-			])
+			thrown = List.concat(
+				double_items({
+					place: argument(0),
+					kind,
+					xmm: Xmm0,
+				}),
+				[
+					Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
+					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
+					Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
+					Emit.jmp(TypedLowering.conversion_routine),
+					Emit.mark(label),
+				],
+			)
 			in_range = [
 				Emit.imm(Rcx, 0 - range.low),
 				Emit.mov(Rdx, Rax),
@@ -489,10 +581,14 @@ conversion_items = |site, { state, count, name, trap }| {
 			# the truncation's distance from the least is at most the span.
 			tested = match kind {
 				Integer({ low, high }) if low >= range.low and high <= range.high => []
-				Integer(_) => [Emit.load(Rax, argument(0))].concat(in_range).concat(thrown)
+				Integer(_) => [
+					[Emit.load(Rax, argument(0))],
+					in_range,
+					thrown,
+				].join()
 				_ => {
 					fail = "${label}_fail"
-					[
+					whole = [
 						Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
 						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
 						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
@@ -500,9 +596,7 @@ conversion_items = |site, { state, count, name, trap }| {
 						Emit.jcc(P, fail),
 						Emit.jcc(Ne, fail),
 					]
-						.concat(in_range)
-						.concat([Emit.mark(fail)])
-						.concat(thrown)
+					[whole, in_range, [Emit.mark(fail)], thrown].join()
 				}
 			}
 			Ok(
@@ -512,6 +606,9 @@ conversion_items = |site, { state, count, name, trap }| {
 				),
 			)
 		}
-		_ => LoweringBasics.refusal(site, "`${name}` with ${LoweringBasics.count_text(count, "argument")}")
+		_ => {
+			given = LoweringBasics.count_text(count, "argument")
+			LoweringBasics.refusal(site, "`${name}` with ${given}")
+		}
 	}
 }

@@ -16,19 +16,15 @@ size_given = |arguments, place|
 		Err(_) => crash "usage: give the kernel's size"
 	}
 
-## The sum of each counter's low byte, below `count`.
-total : I32 -> I32
-total = |count| {
+## The sum of each counter's low byte, below the size.
+main! = |arguments| {
+	count = size_given(arguments, 0)
 	var $sum = 0
 	var $i = 0
 	while $i < count {
 		$sum = $sum + $i.bitwise_and(255)
 		$i = $i + 1
 	}
-	$sum
-}
-
-main! = |arguments| {
-	echo!("${total(size_given(arguments, 0)).to_str()}\n")
+	echo!("${$sum.to_str()}\n")
 	Ok({})
 }
