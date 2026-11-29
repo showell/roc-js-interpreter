@@ -2,32 +2,32 @@
 // node: number literals, a computed number, a string, an array held in a
 // const and pushed to through it, a const shadowed by a parameter, and a
 // constant read by a function that another function calls.
-const LIMIT = 5;
-const TWICE = LIMIT * 2;
-const NAME = "fourteen";
-const PLACES = [1024, 256, 64, 16, 4, 1];
-let started = 3;
+const LIMIT: i32 = 5;
+const TWICE: i32 = LIMIT * 2;
+const NAME: string = "fourteen";
+const PLACES: i32[] = [1024, 256, 64, 16, 4, 1];
+let started: i32 = 3;
 
-function scaled(x) {
+function scaled(x: i32): i32 {
   return x * TWICE + started;
 }
 
-function shadowed(LIMIT) {
+function shadowed(LIMIT: i32): i32 {
   return LIMIT + 1;
 }
 
-function sum_places() {
-  let total = 0;
+function sum_places(): i32 {
+  let total: i32 = 0;
   for (const place of PLACES) total = total + place;
   return total;
 }
 
-function grown() {
+function grown(): i64 {
   PLACES.push(LIMIT);
   return PLACES.length;
 }
 
-function outer(n) {
+function outer(n: i32): i32 {
   if (n > LIMIT) return scaled(n);
   return n;
 }

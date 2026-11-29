@@ -3,18 +3,18 @@
 // infinities, 1e21, a boolean of a comparison, the empty template, a
 // template with no substitution, adjacent substitutions, one nested in
 // another, one in a function and one grown in a loop.
-const n = 42;
-const s = "str";
+const n: i32 = 42;
+const s: string = "str";
 console.log(`n is ${n}, s is ${s}, ok is ${n > 1}`);
 console.log(`${0.1 + 0.2}|${-0}|${0 / 0}|${1 / 0}|${-1 / 0}|${1e21}|${123456789012}`);
 console.log(`${true}${false}${n === 42}`);
 console.log(``.length, `plain`, `${""}`.length, `${s}${s}${s}`);
 console.log(`a${`b${n}c`}d`);
 console.log(`é${"ü"}😀${n}`, `é${"ü"}😀${n}`.length);
-function label(x, big) {
+function label(x: number, big: boolean): string {
   return `[${x}:${big}]`;
 }
-let row = "";
-for (let i = 0; i < 5; i++) row = `${row}${label(i * 1.5, i > 2)}`;
+let row: string = "";
+for (let i: i32 = 0; i < 5; i++) row = `${row}${label(toNumber(i) * 1.5, i > 2)}`;
 console.log(row);
 console.log(`${label(-0, false)} ${`${`${n}`}`}`);

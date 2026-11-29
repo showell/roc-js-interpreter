@@ -44,7 +44,11 @@
 --     land;
 --   - **no fired guard:** no checked run of kava/tests/ prints a type's
 --     guard failing (`kava: type ... failed`): every program there passed
---     the type rules, so a guard that fires is a fault of the rules.
+--     the type rules, so a guard that fires is a fault of the rules;
+--   - **kava/tests/wasm/:** wasm's held programs ported to typed KavaScript,
+--     one a program of wasm/tests/, each held by kava/wasm_ports.shale in
+--     checked and strip modes to node running the original, every
+--     parameter typed and no guard fired.
 --
 -- A moved expected output moves only by `freeze=1`, in a commit that says
 -- why each moved. kava is built on the dev backend by tools/roc_build.shale
@@ -350,6 +354,20 @@ function drafts(harness, out_dir)
   return nil
 end
 
+-- wasm's programs, ported to typed KavaScript: kava/wasm_ports.shale's
+-- verdict, its last line of its own the line here.
+function wasm_ports()
+  local r = run({"shale", "--root", ".", "kava/wasm_ports.shale"}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/wasm_ports.shale", tail = 80, not_re = "^PASS "})
+  local said = ""
+  for l in lines(trim(r.out)) do
+    if starts_with(l, "kava/wasm_ports: ") then said = l end
+    if starts_with(l, "FAIL ") then print("  " .. l) end
+  end
+  if said == "" then said = "kava/wasm_ports.shale exited " .. get(r, "code", -1) end
+  say(get(r, "code", -1) == 0, said)
+  return nil
+end
+
 function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real("."))
@@ -361,6 +379,7 @@ function main()
   refused(exe, "kava/tests/refused")
   refused(exe, "kava/tests/drafts")
   drafts(built_roc(WHO, "kava/roc/KavaDrafts.roc", "kava-drafts", "dev"), out_dir)
+  wasm_ports()
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
   print("kava: " .. #board.lines .. " of " .. #board.lines .. " checks passed")
 end
