@@ -3,13 +3,15 @@
 ## the lowering (wasm/roc/Lower.roc) calls, each a function of plain Roc data,
 ## `List(Wasm.Instruction)`, as js-x86's runtime is Roc data.
 ##
-## **A string is js-x86's string**: at its address, 8 bytes of its length in
-## bytes, then its UTF-8 bytes. A value that is a string is NaN-boxed as
-## x86/roc/Boxing.roc boxes one, the tag 0xFFFA in its top 16 bits and the
-## address in its low 48, an `i64`; the address is 32 bits in wasm32, so
-## `i32.wrap_i64` unboxes it. js-x86 refuses a text that isn't ASCII, since
-## its `.length` is the bytes'; here `length` counts UTF-16's units from the
-## bytes, so any text compiles.
+## **A string's layout is wasm/roc/StringLayout.roc's**: at its address, 8
+## bytes of its count of bytes, 8 of its count of UTF-16 units, then its
+## UTF-8 bytes: js-x86's string and one word more, which js-x86 is to adopt.
+## A value that is a string is NaN-boxed as x86/roc/Boxing.roc boxes one, the
+## tag 0xFFFA in its top 16 bits and the address in its low 48, an `i64`; the
+## address is 32 bits in wasm32, so `i32.wrap_i64` unboxes it. js-x86
+## refuses a text that isn't ASCII, since its `.length` is the bytes'; here
+## `length` reads the units' word, so any text compiles and `.length` is one
+## load.
 ##
 ## **Memory is a bump allocator, with no collector yet.** The constants sit
 ## in the data segment from `data_start`; the heap starts after them, its
@@ -17,6 +19,7 @@
 ## `memory.grow` when a block would pass its end, doubling it, and traps
 ## when the engine gives no more. Nothing is freed: a program that makes many strings runs
 ## until the memory's 4 GiB, as js-x86's first heap ran before its collector.
+import StringLayout
 import Wasm
 
 Strings :: [].{
@@ -78,7 +81,7 @@ Strings :: [].{
 		for text in texts {
 			at = Strings.data_start + $bytes.len()
 			$places = $places.append({ text, at })
-			$bytes = $bytes.concat(string_bytes(text.to_utf8()))
+			$bytes = $bytes.concat(StringLayout.laid_out(text.to_utf8()))
 		}
 		{ bytes: $bytes, places: $places }
 	}
@@ -127,7 +130,7 @@ Strings :: [].{
 			},
 			{
 				signature: { parameters: [I64], results: [F64] },
-				locals: [I32, I32, I32, I32, I32],
+				locals: [],
 				instructions: length_instructions,
 			},
 			{
@@ -167,32 +170,21 @@ string_tag = 0xFFFA
 word : Wasm.MemoryArgument
 word = { align: 2, offset: 0 }
 
-## A string's length word, whole.
+## A string's length word, its count of bytes, whole.
 length_word : Wasm.MemoryArgument
-length_word = { align: 3, offset: 0 }
+length_word = { align: 3, offset: StringLayout.bytes_offset }
 
-## A byte of a string's text, past its length word.
+## A string's units word, its count of UTF-16 units, whole.
+units_word : Wasm.MemoryArgument
+units_word = { align: 3, offset: StringLayout.units_offset }
+
+## A byte of a string's text, past its two words.
 text_byte : Wasm.MemoryArgument
-text_byte = { align: 0, offset: 8 }
+text_byte = { align: 0, offset: StringLayout.text_offset }
 
-## A string's bytes as memory holds them: the 8 bytes of its length, least
-## significant first, the bytes, and zeros to the next multiple of 8.
-string_bytes : List(U8) -> List(U8)
-string_bytes = |text| {
-	var $out = []
-	var $left = text.len()
-	for _ in 0..<8 {
-		$out = $out.append(($left - ($left // 256) * 256).to_u8_wrap())
-		$left = $left // 256
-	}
-	$out = $out.concat(text)
-	over = $out.len() - ($out.len() // 8) * 8
-	if over == 0 {
-		$out
-	} else {
-		$out.concat(List.repeat(0, 8 - over))
-	}
-}
+## How far a string's text is past its address, an `i32`.
+text_start : Wasm.Instruction
+text_start = I32Const(StringLayout.text_offset.to_i32_wrap())
 
 ## `allocate(n)`: the heap's next free address, the next one moved past n
 ## bytes and up to a multiple of 8; when that passes the memory's end, the
@@ -297,8 +289,9 @@ boxed_instructions = |local| [
 	I64Or,
 ]
 
-## `concat(a, b)`: a block of both lengths' bytes and its length word, a's
-## bytes then b's copied in.
+## `concat(a, b)`: a block of both lengths' bytes and its two words, the
+## counts of bytes added and the counts of UTF-16 units added, then a's bytes
+## and b's copied in.
 concat_instructions : U64 -> List(Wasm.Instruction)
 concat_instructions = |allocate| {
 	first = 2
@@ -324,7 +317,7 @@ concat_instructions = |allocate| {
 			LocalGet(first_count),
 			LocalGet(second_count),
 			I32Add,
-			I32Const(8),
+			text_start,
 			I32Add,
 		])
 		.concat([
@@ -336,23 +329,32 @@ concat_instructions = |allocate| {
 		.concat([I32Add, I64ExtendI32U, I64Store(length_word)])
 		.concat([
 			LocalGet(made),
-			I32Const(8),
+			LocalGet(first),
+			I64Load(units_word),
+			LocalGet(second),
+			I64Load(units_word),
+			I64Add,
+			I64Store(units_word),
+		])
+		.concat([
+			LocalGet(made),
+			text_start,
 			I32Add,
 			LocalGet(first),
-			I32Const(8),
+			text_start,
 			I32Add,
 		])
 		.concat([LocalGet(first_count), MemoryCopy])
 		.concat([
 			LocalGet(made),
-			I32Const(8),
+			text_start,
 			I32Add,
 			LocalGet(first_count),
 			I32Add,
 		])
 		.concat([
 			LocalGet(second),
-			I32Const(8),
+			text_start,
 			I32Add,
 			LocalGet(second_count),
 			MemoryCopy,
@@ -600,69 +602,20 @@ compare_instructions = {
 		])
 }
 
-## `length(a)`: UTF-16's units of a's UTF-8, each byte that starts a
-## character one and each that starts one of 4 bytes (past U+FFFF, a
-## surrogate pair) one more.
+## `length(a)`: a's units word, the UTF-16 units its maker counted
+## (StringLayout.roc), one load.
 length_instructions : List(Wasm.Instruction)
-length_instructions = {
-	text = 1
-	count = 2
-	place = 3
-	units = 4
-	byte = 5
-	[
-		LocalGet(0),
-		I32WrapI64,
-		LocalTee(text),
-		I32Load(word),
-		LocalSet(count),
-	]
-		.concat([
-			Block(Empty),
-			Loop(Empty),
-			LocalGet(place),
-			LocalGet(count),
-			I32GeU,
-			BrIf(1),
-		])
-		.concat([
-			LocalGet(text),
-			LocalGet(place),
-			I32Add,
-			I32Load8U(text_byte),
-			LocalSet(byte),
-		])
-		.concat([
-			LocalGet(units),
-			LocalGet(byte),
-			I32Const(0xC0),
-			I32And,
-			I32Const(0x80),
-			I32Ne,
-		])
-		.concat([
-			I32Add,
-			LocalGet(byte),
-			I32Const(0xF0),
-			I32GeU,
-			I32Add,
-			LocalSet(units),
-		])
-		.concat([
-			LocalGet(place),
-			I32Const(1),
-			I32Add,
-			LocalSet(place),
-			Br(0),
-			End,
-			End,
-		])
-		.concat([LocalGet(units), F64ConvertI32U])
-}
+length_instructions = [
+	LocalGet(0),
+	I32WrapI64,
+	I64Load(units_word),
+	F64ConvertI64U,
+]
 
-## `number_text(x)`: a block of 40 bytes, x's text written past
-## its length word (a number's text is at most 25 bytes), its length set,
-## and the heap's next address moved back to just past the text.
+## `number_text(x)`: a block of 48 bytes, x's text written past its two
+## words (a number's text is at most 25 bytes), both counts set to its
+## length (the text is ASCII, a unit a byte), and the heap's next address
+## moved back to just past the text.
 number_text_instructions : {
 	allocate : U64,
 	heap : U64,
@@ -672,14 +625,14 @@ number_text_instructions = |{ allocate, heap, text }| {
 	made = 1
 	count = 2
 	[
-		I32Const(40),
+		I32Const(48),
 		Call(allocate),
 		LocalSet(made),
 	]
 		.concat([
 			LocalGet(0),
 			LocalGet(made),
-			I32Const(8),
+			text_start,
 			I32Add,
 			Call(text),
 			LocalSet(count),
@@ -692,7 +645,13 @@ number_text_instructions = |{ allocate, heap, text }| {
 		])
 		.concat([
 			LocalGet(made),
-			I32Const(8),
+			LocalGet(count),
+			I64ExtendI32U,
+			I64Store(units_word),
+		])
+		.concat([
+			LocalGet(made),
+			text_start,
 			I32Add,
 			LocalGet(count),
 			I32Add,
@@ -715,7 +674,7 @@ handed_instructions = |{ write, separator }| {
 		LocalGet(0),
 		I32WrapI64,
 		LocalTee(text),
-		I32Const(8),
+		text_start,
 		I32Add,
 	]
 		.concat([
@@ -730,16 +689,17 @@ handed_instructions = |{ write, separator }| {
 		])
 }
 
-## A string's layout: the length word, the bytes, the zeros to 8.
-expect string_bytes(['h', 'i']) == [2, 0, 0, 0, 0, 0, 0, 0, 'h', 'i', 0, 0, 0, 0, 0, 0]
-
-## The empty string is its length word alone.
-expect string_bytes([]) == [0, 0, 0, 0, 0, 0, 0, 0]
-
-## The constants are laid out from address 8, each at a multiple of 8.
+## The constants are laid out from address 8, each at a multiple of 8, in
+## StringLayout.roc's layout.
 expect {
 	made = Strings.constants(["", "abcdefghi"])
-	made.places.map(|each| each.at) == [8, 16] and made.bytes.len() == 32
+	made.places.map(|each| each.at) == [8, 24] and made.bytes.len() == 48
+}
+
+## A constant's units word counts UTF-16's units: "é😀" is 6 bytes, 3 units.
+expect {
+	made = Strings.constants(["é😀"])
+	made.bytes.take_first(16) == [6, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]
 }
 
 ## The tag is Boxing's, 0xFFFA in the top 16 bits.

@@ -151,11 +151,17 @@ supervision.
   "Values").
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
-  `List(Wasm.Instruction)`. It lays out the constants and holds eight
+  `List(Wasm.Instruction)`. It lays out the constants (in
+  [roc/StringLayout.roc](roc/StringLayout.roc)'s layout) and holds eight
   routines, which a program with a string gets after its codes:
   `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
   `number_text`, `print` and `write`, which hand a string's bytes to
   Printing.roc's `write_all`, and `compare`, the orderings' -1, 0 or 1.
+- **[roc/StringLayout.roc](roc/StringLayout.roc)** is a string's layout
+  in memory (the count of bytes, the count of UTF-16 units, the UTF-8
+  bytes) and the counting of UTF-16 units from UTF-8, plain Roc that
+  imports nothing of WebAssembly's, so x86 can import it when it adopts
+  the layout (below, "Values").
 - **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
   one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
   memory (its header lays it out), `write_all`, console.log's
@@ -266,9 +272,14 @@ pages to 511 (Lower.roc's header has the rule).
 
 **A string's `i64` is js-x86's NaN-boxed value** (x86/roc/Boxing.roc): the
 tag 0xFFFA in the top 16 bits and the string's address in the low 48, 32
-bits of it in wasm32, so `i32.wrap_i64` unboxes it. At the address are
-js-x86's 8 bytes of length, the count of bytes, and then the bytes, in
-UTF-8. Holding the layout and the tag now means a later lane that keeps a
+bits of it in wasm32, so `i32.wrap_i64` unboxes it. At the address are two
+8-byte words, the count of bytes and the count of UTF-16 units (the
+string's `.length`), and then the bytes, in UTF-8: js-x86's layout and one
+word more, parting from it since wasm compiles typed KavaScript alone
+(Steve, 2026-11-29). [roc/StringLayout.roc](roc/StringLayout.roc) is the
+layout's one home and the UTF-16 counting's, plain Roc with nothing of
+WebAssembly's, and x86 is to adopt the layout by importing it. Holding the
+tag now means a later lane that keeps a
 value of a kind not known before it runs (a `Value`, as js-x86 has) boxes a
 number as its double's bits and tests a tag with one `i64.lt_u`
 (wasm/SPLIT.md, "NaN-boxing"), and the two targets can share Boxing's
@@ -286,12 +297,15 @@ from U+E000 to U+FFFF by code point, and before it in JavaScript. So
 `compare` goes back from the first byte that differs to its character's
 start, and puts a 4-byte character first against a lead byte 0xEE or 0xEF.
 
-**`.length` counts UTF-16's units from the bytes.** js-x86 refuses a text
-that isn't ASCII, since its length is the bytes'; here `length` walks the
-bytes and counts each that starts a character, and one more for each that
-starts four (a surrogate pair), so any text compiles. A walk per
-`.length` is O(n); a second word holding the count is for a lane that
-needs it, and would part from js-x86's layout.
+**`.length` is one load, of the units word.** js-x86 refuses a text that
+isn't ASCII, since its length is the bytes'; here every string carries its
+UTF-16 units, so any text compiles and `.length` is constant time. Each
+maker keeps the word true: a constant's is counted when the module is made
+(StringLayout.roc's `utf16_units`: each byte that starts a character, and
+one more for each that starts four, a surrogate pair), `+`, `+=` and a
+template literal add the two strings' counts, and a number's text, ASCII,
+counts its bytes. Anything that cuts a string (`slice`, refused for now)
+is to count the piece once, from its bytes, by the same function.
 
 **An object's kind is its shape**: the keys its literal writes, in order,
 and what each holds (Objects.roc spells it as a text, so kinds compare by
@@ -377,7 +391,8 @@ past 31 and negative) and in a hash's loop, and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, orderings across ASCII, accented, CJK and astral text (the
 surrogates' trap among them), strings through calls and recursion,
-template literals of every kind with -0, NaN and nesting, `.length` of text that isn't ASCII, the empty string, printing
+template literals of every kind with -0, NaN and nesting, `.length` of text that isn't ASCII, 2-, 3- and 4-byte characters through
+every string operation with `.length` of each result, the empty string, printing
 strings and numbers mixed, a string grown past many pages of memory,
 and small objects made until the memory passes 40 MB, a line printed
 before and after (wasm/host.mjs says why node needs that held);
