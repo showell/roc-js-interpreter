@@ -87,6 +87,14 @@ KavaFacts :: [].{
 					zero: message("division by zero", "divTrunc"),
 				}
 			}
+			Floored => {
+				{
+					..blank,
+					overflow: message("overflow", "divFloor"),
+					zero: message("division by zero", "divFloor"),
+				}
+			}
+			Wrapped => blank
 			Converted(target) => {
 				converted = KavaTyping.name_of(target)
 				function_name = if target == Whole32 {

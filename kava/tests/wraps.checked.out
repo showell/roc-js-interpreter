@@ -1,0 +1,4 @@
+-1011389807 5 -2147483648 -1
+-4 3 -3 -4503599627370496
+kava: i32 division by zero: `divFloor` (wraps.kava, line 10, column 10)
+[exit 1]

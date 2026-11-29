@@ -316,7 +316,7 @@ KavaCost :: [].{
 	## The functions a program calls by name, not declaring them, that the
 	## static check takes as constant: kava's conversions.
 	constant_functions : List(Str)
-	constant_functions = ["toI32", "toI64", "toNumber", "divTrunc"]
+	constant_functions = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
 
 	## The classes whose `new C()` with no arguments the static check takes
 	## as constant, and whose `new C(v)` copies `v`, linear in its length.

@@ -77,8 +77,10 @@ KavaTyping :: [].{
 			Compound(Str),
 			Stepped(Ast.Step, Ast.Fixity),
 			Divided,
+			Floored,
 			Converted(KavaTypes.Shape),
 			Kept,
+			Wrapped,
 			Absolute,
 		],
 		scalar : KavaTypes.Shape,
@@ -117,6 +119,10 @@ KavaTyping :: [].{
 		declared : List((Ast.Where, KavaTyping.Variable)),
 		expressions : Dict(KavaTyping.Site, KavaTypes.Shape),
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		# The `let`s and `const`s (a class's among them) of the statements
+		# being walked, in this function, whose declarations the walk hasn't
+		# met yet: a read of one runs before it, where JavaScript throws.
+		pending_declarations : List({ variable : KavaTyping.Variable, at : Ast.Where }),
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
@@ -166,7 +172,7 @@ KavaTyping :: [].{
 	}
 
 	reserved : List(Str)
-	reserved = ["toI32", "toI64", "toNumber", "divTrunc"]
+	reserved = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32", "wrapI64"]
 
 	## The type as the pass proves it: a scalar, a class, or an array or a
 	## record of proved types.
@@ -569,6 +575,7 @@ KavaTyping :: [].{
 			declared: [],
 			expressions: Dict.empty(),
 			signatures: Dict.empty(),
+			pending_declarations: [],
 		}
 		KavaTyping.block(walk, tree)
 	}
@@ -1169,13 +1176,30 @@ KavaTyping :: [].{
 						Err(Unplaced) => {}
 					}
 				}
+				Declare(_, declarators) => {
+					for declarator in declarators {
+						match declarator.pattern {
+							Leaf(ToName(_, slot, at)) =>
+								match KavaTyping.variable_of($walk, slot) {
+									Ok(variable) => {
+										pending = $walk.pending_declarations.append(
+											{ variable, at },
+										)
+										$walk = { ..$walk, pending_declarations: pending }
+									}
+									Err(Unplaced) => {}
+								}
+							_ => {}
+						}
+					}
+				}
 				_ => {}
 			}
 		}
 		for each in codes {
 			$walk = KavaTyping.statement($walk, each)
 		}
-		$walk
+		{ ..$walk, pending_declarations: walk.pending_declarations }
 	}
 
 	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes
@@ -1209,6 +1233,19 @@ KavaTyping :: [].{
 			var $walk = walk
 			for declarator in declarators {
 				$walk = KavaTyping.declaration($walk, { binding, declarator })
+				$walk = match declarator.pattern {
+					Leaf(ToName(_, slot, _)) =>
+						match KavaTyping.variable_of($walk, slot) {
+							Ok(variable) => {
+								..$walk,
+								pending_declarations: $walk.pending_declarations.drop_if(
+									|each| each.variable == variable,
+								),
+							}
+							Err(Unplaced) => $walk
+						}
+					_ => $walk
+				}
 			}
 			$walk
 		}
@@ -1648,10 +1685,13 @@ KavaTyping :: [].{
 		# A typed class's method or constructor has its `this`; a function
 		# inside it is a value again.
 		owner = walk.in_class
+		# A function's body runs when it is called, not where it is written,
+		# so the reads before a declaration that are refused are its own.
 		inside = {
 			..KavaTyping.scope_entered(walk),
 			here: definition.at,
 			in_class: "",
+			pending_declarations: [],
 		}
 		serial = inside.serial
 		var $walk = inside
@@ -1705,6 +1745,7 @@ KavaTyping :: [].{
 			results: results,
 			here: walk.here,
 			in_class: owner,
+			pending_declarations: walk.pending_declarations,
 		}
 	}
 
@@ -2213,35 +2254,48 @@ KavaTyping :: [].{
 				Global(_) => (walk, KavaTyping.unknown(name, "is a builtin"))
 				_ => (walk, KavaTyping.unknown(name, "is declared nowhere"))
 			}
-		Ok(variable) =>
-			match KavaTyping.binding_of(walk, variable) {
-				Typed(scalar) => (walk, Declared(scalar))
-				Parameter => (walk, KavaTyping.unknown(name, "is a parameter with no type"))
-				Callable(signature) =>
-					if KavaTyping.has_typed_parameter(signature) {
-						by_name = "so it is called only by its name"
-						as_value = "it can't be taken as a value"
-						why = Str.concat(
-							"`${name}` has a typed parameter, ",
-							"${by_name}: ${as_value}: call `${name}(...)`",
-						)
-						(
-							KavaTyping.with_refusal(walk, { at: at, why }),
-							KavaTyping.unknown(name, "is a function"),
-						)
-					} else {
-						(walk, KavaTyping.unknown(name, "is a function"))
+		Ok(variable) => {
+			is_this = |each| each.variable == variable
+			match (walk.mode, walk.pending_declarations.find_first(is_this)) {
+				(Judging, Ok(pending)) => {
+					why = Str.concat(
+						"`${name}` is declared at line ${pending.at.line.to_str()}; ",
+						"JavaScript throws if it's read before then: move the declaration up",
+					)
+					refused = KavaTyping.with_refusal(walk, { at, why })
+					(refused, KavaTyping.unknown(name, "is read before it is declared"))
+				}
+				_ =>
+					match KavaTyping.binding_of(walk, variable) {
+						Typed(scalar) => (walk, Declared(scalar))
+						Parameter => (walk, KavaTyping.unknown(name, "is a parameter with no type"))
+						Callable(signature) =>
+							if KavaTyping.has_typed_parameter(signature) {
+								by_name = "so it is called only by its name"
+								as_value = "it can't be taken as a value"
+								why = Str.concat(
+									"`${name}` has a typed parameter, ",
+									"${by_name}: ${as_value}: call `${name}(...)`",
+								)
+								(
+									KavaTyping.with_refusal(walk, { at: at, why }),
+									KavaTyping.unknown(name, "is a function"),
+								)
+							} else {
+								(walk, KavaTyping.unknown(name, "is a function"))
+							}
+						Local(Literal) => KavaTyping.literal_local(walk, { name, want })
+						Local(Unassigned) => KavaTyping.literal_local(walk, { name, want })
+						Local(Unknown({ subject, why })) =>
+							if subject == "" {
+								(walk, KavaTyping.unknown(name, why))
+							} else {
+								(walk, Unknown({ subject, why }))
+							}
+						Local(known) => (walk, known)
 					}
-				Local(Literal) => KavaTyping.literal_local(walk, { name, want })
-				Local(Unassigned) => KavaTyping.literal_local(walk, { name, want })
-				Local(Unknown({ subject, why })) =>
-					if subject == "" {
-						(walk, KavaTyping.unknown(name, why))
-					} else {
-						(walk, Unknown({ subject, why }))
-					}
-				Local(known) => (walk, known)
 			}
+		}
 	}
 
 	## A local whose values so far are integer literals alone: the type its
@@ -3717,8 +3771,10 @@ KavaTyping :: [].{
 	rounded_i64_why : Str -> Str
 	rounded_i64_why = |what| "is ${what}, and an i64 can exceed 2^53, where a number may round it"
 
-	## A conversion, `toI32(x)`, `toI64(x)` or `toNumber(x)`, or
-	## `divTrunc(a, b)`.
+	## A conversion, `toI32(x)`, `toI64(x)` or `toNumber(x)`, a wrap,
+	## `wrapI32(x)`, or a division, `divTrunc(a, b)` or `divFloor(a, b)`.
+	## The campfire port's hash and the raster port's FNV wrote ToInt32 and
+	## a floored division out by hand (canvas/campfire/FRICTION.md).
 	conversion_type : KavaTyping.Sweep,
 	{
 		name : Str,
@@ -3727,7 +3783,28 @@ KavaTyping :: [].{
 		text : Str,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
 	conversion_type = |walk, { name, arguments, at, text }| {
-		if name == "divTrunc" {
+		if name == "wrapI64" {
+			refused = Str.concat(
+				"`wrapI64` is refused: an i64 here holds at most ±(2^53 - 1), so 64-bit wrapping ",
+				"isn't defined for it: use `wrapI32`, or check the value's range explicitly",
+			)
+			return (
+				KavaTyping.with_refusal(
+					KavaTyping.elements_walked(walk, arguments),
+					{ at, why: refused },
+				),
+				Declared(Whole64),
+			)
+		}
+		if name == "wrapI32" {
+			return KavaTyping.wrap_type(walk, { arguments, at })
+		}
+		if name == "divTrunc" or name == "divFloor" {
+			rounding = if name == "divTrunc" {
+				Divided
+			} else {
+				Floored
+			}
 			return match arguments {
 				[Single(left), Single(right)] => {
 					(after, known) = KavaTyping.binary(
@@ -3743,7 +3820,7 @@ KavaTyping :: [].{
 					)
 					match known {
 						Declared(scalar) if KavaTyping.is_integer(scalar) => (
-							KavaTyping.with_trap(after, { at, kind: Divided, scalar }),
+							KavaTyping.with_trap(after, { at, kind: rounding, scalar }),
 							known,
 						)
 						_ => {
@@ -3758,7 +3835,7 @@ KavaTyping :: [].{
 				_ => (
 					KavaTyping.with_refusal(
 						KavaTyping.elements_walked(walk, arguments),
-						{ at: at, why: "`divTrunc` takes two values, `divTrunc(a, b)`" },
+						{ at: at, why: "`${name}` takes two values, `${name}(a, b)`" },
 					),
 					Declared(Whole64),
 				)
@@ -3825,6 +3902,40 @@ KavaTyping :: [].{
 				Declared(target),
 			)
 		}
+	}
+
+	## `wrapI32(x)`: an i32, `x` wrapped as JavaScript's ToInt32 wraps it
+	## (a fraction cut off, NaN and the infinities 0), never trapping.
+	wrap_type : KavaTyping.Sweep,
+	{
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	wrap_type = |walk, { arguments, at }| match arguments {
+		[Single(value)] => {
+			(after, known) = KavaTyping.free_type(walk, value)
+			is_number = match known {
+				Declared(scalar) => KavaTyping.is_numeric(scalar)
+				Plain(scalar) => KavaTyping.is_numeric(scalar)
+				Literal => True
+				_ => False
+			}
+			if is_number {
+				wrapped = { at, kind: Wrapped, scalar: Whole32 }
+				(KavaTyping.with_trap(after, wrapped), Declared(Whole32))
+			} else {
+				text = KavaTyping.text_of(value)
+				why = "`${text}` is no number: `wrapI32` takes an i32, an i64 or a number"
+				(KavaTyping.with_refusal(after, { at, why }), Declared(Whole32))
+			}
+		}
+		_ => (
+			KavaTyping.with_refusal(
+				KavaTyping.elements_walked(walk, arguments),
+				{ at, why: "`wrapI32` takes one value: `wrapI32(x)`" },
+			),
+			Declared(Whole32),
+		)
 	}
 
 	# ---- what the builds write -------------------------------------------------
@@ -4144,7 +4255,31 @@ KavaTyping :: [].{
 					})
 				}
 				Divided => {
-					$edits = List.concat($edits, KavaTyping.division_edits(reader, name_index))
+					divided = { name_index, rounding: "trunc" }
+					$edits = List.concat($edits, KavaTyping.division_edits(reader, divided))
+				}
+				Floored => {
+					floored = { name_index, rounding: "floor" }
+					$edits = List.concat($edits, KavaTyping.division_edits(reader, floored))
+				}
+				Wrapped => {
+					# `wrapI32(x)` as `((x) | 0)`, JavaScript's own ToInt32.
+					opened = KavaState.token_at(reader, name_index + 1)
+					close_index = KavaState.past_closing(reader, name_index + 1) - 1
+					closed = KavaState.token_at(reader, close_index)
+					wrapped = [
+						{
+							start: named.start,
+							end: opened.end,
+							text: "((",
+						},
+						{
+							start: closed.start,
+							end: closed.end,
+							text: ") | 0)",
+						},
+					]
+					$edits = List.concat($edits, wrapped)
 				}
 				_ => {}
 			}
@@ -4152,9 +4287,10 @@ KavaTyping :: [].{
 		$edits
 	}
 
-	## `divTrunc(a, b)` as `Math.trunc((a) / (b))`.
-	division_edits : KavaState.State, U64 -> List(Edits.Edit)
-	division_edits = |reader, name_index| {
+	## `divTrunc(a, b)` as `Math.trunc((a) / (b))`, and `divFloor(a, b)` as
+	## `Math.floor((a) / (b))`, by `rounding`.
+	division_edits : KavaState.State, { name_index : U64, rounding : Str } -> List(Edits.Edit)
+	division_edits = |reader, { name_index, rounding }| {
 		named = KavaState.token_at(reader, name_index)
 		open_index = name_index + 1
 		opened = KavaState.token_at(reader, open_index)
@@ -4176,7 +4312,7 @@ KavaTyping :: [].{
 			{
 				start: named.start,
 				end: opened.end,
-				text: "Math.trunc((",
+				text: "Math.${rounding}((",
 			},
 			{
 				start: comma.start,
@@ -4340,6 +4476,25 @@ KavaTyping :: [].{
 					Close(closed.start, 0, ", ${said("divTrunc", index)}"),
 				]
 			}
+			Floored => {
+				close_index = KavaState.past_closing(reader, index + 1) - 1
+				closed = KavaState.token_at(reader, close_index)
+				[
+					Swap({
+						start: here.start,
+						end: here.end,
+						text: "$kava_floor_div_${named}",
+					}),
+					Close(closed.start, 0, ", ${said("divFloor", index)}"),
+				]
+			}
+			Wrapped => [
+				Swap({
+					start: here.start,
+					end: here.end,
+					text: "$kava_wrap_i32",
+				}),
+			]
 			Converted(target) => {
 				close_index = KavaState.past_closing(reader, index + 1) - 1
 				closed = KavaState.token_at(reader, close_index)
@@ -4485,16 +4640,34 @@ KavaTyping :: [].{
 	## isn't in the tree js-x86 compiles. (Its traps it compiles:
 	## kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc.)
 	compile_refusal : KavaTyping.Proved -> Try({}, Lexer.Fault)
-	compile_refusal = |found| match found.declared_fields.first() {
-		Ok(at) => Err({
-			why: Str.concat(
-				"a class's declared field isn't compiled yet: ",
-				"its value isn't in the tree js-x86 compiles",
-			),
-			line: at.line,
-			column: at.column,
-		})
-		Err(ListWasEmpty) => Ok({})
+	compile_refusal = |found| {
+		uncompiled = |trap| match trap.kind {
+			Floored => "divFloor"
+			Wrapped => "wrapI32"
+			_ => ""
+		}
+		match found.traps.find_first(|trap| uncompiled(trap) != "") {
+			Ok(trap) => {
+				name = uncompiled(trap)
+				Err({
+					why: "`${name}` isn't compiled yet: js-x86's lowering has no way to write it",
+					line: trap.at.line,
+					column: trap.at.column,
+				})
+			}
+			Err(NotFound) =>
+				match found.declared_fields.first() {
+					Ok(at) => Err({
+						why: Str.concat(
+							"a class's declared field isn't compiled yet: ",
+							"its value isn't in the tree js-x86 compiles",
+						),
+						line: at.line,
+						column: at.column,
+					})
+					Err(ListWasEmpty) => Ok({})
+				}
+		}
 	}
 
 	## A program with no declared field is one js-x86 compiles, traps and all.
@@ -4548,6 +4721,17 @@ KavaTyping :: [].{
 			"function $kava_div_i32(a, b, what, place) {",
 			"  if (b === 0) $kava_trap(\"i32 division by zero: \" + what, place);",
 			"  return $kava_i32(Math.trunc(a / b), what, place);",
+			"}",
+			"function $kava_floor_div_i32(a, b, what, place) {",
+			"  if (b === 0) $kava_trap(\"i32 division by zero: \" + what, place);",
+			"  return $kava_i32(Math.floor(a / b), what, place);",
+			"}",
+			"function $kava_floor_div_i64(a, b, what, place) {",
+			"  if (b === 0) $kava_trap(\"i64 division by zero: \" + what, place);",
+			"  return $kava_i64(Math.floor(a / b), what, place);",
+			"}",
+			"function $kava_wrap_i32(v) {",
+			"  return v | 0;",
 			"}",
 			"function $kava_div_i64(a, b, what, place) {",
 			"  if (b === 0) $kava_trap(\"i64 division by zero: \" + what, place);",

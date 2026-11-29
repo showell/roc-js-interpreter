@@ -69,8 +69,10 @@ Two number types on one operator meet at the wider when the narrower widens exac
 | `toI64(x)` | `i64` | `x` is not a whole number in `i64`'s range (never for an `i32`) |
 | `toNumber(x)` | `number` | never |
 | `divTrunc(a, b)` | the integers' type, rounded toward zero | `b` is 0, or the answer overflows (`-2^31` divided by `-1`) |
+| `divFloor(a, b)` | the integers' type, rounded toward negative infinity | as `divTrunc` |
+| `wrapI32(x)` | `i32`, `x` wrapped as JavaScript's ToInt32 wraps it (a fraction cut, NaN and the infinities 0) | never |
 
-Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is refused (`refused/type-conversion-unknown.kava`). These four names are kava's: a program may not declare them (`refused/type-reserved-name.kava`). Strip mode writes `divTrunc(a, b)` as `Math.trunc((a) / (b))` and each conversion as its value. `kava/tests/typed.kava` and the `kava/tests/trap-*.kava` programs use all four.
+Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is refused (`refused/type-conversion-unknown.kava`). These names, and `wrapI64`, are kava's: a program may not declare them (`refused/type-reserved-name.kava`). Strip mode writes `divTrunc(a, b)` as `Math.trunc((a) / (b))`, `divFloor(a, b)` as `Math.floor((a) / (b))`, `wrapI32(x)` as `((x) | 0)` and each conversion as its value. Wrapping is never implicit: the arithmetic operators trap, and `wrapI32` says where a hash wants the wrap (`kava/tests/wraps.kava`; the campfire port's hash and the raster port's FNV wrote ToInt32 and a floored division by hand, `canvas/campfire/FRICTION.md`). `wrapI64` is refused, by decision: an i64 here holds at most ±(2^53 - 1), so 64-bit wrapping isn't defined for it; use `wrapI32`, or check the value's range explicitly (`refused/type-wrap-i64.kava`). js-x86 refuses `divFloor` and `wrapI32` until it compiles them. `kava/tests/typed.kava` and the `kava/tests/trap-*.kava` programs use all four.
 
 ### 2.4 Overflow traps
 
@@ -99,6 +101,8 @@ A type `: T` is written after a parameter, after the parameter list (the result)
 An untyped local takes the type that every value assigned to it agrees on, anywhere in the program. `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32` (`kava/tests/typed.kava`). A local whose values disagree is unknown (`refused/type-local-disagrees.kava`). An untyped parameter is always unknown.
 
 A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). A `Math` call of numbers is a `number`. `Math.min`, `Math.max`, `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round` and `Math.trunc` of integers keep their type: the operands meet as an operator's do, so `Math.min(i, n)` of two `i32`s is an `i32`, and of an `i32` and an `i64` is an `i64` (`kava/tests/math.kava`). An `i32`'s `Math.abs` traps at -2^31, as `-x` does, in checked mode too; an `i64`'s never does, since its range is symmetric (`kava/tests/absolute.kava`). The campfire port clamped and rounded its integers through `Math` (`canvas/campfire/FRICTION.md`). A `Math` call that takes an `i64` to a `number` is unknown, for the reason section 2.1 gives (`refused/type-math-i64.kava`). `JSON.parse(...)`, a Map's `get` and `xs.pop()` are unknown. A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
+
+A `let`'s, a `const`'s or a class's read before its declaration, in the straight-line code of the statements that declare it, is refused, since JavaScript throws there: "`limit` is declared at line 7; JavaScript throws if it's read before then: move the declaration up" (`refused/forward-read.kava`). A function's body is its own straight line, since it runs when it is called, and functions and type aliases stay hoisted (`kava/tests/hoisting.kava`). This is general policy. It is built for programs kava types (any typed annotation); a top-level call that runs before a `const` its callee reads, directly or through calls, isn't refused yet.
 
 A function with a typed parameter is called only by its name. Taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (`refused/type-function-value.kava`).
 
@@ -301,7 +305,7 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 ### Integer operations
 
-`wrapI32` and `wrapI64` wrap explicitly, where the arithmetic operators trap. `divFloor` divides integers rounding toward negative infinity, beside `divTrunc`. Today the typed wasm ports write wrapping by hand (`wrap` in `kava/tests/wasm/bitwise.kava`).
+`wrapI32` and `divFloor` are built, and `wrapI64` is refused by decision (section 2.3).
 
 ### Index reads
 
