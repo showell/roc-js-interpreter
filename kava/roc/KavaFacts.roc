@@ -6,12 +6,13 @@
 ##
 ## A message's text is checked mode's (`KavaTyping.helpers`): `kava: i32
 ## overflow: `+` (<file>, line <n>, column <n>)`, `kava: i32 remainder by
-## zero: ...`, `kava: i64 division by zero: ...`, and a conversion's `kava:
-## toI32 of <value> traps: no i32 holds it (<file>, line <n>, column <n>)`,
-## whose value is only known as the program runs, so it comes as the text
-## before it and the text after. The operator and its place are the ones
-## `KavaTyping.patches_of` names for the same trap (its twin: a change to
-## one is a change to look at in the other).
+## zero: ...`, `kava: i64 division by zero: ...`, an item read's `kava: item
+## read outside the array: `[]` (<file>, line <n>, column <n>)`, and a
+## conversion's `kava: toI32 of <value> traps: no i32 holds it (<file>, line
+## <n>, column <n>)`, whose value is only known as the program runs, so it
+## comes as the text before it and the text after. The operator and its
+## place are the ones `KavaTyping.patches_of` names for the same trap (its
+## twin: a change to one is a change to look at in the other).
 import KavaState
 import KavaTyping
 
@@ -112,6 +113,16 @@ KavaFacts :: [].{
 			Absolute => {
 				absolute = { operator: "Math.abs", at: index - 3 }
 				{ ..blank, overflow: message_at("overflow", absolute) }
+			}
+			# Thrown as the read lands outside the array: `overflow` is the
+			# message past the range, as js-x86 reads it.
+			Indexed => {
+				{ ..blank, overflow: "kava: item read outside the array: `[]` (${place})" }
+			}
+			# A Map's `get` of a key it doesn't hold, placed at its `get`.
+			Missing => {
+				got = placed(index - 1)
+				{ ..blank, overflow: "kava: get of a key the Map doesn't hold: `get` (${got})" }
 			}
 		}
 	}

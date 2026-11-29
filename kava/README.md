@@ -28,12 +28,12 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | Addition | Where it goes | Status |
 |---|---|---|
 | `requires e`, `ensures e` (with `result` and `old(x)`) | between a function's parameters (and its result's type) and its body, for a declaration, an expression, a method or an arrow | refused until enforced (`old(x)` is read only inside an `ensures`) |
-| `cost constant`, `cost linear(e)`, `cost quadratic(e)` on a function, `e` the size the claim is over | there too | enforced: the static check (`roc/KavaCostCheck.roc`) and the runner (`kava/cost.shale`); a claim with no `size` generator is refused, since nothing would measure it; `logarithmic`, `linearithmic` and `cubic` are read and refused until enforced, and the old `cost O(n) where n = e` is refused, naming its new spelling |
+| `cost constant`, `cost linear(e)`, `cost linearithmic(e)`, `cost quadratic(e)` on a function, `e` the size the claim is over | there too | enforced: the static check (`roc/KavaCostCheck.roc`) and the runner (`kava/cost.shale`); a claim with no `size` generator is refused, since nothing would measure it; `logarithmic`, `linearithmic` and `cubic` are read and refused until enforced, and the old `cost O(n) where n = e` is refused, naming its new spelling |
 | a cost claim after a loop's head | before its block | refused until enforced |
 | `size name(n) { ... }` | where a statement goes, at the top level: the generator of `name`'s arguments at size `n`, returned as an array (`return [xs]`) | enforced, with its claim |
 | `invariant e` | after a `while`'s or a `for`'s head, before its block; `invariant e;` among a class's members, holding after its constructor and each method that isn't static | refused until enforced |
 | `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`, a class's `ghost f = e;` | where a statement or a member goes | enforced (`roc/KavaRules.roc`) |
-| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name, after a ghost field's name | the scalar types (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`), classes, `T[]` and records of them on a named parameter, a result, a named `let` or `const` and a class's declared field are enforced (`roc/KavaTyping.roc`, `roc/KavaClasses.roc`), with the conversions `toI32`, `toI64`, `toNumber` and `divTrunc` and checked mode's overflow traps; a pattern's type, a static field's and a ghost field's are refused until enforced ("The type rules" below) |
+| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`, `Map<K, V>`, `Set<T>`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name, after a ghost field's name | the scalar types (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`), classes, `T[]` and records of them on a named parameter, a result, a named `let` or `const` and a class's declared field are enforced (`roc/KavaTyping.roc`, `roc/KavaClasses.roc`), with the conversions `toI32`, `toI64`, `toNumber` and `divTrunc` and checked mode's overflow traps; a pattern's type, a static field's and a ghost field's are refused until enforced ("The type rules" below) |
 | `type Name = T;` | where a statement goes, at the top level: an alias, named anywhere a type is written | enforced (`roc/KavaTypingAliases.roc`): "Type aliases" below |
 | `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)`; `own` also after an assignment's or a declaration's `=`: `o.k = own v` | enforced (`roc/KavaOwnership.roc`) |
 | `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` | enforced, and its appends compiled in place by js-x86 |
@@ -45,7 +45,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 
 **`checked`** writes the checks in, each on the line it guards, and the functions they call after the program (`roc/KavaChecks.roc`). Each failure throws an Error whose message names the clause, the file and the line: `kava: requires amount > 0 failed (violations.kava, line 13)`.
 
-- `requires`, a typed parameter, a `lent` parameter and each `old(x)` (saved in a local) are checked at the function's entry.
+- `requires`, a `lent` parameter and each `old(x)` (saved in a local) are checked at the function's entry; a declared function's typed parameters at each call from untyped code (`$kava_edge_f(f)(...)`), a method's, a constructor's and an arrow's at their entry.
 - Each `return e` becomes `{ const result = e; <the result's type, each ensures, the class's invariants> return result; }`, and the end of a body the same with `undefined`.
 - A loop's invariant is checked at the head of every pass.
 - Ghosts are ordinary code (strip mode deletes them).
@@ -58,6 +58,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | methods | of | cost |
 |---|---|---|
 | `includes`, `indexOf`, `lastIndexOf` | Array, String | the receiver's length |
+| `sort` | Array | n log n of the receiver's length, counted n·⌈log2 n⌉; the comparator's body run n log n times |
 | `shift`, `join`, `fill`, `reverse` | Array | the receiver's length |
 | `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find`, `findIndex` | Array | the receiver's length, the callback's body run once an item |
 | `toUpperCase`, `toLowerCase`, `trim`, `split`, `startsWith`, `endsWith` | String | the receiver's length |
@@ -71,9 +72,9 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 Beside it, for the static check alone: kava's conversions `toI32`, `toI64`, `toNumber` and `divTrunc` are constant, `new Set()` and `new Map()` are constant, and `new Set(v)` and `new Map(v)` are linear in `v`'s length. A method is found by its name, whatever its receiver.
 
 ## Checking a cost claim
-A claim names its class after `cost`: `cost constant`, `cost linear(e)` or `cost quadratic(e)`. The size `e` is one expression, read at the function's entry; several sizes are written as their sum, `cost linear(xs.length + ys.length)`, since the runner measures one n and the static check bounds every size by it, so a sum says which. Only the classes the static check enforces are allowed: `logarithmic`, `linearithmic` and `cubic` are read and refused (`` a `cost logarithmic(...)` claim isn't enforced yet ``), any other word is refused naming the three, and the first spelling, `cost O(n) where n = xs.length`, is refused with its port: `` `cost O(...)` is the old spelling of a claim: write `cost linear(xs.length)` ``. The word always follows `cost`, so it never clashes with a linear type.
+A claim names its class after `cost`: `cost constant`, `cost linear(e)`, `cost linearithmic(e)` or `cost quadratic(e)`. The size `e` is one expression, read at the function's entry; several sizes are written as their sum, `cost linear(xs.length + ys.length)`, since the runner measures one n and the static check bounds every size by it, so a sum says which. Only the classes the static check enforces are allowed: `logarithmic` and `cubic` are read and refused (`` a `cost logarithmic(...)` claim isn't enforced yet ``), any other word is refused naming the four, and the first spelling, `cost O(n) where n = xs.length`, is refused with its port: `` `cost O(...)` is the old spelling of a claim: write `cost linear(xs.length)` ``. The word always follows `cost`, so it never clashes with a linear type.
 
-**The static check** (`roc/KavaCostCheck.roc`, whose header has the model whole) comes first, in strip and checked modes, before anything runs. It gives each claimed function a degree in n (0 constant, 1 linear, 2 quadratic) and every size it can't see is taken as at most n, the claim's size:
+**The static check** (`roc/KavaCostCheck.roc`, whose header has the model whole) comes first, in strip and checked modes, before anything runs. It gives each claimed function a degree in n, a power of n and a count of log n factors (n^0 constant, n linear, n log n linearithmic, n^2 quadratic; a loop round a sort is n^2 log n) and every size it can't see is taken as at most n, the claim's size:
 
 - a loop runs n times, unless its head is counted, `for (let i = 0; i < 3; i++)` with a literal bound and `i` written nowhere in its body, or `for (const x of [a, b])` over a string or an array written out in place;
 - a builtin of the cost table that walks or copies its receiver (`includes`, `indexOf`, `slice`, `concat`, `map`, ...) costs n, unless the receiver is a string or an array written out in place, and a callback builtin's arguments (`map`, `filter`, `some`, `find`, ...) are a loop's body, run once an item;
@@ -106,7 +107,7 @@ A claim past quadratic has no class to raise it to, and the fix names the point 
       return [xs];
     }
 
-A claim is an upper bound: each doubling's ratio of counts must stay at or under its class's ratio (constant 1, linear 2, quadratic 4) times 1 + 1/(2K), K the log of the last doubling's size; the runner's header says why that tolerance lets no class pass for the next one up. A claim that fails names the site whose count grows fastest:
+A claim is an upper bound: each doubling's ratio of counts must stay at or under its class's ratio (constant 1, linear 2, linearithmic 2(k+1)/k at n = 2^k, quadratic 4) times 1 + 1/(2K), K the log of the last doubling's size; the runner's header says why that tolerance lets no class pass for the next one up. A claim that fails names the site whose count grows fastest:
 
     FAIL dedupe (cliff.kava, line 4): the counts grow faster than linear(xs.length)
       n = 1024, 2048, 4096, 8192
@@ -149,7 +150,7 @@ The pass is `roc/KavaTyping.roc`, a sibling of `roc/KavaOwnership.roc`, on the s
 
 ### What has a type
 
-Each expression has a **known** type or is **unknown**. The types are the grammar's (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`), plus two the pass uses internally: `nothing`, the item type of an empty `[]`, which fits any `T[]`, and `undefined`, which fits no type.
+Each expression has a **known** type or is **unknown**. The types are the grammar's (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`, `Map<K, V>` and `Set<T>` of string or integer keys), plus two the pass uses internally: `nothing`, the item type of an empty `[]`, which fits any `T[]`, and `undefined`, which fits no type.
 
 **`i32`, `i64` and `number` are three types, and only an exact conversion is implicit.** An `i32` widens to an `i64` and to a `number` wherever one is expected, since every `i32` is both. An `i64` crosses to a `number`, and a `number` to an integer, only by a named conversion (below), since each could change the value. LANGUAGE.md, section 2.1, has the rule and the campfire port that motivated it.
 
@@ -162,8 +163,8 @@ The known types come from these rules alone:
 - **Untyped parameters** are unknown, always.
 - **Calls:** a call of a declared function with a result type has that type; any other call is unknown. `new C(...)` is the class `C`.
 - **Operators** are below, under "Numbers".
-- **Reads:** a field of a record type has its field's type; a declared field of a class has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of `T[]` is unknown (it may be `undefined`) until range proofs come; a `for (const x of xs)` gives `x` the type `T`.
-- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()` and `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math` on numbers, and `s.charCodeAt(...)`, are `number`, but `Math.min`, `Math.max`, `Math.abs` and the roundings of integers keep their type (LANGUAGE.md, section 2.5); `s.indexOf(...)` and `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)` and `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
+- **Reads:** a field of a record type has its field's type; a declared field of a class has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of a typed array of scalars at an integer index has the item type, and traps outside the array (checked mode's `$kava_item`, js-x86's test before the read; LANGUAGE.md, section 2.6); of an array of arrays or records it is refused, and at an index of no integer type it is unknown. A `for (const x of xs)` gives `x` the type `T`.
+- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()` and `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math` on numbers, and `s.charCodeAt(...)`, are `number`, but `Math.min`, `Math.max`, `Math.abs` and the roundings of integers keep their type (LANGUAGE.md, section 2.5); `s.indexOf(...)` and `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)` and `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, an untyped Map's `get`, `xs.pop()` and anything not in the table are unknown.
 
 ### Numbers
 
@@ -223,7 +224,7 @@ The principles say an annotation is strict and untyped code compiles as it does 
 
 ### What TypeScript does differently
 
-TypeScript has one number type, `number`, so it has no `i32` or `i64`, no overflow and no integer division; here the three are apart, an integer's arithmetic stays in its type and traps past its range, and a literal takes its type from where it goes, as in Roc. Its `any` (an untyped parameter, `JSON.parse`) fits every type silently; here an unknown value fits none. Its arrays and records are covariant (a `Dog[]` is accepted where an `Animal[]` is wanted, and a `Cat` pushed through the `Animal[]` breaks it), which is unsound under writes; here they are invariant, but for a fresh literal. It checks that a literal has no extra fields only when the literal is fresh; here a record type has exactly its fields always. It infers an untyped `let` from its initializer alone and errors at a later assignment of another type; here an untyped `let` stays legal JavaScript, takes the type its values agree on, and is unknown when they disagree. And `xs[i]` is `T` to it (unless `noUncheckedIndexedAccess`); here it is unknown until proved in range.
+TypeScript has one number type, `number`, so it has no `i32` or `i64`, no overflow and no integer division; here the three are apart, an integer's arithmetic stays in its type and traps past its range, and a literal takes its type from where it goes, as in Roc. Its `any` (an untyped parameter, `JSON.parse`) fits every type silently; here an unknown value fits none. Its arrays and records are covariant (a `Dog[]` is accepted where an `Animal[]` is wanted, and a `Cat` pushed through the `Animal[]` breaks it), which is unsound under writes; here they are invariant, but for a fresh literal. It checks that a literal has no extra fields only when the literal is fresh; here a record type has exactly its fields always. It infers an untyped `let` from its initializer alone and errors at a later assignment of another type; here an untyped `let` stays legal JavaScript, takes the type its values agree on, and is unknown when they disagree. And `xs[i]` is `T` to it, `undefined` past the end (unless `noUncheckedIndexedAccess`); here it is `T` too, and a read outside the array traps.
 
 ### own, lent, inout and classes
 
@@ -233,7 +234,7 @@ A class's fields are typed by declaration: `balance: number = 0;` among its memb
 
 ### What becomes of checked mode's run-time checks
 
-They stay, as the oracle's second check. A checked build still writes each typed parameter's, result's and `let`'s guard, and runs it under node; but every program that reaches checked mode has passed the static pass, so a guard that fires is a bug in the pass, and `kava/programs.shale` holds that no accepted program's checked run prints `kava: type ... failed`. The compiler relies on none of them. The overflow traps are not among these guards: they are the operators' meaning, in every build but strip.
+They stay, as the oracle's second check. A checked build writes each typed result's and `let`'s guard, and each typed parameter's at the calls from untyped code alone (LANGUAGE.md, section 2.13), and runs them under node; but every program that reaches checked mode has passed the static pass, so a guard that fires is a bug in the pass, and `kava/programs.shale` holds that no accepted program's checked run prints `kava: type ... failed`. The compiler relies on none of them. The overflow traps are not among these guards: they are the operators' meaning, in every build but strip.
 
 ### What reaches js-x86
 

@@ -1,0 +1,4 @@
+// refused: type: `m.forEach(a function)`: `forEach` on a Map<string, i32>, with these arguments, isn't among the methods the type rules know: use `get`, `set`, `has` or `delete`, or walk `m.keys()` or `m.values()` with `for...of` (line 4, column 10)
+// A Map's methods the type rules don't know are refused, naming those they do.
+const m: Map<string, i32> = new Map();
+m.forEach((v, k) => console.log(k, v));

@@ -5,7 +5,9 @@
 // -0 from a product, `%` of negative dividends), held to node.
 //
 // Typed, a floor is a number's (kava has no floor division), a counter past
-// i32's range an i64, and one past 2^53 a number.
+// i32's range an i64, and one past 2^53 a number. `z`, whose products
+// make -0, is a number: an i32 on wasm has no -0 (whether kava's i32 may
+// hold -0 is an open question; js-x86 and node keep it, wasm can't).
 function digit(bits: i32, place: i32): number {
   return Math.floor(toNumber(bits) / toNumber(place)) % 4;
 }
@@ -41,7 +43,7 @@ for (let i: i32 = 0; i < 4; i++) {
   steps += 2;
 }
 console.log(near, steps);
-let z: i32 = 0;
+let z: number = 0;
 for (let i: i32 = 0; i < 3; i++) z = z * -1;
 console.log(z, 0 * -1, z * -1);
 let r: i32 = 0;

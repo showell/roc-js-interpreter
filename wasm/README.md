@@ -11,7 +11,7 @@ Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
 a first compiler of the subset's programs of numbers and strings,
 js-to-wasm, the runtime's routines (strings, a number's text, `%`, and
 printing through WASI), and the node host that runs the modules. A
-js-to-wasm module imports WASI's `fd_write` alone, so it runs under
+js-to-wasm module imports WASI's `fd_write` and `proc_exit` alone, so it runs under
 wasmtime as it does under node.
 
 The code here was written by AI coding agents (Claude), with human
@@ -113,21 +113,15 @@ supervision.
   every code until none changes, and the last lowering holds every call and
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
   result any of those or `undefined` (a function with no `return`). **An
-  integer parameter**: where js-x86's facts settle a parameter at an
-  `Integer` (every direct call passes one) and the function keeps one in
-  it at every place (Kinds.roc's `integer_parameters`), it is a raw `i64`,
-  and each call passes the integer, a double in a local made one at the
-  call. A result is never one: js-x86 makes a returned `Integer` a double,
-  so its facts settle no result at one. **`Math.floor(a / b)`** of two
-  `Integer`s whose `/` js-x86 took the call into (its `fused`, the divisor
-  at least 1; Kinds.roc's `floored_quotient`) is `i64.div_s`, the dividend
-  first moved by `1 - b` through a `select` where its range reaches below
-  0, so it rounds down as JavaScript's floor does. Any other `/` under a
-  floor, a divisor that may be 0 or negative among them, is a double's
-  `f64.div` and `f64.floor`, so `Infinity`, NaN and -0 are as JavaScript
-  has them. `%` of two `Integer`s is `i64.rem_s` only where the facts make
-  its result one (a dividend at least 0, a divisor never 0), so no -0 is
-  lost.
+  integer** is kava's types': a local or a parameter typed `i32` or `i64`
+  is a raw `i64` (Lower.roc's `whole_locals_of`, by the slot js's compiler
+  gave each declaration, and `typed_signatures`), each call passing the
+  integer, and an operation whose answer kava proves an integer, or a
+  comparison of one, is `i64`'s (`is_whole_answer`). A result is a double
+  for now. **`Math.floor(a / b)`** is a double's `f64.div` and `f64.floor`,
+  so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
+  no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
+  `i64.rem_s`, its zero divisor trapped first.
   **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
   numbers: each operand is made ToInt32's in line (Lower.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
@@ -167,8 +161,11 @@ supervision.
   imports nothing of WebAssembly's, so x86 can import it when it adopts
   the layout (below, "Values").
 - **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
-  one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
-  memory (its header lays it out), `write_all`, console.log's
+  two imports, `wasi_snapshot_preview1.fd_write` and `proc_exit` (a
+  trap's exit), the runtime's area in memory (its header lays it out),
+  `write_all`, `kava_trap` (a trap of kava's checked mode: its message to
+  file 2 as checked mode throws it, a conversion's with its value, then
+  `proc_exit(1)`, as an uncaught Error ends node), console.log's
   `print_number` and `write_number`, and the list of every routine a
   module gets after its codes, at fixed places (console.log's booleans
   among them, `true` and `false` from "falsetrue" in the area). A module carries only the
@@ -297,8 +294,9 @@ number as its double's bits and tests a tag with one `i64.lt_u`
 (wasm/SPLIT.md, "NaN-boxing"), and the two targets can share Boxing's
 facts. **The fast path doesn't change:** a number is never boxed, and a
 program of numbers compiles to the instructions it did before strings,
-its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
-holds). Every module has the same one import, WASI's `fd_write`, a memory
+its locals in the same places (wasm/counted.shale's hand count). Every
+module has the same two imports, WASI's `fd_write` and `proc_exit`, so code
+k is function 2 + k, a memory
 and the runtime's area, and the runtime's routines at fixed places, each
 a stub where the codes never call it.
 
@@ -348,9 +346,10 @@ a new string each time, as js-x86's first heap did before its collector.
 
 ## Where wasm decides
 
-The facts are js-x86's (Kinds.roc reads them), and wasm re-derives none of
-their rules. A few kinds the facts don't settle are wasm's own, each
-gathered by Lower.roc's passes until none changes:
+Every integer is kava's types', and js-x86's facts (Kinds.roc reads them)
+give only which codes never run and the escape facts by which an object
+literal is scalar replaced. A few kinds are wasm's own still, each gathered
+by Lower.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
   a string, a boolean, an array or an object of a shape): kava's types

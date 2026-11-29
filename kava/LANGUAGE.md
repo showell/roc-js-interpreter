@@ -100,7 +100,7 @@ A type `: T` is written after a parameter, after the parameter list (the result)
 
 An untyped local takes the type that every value assigned to it agrees on, anywhere in the program. `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32` (`kava/tests/typed.kava`). A local whose values disagree is unknown (`refused/type-local-disagrees.kava`). An untyped parameter is always unknown.
 
-A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). A `Math` call of numbers is a `number`. `Math.min`, `Math.max`, `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round` and `Math.trunc` of integers keep their type: the operands meet as an operator's do, so `Math.min(i, n)` of two `i32`s is an `i32`, and of an `i32` and an `i64` is an `i64` (`kava/tests/math.kava`). An `i32`'s `Math.abs` traps at -2^31, as `-x` does, in checked mode too; an `i64`'s never does, since its range is symmetric (`kava/tests/absolute.kava`). The campfire port clamped and rounded its integers through `Math` (`canvas/campfire/FRICTION.md`). A `Math` call that takes an `i64` to a `number` is unknown, for the reason section 2.1 gives (`refused/type-math-i64.kava`). `JSON.parse(...)`, a Map's `get` and `xs.pop()` are unknown. A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
+A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). A `Math` call of numbers is a `number`. `Math.min`, `Math.max`, `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round` and `Math.trunc` of integers keep their type: the operands meet as an operator's do, so `Math.min(i, n)` of two `i32`s is an `i32`, and of an `i32` and an `i64` is an `i64` (`kava/tests/math.kava`). An `i32`'s `Math.abs` traps at -2^31, as `-x` does, in checked mode too; an `i64`'s never does, since its range is symmetric (`kava/tests/absolute.kava`). The campfire port clamped and rounded its integers through `Math` (`canvas/campfire/FRICTION.md`). A `Math` call that takes an `i64` to a `number` is unknown, for the reason section 2.1 gives (`refused/type-math-i64.kava`). `JSON.parse(...)`, an untyped Map's `get` and `xs.pop()` are unknown; a typed Map's `get` has its value type (section 2.14). A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
 
 A `let`'s, a `const`'s or a class's read before its declaration, in the straight-line code of the statements that declare it, is refused, since JavaScript throws there: "`limit` is declared at line 7; JavaScript throws if it's read before then: move the declaration up" (`refused/forward-read.kava`). A function's body is its own straight line, since it runs when it is called, and functions and type aliases stay hoisted (`kava/tests/hoisting.kava`). This is general policy. It is built for programs kava types (any typed annotation). In every program, a top-level call (or a function's name read at the top level) that comes before a top-level `const` its function reads, directly or through the functions it calls, is refused for the same reason: "`report` reads `base`, which is declared at line 10; JavaScript throws if it's read before then: move the declaration above this call" (`refused/forward-call.kava`). The calls are followed by name, and a name a function binds itself (a parameter, a local) isn't counted as a read of the top-level one.
 
@@ -118,13 +118,13 @@ A function with a typed parameter is called only by its name. Taking it as a val
 | writing `length` | refused: make a new array with `slice` | `refused/array-length-write.kava` |
 | `xs[i] += v` | refused: the old item may be `undefined` | `refused/array-item-compound.kava` |
 | `for (const x of xs)` | `x` has the item type | `refused/for-of-item.kava` |
-| `xs[i]` of scalars | unknown, since it may be `undefined` | `refused/type-item-write-back.kava`, `refused/type-item-boolean.kava` |
+| `xs[i]` of scalars (`i32[]`, `i64[]`, `number[]`, `string[]`, `boolean[]`) | the item type, at an integer index; a read outside the array traps | `kava/tests/reads.kava`, `kava/tests/trap-index.kava`, `refused/index-not-integer.kava`, `refused/type-item-write-back.kava` |
 | `xs[i]` of arrays or records | refused | `refused/array-item-read.kava` |
 | a record's field | read and written by its type; a missing field is refused | `refused/record-field-read.kava`, `refused/record-field-write.kava`, `refused/record-field-step.kava` |
 | a spread into a typed record | refused: write each field out | `refused/record-spread.kava` |
 | a pattern taking a typed array apart | refused | `refused/pattern-takes-apart.kava` |
 
-An item read of a scalar array is unknown, so to write items back the fix is a `for...of` loop with a counter beside it, as `refused/type-item-write-back.kava`'s refusal spells out.
+An item read of a scalar array is a copy, so ownership has nothing to say about it. Its index must be an integer (an `i32`, an `i64` or an integer literal), and checked mode traps a read outside the array as it traps an overflow, ``kava: item read outside the array: `[]` (trap-index.kava, line 4, column 12)``, and js-x86 compiles the same test before the read (`x86/roc/TypedLowering.roc`). Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel, whose `at_i64` and `at_i32` helpers stood in for them (`canvas/campfire/raster.kava`).
 
 Arrays, records and class instances can change in place, so a typed one never reaches code the proof doesn't see. It may not go to an untyped parameter, an untyped function's result, a property or method of an unknown value, an untyped array or object literal, an untyped local whose values disagree, or a callback over its items (`refused/array-escape-call.kava`, `refused/array-escape-return.kava`, `refused/array-escape-property.kava`, `refused/array-escape-method.kava`, `refused/array-escape-literal.kava`, `refused/array-local-hides.kava`, `refused/array-callback.kava`). Numbers, strings, booleans and bigints never change in place, so they go anywhere, and `console.log` takes any typed value.
 
@@ -207,9 +207,10 @@ A function may claim a cost class after its parameters (and its result type):
 |---|---|
 | `cost constant` | no size (`refused/cost-constant-sized.kava`) |
 | `cost linear(e)` | linear in `e`, one expression read at entry (`refused/cost-linear-unsized.kava`) |
+| `cost linearithmic(e)` | n log n in `e`, a sort's class (`kava/tests/cost/sorted.kava`, `refused/cost-sort-linear.kava`) |
 | `cost quadratic(e)` | quadratic in `e` |
 
-Several sizes are written as one sum, `cost linear(xs.length + ys.length)` (`refused/cost-two-sizes.kava`). `logarithmic`, `linearithmic` and `cubic` are refused until built (`refused/unenforced-cost-logarithmic.kava`). Any other word is refused, naming the three classes (`refused/cost-unknown-class.kava`). The old spelling `cost O(n) where n = e` is refused, naming the new one (`refused/cost-old-spelling.kava`).
+Several sizes are written as one sum, `cost linear(xs.length + ys.length)` (`refused/cost-two-sizes.kava`). `logarithmic` and `cubic` are refused until built (`refused/unenforced-cost-logarithmic.kava`). Any other word is refused, naming the four classes (`refused/cost-unknown-class.kava`). The old spelling `cost O(n) where n = e` is refused, naming the new one (`refused/cost-old-spelling.kava`).
 
 Every claim needs a `size` generator beside its function, which builds the arguments at size n (`refused/unenforced-cost-no-size.kava`):
 
@@ -223,15 +224,16 @@ size dedupe(n) {
 }
 ```
 
-A claim is checked twice. The static check gives each loop n trips unless it is bounded by a literal, prices each call from the cost table, and refuses a point that costs more than the claim, naming the loop, the point and the fix (`refused/cost-cliff.kava`, `refused/cost-nested-loops.kava`, `refused/cost-constant-loop.kava`, `refused/cost-grown-string.kava`, `refused/cost-callback.kava`, `refused/cost-claimed-callee.kava`). There is no class past quadratic to raise a claim to (`refused/cost-cubic.kava`). Then `kava/cost.shale` counts the work under node at n, 2n, 4n and 8n and fails a claim whose counts grow faster than its class.
+A claim is checked twice. The static check gives each cost a degree, a power of n and a count of log n factors, so n log n sits between linear and quadratic, and a loop round a sort is n^2 log n, past every class. It gives each loop n trips unless it is bounded by a literal, prices each call from the cost table, and refuses a point that costs more than the claim, naming the loop, the point and the fix (`refused/cost-cliff.kava`, `refused/cost-nested-loops.kava`, `refused/cost-constant-loop.kava`, `refused/cost-grown-string.kava`, `refused/cost-callback.kava`, `refused/cost-claimed-callee.kava`). There is no class past quadratic to raise a claim to (`refused/cost-cubic.kava`). Then `kava/cost.shale` counts the work under node at n, 2n, 4n and 8n and fails a claim whose counts grow faster than its class: linearithmic's ratio a doubling is 2(k+1)/k at n = 2^k.
 
 Cost is where KavaScript is strictest. In a claimed function, and in every function its calls reach, a call the cost table doesn't price is refused: a method it doesn't name, a class's own method, and a function the program doesn't declare, such as `parseInt` or `String` (`refused/cost-unpriced-method.kava`, `refused/cost-unpriced-helper.kava`). A call inside a loop of a helper with no claim that isn't constant is refused (`refused/cost-unclaimed-callee.kava`), and so is a call that reaches a recursive function (`refused/cost-recursive.kava`, `refused/cost-recursive-helper.kava`). An owned string's append is constant, amortized; a plain string's is linear (`kava/tests/cost/owned.kava`).
 
-The cost table is `KavaCost.builtins` in `roc/KavaCost.roc`, 46 methods. A method is found by its name, whatever its receiver.
+The cost table is `KavaCost.builtins` in `roc/KavaCost.roc`, 47 methods. A method is found by its name, whatever its receiver.
 
 | Methods | Of | Cost |
 |---|---|---|
 | `includes`, `indexOf`, `lastIndexOf` | Array, String | the receiver's length |
+| `sort` | Array | n log n of the receiver's length, n·⌈log2 n⌉ counted, the comparator run n log n times |
 | `shift`, `join`, `fill`, `reverse` | Array | the receiver's length |
 | `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find`, `findIndex` | Array | the receiver's length, the callback run once an item |
 | `toUpperCase`, `toLowerCase`, `trim`, `split`, `startsWith`, `endsWith` | String | the receiver's length |
@@ -248,7 +250,31 @@ For the static check alone, the four conversions and `new Set()` and `new Map()`
 
 `ghost let x = e;`, `ghost <statement>`, `ghost { ... }` and a class's `ghost f = e;` are code for checking that strip mode deletes. Ordinary code may not read, write or redeclare a ghost, and a ghost may not write ordinary state (`refused/ghost-read.kava`, `refused/ghost-field-read.kava`, `refused/ghost-name-declared.kava`, `refused/ghost-writes-ordinary.kava`; accepted forms in `kava/tests/ghosts.kava`).
 
-### 2.13 Read but refused until enforced
+### 2.13 Checked mode's guards
+
+Checked mode guards a typed parameter only where untyped code calls typed code: a call by name of a declared function with a typed parameter, from the body of an untyped function (one with no result type), goes through a wrapper that checks each typed argument, `$kava_edge_f(f)(...)`, and fails with `kava: type n: i32 failed (file, line n)`. A call from typed code, or from a typed program's top level, has no guard: the type rules prove every such argument, so a guard there would only cost. The function's entry has none either. `roc/KavaOutput.roc`'s expect counts the guards of a small program; `kava/tests/drafts/violations.kava` shows each one fire. Motivated by the campfire port, where a typed array parameter walked at every call of a small helper in a loop took the run from 2 seconds to 112, and by the bank port, whose check stayed out of kava's tier for it (`kava/bank.shale`).
+
+Methods, constructors and arrow functions keep their guards at their entry for now, since a call of one isn't found by its name. A result's and a typed `let`'s guards stay where they are: their values come from typed code.
+
+### 2.14 Maps and Sets
+
+`Map<K, V>` and `Set<T>` are typed, their keys and items only `string`, `i32` or `i64`: a `number` key may be NaN or -0, and an object is keyed by its identity, which no type says, so either is refused with the fix, key by a string or an integer id (`refused/map-key-number.kava`). Motivated by the bank port's dictionary of accounts by name (`kava/tests/bank/map.kava`). `kava/tests/maps.kava` shows the accepted forms.
+
+| Use | Rule | Test |
+|---|---|---|
+| `new Map()`, `new Set()` | typed only where a typed place gives it its type, as an empty `[]` is | `refused/map-no-type.kava` |
+| `m.set(k, v)`, `s.add(x)` | each key, value and item held to its type; the answer is the Map or the Set | `refused/map-value-mismatch.kava`, `refused/set-item-mismatch.kava` |
+| `m.get(k)` | the value type; a key the Map doesn't hold traps | `kava/tests/trap-missing.kava` |
+| `m.has(k)`, `m.delete(k)`, `s.has(x)`, `s.delete(x)` | `boolean` | `kava/tests/maps.kava` |
+| `.size` | `i64` | `kava/tests/maps.kava` |
+| `for (const k of m.keys())`, `m.values()`, `for (const x of s)` | each name has the key's, the value's or the item's type; `keys()` and `values()` are walked in place, never kept | `kava/tests/maps.kava` |
+| any other method | refused, naming those the rules know | `refused/map-unknown-method.kava` |
+
+**`get` of a missing key traps**, as an item read outside its array does: the trap is `get`'s meaning, `kava: get of a key the Map doesn't hold: `get` (trap-missing.kava, line 4, column 12)`, and js-x86 compiles the same test. A typed Map holds no `undefined`, so `get` has the value type exactly, never a maybe; a program that can't know the key is there asks `has` first (`counts.has(w) ? counts.get(w) + 1 : 1`). The choice keeps a Map's read as strict as an array's, with no optional type in the language yet; a Result-giving lookup can come with tagged unions.
+
+A Map's values are lent as an array's items are (section 2.10): `m.get(k).balance += 5` changes the value in place. Strip mode writes the plain methods; checked mode wraps each `get` in `$kava_held(...)`. The cost table prices `get`, `set`, `has` and `delete` (and a Set's `has`, `add` and `delete`) at one, hashed.
+
+### 2.15 Read but refused until enforced
 
 These are parsed so that their checked code can be tested in `kava/tests/drafts/`, and every program that uses them is refused.
 
@@ -289,9 +315,9 @@ function(own Account, i32): Account cost constant
 
 Closures capture by value. A closure may read a captured variable, and reassigning one is refused. Today an untyped closure may reassign what it captures, as JavaScript allows.
 
-### Maps and Sets
+### Maps' `take`
 
-`Map<K, V>` and `Set<T>` are typed, with keys and items only `string`, `i32` or `i64`. A Map's values are lent as an array's items are: `get` lends one, and `take` moves one out. A key of object identity or of `number` (NaN and -0) is refused, with the fix: key by a string or integer id. Motivated by the bank port (`kava/tests/bank/`), whose by-name dictionary has no typed form today.
+A typed Map's `take(k)` moves a value out, as an untyped Map's does today (section 2.10); the type rules don't know it on a typed Map yet.
 
 ### Record update and field loans
 
@@ -307,17 +333,10 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 `wrapI32` and `divFloor` are built, and `wrapI64` is refused by decision (section 2.3).
 
-### Index reads
+### Index reads of arrays and records
 
-An index read into an array of `i32`, `i64`, `number` or `boolean` is allowed, with a bounds trap: a read out of range stops the program, as an overflow does. Such a read is a copy, so ownership has nothing to say about it. Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel.
+An index read of an array of scalars is built (section 2.6). A typed index read into an array of arrays or records stays refused, since such a read is a loan, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
 
-A typed index read into an array of arrays or records stays refused, since such a read is a loan, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
-
-### Costs and checked mode
-
-`cost linearithmic(e)` is an enforced class, and `sort` is priced at it. Today `sort` is refused under a cost claim, and the campfire port wrote a quadratic rank sort to get past the refusal.
-
-Checked mode guards a typed value only where it enters typed code from untyped code. Today it walks a typed array or record parameter on every call, which made a small helper in a loop take the campfire port from 2 seconds to 112, and keeps the bank port's check out of kava's tier (`kava/bank.shale` runs on its own).
 
 ### Style guidance
 
@@ -334,6 +353,6 @@ This table is for orientation and is expected to drift: each lane that moves a t
 | Target | Reads | Today |
 |---|---|---|
 | node (strip and checked modes) | `.kava` | the oracle: every built rule is enforced before a program is written out; checked mode adds the overflow traps and the ownership poisons |
-| js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps with checked mode's messages; an implicit widening needs nothing, since every number type is a double's bits to it; compiles `take` (a Map's `get` then `delete`, an Array's `splice(i, 1)[0]`, kava's Error on anything else) and an i32's `Math.abs` trap; refuses a class's declared field until it compiles one; takes proved kinds for typed parameters, operation results, for-of items and cells declared once, so fewer kind guards (typed locals by slot not yet) |
+| js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps, an item read's bounds trap and a typed Map's `get` trap with checked mode's messages (a typed Map's values reach it as values, with no kind of their own); an implicit widening needs nothing, since every number type is a double's bits to it; compiles `take` (a Map's `get` then `delete`, an Array's `splice(i, 1)[0]`, kava's Error on anything else) and an i32's `Math.abs` trap; refuses a class's declared field until it compiles one; takes proved kinds for typed parameters, operation results, for-of items and cells declared once, so fewer kind guards (typed locals by slot not yet) |
 | kava itself | a program's text as one argument | reading the program from a file is parked: Roc's default platform, which kava runs on, has no way to read one, so a program is held under Linux's 128 KB limit on one argument |
 | wasm | the subset's `.js` (numbers and strings) | doesn't read `.kava` yet; each program it holds has a typed port in `kava/tests/wasm/`, checked under node by `kava/wasm_ports.shale` |

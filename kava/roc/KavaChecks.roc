@@ -145,6 +145,77 @@ KavaChecks :: [].{
 		Str.join_with($parts, " ")
 	}
 
+	## A guard of a typed parameter, by its place in the parameter list:
+	## its test of the call's argument there, and what its failure says.
+	EdgeGuard : {
+		position : U64,
+		test : Str,
+		what : Str,
+		line : U64,
+	}
+
+	## The guards a call from untyped code writes for a declared function's
+	## typed parameters (LANGUAGE.md, "Checked mode's guards"): none on a
+	## call from typed code, which the type rules prove whole. Each tests
+	## its argument in `$kava_a`, the call's arguments.
+	edge_guards : KavaChecks.Contract -> List(KavaChecks.EdgeGuard)
+	edge_guards = |contract| {
+		var $guards = []
+		var $position = 0
+		for parameter in contract.parameters {
+			match (parameter.name, parameter.shape) {
+				(Named(name), Typed(shape, text)) => {
+					subject = "$kava_a[${$position.to_str()}]"
+					$guards = $guards.append({
+						position: $position,
+						test: KavaTypes.check_of(shape, subject),
+						what: "type ${name}: ${text}",
+						line: parameter.line,
+					})
+				}
+				_ => {}
+			}
+			$position = $position + 1
+		}
+		$guards
+	}
+
+	## The function a call of `name` from untyped code goes through in a
+	## checked build, `$kava_edge_<name>(<name>)(...)`: each typed
+	## parameter's argument guarded, then the call made.
+	edge_wrapper : Str, { name : Str, guards : List(KavaChecks.EdgeGuard) } -> Str
+	edge_wrapper = |file, { name, guards }| {
+		tests = guards.map(
+			|edge| KavaChecks.guard(edge.test, { file, what: edge.what, line: edge.line }),
+		)
+		checks = Str.join_with(tests, " ")
+		opened = "function $kava_edge_${name}(f) {"
+		called = "  return (...$kava_a) => { ${checks} return f(...$kava_a); };"
+		"${opened}\n${called}\n}\n"
+	}
+
+	## Each typed parameter is guarded by its place in the list, the
+	## untyped one beside it skipped.
+	expect {
+		parameter = {
+			name: Named("n"),
+			shape: Typed(Whole32, "i32"),
+			hold: Shared,
+			line: 3,
+			index: 0,
+		}
+		contract = {
+			parameters: [{ ..parameter, shape: Untyped }, parameter],
+			result: Void,
+			required: [],
+			ensured: [],
+			invariants: [],
+			olds: [],
+		}
+		guards = KavaChecks.edge_guards(contract)
+		guards.map(|edge| (edge.position, edge.test)) == [(1, "$kava_is_i32($kava_a[1])")]
+	}
+
 	## The checks at each of a function's ways out, `result` its value, on
 	## one line, or "" for none.
 	exit_checks : Str, KavaChecks.Contract -> Str

@@ -59,7 +59,12 @@ write_module! = |given, finish| {
 	made = match typed_tree(given) {
 		Ok(typed) => Lower.tree_module(
 			typed.tree,
-			{ proved: typed.proved, signatures: typed.signatures },
+			{
+				proved: typed.proved,
+				signatures: typed.typing.signatures,
+				bindings: typed.typing.bindings,
+				operations: typed.typing.expressions,
+			},
 		)
 		Err(why) => Err(why)
 	}
@@ -83,7 +88,7 @@ typed_tree : { file : Str, text : Str } -> Try(
 	{
 		tree : Ast.Program,
 		proved : LoweringBasics.Proved,
-		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		typing : KavaTyping.Proved,
 	},
 	Str,
 )
@@ -116,7 +121,7 @@ typed_tree = |{ file, text }| {
 			Ok({
 				tree: read.tree,
 				proved: { ..LoweringBasics.unannotated, traps },
-				signatures: read.typing.signatures,
+				typing: read.typing,
 			})
 		}
 	}
@@ -252,10 +257,14 @@ lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
 lowered_trap = |{ trap, overflow, zero, before, after }| {
 	kind = match trap.kind {
 		Remainder | Compound("%=") => Remainder
-		Divided => Divided
+		Divided | Floored => Divided
 		Converted(_) => Converted
-		Kept => Kept
-		_ => Arithmetic
+		Kept | Wrapped => Kept
+		Indexed => Indexed
+		Missing => Missing
+		# Each kind named: a new one of kava's is a compile error here, never
+		# lowered as another.
+		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
 	}
 	scalar = if trap.scalar == Whole32 {
 		Whole32

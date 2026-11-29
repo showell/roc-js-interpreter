@@ -1,0 +1,4 @@
+// refused: a Map's key or a Set's item is a string, an i32 or an i64, not number: a number may be NaN or -0, and an object is keyed by its identity: key by a string or an integer id (line 3, column 14)
+// A Map's key is a string or an integer: a number may be NaN or -0.
+const m: Map<number, i32> = new Map();
+console.log(m.size);

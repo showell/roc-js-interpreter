@@ -27,17 +27,17 @@ return fresh arrays where raster.js filled scratch arrays it was handed.
 | `` `at` on a i32[] isn't among the methods the type rules know: use `push`, `pop`, `includes`, `indexOf`, `join`, `slice` or `filter`, or a loop `` (probe) | use `slice` | Yes: a slice of one item, walked by `for...of`, is the `at_i32`/`at_i64` helper. |
 | `` `e` has no known type (it is an array written with no type) `` for `own let e = []` (probe) | annotate where `e` comes from | Yes: `own let made: Sub[] = []`. |
 
-## 2. Index reads: 29 sites in raster.js, none left in the port
+## 2. Index reads: 29 sites in raster.js, 14 kept in the port
 
 | How the port reads instead | Sites | Where |
 |---|---|---|
 | a `for...of` with a counter, keeping state | 15 | `edge_setup`'s `pts[2i]`, `pts[2i+1]`, `pts[2j]`, `pts[2j+1]` (keeps the point before and the first); `edge_column`'s 4 and `row_crossings`'s 3 reads of `edges[k+n]` (a field counter 0..4 over the flat edges); `fill_polygon`'s `edges[5e+1]`, `edges[5e+3]`; the winding loop's `xs[c]`, `xs[c+1]` (keeps the crossing before) |
-| `at_i64` / `at_i32`, a one-item `slice` walked by `for...of`, trapping past the end | 6 | the insertion sort's `xs[at-1]` (twice) and `ws[at-1]`; `fill_polygon`'s `edges[1]`, `edges[3]`; the winding loop's `ws[c]` |
-| a 4-byte `slice` of the buffer, walked with a channel counter | 8 | `blend_over`'s and `blend_add`'s `pixels[i..i+3]` |
+| a direct read, `xs[at - 1]`, trapping outside the array (it was the `at_i64` / `at_i32` helpers, a one-item `slice` walked by `for...of`, until scalar index reads landed) | 6 | the insertion sort's `xs[at-1]` (twice) and `ws[at-1]`; `fill_polygon`'s `edges[1]`, `edges[3]`; the winding loop's `ws[c]` |
+| a direct read of the buffer, `px.px[i + ch]`, in a loop over the 4 channels (it was a 4-byte `slice`) | 8 | `blend_over`'s and `blend_add`'s `pixels[i..i+3]` |
 
 The field-counter walk over edges is the least clear part of the port:
-raster.js's `edges[k + 3]` became a five-way `if` on `field`. Once scalar
-index reads land, `at_i64(xs, k)` is `xs[k]` and the pixel slice can go.
+raster.js's `edges[k + 3]` became a five-way `if` on `field`, which direct
+reads could now undo.
 
 ## 3. Conversions: 9, by kind
 
@@ -83,9 +83,8 @@ loop.
   is A, which is what raster.js adds.
 - **Fresh arrays where raster.js reuses scratch:** `edge_setup` makes two
   arrays a polygon (the subpixel points and the edges), `row_crossings` two
-  a row, and every `at_i64`/`at_i32` read a one-item slice plus a guard
-  that walks the array (the arrays are small: a handful of crossings, five
-  numbers an edge). The pixel read is a 4-item slice a pixel.
+  a row (the arrays are small: a handful of crossings, five numbers an
+  edge).
 - **No wrapping multiply or u32 for the hash.** FNV-1a's `Math.imul(h ^ b,
   16777619) >>> 0` became i64 arithmetic: the xor done on the low byte
   alone, and the multiply split as 2^24 + 403 so no product passes 2^53.
@@ -96,9 +95,6 @@ loop.
   kava as one argv string**, and the two files are 115,302 bytes together
   against Linux's 131,072-byte limit on one argument (MAX_ARG_STRLEN): about
   15 KB of headroom before the check can't run at all.
-- **`throw` in a typed function is accepted.** `at_i32` throws past the
-  end; LANGUAGE.md decides that faults are traps, and a trap builtin would
-  say it.
 - **The buffer is an i32[], not a Uint8ClampedArray,** so the driver's
   ImageData can't be handed in as raster.js's can.
 

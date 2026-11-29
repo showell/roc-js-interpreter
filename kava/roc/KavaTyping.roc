@@ -82,6 +82,8 @@ KavaTyping :: [].{
 			Kept,
 			Wrapped,
 			Absolute,
+			Indexed,
+			Missing,
 		],
 		scalar : KavaTypes.Shape,
 	}
@@ -197,6 +199,11 @@ KavaTyping :: [].{
 			}
 			Typed(Record($proved))
 		}
+		Keyed(key, value) =>
+			match KavaTyping.scalar_of(value) {
+				Typed(proved) => Typed(Keyed(key, proved))
+				Untyped => Untyped
+			}
 		_ => Typed(shape)
 	}
 
@@ -214,15 +221,20 @@ KavaTyping :: [].{
 			"{ ${Str.join_with(named, ", ")} }"
 		}
 		Instance(class_name) => class_name
+		Keyed(key, value) => "Map<${KavaTyping.name_of(key)}, ${KavaTyping.name_of(value)}>"
+		Members(item) => "Set<${KavaTyping.name_of(item)}>"
 	}
 
 	## Whether a value of the type can be changed in place: an array, a
-	## record or an instance, which untyped code must never reach.
+	## record, an instance, a Map or a Set, which untyped code must never
+	## reach.
 	is_changeable : KavaTypes.Shape -> Bool
 	is_changeable = |shape| match shape {
 		Items(_) => True
 		Record(_) => True
 		Instance(_) => True
+		Keyed(_, _) => True
+		Members(_) => True
 		_ => False
 	}
 
@@ -463,6 +475,7 @@ KavaTyping :: [].{
 	classes_named = |shape| match shape {
 		Instance(class_name) => [class_name]
 		Items(inner) => KavaTyping.classes_named(inner)
+		Keyed(_, value) => KavaTyping.classes_named(value)
 		Record(fields) => {
 			var $named = []
 			for (_, field) in fields {
@@ -870,19 +883,19 @@ KavaTyping :: [].{
 						"give the function it calls the result type ",
 						"`${target}`: `function f(...): ${target}`",
 					)
-				} else if why.starts_with("is an item read") and scalar == Boolean {
-					"compare each item read, which gives a boolean: `${named} === true`"
-				} else if why == "is an item read, which may be `undefined`" {
-					array = named.split_on("[").first() ?? named
-					walked = "for (const item of ${array})"
-					Str.join_with(
-						[
-							"loop `${walked}`, where each item has its type,",
-							"counting the index beside it to write an item back:",
-							"`let i: i64 = 0; ${walked} { ${array}[i] = ...; i++; }`",
-						],
-						" ",
+				} else if why.starts_with("is an item read at `") {
+					Str.concat(
+						"an index is a whole number, and a read outside the array traps: ",
+						"type the index `i32` where it is declared, or convert it: `toI32(...)`",
 					)
+				} else if why.ends_with("made with no declared type") {
+					made = if why.contains("a Map") {
+						"Map"
+					} else {
+						"Set"
+					}
+					declared = "`const m: ${target} = new ${made}()`"
+					"declare it with its type where it is made: ${declared}"
 				} else if why == "is an item read of an array with no known type" {
 					array = named.split_on("[").first() ?? named
 					Str.join_with(
@@ -1269,7 +1282,7 @@ KavaTyping :: [].{
 			KavaTyping.scope_left(KavaTyping.statement(stepped_on, loop.body), walk.scopes)
 		}
 		ForOf(loop) => {
-			(iterated, known) = KavaTyping.free_type(walk, loop.iterable)
+			(iterated, known) = KavaTyping.iterated_item(walk, loop.iterable)
 			inside = KavaTyping.scope_entered(iterated)
 			named = match (known, loop.pattern) {
 				(Declared(Items(item)), Leaf(ToName(name, slot, at))) =>
@@ -1912,7 +1925,7 @@ KavaTyping :: [].{
 			(after, known) = KavaTyping.member_read(walk, { code, object, key })
 			(KavaTyping.with_expression(after, { site: { node: Member, at }, known }), known)
 		}
-		Index(object, key, _) => {
+		Index(object, key, at) => {
 			(read_object, object_known) = KavaTyping.free_type(walk, object)
 			after = match object_known {
 				Declared(Items(item)) if KavaTyping.is_changeable(item) => {
@@ -1929,12 +1942,8 @@ KavaTyping :: [].{
 				}
 				_ => read_object
 			}
-			after_key = KavaTyping.free_type(after, key).0
-			why = match object_known {
-				Declared(Items(_)) => "is an item read, which may be `undefined`"
-				_ => "is an item read of an array with no known type"
-			}
-			(after_key, KavaTyping.unknown(KavaTyping.text_of(code), why))
+			(after_key, key_known) = KavaTyping.free_type(after, key)
+			KavaTyping.item_read(after_key, { code, object_known, key, key_known, at })
 		}
 		Call(callee, arguments, at) => {
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
@@ -2008,6 +2017,19 @@ KavaTyping :: [].{
 			).0
 			(after, Declared(Instance(class_name)))
 		}
+		New(
+			Name(made, Global(_), _),
+			[],
+			_,
+		) if ["Map", "Set"].contains(made) =>
+			match want {
+				Want(Keyed(key, value)) if made == "Map" => (walk, Declared(Keyed(key, value)))
+				Want(Members(item)) if made == "Set" => (walk, Declared(Members(item)))
+				_ => {
+					why = "is a ${made} made with no declared type"
+					(walk, KavaTyping.unknown(KavaTyping.text_of(code), why))
+				}
+			}
 		New(callee, arguments, _) => (
 			KavaTyping.elements_walked(KavaTyping.free_type(walk, callee).0, arguments),
 			KavaTyping.unknown(
@@ -2020,6 +2042,49 @@ KavaTyping :: [].{
 			KavaTyping.unknown("", "is an instance"),
 		)
 		InstanceOf(value, _, _, _) => (KavaTyping.free_type(walk, value).0, Plain(Boolean))
+	}
+
+	## An item read `xs[i]`: of a typed array of scalars at an integer index,
+	## the item type, with a bounds trap (`Indexed`) where the read lands
+	## outside the array, as an overflow traps (LANGUAGE.md, "Index reads";
+	## the campfire port's 47 reads like `pts[3 * i + k]` motivated it).
+	## Such a read is a copy, so ownership has nothing to say of it. Any
+	## other is unknown, saying why.
+	item_read : KavaTyping.Sweep,
+	{
+		code : Ast.Expression,
+		object_known : KavaTyping.Known,
+		key : Ast.Expression,
+		key_known : KavaTyping.Known,
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	item_read = |walk, { code, object_known, key, key_known, at }| {
+		text = KavaTyping.text_of(code)
+		key_text = KavaTyping.text_of(key)
+		key_type = match key_known {
+			Declared(found) if KavaTyping.is_integer(found) => Integer
+			Plain(found) if KavaTyping.is_integer(found) => Integer
+			Literal => Integer
+			Declared(found) => Typed(found)
+			Plain(found) => Typed(found)
+			_ => Untyped
+		}
+		match (object_known, key_type) {
+			(Declared(Items(item)), Integer) if !KavaTyping.is_changeable(item) => (
+				KavaTyping.with_trap(walk, { at, kind: Indexed, scalar: item }),
+				Declared(item),
+			)
+			(Declared(Items(_)), Typed(found)) => {
+				named = KavaTyping.name_of(found)
+				why = "is an item read at `${key_text}`, which is ${named}, not an integer"
+				(walk, KavaTyping.unknown(text, why))
+			}
+			(Declared(Items(_)), _) => {
+				why = "is an item read at `${key_text}`, which has no known type"
+				(walk, KavaTyping.unknown(text, why))
+			}
+			_ => (walk, KavaTyping.unknown(text, "is an item read of an array with no known type"))
+		}
 	}
 
 	## A property read: a string's or an array's `length`, a typed class's
@@ -2038,6 +2103,8 @@ KavaTyping :: [].{
 			(Declared(Text), "length") => (after, Declared(Whole64))
 			(Plain(Text), "length") => (after, Plain(Whole64))
 			(Declared(Items(_)), "length") => (after, Declared(Whole64))
+			(Declared(Keyed(_, _)), "size") => (after, Declared(Whole64))
+			(Declared(Members(_)), "size") => (after, Declared(Whole64))
 			(Declared(Instance(class_name)), _) => KavaTyping.instance_member(
 				after,
 				{
@@ -3319,6 +3386,25 @@ KavaTyping :: [].{
 							},
 						)
 					}
+					Declared(Keyed(key_type, value_type)) => {
+						return KavaTyping.map_method(
+							after,
+							{
+								key_type,
+								value_type,
+								method,
+								arguments,
+								text,
+								at,
+							},
+						)
+					}
+					Declared(Members(item_type)) => {
+						return KavaTyping.typed_set_method(
+							after,
+							{ item_type, method, arguments, text, at },
+						)
+					}
 					Declared(Instance(class_name)) => {
 						return KavaTyping.instance_member(
 							after,
@@ -3488,6 +3574,206 @@ KavaTyping :: [].{
 				(KavaTyping.with_refusal(read, { at, why }), KavaTyping.unknown(text, "is refused"))
 			}
 		}
+	}
+
+	## What a `for...of` walks, as an array of its items' type: a typed
+	## What a `for...of` walks, as an array of its items' type: a typed
+	## array's items, a Set's, and a Map's keys or values walked in place
+	## (`for (const k of m.keys())`).
+	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
+	iterated_item = |walk, iterable| {
+		walked = match iterable {
+			Call(Member(object, part, _), [], _) if part == "keys" or part == "values" =>
+				match KavaTyping.free_type(walk, object) {
+					(after, Declared(Keyed(key_type, value_type))) => {
+						walked_type = if part == "keys" {
+							key_type
+						} else {
+							value_type
+						}
+						Ok((after, Declared(Items(walked_type))))
+					}
+					_ => Err(Plain)
+				}
+			_ => Err(Plain)
+		}
+		match walked {
+			Ok(found) => found
+			Err(Plain) =>
+				match KavaTyping.free_type(walk, iterable) {
+					(after, Declared(Members(item_type))) => (after, Declared(Items(item_type)))
+					found => found
+				}
+		}
+	}
+
+	## A method of a typed Map (LANGUAGE.md, "Maps and Sets"): each key and
+	## value held to its type. `get` gives the value type, and traps
+	## (`Missing`) on a key the Map doesn't hold, as an item read outside its
+	## array does: a typed program asks `has` first, or knows the key is
+	## there. `keys()` and `values()` are walked by `for...of` alone
+	## (`iterated_item`). Motivated by the bank port's accounts by name.
+	map_method : KavaTyping.Sweep,
+	{
+		key_type : KavaTypes.Shape,
+		value_type : KavaTypes.Shape,
+		method : Str,
+		arguments : List(Ast.Element),
+		text : Str,
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	map_method = |
+		walk,
+		{
+			key_type,
+			value_type,
+			method,
+			arguments,
+			text,
+			at,
+		},
+	| {
+		map = KavaTyping.name_of(Keyed(key_type, value_type))
+		keyed = KavaTyping.each_held_to(
+			walk,
+			{
+				arguments: arguments.take_first(1),
+				scalar: key_type,
+				place: "the ${map}'s key",
+			},
+		)
+		count = arguments.len()
+		match method {
+			"get" if count == 1 => (
+				KavaTyping.with_trap(keyed, { at, kind: Missing, scalar: value_type }),
+				Declared(value_type),
+			)
+			"has" if count == 1 => (keyed, Declared(Boolean))
+			"delete" if count == 1 => (keyed, Declared(Boolean))
+			"set" if count == 2 => {
+				valued = KavaTyping.each_held_to(
+					keyed,
+					{
+						arguments: arguments.drop_first(1),
+						scalar: value_type,
+						place: "the ${map}'s value",
+					},
+				)
+				(valued, Declared(Keyed(key_type, value_type)))
+			}
+			"keys" | "values" if count == 0 => {
+				why = "is an iterator of a ${map}: walk it in place, `for (const k of ${text})`"
+				(walk, KavaTyping.unknown(text, why))
+			}
+			_ => {
+				known = Str.concat(
+					"use `get`, `set`, `has` or `delete`, ",
+					"or walk `m.keys()` or `m.values()` with `for...of`",
+				)
+				KavaTyping.unknown_method(
+					walk,
+					{
+						method,
+						arguments,
+						text,
+						at,
+						owner: map,
+						known,
+					},
+				)
+			}
+		}
+	}
+
+	## A method of a typed Set: each item held to its type.
+	typed_set_method : KavaTyping.Sweep,
+	{
+		item_type : KavaTypes.Shape,
+		method : Str,
+		arguments : List(Ast.Element),
+		text : Str,
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	typed_set_method = |walk, { item_type, method, arguments, text, at }| {
+		set = KavaTyping.name_of(Members(item_type))
+		held = KavaTyping.each_held_to(
+			walk,
+			{ arguments, scalar: item_type, place: "the ${set}'s item" },
+		)
+		count = arguments.len()
+		match method {
+			"has" if count == 1 => (held, Declared(Boolean))
+			"delete" if count == 1 => (held, Declared(Boolean))
+			"add" if count == 1 => (held, Declared(Members(item_type)))
+			_ => {
+				known = "use `add`, `has` or `delete`, or walk it with `for...of`"
+				KavaTyping.unknown_method(
+					walk,
+					{
+						method,
+						arguments,
+						text,
+						at,
+						owner: set,
+						known,
+					},
+				)
+			}
+		}
+	}
+
+	## The refusal of a Map's or a Set's method the type rules don't know,
+	## naming those they do.
+	unknown_method : KavaTyping.Sweep,
+	{
+		method : Str,
+		arguments : List(Ast.Element),
+		text : Str,
+		at : Ast.Where,
+		owner : Str,
+		known : Str,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	unknown_method = |
+		walk,
+		{
+			method,
+			arguments,
+			text,
+			at,
+			owner,
+			known,
+		},
+	| {
+		unlisted = "isn't among the methods the type rules know"
+		why = Str.join_with(
+			["`${text}`: `${method}` on a ${owner}, with these arguments, ${unlisted}:", known],
+			" ",
+		)
+		read = KavaTyping.elements_walked(walk, arguments)
+		(KavaTyping.with_refusal(read, { at, why }), KavaTyping.unknown(text, "is refused"))
+	}
+
+	## Each argument held to one type, at its place's name.
+	each_held_to : KavaTyping.Sweep,
+	{
+		arguments : List(Ast.Element),
+		scalar : KavaTypes.Shape,
+		place : Str,
+	} -> KavaTyping.Sweep
+	each_held_to = |walk, { arguments, scalar, place }| {
+		var $walk = walk
+		for argument in arguments {
+			$walk = match argument {
+				Single(value) => KavaTyping.held_to($walk, { code: value, place, scalar })
+				Spread(value, _) => {
+					named = KavaTyping.name_of(scalar)
+					why = "a spread into a ${named}'s place isn't proved: write each argument out"
+					at = KavaTyping.place_of(value, $walk.here)
+					KavaTyping.with_refusal(KavaTyping.free_type($walk, value).0, { at, why })
+				}
+			}
+		}
+		$walk
 	}
 
 	## A member of a typed class's instance, read or called: a declared
@@ -4523,7 +4809,73 @@ KavaTyping :: [].{
 					Close(whole.end, whole.size, ", ${said("Math.abs", index - 3)})"),
 				]
 			}
+			Indexed => {
+				# `xs[i]`, its trap at its `[`, as `$kava_item(xs, (i), ...)`.
+				first = KavaTyping.object_start(reader, index)
+				close_index = KavaState.past_closing(reader, index) - 1
+				closed = KavaState.token_at(reader, close_index)
+				whole = span(first, close_index)
+				[
+					Open(whole.start, whole.size, "$kava_item("),
+					Swap({
+						start: here.start,
+						end: here.end,
+						text: ", (",
+					}),
+					Swap({
+						start: closed.start,
+						end: closed.end,
+						text: "), ${said("[]", index)})",
+					}),
+				]
+			}
+			Missing => KavaTyping.held_patches(reader, { index, said: said("get", index - 1) })
 		}
+	}
+
+	## A Map's `get`, its trap at its `(`, as `$kava_held(m.get(k), ...)`:
+	## a typed Map holds no `undefined`, so its answer is one exactly when
+	## the key isn't there.
+	held_patches : KavaState.State, { index : U64, said : Str } -> List(KavaTyping.Patch)
+	held_patches = |reader, { index, said }| {
+		first = KavaTyping.object_start(reader, index - 2)
+		close_index = KavaState.past_closing(reader, index) - 1
+		start = KavaState.token_at(reader, first).start
+		end = KavaState.token_at(reader, close_index).end
+		[Open(start, end - start, "$kava_held("), Close(end, end - start, ", ${said})")]
+	}
+
+	## The first token of the object an item read's `[` at `index` reads:
+	## back over its chain of names, `.`s, calls and item reads.
+	object_start : KavaState.State, U64 -> U64
+	object_start = |reader, index| {
+		var $at = index - 1
+		var $first = index - 1
+		var $done = index == 0
+		while !$done {
+			kind = KavaState.token_at(reader, $at).kind
+			opened = if kind == Punct(")") or kind == Punct("]") {
+				KavaTyping.opener_of(reader, $at)
+			} else {
+				$at
+			}
+			$first = opened
+			before = if opened == 0 {
+				Punct(";")
+			} else {
+				KavaState.token_at(reader, opened - 1).kind
+			}
+			is_group = opened != $at
+			is_member = before == Punct(".") or before == Punct("?.")
+			if is_group and KavaTyping.is_operand_end(before) {
+				$at = opened - 1
+			} else if !is_group and is_member and opened >= 2 {
+				$at = opened - 2
+			} else {
+				$done = True
+			}
+		}
+		$first
 	}
 
 	## The first token from `index`, outside the brackets it meets, that is
@@ -4722,6 +5074,15 @@ KavaTyping :: [].{
 			"function $kava_to_i32(v, place) {",
 			"  if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) return v;",
 			"  $kava_trap(\"toI32 of \" + v + \" traps: no i32 holds it\", place);",
+			"}",
+			"function $kava_item(xs, i, what, place) {",
+			"  const inside = Number.isInteger(i) && i >= 0 && i < xs.length;",
+			"  if (inside) return xs[i];",
+			"  $kava_trap(\"item read outside the array: \" + what, place);",
+			"}",
+			"function $kava_held(v, what, place) {",
+			"  if (v !== undefined) return v;",
+			"  $kava_trap(\"get of a key the Map doesn't hold: \" + what, place);",
 			"}",
 			"function $kava_to_i64(v, place) {",
 			"  if (Number.isSafeInteger(v)) return v;",

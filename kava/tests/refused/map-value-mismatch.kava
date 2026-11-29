@@ -1,0 +1,5 @@
+// refused: type: `"one"` is string, and the Map<string, i32>'s value is i32: type the Map<string, i32>'s value as `string` (line 4, column 6)
+// A Map's value is held to its type at every `set`.
+const m: Map<string, i32> = new Map();
+m.set("a", "one");
+console.log(m.size);

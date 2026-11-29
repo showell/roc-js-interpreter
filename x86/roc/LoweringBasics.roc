@@ -231,13 +231,14 @@ LoweringBasics :: [].{
 
 	## A place where an integer's operation traps, as kava's type rules found
 	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a
-	## `Unary`'s, a step's or a call's `at`), its type, what it checks, and
-	## the message checked mode throws when it fails (`zero` a divisor's,
-	## `before` and `after` a conversion's value).
+	## `Unary`'s, a step's, a call's or an item read's `at`), its type, what
+	## it checks, and the message checked mode throws when it fails
+	## (`overflow` past the range, or an item read's outside its array;
+	## `zero` a divisor's; `before` and `after` a conversion's value).
 	Trap : {
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
-		kind : [Arithmetic, Remainder, Divided, Converted, Kept],
+		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Missing],
 		overflow : Str,
 		zero : Str,
 		before : Str,
