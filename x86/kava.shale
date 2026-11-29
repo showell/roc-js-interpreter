@@ -1,0 +1,127 @@
+-- budget: steps=300000000 arena_bytes=1000000000
+-- x86/kava.shale: js-x86 on KavaScript (`js-x86 kava "<program>"`), held to
+-- node, its oracle. From the repository's root:
+--
+--   shale x86/kava.shale
+--
+-- It holds, each a line, PASS or FAIL:
+--   - **kava/tests/:** each `.kava` program, compiled by js-x86 and run,
+--     prints what node printed of its strip-mode JavaScript and ends with
+--     its exit: `<name>.strip.out`, which kava/programs.shale holds to node.
+--     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc);
+--   - **kava/tests/refused/:** js-x86 refuses each as kava does, with kava's
+--     words (`js-x86: kava: <why>`): it reads `.kava` through kava's own
+--     front end;
+--   - **x86/tests/kava/:** each program names in its first line, `//
+--     refused: <text>`, what js-x86's refusal must say: the owned programs
+--     kava lets be that js-x86 doesn't compile yet, each by name.
+--
+-- js-x86 is built on the dev backend (the prelude's built_roc), and the
+-- run takes the box's heavy lock (x86/heavy_lock.shale).
+
+use("./executables.shale")
+use("./heavy_lock.shale")
+
+const WHO = "x86/kava.shale"
+-- The programs of kava/tests/ that reach what js-x86's executables don't
+-- do yet, none of it KavaScript's: each must stop there, saying so, after
+-- printing node's lines before it.
+const GAPS = {
+  ["kava/tests/contracts.kava"] = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet",
+  ["kava/tests/violations.kava"] = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet",
+}
+
+const board = {lines = {}, failed = 0}
+
+function say(ok, what)
+  local mark = "FAIL"
+  if ok then mark = "PASS" else board.failed = board.failed + 1 end
+  push(board.lines, mark)
+  print(mark .. " " .. what)
+  return nil
+end
+
+function kava_files(dir)
+  local out = {}
+  for name in ls(dir) do
+    if ends_with(name, ".kava") then push(out, dir .. "/" .. name) end
+  end
+  sort(out)
+  if #out == 0 then fail(WHO .. ": " .. dir .. " holds no .kava program") end
+  return out
+end
+
+-- The program compiled and run: `{out}`, its output and exit as node's
+-- transcript has them, or `{refused}`, what js-x86 said.
+function compiled_transcript(exe, path, dir)
+  local made = driver_run(exe, kava_text(read(path)))
+  if made.code ~= 0 then return {refused = trim(made.out)} end
+  local file = dir .. "/" .. basename(path) .. ".exe"
+  hex_written(WHO, made.out, file)
+  local r = executable_run(file)
+  if r.ended ~= "exit" then return {out = r.out .. "[ended: " .. r.ended .. "]\n"} end
+  return {out = r.out .. "[exit " .. r.code .. "]\n"}
+end
+
+function last_line(text)
+  local said = lines(trim(text))
+  return get(said, #said, "")
+end
+
+-- Each program of kava/tests/ held to its strip-mode transcript.
+function compiled_tests(exe, dir)
+  local bad = 0
+  local files = kava_files("kava/tests")
+  for f in files do
+    local got = compiled_transcript(exe, f, dir)
+    local want = read(sub(f, 1, #f - 5) .. ".strip.out")
+    if has_key(got, "refused") then
+      bad = bad + 1
+      print("FAIL " .. f .. ": " .. got.refused)
+    elseif has_key(GAPS, f) then
+      local at = find(got.out, GAPS[f])
+      if at == nil or not starts_with(want, sub(got.out, 1, at - 1)) then
+        bad = bad + 1
+        print("FAIL " .. f .. ": no longer stops at its gap, `" .. GAPS[f] .. "`, after node's lines")
+      end
+    elseif got.out ~= want then
+      bad = bad + 1
+      print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
+    end
+  end
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's)")
+  return nil
+end
+
+-- Each program of `dir` refused with its first line's words, after `lead`.
+function refusals(exe, dir, lead, out_dir)
+  local wrong = 0
+  local listed = kava_files(dir)
+  for f in listed do
+    local m = re_find(lines(read(f))[1], "^// refused: (.+)$")
+    if m == nil then fail(WHO .. ": " .. f .. " has no first line `// refused: <text>`") end
+    local got = compiled_transcript(exe, f, out_dir)
+    local last = last_line(get(got, "refused", ""))
+    if not starts_with(last, lead) or not contains(last, m.group) then
+      wrong = wrong + 1
+      print("FAIL " .. f .. ": wanted `" .. m.group .. "`, js-x86 said `" .. last .. "`")
+    end
+  end
+  say(wrong == 0, dir .. ": " .. (#listed - wrong) .. " of " .. #listed .. " refused by js-x86 as they must be")
+  return nil
+end
+
+function main()
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local dir = executables_dir() .. "/kava"
+  mkdir(dir)
+  local held = heavy_lock(WHO)
+  compiled_tests(exe, dir)
+  refusals(exe, "kava/tests/refused", "js-x86: kava: ", dir)
+  refusals(exe, "x86/tests/kava", "js-x86: refused: ", dir)
+  heavy_unlock(held)
+  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
+  print("x86/kava: " .. #board.lines .. " of " .. #board.lines .. " checks passed")
+end
+
+main()

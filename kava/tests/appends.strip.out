@@ -1,0 +1,14 @@
+0 1 a a -1
+50 51 a y 25
+100 101 a w 25
+150 151 a u 25
+200 201 a s 25
+250 251 a q 25
+302 7 ! s ends !
+1,51,101,151,201,251
+0 true 6
+kept kepts
+302 again! kept
+6002 abxyxy xyxy
+168970
+[exit 0]

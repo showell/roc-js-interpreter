@@ -16,7 +16,7 @@
 --   shale x86/cost.shale native=<exe>                  # another compiler's jumps back, to find its loop by
 --   shale x86/cost.shale native=<exe> range=14c0-14e1  # and that loop read by llvm-mca
 --
--- A race may be named by a `.js` file's path (x86/kernels/README.md's
+-- A race may be named by a `.js` or a `.kava` file's path (x86/kernels/README.md's
 -- kernels), run as it is. `loop=1` beside `counted=1` finds the counted
 -- run's hottest loop and reads its hot path with llvm-mca; `native=` reads
 -- a loop of an executable another compiler wrote (Roc's twins) the same
@@ -127,8 +127,12 @@ function races(names)
       -- A kernel (x86/kernels/README.md), named by its path, run as it is.
       local file = basename(name)
       push(out, {name = sub(file, 1, #file - 3), size = "", text = read(name)})
+    elseif ends_with(name, ".kava") then
+      -- A kernel's KavaScript form, compiled as `js-x86 kava` compiles it.
+      local file = basename(name)
+      push(out, {name = sub(file, 1, #file - 5) .. ".kava", size = "", text = kava_text(read(name))})
     else
-      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or a .js file's path") end
+      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or a .js or .kava file's path") end
       local f = fixed[name]
       push(out, {name = name, size = f.value, text = set_const(read(f.path), f.line, f.value)})
     end
