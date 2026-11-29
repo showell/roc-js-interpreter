@@ -1,0 +1,9 @@
+// refused: type: `Infinity` is number, and `n` is i32: convert it: `toI32(Infinity)`
+// `Infinity` and `NaN` are numbers, so a number's place takes them as
+// they are, and an integer's place names the conversion.
+function low(x: number): number {
+  return x;
+}
+console.log(low(Infinity), low(NaN));
+const n: i32 = Infinity;
+console.log(n);

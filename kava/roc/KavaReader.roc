@@ -22,7 +22,9 @@
 ## - **Ghosts:** `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`
 ##   and, in a class, `ghost f = e;`, the next token on the keyword's line.
 ## - **Types,** after a `:`: a parameter's, a result's (after the
-##   parameters), and a `let`'s or a `const`'s (KavaTypes has their grammar).
+##   parameters), and a `let`'s or a `const`'s (KavaTypes has their grammar);
+##   and an alias, `type Name = T;` at the top level, which names `T`
+##   wherever a type is written (KavaTypingAliases).
 ## - **`own` and `lent`,** before a parameter, and before a call's argument
 ##   (`push(own a, 4)`, `total(lent xs)`); `own` also after an assignment's
 ##   or a declaration's `=`, before a name the expression is (`o.k = own v`).
@@ -35,6 +37,7 @@ import KavaChecks
 import KavaState
 import KavaTokens
 import KavaTypes
+import KavaTypingAliases
 
 KavaReader :: [].{
 	Parsed(a) : { reader : KavaState.State, parsed : a }
@@ -54,7 +57,12 @@ KavaReader :: [].{
 	## The whole program, read.
 	program : KavaState.Source -> Try(KavaState.State, Lexer.Fault)
 	program = |source| {
-		var $reader = KavaState.start_of(source)
+		scanned = KavaTypingAliases.scanned_in(source.tokens)?
+		var $reader = {
+			..KavaState.start_of(source),
+			aliases: scanned.aliases,
+			alias_starts: scanned.starts,
+		}
 		while KavaState.token($reader).kind != End {
 			if KavaState.is_punct($reader, "}") {
 				return Err(KavaState.fault_here($reader, "a `}` that closes nothing"))
@@ -253,6 +261,9 @@ KavaReader :: [].{
 			}
 			Name("size") if on_line and KavaReader.is_size_start(reader) => {
 				KavaReader.size_generator(reader)
+			}
+			Name("type") if KavaTypingAliases.is_alias_start(reader.tokens, reader.at) => {
+				KavaReader.type_alias(reader)
 			}
 			Name("requires") if on_line and KavaReader.is_clause_start(next_kind) => {
 				Err(
@@ -544,7 +555,8 @@ KavaReader :: [].{
 		Lexer.Fault,
 	)
 	annotation = |reader, proved| {
-		read = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
+		written = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
+		read = { ..written, shape: KavaTypingAliases.resolved_in(written.shape, reader.aliases) }
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
 		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
 		drafted = if proved and reader.code == Ordinary {
@@ -2592,6 +2604,26 @@ KavaReader :: [].{
 		}
 		ended = KavaReader.statement_end(valued)?
 		KavaReader.ghost_deleted(KavaState.with_code(ended, code), keyword)
+	}
+
+	## `type Name = <type>;`, an alias, which KavaTypingAliases scanned and
+	## resolved before any statement was read: deleted whole in both modes.
+	## It stands at the top level alone.
+	type_alias : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	type_alias = |reader| {
+		name = KavaState.one_line(reader, { first: reader.at + 1, past: reader.at + 2 })
+		if reader.code != Ordinary or !reader.alias_starts.contains(reader.at) {
+			return Err(
+				KavaState.fault_here(
+					reader,
+					"type: an alias stands at the top level: move `type ${name}` out of its block",
+				),
+			)
+		}
+		read = KavaTypes.shape_at(reader.tokens, reader.at + 3)?
+		past = read.next + 1
+		cut = KavaState.deleted_in_both(reader, { first: reader.at, past })
+		Ok({ ..cut, at: past })
 	}
 
 	## Whether the `size` here starts a size generator, `size name(`.

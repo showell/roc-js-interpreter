@@ -692,8 +692,49 @@ KavaTyping :: [].{
 						"give the function it calls the result type ",
 						"`${target}`: `function f(...): ${target}`",
 					)
+				} else if why.starts_with("is an item read") and scalar == Boolean {
+					"compare each item read, which gives a boolean: `${named} === true`"
+				} else if why == "is an item read, which may be `undefined`" {
+					array = named.split_on("[").first() ?? named
+					walked = "for (const item of ${array})"
+					Str.join_with(
+						[
+							"loop `${walked}`, where each item has its type,",
+							"counting the index beside it to write an item back:",
+							"`let i: i64 = 0; ${walked} { ${array}[i] = ...; i++; }`",
+						],
+						" ",
+					)
+				} else if why == "is an item read of an array with no known type" {
+					array = named.split_on("[").first() ?? named
+					Str.join_with(
+						[
+							"type `${array}` where it is declared,",
+							"`const ${array}: ${target}[] = ...`, and loop",
+							"`for (const item of ${array})`, where each item has its type",
+						],
+						" ",
+					)
 				} else if why.contains("may be `undefined`") {
-					"read the items with `for (const item of ...)`, which gives each its item type"
+					Str.concat(
+						"`${named}` may be `undefined`: walk the items with ",
+						"`for (const item of ...)` instead, where each has its type",
+					)
+				} else if why == "is a builtin" {
+					Str.concat(
+						"`${named}` is a builtin kava gives no type: ",
+						"write a ${target} value in its place",
+					)
+				} else if why.contains("written in the loop's head") {
+					Str.concat(
+						"write the array as a typed const before the loop, and loop over it: ",
+						"`const items: ${target}[] = [...]; for (const ${named} of items)`",
+					)
+				} else if why == "is an item of a value with no known type" {
+					Str.concat(
+						"type the array the loop walks where it is declared: ",
+						"`const items: ${target}[] = ...`",
+					)
 				} else if why == "fits no type" {
 					"give ${place} a ${target} value on every way there"
 				} else if convert != "" {
@@ -985,10 +1026,16 @@ KavaTyping :: [].{
 					inside,
 					{ pattern, shape: item, at: loop.at },
 				)
-				(_, pattern) => KavaTyping.pattern_unknown(
-					inside,
-					{ pattern, why: "is an item of a value with no known type" },
-				)
+				(_, pattern) => {
+					why = match loop.iterable {
+						ArrayLit(_) => Str.concat(
+							"is an item of an array written in the loop's head, ",
+							"which has no type",
+						)
+						_ => "is an item of a value with no known type"
+					}
+					KavaTyping.pattern_unknown(inside, { pattern, why })
+				}
 			}
 			KavaTyping.scope_left(KavaTyping.statement(named, loop.body), walk.scopes)
 		}
@@ -1591,13 +1638,11 @@ KavaTyping :: [].{
 				_ => read_object
 			}
 			after_key = KavaTyping.free_type(after, key).0
-			(
-				after_key,
-				KavaTyping.unknown(
-					KavaTyping.text_of(code),
-					"is an item read, which may be `undefined`",
-				),
-			)
+			why = match object_known {
+				Declared(Items(_)) => "is an item read, which may be `undefined`"
+				_ => "is an item read of an array with no known type"
+			}
+			(after_key, KavaTyping.unknown(KavaTyping.text_of(code), why))
 		}
 		Call(callee, arguments, at) => KavaTyping.call_type(walk, { code, callee, arguments, at })
 		OptionalMember(object, _, _) => (
@@ -1856,6 +1901,8 @@ KavaTyping :: [].{
 	name_read = |walk, { name, slot, at, want }| match KavaTyping.variable_of(walk, slot) {
 		Err(Unplaced) =>
 			match slot {
+				# `Infinity` and `NaN` are numbers, as a literal with a fraction is.
+				Global(_) if name == "Infinity" or name == "NaN" => (walk, Plain(Number))
 				Global(_) => (walk, KavaTyping.unknown(name, "is a builtin"))
 				_ => (walk, KavaTyping.unknown(name, "is declared nowhere"))
 			}
@@ -1943,11 +1990,27 @@ KavaTyping :: [].{
 		)
 		_ =>
 			match KavaTyping.join(left_known, right_known) {
-				Unknown(_) => (walk, KavaTyping.unknown("", "is one of two values that differ"))
+				# An unknown side names itself and why, so the fix is its own.
+				Unknown(_) =>
+					match (left_known, right_known) {
+						(Unknown(side), _) => (walk, KavaTyping.side_unknown(left, side))
+						(_, Unknown(side)) => (walk, KavaTyping.side_unknown(right, side))
+						_ => (walk, KavaTyping.unknown("", "is one of two values that differ"))
+					}
 				Literal => (walk, Literal)
 				agreed => (walk, agreed)
 			}
 	}
+
+	## A side of `&&`, `||`, `??` or `?:` that is unknown, named by its text
+	## when its reason names none.
+	side_unknown : Ast.Expression, { subject : Str, why : Str } -> KavaTyping.Known
+	side_unknown = |code, { subject, why }|
+		if subject == "" {
+			KavaTyping.unknown(KavaTyping.text_of(code), why)
+		} else {
+			KavaTyping.unknown(subject, why)
+		}
 
 	# The type an operand's value is, when it is one: whether it was declared.
 	shape_of : KavaTyping.Known -> [Shaped(KavaTypes.Shape, Bool), Literally, Shapeless]

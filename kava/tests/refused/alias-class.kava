@@ -1,0 +1,4 @@
+// refused: type: `Point` names both a class and an alias: rename one (line 2, column 6)
+type Point = { x: number, y: number };
+class Point {}
+console.log(new Point());
