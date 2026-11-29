@@ -289,7 +289,17 @@ Closures capture by value. A closure may read a captured variable, and reassigni
 
 ### Maps and Sets
 
-`Map<K, V>` and `Set<T>` are typed, with keys and items only `string`, `i32` or `i64`. A Map's values are lent as an array's items are: `get` lends one, and `take` moves one out.
+`Map<K, V>` and `Set<T>` are typed, with keys and items only `string`, `i32` or `i64`. A Map's values are lent as an array's items are: `get` lends one, and `take` moves one out. A key of object identity or of `number` (NaN and -0) is refused, with the fix: key by a string or integer id. Motivated by the bank port (`kava/tests/bank/`), whose by-name dictionary has no typed form today.
+
+### Record update and field loans
+
+`{ ...a, f: v }` is a typed record update: its result has exactly `a`'s type, each override fits its field's type, and it adds no field. It makes a new record, done in place when `a` is owned. Today a record spread is refused (`refused/record-spread.kava`). Motivated by the bank port's ids idiom, which writes every field again to change one.
+
+`inout` takes a field path, `helper(inout bank.accounts)`, when the holder is itself owned or `inout`, so a helper borrows only the part it changes. A path never goes through a lent value or an array item. Today only a plain name may be `inout`. Motivated by the bank port, which had to lend the whole record.
+
+### Modules
+
+Plain ES `import` and `export` between `.kava` files is the only module system, with no includes and no globals shared across files. Each file is checked with the types, ownership and cost summaries its imports export; x86 and wasm compile the whole program. Motivated by the raster kernel's check, which pastes `canvas/campfire/campfire.kava` and `raster.kava` into one program today.
 
 ### Integer operations
 
@@ -297,7 +307,15 @@ Closures capture by value. A closure may read a captured variable, and reassigni
 
 ### Index reads
 
-A typed index read into an array of arrays or records stays refused, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
+An index read into an array of `i32`, `i64`, `number` or `boolean` is allowed, with a bounds trap: a read out of range stops the program, as an overflow does. Such a read is a copy, so ownership has nothing to say about it. Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel.
+
+A typed index read into an array of arrays or records stays refused, since such a read is a loan, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
+
+### Costs and checked mode
+
+`cost linearithmic(e)` is an enforced class, and `sort` is priced at it. Today `sort` is refused under a cost claim, and the campfire port wrote a quadratic rank sort to get past the refusal.
+
+Checked mode guards a typed value only where it enters typed code from untyped code. Today it walks a typed array or record parameter on every call, which made a small helper in a loop take the campfire port from 2 seconds to 112, and keeps the bank port's check out of kava's tier (`kava/bank.shale` runs on its own).
 
 ### Style guidance
 
@@ -308,6 +326,8 @@ This is guidance, and no rule enforces it. A function should be pure from the ou
 x86 compiles ordinary JavaScript as well as typed KavaScript. wasm compiles only typed KavaScript, and takes its value kinds from the proved types. wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
 
 ## 4. Where each target stands
+
+This table is for orientation and is expected to drift: each lane that moves a target is meant to update it, but trust the code and the tiers (`kava/programs.shale`, `x86/kava.shale`, `wasm/programs.shale`) over it.
 
 | Target | Reads | Today |
 |---|---|---|

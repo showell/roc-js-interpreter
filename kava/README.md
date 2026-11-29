@@ -299,3 +299,5 @@ Yes to each lean of the first draft but two, which the number rules above replac
 
     shale kava/compile_scaling.shale              # every kernel
     shale kava/compile_scaling.shale only=locals  # one
+
+What the tier and its lint have found so far, and what became of each, is in `QUADRATIC.md` at the repository's root.
