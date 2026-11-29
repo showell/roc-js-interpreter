@@ -1360,20 +1360,28 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 	emit_face(cam, [stand_point(o, along, out_dir, length, 0, 0), stand_point(o, along, out_dir, length, TIERS, 0),
 		stand_point(o, along, out_dir, length, TIERS, top_of), stand_point(o, along, out_dir, length, 0, 1.3)], CONCRETE, along, LAYER_STAND, out);
 	var cheer = room_smooth((t - S.goal_at - 0.2) / 0.3) * (1 - room_smooth((t - S.goal_at - 5) / 1.5));
+	// The crowd is lit once a colour a stand, from the stand's middle: a
+	// block of it is too small for its own haze to show.
+	var middle = vec3_add(o, vec3_add(vec3_scale(along, length / 2), vec3_scale(out_dir, TIERS / 2)));
+	var lit = [];
+	for (var l = 0; l < CROWD_COLOURS.length; l++) lit.push(shade(CROWD_COLOURS[l], BLACK, facing, middle, LIGHT, cam.eye));
 	var n = 0;
 	for (var k2 = 0; k2 < TIERS; k2++) {
 		var y = 1.3 + 0.7 * k2;
 		for (var c = 0.2; c + 1.7 < length; c += 2) {
 			n++;
 			var h = hash01(seed + n);
-			var colour = CROWD_COLOURS[Math.floor(h * CROWD_COLOURS.length)];
+			var which = Math.floor(h * CROWD_COLOURS.length);
+			var colour = CROWD_COLOURS[which];
 			var red = colour.r > 0.45 && colour.g < 0.1;
 			var hop = red ? cheer * 0.3 * Math.max(0, Math.sin(11 * t + 7 * h)) : 0;
 			var tall = 0.6 + 0.3 * hash01(seed + n + 5000) + hop;
 			var f = k2 + 0.45;
-			emit_face(cam, [stand_point(o, along, out_dir, c, f, y + hop), stand_point(o, along, out_dir, c + 1.8, f, y + hop),
-				stand_point(o, along, out_dir, c + 1.8, f, y + tall), stand_point(o, along, out_dir, c + 0.9, f, y + tall + 0.15),
-				stand_point(o, along, out_dir, c, f, y + tall - 0.1)], colour, facing, LAYER_CROWD, out);
+			var x0 = o.x + along.x * c + out_dir.x * f;
+			var z0 = o.z + along.z * c + out_dir.z * f;
+			emit_polygon(cam, [x0, y + hop, z0, x0 + along.x * 1.8, y + hop, z0 + along.z * 1.8,
+				x0 + along.x * 1.8, y + tall, z0 + along.z * 1.8, x0 + along.x * 0.9, y + tall + 0.15, z0 + along.z * 0.9,
+				x0, y + tall - 0.1, z0], lit[which], 1, 0, LAYER_CROWD, out);
 		}
 	}
 }
