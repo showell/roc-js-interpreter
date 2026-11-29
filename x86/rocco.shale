@@ -39,10 +39,10 @@ const SMALL_ROUNDS = 40
 const MEDIUM_ROUNDS = 3000
 const TIMEOUT_MS = 600000
 
--- A contestant's run, pinned to core 1: its wall time, CPU time, peak
--- memory and output.
-function raced(who, argv, want)
-  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = arg("runs", 1) > 1})
+-- A contestant's run, pinned to core 1 (`warm`: a warm-up run, discarded,
+-- so unguarded): its wall time, CPU time, peak memory and output.
+function raced(who, argv, want, warm?)
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = warm ~= true and arg("runs", 1) > 1})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
@@ -136,6 +136,13 @@ function main()
   print(race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points; the executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
   local times = {compiled = {}, node = {}, roc = {}}
   local want = nil
+  if runs > 1 then
+    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
+    local wr = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE, true)
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+  end
   for i = 1, runs do
     local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)

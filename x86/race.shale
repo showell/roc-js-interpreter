@@ -54,10 +54,10 @@ function sha256(text)
   return sub(trim(r.out), 1, 64)
 end
 
--- A contestant's run, pinned to core 1: its wall time, CPU time, peak
--- memory and whole output.
-function raced(who, argv, want)
-  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 4000000, want = want, guard = arg("runs", 1) > 1})
+-- A contestant's run, pinned to core 1 (`warm`: a warm-up run, discarded,
+-- so unguarded): its wall time, CPU time, peak memory and whole output.
+function raced(who, argv, want, warm?)
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 4000000, want = want, guard = warm ~= true and arg("runs", 1) > 1})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
@@ -163,6 +163,13 @@ function main()
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   print("F(" .. race.n .. "); the race's executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
   local times = {compiled = {}, node = {}, roc = {}}
+  if runs > 1 then
+    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
+    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
+    local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+  end
   for i = 1, runs do
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
     local js = raced("node", {"node", real(copy)}, WANT_NODE)

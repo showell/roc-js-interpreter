@@ -3,7 +3,8 @@
 -- x86/timing_rules_test.shale can hold each to planted numbers (the box's
 -- health bounds are x86/executables.shale's, beside `pinned_run`):
 --   - **the order**: N runs of each contestant, interleaved (A B C A B C),
---     never A A A B B B, so the box's drift lands on all of them alike;
+--     never A A A B B B, so the box's drift lands on all of them alike,
+--     after a warm-up round of one run each, discarded;
 --   - **the spread**: each contestant's min, median and max CPU time, and
 --     its spread, (max - min) / median; a ratio between two contestants is
 --     on their medians, and a gap between them no wider than the wider of
@@ -24,6 +25,16 @@ function interleaved(names, runs)
   for i = 1, runs do
     for who in names do push(out, {who = who, i = i}) end
   end
+  return out
+end
+
+-- The same order after a warm-up round, one run of each contestant first,
+-- discarded (x86/executables.shale's `warm_up_text` says why): each step
+-- `{who, i, warm}`, the warm-up's `i` 0 and `warm` true.
+function warmed_up(names, runs)
+  local out = {}
+  for who in names do push(out, {who = who, i = 0, warm = true}) end
+  for s in interleaved(names, runs) do push(out, {who = s.who, i = s.i, warm = false}) end
   return out
 end
 
@@ -209,6 +220,21 @@ end
 
 function worst_health_text(w)
   return "steal at most " .. pm_text(w.steal_pm) .. ", others on core 1 at most " .. pm_text(w.others_pm) .. ", load " .. load_text(w.load_low) .. " to " .. load_text(w.load_high) .. ", over " .. w.runs .. " runs"
+end
+
+-- The retries a timing's row reports: each `{who, i, retries}` a run kept
+-- after `retries` refused tries (x86/executables.shale's `guard_verdict`).
+function retries_text(retried)
+  if #retried == 0 then return "no run retried" end
+  local n = 0
+  local each = {}
+  for r in retried do
+    n = n + r.retries
+    push(each, r.who .. " round " .. r.i .. " " .. r.retries)
+  end
+  local word = "retries"
+  if n == 1 then word = "retry" end
+  return n .. " " .. word .. " (" .. join(each, ", ") .. ")"
 end
 
 -- ── A race script's runs, read back ───────────────────────────────────────

@@ -5,7 +5,7 @@
 --
 --   shale x86/timing_rules_test.shale
 --
--- Five cases:
+-- Seven cases:
 --   - a planted run past each bound (steal, others on core 1, the load) is
 --     refused, naming the bound and its number; a quiet one, and a few
 --     ticks of noise inside the grace, pass;
@@ -14,7 +14,12 @@
 --   - a manifest whose node, Roc or wasm engine isn't the box's is refused
 --     naming both, and a script that builds its Roc contestant some other
 --     way than `built_roc` is refused;
---   - a race script's per-run lines and `box:` lines read back.
+--   - a race script's per-run lines and `box:` lines read back;
+--   - a refused run tried again at most twice, the kept run saying how
+--     many were refused, a third refusal a stop, and a refused try's line
+--     never read back as a run's health;
+--   - a warm-up round of each contestant before the interleaved runs, its
+--     line saying it was discarded and never read back as a run.
 -- It runs no program and takes well under a second.
 
 use("./executables.shale")
@@ -149,6 +154,66 @@ function the_read_backs(t)
   return nil
 end
 
+-- A guarded run's tries, as pinned_run makes them, over planted healths:
+-- the verdicts in order, until one is kept or refused.
+function tries(hs)
+  local out = {}
+  local retries = 0
+  for h in hs do
+    local v = guard_verdict("fib", h, retries, 2000, 1900)
+    push(out, v)
+    if v.action ~= "retry" then return out end
+    retries = retries + 1
+  end
+  return out
+end
+
+function the_retries(t)
+  local quiet = planted(1000, 992, 0, 150, 160)
+  local busy = planted(1000, 1100, 0, 150, 160)
+  local q = box_health(quiet.before, quiet.after, 9900)
+  local b = box_health(busy.before, busy.after, 9900)
+  local once = tries({q})
+  check(t, #once == 1 and once[1].action == "keep" and once[1].line == "box: fib: " .. health_text(q), "a quiet run is kept at once, its `box:` line as before: " .. once[1].line)
+  local again = tries({b, q})
+  check(t, #again == 2 and again[1].action == "retry" and again[2].action == "keep", "a refused try, then a quiet one: kept after one retry")
+  check(t, starts_with(again[1].line, "box refused, try 1 of 3: fib: others on core 1 10.7% is over 5.0%") and ends_with(again[1].line, "; again in 10.00 s"), "the refused try's line names the bound and the wait: " .. again[1].line)
+  check(t, ends_with(again[2].line, "; kept after 1 refused"), "the kept run's line says how many were refused: " .. again[2].line)
+  local twice = tries({b, b, q})
+  check(t, #twice == 3 and twice[3].action == "keep" and ends_with(twice[3].line, "; kept after 2 refused"), "two refused tries, then a quiet one: kept after two retries")
+  local never = tries({b, b, b, q})
+  check(t, #never == 3 and never[3].action == "refuse", "three refused tries stop: no third retry")
+  check(t, find(never[3].why, "the box was not quiet in 3 tries, the last: others on core 1 10.7% is over 5.0%") ~= nil and find(never[3].why, "2.00 s wall, 1.90 s CPU") ~= nil, "the stop names the tries, the bound and the run: " .. never[3].why)
+  -- Rung 3 reads one `box:` line a kept run: a refused try's line is not one.
+  local out = again[1].line .. "\n" .. again[2].line .. "\n" .. never[1].line .. "\n"
+  check(t, #box_lines_health(out) == 1, "a refused try's line is not read back as a run's health")
+  check(t, refused_tries(out) == 2, "and the refused tries are counted: " .. refused_tries(out))
+  check(t, retries_text({}) == "no run retried", "a timing with no retries says so")
+  check(t, retries_text({{who = "lane", i = 3, retries = 1}}) == "1 retry (lane round 3 1)", "one retry, named: " .. retries_text({{who = "lane", i = 3, retries = 1}}))
+  check(t, retries_text({{who = "node", i = 1, retries = 2}, {who = "lane", i = 4, retries = 1}}) == "3 retries (node round 1 2, lane round 4 1)", "three retries over two runs")
+  return nil
+end
+
+function the_warm_up(t)
+  local order = warmed_up({"node", "master", "lane"}, 2)
+  local got = {}
+  for s in order do
+    local mark = ""
+    if s.warm then mark = "w" end
+    push(got, s.who .. s.i .. mark)
+  end
+  check(t, join(got, " ") == "node0w master0w lane0w node1 master1 lane1 node2 master2 lane2", "a warm-up round of each, then the interleaved runs: " .. join(got, " "))
+  local measured = 0
+  for s in order do if not s.warm then measured = measured + 1 end end
+  check(t, measured == 6, "the warm-up adds no measured run")
+  local line = warm_up_text("compiled", 1234, 1200, 8704)
+  check(t, line == "warm-up, discarded: compiled 1.23 s (cpu 1.20 s, peak 8.5 MiB)", "the warm-up's line says it was discarded: " .. line)
+  local out = line .. "\ncompiled: 1.10 s (cpu 1.08 s, peak 8.5 MiB), matched\n"
+  local c = per_run_cpu_ms(out, "compiled")
+  check(t, #c == 1 and c[1] == 1080, "a warm-up's line is not read back as a run")
+  return nil
+end
+
 function main()
   local t = {failed = 0}
   the_bounds(t)
@@ -156,6 +221,8 @@ function main()
   the_spread(t)
   the_manifest(t)
   the_read_backs(t)
+  the_retries(t)
+  the_warm_up(t)
   if t.failed > 0 then fail(WHO .. ": " .. t.failed .. " checks failed") end
   print("timing_rules_test: every check passed")
   return nil
