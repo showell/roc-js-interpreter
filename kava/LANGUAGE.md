@@ -1,0 +1,310 @@
+# KavaScript: the language
+
+The code here was written by AI coding agents (Claude), with human supervision.
+
+This is the reference for KavaScript as a language. Its main readers are agents porting code into it, so it says what a program may write, what the compiler proves, and what each refusal asks for. How the front end works (its modes, its passes, its tests) is in [README.md](README.md). Where a rule here is built, it names a test that shows it. Test paths are under `kava/tests/`, and `refused/x.kava` means `kava/tests/refused/x.kava`, whose first line is the exact refusal.
+
+## 1. What KavaScript is
+
+KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged. Its files are `.kava`.
+
+Porting starts from plain JavaScript. Write the code as ordinary JavaScript first, and add annotations where they buy something: a type, an ownership hold, a cost claim. An annotation is strict at once and along every path its value takes, so one annotation tends to call for the next. The compiler asks for each one by refusing the program, and every refusal names its fix:
+
+    kava: type: `n` has no known type (it is a parameter with no type), and `post`'s parameter `amount` is i32: type the parameter `n` as `i32`
+
+So the working loop is to compile, read the refusal, apply the fix it names, and compile again.
+
+Every addition erases to JavaScript. Strip mode takes the additions out and keeps every line where it was, so node runs the result and is the oracle for what a program prints. Checked mode writes the run-time checks in and is also run under node.
+
+    shale kava/kava.shale file=prog.kava mode=strip
+    shale kava/kava.shale file=prog.kava mode=checked out=build:kava/prog.js
+    shale kava/cost.shale file=prog.kava
+
+An addition whose proof isn't built is refused in every mode, naming it (`refused/unenforced-requires.kava`). Nothing is advisory, and nothing falls back to a guard at run time in place of a proof.
+
+## 2. Built
+
+### 2.1 The scalar types
+
+| Type | Values |
+|---|---|
+| `i32` | whole numbers from -2^31 to 2^31 - 1 |
+| `i64` | safe integers, from -(2^53 - 1) to 2^53 - 1 |
+| `number` | any JavaScript number |
+| `string`, `boolean`, `bigint` | as in JavaScript |
+
+`i32`, `i64` and `number` are three distinct types, with no widening between them. An `i32` doesn't fit an `i64` place, and neither fits a `number` place (`refused/type-mismatch.kava`). A value crosses from one to another only by a named conversion.
+
+Integer literals take their type from their context, as in Roc: the typed place they go to (`let n: i64 = 5`, an argument, a `return`), or the other side of an operator (`i + 1` with `i` an `i32` makes the `1` an `i32`). A literal out of its type's range is refused (`refused/type-literal-range.kava`). A literal with a fraction or an exponent is `number`. A local given integer literals alone (`let i = 0; i++`) fits no typed place, because nothing gave its literals a type; write `let i: i32 = 0` (`refused/type-literal-local.kava`).
+
+`Infinity` and `NaN` are `number`. An integer place takes them only through a conversion (`refused/type-infinity-number.kava`).
+
+String, template, boolean and bigint literals have their obvious types. `.length` of a string or an array is `i64`.
+
+### 2.2 Operators
+
+| Operator | On integers | On `number` |
+|---|---|---|
+| `+`, `-`, `*`, unary `-` | same type in and out; traps on overflow | `number` |
+| `/` | refused: use `divTrunc(a, b)` or convert (`refused/type-integer-divide.kava`) | `number` |
+| `%` | keeps its type; traps when the right side is 0 | `number` |
+| `**` | refused for now (`refused/type-integer-power.kava`) | `number` |
+| `\|`, `&`, `^`, `~`, `<<`, `>>` | `i32` only; never trap | refused (`refused/type-bitwise-number.kava`) |
+| `>>>` | on an `i32`, gives an `i64` | refused |
+| `<`, `===`, and the other comparisons | two values of one type, giving `boolean` | the same |
+
+Two different known number types on one operator are refused, wherever the operator stands (`refused/type-mixed.kava`, `refused/type-comparison-mixed.kava`). A `+` with a `string` on either side is concatenation and takes any type on the other side. The bitwise operators are refused on `i64`, too, because JavaScript would cut the bits to 32. `>>>` has no refused test; its rule is in `roc/KavaTyping.roc`.
+
+### 2.3 Conversions and division
+
+| Name | Gives | Traps when |
+|---|---|---|
+| `toI32(x)` | `i32` | `x` is not a whole number in `i32`'s range |
+| `toI64(x)` | `i64` | `x` is not a whole number in `i64`'s range (never for an `i32`) |
+| `toNumber(x)` | `number` | never |
+| `divTrunc(a, b)` | the integers' type, rounded toward zero | `b` is 0, or the answer overflows (`-2^31` divided by `-1`) |
+
+Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is refused (`refused/type-conversion-unknown.kava`). These four names are kava's: a program may not declare them (`refused/type-reserved-name.kava`). Strip mode writes `divTrunc(a, b)` as `Math.trunc((a) / (b))` and each conversion as its value. `kava/tests/typed.kava` and `kava/tests/traps.kava` use all four.
+
+### 2.4 Overflow traps
+
+An `i32` result past its range and an `i64` result past ±(2^53 - 1) stop the program, as Roc's arithmetic does. The trap is the operator's defined meaning, so the types are still proved statically. `kava/tests/traps.kava` shows each kind, and its `.checked.out` gives the messages:
+
+    kava: i32 overflow: a + b (traps.kava, line 8)
+    kava: i32 remainder by zero: a % b (traps.kava, line 32)
+    kava: toI32 of 2147483648 traps: no i32 holds it (traps.kava, line 48)
+
+`i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node.
+
+As built today, a trap is a thrown `Error`, and js-x86 throws the same message, so a `try`/`catch` can catch it. The tests rely on that. Section 3 records the decision to change it.
+
+### 2.5 Where a type goes, and what is proved
+
+A type `: T` is written after a parameter, after the parameter list (the result), and after a `let`'s or a `const`'s name. Each expression has a known type or is unknown, and an unknown value fits no typed place.
+
+| Place | What is proved |
+|---|---|
+| a typed parameter | each argument at every call by name (`refused/type-untyped-parameter.kava`) |
+| a typed result | every `return`, and the end of the body if it can be reached (`refused/type-reaches-end.kava`, `refused/type-undefined-result.kava`) |
+| a typed `let` or `const` | its initializer and every later assignment, `+=` and `++` included; it must have a value (`refused/type-no-value.kava`) |
+
+An untyped local takes the type that every value assigned to it agrees on, anywhere in the program. `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32` (`kava/tests/typed.kava`). A local whose values disagree is unknown (`refused/type-local-disagrees.kava`). An untyped parameter is always unknown.
+
+A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `Math.floor(...)` is `number`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). `JSON.parse(...)`, a Map's `get` and `xs.pop()` are unknown. A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
+
+A function with a typed parameter is called only by its name. Taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (`refused/type-function-value.kava`).
+
+### 2.6 Arrays and records
+
+`T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms.
+
+| Use | Rule | Test |
+|---|---|---|
+| `push`, `unshift`, `fill`, `xs[i] = v` | `v` must fit the item type | `refused/array-push-mismatch.kava`, `refused/array-item-store.kava` |
+| `splice` inserting | refused for now | `refused/array-splice.kava` |
+| a method the rules don't know | refused, naming the known ones | `refused/array-unknown-method.kava` |
+| writing `length` | refused: make a new array with `slice` | `refused/array-length-write.kava` |
+| `xs[i] += v` | refused: the old item may be `undefined` | `refused/array-item-compound.kava` |
+| `for (const x of xs)` | `x` has the item type | `refused/for-of-item.kava` |
+| `xs[i]` of scalars | unknown, since it may be `undefined` | `refused/type-item-write-back.kava`, `refused/type-item-boolean.kava` |
+| `xs[i]` of arrays or records | refused | `refused/array-item-read.kava` |
+| a record's field | read and written by its type; a missing field is refused | `refused/record-field-read.kava`, `refused/record-field-write.kava`, `refused/record-field-step.kava` |
+| a spread into a typed record | refused: write each field out | `refused/record-spread.kava` |
+| a pattern taking a typed array apart | refused | `refused/pattern-takes-apart.kava` |
+
+An item read of a scalar array is unknown, so to write items back the fix is a `for...of` loop with a counter beside it, as `refused/type-item-write-back.kava`'s refusal spells out.
+
+Arrays, records and class instances can change in place, so a typed one never reaches code the proof doesn't see. It may not go to an untyped parameter, an untyped function's result, a property or method of an unknown value, an untyped array or object literal, an untyped local whose values disagree, or a callback over its items (`refused/array-escape-call.kava`, `refused/array-escape-return.kava`, `refused/array-escape-property.kava`, `refused/array-escape-method.kava`, `refused/array-escape-literal.kava`, `refused/array-local-hides.kava`, `refused/array-callback.kava`). Numbers, strings, booleans and bigints never change in place, so they go anywhere, and `console.log` takes any typed value.
+
+### 2.7 Classes
+
+A class is typed when a type names it, when it declares a field, or when a method or its constructor is typed. Every class it extends, and every class that extends it, is typed too. `kava/tests/classes.kava` shows the accepted forms.
+
+```js
+class Account {
+  owner: string = "";
+  balance: i64 = 0;
+  constructor(owner: string, balance: i64) { ... }
+  deposit(amount: i64): i64 { ... }
+}
+```
+
+| Rule | Test |
+|---|---|
+| a declared field has a value, a literal of its type; other values are set in the constructor | `refused/class-field-no-value.kava`, `refused/class-field-not-literal.kava` |
+| a field is written by its declared type | `refused/class-field-type.kava` |
+| a field the class doesn't declare is refused | `refused/class-field-undeclared.kava` |
+| `new C(...)` is held to the constructor's parameters and gives a `C` | `refused/class-constructor-arguments.kava` |
+| a subclass's instance fits a parent's place; a parent's doesn't fit a child's | `refused/class-other-class.kava` |
+| a method is called on a known receiver, held to its parameters | `refused/class-method-arguments.kava`, `refused/class-no-method.kava` |
+| a typed method is never taken as a value | `refused/class-method-value.kava` |
+| a type that names no class or alias is refused | `refused/class-not-a-class.kava` |
+| an instance never reaches untyped code | `refused/class-escape.kava` |
+
+On a value of no known type, writing a property or calling a method whose name a typed class declares is refused, since it could reach a typed instance (`refused/class-by-name-write.kava`, `refused/class-by-name-call.kava`). A static field's type and a ghost field's type are refused until built (`refused/unenforced-type.kava`).
+
+### 2.8 Type aliases
+
+`type Point = { x: number, y: number };` names a type. An alias is exactly its definition, so `Point` and `{ x: number, y: number }` are one type. Aliases are hoisted: a type may name an alias declared later in the file. `kava/tests/aliases.kava` uses one as a parameter, a result, a `let`, a `const`, a record's field, an array's items and inside another alias. The reader resolves every type it reads (`roc/KavaTypingAliases.roc`), so a class's declared field may name one too, though no test shows that yet.
+
+Each refusal names its fix: a second alias of one name, an alias named as a builtin type or as a class, one naming an unknown type, one naming itself directly or through others, one missing its `;`, and one that isn't at the top level (`refused/alias-*.kava`).
+
+### 2.9 Ownership
+
+Ownership follows Swift's and Hylo's mutable value semantics, with no lifetimes. It is separate from the types: `own xs: number[]` is both an argument that fits `number[]` and one that is handed over.
+
+| Written | Meaning | Test |
+|---|---|---|
+| `own let s = ""`, `own const xs = []` | an owned value, one name a declaration | `kava/tests/owned.kava`, `refused/own-let-two.kava` |
+| `function f(own xs)`, called `f(own a)` | the caller hands `a` over, and `a` is spent | `refused/owned-param-taken.kava`, `refused/own-used-after.kava` |
+| `function f(lent xs)`, called `f(lent a)` | a read-only loan; the callee can't hand it over or change it | `refused/lent-handed-over.kava` |
+| `function f(inout xs)`, called `f(inout a)` | a loan for change in place | `refused/inout-not-written.kava`, `refused/inout-not-a-parameter.kava` |
+| `): own number[]` | an owned result | `refused/own-used-after.kava` |
+| `o.k = own v` | `v` is handed into `o` and spent | `refused/own-assigned-spent.kava` |
+
+An owned value may be lent (read a property, call a method that can't keep it, append to it with `s += e`, pass it to `console.log`) or handed over (`let t = s`, `return s`, `[s]`, `own s`, a closure's capture). Any other use is refused because it would share the value (`refused/owned-shared.kava`, `refused/owned-gives-back.kava`). `own` hands over a variable, so `own` of an expression or of a plain `const` is refused (`refused/own-expression.kava`, `refused/own-const.kava`), and an owned `const` can't be reassigned (`refused/owned-const-assigned.kava`).
+
+A spent variable's use is refused on every path that reaches it, through `if`, loops, `switch` and `catch` (`refused/spent-after-move.kava`, `refused/spent-after-if.kava`, `refused/own-in-loop.kava`, `refused/spent-in-catch.kava`). A use the static rules can't see is poisoned in the checked build and throws (`kava/tests/ownership.kava`).
+
+An `inout` parameter is changed in place and never reassigned, handed over or captured (`refused/inout-assigned.kava`, `refused/inout-handed-over.kava`, `refused/inout-captured.kava`). Loans are exclusive: an `inout a` argument is used nowhere else in its call (`refused/inout-twice.kava`).
+
+A closure that takes an owned value owns it and may run again, so it can't hand the value over (`refused/owned-closure-hands-over.kava`). Capturing an owned value spends it outside (`refused/owned-captured.kava`).
+
+### 2.10 Deep ownership and `take`
+
+A held value owns what it holds. `kava/tests/containers.kava` shows each accepted form.
+
+| What | Written | Rule | Test |
+|---|---|---|---|
+| hand a value in | `m.set(k, own a)`, `xs.push(own v)`, `o.k = own v` | the variable is spent | `kava/tests/containers.kava` |
+| read an item in place | `xs[i].length`, `m.get(k).push(1)` | a loan of the container | `kava/tests/containers.kava` |
+| keep an item | `const a = xs[i]`, `return m.get(k)`, a kept `find` | refused: use it in place or take it out | `refused/item-kept.kava`, `refused/item-map-kept.kava`, `refused/item-found-kept.kava`, `refused/item-field-kept.kava`, `refused/item-lent-kept.kava` |
+| spread the items | `[...rows]` | refused: it would share them | `refused/item-spread.kava` |
+| take an item out | `m.take(k)`, `xs.take(i)` | moved out to the caller; refused on a `lent` container | `refused/take-lent.kava` |
+| a loop's item | `for (const row of rows)` | lent: used in place, never kept or captured | `refused/item-loop-kept.kava`, `refused/item-captured.kava` |
+| a callback's item | `rows.map((row) => ...)` | the same; the callback is written in place | `refused/item-callback-kept.kava`, `refused/item-callback-named.kava` |
+| items that are values | `own const counts: number[]` | shared freely: `const n = counts[i]` holds | `kava/tests/containers.kava` |
+
+`take` is kava's method on a Map and an Array, plain JavaScript in meaning: a Map's `take(k)` is `get` then `delete`, and an Array's `take(i)` is `xs.splice(i, 1)[0]`. A program may not declare a method named `take` (`refused/take-method-named.kava`), and it is called with its arguments at once (`refused/take-optional.kava`).
+
+### 2.11 Cost claims
+
+A function may claim a cost class after its parameters (and its result type):
+
+| Claim | Meaning |
+|---|---|
+| `cost constant` | no size (`refused/cost-constant-sized.kava`) |
+| `cost linear(e)` | linear in `e`, one expression read at entry (`refused/cost-linear-unsized.kava`) |
+| `cost quadratic(e)` | quadratic in `e` |
+
+Several sizes are written as one sum, `cost linear(xs.length + ys.length)` (`refused/cost-two-sizes.kava`). `logarithmic`, `linearithmic` and `cubic` are refused until built (`refused/unenforced-cost-logarithmic.kava`). Any other word is refused, naming the three classes (`refused/cost-unknown-class.kava`). The old spelling `cost O(n) where n = e` is refused, naming the new one (`refused/cost-old-spelling.kava`).
+
+Every claim needs a `size` generator beside its function, which builds the arguments at size n (`refused/unenforced-cost-no-size.kava`):
+
+```js
+function dedupe(xs: string[]): string[] cost linear(xs.length) { ... }
+
+size dedupe(n) {
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push("w" + Math.floor(i / 2));
+  return [xs];
+}
+```
+
+A claim is checked twice. The static check gives each loop n trips unless it is bounded by a literal, prices each call from the cost table, and refuses a point that costs more than the claim, naming the loop, the point and the fix (`refused/cost-cliff.kava`, `refused/cost-nested-loops.kava`, `refused/cost-constant-loop.kava`, `refused/cost-grown-string.kava`, `refused/cost-callback.kava`, `refused/cost-claimed-callee.kava`). There is no class past quadratic to raise a claim to (`refused/cost-cubic.kava`). Then `kava/cost.shale` counts the work under node at n, 2n, 4n and 8n and fails a claim whose counts grow faster than its class.
+
+Cost is where KavaScript is strictest. In a claimed function, and in every function its calls reach, a call the cost table doesn't price is refused: a method it doesn't name, a class's own method, and a function the program doesn't declare, such as `parseInt` or `String` (`refused/cost-unpriced-method.kava`, `refused/cost-unpriced-helper.kava`). A call inside a loop of a helper with no claim that isn't constant is refused (`refused/cost-unclaimed-callee.kava`), and so is a call that reaches a recursive function (`refused/cost-recursive.kava`, `refused/cost-recursive-helper.kava`). An owned string's append is constant, amortized; a plain string's is linear (`kava/tests/cost/owned.kava`).
+
+The cost table is `KavaCost.builtins` in `roc/KavaCost.roc`, 46 methods. A method is found by its name, whatever its receiver.
+
+| Methods | Of | Cost |
+|---|---|---|
+| `includes`, `indexOf`, `lastIndexOf` | Array, String | the receiver's length |
+| `shift`, `join`, `fill`, `reverse` | Array | the receiver's length |
+| `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find`, `findIndex` | Array | the receiver's length, the callback run once an item |
+| `toUpperCase`, `toLowerCase`, `trim`, `split`, `startsWith`, `endsWith` | String | the receiver's length |
+| `unshift`, `splice` | Array | the receiver's length and the argument count |
+| `concat` | Array, String | the receiver's and every argument's length |
+| `slice` | Array, String | the result's length |
+| `get`, `set`, `has`, `delete`; `has`, `add`, `delete` | Map; Set | one (hashed) |
+| `push` (amortized), `pop`, `at`; `at`, `charAt`, `charCodeAt` | Array; String | one |
+| `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max`, `random` | Math | one |
+
+For the static check alone, the four conversions and `new Set()` and `new Map()` are constant, and `new Set(v)` and `new Map(v)` are linear in `v`'s length.
+
+### 2.12 Ghosts
+
+`ghost let x = e;`, `ghost <statement>`, `ghost { ... }` and a class's `ghost f = e;` are code for checking that strip mode deletes. Ordinary code may not read, write or redeclare a ghost, and a ghost may not write ordinary state (`refused/ghost-read.kava`, `refused/ghost-field-read.kava`, `refused/ghost-name-declared.kava`, `refused/ghost-writes-ordinary.kava`; accepted forms in `kava/tests/ghosts.kava`).
+
+### 2.13 Read but refused until enforced
+
+These are parsed so that their checked code can be tested in `kava/tests/drafts/`, and every program that uses them is refused.
+
+| Addition | Test |
+|---|---|
+| `requires e`, `ensures e` (with `result` and `old(x)`) | `refused/unenforced-requires.kava`, `refused/unenforced-ensures.kava` |
+| `invariant e` on a loop or a class | `refused/unenforced-loop-invariant.kava`, `refused/unenforced-class-invariant.kava` |
+| a cost claim on a loop | `refused/unenforced-loop-cost.kava` |
+| a type on a ghost, a static field or a pattern | `refused/type-in-ghost.kava`, `refused/unenforced-type.kava` |
+
+`result` is reserved for these clauses, so a variable may not be named it (`refused/result-named.kava`).
+
+## 3. Decided, not yet built
+
+Each item below is decided and refused until built. Where today's compiler accepts something the decision will refuse, the item says so, since a port written now should already follow the decision.
+
+### Errors and traps
+
+`try`/`catch` is refused in typed KavaScript. Overflow and the other run-time faults are traps on every target (checked mode, x86 and wasm), and a trap stops the program; it can't be caught. Today a trap is a thrown `Error` that `catch` sees, and `kava/tests/traps.kava` catches each one in untyped code.
+
+Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
+
+A trap's message will name the operator and its line and column. Today it names the operator, the file and the line.
+
+### Tagged unions
+
+```js
+type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
+```
+
+A `switch` on `.tag` must name every case.
+
+### Functions
+
+A typed function that returns nothing is written `: void`. A function with typed parameters and no result type is refused. Today such a function is accepted (`credit` in `kava/tests/traps.kava` is one).
+
+A function type is a function header with its name and body removed:
+
+```js
+function(own Account, i32): Account cost constant
+```
+
+Closures capture by value. A closure may read a captured variable, and reassigning one is refused. Today an untyped closure may reassign what it captures, as JavaScript allows.
+
+### Maps and Sets
+
+`Map<K, V>` and `Set<T>` are typed, with keys and items only `string`, `i32` or `i64`. A Map's values are lent as an array's items are: `get` lends one, and `take` moves one out.
+
+### Integer operations
+
+`wrapI32` and `wrapI64` wrap explicitly, where the arithmetic operators trap. `divFloor` divides integers rounding toward negative infinity, beside `divTrunc`. Today the typed wasm ports write wrapping by hand (`wrap` in `kava/tests/wasm/bitwise.kava`).
+
+### Index reads
+
+A typed index read into an array of arrays or records stays refused, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and the wasm ports go through a walk helper instead.
+
+### Style guidance
+
+This is guidance, and no rule enforces it. A function should be pure from the outside: it changes nothing it didn't create. Owned values are passed in and handed back, as `push(own xs, x): own number[]` does in `refused/own-used-after.kava`.
+
+### Targets
+
+x86 compiles ordinary JavaScript as well as typed KavaScript. wasm compiles only typed KavaScript, and takes its value kinds from the proved types. wasm's memory will come from ownership, with frees the compiler places, and it will have no tracing collector.
+
+## 4. Where each target stands
+
+| Target | Reads | Today |
+|---|---|---|
+| node (strip and checked modes) | `.kava` | the oracle: every built rule is enforced before a program is written out; checked mode adds the overflow traps and the ownership poisons |
+| js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps with checked mode's messages; refuses a class's declared field and `take` until it compiles them; doesn't yet start a typed parameter's slot from its type |
+| wasm | the subset's `.js` (numbers and strings) | doesn't read `.kava` yet; each program it holds has a typed port in `kava/tests/wasm/`, checked under node by `kava/wasm_ports.shale` |
