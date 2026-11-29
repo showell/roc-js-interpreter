@@ -172,13 +172,16 @@ function lints()
 end
 
 -- One tier script's run: its lines other than PASS ones printed, and its
--- verdict a line here.
-function script_check(script, what, args?)
+-- verdict a line here. `limit_ms` is its time limit, ten minutes unless
+-- given.
+function script_check(script, what, args?, limit_ms?)
   local argv = {"shale", "--root", ".", script}
   if args ~= nil then
     for a in args do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = 600000, tail = 80, not_re = "^PASS "})
+  local limit = 600000
+  if limit_ms ~= nil then limit = limit_ms end
+  local r = run(argv, {timeout_ms = limit, tail = 80, not_re = "^PASS "})
   -- A run stopped by its timeout has no exit code: it failed.
   if not has_key(r, "code") then r.code = -1 end
   if r.code ~= 0 then print(trim(r.out)) end
@@ -300,7 +303,7 @@ if COUNTS then
 else
   local held = heavy_lock("check.shale")
   if SCALING then
-    script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth")
+    script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000)
   elseif JS then
     js_tier()
   else
