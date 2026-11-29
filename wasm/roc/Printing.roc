@@ -21,7 +21,7 @@
 ## and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
-## program: Strings.roc's eight, Arrays.roc's five, Objects.roc's two, then
+## program: Strings.roc's eight, Arrays.roc's eight, Objects.roc's two, then
 ## this module's eleven,
 ## writing all of a text, printing a number last or before another, the
 ## remainder (wasm/roc/Remainder.roc), NumberText's five, and printing a
@@ -380,8 +380,8 @@ boolean_printed_instructions = |{ write_all, area, separator }| [
 	Call(write_all),
 ]
 
-# The area: the separators at 12, the texts at 80, the booleans' at 96, the
-# table after them.
+## The area: the separators at 12, the texts at 80, the booleans' at 96, the
+## table after them.
 expect {
 	separated = small_area_bytes.get(12) == Ok(' ')
 	texts_of_booleans = Str.to_utf8("falsetrue")
@@ -390,8 +390,8 @@ expect {
 	texts and booleans and small_area_bytes.len() == table_offset
 }
 
-# A module that calls none of the routines gets each unreachable but write_all,
-# and no table.
+## A module that calls none of the routines gets each unreachable but write_all,
+## and no table.
 expect {
 	made = Printing.runtime({
 		first: 10,
