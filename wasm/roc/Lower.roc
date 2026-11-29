@@ -40,6 +40,22 @@
 ## that may not be assigned yet, two kinds meeting at one place, or any
 ## instruction outside the subset. The control's shape is Structure.roc's.
 ##
+## **An object that never leaves its function is never allocated.** Each
+## object literal js-x86's escape facts prove `Local` (x86/roc/Escapes.roc:
+## no value it makes is returned, stored into the heap or a cell, passed to
+## a call or thrown) is scalar replaced: its object is a `Scalar`, a kind
+## with no wasm value, and each of its fields a wasm local of the field's
+## type. The lowering takes such an object only where a heap object's place
+## would make no difference: a literal's field, a get, a set, `+=`, `++` and
+## `--` of a key its literal wrote (each a `local.get` or `local.set`), a
+## plain variable naming it, and the stack's moves (`Duplicate`, `Swap`,
+## `Pop` and their kin). Any other use (`===`, which asks which object it
+## is; a test; a call; printing) is refused for it, and the code is lowered
+## with its objects allocated (`code_lowered`), so the facts' `Local` is
+## the escape proof and this lowering adds only which uses it can take. One
+## site's objects share its locals, so a literal made again while its last
+## object is still reachable is refused the same way (`scalar_made`).
+##
 ## **A call names its function statically.** A function declaration is
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
@@ -117,6 +133,10 @@ Kind : [
 	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
 	# the keys its literal writes and what each holds.
 	Object(Str),
+	# An object scalar replaced (`Placement`): the one value of its site, by
+	# its literal's place, never allocated; its fields are wasm locals, so it
+	# has no wasm value of its own.
+	Scalar(Replaced),
 	Function(U64),
 	Console,
 	Log,
@@ -146,7 +166,18 @@ Holds : [
 	HoldsBoolean,
 	HoldsArray(Str),
 	HoldsObject(Str),
+	HoldsScalar(Replaced),
 ]
+
+## A scalar replaced object's site, by its `NewObject`'s place, and its
+## shape so far.
+Replaced : { site : U64, shape : Str }
+
+## Where the fields of the scalar replaced objects of a code are: unplaced
+## while the pass over its places finds their shapes (`states_of`, whose
+## instructions are dropped), then the first local of each site's, its fields
+## after it in their shape's order.
+Placement : [Unplaced, Placed(List({ site : U64, first : U64 }))]
 
 ## An empty array literal's items' mark, by its site (Arrays.pending_mark):
 ## the kind of what a push or a store onto it puts in, gathered as the
@@ -175,6 +206,7 @@ Layout : {
 	routines : U64,
 	# The first `Integer` depth local, an `i64` a depth.
 	integers : U64,
+	scalars : Placement,
 }
 
 ## The lowering of a run so far: the code's layout, the stack, the slots
@@ -184,6 +216,7 @@ Low : {
 	texts : U64,
 	routines : U64,
 	integers : U64,
+	scalars : Placement,
 	stack_entries : List(StackEntry),
 	assigned : List(Bool),
 	holds : List(Holds),
@@ -240,6 +273,8 @@ Context : {
 	# keep `Integer`s in, each an `i64` local.
 	facts : [Facts(Facts.CodeFacts), NoFacts],
 	integer_slots : List(U64),
+	# The places of the code's object literals scalar replaced (`Scalar`).
+	scalar_sites : List(U64),
 }
 
 ## A refusal, at a place.
@@ -306,6 +341,7 @@ holds_of = |kind| match kind {
 	Boolean => Holding(HoldsBoolean)
 	Array(items) => Holding(HoldsArray(items))
 	Object(shape) => Holding(HoldsObject(shape))
+	Scalar(replaced) => Holding(HoldsScalar(replaced))
 	_ => NotHeld
 }
 
@@ -359,6 +395,7 @@ program_module = |analysis| {
 		top_constants: [],
 		codes: analysis.codes,
 		hints: [],
+		replaceable: replaceable_sites(analysis),
 	}
 	top_constants = top_constants_of(program, unknown)
 	classless(program)?
@@ -555,6 +592,24 @@ Shared : {
 	# js-x86's facts of each code, by its index.
 	codes : List(Facts.CodeFacts),
 	hints : List(Hint),
+	# Each code's object literals js-x86's escape facts prove `Local`, by
+	# their places: the ones a lowering may scalar replace (`Scalar`).
+	replaceable : List(List(U64)),
+}
+
+## The object literals of each code, by its index, whose objects js-x86's
+## escape facts (x86/roc/Escapes.roc) prove `Local`: no value a site makes
+## leaves the code that made it, by a return, a store into the heap, a cell,
+## a call or a throw. Read here, never derived: the rule has one home.
+replaceable_sites : Facts.Analysis -> List(List(U64))
+replaceable_sites = |analysis| {
+	sites = Facts.allocations(analysis)
+	analysis.program.codes.map_with_index(
+		|_, index|
+			sites
+				.keep_if(|site| site.code == index and site.kind == Object and site.outcome == Local)
+				.map(|site| site.at),
+	)
 }
 
 ## A kind with every pending mark in it put as its hint's.
@@ -861,6 +916,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		gathering,
 		facts,
 		integer_slots,
+		scalar_sites: [],
 	}
 	Ok({ context, parameters })
 }
@@ -1071,7 +1127,10 @@ found_signatures = |context, { index, states, earlier_finds }| {
 	Ok($found)
 }
 
-## The function of the code at `index`, or its refusal's line.
+## The function of the code at `index`, or its refusal's line: its object
+## literals scalar replaced where each is replaceable (`replaceable_alone`),
+## or, when the code with them all replaced is refused, none of them, so a
+## replacement never refuses a program.
 code_lowered : Bytecode.Program,
 {
 	index : U64,
@@ -1081,7 +1140,76 @@ code_lowered : Bytecode.Program,
 } -> Try(Wasm.Function, Str)
 code_lowered = |program, { index, shared, signatures, type_index }| {
 	{ context, parameters } = context_of(program, { index, shared, signatures, gathering: False })?
+	candidates = shared.replaceable.get(index) ?? []
+	accepted = candidates.keep_if(
+		|site| replaceable_alone({ ..context, scalar_sites: [site] }, parameters),
+	)
+	plain = { context, parameters, shared, type_index }
+	if accepted.is_empty() {
+		return function_lowered(plain)
+	}
+	match function_lowered({ ..plain, context: { ..context, scalar_sites: accepted } }) {
+		Ok(function) => Ok(function)
+		Err(_) => function_lowered(plain)
+	}
+}
+
+## Whether the code lowers with its context's object literals scalar
+## replaced, as far as its pass over the places can tell: each instruction
+## takes the replaced objects (`Scalar`) as it would take an object, or
+## refuses them, and each slot holds one kind.
+replaceable_alone : Context, U64 -> Bool
+replaceable_alone = |context, parameters|
+	match states_of(context, parameters) {
+		Ok(states) => slot_holds(states, context.code.frame_size).is_ok()
+		Err(_) => False
+	}
+
+## The shape a scalar replaced site's objects have once their literal is
+## made: the one of most keys the pass met, since a literal's keys only add.
+replaced_shape : States, U64 -> Str
+replaced_shape = |states, site| {
+	var $shape = ""
+	for state in states {
+		match state {
+			Seen(seen) => {
+				found = seen.kinds.keep_oks(
+					|kind|
+						match kind {
+							Scalar(replaced) if replaced.site == site => Ok(replaced.shape)
+							_ => Err(Other)
+						},
+				).concat(
+					seen.holds.keep_oks(
+						|held|
+							match held {
+								HoldsScalar(replaced) if replaced.site == site => Ok(replaced.shape)
+								_ => Err(Other)
+							},
+					),
+				)
+				for shape in found {
+					if Objects.fields_of(shape).len() > Objects.fields_of($shape).len() {
+						$shape = shape
+					}
+				}
+			}
+			Unseen => {}
+		}
+	}
+	$shape
+}
+
+## The function of one code, as its context says to lower it.
+function_lowered : {
+	context : Context,
+	parameters : U64,
+	shared : Shared,
+	type_index : U64,
+} -> Try(Wasm.Function, Str)
+function_lowered = |{ context, parameters, shared, type_index }| {
 	code = context.code
+	index = context.index
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
 	refused = |{ at, why }| "refused: ${why} (${placed(at)})"
 	states = states_of(context, parameters).map_err(refused)?
@@ -1110,13 +1238,6 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	} else {
 		texts
 	}
-	layout = {
-		frame: code.frame_size,
-		texts,
-		routines: shared.routines,
-		integers,
-	}
-	body = body_instructions(context, { states, items, layout }).map_err(refused)?
 	var $locals = []
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
@@ -1135,6 +1256,22 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 		$locals = $locals.concat(List.repeat(I64, pairs + 1))
 	}
 	$locals = $locals.concat(List.repeat(I64, pairs))
+	# Each scalar replaced site's fields, a local each, after the others.
+	var $places = []
+	for site in context.scalar_sites {
+		first = parameters + $locals.len()
+		$places = $places.append({ site, first })
+		fields = Objects.fields_of(replaced_shape(states, site))
+		$locals = $locals.concat(fields.map(|keyed| value_type(kind_of_field(keyed.field))))
+	}
+	layout = {
+		frame: code.frame_size,
+		texts,
+		routines: shared.routines,
+		integers,
+		scalars: Placed($places),
+	}
+	body = body_instructions(context, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
 }
 
@@ -1378,6 +1515,7 @@ successors = |context, { at, state }| {
 		texts: 0,
 		routines: context.routines,
 		integers: 0,
+		scalars: Unplaced,
 	}
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
@@ -1451,6 +1589,7 @@ body_instructions = |context, { states, items, layout }| {
 		texts: layout.texts,
 		routines: layout.routines,
 		integers: layout.integers,
+		scalars: layout.scalars,
 		stack_entries: [],
 		assigned: [],
 		holds: [],
@@ -1522,6 +1661,7 @@ run_start = |state, { layout, out }| {
 		texts: layout.texts,
 		routines: layout.routines,
 		integers: layout.integers,
+		scalars: layout.scalars,
 		stack_entries: stack,
 		assigned: state.assigned,
 		holds: state.holds,
@@ -1552,7 +1692,7 @@ kind_said = |kind| match kind {
 	Boolean => "a boolean"
 	Array(_) => "an array"
 	ArrayPush => "an array's `push`"
-	Object(_) => "an object"
+	Object(_) | Scalar(_) => "an object"
 	Function(_) => "a function"
 	Console => "console"
 	Log => "console.log"
@@ -1857,6 +1997,7 @@ plain_read = |context, { low, slot }|
 			HoldsBoolean => Boolean
 			HoldsArray(items) => Array(items)
 			HoldsObject(shape) => Object(shape)
+			HoldsScalar(replaced) => return Ok(push(low, { kind: Scalar(replaced), instructions: [] }))
 			_ if context.integer_slots.contains(slot) => Integer
 			_ => Number
 		}
@@ -1925,6 +2066,20 @@ variable_written = |context, { low, slot, keep }| {
 	taken = operands(given, 1)
 	kind = taken.kinds.first() ?? Undefined
 	match (written_use(context, slot), kind) {
+		# A scalar replaced object has no wasm value: the slot only names it.
+		(Plain, Scalar(replaced)) => {
+			had = held_by(taken.low, slot)
+			if had != Unset and had != HoldsScalar(replaced) {
+				return Err(mixed_said(had, HoldsScalar(replaced)))
+			}
+			written = if keep {
+				push(taken.low, { kind, instructions: [] })
+			} else {
+				taken.low
+			}
+			assigned = with_assigned(written, { slot, assigned: True })
+			Ok(with_held(assigned, { slot, held: HoldsScalar(replaced) }))
+		}
 		(Plain, value) if is_value(value) => {
 			held = match holds_of(kind) {
 				Holding(found) => found
@@ -1977,7 +2132,7 @@ update_slot = |context, { low, slot, step }| {
 		HoldsText => return Err("`++` or `--` of a string")
 		HoldsBoolean => return Err("`++` or `--` of a boolean")
 		HoldsArray(_) => return Err("`++` or `--` of an array")
-		HoldsObject(_) => return Err("`++` or `--` of an object")
+		HoldsObject(_) | HoldsScalar(_) => return Err("`++` or `--` of an object")
 		_ => {}
 	}
 	if context.integer_slots.contains(changed) {
@@ -2053,7 +2208,7 @@ slot_sum = |context, { low, slot }| {
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
 		(HoldsBoolean, _) => Err("`+=` to a boolean")
 		(HoldsArray(_), _) => Err("`+=` to an array")
-		(HoldsObject(_), _) => Err("`+=` to an object")
+		(HoldsObject(_), _) | (HoldsScalar(_), _) => Err("`+=` to an object")
 		(_, Text) => Err(mixed_slot)
 		(_, Number) => Ok(
 			push(
@@ -2593,6 +2748,12 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 			}
 			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
 			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
+			Ok({ kind: Scalar(replaced), .. }) => {
+				found = object_entry({ shape: replaced.shape, key: name })?
+				local = field_local(low, { site: replaced.site, slot: found.slot })?
+				taken = operands(low, 1)
+				Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: [LocalGet(local)] }))
+			}
 			_ => Err("an object")
 		}
 	PushBoolean(truth) => {
@@ -2729,12 +2890,17 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
 	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
-	NewObject => Ok(
-		push(
-			low,
-			{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
-		),
-	)
+	NewObject =>
+		if context.scalar_sites.contains(at) {
+			scalar_made(low, at)
+		} else {
+			Ok(
+				push(
+					low,
+					{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
+				),
+			)
+		}
 	SetField(key) => field_set(context, { low, key })
 	SpreadFields(_) => Err("an object spread `{...}`")
 	SetProperty(key, _) => property_written(low, key)
@@ -3075,6 +3241,7 @@ field_set = |context, { low, key }| {
 	size = ready.stack_entries.len()
 	shape = match item_at(ready.stack_entries, size - 2).kind {
 		Object(found) => found
+		Scalar(replaced) => return scalar_field_set(ready, { replaced, key })
 		_ => crash "Lower.field_set: a literal's object under its value"
 	}
 	given = item_at(ready.stack_entries, size - 1).kind
@@ -3134,6 +3301,7 @@ property_written = |low, key| {
 	size = ready.stack_entries.len()
 	shape = match item_at(ready.stack_entries, size - 2).kind {
 		Object(found) => found
+		Scalar(replaced) => return scalar_written(ready, { replaced, key })
 		other => return Err("the property `${key}` set on ${kind_said(other)}")
 	}
 	found = match Objects.field_of(shape, key) {
@@ -3168,6 +3336,7 @@ property_updated = |low, { key, step }| {
 	size = ready.stack_entries.len()
 	shape = match item_at(ready.stack_entries, size - 1).kind {
 		Object(found) => found
+		Scalar(replaced) => return scalar_updated(ready, { replaced, key, step })
 		other => return Err("`++` or `--` of the property `${key}` of ${kind_said(other)}")
 	}
 	found = object_entry({ shape, key })?
@@ -3197,6 +3366,134 @@ property_updated = |low, { key, step }| {
 		out: ready.out.concat(stored),
 	}
 	Ok(push(rest, { kind: Number, instructions: answer }))
+}
+
+## The local of field `slot` of a scalar replaced site's objects, or the
+## refusal of a field its literal's shape didn't place. While the pass over
+## the places finds the shapes, no local is placed yet and the instructions
+## are dropped, so any local stands in.
+field_local : Low, { site : U64, slot : U64 } -> Try(U64, Str)
+field_local = |low, { site, slot }|
+	match low.scalars {
+		Unplaced => Ok(0)
+		Placed(places) =>
+			match places.find_first(|each| each.site == site) {
+				Ok(found) => Ok(found.first + slot)
+				Err(_) => Err("an object scalar replaced with no fields placed")
+			}
+	}
+
+## A scalar replaced object literal's object (`Scalar`), allocated nowhere:
+## the one object of its site that can be reached. A site's objects share
+## their fields' locals, so a value of the site still reachable here, in a
+## slot certainly assigned or on the stack, would see this one's fields: that
+## code is refused, and lowered with its objects allocated instead
+## (`code_lowered`). A slot not certainly assigned is never read before it
+## is written (`plain_read`), so the value it may hold is out of reach.
+scalar_made : Low, U64 -> Try(Low, Str)
+scalar_made = |low, site| {
+	is_site = |replaced| replaced.site == site
+	on_stack = low.stack_entries.any(
+		|entry|
+			match entry.kind {
+				Scalar(replaced) => is_site(replaced)
+				_ => False
+			},
+	)
+	in_slot = low.holds.map_with_index(|held, slot| (held, slot)).any(
+		|(held, slot)|
+			match held {
+				HoldsScalar(replaced) => is_site(replaced) and is_assigned(low, slot)
+				_ => False
+			},
+	)
+	if on_stack or in_slot {
+		Err("an object literal made again while its last object is reachable")
+	} else {
+		Ok(push(low, { kind: Scalar({ site, shape: "" }), instructions: [] }))
+	}
+}
+
+## A scalar replaced literal's field `key: value`, the value on top (in its
+## local, `field_set` spilled the stack) and the object under it: the value
+## set in the field's local, a key new to the literal added to its shape.
+scalar_field_set : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
+scalar_field_set = |ready, { replaced, key }| {
+	size = ready.stack_entries.len()
+	given = item_at(ready.stack_entries, size - 1).kind
+	field = field_of_kind(given)?
+	(slot, made) = match Objects.field_of(replaced.shape, key) {
+		Ok(found) if found.field == field => (found.slot, replaced.shape)
+		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
+		Err(Missing) => (
+			Objects.fields_of(replaced.shape).len(),
+			Objects.shape_with(replaced.shape, { key, field }),
+		)
+	}
+	local = field_local(ready, { site: replaced.site, slot })?
+	code = read_instructions(ready, size - 1).append(LocalSet(local))
+	entry = { kind: Scalar({ ..replaced, shape: made }), held: Virtual }
+	Ok({
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2).append(entry),
+		out: ready.out.concat(code),
+	})
+}
+
+## `o.k = v` of a scalar replaced object, the value on top (spilled) and the
+## object under it: the value set in the field's local, and left.
+scalar_written : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
+scalar_written = |ready, { replaced, key }| {
+	size = ready.stack_entries.len()
+	found = match Objects.field_of(replaced.shape, key) {
+		Ok(entry) => entry
+		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
+	}
+	given = item_at(ready.stack_entries, size - 1).kind
+	if field_of_kind(given)? != found.field {
+		return Err(field_mixed({ key, had: found.field, given }))
+	}
+	local = field_local(ready, { site: replaced.site, slot: found.slot })?
+	value_instructions = read_instructions(ready, size - 1)
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2),
+		out: ready.out.concat(value_instructions).append(LocalSet(local)),
+	}
+	Ok(push(rest, { kind: given, instructions: value_instructions }))
+}
+
+## `o.k++` and its kin of a scalar replaced object on top, a number's field:
+## its local stepped, the old number left (postfix) or the new (prefix).
+scalar_updated : Low,
+{
+	replaced : Replaced,
+	key : Str,
+	step : Bytecode.Update,
+} -> Try(Low, Str)
+scalar_updated = |ready, { replaced, key, step }| {
+	found = object_entry({ shape: replaced.shape, key })?
+	if found.field != Number {
+		return Err("`++` or `--` of the field `${key}`, which isn't a number")
+	}
+	local = field_local(ready, { site: replaced.site, slot: found.slot })?
+	code = match step.fixity {
+		Postfix => [
+			LocalGet(local),
+			LocalGet(local),
+			F64Const(step.delta),
+			F64Add,
+			LocalSet(local),
+		]
+		Prefix => [
+			LocalGet(local),
+			F64Const(step.delta),
+			F64Add,
+			LocalTee(local),
+		]
+	}
+	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(1) }
+	Ok(push(rest, { kind: Number, instructions: code }))
 }
 
 ## `console.log` of `count` numbers, strings and booleans: each but the
@@ -3619,4 +3916,58 @@ expect {
 	}
 	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
 	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (1, 1, 1)
+}
+
+## The codes of a program's module that call the objects' `new` routine:
+## those that allocate an object, by their indices.
+allocating_codes : Str -> List(U64)
+allocating_codes = |src| {
+	tree = Parser.program_of(src, Core) ?? crash "Lower.allocating_codes: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower.allocating_codes: a program that compiles"
+	analysis = Kinds.analysis_of(program) ?? crash "Lower.allocating_codes: a program js-x86 types"
+	made = program_module(analysis) ?? crash "Lower.allocating_codes: a module"
+	count = analysis.program.codes.len()
+	new = imports_count + count + Strings.routines_count + Arrays.routines_count + Objects.new_routine
+	calls_new = |function|
+		function.instructions.any(
+			|instruction|
+				match instruction {
+					Call(called) => called == new
+					_ => False
+				},
+		)
+	made.functions
+		.take_first(count)
+		.map_with_index(|function, index| (function, index))
+		.keep_if(|(function, _)| calls_new(function))
+		.map(|(_, index)| index)
+}
+
+## An object literal js-x86's facts prove `Local`, read and written with
+## constant keys alone, is scalar replaced: no code allocates.
+expect {
+	src = [
+		"function area(w, h) { const r = { w: w, h: h, on: true }; r.h += 1; r.w++;",
+		"if (r.on) return r.w * r.h; return 0; }",
+		"let t = 0; for (let i = 0; i < 3; i++) t = t + area(i, 2); console.log(t);",
+	]
+	allocating_codes(Str.join_with(src, " ")) == []
+}
+
+## An object whose identity is asked (`===`) is allocated, though its facts
+## have it `Local`.
+expect {
+	src = "function f(n) { const a = { v: n }; const b = a; if (a === b) return a.v; return 0; } console.log(f(2));"
+	allocating_codes(src) == [0]
+}
+
+## An object stored into an array on one branch escapes, so it is
+## allocated on both.
+expect {
+	src = [
+		"const kept = [];",
+		"function f(i) { const o = { v: i }; if (i > 1) kept.push(o); return o.v; }",
+		"let t = 0; for (let i = 0; i < 3; i++) t = t + f(i); console.log(t, kept.length);",
+	]
+	allocating_codes(Str.join_with(src, " ")) == [0]
 }
