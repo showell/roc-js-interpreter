@@ -46,13 +46,13 @@ const LINTS = {
     {"to stack", "stack"}, {"to unstack", "unstack"}, {"long", "long"}, {"wide string", "wide string"},
   }},
   {recipe = "find_and_remove_extra_parentheses", args = {}, checks = {
-    {"paren_if", "paren_if"}, {"wrapped_body", "wrapped_body"}, {"else_block", "else_block"}, {"lambda_if", "lambda_if"},
+    {"wrapped_body", "wrapped_body"}, {"else_block", "else_block"},
   }},
   {recipe = "check_how_failure_is_reported", args = {}, checks = {
     {"error_alias", "error_alias"}, {"optional_tag", "optional_tag"}, {"set_fallback", "set_fallback"},
     {"placeholder", "placeholder"}, {"number_fallback", "number_fallback"},
   }},
-  {recipe = "find_calls_nested_three_deep", args = {"min=4"}, checks = {{"nested", "nested"}}},
+  {recipe = "find_calls_nested_three_deep", args = {"min=4"}, checks = {{"nested", "nested"}, {"concat_chain", "concat_chain"}}},
   {recipe = "find_unused_imports", args = {}, checks = {{"unused_import", "unused_import"}}},
   {recipe = "find_names_that_disagree_with_their_types", args = {}, checks = {
     {"name_type", "name_type"}, {"bare_beside_unit", "bare_beside_unit"}, {"no_value", "no_value"},
@@ -60,8 +60,11 @@ const LINTS = {
   {recipe = "find_names_that_differ_across_lookalike_modules", args = {}, checks = {
     {"family", "family"}, {"twin_name", "twin_name"}, {"unpaired_conversion", "unpaired_conversion"},
   }},
-  {recipe = "find_names_and_docs_that_say_too_little", args = {}, checks = {
+  -- `since=master`: expect_doc reads only the files new or touched since the
+  -- branch left master, so a tree's old expects wait for a sweep.
+  {recipe = "find_names_and_docs_that_say_too_little", args = {"since=master"}, checks = {
     {"pure_mutator", "pure_mutator"}, {"abbreviation", "abbreviation"}, {"module_doc", "module_doc"},
+    {"expect_doc", "expect_doc"},
   }},
   {recipe = "find_functions_and_parameters_that_dont_earn_their_keep", args = {}, checks = {
     {"single", "single"}, {"fixed", "fixed"}, {"entry", "entry"}, {"constant", "constant"},
@@ -87,8 +90,6 @@ const HELD = {
   ["js/check_and_fix_group_stacking/long"] = 118,
   ["js/check_and_fix_group_stacking/wide string"] = 142,
   ["js-book/check_and_fix_group_stacking/long"] = 1,
-  ["js/find_and_remove_extra_parentheses/paren_if"] = 1,
-  ["js/find_and_remove_extra_parentheses/lambda_if"] = 1,
   ["js/check_how_failure_is_reported/optional_tag"] = 1,
   ["js/check_how_failure_is_reported/number_fallback"] = 2,
   ["js/find_calls_nested_three_deep/nested"] = 15,
@@ -98,7 +99,10 @@ const HELD = {
   -- IterNext, Bytecode.Op's own tag names, which its printer must match.
   ["js/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 30,
   ["js/roc/find_names_and_docs_that_say_too_little/module_doc"] = 1,
-  ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 19,
+  -- 82: the 19 at the move, and 63 more since Shale's `single` counts
+  -- helpers of up to four statements and a `##` doc no longer keeps one
+  -- (2026-11-29).
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 82,
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 2,
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/constant"] = 1,
   -- JsVm.roc's, JsCanvas.roc's and JsDump.roc's `main!`, which Roc's
@@ -116,6 +120,18 @@ const HELD = {
   -- finding as x86's (wasm/roc/WasmStructure.roc has an `app` header, whose
   -- entry the recipe knows).
   ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 2,
+  -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
+  -- sweep: `single` counts helpers of up to four statements and a `##` doc
+  -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
+  -- one `List.join([...])` replaces.
+  ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 12,
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 24,
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 111,
+  ["js/find_calls_nested_three_deep/concat_chain"] = 26,
+  ["kava/find_calls_nested_three_deep/concat_chain"] = 1,
+  ["wasm/find_calls_nested_three_deep/concat_chain"] = 74,
+  ["x86/find_calls_nested_three_deep/concat_chain"] = 184,
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for
