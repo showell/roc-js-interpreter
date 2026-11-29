@@ -738,13 +738,13 @@ KavaTyping :: [].{
 		}
 
 	## Whether a value fits a typed place: its own type's, or a place its
-	## type widens to exactly (`widened`).
+	## type widens to exactly (`meeting_type`).
 	is_fit : KavaTyping.Known, KavaTypes.Shape -> Bool
 	is_fit = |known, scalar| match known {
-		Declared(found) => found == scalar or KavaTyping.widened(found, scalar) == Ok(scalar)
+		Declared(found) => found == scalar or KavaTyping.meeting_type(found, scalar) == Ok(scalar)
 		Plain(found) => {
 			is_own = found == scalar and !KavaTyping.is_changeable(found)
-			is_own or KavaTyping.widened(found, scalar) == Ok(scalar)
+			is_own or KavaTyping.meeting_type(found, scalar) == Ok(scalar)
 		}
 		_ => False
 	}
@@ -755,8 +755,8 @@ KavaTyping :: [].{
 	## since past 2^53 a double rounds it. (The campfire port typed its loop
 	## counters `number` to dodge a `toNumber` at every use:
 	## canvas/campfire/FRICTION.md.)
-	widened : KavaTypes.Shape, KavaTypes.Shape -> Try(KavaTypes.Shape, [Apart])
-	widened = |one, other| match (one, other) {
+	meeting_type : KavaTypes.Shape, KavaTypes.Shape -> Try(KavaTypes.Shape, [Apart])
+	meeting_type = |one, other| match (one, other) {
 		(Whole32, Whole64) => Ok(Whole64)
 		(Whole64, Whole32) => Ok(Whole64)
 		(Whole32, Number) => Ok(Number)
@@ -2390,7 +2390,7 @@ KavaTyping :: [].{
 		# The operands' one type, each literal side given it.
 		operands = match (KavaTyping.shape_of(left_known), KavaTyping.shape_of(right_known)) {
 			(Shaped(one, one_declared), Shaped(other, other_declared)) =>
-				match KavaTyping.widened(one, other) {
+				match KavaTyping.meeting_type(one, other) {
 					Ok(met) => Settled(met, one_declared or other_declared, after_right)
 					Err(Apart) if one == other => Settled(
 						one,
@@ -3543,7 +3543,7 @@ KavaTyping :: [].{
 
 	## A call of `Math`'s: of numbers, a `number`. `min`, `max`, `abs` and
 	## the roundings (`floor`, `ceil`, `round`, `trunc`) of integers keep
-	## their type, the operands met as an operator's are (`widened`), each
+	## their type, the operands met as an operator's are (`meeting_type`), each
 	## literal held to it; an i32's `abs` traps at -2^31, as `-x` does (an
 	## i64's range is symmetric, so its `abs` never does). The campfire port
 	## clamped and rounded its i32s through `Math` (canvas/campfire/FRICTION.md).
@@ -3586,7 +3586,7 @@ KavaTyping :: [].{
 							$met = Ok(found)
 						}
 						(Ok(found), Ok(before)) =>
-							match KavaTyping.widened(before, found) {
+							match KavaTyping.meeting_type(before, found) {
 								Ok(wider) => {
 									$met = Ok(wider)
 								}
