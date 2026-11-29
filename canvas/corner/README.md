@@ -95,8 +95,9 @@ after it, so changing a time or moving a runner in the story keeps the
 play whole.
 
 The story is a function, `story()`, rather than a top-level value. A
-top-level `var` would run before the `var`s further down the file (the
-colours, the sizes) are set, while a function declaration is hoisted.
+top-level `let` would be set before the `let`s and `const`s further down
+the file (the colours, the sizes), which JavaScript refuses to read
+before they are set, while a function declaration is hoisted.
 `frame` calls `story()` once, when everything is set, and keeps what it
 gives.
 
@@ -117,8 +118,10 @@ crisp; the core decides what shows when, so `check.mjs` can hold it. The
 stinger's bands and ball and the analyst's pen are polygons in `frame`, on
 a layer above the fade and on the grass under the players.
 
-**Shared code.** Below the story come sections copied byte for byte from
-`campfire.js`, each headed with the lines it came from: Vec3 and Quat, the
+**Shared code.** Below the story come sections copied from `campfire.js`,
+each headed with the lines it came from and written in the JS subset
+(`let` and `const`, no `new Array(n)`, `imul` written out, KavaScript's
+math): Vec3 and Quat, the
 Room primitives and easing curves, the eased window, the two-bone IK, the
 seeded hash, the camera's frame, the tone curve, the meshes, the face
 painting (`clip_near`, `emit_polygon`, `rotate_into`, `emit_draw`,
