@@ -107,7 +107,7 @@ OwnedLowering :: [].{
 	## How an instruction touching an owned slot is lowered: whole here
 	## (`Lowered`), as the lowering lowers it with statements of its own
 	## before (`Before`), or as the lowering lowers it (`Plain`).
-	Way : [
+	Treatment : [
 		Lowered(LoweringBasics.Lowered),
 		Before(List(Assembly.Statement)),
 		Plain,
@@ -118,7 +118,7 @@ OwnedLowering :: [].{
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try(OwnedLowering.Way, [Refused(Str)])
+	} -> Try(OwnedLowering.Treatment, [Refused(Str)])
 	lowering_way = |site, { instruction, state }| {
 		owned = site.context.owned
 		if owned.slots.is_empty() and owned.appends.is_empty() {

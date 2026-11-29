@@ -1061,7 +1061,7 @@ bounds_remark = |{ at, check, outcome }| {
 	count: Uncounted,
 }
 
-# A range test a loop's `i < a.length` proved away, counted.
+## A range test a loop's `i < a.length` proved away, counted.
 expect {
 	remark = {
 		..bounds_remark({
@@ -1075,7 +1075,7 @@ expect {
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
-# A range test kept: nothing proved it, not yet counted.
+## A range test kept: nothing proved it, not yet counted.
 expect {
 	remark = bounds_remark({
 		at: 21,
@@ -1086,7 +1086,7 @@ expect {
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
-# An inlining refused by its growth cap, a function's whole place, no line.
+## An inlining refused by its growth cap, a function's whole place, no line.
 expect {
 	remark = {
 		place: {
@@ -1110,8 +1110,8 @@ expect {
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
-# A field kept out of a loop in an inlined body, and a frame place's
-# dropped store, round trip.
+## A field kept out of a loop in an inlined body, and a frame place's
+## dropped store, round trip.
 expect {
 	kept = {
 		place: {
@@ -1151,7 +1151,7 @@ expect {
 		and [kept, dropped].all(|remark| Remarks.remark_of(Remarks.line_of(remark)) == Ok(remark))
 }
 
-# A golden is sorted by function, then place (the whole first), then pass.
+## A golden is sorted by function, then place (the whole first), then pass.
 expect {
 	whole = {
 		place: {
@@ -1195,7 +1195,7 @@ expect {
 		)
 }
 
-# Every tag's word is its own and reads back as it.
+## Every tag's word is its own and reads back as it.
 expect {
 	words_round_trip(all_passes, pass_word)
 		and words_round_trip(all_checks, check_word)
@@ -1208,7 +1208,7 @@ expect {
 		and outcome_words_round_trip(owned_words)
 }
 
-# An owned key's copy at an index write round trips.
+## An owned key's copy at an index write round trips.
 expect {
 	remark = {
 		place: {
@@ -1226,11 +1226,11 @@ expect {
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 
-# The labels are the counter's.
+## The labels are the counter's.
 expect Remarks.instruction_label(16, 76) == "code_16_76" and Remarks.function_label(16) == "code_16"
 
-# A line that isn't a remark is refused: a field short, a tag unknown, a
-# tag of another pass, a bad label, an applied with no how.
+## A line that isn't a remark is refused: a field short, a tag unknown, a
+## tag of another pass, a bad label, an applied with no how.
 expect {
 	refused = [
 		"bounds code_3_17 4:12 direct in-range applied:by-proof saved=3 budget=-",
