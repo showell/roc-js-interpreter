@@ -41,12 +41,31 @@ function paint(polys) {
 	g.globalAlpha = 1;
 }
 
+// The announcer: from the moment the ball is in the net, GOAL grows one L
+// at a time, the way a Spanish-language commentator holds the note, then
+// takes its "!" and fades before the play loops.
+var goal = document.getElementById("goal");
+var GOAL_LS = 20;
+var GOAL_GROW = 2.2;
+function announce(t) {
+	var s = play();
+	var since = (t % s.loop) - s.goal_at;
+	if (since < 0) { goal.style.opacity = 0; return; }
+	var ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / GOAL_GROW * (GOAL_LS - 1)));
+	var text = "GOA" + "L".repeat(ls) + (since >= GOAL_GROW ? "!" : "");
+	if (goal.textContent !== text) goal.textContent = text;
+	var left = s.loop - 0.6 - (since + s.goal_at);
+	goal.style.opacity = Math.max(0, Math.min(1, since / 0.1, left / 0.5));
+	goal.style.transform = "scale(" + (1 + 0.04 * Math.sin(since * 18)) + ")";
+}
+
 function tick(now) {
 	if (last !== null && !paused) clock += Math.min(0.1, (now - last) / 1000);
 	last = now;
 	var started = performance.now();
 	var polys = frame(clock, canvas.width, canvas.height);
 	paint(polys);
+	announce(clock);
 	average_ms = 0.9 * average_ms + 0.1 * (performance.now() - started);
 	info.textContent = polys.length + " polygons, " + average_ms.toFixed(1) + " ms a frame, t " + clock.toFixed(1) + " s" + (paused ? " (paused)" : "");
 	requestAnimationFrame(tick);

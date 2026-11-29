@@ -9,12 +9,14 @@
 	html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
 	#scene { display: block; width: 100%; height: 100%; }
 	#info { position: fixed; left: 12px; bottom: 10px; opacity: 0.8; pointer-events: none; text-shadow: 0 1px 2px #000; }
+	#goal { position: fixed; left: 0; right: 0; top: 6%; text-align: center; pointer-events: none; font: italic 900 clamp(28px, 7vw, 96px)/1 Impact, "Arial Black", system-ui, sans-serif; letter-spacing: 0.02em; color: #ffd21f; -webkit-text-stroke: 2px #7a0c0c; text-shadow: 0 4px 0 #7a0c0c, 0 8px 24px rgba(0,0,0,0.6); white-space: nowrap; overflow: hidden; opacity: 0; }
 	#title { position: fixed; left: 12px; top: 10px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
 <div id="title">A corner kick, headed in. Space or a click pauses.</div>
+<div id="goal"></div>
 <div id="info"></div>
 <script src="corner.js"></script>
 <script src="driver.js"></script>
