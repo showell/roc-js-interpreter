@@ -158,6 +158,114 @@ KavaRules :: [].{
 		Ok({})
 	}
 
+	## A top-level read of a function (its call, or its name handed on)
+	## refused when it comes before a top-level `const` that the function
+	## reads, directly or through the functions it calls: JavaScript throws
+	## there (general policy). Names are matched by spelling, a function's
+	## own bindings (its parameters and locals) taken out of what it reads,
+	## and the calls followed through `functions`, the declared functions'
+	## bodies the reader recorded.
+	early_calls_held : KavaState.State -> Try({}, Lexer.Fault)
+	early_calls_held = |reader| {
+		is_inside = |index, stretch| index >= stretch.first and index < stretch.past
+		is_top = |index| !reader.bodies.any(|stretch| is_inside(index, stretch))
+		# A function's own body starts where it does, so it is held to the others.
+		is_around = |at, stretch| stretch.first < at and at < stretch.past
+		is_nested = |declared| reader.bodies.any(|stretch| is_around(declared.first, stretch))
+		top_functions = reader.functions.keep_if(|declared| !is_nested(declared))
+		# Each top-level function's own reads: the names read in its body
+		# that neither it nor a function inside it binds.
+		own_reads = top_functions.map(
+			|declared| {
+				is_its_name = |met| {
+					is_before = met.index < declared.first
+					met.role == Bound and met.name == declared.name and is_before
+				}
+				named_at = reader.uses.keep_if(is_its_name).last()
+				from = match named_at {
+					Ok(met) => met.index + 1
+					Err(ListWasEmpty) => declared.first
+				}
+				inside = reader.uses.keep_if(|met| met.index >= from and met.index < declared.past)
+				bound = inside.keep_if(|met| met.role == Bound).map(|met| met.name)
+				read = inside
+					.keep_if(|met| met.role == Read or met.role == Shorthand)
+					.map(|met| met.name)
+					.keep_if(|name| !bound.contains(name))
+				(declared.name, read)
+			},
+		)
+		function_names = own_reads.map(|(name, _)| name)
+		# What each reads through its calls too, grown until nothing is added.
+		size_of = |pairs| {
+			var $total = 0
+			for (_, read) in pairs {
+				$total = $total + read.len()
+			}
+			$total
+		}
+		var $reads = own_reads
+		var $growing = True
+		while $growing {
+			before = size_of($reads)
+			var $next = []
+			for (name, read) in $reads {
+				var $all = read
+				for callee in read {
+					for (other, other_read) in $reads {
+						if other == callee {
+							for each in other_read {
+								if !$all.contains(each) {
+									$all = $all.append(each)
+								}
+							}
+						}
+					}
+				}
+				$next = $next.append((name, $all))
+			}
+			$reads = $next
+			# A pass that adds nothing ends it.
+			$growing = size_of($reads) > before
+		}
+		grown = $reads
+		is_top_constant = |met| {
+			is_constant = reader.constants.contains(met.index)
+			met.role == Bound and is_constant and is_top(met.index)
+		}
+		constants = reader.uses.keep_if(is_top_constant)
+		for met in reader.uses {
+			if met.role == Read and is_top(met.index) and function_names.contains(met.name) {
+				reads = match grown.find_first(|(name, _)| name == met.name) {
+					Ok((_, read)) => read
+					Err(NotFound) => []
+				}
+				is_later_read = |constant| {
+					constant.index > met.index and reads.contains(constant.name)
+				}
+				later = constants.find_first(is_later_read)
+				match later {
+					Ok(constant) => {
+						named = "`${met.name}`"
+						place = "line ${constant.line.to_str()}"
+						why = Str.join_with(
+							[
+								"${named} reads `${constant.name}`, ",
+								"which is declared at ${place}; ",
+								"JavaScript throws if it's read before then: ",
+								"move the declaration above this call",
+							],
+							"",
+						)
+						return Err(KavaRules.fault_at(met, why))
+					}
+					Err(NotFound) => {}
+				}
+			}
+		}
+		Ok({})
+	}
+
 	## A checked build's reads of each handed-over name, each through
 	## `$kava_live`, and its hand-over at each token of `moved`.
 	live_reads : KavaState.State, List(U64) -> List(Edits.Edit)
