@@ -52,7 +52,10 @@
 -- kava is built on the dev backend by tools/roc_build.shale (the prelude's
 -- built_roc), as kava/kava.shale builds it, and valgrind runs it niced
 -- under the box's heavy lock (x86/heavy_lock.shale, one slot; under
--- check.shale, which holds it, it goes on under its holder's).
+-- check.shale, which holds it, it goes on under its holder's). A run writes
+-- its programs and valgrind's logs to a folder of its own under
+-- gen/kava/<checkout>/compile/, run-<pid>-<start>, so two runs from one
+-- checkout never share one; a passing run removes it, a failing one keeps it.
 
 use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
@@ -253,7 +256,11 @@ function main()
   local given = arg("exe", "")
   local exe = given == "" and built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev") or real(given)
   local held = heavy_lock(WHO)
-  local dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/compile"
+  -- The lock has two slots, so two runs from one checkout can go at once:
+  -- each writes under a folder of its own, named by its pid and start, and
+  -- removes it at the end (a failed run's stays, to be read).
+  local me = heavy_self()
+  local dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/compile/run-" .. me.pid .. "-" .. me.start
   mkdir(dir)
   local empty = counted(exe, "empty", "", dir .. "/empty.log")
   if has_key(empty, "refused") then fail(WHO .. ": kava refuses the empty program: " .. empty.refused) end
@@ -270,7 +277,8 @@ function main()
   heavy_unlock(held)
   local known = board.known > 0 and (", " .. board.known .. " of them KNOWN failures held") or ""
   print("kava compile scaling: " .. board.held .. " of " .. #names .. " kernels hold" .. known)
-  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #names .. " kernels fail") end
+  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #names .. " kernels fail; its programs and logs are in " .. dir) end
+  remove_tree(dir)
 end
 
 main()
