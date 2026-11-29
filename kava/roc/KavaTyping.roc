@@ -1259,12 +1259,13 @@ KavaTyping :: [].{
 			KavaTyping.free_type(walk, value).0,
 			{
 				at,
-				why: Str.concat(
-					Str.concat(
+				why: Str.join_with(
+					[
 						"`throw` is refused in typed KavaScript, since a typed program catches ",
 						"nothing: return a value that says what went wrong, ",
-					),
-					"or let a trap stop the program",
+						"or let a trap stop the program",
+					],
+					"",
 				),
 			},
 		)
@@ -4227,10 +4228,17 @@ KavaTyping :: [].{
 		index = KavaTyping.index_at(reader, trap.at)
 		here = KavaState.token_at(reader, index)
 		named = KavaTyping.name_of(trap.scalar)
-		place = KavaChecks.string_literal("${reader.file}, line ${here.line.to_str()}")
-		said = |first, last| KavaChecks.string_literal(
-			KavaState.one_line(reader, { first, past: last + 1 }),
-		)
+		placed = |at| {
+			token = KavaState.token_at(reader, at)
+			column = token.column.to_str()
+			line = token.line.to_str()
+			KavaChecks.string_literal("${reader.file}, line ${line}, column ${column}")
+		}
+		place = placed(index)
+		# The operator alone and its place, never the operation's text, whose
+		# size grows with the expression (compile/long_expression.kava).
+		said = |operator, at| "${KavaChecks.string_literal("`${operator}`")}, ${placed(at)}"
+		spoken = KavaState.one_line(reader, { first: index, past: index + 1 })
 		span = |first, last| {
 			start = KavaState.token_at(reader, first).start
 			end = KavaState.token_at(reader, last).end
@@ -4246,7 +4254,7 @@ KavaTyping :: [].{
 				whole = span(first, last)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(first, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said(spoken, index)})"),
 				]
 			}
 			Remainder => {
@@ -4260,7 +4268,7 @@ KavaTyping :: [].{
 						end: here.end,
 						text: ",",
 					}),
-					Close(whole.end, whole.size, ", ${said(first, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("%", index)})"),
 				]
 			}
 			Negated => {
@@ -4268,7 +4276,7 @@ KavaTyping :: [].{
 				whole = span(index, last)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(index, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("-", index)})"),
 				]
 			}
 			Compound(operator_text) => {
@@ -4307,23 +4315,28 @@ KavaTyping :: [].{
 						end: operator_token.end,
 						text: opened,
 					}),
-					Close(whole.end, whole.size, "), ${said(index, last)}, ${place})"),
+					Close(whole.end, whole.size, "), ${said(operator_text, operator_index)})"),
 				]
 			}
 			Stepped(step, fixity) => {
 				# `x++` or `r.n++` from its target to its operator; `++x` from its
 				# operator to its target's end.
-				(name_first, name_past, last) = match fixity {
+				(name_first, name_past, last, step_index) = match fixity {
 					Postfix => {
 						operator_index = KavaTyping.first_punct(
 							reader,
 							{ index, puncts: ["++", "--"] },
 						)
-						(index, operator_index, operator_index)
+						(index, operator_index, operator_index, operator_index)
 					}
 					Prefix => {
 						target_end = KavaTyping.right_end(reader, { index, precedence: 14 })
-						(index + 1, target_end + 1, target_end)
+						(
+							index + 1,
+							target_end + 1,
+							target_end,
+							index,
+						)
 					}
 				}
 				name = KavaState.one_line(reader, { first: name_first, past: name_past })
@@ -4338,7 +4351,8 @@ KavaTyping :: [].{
 				} else {
 					"+"
 				}
-				stepped_call = "$kava_${named}(${name} ${sign} 1, ${said(index, last)}, ${place})"
+				stepped = "${sign}${sign}"
+				stepped_call = "$kava_${named}(${name} ${sign} 1, ${said(stepped, step_index)})"
 				written = "${name} = ${stepped_call}"
 				text = match fixity {
 					Postfix => "(${written}, ${name} ${back} 1)"
@@ -4355,7 +4369,7 @@ KavaTyping :: [].{
 						end: here.end,
 						text: "$kava_div_${named}",
 					}),
-					Close(closed.start, 0, ", ${said(index, close_index)}, ${place}"),
+					Close(closed.start, 0, ", ${said("divTrunc", index)}"),
 				]
 			}
 			Converted(target) => {
@@ -4383,7 +4397,7 @@ KavaTyping :: [].{
 				whole = span(index - 3, close_index)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(index - 3, close_index)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("Math.abs", index - 3)})"),
 				]
 			}
 			Indexed => {
@@ -4402,7 +4416,7 @@ KavaTyping :: [].{
 					Swap({
 						start: closed.start,
 						end: closed.end,
-						text: "), ${said(first, close_index)}, ${place})",
+						text: "), ${said("[]", index)})",
 					}),
 				]
 			}

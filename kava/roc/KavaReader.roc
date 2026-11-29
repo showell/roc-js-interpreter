@@ -505,8 +505,10 @@ KavaReader :: [].{
 			bound = KavaReader.binding($reader)?
 			$reader = match kind {
 				Const => {
-					names = KavaReader.bound_names(bound, uses_before)
-					{ ..bound, constants: List.concat(bound.constants, names) }
+					is_bound = |met| met.role == Bound
+					bound_here = bound.uses.drop_first(uses_before).keep_if(is_bound)
+					binding_at = bound_here.map(|met| met.index)
+					{ ..bound, constants: List.concat(bound.constants, binding_at) }
 				}
 				Let => bound
 			}

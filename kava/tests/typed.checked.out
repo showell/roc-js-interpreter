@@ -1,3 +1,3 @@
 55 3 -3 2.5 kava x3 true
-kava: i32 overflow: total += i (typed.kava, line 8)
+kava: i32 overflow: `+=` (typed.kava, line 8, column 43)
 [exit 1]

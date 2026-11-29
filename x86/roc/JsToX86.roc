@@ -826,7 +826,10 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		Divided => Divided
 		Converted(_) => Converted
 		Kept => Kept
-		_ => Arithmetic
+		Indexed => Indexed
+		# Each kind named: a new one of kava's is a compile error here, never
+		# lowered as another.
+		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
 	}
 	scalar = if trap.scalar == Whole32 {
 		Whole32

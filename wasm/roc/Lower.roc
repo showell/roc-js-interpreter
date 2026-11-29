@@ -76,6 +76,8 @@ import Printing
 import Strings
 import Structure
 import Wasm
+import kava.KavaTypes
+import kava.KavaTyping
 import x86.Facts
 import x86.LoweringBasics
 
@@ -94,14 +96,18 @@ Lower :: [].{
 				return Err("${fault.why} (${place})")
 			}
 		}
-		Lower.tree_module(tree, LoweringBasics.unannotated)
+		Lower.tree_module(tree, { proved: LoweringBasics.unannotated, signatures: Dict.empty() })
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
 	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
 	## says why it has none.
-	tree_module : Ast.Program, LoweringBasics.Proved -> Try(Wasm.Module, Str)
-	tree_module = |tree, proved| {
+	tree_module : Ast.Program,
+	{
+		proved : LoweringBasics.Proved,
+		signatures : Dict(Ast.Where, KavaTyping.Signature),
+	} -> Try(Wasm.Module, Str)
+	tree_module = |tree, { proved, signatures }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -111,7 +117,7 @@ Lower :: [].{
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
 		match Kinds.analysis_of(program, proved) {
-			Ok(analysis) => program_module(analysis)
+			Ok(analysis) => program_module(analysis, typed_signatures(analysis.program, signatures))
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -408,8 +414,8 @@ item_set = |items, { index, replacement }|
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
 ## exported as `_start` too, the name a WASI host calls.
-program_module : Facts.Analysis -> Try(Wasm.Module, Str)
-program_module = |analysis| {
+program_module : Facts.Analysis, List(Typed) -> Try(Wasm.Module, Str)
+program_module = |analysis, code_types| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(program_texts(program))
@@ -435,7 +441,7 @@ program_module = |analysis| {
 		replaceable_sites: replaceable_sites(analysis),
 	}
 	top_constants = top_constants_of(program, unknown)
-	gathered = signatures_of(program, { ..unknown, top_constants })?
+	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
 		|each| {
@@ -719,6 +725,189 @@ found_hints = |context, { states, earlier_hints }| {
 					Err(_) => {}
 				}
 			_ => {}
+		}
+	}
+	$found
+}
+
+## A code's parameters' and result's kinds as kava's types prove them, by
+## its code's index: `Untyped` where a type has no kind here (a class's
+## instance) or the code has no signature.
+Typed : { parameters : List([Typed(Kind), Untyped]), result : [Typed(Kind), Untyped] }
+
+## Each code's kinds from kava's signatures (KavaTyping.Proved's
+## `signatures`, by each function's definition, which the `MakeClosure`
+## that makes its code carries).
+typed_signatures : Bytecode.Program, Dict(Ast.Where, KavaTyping.Signature) -> List(Typed)
+typed_signatures = |program, signatures| {
+	var $places = Dict.empty()
+	for code in program.codes {
+		for instruction in code.ops {
+			match instruction {
+				MakeClosure({ code: made, definition, .. }) => {
+					$places = $places.insert(made, definition.unbox().at)
+				}
+				_ => {}
+			}
+		}
+	}
+	program.codes.map_with_index(
+		|code, index| {
+			count = parameter_count(code)
+			untyped = { parameters: List.repeat(Untyped, count), result: Untyped }
+			match $places.get(index) {
+				Ok(at) =>
+					match signatures.get(at) {
+						Ok(signature) if signature.parameters.len() == count => {
+							parameters: signature.parameters.map(
+								|parameter| proof_kind(parameter.proof),
+							),
+							result: proof_kind(signature.result),
+						}
+						_ => untyped
+					}
+				Err(_) => untyped
+			}
+		},
+	)
+}
+
+## The kind of a value of a proved type.
+proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
+proof_kind = |proof| match proof {
+	Proved(shape) =>
+		match shape_field(shape) {
+			Ok(Number) => Typed(Number)
+			Ok(Text) => Typed(Text)
+			Ok(Boolean) => Typed(Boolean)
+			Ok(Array(items)) => Typed(Array(items))
+			Ok(Object(fields)) => Typed(Object(fields))
+			Err(Untyped) => Untyped
+		}
+	Unknown => Untyped
+}
+
+## A type as an object's field holds it (Objects.roc): every number type a
+## number, a record its fields in its type's order.
+shape_field : KavaTypes.Shape -> Try(Objects.Field, [Untyped])
+shape_field = |shape| match shape {
+	Number | Whole32 | Whole64 => Ok(Number)
+	Text => Ok(Text)
+	Boolean => Ok(Boolean)
+	Items(item) => Ok(Array(Objects.mark_of(shape_field(item)?)))
+	Record(fields) => {
+		var $shape = ""
+		for (key, field) in fields {
+			$shape = Objects.shape_with($shape, { key, field: shape_field(field)? })
+		}
+		Ok(Object($shape))
+	}
+	_ => Err(Untyped)
+}
+
+## The signatures with each kind kava's types prove in place of the one
+## gathered.
+typed_over : List(Signature), List(Typed) -> List(Signature)
+typed_over = |signatures, code_types|
+	signatures.map_with_index(
+		|signature, index|
+			match code_types.get(index) {
+				Ok(types) => {
+					parameters: signature.parameters.map_with_index(
+						|kind, slot|
+							match types.parameters.get(slot) {
+								Ok(Typed(proved)) => proved
+								_ => kind
+							},
+					),
+					result: match types.result {
+						Typed(proved) => proved
+						Untyped => signature.result
+					},
+				}
+				Err(_) => signature
+			},
+	)
+
+## The hints an empty literal's site takes from the typed place its value
+## reaches (a return or a call's argument): each pending mark in `found`
+## put as the mark `wanted` has there. A literal's type is its consumer's.
+consumer_hints : Kind, Kind -> List(Hint)
+consumer_hints = |found, wanted| match (found, wanted) {
+	(Array(had), Array(typed)) => mark_hints(had, typed)
+	(Object(had), Object(typed)) => shape_hints(had, typed)
+	_ => []
+}
+
+mark_hints : Str, Str -> List(Hint)
+mark_hints = |had, typed|
+	if had.starts_with("?") {
+		[{ site: had, mark: typed }]
+	} else {
+		match (Objects.field_of_mark(had), Objects.field_of_mark(typed)) {
+			(Array(inner), Array(typed_inner)) => mark_hints(inner, typed_inner)
+			(Object(inner), Object(typed_inner)) => shape_hints(inner, typed_inner)
+			_ => []
+		}
+	}
+
+shape_hints : Str, Str -> List(Hint)
+shape_hints = |had, typed| {
+	wanted = Objects.fields_of(typed)
+	Objects.fields_of(had).join_map(
+		|{ key, field }|
+			match wanted.find_first(|each| each.key == key) {
+				Ok(typed_field) => {
+					wanted_mark = Objects.mark_of(typed_field.field)
+					mark_hints(Objects.mark_of(field), wanted_mark)
+				}
+				Err(_) => []
+			},
+	)
+}
+
+## The hints a code's returns and calls give its empty literals, from the
+## typed signatures (`consumer_hints`), added to those found where their
+## sites have none.
+typed_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
+typed_hints = |context, { states, earlier_hints }| {
+	var $found = earlier_hints
+	for at in 0..<states.len() {
+		given = match (item_at(states, at), item_at(context.code.ops, at)) {
+			(Seen(state), Return) if !context.is_main =>
+				match state.kinds.last() {
+					Ok(kind) => consumer_hints(kind, context.signature.result)
+					Err(_) => []
+				}
+			(Seen(state), Call({ count, .. })) => {
+				size = state.kinds.len()
+				match state.kinds.get(size - 1 - count) {
+					Ok(Function(callee)) =>
+						match context.signatures.get(callee) {
+							Ok(signature) =>
+								state.kinds.drop_first(size - count).map_with_index(
+									|
+										kind,
+										place,
+									| (kind, place),
+								).join_map(
+									|(kind, place)|
+										match signature.parameters.get(place) {
+											Ok(wanted) => consumer_hints(kind, wanted)
+											Err(_) => []
+										},
+								)
+							Err(_) => []
+						}
+					_ => []
+				}
+			}
+			_ => []
+		}
+		for hint in given {
+			if !$found.any(|each| each.site == hint.site) {
+				$found = $found.append(hint)
+			}
 		}
 	}
 	$found
@@ -1074,10 +1263,17 @@ integer_signatures = |program, { gathered, analysis, shared }|
 ## array literals (`found_hints`) are gathered beside them, an array's kind
 ## naming its literal's site while they are, so a kind stays the same from
 ## pass to pass as its literal's items are found.
-signatures_of : Bytecode.Program, Shared -> Try(Gathered, Str)
-signatures_of = |program, shared| {
-	first = program.codes.map(
-		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+signatures_of : Bytecode.Program,
+{
+	shared : Shared,
+	code_types : List(Typed),
+} -> Try(Gathered, Str)
+signatures_of = |program, { shared, code_types }| {
+	first = typed_over(
+		program.codes.map(
+			|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+		),
+		code_types,
 	)
 	var $signatures = first
 	var $hints = []
@@ -1104,9 +1300,15 @@ signatures_of = |program, shared| {
 								context,
 								{ index, states, earlier_finds: $found },
 							)?
-							$found_hints = found_hints(
+							$found_hints = typed_hints(
 								context,
-								{ states, earlier_hints: $found_hints },
+								{
+									states,
+									earlier_hints: found_hints(
+										context,
+										{ states, earlier_hints: $found_hints },
+									),
+								},
 							)
 						}
 						Err(_) => {}
@@ -1114,12 +1316,13 @@ signatures_of = |program, shared| {
 				Err(_) => {}
 			}
 		}
-		next = $found.map(
+		found = $found.map(
 			|each| {
 				parameters: each.parameters.map(|seen| seen_or_number(seen)),
 				result: seen_or_number(each.result),
 			},
 		)
+		next = typed_over(found, code_types)
 		if next == $signatures and $found_hints == $hints {
 			return Ok({ signatures: $signatures, hints: $hints })
 		}
@@ -4339,7 +4542,7 @@ allocating_codes = |src| {
 		program,
 		LoweringBasics.unannotated,
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
-	made = program_module(analysis) ?? crash "Lower.allocating_codes: a module"
+	made = program_module(analysis, []) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine

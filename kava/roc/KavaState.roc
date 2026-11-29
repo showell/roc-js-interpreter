@@ -71,7 +71,8 @@ KavaState :: [].{
 		strip_edits : List(Edits.Edit),
 		checked_edits : List(Edits.Edit),
 		uses : List(KavaState.Use),
-		constants : List(Str),
+		# Each `const`'s name, by the token that binds it.
+		constants : List(U64),
 		# The names `ghost let` and `ghost const` bind.
 		ghost_names : List(Str),
 		ghost_fields : List(Str),

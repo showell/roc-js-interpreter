@@ -1,3 +1,3 @@
 -2147483647
-kava: i32 overflow: -a (trap-negated.kava, line 4)
+kava: i32 overflow: `-` (trap-negated.kava, line 4, column 10)
 [exit 1]
