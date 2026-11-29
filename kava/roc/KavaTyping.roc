@@ -2150,7 +2150,10 @@ KavaTyping :: [].{
 			record = KavaTyping.name_of(Record(fields))
 			var $walk = walk
 			var $written = []
+			var $index = 0
 			for part in parts {
+				is_first = $index == 0
+				$index = $index + 1
 				$walk = match part {
 					Field(property) =>
 						match fields.find_first(|(field_name, _)| field_name == property.key) {
@@ -2175,10 +2178,18 @@ KavaTyping :: [].{
 								)
 							}
 						}
+					Spread(value, spread_at) if is_first => {
+						(spread, updated) = KavaTyping.record_updated(
+							$walk,
+							{ spread: value, fields, at: spread_at },
+						)
+						$written = List.concat($written, updated)
+						spread
+					}
 					Spread(value, spread_at) => {
 						why = Str.concat(
-							"a spread into an object of type `${record}` ",
-							"isn't proved yet: write each field out",
+							"a record update spreads one record first, then its new fields: ",
+							"write `{ ...a, f: v }`",
 						)
 						KavaTyping.with_refusal(
 							KavaTyping.free_type($walk, value).0,
@@ -2219,6 +2230,63 @@ KavaTyping :: [].{
 				)
 			}
 			($walk, KavaTyping.unknown("", "is an object written with no type"))
+		}
+	}
+
+	## A record update's spread, `{ ...a, f: v }` (LANGUAGE.md, "Record
+	## update"): `a` is exactly the record type the place wants, so the new
+	## record has every field, and the fields after it each hold their type.
+	## A field that can change (an array, a record, an instance) would be
+	## shared between the two records, so such a record is refused. Gives
+	## the fields the spread wrote. Motivated by the bank port's ids idiom,
+	## which wrote every field again to change one (kava/tests/bank/ids.kava).
+	record_updated : KavaTyping.Sweep,
+	{
+		spread : Ast.Expression,
+		fields : List((Str, KavaTypes.Shape)),
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, List(Str))
+	record_updated = |walk, { spread, fields, at }| {
+		(after, known) = KavaTyping.free_type(walk, spread)
+		record = Record(fields)
+		named = KavaTyping.name_of(record)
+		text = KavaTyping.text_of(spread)
+		names = fields.map(|(field_name, _)| field_name)
+		changeable = fields.find_first(|(_, field)| KavaTyping.is_changeable(field))
+		match (known, changeable) {
+			(Declared(found), Err(NotFound)) if found == record => (after, names)
+			(Declared(found), Ok((shared, _))) if found == record => {
+				why = Str.join_with(
+					[
+						"a record update of `${text}` would share its field `${shared}`,",
+						"which can change, between the two records:",
+						"build the new record's fields out",
+					],
+					" ",
+				)
+				(KavaTyping.with_refusal(after, { at, why }), names)
+			}
+			(Declared(found), _) => {
+				other = KavaTyping.name_of(found)
+				why = Str.join_with(
+					[
+						"a record update spreads a record of the type it makes:",
+						"`${text}` is ${other}, not ${named}:",
+						"spread a ${named}, or write each field out",
+					],
+					" ",
+				)
+				(KavaTyping.with_refusal(after, { at, why }), names)
+			}
+			(_, _) => {
+				place = "the record it updates"
+				said = match KavaTyping.fit_why(known, { text, place, scalar: record }) {
+					Ok({}) => "`${text}` isn't a ${named}"
+					Err(why) => why
+				}
+				why = "a record update spreads a record of the type it makes: ${said}"
+				(KavaTyping.with_refusal(after, { at, why }), names)
+			}
 		}
 	}
 
@@ -3333,7 +3401,7 @@ KavaTyping :: [].{
 						)
 					}
 					Declared(Keyed(key_type, value_type)) => {
-						return KavaTyping.map_method(
+						return KavaTyping.typed_map_call(
 							after,
 							{
 								key_type,
@@ -3346,7 +3414,7 @@ KavaTyping :: [].{
 						)
 					}
 					Declared(Members(item_type)) => {
-						return KavaTyping.set_method(
+						return KavaTyping.typed_set_call(
 							after,
 							{ item_type, method, arguments, text, at },
 						)
@@ -3559,7 +3627,7 @@ KavaTyping :: [].{
 	## array does: a typed program asks `has` first, or knows the key is
 	## there. `keys()` and `values()` are walked by `for...of` alone
 	## (`iterated_item`). Motivated by the bank port's accounts by name.
-	map_method : KavaTyping.Sweep,
+	typed_map_call : KavaTyping.Sweep,
 	{
 		key_type : KavaTypes.Shape,
 		value_type : KavaTypes.Shape,
@@ -3568,7 +3636,7 @@ KavaTyping :: [].{
 		text : Str,
 		at : Ast.Where,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
-	map_method = |
+	typed_map_call = |
 		walk,
 		{
 			key_type,
@@ -3632,7 +3700,7 @@ KavaTyping :: [].{
 	}
 
 	## A method of a typed Set: each item held to its type.
-	set_method : KavaTyping.Sweep,
+	typed_set_call : KavaTyping.Sweep,
 	{
 		item_type : KavaTypes.Shape,
 		method : Str,
@@ -3640,7 +3708,7 @@ KavaTyping :: [].{
 		text : Str,
 		at : Ast.Where,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
-	set_method = |walk, { item_type, method, arguments, text, at }| {
+	typed_set_call = |walk, { item_type, method, arguments, text, at }| {
 		set = KavaTyping.name_of(Members(item_type))
 		held = KavaTyping.each_held_to(
 			walk,

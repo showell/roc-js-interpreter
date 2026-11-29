@@ -1,0 +1,7 @@
+// refused: type: a record update spreads a record of the type it makes: `b` is { x: i64 }, not { x: i64, y: i64 }: spread a { x: i64, y: i64 }, or write each field out (line 6, column 16)
+// A record update spreads a record of the type it makes.
+type A = { x: i64, y: i64 };
+type B = { x: i64 };
+const b: B = { x: 1 };
+const a: A = { ...b, y: 2 };
+console.log(a);

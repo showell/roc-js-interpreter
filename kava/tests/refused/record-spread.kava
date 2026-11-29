@@ -1,4 +1,4 @@
-// refused: type: a spread into an object of type `{ a: number }` isn't proved yet: write each field out
+// refused: type: a record update spreads a record of the type it makes: `s` has no known type (it is an object written with no type), and the record it updates is { a: number }: annotate where `s` comes from as `{ a: number }` (line 3, column 28)
 const s = { a: 1 };
 const r: { a: number } = { ...s };
 console.log(r);
