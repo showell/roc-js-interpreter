@@ -1,0 +1,6 @@
+kava cost: sorted.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS ranked (sorted.kava, line 4): linearithmic(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 12288, 26624, 57344, 122880: ratio 2.17, 2.15, 2.14 a doubling; linearithmic allows at most 2.26
+kava cost: 1 of 1 claims hold
+[exit 0]

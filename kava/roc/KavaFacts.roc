@@ -5,13 +5,14 @@
 ## same Error a checked build does.
 ##
 ## A message's text is checked mode's (`KavaTyping.helpers`): `kava: i32
-## overflow: <what> (<file>, line <n>)`, `kava: i32 remainder by zero: ...`,
-## `kava: i64 division by zero: ...`, and a conversion's `kava: toI32 of
-## <value> traps: no i32 holds it (<file>, line <n>)`, whose value is only
-## known as the program runs, so it comes as the text before it and the
-## text after. `<what>` is the expression's own text on one line, the span
-## `KavaTyping.patches_of` wraps for the same trap (its twin: a change to
-## one span is a change to look at in the other).
+## overflow: `+` (<file>, line <n>, column <n>)`, `kava: i32 remainder by
+## zero: ...`, `kava: i64 division by zero: ...`, an item read's `kava: item
+## read outside the array: `[]` (<file>, line <n>, column <n>)`, and a
+## conversion's `kava: toI32 of <value> traps: no i32 holds it (<file>, line
+## <n>, column <n>)`, whose value is only known as the program runs, so it
+## comes as the text before it and the text after. The operator and its
+## place are the ones `KavaTyping.patches_of` names for the same trap (its
+## twin: a change to one is a change to look at in the other).
 import KavaState
 import KavaTyping
 
@@ -32,11 +33,19 @@ KavaFacts :: [].{
 	trap_messages : KavaState.State, KavaTyping.Trap -> KavaFacts.Trapped
 	trap_messages = |reader, trap| {
 		index = KavaTyping.index_at(reader, trap.at)
-		here = KavaState.token_at(reader, index)
 		named = KavaTyping.name_of(trap.scalar)
-		place = "${reader.file}, line ${here.line.to_str()}"
-		said = |first, last| KavaState.one_line(reader, { first, past: last + 1 })
-		message = |what, spoken| "kava: ${named} ${what}: ${spoken} (${place})"
+		placed = |at| {
+			token = KavaState.token_at(reader, at)
+			"${reader.file}, line ${token.line.to_str()}, column ${token.column.to_str()}"
+		}
+		place = placed(index)
+		# The operator alone, at its token: quoting the whole operation made a
+		# message's size grow with its expression (compile/long_expression.kava).
+		message_at = |what, { operator, at }| {
+			spoken = "`${operator}`"
+			"kava: ${named} ${what}: ${spoken} (${placed(at)})"
+		}
+		message = |what, operator| message_at(what, { operator, at: index })
 		blank = {
 			trap,
 			overflow: "",
@@ -46,46 +55,37 @@ KavaFacts :: [].{
 		}
 		match trap.kind {
 			Overflow => {
-				first = KavaTyping.left_start(reader, index)
-				last = KavaTyping.right_end(
-					reader,
-					{ index, precedence: KavaTyping.binary_precedence(here.kind) },
-				)
-				{ ..blank, overflow: message("overflow", said(first, last)) }
+				spoken = KavaState.one_line(reader, { first: index, past: index + 1 })
+				{ ..blank, overflow: message("overflow", spoken) }
 			}
-			Remainder => {
-				first = KavaTyping.left_start(reader, index)
-				last = KavaTyping.right_end(reader, { index, precedence: 12 })
-				{ ..blank, zero: message("remainder by zero", said(first, last)) }
-			}
-			Negated => {
-				last = KavaTyping.right_end(reader, { index, precedence: 14 })
-				{ ..blank, overflow: message("overflow", said(index, last)) }
-			}
+			Remainder => { ..blank, zero: message("remainder by zero", "%") }
+			Negated => { ..blank, overflow: message("overflow", "-") }
 			Compound(operator_text) => {
 				operator_index = KavaTyping.first_punct(reader, { index, puncts: [operator_text] })
-				last = KavaTyping.right_end(reader, { index: operator_index, precedence: 2 })
-				spoken = said(index, last)
+				spoken = { operator: operator_text, at: operator_index }
 				if operator_text == "%=" {
-					{ ..blank, zero: message("remainder by zero", spoken) }
+					{ ..blank, zero: message_at("remainder by zero", spoken) }
 				} else {
-					{ ..blank, overflow: message("overflow", spoken) }
+					{ ..blank, overflow: message_at("overflow", spoken) }
 				}
 			}
-			Stepped(_, fixity) => {
-				last = match fixity {
+			Stepped(step, fixity) => {
+				operator_index = match fixity {
 					Postfix => KavaTyping.first_punct(reader, { index, puncts: ["++", "--"] })
-					Prefix => KavaTyping.right_end(reader, { index, precedence: 14 })
+					Prefix => index
 				}
-				{ ..blank, overflow: message("overflow", said(index, last)) }
+				operator = if step == Increment {
+					"++"
+				} else {
+					"--"
+				}
+				{ ..blank, overflow: message_at("overflow", { operator, at: operator_index }) }
 			}
 			Divided => {
-				close_index = KavaState.past_closing(reader, index + 1) - 1
-				spoken = said(index, close_index)
 				{
 					..blank,
-					overflow: message("overflow", spoken),
-					zero: message("division by zero", spoken),
+					overflow: message("overflow", "divTrunc"),
+					zero: message("division by zero", "divTrunc"),
 				}
 			}
 			Converted(target) => {
@@ -103,8 +103,13 @@ KavaFacts :: [].{
 			}
 			Kept => blank
 			Absolute => {
-				close_index = KavaState.past_closing(reader, index) - 1
-				{ ..blank, overflow: message("overflow", said(index - 3, close_index)) }
+				absolute = { operator: "Math.abs", at: index - 3 }
+				{ ..blank, overflow: message_at("overflow", absolute) }
+			}
+			# Thrown as the read lands outside the array: `overflow` is the
+			# message past the range, as js-x86 reads it.
+			Indexed => {
+				{ ..blank, overflow: "kava: item read outside the array: `[]` (${place})" }
 			}
 		}
 	}

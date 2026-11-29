@@ -1,3 +1,3 @@
 5
-kava: i32 overflow: Math.abs(x) (absolute.kava, line 6)
+kava: i32 overflow: `Math.abs` (absolute.kava, line 6, column 10)
 [exit 1]

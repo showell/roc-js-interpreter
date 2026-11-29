@@ -71,7 +71,8 @@ KavaState :: [].{
 		strip_edits : List(Edits.Edit),
 		checked_edits : List(Edits.Edit),
 		uses : List(KavaState.Use),
-		constants : List(Str),
+		# Each `const`'s name, by the token that binds it.
+		constants : List(U64),
 		# The names `ghost let` and `ghost const` bind.
 		ghost_names : List(Str),
 		ghost_fields : List(Str),
@@ -101,6 +102,15 @@ KavaState :: [].{
 				past : U64,
 			},
 		),
+		# Each function's body by its tokens, and whether the function is typed
+		# (it writes a result type): a call inside an untyped one's body is
+		# where untyped code reaches typed code.
+		bodies_typed : List(KavaState.TypedBody),
+		# Each declared function's typed parameters, by their place in its
+		# parameter list: what checked mode guards at a call from untyped code
+		# (KavaChecks.edge_wrapper), each a test of `subject` and the words
+		# its failure says.
+		edge_guards : List(KavaState.EdgeGuarded),
 		# The ownership rules' facts (KavaOwnership): each name `own let` or
 		# `own const` declares, by its token; each function's parameters'
 		# holds, by the token its function starts at as the subset's parser
@@ -180,9 +190,30 @@ KavaState :: [].{
 		],
 	}
 
-	## A cost clause, `cost constant`, `cost linear(size)` or `cost
-	## quadratic(size)`, and its line. `Drafted` is a class whose enforcement
-	## isn't built (`logarithmic`, `linearithmic`, `cubic`), which
+	## A function's body by its tokens, and whether the function is typed.
+	TypedBody : {
+		first : U64,
+		past : U64,
+		typed : Bool,
+	}
+
+	## A declared function's guards at a call from untyped code: each typed
+	## parameter's place in its list, its test, and what its failure says.
+	EdgeGuarded : {
+		name : Str,
+		guards : List(
+			{
+				position : U64,
+				test : Str,
+				what : Str,
+				line : U64,
+			},
+		),
+	}
+
+	## A cost clause, `cost constant`, `cost linear(size)`, `cost
+	## linearithmic(size)` or `cost quadratic(size)`, and its line. `Drafted`
+	## is a class whose enforcement isn't built (`logarithmic`, `cubic`), which
 	## KavaRules.enforced_only refuses.
 	Claim : { class : KavaState.CostClass, line : U64 }
 
@@ -191,6 +222,7 @@ KavaState :: [].{
 	CostClass : [
 		Constant,
 		Linear(Str),
+		Linearithmic(Str),
 		Quadratic(Str),
 		Drafted(Str, Str),
 	]
@@ -236,6 +268,8 @@ KavaState :: [].{
 		loop_claims: [],
 		sizes: [],
 		functions: [],
+		bodies_typed: [],
+		edge_guards: [],
 		owned_declared: [],
 		parameter_holds: [],
 		argument_holds: [],

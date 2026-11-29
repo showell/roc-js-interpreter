@@ -505,8 +505,10 @@ KavaReader :: [].{
 			bound = KavaReader.binding($reader)?
 			$reader = match kind {
 				Const => {
-					names = KavaReader.bound_names(bound, uses_before)
-					{ ..bound, constants: List.concat(bound.constants, names) }
+					is_bound = |met| met.role == Bound
+					bound_here = bound.uses.drop_first(uses_before).keep_if(is_bound)
+					binding_at = bound_here.map(|met| met.index)
+					{ ..bound, constants: List.concat(bound.constants, binding_at) }
 				}
 				Let => bound
 			}
@@ -1416,6 +1418,7 @@ KavaReader :: [].{
 				..body,
 				frames: body.frames.drop_last(1),
 				bodies: body.bodies.append(stretch),
+				bodies_typed: body.bodies_typed.append(KavaReader.typed_body(stretch, contract)),
 				cost_claims: List.concat(body.cost_claims, unframed),
 			}
 			entry = KavaChecks.entry_checks(closed.file, contract)
@@ -1822,10 +1825,10 @@ KavaReader :: [].{
 	## (KavaCostCheck), and those read but refused until it does
 	## (KavaRules.enforced_only).
 	enforced_classes : List(Str)
-	enforced_classes = ["constant", "linear", "quadratic"]
+	enforced_classes = ["constant", "linear", "linearithmic", "quadratic"]
 
 	drafted_classes : List(Str)
-	drafted_classes = ["logarithmic", "linearithmic", "cubic"]
+	drafted_classes = ["logarithmic", "cubic"]
 
 	## Whether the `cost` here starts a claim after a loop's head or where a
 	## statement goes: a name follows it on its line, which JavaScript reads
@@ -1839,7 +1842,8 @@ KavaReader :: [].{
 		KavaState.is_word(reader, "cost") and KavaState.is_next_on_line(reader) and is_named
 	}
 
-	## `cost constant`, `cost linear(e)` or `cost quadratic(e)`, read and
+	## `cost constant`, `cost linear(e)`, `cost linearithmic(e)` or `cost
+	## quadratic(e)`, read and
 	## carried, and its claim given for the static check (KavaCostCheck) and
 	## counted mode (KavaCost): strip mode deletes it, and a checked build
 	## keeps it as a comment. The size `e` is one expression, read at the
@@ -1890,6 +1894,8 @@ KavaReader :: [].{
 			Constant
 		} else if word == "linear" {
 			Linear(sized.parsed)
+		} else if word == "linearithmic" {
+			Linearithmic(sized.parsed)
 		} else if word == "quadratic" {
 			Quadratic(sized.parsed)
 		} else {
@@ -1915,7 +1921,10 @@ KavaReader :: [].{
 
 	## The claims the static check enforces, as a fault names them.
 	enforced_spellings : Str
-	enforced_spellings = "`cost constant`, `cost linear(size)` or `cost quadratic(size)`"
+	enforced_spellings = Str.concat(
+		"`cost constant`, `cost linear(size)`, `cost linearithmic(size)` ",
+		"or `cost quadratic(size)`",
+	)
 
 	## What a fault says of the classes a claim may name, after `lead`.
 	classes_named : Str -> Str
@@ -2065,6 +2074,17 @@ KavaReader :: [].{
 		)
 	}
 
+	## A function's body by its tokens, and whether the function is typed: it
+	## writes a result type, as every function with a typed parameter does.
+	typed_body : { first : U64, past : U64 }, KavaChecks.Contract -> KavaState.TypedBody
+	typed_body = |stretch, contract| {
+		typed = match contract.result {
+			Untyped => False
+			_ => True
+		}
+		{ first: stretch.first, past: stretch.past, typed }
+	}
+
 	## A function's contract, and its name, "" for none, and its cost claims,
 	## for counted mode.
 	Costing : {
@@ -2103,14 +2123,34 @@ KavaReader :: [].{
 				past: inside.at,
 			})
 		}
+		# A declared function's parameters are guarded at each call from
+		# untyped code, never at its entry (KavaChecks.edge_guards).
+		guards = if costing.name == "" {
+			[]
+		} else {
+			KavaChecks.edge_guards(contract)
+		}
+		edge_guards = if guards.is_empty() {
+			closed.edge_guards
+		} else {
+			closed.edge_guards.append({ name: costing.name, guards })
+		}
+		entered_contract = if costing.name == "" {
+			contract
+		} else {
+			untyped = |parameter| { ..parameter, shape: Untyped }
+			{ ..contract, parameters: contract.parameters.map(untyped) }
+		}
 		framed = {
 			..closed,
 			frames: closed.frames.drop_last(1),
 			bodies: closed.bodies.append(stretch),
+			bodies_typed: closed.bodies_typed.append(KavaReader.typed_body(stretch, contract)),
 			cost_claims: List.concat(closed.cost_claims, claimed),
 			functions: declared,
+			edge_guards,
 		}
-		entry = KavaChecks.entry_checks(framed.file, contract)
+		entry = KavaChecks.entry_checks(framed.file, entered_contract)
 		exits = KavaChecks.exit_checks(framed.file, contract)
 		entered = if entry == "" {
 			[]

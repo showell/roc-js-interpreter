@@ -35,6 +35,7 @@ KavaCost :: [].{
 		ReceiverLength,
 		ReceiverAndArgumentLengths,
 		ReceiverAndArgumentCount,
+		ReceiverSorted,
 		ResultLength,
 		One,
 	]
@@ -50,6 +51,8 @@ KavaCost :: [].{
 	## Map's or a Set's `size`, and an object's count of keys.
 	##
 	## - `includes`, `indexOf` and `lastIndexOf` walk the receiver;
+	## - `sort` compares n log n times at most, so it counts n·⌈log2 n⌉ (and
+	##   its comparator's own work where it is done): linearithmic;
 	## - `shift` moves every item down, and `join` writes every item;
 	## - `unshift` and `splice` move the receiver's items and add their
 	##   arguments;
@@ -79,6 +82,11 @@ KavaCost :: [].{
 			method: "includes",
 			owners: ["Array", "String"],
 			measure: ReceiverLength,
+		},
+		{
+			method: "sort",
+			owners: ["Array"],
+			measure: ReceiverSorted,
 		},
 		{
 			method: "indexOf",
@@ -311,7 +319,17 @@ KavaCost :: [].{
 	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
 	## as a loop's body, run once an item.
 	callback_methods : List(Str)
-	callback_methods = ["map", "filter", "forEach", "reduce", "some", "every", "find", "findIndex"]
+	callback_methods = [
+		"map",
+		"filter",
+		"forEach",
+		"reduce",
+		"some",
+		"every",
+		"find",
+		"findIndex",
+		"sort",
+	]
 
 	## The functions a program calls by name, not declaring them, that the
 	## static check takes as constant: kava's conversions.
@@ -327,6 +345,7 @@ KavaCost :: [].{
 	measure_word : KavaCost.Measure -> Str
 	measure_word = |measure| match measure {
 		ReceiverLength => "receiver"
+		ReceiverSorted => "receiver sorted"
 		ReceiverAndArgumentLengths => "receiver and argument lengths"
 		ReceiverAndArgumentCount => "receiver and argument count"
 		ResultLength => "result"
@@ -507,6 +526,7 @@ KavaCost :: [].{
 	class_word = |class| match class {
 		Constant => "constant"
 		Linear(_) => "linear"
+		Linearithmic(_) => "linearithmic"
 		Quadratic(_) => "quadratic"
 		Drafted(word, _) => word
 	}
@@ -516,6 +536,7 @@ KavaCost :: [].{
 	size_of = |class| match class {
 		Constant => ""
 		Linear(size) => size
+		Linearithmic(size) => size
 		Quadratic(size) => size
 		Drafted(_, size) => size
 	}
@@ -708,6 +729,8 @@ KavaCost :: [].{
 			"  if (measure === \"one\") { return 1; }",
 			"  if (measure === \"result\") { return 0; }",
 			"  let cost = $kava_size_of(self);",
+			"  const logs = Math.max(1, Math.ceil(Math.log2(cost)));",
+			"  if (measure === \"receiver sorted\") { return cost * logs; }",
 			"  if (measure === \"receiver and argument count\") { cost += args.length; }",
 			"  if (measure === \"receiver and argument lengths\") {",
 			"    for (const a of args) { cost += $kava_size_of(a); }",
@@ -801,7 +824,7 @@ KavaCost :: [].{
 	)
 
 	## The cost table names forty-six methods.
-	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 46
+	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 47
 
 	## Every callback builtin is a method the table counts.
 	expect KavaCost.callback_methods.all(|method| KavaCost.is_costed_method(method))

@@ -80,6 +80,7 @@ KavaTyping :: [].{
 			Converted(KavaTypes.Shape),
 			Kept,
 			Absolute,
+			Indexed,
 		],
 		scalar : KavaTypes.Shape,
 	}
@@ -863,18 +864,10 @@ KavaTyping :: [].{
 						"give the function it calls the result type ",
 						"`${target}`: `function f(...): ${target}`",
 					)
-				} else if why.starts_with("is an item read") and scalar == Boolean {
-					"compare each item read, which gives a boolean: `${named} === true`"
-				} else if why == "is an item read, which may be `undefined`" {
-					array = named.split_on("[").first() ?? named
-					walked = "for (const item of ${array})"
-					Str.join_with(
-						[
-							"loop `${walked}`, where each item has its type,",
-							"counting the index beside it to write an item back:",
-							"`let i: i64 = 0; ${walked} { ${array}[i] = ...; i++; }`",
-						],
-						" ",
+				} else if why.starts_with("is an item read at `") {
+					Str.concat(
+						"an index is a whole number, and a read outside the array traps: ",
+						"type the index `i32` where it is declared, or convert it: `toI32(...)`",
 					)
 				} else if why == "is an item read of an array with no known type" {
 					array = named.split_on("[").first() ?? named
@@ -1266,12 +1259,13 @@ KavaTyping :: [].{
 			KavaTyping.free_type(walk, value).0,
 			{
 				at,
-				why: Str.concat(
-					Str.concat(
+				why: Str.join_with(
+					[
 						"`throw` is refused in typed KavaScript, since a typed program catches ",
 						"nothing: return a value that says what went wrong, ",
-					),
-					"or let a trap stop the program",
+						"or let a trap stop the program",
+					],
+					"",
 				),
 			},
 		)
@@ -1870,7 +1864,7 @@ KavaTyping :: [].{
 			(after, known) = KavaTyping.member_read(walk, { code, object, key })
 			(KavaTyping.with_expression(after, { site: { node: Member, at }, known }), known)
 		}
-		Index(object, key, _) => {
+		Index(object, key, at) => {
 			(read_object, object_known) = KavaTyping.free_type(walk, object)
 			after = match object_known {
 				Declared(Items(item)) if KavaTyping.is_changeable(item) => {
@@ -1887,12 +1881,8 @@ KavaTyping :: [].{
 				}
 				_ => read_object
 			}
-			after_key = KavaTyping.free_type(after, key).0
-			why = match object_known {
-				Declared(Items(_)) => "is an item read, which may be `undefined`"
-				_ => "is an item read of an array with no known type"
-			}
-			(after_key, KavaTyping.unknown(KavaTyping.text_of(code), why))
+			(after_key, key_known) = KavaTyping.free_type(after, key)
+			KavaTyping.item_read(after_key, { code, object_known, key, key_known, at })
 		}
 		Call(callee, arguments, at) => {
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
@@ -1978,6 +1968,49 @@ KavaTyping :: [].{
 			KavaTyping.unknown("", "is an instance"),
 		)
 		InstanceOf(value, _, _, _) => (KavaTyping.free_type(walk, value).0, Plain(Boolean))
+	}
+
+	## An item read `xs[i]`: of a typed array of scalars at an integer index,
+	## the item type, with a bounds trap (`Indexed`) where the read lands
+	## outside the array, as an overflow traps (LANGUAGE.md, "Index reads";
+	## the campfire port's 47 reads like `pts[3 * i + k]` motivated it).
+	## Such a read is a copy, so ownership has nothing to say of it. Any
+	## other is unknown, saying why.
+	item_read : KavaTyping.Sweep,
+	{
+		code : Ast.Expression,
+		object_known : KavaTyping.Known,
+		key : Ast.Expression,
+		key_known : KavaTyping.Known,
+		at : Ast.Where,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	item_read = |walk, { code, object_known, key, key_known, at }| {
+		text = KavaTyping.text_of(code)
+		key_text = KavaTyping.text_of(key)
+		key_type = match key_known {
+			Declared(found) if KavaTyping.is_integer(found) => Integer
+			Plain(found) if KavaTyping.is_integer(found) => Integer
+			Literal => Integer
+			Declared(found) => Typed(found)
+			Plain(found) => Typed(found)
+			_ => Untyped
+		}
+		match (object_known, key_type) {
+			(Declared(Items(item)), Integer) if !KavaTyping.is_changeable(item) => (
+				KavaTyping.with_trap(walk, { at, kind: Indexed, scalar: item }),
+				Declared(item),
+			)
+			(Declared(Items(_)), Typed(found)) => {
+				named = KavaTyping.name_of(found)
+				why = "is an item read at `${key_text}`, which is ${named}, not an integer"
+				(walk, KavaTyping.unknown(text, why))
+			}
+			(Declared(Items(_)), _) => {
+				why = "is an item read at `${key_text}`, which has no known type"
+				(walk, KavaTyping.unknown(text, why))
+			}
+			_ => (walk, KavaTyping.unknown(text, "is an item read of an array with no known type"))
+		}
 	}
 
 	## A property read: a string's or an array's `length`, a typed class's
@@ -4195,10 +4228,17 @@ KavaTyping :: [].{
 		index = KavaTyping.index_at(reader, trap.at)
 		here = KavaState.token_at(reader, index)
 		named = KavaTyping.name_of(trap.scalar)
-		place = KavaChecks.string_literal("${reader.file}, line ${here.line.to_str()}")
-		said = |first, last| KavaChecks.string_literal(
-			KavaState.one_line(reader, { first, past: last + 1 }),
-		)
+		placed = |at| {
+			token = KavaState.token_at(reader, at)
+			column = token.column.to_str()
+			line = token.line.to_str()
+			KavaChecks.string_literal("${reader.file}, line ${line}, column ${column}")
+		}
+		place = placed(index)
+		# The operator alone and its place, never the operation's text, whose
+		# size grows with the expression (compile/long_expression.kava).
+		said = |operator, at| "${KavaChecks.string_literal("`${operator}`")}, ${placed(at)}"
+		spoken = KavaState.one_line(reader, { first: index, past: index + 1 })
 		span = |first, last| {
 			start = KavaState.token_at(reader, first).start
 			end = KavaState.token_at(reader, last).end
@@ -4214,7 +4254,7 @@ KavaTyping :: [].{
 				whole = span(first, last)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(first, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said(spoken, index)})"),
 				]
 			}
 			Remainder => {
@@ -4228,7 +4268,7 @@ KavaTyping :: [].{
 						end: here.end,
 						text: ",",
 					}),
-					Close(whole.end, whole.size, ", ${said(first, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("%", index)})"),
 				]
 			}
 			Negated => {
@@ -4236,7 +4276,7 @@ KavaTyping :: [].{
 				whole = span(index, last)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(index, last)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("-", index)})"),
 				]
 			}
 			Compound(operator_text) => {
@@ -4275,23 +4315,28 @@ KavaTyping :: [].{
 						end: operator_token.end,
 						text: opened,
 					}),
-					Close(whole.end, whole.size, "), ${said(index, last)}, ${place})"),
+					Close(whole.end, whole.size, "), ${said(operator_text, operator_index)})"),
 				]
 			}
 			Stepped(step, fixity) => {
 				# `x++` or `r.n++` from its target to its operator; `++x` from its
 				# operator to its target's end.
-				(name_first, name_past, last) = match fixity {
+				(name_first, name_past, last, step_index) = match fixity {
 					Postfix => {
 						operator_index = KavaTyping.first_punct(
 							reader,
 							{ index, puncts: ["++", "--"] },
 						)
-						(index, operator_index, operator_index)
+						(index, operator_index, operator_index, operator_index)
 					}
 					Prefix => {
 						target_end = KavaTyping.right_end(reader, { index, precedence: 14 })
-						(index + 1, target_end + 1, target_end)
+						(
+							index + 1,
+							target_end + 1,
+							target_end,
+							index,
+						)
 					}
 				}
 				name = KavaState.one_line(reader, { first: name_first, past: name_past })
@@ -4306,7 +4351,8 @@ KavaTyping :: [].{
 				} else {
 					"+"
 				}
-				stepped_call = "$kava_${named}(${name} ${sign} 1, ${said(index, last)}, ${place})"
+				stepped = "${sign}${sign}"
+				stepped_call = "$kava_${named}(${name} ${sign} 1, ${said(stepped, step_index)})"
 				written = "${name} = ${stepped_call}"
 				text = match fixity {
 					Postfix => "(${written}, ${name} ${back} 1)"
@@ -4323,7 +4369,7 @@ KavaTyping :: [].{
 						end: here.end,
 						text: "$kava_div_${named}",
 					}),
-					Close(closed.start, 0, ", ${said(index, close_index)}, ${place}"),
+					Close(closed.start, 0, ", ${said("divTrunc", index)}"),
 				]
 			}
 			Converted(target) => {
@@ -4351,10 +4397,63 @@ KavaTyping :: [].{
 				whole = span(index - 3, close_index)
 				[
 					Open(whole.start, whole.size, "$kava_${named}("),
-					Close(whole.end, whole.size, ", ${said(index - 3, close_index)}, ${place})"),
+					Close(whole.end, whole.size, ", ${said("Math.abs", index - 3)})"),
+				]
+			}
+			Indexed => {
+				# `xs[i]`, its trap at its `[`, as `$kava_item(xs, (i), ...)`.
+				first = KavaTyping.object_start(reader, index)
+				close_index = KavaState.past_closing(reader, index) - 1
+				closed = KavaState.token_at(reader, close_index)
+				whole = span(first, close_index)
+				[
+					Open(whole.start, whole.size, "$kava_item("),
+					Swap({
+						start: here.start,
+						end: here.end,
+						text: ", (",
+					}),
+					Swap({
+						start: closed.start,
+						end: closed.end,
+						text: "), ${said("[]", index)})",
+					}),
 				]
 			}
 		}
+	}
+
+	## The first token of the object an item read's `[` at `index` reads:
+	## back over its chain of names, `.`s, calls and item reads.
+	object_start : KavaState.State, U64 -> U64
+	object_start = |reader, index| {
+		var $at = index - 1
+		var $first = index - 1
+		var $done = index == 0
+		while !$done {
+			kind = KavaState.token_at(reader, $at).kind
+			opened = if kind == Punct(")") or kind == Punct("]") {
+				KavaTyping.opener_of(reader, $at)
+			} else {
+				$at
+			}
+			$first = opened
+			before = if opened == 0 {
+				Punct(";")
+			} else {
+				KavaState.token_at(reader, opened - 1).kind
+			}
+			is_group = opened != $at
+			is_member = before == Punct(".") or before == Punct("?.")
+			if is_group and KavaTyping.is_operand_end(before) {
+				$at = opened - 1
+			} else if !is_group and is_member and opened >= 2 {
+				$at = opened - 2
+			} else {
+				$done = True
+			}
+		}
+		$first
 	}
 
 	## The first token from `index`, outside the brackets it meets, that is
@@ -4542,6 +4641,11 @@ KavaTyping :: [].{
 			"function $kava_to_i32(v, place) {",
 			"  if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) return v;",
 			"  $kava_trap(\"toI32 of \" + v + \" traps: no i32 holds it\", place);",
+			"}",
+			"function $kava_item(xs, i, what, place) {",
+			"  const inside = Number.isInteger(i) && i >= 0 && i < xs.length;",
+			"  if (inside) return xs[i];",
+			"  $kava_trap(\"item read outside the array: \" + what, place);",
 			"}",
 			"function $kava_to_i64(v, place) {",
 			"  if (Number.isSafeInteger(v)) return v;",
