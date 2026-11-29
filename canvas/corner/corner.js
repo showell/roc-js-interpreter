@@ -1516,6 +1516,7 @@ var TIGHT_AIM = vec3(-0.5, 1.1, 7.5);
 var TIGHT_FIELD = 0.13;
 var WIDE_AIM = vec3(17, 0.2, 5.2);
 var WIDE_FIELD = 0.66;
+var FOLLOW_TIGHT = 0.15;
 
 function camera_at(t, width, height) {
 	var S = PLAY;
@@ -1542,12 +1543,21 @@ function camera_at(t, width, height) {
 	var out = room_ease(into / 1.1);
 	var aim = vec3_lerp(vec3(29, 0.6, 3.6), WIDE_AIM, out);
 	var fov = 0.46 + (WIDE_FIELD - 0.46) * out;
-	// As the ball flies the wide pushes in on the scorer, so the header is
-	// seen: tightest as his forehead meets it, easing back as it goes in.
-	var push = crew_window(t, { from: S.kick_at + 0.3, to: S.goal_at + 1.6, fade_in: S.header_at - S.kick_at - 0.3, fade_out: 1.0 });
-	if (push > 0) {
-		aim = vec3_lerp(aim, vec3_lerp(S.contact, S.aim_at, 0.25), push);
-		fov = fov + (0.24 - fov) * push;
+	// From the kick the camera follows the ball through its flight (a short
+	// average of where it has just been, so the pan is smooth), leaning
+	// toward the goal mouth as it goes, and zooms in as the ball nears the
+	// box: tightest at the header, held so the ball is big going in.
+	if (t > S.kick_at) {
+		var chase = vec3(0, 0, 0);
+		for (var k = 0; k < 5; k++) chase = vec3_add(chase, vec3_scale(ball_at(Math.min(t, S.goal_at + 0.3) - 0.07 * k), 0.2));
+		var flight = clamp01((t - S.kick_at) / (S.header_at - S.kick_at));
+		var zoom = room_ease(flight);
+		var mouth = vec3_lerp(S.contact, S.aim_at, 0.45);
+		var target = vec3_lerp(chase, mouth, 0.45 * zoom);
+		target = vec3(target.x, 0.5 * target.y + 0.45, target.z);
+		var follow = room_smooth((t - S.kick_at) / 0.35);
+		aim = vec3_lerp(aim, target, follow);
+		fov = fov + (FOLLOW_TIGHT - fov) * zoom * follow;
 	}
 	var eye = LIVE_EYE;
 	var party = room_ease((t - S.celebrate_at) / 1.8);

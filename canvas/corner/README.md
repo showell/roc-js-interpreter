@@ -18,7 +18,7 @@ goes in nobody moves; then ROC throw their hands up and CPP put theirs on
 their heads, and only then does the celebration run. The scorer runs off toward the corner flag with his arms
 out, his teammates follow with their fists up, and the defenders stand
 with their hands on their hips. The camera is a broadcast view from high
-behind the corner flag. It eases after the ball, pushes in for the header
+behind the corner flag. It follows the ball through its flight, zooming in so the header and the ball going in fill the frame,
 and then follows the celebration.
 
 It is shown as a TV broadcast, and it opens on the walk-up: the taker
