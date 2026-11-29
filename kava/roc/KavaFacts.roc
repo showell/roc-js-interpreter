@@ -112,7 +112,8 @@ KavaFacts :: [].{
 			Indexed => {
 				close_index = KavaState.past_closing(reader, index) - 1
 				first = KavaTyping.object_start(reader, index)
-				{ ..blank, overflow: "kava: item read outside the array: ${said(first, close_index)} (${place})" }
+				read = said(first, close_index)
+				{ ..blank, overflow: "kava: item read outside the array: ${read} (${place})" }
 			}
 		}
 	}

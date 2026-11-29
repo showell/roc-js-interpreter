@@ -4430,9 +4430,10 @@ KavaTyping :: [].{
 				KavaState.token_at(reader, opened - 1).kind
 			}
 			is_group = opened != $at
+			is_member = before == Punct(".") or before == Punct("?.")
 			if is_group and KavaTyping.is_operand_end(before) {
 				$at = opened - 1
-			} else if !is_group and (before == Punct(".") or before == Punct("?.")) and opened >= 2 {
+			} else if !is_group and is_member and opened >= 2 {
 				$at = opened - 2
 			} else {
 				$done = True
@@ -4628,7 +4629,8 @@ KavaTyping :: [].{
 			"  $kava_trap(\"toI32 of \" + v + \" traps: no i32 holds it\", place);",
 			"}",
 			"function $kava_item(xs, i, what, place) {",
-			"  if (Number.isInteger(i) && i >= 0 && i < xs.length) return xs[i];",
+			"  const inside = Number.isInteger(i) && i >= 0 && i < xs.length;",
+			"  if (inside) return xs[i];",
 			"  $kava_trap(\"item read outside the array: \" + what, place);",
 			"}",
 			"function $kava_to_i64(v, place) {",
