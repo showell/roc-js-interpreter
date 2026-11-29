@@ -1,0 +1,19 @@
+// An `own let` handed over in one function while another declares a
+// `const` of the same name: `own` asks about the name it hands, not every
+// name it is spelled like. The raster port (canvas/campfire/raster.kava)
+// had `const edges` in one function and `own let edges` in another.
+function count(own list) {
+  return list.length;
+}
+
+function sorted() {
+  const edges = [3, 1, 2];
+  return edges.length;
+}
+
+function handed() {
+  own let edges = [1, 2];
+  return count(own edges);
+}
+
+console.log(sorted(), handed());
