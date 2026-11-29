@@ -122,7 +122,9 @@ supervision.
   so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
   no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
   `i64.rem_s`, its zero divisor trapped first.
-  **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
+  **The bitwise operators** of two integers (kava's types give them `i32`s
+  alone) are the `i32` instruction on the two wrapped, the answer widened
+  back, `>>>`'s unsigned. Of
   numbers: each operand is made ToInt32's in line (Lower.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
@@ -362,6 +364,9 @@ wasm.html), and a scene core adopts it as is.
   reads, finds a function's kinds from its calls, and without one refuses a
   typed array parameter's `.length` as a number's. This is the gap to close
   next: the analysis should take an export's parameters from kava's types.
+- **An item read kava found the trap of** (`Indexed`) is tested once, by
+  `item_guarded` with checked mode's message, and then loaded in line; one
+  with no such trap still calls the `item` routine, which tests it again.
 - **Kinds at the boundary**, as the module's own signatures have them: an
   `i32` or `i64` parameter is an `i64` (a BigInt in JS), a `number` an
   `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
@@ -376,9 +381,10 @@ wasm.html), and a scene core adopts it as is.
   then the k coordinates. An array's header keeps its element kind for
   js-x86's sake, and nothing in the module reads it, so the page writes
   fractions into an array made as Int32 freely.
-- **Results come back as arrays** to read in place: the raster's is the
-  i32[] of RGBA bytes, one double each, which the page copies into its
-  ImageData and blits with putImageData.
+- **Results come back as arrays** to read in place: the raster's is one
+  i32 a pixel, R in its low byte, one double each, which the page writes
+  into a Uint32Array over its ImageData (little-endian, so the bytes land
+  as R, G, B, A) and blits with putImageData.
 - **Each frame starts the heap again.** There is no collector, so the page
   reads `heap` once after instantiating and sets it back before each
   frame's first call; everything a frame made is then reused. A view of

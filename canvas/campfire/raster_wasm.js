@@ -73,8 +73,11 @@ async function raster_wasm(bytes, say) {
 				into[k++] = p.add;
 				for (const v of p.pts) into[k++] = v;
 			}
-			const bytes = items(exports.render(stream, BigInt(w), BigInt(h)));
-			for (let i = 0; i < bytes.length; i++) out[i] = bytes[i];
+			// One item a pixel, R in its low byte: as an unsigned 32-bit word,
+			// little-endian, it is the pixel's four bytes in ImageData's order.
+			const pixels = items(exports.render(stream, BigInt(w), BigInt(h)));
+			const words = new Uint32Array(out.buffer, out.byteOffset, pixels.length);
+			for (let i = 0; i < pixels.length; i++) words[i] = pixels[i];
 			return true;
 		} catch (e) {
 			stopped = true;

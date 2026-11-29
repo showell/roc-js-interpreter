@@ -3,7 +3,7 @@
 // "The browser's calling convention", is the contract; in short, each frame
 // the page resets `heap`, calls `input(n)` for a number[] of n items, writes
 // the polygons into its items, calls `render(stream, w, h)` and blits the
-// i32[] of RGBA bytes it answers.
+// Pixel[] it answers, one i32 a pixel (raster.kava's `pack`).
 //
 // The stream is the polygons in painter's order, each as 6 + k numbers:
 // k (the count of coordinates, twice the points), r, g, b, a, add, then
@@ -35,8 +35,8 @@ function polygons_of(stream: number[]): Poly[] {
 }
 
 // The stream's polygons filled into w * h opaque black pixels.
-function render(stream: number[], w: i64, h: i64): own Byte[] {
-	own let px: Byte[] = raster_black(w, h);
+function render(stream: number[], w: i64, h: i64): own Pixel[] {
+	own let px: Pixel[] = raster_black(w, h);
 	raster(polygons_of(stream), w, h, inout px);
 	return px;
 }
@@ -45,6 +45,6 @@ function render(stream: number[], w: i64, h: i64): own Byte[] {
 // analysis, which wasm reads, finds a function's kinds from its calls, and
 // takes an uncalled function's parameters for numbers (wasm/README.md, "The
 // browser's calling convention").
-const warm: Byte[] = render(input(0), 0, 0);
+const warm: Pixel[] = render(input(0), 0, 0);
 const lines: string[] = hand_cases();
 for (const l of lines) console.log(l);

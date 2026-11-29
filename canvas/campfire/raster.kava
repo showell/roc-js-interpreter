@@ -14,8 +14,14 @@
 // browser's calling convention"). RASTER_FRICTION.md says where the types
 // made this differ from raster.js:
 //
-// - The buffer is a `Byte[]` lent `inout` to each helper, which answers the
-//   count of pixels it blended. It was a `Pixels` class holding the array,
+// - The buffer is a `Pixel[]`, one i32 a pixel, its bytes R, G, B and A
+//   from the low end (`pack`), so an ImageData's bytes are its items read
+//   as unsigned 32-bit words on a little-endian machine. One item a pixel
+//   is a quarter of the reads and writes of one a byte, and in wasm, where
+//   every item is 8 bytes and its read and write are calls, that is most of
+//   a frame's time. The hash still walks the bytes in raster.js's order.
+// - The buffer is lent `inout` to each helper, which answers the count of
+//   pixels it blended. It was a `Pixels` class holding the array,
 //   handed in and back, since checked mode guards an array by walking every
 //   item: at every call once, and still at every typed result, where a lent
 //   parameter is guarded at untyped callers alone (LANGUAGE.md, section
@@ -25,13 +31,15 @@
 // - Every helper returns what it made instead of filling an array it was
 //   handed, so `edge_setup` and `row_crossings` make theirs fresh.
 // - Subpixel coordinates and pixel indices are i64 (the crossing's products
-//   reach 2^50); the bytes are i32.
+//   reach 2^50); the bytes and the packed pixels are i32.
+// - A span's source terms (s * A + 127, and the additive (s * A + 127)
+//   div 255) are worked out once a span, not once a pixel.
 
 type Sub = i64;
 type Byte = i32;
+type Pixel = i32;
 type Poly = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
 type Crossings = { xs: Sub[], ws: i32[] };
-
 
 const RASTER_SUB: Sub = 16;
 const RASTER_HALF: Sub = 8;
@@ -157,34 +165,52 @@ function row_crossings(edges: Sub[], yc: Sub): Crossings {
 	return { xs: xs, ws: ws };
 }
 
+// A pixel's four bytes as one i32, R in the low byte and A in the high one
+// (`<<` wraps, so an A of 128 or more makes it negative).
+function pack(r: Byte, g: Byte, b: Byte, a: Byte): Pixel {
+	return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+// d + s, at most 255.
+function add_clamped(d: Byte, s: Byte): Byte {
+	const v: Byte = d + s;
+	return v > 255 ? 255 : v;
+}
+
 // Pixels from..to-1 of row `y`, kept inside the buffer, blended, and their
-// count. Over is
-// d = (s * A + d * (255 - A) + 127) div 255; additive is
+// count. Over is d = (s * A + d * (255 - A) + 127) div 255; additive is
 // d = min(255, d + (s * A + 127) div 255). The alpha byte's source is 255,
 // so its additive term is (255 * A + 127) div 255, which is A, as raster.js
 // adds it.
-function span_fill(inout px: Byte[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 {
+function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 {
 	const x0: Sub = from < 0 ? 0 : from;
 	const x1: Sub = to > w ? w : to;
 	const keep: Byte = 255 - alpha;
+	const sr: Byte = r * alpha + 127;
+	const sg: Byte = g * alpha + 127;
+	const sb: Byte = b * alpha + 127;
+	const sa: Byte = 255 * alpha + 127;
+	const ar: Byte = divTrunc(sr, 255);
+	const ag: Byte = divTrunc(sg, 255);
+	const ab: Byte = divTrunc(sb, 255);
+	const row: i64 = y * w;
 	for (let x: i64 = x0; x < x1; x++) {
-		const i: i64 = 4 * (y * w + x);
-		for (let ch: i64 = 0; ch < 4; ch++) {
-			const d: Byte = px[i + ch];
-			const s: Byte = ch === 0 ? r : ch === 1 ? g : ch === 2 ? b : 255;
-			if (add === 1) {
-				const v: Byte = d + divTrunc(s * alpha + 127, 255);
-				px[i + ch] = v > 255 ? 255 : v;
-			} else {
-				px[i + ch] = divTrunc(s * alpha + d * keep + 127, 255);
-			}
+		const d: Pixel = px[row + x];
+		const dr: Byte = d & 255;
+		const dg: Byte = (d >> 8) & 255;
+		const db: Byte = (d >> 16) & 255;
+		const da: Byte = (d >> 24) & 255;
+		if (add === 1) {
+			px[row + x] = pack(add_clamped(dr, ar), add_clamped(dg, ag), add_clamped(db, ab), add_clamped(da, alpha));
+		} else {
+			px[row + x] = pack(divTrunc(sr + dr * keep, 255), divTrunc(sg + dg * keep, 255), divTrunc(sb + db * keep, 255), divTrunc(sa + da * keep, 255));
 		}
 	}
 	return x1 > x0 ? x1 - x0 : 0;
 }
 
 // One polygon, every row it covers, and the count of pixels it blended.
-function fill_polygon(p: Poly, w: i64, h: i64, inout px: Byte[]): i64 {
+function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 	const edges: Sub[] = edge_setup(p.pts);
 	if (edges.length === 0) return 0;
 	let top: Sub = edges[1];
@@ -228,33 +254,37 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Byte[]): i64 {
 
 // Every polygon in order, painter's order being the caller's, and the count
 // of pixels blended.
-function raster(polys: Poly[], w: i64, h: i64, inout px: Byte[]): i64 {
+function raster(polys: Poly[], w: i64, h: i64, inout px: Pixel[]): i64 {
 	let filled: i64 = 0;
 	for (const p of polys) filled += fill_polygon(p, w, h, inout px);
 	return filled;
 }
 
 // A buffer of w * h opaque black pixels.
-function raster_black(w: i64, h: i64): own Byte[] {
-	own let px: Byte[] = [];
-	for (let i: i64 = 0; i < w * h; i++) {
-		px.push(0);
-		px.push(0);
-		px.push(0);
-		px.push(255);
-	}
+function raster_black(w: i64, h: i64): own Pixel[] {
+	own let px: Pixel[] = [];
+	const black: Pixel = pack(0, 0, 0, 255);
+	for (let i: i64 = 0; i < w * h; i++) px.push(black);
 	return px;
 }
 
-// FNV-1a over the bytes, 32 bits, as raster_check.mjs computes it: xor each
-// byte in, then multiply by 16777619 mod 2^32. The xor touches the low byte
-// alone, and the product is split as 2^24 + 403 so no step passes 2^53.
-function fnv1a(px: Byte[]): i64 {
+// FNV-1a's step, 32 bits, as raster_check.mjs computes it: xor the byte in,
+// then multiply by 16777619 mod 2^32. The xor touches the low byte alone,
+// and the product is split as 2^24 + 403 so no step passes 2^53.
+function fnv_step(h: i64, d: Byte): i64 {
+	const low: i32 = toI32(h % 256);
+	const x: i64 = h - toI64(low) + toI64(low ^ d);
+	return ((x % 256) * 16777216 + x * 403) % 4294967296;
+}
+
+// FNV-1a over the buffer's bytes, R, G, B, A, pixel by pixel.
+function fnv1a(px: Pixel[]): i64 {
 	let h: i64 = 2166136261;
 	for (const d of px) {
-		const low: i32 = toI32(h % 256);
-		h = h - toI64(low) + toI64(low ^ d);
-		h = ((h % 256) * 16777216 + h * 403) % 4294967296;
+		h = fnv_step(h, d & 255);
+		h = fnv_step(h, (d >> 8) & 255);
+		h = fnv_step(h, (d >> 16) & 255);
+		h = fnv_step(h, (d >> 24) & 255);
 	}
 	return h;
 }
@@ -285,7 +315,7 @@ function unit_poly(pts: number[], r: number, g: number, b: number, a: number, ad
 }
 
 function hashed(name: string, polys: Poly[], w: i64, h: i64): string {
-	own let px: Byte[] = raster_black(w, h);
+	own let px: Pixel[] = raster_black(w, h);
 	raster(polys, w, h, inout px);
 	return name + " fnv1a " + hex8(fnv1a(lent px));
 }
