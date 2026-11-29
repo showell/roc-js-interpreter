@@ -83,30 +83,23 @@ KavaTyping :: [].{
 		scalar : KavaTypes.Shape,
 	}
 
+	## The typed names and the signatures by their place, each found in one
+	## lookup.
 	TypedPlaces : {
-		names : List(
-			{
-				line : U64,
-				column : U64,
-				scalar : KavaTypes.Shape,
-			},
-		),
-		signatures : List(
-			{
-				line : U64,
-				column : U64,
-				signature : KavaTyping.FunctionTypes,
-			},
-		),
+		names : Dict(Ast.Where, KavaTypes.Shape),
+		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
 		classes : List(KavaClasses.Class),
 	}
+
+	## The untyped locals' types, by their variable.
+	Table : Dict(KavaTyping.Variable, KavaTyping.VariableType)
 
 	Phase : [Optimistic, Strict, Judging]
 
 	Sweep : {
 		facts : KavaTyping.TypedPlaces,
-		previous : List(KavaTyping.VariableType),
-		bindings : List(KavaTyping.VariableType),
+		previous : KavaTyping.Table,
+		bindings : KavaTyping.Table,
 		scopes : List(U64),
 		serial : U64,
 		results : List({ name : Str, result : [Typed(KavaTypes.Shape), Untyped] }),
@@ -254,10 +247,18 @@ KavaTyping :: [].{
 			),
 		}
 		classes = KavaTyping.classes_checked(reader, { tree, facts })?
-		typed_facts = { names: facts.names, signatures: facts.signatures, classes }
+		typed_facts = {
+			names: KavaTyping.by_place(
+				facts.names.map(|fact| ({ line: fact.line, column: fact.column }, fact.scalar)),
+			),
+			signatures: KavaTyping.by_place(
+				facts.signatures.map(|fact| ({ line: fact.line, column: fact.column }, fact.signature)),
+			),
+			classes,
+		}
 		optimistic = KavaTyping.settled_entries(
 			tree,
-			{ facts: typed_facts, previous: [], mode: Optimistic },
+			{ facts: typed_facts, previous: Dict.empty(), mode: Optimistic },
 		)?
 		strict = KavaTyping.settled_entries(
 			tree,
@@ -282,6 +283,18 @@ KavaTyping :: [].{
 				Ok({ traps: judged.traps, declared_fields })
 			}
 		}
+	}
+
+	## Each place's value, the first given for it.
+	by_place : List((Ast.Where, v)) -> Dict(Ast.Where, v)
+	by_place = |pairs| {
+		var $places = Dict.empty()
+		for (at, value) in pairs {
+			if !$places.contains(at) {
+				$places = $places.insert(at, value)
+			}
+		}
+		$places
 	}
 
 	## The program's classes, each type naming one checked to name a class
@@ -431,9 +444,9 @@ KavaTyping :: [].{
 	settled_entries : Ast.Program,
 	{
 		facts : KavaTyping.TypedPlaces,
-		previous : List(KavaTyping.VariableType),
+		previous : KavaTyping.Table,
 		mode : KavaTyping.Phase,
-	} -> Try(List(KavaTyping.VariableType), Lexer.Fault)
+	} -> Try(KavaTyping.Table, Lexer.Fault)
 	settled_entries = |tree, start| {
 		var $previous = start.previous
 		var $rounds = 0
@@ -455,14 +468,14 @@ KavaTyping :: [].{
 	sweep_through : Ast.Program,
 	{
 		facts : KavaTyping.TypedPlaces,
-		previous : List(KavaTyping.VariableType),
+		previous : KavaTyping.Table,
 		mode : KavaTyping.Phase,
 	} -> KavaTyping.Sweep
 	sweep_through = |tree, start| {
 		walk = {
 			facts: start.facts,
 			previous: start.previous,
-			bindings: [],
+			bindings: Dict.empty(),
 			scopes: [],
 			serial: 0,
 			results: [],
@@ -496,26 +509,22 @@ KavaTyping :: [].{
 	binding_of = |
 		walk,
 		variable,
-	| match walk.previous.find_first(|entry| entry.variable == variable) {
+	| match walk.previous.get(variable) {
 		Ok(entry) => entry.binding
-		Err(NotFound) => Local(Unassigned)
+		Err(KeyNotFound) => Local(Unassigned)
 	}
 
 	## The walk with a variable's binding set, as its declaration sets it.
 	bound : KavaTyping.Sweep, KavaTyping.VariableType -> KavaTyping.Sweep
 	bound = |walk, entry| {
-		kept = walk.bindings.drop_if(|other| other.variable == entry.variable)
-		merged = match (
-			entry.binding,
-			walk.bindings.find_first(|other| other.variable == entry.variable),
-		) {
+		merged = match (entry.binding, walk.bindings.get(entry.variable)) {
 			(Local(known), Ok({ binding: Local(before), .. })) => {
 				..entry,
 				binding: Local(KavaTyping.join(before, known)),
 			}
 			_ => entry
 		}
-		{ ..walk, bindings: kept.append(merged) }
+		{ ..walk, bindings: walk.bindings.insert(entry.variable, merged) }
 	}
 
 	## The walk with a value given to a variable: an untyped local's values
@@ -529,22 +538,15 @@ KavaTyping :: [].{
 	value_given = |
 		walk,
 		{ variable, name, known },
-	| match walk.bindings.find_first(|other| other.variable == variable) {
+	| match walk.bindings.get(variable) {
 		Ok({ binding: Local(before), .. }) => {
-			kept = walk.bindings.drop_if(|other| other.variable == variable)
-			{
-				..walk,
-				bindings: kept.append({
-					variable,
-					name,
-					binding: Local(KavaTyping.join(before, known)),
-				}),
-			}
+			joined = { variable, name, binding: Local(KavaTyping.join(before, known)) }
+			{ ..walk, bindings: walk.bindings.insert(variable, joined) }
 		}
 		Ok(_) => walk
-		Err(NotFound) => {
+		Err(KeyNotFound) => {
 			..walk,
-			bindings: walk.bindings.append({ variable, name, binding: Local(known) }),
+			bindings: walk.bindings.insert(variable, { variable, name, binding: Local(known) }),
 		}
 	}
 
@@ -915,12 +917,9 @@ KavaTyping :: [].{
 	}
 
 	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes
-	signature_at = |walk, at| {
-		is_here = |fact| fact.line == at.line and fact.column == at.column
-		match walk.facts.signatures.find_first(is_here) {
-			Ok(fact) => fact.signature
-			Err(NotFound) => { name: "", parameters: [], result: Untyped }
-		}
+	signature_at = |walk, at| match walk.facts.signatures.get(at) {
+		Ok(signature) => signature
+		Err(KeyNotFound) => { name: "", parameters: [], result: Untyped }
 	}
 
 	has_typed_parameter : KavaTyping.FunctionTypes -> Bool
@@ -1147,9 +1146,8 @@ KavaTyping :: [].{
 						}
 					}
 				}
-				is_typed_here = |fact| fact.line == at.line and fact.column == at.column
-				match here.facts.names.find_first(is_typed_here) {
-					Ok({ scalar, .. }) => {
+				match here.facts.names.get(at) {
+					Ok(scalar) => {
 						typed = KavaTyping.bound(here, { variable, name, binding: Typed(scalar) })
 						match declarator.init {
 							Initialized(value) => KavaTyping.held_to(
@@ -1168,7 +1166,7 @@ KavaTyping :: [].{
 							)
 						}
 					}
-					Err(NotFound) =>
+					Err(KeyNotFound) =>
 						match declarator.init {
 							# A class's table and constructor: its methods, walked
 							# with the class's `this`.
@@ -3320,8 +3318,23 @@ KavaTyping :: [].{
 
 	index_at : KavaState.State, Ast.Where -> U64
 	index_at = |reader, at| {
-		is_here = |token| token.line == at.line and token.column == at.column
-		reader.tokens.find_first_index(is_here) ?? 0
+		# The tokens are in the program's order, so the first at or past `at`
+		# is found by halving.
+		is_before = |token| token.line < at.line or (token.line == at.line and token.column < at.column)
+		var $low = 0
+		var $high = reader.tokens.len()
+		while $low < $high {
+			middle = ($low + $high) // 2
+			if is_before(KavaState.token_at(reader, middle)) {
+				$low = middle + 1
+			} else {
+				$high = middle
+			}
+		}
+		match reader.tokens.get($low) {
+			Ok(token) if token.line == at.line and token.column == at.column => $low
+			_ => 0
+		}
 	}
 
 	binary_precedence : Lexer.TokenKind -> U64
@@ -3854,20 +3867,22 @@ KavaTyping :: [].{
 			$patches = List.concat($patches, KavaTyping.patches_of(reader, trap))
 		}
 		patches = $patches
-		var $offsets = []
+		# Each byte's openings and closings, in the order the traps gave them.
+		var $at_offset = Dict.empty()
 		for patch in patches {
 			match patch {
 				Open(at, _, _) => {
-					$offsets = $offsets.append(at)
+					$at_offset = $at_offset.insert(at, ($at_offset.get(at) ?? []).append(patch))
 				}
 				Close(at, _, _) => {
-					$offsets = $offsets.append(at)
+					$at_offset = $at_offset.insert(at, ($at_offset.get(at) ?? []).append(patch))
 				}
 				Swap(_) => {}
 			}
 		}
+		at_offset = $at_offset
 		var $edits = []
-		for offset in $offsets.sort_with(
+		for offset in at_offset.keys().sort_with(
 			|one, other| if one < other {
 				Before
 			} else if one > other {
@@ -3876,47 +3891,46 @@ KavaTyping :: [].{
 				Same
 			},
 		) {
-			if !$edits.any(|edit| edit.start == offset and edit.end == offset) {
-				size_of = |patch| match patch {
-					Open(_, size, _) => size
-					Close(_, size, _) => size
-					Swap(_) => 0
-				}
-				is_close_here = |patch| match patch {
-					Close(at, _, _) => at == offset
-					_ => False
-				}
-				is_open_here = |patch| match patch {
-					Open(at, _, _) => at == offset
-					_ => False
-				}
-				closes = patches.keep_if(is_close_here).sort_with(
-					|one, other| if size_of(one) < size_of(other) {
-						Before
-					} else if size_of(one) > size_of(other) {
-						After
-					} else {
-						Same
-					},
-				)
-				opens = patches.keep_if(is_open_here).sort_with(
-					|one, other| if size_of(one) > size_of(other) {
-						Before
-					} else if size_of(one) < size_of(other) {
-						After
-					} else {
-						Same
-					},
-				)
-				texts = closes.concat(opens).map(
-					|patch| match patch {
-						Open(_, _, text) => text
-						Close(_, _, text) => text
-						Swap(edit) => edit.text
-					},
-				)
-				$edits = $edits.append(Edits.insertion(offset, Str.join_with(texts, "")))
+			here = at_offset.get(offset) ?? []
+			size_of = |patch| match patch {
+				Open(_, size, _) => size
+				Close(_, size, _) => size
+				Swap(_) => 0
 			}
+			is_close_here = |patch| match patch {
+				Close(_, _, _) => True
+				_ => False
+			}
+			is_open_here = |patch| match patch {
+				Open(_, _, _) => True
+				_ => False
+			}
+			closes = here.keep_if(is_close_here).sort_with(
+				|one, other| if size_of(one) < size_of(other) {
+					Before
+				} else if size_of(one) > size_of(other) {
+					After
+				} else {
+					Same
+				},
+			)
+			opens = here.keep_if(is_open_here).sort_with(
+				|one, other| if size_of(one) > size_of(other) {
+					Before
+				} else if size_of(one) < size_of(other) {
+					After
+				} else {
+					Same
+				},
+			)
+			texts = closes.concat(opens).map(
+				|patch| match patch {
+					Open(_, _, text) => text
+					Close(_, _, text) => text
+					Swap(edit) => edit.text
+				},
+			)
+			$edits = $edits.append(Edits.insertion(offset, Str.join_with(texts, "")))
 		}
 		for patch in patches {
 			match patch {
