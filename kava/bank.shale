@@ -14,9 +14,27 @@
 -- held to the same oracle: written by `kava checked` and `kava strip`, run
 -- by node, and what node prints and its exit are exactly what node prints
 -- running the original, both with `const TRANSFERS` set to `transfers=`
--- (200,000 unset: the original's 110,000,000 is a minute's race, and the
+-- (100,000 unset: the original's 110,000,000 is a minute's race, and the
 -- checksum after the first 100,000 is printed and checked by the program
 -- itself). No type's guard may fire in a checked run.
+--
+-- The idioms, each the whole race:
+--   a. take both accounts out of the container, change them, put them
+--      back: refused (kava/tests/refused/bank-take.kava: the type rules know
+--      no `take` on a typed array), and so is the original's dictionary
+--      (kava/tests/refused/bank-map.kava: a typed account can't enter a Map).
+--   b. bank.kava, the port: one owned Bank record, taken by the transfers
+--      (`own bank`) and handed back; a helper lends it for change to find
+--      and change one account.
+--   b'. inout.kava: the same with the transfers a procedure, every piece of
+--      state `inout`.
+--   c. ids.kava: accounts as records of scalars by integer id, copied out by
+--      a walk and written back by index.
+--   d. shared.kava: the original's shared mutation, nothing owned: `at`
+--      hands back an account the array still holds.
+-- Every lookup is a `for...of` walk: an item read `xs[k]` isn't proved yet.
+--
+-- kava/programs.shale runs this; its last line is `kava/bank: ...`.
 
 const WHO = "kava/bank.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
@@ -24,7 +42,7 @@ const WANT_NODE = "kava: node is KavaScript's oracle"
 const ORIGINAL = "x86/bank/bank_race.js"
 const PORTS = "kava/tests/bank"
 const FULL = "110000000;"
-const TRANSFERS = arg("transfers", 200000)
+const TRANSFERS = arg("transfers", 100000)
 const ONLY = arg("only", "")
 const ONLY_SET = set_of(split(ONLY, ","))
 

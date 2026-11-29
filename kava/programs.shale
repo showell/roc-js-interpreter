@@ -48,7 +48,11 @@
 --   - **kava/tests/wasm/:** wasm's held programs ported to typed KavaScript,
 --     one a program of wasm/tests/, each held by kava/wasm_ports.shale in
 --     checked and strip modes to node running the original, every
---     parameter typed and no guard fired.
+--     parameter typed and no guard fired;
+--   - **kava/tests/bank/:** the bank race, x86/bank/bank_race.js, ported
+--     to typed KavaScript in each transfer idiom kava accepts, held by
+--     kava/bank.shale in checked and strip modes to node running the
+--     original.
 --
 -- A moved expected output moves only by `freeze=1`, in a commit that says
 -- why each moved. kava is built on the dev backend by tools/roc_build.shale
@@ -368,6 +372,19 @@ function wasm_ports()
   return nil
 end
 
+-- The bank race ported to typed KavaScript: kava/bank.shale's verdict.
+function bank()
+  local r = run({"shale", "--root", ".", "kava/bank.shale"}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/bank.shale", tail = 40, not_re = "^PASS "})
+  local said = ""
+  for l in lines(trim(r.out)) do
+    if starts_with(l, "kava/bank: ") then said = l end
+    if starts_with(l, "FAIL ") then print("  " .. l) end
+  end
+  if said == "" then said = "kava/bank.shale exited " .. get(r, "code", -1) end
+  say(get(r, "code", -1) == 0, said)
+  return nil
+end
+
 function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real("."))
@@ -380,6 +397,7 @@ function main()
   refused(exe, "kava/tests/drafts")
   drafts(built_roc(WHO, "kava/roc/KavaDrafts.roc", "kava-drafts", "dev"), out_dir)
   wasm_ports()
+  bank()
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
   print("kava: " .. #board.lines .. " of " .. #board.lines .. " checks passed")
 end

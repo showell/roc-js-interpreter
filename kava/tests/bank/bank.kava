@@ -1,7 +1,7 @@
 // bank.kava: x86/bank/bank_race.js in typed KavaScript, held by
 // kava/bank.shale to print what node prints running the original.
 //
-// The idiom (the transfer's "b", see kava/tests/bank/README.md): the bank is
+// The idiom (b, kava/bank.shale's header names each): the bank is
 // one owned value, a record of its accounts, ledger and generator; the
 // transfers take it (`own bank`) and hand it back, so no function changes
 // anything it didn't create or wasn't handed. The two accounts a transfer

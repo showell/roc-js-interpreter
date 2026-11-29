@@ -1,5 +1,5 @@
 // shared.kava: the bank race with the original's shared mutation (idiom d,
-// kava/tests/bank/README.md): nothing is owned, so `at` hands back an
+// kava/bank.shale): nothing is owned, so `at` hands back an
 // account the array still holds, and the transfer changes two of them at
 // once, as the JavaScript does. kava accepts it: ownership is opt-in.
 

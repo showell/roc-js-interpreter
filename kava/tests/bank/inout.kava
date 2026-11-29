@@ -1,5 +1,5 @@
 // inout.kava: the bank race with the transfers a procedure (idiom b',
-// kava/tests/bank/README.md): the accounts, ledger and generator are owned
+// kava/bank.shale): the accounts, ledger and generator are owned
 // by `race` and lent for change (`inout`); the transfer's two accounts are
 // changed by two walks, never held at once.
 
