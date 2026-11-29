@@ -8,7 +8,9 @@
 --   - **kava/tests/:** each `.kava` program, compiled by js-x86 and run,
 --     prints what node printed of its strip-mode JavaScript and ends with
 --     its exit: `<name>.strip.out`, which kava/programs.shale holds to node.
---     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc);
+--     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc).
+--     Each runs with `heapwalk`, every block's header checked at its exit,
+--     so an append past its buffer's room is caught where it lands;
 --   - **kava/tests/refused/:** js-x86 refuses each as kava does, with kava's
 --     words (`js-x86: kava: <why>`): it reads `.kava` through kava's own
 --     front end;
@@ -58,7 +60,7 @@ function compiled_transcript(exe, path, dir)
   if made.code ~= 0 then return {refused = trim(made.out)} end
   local file = dir .. "/" .. basename(path) .. ".exe"
   hex_written(WHO, made.out, file)
-  local r = executable_run(file)
+  local r = executable_run(file, "heapwalk")
   if r.ended ~= "exit" then return {out = r.out .. "[ended: " .. r.ended .. "]\n"} end
   return {out = r.out .. "[exit " .. r.code .. "]\n"}
 end
