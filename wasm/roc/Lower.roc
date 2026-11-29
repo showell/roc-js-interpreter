@@ -93,6 +93,14 @@ Lower :: [].{
 				return Err("${fault.why} (${place})")
 			}
 		}
+		Lower.tree_module(tree)
+	}
+
+	## The module a program's tree compiles to (a KavaScript program's, as
+	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
+	## says why it has none.
+	tree_module : Ast.Program -> Try(Wasm.Module, Str)
+	tree_module = |tree| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -151,6 +159,9 @@ Kind : [
 	# at run time, since a method call on an instance is a direct call.
 	ClassTable(Str),
 	MethodOf(U64),
+	# One of kava's conversions (`toI32`, `toI64`, `toNumber`, `divTrunc`),
+	# named for its call: it has no value at run time.
+	Conversion(Str),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -1806,6 +1817,7 @@ kind_said = |kind| match kind {
 	MathMethod(name) => "`Math.${name}`"
 	ClassTable(name) => "the class `${name}`'s table"
 	MethodOf(_) => "a method"
+	Conversion(name) => "`${name}`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -3074,7 +3086,11 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		} else {
 			Ok(push(low, { kind: Function(code), instructions: [] }))
 		}
-	Call({ count, .. }) => call_declaration(context, { low, count })
+	Call({ count, .. }) =>
+		match low.stack_entries.get(low.stack_entries.len() - 1 - count) {
+			Ok({ kind: Conversion(name), .. }) => conversion_called(low, { name, count })
+			_ => call_declaration(context, { low, count })
+		}
 	Return =>
 		if context.is_main {
 			Err("a `return` outside a function")
@@ -3142,6 +3158,9 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	CallIndexed(_) => Err("a method call by a computed key")
 	EnterTry(_) | LeaveTry | Rethrow => Err("a `try`")
 	Throw(_) => Err("a `throw`")
+	MissingName({ name, .. }) if conversion_names.contains(name) => Ok(
+		push(low, { kind: Conversion(name), instructions: [] }),
+	)
 	MissingName({ name, .. }) => Err("the name `${name}`, declared nowhere")
 	ThrowUnready({ name, .. }) => Err("the variable `${name}` read before its declaration")
 	ThrowConstant(_) | UpdateFixed(_) => Err("a constant assigned")
@@ -3167,6 +3186,66 @@ unary_lowered = |low, { said, instructions }| {
 		Number => Ok(push(taken.low, { kind: Number, instructions }))
 		other => Err("`${said}` of ${kind_said(other)}")
 	}
+}
+
+## The names kava reserves for its conversions (kava/README.md, "Numbers").
+conversion_names : List(Str)
+conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
+
+## A call of one of kava's conversions on numbers, each a double here as
+## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
+## the value, trapping (`unreachable`) when it is not whole or not in the
+## type's range, as checked mode's `toI32` and `toI64` throw; `divTrunc(a,
+## b)` `Math.trunc(a / b)`, trapping on a zero divisor and on a quotient
+## past i64's range. The conversion's name under the arguments has no
+## value, so it leaves the stack with them.
+conversion_called : Low, { name : Str, count : U64 } -> Try(Low, Str)
+conversion_called = |low, { name, count }| {
+	wanted = if name == "divTrunc" {
+		2
+	} else {
+		1
+	}
+	if count != wanted {
+		return Err("`${name}` of ${count.to_str()} arguments")
+	}
+	taken = operands(low, count)
+	if !taken.kinds.all(|kind| kind == Number) {
+		return Err("`${name}` of a value that is not a number")
+	}
+	value = low.frame
+	divisor = low.frame + 1
+	trap = |test| test.concat([If(Empty), Unreachable, End])
+	whole = |low_limit, high_limit|
+		trap([
+			LocalGet(value),
+			LocalGet(value),
+			F64Trunc,
+			F64Ne,
+			LocalGet(value),
+			F64Const(low_limit),
+			F64Lt,
+			I32Or,
+			LocalGet(value),
+			F64Const(high_limit),
+			F64Gt,
+			I32Or,
+		])
+	code = match name {
+		"toNumber" => []
+		"toI32" => List.join([[LocalSet(value)], whole(-2147483648.0, 2147483647.0), [LocalGet(value)]])
+		"toI64" => List.join([[LocalSet(value)], whole(-9007199254740991.0, 9007199254740991.0), [LocalGet(value)]])
+		_ =>
+			List.join([
+				[LocalSet(divisor), LocalSet(value)],
+				trap([LocalGet(divisor), F64Const(0.0), F64Eq]),
+				[LocalGet(value), LocalGet(divisor), F64Div, F64Trunc, LocalSet(value)],
+				whole(-9007199254740991.0, 9007199254740991.0),
+				[LocalGet(value)],
+			])
+	}
+	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
+	Ok(push(rest, { kind: Number, instructions: code }))
 }
 
 ## A call of a function declaration with `count` numbers, a wasm `call`.
