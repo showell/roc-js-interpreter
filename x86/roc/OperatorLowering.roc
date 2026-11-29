@@ -1144,7 +1144,7 @@ OperatorLowering :: [].{
 					Numbers | Integers(_) | Console => Named("runtime_text_type_object")
 					Function(_) | Closure(_) => Named("runtime_text_type_function")
 					Log | Method(_) => Named("runtime_text_type_function")
-					ErrorClass(_) | StaticMethod(_) => Named("runtime_text_type_function")
+					ErrorClass(_) | StaticMethod(_) | Conversion(_) => Named("runtime_text_type_function")
 					CollectionClass(_) | TimerFunction(_) => Named("runtime_text_type_function")
 					Static("Math") => Named("runtime_text_type_object")
 					Static(_) => Named("runtime_text_type_function")

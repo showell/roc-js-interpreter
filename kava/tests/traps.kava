@@ -1,0 +1,100 @@
+// Every trap an integer's type makes, each caught and printed: an i32's
+// add, subtract, multiply, negation, step and compound assignment past its
+// range; an i64's past 2^53 - 1, a record's field among them; `%` and
+// `divTrunc` by zero, and `divTrunc`'s one overflow; and the conversions of
+// a value the target can't hold. Each near miss beside it doesn't trap.
+// Every answer printed is a whole number, so js-x86 prints what node does.
+function add(a: i32, b: i32): i32 {
+  return a + b;
+}
+
+function times(a: i32, b: i32): i32 {
+  return a * b;
+}
+
+function less(a: i64, b: i64): i64 {
+  return a - b;
+}
+
+function count(from: i32, steps: i32): i32 {
+  let n: i32 = from;
+  for (let i: i32 = 0; i < steps; i++) n++;
+  return n;
+}
+
+function grow(total: i32, by: i32): i32 {
+  let sum: i32 = total;
+  sum += by;
+  return sum;
+}
+
+function rest(a: i32, b: i32): i32 {
+  return a % b;
+}
+
+function quotient(a: i32, b: i32): i32 {
+  return divTrunc(a, b);
+}
+
+function longQuotient(a: i64, b: i64): i64 {
+  return divTrunc(a, b);
+}
+
+function negated(a: i32): i32 {
+  return -a;
+}
+
+function narrow(v: i64): i32 {
+  return toI32(v);
+}
+
+function whole(v: number): i64 {
+  return toI64(v);
+}
+
+function credit(account: { owner: string, balance: i64 }, amount: i64) {
+  account.balance += amount;
+}
+
+function attempt(what, run) {
+  try {
+    console.log(what, "gave", run());
+  } catch (e) {
+    console.log(what, "threw:", e.message);
+  }
+}
+
+const most: i32 = 2147483647;
+const least: i32 = -2147483648;
+const safest: i64 = 9007199254740991;
+attempt("add", () => add(most - 1, 1));
+attempt("add past", () => add(most, 1));
+attempt("times", () => times(46340, 46340));
+attempt("times past", () => times(46341, 46341));
+attempt("less", () => less(-safest + 1, 1));
+attempt("less past", () => less(-safest, 1));
+attempt("count", () => count(most - 3, 3));
+attempt("count past", () => count(most - 3, 4));
+attempt("grow", () => grow(least, 0));
+attempt("grow past", () => grow(least, -1));
+attempt("rest", () => rest(-7, 3));
+attempt("rest by zero", () => rest(7, 0));
+attempt("quotient", () => quotient(-7, 2));
+attempt("quotient by zero", () => quotient(7, 0));
+attempt("quotient past", () => quotient(least, -1));
+attempt("long quotient", () => longQuotient(safest, 2));
+attempt("negated", () => negated(most));
+attempt("negated past", () => negated(least));
+attempt("narrow", () => narrow(toI64(least)));
+attempt("narrow past", () => narrow(toI64(most) + 1));
+attempt("whole", () => whole(4096));
+attempt("whole past", () => whole(9007199254740992));
+const account: { owner: string, balance: i64 } = { owner: "ada", balance: 0 };
+attempt("credit", () => {
+  credit(account, safest);
+  return account.balance;
+});
+attempt("credit past", () => {
+  credit(account, 1);
+  return account.balance;
+});

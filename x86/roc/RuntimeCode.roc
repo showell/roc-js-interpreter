@@ -21,6 +21,7 @@ import Runtime
 import RuntimeTexts
 import StringMethods
 import Timers
+import TypedLowering
 
 RuntimeCode :: [].{
 
@@ -38,5 +39,6 @@ RuntimeCode :: [].{
 			.concat(Collections.items)
 			.concat(Timers.items)
 			.concat(OwnedLowering.routine_items)
+			.concat(TypedLowering.routine_items)
 			.concat(RuntimeTexts.text_statements)
 }

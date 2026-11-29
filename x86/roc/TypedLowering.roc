@@ -1,0 +1,517 @@
+## This module compiles what KavaScript's types make an integer's operations
+## mean: an `i32`'s or an `i64`'s arithmetic traps past its type's range, an
+## integer's `%` and `divTrunc` trap on a zero divisor, and a conversion
+## (`toI32`, `toI64`) traps on a value its type can't hold, each throwing
+## the Error checked mode throws, with its message word for word (kava's
+## `KavaFacts`), so a `catch` sees what it sees under node.
+##
+## **A TRAP IS THE OPERATION'S MEANING, NOT A GUARD.** kava's type rules
+## (kava/roc/KavaTyping.roc) prove every operand of these operations is of
+## its type; the trap is what `+` on two `i32`s means, as in Roc
+## (kava/README.md, "Numbers"). So the lowering takes each operation as it
+## lowers it today, and checks the answer after it (`trapped`): an answer
+## known as an `Integer` is tested as the integer it is (an `i32` by
+## `movsxd` and a compare: its low 32 bits sign-extended give it back
+## exactly when it is one; an `i64` by its distance from -(2^53 - 1)), and
+## any other is a double, made an integer by `cvttsd2si` first, which is
+## exact for every whole double below 2^63 and gives -2^63, out of both
+## ranges, for any past it. An `Integer` whose range already lies within the
+## type's needs no test at all, and the answer's range is narrowed to the
+## type's after one, so a loop's counter stays an `i32` where it is.
+##
+## **THE TRAP THROWS** by `runtime_kava_trap`, the message's address in
+## `rsi`: an `Error` made as `new Error(message)` makes one, thrown as
+## `throw` throws it, so a `try` catches it and a throw nothing catches stops
+## the program as any other does. A conversion's message holds its value,
+## made a string as `+` makes one (`runtime_kava_conversion_trap`).
+##
+## **THE CONVERSIONS ARE NAMES KAVA RESERVES**, declared nowhere: a program
+## with traps takes `toI32`, `toI64`, `toNumber` and `divTrunc` as builtins
+## (`conversion_way`). `toNumber`, and `toI64` of an `i32`, are the value
+## itself; `toI32` and `toI64` of a wider value test it whole and in range;
+## `divTrunc(a, b)` is `Math.trunc(a / b)` on doubles, as strip mode writes
+## it, with its zero divisor's trap before and its overflow's after.
+##
+## Every trap kava found must land on an instruction of the program
+## (`unplaced`): one that doesn't is refused by name, never compiled
+## without its trap.
+import js.Ast
+import js.Bytecode
+import Assembly
+import Emit
+import LoweringBasics
+import Runtime
+import X86
+
+TypedLowering :: [].{
+
+	## `runtime_kava_trap`: the Error of the message at `rsi`, thrown.
+	trap_routine : Str
+	trap_routine = "runtime_kava_trap"
+
+	## `runtime_kava_conversion_trap`: the Error of the text at `rsi`, the
+	## value `rdi` made a string, and the text at `rdx`, thrown.
+	conversion_routine : Str
+	conversion_routine = "runtime_kava_conversion_trap"
+
+	## The names kava reserves for its conversions.
+	conversion_names : List(Str)
+	conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
+
+	## The program's texts with each trap's messages among them.
+	with_trap_texts : Dict(Str, U64), List(LoweringBasics.Trap) -> Dict(Str, U64)
+	with_trap_texts = |found, traps| {
+		var $found = found
+		for trap in traps {
+			for text in [trap.overflow, trap.zero, trap.before, trap.after] {
+				if text != "" and !$found.contains(text) {
+					$found = $found.insert(text, $found.len())
+				}
+			}
+		}
+		$found
+	}
+
+	## A refusal for the first trap no instruction of the program carries.
+	unplaced : Bytecode.Program, List(LoweringBasics.Trap) -> Try({}, [Refused(Str)])
+	unplaced = |program, traps| {
+		var $places = []
+		for code in program.codes {
+			for instruction in code.ops {
+				match place_of(instruction) {
+					Ok(at) => {
+						$places = $places.append(at)
+					}
+					Err(NoPlace) => {}
+				}
+			}
+		}
+		for trap in traps {
+			if !$places.contains(trap.at) {
+				line = trap.at.line.to_str()
+				column = trap.at.column.to_str()
+				return Err(
+					Refused(
+						"an integer's trap at line ${line}, column ${column} isn't compiled yet",
+					),
+				)
+			}
+		}
+		Ok({})
+	}
+
+	## How a conversion's name and its call are lowered: whole here
+	## (`Lowered`), or as the lowering lowers anything else (`Plain`).
+	conversion_way : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+	} -> Try([Lowered(LoweringBasics.Lowered), Plain], [Refused(Str)])
+	conversion_way = |site, { instruction, state }| {
+		if site.context.traps.is_empty() {
+			return Ok(Plain)
+		}
+		match instruction {
+			MissingName({ name, at }) if TypedLowering.conversion_names.contains(name) =>
+				Ok(Lowered(LoweringBasics.falling([], LoweringBasics.with_top(state, Conversion({ name, at })))))
+			Call({ count, written: _, at: _ }) =>
+				match LoweringBasics.kind_below(state, count) {
+					Conversion({ name, at }) =>
+						match trap_at(site, at) {
+							Ok(trap) => conversion_items(site, { state, count, name, trap }).map_ok(|done| Lowered(done))
+							Err(NoTrap) => LoweringBasics.refusal(site, "`${name}` with no trap kava found")
+						}
+					_ => Ok(Plain)
+				}
+			_ => Ok(Plain)
+		}
+	}
+
+	## `lowered`, the instruction as the lowering lowered it, with its trap
+	## around it when kava found one at its place.
+	trapped : LoweringBasics.Site,
+	{
+		instruction : Bytecode.Op,
+		state : LoweringBasics.State,
+		lowered : LoweringBasics.Lowered,
+	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	trapped = |site, { instruction, state, lowered }| {
+		if site.context.traps.is_empty() {
+			return Ok(lowered)
+		}
+		trap = match place_of(instruction) {
+			Ok(at) =>
+				match trap_at(site, at) {
+					Ok(found) => found
+					Err(NoTrap) => return Ok(lowered)
+				}
+			Err(NoPlace) => return Ok(lowered)
+		}
+		depth = state.stack_kinds.len()
+		after = match lowered.falls {
+			Falls(after_state) => after_state
+			Ends => return Ok(lowered)
+		}
+		match (instruction, trap.kind) {
+			(Binary(Remainder, _), Remainder) => {
+				divisor = LoweringBasics.stack_place(site.code, depth - 1)
+				zeroed = zero_items(
+					site,
+					{
+						place: divisor,
+						kind: LoweringBasics.kind_below(state, 0),
+						message: trap.zero,
+						label: ok_label(site, "zero"),
+					},
+				)
+				Ok({ ..lowered, statements: List.concat(zeroed, lowered.statements) })
+			}
+			(Binary(_, _), Arithmetic) | (Unary(Negate, _), Arithmetic) => {
+				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
+				kind = LoweringBasics.kind_below(after, 0)
+				checked = range_items(
+					site,
+					{
+						place: answer,
+						kind,
+						scalar: trap.scalar,
+						message: trap.overflow,
+						label: ok_label(site, "range"),
+					},
+				)
+				narrowed = LoweringBasics.with_top(
+					LoweringBasics.without_top(after, 1),
+					narrowed_kind(kind, trap.scalar),
+				)
+				Ok({ ..lowered, statements: List.concat(lowered.statements, checked), falls: Falls(narrowed) })
+			}
+			(UpdateLocal({ slot, step: _ }), Arithmetic) | (AppendLocal({ slot, at: _ }), Arithmetic) => {
+				kind = match after.slots.get(slot) {
+					Ok(Ready(held)) => held
+					_ => return LoweringBasics.refusal(site, "an integer's trap on a slot that isn't ready")
+				}
+				checked = range_items(
+					site,
+					{
+						place: LoweringBasics.slot_place(slot),
+						kind,
+						scalar: trap.scalar,
+						message: trap.overflow,
+						label: ok_label(site, "range"),
+					},
+				)
+				slots = after.slots.set(slot, Ready(narrowed_kind(kind, trap.scalar))) ?? crash "TypedLowering.trapped: a slot"
+				narrowed = match instruction {
+					AppendLocal(_) =>
+						LoweringBasics.with_top(
+							LoweringBasics.without_top({ ..after, slots }, 1),
+							narrowed_kind(LoweringBasics.kind_below(after, 0), trap.scalar),
+						)
+					_ => { ..after, slots }
+				}
+				Ok({ ..lowered, statements: List.concat(lowered.statements, checked), falls: Falls(narrowed) })
+			}
+			_ => {
+				named = scalar_name(trap.scalar)
+				LoweringBasics.refusal(
+					site,
+					"an ${named}'s trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+				)
+			}
+		}
+	}
+
+	## The two routines the traps throw by (the header's "THE TRAP THROWS").
+	## A program with no trap names neither, and the post-passes drop them.
+	routine_items : List(Assembly.Statement)
+	routine_items = [
+		Emit.mark(TypedLowering.trap_routine),
+		Emit.address_of(Rdi, Runtime.error_name_label("Error")),
+		Emit.call(Runtime.new_error),
+		Emit.jmp(Runtime.throw),
+		Emit.mark(TypedLowering.conversion_routine),
+		Emit.save(Rdx),
+		Emit.save(Rsi),
+		Emit.call("runtime_text_of"),
+		Emit.restore(Rdi),
+		Emit.mov(Rsi, Rax),
+		Emit.call("runtime_concat"),
+		Emit.restore(Rsi),
+		Emit.mov(Rdi, Rax),
+		Emit.call("runtime_concat"),
+		Emit.mov(Rsi, Rax),
+		Emit.jmp(TypedLowering.trap_routine),
+	]
+}
+
+## The place an instruction that may trap carries, the one kava's trap names.
+place_of : Bytecode.Op -> Try(Ast.Where, [NoPlace])
+place_of = |instruction|
+	match instruction {
+		Binary(_, at) => Ok(at)
+		Unary(_, at) => Ok(at)
+		UpdateLocal({ slot: _, step }) => Ok(step.at)
+		UpdateBoxed({ step, .. }) => Ok(step.at)
+		UpdateProperty({ key: _, step }) => Ok(step.at)
+		UpdateIndex(step) => Ok(step.at)
+		AppendLocal({ slot: _, at }) => Ok(at)
+		MissingName({ name: _, at }) => Ok(at)
+		_ => Err(NoPlace)
+	}
+
+## The trap kava found at `at`, if any.
+trap_at : LoweringBasics.Site, Ast.Where -> Try(LoweringBasics.Trap, [NoTrap])
+trap_at = |site, at|
+	match site.context.traps.find_first(|trap| trap.at == at) {
+		Ok(trap) => Ok(trap)
+		Err(_) => Err(NoTrap)
+	}
+
+## A label of this instruction's own, past a test that holds.
+ok_label : LoweringBasics.Site, Str -> Str
+ok_label = |site, what| "${LoweringBasics.place_label(site.context, site.at)}_kava_${what}"
+
+scalar_name : [Whole32, Whole64] -> Str
+scalar_name = |scalar|
+	match scalar {
+		Whole32 => "i32"
+		Whole64 => "i64"
+	}
+
+## A type's range: an `i32`'s, or an `i64`'s, a safe integer's.
+range_of : [Whole32, Whole64] -> { low : I64, high : I64 }
+range_of = |scalar|
+	match scalar {
+		Whole32 => { low: -2147483648, high: 2147483647 }
+		Whole64 => { low: -9007199254740991, high: 9007199254740991 }
+	}
+
+## A kind narrowed to the type's range, which a trap's test has proved: an
+## `Integer`'s range cut to it, any other kind as it is.
+narrowed_kind : LoweringBasics.Kind, [Whole32, Whole64] -> LoweringBasics.Kind
+narrowed_kind = |kind, scalar|
+	match kind {
+		Integer({ low, high }) => {
+			range = range_of(scalar)
+			Integer({ low: I64.max(low, range.low), high: I64.min(high, range.high) })
+		}
+		_ => kind
+	}
+
+## The statements that throw `message` when the value at `place`, of
+## `kind`, lies outside `scalar`'s range: none for an `Integer` already
+## within it.
+range_items : LoweringBasics.Site,
+{
+	place : X86.Mem,
+	kind : LoweringBasics.Kind,
+	scalar : [Whole32, Whole64],
+	message : Str,
+	label : Str,
+} -> List(Assembly.Statement)
+range_items = |site, { place, kind, scalar, message, label }| {
+	range = range_of(scalar)
+	loaded = match kind {
+		Integer({ low, high }) =>
+			if low >= range.low and high <= range.high {
+				return []
+			} else {
+				[Emit.load(Rax, place)]
+			}
+		_ => [
+			Instruction(MovsdLoad({ to: Xmm0, from: place })),
+			Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		]
+	}
+	tested = match scalar {
+		Whole32 => [
+			Instruction(Movsxd({ to: Rcx, from: Rax })),
+			Emit.cmp(Rcx, Rax),
+			Emit.jcc(E, label),
+		]
+		Whole64 => [
+			Emit.imm(Rcx, range.high),
+			Emit.mov(Rdx, Rax),
+			Emit.plus(Rdx, Rcx),
+			Emit.imm(Rcx, range.high + range.high),
+			Emit.cmp(Rdx, Rcx),
+			Emit.jcc(Be, label),
+		]
+	}
+	List.concat(loaded, tested).concat(thrown_items(site, { message, label }))
+}
+
+## The statements that throw `message` when the value at `place`, of `kind`,
+## is zero (or -0): none for an `Integer` whose range holds no 0.
+zero_items : LoweringBasics.Site,
+{
+	place : X86.Mem,
+	kind : LoweringBasics.Kind,
+	message : Str,
+	label : Str,
+} -> List(Assembly.Statement)
+zero_items = |site, { place, kind, message, label }| {
+	tested = match kind {
+		Integer({ low, high }) =>
+			if low > 0 or high < 0 {
+				return []
+			} else {
+				[Emit.load(Rax, place), Emit.test(Rax, Rax), Emit.jcc(Ne, label)]
+			}
+		_ => [Emit.load(Rax, place), Emit.shl(Rax, 1), Emit.test(Rax, Rax), Emit.jcc(Ne, label)]
+	}
+	tested.concat(thrown_items(site, { message, label }))
+}
+
+## The throw of `message`, then `label`, where the test's way on lands.
+thrown_items : LoweringBasics.Site, { message : Str, label : Str } -> List(Assembly.Statement)
+thrown_items = |site, { message, label }| [
+	Emit.address_of(Rsi, LoweringBasics.text_label(site, message)),
+	Emit.jmp(TypedLowering.trap_routine),
+	Emit.mark(label),
+]
+
+## The double at `place`, of `kind`, in `xmm`: an `Integer` converted.
+double_items : X86.Mem, LoweringBasics.Kind, X86.Xmm -> List(Assembly.Statement)
+double_items = |place, kind, xmm|
+	if LoweringBasics.is_integer(kind) {
+		[Emit.load(Rax, place), Instruction(Cvtsi2sd({ to: xmm, from: Rax }))]
+	} else {
+		[Instruction(MovsdLoad({ to: xmm, from: place }))]
+	}
+
+## Whether a kind is a number's, as kava's types prove the operands are: a
+## double, an `Integer`, or a value whose bits are a double's.
+is_number_kind : LoweringBasics.Kind -> Bool
+is_number_kind = |kind|
+	match kind {
+		Number | Value => True
+		_ => LoweringBasics.is_integer(kind)
+	}
+
+## A conversion's call, `count` arguments over its name's place.
+conversion_items : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	count : U64,
+	name : Str,
+	trap : LoweringBasics.Trap,
+} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+conversion_items = |site, { state, count, name, trap }| {
+	depth = state.stack_kinds.len()
+	callee = LoweringBasics.stack_place(site.code, depth - count - 1)
+	argument = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
+	for down in 0..<count {
+		kind = LoweringBasics.kind_below(state, down)
+		if !is_number_kind(kind) {
+			phrase = LoweringBasics.kind_phrase(kind)
+			return LoweringBasics.refusal(site, "`${name}` of ${phrase}")
+		}
+	}
+	gone = LoweringBasics.without_top(state, count + 1)
+	match (name, count, trap.kind) {
+		("divTrunc", 2, Divided) => {
+			left = LoweringBasics.kind_below(state, 1)
+			right = LoweringBasics.kind_below(state, 0)
+			# A zero divisor traps first, then the quotient truncated, its
+			# sign kept (Math.trunc(-1 / 2) is -0), then its range.
+			zeroed = zero_items(
+				site,
+				{
+					place: argument(0),
+					kind: right,
+					message: trap.zero,
+					label: ok_label(site, "zero"),
+				},
+			)
+			divided = double_items(argument(1), left, Xmm0)
+				.concat(double_items(argument(0), right, Xmm1))
+				.concat([
+					Emit.double_quotient(Xmm0, Xmm1),
+					Instruction(MovsdStore({ to: callee, from: Xmm0 })),
+				])
+			checked = range_items(
+				site,
+				{
+					place: callee,
+					kind: Number,
+					scalar: trap.scalar,
+					message: trap.overflow,
+					label: ok_label(site, "range"),
+				},
+			)
+			truncated = [
+				Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+				Instruction(MovqFromXmm({ to: Rcx, from: Xmm1 })),
+				Instruction(MovqFromXmm({ to: Rdx, from: Xmm0 })),
+				Emit.shr(Rdx, 63),
+				Emit.shl(Rdx, 63),
+				Instruction(Alu({ operation: Or, to: Rcx, from: Rdx })),
+				Emit.store(callee, Rcx),
+			]
+			Ok(
+				LoweringBasics.falling(
+					zeroed.concat(divided).concat(checked).concat(truncated),
+					LoweringBasics.with_top(gone, Number),
+				),
+			)
+		}
+		(_, 1, Kept) => {
+			kind = LoweringBasics.kind_below(state, 0)
+			Ok(
+				LoweringBasics.falling(
+					[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)],
+					LoweringBasics.with_top(gone, kind),
+				),
+			)
+		}
+		(_, 1, Converted) => {
+			kind = LoweringBasics.kind_below(state, 0)
+			range = range_of(trap.scalar)
+			label = ok_label(site, "converted")
+			# The value made a string by the routine is a double's bits.
+			thrown = double_items(argument(0), kind, Xmm0).concat([
+				Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
+				Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
+				Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
+				Emit.jmp(TypedLowering.conversion_routine),
+				Emit.mark(label),
+			])
+			in_range = [
+				Emit.imm(Rcx, 0 - range.low),
+				Emit.mov(Rdx, Rax),
+				Emit.plus(Rdx, Rcx),
+				Emit.imm(Rcx, range.high - range.low),
+				Emit.cmp(Rdx, Rcx),
+				Emit.jcc(Be, label),
+			]
+			# Whole: the double back from its truncation is itself; in range:
+			# the truncation's distance from the least is at most the span.
+			tested = match kind {
+				Integer({ low, high }) if low >= range.low and high <= range.high => []
+				Integer(_) => [Emit.load(Rax, argument(0))].concat(in_range).concat(thrown)
+				_ => {
+					fail = "${label}_fail"
+					[
+						Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
+						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+						Emit.jcc(P, fail),
+						Emit.jcc(Ne, fail),
+					]
+						.concat(in_range)
+						.concat([Emit.mark(fail)])
+						.concat(thrown)
+				}
+			}
+			Ok(
+				LoweringBasics.falling(
+					tested.concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]),
+					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.scalar)),
+				),
+			)
+		}
+		_ => LoweringBasics.refusal(site, "`${name}` with ${LoweringBasics.count_text(count, "argument")}")
+	}
+}

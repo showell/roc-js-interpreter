@@ -65,6 +65,9 @@ LoweringBasics :: [].{
 		TimerFunction(Str),
 		Static(Str),
 		StaticMethod({ owner : Str, name : Str }),
+		# One of KavaScript's conversions (`toI32`, `divTrunc`, ...), by its
+		# name and the place its trap is found by (TypedLowering.roc).
+		Conversion({ name : Str, at : Ast.Where }),
 	]
 
 	## A slot holds a value of its kind once its declaration has run: on every
@@ -132,6 +135,32 @@ LoweringBasics :: [].{
 		# KavaScript's owned appends in this code and the slots they append
 		# to (OwnedLowering.roc); none for JavaScript.
 		owned : LoweringBasics.Owned,
+		# KavaScript's traps, by their places in the program (TypedLowering.roc);
+		# none for JavaScript.
+		traps : List(LoweringBasics.Trap),
+	}
+
+	## What KavaScript's rules proved, for the lowering: each owned append's
+	## `+` (OwnedLowering.roc) and each trap (TypedLowering.roc).
+	Kava : { appends : List(Ast.Where), traps : List(LoweringBasics.Trap) }
+
+	## A program's facts when it is JavaScript.
+	no_kava : LoweringBasics.Kava
+	no_kava = { appends: [], traps: [] }
+
+	## A place where an integer's operation traps, as kava's type rules found
+	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a
+	## `Unary`'s, a step's or a call's `at`), its type, what it checks, and
+	## the message checked mode throws when it fails (`zero` a divisor's,
+	## `before` and `after` a conversion's value).
+	Trap : {
+		at : Ast.Where,
+		scalar : [Whole32, Whole64],
+		kind : [Arithmetic, Remainder, Divided, Converted, Kept],
+		overflow : Str,
+		zero : Str,
+		before : Str,
+		after : Str,
 	}
 
 	## A code's owned appends, by the place of each one's `+` (kava's
@@ -236,7 +265,7 @@ LoweringBasics :: [].{
 			Int32Items => True
 			Function(_) | Console | Log | Method(_) => False
 			ErrorClass(_) | CollectionClass(_) | TimerFunction(_) => False
-			Static(_) | StaticMethod(_) => False
+			Static(_) | StaticMethod(_) | Conversion(_) => False
 		}
 
 	## Whether a direct call may push an argument of this kind: a value's, or
@@ -1018,6 +1047,7 @@ LoweringBasics :: [].{
 			ErrorClass(name) | CollectionClass(name) | TimerFunction(name) => "`${name}`"
 			Static(name) => "`${name}`"
 			StaticMethod({ owner, name }) => "`${owner}.${name}`"
+			Conversion({ name, at: _ }) => "`${name}`"
 		}
 
 	## The statements that put an array of `count` values from the stack's

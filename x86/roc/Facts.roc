@@ -161,6 +161,7 @@ Facts :: [].{
 			TimerFunction(name) => "timer:${name}"
 			Static(name) => "static:${name}"
 			StaticMethod({ owner, name }) => "static:${owner}.${name}"
+			Conversion({ name, at: _ }) => "conversion:${name}"
 		}
 }
 

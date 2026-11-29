@@ -27,8 +27,8 @@
 ## counted builds (`checked_edits`), and strip mode writes the plain
 ## operators. The conversions `toI32`, `toI64`, `toNumber` and
 ## `divTrunc(a, b)` are kava's names, written as plain JavaScript by strip
-## mode (`strip_edits`). js-x86 doesn't compile a trap yet, so it refuses a
-## program with one (`uncompiled`).
+## mode (`strip_edits`). js-x86 compiles each trap to throw what checked mode
+## throws (kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc).
 import js.Ast
 import js.Lexer
 import Edits
@@ -3382,41 +3382,6 @@ KavaTyping :: [].{
 			}
 		}
 		$edits
-	}
-
-	## Why js-x86 refuses the program, when the pass found a trap: js-x86
-	## doesn't compile one yet, and compiled code must mean what checked
-	## mode means.
-	compile_refusal : KavaTyping.Proved -> Try({}, Lexer.Fault)
-	compile_refusal = |found| match found.traps.first() {
-		Ok(trap) => {
-			named = KavaTyping.name_of(trap.scalar)
-			no_holder = "it must trap when no ${named} holds the value"
-			zero_or_overflow = "it must trap on a zero divisor and overflow"
-			why = match trap.kind {
-				Remainder => "${named} `%` isn't compiled yet: it must trap on a zero divisor"
-				Divided => "`divTrunc` isn't compiled yet: ${zero_or_overflow}"
-				Converted(_) => "a conversion to ${named} isn't compiled yet: ${no_holder}"
-				Kept => "kava's conversions aren't compiled yet"
-				_ => "${named} arithmetic isn't compiled yet: it must trap on overflow"
-			}
-			Err({ why, line: trap.at.line, column: trap.at.column })
-		}
-		Err(ListWasEmpty) => Ok({})
-	}
-
-	## A program with no trap is one js-x86 compiles.
-	expect KavaTyping.compile_refusal({ traps: [] }) == Ok({})
-
-	## An i32's add is refused by js-x86 at its operator, saying why.
-	expect {
-		trap = {
-			at: { line: 3, column: 7 },
-			kind: Overflow,
-			scalar: Whole32,
-		}
-		why = "i32 arithmetic isn't compiled yet: it must trap on overflow"
-		KavaTyping.compile_refusal({ traps: [trap] }) == Err({ why, line: 3, column: 7 })
 	}
 
 	## The functions a checked build's traps call, after the program.

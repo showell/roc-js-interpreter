@@ -17,9 +17,10 @@ const WANT_BINARY = "x86: an executable the Roc wrote, run to check it"
 const WANT_NODE = "node: the oracle the compiled programs are held to"
 -- A program text that starts with KAVA_MARK is KavaScript (`kava_text`):
 -- `driver_run` hands the driver the rest after `kava` (`js-x86 kava
--- "<program>"`). The mark holds a NUL byte, which no program handed to a
--- driver can hold (an argument ends at one), so no JavaScript is mistaken
--- for it.
+-- "<program>"`), or, when a file's name and a second NUL follow the mark,
+-- after `kava file=<name>`, the name its traps' messages give. The mark
+-- holds a NUL byte, which no program handed to a driver can hold (an
+-- argument ends at one), so no JavaScript is mistaken for it.
 const KAVA_MARK = "kava\x00"
 
 -- Each of the 256 pairs of lowercase hex digits, mapped to its byte.
@@ -70,9 +71,11 @@ function expects_passed(who, root)
   return tonumber(m.group)
 end
 
--- A KavaScript program's text, marked for `driver_run`.
-function kava_text(text)
-  return KAVA_MARK .. text
+-- A KavaScript program's text, marked for `driver_run`, with the name of
+-- its file when given (`basename` of its path), for its traps' messages.
+function kava_text(text, file?)
+  if file == nil then return KAVA_MARK .. text end
+  return KAVA_MARK .. file .. "\x00" .. text
 end
 
 -- What a driver run printed and how it ended, and what it took: `{code,
@@ -87,7 +90,15 @@ end
 -- made once a code, x86/buildrace/PROFILE.md).
 function driver_run(exe, argument, mode?)
   local argv = {exe, argument}
-  if starts_with(argument, KAVA_MARK) then argv = {exe, "kava", sub(argument, #KAVA_MARK + 1)} end
+  if starts_with(argument, KAVA_MARK) then
+    local rest = sub(argument, #KAVA_MARK + 1)
+    local nul = find(rest, "\x00")
+    if nul == nil then
+      argv = {exe, "kava", rest}
+    else
+      argv = {exe, "kava", "file=" .. sub(rest, 1, nul - 1), sub(rest, nul + 1)}
+    end
+  end
   if mode ~= nil then push(argv, mode) end
   local r = run(argv, {timeout_ms = 120000, whole = 4000000, want = WANT_DRIVER})
   if r.ended ~= "exit" then return {code = -1, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms} end
