@@ -1,0 +1,1369 @@
+// The robot campfire's pure core (campfire.js), ported to typed
+// KavaScript by following kava's refusals. `main` at the end computes
+// `frame(t, 960, 600)` for a few t and prints a digest of each (the polygon
+// count and checksums of the coordinates, the colours and the order), and
+// canvas/campfire/kava_check.shale holds that, in checked and strip modes,
+// to what canvas/campfire/digest.mjs prints running campfire.js under node.
+//
+// Where the types made it differ from campfire.js (the friction log is
+// canvas/campfire/FRICTION.md):
+// - There are no type aliases yet, so every record type is written out
+//   wherever it is named.
+// - An item read of an array of arrays or records (`faces[f]`,
+//   `SKY_KEYS[i][0]`, `from[i]`) is refused, and one of a number[] is
+//   unknown, so the flat [x, y, z, ...] lists are lists of points walked
+//   with `for...of`, a pair (i, i + 1 mod n) walk keeps the previous point,
+//   the meshes are picked by an `if` chain, the sky's keys are found by a
+//   walk, and the painter's sort is a stable sort by rank (each polygon's
+//   rank counted against every other, O(n^2)) written by index, since a
+//   merge sort reads by index.
+// - `particle_at`'s null is a record with `live: false`.
+// - Math.imul, `| 0` and `>>> 0` have no typed form, so `wrap` is ToInt32
+//   written out and `imul` multiplies 16-bit halves in numbers.
+// - Loop counters that feed number arithmetic are `number`s, since an i32
+//   counter would need `toNumber` at each use.
+// - A function that returns nothing has no way to say so (no `: void`).
+
+// ── Vec3 (linalg/Vec3.roc) ──
+
+function vec3(x: number, y: number, z: number): { x: number, y: number, z: number } { return { x: x, y: y, z: z }; }
+function vec3_add(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }; }
+function vec3_sub(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
+function vec3_scale(a: { x: number, y: number, z: number }, k: number): { x: number, y: number, z: number } { return { x: a.x * k, y: a.y * k, z: a.z * k }; }
+function vec3_mul(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }; }
+function vec3_dot(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): number { return a.x * b.x + a.y * b.y + a.z * b.z; }
+function vec3_cross(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
+	return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+}
+function vec3_length(a: { x: number, y: number, z: number }): number { return Math.sqrt(vec3_dot(a, a)); }
+function vec3_normalize(a: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
+	const n: number = vec3_length(a);
+	if (n === 0) return { x: 0, y: 0, z: 0 };
+	return { x: a.x / n, y: a.y / n, z: a.z / n };
+}
+function vec3_lerp(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, s: number): { x: number, y: number, z: number } {
+	return { x: a.x + (b.x - a.x) * s, y: a.y + (b.y - a.y) * s, z: a.z + (b.z - a.z) * s };
+}
+
+// ── Quat (linalg/Quat.roc): unit quaternions, mul(a, b) applies b first ──
+
+function quat_identity(): { x: number, y: number, z: number, w: number } { return { x: 0, y: 0, z: 0, w: 1 }; }
+function quat_from_axis_angle(axis: { x: number, y: number, z: number }, angle: number): { x: number, y: number, z: number, w: number } {
+	const half: number = angle / 2;
+	const s: number = Math.sin(half);
+	const n: { x: number, y: number, z: number } = vec3_normalize(axis);
+	return { x: n.x * s, y: n.y * s, z: n.z * s, w: Math.cos(half) };
+}
+function quat_from_yaw(yaw: number): { x: number, y: number, z: number, w: number } { return quat_from_axis_angle(vec3(0, 1, 0), yaw); }
+function quat_mul(a: { x: number, y: number, z: number, w: number }, b: { x: number, y: number, z: number, w: number }): { x: number, y: number, z: number, w: number } {
+	return {
+		x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+		y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+		z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+		w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+	};
+}
+function quat_conjugate(q: { x: number, y: number, z: number, w: number }): { x: number, y: number, z: number, w: number } { return { x: -q.x, y: -q.y, z: -q.z, w: q.w }; }
+function quat_between(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number, w: number } {
+	const w: number = 1 + vec3_dot(a, b);
+	if (w < 0.000001) {
+		const side: { x: number, y: number, z: number } = Math.abs(a.x) < 0.9 ? vec3(1, 0, 0) : vec3(0, 0, 1);
+		const axis: { x: number, y: number, z: number } = vec3_normalize(vec3_cross(a, side));
+		return { x: axis.x, y: axis.y, z: axis.z, w: 0 };
+	}
+	const c: { x: number, y: number, z: number } = vec3_cross(a, b);
+	const n: number = Math.sqrt(c.x * c.x + c.y * c.y + c.z * c.z + w * w);
+	return { x: c.x / n, y: c.y / n, z: c.z / n, w: w / n };
+}
+function quat_rotate(v: { x: number, y: number, z: number }, q: { x: number, y: number, z: number, w: number }): { x: number, y: number, z: number } {
+	const u: { x: number, y: number, z: number } = { x: q.x, y: q.y, z: q.z };
+	const t: { x: number, y: number, z: number } = vec3_scale(vec3_cross(u, v), 2);
+	return vec3_add(v, vec3_add(vec3_scale(t, q.w), vec3_cross(u, t)));
+}
+
+// ── Colours ──
+
+function rgb(r: number, g: number, b: number): { r: number, g: number, b: number } { return { r: r, g: g, b: b }; }
+const BLACK: { r: number, g: number, b: number } = { r: 0, g: 0, b: 0 };
+
+// ── Room.roc: primitives set down, figures, easing curves ──
+
+const CUBE: i32 = 0;
+const SPHERE: i32 = 1;
+const CYLINDER: i32 = 2;
+const CONE: i32 = 3;
+
+const LAYER_SKY: i32 = 0;
+const LAYER_STARS: i32 = 1;
+const LAYER_GROUND: i32 = 2;
+const LAYER_ROAD: i32 = 3;
+const LAYER_DECAL: i32 = 4;
+const LAYER_SCENE: i32 = 5;
+
+function room_piece(shape: i32, pos: { x: number, y: number, z: number }, size: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
+}
+function room_block(pos: { x: number, y: number, z: number }, size: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } { return room_piece(CUBE, pos, size, quat_identity(), colour); }
+function room_rod(shape: i32, a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, width: number, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	const span: { x: number, y: number, z: number } = vec3_sub(b, a);
+	const middle: { x: number, y: number, z: number } = vec3_scale(vec3_add(a, b), 0.5);
+	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
+		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
+}
+function room_lamp_glow(shape: i32, pos: { x: number, y: number, z: number }, size: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, glow: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	const draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } = room_piece(shape, pos, size, rot, BLACK);
+	draw.glow = glow;
+	return draw;
+}
+function draw_moved(draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
+}
+function room_placed(root: { x: number, y: number, z: number }, turn: { x: number, y: number, z: number, w: number }, draws: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[]): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (const d of draws) {
+		out.push(draw_moved(d, vec3_add(root, quat_rotate(d.pos, turn)), d.scale, quat_mul(turn, d.rot)));
+	}
+	return out;
+}
+function room_grown(k: number, draws: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[]): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (const d of draws) {
+		out.push(draw_moved(d, vec3_scale(d.pos, k), vec3_scale(d.scale, k), d.rot));
+	}
+	return out;
+}
+function room_facing_turn(facing: { x: number, y: number, z: number }): { x: number, y: number, z: number, w: number } {
+	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
+}
+function room_figure(root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, draws: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[]): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] { return room_placed(root, room_facing_turn(facing), draws); }
+function room_scale(c: { r: number, g: number, b: number }, k: number): { r: number, g: number, b: number } { return { r: c.r * k, g: c.g * k, b: c.b * k }; }
+function clamp01(t: number): number { return Math.max(0, Math.min(1, t)); }
+function room_smooth(t: number): number { const c: number = clamp01(t); return c * c * (3 - 2 * c); }
+function room_ease(t: number): number { const c: number = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
+function room_cycle(t: number, every: number): number { return t - every * Math.floor(t / every); }
+
+// Lists joined, as Roc's List.join.
+function join(lists: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[][]): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (const list of lists) {
+		for (const d of list) out.push(d);
+	}
+	return out;
+}
+
+// ── Camp.roc ──
+
+const CAMP_HEARTH: { x: number, y: number, z: number } = vec3(-6, 0, -286);
+const CAMP_TRUCK_AT: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x - 4.6, 0, CAMP_HEARTH.z + 0.3);
+const CAMP_TRUCK_FACING: { x: number, y: number, z: number } = vec3(0.5, 0, -1);
+const COMPANY_RED: { r: number, g: number, b: number } = rgb(0.62, 0.05, 0.04);
+const COMPANY_WHITE: { r: number, g: number, b: number } = rgb(0.84, 0.84, 0.8);
+const X_AXIS: { x: number, y: number, z: number } = vec3(1, 0, 0);
+const Z_AXIS: { x: number, y: number, z: number } = vec3(0, 0, 1);
+const UP_AXIS: { x: number, y: number, z: number } = vec3(0, 1, 0);
+
+function camp_emblem_leg(across: number, face: number, side: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_piece(CUBE, vec3(side * 0.055 * across, -0.04 * across, face), vec3(0.06 * across, 0.6 * across, 0.01),
+		quat_from_axis_angle(Z_AXIS, side * 0.17), COMPANY_RED);
+}
+function camp_emblem_brace(across: number, face: number, height: number, width: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_block(vec3(0, height * across, face), vec3(width * across, 0.035 * across, 0.01), COMPANY_RED);
+}
+function camp_emblem_wave(across: number, face: number, side: number, out: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_piece(CUBE, vec3(side * out * across, 0.33 * across, face), vec3(0.025 * across, 0.13 * across, 0.01),
+		quat_from_axis_angle(Z_AXIS, side * 0.35), COMPANY_RED);
+}
+
+function camp_emblem_draws(across: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const face: number = 0.03 * across;
+	return [
+		room_piece(CYLINDER, vec3(0, 0, 0), vec3(across, 0.05 * across, across),
+			quat_from_axis_angle(X_AXIS, 1.5707964), COMPANY_WHITE),
+		camp_emblem_leg(across, face, 1),
+		camp_emblem_leg(across, face, -1),
+		camp_emblem_brace(across, face, -0.18, 0.2),
+		camp_emblem_brace(across, face, 0.05, 0.12),
+		room_block(vec3(0, 0.31 * across, face), vec3(0.025 * across, 0.16 * across, 0.01), COMPANY_RED),
+		room_lamp_glow(CUBE, vec3(0, 0.4 * across, face), vec3(0.05 * across, 0.05 * across, 0.01), quat_identity(), rgb(2, 0.1, 0.05)),
+		camp_emblem_wave(across, face, 1, 0.14),
+		camp_emblem_wave(across, face, -1, 0.14),
+		camp_emblem_wave(across, face, 1, 0.22),
+		camp_emblem_wave(across, face, -1, 0.22),
+	];
+}
+
+// ── CampCrew.roc ──
+
+const CREW_ROUND_LENGTH: number = 9.5;
+const CREW_STOKE_EVERY: number = 7.2;
+const CREW_BLOW_AT: number = 1.75;
+const CREW_DROP_AT: number = 2.9;
+const CREW_ROBOT_SIZE: number = 1.4;
+
+function crew_pulse(since: number, fade: number): number {
+	if (since < 0) return 0;
+	return Math.min(1, since / 0.1) * (1 - room_smooth((since - 0.1) / fade));
+}
+function crew_settle(since: number): number {
+	if (since < 0 || since > 0.8) return 0;
+	return 0.25 * Math.abs(Math.sin(22 * since)) * (1 - since / 0.8);
+}
+function crew_window(into: number, w: { from: number, to: number, fade_in: number, fade_out: number }): number {
+	return Math.min(room_smooth((into - w.from) / w.fade_in), room_smooth((w.to - into) / w.fade_out));
+}
+const CREW_TALKING: { from: number, to: number, fade_in: number, fade_out: number } = { from: 3.5, to: 5.8, fade_in: 0.3, fade_out: 0.4 };
+const CREW_CHUCKLING: { from: number, to: number, fade_in: number, fade_out: number } = { from: 5.6, to: 8.8, fade_in: 0.35, fade_out: 0.9 };
+const CREW_GLANCING: { from: number, to: number, fade_in: number, fade_out: number } = { from: 6.0, to: 8.6, fade_in: 0.5, fade_out: 0.6 };
+
+function crew_stoke(seconds: number): { wind: number, thrust: number, lever: number, back: number, flare: number, burst: number, shifted: number } {
+	const t: number = room_cycle(seconds + 1, CREW_STOKE_EVERY);
+	const blow: number = (t - 1.25) / 0.5;
+	const dropped: number = t - CREW_DROP_AT;
+	const lever: number = t < CREW_DROP_AT ? room_ease((t - 1.9) / 0.8) : 1 - room_smooth(dropped / 0.25);
+	const lifted: number = t < CREW_DROP_AT ? room_ease((t - 1.9) / 0.8) : 1 - room_smooth(dropped / 0.2);
+	return {
+		wind: room_ease(t / 1),
+		thrust: t < 1.25 ? 0 : (t < 1.75 ? blow * blow : 1),
+		lever: lever,
+		back: room_ease((t - 3.2) / 1),
+		flare: Math.max(crew_pulse(t - CREW_BLOW_AT, 1.6), 0.6 * crew_pulse(dropped, 1)) +
+			0.25 * room_smooth((t - 1.9) / 0.8) * (1 - room_smooth(dropped / 0.4)),
+		burst: Math.max(
+			crew_window(t, { from: CREW_BLOW_AT, to: CREW_BLOW_AT + 0.3, fade_in: 0.04, fade_out: 0.12 }),
+			0.6 * crew_window(t, { from: CREW_DROP_AT + 0.1, to: CREW_DROP_AT + 0.35, fade_in: 0.04, fade_out: 0.1 })),
+		shifted: lifted + crew_settle(dropped - 0.2),
+	};
+}
+
+function crew_acknowledge(eye: { x: number, y: number, z: number }): number {
+	const ahead: number = eye.z - CAMP_HEARTH.z;
+	return Math.min(room_smooth((24 - ahead) / 2.5), room_smooth((ahead - 12) / 2.5));
+}
+
+function crew_around(x: number, z: number): { x: number, y: number, z: number } { return vec3(CAMP_HEARTH.x + x, 0, CAMP_HEARTH.z + z); }
+const CREW_DRINKER_PLACE: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number } = { root: crew_around(1.45, -1.55), facing: vec3(-0.5, 0, 0.85), size: CREW_ROBOT_SIZE };
+const CREW_LAUGHER_PLACE: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number } = { root: crew_around(-1.6, -1.1), facing: vec3(1.6, 0, 1.1), size: 1.08 * CREW_ROBOT_SIZE };
+const CREW_STOKER_PLACE: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number } = { root: crew_around(-0.25, -1.8), facing: vec3(0.25, 0, 1.8), size: 0.96 * CREW_ROBOT_SIZE };
+
+function crew_set_down(place: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number }, draws: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[]): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] { return room_figure(place.root, place.facing, room_grown(place.size, draws)); }
+function crew_target_in_frame(place: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number }, target: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
+	const unturn: { x: number, y: number, z: number, w: number } = quat_conjugate(room_facing_turn(place.facing));
+	return vec3_scale(quat_rotate(vec3_sub(target, place.root), unturn), 1 / place.size);
+}
+function crew_yaw_toward(place: { root: { x: number, y: number, z: number }, facing: { x: number, y: number, z: number }, size: number }, target: { x: number, y: number, z: number }): number {
+	const local: { x: number, y: number, z: number } = crew_target_in_frame(place, target);
+	return Math.max(-1.1, Math.min(1.1, Math.atan2(local.x, local.z)));
+}
+
+function crew_bottle_up(round: number): number {
+	return round < 2.4 ? room_ease(round / 0.9) : 1 - room_ease((round - 2.4) / 0.8);
+}
+
+function crew_drinker_draws(round: number, eye: { x: number, y: number, z: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const seen: number = crew_acknowledge(eye);
+	const up: number = crew_bottle_up(round) * (1 - seen);
+	const tip: number = up * room_smooth((round - 0.6) / 1.6);
+	const talk: number = crew_window(round, CREW_TALKING) * (1 - seen);
+	const wag: number = Math.sin(11 * round);
+	const nod: number = 0.12 * room_smooth((seen - 0.7) / 0.3) * Math.max(0, 1 - Math.abs(eye.z - CAMP_HEARTH.z - 17.5) / 3.5);
+	const to_crew: number = crew_yaw_toward(CREW_DRINKER_PLACE, CREW_LAUGHER_PLACE.root) * Math.max(talk, crew_window(round, CREW_CHUCKLING));
+	const resting: { x: number, y: number, z: number } = vec3(0.3 + 0.03 * wag * talk, 1.02 + 0.08 * talk + 0.05 * wag * talk, 0.3 + 0.06 * talk);
+	const body: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number } = {
+		pelvis: vec3(0.025 * Math.sin(0.6 * round), 0.95, 0),
+		stoop: -0.06 * tip,
+		head: {
+			yaw: to_crew + seen * (crew_yaw_toward(CREW_DRINKER_PLACE, eye) - to_crew),
+			pitch: (0.1 - 0.2 * up - 0.45 * tip) * (1 - seen) + seen * 0.04 + nod,
+		},
+		hands: { left: resting, right: vec3(-0.26, 0.95, -0.03) },
+		feet: { left: vec3(0.14, 0.09, 0.04), right: vec3(-0.13, 0.09, -0.03) },
+		face_glow: 1 + 0.4 * talk,
+	};
+	const drinking_axis: { x: number, y: number, z: number } = vec3_normalize(vec3(0, -(0.15 + 0.85 * tip), -1));
+	const resting_axis: { x: number, y: number, z: number } = vec3_normalize(vec3(0.05, 1, 0.2));
+	const at_mouth: { x: number, y: number, z: number } = vec3_sub(robot_mouth(body), vec3_scale(drinking_axis, 0.17));
+	const hand: { x: number, y: number, z: number } = vec3_lerp(resting, at_mouth, up);
+	const axis: { x: number, y: number, z: number } = vec3_normalize(vec3_lerp(resting_axis, drinking_axis, up));
+	body.hands = { left: hand, right: body.hands.right };
+	return crew_set_down(CREW_DRINKER_PLACE, join([
+		robot_art_parts(CREW_ART_DRINKER, body),
+		crew_art_beer(hand, axis, 1),
+	]));
+}
+
+function crew_laugher_draws(round: number, seconds: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const laugh: number = crew_window(round, CREW_CHUCKLING);
+	const shake: number = Math.sin(2 * 3.1415927 * 3 * seconds);
+	const pat: number = laugh * (0.5 + 0.5 * Math.sin(2 * 3.1415927 * 1.4 * seconds));
+	const pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number } = {
+		pelvis: vec3(0, 0.63 + 0.008 * laugh * Math.abs(shake), -0.05),
+		stoop: -0.14 - 0.14 * laugh + 0.03 * laugh * shake,
+		head: {
+			yaw: crew_yaw_toward(CREW_LAUGHER_PLACE, CREW_DRINKER_PLACE.root) * 0.8 * (1 - 0.4 * laugh),
+			pitch: -0.05 - 0.22 * laugh + 0.04 * laugh * shake,
+		},
+		hands: {
+			left: vec3_lerp(vec3(0.2, 0.67, 0.2), vec3(0.07, 0.84, 0.2), laugh),
+			right: vec3(-0.24, 0.67 + 0.08 * pat, 0.24),
+		},
+		feet: { left: vec3(0.24, 0.09, 0.5), right: vec3(-0.25, 0.09, 0.46) },
+		face_glow: 1 + 0.8 * laugh * (0.7 + 0.3 * shake),
+	};
+	return crew_set_down(CREW_LAUGHER_PLACE, robot_art_parts(CREW_ART_LAUGHER, pose));
+}
+
+function crew_hold(stoop: number, rise: number, lean: number, pitch: number, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number }): { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } {
+	return { body: { stoop: stoop, rise: rise, lean: lean, pitch: pitch }, hand: hand, tip: tip };
+}
+function crew_hold_between(a: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } }, b: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } }, share: number): { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } {
+	return crew_hold(
+		a.body.stoop + (b.body.stoop - a.body.stoop) * share,
+		a.body.rise + (b.body.rise - a.body.rise) * share,
+		a.body.lean + (b.body.lean - a.body.lean) * share,
+		a.body.pitch + (b.body.pitch - a.body.pitch) * share,
+		vec3_lerp(a.hand, b.hand, share),
+		vec3_lerp(a.tip, b.tip, share));
+}
+
+function crew_stoker_draws(round: number, seconds: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const now: { wind: number, thrust: number, lever: number, back: number, flare: number, burst: number, shifted: number } = crew_stoke(seconds);
+	const busy: number = Math.min(1, now.wind + now.thrust) * (1 - now.back);
+	const glance: number = crew_window(round, CREW_GLANCING) * (1 - busy);
+	const stir: number = 0.03 * (1 - busy) * Math.sin(3 * seconds);
+	const fire: { x: number, y: number, z: number } = crew_target_in_frame(CREW_STOKER_PLACE, CAMP_HEARTH);
+	const resting: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } = crew_hold(0.32, 0.55, -0.05, 0.5, vec3(-0.3, 0.74, 0.38), vec3(fire.x - 0.1 + stir, 0.13, fire.z - 0.32));
+	const wound: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } = crew_hold(0.16, 0.61, -0.08, 0.38, vec3(-0.36, 1.0, 0.2), vec3(fire.x - 0.3, 0.78, fire.z - 0.3));
+	const driven: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } = crew_hold(0.56, 0.57, 0.06, 0.62, vec3(-0.26, 0.6, 0.6), vec3(fire.x, 0.03, fire.z - 0.02));
+	const levered: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } = crew_hold(0.5, 0.56, 0.05, 0.58, vec3(-0.26, 0.5, 0.58), vec3(fire.x + 0.05, 0.28, fire.z + 0.15));
+	const held: { body: { stoop: number, rise: number, lean: number, pitch: number }, hand: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number } } = crew_hold_between(crew_hold_between(crew_hold_between(crew_hold_between(
+		resting, wound, now.wind), driven, now.thrust), levered, now.lever), resting, now.back);
+	const pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number } = {
+		pelvis: vec3(0, held.body.rise, held.body.lean),
+		stoop: held.body.stoop - 0.15 * glance,
+		head: { yaw: crew_yaw_toward(CREW_STOKER_PLACE, CREW_LAUGHER_PLACE.root) * glance, pitch: held.body.pitch - 0.5 * glance },
+		hands: { left: vec3(0.13, 0.6, 0.2 + 0.08 * now.thrust * (1 - now.back)), right: held.hand },
+		feet: { left: vec3(0.15, 0.09, -0.42), right: vec3(-0.16, 0.09, 0.32) },
+		face_glow: 1,
+	};
+	const hot: number = 1 + 1.5 * now.thrust * (1 - 0.6 * now.back);
+	return crew_set_down(CREW_STOKER_PLACE, join([
+		robot_art_parts(CREW_ART_STOKER, pose),
+		crew_art_stick(pose.hands.right, held.tip, hot),
+	]));
+}
+
+function crew_figures(seconds: number, eye: { x: number, y: number, z: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const round: number = room_cycle(seconds, CREW_ROUND_LENGTH);
+	return join([
+		crew_drinker_draws(round, eye),
+		crew_laugher_draws(round, seconds),
+		crew_stoker_draws(round, seconds),
+		crew_art_reel(CREW_LAUGHER_PLACE.root, CREW_LAUGHER_PLACE.size),
+		crew_art_cooler(crew_around(1.95, -0.55), 0.4),
+		crew_art_empty_bottle(crew_around(-0.75, -2.0)),
+	]);
+}
+
+// ── CampCrewArt.roc ──
+
+const FACE_GRILLE: i32 = 0;
+const FACE_EYES: i32 = 1;
+const FACE_VISOR: i32 = 2;
+
+const CREW_ART_DRINKER: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } } = { paint: rgb(0.3, 0.33, 0.2), trim: rgb(0.1, 0.1, 0.09), vest: rgb(0.95, 0.36, 0.04), face: FACE_VISOR, glow: rgb(1.0, 2.0, 1.3) };
+const CREW_ART_LAUGHER: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } } = { paint: rgb(0.62, 0.47, 0.1), trim: rgb(0.12, 0.12, 0.13), vest: rgb(0.95, 0.4, 0.05), face: FACE_GRILLE, glow: rgb(2.6, 1.5, 0.4) };
+const CREW_ART_STOKER: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } } = { paint: rgb(0.18, 0.27, 0.42), trim: rgb(0.08, 0.09, 0.11), vest: rgb(0.55, 0.85, 0.08), face: FACE_EYES, glow: rgb(0.6, 1.9, 2.4) };
+
+const BOTTLE_GLASS: { r: number, g: number, b: number } = rgb(0.3, 0.13, 0.03);
+const AMBER_GLINT: { r: number, g: number, b: number } = rgb(0.4, 0.15, 0.02);
+
+function crew_art_cylinder(y: number, across: number, tall: number, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_piece(CYLINDER, vec3(0, y, 0), vec3(across, tall, across), quat_identity(), colour);
+}
+function crew_art_glinting(draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } { draw.glow = AMBER_GLINT; return draw; }
+function crew_art_bottle_parts(): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return [
+		crew_art_glinting(crew_art_cylinder(0, 0.065, 0.15, BOTTLE_GLASS)),
+		crew_art_cylinder(-0.005, 0.068, 0.075, rgb(0.9, 0.85, 0.68)),
+		crew_art_glinting(room_piece(SPHERE, vec3(0, 0.075, 0), vec3(0.065, 0.05, 0.065), quat_identity(), BOTTLE_GLASS)),
+		crew_art_glinting(crew_art_cylinder(0.125, 0.026, 0.07, BOTTLE_GLASS)),
+		crew_art_cylinder(0.163, 0.03, 0.012, rgb(0.6, 0.48, 0.15)),
+	];
+}
+function crew_art_beer(grip: { x: number, y: number, z: number }, axis: { x: number, y: number, z: number }, size: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return room_placed(grip, quat_between(UP_AXIS, axis), room_grown(size, crew_art_bottle_parts()));
+}
+function crew_art_reel(at: { x: number, y: number, z: number }, size: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const wood: { r: number, g: number, b: number } = rgb(0.36, 0.25, 0.14);
+	return room_placed(at, quat_identity(), room_grown(size, [
+		crew_art_cylinder(0.03, 0.85, 0.05, wood),
+		crew_art_cylinder(0.31, 0.36, 0.52, wood),
+		crew_art_cylinder(0.31, 0.48, 0.3, rgb(0.04, 0.04, 0.04)),
+		crew_art_cylinder(0.59, 0.85, 0.05, wood),
+	]));
+}
+function crew_art_cooler(at: { x: number, y: number, z: number }, turn: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return join([
+		room_placed(at, quat_from_yaw(turn), room_grown(1.3, [
+			room_block(vec3(0, 0.19, 0), vec3(0.56, 0.36, 0.36), rgb(0.55, 0.06, 0.05)),
+			room_block(vec3(0, 0.39, 0), vec3(0.58, 0.06, 0.38), COMPANY_WHITE),
+			room_block(vec3(0, 0.44, 0), vec3(0.3, 0.03, 0.05), rgb(0.1, 0.1, 0.1)),
+		])),
+		crew_art_beer(vec3_add(at, vec3(0.18, 0.72, 0.06)), UP_AXIS, 1.4),
+	]);
+}
+function crew_art_empty_bottle(at: { x: number, y: number, z: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return crew_art_beer(vec3(at.x, 0.046, at.z), vec3_normalize(vec3(1, 0, 0.35)), 1.4);
+}
+function crew_art_stick(grip: { x: number, y: number, z: number }, tip: { x: number, y: number, z: number }, hot: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const along: { x: number, y: number, z: number } = vec3_normalize(vec3_sub(tip, grip));
+	const back: { x: number, y: number, z: number } = vec3_sub(grip, vec3_scale(along, 0.3));
+	const charred: { x: number, y: number, z: number } = vec3_lerp(grip, tip, 0.85);
+	return [
+		room_rod(CYLINDER, back, charred, 0.045, rgb(0.42, 0.29, 0.16)),
+		room_rod(CYLINDER, charred, tip, 0.038, rgb(0.04, 0.03, 0.03)),
+		room_lamp_glow(SPHERE, tip, vec3(0.05, 0.05, 0.05), quat_identity(), room_scale(rgb(3.0, 0.8, 0.1), hot)),
+	];
+}
+
+// ── WorkRobot.roc ──
+
+const ROBOT_NECK_TOP: { x: number, y: number, z: number } = vec3(0, 0.66, 0);
+const ROBOT_ARM_BONE: number = 0.32;
+const ROBOT_LEG_BONE: number = 0.44;
+const ROBOT_MOUTH_ON_HEAD: { x: number, y: number, z: number } = vec3(0, 0.09, 0.13);
+const LEFT: number = 1;
+const RIGHT: number = -1;
+
+function robot_shoulder(side: number): { x: number, y: number, z: number } { return vec3(0.25 * side, 0.53, 0); }
+function robot_hip(side: number): { x: number, y: number, z: number } { return vec3(0.11 * side, -0.02, 0); }
+function robot_lean(pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number }): { x: number, y: number, z: number, w: number } { return quat_from_axis_angle(X_AXIS, pose.stoop); }
+function robot_head_turn(pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number }): { x: number, y: number, z: number, w: number } {
+	const look: { x: number, y: number, z: number, w: number } = quat_mul(quat_from_yaw(pose.head.yaw), quat_from_axis_angle(X_AXIS, pose.head.pitch));
+	return quat_mul(robot_lean(pose), look);
+}
+function robot_on_torso(pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number }, local: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return vec3_add(pose.pelvis, quat_rotate(local, robot_lean(pose))); }
+function robot_mouth(pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number }): { x: number, y: number, z: number } {
+	return vec3_add(robot_on_torso(pose, ROBOT_NECK_TOP), quat_rotate(ROBOT_MOUTH_ON_HEAD, robot_head_turn(pose)));
+}
+function robot_bend(from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }, bone: number, pole: { x: number, y: number, z: number }): { joint: { x: number, y: number, z: number }, end: { x: number, y: number, z: number } } {
+	const span: { x: number, y: number, z: number } = vec3_sub(to, from);
+	const reach: number = Math.min(vec3_length(span), 1.98 * bone);
+	const along: { x: number, y: number, z: number } = vec3_normalize(span);
+	const pole_along: { x: number, y: number, z: number } = vec3_scale(along, vec3_dot(pole, along));
+	const out: { x: number, y: number, z: number } = vec3_normalize(vec3_sub(pole, pole_along));
+	const rise: number = Math.sqrt(bone * bone - 0.25 * reach * reach);
+	const middle: { x: number, y: number, z: number } = vec3_add(from, vec3_scale(along, 0.5 * reach));
+	return { joint: vec3_add(middle, vec3_scale(out, rise)), end: vec3_add(from, vec3_scale(along, reach)) };
+}
+
+// ── WorkRobotArt.roc ──
+
+const BARE_STEEL: { r: number, g: number, b: number } = rgb(0.55, 0.55, 0.56);
+const REFLECTIVE: { r: number, g: number, b: number } = rgb(0.78, 0.8, 0.8);
+const LEATHER: { r: number, g: number, b: number } = rgb(0.2, 0.12, 0.06);
+const RUBBER: { r: number, g: number, b: number } = rgb(0.05, 0.05, 0.05);
+const GLOVE: { r: number, g: number, b: number } = rgb(0.5, 0.38, 0.22);
+const VISOR_BLACK: { r: number, g: number, b: number } = rgb(0.01, 0.01, 0.012);
+const TAPE_YELLOW: { r: number, g: number, b: number } = rgb(0.75, 0.6, 0.05);
+const HANDLE_WOOD: { r: number, g: number, b: number } = rgb(0.4, 0.26, 0.12);
+const EYE_BRIGHT: number = 4.0;
+const NO_NUDGE: { x: number, y: number, z: number } = vec3(0, 0, 0);
+
+function robot_art_swell(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, share: number, across: number, long: number, nudge: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	const along: { x: number, y: number, z: number } = vec3_normalize(vec3_sub(b, a));
+	return room_piece(SPHERE, vec3_add(vec3_lerp(a, b, share), nudge), vec3(across, long, across), quat_between(UP_AXIS, along), colour);
+}
+function robot_art_sphere(pos: { x: number, y: number, z: number }, size: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } { return room_piece(SPHERE, pos, size, quat_identity(), colour); }
+function robot_art_cylinder(pos: { x: number, y: number, z: number }, size: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } { return room_piece(CYLINDER, pos, size, quat_identity(), colour); }
+
+function robot_art_torso_draws(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return join([
+		[
+			robot_art_sphere(vec3(0, 0.02, 0), vec3(0.29, 0.18, 0.21), build.trim),
+			robot_art_cylinder(vec3(0, 0.2, 0), vec3(0.2, 0.24, 0.16), build.trim),
+			robot_art_cylinder(vec3(0, 0.62, 0), vec3(0.09, 0.1, 0.09), build.trim),
+			robot_art_sphere(vec3(0, 0.42, 0), vec3(0.44, 0.34, 0.26), build.paint),
+			robot_art_sphere(vec3(0, 0.53, -0.02), vec3(0.42, 0.13, 0.22), build.paint),
+			robot_art_sphere(vec3(0.075, 0.47, 0.07), vec3(0.17, 0.14, 0.13), build.paint),
+			robot_art_sphere(vec3(-0.075, 0.47, 0.07), vec3(0.17, 0.14, 0.13), build.paint),
+			robot_art_sphere(vec3(0, 0.3, 0.03), vec3(0.17, 0.16, 0.15), build.paint),
+			robot_art_sphere(vec3(0.215, 0.595, 0.02), vec3(0.07, 0.025, 0.08), BARE_STEEL),
+			robot_art_cylinder(vec3(0, 0.36, 0), vec3(0.46, 0.24, 0.3), build.vest),
+			robot_art_cylinder(vec3(0, 0.12, 0), vec3(0.25, 0.06, 0.2), LEATHER),
+			room_block(vec3(0.13, 0.07, 0.07), vec3(0.06, 0.1, 0.08), LEATHER),
+			room_block(vec3(-0.13, 0.07, 0.05), vec3(0.06, 0.09, 0.09), LEATHER),
+			room_rod(CYLINDER, vec3(-0.15, 0.1, -0.05), vec3(-0.16, -0.13, -0.04), 0.025, HANDLE_WOOD),
+			robot_art_cylinder(vec3(0, 0.3, 0), vec3(0.47, 0.03, 0.31), REFLECTIVE),
+			robot_art_cylinder(vec3(0, 0.42, 0), vec3(0.47, 0.03, 0.31), REFLECTIVE),
+			room_block(vec3(0, 0.36, 0.152), vec3(0.06, 0.25, 0.01), build.paint),
+			room_block(vec3(-0.15, 0.11, -0.06), vec3(0.04, 0.03, 0.1), BARE_STEEL),
+			room_piece(CYLINDER, vec3(0.15, 0.1, -0.06), vec3(0.06, 0.035, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), TAPE_YELLOW),
+		],
+		room_placed(vec3(0, 0.37, -0.155), quat_from_yaw(3.1415927), camp_emblem_draws(0.13)),
+	]);
+}
+
+function robot_art_pod(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, side: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_piece(CYLINDER, vec3(0.1 * side, 0.13, 0), vec3(0.06, 0.025, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), build.trim);
+}
+
+function robot_art_head_draws(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, face_glow: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const white: { r: number, g: number, b: number } = COMPANY_WHITE;
+	return join([
+		[
+			robot_art_sphere(vec3(0, 0.135, 0), vec3(0.19, 0.23, 0.21), build.paint),
+			robot_art_sphere(vec3(0, 0.075, 0.025), vec3(0.15, 0.11, 0.17), build.paint),
+			robot_art_pod(build, 1),
+			robot_art_pod(build, -1),
+			robot_art_sphere(vec3(0, 0.15, 0.04), vec3(0.17, 0.08, 0.16), VISOR_BLACK),
+			robot_art_sphere(vec3(0, 0.25, -0.005), vec3(0.24, 0.14, 0.26), white),
+			robot_art_cylinder(vec3(0, 0.235, 0.02), vec3(0.28, 0.014, 0.31), white),
+			room_block(vec3(0, 0.32, -0.005), vec3(0.035, 0.025, 0.22), white),
+			room_block(vec3(0, 0.275, 0.118), vec3(0.09, 0.028, 0.012), COMPANY_RED),
+		],
+		robot_art_face_lights(build, face_glow),
+	]);
+}
+
+function robot_art_eye(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, face_glow: number, side: number, size: { x: number, y: number, z: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	return room_lamp_glow(SPHERE, vec3(0.042 * side, 0.155, 0.116), size, quat_identity(), room_scale(build.glow, EYE_BRIGHT * face_glow));
+}
+
+function robot_art_face_lights(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, face_glow: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const round: { x: number, y: number, z: number } = vec3(0.05, 0.05, 0.022);
+	const oval: { x: number, y: number, z: number } = vec3(0.062, 0.036, 0.022);
+	if (build.face === FACE_GRILLE) {
+		return [
+			robot_art_eye(build, face_glow, 1, round),
+			robot_art_eye(build, face_glow, -1, round),
+			room_lamp_glow(CUBE, vec3(0, 0.087, 0.11), vec3(0.07, 0.018, 0.01), quat_identity(), room_scale(build.glow, 0.35 * face_glow)),
+		];
+	}
+	const size: { x: number, y: number, z: number } = build.face === FACE_EYES ? round : oval;
+	return [robot_art_eye(build, face_glow, 1, size), robot_art_eye(build, face_glow, -1, size)];
+}
+
+function robot_art_arm_draws(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }, side: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const limb: { joint: { x: number, y: number, z: number }, end: { x: number, y: number, z: number } } = robot_bend(from, to, ROBOT_ARM_BONE, vec3(0.7 * side, -0.4, -0.6));
+	const joint: { x: number, y: number, z: number } = limb.joint;
+	const end: { x: number, y: number, z: number } = limb.end;
+	const toward: { x: number, y: number, z: number } = vec3_normalize(vec3_sub(end, joint));
+	const palm: { x: number, y: number, z: number } = vec3_add(end, vec3_scale(toward, 0.045));
+	return [
+		robot_art_sphere(from, vec3(0.15, 0.14, 0.15), build.paint),
+		room_rod(CYLINDER, from, joint, 0.075, build.paint),
+		robot_art_swell(from, joint, 0.45, 0.1, 0.2, NO_NUDGE, build.paint),
+		room_rod(CYLINDER, joint, end, 0.065, build.paint),
+		robot_art_swell(joint, end, 0.3, 0.085, 0.17, NO_NUDGE, build.paint),
+		robot_art_sphere(joint, vec3(0.075, 0.075, 0.075), build.trim),
+		room_piece(SPHERE, palm, vec3(0.085, 0.11, 0.065), quat_between(UP_AXIS, toward), GLOVE),
+	];
+}
+
+function robot_art_leg_draws(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }, side: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const limb: { joint: { x: number, y: number, z: number }, end: { x: number, y: number, z: number } } = robot_bend(from, to, ROBOT_LEG_BONE, vec3(0.12 * side, 0, 1));
+	const joint: { x: number, y: number, z: number } = limb.joint;
+	const end: { x: number, y: number, z: number } = limb.end;
+	return [
+		room_rod(CYLINDER, from, joint, 0.1, build.paint),
+		robot_art_swell(from, joint, 0.45, 0.13, 0.3, NO_NUDGE, build.paint),
+		room_rod(CYLINDER, joint, end, 0.075, build.paint),
+		robot_art_swell(joint, end, 0.32, 0.1, 0.22, vec3(0, 0, -0.02), build.paint),
+		robot_art_sphere(joint, vec3(0.09, 0.09, 0.09), build.trim),
+		robot_art_sphere(vec3_add(joint, vec3(0, -0.01, 0.045)), vec3(0.1, 0.12, 0.05), RUBBER),
+		robot_art_cylinder(vec3_add(end, vec3(0, 0.01, 0)), vec3(0.1, 0.08, 0.1), RUBBER),
+		robot_art_sphere(vec3_add(end, vec3(0, -0.04, 0.05)), vec3(0.12, 0.1, 0.25), RUBBER),
+	];
+}
+
+function robot_art_parts(build: { paint: { r: number, g: number, b: number }, trim: { r: number, g: number, b: number }, vest: { r: number, g: number, b: number }, face: i32, glow: { r: number, g: number, b: number } }, pose: { pelvis: { x: number, y: number, z: number }, stoop: number, head: { yaw: number, pitch: number }, hands: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, feet: { left: { x: number, y: number, z: number }, right: { x: number, y: number, z: number } }, face_glow: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	return join([
+		room_placed(pose.pelvis, robot_lean(pose), robot_art_torso_draws(build)),
+		room_placed(robot_on_torso(pose, ROBOT_NECK_TOP), robot_head_turn(pose), robot_art_head_draws(build, pose.face_glow)),
+		robot_art_arm_draws(build, robot_on_torso(pose, robot_shoulder(LEFT)), pose.hands.left, LEFT),
+		robot_art_arm_draws(build, robot_on_torso(pose, robot_shoulder(RIGHT)), pose.hands.right, RIGHT),
+		robot_art_leg_draws(build, robot_on_torso(pose, robot_hip(LEFT)), pose.feet.left, LEFT),
+		robot_art_leg_draws(build, robot_on_torso(pose, robot_hip(RIGHT)), pose.feet.right, RIGHT),
+	]);
+}
+
+// ── Campfire.roc ──
+
+function campfire_state(seconds: number): { heat: number, flare: number, burst: number, shifted: number } {
+	const stoke: { wind: number, thrust: number, lever: number, back: number, flare: number, burst: number, shifted: number } = crew_stoke(seconds);
+	const flicker: number = 0.12 * Math.sin(7.3 * seconds) + 0.08 * Math.sin(13.1 * seconds + 1.3) + 0.05 * Math.sin(23.9 * seconds + 0.4);
+	return { heat: 1 + flicker + 0.85 * stoke.flare, flare: stoke.flare, burst: stoke.burst, shifted: stoke.shifted };
+}
+
+const FIRELIGHT: { r: number, g: number, b: number } = rgb(5.4, 2.3, 0.65);
+const LIGHT_REACH: number = 11;
+const OVER_FIRE: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x, 0.9, CAMP_HEARTH.z);
+
+// ── CampfireArt.roc ──
+
+function campfire_art_hash(seed: number): number {
+	const spread: number = Math.sin(seed * 12.9898) * 43758.5453;
+	return spread - Math.floor(spread);
+}
+
+function campfire_art_at(x: number, y: number, z: number): { x: number, y: number, z: number } { return vec3_add(CAMP_HEARTH, vec3(x, y, z)); }
+
+// The firewood's offsets, as records: an item read `firewood[w][0]` of an
+// array of arrays is refused.
+const FIREWOOD: { across: number, up: number }[] = [{ across: 0, up: 0 }, { across: 0.12, up: 0.08 }, { across: 0.06, up: 0.19 }];
+
+function campfire_art_hearth(heat: number, shifted: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const soot: { r: number, g: number, b: number } = rgb(0.27, 0.26, 0.24);
+	const bark: { r: number, g: number, b: number } = rgb(0.2, 0.12, 0.06);
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	const dirt: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } = room_piece(CYLINDER, campfire_art_at(0, 0.005, 0), vec3(4.2, 0.01, 4.2), quat_identity(), rgb(0.2, 0.16, 0.11));
+	dirt.layer = LAYER_DECAL;
+	const ash: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } = room_piece(CYLINDER, campfire_art_at(0, 0.012, 0), vec3(1.5, 0.01, 1.5), quat_identity(), rgb(0.07, 0.065, 0.06));
+	ash.layer = LAYER_DECAL;
+	out.push(dirt);
+	out.push(ash);
+	out.push(room_lamp_glow(SPHERE, campfire_art_at(0, 0.03, 0), vec3(0.7, 0.08, 0.7), quat_identity(), room_scale(rgb(1.6, 0.4, 0.05), heat)));
+	for (let s: number = 0; s < 9; s++) {
+		const turn: number = 6.2831853 * s / 9;
+		const size: number = 0.8 + 0.4 * campfire_art_hash(s + 3);
+		out.push(room_piece(SPHERE, campfire_art_at(0.58 * Math.cos(turn), 0.04, 0.58 * Math.sin(turn)),
+			vec3(0.24 * size, 0.15 * size, 0.2 * size), quat_from_yaw(turn + campfire_art_hash(s)), soot));
+	}
+	for (let l: number = 0; l < 5; l++) {
+		const log_turn: number = 6.2831853 * l / 5 + 0.3;
+		const lurch: number = shifted * (0.6 + 0.8 * campfire_art_hash(l + 7));
+		out.push(room_rod(CYLINDER,
+			campfire_art_at(0.36 * Math.cos(log_turn), 0.04, 0.36 * Math.sin(log_turn)),
+			campfire_art_at(0.04 * Math.cos(log_turn) + 0.04 * lurch, 0.46 + 0.16 * lurch, 0.04 * Math.sin(log_turn) + 0.12 * lurch),
+			0.09, bark));
+	}
+	for (const wood of FIREWOOD) {
+		const across: number = wood.across;
+		const up: number = wood.up;
+		out.push(room_rod(CYLINDER, campfire_art_at(-0.6 + across, 0.06 + up, 1.45), campfire_art_at(0.1 + across, 0.06 + up, 1.75), 0.11, bark));
+	}
+	for (let f: number = 0; f < 5; f++) {
+		const foot_turn: number = 6.2831853 * f / 5 + 0.3;
+		out.push(room_lamp_glow(CUBE, campfire_art_at(0.3 * Math.cos(foot_turn), 0.08, 0.3 * Math.sin(foot_turn)),
+			vec3(0.08, 0.06, 0.08), quat_from_yaw(foot_turn), room_scale(rgb(2.4, 0.55, 0.06), heat)));
+	}
+	return out;
+}
+
+const BLEND_ALPHA: i32 = 0;
+const BLEND_ADD: i32 = 1;
+
+function campfire_art_flames(fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	return {
+		seed: 61, blend: BLEND_ADD, pos: campfire_art_at(0, 0.15, 0), rate: 80 * fire.heat, rate_most: 200,
+		lifetime: 0.85 + 0.25 * fire.flare, start_size: 0.42 + 0.3 * fire.flare, end_size: 0.06,
+		start_colour: { r: 2 * fire.heat, g: 0.8 * fire.heat, b: 0.16, a: 0.38 }, end_colour: { r: 0.8, g: 0.12, b: 0.02, a: 0 },
+		velocity: vec3(0, 0.75 + 0.9 * fire.flare, 0), velocity_spread: vec3(0.12, 0.25, 0.12), acceleration: vec3(0, 0.9, 0),
+		drag: 0, spawn_radius: 0.22, swirl: 0.8, outward: -0.2,
+	};
+}
+function campfire_art_core(fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	return {
+		seed: 67, blend: BLEND_ADD, pos: campfire_art_at(0, 0.08, 0), rate: 30, rate_most: 30,
+		lifetime: 0.5, start_size: 0.26, end_size: 0.12,
+		start_colour: { r: 2.6 * fire.heat, g: 1.4 * fire.heat, b: 0.4, a: 0.35 }, end_colour: { r: 1.4, g: 0.35, b: 0.04, a: 0 },
+		velocity: vec3(0, 0.25, 0), velocity_spread: vec3(0.08, 0.08, 0.08), acceleration: vec3(0, 0, 0),
+		drag: 0, spawn_radius: 0.2, swirl: 0, outward: 0,
+	};
+}
+function campfire_art_sparks(fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	return {
+		seed: 71, blend: BLEND_ADD, pos: campfire_art_at(0, 0.3, 0), rate: 3 + 30 * Math.max(0, fire.shifted), rate_most: 45,
+		lifetime: 1.8, start_size: 0.035, end_size: 0.02,
+		start_colour: { r: 5, g: 2, b: 0.4, a: 1 }, end_colour: { r: 2, g: 0.35, b: 0.05, a: 0 },
+		velocity: vec3(0, 1.6, 0), velocity_spread: vec3(0.35, 0.6, 0.35), acceleration: vec3(0, -0.25, 0),
+		drag: 0.5, spawn_radius: 0.18, swirl: 1.2, outward: 0.15,
+	};
+}
+function campfire_art_shower(fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	return {
+		seed: 79, blend: BLEND_ADD, pos: campfire_art_at(0, 0.25, 0), rate: 650 * fire.burst, rate_most: 650,
+		lifetime: 1.5, start_size: 0.07, end_size: 0.03,
+		start_colour: { r: 7, g: 3, b: 0.6, a: 1 }, end_colour: { r: 2.2, g: 0.4, b: 0.05, a: 0 },
+		velocity: vec3(0, 3, 0), velocity_spread: vec3(1, 1.1, 1), acceleration: vec3(0, -1.4, 0),
+		drag: 0.6, spawn_radius: 0.25, swirl: 0.6, outward: 0.3,
+	};
+}
+function campfire_art_smoke(fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	return {
+		seed: 73, blend: BLEND_ALPHA, pos: campfire_art_at(0, 0.95, 0), rate: 3.2, rate_most: 3.2,
+		lifetime: 7, start_size: 0.35, end_size: 2.6,
+		start_colour: { r: 0.3, g: 0.2, b: 0.14, a: 0.2 }, end_colour: { r: 0.11, g: 0.1, b: 0.11, a: 0 },
+		velocity: vec3(-0.12, 0.55, -0.04), velocity_spread: vec3(0.08, 0.1, 0.08), acceleration: vec3(-0.04, 0.03, 0),
+		drag: 0.12, spawn_radius: 0, swirl: 0.25, outward: 0.08,
+	};
+}
+
+const EMITTER_FLAMES: i32 = 0;
+const EMITTER_CORE: i32 = 1;
+const EMITTER_SPARKS: i32 = 2;
+const EMITTER_SHOWER: i32 = 3;
+const EMITTER_SMOKE: i32 = 4;
+const EMITTER_COUNT: i32 = 5;
+
+function campfire_emitter(kind: i32, fire: { heat: number, flare: number, burst: number, shifted: number }): { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } {
+	if (kind === EMITTER_FLAMES) return campfire_art_flames(fire);
+	if (kind === EMITTER_CORE) return campfire_art_core(fire);
+	if (kind === EMITTER_SPARKS) return campfire_art_sparks(fire);
+	if (kind === EMITTER_SHOWER) return campfire_art_shower(fire);
+	return campfire_art_smoke(fire);
+}
+
+// ── Particles (Rocco's particles.odin), made stateless ──
+
+const PARTICLE_STEPS: number = 6;
+
+// ToInt32, written out: kava has no conversion that wraps (`wrapI32` is
+// planned), so `| 0` has no typed form.
+function wrap(x: number): i32 {
+	const whole: number = Math.trunc(x);
+	const u: number = whole - Math.floor(whole / 4294967296) * 4294967296;
+	return toI32(u >= 2147483648 ? u - 4294967296 : u);
+}
+// Math.imul, written out: an i32 `*` traps past its range, and Math.imul's
+// result is unknown, so the 16-bit halves are multiplied in numbers (each
+// product and sum exact below 2^53) and wrapped.
+function imul(a: i32, b: i32): i32 {
+	const au: number = toNumber(a >>> 0);
+	const bu: number = toNumber(b >>> 0);
+	const ahi: number = Math.floor(au / 65536);
+	const alo: number = au - ahi * 65536;
+	const bhi: number = Math.floor(bu / 65536);
+	const blo: number = bu - bhi * 65536;
+	return wrap((ahi * blo + alo * bhi) * 65536 + alo * blo);
+}
+
+const MIX_FIRST: i32 = 0x7feb352d;
+const MIX_SECOND: i32 = wrap(0x846ca68b);
+const SEED_GOLDEN: i32 = wrap(0x9e3779b1);
+const SLOT_MIX: i32 = wrap(0x85ebca77);
+const DRAW_MIX: i32 = wrap(0xc2b2ae3d);
+
+// A 32-bit integer hash (lowbias32), the seeded PRNG: [0, 1).
+function mix32(x: i32): number {
+	let h: i32 = x;
+	h = h ^ toI32(h >>> 16);
+	h = imul(h, MIX_FIRST);
+	h = h ^ toI32(h >>> 15);
+	h = imul(h, MIX_SECOND);
+	h = h ^ toI32(h >>> 16);
+	return toNumber(h >>> 0) / 4294967296;
+}
+function particle_random(seed: i32, j: number, k: i32): number {
+	return mix32(imul(seed, SEED_GOLDEN) ^ imul(wrap(j), SLOT_MIX) ^ imul(k + 1, DRAW_MIX)) * 2 - 1;
+}
+
+function particle_about_axis(p: { x: number, y: number, z: number }, e: { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number }, step: number): { x: number, y: number, z: number } {
+	if (e.swirl === 0 && e.outward === 0) return p;
+	const ox: number = p.x - e.pos.x;
+	const oz: number = p.z - e.pos.z;
+	const reach: number = Math.sqrt(ox * ox + oz * oz);
+	if (reach === 0) return p;
+	const turn: number = e.swirl * step;
+	const c: number = Math.cos(turn);
+	const s: number = Math.sin(turn);
+	const tx: number = ox * c + oz * s;
+	const tz: number = -ox * s + oz * c;
+	const k: number = Math.max(0, reach + e.outward * step) / reach;
+	return vec3(e.pos.x + tx * k, p.y, e.pos.z + tz * k);
+}
+
+const NO_PARTICLE: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 } = { live: false, pos: { x: 0, y: 0, z: 0 }, size: 0, r: 0, g: 0, b: 0, a: 0, blend: 0 };
+
+// Particle `j` of source `kind`, born at `born`, `age` seconds on; one
+// with `live` false when its slot stays empty (campfire.js gives null).
+function particle_at(kind: i32, j: number, born: number, age: number): { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 } {
+	const e: { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } = campfire_emitter(kind, campfire_state(born));
+	if (age >= e.lifetime) return NO_PARTICLE;
+	if ((particle_random(e.seed, j, 5) + 1) / 2 >= e.rate / e.rate_most) return NO_PARTICLE;
+	let v: { x: number, y: number, z: number } = vec3(
+		e.velocity.x + particle_random(e.seed, j, 0) * e.velocity_spread.x,
+		e.velocity.y + particle_random(e.seed, j, 1) * e.velocity_spread.y,
+		e.velocity.z + particle_random(e.seed, j, 2) * e.velocity_spread.z);
+	let p: { x: number, y: number, z: number } = e.pos;
+	if (e.spawn_radius > 0) {
+		const angle: number = (particle_random(e.seed, j, 3) + 1) * Math.PI;
+		const reach: number = e.spawn_radius * Math.sqrt((particle_random(e.seed, j, 4) + 1) / 2);
+		p = vec3(p.x + reach * Math.cos(angle), p.y, p.z + reach * Math.sin(angle));
+	}
+	const step: number = age / PARTICLE_STEPS;
+	for (let i: number = 0; i < PARTICLE_STEPS; i++) {
+		v = vec3_add(v, vec3_scale(e.acceleration, step));
+		v = vec3_scale(v, 1 / (1 + e.drag * step));
+		p = vec3_add(p, vec3_scale(v, step));
+		p = particle_about_axis(p, e, step);
+	}
+	const share: number = age / e.lifetime;
+	return {
+		live: true,
+		pos: p,
+		size: e.start_size + (e.end_size - e.start_size) * share,
+		r: e.start_colour.r + (e.end_colour.r - e.start_colour.r) * share,
+		g: e.start_colour.g + (e.end_colour.g - e.start_colour.g) * share,
+		b: e.start_colour.b + (e.end_colour.b - e.start_colour.b) * share,
+		a: e.start_colour.a + (e.end_colour.a - e.start_colour.a) * share,
+		blend: e.blend,
+	};
+}
+
+function particles_at(t: number): { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }[] {
+	const out: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }[] = [];
+	for (let kind: i32 = 0; kind < EMITTER_COUNT; kind++) {
+		const e: { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number } = campfire_emitter(kind, campfire_state(t));
+		const longest: number = kind === EMITTER_FLAMES ? 1.1 : e.lifetime;
+		const first: number = Math.floor((t - longest) * e.rate_most) + 1;
+		const last: number = Math.floor(t * e.rate_most);
+		for (let j: number = first; j <= last; j++) {
+			const born: number = j / e.rate_most;
+			const p: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 } = particle_at(kind, j, born, t - born);
+			if (p.live) out.push(p);
+		}
+	}
+	return out;
+}
+
+// ── The backdrop ──
+
+const PINE_BARK: { r: number, g: number, b: number } = rgb(0.16, 0.11, 0.07);
+const PINE_NEEDLES: { r: number, g: number, b: number } = rgb(0.06, 0.13, 0.07);
+const ROCK_GREY: { r: number, g: number, b: number } = rgb(0.3, 0.29, 0.27);
+
+function backdrop_pine(at: { x: number, y: number, z: number }, tall: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [room_piece(CYLINDER, vec3_add(at, vec3(0, 0.3 * tall, 0)), vec3(0.16 * tall, 0.6 * tall, 0.16 * tall), quat_identity(), PINE_BARK)];
+	for (let tier: number = 0; tier < 3; tier++) {
+		const wide: number = (0.75 - 0.18 * tier) * tall;
+		out.push(room_piece(CONE, vec3_add(at, vec3(0, (0.55 + 0.32 * tier) * tall, 0)), vec3(wide, 0.55 * tall, wide), quat_from_yaw(tier), PINE_NEEDLES));
+	}
+	return out;
+}
+
+function backdrop_trees(): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	let out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (let i: number = 0; i < 40 && out.length < 18 * 4; i++) {
+		const turn: number = 6.2831853 * campfire_art_hash(i + 11.5);
+		const far: number = 10 + 24 * campfire_art_hash(i + 31.5);
+		const at: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x + far * Math.sin(turn), 0, CAMP_HEARTH.z + far * Math.cos(turn));
+		const near_road: boolean = Math.abs(at.x) < 4.5;
+		const by_camera: boolean = at.z - CAMP_HEARTH.z > 2 && far < 16;
+		if (!near_road && !by_camera) out = join([out, backdrop_pine(at, 3.2 + 2.6 * campfire_art_hash(i + 51.5))]);
+	}
+	return out;
+}
+
+function backdrop_rocks(): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const out: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (let i: number = 0; i < 9; i++) {
+		const turn: number = 6.2831853 * campfire_art_hash(i + 71.5);
+		const far: number = 4 + 6 * campfire_art_hash(i + 81.5);
+		const size: number = 0.3 + 0.6 * campfire_art_hash(i + 91.5);
+		const at: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x + far * Math.sin(turn), 0.15 * size, CAMP_HEARTH.z + far * Math.cos(turn));
+		const by_truck: boolean = far * Math.sin(turn) < -3 && Math.abs(far * Math.cos(turn)) < 3.5;
+		if (Math.abs(at.x) > 4 && !by_truck) out.push(room_piece(SPHERE, at, vec3(size, 0.55 * size, 0.8 * size), quat_from_yaw(turn), ROCK_GREY));
+	}
+	return out;
+}
+
+function backdrop_truck(): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const dark: { r: number, g: number, b: number } = rgb(0.06, 0.06, 0.06);
+	const glass: { r: number, g: number, b: number } = rgb(0.05, 0.07, 0.1);
+	const parts: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [
+		room_block(vec3(0, 0.6, 0), vec3(1.9, 0.3, 5.0), dark),
+		room_block(vec3(0, 1.3, 1.45), vec3(1.9, 1.1, 1.9), COMPANY_WHITE),
+		room_block(vec3(0, 1.0, -1.1), vec3(1.9, 0.6, 2.9), COMPANY_WHITE),
+		room_block(vec3(0, 1.0, 1.45), vec3(1.93, 0.14, 1.93), COMPANY_RED),
+		room_block(vec3(0, 1.0, -1.1), vec3(1.93, 0.14, 2.93), COMPANY_RED),
+		room_block(vec3(0, 1.55, 2.41), vec3(1.6, 0.5, 0.02), glass),
+		room_lamp_glow(CUBE, vec3(0.7, 0.95, 2.42), vec3(0.25, 0.12, 0.02), quat_identity(), rgb(1.2, 1.1, 0.8)),
+		room_lamp_glow(CUBE, vec3(-0.7, 0.95, 2.42), vec3(0.25, 0.12, 0.02), quat_identity(), rgb(1.2, 1.1, 0.8)),
+		room_rod(CYLINDER, vec3(0.8, 2.0, -2.4), vec3(0.8, 2.0, 1.2), 0.06, BARE_STEEL),
+		room_rod(CYLINDER, vec3(-0.8, 2.0, -2.4), vec3(-0.8, 2.0, 1.2), 0.06, BARE_STEEL),
+	];
+	const wheels: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = [];
+	for (let i: number = 0; i < 4; i++) wheels.push(backdrop_truck_wheel(i));
+	const door: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = room_placed(vec3(0.97, 1.3, 1.45), quat_from_yaw(1.5707964), camp_emblem_draws(0.6));
+	const other_door: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = room_placed(vec3(-0.97, 1.3, 1.45), quat_from_yaw(-1.5707964), camp_emblem_draws(0.6));
+	return room_figure(CAMP_TRUCK_AT, CAMP_TRUCK_FACING, join([parts, wheels, door, other_door]));
+}
+function backdrop_truck_wheel(i: number): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 } {
+	const side: number = i % 2 === 0 ? 1 : -1;
+	const along: number = i < 2 ? 1.6 : -1.6;
+	return room_piece(CYLINDER, vec3(0.85 * side, 0.4, along), vec3(0.8, 0.32, 0.8), quat_from_axis_angle(Z_AXIS, 1.5707964), rgb(0.03, 0.03, 0.03));
+}
+
+const BACKDROP: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = join([backdrop_trees(), backdrop_rocks(), backdrop_truck()]);
+
+// ── The camera ──
+
+const FIELD_OF_VIEW: number = 0.9;
+const NEAR: number = 0.1;
+
+function camera_at(t: number, width: number, height: number): { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number } {
+	const swing: number = 0.25 + 0.6 * Math.sin(6.2831853 * t / 50);
+	const reach: number = 6.4 + 1.1 * Math.sin(6.2831853 * t / 37 + 0.7);
+	const rise: number = 1.8 + 0.5 * Math.sin(6.2831853 * t / 29 + 1.9);
+	const aim: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x - 0.1, 0.85, CAMP_HEARTH.z - 0.7);
+	const eye: { x: number, y: number, z: number } = vec3(aim.x + reach * Math.sin(swing), rise, aim.z + reach * Math.cos(swing));
+	const forward: { x: number, y: number, z: number } = vec3_normalize(vec3_sub(aim, eye));
+	const right: { x: number, y: number, z: number } = vec3_normalize(vec3_cross(forward, UP_AXIS));
+	const up: { x: number, y: number, z: number } = vec3_cross(right, forward);
+	return {
+		eye: eye, forward: forward, right: right, up: up,
+		width: width, height: height,
+		focal: 0.5 * height / Math.tan(FIELD_OF_VIEW / 2),
+	};
+}
+
+function camera_view(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, p: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
+	const d: { x: number, y: number, z: number } = vec3_sub(p, cam.eye);
+	return vec3(vec3_dot(d, cam.right), vec3_dot(d, cam.up), vec3_dot(d, cam.forward));
+}
+
+// ── Light ──
+
+const DUSK_SKY: { r: number, g: number, b: number } = rgb(0.13, 0.12, 0.21);
+const HAZE: { r: number, g: number, b: number } = rgb(0.05, 0.04, 0.07);
+const EXPOSURE: number = 1.3;
+
+function light_at(t: number): { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number } {
+	const fire: { heat: number, flare: number, burst: number, shifted: number } = campfire_state(t);
+	return { pos: OVER_FIRE, colour: room_scale(FIRELIGHT, fire.heat), reach: LIGHT_REACH };
+}
+
+function shade(tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, n: { x: number, y: number, z: number }, p: { x: number, y: number, z: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, eye: { x: number, y: number, z: number }): { r: number, g: number, b: number } {
+	const sky: number = 0.55 + 0.45 * n.y;
+	const to_light: { x: number, y: number, z: number } = vec3_sub(light.pos, p);
+	const d: number = vec3_length(to_light);
+	const facing: number = d > 0 ? Math.max(0, vec3_dot(n, vec3_scale(to_light, 1 / d))) : 0;
+	const fall: number = facing * (1 - room_smooth(d / light.reach)) / (1 + 1.4 * d * d);
+	const c: { r: number, g: number, b: number } = rgb(
+		tint.r * (DUSK_SKY.r * sky + light.colour.r * fall) + glow.r,
+		tint.g * (DUSK_SKY.g * sky + light.colour.g * fall) + glow.g,
+		tint.b * (DUSK_SKY.b * sky + light.colour.b * fall) + glow.b);
+	const haze: number = 1 - Math.exp(-vec3_length(vec3_sub(p, eye)) / 45);
+	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
+}
+
+function tone(c: number): number {
+	const v: number = Math.pow(1 - Math.exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
+	return Math.round(255 * v);
+}
+
+// ── Meshes: each primitive's faces, as lists of points ──
+
+function mesh_cube(): { x: number, y: number, z: number }[][] {
+	const faces: { x: number, y: number, z: number }[][] = [];
+	const h: number = 0.5;
+	faces.push([vec3(h, -h, -h), vec3(h, h, -h), vec3(h, h, h), vec3(h, -h, h)]);
+	faces.push([vec3(-h, -h, -h), vec3(-h, -h, h), vec3(-h, h, h), vec3(-h, h, -h)]);
+	faces.push([vec3(-h, h, -h), vec3(-h, h, h), vec3(h, h, h), vec3(h, h, -h)]);
+	faces.push([vec3(-h, -h, -h), vec3(h, -h, -h), vec3(h, -h, h), vec3(-h, -h, h)]);
+	faces.push([vec3(-h, -h, h), vec3(h, -h, h), vec3(h, h, h), vec3(-h, h, h)]);
+	faces.push([vec3(-h, -h, -h), vec3(-h, h, -h), vec3(h, h, -h), vec3(h, -h, -h)]);
+	return faces;
+}
+function mesh_sphere(around: number, rings: number): { x: number, y: number, z: number }[][] {
+	const faces: { x: number, y: number, z: number }[][] = [];
+	for (let ring: number = 0; ring < rings; ring++) {
+		const a0: number = Math.PI * ring / rings - Math.PI / 2;
+		const a1: number = Math.PI * (ring + 1) / rings - Math.PI / 2;
+		for (let s: number = 0; s < around; s++) {
+			const b0: number = 2 * Math.PI * s / around;
+			const b1: number = 2 * Math.PI * (s + 1) / around;
+			const face: { x: number, y: number, z: number }[] = [];
+			if (ring > 0) {
+				face.push(mesh_sphere_point(a0, b0));
+				face.push(mesh_sphere_point(a0, b1));
+			} else {
+				face.push(mesh_sphere_point(a0, b0));
+			}
+			if (ring < rings - 1) {
+				face.push(mesh_sphere_point(a1, b1));
+				face.push(mesh_sphere_point(a1, b0));
+			} else {
+				face.push(mesh_sphere_point(a1, b0));
+			}
+			faces.push(face);
+		}
+	}
+	return faces;
+}
+function mesh_sphere_point(lat: number, lon: number): { x: number, y: number, z: number } {
+	return vec3(0.5 * Math.cos(lat) * Math.cos(lon), 0.5 * Math.sin(lat), 0.5 * Math.cos(lat) * Math.sin(lon));
+}
+function mesh_cylinder(around: number, top: number): { x: number, y: number, z: number }[][] {
+	const faces: { x: number, y: number, z: number }[][] = [];
+	const cap_top: { x: number, y: number, z: number }[] = [];
+	const cap_bottom: { x: number, y: number, z: number }[] = [];
+	for (let s: number = 0; s < around; s++) {
+		const b0: number = 2 * Math.PI * s / around;
+		const b1: number = 2 * Math.PI * (s + 1) / around;
+		const x0: number = 0.5 * Math.cos(b0);
+		const z0: number = 0.5 * Math.sin(b0);
+		const x1: number = 0.5 * Math.cos(b1);
+		const z1: number = 0.5 * Math.sin(b1);
+		if (top > 0) faces.push([vec3(x0, -0.5, z0), vec3(x1, -0.5, z1), vec3(x1 * top, 0.5, z1 * top), vec3(x0 * top, 0.5, z0 * top)]);
+		else faces.push([vec3(x0, -0.5, z0), vec3(x1, -0.5, z1), vec3(0, 0.5, 0)]);
+		cap_bottom.push(vec3(x0, -0.5, z0));
+		if (top > 0) cap_top.push(vec3(x0 * top, 0.5, z0 * top));
+	}
+	faces.push(cap_bottom);
+	if (top > 0) faces.push(cap_top);
+	return faces;
+}
+
+function mesh_faces(faces: { x: number, y: number, z: number }[][]): { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] {
+	const out: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = [];
+	for (const pts of faces) {
+		const n: number = toNumber(pts.length);
+		let cx: number = 0;
+		let cy: number = 0;
+		let cz: number = 0;
+		for (const pt of pts) { cx += pt.x; cy += pt.y; cz += pt.z; }
+		let normal: { x: number, y: number, z: number } = newell_normal(pts);
+		if (normal.x * cx + normal.y * cy + normal.z * cz < 0) normal = vec3_scale(normal, -1);
+		out.push({ pts: pts, nx: normal.x, ny: normal.y, nz: normal.z, cx: cx / n, cy: cy / n, cz: cz / n });
+	}
+	return out;
+}
+
+// The meshes by name: `MESHES[draw.shape]`, an item read of an array of
+// arrays, is refused, so `mesh_of` picks one by an `if` chain.
+const MESH_CUBE: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_faces(mesh_cube());
+const MESH_SPHERE: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_faces(mesh_sphere(8, 4));
+const MESH_CYLINDER: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_faces(mesh_cylinder(10, 1));
+const MESH_CONE: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_faces(mesh_cylinder(8, 0));
+function mesh_of(shape: i32): { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] {
+	if (shape === CUBE) return MESH_CUBE;
+	if (shape === SPHERE) return MESH_SPHERE;
+	if (shape === CYLINDER) return MESH_CYLINDER;
+	return MESH_CONE;
+}
+
+// ── Painting ──
+
+// One step of the near clip, the edge from `a` to `b`, into `out`.
+function clip_edge(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, out: { x: number, y: number, z: number }[]) {
+	if (a.z >= NEAR) out.push(vec3(a.x, a.y, a.z));
+	if ((a.z >= NEAR) !== (b.z >= NEAR)) {
+		const s: number = (NEAR - a.z) / (b.z - a.z);
+		out.push(vec3(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, NEAR));
+	}
+}
+
+// Clips a polygon in the camera's frame to z >= NEAR (Sutherland-Hodgman
+// against one plane). The edges (i, i + 1 mod n) in order: a `for...of`
+// keeps the previous point, and the last edge closes on the first.
+function clip_near(view: { x: number, y: number, z: number }[]): { x: number, y: number, z: number }[] {
+	const out: { x: number, y: number, z: number }[] = [];
+	let first: { x: number, y: number, z: number } = NO_NUDGE;
+	let prev: { x: number, y: number, z: number } = NO_NUDGE;
+	let started: boolean = false;
+	for (const v of view) {
+		const here: { x: number, y: number, z: number } = vec3(v.x, v.y, v.z);
+		if (started) clip_edge(prev, here, out);
+		else first = here;
+		started = true;
+		prev = here;
+	}
+	if (started) clip_edge(prev, first, out);
+	return out;
+}
+
+function emit_polygon(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, world: { x: number, y: number, z: number }[], colour: { r: number, g: number, b: number }, alpha: number, add: i32, layer: i32, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	const view: { x: number, y: number, z: number }[] = [];
+	let depth: number = 0;
+	const n: number = toNumber(world.length);
+	const r: { x: number, y: number, z: number } = cam.right;
+	const u: { x: number, y: number, z: number } = cam.up;
+	const f: { x: number, y: number, z: number } = cam.forward;
+	const e: { x: number, y: number, z: number } = cam.eye;
+	for (const w of world) {
+		const dx: number = w.x - e.x;
+		const dy: number = w.y - e.y;
+		const dz: number = w.z - e.z;
+		const vz: number = dx * f.x + dy * f.y + dz * f.z;
+		view.push(vec3(dx * r.x + dy * r.y + dz * r.z, dx * u.x + dy * u.y + dz * u.z, vz));
+		depth += vz;
+	}
+	const clipped: { x: number, y: number, z: number }[] = clip_near(view);
+	if (clipped.length < 3) return;
+	const pts: number[] = [];
+	let off_left: boolean = true;
+	let off_right: boolean = true;
+	let off_top: boolean = true;
+	let off_bottom: boolean = true;
+	for (const c of clipped) {
+		const sx: number = cam.width / 2 + c.x * cam.focal / c.z;
+		const sy: number = cam.height / 2 - c.y * cam.focal / c.z;
+		pts.push(sx, sy);
+		if (sx >= 0) off_left = false;
+		if (sx <= cam.width) off_right = false;
+		if (sy >= 0) off_top = false;
+		if (sy <= cam.height) off_bottom = false;
+	}
+	if (off_left || off_right || off_top || off_bottom) return;
+	out.push({ pts: pts, r: tone(colour.r), g: tone(colour.g), b: tone(colour.b), a: alpha, add: add, layer: layer, depth: depth / n });
+}
+
+// The point (x, y, z) turned by `q` and moved by `at`: Quat.rotate without
+// its records (campfire.js's `rotate_into` writes it into a flat list).
+function rotated(x: number, y: number, z: number, q: { x: number, y: number, z: number, w: number }, at: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
+	const tx: number = 2 * (q.y * z - q.z * y);
+	const ty: number = 2 * (q.z * x - q.x * z);
+	const tz: number = 2 * (q.x * y - q.y * x);
+	return vec3(
+		at.x + x + q.w * tx + (q.y * tz - q.z * ty),
+		at.y + y + q.w * ty + (q.z * tx - q.x * tz),
+		at.z + z + q.w * tz + (q.x * ty - q.y * tx));
+}
+
+function emit_draw(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	const faces: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_of(draw.shape);
+	const s: { x: number, y: number, z: number } = draw.scale;
+	if (s.x === 0 || s.y === 0 || s.z === 0) return;
+	const zero: { x: number, y: number, z: number } = vec3(0, 0, 0);
+	for (const face of faces) {
+		const middle: { x: number, y: number, z: number } = rotated(face.cx * s.x, face.cy * s.y, face.cz * s.z, draw.rot, draw.pos);
+		const normal: { x: number, y: number, z: number } = rotated(face.nx / s.x, face.ny / s.y, face.nz / s.z, draw.rot, zero);
+		const toward: number = (middle.x - cam.eye.x) * normal.x + (middle.y - cam.eye.y) * normal.y + (middle.z - cam.eye.z) * normal.z;
+		if (toward >= 0) continue;
+		const world: { x: number, y: number, z: number }[] = [];
+		for (const pt of face.pts) world.push(rotated(pt.x * s.x, pt.y * s.y, pt.z * s.z, draw.rot, draw.pos));
+		const n: { x: number, y: number, z: number } = vec3_normalize(normal);
+		emit_polygon(cam, world, shade(draw.tint, draw.glow, n, middle, light, cam.eye), 1, 0, draw.layer, out);
+	}
+}
+
+// A polygon's unit normal by Newell's method, whatever its winding: the
+// edges (i, i + 1 mod n) walked as `clip_near` walks them.
+function newell_normal(world: { x: number, y: number, z: number }[]): { x: number, y: number, z: number } {
+	let nx: number = 0;
+	let ny: number = 0;
+	let nz: number = 0;
+	let first: { x: number, y: number, z: number } = NO_NUDGE;
+	let prev: { x: number, y: number, z: number } = NO_NUDGE;
+	let started: boolean = false;
+	for (const w of world) {
+		const here: { x: number, y: number, z: number } = vec3(w.x, w.y, w.z);
+		if (started) {
+			nx += (prev.y - here.y) * (prev.z + here.z);
+			ny += (prev.z - here.z) * (prev.x + here.x);
+			nz += (prev.x - here.x) * (prev.y + here.y);
+		} else {
+			first = here;
+		}
+		started = true;
+		prev = here;
+	}
+	if (started) {
+		nx += (prev.y - first.y) * (prev.z + first.z);
+		ny += (prev.z - first.z) * (prev.x + first.x);
+		nz += (prev.x - first.x) * (prev.y + first.y);
+	}
+	return vec3_normalize(vec3(nx, ny, nz));
+}
+
+const SPRITE_SOFTEN: number = 0.5;
+
+function emit_particle(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, p: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	const v: { x: number, y: number, z: number } = camera_view(cam, p.pos);
+	if (v.z < NEAR) return;
+	const cx: number = cam.width / 2 + v.x * cam.focal / v.z;
+	const cy: number = cam.height / 2 - v.y * cam.focal / v.z;
+	const radius: number = Math.max(0.8, 0.5 * p.size * cam.focal / v.z);
+	if (cx < -radius || cx > cam.width + radius || cy < -radius || cy > cam.height + radius) return;
+	const pts: number[] = [];
+	for (let k: number = 0; k < 8; k++) {
+		const a: number = Math.PI * k / 4;
+		pts.push(cx + radius * Math.cos(a), cy + radius * Math.sin(a));
+	}
+	const soften: number = p.blend === BLEND_ADD ? 1 : SPRITE_SOFTEN;
+	const add: i32 = p.blend === BLEND_ADD ? 1 : 0;
+	out.push({ pts: pts, r: tone(p.r), g: tone(p.g), b: tone(p.b), a: Math.max(0, Math.min(1, p.a * soften)), add: add, layer: LAYER_SCENE, depth: v.z });
+}
+
+// ── The sky, the stars, the ground and the road ──
+
+// The sky's keys, as records found by a walk: `SKY_KEYS[i][0]` is refused.
+const SKY_KEYS: { r: number, g: number, b: number }[] = [rgb(4, 6, 18), rgb(12, 14, 36), rgb(30, 24, 56), rgb(70, 40, 60), rgb(118, 62, 52)];
+function sky_key(k: number): { r: number, g: number, b: number } {
+	let i: number = 0;
+	for (const key of SKY_KEYS) {
+		if (i === k) return rgb(key.r, key.g, key.b);
+		i++;
+	}
+	return BLACK;
+}
+function sky_colour_at(down: number): { r: number, g: number, b: number } {
+	const keys: number = toNumber(SKY_KEYS.length);
+	const at: number = clamp01(down) * (keys - 1);
+	const i: number = Math.min(keys - 2, Math.floor(at));
+	const s: number = at - i;
+	const a: { r: number, g: number, b: number } = sky_key(i);
+	const b: { r: number, g: number, b: number } = sky_key(i + 1);
+	return rgb(Math.round(a.r + (b.r - a.r) * s), Math.round(a.g + (b.g - a.g) * s), Math.round(a.b + (b.b - a.b) * s));
+}
+
+function emit_sky(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	const ahead: { x: number, y: number, z: number } = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
+	const far: { x: number, y: number, z: number } = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
+	const horizon: number = cam.height / 2 - far.y * cam.focal / far.z;
+	const top: number = Math.min(-1, horizon - 700);
+	const count: number = 24;
+	for (let i: number = 0; i < count; i++) {
+		const y0: number = top + (horizon + 8 - top) * i / count;
+		const y1: number = top + (horizon + 8 - top) * (i + 1) / count;
+		const c: { r: number, g: number, b: number } = sky_colour_at((i + 0.5) / count);
+		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: c.r, g: c.g, b: c.b, a: 1, add: 0, layer: LAYER_SKY, depth: -i });
+	}
+}
+
+function emit_stars(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	for (let i: number = 0; i < 70; i++) {
+		const turn: number = 6.2831853 * campfire_art_hash(i + 101.5);
+		const height: number = 0.12 + 1.3 * campfire_art_hash(i + 201.5);
+		const dir: { x: number, y: number, z: number } = vec3(Math.cos(height) * Math.sin(turn), Math.sin(height), Math.cos(height) * Math.cos(turn));
+		const v: { x: number, y: number, z: number } = camera_view(cam, vec3_add(cam.eye, vec3_scale(dir, 900)));
+		if (v.z < NEAR) continue;
+		const sx: number = cam.width / 2 + v.x * cam.focal / v.z;
+		const sy: number = cam.height / 2 - v.y * cam.focal / v.z;
+		if (sx < 0 || sx > cam.width || sy < 0 || sy > cam.height) continue;
+		const bright: number = 120 + Math.round(120 * campfire_art_hash(i + 301.5));
+		const s: number = 0.6 + 0.7 * campfire_art_hash(i + 401.5);
+		out.push({ pts: [sx - s, sy, sx, sy - s, sx + s, sy, sx, sy + s], r: bright, g: bright, b: bright + 10 > 255 ? 255 : bright + 10, a: 1, add: 0, layer: LAYER_STARS, depth: 0 });
+	}
+}
+
+// The rings, walked in pairs: `GROUND_RINGS[ring]` of a number[] is unknown,
+// so a `for...of` keeps the ring before.
+const GROUND_RINGS: number[] = [0, 2.2, 3.5, 5, 7, 9.5, 13, 17, 23, 32, 45, 70, 120, 400];
+const GROUND_SECTORS: number = 24;
+const GRASS: { r: number, g: number, b: number } = rgb(0.1, 0.11, 0.05);
+
+function emit_ground(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	let ring: number = -1;
+	let r0: number = 0;
+	for (const r1 of GROUND_RINGS) {
+		if (ring >= 0) {
+			for (let s: number = 0; s < GROUND_SECTORS; s++) {
+				const b0: number = 6.2831853 * s / GROUND_SECTORS;
+				const b1: number = 6.2831853 * (s + 1) / GROUND_SECTORS;
+				const world: { x: number, y: number, z: number }[] = [
+					vec3(CAMP_HEARTH.x + r0 * Math.cos(b0), 0, CAMP_HEARTH.z + r0 * Math.sin(b0)),
+					vec3(CAMP_HEARTH.x + r1 * Math.cos(b0), 0, CAMP_HEARTH.z + r1 * Math.sin(b0)),
+					vec3(CAMP_HEARTH.x + r1 * Math.cos(b1), 0, CAMP_HEARTH.z + r1 * Math.sin(b1)),
+				];
+				if (r0 > 0) world.push(vec3(CAMP_HEARTH.x + r0 * Math.cos(b1), 0, CAMP_HEARTH.z + r0 * Math.sin(b1)));
+				const mid: number = (r0 + r1) / 2;
+				const bm: number = (b0 + b1) / 2;
+				const c: { x: number, y: number, z: number } = vec3(CAMP_HEARTH.x + mid * Math.cos(bm), 0, CAMP_HEARTH.z + mid * Math.sin(bm));
+				const vary: number = 0.8 + 0.4 * campfire_art_hash(ring * 31 + s + 0.5);
+				emit_polygon(cam, world, shade(room_scale(GRASS, vary), BLACK, UP_AXIS, c, light, cam.eye), 1, 0, LAYER_GROUND, out);
+			}
+		}
+		ring++;
+		r0 = r1;
+	}
+}
+
+const ROAD_DUST: { r: number, g: number, b: number } = rgb(0.17, 0.15, 0.12);
+
+function emit_road(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+	for (let k: number = -20; k < 20; k++) {
+		const z0: number = CAMP_HEARTH.z + 6 * k;
+		const z1: number = z0 + 6;
+		const world: { x: number, y: number, z: number }[] = [vec3(-3, 0, z0), vec3(3, 0, z0), vec3(3, 0, z1), vec3(-3, 0, z1)];
+		emit_polygon(cam, world, shade(ROAD_DUST, BLACK, UP_AXIS, vec3(0, 0, (z0 + z1) / 2), light, cam.eye), 1, 0, LAYER_ROAD, out);
+	}
+}
+
+// ── Painter's order ──
+
+// Whether polygon `a` is painted before `b`: lower layers first, and
+// within a layer the farther first.
+function poly_before(a: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }, b: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }): boolean {
+	if (a.layer !== b.layer) return a.layer < b.layer;
+	return a.depth >= b.depth;
+}
+
+// campfire.js sorts by a bottom-up merge sort, which is stable, so its
+// order is the stable order of `poly_before`. A merge reads `from[i]`, an
+// item read of an array of records, which is refused; so each polygon's
+// place is counted (the polygons strictly before it, and the equal ones
+// that come earlier) and it is written there by index. O(n^2), where the
+// merge sort is O(n log n).
+function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] {
+	const out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] = [];
+	for (const p of polys) out.push(p);
+	let i: i64 = 0;
+	for (const p of polys) {
+		let place: i64 = 0;
+		let j: i64 = 0;
+		for (const q of polys) {
+			// poly_before(q, p) && (!poly_before(p, q) || j < i), written
+			// out: checked mode's guard on a call's record parameters walks
+			// each polygon's points, which made the n^2 calls take minutes.
+			if (q.layer !== p.layer) {
+				if (q.layer < p.layer) place++;
+			} else if (q.depth > p.depth || (q.depth === p.depth && j < i)) {
+				place++;
+			}
+			j++;
+		}
+		out[place] = p;
+		i++;
+	}
+	return out;
+}
+
+// ── The frame ──
+
+function scene_draws(seconds: number, eye: { x: number, y: number, z: number }): { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] {
+	const fire: { heat: number, flare: number, burst: number, shifted: number } = campfire_state(seconds);
+	return join([campfire_art_hearth(fire.heat, fire.shifted), crew_figures(seconds, eye), BACKDROP]);
+}
+
+function frame(t: number, width: number, height: number): { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] {
+	const cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number } = camera_at(t, width, height);
+	const light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number } = light_at(t);
+	const out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] = [];
+	emit_sky(cam, out);
+	emit_stars(cam, out);
+	emit_ground(cam, light, out);
+	emit_road(cam, light, out);
+	const draws: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }[] = scene_draws(t, cam.eye);
+	for (const d of draws) emit_draw(cam, d, light, out);
+	const particles: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }[] = particles_at(t);
+	for (const p of particles) emit_particle(cam, p, out);
+	return painter_sort(out);
+}
+
+// ── The digest (canvas/campfire/digest.mjs computes the same of campfire.js) ──
+
+function digest(t: number) {
+	const polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] = frame(t, 960, 600);
+	let coords: number = 0;
+	let colours: number = 0;
+	let order: number = 0;
+	let at: number = 0;
+	for (const p of polys) {
+		for (const v of p.pts) coords += v;
+		colours += p.r + 3 * p.g + 7 * p.b + 11 * p.a + 13 * toNumber(p.add);
+		at++;
+		order += at * (toNumber(p.layer) + p.depth);
+	}
+	console.log("t=" + t + " polygons=" + polys.length + " coords=" + Math.round(coords * 1000) + " colours=" + Math.round(colours * 1000) + " order=" + Math.round(order));
+}
+
+function main() {
+	const times: number[] = [0, 0.75, 1.3, 8, 33.3, 61.7];
+	for (const t of times) digest(t);
+}
+
+main();

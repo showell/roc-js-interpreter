@@ -35,6 +35,10 @@ beside it, and nothing else. Space or a click pauses the scene, and
   invariants: the polygon count stays in range, every number is finite,
   the painter's order holds, the same t gives the same frame, the stoke
   throws its shower, and a frame takes under 60 ms.
+- `shale canvas/campfire/kava_check.shale` holds `campfire.kava`, the
+  core ported to fully typed KavaScript, in kava's checked and strip
+  modes, to what `digest.mjs` prints of `campfire.js` under node. What the
+  port ran into is in `FRICTION.md`.
 - `node canvas/campfire/shots.mjs OUT_DIR 0 12 40` saves stills from
   headless Chromium, through `tools/chromium.mjs`.
 
