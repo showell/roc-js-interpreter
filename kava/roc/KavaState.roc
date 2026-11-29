@@ -79,7 +79,7 @@ KavaState :: [].{
 		# The returns of each function being read, innermost last.
 		frames : List(List(KavaState.ReturnSite)),
 		olds : U64,
-		# Each `cost` clause and `law`, as written.
+		# Each `cost` clause, as written.
 		carried : List({ text : Str, line : U64 }),
 		# What counted mode counts (KavaCost): each loop of ordinary code, by
 		# its body, and each call, spread and string growth it charges.
@@ -99,6 +99,11 @@ KavaState :: [].{
 		owned_declared : List({ index : U64, fixed : Bool }),
 		parameter_holds : List({ site : U64, holds : List({ name : Str, hold : KavaState.Hold }) }),
 		argument_holds : List({ index : U64, hold : KavaState.Hold }),
+		# Each addition read whose enforcement isn't built yet, by its first
+		# token, which KavaRules.enforced_only refuses (kava/README.md, "The
+		# principles"): a type, `requires`, `ensures`, `invariant` and a loop's
+		# `cost`.
+		drafted : List({ what : Str, index : U64 }),
 	}
 
 	## How a parameter or an argument is held: plainly, handed over (`own`),
@@ -175,6 +180,7 @@ KavaState :: [].{
 		owned_declared: [],
 		parameter_holds: [],
 		argument_holds: [],
+		drafted: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------

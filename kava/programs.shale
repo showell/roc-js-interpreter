@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=1000000000
+-- budget: steps=300000000 arena_bytes=1000000000 programs=3000
 -- kava/programs.shale: KavaScript's front end held to node, its oracle. From
 -- the repository's root:
 --
@@ -31,8 +31,17 @@
 --     each naming the loop, and costs compose through calls;
 --   - **kava/tests/refused/:** each program names in its first line, `//
 --     refused: <text>`, what kava's last line must say, a static rule's
---     fault (a ghost read by ordinary code, a use after a hand-over) or a
---     reading's, and kava must exit 1.
+--     fault (a ghost read by ordinary code, a use after a hand-over, an
+--     addition whose enforcement isn't built) or a reading's, and kava must
+--     exit 1, in each of strip, checked and counted modes (a static cost
+--     check's refusal in the first two: counted mode skips that check);
+--   - **kava/tests/drafts/:** each program uses an addition kava refuses
+--     until its enforcement is built, and is refused as a refused test is,
+--     in every mode; and the drafts harness (kava-drafts, KavaDrafts.roc)
+--     writes it in strip and checked modes, run by node and held to its
+--     `.strip.out` and `.checked.out`, so the code that writes types',
+--     contracts' and invariants' checks stays tested until their checkers
+--     land.
 --
 -- A moved expected output moves only by `freeze=1`, in a commit that says
 -- why each moved. kava is built on the dev backend by tools/roc_build.shale
@@ -49,6 +58,7 @@ const RUN_CPU_MS = 20000
 const RUN_MS = 120000
 const IDENTITY_DIRS = {"js/tests", "x86/tests"}
 const MODES = {"strip", "checked"}
+const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- The lines a counted build prints differently from its program, each an
 -- error's message that quotes the expression it failed on, which counted
 -- mode writes through the counter: `[...5]` spreads `$kava_spread[n] = 5`.
@@ -260,24 +270,66 @@ function costs()
   return nil
 end
 
-function refused(exe)
+-- Each program of `dir` refused, in every mode, with its first line's words.
+function refused(exe, dir)
   local n = 0
   local bad = 0
-  for f in files_in("kava/tests/refused", ".kava") do
-    n = n + 1
+  for f in files_in(dir, ".kava") do
     local m = re_find(lines(read(f))[1], "^// refused: (.+)$")
     if m == nil then fail(WHO .. ": " .. f .. " has no first line `// refused: <text>`") end
-    local r = kava_run(exe, "checked", f)
-    local said = lines(trim(r.out))
-    local last = get(said, #said, "")
-    if r.code == 1 and starts_with(last, "kava: ") and contains(last, m.group) then
-      print("PASS " .. f)
-    else
-      bad = bad + 1
-      print("FAIL " .. f .. ": wanted `" .. m.group .. "`, kava said `" .. last .. "` (exit " .. r.code .. ")")
+    -- Counted mode is the cost runner's build, which skips the static cost
+    -- check (its measurement is the second opinion), so a refusal of that
+    -- check is held in strip and checked modes alone.
+    local modes = {"strip", "checked", "counted"}
+    if starts_with(m.group, "cost: ") then modes = MODES end
+    for mode in modes do
+      n = n + 1
+      local r = kava_run(exe, mode, f)
+      local said = lines(trim(r.out))
+      local last = get(said, #said, "")
+      if r.code == 1 and starts_with(last, "kava: ") and contains(last, m.group) then
+        print("PASS " .. f .. " (" .. mode .. ")")
+      else
+        bad = bad + 1
+        print("FAIL " .. f .. " (" .. mode .. "): wanted `" .. m.group .. "`, kava said `" .. last .. "` (exit " .. r.code .. ")")
+      end
     end
   end
-  say(bad == 0, "kava/tests/refused: " .. (n - bad) .. " of " .. n .. " refused as they must be")
+  say(bad == 0, dir .. ": " .. (n - bad) .. " of " .. n .. " writings (strip, checked and counted) refused as they must be")
+  return nil
+end
+
+-- Each draft written by the drafts harness in strip and checked modes, run by
+-- node and held to its `.strip.out` and `.checked.out`.
+function drafts(harness, out_dir)
+  local n = 0
+  local bad = 0
+  for f in files_in("kava/tests/drafts", ".kava") do
+    local name = sub(basename(f), 1, #basename(f) - 5)
+    for mode in MODES do
+      n = n + 1
+      local r = run({harness, mode, basename(f), read(f)}, {timeout_ms = RUN_MS, cpu_budget_ms = RUN_CPU_MS, stage = "kava-drafts " .. mode .. " " .. f, whole = 4000000, want = WANT_DRAFTS})
+      local expected_path = "kava/tests/drafts/" .. name .. "." .. mode .. ".out"
+      if r.code ~= 0 then
+        bad = bad + 1
+        print("FAIL " .. f .. " (drafts " .. mode .. "): " .. trim(r.out))
+      else
+        local js = out_dir .. "/draft-" .. name .. "." .. mode .. ".js"
+        replace(js, r.out)
+        local got = node_transcript(js)
+        if FREEZE then replace(expected_path, got) end
+        local want = "<no " .. expected_path .. ">"
+        if exists(expected_path) then want = read(expected_path) end
+        if got == want then
+          print("PASS " .. f .. " (drafts " .. mode .. ")")
+        else
+          bad = bad + 1
+          print("FAIL " .. f .. " (drafts " .. mode .. "): " .. first_difference(want, got))
+        end
+      end
+    end
+  end
+  say(bad == 0, "kava/tests/drafts: " .. (n - bad) .. " of " .. n .. " writings by the drafts harness (strip and checked) print what their .out files hold, under node")
   return nil
 end
 
@@ -289,7 +341,9 @@ function main()
   counted_corpus(exe, out_dir)
   tests(exe, out_dir)
   costs()
-  refused(exe)
+  refused(exe, "kava/tests/refused")
+  refused(exe, "kava/tests/drafts")
+  drafts(built_roc(WHO, "kava/roc/KavaDrafts.roc", "kava-drafts", "dev"), out_dir)
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
   print("kava: " .. #board.lines .. " of " .. #board.lines .. " checks passed")
 end

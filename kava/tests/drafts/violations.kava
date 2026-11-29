@@ -1,3 +1,4 @@
+// refused: a type (`: number`) isn't enforced yet, so a program can't use it (line 13, column 26)
 // Each kind of violation a checked build throws, caught and printed, so
 // node's output holds each message exactly. In strip mode nothing is
 // checked, so each call runs on and prints what it made.

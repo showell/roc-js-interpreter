@@ -8,6 +8,10 @@
 ##   can't change what the program does. A ghost's name is one name in the
 ##   whole file, so the rule needs no scopes. A ghost's calls are trusted:
 ##   a ghost that calls a method that writes ordinary state isn't seen.
+## - **Only what is enforced:** an addition whose enforcement isn't built
+##   (a type, `requires`, `ensures`, `invariant`, a loop's `cost`, a `cost`
+##   claim with no `size` generator to measure it) refuses the program, in
+##   every mode (`enforced_only`, kava/README.md's "The principles").
 ## - `own` hands over a `let` or a parameter: a `const` can't be poisoned
 ##   (an owned `const` is written as a `let` in a checked build, and so may
 ##   be). The rules of what is spent where are KavaOwnership's, on every
@@ -28,6 +32,49 @@ KavaRules :: [].{
 		why: why,
 		line: met.line,
 		column: met.column,
+	}
+
+	## The first addition the program uses whose enforcement isn't built, by
+	## its place, refused: each the reader marked (`drafted`), and each
+	## function's `cost` claim with no `size` generator, which nothing would
+	## measure.
+	enforced_only : KavaState.State -> Try({}, Lexer.Fault)
+	enforced_only = |reader| {
+		unmeasured = reader.cost_claims
+			.keep_if(|costed| costed.name == "" or !reader.sizes.contains(costed.name))
+			.map(
+				|costed| {
+					on_line = |token| token.line == costed.claim.line and token.kind == Name("cost")
+					index = reader.tokens.find_first_index(on_line) ?? 0
+					named = if costed.name == "" {
+						"a function with no name"
+					} else {
+						"`${costed.name}`"
+					}
+					{ what: "a `cost` claim on ${named}, which has no `size` generator,", index }
+				},
+			)
+		first = reader.drafted.concat(unmeasured).sort_with(
+			|one, other|
+				if one.index < other.index {
+					Before
+				} else if one.index > other.index {
+					After
+				} else {
+					Same
+				},
+		).get(0)
+		match first {
+			Ok({ what, index }) => {
+				token = KavaState.token_at(reader, index)
+				Err({
+					why: "${what} isn't enforced yet, so a program can't use it",
+					line: token.line,
+					column: token.column,
+				})
+			}
+			Err(OutOfBounds) => Ok({})
+		}
 	}
 
 	ghosts_kept_apart : KavaState.State -> Try({}, Lexer.Fault)

@@ -2,7 +2,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 
 # KavaScript as a command: a program's text in, JavaScript out. KavaScript
 # is the subset's JavaScript with additions (contracts, ghosts, types,
-# ownership, costs and laws: KavaReader.roc's header), and every JavaScript
+# ownership and costs: KavaReader.roc's header), and every JavaScript
 # program the subset accepts is a KavaScript program, unchanged.
 #
 #   kava strip <file> "<program>"
@@ -23,19 +23,13 @@ app [main!] { js: "../../js/roc/main.roc" }
 # strip and checked modes KavaCostCheck.roc), and its text with the
 # additions blanked out read by the subset's own parser (so what isn't an
 # addition is held to the subset) and its ownership rules judged on that
-# tree (KavaOwnership.roc). A program refused at any of these ends with a
+# tree (KavaOwnership.roc), and last, any addition whose enforcement isn't
+# built refused (KavaRules.enforced_only). A program refused at any of these ends with a
 # line `kava: <why> (line <n>, column <n>)` and exit 1.
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so the program comes as an argument (kava/kava.shale reads the
 # file and writes the output).
-import js.Lexer
-import Edits
-import KavaChecks
-import KavaCost
-import KavaOwnership
-import KavaProgram
-import KavaRules
-import KavaState
+import KavaOutput
 
 main! = |arguments| {
 	match (
@@ -77,20 +71,18 @@ main! = |arguments| {
 	}
 }
 
-Mode : [Strip, Check, Count]
-
-## A program's text, the file it came from, and the mode to write it in.
-Request : {
+## The program written in `mode`, with every addition not yet enforced
+## refused (KavaRules.enforced_only), or kava's refusal.
+write_output! : {
 	file : Str,
 	text : Str,
-	mode : Mode,
-}
-
-write_output! : Request => Try({}, [Exit(I8)])
-write_output! = |request| {
-	match output_of(request) {
-		Ok(text) => {
-			echo!(text)
+	mode : KavaOutput.Writing,
+} => Try({}, [Exit(I8)])
+write_output! = |{ file, text, mode }| {
+	written = KavaOutput.output_of({ file, text, mode, additions: EnforcedOnly })
+	match written {
+		Ok(output) => {
+			echo!(output)
 			Ok({})
 		}
 		Err(fault) => {
@@ -99,80 +91,4 @@ write_output! = |request| {
 			Err(Exit(1))
 		}
 	}
-}
-
-## The program as `mode` writes it, or why it is refused.
-output_of : Request -> Try(Str, Lexer.Fault)
-output_of = |request| {
-	text = request.text
-	src = text.to_utf8()
-	# Counted mode is the cost runner's build, which measures a claim the
-	# static check refuses: the measurement is the second opinion.
-	claims = if request.mode == Count {
-		Measured
-	} else {
-		Checked
-	}
-	read = KavaProgram.read({ file: request.file, text, claims })?
-	reader = read.reader
-	stripped = applied_or_fault(src, reader.strip_edits)?
-	owned = owned_of(reader, read.found)
-	match request.mode {
-		Strip => Ok(stripped)
-		Check => {
-			edits = List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))
-			if edits.is_empty() {
-				Ok(text)
-			} else {
-				checked = applied_or_fault(src, edits)?
-				ended = if checked.ends_with("\n") {
-					checked
-				} else {
-					"${checked}\n"
-				}
-				Ok("${ended}${KavaChecks.helpers}")
-			}
-		}
-		Count => {
-			# An owned append is O(1) amortized (it appends in place), so the
-			# counter charges it nothing past its loop's trip.
-			counted_reader = {
-				..reader,
-				sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
-			}
-			edits = List.concat(
-				List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved)),
-				KavaCost.edits(counted_reader),
-			)
-			counted = applied_or_fault(src, edits)?
-			ended = if counted.ends_with("\n") {
-				counted
-			} else {
-				"${counted}\n"
-			}
-			Ok("${ended}${KavaChecks.helpers}${KavaCost.helpers(counted_reader)}")
-		}
-	}
-}
-
-## What the ownership rules found (KavaProgram.read's `found`), as the
-## reader's tokens: each hand-over's, and each owned append's name's.
-owned_of : KavaState.State, KavaOwnership.Found -> { moved : List(U64), appended : List(U64) }
-owned_of = |reader, found| {
-	index_of = |place| {
-		is_here = |token| token.line == place.line and token.column == place.column
-		placed = "Kava.owned_of: the rules place names at tokens"
-		reader.tokens.find_first_index(is_here) ?? crash placed
-	}
-	{ moved: found.moves.map(index_of), appended: found.appends.map(|made| index_of(made.name)) }
-}
-
-applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)
-applied_or_fault = |src, edits| match Edits.text_with(src, edits) {
-	Ok(text) => Ok(text)
-	Err(Overlapping(at)) => Err({
-		why: "two of KavaScript's edits overlap at byte ${at.to_str()}, a fault of kava's own",
-		line: 0,
-		column: 0,
-	})
 }

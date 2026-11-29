@@ -1,0 +1,14 @@
+requires threw: kava: requires amount > 0 failed (violations.kava, line 14)
+ensures threw: kava: ensures result >= 0 failed (violations.kava, line 15)
+old threw: kava: ensures result === old(balance) - amount failed (violations.kava, line 16)
+passes gave 60
+loop invariant threw: kava: invariant i < 3 failed (violations.kava, line 24)
+class invariant threw: kava: invariant this.balance >= 0 failed (violations.kava, line 31)
+constructor invariant threw: kava: invariant this.balance >= 0 failed (violations.kava, line 31)
+i32 parameter threw: kava: type n: i32 failed (violations.kava, line 41)
+i32 result threw: kava: type result: i32 failed (violations.kava, line 41)
+number parameter threw: kava: type balance: number failed (violations.kava, line 13)
+record shape threw: kava: type who: { first: string, last: string } failed (violations.kava, line 45)
+record field threw: kava: type who: { first: string, last: string } failed (violations.kava, line 45)
+declared type threw: kava: type big: i32 failed (violations.kava, line 62)
+[exit 0]

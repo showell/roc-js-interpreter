@@ -13,7 +13,7 @@ function keep(own xs) {
   return xs.length;
 }
 
-function sum(lent xs: number[]): number {
+function sum(lent xs) {
   let s = 0;
   for (const x of xs) s += x;
   return s;

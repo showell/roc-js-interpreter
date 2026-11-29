@@ -8,7 +8,7 @@ function seenBefore(xs, i) {
   return xs.indexOf(xs[i]) < i;
 }
 
-function uniqueCount(xs: number[]): number cost O(n) where n = xs.length {
+function uniqueCount(xs) cost O(n) where n = xs.length {
   let count = 0;
   for (let i = 0; i < xs.length; i++) {
     if (!seenBefore(xs, i)) count++;
@@ -22,7 +22,7 @@ size uniqueCount(n) {
   return [xs];
 }
 
-function sum(xs: number[]): number cost O(n) where n = xs.length {
+function sum(xs) cost O(n) where n = xs.length {
   let s = 0;
   for (const x of xs) s += x;
   return s;
@@ -32,7 +32,7 @@ size sum(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
-function total(rows: number[][]): number cost O(n) where n = rows.length {
+function total(rows) cost O(n) where n = rows.length {
   let t = 0;
   for (const row of rows) t += sum(row);
   return t;
@@ -42,7 +42,7 @@ size total(n) {
   return [Array.from({ length: n }, () => [1, 2, 3])];
 }
 
-function joined(words: string[]): string cost O(n^2) where n = words.length {
+function joined(words) cost O(n^2) where n = words.length {
   let s = "";
   for (const w of words) s += w;
   return s;

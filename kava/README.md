@@ -16,23 +16,24 @@ KavaScript (a code name: K comes after J) is the JavaScript subset that `js/` in
 - **An annotation is strict.** The compiler proves an annotation or refuses the program, naming why. Nothing is advisory, and no annotation falls back to a guard at run time. Checked mode still runs its checks under node, because that is the oracle's job.
 - **Strictness is local and deep.** Each annotation makes the compiler stricter at once, along every path its value takes: no silent slow path, no generic fallback, no hidden copy. Code with no annotation compiles as it does today.
 - **A desugaring is a first form.** Checked mode writes `requires` as a throw and `own` as a poisoned variable. Any of these may move down into the bytecode, the lowering or the runtime when the code shows that is better.
+- **An addition is refused until it is enforced.** Syntax without its enforcement is a half-written feature, so an addition whose proof isn't built refuses the program in every mode (strip, checked, counted, and js-x86's `kava`), naming it: `kava: \`requires\` isn't enforced yet, so a program can't use it (line 12, column 5)` (`roc/KavaRules.roc`'s `enforced_only`, run last in `KavaProgram.read`). The additions table says which are enforced. A refused addition's reading and its checked mode's code stay, for the lane that builds its enforcement: `kava/tests/drafts/` holds the programs that use them, each refused, and the drafts harness (`roc/KavaDrafts.roc`, which nothing but `kava/programs.shale` runs) writes their checked builds for node, so that code is tested and can't rot.
 - **Plain JavaScript is KavaScript without annotations.** There is no boundary between the two: the whole program compiles as one. An owned value goes to a parameter with no annotation only by an explicit hand-over (`own` at the call).
 
 ## The additions
 
 Each stands where today's JavaScript has a syntax error, or where TypeScript writes a type, so no JavaScript program changes meaning. `roc/KavaReader.roc`'s header has the grammar, and `roc/KavaTypes.roc`'s the types'.
 
-| Addition | Where it goes |
-|---|---|
-| `requires e`, `ensures e` (with `result` and `old(x)`) | between a function's parameters (and its result's type) and its body, for a declaration, an expression, a method or an arrow |
-| `cost O(...) [where n = e, ...]` | there too, and after a loop's head; a function's is checked by `kava/cost.shale`, a loop's not yet |
-| `size name(n) { ... }` | where a statement goes, at the top level: the generator of `name`'s arguments at size `n`, returned as an array (`return [xs]`) |
-| `invariant e` | after a `while`'s or a `for`'s head, before its block; `invariant e;` among a class's members, holding after its constructor and each method that isn't static |
-| `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`, a class's `ghost f = e;` | where a statement or a member goes |
-| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name |
-| `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)` |
-| `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` |
-| `law name(...) { ... }` | where a statement goes; carried whole |
+| Addition | Where it goes | Status |
+|---|---|---|
+| `requires e`, `ensures e` (with `result` and `old(x)`) | between a function's parameters (and its result's type) and its body, for a declaration, an expression, a method or an arrow | refused until enforced (`old(x)` is read only inside an `ensures`) |
+| `cost O(...) [where n = e, ...]` on a function | there too | enforced: the static check (`roc/KavaCostCheck.roc`) and the runner (`kava/cost.shale`); a claim with no `size` generator is refused, since nothing would measure it |
+| `cost O(...)` after a loop's head | before its block | refused until enforced |
+| `size name(n) { ... }` | where a statement goes, at the top level: the generator of `name`'s arguments at size `n`, returned as an array (`return [xs]`) | enforced, with its claim |
+| `invariant e` | after a `while`'s or a `for`'s head, before its block; `invariant e;` among a class's members, holding after its constructor and each method that isn't static | refused until enforced |
+| `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`, a class's `ghost f = e;` | where a statement or a member goes | enforced (`roc/KavaRules.roc`) |
+| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name, after a ghost field's name | refused until enforced ("The type rules" below is the design) |
+| `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)` | enforced (`roc/KavaOwnership.roc`) |
+| `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` | enforced, and its appends compiled in place by js-x86 |
 
 ## The three modes
 
@@ -183,4 +184,4 @@ Each is a yes or no, with the lean.
 
 ## The tests
 
-`kava/programs.shale` holds strip and checked to the identity on every program of `js/tests/` and `x86/tests/`, and counted mode to printing under node what each of them prints; each `.kava` program of `kava/tests/` in strip and checked modes to its `.strip.out` and `.checked.out` under node, and in counted mode to its `.checked.out`; each of `kava/tests/refused/` to the refusal its first line names; and each program of `kava/tests/cost/` to the cost runner's report in its `.cost.out`: the sketch's good `dedupe` holds, its cliff fails with the message above, and `composed.kava` shows costs composing through calls.
+`kava/programs.shale` holds strip and checked to the identity on every program of `js/tests/` and `x86/tests/`, and counted mode to printing under node what each of them prints; each `.kava` program of `kava/tests/` in strip and checked modes to its `.strip.out` and `.checked.out` under node, and in counted mode to its `.checked.out`; each of `kava/tests/refused/` to the refusal its first line names, in all three modes; each of `kava/tests/drafts/`, a program using an addition refused until enforced (the contracts' and the violations' programs), to its refusal the same way, and through the drafts harness, in strip and checked modes, to its `.strip.out` and `.checked.out` under node; and each program of `kava/tests/cost/` to the cost runner's report in its `.cost.out`: the sketch's good `dedupe` holds, its cliff fails with the message above, and `composed.kava` shows costs composing through calls.

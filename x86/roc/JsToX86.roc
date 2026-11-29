@@ -110,7 +110,12 @@ read_of = |{ text, dialect }| {
 				Err(fault) => Err(placed(fault))
 			}
 		Annotated =>
-			match KavaProgram.read({ file: "program.kava", text, claims: Checked }) {
+			match KavaProgram.read({
+				file: "program.kava",
+				text,
+				claims: Checked,
+				additions: EnforcedOnly,
+			}) {
 				Ok(read) => Ok({ tree: read.tree, found: read.found })
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}

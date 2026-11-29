@@ -4,7 +4,7 @@
 ## additions comes out byte for byte the same.
 ##
 ## **A LINE BREAK IS NEVER REMOVED.** An edit's span may cross lines (a
-## `law`, a ghost block), and the line breaks inside it are written after
+## ghost block, a `size` generator), and the line breaks inside it are written after
 ## its text, so every line of the output is the line of the program it came
 ## from, and node's own messages point at the program's lines. Inserted text
 ## is written on one line for the same reason.
@@ -161,6 +161,7 @@ Edits :: [].{
 		Ok(Str.from_utf8($out) ?? crash whole)
 	}
 
+	## A blanked addition keeps its bytes' places as spaces, and the line break.
 	expect Edits.blank_additions(
 		"f(own a,\n b)".to_utf8(),
 		[
@@ -172,6 +173,7 @@ Edits :: [].{
 		],
 	) == Ok("f(    a,\n b)")
 
+	## A clause's deletion takes the spaces before it.
 	expect {
 		src = "function f(a) requires a > 0 {\n".to_utf8()
 		cut = Edits.deletion(
@@ -185,6 +187,7 @@ Edits :: [].{
 		Edits.text_with(src, [cut]) == Ok("function f(a) {\n")
 	}
 
+	## A ghost statement's deletion takes the spaces after it, keeping its line.
 	expect {
 		src = "  ghost total += 1;\nx\n".to_utf8()
 		cut = Edits.deletion(
@@ -198,6 +201,7 @@ Edits :: [].{
 		Edits.text_with(src, [cut]) == Ok("\nx\n")
 	}
 
+	## An argument's `own` is deleted with the space after it.
 	expect {
 		src = "f(own a)".to_utf8()
 		cut = Edits.deletion(
@@ -211,8 +215,9 @@ Edits :: [].{
 		Edits.text_with(src, [cut]) == Ok("f(a)")
 	}
 
+	## A deletion across lines keeps each line break.
 	expect {
-		src = "law l() {\n  a\n}\nb".to_utf8()
+		src = "ghost {\n    a\n}\nb".to_utf8()
 		cut = Edits.deletion(
 			src,
 			{
@@ -224,6 +229,7 @@ Edits :: [].{
 		Edits.text_with(src, [cut]) == Ok("\n\n\nb")
 	}
 
+	## Insertions at one place are written in the order given.
 	expect {
 		src = "ab".to_utf8()
 		Edits.text_with(

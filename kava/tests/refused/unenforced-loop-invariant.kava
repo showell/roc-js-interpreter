@@ -1,0 +1,6 @@
+// refused: `invariant` isn't enforced yet, so a program can't use it (line 3, column 15)
+let i = 0;
+while (i < 3) invariant i <= 3 {
+  i++;
+}
+console.log(i);

@@ -1,7 +1,7 @@
 // The sketch's classic cliff: `includes` walks `out`, which grows with n,
 // inside a loop over n, so the loop is O(n²), not the declared O(n). The
 // cost runner must refuse it and name the loop.
-function dedupe(xs: string[]): string[] cost O(n) where n = xs.length {
+function dedupe(xs) cost O(n) where n = xs.length {
   const out = [];
   for (const x of xs) {
     if (!out.includes(x)) out.push(x);
