@@ -52,7 +52,11 @@ KavaChecks :: [].{
 
 	Contract : {
 		parameters : List(KavaChecks.Parameter),
-		result : [Typed(KavaTypes.Shape, Str, U64), Untyped],
+		result : [
+			Typed(KavaTypes.Shape, Str, U64),
+			Void,
+			Untyped,
+		],
 		required : List(KavaChecks.Clause),
 		ensured : List(KavaChecks.Clause),
 		invariants : List(KavaChecks.Clause),
@@ -156,6 +160,7 @@ KavaChecks :: [].{
 					},
 				),
 			]
+			Void => []
 			Untyped => []
 		}
 		for clause in contract.ensured {

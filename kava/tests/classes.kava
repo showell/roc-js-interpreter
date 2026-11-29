@@ -1,6 +1,7 @@
 // Classes typed: declared fields, `this` typed in methods, `new` giving the
 // class (a subclass's instance fits its parent's place), methods called on
-// a known receiver held to their parameters, and an integer field's trap.
+// a known receiver held to their parameters, and an integer field's trap,
+// which ends the program.
 class Account {
   owner: string = "";
   balance: i64 = 0;
@@ -33,18 +34,10 @@ function total(accounts: Account[]): i64 {
   return sum;
 }
 
-function attempt(what, run) {
-  try {
-    console.log(what, "gave", run());
-  } catch (e) {
-    console.log(what, "threw:", e.message);
-  }
-}
-
 const ada: Account = new Account("ada", 100);
 const bob: Savings = new Savings("bob", 40);
 ada.deposit(5);
 console.log(ada.describe(), bob.describe(), bob.interest());
 const all: Account[] = [ada, bob];
 console.log(total(all));
-attempt("deposit", () => ada.deposit(9007199254740991));
+console.log(ada.deposit(9007199254740991));

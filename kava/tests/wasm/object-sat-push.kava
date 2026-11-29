@@ -15,7 +15,7 @@ function filled(n: i32, x: i32): i32[] {
   for (let i: i32 = 0; i < n; i++) out.push(x);
   return out;
 }
-function push_watch(st: { pool: i32[], wofs: i32[], wlen: i32[], wcap: i32[] }, lit: i32, blocker: i32, cref: i32) {
+function push_watch(st: { pool: i32[], wofs: i32[], wlen: i32[], wcap: i32[] }, lit: i32, blocker: i32, cref: i32): void {
   const pool: i32[] = st.pool;
   const wofs: i32[] = st.wofs;
   const n: i32 = item(st.wlen, lit);

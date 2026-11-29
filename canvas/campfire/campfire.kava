@@ -1048,7 +1048,7 @@ function mesh_of(shape: i32): { pts: { x: number, y: number, z: number }[], nx: 
 // ── Painting ──
 
 // One step of the near clip, the edge from `a` to `b`, into `out`.
-function clip_edge(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, out: { x: number, y: number, z: number }[]) {
+function clip_edge(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }, out: { x: number, y: number, z: number }[]): void {
 	if (a.z >= NEAR) out.push(vec3(a.x, a.y, a.z));
 	if ((a.z >= NEAR) !== (b.z >= NEAR)) {
 		const s: number = (NEAR - a.z) / (b.z - a.z);
@@ -1075,7 +1075,7 @@ function clip_near(view: { x: number, y: number, z: number }[]): { x: number, y:
 	return out;
 }
 
-function emit_polygon(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, world: { x: number, y: number, z: number }[], colour: { r: number, g: number, b: number }, alpha: number, add: i32, layer: i32, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_polygon(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, world: { x: number, y: number, z: number }[], colour: { r: number, g: number, b: number }, alpha: number, add: i32, layer: i32, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	const view: { x: number, y: number, z: number }[] = [];
 	let depth: number = 0;
 	const n: number = toNumber(world.length);
@@ -1123,7 +1123,7 @@ function rotated(x: number, y: number, z: number, q: { x: number, y: number, z: 
 		at.z + z + q.w * tz + (q.x * ty - q.y * tx));
 }
 
-function emit_draw(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_draw(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, draw: { shape: i32, pos: { x: number, y: number, z: number }, scale: { x: number, y: number, z: number }, rot: { x: number, y: number, z: number, w: number }, tint: { r: number, g: number, b: number }, glow: { r: number, g: number, b: number }, layer: i32 }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	const faces: { pts: { x: number, y: number, z: number }[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number }[] = mesh_of(draw.shape);
 	const s: { x: number, y: number, z: number } = draw.scale;
 	if (s.x === 0 || s.y === 0 || s.z === 0) return;
@@ -1171,7 +1171,7 @@ function newell_normal(world: { x: number, y: number, z: number }[]): { x: numbe
 
 const SPRITE_SOFTEN: number = 0.5;
 
-function emit_particle(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, p: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_particle(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, p: { live: boolean, pos: { x: number, y: number, z: number }, size: number, r: number, g: number, b: number, a: number, blend: i32 }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	const v: { x: number, y: number, z: number } = camera_view(cam, p.pos);
 	if (v.z < NEAR) return;
 	const cx: number = cam.width / 2 + v.x * cam.focal / v.z;
@@ -1210,7 +1210,7 @@ function sky_colour_at(down: number): { r: number, g: number, b: number } {
 	return rgb(Math.round(a.r + (b.r - a.r) * s), Math.round(a.g + (b.g - a.g) * s), Math.round(a.b + (b.b - a.b) * s));
 }
 
-function emit_sky(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_sky(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	const ahead: { x: number, y: number, z: number } = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
 	const far: { x: number, y: number, z: number } = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
 	const horizon: number = cam.height / 2 - far.y * cam.focal / far.z;
@@ -1224,7 +1224,7 @@ function emit_sky(cam: { eye: { x: number, y: number, z: number }, forward: { x:
 	}
 }
 
-function emit_stars(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_stars(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	for (let i: number = 0; i < 70; i++) {
 		const turn: number = 6.2831853 * campfire_art_hash(i + 101.5);
 		const height: number = 0.12 + 1.3 * campfire_art_hash(i + 201.5);
@@ -1246,7 +1246,7 @@ const GROUND_RINGS: number[] = [0, 2.2, 3.5, 5, 7, 9.5, 13, 17, 23, 32, 45, 70, 
 const GROUND_SECTORS: number = 24;
 const GRASS: { r: number, g: number, b: number } = rgb(0.1, 0.11, 0.05);
 
-function emit_ground(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_ground(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	let ring: number = -1;
 	let r0: number = 0;
 	for (const r1 of GROUND_RINGS) {
@@ -1274,7 +1274,7 @@ function emit_ground(cam: { eye: { x: number, y: number, z: number }, forward: {
 
 const ROAD_DUST: { r: number, g: number, b: number } = rgb(0.17, 0.15, 0.12);
 
-function emit_road(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]) {
+function emit_road(cam: { eye: { x: number, y: number, z: number }, forward: { x: number, y: number, z: number }, right: { x: number, y: number, z: number }, up: { x: number, y: number, z: number }, width: number, height: number, focal: number }, light: { pos: { x: number, y: number, z: number }, colour: { r: number, g: number, b: number }, reach: number }, out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): void {
 	for (let k: number = -20; k < 20; k++) {
 		const z0: number = CAMP_HEARTH.z + 6 * k;
 		const z1: number = z0 + 6;
@@ -1346,7 +1346,7 @@ function frame(t: number, width: number, height: number): { pts: number[], r: nu
 
 // ── The digest (canvas/campfire/digest.mjs computes the same of campfire.js) ──
 
-function digest(t: number) {
+function digest(t: number): void {
 	const polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] = frame(t, 960, 600);
 	let coords: number = 0;
 	let colours: number = 0;

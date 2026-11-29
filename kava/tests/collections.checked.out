@@ -3,5 +3,5 @@
 { owner: 'ada', balance: 70 }
 105
 [ 'Ada Lovelace', 'Alan Turing' ]
-deposit threw: kava: i64 overflow: account.balance += amount (collections.kava, line 22)
-[exit 0]
+kava: i64 overflow: account.balance += amount (collections.kava, line 22)
+[exit 1]

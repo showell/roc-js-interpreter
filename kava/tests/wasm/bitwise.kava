@@ -14,7 +14,7 @@ function wrap(x: number): i32 {
   return toI32(u >= 2147483648 ? u - 4294967296 : u);
 }
 
-function show(x: number, y: number) {
+function show(x: number, y: number): void {
   const a: i32 = wrap(x);
   const b: i32 = wrap(y);
   console.log(a & b, a | b, a ^ b, a << b, a >> b, a >>> b, ~a, ~b);

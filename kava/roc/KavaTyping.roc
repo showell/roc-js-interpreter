@@ -49,7 +49,7 @@ KavaTyping :: [].{
 	FunctionTypes : {
 		name : Str,
 		parameters : List({ name : Str, scalar : [Typed(KavaTypes.Shape), Untyped] }),
-		result : [Typed(KavaTypes.Shape), Untyped],
+		result : [Typed(KavaTypes.Shape), Void, Untyped],
 	}
 
 	Binding : [
@@ -103,7 +103,7 @@ KavaTyping :: [].{
 		bindings : KavaTyping.Table,
 		scopes : List(U64),
 		serial : U64,
-		results : List({ name : Str, result : [Typed(KavaTypes.Shape), Untyped] }),
+		results : List({ name : Str, result : [Typed(KavaTypes.Shape), Void, Untyped] }),
 		mode : KavaTyping.Phase,
 		faults : List(Lexer.Fault),
 		traps : List(KavaTyping.Trap),
@@ -285,7 +285,11 @@ KavaTyping :: [].{
 								},
 							),
 							result: match signature.result {
-								Typed(shape, _) => KavaTyping.scalar_of(shape)
+								Typed(shape, _) => match KavaTyping.scalar_of(shape) {
+									Typed(scalar) => Typed(scalar)
+									Untyped => Untyped
+								}
+								Void => Void
 								Untyped => Untyped
 							},
 						},
@@ -410,7 +414,7 @@ KavaTyping :: [].{
 				Typed(shape) => {
 					$shapes = $shapes.append(shape)
 				}
-				Untyped => {}
+				_ => {}
 			}
 		}
 		$shapes = List.concat($shapes, fields.map(|field| field.shape))
@@ -421,6 +425,16 @@ KavaTyping :: [].{
 		signed = facts.signatures.map(|fact| { line: fact.line, column: fact.column })
 		classes = KavaClasses.classes_of(tree, { fields, mentioned: $mentioned, signed })
 		for class_name in $mentioned {
+			if class_name == "void" {
+				return Err({
+					why: Str.concat(
+						"type: `void` is only a function's result, written `): void`; ",
+						"a value has a type: name it",
+					),
+					line: 0,
+					column: 0,
+				})
+			}
 			if KavaClasses.class_named(classes, class_name) == Err(NotFound) {
 				return Err({
 					why: Str.concat(
@@ -1170,6 +1184,18 @@ KavaTyping :: [].{
 		Err(KeyNotFound) => { name: "", parameters: [], result: Untyped }
 	}
 
+	## Whether the code walked is typed: the body of a typed function, or
+	## the top level of a program that writes a type anywhere. Typed code has
+	## no exceptions: a fault it meets is a trap that ends the program
+	## (general policy; the campfire port uses none). An untyped function
+	## may still catch what a checked build's guards throw.
+	is_typed_code : KavaTyping.Sweep -> Bool
+	is_typed_code = |walk| match walk.results.last() {
+		Ok({ result: Untyped, .. }) => False
+		Ok(_) => True
+		Err(ListWasEmpty) => walk.facts.names.len() > 0 or walk.facts.signatures.len() > 0
+	}
+
 	has_typed_parameter : KavaTyping.FunctionTypes -> Bool
 	has_typed_parameter = |signature| {
 		is_typed = |parameter| parameter.scalar != Untyped
@@ -1236,7 +1262,33 @@ KavaTyping :: [].{
 		}
 		BlockStatement(inner) => KavaTyping.block(walk, inner)
 		Return(value) => KavaTyping.check_return(walk, value)
+		Throw(value, at) if KavaTyping.is_typed_code(walk) => KavaTyping.with_refusal(
+			KavaTyping.free_type(walk, value).0,
+			{
+				at,
+				why: Str.concat(
+					Str.concat(
+						"`throw` is refused in typed KavaScript, since a typed program catches ",
+						"nothing: return a value that says what went wrong, ",
+					),
+					"or let a trap stop the program",
+				),
+			},
+		)
 		Throw(value, _) => KavaTyping.free_type(walk, value).0
+		Try({ handler, .. }) if KavaTyping.is_typed_code(walk) => KavaTyping.with_refusal(
+			walk,
+			{
+				at: match handler {
+					Caught(clause) => clause.at
+					Uncaught => walk.here
+				},
+				why: Str.concat(
+					"`try` is refused in typed KavaScript, since a trap can't be caught: ",
+					"return a value that says what went wrong, and test it where it is called",
+				),
+			},
+		)
 		Try({ block: tried, handler, finalizer }) => {
 			after_try = KavaTyping.block(walk, tried)
 			after_catch = match handler {
@@ -1626,7 +1678,7 @@ KavaTyping :: [].{
 				parameters: $proofs,
 				result: match signature.result {
 					Typed(shape) => Proved(shape)
-					Untyped => Unknown
+					_ => Unknown
 				},
 			}
 			$walk = { ..$walk, signatures: $walk.signatures.insert(definition.at, judged) }
@@ -1711,6 +1763,19 @@ KavaTyping :: [].{
 				"${name}'s result"
 			}
 			KavaTyping.held_to(walk, { code: value, place, scalar })
+		}
+		Ok({ name, result: Void }) => match value {
+			Undefined => walk
+			_ => KavaTyping.with_refusal(
+				walk,
+				{
+					at: KavaTyping.place_of(value, walk.here),
+					why: Str.concat(
+						"${name}'s result is `void`, so a `return` gives no value: ",
+						"write `return;`, or give ${name} its result's type",
+					),
+				},
+			)
 		}
 		Ok({ name, .. }) => {
 			(after, known) = KavaTyping.free_type(walk, value)
@@ -3534,6 +3599,10 @@ KavaTyping :: [].{
 		}
 		match signature.result {
 			Typed(scalar) => ($walk, Declared(scalar))
+			Void => (
+				$walk,
+				KavaTyping.unknown("", "is a call of `${name}`, whose result is `void`"),
+			)
 			Untyped => (
 				$walk,
 				KavaTyping.unknown("", "is a call of `${name}`, which has no result type"),
@@ -4436,12 +4505,15 @@ KavaTyping :: [].{
 		}) == Err({ why, line: 4, column: 3 })
 	}
 
-	## The functions a checked build's traps call, after the program.
+	## The functions a checked build's traps call, after the program. A trap
+	## writes its message and ends the program, exit 1: nothing catches it
+	## (general policy; a typed program has no `try`).
 	helpers : Str
 	helpers = Str.join_with(
 		[
 			"function $kava_trap(said, place) {",
-			"  $kava_fail(\"kava: \" + said + \" (\" + place + \")\");",
+			"  process.stderr.write(\"kava: \" + said + \" (\" + place + \")\\n\");",
+			"  process.exit(1);",
 			"}",
 			"function $kava_i32(v, what, place) {",
 			"  if (v >= -2147483648 && v <= 2147483647) return v;",

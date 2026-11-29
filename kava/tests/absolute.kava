@@ -7,8 +7,4 @@ function size(x: i32): i32 {
 }
 
 console.log(size(-5));
-try {
-  console.log(size(-2147483648));
-} catch (e) {
-  console.log(e.message);
-}
+console.log(size(-2147483648));

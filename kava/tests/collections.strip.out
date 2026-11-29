@@ -3,5 +3,5 @@
 { owner: 'ada', balance: 70 }
 105
 [ 'Ada Lovelace', 'Alan Turing' ]
-deposit gave 9007199254741096
+9007199254741096
 [exit 0]

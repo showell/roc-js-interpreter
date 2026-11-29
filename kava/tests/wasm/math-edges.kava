@@ -11,7 +11,7 @@ let negative_zero: number = -zero;
 // parameter takes them spelled as divisions.
 const infinity: number = 1 / 0;
 const nan: number = 0 / 0;
-function rounded(x: number) {
+function rounded(x: number): void {
   console.log(Math.floor(x), Math.ceil(x), Math.trunc(x));
 }
 rounded(0.5);
