@@ -1,4 +1,7 @@
 // A corner kick, headed in: a pure core, no DOM, no Math.random, no Map.
+// Its sin, cos, tan, atan2, exp, pow and log are KavaScript's own
+// (math_sin and the rest, kava/lib/math.kava), from canvas/campfire/math.js,
+// which every loader puts in front of it, as campfire.js's do.
 // `frame(t, width, height)` gives the polygons to paint at `t` seconds, in
 // screen space and painter's order, each { pts, r, g, b, a, add, layer,
 // depth } as campfire.js gives them. `banner(t)` gives the announcer's GOAL
@@ -165,9 +168,9 @@ function vec3_lerp(a, b, s) {
 function quat_identity() { return { x: 0, y: 0, z: 0, w: 1 }; }
 function quat_from_axis_angle(axis, angle) {
 	var half = angle / 2;
-	var s = Math.sin(half);
+	var s = math_sin(half);
 	var n = vec3_normalize(axis);
-	return { x: n.x * s, y: n.y * s, z: n.z * s, w: Math.cos(half) };
+	return { x: n.x * s, y: n.y * s, z: n.z * s, w: math_cos(half) };
 }
 function quat_from_yaw(yaw) { return quat_from_axis_angle(vec3(0, 1, 0), yaw); }
 function quat_mul(a, b) {
@@ -319,7 +322,7 @@ function camera_view(cam, p) {
 
 // A linear channel to a 0..255 screen value: exposure, a soft shoulder, gamma.
 function tone(c) {
-	var v = Math.pow(1 - Math.exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
+	var v = math_pow(1 - math_exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
 	return Math.round(255 * v);
 }
 
@@ -365,7 +368,7 @@ function mesh_sphere(around, rings) {
 	return faces;
 }
 function mesh_push_sphere_point(face, lat, lon) {
-	face.push(0.5 * Math.cos(lat) * Math.cos(lon), 0.5 * Math.sin(lat), 0.5 * Math.cos(lat) * Math.sin(lon));
+	face.push(0.5 * math_cos(lat) * math_cos(lon), 0.5 * math_sin(lat), 0.5 * math_cos(lat) * math_sin(lon));
 }
 function mesh_cylinder(around, top) {
 	var faces = [];
@@ -374,7 +377,7 @@ function mesh_cylinder(around, top) {
 	for (var s = 0; s < around; s++) {
 		var b0 = 2 * Math.PI * s / around;
 		var b1 = 2 * Math.PI * (s + 1) / around;
-		var x0 = 0.5 * Math.cos(b0), z0 = 0.5 * Math.sin(b0), x1 = 0.5 * Math.cos(b1), z1 = 0.5 * Math.sin(b1);
+		var x0 = 0.5 * math_cos(b0), z0 = 0.5 * math_sin(b0), x1 = 0.5 * math_cos(b1), z1 = 0.5 * math_sin(b1);
 		if (top > 0) faces.push([x0, -0.5, z0, x1, -0.5, z1, x1 * top, 0.5, z1 * top, x0 * top, 0.5, z0 * top]);
 		else faces.push([x0, -0.5, z0, x1, -0.5, z1, 0, 0.5, 0]);
 		cap_bottom.push(x0, -0.5, z0);
@@ -619,7 +622,7 @@ function shade(tint, glow, n, p, light, eye) {
 		tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r,
 		tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g,
 		tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b);
-	var haze = 1 - Math.exp(-vec3_length(vec3_sub(p, eye)) / 600);
+	var haze = 1 - math_exp(-vec3_length(vec3_sub(p, eye)) / 600);
 	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
 }
 
@@ -835,11 +838,11 @@ function emit_stinger(u, width, height, out) {
 	var patch = [];
 	for (var j = 0; j < 16; j++) {
 		var a = spin + 2 * Math.PI * j / 16;
-		disc.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+		disc.push(cx + r * math_cos(a), cy + r * math_sin(a));
 	}
 	for (var m = 0; m < 5; m++) {
 		var b = spin + 2 * Math.PI * m / 5;
-		patch.push(cx + 0.42 * r * Math.cos(b), cy + 0.42 * r * Math.sin(b));
+		patch.push(cx + 0.42 * r * math_cos(b), cy + 0.42 * r * math_sin(b));
 	}
 	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
 	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
@@ -882,8 +885,8 @@ function pen_ring(cam, at, radius, colour, alpha, out) {
 	for (var k = 0; k < 20; k++) {
 		var a = 2 * Math.PI * k / 20;
 		var b = 2 * Math.PI * (k + 1) / 20;
-		emit_line(cam, vec3(at.x + radius * Math.cos(a), 0.03, at.z + radius * Math.sin(a)),
-			vec3(at.x + radius * Math.cos(b), 0.03, at.z + radius * Math.sin(b)), 3, colour, alpha, LAYER_SHADOW, out);
+		emit_line(cam, vec3(at.x + radius * math_cos(a), 0.03, at.z + radius * math_sin(a)),
+			vec3(at.x + radius * math_cos(b), 0.03, at.z + radius * math_sin(b)), 3, colour, alpha, LAYER_SHADOW, out);
 	}
 }
 
@@ -1031,8 +1034,8 @@ function gait_foot(side, phase, sigma, stride, dir, speed) {
 	if (q < sigma) along = span * (0.5 - q / sigma);
 	else {
 		var k = (q - sigma) / (1 - sigma);
-		along = span * (room_smooth(k) - 0.5) - 0.1 * clamp01(speed / 7) * Math.sin(Math.PI * k);
-		lift = (0.07 + 0.035 * speed) * Math.sin(Math.PI * k);
+		along = span * (room_smooth(k) - 0.5) - 0.1 * clamp01(speed / 7) * math_sin(Math.PI * k);
+		lift = (0.07 + 0.035 * speed) * math_sin(Math.PI * k);
 	}
 	return vec3(0.1 * side + dir.x * along, 0.09 + lift, dir.z * along);
 }
@@ -1114,9 +1117,9 @@ function player_pose(p, t, st, ball, b) {
 	var dir = flat_dir(st.vl, Z_AXIS);
 	var sigma = 0.62 - 0.22 * fast;
 	var stride = gait_stride(s);
-	var swing = Math.cos(2 * Math.PI * st.phase);
+	var swing = math_cos(2 * Math.PI * st.phase);
 	var pose = {
-		pelvis: vec3(0, 0.9 - 0.03 * run - (0.012 + 0.025 * fast) * run * Math.cos(4 * Math.PI * (st.phase - sigma / 2)), 0),
+		pelvis: vec3(0, 0.9 - 0.03 * run - (0.012 + 0.025 * fast) * run * math_cos(4 * Math.PI * (st.phase - sigma / 2)), 0),
 		stoop: 0.05 + 0.16 * fast + Math.max(-0.1, Math.min(0.12, 0.02 * st.al.z)),
 		roll: Math.max(-0.3, Math.min(0.3, -0.035 * st.al.x)),
 		twist: 0.2 * run * fast * swing,
@@ -1148,7 +1151,7 @@ function player_pose(p, t, st, ball, b) {
 		var sl = toward.x < 0 ? -1 : 1;
 		stepping *= 1 - d;
 		pose.tilt = -sl * 1.4 * d;
-		pose.pelvis = vec3(0, pose.pelvis.y + (0.26 - pose.pelvis.y) * d + (tau > 0 ? 0.45 * Math.sin(Math.PI * clamp01(tau / (DIVE_TIME + 0.1))) : 0), 0);
+		pose.pelvis = vec3(0, pose.pelvis.y + (0.26 - pose.pelvis.y) * d + (tau > 0 ? 0.45 * math_sin(Math.PI * clamp01(tau / (DIVE_TIME + 0.1))) : 0), 0);
 		pose.stoop = pose.stoop * (1 - d);
 		pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(sl * 0.1 + side * 0.12, 0.98, 0.12); }), d);
 		idle_feet = {
@@ -1196,7 +1199,7 @@ function player_pose(p, t, st, ball, b) {
 			crew_window(tj, { from: JUMP_AIR, to: JUMP_AIR + 0.25, fade_in: 0.05, fade_out: 0.2 });
 		var aloft_now = tj > 0 && tj < JUMP_AIR;
 		var air = aloft_now ? 4.9 * JUMP_AIR * tj - 4.9 * tj * tj : 0;
-		var tuck = aloft_now ? Math.sin(Math.PI * tj / JUMP_AIR) : 0;
+		var tuck = aloft_now ? math_sin(Math.PI * tj / JUMP_AIR) : 0;
 		var aloft = crew_window(tj, { from: 0, to: JUMP_AIR, fade_in: 0.05, fade_out: 0.05 });
 		var near = crew_window(tj, { from: -0.3, to: JUMP_AIR + 0.15, fade_in: 0.12, fade_out: 0.2 });
 		pose.pelvis = vec3_add(pose.pelvis, vec3(0, -0.17 * crouch + air, 0));
@@ -1244,7 +1247,7 @@ function player_pose(p, t, st, ball, b) {
 			pose.reach.right = { at: vec3_add(at, vec3(-0.12, 0, 0)), w: pw };
 		}
 		if (e.to === p.name && since > 0) {
-			var knock = Math.exp(-4 * since) * Math.sin(9 * since);
+			var knock = math_exp(-4 * since) * math_sin(9 * since);
 			var off = flat_dir(in_frame(st, vec3_add(st.root, vec3_sub(st.root, player_base(S.by[e.from], t)))), Z_AXIS);
 			pose.stoop += 0.28 * knock * off.z;
 			pose.roll -= 0.28 * knock * off.x;
@@ -1259,13 +1262,13 @@ function player_pose(p, t, st, ball, b) {
 	if (p.team === "home" && after > 0) {
 		if (p === S.scorer) {
 			pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(side * 0.8, 0.42, -0.05); }), after);
-			pose.roll += 0.22 * after * Math.sin(1.4 * (t - S.celebrate_at));
+			pose.roll += 0.22 * after * math_sin(1.4 * (t - S.celebrate_at));
 			pose.head = { yaw: 0, pitch: -0.25 * after };
 			pose.looks = 1 - after;
 		} else {
 			var up = crew_window(t, { from: S.celebrate_at, to: S.celebrate_at + 3, fade_in: 0.3, fade_out: 0.6 });
 			pose.hands = blend_hands(pose.hands, hands_both(function (side) {
-				return vec3(side * 0.2, 0.95 + 0.08 * Math.sin(9 * t + p.index + side), 0.12);
+				return vec3(side * 0.2, 0.95 + 0.08 * math_sin(9 * t + p.index + side), 0.12);
 			}), up);
 		}
 	}
@@ -1293,8 +1296,8 @@ function player_pose(p, t, st, ball, b) {
 	if (ball !== null && pose.looks > 0) {
 		var seen = in_frame(st, ball);
 		var from = vec3(seen.x, seen.y - (pose.pelvis.y + 0.75), seen.z);
-		var yaw = Math.max(-1.2, Math.min(1.2, Math.atan2(from.x, from.z)));
-		var pitch = Math.max(-0.9, Math.min(0.6, -Math.atan2(from.y, Math.sqrt(from.x * from.x + from.z * from.z)) - pose.stoop));
+		var yaw = Math.max(-1.2, Math.min(1.2, math_atan2(from.x, from.z)));
+		var pitch = Math.max(-0.9, Math.min(0.6, -math_atan2(from.y, Math.sqrt(from.x * from.x + from.z * from.z)) - pose.stoop));
 		pose.head = {
 			yaw: pose.head.yaw + (yaw - pose.head.yaw) * pose.looks,
 			pitch: pose.head.pitch + (pitch - pose.head.pitch) * pose.looks,
@@ -1346,7 +1349,7 @@ var BOOT = rgb(0.03, 0.03, 0.03);
 // A colour given as the hex it should show on the screen where a face is
 // lit at 1: `tone`'s curve undone, channel by channel.
 function on_screen(hex) {
-	var lin = function (v) { return -Math.log(1 - Math.pow(v / 255, 2.2)) / EXPOSURE; };
+	var lin = function (v) { return -math_log(1 - math_pow(v / 255, 2.2)) / EXPOSURE; };
 	return rgb(lin((hex >> 16) & 255), lin((hex >> 8) & 255), lin(hex & 255));
 }
 // ROC, the scoring side, wear the Roc logo's purple: 0x612BDE, `logo_dark`
@@ -1479,11 +1482,11 @@ function ball_at(t) {
 	if (t <= S.header_at) {
 		var u = (t - S.kick_at) / (S.header_at - S.kick_at);
 		var k = S.ball.drag;
-		var s = (1 - Math.exp(-k * u)) / (1 - Math.exp(-k));
+		var s = (1 - math_exp(-k * u)) / (1 - math_exp(-k));
 		var chord = vec3_sub(hit, S.spot);
 		var inward = flat_dir(vec3(-chord.z, 0, chord.x), Z_AXIS);
 		return vec3_add(vec3_add(S.spot, vec3_scale(chord, s)),
-			vec3_add(vec3_scale(inward, S.ball.curl * Math.sin(Math.PI * s)), vec3(0, S.ball.peak * 4 * s * (1 - s), 0)));
+			vec3_add(vec3_scale(inward, S.ball.curl * math_sin(Math.PI * s)), vec3(0, S.ball.peak * 4 * s * (1 - s), 0)));
 	}
 	if (t <= S.goal_at) {
 		var v = (t - S.header_at) / (S.goal_at - S.header_at);
@@ -1491,9 +1494,9 @@ function ball_at(t) {
 	}
 	var tau = t - S.goal_at;
 	var on = flat_dir(vec3_sub(S.aim_at, hit), vec3(0, 0, -1));
-	var travel = 1.3 * (1 - Math.exp(-7 * tau));
+	var travel = 1.3 * (1 - math_exp(-7 * tau));
 	var fall = (S.aim_at.y - hit.y) / (S.goal_at - S.header_at);
-	var y = Math.max(BALL_SIZE / 2, S.aim_at.y + fall * 0.14 * (1 - Math.exp(-7 * tau)) - 4.9 * tau * tau);
+	var y = Math.max(BALL_SIZE / 2, S.aim_at.y + fall * 0.14 * (1 - math_exp(-7 * tau)) - 4.9 * tau * tau);
 	var at = vec3_add(S.aim_at, vec3_scale(on, travel));
 	return vec3(at.x, y, Math.max(-1.85, at.z));
 }
@@ -1505,7 +1508,7 @@ function look(eye, aim, fov, width, height) {
 	var forward = vec3_normalize(vec3_sub(aim, eye));
 	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
 	var up = vec3_cross(right, forward);
-	return { eye: eye, forward: forward, right: right, up: up, width: width, height: height, focal: 0.5 * height / Math.tan(fov / 2) };
+	return { eye: eye, forward: forward, right: right, up: up, width: width, height: height, focal: 0.5 * height / math_tan(fov / 2) };
 }
 
 // The live director, from behind the taker: first tight on the jostling in
@@ -1666,7 +1669,7 @@ function chalk_arc(cam, cx, cz, r, from, to, pieces, out) {
 	for (var i = 0; i < pieces; i++) {
 		var a = from + (to - from) * i / pieces;
 		var b = from + (to - from) * (i + 1) / pieces;
-		chalk_line(cam, cx + r * Math.cos(a), cz + r * Math.sin(a), cx + r * Math.cos(b), cz + r * Math.sin(b), out);
+		chalk_line(cam, cx + r * math_cos(a), cz + r * math_sin(a), cx + r * math_cos(b), cz + r * math_sin(b), out);
 	}
 }
 
@@ -1717,7 +1720,7 @@ function still_draws() {
 
 // The corner flag, waving.
 function emit_flag(cam, t, out) {
-	var wave = 0.12 * Math.sin(5 * t);
+	var wave = 0.12 * math_sin(5 * t);
 	var world = [34, 1.5, 0, 34, 1.18, 0, 34 - 0.36, 1.32 + 0.03 * wave, 0.14 + wave];
 	emit_polygon(cam, world, shade(rgb(0.85, 0.15, 0.05), BLACK, UP_AXIS, vec3(34, 1.3, 0), LIGHT, cam.eye), 1, 0, LAYER_SCENE, out);
 }
@@ -1800,7 +1803,7 @@ function emit_blob(cam, at, height, radius, out) {
 	var world = [];
 	for (var k = 0; k < 10; k++) {
 		var a = 2 * Math.PI * k / 10;
-		world.push(cx + r * Math.cos(a), 0.015, cz + 0.8 * r * Math.sin(a));
+		world.push(cx + r * math_cos(a), 0.015, cz + 0.8 * r * math_sin(a));
 	}
 	var dark = rgb(0, 0, 0);
 	emit_polygon(cam, world, dark, Math.max(0.05, 0.32 - 0.12 * lift), 0, LAYER_SHADOW, out);
@@ -1870,7 +1873,7 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 			var h = hash01(seed + n);
 			var which = Math.floor(h * CROWD_COLOURS.length);
 			var colour = CROWD_COLOURS[which];
-			var hop = ROC_FANS[which] ? cheer * 0.3 * Math.max(0, Math.sin(11 * t + 7 * h)) : 0;
+			var hop = ROC_FANS[which] ? cheer * 0.3 * Math.max(0, math_sin(11 * t + 7 * h)) : 0;
 			var tall = 0.6 + 0.3 * hash01(seed + n + 5000) + hop;
 			var f = k2 + 0.45;
 			var x0 = o.x + along.x * c + out_dir.x * f;
@@ -1896,10 +1899,10 @@ function emit_fan_flags(cam, t, out) {
 		var tier = FAN_FLAGS[i][1];
 		var z = -7 - tier - 0.5;
 		var foot = vec3(x, 1.3 + 0.7 * tier + 0.6, z);
-		var lean = 0.5 * Math.sin(2.3 * t + 1.7 * i);
+		var lean = 0.5 * math_sin(2.3 * t + 1.7 * i);
 		var top = vec3_add(foot, vec3(lean * up, 2.4 * up, 0.25 * up));
 		emit_line(cam, foot, top, 1.5, rgb(0.15, 0.15, 0.15), 1, LAYER_CROWD, out);
-		var swing = 1.3 * Math.cos(2.3 * t + 1.7 * i + 0.6);
+		var swing = 1.3 * math_cos(2.3 * t + 1.7 * i + 0.6);
 		var tip = vec3_add(top, vec3(1.5 * up, -0.2 * up + 0.25 * swing * up, 0.5 * swing * up));
 		var low = vec3_add(top, vec3(0, -0.9 * up, 0));
 		var tip_low = vec3_add(tip, vec3(0, -0.9 * up, 0));

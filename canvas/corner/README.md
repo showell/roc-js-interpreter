@@ -56,7 +56,8 @@ The code was written by AI coding agents (Claude), with human supervision.
 ## Opening it
 
 Open `index.html` in a browser. It needs `corner.js` and `driver.js` beside
-it, and nothing else. Space or a click pauses the play, which is its only
+it and KavaScript's math, `../campfire/math.js` (kava/lib/math.kava's
+sin, cos, tan, atan2, exp, pow and log, stripped), and nothing else. Space or a click pauses the play, which is its only
 control: the page has no hidden options or address parameters.
 
 - `node canvas/corner/check.mjs` runs the core under node and holds its
