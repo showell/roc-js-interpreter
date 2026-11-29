@@ -15,16 +15,24 @@ with their hands on their hips. The camera is a broadcast view from high
 behind the corner flag. It eases after the ball, pushes in for the header
 and then follows the celebration.
 
-It is shown as a TV broadcast. The scoring side ends the celebration in a
+It is shown as a TV broadcast, and it opens on the walk-up: the taker
+carries the ball to the corner arc in both hands, bends to set it down and
+steps back, with a CORNER strap along the bottom. The director holds on
+him, cuts tight to the jostling in the box, goes over his shoulder as he
+waits with the box packed beyond him, and cuts to the wide shot for the
+run-up and the kick. The scoring side ends the celebration in a
 line in front of their fans, facing them, and the director cuts to a low
-camera by the corner to watch the line form. The announcer waits a full
-second after the line is set, and only then does GOAL come up, its Ls
-growing, while the line breaks up and jogs slowly back toward the halfway
-line. A score bug sits in the top right: the match clock, deep in added
+camera by the corner to watch the line form. The announcer waits a second and a half
+after the line is set, and only then does GOAL come up, its Ls growing,
+while the line breaks up and jogs slowly back toward the halfway line.
+GOAL holds, fades, and a strap names the scorer; the camera stays on the
+jog back for a breath, then cuts to the fans in the end stand, red flags
+up and waving, before the replays. A score bug sits in the top right: the match clock, deep in added
 time at 91:23 with "+7" beside it and never stopping, and ROC 1-1 ZIG,
 which turns to 2-1 a second after the ball goes in. Then come two slowed
 replays, the first from the far side and the second from behind the net,
-each brought in by a stinger: red, gold and navy bands wipe across the
+each lingering a moment on the net after the ball goes in and each
+brought in by a stinger: red, gold and navy bands wipe across the
 screen with a spinning ball and the word REPLAY, hiding the cut. In a
 replay a REPLAY badge with the camera's name takes the score's place, and
 the clock runs on beside it. In the first replay the analyst's pen draws
@@ -64,9 +72,11 @@ hand: where each player stands and runs (a path of `[seconds, x, z]`
 keys), who shadows whom and how far behind, who pulls whose shirt, who
 shoves whom and when, who jumps, and the play's times (the kick, the
 header, the goal, the celebration). The broadcast's knobs are there too:
-`lineup` (where the line stands, in what order, which way it faces, when
+`director` (the shots before the kick and when each starts), `straps`
+(the lower-thirds), `lineup` (where the line stands, in what order, which way it faces, when
 it is set and when the director cuts to it), `announce` (the silent pause
-before GOAL, how long its Ls grow and hold), `jog_back` (the pace, the
+before GOAL, how long its Ls grow and hold, its fade, the breath on the jog
+back and the cut to the fans), `jog_back` (the pace, the
 stagger and the halfway-line target), `bug` (the teams, the score before
 the goal, the clock at the start, the added time, and how long after the
 goal the score changes), `stinger` (its length) and `pen` (which replay
@@ -145,7 +155,9 @@ story's aim, and the net catches it and lets it drop.
   foreshortened.
 - **The crowd and the stadium are stand-ins.** Two stands of concrete
   tiers, a block of colour for each two seats, a back wall and a roof. The
-  red fans hop after the goal.
+  red fans hop after the goal, and a few of them raise flags.
+- **The taker's hands.** Carrying the ball, his hands reach for it as the
+  shirt-pull's do, so the ball floats a little in front of his chest.
 - **The light.** Each face gets one flat colour from a sky light, the sun
   and a little distance haze. Nothing casts a shadow except a soft blob
   under each player and the ball. The net is drawn as thin lines.
