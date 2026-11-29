@@ -413,6 +413,35 @@ FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 
+## The gaps: a census (2026-11-29)
+
+A one-time audit ran every JavaScript program the repository held through
+js-to-wasm: x86/tests/ (108) and x86/tests/refused/ (56), js/tests/ (64),
+and the races and benches (bank, bigdaddy, textrace, fib_race, carries
+and x86/bench's four), 238 in all. 23 compiled; of those 20 printed node's
+lines, two stopped at the trap of a read past an array's end (above,
+Arrays.roc) and one overflowed the stack, as node does, with another
+message. Each of the other 215 is counted below under its **first**
+refusal, which js-to-wasm stops at, so a program usually needs more than its
+row: few rows alone would let a program through.
+
+| Gap (the first refusal) | Programs | js-x86 has it |
+| --- | ---: | --- |
+| Values of more than one kind: a variable, result, parameter, array or `switch` of a number and a string, `null`, `undefined`, `typeof` | 34 | yes (its `Value`) |
+| Closures and functions as values (captures, arrows, callbacks, timers) | 30 | yes |
+| `new` of a builtin: `Map` and `Set` (16), `Error` and its kinds (10) | 26 | yes |
+| A parameter's kind left unsettled, mostly by a refused caller (`an object`, an index of a number) | 24 | (follows the others) |
+| `console.log` of an array (16) or an object (2) | 18 | yes |
+| Classes past fields and methods: `extends`, declared after the first call, a constructor doing more | 14 | yes |
+| String methods (`repeat`, `trim`, `split`, `replace`, ...) and `s[i]` | 14 | yes, 11 of them its own refusal tests |
+| Array methods (`map`, `filter`, `join`, `slice`, `pop`, `reduce`, `at`, ...) | 12 | yes |
+| String-keyed dictionaries: `o[k]`, a key added, `Object.keys` (bank's) | 6 | yes |
+| Bitwise operators | 6 | yes, but 2 its own refusals |
+| `**` | 5 | yes, but 3 its own refusals |
+| Default, rest and patterned parameters | 4 | yes |
+| `try` and `throw` | 2 (and the `Error` rows) | yes |
+| The rest: `Date`, `Number`, `Math.sin`, arity, ... | 20 | mostly js-x86's own refusals |
+
 ## The reference
 
 The binary format is the WebAssembly core specification's, chapter 5,
