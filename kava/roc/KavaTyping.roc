@@ -1890,13 +1890,11 @@ KavaTyping :: [].{
 		Index(object, key, at) => {
 			(read_object, object_known) = KavaTyping.free_type(walk, object)
 			after = match object_known {
-				Declared(Items(item)) if KavaTyping.is_changeable(item) => {
-					unread = "an item read of a ${KavaTyping.name_of(Items(item))} isn't proved yet"
-					risks = Str.concat(
-						"it may be `undefined`, and untyped code ",
-						"could change it: loop with `for...of`",
-					)
-					why = "`${KavaTyping.text_of(code)}`: ${unread}: ${risks}"
+				Declared(Items(item)) if !KavaTyping.is_read_by_index(item) => {
+					array = KavaTyping.name_of(Items(item))
+					shared = "an item read of a ${array} would share the item, which can change"
+					fix = "loop with `for (const item of ...)`, where each item is lent in place"
+					why = "`${KavaTyping.text_of(code)}`: ${shared}: ${fix}"
 					KavaTyping.with_refusal(
 						read_object,
 						{ at: KavaTyping.place_of(object, walk.here), why },
@@ -2006,6 +2004,16 @@ KavaTyping :: [].{
 		InstanceOf(value, _, _, _) => (KavaTyping.free_type(walk, value).0, Plain(Boolean))
 	}
 
+	## Whether an array's item may be read by index: a scalar, or a record
+	## whose fields are all scalars, the line a record update draws
+	## (LANGUAGE.md 2.6; queens.kava's turns and families motivated it). An
+	## array, a Map, an instance or a record holding one would be shared.
+	is_read_by_index : KavaTypes.Shape -> Bool
+	is_read_by_index = |item| match item {
+		Record(fields) => fields.all(|(_, field)| !KavaTyping.is_changeable(field))
+		_ => !KavaTyping.is_changeable(item)
+	}
+
 	## An item read `xs[i]`: of a typed array of scalars at an integer index,
 	## the item type, with a bounds trap (`Indexed`) where the read lands
 	## outside the array, as an overflow traps (LANGUAGE.md, "Index reads";
@@ -2032,7 +2040,7 @@ KavaTyping :: [].{
 			_ => Untyped
 		}
 		match (object_known, key_type) {
-			(Declared(Items(item)), Integer) if !KavaTyping.is_changeable(item) => (
+			(Declared(Items(item)), Integer) if KavaTyping.is_read_by_index(item) => (
 				KavaTyping.with_trap(walk, { at, kind: Indexed, scalar: item }),
 				Declared(item),
 			)

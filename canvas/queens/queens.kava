@@ -9,12 +9,13 @@
 //   adds (`number`, `family`, `earlier`, `turn`, `earlier_cols`) from the
 //   start, `earlier_cols` empty where queens.js has `null`, and a beat's
 //   length by kind is a function (`beat_of`), not `S.beat[e.kind]`.
-// - An item read of an array of records or arrays stays refused (LANGUAGE.md,
-//   "Index reads of arrays and records"), so the turns are three arrays of
-//   scalars (`TURN_NAMES`, `TURN_ROTS`, `TURN_AXES`), the families three
-//   more, and an event, a solution or a colour is found by a walk
-//   (`event_numbered`, `solution_numbered`, `colour_numbered`); the binary
-//   search runs over the events' starts, an array of numbers.
+// - An item read of a record of fixed fields is typed (LANGUAGE.md 2.6), so
+//   `TURNS[k]` and `fam[solved - 1]` read as queens.js reads them; one of an
+//   array, or of a record holding one, would share the item and stays
+//   refused, so an event (its `before` and `after` are arrays), a solution
+//   or a colour is found by a walk (`event_numbered`, `solution_numbered`,
+//   `colour_numbered`), and the binary search runs over the events' starts,
+//   an array of numbers.
 // - The plan is a top-level `const PLAN`, made once after every function it
 //   calls, where queens.js caches it in a `let` that starts `null`.
 // - The closures (`note`, `speed_of`, `sx`, `sy`) are functions of their
@@ -39,8 +40,9 @@ type Timed = {
 	solutions: i32, backtracks: i32, dead_ends: i32,
 	number: i32, family: i32, earlier: i32, turn: i32, earlier_cols: i32[],
 };
-type Families = { family: i32[], earlier: i32[], turn: i32[] };
-type Plan = { story: Story, events: Timed[], starts: number[], cycle: number, solutions: i32[][], families: Families, family_count: i32 };
+type Family = { family: i32, earlier: i32, turn: i32 };
+type Turn = { name: string, rot: i32, axis: i32 };
+type Plan = { story: Story, events: Timed[], starts: number[], cycle: number, solutions: i32[][], families: Family[], family_count: i32 };
 type At = { index: i32, event: Timed, u: number, local: number, looped: number };
 type Queen = { row: i32, x: number, lift: number, alpha: number, scale: number, moving: boolean };
 type Board = { at: At, queens: Queen[], columns: i32[] };
@@ -161,15 +163,24 @@ function search(n: i32, limit: i32): Found[] {
 
 // ═══ Symmetry: the families of solutions ═══
 
-// The eight turns, as three arrays: queens.js's TURNS, a record a turn.
-const TURN_NAMES: string[] = ["the same", "a quarter turn of", "a half turn of", "three quarter turns of", "the mirror of", "the upside-down of", "the diagonal mirror of", "the other diagonal mirror of"];
-const TURN_ROTS: i32[] = [0, 1, 2, 3, 0, 0, 0, 0];
-const TURN_AXES: i32[] = [-1, -1, -1, -1, 0, 1, 2, 3];
+// The eight ways to turn or mirror the board, each mapping (x, y), the
+// column and the row, to another square.
+const TURNS: Turn[] = [
+	{ name: "the same", rot: 0, axis: -1 },
+	{ name: "a quarter turn of", rot: 1, axis: -1 },
+	{ name: "a half turn of", rot: 2, axis: -1 },
+	{ name: "three quarter turns of", rot: 3, axis: -1 },
+	{ name: "the mirror of", rot: 0, axis: 0 },
+	{ name: "the upside-down of", rot: 0, axis: 1 },
+	{ name: "the diagonal mirror of", rot: 0, axis: 2 },
+	{ name: "the other diagonal mirror of", rot: 0, axis: 3 },
+];
 
 function turn_square(k: i32, x: i32, y: i32, n: i32): i32[] {
 	const m: i32 = n - 1;
-	const axis: i32 = TURN_AXES[k];
-	const rot: i32 = TURN_ROTS[k];
+	const tr: Turn = TURNS[k];
+	const axis: i32 = tr.axis;
+	const rot: i32 = tr.rot;
 	if (axis === 0) return [m - x, y];
 	if (axis === 1) return [x, m - y];
 	if (axis === 2) return [y, x];
@@ -207,17 +218,15 @@ function solution_numbered(solutions: i32[][], k: i32): i32[] {
 	return [];
 }
 
-function families(solutions: i32[][], n: i32): Families {
-	const family: i32[] = [];
-	const earlier: i32[] = [];
-	const turn: i32[] = [];
+function families(solutions: i32[][], n: i32): Family[] {
+	const out: Family[] = [];
 	let count: i32 = 0;
 	for (let i: i32 = 0; i < solutions.length; i++) {
 		let found_earlier: i32 = -1;
 		let found_turn: i32 = 0;
 		const mine: i32[] = solution_numbered(solutions, i);
 		for (let j: i32 = 0; j < i && found_earlier < 0; j++) {
-			if (earlier[j] >= 0) continue;
+			if (out[j].earlier >= 0) continue;
 			const theirs: i32[] = solution_numbered(solutions, j);
 			for (let k: i32 = 1; k < 8 && found_earlier < 0; k++) {
 				if (same_cols(turn_solution(k, theirs, n), mine)) {
@@ -228,16 +237,12 @@ function families(solutions: i32[][], n: i32): Families {
 		}
 		if (found_earlier < 0) {
 			count++;
-			family.push(count);
-			earlier.push(-1);
-			turn.push(0);
+			out.push({ family: count, earlier: -1, turn: 0 });
 		} else {
-			family.push(family[found_earlier]);
-			earlier.push(found_earlier);
-			turn.push(found_turn);
+			out.push({ family: out[found_earlier].family, earlier: found_earlier, turn: found_turn });
 		}
 	}
-	return { family: family, earlier: earlier, turn: turn };
+	return out;
 }
 
 // ═══ The plan: the events, timed ═══
@@ -271,7 +276,7 @@ function plan_made(): Plan {
 	for (const e of found) {
 		if (e.kind === "solution") solutions.push(e.after.slice());
 	}
-	const fam: Families = families(solutions, S.n);
+	const fam: Family[] = families(solutions, S.n);
 	let top_stuck: i32 = -1;
 	let first_win: i32 = -1;
 	let resumed: i32 = -1;
@@ -322,12 +327,12 @@ function plan_made(): Plan {
 		}
 		const timed: Timed = timed_of(e, clock, dur, speed, snap, i === first_win, [solved, backs, dead]);
 		if (e.kind === "solution") {
-			const earlier: i32 = fam.earlier[solved - 1];
+			const f: Family = fam[solved - 1];
 			timed.number = solved;
-			timed.family = fam.family[solved - 1];
-			timed.earlier = earlier;
-			timed.turn = fam.turn[solved - 1];
-			if (earlier >= 0) timed.earlier_cols = solution_numbered(solutions, earlier);
+			timed.family = f.family;
+			timed.earlier = f.earlier;
+			timed.turn = f.turn;
+			if (f.earlier >= 0) timed.earlier_cols = solution_numbered(solutions, f.earlier);
 		}
 		events.push(timed);
 		starts.push(clock);
@@ -336,7 +341,7 @@ function plan_made(): Plan {
 	}
 	const last: Timed = event_numbered(events, toI32(events.length - 1));
 	let family_count: i32 = 0;
-	for (const f of fam.family) family_count = Math.max(family_count, f);
+	for (const f of fam) family_count = Math.max(family_count, f.family);
 	events.push({
 		kind: "final", row: -1, from: -1, to: -1, before: last.after, after: [],
 		start: clock, dur: S.beat.final, speed: last.speed, snap: false, victory: false,
@@ -691,8 +696,9 @@ function by_layer(polys: Poly[]): Poly[] {
 }
 
 function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours): void {
-	const axis: i32 = TURN_AXES[e.turn];
-	const rot: i32 = TURN_ROTS[e.turn];
+	const tr: Turn = TURNS[e.turn];
+	const axis: i32 = tr.axis;
+	const rot: i32 = tr.rot;
 	const p: number = ease((u - 0.15) / 0.6);
 	const alpha: number = Math.min(1, u / 0.15) * (1 - ease((u - 0.8) / 0.2)) * 0.75;
 	const mid: number = (n - 1) / 2;
@@ -760,7 +766,7 @@ function hud(t: number): Hud {
 	if (e.kind === "solution") {
 		let line_text: string = "";
 		if (e.earlier < 0) line_text = "a new family, " + String(e.family) + " of " + String(P.family_count);
-		else line_text = TURN_NAMES[e.turn] + " #" + String(e.earlier + 1);
+		else line_text = TURNS[e.turn].name + " #" + String(e.earlier + 1);
 		if (e.victory) line_text = "the first one! family 1 of " + String(P.family_count);
 		strap = { title: "SOLUTION " + String(e.number) + " OF 92", line: line_text, alpha: e.snap ? 1 - 0.7 * u : in_out };
 	}
