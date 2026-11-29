@@ -91,6 +91,57 @@ function lay_hud(t) {
 	parts.strap.classList.toggle("stuck", h.strap.title === "STUCK");
 }
 
+// The list of solutions, as ledger(t) says, in the panel layout() sets
+// beside or under the board. A line is added as its solution is found; the
+// list scrolls to keep the newest in view, and the newest flashes.
+var ledger_el = document.getElementById("ledger");
+var ledger_head = document.getElementById("ledger-head");
+var ledger_list = document.getElementById("ledger-list");
+var ledger_shown = 0;
+function ledger_line(line) {
+	var row = document.createElement("div");
+	row.className = "line";
+	var number = document.createElement("span");
+	number.className = "number";
+	number.textContent = line.number;
+	row.appendChild(number);
+	line.groups.forEach(function (bits) {
+		var group = document.createElement("span");
+		group.className = "bits";
+		group.textContent = bits;
+		row.appendChild(group);
+	});
+	return row;
+}
+function lay_ledger(t) {
+	var scale = window.devicePixelRatio || 1;
+	var p = layout(canvas.width, canvas.height, 8).panel;
+	var box = ledger_el.style;
+	box.left = (p.x / scale) + "px";
+	box.top = (p.y / scale) + "px";
+	box.width = (p.w / scale) + "px";
+	box.height = (p.h / scale) + "px";
+	// A line is about 21 em wide with its groups' padding; the box's own
+	// padding, border and a scroll bar take about 26 px.
+	box.fontSize = Math.max(8, Math.min(14, (p.w / scale - 26) / 21)) + "px";
+	var l = ledger(t);
+	set_text(ledger_head, l.header);
+	if (l.lines.length < ledger_shown) {
+		ledger_list.textContent = "";
+		ledger_shown = 0;
+	}
+	while (ledger_shown < l.lines.length) {
+		ledger_list.appendChild(ledger_line(l.lines[ledger_shown]));
+		ledger_shown++;
+		ledger_list.scrollTop = ledger_list.scrollHeight;
+	}
+	var newest = ledger_list.lastChild;
+	if (newest) {
+		var rgb = l.colour === "green" ? "70,220,110" : "255,206,64";
+		newest.style.background = l.flash > 0 ? "rgba(" + rgb + "," + (0.75 * l.flash) + ")" : "";
+	}
+}
+
 function tick(now) {
 	if (last !== null && !paused) clock += Math.min(0.1, (now - last) / 1000);
 	last = now;
@@ -100,6 +151,7 @@ function tick(now) {
 	edge_labels();
 	lay_hud(clock);
 	lay_strip(clock);
+	lay_ledger(clock);
 	average_ms = 0.9 * average_ms + 0.1 * (performance.now() - started);
 	info.textContent = polys.length + " polygons, " + average_ms.toFixed(1) + " ms a frame, t " + clock.toFixed(1) + " s" + (paused ? " (paused)" : "");
 	requestAnimationFrame(tick);

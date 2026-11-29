@@ -3,9 +3,11 @@
 //
 //   node canvas/queens/shots.mjs OUT_DIR 4.5 9.2 11
 //
-// Each is index.html at 960 by 600 with its clock set to T and paused
-// (the page has no address parameters), saved as OUT_DIR/queens-T.png;
-// any exception the page throws is printed and fails the run.
+// Each is index.html with its clock set to T and paused (the page has no
+// address parameters), taken twice: at 960 by 600, a laptop's window, saved
+// as OUT_DIR/queens-T.png, and at 390 by 844, a phone's, as
+// OUT_DIR/queens-T-phone.png. Any exception the page throws is printed and
+// fails the run.
 
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,14 +24,16 @@ mkdirSync(resolve(out), { recursive: true });
 let failed = false;
 await withBrowser(async (link) => {
 	for (const t of times) {
-		const page = await tab(link, { width: 960, height: 600 });
-		await load(link, page, pathToFileURL(join(here, "index.html")).href);
-		await evaluate(page, "paused = true; clock = " + Number(t) + ";");
-		await sleep(200);
-		const file = join(resolve(out), "queens-" + t + ".png");
-		await shot(page, file);
-		for (const e of page.thrown) { console.error("thrown at t=" + t + ": " + e); failed = true; }
-		console.log(file);
+		for (const [width, height, suffix] of [[960, 600, ""], [390, 844, "-phone"]]) {
+			const page = await tab(link, { width, height });
+			await load(link, page, pathToFileURL(join(here, "index.html")).href);
+			await evaluate(page, "paused = true; clock = " + Number(t) + ";");
+			await sleep(200);
+			const file = join(resolve(out), "queens-" + t + suffix + ".png");
+			await shot(page, file);
+			for (const e of page.thrown) { console.error("thrown at t=" + t + ": " + e); failed = true; }
+			console.log(file);
+		}
 	}
 });
 process.exit(failed ? 1 : 0);

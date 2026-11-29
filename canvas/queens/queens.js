@@ -464,11 +464,26 @@ function queen(out, x, y, size, k, alpha, layer, C) {
 	emit(out, placed([0.3, 0.66, 0.7, 0.66, 0.7, 0.69, 0.3, 0.69], x, y, size, k), C.shine, alpha * 0.8, layer, 0);
 }
 
-// Where the board sits on the screen: its left, its top and a square's side.
+// Where the board sits on the screen (its left, its top, its side and a
+// square's), and the panel that holds the list of solutions. On a wide
+// screen the panel stands to the board's right, the board moving left to
+// make room when it must; on a tall one (a phone) it sits under the board.
 function layout(width, height, n) {
-	const side = Math.min(width * 0.92, height * 0.74);
-	const sq = side / n;
-	return { left: (width - side) / 2, top: height * 0.56 - side / 2, sq: sq, side: side };
+	const gap = height * 0.03;
+	if (width >= height * 1.15) {
+		const panel_w = Math.min(height * 0.42, width * 0.3);
+		const side = Math.min(height * 0.74, width - panel_w - 3 * gap);
+		const top = height * 0.56 - side / 2;
+		let left = (width - side) / 2;
+		if (left < panel_w + 2 * gap) left = (width - side - panel_w - gap) / 2;
+		const px = left + side + gap;
+		return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: Math.min(panel_w, width - px - gap / 2), h: side } };
+	}
+	const side = Math.min(width * 0.92, height * 0.52);
+	const top = height * 0.17;
+	const left = (width - side) / 2;
+	const py = top + side + gap * 1.2;
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: left, y: py, w: side, h: height * 0.9 - py } };
 }
 
 // The squares in `row` attacked by queens below it (each the nearest
@@ -762,4 +777,35 @@ function strip(t) {
 		cells.push({ text: text, state: state });
 	}
 	return { cells: cells, text: cells.map((c) => c.text).join(" ") };
+}
+
+// A column 0 to 7 as three bits, the high bit first: 5 is "101".
+function bits3(col) {
+	return String(Math.floor(col / 4)) + String(Math.floor(col / 2) % 2) + String(col % 2);
+}
+
+// The running list of the solutions found by t, one line each in the order
+// found; it holds as many as the counter says. A line is `number` ("#01")
+// and `groups`, three bits a queen, bottom row first: 1 5 8 6 3 7 2 4, the
+// columns 0 4 7 5 2 6 1 3, is 000 100 111 101 010 110 001 011, 24 bits.
+// `text` is the line written out with a space between groups. The newest
+// line flashes while its solution's beat runs: `flash` its strength, 0 to
+// 1, and `colour` "gold" for the victory lap or "green" in the snap.
+function ledger(t) {
+	const P = plan();
+	const at = event_at(t);
+	const e = at.event;
+	const lines = [];
+	for (let k = 0; k < e.solutions; k++) {
+		const groups = P.solutions[k].map((c) => bits3(c));
+		const number = (k < 9 ? "#0" : "#") + String(k + 1);
+		lines.push({ number: number, groups: groups, text: number + " " + groups.join(" ") });
+	}
+	const flashing = e.kind === "solution";
+	return {
+		header: "Each queen's column, 0 to 7, in 3 bits, bottom row first: 24 bits a solution.",
+		lines: lines,
+		flash: flashing ? 1 - ease(at.u) : 0,
+		colour: flashing && e.snap ? "green" : "gold",
+	};
 }

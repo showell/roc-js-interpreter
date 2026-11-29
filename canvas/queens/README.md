@@ -43,6 +43,16 @@ strip changes with every move, as the board does. A counter in the top left
 gives the solutions found, the backtracks (each queen moved on or taken off)
 and the speed.
 
+**The list of solutions** stands beside the board, or under it on a phone,
+and gains a line as each solution is found, in step with the counter. A
+line is the solution's number and its 24 bits: each queen's column, 0 to 7,
+in 3 bits, bottom row first. The first solution, 1 5 8 6 3 7 2 4, is columns
+0 4 7 5 2 6 1 3, so its line is `#01 000 100 111 101 010 110 001 011`. The
+bits are monospace and line up down the list, and each queen's 3 bits are
+shaded in turn so the groups read apart. A header line above the list says
+how to read it. The list scrolls to keep the newest line in view, and that
+line flashes with the board: gold for the victory lap, green in the snap.
+
 **The families.** The 92 solutions fall into 12 families. Within a family,
 each solution is another one turned a quarter, a half or three quarters, or
 mirrored across the middle or a diagonal. A solution's strap names its family:
@@ -82,15 +92,19 @@ page has no hidden options or address parameters.
     solutions is a green flash with no ghost.
   - **The families.** There are 12, and every family ghost lands on its
     solution's queens.
-  - **The strip and the counters.** The strip matches the board at more than
-    30,000 sampled times, and the counters only rise.
+  - **The strip, the list and the counters.** The strip matches the board at
+    more than 30,000 sampled times. At over 3,000 of them, the list holds one
+    line for each solution the counter has counted. Each line is that
+    solution as eight 3-bit groups. At a solution, the newest line is the
+    board as the strip shows it, and it flashes. The counters only rise.
   - **The frames.** The polygons are well formed and in painter's order. The
     frame is deterministic, the loop comes round, and a frame costs well under
     16 ms of CPU.
 - `node canvas/queens/shots.mjs OUT_DIR 20.3 30 42.6 51.5 90 101.18` saves
-  stills from headless Chromium, through `tools/chromium.mjs`. Those times show
-  row 8's first stuck beat, the warm-up, the victory lap, the restart's
-  advance, the snap and a green flash.
+  stills from headless Chromium, through `tools/chromium.mjs`, each at 960 by
+  600 (a laptop) and at 390 by 844 (a phone). Those times show row 8's first
+  stuck beat, the warm-up, the victory lap, the restart's advance, the snap
+  and a green flash.
 
 ## The story at the top
 
@@ -133,8 +147,10 @@ the snap, the board is the event's result from its first instant.
 the stuck row and its rays, the queens with a shadow under a lifted one, the
 glow, the victory lap's hop and confetti, and the family ghost. It returns the
 polygons in the campfire's record shape, sorted by layer. `hud(t)` gives the
-counters, the caption and the strap, and `strip(t)` gives the strip's cells.
-The page prints both in DOM elements, so the text is crisp. `driver.js` paints
+counters, the caption and the strap, `strip(t)` gives the strip's cells, and
+`ledger(t)` gives the list's lines and its flash. `layout()` places the board
+and the list's panel for the screen's shape.
+The page prints these in DOM elements, so the text is crisp. `driver.js` paints
 the polygons and writes the board's edge letters with the canvas's own text.
 
 **The queen** is a crown silhouette: five points, each with a ball on top, a

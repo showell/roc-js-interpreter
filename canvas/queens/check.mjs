@@ -16,7 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope.
 const source = readFileSync(join(here, "queens.js"), "utf8");
-const core = new Function(source + "\nreturn { plan, search, is_safe, first_safe, turn_solution, event_at, board_at, frame, hud, strip, layout, ghost, LAYER_GHOST };")();
+const core = new Function(source + "\nreturn { plan, search, is_safe, first_safe, turn_solution, event_at, board_at, frame, hud, strip, ledger, layout, ghost, LAYER_GHOST };")();
 
 const W = 960;
 const H = 600;
@@ -217,6 +217,37 @@ for (const t of times) {
 }
 const solved_strip = core.strip(E.find((e) => e.kind === "solution").start + 0.1);
 check("the strip always matches the board", mismatch === 0 && solved_strip.text === "1 5 8 6 3 7 2 4" && solved_strip.cells.every((c) => c.state === "solved"), mismatch ? first_bad : times.length + " times, the first solution " + solved_strip.text);
+
+// 9b. The list of solutions: as many lines as the counter says, each the
+// solution found in that place, as 24 bits in eight groups of three, one a
+// queen, bottom row first; at a solution its newest line is the board's,
+// as the strip shows it, and flashes (green in the snap).
+let ledger_bad = 0, ledger_first = "";
+// Every tenth sampled time, and two in each solution's beat.
+const ledger_times = times.filter((_, i) => i % 10 === 0);
+for (const e of E) if (e.kind === "solution") ledger_times.push(e.start + e.dur * 0.1, e.start + e.dur * 0.9);
+for (const t of ledger_times) {
+	const l = core.ledger(t);
+	const h = core.hud(t);
+	const e = core.event_at(t).event;
+	let ok = l.lines.length === h.solutions;
+	l.lines.forEach((line, k) => {
+		const bits = line.groups.join("");
+		const cols = line.groups.map((g) => parseInt(g, 2));
+		if (!(line.groups.length === N && line.groups.every((g) => g.length === 3 && [...g].every((b) => b === "0" || b === "1")) && bits.length === 24
+			&& cols.join() === sols[k].join() && line.number === "#" + String(k + 1).padStart(2, "0") && line.text === line.number + " " + line.groups.join(" "))) ok = false;
+	});
+	if (e.kind === "solution") {
+		const newest = l.lines[l.lines.length - 1];
+		const shown = core.strip(t).cells.map((c) => Number(c.text) - 1).join();
+		if (!newest || newest.groups.map((g) => parseInt(g, 2)).join() !== shown) ok = false;
+		if (core.event_at(t).u < 0.5 && !(l.flash > 0 && l.colour === (e.snap ? "green" : "gold"))) ok = false;
+	} else if (l.flash !== 0) ok = false;
+	if (!ok) { ledger_bad++; if (!ledger_first) ledger_first = "t " + t.toFixed(3); }
+}
+const all = core.ledger(P.cycle - 0.5);
+check("the list of solutions: one line a solution found, 24 bits in eight groups of 3, matching the counter and the board", ledger_bad === 0 && all.lines.length === 92 && all.lines[0].text === "#01 000 100 111 101 010 110 001 011",
+	ledger_bad ? ledger_first : ledger_times.length + " times; " + all.lines[0].text + " ... " + all.lines[91].text);
 
 // 10. The HUD: counters that only rise through the loop, a solution's strap.
 let fell = 0;

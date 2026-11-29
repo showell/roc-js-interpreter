@@ -34,6 +34,23 @@
 	#strap.stuck #strap-title { background: var(--bad); }
 	#strap-line { background: rgba(16,22,31,0.92); color: #f2f4f6; font-weight: 600; }
 	#title { position: fixed; right: 14px; bottom: 8px; opacity: 0.6; pointer-events: none; font-size: 11px; }
+	/* A tall screen (a phone): the board is under the strip and the counters, the list under the board (layout() in queens.js), so the counters run in one row under the strip and the strap sits over the board's top. */
+	@media (max-aspect-ratio: 115/100) {
+		#hud { top: 9.5%; left: 50%; transform: translateX(-50%); grid-template-columns: repeat(6, auto); white-space: nowrap; font-size: 10px; gap: 2px 6px; }
+		#hud b { font-size: 12px; }
+		#ff { top: auto; bottom: 7%; right: 50%; transform: translateX(50%); font-size: 11px; }
+		#strap { bottom: auto; top: 18%; font-size: 12px; }
+		#info { display: none; }
+	}
+	/* The list of solutions: placed and sized by driver.js from the core's layout(). Each line's 24 bits in eight groups of three, one a queen, shaded in turn so each group reads. */
+	#ledger { position: fixed; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; padding: 6px 6px 4px; border: 1px solid var(--line); border-radius: 8px; background: rgba(28,33,41,0.85); }
+	#ledger-head { font: 1em/1.3 system-ui, sans-serif; color: var(--muted); }
+	#ledger-list { flex: 1; overflow-y: auto; scrollbar-width: thin; font-family: ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+	.line { display: flex; white-space: pre; line-height: 1.45; border-radius: 3px; }
+	.line .number { color: var(--muted); margin-right: 0.5em; }
+	.line .bits { padding: 0 0.12em; margin-right: 0.12em; border-radius: 2px; }
+	.line .bits:nth-child(even) { background: rgba(122,162,240,0.16); }
+	.line .bits:nth-child(odd) { background: rgba(255,255,255,0.05); }
 </style>
 </head>
 <body>
@@ -43,6 +60,7 @@
 <div id="ff">FAST FORWARD ▶▶</div>
 <div id="strap"><span id="strap-title"></span><span id="strap-line"></span></div>
 <div id="caption"></div>
+<div id="ledger" aria-label="The solutions found, in binary"><div id="ledger-head"></div><div id="ledger-list"></div></div>
 <div id="title">Eight Queens, by backtracking. Space or a click pauses.</div>
 <div id="info"></div>
 <script src="queens.js"></script>
