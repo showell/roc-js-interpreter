@@ -89,6 +89,12 @@ const head = {
 const gap = Math.hypot(ball.x - head.x, ball.y - head.y, ball.z - head.z);
 check("the header: the ball touches the scorer's head", gap > 0.15 && gap < 0.3, "ball " + gap.toFixed(3) + " m from the head's middle, at " + ball.y.toFixed(2) + " m up");
 
+// The header is the scorer's alone: his marker is a step behind him (on
+// the side away from the goal) and lower, beaten in the air.
+const mk = core.player_state(S.by.marker, S.header_at);
+const mk_pose = core.player_pose(S.by.marker, S.header_at, mk, ball);
+check("the scorer rises above his marker, who is behind him", mk.root.z > st.root.z + 0.3 && pose.pelvis.y > mk_pose.pelvis.y + 0.1,
+	"the marker " + (mk.root.z - st.root.z).toFixed(2) + " m further from goal, " + (pose.pelvis.y - mk_pose.pelvis.y).toFixed(2) + " m lower");
 const inside = (b) => b.z < 0 && b.z > -2.1 && Math.abs(b.x) < 3.66 - 0.12 && b.y > 0 && b.y < 2.44 - 0.12;
 const at_goal = core.ball_at(S.goal_at);
 const later = core.ball_at(S.loop - 0.01);

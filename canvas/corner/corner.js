@@ -26,7 +26,7 @@ function story() {
 		loop: 9.6, // the story's last time; the live play is cut before it
 		kick_at: 1.2, // the taker's boot meets the ball at the flag
 		header_at: 2.55, // the scorer's forehead meets it; his jump is timed to this
-		goal_at: 2.95, // the ball is over the line, in the net
+		goal_at: 2.85, // the ball is over the line, in the net: it snaps off his head
 		celebrate_at: 3.15,
 		// The walk-up: the taker carries the ball to the arc and sets it down
 		// at `places` (see his `does`), steps back and waits. The director's
@@ -87,9 +87,11 @@ function story() {
 			who("edge_home", "home", [[-7.2, 4.6, 18.4], [-3, 5.8, 17.6], [0, 6.4, 17.2], [1.6, 7.2, 15.6], [3, 8.4, 14.2], [6, 17, 8.4], [8.4, 21, 6]], {}),
 			// The defence, in blue. A shadow follows another player `lag`
 			// seconds behind, offset `side` metres (goal-side), from `from`
-			// to `to`; `slips` is how much later he is by the header.
+			// to `to`; `slips` is how much later he is by the header. The scorer's
+			// marker is beaten: he trails a step behind him, on the side away from
+			// the goal, and jumps too late, so the scorer rises above him.
 			who("marker", "away", [[0, -2.6, 11.7], [3.0, -0.6, 7.6], [4.6, -1.2, 9.4], [9.6, -2.4, 10.4]],
-				{ shadow: { who: "scorer", lag: 0.14, slips: 0.3, side: [0.55, -0.85], from: 0, to: 2.9 }, jumps: 2.33, grabs: { who: "scorer", from: -3.5, to: 1.45 } }),
+				{ shadow: { who: "scorer", lag: 0.14, slips: 0.45, side: [0.75, 0.55], from: 0, to: 2.9 }, jumps: 2.5, grabs: { who: "scorer", from: -3.5, to: 1.45 } }),
 			who("decoy_marker", "away", [[0, 1.7, 9.4], [2.9, 4.6, 2.4], [4.5, 4.2, 4.6], [9.6, 3.0, 6.5]],
 				{ shadow: { who: "decoy", lag: 0.2, slips: 0.1, side: [-0.5, -0.7], from: 0, to: 2.9 }, jumps: 1.96, grabs: { who: "decoy", from: -0.9, to: 1.15 } }),
 			who("post_man", "away", [[0, 3.95, 0.45], [9.6, 3.95, 0.5]], {}),
@@ -1477,6 +1479,13 @@ function camera_at(t, width, height) {
 	var out = room_ease(into / 1.1);
 	var aim = vec3_lerp(vec3(29, 0.6, 3.6), WIDE_AIM, out);
 	var fov = 0.46 + (WIDE_FIELD - 0.46) * out;
+	// As the ball flies the wide pushes in on the scorer, so the header is
+	// seen: tightest as his forehead meets it, easing back as it goes in.
+	var push = crew_window(t, { from: S.kick_at + 0.3, to: S.goal_at + 1.6, fade_in: S.header_at - S.kick_at - 0.3, fade_out: 1.0 });
+	if (push > 0) {
+		aim = vec3_lerp(aim, vec3_lerp(S.contact, S.aim_at, 0.25), push);
+		fov = fov + (0.24 - fov) * push;
+	}
 	var eye = LIVE_EYE;
 	var party = room_ease((t - S.celebrate_at) / 1.8);
 	if (party > 0) {
