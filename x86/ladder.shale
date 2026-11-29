@@ -61,6 +61,7 @@
 
 use("./executables.shale")
 use("./heavy_lock.shale")
+use("./timing_rules.shale")
 
 const WHO = "x86/ladder.shale"
 const MAIN = "repos:roc-js-interpreter"
@@ -84,8 +85,38 @@ const RACES = {
 const ORDER = {"fib", "bank", "fourteen", "bigdaddy", "rocco", "textrace"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
--- race's README says so); "" until then.
-const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = "", rocco = "", textrace = ""}
+-- race's README says so); "" until then. `calibrate=1 hold=1` writes the
+-- size it chose here. textrace's 300 is its calibration of 2026-11-29.
+const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = "", rocco = "", textrace = "300"}
+
+-- Runs of each contestant a timing takes, unless `runs=` says otherwise.
+const RUNG2_RUNS = 5
+const RUNG3_RUNS = 3
+
+-- One run of every contestant of the race at full size, in wall seconds,
+-- for rung 3's estimate up front: the sums of x86/RACES.md's latest rows
+-- (fib, bank, fourteen and big daddy 2026-11-28 20:45; rocco 2026-11-29
+-- 00:50), and for text, none yet: its README's 19 ms a round compiled, and
+-- node's and Roc's first `size=small` run (0.42 s and 0.03 s at 20 rounds)
+-- scaled to 3,000 rounds.
+const ROUND_S = {fib = 156, bank = 58, fourteen = 68, bigdaddy = 60, rocco = 41, textrace = 120}
+
+-- What each race's contestants are (x86/timing_rules.shale, "The
+-- manifest"): the Roc of roc-version and which Roc builds the race's .roc
+-- contestant, node's version, the wasm engine where one races ("" for
+-- none), the process starts of one run of each contestant (each is one
+-- process; the pin's `taskset` execs into `/usr/bin/time`, which starts it,
+-- the same for every contestant), and the layer the race times. A timing
+-- checks the box's tools against it first and refuses on a mismatch; a
+-- tool that moves moves here, in the commit that says so.
+const MANIFESTS = {
+  fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  fourteen = {roc = "0.1.0_RC1", roc_app = "x86/fourteen/fourteen.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bigdaddy = {roc = "0.1.0_RC1", roc_app = "", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+}
 
 -- The calibration's sizes, in thousandths of full size.
 const PERMILLE = {5, 10, 20, 50, 100}
@@ -320,12 +351,45 @@ function load_now()
 end
 
 -- One timed run, pinned to core 1 as rung 3's are (x86/executables.shale's
--- `pinned_run`): `{ms, cpu_ms, rss_kb, out}`, stopping on a run that does
--- not exit 0.
+-- `pinned_run`), guarded, so a run on a box that wasn't quiet stops the
+-- rung with its numbers: `{ms, cpu_ms, rss_kb, out, health}`, stopping on a
+-- run that does not exit 0.
 function timed(argv, want)
-  local r = pinned_run(argv, {timeout_ms = 3600000, whole = 200000000, want = want})
+  local r = pinned_run(argv, {timeout_ms = 3600000, whole = 200000000, want = want, guard = true})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. join(argv, " ") .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 400)) end
-  return {ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb, out = r.out}
+  return {ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb, out = r.out, health = r.health}
+end
+
+-- ── The contestants' manifest ─────────────────────────────────────────────
+
+-- The box's tools as a manifest names them: `{roc, node, wasm}`. The Roc is
+-- the pinned one's own `roc version` (the prelude's `pinned_roc` holds it to
+-- roc-version first); node is `node --version`; no race here runs wasm, so
+-- a manifest that named an engine would find none ("").
+function installed_tools()
+  local roc = pinned_roc(WHO)
+  local said = trim(must(run({roc, "version"}, {timeout_ms = 30000, whole = 4000, want = WANT_ROC})).out)
+  local m = re_find(said, "^Roc compiler version (.+)$")
+  if m == nil then fail(WHO .. ": " .. roc .. " version said " .. json_write(said)) end
+  local node = trim(must(run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})).out)
+  return {roc = m.group, node = node, wasm = ""}
+end
+
+-- Each race's manifest held to the box's tools and its script, before a
+-- timing: a stop naming every mismatch, both sides.
+function manifests_checked(names)
+  local tools = installed_tools()
+  local bad = {}
+  for name in names do
+    if not has_key(MANIFESTS, name) then fail(WHO .. ": " .. name .. " has no manifest in MANIFESTS: name its contestants (x86/LADDER.md, \"The contestants' manifest\") before it is timed") end
+    local m = MANIFESTS[name]
+    for line in manifest_mismatches(name, m, tools) do push(bad, line) end
+    local script = RACES[name].script
+    local b = roc_build_mismatch(name, m, script, read(script))
+    if b ~= "" then push(bad, b) end
+  end
+  if #bad > 0 then fail(WHO .. ": the contestants are not the manifest's, so nothing is timed:\n" .. join(bad, "\n")) end
+  return tools
 end
 
 -- The race's text at `size` written beside its executables: the copy's path.
@@ -344,14 +408,20 @@ function rung2_size(name)
   return size
 end
 
+-- The rung-2 contestants, in the order each round runs them.
+const RUNG2_ORDER = {"node", "master", "lane"}
+
 function rung2(name, plan)
   local spec = RACES[name]
   local size = rung2_size(name)
-  local runs = arg("runs", 5)
+  local runs = arg("runs", RUNG2_RUNS)
+  if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
   if plan then
-    print(name .. " " .. size .. ": master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then master, lane and node in turn, " .. runs .. " times, niced, each pinned to core 1; medians of wall time and of CPU time")
+    manifests_checked({name})
+    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then " .. join(RUNG2_ORDER, ", ") .. " in turn, " .. runs .. " rounds, niced, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
     return nil
   end
+  manifests_checked({name})
   local d = both_drivers()
   local copy = written_copy(name, spec, size)
   local text = read(copy)
@@ -359,31 +429,36 @@ function rung2(name, plan)
   local exes = {master = dir .. "/" .. name .. "-" .. size .. "-master", lane = dir .. "/" .. name .. "-" .. size .. "-lane"}
   written_executable(WHO, d.master, text, exes.master)
   written_executable(WHO, d.lane, text, exes.lane)
-  local before = load_now()
   local times = {master = {}, lane = {}, node = {}}
   local cpus = {master = {}, lane = {}, node = {}}
+  local healths = {}
   local want = nil
-  for i = 1, runs do
-    local js = timed({"node", real(copy)}, WANT_NODE)
-    if want == nil then want = js.out end
-    if js.out ~= want then fail(WHO .. ": node's output changed between runs") end
-    push(times.node, js.ms)
-    push(cpus.node, js.cpu_ms)
-    for who in {"master", "lane"} do
-      local c = timed({real(exes[who])}, WANT_BINARY)
-      if c.out ~= want then fail(WHO .. ": " .. who .. "'s executable's output is not node's") end
-      push(times[who], c.ms)
-      push(cpus[who], c.cpu_ms)
+  for step in interleaved(RUNG2_ORDER, runs) do
+    local who = step.who
+    local r = nil
+    if who == "node" then r = timed({"node", real(copy)}, WANT_NODE) else r = timed({real(exes[who])}, WANT_BINARY) end
+    if want == nil then
+      if who ~= "node" then fail(WHO .. ": RUNG2_ORDER must start with node, the oracle") end
+      want = r.out
     end
+    if r.out ~= want then fail(WHO .. ": " .. who .. "'s output in round " .. step.i .. " is not node's first") end
+    push(times[who], r.ms)
+    push(cpus[who], r.cpu_ms)
+    push(healths, r.health)
     yield()
   end
-  local m = median(times.master)
-  local l = median(times.lane)
-  local j = median(times.node)
-  local cm = median(cpus.master)
-  local cl = median(cpus.lane)
-  local cj = median(cpus.node)
-  print(name .. " " .. size .. ", pinned to core 1, medians of " .. runs .. ": master " .. secs(m) .. ", lane " .. secs(l) .. ", node " .. secs(j) .. "; lane/master " .. ratio(l, m) .. ", lane/node " .. ratio(l, j) .. ", master/node " .. ratio(m, j) .. "; CPU master " .. secs(cm) .. ", lane " .. secs(cl) .. ", node " .. secs(cj) .. ", lane/node " .. ratio(cl, cj) .. "; load " .. before .. " to " .. load_now())
+  local s = {}
+  local w = {}
+  for who in RUNG2_ORDER do
+    s[who] = spread_of(cpus[who])
+    w[who] = spread_of(times[who])
+  end
+  print(name .. " " .. size .. ", " .. runs .. " rounds of " .. join(RUNG2_ORDER, ", ") .. ", interleaved, each pinned to core 1")
+  print("  CPU, median (min, spread): master " .. spread_text(s.master) .. ", lane " .. spread_text(s.lane) .. ", node " .. spread_text(s.node))
+  print("  on CPU medians: " .. claim_text("lane", s.lane, "master", s.master) .. ", " .. claim_text("lane", s.lane, "node", s.node) .. ", " .. claim_text("master", s.master, "node", s.node))
+  print("  wall, median: master " .. secs(w.master.median) .. ", lane " .. secs(w.lane.median) .. ", node " .. secs(w.node.median))
+  print("  box: " .. worst_health_text(worst_health(healths)))
+  print("  contestants: " .. manifest_text(MANIFESTS[name]))
 end
 
 -- node's median time at `size` (`runs` runs).
@@ -392,6 +467,23 @@ function node_ms(name, spec, size, runs)
   local times = {}
   for i = 1, runs do push(times, timed({"node", real(copy)}, WANT_NODE).ms) end
   return median(times)
+end
+
+-- `size` written as the race's RUNG2 entry in this script's own RUNG2 line.
+function held_rung2(name, size)
+  local line = nil
+  for l in lines(read(WHO)) do if starts_with(l, "const RUNG2 = {") then line = l end end
+  if line == nil then fail(WHO .. ": no `const RUNG2 = {` line in " .. WHO) end
+  local m = re_find(line, "\\b" .. name .. " = \"[0-9]*\"")
+  if m == nil then fail(WHO .. ": the RUNG2 line has no `" .. name .. " = \"...\"`") end
+  local new = sub(line, 1, m.at - 1) .. name .. " = \"" .. size .. "\"" .. sub(line, m.at + #m.text)
+  if new == line then
+    print(name .. ": RUNG2 already holds " .. size)
+    return nil
+  end
+  edit(WHO, line, new)
+  print(name .. ": RUNG2 holds " .. size .. " now; say it in the race's README with this calibration's lines, and commit both")
+  return nil
 end
 
 function calibrate(name, plan)
@@ -404,6 +496,7 @@ function calibrate(name, plan)
     print(name .. ": node at " .. spec.line .. " = " .. full .. " (full), then at " .. join(sizes, ", ") .. ", " .. runs .. " runs each, until one's time per unit is within 5% of full size's")
     return nil
   end
+  manifests_checked({name})
   local before = load_now()
   local at_full = node_ms(name, spec, "" .. full, runs)
   print(name .. " " .. full .. " (full): node " .. secs(at_full))
@@ -425,10 +518,16 @@ function calibrate(name, plan)
     chosen = "" .. sizes[#sizes]
     print(name .. ": no size up to 10% is within 5% of full size's per-unit time, so the rung-2 size is 10%: " .. chosen)
   else
-    print(name .. ": the rung-2 size is " .. chosen .. " (put it in RUNG2 here and in the race's README)")
+    print(name .. ": the rung-2 size is " .. chosen)
   end
   print("load " .. before .. " to " .. load_now())
+  if arg("hold", false) then
+    held_rung2(name, chosen)
+  else
+    print(name .. ": `hold=1` beside `calibrate=1` writes it into RUNG2 (" .. WHO .. "); the race's README says it, by hand")
+  end
 end
+
 
 -- ── Rung 3: verdict ───────────────────────────────────────────────────────
 
@@ -485,11 +584,53 @@ function replace_first(s, old, new)
   return sub(s, 1, at - 1) .. new .. sub(s, at + #old)
 end
 
+-- A contestant's CPU runs from the race's per-run lines: its spread, held
+-- to `runs` runs and to the CPU median the medians line gives; nil for a
+-- contestant the race didn't run.
+function cpu_spread(script, out, who, runs, median_cpu)
+  local got = per_run_cpu_ms(out, who)
+  if #got == 0 and median_cpu == "" then return nil end
+  if #got ~= runs then fail(WHO .. ": " .. script .. " gave " .. #got .. " runs of " .. who .. ", not " .. runs) end
+  local s = spread_of(got)
+  if median_cpu ~= "" and sec_digits(s.median) ~= median_cpu then fail(WHO .. ": " .. script .. "'s runs of " .. who .. " have a CPU median of " .. sec_digits(s.median) .. " s, its medians line " .. median_cpu .. " s") end
+  return s
+end
+
+-- A spread's cell, or `none`.
+function spread_cell(s, none)
+  if s == nil then return none end
+  return spread_text(s)
+end
+
+-- A ratio's cell on CPU medians, the spread said when the gap is inside it.
+function ratio_cell(a, b)
+  if a == nil or b == nil then return "not raced" end
+  local text = ratio_text(a.median, b.median)
+  if inside_spread(a, b) then text = text .. " (inside the spread)" end
+  return text
+end
+
+-- Rung 3's estimate of its wall time, in seconds: each race's ROUND_S for
+-- each run, and a minute a race for its builds and checks.
+function rung3_estimate_s(names, runs)
+  local s = 0
+  for name in names do s = s + ROUND_S[name] * runs + 60 end
+  return s
+end
+
 function rung3(names, plan)
+  local runs = arg("runs", RUNG3_RUNS)
+  if runs < 2 then fail(WHO .. ": rung 3 takes runs= of at least 2: one run has no spread") end
+  local estimate = rung3_estimate_s(names, runs)
   if plan then
-    for name in names do print(name .. ": shale " .. RACES[name].script .. " runs=3, at the file's own size, each contestant pinned to core 1 (taskset -c 1), with its wall time, CPU time and peak memory") end
+    manifests_checked(names)
+    for name in names do print(name .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); shale " .. RACES[name].script .. " runs=" .. runs .. ", at the file's own size, each round its contestants in turn, each pinned to core 1 (taskset -c 1) and its box's health held, with its wall time, CPU time and peak memory; about " .. (ROUND_S[name] * runs + 60) .. " s") end
+    print("about " .. (estimate + 30) // 60 .. " minutes in all")
     return nil
   end
+  manifests_checked(names)
+  print("rung 3: " .. join(names, ", ") .. ", " .. runs .. " runs each; about " .. (estimate + 30) // 60 .. " minutes (x86/ladder.shale's ROUND_S)")
+  local began = date_now("+%s")
   local head = git_head(".")
   local branch = trim(must(run({"git", "rev-parse", "--abbrev-ref", "HEAD"}, {timeout_ms = 10000, whole = 1000})).out)
   local start = date_now("+%Y-%m-%d, %H:%M")
@@ -497,14 +638,15 @@ function rung3(names, plan)
   local rows = {}
   local cpu_rows = {}
   local peak_rows = {}
+  local who_rows = {}
   local raw = {}
   for name in names do
     local spec = RACES[name]
     push(loads, load_now())
-    local r = run({"shale", spec.script, "runs=3"}, {timeout_ms = 3600000, tail = 200})
-    if r.code ~= 0 then fail(WHO .. ": " .. spec.script .. " runs=3 exited " .. get(r, "code", -1) .. ":\n" .. trim(r.out)) end
+    local r = run({"shale", spec.script, "runs=" .. runs}, {timeout_ms = 3600000, tail = 400})
+    if r.code ~= 0 then fail(WHO .. ": " .. spec.script .. " runs=" .. runs .. " exited " .. get(r, "code", -1) .. ":\n" .. trim(r.out)) end
     local line = ""
-    for l in lines(r.out) do if starts_with(l, "medians of 3:") then line = l end end
+    for l in lines(r.out) do if starts_with(l, "medians of " .. runs .. ":") then line = l end end
     if line == "" then fail(WHO .. ": " .. spec.script .. " printed no medians line:\n" .. trim(r.out)) end
     push(loads, load_now())
     push(raw, "- " .. spec.script .. ": " .. line)
@@ -513,13 +655,25 @@ function rung3(names, plan)
     local c = contestant(spec.script, line, "compiled")
     local j = contestant(spec.script, line, "node")
     local k = contestant(spec.script, line, "roc")
+    local cs = cpu_spread(spec.script, r.out, "compiled", runs, c.cpu)
+    local js = cpu_spread(spec.script, r.out, "node", runs, j.cpu)
+    local ks = cpu_spread(spec.script, r.out, "roc", runs, k.cpu)
+    local hs = box_lines_health(r.out)
+    local each = 0
+    if cs ~= nil then each = each + 1 end
+    if js ~= nil then each = each + 1 end
+    if ks ~= nil then each = each + 1 end
+    if #hs ~= runs * each then fail(WHO .. ": " .. spec.script .. " printed " .. #hs .. " `box:` lines, not one for each of its " .. runs * each .. " guarded runs: does its `raced` pass `guard`?") end
     local label = replace_first(spec.label, "%s", size)
     push(rows, "| " .. label .. " | " .. cell(c.wall, "s", "not compiled") .. " | " .. j.wall .. " s | " .. cell(k.wall, "s", "not raced") .. " | " .. quotient(c.wall, j.wall) .. " | " .. quotient(c.wall, k.wall) .. " |")
-    push(cpu_rows, "| " .. label .. " | " .. cell(c.cpu, "s", "not compiled") .. " | " .. j.cpu .. " s | " .. cell(k.cpu, "s", "not raced") .. " | " .. quotient(c.cpu, j.cpu) .. " | " .. quotient(c.cpu, k.cpu) .. " |")
+    push(cpu_rows, "| " .. label .. " | " .. spread_cell(cs, "not compiled") .. " | " .. spread_cell(js, "not raced") .. " | " .. spread_cell(ks, "not raced") .. " | " .. ratio_cell(cs, js) .. " | " .. ratio_cell(cs, ks) .. " |")
     push(peak_rows, "| " .. label .. " | " .. cell(c.peak, "MiB", "not compiled") .. " | " .. j.peak .. " MiB | " .. cell(k.peak, "MiB", "not raced") .. " |")
+    push(who_rows, "| " .. label .. " | " .. manifest_text(MANIFESTS[name]) .. " | " .. worst_health_text(worst_health(hs)) .. " |")
     yield()
   end
   local stop = date_now("+%H:%M")
+  local took = tonumber(date_now("+%s")) - tonumber(began)
+  print("rung 3 took " .. (took + 30) // 60 .. " minutes, against about " .. (estimate + 30) // 60 .. " estimated")
   local low = loads[1]
   local high = loads[1]
   for x in loads do
@@ -528,16 +682,19 @@ function rung3(names, plan)
   end
   local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
     .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
-    .. "Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does; wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of three.\n\n"
+    .. "Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does. Each race ran " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
     .. "Wall time:\n\n"
     .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
     .. join(rows, "\n") .. "\n\n"
-    .. "CPU time (user + sys):\n\n"
+    .. "CPU time (user + sys), median (min, spread):\n\n"
     .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
     .. join(cpu_rows, "\n") .. "\n\n"
     .. "Peak memory (RSS):\n\n"
     .. "| race | compiled | node | Roc |\n|---|---|---|---|\n"
     .. join(peak_rows, "\n") .. "\n\n"
+    .. "The contestants and the box:\n\n"
+    .. "| race | contestants (x86/ladder.shale's MANIFESTS) | the box over its runs |\n|---|---|---|\n"
+    .. join(who_rows, "\n") .. "\n\n"
     .. "(How the ratios moved against the section below.)\n\n"
     .. "The races' own lines, for checking:\n\n" .. join(raw, "\n") .. "\n"
   mkdir(LADDER_DIR)
@@ -546,7 +703,6 @@ function rung3(names, plan)
   print(text)
   print("the draft: " .. real(file))
 end
-
 
 function main()
   local names = race_names(arg("race", "all"))

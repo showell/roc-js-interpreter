@@ -20,17 +20,55 @@ A lane's report quotes that line. It is what "faster" means in a lane report unt
 
 ## Rung 2: warm
 
-The compiled program against node at a middle size, chosen per race so that node's warm-up is a small part of node's time: the smallest size at which node's time per unit of work (a round, a transfer, a limb) is within 5% of its time per unit at full size. A race where that size is too large takes 10% and says so. `x86/ladder.shale rung=2 calibrate=1` measures the size: node at full size, then at 0.5%, 1%, 2%, 5% and 10% of it. Each race's size is in the script's RUNG2 table, the measurement behind it in the race's README, and both are measured again when node changes.
+The compiled program against node at a middle size, chosen per race so that node's warm-up is a small part of node's time: the smallest size at which node's time per unit of work (a round, a transfer, a limb) is within 5% of its time per unit at full size. A race where that size is too large takes 10% and says so. `x86/ladder.shale rung=2 calibrate=1` measures the size: node at full size, then at 0.5%, 1%, 2%, 5% and 10% of it. Each race's size is in the script's RUNG2 table, the measurement behind it in the race's README, and both are measured again when node changes. `calibrate=1 hold=1` writes the size it chose into RUNG2 itself; the README is still by hand.
 
-The rung runs master's executable, the lane's and node in turn, never at once, alternated, with medians of five, so the box's drift lands on all three alike. Every run is pinned to core 1, as rung 3's are (below), so rungs 2 and 3 measure the same way, and the line gives the medians of CPU time beside those of wall time. It reports the lane against master and the lane against node. Roc's port is left to rung 3, since its build has no warm-up and changes only when the port does. Lanes ask for rung 2 and the orchestrator runs it, one at a time.
+The rung runs node, master's executable and the lane's in turn, never at once, five rounds of the three (`runs=`, RUNG2_RUNS), interleaved (node master lane node master lane ...), so the box's drift lands on all three alike. Every run is pinned to core 1, as rung 3's are (below), and its box's health is held ("The box's health", below). It reports each contestant's CPU time, median, min and spread, the lane against master and against node and master against node on the CPU medians, the wall medians, the worst of the box's health over the runs, and the race's manifest:
+
+    fib 100000, 5 rounds of node, master, lane, interleaved, each pinned to core 1
+      CPU, median (min, spread): master ..., lane ..., node ...
+      on CPU medians: lane/master 1.00 (inside the spread: gap 0.3%, spread 2.1%), lane/node ..., master/node ...
+      wall, median: ...
+      box: steal at most ..., others on core 1 at most ..., load ... to ..., over 15 runs
+      contestants: Roc 0.1.0_RC1 (roc-version), ...
+
+A ratio whose gap is no wider than the wider of the two spreads says so: the runs don't tell those two apart. Roc's port is left to rung 3, since its build has no warm-up and changes only when the port does. Lanes ask for rung 2 and the orchestrator runs it, one at a time.
 
 ## Rung 3: verdict
 
-RACES.md's method: full size, the median of three, a quiet box with its load recorded, all three contestants, each timed from outside from start to exit. The rung writes its RACES.md section as a draft, with the commit, the time window and the load, and the orchestrator commits it.
+RACES.md's method: full size, three rounds (`runs=`, RUNG3_RUNS, at least 2), each round every contestant in turn, a quiet box held run by run, all three contestants, each timed from outside from start to exit. The rung prints an estimate of its wall time before it starts (ROUND_S, a round of each race, from RACES.md's latest rows) and what it took at the end. It writes its RACES.md section as a draft, with the commit, the time window and the load, and the orchestrator commits it. The draft's CPU table gives each contestant's median, min and spread, read from the race script's per-run lines and held to its medians line; its ratios are on the medians, marked `(inside the spread)` where the gap is no wider than the spread. A fourth table gives each race's manifest and the worst of its runs' health.
 
 Every run is pinned to core 1 with `taskset -c 1`: the compiled executable, node and Roc's build alike. Every thread a contestant starts inherits the pin, so node's compiler and collector threads share the program's one core, as everything in our executable already does. Until 2026-11-28 they ran on the box's other core, and node's time moved with the box's load more than the single-threaded contestants' did (x86/RACES.md, the SAT row of 2026-11-28, 20:38: node 14% faster on a quieter box while rocsat held).
 
 Each contestant's run also reports its CPU time and its peak memory beside its wall time, the medians of each kept apart. CPU time is the kernel's user plus system time for the run, every thread of it included (Shale's `run` gives it as `cpu_ms`, from the child's rusage); peak memory is its maximum resident set, which `/usr/bin/time`'s `%M` reads from the same rusage. The two wrappers add about 3 ms of CPU and 7 ms of wall time a run. The peak is the guard against a contestant that wins by never freeing, as a bump allocator with no collector would. The draft gives three tables, wall time, CPU time and peak memory, and its method sentence says so. The runs go through x86/executables.shale's `pinned_run`, which every race script uses. It runs after a batch of merges that rung 1 says adds up to something.
+
+## The box's health
+
+`taskset -c 1` keeps a contestant on core 1, but nothing keeps the box's other processes off it (that needs root: `isolcpus` or a cpuset, which we don't have), and the hypervisor can take core 1's time for another guest. So x86/executables.shale's `pinned_run` reads /proc/stat and /proc/loadavg just before and after each run and gives the run's health: **steal**, core 1's steal ticks over its ticks in the run; **others on core 1**, core 1's busy ticks less the contestant's own CPU time (all of it is core 1's, since it is pinned), past a grace of 3 ticks of sampling noise, over its ticks; and the 1-minute **load**, before and after. A timing (rung 2's runs, and a race script's at `runs=` above 1, which rung 3 runs) is guarded: it prints a `box:` line a run, and a run past a bound stops with the numbers. A refused run beats a doubtful row.
+
+| bound | value | why |
+|---|---|---|
+| steal | 3.0% | over the most seen (1.8%, one 2.8 s run); the box's steal since boot is 0.15% |
+| others on core 1 | 5.0% | quiet runs read 0.0% to 1.1%; a disturbed one 10.2%, its wall time up 11% |
+| load | 3.00 | a backstop: it lags a minute and counts our contestant; readings 1.03 to 2.18 |
+
+The readings, 2026-11-29 01:34 to 01:36, each a pinned `dd` of about 2 s of CPU:
+
+| where | others on core 1 | steal | load |
+|---|---|---|---|
+| the whole lock, 5 runs | 1.1%, 0.0%, 0.0%, 0.0%, 10.2% | 1.8%, 0.0% in four | 1.83 to 1.64 |
+| one slot, beside another lane, 4 runs | 0.5%, 0.0%, 0.0%, 0.0% | 0.5%, 0.0% in three | 1.04 to 1.03 |
+| two unpinned busy `dd`s beside it | 93.2% (29.8 s of wall for 2.0 s of CPU) | 0.0% | 1.64 to 2.18 |
+| core 1 with no contestant, 5 s each, beside the other lanes | 42.5%, 95.0%, 33.5%, 10.1% | 0.0% | 1.16 to 1.04 |
+
+The last row is why the bound is needed: core 1 is not ours. The scheduler moved the others to core 0 once our contestant ran in all but one quiet run, and nothing makes it. CPU time held steady through every disturbance (about 2.0 s), so CPU time stays the steadier measure, and the others' share is what says a wall time, or a cache shared with a neighbour, may have moved. What we can't measure: what the others did to core 1's caches, and the hypervisor's own work beyond its steal ticks.
+
+## Repeats and spread
+
+Each contestant runs N times, rung 2's five and rung 3's three unless `runs=` says otherwise, interleaved across contestants. Its CPU time is reported as the median with the min and the spread, (max - min) / median, and every ratio is on medians. x86/timing_rules.shale holds the order, the spread, the gap (|a - b| over the smaller) and the mark, and x86/timing_rules_test.shale holds them to numbers worked by hand.
+
+## The contestants' manifest
+
+x86/ladder.shale's MANIFESTS names each race's contestants: the Roc of roc-version, the race's .roc contestant (built by that Roc's release build through the prelude's `built_roc`), node's version, the wasm engine where one races (none here; wasm/bench.shale is wasm's own), the process starts of a run of each contestant (one each; the pin's `taskset` execs into `/usr/bin/time`, which starts it, the same for all), and the layer timed: the compiled program at run time, not js-x86 at compile time. Before rung 2 or 3 times anything (and in a `plan=1`), the ladder checks it: the pinned Roc's own `roc version`, `node --version`, and the race script's `const ROC_RACE` and its `built_roc(WHO, ROC_RACE, ...)`. A mismatch stops the rung naming both sides, so a Roc contestant built by another Roc (the SAT race's twin was built by rocsat's own pin, months older) or a node that moved can't be raced unnoticed. A tool that moves moves in MANIFESTS in the commit that says so. Rung 3's draft prints each race's manifest.
 
 ## Each race's rungs
 
@@ -41,7 +79,7 @@ Each contestant's run also reports its CPU time and its peak memory beside its w
 | fourteen | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=fourteen`) |
 | big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
 | rocco | 40 rounds | to be measured | 60,000 rounds | the per-function split (cost.shale's `.count.json`) |
-| text | 20 rounds | to be measured (medium 150 until then) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
+| text | 20 rounds | 300 rounds (calibrated 2026-11-29) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
 The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for fourteen, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 

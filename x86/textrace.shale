@@ -11,7 +11,7 @@
 --
 --   shale x86/textrace.shale                  # the file's own ROUNDS
 --   shale x86/textrace.shale size=small       # SMALL_ROUNDS, rung 1's size, for tuning
---   shale x86/textrace.shale size=medium      # MEDIUM_ROUNDS, 5% of full size until rung 2 is calibrated
+--   shale x86/textrace.shale size=medium      # MEDIUM_ROUNDS, rung 2's size (x86/ladder.shale's RUNG2)
 --   shale x86/textrace.shale rounds=50        # any count of at least 1
 --   shale x86/textrace.shale runs=5           # five runs of each in turn, and the medians
 --
@@ -37,14 +37,14 @@ const RACE = "x86/textrace/textrace.js"
 const ROC_RACE = "x86/textrace/textrace.roc"
 const WANT_ROC_RACE = "x86: textrace.roc's release executable, a contestant"
 const SMALL_ROUNDS = 20
-const MEDIUM_ROUNDS = 150
+const MEDIUM_ROUNDS = 300
 const CASES = 18
 const TIMEOUT_MS = 600000
 
 -- A contestant's run, pinned to core 1: its wall time, CPU time, peak
 -- memory and output.
 function raced(who, argv, want)
-  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want})
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = arg("runs", 1) > 1})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end

@@ -45,7 +45,7 @@ const TIMEOUT_MS = 600000
 -- A contestant's run, pinned to core 1: its wall time, CPU time, peak
 -- memory and output.
 function raced(who, argv, want)
-  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want})
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, guard = arg("runs", 1) > 1})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end

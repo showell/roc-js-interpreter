@@ -32,7 +32,7 @@ A round wraps each of the corpus's 18 ASCII texts at WIDTHS widths (40), from 8 
 | size | rounds | used by |
 |---|---|---|
 | full | 3,000 (`const ROUNDS` in textrace.js), about a minute compiled at 19 ms a round | rung 3, `shale x86/textrace.shale runs=3` |
-| medium | 150 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
+| medium | 300 (`size=medium`, 10% of full size), from rung 2's calibration of 2026-11-29 (`x86/ladder.shale race=textrace rung=2 calibrate=1`) | rung 2 (RUNG2 in x86/ladder.shale) |
 | small | 20 (`size=small`) | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
 
 ## Rocco's routines, and where each came from
