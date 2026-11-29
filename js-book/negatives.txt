@@ -25,6 +25,5 @@
 motivation: A pure functional language hosting a mutable, effectful one is a consequence of the project, not its goal.
 motivation: It is not a production JavaScript engine, and it is not for running untrusted code.
 limitations: The subset covers a part of JavaScript on purpose, and it will never cover every corner of the language.
-limitations: No corpus program tests this yet.
 limitations: - An interval never cleared stops after 100,000 callbacks with a message, where node runs it for good (`js/README.md`, "The subset").
 guarantee: The product holds no assembler, linker, LLVM or libc, and the executable needs none of them to run (`x86/README.md`).
