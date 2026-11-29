@@ -22,7 +22,7 @@
 // is made in `main` and passed down, since js-x86 keeps a top-level
 // variable a function reads in a cell of unknown kind.
 
-const ROUNDS = 3000; // about 75 s compiled; x86/rocco.shale's rounds= writes a copy with another
+const ROUNDS = 60000; // about 55 s compiled; x86/rocco.shale's rounds= writes a copy with another
 const NODES = 63;
 const POINTS = 1000;
 

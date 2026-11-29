@@ -34,7 +34,7 @@ const RACE = "x86/rocco/rocco.js"
 const ROC_RACE = "x86/rocco/rocco.roc"
 const WANT_ROC_RACE = "x86: rocco.roc's release executable, a contestant"
 const SMALL_ROUNDS = 40
-const MEDIUM_ROUNDS = 150
+const MEDIUM_ROUNDS = 3000
 const TIMEOUT_MS = 600000
 
 -- A contestant's run: its wall time and its output.

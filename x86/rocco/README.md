@@ -16,8 +16,8 @@ A frame is 63 normalised spins, 62 composes, 63 `between`s and 1,000 point moves
 
 | size | rounds | used by |
 |---|---|---|
-| full | 3,000 (`const ROUNDS` in rocco.js), aimed at about a minute compiled, as the other races' full sizes are, from the 300-round run below; not yet run at full size | rung 3, `shale x86/rocco.shale runs=3` |
-| medium | 150 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
+| full | 60,000 (`const ROUNDS` in rocco.js), about 55 s compiled at the sweep's 0.9 ms a round, as the other races' full sizes take about a minute compiled; not yet run at full size | rung 3, `shale x86/rocco.shale runs=3` |
+| medium | 3,000 (`size=medium`), 5% until rung 2's calibration measures it | rung 2, once RUNG2 in x86/ladder.shale holds it |
 | small | 40 (`size=small`) | rung 1 (x86/cost.shale's `races` and x86/ladder.shale's RACES) |
 
 ## Rocco's routines, and where each came from
@@ -81,7 +81,42 @@ Named before any number is read:
 
 The three checksums agree bit for bit. At 40 rounds the same day (load 3.0), all three matched again (checksum -27649710216): compiled 0.04 s, node 0.10 s, Roc under 0.01 s.
 
-**The times don't scale with the rounds, and that isn't explained yet.** The compiled program took 0.04 s for 40 rounds and 7.59 s for 300, about 1 ms a round against 25 ms a round. Roc took under 0.01 s for 40 and 0.40 s for 300. These are single runs on a busy box. A guess for the compiled program is its collector: a frame makes about 24,000 short-lived objects, since every Rocco record is a heap object to it (about 20 for each vector rotated), where V8 takes most of them out and Roc never makes them. Roc has no such cause, so its 300-round time needs a second look. Until both are measured, the full size of 3,000 rounds is a guess, and rung 2's calibration and a `rounds=` sweep should come before rung 3.
+**There is no cliff: the first 300-round run was an outlier.** The sweep below was run under the whole heavy lock (load 1.07 to 1.47), on commit 2e5ee59, with medians of 3 for each contestant and size. Each size's three outputs matched.
+
+| rounds | compiled | node | Roc | compiled a round | node a round | Roc a round | heapstat (compiled) |
+|---|---|---|---|---|---|---|---|
+| 40 | 42 ms | 86 ms | 2 ms | 1,050 µs | 2,150 µs | 50 µs | 379,613 allocations, 5 collections, 137 pages at most |
+| 80 | 73 ms | 134 ms | 3 ms | 912 µs | 1,675 µs | 37 µs | 757,173 allocations, 11 collections, 137 pages |
+| 160 | 153 ms | 137 ms | 4 ms | 956 µs | 856 µs | 25 µs | 1,512,293 allocations, 23 collections, 137 pages |
+| 320 | 287 ms | 133 ms | 8 ms | 896 µs | 415 µs | 25 µs | 3,022,533 allocations, 47 collections, 137 pages |
+| 640 | 572 ms | 179 ms | 14 ms | 893 µs | 279 µs | 21 µs | 6,043,013 allocations, 94 collections, 137 pages |
+
+Every size ends with 4 blocks live (32 bytes asked). Measured, not guessed:
+
+- **The compiled program is linear:** about 0.9 ms a round at every size. Its counted instructions grow 7.98 times from 40 to 320 rounds (242.9 million to 1,937.7 million), for 8 times the rounds. A round is about 9,400 allocations and one collection in every 64,000 allocations. The heap never passes 137 pages. The earlier 7.59 s at 300 rounds is about nine times this sweep's 0.85 s and 0.29 s for the same work. It was a single run without the whole lock, and its cause is not known. A later 300-round run of the same rocco.js, from the restyle's gates, took 0.85 s.
+- **Node's warm-up is what changes with size:** 2.15 ms a round at 40 rounds, 0.28 ms at 640. So compiled/node went from 0.5 at 40 rounds to 3.2 at 640, and the gap will be wider at full size.
+- **Roc's earlier 0.40 s at 300 rounds was the same outlier:** here it takes 21 to 50 µs a round, about 40 times faster than the compiled program.
+- **Where the compiled program's instructions go** (`x86/cost.shale races=<copy> counted=1`, at 40 and at 320 rounds; the two splits agree to the percent). 59% is in the runtime (1,149 million of 1,938 million at 320 rounds), and the collector isn't among its top routines. The top functions at 320 rounds:
+
+  | function | instructions | share |
+  |---|---|---|
+  | code_5 (the program) | 265.8 M | 13.7% |
+  | code_2 (the program) | 217.3 M | 11.2% |
+  | runtime_set_property | 173.0 M | 8.9% |
+  | runtime_set_property_unshadowed | 127.5 M | 6.6% |
+  | runtime_set_property_room | 118.4 M | 6.1% |
+  | code_3 (the program) | 114.8 M | 5.9% |
+  | runtime_object_entry_next | 92.0 M | 4.8% |
+  | runtime_set_property_new | 85.1 M | 4.4% |
+  | code_14 (the program) | 75.2 M | 3.9% |
+  | runtime_text_equal | 64.6 M | 3.3% |
+  | runtime_is_index_key, and its `_digit` | 63.8 M each | 3.3% each |
+  | runtime_new_object_alloc_header | 63.3 M | 3.3% |
+  | code_10 (the program) | 53.6 M | 2.8% |
+
+  The four `set_property` routines, with `object_entry_next`, `text_equal` and `is_index_key`, are about 41% of everything. That is the cost of building each `{ x, y, z }` and `{ x, y, z, w }` literal key by key, through the general property write. Each key's text is compared with the entries already there, and each key is checked for being an array index. Allocating the headers is 3%, and collecting doesn't show. **The most likely cause of the gap to node and Roc** (from the counts; no fix has been tried) is that js-x86 makes an object literal by general property writes. A literal of known keys could be made at once in a known shape. That is a compiler lane, not this one.
+
+The full size is now 60,000 rounds (about 55 s compiled at 0.9 ms a round), so that it takes about a minute compiled, as the other races do.
 
 ## The F32 row
 
