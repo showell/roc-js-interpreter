@@ -19,13 +19,11 @@ const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const CORE = "canvas/corner/corner.js"
 const PORT = "canvas/corner/corner.kava"
--- KavaScript's math, put in front of the port until kava has modules: the
--- typed kava/lib/math.kava once the port is typed through, and until then
--- its untyped strip, math.js, since a typed function's caller must be
--- typed too.
+-- KavaScript's math, put in front of the port until kava has modules; its
+-- strip, math.js, is what corner.js runs beside.
 const MATH = "kava/lib/math.kava"
 const MATH_JS = "canvas/campfire/math.js"
-const PORT_MATH = MATH_JS
+const PORT_MATH = MATH
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 300000, cpu_budget_ms = 200000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
