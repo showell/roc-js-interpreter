@@ -208,7 +208,17 @@ KavaRules :: [].{
 					}
 				}
 				Err(Outside) => {
-					if met.role == Bound and function_names.contains(met.name) {
+					# A function's own name: the next body is that function's.
+					# A parameter may share a function's name (`draw` in
+					# `emit_draw(cam, draw, ...)` beside a function `draw`), and is
+					# its own function's binding, not the start of another's.
+					after_it = KavaRules.starting_by(outer_stretches_list, met.index)
+					next_body = outer_stretches_list.get(after_it)
+					is_head = match next_body {
+						Ok(body) => top_names.get(body.first) == Ok(met.name)
+						Err(OutOfBounds) => False
+					}
+					if met.role == Bound and is_head {
 						$naming = met.name
 					} else if met.role == Bound and $naming != "" {
 						names = ($bound.get($naming) ?? Set.empty()).insert(met.name)
@@ -340,9 +350,10 @@ KavaRules :: [].{
 		$outer_stretches_list
 	}
 
-	## The outer_stretches_list stretch that holds the token `index`, found by halving.
-	holder_of : List(KavaState.Stretch), U64 -> Try(KavaState.Stretch, [Outside])
-	holder_of = |outer_stretches_list, index| {
+	## How many of the stretches, in the order they start, start at the
+	## token `index` or before it, found by halving.
+	starting_by : List(KavaState.Stretch), U64 -> U64
+	starting_by = |outer_stretches_list, index| {
 		var $low = 0
 		var $high = outer_stretches_list.len()
 		while $low < $high {
@@ -357,8 +368,15 @@ KavaRules :: [].{
 				$high = middle
 			}
 		}
-		match outer_stretches_list.get($low.minus_saturated(1)) {
-			Ok(stretch) if $low > 0 and index >= stretch.first and index < stretch.past => {
+		$low
+	}
+
+	## The outer stretch that holds the token `index`.
+	holder_of : List(KavaState.Stretch), U64 -> Try(KavaState.Stretch, [Outside])
+	holder_of = |outer_stretches_list, index| {
+		low = KavaRules.starting_by(outer_stretches_list, index)
+		match outer_stretches_list.get(low.minus_saturated(1)) {
+			Ok(stretch) if low > 0 and index >= stretch.first and index < stretch.past => {
 				Ok(stretch)
 			}
 			_ => Err(Outside)
