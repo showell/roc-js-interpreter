@@ -10,9 +10,10 @@
 // report from campfire.js and raster.js. RASTER_FRICTION.md says where the
 // types made this differ from raster.js:
 //
-// - The buffer is a `Pixels`, a class holding the i32[] of bytes. Checked
-//   mode guards an `i32[]` parameter by walking every item at every call; a
-//   class instance is guarded by `instanceof` alone.
+// - The buffer is a `Pixels`, a class holding the i32[] of bytes: checked
+//   mode once guarded an `i32[]` parameter by walking every item at every
+//   call, where a class instance is guarded by `instanceof` alone. Its guards
+//   are at untyped callers alone now (LANGUAGE.md, section 2.13).
 // - The scratch arrays and the pixels are read by index, `xs[at - 1]`, each
 //   read trapping outside its array (LANGUAGE.md, "Index reads").
 // - Every helper returns what it made instead of filling an array it was

@@ -2,9 +2,12 @@
 ## program is read and before any of it runs. kava/cost.shale's measurement
 ## stays the second opinion.
 ##
-## **THE MODEL.** A cost is a degree in n: 0 is `constant`, 1 `linear`, 2
-## `quadratic`. Every size the check can't see is taken as at most n, the
-## claim's size (the runner measures that it is):
+## **THE MODEL.** A cost is a degree in n, a power of n and a count of log
+## n factors (`Degree`): `constant` is n^0, `linear` n^1, `linearithmic`
+## n^1 log n, `quadratic` n^2. Degrees add as their powers and logs do, and
+## one is past another by its power first, then its logs. Every size the
+## check can't see is taken as at most n, the claim's size (the runner
+## measures that it is):
 ##
 ## - a loop runs n times (degree 1), unless its head is one of the counted
 ##   shapes, `for (let i = 0; i < 3; i++)` with a literal bound and `i`
@@ -12,7 +15,8 @@
 ##   or an array written out in place (degree 0);
 ## - a builtin of the cost table (KavaCost.builtins) that walks or copies
 ##   its receiver, `includes`, `slice`, `map`, ..., costs n (degree 1), unless
-##   the receiver is a string or an array written out in place; a callback
+##   the receiver is a string or an array written out in place, and `sort`
+##   costs n log n (its comparator a body run n log n times); a callback
 ##   builtin's arguments (`xs.map(...)`, KavaCost.callback_methods) are a loop's
 ##   body, run once an item;
 ## - a spread `...v` costs n, and so does a string grown by name, unless it is
@@ -51,20 +55,23 @@ KavaCostCheck :: [].{
 	## A span of tokens, by index.
 	Span : { first : U64, past : U64 }
 
+	## A cost's degree in n: n^power log^logs n.
+	Degree : { power : U64, logs : U64 }
+
 	## A span a function runs again and again: a loop's body, or a callback
 	## builtin's arguments; `trips` is how often, as a degree, and `line` the
 	## loop's (or the call's) line.
 	Repeat : {
 		first : U64,
 		past : U64,
-		trips : U64,
+		trips : KavaCostCheck.Degree,
 		line : U64,
 	}
 
 	## A place that costs, by its token: its own degree, and what it is.
 	Point : {
 		index : U64,
-		degree : U64,
+		degree : KavaCostCheck.Degree,
 		kind : KavaCostCheck.PointKind,
 	}
 
@@ -99,7 +106,7 @@ KavaCostCheck :: [].{
 	## A declared function's cost, as its callers take it.
 	Summary : [
 		Claimed(KavaState.CostClass),
-		Inferred(U64, Str),
+		Inferred(KavaCostCheck.Degree, Str),
 		Recursive(Str),
 		Unknown(KavaCostCheck.Unpriced),
 	]
@@ -191,28 +198,69 @@ KavaCostCheck :: [].{
 		Ok({})
 	}
 
+	## A constant's cost: n^0.
+	constant : KavaCostCheck.Degree
+	constant = { power: 0, logs: 0 }
+
+	## n, once.
+	linear : KavaCostCheck.Degree
+	linear = { power: 1, logs: 0 }
+
+	## n^2.
+	quadratic : KavaCostCheck.Degree
+	quadratic = { power: 2, logs: 0 }
+
+	## n log n, a sort's.
+	linearithmic : KavaCostCheck.Degree
+	linearithmic = { power: 1, logs: 1 }
+
+	## Two costs, one inside the other.
+	plus : KavaCostCheck.Degree, KavaCostCheck.Degree -> KavaCostCheck.Degree
+	plus = |one, other| { power: one.power + other.power, logs: one.logs + other.logs }
+
+	## Whether one cost grows faster than another: by its power, then its logs.
+	is_past : KavaCostCheck.Degree, KavaCostCheck.Degree -> Bool
+	is_past = |one, other|
+		one.power > other.power or (one.power == other.power and one.logs > other.logs)
+
+	is_free : KavaCostCheck.Degree -> Bool
+	is_free = |degree| degree == KavaCostCheck.constant
+
 	## A claim's degree, for a class the check enforces.
-	claimed_degree : KavaState.CostClass -> Try(U64, [Drafted])
+	claimed_degree : KavaState.CostClass -> Try(KavaCostCheck.Degree, [Drafted])
 	claimed_degree = |class| match class {
-		Constant => Ok(0)
-		Linear(_) => Ok(1)
-		Quadratic(_) => Ok(2)
+		Constant => Ok(KavaCostCheck.constant)
+		Linear(_) => Ok(KavaCostCheck.linear)
+		Linearithmic(_) => Ok(KavaCostCheck.linearithmic)
+		Quadratic(_) => Ok(KavaCostCheck.quadratic)
 		Drafted(_, _) => Err(Drafted)
 	}
 
 	## A class's degree as a caller takes it, a drafted one's by the power of
 	## n that bounds it.
-	bound_of : KavaState.CostClass -> U64
-	bound_of = |class| match class {
-		Constant => 0
-		Linear(_) => 1
-		Quadratic(_) => 2
-		Drafted(word, _) => if word == "logarithmic" {
-			1
-		} else if word == "linearithmic" {
-			2
-		} else {
-			3
+	bound_of : KavaState.CostClass -> KavaCostCheck.Degree
+	bound_of = |class| match KavaCostCheck.claimed_degree(class) {
+		Ok(degree) => degree
+		Err(Drafted) =>
+			match class {
+				Drafted("logarithmic", _) => KavaCostCheck.linear
+				_ => { power: 3, logs: 0 }
+			}
+	}
+
+	## The cheapest class the check enforces that holds a degree, or none
+	## past quadratic.
+	class_holding : KavaCostCheck.Degree -> Try(KavaCostCheck.Degree, [PastQuadratic])
+	class_holding = |degree| {
+		classes = [
+			KavaCostCheck.constant,
+			KavaCostCheck.linear,
+			KavaCostCheck.linearithmic,
+			KavaCostCheck.quadratic,
+		]
+		match classes.find_first(|class| !KavaCostCheck.is_past(degree, class)) {
+			Ok(class) => Ok(class)
+			Err(_) => Err(PastQuadratic)
 		}
 	}
 
@@ -221,24 +269,29 @@ KavaCostCheck :: [].{
 	class_text = |class| match class {
 		Constant => "constant"
 		Linear(size) => "linear(${size})"
+		Linearithmic(size) => "linearithmic(${size})"
 		Quadratic(size) => "quadratic(${size})"
 		Drafted(word, size) => "${word}(${size})"
 	}
 
 	## A degree as a fault names it.
-	degree_word : U64 -> Str
-	degree_word = |degree|
-		if degree == 0 {
-			"constant"
-		} else if degree == 1 {
-			"linear"
-		} else if degree == 2 {
-			"quadratic"
-		} else if degree == 3 {
-			"cubic"
-		} else {
-			"n^${degree.to_str()}"
+	degree_word : KavaCostCheck.Degree -> Str
+	degree_word = |degree| {
+		power = match degree.power {
+			0 => "constant"
+			1 => "linear"
+			2 => "quadratic"
+			3 => "cubic"
+			_ => "n^${degree.power.to_str()}"
 		}
+		match (degree.power, degree.logs) {
+			(_, 0) => power
+			(0, 1) => "logarithmic"
+			(1, 1) => "linearithmic"
+			(_, 1) => "${power} times log n"
+			(_, logs) => "${power} times log^${logs.to_str()} n"
+		}
+	}
 
 	is_within : KavaCostCheck.Span, U64 -> Bool
 	is_within = |span, index| span.first <= index and index < span.past
@@ -321,9 +374,9 @@ KavaCostCheck :: [].{
 		) {
 			if body.past <= span.past {
 				trips = if KavaCostCheck.has_counted_trips(judging, body) {
-					0
+					KavaCostCheck.constant
 				} else {
-					1
+					KavaCostCheck.linear
 				}
 				$found = $found.append({
 					first: body.first,
@@ -368,7 +421,7 @@ KavaCostCheck :: [].{
 				if !KavaCostCheck.has_counted_trips(judging, body) {
 					$found = $found.append({
 						index: KavaCostCheck.keyword_of(judging.index, body),
-						degree: 1,
+						degree: KavaCostCheck.linear,
 						kind: Trips,
 					})
 				}
@@ -395,7 +448,7 @@ KavaCostCheck :: [].{
 						)
 						Ok({
 							index: site.index,
-							degree: 0,
+							degree: KavaCostCheck.constant,
 							kind: Unpriced({
 								text: named,
 								line: KavaState.token_at(reader, site.index).line,
@@ -405,7 +458,7 @@ KavaCostCheck :: [].{
 					}
 					Spread => Ok({
 						index: site.index,
-						degree: 1,
+						degree: KavaCostCheck.linear,
 						kind: Spread,
 					})
 					Grown(name) => KavaCostCheck.grown_point(
@@ -426,7 +479,7 @@ KavaCostCheck :: [].{
 					)
 				}
 				match point {
-					Ok(found) if found.degree > 0 or KavaCostCheck.is_unpriced(found.kind) => {
+					Ok(found) if KavaCostCheck.is_costly(found) => {
 						$found = $found.append(found)
 					}
 					_ => {}
@@ -487,7 +540,7 @@ KavaCostCheck :: [].{
 		} else {
 			Ok({
 				index: grown.index,
-				degree: 1,
+				degree: KavaCostCheck.linear,
 				kind: Grown(grown.name),
 			})
 		}
@@ -546,7 +599,7 @@ KavaCostCheck :: [].{
 			} else {
 				Ok({
 					index: met.index,
-					degree: 1,
+					degree: KavaCostCheck.linear,
 					kind: Built(met.name),
 				})
 			}
@@ -558,7 +611,7 @@ KavaCostCheck :: [].{
 			}
 			Ok({
 				index: met.index,
-				degree: 0,
+				degree: KavaCostCheck.constant,
 				kind: Unpriced({
 					text: text,
 					line: KavaState.token_at(reader, met.index).line,
@@ -568,6 +621,14 @@ KavaCostCheck :: [].{
 		}
 	}
 
+	## Whether a point is one to judge: it costs more than a constant, or the
+	## cost table doesn't price it.
+	is_costly : KavaCostCheck.Point -> Bool
+	is_costly = |point| {
+		is_dear = point.degree != KavaCostCheck.constant
+		is_dear or KavaCostCheck.is_unpriced(point.kind)
+	}
+
 	is_unpriced : KavaCostCheck.PointKind -> Bool
 	is_unpriced = |kind| match kind {
 		Unpriced(_) => True
@@ -575,13 +636,16 @@ KavaCostCheck :: [].{
 	}
 
 	## The degree of a callback builtin's or a walking builtin's call at
-	## `index`: 0 on a receiver of a constant size, else 1.
-	walk_degree : KavaState.State, U64 -> U64
+	## `index`: none on a receiver of a constant size, else linear, and a
+	## `sort`'s linearithmic.
+	walk_degree : KavaState.State, U64 -> KavaCostCheck.Degree
 	walk_degree = |reader, index|
 		if KavaCostCheck.is_constant_size(reader, index) {
-			0
+			KavaCostCheck.constant
+		} else if KavaState.token_at(reader, index).kind == Name("sort") {
+			KavaCostCheck.linearithmic
 		} else {
-			1
+			KavaCostCheck.linear
 		}
 
 	## The token a loop starts at: the innermost loop whose span holds its
@@ -698,6 +762,7 @@ KavaCostCheck :: [].{
 		ReceiverLength => True
 		ReceiverAndArgumentLengths => True
 		ReceiverAndArgumentCount => True
+		ReceiverSorted => True
 		ResultLength => True
 		One => False
 	}
@@ -925,7 +990,7 @@ KavaCostCheck :: [].{
 	inferred_summary : KavaCostCheck.Judging, KavaCostCheck.Span -> KavaCostCheck.Summary
 	inferred_summary = |judging, span| {
 		repeats = KavaCostCheck.repeats_in(judging, span)
-		var $degree = 0
+		var $degree = KavaCostCheck.constant
 		var $why = ""
 		for point in KavaCostCheck.points(judging, span) {
 			match point.kind {
@@ -943,17 +1008,17 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			var $trips = 0
+			var $trips = KavaCostCheck.constant
 			for repeat in repeats {
 				if KavaCostCheck.is_within(
 					{ first: repeat.first, past: repeat.past },
 					point.index,
 				) {
-					$trips = $trips + repeat.trips
+					$trips = KavaCostCheck.plus($trips, repeat.trips)
 				}
 			}
-			cost = $trips + point.degree
-			if cost > $degree {
+			cost = KavaCostCheck.plus($trips, point.degree)
+			if KavaCostCheck.is_past(cost, $degree) {
 				$degree = cost
 				$why = KavaCostCheck.point_text(judging, point)
 			}
@@ -967,12 +1032,12 @@ KavaCostCheck :: [].{
 		Err(_) => Err(NotDeclared)
 	}
 
-	summary_degree : KavaCostCheck.Summary -> U64
+	summary_degree : KavaCostCheck.Summary -> KavaCostCheck.Degree
 	summary_degree = |summary| match summary {
 		Claimed(class) => KavaCostCheck.bound_of(class)
 		Inferred(degree, _) => degree
-		Recursive(_) => 0
-		Unknown(_) => 0
+		Recursive(_) => KavaCostCheck.constant
+		Unknown(_) => KavaCostCheck.constant
 	}
 
 	# ---- the judgment ----------------------------------------------------------
@@ -982,7 +1047,7 @@ KavaCostCheck :: [].{
 	body_held : KavaCostCheck.Judging,
 	{
 		span : KavaCostCheck.Span,
-		degree : U64,
+		degree : KavaCostCheck.Degree,
 		costed : KavaState.Costed,
 	} -> Try({}, Lexer.Fault)
 	body_held = |judging, judged| {
@@ -991,8 +1056,8 @@ KavaCostCheck :: [].{
 		reaches = judging.reaches
 		for point in KavaCostCheck.points(judging, judged.span) {
 			enclosing_loops = repeats
-				.keep_if(|repeat| repeat.trips > 0 and repeat.first <= point.index)
-				.keep_if(|repeat| point.index < repeat.past)
+				.keep_if(|repeat| !KavaCostCheck.is_free(repeat.trips))
+				.keep_if(|repeat| repeat.first <= point.index and point.index < repeat.past)
 				.sort_with(
 					|one, other| if one.first < other.first {
 						Before
@@ -1002,7 +1067,8 @@ KavaCostCheck :: [].{
 						Same
 					},
 				)
-			trips = enclosing_loops.len()
+			trips = KavaCostCheck.trips_of(enclosing_loops)
+			is_looped = !KavaCostCheck.is_free(trips)
 			faulted = |why| {
 				here = KavaState.token_at(reader, point.index)
 				Err({
@@ -1042,7 +1108,7 @@ KavaCostCheck :: [].{
 								),
 							)
 						}
-						Ok(Inferred(degree, why)) if degree > 0 and trips > 0 => {
+						Ok(Inferred(cost, why)) if is_looped and cost.power > 0 => {
 							# A call, inside a loop, of a function with no claim
 							# that isn't constant.
 							line = KavaState.token_at(reader, point.index).line.to_str()
@@ -1073,7 +1139,7 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			if trips + point.degree > judged.degree {
+			if KavaCostCheck.is_past(KavaCostCheck.plus(trips, point.degree), judged.degree) {
 				return faulted(
 					KavaCostCheck.excess_text(
 						judging,
@@ -1102,7 +1168,8 @@ KavaCostCheck :: [].{
 					reader,
 					{ index: point.index, method: method },
 				)
-				"${named} at line ${line} costs linear(${walked})"
+				cost = KavaCostCheck.degree_word(KavaCostCheck.walk_degree(reader, point.index))
+				"${named} at line ${line} costs ${cost}(${walked})"
 			}
 			Spread => "a spread `...` at line ${line} costs linear(its value's length)"
 			Grown(name) => "the string `${name}` grown at line ${line} costs linear(${name}.length)"
@@ -1135,6 +1202,16 @@ KavaCostCheck :: [].{
 		}
 	}
 
+	## What the loops round a point run, one inside the other.
+	trips_of : List(KavaCostCheck.Repeat) -> KavaCostCheck.Degree
+	trips_of = |enclosing_loops| {
+		var $sum = KavaCostCheck.constant
+		for repeat in enclosing_loops {
+			$sum = KavaCostCheck.plus($sum, repeat.trips)
+		}
+		$sum
+	}
+
 	## The loops round a point, as a fault names them.
 	loops_text : List(KavaCostCheck.Repeat) -> Str
 	loops_text = |enclosing_loops| {
@@ -1162,7 +1239,7 @@ KavaCostCheck :: [].{
 	} -> Str
 	excess_text = |judging, found| {
 		point = found.point
-		degree = found.enclosing_loops.len() + point.degree
+		degree = KavaCostCheck.plus(KavaCostCheck.trips_of(found.enclosing_loops), point.degree)
 		declared = KavaCostCheck.class_text(found.costed.claim.class)
 		said = KavaCostCheck.point_text(judging, point)
 		is_loop = point.kind == Trips
@@ -1220,10 +1297,12 @@ KavaCostCheck :: [].{
 			judging.reader,
 			{ point: point, class: found.costed.claim.class },
 		)
-		fix = if degree <= 2 {
-			"claim `cost ${KavaCostCheck.degree_word(degree)}(${size})`, or ${where_from}"
-		} else {
-			"no class past quadratic is enforced, so ${where_from}"
+		fix = match KavaCostCheck.class_holding(degree) {
+			Ok(class) => {
+				word = KavaCostCheck.degree_word(class)
+				"claim `cost ${word}(${size})`, or ${where_from}"
+			}
+			Err(PastQuadratic) => "no class past quadratic is enforced, so ${where_from}"
 		}
 		grown = KavaCostCheck.degree_word(degree)
 		"${head}, so ${whole} can be ${grown}, not the declared ${declared}: ${fix}"
@@ -1234,6 +1313,7 @@ KavaCostCheck :: [].{
 	size_text : KavaState.State, { point : KavaCostCheck.Point, class : KavaState.CostClass } -> Str
 	size_text = |reader, found| match found.class {
 		Linear(size) => size
+		Linearithmic(size) => size
 		Quadratic(size) => size
 		Drafted(_, size) => size
 		Constant => match found.point.kind {
@@ -1345,5 +1425,19 @@ KavaCostCheck :: [].{
 	}
 
 	## A degree is named by its class, and past cubic by its power.
-	expect KavaCostCheck.degree_word(2) == "quadratic" and KavaCostCheck.degree_word(4) == "n^4"
+	expect {
+		fourth = { power: 4, logs: 0 }
+		KavaCostCheck.degree_word(KavaCostCheck.quadratic) == "quadratic"
+			and KavaCostCheck.degree_word(fourth) == "n^4"
+	}
+
+	## n log n is its own class, between linear and quadratic, and a loop
+	## round a sort makes it quadratic times log n, past every class.
+	expect {
+		sorted_in_loop = KavaCostCheck.plus(KavaCostCheck.linear, KavaCostCheck.linearithmic)
+		KavaCostCheck.degree_word(KavaCostCheck.linearithmic) == "linearithmic"
+			and KavaCostCheck.is_past(KavaCostCheck.linearithmic, KavaCostCheck.linear)
+			and KavaCostCheck.is_past(KavaCostCheck.quadratic, KavaCostCheck.linearithmic)
+			and KavaCostCheck.class_holding(sorted_in_loop) == Err(PastQuadratic)
+	}
 }

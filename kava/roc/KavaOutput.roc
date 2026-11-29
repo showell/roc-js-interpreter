@@ -64,8 +64,10 @@ KavaOutput :: [].{
 		live = KavaRules.live_reads(reader, owned.moved)
 		written = reader.checked_edits.concat(live)
 		ordinary = written.concat(takes)
-		checked_edits = List.concat(KavaTyping.checked_edits(reader, read.typing), ordinary)
-		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}"
+		edges = edge_calls(reader)
+		trapped = KavaTyping.checked_edits(reader, read.typing)
+		checked_edits = [trapped, ordinary, edges.edits].join()
+		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}${edges.wrappers}"
 		match request.mode {
 			Strip => Ok(stripped)
 			Check => {
@@ -98,6 +100,130 @@ KavaOutput :: [].{
 				Ok("${ended}${helpers}${KavaCost.helpers(counted_reader)}")
 			}
 		}
+	}
+}
+
+## Checked mode's guards at the edges (LANGUAGE.md, "Checked mode's
+## guards"): each call by name of a declared function with a typed
+## parameter, from the body of an untyped function, goes through its
+## wrapper (`KavaChecks.edge_wrapper`), which guards the arguments; a call
+## from typed code is proved by the type rules and has none. The calls are
+## found in one walk of the tokens, the bodies round each kept as a stack.
+edge_calls : KavaState.State -> { edits : List(Edits.Edit), wrappers : Str }
+edge_calls = |reader| {
+	if reader.edge_guards.is_empty() {
+		return { edits: [], wrappers: "" }
+	}
+	var $guarded = Dict.empty()
+	for function in reader.edge_guards {
+		if !$guarded.contains(function.name) {
+			$guarded = $guarded.insert(function.name, function)
+		}
+	}
+	guarded = $guarded
+	bodies = reader.bodies_typed.sort_with(
+		|one, other| if one.first < other.first {
+			Before
+		} else if one.first > other.first {
+			After
+		} else {
+			Same
+		},
+	)
+	var $open = []
+	var $next = 0
+	var $edits = []
+	var $called = Set.empty()
+	var $at = 0
+	count = reader.tokens.len()
+	# The program itself, typed, holding every body.
+	whole = {
+		first: 0,
+		past: count + 1,
+		typed: True,
+	}
+	while $at < count {
+		while ($open.last() ?? whole).past <= $at {
+			$open = $open.drop_last(1)
+		}
+		var $entering = True
+		while $entering {
+			match bodies.get($next) {
+				Ok(body) if body.first <= $at => {
+					$open = $open.append(body)
+					$next = $next + 1
+				}
+				_ => {
+					$entering = False
+				}
+			}
+		}
+		token = KavaState.token_at(reader, $at)
+		match token.kind {
+			Name(word) if guarded.contains(word) => {
+				is_called = KavaState.token_at(reader, $at + 1).kind == Punct("(")
+				before = if $at == 0 {
+					Punct(";")
+				} else {
+					KavaState.token_at(reader, $at - 1).kind
+				}
+				is_member = before == Punct(".") or before == Punct("?.")
+				is_plain = !is_member and before != Name("function")
+				is_untyped = match $open.last() {
+					Ok(body) => !body.typed
+					Err(_) => False
+				}
+				if is_called and is_plain and is_untyped {
+					$edits = $edits.append({
+						start: token.start,
+						end: token.end,
+						text: "$kava_edge_${word}(${word})",
+					})
+					$called = $called.insert(word)
+				}
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	var $wrappers = ""
+	for function in reader.edge_guards {
+		if $called.contains(function.name) {
+			$wrappers = Str.concat($wrappers, KavaChecks.edge_wrapper(reader.file, function))
+			$called = $called.remove(function.name)
+		}
+	}
+	{ edits: $edits, wrappers: $wrappers }
+}
+
+## A checked build guards a typed parameter only at a call from untyped
+## code: here the two calls in `untyped`, and none from `typed`, from the
+## typed program's top level, or at `half`'s entry.
+expect {
+	text = Str.join_with(
+		[
+			"function half(n: i32): i32 { return divTrunc(n, 2); }",
+			"function typed(n: i32): i32 { return half(n) + half(1); }",
+			"function untyped() { return [half(2), half(4)]; }",
+			"console.log(typed(6), half(8), untyped());",
+			"",
+		],
+		"\n",
+	)
+	written = KavaOutput.output_of({
+		file: "edges.kava",
+		text,
+		mode: Check,
+		additions: EnforcedOnly,
+	})
+	match written {
+		Ok(checked) => {
+			calls = Str.split_on(checked, "$kava_edge_half(half)(").len() - 1
+			wrappers = Str.split_on(checked, "function $kava_edge_half(f)").len() - 1
+			messages = Str.split_on(checked, "type n: i32").len() - 1
+			calls == 2 and wrappers == 1 and messages == 1
+		}
+		Err(_) => False
 	}
 }
 

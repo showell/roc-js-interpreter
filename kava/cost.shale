@@ -1,6 +1,7 @@
 -- budget: steps=100000000
 -- kava/cost.shale: each `cost` claim of a KavaScript program (`cost
--- constant`, `cost linear(e)`, `cost quadratic(e)`) checked by counting its
+-- constant`, `cost linear(e)`, `cost linearithmic(e)`, `cost quadratic(e)`)
+-- checked by counting its
 -- work under node. From the repository's root:
 --
 --   shale kava/cost.shale file=kava/tests/cost/dedupe.kava
@@ -21,6 +22,10 @@
 -- times 1 + 1/(2K):
 --   - `constant`: 1; `linear`: 2; `quadratic`: 4, the classes kava
 --     enforces (a claim of another is refused before it reaches here);
+--   - `linearithmic`: 2(k+1)/k, n log n's own ratio from m = 2^k to 2m,
+--     so its bound tightens as the sizes grow. The next class up, n log^2
+--     n, is past it by a factor (k+1)/k, at least 1 + 1/K, so the same
+--     tolerance keeps the two apart;
 --   - K = log2(4·base), the k of the last doubling, where m = 2^k (so
 --     `base` is a power of two).
 -- **WHY 1/(2K):** the class nearest above `linear` is n log n (and above
@@ -80,9 +85,10 @@ end
 -- A claim's class by its word: its name and its ratio a doubling, `num`;
 -- nil for a class the runner doesn't check.
 function class_of(claim)
-  if claim == "constant" then return {name = "constant", num = 1} end
-  if claim == "linear" then return {name = "linear", num = 2} end
-  if claim == "quadratic" then return {name = "quadratic", num = 4} end
+  if claim == "constant" then return {name = "constant", num = 1, logs = 0} end
+  if claim == "linear" then return {name = "linear", num = 2, logs = 0} end
+  if claim == "linearithmic" then return {name = "linearithmic", num = 2, logs = 1} end
+  if claim == "quadratic" then return {name = "quadratic", num = 4, logs = 0} end
   return nil
 end
 
@@ -95,11 +101,23 @@ function hundredths(num, den)
   return (h // 100) .. "." .. pad_cents
 end
 
--- Whether `c2` over `c1` stays within the class's ratio, given the
--- tolerance 1/(2K).
-function within(class, big_k, c1, c2)
+-- Whether `c2` over `c1`, the doubling from 2^k, stays within the
+-- class's ratio, given the tolerance 1/(2K): n log n's ratio is
+-- 2(k+1)/k.
+function within(class, big_k, k, c1, c2)
   if c1 == 0 then return c2 == 0 end
+  if class.logs == 1 then
+    return c2 * 2 * big_k * k <= c1 * class.num * (k + 1) * (2 * big_k + 1)
+  end
   return c2 * 2 * big_k <= c1 * class.num * (2 * big_k + 1)
+end
+
+-- The class's bound at the doubling from 2^k, as a fraction to two places.
+function allowed_at(class, big_k, k)
+  if class.logs == 1 then
+    return hundredths(class.num * (k + 1) * (2 * big_k + 1), 2 * big_k * k)
+  end
+  return hundredths(class.num * (2 * big_k + 1), 2 * big_k)
 end
 
 function ratio_text(c1, c2)
@@ -124,7 +142,7 @@ function cliff_of(sites, class, big_k)
   for s in sites do
     local c1 = s.counts[DOUBLINGS]
     local c2 = s.counts[DOUBLINGS + 1]
-    if not within(class, big_k, c1, c2) then
+    if not within(class, big_k, big_k, c1, c2) then
       if best == nil then
         best = s
       else
@@ -154,7 +172,7 @@ function judge(report, file, base)
   local head = name .. " (" .. file .. ", line " .. report.line .. ")"
   local class = class_of(report.claim)
   if class == nil then
-    verdict(false, head .. ": `" .. report.claim .. "` is no class the runner checks: constant, linear or quadratic", {})
+    verdict(false, head .. ": `" .. report.claim .. "` is no class the runner checks: constant, linear, linearithmic or quadratic", {})
     return nil
   end
   local claimed = class.name .. (report.over == "" and "" or ("(" .. report.over .. ")"))
@@ -176,9 +194,9 @@ function judge(report, file, base)
   local big_k = k0 + DOUBLINGS - 1
   local ok = true
   for i = 1, DOUBLINGS do
-    if not within(class, big_k, report.counts[i], report.counts[i + 1]) then ok = false end
+    if not within(class, big_k, k0 + i - 1, report.counts[i], report.counts[i + 1]) then ok = false end
   end
-  local allowed = hundredths(class.num * (2 * big_k + 1), 2 * big_k)
+  local allowed = allowed_at(class, big_k, big_k)
   local detail = {
     "n = " .. counts_text(report.sizes),
     "counts " .. counts_text(report.counts) .. ": ratio " .. ratios_of(report.counts) .. " a doubling; " .. class.name .. " allows at most " .. allowed,
