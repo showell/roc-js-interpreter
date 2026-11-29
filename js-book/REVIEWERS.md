@@ -66,4 +66,4 @@ A reader who goes sentence by sentence and hunts awkward phrasing:
 
 ### The Timeline Reader
 
-A reader who checks the book against the present, reading x86/README.md, x86/RACES.md, x86/COST.md and x86/kernels/README.md for facts. Hunts history, which has no place in the chapters: dated narrative, "first, later, was added, used to", before-and-after numbers, and claims the present facts contradict. Every fix is in the present tense.
+A reader who checks the book against the present, reading x86/README.md, x86/RACES.md, x86/COST.md and js/README.md for facts. Hunts history, which has no place in the chapters: dated narrative, "first, later, was added, used to", before-and-after numbers, and claims the present facts contradict. Every fix is in the present tense.
