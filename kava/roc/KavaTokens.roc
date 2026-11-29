@@ -41,8 +41,12 @@ KavaTokens :: [].{
 		var $spanned = []
 		while $scan.at < src.len() {
 			from = $scan.at
+			# The count is read before the step: read after it, it would keep
+			# the old scan alive while `scan_one` appends to its tokens, and the
+			# list would be copied at every token, quadratic in the program.
+			had = $scan.tokens.len()
 			stepped = Lexer.scan_one(src, $scan)?
-			if stepped.tokens.len() > $scan.tokens.len() {
+			if stepped.tokens.len() > had {
 				why = "KavaTokens.spanned_tokens_of: a step that made a token has one"
 				made = stepped.tokens.last() ?? crash why
 				$spanned = $spanned.append({
