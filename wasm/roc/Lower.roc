@@ -334,7 +334,13 @@ program_module = |analysis| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
-	unknown = { constants: constants.places, routines, heap, top_constants: [], codes: analysis.codes }
+	unknown = {
+		constants: constants.places,
+		routines,
+		heap,
+		top_constants: [],
+		codes: analysis.codes,
+	}
 	top_constants = top_constants_of(program, unknown)
 	shared = { ..unknown, top_constants }
 	classless(program)?
@@ -749,9 +755,9 @@ integer_locals = |code, { facts, slots, parameters }| {
 	Kinds.integer_slots(facts).keep_if(
 		|slot|
 			slot >= parameters
-			and slot < code.frame_size
-			and slots.get(slot) == Ok(Plain)
-			and !walked.contains(slot),
+				and slot < code.frame_size
+				and slots.get(slot) == Ok(Plain)
+				and !walked.contains(slot),
 	)
 }
 
@@ -1144,19 +1150,19 @@ states_of = |context, parameters| {
 ## assigned on both ways, each slot's kind from either, and the same kinds
 ## on the stack, or a clash and why.
 merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash(Str)]
-merged_state = |old, arriving| match old {
-	Unseen => Changed(arriving)
+merged_state = |old, arriving_integers| match old {
+	Unseen => Changed(arriving_integers)
 	Seen(seen) =>
-		if seen.kinds != arriving.kinds {
+		if seen.kinds != arriving_integers.kinds {
 			Clash("values of different kinds meeting at one place")
 		} else {
 			var $merged = seen.assigned
 			var $holds = seen.holds
 			for slot in 0..<seen.assigned.len() {
-				both = item_at(seen.assigned, slot) and item_at(arriving.assigned, slot)
+				both = item_at(seen.assigned, slot) and item_at(arriving_integers.assigned, slot)
 				$merged = item_set($merged, { index: slot, replacement: both })
 				had = item_at(seen.holds, slot)
-				held = item_at(arriving.holds, slot)
+				held = item_at(arriving_integers.holds, slot)
 				if had == Unset {
 					$holds = item_set($holds, { index: slot, replacement: held })
 				} else {
@@ -1206,7 +1212,7 @@ successors = |context, { at, state }| {
 		_ => {
 			after = instruction_lowered(context, { at, instruction, low })?
 			# A place's kinds are those its run starts with, where every
-			# `Integer` rests as a number (`settled`), so two ways that meet
+			# `Integer` rests as a number (`settled_run`), so two ways that meet
 			# there hold the same kinds.
 			kinds = after.stack_entries.map(|entry| resting_kind(entry.kind))
 			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
@@ -1281,7 +1287,7 @@ body_instructions = |context, { states, items, layout }| {
 			}
 			Wasm(instruction) => {
 				ready = if $running {
-					settled($low)
+					settled_run($low)
 				} else {
 					$low
 				}
@@ -1291,7 +1297,7 @@ body_instructions = |context, { states, items, layout }| {
 		}
 	}
 	finished = if $running {
-		settled($low)
+		settled_run($low)
 	} else {
 		$low
 	}
@@ -1406,8 +1412,8 @@ spill = |low| {
 ## The run with every value set into its depth's local as `spill` sets it,
 ## and each `Integer` then made a number, as every run's start reads it
 ## (`run_start`): before a control, whose way on may be met by another.
-settled : Low -> Low
-settled = |low| {
+settled_run : Low -> Low
+settled_run = |low| {
 	var $low = spill(low)
 	for depth in 0..<$low.stack_entries.len() {
 		$low = number_at($low, depth)
@@ -1435,7 +1441,12 @@ integer_at = |low, depth| kind_converted(low, { depth, from: Number, to: Integer
 ## local of the one kind to the other's. On wasm's stack, the values over it
 ## are set into their locals first, so it is the top, and it is converted
 ## there; a literal is made the other kind's literal.
-kind_converted : Low, { depth : U64, from : Kind, to : Kind } -> Low
+kind_converted : Low,
+{
+	depth : U64,
+	from : Kind,
+	to : Kind,
+} -> Low
 kind_converted = |low, { depth, from, to }| {
 	entry = item_at(low.stack_entries, depth)
 	if entry.kind != from {
@@ -1453,8 +1464,15 @@ kind_converted = |low, { depth, from, to }| {
 				conversion,
 				LocalSet(depth_local(low, { depth, kind: to })),
 			]
-			stack = item_set(low.stack_entries, { index: depth, replacement: { kind: to, held: InLocal } })
-			{ ..low, stack_entries: stack, out: low.out.concat(code) }
+			stack = item_set(
+				low.stack_entries,
+				{ index: depth, replacement: { kind: to, held: InLocal } },
+			)
+			{
+				..low,
+				stack_entries: stack,
+				out: low.out.concat(code),
+			}
 		}
 		OnStack => {
 			var $stack = low.stack_entries
@@ -1464,14 +1482,20 @@ kind_converted = |low, { depth, from, to }| {
 				above = count - 1 - back
 				over = item_at($stack, above)
 				if over.held == OnStack {
-					$out = $out.append(LocalSet(depth_local(low, { depth: above, kind: over.kind })))
-					$stack = item_set($stack, { index: above, replacement: { ..over, held: InLocal } })
+					$out = $out.append(
+						LocalSet(depth_local(low, { depth: above, kind: over.kind })),
+					)
+					$stack = item_set(
+						$stack,
+						{ index: above, replacement: { ..over, held: InLocal } },
+					)
 				}
 			}
 			converted = match ($out.last(), to) {
 				(Ok(F64Const(x)), Integer) =>
 					match x.to_i64_try() {
-						Ok(whole) if whole.to_f64() == x => $out.drop_last(1).append(I64Const(whole))
+						Ok(whole) if whole.to_f64() == x =>
+							$out.drop_last(1).append(I64Const(whole))
 						_ => $out.append(conversion)
 					}
 				(Ok(I64Const(whole)), Number) => $out.drop_last(1).append(F64Const(whole.to_f64()))
@@ -1762,8 +1786,19 @@ update_slot = |context, { low, slot, step }| {
 		# The facts keep an `Integer` in the slot, stepped or not.
 		delta = I64Const(step.delta.to_i64_try() ?? crash "Lower.update_slot: a step of 1 or -1")
 		stepped = match step.fixity {
-			Postfix => [LocalGet(changed), LocalGet(changed), delta, I64Add, LocalSet(changed)]
-			Prefix => [LocalGet(changed), delta, I64Add, LocalTee(changed)]
+			Postfix => [
+				LocalGet(changed),
+				LocalGet(changed),
+				delta,
+				I64Add,
+				LocalSet(changed),
+			]
+			Prefix => [
+				LocalGet(changed),
+				delta,
+				I64Add,
+				LocalTee(changed),
+			]
 		}
 		return Ok(push(low, { kind: Integer, instructions: stepped }))
 	}
@@ -1951,7 +1986,9 @@ operator_said = |operator| match operator {
 ## `integer` whether the facts have its result an `Integer`.
 exact_in_integers : Ast.BinaryOperator, Bool -> Bool
 exact_in_integers = |operator, integer| match operator {
-	Add | Subtract | Less | LessOrEqual | Greater | GreaterOrEqual | StrictEqual | StrictNotEqual => True
+	Add | Subtract => True
+	Less | LessOrEqual | Greater | GreaterOrEqual => True
+	StrictEqual | StrictNotEqual => True
 	Multiply | Remainder => integer
 	_ => False
 }
@@ -2106,10 +2143,10 @@ instruction_lowered : Context,
 	low : Low,
 } -> Try(Low, Str)
 instruction_lowered = |context, { at, instruction, low }| {
-	(taken, arriving) = match context.facts {
+	(taken, arriving_integers) = match context.facts {
 		Facts(facts) => (
 			Kinds.integers_taken(facts, at) ?? [],
-			Kinds.integers_arriving(facts, at + 1) ?? [],
+			Kinds.arriving_integers(facts, at + 1) ?? [],
 		)
 		NoFacts => ([], [])
 	}
@@ -2119,7 +2156,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => {}
 		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) | AppendLocal(_) => {}
 		Binary(operator, _) if size >= 2 => {
-			exact = exact_in_integers(operator, integer_on_top(arriving, size - 1))
+			exact = exact_in_integers(operator, integer_on_top(arriving_integers, size - 1))
 			for depth in (size - 2)..<size {
 				if exact and taken.len() == size and taken.get(depth) == Ok(True) {
 					$low = integer_at($low, depth)
@@ -2138,7 +2175,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 	}
-	instruction_made(context, { at, instruction, low: $low, arriving })
+	instruction_made(context, { at, instruction, low: $low, arriving_integers })
 }
 
 ## How many values on top of the stack an instruction takes, or `All`
@@ -2162,18 +2199,21 @@ operand_count = |instruction| match instruction {
 ## Whether the facts have an `Integer` on top of a stack of `size` values
 ## arriving at the next place.
 integer_on_top : List(Bool), U64 -> Bool
-integer_on_top = |arriving, size| size > 0 and arriving.len() == size and arriving.get(size - 1) == Ok(True)
+integer_on_top = |
+	arriving_integers,
+	size,
+| size > 0 and arriving_integers.len() == size and arriving_integers.get(size - 1) == Ok(True)
 
-## One instruction lowered onto the run, `arriving` the facts' `Integer`s
+## One instruction lowered onto the run, `arriving_integers` the facts' `Integer`s
 ## as the next place is reached (`instruction_lowered`).
 instruction_made : Context,
 {
 	at : U64,
 	instruction : Bytecode.Op,
 	low : Low,
-	arriving : List(Bool),
+	arriving_integers : List(Bool),
 } -> Try(Low, Str)
-instruction_made = |context, { at, instruction, low, arriving }| match instruction {
+instruction_made = |context, { at, instruction, low, arriving_integers }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
 	PushText(text) => Ok(
 		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
@@ -2288,7 +2328,10 @@ instruction_made = |context, { at, instruction, low, arriving }| match instructi
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
 	Unary(BitNot, _) => Err("the bitwise operator `~`")
-	Binary(operator, _) => binary_lowered(low, { operator, integer: integer_on_top(arriving, low.stack_entries.len() - 1) })
+	Binary(operator, _) => binary_lowered(
+		low,
+		{ operator, integer: integer_on_top(arriving_integers, low.stack_entries.len() - 1) },
+	)
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -2763,7 +2806,7 @@ Bytecode.Op -> Try(
 	Str,
 )
 jump_lowered = |low, instruction| {
-	ready = settled(low)
+	ready = settled_run(low)
 	kinds = ready.stack_entries.map(|entry| entry.kind)
 	size = kinds.len()
 	# A `for ... of`'s step tests no value, and may find the stack empty.

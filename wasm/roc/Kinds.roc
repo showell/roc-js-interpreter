@@ -80,8 +80,8 @@ Kinds :: [].{
 	## Which depths of the stack hold an `Integer` as the instruction at `at`
 	## is reached: the state it arrived with (`arrived`, where the lowering
 	## changed it first, else `states`), or none for a place never reached.
-	integers_arriving : Facts.CodeFacts, U64 -> Try(List(Bool), [Unreached])
-	integers_arriving = |facts, at|
+	arriving_integers : Facts.CodeFacts, U64 -> Try(List(Bool), [Unreached])
+	arriving_integers = |facts, at|
 		match facts.arrived.get(at) {
 			Ok(state) => Ok(state.stack_kinds.map(|kind| is_integer(Ok(kind))))
 			Err(_) => integers_taken(facts, at)
