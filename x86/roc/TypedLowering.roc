@@ -27,11 +27,13 @@
 ## made a string as `+` makes one (`runtime_kava_conversion_trap`).
 ##
 ## **THE CONVERSIONS ARE NAMES KAVA RESERVES**, declared nowhere: a program
-## with traps takes `toI32`, `toI64`, `toNumber` and `divTrunc` as builtins
+## with traps takes `toI32`, `toI64`, `toNumber`, `divTrunc`, `divFloor` and
+## `wrapI32` as builtins
 ## (`conversion_way`). `toNumber`, and `toI64` of an `i32`, are the value
 ## itself; `toI32` and `toI64` of a wider value test it whole and in range;
 ## `divTrunc(a, b)` is `Math.trunc(a / b)` on doubles, as strip mode writes
-## it, with its zero divisor's trap before and its overflow's after.
+## it, with its zero divisor's trap before and its overflow's after;
+## `divFloor` is the same, floored; `wrapI32` is ToInt32, the low 32 bits.
 ##
 ## Every trap kava found must land on an instruction of the program
 ## (`unplaced`): one that doesn't is refused by name, never compiled
@@ -60,7 +62,7 @@ TypedLowering :: [].{
 
 	## The names kava reserves for its conversions.
 	conversion_names : List(Str)
-	conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
+	conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
 
 	## The program's texts with each trap's messages among them.
 	with_trap_texts : Dict(Str, U64), List(LoweringBasics.Trap) -> Dict(Str, U64)
@@ -213,7 +215,9 @@ TypedLowering :: [].{
 					}
 				}
 			}
-			(Binary(_, _), Arithmetic) | (Unary(Negate, _), Arithmetic) => {
+			(Binary(_, _), Arithmetic)
+			| (Unary(Negate, _), Arithmetic)
+			| (CallMethod(_), Arithmetic) => {
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
 				kind = LoweringBasics.kind_below(after, 0)
 				checked = range_items(
@@ -273,6 +277,35 @@ TypedLowering :: [].{
 					statements: List.concat(lowered.statements, checked),
 					falls: Falls(narrowed),
 				})
+			}
+			(UpdateProperty({ step, .. }), Arithmetic)
+			| (UpdateIndex(step), Arithmetic)
+			| (UpdateBoxed({ step, .. }), Arithmetic) => {
+				# The step has written its target; its answer, on top, is the
+				# new value (prefix) or the old (postfix), whose new value is in
+				# range exactly when the old lies in the range moved back a step.
+				range = range_of(trap.scalar)
+				shift = match step.fixity {
+					Prefix => 0
+					Postfix =>
+						if step.delta > 0.0 {
+							1
+						} else {
+							-1
+						}
+				}
+				checked = bounded_items(
+					site,
+					{
+						place: LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),
+						kind: LoweringBasics.kind_below(after, 0),
+						low: range.low - shift,
+						high: range.high - shift,
+						message: trap.overflow,
+						label: ok_label(site, "range"),
+					},
+				)
+				Ok({ ..lowered, statements: List.concat(lowered.statements, checked) })
 			}
 			_ => {
 				named = if trap.scalar == Whole32 {
@@ -359,7 +392,9 @@ place_of = |instruction|
 		AppendLocal({ slot: _, at }) => Ok(at)
 		MissingName({ name: _, at }) => Ok(at)
 		GetIndex(at) => Ok(at)
-		CallMethod({ name: "get", site }) => Ok(site.at)
+		# A method call's answer: an i32's `Math.abs`, whose trap kava places
+		# at the call's `(`, and a typed Map's `get`.
+		CallMethod({ site, .. }) => Ok(site.at)
 		_ => Err(NoPlace)
 	}
 
@@ -440,6 +475,44 @@ range_items = |site, { place, kind, scalar, message, label }| {
 		tested,
 		thrown_items(site, { message, label }),
 	].join()
+}
+
+## The statements that stop with `message` when the value at `place`, of
+## `kind`, a whole number, lies outside `low` to `high`: none for an
+## `Integer` already within them.
+bounded_items : LoweringBasics.Site,
+{
+	place : X86.Mem,
+	kind : LoweringBasics.Kind,
+	low : I64,
+	high : I64,
+	message : Str,
+	label : Str,
+} -> List(Assembly.Statement)
+bounded_items = |site, bounded| {
+	loaded = match bounded.kind {
+		Integer(known) =>
+			if known.low >= bounded.low and known.high <= bounded.high {
+				return []
+			} else {
+				[Emit.load(Rax, bounded.place)]
+			}
+		_ => [
+			Instruction(MovsdLoad({ to: Xmm0, from: bounded.place })),
+			Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		]
+	}
+	# Its distance from `low` is at most the span exactly when it is in.
+	tested = [
+		Emit.imm(Rcx, 0 - bounded.low),
+		Emit.mov(Rdx, Rax),
+		Emit.plus(Rdx, Rcx),
+		Emit.imm(Rcx, bounded.high - bounded.low),
+		Emit.cmp(Rdx, Rcx),
+		Emit.jcc(Be, bounded.label),
+	]
+	stopped = thrown_items(site, { message: bounded.message, label: bounded.label })
+	[loaded, tested, stopped].join()
 }
 
 ## The statements that throw `message` when the value at `place`, of `kind`,
@@ -566,11 +639,14 @@ conversion_items = |site, { state, count, name, trap }| {
 	}
 	gone = LoweringBasics.without_top(state, count + 1)
 	match (name, count, trap.kind) {
-		("divTrunc", 2, Divided) => {
+		("divTrunc", 2, Divided) | ("divFloor", 2, Divided) => {
 			left = LoweringBasics.kind_below(state, 1)
 			right = LoweringBasics.kind_below(state, 0)
 			# A zero divisor traps first, then the quotient truncated, its
-			# sign kept (Math.trunc(-1 / 2) is -0), then its range.
+			# sign kept (Math.trunc(-1 / 2) is -0), then its range. A floor
+			# is the truncation less one when the quotient lies below it; the
+			# range's test holds for it too, since an integer quotient past
+			# the range's edge is a whole one (a divisor of 1 or -1).
 			zeroed = zero_items(
 				site,
 				{
@@ -606,6 +682,19 @@ conversion_items = |site, { state, count, name, trap }| {
 					label: ok_label(site, "range"),
 				},
 			)
+			floored = if name == "divFloor" {
+				done = ok_label(site, "floored")
+				[
+					Instruction(MovsdLoad({ to: Xmm0, from: callee })),
+					Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+					Emit.jcc(Ae, done),
+					Emit.minus_imm(Rax, 1),
+					Emit.mark(done),
+				]
+			} else {
+				[]
+			}
 			truncated = [
 				Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
 				Instruction(MovqFromXmm({ to: Rcx, from: Xmm1 })),
@@ -623,8 +712,44 @@ conversion_items = |site, { state, count, name, trap }| {
 			]
 			Ok(
 				LoweringBasics.falling(
-					[zeroed, divided, checked, truncated].join(),
+					[zeroed, divided, checked, floored, truncated].join(),
 					LoweringBasics.with_top(gone, Number),
+				),
+			)
+		}
+		("wrapI32", 1, Kept) => {
+			# ToInt32: the value's low 32 bits, sign-extended. A double is
+			# truncated first; past 2^63 the truncation is the one value
+			# 2^63's bits name, whose low half is 0, which is right for NaN and
+			# the infinities and is stopped for any finite value.
+			kind = LoweringBasics.kind_below(state, 0)
+			whole = if LoweringBasics.is_integer(kind) {
+				[Emit.load(Rax, argument(0))]
+			} else {
+				done = ok_label(site, "wrapped")
+				[
+					[
+						Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
+						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+						Emit.imm(Rcx, 1),
+						Emit.shl(Rcx, 63),
+						Emit.cmp(Rax, Rcx),
+						Emit.jcc(Ne, done),
+						Emit.double_copy(Xmm1, Xmm0),
+						Emit.double_difference(Xmm1, Xmm1),
+						Instruction(Ucomisd({ left: Xmm1, right: Xmm1 })),
+						Emit.jcc(P, done),
+					],
+					RuntimeBuilders.stopping_items("runtime_text_wrap_past"),
+					[Emit.mark(done)],
+				].join()
+			}
+			Ok(
+				LoweringBasics.falling(
+					whole.concat(
+						[Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)],
+					),
+					LoweringBasics.with_top(gone, Integer(range_of(Whole32))),
 				),
 			)
 		}

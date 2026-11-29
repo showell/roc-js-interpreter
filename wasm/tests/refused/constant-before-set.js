@@ -2,5 +2,5 @@
 function f() {
   return K;
 }
-console.log(f());
 const K = 1;
+console.log(f());

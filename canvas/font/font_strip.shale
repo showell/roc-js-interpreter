@@ -1,0 +1,42 @@
+-- canvas/font/font_strip.shale: a library, kava's strip of the font and
+-- its demo as the page's two scripts. canvas/font/font_js.shale writes
+-- them and canvas/font/kava_check.shale holds the committed ones to them.
+--
+-- font.js is the strip of kava/lib/font.kava. demo.js is the strip of
+-- canvas/font/demo.kava with the font in front (its types are the font's),
+-- less the font's lines: strip mode keeps every line where it was, so the
+-- demo's lines start after the font's, and the check holds that the
+-- strip's first lines are font.js exactly.
+
+const FONT_KAVA = "kava/lib/font.kava"
+const DEMO_KAVA = "canvas/font/demo.kava"
+const FONT_WANT_KAVA = "kava: the KavaScript front end, built here"
+
+function font_strip_of(who, exe, name, text)
+  local r = run({exe, "strip", name, text}, {timeout_ms = 60000, whole = 2000000, want = FONT_WANT_KAVA})
+  if r.code ~= 0 then fail(who .. ": kava strip " .. name .. ": " .. trim(r.out)) end
+  return r.out
+end
+
+-- Where the text after its first `n` lines starts.
+function font_after_lines(text, n)
+  local at = 1
+  for i = 1, n do
+    local nl = find(text, "\n", at)
+    if nl == nil then return nil end
+    at = nl + 1
+  end
+  return at
+end
+
+-- {font, demo}: the two scripts' texts.
+function font_scripts(who, exe)
+  local font = read(FONT_KAVA)
+  local font_js = font_strip_of(who, exe, "font.kava", font)
+  local both = font_strip_of(who, exe, "demo.kava", font .. read(DEMO_KAVA))
+  local n = 0
+  for l in lines(font) do n = n + 1 end
+  local at = font_after_lines(both, n)
+  if at == nil or sub(both, 1, at - 1) ~= font_js then fail(who .. ": the strip of the font and the demo doesn't start with the font's own strip") end
+  return {font = font_js, demo = sub(both, at)}
+end

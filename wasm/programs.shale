@@ -40,14 +40,9 @@ const WASMTIME = "wasmtime:bin/wasmtime"
 const PORTS = "kava/tests/wasm"
 -- The ports js-to-wasm refuses yet, each by the refusal it comes to.
 const PORTS_REFUSED = {
-  ["array-booleans"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
-  ["boolean-functions"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
   ["class-fields"] = "kava: a class's declared field isn't compiled yet",
   ["classes"] = "kava: a class's declared field isn't compiled yet",
-  ["integer-ops"] = "an i64's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
-  ["object-fields"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
   ["object-sat-push"] = "the method `slice` of an array",
-  ["object-scalar-written"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
 }
 
 function js_files(dir)

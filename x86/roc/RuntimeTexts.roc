@@ -48,6 +48,7 @@ one_byte_data = {
 	$out
 }
 
+## The one-byte strings take 24 bytes each, all 256 of them.
 expect one_byte_data.len() == 256 * 24
 
 ## Every text, with its label.
@@ -138,6 +139,8 @@ texts = [
 		"x86: out of memory: the heap of 2 GiB is full of what is still reachable\n",
 	),
 	("runtime_text_no_heap", "x86: the heap could not be mapped\n"),
+	("runtime_text_wrap_past", "x86: `wrapI32` of a number past 2^63 is not compiled yet\n"),
+	("runtime_text_take_other", "kava: `take` moves an item out of a Map or an Array"),
 	(Heap.bad_header_text, "x86: the heap walk found a block whose header is wrong\n"),
 	(
 		Heap.bad_element_text,
