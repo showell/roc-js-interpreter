@@ -22,7 +22,8 @@
 ## - **Types,** after a `:`: a parameter's, a result's (after the
 ##   parameters), and a `let`'s or a `const`'s (KavaTypes has their grammar).
 ## - **`own` and `lent`,** before a parameter, and before a call's argument
-##   (`push(own a, 4)`, `total(lent xs)`).
+##   (`push(own a, 4)`, `total(lent xs)`); `own` also after an assignment's
+##   or a declaration's `=`, before a name the expression is (`o.k = own v`).
 ##
 ## The reader writes the edits of both output modes as it reads (KavaState),
 ## and KavaChecks writes each function's checks once its body is read.
@@ -722,6 +723,9 @@ KavaReader :: [].{
 					},
 				)
 			}
+			Name("own") if is_held and KavaState.previous_token(reader).kind == Punct("=") => {
+				KavaReader.assigned_handover(reader)
+			}
 			Name("own") if is_held => {
 				Err(
 					KavaState.fault_here(
@@ -976,14 +980,41 @@ KavaReader :: [].{
 	## at any use (KavaChecks.helpers' `$kava_poison`).
 	handover : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	handover = |reader| {
+		after = KavaState.token_at(reader, reader.at + 2).kind
+		is_whole = after == Punct(",") or after == Punct(")")
+		fix = "`own` hands over a variable: write `own <name>`"
+		KavaReader.handed_name(reader, { is_whole, fix })
+	}
+
+	## `= own a`, a variable handed over by an assignment or a declaration
+	## (`o.k = own v`), read as a call's `own a` is.
+	assigned_handover : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	assigned_handover = |reader| {
+		after = KavaState.token_at(reader, reader.at + 2)
+		is_end = match after.kind {
+			Punct(";") => True
+			Punct(",") => True
+			Punct(")") => True
+			Punct("}") => True
+			End => True
+			_ => after.before == NewLine
+		}
+		fix = "`own` after `=` hands over a variable: write `= own <name>`"
+		KavaReader.handed_name(reader, { is_whole: is_end, fix })
+	}
+
+	## `own a`, its name whole when `is_whole`, or the fault `fix` names.
+	handed_name : KavaState.State,
+	{
+		is_whole : Bool,
+		fix : Str,
+	} -> Try(KavaState.State, Lexer.Fault)
+	handed_name = |reader, { is_whole, fix }| {
 		keyword = KavaState.token(reader)
 		named = KavaState.next_token(reader)
-		after = KavaState.token_at(reader, reader.at + 2).kind
 		name = match named.kind {
-			Name(word) if after == Punct(",") or after == Punct(")") => Ok(word)
-			_ => Err(
-				KavaState.fault_here(reader, "`own` hands over a variable: write `own <name>`"),
-			)
+			Name(word) if is_whole => Ok(word)
+			_ => Err(KavaState.fault_here(reader, fix))
 		}?
 		if reader.code != Ordinary {
 			return Err(KavaState.fault_here(reader, "a ghost or a clause can't hand a value over"))

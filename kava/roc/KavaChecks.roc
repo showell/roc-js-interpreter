@@ -229,7 +229,7 @@ KavaChecks :: [].{
 			"  }",
 			"  const fail = () => $kava_fail(message);",
 			"  const collection = v instanceof Map || v instanceof Set;",
-			"  const writes = [\"set\", \"add\", \"delete\", \"clear\"];",
+			"  const writes = [\"set\", \"add\", \"delete\", \"clear\", $kava_take()];",
 			"  // A counted build calls a method by its site's key, a Symbol.",
 			"  const names = globalThis.$kava_key_names;",
 			"  const name_of = (key) => (names && names.has(key) ? names.get(key) : key);",
@@ -244,6 +244,36 @@ KavaChecks :: [].{
 			"    },",
 			"    set: fail, defineProperty: fail, deleteProperty: fail, setPrototypeOf: fail,",
 			"  });",
+			"}",
+			KavaChecks.take_method,
+		],
+		"\n",
+	)
+
+	## kava's `take`, which strip and checked modes write `m.take(k)` as,
+	## `m[$kava_take()](k)`: a method under a Symbol of kava's own, put on
+	## Map's and Array's prototypes at the first call. A Map's gets its key's
+	## value and deletes the key; an Array's is `splice(i, 1)[0]`, the item
+	## taken out and the rest moved down. On any other value it throws.
+	take_method : Str
+	take_method = Str.join_with(
+		[
+			"function $kava_take() {",
+			"  if ($kava_take.key === undefined) {",
+			"    const key = Symbol(\"kava take\");",
+			"    const put = (proto, value) => Object.defineProperty(proto, key, { value });",
+			"    put(Map.prototype, function (k) {",
+			"      const v = this.get(k);",
+			"      this.delete(k);",
+			"      return v;",
+			"    });",
+			"    put(Array.prototype, function (i) { return this.splice(i, 1)[0]; });",
+			"    put(Object.prototype, function () {",
+			"      throw new Error(\"kava: `take` moves an item out of a Map or an Array\");",
+			"    });",
+			"    $kava_take.key = key;",
+			"  }",
+			"  return $kava_take.key;",
 			"}",
 			"",
 		],

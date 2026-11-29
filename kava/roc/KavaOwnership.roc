@@ -40,19 +40,39 @@
 ## an `own` parameter takes `own a` or a new value, an `inout` one
 ## `inout a`, a `lent` one lends a bare name.
 ##
+## **OWNERSHIP IS DEEP.** A held variable (owned, lent or lent for change)
+## holds its items: what `xs[i]`, `o.k` (but `length` and `size`) and the
+## methods that give an item back (`part_methods`: `m.get(k)`, `xs.find(f)`)
+## reach is lent by it (`part_of`), read or changed in place and never kept,
+## handed over or spread into a copy; it leaves only by `take`, kava's method
+## on a Map and an Array (`m.take(k)`, which changes its receiver and so is
+## refused on a lent one). A loop's item over a held container, and a
+## callback's over its items (`visited_parameters`, the callback written in
+## place), is held as an item it lends (`Part`), kept or captured nowhere.
+## An item whose declared type is a value (a number, a string, a boolean, a
+## bigint) is shared freely, since nothing changes it in place. `own` after
+## `=` (`o.k = own v`) hands the name over as a call's `own v` does.
+##
 ## It answers where each owned variable was handed over by a hand-over the
 ## reader didn't write (`moves`, the checked build's poison goes there) and
 ## each owned append (`appends`), which costs O(1) amortized and which
-## js-x86 is to make in place.
+## js-x86 is to make in place, and each `take` (`takes`), which the modes
+## write as kava's method (KavaChecks.take_method).
 import js.Ast
 import js.Lexer
 import js.Parser
 import Edits
 import KavaState
+import KavaTypes
 
 KavaOwnership :: [].{
 
 	Hold : [Shared, Owned, Lent, InOut]
+
+	## A held variable's declared type, when it has one: what says whether its
+	## items are values (numbers, strings, booleans, bigints), which are never
+	## changed in place and so are shared freely.
+	Typing : [Typed(KavaTypes.Shape), Untyped]
 
 	## A place in the program's text.
 	Place : { line : U64, column : U64 }
@@ -70,6 +90,7 @@ KavaOwnership :: [].{
 				line : U64,
 				column : U64,
 				fixed : Bool,
+				shape : KavaOwnership.Typing,
 			},
 		),
 		parameters : List(
@@ -77,6 +98,7 @@ KavaOwnership :: [].{
 				line : U64,
 				column : U64,
 				holds : List(KavaOwnership.Held),
+				shapes : List({ name : Str, shape : KavaOwnership.Typing }),
 			},
 		),
 		arguments : List(
@@ -97,9 +119,24 @@ KavaOwnership :: [].{
 	}
 
 	## What the rules found in a program they let be.
-	Found : { moves : List(KavaOwnership.Place), appends : List(KavaOwnership.Append) }
+	## Each `take` is placed by the `.` or `?.` before it, which checked and
+	## strip modes write as kava's method (`m[$kava_take()](k)`).
+	Found : {
+		moves : List(KavaOwnership.Place),
+		appends : List(KavaOwnership.Append),
+		takes : List(KavaOwnership.Place),
+	}
 
-	Mode : [Plain, Owned, OwnedConst, InOut, LentParameter]
+	## How a variable is held; `Part` is an item lent by the container named,
+	## a loop's item or a callback's parameter over its items.
+	Mode : [
+		Plain,
+		Owned,
+		OwnedConst,
+		InOut,
+		LentParameter,
+		Part(Str),
+	]
 
 	Status : [Live, Spent(U64), MaybeSpent(U64)]
 
@@ -114,6 +151,7 @@ KavaOwnership :: [].{
 		status : KavaOwnership.Status,
 		# The function the variable belongs to, by its scope's number.
 		owner : U64,
+		shape : KavaOwnership.Typing,
 	}
 
 	## What a way through the program knows: each variable it tracks.
@@ -137,6 +175,7 @@ KavaOwnership :: [].{
 		matched : List(KavaOwnership.Place),
 		# Each variable spent anywhere, as it was then, for a `catch`.
 		spent : List(KavaOwnership.Tracked),
+		takes : List(KavaOwnership.Place),
 	}
 
 	## Where the walk stands: the facts, the scopes around it by number
@@ -182,6 +221,27 @@ KavaOwnership :: [].{
 	## What the value a name stands for is to the code around it.
 	Handling : [Kept, Lent, Moved, Handed, LentForChange, Test]
 
+	## A callback over a held container's items: the numbers of its
+	## parameters that are the items, the container's name, and the items'
+	## type.
+	Items : [
+		Items(
+			{
+				numbers : List(U64),
+				container : Str,
+				shape : KavaOwnership.Typing,
+			},
+		),
+		NoItems,
+	]
+
+	## An expression that reaches into a held variable (`Held`, the variable
+	## and the type of what was reached) and how: an item read (`xs[i]`), a
+	## field (`o.k`), or a method that gives an item back (`m.get(k)`).
+	Reached : { root : KavaOwnership.Tracked, shape : KavaOwnership.Typing }
+
+	Reach : [Item, Field(Str), Got(Str)]
+
 	# ---- the whole program -----------------------------------------------------
 
 	## The refusal of a program whose text without its additions the subset's
@@ -223,20 +283,40 @@ KavaOwnership :: [].{
 			owned: reader.owned_declared.map(
 				|declared| {
 					here = placed(declared.index)
+					is_this = |typed| typed.index == declared.index
+					shape = match reader.typed_names.find_first(is_this) {
+						Ok(typed) => Typed(typed.shape)
+						Err(NotFound) => Untyped
+					}
 					{
 						line: here.line,
 						column: here.column,
 						fixed: declared.fixed,
+						shape: shape,
 					}
 				},
 			),
 			parameters: reader.parameter_holds.map(
 				|held| {
 					here = placed(held.site)
+					typed = match reader.signatures.find_first(|signed| signed.site == held.site) {
+						Ok(signed) => signed.parameters
+						Err(NotFound) => []
+					}
+					shapes = typed.map(
+						|parameter| {
+							typing = match parameter.shape {
+								Typed(declared, _) => Typed(declared)
+								Untyped => Untyped
+							}
+							{ name: parameter.name, shape: typing }
+						},
+					)
 					{
 						line: here.line,
 						column: here.column,
 						holds: held.holds,
+						shapes: shapes,
 					}
 				},
 			),
@@ -269,6 +349,7 @@ KavaOwnership :: [].{
 				callees: [],
 				matched: [],
 				spent: [],
+				takes: [],
 			},
 			walk: {
 				facts: facts,
@@ -291,7 +372,11 @@ KavaOwnership :: [].{
 				})
 			}
 		}
-		Ok({ moves: out.gathered.moves, appends: out.gathered.appends })
+		Ok({
+			moves: out.gathered.moves,
+			appends: out.gathered.appends,
+			takes: out.gathered.takes,
+		})
 	}
 
 	# ---- paths -----------------------------------------------------------------
@@ -502,6 +587,7 @@ KavaOwnership :: [].{
 						mode: Plain,
 						status: Live,
 						owner: walk.function,
+						shape: Untyped,
 					}
 					Ok(KavaOwnership.spend(flow, { tracked, line: at.line }))
 				} else {
@@ -542,6 +628,13 @@ KavaOwnership :: [].{
 					) => refused("${named} is lent: it can't be lent for change")
 					(LentParameter, Kept) => refused("${named} is lent, and this use would keep it")
 					(LentParameter, _) => Ok(flow)
+					(Part(container), _) if is_outer => {
+						refused("${named} is an item lent by `${container}`, and ${no_loan}")
+					}
+					(Part(container), Kept) => refused(KavaOwnership.item_kept(name, container))
+					(Part(container), Moved) => refused(KavaOwnership.item_kept(name, container))
+					(Part(container), Handed) => refused(KavaOwnership.item_kept(name, container))
+					(Part(_), _) => Ok(flow)
 					(_, Kept) => refused(shares)
 					(_, Moved) if is_outer => refused(closure_hands)
 					(_, Handed) if is_outer => refused(closure_hands)
@@ -605,6 +698,7 @@ KavaOwnership :: [].{
 		name : Str,
 		slot : Ast.Slot,
 		mode : KavaOwnership.Mode,
+		shape : KavaOwnership.Typing,
 	},
 	KavaOwnership.Flow -> KavaOwnership.Flow
 	declared_in = |declaring, flow| match KavaOwnership.variable_of(flow.walk, declaring.slot) {
@@ -615,6 +709,7 @@ KavaOwnership :: [].{
 				mode: declaring.mode,
 				status: Live,
 				owner: flow.walk.function,
+				shape: declaring.shape,
 			}
 			KavaOwnership.with_path(flow, KavaOwnership.with_tracked(flow.path, tracked))
 		}
@@ -694,7 +789,13 @@ KavaOwnership :: [].{
 						match declarator.pattern {
 							Leaf(ToName(name, slot, at)) => {
 								$flow = KavaOwnership.owned_declared(
-									{ name, slot, at, count: declarators.len() },
+									{
+										name,
+										slot,
+										at,
+										count: declarators.len(),
+										init: declarator.init,
+									},
 									$flow,
 								)?
 								match declarator.init {
@@ -720,16 +821,18 @@ KavaOwnership :: [].{
 	}
 
 	## The flow with a declared name tracked as owned when `own let` or
-	## `own const` declared it, of `count` declarators.
+	## `own const` declared it, of `count` declarators: its type the declared
+	## one, or a string's or a number's when a literal starts it.
 	owned_declared : {
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
 		count : U64,
+		init : Ast.Init,
 	},
 	KavaOwnership.Flow -> Try(KavaOwnership.Flow, Lexer.Fault)
 	owned_declared = |declaring, flow| {
-		{ name, slot, at, count } = declaring
+		{ name, slot, at, count, init } = declaring
 		is_here = |fact| KavaOwnership.is_place(at, { line: fact.line, column: fact.column })
 		match flow.walk.facts.owned.find_first(is_here) {
 			Ok(fact) => {
@@ -743,7 +846,14 @@ KavaOwnership :: [].{
 				} else {
 					Owned
 				}
-				Ok(KavaOwnership.declared_in({ name, slot, mode }, flow))
+				shape = match (fact.shape, init) {
+					(Typed(declared), _) => Typed(declared)
+					(Untyped, Initialized(Text(_))) => Typed(Text)
+					(Untyped, Initialized(Template(_, _))) => Typed(Text)
+					(Untyped, Initialized(Number(_))) => Typed(Number)
+					(Untyped, _) => Untyped
+				}
+				Ok(KavaOwnership.declared_in({ name, slot, mode, shape }, flow))
 			}
 			Err(NotFound) => Ok(flow)
 		}
@@ -805,7 +915,11 @@ KavaOwnership :: [].{
 			Ok(KavaOwnership.falling($flow))
 		}
 		FunctionDeclaration(definition, _) => {
-			made = KavaOwnership.function_made({ code: definition.unbox(), flow })?
+			made = KavaOwnership.function_made({
+				code: definition.unbox(),
+				flow,
+				lent_items: NoItems,
+			})?
 			Ok(KavaOwnership.falling(made))
 		}
 		If(test, yes, no) => {
@@ -1053,8 +1167,28 @@ KavaOwnership :: [].{
 	for_of_statement = |{ code, flow }| {
 		walked = KavaOwnership.expression({ code: code.iterable, handling: Lent, flow })?
 		entered = KavaOwnership.scope_entered(walked)
+		# A held container's items are lent to the loop, each name bound.
+		items = match KavaOwnership.held_of(code.iterable, flow) {
+			Ok(held) if !KavaOwnership.are_items_values(held.shape) => Items({
+				numbers: [],
+				container: held.root.name,
+				shape: KavaOwnership.reached_shape(held.shape, Item),
+			})
+			_ => NoItems
+		}
 		pass = |head| {
-			bound = KavaOwnership.pattern_declared({ code: code.pattern, flow: head })?
+			declared = KavaOwnership.pattern_declared({ code: code.pattern, flow: head })?
+			bound = match items {
+				Items(lent) => KavaOwnership.items_declared(
+					{
+						code: code.pattern,
+						container: lent.container,
+						shape: lent.shape,
+					},
+					declared,
+				)
+				NoItems => declared
+			}
 			body = KavaOwnership.statement({ code: code.body, flow: bound })?
 			Ok({
 				leaving_paths: [head.path],
@@ -1270,6 +1404,67 @@ KavaOwnership :: [].{
 		}
 	}
 
+	## A pattern's names declared as items lent by `container`, each of the
+	## type it takes apart of `shape`, but those that are values.
+	items_declared : {
+		code : Ast.Pattern,
+		container : Str,
+		shape : KavaOwnership.Typing,
+	},
+	KavaOwnership.Flow -> KavaOwnership.Flow
+	items_declared = |{ code, container, shape }, flow| match code {
+		Leaf(ToName(name, slot, _)) =>
+			if KavaOwnership.is_value(shape) {
+				flow
+			} else {
+				KavaOwnership.declared_in(
+					{
+						name,
+						slot,
+						mode: Part(container),
+						shape,
+					},
+					flow,
+				)
+			}
+		Leaf(_) => flow
+		ArrayPattern(items, rest) => {
+			inner_shape = KavaOwnership.reached_shape(shape, Item)
+			var $flow = flow
+			for item in items {
+				match item {
+					Item(inner, _) => {
+						taken = { code: inner, container, shape: inner_shape }
+						$flow = KavaOwnership.items_declared(taken, $flow)
+					}
+					Hole => {}
+				}
+			}
+			match rest {
+				RestOf(inner) => KavaOwnership.items_declared(
+					{ code: inner, container, shape: Untyped },
+					$flow,
+				)
+				NoRest => $flow
+			}
+		}
+		ObjectPattern(properties, rest) => {
+			var $flow = flow
+			for property in properties {
+				field = KavaOwnership.reached_shape(shape, Field(property.key))
+				taken = { code: property.pattern, container, shape: field }
+				$flow = KavaOwnership.items_declared(taken, $flow)
+			}
+			match rest {
+				RestOf(inner) => KavaOwnership.items_declared(
+					{ code: inner, container, shape: Untyped },
+					$flow,
+				)
+				NoRest => $flow
+			}
+		}
+	}
+
 	default_walked : {
 		code : Ast.Default,
 		flow : KavaOwnership.Flow,
@@ -1295,18 +1490,33 @@ KavaOwnership :: [].{
 	parameters_tracked : {
 		definition : Ast.FunctionDefinition,
 		holds : List(KavaOwnership.Held),
+		shapes : List({ name : Str, shape : KavaOwnership.Typing }),
 		serial : U64,
+		lent_items : KavaOwnership.Items,
 	},
 	KavaOwnership.Path -> KavaOwnership.Path
 	parameters_tracked = |function, path| {
 		var $path = path
 		var $number = 0
-		for held in function.holds {
-			mode = match held.hold {
-				Shared => Plain
-				Owned => Owned
-				Lent => LentParameter
-				InOut => InOut
+		holds = if function.holds.is_empty() {
+			function.definition.parameters.map(|name| { name: name, hold: Shared })
+		} else {
+			function.holds
+		}
+		for held in holds {
+			declared = match function.shapes.find_first(|typed| typed.name == held.name) {
+				Ok(typed) => typed.shape
+				Err(NotFound) => Untyped
+			}
+			(mode, shape) = match (held.hold, function.lent_items) {
+				(Shared, Items(visited)) if visited.numbers.contains($number) => (
+					Part(visited.container),
+					visited.shape,
+				)
+				(Shared, _) => (Plain, declared)
+				(Owned, _) => (Owned, declared)
+				(Lent, _) => (LentParameter, declared)
+				(InOut, _) => (InOut, declared)
 			}
 			match (mode, KavaOwnership.parameter_index(function.definition, $number)) {
 				(Plain, _) => {}
@@ -1317,6 +1527,7 @@ KavaOwnership :: [].{
 						mode: mode,
 						status: Live,
 						owner: function.serial,
+						shape: shape,
 					}
 					$path = KavaOwnership.with_tracked($path, tracked)
 				}
@@ -1332,19 +1543,28 @@ KavaOwnership :: [].{
 	function_made : {
 		code : Ast.FunctionDefinition,
 		flow : KavaOwnership.Flow,
+		lent_items : KavaOwnership.Items,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
-	function_made = |{ code, flow }| {
+	function_made = |{ code, flow, lent_items: visited }| {
 		entered = KavaOwnership.scope_entered(flow)
 		serial = entered.serial
 		is_here = |fact| KavaOwnership.is_place(code.at, { line: fact.line, column: fact.column })
-		(holds, matched) = match flow.walk.facts.parameters.find_first(is_here) {
+		(holds, shapes, matched) = match flow.walk.facts.parameters.find_first(is_here) {
 			Ok(fact) => (
 				fact.holds,
+				fact.shapes,
 				entered.flow.gathered.matched.append({ line: fact.line, column: fact.column }),
 			)
-			Err(NotFound) => ([], entered.flow.gathered.matched)
+			Err(NotFound) => ([], [], entered.flow.gathered.matched)
 		}
-		path = KavaOwnership.parameters_tracked({ definition: code, holds, serial }, flow.path)
+		tracking = {
+			definition: code,
+			holds,
+			shapes,
+			serial,
+			lent_items: visited,
+		}
+		path = KavaOwnership.parameters_tracked(tracking, flow.path)
 		outer_captured = entered.flow.gathered.captured
 		inside = {
 			path: path,
@@ -1519,14 +1739,231 @@ KavaOwnership :: [].{
 		})
 	}
 
-	## An expression walked, the value it gives in its handling.
+	# ---- containers ------------------------------------------------------------
+
+	## Methods that give back an item of their receiver, or a value holding
+	## its items: called on a held container, what they give is lent by it.
+	part_methods : List(Str)
+	part_methods = [
+		"get",
+		"find",
+		"findLast",
+		"filter",
+		"values",
+		"entries",
+		"flat",
+		"toSorted",
+		"toReversed",
+		"toSpliced",
+		"with",
+	]
+
+	## Methods that call their first argument with the receiver's items, and
+	## the numbers of its parameters that are items (`reduce`'s accumulator
+	## is the first item when no start is given).
+	visited_parameters : Str, U64 -> Try(List(U64), [NotVisiting])
+	visited_parameters = |method, count| match method {
+		"forEach" => Ok([0])
+		"map" => Ok([0])
+		"filter" => Ok([0])
+		"some" => Ok([0])
+		"every" => Ok([0])
+		"find" => Ok([0])
+		"findIndex" => Ok([0])
+		"findLast" => Ok([0])
+		"findLastIndex" => Ok([0])
+		"flatMap" => Ok([0])
+		"sort" => Ok([0, 1])
+		"toSorted" => Ok([0, 1])
+		"reduce" if count > 1 => Ok([1])
+		"reduce" => Ok([0, 1])
+		"reduceRight" if count > 1 => Ok([1])
+		"reduceRight" => Ok([0, 1])
+		_ => Err(NotVisiting)
+	}
+
+	## Whether a type's values are never changed in place: a number, a
+	## string, a boolean or a bigint.
+	is_value : KavaOwnership.Typing -> Bool
+	is_value = |typing| match typing {
+		Typed(Number) => True
+		Typed(Whole32) => True
+		Typed(Whole64) => True
+		Typed(Text) => True
+		Typed(Boolean) => True
+		Typed(Big) => True
+		_ => False
+	}
+
+	## The type of what is reached in a value of type `typing`.
+	reached_shape : KavaOwnership.Typing, KavaOwnership.Reach -> KavaOwnership.Typing
+	reached_shape = |typing, reach| match (typing, reach) {
+		(Typed(Items(item)), Item) => Typed(item)
+		(Typed(Text), Item) => Typed(Text)
+		(Typed(Record(fields)), Field(key)) =>
+			match fields.find_first(|(field_name, _)| field_name == key) {
+				Ok((_, field)) => Typed(field)
+				Err(NotFound) => Untyped
+			}
+		_ => Untyped
+	}
+
+	## Whether a held value's items are all values, so a copy of it shares
+	## nothing that can change.
+	are_items_values : KavaOwnership.Typing -> Bool
+	are_items_values = |typing| match typing {
+		Typed(Items(item)) => KavaOwnership.is_value(Typed(item))
+		Typed(Record(fields)) => fields.all(|(_, field)| KavaOwnership.is_value(Typed(field)))
+		Typed(_) => True
+		Untyped => False
+	}
+
+	## The held variable an expression names, or reaches into.
+	held_of : Ast.Expression, KavaOwnership.Flow -> Try(KavaOwnership.Reached, [NotHeld])
+	held_of = |tree, flow| match tree {
+		Name(_, slot, _) =>
+			match KavaOwnership.variable_of(flow.walk, slot) {
+				Ok(variable) =>
+					match KavaOwnership.tracked_of(flow.path, variable) {
+						Ok(tracked) if tracked.mode != Plain => Ok({
+							root: tracked,
+							shape: tracked.shape,
+						})
+						_ => Err(NotHeld)
+					}
+				Err(Unplaced) => Err(NotHeld)
+			}
+		_ =>
+			match KavaOwnership.part_of(tree, flow) {
+				Ok(part) => Ok(part.reached)
+				Err(NotPart) => Err(NotHeld)
+			}
+	}
+
+	## What an expression reaches into a held variable for, when that is no
+	## value: the variable, and how.
+	part_of : Ast.Expression,
+	KavaOwnership.Flow -> Try(
+		{ reached : KavaOwnership.Reached, reach : KavaOwnership.Reach },
+		[NotPart],
+	)
+	part_of = |tree, flow| {
+		(object, reach) = match tree {
+			Index(inner, _, _) => (inner, Item)
+			OptionalIndex(inner, _, _) => (inner, Item)
+			Member(inner, key, _) if key != "length" and key != "size" => (inner, Field(key))
+			OptionalMember(inner, key, _) if key != "length" and key != "size" => (
+				inner,
+				Field(key),
+			)
+			Call(
+				Member(inner, method, _),
+				_,
+				_,
+			) if KavaOwnership.part_methods.contains(method) => {
+				(inner, Got(method))
+			}
+			_ => return Err(NotPart)
+		}
+		held = match KavaOwnership.held_of(object, flow) {
+			Ok(found) => found
+			Err(NotHeld) => return Err(NotPart)
+		}
+		shape = KavaOwnership.reached_shape(held.shape, reach)
+		if KavaOwnership.is_value(shape) {
+			Err(NotPart)
+		} else {
+			Ok({ reached: { root: held.root, shape: shape }, reach: reach })
+		}
+	}
+
+	## Why a use that would keep what it reached in a held variable is
+	## refused, with the fix.
+	part_kept : KavaOwnership.Tracked, KavaOwnership.Reach -> Str
+	part_kept = |root, reach| {
+		name = root.name
+		is_lent = root.mode == LentParameter
+		(what, take) = match reach {
+			Item => ("`${name}[...]`", "take it out (`${name}.take(i)`)")
+			Field(key) => ("`${name}.${key}`", "hand `${name}` over whole")
+			Got("get") => ("`${name}.get(...)`", "take it out (`${name}.take(k)`)")
+			Got(method) => ("`${name}.${method}(...)`", "take each item out (`${name}.take(...)`)")
+		}
+		kept = "and this use would keep it"
+		if is_lent {
+			"${what} is lent by `${name}`, which is lent, ${kept}: use it in place"
+		} else {
+			"${what} is lent by `${name}`, ${kept}: use it in place, or ${take}"
+		}
+	}
+
+	## Why a use that would keep a loop's or a callback's item is refused,
+	## with the fix.
+	item_kept : Str, Str -> Str
+	item_kept = |name, container| {
+		kept = "`${name}` is an item lent by `${container}`, and this use would keep it"
+		"${kept}: use it in place, or take it out of `${container}` (`${container}.take(...)`)"
+	}
+
+	## A spread walked: refused when it would copy a held container's items
+	## that aren't values.
+	spread_walked : {
+		code : Ast.Expression,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	spread_walked = |{ code, flow }| {
+		match KavaOwnership.held_of(code, flow) {
+			Ok(held) if !KavaOwnership.are_items_values(held.shape) => {
+				at = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }
+				name = held.root.name
+				copies = "`...${name}` copies `${name}`'s items into another value"
+				shares = "${copies}, which would share them"
+				fix = "hand `${name}` over whole, or take each item out (`${name}.take(...)`)"
+				return Err(KavaOwnership.fault_at(at, "${shares}: ${fix}"))
+			}
+			_ => {}
+		}
+		KavaOwnership.expression({ code, handling: Lent, flow })
+	}
+
+	## An expression walked, the value it gives in its handling: refused when
+	## it would keep what it reaches in a held variable.
 	expression : {
 		code : Ast.Expression,
 		handling : KavaOwnership.Handling,
 		flow : KavaOwnership.Flow,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
-	expression = |{ code, handling, flow }| match code {
-		Name(name, slot, at) => KavaOwnership.name_used({ name, slot, at, handling }, flow)
+	expression = |{ code, handling, flow }| {
+		keeps = handling == Kept or handling == Moved or handling == Handed
+		if keeps {
+			match KavaOwnership.part_of(code, flow) {
+				Ok(part) => {
+					at = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }
+					why = KavaOwnership.part_kept(part.reached.root, part.reach)
+					return Err(KavaOwnership.fault_at(at, why))
+				}
+				Err(NotPart) => {}
+			}
+		}
+		KavaOwnership.expression_walked({ code, handling, flow })
+	}
+
+	expression_walked : {
+		code : Ast.Expression,
+		handling : KavaOwnership.Handling,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	expression_walked = |{ code, handling, flow }| match code {
+		Name(name, slot, at) => {
+			# `o.k = own v` and `let t = own v` hand `v` over.
+			is_handed = handling == Moved and KavaOwnership.argument_hold(flow.walk, at) == Owned
+			given = if is_handed {
+				Handed
+			} else {
+				handling
+			}
+			KavaOwnership.name_used({ name, slot, at, handling: given }, flow)
+		}
 		Template(texts, parts) => {
 			part_handling = if texts.any(|text| !text.is_empty()) {
 				Lent
@@ -1539,29 +1976,36 @@ KavaOwnership :: [].{
 		ObjectLit(parts) => {
 			var $flow = flow
 			for part in parts {
+				match part {
+					Field({ key: "take", value: Function(definition) }) => {
+						reserved = "`take` is kava's: it moves an item out of a Map or an Array"
+						why = "${reserved}, so a method can't be named `take`: name it otherwise"
+						return Err(KavaOwnership.fault_at(definition.unbox().at, why))
+					}
+					_ => {}
+				}
 				$flow = match part {
 					Field(property) => KavaOwnership.expression({
 						code: property.value,
 						handling: Moved,
 						flow: $flow,
 					})?
-					Spread(spread, _) => KavaOwnership.expression({
-						code: spread,
-						handling: Lent,
-						flow: $flow,
-					})?
+					Spread(spread, _) => KavaOwnership.spread_walked({ code: spread, flow: $flow })?
 				}
 			}
 			Ok($flow)
 		}
 		Unary(_, operand, _) => KavaOwnership.expression({ code: operand, handling: Lent, flow })
 		Binary(Add, left, right, _) => {
-			left_handling = if KavaOwnership.is_lengthening(right) {
+			# A sum is never an object, so an item that isn't a value (an
+			# array, a record) is only read by it.
+			is_read = |operand| KavaOwnership.part_of(operand, flow).is_ok()
+			left_handling = if KavaOwnership.is_lengthening(right) or is_read(left) {
 				Lent
 			} else {
 				Kept
 			}
-			right_handling = if KavaOwnership.is_lengthening(left) {
+			right_handling = if KavaOwnership.is_lengthening(left) or is_read(right) {
 				Lent
 			} else {
 				Kept
@@ -1636,12 +2080,24 @@ KavaOwnership :: [].{
 			flow,
 		})
 		Call(callee, arguments, _) => KavaOwnership.call({ code: { callee, arguments }, flow })
+		OptionalCall(
+			Member(_, "take", at),
+			_,
+			_,
+		) => {
+			why = "a `take` is called with its arguments at once: write `m.take(k)`"
+			Err(KavaOwnership.fault_at(at, why))
+		}
 		OptionalCall(callee, arguments, _) => KavaOwnership.call({
 			code: { callee, arguments },
 			flow,
 		})
 		Chain(chain) => KavaOwnership.expression({ code: chain, handling, flow })
-		Function(definition) => KavaOwnership.function_made({ code: definition.unbox(), flow })
+		Function(definition) => KavaOwnership.function_made({
+			code: definition.unbox(),
+			flow,
+			lent_items: NoItems,
+		})
 		Destructure(pattern, given, _) => {
 			read = KavaOwnership.expression({ code: given, handling: Moved, flow })?
 			KavaOwnership.pattern_bound({ code: pattern, flow: read })
@@ -1673,11 +2129,7 @@ KavaOwnership :: [].{
 		for item in codes {
 			$flow = match item {
 				Single(tree) => KavaOwnership.expression({ code: tree, handling, flow: $flow })?
-				Spread(tree, _) => KavaOwnership.expression({
-					code: tree,
-					handling: Lent,
-					flow: $flow,
-				})?
+				Spread(tree, _) => KavaOwnership.spread_walked({ code: tree, flow: $flow })?
 			}
 		}
 		Ok($flow)
@@ -2023,16 +2475,42 @@ KavaOwnership :: [].{
 			_ => KavaOwnership.expression({ code: callee, handling: Lent, flow })?
 		}
 		is_log = KavaOwnership.is_console_log(callee)
-		var $flow = called
+		var $flow = KavaOwnership.take_met({ callee, flow: called })?
+		visiting = KavaOwnership.visiting_of({ callee, count: arguments.len() }, flow)
 		var $number = 0
 		for argument in arguments {
-			$flow = match argument {
-				Spread(tree, _) => KavaOwnership.expression({
+			$flow = match (argument, visiting) {
+				(Spread(tree, _), _) if is_log => KavaOwnership.expression({
 					code: tree,
 					handling: Lent,
 					flow: $flow,
 				})?
-				Single(tree) => {
+				(Spread(tree, _), _) => KavaOwnership.spread_walked({ code: tree, flow: $flow })?
+				(Single(Function(definition)), Visits(items)) if $number == 0 => {
+					KavaOwnership.function_made({
+						code: definition.unbox(),
+						flow: $flow,
+						lent_items: Items(items),
+					})?
+				}
+				(Single(tree), Visits(items)) if $number == 0 => {
+					method = match callee {
+						Member(_, named, _) => named
+						_ => "the method"
+					}
+					container = items.container
+					in_place = "its use of each item can be held"
+					callback = "`${container}.${method}`'s callback"
+					written = "${callback} must be written in place, so ${in_place}"
+					nowhere = { line: 0, column: 0 }
+					at = match KavaOwnership.first_place(tree) {
+						Ok(place) => place
+						Err(Unplaced) => KavaOwnership.first_place(callee) ?? nowhere
+					}
+					fix = "write `${container}.${method}((item) => ...)`"
+					return Err(KavaOwnership.fault_at(at, "${written}: ${fix}"))
+				}
+				(Single(tree), _) => {
 					place = match KavaOwnership.first_place(tree) {
 						Ok(at) => Ok(at)
 						Err(Unplaced) => Err(Unplaced)
@@ -2082,6 +2560,68 @@ KavaOwnership :: [].{
 			$number = $number + 1
 		}
 		Ok($flow)
+	}
+
+	## A call of `take`, kava's method that moves an item out of a Map or an
+	## Array: placed for the modes to write, and refused on a lent receiver,
+	## which it would change.
+	take_met : {
+		callee : Ast.Expression,
+		flow : KavaOwnership.Flow,
+	} -> Try(KavaOwnership.Flow, Lexer.Fault)
+	take_met = |{ callee, flow }| {
+		(object, at) = match callee {
+			Member(inner, "take", dot) => (inner, dot)
+			OptionalMember(inner, "take", dot) => (inner, dot)
+			_ => return Ok(flow)
+		}
+		match KavaOwnership.held_of(object, flow) {
+			Ok(held) if held.root.mode == LentParameter => {
+				name = held.root.name
+				lent = "`${name}` is lent, and `take` would change it"
+				place = KavaOwnership.first_place(object) ?? at
+				return Err(
+					KavaOwnership.fault_at(
+						place,
+						"${lent}: lend it for change instead (`inout ${name}`)",
+					),
+				)
+			}
+			_ => {}
+		}
+		gathered = flow.gathered
+		takes = gathered.takes.append(KavaOwnership.place_of(at))
+		Ok({ ..flow, gathered: { ..gathered, takes: takes } })
+	}
+
+	## Whether a call visits a held container's items with its first
+	## argument, a callback, and which of the callback's parameters are
+	## items.
+	visiting_of : { callee : Ast.Expression, count : U64 },
+	KavaOwnership.Flow -> [
+		Visits(
+			{
+				numbers : List(U64),
+				container : Str,
+				shape : KavaOwnership.Typing,
+			},
+		),
+		NoVisit,
+	]
+	visiting_of = |{ callee, count }, flow| match callee {
+		Member(object, method, _) =>
+			match (
+				KavaOwnership.held_of(object, flow),
+				KavaOwnership.visited_parameters(method, count),
+			) {
+				(Ok(held), Ok(numbers)) if !KavaOwnership.are_items_values(held.shape) => Visits({
+					numbers: numbers,
+					container: held.root.name,
+					shape: KavaOwnership.reached_shape(held.shape, Item),
+				})
+				_ => NoVisit
+			}
+		_ => NoVisit
 	}
 
 	is_name : Ast.Expression -> Bool

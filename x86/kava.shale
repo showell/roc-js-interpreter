@@ -41,6 +41,12 @@ const UNTRAPPED = {
   ["kava/tests/collections.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
 }
 
+-- The programs of kava/tests/ js-x86 refuses until it compiles kava's
+-- `take` (kava/roc/KavaChecks.roc's take_method), by why.
+const UNTAKEN = {
+  ["kava/tests/containers.kava"] = "js-x86: kava: `take` isn't compiled yet",
+}
+
 const board = {lines = {}, failed = 0}
 
 function say(ok, what)
@@ -85,7 +91,12 @@ function compiled_tests(exe, dir)
   for f in files do
     local got = compiled_transcript(exe, f, dir)
     local want = read(sub(f, 1, #f - 5) .. ".strip.out")
-    if has_key(UNTRAPPED, f) then
+    if has_key(UNTAKEN, f) then
+      if not contains(last_line(get(got, "refused", "")), UNTAKEN[f]) then
+        bad = bad + 1
+        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNTAKEN[f] .. "`")
+      end
+    elseif has_key(UNTRAPPED, f) then
       if not contains(last_line(get(got, "refused", "")), UNTRAPPED[f]) then
         bad = bad + 1
         print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNTRAPPED[f] .. "`")
@@ -104,7 +115,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(UNTRAPPED) .. " refused until its traps are compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(UNTRAPPED) .. " refused until its traps are compiled, " .. #keys(UNTAKEN) .. " until `take` is)")
   return nil
 end
 

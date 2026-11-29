@@ -1,0 +1,14 @@
+2 5 true
+1,2,9
+1,2,9 false 1
+6
+2 2,1
+2 1 z
+1 3
+a use after `= own` gave 1
+1 1 6
+k
+a take of a lent Map gave [ 1 ]
+a take of an object threw: kava: `take` moves an item out of a Map or an Array
+a take past the end gave undefined
+[exit 0]

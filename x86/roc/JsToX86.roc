@@ -107,7 +107,7 @@ read_of = |{ text, dialect }| {
 	match dialect {
 		Plain =>
 			match Parser.program_of(text, Core) {
-				Ok(tree) => Ok({ tree, found: { moves: [], appends: [] } })
+				Ok(tree) => Ok({ tree, found: { moves: [], appends: [], takes: [] } })
 				Err(fault) => Err(placed(fault))
 			}
 		Annotated =>
@@ -119,10 +119,15 @@ read_of = |{ text, dialect }| {
 			}) {
 				# An integer's trap isn't compiled yet, and compiled code must
 				# mean what checked mode means, so a program with one is refused.
+				# kava's `take` (KavaChecks.take_method) isn't compiled yet either.
 				Ok(read) =>
-					match KavaTyping.compile_refusal(read.typing) {
-						Ok({}) => Ok({ tree: read.tree, found: read.found })
-						Err(fault) => Err("kava: ${placed(fault)}")
+					match (KavaTyping.compile_refusal(read.typing), read.found.takes.first()) {
+						(Err(fault), _) => Err("kava: ${placed(fault)}")
+						(Ok({}), Ok(take)) => {
+							at = "(line ${take.line.to_str()}, column ${take.column.to_str()})"
+							Err("kava: `take` isn't compiled yet ${at}")
+						}
+						(Ok({}), Err(ListWasEmpty)) => Ok({ tree: read.tree, found: read.found })
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}

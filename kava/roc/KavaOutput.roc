@@ -46,14 +46,24 @@ KavaOutput :: [].{
 			additions: request.additions,
 		})?
 		reader = read.reader
-		stripped = applied_or_fault(
-			src,
-			List.concat(reader.strip_edits, KavaTyping.strip_edits(reader, read.typing)),
-		)?
+		takes = taken_edits(reader, read.found)?
+		strip_all = reader.strip_edits.concat(KavaTyping.strip_edits(reader, read.typing))
+		stripped_text = applied_or_fault(src, strip_all.concat(takes))?
+		# Strip mode writes kava's `take` after the program, where it is
+		# hoisted, only when the program calls it.
+		stripped = if takes.is_empty() {
+			stripped_text
+		} else if stripped_text.ends_with("\n") {
+			"${stripped_text}${KavaChecks.take_method}"
+		} else {
+			"${stripped_text}\n${KavaChecks.take_method}"
+		}
 		owned = owned_of(reader, read.found)
 		# Each trap's edits go first, so at one byte its call opens before any
 		# other edit there.
-		ordinary = List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))
+		live = KavaRules.live_reads(reader, owned.moved)
+		written = reader.checked_edits.concat(live)
+		ordinary = written.concat(takes)
 		checked_edits = List.concat(KavaTyping.checked_edits(reader, read.typing), ordinary)
 		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}"
 		match request.mode {
@@ -101,6 +111,39 @@ owned_of = |reader, found| {
 		reader.tokens.find_first_index(is_here) ?? crash placed
 	}
 	{ moved: found.moves.map(index_of), appended: found.appends.map(|made| index_of(made.name)) }
+}
+
+## Each `take` the ownership rules placed, by its `.` or `?.`, written as
+## kava's method: `m.take(k)` as `m[$kava_take()](k)`, `m?.take(k)` as
+## `m?.[$kava_take()](k)` (KavaChecks.take_method).
+taken_edits : KavaState.State, KavaOwnership.Found -> Try(List(Edits.Edit), Lexer.Fault)
+taken_edits = |reader, found| {
+	var $edits = []
+	for place in found.takes {
+		is_here = |token| token.line == place.line and token.column == place.column
+		placed = "KavaOutput.taken_edits: the rules place a `take` at its dot"
+		index = reader.tokens.find_first_index(is_here) ?? crash placed
+		dot = KavaState.token_at(reader, index)
+		opened = KavaState.token_at(reader, index + 2)
+		if opened.kind != Punct("(") {
+			return Err({
+				why: "a `take` with no `(` after it, a fault of kava's own",
+				line: dot.line,
+				column: dot.column,
+			})
+		}
+		start = if dot.kind == Punct("?.") {
+			KavaState.token_at(reader, index + 1).start
+		} else {
+			dot.start
+		}
+		$edits = $edits.append({
+			start: start,
+			end: opened.end,
+			text: "[$kava_take()](",
+		})
+	}
+	Ok($edits)
 }
 
 applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)

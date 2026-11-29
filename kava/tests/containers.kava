@@ -1,0 +1,75 @@
+// Deep ownership: owned values handed into an owned Map, Array and record,
+// read in place while they are there (lent), and moved out with `take`,
+// kava's method on a Map and an Array. Items that are values (a `number[]`'s,
+// a string's) are shared freely; a loop's and a callback's items over an
+// owned container are lent to them.
+function attempt(what, run) {
+  try {
+    console.log(what, "gave", run());
+  } catch (e) {
+    console.log(what, "threw:", e.message);
+  }
+}
+
+function longest(lent rows) {
+  let best = 0;
+  for (const row of rows) {
+    if (row.length > best) best = row.length;
+  }
+  return best;
+}
+
+function drain(inout queue) {
+  const head = queue.take(0);
+  return head.length;
+}
+
+function peek(m) {
+  return m.take("a");
+}
+
+own const shelves = new Map();
+own let a = [1, 2];
+own let b = [3, 4, 5];
+shelves.set("a", own a);
+shelves.set("b", own b);
+console.log(shelves.get("a").length, shelves.get("b")[2], shelves.has("a"));
+shelves.get("a").push(9);
+console.log(shelves.get("a").join(","));
+const taken = shelves.take("a");
+console.log(taken.join(","), shelves.has("a"), shelves.size);
+own let c = [7];
+shelves.set("c", own c);
+let total = 0;
+for (const [key, row] of shelves) total += row.length + key.length;
+console.log(total);
+
+own const queue = [];
+own let first = ["x", "y"];
+own let second = ["z"];
+queue.push(own first);
+queue.push(own second);
+console.log(longest(lent queue), queue.map((row) => row.length).join(","));
+console.log(drain(inout queue), queue.length, queue[0].join(""));
+
+own const box = { items: [1, 2, 3], label: "box" };
+let more = [4];
+box.items = own more;
+console.log(box.items.length, box.label.length);
+attempt("a use after `= own`", () => more.length);
+
+own const point: { x: number, y: number } = { x: 1, y: 2 };
+const px = point.x;
+own const counts: number[] = [3, 1, 2];
+const smallest = counts[1];
+let sum = 0;
+for (const n of counts) sum += n;
+console.log(px, smallest, sum);
+
+own let word = "kava";
+const letter = word[0];
+console.log(letter);
+
+attempt("a take of a lent Map", () => peek(lent new Map([["a", [1]]])));
+attempt("a take of an object", () => ({ k: 1 }).take("k"));
+attempt("a take past the end", () => [1].take(3));

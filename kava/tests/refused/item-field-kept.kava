@@ -1,0 +1,4 @@
+// refused: `o.items` is lent by `o`, and this use would keep it: use it in place, or hand `o` over whole (line 3, column 10)
+own const o = { items: [1] };
+let ys = o.items;
+console.log(ys);

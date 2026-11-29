@@ -1,0 +1,4 @@
+// refused: `xs.find(...)` is lent by `xs`, and this use would keep it: use it in place, or take each item out (`xs.take(...)`) (line 3, column 15)
+own const xs = [[1], [2]];
+const found = xs.find((x) => x.length > 1);
+console.log(found);

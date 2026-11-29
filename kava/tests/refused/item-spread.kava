@@ -1,0 +1,4 @@
+// refused: `...rows` copies `rows`'s items into another value, which would share them: hand `rows` over whole, or take each item out (`rows.take(...)`) (line 3, column 18)
+own const rows = [[1], [2]];
+const copy = [...rows];
+console.log(copy);
