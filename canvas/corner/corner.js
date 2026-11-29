@@ -26,7 +26,7 @@ function story() {
 		loop: 9.6, // the story's last time; the live play is cut before it
 		kick_at: 1.2, // the taker's boot meets the ball at the flag
 		header_at: 2.55, // the scorer's forehead meets it; his jump is timed to this
-		goal_at: 2.85, // the ball is over the line, in the net: it snaps off his head
+		goal_at: 2.9, // the ball is over the line, in the net: it snaps off his head
 		celebrate_at: 3.15,
 		// The beat after the ball goes in: nobody can believe it. Every player
 		// stands frozen where he was for `freeze` seconds (the camera holds
@@ -76,6 +76,9 @@ function story() {
 		// The analyst's pen, in the first replay: the scorer's run since
 		// `from` drawn on the grass behind him, rings under him and his marker.
 		pen: { shot: "far_side", from: 0.9, who: "scorer", lost: "marker" },
+		// In that replay, once the ball is off his head, a strap gives the
+		// header's speed at a real pace, measured from the play itself.
+		speed_strap: { shot: "far_side", after: 0.05 },
 		// Each replay runs from `from` to the moment the ball is in the net,
 		// `slow` times slower: first from the far side, the ball coming at us,
 		// then from behind the net. It lingers `linger` seconds of the story
@@ -755,6 +758,11 @@ function overlay(t) {
 	var R = S.straps;
 	var minute = function (at) { var m = Math.floor((B.clock[0] * 60 + B.clock[1] + Math.floor(at - S.start)) / 60) + 1; return "90+" + (m - 90) + "'"; };
 	var strap = { title: "", line: "", alpha: 0 };
+	var SP = S.speed_strap;
+	if (tl.replay && tl.shot === SP.shot && tl.story >= S.header_at + SP.after) {
+		var off = crew_window(tl.story, { from: S.header_at + SP.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
+		strap = { title: "HEADER", line: header_speed() + " km/h", alpha: off };
+	}
 	if (!tl.replay) {
 		var pt = player_time(tl.story);
 		var corner = crew_window(pt, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
@@ -776,6 +784,17 @@ function overlay(t) {
 		stinger: u,
 		stinger_word: u < 0 ? 0 : crew_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }),
 	};
+}
+
+// The header's speed in km/h, at a real pace: from the forehead to where
+// the ball crosses the line, over the time it takes before the flight is
+// slowed for the broadcast.
+function header_speed() {
+	var S = PLAY;
+	var crossing = ball_at(S.goal_at);
+	var metres = vec3_length(vec3_sub(crossing, S.contact));
+	var seconds = (S.goal_at - S.header_at) / S.flight_stretch;
+	return Math.round(metres / seconds * 3.6);
 }
 
 // How far through a stinger the broadcast is at `wall` seconds into its

@@ -190,8 +190,16 @@ check("the director's walk-up: " + S.director.map((d) => d[1]).join(", "), shots
 const corner_strap = core.overlay(wall((S.straps.corner[0] + S.straps.corner[1]) / 2)).strap;
 const goal_strap = core.overlay(wall(S.goal_off + S.announce.fade + S.straps.goal_after + 1)).strap;
 let strap_in_replay = 0;
-for (let t = S.live_length; t < S.cycle; t += 0.1) if (core.overlay(t).strap.alpha > 0) strap_in_replay++;
-check("the lower-thirds: the corner, then the scorer once GOAL is gone, none in the replays", corner_strap.title === "CORNER" && goal_strap.title === "GOAL" && core.banner(wall(S.goal_off + S.announce.fade + S.straps.goal_after)).text === "" && strap_in_replay === 0,
+let speed_seen = "";
+for (let t = S.live_length; t < S.cycle; t += 0.1) {
+	const o = core.overlay(t);
+	const tl = core.timeline(t);
+	if (o.strap.alpha > 0 && !(o.strap.title === "HEADER" && tl.shot === S.speed_strap.shot && tl.story > S.header_at)) strap_in_replay++;
+	if (o.strap.title === "HEADER") speed_seen = o.strap.line;
+}
+const kmh = Number(speed_seen.split(" ")[0]);
+check("the far-side replay gives the header's speed, after the contact, in a believable range", kmh > 50 && kmh < 100, speed_seen);
+check("the lower-thirds: the corner, then the scorer once GOAL is gone, only the header's speed in the replays", corner_strap.title === "CORNER" && goal_strap.title === "GOAL" && core.banner(wall(S.goal_off + S.announce.fade + S.straps.goal_after)).text === "" && strap_in_replay === 0,
 	goal_strap.line);
 check("GOAL has gone, and the picture breathed, before the cut to the fans and the stinger", core.banner(wall(S.crowd_at)).text === "" && S.crowd_at - S.goal_off - S.announce.fade >= 1 && S.cut_at - S.crowd_at >= 2,
 	"GOAL off at " + wall(S.goal_off).toFixed(2) + " s, the fans at " + wall(S.crowd_at).toFixed(2) + " s, the stinger at " + (S.live_length - S.stinger / 2).toFixed(2) + " s");
