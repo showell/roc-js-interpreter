@@ -104,7 +104,7 @@ A function with a typed parameter is called only by its name. Taking it as a val
 
 ### 2.6 Arrays and records
 
-`T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms.
+`T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms. A conditional `c ? a : b` gives each side the type of its place, so a fresh `[]` or record on either side fits it as it would standing alone (`kava/tests/conditional.kava`); queens.kava's `focus >= 0 ? e.before.slice(0, focus) : []` motivated it (`canvas/queens/queens.kava`).
 
 | Use | Rule | Test |
 |---|---|---|

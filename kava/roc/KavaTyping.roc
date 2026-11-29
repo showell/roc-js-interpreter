@@ -1862,8 +1862,11 @@ KavaTyping :: [].{
 		}
 		Conditional(test, yes, no) => {
 			tested = KavaTyping.free_type(walk, test).0
-			(after_yes, yes_known) = KavaTyping.free_type(tested, yes)
-			(after_no, no_known) = KavaTyping.free_type(after_yes, no)
+			# Each side is given the place's type, so a fresh `[]` or record
+			# there fits it, as it would standing alone (queens.kava's
+			# `focus >= 0 ? e.before.slice(0, focus) : []`).
+			(after_yes, yes_known) = KavaTyping.expression(tested, { code: yes, want })
+			(after_no, no_known) = KavaTyping.expression(after_yes, { code: no, want })
 			KavaTyping.either(
 				after_no,
 				{

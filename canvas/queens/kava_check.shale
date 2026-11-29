@@ -1,0 +1,69 @@
+-- budget: steps=200000000 arena_bytes=1000000000
+-- canvas/queens/kava_check.shale: queens.kava, the typed KavaScript port of
+-- queens.js's core, held to it. From the repository's root:
+--
+--   shale canvas/queens/kava_check.shale
+--
+-- kava writes queens.kava in checked and strip modes (so it passes every
+-- static rule, the type rules among them), node runs each, and each must
+-- print exactly what canvas/queens/kava_oracle.mjs prints running queens.js
+-- under node: at 22 values of t (the intro, the slow search, the warm ramp,
+-- the first solution's victory lap, the run back at speed 1, the fast
+-- phase's snap, the final beat and the loop past it), every polygon of
+-- frame(t, 960, 600) and frame(t, 400, 800), a line each, then hud(t),
+-- strip(t) and ledger(t) written out field by field. No type's guard or
+-- trap may fire in the checked run. The port's header says where the types
+-- made it differ.
+
+const WHO = "canvas/queens/kava_check.shale"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_NODE = "kava: node is KavaScript's oracle"
+const PORT = "canvas/queens/queens.kava"
+
+function node_transcript(path)
+  local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 8000000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" then return r.out .. "[ended: " .. r.ended .. "]\n" end
+  return r.out .. "[exit " .. r.code .. "]\n"
+end
+
+-- The first line two transcripts differ at, cut to a screen.
+function first_difference(want, got)
+  local a = lines(want)
+  local b = lines(got)
+  local i = 1
+  while i <= #a or i <= #b do
+    local x = get(a, i, "<none>")
+    local y = get(b, i, "<none>")
+    if x ~= y then return "line " .. i .. ":\n  queens.js:   " .. sub(x, 1, 300) .. "\n  queens.kava: " .. sub(y, 1, 300) end
+    i = i + 1
+  end
+  return "the same lines"
+end
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local out_dir = "build:roc-js-interpreter/gen/queens-kava/" .. basename(real("."))
+  mkdir(out_dir)
+  local want = node_transcript("canvas/queens/kava_oracle.mjs")
+  local wrong = 0
+  for mode in {"checked", "strip"} do
+    local r = run({exe, mode, basename(PORT), read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
+    local js = out_dir .. "/queens." .. mode .. ".js"
+    replace(js, r.out)
+    local got = node_transcript(js)
+    if mode == "checked" and contains(got, "kava: ") then
+      print("FAIL checked: a guard or trap fired: " .. first_difference(want, got))
+      wrong = wrong + 1
+    elseif got ~= want then
+      print("FAIL " .. mode .. ": " .. first_difference(want, got))
+      wrong = wrong + 1
+    else
+      print("PASS " .. mode .. " (" .. #lines(got) .. " lines)")
+    end
+  end
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
+  print("canvas/queens/kava_check: queens.kava, checked and strip, prints under node what queens.js prints: every polygon, the hud, the strip and the ledger at 22 values of t")
+end
+
+main()
