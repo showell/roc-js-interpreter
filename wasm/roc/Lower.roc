@@ -471,7 +471,14 @@ program_module : Facts.Analysis,
 	top_scope : U64,
 } -> Try(Wasm.Module, Str)
 program_module = |analysis, given| {
-	{ code_types, whole_locals, traps, operations, exports, top_scope } = given
+	{
+		code_types,
+		whole_locals,
+		traps,
+		operations,
+		exports,
+		top_scope,
+	} = given
 	program = analysis.program
 	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
