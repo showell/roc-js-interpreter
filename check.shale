@@ -173,8 +173,10 @@ end
 
 -- One tier script's run: its lines other than PASS ones printed, and its
 -- verdict a line here. `limit_ms` is its time limit, ten minutes unless
--- given.
-function script_check(script, what, args?, limit_ms?)
+-- given. `summary`, when given, is the prefix of the script's summary line:
+-- the last line starting with it is the one shown, wherever Shale's `──`
+-- lines fall (a `── budgets from the script's header` line comes first).
+function script_check(script, what, args?, limit_ms?, summary?)
   local argv = {"shale", "--root", ".", script}
   if args ~= nil then
     for a in args do push(argv, a) end
@@ -191,7 +193,8 @@ function script_check(script, what, args?, limit_ms?)
   local reports = false
   for l in lines(trim(r.out)) do
     if starts_with(l, "──") then reports = true end
-    if not reports and trim(l) ~= "" and not starts_with(l, "…") then said = ": " .. l end
+    if summary == nil and not reports and trim(l) ~= "" and not starts_with(l, "…") then said = ": " .. l end
+    if summary ~= nil and starts_with(l, summary) then said = ": " .. l end
   end
   say(r.code == 0, script .. ", " .. what .. said)
   return nil
@@ -305,7 +308,7 @@ if COUNTS then
 else
   local held = heavy_lock("check.shale")
   if SCALING then
-    script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000)
+    script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000, "kava compile scaling: ")
   elseif JS then
     js_tier()
   else
