@@ -27,7 +27,9 @@
 --     shared build cache's prune to never removing a build in use, and
 --     x86/heavy_lock_test.shale, which holds the heavy tiers' box-wide lock
 --     to waiting, taking a stale lock over and letting a run under its
---     holder go on;
+--     holder go on, and x86/timing_rules_test.shale, which holds a
+--     timing's rules (the box's health bounds, the interleaved order, the
+--     spread and the contestants' manifest) to planted numbers;
 --   - js/oracle.shale, which grades the bytecode VM against node on every
 --     program in js/tests/, and js/canvas.shale, which holds each canvas
 --     sample in js/canvas/ to its golden log of effects;
@@ -205,6 +207,7 @@ function all()
   script_check("tools/machine_size.shale", "the VM's machine held to its size inline")
   script_check("tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
   script_check("x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
+  script_check("x86/timing_rules_test.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
   script_check("wasm/hello.shale", "the WebAssembly writer's expects and its hello module, run under node")
   script_check("wasm/fibonacci_remainder.shale", "the WebAssembly writer's numeric module, run under node and held to the same JavaScript")
   script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
