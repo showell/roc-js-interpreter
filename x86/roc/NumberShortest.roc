@@ -4,7 +4,7 @@
 ## that read back as the same number, the closest of them to it, with an
 ## exponent only below 1e-6 or from 1e21 up.
 ##
-## **It is the interpreter's rule, ported.** js/roc/NumberText.roc takes the
+## **It follows the interpreter's rule.** js/roc/NumberText.roc takes the
 ## shortest digits from Roc's `F64.to_str` (Ryu) and places the decimal point
 ## and the exponent by ECMAScript's four cases; this routine places them by
 ## the same four cases, and finds the same digits by Burger and Dybvig's
@@ -132,13 +132,18 @@ compare_label = "runtime_shortest_compare"
 place : X86.Register, I64 -> Assembly.Statement
 place = |reg, at| Emit.lea(reg, Emit.mem(Rsp, at))
 
-## The big integer at `at` times the constant `factor`.
-times_constant : I64, I64 -> List(Assembly.Statement)
-times_constant = |at, factor| [
+## The big integer at `at` times 10.
+times_ten_items : I64 -> List(Assembly.Statement)
+times_ten_items = |at| [
 	place(Rdi, at),
-	Emit.imm(Rsi, factor),
+	Emit.imm(Rsi, 10),
 	Emit.call(times_label),
 ]
+
+## `[base + rcx + displacement]`: a limb of the big integer at `base`, `rcx`
+## its place in bytes.
+limb_place : X86.Register, I64 -> X86.Mem
+limb_place = |base, displacement| Emit.mem_index({ base, index: Rcx, displacement })
 
 ## The byte `value` written at `rdi`, which moves past it.
 byte_items : I64 -> List(Assembly.Statement)
@@ -172,14 +177,21 @@ high_items = [
 digit_items : List(Assembly.Statement)
 digit_items = [
 	Emit.lea(Rdx, Emit.mem(R11, 48)),
-	Emit.byte_store(Emit.mem_index({ base: Rsp, index: R10, displacement: digits_at }), Dl),
+	Emit.byte_store(
+		Emit.mem_index({
+			base: Rsp,
+			index: R10,
+			displacement: digits_at,
+		}),
+		Dl,
+	),
 	Emit.plus_imm(R10, 1),
 ]
 
-## The number taken apart, its big integers set and scaled, and its digits
-## made into the frame's digits, their count in `r10`.
-main_items : List(Assembly.Statement)
-main_items = [
+## The number taken apart and its big integers set and scaled, up to the
+## raising of `k`.
+start_items : List(Assembly.Statement)
+start_items = [
 	Emit.mark(NumberShortest.label),
 	Emit.minus_imm(Rsp, frame_size),
 	Emit.mov(Rcx, Rax),
@@ -215,14 +227,21 @@ main_items = [
 	Emit.store(Emit.mem(Rsp, unequal_at), R9),
 	Emit.mov(R8, Rcx),
 	Emit.bit_and_imm(R8, 1),
-	Instruction(AluImm({ operation: Xor, to: R8, value: 1 })),
-	Emit.store(Emit.mem(Rsp, even_at), R8),
+	Emit.imm(R9, 1),
+	Emit.minus(R9, R8),
+	Emit.store(Emit.mem(Rsp, even_at), R9),
 	# k's estimate: floor((e + floor(log2 f)) * 78913 / 2^18).
 	Instruction(Bsr({ to: Rax, from: Rcx })),
 	Emit.plus(Rax, Rdx),
 	Emit.imm(R8, 78913),
 	Instruction(Imul({ to: Rax, from: R8 })),
-	Instruction(Shift({ operation: Sar, reg: Rax, count: 18 })),
+	Instruction(
+		Shift({
+			operation: Sar,
+			reg: Rax,
+			count: 18,
+		}),
+	),
 	Emit.store(Emit.mem(Rsp, point_at), Rax),
 	# r10 is e when it is at least 0, else 0; r11 is -e when it is below
 	# 0, else 0.
@@ -283,92 +302,86 @@ main_items = [
 	# k raised while r + m+ reaches s: the estimate is never too high.
 	Emit.mark("runtime_shortest_fixup"),
 ]
-	.concat(high_items)
-	.concat(
-		[
-			Emit.cmp_imm(Rax, 0),
-			Emit.jcc(Le, "runtime_shortest_fixed"),
-		],
-	)
-	.concat(times_constant(s_at, 10))
-	.concat(
-		[
-			Emit.load(Rax, Emit.mem(Rsp, point_at)),
-			Emit.plus_imm(Rax, 1),
-			Emit.store(Emit.mem(Rsp, point_at), Rax),
-			Emit.jmp("runtime_shortest_fixup"),
-			Emit.mark("runtime_shortest_fixed"),
-			Emit.zero(R10),
-			Emit.mark("runtime_shortest_next"),
-		],
-	)
-	.concat(times_constant(r_at, 10))
-	.concat(times_constant(plus_at, 10))
-	.concat(times_constant(minus_at, 10))
-	.concat(
-		[
-			# The digit in r11: s taken from r while r reaches it.
-			Emit.zero(R11),
-			Emit.mark("runtime_shortest_divide"),
-			place(Rdi, r_at),
-			place(Rsi, s_at),
-			Emit.call(compare_label),
-			Emit.cmp_imm(Rax, 0),
-			Emit.jcc(L, "runtime_shortest_divided"),
-			place(Rdi, r_at),
-			place(Rsi, s_at),
-			Emit.call(subtract_label),
-			Emit.plus_imm(R11, 1),
-			Emit.jmp("runtime_shortest_divide"),
-			Emit.mark("runtime_shortest_divided"),
-			# The low end (tc1) is reached when the compare of r with m-,
-			# less 1 when the ends are in, is below 0.
-			place(Rdi, r_at),
-			place(Rsi, minus_at),
-			Emit.call(compare_label),
-			Emit.load(R8, Emit.mem(Rsp, even_at)),
-			Emit.minus(Rax, R8),
-			Emit.store(Emit.mem(Rsp, low_at), Rax),
-		],
-	)
-	.concat(high_items)
-	.concat(
-		[
-			Emit.load(Rcx, Emit.mem(Rsp, low_at)),
-			Emit.cmp_imm(Rcx, 0),
-			Emit.jcc(L, "runtime_shortest_low"),
-			Emit.cmp_imm(Rax, 0),
-			Emit.jcc(G, "runtime_shortest_up"),
-		],
-	)
-	.concat(digit_items)
-	.concat(
-		[
-			Emit.jmp("runtime_shortest_next"),
-			Emit.mark("runtime_shortest_low"),
-			Emit.cmp_imm(Rax, 0),
-			Emit.jcc(Le, "runtime_shortest_down"),
-			# Both ends: the closer digit, by 2r against s; a tie to the even
-			# digit.
-			place(Rdi, sum_at),
-			place(Rsi, r_at),
-			place(Rdx, r_at),
-			Emit.call(sum_label),
-			place(Rdi, sum_at),
-			place(Rsi, s_at),
-			Emit.call(compare_label),
-			Emit.cmp_imm(Rax, 0),
-			Emit.jcc(L, "runtime_shortest_down"),
-			Emit.jcc(G, "runtime_shortest_up"),
-			Emit.mov(Rax, R11),
-			Emit.bit_and_imm(Rax, 1),
-			Emit.jcc(E, "runtime_shortest_down"),
-			Emit.mark("runtime_shortest_up"),
-			Emit.plus_imm(R11, 1),
-			Emit.mark("runtime_shortest_down"),
-		],
-	)
-	.concat(digit_items)
+
+## The number's digits made into the frame's digits, their count in `r10`.
+main_items : List(Assembly.Statement)
+main_items = [
+	start_items,
+	high_items,
+	[Emit.cmp_imm(Rax, 0), Emit.jcc(Le, "runtime_shortest_fixed")],
+	times_ten_items(s_at),
+	[
+		Emit.load(Rax, Emit.mem(Rsp, point_at)),
+		Emit.plus_imm(Rax, 1),
+		Emit.store(Emit.mem(Rsp, point_at), Rax),
+		Emit.jmp("runtime_shortest_fixup"),
+		Emit.mark("runtime_shortest_fixed"),
+		Emit.zero(R10),
+		Emit.mark("runtime_shortest_next"),
+	],
+	times_ten_items(r_at),
+	times_ten_items(plus_at),
+	times_ten_items(minus_at),
+	[
+		# The digit in r11: s taken from r while r reaches it.
+		Emit.zero(R11),
+		Emit.mark("runtime_shortest_divide"),
+		place(Rdi, r_at),
+		place(Rsi, s_at),
+		Emit.call(compare_label),
+		Emit.cmp_imm(Rax, 0),
+		Emit.jcc(L, "runtime_shortest_divided"),
+		place(Rdi, r_at),
+		place(Rsi, s_at),
+		Emit.call(subtract_label),
+		Emit.plus_imm(R11, 1),
+		Emit.jmp("runtime_shortest_divide"),
+		Emit.mark("runtime_shortest_divided"),
+		# The low end (tc1) is reached when the compare of r with m-, less
+		# 1 when the ends are in, is below 0.
+		place(Rdi, r_at),
+		place(Rsi, minus_at),
+		Emit.call(compare_label),
+		Emit.load(R8, Emit.mem(Rsp, even_at)),
+		Emit.minus(Rax, R8),
+		Emit.store(Emit.mem(Rsp, low_at), Rax),
+	],
+	high_items,
+	[
+		Emit.load(Rcx, Emit.mem(Rsp, low_at)),
+		Emit.cmp_imm(Rcx, 0),
+		Emit.jcc(L, "runtime_shortest_low"),
+		Emit.cmp_imm(Rax, 0),
+		Emit.jcc(G, "runtime_shortest_up"),
+	],
+	digit_items,
+	[
+		Emit.jmp("runtime_shortest_next"),
+		Emit.mark("runtime_shortest_low"),
+		Emit.cmp_imm(Rax, 0),
+		Emit.jcc(Le, "runtime_shortest_down"),
+		# Both ends: the closer digit, by 2r against s; a tie to the even
+		# digit.
+		place(Rdi, sum_at),
+		place(Rsi, r_at),
+		place(Rdx, r_at),
+		Emit.call(sum_label),
+		place(Rdi, sum_at),
+		place(Rsi, s_at),
+		Emit.call(compare_label),
+		Emit.cmp_imm(Rax, 0),
+		Emit.jcc(L, "runtime_shortest_down"),
+		Emit.jcc(G, "runtime_shortest_up"),
+		Emit.mov(Rax, R11),
+		Emit.bit_and_imm(Rax, 1),
+		Emit.jcc(E, "runtime_shortest_down"),
+		Emit.mark("runtime_shortest_up"),
+		Emit.plus_imm(R11, 1),
+		Emit.mark("runtime_shortest_down"),
+	],
+	digit_items,
+]
+	.join()
 
 ## `rcx` zeros written at `rdi`, which moves past them.
 zeros_items : Str -> List(Assembly.Statement)
@@ -376,155 +389,151 @@ zeros_items = |name| {
 	start = "runtime_shortest_zeros_${name}"
 	done = "runtime_shortest_zeros_${name}_done"
 	[
-		Emit.mark(start),
-		Emit.test(Rcx, Rcx),
-		Emit.jcc(E, done),
+		[
+			Emit.mark(start),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, done),
+		],
+		byte_items(48),
+		[
+			Emit.minus_imm(Rcx, 1),
+			Emit.jmp(start),
+			Emit.mark(done),
+		],
 	]
-		.concat(byte_items(48))
-		.concat(
-			[
-				Emit.minus_imm(Rcx, 1),
-				Emit.jmp(start),
-				Emit.mark(done),
-			],
-		)
+		.join()
 }
 
 ## The digits (`r10` of them) and the point `k` laid out as ECMAScript's
 ## Number::toString lays them out, js/roc/NumberText.roc's four cases in
 ## its order, then copied to a string on the heap.
 layout_items : List(Assembly.Statement)
-layout_items =
+layout_items = [
 	[
 		place(Rdi, text_at),
 		Emit.load(Rax, Emit.mem(Rsp, sign_at)),
 		Emit.test(Rax, Rax),
 		Emit.jcc(E, "runtime_shortest_unsigned"),
-	]
-		.concat(byte_items(45))
-		.concat(
-			[
-				Emit.mark("runtime_shortest_unsigned"),
-				Emit.load(R11, Emit.mem(Rsp, point_at)),
-				Emit.cmp_imm(R11, 21),
-				Emit.jcc(G, "runtime_shortest_exponent"),
-				Emit.cmp(R11, R10),
-				Emit.jcc(L, "runtime_shortest_inner"),
-				# The digits, then k - n zeros.
-				place(Rsi, digits_at),
-				Emit.mov(Rcx, R10),
-				copy,
-				Emit.mov(Rcx, R11),
-				Emit.minus(Rcx, R10),
-			],
-		)
-		.concat(zeros_items("whole"))
-		.concat(
-			[
-				Emit.jmp("runtime_shortest_made"),
-				Emit.mark("runtime_shortest_inner"),
-				Emit.cmp_imm(R11, 0),
-				Emit.jcc(Le, "runtime_shortest_small"),
-				# k digits, the point, the rest.
-				place(Rsi, digits_at),
-				Emit.mov(Rcx, R11),
-				copy,
-			],
-		)
-		.concat(byte_items(46))
-		.concat(
-			[
-				Emit.mov(Rcx, R10),
-				Emit.minus(Rcx, R11),
-				copy,
-				Emit.jmp("runtime_shortest_made"),
-				Emit.mark("runtime_shortest_small"),
-				Emit.cmp_imm(R11, -6),
-				Emit.jcc(Le, "runtime_shortest_exponent"),
-			],
-		)
-		.concat(byte_items(48))
-		.concat(byte_items(46))
-		.concat([Emit.mov(Rcx, R11), Instruction(Neg(Rcx))])
-		.concat(zeros_items("small"))
-		.concat(
-			[
-				place(Rsi, digits_at),
-				Emit.mov(Rcx, R10),
-				copy,
-				Emit.jmp("runtime_shortest_made"),
-				# The first digit, the point and the rest when there are
-				# more, `e`, the exponent's sign and its digits.
-				Emit.mark("runtime_shortest_exponent"),
-				place(Rsi, digits_at),
-				Emit.imm(Rcx, 1),
-				copy,
-				Emit.cmp_imm(R10, 1),
-				Emit.jcc(E, "runtime_shortest_one_digit"),
-			],
-		)
-		.concat(byte_items(46))
-		.concat(
-			[
-				Emit.mov(Rcx, R10),
-				Emit.minus_imm(Rcx, 1),
-				copy,
-				Emit.mark("runtime_shortest_one_digit"),
-			],
-		)
-		.concat(byte_items(101))
-		.concat(
-			[
-				Emit.mov(Rax, R11),
-				Emit.minus_imm(Rax, 1),
-				Emit.imm(Rcx, 43),
-				Emit.test(Rax, Rax),
-				Emit.jcc(Ns, "runtime_shortest_exponent_sign"),
-				Emit.imm(Rcx, 45),
-				Instruction(Neg(Rax)),
-				Emit.mark("runtime_shortest_exponent_sign"),
-				Emit.byte_store(Emit.mem(Rdi, 0), Cl),
-				Emit.plus_imm(Rdi, 1),
-				Emit.imm(R8, 10),
-				Emit.cmp_imm(Rax, 100),
-				Emit.jcc(B, "runtime_shortest_below_hundred"),
-				Emit.zero(Rdx),
-				Emit.imm(R9, 100),
-				Instruction(Div(R9)),
-				Emit.plus_imm(Rax, 48),
-				Emit.byte_store(Emit.mem(Rdi, 0), Al),
-				Emit.plus_imm(Rdi, 1),
-				Emit.mov(Rax, Rdx),
-				Emit.jmp("runtime_shortest_tens"),
-				Emit.mark("runtime_shortest_below_hundred"),
-				Emit.cmp_imm(Rax, 10),
-				Emit.jcc(B, "runtime_shortest_ones"),
-				Emit.mark("runtime_shortest_tens"),
-				Emit.zero(Rdx),
-				Instruction(Div(R8)),
-				Emit.plus_imm(Rax, 48),
-				Emit.byte_store(Emit.mem(Rdi, 0), Al),
-				Emit.plus_imm(Rdi, 1),
-				Emit.mov(Rax, Rdx),
-				Emit.mark("runtime_shortest_ones"),
-				Emit.plus_imm(Rax, 48),
-				Emit.byte_store(Emit.mem(Rdi, 0), Al),
-				Emit.plus_imm(Rdi, 1),
-				# The text copied to a string on the heap.
-				Emit.mark("runtime_shortest_made"),
-				place(Rsi, text_at),
-				Emit.mov(Rdx, Rdi),
-				Emit.minus(Rdx, Rsi),
-				Emit.lea(Rdi, Emit.mem(Rdx, 8)),
-				Emit.call(Heap.allocate(String)),
-				Emit.store(Emit.mem(Rax, 0), Rdx),
-				Emit.lea(Rdi, Emit.mem(Rax, 8)),
-				Emit.mov(Rcx, Rdx),
-				copy,
-				Emit.plus_imm(Rsp, frame_size),
-				Emit.ret,
-			],
-		)
+	],
+	byte_items(45),
+	[
+		Emit.mark("runtime_shortest_unsigned"),
+		Emit.load(R11, Emit.mem(Rsp, point_at)),
+		Emit.cmp_imm(R11, 21),
+		Emit.jcc(G, "runtime_shortest_exponent"),
+		Emit.cmp(R11, R10),
+		Emit.jcc(L, "runtime_shortest_inner"),
+		# The digits, then k - n zeros.
+		place(Rsi, digits_at),
+		Emit.mov(Rcx, R10),
+		copy,
+		Emit.mov(Rcx, R11),
+		Emit.minus(Rcx, R10),
+	],
+	zeros_items("whole"),
+	[
+		Emit.jmp("runtime_shortest_made"),
+		Emit.mark("runtime_shortest_inner"),
+		Emit.cmp_imm(R11, 0),
+		Emit.jcc(Le, "runtime_shortest_small"),
+		# k digits, the point, the rest.
+		place(Rsi, digits_at),
+		Emit.mov(Rcx, R11),
+		copy,
+	],
+	byte_items(46),
+	[
+		Emit.mov(Rcx, R10),
+		Emit.minus(Rcx, R11),
+		copy,
+		Emit.jmp("runtime_shortest_made"),
+		Emit.mark("runtime_shortest_small"),
+		Emit.cmp_imm(R11, -6),
+		Emit.jcc(Le, "runtime_shortest_exponent"),
+	],
+	byte_items(48),
+	byte_items(46),
+	[Emit.mov(Rcx, R11), Instruction(Neg(Rcx))],
+	zeros_items("small"),
+	[
+		place(Rsi, digits_at),
+		Emit.mov(Rcx, R10),
+		copy,
+		Emit.jmp("runtime_shortest_made"),
+		# The first digit, the point and the rest when there are more,
+		# `e`, the exponent's sign and its digits.
+		Emit.mark("runtime_shortest_exponent"),
+		place(Rsi, digits_at),
+		Emit.imm(Rcx, 1),
+		copy,
+		Emit.cmp_imm(R10, 1),
+		Emit.jcc(E, "runtime_shortest_one_digit"),
+	],
+	byte_items(46),
+	[
+		Emit.mov(Rcx, R10),
+		Emit.minus_imm(Rcx, 1),
+		copy,
+		Emit.mark("runtime_shortest_one_digit"),
+	],
+	byte_items(101),
+	exponent_items,
+]
+	.join()
+
+## The exponent, `k - 1`, written at `rdi` with its sign, then the text
+## copied to a string on the heap.
+exponent_items : List(Assembly.Statement)
+exponent_items = [
+	Emit.mov(Rax, R11),
+	Emit.minus_imm(Rax, 1),
+	Emit.imm(Rcx, 43),
+	Emit.test(Rax, Rax),
+	Emit.jcc(Ns, "runtime_shortest_exponent_sign"),
+	Emit.imm(Rcx, 45),
+	Instruction(Neg(Rax)),
+	Emit.mark("runtime_shortest_exponent_sign"),
+	Emit.byte_store(Emit.mem(Rdi, 0), Cl),
+	Emit.plus_imm(Rdi, 1),
+	Emit.imm(R8, 10),
+	Emit.cmp_imm(Rax, 100),
+	Emit.jcc(B, "runtime_shortest_below_hundred"),
+	Emit.zero(Rdx),
+	Emit.imm(R9, 100),
+	Instruction(Div(R9)),
+	Emit.plus_imm(Rax, 48),
+	Emit.byte_store(Emit.mem(Rdi, 0), Al),
+	Emit.plus_imm(Rdi, 1),
+	Emit.mov(Rax, Rdx),
+	Emit.jmp("runtime_shortest_tens"),
+	Emit.mark("runtime_shortest_below_hundred"),
+	Emit.cmp_imm(Rax, 10),
+	Emit.jcc(B, "runtime_shortest_ones"),
+	Emit.mark("runtime_shortest_tens"),
+	Emit.zero(Rdx),
+	Instruction(Div(R8)),
+	Emit.plus_imm(Rax, 48),
+	Emit.byte_store(Emit.mem(Rdi, 0), Al),
+	Emit.plus_imm(Rdi, 1),
+	Emit.mov(Rax, Rdx),
+	Emit.mark("runtime_shortest_ones"),
+	Emit.plus_imm(Rax, 48),
+	Emit.byte_store(Emit.mem(Rdi, 0), Al),
+	Emit.plus_imm(Rdi, 1),
+	# The text copied to a string on the heap.
+	Emit.mark("runtime_shortest_made"),
+	place(Rsi, text_at),
+	Emit.mov(Rdx, Rdi),
+	Emit.minus(Rdx, Rsi),
+	Emit.lea(Rdi, Emit.mem(Rdx, 8)),
+	Emit.call(Heap.allocate(String)),
+	Emit.store(Emit.mem(Rax, 0), Rdx),
+	Emit.lea(Rdi, Emit.mem(Rax, 8)),
+	Emit.mov(Rcx, Rdx),
+	copy,
+	Emit.plus_imm(Rsp, frame_size),
+	Emit.ret,
+]
 
 ## The big integer at `rdi` set to 0. It changes `rax`, `rcx` and `rdi`.
 zero_items : List(Assembly.Statement)
@@ -608,10 +617,10 @@ set_items = [
 	Emit.shr(Rcx, 5),
 	Emit.shl(Rcx, 3),
 	Instruction(Mov32({ to: Rax, from: Rsi })),
-	Emit.store(Emit.mem_index({ base: Rdi, index: Rcx, displacement: 0 }), Rax),
+	Emit.store(limb_place(Rdi, 0), Rax),
 	Emit.mov(Rax, Rsi),
 	Emit.shr(Rax, 32),
-	Emit.store(Emit.mem_index({ base: Rdi, index: Rcx, displacement: 8 }), Rax),
+	Emit.store(limb_place(Rdi, 8), Rax),
 	Emit.mov(Rcx, Rdx),
 	Emit.bit_and_imm(Rcx, 31),
 	Emit.imm(Rsi, 1),
@@ -675,8 +684,8 @@ compare_items = [
 	Emit.mark(compare_label),
 	Emit.imm(Rcx, big_size - 8),
 	Emit.mark("runtime_shortest_compare_limb"),
-	Emit.load(Rax, Emit.mem_index({ base: Rdi, index: Rcx, displacement: 0 })),
-	Emit.load(R8, Emit.mem_index({ base: Rsi, index: Rcx, displacement: 0 })),
+	Emit.load(Rax, limb_place(Rdi, 0)),
+	Emit.load(R8, limb_place(Rsi, 0)),
 	Emit.cmp(Rax, R8),
 	Emit.jcc(A, "runtime_shortest_above"),
 	Emit.jcc(B, "runtime_shortest_below"),
