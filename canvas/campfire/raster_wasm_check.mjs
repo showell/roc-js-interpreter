@@ -5,7 +5,7 @@
 //
 // 1. It writes raster_wasm_module.js beside wasm.html: the module as base64,
 //    so the page opens from a file with no server.
-// 2. Through raster_wasm.js, the page's own side of the calling convention,
+// 2. Through wasm_convention.js, the page's own side of the calling convention,
 //    it prints raster_kava_oracle.mjs's report from the module's buffers
 //    (the hand-worked cases, then two frames of campfire.js at 320x180),
 //    each line held to raster.js's buffer for the same polygons.
@@ -32,8 +32,8 @@ const bytes = readFileSync(module_path);
 writeFileSync(join(here, "raster_wasm_module.js"), "// Written by raster_wasm_check.mjs from raster_wasm.kava's module; not kept in git.\nvar RASTER_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");
-const { frame, raster, raster_black, raster_wasm } = new Function(
-	read("campfire.js") + "\n" + read("raster.js") + "\n" + read("raster_wasm.js") + "\nreturn { frame, raster, raster_black, raster_wasm };",
+const { frame, raster, raster_black, wasm_module } = new Function(
+	read("math.js") + "\n" + read("campfire.js") + "\n" + read("raster.js") + "\n" + read("wasm_convention.js") + "\nreturn { frame, raster, raster_black, wasm_module };",
 )();
 
 function fnv1a(pixels) {
@@ -44,7 +44,7 @@ function fnv1a(pixels) {
 const hex = (h) => h.toString(16).padStart(8, "0");
 
 let said = "";
-const wasm = await raster_wasm(bytes, (text) => { said += text; });
+const wasm = await wasm_module(bytes, (text) => { said += text; });
 let wrong = 0;
 
 function wasm_buffer(polys, w, h) {

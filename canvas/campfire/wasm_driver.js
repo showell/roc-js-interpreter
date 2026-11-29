@@ -1,6 +1,6 @@
 // The wasm page's thin driver (wasm.html): each animation frame, ask the
 // core (campfire.js) for frame(t)'s polygons, have the wasm raster
-// (raster_wasm.kava's module, through raster_wasm.js) fill an RGBA buffer
+// (raster_wasm.kava's module, through wasm_convention.js) fill an RGBA buffer
 // from them, and blit it with putImageData. Space or a click pauses; the
 // polygon count, the frame time and the measured frame rate show in the
 // corner. A trap's message
@@ -63,7 +63,7 @@ window.addEventListener("keydown", function (event) {
 });
 canvas.addEventListener("click", function () { paused = !paused; });
 fit();
-raster_wasm(Uint8Array.from(atob(RASTER_WASM_BASE64), function (c) { return c.charCodeAt(0); }), said).then(
+wasm_module(Uint8Array.from(atob(RASTER_WASM_BASE64), function (c) { return c.charCodeAt(0); }), said).then(
 	function (made) { raster = made; requestAnimationFrame(tick); },
 	function (e) { said("the wasm raster didn't load: " + e); },
 );

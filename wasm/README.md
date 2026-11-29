@@ -351,7 +351,7 @@ a new string each time, as js-x86's first heap did before its collector.
 
 A module a page calls is still a WASI command, with one addition: the
 functions the page calls are exported by name. It was settled for the
-campfire's raster (canvas/campfire/raster_wasm.kava, raster_wasm.js and
+campfire's raster (canvas/campfire/raster_wasm.kava, wasm_convention.js and
 wasm.html), and a scene core adopts it as is.
 
 - **The compile names the exports:** `js-to-wasm exports=input,buffer,render
@@ -384,6 +384,11 @@ wasm.html), and a scene core adopts it as is.
   then the k coordinates. An array's header keeps its element kind for
   js-x86's layout, and nothing in the module reads or keeps it
   (Arrays.roc), so the page writes fractions into it freely.
+- **Or no data goes in at all:** the all-KavaScript campfire
+  (canvas/campfire/kava_scene.kava, `exports=buffer,draw`) takes only
+  `draw(t, px, w, h)`: the scene's core makes frame(t)'s polygons and the
+  raster fills them inside the module, so the page passes a number and the
+  buffer, and only the pixels cross.
 - **Results come back as arrays** to read in place: the raster's is the
   buffer the page made once a size with `buffer(w, h)` and lends to each
   `render`, one i32 a pixel, R in its low byte, one double each, which the page writes
@@ -395,14 +400,16 @@ wasm.html), and a scene core adopts it as is.
   buffer, below the mark, is kept. A view of
   memory is made after each call, since one that grows the memory detaches
   the old buffer.
-- **`_start` is not called by the page.** It runs the program's top-level
-  code (raster_wasm.kava prints its hand-worked cases, so wasmtime and
-  wasm/host.mjs can check it); a top-level constant read as a literal needs
-  none of it.
+- **The page calls `_start` once, before it reads `heap`.** It runs the
+  program's top-level code, which sets the top-level constants calls make
+  (campfire.kava's meshes, in the heap below the page's mark, so no frame's
+  reset reaches them) and the warm-up calls. What it writes goes to the
+  console alone (raster_wasm.kava prints its hand-worked cases there, for
+  wasmtime and wasm/host.mjs to check); a trap in it fails the load.
 - **The page supplies the two imports as JS functions:** `fd_write` decodes
   the iovecs and hands the text to the page, which puts it in the console
   and a visible error line, and `proc_exit` throws, unwinding the module.
-  After a trap, raster_wasm.js's `render` answers false and the driver stops
+  After a trap, wasm_convention.js's `render` and `draw` answer false and the driver stops
   drawing.
 
 ## Where wasm decides

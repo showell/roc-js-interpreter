@@ -1,0 +1,65 @@
+-- budget: steps=60000000
+-- canvas/campfire/kava_page_check.shale: the all-KavaScript campfire, its
+-- core and its raster in one wasm module, held to campfire.js and raster.js.
+-- From the repository's root:
+--
+--   shale canvas/campfire/kava_page_check.shale
+--
+-- It builds js-to-wasm and compiles kava/lib/math.kava, campfire.kava (its
+-- closing `main();` cut), raster.kava and kava_scene.kava as one program,
+-- with `exports=buffer,draw` (wasm/README.md, "The browser's calling
+-- convention"), to a module under the build mount. Its own run, under
+-- wasmtime with nothing of ours and under node through wasm/host.mjs, must
+-- end 0 having printed nothing. Then kava_page_check.mjs writes
+-- kava_module.js for kava.html, holds the module's buffers through the
+-- page's own wasm_convention.js to raster.js over campfire.js's frames,
+-- times a frame against them, and holds kava.html's canvas in headless
+-- Chromium to the same at a few t.
+--
+-- The program goes to js-to-wasm as one argument, held under Linux's
+-- 131,072 bytes for one (MAX_ARG_STRLEN); the run fails naming the size
+-- before it gets close. The compile takes minutes, most of it js-x86's
+-- analysis.
+
+const WHO = "canvas/campfire/kava_page_check.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the campfire's oracle and the module's host"
+const WASMTIME = "wasmtime:bin/wasmtime"
+const MOST_BYTES = 128000
+
+-- math.kava, campfire.kava without its last line, `main();`, raster.kava
+-- and kava_scene.kava.
+function program()
+  local scene = read("canvas/campfire/campfire.kava")
+  local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
+  if cut == scene then fail(WHO .. ": campfire.kava no longer ends with `main();`") end
+  return read("kava/lib/math.kava") .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/campfire/kava_scene.kava")
+end
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local text = program()
+  if #text > MOST_BYTES then fail(WHO .. ": the program is " .. #text .. " bytes, past " .. MOST_BYTES .. " of the 131,072 one argument may hold") end
+  local made = run({exe, "file=kava_scene.kava", "exports=buffer,draw", text}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/kava-scene"
+  mkdir(dir)
+  local path = dir .. "/kava_scene.wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/kava_scene.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local runners = {
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+  }
+  for runner in runners do
+    local got = run(runner.argv, {timeout_ms = 120000, whole = 100000, want = WANT_NODE})
+    if get(got, "code", -1) ~= 0 or got.out ~= "" then fail(WHO .. ": under " .. runner.who .. " the module ended " .. get(got, "code", -1) .. " printing " .. json_write(got.out)) end
+    print("PASS " .. runner.who .. ": its own run ends 0, printing nothing")
+  end
+  local check = run({"node", real("canvas/campfire/kava_page_check.mjs"), real(path)}, {timeout_ms = 300000, cpu_budget_ms = 150000, whole = 100000, want = WANT_NODE})
+  print(check.out)
+  if check.code ~= 0 then fail(WHO .. ": kava_page_check.mjs exited " .. check.code) end
+  print("canvas/campfire/kava_page_check: " .. stat(path).size .. " bytes of wasm from " .. #text .. " bytes of KavaScript; its buffers through the page's calling convention and kava.html's canvas are raster.js's over campfire.js's frames")
+end
+
+main()
