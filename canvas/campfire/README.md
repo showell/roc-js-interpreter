@@ -120,10 +120,30 @@ the fill. `raster.kava` is its typed KavaScript port, held to the same
 hashes by `shale canvas/campfire/raster_kava_check.shale`;
 `RASTER_FRICTION.md` says where the types made it differ.
 
-`wasm.html` is the same scene filled by raster.kava compiled to wasm and
-blitted with putImageData. A fresh checkout builds what it loads with
-`shale canvas/campfire/raster_wasm_check.shale`, which also checks it; the
-module comes beside the page as `raster_wasm_module.js`, not kept in git.
+## The wasm pages
+
+- **`kava.html` is the whole scene in KavaScript compiled to wasm.** One
+  module, built from `kava/lib/math.kava`, `campfire.kava`, `raster.kava` and
+  `kava_scene.kava`, works out each frame's polygons and fills the pixel
+  buffer; the page only blits it. It loads no JavaScript core or raster, so
+  nothing on it could draw without wasm, and a line on it names the sources
+  and the module's size. `shale canvas/campfire/kava_page_check.shale`
+  builds the module (a few minutes) and holds the page's canvas to
+  campfire.js and raster.js.
+- **`wasm.html` is the raster-only preview:** campfire.js (with math.js) makes the
+  polygons and raster.kava, compiled to wasm, fills them.
+  `shale canvas/campfire/raster_wasm_check.shale` builds and checks it.
+
+Each check writes its module beside the page as base64 in a script
+(`kava_module.js`, `raster_wasm_module.js`), so a page opens from a file
+with no server; neither is kept in git. Every path is relative, so a host
+copies the files of a page into one folder:
+
+| Page | Files a host needs |
+|---|---|
+| `kava.html` | `kava.html`, `wasm_convention.js`, `kava_module.js`, `kava_driver.js` |
+| `wasm.html` | `wasm.html`, `math.js`, `campfire.js`, `wasm_convention.js`, `raster_wasm_module.js`, `wasm_driver.js` |
+| `index.html` | `index.html`, `math.js`, `campfire.js`, `driver.js` |
 
 ## Good kernel material
 

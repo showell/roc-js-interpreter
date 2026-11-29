@@ -14,7 +14,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals; a function scope keeps them fast (a vm context's globals
 // are slow to reach).
-const source = readFileSync(join(here, "campfire.js"), "utf8");
+// KavaScript's math (math.js) in front of the core, as the page loads them.
+const source = readFileSync(join(here, "math.js"), "utf8") + "\n" + readFileSync(join(here, "campfire.js"), "utf8");
 const { frame, particles_at, campfire_state } = new Function(source + "\nreturn { frame, particles_at, campfire_state };")();
 
 const W = 960;

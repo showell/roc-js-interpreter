@@ -3552,8 +3552,8 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			method_called(context, { low, count: site.count })
 		} else if name == "push" and site.count == 1 {
 			item_put(context, { low, place: AtEnd })
-		} else if name == "push" {
-			Err("a `push` of ${site.count.to_str()} items")
+		} else if name == "push" and site.count > 1 {
+			items_pushed(context, { low, count: site.count })
 		} else if is_math_call(low, site.count) {
 			math_lowered(low, { name, count: site.count })
 		} else {
@@ -3982,12 +3982,7 @@ array_made = |context, { low, count, at }| {
 	for depth in base..<size {
 		$item_codes = $item_codes.append(read_instructions(ready, depth))
 	}
-	stored = Arrays.literal_instructions({
-		array: ready.texts,
-		mark,
-		items: $item_codes,
-		kind_kept: ready.routines + Strings.routines_count + Arrays.kind_kept_routine,
-	})
+	stored = Arrays.literal_instructions({ array: ready.texts, mark, items: $item_codes })
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
@@ -4099,7 +4094,11 @@ item_put = |context, { low, place }| {
 		AtIndex => {
 			item_fits(context, { items, given })?
 			store = array_routine(low, { mark: items, number: Arrays.store_routine })
-			code = boxed.append(store).concat(Arrays.unboxed_instructions(items))
+			code = if items == Arrays.numbers_mark {
+				number_stored(low, store)
+			} else {
+				boxed.append(store).concat(Arrays.unboxed_instructions(items))
+			}
 			Ok(push(taken.low, { kind: given, instructions: code }))
 		}
 		AtEnd => {
@@ -4108,6 +4107,99 @@ item_put = |context, { low, place }| {
 			Ok(push(taken.low, { kind: Number, instructions: boxed.append(appended) }))
 		}
 	}
+}
+
+## `a[i] = x` of a number, the array, the index and `x` on top, by the
+## scratch locals: an index inside the array is stored in line, and any
+## other goes to the `store` routine, which pushes at the length and traps
+## elsewhere. `x` is left.
+number_stored : Low, Wasm.Instruction -> List(Wasm.Instruction)
+number_stored = |low, store| {
+	index = low.frame
+	x = low.frame + 1
+	array = low.texts
+	record = [LocalGet(array), I32WrapI64]
+	# The index is whole, not below 0 and below the length.
+	inside = [
+		I64Load(Arrays.length_place),
+		F64ConvertI64U,
+		F64Lt,
+		I32And,
+		LocalGet(index),
+		F64Trunc,
+		LocalGet(index),
+		F64Eq,
+		I32And,
+	]
+	stored_or_called = [
+		I32Load(Arrays.items_place),
+		LocalGet(index),
+		I32TruncF64U,
+		I32Const(3),
+		I32Shl,
+		I32Add,
+		LocalGet(x),
+		F64Store(Arrays.item_place),
+		LocalGet(x),
+		Else,
+		LocalGet(array),
+		LocalGet(index),
+		LocalGet(x),
+		store,
+		End,
+	]
+	taken = [
+		LocalSet(x),
+		LocalSet(index),
+		LocalSet(array),
+		LocalGet(index),
+		F64Const(0.0),
+		F64Ge,
+		LocalGet(index),
+	]
+	List.join([
+		taken,
+		record,
+		inside.append(If(Value(F64))),
+		record,
+		stored_or_called,
+	])
+}
+
+## `a.push(x, y, ...)` of `count` items (the array, its `push` and the items
+## on top): each pushed in order, as `push` of one does, the last new length
+## left.
+items_pushed : Context, { low : Low, count : U64 } -> Try(Low, Str)
+items_pushed = |context, { low, count }| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	array = size - 2 - count
+	items = match item_at(ready.stack_entries, array).kind {
+		Array(found) => found
+		_ => return Err("the method `push` of a value but an array")
+	}
+	appended = array_routine(ready, { mark: items, number: Arrays.push_routine })
+	var $code = []
+	for j in 0..<count {
+		depth = array + 2 + j
+		given = item_at(ready.stack_entries, depth).kind
+		item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
+		dropped = if j == 0 {
+			[]
+		} else {
+			[Drop]
+		}
+		$code = List.join([
+			$code,
+			dropped,
+			read_instructions(ready, array),
+			read_instructions(ready, depth),
+			Arrays.boxed_instructions(items),
+			[appended],
+		])
+	}
+	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(count + 2) }
+	Ok(push(rest, { kind: Number, instructions: $code }))
 }
 
 ## Whether the method a call of `count` arguments calls is one of Math's.
@@ -4673,7 +4765,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 31 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -4828,7 +4920,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(22),
+		Call(21),
 		Return,
 	]
 	held = {

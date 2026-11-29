@@ -32,7 +32,8 @@ end
 -- campfire.kava without its last line, `main();`, then raster.kava and
 -- raster_report.kava.
 function program()
-  local scene = read(SCENE)
+  -- KavaScript's math in front of the scene, until kava has modules.
+  local scene = read("kava/lib/math.kava") .. read(SCENE)
   local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
   if cut == scene then fail(WHO .. ": " .. SCENE .. " no longer ends with `main();`") end
   return cut .. "\n" .. read(PORT) .. "\n" .. read(REPORT)

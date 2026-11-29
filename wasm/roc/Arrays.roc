@@ -14,9 +14,11 @@
 ## its double's bits. A value that is an array is NaN-boxed with Boxing's tag
 ## 0xFFFB and the record's address, an `i64`.
 ##
-## **The element kind is kept true as js-x86 keeps it**: a literal starts as
-## Int32 and every store of an item that isn't such a whole number lowers it
-## to Numbers (`kind_kept`), the header's byte 6, one byte stored. An array
+## **An array of numbers' element kind is not kept**: `new` writes Int32
+## and no store changes it, though js-x86 lowers it to Numbers at the first
+## item that isn't a whole number of 32 bits. Nothing in a module reads it
+## (each item is read as its mark says), and keeping it cost a call at
+## every store. An array
 ## of values (Heap.roc's kind 2, Array) is one whose items are strings,
 ## booleans, arrays or objects, NaN-boxed as Boxing boxes every value; its
 ## routines are `value_item_routine`, `value_store_routine` and
@@ -55,45 +57,40 @@ Arrays :: [].{
 	new_routine : U64
 	new_routine = 0
 
-	## `kind_kept(record, x)`: the record's element kind lowered from Int32
-	## to Numbers when `x` is no whole number of 32 bits.
-	kind_kept_routine : U64
-	kind_kept_routine = 1
-
 	## `item(array, index)`: the item at a whole index below the length, an
 	## `f64`, else a trap.
 	item_routine : U64
-	item_routine = 2
+	item_routine = 1
 
 	## `store(array, index, x)`: `x` stored at the index, or pushed when
 	## the index is the length, and answered; any other index traps.
 	store_routine : U64
-	store_routine = 3
+	store_routine = 2
 
 	## `push(array, x)`: `x` after the last item, the items moved to twice
 	## the room when they are full, and the new length answered, an `f64`.
 	push_routine : U64
-	push_routine = 4
+	push_routine = 3
 
 	## `value_item_routine(array, index)`: `item_routine`'s, the item a
 	## boxed `i64`.
 	value_item_routine : U64
-	value_item_routine = 5
+	value_item_routine = 4
 
 	## `value_store_routine(array, index, x)`: `store_routine`'s, `x` a boxed
 	## `i64`, the kind set to Values.
 	value_store_routine : U64
-	value_store_routine = 6
+	value_store_routine = 5
 
 	## `value_push_routine(array, x)`: `push_routine`'s, `x` a boxed `i64`,
 	## the kind set to Values.
 	value_push_routine : U64
-	value_push_routine = 7
+	value_push_routine = 6
 
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 8
+	routines_count = 7
 
 	## The mark of an array of numbers' items.
 	numbers_mark : Str
@@ -158,16 +155,15 @@ Arrays :: [].{
 	}
 
 	## The code that stores a literal's items, each's wasm value made by its
-	## code in `items`, in the new array in local `array`: a number's kind
-	## kept, a value's boxed bits, the kind of an array of values set to
-	## Values first.
+	## code in `items`, in the new array in local `array`: a number's double,
+	## a value's boxed bits, the kind of an array of values set to Values
+	## first.
 	literal_instructions : {
 		array : U64,
 		mark : Str,
 		items : List(List(Wasm.Instruction)),
-		kind_kept : U64,
 	} -> List(Wasm.Instruction)
-	literal_instructions = |{ array, mark, items, kind_kept }| {
+	literal_instructions = |{ array, mark, items }| {
 		record = [LocalGet(array), I32WrapI64]
 		numbers = mark == Arrays.numbers_mark
 		var $out = if numbers or items.is_empty() {
@@ -180,7 +176,7 @@ Arrays :: [].{
 			place = { align: 3, offset: 24 + 8 * index }
 			value = record.concat(item_code)
 			stored = if numbers {
-				value.append(Call(kind_kept)).concat(value).append(F64Store(place))
+				value.append(F64Store(place))
 			} else {
 				value.concat(Arrays.boxed_instructions(mark)).append(I64Store(place))
 			}
@@ -221,14 +217,9 @@ Arrays :: [].{
 	## and `allocate`, Strings' allocator's.
 	routines : { first : U64, allocate : U64 } -> List(Strings.Routine)
 	routines = |{ first, allocate }| {
-		kind_kept = first + Arrays.kind_kept_routine
 		push = first + Arrays.push_routine
 		value_push = first + Arrays.value_push_routine
-		numbers_kept = |record, x| [
-			LocalGet(record),
-			LocalGet(x),
-			Call(kind_kept),
-		]
+		numbers_kept = |_, _| []
 		numbers_stored = F64Store(Arrays.item_place)
 		values_stored = I64Store(Arrays.item_place)
 		values_kept = |record, _| [LocalGet(record)].concat(values_kind_instructions)
@@ -237,11 +228,6 @@ Arrays :: [].{
 				signature: { parameters: [I32], results: [I64] },
 				locals: [I32, I32, I32, I32],
 				instructions: new_instructions(allocate),
-			},
-			{
-				signature: { parameters: [I32, F64], results: [] },
-				locals: [I32],
-				instructions: kind_kept_instructions,
 			},
 			{
 				signature: { parameters: [I64, F64], results: [F64] },
@@ -302,9 +288,6 @@ array_tag = 0xFFFB
 ## The kind codes of Heap.roc's `BlockKind`s, in a header's top 16 bits.
 whole_kind_code : I64
 whole_kind_code = 15
-
-numbers_code : I64
-numbers_code = 14
 
 items_code : I64
 items_code = 3
@@ -433,45 +416,6 @@ new_instructions = |allocate| {
 			I64ExtendI32U,
 			I64Const(Arrays.tag_bits),
 			I64Or,
-		])
-}
-
-## `kind_kept(record, x)`: nothing unless the kind is Int32; then nothing
-## when `x`'s bits are those of the double its 32-bit integer makes (a NaN,
-## -0, a fraction and a number past 32 bits all differ), else Numbers.
-kind_kept_instructions : List(Wasm.Instruction)
-kind_kept_instructions = {
-	record = 0
-	x = 1
-	kind = 2
-	[
-		LocalGet(record),
-		I32Const(2),
-		I32Sub,
-		LocalTee(kind),
-		I32Load8U({ align: 0, offset: 0 }),
-		I32Const(whole_kind_code.to_i32_wrap()),
-		I32Ne,
-		If(Empty),
-		Return,
-		End,
-	]
-		.concat([
-			LocalGet(x),
-			I32TruncSatF64S,
-			F64ConvertI32S,
-			I64ReinterpretF64,
-			LocalGet(x),
-			I64ReinterpretF64,
-			I64Eq,
-			If(Empty),
-			Return,
-			End,
-		])
-		.concat([
-			LocalGet(kind),
-			I32Const(numbers_code.to_i32_wrap()),
-			I32Store8({ align: 0, offset: 0 }),
 		])
 }
 
@@ -649,7 +593,6 @@ expect {
 		array: 7,
 		mark: "b",
 		items: [[I32Const(1)], [I32Const(0)]],
-		kind_kept: 0,
 	})
 	stores = made.keep_oks(
 		|each|
