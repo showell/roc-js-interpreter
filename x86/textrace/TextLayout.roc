@@ -10,8 +10,8 @@ import Font
 TextLayout := [].{
 
 	## The size of one line of `text` at `size`, in logical pixels, as the host
-	## measures it. A newline measures as `?`, so use `wrap` for more than one
-	## line.
+	## measures it. A newline measures as `?`, so use `wrapped_lines` for more
+	## than one line.
 	measure : Str, F64 -> { width : F64, height : F64 }
 	measure = |text, size| {
 		scale = size / Font.bake_size
@@ -44,12 +44,16 @@ TextLayout := [].{
 			}
 			$pen = pen_byte($pen, byte)
 			$index = $index + 1
-			$prefix_end = if (byte == ' ') Space else Other
+			$prefix_end = if byte == ' ' {
+				Space
+			} else {
+				Other
+			}
 		}
 		match $kept {
 			NoRoom => ""
-			Prefix(len) =>
-				match Str.from_utf8(bytes.sublist({ start: 0, len })) {
+			Prefix(length) =>
+				match Str.from_utf8(bytes.sublist({ start: 0, len: length })) {
 					Ok(prefix) => "${prefix}..."
 					Err(_) => crash "TextLayout.fit: a cut at a character start is valid UTF-8"
 				}
@@ -62,48 +66,88 @@ TextLayout := [].{
 	## A word wider than `width` takes a line of its own, and the other lines
 	## then wrap at that word's width. A line can end with a space, as Clay
 	## draws it.
-	wrap : Str, { size : F64, width : F64 } -> List(Str)
-	wrap = |text, { size, width }| {
+	wrapped_lines : Str, { size : F64, width : F64 } -> List(Str)
+	wrapped_lines = |text, { size, width }| {
 		bytes = Str.to_utf8(text)
 		{ pieces, min_width, preferred } = split_pieces(bytes, size / Font.bake_size)
 		# Clay shrinks a Text in a narrow parent, but not below its widest word,
 		# and not at all when the overflow is within its epsilon of 0.01.
 		overflow = width - preferred
-		box = if (overflow < -0.01) F64.max(min_width, preferred + overflow) else preferred
+		box = if overflow < -0.01 {
+			F64.max(min_width, preferred + overflow)
+		} else {
+			preferred
+		}
 		if preferred <= box and !Str.contains(text, "\n") {
 			return [text]
 		}
 		var $lines = []
 		var $line_width = 0.0
-		var $line_len = 0
+		var $line_length = 0
 		var $line_start = 0
 		for piece in pieces {
 			match piece {
 				Break({ start }) => {
-					$lines = $lines.append(line_text(bytes, { start: $line_start, len: $line_len }, Trimmed))
+					$lines = $lines.append(
+						line_text(
+							bytes,
+							{
+								start: $line_start,
+								length: $line_length,
+								trim: Trimmed,
+							},
+						),
+					)
 					$line_width = 0.0
-					$line_len = 0
+					$line_length = 0
 					$line_start = start
 				}
 				Word(word) => {
-					if $line_len > 0 and $line_width + word.width > box {
-						$lines = $lines.append(line_text(bytes, { start: $line_start, len: $line_len }, Trimmed))
+					if $line_length > 0 and $line_width + word.width > box {
+						$lines = $lines.append(
+							line_text(
+								bytes,
+								{
+									start: $line_start,
+									length: $line_length,
+									trim: Trimmed,
+								},
+							),
+						)
 						$line_width = 0.0
-						$line_len = 0
+						$line_length = 0
 						$line_start = word.start
 					}
-					if $line_len == 0 and word.width > box {
-						$lines = $lines.append(line_text(bytes, { start: word.start, len: word.len }, Whole))
-						$line_start = word.start + word.len
+					if $line_length == 0 and word.width > box {
+						$lines = $lines.append(
+							line_text(
+								bytes,
+								{
+									start: word.start,
+									length: word.length,
+									trim: Whole,
+								},
+							),
+						)
+						$line_start = word.start + word.length
 					} else {
 						$line_width = $line_width + word.width
-						$line_len = $line_len + word.len
+						$line_length = $line_length + word.length
 					}
 				}
 			}
 		}
-		if $line_len > 0 {
-			$lines = $lines.append(line_text(bytes, { start: $line_start, len: $line_len }, Whole))
+		if $line_length > 0 {
+			$lines = $lines.append(
+				line_text(
+					bytes,
+					{
+						start: $line_start,
+						length: $line_length,
+						trim: Whole,
+					},
+				),
+			)
 		}
 		$lines
 	}
@@ -111,33 +155,54 @@ TextLayout := [].{
 
 # The pen walks a line the way font_pen_next does in engine/font.odin. x is in
 # pixels at Font.bake_size.
-Pen : { x : F64, prev : [LineStart, After(U8)] }
+Pen : { x : F64, previous : [LineStart, After(U8)] }
 
 pen_start : Pen
-pen_start = { x: 0.0, prev: LineStart }
+pen_start = { x: 0.0, previous: LineStart }
 
 # Takes one byte of UTF-8. A character outside the font stands in as '?', so a
-# continuation byte adds nothing. The kern goes before the advance, as in the host.
+# continuation byte adds nothing. The kerning goes before the advance, as in
+# the host.
 pen_byte : Pen, U8 -> Pen
 pen_byte = |pen, byte|
 	if byte.bitwise_and(0xC0) == 0x80 {
 		pen
 	} else {
-		char = if (byte >= Font.first and byte <= Font.last) byte else '?'
-		kerned = match pen.prev {
-			LineStart => pen.x
-			After(prev) => pen.x + kern(prev, char)
+		char = if byte >= Font.first and byte <= Font.last {
+			byte
+		} else {
+			'?'
 		}
-		{ x: kerned + advance(char), prev: After(char) }
+		kerned = match pen.previous {
+			LineStart => pen.x
+			After(previous) => pen.x + kerning(previous, char)
+		}
+		{ x: kerned + advance(char), previous: After(char) }
 	}
 
 # A Word holds its trailing space, if it has one. A Break is a newline, and
 # start is the byte after it.
-Piece : [Word({ start : U64, len : U64, width : F64 }), Break({ start : U64 })]
+TextPiece : [
+	Word(
+		{
+			start : U64,
+			length : U64,
+			width : F64,
+		},
+	),
+	Break({ start : U64 }),
+]
+
+# The pieces of a text, the widest word's width and the widest line's.
+TextPieces : {
+	pieces : List(TextPiece),
+	min_width : F64,
+	preferred : F64,
+}
 
 # Splits the text into Clay's measured words (clay.h, Clay__MeasureTextCached).
 # Each word is measured alone, then the space is added, in Clay's float order.
-split_pieces : List(U8), F64 -> { pieces : List(Piece), min_width : F64, preferred : F64 }
+split_pieces : List(U8), F64 -> TextPieces
 split_pieces = |bytes, scale| {
 	space = pen_width([' ']) * scale
 	var $pieces = []
@@ -148,15 +213,25 @@ split_pieces = |bytes, scale| {
 	var $min_width = 0.0
 	for byte in bytes {
 		if byte == ' ' or byte == '\n' {
-			len = $index - $start
-			width = if (len > 0) pen_width(bytes.sublist({ start: $start, len })) * scale else 0.0
+			length = $index - $start
+			width = if length > 0 {
+				pen_width(bytes.sublist({ start: $start, len: length })) * scale
+			} else {
+				0.0
+			}
 			$min_width = F64.max(width, $min_width)
 			if byte == ' ' {
-				$pieces = $pieces.append(Word({ start: $start, len: len + 1, width: width + space }))
+				$pieces = $pieces.append(
+					Word({
+						start: $start,
+						length: length + 1,
+						width: width + space,
+					}),
+				)
 				$line = $line + (width + space)
 			} else {
-				if len > 0 {
-					$pieces = $pieces.append(Word({ start: $start, len, width }))
+				if length > 0 {
+					$pieces = $pieces.append(Word({ start: $start, length, width }))
 				}
 				$pieces = $pieces.append(Break({ start: $index + 1 }))
 				$line = $line + width
@@ -167,27 +242,36 @@ split_pieces = |bytes, scale| {
 		}
 		$index = $index + 1
 	}
-	len = $index - $start
-	if len > 0 {
-		width = pen_width(bytes.sublist({ start: $start, len })) * scale
-		$pieces = $pieces.append(Word({ start: $start, len, width }))
+	length = $index - $start
+	if length > 0 {
+		width = pen_width(bytes.sublist({ start: $start, len: length })) * scale
+		$pieces = $pieces.append(Word({ start: $start, length, width }))
 		$line = $line + width
 		$min_width = F64.max(width, $min_width)
 	}
-	{ pieces: $pieces, min_width: $min_width, preferred: F64.max($line, $preferred) }
+	{
+		pieces: $pieces,
+		min_width: $min_width,
+		preferred: F64.max($line, $preferred),
+	}
 }
 
 # Trimmed drops one last space, as Clay does when a line ends at a wrap or a
 # newline. An empty line stays empty where Clay would give a length of -1.
-line_text : List(U8), { start : U64, len : U64 }, [Trimmed, Whole] -> Str
-line_text = |bytes, { start, len }, trim| {
+line_text : List(U8),
+{
+	start : U64,
+	length : U64,
+	trim : [Trimmed, Whole],
+} -> Str
+line_text = |bytes, { start, length, trim }| {
 	kept = match trim {
-		Trimmed if len > 0 and bytes.get(start + len - 1) == Ok(' ') => len - 1
-		_ => len
+		Trimmed if length > 0 and bytes.get(start + length - 1) == Ok(' ') => length - 1
+		_ => length
 	}
 	match Str.from_utf8(bytes.sublist({ start, len: kept })) {
 		Ok(line) => line
-		Err(_) => crash "TextLayout.wrap: a cut at a space or a newline is valid UTF-8"
+		Err(_) => crash "TextLayout.wrapped_lines: a cut at a space or a newline is valid UTF-8"
 	}
 }
 
@@ -200,11 +284,15 @@ advance = |char| match Font.advances.get((char - Font.first).to_u64()) {
 	Err(_) => crash "TextLayout.advance: a font character is inside the table"
 }
 
-kern : U8, U8 -> F64
-kern = |first, second| match Font.kerns.get((first - Font.first).to_u64()) {
+kerning : U8, U8 -> F64
+kerning = |first, second| match Font.kerning_pairs.get((first - Font.first).to_u64()) {
 	Ok(row) => row.find_first(|pair| pair.second == second).map_ok(|pair| pair.advance) ?? 0.0
-	Err(_) => crash "TextLayout.kern: a font character is inside the table"
+	Err(_) => crash "TextLayout.kerning: a font character is inside the table"
 }
+
+## Not Rocco's: a character's advance is its row of Font.advances, from the
+## first character on.
+expect advance(' ') == 7.225806 and advance('~') == 14.32258
 
 ## One glyph at the bake size measures its advance and one line height.
 expect TextLayout.measure("A", 32.0) == { width: 16.154839, height: 32.0 }
@@ -212,13 +300,14 @@ expect TextLayout.measure("A", 32.0) == { width: 16.154839, height: 32.0 }
 ## The width and the height scale with the size.
 expect TextLayout.measure("A", 16.0) == { width: 16.154839 / 2.0, height: 16.0 }
 
-## A kern pair moves the next glyph. A pair with no kern adds nothing.
+## A kerning pair moves the next glyph. A pair with no kerning adds nothing.
 expect {
-	a : F64
-	a = 16.154839
-	av_kern : F64
-	av_kern = -1.7290323
-	TextLayout.measure("AV", 32.0).width == a + av_kern + 15.2 and TextLayout.measure("AB", 32.0).width == a + 15.974194
+	a_advance : F64
+	a_advance = 16.154839
+	a_to_v_kerning : F64
+	a_to_v_kerning = -1.7290323
+	kerned = TextLayout.measure("AV", 32.0).width == a_advance + a_to_v_kerning + 15.2
+	kerned and TextLayout.measure("AB", 32.0).width == a_advance + 15.974194
 }
 
 ## An empty string is zero wide and one line high.
@@ -227,7 +316,11 @@ expect TextLayout.measure("", 32.0) == { width: 0.0, height: 32.0 }
 ## A character outside the font measures as a question mark.
 expect {
 	question = TextLayout.measure("?", 32.0)
-	[TextLayout.measure("é", 32.0), TextLayout.measure("\t", 32.0), TextLayout.measure("\u(7f)", 32.0)] == [question, question, question]
+	[
+		TextLayout.measure("é", 32.0),
+		TextLayout.measure("\t", 32.0),
+		TextLayout.measure("\u(7f)", 32.0),
+	] == [question, question, question]
 		and TextLayout.measure("A€", 32.0) == TextLayout.measure("A?", 32.0)
 }
 
@@ -235,47 +328,70 @@ expect {
 expect TextLayout.fit("Hello", { size: 18.0, width: 1000.0 }) == "Hello"
 
 ## A cut drops the space before the dots.
-expect TextLayout.fit("Hello world", { size: 18.0, width: TextLayout.measure("Hello ...", 18.0).width }) == "Hello..."
+expect TextLayout.fit(
+	"Hello world",
+	{ size: 18.0, width: TextLayout.measure("Hello ...", 18.0).width },
+) == "Hello..."
 
 ## A width with room for the dots only gives the dots.
-expect TextLayout.fit("Hello", { size: 18.0, width: TextLayout.measure("...", 18.0).width }) == "..."
+expect TextLayout.fit(
+	"Hello",
+	{ size: 18.0, width: TextLayout.measure("...", 18.0).width },
+) == "..."
 
 ## A width with no room for the dots gives an empty string.
 expect TextLayout.fit("Hello", { size: 18.0, width: 1.0 }) == ""
 
 ## A cut keeps a character outside ASCII whole.
-expect TextLayout.fit("héllo wörld", { size: 18.0, width: TextLayout.measure("h?llo...", 18.0).width }) == "héllo..."
+expect TextLayout.fit(
+	"héllo wörld",
+	{ size: 18.0, width: TextLayout.measure("h?llo...", 18.0).width },
+) == "héllo..."
 
 ## The Agent Town feed line fits the width it is cut to.
 expect {
-	summary = "04:41 owner.report owner-P2 if the reviewer finds a problem in the diff, fix it on branch phase3-hud-cut in a new commit"
+	head = "04:41 owner.report owner-P2 if the reviewer finds a problem"
+	summary = "${head} in the diff, fix it on branch phase3-hud-cut in a new commit"
 	cut = TextLayout.fit(summary, { size: 18.0, width: 420.0 })
 	Str.ends_with(cut, "...") and TextLayout.measure(cut, 18.0).width <= 420.0
 }
 
 ## An empty string is one empty line.
-expect TextLayout.wrap("", { size: 20.0, width: 100.0 }) == [""]
+expect TextLayout.wrapped_lines("", { size: 20.0, width: 100.0 }) == [""]
 
 ## A string that fits is one line, trailing space included.
-expect TextLayout.wrap("one two ", { size: 20.0, width: 1000.0 }) == ["one two "]
+expect TextLayout.wrapped_lines("one two ", { size: 20.0, width: 1000.0 }) == ["one two "]
 
 ## A newline breaks the line, two newlines give an empty line, and a last newline adds none.
-expect [TextLayout.wrap("a\n\nb", { size: 20.0, width: 1000.0 }), TextLayout.wrap("ab\n", { size: 20.0, width: 1000.0 })] == [["a", "", "b"], ["ab"]]
+expect [
+	TextLayout.wrapped_lines("a\n\nb", { size: 20.0, width: 1000.0 }),
+	TextLayout.wrapped_lines("ab\n", { size: 20.0, width: 1000.0 }),
+] == [["a", "", "b"], ["ab"]]
 
 ## A word wider than the box takes a line of its own, with its space, and the box widens to it.
-expect TextLayout.wrap("aaa aaa", { size: 20.0, width: 1.0 }) == ["aaa ", "aaa"]
+expect TextLayout.wrapped_lines("aaa aaa", { size: 20.0, width: 1.0 }) == ["aaa ", "aaa"]
 
 ## A word in the middle of a line needs room for its trailing space.
-expect TextLayout.wrap("aa aa aa", { size: 20.0, width: TextLayout.measure("aa aa", 20.0).width + 1.0 }) == ["aa", "aa aa"]
+expect TextLayout.wrapped_lines(
+	"aa aa aa",
+	{ size: 20.0, width: TextLayout.measure("aa aa", 20.0).width + 1.0 },
+) == ["aa", "aa aa"]
 
 ## A wide word before a newline gives an empty line where Clay gives length -1.
-expect TextLayout.wrap("Wide \nx", { size: 20.0, width: 1.0 }) == ["Wide ", "", "x"]
+expect TextLayout.wrapped_lines("Wide \nx", { size: 20.0, width: 1.0 }) == ["Wide ", "", "x"]
 
 ## A second space between two words becomes a line that is empty after its space drops.
-expect TextLayout.wrap("aa  aa", { size: 20.0, width: TextLayout.measure("aa", 20.0).width + 1.0 }) == ["aa ", "", "aa"]
+expect TextLayout.wrapped_lines(
+	"aa  aa",
+	{ size: 20.0, width: TextLayout.measure("aa", 20.0).width + 1.0 },
+) == ["aa ", "", "aa"]
 
 ## A text wider than the box by less than Clay's epsilon of 0.01 stays on one line.
 expect {
 	width = TextLayout.measure("one two", 20.0).width
-	TextLayout.wrap("one two", { size: 20.0, width: width - 0.005 }) == ["one two"] and TextLayout.wrap("one two", { size: 20.0, width: width - 0.02 }) == ["one", "two"]
+	kept = TextLayout.wrapped_lines("one two", { size: 20.0, width: width - 0.005 }) == ["one two"]
+	kept and TextLayout.wrapped_lines(
+		"one two",
+		{ size: 20.0, width: width - 0.02 },
+	) == ["one", "two"]
 }

@@ -15,8 +15,11 @@ hash_modulus = 1000003
 
 ## The hash with every byte of `text` added, as textrace.js's loop over
 ## `charCodeAt`.
-hashed : U64, Str -> U64
-hashed = |hash, text| Str.to_utf8(text).fold(hash, |sum, byte| (sum * 31 + byte.to_u64()) % hash_modulus)
+hash_text : U64, Str -> U64
+hash_text = |hash, text| Str.to_utf8(text).fold(
+	hash,
+	|sum, byte| (sum * 31 + byte.to_u64()) % hash_modulus,
+)
 
 ## The corpus's texts and sizes that are ASCII, in its order: every one but
 ## "naïve café über", which js-x86 refuses (README.md).
@@ -25,26 +28,30 @@ ascii_cases = TextCorpus.cases.keep_if(|case| Str.to_utf8(case.text).all(|byte| 
 
 ## The three checksums, as textrace.js's `lineCount`, `widthSum` and
 ## `byteSum`.
-Sums : { line_count : U64, width_sum : I64, byte_sum : U64 }
+Sums : {
+	line_count : U64,
+	width_sum : I64,
+	byte_sum : U64,
+}
 
 ## One text wrapped at `width`: its lines counted, each measured and cut,
 ## and the whole text cut, all added to the sums.
 text_sums : Sums, { case : TextCorpus.Case, width : F64 } -> Sums
 text_sums = |sums, { case, width }| {
-	lines = TextLayout.wrap(case.text, { size: case.size, width })
+	lines = TextLayout.wrapped_lines(case.text, { size: case.size, width })
 	var $width_sum = sums.width_sum
 	var $byte_sum = sums.byte_sum
 	for line in lines {
 		# Truncated toward zero, as the JS's Math.trunc: far below 2^53 here.
 		$width_sum = $width_sum + (TextLayout.measure(line, case.size).width * 1000.0).to_i64_wrap()
 		cut = TextLayout.fit(line, { size: case.size, width })
-		$byte_sum = hashed($byte_sum, cut)
+		$byte_sum = hash_text($byte_sum, cut)
 	}
 	whole = TextLayout.fit(case.text, { size: case.size, width })
 	{
 		line_count: sums.line_count + lines.len(),
 		width_sum: $width_sum,
-		byte_sum: hashed($byte_sum, whole),
+		byte_sum: hash_text($byte_sum, whole),
 	}
 }
 
@@ -66,7 +73,11 @@ main! = |arguments| {
 	rounds = size_given(arguments, 0)
 	widths = size_given(arguments, 1)
 	cases = ascii_cases
-	var $sums = { line_count: 0, width_sum: 0, byte_sum: 0 }
+	var $sums = {
+		line_count: 0,
+		width_sum: 0,
+		byte_sum: 0,
+	}
 	var $round = 0
 	while $round < rounds {
 		var $k = 0
@@ -79,7 +90,8 @@ main! = |arguments| {
 		}
 		$round = $round + 1
 	}
-	echo!("${rounds.to_str()} rounds of ${cases.len().to_str()} texts at ${widths.to_str()} widths\n")
+	texts = cases.len().to_str()
+	echo!("${rounds.to_str()} rounds of ${texts} texts at ${widths.to_str()} widths\n")
 	echo!("lines ${$sums.line_count.to_str()}\n")
 	echo!("widths ${$sums.width_sum.to_str()}\n")
 	echo!("bytes ${$sums.byte_sum.to_str()}\n")

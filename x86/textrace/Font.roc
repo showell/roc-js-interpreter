@@ -3,6 +3,8 @@
 # here for the text race with every F32 made F64 (x86/textrace/README.md).
 # TextLayout.measure reads it, so the race measures text with the host's
 # numbers.
+## The host's baked font: each character's advance and its kerning pairs, in
+## pixels at bake_size.
 Font := [].{
 	first : U8
 	first = 32
@@ -117,8 +119,8 @@ Font := [].{
 	]
 
 	# Row i holds the kern pairs whose first character is first + i, in pixels at bake_size.
-	kerns : List(List({ second : U8, advance : F64 }))
-	kerns = [
+	kerning_pairs : List(List({ second : U8, advance : F64 }))
+	kerning_pairs = [
 		[],
 		[],
 		[],
@@ -144,15 +146,9 @@ Font := [].{
 		[{ second: 41, advance: 0.41290322 }],
 		[{ second: 52, advance: -0.20645161 }],
 		[],
-		[
-			{ second: 53, advance: -0.49032256 },
-			{ second: 57, advance: -0.56774193 },
-		],
+		[{ second: 53, advance: -0.49032256 }, { second: 57, advance: -0.56774193 }],
 		[{ second: 57, advance: -0.41290322 }],
-		[
-			{ second: 49, advance: -0.59354836 },
-			{ second: 50, advance: -0.49032256 },
-		],
+		[{ second: 49, advance: -0.59354836 }, { second: 50, advance: -0.49032256 }],
 		[
 			{ second: 37, advance: 0.8 },
 			{ second: 45, advance: -1.4193548 },
@@ -522,10 +518,7 @@ Font := [].{
 		],
 		[],
 		[],
-		[
-			{ second: 84, advance: -1.2129033 },
-			{ second: 89, advance: -0.7225806 },
-		],
+		[{ second: 84, advance: -1.2129033 }, { second: 89, advance: -0.7225806 }],
 		[
 			{ second: 87, advance: 0.7225806 },
 			{ second: 97, advance: -0.38709676 },
@@ -542,14 +535,8 @@ Font := [].{
 			{ second: 86, advance: -0.49032256 },
 			{ second: 89, advance: -1.4451612 },
 		],
-		[
-			{ second: 65, advance: 0.61935484 },
-			{ second: 89, advance: -0.7225806 },
-		],
-		[
-			{ second: 84, advance: -1.8064516 },
-			{ second: 89, advance: -1.0064516 },
-		],
+		[{ second: 65, advance: 0.61935484 }, { second: 89, advance: -0.7225806 }],
+		[{ second: 84, advance: -1.8064516 }, { second: 89, advance: -1.0064516 }],
 		[
 			{ second: 65, advance: -1.4451612 },
 			{ second: 88, advance: -0.49032256 },
@@ -558,14 +545,8 @@ Font := [].{
 			{ second: 102, advance: 0.5419355 },
 			{ second: 115, advance: 0.5419355 },
 		],
-		[
-			{ second: 118, advance: 0.41290322 },
-			{ second: 121, advance: 0.41290322 },
-		],
-		[
-			{ second: 65, advance: 0.516129 },
-			{ second: 89, advance: -0.49032256 },
-		],
+		[{ second: 118, advance: 0.41290322 }, { second: 121, advance: 0.41290322 }],
+		[{ second: 65, advance: 0.516129 }, { second: 89, advance: -0.49032256 }],
 		[
 			{ second: 65, advance: -1.4451612 },
 			{ second: 88, advance: -0.49032256 },
