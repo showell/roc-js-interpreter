@@ -18,11 +18,12 @@
 //   rank counted against every other, O(n^2)) written by index, since a
 //   merge sort reads by index.
 // - `particle_at`'s null is a record with `live: false`.
-// - Math.imul, `| 0` and `>>> 0` have no typed form, so `wrap` is ToInt32
-//   written out and `imul` multiplies 16-bit halves in numbers.
+// - Math.imul and `| 0` have no typed form, so `imul` multiplies 16-bit
+//   halves in numbers and wraps with `wrapI32` (kava's ToInt32, which
+//   replaced a hand-written `wrap`).
 // - Loop counters that feed number arithmetic are `number`s, since an i32
 //   counter would need `toNumber` at each use.
-// - A function that returns nothing has no way to say so (no `: void`).
+// - A function that returns nothing says so with `: void`.
 
 // ── Vec3 (linalg/Vec3.roc) ──
 
@@ -719,16 +720,10 @@ function campfire_emitter(kind: i32, fire: { heat: number, flare: number, burst:
 
 const PARTICLE_STEPS: number = 6;
 
-// ToInt32, written out: kava has no conversion that wraps (`wrapI32` is
-// planned), so `| 0` has no typed form.
-function wrap(x: number): i32 {
-	const whole: number = Math.trunc(x);
-	const u: number = whole - Math.floor(whole / 4294967296) * 4294967296;
-	return toI32(u >= 2147483648 ? u - 4294967296 : u);
-}
 // Math.imul, written out: an i32 `*` traps past its range, and Math.imul's
 // result is unknown, so the 16-bit halves are multiplied in numbers (each
-// product and sum exact below 2^53) and wrapped.
+// product and sum exact below 2^53) and wrapped by `wrapI32`, kava's
+// ToInt32 (this port's hand-written one motivated it).
 function imul(a: i32, b: i32): i32 {
 	const au: number = toNumber(a >>> 0);
 	const bu: number = toNumber(b >>> 0);
@@ -736,14 +731,14 @@ function imul(a: i32, b: i32): i32 {
 	const alo: number = au - ahi * 65536;
 	const bhi: number = Math.floor(bu / 65536);
 	const blo: number = bu - bhi * 65536;
-	return wrap((ahi * blo + alo * bhi) * 65536 + alo * blo);
+	return wrapI32((ahi * blo + alo * bhi) * 65536 + alo * blo);
 }
 
 const MIX_FIRST: i32 = 0x7feb352d;
-const MIX_SECOND: i32 = wrap(0x846ca68b);
-const SEED_GOLDEN: i32 = wrap(0x9e3779b1);
-const SLOT_MIX: i32 = wrap(0x85ebca77);
-const DRAW_MIX: i32 = wrap(0xc2b2ae3d);
+const MIX_SECOND: i32 = wrapI32(0x846ca68b);
+const SEED_GOLDEN: i32 = wrapI32(0x9e3779b1);
+const SLOT_MIX: i32 = wrapI32(0x85ebca77);
+const DRAW_MIX: i32 = wrapI32(0xc2b2ae3d);
 
 // A 32-bit integer hash (lowbias32), the seeded PRNG: [0, 1).
 function mix32(x: i32): number {
@@ -756,7 +751,7 @@ function mix32(x: i32): number {
 	return toNumber(h >>> 0) / 4294967296;
 }
 function particle_random(seed: i32, j: number, k: i32): number {
-	return mix32(imul(seed, SEED_GOLDEN) ^ imul(wrap(j), SLOT_MIX) ^ imul(k + 1, DRAW_MIX)) * 2 - 1;
+	return mix32(imul(seed, SEED_GOLDEN) ^ imul(wrapI32(j), SLOT_MIX) ^ imul(k + 1, DRAW_MIX)) * 2 - 1;
 }
 
 function particle_about_axis(p: { x: number, y: number, z: number }, e: { seed: i32, blend: i32, pos: { x: number, y: number, z: number }, rate: number, rate_most: number, lifetime: number, start_size: number, end_size: number, start_colour: { r: number, g: number, b: number, a: number }, end_colour: { r: number, g: number, b: number, a: number }, velocity: { x: number, y: number, z: number }, velocity_spread: { x: number, y: number, z: number }, acceleration: { x: number, y: number, z: number }, drag: number, spawn_radius: number, swirl: number, outward: number }, step: number): { x: number, y: number, z: number } {
