@@ -26,7 +26,11 @@ KavaProgram :: [].{
 		found : KavaOwnership.Found,
 	}
 
-	## A program's text and the file it came from, and whether its `cost`
+	## A program's text and the file it came from; whether an addition whose
+	## enforcement isn't built refuses it (`EnforcedOnly`, every mode of kava
+	## and js-x86) or is written as checked mode writes it (`Drafts`, the
+	## drafts harness alone, KavaDrafts.roc, which keeps that code tested
+	## until its enforcement lands); and whether its `cost`
 	## claims are checked statically (`Checked`) or left to be measured
 	## (`Measured`, the cost runner's counted build, whose measurement is a
 	## second opinion of a claim the static check refuses).
@@ -34,11 +38,12 @@ KavaProgram :: [].{
 		file : Str,
 		text : Str,
 		claims : [Checked, Measured],
+		additions : [EnforcedOnly, Drafts],
 	}
 
 	## The program read and judged, or the first refusal.
 	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
-	read = |{ file, text, claims }| {
+	read = |{ file, text, claims, additions }| {
 		src = text.to_utf8()
 		tokens = KavaTokens.spanned_tokens_of(src)?
 		reader = KavaReader.program({
@@ -52,6 +57,9 @@ KavaProgram :: [].{
 			KavaCostCheck.claims_held(reader)?
 		}
 		judged = KavaOwnership.found_in(reader)?
+		if additions == EnforcedOnly {
+			KavaRules.enforced_only(reader)?
+		}
 		Ok({
 			reader: reader,
 			tree: judged.tree,

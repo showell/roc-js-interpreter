@@ -3,9 +3,10 @@
 // is (the static check refuses a claim of O(n): kava/tests/refused/
 // cost-cliff.kava). Both run here, in every mode, and print the same;
 // kava/tests/cost/ checks their claims, and the
-// `size` generator below is deleted by strip mode and written as a function
-// nothing calls by checked mode.
-function dedupe(xs: string[]): string[] cost O(n) where n = xs.length {
+// `size` generators below, one for each claim, are deleted by strip mode and
+// each written as a function nothing calls by checked mode (kava refuses a claim
+// with no generator, which nothing would measure).
+function dedupe(xs) cost O(n) where n = xs.length {
   const seen = new Set();
   const out = [];
   for (const x of xs) {
@@ -14,7 +15,7 @@ function dedupe(xs: string[]): string[] cost O(n) where n = xs.length {
   return out;
 }
 
-function dedupeSlowly(xs: string[]): string[] cost O(n^2) where n = xs.length {
+function dedupeSlowly(xs) cost O(n^2) where n = xs.length {
   const out = [];
   for (const x of xs) {
     if (!out.includes(x)) out.push(x);
@@ -22,8 +23,14 @@ function dedupeSlowly(xs: string[]): string[] cost O(n^2) where n = xs.length {
   return out;
 }
 
-size dedupe(n: number) {
-  const xs: string[] = [];
+size dedupe(n) {
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push("w" + i);
+  return [xs];
+}
+
+size dedupeSlowly(n) {
+  const xs = [];
   for (let i = 0; i < n; i++) xs.push("w" + i);
   return [xs];
 }

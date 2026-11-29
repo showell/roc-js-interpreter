@@ -1970,6 +1970,12 @@ code_walk = |
 													{ instruction, state: valued.state, checked },
 												),
 											)
+											$remarks = $remarks.concat(
+												OwnedLowering.key_remarks(
+													site,
+													{ instruction, state: valued.state },
+												),
+											)
 										}
 										match instruction_items(
 											site,

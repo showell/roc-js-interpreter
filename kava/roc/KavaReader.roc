@@ -23,7 +23,6 @@
 ##   parameters), and a `let`'s or a `const`'s (KavaTypes has their grammar).
 ## - **`own` and `lent`,** before a parameter, and before a call's argument
 ##   (`push(own a, 4)`, `total(lent xs)`).
-## - **Laws:** `law name(...) { ... }`, carried whole.
 ##
 ## The reader writes the edits of both output modes as it reads (KavaState),
 ## and KavaChecks writes each function's checks once its body is read.
@@ -249,7 +248,6 @@ KavaReader :: [].{
 			Name("ghost") if on_line and KavaReader.is_ghost_start(next_kind) => {
 				KavaReader.ghost_statement(reader)
 			}
-			Name("law") if on_line => KavaReader.law(reader)
 			Name("size") if on_line and KavaReader.is_size_start(reader) => {
 				KavaReader.size_generator(reader)
 			}
@@ -533,7 +531,8 @@ KavaReader :: [].{
 		read = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
 		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
-		Ok({ reader: { ..cut, at: read.next }, parsed: { shape: read.shape, text: text } })
+		drafted = cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })
+		Ok({ reader: { ..cut, at: read.next, drafted }, parsed: { shape: read.shape, text: text } })
 	}
 
 	# ---- bindings --------------------------------------------------------------
@@ -1550,7 +1549,17 @@ KavaReader :: [].{
 			},
 			olds: olds.olds,
 		}
-		Ok({ reader: { ..read, code: code, olds: olds.count }, parsed: value })
+		word = KavaState.one_line(reader, { first: reader.at, past: reader.at + 1 })
+		drafted = read.drafted.append({ what: "`${word}`", index: reader.at })
+		Ok({
+			reader: {
+				..read,
+				code: code,
+				olds: olds.count,
+				drafted,
+			},
+			parsed: value,
+		})
 	}
 
 	## The tokens `first` up to `past` as a check runs them: each `old(x)`
@@ -1921,6 +1930,10 @@ KavaReader :: [].{
 				$reader = {
 					..read.reader,
 					loop_claims: read.reader.loop_claims.append(read.parsed.line),
+					drafted: read.reader.drafted.append({
+						what: "a loop's `cost`",
+						index: $reader.at,
+					}),
 				}
 			} else {
 				$reading = False
@@ -2186,7 +2199,7 @@ KavaReader :: [].{
 		}
 	}
 
-	# ---- ghosts and laws -------------------------------------------------------
+	# ---- ghosts ----------------------------------------------------------------
 
 	## Whether a `ghost` followed on its line by this token starts a ghost.
 	is_ghost_start : Lexer.TokenKind -> Bool
@@ -2326,35 +2339,5 @@ KavaReader :: [].{
 			strip_edits: read.strip_edits.take_first(kept).append(whole),
 			sizes: read.sizes.append(name),
 		})
-	}
-
-	## `law name(...) { ... }`, carried whole: no part of it is read.
-	law : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	law = |reader| {
-		named = KavaState.advance(reader)
-		match KavaState.token(named).kind {
-			Name(_) => {}
-			_ => {
-				return Err(KavaState.fault_here(named, "expected a law's name"))
-			}
-		}
-		if KavaState.next_token(named).kind != Punct("(") {
-			return Err(KavaState.fault_here(named, "expected `(` after a law's name"))
-		}
-		past_parameters = KavaState.past_closing(named, named.at + 1)
-		if KavaState.token_at(named, past_parameters).kind != Punct("{") {
-			return Err(
-				KavaState.fault_here({ ..named, at: past_parameters }, "expected a law's body"),
-			)
-		}
-		past = KavaState.past_closing(named, past_parameters)
-		KavaReader.carry(
-			{ ..named, at: past },
-			{
-				first: reader.at,
-				past: past,
-				side: SpacesAfter,
-			},
-		)
 	}
 }

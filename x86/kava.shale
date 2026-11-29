@@ -11,9 +11,9 @@
 --     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc).
 --     Each runs with `heapwalk`, every block's header checked at its exit,
 --     so an append past its buffer's room is caught where it lands;
---   - **kava/tests/refused/:** js-x86 refuses each as kava does, with kava's
---     words (`js-x86: kava: <why>`): it reads `.kava` through kava's own
---     front end;
+--   - **kava/tests/refused/ and kava/tests/drafts/:** js-x86 refuses each as
+--     kava does, with kava's words (`js-x86: kava: <why>`): it reads `.kava`
+--     through kava's own front end;
 --   - **x86/tests/kava/:** each program names in its first line, `//
 --     refused: <text>`, what js-x86's refusal must say: the owned programs
 --     kava lets be that js-x86 doesn't compile yet, each by name.
@@ -120,6 +120,7 @@ function main()
   local held = heavy_lock(WHO)
   compiled_tests(exe, dir)
   refusals(exe, "kava/tests/refused", "js-x86: kava: ", dir)
+  refusals(exe, "kava/tests/drafts", "js-x86: kava: ", dir)
   refusals(exe, "x86/tests/kava", "js-x86: refused: ", dir)
   heavy_unlock(held)
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end

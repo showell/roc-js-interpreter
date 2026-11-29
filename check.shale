@@ -56,7 +56,10 @@
 --     x86/tests/, its counted mode printing what each of them prints, each
 --     program of kava/tests/ in every mode to node, each of
 --     kava/tests/cost/ to the cost runner's report (kava/cost.shale), and
---     each of kava/tests/refused/ to its refusal.
+--     each of kava/tests/refused/ to its refusal, and x86/kava.shale, which
+--     compiles each program of kava/tests/ with js-x86 (`js-x86 kava`) and
+--     holds it to node's strip-mode transcript, and each of
+--     kava/tests/refused/ and x86/tests/kava/ to its refusal.
 --
 -- `js=1` is the allocation tier, kept out of the default run for its time
 -- (about two minutes when js-vm's release build compiles; seconds when
@@ -75,7 +78,7 @@
 use("./x86/heavy_lock.shale")
 
 const WANT = "roc-pin: the repository's pinned nightly"
-const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "wasm/roc/FibonacciRemainder.roc", "wasm/roc/Hello.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/rocco/rocco.roc", "x86/textrace/textrace.roc", "x86/roc/JsToX86.roc"}
+const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "wasm/roc/FibonacciRemainder.roc", "wasm/roc/Hello.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/fourteen/fourteen.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/rocco/rocco.roc", "x86/textrace/textrace.roc", "x86/roc/JsToX86.roc"}
 -- The expects `roc test` runs from each of js/'s roots: Canvas.roc's 8 and
 -- NumberText.roc's 11, and NumberText.roc's alone from JsDump.roc, which
 -- imports no Canvas; and kava's, its own 19 (KavaCost.roc's 5 hold the
@@ -88,7 +91,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 641}, -- held: additive (wasm-bank's class key and class number in Classes.roc, and Facts.called_of's; x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc; wasm-scalar's three in Lower.roc: an object replaced, one kept for `===`, one kept for escaping on one branch)
+  {root = "wasm/roc/JsToWasm.roc", count = 642}, -- held: additive (kava-types' owned-key remark round trip in x86's Remarks.roc; wasm-bank's class key and class number in Classes.roc, and Facts.called_of's; x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc; wasm-scalar's three in Lower.roc: an object replaced, one kept for `===`, one kept for escaping on one branch)
   {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 
@@ -220,6 +223,7 @@ function all()
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
   script_check("x86/remarks.shale", "each kernel's optimization remarks held to its golden")
   script_check("kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals")
+  script_check("x86/kava.shale", "KavaScript compiled by js-x86, held to node, and the refused to their refusals")
   return nil
 end
 

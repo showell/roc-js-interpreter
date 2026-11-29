@@ -1,34 +1,30 @@
-// Ghost state: a class's ghost field read only by its invariant and by
-// other ghosts, a ghost variable, and a law, carried and never run. Strip
-// mode deletes every ghost; a checked build keeps them, and a ghost that
-// catches the ordinary code out throws.
+// Ghost state: a class's ghost fields, read only by other ghosts, and a
+// ghost variable. Strip mode deletes every ghost; a checked build keeps
+// them, and a ghost that catches the ordinary code out throws.
 class Ledger {
   ghost postings = 0;
-  ghost total: number = 0;
-  invariant this.balance === this.total;
+  ghost total = 0;
 
   constructor() {
     this.balance = 0;
   }
 
-  post(amount: i32) {
+  post(amount) {
     this.balance += amount;
     ghost this.total += amount;
     ghost this.postings++;
+    ghost if (this.balance !== this.total) throw new Error("the ledger's ghost disagrees");
   }
 
   // A bug a ghost sees: the balance moves twice.
-  postTwice(amount: i32) {
+  postTwice(amount) {
     this.balance += 2 * amount;
     ghost this.total += amount;
+    ghost if (this.balance !== this.total) throw new Error("the ledger's ghost disagrees");
   }
 }
 
-law balanced(ledger: Ledger, amount: i32) {
-  ledger.post(amount) implies ledger.balance == old(ledger.balance) + amount
-}
-
-function fill(n: number) {
+function fill(n) {
   const ledger = new Ledger();
   ghost let checked = 0;
   for (let i = 1; i <= n; i++) {
