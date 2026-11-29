@@ -7,17 +7,7 @@ holds the language to node.
 The code here was written by AI coding agents (Claude), with human
 supervision.
 
-**Status (2026-11-27):** 63 of 63 corpus programs print what node 22
-prints, byte for byte, timers and uncaught throws included, and 79 of 79
-programs outside the subset are refused with the message they must give,
-on the VM's usual collection schedule and collecting at every allocation.
-Nine canvas samples are held to their logs of effects, one of them driven
-by scripted clicks alone and one by timers, restarted by a scripted click.
-The VM collects its garbage, so js/heaps/'s programs, which make an object
-a pass, hold about 1,024 cells and peak near 4 MB on the dev build. In the
-release build it runs fib(22) in 99 ms, and its release build takes
-91 s. The page builds into the dev channel, and roc.lynrummy.com/js/ runs
-the same VM, memory view included.
+This README is for orientation; the tiers below (`js/oracle.shale`, `js/canvas.shale`, `js/controls.shale`) hold the counts. Every corpus program prints what node 22 prints, byte for byte, timers and uncaught throws included, and every program outside the subset is refused with the message it must give, on the VM's usual collection schedule and collecting at every allocation. roc.lynrummy.com/js/ runs the same VM, memory view included.
 
 ## The subset
 
@@ -426,33 +416,16 @@ its own, so no one function grows with the language.
 - **Steps** count calls and loop passes, not statements; js-vm's budget is
   200,000,000.
 
-**What the dev controls show (2026-11-24, `js/controls.shale opt=dev`,
-held to `js/controls/expected-dev.txt`):** every control flat: 0, 1, 1, 0,
-1, 2, 2, 4.08 and 3.04 allocations a pass for 00 to 08. 08-garbage-in-a-call
-makes an object a pass inside a call; its 0.04 is the collector's own
-lists, made once a collection. The one a call makes is a list of 112 bytes,
-the same at every size, which roc-alloc-trace's `where` puts down to
-`Machine.pushed`; rewriting the write three ways didn't move it. On the dev
-backend fib(22) takes about 860 ms of CPU (best of three, with the
-collector's check before every instruction).
-
-**What the release build shows (2026-11-24, `js/bench`'s programs, the
-fastest of five, a quiet box):** fib(22) takes 99 ms, and the loops
-439 ms. The release controls (`js/controls.shale`, held to
-`expected.txt`) allocate nothing a pass but a call's argument list, a Map
-key's identity and a new object's property list. js-vm's release build
-takes 91 s. `memcpy` doesn't show in fib's profile (`perf record`).
+**What the controls show:** `js/controls/expected-dev.txt` and `expected.txt` hold each control's allocations a pass. The dev build's few are the collector's own lists and a call's argument list (roc-alloc-trace's `where` puts it down to `Machine.pushed`); the release build allocates nothing a pass but a call's argument list, a Map key's identity and a new object's property list.
 
 **The machine stays at most 256 bytes inline (`Machine.Machine`); it is 248.**
 Every instruction hands the machine back, and a handler copies it on the
 way in. LLVM copies a record of up to 256 bytes with eight vector moves and
 calls `memcpy` for a bigger one, so a machine past 256 bytes pays a call on
 every instruction. So what an instruction doesn't write sits in a box: the
-event queue (inline, it made fib(22) take 123 ms), the turtle, the
-builtins, the collector's schedule and count, and the step and effect
-budgets. At 312 bytes, with the last three inline, `memcpy` took a sixth of
-fib's time, which ran in 110 ms and the loops in 495 ms (alternated with
-this build's runs). A field added inline counts against the 256: boxing one
+event queue, the turtle, the builtins, the collector's schedule and count,
+and the step and effect budgets. Past 256 bytes, `memcpy` took a sixth of
+fib's time. A field added inline counts against the 256: boxing one
 part alone, while the machine stays past the line, changes nothing.
 
 ## Why the heap is one value
@@ -519,7 +492,7 @@ turns each into a slot of the frame or a box the frame holds. Reading a
 local is an index into the stack from the frame's base.
 
 **The VM collects** (`js/heaps.shale`): on its dev build (`js/heaps.shale
-opt=dev`, 2026-11-24) each js/heaps/ program that makes garbage,
+opt=dev`) each js/heaps/ program that makes garbage,
 `heaps/2-object-a-pass-in-a-call.js` included, holds 1,024 cells, and each
 peaks at about 4 MB, `heaps/5-map-churn.js` too, whose 50,000 keys pass
 through a Map and a Set of ten (19.8 MB with the gone entries kept). A caller's half-made values (the left side of a `+`, the
@@ -535,17 +508,7 @@ holds what one pass allocates to `js/controls/expected.txt` (release) and
 `expected-dev.txt` (dev). A copy is an allocation a pass, so a write that
 stops being made in place turns a control red by name.
 
-**What the probes say (2026-11-24, the dev backend, nothing else heavy
-running).** Each write's cost, at three sizes, in CPU time, so rough:
-
-| probe | µs a write | at N = | shape |
-|---|---|---|---|
-| a property write beside N objects | 14, 12, 12 | 2,000, 4,000, 8,000 | flat |
-| N pushes onto one array | 16, 16, 14 | 20,000, 80,000, 160,000 | flat |
-| a store into an array of N items | 18, 16, 16 | 2,000, 4,000, 8,000 | flat |
-| a string built by N appends | 11, 11, 12 | 20,000, 80,000, 160,000 | flat |
-| a closure's variable, N closures beside it | 18, 25, 17 | 2,000, 4,000, 8,000 | flat |
-| a push and a pop on an array of N items | 22, 28, 19 | 2,000, 4,000, 8,000 | flat |
+**What the probes say:** `js/probes.shale` times each write at three sizes; every one (a property write, a push, an item store, a string append, a closure's variable, a push and a pop) stays flat, so each is a write in place.
 
 ## Running it and the tests
 
@@ -624,7 +587,7 @@ across them is a write in place.
   rails above so a loop that never ends stops with a message rather than
   freezing the tab. js-canvas on the dev backend takes about 2.0 s of CPU
   to run a frame out of its 300,000 steps, and 8.8 s for a program out of
-  its 3,000,000 (`js/canvas/rails/`, 2026-11-24), so a frame near its
+  its 3,000,000 (`js/canvas/rails/`), so a frame near its
   budget slows the loop well below 30 a second before it stops it.
 - **A turtle's trigonometry is exact only on the square headings,** so a
   turtle that walks a square ends where it began; at any other heading its
@@ -639,7 +602,7 @@ across them is a write in place.
   stack overflows near 700 callbacks nested through `sort`
   (`js/tests/56-call-depth.js`).
 - **Built on the dev backend,** js-vm runs `fib(22)` in about 0.86 s of
-  CPU, and in about 0.10 s in the release build (2026-11-24). Its release
+  CPU, and in about 0.10 s in the release build. Its release
   build takes about 90 s on a 2-core box, so a round takes its
   release numbers once, never per step. The dev backend shows the code's
   shape, which is what the probes look at; a release build is for
