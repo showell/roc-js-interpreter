@@ -20,7 +20,9 @@
 -- expect holds that shape), so the loop's own 18 + 15 n stays a hand count
 -- and is held exactly beside the printing.
 --
--- The count, by hand. js-x86's facts keep an Integer in `i`, so its local
+-- LOOP is typed KavaScript, `i` an i32, since js-to-wasm compiles only
+-- typed KavaScript (Steve, 2026-11-29). The count, by hand. js-x86's
+-- facts keep an Integer in `i`, so its local
 -- is an i64 (wasm/roc/Kinds.roc), and js-to-wasm lowers LOOP's main to
 -- (wasm/roc/Lower.roc)
 --
@@ -49,7 +51,7 @@
 -- The last line is `wasm/counted: ...`, or a stop naming what differed.
 
 const WHO = "wasm/counted.shale"
-const LOOP = "let i = 0; while (i < TRIPS) { i++; } console.log(i);"
+const LOOP = "let i: i32 = 0; while (i < TRIPS) { i++; } console.log(i);"
 const ONCE = 18
 const PER_TRIP = 15
 const PRINT_MAIN = 5
