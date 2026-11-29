@@ -314,6 +314,10 @@ Roc (12 instructions and a call): `Str.concat` of a string only this loop holds 
 
 **The gap:** **`s = s + x` in a loop is quadratic** in bytes copied and in garbage. A string a local variable alone holds, appended to in a loop, could be a buffer with room to spare: an append in place, like Roc's or like V8's ropes. The other half is the sweep's zeroing of freed blocks. The lazy sweep merged into master after these numbers, so this kernel should be measured again on master before that half is worked on.
 
+## append_read: building a string, then reading it
+
+`s = s + "ab"` 20,000 times, then a checksum of every byte (`charCodeAt`) and the length. The read is what makes it a fair fight: V8's `+` makes a rope (a `ConsString`, "string values built by using the addition operator on strings", for a sum of at least 13 characters: `kMinLength` in v8's src/objects/string.h), which is O(1) to make and is flattened, once, into a sequential string when its characters are read, so node pays that copy here as it does in real code. Roc's `Str.concat` on a unique string grows its buffer in place by `utils.geometricGrowth` (src/builtins/utils.zig, line 899 on roc-lang/roc's main, read 2026-11-29; str.zig's append path calls it with an element width of 1): 64 bytes first, then doubling below 4,096 bytes, 1.5 times (`(old * 3 + 1) / 2`) from 4,096 to 128 KiB, and doubling past that. `append_read.kava` is the same program with `own let s`, which js-x86 compiles (`js-x86 kava "<program>"`) and is to append in place by that same rule; `append_read.roc` is the Roc twin.
+
 ## walk and threaded: two of the fourteen race's costs, cut out
 
 x86/fourteen/STUDY.md (2026-11-28, master ada637c) cut two of its top costs out as kernels. Their Roc twins check, but neither has been timed or built by the release build yet.
