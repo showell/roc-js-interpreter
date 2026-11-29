@@ -1,4 +1,4 @@
-// refused: type: `x` is number, and `f`'s parameter `n` is i32: convert it: `toI32(x)`
+// refused: type: `x` is number, and `f`'s parameter `n` is i32: a number may hold a fraction or NaN, so name the rounding: `toI32(Math.floor(x))`
 function f(n: i32): i32 {
   return n;
 }

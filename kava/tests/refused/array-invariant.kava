@@ -1,4 +1,4 @@
-// refused: type: `a` is i32[], and `b` is number[]: type `b` as `i32[]`
+// refused: type: `a` is i32[], and `b` is number[]: an array changes in place, so its item type is exact: type `b` as `i32[]`
 const a: i32[] = [1];
 const b: number[] = a;
 console.log(b);

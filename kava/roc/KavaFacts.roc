@@ -102,6 +102,10 @@ KavaFacts :: [].{
 				}
 			}
 			Kept => blank
+			Absolute => {
+				close_index = KavaState.past_closing(reader, index) - 1
+				{ ..blank, overflow: message("overflow", said(index - 3, close_index)) }
+			}
 		}
 	}
 }

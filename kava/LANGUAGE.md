@@ -14,6 +14,8 @@ Porting starts from plain JavaScript. Write the code as ordinary JavaScript firs
 
 So the working loop is to compile, read the refusal, apply the fix it names, and compile again.
 
+A refusal that asks for an explicit type or conversion also says why, when the reason is short: "an i64 can exceed 2^53, where a number may round it: write `toNumber(n)`", or "a number may hold a fraction or NaN, so name the rounding: `toI32(Math.floor(x))`". This is a general policy for every refusal, not a rule of one feature: being strict costs a porter a step, and the reason tells them the step buys something. The fix stays at the end of the message.
+
 Every addition erases to JavaScript. Strip mode takes the additions out and keeps every line where it was, so node runs the result and is the oracle for what a program prints. Checked mode writes the run-time checks in and is also run under node.
 
     shale kava/kava.shale file=prog.kava mode=strip
@@ -33,7 +35,11 @@ An addition whose proof isn't built is refused in every mode, naming it (`refuse
 | `number` | any JavaScript number |
 | `string`, `boolean`, `bigint` | as in JavaScript |
 
-`i32`, `i64` and `number` are three distinct types, with no widening between them. An `i32` doesn't fit an `i64` place, and neither fits a `number` place (`refused/type-mismatch.kava`). A value crosses from one to another only by a named conversion.
+`i32`, `i64` and `number` are three distinct types. The rule between them is strict by default, but not ceremonial: a conversion that is exact happens implicitly, and one that could change a value is written by name.
+
+- An `i32` widens to an `i64` and to a `number` wherever one is expected: a typed `let`, an argument, a `return`, an operator's other side. Every `i32` is both exactly. So `i < xs.length` with `i` an `i32` compares two `i64`s, and `i + 0.5` is a `number` (`kava/tests/widening.kava`). The campfire port (`canvas/campfire/campfire.kava`) motivated this: it typed 17 loop counters `number` to avoid a `toNumber` at every use (`canvas/campfire/FRICTION.md`). The wasm ports in `kava/tests/wasm/` wrote the same conversions by hand.
+- An `i64` reaches a `number` place only through `toNumber(x)`, since past 2^53 a double rounds it (`refused/type-i64-number.kava`). A `number` reaches an integer place only through `toI32` or `toI64`, since it may hold a fraction or NaN (`refused/type-mismatch.kava`). An `i64` reaches an `i32` place only through `toI32`, which traps outside the range.
+- Arrays don't widen: an `i32[]` is no `number[]` (section 2.6).
 
 Integer literals take their type from their context, as in Roc: the typed place they go to (`let n: i64 = 5`, an argument, a `return`), or the other side of an operator (`i + 1` with `i` an `i32` makes the `1` an `i32`). A literal out of its type's range is refused (`refused/type-literal-range.kava`). A literal with a fraction or an exponent is `number`. A local given integer literals alone (`let i = 0; i++`) fits no typed place, because nothing gave its literals a type; write `let i: i32 = 0` (`refused/type-literal-local.kava`).
 
@@ -46,14 +52,14 @@ String, template, boolean and bigint literals have their obvious types. `.length
 | Operator | On integers | On `number` |
 |---|---|---|
 | `+`, `-`, `*`, unary `-` | same type in and out; traps on overflow | `number` |
-| `/` | refused: use `divTrunc(a, b)` or convert (`refused/type-integer-divide.kava`) | `number` |
+| `/` | on two `i32`s, `number` division, as in JavaScript (`kava/tests/widening.kava`); on `i64`s refused: use `divTrunc(a, b)` or convert (`refused/type-integer-divide.kava`) | `number` |
 | `%` | keeps its type; traps when the right side is 0 | `number` |
-| `**` | refused for now (`refused/type-integer-power.kava`) | `number` |
+| `**` | on two `i32`s, `number`; on `i64`s refused for now (`refused/type-integer-power.kava`) | `number` |
 | `\|`, `&`, `^`, `~`, `<<`, `>>` | `i32` only; never trap | refused (`refused/type-bitwise-number.kava`) |
 | `>>>` | on an `i32`, gives an `i64` | refused |
 | `<`, `===`, and the other comparisons | two values of one type, giving `boolean` | the same |
 
-Two different known number types on one operator are refused, wherever the operator stands (`refused/type-mixed.kava`, `refused/type-comparison-mixed.kava`). A `+` with a `string` on either side is concatenation and takes any type on the other side. The bitwise operators are refused on `i64`, too, because JavaScript would cut the bits to 32. `>>>` has no refused test; its rule is in `roc/KavaTyping.roc`.
+Two number types on one operator meet at the wider when the narrower widens exactly: `i32` with `i64` gives `i64`, and `i32` with `number` gives `number` (section 2.1). An `i64` with a `number` is refused, wherever the operator stands, since a number may round the `i64` (`refused/type-mixed.kava`, `refused/type-comparison-mixed.kava`). A `+` with a `string` on either side is concatenation and takes any type on the other side. The bitwise operators are refused on `i64`, too, because JavaScript would cut the bits to 32. `>>>` has no refused test; its rule is in `roc/KavaTyping.roc`.
 
 ### 2.3 Conversions and division
 
@@ -90,7 +96,7 @@ A type `: T` is written after a parameter, after the parameter list (the result)
 
 An untyped local takes the type that every value assigned to it agrees on, anywhere in the program. `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32` (`kava/tests/typed.kava`). A local whose values disagree is unknown (`refused/type-local-disagrees.kava`). An untyped parameter is always unknown.
 
-A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `Math.floor(...)` is `number`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). `JSON.parse(...)`, a Map's `get` and `xs.pop()` are unknown. A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
+A call of a declared function with a result type has that type. Any other call is unknown (`refused/type-no-result.kava`). A small table of builtins has known results: `String(...)` is `string`, `s.indexOf(...)` is `i64`, and so on (README.md, "What has a type"). A `Math` call of numbers is a `number`. `Math.min`, `Math.max`, `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round` and `Math.trunc` of integers keep their type: the operands meet as an operator's do, so `Math.min(i, n)` of two `i32`s is an `i32`, and of an `i32` and an `i64` is an `i64` (`kava/tests/math.kava`). An `i32`'s `Math.abs` traps at -2^31, as `-x` does, in checked mode too; an `i64`'s never does, since its range is symmetric (`kava/tests/absolute.kava`). The campfire port clamped and rounded its integers through `Math` (`canvas/campfire/FRICTION.md`). A `Math` call that takes an `i64` to a `number` is unknown, for the reason section 2.1 gives (`refused/type-math-i64.kava`). `JSON.parse(...)`, a Map's `get` and `xs.pop()` are unknown. A builtin object named as a value, such as `Math`, is unknown (`refused/type-builtin.kava`).
 
 A function with a typed parameter is called only by its name. Taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (`refused/type-function-value.kava`).
 
@@ -306,5 +312,5 @@ x86 compiles ordinary JavaScript as well as typed KavaScript. wasm compiles only
 | Target | Reads | Today |
 |---|---|---|
 | node (strip and checked modes) | `.kava` | the oracle: every built rule is enforced before a program is written out; checked mode adds the overflow traps and the ownership poisons |
-| js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps with checked mode's messages; refuses a class's declared field and `take` until it compiles them; doesn't yet start a typed parameter's slot from its type |
+| js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps with checked mode's messages; an implicit widening needs nothing, since every number type is a double's bits to it; refuses a class's declared field, `take` and an i32's `Math.abs` trap (a trap on a call) until it compiles them; doesn't yet start a typed parameter's slot from its type |
 | wasm | the subset's `.js` (numbers and strings) | doesn't read `.kava` yet; each program it holds has a typed port in `kava/tests/wasm/`, checked under node by `kava/wasm_ports.shale` |

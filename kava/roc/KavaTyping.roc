@@ -79,6 +79,7 @@ KavaTyping :: [].{
 			Divided,
 			Converted(KavaTypes.Shape),
 			Kept,
+			Absolute,
 		],
 		scalar : KavaTypes.Shape,
 	}
@@ -736,12 +737,32 @@ KavaTyping :: [].{
 			walk
 		}
 
-	## Whether a value fits a typed place.
+	## Whether a value fits a typed place: its own type's, or a place its
+	## type widens to exactly (`widened`).
 	is_fit : KavaTyping.Known, KavaTypes.Shape -> Bool
 	is_fit = |known, scalar| match known {
-		Declared(found) => found == scalar
-		Plain(found) => found == scalar and !KavaTyping.is_changeable(found)
+		Declared(found) => found == scalar or KavaTyping.widened(found, scalar) == Ok(scalar)
+		Plain(found) => {
+			is_own = found == scalar and !KavaTyping.is_changeable(found)
+			is_own or KavaTyping.widened(found, scalar) == Ok(scalar)
+		}
 		_ => False
+	}
+
+	## The one number type two number types meet at, where the narrower
+	## converts to the wider exactly: an `i32` widens to an `i64` and to a
+	## `number`, since every `i32` is both. An `i64` meets a `number` nowhere,
+	## since past 2^53 a double rounds it. (The campfire port typed its loop
+	## counters `number` to dodge a `toNumber` at every use:
+	## canvas/campfire/FRICTION.md.)
+	widened : KavaTypes.Shape, KavaTypes.Shape -> Try(KavaTypes.Shape, [Apart])
+	widened = |one, other| match (one, other) {
+		(Whole32, Whole64) => Ok(Whole64)
+		(Whole64, Whole32) => Ok(Whole64)
+		(Whole32, Number) => Ok(Number)
+		(Number, Whole32) => Ok(Number)
+		_ if one == other and KavaTyping.is_numeric(one) => Ok(one)
+		_ => Err(Apart)
 	}
 
 	## Whether a value fits a typed place, and the refusal's words when not.
@@ -793,10 +814,19 @@ KavaTyping :: [].{
 			Whole64 => "toI64"
 			_ => ""
 		}
-		converted = "convert it: `${convert}(${text})`"
+		converted = |found| KavaTyping.conversion_fix({ found, scalar, text, convert })
+		is_array_place = match scalar {
+			Items(_) => True
+			_ => False
+		}
+		exact = "an array changes in place, so its item type is exact"
 		match known {
-			Declared(found) if convert != "" and KavaTyping.is_numeric(found) => converted
-			Plain(found) if convert != "" and KavaTyping.is_numeric(found) => converted
+			Declared(Items(item)) if is_array_place => {
+				named = KavaTyping.name_of(Items(item))
+				"${exact}: type ${place} as `${named}`"
+			}
+			Declared(found) if convert != "" and KavaTyping.is_numeric(found) => converted(found)
+			Plain(found) if convert != "" and KavaTyping.is_numeric(found) => converted(found)
 			Declared(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
 			Plain(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
 			Literal => "type ${place} as `number`"
@@ -875,6 +905,44 @@ KavaTyping :: [].{
 			}
 		}
 	}
+
+	## The conversion a number type's value needs for another's place, with
+	## why the language asks for it: every narrowing could change the value.
+	conversion_fix : {
+		found : KavaTypes.Shape,
+		scalar : KavaTypes.Shape,
+		text : Str,
+		convert : Str,
+	} -> Str
+	conversion_fix = |{ found, scalar, text, convert }| match (found, scalar) {
+		(
+			Whole64,
+			Number,
+		) => "an i64 can exceed 2^53, where a number may round it: write `toNumber(${text})`"
+		(Number, Whole32) => KavaTyping.rounding_fix({ text, convert })
+		(Number, Whole64) => KavaTyping.rounding_fix({ text, convert })
+		(
+			Whole64,
+			Whole32,
+		) => "an i64 may be past an i32's range: write `toI32(${text})`, which traps when it is"
+		_ => "convert it: `${convert}(${text})`"
+	}
+
+	## A number's fix for an integer's place: the rounding named, and
+	## `divTrunc` when the value is a division.
+	rounding_fix : { text : Str, convert : Str } -> Str
+	rounding_fix = |{ text, convert }| {
+		divided = if text.contains(" / ") {
+			", or `divTrunc(a, b)` for a division rounded toward zero"
+		} else {
+			""
+		}
+		"${KavaTyping.fraction_why}: `${convert}(Math.floor(${text}))`${divided}"
+	}
+
+	## Why a number reaches an integer's place only by a named rounding.
+	fraction_why : Str
+	fraction_why = "a number may hold a fraction or NaN, so name the rounding"
 
 	## An expression held to a typed place: the walk, the fault recorded when
 	## it doesn't fit.
@@ -2322,12 +2390,15 @@ KavaTyping :: [].{
 		# The operands' one type, each literal side given it.
 		operands = match (KavaTyping.shape_of(left_known), KavaTyping.shape_of(right_known)) {
 			(Shaped(one, one_declared), Shaped(other, other_declared)) =>
-				if one == other {
-					Settled(one, one_declared or other_declared, after_right)
-				} else if one_declared or other_declared {
-					Mixed(one, other)
-				} else {
-					Loose
+				match KavaTyping.widened(one, other) {
+					Ok(met) => Settled(met, one_declared or other_declared, after_right)
+					Err(Apart) if one == other => Settled(
+						one,
+						one_declared or other_declared,
+						after_right,
+					)
+					Err(Apart) if one_declared or other_declared => Mixed(one, other)
+					Err(Apart) => Loose
 				}
 			(Shaped(one, declared), Literally) =>
 				if KavaTyping.is_numeric(one) {
@@ -2405,7 +2476,14 @@ KavaTyping :: [].{
 				verb = KavaTyping.verb_of(operator)
 				types = "${KavaTyping.name_of(one)} and ${KavaTyping.name_of(other)}"
 				fix = "`${convert}(${KavaTyping.text_of(narrow)})`"
-				why = "`${text()}` ${verb} ${types}: convert one (${fix})"
+				pair = [one, other]
+				is_rounded = pair.contains(Whole64) and pair.contains(Number)
+				reason = if is_rounded {
+					", and an i64 can exceed 2^53, where a number may round it"
+				} else {
+					""
+				}
+				why = "`${text()}` ${verb} ${types}${reason}: convert one (${fix})"
 				(
 					KavaTyping.with_refusal(after_right, { at: place(), why }),
 					KavaTyping.unknown(text(), "mixes two types"),
@@ -2452,6 +2530,11 @@ KavaTyping :: [].{
 					} else {
 						(given, KavaTyping.unknown(text(), "is JavaScript's own arithmetic"))
 					}
+				} else if scalar == Whole32 and (operator == Divide or operator == Power) {
+					# Every i32 is a number exactly, so `/` and `**` on two are
+					# JavaScript's number arithmetic (the wasm ports' and the
+					# campfire's averages and squares).
+					(given, made(Number))
 				} else if KavaTyping.is_integer(scalar) and declared and operator == Divide {
 					divided = "divTrunc(${KavaTyping.text_of(left)}, ${KavaTyping.text_of(right)})"
 					fraction = "its answer is a fraction"
@@ -3083,42 +3166,9 @@ KavaTyping :: [].{
 				}
 			Member(
 				Name("Math", Global(_), _),
+				method,
 				_,
-				_,
-			) => {
-				var $walk = here
-				var $all = True
-				var $declared = False
-				for argument in arguments {
-					match argument {
-						Single(value) => {
-							(after, known) = KavaTyping.free_type($walk, value)
-							$walk = after
-							match known {
-								Declared(Number) => {
-									$declared = True
-								}
-								Plain(Number) => {}
-								Literal => {}
-								_ => {
-									$all = False
-								}
-							}
-						}
-						Spread(value, _) => {
-							$walk = KavaTyping.free_type($walk, value).0
-							$all = False
-						}
-					}
-				}
-				if !$all {
-					($walk, KavaTyping.unknown(text, "is `Math` on a value that isn't a number"))
-				} else if $declared {
-					($walk, Declared(Number))
-				} else {
-					($walk, Plain(Number))
-				}
-			}
+			) => KavaTyping.math_call(here, { method, arguments, at, text })
 			Member(
 				Name("Array", Global(_), _),
 				"isArray",
@@ -3490,6 +3540,112 @@ KavaTyping :: [].{
 			)
 		}
 	}
+
+	## A call of `Math`'s: of numbers, a `number`. `min`, `max`, `abs` and
+	## the roundings (`floor`, `ceil`, `round`, `trunc`) of integers keep
+	## their type, the operands met as an operator's are (`widened`), each
+	## literal held to it; an i32's `abs` traps at -2^31, as `-x` does (an
+	## i64's range is symmetric, so its `abs` never does). The campfire port
+	## clamped and rounded its i32s through `Math` (canvas/campfire/FRICTION.md).
+	math_call : KavaTyping.Sweep,
+	{
+		method : Str,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+		text : Str,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	math_call = |here, { method, arguments, at, text }| {
+		apart = KavaTyping.rounded_i64_why("`Math` on an i64 and a number")
+		var $walk = here
+		var $met = Err(NoOperand)
+		var $declared = False
+		var $literals = []
+		var $why = ""
+		for argument in arguments {
+			match argument {
+				Single(value) => {
+					(after, known) = KavaTyping.free_type($walk, value)
+					$walk = after
+					shape = match known {
+						Declared(found) => {
+							$declared = True
+							Ok(found)
+						}
+						Plain(found) => Ok(found)
+						Literal => {
+							$literals = $literals.append(value)
+							Err(Unshaped)
+						}
+						_ => {
+							$why = "is `Math` on a value that isn't a number"
+							Err(Unshaped)
+						}
+					}
+					match (shape, $met) {
+						(Ok(found), Err(NoOperand)) if KavaTyping.is_numeric(found) => {
+							$met = Ok(found)
+						}
+						(Ok(found), Ok(before)) =>
+							match KavaTyping.widened(before, found) {
+								Ok(wider) => {
+									$met = Ok(wider)
+								}
+								Err(Apart) => {
+									$why = apart
+								}
+							}
+						(Ok(_), _) => {
+							$why = "is `Math` on a value that isn't a number"
+						}
+						_ => {}
+					}
+				}
+				Spread(value, _) => {
+					$walk = KavaTyping.free_type($walk, value).0
+					$why = "is `Math` on a spread, whose values' types aren't known"
+				}
+			}
+		}
+		declared = $declared
+		made = |scalar| if declared {
+			Declared(scalar)
+		} else {
+			Plain(scalar)
+		}
+		keeps = ["min", "max", "abs", "floor", "ceil", "round", "trunc"].contains(method)
+		if $why != "" {
+			return ($walk, KavaTyping.unknown(text, $why))
+		}
+		match $met {
+			Ok(scalar) if KavaTyping.is_integer(scalar) and keeps => {
+				var $held = $walk
+				for given in $literals {
+					$held = KavaTyping.expression($held, { code: given, want: Want(scalar) }).0
+				}
+				trapped = if method == "abs" and scalar == Whole32 {
+					KavaTyping.with_trap($held, { at, kind: Absolute, scalar })
+				} else {
+					$held
+				}
+				(trapped, made(scalar))
+			}
+			Ok(Whole64) => {
+				(
+					$walk,
+					KavaTyping.unknown(
+						text,
+						KavaTyping.rounded_i64_why("`Math.${method}` on an i64"),
+					),
+				)
+			}
+			_ => ($walk, made(Number))
+		}
+	}
+
+	## Why an i64 doesn't meet a number, after what `is` it: the reason every
+	## refusal of one gives.
+	rounded_i64_why : Str -> Str
+	rounded_i64_why = |what| "is ${what}, and an i64 can exceed 2^53, where a number may round it"
 
 	## A conversion, `toI32(x)`, `toI64(x)` or `toNumber(x)`, or
 	## `divTrunc(a, b)`.
@@ -4120,6 +4276,15 @@ KavaTyping :: [].{
 					text: "",
 				}),
 			]
+			Absolute => {
+				# `Math.abs(x)`, its trap at its `(`, three tokens past `Math`.
+				close_index = KavaState.past_closing(reader, index) - 1
+				whole = span(index - 3, close_index)
+				[
+					Open(whole.start, whole.size, "$kava_${named}("),
+					Close(whole.end, whole.size, ", ${said(index - 3, close_index)}, ${place})"),
+				]
+			}
 		}
 	}
 

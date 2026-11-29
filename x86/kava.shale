@@ -42,8 +42,11 @@ const CHECKED = {
 -- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
 -- `this.balance += amount` waits behind it; nor is kava's `take`
--- (kava/roc/KavaChecks.roc's take_method), which containers.kava calls.
+-- (kava/roc/KavaChecks.roc's take_method), which containers.kava calls; nor
+-- is an i32's `Math.abs` trap, which sits on a call (TypedLowering's
+-- place_of names no call's place), absolute.kava's.
 const UNCOMPILED = {
+  ["kava/tests/absolute.kava"] = "an integer's trap at line 6, column 18 isn't compiled yet",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
   ["kava/tests/containers.kava"] = "js-x86: kava: `take` isn't compiled yet",
 }
@@ -107,7 +110,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or `take` is compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field, `take` or a call's trap is compiled)")
   return nil
 end
 

@@ -1,3 +1,5 @@
-// refused: type: `a ** 3` raises an i32, and an integer's `**` isn't built yet: convert both, `toNumber(...)`
-const a: i32 = 2;
+// refused: type: `a ** 3` raises an i64, and an integer's `**` isn't built yet: convert both, `toNumber(...)`
+// On two i32s `**` is a number's power, as in JavaScript; on i64s it waits
+// for an integer power (kava/LANGUAGE.md, 2.2).
+const a: i64 = 2;
 console.log(a ** 3);
