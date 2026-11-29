@@ -164,6 +164,106 @@ BuiltinLowering :: [].{
 		"unshift",
 	]
 
+	## KavaScript's `take(k)` (kava/LANGUAGE.md 2.10), by the receiver's tag
+	## as the program runs: an Array's `splice(k, 1)[0]`, a Map's `get(k)`
+	## then `delete(k)`, and on anything else the Error checked and strip
+	## modes throw. Its answer, a value, takes the receiver's place.
+	take_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		receiver : X86.Mem,
+		argument : X86.Mem,
+	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	take_items = |site, { state, receiver, argument }| {
+		receiver_kind = LoweringBasics.kind_below(state, 2)
+		match receiver_kind {
+			Numbers | Integers(_) => {
+				return LoweringBasics.refusal(site, "`take` of an array of numbers")
+			}
+			_ => {}
+		}
+		array_label = LoweringBasics.inner_label(site, "take_array")
+		map_label = LoweringBasics.inner_label(site, "take_map")
+		other_label = LoweringBasics.inner_label(site, "take_other")
+		done_label = LoweringBasics.inner_label(site, "take_done")
+		# The key's bits as a value holds them, in its own place.
+		key_kind = LoweringBasics.kind_below(state, 0)
+		keyed = if LoweringBasics.is_integer(key_kind) {
+			[
+				Emit.load(Rax, argument),
+				Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+				Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+				Emit.store(argument, Rax),
+			]
+		} else {
+			[]
+		}
+		# What `get` gave, held while `delete` runs: the lookup's place.
+		held = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
+		tested = [
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(E, array_label),
+			Emit.cmp_imm(Rcx, Boxing.collection_tag),
+			Emit.jcc(E, map_label),
+			Emit.jmp(other_label),
+		]
+		loaded = [Emit.load(Rdi, receiver)]
+		tag = RuntimeBuilders.tag_load_items(Rdi)
+		dispatch = [loaded, tag, tested].join()
+		array_items = [
+			Emit.mark(array_label),
+			Emit.imm(Rdi, 2),
+			Emit.call(Runtime.new_array),
+			Emit.load(Rcx, argument),
+			Emit.store(Emit.mem(Rdx, 0), Rcx),
+			Emit.imm(Rcx, 0x3FF0000000000000),
+			Emit.store(Emit.mem(Rdx, 8), Rcx),
+			Emit.mov(Rsi, Rax),
+			Emit.load(Rdi, receiver),
+			Emit.call(Runtime.splice),
+			Emit.mov(Rdi, Rax),
+			Emit.zero(Rsi),
+			Emit.call(Runtime.get_index),
+			Emit.store(receiver, Rax),
+			Emit.jmp(done_label),
+		]
+		unboxed_receiver = [Emit.load(Rdi, receiver)].concat(RuntimeBuilders.unboxed_items(Rdi))
+		got = [
+			# A Set's record starts 1; only a Map takes.
+			Emit.load(Rcx, Emit.mem(Rdi, 0)),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(Ne, other_label),
+			Emit.load(Rsi, argument),
+			Emit.call(Runtime.collection_get),
+			Emit.store(held, Rax),
+		]
+		deleted = [
+			Emit.load(Rsi, argument),
+			Emit.call(Runtime.collection_delete),
+			Emit.load(Rax, held),
+			Emit.store(receiver, Rax),
+			Emit.jmp(done_label),
+		]
+		map_items = [
+			[Emit.mark(map_label)],
+			unboxed_receiver,
+			got,
+			unboxed_receiver,
+			deleted,
+		].join()
+		other_items = [
+			Emit.mark(other_label),
+			Emit.address_of(Rdi, Runtime.error_name_label("Error")),
+			Emit.address_of(Rsi, "runtime_text_take_other"),
+			Emit.call(Runtime.new_error),
+			Emit.jmp(Runtime.throw),
+			Emit.mark(done_label),
+		]
+		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 3), Value)
+		taken = [keyed, dispatch, array_items, map_items, other_items].join()
+		Ok(LoweringBasics.falling(taken, after))
+	}
+
 	## The methods of a Map or a Set compiled here, by their numbers in
 	## `Runtime.collection_method`: those that walk it last, an array's too.
 	collection_methods : List(Str)
@@ -269,6 +369,10 @@ BuiltinLowering :: [].{
 		argument = |at| LoweringBasics.stack_place(site.code, base + at)
 		after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), kind)
 		match (name, count) {
+			("take", 1) => {
+				taking = { state, receiver, argument: argument(0) }
+				BuiltinLowering.take_items(site, taking)
+			}
 			(_, _) if StringMethods.method_names.contains(name) =>
 				BuiltinLowering.string_method_items(site, { state, name, count })
 			("concat", _) if LoweringBasics.kind_below(state, count + 1) == String =>

@@ -56,11 +56,9 @@ const CHECKED = {
 -- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
 -- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
--- `this.balance += amount` waits behind it; nor is kava's `take`
--- (kava/roc/KavaChecks.roc's take_method), which containers.kava calls.
+-- `this.balance += amount` waits behind it.
 const UNCOMPILED = {
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
-  ["kava/tests/containers.kava"] = "js-x86: kava: `take` isn't compiled yet",
 }
 
 const board = {lines = {}, failed = 0}
@@ -122,7 +120,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or `take` is compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field is compiled)")
   return nil
 end
 

@@ -134,7 +134,7 @@ read_of = |{ text, dialect }| {
 		Plain =>
 			match Parser.program_of(text, Core) {
 				Ok(tree) => {
-					unannotated = { moves: [], appends: [], takes: [] }
+					unannotated = { moves: [], appends: [], takes: [], take_calls: [] }
 					Ok({
 						tree,
 						found: unannotated,
@@ -153,16 +153,11 @@ read_of = |{ text, dialect }| {
 				additions: EnforcedOnly,
 			}) {
 				# A class's declared field isn't compiled yet, so a program with one
-				# is refused (KavaTyping.compile_refusal); nor is kava's `take`
-				# (KavaChecks.take_method).
+				# is refused (KavaTyping.compile_refusal).
 				Ok(read) =>
-					match (KavaTyping.compile_refusal(read.typing), read.found.takes.first()) {
-						(Err(fault), _) => Err("kava: ${placed(fault)}")
-						(Ok({}), Ok(take)) => {
-							at = "(line ${take.line.to_str()}, column ${take.column.to_str()})"
-							Err("kava: `take` isn't compiled yet ${at}")
-						}
-						(Ok({}), Err(ListWasEmpty)) => Ok({
+					match KavaTyping.compile_refusal(read.typing) {
+						Err(fault) => Err("kava: ${placed(fault)}")
+						Ok({}) => Ok({
 							tree: read.tree,
 							found: read.found,
 							traps: read.traps,
@@ -461,6 +456,7 @@ lowering_of = |src, { flip }| {
 proved_of : Read -> LoweringBasics.Proved
 proved_of = |read| {
 	appends: read.found.appends.map(|append| append.operator),
+	takes: read.found.take_calls,
 	traps: read.traps.map(lowered_trap),
 	signatures: read.signatures,
 	kinds: read.kinds,
