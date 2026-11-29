@@ -104,15 +104,19 @@ OwnedLowering :: [].{
 	## How an instruction touching an owned slot is lowered: whole here
 	## (`Lowered`), as the lowering lowers it with statements of its own
 	## before (`Before`), or as the lowering lowers it (`Plain`).
-	Hooked : [Lowered(LoweringBasics.Lowered), Before(List(Assembly.Statement)), Plain]
+	Way : [
+		Lowered(LoweringBasics.Lowered),
+		Before(List(Assembly.Statement)),
+		Plain,
+	]
 
 	## The owned lowering of `instruction`, the header's rules.
-	hooked : LoweringBasics.Site,
+	lowering_way : LoweringBasics.Site,
 	{
 		instruction : Bytecode.Op,
 		state : LoweringBasics.State,
-	} -> Try(OwnedLowering.Hooked, [Refused(Str)])
-	hooked = |site, { instruction, state }| {
+	} -> Try(OwnedLowering.Way, [Refused(Str)])
+	lowering_way = |site, { instruction, state }| {
 		owned = site.context.owned
 		if owned.slots.is_empty() and owned.appends.is_empty() {
 			return Ok(Plain)
@@ -127,23 +131,29 @@ OwnedLowering :: [].{
 				}
 				match site.code.ops.get(site.at + 1) {
 					Ok(StoreLocal(_)) | Ok(SetLocal(_)) => {}
-					Ok(StoreBoxed({ name, .. })) => return boxed_refusal(site, name)
-					_ => return LoweringBasics.refusal(site, "an owned append whose sum isn't stored to its variable")
+					Ok(StoreBoxed({ name, .. })) => {
+						boxed = "a variable a closure's scope boxes"
+						return LoweringBasics.refusal(
+							site,
+							"an owned append to `${name}`, ${boxed}, isn't compiled in place yet",
+						)
+					}
+					_ => {
+						unstored = "an owned append whose sum isn't stored to its variable"
+						return LoweringBasics.refusal(site, unstored)
+					}
 				}
 				match LoweringBasics.added_kind((left, LoweringBasics.kind_below(state, 0))) {
-					Ok(kind) => Ok(
-						Lowered(
-							LoweringBasics.falling(
-								[
-									Emit.load(Rdi, top(1)),
-									Emit.load(Rsi, top(0)),
-									Emit.call(OwnedLowering.append_routine),
-									Emit.store(top(1), Rax),
-								],
-								LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
-							),
-						),
-					)
+					Ok(kind) => {
+						after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind)
+						items = [
+							Emit.load(Rdi, top(1)),
+							Emit.load(Rsi, top(0)),
+							Emit.call(OwnedLowering.append_routine),
+							Emit.store(top(1), Rax),
+						]
+						Ok(Lowered(LoweringBasics.falling(items, after)))
+					}
 					Err(Unadded) => Ok(Plain)
 				}
 			}
@@ -154,21 +164,19 @@ OwnedLowering :: [].{
 				}
 				match LoweringBasics.added_kind((held, LoweringBasics.kind_below(state, 0))) {
 					Ok(kind) => {
-						slots = state.slots.set(slot, Ready(kind)) ?? crash "OwnedLowering.hooked: a slot of the frame"
-						Ok(
-							Lowered(
-								LoweringBasics.falling(
-									[
-										Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-										Emit.load(Rsi, top(0)),
-										Emit.call(OwnedLowering.append_routine),
-										Emit.store(LoweringBasics.slot_place(slot), Rax),
-										Emit.store(top(0), Rax),
-									],
-									LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), kind),
-								),
-							),
+						slots = state.slots.set(slot, Ready(kind)) ?? crash "OwnedLowering: a slot"
+						after = LoweringBasics.with_top(
+							LoweringBasics.without_top({ ..state, slots }, 1),
+							kind,
 						)
+						items = [
+							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+							Emit.load(Rsi, top(0)),
+							Emit.call(OwnedLowering.append_routine),
+							Emit.store(LoweringBasics.slot_place(slot), Rax),
+							Emit.store(top(0), Rax),
+						]
+						Ok(Lowered(LoweringBasics.falling(items, after)))
 					}
 					Err(Unadded) => Ok(Plain)
 				}
@@ -227,7 +235,14 @@ OwnedLowering :: [].{
 				Emit.test(Rdx, Rdx),
 				Emit.jcc(E, label("done")),
 				Emit.load(Rcx, Emit.mem(Rdi, 0)),
-				Emit.lea(R8, Emit.mem_index({ base: Rcx, index: Rdx, displacement: 0 })),
+				Emit.lea(
+					R8,
+					Emit.mem_index({
+						base: Rcx,
+						index: Rdx,
+						displacement: 0,
+					}),
+				),
 				# The capacity: the bytes the header says were asked for, less
 				# the length's word and the hash's.
 				Emit.load(R9, Emit.mem(Rdi, -8)),
@@ -241,7 +256,14 @@ OwnedLowering :: [].{
 				Emit.mark(label("copy")),
 				Emit.store(Emit.mem(Rdi, 0), R8),
 				Emit.save(Rdi),
-				Emit.lea(Rdi, Emit.mem_index({ base: Rdi, index: Rcx, displacement: 8 })),
+				Emit.lea(
+					Rdi,
+					Emit.mem_index({
+						base: Rdi,
+						index: Rcx,
+						displacement: 8,
+					}),
+				),
 				Emit.plus_imm(Rsi, 8),
 				Emit.mov(Rcx, Rdx),
 				Instruction(RepMovsb),
@@ -250,7 +272,14 @@ OwnedLowering :: [].{
 				Emit.plus_imm(Rcx, 7),
 				Emit.bit_and_imm(Rcx, -8),
 				Emit.zero(Rdx),
-				Emit.store(Emit.mem_index({ base: Rax, index: Rcx, displacement: 8 }), Rdx),
+				Emit.store(
+					Emit.mem_index({
+						base: Rax,
+						index: Rcx,
+						displacement: 8,
+					}),
+					Rdx,
+				),
 			])
 			.concat(RuntimeBuilders.boxed_string_items)
 			.concat([
@@ -359,11 +388,3 @@ taken_items = |place| [
 	Emit.call(OwnedLowering.take_routine),
 	Emit.store(place, Rax),
 ]
-
-## The refusal of an owned append to a variable a closure's scope boxes.
-boxed_refusal : LoweringBasics.Site, Str -> Try(OwnedLowering.Hooked, [Refused(Str)])
-boxed_refusal = |site, name|
-	LoweringBasics.refusal(
-		site,
-		"an owned append to `${name}`, a variable a closure's scope boxes, isn't compiled in place yet",
-	)

@@ -162,7 +162,10 @@ Lowering :: [].{
 	##
 	## `posts` says how the post-passes ran (RuntimePosts.posts' `way`).
 	program_lowering : Bytecode.Program -> Try(Lowering.ProgramLowered, [Refused(Str)])
-	program_lowering = |compiled| Lowering.program_lowering_with(compiled, { flip: False, owned: [] })
+	program_lowering = |compiled| Lowering.program_lowering_with(
+		compiled,
+		{ flip: False, owned: [] },
+	)
 
 	## A program lowered: its machine code, what Inlining and Versioning
 	## did, how the post-passes ran, and the remarks of the lowering whose
@@ -210,10 +213,11 @@ Lowering :: [].{
 
 ## A program lowered under `limits` (`program_lowering_with`'s rule).
 limited_lowering : Bytecode.Program,
-{ flip : Bool, limits : LoweringBasics.Limits, owned : List(Ast.Where) } -> Try(
-	Lowering.ProgramLowered,
-	[Refused(Str)],
-)
+{
+	flip : Bool,
+	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
+} -> Try(Lowering.ProgramLowered, [Refused(Str)])
 limited_lowering = |compiled, { flip, limits, owned }| {
 	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
 	# The walks counted first (CountedWalks), and the program as it was
@@ -345,7 +349,17 @@ versions_tried : Bytecode.Program,
 	limits : LoweringBasics.Limits,
 	owned : List(Ast.Where),
 } -> Lowering.ProgramLowered
-versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits, owned }| {
+versions_tried = |
+	program,
+	{
+		lowered,
+		inlined,
+		inlining_remarks,
+		flip,
+		limits,
+		owned,
+	},
+| {
 	# The program's code as it was, through its post-passes only when it is
 	# the answer: a versioned lowering that lowers replaces it.
 	unversioned = |{}| {
@@ -3204,6 +3218,10 @@ entry_items = |context, { code, frame_bytes, entered }| {
 				])
 			}
 	}
+	# Each owned parameter copied into a buffer of its own (OwnedLowering).
+	cells_and_owned = $cells.concat(
+		OwnedLowering.entry_items(context.owned, { parameters, entered }),
+	)
 	through_value =
 		if context.escaped_codes.contains(index) {
 			[Mark(LoweringBasics.value_label(index))]
@@ -3220,8 +3238,7 @@ entry_items = |context, { code, frame_bytes, entered }| {
 		.concat($captured)
 		.concat($direct)
 		.append(Mark(LoweringBasics.start_label(index)))
-		.concat($cells)
-		.concat(OwnedLowering.entry_items(context.owned, { parameters, entered }))
+		.concat(cells_and_owned)
 }
 
 ## The functions known before the program runs among the values an
@@ -4274,7 +4291,7 @@ instruction_items : LoweringBasics.Site,
 instruction_items = |site, { instruction, state, unconverted, checked }| {
 	# KavaScript's owned strings first (OwnedLowering.roc): nothing for a
 	# code with no owned append.
-	match OwnedLowering.hooked(site, { instruction, state })? {
+	match OwnedLowering.lowering_way(site, { instruction, state })? {
 		Lowered(lowered) => Ok(lowered)
 		Before(statements) => {
 			lowered = plain_instruction_items(site, { instruction, state, unconverted, checked })?
@@ -5502,8 +5519,8 @@ keeps_numbers = |source_lines| {
 	}
 }
 
-# An array of number literals, pushed and written with numbers, passed to a
-# function called directly and read there: kept.
+## An array of number literals, pushed and written with numbers, passed to a
+## function called directly and read there: kept.
 expect keeps_numbers([
 	"function sum(a) {",
 	"  let t = 0; let i = 0;",
@@ -5517,19 +5534,19 @@ expect keeps_numbers([
 	"main();",
 ])
 
-# An empty array grown by a function's pushes: kept.
+## An empty array grown by a function's pushes: kept.
 expect keeps_numbers([
 	"function grow(a) { a.push(1); a.push(2); }",
 	"function main() { const a = []; grow(a); console.log(a[0] + a[1]); }",
 	"main();",
 ])
 
-# A string pushed: not kept.
+## A string pushed: not kept.
 expect !keeps_numbers(
 	["function main() { const a = [1, 2]; a.push(\"x\"); console.log(a[0]); }", "main();"],
 )
 
-# A write of a value of unknown kind: not kept.
+## A write of a value of unknown kind: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const o = { k: 1 }; const a = [1]; a[0] = o.k;",
@@ -5538,7 +5555,7 @@ expect !keeps_numbers([
 	"main();",
 ])
 
-# Stored in an object, where code could store anything in it: not kept.
+## Stored in an object, where code could store anything in it: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const a = [1]; const o = { a }; o.a.push(\"x\");",
@@ -5547,14 +5564,14 @@ expect !keeps_numbers([
 	"main();",
 ])
 
-# Passed to a function that is also given an array of strings: not kept.
+## Passed to a function that is also given an array of strings: not kept.
 expect !keeps_numbers([
 	"function first(a) { return a[0]; }",
 	"function main() { console.log(first([1]), first([\"x\"])); }",
 	"main();",
 ])
 
-# Captured by a closure, which could write through its cell: not kept.
+## Captured by a closure, which could write through its cell: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const a = [1]; const f = () => a.push(\"x\"); f();",
@@ -5587,8 +5604,8 @@ keeps_integers = |source_lines| {
 	}
 }
 
-# Read by index and walked, written and pushed with Integers within the
-# literal's range, printed, and passed to a function called directly: kept.
+## Read by index and walked, written and pushed with Integers within the
+## literal's range, printed, and passed to a function called directly: kept.
 expect keeps_integers([
 	"function written(a) { a[0] = 3; a[1] = a[2]; a.push(a[0]); return a[0] + a[1]; }",
 	"function main() {",
@@ -5599,12 +5616,12 @@ expect keeps_integers([
 	"main();",
 ])
 
-# A write outside the literal's range: not kept.
+## A write outside the literal's range: not kept.
 expect !keeps_integers(
 	["function main() { const a = [1, 2, 3]; a[1] = 100; console.log(a[1] % 7); }", "main();"],
 )
 
-# Two literals of different ranges given to one parameter: not kept.
+## Two literals of different ranges given to one parameter: not kept.
 expect !keeps_integers([
 	"function first(a) { return a[0] % 3; }",
 	"function main() { console.log(first([1, 2]), first([4, 5])); }",
@@ -5643,9 +5660,9 @@ conversions_in_code = |source_lines| {
 	$count
 }
 
-# A counter that a length bounds, stepped by 1, indexes an array of numbers
-# with no conversion at all: the counter, the length and the index are
-# integers, and the sum is a double.
+## A counter that a length bounds, stepped by 1, indexes an array of numbers
+## with no conversion at all: the counter, the length and the index are
+## integers, and the sum is a double.
 expect conversions_in_code([
 	"function sum(a) {",
 	"  const n = a.length; let t = 0; let i = 0;",
@@ -5695,15 +5712,15 @@ places_walked = |places| {
 	$count
 }
 
-# An array of whole numbers reads its items as `Integer`s, so the floored
-# quotient and its remainder are integer arithmetic, with no call of
-# `Math.floor`'s routine or `%`'s: fewer calls than when one item is a
-# fraction and the array is of doubles.
+## An array of whole numbers reads its items as `Integer`s, so the floored
+## quotient and its remainder are integer arithmetic, with no call of
+## `Math.floor`'s routine or `%`'s: fewer calls than when one item is a
+## fraction and the array is of doubles.
 expect places_walked("64, 16, 4, 1") < places_walked("64, 16, 4, 1.5")
 
-# The same counter stepped by a half takes a fraction: it is demoted to a
-# double, so the length is made one to be compared, and the index made an
-# integer again.
+## The same counter stepped by a half takes a fraction: it is demoted to a
+## double, so the length is made one to be compared, and the index made an
+## integer again.
 expect conversions_in_code([
 	"function sum(a) {",
 	"  const n = a.length; let t = 0; let i = 0;",
@@ -5728,12 +5745,12 @@ counted_to = |calls|
 		"main();",
 	])
 
-# A parameter every call passes an `Integer` is one, so the counter tested
-# against it stays one: fewer conversions than when a call passes a fraction,
-# which leaves `k` a double and demotes the counter.
+## A parameter every call passes an `Integer` is one, so the counter tested
+## against it stays one: fewer conversions than when a call passes a fraction,
+## which leaves `k` a double and demotes the counter.
 expect counted_to("steps(4), steps(9)") < counted_to("steps(4), steps(9.5)")
 
-# A recursion that steps its parameter settles, its range widened.
+## A recursion that steps its parameter settles, its range widened.
 expect conversions_in_code([
 	"function down(n) { if (n === 0) return 0; return 1 + down(n - 1); }",
 	"console.log(down(10));",
@@ -5774,11 +5791,15 @@ x86_alone_refuses = |src| {
 	Lowering.program_lowering(program).is_err() and Lowering.program_analysis(program).is_ok()
 }
 
-# A text that isn't ASCII, and `Math.random` and `Math.sin`, are x86's own
-# refusals: the analysis types each program.
+## A text that isn't ASCII, and `Math.random` and `Math.sin`, are x86's own
+## refusals: the analysis types each program.
 expect x86_alone_refuses("console.log(\"é\".length);")
+
+## `Math.random` is x86's own refusal, not the analysis's.
 expect x86_alone_refuses("let x = Math.random(); console.log(x < 1);")
+
+## `Math.sin` is x86's own refusal, not the analysis's.
 expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
 
-# A refusal of the analysis's is both's.
+## A refusal of the analysis's is both's.
 expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")
