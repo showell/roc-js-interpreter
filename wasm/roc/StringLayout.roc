@@ -13,7 +13,7 @@
 ## Whoever makes a string keeps the word true: a constant's is counted here
 ## when the module is made, `+` adds the two strings' counts, a number's text
 ## (ASCII) counts its bytes, and anything that cuts a string counts the piece
-## once, from its bytes, by `utf16_units`. wasm (wasm/roc/Strings.roc) holds
+## once, from its bytes, by `code_units`. wasm (wasm/roc/Strings.roc) holds
 ## this layout; js-x86 is to adopt it, importing this module rather than
 ## spelling the layout again.
 StringLayout :: [].{
@@ -34,8 +34,8 @@ StringLayout :: [].{
 	## (any but a continuation byte, 0x80 to 0xBF) is one, and each that
 	## starts one of 4 bytes (a lead byte from 0xF0, past U+FFFF: a surrogate
 	## pair) one more.
-	utf16_units : List(U8) -> U64
-	utf16_units = |text| {
+	code_units : List(U8) -> U64
+	code_units = |text| {
 		var $units = 0
 		for byte in text {
 			if byte < 0x80 or byte >= 0xC0 {
@@ -50,7 +50,7 @@ StringLayout :: [].{
 
 	## A string's bytes as memory holds them, its units counted from its text.
 	laid_out : List(U8) -> List(U8)
-	laid_out = |text| StringLayout.laid_out_counted(text, StringLayout.utf16_units(text))
+	laid_out = |text| StringLayout.laid_out_counted(text, StringLayout.code_units(text))
 
 	## A string's bytes as memory holds them, given its units: for a text whose
 	## bytes aren't UTF-8 (js-x86's instance mark, the one byte 0xFE).
@@ -80,7 +80,10 @@ word_bytes = |count| {
 
 ## A text's layout: its bytes' count, its units' count, the bytes, the zeros
 ## to 8.
-expect StringLayout.laid_out(['h', 'i']) == [2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 'h', 'i', 0, 0, 0, 0, 0, 0]
+expect {
+	header = [2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]
+	StringLayout.laid_out(['h', 'i']) == header.concat(['h', 'i', 0, 0, 0, 0, 0, 0])
+}
 
 ## The empty string is its two words alone.
 expect StringLayout.laid_out([]) == List.repeat(0, 16)
@@ -89,8 +92,11 @@ expect StringLayout.laid_out([]) == List.repeat(0, 16)
 ## 4 bytes and 1 + 1 + 1 + 2 units.
 expect {
 	text = Str.to_utf8("aé日😀")
-	text.len() == 10 and StringLayout.utf16_units(text) == 5
+	text.len() == 10 and StringLayout.code_units(text) == 5
 }
 
 ## A count past 255 spans its word's bytes.
-expect StringLayout.laid_out_counted([0xFE], 300).take_first(16) == [1, 0, 0, 0, 0, 0, 0, 0, 44, 1, 0, 0, 0, 0, 0, 0]
+expect {
+	laid = StringLayout.laid_out_counted([0xFE], 300)
+	laid.take_first(16) == [1, 0, 0, 0, 0, 0, 0, 0, 44, 1, 0, 0, 0, 0, 0, 0]
+}

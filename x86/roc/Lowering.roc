@@ -1037,8 +1037,7 @@ with_call_kinds = |called, { code, kinds }|
 ## one that refused with the kinds it had; a `Value` narrowed to the kind
 ## kava's types prove (LoweringBasics.Signature).
 parameter_kind : LoweringBasics.Context, U64 -> LoweringBasics.Kind
-parameter_kind = |context, slot|
-{
+parameter_kind = |context, slot| {
 	found =
 		if context.escaped_codes.contains(context.index) {
 			Value
@@ -1048,7 +1047,11 @@ parameter_kind = |context, slot|
 				Err(_) => Value
 			}
 		}
-	LoweringBasics.typed_kind(found, context.typed_parameters.get(slot))
+	# A proved kind only narrows a `Value` (LoweringBasics.Signature's rule).
+	match (found, context.typed_parameters.get(slot)) {
+		(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
+		_ => found
+	}
 }
 
 ## Each code's parameters' proved kinds (LoweringBasics.Signature), by the
@@ -1056,7 +1059,8 @@ parameter_kind = |context, slot|
 ## definition's place whose names are the definition's parameters', in
 ## order, for an ordinary function whose arguments are its plain parameters;
 ## none for any other code, nor for JavaScript.
-typed_parameters_of : Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
+typed_parameters_of :
+	Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
 typed_parameters_of = |program, signatures| {
 	var $typed = List.repeat([], program.codes.len())
 	if signatures.is_empty() {
@@ -1071,11 +1075,13 @@ typed_parameters_of = |program, signatures| {
 						(Plain, Ordinary) => True
 						_ => False
 					}
+					same_names = |typed| typed.parameters.map(|p| p.name) == defined.parameters
 					if plain {
 						match signatures.find_first(|signature| signature.at == defined.at) {
-							Ok(signature) if signature.parameters.map(|p| p.name) == defined.parameters => {
+							Ok(signature) if same_names(signature) => {
 								kinds = signature.parameters.map(|p| p.kind)
-								$typed = $typed.set(made, kinds) ?? crash "Lowering.typed_parameters_of: a code"
+								$typed = $typed.set(made, kinds)
+									?? crash "Lowering.typed_parameters_of: a code"
 							}
 							_ => {}
 						}
