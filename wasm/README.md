@@ -124,6 +124,13 @@ supervision.
   has them. `%` of two `Integer`s is `i64.rem_s` only where the facts make
   its result one (a dividend at least 0, a divisor never 0), so no -0 is
   lost.
+  **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
+  numbers: each operand is made ToInt32's in line (Lower.roc's
+  `int32_instructions`: the number less its multiples of 2^32, each step
+  exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
+  the infinities and -0 are 0), the `i32` operator, and the result a
+  number again, read unsigned for `>>>`. Of a string or a boolean they are
+  refused by name.
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
   values are numbers, booleans, strings, arrays and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
@@ -364,7 +371,9 @@ must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
 literal argument, a negative one, one beside a fraction, one written with
 a fraction inside its function, a recursion), `Math.floor(a / b)` of
 integers at negative dividends, near 2^53, and divisors that may be 0 or
-negative (Infinity, NaN and -0), and strings: literals,
+negative (Infinity, NaN and -0), the bitwise operators at ToInt32's edges
+(fractions, 2^31, 2^32, 2^53, 2^63, -0, NaN, the infinities, shift counts
+past 31 and negative) and in a hash's loop, and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, orderings across ASCII, accented, CJK and astral text (the
 surrogates' trap among them), strings through calls and recursion,
@@ -436,7 +445,7 @@ row: few rows alone would let a program through.
 | String methods (`repeat`, `trim`, `split`, `replace`, ...) and `s[i]` | 14 | yes, 11 of them its own refusal tests |
 | Array methods (`map`, `filter`, `join`, `slice`, `pop`, `reduce`, `at`, ...) | 12 | yes |
 | String-keyed dictionaries: `o[k]`, a key added, `Object.keys` (bank's) | 6 | yes |
-| Bitwise operators | 6 | yes, but 2 its own refusals |
+| Bitwise operators (closed the same day: below) | 6 | yes, but 2 its own refusals |
 | `**` | 5 | yes, but 3 its own refusals |
 | Default, rest and patterned parameters | 4 | yes |
 | `try` and `throw` | 2 (and the `Error` rows) | yes |

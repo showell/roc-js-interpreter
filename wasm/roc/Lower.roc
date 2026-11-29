@@ -2580,8 +2580,50 @@ binary_lowered = |given, { operator, integer }| {
 			Ok(push(taken.low, { kind: Boolean, instructions: compared }))
 		}
 		Power => Err("`**`")
-		_ => Err("the bitwise operator `${said}`")
+		BitAnd => numbers(bitwise_instructions(low.frame, { operator: I32And, unsigned: False }), Number)
+		BitOr => numbers(bitwise_instructions(low.frame, { operator: I32Or, unsigned: False }), Number)
+		BitExclusiveOr => numbers(bitwise_instructions(low.frame, { operator: I32Xor, unsigned: False }), Number)
+		ShiftLeft => numbers(bitwise_instructions(low.frame, { operator: I32Shl, unsigned: False }), Number)
+		ShiftRight => numbers(bitwise_instructions(low.frame, { operator: I32ShrS, unsigned: False }), Number)
+		ShiftRightUnsigned => numbers(bitwise_instructions(low.frame, { operator: I32ShrU, unsigned: True }), Number)
 	}
+}
+
+## ToInt32 of the `f64` in the local `place`, as an `i32`: the number less
+## its whole multiples of 2^32 (each step exact in doubles: the scalings are
+## by powers of two, and what is left is below 2^32 in size), then i64's
+## saturating truncation, wrapped. A NaN, an infinity (whose remainder is
+## NaN) and -0 come to 0, a fraction is truncated toward 0, as JavaScript's
+## ToInt32 has them; ToUint32 is the same bits.
+int32_instructions : U64 -> List(Wasm.Instruction)
+int32_instructions = |place| [
+	LocalGet(place),
+	LocalGet(place),
+	F64Const(1.0 / 4294967296.0),
+	F64Mul,
+	F64Trunc,
+	F64Const(4294967296.0),
+	F64Mul,
+	F64Sub,
+	I64TruncSatF64S,
+	I32WrapI64,
+]
+
+## A bitwise operator of the two numbers on top, by the scratch `f64`s at
+## `frame`: each made ToInt32's, `operator` of the two `i32`s (a shift's
+## count is taken modulo 32 by wasm, as JavaScript takes it), and the result
+## a number again, read unsigned for `>>>`.
+bitwise_instructions : U64, { operator : Wasm.Instruction, unsigned : Bool } -> List(Wasm.Instruction)
+bitwise_instructions = |frame, { operator, unsigned }| {
+	converted = if unsigned {
+		F64ConvertI32U
+	} else {
+		F64ConvertI32S
+	}
+	[LocalSet(frame + 1), LocalSet(frame)]
+		.concat(int32_instructions(frame))
+		.concat(int32_instructions(frame + 1))
+		.concat([operator, converted])
 }
 
 ## An ordering, `<` and its kin, of the two values taken: two numbers by
@@ -2985,7 +3027,12 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		Ok(push(taken.low, { kind: Boolean, instructions: code }))
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
-	Unary(BitNot, _) => Err("the bitwise operator `~`")
+	Unary(BitNot, _) => {
+		code = [LocalSet(low.frame)]
+			.concat(int32_instructions(low.frame))
+			.concat([I32Const(-1), I32Xor, F64ConvertI32S])
+		unary_lowered(number_at(low, low.stack_entries.len() - 1), { said: "~", instructions: code })
+	}
 	Binary(operator, _) =>
 		match floored_at(context, at) {
 			Floored(signed) => floor_quotient_lowered(low, signed)
@@ -3920,6 +3967,13 @@ expect {
 expect {
 	src = "let s = \"a\" + 1; if (s === \"a1\") { if (s) console.log(s, s.length); }"
 	Lower.refusal_text(src) == "compiled"
+}
+
+## The bitwise operators of numbers compile, and of a string are refused.
+expect {
+	src = "let x = 5; x = (x << 3) ^ (x >>> 1) | ~x & -7 >> 2; console.log(x);"
+	Lower.refusal_text(src) == "compiled"
+	and Lower.refusal_text("console.log(\"a\" | 1);").starts_with("refused: `|` of a string (code 0, ")
 }
 
 ## A variable holding a number and then a string is refused at the write.
