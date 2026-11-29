@@ -78,7 +78,7 @@ Claims of O(log n), O(n log n) and O(n^2) aren't checked statically yet, nor wha
 
 ## The type rules
 
-**This section is a design, not yet code.** Today a type is checked only at run time, by checked mode under node. The rules below are what a static type pass is to prove before anything is written, so that a `: T` the compiler can't prove refuses the program. Each rule marked **(Q*n*)** is a choice Steve is asked to make; the list is at the end.
+**This section is a design, not yet code.** Types are refused until this pass is built (the additions table). Steve answered the first draft's twelve questions (2026-11-29): yes to all but the numbers, which he made stricter. This draft has his answers in it, and the few questions that are still open are at the end.
 
 ### Where the pass runs
 
@@ -86,33 +86,61 @@ The pass is `roc/KavaTyping.roc`, a sibling of `roc/KavaOwnership.roc`, on the s
 
     kava: type: `total` is number, and `sumTo`'s result is i32 (line 20, column 3)
 
+When the pass lands, `KavaRules.enforced_only` stops refusing `: T`, and the programs of `kava/tests/drafts/` whose only refused addition is a type come back to `kava/tests/`.
+
 ### What has a type
 
 Each expression has a **known** type or is **unknown**. The types are the grammar's (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`), plus two the pass uses internally: `nothing`, the item type of an empty `[]`, which fits any `T[]`, and `undefined`, which fits no type.
 
+**`i32`, `i64` and `number` are three types, with no widening between them.** An `i32` doesn't fit an `i64` place, and neither fits a `number` place. A value crosses from one to another only by a named conversion (below).
+
 The known types come from these rules alone:
 
-- **Literals:** an integer literal from -2^31 to 2^31 - 1 is `i32`; any other integer literal up to 2^53 - 1 in size is `i64`; any other number literal is `number`. A string or a template literal is `string`, `true` and `false` are `boolean`, and `5n` is `bigint`.
+- **Integer literals take their type from their context,** as Roc's do: the typed place they go to (`let n: i64 = 5`, an argument, a `return`), or the other side of an operator or a comparison (`i + 1` with `i` an `i32` makes the `1` an `i32`). A literal out of range for that type is refused: `let n: i32 = 3000000000` is refused, not wrapped. A literal that nothing typed gives a context to is a plain JavaScript number, and it fits no typed place by itself. Literals with a fraction or an exponent are `number`.
+- **Other literals:** a string or a template literal is `string`, `true` and `false` are `boolean`, and `5n` is `bigint`.
 - **Typed names:** a typed parameter, `let` or `const` has its type wherever it is read, closures included.
-- **Untyped locals (Q2):** a `let` or `const` with no type, in a function the pass can see whole, has the join of every value assigned to it anywhere in the program (its initializer, each `=`, `+=`, `++`, in closures too). The join is the wider of two types where one fits the other (`i32` then `i64` then `number`) and unknown otherwise (`number` and `string`). So `let total = 0; ... total += i;` is `number`, and `let n = 0; n = "x";` is unknown. A local initialized with `[]` has the join of every item stored through it (`push`, `xs[i] = v`), and is unknown if it is ever handed anywhere but a typed place or a `return`.
+- **Untyped locals:** a `let` or `const` with no type, in a function the pass can see whole, has the type that every value assigned to it agrees on, anywhere in the program (its initializer, each `=`, `+=`, `++`, in closures too). An integer literal agrees with any integer type, as it would in that place: `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32`. Any two other types disagree, `i32` and `number` among them, and a local whose values disagree is unknown. A local initialized with `[]` has the item type its stores agree on (`push`, `xs[i] = v`), and is unknown if it is ever handed anywhere but a typed place or a `return`.
 - **Untyped parameters** are unknown, always.
-- **Calls:** a call of a declared function with a result type has that type; any other call is unknown (Q3). `new C(...)` is the class `C`.
-- **Operators:** `+` is `string` if either side is a `string`, `number` if both are numbers of any kind, `bigint` if both are `bigint`, and unknown otherwise. `-`, `*`, `/`, `%` and `**` are `number` on numbers and `bigint` on two `bigint`s. **`|`, `&`, `^`, `~`, `<<` and `>>` are `i32` whatever they are given**, since JavaScript makes their answer a 32-bit integer; `>>>` is `i64`. Comparisons, `===`, `!==`, `!`, `in` and `instanceof` are `boolean`; `typeof` is `string`.
-- **Reads:** a field of a record type has its field's type; a declared field of a class (Q8) has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of `T[]` is unknown (it may be `undefined`) (Q6); a `for (const x of xs)` gives `x` the type `T`.
-- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()`, `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math.floor(...)` and the rest of `Math`, `s.charCodeAt(...)` are `number`; `s.indexOf(...)`, `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)`, `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
+- **Calls:** a call of a declared function with a result type has that type; any other call is unknown. `new C(...)` is the class `C`.
+- **Operators** are below, under "Numbers".
+- **Reads:** a field of a record type has its field's type; a declared field of a class has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of `T[]` is unknown (it may be `undefined`) until range proofs come; a `for (const x of xs)` gives `x` the type `T`.
+- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()` and `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math.floor(...)` and the rest of `Math` on a `number`, and `s.charCodeAt(...)`, are `number`; `s.indexOf(...)` and `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)` and `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
+
+### Numbers
+
+`i32` is a whole number from -2^31 to 2^31 - 1. `i64` is a safe integer, from -(2^53 - 1) to 2^53 - 1: a number can't hold every integer past that exactly, so checked mode's `$kava_is_i64` becomes `Number.isSafeInteger`. `number` is any JavaScript number.
+
+**Arithmetic stays within one type.** `+`, `-`, `*` and unary `-` take two values of the same type and give that type: `i32 + i32` is `i32`, `number * number` is `number`. A known type on each side that differ is refused, wherever it stands, typed place or not:
+
+    kava: type: `a + b` adds i32 and i64: convert one (`toI64(a)`) (line 7, column 11)
+
+`+` with a `string` on either side is a string's concatenation, not arithmetic, and takes any type on the other side.
+
+- **`/`** is `number` on two `number`s. On two `i32`s or two `i64`s it is refused, since its answer is a fraction: write `Math.floor(a / b)` on numbers, or **`divTrunc(a, b)`**, an integer's division rounded toward zero, as Roc's `//` is (`Num.div_trunc`). It traps when `b` is 0.
+- **`%`** keeps its type, as Roc's `%` (`Num.rem`) does: `i32 % i32` is `i32`, and an integer `%` traps when its right side is 0 (JavaScript would give `NaN`). On numbers it is `number`.
+- **`**`** is `number` on two `number`s, and refused on integers for now: an integer power needs both the overflow trap and a negative exponent's, which can come with range proofs.
+- **The bitwise operators** `|`, `&`, `^`, `~`, `<<` and `>>` take `i32`s and give an `i32`. They are refused on a `number` or an `i64`, whose bits JavaScript would cut to 32 silently. They never trap: their answer is always in range, and `<<` wraps as Roc's `Num.shift_left_by` does.
+- **`>>>`** on an `i32` gives an `i64` (from 0 to 2^32 - 1), the one operator whose answer is of another type, since no `i32` holds it.
+- **Comparisons** (`<`, `<=`, `===`, ...) take two values of one type and give `boolean`; two different known number types are refused, as arithmetic is.
+
+**Overflow traps,** as in Roc. An `i32` result past its range, and an `i64` result past ±(2^53 - 1), stop the program: the checked build throws a named error (`kava: i32 overflow: a + b (sum.kava, line 4)`), and js-x86's code traps (a `jo` after the add, and a test of the 53-bit range for an `i64`). The test for `i64` is exact: two safe integers whose true sum or product is past 2^53 - 1 give a double past it too, since rounding keeps order and 2^53 - 1 is a double. **This isn't a guard standing in for a proof.** The principles refuse a run-time check in place of a proof that a value has its type; here the proof is made (every `i32` is an `i32`), and the trap is what `+` on two `i32`s means, as it is in Roc: the operation is defined to stop when its true answer has no `i32`. Range proofs, when they come, only take a trap out where the answer is proved in range. Strip mode, which only feeds node, writes the plain operators, so a program that would trap prints node's own answer there; the checked build is the oracle's record of the trap.
+
+So **`i++` on an `i32` is an `i32`**, which traps past 2^31 - 1.
+
+**Conversions are named calls:** `toI32(x)`, `toI64(x)` and `toNumber(x)` each take a value of any of the three types and give the type they name. `toNumber` of an integer, and `toI64` of an `i32`, always hold; `toI32` of an `i64` or a `number`, and `toI64` of a `number`, trap when the value is not a whole number in the target's range, as Roc's `Num.to_i32` would refuse a value it can't hold. `divTrunc` and the three conversions are kava's names: a program may not declare them, and strip mode writes each as the plain JavaScript it stands for (`Math.trunc(a / b)`, and the value itself).
 
 ### What is proved, and where
 
-A value **fits** a type when its known type is that type, or `i32` where `i64` or `number` is wanted, or `i64` where `number` is wanted. An unknown value fits no type: **an untyped value never reaches a typed place**, and nothing is checked at run time in its place.
+A value **fits** a type when its known type is that type (or is `nothing` where an array is wanted, or is an integer literal in the type's range). An unknown value fits no type: **an untyped value never reaches a typed place**, and nothing is checked at run time in its place.
 
-- **A typed parameter:** each argument at every call of the function by its name. A function with a typed parameter is called only by its name (or a method by a receiver whose class is known): taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (Q10).
-- **A typed `let` or `const`:** its initializer, and every later assignment to it, anywhere. `x += e` and `x++` are assignments of `x + e` and `x + 1`, so on an `i32` they give `number` and are refused (Q4).
+- **A typed parameter:** each argument at every call of the function by its name. A function with a typed parameter is called only by its name (or a method by a receiver whose class is known): taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved.
+- **A typed `let` or `const`:** its initializer, and every later assignment to it, anywhere. `x += e` and `x++` are assignments of `x + e` and `x + 1`, held to the rules above.
 - **A typed result:** every `return e`, and the end of the body if it can be reached (`undefined`, which fits no type).
-- **A record type** `{ a: T, b: U }`: a value of exactly those fields, each fitting its type. An object literal is checked field by field; a value of another record type fits only if its type is the same record, field for field (Q7). A read of a field it lacks, or a write of one, is refused.
-- **An array type** `T[]`: an array literal, each item fitting `T`; and every store into a value of that type, `xs.push(v)`, `xs[i] = v`, `xs.unshift(v)`, each `v` fitting `T`. A value of another array type fits only if its item type is the same (Q7): an `i32[]` is not a `number[]`, since a write through the `number[]` could store `0.5` into it.
+- **A record type** `{ a: T, b: U }`: a value of exactly those fields, each fitting its type. An object literal is checked field by field; a value of another record type fits only if its type is the same record, field for field. A read of a field it lacks, or a write of one, is refused.
+- **An array type** `T[]`: an array literal, each item fitting `T`; and every store into a value of that type, `xs.push(v)`, `xs[i] = v`, `xs.unshift(v)`, each `v` fitting `T`. A value of another array type fits only if its item type is the same.
 - **A class type** `C`: a value of class `C` or of a class that extends it, from `new`, a typed name or a typed result. Inside a method, `this` is its class.
 
-### The boundary with untyped code (Q1)
+### The boundary with untyped code
 
 The principles say an annotation is strict and untyped code compiles as it does today. Both hold only if a value the proof covers can't be changed by code the proof doesn't see. So:
 
@@ -120,67 +148,68 @@ The principles say an annotation is strict and untyped code compiles as it does 
 
       kava: type: `n` has no known type (it is a parameter with no type), and `post`'s parameter `amount` is i32 (line 35, column 15)
       kava: type: `load(path)` has no known type (`load` has no result type), and `rows` is number[] (line 8, column 21)
-      kava: type: `count` has no known type (it is assigned number at line 3 and string at line 5), and `limit` is i32 (line 9, column 7)
+      kava: type: `count` has no known type (it is assigned i32 at line 3 and string at line 5), and `limit` is i32 (line 9, column 7)
 
 - **A typed value of a type that can change (an array, a record, a class) never reaches an untyped place:** an untyped parameter, a property of an unknown value, an untyped function's argument. Numbers, strings, booleans and bigints are never changed in place, so they go anywhere.
 
       kava: type: `xs` is number[], and `show`'s parameter `v` has no type, so untyped code could change it (line 12, column 8)
 
-- **By name, conservatively (Q9):** a property write on an unknown value (`o.count = v`) is refused when any class declares a typed field of that name, and a method call on an unknown value (`o.post(v)`) when any class has a method of that name with a typed parameter, since either could reach an instance the proof covers:
+- **By name, conservatively:** a property write on an unknown value (`o.count = v`) is refused when any class declares a typed field of that name, and a method call on an unknown value (`o.post(v)`) when any class has a method of that name with a typed parameter, since either could reach an instance the proof covers:
 
       kava: type: `o.post(...)`: `o` has no known type, and `Ledger.post` has a typed parameter (line 14, column 3)
 
 `console.log` and the other builtins of the cost table only read their arguments, so a typed value may be given to them.
 
-### i32 and i64 (Q4, Q5)
+### What TypeScript does differently
 
-`i32` is a whole number from -2^31 to 2^31 - 1, and **`i64` is a safe integer**, from -(2^53 - 1) to 2^53 - 1 (Q5: today's checked mode admits up to 2^63, which a number can't hold exactly, and the check would become `Number.isSafeInteger`). The simplest strict rule is the one above: a literal in range, a typed name or result, `.length` and `indexOf` (`i64`), and the bitwise operators (`i32`). Arithmetic on two `i32`s is `number`: `a + b` may be past 2^31, `a / b` may be a fraction, `a % 0` is `NaN`. The way to an `i32` is JavaScript's own, `(a + b) | 0`, which wraps as Roc's and C's 32-bit additions do.
-
-Range proofs are the later step this rule leaves room for: `i++` in a loop whose head is `i < xs.length` and whose body doesn't write `i` is an `i64`, and `xs[i]` there is a `T` (js-x86's lowering already proves both, for its bounds checks). They come in their own lane, each as a rule that adds a known type, never as a guard.
-
-**What TypeScript does differently.** It has no `i32` or `i64`: every number is `number`. Its `any` (an untyped parameter, `JSON.parse`) fits every type silently; here it fits none. Its arrays and records are covariant (a `Dog[]` is accepted where an `Animal[]` is wanted, and a `Cat` pushed through the `Animal[]` breaks it), which is unsound under writes; here they are invariant, but a fresh literal. It checks that a literal has no extra fields only when the literal is fresh; here a record type has exactly its fields always. It infers an untyped `let` from its initializer alone and errors at a later assignment of another type; here an untyped `let` stays legal JavaScript and is unknown. And `xs[i]` is `T` to it (unless `noUncheckedIndexedAccess`); here it is unknown until proved in range.
+TypeScript has one number type, `number`, so it has no `i32` or `i64`, no overflow and no integer division; here the three are apart, an integer's arithmetic stays in its type and traps past its range, and a literal takes its type from where it goes, as in Roc. Its `any` (an untyped parameter, `JSON.parse`) fits every type silently; here an unknown value fits none. Its arrays and records are covariant (a `Dog[]` is accepted where an `Animal[]` is wanted, and a `Cat` pushed through the `Animal[]` breaks it), which is unsound under writes; here they are invariant, but for a fresh literal. It checks that a literal has no extra fields only when the literal is fresh; here a record type has exactly its fields always. It infers an untyped `let` from its initializer alone and errors at a later assignment of another type; here an untyped `let` stays legal JavaScript, takes the type its values agree on, and is unknown when they disagree. And `xs[i]` is `T` to it (unless `noUncheckedIndexedAccess`); here it is unknown until proved in range.
 
 ### own, lent, inout and classes
 
-The holds and the types are separate facts on one parameter, and each pass proves its own: `own xs: number[]` is an argument that fits `number[]` and is handed over. A hand-over doesn't change a type. An `inout xs: number[]` is changed in place by the callee, which is why array types are invariant: the callee's pushes are checked against `number[]`, and the caller's variable must be exactly that. A `lent xs: number[]` is read only, so a `lent` parameter could take an `i32[]` safely; the rule keeps invariance for it too, for one rule.
+The holds and the types are separate facts on one parameter, and each pass proves its own: `own xs: number[]` is an argument that fits `number[]` and is handed over. A hand-over doesn't change a type. An `inout xs: number[]` is changed in place by the callee, which is why array types are invariant: the callee's pushes are checked against `number[]`, and the caller's variable must be exactly that. A `lent xs: number[]` is read only, and keeps invariance too, for one rule.
 
-A class's fields are typed by declaration (Q8): `balance: number = 0;` among its members, as a ghost field is typed today (`ghost total: number = 0;`), blanked out for the subset's parser and written as `this.balance = 0` at the constructor's start. A field with no declaration is unknown. A declared field's every write (`this.balance += amount`, `ledger.balance = v` on a known `Ledger`) is checked as a typed `let`'s.
+A class's fields are typed by declaration: `balance: number = 0;` among its members, as a ghost field is typed (`ghost total: number = 0;`), blanked out for the subset's parser and written as `this.balance = 0` at the constructor's start. A field with no declaration is unknown. A declared field's every write (`this.balance += amount`, `ledger.balance = v` on a known `Ledger`) is checked as a typed `let`'s.
 
 ### What becomes of checked mode's run-time checks
 
-They stay, as the oracle's second check. A checked build still writes each typed parameter's, result's and `let`'s guard, and runs it under node; but every program that reaches checked mode has passed the static pass, so a guard that fires is a bug in the pass. `kava/programs.shale` holds that: no accepted program's checked run prints `kava: type ... failed`. The compiler relies on none of them. `kava/tests/violations.kava`'s type cases, which exist to make those guards fire, become refused programs in `kava/tests/refused/`, each named by its refusal.
+They stay, as the oracle's second check. A checked build still writes each typed parameter's, result's and `let`'s guard, and runs it under node; but every program that reaches checked mode has passed the static pass, so a guard that fires is a bug in the pass. `kava/programs.shale` will hold that: no accepted program's checked run prints `kava: type ... failed`. The compiler relies on none of them. The overflow traps are not among these guards: they are the operators' meaning, in every build but strip.
 
-Some programs of `kava/tests/` are refused by these rules as written and change with the lane that brings them: `contracts.kava`'s `withdraw` (`account.balance - amount` is `number`, its result's field `i64`) and `sumTo` (`total` is `number`, its result `i32`), its `Counter` (`this.count` an undeclared field read into a `number` result), and `ghosts.kava`'s `ledger.post(i)` (an untyped loop counter, `number`, into `amount: i32`). Each gets the annotation or the `| 0` that proves it, and the change is the rule's example.
+`kava/tests/drafts/violations.kava`'s type cases, which exist to make those guards fire, become refused programs in `kava/tests/refused/` when the pass lands, each named by its refusal. `kava/tests/drafts/contracts.kava` keeps its contracts, which stay refused; its types are made to pass (`withdraw`'s `account.balance - amount` is `i64` on two `i64`s now, and `sumTo`'s `total` an `i32` from `total += i`), and its `Counter` declares `count: number`.
 
 ### What reaches js-x86
 
-The proved types can reach js-x86 as facts beside the ownership rules' `Found`: a list of `{ place, shape }` for each typed parameter, by its function's start as the parser places it (the ownership facts' key). At a function's entry js-x86 then starts an `i32` parameter's slot as an `Integer` kind of that range, a `number[]` one as an array of numbers, and so on, where today it starts each as a `Value` and learns the kind by a guard; the lowering's `entered` slots (whole at entry) are the place it lands. It is cheap only because the pass proves every call: a typed function is called only by its name, so no call reaches it with a value the facts don't describe. The estimate is one lane of three or four commits after the checker (`Found` carries the shapes, the entry kinds are seeded, the remarks and facts goldens of a typed kernel show the guards gone), and none of it in the checker's lanes, so the checker is judged on its own.
+The proved types can reach js-x86 as facts beside the ownership rules' `Found`: a list of `{ place, shape }` for each typed parameter, by its function's start as the parser places it (the ownership facts' key). At a function's entry js-x86 then starts an `i32` parameter's slot as an `Integer` kind of that range, a `number[]` one as an array of numbers, and so on, where today it starts each as a `Value` and learns the kind by a guard; the lowering's `entered` slots (whole at entry) are the place it lands. It is cheap only because the pass proves every call: a typed function is called only by its name, so no call reaches it with a value the facts don't describe. The overflow traps are js-x86's own work there: `i32` arithmetic as 32-bit integer instructions with a `jo` to a trap, and `i64`'s 53-bit range test. The estimate is one lane of four or five commits after the checker (`Found` carries the shapes, the entry kinds are seeded, the traps, the remarks and facts goldens of a typed kernel show the guards gone), and none of it in the checker's lanes, so the checker is judged on its own.
 
 ### The cost, and what comes first
 
-About two lanes, ten to fourteen commits:
+About two lanes, twelve to sixteen commits:
 
-1. **The facts and the core** (one lane): the reader's typed places into the facts; `KavaTyping.roc` with literals, operators, typed names, untyped locals' joins, the builtins table, and the checks at typed `let`s, assignments, results and direct calls; a refused test for each refusal above; the programs of `kava/tests/` annotated to pass; `violations.kava`'s type cases moved to refused tests; the held count of no fired guards.
+1. **The facts and the core** (one lane): the reader's typed places into the facts; `KavaTyping.roc` with literals and their context, the operators and the number rules, typed names, untyped locals, the builtins table, and the checks at typed `let`s, assignments, results and direct calls; the conversions and `divTrunc`, with checked mode's overflow traps; a refused test for each refusal above; `: T` no longer refused, and the drafts whose only refused addition was a type back in `kava/tests/`; the held count of no fired guards.
 2. **Records, arrays and classes** (the second lane): fresh literals and invariance, stores into `T[]`, the escape rule, declared class fields (a reader change), methods by a known receiver, the by-name rules, functions as values.
 
 Then the js-x86 facts lane, and then range proofs. I'd build the core first because every later rule is a new way for an expression to be known, and the core is where "unknown fits nothing" is first held.
 
-### The questions
+### Decided (Steve, 2026-11-29)
 
-Each is a yes or no, with the lean.
+Yes to each lean of the first draft but two, which the number rules above replace:
 
-- **Q1.** Typed and untyped code exchange only numbers, strings, booleans and bigints: an untyped value never fits a typed place, and a typed array, record or instance never reaches an untyped one. *Lean: yes.*
-- **Q2.** An untyped local's type is the join of every value assigned to it (not TypeScript's initializer alone). *Lean: yes.*
-- **Q3.** A call of a function with no result type is unknown: no inference across functions. *Lean: yes.*
-- **Q4.** Arithmetic is `number`; only the bitwise operators make an `i32`, so `i++` on an `i32` is refused until range proofs come. *Lean: yes.*
-- **Q5.** `i64` means a safe integer (up to 2^53 - 1), and checked mode's `$kava_is_i64` becomes `Number.isSafeInteger`. *Lean: yes.*
-- **Q6.** `xs[i]` is unknown until range proofs, and `for...of` is how a typed item is read. *Lean: yes.*
-- **Q7.** Array and record types are invariant, but for a fresh literal. *Lean: yes.*
-- **Q8.** A class's fields are typed by a declaration among its members (`balance: number = 0;`), a new addition, and an undeclared field is unknown. *Lean: yes.*
-- **Q9.** The by-name rules for an unknown receiver (a typed field's name written, a typed method's name called) refuse rather than guard. *Lean: yes.*
-- **Q10.** A function with a typed parameter can't be taken as a value until there are function types. *Lean: yes.*
-- **Q11.** The pass refuses in every mode, `violations.kava`'s type cases become refused tests, and the guards stay as a held second check. *Lean: yes.*
-- **Q12.** js-x86 gets the proved types in a lane of its own after the checker, not in the checker's lanes. *Lean: yes.*
+- **Q1.** Typed and untyped code exchange only numbers, strings, booleans and bigints.
+- **Q2.** An untyped local's type is the one its values agree on (no longer a widening join).
+- **Q3.** A call of a function with no result type is unknown.
+- **Q4 and Q5, replaced:** `i32`, `i64` and `number` are distinct with no widening; integer literals take their type from their context; arithmetic stays within one type; integer `/` is refused; overflow traps, as Roc's does; `i64` is a safe integer.
+- **Q6.** `xs[i]` is unknown until range proofs.
+- **Q7.** Array and record types are invariant, but for a fresh literal.
+- **Q8.** A class's fields are typed by declaration.
+- **Q9.** The by-name rules refuse.
+- **Q10.** A function with a typed parameter isn't taken as a value.
+- **Q11.** The pass refuses in every mode, and the guards stay as a held second check.
+- **Q12.** js-x86 gets the types in a lane of its own.
+
+### Still open
+
+- **N1.** The names: `toI32`, `toI64`, `toNumber` and `divTrunc`, reserved by kava. (Another way is `x as i32`, which JavaScript reads as an error, as the other additions are; TypeScript's `as` is an unchecked cast, which would read wrongly to anyone who knows it.) *Lean: the named calls.*
+- **N2.** Strip mode writes the plain operators, with no trap, since it only feeds node. *Lean: yes.*
+- **N3.** `**` on integers is refused for now. *Lean: yes.*
 
 ## The tests
 
