@@ -18,6 +18,48 @@ Each race's line also gives the executables' sizes in bytes, master's and the la
 
 A lane's report quotes that line. It is what "faster" means in a lane report until rung 2 has run. The counter models no cache and no branch predictor, so a change that trades instructions for memory traffic goes on to rung 2.
 
+## Rung 1's counts: every contestant counted by valgrind
+
+`x86/ladder.shale race=<race> rung=1 counts=1` counts each contestant's instructions the same way: this tree's compiled executable, node and the Roc contestant each run whole under `valgrind --tool=cachegrind --cache-sim=yes`, niced and unpinned, and the rung reads valgrind's summary (`--log-file`, so the program's output stays its own and is held to node's). It is a mode of rung 1, not a rung of its own, because it is rung 1's kind of number: exact, so the box's load moves only its wall time, and it takes one slot of the heavy lock, as rung 1 does. Its question is rung 2's, though, the compiled program against the other contestants, so it counts at the race's rung-2 size; a race with no rung-2 size yet is counted at its rung-1 size, and its line says so. `size=` counts at another, `cache=0` leaves the cache simulation out.
+
+Cachegrind, not callgrind: the totals are what the rung wants, and cachegrind gives them with a cache simulation in one summary; callgrind's call graph is slower and has nothing to attach to in our executable, which has no symbols. Each run is held to COUNT_TIMEOUT_MS, five minutes. node is also counted once on an empty program, so each node row can be read with its own start taken out. The line for a race:
+
+    valgrind valgrind-3.22.0, cachegrind, --cache-sim=yes; node v22.23.2 starting and exiting on an empty program: 83,812,410 instructions; ...
+    fib 100000 (its rung-1 size: it has no rung-2 size yet), each contestant's whole run counted
+      node: 5,163,947,025 instructions; D1 misses 1.2% of 1,476,331,993 data refs (18,158,700), LLd 0.0% (268,906); 19.06 s of CPU under valgrind (56.07 s wall); less its empty start, 5,080,134,615
+      compiled: 7,027,698,110 instructions; D1 misses 0.7% of ...; ... of CPU under valgrind (... wall)
+      roc: 7,624,841,324 instructions; ...
+      on instructions: compiled/node 1.36 (1.38 of node less its empty start), compiled/roc 0.92
+      contestants: Roc 0.1.0_RC1 (roc-version), ...
+
+The counts of 2026-11-29, 02:06 to 02:44, valgrind 3.22.0's cachegrind with `--cache-sim=yes`, this tree at the commit before these counts, node v22.23.2, Roc 0.1.0_RC1, at a load of 1.6 to 5.6 (other lanes ran; the counts don't move with it). No race has a rung-2 size but text's, so these are at rung-1 sizes. Instructions are each contestant's whole run, startup included; node's own start, an empty program, was 83.8 M to 88.4 M instructions (it moves a little from run to run, since node's threads and its JIT's timing are not fixed).
+
+| race, size | compiled | node | Roc | compiled/node | compiled/node, node's start taken out | compiled/Roc |
+|---|---|---|---|---|---|---|
+| fib F(100,000) | 7,027,698,110 | 5,163,947,025 | 7,624,841,324 | 1.36 | 1.38 | 0.92 |
+| bank, 2,000,000 transfers | 2,469,842,512 | 1,142,133,754 | 3,216,987,491 | 2.16 | 2.34 | 0.77 |
+| fourteen, 300 rounds | 1,785,194,284 | 1,681,579,417 | 463,449,005 | 1.06 | 1.12 | 3.85 |
+| rocco, 40 rounds | 115,180,757 | 313,158,517 | 2,948,867 | 0.37 | 0.51 | 39.06 |
+| big daddy, 300 rounds | not counted | not counted | no Roc contestant | | | |
+| text, 300 rounds | not counted | not counted | not counted | | | |
+
+D1 miss rates (cachegrind's simulated first-level data cache), compiled / node / Roc: fib 0.7% / 1.2% / 0.8%; bank 2.6% / 3.3% / 0.5%; fourteen 0.0% / 0.5% / 0.0%; rocco 3.3% / 1.7% / 3.2%. The last-level data miss rates are all 0.0% but rocco's (1.5% / 0.7% / 0.2%) and node's own 0.1% to 0.7%.
+
+Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's; it is worth a look before it is read as a result. Big daddy's node ran 367 s of wall time under valgrind (niced, at a load near 5) before the run was stopped from outside, and text's 300 rounds were not reached; both are left for the next counts run.
+
+**Under valgrind**, in CPU time: node's empty start took 6 s, node's races 14 to 21 s, ours 1.4 to 15 s (fib's 7.0 G instructions in 31 s of wall on a quieter box) and Roc's up to 27 s; nothing took more than 30 s of CPU. A niced run's wall time was 3 to 10 times its CPU time on the loaded box, which is why each run is held to COUNT_CPU_MS of CPU (5 minutes) and only to 30 minutes of wall. So node can be counted at these sizes; it runs JIT-compiled code under valgrind's default `--smc-check=all-non-file`, which handles code the JIT writes, and the count includes its compiler threads and collector (valgrind runs them on one thread).
+
+**Against cost.shale's own counter**, at the same sizes (`x86/cost.shale counted=1`, the same executables, byte for byte):
+
+| race | cost.shale | cachegrind | cachegrind more by |
+|---|---|---|---|
+| fib | 7,027,533,925 | 7,027,698,110 | 164,185 (0.002%) |
+| bank | 2,469,491,086 | 2,469,842,512 | 351,426 (0.014%) |
+| fourteen | 1,778,322,820 | 1,785,194,284 | 6,871,464 (0.39%) |
+| rocco | 115,165,163 | 115,180,757 | 15,594 (0.014%) |
+
+valgrind counts every iteration of a `rep movsb` as an instruction, and cost.shale counts the instruction once, as the counter's blocks see it. For rocco, callgrind's per-address counts (`--dump-instr=yes`) put 10,346 instructions at the executable's `rep movs` addresses for 44 executions of them (the Ir of the instruction after each); folding each back to one gives 115,165,160, three from cost.shale's count. Callgrind's own total, 115,175,462, is 5,295 under cachegrind's, which we have not traced. fourteen's larger gap was not traced either; its runtime copies more bytes with `rep movsb`, which would fit. text's cost.shale count wasn't taken: its counted compile ran past the driver's 120 s limit on the loaded box.
+
 ## Rung 2: warm
 
 The compiled program against node at a middle size, chosen per race so that node's warm-up is a small part of node's time: the smallest size at which node's time per unit of work (a round, a transfer, a limb) is within 5% of its time per unit at full size. A race where that size is too large takes 10% and says so. `x86/ladder.shale rung=2 calibrate=1` measures the size: node at full size, then at 0.5%, 1%, 2%, 5% and 10% of it. Each race's size is in the script's RUNG2 table, the measurement behind it in the race's README, and both are measured again when node changes. `calibrate=1 hold=1` writes the size it chose into RUNG2 itself; the README is still by hand.

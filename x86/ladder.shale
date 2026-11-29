@@ -537,6 +537,142 @@ function calibrate(name, plan)
     print(name .. ": `hold=1` beside `calibrate=1` writes it into RUNG2 (" .. WHO .. "); the race's README says it, by hand")
   end
 end
+-- ── Rung 1's counts: every contestant counted by valgrind ─────────────────
+
+const WANT_VALGRIND = "x86: valgrind's cachegrind counts a contestant's instructions, each contestant the same way"
+-- A run's CPU is held to COUNT_CPU_MS, a few minutes; its wall time only to
+-- COUNT_TIMEOUT_MS, since a niced run on a loaded box waits (bank's
+-- compiled run took 300 s of wall time for 2.4 G instructions at a load of
+-- 5.6, where fib's ran 7.0 G in 31 s).
+const COUNT_CPU_MS = 300000
+const COUNT_TIMEOUT_MS = 1800000
+
+-- How each race's Roc contestant runs: its `built_roc` name (the race
+-- script's, so the build cache is shared) and the race file's consts it
+-- takes after the size, in order, as the race script hands them.
+const COUNT_ROC = {
+  fib = {exe = "fib-race-roc", consts = {}},
+  bank = {exe = "bank-race-roc", consts = {}},
+  fourteen = {exe = "fourteen-roc", consts = {}},
+  rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
+  textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
+}
+
+-- The size a race is counted at, and why that one: `size=`, else its
+-- rung-2 size, else its rung-1 size, said so (no rung-2 size measured).
+function counts_size(name)
+  local size = arg("size", "")
+  if size ~= "" then return {size = size, said = "size= given"} end
+  if RUNG2[name] ~= "" then return {size = RUNG2[name], said = "its rung-2 size"} end
+  return {size = RACES[name].rung1, said = "its rung-1 size: it has no rung-2 size yet"}
+end
+
+-- A number valgrind's summary writes after `label`, commas taken out, or -1.
+function summary_number(text, label)
+  local m = re_find(text, label .. ": +([0-9,]+)")
+  if m == nil then return -1 end
+  return tonumber(re_replace(m.group, ",", ""))
+end
+
+-- A miss rate valgrind's summary writes after `label` (`1.2%`), or "".
+function summary_rate(text, label)
+  local m = re_find(text, label .. ": +([0-9.]+%)")
+  if m == nil then return "" end
+  return m.group
+end
+
+-- One contestant run under cachegrind, not pinned and niced (a count is
+-- exact, so the box's load moves only its wall time): `{out, ir, drefs,
+-- d1_misses, d1_rate, lld_misses, lld_rate, ms, cpu_ms, log}`. valgrind's own lines
+-- go to `log`, so `out` is the program's alone; the cache figures are -1
+-- and "" without `cache`.
+function valgrind_counted(argv, want, cache, log)
+  if exists(log) then remove(log) end
+  local sim = "no"
+  if cache then sim = "yes" end
+  local full = {"valgrind", "--tool=cachegrind", "--cache-sim=" .. sim, "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log)}
+  for a in argv do push(full, a) end
+  local r = run(full, {timeout_ms = COUNT_TIMEOUT_MS, cpu_budget_ms = COUNT_CPU_MS, stage = "valgrind " .. basename(argv[#argv]), whole = 4000000, want = WANT_VALGRIND .. "; " .. want, nice = 19})
+  local text = ""
+  if exists(log) then text = read(log) end
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": valgrind of " .. join(argv, " ") .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. " after " .. secs(r.ms) .. ": " .. sub(r.out, 1, 400) .. "\n" .. sub(text, 1, 2000)) end
+  local ir = summary_number(text, "I refs")
+  if ir < 0 then fail(WHO .. ": valgrind's log for " .. join(argv, " ") .. " has no `I refs:` line:\n" .. sub(text, 1, 2000)) end
+  return {out = r.out, ir = ir, drefs = summary_number(text, "D refs"), d1_misses = summary_number(text, "D1  misses"), d1_rate = summary_rate(text, "D1  miss rate"), lld_misses = summary_number(text, "LLd misses"), lld_rate = summary_rate(text, "LLd miss rate"), ms = r.ms, cpu_ms = r.cpu_ms, log = text}
+end
+
+-- A count's part of a row: `1,234 instructions; D1 misses 1.2% of 456
+-- data refs (5,678), LLd 0.1% (12); 3.21 s of CPU under valgrind (3.40 s
+-- wall)`.
+function count_text(c)
+  local text = commas(c.ir) .. " instructions"
+  if c.drefs >= 0 then text = text .. "; D1 misses " .. c.d1_rate .. " of " .. commas(c.drefs) .. " data refs (" .. commas(c.d1_misses) .. "), LLd " .. c.lld_rate .. " (" .. commas(c.lld_misses) .. ")" end
+  return text .. "; " .. secs(c.cpu_ms) .. " of CPU under valgrind (" .. secs(c.ms) .. " wall)"
+end
+
+-- valgrind's word on the LL cache it simulated, when it says one: its
+-- `warning:` line about the box's L3, or "".
+function cache_note(text)
+  for l in lines(text) do
+    local m = re_find(l, "warning: (L3 cache found.*)$")
+    if m ~= nil then return trim(m.group) end
+  end
+  return ""
+end
+
+-- Each race's contestants counted by cachegrind at `counts_size`: this
+-- tree's compiled executable, node and the Roc contestant, each its whole
+-- run, startup included. node is counted once more on an empty program, so
+-- its own start's share is said beside it. Each output is held to node's.
+function counts(names, plan)
+  local cache = arg("cache", true)
+  if plan then
+    manifests_checked(names)
+    for name in names do
+      local c = counts_size(name)
+      print(name .. " " .. c.size .. " (" .. c.said .. "): this tree's executable, node and " .. (MANIFESTS[name].roc_app == "" and "no Roc contestant" or MANIFESTS[name].roc_app) .. ", each its whole run under valgrind --tool=cachegrind --cache-sim=" .. (cache and "yes" or "no") .. ", niced, unpinned")
+    end
+    return nil
+  end
+  local tools = manifests_checked(names)
+  local version = trim(must(run({"valgrind", "--version"}, {timeout_ms = 10000, whole = 1000})).out)
+  local lane = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local dir = executables_dir() .. "/counts"
+  mkdir(dir)
+  replace(dir .. "/empty.js", "")
+  local empty = valgrind_counted({"node", real(dir .. "/empty.js")}, WANT_NODE, cache, dir .. "/node-empty.log")
+  print("valgrind " .. version .. ", cachegrind, --cache-sim=" .. (cache and "yes" or "no") .. "; node " .. tools.node .. " starting and exiting on an empty program: " .. count_text(empty))
+  local note = cache_note(empty.log)
+  if note ~= "" then print("  valgrind: " .. note) end
+  for name in names do
+    local spec = RACES[name]
+    local c = counts_size(name)
+    local copy = written_copy(name, spec, c.size)
+    local text = read(copy)
+    local exe = dir .. "/" .. name .. "-" .. c.size
+    written_executable(WHO, lane, text, exe)
+    print(name .. " " .. c.size .. " (" .. c.said .. "), each contestant's whole run counted")
+    local js = valgrind_counted({"node", real(copy)}, WANT_NODE, cache, dir .. "/" .. name .. "-node.log")
+    print("  node: " .. count_text(js) .. "; less its empty start, " .. commas(js.ir - empty.ir))
+    local own = valgrind_counted({real(exe)}, WANT_BINARY, cache, dir .. "/" .. name .. "-compiled.log")
+    if own.out ~= js.out then fail(WHO .. ": " .. name .. "'s compiled output under valgrind is not node's:\n" .. sub(own.out, 1, 400) .. "\nnode's:\n" .. sub(js.out, 1, 400)) end
+    print("  compiled: " .. count_text(own))
+    local ratios = "compiled/node " .. ratio(own.ir, js.ir) .. " (" .. ratio(own.ir, js.ir - empty.ir) .. " of node less its empty start)"
+    if MANIFESTS[name].roc_app ~= "" then
+      local how = COUNT_ROC[name]
+      local roc_exe = built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed")
+      local argv = {roc_exe, c.size}
+      for k in how.consts do push(argv, full_size({path = spec.path, line = k})) end
+      local roc = valgrind_counted(argv, WANT_BINARY, cache, dir .. "/" .. name .. "-roc.log")
+      if roc.out ~= js.out then fail(WHO .. ": " .. name .. "'s Roc output under valgrind is not node's:\n" .. sub(roc.out, 1, 400)) end
+      print("  roc: " .. count_text(roc))
+      ratios = ratios .. ", compiled/roc " .. ratio(own.ir, roc.ir)
+    end
+    print("  on instructions: " .. ratios)
+    print("  contestants: " .. manifest_text(MANIFESTS[name]))
+    yield()
+  end
+end
 
 
 -- ── Rung 3: verdict ───────────────────────────────────────────────────────
@@ -727,7 +863,9 @@ function main()
   -- Rung 1 counts, which sharing the box can't move: one slot. Rungs 2
   -- and 3 time, so they take the whole box (x86/heavy_lock.shale).
   if not plan then held = heavy_lock(WHO, {whole = rung ~= 1}) end
-  if rung == 1 then
+  if rung == 1 and arg("counts", false) then
+    counts(names, plan)
+  elseif rung == 1 then
     if plan then
       for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's; this tree's compile timed, held to " .. secs(RACES[name].compile_budget_ms) .. " of CPU; the executables' sizes") end
       return nil
