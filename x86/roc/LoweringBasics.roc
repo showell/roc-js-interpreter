@@ -129,7 +129,16 @@ LoweringBasics :: [].{
 		index : U64,
 		# Whether x86's own refusals are made (`Limits`).
 		limits : LoweringBasics.Limits,
+		# KavaScript's owned appends in this code and the slots they append
+		# to (OwnedLowering.roc); none for JavaScript.
+		owned : LoweringBasics.Owned,
 	}
+
+	## A code's owned appends, by the place of each one's `+` (kava's
+	## `KavaOwnership.Append`'s `operator`), and the slots they store to: each
+	## holds a string only its variable holds, with room past its bytes, so
+	## an append there writes in place (OwnedLowering.roc).
+	Owned : { appends : List(Ast.Where), slots : List(U64) }
 
 	## Which refusals a lowering makes. `X86Limits` is js-x86's: the
 	## analysis's and its backend's, whose emission and runtime refuse what
@@ -1261,8 +1270,8 @@ arithmetic_of_ranges = |operator| |(one_low, one_high), (other_low, other_high)|
 between : I64, I64 -> IntegerAnswer
 between = |low, high| Ok(Integer({ low, high }))
 
-# A sum or a difference stays an `Integer` up to ±2^53 exactly, and is none
-# one past it either way.
+## A sum or a difference stays an `Integer` up to ±2^53 exactly, and is none
+## one past it either way.
 expect {
 	limit = LoweringBasics.integer_limit
 	sum = arithmetic_of_ranges(Add)
@@ -1274,9 +1283,9 @@ expect {
 		and difference((0, 10), (0, 4)) == between(-4, 10)
 }
 
-# A product that may be -0 (a range holding 0 times one holding a negative,
-# either way round) is no `Integer`; one of factors that can't be is, with
-# its corners' bounds; one past 2^53 is none.
+## A product that may be -0 (a range holding 0 times one holding a negative,
+## either way round) is no `Integer`; one of factors that can't be is, with
+## its corners' bounds; one past 2^53 is none.
 expect {
 	product = arithmetic_of_ranges(Multiply)
 	product((0, 5), (-1, -1)) == Err(NotInteger)
@@ -1289,10 +1298,10 @@ expect {
 		and product((0, 4294967296), (0, 4294967296)) == Err(NotInteger)
 }
 
-# A remainder is an `Integer` when its divisor can't be 0 and its dividend
-# can't be negative, between 0 and one less than the divisor's largest size
-# (or the dividend's most), a dividend below the divisor its own; one that
-# may be NaN or -0 is none.
+## A remainder is an `Integer` when its divisor can't be 0 and its dividend
+## can't be negative, between 0 and one less than the divisor's largest size
+## (or the dividend's most), a dividend below the divisor its own; one that
+## may be NaN or -0 is none.
 expect {
 	remainder = arithmetic_of_ranges(Remainder)
 	limit = LoweringBasics.integer_limit
@@ -1306,9 +1315,9 @@ expect {
 		and remainder((0, 10), (-2, 3)) == Err(NotInteger)
 }
 
-# `Math.floor(a / b)` is an `Integer` when `b` is at least 1, rounded down
-# for a negative dividend, its bounds the corners'; a divisor that may be 0
-# or negative gives none.
+## `Math.floor(a / b)` is an `Integer` when `b` is at least 1, rounded down
+## for a negative dividend, its bounds the corners'; a divisor that may be 0
+## or negative gives none.
 expect {
 	quotient = |(one_low, one_high), (other_low, other_high)|
 		LoweringBasics.integer_floor_quotient(
@@ -1323,10 +1332,10 @@ expect {
 		and quotient((0, 10), (-3, -1)) == Err(NotInteger)
 }
 
-# A bitwise operator's answer is a 32-bit integer whatever its operands, its
-# range narrowed by theirs: `x & 255` is 0 to 255 of any `x`, `>>> 0` 0 to
-# 2^32 - 1, `>> k` shrinks a range by 2^k, `|` of two that can't be negative
-# fills the larger one's bits, and an operand past 32 bits narrows nothing.
+## A bitwise operator's answer is a 32-bit integer whatever its operands, its
+## range narrowed by theirs: `x & 255` is 0 to 255 of any `x`, `>>> 0` 0 to
+## 2^32 - 1, `>> k` shrinks a range by 2^k, `|` of two that can't be negative
+## fills the larger one's bits, and an operand past 32 bits narrows nothing.
 expect {
 	given = |(low, high)| Integer({ low, high })
 	whole = |low, high| Integer({ low, high })
@@ -1367,8 +1376,8 @@ expect {
 		and LoweringBasics.bitwise_not_kind(Value) == every
 }
 
-# A literal is an `Integer` when it is whole, within ±2^53 and not -0; a
-# step that would pass 2^53 gives none.
+## A literal is an `Integer` when it is whole, within ±2^53 and not -0; a
+## step that would pass 2^53 gives none.
 expect {
 	limit = LoweringBasics.integer_limit
 	literal = LoweringBasics.integer_of_literal

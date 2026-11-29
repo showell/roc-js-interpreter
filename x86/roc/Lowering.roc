@@ -130,6 +130,7 @@ import Facts
 import IndexLowering
 import Inlining
 import OperatorLowering
+import OwnedLowering
 import Registers
 import Remarks
 import Runtime
@@ -161,7 +162,10 @@ Lowering :: [].{
 	##
 	## `posts` says how the post-passes ran (RuntimePosts.posts' `way`).
 	program_lowering : Bytecode.Program -> Try(Lowering.ProgramLowered, [Refused(Str)])
-	program_lowering = |compiled| Lowering.program_lowering_with(compiled, { flip: False })
+	program_lowering = |compiled| Lowering.program_lowering_with(
+		compiled,
+		{ flip: False, owned: [] },
+	)
 
 	## A program lowered: its machine code, what Inlining and Versioning
 	## did, how the post-passes ran, and the remarks of the lowering whose
@@ -179,14 +183,17 @@ Lowering :: [].{
 
 	## The same, with each side exit of a versioned loop's fast copy also
 	## taken at every eighth of its tests the program makes when `flip` says
-	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`).
+	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`), and each
+	## `+` at a place of `owned` an owned append, KavaScript's (kava's
+	## `KavaOwnership.Append`'s `operator`, OwnedLowering.roc): none for
+	## JavaScript.
 	program_lowering_with : Bytecode.Program,
-	{ flip : Bool } -> Try(
+	{ flip : Bool, owned : List(Ast.Where) } -> Try(
 		Lowering.ProgramLowered,
 		[Refused(Str)],
 	)
-	program_lowering_with = |compiled, { flip }|
-		limited_lowering(compiled, { flip, limits: X86Limits })
+	program_lowering_with = |compiled, { flip, owned }|
+		limited_lowering(compiled, { flip, limits: X86Limits, owned })
 
 	## What the lowering proves of a program, whatever the target, or the
 	## analysis's refusal: the program lowered as `program_lowering` lowers
@@ -199,33 +206,34 @@ Lowering :: [].{
 	## fallback.
 	program_analysis : Bytecode.Program -> Try(Facts.Analysis, [Refused(Str)])
 	program_analysis = |compiled|
-		limited_lowering(compiled, { flip: False, limits: AnalysisLimits }).map_ok(
+		limited_lowering(compiled, { flip: False, limits: AnalysisLimits, owned: [] }).map_ok(
 			|lowered| lowered.analysis,
 		)
 }
 
 ## A program lowered under `limits` (`program_lowering_with`'s rule).
 limited_lowering : Bytecode.Program,
-{ flip : Bool, limits : LoweringBasics.Limits } -> Try(
-	Lowering.ProgramLowered,
-	[Refused(Str)],
-)
-limited_lowering = |compiled, { flip, limits }| {
+{
+	flip : Bool,
+	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
+} -> Try(Lowering.ProgramLowered, [Refused(Str)])
+limited_lowering = |compiled, { flip, limits, owned }| {
 	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
 	# The walks counted first (CountedWalks), and the program as it was
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
 	counted = CountedWalks.counted_program(threaded)
 	if counted.walks > 0 {
-		match inlined_lowering(counted.program, { flip, limits, recount: True }) {
+		match inlined_lowering(counted.program, { flip, limits, owned, recount: True }) {
 			Ok(lowered) => return Ok(lowered)
 			Err(Uncountable) => return as_refused(
-				inlined_lowering(threaded, { flip, limits, recount: False }),
+				inlined_lowering(threaded, { flip, limits, owned, recount: False }),
 			)
 			Err(Refused(_)) => {}
 		}
 	}
-	as_refused(inlined_lowering(threaded, { flip, limits, recount: True }))
+	as_refused(inlined_lowering(threaded, { flip, limits, owned, recount: True }))
 }
 
 ## A lowering's answer with an `Uncountable` (of a lowering whose walks were
@@ -258,9 +266,10 @@ inlined_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 	recount : Bool,
 } -> Try(Lowering.ProgramLowered, [Refused(Str), Uncountable])
-inlined_lowering = |threaded, { flip, limits, recount }| {
+inlined_lowering = |threaded, { flip, limits, owned, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
 		# The walks counted again once the calls are in line: a walk whose
@@ -269,7 +278,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 		if recount {
 			recounted = CountedWalks.counted_program(inlining.program)
 			if recounted.walks > 0 {
-				match rules_items(recounted.program, limits) {
+				match rules_items(recounted.program, { limits, owned }) {
 					Ok(lowered) => return Ok(
 						versions_tried(
 							recounted.program,
@@ -285,6 +294,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 								),
 								flip,
 								limits,
+								owned,
 							},
 						),
 					)
@@ -292,7 +302,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 				}
 			}
 		}
-		match rules_items(inlining.program, limits) {
+		match rules_items(inlining.program, { limits, owned }) {
 			Ok(lowered) => return Ok(
 				versions_tried(
 					inlining.program,
@@ -302,6 +312,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 						inlining_remarks: inlining.remarks,
 						flip,
 						limits,
+						owned,
 					},
 				),
 			)
@@ -309,7 +320,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 			Err(Refused(_)) => {}
 		}
 	}
-	rules_items(threaded, limits).map_ok(
+	rules_items(threaded, { limits, owned }).map_ok(
 		|lowered| versions_tried(
 			threaded,
 			{
@@ -318,6 +329,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 				inlining_remarks: inlining.plain_remarks,
 				flip,
 				limits,
+				owned,
 			},
 		),
 	)
@@ -335,8 +347,19 @@ versions_tried : Bytecode.Program,
 	inlining_remarks : List(Remarks.Remark),
 	flip : Bool,
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 } -> Lowering.ProgramLowered
-versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits }| {
+versions_tried = |
+	program,
+	{
+		lowered,
+		inlined,
+		inlining_remarks,
+		flip,
+		limits,
+		owned,
+	},
+| {
 	# The program's code as it was, through its post-passes only when it is
 	# the answer: a versioned lowering that lowers replaces it.
 	unversioned = |{}| {
@@ -378,6 +401,7 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits }|
 			versions: versioning.versions,
 			seed: Seeded(lowered.settled),
 			limits,
+			owned,
 		},
 	) {
 		Ok(again) => {
@@ -463,11 +487,11 @@ Settled : Facts.Settled
 ## that lowers it, or `Uncountable` when its last rule found a counted
 ## walk over a value not known to be an array.
 rules_items : Bytecode.Program,
-LoweringBasics.Limits -> Try(
+{ limits : LoweringBasics.Limits, owned : List(Ast.Where) } -> Try(
 	RulesLowered,
 	[Refused(Str), Uncountable],
 )
-rules_items = |program, limits| {
+rules_items = |program, { limits, owned }| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
@@ -488,6 +512,7 @@ rules_items = |program, limits| {
 				versions: plain_versions_of(program),
 				seed: Unseeded,
 				limits,
+				owned,
 			},
 		) {
 			Ok(lowered) => return Ok({
@@ -566,6 +591,7 @@ items_with_numbers = |program, { arrays, versions }| {
 			versions,
 			seed: Unseeded,
 			limits: X86Limits,
+			owned: [],
 		},
 	) {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
@@ -615,6 +641,7 @@ items_unposted : Bytecode.Program,
 	versions : List(LoweringBasics.Versions),
 	seed : [Unseeded, Seeded(Settled)],
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 } -> Try(
 	{
 		unposted : Unposted,
@@ -625,7 +652,7 @@ items_unposted : Bytecode.Program,
 	},
 	[Refused(Str), Uncountable],
 )
-items_unposted = |program, { arrays, versions, seed, limits }| {
+items_unposted = |program, { arrays, versions, seed, limits, owned }| {
 	makers = KnownFunctions.makers_of(program)?
 	literals = literals_of(program, limits)?
 	field_slots = FieldSlots.with_literal_slots(FieldSlots.field_slots(program, makers), program)
@@ -673,6 +700,9 @@ items_unposted = |program, { arrays, versions, seed, limits }| {
 	held_by_code = $held_by_code
 	declared_by_code = $declared_by_code
 	skipped_by_code = $skipped_by_code
+	# Each code's owned appends and the slots they append to
+	# (OwnedLowering.roc), found once: the same in every pass.
+	owned_by_code = program.codes.map(|code| OwnedLowering.owned_of(code, owned))
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -748,6 +778,7 @@ items_unposted = |program, { arrays, versions, seed, limits }| {
 				versions: versions.get(index) ?? LoweringBasics.plain_versions,
 				index,
 				limits,
+				owned: owned_by_code.get(index) ?? crash "Lowering.items_unposted: owned",
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -3187,6 +3218,10 @@ entry_items = |context, { code, frame_bytes, entered }| {
 				])
 			}
 	}
+	# Each owned parameter copied into a buffer of its own (OwnedLowering).
+	cells_and_owned = $cells.concat(
+		OwnedLowering.entry_items(context.owned, { parameters, entered }),
+	)
 	through_value =
 		if context.escaped_codes.contains(index) {
 			[Mark(LoweringBasics.value_label(index))]
@@ -3203,7 +3238,7 @@ entry_items = |context, { code, frame_bytes, entered }| {
 		.concat($captured)
 		.concat($direct)
 		.append(Mark(LoweringBasics.start_label(index)))
-		.concat($cells)
+		.concat(cells_and_owned)
 }
 
 ## The functions known before the program runs among the values an
@@ -4254,6 +4289,27 @@ instruction_items : LoweringBasics.Site,
 	checked : IndexLowering.Checked,
 } -> Try(LoweringBasics.Lowered, [Refused(Str)])
 instruction_items = |site, { instruction, state, unconverted, checked }| {
+	# KavaScript's owned strings first (OwnedLowering.roc): nothing for a
+	# code with no owned append.
+	match OwnedLowering.lowering_way(site, { instruction, state })? {
+		Lowered(lowered) => Ok(lowered)
+		Before(statements) => {
+			lowered = plain_instruction_items(site, { instruction, state, unconverted, checked })?
+			Ok({ ..lowered, statements: List.concat(statements, lowered.statements) })
+		}
+		Plain => plain_instruction_items(site, { instruction, state, unconverted, checked })
+	}
+}
+
+## `instruction_items` for an instruction no owned string changes.
+plain_instruction_items : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+	unconverted : List(LoweringBasics.Kind),
+	checked : IndexLowering.Checked,
+} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 	next_place = LoweringBasics.stack_place(site.code, depth)
@@ -5463,8 +5519,8 @@ keeps_numbers = |source_lines| {
 	}
 }
 
-# An array of number literals, pushed and written with numbers, passed to a
-# function called directly and read there: kept.
+## An array of number literals, pushed and written with numbers, passed to a
+## function called directly and read there: kept.
 expect keeps_numbers([
 	"function sum(a) {",
 	"  let t = 0; let i = 0;",
@@ -5478,19 +5534,19 @@ expect keeps_numbers([
 	"main();",
 ])
 
-# An empty array grown by a function's pushes: kept.
+## An empty array grown by a function's pushes: kept.
 expect keeps_numbers([
 	"function grow(a) { a.push(1); a.push(2); }",
 	"function main() { const a = []; grow(a); console.log(a[0] + a[1]); }",
 	"main();",
 ])
 
-# A string pushed: not kept.
+## A string pushed: not kept.
 expect !keeps_numbers(
 	["function main() { const a = [1, 2]; a.push(\"x\"); console.log(a[0]); }", "main();"],
 )
 
-# A write of a value of unknown kind: not kept.
+## A write of a value of unknown kind: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const o = { k: 1 }; const a = [1]; a[0] = o.k;",
@@ -5499,7 +5555,7 @@ expect !keeps_numbers([
 	"main();",
 ])
 
-# Stored in an object, where code could store anything in it: not kept.
+## Stored in an object, where code could store anything in it: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const a = [1]; const o = { a }; o.a.push(\"x\");",
@@ -5508,14 +5564,14 @@ expect !keeps_numbers([
 	"main();",
 ])
 
-# Passed to a function that is also given an array of strings: not kept.
+## Passed to a function that is also given an array of strings: not kept.
 expect !keeps_numbers([
 	"function first(a) { return a[0]; }",
 	"function main() { console.log(first([1]), first([\"x\"])); }",
 	"main();",
 ])
 
-# Captured by a closure, which could write through its cell: not kept.
+## Captured by a closure, which could write through its cell: not kept.
 expect !keeps_numbers([
 	"function main() {",
 	"  const a = [1]; const f = () => a.push(\"x\"); f();",
@@ -5548,8 +5604,8 @@ keeps_integers = |source_lines| {
 	}
 }
 
-# Read by index and walked, written and pushed with Integers within the
-# literal's range, printed, and passed to a function called directly: kept.
+## Read by index and walked, written and pushed with Integers within the
+## literal's range, printed, and passed to a function called directly: kept.
 expect keeps_integers([
 	"function written(a) { a[0] = 3; a[1] = a[2]; a.push(a[0]); return a[0] + a[1]; }",
 	"function main() {",
@@ -5560,12 +5616,12 @@ expect keeps_integers([
 	"main();",
 ])
 
-# A write outside the literal's range: not kept.
+## A write outside the literal's range: not kept.
 expect !keeps_integers(
 	["function main() { const a = [1, 2, 3]; a[1] = 100; console.log(a[1] % 7); }", "main();"],
 )
 
-# Two literals of different ranges given to one parameter: not kept.
+## Two literals of different ranges given to one parameter: not kept.
 expect !keeps_integers([
 	"function first(a) { return a[0] % 3; }",
 	"function main() { console.log(first([1, 2]), first([4, 5])); }",
@@ -5604,9 +5660,9 @@ conversions_in_code = |source_lines| {
 	$count
 }
 
-# A counter that a length bounds, stepped by 1, indexes an array of numbers
-# with no conversion at all: the counter, the length and the index are
-# integers, and the sum is a double.
+## A counter that a length bounds, stepped by 1, indexes an array of numbers
+## with no conversion at all: the counter, the length and the index are
+## integers, and the sum is a double.
 expect conversions_in_code([
 	"function sum(a) {",
 	"  const n = a.length; let t = 0; let i = 0;",
@@ -5656,15 +5712,15 @@ places_walked = |places| {
 	$count
 }
 
-# An array of whole numbers reads its items as `Integer`s, so the floored
-# quotient and its remainder are integer arithmetic, with no call of
-# `Math.floor`'s routine or `%`'s: fewer calls than when one item is a
-# fraction and the array is of doubles.
+## An array of whole numbers reads its items as `Integer`s, so the floored
+## quotient and its remainder are integer arithmetic, with no call of
+## `Math.floor`'s routine or `%`'s: fewer calls than when one item is a
+## fraction and the array is of doubles.
 expect places_walked("64, 16, 4, 1") < places_walked("64, 16, 4, 1.5")
 
-# The same counter stepped by a half takes a fraction: it is demoted to a
-# double, so the length is made one to be compared, and the index made an
-# integer again.
+## The same counter stepped by a half takes a fraction: it is demoted to a
+## double, so the length is made one to be compared, and the index made an
+## integer again.
 expect conversions_in_code([
 	"function sum(a) {",
 	"  const n = a.length; let t = 0; let i = 0;",
@@ -5689,12 +5745,12 @@ counted_to = |calls|
 		"main();",
 	])
 
-# A parameter every call passes an `Integer` is one, so the counter tested
-# against it stays one: fewer conversions than when a call passes a fraction,
-# which leaves `k` a double and demotes the counter.
+## A parameter every call passes an `Integer` is one, so the counter tested
+## against it stays one: fewer conversions than when a call passes a fraction,
+## which leaves `k` a double and demotes the counter.
 expect counted_to("steps(4), steps(9)") < counted_to("steps(4), steps(9.5)")
 
-# A recursion that steps its parameter settles, its range widened.
+## A recursion that steps its parameter settles, its range widened.
 expect conversions_in_code([
 	"function down(n) { if (n === 0) return 0; return 1 + down(n - 1); }",
 	"console.log(down(10));",
@@ -5735,11 +5791,15 @@ x86_alone_refuses = |src| {
 	Lowering.program_lowering(program).is_err() and Lowering.program_analysis(program).is_ok()
 }
 
-# A text that isn't ASCII, and `Math.random` and `Math.sin`, are x86's own
-# refusals: the analysis types each program.
+## A text that isn't ASCII, and `Math.random` and `Math.sin`, are x86's own
+## refusals: the analysis types each program.
 expect x86_alone_refuses("console.log(\"é\".length);")
+
+## `Math.random` is x86's own refusal, not the analysis's.
 expect x86_alone_refuses("let x = Math.random(); console.log(x < 1);")
+
+## `Math.sin` is x86's own refusal, not the analysis's.
 expect x86_alone_refuses("console.log(Math.sin(1) < 1);")
 
-# A refusal of the analysis's is both's.
+## A refusal of the analysis's is both's.
 expect !x86_alone_refuses("let a = [1]; a.fill(0); console.log(a[0]);")
