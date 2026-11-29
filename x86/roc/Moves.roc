@@ -629,7 +629,7 @@ drop_last_instruction : List(Assembly.Statement) -> List(Assembly.Statement)
 drop_last_instruction = |kept| {
 	# `kept` is read only before `$rest` takes it, so `$rest` is its one
 	# owner and each `drop_last` is in place: a read of `kept` after would
-	# copy the walk's statements on every join (x86/buildrace/PROFILE.md).
+	# copy the walk's statements on every join.
 	walk = kept.len() + 1
 	var $marks = []
 	var $rest = kept

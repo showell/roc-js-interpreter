@@ -1,5 +1,4 @@
-// Written for SpareKeeping's marks in parked/x86-leafregs (x86/bank/TRIAGE.md,
-// "Fix 3"), where Registers stores and loads r9 to r11 and rbx around
+// Written for SpareKeeping's marks in parked/x86-leafregs, where Registers stores and loads r9 to r11 and rbx around
 // no call of a runtime routine marked as keeping them. `walk` keeps its
 // loop's variables in those registers and, each time round, calls `map`,
 // `forEach` and `sort` (which use them, and call back into code that keeps

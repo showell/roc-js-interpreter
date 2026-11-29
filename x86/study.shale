@@ -1,6 +1,5 @@
 -- budget: steps=2000000000 arena_bytes=2000000000 output_bytes=200000 kept_bytes=100000000
--- x86/study.shale: a race's hottest functions read place by place, for
--- x86/fourteen/STUDY.md and x86/bank/STUDY.md. It reads what `shale
+-- x86/study.shale: a race's hottest functions read place by place. It reads what `shale
 -- x86/cost.shale counted=1 races=<race>` left under the build mount (the
 -- race's executable, its copy with the data made `nop`s, and the counted
 -- run's x86.counts), so run that first, from the same tree; this script
@@ -146,7 +145,7 @@ const FOURTEEN_REGIONS = {
   },
 }
 
--- bank's, by bank_race.js's lines, filled in for x86/bank/STUDY.md.
+-- bank's, by bank_race.js's lines.
 -- transfers (function 3), deposit (5), withdraw (6) and Random's next (9).
 const BANK_REGIONS = {
   f3 = {

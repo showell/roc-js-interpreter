@@ -85,7 +85,7 @@ The third contestant is `fourteen.roc`, the race ported to Roc from cook-levin-r
 
 ## What is left
 
-x86/fourteen/STUDY.md (2026-11-28) counts where the instructions go on today's master and says which of the points below still hold.
+These points are from 2026-11-26; `shale x86/study.shale` reads where the instructions go today.
 
 
 Measured in the same copies after fixes 1 to 4 and the in-line rounding (300 rounds): f with no loop 115 ms, the walk 196 ms (about 2.7 ns a line), the op's arithmetic 546 ms (about 12 ns a line more), `step(run, 1)` 362 ms, the program 894 ms. Read in the machine code, not yet fixed:

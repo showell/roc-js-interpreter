@@ -87,7 +87,7 @@ end
 -- wall time (28 to 34 s of CPU) at a load of 3 to 4 on the box's 2 cores
 -- (2026-11-28; 25 s of wall time and 22 s of CPU at a load of 2.3 once the
 -- lowering's post-passes ran only on its answer and its frame plans were
--- made once a code, x86/buildrace/PROFILE.md).
+-- made once a code).
 function driver_run(exe, argument, mode?)
   local argv = {exe, argument}
   if starts_with(argument, KAVA_MARK) then
@@ -359,7 +359,7 @@ end
 -- The bytes the hex text `spaced` spells (as `bytes_of_hex` reads it)
 -- written to `path` and made executable; their count. xxd turns the pairs
 -- into bytes, about seven times faster than `bytes_of_hex` (3 ms against 20
--- for the fib race's 30 KB, x86/buildrace/PROFILE.md). xxd passes over what
+-- for the fib race's 30 KB). xxd passes over what
 -- isn't a hex digit, so the file is held to the text's shape by its size:
 -- n bytes are 3n - 1 characters, and a stray character or a lone digit
 -- breaks the count. xxd patches a file rather than replacing it, so the old

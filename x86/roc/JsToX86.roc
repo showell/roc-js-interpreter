@@ -26,7 +26,7 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
 #   js-x86 "<program>" stop=<phase>
 #
 # runs the compile only as far as one phase and prints one number of what
-# it made, for x86/buildtime.shale's phase profile (x86/buildrace/PROFILE.md):
+# it made, for x86/buildtime.shale's phase profile:
 # the time of each phase is the difference of two such runs. The phases are
 # in `stopped_at`.
 #

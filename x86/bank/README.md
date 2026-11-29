@@ -58,4 +58,4 @@ The third contestant is `bank_race.roc`, the race ported to Roc and built by Roc
 
 ## History
 
-The race's first numbers and where the compiled program lost its time, measured under its old self-paced form, are this file as of commit 312a622 (`git show 312a622:x86/bank/README.md`); x86/bank/TRIAGE.md and STUDY.md are the later reads.
+The race's first numbers and where the compiled program lost its time, measured under its old self-paced form, are this file as of commit 312a622 (`git show 312a622:x86/bank/README.md`).

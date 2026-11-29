@@ -1,6 +1,5 @@
 // inlined: 3 sites, 42 instructions
-// Written for the result slot of parked/x86-intrun (x86/fourteen/STEP_STUDY.md,
-// "Recommendation 3"), and kept as a test of inlining: its near misses, a leaf with
+// Written for the result slot of parked/x86-intrun, and kept as a test of inlining: its near misses, a leaf with
 // one return a double among Integers (`scaled`'s half), and one whose
 // returns are an Integer and a string. Their results meet as a number and
 // as a value, and must give what node gives, the half included (the

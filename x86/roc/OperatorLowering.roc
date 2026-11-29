@@ -1725,7 +1725,7 @@ integer_remainder_items = |{ left, right, dividend, divisor }|
 ## dividend in [0, 2^32) and the divisor in [1, 2^32). Unsigned, the
 ## quotient is the floor and the remainder has the dividend's sign, 0 or
 ## more, as `Math.floor(a / b)` and `a % b` want. A `div r32` takes about 4
-## ns on Skylake, against about 10 for `idiv r64` (x86/fourteen/STEP_STUDY.md).
+## ns on Skylake, against about 10 for `idiv r64`.
 fits_div32 : { dividend : LoweringBasics.Kind, divisor : LoweringBasics.Kind } -> Bool
 fits_div32 = |{ dividend, divisor }| {
 	most = 4294967295

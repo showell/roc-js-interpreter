@@ -2,7 +2,7 @@
 ## Jumps again) over a program with the runtime's statements done once,
 ## when js-x86 is built, rather than on every compile. The runtime is most
 ## of what a small program's passes walk (7,447 statements, about 20 ms of
-## the fib race's 45, x86/buildrace/PROFILE.md).
+## the fib race's 45).
 ##
 ## **WHAT IS COMPILED IS THE SAME, BYTE FOR BYTE**, as the passes make of
 ## the whole (`posts_of_whole`): the program's own statements

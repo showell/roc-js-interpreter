@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-`x86/buildrace.shale` times what it takes to go from a race's source to an executable that runs it, with js-x86 and with Roc's own compiler, and how big and how fast that executable is. js-x86 has no LLVM and no type inference, so it ought to build much faster than `roc build` does. The script also gives a new Roc release some exercise: it builds js-x86 with each Roc named, holds the executables they write to the same bytes, and times the Roc races' release executables. x86/RC2.md has the first results, for RC1 against RC2.
+`x86/buildrace.shale` times what it takes to go from a race's source to an executable that runs it, with js-x86 and with Roc's own compiler, and how big and how fast that executable is. js-x86 has no LLVM and no type inference, so it ought to build much faster than `roc build` does. The script also gives a new Roc release some exercise: it builds js-x86 with each Roc named, holds the executables they write to the same bytes, and times the Roc races' release executables.
 
 (The script sits beside x86/race.shale, not in this folder: a library is named only from beside a script's own file or below it, and it uses x86/executables.shale.)
 
@@ -64,6 +64,6 @@ Stripped, js-x86's executables are 0.80 of Roc's speed builds on fib, 0.27 on ba
 
 The SAT race (retired on 2026-11-28, tag parked/sat-race) was never in the build race: its Roc was rocsat, another repository on another pin. Its js-x86 executable was 163,180 bytes when its README was written.
 
-Where js-x86's own time goes, phase by phase, and what was done about it, is x86/buildrace/PROFILE.md (x86/buildtime.shale measures it).
+Where js-x86's own time goes, phase by phase, x86/buildtime.shale measures.
 
 Everything is written under `scratch=` (`build:scratch/buildrace`), in one folder for each compiler, named after what its `roc version` prints.

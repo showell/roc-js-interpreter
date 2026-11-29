@@ -1,6 +1,5 @@
 // inlined: 2 sites, 34 instructions
-// Written for the result slot of parked/x86-intrun (x86/fourteen/STEP_STUDY.md,
-// "Recommendation 3"), where an inlined leaf's returns meet in one slot, so
+// Written for the result slot of parked/x86-intrun, where an inlined leaf's returns meet in one slot, so
 // a leaf whose every return is an Integer gives one: `bucket`'s result is
 // an index and a dividend, `clamp`'s is stepped and compared, and both
 // must give what node gives, at each end of their ranges.

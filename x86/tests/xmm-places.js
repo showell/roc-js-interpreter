@@ -1,4 +1,4 @@
-// Written for parked/x86-xmm (x86/kernels/README.md, gap 2), where Registers
+// Written for parked/x86-xmm (x86/kernels/README.md, gap 1), where Registers
 // kept a function's places of doubles in xmm registers (xmm4 to xmm15) and
 // Moves folded a load into the operation that reads it. Each
 // function here leans on one edge of that: more places of doubles than

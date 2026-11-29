@@ -1,6 +1,5 @@
 // The narrowing where an equality of two Integers fails, written for
-// parked/x86-intrun (x86/fourteen/STEP_STUDY.md, "Recommendation 3"),
-// whose `narrowed_apart` made it: a range with the
+// parked/x86-intrun, whose `narrowed_apart` made it: a range with the
 // value tested at one end drops it, so `i - 1` stays at least 0 and `%`
 // takes it as an Integer. Each case must give what node gives: an end
 // dropped (`i === 0`, `i === 5`), a value inside the range that drops
