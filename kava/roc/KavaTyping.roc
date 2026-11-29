@@ -3346,7 +3346,7 @@ KavaTyping :: [].{
 						)
 					}
 					Declared(Members(item_type)) => {
-						return KavaTyping.set_method(
+						return KavaTyping.members_method(
 							after,
 							{ item_type, method, arguments, text, at },
 						)
@@ -3632,7 +3632,7 @@ KavaTyping :: [].{
 	}
 
 	## A method of a typed Set: each item held to its type.
-	set_method : KavaTyping.Sweep,
+	members_method : KavaTyping.Sweep,
 	{
 		item_type : KavaTypes.Shape,
 		method : Str,
@@ -3640,7 +3640,7 @@ KavaTyping :: [].{
 		text : Str,
 		at : Ast.Where,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
-	set_method = |walk, { item_type, method, arguments, text, at }| {
+	members_method = |walk, { item_type, method, arguments, text, at }| {
 		set = KavaTyping.name_of(Members(item_type))
 		held = KavaTyping.each_held_to(
 			walk,
