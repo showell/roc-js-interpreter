@@ -1,0 +1,40 @@
+-- budget: steps=40000000
+-- wasm/phases.shale: js-to-wasm's compile of the campfire, timed by phase.
+-- From the repository's root:
+--
+--   shale wasm/phases.shale              the dev build, as the checks use it
+--   shale wasm/phases.shale mode=speed   the release build
+--
+-- It compiles what canvas/campfire/wasm_check.shale compiles (kava/lib/
+-- math.kava, then campfire.kava) with js-to-wasm's `stop=<phase>`
+-- (wasm/roc/JsToWasm.roc's `phase_line`), once for each phase, each run
+-- through the phases before it, so a phase's CPU time is its run's less the
+-- run before. `lowered` compiles and analyses the program again inside
+-- Lower.tree_module, so its own share is a compile, an analysis and the
+-- lowering, and the last line says the lowering's alone: `lowered` less
+-- `analysed`, less `analysed`'s own share again.
+-- Each run is one process: its start is in every phase's run alike.
+
+const WHO = "wasm/phases.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const PHASES = {"typed", "compiled", "analysed", "lowered", "emitted"}
+
+function main()
+  local mode = arg("mode", "dev")
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode)
+  local text = read("kava/lib/math.kava") .. read("canvas/campfire/campfire.kava")
+  local before = 0
+  local times = {}
+  for phase in PHASES do
+    local argv = wasm_argv(WHO, {exe, "file=campfire.kava"}, text)
+    push(argv, "stop=" .. phase)
+    local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+    times[phase] = r.cpu_ms
+    print(phase .. ": " .. r.cpu_ms .. " ms in all, " .. (r.cpu_ms - before) .. " ms its own (" .. trim(r.out) .. ")")
+    before = r.cpu_ms
+  end
+  print("the lowering alone (lowered less analysed, less a compile and an analysis): " .. (times.lowered - 2 * times.analysed + times.typed) .. " ms")
+end
+
+main()

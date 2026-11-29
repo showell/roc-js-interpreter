@@ -411,6 +411,17 @@ wasm.html), and a scene core adopts it as is.
   and a visible error line, and `proc_exit` throws, unwinding the module.
   After a trap, wasm_convention.js's `render` and `draw` answer false and the driver stops
   drawing.
+## A program past one argument
+
+js-to-wasm takes its program as command-line arguments, since Roc's default
+platform, which it runs on, reads no file and no stdin. Linux holds one
+argument to 131,072 bytes (MAX_ARG_STRLEN), and the campfire's program is
+about 125 KB, so a program may come in several arguments, which js-to-wasm
+joins in order with nothing between. A last argument that is `counted` or
+`stop=<phase>` is the mode, never part of the program. A caller cuts its
+program with the prelude's `wasm_argv`, at its lines' ends, each piece at
+most 120,000 bytes, as canvas/campfire/wasm_check.shale and
+kava_page_check.shale do.
 
 ## Where wasm decides
 

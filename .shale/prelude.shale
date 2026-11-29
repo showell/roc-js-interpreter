@@ -52,3 +52,28 @@ function check_roc_version(who, roc, pin, said)
   end
   return nil
 end
+
+-- js-to-wasm's argv: `head` (the program, `file=`, `exports=`), then the
+-- KavaScript program's text in pieces cut at its lines' ends, each at most
+-- 120,000 bytes, under the 131,072 Linux allows one argument
+-- (MAX_ARG_STRLEN); js-to-wasm joins them in order (wasm/README.md, "A
+-- program past one argument"). A line longer than a piece stops the run.
+function wasm_argv(who, head, text)
+  local most = 120000
+  local argv = {}
+  for a in head do push(argv, a) end
+  local group = {}
+  local size = 0
+  for l in split(text, "\n") do
+    if #l + 1 > most then fail(who .. ": a line past " .. most .. " bytes: js-to-wasm's program is cut only at lines' ends") end
+    if size + #l + 1 > most then
+      push(argv, join(group, "\n") .. "\n")
+      group = {}
+      size = 0
+    end
+    push(group, l)
+    size = size + #l + 1
+  end
+  push(argv, join(group, "\n"))
+  return argv
+end
