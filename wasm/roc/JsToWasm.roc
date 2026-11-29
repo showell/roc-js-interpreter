@@ -52,18 +52,28 @@ main! = |arguments| {
 		_ => ([], rest)
 	}
 	match (given.get(0), given.get(1), given.len()) {
-		(Ok(src), _, 1) => write_module!({ file, text: src, exports }, |made| made)
-		(Ok(src), Ok("counted"), 2) => write_module!({ file, text: src, exports }, Counter.counted_module)
+		(Ok(text), _, 1) => write_module!({ file, text, exports }, |made| made)
+		(Ok(text), Ok("counted"), 2) =>
+			write_module!({ file, text, exports }, Counter.counted_module)
 		_ => {
-			echo!("usage: js-to-wasm [file=<name>] [exports=<f>,<g>] \"<program>\" [counted]")
+			options = "[file=<name>] [exports=<f>,<g>]"
+			echo!("usage: js-to-wasm ${options} \"<program>\" [counted]")
 			Err(Exit(2))
 		}
 	}
 }
 
+## A program to compile: the file kava's messages name, its text, and the
+## top-level functions its module exports.
+Given : {
+	file : Str,
+	text : Str,
+	exports : List(Str),
+}
+
 ## The module of the program, through `finish`, printed as hex, or the line
 ## that says why there is none.
-write_module! : { file : Str, text : Str, exports : List(Str) }, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
+write_module! : Given, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |given, finish| {
 	made = match typed_tree({ file: given.file, text: given.text }) {
 		Ok(typed) => Lower.tree_module(

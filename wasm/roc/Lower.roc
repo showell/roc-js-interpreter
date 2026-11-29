@@ -145,7 +145,13 @@ Lower :: [].{
 				whole_locals = whole_locals_of(analysis.program, bindings)
 				program_module(
 					analysis,
-					{ code_types, whole_locals, traps: proved.traps, operations, exports },
+					{
+						code_types,
+						whole_locals,
+						traps: proved.traps,
+						operations,
+						exports,
+					},
 				)
 			}
 			Err(why) => Err("refused: ${why}")
@@ -590,6 +596,15 @@ program_module = |analysis, { code_types, whole_locals, traps, operations, expor
 		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
 	main = Function(code_function(program.main))
+	# With any function exported, the heap's next address too: the page sets
+	# it back before each frame (wasm/README.md).
+	host_exports = if exported.is_empty() {
+		[]
+	} else {
+		exported
+			.map(|{ name, code }| { name, target: Function(code_function(code)) })
+			.append({ name: "heap", target: Global(0) })
+	}
 	Ok({
 		types: $types,
 		function_imports: write_imports,
@@ -608,7 +623,7 @@ program_module = |analysis, { code_types, whole_locals, traps, operations, expor
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
 			{ name: "memory", target: Memory(0) },
-		].concat(host_exports(exported)),
+		].concat(host_exports),
 		data_segments,
 	})
 }
@@ -632,16 +647,6 @@ exported_codes = |program, names| {
 			},
 	)
 }
-
-## The exports the host calls: each exported function, and with any, the
-## heap's next address, global 0, as `heap`.
-host_exports : List({ name : Str, code : U64 }) -> List(Wasm.Export)
-host_exports = |exported|
-	if exported.is_empty() {
-		[]
-	} else {
-		exported.map(|{ name, code }| { name, target: Function(code_function(code)) }).append({ name: "heap", target: Global(0) })
-	}
 
 ## Each text the program pushes, each key an object literal writes and each
 ## template literal's piece after a substitution, once, in the order first
@@ -4772,7 +4777,13 @@ allocating_codes = |src| {
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(
 		analysis,
-		{ code_types: [], whole_locals: [], traps: [], operations: Dict.empty(), exports: [] },
+		{
+			code_types: [],
+			whole_locals: [],
+			traps: [],
+			operations: Dict.empty(),
+			exports: [],
+		},
 	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
