@@ -1,4 +1,4 @@
-// A module of counting functions, each claiming O(n) with its size
+// A module of counting functions, each claiming linear cost with its size
 // generator beside it (kava/compile_scaling.shale writes the `//@ repeat`
 // block n times).
 //
@@ -14,7 +14,7 @@
 //@ n 2
 //@ bound 2.15
 //@ repeat
-function count_K(xs: i32[]): i32 cost O(n) where n = xs.length {
+function count_K(xs: i32[]): i32 cost linear(xs.length) {
   let hits: i32 = 0;
   for (const x of xs) {
     if (x > 3) hits = hits + 1;
