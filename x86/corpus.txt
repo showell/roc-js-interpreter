@@ -1,6 +1,7 @@
 # The programs of js/tests/ whose executables print what node prints,
 # held exactly by x86/programs.shale.
 01-hello.js
+02-numbers.js
 03-let-const.js
 04-if-while.js
 05-for.js
@@ -26,6 +27,7 @@
 27-for-of.js
 28-gcd-primes.js
 29-linked-list.js
+30-memo.js
 31-matrix.js
 32-word-count.js
 33-string-append.js
@@ -43,9 +45,11 @@
 51-collector-roots.js
 52-collector-timers.js
 53-collector-callbacks.js
+54-big-daddy.js
 55-garbage.js
 56-call-depth.js
 57-map-set-churn.js
+58-classes.js
 59-class-extends.js
 60-many-instances.js
 61-classes-tour.js

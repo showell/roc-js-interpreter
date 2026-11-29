@@ -17,15 +17,15 @@
 ## routines that call a function (`map` and the rest) change `rbx` too,
 ## the closure record a call passes, and every register a function may.
 ##
-## A number is written as node writes it when it is an integer of at most
-## 2^53 in size, or NaN, an infinity or -0. Any other number is not written
-## yet: the program stops, saying so, so its output can never be mistaken
-## for node's.
+## A number is written as node writes it: an integer of at most 2^53 in size
+## by its digits, NaN, an infinity and -0 by their texts, and any other by
+## `NumberShortest`, the shortest digits that read back as it.
 import Assembly
 import Boxing
 import X86
 import Emit
 import Heap
+import NumberShortest
 import Profiler
 import RuntimeBuilders
 
@@ -588,6 +588,7 @@ Runtime :: [].{
 		stop_items,
 		write_value_items,
 		number_items,
+		NumberShortest.items,
 		string_items,
 		operator_items,
 		property_items,
@@ -1388,11 +1389,12 @@ bits_case_items = |{ bits, label }| [
 
 ## `runtime_number_text` and `runtime_print_number`. The special numbers
 ## are told by their bits and have texts of their own; any other number is
-## converted to an integer and back, and is written only when that gives it
-## back exactly and its size is at most 2^53. Its digits are made from the
+## converted to an integer and back, and when that gives it back exactly
+## and its size is at most 2^53 its digits are made here, from the
 ## last, by division by ten, into 32 bytes of the stack, then copied to a
 ## string on the heap, or, for one digit, given as its one-byte string
-## (`RuntimeBuilders.one_byte_texts`).
+## (`RuntimeBuilders.one_byte_texts`). Any other number's text is
+## `NumberShortest`'s.
 number_items : List(Assembly.Statement)
 number_items = {
 	buffer_end = Emit.mem(Rsp, 32)
@@ -1418,7 +1420,7 @@ number_items = {
 			Instruction(Cvttsd2si({ to: Rcx, from: Xmm0 })),
 			Instruction(Cvtsi2sd({ to: Xmm1, from: Rcx })),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-			Emit.jcc(Ne, "runtime_not_written_case"),
+			Emit.jcc(Ne, NumberShortest.label),
 			# r9 is 1 for a negative number, whose size goes on in rcx.
 			Emit.zero(R9),
 			Emit.test(Rcx, Rcx),
@@ -1428,7 +1430,7 @@ number_items = {
 			Emit.mark("runtime_number_size"),
 			Emit.imm(Rdx, 9007199254740992),
 			Emit.cmp(Rcx, Rdx),
-			Emit.jcc(A, "runtime_not_written_case"),
+			Emit.jcc(A, NumberShortest.label),
 			Emit.minus_imm(Rsp, 32),
 			Emit.lea(Rsi, buffer_end),
 			Emit.imm(R8, 10),
@@ -1477,8 +1479,6 @@ number_items = {
 		.concat(special("runtime_text_not_a_number"))
 		.append(Emit.mark("runtime_negative_zero_case"))
 		.concat(special("runtime_text_negative_zero"))
-		.append(Emit.mark("runtime_not_written_case"))
-		.concat(RuntimeBuilders.stopping_items("runtime_text_not_written"))
 }
 
 ## The statements that jump to `label` unless `rsi`, a number, is a whole

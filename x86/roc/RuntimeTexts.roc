@@ -63,13 +63,6 @@ texts = [
 	("runtime_text_negative_infinity", "-Infinity"),
 	("runtime_text_not_a_number", "NaN"),
 	("runtime_text_negative_zero", "-0"),
-	(
-		"runtime_text_not_written",
-		Str.concat(
-			"x86: console.log of a number that is not an integer",
-			" of at most 2^53 is not compiled yet\n",
-		),
-	),
 	("runtime_text_stack_overflow", "RangeError: Maximum call stack size exceeded\n"),
 	("runtime_text_call_stack", "Maximum call stack size exceeded"),
 	("runtime_text_name", "name"),

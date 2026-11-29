@@ -28,21 +28,10 @@ use("./executables.shale")
 use("./heavy_lock.shale")
 
 const WHO = "x86/kava.shale"
--- The programs of kava/tests/ that reach what js-x86's executables don't
--- do yet, none of it KavaScript's: each must stop there, saying so, after
--- printing node's lines before it.
-const FRACTION = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet"
-const GAPS = {
-  ["kava/tests/collections.kava"] = FRACTION,
-  ["kava/tests/contracts.kava"] = FRACTION,
-  ["kava/tests/typed.kava"] = FRACTION,
-  ["kava/tests/violations.kava"] = FRACTION,
-}
-
 -- The programs of kava/tests/ whose typed integers trap, each held to its
 -- checked build's transcript: compiled code must mean what checked mode
--- means. traps.kava holds every trap whole; typed.kava and
--- collections.kava stop at a gap of x86's first (GAPS).
+-- means. Each holds its traps whole (typed.kava and collections.kava
+-- stopped at a fraction console.log couldn't write until 2026-11-29).
 const CHECKED = {
   ["kava/tests/collections.kava"] = true,
   ["kava/tests/traps.kava"] = true,
@@ -113,18 +102,12 @@ function compiled_tests(exe, dir)
     elseif has_key(got, "refused") then
       bad = bad + 1
       print("FAIL " .. f .. ": " .. got.refused)
-    elseif has_key(GAPS, f) then
-      local at = find(got.out, GAPS[f])
-      if at == nil or not starts_with(want, sub(got.out, 1, at - 1)) then
-        bad = bad + 1
-        print("FAIL " .. f .. ": no longer stops at its gap, `" .. GAPS[f] .. "`, after node's lines")
-      end
     elseif got.out ~= want then
       bad = bad + 1
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or `take` is compiled)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or `take` is compiled)")
   return nil
 end
 
