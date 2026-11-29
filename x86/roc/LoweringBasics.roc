@@ -129,7 +129,16 @@ LoweringBasics :: [].{
 		index : U64,
 		# Whether x86's own refusals are made (`Limits`).
 		limits : LoweringBasics.Limits,
+		# KavaScript's owned appends in this code and the slots they append
+		# to (OwnedLowering.roc); none for JavaScript.
+		owned : LoweringBasics.Owned,
 	}
+
+	## A code's owned appends, by the place of each one's `+` (kava's
+	## `KavaOwnership.Append`'s `operator`), and the slots they store to: each
+	## holds a string only its variable holds, with room past its bytes, so
+	## an append there writes in place (OwnedLowering.roc).
+	Owned : { appends : List(Ast.Where), slots : List(U64) }
 
 	## Which refusals a lowering makes. `X86Limits` is js-x86's: the
 	## analysis's and its backend's, whose emission and runtime refuse what

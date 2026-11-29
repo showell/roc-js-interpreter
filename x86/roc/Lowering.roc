@@ -130,6 +130,7 @@ import Facts
 import IndexLowering
 import Inlining
 import OperatorLowering
+import OwnedLowering
 import Registers
 import Remarks
 import Runtime
@@ -161,7 +162,7 @@ Lowering :: [].{
 	##
 	## `posts` says how the post-passes ran (RuntimePosts.posts' `way`).
 	program_lowering : Bytecode.Program -> Try(Lowering.ProgramLowered, [Refused(Str)])
-	program_lowering = |compiled| Lowering.program_lowering_with(compiled, { flip: False })
+	program_lowering = |compiled| Lowering.program_lowering_with(compiled, { flip: False, owned: [] })
 
 	## A program lowered: its machine code, what Inlining and Versioning
 	## did, how the post-passes ran, and the remarks of the lowering whose
@@ -179,14 +180,17 @@ Lowering :: [].{
 
 	## The same, with each side exit of a versioned loop's fast copy also
 	## taken at every eighth of its tests the program makes when `flip` says
-	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`).
+	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`), and each
+	## `+` at a place of `owned` an owned append, KavaScript's (kava's
+	## `KavaOwnership.Append`'s `operator`, OwnedLowering.roc): none for
+	## JavaScript.
 	program_lowering_with : Bytecode.Program,
-	{ flip : Bool } -> Try(
+	{ flip : Bool, owned : List(Ast.Where) } -> Try(
 		Lowering.ProgramLowered,
 		[Refused(Str)],
 	)
-	program_lowering_with = |compiled, { flip }|
-		limited_lowering(compiled, { flip, limits: X86Limits })
+	program_lowering_with = |compiled, { flip, owned }|
+		limited_lowering(compiled, { flip, limits: X86Limits, owned })
 
 	## What the lowering proves of a program, whatever the target, or the
 	## analysis's refusal: the program lowered as `program_lowering` lowers
@@ -199,33 +203,33 @@ Lowering :: [].{
 	## fallback.
 	program_analysis : Bytecode.Program -> Try(Facts.Analysis, [Refused(Str)])
 	program_analysis = |compiled|
-		limited_lowering(compiled, { flip: False, limits: AnalysisLimits }).map_ok(
+		limited_lowering(compiled, { flip: False, limits: AnalysisLimits, owned: [] }).map_ok(
 			|lowered| lowered.analysis,
 		)
 }
 
 ## A program lowered under `limits` (`program_lowering_with`'s rule).
 limited_lowering : Bytecode.Program,
-{ flip : Bool, limits : LoweringBasics.Limits } -> Try(
+{ flip : Bool, limits : LoweringBasics.Limits, owned : List(Ast.Where) } -> Try(
 	Lowering.ProgramLowered,
 	[Refused(Str)],
 )
-limited_lowering = |compiled, { flip, limits }| {
+limited_lowering = |compiled, { flip, limits, owned }| {
 	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
 	# The walks counted first (CountedWalks), and the program as it was
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
 	counted = CountedWalks.counted_program(threaded)
 	if counted.walks > 0 {
-		match inlined_lowering(counted.program, { flip, limits, recount: True }) {
+		match inlined_lowering(counted.program, { flip, limits, owned, recount: True }) {
 			Ok(lowered) => return Ok(lowered)
 			Err(Uncountable) => return as_refused(
-				inlined_lowering(threaded, { flip, limits, recount: False }),
+				inlined_lowering(threaded, { flip, limits, owned, recount: False }),
 			)
 			Err(Refused(_)) => {}
 		}
 	}
-	as_refused(inlined_lowering(threaded, { flip, limits, recount: True }))
+	as_refused(inlined_lowering(threaded, { flip, limits, owned, recount: True }))
 }
 
 ## A lowering's answer with an `Uncountable` (of a lowering whose walks were
@@ -258,9 +262,10 @@ inlined_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 	recount : Bool,
 } -> Try(Lowering.ProgramLowered, [Refused(Str), Uncountable])
-inlined_lowering = |threaded, { flip, limits, recount }| {
+inlined_lowering = |threaded, { flip, limits, owned, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
 		# The walks counted again once the calls are in line: a walk whose
@@ -269,7 +274,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 		if recount {
 			recounted = CountedWalks.counted_program(inlining.program)
 			if recounted.walks > 0 {
-				match rules_items(recounted.program, limits) {
+				match rules_items(recounted.program, { limits, owned }) {
 					Ok(lowered) => return Ok(
 						versions_tried(
 							recounted.program,
@@ -285,6 +290,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 								),
 								flip,
 								limits,
+								owned,
 							},
 						),
 					)
@@ -292,7 +298,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 				}
 			}
 		}
-		match rules_items(inlining.program, limits) {
+		match rules_items(inlining.program, { limits, owned }) {
 			Ok(lowered) => return Ok(
 				versions_tried(
 					inlining.program,
@@ -302,6 +308,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 						inlining_remarks: inlining.remarks,
 						flip,
 						limits,
+						owned,
 					},
 				),
 			)
@@ -309,7 +316,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 			Err(Refused(_)) => {}
 		}
 	}
-	rules_items(threaded, limits).map_ok(
+	rules_items(threaded, { limits, owned }).map_ok(
 		|lowered| versions_tried(
 			threaded,
 			{
@@ -318,6 +325,7 @@ inlined_lowering = |threaded, { flip, limits, recount }| {
 				inlining_remarks: inlining.plain_remarks,
 				flip,
 				limits,
+				owned,
 			},
 		),
 	)
@@ -335,8 +343,9 @@ versions_tried : Bytecode.Program,
 	inlining_remarks : List(Remarks.Remark),
 	flip : Bool,
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 } -> Lowering.ProgramLowered
-versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits }| {
+versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits, owned }| {
 	# The program's code as it was, through its post-passes only when it is
 	# the answer: a versioned lowering that lowers replaces it.
 	unversioned = |{}| {
@@ -378,6 +387,7 @@ versions_tried = |program, { lowered, inlined, inlining_remarks, flip, limits }|
 			versions: versioning.versions,
 			seed: Seeded(lowered.settled),
 			limits,
+			owned,
 		},
 	) {
 		Ok(again) => {
@@ -463,11 +473,11 @@ Settled : Facts.Settled
 ## that lowers it, or `Uncountable` when its last rule found a counted
 ## walk over a value not known to be an array.
 rules_items : Bytecode.Program,
-LoweringBasics.Limits -> Try(
+{ limits : LoweringBasics.Limits, owned : List(Ast.Where) } -> Try(
 	RulesLowered,
 	[Refused(Str), Uncountable],
 )
-rules_items = |program, limits| {
+rules_items = |program, { limits, owned }| {
 	# Any refusal with arrays of numbers on may be one of an array of
 	# numbers escaping, or of whole numbers taking another, so the program
 	# is lowered again with fewer of them, and the last answer, a refusal
@@ -488,6 +498,7 @@ rules_items = |program, limits| {
 				versions: plain_versions_of(program),
 				seed: Unseeded,
 				limits,
+				owned,
 			},
 		) {
 			Ok(lowered) => return Ok({
@@ -566,6 +577,7 @@ items_with_numbers = |program, { arrays, versions }| {
 			versions,
 			seed: Unseeded,
 			limits: X86Limits,
+			owned: [],
 		},
 	) {
 		Ok(lowered) => Ok({ statements: finished_code(lowered.unposted).statements })
@@ -615,6 +627,7 @@ items_unposted : Bytecode.Program,
 	versions : List(LoweringBasics.Versions),
 	seed : [Unseeded, Seeded(Settled)],
 	limits : LoweringBasics.Limits,
+	owned : List(Ast.Where),
 } -> Try(
 	{
 		unposted : Unposted,
@@ -625,7 +638,7 @@ items_unposted : Bytecode.Program,
 	},
 	[Refused(Str), Uncountable],
 )
-items_unposted = |program, { arrays, versions, seed, limits }| {
+items_unposted = |program, { arrays, versions, seed, limits, owned }| {
 	makers = KnownFunctions.makers_of(program)?
 	literals = literals_of(program, limits)?
 	field_slots = FieldSlots.with_literal_slots(FieldSlots.field_slots(program, makers), program)
@@ -673,6 +686,9 @@ items_unposted = |program, { arrays, versions, seed, limits }| {
 	held_by_code = $held_by_code
 	declared_by_code = $declared_by_code
 	skipped_by_code = $skipped_by_code
+	# Each code's owned appends and the slots they append to
+	# (OwnedLowering.roc), found once: the same in every pass.
+	owned_by_code = program.codes.map(|code| OwnedLowering.owned_of(code, owned))
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -748,6 +764,7 @@ items_unposted = |program, { arrays, versions, seed, limits }| {
 				versions: versions.get(index) ?? LoweringBasics.plain_versions,
 				index,
 				limits,
+				owned: owned_by_code.get(index) ?? crash "Lowering.items_unposted: owned",
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -3204,6 +3221,7 @@ entry_items = |context, { code, frame_bytes, entered }| {
 		.concat($direct)
 		.append(Mark(LoweringBasics.start_label(index)))
 		.concat($cells)
+		.concat(OwnedLowering.entry_items(context.owned, { parameters, entered }))
 }
 
 ## The functions known before the program runs among the values an
@@ -4254,6 +4272,27 @@ instruction_items : LoweringBasics.Site,
 	checked : IndexLowering.Checked,
 } -> Try(LoweringBasics.Lowered, [Refused(Str)])
 instruction_items = |site, { instruction, state, unconverted, checked }| {
+	# KavaScript's owned strings first (OwnedLowering.roc): nothing for a
+	# code with no owned append.
+	match OwnedLowering.hooked(site, { instruction, state })? {
+		Lowered(lowered) => Ok(lowered)
+		Before(statements) => {
+			lowered = plain_instruction_items(site, { instruction, state, unconverted, checked })?
+			Ok({ ..lowered, statements: List.concat(statements, lowered.statements) })
+		}
+		Plain => plain_instruction_items(site, { instruction, state, unconverted, checked })
+	}
+}
+
+## `instruction_items` for an instruction no owned string changes.
+plain_instruction_items : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	state : LoweringBasics.State,
+	unconverted : List(LoweringBasics.Kind),
+	checked : IndexLowering.Checked,
+} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 	next_place = LoweringBasics.stack_place(site.code, depth)
