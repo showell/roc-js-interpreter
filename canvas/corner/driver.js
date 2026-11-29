@@ -42,8 +42,8 @@ function paint(polys) {
 }
 
 // The announcer: from the moment the ball is in the net, GOAL grows one L
-// at a time, the way a Spanish-language commentator holds the note, then
-// takes its "!" and fades before the play loops.
+// at a time, the way a Spanish-language commentator holds the note, its G
+// fixed at the left, then takes its "!" and fades before the play loops.
 var goal = document.getElementById("goal");
 var GOAL_LS = 20;
 var GOAL_GROW = 2.2;
@@ -56,7 +56,6 @@ function announce(t) {
 	if (goal.textContent !== text) goal.textContent = text;
 	var left = s.loop - 0.6 - (since + s.goal_at);
 	goal.style.opacity = Math.max(0, Math.min(1, since / 0.1, left / 0.5));
-	goal.style.transform = "scale(" + (1 + 0.04 * Math.sin(since * 18)) + ")";
 }
 
 function tick(now) {
