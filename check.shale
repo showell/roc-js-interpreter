@@ -91,7 +91,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 638}, -- held: additive (x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc; wasm-scalar's three in Lower.roc: an object replaced, one kept for `===`, one kept for escaping on one branch)
+  {root = "wasm/roc/JsToWasm.roc", count = 639}, -- held: additive (kava-types' owned-key remark round trip in x86's Remarks.roc; x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc; wasm-scalar's three in Lower.roc: an object replaced, one kept for `===`, one kept for escaping on one branch)
   {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 
