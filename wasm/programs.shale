@@ -4,18 +4,25 @@
 --
 --   shale wasm/programs.shale
 --
+-- WebAssembly compiles only strictly typed KavaScript (Steve, 2026-11-29),
+-- so each program of wasm/tests/ is compiled from its typed port,
+-- kava/tests/wasm/<name>.kava (kava/wasm_ports.shale holds the ports to
+-- node one for one), and held to node running the original `.js`.
+--
 -- It builds js-to-wasm (wasm/roc/JsToWasm.roc) on the dev backend, then:
---   - each program in wasm/tests/ is compiled to a module under the build
---     mount and run twice, under node through wasm/host.mjs (node's WASI)
---     and under wasmtime (the `wasmtime:` mount, 51.0.0) with nothing of
---     ours, and what each printed and its exit code must be node's running
---     the program itself, exactly;
+--   - each port is compiled to a module under the build mount and run
+--     twice, under node through wasm/host.mjs (node's WASI) and under
+--     wasmtime (the `wasmtime:` mount, 51.0.0) with nothing of ours, and
+--     what each printed and its exit code must be node's running the
+--     original, exactly;
+--   - each port of PORTS_REFUSED isn't compiled yet, and must come to the
+--     refusal it names (js-to-wasm exits 1 with a line holding the text),
+--     so the list moves when one compiles;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
---     module, with a line `js-to-wasm: refused: ...` holding the text;
---   - each race of RACES, a copy of its program with its `const ROUNDS`
---     line set to a few rounds, is held to node as the tests are, so the
---     race wasm/bench.shale times still compiles and prints node's lines.
+--     module, with a line `js-to-wasm: ...` holding the text.
+-- The races (x86/fourteen/fourteen.js, x86/rocco/rocco.js) are plain
+-- JavaScript, which js-to-wasm refuses, until they have typed ports.
 -- Nothing is skipped: the run fails unless every program passes, and a
 -- folder with no program in it fails too.
 --
@@ -26,20 +33,19 @@ const WHO = "wasm/programs.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
 const WASMTIME = "wasmtime:bin/wasmtime"
-const RACES = {
-  {name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = 2},
-  {name = "rocco", path = "x86/rocco/rocco.js", rounds = 2},
+const PORTS = "kava/tests/wasm"
+-- The ports js-to-wasm refuses yet, each by the refusal it comes to.
+const PORTS_REFUSED = {
+  ["array-booleans"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+  ["array-nested"] = "a function returning an array and an array",
+  ["boolean-functions"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+  ["class-fields"] = "kava: a class's declared field isn't compiled yet",
+  ["classes"] = "kava: a class's declared field isn't compiled yet",
+  ["integer-ops"] = "an i64's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+  ["object-fields"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
+  ["object-sat-push"] = "the method `slice` of an array",
+  ["object-scalar-written"] = "an i32's trap on this instruction isn't compiled yet: a step of a property, an item or a captured variable",
 }
-
--- A race's program with its `const ROUNDS` line set to `rounds`, written
--- under `dir`; its path.
-function race_copy(race, dir)
-  local text = read(race.path)
-  if re_find(text, "\nconst ROUNDS = [0-9]+;") == nil then fail(WHO .. ": " .. race.path .. " has no line `const ROUNDS = <digits>;`") end
-  local path = dir .. "/" .. race.name .. "-race.js"
-  replace(path, re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. race.rounds .. ";"))
-  return path
-end
 
 function js_files(dir)
   local out = {}
@@ -52,8 +58,8 @@ function js_files(dir)
 end
 
 -- What the driver printed for the program `text`, and how it ended.
-function driver_run(exe, text)
-  local r = run({exe, text}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+function driver_run(exe, file, text)
+  local r = run({exe, "file=" .. file, text}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
   if r.ended ~= "exit" then return {code = -1, out = r.out} end
   return {code = r.code, out = r.out}
 end
@@ -76,9 +82,11 @@ function node_run(argv)
   return {code = get(r, "code", -1), out = r.out}
 end
 
--- Why the program at `js_path` failed, or nil.
+-- Why the port of the program at `js_path` failed, or nil.
 function held_to_node(exe, dir, js_path)
-  local made = driver_run(exe, read(js_path))
+  local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
+  if not exists(port) then return "it has no port " .. port end
+  local made = driver_run(exe, basename(port), read(port))
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
   local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
   local bad = hex_written(trim(made.out), path)
@@ -97,15 +105,20 @@ function held_to_node(exe, dir, js_path)
   return nil
 end
 
+-- Why the program at `path` failed to come to the refusal `text`, or nil.
+function refused_as(exe, path, text)
+  local made = driver_run(exe, basename(path), read(path))
+  if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1" end
+  local said = trim(made.out)
+  if not starts_with(said, "js-to-wasm: ") or not contains(said, text) then return "js-to-wasm said " .. json_write(said) .. ", not a refusal holding " .. json_write(text) end
+  return nil
+end
+
 -- Why the refused program at `js_path` failed, or nil.
 function held_to_refusal(exe, js_path)
   local refused = re_find(lines(read(js_path))[1], "^// refused: (.+)$")
   if refused == nil then return "its first line is not `// refused: <text>`" end
-  local made = driver_run(exe, read(js_path))
-  if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1" end
-  local said = trim(made.out)
-  if not starts_with(said, "js-to-wasm: refused: ") or not contains(said, refused.group) then return "js-to-wasm said " .. json_write(said) .. ", not a refusal holding " .. json_write(refused.group) end
-  return nil
+  return refused_as(exe, js_path, refused.group)
 end
 
 function main()
@@ -115,8 +128,19 @@ function main()
   local wrong = {}
   local held = js_files("wasm/tests")
   local refused = js_files("wasm/tests/refused")
+  local compiled = 0
+  local waiting = 0
   for p in held do
-    local why = held_to_node(exe, dir, p)
+    local name = re_replace(basename(p), "\\.js$", "")
+    local text = get(PORTS_REFUSED, name, nil)
+    local why = nil
+    if text == nil then
+      why = held_to_node(exe, dir, p)
+      compiled = compiled + 1
+    else
+      why = refused_as(exe, PORTS .. "/" .. name .. ".kava", text)
+      waiting = waiting + 1
+    end
     if why ~= nil then push(wrong, p .. ": " .. why) end
     yield()
   end
@@ -124,12 +148,8 @@ function main()
     local why = held_to_refusal(exe, p)
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
-  for race in RACES do
-    local why = held_to_node(exe, dir, race_copy(race, dir))
-    if why ~= nil then push(wrong, race.path .. " at " .. race.rounds .. " rounds: " .. why) end
-  end
-  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused + #RACES) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. #held .. " programs printed under node and under wasmtime what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " races at a few rounds printed node's lines under both")
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
+  print("wasm/programs: " .. compiled .. " typed ports printed under node and under wasmtime what node prints running their originals, " .. waiting .. " ports came to the refusals they wait on, and " .. #refused .. " programs came to their refusals")
 end
 
 main()

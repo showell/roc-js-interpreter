@@ -1,3 +1,3 @@
-// refused: the property `z`, which the object's literal doesn't write
+// refused: `o` has no type kava proves: type it (`o: number`, or the type it holds)
 const o = { a: 1 };
 console.log(o.z);

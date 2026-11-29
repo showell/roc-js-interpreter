@@ -22,12 +22,13 @@ import x86.LoweringBasics
 
 Kinds :: [].{
 
-	## What js-x86's analysis proved of a compiled program, or the
+	## What js-x86's analysis proved of a compiled program, given what kava's
+	## rules proved of it (its traps, so its conversions are known), or the
 	## analysis's refusal: never one of x86's own limits
 	## (`Lowering.program_analysis`).
-	analysis_of : Bytecode.Program -> Try(Facts.Analysis, Str)
-	analysis_of = |program|
-		match Lowering.program_analysis(program) {
+	analysis_of : Bytecode.Program, LoweringBasics.Proved -> Try(Facts.Analysis, Str)
+	analysis_of = |program, proved|
+		match Lowering.program_analysis_with(program, proved) {
 			Ok(analysis) => Ok(analysis)
 			Err(Refused(why)) => Err(why)
 		}
@@ -42,15 +43,6 @@ Kinds :: [].{
 		index != analysis.program.main
 			and !analysis.called.contains(index)
 			and !analysis.settled.escaped.contains(index)
-
-	## The facts' text (Facts.text_of) of a program's text, or why there are
-	## none: `js-to-wasm "<program>" facts`, beside js-x86's own.
-	facts_text : Str -> Str
-	facts_text = |src|
-		match analysis_of_text(src) {
-			Ok(analysis) => Facts.text_of(analysis)
-			Err(why) => why
-		}
 
 	## The slots of a code whose every reached state holds an `Integer` in
 	## them or nothing yet, and an `Integer` at one place at least: the
@@ -179,7 +171,7 @@ analysis_of_text = |src| {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}
-	Kinds.analysis_of(program)
+	Kinds.analysis_of(program, LoweringBasics.unannotated)
 }
 
 is_integer : Try(LoweringBasics.Kind, _) -> Bool

@@ -206,10 +206,18 @@ supervision.
   Entries block of twice the capacity, as js-x86's `runtime_set_property`
   grows them). Below, "Values", says why no key is looked up as it runs.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
-  "<program>"`: the program's module as hex, as js-x86 prints its
-  executable (Roc's default platform writes only stdout), or a line
-  `js-to-wasm: refused: ...` and exit 1. Its `roc test` runs Lower.roc's
-  expects with Structure.roc's and Wasm.roc's.
+  [file=<name>] "<program>"`: the program's module as hex, as js-x86 prints
+  its executable (Roc's default platform writes only stdout), or a line
+  `js-to-wasm: ...` and exit 1. **It compiles only strictly typed
+  KavaScript** (Steve, 2026-11-29): the program is read by kava's front end
+  (`KavaProgram.read`), a program kava refuses is refused in kava's words
+  (`js-to-wasm: kava: ...`), and a function whose parameters kava's types
+  leave unknown, or a `let`, `const` or `for...of` name with no proved type,
+  is refused naming it and the fix (type it). kava's conversions
+  (`toNumber`, `toI32`, `toI64`, `divTrunc`) are lowered on doubles, the
+  narrowing ones trapping (`unreachable`) off their range, and kava's traps
+  reach js-x86's analysis (`Lowering.program_analysis_with`). Its `roc
+  test` runs Lower.roc's expects with Structure.roc's and Wasm.roc's.
 - **[roc/Counter.roc](roc/Counter.roc)** is js-to-wasm's counted mode,
   `js-to-wasm "<program>" counted`, wasm's rung 1: an exported `i64` global,
   `counted`, which each block adds its static instruction count to at its
@@ -376,8 +384,10 @@ exactly. The cases include m = 2^52 - 1, where an inexact remainder would
 show.
 
 `shale wasm/programs.shale` builds js-to-wasm, compiles each program in
-[tests/](tests/) to a module, runs it under node through host.mjs and
-holds what it printed to node running the program itself, exactly, and
+[tests/](tests/) from its typed port, kava/tests/wasm/<name>.kava, to a
+module (the ports its PORTS_REFUSED lists are held to the refusals they
+wait on), runs it under node through host.mjs and holds what it printed to
+node running the original program, exactly, and
 runs it again under wasmtime (the `wasmtime:` mount) with nothing of ours,
 held the same: a
 recursive and an iterative fib, F(n) mod m in doubles at
@@ -426,8 +436,11 @@ added, a key missing, a computed key, a method, printing, a spread, two
 shapes in one variable, a field given two kinds, a class that extends
 another; for arrays,
 items of two kinds in a literal, a push or a store, and objects of two
-shapes). Then it holds the fourteen race, x86/fourteen/fourteen.js, and
-the Rocco math race, x86/rocco/rocco.js, at 2 rounds to node.
+shapes); as plain JavaScript, most of them now come to the refusal of a
+name with no type, until they are ported typed. The races,
+x86/fourteen/fourteen.js and x86/rocco/rocco.js, are plain JavaScript,
+which js-to-wasm refuses, so they are held nowhere until they have typed
+ports.
 
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n
