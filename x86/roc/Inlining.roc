@@ -17,13 +17,34 @@
 ##   function of the program, has no loop, and recursion can't be inlined;
 ## - the callee has at most `most_leaf_instructions` instructions that some way
 ##   reaches;
-## - the call is inside a loop of the caller;
+## - the call is inside a loop of the caller, or the callee is a
+##   constructor (below);
 ## - the caller grows, from all of its inlined sites together, by at most
 ##   the larger of `most_growth_percent` of its own count of instructions
 ##   and `least_growth_instructions`, and never by more than
 ##   `most_growth_instructions`;
 ## - a callee of at most `always_leaf_instructions` is inlined past the
 ##   first of those two growth limits, though never past the second.
+##
+## **CONSTRUCTORS.** A leaf may also build one object and return it, as
+## rocco's `vec3Add(a, b)` returns `{ x: a.x + b.x, ... }`: its reached
+## code a straight run (no jump), with exactly one `NewObject`, whose
+## literal ObjectLiterals builds in line (known keys, each new and no
+## index), taken by the `return`, and property reads (`GetProperty`) among
+## its other instructions (`body_effect`, `is_constructor`). A body that
+## holds a `NewObject`, a `SetField` or a `GetProperty` and isn't so is
+## declined by the leaf rule, so a leaf that only reads properties
+## (`vec3Dot`) is left as it was. The literal's instructions are placed as
+## they are, so the caller builds the same object: ObjectLiterals reads the
+## literal in the caller as in the callee (the instruction after the call
+## ends it, as the `return` did), each key stored at the place its order
+## gives it, the same shape a call would have returned. A property read runs
+## no program code (the language has no getters), and its stops are node's
+## wherever it sits. A constructor is inlined at a call outside a loop too:
+## the call's pushes, frame and saves go, and the object it makes becomes a
+## site of the caller's, which Escapes.roc can then find local or passed
+## down rather than returned (what scalar replacement would take next).
+## The size and growth limits are the same for every site.
 ##
 ## The numbers are V8's inlining limits (`--max-inlined-bytecode-size` and
 ## its kin), scaled to our instructions: x86/fourteen/STEP_STUDY.md, section
@@ -65,6 +86,7 @@
 import js.Bytecode
 import KnownFunctions
 import LoweringBasics
+import ObjectLiterals
 import Remarks
 
 Inlining :: [].{
@@ -170,6 +192,7 @@ Body : {
 	reached : U64,
 	parameters : U64,
 	frame_size : U64,
+	constructs : Bool,
 }
 
 ## An instruction and, for a jump, the place it goes to, in the coordinates
@@ -286,13 +309,26 @@ code_inlined = |known, { code, index, trying }| {
 					},
 				}
 				match site_at(known, { code, index, call: at, count }) {
-					Ok({ load, made }) =>
+					Ok({ load, made, looped }) =>
 						if trying {
 							$seen = $seen.append(
 								seen(made, { outcome: Missed(ProgramHasTry), budget: NoBudget }),
 							)
 						} else {
-							match leaf_body(known, { made, count }) {
+							# Outside a loop, only a constructor is inlined; any
+							# other callee is declined by the loop rule, whatever
+							# the leaf rule would say of it.
+							weighed = match leaf_body(known, { made, count }) {
+								Ok(body) if !looped and !body.constructs => Err(
+									NotLeaf({ outcome: Declined(CallNotInLoop), budget: NoBudget }),
+								)
+								Ok(body) => Ok(body)
+								Err(_) if !looped => Err(
+									NotLeaf({ outcome: Declined(CallNotInLoop), budget: NoBudget }),
+								)
+								Err(refusal) => Err(refusal)
+							}
+							match weighed {
 								Ok(body) => {
 									growth = body.instructions.len() + body.parameters
 									limit = if body.reached <= Inlining.always_leaf_instructions {
@@ -462,15 +498,16 @@ slots_moved = |instruction, base|
 ## and that function's code: a load of a slot holding a function known
 ## before the program runs, then a straight run of instructions that leaves
 ## the call's `count` arguments on top of it, which no other jump lands in,
-## inside a loop. Once the load is found and its function known, a rule that
-## refuses the site says which (`Refused`); before then, `NoSite`.
+## and whether it sits inside a loop. Once the load is found and its
+## function known, a rule that refuses the site says which (`Refused`);
+## before then, `NoSite`.
 site_at : LoweringBasics.Known,
 {
 	code : Bytecode.Code,
 	index : U64,
 	call : U64,
 	count : U64,
-} -> Try({ load : U64, made : U64 }, [NoSite, Refused({ made : U64, outcome : InliningOutcome })])
+} -> Try(FoundSite, [NoSite, Refused({ made : U64, outcome : InliningOutcome })])
 site_at = |known, { code, index, call, count }| {
 	# Walk back from the call until the run from here on leaves `count`
 	# values: the first such place is where the arguments start, since the
@@ -546,13 +583,20 @@ site_at = |known, { code, index, call, count }| {
 	if landed {
 		return refused(Missed(JumpIntoArguments))
 	}
-	if !looped {
-		return refused(Declined(CallNotInLoop))
-	}
-	if made == index {
+	# A call outside a loop is weighed by its callee (`code_inlined`); a
+	# call of the caller itself is no constructor, so it is declined there.
+	if looped and made == index {
 		return refused(Declined(CallsItself))
 	}
-	Ok({ load, made })
+	Ok({ load, made, looped })
+}
+
+## A site `site_at` found: the place of the load of its callee, the callee,
+## and whether the call sits inside a loop.
+FoundSite : {
+	load : U64,
+	made : U64,
+	looped : Bool,
 }
 
 ## A leaf's body, placed from its own place 0: each instruction some way
@@ -590,6 +634,18 @@ leaf_body = |known, { made, count }| {
 			at,
 		| (depth, at),
 	).keep_if(|(depth, _)| depth != Unreached).map(|(_, at)| at)
+	# A constructor's own instructions (`body_effect`): a literal's two, or a
+	# property read.
+	constructs = kept.any(
+		|at|
+			match code.ops.get(at) {
+				Ok(NewObject) | Ok(SetField(_)) | Ok(GetProperty(_, _)) => True
+				_ => False
+			},
+	)
+	if constructs and !is_constructor(code.ops, kept) {
+		return refused(Declined(CalleeNotLeaf))
+	}
 	if kept.len() > Inlining.most_leaf_instructions {
 		return Err(
 			NotLeaf({
@@ -644,7 +700,55 @@ leaf_body = |known, { made, count }| {
 		reached: kept.len(),
 		parameters,
 		frame_size: code.frame_size,
+		constructs,
 	})
+}
+
+## Whether a leaf's reached places (`kept`, in order) are a constructor's
+## (the header's "CONSTRUCTORS"): a straight run with no jump, one
+## `NewObject` whose literal ObjectLiterals builds in line, and that
+## literal taken by the `return`.
+is_constructor : List(Bytecode.Op), List(U64) -> Bool
+is_constructor = |instructions, kept| {
+	jumps = kept.any(
+		|at|
+			match instructions.get(at) {
+				Ok(Jump(_)) | Ok(JumpIfFalse(_)) | Ok(SkipIfFalsy(_)) | Ok(SkipIfTruthy(_)) => True
+				_ => False
+			},
+	)
+	made = kept.keep_if(
+		|at|
+			match instructions.get(at) {
+				Ok(NewObject) => True
+				_ => False
+			},
+	)
+	# With one literal and no jump, every `SetField` is the literal's, so
+	# the instruction after the last is the one that takes the object.
+	last_set = kept.keep_if(
+		|at|
+			match instructions.get(at) {
+				Ok(SetField(_)) => True
+				_ => False
+			},
+	).last()
+	returned = match last_set {
+		Ok(at) =>
+			match instructions.get(at + 1) {
+				Ok(Return) => True
+				_ => False
+			}
+		Err(_) => False
+	}
+	match made {
+		[at] if !jumps and returned =>
+			match ObjectLiterals.plan_at(instructions, at) {
+				InLine(_) => True
+				General => False
+			}
+		_ => False
+	}
 }
 
 ## The stack's depth at each instruction of a leaf, from its entry, or
@@ -670,7 +774,7 @@ reached_depths = |code| {
 					Reached(depth),
 				) ?? crash "Inlining.reached_depths: a place"
 				instruction = code.ops.get(at) ?? crash "Inlining.reached_depths: an instruction"
-				effect = match leaf_effect(instruction) {
+				effect = match body_effect(instruction) {
 					Ok(found) => found
 					Err(NotLeaf) => return Err(Uneven(Declined(CalleeNotLeaf)))
 				}
@@ -726,6 +830,20 @@ leaf_effect = |instruction|
 		Nip | Binary(_, _) => Ok({ taken: 2, given: 1 })
 		Jump(_) => Ok({ taken: 0, given: 0 })
 		_ => Err(NotLeaf)
+	}
+
+## How an instruction of a leaf's body moves the stack: `leaf_effect`'s,
+## and a constructor's own (`is_constructor`): `NewObject`, a literal's
+## `SetField` (it takes the value and keeps the object below it) and a
+## property read. `leaf_body` refuses these three in a body that isn't a
+## constructor's.
+body_effect : Bytecode.Op -> Try(Effect, [NotLeaf])
+body_effect = |instruction|
+	match instruction {
+		NewObject => Ok({ taken: 0, given: 1 })
+		SetField(_) => Ok({ taken: 1, given: 0 })
+		GetProperty(_, _) => Ok({ taken: 1, given: 1 })
+		_ => leaf_effect(instruction)
 	}
 
 ## How an instruction that may make a call's arguments moves the stack:
