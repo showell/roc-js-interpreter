@@ -14,6 +14,7 @@ app [main!] {
 #
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>"           # the module
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" counted   # counting its blocks (Counter)
+#   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" until=<phase>   # one line, the phase timed (`phase_line`)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
@@ -28,10 +29,12 @@ app [main!] {
 # browser's page calls, each exported by its name, with the heap's next
 # address as `heap` (wasm/README.md, "The browser's calling convention").
 import js.Ast
+import js.Compile
 import kava.KavaFacts
 import kava.KavaProgram
 import kava.KavaTyping
 import Counter
+import Kinds
 import Lower
 import Wasm
 import x86.LoweringBasics
@@ -55,9 +58,20 @@ main! = |arguments| {
 		(Ok(text), _, 1) => write_module!({ file, text, exports }, |made| made)
 		(Ok(text), Ok("counted"), 2) =>
 			write_module!({ file, text, exports }, Counter.counted_module)
+		(Ok(text), Ok(phase), 2) if phase.starts_with("until=") =>
+			match phase_line({ file, text, exports }, phase.drop_prefix("until=")) {
+				Ok(line) => {
+					echo!(line)
+					Ok({})
+				}
+				Err(why) => {
+					echo!("js-to-wasm: ${why}")
+					Err(Exit(1))
+				}
+			}
 		_ => {
 			options = "[file=<name>] [exports=<f>,<g>]"
-			echo!("usage: js-to-wasm ${options} \"<program>\" [counted]")
+			echo!("usage: js-to-wasm ${options} \"<program>\" [counted | until=<phase>]")
 			Err(Exit(2))
 		}
 	}
@@ -98,6 +112,50 @@ write_module! = |given, finish| {
 			echo!("js-to-wasm: ${why}")
 			Err(Exit(1))
 		}
+	}
+}
+
+## The compile stopped after one of its phases (`until=<phase>`), so a
+## phase's time is its run's less the run of the phase before it
+## (wasm/phases.shale): `typed` (kava's front end: its parse, its rules and
+## its types), `compiled` (js/roc's bytecode), `analysed` (js-x86's
+## analysis, Kinds.roc), `lowered` (the module, Lower.tree_module, which
+## compiles and analyses the program again itself) and `emitted` (its
+## bytes, Wasm.roc). Its line counts what the phase made, so no phase's
+## work goes unused.
+phase_line : Given, Str -> Try(Str, Str)
+phase_line = |given, phase| {
+	typed = typed_tree({ file: given.file, text: given.text })?
+	program = match Compile.program(typed.tree) {
+		Ok(compiled) => compiled
+		Err(Unsupported(why)) => return Err(why)
+	}
+	lowered = |{}| Lower.tree_module(
+		typed.tree,
+		{
+			proved: typed.proved,
+			signatures: typed.typing.signatures,
+			bindings: typed.typing.bindings,
+			operations: typed.typing.expressions,
+			exports: given.exports,
+		},
+	)
+	match phase {
+		"typed" => Ok("typed: ${typed.tree.statements.len().to_str()} statements")
+		"compiled" => Ok("compiled: ${program.codes.len().to_str()} codes")
+		"analysed" => {
+			analysis = Kinds.analysis_of(program, typed.proved) ? |why| "refused: ${why}"
+			Ok("analysed: ${analysis.program.codes.len().to_str()} codes, ${program.codes.len().to_str()} compiled")
+		}
+		"lowered" => {
+			made = lowered({})?
+			Ok("lowered: ${made.functions.len().to_str()} functions, ${program.codes.len().to_str()} codes")
+		}
+		"emitted" => {
+			made = lowered({})?
+			Ok("emitted: ${Wasm.module_bytes(made).len().to_str()} bytes, ${program.codes.len().to_str()} codes")
+		}
+		_ => Err("until=${phase}: the phases are typed, compiled, analysed, lowered and emitted")
 	}
 }
 
