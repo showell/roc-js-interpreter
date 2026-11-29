@@ -31,6 +31,7 @@ f0 at 14 slots=int[8..1024],int[0..0],array,int[1..1024] stack=int[0..1023]
 f0 at 15 slots=int[8..1024],int[0..0],array,int[1..1024] stack=-
 f0 at 16 slots=int[8..1024],int[0..0],array,int[0..9007199254740992] stack=-
 f0 at 17 slots=int[8..1024],int[0..0],array,int[0..9007199254740992] stack=array
+f0 alloc 0 array escapes returned
 f1 code name=append returns=undefined parameters=object,number,value,int[-2147483648..2147483647]
 f1 cells -
 f1 skipped -
@@ -996,6 +997,7 @@ f4 at 123 slots=object,number,number,function:0,value,value,int[0..9007199254740
 f4 at 124 slots=object,number,number,function:0,value,value,int[0..9007199254740992],value,function:3,function:1,int[0..9007199254740992],value,unsure,function:2,unsure,unsure,unready stack=undefined
 f4 at 125 slots=object,number,number,function:0,value,value,int[0..9007199254740992],value,function:3,function:1,int[0..9007199254740992],value,unsure,function:2,unsure,unsure,unready stack=-
 f4 at 126 slots=object,number,number,function:0,value,value,int[0..9007199254740992],value,function:3,function:1,int[0..9007199254740992],value,unsure,function:2,unsure,unsure,unready stack=undefined
+f4 alloc 0 object passed-down to=f1,f2
 f5 code name=<main> returns=number parameters=-
 f5 cells 0,1,2,3
 f5 skipped 0,1,2,3,4,5,6,7,8,9

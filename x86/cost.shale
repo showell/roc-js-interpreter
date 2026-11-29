@@ -13,6 +13,7 @@
 --   shale x86/cost.shale proof=1                      # the counter held to a loop's counts, by hand
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 loop=1   # a kernel, and its hot loop
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 remarks=1   # its remarks, each with its count
+--   shale x86/cost.shale races=rocco counted=1 allocs=1   # each allocation site, with how often it ran
 --   shale x86/cost.shale native=<exe>                  # another compiler's jumps back, to find its loop by
 --   shale x86/cost.shale native=<exe> range=14c0-14e1  # and that loop read by llvm-mca
 --
@@ -93,6 +94,9 @@ const WANT_MCA = "x86: llvm-mca reads our bytes' disassembly, outside the compil
 const HOT_LOOP = arg("loop", false)
 -- `remarks=1`, beside `counted=1`: each race's remarks joined with its counts.
 const REMARKS = arg("remarks", false)
+-- `allocs=1`, beside `counted=1`: each allocation site of the facts
+-- (x86/roc/Escapes.roc) joined with how many times it ran.
+const ALLOCS = arg("allocs", false)
 -- `skip_same=1`, beside `counted=1`: a driver whose executable is the first
 -- driver's, byte for byte, is not counted again (x86/ladder.shale's rung 1).
 const SKIP_SAME = arg("skip_same", false)
@@ -721,6 +725,56 @@ function remarks_text(name, driver, j)
   return head .. "\n" .. join(j.lines, "\n") .. "\n" .. table(j.rows, {"line", "place", "check", "outcome", "saved", "runs", "instructions"}) .. "\n" .. table(j.by_line, {"line", "remarks", "applied", "missed", "saved_run", "cost_run"})
 end
 
+-- ── The allocation sites, joined with the counts (x86/roc/Escapes.roc) ───
+
+-- js-x86's `facts` for the race, each `f<f> alloc <n> <kind> <outcome>`
+-- line joined with how many times its place ran: `{rows, by_outcome,
+-- unlabelled}`, a row a site, the most run first, and a row an outcome
+-- (`local`, `passed-down`, `escapes <reason>`) with its sites and runs. A
+-- site whose place has no label in the code (an instruction never lowered)
+-- ran 0 times and is counted in `unlabelled`.
+function allocs_joined(race, d, c)
+  local made = driver_run(d.exe, race.text, "facts")
+  if made.code ~= 0 then fail(WHO .. ": js-x86 facts exited " .. made.code .. ": " .. trim(made.out)) end
+  local runs = place_runs(c)
+  local rows = {}
+  local by = {}
+  local order = {}
+  local unlabelled = 0
+  for l in lines(made.out) do
+    local m = re_find(l, "^f([0-9]+) alloc ([0-9]+) ([a-z]+) (.+)$")
+    if m ~= nil then
+      local label = "code_" .. m.groups[1] .. "_" .. m.groups[2]
+      local count = 0
+      if has_key(runs, label) then count = runs[label] else unlabelled = unlabelled + 1 end
+      local w = words(m.groups[4])
+      local class = w[1]
+      if class == "escapes" then class = class .. " " .. w[2] end
+      push(rows, {place = label, kind = m.groups[3], outcome = m.groups[4], runs = count})
+      if not has_key(by, class) then
+        by[class] = {outcome = class, sites = 0, runs = 0}
+        push(order, class)
+      end
+      by[class].sites = by[class].sites + 1
+      by[class].runs = by[class].runs + count
+    end
+  end
+  sort(rows, "runs", "desc")
+  local by_outcome = {}
+  for k in order do push(by_outcome, by[k]) end
+  sort(by_outcome, "runs", "desc")
+  return {rows = rows, by_outcome = by_outcome, unlabelled = unlabelled}
+end
+
+-- One race's allocation sites, joined: the outcomes, then the `top` sites
+-- that ran the most.
+function allocs_text(name, driver, j, top)
+  local head = "── " .. name .. ", " .. driver .. ": the allocation sites (x86/roc/Escapes.roc), joined with the counts"
+  if #j.rows == 0 then return head .. "\n(no allocation sites)" end
+  local note = #j.rows .. " sites, " .. j.unlabelled .. " with no label in the code (never lowered)"
+  return head .. "\n" .. note .. "\n" .. table(j.by_outcome, {"outcome", "sites", "runs"}) .. "\n" .. table(slice(j.rows, 1, top), {"place", "kind", "outcome", "runs"})
+end
+
 -- ── Another compiler's loop, read the same way ───────────────────────────
 
 -- An executable's instructions from `from` to `to` (addresses, hex), by
@@ -958,7 +1012,9 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
   out.count = false
   out.loop = false
   out.remarks = false
+  out.allocs = false
   if REMARKS and not count then fail(WHO .. ": remarks=1 joins the counts, so it goes with counted=1") end
+  if ALLOCS and not count then fail(WHO .. ": allocs=1 joins the counts, so it goes with counted=1") end
   if count and SKIP_SAME and first ~= nil and same == "yes" then
     replace(path .. ".count.json", json_write({same = true}))
   elseif count then
@@ -971,6 +1027,7 @@ function one(race, i, d, dir, places, cpu, show, first, count, top)
       replace(path .. ".loop.txt", join(out.loop.listing, "\n") .. "\n")
     end
     if REMARKS then out.remarks = remarks_text(race.name, d.label, remarks_joined(race, d, c)) end
+    if ALLOCS then out.allocs = allocs_text(race.name, d.label, allocs_joined(race, d, c), top) end
     local saved = {same = same == "yes", row = c.row, functions = c.by_function}
     if out.loop then saved.loop = out.loop.row end
     replace(path .. ".count.json", json_write(saved))
@@ -1007,6 +1064,7 @@ function tier(list, ds, places, cpu, show, count, top)
         push(listings, "── " .. race.name .. ", " .. ds[i].label .. ": the hot loop (place, runs, instruction)\n" .. join(o.loop.listing, "\n"))
       end
       if o.remarks then push(remark_texts, o.remarks) end
+      if o.allocs then push(remark_texts, o.allocs) end
       if o.count then
         push(count_rows, o.count.row)
         push(raws, o.count.raw)

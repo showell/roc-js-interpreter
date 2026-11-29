@@ -31,6 +31,7 @@ f0 at 14 slots=int[2000..2000],int[0..1],array,int[1..2000] stack=int[0..1999]
 f0 at 15 slots=int[2000..2000],int[0..1],array,int[1..2000] stack=-
 f0 at 16 slots=int[2000..2000],int[0..1],array,int[0..9007199254740992] stack=-
 f0 at 17 slots=int[2000..2000],int[0..1],array,int[0..9007199254740992] stack=array
+f0 alloc 0 array escapes returned
 f1 code name=take returns=value parameters=number
 f1 cells 6
 f1 skipped -
@@ -1029,6 +1030,9 @@ f4 at 260 slots=object,int[0..65536],number,function:0,value,int[0..65536],funct
 f4 at 261 slots=object,int[0..65536],number,function:0,value,int[0..65536],function:3,value,value,int[0..9007199254740992],value,unsure,unsure,value,unsure,value,unsure,value,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=undefined
 f4 at 262 slots=object,int[0..65536],number,function:0,value,int[0..65536],function:3,value,value,int[0..9007199254740992],value,unsure,unsure,value,unsure,value,unsure,value,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=-
 f4 at 263 slots=object,int[0..65536],number,function:0,value,int[0..65536],function:3,value,value,int[0..9007199254740992],value,unsure,unsure,value,unsure,value,unsure,value,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unsure,unready,unready,unready,unready,unready,unready,unready,unready,unready stack=undefined
+f4 alloc 0 object escapes passed-to-unknown
+f4 alloc 6 array escapes stored-into
+f4 alloc 8 array escapes stored-into
 f5 code name=<main> returns=number parameters=-
 f5 cells 0,1,2,3,4,6,7
 f5 skipped 0,1,6,7
@@ -1069,3 +1073,6 @@ f5 at 21 slots=value,value,value,value,value,function:0,value,value,function:3,c
 f5 at 22 slots=value,value,value,value,value,function:0,value,value,function:3,closure:4 stack=closure:4
 f5 at 23 slots=value,value,value,value,value,function:0,value,value,function:3,closure:4 stack=undefined
 f5 at 24 slots=value,value,value,value,value,function:0,value,value,function:3,closure:4 stack=-
+f5 alloc 2 closure escapes captured
+f5 alloc 4 closure escapes captured
+f5 alloc 8 closure escapes captured
