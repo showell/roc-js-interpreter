@@ -4,6 +4,12 @@
 # (KavaOwnership's `Found`: each owned append's place), so the compiler
 # carries the program's facts into its lowering, the types the type rules
 # proved among them (`KavaTyping.Proved`, in `KavaTypes.Shape`, which
-# js-x86 reads by its tags, so KavaTypes is exposed too). The other modules these import are the
-# package's too, unexposed.
-package [KavaFacts, KavaOwnership, KavaProgram, KavaTypes, KavaTyping] { js: "../../js/roc/main.roc" }
+# js-x86 reads by its tags, so KavaTypes is exposed too). The other
+# modules these import are the package's too, unexposed.
+package [
+	KavaFacts,
+	KavaOwnership,
+	KavaProgram,
+	KavaTypes,
+	KavaTyping,
+] { js: "../../js/roc/main.roc" }
