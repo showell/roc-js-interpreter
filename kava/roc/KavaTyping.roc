@@ -326,19 +326,12 @@ KavaTyping :: [].{
 			Err(ListWasEmpty) => {
 				declared_fields = reader.typed_fields.map(|field| placed(field.index))
 				var $bindings = KavaTyping.bindings_of(judged)
-				for signature in reader.signatures {
-					for parameter in signature.parameters {
-						match (parameter.shape, parameter.name) {
-							(_, "") => {}
-							(Typed(shape, _), _) =>
-								match KavaTyping.scalar_of(shape) {
-									Typed(proved) => {
-										$bindings = $bindings.insert(placed(parameter.index), proved)
-									}
-									Untyped => {}
-								}
-							(Untyped, _) => {}
+				for parameter in reader.typed_parameters {
+					match KavaTyping.scalar_of(parameter.shape) {
+						Typed(proved) => {
+							$bindings = $bindings.insert(placed(parameter.index), proved)
 						}
+						Untyped => {}
 					}
 				}
 				Ok({

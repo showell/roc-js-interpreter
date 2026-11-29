@@ -1472,7 +1472,6 @@ KavaReader :: [].{
 							Patterned => ""
 						},
 						shape: parameter.shape,
-						index: parameter.index,
 					},
 				),
 				result: match met.result {
@@ -1480,7 +1479,20 @@ KavaReader :: [].{
 					Untyped => Untyped
 				},
 			}
-			{ ..reader, signatures: reader.signatures.append(signature) }
+			var $typed = reader.typed_parameters
+			for parameter in met.parameters {
+				match (parameter.name, parameter.shape) {
+					(Named(_), Typed(shape, _)) => {
+						$typed = $typed.append({ index: parameter.index, shape })
+					}
+					_ => {}
+				}
+			}
+			{
+				..reader,
+				signatures: reader.signatures.append(signature),
+				typed_parameters: $typed,
+			}
 		}
 	}
 
