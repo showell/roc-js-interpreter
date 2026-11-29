@@ -156,8 +156,8 @@ KavaCost :: [].{
 	## The builtins of the table that call their callback once an item
 	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
 	## as a loop's body, run once an item.
-	calls_back : List(Str)
-	calls_back = ["map", "filter", "forEach", "reduce"]
+	callback_methods : List(Str)
+	callback_methods = ["map", "filter", "forEach", "reduce"]
 
 	## A measure as the counter's JavaScript names it.
 	measure_word : KavaCost.Measure -> Str
@@ -636,21 +636,26 @@ KavaCost :: [].{
 		"\n",
 	)
 
+	## The cost table names eighteen methods.
 	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 18
 
-	expect KavaCost.calls_back.all(|method| KavaCost.is_costed_method(method))
+	## Every callback builtin is a method the table counts.
+	expect KavaCost.callback_methods.all(|method| KavaCost.is_costed_method(method))
 
+	## The table names each method once.
 	expect {
 		methods = KavaCost.builtins.map(|builtin| builtin.method)
 		methods.all(|method| methods.keep_if(|other| other == method).len() == 1)
 	}
 
+	## Every method has an owner, each a class the counter knows.
 	expect {
 		known = ["Array", "String", "Map", "Set"]
 		is_known = |owner| known.contains(owner)
 		KavaCost.builtins.all(|builtin| !builtin.owners.is_empty() and builtin.owners.all(is_known))
 	}
 
+	## A Map's and a Set's methods are hashed, one each.
 	expect {
 		is_hashed = |owner| owner == "Map" or owner == "Set"
 		hashed = KavaCost.builtins.keep_if(|builtin| builtin.owners.any(is_hashed))
@@ -663,6 +668,7 @@ KavaCost :: [].{
 		] and hashed.all(|builtin| builtin.measure == One)
 	}
 
+	## The table's literal starts with `includes`, once an owner.
 	expect {
 		first = "[\"includes\", \"Array\", \"receiver\"]"
 		second = "[\"includes\", \"String\", \"receiver\"]"

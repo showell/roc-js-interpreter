@@ -13,7 +13,7 @@
 ## - a builtin of the cost table (KavaCost.builtins) that walks or copies
 ##   its receiver, `includes`, `slice`, `map`, ..., costs n (degree 1), unless
 ##   the receiver is a string or an array written out in place; a callback
-##   builtin's arguments (`xs.map(...)`, KavaCost.calls_back) are a loop's
+##   builtin's arguments (`xs.map(...)`, KavaCost.callback_methods) are a loop's
 ##   body, run once an item;
 ## - a spread `...v` costs n, and so does a string grown by name, unless it is
 ##   owned (`own let s`), whose append is O(1) amortized;
@@ -57,11 +57,21 @@ KavaCostCheck :: [].{
 	Point : {
 		index : U64,
 		degree : U64,
-		kind : [Walked(Str), Spread, Grown(Str), Trips, Calls(Str)],
+		kind : [
+			Walked(Str),
+			Spread,
+			Grown(Str),
+			Trips,
+			Calls(Str),
+		],
 	}
 
 	## A declared function's cost, as its callers take it.
-	Summary : [Claimed(KavaState.CostClass), Inferred(U64, Str), Recursive(Str)]
+	Summary : [
+		Claimed(KavaState.CostClass),
+		Inferred(U64, Str),
+		Recursive(Str),
+	]
 
 	## What every judgment needs: the program, and each declared function's
 	## summary by its name.
@@ -83,7 +93,11 @@ KavaCostCheck :: [].{
 		for costed in reader.cost_claims {
 			match (costed.body, KavaCostCheck.claimed_degree(costed.claim.class)) {
 				(Framed(body), Ok(degree)) => {
-					span = KavaCostCheck.span_of(reader, body)
+					# The tokens between the body's bytes `open` and `close`.
+					tokens = reader.tokens
+					first = tokens.find_first_index(|token| token.start >= body.open) ?? 0
+					past = tokens.find_first_index(|token| token.start >= body.close) ?? first
+					span = { first: first, past: past }
 					KavaCostCheck.body_held(
 						judging,
 						{
@@ -148,14 +162,6 @@ KavaCostCheck :: [].{
 			"n^${degree.to_str()}"
 		}
 
-	## The tokens between a body's bytes `open` and `close`.
-	span_of : KavaState.State, { open : U64, close : U64 } -> KavaCostCheck.Span
-	span_of = |reader, body| {
-		first = reader.tokens.find_first_index(|token| token.start >= body.open) ?? 0
-		past = reader.tokens.find_first_index(|token| token.start >= body.close) ?? first
-		{ first: first, past: past }
-	}
-
 	is_within : KavaCostCheck.Span, U64 -> Bool
 	is_within = |span, index| span.first <= index and index < span.past
 
@@ -167,7 +173,7 @@ KavaCostCheck :: [].{
 		var $found = []
 		for body in reader.loop_bodies {
 			if body.first >= span.first and body.past <= span.past {
-				trips = if KavaCostCheck.is_counted_loop(reader, body) {
+				trips = if KavaCostCheck.has_counted_trips(reader, body) {
 					0
 				} else {
 					1
@@ -182,7 +188,10 @@ KavaCostCheck :: [].{
 		}
 		for site in reader.sites {
 			match site.kind {
-				Called(method) if KavaCostCheck.is_within(span, site.index) and KavaCost.calls_back.contains(method) => {
+				Called(method) if KavaCostCheck.is_within(
+					span,
+					site.index,
+				) and KavaCost.callback_methods.contains(method) => {
 					opened = site.index + 1
 					past = KavaState.past_closing(reader, opened)
 					$found = $found.append({
@@ -206,7 +215,7 @@ KavaCostCheck :: [].{
 		var $found = []
 		for body in reader.loop_bodies {
 			if body.first >= span.first and body.past <= span.past {
-				if !KavaCostCheck.is_counted_loop(reader, body) {
+				if !KavaCostCheck.has_counted_trips(reader, body) {
 					$found = $found.append({
 						index: KavaCostCheck.keyword_of(reader, body),
 						degree: 1,
@@ -226,9 +235,27 @@ KavaCostCheck :: [].{
 						})
 					}
 					Called(_) => Err(Free)
-					Spread => Ok({ index: site.index, degree: 1, kind: Spread })
-					Grown(name) => KavaCostCheck.grown_point(reader, { index: site.index, name: name, span: span })
-					GrownBy(name) => KavaCostCheck.grown_point(reader, { index: site.index, name: name, span: span })
+					Spread => Ok({
+						index: site.index,
+						degree: 1,
+						kind: Spread,
+					})
+					Grown(name) => KavaCostCheck.grown_point(
+						reader,
+						{
+							index: site.index,
+							name: name,
+							span: span,
+						},
+					)
+					GrownBy(name) => KavaCostCheck.grown_point(
+						reader,
+						{
+							index: site.index,
+							name: name,
+							span: span,
+						},
+					)
 				}
 				match point {
 					Ok(found) if found.degree > 0 => {
@@ -275,14 +302,21 @@ KavaCostCheck :: [].{
 	grown_point = |reader, grown| {
 		is_owned = reader.owned_declared.any(
 			|declared| {
-				spelled = KavaState.one_line(reader, { first: declared.index, past: declared.index + 1 })
+				spelled = KavaState.one_line(
+					reader,
+					{ first: declared.index, past: declared.index + 1 },
+				)
 				KavaCostCheck.is_within(grown.span, declared.index) and spelled == grown.name
 			},
 		)
 		if is_owned or KavaCostCheck.is_number_local(reader, grown) {
 			Err(Free)
 		} else {
-			Ok({ index: grown.index, degree: 1, kind: Grown(grown.name) })
+			Ok({
+				index: grown.index,
+				degree: 1,
+				kind: Grown(grown.name),
+			})
 		}
 	}
 
@@ -304,7 +338,8 @@ KavaCostCheck :: [].{
 		while $at < grown.span.past {
 			is_let = kind($at) == Name("let") or kind($at) == Name("var")
 			plain = kind($at + 2) == Punct("=") and is_number($at + 3)
-			typed = kind($at + 2) == Punct(":") and kind($at + 4) == Punct("=") and is_number($at + 5)
+			is_typed = kind($at + 2) == Punct(":") and kind($at + 4) == Punct("=")
+			typed = is_typed and is_number($at + 5)
 			if is_let and kind($at + 1) == Name(grown.name) and (plain or typed) {
 				return True
 			}
@@ -351,8 +386,8 @@ KavaCostCheck :: [].{
 	## (let i = 0; i < 3; i++)` (or `<=`, `++i`, `i += 1`), its bound a literal
 	## and `i` written nowhere in its body; or `for (const x of e)` over a
 	## string or an array written out in place.
-	is_counted_loop : KavaState.State, KavaState.LoopBody -> Bool
-	is_counted_loop = |reader, body| {
+	has_counted_trips : KavaState.State, KavaState.LoopBody -> Bool
+	has_counted_trips = |reader, body| {
 		keyword = KavaCostCheck.keyword_of(reader, body)
 		kind = |offset| KavaState.token_at(reader, keyword + offset).kind
 		close = body.first.minus_saturated(1)
@@ -360,7 +395,7 @@ KavaCostCheck :: [].{
 			Number(_) => True
 			_ => False
 		}
-		is_declaring = |offset| kind(offset) == Name("let") or kind(offset) == Name("var") or kind(offset) == Name("const")
+		is_declaring = |offset| ["let", "var", "const"].any(|word| kind(offset) == Name(word))
 		heads = kind(0) == Name("for") and kind(1) == Punct("(") and is_declaring(2)
 		if !heads or KavaState.token_at(reader, close).kind != Punct(")") {
 			return False
@@ -376,26 +411,46 @@ KavaCostCheck :: [].{
 				TemplateWhole(_) => close == iterated + 1
 				Punct("[") => {
 					last = close - 1
-					KavaState.token_at(reader, last).kind == Punct("]") and KavaCostCheck.opening_of(reader, last) == iterated and KavaCostCheck.is_array_literal(reader, last)
+					is_closed = KavaState.token_at(reader, last).kind == Punct("]")
+					is_whole = KavaCostCheck.opening_of(reader, last) == iterated
+					is_closed and is_whole and KavaCostCheck.is_array_literal(reader, last)
 				}
 				_ => False
 			}
 		} else {
-			bounded = kind(7) == Name(counter) and (kind(8) == Punct("<") or kind(8) == Punct("<="))
+			bounded = kind(7) == Name(counter) and KavaCostCheck.is_bound(kind(8))
 			started = kind(4) == Punct("=") and is_number(5) and kind(6) == Punct(";")
-			steps = kind(10) == Punct(";") and KavaCostCheck.is_step(reader, { first: keyword + 11, past: close, counter: counter })
+			steps = kind(10) == Punct(";") and KavaCostCheck.is_step(
+				reader,
+				{
+					first: keyword + 11,
+					past: close,
+					counter: counter,
+				},
+			)
 			body_span = { first: body.first, past: body.past }
 			is_written = |met| {
 				is_write = met.role == Assigned or met.role == Updated
 				met.name == counter and is_write and KavaCostCheck.is_within(body_span, met.index)
 			}
-			counter != "" and started and bounded and is_number(9) and steps and !reader.uses.any(is_written)
+			is_fixed = !reader.uses.any(is_written)
+			counter != "" and started and bounded and is_number(9) and steps and is_fixed
 		}
 	}
 
+	## Whether a counted loop's test bounds its counter from above: `<` or
+	## `<=`.
+	is_bound : Lexer.TokenKind -> Bool
+	is_bound = |kind| kind == Punct("<") or kind == Punct("<=")
+
 	## Whether a `for` loop's update, its tokens `first` up to `past`, steps
 	## its counter by one: `i++`, `++i` or `i += 1`.
-	is_step : KavaState.State, { first : U64, past : U64, counter : Str } -> Bool
+	is_step : KavaState.State,
+	{
+		first : U64,
+		past : U64,
+		counter : Str,
+	} -> Bool
 	is_step = |reader, update| {
 		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
 		named = Name(update.counter)
@@ -403,7 +458,8 @@ KavaCostCheck :: [].{
 		at_step = update.first + 2
 		is_one = KavaState.one_line(reader, { first: at_step, past: at_step + 1 }) == "1"
 		if length == 2 {
-			(kind(0) == named and kind(1) == Punct("++")) or (kind(0) == Punct("++") and kind(1) == named)
+			is_after = kind(0) == named and kind(1) == Punct("++")
+			is_after or (kind(0) == Punct("++") and kind(1) == named)
 		} else {
 			length == 3 and kind(0) == named and kind(1) == Punct("+=") and is_one
 		}
@@ -498,8 +554,10 @@ KavaCostCheck :: [].{
 	summaries : KavaState.State -> List({ name : Str, summary : KavaCostCheck.Summary })
 	summaries = |reader| {
 		claimed = reader.cost_claims.keep_if(|costed| costed.name != "")
-		var $known = claimed.map(|costed| { name: costed.name, summary: Claimed(costed.claim.class) })
-		reaches = KavaCostCheck.reach_table(reader)
+		var $known = claimed.map(
+			|costed| { name: costed.name, summary: Claimed(costed.claim.class) },
+		)
+		reaches = KavaCostCheck.function_reaches(reader)
 		for declared in reader.functions {
 			known = $known
 			is_known = known.any(|summed| summed.name == declared.name)
@@ -520,7 +578,10 @@ KavaCostCheck :: [].{
 					is_ready = callees.all(|callee| known.any(|summed| summed.name == callee))
 					if is_ready {
 						judging = { reader: reader, summaries: known }
-						summary = KavaCostCheck.inferred(judging, { first: declared.first, past: declared.past })
+						summary = KavaCostCheck.inferred_summary(
+							judging,
+							{ first: declared.first, past: declared.past },
+						)
 						$known = $known.append({ name: declared.name, summary: summary })
 						$changed = True
 					}
@@ -534,13 +595,24 @@ KavaCostCheck :: [].{
 	is_declared = |reader, name| reader.functions.any(|declared| declared.name == name)
 
 	## The names of the declared functions a body calls.
-	callees_of : KavaState.State, { name : Str, first : U64, past : U64 } -> List(Str)
+	callees_of : KavaState.State,
+	{
+		name : Str,
+		first : U64,
+		past : U64,
+	} -> List(Str)
 	callees_of = |reader, declared| {
 		span = { first: declared.first, past: declared.past }
 		var $names = []
 		for met in reader.uses {
-			is_callee = KavaCostCheck.is_within(span, met.index) and KavaCostCheck.is_call(reader, met)
-			if is_callee and KavaCostCheck.is_declared(reader, met.name) and !$names.contains(met.name) {
+			is_callee = KavaCostCheck.is_within(
+				span,
+				met.index,
+			) and KavaCostCheck.is_call(reader, met)
+			if is_callee and KavaCostCheck.is_declared(
+				reader,
+				met.name,
+			) and !$names.contains(met.name) {
 				$names = $names.append(met.name)
 			}
 		}
@@ -548,8 +620,8 @@ KavaCostCheck :: [].{
 	}
 
 	## Each declared function and every function its calls reach.
-	reach_table : KavaState.State -> List({ name : Str, reached : List(Str) })
-	reach_table = |reader| {
+	function_reaches : KavaState.State -> List({ name : Str, reached : List(Str) })
+	function_reaches = |reader| {
 		var $reached = reader.functions.map(
 			|declared| { name: declared.name, reached: KavaCostCheck.callees_of(reader, declared) },
 		)
@@ -595,8 +667,8 @@ KavaCostCheck :: [].{
 
 	## A function's cost inferred from its body: its dearest point, and that
 	## point described; or none, when it calls one with none.
-	inferred : KavaCostCheck.Judging, KavaCostCheck.Span -> KavaCostCheck.Summary
-	inferred = |judging, span| {
+	inferred_summary : KavaCostCheck.Judging, KavaCostCheck.Span -> KavaCostCheck.Summary
+	inferred_summary = |judging, span| {
 		repeats = KavaCostCheck.repeats_in(judging.reader, span)
 		var $degree = 0
 		var $why = ""
@@ -610,7 +682,16 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			cost = KavaCostCheck.trips_round(repeats, point.index) + point.degree
+			var $trips = 0
+			for repeat in repeats {
+				if KavaCostCheck.is_within(
+					{ first: repeat.first, past: repeat.past },
+					point.index,
+				) {
+					$trips = $trips + repeat.trips
+				}
+			}
+			cost = $trips + point.degree
 			if cost > $degree {
 				$degree = cost
 				$why = KavaCostCheck.point_text(judging, point)
@@ -620,7 +701,10 @@ KavaCostCheck :: [].{
 	}
 
 	summary_of : KavaCostCheck.Judging, Str -> Try(KavaCostCheck.Summary, [NotDeclared])
-	summary_of = |judging, name| match judging.summaries.keep_if(|summed| summed.name == name).first() {
+	summary_of = |
+		judging,
+		name,
+	| match judging.summaries.keep_if(|summed| summed.name == name).first() {
 		Ok(summed) => Ok(summed.summary)
 		Err(_) => Err(NotDeclared)
 	}
@@ -634,18 +718,6 @@ KavaCostCheck :: [].{
 
 	# ---- the judgment ----------------------------------------------------------
 
-	## The trips of the loops round a token, summed.
-	trips_round : List(KavaCostCheck.Repeat), U64 -> U64
-	trips_round = |repeats, index| {
-		var $trips = 0
-		for repeat in repeats {
-			if repeat.first <= index and index < repeat.past {
-				$trips = $trips + repeat.trips
-			}
-		}
-		$trips
-	}
-
 	## Nothing, or a fault at the first point of a claimed body that breaks
 	## a rule.
 	body_held : KavaCostCheck.Judging,
@@ -657,10 +729,11 @@ KavaCostCheck :: [].{
 	body_held = |judging, judged| {
 		reader = judging.reader
 		repeats = KavaCostCheck.repeats_in(reader, judged.span)
-		reaches = KavaCostCheck.reach_table(reader)
+		reaches = KavaCostCheck.function_reaches(reader)
 		for point in KavaCostCheck.points(judging, judged.span) {
-			around = repeats
-				.keep_if(|repeat| repeat.first <= point.index and point.index < repeat.past and repeat.trips > 0)
+			enclosing_loops = repeats
+				.keep_if(|repeat| repeat.trips > 0 and repeat.first <= point.index)
+				.keep_if(|repeat| point.index < repeat.past)
 				.sort_with(
 					|one, other| if one.first < other.first {
 						Before
@@ -670,24 +743,46 @@ KavaCostCheck :: [].{
 						Same
 					},
 				)
-			trips = around.len()
+			trips = enclosing_loops.len()
 			faulted = |why| {
 				here = KavaState.token_at(reader, point.index)
-				Err({ why: "cost: ${why}", line: here.line, column: here.column })
+				Err({
+					why: "cost: ${why}",
+					line: here.line,
+					column: here.column,
+				})
 			}
 			match point.kind {
 				Calls(name) => {
 					own = judged.costed.name
-					is_self = own != "" and (name == own or KavaCostCheck.reached_by(reaches, name).contains(own))
+					is_self = own != "" and (
+						name == own or KavaCostCheck.reached_by(
+							reaches,
+							name,
+						).contains(own)
+					)
 					match KavaCostCheck.summary_of(judging, name) {
 						Ok(Recursive(reaching)) => {
-							return faulted(KavaCostCheck.recursive_text(judging, { point: point, name: reaching }))
+							return faulted(
+								KavaCostCheck.recursive_text(
+									judging,
+									{ point: point, name: reaching },
+								),
+							)
 						}
 						Ok(Inferred(degree, why)) if degree > 0 and trips > 0 => {
-							return faulted(KavaCostCheck.unclaimed_text(judging, { point: point, around: around, why: why }))
+							# A call, inside a loop, of a function with no claim
+							# that isn't constant.
+							line = KavaState.token_at(reader, point.index).line.to_str()
+							loops = KavaCostCheck.loops_text(enclosing_loops)
+							called = "${loops} and calls `${name}` at line ${line}"
+							unclaimed = "which has no cost claim and isn't constant (${why})"
+							return faulted("${called}, ${unclaimed}: give `${name}` a cost claim")
 						}
 						_ if is_self => {
-							return faulted(KavaCostCheck.recursive_text(judging, { point: point, name: own }))
+							return faulted(
+								KavaCostCheck.recursive_text(judging, { point: point, name: own }),
+							)
 						}
 						_ => {}
 					}
@@ -700,7 +795,7 @@ KavaCostCheck :: [].{
 						judging,
 						{
 							point: point,
-							around: around,
+							enclosing_loops: enclosing_loops,
 							costed: judged.costed,
 						},
 					),
@@ -719,7 +814,10 @@ KavaCostCheck :: [].{
 		line = KavaState.token_at(reader, point.index).line.to_str()
 		match point.kind {
 			Walked(method) => {
-				(named, walked) = KavaCostCheck.receiver_text(reader, { index: point.index, method: method })
+				(named, walked) = KavaCostCheck.receiver_text(
+					reader,
+					{ index: point.index, method: method },
+				)
 				"${named} at line ${line} costs linear(${walked})"
 			}
 			Spread => "a spread `...` at line ${line} costs linear(its value's length)"
@@ -753,9 +851,12 @@ KavaCostCheck :: [].{
 
 	## The loops round a point, as a fault names them.
 	loops_text : List(KavaCostCheck.Repeat) -> Str
-	loops_text = |around| {
-		lines = around.map(|repeat| repeat.line.to_str())
-		last = lines.last() ?? ""
+	loops_text = |enclosing_loops| {
+		lines = enclosing_loops.map(|repeat| repeat.line.to_str())
+		last = match lines.last() {
+			Ok(line) => line
+			Err(_) => crash "KavaCostCheck.loops_text: a point inside no loop names none"
+		}
 		if lines.len() == 1 {
 			"the loop at line ${last} runs n times"
 		} else {
@@ -770,16 +871,16 @@ KavaCostCheck :: [].{
 	excess_text : KavaCostCheck.Judging,
 	{
 		point : KavaCostCheck.Point,
-		around : List(KavaCostCheck.Repeat),
+		enclosing_loops : List(KavaCostCheck.Repeat),
 		costed : KavaState.Costed,
 	} -> Str
 	excess_text = |judging, found| {
 		point = found.point
-		degree = found.around.len() + point.degree
+		degree = found.enclosing_loops.len() + point.degree
 		declared = KavaCostCheck.class_text(found.costed.claim.class)
 		said = KavaCostCheck.point_text(judging, point)
 		is_loop = point.kind == Trips
-		loops = if found.around.len() + (
+		loops = if found.enclosing_loops.len() + (
 			if is_loop {
 				1
 			} else {
@@ -790,7 +891,7 @@ KavaCostCheck :: [].{
 		} else {
 			"the loop"
 		}
-		(head, whole) = if found.around.is_empty() {
+		(head, whole) = if found.enclosing_loops.is_empty() {
 			named = if found.costed.name == "" {
 				"the function"
 			} else {
@@ -804,33 +905,40 @@ KavaCostCheck :: [].{
 			} else {
 				"${said} each time"
 			}
-			("${KavaCostCheck.loops_text(found.around)} and ${item}", loops)
+			("${KavaCostCheck.loops_text(found.enclosing_loops)} and ${item}", loops)
 		}
 		moved = match point.kind {
-			Trips => if found.around.is_empty() {
+			Trips => if found.enclosing_loops.is_empty() {
 				"the loop"
 			} else {
 				"the inner loop"
 			}
-			Walked(method) => KavaCostCheck.receiver_text(judging.reader, { index: point.index, method: method }).0
+			Walked(method) => KavaCostCheck.receiver_text(
+				judging.reader,
+				{ index: point.index, method: method },
+			).0
 			Spread => "the spread"
 			Grown(name) => "the growing of `${name}`"
 			Calls(name) => "the call of `${name}`"
 		}
 		where_from = if is_loop {
 			"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
-		} else if found.around.is_empty() {
+		} else if found.enclosing_loops.is_empty() {
 			"take ${moved} out"
 		} else {
 			"take ${moved} out of the loop"
 		}
-		size = KavaCostCheck.size_text(judging.reader, { point: point, class: found.costed.claim.class })
+		size = KavaCostCheck.size_text(
+			judging.reader,
+			{ point: point, class: found.costed.claim.class },
+		)
 		fix = if degree <= 2 {
 			"claim `cost ${KavaCostCheck.degree_word(degree)}(${size})`, or ${where_from}"
 		} else {
 			"no class past quadratic is enforced, so ${where_from}"
 		}
-		"${head}, so ${whole} can be ${KavaCostCheck.degree_word(degree)}, not the declared ${declared}: ${fix}"
+		grown = KavaCostCheck.degree_word(degree)
+		"${head}, so ${whole} can be ${grown}, not the declared ${declared}: ${fix}"
 	}
 
 	## The size a fix's claim is over: the claim's own, or for a `constant`
@@ -842,7 +950,10 @@ KavaCostCheck :: [].{
 		Drafted(_, size) => size
 		Constant => match found.point.kind {
 			Walked(method) => {
-				(_, walked) = KavaCostCheck.receiver_text(reader, { index: found.point.index, method: method })
+				(_, walked) = KavaCostCheck.receiver_text(
+					reader,
+					{ index: found.point.index, method: method },
+				)
 				if walked == "the length of its receiver" {
 					"size"
 				} else {
@@ -860,38 +971,22 @@ KavaCostCheck :: [].{
 	loop_size : KavaState.State, U64 -> Str
 	loop_size = |reader, keyword| {
 		kind = |offset| KavaState.token_at(reader, keyword + offset).kind
-		if kind(0) == Name("for") and kind(4) == Name("of") and kind(6) == Punct(")") {
+		is_for = kind(0) == Name("for")
+		if is_for and kind(4) == Name("of") and kind(6) == Punct(")") {
 			match kind(5) {
 				Name(iterated) => "${iterated}.length"
 				_ => "size"
 			}
-		} else if kind(0) == Name("for") and kind(6) == Punct(";") and (kind(8) == Punct("<") or kind(8) == Punct("<=")) {
+		} else if is_for and kind(6) == Punct(";") and KavaCostCheck.is_bound(kind(8)) {
 			var $at = keyword + 9
-			while KavaState.token_at(reader, $at).kind != Punct(";") and KavaState.token_at(reader, $at).kind != End {
+			is_open = |at| KavaState.token_at(reader, at).kind != Punct(";")
+			while is_open($at) and KavaState.token_at(reader, $at).kind != End {
 				$at = $at + 1
 			}
 			KavaState.one_line(reader, { first: keyword + 9, past: $at })
 		} else {
 			"size"
 		}
-	}
-
-	## The fault at a call, inside a loop, of a function with no claim that
-	## isn't constant.
-	unclaimed_text : KavaCostCheck.Judging,
-	{
-		point : KavaCostCheck.Point,
-		around : List(KavaCostCheck.Repeat),
-		why : Str,
-	} -> Str
-	unclaimed_text = |judging, found| {
-		name = match found.point.kind {
-			Calls(called) => called
-			_ => ""
-		}
-		line = KavaState.token_at(judging.reader, found.point.index).line.to_str()
-		loops = KavaCostCheck.loops_text(found.around)
-		"${loops} and calls `${name}` at line ${line}, which has no cost claim and isn't constant (${found.why}): give `${name}` a cost claim"
 	}
 
 	## The fault at a call that reaches a function calling itself.
@@ -907,14 +1002,21 @@ KavaCostCheck :: [].{
 		} else {
 			"which reaches `${found.name}`, which calls itself"
 		}
-		"`${called}` at line ${line}, ${reaching}, has no cost the check can bound: a recursive function's cost isn't enforced yet, so write `${found.name}` with a loop"
+		unbounded = "has no cost the check can bound"
+		recursive = "a recursive function's cost isn't enforced yet"
+		rewritten = "so write `${found.name}` with a loop"
+		"`${called}` at line ${line}, ${reaching}, ${unbounded}: ${recursive}, ${rewritten}"
 	}
 
+	## `includes` and `splice` walk their receiver.
 	expect KavaCostCheck.walks_receiver("includes") and KavaCostCheck.walks_receiver("splice")
 
+	## `slice` copies what it returns, and a Set's `has` is hashed.
 	expect KavaCostCheck.walks_receiver("slice") and !KavaCostCheck.walks_receiver("has")
 
+	## `push`, which the table doesn't name, walks nothing.
 	expect !KavaCostCheck.walks_receiver("push")
 
+	## A degree is named by its class, and past cubic by its power.
 	expect KavaCostCheck.degree_word(2) == "quadratic" and KavaCostCheck.degree_word(4) == "n^4"
 }

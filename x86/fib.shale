@@ -20,7 +20,7 @@
 use("./executables.shale")
 
 const WHO = "x86/fib.shale"
-const EXPECTS = 427 -- held: additive (kava's package's 21 since kava-typing, its compile_refusal's two; escape-facts' 18 in Escapes.roc; wasm-bank's Facts.called_of; kava-types' owned-key remark round trip in Remarks.roc)
+const EXPECTS = 429 -- held: additive (kava's package's 21 since kava-typing, its compile_refusal's two, kava-cost's two in KavaCost and KavaCostCheck; escape-facts' 18 in Escapes.roc; wasm-bank's Facts.called_of; kava-types' owned-key remark round trip in Remarks.roc)
 const PROGRAM = "x86/fib.js"
 const LAST_LINE = "console.log(fib(30));\n"
 const RUNS = 3

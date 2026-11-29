@@ -1723,7 +1723,12 @@ KavaReader :: [].{
 		word = match KavaState.token(at_class).kind {
 			Name(named) => named
 			_ => {
-				return Err(KavaState.fault_here(at_class, KavaReader.classes_named("`cost` takes a class")))
+				return Err(
+					KavaState.fault_here(
+						at_class,
+						KavaReader.classes_named("`cost` takes a class"),
+					),
+				)
 			}
 		}
 		if word == "O" {
@@ -1731,13 +1736,21 @@ KavaReader :: [].{
 		}
 		is_enforced = KavaReader.enforced_classes.contains(word)
 		if !is_enforced and !KavaReader.drafted_classes.contains(word) {
-			return Err(KavaState.fault_here(at_class, KavaReader.classes_named("`${word}` is no claim's class")))
+			return Err(
+				KavaState.fault_here(
+					at_class,
+					KavaReader.classes_named("`${word}` is no claim's class"),
+				),
+			)
 		}
 		after_class = KavaState.advance(at_class)
 		sized = if word == "constant" {
 			if KavaState.is_punct(after_class, "(") {
 				return Err(
-					KavaState.fault_here(after_class, "`constant` takes no size: write `cost constant`"),
+					KavaState.fault_here(
+						after_class,
+						"`constant` takes no size: write `cost constant`",
+					),
 				)
 			}
 			{ reader: after_class, parsed: "" }
@@ -1753,10 +1766,7 @@ KavaReader :: [].{
 		} else {
 			Drafted(word, sized.parsed)
 		}
-		claim = {
-			class: class,
-			line: KavaState.token(reader).line,
-		}
+		claim = { class: class, line: KavaState.token(reader).line }
 		carried = KavaReader.carry(
 			sized.reader,
 			{
@@ -1802,7 +1812,10 @@ KavaReader :: [].{
 		if KavaState.is_punct(read, ",") {
 			summed = "`cost ${word}(xs.length + ys.length)`"
 			return Err(
-				KavaState.fault_here(read, "a claim is over one size: write several as a sum, ${summed}"),
+				KavaState.fault_here(
+					read,
+					"a claim is over one size: write several as a sum, ${summed}",
+				),
 			)
 		}
 		closed = KavaState.expect_punct(read, ")")?
@@ -1955,7 +1968,11 @@ KavaReader :: [].{
 		declared = if costing.name == "" {
 			closed.functions
 		} else {
-			closed.functions.append({ name: costing.name, first: first, past: inside.at })
+			closed.functions.append({
+				name: costing.name,
+				first: first,
+				past: inside.at,
+			})
 		}
 		framed = {
 			..closed,
