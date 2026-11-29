@@ -1266,12 +1266,13 @@ KavaTyping :: [].{
 			KavaTyping.free_type(walk, value).0,
 			{
 				at,
-				why: Str.concat(
-					Str.concat(
+				why: Str.join_with(
+					[
 						"`throw` is refused in typed KavaScript, since a typed program catches ",
 						"nothing: return a value that says what went wrong, ",
-					),
-					"or let a trap stop the program",
+						"or let a trap stop the program",
+					],
+					"",
 				),
 			},
 		)
