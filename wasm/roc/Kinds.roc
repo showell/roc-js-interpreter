@@ -32,6 +32,17 @@ Kinds :: [].{
 			Err(Refused(why)) => Err(why)
 		}
 
+	## Whether js-x86's lowered program never runs a code: no direct call
+	## reaches it once Inlining has put its calls in line, it never escapes as
+	## a value, and it isn't the program's own (Facts.Analysis's `called` and
+	## `escaped`). Its parameters have nothing to be gathered from, so it isn't
+	## lowered.
+	is_unreached : Facts.Analysis, U64 -> Bool
+	is_unreached = |analysis, index|
+		index != analysis.program.main
+			and !analysis.called.contains(index)
+			and !analysis.settled.escaped.contains(index)
+
 	## The facts' text (Facts.text_of) of a program's text, or why there are
 	## none: `js-to-wasm "<program>" facts`, beside js-x86's own.
 	facts_text : Str -> Str

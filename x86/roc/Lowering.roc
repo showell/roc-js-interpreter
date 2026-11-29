@@ -845,6 +845,7 @@ items_unposted = |program, { arrays, versions, seed, limits }| {
 							rule: arrays,
 							settled: settled_kinds,
 							makers,
+							called: Facts.called_of($calls.map(|call| call.code)),
 							statics,
 							codes: $facts,
 						},

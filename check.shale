@@ -5,7 +5,7 @@
 --
 --   shale check.shale            the default run
 --   shale check.shale js=1       the allocation tier instead
---   shale check.shale counts=1   the held counts alone, after every merge
+--   shale check.shale counts=1   the held counts and both backends' programs, after every merge
 --
 -- The default run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
@@ -88,7 +88,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 637}, -- held: additive (wasm-bank's class key and class number in Classes.roc; x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc)
+  {root = "wasm/roc/JsToWasm.roc", count = 638}, -- held: additive (wasm-bank's class key and class number in Classes.roc, and Facts.called_of's; x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; wasm-intparams' two Kinds and two Lower expects; wasm-anyarrays' seven: a mark read back, a pending mark resolved, a literal of booleans stored, a for-of's loads, the value routines' twins, an empty array of objects, a push refused; escape-facts' 18 in Escapes.roc)
   {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 
@@ -250,7 +250,11 @@ end
 -- hold a count a lane can move without seeing the others' (each root's
 -- expects, x86/hello.shale's and x86/fib.shale's, the canvas logs' cells),
 -- so a sum two lanes' additions drifted shows at the merge that made it,
--- not hours later in the full run. A few minutes; it takes no lock.
+-- not hours later in the full run; and the two backends' programs held to
+-- node (wasm/programs.shale, x86/programs.shale), since a lane on one
+-- backend can break the other's (x86-inline-ctors broke wasm's arrays of
+-- objects, and only wasm/programs.shale showed it). A few minutes; it takes
+-- no lock.
 function counts_tier()
   local roc = pinned_roc("check")
   for e in EXPECTS do
@@ -263,6 +267,8 @@ function counts_tier()
   script_check("js/canvas.shale", "the canvas samples against their logs")
   script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
   script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
+  script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
+  script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals")
   return nil
 end
 

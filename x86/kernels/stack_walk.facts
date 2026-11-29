@@ -2,6 +2,7 @@ rule any-items
 main 7
 statics 0,1,2,3,4,5,6
 escaped -
+called 0,1,3,5,6
 f0 code name=filled returns=array parameters=int[4000..4000],int[0..0]
 f0 cells -
 f0 skipped -

@@ -8,7 +8,8 @@
 ## skips, the counted walks, Inlining and, when it was kept, Versioning), the
 ## rule for arrays of numbers it took, the kinds its passes settled at (each
 ## function's result and parameters, an `Integer` parameter among them, and
-## the functions a value may hold), and per code (`CodeFacts`) the state each
+## the functions a value may hold), the codes a direct call reaches, and per
+## code (`CodeFacts`) the state each
 ## reached instruction is lowered with, place by place, with the facts the
 ## walk planned or found around it. Nothing in it is x86's: slots and places
 ## are the bytecode's, and a kept array's or field's places are frame slots,
@@ -41,6 +42,11 @@ Facts :: [].{
 		settled : Facts.Settled,
 		makers : Dict(U64, LoweringBasics.Maker),
 		statics : List(U64),
+		# The codes a direct call reaches in the settled pass, in the program
+		# lowered (after Inlining), sorted: with `escaped`, every code the
+		# program may run but its own. One whose every call went in line is in
+		# neither, and nothing settles its parameters.
+		called : List(U64),
 		codes : List(Facts.CodeFacts),
 	}
 
@@ -92,6 +98,7 @@ Facts :: [].{
 			"main ${analysis.program.main.to_str()}",
 			"statics ${places_text(analysis.statics)}",
 			"escaped ${places_text(analysis.settled.escaped)}",
+			"called ${places_text(analysis.called)}",
 		]
 		sites = Facts.allocations(analysis)
 		code_lines = analysis.codes.map_with_index(
@@ -115,6 +122,18 @@ Facts :: [].{
 			},
 			states: analysis.codes.map(|facts| facts.states),
 		})
+
+	## The codes of a pass's calls, each once, ascending: `called`.
+	called_of : List(U64) -> List(U64)
+	called_of = |codes| {
+		var $kept = []
+		for code in codes.sort_with(number_order) {
+			if $kept.last() != Ok(code) {
+				$kept = $kept.append(code)
+			}
+		}
+		$kept
+	}
 
 	## A kind's word: lowercase, an `Integer`'s range `int[low..high]`.
 	kind_word : LoweringBasics.Kind -> Str
@@ -381,6 +400,9 @@ number_order = |one, other|
 
 ## An `Integer`'s word names its range.
 expect Facts.kind_word(Integer({ low: 0, high: 9 })) == "int[0..9]"
+
+## A code called twice is called once, and the codes ascend.
+expect Facts.called_of([3, 1, 3]) == [1, 3]
 
 ## Places are sorted.
 expect places_text([3, 1, 2]) == "1,2,3"

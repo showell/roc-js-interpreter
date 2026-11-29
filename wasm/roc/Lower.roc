@@ -441,7 +441,13 @@ program_module = |analysis| {
 				}
 			}
 		}
-		function = code_lowered(program, { index, shared, signatures, type_index })?
+		# A code js-x86's lowered program never runs is a stub (Kinds.roc).
+		function =
+			if Kinds.is_unreached(analysis, index) {
+				{ type_index, locals: [], instructions: [Unreachable] }
+			} else {
+				code_lowered(program, { index, shared, signatures, type_index })?
+			}
 		$functions = $functions.append(function)
 	}
 	write_imports = [
