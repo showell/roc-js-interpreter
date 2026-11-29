@@ -90,6 +90,9 @@ const HELD = {
   ["js/check_and_fix_group_stacking/long"] = 118,
   ["js/check_and_fix_group_stacking/wide string"] = 142,
   ["js-book/check_and_fix_group_stacking/long"] = 1,
+  -- kava/roc/main.roc's package header, one line as `roc fmt` writes it
+  -- (it puts back any break the recipe would like), is one wide string.
+  ["kava/check_and_fix_group_stacking/wide string"] = 1,
   ["js/check_how_failure_is_reported/optional_tag"] = 1,
   ["js/check_how_failure_is_reported/number_fallback"] = 2,
   ["js/find_calls_nested_three_deep/nested"] = 15,
