@@ -14,8 +14,9 @@
 ## a variable that changes, a `try`, a class) is refused with a line naming
 ## the construct, never compiled to a wrong answer.
 ##
-## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
-## layout): a literal, `+` of two strings or of a string and a number (the
+## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag;
+## wasm/roc/StringLayout.roc's layout, js-x86's and a word of its UTF-16
+## units): a literal, `+` of two strings or of a string and a number (the
 ## runtime spells the number), a template literal, `===` and `!==`, the
 ## orderings by UTF-16's code units (Strings.roc's `compare`), `.length`, a
 ## test, a variable that holds strings, a parameter and a result, and

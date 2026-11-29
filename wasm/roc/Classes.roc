@@ -31,6 +31,7 @@
 ## don't hold.
 import js.Bytecode
 import Objects
+import StringLayout
 
 Classes :: [].{
 
@@ -91,10 +92,11 @@ Classes :: [].{
 	## The bytes of an instance's mark, laid out as a constant string after the
 	## program's others: js-x86's (x86/roc/RuntimeTexts.roc's
 	## `instance_mark`), the one byte 0xFE, which no Roc text can hold, so it
-	## is no constant of the program's texts. Its length's 8 bytes, the byte,
-	## then 7 of padding, so what follows stays 8-aligned.
+	## is no constant of the program's texts. Laid out as StringLayout.roc
+	## lays out a string, its one byte counted one unit, then 7 of padding,
+	## so what follows stays 8-aligned.
 	mark_bytes : List(U8)
-	mark_bytes = [1, 0, 0, 0, 0, 0, 0, 0, 0xFE].concat(List.repeat(0, 7))
+	mark_bytes = StringLayout.laid_out_counted([0xFE], 1)
 
 	## What an instance's mark holds: the class's number among the program's
 	## classes, as a number. js-x86's mark holds the class's table, an object
