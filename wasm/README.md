@@ -11,7 +11,7 @@ Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
 a first compiler of the subset's programs of numbers and strings,
 js-to-wasm, the runtime's routines (strings, a number's text, `%`, and
 printing through WASI), and the node host that runs the modules. A
-js-to-wasm module imports WASI's `fd_write` alone, so it runs under
+js-to-wasm module imports WASI's `fd_write` and `proc_exit` alone, so it runs under
 wasmtime as it does under node.
 
 The code here was written by AI coding agents (Claude), with human
@@ -113,22 +113,18 @@ supervision.
   every code until none changes, and the last lowering holds every call and
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
   result any of those or `undefined` (a function with no `return`). **An
-  integer parameter**: where js-x86's facts settle a parameter at an
-  `Integer` (every direct call passes one) and the function keeps one in
-  it at every place (Kinds.roc's `integer_parameters`), it is a raw `i64`,
-  and each call passes the integer, a double in a local made one at the
-  call. A result is never one: js-x86 makes a returned `Integer` a double,
-  so its facts settle no result at one. **`Math.floor(a / b)`** of two
-  `Integer`s whose `/` js-x86 took the call into (its `fused`, the divisor
-  at least 1; Kinds.roc's `floored_quotient`) is `i64.div_s`, the dividend
-  first moved by `1 - b` through a `select` where its range reaches below
-  0, so it rounds down as JavaScript's floor does. Any other `/` under a
-  floor, a divisor that may be 0 or negative among them, is a double's
-  `f64.div` and `f64.floor`, so `Infinity`, NaN and -0 are as JavaScript
-  has them. `%` of two `Integer`s is `i64.rem_s` only where the facts make
-  its result one (a dividend at least 0, a divisor never 0), so no -0 is
-  lost.
-  **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
+  integer** is kava's types': a local or a parameter typed `i32` or `i64`
+  is a raw `i64` (Lower.roc's `whole_locals_of`, by the slot js's compiler
+  gave each declaration, and `typed_signatures`), each call passing the
+  integer, and an operation whose answer kava proves an integer, or a
+  comparison of one, is `i64`'s (`is_whole_answer`). A result is a double
+  for now. **`Math.floor(a / b)`** is a double's `f64.div` and `f64.floor`,
+  so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
+  no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
+  `i64.rem_s`, its zero divisor trapped first.
+  **The bitwise operators** of two integers (kava's types give them `i32`s
+  alone) are the `i32` instruction on the two wrapped, the answer widened
+  back, `>>>`'s unsigned. Of
   numbers: each operand is made ToInt32's in line (Lower.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
@@ -167,8 +163,11 @@ supervision.
   imports nothing of WebAssembly's, so x86 can import it when it adopts
   the layout (below, "Values").
 - **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
-  one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
-  memory (its header lays it out), `write_all`, console.log's
+  two imports, `wasi_snapshot_preview1.fd_write` and `proc_exit` (a
+  trap's exit), the runtime's area in memory (its header lays it out),
+  `write_all`, `kava_trap` (a trap of kava's checked mode: its message to
+  file 2 as checked mode throws it, a conversion's with its value, then
+  `proc_exit(1)`, as an uncaught Error ends node), console.log's
   `print_number` and `write_number`, and the list of every routine a
   module gets after its codes, at fixed places (console.log's booleans
   among them, `true` and `false` from "falsetrue" in the area). A module carries only the
@@ -297,8 +296,9 @@ number as its double's bits and tests a tag with one `i64.lt_u`
 (wasm/SPLIT.md, "NaN-boxing"), and the two targets can share Boxing's
 facts. **The fast path doesn't change:** a number is never boxed, and a
 program of numbers compiles to the instructions it did before strings,
-its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
-holds). Every module has the same one import, WASI's `fd_write`, a memory
+its locals in the same places (wasm/counted.shale's hand count). Every
+module has the same two imports, WASI's `fd_write` and `proc_exit`, so code
+k is function 2 + k, a memory
 and the runtime's area, and the runtime's routines at fixed places, each
 a stub where the codes never call it.
 
@@ -346,11 +346,66 @@ math race spent nearly all its time there (wasm/roc/Strings.roc's
 `allocate` has the numbers). Nothing is freed: `s += "x"` in a loop makes
 a new string each time, as js-x86's first heap did before its collector.
 
+## The browser's calling convention
+
+A module a page calls is still a WASI command, with one addition: the
+functions the page calls are exported by name. It was settled for the
+campfire's raster (canvas/campfire/raster_wasm.kava, raster_wasm.js and
+wasm.html), and a scene core adopts it as is.
+
+- **The compile names the exports:** `js-to-wasm exports=input,render
+  "<program>"`. Each name is a top-level function declaration, exported
+  under its own name and lowered even though the program never calls it
+  (Lower.roc's `exported_codes`); a name with no such function is refused.
+  With any export, global 0, the heap's next free address, is exported too,
+  as the mutable global `heap`.
+- **The program's own code calls each export once** (raster_wasm.kava's
+  `warm`, a render of no polygons at 0 by 0). js-x86's analysis, which wasm
+  reads, finds a function's kinds from its calls, and without one refuses a
+  typed array parameter's `.length` as a number's. This is the gap to close
+  next: the analysis should take an export's parameters from kava's types.
+- **An item read kava found the trap of** (`Indexed`) is tested once, by
+  `item_guarded` with checked mode's message, and then loaded in line; one
+  with no such trap still calls the `item` routine, which tests it again.
+- **Kinds at the boundary**, as the module's own signatures have them: an
+  `i32` or `i64` parameter is an `i64` (a BigInt in JS), a `number` an
+  `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
+  address. The record's first word (8 bytes) is the length, and the word at
+  16 is the items' address; each item is a double, `Float64Array`-readable
+  in place (Arrays.roc has the layout).
+- **The page brings data in through an array the module makes.** It calls
+  an export that answers a `number[]` of n zeros (`input(n)`), writes the
+  doubles into its items, and passes the boxed value back to the export
+  that does the work (`render(stream, w, h)`). The raster's stream is each
+  polygon as 6 + k numbers: k (the count of coordinates), r, g, b, a, add,
+  then the k coordinates. An array's header keeps its element kind for
+  js-x86's sake, and nothing in the module reads it, so the page writes
+  fractions into an array made as Int32 freely.
+- **Results come back as arrays** to read in place: the raster's is one
+  i32 a pixel, R in its low byte, one double each, which the page writes
+  into a Uint32Array over its ImageData (little-endian, so the bytes land
+  as R, G, B, A) and blits with putImageData.
+- **Each frame starts the heap again.** There is no collector, so the page
+  reads `heap` once after instantiating and sets it back before each
+  frame's first call; everything a frame made is then reused. A view of
+  memory is made after each call, since one that grows the memory detaches
+  the old buffer.
+- **`_start` is not called by the page.** It runs the program's top-level
+  code (raster_wasm.kava prints its hand-worked cases, so wasmtime and
+  wasm/host.mjs can check it); a top-level constant read as a literal needs
+  none of it.
+- **The page supplies the two imports as JS functions:** `fd_write` decodes
+  the iovecs and hands the text to the page, which puts it in the console
+  and a visible error line, and `proc_exit` throws, unwinding the module.
+  After a trap, raster_wasm.js's `render` answers false and the driver stops
+  drawing.
+
 ## Where wasm decides
 
-The facts are js-x86's (Kinds.roc reads them), and wasm re-derives none of
-their rules. A few kinds the facts don't settle are wasm's own, each
-gathered by Lower.roc's passes until none changes:
+Every integer is kava's types', and js-x86's facts (Kinds.roc reads them)
+give only which codes never run and the escape facts by which an object
+literal is scalar replaced. A few kinds are wasm's own still, each gathered
+by Lower.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
   a string, a boolean, an array or an object of a shape): kava's types

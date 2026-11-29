@@ -18,6 +18,10 @@
 --   - each port of PORTS_REFUSED isn't compiled yet, and must come to the
 --     refusal it names (js-to-wasm exits 1 with a line holding the text),
 --     so the list moves when one compiles;
+--   - each program in wasm/tests/traps/ (typed KavaScript) names in its
+--     first line, `// trap: <text>`, the trap of kava's checked mode it
+--     must come to: under node and under wasmtime the module exits 1, its
+--     output holding the text, checked mode's message;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
 --     module, with a line `js-to-wasm: ...` holding the text.
@@ -104,6 +108,28 @@ function held_to_node(exe, dir, js_path)
   return nil
 end
 
+-- Why the typed program at `path` failed to come to the trap its first
+-- line names, under both runners, or nil.
+function held_to_trap(exe, dir, path)
+  local trap = re_find(lines(read(path))[1], "^// trap: (.+)$")
+  if trap == nil then return "its first line is not `// trap: <text>`" end
+  local made = driver_run(exe, basename(path), read(path))
+  if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
+  local wasm = dir .. "/" .. re_replace(basename(path), "\\.kava$", ".wasm")
+  local bad = hex_written(trim(made.out), wasm)
+  if bad ~= nil then return bad end
+  local runners = {
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(wasm)}},
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(wasm)}},
+  }
+  for runner in runners do
+    local got = node_run(runner.argv)
+    if got.code ~= 1 then return "under " .. runner.who .. " the module ended " .. got.code .. ", not 1: " .. trim(got.out) end
+    if not contains(got.out, trap.group) then return "under " .. runner.who .. " it printed " .. json_write(got.out) .. ", not " .. json_write(trap.group) end
+  end
+  return nil
+end
+
 -- Why the program at `path` failed to come to the refusal `text`, or nil.
 function refused_as(exe, path, text)
   local made = driver_run(exe, basename(path), read(path))
@@ -127,6 +153,12 @@ function main()
   local wrong = {}
   local held = js_files("wasm/tests")
   local refused = js_files("wasm/tests/refused")
+  local traps = {}
+  for name in ls("wasm/tests/traps") do
+    if ends_with(name, ".kava") then push(traps, "wasm/tests/traps/" .. name) end
+  end
+  sort(traps)
+  if #traps == 0 then fail(WHO .. ": wasm/tests/traps holds no program") end
   local compiled = 0
   local waiting = 0
   for p in held do
@@ -143,12 +175,16 @@ function main()
     if why ~= nil then push(wrong, p .. ": " .. why) end
     yield()
   end
+  for p in traps do
+    local why = held_to_trap(exe, dir, p)
+    if why ~= nil then push(wrong, p .. ": " .. why) end
+  end
   for p in refused do
     local why = held_to_refusal(exe, p)
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
-  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. compiled .. " typed ports printed under node and under wasmtime what node prints running their originals, " .. waiting .. " ports came to the refusals they wait on, and " .. #refused .. " programs came to their refusals")
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #traps + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
+  print("wasm/programs: " .. compiled .. " typed ports printed under node and under wasmtime what node prints running their originals, " .. waiting .. " ports came to the refusals they wait on, " .. #traps .. " trapped as checked mode traps, exit 1 and its message, under both, and " .. #refused .. " programs came to their refusals")
 end
 
 main()

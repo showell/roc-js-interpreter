@@ -1,0 +1,55 @@
+-- budget: steps=50000000
+-- canvas/campfire/raster_wasm_check.shale: raster.kava compiled to wasm, held
+-- to raster.js. From the repository's root:
+--
+--   shale canvas/campfire/raster_wasm_check.shale
+--
+-- It builds js-to-wasm, compiles raster.kava then raster_wasm.kava as one
+-- program with `exports=input,render` (wasm/README.md, "The browser's
+-- calling convention") and writes the module under the build mount. Then:
+--   - the module's own run, under wasmtime with nothing of ours and under
+--     node through wasm/host.mjs, prints exactly the hand-worked cases'
+--     lines raster_kava_oracle.mjs prints from raster.js;
+--   - raster_wasm_check.mjs, under node, writes raster_wasm_module.js for
+--     wasm.html, holds every line of the oracle's report (the two frames
+--     too) to the module's buffers through the page's own raster_wasm.js,
+--     times a frame against raster.js, and holds wasm.html's canvas in
+--     headless Chromium to raster.js at a few t.
+
+const WHO = "canvas/campfire/raster_wasm_check.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
+const WASMTIME = "wasmtime:bin/wasmtime"
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/raster"
+  mkdir(dir)
+  local source = read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/campfire/raster_wasm.kava")
+  local made = run({exe, "file=raster_wasm.kava", "exports=input,render", source}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "js-to-wasm raster_wasm.kava", whole = 4000000, want = WANT_DRIVER})
+  if made.code ~= 0 then fail(WHO .. ": js-to-wasm exited " .. made.code .. ": " .. trim(made.out)) end
+  local path = dir .. "/raster.wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/raster.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local oracle = run({"node", real("canvas/campfire/raster_kava_oracle.mjs")}, {timeout_ms = 120000, cpu_budget_ms = 20000, whole = 100000, want = WANT_NODE})
+  if oracle.code ~= 0 then fail(WHO .. ": the oracle exited " .. oracle.code .. ": " .. oracle.out) end
+  local hand = ""
+  for l in lines(oracle.out) do
+    if not starts_with(l, "t=") then hand = hand .. l .. "\n" end
+  end
+  local runners = {
+    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
+  }
+  for runner in runners do
+    local got = run(runner.argv, {timeout_ms = 60000, whole = 100000, want = WANT_NODE})
+    if got.code ~= 0 or got.out ~= hand then fail(WHO .. ": under " .. runner.who .. " the module ended " .. got.code .. " printing\n" .. got.out .. "not the oracle's\n" .. hand) end
+    print("PASS " .. runner.who .. ": the hand-worked cases, as raster.js")
+  end
+  local check = run({"node", real("canvas/campfire/raster_wasm_check.mjs"), real(path)}, {timeout_ms = 300000, cpu_budget_ms = 120000, whole = 100000, want = WANT_NODE})
+  print(check.out)
+  if check.code ~= 0 then fail(WHO .. ": raster_wasm_check.mjs exited " .. check.code) end
+  print("canvas/campfire/raster_wasm_check: " .. stat(path).size .. " bytes of wasm, its hand-worked cases under wasmtime and node, its frames through the page's calling convention and wasm.html's canvas all raster.js's")
+end
+
+main()

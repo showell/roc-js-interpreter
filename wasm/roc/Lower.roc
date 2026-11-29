@@ -61,8 +61,17 @@
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
 ## function for good; reading it names the function, and a call of it is a
-## wasm `call`. Code k is function 1 + k: WASI's `fd_write` comes first,
-## and the runtime's routines (Printing.roc's list) after the codes.
+## wasm `call`. Code k is function 2 + k: WASI's `fd_write` and
+## `proc_exit` come first, and the runtime's routines (Printing.roc's list)
+## after the codes.
+##
+## **Each trap kava found is checked mode's** (KavaProgram.Read's `traps`):
+## an integer's answer past its type's range after its operation
+## (`range_guarded`), a zero divisor before `%` (`zero_guarded`), an item
+## read outside its array before it lands (`item_guarded`), and a
+## conversion's and `divTrunc`'s in their calls (`conversion_called`), each a
+## call of Printing.roc's `kava_trap` with checked mode's message, which
+## ends the run with exit 1.
 import js.Ast
 import js.Bytecode
 import js.Compile
@@ -73,6 +82,7 @@ import Kinds
 import Math
 import Objects
 import Printing
+import StringLayout
 import Strings
 import Structure
 import Wasm
@@ -96,18 +106,31 @@ Lower :: [].{
 				return Err("${fault.why} (${place})")
 			}
 		}
-		Lower.tree_module(tree, { proved: LoweringBasics.unannotated, signatures: Dict.empty() })
+		Lower.tree_module(
+			tree,
+			{
+				proved: LoweringBasics.unannotated,
+				signatures: Dict.empty(),
+				bindings: Dict.empty(),
+				operations: Dict.empty(),
+				exports: [],
+			},
+		)
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
 	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
-	## says why it has none.
+	## says why it has none. `exports` names top-level functions the host
+	## calls (wasm/README.md, "The browser's calling convention").
 	tree_module : Ast.Program,
 	{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		bindings : Dict(Ast.Where, KavaTypes.Shape),
+		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		exports : List(Str),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures }| {
+	tree_module = |tree, { proved, signatures, bindings, operations, exports }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -117,7 +140,22 @@ Lower :: [].{
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
 		match Kinds.analysis_of(program, proved) {
-			Ok(analysis) => program_module(analysis, typed_signatures(analysis.program, signatures))
+			Ok(analysis) => {
+				code_types = typed_signatures(analysis.program, signatures)
+				whole_locals = whole_locals_of(analysis.program, bindings)
+				top_scope = scope_size(tree)
+				program_module(
+					analysis,
+					{
+						code_types,
+						whole_locals,
+						traps: proved.traps,
+						operations,
+						exports,
+						top_scope,
+					},
+				)
+			}
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -137,9 +175,9 @@ Lower :: [].{
 ## known at compile time and have no code.
 Kind : [
 	Number,
-	# A number js-x86's facts prove whole (x86/README.md, "An integer kind"),
-	# an `i64`: its range and where it widens are the facts', never this
-	# lowering's (Kinds.roc).
+	# A number kava's types prove an `i32` or an `i64`, held as an `i64`: a
+	# typed local or parameter, and an operation whose answer kava proves an
+	# integer (`is_whole_answer`), its range trapped (`range_guarded`).
 	Integer,
 	Text,
 	Boolean,
@@ -167,8 +205,9 @@ Kind : [
 	ClassTable(Str),
 	MethodOf(U64),
 	# One of kava's conversions (`toI32`, `toI64`, `toNumber`, `divTrunc`),
-	# named for its call: it has no value at run time.
-	Conversion(Str),
+	# by its name and the name's place (where kava places its trap), for its
+	# call: it has no value at run time.
+	Conversion({ name : Str, at : Ast.Where }),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -262,9 +301,11 @@ SlotUse : [
 ]
 
 ## A top-level variable of the program's own code that functions read and
-## nothing changes: set once, by a `SetBoxed` before the code's first call
-## or jump, so no function can run before it is set, and never written
-## again, there or in any function. The program's own code keeps it in its
+## nothing changes: set once, by a `SetBoxed` in the program's own scope,
+## and never written again, there or in any function. kava refuses a
+## top-level call made before a `const` its callee reads (kava/LANGUAGE.md;
+## the kava-faults lane's rule), so a program it accepts sets each one
+## before any read of it can run, whatever calls come first. The program's own code keeps it in its
 ## local as a plain variable; a function reads it as a constant, a number
 ## the program wrote as a literal, or else from its wasm global, which the
 ## program's own code sets beside its local.
@@ -301,12 +342,15 @@ Context : {
 	# While the signatures are gathered, a call's arguments and a return's
 	# value aren't held to them.
 	gathering : Bool,
-	# js-x86's facts of the code (Kinds.roc), and the plain variables they
-	# keep `Integer`s in, each an `i64` local.
-	facts : [Facts(Facts.CodeFacts), NoFacts],
+	# What kava's types prove each operation answers (KavaTyping.Proved's
+	# `expressions`), and the plain variables they prove integers, each an
+	# `i64` local.
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	integer_slots : List(U64),
 	# The places of the code's object literals scalar replaced (`Scalar`).
 	scalar_sites : List(U64),
+	# The traps kava found (KavaProgram.Read's `traps`), by place.
+	traps : List(LoweringBasics.Trap),
 }
 
 ## A refusal, at a place.
@@ -315,9 +359,10 @@ Refusal : { at : U64, why : Str }
 ## Each place's state, `Unseen` where no path reaches.
 States : List([Unseen, Seen(State)])
 
-## The one import, WASI's `fd_write`, is function 0.
+## The two imports, WASI's `fd_write` (function 0) and `proc_exit`
+## (function 1, a trap's exit).
 imports_count : U64
-imports_count = 1
+imports_count = 2
 
 ## The function index of Printing.roc's routine `number`, given the
 ## strings' first.
@@ -413,12 +458,31 @@ item_set = |items, { index, replacement }|
 ## each arity, and every code a function, then the runtime's routines, a
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
-## exported as `_start` too, the name a WASI host calls.
-program_module : Facts.Analysis, List(Typed) -> Try(Wasm.Module, Str)
-program_module = |analysis, code_types| {
+## exported as `_start` too, the name a WASI host calls. Each function
+## `exports` names is exported by its name, lowered though the program never
+## calls it, and with any, global 0 as `heap`.
+program_module : Facts.Analysis,
+{
+	code_types : List(Typed),
+	whole_locals : List(List(U64)),
+	traps : List(LoweringBasics.Trap),
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+	exports : List(Str),
+	top_scope : U64,
+} -> Try(Wasm.Module, Str)
+program_module = |analysis, given| {
+	{
+		code_types,
+		whole_locals,
+		traps,
+		operations,
+		exports,
+		top_scope,
+	} = given
 	program = analysis.program
+	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
-	constants = Strings.constants(program_texts(program))
+	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
 	# An instance's mark (Classes.roc), after the constants, where the
 	# program has a class.
 	mark_at = Strings.data_start + constants.bytes.len()
@@ -434,13 +498,16 @@ program_module = |analysis, code_types| {
 		routines,
 		heap,
 		top_constants: [],
-		codes: analysis.codes,
+		operations,
 		hints: [],
 		classes,
 		mark_at,
 		replaceable_sites: replaceable_sites(analysis),
+		whole_locals,
+		traps,
+		top_scope,
 	}
-	top_constants = top_constants_of(program, unknown)
+	top_constants = top_constants_of(program, { unknown, code_types })
 	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
@@ -454,7 +521,7 @@ program_module = |analysis, code_types| {
 		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
 	}
-	signatures = integer_signatures(program, { gathered: resolved, analysis, shared })
+	signatures = integer_signatures(program, { gathered: resolved, code_types, shared })
 	constant_globals = shared.top_constants.keep_oks(
 		|each|
 			match each.read_as {
@@ -499,7 +566,7 @@ program_module = |analysis, code_types| {
 		}
 		# A code js-x86's lowered program never runs is a stub (Kinds.roc).
 		function =
-			if Kinds.is_unreached(analysis, index) {
+			if Kinds.is_unreached(analysis, index) and !exported.any(|each| each.code == index) {
 				{ type_index, locals: [], instructions: [Unreachable] }
 			} else {
 				code_lowered(program, { index, shared, signatures, type_index })?
@@ -512,8 +579,13 @@ program_module = |analysis, code_types| {
 			name: Printing.write_import.name,
 			type_index: $types.len(),
 		},
+		{
+			module_name: Printing.exit_import.module_name,
+			name: Printing.exit_import.name,
+			type_index: $types.len() + 1,
+		},
 	]
-	$types = $types.append(Printing.write_import.signature)
+	$types = $types.append(Printing.write_import.signature).append(Printing.exit_import.signature)
 	area = Strings.data_start + constant_bytes.len()
 	runtime = Printing.runtime({
 		first: routines,
@@ -538,6 +610,15 @@ program_module = |analysis, code_types| {
 		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
 	main = Function(code_function(program.main))
+	# With any function exported, the heap's next address too: the page sets
+	# it back before each frame (wasm/README.md).
+	host_exports = if exported.is_empty() {
+		[]
+	} else {
+		exported
+			.map(|{ name, code }| { name, target: Function(code_function(code)) })
+			.append({ name: "heap", target: Global(0) })
+	}
 	Ok({
 		types: $types,
 		function_imports: write_imports,
@@ -556,9 +637,29 @@ program_module = |analysis, code_types| {
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
 			{ name: "memory", target: Memory(0) },
-		],
+		].concat(host_exports),
 		data_segments,
 	})
+}
+
+## The codes of the top-level functions `names` names, each by its name, or
+## the refusal of a name no top-level function declaration has.
+exported_codes : Bytecode.Program, List(Str) -> Try(List({ name : Str, code : U64 }), Str)
+exported_codes = |program, names| {
+	declared = item_at(program.codes, program.main).ops.keep_oks(
+		|instruction|
+			match instruction {
+				MakeClosure({ code, definition, .. }) => Ok({ name: definition.unbox().name, code })
+				_ => Err(NotAFunction)
+			},
+	)
+	names.map_try(
+		|name|
+			match declared.find_first(|each| each.name == name) {
+				Ok(found) => Ok(found)
+				Err(_) => Err("refused: `${name}` is no top-level function to export")
+			},
+	)
 }
 
 ## Each text the program pushes, each key an object literal writes and each
@@ -633,8 +734,8 @@ Shared : {
 	routines : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
-	# js-x86's facts of each code, by its index.
-	codes : List(Facts.CodeFacts),
+	# What kava's types prove each operation answers.
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	hints : List(Hint),
 	classes : List(Classes.Class),
 	# The address of an instance's mark, the key of its first entry.
@@ -642,6 +743,13 @@ Shared : {
 	# Each code's object literals js-x86's escape facts prove `Local`, by
 	# their places: the ones a lowering may scalar replace (`Scalar`).
 	replaceable_sites : List(List(U64)),
+	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
+	# (`whole_locals_of`).
+	whole_locals : List(List(U64)),
+	# The traps kava found, by place.
+	traps : List(LoweringBasics.Trap),
+	# How many slots the program's own scope has (its top-level names).
+	top_scope : U64,
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -733,7 +841,12 @@ found_hints = |context, { states, earlier_hints }| {
 ## A code's parameters' and result's kinds as kava's types prove them, by
 ## its code's index: `Untyped` where a type has no kind here (a class's
 ## instance) or the code has no signature.
-Typed : { parameters : List([Typed(Kind), Untyped]), result : [Typed(Kind), Untyped] }
+Typed : {
+	parameters : List([Typed(Kind), Untyped]),
+	result : [Typed(Kind), Untyped],
+	# The parameters typed an `i32` or an `i64`, by slot.
+	wholes : List(U64),
+}
 
 ## Each code's kinds from kava's signatures (KavaTyping.Proved's
 ## `signatures`, by each function's definition, which the `MakeClosure`
@@ -754,7 +867,11 @@ typed_signatures = |program, signatures| {
 	program.codes.map_with_index(
 		|code, index| {
 			count = parameter_count(code)
-			untyped = { parameters: List.repeat(Untyped, count), result: Untyped }
+			untyped = {
+				parameters: List.repeat(Untyped, count),
+				result: Untyped,
+				wholes: [],
+			}
 			match $places.get(index) {
 				Ok(at) =>
 					match signatures.get(at) {
@@ -763,6 +880,10 @@ typed_signatures = |program, signatures| {
 								|parameter| proof_kind(parameter.proof),
 							),
 							result: proof_kind(signature.result),
+							wholes: signature.parameters
+								.map_with_index(|parameter, slot| (parameter.proof, slot))
+								.keep_if(|(proof, _)| is_whole(proof))
+								.map(|(_, slot)| slot),
 						}
 						_ => untyped
 					}
@@ -770,6 +891,49 @@ typed_signatures = |program, signatures| {
 			}
 		},
 	)
+}
+
+## Whether a proof is of an integer type, `i32` or `i64`.
+is_whole : KavaTyping.Proof -> Bool
+is_whole = |proof| match proof {
+	Proved(Whole32) | Proved(Whole64) => True
+	_ => False
+}
+
+## Each code's locals kava's types prove an `i32` or an `i64`
+## (KavaTyping.Proved's `bindings`), by the slot js's compiler put each
+## declaration in (Bytecode.Code's `declarations`): the slots an `i64`
+## local holds.
+whole_locals_of : Bytecode.Program, Dict(Ast.Where, KavaTypes.Shape) -> List(List(U64))
+whole_locals_of = |program, bindings| {
+	is_whole_at = |at| is_whole(bindings.get(at).map_ok(|shape| Proved(shape)) ?? Unknown)
+	program.codes.map(
+		|code| code.declarations.keep_if(|{ at, .. }| is_whole_at(at)).map(|{ slot, .. }| slot),
+	)
+}
+
+## A `let` kava proves an i32 holds an `i64` local, by the slot js's
+## compiler gave it; one it proves a number holds none.
+expect {
+	tree = Parser.program_of(
+		"let i = 0; let x = 1.5;",
+		Core,
+	) ?? crash "Lower: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower: a program that compiles"
+	bindings : Dict(Ast.Where, KavaTypes.Shape)
+	bindings = Dict.empty().insert(
+		{ line: 1, column: 5 },
+		Whole32,
+	).insert({ line: 1, column: 16 }, Number)
+	whole_locals_of(program, bindings) == [[0]]
+}
+
+## How many slots the program's own scope has: its top-level names, which
+## js's compiler puts first in the program's frame.
+scope_size : Ast.Program -> U64
+scope_size = |tree| match tree.scoping {
+	Scoped(names) => names.len()
+	Unscoped => 0
 }
 
 ## The kind of a value of a proved type.
@@ -928,9 +1092,13 @@ zero_of = |kind| match value_type(kind) {
 ## holding anything but a value (`is_value`) is left out, and a
 ## function reading it is refused as a closure. Each that isn't a literal
 ## number gets a wasm global, after the heap's.
-top_constants_of : Bytecode.Program, Shared -> List(TopConstant)
-top_constants_of = |program, unknown| {
-	candidates = top_candidates(program)
+top_constants_of : Bytecode.Program,
+{
+	unknown : Shared,
+	code_types : List(Typed),
+} -> List(TopConstant)
+top_constants_of = |program, { unknown, code_types }| {
+	candidates = top_candidates(program, unknown.top_scope)
 	if candidates.is_empty() {
 		return []
 	}
@@ -941,8 +1109,12 @@ top_constants_of = |program, unknown| {
 			read_as: Global(0),
 		},
 	)
-	first = program.codes.map(
-		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+	# Kava's signatures, so a constant a call sets has its result's kind.
+	first = typed_over(
+		program.codes.map(
+			|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+		),
+		code_types,
 	)
 	made = context_of(
 		program,
@@ -994,18 +1166,20 @@ top_constants_of = |program, unknown| {
 }
 
 ## The slots of the program's own code that may be top-level constants:
-## each set by one `SetBoxed` before the code's first call or jump, written
-## nowhere else in that code, captured by a function, and not a function
-## declaration's. Each with its set's place, and the number it sets when
-## the instruction before is a literal.
-top_candidates : Bytecode.Program -> List(
+## each of the program's own scope (its first `scope` slots, as js's
+## compiler lays them out), set by one `SetBoxed`, written nowhere else in
+## that code, captured by a function, and not a function declaration's.
+## Each with its set's place, and the number it sets when the instruction
+## before is a literal.
+top_candidates : Bytecode.Program,
+U64 -> List(
 	{
 		slot : U64,
 		at : U64,
 		literal : [Literal(F64), Computed],
 	},
 )
-top_candidates = |program| {
+top_candidates = |program, scope| {
 	code = item_at(program.codes, program.main)
 	class_slots = (Classes.classes_of(program) ?? []).join_map(
 		|class| [class.table_slot, class.construct_slot, class.class_slot],
@@ -1014,7 +1188,6 @@ top_candidates = |program| {
 	var $captured = []
 	var $writes = List.repeat(0, code.frame_size)
 	var $sets = []
-	var $open = True
 	for at in 0..<code.ops.len() {
 		instruction = item_at(code.ops, at)
 		match instruction {
@@ -1033,22 +1206,18 @@ top_candidates = |program| {
 			_ => {}
 		}
 		match instruction {
-			SetBoxed(slot) =>
-				if $open {
-					literal = if at == 0 {
-						Computed
-					} else {
-						match item_at(code.ops, at - 1) {
-							PushNumber(x) => Literal(x)
-							_ => Computed
-						}
+			SetBoxed(slot) if slot < scope => {
+				literal = if at == 0 {
+					Computed
+				} else {
+					match item_at(code.ops, at - 1) {
+						PushNumber(x) => Literal(x)
+						_ => Computed
 					}
-					$sets = $sets.append({ slot, at, literal })
 				}
-			_ =>
-				if ends_prefix(instruction) {
-					$open = False
-				}
+				$sets = $sets.append({ slot, at, literal })
+			}
+			_ => {}
 		}
 	}
 	captured = $captured
@@ -1069,18 +1238,6 @@ slot_written_by = |instruction| match instruction {
 	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
 	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
 	_ => WritesNone
-}
-
-## Whether an instruction ends the run before a code's first call or jump:
-## a call, which may run a function, or any jump, past which a set may not
-## run.
-ends_prefix : Bytecode.Op -> Bool
-ends_prefix = |instruction| match instruction {
-	Call(_) | CallSpread(_) | CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
-	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => True
-	SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) => True
-	IterNext(_) | EnterTry(_) | Throw(_) | Return | Finish => True
-	_ => False
 }
 
 ## The count of a code's parameters, or none for packed ones.
@@ -1148,13 +1305,9 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	} else {
 		[]
 	}
-	(facts, integer_slots) = match shared.codes.get(index) {
-		Ok(found) => (
-			Facts(found),
-			integer_parameters.concat(integer_locals(code, { facts: found, slots, parameters })),
-		)
-		Err(_) => (NoFacts, [])
-	}
+	integer_slots = integer_parameters.concat(
+		integer_locals(code, { wholes: shared.whole_locals.get(index) ?? [], slots, parameters }),
+	)
 	context = {
 		program,
 		code,
@@ -1172,27 +1325,26 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		signatures,
 		signature,
 		gathering,
-		facts,
+		operations: shared.operations,
 		integer_slots,
 		scalar_sites: [],
+		traps: shared.traps,
 	}
 	Ok({ context, parameters })
 }
 
-## The slots of a code an `i64` local holds: those js-x86's facts keep an
-## `Integer` in at every place (`Kinds.integer_slots`), of the plain
-## variables that are no parameter (a parameter's type is its signature's)
-## and no `for ... of`'s array or place (its step's code is a double's).
+## The slots of a code an `i64` local holds: those kava's types prove an
+## `i32` or an `i64` (`whole_locals_of`), of the plain variables that are no
+## parameter (a parameter's type is its signature's) and no `for ... of`'s
+## array or place (its step's code is a double's).
 integer_locals : Bytecode.Code,
 {
-	facts : Facts.CodeFacts,
+	wholes : List(U64),
 	slots : List(SlotUse),
 	parameters : U64,
 } -> List(U64)
-integer_locals = |code, { facts, slots, parameters }|
-	Kinds.integer_slots(facts).keep_if(
-		|slot| slot >= parameters and is_plain_integer(code, { slots, slot }),
-	)
+integer_locals = |code, { wholes, slots, parameters }|
+	wholes.keep_if(|slot| slot >= parameters and is_plain_integer(code, { slots, slot }))
 
 ## Whether an `i64` local may hold a slot the facts keep an `Integer` in: a
 ## plain variable of the frame, no `for ... of`'s array or place (its step's
@@ -1209,27 +1361,27 @@ is_plain_integer = |code, { slots, slot }| {
 	slot < code.frame_size and slots.get(slot) == Ok(Plain) and !walked
 }
 
-## The signatures gathered (`signatures_of`), each parameter of a function
-## that js-x86's facts settle at an `Integer` (`Kinds.integer_parameters`)
-## made one, where the lowering gathered a number and the slot is a plain
-## variable: its wasm type is an `i64`, and every call passes the raw
-## integer. A result stays as gathered, since js-x86 makes every returned
-## `Integer` a double (x86/README.md, "An integer kind"), so the facts
-## never settle a result at one.
+## The signatures gathered (`signatures_of`), each parameter kava's types
+## prove an `i32` or an `i64` (`Typed`'s `wholes`) made an `Integer` where
+## the slot is a plain variable: its wasm type is an `i64`, and every call
+## passes the raw integer. A result stays a number (a double) for now.
 integer_signatures : Bytecode.Program,
 {
 	gathered : List(Signature),
-	analysis : Facts.Analysis,
+	code_types : List(Typed),
 	shared : Shared,
 } -> List(Signature)
-integer_signatures = |program, { gathered, analysis, shared }|
+integer_signatures = |program, { gathered, code_types, shared }|
 	gathered.map_with_index(
 		|signature, index| {
 			if index == program.main {
 				return signature
 			}
 			code = item_at(program.codes, index)
-			integers = Kinds.integer_parameters(analysis, index)
+			integers = match code_types.get(index) {
+				Ok(types) => types.wholes
+				Err(_) => []
+			}
 			slots = slot_uses(
 				program,
 				{
@@ -2021,7 +2173,7 @@ kind_said = |kind| match kind {
 	MathMethod(name) => "`Math.${name}`"
 	ClassTable(name) => "the class `${name}`'s table"
 	MethodOf(_) => "a method"
-	Conversion(name) => "`${name}`"
+	Conversion({ name, .. }) => "`${name}`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -2665,33 +2817,44 @@ operator_said = |operator| match operator {
 	ShiftRightUnsigned => ">>>"
 }
 
-## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`),
-## `integer` whether the facts have its result an `Integer`.
-exact_in_integers : Ast.BinaryOperator, Bool -> Bool
-exact_in_integers = |operator, integer| match operator {
+## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
+exact_in_integers : Ast.BinaryOperator -> Bool
+exact_in_integers = |operator| match operator {
 	Add | Subtract => True
 	Less | LessOrEqual | Greater | GreaterOrEqual => True
 	StrictEqual | StrictNotEqual => True
-	Multiply | Remainder => integer
 	_ => False
 }
 
+## A bitwise operator's `i32` instruction and the widening of its answer
+## back to an `Integer` (`>>>`'s is unsigned).
+integer_bitwise : Ast.BinaryOperator -> Try((Wasm.Instruction, Wasm.Instruction), [NotBitwise])
+integer_bitwise = |operator| match operator {
+	BitAnd => Ok((I32And, I64ExtendI32S))
+	BitOr => Ok((I32Or, I64ExtendI32S))
+	BitExclusiveOr => Ok((I32Xor, I64ExtendI32S))
+	ShiftLeft => Ok((I32Shl, I64ExtendI32S))
+	ShiftRight => Ok((I32ShrS, I64ExtendI32S))
+	ShiftRightUnsigned => Ok((I32ShrU, I64ExtendI32U))
+	_ => Err(NotBitwise)
+}
+
 ## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
-## and the comparisons are `i64`'s, exact within 2^53 whatever the facts
-## have the result be; `*` and `%` are `i64`'s where the facts have the
-## result an `Integer` too (`integer`), so it can't pass 2^53 or be -0, and
-## `%`'s divisor isn't 0. Any other pair is numbers.
-binary_lowered : Low, { operator : Ast.BinaryOperator, integer : Bool } -> Try(Low, Str)
-binary_lowered = |given, { operator, integer }| {
+## and the comparisons are `i64`'s, exact within 2^53, the answer's range
+## trapped (`range_guarded`), and the bitwise operators `i32`'s. `*` and
+## `%` are a double's (their operands are made numbers,
+## `instruction_lowered`), which keeps JavaScript's -0;
+## a double's product of two integers is exact up to 2^53, and past it the
+## range trap fires as it must. Any other pair is numbers.
+binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
+binary_lowered = |given, operator| {
 	size = given.stack_entries.len()
 	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
-	if both and exact_in_integers(operator, integer) {
+	if both and exact_in_integers(operator) {
 		taken = operands(given, 2)
 		(kind, code) = match operator {
 			Add => (Integer, I64Add)
 			Subtract => (Integer, I64Sub)
-			Multiply => (Integer, I64Mul)
-			Remainder => (Integer, I64RemS)
 			Less => (Boolean, I64LtS)
 			LessOrEqual => (Boolean, I64LeS)
 			Greater => (Boolean, I64GtS)
@@ -2700,6 +2863,26 @@ binary_lowered = |given, { operator, integer }| {
 			_ => (Boolean, I64Ne)
 		}
 		return Ok(push(taken.low, { kind, instructions: [code] }))
+	}
+	if both {
+		match integer_bitwise(operator) {
+			Ok((code, widened)) => {
+				taken = operands(given, 2)
+				# kava's bitwise operators take `i32`s alone, so each `Integer`
+				# wraps to its `i32` exactly; the right one waits in the scratch
+				# `i64` while the left is wrapped.
+				wrapped = [
+					LocalSet(given.texts),
+					I32WrapI64,
+					LocalGet(given.texts),
+					I32WrapI64,
+					code,
+					widened,
+				]
+				return Ok(push(taken.low, { kind: Integer, instructions: wrapped }))
+			}
+			Err(NotBitwise) => {}
+		}
 	}
 	low = number_at(number_at(given, size - 2), size - 1)
 	taken = operands(low, 2)
@@ -2940,13 +3123,15 @@ text_address = |context, text| {
 }
 
 ## One instruction at a place that isn't a jump, lowered onto the run, its
-## `Integer`s as js-x86's facts have them where it takes them
-## (`Kinds.integers_taken`). An operator's operands are each made the
-## `Integer` or the number the facts have there; a move, a write or a drop
-## takes its values as they are; any other instruction takes numbers, so
-## each `Integer` among its operands (`operand_count`) is made one first. A
-## value is made an `Integer` or a number only where an instruction takes
-## it so, never at the place it is made.
+## `Integer`s as kava's types have them. An operator's operands are each
+## made `Integer`s where kava proves its answer an `i32` or an `i64`, or
+## where it compares an `Integer` (kava's types never compare one with a
+## `number`), and numbers otherwise; a move, a write or a drop takes its
+## values as they are; any other instruction takes numbers, so each
+## `Integer` among its operands (`operand_count`) is made one first. A value
+## is made an `Integer` or a number only where an instruction takes it so,
+## never at the place it is made; the types prove it whole and in range, so
+## the conversion is exact.
 instruction_lowered : Context,
 {
 	at : U64,
@@ -2954,31 +3139,20 @@ instruction_lowered : Context,
 	low : Low,
 } -> Try(Low, Str)
 instruction_lowered = |context, { at, instruction, low }| {
-	(taken, arriving_integers) = match context.facts {
-		Facts(facts) => (
-			Kinds.integers_taken(facts, at) ?? [],
-			Kinds.arriving_integers(facts, at + 1) ?? [],
-		)
-		NoFacts => ([], [])
-	}
-	# The call of `Math.floor` the `/` before it took as its own (`floored_at`)
-	# lowers to nothing: its quotient is on top already.
-	if is_floor_taken(context, at) {
-		return Ok(low)
-	}
 	size = low.stack_entries.len()
-	# Whether the facts keep an `Integer` at a depth of the stack here.
-	kept = |depth| taken.len() == size and taken.get(depth) == Ok(True)
 	var $low = low
 	match instruction {
 		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => {}
 		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) | AppendLocal(_) => {}
-		Binary(operator, _) if size >= 2 => {
-			exact =
-				floored_at(context, at) != Unfloored
-					or exact_in_integers(operator, integer_on_top(arriving_integers, size - 1))
+		Binary(operator, place) if size >= 2 => {
+			compared = is_comparison(operator)
+				and low.stack_entries.drop_first(size - 2).any(|entry| entry.kind == Integer)
+			# `*` and `%` stay a double's: JavaScript's -0 (`-5 * 0`, `-5 % 5`)
+			# has no `i64`, and kava's integer types hold it as checked mode does.
+			keeps_sign = operator == Multiply or operator == Remainder
+			integers = (is_whole_answer(context, place) and !keeps_sign) or compared
 			for depth in (size - 2)..<size {
-				if exact and kept(depth) {
+				if integers {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -2986,8 +3160,8 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 		# A direct call's argument is an `Integer` where the callee's parameter
-		# is one (`integer_signatures`) and the facts keep one there; a number
-		# held in a local is made one at the call.
+		# is one (`integer_signatures`): a number is made one at the call, exact
+		# since kava's types prove it whole and in range.
 		Call({ count, .. }) if size > count => {
 			wanted = match low.stack_entries.get(size - 1 - count) {
 				Ok({ kind: Function(callee), .. }) =>
@@ -2999,7 +3173,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 			for j in 0..<count {
 				depth = size - count + j
-				if wanted.get(j) == Ok(Integer) and kept(depth) {
+				if wanted.get(j) == Ok(Integer) {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -3016,73 +3190,207 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 	}
-	instruction_made(context, { at, instruction, low: $low, arriving_integers })
+	trap = trap_of(context, instruction)
+	guarded = item_guarded(
+		context,
+		{ low: zero_guarded(context, { low: $low, trap }), instruction },
+	)
+	made = instruction_made(context, { at, instruction, low: guarded })?
+	Ok(range_guarded(context, { low: made, trap, instruction }))
 }
 
-## Whether js-x86 lowered the `/` at `at` and the call of `Math.floor` after
-## it as one integer division (`Kinds.floored_quotient`), and whether its
-## dividend may be below 0.
-floored_at : Context, U64 -> Kinds.Quotient
-floored_at = |context, at|
-	match context.facts {
-		Facts(facts) => Kinds.floored_quotient(facts, { at, code: context.code })
-		NoFacts => Unfloored
+## The trap kava found at an instruction's place (`Arithmetic`, `Kept` and
+## `Remainder`; a conversion's and `divTrunc`'s are `conversion_called`'s,
+## an item read's `item_guarded`'s), or none.
+trap_of : Context, Bytecode.Op -> Try(LoweringBasics.Trap, [NoTrap])
+trap_of = |context, instruction| {
+	place = match instruction {
+		Binary(_, at) | Unary(_, at) => at
+		UpdateLocal({ step, .. }) => step.at
+		_ => return Err(NoTrap)
 	}
-
-## Whether the instruction at `at` is the call of `Math.floor` that the `/`
-## before it took as its own (`floored_at`).
-is_floor_taken : Context, U64 -> Bool
-is_floor_taken = |context, at|
-	if at == 0 {
-		False
-	} else {
-		floored_at(context, at - 1) != Unfloored
+	match context.traps.find_first(|each| each.at == place) {
+		Ok(found) if [Arithmetic, Kept, Remainder].contains(found.kind) => Ok(found)
+		_ => Err(NoTrap)
 	}
+}
 
-## `Math.floor(a / b)` of the two `Integer`s on top, `b` at least 1, as the
-## facts prove it (`floored_at`): `i64.div_s`, which rounds toward 0, so a
-## dividend that may be below 0 is first moved by `1 - b` when it is, and
-## the quotient is rounded down, as JavaScript's floor is. The quotient, an
-## `Integer`, takes the place of `Math` and its method under the two. A
-## divisor that may be 0 or below is no such pair: its `/` is a double's and
-## its floor `f64.floor`, so `Infinity`, NaN and -0 are a double's.
-floor_quotient_lowered : Low, { signed : Bool } -> Try(Low, Str)
-floor_quotient_lowered = |low, { signed }| {
+## A trap's message as `kava_trap` takes it: its constant's bytes and their
+## count, and no value.
+trap_call_instructions : Context, { low : Low, message : Str } -> List(Wasm.Instruction)
+trap_call_instructions = |context, { low, message }| {
+	bytes = (text_address(context, message) + StringLayout.text_offset).to_i32_wrap()
+	count = message.count_utf8_bytes().to_i32_wrap()
+	[
+		I32Const(bytes),
+		I32Const(count),
+		F64Const(0.0),
+		I32Const(0),
+		I32Const(0),
+		I32Const(0),
+		Call(printing_routine(low.routines, Printing.trap_routine)),
+	]
+}
+
+## The value at a depth of the stack, read from its local, as a double.
+number_read_instructions : Low, U64 -> List(Wasm.Instruction)
+number_read_instructions = |low, depth| {
+	read = read_instructions(low, depth)
+	match item_at(low.stack_entries, depth).kind {
+		Integer => read.append(F64ConvertI64S)
+		_ => read
+	}
+}
+
+## An item read outside its array trapped before it lands, with checked
+## mode's message, where kava found the trap (`Indexed`): an index that
+## isn't whole, is below 0, or isn't below the array's length.
+item_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
+item_guarded = |context, { low, instruction }| {
+	place = match instruction {
+		GetIndex(at) => at
+		_ => return low
+	}
+	found = match context.traps.find_first(|each| each.at == place and each.kind == Indexed) {
+		Ok(trap) => trap
+		Err(_) => return low
+	}
 	size = low.stack_entries.len()
-	if size < 4 {
-		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
+	if size < 2 {
+		return low
 	}
-	under = low.stack_entries.drop_first(size - 4).take_first(2).map(|entry| entry.kind)
-	if under != [MathObject, MathMethod("floor")] {
-		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
+	ready = spill(low)
+	index = number_read_instructions(ready, size - 1)
+	length = read_instructions(ready, size - 2).concat([
+		I32WrapI64,
+		I64Load(Arrays.length_place),
+		F64ConvertI64S,
+	])
+	test = List.join([
+		index,
+		index,
+		[F64Trunc, F64Ne],
+		index,
+		[F64Const(0.0), F64Lt, I32Or],
+		index,
+		length,
+		[F64Ge, I32Or, If(Empty)],
+	])
+	code = test.concat(
+		trap_call_instructions(context, { low: ready, message: found.overflow }),
+	).append(End)
+	{ ..ready, out: ready.out.concat(code) }
+}
+
+## A `%`'s zero divisor trapped before it, with checked mode's message.
+zero_guarded : Context, { low : Low, trap : Try(LoweringBasics.Trap, [NoTrap]) } -> Low
+zero_guarded = |context, { low, trap }| match trap {
+	Ok(found) if found.kind == Remainder and found.zero != "" and !low.stack_entries.is_empty() => {
+		ready = spill(low)
+		top = ready.stack_entries.len() - 1
+		test = number_read_instructions(ready, top).concat([F64Const(0.0), F64Eq, If(Empty)])
+		code = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.zero }),
+		).append(End)
+		{ ..ready, out: ready.out.concat(code) }
 	}
-	taken = operands(low, 2)
-	if taken.kinds != [Integer, Integer] {
-		return Err("`Math.floor(a / b)` of numbers the facts have as integers")
+	_ => low
+}
+
+## An operation's answer past its type's range trapped after it, with
+## checked mode's message: an `i32` from -2^31 to 2^31 - 1, an `i64` within
+## ±(2^53 - 1). A step's answer is its variable's.
+range_guarded : Context,
+{
+	low : Low,
+	trap : Try(LoweringBasics.Trap, [NoTrap]),
+	instruction : Bytecode.Op,
+} -> Low
+range_guarded = |context, { low, trap, instruction }| match trap {
+	Ok(found) if found.overflow != "" => {
+		ready = spill(low)
+		read = match instruction {
+			UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) => [
+				LocalGet(slot),
+				F64ConvertI64S,
+			]
+			UpdateLocal({ slot, .. }) => [LocalGet(slot)]
+			_ if ready.stack_entries.is_empty() => []
+			_ => number_read_instructions(ready, ready.stack_entries.len() - 1)
+		}
+		if read.is_empty() {
+			return low
+		}
+		(lowest, highest) = whole_range(found.scalar)
+		test = List.join([
+			read,
+			[F64Const(lowest), F64Lt],
+			read,
+			[
+				F64Const(highest),
+				F64Gt,
+				I32Or,
+				If(Empty),
+			],
+		])
+		code = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.overflow }),
+		).append(End)
+		{ ..ready, out: ready.out.concat(code) }
 	}
-	dividend = depth_local(low, { depth: size - 2, kind: Integer })
-	divisor = depth_local(low, { depth: size - 1, kind: Integer })
-	code = if signed {
-		[
-			LocalSet(divisor),
-			LocalTee(dividend),
-			I64Const(1),
-			LocalGet(divisor),
-			I64Sub,
-			I64Const(0),
-			LocalGet(dividend),
-			I64Const(0),
-			I64LtS,
-			Select,
-			I64Add,
-			LocalGet(divisor),
-			I64DivS,
-		]
+	_ => low
+}
+
+## An integer type's range, as doubles.
+whole_range : [Whole32, Whole64] -> (F64, F64)
+whole_range = |scalar|
+	if scalar == Whole32 {
+		(-2147483648.0, 2147483647.0)
 	} else {
-		[I64DivS]
+		(-9007199254740991.0, 9007199254740991.0)
 	}
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
-	Ok(push(rest, { kind: Integer, instructions: code }))
+
+## The program's texts with each trap's messages after them, once.
+with_trap_texts : List(Str), List(LoweringBasics.Trap) -> List(Str)
+with_trap_texts = |texts, traps| {
+	var $texts = texts
+	for trap in traps {
+		for message in [trap.overflow, trap.zero, trap.before, trap.after] {
+			if message != "" and !$texts.contains(message) {
+				$texts = $texts.append(message)
+			}
+		}
+	}
+	$texts
+}
+
+## A trap's messages join the program's texts once each, a blank one never.
+expect {
+	trap = {
+		at: { line: 1, column: 1 },
+		scalar: Whole32,
+		kind: Divided,
+		overflow: "o",
+		zero: "z",
+		before: "",
+		after: "",
+	}
+	with_trap_texts(["z"], [trap, trap]) == ["z", "o"]
+}
+
+## Whether kava's types prove the answer of the operation at `place` an
+## `i32` or an `i64` (KavaTyping.Proved's `expressions`).
+is_whole_answer : Context, Ast.Where -> Bool
+is_whole_answer = |context, place| match context.operations.get({ node: Binary, at: place }) {
+	Ok(Whole32) | Ok(Whole64) => True
+	_ => False
+}
+
+## Whether an operator compares its two values.
+is_comparison : Ast.BinaryOperator -> Bool
+is_comparison = |operator| match operator {
+	Less | LessOrEqual | Greater | GreaterOrEqual | StrictEqual | StrictNotEqual => True
+	_ => False
 }
 
 ## How many values on top of the stack an instruction takes, or `All`
@@ -3103,30 +3411,25 @@ operand_count = |instruction| match instruction {
 	_ => All
 }
 
-## Whether the facts have an `Integer` on top of a stack of `size` values
-## arriving at the next place.
-integer_on_top : List(Bool), U64 -> Bool
-integer_on_top = |
-	arriving_integers,
-	size,
-| size > 0 and arriving_integers.len() == size and arriving_integers.get(size - 1) == Ok(True)
-
-## One instruction lowered onto the run, `arriving_integers` the facts' `Integer`s
-## as the next place is reached (`instruction_lowered`).
+## One instruction lowered onto the run (`instruction_lowered`).
 instruction_made : Context,
 {
 	at : U64,
 	instruction : Bytecode.Op,
 	low : Low,
-	arriving_integers : List(Bool),
 } -> Try(Low, Str)
-instruction_made = |context, { at, instruction, low, arriving_integers }| match instruction {
+instruction_made = |context, { at, instruction, low }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
 	PushText(text) => Ok(
 		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
 	)
 	GetProperty(name, _) =>
 		match low.stack_entries.last() {
+			# `Math.PI`, the double nearest pi; `Math` itself has no value.
+			Ok({ kind: MathObject, .. }) if name == "PI" => {
+				taken = operands(low, 1)
+				Ok(push(taken.low, { kind: Number, instructions: [F64Const(3.141592653589793)] }))
+			}
 			Ok({ kind: Text, .. }) if name == "length" => {
 				taken = operands(low, 1)
 				length = Call(low.routines + Strings.length_routine)
@@ -3274,14 +3577,7 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		top = number_at(low, low.stack_entries.len() - 1)
 		unary_lowered(top, { said: "~", instructions: code })
 	}
-	Binary(operator, _) =>
-		match floored_at(context, at) {
-			Floored(signed) => floor_quotient_lowered(low, signed)
-			Unfloored => {
-				integer = integer_on_top(arriving_integers, low.stack_entries.len() - 1)
-				binary_lowered(low, { operator, integer })
-			}
-		}
+	Binary(operator, _) => binary_lowered(low, operator)
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -3292,7 +3588,10 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		}
 	Call({ count, .. }) =>
 		match low.stack_entries.get(low.stack_entries.len() - 1 - count) {
-			Ok({ kind: Conversion(name), .. }) => conversion_called(low, { name, count })
+			Ok({ kind: Conversion({ name, at: named }), .. }) => conversion_called(
+				context,
+				{ low, name, count, at: named },
+			)
 			_ => call_declaration(context, { low, count })
 		}
 	Return =>
@@ -3345,7 +3644,7 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(count) => array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
-	GetIndex(_) => item_read(context, low)
+	GetIndex(place) => item_read(context, { low, at: place })
 	SetIndex(_) => item_put(context, { low, place: AtIndex })
 	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
@@ -3362,8 +3661,8 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	CallIndexed(_) => Err("a method call by a computed key")
 	EnterTry(_) | LeaveTry | Rethrow => Err("a `try`")
 	Throw(_) => Err("a `throw`")
-	MissingName({ name, .. }) if conversion_names.contains(name) => Ok(
-		push(low, { kind: Conversion(name), instructions: [] }),
+	MissingName({ name, at: named }) if conversion_names.contains(name) => Ok(
+		push(low, { kind: Conversion({ name, at: named }), instructions: [] }),
 	)
 	MissingName({ name, .. }) => Err("the name `${name}`, declared nowhere")
 	ThrowUnready({ name, .. }) => Err("the variable `${name}` read before its declaration")
@@ -3398,13 +3697,20 @@ conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
 
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
-## the value, trapping (`unreachable`) when it is not whole or not in the
-## type's range, as checked mode's `toI32` and `toI64` throw; `divTrunc(a,
-## b)` `Math.trunc(a / b)`, trapping on a zero divisor and on a quotient
-## past i64's range. The conversion's name under the arguments has no
-## value, so it leaves the stack with them.
-conversion_called : Low, { name : Str, count : U64 } -> Try(Low, Str)
-conversion_called = |low, { name, count }| {
+## the value, tested whole and in the type's range where kava found a trap
+## (`toI64` of an `i32` has none), and `divTrunc(a, b)` `Math.trunc(a / b)`,
+## its zero divisor tested before and its quotient's range after, by the
+## trap's type. Each failing test is checked mode's throw (`kava_trap`, a
+## conversion's message with its value). The conversion's name under the
+## arguments has no value, so it leaves the stack with them.
+conversion_called : Context,
+{
+	low : Low,
+	name : Str,
+	count : U64,
+	at : Ast.Where,
+} -> Try(Low, Str)
+conversion_called = |context, { low, name, count, at }| {
 	wanted = if name == "divTrunc" {
 		2
 	} else {
@@ -3419,38 +3725,53 @@ conversion_called = |low, { name, count }| {
 	}
 	value = low.frame
 	divisor = low.frame + 1
-	trap = |test| test.concat([If(Empty), Unreachable, End])
-	whole = |low_limit, high_limit|
-		trap([
+	found = context.traps.find_first(
+		|each| each.at == at and (each.kind == Converted or each.kind == Divided),
+	)
+	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
+	outside = |scalar| {
+		(lowest, highest) = whole_range(scalar)
+		[
 			LocalGet(value),
 			LocalGet(value),
 			F64Trunc,
 			F64Ne,
 			LocalGet(value),
-			F64Const(low_limit),
+			F64Const(lowest),
 			F64Lt,
 			I32Or,
 			LocalGet(value),
-			F64Const(high_limit),
+			F64Const(highest),
 			F64Gt,
 			I32Or,
-		])
-	code = match name {
-		"toNumber" => []
-		"toI32" => List.join([
-			[LocalSet(value)],
-			whole(-2147483648.0, 2147483647.0),
-			[LocalGet(value)],
-		])
-		"toI64" => List.join([
-			[LocalSet(value)],
-			whole(-9007199254740991.0, 9007199254740991.0),
-			[LocalGet(value)],
-		])
-		_ =>
+		]
+	}
+	code = match (name, found) {
+		("toI32", Ok(trap)) | ("toI64", Ok(trap)) => {
+			before = (text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
+			after = (text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
+			call = [
+				I32Const(before),
+				I32Const(trap.before.count_utf8_bytes().to_i32_wrap()),
+				LocalGet(value),
+				I32Const(1),
+				I32Const(after),
+				I32Const(trap.after.count_utf8_bytes().to_i32_wrap()),
+				Call(printing_routine(low.routines, Printing.trap_routine)),
+			]
+			List.join([
+				[LocalSet(value)],
+				guard(outside(trap.scalar), call),
+				[LocalGet(value)],
+			])
+		}
+		("divTrunc", Ok(trap)) =>
 			List.join([
 				[LocalSet(divisor), LocalSet(value)],
-				trap([LocalGet(divisor), F64Const(0.0), F64Eq]),
+				guard(
+					[LocalGet(divisor), F64Const(0.0), F64Eq],
+					trap_call_instructions(context, { low, message: trap.zero }),
+				),
 				[
 					LocalGet(value),
 					LocalGet(divisor),
@@ -3458,9 +3779,14 @@ conversion_called = |low, { name, count }| {
 					F64Trunc,
 					LocalSet(value),
 				],
-				whole(-9007199254740991.0, 9007199254740991.0),
+				guard(
+					outside(trap.scalar),
+					trap_call_instructions(context, { low, message: trap.overflow }),
+				),
 				[LocalGet(value)],
 			])
+		("divTrunc", Err(_)) => return Err("`divTrunc` with no trap found")
+		_ => []
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
 	Ok(push(rest, { kind: Number, instructions: code }))
@@ -3720,14 +4046,32 @@ array_routine = |low, chosen| {
 }
 
 ## `a[i]` of the array and index on top: the item as its kind's wasm value.
-item_read : Context, Low -> Try(Low, Str)
-item_read = |context, low| {
+## Where kava found the read's trap, `item_guarded` has already tested the
+## index against the array, so the item is loaded in line, with no routine's
+## second test.
+item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
+item_read = |context, { low, at }| {
 	taken = operands(low, 2)
+	guarded = context.traps.any(|each| each.at == at and each.kind == Indexed)
 	match taken.kinds {
 		[Array(items), Number] => {
 			kind = item_kind(context, items)?
-			read = array_routine(low, { mark: items, number: Arrays.item_routine })
-			code = [read].concat(Arrays.unboxed_instructions(items))
+			# Every item is 8 bytes.
+			code = if guarded {
+				[
+					LocalSet(low.frame),
+					I32WrapI64,
+					I32Load(Arrays.items_place),
+					LocalGet(low.frame),
+					I32TruncF64U,
+					I32Const(3),
+					I32Shl,
+					I32Add,
+				].concat(Arrays.item_load_instructions(items))
+			} else {
+				read = array_routine(low, { mark: items, number: Arrays.item_routine })
+				[read].concat(Arrays.unboxed_instructions(items))
+			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
 		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
@@ -3789,7 +4133,7 @@ math_lowered = |low, { name, count }| {
 			return Err("`Math.${name}` of ${kind_said(kind)}")
 		}
 	}
-	code = Math.instructions(name, count)?
+	code = Math.instructions(name, { count, scratch: low.frame })?
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
 	Ok(push(rest, { kind: Number, instructions: code }))
 }
@@ -4322,14 +4666,14 @@ expect {
 	Lower.refusal_text(src) == "compiled"
 }
 
-## A program has the runtime's 29 routines after its codes (the strings'
-## 8, the arrays' 8, the objects' 2 and the printing's 11), a memory
+## A program has the runtime's 30 routines after its codes (the strings'
+## 8, the arrays' 8, the objects' 2 and the printing's 12), a memory
 ## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 31 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -4394,60 +4738,23 @@ expect {
 	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
-## A parameter every call passes an `Integer` is an `i64` (js-x86's facts
-## settle it at one), and its function's `Math.floor(bits / place)` is one
-## `i64.div_s`, the dividend never below 0 there; a dividend that may be is
-## moved by `1 - b` through a `select` first, so it rounds down.
+## `Math.floor(a / b)` is a double's `f64.div` and `f64.floor` always, so
+## `Infinity`, NaN and -0 are a double's: kava's types make no integer `/`,
+## and an integer's floored division is `divTrunc`'s.
 expect {
-	src = [
-		"function digit(bits, place) { return Math.floor(bits / place) % 4; }",
-		"let s = 0;",
-		"for (let b = 0; b < 64; b++) s = s + digit(b, 4);",
-		"for (let i = 0; i < 18; i++) s = s + Math.floor((i - 9) / 2);",
-		"console.log(s);",
-	]
-	made = Lower.module_of(Str.join_with(src, " ")) ?? crash "a module"
-	digit = made.functions.first() ?? crash "a function"
-	main = made.functions.get(1) ?? crash "the program's code"
-	integers = match made.types.get(digit.type_index) {
-		Ok({ parameters: [I64, I64], .. }) => True
-		_ => False
-	}
-	integers and division_counts(digit) == (1, 0) and division_counts(main) == (1, 1)
-}
-
-## A function's `i64.div_s`es and `select`s, and its `f64.floor`s, for the
-## expects.
-division_counts : Wasm.Function -> (U64, U64)
-division_counts = |function|
-	function.instructions.fold(
-		(0, 0),
-		|(divides, selects), each|
-			match each {
-				I64DivS => (divides + 1, selects)
-				Select => (divides, selects + 1)
-				_ => (divides, selects)
-			},
-	)
-
-floor_count : Wasm.Function -> U64
-floor_count = |function|
-	function.instructions.fold(
-		0,
-		|floors, each|
-			match each {
-				F64Floor => floors + 1
-				_ => floors
-			},
-	)
-
-## `Math.floor(a / b)` of a divisor that may be 0 stays a double's division
-## and `f64.floor`: the facts fuse no such pair.
-expect {
-	src = "let s = 0; for (let d = -2; d < 3; d++) s = s + Math.floor(5 / d); console.log(s);"
+	src = "let s = 0; for (let d = -2; d < 3; d++) s = s + Math.floor((d - 9) / d); console.log(s);"
 	made = Lower.module_of(src) ?? crash "a module"
 	main = made.functions.first() ?? crash "a function"
-	(floor_count(main), division_counts(main)) == (1, (0, 0))
+	counts = main.instructions.fold(
+		(0, 0),
+		|(floors, divides), each|
+			match each {
+				F64Floor => (floors + 1, divides)
+				I64DivS => (floors, divides + 1)
+				_ => (floors, divides)
+			},
+	)
+	counts == (1, 0)
 }
 
 ## `undefined` held in a variable, here a declaration's with no value, is
@@ -4509,9 +4816,9 @@ expect {
 	said.starts_with("refused: a variable holding a number and a boolean (code 0, ")
 }
 
-## The module for `console.log(-0)`: WASI's one import, main as function 1,
-## its body the constant, its negation set into depth 2's local and read
-## back for the runtime's print_number, function 2 + 18 + 1; one memory, and the
+## The module for `console.log(-0)`: WASI's two imports, main as function
+## 2, its body the constant, its negation set into depth 2's local and read
+## back for the runtime's print_number, function 3 + 18 + 1; one memory, and the
 ## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -4521,7 +4828,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(21),
+		Call(22),
 		Return,
 	]
 	held = {
@@ -4529,7 +4836,7 @@ expect {
 		functions: [{ ..main, instructions: wanted }].concat(made.functions.drop_first(1)),
 	}
 	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
-	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (1, 1, 1)
+	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (2, 1, 1)
 }
 
 ## The codes of a program's module that call the objects' `new` routine:
@@ -4542,7 +4849,18 @@ allocating_codes = |src| {
 		program,
 		LoweringBasics.unannotated,
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
-	made = program_module(analysis, []) ?? crash "Lower.allocating_codes: a module"
+	top_scope = scope_size(tree)
+	made = program_module(
+		analysis,
+		{
+			code_types: [],
+			whole_locals: [],
+			traps: [],
+			operations: Dict.empty(),
+			exports: [],
+			top_scope,
+		},
+	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine

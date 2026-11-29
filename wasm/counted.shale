@@ -17,20 +17,25 @@
 -- measured, not worked out by hand: PRINTED(n) is the count of the program
 -- `console.log(n);` less its main's own PRINT_MAIN instructions (f64.const
 -- n, local.set, local.get, call, return; Lower.roc's `console.log(-0)`
--- expect holds that shape), so the loop's own 18 + 15 n stays a hand count
+-- expect holds that shape), so the loop's own 18 + 25 n stays a hand count
 -- and is held exactly beside the printing.
 --
 -- LOOP is typed KavaScript, `i` an i32, since js-to-wasm compiles only
--- typed KavaScript (Steve, 2026-11-29). The count, by hand. js-x86's
--- facts keep an Integer in `i`, so its local
--- is an i64 (wasm/roc/Kinds.roc), and js-to-wasm lowers LOOP's main to
--- (wasm/roc/Lower.roc)
+-- typed KavaScript (Steve, 2026-11-29). The count, by hand. `i`'s type
+-- makes its local an i64 (wasm/roc/Lower.roc's `whole_locals_of`), and its
+-- `i++` traps past 2^31 - 1 as checked mode's does (Lower.roc's
+-- `range_guarded`), so js-to-wasm lowers LOOP's main to
 --
 --   i64.const 0, local.set 0, loop                                  entry, 3
 --   local.get 0, i64.const n, i64.lt_s, local.set 4, local.get 4,
 --     i32.eqz, i32.eqz, if                                          test, 8
 --   local.get 0, local.get 0, i64.const 1, i64.add, local.set 0,
---     drop, br 1                                                    step, 7
+--     local.set 22 (the old value set aside, not dropped),
+--     local.get 0, f64.convert_i64_s, f64.const -2^31, f64.lt,
+--     local.get 0, f64.convert_i64_s, f64.const 2^31 - 1, f64.gt,
+--     i32.or, if                                                    step, 16
+--   (the trap's call, which a loop in range never runs), end
+--   br 1                                                       after it, 1
 --   end                                                    the if's end, 1
 --   end                                                  the loop's end, 1
 --   local.get 0, f64.convert_i64_s, local.set 7, local.get 7,
@@ -39,21 +44,21 @@
 -- and Counter's blocks start after the `loop`, the `if`, the `br` and each
 -- `end`. The test runs n + 1 times and the step n times; the `if`'s `end`
 -- follows the `br`, so nothing reaches it, and a false test lands after it,
--- at the loop's `end`. So n trips run 3 + 8 (n + 1) + 7 n + 1 + 6, that is
--- 18 + 15 n. (It was 17 + 15 n with `i` a double: the Integer's loop is as
--- long, and console.log takes a double, one conversion at the exit.) At 0
--- trips js-x86 demotes `i` (its facts' `demoted`: the loop never runs), so
--- `i` is a double, the exit has no conversion and the count is 17 + 15 n
--- (`once`). These constants are the lowering's code for this loop: a change
--- to Lower.roc that changes that code changes them, and is worked out again
--- here by hand.
+-- at the loop's `end`; the trap's `if` is false in range, so its body and
+-- `end` are passed over and the `br` after them runs. So n trips run 3 +
+-- 8 (n + 1) + 17 n + 1 + 6, that is 18 + 25 n. (It was 18 + 15 n before
+-- the trap: the range test is 10 a step.) At 0 trips too: `i`'s `<` is
+-- an `i64`'s by its type, whatever js-x86's facts say of a loop that never
+-- runs. These constants are the lowering's code for this loop: a change
+-- to Lower.roc that changes that code changes them, and is worked out
+-- again here by hand.
 --
 -- The last line is `wasm/counted: ...`, or a stop naming what differed.
 
 const WHO = "wasm/counted.shale"
 const LOOP = "let i: i32 = 0; while (i < TRIPS) { i++; } console.log(i);"
 const ONCE = 18
-const PER_TRIP = 15
+const PER_TRIP = 25
 const PRINT_MAIN = 5
 const TRIPS = {0, 1, 10, 1000}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
@@ -73,12 +78,6 @@ function module_written(exe, src, mode, path)
   if stat(path).size ~= (#spaced + 1) // 3 then fail(WHO .. ": the hex made " .. stat(path).size .. " bytes") end
 end
 
--- The count outside the loop's trips: ONCE, or one less at 0 trips, where
--- `i` is a double (above).
-function once(trips)
-  if trips == 0 then return ONCE - 1 end
-  return ONCE
-end
 
 -- What the module at `path` printed under the host, its exit 0 held.
 function hosted(path)
@@ -108,9 +107,9 @@ function main()
     module_written(exe, src, "counted", path)
     local out = hosted(path)
     local printing = printed_cost(exe, dir, trips)
-    local wanted = once(trips) + PER_TRIP * trips + printing
+    local wanted = ONCE + PER_TRIP * trips + printing
     local expected = trips .. "\ncounted: " .. wanted .. "\n"
-    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. once(trips) .. " + " .. PER_TRIP .. " a trip + " .. printing .. " printing)") end
+    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. ONCE .. " + " .. PER_TRIP .. " a trip + " .. printing .. " printing)") end
     if hosted(path) ~= out then fail(WHO .. ": two runs of a loop of " .. trips .. " trips counted differently") end
     push(said, trips .. ": " .. wanted .. ", " .. printing .. " of them printing")
     yield()

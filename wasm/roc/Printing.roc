@@ -1,6 +1,7 @@
 ## This module is the runtime's printing through WASI, and the one list of
 ## the runtime's routines a module gets. Every module imports
-## `wasi_snapshot_preview1.fd_write` alone and writes console.log's line to
+## `wasi_snapshot_preview1.fd_write` and `proc_exit` alone (a trap's exit,
+## `trap_routine`) and writes console.log's line to
 ## file 1 itself, numbers by wasm/roc/NumberText.roc, strings from their
 ## bytes, so a module runs under any WASI host (wasmtime, node's `node:wasi`)
 ## with nothing of ours beside it.
@@ -22,10 +23,10 @@
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
 ## program: Strings.roc's eight, Arrays.roc's eight, Objects.roc's two, then
-## this module's eleven,
+## this module's twelve,
 ## writing all of a text, printing a number last or before another, the
-## remainder (wasm/roc/Remainder.roc), NumberText's five, and printing a
-## boolean last or before another. **A module
+## remainder (wasm/roc/Remainder.roc), NumberText's five, printing a
+## boolean last or before another, and the trap routine (`trap_routine`). **A module
 ## carries only what its codes can call**: once the codes are lowered,
 ## their calls are read, and a routine no path can reach is unreachable,
 ## its type kept and its body the one instruction `unreachable`, so the
@@ -73,6 +74,15 @@ Printing :: [].{
 	write_boolean_routine : U64
 	write_boolean_routine = 10
 
+	## The trap routine, of six parameters (a text's address and count, a
+	## value, whether the value is given, and a second text's address and
+	## count): a trap of kava's checked mode, its message to file 2 as checked
+	## mode throws it (the text, then the value's text and the second text
+	## where the value is given, a conversion's), a newline, and
+	## `proc_exit(1)`.
+	trap_routine : U64
+	trap_routine = 11
+
 	## Where this module's routines start, counted from the strings' first.
 	first_offset : U64
 	first_offset = Strings.routines_count + Arrays.routines_count + Objects.routines_count
@@ -87,6 +97,19 @@ Printing :: [].{
 		module_name: "wasi_snapshot_preview1",
 		name: "fd_write",
 		signature: { parameters: [I32, I32, I32, I32], results: [I32] },
+	}
+
+	## The second import every module has, function 1: the exit a trap of
+	## kava's ends the run with, 1 as checked mode's uncaught Error's.
+	exit_import : {
+		module_name : Str,
+		name : Str,
+		signature : Wasm.FunctionType,
+	}
+	exit_import = {
+		module_name: "wasi_snapshot_preview1",
+		name: "proc_exit",
+		signature: { parameters: [I32], results: [] },
 	}
 
 	## The routines a module gets after its codes, and its area's bytes.
@@ -109,6 +132,8 @@ Printing :: [].{
 		remainder = calls.contains(own + Printing.remainder_routine)
 		booleans = calls.contains(own + Printing.print_boolean_routine)
 			or calls.contains(own + Printing.write_boolean_routine)
+		traps = calls.contains(own + Printing.trap_routine)
+		trap_numbers = numbers or traps
 		strings = Strings.routines({
 			first,
 			heap: 0,
@@ -130,9 +155,16 @@ Printing :: [].{
 			blocks.map(unreachable_routine)
 		}
 		mine = printing.map_with_index(
-			|routine, index| own_kept({ routine, index, numbers, remainder, booleans }),
+			|routine, index| own_kept({
+				routine,
+				index,
+				numbers: trap_numbers,
+				remainder,
+				booleans,
+				traps,
+			}),
 		)
-		area_bytes = if numbers {
+		area_bytes = if trap_numbers {
 			small_area_bytes.concat(NumberText.table_bytes)
 		} else {
 			small_area_bytes
@@ -200,10 +232,22 @@ own_kept : {
 	numbers : Bool,
 	remainder : Bool,
 	booleans : Bool,
+	traps : Bool,
 } -> Strings.Routine
-own_kept = |{ routine, index, numbers, remainder, booleans }| {
+own_kept = |
+	{
+		routine,
+		index,
+		numbers,
+		remainder,
+		booleans,
+		traps,
+	},
+| {
 	wanted = if index == Printing.write_all_routine {
 		True
+	} else if index == Printing.trap_routine {
+		traps
 	} else if index == Printing.remainder_routine {
 		remainder
 	} else if index == Printing.print_boolean_routine or index == Printing.write_boolean_routine {
@@ -253,7 +297,8 @@ own_routines = |{ own, area }| {
 		{
 			signature: { parameters: [I32, I32], results: [] },
 			locals: [I32],
-			instructions: write_all_instructions(area),
+			# `write_all(address, count)`, to file 1.
+			instructions: written_to({ area, file: 1, wrote: 2 }),
 		},
 		number(area + space_offset + 1),
 		number(area + space_offset),
@@ -265,18 +310,68 @@ own_routines = |{ own, area }| {
 		typed(NumberText.high_product, { parameters: [I64, I64], results: [I64] }),
 		boolean(area + space_offset + 1),
 		boolean(area + space_offset),
+		{
+			signature: { parameters: [I32, I32, F64, I32, I32, I32], results: [] },
+			locals: [I32],
+			instructions: trap_instructions({ area, number_text }),
+		},
 	]
+}
+
+## The trap routine's body: each text to file 2 by `written_to`'s loop on its
+## parameters 0 and 1 (local 6 the count each write answers), the value's
+## text from `number_text` into the area's buffer and the text after it where
+## parameter 3 is 1, a newline, then `proc_exit(1)` (import 1).
+trap_instructions : { area : U64, number_text : U64 } -> List(Wasm.Instruction)
+trap_instructions = |{ area, number_text }| {
+	buffer = I32Const((area + buffer_offset).to_i32_wrap())
+	written = written_to({ area, file: 2, wrote: 6 })
+	List.join([
+		written,
+		[
+			LocalGet(3),
+			If(Empty),
+			buffer,
+			LocalGet(2),
+			buffer,
+			Call(number_text),
+			LocalSet(1),
+			LocalSet(0),
+		],
+		written,
+		[
+			LocalGet(4),
+			LocalSet(0),
+			LocalGet(5),
+			LocalSet(1),
+		],
+		written,
+		[End],
+		[
+			I32Const((area + space_offset + 1).to_i32_wrap()),
+			LocalSet(0),
+			I32Const(1),
+			LocalSet(1),
+		],
+		written,
+		[I32Const(1), Call(1), Unreachable],
+	])
 }
 
 word_place : Wasm.MemoryArgument
 word_place = { align: 2, offset: 0 }
 
-## `write_all(address, count)`.
-write_all_instructions : U64 -> List(Wasm.Instruction)
-write_all_instructions = |area| {
+## The bytes at local 0, local 1's count of them, to `file`, fd_write again
+## for what a short write left, trapping on an error; `wrote` the local the
+## count each write answers goes in.
+written_to : {
+	area : U64,
+	file : I32,
+	wrote : U64,
+} -> List(Wasm.Instruction)
+written_to = |{ area, file, wrote }| {
 	address = 0
 	count = 1
-	wrote = 2
 	iovec = I32Const(area.to_i32_wrap())
 	written = I32Const((area + written_offset).to_i32_wrap())
 	[
@@ -293,7 +388,7 @@ write_all_instructions = |area| {
 			I32Store(word_place),
 		])
 		.concat([
-			I32Const(1),
+			I32Const(file),
 			iovec,
 			I32Const(1),
 			written,
