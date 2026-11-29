@@ -2,6 +2,7 @@
 # program itself: `KavaProgram.read` gives the subset's tree of its text
 # with the additions blanked out and what the ownership rules found on it
 # (KavaOwnership's `Found`: each owned append's place), so the compiler
-# carries the program's facts into its lowering. The modules these import
-# are the package's too, unexposed.
+# carries the program's facts into its lowering, the types the type rules
+# proved among them (`KavaTyping.Proved`, in `KavaTypes.Shape`). The other
+# modules these import are the package's too, unexposed.
 package [KavaFacts, KavaOwnership, KavaProgram, KavaTypes, KavaTyping] { js: "../../js/roc/main.roc" }
