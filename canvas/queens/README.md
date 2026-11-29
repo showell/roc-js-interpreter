@@ -2,8 +2,8 @@
 
 Eight queens go on a chessboard so that none attacks another, and a
 backtracking search finds every way to do it. The animation shows that search
-move by move, all 92 solutions, and then loops. The loop runs about 5 minutes
-and 47 seconds.
+move by move, all 92 solutions, and then loops. The loop runs about three
+minutes (176 seconds).
 
 The board fills from the bottom row up, one queen a row. A new queen drops onto
 the first square in its row that no queen below it attacks. The row it is
@@ -16,39 +16,43 @@ strap comes up. Then the search backs up. The most recent queen lifts and
 slides along its row to its next safe square. If it has none, it rises off the
 board and fades, and the queen below it tries the same.
 
-At a solution the eight queens glow and a strap counts it, "SOLUTION 7 OF 92".
-The search then carries on from there, as backtracking does: the top queen
-comes off and the queen below it moves on. After the 92nd solution comes a
-final beat, ALL 92, and the queens lift off together before the loop starts
-again.
+## The pace
 
-The first stuck beat comes at 8.5 seconds. The search runs at its opening pace
-through the first four dead ends, about 30 seconds, with a caption that says
-what each move does. Then it speeds up on a smooth ramp to 50 times the
-opening pace, which it reaches at about 94 seconds. A FAST FORWARD badge comes
-up as it speeds up, and the caption fades out. The first solution comes at 96
-seconds. At full speed a move takes a few hundredths of a second, but a stuck
-beat never takes less than 0.15 seconds, so each dead end stays a visible red
-flash. The first solution's beat lasts 3.6 seconds. Each one after it is a
-little shorter, down to 0.75 seconds.
+The search is told in five stretches:
+
+| Stretch | From | What it does |
+|---|---|---|
+| The opening | 0 s | Speed 1, with a caption that says what each move does. The first stuck beat comes at 8.5 s. |
+| The warm-up | 21 s | Speed 1 holds through the first stuck beat in row 8, the top row, at 19.5 s. Then the speed ramps smoothly over 8 seconds to 25 times the opening pace. |
+| The victory lap | 40.4 s | The first solution. The queens glow and hop in a wave, confetti falls, and a strap reads "SOLUTION 1 OF 92". It lasts 6.5 s, longer than any other beat. |
+| The restart | 46.9 s | Back to speed 1, so the search can be seen starting again. The top queen comes off, the next two follow, and the queen in row 5 advances. |
+| The run | 52.3 s | The speed ramps over 24 seconds to 60 times the opening pace. From 16 times, at 67 s, the moves snap: no lifts, slides or fades, and no stuck beats. The queens zip around the board, and each of the other 91 solutions is a green flash of 0.4 s with its strap. |
+
+After the 92nd solution comes a final beat, ALL 92, and the queens lift off
+together before the loop starts again. A FAST FORWARD badge shows while the
+search runs fast, and the caption fades out as it speeds up.
 
 **The strip across the top** spells out the search's state, in the spirit of
 the cells on cook-levin's Nibble and CubeFlip pages. It has one cell a row,
 bottom row first, and each cell holds the column of that row's queen, 1 to 8,
 or `_` for no queen. It grows as queens are placed. On an advance, the digit
 changes in place as the queen sets down, and on a backtrack the cell empties.
-The row being worked on is outlined in blue, the stuck row turns red with a
-×, and a solution turns every cell gold. A counter in the top left gives the
-solutions found, the backtracks (each queen moved on or taken off) and the
-speed.
+The row being worked on is outlined in blue and the stuck row turns red with a
+×. A solution turns every cell gold, or green in the snap. In the snap the
+strip changes with every move, as the board does. A counter in the top left
+gives the solutions found, the backtracks (each queen moved on or taken off)
+and the speed.
 
 **The families.** The 92 solutions fall into 12 families. Within a family,
 each solution is another one turned a quarter, a half or three quarters, or
-mirrored across the middle or a diagonal. The first solution of a family gets
-the strap "a new family, 5 of 12". A later one names the earlier solution it
-copies, for example "the diagonal mirror of #2". Over that solution's beat, the
-earlier solution's queens appear as gold ghosts on their own squares and turn,
-or flip over like a card, until each lands on one of the new queens.
+mirrored across the middle or a diagonal. A solution's strap names its family:
+"a new family, 5 of 12" for the first of one, or the earlier solution it
+copies, such as "three quarter turns of #5". At a slower pace the page shows
+it too. The earlier solution's queens appear as gold ghosts on their own
+squares and turn, or flip over like a card, until each lands on one of the new
+queens. The snap has no time for that, so it drops the ghost. With the
+story's pace every solution after the first falls in the snap, so the ghost
+shows only when the run's ramp is slowed (`run_seconds`).
 
 The code was written by AI coding agents (Claude), with human supervision.
 
@@ -59,22 +63,34 @@ it, and nothing else. Space or a click pauses, which is its only control: the
 page has no hidden options or address parameters.
 
 - `node canvas/queens/check.mjs` runs the core under node and holds what the
-  animation claims. The search finds 92 distinct, valid solutions in standard
-  order, and a brute-force count agrees. Each event takes the board on from
-  the one before. Every queen lands safe, on the first safe square of its row
-  or the next one after its last. A queen comes off only when it has no safe
-  square left. A stuck beat or a solution comes before every backtrack, and a
-  stuck row truly has no safe square. The pace holds, then ramps without a
-  jump to its cap. The stuck and solution beats keep their floors. The 12
-  families are checked, and every family ghost lands on the queens. The strip
-  matches the board at more than 35,000 sampled times. The counters only
-  rise. The polygons are well formed and in painter's order. The frame is
-  deterministic, the loop comes round, and a frame costs well under 16 ms of
-  CPU.
-- `node canvas/queens/shots.mjs OUT_DIR 5.6 9.3 10.9 97.5 109.6 201.55` saves
-  stills from headless Chromium, through `tools/chromium.mjs`. Those times
-  show a placement, the first stuck beat, the first backtrack's slide, the
-  first solution, the first family ghost and a stuck beat at full speed.
+  animation claims:
+  - **The search.** It finds 92 distinct, valid solutions in standard order,
+    and a brute-force count agrees. Each event takes the board on from the one
+    before. Every queen lands safe, on the first safe square of its row or the
+    next one after its last. A queen comes off only when it has no safe square
+    left. A stuck beat or a solution comes before every backtrack, and a stuck
+    row truly has no safe square.
+  - **What the page shows of it.** The page shows every move and drops only
+    stuck beats, in the snap. Before the snap a stuck beat shows before every
+    backtrack and never takes less than 0.15 s.
+  - **The pace, stretch by stretch.** The speed is 1 through row 8's first
+    stuck beat. The ramp to the first solution is smooth, and that solution
+    comes within 45 s. The victory lap is longer than every other beat. After
+    it, the speed is 1 until the top queen has come off and the queen below
+    has advanced. Then the speed rises to its cap and the snap runs to the
+    end. In the snap no queen lifts, slides or fades, and each of the 91
+    solutions is a green flash with no ghost.
+  - **The families.** There are 12, and every family ghost lands on its
+    solution's queens.
+  - **The strip and the counters.** The strip matches the board at more than
+    30,000 sampled times, and the counters only rise.
+  - **The frames.** The polygons are well formed and in painter's order. The
+    frame is deterministic, the loop comes round, and a frame costs well under
+    16 ms of CPU.
+- `node canvas/queens/shots.mjs OUT_DIR 20.3 30 42.6 51.5 90 101.18` saves
+  stills from headless Chromium, through `tools/chromium.mjs`. Those times show
+  row 8's first stuck beat, the warm-up, the victory lap, the restart's
+  advance, the snap and a green flash.
 
 ## The story at the top
 
@@ -83,9 +99,11 @@ The first lines of `queens.js` are `story()`, the knobs to edit by hand:
 - `n`, the board's size.
 - Each beat's length at the opening pace, and the floors the stuck and
   solution beats never go under.
-- The pace: how many dead ends at the opening pace, the length of the ramp in
-  events, and its cap.
-- How fast the solution beats shrink.
+- `pace`, the table of the five stretches: the warm-up's seconds and top
+  speed, the bound on the first solution, the victory lap's length, the run's
+  seconds and cap, the speed at which the snap starts, and the length of a
+  flash.
+- How fast the solution beats shrink outside the snap.
 - The stuck queen's tremble, how high a queen lifts to move, and the speed at
   which the caption fades.
 - The colours. The queens are the Roc logo's purple, 0x612BDE.
@@ -102,20 +120,22 @@ KavaScript and compiled to wasm.
 **The plan.** `search(n, limit)` is the real backtracking search, written to
 record what happens on the board: place, stuck, advance, remove and solution,
 each with the board before and after. `plan()` runs it once and stops at the
-92nd solution. It also works out the families with `families()` and gives each
-event a start, a length and a speed, between an intro beat and the final beat.
-`event_at(t)` finds the event under t by binary search, along with how far
-through it t is.
+92nd solution. It also works out the families with `families()`. Then it
+gives each event a start, a length, a speed and whether it snaps, stretch by
+stretch, between an intro beat and the final beat. It leaves out the stuck
+beats in the snap. `event_at(t)` finds the event under t by binary search,
+along with how far through it t is.
 
 **The board at t.** `board_at(t)` gives each queen's row, column (between two
-while it slides), lift, alpha and scale, plus the columns the strip shows.
+while it slides), lift, alpha and scale, plus the columns the strip shows. In
+the snap, the board is the event's result from its first instant.
 `frame(t, width, height)` draws the board, the marks on the row being decided,
 the stuck row and its rays, the queens with a shadow under a lifted one, the
-glow, and the family ghost. It returns the polygons in the campfire's record
-shape, sorted by layer. `hud(t)` gives the counters, the caption and the strap,
-and `strip(t)` gives the strip's cells. The page prints both in DOM elements,
-so the text is crisp. `driver.js` paints the polygons and writes the board's
-edge letters with the canvas's own text.
+glow, the victory lap's hop and confetti, and the family ghost. It returns the
+polygons in the campfire's record shape, sorted by layer. `hud(t)` gives the
+counters, the caption and the strap, and `strip(t)` gives the strip's cells.
+The page prints both in DOM elements, so the text is crisp. `driver.js` paints
+the polygons and writes the board's edge letters with the canvas's own text.
 
 **The queen** is a crown silhouette: five points, each with a ball on top, a
 band and a base, all flat polygons over a slightly larger dark outline.

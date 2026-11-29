@@ -25,13 +25,21 @@ function story() {
 		// stuck beat stays a visible red flash, and a solution stays long
 		// enough to see the queens glow and the family ghost land.
 		floor: { place: 0.0, advance: 0.0, remove: 0.0, stuck: 0.15, solution: 0.75 },
-		// The pace: speed 1 until the `slow_stucks`-th dead end has been
-		// backed out of, then a smooth ramp (an S-curve on the logarithm of
-		// the speed) over `ramp` events up to `cap` times the opening pace.
-		pace: { slow_stucks: 3, ramp: 150, cap: 50 },
-		// A solution's beat goes by its number, not the speed: the first gets
-		// the whole `beat.solution`, each after it `solution_decay` of the one
-		// before, down to its floor.
+		// The pace, in five stretches. Each ramp is an S-curve on the
+		// logarithm of the speed, over seconds of the page's clock.
+		//   1. Speed 1 through the first stuck beat in the top row.
+		//   2. A ramp over `warm_seconds` up to `warm_to`, held until the
+		//      first solution, which must come by `first_by` seconds.
+		//   3. The first solution: a victory lap of `victory` seconds.
+		//   4. Speed 1 again until the search is plainly under way: the top
+		//      queen comes off and the first advance after it lands.
+		//   5. A ramp over `run_seconds` up to `cap`. From `snap_from` on, the
+		//      moves snap (no lifts, slides or fades), the stuck beats are
+		//      dropped, and a solution is a green flash of `flash` seconds.
+		pace: { warm_seconds: 8, warm_to: 25, first_by: 45, victory: 6.5, run_seconds: 24, cap: 60, snap_from: 16, flash: 0.4 },
+		// A solution's beat, before the snap, goes by its number, not the
+		// speed: the second gets `beat.solution`, each after it
+		// `solution_decay` of the one before, down to its floor.
 		solution_decay: 0.88,
 		// In the stuck beat the queen that locked the board trembles: `shake`
 		// of a square, `shakes` times a second at the opening pace.
@@ -48,7 +56,7 @@ function story() {
 			light: [238, 220, 186], dark: [176, 132, 96], frame: [74, 52, 38],
 			queen: [97, 43, 222], rim: [34, 14, 82], shine: [196, 172, 255],
 			glow: [255, 206, 64], stuck: [214, 40, 40], shade: [40, 24, 16], safe: [60, 170, 90],
-			ghost: [255, 226, 120], bg: [18, 22, 28],
+			ghost: [255, 226, 120], bg: [18, 22, 28], win: [70, 220, 110],
 		},
 	};
 }
@@ -221,30 +229,55 @@ function plan() {
 		if (e.kind === "solution") solutions.push(e.after);
 	}
 	const fam = families(solutions, S.n);
-	// The ramp starts once the `slow_stucks`-th dead end is backed out of:
-	// at the first place after it.
-	let stucks = 0;
-	let ramp_from = found.length;
-	for (let i = 0; i < found.length && ramp_from === found.length; i++) {
-		if (found[i].kind === "stuck") stucks++;
-		if (stucks >= S.pace.slow_stucks && found[i].kind === "place") ramp_from = i;
+	// The stretches' edges: the first stuck beat in the top row, the first
+	// solution, and the first advance after it.
+	let top_stuck = -1;
+	let first_win = -1;
+	let resumed = -1;
+	for (let i = 0; i < found.length; i++) {
+		const k = found[i].kind;
+		if (top_stuck < 0 && k === "stuck" && found[i].row === S.n - 1) top_stuck = i;
+		if (first_win < 0 && k === "solution") first_win = i;
+		if (first_win >= 0 && resumed < 0 && k === "advance") resumed = i;
+	}
+	const pace = S.pace;
+	// When each ramp starts, on the page's clock: set as the loop below
+	// reaches the event after its stretch's edge.
+	let warm_from = 0;
+	let run_from = 0;
+	// The speed of event i, starting at `now`, stretch by stretch.
+	function speed_of(i, now) {
+		if (i <= top_stuck) return 1;
+		if (i < first_win) return Math.pow(pace.warm_to, smooth((now - warm_from) / pace.warm_seconds));
+		if (i <= resumed) return 1;
+		return Math.pow(pace.cap, smooth((now - run_from) / pace.run_seconds));
 	}
 	const events = [];
 	let clock = 0;
-	events.push({ kind: "intro", row: -1, from: -1, to: -1, before: [], after: [], start: 0, dur: S.beat.intro, speed: 1, solutions: 0, backtracks: 0, dead_ends: 0 });
+	events.push({ kind: "intro", row: -1, from: -1, to: -1, before: [], after: [], start: 0, dur: S.beat.intro, speed: 1, snap: false, victory: false, solutions: 0, backtracks: 0, dead_ends: 0 });
 	clock = S.beat.intro;
 	let solved = 0;
 	let backs = 0;
 	let dead = 0;
 	for (let i = 0; i < found.length; i++) {
 		const e = found[i];
-		const speed = i < ramp_from ? 1 : Math.pow(S.pace.cap, smooth((i - ramp_from) / S.pace.ramp));
+		if (i === top_stuck + 1) warm_from = clock;
+		if (i === resumed + 1) run_from = clock;
+		const speed = speed_of(i, clock);
+		const snap = i > resumed && speed >= pace.snap_from;
 		if (e.kind === "solution") solved++;
-		const base = e.kind === "solution" ? S.beat.solution * Math.pow(S.solution_decay, solved - 1) : S.beat[e.kind] / speed;
-		const dur = Math.max(base, S.floor[e.kind]);
 		if (e.kind === "advance" || e.kind === "remove") backs++;
 		if (e.kind === "stuck") dead++;
-		const timed = { kind: e.kind, row: e.row, from: e.from, to: e.to, before: e.before, after: e.after, start: clock, dur: dur, speed: speed, solutions: solved, backtracks: backs, dead_ends: dead };
+		// In the snap the stuck beats are dropped: the board doesn't change
+		// in one, so the next move follows straight on.
+		if (snap && e.kind === "stuck") continue;
+		let dur = Math.max(S.beat[e.kind] / speed, S.floor[e.kind]);
+		if (e.kind === "solution") {
+			if (i === first_win) dur = pace.victory;
+			else if (snap) dur = pace.flash;
+			else dur = Math.max(S.floor.solution, S.beat.solution * Math.pow(S.solution_decay, solved - 2));
+		}
+		const timed = { kind: e.kind, row: e.row, from: e.from, to: e.to, before: e.before, after: e.after, start: clock, dur: dur, speed: speed, snap: snap, victory: i === first_win, solutions: solved, backtracks: backs, dead_ends: dead };
 		if (e.kind === "solution") {
 			const f = fam[solved - 1];
 			timed.number = solved;
@@ -259,9 +292,9 @@ function plan() {
 	const last = events[events.length - 1];
 	let family_count = 0;
 	for (const f of fam) family_count = Math.max(family_count, f.family);
-	events.push({ kind: "final", row: -1, from: -1, to: -1, before: last.after, after: [], start: clock, dur: S.beat.final, speed: last.speed, solutions: solved, backtracks: backs, dead_ends: dead });
+	events.push({ kind: "final", row: -1, from: -1, to: -1, before: last.after, after: [], start: clock, dur: S.beat.final, speed: last.speed, snap: false, victory: false, solutions: solved, backtracks: backs, dead_ends: dead });
 	clock += S.beat.final;
-	PLAN = { story: S, events: events, cycle: clock, solutions: solutions, families: fam, family_count: family_count, ramp_from: ramp_from + 1 };
+	PLAN = { story: S, events: events, cycle: clock, solutions: solutions, families: fam, family_count: family_count };
 	return PLAN;
 }
 
@@ -300,6 +333,15 @@ function board_at(t) {
 	const queens = [];
 	const columns = [];
 	for (let r = 0; r < S.n; r++) columns.push(-1);
+	if (e.snap) {
+		// In the snap a move is made the instant its event starts: the
+		// board is the event's `after` throughout.
+		for (let r = 0; r < e.after.length; r++) {
+			queens.push({ row: r, x: e.after[r], lift: 0, alpha: 1, scale: 1, moving: false });
+			columns[r] = e.after[r];
+		}
+		return { at: at, queens: queens, columns: columns };
+	}
 	const before = e.before;
 	for (let r = 0; r < before.length; r++) {
 		if ((e.kind === "advance" || e.kind === "remove") && r === e.row) continue;
@@ -484,7 +526,9 @@ function frame(t, width, height) {
 	const below_focus = focus >= 0 ? e.before.slice(0, focus) : [];
 	const settled_list = [];
 	for (let r = 0; r < n && cols_settled[r] >= 0; r++) settled_list.push(cols_settled[r]);
-	for (let r = settled_list.length; r < n; r++) {
+	// In the snap the marks would only flicker, so there are none.
+	if (e.snap) focus = -1;
+	for (let r = settled_list.length; r < n && !e.snap; r++) {
 		if (r === focus) continue;
 		const hit = attackers(settled_list, r, n);
 		for (let c = 0; c < n; c++) {
@@ -523,12 +567,20 @@ function frame(t, width, height) {
 	// A solution, and the final beat: the queens glow, pulsing.
 	const glowing = e.kind === "solution" || (e.kind === "final" && u < 0.8);
 	const glow = glowing ? 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, u * 1.4)) : 0;
+	// In the snap a solution's glow and flash are green.
+	const glow_colour = e.snap ? C.win : C.glow;
 
 	// The queens: settled ones on their squares, a moving one lifted above
 	// the board with its shadow left below it.
 	for (const q of B.queens) {
 		const x = sx(q.x);
-		const y = sy(q.row);
+		let y = sy(q.row);
+		if (e.victory) {
+			// The victory lap: the queens hop in a wave, bottom row first,
+			// three times over.
+			const phase = u * 3.4 - q.row * 0.06;
+			y -= sq * 0.28 * Math.max(0, Math.sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
+		}
 		let jitter = 0;
 		if (e.kind === "stuck" && q.row === e.row - 1) {
 			// The queen that locked the board trembles.
@@ -538,17 +590,44 @@ function frame(t, width, height) {
 			blob(out, x + sq / 2, y + sq * 0.8, sq * 0.32 * q.scale, sq * 0.09 * q.scale, 12, [0, 0, 0], 0.3 * q.alpha, LAYER_QUEENS, 0);
 			queen(out, x + jitter, y - q.lift * sq, sq, 0.86 * q.scale, q.alpha, LAYER_LIFTED, C);
 		} else {
-			if (glow > 0) blob(out, x + sq / 2, y + sq / 2, sq * 0.55, sq * 0.55, 16, C.glow, 0.5 * glow, LAYER_QUEENS, 1);
+			if (glow > 0) blob(out, x + sq / 2, y + sq / 2, sq * 0.55, sq * 0.55, 16, glow_colour, 0.5 * glow, LAYER_QUEENS, 1);
 			queen(out, x + jitter, y, sq, 0.86 * q.scale, q.alpha, LAYER_QUEENS, C);
 		}
 	}
 
 	// The family ghost: at a solution with an earlier one in its family, the
 	// earlier queens appear and turn or flip onto these.
-	if (e.kind === "solution" && e.earlier_cols !== null) ghost(out, e, u, L, n, C);
-	// The stuck beat's first instant, and a solution's: a flash of the board.
-	if (e.kind === "solution") rect(out, L.left, L.top, L.left + L.side, L.top + L.side, C.glow, 0.25 * (1 - ease(u * 5)), LAYER_FLASH);
+	// The snap drops it: there is no time to read it.
+	if (e.kind === "solution" && e.earlier_cols !== null && !e.snap) ghost(out, e, u, L, n, C);
+	// A solution's first instant: a flash of the board, green in the snap.
+	if (e.kind === "solution") rect(out, L.left, L.top, L.left + L.side, L.top + L.side, glow_colour, (e.snap ? 0.45 : 0.25) * (1 - ease(u * (e.snap ? 2 : 5))), LAYER_FLASH);
+	if (e.victory) confetti(out, u, width, height, C);
 	return by_layer(out);
+}
+
+// A number in [0, 1) from an integer, the same every time (no Math.random).
+function hash01(k) {
+	const s = Math.sin(k * 12.9898 + 78.233) * 43758.5453;
+	return s - Math.floor(s);
+}
+
+// The victory lap's confetti: `CONFETTI` flakes falling from above the
+// screen, each its own colour, drift and spin.
+const CONFETTI = 90;
+function confetti(out, u, width, height, C) {
+	const colours = [C.glow, C.win, C.stuck, C.shine, [255, 255, 255]];
+	const fade = 1 - ease((u - 0.85) / 0.15);
+	for (let k = 0; k < CONFETTI; k++) {
+		const fall = u * (1.1 + 0.6 * hash01(k * 3 + 1)) - 0.35 * hash01(k * 3 + 2);
+		if (fall < 0) continue;
+		const cx = width * hash01(k * 3) + width * 0.04 * Math.sin(6 * fall + k);
+		const cy = -20 + (height + 40) * fall;
+		const size = 5 + 5 * hash01(k * 7);
+		const ang = 9 * fall + k;
+		const ca = Math.cos(ang) * size;
+		const sa = Math.sin(ang) * size * 0.5;
+		emit(out, [cx - ca, cy - sa, cx + sa, cy - ca * 0.3, cx + ca, cy + sa, cx - sa, cy + ca * 0.3], colours[k % colours.length], fade, LAYER_FLASH, 0);
+	}
 }
 
 // The polygons in painter's order: by layer, and within a layer in the
@@ -643,7 +722,9 @@ function hud(t) {
 		let line_text = "";
 		if (e.earlier < 0) line_text = "a new family, " + String(e.family) + " of " + String(P.family_count);
 		else line_text = TURNS[e.turn].name + " #" + String(e.earlier + 1);
-		strap = { title: "SOLUTION " + String(e.number) + " OF 92", line: line_text, alpha: in_out };
+		if (e.victory) line_text = "the first one! family 1 of " + String(P.family_count);
+		// In the snap the strap comes with each flash and fades by the next.
+		strap = { title: "SOLUTION " + String(e.number) + " OF 92", line: line_text, alpha: e.snap ? 1 - 0.7 * u : in_out };
 	}
 	if (e.kind === "final") strap = { title: "ALL 92", line: String(P.family_count) + " families, " + String(e.backtracks) + " backtracks", alpha: in_out };
 	const fast = e.speed >= 2 ? Math.min(1, (e.speed - 2) / 2) : 0;
@@ -675,7 +756,7 @@ function strip(t) {
 		let state = col >= 0 ? "set" : "empty";
 		if ((e.kind === "place" || e.kind === "advance" || e.kind === "remove") && r === e.row) state = "changing";
 		if (e.kind === "stuck" && r === e.row) state = "stuck";
-		if (e.kind === "solution" || (e.kind === "final" && col >= 0)) state = "solved";
+		if (e.kind === "solution" || (e.kind === "final" && col >= 0)) state = e.snap ? "won" : "solved";
 		let text = col >= 0 ? String(col + 1) : "_";
 		if (state === "stuck") text = "×";
 		cells.push({ text: text, state: state });

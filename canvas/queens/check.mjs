@@ -16,7 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope.
 const source = readFileSync(join(here, "queens.js"), "utf8");
-const core = new Function(source + "\nreturn { plan, search, is_safe, first_safe, turn_solution, event_at, board_at, frame, hud, strip, layout, LAYER_GHOST };")();
+const core = new Function(source + "\nreturn { plan, search, is_safe, first_safe, turn_solution, event_at, board_at, frame, hud, strip, layout, ghost, LAYER_GHOST };")();
 
 const W = 960;
 const H = 600;
@@ -80,45 +80,89 @@ for (const e of found) {
 check("every queen is safe where it lands, on the first or next safe square; a queen comes off only with none left", unsafe === 0 && skipped_safe === 0 && removed_with_room === 0,
 	found.filter((e) => e.kind === "place").length + " places, " + found.filter((e) => e.kind === "advance").length + " advances, " + found.filter((e) => e.kind === "remove").length + " removes");
 
-// 4. A stuck beat (or a solution) comes before every backtrack, and a stuck
-// row truly has no safe square.
+// 4. In the search itself a stuck beat (or a solution) comes before every
+// backtrack, and a stuck row truly has no safe square. The page shows every
+// move of it, and drops only stuck beats, in the snap.
+const raw = core.search(N, 92);
 let unannounced = 0, false_stuck = 0;
-for (let i = 0; i < found.length; i++) {
-	const e = found[i];
-	if ((e.kind === "advance" || e.kind === "remove") && i > 0) {
+for (let i = 0; i < raw.length; i++) {
+	const e = raw[i];
+	if (e.kind === "advance" || e.kind === "remove") {
 		let j = i - 1;
-		while (j >= 0 && found[j].kind === "remove") j--;
-		if (j < 0 || (found[j].kind !== "stuck" && found[j].kind !== "solution")) unannounced++;
+		while (j >= 0 && raw[j].kind === "remove") j--;
+		if (j < 0 || (raw[j].kind !== "stuck" && raw[j].kind !== "solution")) unannounced++;
 	}
 	if (e.kind === "stuck" && (e.row >= N || core.first_safe(e.before, e.row, 0, N) !== -1)) false_stuck++;
 }
-const stucks = found.filter((e) => e.kind === "stuck");
-check("a stuck beat (or a solution) comes before every backtrack; a stuck row has no safe square", unannounced === 0 && false_stuck === 0, stucks.length + " stuck beats");
+const snapped = E.filter((e) => e.snap);
+const snap_start = snapped[0];
+const dropped = raw.length - found.length;
+const moves_of = (list) => list.filter((e) => e.kind !== "stuck").map((e) => e.kind + e.row + ":" + e.to).join();
+check("a stuck beat (or a solution) comes before every backtrack in the search; the page shows every move and drops only stuck beats in the snap",
+	unannounced === 0 && false_stuck === 0 && moves_of(raw) === moves_of(found) && found.filter((e) => e.kind === "stuck").every((e) => !e.snap),
+	raw.filter((e) => e.kind === "stuck").length + " stuck beats, " + dropped + " dropped in the snap");
 
-// 5. The stuck beat stays visible at every speed: the first ones last over
-// a second, and none is shorter than its floor.
-const short = stucks.filter((e) => e.dur < S.floor.stuck - 1e-9).length;
-check("the stuck beat lasts over a second at first and never under " + S.floor.stuck + " s", short === 0 && stucks.slice(0, S.pace.slow_stucks).every((e) => e.dur >= 1),
-	"the first " + fmt(stucks[0].dur) + ", the shortest " + Math.min(...stucks.map((e) => e.dur)).toFixed(2) + " s");
-
-// 6. The pace: speed 1 through the first backtracks, then a smooth ramp,
-// never slowing, up to its cap; the loop's whole length is watchable.
-let slower = 0, jump = 0;
-for (let i = 1; i < E.length; i++) {
-	if (E[i].speed < E[i - 1].speed - 1e-12) slower++;
-	if (E[i].speed / E[i - 1].speed > 1.05) jump++;
+// 5. Before the snap a stuck beat shows before every backtrack on the page
+// too, and stays visible: over a second at speed 1, never under its floor.
+let unannounced_shown = 0;
+for (let i = 0; i < found.length && !found[i].snap; i++) {
+	const e = found[i];
+	if (e.kind === "advance" || e.kind === "remove") {
+		let j = i - 1;
+		while (j >= 0 && found[j].kind === "remove") j--;
+		if (j < 0 || (found[j].kind !== "stuck" && found[j].kind !== "solution")) unannounced_shown++;
+	}
 }
-const top = Math.max(...E.map((e) => e.speed));
-const first_fast = E.find((e) => e.speed >= 10);
-check("the pace holds at 1 through " + S.pace.slow_stucks + " dead ends, then ramps smoothly to x" + S.pace.cap, slower === 0 && jump === 0 && stucks.slice(0, S.pace.slow_stucks).every((e) => e.speed === 1) && Math.abs(top - S.pace.cap) < 1e-9,
-	"x10 from " + fmt(first_fast.start) + ", x" + S.pace.cap + " from " + fmt(E.find((e) => e.speed >= S.pace.cap - 1e-9).start));
+const stucks = found.filter((e) => e.kind === "stuck");
+const short = stucks.filter((e) => e.dur < S.floor.stuck - 1e-9).length;
+check("before the snap a stuck beat shows before every backtrack, over a second at speed 1 and never under " + S.floor.stuck + " s",
+	unannounced_shown === 0 && short === 0 && stucks.filter((e) => e.speed === 1).every((e) => e.dur >= 1),
+	stucks.length + " shown, the shortest " + Math.min(...stucks.map((e) => e.dur)).toFixed(2) + " s");
+
+// 6. The pace, stretch by stretch.
+const top_stuck = E.find((e) => e.kind === "stuck" && e.row === N - 1);
+const iTop = E.indexOf(top_stuck);
+const win = E.find((e) => e.kind === "solution");
+const iWin = E.indexOf(win);
+const iResumed = E.findIndex((e, i) => i > iWin && e.kind === "advance");
+// A ramp never slows, and speeds up by at most 2 times a second of the page's clock.
+const smooth_run = (from, to) => {
+	for (let i = from + 1; i <= to; i++) if (E[i].speed < E[i - 1].speed - 1e-12 || E[i].speed / E[i - 1].speed > Math.pow(2, E[i - 1].dur) + 1e-9) return false;
+	return true;
+};
+check("speed 1 through the first stuck beat in row 8, the top row", E.slice(0, iTop + 1).every((e) => e.speed === 1),
+	"row 8's first stuck beat at " + fmt(top_stuck.start));
+const warm_top = Math.max(...E.slice(iTop, iWin).map((e) => e.speed));
+check("then a smooth ramp to x" + S.pace.warm_to + ", and the first solution within " + S.pace.first_by + " s",
+	smooth_run(iTop, iWin - 1) && warm_top > S.pace.warm_to * 0.95 && win.start <= S.pace.first_by,
+	"the first solution at " + fmt(win.start) + ", up to x" + warm_top.toFixed(1));
+const others = E.filter((e) => e !== win && e.kind !== "final" && e.kind !== "intro");
+check("the first solution is a victory lap, longer than every other beat", win.victory && others.every((e) => e.dur < win.dur), fmt(win.dur));
+const after_win = E.slice(iWin + 1, iResumed + 1);
+check("after it, speed 1 until the top queen has come off and the queen below has advanced",
+	after_win.length >= 2 && after_win[0].kind === "remove" && after_win[0].row === N - 1 && after_win.every((e) => e.speed === 1 && !e.snap && e.dur >= S.beat[e.kind] - 1e-9) && E[iResumed].kind === "advance",
+	after_win.map((e) => e.kind + " row " + (e.row + 1)).join(", ") + ", done at " + fmt(E[iResumed].start + E[iResumed].dur));
+const iSnap = E.indexOf(snap_start);
+check("then faster and faster to x" + S.pace.cap + ", snapping from x" + S.pace.snap_from + " to the end",
+	smooth_run(iResumed, E.length - 2) && Math.abs(Math.max(...E.map((e) => e.speed)) - S.pace.cap) < 1e-9 && iSnap > iResumed && E.slice(iSnap, -1).every((e) => e.snap) && E.slice(0, iSnap).every((e) => !e.snap) && snap_start.speed >= S.pace.snap_from,
+	"the snap from " + fmt(snap_start.start) + ", after solution " + snap_start.solutions);
+let moving_in_snap = 0, flash_missing = 0, ghost_in_snap = 0;
+for (const e of snapped) {
+	if (core.board_at(e.start + e.dur * 0.5).queens.some((q) => q.moving || q.lift !== 0 || q.alpha !== 1)) moving_in_snap++;
+	if (e.kind === "solution") {
+		const f = core.frame(e.start + e.dur * 0.1, W, H);
+		const C = S.colours.win;
+		if (!f.some((p) => p.layer === 8 && p.r === C[0] && p.g === C[1] && p.b === C[2])) flash_missing++;
+		if (f.some((p) => p.layer === core.LAYER_GHOST)) ghost_in_snap++;
+	}
+}
+const snap_wins = snapped.filter((e) => e.kind === "solution");
+check("in the snap the queens snap (no lift, slide or fade) and each solution is a green flash with no ghost",
+	moving_in_snap === 0 && flash_missing === 0 && ghost_in_snap === 0 && snap_wins.length === 91 && snap_wins.every((e) => e.dur === S.pace.flash),
+	snapped.length + " events, all " + snap_wins.length + " solutions after the first a green flash");
 let gaps = 0;
 for (let i = 1; i < E.length; i++) if (Math.abs(E[i].start - E[i - 1].start - E[i - 1].dur) > 1e-9) gaps++;
-const sol_beats = E.filter((e) => e.kind === "solution").map((e) => e.dur);
-check("the solution beats shrink by number, the first the longest, none under " + S.floor.solution + " s",
-	sol_beats[0] === S.beat.solution && sol_beats.every((d, i) => d >= S.floor.solution && (i === 0 || d <= sol_beats[i - 1])),
-	"the first " + fmt(sol_beats[0]) + ", the tenth " + fmt(sol_beats[9]) + ", the last " + fmt(sol_beats[91]));
-check("the events tile the loop end to end, and the loop runs 4 to 7 minutes", gaps === 0 && Math.abs(E[E.length - 1].start + E[E.length - 1].dur - P.cycle) < 1e-9 && P.cycle > 240 && P.cycle < 420,
+check("the events tile the loop end to end, and the loop runs 2 to 5 minutes", gaps === 0 && Math.abs(E[E.length - 1].start + E[E.length - 1].dur - P.cycle) < 1e-9 && P.cycle > 120 && P.cycle < 300,
 	"the loop " + fmt(P.cycle) + ", the first stuck beat at " + fmt(stucks[0].start) + ", the first solution at " + fmt(E.find((e) => e.kind === "solution").start));
 
 // 7. The families: twelve, and each later member is an earlier one turned
@@ -130,12 +174,17 @@ const turned_right = P.families.every((f, i) => f.earlier < 0 || core.turn_solut
 check("12 families: eleven of 8 and one of 4, each later member an earlier one turned or mirrored", P.family_count === 12 && counts.join() === "4,8,8,8,8,8,8,8,8,8,8,8" && turned_right);
 
 // 8. The ghost lands: at the end of its turn, each ghost queen is on a
-// queen of the solution.
+// queen of the solution. With the story's pace every solution after the
+// first is in the snap, which drops the ghost, so it is drawn here on its
+// own, for each of the 80 solutions that has one: a slower pace shows it.
 const L = core.layout(W, H, N);
 let ghosts_off = 0, ghosted = 0;
-for (const e of E.filter((x) => x.kind === "solution" && x.earlier >= 0)) {
+const ghostly = E.filter((x) => x.kind === "solution" && x.earlier >= 0);
+for (const e of ghostly) {
 	ghosted++;
-	const f = core.frame(e.start + e.dur * 0.76, W, H).filter((p) => p.layer === core.LAYER_GHOST && p.add === 0);
+	const drawn = [];
+	core.ghost(drawn, e, 0.76, L, N, S.colours);
+	const f = drawn.filter((p) => p.layer === core.LAYER_GHOST && p.add === 0);
 	const spots = f.map((p) => {
 		const xs = p.pts.filter((_, k) => k % 2 === 0), ys = p.pts.filter((_, k) => k % 2 === 1);
 		return [Math.floor(((Math.min(...xs) + Math.max(...xs)) / 2 - L.left) / L.sq), N - 1 - Math.floor(((Math.min(...ys) + Math.max(...ys)) / 2 - L.top) / L.sq)];
