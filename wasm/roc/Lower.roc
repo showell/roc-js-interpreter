@@ -3693,16 +3693,19 @@ unary_lowered = |low, { said, instructions }| {
 
 ## The names kava reserves for its conversions (kava/README.md, "Numbers").
 conversion_names : List(Str)
-conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
+conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
 
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
 ## the value, tested whole and in the type's range where kava found a trap
 ## (`toI64` of an `i32` has none), and `divTrunc(a, b)` `Math.trunc(a / b)`,
 ## its zero divisor tested before and its quotient's range after, by the
-## trap's type. Each failing test is checked mode's throw (`kava_trap`, a
-## conversion's message with its value). The conversion's name under the
-## arguments has no value, so it leaves the stack with them.
+## trap's type (`divFloor(a, b)` the same, floored). `wrapI32(x)` is
+## ToInt32 in doubles: NaN and the infinities 0, else the truncation taken
+## modulo 2^32 (each step exact) and moved below 2^31. Each failing test
+## is checked mode's throw (`kava_trap`, a conversion's message with its
+## value). The conversion's name under the arguments has no value, so it
+## leaves the stack with them.
 conversion_called : Context,
 {
 	low : Low,
@@ -3711,7 +3714,7 @@ conversion_called : Context,
 	at : Ast.Where,
 } -> Try(Low, Str)
 conversion_called = |context, { low, name, count, at }| {
-	wanted = if name == "divTrunc" {
+	wanted = if name == "divTrunc" or name == "divFloor" {
 		2
 	} else {
 		1
@@ -3765,7 +3768,7 @@ conversion_called = |context, { low, name, count, at }| {
 				[LocalGet(value)],
 			])
 		}
-		("divTrunc", Ok(trap)) =>
+		("divTrunc", Ok(trap)) | ("divFloor", Ok(trap)) =>
 			List.join([
 				[LocalSet(divisor), LocalSet(value)],
 				guard(
@@ -3776,7 +3779,11 @@ conversion_called = |context, { low, name, count, at }| {
 					LocalGet(value),
 					LocalGet(divisor),
 					F64Div,
-					F64Trunc,
+					if name == "divFloor" {
+						F64Floor
+					} else {
+						F64Trunc
+					},
 					LocalSet(value),
 				],
 				guard(
@@ -3785,7 +3792,46 @@ conversion_called = |context, { low, name, count, at }| {
 				),
 				[LocalGet(value)],
 			])
-		("divTrunc", Err(_)) => return Err("`divTrunc` with no trap found")
+		("divTrunc", Err(_)) | ("divFloor", Err(_)) => return Err("`${name}` with no trap found")
+		("wrapI32", _) => {
+			span = 4294967296.0
+			List.join([
+				[
+					LocalSet(value),
+					LocalGet(value),
+					LocalGet(value),
+					F64Sub,
+					F64Const(0.0),
+					F64Ne,
+					If(Empty),
+					F64Const(0.0),
+					LocalSet(value),
+					Else,
+					LocalGet(value),
+					F64Trunc,
+					LocalSet(value),
+					LocalGet(value),
+					LocalGet(value),
+					F64Const(span),
+					F64Div,
+					F64Floor,
+					F64Const(span),
+					F64Mul,
+					F64Sub,
+					LocalSet(value),
+				],
+				guard(
+					[LocalGet(value), F64Const(2147483648.0), F64Ge],
+					[
+						LocalGet(value),
+						F64Const(span),
+						F64Sub,
+						LocalSet(value),
+					],
+				),
+				[End, LocalGet(value)],
+			])
+		}
 		_ => []
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }

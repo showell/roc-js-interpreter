@@ -5,41 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Corner Kick</title>
 <style>
-	:root { --bg: #0b1016; --text: #e6eaee; }
-	html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
-	#scene { display: block; width: 100%; height: 100%; }
-	#info { position: fixed; left: 12px; bottom: 10px; opacity: 0.8; pointer-events: none; text-shadow: 0 1px 2px #000; }
-	#goal { position: fixed; left: 3%; right: 0; top: 6%; text-align: left; pointer-events: none; font: italic 900 clamp(22px, 5.2vw, 80px)/1 Impact, "Arial Black", system-ui, sans-serif; letter-spacing: 0.02em; color: #ffd21f; -webkit-text-stroke: 2px #2e1270; text-shadow: 0 4px 0 #2e1270, 0 8px 24px rgba(0,0,0,0.6); white-space: nowrap; overflow: hidden; opacity: 0; }
-	#bug { position: fixed; right: 14px; top: 12px; display: flex; align-items: stretch; pointer-events: none; font: 700 15px/1 system-ui, sans-serif; letter-spacing: 0.04em; box-shadow: 0 2px 8px rgba(0,0,0,0.45); }
-	#bug > span { display: flex; align-items: center; padding: 7px 9px; }
+	/* The picture is drawn at a fixed 960 by 540 (16:9) and scaled to fit the
+	   window, letterboxed and centred, smoothed as video is. The broadcast's
+	   graphics are DOM text over it, crisp at the window's resolution, placed
+	   and sized against the picture's box (container units), so they sit
+	   where a broadcaster's sit and scale with the picture. */
+	:root { --bg: #000; --text: #e6eaee; }
+	html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+	body { display: flex; align-items: center; justify-content: center; }
+	#stage { position: relative; width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; container-type: size; overflow: hidden; }
+	#scene { display: block; width: 100%; height: 100%; image-rendering: auto; }
+	#info { position: absolute; left: 1.3cqw; bottom: 1.1cqw; opacity: 0.8; pointer-events: none; font-size: 1.35cqw; text-shadow: 0 1px 2px #000; }
+	#title { position: absolute; left: 1.3cqw; top: 1.1cqw; opacity: 0.85; pointer-events: none; font-size: 1.35cqw; text-shadow: 0 1px 2px #000; }
+	#goal { position: absolute; left: 3%; right: 0; top: 6%; text-align: left; pointer-events: none; font: italic 900 8.3cqw/1 Impact, "Arial Black", system-ui, sans-serif; letter-spacing: 0.02em; color: #ffd21f; -webkit-text-stroke: 0.2cqw #2e1270; text-shadow: 0 0.4cqw 0 #2e1270, 0 0.8cqw 2.4cqw rgba(0,0,0,0.6); white-space: nowrap; overflow: hidden; opacity: 0; }
+	#bug { position: absolute; right: 3.5%; top: 5%; display: flex; align-items: stretch; pointer-events: none; font: 700 1.6cqw/1 system-ui, sans-serif; letter-spacing: 0.04em; box-shadow: 0 0.2cqw 0.8cqw rgba(0,0,0,0.45); }
+	#bug > span { display: flex; align-items: center; padding: 0.45em 0.6em; }
 	#clock { background: #10161f; color: #f2f4f6; font-variant-numeric: tabular-nums; min-width: 3.6em; justify-content: center; }
-	#added { background: #ffd21f; color: #10161f; padding: 7px 6px; }
+	#added { background: #ffd21f; color: #10161f; }
 	.team { color: #fff; min-width: 2.6em; justify-content: center; }
 	/* ROC: the Roc logo's purple, 0x612BDE (roc-apps/canvas_apps/safari/BirdStills.roc, logo_dark); CPP: red */
 	#home { background: #612bde; }
 	#away { background: #b3121b; }
 	#score { background: #f2f4f6; color: #10161f; font-variant-numeric: tabular-nums; min-width: 2.6em; justify-content: center; }
-	#bug > #replay { display: none; background: #b3121b; color: #fff; gap: 7px; }
-	#replay i { width: 9px; height: 9px; border-radius: 50%; background: #fff; display: inline-block; }
-	#replay small { font-weight: 600; opacity: 0.85; font-size: 11px; }
+	#bug > #replay { display: none; background: #b3121b; color: #fff; gap: 0.45em; }
+	#replay i { width: 0.6em; height: 0.6em; border-radius: 50%; background: #fff; display: inline-block; }
+	#replay small { font-weight: 600; opacity: 0.85; font-size: 0.75em; }
 	#bug.replay #home, #bug.replay #score, #bug.replay #away { display: none; }
 	#bug.replay > #replay { display: flex; }
-	#sting { position: fixed; left: 50%; top: 50%; transform: translate(-4%, -50%); pointer-events: none; font: italic 900 clamp(26px, 6vw, 72px)/1 Impact, "Arial Black", system-ui, sans-serif; letter-spacing: 0.06em; color: #fff; text-shadow: 0 3px 0 #b3121b; opacity: 0; }
-	#strap { position: fixed; left: 4%; bottom: 13%; display: flex; pointer-events: none; font: 700 clamp(13px, 2.2vw, 22px)/1 system-ui, sans-serif; letter-spacing: 0.05em; box-shadow: 0 2px 10px rgba(0,0,0,0.5); opacity: 0; }
+	#sting { position: absolute; left: 50%; top: 50%; transform: translate(-4%, -50%); pointer-events: none; font: italic 900 7.5cqw/1 Impact, "Arial Black", system-ui, sans-serif; letter-spacing: 0.06em; color: #fff; text-shadow: 0 0.3cqw 0 #b3121b; opacity: 0; }
+	#strap { position: absolute; left: 5%; bottom: 11%; display: flex; pointer-events: none; font: 700 2.3cqw/1 system-ui, sans-serif; letter-spacing: 0.05em; box-shadow: 0 0.2cqw 1cqw rgba(0,0,0,0.5); opacity: 0; }
 	#strap span { padding: 0.45em 0.7em; }
 	#strap-title { background: #612bde; color: #fff; }
 	#strap-line { background: rgba(16,22,31,0.92); color: #f2f4f6; font-weight: 600; }
-	#title { position: fixed; left: 12px; top: 10px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
 </style>
 </head>
 <body>
-<canvas id="scene"></canvas>
+<div id="stage">
+<canvas id="scene" width="960" height="540"></canvas>
 <div id="title">A corner kick, headed in. Space or a click pauses.</div>
 <div id="goal"></div>
 <div id="bug"><span id="clock"></span><span id="added"></span><span id="home" class="team"></span><span id="score"></span><span id="away" class="team"></span><span id="replay"><i></i>REPLAY<small></small></span></div>
 <div id="sting">REPLAY</div>
 <div id="strap"><span id="strap-title"></span><span id="strap-line"></span></div>
 <div id="info"></div>
+</div>
+<script src="../campfire/math.js"></script>
 <script src="corner.js"></script>
 <script src="driver.js"></script>
 </body>
