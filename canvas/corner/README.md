@@ -9,7 +9,13 @@ jump as the ball goes over. The scorer checks away, then curves into the
 gap with his marker a step behind. He crouches, jumps and meets the ball
 with his forehead at the top of his jump, and the header goes low toward
 the far post. The keeper dives late, the net bulges, and the red fans in
-the stands jump. The scorer runs off toward the corner flag with his arms
+the stands jump. ROC, the scoring side, wear the Roc logo's purple (0x612BDE, from
+roc-apps/canvas_apps/safari/BirdStills.roc); ZIG wear red. The scorer, red
+hair and beard, is the only man on the pitch with either. His marker is
+beaten, a step behind him and jumping late, so the scorer rises above him
+and meets the ball with his forehead. For half a second after the ball
+goes in nobody moves; then ROC throw their hands up and ZIG put theirs on
+their heads, and only then does the celebration run. The scorer runs off toward the corner flag with his arms
 out, his teammates follow with their fists up, and the defenders stand
 with their hands on their hips. The camera is a broadcast view from high
 behind the corner flag. It eases after the ball, pushes in for the header
@@ -35,7 +41,8 @@ each lingering a moment on the net after the ball goes in and each
 brought in by a stinger: red, gold and navy bands wipe across the
 screen with a spinning ball and the word REPLAY, hiding the cut. In a
 replay a REPLAY badge with the camera's name takes the score's place, and
-the clock runs on beside it. In the first replay the analyst's pen draws
+the clock runs on beside it. In the first replay, once the ball is off his head, a strap gives the
+header's speed, measured from the play at a real pace. The analyst's pen draws
 the scorer's run on the grass as a dashed yellow line, with a yellow ring
 under him and a blue ring under the marker he loses.
 
@@ -56,7 +63,8 @@ control: the page has no hidden options or address parameters.
   invariants: the polygon count stays in range, every number is finite, the
   painter's order holds, the same t gives the same frame, the play loops,
   the ball touches the scorer's head at the header and is in the net at the
-  goal time, and a frame at 960 by 600 takes under 25 ms. It holds the
+  goal time, and a frame at 960 by 600 takes under 25 ms of CPU (CPU, not
+  wall time, so a busy machine doesn't fail it). It holds the
   broadcast's beats too: the line-up in place and facing the fans, no GOAL
   until a second after it, the jog back under way as GOAL grows, the score
   1-1 before the goal and 2-1 a second after, the clock from 91:23 never
@@ -156,6 +164,9 @@ story's aim, and the net catches it and lets it drop.
 - **The crowd and the stadium are stand-ins.** Two stands of concrete
   tiers, a block of colour for each two seats, a back wall and a roof. The
   red fans hop after the goal, and a few of them raise flags.
+- **The disbelief beat** stops the players' own clock: every player is
+  frozen as he was, mid-stride included, while the ball, the net and the
+  crowd go on.
 - **The taker's hands.** Carrying the ball, his hands reach for it as the
   shirt-pull's do, so the ball floats a little in front of his chest.
 - **The light.** Each face gets one flat colour from a sky light, the sun
