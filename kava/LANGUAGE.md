@@ -76,12 +76,14 @@ Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is re
 
 An `i32` result past its range and an `i64` result past ±(2^53 - 1) stop the program, as Roc's arithmetic does. The trap is the operator's defined meaning, so the types are still proved statically. Each `kava/tests/trap-*.kava` shows one kind, after its near miss, and its `.checked.out` gives the message:
 
-    kava: i32 overflow: a + b (trap-add.kava, line 4)
-    kava: i32 remainder by zero: a % b (trap-remainder.kava, line 4)
+    kava: i32 overflow: `+` (trap-add.kava, line 4, column 12)
+    kava: i32 remainder by zero: `%` (trap-remainder.kava, line 4, column 12)
+
+A message names the operator and its line and column, never the operation's text, whose size would grow with the expression (`kava/tests/compile/long_expression.kava`; general policy).
 
 `i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node.
 
-A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3).
+A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), and js-x86's compiled trap does the same (`x86/roc/TypedLowering.roc`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3).
 
 ### 2.5 Where a type goes, and what is proved
 
@@ -261,11 +263,9 @@ Each item below is decided and refused until built. Where today's compiler accep
 
 ### Errors and traps
 
-Built for checked mode (section 2.4). js-x86 still throws a trap as an `Error`, and wasm doesn't read `.kava` yet; on both a trap will end the program as checked mode's does.
+Built for checked mode and js-x86 (section 2.4). wasm doesn't read `.kava` yet; there a trap will end the program as checked mode's does.
 
 Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
-
-A trap's message will name the operator and its line and column. Today it names the operator, the file and the line.
 
 ### Tagged unions
 
@@ -331,4 +331,5 @@ This table is for orientation and is expected to drift: each lane that moves a t
 |---|---|---|
 | node (strip and checked modes) | `.kava` | the oracle: every built rule is enforced before a program is written out; checked mode adds the overflow traps and the ownership poisons |
 | js-x86 | the subset's `.js`, and `.kava` through `js-x86 kava` | the same refusals as kava's own modes; compiles the overflow traps with checked mode's messages; an implicit widening needs nothing, since every number type is a double's bits to it; refuses a class's declared field, `take` and an i32's `Math.abs` trap (a trap on a call) until it compiles them; takes proved kinds for typed parameters, operation results, for-of items and cells declared once, so fewer kind guards (typed locals by slot not yet) |
+| kava itself | a program's text as one argument | reading the program from a file is parked: Roc's default platform, which kava runs on, has no way to read one, so a program is held under Linux's 128 KB limit on one argument |
 | wasm | the subset's `.js` (numbers and strings) | doesn't read `.kava` yet; each program it holds has a typed port in `kava/tests/wasm/`, checked under node by `kava/wasm_ports.shale` |

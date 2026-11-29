@@ -10,7 +10,8 @@
 --     its exit: `<name>.strip.out`, which kava/programs.shale holds to node;
 --     or, for a program whose integers trap (CHECKED), what node printed of
 --     its checked build, `<name>.checked.out`, each trap's line included:
---     compiled code throws what checked mode throws (x86/roc/TypedLowering.roc).
+--     a compiled trap ends the program as checked mode's does, its message
+--     and exit 1 (x86/roc/TypedLowering.roc).
 --     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc).
 --     Each runs with `heapwalk`, every block's header checked at its exit,
 --     so an append past its buffer's room is caught where it lands;

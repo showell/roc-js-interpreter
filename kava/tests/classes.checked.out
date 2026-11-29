@@ -1,4 +1,4 @@
 ada has 105 bob has 40 20
 145
-kava: i64 overflow: this.balance += amount (classes.kava, line 13)
+kava: i64 overflow: `+=` (classes.kava, line 13, column 18)
 [exit 1]
