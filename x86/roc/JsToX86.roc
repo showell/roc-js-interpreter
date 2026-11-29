@@ -1,4 +1,4 @@
-app [main!] { js: "../../js/roc/main.roc" }
+app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
 
 # The JavaScript subset compiled to a static Linux x86-64 executable: the
 # program is parsed and compiled to bytecode by js/roc's own front end, as
@@ -29,8 +29,23 @@ app [main!] { js: "../../js/roc/main.roc" }
 # it made, for x86/buildtime.shale's phase profile (x86/buildrace/PROFILE.md):
 # the time of each phase is the difference of two such runs. The phases are
 # in `stopped_at`.
+#
+#   js-x86 kava "<program>" [<mode>]
+#
+# compiles a KavaScript program (kava/README.md) in any of those modes. It
+# is read by kava's own front end (kava.KavaProgram, a package): the
+# reader's facts, kava's static rules and ownership rules judged, and the
+# subset's tree of its text with the additions blanked out, each byte where
+# it was, which is the tree compiled here. One parser, one tree: the facts
+# the program states are carried forward, never stripped and inferred
+# again. A program kava refuses ends with a line `js-x86: kava: <why> (line
+# <n>, column <n>)` and exit 1. A `.js` program, given without `kava`,
+# compiles as it always has.
+import js.Ast
 import js.Compile
 import js.Parser
+import kava.KavaOwnership
+import kava.KavaProgram
 import Assembly
 import Counter
 import Elf
@@ -44,30 +59,65 @@ import RuntimeCode
 import X86
 
 main! = |arguments| {
-	match (arguments.get(0), arguments.get(1)) {
-		(Ok(src), Err(_)) => write_program!(src, { flip: False })
-		(Ok(src), Ok("guardsflip")) => write_program!(src, { flip: True })
-		(Ok(src), Ok("inlined")) => write_inlined!(src)
-		(Ok(src), Ok("versioned")) => write_versioned!(src)
-		(Ok(src), Ok("labels")) => write_labels!(src)
-		(Ok(src), Ok("posts")) => write_posts!(src)
-		(Ok(src), Ok("counted")) => write_counted!(src)
-		(Ok(src), Ok("countmap")) => write_count_map!(src)
-		(Ok(src), Ok("remarks")) => write_remarks!(src)
-		(Ok(src), Ok("facts")) => write_facts!(src)
+	(src, rest) = match (arguments.get(0), arguments.get(1)) {
+		(Ok("kava"), Ok(text)) => ({ text, dialect: Kava }, arguments.drop_first(2))
+		(Ok(text), _) => ({ text, dialect: Js }, arguments.drop_first(1))
+		_ => return usage!()
+	}
+	match (rest.get(0), rest.get(1)) {
+		(Err(_), _) => write_program!(src, { flip: False })
+		(Ok("guardsflip"), Err(_)) => write_program!(src, { flip: True })
+		(Ok("inlined"), Err(_)) => write_inlined!(src)
+		(Ok("versioned"), Err(_)) => write_versioned!(src)
+		(Ok("labels"), Err(_)) => write_labels!(src)
+		(Ok("posts"), Err(_)) => write_posts!(src)
+		(Ok("counted"), Err(_)) => write_counted!(src)
+		(Ok("countmap"), Err(_)) => write_count_map!(src)
+		(Ok("remarks"), Err(_)) => write_remarks!(src)
+		(Ok("facts"), Err(_)) => write_facts!(src)
+		(Ok(phase), Err(_)) => write_stopped!(src, phase)
+		_ => usage!()
+	}
+}
 
-		(Ok(src), Ok(phase)) => write_stopped!(src, phase)
-		_ => {
-			lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
-			modes = "${lowerings} | counted | countmap | stop=<phase>"
-			echo!("usage: js-x86 \"<program>\" [${modes}]\n")
-			Err(Exit(2))
-		}
+usage! : () => Try({}, [Exit(I8)])
+usage! = || {
+	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
+	modes = "${lowerings} | counted | countmap | stop=<phase>"
+	echo!("usage: js-x86 [kava] \"<program>\" [${modes}]\n")
+	Err(Exit(2))
+}
+
+## A program to compile: its text, and whether it is JavaScript, compiled
+## as it is, or KavaScript, read by kava's front end first.
+Source : { text : Str, dialect : [Js, Kava] }
+
+## A program's tree, and what kava's ownership rules found in it (nothing
+## for JavaScript), or why it has none.
+Read : { tree : Ast.Program, found : KavaOwnership.Found }
+
+## The program read: JavaScript by the subset's parser, KavaScript by
+## kava's front end, whose tree is the same parser's of its text with the
+## additions blanked out.
+read_of : Source -> Try(Read, Str)
+read_of = |{ text, dialect }| {
+	placed = |fault| "${fault.why} (line ${fault.line.to_str()}, column ${fault.column.to_str()})"
+	match dialect {
+		Js =>
+			match Parser.program_of(text, Core) {
+				Ok(tree) => Ok({ tree, found: { moves: [], appends: [] } })
+				Err(fault) => Err(placed(fault))
+			}
+		Kava =>
+			match KavaProgram.read({ file: "program.kava", text, claims: Checked }) {
+				Ok(read) => Ok({ tree: read.tree, found: read.found })
+				Err(fault) => Err("kava: ${placed(fault)}")
+			}
 	}
 }
 
 ## The line `<phase>: <number>` for a compile stopped after `phase`.
-write_stopped! : Str, Str => Try({}, [Exit(I8)])
+write_stopped! : Source, Str => Try({}, [Exit(I8)])
 write_stopped! = |src, phase| {
 	match stopped_at(src, phase) {
 		Ok(number) => {
@@ -90,18 +140,18 @@ write_stopped! = |src, phase| {
 ## and `jumps-again`, `forwarding-again`, `moves-again` and `posts-again`
 ## lower the program and then run that post-pass (or all four, in
 ## Lowering's order) over its statements once more.
-stopped_at : Str, Str -> Try(U64, Str)
+stopped_at : Source, Str -> Try(U64, Str)
 stopped_at = |src, phase| {
 	match phase {
 		"stop=start" => Ok(0)
 		"stop=parse" => {
-			match Parser.program_of(src, Core) {
+			match read_of(src) {
 				Ok(_) => Ok(1)
-				Err(fault) => Err(fault.why)
+				Err(why) => Err(why)
 			}
 		}
 		"stop=compile" => {
-			tree = Parser.program_of(src, Core).map_err(|fault| fault.why)?
+			tree = read_of(src)?.tree
 			program = Compile.program(tree).map_err(|Unsupported(why)| why)?
 			Ok(program.codes.len())
 		}
@@ -147,7 +197,7 @@ code_of = |statements|
 ## each side exit of a versioned loop's fast copy is also taken at every
 ## eighth of its tests the program makes (LoweringBasics.Versions' `flip`),
 ## so the exits run and the program must still print node's lines.
-write_program! : Str, { flip : Bool } => Try({}, [Exit(I8)])
+write_program! : Source, { flip : Bool } => Try({}, [Exit(I8)])
 write_program! = |src, { flip }| {
 	executable = match lowering_of(src, { flip: flip }) {
 		Ok(lowered) => code_of(lowered.statements).map_ok(Elf.executable)
@@ -169,7 +219,7 @@ write_program! = |src, { flip }| {
 ## program that lowers:
 ## how many call sites Inlining put in line, and the instructions their
 ## bodies placed, for x86/programs.shale's held count.
-write_inlined! : Str => Try({}, [Exit(I8)])
+write_inlined! : Source => Try({}, [Exit(I8)])
 write_inlined! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
@@ -188,7 +238,7 @@ write_inlined! = |src| {
 ## The line `versioned: <loops> loops, <instructions> instructions` for a
 ## program that lowers: how many loops Versioning placed twice, and the
 ## instructions their fast copies hold, for x86/programs.shale's held count.
-write_versioned! : Str => Try({}, [Exit(I8)])
+write_versioned! : Source => Try({}, [Exit(I8)])
 write_versioned! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
@@ -207,7 +257,7 @@ write_versioned! = |src| {
 ## The line `posts: beside` for a program whose post-passes took the
 ## runtime's as done when js-x86 was built, or `posts: <why>` naming why
 ## the whole was passed (RuntimePosts), for x86/programs.shale's check.
-write_posts! : Str => Try({}, [Exit(I8)])
+write_posts! : Source => Try({}, [Exit(I8)])
 write_posts! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
@@ -224,7 +274,7 @@ write_posts! = |src| {
 ## The remarks of the program's lowering (Remarks.roc), sorted, a line each
 ## (`Remarks.text_of`), each `count=-`: x86/remarks.shale joins them with
 ## the counter's counts.
-write_remarks! : Str => Try({}, [Exit(I8)])
+write_remarks! : Source => Try({}, [Exit(I8)])
 write_remarks! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
@@ -241,7 +291,7 @@ write_remarks! = |src| {
 ## The analysis of the program's lowering (Facts.roc), a fact a line
 ## (`Facts.text_of`): x86/remarks.shale holds it to the kernels' goldens
 ## beside their remarks.
-write_facts! : Str => Try({}, [Exit(I8)])
+write_facts! : Source => Try({}, [Exit(I8)])
 write_facts! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
@@ -258,7 +308,7 @@ write_facts! = |src| {
 ## A line `<offset> <label>` for each label of the program's code, the
 ## offset in bytes from the code's start (the executable's 0x400078), for
 ## reading the code back with a disassembler (x86/profile.shale).
-write_labels! : Str => Try({}, [Exit(I8)])
+write_labels! : Source => Try({}, [Exit(I8)])
 write_labels! = |src| {
 	laid = match lowering_of(src, { flip: False }) {
 		Ok(lowered) =>
@@ -285,7 +335,7 @@ write_labels! = |src| {
 ## The executable of js-x86's `counted` mode (Counter): the program's code
 ## with a counter at each block's start, which writes `x86.counts` in its
 ## working folder.
-write_counted! : Str => Try({}, [Exit(I8)])
+write_counted! : Source => Try({}, [Exit(I8)])
 write_counted! = |src| {
 	made = match lowering_of(src, { flip: False }) {
 		Ok(lowered) => code_of(Counter.plan(lowered.statements).counted).map_ok(Elf.executable)
@@ -304,7 +354,7 @@ write_counted! = |src| {
 }
 
 ## Counter's map of the program's counters, for x86/cost.shale.
-write_count_map! : Str => Try({}, [Exit(I8)])
+write_count_map! : Source => Try({}, [Exit(I8)])
 write_count_map! = |src| {
 	made = match lowering_of(src, { flip: False }) {
 		Ok(lowered) => Counter.map_text(Counter.plan(lowered.statements))
@@ -323,7 +373,7 @@ write_count_map! = |src| {
 }
 
 ## The executable a program compiles to, or why it doesn't.
-executable_of : Str -> Try(List(U8), Str)
+executable_of : Source -> Try(List(U8), Str)
 executable_of = |src| {
 	lowered = lowering_of(src, { flip: False })?
 	Ok(Elf.executable(code_of(lowered.statements)?))
@@ -331,16 +381,9 @@ executable_of = |src| {
 
 ## A program's lowering, its side exits taken often with `flip`
 ## (`write_program!`), or why it has none.
-lowering_of : Str, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
+lowering_of : Source, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
 lowering_of = |src, { flip }| {
-	tree = match Parser.program_of(src, Core) {
-		Ok(parsed) => parsed
-		Err(fault) => {
-			place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-			return Err("${fault.why} (${place})")
-		}
-	}
-	program = match Compile.program(tree) {
+	program = match Compile.program(read_of(src)?.tree) {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}

@@ -1,0 +1,7 @@
+# KavaScript's front end as a package, for js-x86, which reads a `.kava`
+# program itself: `KavaProgram.read` gives the subset's tree of its text
+# with the additions blanked out and what the ownership rules found on it
+# (KavaOwnership's `Found`: each owned append's place), so the compiler
+# carries the program's facts into its lowering. The modules these import
+# are the package's too, unexposed.
+package [KavaOwnership, KavaProgram] { js: "../../js/roc/main.roc" }
