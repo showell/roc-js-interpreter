@@ -12,7 +12,7 @@
 // bug, GOAL, the straps) stay corner.js's.
 //
 // Where the types made it differ from corner.js:
-// - The shapes are type aliases (V3, Quat, Rgb, Draw, Poly, Cam, Face, ...).
+// - The shapes are type aliases (V3, Quat, Rgb, Draw, Polygon, Cam, Face, ...).
 // - What a player does is a full record built by `kicks`, `heads_it`,
 //   `jumps`, `dives`, `marks` or `nothing`, not an object of the fields he
 //   uses; a path's keys are written as in corner.js and made one flat list.
@@ -115,7 +115,7 @@ type V3 = { x: number, y: number, z: number };
 type Quat = { x: number, y: number, z: number, w: number };
 type Rgb = { r: number, g: number, b: number };
 type Draw = { shape: i32, pos: V3, scale: V3, rot: Quat, tint: Rgb, glow: Rgb, layer: i32 };
-type Poly = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
+type Polygon = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
 type Cam = { eye: V3, forward: V3, right: V3, up: V3, width: number, height: number, focal: number };
 type Face = { pts: V3[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number };
 type Light = { sun: V3 };
@@ -459,7 +459,7 @@ function clip_near(view: V3[]): V3[] {
 
 // A polygon of world points, painted `colour` (linear), into `out`;
 // dropped when it lies behind the eye or off the screen.
-function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i32, layer: i32, out: Poly[]): void {
+function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
 	const view: V3[] = [];
 	let depth: number = 0;
 	const n: number = toNumber(world.length);
@@ -510,7 +510,7 @@ function rotated(x: number, y: number, z: number, q: Quat, at: V3): V3 {
 // A Draw's faces: the backs culled, the rest turned, lit and painted. A
 // normal goes through the scale's inverse, so a squashed sphere's faces
 // still face out.
-function emit_draw(cam: Cam, draw: Draw, light: Light, out: Poly[]): void {
+function emit_draw(cam: Cam, draw: Draw, light: Light, out: Polygon[]): void {
 	const faces: Face[] = mesh_of(draw.shape);
 	const s: V3 = draw.scale;
 	if (s.x === 0 || s.y === 0 || s.z === 0) return;
@@ -578,7 +578,7 @@ function sky_colour_at(down: number): number[] {
 	];
 }
 
-function emit_sky(cam: Cam, out: Poly[]): void {
+function emit_sky(cam: Cam, out: Polygon[]): void {
 	const ahead: V3 = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
 	const far: V3 = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
 	const horizon: number = cam.height / 2 - far.y * cam.focal / far.z;
@@ -608,7 +608,7 @@ function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean
 // merge sort is of the polygons' numbers, by their keys (layer and depth,
 // scalars, read by index), and each polygon is then written at its place by
 // index, as campfire.kava's (wasm-page's d8240ec).
-function painter_sort(polys: Poly[]): Poly[] {
+function painter_sort(polys: Polygon[]): Polygon[] {
 	const layers: i32[] = [];
 	const depths: number[] = [];
 	const order: i64[] = [];
@@ -646,7 +646,7 @@ function painter_sort(polys: Poly[]): Poly[] {
 	const place: i64[] = [];
 	for (let k: i64 = 0; k < n; k++) place.push(0);
 	for (let k: i64 = 0; k < n; k++) place[order[k]] = k;
-	const out: Poly[] = [];
+	const out: Polygon[] = [];
 	for (const p of polys) out.push(p);
 	let at: i64 = 0;
 	for (const p of polys) {
@@ -914,7 +914,7 @@ function stinger_at(S: Play, wall: number): number {
 // ball spins in the middle while it is covered.
 const STING_BANDS: number[] = [196, 22, 30, 255, 198, 28, 12, 22, 50];
 function sting_x(s: number, k: number, width: number): number { return -k + (width + 2 * k) * room_ease(s); }
-function emit_stinger(u: number, width: number, height: number, out: Poly[]): void {
+function emit_stinger(u: number, width: number, height: number, out: Polygon[]): void {
 	const k: number = 0.45 * height;
 	for (let i: i64 = 0; i < 3; i++) {
 		const front: number = sting_x((u - 0.07 * toNumber(i)) / 0.32, k, width);
@@ -949,7 +949,7 @@ function emit_stinger(u: number, width: number, height: number, out: Poly[]): vo
 const PEN_YELLOW: Rgb = rgb(1.0, 0.78, 0.04);
 const PEN_WHITE: Rgb = rgb(0.95, 0.95, 0.95);
 const PEN_RED: Rgb = rgb(1.0, 0.3, 0.25);
-function emit_pen(S: Play, cam: Cam, t: number, out: Poly[]): void {
+function emit_pen(S: Play, cam: Cam, t: number, out: Polygon[]): void {
 	const P: { shot: string, from: number, who: string, lost: string } = S.pen;
 	const ink: number = room_smooth((t - P.from) / 0.3) * (1 - room_smooth((t - S.header_at - 0.15) / 0.35));
 	if (ink <= 0.004) return;
@@ -974,7 +974,7 @@ function emit_pen(S: Play, cam: Cam, t: number, out: Poly[]): void {
 		emit_line(cam, vec3(a.x, 0.03, a.z), vec3(b.x, 0.03, b.z), 2.5, PEN_WHITE, 0.8 * ink, LAYER_SHADOW, out);
 	}
 }
-function pen_ring(cam: Cam, at: V3, radius: number, colour: Rgb, alpha: number, out: Poly[]): void {
+function pen_ring(cam: Cam, at: V3, radius: number, colour: Rgb, alpha: number, out: Polygon[]): void {
 	for (let k: number = 0; k < 20; k++) {
 		const a: number = 2 * Math.PI * k / 20;
 		const b: number = 2 * Math.PI * (k + 1) / 20;
@@ -1713,13 +1713,13 @@ const GRASS_B: Rgb = rgb(0.09, 0.24, 0.055);
 const RUN_OFF: Rgb = rgb(0.065, 0.17, 0.045);
 const CHALK: Rgb = rgb(0.75, 0.75, 0.72);
 
-function flat_quad(cam: Cam, x0: number, z0: number, x1: number, z1: number, y: number, tint: Rgb, layer: i32, out: Poly[]): void {
+function flat_quad(cam: Cam, x0: number, z0: number, x1: number, z1: number, y: number, tint: Rgb, layer: i32, out: Polygon[]): void {
 	const world: V3[] = [vec3(x0, y, z0), vec3(x1, y, z0), vec3(x1, y, z1), vec3(x0, y, z1)];
 	emit_polygon(cam, world, shade(tint, BLACK, UP_AXIS, vec3((x0 + x1) / 2, y, (z0 + z1) / 2), LIGHT, cam.eye), 1, 0, layer, out);
 }
 
 // The grass: mown stripes across the pitch, a duller run-off round it.
-function pitch_ground(cam: Cam, out: Poly[]): void {
+function pitch_ground(cam: Cam, out: Polygon[]): void {
 	const xs: number[] = [-40, -34, -17, 0, 17, 34, 60, 300];
 	const zs: number[] = [-7, 0];
 	for (let z: number = 5.5; z < 61; z += 5.5) zs.push(z);
@@ -1735,7 +1735,7 @@ function pitch_ground(cam: Cam, out: Poly[]): void {
 	}
 }
 
-function chalk_line(cam: Cam, ax: number, az: number, bx: number, bz: number, out: Poly[]): void {
+function chalk_line(cam: Cam, ax: number, az: number, bx: number, bz: number, out: Polygon[]): void {
 	const dx: number = bx - ax;
 	const dz: number = bz - az;
 	const n: number = Math.sqrt(dx * dx + dz * dz);
@@ -1744,7 +1744,7 @@ function chalk_line(cam: Cam, ax: number, az: number, bx: number, bz: number, ou
 	const world: V3[] = [vec3(ax + px, 0.01, az + pz), vec3(bx + px, 0.01, bz + pz), vec3(bx - px, 0.01, bz - pz), vec3(ax - px, 0.01, az - pz)];
 	emit_polygon(cam, world, shade(CHALK, BLACK, UP_AXIS, vec3(ax, 0, az), LIGHT, cam.eye), 1, 0, LAYER_LINES, out);
 }
-function chalk_arc(cam: Cam, cx: number, cz: number, r: number, from: number, to: number, pieces: number, out: Poly[]): void {
+function chalk_arc(cam: Cam, cx: number, cz: number, r: number, from: number, to: number, pieces: number, out: Polygon[]): void {
 	for (let i: number = 0; i < pieces; i++) {
 		const a: number = from + (to - from) * i / pieces;
 		const b: number = from + (to - from) * (i + 1) / pieces;
@@ -1755,7 +1755,7 @@ function chalk_arc(cam: Cam, cx: number, cz: number, r: number, from: number, to
 // The penalty area's and the six-yard box's half-widths and depths, two
 // numbers a box in one flat list.
 const BOXES: number[] = [20.16, 16.5, 9.16, 5.5];
-function pitch_lines(cam: Cam, out: Poly[]): void {
+function pitch_lines(cam: Cam, out: Polygon[]): void {
 	chalk_line(cam, -34, 0, 34, 0, out);
 	chalk_line(cam, 34, 0, 34, 60, out);
 	chalk_line(cam, -34, 0, -34, 60, out);
@@ -1798,14 +1798,14 @@ function still_draws(): Draw[] {
 }
 
 // The corner flag, waving.
-function emit_flag(cam: Cam, t: number, out: Poly[]): void {
+function emit_flag(cam: Cam, t: number, out: Polygon[]): void {
 	const wave: number = 0.12 * math_sin(5 * t);
 	const world: V3[] = [vec3(34, 1.5, 0), vec3(34, 1.18, 0), vec3(34 - 0.36, 1.32 + 0.03 * wave, 0.14 + wave)];
 	emit_polygon(cam, world, shade(rgb(0.85, 0.15, 0.05), BLACK, UP_AXIS, vec3(34, 1.3, 0), LIGHT, cam.eye), 1, 0, LAYER_SCENE, out);
 }
 
 // A thin line between two world points, `px` pixels wide on the screen.
-function emit_line(cam: Cam, a: V3, b: V3, px: number, colour: Rgb, alpha: number, layer: i32, out: Poly[]): void {
+function emit_line(cam: Cam, a: V3, b: V3, px: number, colour: Rgb, alpha: number, layer: i32, out: Polygon[]): void {
 	const va: V3 = camera_view(cam, a);
 	const vb: V3 = camera_view(cam, b);
 	if (va.z < NEAR || vb.z < NEAR) return;
@@ -1846,7 +1846,7 @@ const NET_WHITE: Rgb = rgb(0.8, 0.8, 0.8);
 
 // The net: each point worked out where a line needs it (a grid of points
 // would be read as an array of arrays, which is refused), the same points.
-function emit_net(S: Play, cam: Cam, t: number, ball: V3, out: Poly[]): void {
+function emit_net(S: Play, cam: Cam, t: number, ball: V3, out: Polygon[]): void {
 	const bulge: number = 0.4 * crew_window(t, { from: S.goal_at + 0.05, to: S.goal_at + 0.7, fade_in: 0.12, fade_out: 0.7 });
 	for (let i2: number = 0; i2 <= NET_ACROSS; i2++) {
 		for (let j2: number = 0; j2 <= NET_DOWN; j2++) {
@@ -1870,7 +1870,7 @@ function emit_net(S: Play, cam: Cam, t: number, ball: V3, out: Poly[]): void {
 
 // A soft dark blob on the grass under a body at `height`, cast a little
 // away from the sun.
-function emit_blob(cam: Cam, at: V3, height: number, radius: number, out: Poly[]): void {
+function emit_blob(cam: Cam, at: V3, height: number, radius: number, out: Polygon[]): void {
 	const lift: number = Math.max(0, height);
 	const cx: number = at.x - SUN_DIR.x / SUN_DIR.y * 0.5 * lift;
 	const cz: number = at.z - SUN_DIR.z / SUN_DIR.y * 0.5 * lift;
@@ -1897,7 +1897,7 @@ const TIERS: number = 9;
 function stand_point(o: V3, along: V3, out_dir: V3, a: number, f: number, y: number): V3 {
 	return vec3(o.x + along.x * a + out_dir.x * f, y, o.z + along.z * a + out_dir.z * f);
 }
-function emit_face(cam: Cam, a: V3, b: V3, c: V3, d: V3, tint: Rgb, n: V3, layer: i32, out: Poly[]): void {
+function emit_face(cam: Cam, a: V3, b: V3, c: V3, d: V3, tint: Rgb, n: V3, layer: i32, out: Polygon[]): void {
 	const mid: V3 = vec3((a.x + c.x) / 2, (a.y + c.y) / 2, (a.z + c.z) / 2);
 	emit_polygon(cam, [a, b, c, d], shade(tint, BLACK, n, mid, LIGHT, cam.eye), 1, 0, layer, out);
 }
@@ -1906,7 +1906,7 @@ function emit_face(cam: Cam, a: V3, b: V3, c: V3, d: V3, tint: Rgb, n: V3, layer
 // from the pitch along `out_dir`: a riser and a tread a tier, a person-ish
 // block of crowd on each tread every 2 m, a back wall and a roof. After
 // the goal the red fans jump.
-function emit_stand(S: Play, cam: Cam, t: number, o: V3, along: V3, out_dir: V3, length: number, seed: i32, out: Poly[]): void {
+function emit_stand(S: Play, cam: Cam, t: number, o: V3, along: V3, out_dir: V3, length: number, seed: i32, out: Polygon[]): void {
 	const facing: V3 = vec3_scale(out_dir, -1);
 	const piece: number = 10;
 	for (let a: number = 0; a < length; a += piece) {
@@ -1960,7 +1960,7 @@ function emit_stand(S: Play, cam: Cam, t: number, o: V3, along: V3, out_dir: V3,
 const FAN_FLAGS: number[] = [12.5, 2, 15.8, 4, 18.4, 1, 20.9, 5, 23.6, 3, 26.2, 6, 9.6, 3];
 const FLAG_PURPLE: Rgb = ROC_PURPLE;
 const FLAG_WHITE: Rgb = rgb(0.85, 0.85, 0.85);
-function emit_fan_flags(S: Play, cam: Cam, t: number, out: Poly[]): void {
+function emit_fan_flags(S: Play, cam: Cam, t: number, out: Polygon[]): void {
 	const up: number = room_smooth((t - S.goal_at - 0.6) / 0.8);
 	if (up <= 0) return;
 	for (let i: i64 = 0; 2 * i < FAN_FLAGS.length; i++) {
@@ -1993,7 +1993,7 @@ const STILL: Draw[] = still_draws();
 
 // The polygons to paint at `t` seconds on the 960 by 540 picture, in
 // painter's order.
-function frame(t: number): Poly[] {
+function frame(t: number): Polygon[] {
 	const width: number = SCREEN_WIDTH;
 	const height: number = SCREEN_HEIGHT;
 	const S: Play = THE_PLAY;
@@ -2004,7 +2004,7 @@ function frame(t: number): Poly[] {
 		: tl.shot === "behind_net" ? behind_net_camera_at(S, now, width, height)
 		: camera_at(S, pt, width, height);
 	// A backdrop of the sky's horizon colour under everything.
-	const out: Poly[] = [{ pts: [0, 0, width, 0, width, height, 0, height], r: SKY_KEYS[12], g: SKY_KEYS[13], b: SKY_KEYS[14], a: 1, add: 0, layer: LAYER_SKY, depth: 1e9 }];
+	const out: Polygon[] = [{ pts: [0, 0, width, 0, width, height, 0, height], r: SKY_KEYS[12], g: SKY_KEYS[13], b: SKY_KEYS[14], a: 1, add: 0, layer: LAYER_SKY, depth: 1e9 }];
 	emit_sky(cam, out);
 	emit_stand(S, cam, now, vec3(-46, 0, -7), X_AXIS, vec3(0, 0, -1), 74, 100, out);
 	emit_stand(S, cam, now, vec3(-40, 0, -6), Z_AXIS, vec3(-1, 0, 0), 76, 9000, out);
@@ -2035,7 +2035,7 @@ function frame(t: number): Poly[] {
 // ── The digest (canvas/corner/digest.mjs computes the same of corner.js) ──
 
 function digest(t: number): void {
-	const polys: Poly[] = frame(t);
+	const polys: Polygon[] = frame(t);
 	let coords: number = 0;
 	let colours: number = 0;
 	let order: number = 0;
