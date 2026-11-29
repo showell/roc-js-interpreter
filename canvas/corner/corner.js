@@ -30,9 +30,31 @@ function story() {
 		// flight, from the kick to the net, plays `flight_stretch` times slower,
 		// and every time after the kick moves with it.
 		flight_stretch: 2,
-		// GOAL comes once the celebration has shown and a second has passed;
-		// its Ls grow, it holds, and the replays follow.
-		announce: { after: 2.2, grow: 3.6, hold: 1.0 },
+		// The celebration ends in a line: the scoring side side by side in
+		// front of their fans, `gap` metres apart from (`x`, `z`) along the goal
+		// line in `order`, facing `face` (toward the stand behind the goal),
+		// all in place at `at`. The director cuts to a camera in front of them
+		// `cut_before` seconds earlier, to watch the line form.
+		lineup: { at: 9.8, x: 21.2, z: 1.9, gap: 1.15, face: [0, -1], cut_before: 1.6,
+			order: ["screener", "far_runner", "decoy", "scorer", "taker", "edge_home"] },
+		// The announcer waits `pause` seconds after the line is formed, in
+		// silence; then GOAL, its Ls growing for `grow` seconds, held for
+		// `hold`, and the replays follow. As GOAL starts the line breaks up and
+		// jogs back toward the halfway line (`toward`, x and z) at `jog` m/s,
+		// one man `stagger` seconds after the next.
+		announce: { pause: 1.0, grow: 3.6, hold: 1.0 },
+		jog_back: { speed: 2.3, toward: [0, 52.5], stagger: 0.15 },
+		// The score bug: the teams, the score before the goal, the match clock
+		// at the loop's start (never stopped; it runs on through the replays),
+		// the added time shown, and how long after the goal the 2 goes up.
+		bug: { home: "ROC", away: "ZIG", before: [1, 1], clock: [91, 23], added: 7, score_after: 1.0 },
+		// A replay is announced by a stinger: colour bands wiping across the
+		// screen for `stinger` seconds of the broadcast's clock, the cut
+		// hidden at its middle.
+		stinger: 1.1,
+		// The analyst's pen, in the first replay: the scorer's run since
+		// `from` drawn on the grass behind him, rings under him and his marker.
+		pen: { shot: "far_side", from: 0.9, who: "scorer", lost: "marker" },
 		// Each replay runs from `from` to the moment the ball is in the net,
 		// `slow` times slower: first from the far side, the ball coming at us,
 		// then from behind the net.
@@ -46,8 +68,8 @@ function story() {
 			who("scorer", "home", [[-1.6, -1.9, 11.4], [-0.8, -2.8, 12.2], [0, -3.2, 12.6], [0.9, -4.6, 13.4], [1.55, -3.9, 12.1], [2.2, -1.5, 8.9], [2.55, -0.8, 8.1], [3.2, 2.5, 8.8], [4.4, 10, 9], [6.2, 18.5, 6.4], [8.6, 24, 3.6]], { heads_it: true }),
 			who("decoy", "home", [[-1.6, 1.2, 9.6], [-0.7, 1.9, 10.4], [0, 2.2, 10.2], [0.8, 3.0, 10.6], [1.35, 4.6, 7.6], [2.05, 5.4, 3.0], [2.7, 5.2, 2.2], [3.6, 7.5, 4.0], [5.2, 15, 5.4], [8.6, 23, 2.8]], { jumps: 1.98 }),
 			who("far_runner", "home", [[-1.6, -5.6, 8.4], [-0.6, -6.2, 9.0], [0, -6.4, 9.2], [1.4, -6.8, 8.0], [2.35, -5.2, 4.2], [3.1, -4.2, 3.8], [4.8, 3, 6.4], [8.6, 21.5, 4.4]], {}),
-			who("screener", "home", [[-1.6, 1.1, 2.6], [-0.8, 0.7, 2.0], [0, 0.5, 1.7], [2.1, 0.7, 1.9], [3.3, 1.8, 3.2], [6, 13, 5.4], [9.6, 19, 4.6]], {}),
-			who("edge_home", "home", [[0, 6.4, 17.2], [1.6, 7.2, 15.6], [3, 8.4, 14.2], [6, 17, 8.4], [9.6, 21, 6]], {}),
+			who("screener", "home", [[-1.6, 1.1, 2.6], [-0.8, 0.7, 2.0], [0, 0.5, 1.7], [2.1, 0.7, 1.9], [3.3, 1.8, 3.2], [6, 13, 5.4], [8.4, 19, 4.6]], {}),
+			who("edge_home", "home", [[0, 6.4, 17.2], [1.6, 7.2, 15.6], [3, 8.4, 14.2], [6, 17, 8.4], [8.4, 21, 6]], {}),
 			// The defence, in blue. A shadow follows another player `lag`
 			// seconds behind, offset `side` metres (goal-side), from `from`
 			// to `to`; `slips` is how much later he is by the header.
@@ -591,21 +613,45 @@ function play() {
 	s.spot = vec3(s.ball.spot[0], BALL_SIZE / 2, s.ball.spot[1]);
 	s.aim_at = vec3(s.aim[0], s.aim[1], s.aim[2]);
 	s.dive_at = s.header_at + s.keeper_late;
+	// The broadcast's clock: the live play from the start to the cut after
+	// GOAL, then each replay slowed, then round again. GOAL waits for the
+	// line-up and the pause after it.
+	s.banner_at = s.lineup.at + s.announce.pause;
+	s.cut_at = s.banner_at + s.announce.grow + s.announce.hold;
+	s.loop = Math.max(s.loop, s.cut_at + 0.1);
+	lined_up(s);
 	var guess = path_at(s.scorer.path, s.header_at);
 	s.guess_contact = vec3(guess.x, 2.45, guess.z);
 	s.chord = flat_dir(vec3_sub(s.guess_contact, s.spot), X_AXIS);
 	PLAY = s;
 	for (var j = 0; j < s.players.length; j++) s.players[j].phases = gait_table(s.players[j]);
 	s.contact = header_contact();
-	// The broadcast's clock: the live play from the start to the cut after
-	// GOAL, then each replay slowed, then round again.
-	s.banner_at = s.celebrate_at + s.announce.after;
-	s.cut_at = s.banner_at + s.announce.grow + s.announce.hold;
 	s.live_length = s.cut_at - s.start;
 	s.replay.to = s.goal_at + 0.12;
 	s.replay_length = (s.replay.to - s.replay.from) * s.replay.slow;
 	s.cycle = s.live_length + s.replay_length * s.replay.shots.length;
 	return s;
+}
+
+// The line-up and the jog back, as path keys after each scorer's-side
+// player's own: he walks into his place in the line by `lineup.at`, stands
+// facing the fans until GOAL (his own `jog_from`, a stagger after the man
+// before him), then jogs off toward the halfway line, still going at the cut.
+function lined_up(s) {
+	var L = s.lineup;
+	var J = s.jog_back;
+	for (var i = 0; i < L.order.length; i++) {
+		var p = s.by[L.order[i]];
+		var x = L.x + L.gap * i;
+		var z = L.z;
+		var dir = flat_dir(vec3(J.toward[0] - x, 0, J.toward[1] - z), Z_AXIS);
+		var go = s.banner_at + J.stagger * i;
+		var ramp = 0.5 * J.speed;
+		var far = J.speed * 10;
+		p.jog_from = go;
+		p.path.push([L.at, x, z], [go, x, z], [go + 1, x + dir.x * ramp, z + dir.z * ramp],
+			[go + 11, x + dir.x * (ramp + far), z + dir.z * (ramp + far)]);
+	}
 }
 
 // Where the broadcast is at wall-clock `t`: the story's time and the shot
@@ -655,6 +701,7 @@ function stretched(s) {
 	s.keeper_late = s.keeper_late * k;
 	s.header_at = warp(s.header_at);
 	s.celebrate_at = warp(s.celebrate_at);
+	s.lineup.at = warp(s.lineup.at);
 	s.loop = warp(s.loop);
 	s.goal_at = warp(goal);
 }
@@ -803,6 +850,13 @@ function player_state(p, t) {
 		var hw = crew_window(t, { from: S.header_at - 0.6, to: S.header_at + 0.25, fade_in: 0.3, fade_out: 0.3 });
 		var to_aim = flat_dir(vec3_sub(S.aim_at, root), Z_AXIS);
 		facing = flat_dir(vec3_lerp(facing, to_aim, hw), to_aim);
+	}
+	if (p.jog_from !== undefined) {
+		// In the line he faces the fans, from a little before he is in place
+		// until he jogs off.
+		var face = vec3(S.lineup.face[0], 0, S.lineup.face[1]);
+		var lw = crew_window(t, { from: S.lineup.at - 0.5, to: p.jog_from + 0.35, fade_in: 0.6, fade_out: 0.45 });
+		facing = flat_dir(vec3_lerp(facing, face, lw), face);
 	}
 	var turn = room_facing_turn(facing);
 	var unturn = quat_conjugate(turn);
@@ -1210,7 +1264,27 @@ function camera_at(t, width, height) {
 		eye = vec3_lerp(eye, vec3_add(at, vec3(14, 5, -4)), 0.6 * party);
 		fov = fov + (0.45 - fov) * party;
 	}
+	if (t >= S.lineup.at - S.lineup.cut_before) return front_camera_at(t, width, height);
 	return look(eye, aim, fov, width, height);
+}
+
+// The cut to the line-up: a camera low by the boards behind the goal line,
+// in front of the fans, so the line faces it. It drifts in as the line
+// forms, and once the players jog off it rises a little and follows them.
+function front_camera_at(t, width, height) {
+	var S = PLAY;
+	var L = S.lineup;
+	var middle = L.x + L.gap * (L.order.length - 1) / 2;
+	var settle = room_ease((t - (L.at - L.cut_before)) / (L.cut_before + 0.6));
+	var eye = vec3(middle + 7.6 - 0.8 * settle, 2.4, -3.9 + 0.3 * settle);
+	var aim = vec3(middle - 0.6, 1.0, L.z + 1.2);
+	var away = room_ease((t - S.banner_at) / 3.5);
+	if (away > 0) {
+		var lead = player_pos(S.scorer, t);
+		aim = vec3_lerp(aim, vec3(lead.x - 2, 0.9, lead.z), away);
+		eye = vec3_add(eye, vec3(0, 2.4 * away, 0));
+	}
+	return look(eye, aim, 0.56 + 0.04 * away, width, height);
 }
 
 // The first replay, from the far side of the box, high enough to hold every
