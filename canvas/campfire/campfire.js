@@ -888,12 +888,16 @@ function backdrop_truck_wheel(i) {
 var BACKDROP = join([backdrop_trees(), backdrop_rocks(), backdrop_truck()]);
 
 // ── The camera (ours): a slow drift round the near side of the fire ──
+//
+// It swings to and fro over the side the crew faces, nearer and farther,
+// higher and lower, on three periods that never line up; it keeps to the
+// road's side of the fire, clear of the truck.
 
 var FIELD_OF_VIEW = 0.9;
 var NEAR = 0.1;
 
 function camera_at(t, width, height) {
-	var swing = 0.8 * Math.sin(6.2831853 * t / 50);
+	var swing = 0.25 + 0.6 * Math.sin(6.2831853 * t / 50);
 	var reach = 6.4 + 1.1 * Math.sin(6.2831853 * t / 37 + 0.7);
 	var rise = 1.8 + 0.5 * Math.sin(6.2831853 * t / 29 + 1.9);
 	var aim = vec3(CAMP_HEARTH.x - 0.1, 0.85, CAMP_HEARTH.z - 0.7);
@@ -918,7 +922,7 @@ function camera_view(cam, p) {
 
 var DUSK_SKY = rgb(0.13, 0.12, 0.21);
 var HAZE = rgb(0.05, 0.04, 0.07);
-var EXPOSURE = 1.5;
+var EXPOSURE = 1.3;
 
 function light_at(t) {
 	var fire = campfire_state(t);
@@ -931,7 +935,7 @@ function shade(tint, glow, n, p, light, eye) {
 	var to_light = vec3_sub(light.pos, p);
 	var d = vec3_length(to_light);
 	var facing = d > 0 ? Math.max(0, vec3_dot(n, vec3_scale(to_light, 1 / d))) : 0;
-	var fall = facing * (1 - room_smooth(d / light.reach)) / (1 + 0.8 * d * d);
+	var fall = facing * (1 - room_smooth(d / light.reach)) / (1 + 1.4 * d * d);
 	var c = rgb(
 		tint.r * (DUSK_SKY.r * sky + light.colour.r * fall) + glow.r,
 		tint.g * (DUSK_SKY.g * sky + light.colour.g * fall) + glow.g,
@@ -1006,7 +1010,23 @@ function mesh_cylinder(around, top) {
 	return faces;
 }
 
-var MESHES = [mesh_cube(), mesh_sphere(8, 5), mesh_cylinder(10, 1), mesh_cylinder(8, 0)];
+// Each face with its outward normal and its middle, worked out once, so a
+// face turned away from the eye is culled before its corners are moved.
+function mesh_faces(faces) {
+	var out = [];
+	for (var f = 0; f < faces.length; f++) {
+		var pts = faces[f];
+		var n = pts.length / 3;
+		var cx = 0, cy = 0, cz = 0;
+		for (var i = 0; i < n; i++) { cx += pts[3 * i]; cy += pts[3 * i + 1]; cz += pts[3 * i + 2]; }
+		var normal = newell_normal(pts);
+		if (normal.x * cx + normal.y * cy + normal.z * cz < 0) normal = vec3_scale(normal, -1);
+		out.push({ pts: pts, nx: normal.x, ny: normal.y, nz: normal.z, cx: cx / n, cy: cy / n, cz: cz / n });
+	}
+	return out;
+}
+
+var MESHES = [mesh_faces(mesh_cube()), mesh_faces(mesh_sphere(8, 4)), mesh_faces(mesh_cylinder(10, 1)), mesh_faces(mesh_cylinder(8, 0))];
 
 // ── Painting: a face to a screen polygon ──
 
@@ -1031,13 +1051,16 @@ function clip_near(view) {
 // A polygon of world points `world` (flat), painted `colour` (linear), into
 // `out`; dropped when it lies behind the eye or off the screen.
 function emit_polygon(cam, world, colour, alpha, add, layer, out) {
-	var view = [];
+	var view = new Array(world.length);
 	var depth = 0;
 	var n = world.length / 3;
-	for (var i = 0; i < n; i++) {
-		var v = camera_view(cam, vec3(world[3 * i], world[3 * i + 1], world[3 * i + 2]));
-		view.push(v.x, v.y, v.z);
-		depth += v.z;
+	var r = cam.right, u = cam.up, f = cam.forward, e = cam.eye;
+	for (var i = 0; i < world.length; i += 3) {
+		var dx = world[i] - e.x, dy = world[i + 1] - e.y, dz = world[i + 2] - e.z;
+		view[i] = dx * r.x + dy * r.y + dz * r.z;
+		view[i + 1] = dx * u.x + dy * u.y + dz * u.z;
+		view[i + 2] = dx * f.x + dy * f.y + dz * f.z;
+		depth += view[i + 2];
 	}
 	var clipped = clip_near(view);
 	if (clipped.length < 9) return;
@@ -1056,24 +1079,40 @@ function emit_polygon(cam, world, colour, alpha, add, layer, out) {
 	out.push({ pts: pts, r: tone(colour.r), g: tone(colour.g), b: tone(colour.b), a: alpha, add: add, layer: layer, depth: depth / n });
 }
 
-// A Draw's faces: turned, lit, the backs culled, painted.
+// Turns the point (x, y, z) by `q`, adds `at`, and writes it into `out`
+// at `i`: Quat.rotate without its records, for the inner loop.
+function rotate_into(out, i, x, y, z, q, at) {
+	var tx = 2 * (q.y * z - q.z * y);
+	var ty = 2 * (q.z * x - q.x * z);
+	var tz = 2 * (q.x * y - q.y * x);
+	out[i] = at.x + x + q.w * tx + (q.y * tz - q.z * ty);
+	out[i + 1] = at.y + y + q.w * ty + (q.z * tx - q.x * tz);
+	out[i + 2] = at.z + z + q.w * tz + (q.x * ty - q.y * tx);
+}
+
+// A Draw's faces: the backs culled, the rest turned, lit and painted. A
+// normal goes through the scale's inverse, so a squashed sphere's faces
+// still face out.
 function emit_draw(cam, draw, light, out) {
 	var faces = MESHES[draw.shape];
+	var s = draw.scale;
+	if (s.x === 0 || s.y === 0 || s.z === 0) return;
+	var middle = [0, 0, 0];
+	var normal = [0, 0, 0];
+	var zero = vec3(0, 0, 0);
 	for (var f = 0; f < faces.length; f++) {
-		var local = faces[f];
-		var world = [];
-		var c = vec3(0, 0, 0);
-		var n = local.length / 3;
-		for (var i = 0; i < n; i++) {
-			var p = vec3_add(draw.pos, quat_rotate(vec3(local[3 * i] * draw.scale.x, local[3 * i + 1] * draw.scale.y, local[3 * i + 2] * draw.scale.z), draw.rot));
-			world.push(p.x, p.y, p.z);
-			c = vec3_add(c, p);
+		var face = faces[f];
+		rotate_into(middle, 0, face.cx * s.x, face.cy * s.y, face.cz * s.z, draw.rot, draw.pos);
+		rotate_into(normal, 0, face.nx / s.x, face.ny / s.y, face.nz / s.z, draw.rot, zero);
+		var toward = (middle[0] - cam.eye.x) * normal[0] + (middle[1] - cam.eye.y) * normal[1] + (middle[2] - cam.eye.z) * normal[2];
+		if (toward >= 0) continue;
+		var local = face.pts;
+		var world = new Array(local.length);
+		for (var i = 0; i < local.length; i += 3) {
+			rotate_into(world, i, local[i] * s.x, local[i + 1] * s.y, local[i + 2] * s.z, draw.rot, draw.pos);
 		}
-		c = vec3_scale(c, 1 / n);
-		var normal = newell_normal(world);
-		if (vec3_dot(normal, vec3_sub(c, draw.pos)) < 0) normal = vec3_scale(normal, -1);
-		if (vec3_dot(normal, vec3_sub(c, cam.eye)) >= 0) continue;
-		emit_polygon(cam, world, shade(draw.tint, draw.glow, normal, c, light, cam.eye), 1, 0, draw.layer, out);
+		var n = vec3_normalize(vec3(normal[0], normal[1], normal[2]));
+		emit_polygon(cam, world, shade(draw.tint, draw.glow, n, vec3(middle[0], middle[1], middle[2]), light, cam.eye), 1, 0, draw.layer, out);
 	}
 }
 
@@ -1090,7 +1129,11 @@ function newell_normal(world) {
 	return vec3_normalize(vec3(nx, ny, nz));
 }
 
-// A particle as a hexagon facing the eye.
+// A Rocco particle is a soft round sprite; ours is a hard-edged octagon, so
+// an over-blended one (the smoke) is painted at this share of its alpha.
+var SPRITE_SOFTEN = 0.5;
+
+// A particle as an octagon facing the eye.
 function emit_particle(cam, p, out) {
 	var v = camera_view(cam, p.pos);
 	if (v.z < NEAR) return;
@@ -1099,25 +1142,38 @@ function emit_particle(cam, p, out) {
 	var radius = Math.max(0.8, 0.5 * p.size * cam.focal / v.z);
 	if (cx < -radius || cx > cam.width + radius || cy < -radius || cy > cam.height + radius) return;
 	var pts = [];
-	for (var k = 0; k < 6; k++) {
-		var a = Math.PI * k / 3;
+	for (var k = 0; k < 8; k++) {
+		var a = Math.PI * k / 4;
 		pts.push(cx + radius * Math.cos(a), cy + radius * Math.sin(a));
 	}
-	out.push({ pts: pts, r: tone(p.r), g: tone(p.g), b: tone(p.b), a: Math.max(0, Math.min(1, p.a)), add: p.blend === BLEND_ADD ? 1 : 0, layer: LAYER_SCENE, depth: v.z });
+	out.push({ pts: pts, r: tone(p.r), g: tone(p.g), b: tone(p.b), a: Math.max(0, Math.min(1, p.a * (p.blend === BLEND_ADD ? 1 : SPRITE_SOFTEN))), add: p.blend === BLEND_ADD ? 1 : 0, layer: LAYER_SCENE, depth: v.z });
 }
 
 // ── The sky, the stars, the ground and the road ──
+
+// The dusk sky's colour (0..255) `down` of the way from the zenith to the
+// horizon: night blue overhead, through violet, to the afterglow.
+var SKY_KEYS = [[4, 6, 18], [12, 14, 36], [30, 24, 56], [70, 40, 60], [118, 62, 52]];
+function sky_colour_at(down) {
+	var at = clamp01(down) * (SKY_KEYS.length - 1);
+	var i = Math.min(SKY_KEYS.length - 2, Math.floor(at));
+	var s = at - i;
+	var a = SKY_KEYS[i];
+	var b = SKY_KEYS[i + 1];
+	return [Math.round(a[0] + (b[0] - a[0]) * s), Math.round(a[1] + (b[1] - a[1]) * s), Math.round(a[2] + (b[2] - a[2]) * s)];
+}
 
 function emit_sky(cam, out) {
 	var ahead = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
 	var far = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
 	var horizon = cam.height / 2 - far.y * cam.focal / far.z;
-	var bands = [[6, 8, 24], [14, 14, 40], [34, 24, 58], [72, 40, 66], [110, 58, 60]];
-	var top = Math.min(0, horizon - 600);
-	for (var i = 0; i < bands.length; i++) {
-		var y0 = top + (horizon + 8 - top) * i / bands.length;
-		var y1 = top + (horizon + 8 - top) * (i + 1) / bands.length;
-		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: bands[i][0], g: bands[i][1], b: bands[i][2], a: 1, add: 0, layer: LAYER_SKY, depth: -i });
+	var top = Math.min(-1, horizon - 700);
+	var count = 24;
+	for (var i = 0; i < count; i++) {
+		var y0 = top + (horizon + 8 - top) * i / count;
+		var y1 = top + (horizon + 8 - top) * (i + 1) / count;
+		var c = sky_colour_at((i + 0.5) / count);
+		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: c[0], g: c[1], b: c[2], a: 1, add: 0, layer: LAYER_SKY, depth: -i });
 	}
 }
 
