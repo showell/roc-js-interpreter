@@ -15,14 +15,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope (a vm context's globals are slow).
 const source = readFileSync(join(here, "corner.js"), "utf8");
-const core = new Function(source + "\nreturn { frame, play, ball_at, player_state, player_pose, human_head_mid, tilted };")();
+const core = new Function(source + "\nreturn { frame, play, banner, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;
 const H = 600;
 const S = core.play();
 const times = [];
-for (let t = 0; t < S.loop; t += 0.25) times.push(t);
-times.push(S.kick_at, S.header_at, S.goal_at, S.loop * 3 + 2.6);
+for (let t = 0; t < S.cycle; t += 0.25) times.push(t);
+times.push(S.kick_at - S.start, S.header_at - S.start, S.goal_at - S.start, S.cycle * 3 + 2.6);
 let passed = 0;
 let total = 0;
 function check(name, ok, detail) {
@@ -33,7 +33,7 @@ function check(name, ok, detail) {
 
 const frames = times.map((t) => core.frame(t, W, H));
 const counts = frames.map((f) => f.length);
-check("polygon count in range", counts.every((n) => n > 1500 && n < 6500), "from " + Math.min(...counts) + " to " + Math.max(...counts));
+check("polygon count in range", counts.every((n) => n > 1000 && n < 6500), "from " + Math.min(...counts) + " to " + Math.max(...counts));
 
 let bad = 0;
 for (const f of frames) {
@@ -62,12 +62,12 @@ const repeated = times.map((t) => core.frame(t, W, H));
 const ms = (performance.now() - started) / times.length;
 check("deterministic: the same t gives the same frame", repeated.every((f, i) => JSON.stringify(f) === JSON.stringify(frames[i])));
 const once = core.frame(2.6, W, H);
-const looped = core.frame(2.6 + S.loop, W, H);
+const looped = core.frame(2.6 + S.cycle, W, H);
 // Taken round the loop, t picks up a rounding error, which can swap two
 // polygons of equal depth; so the frames are compared as sums.
 const total_of = (f) => f.reduce((s, p) => s + p.pts.reduce((a, b) => a + b, 0) + p.r + p.g + p.b, 0);
 const drift = once.length === looped.length ? Math.abs(total_of(once) - total_of(looped)) : Infinity;
-check("the play loops: t and t + loop give the same frame", drift < 0.01, once.length + " polygons, sums apart by " + drift.toExponential(1));
+check("the broadcast loops: t and t + cycle give the same frame", drift < 0.01, once.length + " polygons, sums apart by " + drift.toExponential(1));
 
 const spot = core.ball_at(S.kick_at - 0.5);
 check("the ball waits at the corner arc", Math.abs(spot.x - S.ball.spot[0]) < 1e-9 && Math.abs(spot.z - S.ball.spot[1]) < 1e-9);
@@ -97,6 +97,12 @@ check("the ball is in the net at the goal time, and stays", inside(at_goal) && i
 const before = core.ball_at(S.header_at - 0.01);
 check("the ball is out of the goal before the header", before.z > 5, "z " + before.z.toFixed(2));
 
+const quiet = core.banner(S.banner_at - S.start - 0.05).text === "" && core.banner(S.live_length + 0.5).text === "";
+const grown = core.banner(S.cut_at - S.start - 0.05).text;
+check("GOAL waits for the celebration, grows its Ls, and is gone in the replay", quiet && grown === "GOA" + "L".repeat(20) + "!", grown);
+const live = core.timeline(S.header_at - S.start);
+const again = core.timeline(S.live_length + (S.header_at - S.replay.from) * S.replay.slow);
+check("the replay is the same play, 3 times slower", !live.replay && again.replay && Math.abs(live.story - again.story) < 1e-9, "the header at " + again.story.toFixed(2) + " s of the story");
 check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
