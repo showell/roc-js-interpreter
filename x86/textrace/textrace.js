@@ -26,7 +26,7 @@
 // kind; a `const` of a number literal is known, so Font.roc's numbers stay
 // top-level constants.
 
-const ROUNDS = 1000; // x86/textrace.shale's rounds= writes a copy with another
+const ROUNDS = 3000; // about a minute compiled; x86/textrace.shale's rounds= writes a copy with another
 const WIDTHS = 40;
 
 // ── Font.roc (Rocco's, generated there from engine/font_baked.odin) ──────
