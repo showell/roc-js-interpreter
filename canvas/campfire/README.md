@@ -116,7 +116,9 @@ does, with no option between the two.
 `node canvas/campfire/raster_check.mjs` checks hand-worked cases (a
 triangle's 28 pixels, a shared edge, both blends), prints each frame's
 FNV-1a hash at 320 by 180, holds the same t to the same hash and times
-the fill.
+the fill. `raster.kava` is its typed KavaScript port, held to the same
+hashes by `shale canvas/campfire/raster_kava_check.shale`;
+`RASTER_FRICTION.md` says where the types made it differ.
 
 ## Good kernel material
 
