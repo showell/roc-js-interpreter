@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 This is a read of the compiled bank race's machine code, master b1217aa, to rank the general compiler fixes that would close the gap to node (56.63 s against 19.97 s at 110,000,000 transfers, 2.8 times). `perf` can't sample on the box, so the method was to compile `bank_race.js` at the small size (`shale x86/bank.shale size=small`), disassemble the executable (`objdump -D -b binary -mi386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x400078`), find `transfers`, the methods and the runtime routines they call, and count instructions on the common path by hand. The counts are estimates to about 20%. Nothing in the compiler was changed.
 
 The timing that run gave, at load 2.0 with another lane compiling, was 2.49 s compiled, 0.40 s node and 0.67 s Roc for 2,000,000 transfers. The README's quiet medians are 0.81, 0.33 and 0.48. That timing is noise. The counts below are what to rely on.

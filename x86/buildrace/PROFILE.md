@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 The build race (x86/buildrace/README.md) found js-x86 at 107 to 149 ms from source to executable on fib, bank and fourteen, and about 1.1 s on big daddy, against 0.06 to 0.2 s for `roc build --opt=dev`. This file says where that time goes, what was fixed, and what is left. **Every number here is preliminary:** the box had a load average of 1.3 to 2.7 on its two cores throughout (another lane was optimizing the compiler's generated code), and each table says its load. CPU time is the number to read; wall time moves with the load.
 
 ## How it was measured

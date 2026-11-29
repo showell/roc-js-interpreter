@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 The bank race runs at 1.51 times node's time and 0.83 times Roc's on a quiet box at 227ba1d (x86/RACES.md). Its last study, x86/bank/TRIAGE.md, read the machine code by hand before FieldSlots, MethodTables and most of today's passes. This study counts it again on today's master with the counter, ranks the five largest costs, and proposes a general compiler change for each, in the shape of x86/satrace/STUDY.md at tag parked/sat-race and x86/fourteen/STUDY.md. No compiler code changed.
 
 ## The runs

@@ -136,54 +136,9 @@ This run follows the lazy sweep, the map.get and push fast paths, the loop-invar
 
 Against the rows below, the compiled/node ratios moved: fib 0.63 to 0.44, bank 1.69 to 1.51, SAT 1.95 to 1.61, and big daddy 1.56 to 1.37. Fourteen held at 1.42 (1.40 on 2026-11-26). fib and bank now beat Roc's LLVM build.
 
-## 2026-11-28, 01:19 to 01:29, master e5babdd, load 0.35 to 1.2
+## Older runs
 
-This run comes after three merged changes: lane 4 (FrameValues), the hashed Map and Set, and cheaper allocation. The compiled executables came from the dev build of js-x86 at e5babdd.
-
-| race | compiled | node | rocsat | compiled/node |
-|---|---|---|---|---|
-| SAT (race workload) | 57.32 s | 29.38 s | 22.73 s | 1.95 |
-| big daddy, 15,000 rounds | 39.13 s | 25.17 s | not raced | 1.56 |
-
-The SAT ratio was 2.29 in the run below. node and rocsat were faster here too, so part of the drop in seconds is a quieter box, and the ratio is the fairer comparison. Big daddy had no earlier full-size timing.
-
-## 2026-11-27, 17:22 to 17:47, master 6949841, load about 1.0
-
-Master 6949841 is lane 3 of milestone 6 (guarded arrays and side exits in versioned loops), the head of master in that window by its log. The run's commit was not written down at the time, so this is inferred, not recorded.
-
-**The SAT race** (x86/satrace, the race workload):
-
-| contestant | time |
-|---|---|
-| js-x86's executable | 89.19 s |
-| node | 38.95 s |
-| rocsat (Roc) | 29.87 s |
-
-**The build race** (x86/buildrace): js-x86's warm builds take 30 to 600 ms from source to executable, against 0.02 to 0.03 s for Roc's dev backend and 1.05 to 3.50 s for its speed builds.
-
-**Stripped sizes**, js-x86's executable against the Roc port's:
-
-| race | js-x86 | Roc |
-|---|---|---|
-| fib | 31 KB | 39 KB |
-| bank | 45 KB | 169 KB |
-| fourteen | 30 KB | 26 KB |
-
-**The collector** (x86/bigdaddy): big daddy at 300 rounds runs in 1,453 ms, its heap at most 8.8 MB.
-
-## 2026-11-26, 22:26, master 2f6f510, load 0.85
-
-| race | compiled | node | Roc |
-|---|---|---|---|
-| fourteen, 21,000 rounds | 31.84 s | 22.82 s | 18.50 s |
-
-## 2026-11-26, 21:30, master 62cb716, load 0.3 to 1.0
-
-| race | compiled | node | Roc |
-|---|---|---|---|
-| fib, F(740000) | 50.37 s | 79.73 s | 51.66 s |
-| bank, 110M | 22.01 s | 13.06 s | 25.54 s |
-| fourteen, 21,000 rounds | 52.42 s | 21.72 s | 17.82 s |
+The runs before 227ba1d (2026-11-26 to 2026-11-28) are this file as of commit 312a622 (`git show 312a622:x86/RACES.md`).
 
 ## What is not here
 

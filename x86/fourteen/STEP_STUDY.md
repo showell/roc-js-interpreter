@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 This is a read of the compiled fourteen race's machine code at master 62cb716, set beside the machine code of the Roc port's release build (LLVM) and of node's optimized code (V8's TurboFan), to find general rules for our inliner and lowering that would close the gap. Nothing in the compiler was changed. Tonight's quiet-box verdict at 21,000 rounds (344 million points) was js-x86 52.42 s, node 21.72 s, Roc 17.82 s: **152 ns a point compiled, 63 ns node, 52 ns Roc.** One nanosecond a point is 0.34 s at full size.
 
 Method, as in x86/bank/TRIAGE.md: the race compiled at 20 and 300 rounds (`shale x86/fourteen.shale rounds=300`), disassembled with `objdump -D -b binary -mi386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x400078`; the Roc binary is the cached `build:cache/roc-apps-builds/fourteen-roc/8f8a86a91074af1d/fourteen-roc` (`objdump -d`); node's is `node --print-opt-code` and `--trace-turbo-inlining` on the 20-round copy. Paths were counted by hand, and how often each is taken was computed exactly by running the Nibble machine over all 16,384 points in a script. Two claims were then timed by byte-patching a copy of the compiled executable (below), which changes no compiler code. The CPU is family 6 model 85 (Skylake-SP or Cascade Lake), where 64-bit division is slow, and that turned out to be the main finding.

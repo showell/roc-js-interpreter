@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 This is a first exercise of Roc 0.1.0-RC2 before Roc 0.10. It runs this repository's gate, js-x86 and the races under RC2, against the pin, 0.1.0_RC1. The pin did not move. RC2 ran from an unpacked release outside `~/tools`, through an uncommitted local override of `roc-version` and the prelude's `pinned_roc`, and both were put back before any commit. The checkout was master 8dd6fad.
 
 **All the timings here are preliminary.** Other lanes were running throughout (the collector, the book audit, a SAT race), so the load average stayed between 1.5 and 3.1 on the two cores, and each table records it. The same executable's run time varied by up to 3 times between runs (below), so only gaps much larger than that mean anything. `shale x86/buildrace.shale rocs=...` (x86/buildrace/README.md) repeats every timing in one command, for a run on a quiet box.

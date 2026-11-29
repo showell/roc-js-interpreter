@@ -56,38 +56,6 @@ The third contestant is `bank_race.roc`, the race ported to Roc and built by Roc
 
     medians of 5: compiled 0.81 s, node 0.33 s, roc 0.48 s; compiled/node 2.43, compiled/roc 1.68
 
-## History: measured under the old self-paced form
+## History
 
-Everything below was measured when the race was self-paced: the program read its own clock between batches, made as many transfers as fit in `BUDGET_MS` (20 seconds, or 1 with `budget=1000`), and, unless `warmup=0`, made 2,000,000 untimed transfers before its clock started. Its numbers are transfers made in a time, not times for a count. The leads it found are about the cost of a transfer, so they still stand.
-
-### The first numbers (2026-11-26, 1-second budget)
-
-Medians of 5 runs of each, compiled and node in turn, on the 2-core box, node v22.23.2, master ce5318a, load average about 1.0 to 1.3 (another lane's work was running):
-
-| | compiled | node | node's lead |
-|---|---|---|---|
-| no warm-up | 241,852 transfers | 7,836,412 | 32 times |
-| after 2,000,000 untimed | 283,933 | 8,130,711 | 29 times |
-
-So node's warm-up costs it about 4% at 1 second. The compiled program's own runs move a lot between runs: 200k to 286k in one set of 3. A guess, not measured: some of the move is the ledger's own state, since a decline is cheaper than a transfer and the share of declines changes as the balances spread. The compiled program's warm-up takes about 7 seconds of wall time outside its clock.
-
-### Where the compiled program loses its time
-
-`perf` can't sample on the box, so this was measured with copies of the race, each with one part taken out, each run once at a 1-second budget with no warm-up. Each is the same ledger, held to the same checksums:
-
-| the copy | compiled transfers | about ns a transfer | node |
-|---|---|---|---|
-| the race as it is | 242k (median above) | 4,000 | 7.8M |
-| the accounts reached through an array by number, not the dictionary | 1.47M | 655 | 12.2M |
-| that, and `withdraw` and `deposit` written in line | 1.64M | 585 | 12.9M |
-| that, and the generator's three `next()` calls in line | 2.58M | 372 | 12.0M |
-| that, with no audits | 3.06M | 313 | |
-
-The leads, ranked by what they cost the race now:
-
-1. **The dictionary's lookup, about 83% of the time** (3,350 of 4,000 ns, two lookups a transfer). An object's entries are searched in order (`runtime_object_entry` in `x86/roc/Runtime.roc`), calling `runtime_text_equal` on each key. That routine compares the addresses, then the lengths, then the bytes one at a time. 400 of the 500 names are 8 bytes long and all start `acct-`, so most entries before the one found are compared to their sixth byte or past it, about 250 entries a lookup. Node keeps a dictionary-mode object as a hash table. A hash index on an object with many keys would take this lead away. Interning the keys alone would not, since the names are made with `+` as the program runs.
-2. **Method calls, about 70 ns each, five a transfer** (`next()` three times, `withdraw` and `deposit`): together about 280 ns, 7% now and about 45% once the dictionary is fast. Each call looks the method up among the instance's keys (an instance holds its methods, as closures over `this`, beside its fields), then calls it through its value: the arguments pushed and counted, the closure's captured `this` copied in. Its result is a value of unknown kind, so `random.next() % COUNT` tests a tag.
-3. **The instances' property reads and writes, most of the last 313 ns.** Each `this.balance` or `payer.declined` is the same in-order search over the instance's ten or so keys. A field's place is never known ahead of time, as node's hidden classes make it.
-4. **The audits, about 60 ns a transfer (1.5%):** 500 dictionary lookups and one `Object.keys` array every 10,000 transfers. That is lead 1 again. `Object.keys` allocates about 4 KB an audit, so a 20-second race at node's pace would take about 65 MB of the heap, which is well within it.
-
-Node does about 80 ns a transfer in every copy but the first (125 ns with the dictionary).
+The race's first numbers and where the compiled program lost its time, measured under its old self-paced form, are this file as of commit 312a622 (`git show 312a622:x86/bank/README.md`); x86/bank/TRIAGE.md and STUDY.md are the later reads.

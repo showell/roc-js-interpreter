@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**A dated study, kept as a record.** Its numbers and its reads of the machine code are of the commit it names, and it is not kept current; the races' latest verdicts are x86/RACES.md's.
+
 fourteen runs at 1.42 times node's time and 1.69 times Roc's on a quiet box at 227ba1d (x86/RACES.md). This study counts where its instructions go on master ada637c, ranks the five largest costs, and proposes a general compiler change for each, not a reshape of fourteen.js. It follows x86/satrace/STUDY.md at tag parked/sat-race's method: the counter, the optimization remarks and llvm-mca. No compiler code changed. Two of the costs are cut out as kernels (x86/kernels/walk.js and threaded.js) so they can be studied alone.
 
 ## The runs
