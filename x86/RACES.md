@@ -8,6 +8,33 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-29, 01:35 to 01:38, master b30ab0c, load 1.23 to 2.01
+
+The first verdict of the text race (x86/textrace/: text layout over a font table and a corpus, three ways). The compiled executables came from the dev build of js-x86 at b30ab0c.
+
+Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does; wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of three.
+
+Wall time:
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| text, 3,000 rounds | 43.78 s | 9.91 s | 2.40 s | 4.42 | 18.24 |
+
+CPU time (user + sys):
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| text, 3,000 rounds | 43.03 s | 9.88 s | 2.39 s | 4.36 | 18.00 |
+
+Peak memory (RSS):
+
+| race | compiled | node | Roc |
+|---|---|---|---|
+| text, 3,000 rounds | 8.5 MiB | 61.3 MiB | 0.3 MiB |
+
+There is no earlier text row to read this against. A warning about noise: the rung-2 calibration at 01:10 (load about 2.9, four lanes busy) timed node's full-size run three times at 38.0 s, 23.0 s and 11.7 s, against 9.88 s of CPU here. The rung-2 row at size 300 (01:30, load 1.0 to 1.2) gave compiled/node 3.50 on CPU, medians of five. Escape facts at this time (lane escape-facts) found 458 of textrace's 492 allocation sites stored into the heap and 1.7M allocations returned, so allocation is the first place to look (not yet measured as time).
+
+
 ## 2026-11-29, 00:50 to 00:53, master 491d674, load 1.66 to 2.06
 
 The Rocco race after x86-literals, which builds an object literal of known keys in its final shape instead of key by key. The compiled executables came from the dev build of js-x86 at 491d674.
