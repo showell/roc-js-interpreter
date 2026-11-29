@@ -137,14 +137,33 @@ const covered = [0, 1].map((n) => {
 });
 check("a stinger plays over each cut into a replay, covering the screen at the cut", sting_wrong === 0 && covered.every((c) => c), "at " + S.live_length.toFixed(2) + " and " + (S.live_length + S.replay_length).toFixed(2) + " s");
 const quiet = core.banner(S.banner_at - S.start - 0.05).text === "" && core.banner(S.live_length + 0.5).text === "";
-const grown = core.banner(S.cut_at - S.start - 0.05).text;
+const grown = core.banner(S.goal_off - S.start - 0.05).text;
 check("GOAL waits for the celebration, grows its Ls, and is gone in the replay", quiet && grown === "GOA" + "L".repeat(20) + "!", grown);
 const live = core.timeline(S.header_at - S.start);
 const first = core.timeline(S.live_length + (S.header_at - S.replay.from) * S.replay.slow);
 const second = core.timeline(S.live_length + S.replay_length + (S.header_at - S.replay.from) * S.replay.slow);
 check("each replay is the same play, 3 times slower, from its own camera", !live.replay && first.shot === "far_side" && second.shot === "behind_net" && Math.abs(live.story - first.story) < 1e-9 && Math.abs(live.story - second.story) < 1e-9, "the header at " + first.story.toFixed(2) + " s of the story");
 const ends = core.timeline(S.live_length + S.replay_length - 0.01);
-check("a replay ends as the ball goes in", Math.abs(ends.story - S.replay.to) < 0.01 && S.replay.to - S.goal_at < 0.2, "at " + ends.story.toFixed(2) + " s, the goal at " + S.goal_at.toFixed(2));
+const goal_wall = S.live_length + (S.goal_at - S.replay.from) * S.replay.slow;
+const first_sting = S.live_length + S.replay_length - S.stinger / 2;
+check("a replay ends as the ball goes in, lingering on the net before the stinger", Math.abs(ends.story - S.replay.to - S.replay.linger) < 0.01 && S.replay.to - S.goal_at < 0.2 && S.replay.linger < 0.6 && goal_wall < first_sting - 0.4,
+	"the ball in at " + goal_wall.toFixed(2) + " s, the stinger from " + first_sting.toFixed(2) + " s");
+// The walk-up: the ball in the taker's hands, set down on the arc, and the
+// director's shots in order before the kick.
+const carried = core.ball_at(S.start + 0.5);
+const set_down = core.ball_at(S.taker.does.places + 0.6);
+check("the taker carries the ball to the arc and sets it down before he steps back", carried.y > 0.8 && Math.hypot(carried.x - S.spot.x, carried.z - S.spot.z) > 2 && Math.abs(set_down.x - S.spot.x) < 1e-9 && Math.abs(set_down.y - S.spot.y) < 1e-9,
+	"held " + carried.y.toFixed(2) + " m up, set down by " + wall(S.taker.does.places + 0.55).toFixed(2) + " s");
+const shots_in_order = S.director.every((d, i) => i === 0 || d[0] > S.director[i - 1][0]) && S.director[0][0] <= S.start && S.director[S.director.length - 1][0] < S.kick_at - 0.5;
+check("the director's walk-up: " + S.director.map((d) => d[1]).join(", "), shots_in_order, S.director.map((d) => wall(d[0]).toFixed(2) + " s").join(", "));
+const corner_strap = core.overlay(wall((S.straps.corner[0] + S.straps.corner[1]) / 2)).strap;
+const goal_strap = core.overlay(wall(S.goal_off + S.announce.fade + S.straps.goal_after + 1)).strap;
+let strap_in_replay = 0;
+for (let t = S.live_length; t < S.cycle; t += 0.1) if (core.overlay(t).strap.alpha > 0) strap_in_replay++;
+check("the lower-thirds: the corner, then the scorer once GOAL is gone, none in the replays", corner_strap.title === "CORNER" && goal_strap.title === "GOAL" && core.banner(wall(S.goal_off + S.announce.fade + S.straps.goal_after)).text === "" && strap_in_replay === 0,
+	goal_strap.line);
+check("GOAL has gone, and the picture breathed, before the cut to the fans and the stinger", core.banner(wall(S.crowd_at)).text === "" && S.crowd_at - S.goal_off - S.announce.fade >= 1 && S.cut_at - S.crowd_at >= 2,
+	"GOAL off at " + wall(S.goal_off).toFixed(2) + " s, the fans at " + wall(S.crowd_at).toFixed(2) + " s, the stinger at " + (S.live_length - S.stinger / 2).toFixed(2) + " s");
 check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");

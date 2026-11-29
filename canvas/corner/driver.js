@@ -57,6 +57,9 @@ var parts = {};
 var replay_angle = document.querySelector("#replay small");
 var replay_dot = document.querySelector("#replay i");
 var sting = document.getElementById("sting");
+var strap = document.getElementById("strap");
+var strap_title = document.getElementById("strap-title");
+var strap_line = document.getElementById("strap-line");
 function set_text(el, text) { if (el.textContent !== text) el.textContent = text; }
 function lay_over(t) {
 	var o = overlay(t);
@@ -71,6 +74,10 @@ function lay_over(t) {
 	set_text(replay_angle, o.replay);
 	replay_dot.style.opacity = o.replay_blink ? 1 : 0.25;
 	sting.style.opacity = o.stinger_word;
+	set_text(strap_title, o.strap.title);
+	set_text(strap_line, o.strap.line);
+	strap.style.opacity = o.strap.alpha;
+	strap.style.transform = "translateX(" + (-24 * (1 - o.strap.alpha)) + "px)";
 }
 
 function tick(now) {

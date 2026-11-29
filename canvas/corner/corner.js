@@ -22,12 +22,22 @@
 // here at the top and is called once, by `frame`, when everything is set.
 function story() {
 	return {
-		start: -1.6, // the jostling in the box before the taker runs up
+		start: -7.2, // the taker walks the ball to the flag; the box jostles while he waits
 		loop: 9.6, // the story's last time; the live play is cut before it
 		kick_at: 1.2, // the taker's boot meets the ball at the flag
 		header_at: 2.55, // the scorer's forehead meets it; his jump is timed to this
 		goal_at: 2.95, // the ball is over the line, in the net
 		celebrate_at: 3.15,
+		// The walk-up: the taker carries the ball to the arc and sets it down
+		// at `places` (see his `does`), steps back and waits. The director's
+		// shots before the kick, each from its time: on the taker, tight on
+		// the jostling in the box, over the taker's shoulder as he waits, and
+		// the wide shot that holds the run-up and the kick.
+		director: [[-7.2, "taker"], [-3.9, "box"], [-1.9, "taker_close"], [-0.75, "wide"]],
+		// Lower-thirds: the corner as the taker walks up, and the scorer's
+		// strap once GOAL has gone (`number` his shirt, `how` the finish; the
+		// minute is the clock's at the goal).
+		straps: { corner: [-6.4, -4.0], goal_after: 0.5, goal_for: 3.2, number: 9, how: "header" },
 		// The times above are written at a real corner's pace; the ball's
 		// flight, from the kick to the net, plays `flight_stretch` times slower,
 		// and every time after the kick moves with it.
@@ -44,7 +54,9 @@ function story() {
 		// `hold`, and the replays follow. As GOAL starts the line breaks up and
 		// jogs back toward the halfway line (`toward`, x and z) at `jog` m/s,
 		// one man `stagger` seconds after the next.
-		announce: { pause: 1.0, grow: 3.6, hold: 1.0 },
+		// After it GOAL fades out over `fade`; the camera stays on the jog back
+		// for `breathe`, then cuts to the fans for `crowd` before the stinger.
+		announce: { pause: 1.6, grow: 3.6, hold: 1.4, fade: 0.6, breathe: 1.6, crowd: 2.8 },
 		jog_back: { speed: 2.3, toward: [0, 52.5], stagger: 0.15 },
 		// The score bug: the teams, the score before the goal, the match clock
 		// at the loop's start (never stopped; it runs on through the replays),
@@ -59,35 +71,38 @@ function story() {
 		pen: { shot: "far_side", from: 0.9, who: "scorer", lost: "marker" },
 		// Each replay runs from `from` to the moment the ball is in the net,
 		// `slow` times slower: first from the far side, the ball coming at us,
-		// then from behind the net.
-		replay: { from: 0.7, slow: 3, shots: ["far_side", "behind_net"] },
+		// then from behind the net. It lingers `linger` seconds of the story
+		// past the goal, still slowed, as the net bulges, before the stinger.
+		replay: { from: 0.7, slow: 3, linger: 0.45, shots: ["far_side", "behind_net"] },
 		ball: { spot: [33.55, 0.45], peak: 4.6, curl: 1.7, drag: 0.8 },
 		aim: [-2.7, 0.55, -0.3], // where in the goal the header goes
 		keeper_late: 0.1, // how long after the header the keeper dives
 		players: [
 			// The attack, in red.
-			who("taker", "home", [[-1.6, 37.3, 4.1], [0, 36.4, 2.8], [0.5, 35.8, 2.1], [1.2, 33.95, 0.55], [2.0, 32.8, 1.9], [4.5, 28.5, 4.2], [8.2, 24.5, 4.4]], { kicks: true }),
-			who("scorer", "home", [[-1.6, -1.9, 11.4], [-0.8, -2.8, 12.2], [0, -3.2, 12.6], [0.9, -4.6, 13.4], [1.55, -3.9, 12.1], [2.2, -1.5, 8.9], [2.55, -0.8, 8.1], [3.2, 2.5, 8.8], [4.4, 10, 9], [6.2, 18.5, 6.4], [8.6, 24, 3.6]], { heads_it: true }),
-			who("decoy", "home", [[-1.6, 1.2, 9.6], [-0.7, 1.9, 10.4], [0, 2.2, 10.2], [0.8, 3.0, 10.6], [1.35, 4.6, 7.6], [2.05, 5.4, 3.0], [2.7, 5.2, 2.2], [3.6, 7.5, 4.0], [5.2, 15, 5.4], [8.6, 23, 2.8]], { jumps: 1.98 }),
-			who("far_runner", "home", [[-1.6, -5.6, 8.4], [-0.6, -6.2, 9.0], [0, -6.4, 9.2], [1.4, -6.8, 8.0], [2.35, -5.2, 4.2], [3.1, -4.2, 3.8], [4.8, 3, 6.4], [8.6, 21.5, 4.4]], {}),
-			who("screener", "home", [[-1.6, 1.1, 2.6], [-0.8, 0.7, 2.0], [0, 0.5, 1.7], [2.1, 0.7, 1.9], [3.3, 1.8, 3.2], [6, 13, 5.4], [8.4, 19, 4.6]], {}),
-			who("edge_home", "home", [[0, 6.4, 17.2], [1.6, 7.2, 15.6], [3, 8.4, 14.2], [6, 17, 8.4], [8.4, 21, 6]], {}),
+			who("taker", "home", [[-7.2, 27.6, 7.3], [-5.3, 33.29, 0.75], [-4.4, 33.29, 0.75], [-1.9, 37.3, 4.1], [-0.7, 37.3, 4.1], [0, 36.4, 2.8], [0.5, 35.8, 2.1], [1.2, 33.95, 0.55], [2.0, 32.8, 1.9], [4.5, 28.5, 4.2], [8.2, 24.5, 4.4]], { kicks: true, places: -5.0 }),
+			who("scorer", "home", [[-7.2, -0.4, 10.2], [-5.4, -1.2, 11.6], [-3.9, -0.7, 10.8], [-2.6, -1.6, 11.9], [-1.6, -1.9, 11.4], [-0.8, -2.8, 12.2], [0, -3.2, 12.6], [0.9, -4.6, 13.4], [1.55, -3.9, 12.1], [2.2, -1.5, 8.9], [2.55, -0.8, 8.1], [3.2, 2.5, 8.8], [4.4, 10, 9], [6.2, 18.5, 6.4], [8.6, 24, 3.6]], { heads_it: true }),
+			who("decoy", "home", [[-7.2, 2.4, 8.8], [-5.0, 1.6, 9.9], [-3.2, 0.9, 9.2], [-1.6, 1.2, 9.6], [-0.7, 1.9, 10.4], [0, 2.2, 10.2], [0.8, 3.0, 10.6], [1.35, 4.6, 7.6], [2.05, 5.4, 3.0], [2.7, 5.2, 2.2], [3.6, 7.5, 4.0], [5.2, 15, 5.4], [8.6, 23, 2.8]], { jumps: 1.98 }),
+			who("far_runner", "home", [[-7.2, -4.4, 9.6], [-4.6, -5.2, 8.9], [-1.6, -5.6, 8.4], [-0.6, -6.2, 9.0], [0, -6.4, 9.2], [1.4, -6.8, 8.0], [2.35, -5.2, 4.2], [3.1, -4.2, 3.8], [4.8, 3, 6.4], [8.6, 21.5, 4.4]], {}),
+			who("screener", "home", [[-7.2, 2.0, 3.6], [-4.8, 1.5, 3.0], [-1.6, 1.1, 2.6], [-0.8, 0.7, 2.0], [0, 0.5, 1.7], [2.1, 0.7, 1.9], [3.3, 1.8, 3.2], [6, 13, 5.4], [8.4, 19, 4.6]], {}),
+			who("edge_home", "home", [[-7.2, 4.6, 18.4], [-3, 5.8, 17.6], [0, 6.4, 17.2], [1.6, 7.2, 15.6], [3, 8.4, 14.2], [6, 17, 8.4], [8.4, 21, 6]], {}),
 			// The defence, in blue. A shadow follows another player `lag`
 			// seconds behind, offset `side` metres (goal-side), from `from`
 			// to `to`; `slips` is how much later he is by the header.
 			who("marker", "away", [[0, -2.6, 11.7], [3.0, -0.6, 7.6], [4.6, -1.2, 9.4], [9.6, -2.4, 10.4]],
-				{ shadow: { who: "scorer", lag: 0.14, slips: 0.3, side: [0.55, -0.85], from: 0, to: 2.9 }, jumps: 2.33, grabs: { who: "scorer", from: -1.3, to: 1.45 } }),
+				{ shadow: { who: "scorer", lag: 0.14, slips: 0.3, side: [0.55, -0.85], from: 0, to: 2.9 }, jumps: 2.33, grabs: { who: "scorer", from: -3.5, to: 1.45 } }),
 			who("decoy_marker", "away", [[0, 1.7, 9.4], [2.9, 4.6, 2.4], [4.5, 4.2, 4.6], [9.6, 3.0, 6.5]],
 				{ shadow: { who: "decoy", lag: 0.2, slips: 0.1, side: [-0.5, -0.7], from: 0, to: 2.9 }, jumps: 1.96, grabs: { who: "decoy", from: -0.9, to: 1.15 } }),
 			who("post_man", "away", [[0, 3.95, 0.45], [9.6, 3.95, 0.5]], {}),
-			who("zonal_a", "away", [[-1.6, 1.3, 6.2], [-0.7, 0.8, 5.9], [0, 0.6, 5.6], [1.9, 0.9, 5.2], [2.6, 0.1, 5.8], [5, -1.2, 7.2], [9.6, -1.6, 7.6]], {}),
-			who("zonal_b", "away", [[0, -3.2, 5.6], [2.3, -2.8, 6.0], [3.2, -3.4, 6.4], [9.6, -4.4, 8.0]], {}),
-			who("edge_away", "away", [[0, 1.8, 16.8], [2, 0.8, 15.2], [9.6, -0.4, 14.6]], {}),
+			who("zonal_a", "away", [[-7.2, 1.9, 6.8], [-4.2, 1.6, 6.4], [-1.6, 1.3, 6.2], [-0.7, 0.8, 5.9], [0, 0.6, 5.6], [1.9, 0.9, 5.2], [2.6, 0.1, 5.8], [5, -1.2, 7.2], [9.6, -1.6, 7.6]], {}),
+			who("zonal_b", "away", [[-7.2, -2.4, 6.4], [-3.4, -2.9, 5.9], [0, -3.2, 5.6], [2.3, -2.8, 6.0], [3.2, -3.4, 6.4], [9.6, -4.4, 8.0]], {}),
+			who("edge_away", "away", [[-7.2, 3.0, 17.6], [-2.8, 2.2, 17.0], [0, 1.8, 16.8], [2, 0.8, 15.2], [9.6, -0.4, 14.6]], {}),
 			// The keeper, who dives (late) toward where the header goes.
-			who("keeper", "keeper", [[-1.6, -0.5, 1.1], [-0.6, 0.0, 0.9], [0, 0.2, 0.9], [1.3, 0.9, 0.8], [2.4, 0.3, 0.7], [9.6, 0.3, 0.7]], { dives: true }),
+			who("keeper", "keeper", [[-7.2, 0.6, 1.4], [-4.6, -0.2, 1.2], [-1.6, -0.5, 1.1], [-0.6, 0.0, 0.9], [0, 0.2, 0.9], [1.3, 0.9, 0.8], [2.4, 0.3, 0.7], [9.6, 0.3, 0.7]], { dives: true }),
 		],
 		// Shoves in the box: the first leans in, the second is knocked off balance.
 		pushes: [
+			push("marker", "scorer", -3.5), push("scorer", "marker", -3.0), push("decoy_marker", "decoy", -2.75),
+			push("keeper", "screener", -3.3), push("screener", "keeper", -2.5), push("zonal_a", "decoy", -2.2),
 			push("marker", "scorer", -1.25), push("scorer", "marker", -0.75), push("decoy_marker", "decoy", -1.05),
 			push("keeper", "screener", -0.95), push("screener", "keeper", -0.45), push("zonal_b", "far_runner", -0.55),
 			push("marker", "scorer", 0.4), push("marker", "scorer", 0.95), push("scorer", "marker", 1.35),
@@ -612,6 +627,7 @@ function play() {
 		s.by[p.name] = p;
 		if (p.does.heads_it) s.scorer = p;
 		if (p.does.dives) s.keeper = p;
+		if (p.does.kicks) s.taker = p;
 	}
 	s.spot = vec3(s.ball.spot[0], BALL_SIZE / 2, s.ball.spot[1]);
 	s.aim_at = vec3(s.aim[0], s.aim[1], s.aim[2]);
@@ -620,7 +636,9 @@ function play() {
 	// GOAL, then each replay slowed, then round again. GOAL waits for the
 	// line-up and the pause after it.
 	s.banner_at = s.lineup.at + s.announce.pause;
-	s.cut_at = s.banner_at + s.announce.grow + s.announce.hold;
+	s.goal_off = s.banner_at + s.announce.grow + s.announce.hold;
+	s.crowd_at = s.goal_off + s.announce.fade + s.announce.breathe;
+	s.cut_at = s.crowd_at + s.announce.crowd;
 	s.loop = Math.max(s.loop, s.cut_at + 0.1);
 	lined_up(s);
 	var guess = path_at(s.scorer.path, s.header_at);
@@ -631,7 +649,7 @@ function play() {
 	s.contact = header_contact();
 	s.live_length = s.cut_at - s.start;
 	s.replay.to = s.goal_at + 0.12;
-	s.replay_length = (s.replay.to - s.replay.from) * s.replay.slow;
+	s.replay_length = (s.replay.to + s.replay.linger - s.replay.from) * s.replay.slow;
 	s.cycle = s.live_length + s.replay_length * s.replay.shots.length;
 	return s;
 }
@@ -654,7 +672,7 @@ function lined_up(s) {
 		p.jog_from = go;
 		p.path.push([L.at, x, z]);
 		p.jog = [[go, x, z]];
-		for (var k = 1; k <= 11; k += 2) {
+		for (var k = 1; k <= 17; k += 2) {
 			var run = ramp + J.speed * (k - 1);
 			p.jog.push([go + k, x + dir.x * run, z + dir.z * run]);
 		}
@@ -683,8 +701,9 @@ function banner(t) {
 	if (tl.replay || since < 0) return { text: "", alpha: 0 };
 	var ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / S.announce.grow * (GOAL_LS - 1)));
 	// It gives way to the replay's stinger as the bands come in.
-	var sting = stinger_at(tl.wall);
-	var going = sting < 0 ? 0 : room_smooth(sting / 0.3);
+	// Held, it fades, and the picture breathes before the replays.
+	var going = room_smooth((tl.story - S.goal_off) / S.announce.fade);
+	if (going >= 1) return { text: "", alpha: 0 };
 	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) * (1 - going) };
 }
 
@@ -704,7 +723,19 @@ function overlay(t) {
 	var since = tl.story - S.goal_at - B.score_after;
 	var up = tl.replay || since >= 0;
 	var u = stinger_at(tl.wall);
+	// The lower-third: the corner as it is taken, the scorer once GOAL has gone.
+	var R = S.straps;
+	var minute = function (at) { var m = Math.floor((B.clock[0] * 60 + B.clock[1] + Math.floor(at - S.start)) / 60) + 1; return "90+" + (m - 90) + "'"; };
+	var strap = { title: "", line: "", alpha: 0 };
+	if (!tl.replay) {
+		var corner = crew_window(tl.story, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
+		var goal_from = S.goal_off + S.announce.fade + R.goal_after;
+		var scored = crew_window(tl.story, { from: goal_from, to: goal_from + R.goal_for, fade_in: 0.35, fade_out: 0.35 });
+		if (corner > 0) strap = { title: "CORNER", line: B.home + " · " + minute(S.start), alpha: corner };
+		if (scored > 0) strap = { title: "GOAL", line: B.home + " · No. " + R.number + " · " + R.how + " · " + minute(S.goal_at), alpha: scored };
+	}
 	return {
+		strap: strap,
 		clock: Math.floor(secs / 60) + ":" + (ss < 10 ? "0" : "") + ss,
 		added: "+" + B.added,
 		home: B.home,
@@ -1084,6 +1115,17 @@ function player_pose(p, t, st, ball) {
 	};
 	pose.feet = { left: vec3_lerp(idle_feet.left, gait.left, stepping), right: vec3_lerp(idle_feet.right, gait.right, stepping) };
 
+	// The walk-up: the ball in both hands, then bent over to set it down.
+	if (p.does.places !== undefined && ball !== null) {
+		var hold = crew_window(t, { from: S.start - 1, to: p.does.places + 0.5, fade_in: 0.1, fade_out: 0.25 });
+		if (hold > 0) {
+			var on = in_frame(st, ball);
+			pose.reach.left = { at: vec3_add(on, vec3(0.13, 0, -0.04)), w: hold };
+			pose.reach.right = { at: vec3_add(on, vec3(-0.13, 0, -0.04)), w: hold };
+		}
+		pose.stoop += 0.55 * crew_window(t, { from: p.does.places - 0.15, to: p.does.places + 0.6, fade_in: 0.4, fade_out: 0.35 });
+	}
+
 	// The delivery: a plant, a backswing, the strike, the follow-through.
 	if (p.does.kicks) {
 		var kw = crew_window(t, { from: S.kick_at - 0.45, to: S.kick_at + 0.4, fade_in: 0.12, fade_out: 0.25 });
@@ -1332,12 +1374,24 @@ function ball_guess(t) {
 	return vec3_lerp(S.guess_contact, S.aim_at, clamp01((t - S.header_at) / (S.goal_at - S.header_at)));
 }
 
+// Before the kick: carried in front of the taker at his chest, set down on
+// the arc at his `places` time, and there until he kicks it.
+function ball_walked_up(t) {
+	var S = PLAY;
+	var down = S.taker.does.places;
+	if (t >= down + 0.55) return S.spot;
+	var root = player_pos(S.taker, Math.min(t, down));
+	var ahead = flat_dir(vec3_sub(S.spot, root), X_AXIS);
+	var held = vec3(root.x + 0.4 * ahead.x, 1.02, root.z + 0.4 * ahead.z);
+	return vec3_lerp(held, S.spot, room_smooth((t - down) / 0.55));
+}
+
 // The ball: still at the corner arc, then the delivery (a parabola over
 // the chord, slowed by drag so it drops late, curling in toward the goal),
 // off the forehead into the net, caught by it and dropping to the grass.
 function ball_at(t) {
 	var S = PLAY;
-	if (t <= S.kick_at) return S.spot;
+	if (t <= S.kick_at) return ball_walked_up(t);
 	var hit = S.contact;
 	if (t <= S.header_at) {
 		var u = (t - S.kick_at) / (S.header_at - S.kick_at);
@@ -1382,9 +1436,29 @@ var WIDE_FIELD = 0.66;
 
 function camera_at(t, width, height) {
 	var S = PLAY;
-	var out = room_ease((t - (S.kick_at - 1.7)) / 1.3);
-	var aim = vec3_lerp(TIGHT_AIM, WIDE_AIM, out);
-	var fov = TIGHT_FIELD + (WIDE_FIELD - TIGHT_FIELD) * out;
+	if (t >= S.crowd_at) return crowd_camera_at(t, width, height);
+	var shot = S.director[0];
+	for (var i = 1; i < S.director.length; i++) if (t >= S.director[i][0]) shot = S.director[i];
+	var into = t - shot[0];
+	if (shot[1] === "taker") {
+		// Close on the taker as he walks the ball to the flag, from low by
+		// the boards behind him, easing after him.
+		var him = player_pos(S.taker, t - 0.25);
+		return look(vec3(42.5, 2.0, -3.2), vec3(him.x, 0.95, him.z), 0.3 - 0.06 * room_smooth(into / 3), width, height);
+	}
+	if (shot[1] === "box") {
+		// Tight on the box, drifting slowly across the jostling.
+		return look(LIVE_EYE, vec3_add(TIGHT_AIM, vec3(0.9 - 0.9 * room_smooth(into / 2.2), 0, 0)), TIGHT_FIELD, width, height);
+	}
+	if (shot[1] === "taker_close") {
+		// Over his shoulder as he waits, the box packed beyond him.
+		var at = player_pos(S.taker, t);
+		return look(vec3(at.x + 3.4, 2.0, at.z + 0.45 - 0.15 * into), vec3(at.x - 9, 1.1, at.z + 0.9), 0.36, width, height);
+	}
+	// The wide: it settles from a little tighter on the taker as he runs.
+	var out = room_ease(into / 1.1);
+	var aim = vec3_lerp(vec3(29, 0.6, 3.6), WIDE_AIM, out);
+	var fov = 0.46 + (WIDE_FIELD - 0.46) * out;
 	var eye = LIVE_EYE;
 	var party = room_ease((t - S.celebrate_at) / 1.8);
 	if (party > 0) {
@@ -1396,6 +1470,17 @@ function camera_at(t, width, height) {
 	}
 	if (t >= S.lineup.at - S.lineup.cut_before) return front_camera_at(t, width, height);
 	return look(eye, aim, fov, width, height);
+}
+
+// The fans: after GOAL has gone and the picture has breathed, a cut to the
+// end stand behind the corner from out on the pitch, the red fans still
+// jumping and their flags up, the scorers jogging back toward the camera
+// below them, the camera creeping along the tiers.
+function crowd_camera_at(t, width, height) {
+	var S = PLAY;
+	var into = t - S.crowd_at;
+	var drift = room_smooth(into / S.announce.crowd);
+	return look(vec3(34 - 3 * drift, 5.5, 26), vec3(12 - 3 * drift, 2.6, 0), 0.6, width, height);
 }
 
 // The cut to the line-up: a camera low by the boards behind the goal line,
@@ -1668,7 +1753,7 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 		stand_point(o, along, out_dir, 0, TIERS, top_of), stand_point(o, along, out_dir, 0, 0, 1.3)], CONCRETE, vec3_scale(along, -1), LAYER_STAND, out);
 	emit_face(cam, [stand_point(o, along, out_dir, length, 0, 0), stand_point(o, along, out_dir, length, TIERS, 0),
 		stand_point(o, along, out_dir, length, TIERS, top_of), stand_point(o, along, out_dir, length, 0, 1.3)], CONCRETE, along, LAYER_STAND, out);
-	var cheer = room_smooth((t - S.goal_at - 0.2) / 0.3) * (1 - room_smooth((t - S.goal_at - 5) / 1.5));
+	var cheer = room_smooth((t - S.goal_at - 0.2) / 0.3);
 	// The crowd is lit once a colour a stand, from the stand's middle: a
 	// block of it is too small for its own haze to show.
 	var middle = vec3_add(o, vec3_add(vec3_scale(along, length / 2), vec3_scale(out_dir, TIERS / 2)));
@@ -1692,6 +1777,37 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 				x0 + along.x * 1.8, y + tall, z0 + along.z * 1.8, x0 + along.x * 0.9, y + tall + 0.15, z0 + along.z * 0.9,
 				x0, y + tall - 0.1, z0], lit[which], 1, 0, LAYER_CROWD, out);
 		}
+	}
+}
+
+// The red fans' flags in the end stand, raised once the ball is in and
+// waved: a pole and a cloth of two stripes, each on its own beat.
+var FAN_FLAGS = [[12.5, 2], [15.8, 4], [18.4, 1], [20.9, 5], [23.6, 3], [26.2, 6], [9.6, 3]];
+var FLAG_RED = rgb(0.62, 0.04, 0.05);
+var FLAG_WHITE = rgb(0.85, 0.85, 0.85);
+function emit_fan_flags(cam, t, out) {
+	var S = PLAY;
+	var up = room_smooth((t - S.goal_at - 0.6) / 0.8);
+	if (up <= 0) return;
+	for (var i = 0; i < FAN_FLAGS.length; i++) {
+		var x = FAN_FLAGS[i][0];
+		var tier = FAN_FLAGS[i][1];
+		var z = -7 - tier - 0.5;
+		var foot = vec3(x, 1.3 + 0.7 * tier + 0.6, z);
+		var lean = 0.5 * Math.sin(2.3 * t + 1.7 * i);
+		var top = vec3_add(foot, vec3(lean * up, 2.4 * up, 0.25 * up));
+		emit_line(cam, foot, top, 1.5, rgb(0.15, 0.15, 0.15), 1, LAYER_CROWD, out);
+		var swing = 1.3 * Math.cos(2.3 * t + 1.7 * i + 0.6);
+		var tip = vec3_add(top, vec3(1.5 * up, -0.2 * up + 0.25 * swing * up, 0.5 * swing * up));
+		var low = vec3_add(top, vec3(0, -0.9 * up, 0));
+		var tip_low = vec3_add(tip, vec3(0, -0.9 * up, 0));
+		var mid = vec3_lerp(top, low, 0.5);
+		var tip_mid = vec3_lerp(tip, tip_low, 0.5);
+		var n = flat_dir(vec3(-swing, 0, 1), Z_AXIS);
+		emit_polygon(cam, [top.x, top.y, top.z, tip.x, tip.y, tip.z, tip_mid.x, tip_mid.y, tip_mid.z, mid.x, mid.y, mid.z],
+			shade(FLAG_RED, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
+		emit_polygon(cam, [mid.x, mid.y, mid.z, tip_mid.x, tip_mid.y, tip_mid.z, tip_low.x, tip_low.y, tip_low.z, low.x, low.y, low.z],
+			shade(i % 2 === 0 ? FLAG_WHITE : FLAG_RED, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
 	}
 }
 
@@ -1733,6 +1849,7 @@ function frame(t, width, height) {
 	for (var d = 0; d < draws.length; d++) emit_draw(cam, draws[d], LIGHT, out);
 	emit_net(cam, now, ball, out);
 	emit_flag(cam, now, out);
+	emit_fan_flags(cam, now, out);
 	if (tl.shot === S.pen.shot) emit_pen(cam, now, out);
 	var fade = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
