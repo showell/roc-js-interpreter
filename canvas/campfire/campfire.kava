@@ -30,6 +30,7 @@ function vec3(x: number, y: number, z: number): { x: number, y: number, z: numbe
 function vec3_add(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }; }
 function vec3_sub(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
 function vec3_scale(a: { x: number, y: number, z: number }, k: number): { x: number, y: number, z: number } { return { x: a.x * k, y: a.y * k, z: a.z * k }; }
+function vec3_mul(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } { return { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }; }
 function vec3_dot(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): number { return a.x * b.x + a.y * b.y + a.z * b.z; }
 function vec3_cross(a: { x: number, y: number, z: number }, b: { x: number, y: number, z: number }): { x: number, y: number, z: number } {
 	return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
