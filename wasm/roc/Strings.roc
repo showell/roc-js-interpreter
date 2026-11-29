@@ -409,7 +409,12 @@ compare_instructions = {
 	first_byte = 8
 	second_byte = 9
 	start = 10
-	byte_at = |text, at| [LocalGet(text), LocalGet(at), I32Add, I32Load8U(text_byte)]
+	byte_at = |text, at| [
+		LocalGet(text),
+		LocalGet(at),
+		I32Add,
+		I32Load8U(text_byte),
+	]
 	# 1 when the lead byte in `local` starts 4 bytes, past U+FFFF.
 	astral = |local| [LocalGet(local), I32Const(0xF0), I32GeU]
 	# 1 when the lead byte in `local` starts a character from U+E000 to U+FFFF.
@@ -521,10 +526,22 @@ compare_instructions = {
 		.concat([LocalSet(second_count)])
 		.concat(astral(first_count))
 		.concat(high(second_count))
-		.concat([I32And, If(Empty), I32Const(-1), Return, End])
+		.concat([
+			I32And,
+			If(Empty),
+			I32Const(-1),
+			Return,
+			End,
+		])
 		.concat(astral(second_count))
 		.concat(high(first_count))
-		.concat([I32And, If(Empty), I32Const(1), Return, End])
+		.concat([
+			I32And,
+			If(Empty),
+			I32Const(1),
+			Return,
+			End,
+		])
 		.concat([
 			I32Const(-1),
 			I32Const(1),

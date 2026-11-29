@@ -16,8 +16,10 @@
 ##
 ## **A string is a NaN-boxed `i64`** (wasm/roc/Strings.roc, js-x86's tag and
 ## layout): a literal, `+` of two strings or of a string and a number (the
-## runtime spells the number), `===` and `!==`, `.length`, a test, a variable
-## that holds strings, and console.log. Every value's kind is known before
+## runtime spells the number), a template literal, `===` and `!==`, the
+## orderings by UTF-16's code units (Strings.roc's `compare`), `.length`, a
+## test, a variable that holds strings, a parameter and a result, and
+## console.log. Every value's kind is known before
 ## the module is made, so a number is never boxed: its local is an `f64` and
 ## its code what it was before strings, and a string's local is an `i64`. A
 ## variable holds one kind in all its function, so a variable holding a
@@ -1810,13 +1812,19 @@ binary_lowered = |low, operator| {
 			),
 			Number,
 		)
-		Less => ordered({ low: taken.low, left, right, said }, { number: F64Lt, sign: (0, I32LtS) })
-		LessOrEqual => ordered(
+		Less => ordering_lowered(
+			{ low: taken.low, left, right, said },
+			{ number: F64Lt, sign: (0, I32LtS) },
+		)
+		LessOrEqual => ordering_lowered(
 			{ low: taken.low, left, right, said },
 			{ number: F64Le, sign: (1, I32LtS) },
 		)
-		Greater => ordered({ low: taken.low, left, right, said }, { number: F64Gt, sign: (0, I32GtS) })
-		GreaterOrEqual => ordered(
+		Greater => ordering_lowered(
+			{ low: taken.low, left, right, said },
+			{ number: F64Gt, sign: (0, I32GtS) },
+		)
+		GreaterOrEqual => ordering_lowered(
 			{ low: taken.low, left, right, said },
 			{ number: F64Ge, sign: (-1, I32GtS) },
 		)
@@ -1863,12 +1871,22 @@ binary_lowered = |low, operator| {
 ## An ordering, `<` and its kin, of the two values taken: two numbers by
 ## the `f64` comparison, two strings by the runtime's `compare`, its -1, 0
 ## or 1 held to a bound by `sign` (`<` is `compare(a, b) < 0`).
-ordered : { low : Low, left : Kind, right : Kind, said : Str }, { number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
-ordered = |{ low, left, right, said }, { number, sign }| {
+ordering_lowered : {
+	low : Low,
+	left : Kind,
+	right : Kind,
+	said : Str,
+},
+{ number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
+ordering_lowered = |{ low, left, right, said }, { number, sign }| {
 	(bound, test) = sign
 	code = match (left, right) {
 		(Number, Number) => [number]
-		(Text, Text) => [Call(low.routines + Strings.compare_routine), I32Const(bound), test]
+		(Text, Text) => [
+			Call(low.routines + Strings.compare_routine),
+			I32Const(bound),
+			test,
+		]
 		(Number, other) | (other, _) => return Err("`${said}` of ${kind_said(other)}")
 	}
 	Ok(push(low, { kind: Boolean, instructions: code }))
@@ -2650,8 +2668,8 @@ expect {
 expect {
 	said = Lower.refusal_text("console.log(\"a\" < 1 ? 1 : 2);")
 	compiled = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
-	wanted = "refused: the program, instruction 4: `Less` of a string and a number is not compiled yet"
-	said == wanted and compiled == "compiled"
+	wanted = "`Less` of a string and a number is not compiled yet"
+	said == "refused: the program, instruction 4: ${wanted}" and compiled == "compiled"
 }
 
 # A string passed to a function, returned and made in a template literal

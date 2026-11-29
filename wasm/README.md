@@ -75,16 +75,18 @@ supervision.
   to a function and returns from one, and console.log prints `true` or
   `false`. A string is an `i64` (below,
   "Values"): literals, `+` of two strings or of a string and a number,
-  `+=` onto a variable holding strings, `===` and `!==`, a `switch` on
-  strings, `.length`, a string's test, and console.log of strings mixed
-  with numbers. The bytecode's stack is wasm's own inside a
+  `+=` onto a variable holding strings, `===` and `!==`, `<`, `<=`, `>`
+  and `>=` by UTF-16's code units, a `switch` on strings, `.length`, a
+  string's test, template literals of numbers, booleans and strings, a
+  string passed to a function and returned, and console.log of strings
+  mixed with numbers. The bytecode's stack is wasm's own inside a
   run of instructions, and locals, one a depth and a kind, across each
   control, so a `Skip*` jump's kept value is where both arms expect it. `%`
   is i64's exact `rem_s` for integers up to 2^53 and the host's `%`
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a template literal, `null`, an array of anything but numbers, a closure
+  a string's `slice`, `indexOf` and `charCodeAt`, `null`, an array of anything but numbers, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
   variable that functions read and nothing changes** (Lower.roc's
@@ -101,9 +103,8 @@ supervision.
   `===`; an array passes to a function and returns from one. Each code's
   signature, its parameters' and result's kinds, is gathered by passes over
   every code until none changes, and the last lowering holds every call and
-  return to it: a parameter is a number, a boolean, an array or an object, a result a
-  number, a boolean, an array, an object or `undefined` (a function with no
-  `return`). A string passed to a function or returned is still refused.
+  return to it: a parameter is a number, a string, a boolean, an array or an object, a
+  result any of those or `undefined` (a function with no `return`).
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
   values are numbers, booleans, strings, arrays of numbers and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
@@ -112,11 +113,11 @@ supervision.
   object and a class are refused by name.
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
-  `List(Wasm.Instruction)`. It lays out the constants and holds seven
+  `List(Wasm.Instruction)`. It lays out the constants and holds eight
   routines, which a program with a string gets after its codes:
   `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
-  `number_text`, and `print` and `write`, which hand a string's bytes to
-  Printing.roc's `write_all`.
+  `number_text`, `print` and `write`, which hand a string's bytes to
+  Printing.roc's `write_all`, and `compare`, the orderings' -1, 0 or 1.
 - **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
   one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
   memory (its header lays it out), `write_all`, console.log's
@@ -211,6 +212,13 @@ holds). Every module has the same one import, WASI's `fd_write`, a memory
 and the runtime's area, and the runtime's routines at fixed places, each
 a stub where the codes never call it.
 
+**The orderings are UTF-16's, from UTF-8's bytes.** Bytes compared one
+by one order texts by code point, which is UTF-16's code-unit order but at
+one pair: a character past U+FFFF (two surrogates from 0xD800) is after one
+from U+E000 to U+FFFF by code point, and before it in JavaScript. So
+`compare` goes back from the first byte that differs to its character's
+start, and puts a 4-byte character first against a lead byte 0xEE or 0xEF.
+
 **`.length` counts UTF-16's units from the bytes.** js-x86 refuses a text
 that isn't ASCII, since its length is the bytes'; here `length` walks the
 bytes and counts each that starts a character, and one more for each that
@@ -271,7 +279,9 @@ the infinities, 1e21, 0.1 + 0.2, `%`'s signs), the edges an integer kind
 must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
 0, counters past i32's range and past 2^53), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
-`switch`, `.length` of text that isn't ASCII, the empty string, printing
+`switch`, orderings across ASCII, accented, CJK and astral text (the
+surrogates' trap among them), strings through calls and recursion,
+template literals of every kind with -0, NaN and nesting, `.length` of text that isn't ASCII, the empty string, printing
 strings and numbers mixed, and a string grown past many pages of memory;
 booleans: flags in loops, `!`, `&&`, `||`, `===` between them, booleans
 passed, returned and kept in a top-level constant, and printed alone and
