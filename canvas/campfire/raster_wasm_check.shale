@@ -5,7 +5,7 @@
 --   shale canvas/campfire/raster_wasm_check.shale
 --
 -- It builds js-to-wasm, compiles raster.kava then raster_wasm.kava as one
--- program with `exports=input,render` (wasm/README.md, "The browser's
+-- program with `exports=input,buffer,render` (wasm/README.md, "The browser's
 -- calling convention") and writes the module under the build mount. Then:
 --   - the module's own run, under wasmtime with nothing of ours and under
 --     node through wasm/host.mjs, prints exactly the hand-worked cases'
@@ -26,7 +26,7 @@ function main()
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/raster"
   mkdir(dir)
   local source = read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/campfire/raster_wasm.kava")
-  local made = run({exe, "file=raster_wasm.kava", "exports=input,render", source}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "js-to-wasm raster_wasm.kava", whole = 4000000, want = WANT_DRIVER})
+  local made = run({exe, "file=raster_wasm.kava", "exports=input,buffer,render", source}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "js-to-wasm raster_wasm.kava", whole = 4000000, want = WANT_DRIVER})
   if made.code ~= 0 then fail(WHO .. ": js-to-wasm exited " .. made.code .. ": " .. trim(made.out)) end
   local path = dir .. "/raster.wasm"
   if exists(path) then remove(path) end

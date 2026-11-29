@@ -28,8 +28,9 @@
 //   2.13). wasm doesn't compile a class's declared field.
 // - The scratch arrays and the pixels are read by index, `xs[at - 1]`, each
 //   read trapping outside its array (LANGUAGE.md, "Index reads").
-// - Every helper returns what it made instead of filling an array it was
-//   handed, so `edge_setup` and `row_crossings` make theirs fresh.
+// - `edge_setup` returns the edges it made instead of filling an array it
+//   was handed; `row_crossings` fills the polygon's two scratch arrays, lent
+//   `inout`, and answers the count, as raster.js's does.
 // - Subpixel coordinates and pixel indices are i64 (the crossing's products
 //   reach 2^50); the bytes and the packed pixels are i32.
 // - A span's source terms (s * A + 127, and the additive (s * A + 127)
@@ -39,7 +40,6 @@ type Sub = i64;
 type Byte = i32;
 type Pixel = i32;
 type Poly = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
-type Crossings = { xs: Sub[], ws: i32[] };
 
 const RASTER_SUB: Sub = 16;
 const RASTER_HALF: Sub = 8;
@@ -123,11 +123,11 @@ function edge_column(x0: Sub, y0: Sub, dx: Sub, dy: Sub, yc: Sub): Sub {
 	return ceil_div((yc - y0) * dx + (x0 - RASTER_HALF) * dy, RASTER_SUB * dy);
 }
 
-// The row's crossings (column, winding), sorted by column with an
-// insertion sort (a face has a handful).
-function row_crossings(edges: Sub[], yc: Sub): Crossings {
-	const xs: Sub[] = [];
-	const ws: i32[] = [];
+// The row's crossings (column, winding) into the scratch `xs` and `ws`,
+// sorted by column with an insertion sort (a face has a handful), and their
+// count. The scratch arrays are the polygon's, reused row after row, so
+// their items past the count are an earlier row's.
+function row_crossings(edges: Sub[], yc: Sub, inout xs: Sub[], inout ws: i32[]): i64 {
 	let m: i64 = 0;
 	let field: i64 = 0;
 	let x0: Sub = 0;
@@ -154,7 +154,7 @@ function row_crossings(edges: Sub[], yc: Sub): Crossings {
 		}
 		field = field === 4 ? 0 : field + 1;
 	}
-	return { xs: xs, ws: ws };
+	return m;
 }
 
 // A pixel's four bytes as one i32, R in the low byte and A in the high one
@@ -229,16 +229,17 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 	const g: Byte = toI32(p.g);
 	const b: Byte = toI32(p.b);
 	let filled: i64 = 0;
+	own let xs: Sub[] = [];
+	own let ws: i32[] = [];
 	for (let y: i64 = y0; y < y1; y++) {
-		const cr: Crossings = row_crossings(edges, y * RASTER_SUB + RASTER_HALF);
+		const m: i64 = row_crossings(edges, y * RASTER_SUB + RASTER_HALF, inout xs, inout ws);
 		let winding: i32 = 0;
-		let c: i64 = 0;
 		let from: Sub = 0;
-		for (const x of cr.xs) {
+		for (let c: i64 = 0; c < m; c++) {
+			const x: Sub = xs[c];
 			if (c > 0 && winding !== 0) filled += span_fill(inout px, w, y, from, x, r, g, b, alpha, p.add);
-			winding += cr.ws[c];
+			winding += ws[c];
 			from = x;
-			c++;
 		}
 	}
 	return filled;

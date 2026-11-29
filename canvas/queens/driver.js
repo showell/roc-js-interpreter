@@ -12,6 +12,12 @@ var info = document.getElementById("info");
 var paused = false;
 var clock = 0;
 var last = null;
+// The clock moves by the real time between frames, so a slow frame jumps
+// further ahead (frame(t) is pure in t). A hidden tab gets no frames, so
+// becoming visible forgets the last frame's time and the clock resumes
+// where it left off; MOST_STEP bounds a step after any other stall.
+var MOST_STEP = 1;
+document.addEventListener("visibilitychange", function () { last = null; });
 var average_ms = 0;
 
 function fit() {
@@ -143,7 +149,7 @@ function lay_ledger(t) {
 }
 
 function tick(now) {
-	if (last !== null && !paused) clock += Math.min(0.1, (now - last) / 1000);
+	if (last !== null && !paused) clock += Math.min(MOST_STEP, (now - last) / 1000);
 	last = now;
 	var started = performance.now();
 	var polys = frame(clock, canvas.width, canvas.height);

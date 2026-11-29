@@ -41,8 +41,13 @@ async function raster_wasm(bytes, say) {
 	const { instance } = await WebAssembly.instantiate(bytes, { wasi_snapshot_preview1: wasi });
 	const exports = instance.exports;
 	memory = exports.memory;
-	// Every block a frame makes is past here; the next frame starts here again.
-	const base = exports.heap.value;
+	// The heap as the module starts it. The buffer is made past it once a
+	// size, and every block a frame makes is past the buffer (`frame_base`),
+	// where the next frame starts again.
+	const start = exports.heap.value;
+	let frame_base = start;
+	let buffer = null;
+	let buffer_size = "";
 
 	// An array's items, as the module lays them out: the boxed value's low
 	// 32 bits are its record, whose words are the length and, at 16, the
@@ -57,10 +62,16 @@ async function raster_wasm(bytes, say) {
 
 	function render(polys, w, h, out) {
 		if (stopped) return false;
-		exports.heap.value = base;
 		let n = 0;
 		for (const p of polys) n += 6 + p.pts.length;
 		try {
+			if (buffer_size !== w + "x" + h) {
+				exports.heap.value = start;
+				buffer = exports.buffer(BigInt(w), BigInt(h));
+				buffer_size = w + "x" + h;
+				frame_base = exports.heap.value;
+			}
+			exports.heap.value = frame_base;
 			const stream = exports.input(BigInt(n));
 			const into = items(stream);
 			let k = 0;
@@ -75,7 +86,8 @@ async function raster_wasm(bytes, say) {
 			}
 			// One item a pixel, R in its low byte: as an unsigned 32-bit word,
 			// little-endian, it is the pixel's four bytes in ImageData's order.
-			const pixels = items(exports.render(stream, BigInt(w), BigInt(h)));
+			exports.render(stream, buffer, BigInt(w), BigInt(h));
+			const pixels = items(buffer);
 			const words = new Uint32Array(out.buffer, out.byteOffset, pixels.length);
 			for (let i = 0; i < pixels.length; i++) words[i] = pixels[i];
 			return true;

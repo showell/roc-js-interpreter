@@ -185,13 +185,14 @@ supervision.
   doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
   doesn't take.
 - **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays, js-x86's
-  layout exactly: the heap's 8-byte header (the kind code, 15 Int32Array or
-  14 NumbersArray, kept true on every store as js-x86 keeps it, or 2 Array,
-  an array of values, from its first store of one; and the bytes asked),
+  layout: the heap's 8-byte header (the kind code, 15 Int32Array for an
+  array of numbers, never lowered to js-x86's 14 NumbersArray since nothing
+  here reads it, or 2 Array, an array of values, from its first store of
+  one; and the bytes asked),
   then the record (length, capacity, items' address) with room for at least
   4 items, each 8 bytes, a number's double or a value NaN-boxed as Boxing
   boxes it; the array itself is boxed with the tag 0xFFFB. Its routines are
-  `new`, `kind_kept`, `item`, `store` and `push` (a full array copied to
+  `new`, `item`, `store` and `push` (a full array copied to
   twice its room), and the values' `value_item`, `value_store` and
   `value_push`. An index outside the array traps: node's `undefined` and
   holes have no place in an array whose items have one kind, so a run that
@@ -353,7 +354,7 @@ functions the page calls are exported by name. It was settled for the
 campfire's raster (canvas/campfire/raster_wasm.kava, raster_wasm.js and
 wasm.html), and a scene core adopts it as is.
 
-- **The compile names the exports:** `js-to-wasm exports=input,render
+- **The compile names the exports:** `js-to-wasm exports=input,buffer,render
   "<program>"`. Each name is a top-level function declaration, exported
   under its own name and lowered even though the program never calls it
   (Lower.roc's `exported_codes`); a name with no such function is refused.
@@ -367,6 +368,8 @@ wasm.html), and a scene core adopts it as is.
 - **An item read kava found the trap of** (`Indexed`) is tested once, by
   `item_guarded` with checked mode's message, and then loaded in line; one
   with no such trap still calls the `item` routine, which tests it again.
+  A store of a number into an array is in line when its index is inside,
+  and calls `store` (a push at the length, else the trap) otherwise.
 - **Kinds at the boundary**, as the module's own signatures have them: an
   `i32` or `i64` parameter is an `i64` (a BigInt in JS), a `number` an
   `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
@@ -376,18 +379,20 @@ wasm.html), and a scene core adopts it as is.
 - **The page brings data in through an array the module makes.** It calls
   an export that answers a `number[]` of n zeros (`input(n)`), writes the
   doubles into its items, and passes the boxed value back to the export
-  that does the work (`render(stream, w, h)`). The raster's stream is each
+  that does the work (`render(stream, px, w, h)`). The raster's stream is each
   polygon as 6 + k numbers: k (the count of coordinates), r, g, b, a, add,
   then the k coordinates. An array's header keeps its element kind for
-  js-x86's sake, and nothing in the module reads it, so the page writes
-  fractions into an array made as Int32 freely.
-- **Results come back as arrays** to read in place: the raster's is one
-  i32 a pixel, R in its low byte, one double each, which the page writes
+  js-x86's layout, and nothing in the module reads or keeps it
+  (Arrays.roc), so the page writes fractions into it freely.
+- **Results come back as arrays** to read in place: the raster's is the
+  buffer the page made once a size with `buffer(w, h)` and lends to each
+  `render`, one i32 a pixel, R in its low byte, one double each, which the page writes
   into a Uint32Array over its ImageData (little-endian, so the bytes land
   as R, G, B, A) and blits with putImageData.
 - **Each frame starts the heap again.** There is no collector, so the page
-  reads `heap` once after instantiating and sets it back before each
-  frame's first call; everything a frame made is then reused. A view of
+  reads `heap` just after making its buffer and sets it back there before
+  each frame's first call; everything a frame made is then reused, and the
+  buffer, below the mark, is kept. A view of
   memory is made after each call, since one that grows the memory detaches
   the old buffer.
 - **`_start` is not called by the page.** It runs the program's top-level

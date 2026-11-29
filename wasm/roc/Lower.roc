@@ -3982,12 +3982,7 @@ array_made = |context, { low, count, at }| {
 	for depth in base..<size {
 		$item_codes = $item_codes.append(read_instructions(ready, depth))
 	}
-	stored = Arrays.literal_instructions({
-		array: ready.texts,
-		mark,
-		items: $item_codes,
-		kind_kept: ready.routines + Strings.routines_count + Arrays.kind_kept_routine,
-	})
+	stored = Arrays.literal_instructions({ array: ready.texts, mark, items: $item_codes })
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
@@ -4099,7 +4094,11 @@ item_put = |context, { low, place }| {
 		AtIndex => {
 			item_fits(context, { items, given })?
 			store = array_routine(low, { mark: items, number: Arrays.store_routine })
-			code = boxed.append(store).concat(Arrays.unboxed_instructions(items))
+			code = if items == Arrays.numbers_mark {
+				number_stored(low, store)
+			} else {
+				boxed.append(store).concat(Arrays.unboxed_instructions(items))
+			}
 			Ok(push(taken.low, { kind: given, instructions: code }))
 		}
 		AtEnd => {
@@ -4108,6 +4107,63 @@ item_put = |context, { low, place }| {
 			Ok(push(taken.low, { kind: Number, instructions: boxed.append(appended) }))
 		}
 	}
+}
+
+## `a[i] = x` of a number, the array, the index and `x` on top, by the
+## scratch locals: an index inside the array is stored in line, and any
+## other goes to the `store` routine, which pushes at the length and traps
+## elsewhere. `x` is left.
+number_stored : Low, Wasm.Instruction -> List(Wasm.Instruction)
+number_stored = |low, store| {
+	index = low.frame
+	x = low.frame + 1
+	array = low.texts
+	record = [LocalGet(array), I32WrapI64]
+	# The index is whole, not below 0 and below the length.
+	inside = [
+		I64Load(Arrays.length_place),
+		F64ConvertI64U,
+		F64Lt,
+		I32And,
+		LocalGet(index),
+		F64Trunc,
+		LocalGet(index),
+		F64Eq,
+		I32And,
+	]
+	stored_or_called = [
+		I32Load(Arrays.items_place),
+		LocalGet(index),
+		I32TruncF64U,
+		I32Const(3),
+		I32Shl,
+		I32Add,
+		LocalGet(x),
+		F64Store(Arrays.item_place),
+		LocalGet(x),
+		Else,
+		LocalGet(array),
+		LocalGet(index),
+		LocalGet(x),
+		store,
+		End,
+	]
+	taken = [
+		LocalSet(x),
+		LocalSet(index),
+		LocalSet(array),
+		LocalGet(index),
+		F64Const(0.0),
+		F64Ge,
+		LocalGet(index),
+	]
+	List.join([
+		taken,
+		record,
+		inside.append(If(Value(F64))),
+		record,
+		stored_or_called,
+	])
 }
 
 ## Whether the method a call of `count` arguments calls is one of Math's.
@@ -4673,7 +4729,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 31 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -4828,7 +4884,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(22),
+		Call(21),
 		Return,
 	]
 	held = {
