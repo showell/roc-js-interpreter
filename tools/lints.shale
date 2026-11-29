@@ -127,7 +127,9 @@ const HELD = {
   ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
   ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 12,
   ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 27,
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 111,
+  -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
+  -- sites), past what the recipe reads as a one-caller function to inline.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 110,
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   ["kava/find_calls_nested_three_deep/concat_chain"] = 1,
   ["wasm/find_calls_nested_three_deep/concat_chain"] = 74,

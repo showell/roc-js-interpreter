@@ -12,7 +12,7 @@
 ## `+` or an `AppendLocal` the settled kinds say has a string operand (a
 ## `Value` that may be a string is no site: its count would be a guess).
 ##
-## **THE OUTCOMES.** Each site has one (`Outcome`):
+## **THE OUTCOMES.** Each site has one (`EscapeOutcome`):
 ##
 ## - `Local`: no value it makes leaves the function that made it. It is only
 ##   read (its fields or items, its length, a test or an operator, which in
@@ -32,14 +32,15 @@
 ##   two depths of stack).
 ##
 ## **THE WALK.** Each code is walked once its abstract states settle: every
-## slot and stack place holds a `Value`, the sites (by their place) and
+## slot and stack place holds a `Provenance`, the sites (by their place) and
 ## parameters (by their index) it may be, and whether it may be any other
 ## value. Two ways meet by the union of each place, and a way that brings
 ## another depth of stack is `Unanalyzed`. After the states settle, every
 ## reached instruction is read once more for its events: each value it takes
-## is read, stored, captured, passed, returned or thrown, by its rule in
-## `step_of`, which names every instruction of `Bytecode.Op`, so a new one
-## can't go unruled.
+## is read, stored, captured, passed, returned or thrown. `step_of` gives
+## each instruction's `Move`: on each way on, what it takes from the stack
+## and gives back, the slot it writes, and its events. It names every
+## instruction of `Bytecode.Op`, so a new one can't go unruled.
 ##
 ## **THE SUMMARIES** (`Summary`, `summaries_of`): for each code, for each of
 ## its parameters, whether the code may keep the argument (any escape of the
@@ -79,8 +80,13 @@ import LoweringBasics
 Escapes :: [].{
 
 	## What may become of the values a site makes (the header's outcomes).
-	Outcome : [Local, PassedDown(List(U64)), Escapes(Escapes.Reason)]
+	EscapeOutcome : [
+		Local,
+		PassedDown(List(U64)),
+		Escapes(Escapes.Reason),
+	]
 
+	## Why a site's values escape (the header's outcomes).
 	Reason : [
 		Returned,
 		StoredInto,
@@ -91,10 +97,16 @@ Escapes :: [].{
 		Unanalyzed,
 	]
 
+	## What a site makes.
 	AllocationKind : [Object, Array, Instance, Closure, String]
 
 	## A site: its code, its place there, what it makes, and its outcome.
-	Site : { code : U64, at : U64, kind : Escapes.AllocationKind, outcome : Escapes.Outcome }
+	Allocation : {
+		code : U64,
+		at : U64,
+		kind : Escapes.AllocationKind,
+		outcome : Escapes.EscapeOutcome,
+	}
 
 	## What a code may do to each of its parameters' arguments, by index.
 	Summary : { kept : List(Bool), written : List(Bool) }
@@ -105,78 +117,71 @@ Escapes :: [].{
 	sites_of : {
 		known : LoweringBasics.Known,
 		states : List(Dict(U64, LoweringBasics.State)),
-	} -> List(Escapes.Site)
+	} -> List(Escapes.Allocation)
 	sites_of = |{ known, states }| {
 		kinds = known.program.codes.map_with_index(
-			|code, index| site_kinds(known, { code, states: states.get(index) ?? Dict.empty() }),
+			|code, index| {
+				# A code with no settled states (none were given) types no `+`.
+				settled = states.get(index) ?? Dict.empty()
+				site_kinds(known, { code, states: settled })
+			},
 		)
 		summaries = Escapes.summaries_of(known, kinds)
 		known.program.codes.map_with_index(
 			|code, index| {
-				found = kinds.get(index) ?? Dict.empty()
-				walked = walk_code({ known, summaries, sites: found, code, index })
-				found
-					.to_list()
-					.sort_with(|(one, _), (other, _)| number_order(one, other))
-					.map(
-						|(at, kind)| {
-							outcome = match walked {
-								Ok(events) => outcome_of(events, at)
-								Err(Unknown) => Escapes(Unanalyzed)
-							}
-							{ code: index, at, kind, outcome }
-						},
-					)
+				found = kinds.get(index) ?? crash "Escapes.sites_of: each code's sites"
+				context = {
+					known,
+					summaries,
+					sites: found,
+					code,
+					index,
+				}
+				walked = code_events(context)
+				places = found.to_list().sort_with(|(one, _), (other, _)| place_order(one, other))
+				places.map(
+					|(at, kind)| {
+						# A code the walk refuses: its sites escape.
+						outcome = match walked {
+							Ok(events) => outcome_of(events, at)
+							Err(Unknown) => Escapes(Unanalyzed)
+						}
+						{ code: index, at, kind, outcome }
+					},
+				)
 			},
 		).join()
 	}
 
-	## Each code's summary (the header's "THE SUMMARIES"), by its index.
-	summaries_of : LoweringBasics.Known, List(Dict(U64, Escapes.AllocationKind)) -> Dict(U64, Escapes.Summary)
+	## Each code's summary (the header's "THE SUMMARIES"), by its index;
+	## `kinds` are the codes' sites, by index, a code past its end having none.
+	summaries_of : LoweringBasics.Known,
+	List(
+		Dict(U64, Escapes.AllocationKind),
+	) -> Dict(U64, Escapes.Summary)
 	summaries_of = |known, kinds| {
-		start = known.program.codes.map_with_index(
-			|code, index| {
-				count = parameter_count(code)
-				(index, { kept: List.repeat(False, count), written: List.repeat(False, count) })
-			},
-		)
+		counts = known.program.codes.map_with_index(|code, index| (index, parameter_count(code)))
+		start = counts.map(|(index, count)| (index, uniform_summary(count, False)))
 		var $summaries = Dict.from_list(start)
 		var $round = 0
 		# Each round only adds to a summary, so the rounds end; the cap is a
 		# guard, past which every parameter is kept and written.
 		most_rounds = 2 * known.program.codes.len() + 4
 		while $round < most_rounds {
-			next = known.program.codes.map_with_index(
-				|code, index| {
-					sites = kinds.get(index) ?? Dict.empty()
-					count = parameter_count(code)
-					summary = match walk_code({ known, summaries: $summaries, sites, code, index }) {
-						Ok(events) => summary_of(events, count)
-						Err(Unknown) => { kept: List.repeat(True, count), written: List.repeat(True, count) }
-					}
-					(index, summary)
-				},
-			)
-			settled = Dict.from_list(next)
+			settled = summary_round({ known, kinds, summaries: $summaries })
 			if settled == $summaries {
 				return settled
 			}
 			$summaries = settled
 			$round = $round + 1
 		}
-		Dict.from_list(
-			start.map(
-				|(index, summary)| (
-					index,
-					{ kept: summary.kept.map(|_| True), written: summary.written.map(|_| True) },
-				),
-			),
-		)
+		guarded = counts.map(|(index, count)| (index, uniform_summary(count, True)))
+		Dict.from_list(guarded)
 	}
 
 	## An outcome's words: `local`, `passed-down to=f3,f5`, `escapes returned`.
-	outcome_word : Escapes.Outcome -> Str
-	outcome_word = |outcome|
+	outcome_text : Escapes.EscapeOutcome -> Str
+	outcome_text = |outcome|
 		match outcome {
 			Local => "local"
 			PassedDown(callees) => {
@@ -186,8 +191,9 @@ Escapes :: [].{
 			Escapes(reason) => "escapes ${reason_word(reason)}"
 		}
 
-	kind_word : Escapes.AllocationKind -> Str
-	kind_word = |kind|
+	## What a site makes, as a word.
+	allocation_word : Escapes.AllocationKind -> Str
+	allocation_word = |kind|
 		match kind {
 			Object => "object"
 			Array => "array"
@@ -199,7 +205,15 @@ Escapes :: [].{
 
 ## The reasons in the order a site's first is taken.
 all_reasons : List(Escapes.Reason)
-all_reasons = [Returned, StoredInto, Captured, PassedToUnknown, Thrown, MergedWithUnknown, Unanalyzed]
+all_reasons = [
+	Returned,
+	StoredInto,
+	Captured,
+	PassedToUnknown,
+	Thrown,
+	MergedWithUnknown,
+	Unanalyzed,
+]
 
 reason_word : Escapes.Reason -> Str
 reason_word = |reason|
@@ -213,20 +227,44 @@ reason_word = |reason|
 		Unanalyzed => "unanalyzed"
 	}
 
-## What a value on the walk may be: made at these sites or given as these
-## parameters, and, when `unknown`, any other value too; and the code it is,
-## when it is a function the walk knows.
-Origin : [Site(U64), Parameter(U64)]
+## Where a value on the walk may come from: a site, by its place, or a
+## parameter, by its index.
+Seed : [Site(U64), Parameter(U64)]
 
-Value : { origins : List(Origin), unknown : Bool, function : [Code(U64), NoCode] }
+## What a slot or stack place may hold on the walk: the origins it may be,
+## and, when `unknown`, any other value too; and the code it is, when it is
+## a function the walk knows.
+Provenance : {
+	origins : List(Seed),
+	unknown : Bool,
+	function : [Code(U64), NoCode],
+}
 
-Walk : { slots : List(Value), stack : List(Value) }
+## The walk's state at a place: each slot's provenance, and each stack
+## place's, the top last.
+Walk : { slots : List(Provenance), stack_values : List(Provenance) }
 
-Event : { origin : Origin, what : [Escaped(Escapes.Reason), PassedTo(U64), Written] }
+## What an instruction does with a value of one origin.
+Event : { origin : Seed, what : [Escaped(Escapes.Reason), PassedTo(U64), Written] }
 
-Step : { next : List((U64, Walk)), events : List(Event) }
+## What an instruction takes and gives: on each of its ways on, the place it
+## goes to, how many values it takes from the stack's top and the values it
+## gives back there; a slot it writes; and its events.
+Move : {
+	ways : List(Way),
+	slot : [Writes({ slot : U64, held : Provenance }), KeepsSlots],
+	events : List(Event),
+}
 
-Context : {
+Way : {
+	to : U64,
+	taken : U64,
+	given : List(Provenance),
+}
+
+## What one code's walk reads: the program, the summaries, the code's sites
+## and the code itself, with its index.
+CodeWalk : {
 	known : LoweringBasics.Known,
 	summaries : Dict(U64, Escapes.Summary),
 	sites : Dict(U64, Escapes.AllocationKind),
@@ -235,38 +273,50 @@ Context : {
 }
 
 ## A value the walk knows nothing of.
-plain : Value
+plain : Provenance
 plain = { origins: [], unknown: True, function: NoCode }
 
+## A summary of `count` parameters, each kept and written or neither.
+uniform_summary : U64, Bool -> Escapes.Summary
+uniform_summary = |count, kept| {
+	kept: List.repeat(kept, count),
+	written: List.repeat(kept, count),
+}
+
+## Every code walked once under `summaries`: each code's summary after it.
+summary_round : {
+	known : LoweringBasics.Known,
+	kinds : List(Dict(U64, Escapes.AllocationKind)),
+	summaries : Dict(U64, Escapes.Summary),
+} -> Dict(U64, Escapes.Summary)
+summary_round = |{ known, kinds, summaries }| {
+	var $next = Dict.empty()
+	for index in 0..<known.program.codes.len() {
+		code = known.program.codes.get(index) ?? crash "Escapes.summary_round: a code's index"
+		# A code past the end of `kinds` has no sites.
+		sites = kinds.get(index) ?? Dict.empty()
+		context = { known, summaries, sites, code, index }
+		count = parameter_count(code)
+		summary = match code_events(context) {
+			Ok(events) => summary_of(events, count)
+			Err(Unknown) => uniform_summary(count, True)
+		}
+		$next = $next.insert(index, summary)
+	}
+	$next
+}
+
 ## The sites of one code, by place, with what each makes.
-site_kinds : LoweringBasics.Known, { code : Bytecode.Code, states : Dict(U64, LoweringBasics.State) } -> Dict(U64, Escapes.AllocationKind)
+site_kinds : LoweringBasics.Known,
+{
+	code : Bytecode.Code,
+	states : Dict(U64, LoweringBasics.State),
+} -> Dict(U64, Escapes.AllocationKind)
 site_kinds = |known, { code, states }| {
 	var $found = Dict.empty()
-	for (instruction, at) in code.ops.map_with_index(|instruction, at| (instruction, at)) {
-		kind = match instruction {
-			NewObject => Ok(Object)
-			MakeArray(_) | NewArray => Ok(Array)
-			NewInstance(_) => Ok(Instance)
-			MakeClosure({ code: made, captures: _, definition: _ }) =>
-				if known.statics.contains(made) {
-					Err(NoSite)
-				} else {
-					Ok(Closure)
-				}
-			TemplatePart(_) => Ok(String)
-			Binary(Add, _) =>
-				match states.get(at) {
-					Ok(state) if state.stack_kinds.take_last(2).contains(String) => Ok(String)
-					_ => Err(NoSite)
-				}
-			AppendLocal({ slot, at: _ }) =>
-				match states.get(at) {
-					Ok(state) if state.slots.get(slot) == Ok(Ready(String)) => Ok(String)
-					_ => Err(NoSite)
-				}
-			_ => Err(NoSite)
-		}
-		match kind {
+	for at in 0..<code.ops.len() {
+		instruction = code.ops.get(at) ?? crash "Escapes.site_kinds: an instruction"
+		match site_kind(known, { instruction, state: states.get(at) }) {
 			Ok(made) => {
 				$found = $found.insert(at, made)
 			}
@@ -275,6 +325,43 @@ site_kinds = |known, { code, states }| {
 	}
 	$found
 }
+
+## What an instruction makes, by its settled state where it has one.
+site_kind : LoweringBasics.Known,
+{
+	instruction : Bytecode.Op,
+	state : Try(LoweringBasics.State, [KeyNotFound]),
+} -> Try(Escapes.AllocationKind, [NoSite])
+site_kind = |known, { instruction, state }|
+	match instruction {
+		NewObject => Ok(Object)
+		MakeArray(_) | NewArray => Ok(Array)
+		NewInstance(_) => Ok(Instance)
+		MakeClosure(
+			{
+				code: made,
+				captures: _,
+				definition: _,
+			},
+		) =>
+			if known.statics.contains(made) {
+				Err(NoSite)
+			} else {
+				Ok(Closure)
+			}
+		TemplatePart(_) => Ok(String)
+		Binary(Add, _) =>
+			match state {
+				Ok(settled) if settled.stack_kinds.take_last(2).contains(String) => Ok(String)
+				_ => Err(NoSite)
+			}
+		AppendLocal({ slot, at: _ }) =>
+			match state {
+				Ok(settled) if settled.slots.get(slot) == Ok(Ready(String)) => Ok(String)
+				_ => Err(NoSite)
+			}
+		_ => Err(NoSite)
+	}
 
 parameter_count : Bytecode.Code -> U64
 parameter_count = |code|
@@ -287,27 +374,28 @@ parameter_count = |code|
 summary_of : List(Event), U64 -> Escapes.Summary
 summary_of = |events, count| {
 	kept = List.repeat(False, count).map_with_index(
-		|_, k|
-			events.any(
-				|event|
-					event.origin == Parameter(k)
-						and match event.what {
-							Escaped(MergedWithUnknown) => False
-							Escaped(_) => True
-							_ => False
-						},
-			),
+		|_, parameter| events.any(|event| is_kept(event, parameter)),
 	)
-	written = List.repeat(False, count).map_with_index(
-		|_, k|
-			(kept.get(k) ?? True)
-				or events.any(|event| event.origin == Parameter(k) and event.what == Written),
+	written = kept.map_with_index(
+		|was_kept, parameter|
+			was_kept or events.contains({ origin: Parameter(parameter), what: Written }),
 	)
 	{ kept, written }
 }
 
+## Whether an event keeps a parameter's argument: any escape but a merge.
+is_kept : Event, U64 -> Bool
+is_kept = |event, parameter|
+	event.origin
+		== Parameter(parameter)
+		and match event.what {
+			Escaped(MergedWithUnknown) => False
+			Escaped(_) => True
+			_ => False
+		}
+
 ## A site's outcome from its code's events.
-outcome_of : List(Event), U64 -> Escapes.Outcome
+outcome_of : List(Event), U64 -> Escapes.EscapeOutcome
 outcome_of = |events, at| {
 	mine = events.keep_if(|event| event.origin == Site(at))
 	reasons = mine.keep_oks(
@@ -332,7 +420,7 @@ outcome_of = |events, at| {
 			if $callees.is_empty() {
 				Local
 			} else {
-				PassedDown($callees.sort_with(number_order))
+				PassedDown($callees.sort_with(place_order))
 			}
 		}
 	}
@@ -340,43 +428,21 @@ outcome_of = |events, at| {
 
 ## Every reached instruction's events, once the code's states settle, or
 ## `Unknown` when the walk can't follow the code.
-walk_code : Context -> Try(List(Event), [Unknown])
-walk_code = |context| {
-	code = context.code
-	count = parameter_count(code)
-	var $slots = List.repeat(plain, code.frame_size)
-	for k in 0..<count {
-		$slots = $slots.set(k, { origins: [Parameter(k)], unknown: True, function: NoCode }) ?? $slots
-	}
-	var $entered = []
-	for step in code.entry {
-		slot = match step {
-			FreshBox(held) => held
-			FilledBox(held) => held
-			CapturedBox({ slot: held, capture: _ }) => held
-		}
-		match step {
-			FilledBox(held) if held < count => {
-				$entered = $entered.append({ origin: Parameter(held), what: Escaped(Captured) })
-			}
-			_ => {}
-		}
-		$slots = $slots.set(slot, plain) ?? $slots
-	}
-	var $states = Dict.empty().insert(0, { slots: $slots, stack: [] })
+code_events : CodeWalk -> Try(List(Event), [Unknown])
+code_events = |context| {
+	start = entry_walk(context.code)?
+	var $states = Dict.empty().insert(0, start.walk)
 	var $waiting = [0]
 	while !$waiting.is_empty() {
-		at = $waiting.last() ?? 0
+		at = $waiting.last() ?? crash "Escapes.code_events: a place waiting"
 		$waiting = $waiting.drop_last(1)
-		walk = $states.get(at) ?? { slots: [], stack: [] }
-		instruction = code.ops.get(at).map_err(|_| Unknown)?
-		step = step_of(context, { at, instruction, walk })?
-		for (to, after) in step.next {
+		walk = $states.get(at) ?? crash "Escapes.code_events: a waiting place's walk"
+		for (to, after) in ways_after(context, { at, walk })? {
 			match $states.get(to) {
 				Ok(before) => {
-					joined = walks_joined(before, after)?
-					if joined != before {
-						$states = $states.insert(to, joined)
+					union = walk_union(before, after)?
+					if union != before {
+						$states = $states.insert(to, union)
 						$waiting = $waiting.append(to)
 					}
 				}
@@ -387,88 +453,129 @@ walk_code = |context| {
 			}
 		}
 	}
-	var $events = $entered
+	var $events = start.events
 	for (at, walk) in $states.to_list() {
-		instruction = code.ops.get(at).map_err(|_| Unknown)?
-		$events = $events.concat(step_of(context, { at, instruction, walk })?.events)
+		instruction = context.code.ops.get(at) ?? crash "Escapes.code_events: a reached place"
+		move = step_of(context, { at, instruction, walk })?
+		$events = $events.concat(move.events)
 	}
 	Ok($events)
 }
 
-walks_joined : Walk, Walk -> Try(Walk, [Unknown])
-walks_joined = |one, other|
-	if one.stack.len() != other.stack.len() or one.slots.len() != other.slots.len() {
-		Err(Unknown)
-	} else {
-		Ok({
-			slots: one.slots.map2(other.slots, values_joined),
-			stack: one.stack.map2(other.stack, values_joined),
-		})
+## The walk at a code's entry: each parameter its own origin, each box a
+## value the walk knows nothing of, and a boxed parameter captured.
+entry_walk : Bytecode.Code -> Try({ walk : Walk, events : List(Event) }, [Unknown])
+entry_walk = |code| {
+	count = parameter_count(code)
+	var $slots = List.repeat(plain, code.frame_size)
+	if count > code.frame_size {
+		return Err(Unknown)
+	}
+	for parameter in 0..<count {
+		given = { ..plain, origins: [Parameter(parameter)] }
+		$slots = $slots.set(parameter, given) ?? crash "Escapes.entry_walk: a parameter's slot"
+	}
+	var $events = []
+	for step in code.entry {
+		slot = match step {
+			FreshBox(held) => held
+			FilledBox(held) => held
+			CapturedBox({ slot: held, capture: _ }) => held
+		}
+		if slot >= code.frame_size {
+			return Err(Unknown)
+		}
+		if step == FilledBox(slot) and slot < count {
+			$events = $events.append({ origin: Parameter(slot), what: Escaped(Captured) })
+		}
+		$slots = $slots.set(slot, plain) ?? crash "Escapes.entry_walk: a box's slot"
+	}
+	Ok({ walk: { slots: $slots, stack_values: [] }, events: $events })
+}
+
+## The walks an instruction's ways go on with, by the places they go to.
+ways_after : CodeWalk, { at : U64, walk : Walk } -> Try(List((U64, Walk)), [Unknown])
+ways_after = |context, { at, walk }| {
+	instruction = context.code.ops.get(at).map_err(|_| Unknown)?
+	move = step_of(context, { at, instruction, walk })?
+	moved = slots_moved(walk, move.slot)?
+	var $after = []
+	for way in move.ways {
+		if way.taken > moved.stack_values.len() {
+			return Err(Unknown)
+		}
+		kept = moved.stack_values.drop_last(way.taken)
+		$after = $after.append((way.to, { ..moved, stack_values: kept.concat(way.given) }))
+	}
+	Ok($after)
+}
+
+## The walk with the slot a move writes written.
+slots_moved : Walk, [Writes({ slot : U64, held : Provenance }), KeepsSlots] -> Try(Walk, [Unknown])
+slots_moved = |walk, slot_move|
+	match slot_move {
+		KeepsSlots => Ok(walk)
+		Writes({ slot, held }) =>
+			if slot < walk.slots.len() {
+				slots = walk.slots.set(
+					slot,
+					held,
+				) ?? crash "Escapes.slots_moved: a slot in the frame"
+				Ok({ ..walk, slots })
+			} else {
+				Err(Unknown)
+			}
 	}
 
-## Two values met: each origin of either, kept in `one`'s order first, so a
-## join that adds nothing is `one` itself.
-values_joined : Value, Value -> Value
-values_joined = |one, other| {
-	added = other.origins.keep_if(|origin| !one.origins.contains(origin))
-	{
-		origins: one.origins.concat(added),
-		unknown: one.unknown or other.unknown,
-		function: if one.function == other.function {
-			one.function
-		} else {
-			NoCode
-		},
+## Two walks met: each place's union, or `Unknown` for two depths of stack.
+walk_union : Walk, Walk -> Try(Walk, [Unknown])
+walk_union = |one, other| {
+	same_depth = one.stack_values.len() == other.stack_values.len()
+	if !same_depth or one.slots.len() != other.slots.len() {
+		Err(Unknown)
+	} else {
+		slots = one.slots.map2(other.slots, provenance_union)
+		stack_values = one.stack_values.map2(other.stack_values, provenance_union)
+		Ok({ slots, stack_values })
 	}
 }
 
-## The value at `depth` from the stack's top (1 is the top).
-top : Walk, U64 -> Try(Value, [Unknown])
-top = |walk, depth|
-	if depth == 0 or depth > walk.stack.len() {
-		Err(Unknown)
-	} else {
-		walk.stack.get(walk.stack.len() - depth).map_err(|_| Unknown)
+## Two values met: each origin of either, kept in `one`'s order first, so a
+## union that adds nothing is `one` itself.
+provenance_union : Provenance, Provenance -> Provenance
+provenance_union = |one, other| {
+	added = other.origins.keep_if(|origin| !one.origins.contains(origin))
+	function =
+		if one.function == other.function {
+			one.function
+		} else {
+			NoCode
+		}
+	{
+		origins: one.origins.concat(added),
+		unknown: one.unknown or other.unknown,
+		function,
 	}
+}
 
 ## The `count` values on top, the deepest first.
-tops : Walk, U64 -> Try(List(Value), [Unknown])
-tops = |walk, count|
-	if count > walk.stack.len() {
+top_values : Walk, U64 -> Try(List(Provenance), [Unknown])
+top_values = |walk, count| {
+	depth = walk.stack_values.len()
+	if count > depth {
 		Err(Unknown)
 	} else {
-		Ok(walk.stack.drop_first(walk.stack.len() - count))
+		Ok(walk.stack_values.drop_first(depth - count))
 	}
-
-dropped : Walk, U64 -> Try(Walk, [Unknown])
-dropped = |walk, count|
-	if count > walk.stack.len() {
-		Err(Unknown)
-	} else {
-		Ok({ ..walk, stack: walk.stack.drop_last(count) })
-	}
-
-pushed : Walk, Value -> Walk
-pushed = |walk, value| { ..walk, stack: walk.stack.append(value) }
-
-slot_value : Walk, U64 -> Try(Value, [Unknown])
-slot_value = |walk, slot| walk.slots.get(slot).map_err(|_| Unknown)
-
-with_slot : Walk, U64, Value -> Try(Walk, [Unknown])
-with_slot = |walk, slot, value|
-	if slot < walk.slots.len() {
-		Ok({ ..walk, slots: walk.slots.set(slot, value) ?? walk.slots })
-	} else {
-		Err(Unknown)
-	}
+}
 
 ## Each origin of the value escaped, for `reason`.
-escaped : Value, Escapes.Reason -> List(Event)
-escaped = |value, reason| value.origins.map(|origin| { origin, what: Escaped(reason) })
+escapes_of : Provenance, Escapes.Reason -> List(Event)
+escapes_of = |value, reason| value.origins.map(|origin| { origin, what: Escaped(reason) })
 
 ## The value read: a site's escape where the read may see another value.
-used : Value -> List(Event)
-used = |value| {
+reads_of : Provenance -> List(Event)
+reads_of = |value| {
 	sites = value.origins.keep_if(
 		|origin|
 			match origin {
@@ -484,50 +591,100 @@ used = |value| {
 }
 
 ## The value's properties or items may be written.
-written : Value -> List(Event)
-written = |value| value.origins.map(|origin| { origin, what: Written })
+writes_of : Provenance -> List(Event)
+writes_of = |value| value.origins.map(|origin| { origin, what: Written })
 
 ## The array methods that keep the array to themselves, and those of them
 ## that change it.
 array_methods : List(Str)
-array_methods = ["push", "pop", "shift", "unshift", "join", "indexOf", "lastIndexOf", "includes", "slice", "at"]
+array_methods = [
+	"push",
+	"pop",
+	"shift",
+	"unshift",
+	"join",
+	"indexOf",
+	"lastIndexOf",
+	"includes",
+	"slice",
+	"at",
+]
 
 array_writers : List(Str)
 array_writers = ["push", "pop", "shift", "unshift"]
 
+## The code a call of `function` with `count` arguments runs, with its
+## summary, when the walk knows it: `Ordinary`, one slot an argument.
+known_callee : CodeWalk,
+{
+	function : [Code(U64), NoCode],
+	count : U64,
+} -> Try({ callee : U64, summary : Escapes.Summary }, [Unknown])
+known_callee = |context, { function, count }| {
+	callee = match function {
+		Code(made) => made
+		NoCode => return Err(Unknown)
+	}
+	summary = context.summaries.get(callee).map_err(|_| Unknown)?
+	maker = context.known.makers.get(callee).map_err(|_| Unknown)?
+	code = context.known.program.codes.get(callee).map_err(|_| Unknown)?
+	if maker.form == Ordinary and code.arguments == Each(count) {
+		Ok({ callee, summary })
+	} else {
+		Err(Unknown)
+	}
+}
+
 ## A call's arguments handed to `function`: kept to it when it is a known
 ## code whose summary keeps none of them, else escaped.
-call_events : Context, [Code(U64), NoCode], List(Value) -> List(Event)
-call_events = |context, function, arguments| {
-	unknown = arguments.join_map(|value| escaped(value, PassedToUnknown))
-	match function {
-		Code(callee) =>
-			match (context.summaries.get(callee), context.known.makers.get(callee), context.known.program.codes.get(callee)) {
-				(Ok(summary), Ok(maker), Ok(code)) if maker.form == Ordinary and code.arguments == Each(arguments.len()) =>
-					arguments.map_with_index(
-						|value, k|
-							if summary.kept.get(k) ?? True {
-								escaped(value, PassedToUnknown)
-							} else {
-								passed = value.origins.map(|origin| { origin, what: PassedTo(callee) })
-								changed = if summary.written.get(k) ?? True {
-									written(value)
-								} else {
-									[]
-								}
-								passed.concat(used(value)).concat(changed)
-							},
-					).join()
-				_ => unknown
+call_events : CodeWalk,
+{
+	function : [Code(U64), NoCode],
+	arguments : List(Provenance),
+} -> List(Event)
+call_events = |context, { function, arguments }|
+	match known_callee(context, { function, count: arguments.len() }) {
+		Ok(found) =>
+			arguments
+				.map_with_index(
+					|value, parameter| argument_events(found, { argument: value, parameter }),
+				)
+				.join()
+		Err(Unknown) => arguments.join_map(|value| escapes_of(value, PassedToUnknown))
+	}
+
+## One argument handed to a known callee, by its summary.
+argument_events : {
+	callee : U64,
+	summary : Escapes.Summary,
+},
+{ argument : Provenance, parameter : U64 } -> List(Event)
+argument_events = |{ callee, summary }, { argument: value, parameter }| {
+	kept = summary.kept.get(parameter) ?? crash "Escapes.argument_events: a kept parameter"
+	changes = summary.written.get(parameter) ?? crash "Escapes.argument_events: a written one"
+	if kept {
+		escapes_of(value, PassedToUnknown)
+	} else {
+		passed = value.origins.map(|origin| { origin, what: PassedTo(callee) })
+		changed =
+			if changes {
+				writes_of(value)
+			} else {
+				[]
 			}
-		NoCode => unknown
+		[passed, reads_of(value), changed].join()
 	}
 }
 
 ## A method call's receiver and arguments: a site's string, and a site's
 ## array to one of `array_methods`, kept; every other receiver, and every
 ## argument (stored, for a `push` or an `unshift`), escaped.
-method_events : Context, { name : Str, receiver : Value, arguments : List(Value) } -> List(Event)
+method_events : CodeWalk,
+{
+	name : Str,
+	receiver : Provenance,
+	arguments : List(Provenance),
+} -> List(Event)
 method_events = |context, { name, receiver, arguments }| {
 	kept = receiver.origins.all(
 		|origin|
@@ -541,214 +698,500 @@ method_events = |context, { name, receiver, arguments }| {
 				Parameter(_) => False
 			},
 	)
+	changed =
+		if kept and array_writers.contains(name) {
+			writes_of(receiver)
+		} else {
+			[]
+		}
 	held =
 		if kept {
-			changed = if array_writers.contains(name) {
-				written(receiver)
-			} else {
-				[]
-			}
-			used(receiver).concat(changed)
+			reads_of(receiver)
 		} else {
-			escaped(receiver, PassedToUnknown)
+			escapes_of(receiver, PassedToUnknown)
 		}
-	reason = if name == "push" or name == "unshift" {
-		StoredInto
-	} else {
-		PassedToUnknown
-	}
-	held.concat(arguments.join_map(|value| escaped(value, reason)))
+	reason =
+		if name == "push" or name == "unshift" {
+			StoredInto
+		} else {
+			PassedToUnknown
+		}
+	handed = arguments.join_map(|value| escapes_of(value, reason))
+	[held, changed, handed].join()
 }
 
-## What an instruction makes at a site: its site, or nothing known.
-made_at : Context, U64 -> Value
-made_at = |context, at|
-	if context.sites.contains(at) {
-		{ origins: [Site(at)], unknown: False, function: NoCode }
-	} else {
-		plain
-	}
-
-## One instruction's ways on and events (the header's "THE WALK").
-step_of : Context, { at : U64, instruction : Bytecode.Op, walk : Walk } -> Try(Step, [Unknown])
+## One instruction's move (the header's "THE WALK"): what it takes and gives
+## on each way on, the slot it writes, and its events.
+step_of : CodeWalk,
+{
+	at : U64,
+	instruction : Bytecode.Op,
+	walk : Walk,
+} -> Try(Move, [Unknown])
 step_of = |context, { at, instruction, walk }| {
-	on = |after, events| Ok({ next: [(at + 1, after)], events })
-	ended = |events| Ok({ next: [], events })
+	# The value at `depth` from the stack's top (1 is the top).
+	depth_now = walk.stack_values.len()
+	seen = |depth|
+		if depth == 0 or depth > depth_now {
+			Err(Unknown)
+		} else {
+			walk.stack_values.get(depth_now - depth).map_err(|_| Unknown)
+		}
+	# On to the next instruction, taking `taken` and giving `given`.
+	onward = |{ taken, given, events }|
+		Ok({
+			ways: [{ to: at + 1, taken, given }],
+			slot: KeepsSlots,
+			events,
+		})
+	# On to the next instruction, writing `slot`.
+	writing = |{ slot, held, taken, given }|
+		Ok({
+			ways: [{ to: at + 1, taken, given }],
+			slot: Writes({ slot, held }),
+			events: [],
+		})
+	# Ways on of their own.
+	branching = |{ ways, events }| Ok({ ways, slot: KeepsSlots, events })
+	ended = |events| Ok({ ways: [], slot: KeepsSlots, events })
+	# What the instruction makes at a site: its site, or nothing known.
+	made =
+		if context.sites.contains(at) {
+			{
+				..plain,
+				origins: [Site(at)],
+				unknown: False,
+			}
+		} else {
+			plain
+		}
 	match instruction {
-		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => on(pushed(walk, plain), [])
-		LoadBuiltin(_) | PeekBoxed(_) | MissingName(_) | UpdateBoxed(_) => on(pushed(walk, plain), [])
+		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined =>
+			onward({ taken: 0, given: [plain], events: [] })
+		LoadBuiltin(_) | PeekBoxed(_) | MissingName(_) | UpdateBoxed(_) =>
+			onward({ taken: 0, given: [plain], events: [] })
 		LoadBoxed({ slot, name: _, at: _ }) => {
-			function = match KnownFunctions.held_function(context.known, { code: context.index, slot }) {
-				Ok(made) => Code(made)
+			held = KnownFunctions.held_function(context.known, { code: context.index, slot })
+			function = match held {
+				Ok(code) => Code(code)
 				Err(Unheld) => NoCode
 			}
-			on(pushed(walk, { ..plain, function }), [])
+			onward({
+				taken: 0,
+				given: [{ ..plain, function }],
+				events: [],
+			})
 		}
-		UpdateLocal({ slot, step: _ }) => on(pushed(with_slot(walk, slot, plain)?, plain), [])
-		NewBox(slot) | CopyBox(slot) => on(with_slot(walk, slot, plain)?, [])
-		Pop => on(dropped(walk, 1)?, [])
-		Duplicate => on(pushed(walk, top(walk, 1)?), [])
+		UpdateLocal({ slot, step: _ }) => writing({
+			slot,
+			held: plain,
+			taken: 0,
+			given: [plain],
+		})
+		NewBox(slot) | CopyBox(slot) => writing({
+			slot,
+			held: plain,
+			taken: 0,
+			given: [],
+		})
+		Pop => onward({ taken: 1, given: [], events: [] })
+		Duplicate => {
+			value = seen(1)?
+			onward({ taken: 0, given: [value], events: [] })
+		}
 		DuplicatePair => {
-			a = top(walk, 2)?
-			b = top(walk, 1)?
-			on(pushed(pushed(walk, a), b), [])
+			lower = seen(2)?
+			upper = seen(1)?
+			onward({
+				taken: 0,
+				given: [lower, upper],
+				events: [],
+			})
 		}
-		Nip => on(pushed(dropped(walk, 2)?, top(walk, 1)?), [])
+		Nip => {
+			upper = seen(1)?
+			onward({ taken: 2, given: [upper], events: [] })
+		}
 		Swap => {
-			a = top(walk, 2)?
-			b = top(walk, 1)?
-			on(pushed(pushed(dropped(walk, 2)?, b), a), [])
+			lower = seen(2)?
+			upper = seen(1)?
+			onward({
+				taken: 2,
+				given: [upper, lower],
+				events: [],
+			})
 		}
 		Rotate => {
-			a = top(walk, 3)?
-			b = top(walk, 2)?
-			c = top(walk, 1)?
-			on(pushed(pushed(pushed(dropped(walk, 3)?, b), c), a), [])
+			bottom = seen(3)?
+			middle = seen(2)?
+			upper = seen(1)?
+			onward({
+				taken: 3,
+				given: [middle, upper, bottom],
+				events: [],
+			})
 		}
-		LoadLocal(slot) => on(pushed(walk, slot_value(walk, slot)?), [])
-		StoreLocal(slot) => on(with_slot(walk, slot, top(walk, 1)?)?, [])
-		SetLocal(slot) => on(with_slot(dropped(walk, 1)?, slot, top(walk, 1)?)?, [])
-		StoreBoxed(_) => on(walk, escaped(top(walk, 1)?, Captured))
-		SetBoxed(_) => on(dropped(walk, 1)?, escaped(top(walk, 1)?, Captured))
+		LoadLocal(slot) => {
+			value = walk.slots.get(slot).map_err(|_| Unknown)?
+			onward({ taken: 0, given: [value], events: [] })
+		}
+		StoreLocal(slot) => {
+			value = seen(1)?
+			writing({
+				slot,
+				held: value,
+				taken: 0,
+				given: [],
+			})
+		}
+		SetLocal(slot) => {
+			value = seen(1)?
+			writing({
+				slot,
+				held: value,
+				taken: 1,
+				given: [],
+			})
+		}
+		StoreBoxed(_) => {
+			value = seen(1)?
+			onward({
+				taken: 0,
+				given: [],
+				events: escapes_of(value, Captured),
+			})
+		}
+		SetBoxed(_) => {
+			value = seen(1)?
+			onward({
+				taken: 1,
+				given: [],
+				events: escapes_of(value, Captured),
+			})
+		}
 		ThrowUnready(_) | ThrowConstant(_) | Refuse(_) | UpdateFixed(_) | Finish => ended([])
 		AppendLocal({ slot, at: _ }) => {
-			piece = top(walk, 1)?
-			old = slot_value(walk, slot)?
-			result = made_at(context, at)
-			after = pushed(with_slot(dropped(walk, 1)?, slot, result)?, result)
-			on(after, used(piece).concat(used(old)))
+			piece = seen(1)?
+			old = walk.slots.get(slot).map_err(|_| Unknown)?
+			events = [reads_of(piece), reads_of(old)].join()
+			Ok({
+				ways: [
+					{
+						to: at + 1,
+						taken: 1,
+						given: [made],
+					},
+				],
+				slot: Writes({ slot, held: made }),
+				events,
+			})
 		}
 		UpdateProperty(_) => {
-			holder = top(walk, 1)?
-			on(pushed(dropped(walk, 1)?, plain), used(holder).concat(written(holder)))
+			holder = seen(1)?
+			events = [reads_of(holder), writes_of(holder)].join()
+			onward({ taken: 1, given: [plain], events })
 		}
 		UpdateIndex(_) => {
-			holder = top(walk, 2)?
-			key = top(walk, 1)?
-			events = used(holder).concat(written(holder)).concat(used(key))
-			on(pushed(dropped(walk, 2)?, plain), events)
+			holder = seen(2)?
+			key = seen(1)?
+			events = [
+				reads_of(holder),
+				writes_of(holder),
+				reads_of(key),
+			].join()
+			onward({ taken: 2, given: [plain], events })
 		}
-		Unary(_, _) => on(pushed(dropped(walk, 1)?, plain), used(top(walk, 1)?))
+		Unary(_, _) => {
+			value = seen(1)?
+			onward({
+				taken: 1,
+				given: [plain],
+				events: reads_of(value),
+			})
+		}
 		Binary(_, _) | TemplatePart(_) => {
-			events = used(top(walk, 2)?).concat(used(top(walk, 1)?))
-			on(pushed(dropped(walk, 2)?, made_at(context, at)), events)
+			left = seen(2)?
+			right = seen(1)?
+			events = [reads_of(left), reads_of(right)].join()
+			onward({ taken: 2, given: [made], events })
 		}
-		Jump(skip) => Ok({ next: [(at + 1 + skip, walk)], events: [] })
+		Jump(skip) => branching({
+			ways: [
+				{
+					to: at + 1 + skip,
+					taken: 0,
+					given: [],
+				},
+			],
+			events: [],
+		})
 		Loop(back) =>
 			if back > at + 1 {
 				Err(Unknown)
 			} else {
-				Ok({ next: [(at + 1 - back, walk)], events: [] })
+				branching({
+					ways: [
+						{
+							to: at + 1 - back,
+							taken: 0,
+							given: [],
+						},
+					],
+					events: [],
+				})
 			}
 		JumpIfFalse(skip) => {
-			rest = dropped(walk, 1)?
-			Ok({ next: [(at + 1 + skip, rest), (at + 1, rest)], events: used(top(walk, 1)?) })
+			test = seen(1)?
+			ways = [
+				{
+					to: at + 1 + skip,
+					taken: 1,
+					given: [],
+				},
+				{
+					to: at + 1,
+					taken: 1,
+					given: [],
+				},
+			]
+			branching({ ways, events: reads_of(test) })
 		}
-		SkipIfFalsy(skip) | SkipIfTruthy(skip) | SkipIfDefined(skip) | SkipIfNotUndefined(skip) => Ok({
-			next: [(at + 1 + skip, walk), (at + 1, dropped(walk, 1)?)],
-			events: used(top(walk, 1)?),
-		})
+		SkipIfFalsy(skip) | SkipIfTruthy(skip) | SkipIfDefined(skip) | SkipIfNotUndefined(skip) => {
+			test = seen(1)?
+			ways = [
+				{
+					to: at + 1 + skip,
+					taken: 0,
+					given: [],
+				},
+				{
+					to: at + 1,
+					taken: 1,
+					given: [],
+				},
+			]
+			branching({ ways, events: reads_of(test) })
+		}
 		JumpIfSame(skip) => {
-			rest = dropped(walk, 2)?
-			Ok({
-				next: [(at + 1 + skip, rest), (at + 1, rest)],
-				events: used(top(walk, 2)?).concat(used(top(walk, 1)?)),
-			})
+			left = seen(2)?
+			right = seen(1)?
+			ways = [
+				{
+					to: at + 1 + skip,
+					taken: 2,
+					given: [],
+				},
+				{
+					to: at + 1,
+					taken: 2,
+					given: [],
+				},
+			]
+			branching({ ways, events: [reads_of(left), reads_of(right)].join() })
 		}
-		ShortIfNullish(skip) => Ok({
-			next: [(at + 1 + skip, pushed(dropped(walk, 1)?, plain)), (at + 1, walk)],
-			events: used(top(walk, 1)?),
-		})
+		ShortIfNullish(skip) => {
+			test = seen(1)?
+			ways = [
+				{
+					to: at + 1 + skip,
+					taken: 1,
+					given: [plain],
+				},
+				{
+					to: at + 1,
+					taken: 0,
+					given: [],
+				},
+			]
+			branching({ ways, events: reads_of(test) })
+		}
 		MakeArray(count) => {
-			events = tops(walk, count)?.join_map(|value| escaped(value, StoredInto))
-			on(pushed(dropped(walk, count)?, made_at(context, at)), events)
+			items = top_values(walk, count)?
+			events = items.join_map(|value| escapes_of(value, StoredInto))
+			onward({ taken: count, given: [made], events })
 		}
-		NewArray | NewObject => on(pushed(walk, made_at(context, at)), [])
-		NewInstance(_) => on(pushed(dropped(walk, 1)?, made_at(context, at)), [])
+		NewArray | NewObject => onward({ taken: 0, given: [made], events: [] })
+		NewInstance(_) => onward({ taken: 1, given: [made], events: [] })
 		AppendItem | SetField(_) => {
-			events = escaped(top(walk, 1)?, StoredInto).concat(written(top(walk, 2)?))
-			on(dropped(walk, 1)?, events)
+			holder = seen(2)?
+			value = seen(1)?
+			events = [escapes_of(value, StoredInto), writes_of(holder)].join()
+			onward({ taken: 1, given: [], events })
 		}
 		AppendSpread(_) | SpreadFields(_) => {
-			events = used(top(walk, 1)?).concat(written(top(walk, 2)?))
-			on(dropped(walk, 1)?, events)
+			holder = seen(2)?
+			source = seen(1)?
+			events = [reads_of(source), writes_of(holder)].join()
+			onward({ taken: 1, given: [], events })
 		}
 		InstanceOf(_) | GetIndex(_) => {
-			events = used(top(walk, 2)?).concat(used(top(walk, 1)?))
-			on(pushed(dropped(walk, 2)?, plain), events)
+			left = seen(2)?
+			right = seen(1)?
+			events = [reads_of(left), reads_of(right)].join()
+			onward({ taken: 2, given: [plain], events })
 		}
-		GetProperty(_, _) => on(pushed(dropped(walk, 1)?, plain), used(top(walk, 1)?))
+		GetProperty(_, _) => {
+			holder = seen(1)?
+			onward({
+				taken: 1,
+				given: [plain],
+				events: reads_of(holder),
+			})
+		}
 		SetProperty(_, _) => {
-			holder = top(walk, 2)?
-			value = top(walk, 1)?
-			events = used(holder).concat(written(holder)).concat(escaped(value, StoredInto))
-			on(pushed(dropped(walk, 2)?, value), events)
+			holder = seen(2)?
+			value = seen(1)?
+			events = [
+				reads_of(holder),
+				writes_of(holder),
+				escapes_of(value, StoredInto),
+			].join()
+			onward({ taken: 2, given: [value], events })
 		}
 		SetIndex(_) => {
-			holder = top(walk, 3)?
-			key = top(walk, 2)?
-			value = top(walk, 1)?
-			events = used(holder)
-				.concat(written(holder))
-				.concat(used(key))
-				.concat(escaped(value, StoredInto))
-			on(pushed(dropped(walk, 3)?, value), events)
+			holder = seen(3)?
+			key = seen(2)?
+			value = seen(1)?
+			events = [
+				reads_of(holder),
+				writes_of(holder),
+				reads_of(key),
+				escapes_of(value, StoredInto),
+			].join()
+			onward({ taken: 3, given: [value], events })
 		}
-		MakeClosure({ code: made, captures: _, definition: _ }) =>
-			on(pushed(walk, { ..made_at(context, at), function: Code(made) }), [])
+		MakeClosure(
+			{
+				code: closed,
+				captures: _,
+				definition: _,
+			},
+		) => {
+			closure = { ..made, function: Code(closed) }
+			onward({ taken: 0, given: [closure], events: [] })
+		}
 		Call({ count, written: _, at: _ }) => {
-			arguments = tops(walk, count)?
-			callee = top(walk, count + 1)?
-			events = call_events(context, callee.function, arguments).concat(used(callee))
-			on(pushed(dropped(walk, count + 1)?, plain), events)
+			arguments = top_values(walk, count)?
+			callee = seen(count + 1)?
+			handed = call_events(context, { function: callee.function, arguments })
+			events = [handed, reads_of(callee)].join()
+			onward({
+				taken: count + 1,
+				given: [plain],
+				events,
+			})
 		}
 		CallMethod({ name, site: { count, written: _, at: _ } }) => {
-			arguments = tops(walk, count)?
-			receiver = top(walk, count + 2)?
+			arguments = top_values(walk, count)?
+			receiver = seen(count + 2)?
 			events = method_events(context, { name, receiver, arguments })
-			on(pushed(dropped(walk, count + 2)?, plain), events)
+			onward({
+				taken: count + 2,
+				given: [plain],
+				events,
+			})
 		}
-		MethodLookup(_, _) => on(pushed(walk, plain), used(top(walk, 1)?))
+		MethodLookup(_, _) => {
+			receiver = seen(1)?
+			onward({
+				taken: 0,
+				given: [plain],
+				events: reads_of(receiver),
+			})
+		}
 		CallIndexed({ count, written: _, at: _ }) => {
-			arguments = tops(walk, count)?
-			events = escaped(top(walk, count + 2)?, PassedToUnknown)
-				.concat(used(top(walk, count + 1)?))
-				.concat(arguments.join_map(|value| escaped(value, PassedToUnknown)))
-			on(pushed(dropped(walk, count + 2)?, plain), events)
+			arguments = top_values(walk, count)?
+			receiver = seen(count + 2)?
+			key = seen(count + 1)?
+			events = [
+				escapes_of(receiver, PassedToUnknown),
+				reads_of(key),
+				arguments.join_map(|value| escapes_of(value, PassedToUnknown)),
+			].join()
+			onward({
+				taken: count + 2,
+				given: [plain],
+				events,
+			})
 		}
 		Construct({ count, callee: _, at: _ }) => {
-			arguments = tops(walk, count)?
-			events = used(top(walk, count + 1)?).concat(
-				arguments.join_map(|value| escaped(value, PassedToUnknown)),
-			)
-			on(pushed(dropped(walk, count + 1)?, plain), events)
+			arguments = top_values(walk, count)?
+			maker = seen(count + 1)?
+			handed = arguments.join_map(|value| escapes_of(value, PassedToUnknown))
+			events = [reads_of(maker), handed].join()
+			onward({
+				taken: count + 1,
+				given: [plain],
+				events,
+			})
 		}
 		CallSpread(_) => {
-			events = escaped(top(walk, 1)?, PassedToUnknown).concat(used(top(walk, 2)?))
-			on(pushed(dropped(walk, 2)?, plain), events)
+			callee = seen(2)?
+			spread = seen(1)?
+			events = [escapes_of(spread, PassedToUnknown), reads_of(callee)].join()
+			onward({ taken: 2, given: [plain], events })
 		}
 		CallMethodSpread(_) => {
-			events = escaped(top(walk, 1)?, PassedToUnknown).concat(escaped(top(walk, 3)?, PassedToUnknown))
-			on(pushed(dropped(walk, 3)?, plain), events)
+			receiver = seen(3)?
+			spread = seen(1)?
+			events = [
+				escapes_of(spread, PassedToUnknown),
+				escapes_of(receiver, PassedToUnknown),
+			].join()
+			onward({ taken: 3, given: [plain], events })
 		}
 		# An array is walked as it is; a string's characters are a new array.
-		IterStart(_) => on(walk, used(top(walk, 1)?))
-		IterNext({ slot, exit }) => {
-			walked = slot_value(walk, slot)?
-			after = with_slot(walk, slot + 1, plain)?
-			Ok({ next: [(at + 1, pushed(after, plain)), (at + 1 + exit, after)], events: used(walked) })
+		IterStart(_) | DestructureItems(_) | CheckDestructurable(_) => {
+			value = seen(1)?
+			onward({
+				taken: 0,
+				given: [],
+				events: reads_of(value),
+			})
 		}
-		DestructureItems(_) | CheckDestructurable(_) => on(walk, used(top(walk, 1)?))
-		ItemOf(_) | ItemsFrom(_) | PropertiesLeft(_) => on(pushed(dropped(walk, 1)?, plain), used(top(walk, 1)?))
-		Return => ended(escaped(top(walk, 1)?, Returned))
-		Throw(_) => ended(escaped(top(walk, 1)?, Thrown))
+		IterNext({ slot, exit }) => {
+			walked = walk.slots.get(slot).map_err(|_| Unknown)?
+			ways = [
+				{
+					to: at + 1,
+					taken: 0,
+					given: [plain],
+				},
+				{
+					to: at + 1 + exit,
+					taken: 0,
+					given: [],
+				},
+			]
+			Ok({
+				ways,
+				slot: Writes({ slot: slot + 1, held: plain }),
+				events: reads_of(walked),
+			})
+		}
+		ItemOf(_) | ItemsFrom(_) | PropertiesLeft(_) => {
+			value = seen(1)?
+			onward({
+				taken: 1,
+				given: [plain],
+				events: reads_of(value),
+			})
+		}
+		Return => {
+			value = seen(1)?
+			ended(escapes_of(value, Returned))
+		}
+		Throw(_) => {
+			value = seen(1)?
+			ended(escapes_of(value, Thrown))
+		}
 		# A throw's landing joins states the walk doesn't follow.
 		EnterTry(_) | LeaveTry | Rethrow => Err(Unknown)
 	}
 }
 
-number_order : U64, U64 -> [Before, Same, After]
-number_order = |one, other|
+place_order : U64, U64 -> [Before, Same, After]
+place_order = |one, other|
 	if one < other {
 		Before
 	} else if one > other {
@@ -757,65 +1200,78 @@ number_order = |one, other|
 		Same
 	}
 
+## The program a text compiles to, with what the walk knows of it, for the
+## expects.
+known_of : List(Str) -> LoweringBasics.Known
+known_of = |source_lines| {
+	src = Str.join_with(source_lines, "\n")
+	tree = Parser.program_of(src, Core) ?? crash "Escapes.known_of: a program that parses"
+	program = match Compile.program(tree) {
+		Ok(compiled) => compiled
+		Err(_) => crash "Escapes.known_of: a program that compiles"
+	}
+	makers = KnownFunctions.makers_of(program) ?? crash "Escapes.known_of: its makers"
+	statics = KnownFunctions.statics_of(program, makers)
+	{ program, makers, statics }
+}
+
 ## The sites of a program's text, each as `<kind> <outcome>`, the function
 ## numbers left out of a `passed-down`, for the expects. No kinds are
 ## settled here, so a string's `+` is no site.
 outcomes_of : List(Str) -> List(Str)
 outcomes_of = |source_lines| {
-	src = Str.join_with(source_lines, "\n")
-	tree = Parser.program_of(src, Core) ?? crash "Escapes.outcomes_of: a program that parses"
-	program = match Compile.program(tree) {
-		Ok(compiled) => compiled
-		Err(_) => crash "Escapes.outcomes_of: a program that compiles"
-	}
-	makers = KnownFunctions.makers_of(program) ?? crash "Escapes.outcomes_of: its makers"
-	known = { program, makers, statics: KnownFunctions.statics_of(program, makers) }
+	known = known_of(source_lines)
 	Escapes.sites_of({ known, states: [] }).map(
 		|site| {
 			outcome = match site.outcome {
 				PassedDown(_) => "passed-down"
-				other => Escapes.outcome_word(other)
+				other => Escapes.outcome_text(other)
 			}
-			"${Escapes.kind_word(site.kind)} ${outcome}"
+			"${Escapes.allocation_word(site.kind)} ${outcome}"
 		},
 	)
 }
 
-# An object only read where it is made is local.
-expect outcomes_of(
-	["function f() { const o = { x: 1, y: 2 }; return o.x + o.y; }", "console.log(f());"],
-) == ["object local"]
+## An object only read where it is made is local.
+expect outcomes_of([
+	"function f() { const o = { x: 1, y: 2 }; return o.x + o.y; }",
+	"console.log(f());",
+]) == ["object local"]
 
-# Returned.
+## Returned.
 expect outcomes_of(["function f() { return { x: 1 }; }", "console.log(f().x);"])
 	== ["object escapes returned"]
 
-# Stored into an array that is then dropped: still stored, the array local.
-expect outcomes_of(
-	["function f() { const o = { x: 1 }; const a = [o]; return o.x; }", "console.log(f());"],
-) == ["object escapes stored-into", "array local"]
+## Stored into an array that is then dropped: still stored, the array local.
+expect outcomes_of([
+	"function f() { const o = { x: 1 }; const a = [o]; return o.x; }",
+	"console.log(f());",
+]) == ["object escapes stored-into", "array local"]
 
-# Captured by a closure: the variable is a cell, and so is the closure's.
-expect outcomes_of(
-	["function f() { const o = { x: 1 }; const g = () => o.x; return g(); }", "console.log(f());"],
-) == ["object escapes captured", "closure escapes captured"]
+## Captured by a closure: the variable is a cell, and so is the closure's.
+expect outcomes_of([
+	"function f() { const o = { x: 1 }; const g = () => o.x; return g(); }",
+	"console.log(f());",
+]) == ["object escapes captured", "closure escapes captured"]
 
-# Passed to a function the walk doesn't know (the arrow, known before the
-# program runs, is no site).
-expect outcomes_of(
-	["function f(h) { const o = { x: 1 }; return h(o); }", "console.log(f((p) => p.x));"],
-) == ["object escapes passed-to-unknown"]
+## Passed to a function the walk doesn't know (the arrow, known before the
+## program runs, is no site).
+expect outcomes_of([
+	"function f(h) { const o = { x: 1 }; return h(o); }",
+	"console.log(f((p) => p.x));",
+]) == ["object escapes passed-to-unknown"]
 
-# Thrown.
+## Thrown.
 expect outcomes_of(["function f() { throw { x: 1 }; }", "f();"]) == ["object escapes thrown"]
 
-# Merged at a join with another object, then read; the other, passed to
-# `f`, which only reads it, is passed down.
-expect outcomes_of(
-	["function f(c, p) { const o = c ? { x: 1 } : p; return o.x; }", "console.log(f(true, { x: 2 }));"],
-) == ["object escapes merged-with-unknown", "object passed-down"]
+## Merged at a join with another object, then read; the other, passed to
+## `f`, which only reads it, is passed down.
+expect outcomes_of([
+	"function f(c, p) { const o = c ? { x: 1 } : p; return o.x; }",
+	"console.log(f(true, { x: 2 }));",
+]) == ["object escapes merged-with-unknown", "object passed-down"]
 
-# Passed down through two known callees that only read it.
+## Passed down through two known callees that only read it.
 expect outcomes_of([
 	"function h(q) { return q.x; }",
 	"function g(p) { return h(p) + p.y; }",
@@ -823,7 +1279,7 @@ expect outcomes_of([
 	"console.log(f());",
 ]) == ["object passed-down"]
 
-# Returned through a chain of known callees: it escapes.
+## Returned through a chain of known callees: it escapes.
 expect outcomes_of([
 	"function k(q) { return q; }",
 	"function g(p) { return k(p); }",
@@ -831,45 +1287,104 @@ expect outcomes_of([
 	"console.log(f());",
 ]) == ["object escapes passed-to-unknown"]
 
-# Made in a callee and returned up the chain: returned where it is made.
+## Made in a callee and returned up the chain: returned where it is made.
 expect outcomes_of([
 	"function inner() { return { x: 1 }; }",
 	"function outer() { return inner(); }",
 	"console.log(outer().x);",
 ]) == ["object escapes returned"]
 
-# A code with a `try` isn't walked: its sites escape.
-expect outcomes_of(
-	["function f() { const o = { x: 1 }; try { return o.x; } catch (e) { return 0; } }", "console.log(f());"],
-) == ["object escapes unanalyzed"]
+## A code with a `try` isn't walked: its sites escape.
+expect outcomes_of([
+	"function f() { const o = { x: 1 };",
+	"try { return o.x; } catch (e) { return 0; } }",
+	"console.log(f());",
+]) == ["object escapes unanalyzed"]
 
-# The summaries: `g` keeps nothing and writes its parameter; `k` keeps it.
+## The summaries: `g` keeps nothing and writes its parameter; `k` keeps it.
 expect {
-	src = Str.join_with(
-		[
-			"function g(p) { p.x = 2; return p.y; }",
-			"function k(q) { return q; }",
-			"console.log(g({ x: 1, y: 2 }), k(3));",
-		],
-		"\n",
-	)
-	tree = Parser.program_of(src, Core) ?? crash "a program that parses"
-	program = match Compile.program(tree) {
-		Ok(compiled) => compiled
-		Err(_) => crash "a program that compiles"
-	}
-	makers = KnownFunctions.makers_of(program) ?? crash "its makers"
-	known = { program, makers, statics: KnownFunctions.statics_of(program, makers) }
+	known = known_of([
+		"function g(p) { p.x = 2; return p.y; }",
+		"function k(q) { return q; }",
+		"console.log(g({ x: 1, y: 2 }), k(3));",
+	])
 	summaries = Escapes.summaries_of(known, [])
-	named = |name|
-		makers.to_list().find_first(|(_, maker)| maker.name == name).map_ok(|(made, _)| made)
-			?? crash "a function named so"
+	named = |name| {
+		found = known.makers.to_list().find_first(|(_, maker)| maker.name == name)
+		match found {
+			Ok((made, _)) => made
+			Err(_) => crash "a function named so"
+		}
+	}
 	summaries.get(named("g")) == Ok({ kept: [False], written: [True] })
 		and summaries.get(named("k")) == Ok({ kept: [True], written: [True] })
 }
 
-# Every reason has its own word.
+## Every reason has its own word.
 expect {
 	words = all_reasons.map(reason_word)
 	words.all(|word| words.count_if(|other| other == word) == 1)
+}
+
+## Two walks of two depths don't meet; two of one depth meet place by place.
+expect {
+	site = {
+		..plain,
+		origins: [Site(4)],
+		unknown: False,
+	}
+	deep = { slots: [site], stack_values: [plain] }
+	shallow = { slots: [plain], stack_values: [] }
+	met = walk_union(deep, { slots: [plain], stack_values: [site] })
+	walk_union(deep, shallow) == Err(Unknown)
+		and met.map_ok(|walk| walk.slots.map(|held| held.origins)) == Ok([[Site(4)]])
+}
+
+## A merge keeps nothing; a write is a write.
+expect {
+	events = [
+		{ origin: Parameter(0), what: Escaped(MergedWithUnknown) },
+		{ origin: Parameter(1), what: Written },
+	]
+	summary_of(events, 2) == { kept: [False, False], written: [False, True] }
+}
+
+## An object literal and an array literal are sites; a number is none.
+expect {
+	known = known_of(["const o = { x: 1 };", "const a = [o, 2];", "console.log(a.length);"])
+	code = known.program.codes.get(known.program.main) ?? crash "the program's own code"
+	kinds = site_kinds(known, { code, states: Dict.empty() }).to_list().map(|(_, kind)| kind)
+	kinds.contains(Object) and kinds.contains(Array) and kinds.len() == 2
+}
+
+## A call through a value the walk doesn't know hands each argument away.
+expect {
+	known = known_of(["console.log(1);"])
+	code = known.program.codes.get(known.program.main) ?? crash "the program's own code"
+	context = {
+		known,
+		summaries: Dict.empty(),
+		sites: Dict.empty(),
+		code,
+		index: known.program.main,
+	}
+	site = {
+		..plain,
+		origins: [Site(3)],
+		unknown: False,
+	}
+	handed = call_events(context, { function: NoCode, arguments: [site] })
+	handed == [{ origin: Site(3), what: Escaped(PassedToUnknown) }]
+}
+
+## One round from "keeps nothing" finds a code that returns its parameter.
+expect {
+	known = known_of(["function k(q) { return q; }", "console.log(k(3));"])
+	start = Dict.from_list(
+		known.program.codes.map_with_index(
+			|code, index| (index, uniform_summary(parameter_count(code), False)),
+		),
+	)
+	after = summary_round({ known, kinds: [], summaries: start })
+	after.to_list().any(|(_, summary)| summary.kept == [True])
 }

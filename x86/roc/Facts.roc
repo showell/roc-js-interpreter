@@ -24,7 +24,8 @@
 ## in a fixed order: the program's lines, then each code's by its index, and
 ## within a code its sets, its slots' summary, its versioned loops, its
 ## plans and shapes, its loops' heads, then each reached place's state, by
-## place, then its allocation sites (Escapes.roc), by place. Every list and every key is sorted and nothing holds an address, so
+## place, then its allocation sites (Escapes.roc), by place. Every list and
+## every key is sorted and nothing holds an address, so
 ## the text is the same on every run and a lost fact is a diff.
 import js.Bytecode
 import Escapes
@@ -104,10 +105,14 @@ Facts :: [].{
 
 	## Each allocation site of the program lowered, with what may become of
 	## its values (Escapes.roc): a fact recorded, which nothing lowers by yet.
-	allocations : Facts.Analysis -> List(Escapes.Site)
+	allocations : Facts.Analysis -> List(Escapes.Allocation)
 	allocations = |analysis|
 		Escapes.sites_of({
-			known: { program: analysis.program, makers: analysis.makers, statics: analysis.statics },
+			known: {
+				program: analysis.program,
+				makers: analysis.makers,
+				statics: analysis.statics,
+			},
 			states: analysis.codes.map(|facts| facts.states),
 		})
 
@@ -141,7 +146,12 @@ Facts :: [].{
 }
 
 ## One code's lines, each starting `f<index>`.
-code_lines_of : Facts.Analysis, { facts : Facts.CodeFacts, index : U64, sites : List(Escapes.Site) } -> List(Str)
+code_lines_of : Facts.Analysis,
+{
+	facts : Facts.CodeFacts,
+	index : U64,
+	sites : List(Escapes.Allocation),
+} -> List(Str)
 code_lines_of = |analysis, { facts, index, sites }| {
 	code = "f${index.to_str()}"
 	line = |words| Str.join_with([code].concat(words), " ")
@@ -240,8 +250,8 @@ code_lines_of = |analysis, { facts, index, sites }| {
 			line([
 				"alloc",
 				site.at.to_str(),
-				Escapes.kind_word(site.kind),
-				Escapes.outcome_word(site.outcome),
+				Escapes.allocation_word(site.kind),
+				Escapes.outcome_text(site.outcome),
 			]),
 	)
 	[
@@ -369,6 +379,11 @@ number_order = |one, other|
 		Same
 	}
 
+## An `Integer`'s word names its range.
 expect Facts.kind_word(Integer({ low: 0, high: 9 })) == "int[0..9]"
+
+## Places are sorted.
 expect places_text([3, 1, 2]) == "1,2,3"
+
+## No places is `-`.
 expect places_text([]) == "-"
