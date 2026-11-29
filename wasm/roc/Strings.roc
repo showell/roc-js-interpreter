@@ -206,10 +206,10 @@ string_bytes = |text| {
 ## growths of a bare memory take node 22 about 1.9 s, 12 doublings 19 ms),
 ## so the Rocco math race spent nearly all its time growing:
 ## x86/rocco/rocco.js at 300 rounds grew 4,843 times, 2.7 s of user CPU,
-## and 0.08 s with the memory grown up front. The doubling is held under 65,536 pages (`growth_cap`), where
-## `memory_end`'s `i32` would wrap to 0, and a doubling the engine refuses
-## falls back to the pages lacked, so a program reaches every page it did
-## before.
+## and 0.08 s with the memory grown up front. The doubling is held under
+## 65,536 pages (`growth_cap`), where `memory_end`'s `i32` would wrap to 0,
+## and a doubling the engine refuses falls back to the pages lacked, so a
+## program reaches every page it did before.
 allocate_instructions : U64 -> List(Wasm.Instruction)
 allocate_instructions = |heap| {
 	count = 0
@@ -220,7 +220,14 @@ allocate_instructions = |heap| {
 	memory_end = [MemorySize, I32Const(16), I32Shl]
 	refused = [I32Const(-1), I32Eq]
 	# The bigger of two `i32`s in locals, unsigned.
-	bigger = |a, b| [LocalGet(a), LocalGet(b), LocalGet(a), LocalGet(b), I32GtU, Select]
+	bigger = |first, second| [
+		LocalGet(first),
+		LocalGet(second),
+		LocalGet(first),
+		LocalGet(second),
+		I32GtU,
+		Select,
+	]
 	[
 		GlobalGet(heap),
 		LocalTee(start),
@@ -266,7 +273,13 @@ allocate_instructions = |heap| {
 		.concat(refused)
 		.concat([If(Empty), LocalGet(lacking), MemoryGrow])
 		.concat(refused)
-		.concat([If(Empty), Unreachable, End, End, End])
+		.concat([
+			If(Empty),
+			Unreachable,
+			End,
+			End,
+			End,
+		])
 		.concat([LocalGet(start)])
 }
 
@@ -717,17 +730,17 @@ handed_instructions = |{ write, separator }| {
 		])
 }
 
-# A string's layout: the length word, the bytes, the zeros to 8.
+## A string's layout: the length word, the bytes, the zeros to 8.
 expect string_bytes(['h', 'i']) == [2, 0, 0, 0, 0, 0, 0, 0, 'h', 'i', 0, 0, 0, 0, 0, 0]
 
-# The empty string is its length word alone.
+## The empty string is its length word alone.
 expect string_bytes([]) == [0, 0, 0, 0, 0, 0, 0, 0]
 
-# The constants are laid out from address 8, each at a multiple of 8.
+## The constants are laid out from address 8, each at a multiple of 8.
 expect {
 	made = Strings.constants(["", "abcdefghi"])
 	made.places.map(|each| each.at) == [8, 16] and made.bytes.len() == 32
 }
 
-# The tag is Boxing's, 0xFFFA in the top 16 bits.
+## The tag is Boxing's, 0xFFFA in the top 16 bits.
 expect Strings.tag_bits.to_u64_wrap() == 0xFFFA000000000000
