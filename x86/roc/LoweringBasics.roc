@@ -170,20 +170,9 @@ LoweringBasics :: [].{
 	## parameter the walk knows as a `Value` (a function a value may hold, or
 	## calls that pass values of several kinds) takes the proved kind, whose
 	## bits are a value's bits too, so no call changes and no guard is needed
-	## where kava's rules proved what a guard would test (`typed_kind`).
-	Signature : {
-		at : Ast.Where,
-		parameters : List({ name : Str, kind : LoweringBasics.Kind }),
-	}
-
-	## The kind a place holds: what the walk found, or, for a `Value`, the
-	## kind kava's types prove it holds (`Signature`'s rule).
-	typed_kind : LoweringBasics.Kind, Try(LoweringBasics.Kind, _) -> LoweringBasics.Kind
-	typed_kind = |found, proved|
-		match (found, proved) {
-			(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
-			_ => found
-		}
+	## where kava's rules proved what a guard would test (Lowering's
+	## `parameter_kind`).
+	Signature : { at : Ast.Where, parameters : List({ name : Str, kind : LoweringBasics.Kind }) }
 
 	## A place where an integer's operation traps, as kava's type rules found
 	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a
