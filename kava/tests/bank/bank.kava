@@ -1,0 +1,158 @@
+// bank.kava: x86/bank/bank_race.js in typed KavaScript, held by
+// kava/bank.shale to print what node prints running the original.
+//
+// The idiom (the transfer's "b", see kava/tests/bank/README.md): the bank is
+// one owned value, a record of its accounts, ledger and generator; the
+// transfers take it (`own bank`) and hand it back, so no function changes
+// anything it didn't create or wasn't handed. The two accounts a transfer
+// changes are never held at once: one walk finds the payer and withdraws,
+// a second finds the payee and deposits.
+//
+// Where the types made it differ from the original:
+//   - The accounts are an `Account[]` found by their place, not a
+//     dictionary keyed by name: a Map's items have no type yet, and a typed
+//     Account can't enter an untyped one. The names "acct-0" ... are made
+//     and kept on the accounts, but nothing looks them up.
+//   - An item read `accounts[k]` is refused until range proofs come, so
+//     every lookup is a `for...of` walk, O(COUNT) a transfer, where the
+//     original's is O(1).
+//   - Every number is an i64: a seed times the multiplier is below 2^47,
+//     and the checksum's `h * 31 + x` below 2^35.
+
+const TRANSFERS: i64 = 110000000;
+const COUNT: i64 = 500;
+const SEED: i64 = 20261126;
+const MULTIPLIER: i64 = 48271;
+const MODULUS: i64 = 2147483647;
+const MAX_AMOUNT: i64 = 50000;
+const AUDIT_EVERY: i64 = 10000;
+const CHECK_AT: i64 = 100000;
+const CHECKSUM_AT: i64 = 401234543;
+const PRIME: i64 = 1000000007;
+
+class Account {
+  name: string = "";
+  balance: i64 = 0;
+  deposits: i64 = 0;
+  withdrawals: i64 = 0;
+  declined: i64 = 0;
+
+  constructor(name: string, balance: i64) {
+    this.name = name;
+    this.balance = balance;
+  }
+
+  deposit(amount: i64) {
+    this.balance += amount;
+    this.deposits += 1;
+  }
+
+  // Whether the money left: false, and a decline counted, when the balance
+  // is short.
+  withdraw(amount: i64): boolean {
+    if (amount > this.balance) {
+      this.declined += 1;
+      return false;
+    }
+    this.balance -= amount;
+    this.withdrawals += 1;
+    return true;
+  }
+}
+
+class Random {
+  seed: i64 = 0;
+
+  constructor(seed: i64) {
+    this.seed = seed;
+  }
+
+  next(): i64 {
+    this.seed = (this.seed * MULTIPLIER) % MODULUS;
+    return this.seed;
+  }
+}
+
+type Ledger = { total: i64, audits: i64, unbalanced: i64 };
+type Bank = { accounts: Account[], ledger: Ledger, random: Random };
+
+function opening(i: i64): i64 {
+  return 10000 + (i * 7919) % 90000;
+}
+
+function audit(lent accounts: Account[]): i64 {
+  let total: i64 = 0;
+  for (const account of accounts) total += account.balance;
+  return total;
+}
+
+function checksum(lent accounts: Account[]): i64 {
+  let h: i64 = 0;
+  for (const account of accounts) {
+    h = (h * 31 + account.balance) % PRIME;
+    h = (h * 31 + account.deposits) % PRIME;
+    h = (h * 31 + account.withdrawals) % PRIME;
+    h = (h * 31 + account.declined) % PRIME;
+  }
+  return h;
+}
+
+// Whether the account at `payer` paid `amount`: its withdraw, found by a walk.
+function withdrawn(inout bank: Bank, payer: i64, amount: i64): boolean {
+  let k: i64 = 0;
+  for (const account of bank.accounts) {
+    if (k === payer) return account.withdraw(amount);
+    k++;
+  }
+  return false;
+}
+
+function deposited(inout bank: Bank, payee: i64, amount: i64): boolean {
+  let k: i64 = 0;
+  for (const account of bank.accounts) {
+    if (k === payee) {
+      account.deposit(amount);
+      return true;
+    }
+    k++;
+  }
+  return false;
+}
+
+// The bank after the transfers numbered from + 1 to `to`. An audit follows
+// every AUDIT_EVERY-th transfer.
+function transfers(own bank: Bank, from: i64, to: i64): Bank {
+  let step: i64 = from;
+  while (step < to) {
+    const payer: i64 = bank.random.next() % COUNT;
+    const payee: i64 = bank.random.next() % COUNT;
+    const amount: i64 = bank.random.next() % MAX_AMOUNT + 1;
+    if (payer !== payee && withdrawn(inout bank, payer, amount)) deposited(inout bank, payee, amount);
+    step = step + 1;
+    if (step % AUDIT_EVERY === 0) {
+      bank.ledger.audits += 1;
+      if (audit(lent bank.accounts) !== bank.ledger.total) bank.ledger.unbalanced += 1;
+    }
+  }
+  return bank;
+}
+
+function race() {
+  own let accounts: Account[] = [];
+  let i: i64 = 0;
+  while (i < COUNT) {
+    accounts.push(new Account("acct-" + i, opening(i)));
+    i = i + 1;
+  }
+  const total: i64 = audit(lent accounts);
+  own let bank: Bank = { accounts: accounts, ledger: { total: total, audits: 0, unbalanced: 0 }, random: new Random(SEED) };
+  bank = transfers(own bank, 0, CHECK_AT);
+  const early: i64 = checksum(lent bank.accounts);
+  bank = transfers(own bank, CHECK_AT, TRANSFERS);
+
+  console.log(early === CHECKSUM_AT ? "checksum after " + CHECK_AT + " transfers " + early + ", as expected" : "checksum after " + CHECK_AT + " transfers " + early + ", not " + CHECKSUM_AT);
+  console.log("audits " + bank.ledger.audits + ", unbalanced " + bank.ledger.unbalanced);
+  console.log("made " + TRANSFERS + " transfers, final checksum " + checksum(lent bank.accounts));
+}
+
+race();

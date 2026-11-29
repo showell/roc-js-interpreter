@@ -1,0 +1,112 @@
+-- budget: steps=100000000 arena_bytes=1000000000
+-- kava/bank.shale: the bank race, x86/bank/bank_race.js, ported to typed
+-- KavaScript, held to node running the original. From the repository's
+-- root:
+--
+--   shale kava/bank.shale                   every port in kava/tests/bank/
+--   shale kava/bank.shale only=ids          one, while porting
+--   shale kava/bank.shale transfers=1000000 another count (at least 100,000)
+--
+-- kava/tests/bank/ holds bank.kava, the port, and beside it a port per
+-- idiom tried for the transfer (two accounts of one container changed at
+-- once, which exclusivity refuses as plain JavaScript writes it); each
+-- file's header names its idiom. Every one is the whole race, so each is
+-- held to the same oracle: written by `kava checked` and `kava strip`, run
+-- by node, and what node prints and its exit are exactly what node prints
+-- running the original, both with `const TRANSFERS` set to `transfers=`
+-- (200,000 unset: the original's 110,000,000 is a minute's race, and the
+-- checksum after the first 100,000 is printed and checked by the program
+-- itself). No type's guard may fire in a checked run.
+
+const WHO = "kava/bank.shale"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_NODE = "kava: node is KavaScript's oracle"
+const ORIGINAL = "x86/bank/bank_race.js"
+const PORTS = "kava/tests/bank"
+const FULL = "110000000;"
+const TRANSFERS = arg("transfers", 200000)
+const ONLY = arg("only", "")
+const ONLY_SET = set_of(split(ONLY, ","))
+
+function node_transcript(path)
+  local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 1000000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" then return r.out .. "[ended: " .. r.ended .. "]\n" end
+  return r.out .. "[exit " .. r.code .. "]\n"
+end
+
+-- `text` with its `const TRANSFERS` count set to TRANSFERS.
+function sized(text, path)
+  if #find_all(text, FULL) ~= 1 then fail(WHO .. ": " .. path .. " must hold `" .. FULL .. "` once, its TRANSFERS") end
+  return substitute(text, FULL, TRANSFERS .. ";")
+end
+
+function first_difference(want, got)
+  local a = lines(want)
+  local b = lines(got)
+  local i = 1
+  while i <= #a or i <= #b do
+    local x = get(a, i, "<none>")
+    local y = get(b, i, "<none>")
+    if x ~= y then return "line " .. i .. ": node printed `" .. x .. "` for the original, `" .. y .. "` for the port" end
+    i = i + 1
+  end
+  return "the same lines"
+end
+
+function guard_fired(transcript)
+  for l in lines(transcript) do
+    if contains(l, "kava: type ") and contains(l, " failed (") then return true end
+  end
+  return false
+end
+
+-- Why the port `name` failed, or nil.
+function held(exe, out_dir, want, name)
+  local port = PORTS .. "/" .. name .. ".kava"
+  local text = sized(read(port), port)
+  for mode in {"checked", "strip"} do
+    local r = run({exe, mode, basename(port), text}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. port, whole = 4000000, want = WANT_KAVA})
+    if r.code ~= 0 then return "kava " .. mode .. ": " .. trim(r.out) end
+    local js = out_dir .. "/" .. name .. "." .. mode .. ".js"
+    replace(js, r.out)
+    local got = node_transcript(js)
+    if mode == "checked" and guard_fired(got) then return "a type's guard fired in its checked run" end
+    if got ~= want then return mode .. ": " .. first_difference(want, got) end
+  end
+  return nil
+end
+
+function main()
+  if TRANSFERS < 100000 then fail(WHO .. ": transfers= is at least 100,000 (the program checks the checksum after the first 100,000)") end
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local out_dir = "build:roc-js-interpreter/gen/kava-bank/" .. basename(real("."))
+  mkdir(out_dir)
+  local original = out_dir .. "/bank_race.js"
+  replace(original, sized(read(ORIGINAL), ORIGINAL))
+  local want = node_transcript(original)
+  local names = {}
+  for f in ls(PORTS) do
+    if ends_with(f, ".kava") then push(names, sub(f, 1, #f - 5)) end
+  end
+  sort(names)
+  if not has_item(names, "bank") then fail(WHO .. ": " .. PORTS .. " has no bank.kava") end
+  local passed = 0
+  local wrong = 0
+  for n in names do
+    if ONLY == "" or get(ONLY_SET, n, false) then
+      local why = held(exe, out_dir, want, n)
+      if why == nil then
+        passed = passed + 1
+        print("PASS " .. n)
+      else
+        wrong = wrong + 1
+        print("FAIL " .. n .. ": " .. why)
+      end
+      yield()
+    end
+  end
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " ports failed, each a FAIL line above") end
+  print("kava/bank: " .. passed .. " ports of the bank race, typed KavaScript, print under node in checked and strip modes what node prints running the original at " .. TRANSFERS .. " transfers")
+end
+
+main()
