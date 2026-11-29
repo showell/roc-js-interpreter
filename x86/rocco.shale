@@ -1,0 +1,174 @@
+-- budget: steps=500000000 arena_bytes=1000000000
+-- x86/rocco.shale: the rocco race, x86/rocco/rocco.js (a frame's 3D math
+-- from Rocco, in doubles), compiled by js-x86 against node and against
+-- x86/rocco/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
+-- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
+-- shared cache), as x86/fourteen.shale runs the fourteen race. Each
+-- contestant runs ROUNDS frames of NODES poses and POINTS points; the race
+-- is the wall time of each one's whole run. check.shale does not run it:
+-- its numbers are timings. From the repository's root:
+--
+--   shale x86/rocco.shale                     # the file's own ROUNDS
+--   shale x86/rocco.shale size=small          # SMALL_ROUNDS, rung 1's size, for tuning
+--   shale x86/rocco.shale size=medium         # MEDIUM_ROUNDS, 5% of full size until rung 2 is calibrated
+--   shale x86/rocco.shale rounds=50           # any count of at least 1
+--   shale x86/rocco.shale runs=5              # five runs of each in turn, and the medians
+--
+-- `rounds=` (or `size=`) writes a copy of rocco.js with its `const ROUNDS`
+-- line changed, under the build mount, and the two JS contestants run the
+-- copy. Roc's sizes are its arguments (`rocco-roc ROUNDS NODES POINTS`, the
+-- last two read from rocco.js's own lines), so nothing of the race is known
+-- when Roc compiles it. The three run niced, one after the other, each
+-- pinned to core 1, with its CPU time and peak memory beside its wall time
+-- (x86/executables.shale's `pinned_run`). The
+-- three outputs must be the same two lines, the sizes and the checksum, and
+-- the first line must name the sizes asked for.
+--
+-- It takes the box's heavy lock (x86/heavy_lock.shale): one slot for a
+-- single run, which checks the checksums, and the whole box for `runs=`
+-- above 1, which times. Under x86/ladder.shale's lock it goes on under that.
+
+use("./executables.shale")
+use("./heavy_lock.shale")
+
+const WHO = "x86/rocco.shale"
+const RACE = "x86/rocco/rocco.js"
+const ROC_RACE = "x86/rocco/rocco.roc"
+const WANT_ROC_RACE = "x86: rocco.roc's release executable, a contestant"
+const SMALL_ROUNDS = 40
+const MEDIUM_ROUNDS = 3000
+const TIMEOUT_MS = 600000
+
+-- A contestant's run, pinned to core 1: its wall time, CPU time, peak
+-- memory and output.
+function raced(who, argv, want)
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
+  return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
+end
+
+-- Milliseconds as seconds, to the hundredth.
+function secs(ms)
+  local hundredths = (ms + 5) // 10
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac .. " s"
+end
+
+-- a / b to the hundredth.
+function ratio(a, b)
+  local hundredths = (a * 100 + b // 2) // b
+  local frac = "" .. hundredths % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (hundredths // 100) .. "." .. frac
+end
+
+function median(list)
+  local sorted = {}
+  for x in list do push(sorted, x) end
+  sort(sorted)
+  return sorted[(#sorted + 1) // 2]
+end
+
+-- A contestant's runs' medians, each measure's own: `{ms, cpu_ms, rss_kb,
+-- text}`, the text as the medians line gives it (x86/ladder.shale reads it).
+function medians(rs)
+  local ms = {}
+  local cpu = {}
+  local rss = {}
+  for r in rs do
+    push(ms, r.ms)
+    push(cpu, r.cpu_ms)
+    push(rss, r.rss_kb)
+  end
+  local m = {ms = median(ms), cpu_ms = median(cpu), rss_kb = median(rss)}
+  m.text = secs(m.ms) .. " " .. usage_text(m.cpu_ms, m.rss_kb)
+  return m
+end
+
+-- The number a `const NAME = <digits>;` line of the race holds.
+function held_const(text, name)
+  local m = re_find(text, "\nconst " .. name .. " = ([0-9]+);")
+  if m == nil then fail(WHO .. ": " .. RACE .. " has no line `const " .. name .. " = <digits>;`") end
+  return tonumber(m.group)
+end
+
+-- The rounds asked for: `rounds=`, `size=small|medium`, or -1 for the file's own.
+function rounds_asked()
+  local n = arg("rounds", -1)
+  local size = arg("size", "")
+  if size == "" then return n end
+  if n >= 0 then fail(WHO .. ": give rounds= or size=, not both") end
+  if size == "small" then return SMALL_ROUNDS end
+  if size == "medium" then return MEDIUM_ROUNDS end
+  fail(WHO .. ": size=" .. size .. " is not small or medium")
+end
+
+-- The race's text with ROUNDS set to `n`, and its sizes.
+function race_text(n)
+  local text = read(RACE)
+  local nodes = held_const(text, "NODES")
+  local points = held_const(text, "POINTS")
+  if n < 0 then return {text = text, n = held_const(text, "ROUNDS"), nodes = nodes, points = points} end
+  return {text = re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. n .. ";"), n = n, nodes = nodes, points = points}
+end
+
+-- The output's first line must name the sizes; the second is the checksum.
+function first_line_wanted(race)
+  return race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points"
+end
+
+function main()
+  local runs = arg("runs", 1)
+  if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
+  local race = race_text(rounds_asked())
+  if race.n < 1 then fail(WHO .. ": rounds=" .. race.n .. " is under 1") end
+  local held = heavy_lock(WHO, {whole = runs > 1})
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local dir = executables_dir()
+  local path = dir .. "/rocco-rocco"
+  local copy = dir .. "/rocco-rocco.js"
+  replace(copy, race.text)
+  local bytes = written_executable(WHO, exe, race.text, path)
+  local roc_exe = built_roc(WHO, ROC_RACE, "rocco-roc", "speed")
+  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
+  local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
+  print(race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points; the executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
+  local times = {compiled = {}, node = {}, roc = {}}
+  local want = nil
+  for i = 1, runs do
+    local js = raced("node", {"node", real(copy)}, WANT_NODE)
+    local compiled = raced("compiled", {real(path)}, WANT_BINARY)
+    local roc = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE)
+    if want == nil then
+      want = js.out
+      local ls = lines(trim(want))
+      if #ls ~= 2 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "checksum ") then fail(WHO .. ": node printed not the two lines wanted:\n" .. want) end
+      print(ls[2])
+    end
+    push(times.compiled, compiled)
+    push(times.node, js)
+    push(times.roc, roc)
+    local c_ok = "WRONG"
+    if compiled.out == want then c_ok = "matched" end
+    local j_ok = "WRONG"
+    if js.out == want then j_ok = "matched" end
+    local r_ok = "WRONG"
+    if roc.out == want then r_ok = "matched" end
+    print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. c_ok)
+    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. j_ok .. "; compiled/node " .. ratio(compiled.ms, js.ms))
+    print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. r_ok .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
+    if c_ok ~= "matched" then fail(WHO .. ": the compiled executable printed\n" .. compiled.out .. "where node printed\n" .. want) end
+    if r_ok ~= "matched" then fail(WHO .. ": Roc printed\n" .. roc.out .. "where node printed\n" .. want) end
+  end
+  if runs > 1 then
+    local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
+    local c = medians(times.compiled)
+    local j = medians(times.node)
+    local k = medians(times.roc)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
+  end
+  heavy_unlock(held)
+end
+
+main()

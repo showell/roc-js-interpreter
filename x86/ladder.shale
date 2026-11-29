@@ -46,7 +46,7 @@
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
 -- another (x86/race.shale, bank.shale, fourteen.shale,
--- bigdaddy.shale, textrace.shale), with the load before and after each. Each script pins
+-- bigdaddy.shale, rocco.shale, textrace.shale), with the load before and after each. Each script pins
 -- every contestant to core 1 and reports its wall time, CPU time and peak
 -- memory (x86/executables.shale's `pinned_run`); the rung writes the
 -- section RACES.md would get, with a table for each of the three, as a draft under
@@ -74,17 +74,18 @@ const RACES = {
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
   fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds", compile_budget_ms = 650},
   bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500},
+  rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
 -- `compile_budget_ms` is rung 1's hold on this tree's dev js-x86 compiling
 -- the race at its rung-1 size, in CPU time: about 1.5 times the median of
 -- three compiles measured on 2026-11-28 under one slot of the heavy lock
 -- (x86/LADDER.md, "Compile-time budgets", has the measurements).
-const ORDER = {"fib", "bank", "fourteen", "bigdaddy", "textrace"}
+const ORDER = {"fib", "bank", "fourteen", "bigdaddy", "rocco", "textrace"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
 -- race's README says so); "" until then.
-const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = "", textrace = ""}
+const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = "", rocco = "", textrace = ""}
 
 -- The calibration's sizes, in thousandths of full size.
 const PERMILLE = {5, 10, 20, 50, 100}
@@ -154,7 +155,7 @@ function race_names(named)
   if named == "all" then return ORDER end
   local out = {}
   for name in split(named, ",") do
-    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, textrace or all") end
+    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or all") end
     push(out, name)
   end
   return out
