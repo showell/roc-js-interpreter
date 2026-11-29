@@ -45,6 +45,7 @@ const CHECKED = {
   ["kava/tests/trap-quotient-zero.kava"] = true,
   ["kava/tests/trap-remainder.kava"] = true,
   ["kava/tests/trap-step.kava"] = true,
+  ["kava/tests/trap-step-places.kava"] = true,
   ["kava/tests/trap-times.kava"] = true,
   ["kava/tests/trap-whole.kava"] = true,
   ["kava/tests/typed.kava"] = true,

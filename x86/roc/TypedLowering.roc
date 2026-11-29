@@ -237,6 +237,35 @@ TypedLowering :: [].{
 					falls: Falls(narrowed),
 				})
 			}
+			(UpdateProperty({ step, .. }), Arithmetic)
+			| (UpdateIndex(step), Arithmetic)
+			| (UpdateBoxed({ step, .. }), Arithmetic) => {
+				# The step has written its target; its answer, on top, is the
+				# new value (prefix) or the old (postfix), whose new value is in
+				# range exactly when the old lies in the range moved back a step.
+				range = range_of(trap.scalar)
+				shift = match step.fixity {
+					Prefix => 0
+					Postfix =>
+						if step.delta > 0.0 {
+							1
+						} else {
+							-1
+						}
+				}
+				checked = bounded_items(
+					site,
+					{
+						place: LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),
+						kind: LoweringBasics.kind_below(after, 0),
+						low: range.low - shift,
+						high: range.high - shift,
+						message: trap.overflow,
+						label: ok_label(site, "range"),
+					},
+				)
+				Ok({ ..lowered, statements: List.concat(lowered.statements, checked) })
+			}
 			_ => {
 				named = if trap.scalar == Whole32 {
 					"i32"
@@ -401,6 +430,44 @@ range_items = |site, { place, kind, scalar, message, label }| {
 		tested,
 		thrown_items(site, { message, label }),
 	].join()
+}
+
+## The statements that stop with `message` when the value at `place`, of
+## `kind`, a whole number, lies outside `low` to `high`: none for an
+## `Integer` already within them.
+bounded_items : LoweringBasics.Site,
+{
+	place : X86.Mem,
+	kind : LoweringBasics.Kind,
+	low : I64,
+	high : I64,
+	message : Str,
+	label : Str,
+} -> List(Assembly.Statement)
+bounded_items = |site, bounded| {
+	loaded = match bounded.kind {
+		Integer(known) =>
+			if known.low >= bounded.low and known.high <= bounded.high {
+				return []
+			} else {
+				[Emit.load(Rax, bounded.place)]
+			}
+		_ => [
+			Instruction(MovsdLoad({ to: Xmm0, from: bounded.place })),
+			Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		]
+	}
+	# Its distance from `low` is at most the span exactly when it is in.
+	tested = [
+		Emit.imm(Rcx, 0 - bounded.low),
+		Emit.mov(Rdx, Rax),
+		Emit.plus(Rdx, Rcx),
+		Emit.imm(Rcx, bounded.high - bounded.low),
+		Emit.cmp(Rdx, Rcx),
+		Emit.jcc(Be, bounded.label),
+	]
+	stopped = thrown_items(site, { message: bounded.message, label: bounded.label })
+	[loaded, tested, stopped].join()
 }
 
 ## The statements that throw `message` when the value at `place`, of `kind`,

@@ -1,0 +1,5 @@
+2147483647
+-2147483648
+2147483646
+kava: i32 overflow: `--` (trap-step-places.kava, line 11, column 8)
+[exit 1]
