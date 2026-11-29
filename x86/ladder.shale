@@ -106,7 +106,7 @@ const ROUND_S = {fib = 156, bank = 58, fourteen = 68, bigdaddy = 60, rocco = 41,
 -- manifest"): the Roc of roc-version and which Roc builds the race's .roc
 -- contestant, node's version, the wasm engine where one races ("" for
 -- none), the process starts of one run of each contestant (each is one
--- process; the pin's `taskset` execs into `/usr/bin/time`, which starts it,
+-- process; `run` starts `/usr/bin/time` on core 1 (`cpus = {1}`), which starts it,
 -- the same for every contestant), and the layer the race times. A timing
 -- checks the box's tools against it first and refuses on a mismatch; a
 -- tool that moves moves here, in the commit that says so.
@@ -771,7 +771,7 @@ function rung3(names, plan)
   local estimate = rung3_estimate_s(names, runs)
   if plan then
     manifests_checked(names)
-    for name in names do print(name .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); shale " .. RACES[name].script .. " runs=" .. runs .. ", at the file's own size, a warm-up round discarded, then each round its contestants in turn, each pinned to core 1 (taskset -c 1) and its box's health held, with its wall time, CPU time and peak memory; about " .. (ROUND_S[name] * (runs + 1) + 60) .. " s") end
+    for name in names do print(name .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); shale " .. RACES[name].script .. " runs=" .. runs .. ", at the file's own size, a warm-up round discarded, then each round its contestants in turn, each pinned to core 1 (`cpus = {1}`) and its box's health held, with its wall time, CPU time and peak memory; about " .. (ROUND_S[name] * (runs + 1) + 60) .. " s") end
     print("about " .. (estimate + 30) // 60 .. " minutes in all")
     return nil
   end
@@ -833,7 +833,7 @@ function rung3(names, plan)
   end
   local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
     .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
-    .. "Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
+    .. "Every run was pinned to core 1 (Shale's `run` with `cpus = {1}`), so node's compiler and collector threads shared the program's one core, as everything in our executable does. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
     .. "Wall time:\n\n"
     .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
     .. join(rows, "\n") .. "\n\n"

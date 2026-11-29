@@ -84,11 +84,11 @@ end
 
 -- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
 
-const WANT_PINNED = "x86: taskset pins a timed contestant to core 1, and /usr/bin/time reads its peak memory"
+const WANT_PINNED = "x86: /usr/bin/time reads a timed contestant's peak memory"
 
 -- ── The box's health over a timed run ─────────────────────────────────────
 --
--- `taskset -c 1` keeps our contestant on core 1, but nothing keeps the
+-- `run`'s `cpus = {1}` keeps our contestant on core 1, but nothing keeps the
 -- box's other processes off it (that takes root: isolcpus or a cpuset), and
 -- the hypervisor may take core 1's time for another guest (steal). So each
 -- pinned run reads /proc/stat and /proc/loadavg just before and just after
@@ -261,15 +261,16 @@ function refused_tries(out)
 end
 
 -- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
--- cpu_ms, rss_kb, health, retries}`. `taskset -c 1` sets the affinity before the program
+-- cpu_ms, rss_kb, health, retries}`. `run`'s `cpus = {1}` sets the affinity before the program
 -- starts, and every thread it starts inherits it, so node's compiler and
 -- collector threads share the program's one core, as everything in our
 -- executable already does. `ms` is the wall time from outside, start to
 -- exit; `cpu_ms` is the kernel's user and system time for the whole run
--- (run's own `cpu_ms`, from the child's rusage: taskset execs into
+-- (run's own `cpu_ms`, from the child's rusage: `run` starts
 -- /usr/bin/time, which waits for the program, so the program and every
--- thread of it are in it; the two wrappers add about 3 ms of CPU and 7 ms of
--- wall, measured 2026-11-28). `rss_kb` is the program's peak resident set in
+-- thread of it are in it; taskset and /usr/bin/time together added about 3 ms
+-- of CPU and 7 ms of wall, measured 2026-11-28, before `cpus` took
+-- taskset's place on 2026-11-29). `rss_kb` is the program's peak resident set in
 -- KiB, /usr/bin/time's `%M` (its rusage's ru_maxrss), written to a file of
 -- its own so it never mixes with the program's output. `health` is the
 -- box's over the run (`box_health`, above). `opts` are `timeout_ms`,
@@ -280,7 +281,7 @@ end
 -- Every run is niced to 19.
 function pinned_run(argv, opts)
   local file = executables_dir() .. "/pinned.time"
-  local full = {"taskset", "-c", "1", "/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
+  local full = {"/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
   for a in argv do push(full, a) end
   local retries = 0
   local r = nil
@@ -288,7 +289,7 @@ function pinned_run(argv, opts)
   while true do
     if exists(file) then remove(file) end
     local before = box_sample()
-    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19})
+    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19, cpus = {1}})
     health = box_health(before, box_sample(), r.cpu_ms)
     if not get(opts, "guard", false) then break end
     -- One `box:` line a kept run, which x86/ladder.shale's rung 3 reads
