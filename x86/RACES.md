@@ -8,6 +8,33 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-29, 00:05 to 00:08, master eaf2063, load 0.85 to 1.08
+
+The first verdict of the Rocco race (x86/rocco/: Rocco's vec3, quat and pose math in doubles, three ways), and the first under the pinned method. The compiled executables came from the dev build of js-x86 at eaf2063.
+
+Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does; wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of three.
+
+Wall time:
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| rocco, 60,000 rounds | 52.72 s | 9.11 s | 1.13 s | 5.79 | 46.65 |
+
+CPU time (user + sys):
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| rocco, 60,000 rounds | 52.16 s | 9.11 s | 1.12 s | 5.73 | 46.57 |
+
+Peak memory (RSS):
+
+| race | compiled | node | Roc |
+|---|---|---|---|
+| rocco, 60,000 rounds | 8.5 MiB | 81.8 MiB | 0.3 MiB |
+
+There is no earlier Rocco row. Most of the gap is building small object literals key by key through the general property write (about 41% of the compiled program's instructions, x86/rocco/README.md); Roc's records never touch the heap. Rows above this one are pinned; rows below are not, so the two methods don't compare exactly.
+
+
 ## 2026-11-28, about 23:50, master 05997f2: fourteen on wasm, the first wasm row
 
 `shale wasm/bench.shale programs=fourteen rounds=21000 runs=3 warmups=1`. The method differs from the x86 rows: one node process runs our wasm module and node's JIT on the same JavaScript alternately, timed by CPU, the median of 3 after 1 warm-up, with wasm tiered by V8 (Liftoff, then TurboFan). The two outputs are held equal, and the race's own PASS line is required. The box held the whole heavy lock for the run.
