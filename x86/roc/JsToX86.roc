@@ -128,7 +128,10 @@ read_of = |{ text, dialect }| {
 	match dialect {
 		Plain =>
 			match Parser.program_of(text, Core) {
-				Ok(tree) => Ok({ tree, found: { moves: [], appends: [], takes: [] }, traps: [] })
+				Ok(tree) => {
+					unannotated = { moves: [], appends: [], takes: [] }
+					Ok({ tree, found: unannotated, traps: [] })
+				}
 				Err(fault) => Err(placed(fault))
 			}
 		Annotated(file) =>
