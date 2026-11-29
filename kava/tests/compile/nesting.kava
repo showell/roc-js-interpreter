@@ -1,0 +1,32 @@
+// A search through nested loops and tests, each level a loop over its own
+// counter and a test on it, grown deeper (kava/compile_scaling.shale writes
+// the `//@ open` block n times and the `//@ close` block n times after it,
+// inner first).
+//
+// **IT STRESSES** the walks down a deep tree: every pass's recursion into a
+// block, the scopes it keeps (a counter declared at each level, `found` read
+// at the deepest), the ownership rules' loop heads and joins (each level's
+// paths joined at its loop's head and its `if`'s merge), and the type rules'
+// fixed point over the loops. A walk that, at each level, walks the whole
+// subtree below it again (a block's facts gathered by a fresh walk inside
+// the walk) or searches every enclosing scope as one flat list is quadratic
+// in the depth.
+//
+//@ n 4
+//@ bound 2.15
+function search(limit: i32): i32 {
+  let found: i32 = 0;
+//@ open
+  for (let i_K: i32 = 0; i_K < limit; i_K++) {
+    if (i_K % 3 === 1) {
+      found = found + i_K;
+//@ end
+      found = found * 2;
+//@ close
+    }
+  }
+//@ end
+  return found;
+}
+
+console.log(search(2));

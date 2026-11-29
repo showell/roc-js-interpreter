@@ -1,0 +1,276 @@
+-- budget: steps=200000000
+-- kava/compile_scaling.shale: the compiler's own cost, held to its growth.
+-- kava's passes (the reader, the static rules, the ownership rules, the type
+-- rules and the static cost check, then checked mode's writing) each walk the
+-- program's tree, and a walk that goes up and down carelessly (a lookup that
+-- scans a growing list, a subtree walked again inside a loop) makes a pass
+-- quadratic in some way a program can grow. This script measures that, at
+-- compile time: it is about the COMPILER, not the programs it writes. From
+-- the repository's root:
+--
+--   shale kava/compile_scaling.shale              every kernel
+--   shale kava/compile_scaling.shale only=locals  one kernel, by its name
+--   shale kava/compile_scaling.shale only=locals exe=build:cache/.../kava
+--                                                 another kava (a plant's)
+--
+-- **THE KERNELS** are kava/tests/compile/<name>.kava, each a small typed
+-- program of one kind (a ledger's rules, a vector routine, a search's nested
+-- loops), with a size knob: its `//@ repeat` blocks are written n times, a
+-- `//@ open` block n times and its `//@ close` block n times after, inner
+-- first (deep nesting), `//@ repeat reverse` from n down to 1. In a written
+-- line `_K` is the copy's number, `_J` the one before it and `_N` the last
+-- (anywhere in the file), so the copies are names of one family that call
+-- and read one another. Each kernel's header says which walk it stresses and
+-- why that walk would go quadratic if it were careless, and the fault
+-- planted to prove the kernel sees it. Its directives:
+--   - `//@ n N`: the smallest size, so the four are N, 2N, 4N and 8N;
+--   - `//@ bound B`: the most a doubling's ratio may be, two places (2.15
+--     for linear);
+--   - `//@ known R: why`: a known failure, held at R, a ratio past the bound
+--     that a fix is to bring under it. It is printed loudly, every run, as
+--     KNOWN; a ratio past R fails, and a ratio back under the bound fails
+--     too, saying to take the line out (or lower it), so it can only tighten.
+--
+-- **THE COUNT** is valgrind's: `valgrind --tool=cachegrind` counts every
+-- instruction kava runs (`kava checked <file> <program>`, the mode that runs
+-- every pass and writes the most), exactly, so a count is the same on a
+-- loaded box as on a quiet one and the check is not noisy. The binary's
+-- startup, its count on an empty program, is taken off each count, so a
+-- ratio is the passes' own. Each program must be ACCEPTED (exit 0), so the
+-- whole pipeline runs; a refusal fails the kernel, naming its size and why.
+--
+-- **THE CHECK.** Each doubling's ratio, (count at 2m - startup) over (count
+-- at m - startup), must stay at or under the kernel's bound. A linear pass
+-- gives 2 and a little less (a fixed cost per program); a quadratic one
+-- tends to 4, and shows as a ratio that climbs doubling by doubling. 2.15
+-- is the bound for linear: it gives a pass's n log n lookups (a sorted
+-- search, a balanced map) at these sizes their 2(k+1)/k, about 2.1 at k = 9,
+-- and a kernel whose share of quadratic work is a tenth of its linear work
+-- at 8N crosses it. A failure names the kernel, the sizes, the counts and
+-- the ratios.
+--
+-- kava is built on the dev backend by tools/roc_build.shale (the prelude's
+-- built_roc), as kava/kava.shale builds it, and valgrind runs it niced
+-- under the box's heavy lock (x86/heavy_lock.shale, one slot; under
+-- check.shale, which holds it, it goes on under its holder's).
+
+use("repos:roc-js-interpreter/x86/heavy_lock.shale")
+
+const WHO = "kava/compile_scaling.shale"
+const KERNELS = "kava/tests/compile"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_VALGRIND = "kava: valgrind's cachegrind counts the compiler's instructions"
+const DOUBLINGS = 3
+-- A program reaches kava as one argument, which Linux holds to 128 KiB.
+const MOST_BYTES = 120000
+
+const board = {held = 0, failed = 0, known = 0, lines = {}}
+
+-- A count with its thousands marked, as `1,234,567`.
+function commas(v)
+  local s = "" .. v
+  local out = ""
+  while #s > 3 do
+    out = "," .. sub(s, #s - 2) .. out
+    s = sub(s, 1, #s - 3)
+  end
+  return s .. out
+end
+
+function commas_all(vs)
+  local out = {}
+  for v in vs do push(out, commas(v)) end
+  return out
+end
+
+-- Two places of hundredths, as `2.08`.
+function hundredths_text(h)
+  local cents = h % 100
+  return (h // 100) .. "." .. (cents < 10 and ("0" .. cents) or ("" .. cents))
+end
+
+-- `2.15` as 215.
+function parse_hundredths(text, kernel)
+  local m = re_find(trim(text), "^([0-9]+)\\.([0-9][0-9])$")
+  if m == nil then fail(WHO .. ": " .. kernel .. ": a ratio is written with two places, as 2.15, not `" .. text .. "`") end
+  return tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])
+end
+
+-- b over a in hundredths, rounded.
+function ratio_of(a, b)
+  if a <= 0 then return 99999 end
+  return (b * 100 + a // 2) // a
+end
+
+-- A line of a repeated block, written as copy `k` of `n`.
+function filled(line, k, n)
+  local s = re_replace(line, "_K\\b", "_" .. k)
+  s = re_replace(s, "_J\\b", "_" .. (k - 1))
+  return re_replace(s, "_N\\b", "_" .. n)
+end
+
+-- The kernel's directives and its blocks: `{n, bound, known, why, parts}`,
+-- each part `{kind, lines}`, `kind` one of once, repeat, reverse, open, close.
+function kernel_of(path, name)
+  local k = {n = 0, bound = 0, known = 0, why = "", parts = {}}
+  local part = {kind = "once", lines = {}}
+  for l in lines(read(path)) do
+    local d = re_find(l, "^//@ (.*)$")
+    if d == nil then
+      push(part.lines, l)
+    else
+      local words = trim(d.group)
+      local m = re_find(words, "^n ([0-9]+)$")
+      local b = re_find(words, "^bound (.*)$")
+      local kn = re_find(words, "^known ([0-9.]+): (.*)$")
+      if m ~= nil then
+        k.n = tonumber(m.group)
+      elseif b ~= nil then
+        k.bound = parse_hundredths(b.group, name)
+      elseif kn ~= nil then
+        k.known = parse_hundredths(kn.groups[1], name)
+        k.why = kn.groups[2]
+      elseif words == "repeat" or words == "repeat reverse" or words == "open" or words == "close" then
+        if part.kind ~= "once" then fail(WHO .. ": " .. name .. ": `//@ " .. words .. "` inside a `//@ " .. part.kind .. "` block") end
+        push(k.parts, part)
+        local kind = words
+        if words == "repeat reverse" then kind = "reverse" end
+        part = {kind = kind, lines = {}}
+      elseif words == "end" then
+        if part.kind == "once" then fail(WHO .. ": " .. name .. ": `//@ end` with no block open") end
+        push(k.parts, part)
+        part = {kind = "once", lines = {}}
+      else
+        fail(WHO .. ": " .. name .. ": no directive `//@ " .. words .. "`")
+      end
+    end
+  end
+  if part.kind ~= "once" then fail(WHO .. ": " .. name .. ": a `//@ " .. part.kind .. "` block has no `//@ end`") end
+  push(k.parts, part)
+  if k.n <= 0 then fail(WHO .. ": " .. name .. ": no `//@ n N` line") end
+  if k.bound <= 0 then fail(WHO .. ": " .. name .. ": no `//@ bound B` line") end
+  return k
+end
+
+-- The kernel's program at size n.
+function program_of(k, n)
+  local out = {}
+  for p in k.parts do
+    if p.kind == "once" then
+      for l in p.lines do push(out, filled(l, n, n)) end
+    elseif p.kind == "reverse" or p.kind == "close" then
+      for i = 1, n do
+        for l in p.lines do push(out, filled(l, n + 1 - i, n)) end
+      end
+    else
+      for i = 1, n do
+        for l in p.lines do push(out, filled(l, i, n)) end
+      end
+    end
+  end
+  return join(out, "\n") .. "\n"
+end
+
+-- kava's instructions on `src` under cachegrind, the program accepted.
+function counted(exe, name, src, log)
+  if exists(log) then remove(log) end
+  local argv = {"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log), exe, "checked", name .. ".kava", src}
+  local r = run(argv, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "valgrind kava checked " .. name, whole = 8000000, want = WANT_VALGRIND .. "; " .. WANT_KAVA, nice = 19})
+  local text = exists(log) and read(log) or ""
+  if r.ended ~= "exit" or r.code ~= 0 then
+    local said = trim(r.out)
+    if #said > 600 then said = sub(said, #said - 599) end
+    return {refused = "exit " .. get(r, "code", -1) .. ": " .. said}
+  end
+  local m = re_find(text, "I refs: +([0-9,]+)")
+  if m == nil then fail(WHO .. ": valgrind's log for " .. name .. " has no `I refs:` line:\n" .. sub(text, 1, 2000)) end
+  return {ir = tonumber(re_replace(m.group, ",", "")), cpu_ms = r.cpu_ms}
+end
+
+function say(ok, text, detail)
+  if ok then board.held = board.held + 1 else board.failed = board.failed + 1 end
+  print((ok and "PASS " or "FAIL ") .. text)
+  for d in detail do print("  " .. d) end
+  return nil
+end
+
+function judge(exe, dir, name, startup)
+  local path = KERNELS .. "/" .. name .. ".kava"
+  local k = kernel_of(path, name)
+  local sizes = {}
+  local counts = {}
+  local bytes = {}
+  local cpu = 0
+  for i = 0, DOUBLINGS do
+    local n = k.n
+    for _ = 1, i do n = n * 2 end
+    local src = program_of(k, n)
+    if #src > MOST_BYTES then fail(WHO .. ": " .. name .. " at n = " .. n .. " is " .. #src .. " bytes, past " .. MOST_BYTES .. ": a program reaches kava as one argument") end
+    replace(dir .. "/" .. name .. "-" .. n .. ".kava", src)
+    local c = counted(exe, name, src, dir .. "/" .. name .. "-" .. n .. ".log")
+    if has_key(c, "refused") then
+      say(false, name .. " (" .. path .. "): kava refuses it at n = " .. n .. ", so nothing was measured (" .. c.refused .. ")", {})
+      return nil
+    end
+    push(sizes, n)
+    push(counts, c.ir - startup)
+    push(bytes, #src)
+    cpu = cpu + c.cpu_ms
+  end
+  local ratios = {}
+  local worst = 0
+  for i = 1, DOUBLINGS do
+    local r = ratio_of(counts[i], counts[i + 1])
+    push(ratios, hundredths_text(r))
+    if r > worst then worst = r end
+  end
+  local share = (startup * 1000 + (counts[1] + startup) // 2) // (counts[1] + startup)
+  local detail = {
+    "n = " .. join(sizes, ", ") .. " (" .. join(bytes, ", ") .. " bytes)",
+    "instructions less startup " .. join(commas_all(counts), ", ") .. ": ratio " .. join(ratios, ", ") .. " a doubling; at most " .. hundredths_text(k.bound),
+    "startup " .. commas(startup) .. " is " .. (share // 10) .. "." .. (share % 10) .. "% of the count at n = " .. sizes[1] .. "; " .. (cpu // 1000) .. "." .. ((cpu % 1000) // 100) .. " s of CPU under valgrind",
+  }
+  local head = name .. " (" .. path .. ")"
+  if k.known == 0 then
+    say(worst <= k.bound, head .. (worst <= k.bound and ": grows within its bound" or ": the compiler grows faster than its bound"), detail)
+    return nil
+  end
+  board.known = board.known + 1
+  if worst > k.known then
+    say(false, head .. ": a KNOWN failure grew worse: held at " .. hundredths_text(k.known) .. " (" .. k.why .. ")", detail)
+  elseif worst <= k.bound then
+    say(false, head .. ": a KNOWN failure is fixed: its ratios are within " .. hundredths_text(k.bound) .. ", so take its `//@ known` line out", detail)
+  else
+    print("KNOWN " .. head .. ": past its bound " .. hundredths_text(k.bound) .. ", held at " .. hundredths_text(k.known) .. ": " .. k.why)
+    for d in detail do print("  " .. d) end
+    board.held = board.held + 1
+  end
+  return nil
+end
+
+function main()
+  local only = arg("only", "")
+  local given = arg("exe", "")
+  local exe = given == "" and built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev") or real(given)
+  local held = heavy_lock(WHO)
+  local dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/compile"
+  mkdir(dir)
+  local empty = counted(exe, "empty", "", dir .. "/empty.log")
+  if has_key(empty, "refused") then fail(WHO .. ": kava refuses the empty program: " .. empty.refused) end
+  local startup = empty.ir
+  local names = {}
+  for p in glob(KERNELS .. "/*.kava") do
+    local name = sub(basename(p), 1, #basename(p) - 5)
+    if only == "" or only == name then push(names, name) end
+  end
+  sort(names)
+  if #names == 0 then fail(WHO .. ": no kernel " .. (only == "" and ("in " .. KERNELS) or ("named " .. only))) end
+  print("kava compile scaling: kava checked under valgrind, each kernel at n, 2n, 4n, 8n; startup (an empty program) " .. commas(startup) .. " instructions, taken off each count")
+  for name in names do judge(exe, dir, name, startup) end
+  heavy_unlock(held)
+  local known = board.known > 0 and (", " .. board.known .. " of them KNOWN failures held") or ""
+  print("kava compile scaling: " .. board.held .. " of " .. #names .. " kernels hold" .. known)
+  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #names .. " kernels fail") end
+end
+
+main()

@@ -1,0 +1,51 @@
+// A sensor's reading as one typed record of many fields, made by one
+// function and summed by another, and a typed array of each field's history
+// (kava/compile_scaling.shale writes each `//@ repeat` block n times).
+//
+// **IT STRESSES** records and arrays: the reader's types (a record type of
+// n fields, written out twice), the type rules' fresh literal held field by
+// field, each field read by its type, and each typed array's stores. A
+// record's fields are a list, so a field's lookup by name is a scan of its
+// fields, and n reads of an n-field record are quadratic by design: the
+// bound here allows that slope's start, and a kernel of a hundred-odd
+// fields is past any record a program writes (see its known line, if it
+// has one). A pass that compares two record types by walking both whole at
+// every field would be cubic, and show.
+//
+//@ n 2
+//@ bound 2.15
+function reading(seed: i32): {
+//@ repeat
+  field_K: i32,
+//@ end
+  count: i32 } {
+  return {
+//@ repeat
+    field_K: seed % 9,
+//@ end
+    count: seed };
+}
+
+function summed(r: {
+//@ repeat
+  field_K: i32,
+//@ end
+  count: i32 }): i32 {
+  let total: i32 = r.count;
+//@ repeat
+  total = total % 1000 + r.field_K;
+//@ end
+  return total;
+}
+
+function histories(seed: i32): i32 {
+  let kept: i32 = 0;
+//@ repeat
+  const history_K: i32[] = [];
+  history_K.push(seed);
+  for (const h of history_K) kept = kept % 1000 + h;
+//@ end
+  return kept;
+}
+
+console.log(summed(reading(4)), histories(2));

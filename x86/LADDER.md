@@ -128,6 +128,8 @@ The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-fu
 
 ## Compile-time budgets
 
+A budget here guards one race's compile at one size. How the compiler's cost grows with a program is kava/compile_scaling.shale's (kava/README.md, "The compiler's own cost"): kava's passes counted by valgrind on kernels grown from n to 8n, each doubling held to a bound. js-x86 reads a `.kava` program through the same reader and lexer, so what it finds there is js-x86's front end too.
+
 Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 compiling the race at its rung-1 size, measured on 2026-11-28 at 23:50, three compiles each under one slot of the heavy lock, at a load of 1.55 to 1.80 (other lanes held the other slot). The budgets live in x86/ladder.shale's RACES, as `compile_budget_ms`. A budget moves only once the growth is understood, with its new measurement here.
 
 | race | CPU of three compiles | median | budget |
