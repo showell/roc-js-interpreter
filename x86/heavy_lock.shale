@@ -215,6 +215,13 @@ function heavy_lock(who, opts?)
     end
     sleep(poll)
     waited_ms = waited_ms + poll
+    -- Each look runs programs (dd, mkdir, date) and lists every process,
+    -- and a run's arena keeps all it ever made until it collects: a wait of
+    -- a few minutes ran a caller out of its arena (16 MiB unset, 2026-11-29,
+    -- kava/compile_scaling.shale behind a check.shale). The loop's state is
+    -- a few small values, so a collection here keeps a wait's memory flat
+    -- however long it lasts.
+    yield()
   end
 end
 
