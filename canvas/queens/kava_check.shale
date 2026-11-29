@@ -22,6 +22,8 @@ const PORT = "canvas/queens/queens.kava"
 -- KavaScript's math, put in front of the port until kava has modules; the
 -- page runs queens.js beside its strip, canvas/campfire/math.js.
 const MATH = "kava/lib/math.kava"
+-- The check's printing main, after the core.
+const MAIN = "canvas/queens/queens_check.kava"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 8000000, want = WANT_NODE, nice = 19})
@@ -50,7 +52,7 @@ function main()
   local want = node_transcript("canvas/queens/kava_oracle.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), read(MATH) .. read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run({exe, mode, basename(PORT), read(MATH) .. read(PORT) .. read(MAIN)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/queens." .. mode .. ".js"
     replace(js, r.out)

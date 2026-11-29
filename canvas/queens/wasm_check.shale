@@ -33,7 +33,7 @@ end
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local text = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava")
+  local text = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_check.kava")
   local made = run({exe, "file=queens.kava", text}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10, stage = "js-to-wasm queens.kava", cpu_budget_ms = 600000})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/queens"
