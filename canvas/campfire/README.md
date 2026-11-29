@@ -28,8 +28,8 @@ The code was written by AI coding agents (Claude), with human supervision.
 ## Opening it
 
 Open `index.html` in a browser. It needs `campfire.js` and `driver.js`
-beside it, and nothing else. Space or a click pauses the scene, and
-`index.html?t=12.5` opens a still at 12.5 seconds.
+beside it, and nothing else. Space or a click pauses the scene, which is
+its only control: the page has no hidden options or address parameters.
 
 - `node canvas/campfire/check.mjs` runs the core under node and holds its
   invariants: the polygon count stays in range, every number is finite,
@@ -91,8 +91,9 @@ grown, turned and set down, as in the Roc.
 `raster.js` fills the same polygons into a buffer of RGBA bytes, with no
 canvas. It is the reference for the typed KavaScript kernel that will do
 this in wasm: the kernel is right when its buffer hashes the same.
-`index.html?raster=1` draws through it, an ImageData filled and blitted with
-`putImageData`, to compare by eye with the canvas's own paths.
+`raster_check.mjs` runs it under node; the page itself still draws with the
+canvas's own paths, and will switch to a blitted buffer when the kernel
+does, with no option between the two.
 
 - **The fill rule** is nonzero winding, sampled at pixel centers, with the
   top-left tie rule. Pixel (x, y) is filled when its center (x + 1/2,
