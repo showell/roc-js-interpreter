@@ -1,0 +1,8 @@
+// refused: `keep`'s parameters have no type, so untyped code could change it
+class C {
+  n: number = 0;
+}
+function keep(v) {
+  return 1;
+}
+keep(new C());

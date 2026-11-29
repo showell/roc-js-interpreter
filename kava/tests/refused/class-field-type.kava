@@ -1,0 +1,8 @@
+// refused: `"x"` is string, and `this.n` is number
+class C {
+  n: number = 0;
+  set() {
+    this.n = "x";
+  }
+}
+console.log(new C());

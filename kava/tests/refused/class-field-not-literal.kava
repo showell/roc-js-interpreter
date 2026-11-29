@@ -1,0 +1,5 @@
+// refused: a declared field's value is a literal of its type: write `n: number = <a literal>;` and set `this.n = 1 + 2` in the constructor
+class C {
+  n: number = 1 + 2;
+}
+console.log(new C());

@@ -1,0 +1,9 @@
+// refused: `B()` is B, and `a` is A
+class A {
+  n: number = 0;
+}
+class B {
+  m: number = 0;
+}
+const a: A = new B();
+console.log(a);

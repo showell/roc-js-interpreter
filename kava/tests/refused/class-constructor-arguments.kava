@@ -1,0 +1,8 @@
+// refused: `"x"` is string, and `C`'s parameter `n` is number
+class C {
+  n: number = 0;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+console.log(new C("x"));

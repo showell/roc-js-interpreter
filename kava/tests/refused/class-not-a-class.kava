@@ -1,0 +1,3 @@
+// refused: `Nope` names no class of this program
+let c: Nope = 1;
+console.log(c);
