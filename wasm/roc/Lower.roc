@@ -238,9 +238,11 @@ Context : {
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
 	top_constants : List(TopConstant),
-	# The program's classes, and their instances' shapes.
+	# The program's classes, their instances' shapes, and the address of an
+	# instance's mark.
 	classes : List(Classes.Class),
 	instances : List({ name : Str, shape : Str }),
+	mark_at : U64,
 	# Every code's signature, this one's among them.
 	signatures : List(Signature),
 	signature : Signature,
@@ -362,6 +364,14 @@ program_module = |analysis| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(program_texts(program))
+	# An instance's mark (Classes.roc), after the constants, where the
+	# program has a class.
+	mark_at = Strings.data_start + constants.bytes.len()
+	constant_bytes = if classes.is_empty() {
+		constants.bytes
+	} else {
+		constants.bytes.concat(Classes.mark_bytes)
+	}
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
 	unknown = {
@@ -372,6 +382,7 @@ program_module = |analysis| {
 		codes: analysis.codes,
 		hints: [],
 		classes,
+		mark_at,
 	}
 	top_constants = top_constants_of(program, unknown)
 	gathered = signatures_of(program, { ..unknown, top_constants })?
@@ -441,7 +452,7 @@ program_module = |analysis| {
 		},
 	]
 	$types = $types.append(Printing.write_import.signature)
-	area = Strings.data_start + constants.bytes.len()
+	area = Strings.data_start + constant_bytes.len()
 	runtime = Printing.runtime({
 		first: routines,
 		area,
@@ -462,7 +473,7 @@ program_module = |analysis| {
 	data_segments = if constants.places.is_empty() {
 		[area_segment]
 	} else {
-		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constants.bytes }, area_segment]
+		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
 	main = Function(code_function(program.main))
 	Ok({
@@ -560,6 +571,8 @@ Shared : {
 	codes : List(Facts.CodeFacts),
 	hints : List(Hint),
 	classes : List(Classes.Class),
+	# The address of an instance's mark, the key of its first entry.
+	mark_at : U64,
 }
 
 ## A kind with every pending mark in it put as its hint's.
@@ -728,7 +741,9 @@ top_candidates : Bytecode.Program -> List(
 )
 top_candidates = |program| {
 	code = item_at(program.codes, program.main)
-	class_slots = (Classes.classes_of(program) ?? []).join_map(|class| [class.table_slot, class.construct_slot, class.class_slot])
+	class_slots = (Classes.classes_of(program) ?? []).join_map(
+		|class| [class.table_slot, class.construct_slot, class.class_slot],
+	)
 	declared = declarations(code.ops).map(|each| each.slot).concat(class_slots)
 	var $captured = []
 	var $writes = List.repeat(0, code.frame_size)
@@ -881,6 +896,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		declared: declarations(code.ops).map(|each| each.place).concat(class_places),
 		classes: shared.classes,
 		instances,
+		mark_at: shared.mark_at,
 		is_main,
 		index,
 		hints: shared.hints,
@@ -1102,7 +1118,9 @@ found_signatures = |context, { index, states, earlier_finds }| {
 					Ok(MethodOf(callee)) => {
 						had = item_at($found, callee)
 						if had.parameters.len() == count + 1 {
-							given = [item_at(state.kinds, size - 2 - count)].concat(state.kinds.drop_first(size - count))
+							given = [
+								item_at(state.kinds, size - 2 - count),
+							].concat(state.kinds.drop_first(size - count))
 							var $parameters = had.parameters
 							for j in 0..<(count + 1) {
 								seen = seen_with(item_at($parameters, j), item_at(given, j))
@@ -1250,7 +1268,11 @@ slot_uses = |program, { index, fuel, top_slots, classes }| {
 		}
 		# A class's boxes, each set once before the first call (Classes.roc).
 		for class in classes {
-			for (slot, held) in [(class.table_slot, Table(class.name)), (class.construct_slot, Known(class.construct)), (class.class_slot, Known(class.maker))] {
+			for (slot, held) in [
+				(class.table_slot, Table(class.name)),
+				(class.construct_slot, Known(class.construct)),
+				(class.class_slot, Known(class.maker)),
+			] {
 				if slot < code.frame_size {
 					$uses = item_set($uses, { index: slot, replacement: held })
 				}
@@ -2747,8 +2769,13 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 				match Classes.class_of_shape(context.classes, shape) {
 					Ok(class) =>
 						match class.methods.find_first(|method| method.name == name) {
-							Ok(method) => Ok(push(low, { kind: MethodOf(method.code), instructions: [] }))
-							Err(_) => Err("the method `${name}`, which the class `${class.name}` lacks")
+							Ok(method) => Ok(
+								push(low, { kind: MethodOf(method.code), instructions: [] }),
+							)
+							Err(_) => {
+								lacking = "the class `${class.name}`"
+								Err("the method `${name}`, which ${lacking} lacks")
+							}
 						}
 					Err(_) => Err("the method `${name}` of an object")
 				}
@@ -2828,14 +2855,20 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 			Err(_) => Ok(
 				push(
 					low,
-					{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
+					{
+						kind: Object(""),
+						instructions: [Call(objects_routine(low, Objects.new_routine))],
+					},
 				),
 			)
 		}
 	SetField(key) =>
 		match low.stack_entries.get(low.stack_entries.len() - 2) {
 			# A method set in its class's table, which has no value: the table stays.
-			Ok({ kind: ClassTable(_), .. }) => Ok({ ..low, stack_entries: low.stack_entries.drop_last(1) })
+			Ok({ kind: ClassTable(_), .. }) => Ok({
+				..low,
+				stack_entries: low.stack_entries.drop_last(1),
+			})
 			_ => field_set(context, { low, key })
 		}
 	NewInstance(_) => instance_made(context, low)
@@ -2991,19 +3024,26 @@ instance_made = |context, low| {
 	var $code = [Call(objects_routine(taken.low, Objects.new_routine)), LocalSet(scratch)]
 	for slot in 0..<fields.len() {
 		keyed = item_at(fields, slot)
-		# The class's key holds true, as js-x86's does.
+		# The mark holds the class's number (Classes.roc's `table_value`), and
+		# the class's key true, as js-x86's does.
 		value = match keyed.field {
+			Number if slot == 0 => [F64Const(Classes.table_value(context.classes, name))]
 			Number => [F64Const(0.0)]
-			Boolean if slot == 0 => [I32Const(1)]
+			Boolean if slot == 1 => [I32Const(1)]
 			Boolean => [I32Const(0)]
 			_ => [I64Const(0)]
+		}
+		key_at = if slot == 0 {
+			context.mark_at
+		} else {
+			text_address(context, keyed.key)
 		}
 		added = Objects.added_instructions({
 			object_instructions: [LocalGet(scratch)],
 			value_instructions: value,
 			slot,
 			field: keyed.field,
-			key_at: text_address(context, keyed.key),
+			key_at,
 			grow,
 		})
 		$code = $code.concat(added)

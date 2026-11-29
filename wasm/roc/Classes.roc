@@ -15,21 +15,20 @@
 ## of the method's code, the receiver first (`Method`'s form).
 ##
 ## **An instance is an object of a known shape** (wasm/roc/Objects.roc's
-## layout, js-x86's): its entries are its class's key (`þC`, holding true,
-## js-x86's `class_key`) and then the fields its constructor sets, in that
-## order, each made when the instance is, so the constructor's writes are
-## stores into keys the shape already has. js-x86's instance has one entry
-## before those, its mark holding the class's table, which wasm has no value
-## for, so it is left out: an instance here is js-x86's without its first
-## entry. What each field holds is the kind js-x86's facts settle the
-## constructor's parameter at, as the lowering's signatures have it
-## (js-x86's facts settle no escaped function's parameters, and a class's
-## constructor is one), or a literal's.
+## layout, js-x86's entries exactly): its mark (the one byte 0xFE, keyed
+## `þ` in the shape's text, holding the class's number, `table_value`), its
+## class's key (`þC`, holding true, js-x86's `class_key`) and then the
+## fields its constructor sets, in that order, each made when the instance
+## is, so the constructor's writes are stores into keys the shape already
+## has. What each field holds is the kind of the constructor's parameter set
+## in it, as the lowering's signatures gather it, or a literal's: js-x86's
+## facts settle no escaped function's parameters, and a class's constructor
+## is one (wasm/README.md, "Where wasm decides").
 ##
 ## What isn't compiled is refused by name: a class that extends another, a
 ## static method, a constructor that does more than set its fields from its
-## parameters and literals, and a field of a kind other than a number, a
-## string or a boolean.
+## parameters and literals, and a field of a kind the lowering's objects
+## don't hold.
 import js.Bytecode
 import Objects
 
@@ -64,7 +63,7 @@ Classes :: [].{
 			for instruction in code.ops {
 				match instruction {
 					NewInstance(names) => {
-						made = class_made(program, { main: main.ops, maker: index, names })?
+						made = class_made(program, { main_ops: main.ops, maker: index, names })?
 						$classes = $classes.append(made)
 					}
 					Construct(_) => return Err("a `new` of a value that isn't a class")
@@ -76,17 +75,42 @@ Classes :: [].{
 		Ok($classes)
 	}
 
-	## The class whose instances an object of `shape` is, by its first key.
+	## The class whose instances an object of `shape` is, by its mark and its
+	## class's key.
 	class_of_shape : List(Classes.Class), Str -> Try(Classes.Class, [NoClass])
 	class_of_shape = |classes, shape|
-		match Objects.fields_of(shape).first() {
-			Ok({ key, .. }) =>
+		match Objects.fields_of(shape) {
+			[{ key: marked, .. }, { key, .. }, ..] if marked == mark_key =>
 				match classes.find_first(|class| class_key(class.name) == key) {
 					Ok(found) => Ok(found)
 					Err(_) => Err(NoClass)
 				}
-			Err(_) => Err(NoClass)
+			_ => Err(NoClass)
 		}
+
+	## The bytes of an instance's mark, laid out as a constant string after the
+	## program's others: js-x86's (x86/roc/RuntimeTexts.roc's
+	## `instance_mark`), the one byte 0xFE, which no Roc text can hold, so it
+	## is no constant of the program's texts. Its length's 8 bytes, the byte,
+	## then 7 of padding, so what follows stays 8-aligned.
+	mark_bytes : List(U8)
+	mark_bytes = [1, 0, 0, 0, 0, 0, 0, 0, 0xFE].concat(List.repeat(0, 7))
+
+	## What an instance's mark holds: the class's number among the program's
+	## classes, as a number. js-x86's mark holds the class's table, an object
+	## of its methods, which it reads a method from as the program runs; here
+	## every method call is known before the module is made, so no table is
+	## made, and the number names the class in its place.
+	table_value : List(Classes.Class), Str -> F64
+	table_value = |classes, name| {
+		for index in 0..<classes.len() {
+			match classes.get(index) {
+				Ok(class) if class.name == name => return index.to_f64()
+				_ => {}
+			}
+		}
+		crash "Classes.table_value: a class among the program's"
+	}
 
 	## The class key of a class's instances, js-x86's (`class_key`).
 	class_key : Str -> Str
@@ -101,14 +125,27 @@ Classes :: [].{
 		parameters : List(Try(Objects.Field, Str)),
 	} -> Try(Str, Str)
 	instance_shape = |program, { class, parameters }| {
-		code = program.codes.get(class.construct) ?? crash "Classes.instance_shape: the constructor's code"
+		why = "Classes.instance_shape: the constructor's code"
+		code = program.codes.get(class.construct) ?? crash why
 		ops = code.ops
-		refused = Err("a constructor that does more than set `this`'s fields from its parameters and literals")
-		var $shape = Objects.shape_with("", { key: class_key(class.name), field: Boolean })
+		more = "set `this`'s fields from its parameters and literals"
+		refused = Err("a constructor that does more than ${more}")
+		marked = Objects.shape_with("", { key: mark_key, field: Number })
+		var $shape = Objects.shape_with(marked, { key: class_key(class.name), field: Boolean })
 		var $at = 0
 		for _ in 0..<ops.len() {
-			match (ops.get($at), ops.get($at + 1), ops.get($at + 2), ops.get($at + 3)) {
-				(Ok(LoadLocal(0)), Ok(value), Ok(SetProperty(key, _)), Ok(Pop)) => {
+			match (
+				ops.get($at),
+				ops.get($at + 1),
+				ops.get($at + 2),
+				ops.get($at + 3),
+			) {
+				(
+					Ok(LoadLocal(0)),
+					Ok(value),
+					Ok(SetProperty(key, _)),
+					Ok(Pop),
+				) => {
 					field = match value {
 						PushNumber(_) => Number
 						PushText(_) => Text
@@ -128,7 +165,12 @@ Classes :: [].{
 					}
 					$at = $at + 4
 				}
-				(Ok(PushUndefined), Ok(Return), _, _) => return Ok($shape)
+				(
+					Ok(PushUndefined),
+					Ok(Return),
+					_,
+					_,
+				) => return Ok($shape)
 				_ => return refused
 			}
 		}
@@ -137,14 +179,14 @@ Classes :: [].{
 }
 
 ## The class whose code `maker` makes its instances, found in the program's
-## own code `main`.
+## own code `main_ops`.
 class_made : Bytecode.Program,
 {
-	main : List(Bytecode.Op),
+	main_ops : List(Bytecode.Op),
 	maker : U64,
 	names : List(Str),
 } -> Try(Classes.Class, Str)
-class_made = |program, { main, maker, names }| {
+class_made = |program, { main_ops, maker, names }| {
 	name = match names {
 		[one] => one
 		_ => return Err("a class that extends another")
@@ -162,7 +204,7 @@ class_made = |program, { main, maker, names }| {
 		Err("a class whose function doesn't read `${wanted}`")
 	}
 	made_at = find_place(
-		main,
+		main_ops,
 		|instruction| match instruction {
 			MakeClosure({ code: made, .. }) => made == maker
 			_ => False
@@ -172,11 +214,11 @@ class_made = |program, { main, maker, names }| {
 		Ok(place) => place
 		Err(_) => return Err("a class made somewhere but the program's own code")
 	}
-	captures = match main.get(closure_place) {
+	captures = match main_ops.get(closure_place) {
 		Ok(MakeClosure({ captures: list, .. })) => list
 		_ => crash "Classes.class_made: a `MakeClosure` where it was found"
 	}
-	class_slot = match main.get(closure_place + 1) {
+	class_slot = match main_ops.get(closure_place + 1) {
 		Ok(SetBoxed(slot)) => slot
 		_ => return Err("a class made as a value")
 	}
@@ -203,10 +245,10 @@ class_made = |program, { main, maker, names }| {
 	table_slot = main_slot("#methods ${name}")?
 	construct_slot = main_slot("#construct ${name}")?
 	# The constructor: the `MakeClosure` before its box's `SetBoxed`.
-	construct_set = find_place(main, |instruction| sets_box(instruction, construct_slot))
+	construct_set = find_place(main_ops, |instruction| sets_box(instruction, construct_slot))
 	(construct, construct_place) = match construct_set {
 		Ok(place) if place > 0 =>
-			match main.get(place - 1) {
+			match main_ops.get(place - 1) {
 				Ok(MakeClosure({ code: made, .. })) => (made, place - 1)
 				_ => return Err("a class's constructor made as a value")
 			}
@@ -214,7 +256,7 @@ class_made = |program, { main, maker, names }| {
 	}
 	# The table: back from its box's `SetBoxed`, each method's `MakeClosure`
 	# and `SetField`, to its `NewObject`.
-	table_set = find_place(main, |instruction| sets_box(instruction, table_slot))
+	table_set = find_place(main_ops, |instruction| sets_box(instruction, table_slot))
 	table_end = match table_set {
 		Ok(place) => place
 		Err(_) => return Err("a class's table made as a value")
@@ -226,7 +268,7 @@ class_made = |program, { main, maker, names }| {
 		if $back < 2 {
 			break
 		}
-		match (main.get($back - 2), main.get($back - 1)) {
+		match (main_ops.get($back - 2), main_ops.get($back - 1)) {
 			(Ok(MakeClosure({ code: made, .. })), Ok(SetField(key))) => {
 				$methods = [{ name: key, code: made }].concat($methods)
 				$places = $places.append($back - 2)
@@ -235,7 +277,7 @@ class_made = |program, { main, maker, names }| {
 			_ => break
 		}
 	}
-	table_place = match main.get(
+	table_place = match main_ops.get(
 		if $back == 0 {
 			0
 		} else {
@@ -245,7 +287,7 @@ class_made = |program, { main, maker, names }| {
 		Ok(NewObject) if $back > 0 => $back - 1
 		_ => return Err("a class with a static method or a parent's method")
 	}
-	first_call = find_place(main, ends_prefix)
+	first_call = find_place(main_ops, ends_prefix)
 	last = [closure_place, construct_place, table_end].fold(0, U64.max)
 	match first_call {
 		Ok(place) if place < last => return Err("a class declared after the program's first call")
@@ -263,6 +305,11 @@ class_made = |program, { main, maker, names }| {
 		table_place,
 	})
 }
+
+## An instance's mark's key in a shape's text: no program's key, since a
+## key the lowering takes is a name.
+mark_key : Str
+mark_key = "þ"
 
 ## Whether an instruction is the `SetBoxed` of a slot.
 sets_box : Bytecode.Op, U64 -> Bool
@@ -287,11 +334,28 @@ find_place = |ops, wanted| {
 ## after one might be read before they are.
 ends_prefix : Bytecode.Op -> Bool
 ends_prefix = |instruction| match instruction {
-	Call(_) | CallSpread(_) | CallMethod(_) | CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
+	Call(_) | CallSpread(_) | CallMethod(_) => True
+	CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
 	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => True
 	SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) => True
 	IterNext(_) | EnterTry(_) | Throw(_) | Return | Finish => True
 	_ => False
+}
+
+## A class's mark holds its number among the program's classes.
+expect {
+	class = |name| {
+		name,
+		maker: 0,
+		construct: 0,
+		methods: [],
+		table_slot: 0,
+		construct_slot: 0,
+		class_slot: 0,
+		places: [],
+		table_place: 0,
+	}
+	Classes.table_value([class("P"), class("Q")], "Q") == 1.0
 }
 
 ## A class's key is js-x86's.
