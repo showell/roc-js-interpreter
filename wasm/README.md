@@ -11,7 +11,7 @@ Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
 a first compiler of the subset's programs of numbers and strings,
 js-to-wasm, the runtime's routines (strings, a number's text, `%`, and
 printing through WASI), and the node host that runs the modules. A
-js-to-wasm module imports WASI's `fd_write` alone, so it runs under
+js-to-wasm module imports WASI's `fd_write` and `proc_exit` alone, so it runs under
 wasmtime as it does under node.
 
 The code here was written by AI coding agents (Claude), with human
@@ -167,8 +167,11 @@ supervision.
   imports nothing of WebAssembly's, so x86 can import it when it adopts
   the layout (below, "Values").
 - **[roc/Printing.roc](roc/Printing.roc)** is the runtime's printing: the
-  one import, `wasi_snapshot_preview1.fd_write`, the runtime's area in
-  memory (its header lays it out), `write_all`, console.log's
+  two imports, `wasi_snapshot_preview1.fd_write` and `proc_exit` (a
+  trap's exit), the runtime's area in memory (its header lays it out),
+  `write_all`, `kava_trap` (a trap of kava's checked mode: its message to
+  file 2 as checked mode throws it, a conversion's with its value, then
+  `proc_exit(1)`, as an uncaught Error ends node), console.log's
   `print_number` and `write_number`, and the list of every routine a
   module gets after its codes, at fixed places (console.log's booleans
   among them, `true` and `false` from "falsetrue" in the area). A module carries only the
@@ -297,8 +300,9 @@ number as its double's bits and tests a tag with one `i64.lt_u`
 (wasm/SPLIT.md, "NaN-boxing"), and the two targets can share Boxing's
 facts. **The fast path doesn't change:** a number is never boxed, and a
 program of numbers compiles to the instructions it did before strings,
-its locals in the same places (wasm/counted.shale's hand count, 17 + 15 n,
-holds). Every module has the same one import, WASI's `fd_write`, a memory
+its locals in the same places (wasm/counted.shale's hand count). Every
+module has the same two imports, WASI's `fd_write` and `proc_exit`, so code
+k is function 2 + k, a memory
 and the runtime's area, and the runtime's routines at fixed places, each
 a stub where the codes never call it.
 

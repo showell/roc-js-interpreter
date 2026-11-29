@@ -61,8 +61,17 @@
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
 ## and a box set so, or one a closure captures from such a box, holds that
 ## function for good; reading it names the function, and a call of it is a
-## wasm `call`. Code k is function 1 + k: WASI's `fd_write` comes first,
-## and the runtime's routines (Printing.roc's list) after the codes.
+## wasm `call`. Code k is function 2 + k: WASI's `fd_write` and
+## `proc_exit` come first, and the runtime's routines (Printing.roc's list)
+## after the codes.
+##
+## **Each trap kava found is checked mode's** (KavaProgram.Read's `traps`):
+## an integer's answer past its type's range after its operation
+## (`range_guarded`), a zero divisor before `%` (`zero_guarded`), an item
+## read outside its array before it lands (`item_guarded`), and a
+## conversion's and `divTrunc`'s in their calls (`conversion_called`), each a
+## call of Printing.roc's `kava_trap` with checked mode's message, which
+## ends the run with exit 1.
 import js.Ast
 import js.Bytecode
 import js.Compile
@@ -73,6 +82,7 @@ import Kinds
 import Math
 import Objects
 import Printing
+import StringLayout
 import Strings
 import Structure
 import Wasm
@@ -128,7 +138,7 @@ Lower :: [].{
 			Ok(analysis) => {
 				code_types = typed_signatures(analysis.program, signatures)
 				whole_locals = whole_locals_of(analysis.program, bindings)
-				program_module(analysis, { code_types, whole_locals })
+				program_module(analysis, { code_types, whole_locals, traps: proved.traps })
 			}
 			Err(why) => Err("refused: ${why}")
 		}
@@ -179,8 +189,9 @@ Kind : [
 	ClassTable(Str),
 	MethodOf(U64),
 	# One of kava's conversions (`toI32`, `toI64`, `toNumber`, `divTrunc`),
-	# named for its call: it has no value at run time.
-	Conversion(Str),
+	# by its name and the name's place (where kava places its trap), for its
+	# call: it has no value at run time.
+	Conversion({ name : Str, at : Ast.Where }),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -319,6 +330,8 @@ Context : {
 	integer_slots : List(U64),
 	# The places of the code's object literals scalar replaced (`Scalar`).
 	scalar_sites : List(U64),
+	# The traps kava found (KavaProgram.Read's `traps`), by place.
+	traps : List(LoweringBasics.Trap),
 }
 
 ## A refusal, at a place.
@@ -327,9 +340,10 @@ Refusal : { at : U64, why : Str }
 ## Each place's state, `Unseen` where no path reaches.
 States : List([Unseen, Seen(State)])
 
-## The one import, WASI's `fd_write`, is function 0.
+## The two imports, WASI's `fd_write` (function 0) and `proc_exit`
+## (function 1, a trap's exit).
 imports_count : U64
-imports_count = 1
+imports_count = 2
 
 ## The function index of Printing.roc's routine `number`, given the
 ## strings' first.
@@ -430,11 +444,12 @@ program_module : Facts.Analysis,
 {
 	code_types : List(Typed),
 	whole_locals : List(List(U64)),
+	traps : List(LoweringBasics.Trap),
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, { code_types, whole_locals }| {
+program_module = |analysis, { code_types, whole_locals, traps }| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
-	constants = Strings.constants(program_texts(program))
+	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
 	# An instance's mark (Classes.roc), after the constants, where the
 	# program has a class.
 	mark_at = Strings.data_start + constants.bytes.len()
@@ -456,6 +471,7 @@ program_module = |analysis, { code_types, whole_locals }| {
 		mark_at,
 		replaceable_sites: replaceable_sites(analysis),
 		whole_locals,
+		traps,
 	}
 	top_constants = top_constants_of(program, unknown)
 	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
@@ -529,8 +545,13 @@ program_module = |analysis, { code_types, whole_locals }| {
 			name: Printing.write_import.name,
 			type_index: $types.len(),
 		},
+		{
+			module_name: Printing.exit_import.module_name,
+			name: Printing.exit_import.name,
+			type_index: $types.len() + 1,
+		},
 	]
-	$types = $types.append(Printing.write_import.signature)
+	$types = $types.append(Printing.write_import.signature).append(Printing.exit_import.signature)
 	area = Strings.data_start + constant_bytes.len()
 	runtime = Printing.runtime({
 		first: routines,
@@ -662,6 +683,8 @@ Shared : {
 	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
 	# (`whole_locals_of`).
 	whole_locals : List(List(U64)),
+	# The traps kava found, by place.
+	traps : List(LoweringBasics.Trap),
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -1248,6 +1271,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		facts,
 		integer_slots,
 		scalar_sites: [],
+		traps: shared.traps,
 	}
 	Ok({ context, parameters })
 }
@@ -2092,7 +2116,7 @@ kind_said = |kind| match kind {
 	MathMethod(name) => "`Math.${name}`"
 	ClassTable(name) => "the class `${name}`'s table"
 	MethodOf(_) => "a method"
-	Conversion(name) => "`${name}`"
+	Conversion({ name, .. }) => "`${name}`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -3087,7 +3111,192 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 	}
-	instruction_made(context, { at, instruction, low: $low, arriving_integers })
+	trap = trap_of(context, instruction)
+	guarded = item_guarded(
+		context,
+		{ low: zero_guarded(context, { low: $low, trap }), instruction },
+	)
+	made = instruction_made(context, { at, instruction, low: guarded, arriving_integers })?
+	Ok(range_guarded(context, { low: made, trap, instruction }))
+}
+
+## The trap kava found at an instruction's place (`Arithmetic`, `Kept` and
+## `Remainder`; a conversion's and `divTrunc`'s are `conversion_called`'s,
+## an item read's `item_guarded`'s), or none.
+trap_of : Context, Bytecode.Op -> Try(LoweringBasics.Trap, [NoTrap])
+trap_of = |context, instruction| {
+	place = match instruction {
+		Binary(_, at) | Unary(_, at) => at
+		UpdateLocal({ step, .. }) => step.at
+		_ => return Err(NoTrap)
+	}
+	match context.traps.find_first(|each| each.at == place) {
+		Ok(found) if [Arithmetic, Kept, Remainder].contains(found.kind) => Ok(found)
+		_ => Err(NoTrap)
+	}
+}
+
+## A trap's message as `kava_trap` takes it: its constant's bytes and their
+## count, and no value.
+trap_call_instructions : Context, { low : Low, message : Str } -> List(Wasm.Instruction)
+trap_call_instructions = |context, { low, message }| {
+	bytes = (text_address(context, message) + StringLayout.text_offset).to_i32_wrap()
+	count = message.count_utf8_bytes().to_i32_wrap()
+	[
+		I32Const(bytes),
+		I32Const(count),
+		F64Const(0.0),
+		I32Const(0),
+		I32Const(0),
+		I32Const(0),
+		Call(printing_routine(low.routines, Printing.trap_routine)),
+	]
+}
+
+## The value at a depth of the stack, read from its local, as a double.
+number_read_instructions : Low, U64 -> List(Wasm.Instruction)
+number_read_instructions = |low, depth| {
+	read = read_instructions(low, depth)
+	match item_at(low.stack_entries, depth).kind {
+		Integer => read.append(F64ConvertI64S)
+		_ => read
+	}
+}
+
+## An item read outside its array trapped before it lands, with checked
+## mode's message, where kava found the trap (`Indexed`): an index that
+## isn't whole, is below 0, or isn't below the array's length.
+item_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
+item_guarded = |context, { low, instruction }| {
+	place = match instruction {
+		GetIndex(at) => at
+		_ => return low
+	}
+	found = match context.traps.find_first(|each| each.at == place and each.kind == Indexed) {
+		Ok(trap) => trap
+		Err(_) => return low
+	}
+	size = low.stack_entries.len()
+	if size < 2 {
+		return low
+	}
+	ready = spill(low)
+	index = number_read_instructions(ready, size - 1)
+	length = read_instructions(ready, size - 2).concat([
+		I32WrapI64,
+		I64Load(Arrays.length_place),
+		F64ConvertI64S,
+	])
+	test = List.join([
+		index,
+		index,
+		[F64Trunc, F64Ne],
+		index,
+		[F64Const(0.0), F64Lt, I32Or],
+		index,
+		length,
+		[F64Ge, I32Or, If(Empty)],
+	])
+	code = test.concat(
+		trap_call_instructions(context, { low: ready, message: found.overflow }),
+	).append(End)
+	{ ..ready, out: ready.out.concat(code) }
+}
+
+## A `%`'s zero divisor trapped before it, with checked mode's message.
+zero_guarded : Context, { low : Low, trap : Try(LoweringBasics.Trap, [NoTrap]) } -> Low
+zero_guarded = |context, { low, trap }| match trap {
+	Ok(found) if found.kind == Remainder and found.zero != "" and !low.stack_entries.is_empty() => {
+		ready = spill(low)
+		top = ready.stack_entries.len() - 1
+		test = number_read_instructions(ready, top).concat([F64Const(0.0), F64Eq, If(Empty)])
+		code = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.zero }),
+		).append(End)
+		{ ..ready, out: ready.out.concat(code) }
+	}
+	_ => low
+}
+
+## An operation's answer past its type's range trapped after it, with
+## checked mode's message: an `i32` from -2^31 to 2^31 - 1, an `i64` within
+## ±(2^53 - 1). A step's answer is its variable's.
+range_guarded : Context,
+{
+	low : Low,
+	trap : Try(LoweringBasics.Trap, [NoTrap]),
+	instruction : Bytecode.Op,
+} -> Low
+range_guarded = |context, { low, trap, instruction }| match trap {
+	Ok(found) if found.overflow != "" => {
+		ready = spill(low)
+		read = match instruction {
+			UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) => [
+				LocalGet(slot),
+				F64ConvertI64S,
+			]
+			UpdateLocal({ slot, .. }) => [LocalGet(slot)]
+			_ if ready.stack_entries.is_empty() => []
+			_ => number_read_instructions(ready, ready.stack_entries.len() - 1)
+		}
+		if read.is_empty() {
+			return low
+		}
+		(lowest, highest) = whole_range(found.scalar)
+		test = List.join([
+			read,
+			[F64Const(lowest), F64Lt],
+			read,
+			[
+				F64Const(highest),
+				F64Gt,
+				I32Or,
+				If(Empty),
+			],
+		])
+		code = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.overflow }),
+		).append(End)
+		{ ..ready, out: ready.out.concat(code) }
+	}
+	_ => low
+}
+
+## An integer type's range, as doubles.
+whole_range : [Whole32, Whole64] -> (F64, F64)
+whole_range = |scalar|
+	if scalar == Whole32 {
+		(-2147483648.0, 2147483647.0)
+	} else {
+		(-9007199254740991.0, 9007199254740991.0)
+	}
+
+## The program's texts with each trap's messages after them, once.
+with_trap_texts : List(Str), List(LoweringBasics.Trap) -> List(Str)
+with_trap_texts = |texts, traps| {
+	var $texts = texts
+	for trap in traps {
+		for message in [trap.overflow, trap.zero, trap.before, trap.after] {
+			if message != "" and !$texts.contains(message) {
+				$texts = $texts.append(message)
+			}
+		}
+	}
+	$texts
+}
+
+## A trap's messages join the program's texts once each, a blank one never.
+expect {
+	trap = {
+		at: { line: 1, column: 1 },
+		scalar: Whole32,
+		kind: Divided,
+		overflow: "o",
+		zero: "z",
+		before: "",
+		after: "",
+	}
+	with_trap_texts(["z"], [trap, trap]) == ["z", "o"]
 }
 
 ## Whether js-x86 lowered the `/` at `at` and the call of `Math.floor` after
@@ -3363,7 +3572,10 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		}
 	Call({ count, .. }) =>
 		match low.stack_entries.get(low.stack_entries.len() - 1 - count) {
-			Ok({ kind: Conversion(name), .. }) => conversion_called(low, { name, count })
+			Ok({ kind: Conversion({ name, at: named }), .. }) => conversion_called(
+				context,
+				{ low, name, count, at: named },
+			)
 			_ => call_declaration(context, { low, count })
 		}
 	Return =>
@@ -3433,8 +3645,8 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	CallIndexed(_) => Err("a method call by a computed key")
 	EnterTry(_) | LeaveTry | Rethrow => Err("a `try`")
 	Throw(_) => Err("a `throw`")
-	MissingName({ name, .. }) if conversion_names.contains(name) => Ok(
-		push(low, { kind: Conversion(name), instructions: [] }),
+	MissingName({ name, at: named }) if conversion_names.contains(name) => Ok(
+		push(low, { kind: Conversion({ name, at: named }), instructions: [] }),
 	)
 	MissingName({ name, .. }) => Err("the name `${name}`, declared nowhere")
 	ThrowUnready({ name, .. }) => Err("the variable `${name}` read before its declaration")
@@ -3469,13 +3681,20 @@ conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
 
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
-## the value, trapping (`unreachable`) when it is not whole or not in the
-## type's range, as checked mode's `toI32` and `toI64` throw; `divTrunc(a,
-## b)` `Math.trunc(a / b)`, trapping on a zero divisor and on a quotient
-## past i64's range. The conversion's name under the arguments has no
-## value, so it leaves the stack with them.
-conversion_called : Low, { name : Str, count : U64 } -> Try(Low, Str)
-conversion_called = |low, { name, count }| {
+## the value, tested whole and in the type's range where kava found a trap
+## (`toI64` of an `i32` has none), and `divTrunc(a, b)` `Math.trunc(a / b)`,
+## its zero divisor tested before and its quotient's range after, by the
+## trap's type. Each failing test is checked mode's throw (`kava_trap`, a
+## conversion's message with its value). The conversion's name under the
+## arguments has no value, so it leaves the stack with them.
+conversion_called : Context,
+{
+	low : Low,
+	name : Str,
+	count : U64,
+	at : Ast.Where,
+} -> Try(Low, Str)
+conversion_called = |context, { low, name, count, at }| {
 	wanted = if name == "divTrunc" {
 		2
 	} else {
@@ -3490,38 +3709,53 @@ conversion_called = |low, { name, count }| {
 	}
 	value = low.frame
 	divisor = low.frame + 1
-	trap = |test| test.concat([If(Empty), Unreachable, End])
-	whole = |low_limit, high_limit|
-		trap([
+	found = context.traps.find_first(
+		|each| each.at == at and (each.kind == Converted or each.kind == Divided),
+	)
+	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
+	outside = |scalar| {
+		(lowest, highest) = whole_range(scalar)
+		[
 			LocalGet(value),
 			LocalGet(value),
 			F64Trunc,
 			F64Ne,
 			LocalGet(value),
-			F64Const(low_limit),
+			F64Const(lowest),
 			F64Lt,
 			I32Or,
 			LocalGet(value),
-			F64Const(high_limit),
+			F64Const(highest),
 			F64Gt,
 			I32Or,
-		])
-	code = match name {
-		"toNumber" => []
-		"toI32" => List.join([
-			[LocalSet(value)],
-			whole(-2147483648.0, 2147483647.0),
-			[LocalGet(value)],
-		])
-		"toI64" => List.join([
-			[LocalSet(value)],
-			whole(-9007199254740991.0, 9007199254740991.0),
-			[LocalGet(value)],
-		])
-		_ =>
+		]
+	}
+	code = match (name, found) {
+		("toI32", Ok(trap)) | ("toI64", Ok(trap)) => {
+			before = (text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
+			after = (text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
+			call = [
+				I32Const(before),
+				I32Const(trap.before.count_utf8_bytes().to_i32_wrap()),
+				LocalGet(value),
+				I32Const(1),
+				I32Const(after),
+				I32Const(trap.after.count_utf8_bytes().to_i32_wrap()),
+				Call(printing_routine(low.routines, Printing.trap_routine)),
+			]
+			List.join([
+				[LocalSet(value)],
+				guard(outside(trap.scalar), call),
+				[LocalGet(value)],
+			])
+		}
+		("divTrunc", Ok(trap)) =>
 			List.join([
 				[LocalSet(divisor), LocalSet(value)],
-				trap([LocalGet(divisor), F64Const(0.0), F64Eq]),
+				guard(
+					[LocalGet(divisor), F64Const(0.0), F64Eq],
+					trap_call_instructions(context, { low, message: trap.zero }),
+				),
 				[
 					LocalGet(value),
 					LocalGet(divisor),
@@ -3529,9 +3763,14 @@ conversion_called = |low, { name, count }| {
 					F64Trunc,
 					LocalSet(value),
 				],
-				whole(-9007199254740991.0, 9007199254740991.0),
+				guard(
+					outside(trap.scalar),
+					trap_call_instructions(context, { low, message: trap.overflow }),
+				),
 				[LocalGet(value)],
 			])
+		("divTrunc", Err(_)) => return Err("`divTrunc` with no trap found")
+		_ => []
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
 	Ok(push(rest, { kind: Number, instructions: code }))
@@ -4393,14 +4632,14 @@ expect {
 	Lower.refusal_text(src) == "compiled"
 }
 
-## A program has the runtime's 29 routines after its codes (the strings'
-## 8, the arrays' 8, the objects' 2 and the printing's 11), a memory
+## A program has the runtime's 30 routines after its codes (the strings'
+## 8, the arrays' 8, the objects' 2 and the printing's 12), a memory
 ## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 31 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -4573,9 +4812,9 @@ expect {
 	said.starts_with("refused: a variable holding a number and a boolean (code 0, ")
 }
 
-## The module for `console.log(-0)`: WASI's one import, main as function 1,
-## its body the constant, its negation set into depth 2's local and read
-## back for the runtime's print_number, function 2 + 18 + 1; one memory, and the
+## The module for `console.log(-0)`: WASI's two imports, main as function
+## 2, its body the constant, its negation set into depth 2's local and read
+## back for the runtime's print_number, function 3 + 18 + 1; one memory, and the
 ## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -4585,7 +4824,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(21),
+		Call(22),
 		Return,
 	]
 	held = {
@@ -4593,7 +4832,7 @@ expect {
 		functions: [{ ..main, instructions: wanted }].concat(made.functions.drop_first(1)),
 	}
 	sizes = (made.function_imports.len(), made.memories.len(), made.data_segments.len())
-	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (1, 1, 1)
+	Wasm.module_bytes(made) == Wasm.module_bytes(held) and sizes == (2, 1, 1)
 }
 
 ## The codes of a program's module that call the objects' `new` routine:
@@ -4608,7 +4847,7 @@ allocating_codes = |src| {
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(
 		analysis,
-		{ code_types: [], whole_locals: [] },
+		{ code_types: [], whole_locals: [], traps: [] },
 	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
