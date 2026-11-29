@@ -51,6 +51,7 @@ import js.Bytecode
 import js.Compile
 import js.Parser
 import Arrays
+import Classes
 import Kinds
 import Math
 import Objects
@@ -124,6 +125,11 @@ Kind : [
 	# `Math`, and one of its methods that a method lookup on it finds.
 	MathObject,
 	MathMethod(Str),
+	# A class's table (wasm/roc/Classes.roc), by the class's name, and a
+	# method a lookup on an instance finds, by its code: neither has a value
+	# at run time, since a method call on an instance is a direct call.
+	ClassTable(Str),
+	MethodOf(U64),
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -198,6 +204,8 @@ SlotUse : [
 	Plain,
 	Known(U64),
 	Constant(U64),
+	# A box of the program's own code holding a class's table for good.
+	Table(Str),
 	Captured,
 ]
 
@@ -230,6 +238,9 @@ Context : {
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
 	top_constants : List(TopConstant),
+	# The program's classes, and their instances' shapes.
+	classes : List(Classes.Class),
+	instances : List({ name : Str, shape : Str }),
 	# Every code's signature, this one's among them.
 	signatures : List(Signature),
 	signature : Signature,
@@ -349,6 +360,7 @@ item_set = |items, { index, replacement }|
 program_module : Facts.Analysis -> Try(Wasm.Module, Str)
 program_module = |analysis| {
 	program = analysis.program
+	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
@@ -359,9 +371,9 @@ program_module = |analysis| {
 		top_constants: [],
 		codes: analysis.codes,
 		hints: [],
+		classes,
 	}
 	top_constants = top_constants_of(program, unknown)
-	classless(program)?
 	gathered = signatures_of(program, { ..unknown, top_constants })?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
@@ -483,10 +495,22 @@ program_texts : Bytecode.Program -> List(Str)
 program_texts = |program| {
 	var $texts = []
 	var $templates = False
+	# An instance's keys are made with it, so each key a constructor may set is
+	# a constant.
+	instancing = program.codes.any(
+		|code| code.ops.any(
+			|instruction| match instruction {
+				NewInstance(_) => True
+				_ => False
+			},
+		),
+	)
 	for code in program.codes {
 		for instruction in code.ops {
 			found = match instruction {
 				PushText(text) | SetField(text) => [text]
+				NewInstance(names) => names.map(Classes.class_key)
+				SetProperty(key, _) if instancing => [key]
 				TemplatePart(piece) => {
 					$templates = True
 					[piece]
@@ -524,26 +548,6 @@ makes_blocks = |program|
 			),
 	)
 
-## Nothing, or the refusal of the program's first class instance made: a
-## class's constructor sets `this`'s fields, which no object's literal
-## writes, so its code would be refused first, by a less telling name.
-classless : Bytecode.Program -> Try({}, Str)
-classless = |program| {
-	for index in 0..<program.codes.len() {
-		ops = item_at(program.codes, index).ops
-		for at in 0..<ops.len() {
-			match item_at(ops, at) {
-				NewInstance(_) | Construct(_) => {
-					place = "code ${index.to_str()}, instruction ${at.to_str()}"
-					return Err("refused: a class or `new` (${place})")
-				}
-				_ => {}
-			}
-		}
-	}
-	Ok({})
-}
-
 ## What every code's lowering shares: the string constants, the first
 ## routine's function index, whether the module has a heap, and the
 ## program's top-level constants.
@@ -555,6 +559,7 @@ Shared : {
 	# js-x86's facts of each code, by its index.
 	codes : List(Facts.CodeFacts),
 	hints : List(Hint),
+	classes : List(Classes.Class),
 }
 
 ## A kind with every pending mark in it put as its hint's.
@@ -723,7 +728,8 @@ top_candidates : Bytecode.Program -> List(
 )
 top_candidates = |program| {
 	code = item_at(program.codes, program.main)
-	declared = declarations(code.ops).map(|each| each.slot)
+	class_slots = (Classes.classes_of(program) ?? []).join_map(|class| [class.table_slot, class.construct_slot, class.class_slot])
+	declared = declarations(code.ops).map(|each| each.slot).concat(class_slots)
 	var $captured = []
 	var $writes = List.repeat(0, code.frame_size)
 	var $sets = []
@@ -829,6 +835,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 			index,
 			fuel: program.codes.len(),
 			top_slots: shared.top_constants.map(|each| each.slot),
+			classes: shared.classes,
 		},
 	)
 	signature = item_at(signatures, index)
@@ -838,6 +845,28 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		.map_with_index(|kind, slot| (kind, slot))
 		.keep_if(|(kind, _)| kind == Integer)
 		.map(|(_, slot)| slot)
+	# Each class's instances' shape, from its constructor's parameters as the
+	# signatures have them so far.
+	instances = shared.classes.map_try(
+		|class| {
+			kinds = item_at(signatures, class.construct).parameters
+			fields = kinds.map(
+				|kind| if kind == Integer {
+					Ok(Number)
+				} else {
+					field_of_kind(kind)
+				},
+			)
+			made = Classes.instance_shape(program, { class, parameters: fields })
+			shape = made.map_err(|why| "refused: ${why} (code ${class.construct.to_str()})")?
+			Ok({ name: class.name, shape })
+		},
+	)?
+	class_places = if is_main {
+		shared.classes.join_map(|class| class.places)
+	} else {
+		[]
+	}
 	(facts, integer_slots) = match shared.codes.get(index) {
 		Ok(found) => (
 			Facts(found),
@@ -849,7 +878,9 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		program,
 		code,
 		slots,
-		declared: declarations(code.ops).map(|each| each.place),
+		declared: declarations(code.ops).map(|each| each.place).concat(class_places),
+		classes: shared.classes,
+		instances,
 		is_main,
 		index,
 		hints: shared.hints,
@@ -922,6 +953,7 @@ integer_signatures = |program, { gathered, analysis, shared }|
 					index,
 					fuel: program.codes.len(),
 					top_slots: shared.top_constants.map(|each| each.slot),
+					classes: shared.classes,
 				},
 			)
 			parameters = signature.parameters.map_with_index(
@@ -1056,6 +1088,35 @@ found_signatures = |context, { index, states, earlier_finds }| {
 					_ => {}
 				}
 			}
+			# A method's call: the receiver its first parameter, then the arguments.
+			(Seen(state), CallMethod({ site, .. })) => {
+				count = site.count
+				size = state.kinds.len()
+				# A floored quotient's `Math.floor` has left the stack already.
+				callee_kind = if size >= count + 2 {
+					state.kinds.get(size - 1 - count)
+				} else {
+					Err(OutOfBounds)
+				}
+				match callee_kind {
+					Ok(MethodOf(callee)) => {
+						had = item_at($found, callee)
+						if had.parameters.len() == count + 1 {
+							given = [item_at(state.kinds, size - 2 - count)].concat(state.kinds.drop_first(size - count))
+							var $parameters = had.parameters
+							for j in 0..<(count + 1) {
+								seen = seen_with(item_at($parameters, j), item_at(given, j))
+								$parameters = item_set($parameters, { index: j, replacement: seen })
+							}
+							$found = item_set(
+								$found,
+								{ index: callee, replacement: { ..had, parameters: $parameters } },
+							)
+						}
+					}
+					_ => {}
+				}
+			}
 			(Seen(state), Return) =>
 				match state.kinds.last() {
 					Ok(kind) if !context.is_main => {
@@ -1171,8 +1232,9 @@ slot_uses : Bytecode.Program,
 	index : U64,
 	fuel : U64,
 	top_slots : List(U64),
+	classes : List(Classes.Class),
 } -> List(SlotUse)
-slot_uses = |program, { index, fuel, top_slots }| {
+slot_uses = |program, { index, fuel, top_slots, classes }| {
 	code = item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
@@ -1186,12 +1248,20 @@ slot_uses = |program, { index, fuel, top_slots }| {
 				$uses = item_set($uses, { index: slot, replacement: Constant(slot) })
 			}
 		}
+		# A class's boxes, each set once before the first call (Classes.roc).
+		for class in classes {
+			for (slot, held) in [(class.table_slot, Table(class.name)), (class.construct_slot, Known(class.construct)), (class.class_slot, Known(class.maker))] {
+				if slot < code.frame_size {
+					$uses = item_set($uses, { index: slot, replacement: held })
+				}
+			}
+		}
 	}
 	for entry in code.entry {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel, top_slots })
+					found = captured_use(program, { index, capture, fuel, top_slots, classes })
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -1208,8 +1278,9 @@ captured_use : Bytecode.Program,
 	capture : U64,
 	fuel : U64,
 	top_slots : List(U64),
+	classes : List(Classes.Class),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel, top_slots }| {
+captured_use = |program, { index, capture, fuel, top_slots, classes }| {
 	if fuel == 0 {
 		return Captured
 	}
@@ -1225,10 +1296,12 @@ captured_use = |program, { index, capture, fuel, top_slots }| {
 									index: maker,
 									fuel: fuel - 1,
 									top_slots,
+									classes,
 								},
 							).get(slot) {
 								Ok(Known(made)) => Known(made)
 								Ok(Constant(held)) => Constant(held)
+								Ok(Table(name)) => Table(name)
 								_ => Captured
 							}
 						Err(_) => Captured
@@ -1559,6 +1632,8 @@ kind_said = |kind| match kind {
 	Undefined => "undefined"
 	MathObject => "Math"
 	MathMethod(name) => "`Math.${name}`"
+	ClassTable(name) => "the class `${name}`'s table"
+	MethodOf(_) => "a method"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -1844,6 +1919,7 @@ slot_read = |context, { low, slot }| match slot_use(context, slot) {
 		Ok(push(low, { kind: constant.kind, instructions: code }))
 	}
 	Known(made) => Ok(push(low, { kind: Function(made), instructions: [] }))
+	Table(name) => Ok(push(low, { kind: ClassTable(name), instructions: [] }))
 	Captured => Err("a variable a closure captures")
 }
 
@@ -1947,6 +2023,9 @@ variable_written = |context, { low, slot, keep }| {
 		(Known(made), Function(written)) if made == written and !keep =>
 			Ok(with_assigned(taken.low, { slot, assigned: True }))
 		(Known(_), _) => Err("a function declaration's name assigned")
+		(Table(name), ClassTable(made)) if name == made and !keep =>
+			Ok(with_assigned(taken.low, { slot, assigned: True }))
+		(Table(_), _) => Err("a class's table assigned")
 		(Constant(_), _) | (Captured, _) => Err("a variable a closure captures")
 	}
 }
@@ -1961,6 +2040,7 @@ changed_slot = |context, { low, slot }| match written_use(context, slot) {
 			Err("a variable updated where it may not be assigned yet")
 		}
 	Known(_) => Err("a function declaration's name updated")
+	Table(_) => Err("a class's table updated")
 	Constant(_) | Captured => Err("a variable a closure captures")
 }
 
@@ -2661,6 +2741,17 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 				push(low, { kind: ArrayPush, instructions: [] }),
 			)
 			Ok({ kind: Array(_), .. }) => Err("the method `${name}` of an array")
+			# An instance's method, by its class's table: the instance stays under
+			# it, the call's receiver.
+			Ok({ kind: Object(shape), .. }) =>
+				match Classes.class_of_shape(context.classes, shape) {
+					Ok(class) =>
+						match class.methods.find_first(|method| method.name == name) {
+							Ok(method) => Ok(push(low, { kind: MethodOf(method.code), instructions: [] }))
+							Err(_) => Err("the method `${name}`, which the class `${class.name}` lacks")
+						}
+					Err(_) => Err("the method `${name}` of an object")
+				}
 			Ok({ kind: MathObject, .. }) =>
 				if Math.is_compiled(name) {
 					Ok(push(low, { kind: MathMethod(name), instructions: [] }))
@@ -2670,7 +2761,9 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 			_ => Err("the method `${name}`")
 		}
 	CallMethod({ name, site }) =>
-		if name == "push" and site.count == 1 {
+		if is_method_call(low, site.count) {
+			method_called(context, { low, count: site.count })
+		} else if name == "push" and site.count == 1 {
 			item_put(context, { low, place: AtEnd })
 		} else if name == "push" {
 			Err("a `push` of ${site.count.to_str()} items")
@@ -2729,13 +2822,23 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.
 	PushUndefined => Ok(push(low, { kind: Undefined, instructions: [] }))
-	NewObject => Ok(
-		push(
-			low,
-			{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
-		),
-	)
-	SetField(key) => field_set(context, { low, key })
+	NewObject =>
+		match context.classes.find_first(|class| context.is_main and class.table_place == at) {
+			Ok(class) => Ok(push(low, { kind: ClassTable(class.name), instructions: [] }))
+			Err(_) => Ok(
+				push(
+					low,
+					{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
+				),
+			)
+		}
+	SetField(key) =>
+		match low.stack_entries.get(low.stack_entries.len() - 2) {
+			# A method set in its class's table, which has no value: the table stays.
+			Ok({ kind: ClassTable(_), .. }) => Ok({ ..low, stack_entries: low.stack_entries.drop_last(1) })
+			_ => field_set(context, { low, key })
+		}
+	NewInstance(_) => instance_made(context, low)
 	SpreadFields(_) => Err("an object spread `{...}`")
 	SetProperty(key, _) => property_written(low, key)
 	UpdateProperty({ key, step }) => property_updated(low, { key, step })
@@ -2754,7 +2857,7 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 			Err(_) => crash "Lower.instruction_lowered: a value to walk"
 		}
 	IterNext(_) => crash "Lower.instruction_lowered: a `for ... of`'s step is a jump"
-	NewInstance(_) | InstanceOf(_) | Construct(_) => Err("a class or `new`")
+	InstanceOf(_) | Construct(_) => Err("a class or `new`")
 	CallSpread(_) | CallMethodSpread(_) => Err("a call with a spread")
 	CallIndexed(_) => Err("a method call by a computed key")
 	EnterTry(_) | LeaveTry | Rethrow => Err("a `try`")
@@ -2772,7 +2875,7 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 ## constant for good.
 is_fixed : SlotUse -> Bool
 is_fixed = |slot_kind| match slot_kind {
-	Known(_) | Constant(_) => True
+	Known(_) | Constant(_) | Table(_) => True
 	_ => False
 }
 
@@ -2822,6 +2925,90 @@ call_declaration = |context, { low, count }| {
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
 	Ok(push(rest, { kind: signature.result, instructions: [Call(code_function(callee_code))] }))
+}
+
+## Whether a `CallMethod` of `count` arguments calls an instance's method
+## (`MethodOf`, under its arguments).
+is_method_call : Low, U64 -> Bool
+is_method_call = |low, count| {
+	size = low.stack_entries.len()
+	if size < count + 2 {
+		return False
+	}
+	match item_at(low.stack_entries, size - 1 - count).kind {
+		MethodOf(_) => True
+		_ => False
+	}
+}
+
+## A call of an instance's method, whose class is known (wasm/roc/Classes.roc):
+## a wasm `call` of its code, the receiver first, as a `Method` takes it.
+method_called : Context, { low : Low, count : U64 } -> Try(Low, Str)
+method_called = |context, { low, count }| {
+	size = low.stack_entries.len()
+	method = match item_at(low.stack_entries, size - 1 - count).kind {
+		MethodOf(found) => found
+		_ => crash "Lower.method_called: a method under its arguments"
+	}
+	match item_at(context.program.codes, method).arguments {
+		Each(parameters) if parameters == count + 1 => {}
+		_ => return Err("a method call whose arguments aren't its method's parameters")
+	}
+	taken = operands(low, count + 2)
+	kinds = [item_at(taken.kinds, 0)].concat(taken.kinds.drop_first(2))
+	for kind in kinds {
+		match kind {
+			Number | Integer | Text | Boolean | Array(_) | Object(_) => {}
+			other => return Err("an argument that is ${kind_said(other)}")
+		}
+	}
+	signature = context.signatures.get(method) ?? crash "Lower: a signature a code"
+	if !context.gathering and kinds != signature.parameters {
+		why = "a method call whose arguments' kinds are not its parameters'"
+		return Err("${why} (a parameter given two kinds)")
+	}
+	Ok(push(taken.low, { kind: signature.result, instructions: [Call(code_function(method))] }))
+}
+
+## `new C(...)`'s instance, made from its class's table on top
+## (wasm/roc/Classes.roc): an object holding its class's key and each field
+## its constructor sets, all made at once, each 0 until the constructor
+## stores it, kept in the scratch `i64` while it is made.
+instance_made : Context, Low -> Try(Low, Str)
+instance_made = |context, low| {
+	name = match low.stack_entries.last() {
+		Ok({ kind: ClassTable(found), .. }) => found
+		_ => return Err("an instance made from a value that isn't a class's table")
+	}
+	shape = match context.instances.find_first(|each| each.name == name) {
+		Ok(found) => found.shape
+		Err(_) => crash "Lower.instance_made: every class has its instances' shape"
+	}
+	taken = operands(low, 1)
+	scratch = taken.low.texts
+	grow = objects_routine(taken.low, Objects.grow_routine)
+	fields = Objects.fields_of(shape)
+	var $code = [Call(objects_routine(taken.low, Objects.new_routine)), LocalSet(scratch)]
+	for slot in 0..<fields.len() {
+		keyed = item_at(fields, slot)
+		# The class's key holds true, as js-x86's does.
+		value = match keyed.field {
+			Number => [F64Const(0.0)]
+			Boolean if slot == 0 => [I32Const(1)]
+			Boolean => [I32Const(0)]
+			_ => [I64Const(0)]
+		}
+		added = Objects.added_instructions({
+			object_instructions: [LocalGet(scratch)],
+			value_instructions: value,
+			slot,
+			field: keyed.field,
+			key_at: text_address(context, keyed.key),
+			grow,
+		})
+		$code = $code.concat(added)
+	}
+	Ok(push(taken.low, { kind: Object(shape), instructions: $code.append(LocalGet(scratch)) }))
 }
 
 ## An array literal of `count` items of one kind: the array made, each
