@@ -1,4 +1,4 @@
-// refused: a variable a closure captures
+// refused: `count` has no type kava proves: type it (`count: number`, or the type it holds)
 let count = 0;
 function bump() {
   count += 1;

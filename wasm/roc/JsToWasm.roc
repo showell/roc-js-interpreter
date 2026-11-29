@@ -1,4 +1,8 @@
-app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc", x86: "../../x86/roc/main.roc" }
+app [main!] {
+	js: "../../js/roc/main.roc",
+	kava: "../../kava/roc/main.roc",
+	x86: "../../x86/roc/main.roc",
+}
 
 # Strictly typed KavaScript (kava/README.md) compiled to a WebAssembly
 # module: the program is read by kava's own front end (kava.KavaProgram,
@@ -22,15 +26,20 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc", x86:
 # instruction <place>)`. `file=` names the file kava's messages give
 # (`program.kava` unless named).
 import js.Ast
+import kava.KavaFacts
 import kava.KavaProgram
 import kava.KavaTyping
 import Counter
 import Lower
 import Wasm
+import x86.LoweringBasics
 
 main! = |arguments| {
 	(file, rest) = match arguments.first() {
-		Ok(named) if named.starts_with("file=") => (named.drop_prefix("file="), arguments.drop_first(1))
+		Ok(named) if named.starts_with("file=") => (
+			named.drop_prefix("file="),
+			arguments.drop_first(1),
+		)
 		_ => ("program.kava", arguments)
 	}
 	match (rest.get(0), rest.get(1), rest.len()) {
@@ -48,7 +57,7 @@ main! = |arguments| {
 write_module! : { file : Str, text : Str }, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |given, finish| {
 	made = match typed_tree(given) {
-		Ok(tree) => Lower.tree_module(tree)
+		Ok(typed) => Lower.tree_module(typed.tree, typed.proved)
 		Err(why) => Err(why)
 	}
 	match made {
@@ -67,10 +76,18 @@ write_module! = |given, finish| {
 ## The tree of a program kava read and proved typed, or why there is none:
 ## kava's refusal in its own words, or the first place its types leave
 ## unknown.
-typed_tree : { file : Str, text : Str } -> Try(Ast.Program, Str)
+typed_tree : { file : Str, text : Str } -> Try(
+	{ tree : Ast.Program, proved : LoweringBasics.Proved },
+	Str,
+)
 typed_tree = |{ file, text }| {
 	placed = |fault| "${fault.why} (line ${fault.line.to_str()}, column ${fault.column.to_str()})"
-	read = match KavaProgram.read({ file, text, claims: Checked, additions: EnforcedOnly }) {
+	read = match KavaProgram.read({
+		file,
+		text,
+		claims: Checked,
+		additions: EnforcedOnly,
+	}) {
 		Ok(found) => found
 		Err(fault) => return Err("kava: ${placed(fault)}")
 	}
@@ -79,17 +96,27 @@ typed_tree = |{ file, text }| {
 		Err(fault) => return Err("kava: ${placed(fault)}")
 	}
 	match read.found.takes.first() {
-		Ok(take) => return Err("kava: `take` isn't compiled yet (line ${take.line.to_str()}, column ${take.column.to_str()})")
+		Ok(take) => {
+			at = "line ${take.line.to_str()}, column ${take.column.to_str()}"
+			return Err("kava: `take` isn't compiled yet (${at})")
+		}
 		Err(ListWasEmpty) => {}
 	}
 	match first_unknown(read.tree, read.typing) {
 		Ok(unknown) => Err("refused: ${placed(unknown)}")
-		Err(NoneUnknown) => Ok(read.tree)
+		Err(NoneUnknown) => {
+			traps = read.traps.map(lowered_trap)
+			Ok({ tree: read.tree, proved: { ..LoweringBasics.unannotated, traps } })
+		}
 	}
 }
 
 ## A place kava's types leave unknown, and the fix.
-Unknown : { why : Str, line : U64, column : U64 }
+Unknown : {
+	why : Str,
+	line : U64,
+	column : U64,
+}
 
 ## The first place, in the text's order, that kava's types leave unknown
 ## and wasm needs a type for: a function's untyped parameter (its
@@ -112,30 +139,48 @@ first_unknown = |tree, proved| {
 			match what {
 				Name if !proved.bindings.contains(at) => {
 					fix = "type it (`${name}: number`, or the type it holds)"
-					Ok({ why: "`${name}` has no type kava proves: ${fix}", line: at.line, column: at.column })
+					Ok({
+						why: "`${name}` has no type kava proves: ${fix}",
+						line: at.line,
+						column: at.column,
+					})
 				}
 				# A program with no type isn't walked, so its functions have no
 				# signatures at all.
 				Function if !proved.signatures.contains(at) => {
 					fix = "type each (`n: number`, or the type it holds)"
-					Ok({ why: "`${name}`'s parameters have no type: ${fix}", line: at.line, column: at.column })
+					Ok({
+						why: "`${name}`'s parameters have no type: ${fix}",
+						line: at.line,
+						column: at.column,
+					})
 				}
 				_ => Err(Proved)
 			},
 	)
-	earliest = parameters.concat(names).fold(
+	parameters.concat(names).fold(
 		Err(NoneUnknown),
 		|found, unknown|
 			match found {
-				Ok(first) if first.line < unknown.line or (first.line == unknown.line and first.column <= unknown.column) => found
+				Ok(first) if is_before(first, unknown) => found
 				_ => Ok(unknown)
 			},
 	)
-	earliest
+}
+
+## Whether `earlier` is at or before `later` in the text.
+is_before : Unknown, Unknown -> Bool
+is_before = |earlier, later| {
+	same_line = earlier.line == later.line
+	earlier.line < later.line or (same_line and earlier.column <= later.column)
 }
 
 ## A name a declaration binds, by its place.
-Declared : { name : Str, at : Ast.Where, what : [Name, Function] }
+Declared : {
+	name : Str,
+	at : Ast.Where,
+	what : [Name, Function],
+}
 
 ## Each name the statements' `let`s, `const`s and `for...of`s bind, in their
 ## functions' bodies too, by its place: those kava's types must prove. A
@@ -148,11 +193,11 @@ declared_names = |statements| statements.join_map(statement_names)
 statement_names : Ast.Statement -> List(Declared)
 statement_names = |statement| match statement {
 	Declare(_, declarators) => declarators.join_map(declarator_names)
-	FunctionDeclaration(boxed, _) => function_declared(boxed.unbox())
+	FunctionDeclaration(boxed, _) => function_names(boxed.unbox())
 	If(_, yes, no) => statement_names(yes).concat(statement_names(no))
 	While(loop) => statement_names(loop.body)
 	For(loop) => statement_names(loop.init).concat(statement_names(loop.body))
-	ForOf(loop) => pattern_declared(loop.pattern, loop.at).concat(statement_names(loop.body))
+	ForOf(loop) => pattern_names(loop.pattern, loop.at).concat(statement_names(loop.body))
 	BlockStatement(block) => declared_names(block.statements)
 	Switch(switch) => switch.cases.join_map(|case| declared_names(case.statements))
 	Labelled(_, inner) => statement_names(inner)
@@ -162,24 +207,57 @@ statement_names = |statement| match statement {
 declarator_names : Ast.Declarator -> List(Declared)
 declarator_names = |{ pattern, init, at }| match (pattern, init) {
 	(Leaf(ToName(name, _, _)), _) if name.starts_with("#") => []
-	(_, Initialized(Function(boxed))) => function_declared(boxed.unbox())
-	_ => pattern_declared(pattern, at)
+	(_, Initialized(Function(boxed))) => function_names(boxed.unbox())
+	_ => pattern_names(pattern, at)
 }
 
-pattern_declared : Ast.Pattern, Ast.Where -> List(Declared)
-pattern_declared = |pattern, at| match pattern {
+pattern_names : Ast.Pattern, Ast.Where -> List(Declared)
+pattern_names = |pattern, at| match pattern {
 	Leaf(ToName(name, _, place)) => [{ name, at: place, what: Name }]
 	_ => [{ name: "a pattern's name", at, what: Name }]
 }
 
 ## A function with parameters, whose signature kava's types must hold, and
 ## the names its body binds.
-function_declared : Ast.FunctionDefinition -> List(Declared)
-function_declared = |definition| {
+function_names : Ast.FunctionDefinition -> List(Declared)
+function_names = |definition| {
 	inside = declared_names(definition.statements)
 	if definition.parameters.is_empty() {
 		inside
 	} else {
-		[{ name: definition.name, at: definition.at, what: Function }].concat(inside)
+		[
+			{
+				name: definition.name,
+				at: definition.at,
+				what: Function,
+			},
+		].concat(inside)
+	}
+}
+
+## A trap kava found, as js-x86's lowering reads it (LoweringBasics.Trap),
+## as x86/roc/JsToX86.roc's `lowered_trap` reads it.
+lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
+lowered_trap = |{ trap, overflow, zero, before, after }| {
+	kind = match trap.kind {
+		Remainder | Compound("%=") => Remainder
+		Divided => Divided
+		Converted(_) => Converted
+		Kept => Kept
+		_ => Arithmetic
+	}
+	scalar = if trap.scalar == Whole32 {
+		Whole32
+	} else {
+		Whole64
+	}
+	{
+		at: trap.at,
+		scalar,
+		kind,
+		overflow,
+		zero,
+		before,
+		after,
 	}
 }

@@ -1,4 +1,4 @@
-// refused: a call whose arguments' kinds are not its parameters'
+// refused: `first`'s parameters have no type: type each (`n: number`, or the type it holds)
 function first(x) {
   return 1;
 }

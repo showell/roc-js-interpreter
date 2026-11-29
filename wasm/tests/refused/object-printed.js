@@ -1,3 +1,3 @@
-// refused: `console.log` of an object
+// refused: `o` has no type kava proves: type it (`o: number`, or the type it holds)
 const o = { a: 1 };
 console.log(o);

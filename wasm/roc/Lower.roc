@@ -77,6 +77,7 @@ import Strings
 import Structure
 import Wasm
 import x86.Facts
+import x86.LoweringBasics
 
 Lower :: [].{
 
@@ -93,14 +94,14 @@ Lower :: [].{
 				return Err("${fault.why} (${place})")
 			}
 		}
-		Lower.tree_module(tree)
+		Lower.tree_module(tree, LoweringBasics.unannotated)
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
 	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
 	## says why it has none.
-	tree_module : Ast.Program -> Try(Wasm.Module, Str)
-	tree_module = |tree| {
+	tree_module : Ast.Program, LoweringBasics.Proved -> Try(Wasm.Module, Str)
+	tree_module = |tree, proved| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -109,7 +110,7 @@ Lower :: [].{
 		# the place its facts name. No program is lowered without facts: one
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
-		match Kinds.analysis_of(program) {
+		match Kinds.analysis_of(program, proved) {
 			Ok(analysis) => program_module(analysis)
 			Err(why) => Err("refused: ${why}")
 		}
@@ -3233,13 +3234,27 @@ conversion_called = |low, { name, count }| {
 		])
 	code = match name {
 		"toNumber" => []
-		"toI32" => List.join([[LocalSet(value)], whole(-2147483648.0, 2147483647.0), [LocalGet(value)]])
-		"toI64" => List.join([[LocalSet(value)], whole(-9007199254740991.0, 9007199254740991.0), [LocalGet(value)]])
+		"toI32" => List.join([
+			[LocalSet(value)],
+			whole(-2147483648.0, 2147483647.0),
+			[LocalGet(value)],
+		])
+		"toI64" => List.join([
+			[LocalSet(value)],
+			whole(-9007199254740991.0, 9007199254740991.0),
+			[LocalGet(value)],
+		])
 		_ =>
 			List.join([
 				[LocalSet(divisor), LocalSet(value)],
 				trap([LocalGet(divisor), F64Const(0.0), F64Eq]),
-				[LocalGet(value), LocalGet(divisor), F64Div, F64Trunc, LocalSet(value)],
+				[
+					LocalGet(value),
+					LocalGet(divisor),
+					F64Div,
+					F64Trunc,
+					LocalSet(value),
+				],
 				whole(-9007199254740991.0, 9007199254740991.0),
 				[LocalGet(value)],
 			])
@@ -4320,7 +4335,10 @@ allocating_codes : Str -> List(U64)
 allocating_codes = |src| {
 	tree = Parser.program_of(src, Core) ?? crash "Lower.allocating_codes: a program that parses"
 	program = Compile.program(tree) ?? crash "Lower.allocating_codes: a program that compiles"
-	analysis = Kinds.analysis_of(program) ?? crash "Lower.allocating_codes: a program js-x86 types"
+	analysis = Kinds.analysis_of(
+		program,
+		LoweringBasics.unannotated,
+	) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(analysis) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count

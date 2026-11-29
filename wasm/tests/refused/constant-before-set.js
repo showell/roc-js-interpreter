@@ -1,4 +1,4 @@
-// refused: a variable a closure captures
+// refused: `K` has no type kava proves: type it (`K: number`, or the type it holds)
 function f() {
   return K;
 }

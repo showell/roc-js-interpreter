@@ -1,4 +1,4 @@
-// refused: a class that extends another
+// refused: `P`'s parameters have no type: type each (`n: number`, or the type it holds)
 class P {
   constructor(x) {
     this.x = x;
