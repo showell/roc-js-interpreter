@@ -353,11 +353,16 @@ their rules. A few kinds the facts don't settle are wasm's own, each
 gathered by Lower.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
-  a string, a boolean, an array or an object of a shape), from its calls
-  and returns. Only an `Integer` parameter is the facts'.
+  a string, a boolean, an array or an object of a shape): kava's types
+  where they prove one (KavaTyping.Proved's `signatures`, by the
+  definition its `MakeClosure` carries; Lower.roc's `typed_signatures`,
+  every number type a number, a record its fields in its type's order),
+  else from its calls and returns (a class's instance, until its fields
+  are typed). Only an `Integer` parameter is the facts'.
 - **An object's shape** (Objects.roc), from its literal's keys and values.
 - **An empty array literal's items** (Arrays.roc's hints), from its pushes
-  and stores.
+  and stores, and from the typed place it reaches, a return or a call's
+  argument (Lower.roc's `typed_hints`): a literal's type is its consumer's.
 - **A class's fields** (Classes.roc), from the kinds the signatures give
   its constructor's parameters. The facts can't settle them: a class's
   constructor and methods are escaped codes (their closures are values in

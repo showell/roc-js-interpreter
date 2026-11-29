@@ -57,7 +57,10 @@ main! = |arguments| {
 write_module! : { file : Str, text : Str }, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |given, finish| {
 	made = match typed_tree(given) {
-		Ok(typed) => Lower.tree_module(typed.tree, typed.proved)
+		Ok(typed) => Lower.tree_module(
+			typed.tree,
+			{ proved: typed.proved, signatures: typed.signatures },
+		)
 		Err(why) => Err(why)
 	}
 	match made {
@@ -77,7 +80,11 @@ write_module! = |given, finish| {
 ## kava's refusal in its own words, or the first place its types leave
 ## unknown.
 typed_tree : { file : Str, text : Str } -> Try(
-	{ tree : Ast.Program, proved : LoweringBasics.Proved },
+	{
+		tree : Ast.Program,
+		proved : LoweringBasics.Proved,
+		signatures : Dict(Ast.Where, KavaTyping.Signature),
+	},
 	Str,
 )
 typed_tree = |{ file, text }| {
@@ -106,7 +113,11 @@ typed_tree = |{ file, text }| {
 		Ok(unknown) => Err("refused: ${placed(unknown)}")
 		Err(NoneUnknown) => {
 			traps = read.traps.map(lowered_trap)
-			Ok({ tree: read.tree, proved: { ..LoweringBasics.unannotated, traps } })
+			Ok({
+				tree: read.tree,
+				proved: { ..LoweringBasics.unannotated, traps },
+				signatures: read.typing.signatures,
+			})
 		}
 	}
 }

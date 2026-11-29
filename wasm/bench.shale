@@ -7,30 +7,24 @@
 --   shale wasm/bench.shale                         # every program, the default tier
 --   shale wasm/bench.shale tier=turbofan runs=9     # node --no-liftoff
 --   shale wasm/bench.shale tier=liftoff programs=fib-recursive
---   shale wasm/bench.shale programs=fourteen rounds=21000 runs=3 warmups=1   # the fourteen race at full size
---   shale wasm/bench.shale programs=rocco rounds=60000 runs=3 warmups=1      # the Rocco math race at full size
 --
 -- It builds js-to-wasm on the dev backend (the module's bytes are the same
--- whichever backend built the compiler), compiles each of PROGRAMS to its
--- module under the build mount, and runs bench.mjs on the module and the
--- program, `runs` timed runs each after `warmups`, niced, under the box's
+-- whichever backend built the compiler), compiles each of PROGRAMS from its
+-- typed KavaScript port (wasm compiles only typed KavaScript) to its module
+-- under the build mount, and runs bench.mjs on the module and the original
+-- JavaScript, `runs` timed runs each after `warmups`, niced, under the box's
 -- heavy lock (x86/heavy_lock.shale), so no other heavy tier runs beside it.
 -- `tier` picks V8's wasm compiler: `default` (Liftoff, then TurboFan on
 -- tier-up), `turbofan` (`--no-liftoff`) or `liftoff` (`--liftoff-only`).
 -- `programs` is a comma list of PROGRAMS' names, all of them unset.
 --
 -- PROGRAMS are those that run long enough to time: the race candidate,
--- wasm/race/fib_remainder_race.js (about a second of node's CPU), the
--- fourteen race, x86/fourteen/fourteen.js, and the two tests that run a few
--- milliseconds. The others of wasm/tests/ run in microseconds, below what a
--- run's timer says. **fourteen is run at `rounds`** (300 unset, about 0.4 s
--- of node's CPU a run): a copy of it with its `const ROUNDS` line set is
--- written under the build mount, and the module and node both run the
--- copy. Its own 21,000 rounds take node about 23 s a run, so a full-size
--- timing names `rounds=21000` and few runs. Its output must hold PASS, as
--- well as be the JavaScript's. **The Rocco math race**, x86/rocco/rocco.js,
--- is sized by `rounds` the same way (its own 60,000 take about a minute);
--- it prints a checksum, which bench.mjs holds to the JavaScript's.
+-- wasm/race/fib_remainder_race.js (about a second of node's CPU), and the
+-- two tests that run a few milliseconds. The others of wasm/tests/ run in
+-- microseconds, below what a run's timer says. The fourteen race and the
+-- Rocco math race (x86/fourteen/fourteen.js, x86/rocco/rocco.js) are plain
+-- JavaScript, which js-to-wasm refuses, so they are here again when they
+-- have typed ports.
 --
 -- The heavy lock is reached through the `repos` mount, the main checkout's
 -- x86/heavy_lock.shale: a library is `use`d beside its script or through a
@@ -46,19 +40,18 @@ use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "wasm/bench.shale"
 const PROGRAMS = {
-  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js"},
-  {name = "fib-recursive", path = "wasm/tests/fib-recursive.js"},
-  {name = "fib-remainder", path = "wasm/tests/fib-remainder.js"},
-  {name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = true, pass = true},
-  {name = "rocco", path = "x86/rocco/rocco.js", rounds = true},
+  {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js", port = "wasm/race/fib_remainder_race.kava"},
+  {name = "fib-recursive", path = "wasm/tests/fib-recursive.js", port = "kava/tests/wasm/fib-recursive.kava"},
+  {name = "fib-remainder", path = "wasm/tests/fib-remainder.js", port = "kava/tests/wasm/fib-remainder.kava"},
 }
 const TIERS = {default = {}, turbofan = {"--no-liftoff"}, liftoff = {"--liftoff-only"}}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the one-process bench, wasm/bench.mjs, the module and the program in one engine"
 
--- The module js-to-wasm makes of the program at `js_path`, written to `path`.
-function module_written(exe, js_path, path)
-  local made = run({exe, read(js_path)}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+-- The module js-to-wasm makes of the typed port at `port`, written to `path`.
+function module_written(exe, port, path)
+  local js_path = port
+  local made = run({exe, "file=" .. basename(port), read(port)}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm refused " .. js_path .. ": " .. trim(made.out)) end
   local spaced = trim(made.out)
   if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": js-to-wasm printed no spaced hex for " .. js_path) end
@@ -92,22 +85,10 @@ function chosen()
     for p in PROGRAMS do
       if p.name == name then found = p end
     end
-    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive, fib-remainder, fourteen and rocco") end
+    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive and fib-remainder") end
     push(out, found)
   end
   return out
-end
-
--- The JavaScript a program runs as: its own file, or for a race sized by
--- `rounds`, a copy under `dir` with its `const ROUNDS` line set.
-function sized(p, dir, rounds)
-  if not get(p, "rounds", false) then return p.path end
-  if rounds < 1 then fail(WHO .. ": rounds=" .. rounds .. " is under 1") end
-  local text = read(p.path)
-  if re_find(text, "\nconst ROUNDS = [0-9]+;") == nil then fail(WHO .. ": " .. p.path .. " has no line `const ROUNDS = <digits>;`") end
-  local path = dir .. "/" .. p.name .. "-" .. rounds .. ".js"
-  replace(path, re_replace(text, "\nconst ROUNDS = [0-9]+;", "\nconst ROUNDS = " .. rounds .. ";"))
-  return path
 end
 
 function main()
@@ -115,7 +96,6 @@ function main()
   if not has_key(TIERS, tier) then fail(WHO .. ": tier is default, turbofan or liftoff, not " .. tier) end
   local runs = arg("runs", 5)
   local warmups = arg("warmups", 2)
-  local rounds = arg("rounds", 300)
   local programs = chosen()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/bench"
@@ -126,14 +106,10 @@ function main()
   local said_tier = ""
   for p in programs do
     local path = dir .. "/" .. p.name .. ".wasm"
-    local js_path = sized(p, dir, rounds)
-    module_written(exe, js_path, path)
-    local f = benched(TIERS[tier], path, js_path, runs, warmups)
-    if get(p, "pass", false) and not contains(get(f, "output", ""), "PASS") then fail(WHO .. ": " .. p.name .. " printed no PASS: " .. get(f, "output", "")) end
+    module_written(exe, p.port, path)
+    local f = benched(TIERS[tier], path, p.path, runs, warmups)
     said_tier = f.tier
-    local name = p.name
-    if get(p, "rounds", false) then name = p.name .. " (" .. rounds .. " rounds)" end
-    push(rows, {program = name, wasm_first = f.wasm_first_cpu_ms, wasm = f.wasm_cpu_ms, js_first = f.js_first_cpu_ms, js = f.js_cpu_ms, ratio = f.ratio_cpu})
+    push(rows, {program = p.name, wasm_first = f.wasm_first_cpu_ms, wasm = f.wasm_cpu_ms, js_first = f.js_first_cpu_ms, js = f.js_cpu_ms, ratio = f.ratio_cpu})
     yield()
   end
   heavy_unlock(held)
