@@ -593,7 +593,16 @@ BuiltinLowering :: [].{
 	static_members : Str -> List(Str)
 	static_members = |owner|
 		match owner {
-			"Math" => Runtime.math_functions.concat(["pow", "sin", "cos", "tan", "atan", "fround"])
+			"Math" => Runtime.math_functions.concat([
+				"pow",
+				"sin",
+				"cos",
+				"tan",
+				"atan",
+				"atan2",
+				"exp",
+				"fround",
+			])
 			"Object" => ["keys", "values", "entries"]
 			"String" => ["fromCharCode"]
 			"Array" => ["isArray", "from", "of"]
@@ -823,7 +832,12 @@ BuiltinLowering :: [].{
 			# is given, which the analysis types as one.
 			("Math", _) if analysis_number(site, name) =>
 				Ok(LoweringBasics.falling([], after(Number)))
-			("Math", "sin") | ("Math", "cos") | ("Math", "tan") | ("Math", "atan") => {
+			("Math", "sin")
+			| ("Math", "cos")
+			| ("Math", "tan")
+			| ("Math", "atan")
+			| ("Math", "atan2")
+			| ("Math", "exp") => {
 				why = "node's last digits are V8's port of fdlibm's"
 				LoweringBasics.refusal(site, "`Math.${name}` is not compiled yet: ${why}")
 			}
@@ -1228,4 +1242,12 @@ collection_fast_items = |site, { fast, receiver, base, slow_items }| {
 ## under `AnalysisLimits`, types as a number (LoweringBasics.Limits).
 analysis_number : LoweringBasics.Site, Str -> Bool
 analysis_number = |site, name|
-	site.context.limits == AnalysisLimits and ["random", "sin", "cos", "tan", "atan"].contains(name)
+	site.context.limits == AnalysisLimits and [
+		"random",
+		"sin",
+		"cos",
+		"tan",
+		"atan",
+		"atan2",
+		"exp",
+	].contains(name)
