@@ -11,6 +11,7 @@
 //
 //@ n 4
 //@ bound 2.15
+//@ known 2.80: a chain's reaches are n²/2 names in all, callees_of scans every use for each function, and summaries' lookups are lists
 function chain_0(xs: i32[]): i32 cost linear(xs.length) {
   return toI32(xs.length);
 }

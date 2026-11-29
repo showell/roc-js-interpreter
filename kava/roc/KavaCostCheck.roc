@@ -73,11 +73,12 @@ KavaCostCheck :: [].{
 		Recursive(Str),
 	]
 
-	## What every judgment needs: the program, and each declared function's
-	## summary by its name.
+	## What every judgment needs: the program, each declared function's
+	## summary by its name, and the functions each one's calls reach.
 	Judging : {
 		reader : KavaState.State,
 		summaries : List({ name : Str, summary : KavaCostCheck.Summary }),
+		reaches : Dict(Str, Set(Str)),
 	}
 
 	## Nothing, or a fault at the first point of a claimed function that
@@ -89,7 +90,8 @@ KavaCostCheck :: [].{
 		if reader.cost_claims.is_empty() {
 			return Ok({})
 		}
-		judging = { reader: reader, summaries: KavaCostCheck.summaries(reader) }
+		reaches = KavaCostCheck.function_reaches(reader)
+		judging = { reader: reader, summaries: KavaCostCheck.summaries(reader, reaches), reaches: reaches }
 		for costed in reader.cost_claims {
 			match (costed.body, KavaCostCheck.claimed_degree(costed.claim.class)) {
 				(Framed(body), Ok(degree)) => {
@@ -551,13 +553,12 @@ KavaCostCheck :: [].{
 	## Each declared function's summary: its claim, or its cost inferred from
 	## its body once its callees' are known; a function that reaches itself,
 	## or reaches one that does, has none.
-	summaries : KavaState.State -> List({ name : Str, summary : KavaCostCheck.Summary })
-	summaries = |reader| {
+	summaries : KavaState.State, Dict(Str, Set(Str)) -> List({ name : Str, summary : KavaCostCheck.Summary })
+	summaries = |reader, reaches| {
 		claimed = reader.cost_claims.keep_if(|costed| costed.name != "")
 		var $known = claimed.map(
 			|costed| { name: costed.name, summary: Claimed(costed.claim.class) },
 		)
-		reaches = KavaCostCheck.function_reaches(reader)
 		for declared in reader.functions {
 			known = $known
 			is_known = known.any(|summed| summed.name == declared.name)
@@ -577,7 +578,7 @@ KavaCostCheck :: [].{
 					callees = KavaCostCheck.callees_of(reader, declared)
 					is_ready = callees.all(|callee| known.any(|summed| summed.name == callee))
 					if is_ready {
-						judging = { reader: reader, summaries: known }
+						judging = { reader: reader, summaries: known, reaches: reaches }
 						summary = KavaCostCheck.inferred_summary(
 							judging,
 							{ first: declared.first, past: declared.past },
@@ -620,50 +621,34 @@ KavaCostCheck :: [].{
 	}
 
 	## Each declared function and every function its calls reach.
-	function_reaches : KavaState.State -> List({ name : Str, reached : List(Str) })
+	## Made once a program, by a walk from each function over the calls, each
+	## function's callees found once.
+	function_reaches : KavaState.State -> Dict(Str, Set(Str))
 	function_reaches = |reader| {
-		var $reached = reader.functions.map(
-			|declared| { name: declared.name, reached: KavaCostCheck.callees_of(reader, declared) },
-		)
-		# The lists only grow, so a pass that adds nothing is the last.
-		var $size = KavaCostCheck.reached_count($reached)
-		var $changed = True
-		while $changed {
-			current = $reached
-			$reached = current.map(
-				|entry| {
-					var $all = entry.reached
-					for callee in entry.reached {
-						for further in KavaCostCheck.reached_by(current, callee) {
-							if !$all.contains(further) {
-								$all = $all.append(further)
-							}
-						}
-					}
-					{ name: entry.name, reached: $all }
-				},
-			)
-			grown = KavaCostCheck.reached_count($reached)
-			$changed = grown > $size
-			$size = grown
+		var $callees = Dict.empty()
+		for declared in reader.functions {
+			$callees = $callees.insert(declared.name, KavaCostCheck.callees_of(reader, declared))
 		}
-		$reached
+		calls = $callees
+		var $reaches = Dict.empty()
+		for declared in reader.functions {
+			var $seen = Set.empty()
+			var $waiting = calls.get(declared.name) ?? []
+			while !$waiting.is_empty() {
+				next = $waiting.last() ?? crash "KavaCostCheck.function_reaches: a waiting callee"
+				$waiting = $waiting.drop_last(1)
+				if !$seen.contains(next) {
+					$seen = $seen.insert(next)
+					$waiting = $waiting.concat(calls.get(next) ?? [])
+				}
+			}
+			$reaches = $reaches.insert(declared.name, $seen)
+		}
+		$reaches
 	}
 
-	reached_count : List({ name : Str, reached : List(Str) }) -> U64
-	reached_count = |reaches| {
-		var $count = 0
-		for entry in reaches {
-			$count = $count + entry.reached.len()
-		}
-		$count
-	}
-
-	reached_by : List({ name : Str, reached : List(Str) }), Str -> List(Str)
-	reached_by = |reaches, name| match reaches.keep_if(|entry| entry.name == name).first() {
-		Ok(entry) => entry.reached
-		Err(_) => []
-	}
+	reached_by : Dict(Str, Set(Str)), Str -> Set(Str)
+	reached_by = |reaches, name| reaches.get(name) ?? Set.empty()
 
 	## A function's cost inferred from its body: its dearest point, and that
 	## point described; or none, when it calls one with none.
@@ -729,7 +714,7 @@ KavaCostCheck :: [].{
 	body_held = |judging, judged| {
 		reader = judging.reader
 		repeats = KavaCostCheck.repeats_in(reader, judged.span)
-		reaches = KavaCostCheck.function_reaches(reader)
+		reaches = judging.reaches
 		for point in KavaCostCheck.points(judging, judged.span) {
 			enclosing_loops = repeats
 				.keep_if(|repeat| repeat.trips > 0 and repeat.first <= point.index)
