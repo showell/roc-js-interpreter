@@ -1,4 +1,4 @@
--- budget: steps=200000000 arena_bytes=400000000
+-- budget: steps=200000000
 -- kava/compile_scaling.shale: the compiler's own cost, held to its growth.
 -- kava's passes (the reader, the static rules, the ownership rules, the type
 -- rules and the static cost check, then checked mode's writing) each walk the
@@ -10,6 +10,8 @@
 --
 --   shale kava/compile_scaling.shale              every kernel
 --   shale kava/compile_scaling.shale only=locals  one kernel, by its name
+--   shale kava/compile_scaling.shale only=locals exe=build:cache/.../kava
+--                                                 another kava (a plant's)
 --
 -- **THE KERNELS** are kava/tests/compile/<name>.kava, each a small typed
 -- program of one kind (a ledger's rules, a vector routine, a search's nested
@@ -248,7 +250,8 @@ end
 
 function main()
   local only = arg("only", "")
-  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local given = arg("exe", "")
+  local exe = given == "" and built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev") or real(given)
   local held = heavy_lock(WHO)
   local dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/compile"
   mkdir(dir)
