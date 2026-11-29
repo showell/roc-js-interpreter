@@ -17,9 +17,10 @@
 //   unknown, so the flat [x, y, z, ...] lists are lists of points walked
 //   with `for...of`, a pair (i, i + 1 mod n) walk keeps the previous point,
 //   the meshes are picked by an `if` chain, the sky's keys are found by a
-//   walk, and the painter's sort is a stable sort by rank (each polygon's
-//   rank counted against every other, O(n^2)) written by index, since a
-//   merge sort reads by index.
+//   walk, and the painter's sort is a merge sort of the polygons' numbers by
+//   their keys (scalars, read by index), each polygon then written at its
+//   place by index, since a merge sort of the records would read them by
+//   index.
 // - `particle_at`'s null is a record with `live: false`.
 // - Math.imul and `| 0` have no typed form, so `imul` multiplies 16-bit
 //   halves in numbers and wraps with `wrapI32` (kava's ToInt32, which
@@ -1290,32 +1291,69 @@ function poly_before(a: { pts: number[], r: number, g: number, b: number, a: num
 	return a.depth >= b.depth;
 }
 
+// Whether polygon number `a` is painted before number `b`, by their keys:
+// `poly_before`'s order (lower layers first, within a layer the farther
+// first), and of two the same, the earlier.
+function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean {
+	if (layers[a] !== layers[b]) return layers[a] < layers[b];
+	if (depths[a] !== depths[b]) return depths[a] > depths[b];
+	return a < b;
+}
+
 // campfire.js sorts by a bottom-up merge sort, which is stable, so its
 // order is the stable order of `poly_before`. A merge reads `from[i]`, an
-// item read of an array of records, which is refused; so each polygon's
-// place is counted (the polygons strictly before it, and the equal ones
-// that come earlier) and it is written there by index. O(n^2), where the
-// merge sort is O(n log n).
+// item read of an array of records, which is refused; so the merge sort is
+// of the polygons' numbers, by their keys (layer and depth, scalars, read
+// by index), and each polygon is then written at its place by index.
+// O(n log n), as campfire.js's; it was a count of each polygon's place,
+// O(n^2), and over half of a frame's time in wasm.
 function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] {
+	const layers: i32[] = [];
+	const depths: number[] = [];
+	const order: i64[] = [];
+	const spare: i64[] = [];
+	let n: i64 = 0;
+	for (const p of polys) {
+		layers.push(p.layer);
+		depths.push(p.depth);
+		order.push(n);
+		spare.push(n);
+		n++;
+	}
+	// Runs of `width`, merged pairwise from `order` into `spare` and copied
+	// back, the width doubling.
+	let width: i64 = 1;
+	while (width < n) {
+		let lo: i64 = 0;
+		while (lo < n) {
+			const mid: i64 = lo + width < n ? lo + width : n;
+			const hi: i64 = lo + 2 * width < n ? lo + 2 * width : n;
+			let i: i64 = lo;
+			let j: i64 = mid;
+			for (let k: i64 = lo; k < hi; k++) {
+				if (j >= hi || (i < mid && painted_ahead(layers, depths, order[i], order[j]))) {
+					spare[k] = order[i];
+					i++;
+				} else {
+					spare[k] = order[j];
+					j++;
+				}
+			}
+			lo = hi;
+		}
+		for (let k: i64 = 0; k < n; k++) order[k] = spare[k];
+		width = width * 2;
+	}
+	// Each polygon's place: the inverse of `order`.
+	const place: i64[] = [];
+	for (let k: i64 = 0; k < n; k++) place.push(0);
+	for (let k: i64 = 0; k < n; k++) place[order[k]] = k;
 	const out: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] = [];
 	for (const p of polys) out.push(p);
-	let i: i64 = 0;
+	let at: i64 = 0;
 	for (const p of polys) {
-		let place: i64 = 0;
-		let j: i64 = 0;
-		for (const q of polys) {
-			// poly_before(q, p) && (!poly_before(p, q) || j < i), written
-			// out: checked mode's guard on a call's record parameters walks
-			// each polygon's points, which made the n^2 calls take minutes.
-			if (q.layer !== p.layer) {
-				if (q.layer < p.layer) place++;
-			} else if (q.depth > p.depth || (q.depth === p.depth && j < i)) {
-				place++;
-			}
-			j++;
-		}
-		out[place] = p;
-		i++;
+		out[place[at]] = p;
+		at++;
 	}
 	return out;
 }

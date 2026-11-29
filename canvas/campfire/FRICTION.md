@@ -69,7 +69,11 @@ What the port does instead, each a shape change from campfire.js:
   writes it there by index (index writes are allowed). That is O(n^2)
   where campfire.js is O(n log n), on about 3,100 polygons a frame. It gives
   the same order because the bottom-up merge sort is stable, so its order
-  is the stable order of `poly_before`. **A performance finding:** the
+  is the stable order of `poly_before`. (In wasm the count took over half
+  of a frame, so it is now a bottom-up merge sort of the polygons' numbers,
+  by their layer and depth copied out into scalar arrays read by index, and
+  each polygon written at its place: O(n log n) again, the order the same.)
+  **A performance finding:** the
   first version called `poly_before(q, p)` in the n^2 loop, and checked
   mode's guard on a record parameter walks the record's `pts` array at
   every call, so the checked run took 112 s against 2 s stripped. With the
