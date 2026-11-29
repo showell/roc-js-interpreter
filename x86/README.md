@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+This README is for orientation. Its counts, milestones and lists of open work drift as lanes land, so trust the code and the tiers (`x86/fib.shale`, `x86/programs.shale`, `x86/kava.shale`) over any number here.
+
 This folder is the start of an ahead-of-time compiler for the JavaScript subset that `js/` interprets. It will take a program through the interpreter's own front end (`js/roc/`'s Lexer, Parser, Resolve and Compile, to `Bytecode`) and turn the bytecode into a static Linux x86-64 executable. Roc writes every byte of that executable: there is no assembler, linker, LLVM or libc in the product, and the binary needs none to run.
 
 ## The milestones
