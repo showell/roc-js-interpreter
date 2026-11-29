@@ -1,0 +1,34 @@
+// Arrays passed to functions and returned, and a function that answers
+// a boolean: the shapes fourteen.js calls with.
+function sum(items: number[]): number {
+  let t: number = 0;
+  for (const x of items) t = t + x;
+  return t;
+}
+function has(items: number[], wanted: number): boolean {
+  for (let i: i64 = 0; i < items.length; i++) {
+    if (items[i] === wanted) return true;
+  }
+  return false;
+}
+function filled(items: number[], count: i32): number[] {
+  for (let i: i32 = 0; i < count; i++) items.push(toNumber(i));
+  return items;
+}
+function scale(items: number[], k: number): i64 {
+  let i: i64 = 0;
+  for (const x of items) {
+    items[i] = x * k;
+    i++;
+  }
+  return items.length;
+}
+function main() {
+  const places: number[] = [1024, 256, 64, 16, 4, 1];
+  console.log(sum(places), has(places, 64) ? "has 64" : "no 64", has(places, 65) ? "has 65" : "no 65");
+  const made: number[] = filled([], 10);
+  console.log(made.length, sum(made), sum(filled(made, 3)));
+  console.log(scale(places, 0.5), places[0], places[5]);
+  if (has(made, 9)) console.log("found 9");
+}
+main();

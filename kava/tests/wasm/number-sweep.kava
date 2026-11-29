@@ -1,0 +1,35 @@
+// A sweep of 4,000 doubles from a fixed generator, each printed, so that
+// wasm/roc/NumberText.roc's text of each is held to node's. The generator is
+// Park and Miller's minimal standard (16807 * seed mod 2^31 - 1), exact in
+// doubles, written out at each draw (the subset has no closures). Each
+// double is a ratio of two draws, which gives significands of every length
+// up to 17 digits, scaled by a power of ten from 1e-320 to 1e300 made by
+// repeated products, so the exponents cover the subnormals, the layout's
+// every form and the largest doubles.
+//
+// Typed, the seed is an i64 (its product passes i32's range, never 2^53),
+// and the ratio a number's.
+const m: i64 = 2147483647;
+let seed: i64 = 20261128;
+let count: i32 = 0;
+while (count < 4000) {
+  seed = (seed * 16807) % m;
+  const top: i64 = seed;
+  seed = (seed * 16807) % m;
+  let x: number = toNumber(top) / toNumber(seed);
+  seed = (seed * 16807) % m;
+  let steps: i64 = (seed % 63) - 32;
+  while (steps > 0) {
+    x = x * 1e10;
+    steps--;
+  }
+  while (steps < 0) {
+    x = x / 1e10;
+    steps++;
+  }
+  seed = (seed * 16807) % m;
+  const sign: number = seed % 2 === 0 ? 1 : -1;
+  seed = (seed * 16807) % m;
+  console.log(sign * x, x * 1e-7 + toNumber(seed % 1000));
+  count += 2;
+}

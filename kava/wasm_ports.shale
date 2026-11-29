@@ -1,0 +1,149 @@
+-- budget: steps=100000000 arena_bytes=1000000000
+-- kava/wasm_ports.shale: wasm's held programs, ported to typed KavaScript,
+-- held to node running the originals. From the repository's root:
+--
+--   shale kava/wasm_ports.shale              every port
+--   shale kava/wasm_ports.shale only=calls,bitwise   some, while porting
+--   shale kava/wasm_ports.shale refusals=1   kava's verdict alone, node not run
+--
+-- WebAssembly is to compile only strictly typed KavaScript (Steve,
+-- 2026-11-29), so each program wasm/programs.shale holds in wasm/tests/ has
+-- a port in kava/tests/wasm/, one `.kava` of the same name. Each port:
+--   - is written by `kava checked` and `kava strip` (so it passed every
+--     static rule, the type rules among them) and run by node, and what node
+--     printed and its exit are exactly what node prints running the
+--     original `.js`;
+--   - is typed: every parameter of a function, a method, a constructor or
+--     an arrow carries a `: T` (a line-level reading of the source, not the
+--     tree's; the type rules themselves prove the rest);
+--   - and no type's guard fires in its checked run.
+-- The ports are held one for one: an original with no port, or a port with
+-- no original, fails, so the count moves with wasm/tests/.
+--
+-- kava/programs.shale runs this; its last line is `kava/wasm_ports: ...`.
+
+const WHO = "kava/wasm_ports.shale"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_NODE = "kava: node is KavaScript's oracle"
+const ORIGINALS = "wasm/tests"
+const PORTS = "kava/tests/wasm"
+const ONLY = arg("only", "")
+const ONLY_SET = set_of(split(ONLY, ","))
+const REFUSALS = arg("refusals", false)
+const NOT_CALLS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof"}
+
+function names_in(dir, ext)
+  local out = {}
+  for name in ls(dir) do
+    if ends_with(name, ext) then push(out, sub(name, 1, #name - #ext)) end
+  end
+  sort(out)
+  return out
+end
+
+function node_transcript(path)
+  local r = run({"node", real(path)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "node " .. path, whole = 1000000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" then return r.out .. "[ended: " .. r.ended .. "]\n" end
+  return r.out .. "[exit " .. r.code .. "]\n"
+end
+
+function first_difference(want, got)
+  local a = lines(want)
+  local b = lines(got)
+  local i = 1
+  while i <= #a or i <= #b do
+    local x = get(a, i, "<none>")
+    local y = get(b, i, "<none>")
+    if x ~= y then return "line " .. i .. ": node printed `" .. x .. "` for the original, `" .. y .. "` for the port" end
+    i = i + 1
+  end
+  return "the same lines"
+end
+
+-- The parameter lists the source declares untyped: `name(a, b) {`,
+-- `function name(a)`, `(a) =>` with a parameter that has no `:`.
+function untyped_params(path)
+  local found = {}
+  local n = 0
+  for l in lines(read(path)) do
+    n = n + 1
+    local code = l
+    local c = find(code, "//")
+    if c ~= nil then code = sub(code, 1, c - 1) end
+    local decls = {}
+    local m = re_find(code, "^\\s*(?:function\\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(([^()]*)\\)\\s*(?::[^{]*)?\\{\\s*$")
+    if m ~= nil and not has_item(NOT_CALLS, m.groups[1]) then push(decls, m.groups[2]) end
+    for a in re_find_all(code, "\\(([^()]*)\\)\\s*=>") do push(decls, a.groups[1]) end
+    for params in decls do
+      if trim(params) ~= "" then
+        for p in split(params, ",") do
+          if not contains(p, ":") then push(found, "line " .. n .. ": `" .. trim(p) .. "` has no type") end
+        end
+      end
+    end
+  end
+  return found
+end
+
+function guard_fired(transcript)
+  for l in lines(transcript) do
+    if contains(l, "kava: type ") and contains(l, " failed (") then return true end
+  end
+  return false
+end
+
+-- Why the port `name` failed, or nil.
+function held(exe, out_dir, name)
+  local port = PORTS .. "/" .. name .. ".kava"
+  local original = ORIGINALS .. "/" .. name .. ".js"
+  local untyped = untyped_params(port)
+  if #untyped > 0 then return "untyped parameters: " .. join(untyped, "; ") end
+  local want = nil
+  for mode in {"checked", "strip"} do
+    local r = run({exe, mode, basename(port), read(port)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. port, whole = 4000000, want = WANT_KAVA})
+    if r.code ~= 0 then return "kava " .. mode .. ": " .. trim(r.out) end
+    if REFUSALS then return nil end
+    if want == nil then want = node_transcript(original) end
+    local js = out_dir .. "/" .. name .. "." .. mode .. ".js"
+    replace(js, r.out)
+    local got = node_transcript(js)
+    if mode == "checked" and guard_fired(got) then return "a type's guard fired in its checked run" end
+    if got ~= want then return mode .. ": " .. first_difference(want, got) end
+  end
+  return nil
+end
+
+function main()
+  local originals = names_in(ORIGINALS, ".js")
+  local ports = names_in(PORTS, ".kava")
+  local wrong = {}
+  for n in originals do
+    if not has_item(ports, n) then push(wrong, ORIGINALS .. "/" .. n .. ".js has no port " .. PORTS .. "/" .. n .. ".kava") end
+  end
+  for n in ports do
+    if not has_item(originals, n) then push(wrong, PORTS .. "/" .. n .. ".kava ports no " .. ORIGINALS .. "/" .. n .. ".js") end
+  end
+  for w in wrong do print("FAIL " .. w) end
+  if ONLY ~= "" then wrong = {} end
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local out_dir = "build:roc-js-interpreter/gen/kava-wasm/" .. basename(real("."))
+  mkdir(out_dir)
+  local passed = 0
+  for n in ports do
+    if ONLY == "" or get(ONLY_SET, n, false) then
+      local why = held(exe, out_dir, n)
+      if why == nil then
+        passed = passed + 1
+        print("PASS " .. n)
+      else
+        push(wrong, n)
+        print("FAIL " .. n .. ": " .. why)
+      end
+      yield()
+    end
+  end
+  if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " problems, each a FAIL line above") end
+  print("kava/wasm_ports: " .. passed .. " of " .. #originals .. " of wasm/tests/'s programs, ported to typed KavaScript, print under node in checked and strip modes what node prints running them")
+end
+
+main()

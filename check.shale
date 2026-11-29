@@ -58,8 +58,10 @@
 --     checked modes the identity on every program of js/tests/ and
 --     x86/tests/, its counted mode printing what each of them prints, each
 --     program of kava/tests/ in every mode to node, each of
---     kava/tests/cost/ to the cost runner's report (kava/cost.shale), and
---     each of kava/tests/refused/ to its refusal, and x86/kava.shale, which
+--     kava/tests/cost/ to the cost runner's report (kava/cost.shale), each of
+--     kava/tests/refused/ to its refusal, and each of wasm/tests/'s programs
+--     ported to typed KavaScript in kava/tests/wasm/ to node running the
+--     original (kava/wasm_ports.shale), and x86/kava.shale, which
 --     compiles each program of kava/tests/ with js-x86 (`js-x86 kava`) and
 --     holds it to node's strip-mode transcript, and each of
 --     kava/tests/refused/ and x86/tests/kava/ to its refusal.
