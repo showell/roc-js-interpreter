@@ -86,7 +86,7 @@ const EXPECTS = {
   {root = "kava/roc/Kava.roc", count = 30}, -- held: additive
   {root = "wasm/roc/FibonacciRemainder.roc", count = 174}, -- held: additive
   {root = "wasm/roc/Hello.roc", count = 168}, -- held: additive
-  {root = "wasm/roc/JsToWasm.roc", count = 606}, -- held: additive (x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect)
+  {root = "wasm/roc/JsToWasm.roc", count = 619}, -- held: additive (x86's package's 365 since x86-literals' ObjectLiterals.roc; wasm-strings2's template expect; escape-facts' 13 in Escapes.roc)
   {root = "wasm/roc/WasmStructure.roc", count = 190}, -- held: additive
 }
 
