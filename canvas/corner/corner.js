@@ -26,8 +26,17 @@ function story() {
 		header_at: 2.55, // the scorer's forehead meets it; his jump is timed to this
 		goal_at: 2.95, // the ball is over the line, in the net
 		celebrate_at: 3.15,
-		announce: { after: 1.0, grow: 3.6, hold: 1.0 }, // GOAL waits a second into the celebration, then its Ls grow
-		replay: { from: 0.7, to: 3.6, slow: 3 }, // then a cut to the goal again, from behind the net, 3 times slower
+		// The times above are written at a real corner's pace; the ball's
+		// flight, from the kick to the net, plays `flight_stretch` times slower,
+		// and every time after the kick moves with it.
+		flight_stretch: 2,
+		// GOAL comes once the celebration has shown and a second has passed;
+		// its Ls grow, it holds, and the replays follow.
+		announce: { after: 2.2, grow: 3.6, hold: 1.0 },
+		// Each replay runs from `from` to the moment the ball is in the net,
+		// `slow` times slower: first from the far side, the ball coming at us,
+		// then from behind the net.
+		replay: { from: 0.7, slow: 3, shots: ["far_side", "behind_net"] },
 		ball: { spot: [33.55, 0.45], peak: 4.6, curl: 1.7, drag: 0.8 },
 		aim: [-2.7, 0.55, -0.3], // where in the goal the header goes
 		keeper_late: 0.1, // how long after the header the keeper dives
@@ -568,6 +577,7 @@ var BALL_SIZE = 0.24;
 function play() {
 	if (PLAY !== null) return PLAY;
 	var s = story();
+	stretched(s);
 	s.by = {};
 	s.scorer = null;
 	s.keeper = null;
@@ -588,23 +598,26 @@ function play() {
 	for (var j = 0; j < s.players.length; j++) s.players[j].phases = gait_table(s.players[j]);
 	s.contact = header_contact();
 	// The broadcast's clock: the live play from the start to the cut after
-	// GOAL, then the replay at a third of the speed, then a fade, and round.
+	// GOAL, then each replay slowed, then round again.
 	s.banner_at = s.celebrate_at + s.announce.after;
 	s.cut_at = s.banner_at + s.announce.grow + s.announce.hold;
 	s.live_length = s.cut_at - s.start;
+	s.replay.to = s.goal_at + 0.12;
 	s.replay_length = (s.replay.to - s.replay.from) * s.replay.slow;
-	s.cycle = s.live_length + s.replay_length;
+	s.cycle = s.live_length + s.replay_length * s.replay.shots.length;
 	return s;
 }
 
-// Where the broadcast is at wall-clock `t`: the story's time, and whether
-// it is the replay.
+// Where the broadcast is at wall-clock `t`: the story's time and the shot
+// ("live", or a replay's camera), and how far into its shot it is.
 function timeline(t) {
 	var S = play();
 	var w = room_cycle(t, S.cycle);
-	if (w < S.live_length) return { story: S.start + w, replay: false, since_cut: -1, wall: w };
+	if (w < S.live_length) return { story: S.start + w, shot: "live", replay: false, wall: w };
 	var r = w - S.live_length;
-	return { story: S.replay.from + r / S.replay.slow, replay: true, since_cut: r, wall: w };
+	var n = Math.min(S.replay.shots.length - 1, Math.floor(r / S.replay_length));
+	var into = r - n * S.replay_length;
+	return { story: S.replay.from + into / S.replay.slow, shot: S.replay.shots[n], replay: true, wall: w };
 }
 
 // The announcer's banner at wall-clock `t`: GOAL with one L more at a time,
@@ -617,6 +630,33 @@ function banner(t) {
 	if (tl.replay || since < 0) return { text: "", alpha: 0 };
 	var ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / S.announce.grow * (GOAL_LS - 1)));
 	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) };
+}
+
+// Every time in the story after the kick, moved for the ball's slower
+// flight: a time in the flight is stretched, a time after it shifted.
+function stretched(s) {
+	var kick = s.kick_at;
+	var goal = s.goal_at;
+	var k = s.flight_stretch;
+	var warp = function (t) {
+		if (t <= kick) return t;
+		if (t <= goal) return kick + (t - kick) * k;
+		return t + (goal - kick) * (k - 1);
+	};
+	for (var i = 0; i < s.players.length; i++) {
+		var p = s.players[i];
+		for (var j = 0; j < p.path.length; j++) p.path[j][0] = warp(p.path[j][0]);
+		var d = p.does;
+		if (d.shadow) { d.shadow.from = warp(d.shadow.from); d.shadow.to = warp(d.shadow.to); }
+		if (d.grabs) { d.grabs.from = warp(d.grabs.from); d.grabs.to = warp(d.grabs.to); }
+		if (d.jumps !== undefined) d.jumps = warp(d.jumps);
+	}
+	for (var e = 0; e < s.pushes.length; e++) s.pushes[e].at = warp(s.pushes[e].at);
+	s.keeper_late = s.keeper_late * k;
+	s.header_at = warp(s.header_at);
+	s.celebrate_at = warp(s.celebrate_at);
+	s.loop = warp(s.loop);
+	s.goal_at = warp(goal);
 }
 
 // ── Paths: where a player is ──
@@ -1137,53 +1177,62 @@ function ball_at(t) {
 	return vec3(at.x, y, Math.max(-1.85, at.z));
 }
 
-// ── The camera: broadcast, high behind the corner, easing after the ball ──
+// ── The cameras ──
 
-// Behind the corner flag, on the line from the box through it, and up.
-var EYE_BASE = vec3(47.5, 11, -3.4);
-var BOX_AIM = vec3(24, -1.5, 3.2);
+// A camera at `eye` looking at `aim`, its vertical field `fov` radians.
+function look(eye, aim, fov, width, height) {
+	var forward = vec3_normalize(vec3_sub(aim, eye));
+	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
+	var up = vec3_cross(right, forward);
+	return { eye: eye, forward: forward, right: right, up: up, width: width, height: height, focal: 0.5 * height / Math.tan(fov / 2) };
+}
+
+// The live director, from behind the taker: first tight on the jostling in
+// the box, then out to a wide shot of the taker and the goal, held for the
+// whole kick; at the celebration it eases onto the scorer.
+var LIVE_EYE = vec3(44, 4.2, -1.6);
+var TIGHT_AIM = vec3(-0.5, 1.1, 7.5);
+var TIGHT_FIELD = 0.13;
+var WIDE_AIM = vec3(17, 0.2, 5.2);
+var WIDE_FIELD = 0.66;
 
 function camera_at(t, width, height) {
 	var S = PLAY;
-	var follow = vec3(0, 0, 0);
-	for (var i = 0; i < 6; i++) follow = vec3_add(follow, vec3_scale(ball_at(t - 0.45 * i / 5), 1 / 6));
-	var started = room_smooth((t - S.kick_at + 0.2) / 0.9);
-	// After the kick it looks between the ball and the goal, so both show.
-	follow = vec3_lerp(follow, vec3(-1, 1, 0), 0.3);
-	var aim = vec3_lerp(BOX_AIM, vec3(follow.x, 0.5 * follow.y, follow.z), 0.62 * started);
-	var scorer = player_pos(S.scorer, t - 0.3);
-	aim = vec3_lerp(aim, vec3(scorer.x, 1, scorer.z), 0.75 * room_smooth((t - S.celebrate_at) / 1.8));
-	var push = crew_window(t, { from: S.header_at - 0.7, to: S.goal_at + 1.0, fade_in: 1.0, fade_out: 1.8 });
-	var eye = vec3_lerp(EYE_BASE, aim, 0.58 * push);
-	var forward = vec3_normalize(vec3_sub(aim, eye));
-	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
-	var up = vec3_cross(right, forward);
-	return {
-		eye: eye, forward: forward, right: right, up: up,
-		width: width, height: height,
-		focal: 0.5 * height / Math.tan(FIELD_OF_VIEW / 2),
-	};
+	var out = room_ease((t - (S.kick_at - 1.7)) / 1.3);
+	var aim = vec3_lerp(TIGHT_AIM, WIDE_AIM, out);
+	var fov = TIGHT_FIELD + (WIDE_FIELD - TIGHT_FIELD) * out;
+	var eye = LIVE_EYE;
+	var party = room_ease((t - S.celebrate_at) / 1.8);
+	if (party > 0) {
+		var scorer = player_pos(S.scorer, t - 0.3);
+		var at = vec3(scorer.x, 1, scorer.z);
+		aim = vec3_lerp(aim, at, party);
+		eye = vec3_lerp(eye, vec3_add(at, vec3(14, 5, -4)), 0.6 * party);
+		fov = fov + (0.45 - fov) * party;
+	}
+	return look(eye, aim, fov, width, height);
 }
 
-// The replay's camera: low behind the net, a little off the far post,
-// drifting across as it watches between the scorer's head and the ball.
-var REPLAY_EYE = vec3(-2.6, 2.1, -5.8);
-var REPLAY_FIELD = 0.5;
-function replay_camera_at(t, width, height) {
+// The first replay, from the far side of the box, high enough to hold every
+// player for the whole kick: the ball comes from the flag toward us.
+var FAR_EYE = vec3(-25, 12, 13);
+var FAR_AIM = vec3(8, -1.2, 4.5);
+function far_side_camera_at(t, width, height) {
 	var S = PLAY;
-	var u = clamp01((t - S.replay.from) / (S.replay.to - S.replay.from));
-	var eye = vec3_add(REPLAY_EYE, vec3(2.2 * room_smooth(u), 0.3 * room_smooth(u), 0));
-	var ball = ball_at(t);
-	var aim = vec3_lerp(S.contact, ball, 0.4 * room_smooth((t - S.kick_at) / 0.6));
-	aim = vec3(aim.x, 0.6 * aim.y + 0.5, aim.z);
-	var forward = vec3_normalize(vec3_sub(aim, eye));
-	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
-	var up = vec3_cross(right, forward);
-	return {
-		eye: eye, forward: forward, right: right, up: up,
-		width: width, height: height,
-		focal: 0.5 * height / Math.tan(REPLAY_FIELD / 2),
-	};
+	var u = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	var aim = vec3_lerp(FAR_AIM, vec3(1, 0.6, 6), u);
+	return look(vec3_add(FAR_EYE, vec3(0, -1.2 * u, -1.5 * u)), aim, 0.62, width, height);
+}
+
+// The second replay: low behind the net, a little off the far post,
+// drifting across as it watches between the scorer's head and the ball.
+var NET_EYE = vec3(-2.6, 2.1, -5.8);
+function behind_net_camera_at(t, width, height) {
+	var S = PLAY;
+	var u = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	var eye = vec3_add(NET_EYE, vec3(2.2 * u, 0.3 * u, 0));
+	var aim = vec3_lerp(S.contact, ball_at(t), 0.4 * room_smooth((t - S.kick_at) / 0.6));
+	return look(eye, vec3(aim.x, 0.6 * aim.y + 0.5, aim.z), 0.5, width, height);
 }
 
 // ── The pitch: stripes, lines, the goal and its net, the flag, the boards ──
@@ -1454,7 +1503,9 @@ function frame(t, width, height) {
 	if (STILL === null) STILL = still_draws();
 	var tl = timeline(t);
 	var now = tl.story;
-	var cam = tl.replay ? replay_camera_at(now, width, height) : camera_at(now, width, height);
+	var cam = tl.shot === "far_side" ? far_side_camera_at(now, width, height)
+		: tl.shot === "behind_net" ? behind_net_camera_at(now, width, height)
+		: camera_at(now, width, height);
 	// A backdrop of the sky's horizon colour under everything, so no patch
 	// of the screen keeps an earlier frame where nothing else is painted.
 	var low = SKY_KEYS[SKY_KEYS.length - 1];
