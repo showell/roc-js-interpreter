@@ -130,7 +130,7 @@ supervision.
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
   the infinities and -0 are 0), the `i32` operator, and the result a
   number again, read unsigned for `>>>`. Of a string or a boolean they are
-  refused by name.
+  refused by name (js-x86's front end refuses them first).
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
   values are numbers, booleans, strings, arrays and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an

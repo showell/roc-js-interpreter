@@ -3973,7 +3973,8 @@ expect {
 expect {
 	src = "let x = 5; x = (x << 3) ^ (x >>> 1) | ~x & -7 >> 2; console.log(x);"
 	Lower.refusal_text(src) == "compiled"
-	and Lower.refusal_text("console.log(\"a\" | 1);").starts_with("refused: `|` of a string (code 0, ")
+	and Lower.refusal_text("console.log(\"a\" | 1);")
+	== "refused: the program, instruction 4: `|` of a string and a number is not compiled yet"
 }
 
 ## A variable holding a number and then a string is refused at the write.

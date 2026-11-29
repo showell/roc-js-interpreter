@@ -1,5 +1,6 @@
 // refused: `|` of a string
 // A bitwise operator is compiled of numbers alone: a string's ToInt32 would
-// read it as a number as the program runs.
+// read it as a number as the program runs. js-x86's front end refuses it
+// first, and Lower.roc's `numbers` would refuse it too.
 const s = "12";
 console.log(s | 1);
