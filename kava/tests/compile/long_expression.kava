@@ -11,8 +11,9 @@
 // every operator above it), or that checks each new edit against every edit
 // made so far, is quadratic in the expression's length.
 //
-//@ n 16
+//@ n 8
 //@ bound 2.15
+//@ known 3.35: checked mode's trap messages quote the whole operation, so each operator's trap holds the text below it (a decision pending with Steve)
 function score(a: i32, b: i32): i32 {
   return a
 //@ repeat

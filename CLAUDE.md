@@ -10,7 +10,8 @@ Shale for every shell step. This file adds only what is particular here.
 
 - **The gate** is `shale check.shale`, from the root. A change is done when
   it prints `check: N of N passed`. `shale check.shale js=1` is the
-  allocation tier, and `js/build.shale` and `js-book/book.shale` are the
+  allocation tier, `shale check.shale scaling=1` is the compile-scaling
+  tier, run before any merge that touches kava/, and `js/build.shale` and `js-book/book.shale` are the
   page's and the book's own gates. Every count is held exact: the corpus's,
   the controls' (`js/controls/expected*.txt`), the book's expects, and the
   Roc recipes' in `tools/lints.shale`'s `HELD`, which came from roc-apps'
