@@ -780,8 +780,12 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 
 // ═══ The text over the picture ═══
 
+// A column's letter, `"abcdefgh".charAt(col)` in queens.js, read from a
+// table: wasm's strings have no `charAt`.
+const FILE_LETTERS: string[] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
 function file_letter(col: i32): string {
-	return "abcdefgh".charAt(col);
+	return FILE_LETTERS[col];
 }
 
 function square_name(col: i32, row: i32): string {
