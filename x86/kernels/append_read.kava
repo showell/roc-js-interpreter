@@ -1,0 +1,13 @@
+// append_read.kava: x86/kernels/append_read.js with its string owned, so
+// each `s = s + "ab"` appends into s's own buffer (kava/README.md).
+const SIZE = 20000;
+
+function main() {
+  own let s = "";
+  for (let i = 0; i < SIZE; i++) s = s + "ab";
+  let sum = 0;
+  for (let i = 0; i < s.length; i++) sum = (sum * 31 + s.charCodeAt(i)) % 1000003;
+  console.log(s.length, sum);
+}
+
+main();

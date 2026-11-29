@@ -155,9 +155,8 @@ output_of = |request| {
 	}
 }
 
-## The ownership rules judged (KavaOwnership) on the subset's parse of the
-## program with its additions blanked out, every byte where it was: the
-## tokens of each hand-over they found, and of each owned append's name.
+## What the ownership rules found (KavaProgram.read's `found`), as the
+## reader's tokens: each hand-over's, and each owned append's name's.
 owned_of : KavaState.State, KavaOwnership.Found -> { moved : List(U64), appended : List(U64) }
 owned_of = |reader, found| {
 	index_of = |place| {
