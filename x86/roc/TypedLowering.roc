@@ -39,6 +39,7 @@
 import js.Ast
 import js.Bytecode
 import Assembly
+import Boxing
 import Emit
 import LoweringBasics
 import Runtime
@@ -190,6 +191,28 @@ TypedLowering :: [].{
 				)
 				Ok({ ..lowered, statements: List.concat(bounded, lowered.statements) })
 			}
+			# A Map's `get`, its message in `overflow`: a typed Map holds no
+			# `undefined`, so the answer is one exactly when the key is missing.
+			(CallMethod(_), Missing) => {
+				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
+				label = ok_label(site, "held")
+				match LoweringBasics.kind_below(after, 0) {
+					Value => {
+						tested = [
+							Emit.load(Rax, answer),
+							Emit.imm(Rcx, Boxing.undefined_bits),
+							Emit.cmp(Rax, Rcx),
+							Emit.jcc(Ne, label),
+						]
+						thrown = thrown_items(site, { message: trap.overflow, label })
+						Ok({ ..lowered, statements: [lowered.statements, tested, thrown].join() })
+					}
+					kind => {
+						phrase = LoweringBasics.kind_phrase(kind)
+						LoweringBasics.refusal(site, "a Map's `get` trap on ${phrase}")
+					}
+				}
+			}
 			(Binary(_, _), Arithmetic) | (Unary(Negate, _), Arithmetic) => {
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
 				kind = LoweringBasics.kind_below(after, 0)
@@ -336,6 +359,7 @@ place_of = |instruction|
 		AppendLocal({ slot: _, at }) => Ok(at)
 		MissingName({ name: _, at }) => Ok(at)
 		GetIndex(at) => Ok(at)
+		CallMethod({ name: "get", site }) => Ok(site.at)
 		_ => Err(NoPlace)
 	}
 

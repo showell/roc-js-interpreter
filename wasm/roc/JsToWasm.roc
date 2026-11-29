@@ -281,6 +281,7 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		Converted(_) => Converted
 		Kept => Kept
 		Indexed => Indexed
+		Missing => Missing
 		# Each kind named: a new one of kava's is a compile error here, never
 		# lowered as another.
 		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic

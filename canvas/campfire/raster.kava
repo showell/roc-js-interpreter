@@ -56,17 +56,9 @@ function ceil_div(a: i64, b: i64): i64 {
 	return -floor_div(-a, b);
 }
 
-// Math.round's answer, ties up, but +0 for -0: the callers here convert
-// it to an integer or compare it, where the zeros are one. wasm doesn't
-// compile Math.round yet.
-function round(x: number): number {
-	const f: number = Math.floor(x);
-	return x - f >= 0.5 ? f + 1 : f;
-}
-
 // A coordinate in subpixels.
 function to_sub(v: number): Sub {
-	const s: number = round(v * 16);
+	const s: number = Math.round(v * 16);
 	if (s > RASTER_FAR) return 16777216;
 	if (s < -RASTER_FAR) return -16777216;
 	return toI64(s);
@@ -230,7 +222,7 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 	let y1: i64 = ceil_div(bottom - RASTER_HALF, RASTER_SUB);
 	if (y0 < 0) y0 = 0;
 	if (y1 > h) y1 = h;
-	const a: number = round(p.a * 255);
+	const a: number = Math.round(p.a * 255);
 	if (a <= 0) return 0;
 	const alpha: Byte = a > 255 ? 255 : toI32(a);
 	const r: Byte = toI32(p.r);

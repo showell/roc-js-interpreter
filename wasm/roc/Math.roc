@@ -20,6 +20,14 @@
 ##   rounded to the nearest single, ties to even, past its range an
 ##   infinity, as JavaScript's roundTiesToEven does.
 ##
+## - `Math.round` is JavaScript's, ties toward +Infinity: `f64.floor`, and
+##   one more where the number is at least a half past it (exact: a
+##   double less its floor is a double), the answer given the number's sign
+##   by `f64.copysign` so -0.5 to -0 round to -0; NaN and the infinities
+##   stay as they are. It keeps the number and its floor in two scratch
+##   `f64` locals.
+## - `Math.PI` is the double nearest pi (Lower.roc reads the property).
+##
 ## Every other method of `Math` is refused by name.
 import Wasm
 
@@ -28,12 +36,16 @@ Math :: [].{
 	## Whether a method of `Math` by this name is compiled.
 	is_compiled : Str -> Bool
 	is_compiled = |name|
-		unary_methods.any(|each| each.name == name) or name == "min" or name == "max"
+		unary_methods.any(|each| each.name == name) or ["min", "max", "round"].contains(name)
 
 	## The instructions of `Math.<name>` of `count` numbers, on wasm's stack
-	## in order, leaving the answer, or the refusal's text.
-	instructions : Str, U64 -> Try(List(Wasm.Instruction), Str)
-	instructions = |name, count| {
+	## in order, leaving the answer, or the refusal's text; `scratch` the
+	## first of two `f64` locals free to use.
+	instructions : Str, { count : U64, scratch : U64 } -> Try(List(Wasm.Instruction), Str)
+	instructions = |name, { count, scratch }| {
+		if name == "round" and count == 1 {
+			return Ok(round_instructions(scratch))
+		}
 		infinity = 1.0 / 0.0
 		if name == "min" {
 			return Ok(fold_instructions({ step: F64Min, empty: infinity, count }))
@@ -60,6 +72,30 @@ unary_methods = [
 	{ name: "fround", instructions: [F32DemoteF64, F64PromoteF32] },
 ]
 
+## `Math.round` of the number on top, with the scratch `f64` locals
+## `scratch` (the number) and `scratch + 1` (its floor).
+round_instructions : U64 -> List(Wasm.Instruction)
+round_instructions = |scratch| {
+	number = scratch
+	floor = scratch + 1
+	[
+		LocalTee(number),
+		F64Floor,
+		LocalTee(floor),
+		F64Const(1.0),
+		F64Add,
+		LocalGet(floor),
+		LocalGet(number),
+		LocalGet(floor),
+		F64Sub,
+		F64Const(0.5),
+		F64Ge,
+		Select,
+		LocalGet(number),
+		F64Copysign,
+	]
+}
+
 ## `step` folded over `count` numbers on the stack, or `empty` for none.
 fold_instructions : {
 	step : Wasm.Instruction,
@@ -73,35 +109,42 @@ fold_instructions = |{ step, empty, count }|
 		List.repeat(step, count - 1)
 	}
 
-# `Math.floor` of one number is `f64.floor`.
-expect match Math.instructions("floor", 1) {
+## `Math.floor` of one number is `f64.floor`.
+expect match Math.instructions("floor", { count: 1, scratch: 0 }) {
 	Ok([F64Floor]) => True
 	_ => False
 }
 
-# `Math.min` of three numbers is two `f64.min`s, and `Math.max` of none
-# -Infinity.
-expect match Math.instructions("min", 3) {
+## `Math.min` of three numbers is two `f64.min`s.
+expect match Math.instructions("min", { count: 3, scratch: 0 }) {
 	Ok([F64Min, F64Min]) => True
 	_ => False
 }
 
-expect match Math.instructions("max", 0) {
+## `Math.max` of no numbers is -Infinity.
+expect match Math.instructions("max", { count: 0, scratch: 0 }) {
 	Ok([F64Const(x)]) => x < -1.0e308
 	_ => False
 }
 
-# `Math.fround` is a demotion and a promotion.
-expect match Math.instructions("fround", 1) {
+## `Math.fround` is a demotion and a promotion.
+expect match Math.instructions("fround", { count: 1, scratch: 0 }) {
 	Ok([F32DemoteF64, F64PromoteF32]) => True
 	_ => False
 }
 
-# A method of one number called with two is refused, and so is a method
-# that isn't compiled.
-expect match Math.instructions("ceil", 2) {
+## A method of one number called with two is refused.
+expect match Math.instructions("ceil", { count: 2, scratch: 0 }) {
 	Err(why) => why == "`Math.ceil` of 2 arguments"
 	Ok(_) => False
 }
 
+## A method that isn't compiled is refused; `trunc` is compiled.
 expect !Math.is_compiled("random") and Math.is_compiled("trunc")
+
+## `Math.round` of one number is its floor, one more past a half, and the
+## number's sign.
+expect match (Math.instructions("round", { count: 1, scratch: 4 }), round_instructions(4)) {
+	(Ok([LocalTee(4), F64Floor, ..]), [LocalTee(4), F64Floor, LocalTee(5), ..]) => True
+	_ => False
+}
