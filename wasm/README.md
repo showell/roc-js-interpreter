@@ -139,7 +139,9 @@ supervision.
   the program's classes where js-x86's holds its table, since no method is
   looked up as the program runs; then the class's key; then the fields. A
   class that extends another, a static method, `instanceof` and a
-  constructor that does more than set fields are refused by name.
+  constructor that does more than set fields are refused by name. **An
+  object that never leaves its function is never allocated** (below,
+  "Values").
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
   `List(Wasm.Instruction)`. It lays out the constants and holds eight
@@ -238,6 +240,22 @@ its kind names its site (`?<code>.<place>;`), and each push or store onto
 it, in any function, gives the site its hint, the mark of what was put in;
 the last lowering makes the literal with its hint's mark (numbers when no
 push names it) and holds every push and store to it exactly.
+
+**An object literal js-x86's escape facts prove `Local` is scalar
+replaced** (x86/roc/Escapes.roc's outcomes, read through Facts.roc and
+never derived here): no value it makes leaves the function that made it,
+so its fields are wasm locals, one a field of the field's type, and the
+literal allocates nothing. The facts already give the escape proof; the
+lowering adds which uses it can take with no heap object behind them: a
+literal's fields, `o.k`, `o.k = v`, `+=`, `++` and `--` of a key the
+literal wrote, a plain variable naming the object, and the stack's moves.
+`===` (two names of one object are one only on the heap), a test, a call
+and printing are not among them: a code with one of them on such an object
+is lowered with its objects allocated, as is a code where a literal is made
+again while its last object is still reachable (a site's objects share its
+locals). On the Rocco math race at 40 rounds it took the counted
+instructions from 56,199,176 to 47,954,144 and the memory grown from 1,023
+pages to 511 (Lower.roc's header has the rule).
 
 **A string's `i64` is js-x86's NaN-boxed value** (x86/roc/Boxing.roc): the
 tag 0xFFFA in the top 16 bits and the string's address in the low 48, 32
@@ -364,6 +382,10 @@ and ±0, fround's ties); objects: literals of each kind of field, a key
 written twice, writes, `+=` and `++` of fields, objects through functions
 and `===`, an object of 19 keys whose entries grow past 4, 8 and 16,
 nested objects, and SAT's `push_watch` on a state object of arrays;
+scalar replaced objects (an inlined constructor's in a loop, fields of
+each kind, fields written after the literal across a loop, two literals
+reading each other's fields), and objects kept allocated because their
+identity is asked or because they escape on one branch;
 arrays of objects of one shape, of strings and of booleans (a sieve),
 arrays of arrays (a grid) and of objects holding arrays of objects,
 walked two deep, and an array's header kind from Int32 to Numbers and to

@@ -381,14 +381,17 @@ executable_of = |src| {
 }
 
 ## A program's lowering, its side exits taken often with `flip`
-## (`write_program!`), or why it has none.
+## (`write_program!`), or why it has none. KavaScript's owned appends, each
+## by the place of its `+`, are appended in place (OwnedLowering.roc).
 lowering_of : Source, { flip : Bool } -> Try(Lowering.ProgramLowered, Str)
 lowering_of = |src, { flip }| {
-	program = match Compile.program(read_of(src)?.tree) {
+	read = read_of(src)?
+	program = match Compile.program(read.tree) {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}
-	match Lowering.program_lowering_with(program, { flip: flip }) {
+	owned = read.found.appends.map(|append| append.operator)
+	match Lowering.program_lowering_with(program, { flip, owned }) {
 		Ok(lowered) => Ok(lowered)
 		Err(Refused(why)) => Err("refused: ${why}")
 	}

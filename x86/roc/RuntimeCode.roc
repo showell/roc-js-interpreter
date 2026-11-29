@@ -16,6 +16,7 @@ import Collections
 import Inspect
 import LanguageRoutines
 import ObjectTable
+import OwnedLowering
 import Runtime
 import RuntimeTexts
 import StringMethods
@@ -36,5 +37,6 @@ RuntimeCode :: [].{
 			.concat(Inspect.items)
 			.concat(Collections.items)
 			.concat(Timers.items)
+			.concat(OwnedLowering.routine_items)
 			.concat(RuntimeTexts.text_statements)
 }

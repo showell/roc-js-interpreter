@@ -131,12 +131,15 @@ const HELD = {
   -- Lower.roc's instance_made.
   ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 25,
   -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
-  -- sites), past what the recipe reads as a one-caller function to inline.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 109,
+  -- sites), past what the recipe reads as a one-caller function to inline;
+  -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);
+  -- 109 -> 110 with kava-step3b: OwnedLowering.entry_items, its one caller
+  -- Lowering's entry_items, kept in the module whose rules it holds.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 110,
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   ["kava/find_calls_nested_three_deep/concat_chain"] = 1,
   ["wasm/find_calls_nested_three_deep/concat_chain"] = 73, -- wasm-anyarrays: one routine reads both kinds of items, and a literal's items are stored in a loop
-  ["x86/find_calls_nested_three_deep/concat_chain"] = 184,
+  ["x86/find_calls_nested_three_deep/concat_chain"] = 186, -- kava-step3b: OwnedLowering's two routines, built as the runtime's are
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for
