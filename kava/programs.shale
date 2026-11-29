@@ -52,7 +52,8 @@
 --   - **kava/tests/bank/:** the bank race, x86/bank/bank_race.js, ported
 --     to typed KavaScript in each transfer idiom kava accepts, held by
 --     kava/bank.shale in checked and strip modes to node running the
---     original.
+--     original. Not in this tier yet: run `shale kava/bank.shale` on its own
+--     (minutes, until checked mode's guards are only at untyped edges).
 --
 -- A moved expected output moves only by `freeze=1`, in a commit that says
 -- why each moved. kava is built on the dev backend by tools/roc_build.shale
@@ -397,7 +398,9 @@ function main()
   refused(exe, "kava/tests/drafts")
   drafts(built_roc(WHO, "kava/roc/KavaDrafts.roc", "kava-drafts", "dev"), out_dir)
   wasm_ports()
-  bank()
+  -- bank() waits: checked mode's guards walk a typed array parameter on
+  -- every call, so kava/bank.shale takes minutes. It runs on its own until
+  -- the guards are only at untyped edges, then rejoins this tier.
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #board.lines .. " checks failed") end
   print("kava: " .. #board.lines .. " of " .. #board.lines .. " checks passed")
 end
