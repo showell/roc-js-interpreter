@@ -3,13 +3,14 @@
 //
 //   node canvas/campfire/shots.mjs OUT_DIR 0 2.6 20
 //
-// Each is index.html?t=T at 960 by 600, saved as OUT_DIR/campfire-T.png;
+// Each is index.html at 960 by 600 with its clock set to T and paused
+// (the page has no address parameters), saved as OUT_DIR/campfire-T.png;
 // any exception the page throws is printed and fails the run.
 
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { withBrowser, tab, load, shot } from "../../tools/chromium.mjs";
+import { withBrowser, tab, load, shot, evaluate, sleep } from "../../tools/chromium.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [out, ...times] = process.argv.slice(2);
@@ -22,7 +23,9 @@ let failed = false;
 await withBrowser(async (link) => {
 	for (const t of times) {
 		const page = await tab(link, { width: 960, height: 600 });
-		await load(link, page, pathToFileURL(join(here, "index.html")).href + "?t=" + t);
+		await load(link, page, pathToFileURL(join(here, "index.html")).href);
+		await evaluate(page, "paused = true; clock = " + Number(t) + ";");
+		await sleep(200);
 		const file = join(resolve(out), "campfire-" + t + ".png");
 		await shot(page, file);
 		for (const e of page.thrown) { console.error("thrown at t=" + t + ": " + e); failed = true; }

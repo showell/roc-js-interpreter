@@ -1,4 +1,4 @@
-// refused: type: `n / 2` divides i32s, and its answer is a fraction: write `divTrunc(n, 2)`, or convert both (`toNumber`)
+// refused: type: `n / 2` is number, and `half`'s result is i32: a number may hold a fraction or NaN, so name the rounding: `toI32(Math.floor(n / 2))`, or `divTrunc(a, b)` for a division rounded toward zero
 function half(n: i32): i32 {
   return n / 2;
 }

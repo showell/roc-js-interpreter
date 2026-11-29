@@ -1,5 +1,9 @@
 # wasm/: a WebAssembly target, its first brick
 
+The code here was written by AI coding agents (Claude), with human supervision.
+
+This README is for orientation. Its counts and its census of gaps drift as lanes land, so trust the code and `wasm/programs.shale` over any number here. wasm is becoming the target for typed KavaScript only (kava/LANGUAGE.md, "Targets"), so parts of it describe a path on its way out.
+
 This folder holds the start of a WebAssembly target for the JavaScript
 subset: a writer of the WebAssembly binary format in Roc, a module it
 writes that prints "hello, world", a numeric module it writes that computes

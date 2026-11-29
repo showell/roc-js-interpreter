@@ -83,7 +83,18 @@ KavaCostCheck :: [].{
 
 	## A call the cost table doesn't price: as a fault names it (`` `xs.flatMap` ``),
 	## its line, and what it calls, a method or a function.
-	Unpriced : { text : Str, line : U64, what : [Method, Function] }
+	Unpriced : {
+		text : Str,
+		line : U64,
+		what : [Method, Function],
+	}
+
+	## A declared function, by its name and its body's tokens.
+	FunctionSpan : {
+		name : Str,
+		first : U64,
+		past : U64,
+	}
 
 	## A declared function's cost, as its callers take it.
 	Summary : [
@@ -98,7 +109,7 @@ KavaCostCheck :: [].{
 	## search, not a scan of the whole program; and the declared names.
 	Index : {
 		uses : List(KavaState.Use),
-		sites : List(KavaState.Site),
+		sites : List(KavaState.ChargedSite),
 		bodies : List(KavaState.LoopBody),
 		loops : List(KavaState.Stretch),
 		declared : Set(Str),
@@ -128,7 +139,14 @@ KavaCostCheck :: [].{
 		reaches = KavaCostCheck.function_reaches(reader, calls)
 		judging = {
 			reader: reader,
-			summaries: KavaCostCheck.summaries(reader, { index: index, calls: calls, reaches: reaches }),
+			summaries: KavaCostCheck.summaries(
+				reader,
+				{
+					index: index,
+					calls: calls,
+					reaches: reaches,
+				},
+			),
 			reaches: reaches,
 			index: index,
 		}
@@ -139,13 +157,19 @@ KavaCostCheck :: [].{
 				(Framed(body), Ok(degree)) => {
 					# The tokens between the body's bytes `open` and `close`,
 					# found by a binary search of the tokens, in source order.
-					first_found = KavaCostCheck.first_at(tokens, start_of, body.open)
+					first_found = KavaCostCheck.first_at(
+						tokens,
+						{ key: start_of, target: body.open },
+					)
 					first = if first_found < tokens.len() {
 						first_found
 					} else {
 						0
 					}
-					past_found = KavaCostCheck.first_at(tokens, start_of, body.close)
+					past_found = KavaCostCheck.first_at(
+						tokens,
+						{ key: start_of, target: body.close },
+					)
 					past = if past_found < tokens.len() {
 						past_found
 					} else {
@@ -229,10 +253,18 @@ KavaCostCheck :: [].{
 			$declared = $declared.insert(declared.name)
 		}
 		{
-			uses: reader.uses.sort_with(|one, other| KavaCostCheck.order_of(one.index, other.index)),
-			sites: reader.sites.sort_with(|one, other| KavaCostCheck.order_of(one.index, other.index)),
-			bodies: reader.loop_bodies.sort_with(|one, other| KavaCostCheck.order_of(one.first, other.first)),
-			loops: reader.loops.sort_with(|one, other| KavaCostCheck.order_of(one.first, other.first)),
+			uses: reader.uses.sort_with(
+				|one, other| KavaCostCheck.order_of(one.index, other.index),
+			),
+			sites: reader.sites.sort_with(
+				|one, other| KavaCostCheck.order_of(one.index, other.index),
+			),
+			bodies: reader.loop_bodies.sort_with(
+				|one, other| KavaCostCheck.order_of(one.first, other.first),
+			),
+			loops: reader.loops.sort_with(
+				|one, other| KavaCostCheck.order_of(one.first, other.first),
+			),
 			declared: $declared,
 		}
 	}
@@ -249,8 +281,8 @@ KavaCostCheck :: [].{
 
 	## The position of the first item whose key is `target` or more, in a
 	## list sorted by that key (its length when there is none).
-	first_at : List(item), (item -> U64), U64 -> U64
-	first_at = |items, key, target| {
+	first_at : List(item), { key : item -> U64, target : U64 } -> U64
+	first_at = |items, { key, target }| {
 		var $low = 0
 		var $high = items.len()
 		while $low < $high {
@@ -266,15 +298,15 @@ KavaCostCheck :: [].{
 	}
 
 	## The items of a sorted list whose key is inside a span.
-	within : List(item), (item -> U64), KavaCostCheck.Span -> List(item)
-	within = |items, key, span| {
-		first = KavaCostCheck.first_at(items, key, span.first)
-		past = KavaCostCheck.first_at(items, key, span.past)
+	items_within : List(item), { key : item -> U64, span : KavaCostCheck.Span } -> List(item)
+	items_within = |items, { key, span }| {
+		first = KavaCostCheck.first_at(items, { key, target: span.first })
+		past = KavaCostCheck.first_at(items, { key, target: span.past })
 		items.sublist({ start: first, len: past.minus_saturated(first) })
 	}
 
 	uses_in : KavaCostCheck.Index, KavaCostCheck.Span -> List(KavaState.Use)
-	uses_in = |index, span| KavaCostCheck.within(index.uses, |met| met.index, span)
+	uses_in = |index, span| KavaCostCheck.items_within(index.uses, { key: |met| met.index, span })
 
 	# ---- the points ------------------------------------------------------------
 
@@ -283,7 +315,10 @@ KavaCostCheck :: [].{
 	repeats_in = |judging, span| {
 		reader = judging.reader
 		var $found = []
-		for body in KavaCostCheck.within(judging.index.bodies, |body| body.first, span) {
+		for body in KavaCostCheck.items_within(
+			judging.index.bodies,
+			{ key: |body| body.first, span },
+		) {
 			if body.past <= span.past {
 				trips = if KavaCostCheck.has_counted_trips(judging, body) {
 					0
@@ -298,7 +333,10 @@ KavaCostCheck :: [].{
 				})
 			}
 		}
-		for site in KavaCostCheck.within(judging.index.sites, |site| site.index, span) {
+		for site in KavaCostCheck.items_within(
+			judging.index.sites,
+			{ key: |site| site.index, span },
+		) {
 			match site.kind {
 				Called(method) if KavaCost.callback_methods.contains(method) => {
 					opened = site.index + 1
@@ -322,7 +360,10 @@ KavaCostCheck :: [].{
 	points = |judging, span| {
 		reader = judging.reader
 		var $found = []
-		for body in KavaCostCheck.within(judging.index.bodies, |body| body.first, span) {
+		for body in KavaCostCheck.items_within(
+			judging.index.bodies,
+			{ key: |body| body.first, span },
+		) {
 			if body.past <= span.past {
 				if !KavaCostCheck.has_counted_trips(judging, body) {
 					$found = $found.append({
@@ -333,7 +374,10 @@ KavaCostCheck :: [].{
 				}
 			}
 		}
-		for site in KavaCostCheck.within(judging.index.sites, |site| site.index, span) {
+		for site in KavaCostCheck.items_within(
+			judging.index.sites,
+			{ key: |site| site.index, span },
+		) {
 			if KavaCostCheck.is_within(span, site.index) {
 				point = match site.kind {
 					Called(method) if KavaCostCheck.walks_receiver(method) => {
@@ -544,7 +588,10 @@ KavaCostCheck :: [].{
 	## body, the nearest one starting before it (the loops by their start).
 	keyword_of : KavaCostCheck.Index, KavaState.LoopBody -> U64
 	keyword_of = |index, body| {
-		var $at = KavaCostCheck.first_at(index.loops, |loop| loop.first, body.first)
+		var $at = KavaCostCheck.first_at(
+			index.loops,
+			{ key: |loop| loop.first, target: body.first },
+		)
 		while $at > 0 {
 			$at = $at - 1
 			loop = index.loops.get($at) ?? crash "KavaCostCheck.keyword_of: a loop inside the list"
@@ -747,9 +794,14 @@ KavaCostCheck :: [].{
 		}
 		# Each function is summed after its callees: a function in a cycle
 		# was summed above, and every other one's callees come before it.
-		for declared in KavaCostCheck.callees_first(reader, found.calls) {
+		for declared in KavaCostCheck.callee_first_functions(reader, found.calls) {
 			if !$known.contains(declared.name) {
-				judging = { reader: reader, summaries: $known, reaches: found.reaches, index: found.index }
+				judging = {
+					reader: reader,
+					summaries: $known,
+					reaches: found.reaches,
+					index: found.index,
+				}
 				summary = KavaCostCheck.inferred_summary(
 					judging,
 					{ first: declared.first, past: declared.past },
@@ -762,12 +814,23 @@ KavaCostCheck :: [].{
 
 	## The declared functions, each after the functions it calls (but in a
 	## cycle): the order a walk over the calls from each one finishes them.
-	callees_first : KavaState.State, Dict(Str, List(Str)) -> List({ name : Str, first : U64, past : U64 })
-	callees_first = |reader, calls| {
+	callee_first_functions : KavaState.State,
+	Dict(
+		Str,
+		List(Str),
+	) -> List(KavaCostCheck.FunctionSpan)
+	callee_first_functions = |reader, calls| {
 		var $by_name = Dict.empty()
 		for declared in reader.functions {
 			if !$by_name.contains(declared.name) {
-				$by_name = $by_name.insert(declared.name, { name: declared.name, first: declared.first, past: declared.past })
+				$by_name = $by_name.insert(
+					declared.name,
+					{
+						name: declared.name,
+						first: declared.first,
+						past: declared.past,
+					},
+				)
 			}
 		}
 		by_name = $by_name
@@ -776,7 +839,7 @@ KavaCostCheck :: [].{
 		for declared in reader.functions {
 			var $waiting = [{ name: declared.name, is_finished: False }]
 			while !$waiting.is_empty() {
-				next = $waiting.last() ?? crash "KavaCostCheck.callees_first: a waiting function"
+				next = $waiting.last() ?? crash "KavaCostCheck.callee_first_functions: one waiting"
 				$waiting = $waiting.drop_last(1)
 				if next.is_finished {
 					match by_name.get(next.name) {
@@ -801,13 +864,11 @@ KavaCostCheck :: [].{
 
 	## The names of the declared functions a body calls.
 	callees_of : KavaState.State,
-	KavaCostCheck.Index,
 	{
-		name : Str,
-		first : U64,
-		past : U64,
+		index : KavaCostCheck.Index,
+		declared : KavaCostCheck.FunctionSpan,
 	} -> List(Str)
-	callees_of = |reader, index, declared| {
+	callees_of = |reader, { index, declared }| {
 		span = { first: declared.first, past: declared.past }
 		var $names = []
 		var $met = Set.empty()
@@ -826,7 +887,10 @@ KavaCostCheck :: [].{
 	calls_of = |reader, index| {
 		var $callees = Dict.empty()
 		for declared in reader.functions {
-			$callees = $callees.insert(declared.name, KavaCostCheck.callees_of(reader, index, declared))
+			$callees = $callees.insert(
+				declared.name,
+				KavaCostCheck.callees_of(reader, { index, declared }),
+			)
 		}
 		$callees
 	}
@@ -1241,7 +1305,8 @@ KavaCostCheck :: [].{
 		unknown = if found.within == "" {
 			"${unpriced.text} at line ${line} has no cost in kava's table"
 		} else {
-			"${found.call} calls ${unpriced.text} at line ${line}, which has no cost in kava's table"
+			called = "${found.call} calls ${unpriced.text} at line ${line}"
+			"${called}, which has no cost in kava's table"
 		}
 		fix = "give ${claimed} no cost claim, or call ${named}${inside}"
 		"${unknown}: ${fix} (see kava/README.md's cost table)"
@@ -1274,7 +1339,10 @@ KavaCostCheck :: [].{
 
 	## `push`, O(1) amortized, walks nothing, and `flatMap`, which the table
 	## doesn't name, is no method it prices.
-	expect !KavaCostCheck.walks_receiver("push") and KavaCost.is_costed_method("push") and !KavaCost.is_costed_method("flatMap")
+	expect {
+		is_push_priced = !KavaCostCheck.walks_receiver("push") and KavaCost.is_costed_method("push")
+		is_push_priced and !KavaCost.is_costed_method("flatMap")
+	}
 
 	## A degree is named by its class, and past cubic by its power.
 	expect KavaCostCheck.degree_word(2) == "quadratic" and KavaCostCheck.degree_word(4) == "n^4"

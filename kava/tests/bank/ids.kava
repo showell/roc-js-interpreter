@@ -1,0 +1,107 @@
+// ids.kava: the bank race with accounts by integer id, as values (idiom c,
+// kava/bank.shale): an account is a record of scalars, not a
+// class; a transfer reads its two accounts out by a walk (copies),
+// computes the new records, and writes them back by index. Nothing is
+// shared and nothing is changed in place but the owned array's items.
+
+const TRANSFERS: i64 = 110000000;
+const COUNT: i64 = 500;
+const SEED: i64 = 20261126;
+const MULTIPLIER: i64 = 48271;
+const MODULUS: i64 = 2147483647;
+const MAX_AMOUNT: i64 = 50000;
+const AUDIT_EVERY: i64 = 10000;
+const CHECK_AT: i64 = 100000;
+const CHECKSUM_AT: i64 = 401234543;
+const PRIME: i64 = 1000000007;
+
+class Random {
+  seed: i64 = 0;
+
+  constructor(seed: i64) {
+    this.seed = seed;
+  }
+
+  next(): i64 {
+    this.seed = (this.seed * MULTIPLIER) % MODULUS;
+    return this.seed;
+  }
+}
+
+type Account = { balance: i64, deposits: i64, withdrawals: i64, declined: i64 };
+type Ledger = { total: i64, audits: i64, unbalanced: i64 };
+
+function opening(i: i64): i64 {
+  return 10000 + (i * 7919) % 90000;
+}
+
+function audit(lent accounts: Account[]): i64 {
+  let total: i64 = 0;
+  for (const account of accounts) total += account.balance;
+  return total;
+}
+
+function checksum(lent accounts: Account[]): i64 {
+  let h: i64 = 0;
+  for (const account of accounts) {
+    h = (h * 31 + account.balance) % PRIME;
+    h = (h * 31 + account.deposits) % PRIME;
+    h = (h * 31 + account.withdrawals) % PRIME;
+    h = (h * 31 + account.declined) % PRIME;
+  }
+  return h;
+}
+
+function transfers(own accounts: Account[], inout ledger: Ledger, inout random: Random, from: i64, to: i64): Account[] {
+  let step: i64 = from;
+  while (step < to) {
+    const payer: i64 = random.next() % COUNT;
+    const payee: i64 = random.next() % COUNT;
+    const amount: i64 = random.next() % MAX_AMOUNT + 1;
+    if (payer !== payee) {
+      // Copies of the two accounts, by one walk: an item read
+      // `accounts[k]` isn't proved yet, and a helper would take `lent
+      // accounts`, whose checked view is too slow to call per transfer.
+      let payerAccount: Account = { balance: 0, deposits: 0, withdrawals: 0, declined: 0 };
+      let payeeAccount: Account = { balance: 0, deposits: 0, withdrawals: 0, declined: 0 };
+      let k: i64 = 0;
+      for (const a of accounts) {
+        if (k === payer) payerAccount = { balance: a.balance, deposits: a.deposits, withdrawals: a.withdrawals, declined: a.declined };
+        if (k === payee) payeeAccount = { balance: a.balance, deposits: a.deposits, withdrawals: a.withdrawals, declined: a.declined };
+        k++;
+      }
+      if (amount > payerAccount.balance) {
+        accounts[payer] = { balance: payerAccount.balance, deposits: payerAccount.deposits, withdrawals: payerAccount.withdrawals, declined: payerAccount.declined + 1 };
+      } else {
+        accounts[payer] = { balance: payerAccount.balance - amount, deposits: payerAccount.deposits, withdrawals: payerAccount.withdrawals + 1, declined: payerAccount.declined };
+        accounts[payee] = { balance: payeeAccount.balance + amount, deposits: payeeAccount.deposits + 1, withdrawals: payeeAccount.withdrawals, declined: payeeAccount.declined };
+      }
+    }
+    step = step + 1;
+    if (step % AUDIT_EVERY === 0) {
+      ledger.audits += 1;
+      if (audit(lent accounts) !== ledger.total) ledger.unbalanced += 1;
+    }
+  }
+  return accounts;
+}
+
+function race() {
+  own let accounts: Account[] = [];
+  let i: i64 = 0;
+  while (i < COUNT) {
+    accounts.push({ balance: opening(i), deposits: 0, withdrawals: 0, declined: 0 });
+    i = i + 1;
+  }
+  own let ledger: Ledger = { total: audit(lent accounts), audits: 0, unbalanced: 0 };
+  own let random: Random = new Random(SEED);
+  accounts = transfers(own accounts, inout ledger, inout random, 0, CHECK_AT);
+  const early: i64 = checksum(lent accounts);
+  accounts = transfers(own accounts, inout ledger, inout random, CHECK_AT, TRANSFERS);
+
+  console.log(early === CHECKSUM_AT ? "checksum after " + CHECK_AT + " transfers " + early + ", as expected" : "checksum after " + CHECK_AT + " transfers " + early + ", not " + CHECKSUM_AT);
+  console.log("audits " + ledger.audits + ", unbalanced " + ledger.unbalanced);
+  console.log("made " + TRANSFERS + " transfers, final checksum " + checksum(lent accounts));
+}
+
+race();

@@ -1,0 +1,32 @@
+# The quadratic ledger
+
+The code here was written by AI coding agents (Claude), with human supervision.
+
+Every slowdown found in this repository's own Roc code that grows faster than it should, with its class, where it was, and what became of it. The compile-scaling tier (`shale check.shale scaling=1`, described in kava/README.md, "The compiler's own cost") finds most of them, and `tools/consumed_read.shale` keeps one class at zero.
+
+The ledger is history, kept so that a pattern across findings stays visible. Line numbers and counts in it were true when each entry was written, and will drift.
+
+## The classes
+
+- **A, a Roc cliff.** The compiler or its runtime copies a value where nothing should share it. None found so far.
+- **B, use after consume.** Roc behaves as specified, but the code looks innocent: a record is read after it was passed to a call that consumed it, so the old record stays alive, its list field is shared, and every append copies the list. Dev builds show it and `--opt=speed` builds often don't, so it is measured on dev builds.
+- **C, our own algorithm.** Plain quadratic code, such as a linear search inside a loop, with nothing to do with Roc.
+
+## The entries
+
+| # | Where | Class | What happened |
+|---|---|---|---|
+| 1 | kava/roc/KavaTokens.roc, `spanned_tokens_of` | B | read `$scan.tokens.len()` after `Lexer.scan_one` took `$scan`; fixed by reading the length first (571fad9) |
+| 2 | js/roc/Lexer.roc, `scan_punct` and `scan_close_brace` | B | built `{ ..made, at: scanner.at + ... }` after `made = with_token(scanner, ...)`; fixed by binding `scanner.at` first (f554d21). 1,600 lines of kava input went from 8.2 s to 0.48 s. The minimal shape is `step = \|s\| { ..set_items(s, 7), at: s.at + 1 }` |
+| 3 | kava/roc/KavaTyping.roc, `bound`, `value_given`, `binding_of`, `signature_at` | C | scanned a list of every variable on each lookup, on every round of the fixed point; fixed with Dicts (typing-scans lane) |
+| 4 | kava/roc/KavaOwnership.roc, `join` | C | compares every pair of entries across two branches; read from the code, not measured, not fixed |
+| 5 | kava/roc/KavaReader.roc, four sites | B | read `reader.at` or `ended.at` after `with_edits` or `with_loop_body` took the record; found by `tools/consumed_read.shale`, fixed (b7a55a9) |
+| 6 | kava/roc/KavaCostCheck.roc, `function_reaches` | C | rebuilt for every claimed function, each a fixed point with list searches, near n^5 on a chain of calls; fixed by building it once into a Dict of Sets (2710b52). The `cost_chain` kernel went from 11.35 G instructions at n = 32 to 1.24 G |
+| 7 | x86/roc/Lowering.roc `$fused`, wasm/roc/Lower.roc `$texts` | C | lists searched once per instruction or per text; fixed with Sets beside them (ad86c29, bb9f086) |
+| 8 | kava/roc/KavaCostCheck.roc, per-claim scans | C | `find_first_index` from the token list's start for each claim, and list lookups in the summaries; fixed with sorted indexes and binary search (cost-claims lane) |
+| 9 | kava/roc/KavaTyping.roc, `binary` | C | built an operator's text eagerly at every operator, cubic on a long chain since each level copies a growing string; fixed by building it only for a refusal (typing-scans lane) |
+| 10 | checked mode's trap messages | C | each overflow trap's message quoted the source of its whole operation, so a long expression's output grew quadratically; `kava/tests/compile/long_expression.kava` holds it as known until a trap names only its operator |
+
+## The lint
+
+`tools/consumed_read.shale` finds class B by its shape: a record read after a call that took it, where the callee's name says it returns an updated record (`with_`, `set_`, `push`, `add`, `append`, `insert`, `scan`, `step`). It is held at zero in the gate, with three plants, the old forms of entries 1 and 2 and the minimal shape, each caught on every run.

@@ -5,13 +5,10 @@
 var canvas = document.getElementById("scene");
 var g = canvas.getContext("2d");
 var info = document.getElementById("info");
-// `?t=12.5` in the address starts the clock there, paused, for a still.
-var asked = parseFloat(new URLSearchParams(location.search).get("t"));
-var paused = isFinite(asked);
-// `?raster=1` fills the polygons with raster.js into a pixel buffer and
-// blits it, instead of the canvas's own paths.
-var by_raster = new URLSearchParams(location.search).get("raster") === "1";
-var clock = isFinite(asked) ? asked : 0;
+// The page has no hidden options: no address parameters, one way to pause.
+// shots.mjs sets `clock` and `paused` from outside to take a still.
+var paused = false;
+var clock = 0;
 var last = null;
 var average_ms = 0;
 
@@ -43,24 +40,14 @@ function paint(polys) {
 	g.globalAlpha = 1;
 }
 
-// The blit: raster.js fills an ImageData's own bytes, from opaque black.
-function paint_raster(polys) {
-	var image = g.createImageData(canvas.width, canvas.height);
-	var px = image.data;
-	for (var i = 3; i < px.length; i += 4) px[i] = 255;
-	raster(polys, canvas.width, canvas.height, px);
-	g.putImageData(image, 0, 0);
-}
-
 function tick(now) {
 	if (last !== null && !paused) clock += Math.min(0.1, (now - last) / 1000);
 	last = now;
 	var started = performance.now();
 	var polys = frame(clock, canvas.width, canvas.height);
-	if (by_raster) paint_raster(polys);
-	else paint(polys);
+	paint(polys);
 	average_ms = 0.9 * average_ms + 0.1 * (performance.now() - started);
-	info.textContent = polys.length + " polygons, " + average_ms.toFixed(1) + " ms a frame, t " + clock.toFixed(1) + " s" + (paused ? " (paused)" : "") + (by_raster ? ", raster.js" : "");
+	info.textContent = polys.length + " polygons, " + average_ms.toFixed(1) + " ms a frame, t " + clock.toFixed(1) + " s" + (paused ? " (paused)" : "");
 	requestAnimationFrame(tick);
 }
 

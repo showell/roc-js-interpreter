@@ -773,7 +773,7 @@ KavaReader :: [].{
 	}
 
 	## The reader with the place here recorded when counted mode charges it
-	## (KavaState.Site): in ordinary code, a method's call (`.m(`), or a
+	## (KavaState.ChargedSite): in ordinary code, a method's call (`.m(`), or a
 	## string grown by name, `s += e` where a statement starts, or the second
 	## `s` of `s = s + e`.
 	with_site : KavaState.State -> KavaState.State
@@ -1609,7 +1609,7 @@ KavaReader :: [].{
 	}
 
 	## A function's parts that make its contract, read apart.
-	Signature : {
+	ContractParts : {
 		parameters : List(KavaChecks.Parameter),
 		result : KavaReader.ResultType,
 		invariants : List(KavaChecks.Clause),
@@ -1617,7 +1617,7 @@ KavaReader :: [].{
 
 	ResultType : [Typed(KavaTypes.Shape, Str, U64), Untyped]
 
-	contract_of : KavaReader.Clauses, KavaReader.Signature -> KavaChecks.Contract
+	contract_of : KavaReader.Clauses, KavaReader.ContractParts -> KavaChecks.Contract
 	contract_of = |clauses, signature| {
 		parameters: signature.parameters,
 		result: signature.result,

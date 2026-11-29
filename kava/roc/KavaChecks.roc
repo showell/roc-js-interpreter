@@ -66,13 +66,6 @@ KavaChecks :: [].{
 		line : U64,
 	}
 
-	## A failure's message: what failed, then the file and the line.
-	message : KavaChecks.Failure -> Str
-	message = |failure| {
-		place = "${failure.file}, line ${failure.line.to_str()}"
-		"kava: ${failure.what} failed (${place})"
-	}
-
 	## A text as a JavaScript string literal, in double quotes.
 	string_literal : Str -> Str
 	string_literal = |text| {
@@ -90,10 +83,11 @@ KavaChecks :: [].{
 	}
 
 	## The statement that fails with the failure's message unless `test`
-	## holds.
+	## holds: what failed, then the file and the line.
 	guard : Str, KavaChecks.Failure -> Str
 	guard = |test, failure| {
-		said = KavaChecks.string_literal(KavaChecks.message(failure))
+		place = "${failure.file}, line ${failure.line.to_str()}"
+		said = KavaChecks.string_literal("kava: ${failure.what} failed (${place})")
 		"if (!(${test})) $kava_fail(${said});"
 	}
 
