@@ -1,0 +1,200 @@
+-- budget: steps=400000000 arena_bytes=1500000000
+-- **A RECORD READ AFTER A CALL TOOK IT, HELD AT ZERO** over every .roc file
+-- git tracks. From the repository's root:
+--
+--   shale tools/consumed_read.shale
+--
+-- Reading a record after passing it to a function that returns an updated
+-- copy keeps the old record alive, so the list in it is shared at the
+-- callee's append and copied every time: a quadratic in dev builds that
+-- --opt=speed hides. Two were found and fixed this way (js/roc/Lexer.roc in
+-- f554d21, kava/roc/KavaTokens.roc in 571fad9). This finds their two shapes:
+--
+--   one_line  `{ ..f(x, ...), at: x.at + 1 }`: the record update's base is
+--             a call on x, and the same record expression reads `x.` after
+--             the call's parentheses close;
+--   two_line  `y = f(..., x, ...)`, x a plain name passed as an argument,
+--             then a read `x.` later in the same block (lines indented at
+--             least as deep), before x is bound again.
+--
+-- two_line is narrowed, precision over recall, since the count is held at
+-- zero: the callee's last name part must say it returns an updated record
+-- (it starts `with_`, `set_`, `push`, `add`, `append`, `insert`, `scan` or
+-- `step`; `List.len(xs)` then `xs.first()` is no finding), and x must be
+-- the call's first argument, or any argument that is a `var` (`$x`, a
+-- loop's state). A method call on a value (`xs.append(v)`, a list's own
+-- step) is left out, a lambda's definition (`f = |x| ...`) starts no block,
+-- and a name nested in an inner call's arguments is not x.
+--
+-- Each run first holds the plants (the two fixed lines as they were) to a
+-- finding each, so a rule that stops matching fails here as surely as a new
+-- finding does. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
+
+const NAME = "\\$?[a-z][a-z0-9_]*"
+const UPDATER_RE = "^(?:with_|set_|push|add|append|insert|scan|step)"
+
+-- The plants: each the old shape, which must give one finding.
+const PLANTS = {
+  {name = "Lexer.roc before f554d21", text = "\t\t\t\tmade = Lexer.with_token(scanner, Punct(punctuator), scanner.at)\n\t\t\t\topened = made.depth\n\t\t\t\tOk({\n\t\t\t\t\t..made,\n\t\t\t\t\tat: scanner.at + punctuator.count_utf8_bytes(),\n\t\t\t\t})\n"},
+  {name = "KavaTokens.roc before 571fad9", text = "\t\twhile $scan.at < src.len() {\n\t\t\tstepped = Lexer.scan_one(src, $scan)?\n\t\t\tif stepped.tokens.len() > $scan.tokens.len() {\n\t\t\t\tx = 1\n\t\t\t}\n\t\t\t$scan = stepped\n\t\t}\n"},
+  {name = "the one-line shape", text = "step = |s| { ..set_items(s, 7), at: s.at + 1 }\n"},
+}
+
+function indent_of(l)
+  return #re_find(l, "^[ \t]*").text
+end
+
+-- A name as a regular expression: `$` escaped.
+function name_re(x)
+  if starts_with(x, "$") then return "\\" .. x end
+  return x
+end
+
+-- Whether `text` reads `x.` with nothing of a longer name before it.
+function reads(text, x)
+  return re_find(" " .. text, "[^A-Za-z0-9_$.]" .. name_re(x) .. "\\.[a-z]") ~= nil
+end
+
+-- The index in `s` of the parenthesis that closes the one at `open`, or #s.
+function closing(s, open)
+  local depth = 0
+  for i = open, #s do
+    local c = sub(s, i, i)
+    if c == "(" then depth = depth + 1 end
+    if c == ")" then
+      depth = depth - 1
+      if depth == 0 then return i end
+    end
+  end
+  return #s
+end
+
+-- The top-level arguments of the call whose parenthesis opens at `open`,
+-- each trimmed.
+function top_args(s, open)
+  local args = {}
+  local depth = 0
+  local from = open + 1
+  for i = open, #s do
+    local c = sub(s, i, i)
+    if c == "(" or c == "{" or c == "[" then depth = depth + 1 end
+    if c == ")" or c == "}" or c == "]" then
+      depth = depth - 1
+      if depth == 0 then
+        push(args, trim(sub(s, from, i - 1)))
+        return args
+      end
+    end
+    if c == "," and depth == 1 then
+      push(args, trim(sub(s, from, i - 1)))
+      from = i + 1
+    end
+  end
+  return args
+end
+
+-- The names an updater call in `rhs` takes: its first argument when that
+-- is a plain name, and any argument that is a `var` (`$x`), the state a
+-- loop threads. A method call on a value is left out.
+function updater_args(rhs)
+  local found = {}
+  for m in re_find_all(rhs, "([A-Za-z_$][A-Za-z0-9_.]*)\\(") do
+    local parts = split(m.groups[1], ".")
+    local callee = parts[#parts]
+    if re_find(callee, UPDATER_RE) ~= nil then
+      -- A method call on a value (`xs.append(v)`) is a list's or a map's
+      -- own step, never the record shape: left out.
+      local method = #parts > 1 and re_match(parts[1], "^" .. NAME .. "$")
+      local open = find(rhs, m.groups[1] .. "(") + #m.groups[1]
+      local args = top_args(rhs, open)
+      for k = 1, #args do
+        local a = args[k]
+        if not method and re_match(a, "^" .. NAME .. "$") and (k == 1 or starts_with(a, "$")) then push(found, a) end
+      end
+    end
+  end
+  return found
+end
+
+function findings_of(path, text)
+  local out = {}
+  local ls = lines(text)
+  for i = 1, #ls do
+    local l = ls[i]
+    -- one_line: from the `{ ..f(x` to the record's close.
+    local a = re_find(l, "\\{ *\\.\\.([A-Za-z_][A-Za-z0-9_.]*)\\( *(" .. NAME .. ") *[,)]")
+    if a ~= nil then
+      local x = a.groups[2]
+      local start = find(l, a.text)
+      local rest = sub(l, start)
+      local j = i
+      local depth = 0
+      local body = ""
+      while j <= #ls and j < i + 40 do
+        local chunk = (j == i) and rest or ls[j]
+        body = body .. chunk .. "\n"
+        depth = depth + #split(chunk, "{") - #split(chunk, "}")
+        if depth <= 0 then break end
+        j = j + 1
+      end
+      local open = find(body, "(")
+      local after = sub(body, closing(body, open) + 1)
+      if reads(after, x) then push(out, path .. ":" .. i .. ": one_line: `" .. trim(l) .. "` reads " .. x .. " after " .. a.groups[1] .. " took it") end
+    end
+    -- two_line.
+    local b = re_find(l, "^([ \t]*)(" .. NAME .. ") = (.*)$")
+    -- A lambda's body (`f = |x| ...`) is not followed by more of its block.
+    if b ~= nil and not starts_with(b.groups[3], "|") then
+      local y = b.groups[2]
+      local depth = #b.groups[1]
+      for x in updater_args(b.groups[3]) do
+        if x ~= y then
+          local j = i + 1
+          local done = false
+          while j <= #ls and not done do
+            local t = ls[j]
+            if trim(t) ~= "" then
+              if indent_of(t) < depth then
+                done = true
+              elseif re_find(t, "^[ \t]*" .. name_re(x) .. " = ") ~= nil then
+                done = true
+              elseif reads(t, x) then
+                push(out, path .. ":" .. j .. ": two_line: reads " .. x .. " after line " .. i .. ", `" .. trim(l) .. "`, took it")
+                done = true
+              end
+            end
+            j = j + 1
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+function main()
+  local wrong = {}
+  for p in PLANTS do
+    local n = #findings_of("plant", p.text)
+    if n ~= 1 then push(wrong, "the plant " .. p.name .. " gave " .. n .. " findings, not 1") end
+  end
+  local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
+  local files = 0
+  local found = {}
+  for f in lines(trim(r.out)) do
+    if f ~= "" then
+      files = files + 1
+      for x in findings_of(f, read(f)) do push(found, x) end
+    end
+  end
+  for x in found do print(x) end
+  if #found > 0 then push(wrong, #found .. " findings, held at 0") end
+  if #wrong > 0 then
+    print("FAIL  consumed_read on " .. files .. " files: " .. join(wrong, "; "))
+    fail("consumed_read: " .. join(wrong, "; "))
+  end
+  print("PASS  consumed_read on " .. files .. " files: " .. #PLANTS .. " plants caught, all at zero")
+  return nil
+end
+
+main()
