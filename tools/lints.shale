@@ -105,13 +105,13 @@ const HELD = {
   -- default platform calls and the recipe doesn't know of (x86's below).
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
   -- x86/roc/Hello.roc's, x86/race/fibonacci_race.roc's,
-  -- x86/bank/bank_race.roc's, x86/fourteen/fourteen.roc's and
-  -- x86/rocco/rocco.roc's `main!`, and
+  -- x86/bank/bank_race.roc's, x86/fourteen/fourteen.roc's,
+  -- x86/rocco/rocco.roc's and x86/textrace/textrace.roc's `main!`, and
   -- the thirteen kernels' in x86/kernels/ (four fewer since the SAT
   -- kernels' Roc twins went with them: their stand-ins have none), which Roc's default platform calls and the recipe doesn't know of: the finding
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 18,
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 19,
   -- wasm/roc/Hello.roc's and wasm/roc/FibonacciRemainder.roc's `main!`, the same
   -- finding as x86's (wasm/roc/WasmStructure.roc has an `app` header, whose
   -- entry the recipe knows).

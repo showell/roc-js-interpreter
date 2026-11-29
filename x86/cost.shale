@@ -119,6 +119,7 @@ function races(names)
     fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", value = "300"},
     bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
     rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
+    textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
   }
   local out = {}
   for name in split(names, ",") do
@@ -127,7 +128,7 @@ function races(names)
       local file = basename(name)
       push(out, {name = sub(file, 1, #file - 3), size = "", text = read(name)})
     else
-      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco or a .js file's path") end
+      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or a .js file's path") end
       local f = fixed[name]
       push(out, {name = name, size = f.value, text = set_const(read(f.path), f.line, f.value)})
     end
