@@ -40,6 +40,7 @@ Each contestant's run also reports its CPU time and its peak memory beside its w
 | bank | 2,000,000 transfers | to be measured | 110,000,000 transfers | the runtime's share, where the Map's hashing is |
 | fourteen | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=fourteen`) |
 | big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
+| text | 20 rounds | to be measured (medium 150 until then) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
 The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for fourteen, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 
@@ -53,6 +54,9 @@ Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 comp
 | bank | 927, 999, 992 ms | 992 ms | 1,500 ms |
 | fourteen | 428, 373, 444 ms | 428 ms | 650 ms |
 | big daddy | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
+| text | 8,555, 8,107, 7,251 ms | 8,107 ms | 12,000 ms |
+
+The text race's were measured on 2026-11-29 at 00:16, under one slot at a load of 1.35. Its compile is the slowest of any race but big daddy's for a 390-line program; why is not yet known (x86/textrace/README.md).
 
 A new race comes with its own measured budget; without one, rung 1 stops naming it.
 
