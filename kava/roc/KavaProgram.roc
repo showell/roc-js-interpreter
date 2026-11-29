@@ -70,7 +70,7 @@ KavaProgram :: [].{
 			KavaRules.enforced_only(reader)?
 			KavaTyping.found_in(reader, judged.tree)?
 		} else {
-			{ traps: [] }
+			{ traps: [], declared_fields: [] }
 		}
 		Ok({
 			reader: reader,

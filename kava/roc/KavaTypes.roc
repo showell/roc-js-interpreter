@@ -213,17 +213,6 @@ KavaTypes :: [].{
 		Ok({ shape: Record($fields), next: $at + 1 })
 	}
 
-	## Whether the type is one the typing pass (KavaTyping) proves: a number,
-	## a string, a boolean, a bigint, or an array or a record of such types.
-	## A class's stays refused until its rules are built.
-	is_proved : KavaTypes.Shape -> Bool
-	is_proved = |shape| match shape {
-		Items(inner) => KavaTypes.is_proved(inner)
-		Record(fields) => fields.all(|(_, field)| KavaTypes.is_proved(field))
-		Instance(_) => False
-		_ => True
-	}
-
 	## The JavaScript that is true when `subject` holds a value of the type,
 	## `depth` naming an array's items apart from those of an array around
 	## it. The `$kava_is_*` functions are the checked build's own

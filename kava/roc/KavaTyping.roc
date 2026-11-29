@@ -33,6 +33,7 @@ import js.Ast
 import js.Lexer
 import Edits
 import KavaChecks
+import KavaClasses
 import KavaState
 import KavaTypes
 
@@ -97,6 +98,7 @@ KavaTyping :: [].{
 				signature : KavaTyping.FunctionTypes,
 			},
 		),
+		classes : List(KavaClasses.Class),
 	}
 
 	Phase : [Optimistic, Strict, Judging]
@@ -112,18 +114,22 @@ KavaTyping :: [].{
 		faults : List(Lexer.Fault),
 		traps : List(KavaTyping.Trap),
 		here : Ast.Where,
+		# The class whose table or constructor is being walked, whose
+		# functions are its methods, not values; "" outside one.
+		in_class : Str,
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
 
-	## What the pass found: each trap's place.
-	Proved : { traps : List(KavaTyping.Trap) }
+	## What the pass found: each trap's place, and each declared field's,
+	## whose value the tree doesn't hold.
+	Proved : { traps : List(KavaTyping.Trap), declared_fields : List(Ast.Where) }
 
 	reserved : List(Str)
 	reserved = ["toI32", "toI64", "toNumber", "divTrunc"]
 
-	## The type as the pass proves it: a scalar, or an array or a record of
-	## proved types; a class's (for now) unproved.
+	## The type as the pass proves it: a scalar, a class, or an array or a
+	## record of proved types.
 	scalar_of : KavaTypes.Shape -> [Typed(KavaTypes.Shape), Untyped]
 	scalar_of = |shape| match shape {
 		Items(inner) =>
@@ -145,7 +151,6 @@ KavaTyping :: [].{
 			}
 			Typed(Record($proved))
 		}
-		Instance(_) => Untyped
 		_ => Typed(shape)
 	}
 
@@ -188,7 +193,7 @@ KavaTyping :: [].{
 	found_in = |reader, tree| {
 		for met in reader.uses {
 			if met.role == Bound and KavaTyping.reserved.contains(met.name) {
-				forbidden = "a program may not declare it"
+				forbidden = "a program may not declare it: rename it"
 				return Err({
 					why: "type: `${met.name}` is kava's own conversion: ${forbidden}",
 					line: met.line,
@@ -197,8 +202,10 @@ KavaTyping :: [].{
 			}
 		}
 		uses_conversion = reader.uses.any(|met| KavaTyping.reserved.contains(met.name))
-		if reader.typed_names.is_empty() and reader.signatures.is_empty() and !uses_conversion {
-			return Ok({ traps: [] })
+		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
+		is_untyped = !has_types and reader.typed_fields.is_empty()
+		if is_untyped and !uses_conversion {
+			return Ok({ traps: [], declared_fields: [] })
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -246,12 +253,177 @@ KavaTyping :: [].{
 				},
 			),
 		}
-		optimistic = KavaTyping.settled_entries(tree, { facts, previous: [], mode: Optimistic })?
-		strict = KavaTyping.settled_entries(tree, { facts, previous: optimistic, mode: Strict })?
-		judged = KavaTyping.sweep_through(tree, { facts, previous: strict, mode: Judging })
+		classes = KavaTyping.classes_checked(reader, { tree, facts })?
+		typed_facts = { names: facts.names, signatures: facts.signatures, classes }
+		optimistic = KavaTyping.settled_entries(
+			tree,
+			{ facts: typed_facts, previous: [], mode: Optimistic },
+		)?
+		strict = KavaTyping.settled_entries(
+			tree,
+			{
+				facts: typed_facts,
+				previous: optimistic,
+				mode: Strict,
+			},
+		)?
+		judged = KavaTyping.sweep_through(
+			tree,
+			{
+				facts: typed_facts,
+				previous: strict,
+				mode: Judging,
+			},
+		)
 		match judged.faults.first() {
 			Ok(fault) => Err(fault)
-			Err(ListWasEmpty) => Ok({ traps: judged.traps })
+			Err(ListWasEmpty) => {
+				declared_fields = reader.typed_fields.map(|field| placed(field.index))
+				Ok({ traps: judged.traps, declared_fields })
+			}
+		}
+	}
+
+	## The program's classes, each type naming one checked to name a class
+	## the program declares, and each declared field's value checked to be
+	## a literal of its type.
+	classes_checked : KavaState.State,
+	{
+		tree : Ast.Program,
+		facts : {
+			names : List(
+				{
+					line : U64,
+					column : U64,
+					scalar : KavaTypes.Shape,
+				},
+			),
+			signatures : List(
+				{
+					line : U64,
+					column : U64,
+					signature : KavaTyping.FunctionTypes,
+				},
+			),
+		},
+	} -> Try(List(KavaClasses.Class), Lexer.Fault)
+	classes_checked = |reader, { tree, facts }| {
+		fields = reader.typed_fields.map(
+			|field| {
+				class_name: field.class_name,
+				name: KavaState.one_line(reader, { first: field.index, past: field.index + 1 }),
+				shape: field.shape,
+			},
+		)
+		var $shapes = facts.names.map(|fact| fact.scalar)
+		for fact in facts.signatures {
+			for parameter in fact.signature.parameters {
+				match parameter.scalar {
+					Typed(shape) => {
+						$shapes = $shapes.append(shape)
+					}
+					Untyped => {}
+				}
+			}
+			match fact.signature.result {
+				Typed(shape) => {
+					$shapes = $shapes.append(shape)
+				}
+				Untyped => {}
+			}
+		}
+		$shapes = List.concat($shapes, fields.map(|field| field.shape))
+		var $mentioned = []
+		for shape in $shapes {
+			$mentioned = List.concat($mentioned, KavaTyping.classes_named(shape))
+		}
+		signed = facts.signatures.map(|fact| { line: fact.line, column: fact.column })
+		classes = KavaClasses.classes_of(tree, { fields, mentioned: $mentioned, signed })
+		for class_name in $mentioned {
+			if KavaClasses.class_named(classes, class_name) == Err(NotFound) {
+				return Err({
+					why: Str.concat(
+						"type: `${class_name}` names no class of this program: ",
+						"declare `class ${class_name}`, or name a class it declares",
+					),
+					line: 0,
+					column: 0,
+				})
+			}
+		}
+		for field in reader.typed_fields {
+			KavaTyping.field_value_checked(reader, field)?
+		}
+		Ok(classes)
+	}
+
+	## Each class a type names, inside arrays and records too.
+	classes_named : KavaTypes.Shape -> List(Str)
+	classes_named = |shape| match shape {
+		Instance(class_name) => [class_name]
+		Items(inner) => KavaTyping.classes_named(inner)
+		Record(fields) => {
+			var $named = []
+			for (_, field) in fields {
+				$named = List.concat($named, KavaTyping.classes_named(field))
+			}
+			$named
+		}
+		_ => []
+	}
+
+	## A declared field's value: a literal of its type, since the tree the
+	## rules judge doesn't hold it.
+	field_value_checked : KavaState.State,
+	{
+		class_name : Str,
+		index : U64,
+		shape : KavaTypes.Shape,
+		initializer : KavaState.Stretch,
+	} -> Try({}, Lexer.Fault)
+	field_value_checked = |reader, field| {
+		here = KavaState.token_at(reader, field.index)
+		name = KavaState.one_line(reader, { first: field.index, past: field.index + 1 })
+		declared = "${name}: ${KavaTyping.name_of(field.shape)}"
+		refused = |why| Err({
+			why: "type: ${why}",
+			line: here.line,
+			column: here.column,
+		})
+		if field.initializer.first == field.initializer.past {
+			owned = "`${field.class_name}`'s field `${name}`"
+			return refused("${owned} has no value: write `${declared} = <a literal>;`")
+		}
+		first = KavaState.token_at(reader, field.initializer.first).kind
+		count = field.initializer.past - field.initializer.first
+		second = KavaState.token_at(reader, field.initializer.first + 1).kind
+		is_whole = |value| value.div_trunc_by(1.0) == value
+		fits = match (field.shape, first) {
+			(Number, Number(_)) => count == 1
+			(Number, Punct("-")) => count == 2
+			(Whole32, Number(value)) => count == 1 and is_whole(value) and value <= 2147483647.0
+			(Whole32, Punct("-")) => count == 2
+			(
+				Whole64,
+				Number(value),
+			) => count == 1 and is_whole(value) and value <= 9007199254740991.0
+			(Whole64, Punct("-")) => count == 2
+			(Text, Text(_)) => count == 1
+			(Text, TemplateWhole(_)) => count == 1
+			(Boolean, Name("true")) => count == 1
+			(Boolean, Name("false")) => count == 1
+			(Items(_), Punct("[")) => count == 2 and second == Punct("]")
+			_ => False
+		}
+		if fits {
+			Ok({})
+		} else {
+			value_text = KavaState.one_line(reader, field.initializer)
+			owned = "`${field.class_name}`'s field `${name}` is given `${value_text}`"
+			rule = "a declared field's value is a literal of its type"
+			set_it = "set `this.${name} = ${value_text}` in the constructor"
+			fix = "write `${declared} = <a literal>;` and ${set_it}"
+			refused("${owned}, and ${rule}: ${fix}")
 		}
 	}
 
@@ -298,6 +470,7 @@ KavaTyping :: [].{
 			faults: [],
 			traps: [],
 			here: { line: 1, column: 1 },
+			in_class: "",
 		}
 		KavaTyping.block(walk, tree)
 	}
@@ -444,20 +617,82 @@ KavaTyping :: [].{
 	fit_why = |known, { text, place, scalar }| {
 		wanted = "${place} is ${KavaTyping.name_of(scalar)}"
 		unset = "it is never given a value"
+		fix = KavaTyping.fix_for(known, { text, place, scalar })
+		mismatch = |found| "`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}: ${fix}"
 		match known {
 			Declared(found) if found == scalar => Ok({})
 			Plain(found) if found == scalar and !KavaTyping.is_changeable(found) => Ok({})
-			Declared(found) => Err("`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}")
-			Plain(found) => Err("`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}")
-			Literal => Err("`${text}` is a number, and ${wanted}")
-			Unassigned => Err("`${text}` has no known type (${unset}), and ${wanted}")
+			Declared(found) => Err(mismatch(found))
+			Plain(found) => Err(mismatch(found))
+			Literal => Err("`${text}` is a number, and ${wanted}: ${fix}")
+			Unassigned => Err("`${text}` has no known type (${unset}), and ${wanted}: ${fix}")
 			Unknown({ subject, why }) => {
 				said = if subject == "" or subject == text {
 					"it ${why}"
 				} else {
 					"`${subject}` ${why}"
 				}
-				Err("`${text}` has no known type (${said}), and ${wanted}")
+				Err("`${text}` has no known type (${said}), and ${wanted}: ${fix}")
+			}
+		}
+	}
+
+	## The fix of a value that doesn't fit its typed place, as an agent
+	## porting the program would make it: a conversion between number types,
+	## the annotation that gives an unknown value its type at its source, or
+	## the place typed as what reaches it.
+	fix_for : KavaTyping.Known,
+	{
+		text : Str,
+		place : Str,
+		scalar : KavaTypes.Shape,
+	} -> Str
+	fix_for = |known, { text, place, scalar }| {
+		target = KavaTyping.name_of(scalar)
+		convert = match scalar {
+			Number => "toNumber"
+			Whole32 => "toI32"
+			Whole64 => "toI64"
+			_ => ""
+		}
+		converted = "convert it: `${convert}(${text})`"
+		match known {
+			Declared(found) if convert != "" and KavaTyping.is_numeric(found) => converted
+			Plain(found) if convert != "" and KavaTyping.is_numeric(found) => converted
+			Declared(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
+			Plain(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
+			Literal => "type ${place} as `number`"
+			Unassigned => Str.concat(
+				"give `${text}` a ${target} where it is ",
+				"declared: `let ${text}: ${target} = ...`",
+			)
+			Unknown({ subject, why }) => {
+				named = if subject == "" {
+					text
+				} else {
+					subject
+				}
+				if why == "is a parameter with no type" {
+					"type the parameter `${named}` as `${target}`"
+				} else if why.starts_with("is given ") {
+					"type `${named}` where it is declared: `let ${named}: ${target} = ...`"
+				} else if why.contains("has no result type") {
+					Str.concat(
+						"give the function it calls the result type ",
+						"`${target}`: `function f(...): ${target}`",
+					)
+				} else if why.contains("may be `undefined`") {
+					"read the items with `for (const item of ...)`, which gives each its item type"
+				} else if why == "fits no type" {
+					"give ${place} a ${target} value on every way there"
+				} else if convert != "" {
+					Str.concat(
+						"convert it to its type where it comes from: `${convert}(...)` ",
+						"of a number, or annotate its source as `${target}`",
+					)
+				} else {
+					"annotate where `${named}` comes from as `${target}`"
+				}
 			}
 		}
 	}
@@ -473,7 +708,20 @@ KavaTyping :: [].{
 	held_to = |walk, { code, place, scalar }| {
 		(after, known) = KavaTyping.expression(walk, { code: code, want: Want(scalar) })
 		at = KavaTyping.place_of(code, walk.here)
-		match KavaTyping.fit_why(known, { text: KavaTyping.text_of(code), place, scalar }) {
+		# A subclass's instance fits its parent's place.
+		is_subclass = match (known, scalar) {
+			(
+				Declared(Instance(child)),
+				Instance(ancestor),
+			) => KavaClasses.descends(walk.facts.classes, { child, ancestor })
+			_ => False
+		}
+		fitted = if is_subclass {
+			Declared(scalar)
+		} else {
+			known
+		}
+		match KavaTyping.fit_why(fitted, { text: KavaTyping.text_of(code), place, scalar }) {
 			Ok({}) => after
 			Err(why) => KavaTyping.with_refusal(after, { at: at, why })
 		}
@@ -798,7 +1046,8 @@ KavaTyping :: [].{
 		}
 		if has_changeable_part {
 			parts = "its untyped names could change the parts"
-			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}"
+			by_name = "read its parts by their typed name instead"
+			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}: ${by_name}"
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
 			KavaTyping.pattern_unknown(
@@ -913,7 +1162,7 @@ KavaTyping :: [].{
 									at: at,
 									why: Str.concat(
 										"`${name}` is ${KavaTyping.name_of(scalar)}, ",
-										"and it is declared with no value",
+										"and it has no value: write `= <a value>`",
 									),
 								},
 							)
@@ -921,6 +1170,21 @@ KavaTyping :: [].{
 					}
 					Err(NotFound) =>
 						match declarator.init {
+							# A class's table and constructor: its methods, walked
+							# with the class's `this`.
+							Initialized(init) if KavaTyping.is_class_part(name) => {
+								table_name = name.drop_prefix("#methods ")
+								class_name = table_name.drop_prefix("#construct ")
+								walked = KavaTyping.free_type(
+									{ ..here, in_class: class_name },
+									init,
+								).0
+								part = KavaTyping.unknown(name, "is a class's own part")
+								KavaTyping.bound(
+									{ ..walked, in_class: "" },
+									{ variable, name, binding: Local(part) },
+								)
+							}
 							Initialized(Function(boxed)) if binding == Const => {
 								definition = boxed.unbox()
 								signature = {
@@ -986,7 +1250,10 @@ KavaTyping :: [].{
 			match KavaTyping.binding_of(walk, variable) {
 				Local(Declared(agreed)) if agreed == shape => walk
 				_ => {
-					hides = "so it would hide a typed value from the rules"
+					hides = Str.concat(
+						"so it would hide a typed value: type ",
+						"`${name}` as `${KavaTyping.name_of(shape)}`",
+					)
 					given = "a ${KavaTyping.name_of(shape)} and other values"
 					why = "`${name}` is given ${given}, ${hides}"
 					KavaTyping.with_refusal(walk, { at, why })
@@ -1007,7 +1274,16 @@ KavaTyping :: [].{
 	kept_typed = |walk, { known, text, place, at }| match known {
 		Declared(shape) if KavaTyping.is_changeable(shape) => {
 			named = KavaTyping.name_of(shape)
-			why = "`${text}` is ${named}, and ${place}, so untyped code could change it"
+			fix = if place.contains("has no result type") {
+				"give it the result type `${named}`"
+			} else if place.contains("parameter") {
+				"type that parameter as `${named}`"
+			} else if place.contains("has no type") {
+				"write it with a type: `const written: <its type> = ...`"
+			} else {
+				"type that value as the type it holds, or keep `${text}` from it"
+			}
+			why = "`${text}` is ${named}, and ${place}, so untyped code could change it: ${fix}"
 			KavaTyping.with_refusal(walk, { at, why })
 		}
 		_ => walk
@@ -1052,14 +1328,23 @@ KavaTyping :: [].{
 		} else {
 			"`${definition.name}`"
 		}
-		inside = { ..KavaTyping.scope_entered(walk), here: definition.at }
+		# A typed class's method or constructor has its `this`; a function
+		# inside it is a value again.
+		owner = walk.in_class
+		inside = {
+			..KavaTyping.scope_entered(walk),
+			here: definition.at,
+			in_class: "",
+		}
 		serial = inside.serial
 		var $walk = inside
 		for parameter_name in definition.parameters {
 			index = definition.names.find_first_index(|each| each == parameter_name) ?? 0
 			variable = { scope: serial, index: index }
 			typed = signature.parameters.find_first(|parameter| parameter.name == parameter_name)
+			is_receiver = parameter_name == "this" and KavaTyping.is_typed_class(walk, owner)
 			binding = match typed {
+				_ if is_receiver => Typed(Instance(owner))
 				Ok({ scalar: Typed(scalar), .. }) => Typed(scalar)
 				_ => Parameter
 			}
@@ -1074,8 +1359,8 @@ KavaTyping :: [].{
 				{
 					at: definition.at,
 					why: Str.concat(
-						"${name} can reach its end, which gives `undefined`, ",
-						"and its result is ${KavaTyping.name_of(scalar)}",
+						"${name} can reach its end, which gives `undefined`, and its result is ",
+						"${KavaTyping.name_of(scalar)}: end each way with a `return`",
 					),
 				},
 			)
@@ -1085,7 +1370,35 @@ KavaTyping :: [].{
 			..KavaTyping.scope_left($walk, walk.scopes),
 			results: results,
 			here: walk.here,
+			in_class: owner,
 		}
+	}
+
+	## Whether a declared name is a class's table or constructor, as its
+	## desugaring names them.
+	is_class_part : Str -> Bool
+	is_class_part = |name| name.starts_with("#methods ") or name.starts_with("#construct ")
+
+	## Whether the program declares a typed class of the name.
+	is_typed_class : KavaTyping.Sweep, Str -> Bool
+	is_typed_class = |walk, class_name| match KavaClasses.class_named(
+		walk.facts.classes,
+		class_name,
+	) {
+		Ok(class) => class.typed
+		Err(NotFound) => False
+	}
+
+	## A typed class's constructor's types: none for a class that writes
+	## none, whose instance its parent's constructor makes.
+	constructor_of : KavaTyping.Sweep, Str -> KavaTyping.FunctionTypes
+	constructor_of = |walk, class_name| match KavaClasses.class_named(
+		walk.facts.classes,
+		class_name,
+	) {
+		Ok({ constructor: Written(at), .. }) => KavaTyping.signature_at(walk, at)
+		Ok({ parent, .. }) if parent != "" => KavaTyping.constructor_of(walk, parent)
+		_ => { name: "", parameters: [], result: Untyped }
 	}
 
 	## Whether no way reaches the end of the statements.
@@ -1211,13 +1524,26 @@ KavaTyping :: [].{
 				(Declared(Text), "length") => (after, Declared(Whole64))
 				(Plain(Text), "length") => (after, Plain(Whole64))
 				(Declared(Items(_)), "length") => (after, Declared(Whole64))
+				(Declared(Instance(class_name)), _) => KavaTyping.instance_member(
+					after,
+					{
+						object,
+						class_name,
+						key,
+						use: Read,
+						text,
+					},
+				)
 				(Declared(Record(fields)), _) =>
 					match fields.find_first(|(field_name, _)| field_name == key) {
 						Ok((_, field)) => (after, Declared(field))
 						Err(NotFound) => {
 							record = KavaTyping.name_of(Record(fields))
 							object_text = KavaTyping.text_of(object)
-							why = "`${object_text}` is ${record}, which has no field `${key}`"
+							why = Str.concat(
+								"`${object_text}` is ${record}, which has ",
+								"no field `${key}`: add `${key}` to its type",
+							)
 							(
 								KavaTyping.with_refusal(
 									after,
@@ -1242,7 +1568,10 @@ KavaTyping :: [].{
 			after = match object_known {
 				Declared(Items(item)) if KavaTyping.is_changeable(item) => {
 					unread = "an item read of a ${KavaTyping.name_of(Items(item))} isn't proved yet"
-					risks = "it may be `undefined`, and untyped code could change it"
+					risks = Str.concat(
+						"it may be `undefined`, and untyped code ",
+						"could change it: loop with `for...of`",
+					)
 					why = "`${KavaTyping.text_of(code)}`: ${unread}: ${risks}"
 					KavaTyping.with_refusal(
 						read_object,
@@ -1277,17 +1606,23 @@ KavaTyping :: [].{
 			KavaTyping.free_type(walk, inner).0,
 			KavaTyping.unknown("", "is an optional chain"),
 		)
+		# A class's maker makes the instance and hands its arguments to the
+		# constructor, which the rules judge itself.
+		Function(boxed) if boxed.unbox().form == MakesInstances => (
+			walk,
+			KavaTyping.unknown("", "is a class"),
+		)
 		Function(boxed) => {
 			definition = boxed.unbox()
 			signature = KavaTyping.signature_at(walk, definition.at)
-			taken = if KavaTyping.has_typed_parameter(signature) {
+			taken = if KavaTyping.has_typed_parameter(signature) and walk.in_class == "" {
 				KavaTyping.with_refusal(
 					walk,
 					{
 						at: definition.at,
 						why: Str.concat(
 							"a function with a typed parameter is called only by its name, ",
-							"so it can't be taken as a value here",
+							"so it can't be taken as a value here: declare it by name and call it",
 						),
 					},
 				)
@@ -1305,6 +1640,23 @@ KavaTyping :: [].{
 				),
 				KavaTyping.unknown("", "is a destructuring"),
 			)
+		}
+		New(
+			Name(class_name, _, name_at),
+			arguments,
+			_,
+		) if KavaTyping.is_typed_class(walk, class_name) => {
+			signature = KavaTyping.constructor_of(walk, class_name)
+			after = KavaTyping.direct_call(
+				walk,
+				{
+					name: class_name,
+					signature,
+					arguments,
+					at: name_at,
+				},
+			).0
+			(after, Declared(Instance(class_name)))
 		}
 		New(callee, arguments, _) => (
 			KavaTyping.elements_walked(KavaTyping.free_type(walk, callee).0, arguments),
@@ -1383,7 +1735,10 @@ KavaTyping :: [].{
 							}
 							Err(NotFound) => {
 								key = property.key
-								why = "this object has a field `${key}`, which `${record}` lacks"
+								why = Str.concat(
+									"this object has a field `${key}`, which ",
+									"`${record}` lacks: drop it, or add it to the type",
+								)
 								at = KavaTyping.place_of(property.value, $walk.here)
 								KavaTyping.with_refusal(
 									KavaTyping.free_type($walk, property.value).0,
@@ -1392,7 +1747,10 @@ KavaTyping :: [].{
 							}
 						}
 					Spread(value, spread_at) => {
-						why = "a spread into an object of type `${record}` isn't proved yet"
+						why = Str.concat(
+							"a spread into an object of type `${record}` ",
+							"isn't proved yet: write each field out",
+						)
 						KavaTyping.with_refusal(
 							KavaTyping.free_type($walk, value).0,
 							{ at: spread_at, why },
@@ -1402,7 +1760,10 @@ KavaTyping :: [].{
 			}
 			for (field_name, _) in fields {
 				if !$written.contains(field_name) {
-					why = "this object lacks the field `${field_name}` of `${record}`"
+					why = Str.concat(
+						"this object lacks the field `${field_name}` ",
+						"of `${record}`: write `${field_name}: ...`",
+					)
 					$walk = KavaTyping.with_refusal($walk, { at: walk.here, why })
 				}
 			}
@@ -1463,7 +1824,10 @@ KavaTyping :: [].{
 						(walk, Declared(Whole32))
 					} else {
 						range = "from -2147483648 to 2147483647"
-						why = "`${KavaTyping.number_text(value)}` is out of i32's range, ${range}"
+						why = Str.concat(
+							"`${KavaTyping.number_text(value)}` is ",
+							"out of i32's range, ${range}: type it `i64`",
+						)
 						(KavaTyping.with_refusal(walk, { at: walk.here, why }), Declared(Whole32))
 					}
 				Want(Whole64) => (walk, Declared(Whole64))
@@ -1493,7 +1857,10 @@ KavaTyping :: [].{
 					if KavaTyping.has_typed_parameter(signature) {
 						by_name = "so it is called only by its name"
 						as_value = "it can't be taken as a value"
-						why = "`${name}` has a typed parameter, ${by_name}: ${as_value}"
+						why = Str.concat(
+							"`${name}` has a typed parameter, ",
+							"${by_name}: ${as_value}: call `${name}(...)`",
+						)
 						(
 							KavaTyping.with_refusal(walk, { at: at, why }),
 							KavaTyping.unknown(name, "is a function"),
@@ -1780,7 +2147,7 @@ KavaTyping :: [].{
 							(given, made(Whole32))
 						}
 					} else if declared and KavaTyping.is_numeric(scalar) {
-						cut = "JavaScript would cut their bits to 32"
+						cut = "JavaScript would cut their bits to 32: convert them, `toI32(...)`"
 						why = "`${text}` takes i32s, and its operands are ${named}: ${cut}"
 						(
 							KavaTyping.with_refusal(given, { at: place, why }),
@@ -1808,7 +2175,10 @@ KavaTyping :: [].{
 					(KavaTyping.with_refusal(given, { at: place, why }), Declared(Number))
 				} else if KavaTyping.is_integer(scalar) and declared and operator == Power {
 					unbuilt = "an integer's `**` isn't built yet"
-					why = "`${text}` raises an ${named}, and ${unbuilt}: it needs range proofs"
+					why = Str.concat(
+						"`${text}` raises an ${named}, and ",
+						"${unbuilt}: convert both, `toNumber(...)`",
+					)
 					(KavaTyping.with_refusal(given, { at: place, why }), Declared(scalar))
 				} else if KavaTyping.is_integer(scalar) and !declared {
 					# JavaScript's own arithmetic on a builtin's answer: no type.
@@ -1883,7 +2253,7 @@ KavaTyping :: [].{
 					Declared(Whole32) => (after, known)
 					Declared(scalar) if KavaTyping.is_numeric(scalar) => {
 						operand = KavaTyping.text_of(value)
-						cut = "JavaScript would cut its bits to 32"
+						cut = "JavaScript would cut its bits to 32: convert it, `toI32(...)`"
 						named = KavaTyping.name_of(scalar)
 						why = "`~${operand}` takes an i32, and `${operand}` is ${named}: ${cut}"
 						(KavaTyping.with_refusal(after, { at: at, why }), Declared(Whole32))
@@ -1978,7 +2348,10 @@ KavaTyping :: [].{
 									}
 								}
 							Callable(signature) if KavaTyping.has_typed_parameter(signature) => {
-								why = "`${name}` has a typed parameter: it takes no new value"
+								why = Str.concat(
+									"`${name}` has a typed parameter: it ",
+									"takes no new value: declare a new name",
+								)
 								(
 									KavaTyping.with_refusal(
 										KavaTyping.free_type(here, value).0,
@@ -2067,16 +2440,47 @@ KavaTyping :: [].{
 					Err(NotFound) => {
 						record = KavaTyping.name_of(Record(fields))
 						object_text = KavaTyping.text_of(object)
-						why = "`${object_text}` is ${record}, which has no field `${key}`"
+						why = Str.concat(
+							"`${object_text}` is ${record}, which has ",
+							"no field `${key}`: add `${key}` to its type",
+						)
 						(
 							KavaTyping.with_refusal(after_object, { at, why }),
 							KavaTyping.unknown(written, "is refused"),
 						)
 					}
 				}
+			Declared(Instance(class_name)) =>
+				match KavaClasses.field_of(walk.facts.classes, { class_name, name: key }) {
+					Ok(field) => KavaTyping.typed_change(walk, { read, written, field, change, at })
+					Err(NotFound) => {
+						typed_field = "`${key}: <its type> = <a literal>;`"
+						declare = "declare it among `${class_name}`'s members: ${typed_field}"
+						lacks = "class `${class_name}` declares no field `${key}`"
+						why = "`${written}`: ${lacks}: ${declare}"
+						(
+							KavaTyping.with_refusal(after_object, { at, why }),
+							KavaTyping.unknown(written, "is refused"),
+						)
+					}
+				}
+			_ if KavaClasses.has_typed_member(walk.facts.classes, key) => {
+				object_text = KavaTyping.text_of(object)
+				typed_it = "type `${object_text}` as the class it holds"
+				reach = "a typed class has a member `${key}`, which this write could reach"
+				why = "`${written}`: `${object_text}` has no known type, and ${reach}: ${typed_it}"
+				(
+					KavaTyping.with_refusal(after_object, { at, why }),
+					KavaTyping.unknown(written, "is refused"),
+				)
+			}
 			Declared(Items(item)) => {
 				lost = "its items would no longer be its type"
-				why = "a ${KavaTyping.name_of(Items(item))}'s `${key}` isn't written: ${lost}"
+				slice_instead = "make a new array: `xs.slice(0, n)`"
+				why = Str.concat(
+					"a ${KavaTyping.name_of(Items(item))}'s ",
+					"`${key}` isn't written: ${lost}: ${slice_instead}",
+				)
 				(
 					KavaTyping.with_refusal(after_object, { at, why }),
 					KavaTyping.unknown(written, "is refused"),
@@ -2122,7 +2526,8 @@ KavaTyping :: [].{
 			}
 			(Declared(Items(item)), _) => {
 				old = "an item of a ${KavaTyping.name_of(Items(item))}, which may be `undefined`"
-				why = "`${written}` is changed from its old value, ${old}"
+				write_new = "write it a new value: `${written} = <a value>`"
+				why = "`${written}` is changed from its old value, ${old}: ${write_new}"
 				(
 					KavaTyping.with_refusal(after_key, { at, why }),
 					KavaTyping.unknown(written, "is refused"),
@@ -2200,7 +2605,10 @@ KavaTyping :: [].{
 					(after, Declared(field))
 				} else {
 					named = KavaTyping.name_of(field)
-					why = "`${written}` is stepped as a number, and it is ${named}"
+					why = Str.concat(
+						"`${written}` is stepped as a number, ",
+						"and it is ${named}: type it as a number",
+					)
 					(KavaTyping.with_refusal(walk, { at, why }), Declared(field))
 				}
 		}
@@ -2311,6 +2719,35 @@ KavaTyping :: [].{
 		here = { ..walk, here: at }
 		text = KavaTyping.text_of(code)
 		match callee {
+			# `new C(...)` of a typed class: its constructor's types.
+			Name(name, _, name_at) if KavaTyping.is_typed_class(here, name) => {
+				signature = KavaTyping.constructor_of(here, name)
+				after = KavaTyping.direct_call(here, { name, signature, arguments, at: name_at }).0
+				(after, Declared(Instance(name)))
+			}
+			# `super(...)`: the parent's constructor, given the instance first.
+			Name(name, _, name_at) if name.starts_with("#construct ") => {
+				parent = name.drop_prefix("#construct ")
+				given = arguments.drop_first(1)
+				if KavaTyping.is_typed_class(here, parent) {
+					signature = KavaTyping.constructor_of(here, parent)
+					after = KavaTyping.direct_call(
+						here,
+						{
+							name: parent,
+							signature,
+							arguments: given,
+							at: name_at,
+						},
+					).0
+					(after, KavaTyping.unknown("", "is a constructor's call"))
+				} else {
+					(
+						KavaTyping.elements_walked(here, given),
+						KavaTyping.unknown("", "is a constructor's call"),
+					)
+				}
+			}
 			Name(name, slot, name_at) =>
 				match KavaTyping.variable_of(here, slot) {
 					Ok(variable) =>
@@ -2427,6 +2864,30 @@ KavaTyping :: [].{
 							},
 						)
 					}
+					Declared(Instance(class_name)) => {
+						return KavaTyping.instance_member(
+							after,
+							{
+								object,
+								class_name,
+								key: method,
+								use: Called(arguments),
+								text,
+							},
+						)
+					}
+					_ if KavaClasses.has_typed_member(here.facts.classes, method) => {
+						place = "`${method}` is a method of a value with no known type"
+						reached = KavaTyping.untyped_reached(after, { values: arguments, place })
+						object_text = KavaTyping.text_of(object)
+						member = "a typed class has a member `${method}`"
+						reach = "${member}, which this call could reach"
+						why = Str.concat(
+							"`${text}`: `${object_text}` has no known ",
+							"type, and ${reach}: type `${object_text}`",
+						)
+						KavaTyping.with_refusal(reached, { at, why })
+					}
 					_ => {
 						place = "`${method}` is a method of a value with no known type"
 						KavaTyping.untyped_reached(after, { values: arguments, place })
@@ -2487,7 +2948,11 @@ KavaTyping :: [].{
 	| {
 		array = KavaTyping.name_of(Items(item))
 		hands_over = KavaTyping.is_changeable(item)
-		handed = "`${text}` hands the items of a ${array} to untyped code, which could change them"
+		loop = "loop with `for (const item of ...)`, where each item keeps its type"
+		handed = Str.concat(
+			"`${text}` hands the items of a ${array} to ",
+			"untyped code, which could change them: ${loop}",
+		)
 		read = KavaTyping.elements_walked(walk, arguments)
 		walked = if hands_over and [
 			"pop",
@@ -2557,8 +3022,85 @@ KavaTyping :: [].{
 			"find" => (walked, KavaTyping.unknown(text, "may be `undefined`"))
 			"flatMap" => (walked, KavaTyping.unknown(text, "is a callback's answer, with no type"))
 			_ => {
-				why = "`${method}` on a ${array} isn't among the methods the type rules know"
+				known = Str.concat(
+					"use `push`, `pop`, `includes`, `indexOf`, ",
+					"`join`, `slice` or `filter`, or a loop",
+				)
+				why = Str.concat(
+					"`${method}` on a ${array} isn't among ",
+					"the methods the type rules know: ${known}",
+				)
 				(KavaTyping.with_refusal(read, { at, why }), KavaTyping.unknown(text, "is refused"))
+			}
+		}
+	}
+
+	## A member of a typed class's instance, read or called: a declared
+	## field's type; a method called with its arguments held to its
+	## parameters' types; a method read without a call is a value, refused
+	## when it has a typed parameter, since its calls couldn't be proved.
+	instance_member : KavaTyping.Sweep,
+	{
+		object : Ast.Expression,
+		class_name : Str,
+		key : Str,
+		use : [Read, Called(List(Ast.Element))],
+		text : Str,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	instance_member = |walk, { object, class_name, key, use, text }| {
+		classes = walk.facts.classes
+		at = KavaTyping.place_of(object, walk.here)
+		typed_field = "`${key}: <its type> = <a literal>;`"
+		declare = "declare it among `${class_name}`'s members: ${typed_field}"
+		member = (
+			KavaClasses.field_of(classes, { class_name, name: key }),
+			KavaClasses.method_of(classes, { class_name, name: key }),
+		)
+		match (member, use) {
+			((Ok(field), _), Read) => (walk, Declared(field))
+			((_, Ok(method_at)), Called(arguments)) => {
+				signature = KavaTyping.signature_at(walk, method_at)
+				KavaTyping.direct_call(
+					walk,
+					{ name: "${class_name}.${key}", signature, arguments, at },
+				)
+			}
+			((_, Ok(method_at)), Read) =>
+				if KavaTyping.has_typed_parameter(KavaTyping.signature_at(walk, method_at)) {
+					called_only = "so it is called only on its instance"
+					why = "`${text}` has a typed parameter, ${called_only}: write `${text}(...)`"
+					(
+						KavaTyping.with_refusal(walk, { at, why }),
+						KavaTyping.unknown(text, "is refused"),
+					)
+				} else {
+					(walk, KavaTyping.unknown(text, "is a method"))
+				}
+			((Ok(_), _), Called(arguments)) => {
+				field_not_method = "`${key}` is a field of class `${class_name}`, not a method"
+				why = "`${text}`: ${field_not_method}: call a method it declares"
+				(
+					KavaTyping.with_refusal(
+						KavaTyping.elements_walked(walk, arguments),
+						{ at, why },
+					),
+					KavaTyping.unknown(text, "is refused"),
+				)
+			}
+			((Err(NotFound), Err(NotFound)), Called(arguments)) => {
+				lacks = "class `${class_name}` has no method `${key}`"
+				why = "`${text}`: ${lacks}: declare it among its members"
+				(
+					KavaTyping.with_refusal(
+						KavaTyping.elements_walked(walk, arguments),
+						{ at, why },
+					),
+					KavaTyping.unknown(text, "is refused"),
+				)
+			}
+			((Err(NotFound), Err(NotFound)), Read) => {
+				why = "`${text}`: class `${class_name}` declares no field `${key}`: ${declare}"
+				(KavaTyping.with_refusal(walk, { at, why }), KavaTyping.unknown(text, "is refused"))
 			}
 		}
 	}
@@ -2615,7 +3157,10 @@ KavaTyping :: [].{
 					KavaTyping.free_type($walk, value).0,
 					{
 						at: spread_at,
-						why: "a spread can't give `${name}`'s typed parameters their values",
+						why: Str.concat(
+							"a spread can't give `${name}`'s typed ",
+							"parameters their values: pass each one",
+						),
 					},
 				)
 				_ => {
@@ -2764,7 +3309,7 @@ KavaTyping :: [].{
 			_ => (
 				KavaTyping.with_refusal(
 					KavaTyping.elements_walked(walk, arguments),
-					{ at: at, why: "`${name}` takes one value" },
+					{ at: at, why: "`${name}` takes one value: `${name}(x)`" },
 				),
 				Declared(target),
 			)
@@ -3382,6 +3927,44 @@ KavaTyping :: [].{
 			}
 		}
 		$edits
+	}
+
+	## Why js-x86 refuses the program: a class's declared field, whose value
+	## isn't in the tree js-x86 compiles. (Its traps it compiles:
+	## kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc.)
+	compile_refusal : KavaTyping.Proved -> Try({}, Lexer.Fault)
+	compile_refusal = |found| match found.declared_fields.first() {
+		Ok(at) => Err({
+			why: Str.concat(
+				"a class's declared field isn't compiled yet: ",
+				"its value isn't in the tree js-x86 compiles",
+			),
+			line: at.line,
+			column: at.column,
+		})
+		Err(ListWasEmpty) => Ok({})
+	}
+
+	## A program with no declared field is one js-x86 compiles, traps and all.
+	expect {
+		trap = {
+			at: { line: 3, column: 7 },
+			kind: Overflow,
+			scalar: Whole32,
+		}
+		KavaTyping.compile_refusal({ traps: [trap], declared_fields: [] }) == Ok({})
+	}
+
+	## A declared field is refused by js-x86 at its place, saying why.
+	expect {
+		why = Str.concat(
+			"a class's declared field isn't compiled yet: ",
+			"its value isn't in the tree js-x86 compiles",
+		)
+		KavaTyping.compile_refusal({
+			traps: [],
+			declared_fields: [{ line: 4, column: 3 }],
+		}) == Err({ why, line: 4, column: 3 })
 	}
 
 	## The functions a checked build's traps call, after the program.

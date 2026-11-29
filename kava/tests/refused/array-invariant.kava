@@ -1,4 +1,4 @@
-// refused: `a` is i32[], and `b` is number[]
+// refused: type: `a` is i32[], and `b` is number[]: type `b` as `i32[]`
 const a: i32[] = [1];
 const b: number[] = a;
 console.log(b);

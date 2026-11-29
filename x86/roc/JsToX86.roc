@@ -51,6 +51,7 @@ import js.Parser
 import kava.KavaFacts
 import kava.KavaOwnership
 import kava.KavaProgram
+import kava.KavaTyping
 import Assembly
 import Counter
 import Elf
@@ -137,11 +138,17 @@ read_of = |{ text, dialect }| {
 				claims: Checked,
 				additions: EnforcedOnly,
 			}) {
-				Ok(read) => Ok({
-					tree: read.tree,
-					found: read.found,
-					traps: read.traps,
-				})
+				# A class's declared field isn't compiled yet, so a program with one
+				# is refused (KavaTyping.compile_refusal).
+				Ok(read) =>
+					match KavaTyping.compile_refusal(read.typing) {
+						Ok({}) => Ok({
+							tree: read.tree,
+							found: read.found,
+							traps: read.traps,
+						})
+						Err(fault) => Err("kava: ${placed(fault)}")
+					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}
 	}

@@ -49,6 +49,14 @@ const CHECKED = {
   ["kava/tests/typed.kava"] = true,
 }
 
+-- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
+-- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
+-- isn't in the tree js-x86 compiles. classes.kava's i64 trap on
+-- `this.balance += amount` waits behind it.
+const UNCOMPILED = {
+  ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
+}
+
 const board = {lines = {}, failed = 0}
 
 function say(ok, what)
@@ -95,7 +103,12 @@ function compiled_tests(exe, dir)
     local held = ".strip.out"
     if has_key(CHECKED, f) then held = ".checked.out" end
     local want = read(sub(f, 1, #f - 5) .. held)
-    if has_key(got, "refused") then
+    if has_key(UNCOMPILED, f) then
+      if not contains(last_line(get(got, "refused", "")), UNCOMPILED[f]) then
+        bad = bad + 1
+        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNCOMPILED[f] .. "`")
+      end
+    elseif has_key(got, "refused") then
       bad = bad + 1
       print("FAIL " .. f .. ": " .. got.refused)
     elseif has_key(GAPS, f) then
@@ -109,7 +122,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(CHECKED) .. " held to their checked builds' traps)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field is compiled)")
   return nil
 end
 

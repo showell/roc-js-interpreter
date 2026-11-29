@@ -1,4 +1,4 @@
-// refused: `xs[0]` has no known type (it is an item read, which may be `undefined`), and `n` is number
+// refused: type: `xs[0]` has no known type (it is an item read, which may be `undefined`), and `n` is number: read the items with `for (const item of ...)`, which gives each its item type
 const xs = [1];
 const n: number = xs[0];
 console.log(n);
