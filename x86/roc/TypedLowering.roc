@@ -176,7 +176,9 @@ TypedLowering :: [].{
 				)
 				Ok({ ..lowered, statements: List.concat(zeroed, lowered.statements) })
 			}
-			(Binary(_, _), Arithmetic) | (Unary(Negate, _), Arithmetic) => {
+			(Binary(_, _), Arithmetic)
+			| (Unary(Negate, _), Arithmetic)
+			| (CallMethod(_), Arithmetic) => {
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
 				kind = LoweringBasics.kind_below(after, 0)
 				checked = range_items(
@@ -350,6 +352,9 @@ place_of = |instruction|
 		UpdateIndex(step) => Ok(step.at)
 		AppendLocal({ slot: _, at }) => Ok(at)
 		MissingName({ name: _, at }) => Ok(at)
+		# A method call's answer: an i32's `Math.abs`, whose trap kava places
+		# at the call's `(`.
+		CallMethod({ site, .. }) => Ok(site.at)
 		_ => Err(NoPlace)
 	}
 
