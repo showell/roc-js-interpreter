@@ -6,3 +6,6 @@
 
 # Editor swap files.
 .*.swp
+
+# canvas/campfire/raster_wasm_check.mjs writes the wasm page's module here.
+/canvas/campfire/raster_wasm_module.js

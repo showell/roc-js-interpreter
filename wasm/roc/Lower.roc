@@ -113,21 +113,24 @@ Lower :: [].{
 				signatures: Dict.empty(),
 				bindings: Dict.empty(),
 				operations: Dict.empty(),
+				exports: [],
 			},
 		)
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
 	## kava's front end hands it on, wasm/roc/JsToWasm.roc), or the line that
-	## says why it has none.
+	## says why it has none. `exports` names top-level functions the host
+	## calls (wasm/README.md, "The browser's calling convention").
 	tree_module : Ast.Program,
 	{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
 		bindings : Dict(Ast.Where, KavaTypes.Shape),
 		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+		exports : List(Str),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures, bindings, operations }| {
+	tree_module = |tree, { proved, signatures, bindings, operations, exports }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -142,7 +145,7 @@ Lower :: [].{
 				whole_locals = whole_locals_of(analysis.program, bindings)
 				program_module(
 					analysis,
-					{ code_types, whole_locals, traps: proved.traps, operations },
+					{ code_types, whole_locals, traps: proved.traps, operations, exports },
 				)
 			}
 			Err(why) => Err("refused: ${why}")
@@ -445,16 +448,20 @@ item_set = |items, { index, replacement }|
 ## each arity, and every code a function, then the runtime's routines, a
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
-## exported as `_start` too, the name a WASI host calls.
+## exported as `_start` too, the name a WASI host calls. Each function
+## `exports` names is exported by its name, lowered though the program never
+## calls it, and with any, global 0 as `heap`.
 program_module : Facts.Analysis,
 {
 	code_types : List(Typed),
 	whole_locals : List(List(U64)),
 	traps : List(LoweringBasics.Trap),
 	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+	exports : List(Str),
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, { code_types, whole_locals, traps, operations }| {
+program_module = |analysis, { code_types, whole_locals, traps, operations, exports }| {
 	program = analysis.program
+	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
 	# An instance's mark (Classes.roc), after the constants, where the
@@ -539,7 +546,7 @@ program_module = |analysis, { code_types, whole_locals, traps, operations }| {
 		}
 		# A code js-x86's lowered program never runs is a stub (Kinds.roc).
 		function =
-			if Kinds.is_unreached(analysis, index) {
+			if Kinds.is_unreached(analysis, index) and !exported.any(|each| each.code == index) {
 				{ type_index, locals: [], instructions: [Unreachable] }
 			} else {
 				code_lowered(program, { index, shared, signatures, type_index })?
@@ -601,10 +608,40 @@ program_module = |analysis, { code_types, whole_locals, traps, operations }| {
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
 			{ name: "memory", target: Memory(0) },
-		],
+		].concat(host_exports(exported)),
 		data_segments,
 	})
 }
+
+## The codes of the top-level functions `names` names, each by its name, or
+## the refusal of a name no top-level function declaration has.
+exported_codes : Bytecode.Program, List(Str) -> Try(List({ name : Str, code : U64 }), Str)
+exported_codes = |program, names| {
+	declared = item_at(program.codes, program.main).ops.keep_oks(
+		|instruction|
+			match instruction {
+				MakeClosure({ code, definition, .. }) => Ok({ name: definition.unbox().name, code })
+				_ => Err(NotAFunction)
+			},
+	)
+	names.map_try(
+		|name|
+			match declared.find_first(|each| each.name == name) {
+				Ok(found) => Ok(found)
+				Err(_) => Err("refused: `${name}` is no top-level function to export")
+			},
+	)
+}
+
+## The exports the host calls: each exported function, and with any, the
+## heap's next address, global 0, as `heap`.
+host_exports : List({ name : Str, code : U64 }) -> List(Wasm.Export)
+host_exports = |exported|
+	if exported.is_empty() {
+		[]
+	} else {
+		exported.map(|{ name, code }| { name, target: Function(code_function(code)) }).append({ name: "heap", target: Global(0) })
+	}
 
 ## Each text the program pushes, each key an object literal writes and each
 ## template literal's piece after a substitution, once, in the order first
@@ -4735,7 +4772,7 @@ allocating_codes = |src| {
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(
 		analysis,
-		{ code_types: [], whole_locals: [], traps: [], operations: Dict.empty() },
+		{ code_types: [], whole_locals: [], traps: [], operations: Dict.empty(), exports: [] },
 	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count

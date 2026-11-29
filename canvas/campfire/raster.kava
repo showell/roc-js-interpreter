@@ -4,16 +4,22 @@
 // (nonzero winding at pixel centers, top-left, 28.4 fixed point, integer
 // over and additive blends); this port changes none of them.
 //
+// This file is the kernel alone, with no top-level code: KavaScript has no
+// includes, so each program that uses it is its sources pasted together.
 // raster_kava_check.shale compiles campfire.kava (its own `main();` call
-// left out) with this file after it, so the frames' polygons come from the
-// typed port's `frame(t, w, h)`; raster_kava_oracle.mjs prints the same
-// report from campfire.js and raster.js. RASTER_FRICTION.md says where the
-// types made this differ from raster.js:
+// left out), this file and raster_report.kava, so the frames' polygons come
+// from the typed port's `frame(t, w, h)`; raster_kava_oracle.mjs prints the
+// same report from campfire.js and raster.js. raster_wasm.kava, after this
+// file, is the WebAssembly module the page loads (wasm/README.md, "The
+// browser's calling convention"). RASTER_FRICTION.md says where the types
+// made this differ from raster.js:
 //
-// - The buffer is a `Pixels`, a class holding the i32[] of bytes: checked
-//   mode once guarded an `i32[]` parameter by walking every item at every
-//   call, where a class instance is guarded by `instanceof` alone. Its guards
-//   are at untyped callers alone now (LANGUAGE.md, section 2.13).
+// - The buffer is a `Byte[]` lent `inout` to each helper, which answers the
+//   count of pixels it blended. It was a `Pixels` class holding the array,
+//   handed in and back, since checked mode guards an array by walking every
+//   item: at every call once, and still at every typed result, where a lent
+//   parameter is guarded at untyped callers alone (LANGUAGE.md, section
+//   2.13). wasm doesn't compile a class's declared field.
 // - The scratch arrays and the pixels are read by index, `xs[at - 1]`, each
 //   read trapping outside its array (LANGUAGE.md, "Index reads").
 // - Every helper returns what it made instead of filling an array it was
@@ -26,9 +32,6 @@ type Byte = i32;
 type Poly = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
 type Crossings = { xs: Sub[], ws: i32[] };
 
-class Pixels {
-	px: Byte[] = [];
-}
 
 const RASTER_SUB: Sub = 16;
 const RASTER_HALF: Sub = 8;
@@ -45,9 +48,17 @@ function ceil_div(a: i64, b: i64): i64 {
 	return -floor_div(-a, b);
 }
 
+// Math.round's answer, ties up, but +0 for -0: the callers here convert
+// it to an integer or compare it, where the zeros are one. wasm doesn't
+// compile Math.round yet.
+function round(x: number): number {
+	const f: number = Math.floor(x);
+	return x - f >= 0.5 ? f + 1 : f;
+}
+
 // A coordinate in subpixels.
 function to_sub(v: number): Sub {
-	const s: number = Math.round(v * 16);
+	const s: number = round(v * 16);
 	if (s > RASTER_FAR) return 16777216;
 	if (s < -RASTER_FAR) return -16777216;
 	return toI64(s);
@@ -146,35 +157,36 @@ function row_crossings(edges: Sub[], yc: Sub): Crossings {
 	return { xs: xs, ws: ws };
 }
 
-// Pixels from..to-1 of row `y`, kept inside the buffer, blended. Over is
+// Pixels from..to-1 of row `y`, kept inside the buffer, blended, and their
+// count. Over is
 // d = (s * A + d * (255 - A) + 127) div 255; additive is
 // d = min(255, d + (s * A + 127) div 255). The alpha byte's source is 255,
 // so its additive term is (255 * A + 127) div 255, which is A, as raster.js
 // adds it.
-function span_fill(px: Pixels, w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): Pixels {
+function span_fill(inout px: Byte[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 {
 	const x0: Sub = from < 0 ? 0 : from;
 	const x1: Sub = to > w ? w : to;
 	const keep: Byte = 255 - alpha;
 	for (let x: i64 = x0; x < x1; x++) {
 		const i: i64 = 4 * (y * w + x);
 		for (let ch: i64 = 0; ch < 4; ch++) {
-			const d: Byte = px.px[i + ch];
+			const d: Byte = px[i + ch];
 			const s: Byte = ch === 0 ? r : ch === 1 ? g : ch === 2 ? b : 255;
 			if (add === 1) {
 				const v: Byte = d + divTrunc(s * alpha + 127, 255);
-				px.px[i + ch] = v > 255 ? 255 : v;
+				px[i + ch] = v > 255 ? 255 : v;
 			} else {
-				px.px[i + ch] = divTrunc(s * alpha + d * keep + 127, 255);
+				px[i + ch] = divTrunc(s * alpha + d * keep + 127, 255);
 			}
 		}
 	}
-	return px;
+	return x1 > x0 ? x1 - x0 : 0;
 }
 
-// One polygon, every row it covers.
-function fill_polygon(p: Poly, w: i64, h: i64, px: Pixels): Pixels {
+// One polygon, every row it covers, and the count of pixels it blended.
+function fill_polygon(p: Poly, w: i64, h: i64, inout px: Byte[]): i64 {
 	const edges: Sub[] = edge_setup(p.pts);
-	if (edges.length === 0) return px;
+	if (edges.length === 0) return 0;
 	let top: Sub = edges[1];
 	let bottom: Sub = top + edges[3];
 	let field: i64 = 0;
@@ -192,43 +204,44 @@ function fill_polygon(p: Poly, w: i64, h: i64, px: Pixels): Pixels {
 	let y1: i64 = ceil_div(bottom - RASTER_HALF, RASTER_SUB);
 	if (y0 < 0) y0 = 0;
 	if (y1 > h) y1 = h;
-	const a: number = Math.round(p.a * 255);
-	if (a <= 0) return px;
+	const a: number = round(p.a * 255);
+	if (a <= 0) return 0;
 	const alpha: Byte = a > 255 ? 255 : toI32(a);
 	const r: Byte = toI32(p.r);
 	const g: Byte = toI32(p.g);
 	const b: Byte = toI32(p.b);
-	let out: Pixels = px;
+	let filled: i64 = 0;
 	for (let y: i64 = y0; y < y1; y++) {
 		const cr: Crossings = row_crossings(edges, y * RASTER_SUB + RASTER_HALF);
 		let winding: i32 = 0;
 		let c: i64 = 0;
 		let from: Sub = 0;
 		for (const x of cr.xs) {
-			if (c > 0 && winding !== 0) out = span_fill(out, w, y, from, x, r, g, b, alpha, p.add);
+			if (c > 0 && winding !== 0) filled += span_fill(inout px, w, y, from, x, r, g, b, alpha, p.add);
 			winding += cr.ws[c];
 			from = x;
 			c++;
 		}
 	}
-	return out;
+	return filled;
 }
 
-// Every polygon in order, painter's order being the caller's.
-function raster(polys: Poly[], w: i64, h: i64, px: Pixels): Pixels {
-	let out: Pixels = px;
-	for (const p of polys) out = fill_polygon(p, w, h, out);
-	return out;
+// Every polygon in order, painter's order being the caller's, and the count
+// of pixels blended.
+function raster(polys: Poly[], w: i64, h: i64, inout px: Byte[]): i64 {
+	let filled: i64 = 0;
+	for (const p of polys) filled += fill_polygon(p, w, h, inout px);
+	return filled;
 }
 
 // A buffer of w * h opaque black pixels.
-function raster_black(w: i64, h: i64): Pixels {
-	const px: Pixels = new Pixels();
+function raster_black(w: i64, h: i64): own Byte[] {
+	own let px: Byte[] = [];
 	for (let i: i64 = 0; i < w * h; i++) {
-		px.px.push(0);
-		px.px.push(0);
-		px.px.push(0);
-		px.px.push(255);
+		px.push(0);
+		px.push(0);
+		px.push(0);
+		px.push(255);
 	}
 	return px;
 }
@@ -236,9 +249,9 @@ function raster_black(w: i64, h: i64): Pixels {
 // FNV-1a over the bytes, 32 bits, as raster_check.mjs computes it: xor each
 // byte in, then multiply by 16777619 mod 2^32. The xor touches the low byte
 // alone, and the product is split as 2^24 + 403 so no step passes 2^53.
-function fnv1a(px: Pixels): i64 {
+function fnv1a(px: Byte[]): i64 {
 	let h: i64 = 2166136261;
-	for (const d of px.px) {
+	for (const d of px) {
 		const low: i32 = toI32(h % 256);
 		h = h - toI64(low) + toI64(low ^ d);
 		h = ((h % 256) * 16777216 + h * 403) % 4294967296;
@@ -246,12 +259,22 @@ function fnv1a(px: Pixels): i64 {
 	return h;
 }
 
+// One hex digit's text, written out: wasm compiles no string method.
+function hex_digit(d: i64): string {
+	if (d < 10) return "" + d;
+	if (d === 10) return "a";
+	if (d === 11) return "b";
+	if (d === 12) return "c";
+	if (d === 13) return "d";
+	if (d === 14) return "e";
+	return "f";
+}
+
 function hex8(h: i64): string {
-	const digits: string = "0123456789abcdef";
 	let s: string = "";
 	let v: i64 = h;
 	for (let k: i32 = 0; k < 8; k++) {
-		s = digits.charAt(v % 16) + s;
+		s = hex_digit(v % 16) + s;
 		v = divTrunc(v, 16);
 	}
 	return s;
@@ -262,12 +285,13 @@ function unit_poly(pts: number[], r: number, g: number, b: number, a: number, ad
 }
 
 function hashed(name: string, polys: Poly[], w: i64, h: i64): string {
-	return name + " fnv1a " + hex8(fnv1a(raster(polys, w, h, raster_black(w, h))));
+	own let px: Byte[] = raster_black(w, h);
+	raster(polys, w, h, inout px);
+	return name + " fnv1a " + hex8(fnv1a(lent px));
 }
 
-// raster_check.mjs's hand-worked cases, then two frames at 320 by 180: one
-// line each, the buffer's hash.
-function report(): string[] {
+// raster_check.mjs's hand-worked cases: one line each, the buffer's hash.
+function hand_cases(): string[] {
 	const out: string[] = [];
 	out.push(hashed("triangle", [unit_poly([0, 0, 8, 0, 0, 8], 255, 255, 255, 1, 0)], 16, 16));
 	out.push(hashed("shared edge", [unit_poly([0, 0, 8, 0, 0, 8], 100, 100, 100, 1, 1), unit_poly([8, 0, 8, 8, 0, 8], 100, 100, 100, 1, 1)], 16, 16));
@@ -279,13 +303,5 @@ function report(): string[] {
 	}
 	out.push(hashed("red over blue", [unit_poly([0, 0, 4, 0, 4, 4, 0, 4], 0, 0, 255, 1, 0), unit_poly([0, 0, 4, 0, 4, 4, 0, 4], 255, 0, 0, 0.5, 0)], 4, 4));
 	out.push(hashed("clipped", [unit_poly([-10, 1, 3, 1, 3, 2, -10, 2], 255, 0, 0, 1, 0)], 4, 4));
-	const times: number[] = [0, 33.3];
-	for (const t of times) {
-		const polys: Poly[] = frame(t, 320, 180);
-		out.push(hashed("t=" + t + " 320x180 polygons=" + polys.length, polys, 320, 180));
-	}
 	return out;
 }
-
-const lines: string[] = report();
-for (const l of lines) console.log(l);
