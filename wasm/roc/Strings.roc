@@ -14,8 +14,8 @@
 ## **Memory is a bump allocator, with no collector yet.** The constants sit
 ## in the data segment from `data_start`; the heap starts after them, its
 ## next free address in a global, and `allocate` grows the memory by
-## `memory.grow` when a block would pass its end, trapping when the engine
-## gives no more. Nothing is freed: a program that makes many strings runs
+## `memory.grow` when a block would pass its end, doubling it, and traps
+## when the engine gives no more. Nothing is freed: a program that makes many strings runs
 ## until the memory's 4 GiB, as js-x86's first heap ran before its collector.
 import Wasm
 
@@ -112,7 +112,7 @@ Strings :: [].{
 		[
 			{
 				signature: { parameters: [I32], results: [I32] },
-				locals: [I32, I32],
+				locals: [I32, I32, I32, I32],
 				instructions: allocate_instructions(places.heap),
 			},
 			{
@@ -196,13 +196,31 @@ string_bytes = |text| {
 
 ## `allocate(n)`: the heap's next free address, the next one moved past n
 ## bytes and up to a multiple of 8; when that passes the memory's end, the
-## memory grows by the pages it lacks, and a refused growth traps.
+## memory grows, and a refused growth traps.
+##
+## **It grows geometrically**: by the pages the block lacks or by the
+## memory's own size, whichever is more, so the memory at least doubles and
+## a program that allocates M bytes grows it about log2(M / 64 KiB) times.
+## Growing by the pages lacked alone, one page most often, cost V8 a time
+## that rose with the memory's size at each `memory.grow` (3,000 one-page
+## growths of a bare memory take node 22 about 1.9 s, 12 doublings 19 ms),
+## so the Rocco math race spent nearly all its time growing:
+## x86/rocco/rocco.js at 300 rounds grew 4,843 times, 2.7 s of user CPU,
+## and 0.08 s with the memory grown up front. The doubling is held under 65,536 pages (`growth_cap`), where
+## `memory_end`'s `i32` would wrap to 0, and a doubling the engine refuses
+## falls back to the pages lacked, so a program reaches every page it did
+## before.
 allocate_instructions : U64 -> List(Wasm.Instruction)
 allocate_instructions = |heap| {
 	count = 0
 	start = 1
 	end = 2
+	lacking = 3
+	doubled = 4
 	memory_end = [MemorySize, I32Const(16), I32Shl]
+	refused = [I32Const(-1), I32Eq]
+	# The bigger of two `i32`s in locals, unsigned.
+	bigger = |a, b| [LocalGet(a), LocalGet(b), LocalGet(a), LocalGet(b), I32GtU, Select]
 	[
 		GlobalGet(heap),
 		LocalTee(start),
@@ -227,18 +245,35 @@ allocate_instructions = |heap| {
 			I32Add,
 			I32Const(16),
 			I32ShrU,
+			LocalSet(lacking),
 		])
+		# The memory's size, or what keeps it under the cap when that is less.
 		.concat([
-			MemoryGrow,
-			I32Const(-1),
-			I32Eq,
-			If(Empty),
-			Unreachable,
-			End,
-			End,
+			I32Const(growth_cap),
+			MemorySize,
+			I32Sub,
+			MemorySize,
+			I32Const(growth_cap),
+			MemorySize,
+			I32Sub,
+			MemorySize,
+			I32LtU,
+			Select,
+			LocalSet(doubled),
 		])
+		.concat(bigger(lacking, doubled))
+		.concat([MemoryGrow])
+		.concat(refused)
+		.concat([If(Empty), LocalGet(lacking), MemoryGrow])
+		.concat(refused)
+		.concat([If(Empty), Unreachable, End, End, End])
 		.concat([LocalGet(start)])
 }
+
+## The pages a doubling grows the memory to at most: one under wasm32's
+## 65,536, so `memory_end`'s `i32` never wraps by a doubling.
+growth_cap : I32
+growth_cap = 65535
 
 ## The code that leaves the boxed bits of the address in `local`.
 boxed_instructions : U64 -> List(Wasm.Instruction)
