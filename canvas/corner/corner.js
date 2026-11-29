@@ -17,13 +17,14 @@
 // the corner flag at x = 34), z runs out from the goal line into the
 // pitch, and the net is behind it, at negative z. A path is a list of
 // [seconds, x, z]: a player is at each place at its time and runs smoothly
-// between them. `team` is "home" (red, attacking), "away" (blue) or
+// between them. `team` is "home" (purple, attacking), "away" (red) or
 // "keeper". Times are seconds from the start of the loop.
 //
 // Why a function: the story is read by code further down, and a top-level
 // `let` holding it would be set before the `let`s and `const`s it reads
-// (colours, sizes), which JavaScript refuses to read before they are set. A function declaration is hoisted, so `story()` can sit
-// here at the top and is called once, by `frame`, when everything is set.
+// (colours, sizes), which JavaScript refuses to read before they are set.
+// A function declaration is hoisted, so `story()` can sit here at the top
+// and is called once, by `frame`, when everything is set.
 function story() {
 	return {
 		start: -7.2, // the taker walks the ball to the flag; the box jostles while he waits
@@ -138,8 +139,9 @@ function push(from, to, at) { return { from: from, to: to, at: at }; }
 // Copied from canvas/campfire/campfire.js, each section marked with its
 // lines there, so a shared module can take them out of both later. Each is
 // the copy in the JS subset: `let` and `const` for `var`, `[]` for
-// `new Array(n)`, `imul` for `Math.imul`, and KavaScript's math. Scene-specific code is below them, in functions of its own; the
-// copies call names each scene defines for itself: `shade`, `MESHES`,
+// `new Array(n)`, `imul` for `Math.imul`, and KavaScript's math.
+// Scene-specific code is below them, in functions of its own; the copies
+// call names each scene defines for itself: `shade`, `MESHES`,
 // `EXPOSURE`, `SKY_KEYS`, `NEAR` and the `LAYER_` numbers.
 
 // ── shared with campfire.js, in the JS subset (its lines 16-71): Vec3 and Quat ──
