@@ -14,7 +14,7 @@ app [main!] {
 #
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>"           # the module
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" counted   # counting its blocks (Counter)
-#   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" until=<phase>   # one line, the phase timed (`phase_line`)
+#   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" stop=<phase>   # one line (`phase_line`)
 #
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
@@ -58,8 +58,8 @@ main! = |arguments| {
 		(Ok(text), _, 1) => write_module!({ file, text, exports }, |made| made)
 		(Ok(text), Ok("counted"), 2) =>
 			write_module!({ file, text, exports }, Counter.counted_module)
-		(Ok(text), Ok(phase), 2) if phase.starts_with("until=") =>
-			match phase_line({ file, text, exports }, phase.drop_prefix("until=")) {
+		(Ok(text), Ok(phase), 2) if phase.starts_with("stop=") =>
+			match phase_line({ file, text, exports }, phase.drop_prefix("stop=")) {
 				Ok(line) => {
 					echo!(line)
 					Ok({})
@@ -71,7 +71,8 @@ main! = |arguments| {
 			}
 		_ => {
 			options = "[file=<name>] [exports=<f>,<g>]"
-			echo!("usage: js-to-wasm ${options} \"<program>\" [counted | until=<phase>]")
+			modes = "[counted | stop=<phase>]"
+			echo!("usage: js-to-wasm ${options} \"<program>\" ${modes}")
 			Err(Exit(2))
 		}
 	}
@@ -115,7 +116,7 @@ write_module! = |given, finish| {
 	}
 }
 
-## The compile stopped after one of its phases (`until=<phase>`), so a
+## The compile stopped after one of its phases (`stop=<phase>`), so a
 ## phase's time is its run's less the run of the phase before it
 ## (wasm/phases.shale): `typed` (kava's front end: its parse, its rules and
 ## its types), `compiled` (js/roc's bytecode), `analysed` (js-x86's
@@ -140,22 +141,27 @@ phase_line = |given, phase| {
 			exports: given.exports,
 		},
 	)
+	codes = program.codes.len().to_str()
 	match phase {
 		"typed" => Ok("typed: ${typed.tree.statements.len().to_str()} statements")
-		"compiled" => Ok("compiled: ${program.codes.len().to_str()} codes")
+		"compiled" => Ok("compiled: ${codes} codes")
 		"analysed" => {
 			analysis = Kinds.analysis_of(program, typed.proved) ? |why| "refused: ${why}"
-			Ok("analysed: ${analysis.program.codes.len().to_str()} codes, ${program.codes.len().to_str()} compiled")
+			analysed = analysis.program.codes.len().to_str()
+			Ok("analysed: ${analysed} codes, ${codes} compiled")
 		}
 		"lowered" => {
 			made = lowered({})?
-			Ok("lowered: ${made.functions.len().to_str()} functions, ${program.codes.len().to_str()} codes")
+			Ok("lowered: ${made.functions.len().to_str()} functions, ${codes} codes")
 		}
 		"emitted" => {
-			made = lowered({})?
-			Ok("emitted: ${Wasm.module_bytes(made).len().to_str()} bytes, ${program.codes.len().to_str()} codes")
+			bytes = Wasm.module_bytes(lowered({})?).len().to_str()
+			Ok("emitted: ${bytes} bytes, ${codes} codes")
 		}
-		_ => Err("until=${phase}: the phases are typed, compiled, analysed, lowered and emitted")
+		_ => {
+			phases = "typed, compiled, analysed, lowered and emitted"
+			Err("stop=${phase}: the phases are ${phases}")
+		}
 	}
 }
 

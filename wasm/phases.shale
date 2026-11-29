@@ -6,7 +6,7 @@
 --   shale wasm/phases.shale mode=speed   the release build
 --
 -- It compiles what canvas/campfire/wasm_check.shale compiles (kava/lib/
--- math.kava, then campfire.kava) with js-to-wasm's `until=<phase>`
+-- math.kava, then campfire.kava) with js-to-wasm's `stop=<phase>`
 -- (wasm/roc/JsToWasm.roc's `phase_line`), once for each phase, each run
 -- through the phases before it, so a phase's CPU time is its run's less the
 -- run before. `lowered` compiles and analyses the program again inside
@@ -26,8 +26,8 @@ function main()
   local before = 0
   local times = {}
   for phase in PHASES do
-    local r = run({exe, "file=campfire.kava", text, "until=" .. phase}, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
-    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": until=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+    local r = run({exe, "file=campfire.kava", text, "stop=" .. phase}, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
     times[phase] = r.cpu_ms
     print(phase .. ": " .. r.cpu_ms .. " ms in all, " .. (r.cpu_ms - before) .. " ms its own (" .. trim(r.out) .. ")")
     before = r.cpu_ms
