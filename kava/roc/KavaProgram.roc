@@ -26,7 +26,7 @@ KavaProgram :: [].{
 		reader : KavaState.State,
 		tree : Ast.Program,
 		found : KavaOwnership.Found,
-		typing : KavaTyping.Found,
+		typing : KavaTyping.Proved,
 	}
 
 	## A program's text and the file it came from; whether an addition whose

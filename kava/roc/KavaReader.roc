@@ -1265,7 +1265,11 @@ KavaReader :: [].{
 		clauses = KavaReader.function_clauses(
 			KavaReader.with_signature(
 				result.reader,
-				{ site: placing.site, parameters: parameters.parsed, result: result.parsed },
+				{
+					site: placing.site,
+					parameters: parameters.parsed,
+					result: result.parsed,
+				},
 			),
 		)?
 		invariants = match placing.contract_of {
@@ -1306,7 +1310,11 @@ KavaReader :: [].{
 		clauses = KavaReader.function_clauses(
 			KavaReader.with_signature(
 				result.reader,
-				{ site: arrow_head.site, parameters: arrow_head.parameters, result: result.parsed },
+				{
+					site: arrow_head.site,
+					parameters: arrow_head.parameters,
+					result: result.parsed,
+				},
 			),
 		)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }

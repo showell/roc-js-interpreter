@@ -250,8 +250,10 @@ KavaChecks :: [].{
 		"\n",
 	)
 
+	## A string literal escapes its quotes and backslashes.
 	expect KavaChecks.string_literal("a \"b\" \\ c") == "\"a \\\"b\\\" \\\\ c\""
 
+	## A guard throws its failure's message unless its test holds.
 	expect {
 		failure = {
 			file: "f.kava",

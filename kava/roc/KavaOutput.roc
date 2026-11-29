@@ -46,23 +46,29 @@ KavaOutput :: [].{
 			additions: request.additions,
 		})?
 		reader = read.reader
-		stripped = applied_or_fault(src, List.concat(reader.strip_edits, KavaTyping.strip_edits(reader, read.typing)))?
-		traps = KavaTyping.checked_edits(reader, read.typing)
+		stripped = applied_or_fault(
+			src,
+			List.concat(reader.strip_edits, KavaTyping.strip_edits(reader, read.typing)),
+		)?
 		owned = owned_of(reader, read.found)
+		# Each trap's edits go first, so at one byte its call opens before any
+		# other edit there.
+		ordinary = List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))
+		checked_edits = List.concat(KavaTyping.checked_edits(reader, read.typing), ordinary)
+		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}"
 		match request.mode {
 			Strip => Ok(stripped)
 			Check => {
-				edits = List.concat(traps, List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved)))
-				if edits.is_empty() {
+				if checked_edits.is_empty() {
 					Ok(text)
 				} else {
-					checked = applied_or_fault(src, edits)?
+					checked = applied_or_fault(src, checked_edits)?
 					ended = if checked.ends_with("\n") {
 						checked
 					} else {
 						"${checked}\n"
 					}
-					Ok("${ended}${KavaChecks.helpers}${KavaTyping.helpers}")
+					Ok("${ended}${helpers}")
 				}
 			}
 			Count => {
@@ -72,17 +78,14 @@ KavaOutput :: [].{
 					..reader,
 					sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
 				}
-				edits = List.concat(
-					List.concat(traps, List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))),
-					KavaCost.edits(counted_reader),
-				)
+				edits = List.concat(checked_edits, KavaCost.edits(counted_reader))
 				counted = applied_or_fault(src, edits)?
 				ended = if counted.ends_with("\n") {
 					counted
 				} else {
 					"${counted}\n"
 				}
-				Ok("${ended}${KavaChecks.helpers}${KavaTyping.helpers}${KavaCost.helpers(counted_reader)}")
+				Ok("${ended}${helpers}${KavaCost.helpers(counted_reader)}")
 			}
 		}
 	}

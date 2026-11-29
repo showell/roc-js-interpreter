@@ -120,7 +120,7 @@ read_of = |{ text, dialect }| {
 				# An integer's trap isn't compiled yet, and compiled code must
 				# mean what checked mode means, so a program with one is refused.
 				Ok(read) =>
-					match KavaTyping.uncompiled(read.typing) {
+					match KavaTyping.compile_refusal(read.typing) {
 						Ok({}) => Ok({ tree: read.tree, found: read.found })
 						Err(fault) => Err("kava: ${placed(fault)}")
 					}

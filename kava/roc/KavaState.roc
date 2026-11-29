@@ -108,12 +108,18 @@ KavaState :: [].{
 		# The typing pass's facts (KavaTyping): each typed `let` or `const`, by
 		# its name's token, and each function with a typed parameter or result,
 		# by the token its function starts at as the subset's parser places it.
-		typed_names : List({ index : U64, shape : KavaTypes.Shape, text : Str }),
-		signatures : List(KavaState.Signature),
+		typed_names : List(
+			{
+				index : U64,
+				shape : KavaTypes.Shape,
+				text : Str,
+			},
+		),
+		signatures : List(KavaState.TypedFunction),
 	}
 
 	## A function's types: each parameter's, in order, and its result's.
-	Signature : {
+	TypedFunction : {
 		site : U64,
 		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
 		result : [Typed(KavaTypes.Shape, Str), Untyped],

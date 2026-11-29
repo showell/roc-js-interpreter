@@ -170,20 +170,6 @@ KavaTypes :: [].{
 		_ => False
 	}
 
-	## The type as a message names it.
-	name_of : KavaTypes.Shape -> Str
-	name_of = |shape| match shape {
-		Number => "number"
-		Whole32 => "i32"
-		Whole64 => "i64"
-		Text => "string"
-		Boolean => "boolean"
-		Big => "bigint"
-		Items(inner) => "${KavaTypes.name_of(inner)}[]"
-		Record(_) => "a record"
-		Instance(class_name) => class_name
-	}
-
 	## The JavaScript that is true when `subject` holds a value of the type,
 	## `depth` naming an array's items apart from those of an array around
 	## it. The `$kava_is_*` functions are the checked build's own
@@ -225,13 +211,16 @@ KavaTypes :: [].{
 		}
 	}
 
+	## An i32's check is the checked build's own test of its range.
 	expect KavaTypes.check_of(Whole32, "x") == "$kava_is_i32(x)"
 
+	## An array's check tests every item.
 	expect KavaTypes.check_of(
 		Items(Number),
 		"xs",
 	) == "(Array.isArray(xs) && xs.every(($kava_item_1) => typeof $kava_item_1 === \"number\"))"
 
+	## A record's check tests its keys exactly, then each field.
 	expect KavaTypes.check_of(
 		Record([("a", Text)]),
 		"r",
