@@ -114,6 +114,17 @@ const again = times.map((t) => fnv1a(raster(frame(t, W, H), W, H, raster_black(W
 check("deterministic: the same t gives the same buffer", again.every((h, i) => h === hashes[i]));
 check("different t give different buffers", new Set(hashes).size === hashes.length);
 
+// The driver's buffer, an ImageData's Uint8ClampedArray, gives the same bytes.
+function clamped_black(w, h) {
+	const px = new Uint8ClampedArray(w * h * 4);
+	for (let i = 3; i < px.length; i += 4) px[i] = 255;
+	return px;
+}
+{
+	const typed = times.map((t) => fnv1a(raster(frame(t, W, H), W, H, clamped_black(W, H))));
+	check("a Uint8ClampedArray buffer gives the same hashes", typed.every((h, i) => h === hashes[i]));
+}
+
 // Every pixel is painted by the sky: none is left at the starting black.
 {
 	const px = raster(frame(12.5, W, H), W, H, raster_black(W, H));
@@ -131,12 +142,15 @@ function timed(w, h) {
 	const t1 = performance.now();
 	for (const p of polys) raster(p, w, h, raster_black(w, h));
 	const t2 = performance.now();
-	return { frame_ms: (t1 - t0) / times.length, raster_ms: (t2 - t1) / times.length };
+	for (const p of polys) raster(p, w, h, clamped_black(w, h));
+	const t3 = performance.now();
+	const n = times.length;
+	return { frame_ms: (t1 - t0) / n, plain_ms: (t2 - t1) / n, typed_ms: (t3 - t2) / n };
 }
 timed(W, H); // a warm-up
 for (const [w, h] of [[320, 180], [1280, 720]]) {
 	const r = timed(w, h);
-	console.log("     " + w + "x" + h + ": frame " + r.frame_ms.toFixed(1) + " ms, raster " + r.raster_ms.toFixed(1) + " ms (with its black buffer)");
+	console.log("     " + w + "x" + h + ": frame " + r.frame_ms.toFixed(1) + " ms; raster " + r.plain_ms.toFixed(1) + " ms into a plain array, " + r.typed_ms.toFixed(1) + " ms into a Uint8ClampedArray (each with its black buffer)");
 }
 
 console.log("raster check: " + passed + " of " + total + " passed");

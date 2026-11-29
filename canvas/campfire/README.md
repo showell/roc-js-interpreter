@@ -82,6 +82,37 @@ grown, turned and set down, as in the Roc.
   gradient and the camera's drift are new. The truck is a few boxes in the
   company's colours, not `WorkTruckArt.roc`.
 
+## The pixel buffer
+
+`raster.js` fills the same polygons into a buffer of RGBA bytes, with no
+canvas. It is the reference for the typed KavaScript kernel that will do
+this in wasm: the kernel is right when its buffer hashes the same.
+`index.html?raster=1` draws through it, an ImageData filled and blitted with
+`putImageData`, to compare by eye with the canvas's own paths.
+
+- **The fill rule** is nonzero winding, sampled at pixel centers, with the
+  top-left tie rule. Pixel (x, y) is filled when its center (x + 1/2,
+  y + 1/2) is inside. A center exactly on a left or top edge is in, and one
+  on a right or bottom edge is out, so two faces that share an edge fill
+  each pixel along it once. There is no antialiasing, so no hairline is
+  needed to hide seams.
+- **The blends**, with A = round(a * 255), on bytes:
+  over is `d = (s * A + d * (255 - A) + 127) div 255`, and additive is
+  `d = min(255, d + (s * A + 127) div 255)`. These are canvas's
+  `source-over` and `lighter` on an opaque destination, rounded to the
+  nearest byte. The sky makes the destination opaque before anything else
+  is painted.
+- **What is integer:** everything after two roundings. Each vertex is
+  rounded to 1/16 of a pixel (28.4 fixed point, clamped to 2^20 pixels) and
+  each alpha to a byte. After that, the edge crossings, spans and blends
+  are integer arithmetic. A crossing's products reach about 2^50. They are
+  exact in a JS number and need an i64 in the kernel.
+
+`node canvas/campfire/raster_check.mjs` checks hand-worked cases (a
+triangle's 28 pixels, a shared edge, both blends), prints each frame's
+FNV-1a hash at 320 by 180, holds the same t to the same hash and times
+the fill.
+
 ## Good kernel material
 
 These are the loops a small KavaScript/wasm kernel could take first. Each is
