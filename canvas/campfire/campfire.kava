@@ -1300,6 +1300,51 @@ function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean
 	return a < b;
 }
 
+// One pass of the merge sort: each pair of runs of `width` in `order`
+// merged into `spare`, in one walk of the n places (a run's bounds move on
+// as the walk reaches them), so it is linear in n, as the static check can
+// see. The same steps, in the same order, as a loop over the pairs with a
+// loop over each pair's places inside.
+function merge_pass(layers: i32[], depths: number[], order: i64[], spare: i64[], width: i64, n: i64): void cost linear(n) {
+	let lo: i64 = 0;
+	let mid: i64 = width < n ? width : n;
+	let hi: i64 = 2 * width < n ? 2 * width : n;
+	let i: i64 = lo;
+	let j: i64 = mid;
+	for (let k: i64 = 0; k < n; k++) {
+		if (k === hi) {
+			lo = hi;
+			mid = lo + width < n ? lo + width : n;
+			hi = lo + 2 * width < n ? lo + 2 * width : n;
+			i = lo;
+			j = mid;
+		}
+		if (j >= hi || (i < mid && painted_ahead(layers, depths, order[i], order[j]))) {
+			spare[k] = order[i];
+			i++;
+		} else {
+			spare[k] = order[j];
+			j++;
+		}
+	}
+}
+
+// A pass at the first width over n polygons' keys, every layer the same
+// and the depths falling, so each merge takes from both runs.
+size merge_pass(n) {
+	const layers = [];
+	const depths = [];
+	const order = [];
+	const spare = [];
+	for (let i = 0; i < n; i++) {
+		layers.push(2);
+		depths.push((i * 7919) % n);
+		order.push(i);
+		spare.push(0);
+	}
+	return [layers, depths, order, spare, 1, n];
+}
+
 // campfire.js sorts by a bottom-up merge sort, which is stable, so its
 // order is the stable order of `poly_before`. A merge reads `from[i]`, an
 // item read of an array of records, which is refused; so the merge sort is
@@ -1307,7 +1352,7 @@ function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean
 // by index), and each polygon is then written at its place by index.
 // O(n log n), as campfire.js's; it was a count of each polygon's place,
 // O(n^2), and over half of a frame's time in wasm.
-function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] {
+function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[]): { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number }[] cost linearithmic(polys.length) {
 	const layers: i32[] = [];
 	const depths: number[] = [];
 	const order: i64[] = [];
@@ -1321,28 +1366,10 @@ function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a
 		n++;
 	}
 	// Runs of `width`, merged pairwise from `order` into `spare` and copied
-	// back, the width doubling.
-	let width: i64 = 1;
-	while (width < n) {
-		let lo: i64 = 0;
-		while (lo < n) {
-			const mid: i64 = lo + width < n ? lo + width : n;
-			const hi: i64 = lo + 2 * width < n ? lo + 2 * width : n;
-			let i: i64 = lo;
-			let j: i64 = mid;
-			for (let k: i64 = lo; k < hi; k++) {
-				if (j >= hi || (i < mid && painted_ahead(layers, depths, order[i], order[j]))) {
-					spare[k] = order[i];
-					i++;
-				} else {
-					spare[k] = order[j];
-					j++;
-				}
-			}
-			lo = hi;
-		}
+	// back, the width doubling: log n passes of n steps each.
+	for (let width: i64 = 1; width < n; width = width * 2) {
+		merge_pass(layers, depths, order, spare, width, n);
 		for (let k: i64 = 0; k < n; k++) order[k] = spare[k];
-		width = width * 2;
 	}
 	// Each polygon's place: the inverse of `order`.
 	const place: i64[] = [];
@@ -1356,6 +1383,14 @@ function painter_sort(polys: { pts: number[], r: number, g: number, b: number, a
 		at++;
 	}
 	return out;
+}
+
+// n polygons in two layers, their depths a stride through 0..n-1, so the
+// sort has work to do.
+size painter_sort(n) {
+	const polys = [];
+	for (let i = 0; i < n; i++) polys.push({ pts: [], r: 0, g: 0, b: 0, a: 1, add: 0, layer: i % 2, depth: (i * 7919) % n });
+	return [polys];
 }
 
 // ── The frame ──
