@@ -803,11 +803,11 @@ function emit_stinger(u, width, height, out) {
 
 // The analyst's pen, drawn on the grass in the first replay: the scorer's
 // run since `pen.from` as a dashed yellow trail, a yellow ring under him,
-// a blue ring under his marker and a dashed white line between them, the
+// a red ring under his marker and a dashed white line between them, the
 // gap he made. It all fades once the ball is headed.
 var PEN_YELLOW = rgb(1.0, 0.78, 0.04);
 var PEN_WHITE = rgb(0.95, 0.95, 0.95);
-var PEN_BLUE = rgb(0.35, 0.75, 1.0);
+var PEN_RED = rgb(1.0, 0.3, 0.25);
 function emit_pen(cam, t, out) {
 	var S = PLAY;
 	var P = S.pen;
@@ -826,7 +826,7 @@ function emit_pen(cam, t, out) {
 	var here = player_pos(who, t);
 	var marker = player_pos(S.by[P.lost], t);
 	pen_ring(cam, here, 0.75, PEN_YELLOW, ink, out);
-	pen_ring(cam, marker, 0.65, PEN_BLUE, ink, out);
+	pen_ring(cam, marker, 0.65, PEN_RED, ink, out);
 	var gap = vec3_sub(here, marker);
 	for (var g = 0; g < 8; g += 2) {
 		var a = vec3_add(marker, vec3_scale(gap, g / 8));
@@ -1287,9 +1287,23 @@ function tilted(pose, local) {
 }
 
 var BOOT = rgb(0.03, 0.03, 0.03);
+// A colour given as the hex it should show on the screen where a face is
+// lit at 1: `tone`'s curve undone, channel by channel.
+function on_screen(hex) {
+	var lin = function (v) { return -Math.log(1 - Math.pow(v / 255, 2.2)) / EXPOSURE; };
+	return rgb(lin((hex >> 16) & 255), lin((hex >> 8) & 255), lin(hex & 255));
+}
+// ROC, the scoring side, wear the Roc logo's purple: 0x612BDE, `logo_dark`
+// in roc-apps/canvas_apps/safari/BirdStills.roc (the logo's two purples;
+// the light one, 0x8257E5, is their fans' second colour). ZIG wear red.
+var ROC_HEX = 0x612BDE;
+var ROC_LIGHT_HEX = 0x8257E5;
+var ROC_PURPLE = on_screen(ROC_HEX);
+var ROC_LIGHT = on_screen(ROC_LIGHT_HEX);
+var ZIG_RED = rgb(0.55, 0.03, 0.03);
 var KITS = {
-	home: { shirt: rgb(0.55, 0.03, 0.03), shorts: rgb(0.8, 0.8, 0.78), socks: rgb(0.55, 0.03, 0.03), gloves: null },
-	away: { shirt: rgb(0.1, 0.28, 0.7), shorts: rgb(0.03, 0.04, 0.12), socks: rgb(0.75, 0.75, 0.75), gloves: null },
+	home: { shirt: ROC_PURPLE, shorts: rgb(0.8, 0.8, 0.78), socks: ROC_PURPLE, gloves: null },
+	away: { shirt: ZIG_RED, shorts: rgb(0.03, 0.03, 0.04), socks: ZIG_RED, gloves: null },
 	keeper: { shirt: rgb(0.5, 0.68, 0.03), shorts: rgb(0.04, 0.04, 0.04), socks: rgb(0.5, 0.68, 0.03), gloves: rgb(0.85, 0.85, 0.85) },
 };
 var SKINS = [rgb(0.62, 0.42, 0.3), rgb(0.4, 0.25, 0.15), rgb(0.22, 0.13, 0.08), rgb(0.7, 0.5, 0.38), rgb(0.5, 0.33, 0.21)];
@@ -1715,7 +1729,10 @@ function emit_blob(cam, at, height, radius, out) {
 var CONCRETE = rgb(0.32, 0.32, 0.34);
 var CONCRETE_TOP = rgb(0.4, 0.4, 0.41);
 var ROOF = rgb(0.12, 0.13, 0.15);
-var CROWD_COLOURS = [rgb(0.5, 0.03, 0.03), rgb(0.55, 0.04, 0.04), rgb(0.7, 0.7, 0.7), rgb(0.08, 0.08, 0.1), rgb(0.5, 0.36, 0.25), rgb(0.3, 0.2, 0.12), rgb(0.6, 0.05, 0.05), rgb(0.1, 0.2, 0.5)];
+// The crowd's colours; the first two and the seventh are ROC's fans, who
+// jump after the goal; the last is ZIG's.
+var CROWD_COLOURS = [ROC_PURPLE, ROC_LIGHT, rgb(0.7, 0.7, 0.7), rgb(0.08, 0.08, 0.1), rgb(0.5, 0.36, 0.25), rgb(0.3, 0.2, 0.12), ROC_PURPLE, rgb(0.5, 0.04, 0.04)];
+var ROC_FANS = [true, true, false, false, false, false, true, false];
 var TIERS = 9;
 
 function stand_point(o, along, out_dir, a, f, y) {
@@ -1771,8 +1788,7 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 			var h = hash01(seed + n);
 			var which = Math.floor(h * CROWD_COLOURS.length);
 			var colour = CROWD_COLOURS[which];
-			var red = colour.r > 0.45 && colour.g < 0.1;
-			var hop = red ? cheer * 0.3 * Math.max(0, Math.sin(11 * t + 7 * h)) : 0;
+			var hop = ROC_FANS[which] ? cheer * 0.3 * Math.max(0, Math.sin(11 * t + 7 * h)) : 0;
 			var tall = 0.6 + 0.3 * hash01(seed + n + 5000) + hop;
 			var f = k2 + 0.45;
 			var x0 = o.x + along.x * c + out_dir.x * f;
@@ -1784,10 +1800,10 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 	}
 }
 
-// The red fans' flags in the end stand, raised once the ball is in and
+// ROC's fans' flags in the end stand, raised once the ball is in and
 // waved: a pole and a cloth of two stripes, each on its own beat.
 var FAN_FLAGS = [[12.5, 2], [15.8, 4], [18.4, 1], [20.9, 5], [23.6, 3], [26.2, 6], [9.6, 3]];
-var FLAG_RED = rgb(0.62, 0.04, 0.05);
+var FLAG_PURPLE = ROC_PURPLE;
 var FLAG_WHITE = rgb(0.85, 0.85, 0.85);
 function emit_fan_flags(cam, t, out) {
 	var S = PLAY;
@@ -1809,9 +1825,9 @@ function emit_fan_flags(cam, t, out) {
 		var tip_mid = vec3_lerp(tip, tip_low, 0.5);
 		var n = flat_dir(vec3(-swing, 0, 1), Z_AXIS);
 		emit_polygon(cam, [top.x, top.y, top.z, tip.x, tip.y, tip.z, tip_mid.x, tip_mid.y, tip_mid.z, mid.x, mid.y, mid.z],
-			shade(FLAG_RED, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
+			shade(FLAG_PURPLE, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
 		emit_polygon(cam, [mid.x, mid.y, mid.z, tip_mid.x, tip_mid.y, tip_mid.z, tip_low.x, tip_low.y, tip_low.z, low.x, low.y, low.z],
-			shade(i % 2 === 0 ? FLAG_WHITE : FLAG_RED, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
+			shade(i % 2 === 0 ? FLAG_WHITE : ROC_LIGHT, BLACK, n, top, LIGHT, cam.eye), 1, 0, LAYER_CROWD, out);
 	}
 }
 

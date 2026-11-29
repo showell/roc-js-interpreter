@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope (a vm context's globals are slow).
 const source = readFileSync(join(here, "corner.js"), "utf8");
-const core = new Function(source + "\nreturn { frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
+const core = new Function(source + "\nreturn { KITS, tone, frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;
 const H = 600;
@@ -164,6 +164,12 @@ check("the lower-thirds: the corner, then the scorer once GOAL is gone, none in 
 	goal_strap.line);
 check("GOAL has gone, and the picture breathed, before the cut to the fans and the stinger", core.banner(wall(S.crowd_at)).text === "" && S.crowd_at - S.goal_off - S.announce.fade >= 1 && S.cut_at - S.crowd_at >= 2,
 	"GOAL off at " + wall(S.goal_off).toFixed(2) + " s, the fans at " + wall(S.crowd_at).toFixed(2) + " s, the stinger at " + (S.live_length - S.stinger / 2).toFixed(2) + " s");
+// The kits: ROC in the Roc logo's purple, 0x612BDE, as it shows where a face
+// is lit at 1; ZIG in red.
+const hex = (c) => ((core.tone(c.r) << 16) | (core.tone(c.g) << 8) | core.tone(c.b)).toString(16).padStart(6, "0");
+const roc = hex(core.KITS.home.shirt);
+const zig = core.KITS.away.shirt;
+check("ROC wear the Roc logo's purple, ZIG wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && zig.r > 0.4 && zig.g < 0.1 && zig.b < 0.1, "ROC #" + roc + ", ZIG #" + hex(zig));
 check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
