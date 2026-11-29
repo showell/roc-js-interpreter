@@ -6,6 +6,7 @@
 --   shale check.shale            the default run
 --   shale check.shale js=1       the allocation tier instead
 --   shale check.shale counts=1   the held counts and wasm's programs, after every merge
+--   shale check.shale scaling=1  the compile-scaling tier, before any merge that touches kava/
 --
 -- The default run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
@@ -72,7 +73,14 @@
 -- js/controls.shale holds the VM's release build's allocations a pass to
 -- js/controls/expected.txt and its dev build's to expected-dev.txt.
 --
--- Either run takes the box's heavy lock (x86/heavy_lock.shale) once, for
+-- `scaling=1` is the compile-scaling tier, its own gate, run before any
+-- merge that touches kava/ (kept out of the default run, which stays fast):
+-- kava/compile_scaling.shale counts kava checked's instructions under
+-- valgrind on each kernel of kava/tests/compile/ at n, 2n, 4n and 8n, and
+-- holds each doubling's ratio to the kernel's bound, a `//@ known` line
+-- holding a known failure at its ratio.
+--
+-- Each of these runs but counts=1 takes the box's heavy lock (x86/heavy_lock.shale) once, for
 -- the whole run: a heavy tier it runs goes on under it, and another heavy
 -- tier elsewhere on the box waits for it.
 --
@@ -286,11 +294,18 @@ end
 
 const JS = arg("js", false)
 const COUNTS = arg("counts", false)
+const SCALING = arg("scaling", false)
 if COUNTS then
   counts_tier()
 else
   local held = heavy_lock("check.shale")
-  if JS then js_tier() else all() end
+  if SCALING then
+    script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth")
+  elseif JS then
+    js_tier()
+  else
+    all()
+  end
   heavy_unlock(held)
 end
 if board.failed > 0 then fail("check: " .. board.failed .. " of " .. #board.lines .. " checks failed") end
