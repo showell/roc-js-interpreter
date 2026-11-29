@@ -113,21 +113,15 @@ supervision.
   every code until none changes, and the last lowering holds every call and
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
   result any of those or `undefined` (a function with no `return`). **An
-  integer parameter**: where js-x86's facts settle a parameter at an
-  `Integer` (every direct call passes one) and the function keeps one in
-  it at every place (Kinds.roc's `integer_parameters`), it is a raw `i64`,
-  and each call passes the integer, a double in a local made one at the
-  call. A result is never one: js-x86 makes a returned `Integer` a double,
-  so its facts settle no result at one. **`Math.floor(a / b)`** of two
-  `Integer`s whose `/` js-x86 took the call into (its `fused`, the divisor
-  at least 1; Kinds.roc's `floored_quotient`) is `i64.div_s`, the dividend
-  first moved by `1 - b` through a `select` where its range reaches below
-  0, so it rounds down as JavaScript's floor does. Any other `/` under a
-  floor, a divisor that may be 0 or negative among them, is a double's
-  `f64.div` and `f64.floor`, so `Infinity`, NaN and -0 are as JavaScript
-  has them. `%` of two `Integer`s is `i64.rem_s` only where the facts make
-  its result one (a dividend at least 0, a divisor never 0), so no -0 is
-  lost.
+  integer** is kava's types': a local or a parameter typed `i32` or `i64`
+  is a raw `i64` (Lower.roc's `whole_locals_of`, by the slot js's compiler
+  gave each declaration, and `typed_signatures`), each call passing the
+  integer, and an operation whose answer kava proves an integer, or a
+  comparison of one, is `i64`'s (`is_whole_answer`). A result is a double
+  for now. **`Math.floor(a / b)`** is a double's `f64.div` and `f64.floor`,
+  so `Infinity`, NaN and -0 are as JavaScript has them; kava's types make
+  no integer `/` (an integer's is `divTrunc`). `%` of two `Integer`s is
+  `i64.rem_s`, its zero divisor trapped first.
   **The bitwise operators** `&`, `|`, `^`, `<<`, `>>`, `>>>` and `~`, of
   numbers: each operand is made ToInt32's in line (Lower.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
@@ -352,9 +346,10 @@ a new string each time, as js-x86's first heap did before its collector.
 
 ## Where wasm decides
 
-The facts are js-x86's (Kinds.roc reads them), and wasm re-derives none of
-their rules. A few kinds the facts don't settle are wasm's own, each
-gathered by Lower.roc's passes until none changes:
+Every integer is kava's types', and js-x86's facts (Kinds.roc reads them)
+give only which codes never run and the escape facts by which an object
+literal is scalar replaced. A few kinds are wasm's own still, each gathered
+by Lower.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
   a string, a boolean, an array or an object of a shape): kava's types

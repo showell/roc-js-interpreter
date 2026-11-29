@@ -112,6 +112,7 @@ Lower :: [].{
 				proved: LoweringBasics.unannotated,
 				signatures: Dict.empty(),
 				bindings: Dict.empty(),
+				operations: Dict.empty(),
 			},
 		)
 	}
@@ -124,8 +125,9 @@ Lower :: [].{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
 		bindings : Dict(Ast.Where, KavaTypes.Shape),
+		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures, bindings }| {
+	tree_module = |tree, { proved, signatures, bindings, operations }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -138,7 +140,10 @@ Lower :: [].{
 			Ok(analysis) => {
 				code_types = typed_signatures(analysis.program, signatures)
 				whole_locals = whole_locals_of(analysis.program, bindings)
-				program_module(analysis, { code_types, whole_locals, traps: proved.traps })
+				program_module(
+					analysis,
+					{ code_types, whole_locals, traps: proved.traps, operations },
+				)
 			}
 			Err(why) => Err("refused: ${why}")
 		}
@@ -159,9 +164,9 @@ Lower :: [].{
 ## known at compile time and have no code.
 Kind : [
 	Number,
-	# A number js-x86's facts prove whole (x86/README.md, "An integer kind"),
-	# an `i64`: its range and where it widens are the facts', never this
-	# lowering's (Kinds.roc).
+	# A number kava's types prove an `i32` or an `i64`, held as an `i64`: a
+	# typed local or parameter, and an operation whose answer kava proves an
+	# integer (`is_whole_answer`), its range trapped (`range_guarded`).
 	Integer,
 	Text,
 	Boolean,
@@ -324,9 +329,10 @@ Context : {
 	# While the signatures are gathered, a call's arguments and a return's
 	# value aren't held to them.
 	gathering : Bool,
-	# js-x86's facts of the code (Kinds.roc), and the plain variables they
-	# keep `Integer`s in, each an `i64` local.
-	facts : [Facts(Facts.CodeFacts), NoFacts],
+	# What kava's types prove each operation answers (KavaTyping.Proved's
+	# `expressions`), and the plain variables they prove integers, each an
+	# `i64` local.
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	integer_slots : List(U64),
 	# The places of the code's object literals scalar replaced (`Scalar`).
 	scalar_sites : List(U64),
@@ -445,8 +451,9 @@ program_module : Facts.Analysis,
 	code_types : List(Typed),
 	whole_locals : List(List(U64)),
 	traps : List(LoweringBasics.Trap),
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, { code_types, whole_locals, traps }| {
+program_module = |analysis, { code_types, whole_locals, traps, operations }| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
@@ -465,7 +472,7 @@ program_module = |analysis, { code_types, whole_locals, traps }| {
 		routines,
 		heap,
 		top_constants: [],
-		codes: analysis.codes,
+		operations,
 		hints: [],
 		classes,
 		mark_at,
@@ -671,8 +678,8 @@ Shared : {
 	routines : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
-	# js-x86's facts of each code, by its index.
-	codes : List(Facts.CodeFacts),
+	# What kava's types prove each operation answers.
+	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	hints : List(Hint),
 	classes : List(Classes.Class),
 	# The address of an instance's mark, the key of its first entry.
@@ -1239,18 +1246,9 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	} else {
 		[]
 	}
-	(facts, integer_slots) = match shared.codes.get(index) {
-		Ok(found) => (
-			Facts(found),
-			integer_parameters.concat(
-				integer_locals(
-					code,
-					{ wholes: shared.whole_locals.get(index) ?? [], slots, parameters },
-				),
-			),
-		)
-		Err(_) => (NoFacts, [])
-	}
+	integer_slots = integer_parameters.concat(
+		integer_locals(code, { wholes: shared.whole_locals.get(index) ?? [], slots, parameters }),
+	)
 	context = {
 		program,
 		code,
@@ -1268,7 +1266,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		signatures,
 		signature,
 		gathering,
-		facts,
+		operations: shared.operations,
 		integer_slots,
 		scalar_sites: [],
 		traps: shared.traps,
@@ -2760,33 +2758,30 @@ operator_said = |operator| match operator {
 	ShiftRightUnsigned => ">>>"
 }
 
-## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`),
-## `integer` whether the facts have its result an `Integer`.
-exact_in_integers : Ast.BinaryOperator, Bool -> Bool
-exact_in_integers = |operator, integer| match operator {
+## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
+exact_in_integers : Ast.BinaryOperator -> Bool
+exact_in_integers = |operator| match operator {
 	Add | Subtract => True
 	Less | LessOrEqual | Greater | GreaterOrEqual => True
 	StrictEqual | StrictNotEqual => True
-	Multiply | Remainder => integer
 	_ => False
 }
 
 ## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
-## and the comparisons are `i64`'s, exact within 2^53 whatever the facts
-## have the result be; `*` and `%` are `i64`'s where the facts have the
-## result an `Integer` too (`integer`), so it can't pass 2^53 or be -0, and
-## `%`'s divisor isn't 0. Any other pair is numbers.
-binary_lowered : Low, { operator : Ast.BinaryOperator, integer : Bool } -> Try(Low, Str)
-binary_lowered = |given, { operator, integer }| {
+## and the comparisons are `i64`'s, exact within 2^53, the answer's range
+## trapped (`range_guarded`). `*` and `%` are a double's (their operands
+## are made numbers, `instruction_lowered`), which keeps JavaScript's -0;
+## a double's product of two integers is exact up to 2^53, and past it the
+## range trap fires as it must. Any other pair is numbers.
+binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
+binary_lowered = |given, operator| {
 	size = given.stack_entries.len()
 	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
-	if both and exact_in_integers(operator, integer) {
+	if both and exact_in_integers(operator) {
 		taken = operands(given, 2)
 		(kind, code) = match operator {
 			Add => (Integer, I64Add)
 			Subtract => (Integer, I64Sub)
-			Multiply => (Integer, I64Mul)
-			Remainder => (Integer, I64RemS)
 			Less => (Boolean, I64LtS)
 			LessOrEqual => (Boolean, I64LeS)
 			Greater => (Boolean, I64GtS)
@@ -3035,13 +3030,15 @@ text_address = |context, text| {
 }
 
 ## One instruction at a place that isn't a jump, lowered onto the run, its
-## `Integer`s as js-x86's facts have them where it takes them
-## (`Kinds.integers_taken`). An operator's operands are each made the
-## `Integer` or the number the facts have there; a move, a write or a drop
-## takes its values as they are; any other instruction takes numbers, so
-## each `Integer` among its operands (`operand_count`) is made one first. A
-## value is made an `Integer` or a number only where an instruction takes
-## it so, never at the place it is made.
+## `Integer`s as kava's types have them. An operator's operands are each
+## made `Integer`s where kava proves its answer an `i32` or an `i64`, or
+## where it compares an `Integer` (kava's types never compare one with a
+## `number`), and numbers otherwise; a move, a write or a drop takes its
+## values as they are; any other instruction takes numbers, so each
+## `Integer` among its operands (`operand_count`) is made one first. A value
+## is made an `Integer` or a number only where an instruction takes it so,
+## never at the place it is made; the types prove it whole and in range, so
+## the conversion is exact.
 instruction_lowered : Context,
 {
 	at : U64,
@@ -3049,31 +3046,20 @@ instruction_lowered : Context,
 	low : Low,
 } -> Try(Low, Str)
 instruction_lowered = |context, { at, instruction, low }| {
-	(taken, arriving_integers) = match context.facts {
-		Facts(facts) => (
-			Kinds.integers_taken(facts, at) ?? [],
-			Kinds.arriving_integers(facts, at + 1) ?? [],
-		)
-		NoFacts => ([], [])
-	}
-	# The call of `Math.floor` the `/` before it took as its own (`floored_at`)
-	# lowers to nothing: its quotient is on top already.
-	if is_floor_taken(context, at) {
-		return Ok(low)
-	}
 	size = low.stack_entries.len()
-	# Whether the facts keep an `Integer` at a depth of the stack here.
-	kept = |depth| taken.len() == size and taken.get(depth) == Ok(True)
 	var $low = low
 	match instruction {
 		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => {}
 		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) | AppendLocal(_) => {}
-		Binary(operator, _) if size >= 2 => {
-			exact =
-				floored_at(context, at) != Unfloored
-					or exact_in_integers(operator, integer_on_top(arriving_integers, size - 1))
+		Binary(operator, place) if size >= 2 => {
+			compared = is_comparison(operator)
+				and low.stack_entries.drop_first(size - 2).any(|entry| entry.kind == Integer)
+			# `*` and `%` stay a double's: JavaScript's -0 (`-5 * 0`, `-5 % 5`)
+			# has no `i64`, and kava's integer types hold it as checked mode does.
+			keeps_sign = operator == Multiply or operator == Remainder
+			integers = (is_whole_answer(context, place) and !keeps_sign) or compared
 			for depth in (size - 2)..<size {
-				if exact and kept(depth) {
+				if integers {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -3116,7 +3102,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 		context,
 		{ low: zero_guarded(context, { low: $low, trap }), instruction },
 	)
-	made = instruction_made(context, { at, instruction, low: guarded, arriving_integers })?
+	made = instruction_made(context, { at, instruction, low: guarded })?
 	Ok(range_guarded(context, { low: made, trap, instruction }))
 }
 
@@ -3299,70 +3285,19 @@ expect {
 	with_trap_texts(["z"], [trap, trap]) == ["z", "o"]
 }
 
-## Whether js-x86 lowered the `/` at `at` and the call of `Math.floor` after
-## it as one integer division (`Kinds.floored_quotient`), and whether its
-## dividend may be below 0.
-floored_at : Context, U64 -> Kinds.Quotient
-floored_at = |context, at|
-	match context.facts {
-		Facts(facts) => Kinds.floored_quotient(facts, { at, code: context.code })
-		NoFacts => Unfloored
-	}
+## Whether kava's types prove the answer of the operation at `place` an
+## `i32` or an `i64` (KavaTyping.Proved's `expressions`).
+is_whole_answer : Context, Ast.Where -> Bool
+is_whole_answer = |context, place| match context.operations.get({ node: Binary, at: place }) {
+	Ok(Whole32) | Ok(Whole64) => True
+	_ => False
+}
 
-## Whether the instruction at `at` is the call of `Math.floor` that the `/`
-## before it took as its own (`floored_at`).
-is_floor_taken : Context, U64 -> Bool
-is_floor_taken = |context, at|
-	if at == 0 {
-		False
-	} else {
-		floored_at(context, at - 1) != Unfloored
-	}
-
-## `Math.floor(a / b)` of the two `Integer`s on top, `b` at least 1, as the
-## facts prove it (`floored_at`): `i64.div_s`, which rounds toward 0, so a
-## dividend that may be below 0 is first moved by `1 - b` when it is, and
-## the quotient is rounded down, as JavaScript's floor is. The quotient, an
-## `Integer`, takes the place of `Math` and its method under the two. A
-## divisor that may be 0 or below is no such pair: its `/` is a double's and
-## its floor `f64.floor`, so `Infinity`, NaN and -0 are a double's.
-floor_quotient_lowered : Low, { signed : Bool } -> Try(Low, Str)
-floor_quotient_lowered = |low, { signed }| {
-	size = low.stack_entries.len()
-	if size < 4 {
-		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
-	}
-	under = low.stack_entries.drop_first(size - 4).take_first(2).map(|entry| entry.kind)
-	if under != [MathObject, MathMethod("floor")] {
-		return Err("`Math.floor(a / b)` with no `Math.floor` under its `/`")
-	}
-	taken = operands(low, 2)
-	if taken.kinds != [Integer, Integer] {
-		return Err("`Math.floor(a / b)` of numbers the facts have as integers")
-	}
-	dividend = depth_local(low, { depth: size - 2, kind: Integer })
-	divisor = depth_local(low, { depth: size - 1, kind: Integer })
-	code = if signed {
-		[
-			LocalSet(divisor),
-			LocalTee(dividend),
-			I64Const(1),
-			LocalGet(divisor),
-			I64Sub,
-			I64Const(0),
-			LocalGet(dividend),
-			I64Const(0),
-			I64LtS,
-			Select,
-			I64Add,
-			LocalGet(divisor),
-			I64DivS,
-		]
-	} else {
-		[I64DivS]
-	}
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
-	Ok(push(rest, { kind: Integer, instructions: code }))
+## Whether an operator compares its two values.
+is_comparison : Ast.BinaryOperator -> Bool
+is_comparison = |operator| match operator {
+	Less | LessOrEqual | Greater | GreaterOrEqual | StrictEqual | StrictNotEqual => True
+	_ => False
 }
 
 ## How many values on top of the stack an instruction takes, or `All`
@@ -3383,24 +3318,14 @@ operand_count = |instruction| match instruction {
 	_ => All
 }
 
-## Whether the facts have an `Integer` on top of a stack of `size` values
-## arriving at the next place.
-integer_on_top : List(Bool), U64 -> Bool
-integer_on_top = |
-	arriving_integers,
-	size,
-| size > 0 and arriving_integers.len() == size and arriving_integers.get(size - 1) == Ok(True)
-
-## One instruction lowered onto the run, `arriving_integers` the facts' `Integer`s
-## as the next place is reached (`instruction_lowered`).
+## One instruction lowered onto the run (`instruction_lowered`).
 instruction_made : Context,
 {
 	at : U64,
 	instruction : Bytecode.Op,
 	low : Low,
-	arriving_integers : List(Bool),
 } -> Try(Low, Str)
-instruction_made = |context, { at, instruction, low, arriving_integers }| match instruction {
+instruction_made = |context, { at, instruction, low }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
 	PushText(text) => Ok(
 		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
@@ -3554,14 +3479,7 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		top = number_at(low, low.stack_entries.len() - 1)
 		unary_lowered(top, { said: "~", instructions: code })
 	}
-	Binary(operator, _) =>
-		match floored_at(context, at) {
-			Floored(signed) => floor_quotient_lowered(low, signed)
-			Unfloored => {
-				integer = integer_on_top(arriving_integers, low.stack_entries.len() - 1)
-				binary_lowered(low, { operator, integer })
-			}
-		}
+	Binary(operator, _) => binary_lowered(low, operator)
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -4704,53 +4622,23 @@ expect {
 	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
-## `Math.floor((i - 9) / 2)` of a counter js-x86's facts keep an `Integer`
-## is one `i64.div_s`, its dividend, which may be below 0, moved by `1 - b`
-## through a `select` first, so it rounds down. (A parameter is an `i64`
-## only where kava's types prove it an integer, so untyped code has none.)
+## `Math.floor(a / b)` is a double's `f64.div` and `f64.floor` always, so
+## `Infinity`, NaN and -0 are a double's: kava's types make no integer `/`,
+## and an integer's floored division is `divTrunc`'s.
 expect {
-	src = [
-		"let s = 0;",
-		"for (let i = 0; i < 18; i++) s = s + Math.floor((i - 9) / 2);",
-		"console.log(s);",
-	]
-	made = Lower.module_of(Str.join_with(src, " ")) ?? crash "a module"
-	main = made.functions.first() ?? crash "the program's code"
-	division_counts(main) == (1, 1)
-}
-
-## A function's `i64.div_s`es and `select`s, and its `f64.floor`s, for the
-## expects.
-division_counts : Wasm.Function -> (U64, U64)
-division_counts = |function|
-	function.instructions.fold(
-		(0, 0),
-		|(divides, selects), each|
-			match each {
-				I64DivS => (divides + 1, selects)
-				Select => (divides, selects + 1)
-				_ => (divides, selects)
-			},
-	)
-
-floor_count : Wasm.Function -> U64
-floor_count = |function|
-	function.instructions.fold(
-		0,
-		|floors, each|
-			match each {
-				F64Floor => floors + 1
-				_ => floors
-			},
-	)
-
-## `Math.floor(a / b)` of a divisor that may be 0 stays a double's division
-## and `f64.floor`: the facts fuse no such pair.
-expect {
-	src = "let s = 0; for (let d = -2; d < 3; d++) s = s + Math.floor(5 / d); console.log(s);"
+	src = "let s = 0; for (let d = -2; d < 3; d++) s = s + Math.floor((d - 9) / d); console.log(s);"
 	made = Lower.module_of(src) ?? crash "a module"
 	main = made.functions.first() ?? crash "a function"
-	(floor_count(main), division_counts(main)) == (1, (0, 0))
+	counts = main.instructions.fold(
+		(0, 0),
+		|(floors, divides), each|
+			match each {
+				F64Floor => (floors + 1, divides)
+				I64DivS => (floors, divides + 1)
+				_ => (floors, divides)
+			},
+	)
+	counts == (1, 0)
 }
 
 ## `undefined` held in a variable, here a declaration's with no value, is
@@ -4847,7 +4735,7 @@ allocating_codes = |src| {
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(
 		analysis,
-		{ code_types: [], whole_locals: [], traps: [] },
+		{ code_types: [], whole_locals: [], traps: [], operations: Dict.empty() },
 	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count

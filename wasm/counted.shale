@@ -47,15 +47,11 @@
 -- at the loop's `end`; the trap's `if` is false in range, so its body and
 -- `end` are passed over and the `br` after them runs. So n trips run 3 +
 -- 8 (n + 1) + 17 n + 1 + 6, that is 18 + 25 n. (It was 18 + 15 n before
--- the trap: the range test is 10 a step.) At 0
--- trips js-x86 demotes `i` (its facts' `demoted`: the loop never runs), so
--- its `<` is a double's; `i`'s local is an i64 still, since its type is an
--- i32 (Lower.roc's `whole_locals_of`), so the test converts it, the
--- literal set aside first: local.get 0, f64.const 0, local.set 5,
--- f64.convert_i64_s, local.get 5, f64.lt, and the test's other five, 11
--- where it is otherwise 8. So 0 trips run 3 + 11 + 1 + 6 = 21 (`once`). These constants are the lowering's code for this loop: a change
--- to Lower.roc that changes that code changes them, and is worked out again
--- here by hand.
+-- the trap: the range test is 10 a step.) At 0 trips too: `i`'s `<` is
+-- an `i64`'s by its type, whatever js-x86's facts say of a loop that never
+-- runs. These constants are the lowering's code for this loop: a change
+-- to Lower.roc that changes that code changes them, and is worked out
+-- again here by hand.
 --
 -- The last line is `wasm/counted: ...`, or a stop naming what differed.
 
@@ -82,12 +78,6 @@ function module_written(exe, src, mode, path)
   if stat(path).size ~= (#spaced + 1) // 3 then fail(WHO .. ": the hex made " .. stat(path).size .. " bytes") end
 end
 
--- The count outside the loop's trips: ONCE, or three more at 0 trips,
--- where js-x86's facts compare `i` as a double (above).
-function once(trips)
-  if trips == 0 then return ONCE + 3 end
-  return ONCE
-end
 
 -- What the module at `path` printed under the host, its exit 0 held.
 function hosted(path)
@@ -117,9 +107,9 @@ function main()
     module_written(exe, src, "counted", path)
     local out = hosted(path)
     local printing = printed_cost(exe, dir, trips)
-    local wanted = once(trips) + PER_TRIP * trips + printing
+    local wanted = ONCE + PER_TRIP * trips + printing
     local expected = trips .. "\ncounted: " .. wanted .. "\n"
-    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. once(trips) .. " + " .. PER_TRIP .. " a trip + " .. printing .. " printing)") end
+    if out ~= expected then fail(WHO .. ": a loop of " .. trips .. " trips printed " .. json_write(out) .. ", not " .. json_write(expected) .. " (" .. ONCE .. " + " .. PER_TRIP .. " a trip + " .. printing .. " printing)") end
     if hosted(path) ~= out then fail(WHO .. ": two runs of a loop of " .. trips .. " trips counted differently") end
     push(said, trips .. ": " .. wanted .. ", " .. printing .. " of them printing")
     yield()

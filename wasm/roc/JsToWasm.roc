@@ -63,6 +63,7 @@ write_module! = |given, finish| {
 				proved: typed.proved,
 				signatures: typed.typing.signatures,
 				bindings: typed.typing.bindings,
+				operations: typed.typing.expressions,
 			},
 		)
 		Err(why) => Err(why)
