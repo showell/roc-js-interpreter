@@ -720,6 +720,7 @@ KavaReader :: [].{
 					shape: Untyped,
 					hold: Shared,
 					line: current.line,
+					index: reader.at,
 				}
 				bound = KavaState.with_use(
 					reader,
@@ -1471,6 +1472,7 @@ KavaReader :: [].{
 							Patterned => ""
 						},
 						shape: parameter.shape,
+						index: parameter.index,
 					},
 				),
 				result: match met.result {
@@ -1551,6 +1553,7 @@ KavaReader :: [].{
 				)
 			}
 			line = KavaState.token($reader).line
+			name_index = $reader.at
 			$reader = KavaReader.binding($reader)?
 			shape = if KavaState.is_punct($reader, ":") {
 				typed = KavaReader.annotation($reader, name != Patterned)?
@@ -1566,6 +1569,7 @@ KavaReader :: [].{
 				shape: shape,
 				hold: hold,
 				line: line,
+				index: name_index,
 			})
 		}
 		Ok({ reader: KavaState.expect_punct($reader, ")")?, parsed: $parameters })

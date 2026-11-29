@@ -110,13 +110,58 @@ KavaTyping :: [].{
 		# The class whose table or constructor is being walked, whose
 		# functions are its methods, not values; "" outside one.
 		in_class : Str,
+		# What the judging walk hands on (`Proved`), kept by it alone: each
+		# named local's declaring place and variable, whose type the table
+		# holds at the walk's end; each operation's type; each function's.
+		declared : List((Ast.Where, KavaTyping.Variable)),
+		expressions : Dict(KavaTyping.Site, KavaTypes.Shape),
+		signatures : Dict(Ast.Where, KavaTyping.Signature),
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
 
 	## What the pass found: each trap's place, and each declared field's,
-	## whose value the tree doesn't hold.
-	Proved : { traps : List(KavaTyping.Trap), declared_fields : List(Ast.Where) }
+	## whose value the tree doesn't hold; and the types it proved, for the
+	## compilers (kava/README.md's "What the type rules hand on"): each named
+	## local's and parameter's by its declaring place, each operation's by
+	## its node and the place its bytecode carries, and each function's
+	## signature by its site. A place with no proved type is absent.
+	Proved : {
+		traps : List(KavaTyping.Trap),
+		declared_fields : List(Ast.Where),
+		bindings : Dict(Ast.Where, KavaTypes.Shape),
+		expressions : Dict(KavaTyping.Site, KavaTypes.Shape),
+		signatures : Dict(Ast.Where, KavaTyping.Signature),
+	}
+
+	## Nothing proved: an untyped program's, which the pass doesn't walk.
+	nothing_proved : KavaTyping.Proved
+	nothing_proved = {
+		traps: [],
+		declared_fields: [],
+		bindings: Dict.empty(),
+		expressions: Dict.empty(),
+		signatures: Dict.empty(),
+	}
+
+	## An operation by its node and the place the js bytecode carries for
+	## it: `Binary` an operator's `Binary(op, at)`, a compound assignment's
+	## too (`x += e`, at the assignment); `Unary` a `Unary(op, at)`; `Step`
+	## a `++` or `--` (`UpdateLocal`'s and the others' `step.at`); `Call` a
+	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
+	## property read's `GetProperty(key, at)`, at its `.`.
+	Site : { node : [Binary, Unary, Step, Call, Member], at : Ast.Where }
+
+	## A type the pass proved, or none.
+	Proof : [Proved(KavaTypes.Shape), Unknown]
+
+	## A function's types as the pass judged them: each name its parameters
+	## bind, in order, and its result, `Unknown` where none is proved.
+	Signature : {
+		name : Str,
+		parameters : List({ name : Str, proof : KavaTyping.Proof }),
+		result : KavaTyping.Proof,
+	}
 
 	reserved : List(Str)
 	reserved = ["toI32", "toI64", "toNumber", "divTrunc"]
@@ -198,7 +243,7 @@ KavaTyping :: [].{
 		has_types = !reader.typed_names.is_empty() or !reader.signatures.is_empty()
 		is_untyped = !has_types and reader.typed_fields.is_empty()
 		if is_untyped and !uses_conversion {
-			return Ok({ traps: [], declared_fields: [] })
+			return Ok(KavaTyping.nothing_proved)
 		}
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -280,7 +325,29 @@ KavaTyping :: [].{
 			Ok(fault) => Err(fault)
 			Err(ListWasEmpty) => {
 				declared_fields = reader.typed_fields.map(|field| placed(field.index))
-				Ok({ traps: judged.traps, declared_fields })
+				var $bindings = KavaTyping.bindings_of(judged)
+				for signature in reader.signatures {
+					for parameter in signature.parameters {
+						match (parameter.shape, parameter.name) {
+							(_, "") => {}
+							(Typed(shape, _), _) =>
+								match KavaTyping.scalar_of(shape) {
+									Typed(proved) => {
+										$bindings = $bindings.insert(placed(parameter.index), proved)
+									}
+									Untyped => {}
+								}
+							(Untyped, _) => {}
+						}
+					}
+				}
+				Ok({
+					traps: judged.traps,
+					declared_fields,
+					bindings: $bindings,
+					expressions: judged.expressions,
+					signatures: judged.signatures,
+				})
 			}
 		}
 	}
@@ -484,8 +551,67 @@ KavaTyping :: [].{
 			traps: [],
 			here: { line: 1, column: 1 },
 			in_class: "",
+			declared: [],
+			expressions: Dict.empty(),
+			signatures: Dict.empty(),
 		}
 		KavaTyping.block(walk, tree)
+	}
+
+	# ---- what the judging walk hands on ----------------------------------------
+
+	## Each named local's proved type by its declaring place, from the table
+	## at the walk's end: a typed name's, or the one its values agree on.
+	bindings_of : KavaTyping.Sweep -> Dict(Ast.Where, KavaTypes.Shape)
+	bindings_of = |walk| {
+		var $places = Dict.empty()
+		for (at, variable) in walk.declared {
+			proved = match walk.bindings.get(variable) {
+				Ok({ binding: Typed(shape), .. }) => Ok(shape)
+				Ok({ binding: Local(Declared(shape)), .. }) => Ok(shape)
+				Ok({ binding: Local(Plain(shape)), .. }) => Ok(shape)
+				_ => Err(Unproved)
+			}
+			match proved {
+				Ok(shape) => {
+					$places = $places.insert(at, shape)
+				}
+				Err(Unproved) => {}
+			}
+		}
+		$places
+	}
+
+	## The walk with a named local's declaring place kept, when it judges.
+	with_declared : KavaTyping.Sweep, { at : Ast.Where, variable : KavaTyping.Variable } -> KavaTyping.Sweep
+	with_declared = |walk, { at, variable }|
+		if walk.mode == Judging {
+			{ ..walk, declared: walk.declared.append((at, variable)) }
+		} else {
+			walk
+		}
+
+	## The walk with an operation's type kept, when it judges and the type
+	## is proved.
+	with_expression : KavaTyping.Sweep,
+	{
+		node : [Binary, Unary, Step, Call, Member],
+		at : Ast.Where,
+		known : KavaTyping.Known,
+	} -> KavaTyping.Sweep
+	with_expression = |walk, { node, at, known }| {
+		proved = match known {
+			Declared(shape) => Ok(shape)
+			Plain(shape) => Ok(shape)
+			_ => Err(Unproved)
+		}
+		match proved {
+			Ok(shape) if walk.mode == Judging => {
+				..walk,
+				expressions: walk.expressions.insert({ node, at }, shape),
+			}
+			_ => walk
+		}
 	}
 
 	# ---- the table -------------------------------------------------------------
@@ -1014,10 +1140,10 @@ KavaTyping :: [].{
 			(iterated, known) = KavaTyping.free_type(walk, loop.iterable)
 			inside = KavaTyping.scope_entered(iterated)
 			named = match (known, loop.pattern) {
-				(Declared(Items(item)), Leaf(ToName(name, slot, _))) =>
+				(Declared(Items(item)), Leaf(ToName(name, slot, at))) =>
 					match KavaTyping.variable_of(inside, slot) {
 						Ok(variable) => KavaTyping.bound(
-							inside,
+							KavaTyping.with_declared(inside, { at, variable }),
 							{ variable, name, binding: Typed(item) },
 						)
 						Err(Unplaced) => inside
@@ -1193,7 +1319,7 @@ KavaTyping :: [].{
 		declarator : Ast.Declarator,
 	} -> KavaTyping.Sweep
 	declaration = |walk, { binding, declarator }| {
-		here = { ..walk, here: declarator.at }
+		here = KavaTyping.name_declared({ ..walk, here: declarator.at }, declarator.pattern)
 		match declarator.pattern {
 			Leaf(ToName(name, slot, at)) => {
 				variable = match KavaTyping.variable_of(here, slot) {
@@ -1290,6 +1416,18 @@ KavaTyping :: [].{
 					)
 				}
 		}
+	}
+
+	## The walk with a declaration's name kept by its place, when it is one
+	## name the sweep places.
+	name_declared : KavaTyping.Sweep, Ast.Pattern -> KavaTyping.Sweep
+	name_declared = |walk, pattern| match pattern {
+		Leaf(ToName(_, slot, at)) =>
+			match KavaTyping.variable_of(walk, slot) {
+				Ok(variable) => KavaTyping.with_declared(walk, { at, variable })
+				Err(Unplaced) => walk
+			}
+		_ => walk
 	}
 
 	## A typed array or record given to an untyped local is held only while
@@ -1395,6 +1533,7 @@ KavaTyping :: [].{
 		}
 		serial = inside.serial
 		var $walk = inside
+		var $proofs = []
 		for parameter_name in definition.parameters {
 			index = definition.names.find_first_index(|each| each == parameter_name) ?? 0
 			variable = { scope: serial, index: index }
@@ -1405,7 +1544,23 @@ KavaTyping :: [].{
 				Ok({ scalar: Typed(scalar), .. }) => Typed(scalar)
 				_ => Parameter
 			}
+			proof = match binding {
+				Typed(shape) => Proved(shape)
+				_ => Unknown
+			}
+			$proofs = $proofs.append({ name: parameter_name, proof })
 			$walk = KavaTyping.bound($walk, { variable, name: parameter_name, binding })
+		}
+		if $walk.mode == Judging {
+			judged = {
+				name: definition.name,
+				parameters: $proofs,
+				result: match signature.result {
+					Typed(shape) => Proved(shape)
+					Untyped => Unknown
+				},
+			}
+			$walk = { ..$walk, signatures: $walk.signatures.insert(definition.at, judged) }
 		}
 		results = $walk.results
 		$walk = { ..$walk, results: results.append({ name, result: signature.result }) }
@@ -1537,7 +1692,10 @@ KavaTyping :: [].{
 		Name(name, slot, at) => KavaTyping.name_read(walk, { name, slot, at, want })
 		ArrayLit(items) => KavaTyping.array_type(walk, { items, want })
 		ObjectLit(parts) => KavaTyping.object_type(walk, { parts, want })
-		Unary(operator, operand, at) => KavaTyping.unary(walk, { operator, operand, at, want })
+		Unary(operator, operand, at) => {
+			(after, known) = KavaTyping.unary(walk, { operator, operand, at, want })
+			(KavaTyping.with_expression(after, { node: Unary, at, known }), known)
+		}
 		Binary(operator, left, right, at) => KavaTyping.binary(
 			walk,
 			{
@@ -1574,51 +1732,9 @@ KavaTyping :: [].{
 			{ target, operator, source: value, at },
 		)
 		Update(target, step, fixity, at) => KavaTyping.update(walk, { target, step, fixity, at })
-		Member(object, key, _) => {
-			(after, known) = KavaTyping.free_type(walk, object)
-			text = KavaTyping.text_of(code)
-			match (known, key) {
-				(Declared(Text), "length") => (after, Declared(Whole64))
-				(Plain(Text), "length") => (after, Plain(Whole64))
-				(Declared(Items(_)), "length") => (after, Declared(Whole64))
-				(Declared(Instance(class_name)), _) => KavaTyping.instance_member(
-					after,
-					{
-						object,
-						class_name,
-						key,
-						use: Read,
-						text,
-					},
-				)
-				(Declared(Record(fields)), _) =>
-					match fields.find_first(|(field_name, _)| field_name == key) {
-						Ok((_, field)) => (after, Declared(field))
-						Err(NotFound) => {
-							record = KavaTyping.name_of(Record(fields))
-							object_text = KavaTyping.text_of(object)
-							why = Str.concat(
-								"`${object_text}` is ${record}, which has ",
-								"no field `${key}`: add `${key}` to its type",
-							)
-							(
-								KavaTyping.with_refusal(
-									after,
-									{ at: KavaTyping.place_of(object, walk.here), why },
-								),
-								KavaTyping.unknown(text, "is refused"),
-							)
-						}
-					}
-				_ =>
-					match object {
-						Name("Math", Global(_), _) => (after, Plain(Number))
-						_ => (
-							after,
-							KavaTyping.unknown(text, "is a property, whose type isn't known"),
-						)
-					}
-			}
+		Member(object, key, at) => {
+			(after, known) = KavaTyping.member_read(walk, { code, object, key })
+			(KavaTyping.with_expression(after, { node: Member, at, known }), known)
 		}
 		Index(object, key, _) => {
 			(read_object, object_known) = KavaTyping.free_type(walk, object)
@@ -1644,7 +1760,10 @@ KavaTyping :: [].{
 			}
 			(after_key, KavaTyping.unknown(KavaTyping.text_of(code), why))
 		}
-		Call(callee, arguments, at) => KavaTyping.call_type(walk, { code, callee, arguments, at })
+		Call(callee, arguments, at) => {
+			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
+			(KavaTyping.with_expression(after, { node: Call, at, known }), known)
+		}
 		OptionalMember(object, _, _) => (
 			KavaTyping.free_type(walk, object).0,
 			KavaTyping.unknown("", "is an optional chain"),
@@ -1725,6 +1844,62 @@ KavaTyping :: [].{
 			KavaTyping.unknown("", "is an instance"),
 		)
 		InstanceOf(value, _, _, _) => (KavaTyping.free_type(walk, value).0, Plain(Boolean))
+	}
+
+	## A property read: a string's or an array's `length`, a typed class's
+	## or a record's field, `Math`'s constant, or a property of no known
+	## type.
+	member_read : KavaTyping.Sweep,
+	{
+		code : Ast.Expression,
+		object : Ast.Expression,
+		key : Str,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	member_read = |walk, { code, object, key }| {
+		(after, known) = KavaTyping.free_type(walk, object)
+		text = KavaTyping.text_of(code)
+		match (known, key) {
+			(Declared(Text), "length") => (after, Declared(Whole64))
+			(Plain(Text), "length") => (after, Plain(Whole64))
+			(Declared(Items(_)), "length") => (after, Declared(Whole64))
+			(Declared(Instance(class_name)), _) => KavaTyping.instance_member(
+				after,
+				{
+					object,
+					class_name,
+					key,
+					use: Read,
+					text,
+				},
+			)
+			(Declared(Record(fields)), _) =>
+				match fields.find_first(|(field_name, _)| field_name == key) {
+					Ok((_, field)) => (after, Declared(field))
+					Err(NotFound) => {
+						record = KavaTyping.name_of(Record(fields))
+						object_text = KavaTyping.text_of(object)
+						why = Str.concat(
+							"`${object_text}` is ${record}, which has ",
+							"no field `${key}`: add `${key}` to its type",
+						)
+						(
+							KavaTyping.with_refusal(
+								after,
+								{ at: KavaTyping.place_of(object, walk.here), why },
+							),
+							KavaTyping.unknown(text, "is refused"),
+						)
+					}
+				}
+			_ =>
+				match object {
+					Name("Math", Global(_), _) => (after, Plain(Number))
+					_ => (
+						after,
+						KavaTyping.unknown(text, "is a property, whose type isn't known"),
+					)
+				}
+		}
 	}
 
 	## An array written out. Under a typed place each item is held to the
@@ -2067,6 +2242,10 @@ KavaTyping :: [].{
 		NoTrap,
 	]
 
+	## A binary operation's type, kept by its bytecode's place: an
+	## operator's and a compound assignment's at its `Binary`, a step's at
+	## its update. (`divTrunc`'s operands, judged as a subtraction, are the
+	## conversion's call.)
 	binary : KavaTyping.Sweep,
 	{
 		operator : Ast.BinaryOperator,
@@ -2076,7 +2255,27 @@ KavaTyping :: [].{
 		want : KavaTyping.Want,
 		trap : KavaTyping.TrapAs,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
-	binary = |
+	binary = |walk, given| {
+		(after, known) = KavaTyping.operation(walk, given)
+		kept = match given.trap {
+			Operator => KavaTyping.with_expression(after, { node: Binary, at: given.at, known })
+			AsCompound(_, _) => KavaTyping.with_expression(after, { node: Binary, at: given.at, known })
+			AsStep(_, _, _) => KavaTyping.with_expression(after, { node: Step, at: given.at, known })
+			NoTrap => after
+		}
+		(kept, known)
+	}
+
+	operation : KavaTyping.Sweep,
+	{
+		operator : Ast.BinaryOperator,
+		left : Ast.Expression,
+		right : Ast.Expression,
+		at : Ast.Where,
+		want : KavaTyping.Want,
+		trap : KavaTyping.TrapAs,
+	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	operation = |
 		walk,
 		{
 			operator,
@@ -4044,7 +4243,7 @@ KavaTyping :: [].{
 			kind: Overflow,
 			scalar: Whole32,
 		}
-		KavaTyping.compile_refusal({ traps: [trap], declared_fields: [] }) == Ok({})
+		KavaTyping.compile_refusal({ ..KavaTyping.nothing_proved, traps: [trap] }) == Ok({})
 	}
 
 	## A declared field is refused by js-x86 at its place, saying why.
@@ -4054,7 +4253,7 @@ KavaTyping :: [].{
 			"its value isn't in the tree js-x86 compiles",
 		)
 		KavaTyping.compile_refusal({
-			traps: [],
+			..KavaTyping.nothing_proved,
 			declared_fields: [{ line: 4, column: 3 }],
 		}) == Err({ why, line: 4, column: 3 })
 	}

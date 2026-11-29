@@ -149,7 +149,8 @@ KavaState :: [].{
 	## A function's types: each parameter's, in order, and its result's.
 	TypedFunction : {
 		site : U64,
-		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+		# Each parameter's name, type, and its name's token.
+		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped], index : U64 }),
 		result : [Typed(KavaTypes.Shape, Str), Untyped],
 	}
 
