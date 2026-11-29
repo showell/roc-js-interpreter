@@ -40,8 +40,8 @@ function kind(s) {
     case "é": return "two";
     case "日": return "three";
     case "😀": return "four";
-    default: return "other";
   }
+  return "other";
 }
 console.log(kind(two), kind(three), kind(four), kind(four + two), kind(four + two).length);
 
