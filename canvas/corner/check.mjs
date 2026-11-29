@@ -204,11 +204,11 @@ check("the lower-thirds: the corner, then the scorer once GOAL is gone, only the
 check("GOAL has gone, and the picture breathed, before the cut to the fans and the stinger", core.banner(wall(S.crowd_at)).text === "" && S.crowd_at - S.goal_off - S.announce.fade >= 1 && S.cut_at - S.crowd_at >= 2,
 	"GOAL off at " + wall(S.goal_off).toFixed(2) + " s, the fans at " + wall(S.crowd_at).toFixed(2) + " s, the stinger at " + (S.live_length - S.stinger / 2).toFixed(2) + " s");
 // The kits: ROC in the Roc logo's purple, 0x612BDE, as it shows where a face
-// is lit at 1; ZIG in red.
+// is lit at 1; CPP in red.
 const hex = (c) => ((core.tone(c.r) << 16) | (core.tone(c.g) << 8) | core.tone(c.b)).toString(16).padStart(6, "0");
 const roc = hex(core.KITS.home.shirt);
-const zig = core.KITS.away.shirt;
-check("ROC wear the Roc logo's purple, ZIG wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && zig.r > 0.4 && zig.g < 0.1 && zig.b < 0.1, "ROC #" + roc + ", ZIG #" + hex(zig));
+const cpp = core.KITS.away.shirt;
+check("ROC wear the Roc logo's purple, CPP wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && cpp.r > 0.4 && cpp.g < 0.1 && cpp.b < 0.1, "ROC #" + roc + ", CPP #" + hex(cpp));
 const styled = S.players.filter((p) => p.does.looks);
 check("the scorer alone has hair, red, and a beard", styled.length === 1 && styled[0] === S.scorer && styled[0].does.looks.hair[0] > 2 * styled[0].does.looks.hair[1], styled.map((p) => p.name).join(", "));
 check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");

@@ -10,11 +10,11 @@ gap with his marker a step behind. He crouches, jumps and meets the ball
 with his forehead at the top of his jump, and the header goes low toward
 the far post. The keeper dives late, the net bulges, and the red fans in
 the stands jump. ROC, the scoring side, wear the Roc logo's purple (0x612BDE, from
-roc-apps/canvas_apps/safari/BirdStills.roc); ZIG wear red. The scorer, red
+roc-apps/canvas_apps/safari/BirdStills.roc); CPP wear red. The scorer, red
 hair and beard, is the only man on the pitch with either. His marker is
 beaten, a step behind him and jumping late, so the scorer rises above him
 and meets the ball with his forehead. For half a second after the ball
-goes in nobody moves; then ROC throw their hands up and ZIG put theirs on
+goes in nobody moves; then ROC throw their hands up and CPP put theirs on
 their heads, and only then does the celebration run. The scorer runs off toward the corner flag with his arms
 out, his teammates follow with their fists up, and the defenders stand
 with their hands on their hips. The camera is a broadcast view from high
@@ -34,7 +34,7 @@ while the line breaks up and jogs slowly back toward the halfway line.
 GOAL holds, fades, and a strap names the scorer; the camera stays on the
 jog back for a breath, then cuts to the fans in the end stand, red flags
 up and waving, before the replays. A score bug sits in the top right: the match clock, deep in added
-time at 91:23 with "+7" beside it and never stopping, and ROC 1-1 ZIG,
+time at 91:23 with "+7" beside it and never stopping, and ROC 1-1 CPP,
 which turns to 2-1 a second after the ball goes in. Then come two slowed
 replays, the first from the far side and the second from behind the net,
 each lingering a moment on the net after the ball goes in and each

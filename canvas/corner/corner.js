@@ -68,7 +68,7 @@ function story() {
 		// The score bug: the teams, the score before the goal, the match clock
 		// at the loop's start (never stopped; it runs on through the replays),
 		// the added time shown, and how long after the goal the 2 goes up.
-		bug: { home: "ROC", away: "ZIG", before: [1, 1], clock: [91, 23], added: 7, score_after: 1.0 },
+		bug: { home: "ROC", away: "CPP", before: [1, 1], clock: [91, 23], added: 7, score_after: 1.0 },
 		// A replay is announced by a stinger: colour bands wiping across the
 		// screen for `stinger` seconds of the broadcast's clock, the cut
 		// hidden at its middle.
@@ -1351,15 +1351,15 @@ function on_screen(hex) {
 }
 // ROC, the scoring side, wear the Roc logo's purple: 0x612BDE, `logo_dark`
 // in roc-apps/canvas_apps/safari/BirdStills.roc (the logo's two purples;
-// the light one, 0x8257E5, is their fans' second colour). ZIG wear red.
+// the light one, 0x8257E5, is their fans' second colour). CPP wear red.
 var ROC_HEX = 0x612BDE;
 var ROC_LIGHT_HEX = 0x8257E5;
 var ROC_PURPLE = on_screen(ROC_HEX);
 var ROC_LIGHT = on_screen(ROC_LIGHT_HEX);
-var ZIG_RED = rgb(0.55, 0.03, 0.03);
+var CPP_RED = rgb(0.55, 0.03, 0.03);
 var KITS = {
 	home: { shirt: ROC_PURPLE, shorts: rgb(0.8, 0.8, 0.78), socks: ROC_PURPLE, gloves: null },
-	away: { shirt: ZIG_RED, shorts: rgb(0.03, 0.03, 0.04), socks: ZIG_RED, gloves: null },
+	away: { shirt: CPP_RED, shorts: rgb(0.03, 0.03, 0.04), socks: CPP_RED, gloves: null },
 	keeper: { shirt: rgb(0.5, 0.68, 0.03), shorts: rgb(0.04, 0.04, 0.04), socks: rgb(0.5, 0.68, 0.03), gloves: rgb(0.85, 0.85, 0.85) },
 };
 var SKINS = [rgb(0.62, 0.42, 0.3), rgb(0.4, 0.25, 0.15), rgb(0.22, 0.13, 0.08), rgb(0.7, 0.5, 0.38), rgb(0.5, 0.33, 0.21)];
@@ -1802,7 +1802,7 @@ var CONCRETE = rgb(0.32, 0.32, 0.34);
 var CONCRETE_TOP = rgb(0.4, 0.4, 0.41);
 var ROOF = rgb(0.12, 0.13, 0.15);
 // The crowd's colours; the first two and the seventh are ROC's fans, who
-// jump after the goal; the last is ZIG's.
+// jump after the goal; the last is CPP's.
 var CROWD_COLOURS = [ROC_PURPLE, ROC_LIGHT, rgb(0.7, 0.7, 0.7), rgb(0.08, 0.08, 0.1), rgb(0.5, 0.36, 0.25), rgb(0.3, 0.2, 0.12), ROC_PURPLE, rgb(0.5, 0.04, 0.04)];
 var ROC_FANS = [true, true, false, false, false, false, true, false];
 var TIERS = 9;
