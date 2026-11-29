@@ -1,0 +1,43 @@
+// `Math.floor(a / b)` of Integers, which wasm lowers to `i64.div_s` where
+// js-x86's facts fuse the `/` and the call (a divisor at least 1), rounded
+// down for a dividend below 0; and the pairs the facts leave to doubles, a
+// divisor that may be 0 or negative, whose floor is Infinity, NaN or -0 as
+// JavaScript's; and `%` of Integers, whose -0 the facts keep a double's,
+// held to node. A literal `-9` is a negation, a double, so a negative
+// Integer here is a difference (`i - 20`).
+//
+// Typed, an integer's `/` is refused and kava has no floor division (only
+// `divTrunc`, rounded toward 0), so each floor is a number's.
+function floor_sum(from: i32, to: i32, by: i32): number {
+  let s: number = 0;
+  for (let i: i32 = from; i < to; i++) s = s + Math.floor(toNumber(i - 50) / toNumber(by));
+  return s;
+}
+let down: number = 0;
+for (let i: i32 = 0; i < 41; i++) down = down + Math.floor(toNumber(i - 20) / 3);
+console.log(down, floor_sum(0, 50, 4), floor_sum(40, 60, 7), floor_sum(50, 100, 1));
+let exact: number = 0;
+for (let i: i32 = 0; i < 25; i += 4) exact = exact + Math.floor(toNumber(i - 12) / 4);
+console.log(exact);
+let odd: number = 0;
+for (let i: i32 = 0; i < 9; i++) odd = odd + Math.floor(toNumber(i - 4) / 2) * 10 + Math.floor(toNumber(i - 4) / 9);
+console.log(odd);
+let big: number = 0;
+for (let i: i32 = 0; i < 3; i++) big = big + Math.floor((9007199254740000 - toNumber(i)) / 1000);
+console.log(big);
+let wide: number = 0;
+for (let i: i32 = 0; i < 3; i++) wide = wide + Math.floor((toNumber(i) - 9007199254740000) / 1000);
+console.log(wide);
+let by: number = 0;
+for (let i: i32 = 0; i < 7; i++) by = by + Math.floor(17 / toNumber(i + 1));
+console.log(by);
+for (let d: i32 = 0; d < 5; d++) {
+  console.log(d - 2, Math.floor(5 / toNumber(d - 2)), Math.floor((0 - 5) / toNumber(d - 2)), Math.floor(0 / toNumber(d - 2)));
+}
+for (let i: i32 = 0; i < 13; i += 3) {
+  const n: i32 = i - 6;
+  console.log(n, n % 3, n % 4, n % (0 - 4), Math.floor(toNumber(n) / 2), Math.floor(toNumber(n) / 1));
+}
+let rem: i32 = 0;
+for (let i: i32 = 0; i < 30; i++) rem = rem + (i % 7);
+console.log(rem, Math.floor(-7 / 2), Math.floor(7 / -2), Math.floor(-0 / 5));

@@ -1,0 +1,28 @@
+// Objects that never leave the function that made them (js-x86's escape
+// facts prove their literals `Local`) are scalar replaced: each field a wasm
+// local, the object never allocated. `point` is small enough to be put in
+// line, so its literal is the loop's own; `area`'s and `q`'s are local to
+// begin with. Fields of numbers, booleans and strings.
+function area(w: i32, h: i32): i32 {
+  const r: { w: i32, h: i32 } = { w: w, h: h };
+  return r.w * r.h;
+}
+
+function point(x: i32, y: i32): { x: i32, y: i32 } {
+  return { x: x, y: y };
+}
+
+let total: number = 0;
+let names: string = "";
+for (let i: i32 = 0; i < 100; i++) {
+  const p: { x: i32, y: i32 } = point(i, i + 1);
+  const q: { x: i32, y: number, on: boolean, name: string } = { x: p.x * 2, y: toNumber(p.y) - 0.5, on: i % 2 === 0, name: "q" };
+  if (q.on) {
+    total = total + toNumber(q.x);
+  } else {
+    total = total + q.y;
+  }
+  if (i < 3) names = names + q.name + i;
+  total = total + toNumber(area(i, 3));
+}
+console.log(total, names);
