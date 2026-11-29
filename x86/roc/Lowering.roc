@@ -712,6 +712,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 	# Each code's owned appends and the slots they append to
 	# (OwnedLowering.roc), found once: the same in every pass.
 	owned_by_code = program.codes.map(|code| OwnedLowering.owned_of(code, proved.appends))
+	typed_by_code = typed_parameters_of(program, proved.signatures)
 	trying = program.codes.any(
 		|code|
 			code.ops.any(
@@ -789,6 +790,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				limits,
 				owned: owned_by_code.get(index) ?? crash "Lowering.items_unposted: owned",
 				traps: proved.traps,
+				typed_parameters: typed_by_code.get(index) ?? [],
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -1032,17 +1034,59 @@ with_call_kinds = |called, { code, kinds }|
 ## The kind of a parameter of the function being lowered: what its calls
 ## pass (a function no call reaches keeps the first pass's guess, a number,
 ## until it refuses with it), or `Value` for a function a value may hold, or
-## one that refused with the kinds it had.
+## one that refused with the kinds it had; a `Value` narrowed to the kind
+## kava's types prove (LoweringBasics.Signature).
 parameter_kind : LoweringBasics.Context, U64 -> LoweringBasics.Kind
 parameter_kind = |context, slot|
-	if context.escaped_codes.contains(context.index) {
-		Value
-	} else {
-		match context.parameters.get(context.index) {
-			Ok(kinds) => kinds.get(slot) ?? crash "Lowering.parameter_kind: a call passes each"
-			Err(_) => Value
+{
+	found =
+		if context.escaped_codes.contains(context.index) {
+			Value
+		} else {
+			match context.parameters.get(context.index) {
+				Ok(kinds) => kinds.get(slot) ?? crash "Lowering.parameter_kind: a call passes each"
+				Err(_) => Value
+			}
+		}
+	LoweringBasics.typed_kind(found, context.typed_parameters.get(slot))
+}
+
+## Each code's parameters' proved kinds (LoweringBasics.Signature), by the
+## definition each `MakeClosure` makes it from: a signature at the
+## definition's place whose names are the definition's parameters', in
+## order, for an ordinary function whose arguments are its plain parameters;
+## none for any other code, nor for JavaScript.
+typed_parameters_of : Bytecode.Program, List(LoweringBasics.Signature) -> List(List(LoweringBasics.Kind))
+typed_parameters_of = |program, signatures| {
+	var $typed = List.repeat([], program.codes.len())
+	if signatures.is_empty() {
+		return $typed
+	}
+	for code in program.codes {
+		for instruction in code.ops {
+			match instruction {
+				MakeClosure({ code: made, captures: _, definition }) => {
+					defined = Box.unbox(definition)
+					plain = match (defined.binding, defined.form) {
+						(Plain, Ordinary) => True
+						_ => False
+					}
+					if plain {
+						match signatures.find_first(|signature| signature.at == defined.at) {
+							Ok(signature) if signature.parameters.map(|p| p.name) == defined.parameters => {
+								kinds = signature.parameters.map(|p| p.kind)
+								$typed = $typed.set(made, kinds) ?? crash "Lowering.typed_parameters_of: a code"
+							}
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
 		}
 	}
+	$typed
+}
 
 ## Each text the program names (its strings, a template's pieces and the
 ## properties it reads and writes), numbered for its label. Under x86's

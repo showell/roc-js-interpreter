@@ -138,15 +138,52 @@ LoweringBasics :: [].{
 		# KavaScript's traps, by their places in the program (TypedLowering.roc);
 		# none for JavaScript.
 		traps : List(LoweringBasics.Trap),
+		# The kind kava's types prove each of this code's parameters holds
+		# (`Signature`), `Value` for one they leave untyped; none for
+		# JavaScript, or a code with no signature.
+		typed_parameters : List(LoweringBasics.Kind),
 	}
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
-	## `+` (OwnedLowering.roc) and each trap (TypedLowering.roc).
-	Proved : { appends : List(Ast.Where), traps : List(LoweringBasics.Trap) }
+	## `+` (OwnedLowering.roc), each trap (TypedLowering.roc) and each typed
+	## function's parameters (`Signature`).
+	Proved : {
+		appends : List(Ast.Where),
+		traps : List(LoweringBasics.Trap),
+		signatures : List(LoweringBasics.Signature),
+	}
 
 	## A program's facts when it is JavaScript.
 	unannotated : LoweringBasics.Proved
-	unannotated = { appends: [], traps: [] }
+	unannotated = { appends: [], traps: [], signatures: [] }
+
+	## A function's parameters as kava's types prove them (kava's
+	## `KavaState.TypedFunction`), by the place its definition starts
+	## (`Ast.FunctionDefinition`'s `at`): each parameter's name and the kind
+	## its type proves, a value's kind (`Number` for every number type, whose
+	## value is a double's bits, `String`, `Boolean`, `Array`, `Object`), or
+	## `Value` for one untyped.
+	##
+	## **A PROVED KIND ONLY NARROWS A VALUE.** Where the walk already knows a
+	## parameter's kind (what its calls pass), that kind stands, its
+	## representation with it (an `Integer` is kept as an integer); only a
+	## parameter the walk knows as a `Value` (a function a value may hold, or
+	## calls that pass values of several kinds) takes the proved kind, whose
+	## bits are a value's bits too, so no call changes and no guard is needed
+	## where kava's rules proved what a guard would test (`typed_kind`).
+	Signature : {
+		at : Ast.Where,
+		parameters : List({ name : Str, kind : LoweringBasics.Kind }),
+	}
+
+	## The kind a place holds: what the walk found, or, for a `Value`, the
+	## kind kava's types prove it holds (`Signature`'s rule).
+	typed_kind : LoweringBasics.Kind, Try(LoweringBasics.Kind, _) -> LoweringBasics.Kind
+	typed_kind = |found, proved|
+		match (found, proved) {
+			(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
+			_ => found
+		}
 
 	## A place where an integer's operation traps, as kava's type rules found
 	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a

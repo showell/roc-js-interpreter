@@ -111,12 +111,14 @@ write_usage! = || {
 ## front end first, from the file it names.
 Source : { text : Str, dialect : [Plain, Annotated(Str)] }
 
-## A program's tree, what kava's ownership rules found in it and the traps
-## its type rules found (nothing for JavaScript), or why it has none.
+## A program's tree, what kava's ownership rules found in it, the traps
+## its type rules found and its typed functions' signatures (nothing for
+## JavaScript), or why it has none.
 Read : {
 	tree : Ast.Program,
 	found : KavaOwnership.Found,
 	traps : List(KavaFacts.Trapped),
+	signatures : List(LoweringBasics.Signature),
 }
 
 ## The program read: JavaScript by the subset's parser, KavaScript by
@@ -130,7 +132,7 @@ read_of = |{ text, dialect }| {
 			match Parser.program_of(text, Core) {
 				Ok(tree) => {
 					unannotated = { moves: [], appends: [], takes: [] }
-					Ok({ tree, found: unannotated, traps: [] })
+					Ok({ tree, found: unannotated, traps: [], signatures: [] })
 				}
 				Err(fault) => Err(placed(fault))
 			}
@@ -155,6 +157,9 @@ read_of = |{ text, dialect }| {
 							tree: read.tree,
 							found: read.found,
 							traps: read.traps,
+							signatures: read.reader.signatures.map(
+								|signature| proved_signature(read.reader.tokens, signature),
+							),
 						})
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
@@ -438,12 +443,52 @@ lowering_of = |src, { flip }| {
 	proved = {
 		appends: read.found.appends.map(|append| append.operator),
 		traps: read.traps.map(lowered_trap),
+		signatures: read.signatures,
 	}
 	match Lowering.program_lowering_with(program, { flip, proved }) {
 		Ok(lowered) => Ok(lowered)
 		Err(Refused(why)) => Err("refused: ${why}")
 	}
 }
+
+## A typed function kava read, as the lowering reads it
+## (LoweringBasics.Signature): placed by its site's token, as kava's type
+## rules place it on the tree, each parameter of a type kava's rules prove
+## (`KavaTyping.scalar_of`) the kind of its values, any other `Value`.
+proved_signature = |tokens, { site, parameters, result: _ }| {
+	here = match tokens.get(site) {
+		Ok(token) => { line: token.line, column: token.column }
+		Err(_) => crash "JsToX86.proved_signature: a signature's site is a token"
+	}
+	kinds = parameters.map(
+		|{ name, shape }| {
+			kind = match shape {
+				Typed(written, _) =>
+					match KavaTyping.scalar_of(written) {
+						Typed(proved) => kind_of_type(proved)
+						Untyped => Value
+					}
+				Untyped => Value
+			}
+			{ name, kind }
+		},
+	)
+	{ at: here, parameters: kinds }
+}
+
+## The kind of a value of a type kava's rules prove: every number type's a
+## double's bits as a value holds them (an `i32` too: a call may pass it
+## from anywhere, as a value), and a string's, a boolean's, an array's and
+## a record's their kinds; any other (`bigint`, a class's instance) `Value`.
+kind_of_type = |proved|
+	match proved {
+		Number | Whole32 | Whole64 => Number
+		Text => String
+		Boolean => Boolean
+		Items(_) => Array
+		Record(_) => Object
+		_ => Value
+	}
 
 ## A trap kava found, as the lowering reads it (LoweringBasics.Trap).
 lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
