@@ -85,7 +85,7 @@ KavaState :: [].{
 		# What counted mode counts (KavaCost): each loop of ordinary code, by
 		# its body, and each call, spread and string growth it charges.
 		loop_bodies : List(KavaState.LoopBody),
-		sites : List(KavaState.Site),
+		sites : List(KavaState.ChargedSite),
 		# Each function's `cost` claim, with where its body opens and closes,
 		# and the line of each loop's, which isn't checked yet.
 		cost_claims : List(KavaState.Costed),
@@ -170,7 +170,7 @@ KavaState :: [].{
 	## A place counted mode charges, by its token: a call of a method the cost
 	## table names, a `...` spread, or a string grown by name, `s += e` as a
 	## statement (`Grown`) or `s = s + e` (`GrownBy`, at the second `s`).
-	Site : {
+	ChargedSite : {
 		index : U64,
 		kind : [
 			Called(Str),

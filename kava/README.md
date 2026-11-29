@@ -153,7 +153,7 @@ When the pass lands, `KavaRules.enforced_only` stops refusing `: T`, and the pro
 
 Each expression has a **known** type or is **unknown**. The types are the grammar's (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`), plus two the pass uses internally: `nothing`, the item type of an empty `[]`, which fits any `T[]`, and `undefined`, which fits no type.
 
-**`i32`, `i64` and `number` are three types, with no widening between them.** An `i32` doesn't fit an `i64` place, and neither fits a `number` place. A value crosses from one to another only by a named conversion (below).
+**`i32`, `i64` and `number` are three types, and only an exact conversion is implicit.** An `i32` widens to an `i64` and to a `number` wherever one is expected, since every `i32` is both. An `i64` crosses to a `number`, and a `number` to an integer, only by a named conversion (below), since each could change the value. LANGUAGE.md, section 2.1, has the rule and the campfire port that motivated it.
 
 The known types come from these rules alone:
 
@@ -165,21 +165,21 @@ The known types come from these rules alone:
 - **Calls:** a call of a declared function with a result type has that type; any other call is unknown. `new C(...)` is the class `C`.
 - **Operators** are below, under "Numbers".
 - **Reads:** a field of a record type has its field's type; a declared field of a class has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of `T[]` is unknown (it may be `undefined`) until range proofs come; a `for (const x of xs)` gives `x` the type `T`.
-- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()` and `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math.floor(...)` and the rest of `Math` on a `number`, and `s.charCodeAt(...)`, are `number`; `s.indexOf(...)` and `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)` and `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
+- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()` and `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math` on numbers, and `s.charCodeAt(...)`, are `number`, but `Math.min`, `Math.max`, `Math.abs` and the roundings of integers keep their type (LANGUAGE.md, section 2.5); `s.indexOf(...)` and `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)` and `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
 
 ### Numbers
 
 `i32` is a whole number from -2^31 to 2^31 - 1. `i64` is a safe integer, from -(2^53 - 1) to 2^53 - 1: a number can't hold every integer past that exactly, so checked mode's `$kava_is_i64` becomes `Number.isSafeInteger`. `number` is any JavaScript number.
 
-**Arithmetic stays within one type.** `+`, `-`, `*` and unary `-` take two values of the same type and give that type: `i32 + i32` is `i32`, `number * number` is `number`. A known type on each side that differ is refused, wherever it stands, typed place or not:
+**Arithmetic stays within one type, after an exact widening.** `+`, `-`, `*` and unary `-` take two values of one type and give that type: `i32 + i32` is `i32`, `number * number` is `number`. An `i32` beside an `i64` or a `number` widens to it first. An `i64` beside a `number` is refused, wherever it stands, typed place or not:
 
-    kava: type: `a + b` adds i32 and i64: convert one (`toI64(a)`) (line 7, column 11)
+    kava: type: `a + b` adds i64 and number, and an i64 can exceed 2^53, where a number may round it: convert one (`toNumber(a)`) (line 6, column 13)
 
 `+` with a `string` on either side is a string's concatenation, not arithmetic, and takes any type on the other side.
 
-- **`/`** is `number` on two `number`s. On two `i32`s or two `i64`s it is refused, since its answer is a fraction: write `Math.floor(a / b)` on numbers, or **`divTrunc(a, b)`**, an integer's division rounded toward zero, as Roc's `//` is (`Num.div_trunc`). It traps when `b` is 0.
+- **`/`** is `number` on two `number`s, and on two `i32`s, as in JavaScript. On two `i64`s it is refused, since its answer is a fraction: write `Math.floor(a / b)` on numbers, or **`divTrunc(a, b)`**, an integer's division rounded toward zero, as Roc's `//` is (`Num.div_trunc`). It traps when `b` is 0.
 - **`%`** keeps its type, as Roc's `%` (`Num.rem`) does: `i32 % i32` is `i32`, and an integer `%` traps when its right side is 0 (JavaScript would give `NaN`). On numbers it is `number`.
-- **`**`** is `number` on two `number`s, and refused on integers for now: an integer power needs both the overflow trap and a negative exponent's, which can come with range proofs.
+- **`**`** is `number` on two `number`s and on two `i32`s, and refused on `i64`s for now: an integer power needs both the overflow trap and a negative exponent's, which can come with range proofs.
 - **The bitwise operators** `|`, `&`, `^`, `~`, `<<` and `>>` take `i32`s and give an `i32`. They are refused on a `number` or an `i64`, whose bits JavaScript would cut to 32 silently. They never trap: their answer is always in range, and `<<` wraps as Roc's `Num.shift_left_by` does.
 - **`>>>`** on an `i32` gives an `i64` (from 0 to 2^32 - 1), the one operator whose answer is of another type, since no `i32` holds it.
 - **Comparisons** (`<`, `<=`, `===`, ...) take two values of one type and give `boolean`; two different known number types are refused, as arithmetic is.
