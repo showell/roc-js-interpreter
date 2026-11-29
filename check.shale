@@ -56,7 +56,10 @@
 --     x86/tests/, its counted mode printing what each of them prints, each
 --     program of kava/tests/ in every mode to node, each of
 --     kava/tests/cost/ to the cost runner's report (kava/cost.shale), and
---     each of kava/tests/refused/ to its refusal.
+--     each of kava/tests/refused/ to its refusal, and x86/kava.shale, which
+--     compiles each program of kava/tests/ with js-x86 (`js-x86 kava`) and
+--     holds it to node's strip-mode transcript, and each of
+--     kava/tests/refused/ and x86/tests/kava/ to its refusal.
 --
 -- `js=1` is the allocation tier, kept out of the default run for its time
 -- (about two minutes when js-vm's release build compiles; seconds when
@@ -218,6 +221,7 @@ function all()
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
   script_check("x86/remarks.shale", "each kernel's optimization remarks held to its golden")
   script_check("kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals")
+  script_check("x86/kava.shale", "KavaScript compiled by js-x86, held to node, and the refused to their refusals")
   return nil
 end
 
