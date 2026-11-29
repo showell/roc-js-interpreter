@@ -68,7 +68,7 @@ const CORPUS = "x86/corpus.txt"
 const REPORT = arg("corpus", "held") == "report"
 -- The sites and instructions inlined across x86/tests/: a commit that moves
 -- it says why.
-const INLINED = "inlined: 52 sites, 759 instructions" -- held: measured
+const INLINED = "inlined: 58 sites, 872 instructions" -- held: measured
 -- The loops versioned across x86/tests/: a commit that moves it says why.
 const VERSIONED = "versioned: 68 loops, 1651 instructions" -- held: measured
 -- Every executable here runs with this first argument: it walks the heap at
