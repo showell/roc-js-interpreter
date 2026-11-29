@@ -43,8 +43,11 @@
 -- 18 + 15 n. (It was 17 + 15 n with `i` a double: the Integer's loop is as
 -- long, and console.log takes a double, one conversion at the exit.) At 0
 -- trips js-x86 demotes `i` (its facts' `demoted`: the loop never runs), so
--- `i` is a double, the exit has no conversion and the count is 17 + 15 n
--- (`once`). These constants are the lowering's code for this loop: a change
+-- its `<` is a double's; `i`'s local is an i64 still, since its type is an
+-- i32 (Lower.roc's `whole_locals_of`), so the test converts it, the
+-- literal set aside first: local.get 0, f64.const 0, local.set 5,
+-- f64.convert_i64_s, local.get 5, f64.lt, and the test's other five, 11
+-- where it is otherwise 8. So 0 trips run 3 + 11 + 1 + 6 = 21 (`once`). These constants are the lowering's code for this loop: a change
 -- to Lower.roc that changes that code changes them, and is worked out again
 -- here by hand.
 --
@@ -73,10 +76,10 @@ function module_written(exe, src, mode, path)
   if stat(path).size ~= (#spaced + 1) // 3 then fail(WHO .. ": the hex made " .. stat(path).size .. " bytes") end
 end
 
--- The count outside the loop's trips: ONCE, or one less at 0 trips, where
--- `i` is a double (above).
+-- The count outside the loop's trips: ONCE, or three more at 0 trips,
+-- where js-x86's facts compare `i` as a double (above).
 function once(trips)
-  if trips == 0 then return ONCE - 1 end
+  if trips == 0 then return ONCE + 3 end
   return ONCE
 end
 

@@ -59,7 +59,11 @@ write_module! = |given, finish| {
 	made = match typed_tree(given) {
 		Ok(typed) => Lower.tree_module(
 			typed.tree,
-			{ proved: typed.proved, signatures: typed.signatures },
+			{
+				proved: typed.proved,
+				signatures: typed.typing.signatures,
+				bindings: typed.typing.bindings,
+			},
 		)
 		Err(why) => Err(why)
 	}
@@ -83,7 +87,7 @@ typed_tree : { file : Str, text : Str } -> Try(
 	{
 		tree : Ast.Program,
 		proved : LoweringBasics.Proved,
-		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		typing : KavaTyping.Proved,
 	},
 	Str,
 )
@@ -116,7 +120,7 @@ typed_tree = |{ file, text }| {
 			Ok({
 				tree: read.tree,
 				proved: { ..LoweringBasics.unannotated, traps },
-				signatures: read.typing.signatures,
+				typing: read.typing,
 			})
 		}
 	}

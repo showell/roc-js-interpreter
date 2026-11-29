@@ -4,15 +4,13 @@
 ## of those facts. It derives nothing of its own: an `Integer`, its range and
 ## where it widens are js-x86's, read here, so the rule has one home.
 ##
-## **A wasm local has one type in all its function**, so a slot is an
-## integer local (an `i64`) only where every reached place's state holds an
-## `Integer` in it, or nothing yet (`integer_slots`). **A conversion** is a
-## place whose instruction js-x86 lowers after making an `Integer` operand a
-## double: the stack depths its `arrived` state holds an `Integer` at and its
-## `states` a `Number` (`conversion_depths`). **An `Integer` parameter** is
-## one js-x86's passes settled at an `Integer` and the code keeps one in at
-## every place (`integer_parameters`), and **a floored quotient** a `/`
-## whose `Math.floor` call js-x86 took as its own (`floored_quotient`).
+## Which slots and parameters are integers (`i64` locals) is kava's types'
+## now (wasm/roc/Lower.roc's `whole_locals_of` and `typed_signatures`), not
+## these facts'. **A conversion** is a place whose instruction js-x86 lowers
+## after making an `Integer` operand a double: the stack depths its
+## `arrived` state holds an `Integer` at and its `states` a `Number`
+## (`conversion_depths`), and **a floored quotient** a `/` whose
+## `Math.floor` call js-x86 took as its own (`floored_quotient`).
 import js.Bytecode
 import js.Compile
 import js.Parser
@@ -44,35 +42,6 @@ Kinds :: [].{
 			and !analysis.called.contains(index)
 			and !analysis.settled.escaped.contains(index)
 
-	## The slots of a code whose every reached state holds an `Integer` in
-	## them or nothing yet, and an `Integer` at one place at least: the
-	## slots an `i64` local holds, ascending.
-	integer_slots : Facts.CodeFacts -> List(U64)
-	integer_slots = |facts| {
-		states = facts.states.to_list().map(|(_, state)| state)
-		count = states.fold(0, |most, state| U64.max(most, state.slots.len()))
-		var $slots = []
-		for slot in 0..<count {
-			var $integer = False
-			var $other = False
-			for state in states {
-				match state.slots.get(slot) {
-					Ok(Ready(Integer(_))) => {
-						$integer = True
-					}
-					Ok(Ready(_)) => {
-						$other = True
-					}
-					_ => {}
-				}
-			}
-			if $integer and !$other {
-				$slots = $slots.append(slot)
-			}
-		}
-		$slots
-	}
-
 	## Which depths of the stack (0 the bottom) hold an `Integer` in the state
 	## js-x86 lowers the instruction at `at` with (`states`), or none for a
 	## place it never reached.
@@ -92,23 +61,6 @@ Kinds :: [].{
 			Ok(state) => Ok(state.stack_kinds.map(|kind| is_integer(Ok(kind))))
 			Err(_) => integers_taken(facts, at)
 		}
-
-	## The parameters of code `index` that a raw `i64` passes: those js-x86's
-	## passes settled at an `Integer` (every direct call passes one, so its
-	## lowering passes it as it is) and that hold one at every place of the
-	## code (`integer_slots`), ascending.
-	integer_parameters : Facts.Analysis, U64 -> List(U64)
-	integer_parameters = |analysis, index| {
-		settled = analysis.settled.parameters.get(index) ?? []
-		inside = match analysis.codes.get(index) {
-			Ok(facts) => Kinds.integer_slots(facts)
-			Err(_) => []
-		}
-		settled
-			.map_with_index(|kind, slot| (kind, slot))
-			.keep_if(|(kind, slot)| is_integer(Ok(kind)) and inside.contains(slot))
-			.map(|(_, slot)| slot)
-	}
 
 	## A `/` that js-x86 lowered with the `Math.floor` call after it as one
 	## division of `Integer`s, `signed` when its dividend may be below 0.
@@ -188,39 +140,6 @@ code_facts = |src, index| {
 	analysis.codes.get(index) ?? crash "Kinds.code_facts: a code of the program"
 }
 
-## A counter compared with a literal is an Integer everywhere; the sum it is
-## added to is a Number (slot 1 holds a call's result), so only the counter
-## is an i64 local.
-expect {
-	src = Str.join_with(
-		[
-			"function g(a) { return a + 1; }",
-			"let s = 0;",
-			"for (let i = 0; i < 10; i++) s = g(s);",
-			"console.log(s);",
-		],
-		"\n",
-	)
-	facts = code_facts(src, 1)
-	Kinds.integer_slots(facts) == [2]
-}
-
-## A parameter every call passes a whole number to, compared and stepped by
-## whole numbers, is an `Integer` parameter; one passed a fraction is not.
-expect {
-	src = Str.join_with(
-		[
-			"function g(n, x) { let s = 0; for (let i = 0; i < n; i++) s = s + x; return s; }",
-			"let t = 0;",
-			"for (let k = 0; k < 5; k++) t = t + g(k, 0.5);",
-			"console.log(t);",
-		],
-		"\n",
-	)
-	analysis = analysis_of_text(src) ?? crash "Kinds: a program js-x86 lowers"
-	Kinds.integer_parameters(analysis, 0) == [0]
-}
-
 ## `Math.floor((i - 4) / 2)` of a counter is one division of `Integer`s
 ## that rounds down, its dividend from -4; `Math.floor(7 / (j - 4))`, whose
 ## divisor may be 0, is none. (A literal `-4` is a negation, a double.)
@@ -248,10 +167,11 @@ expect {
 }
 
 ## A counter added to a sum of halves: the sum is a Number, the counter an
-## Integer, and the `+` takes a double, so the counter is converted there.
+## Integer in the facts, and the `+` takes a double, so the counter is
+## converted there.
 expect {
 	src = "let s = 0; for (let i = 0; i < 4; i++) { s = s + 0.5; s = s + i; } console.log(s);"
 	facts = code_facts(src, 0)
 	conversions = facts.states.keys().join_map(|at| Kinds.conversion_depths(facts, at))
-	Kinds.integer_slots(facts).contains(1) and !conversions.is_empty()
+	!conversions.is_empty()
 }

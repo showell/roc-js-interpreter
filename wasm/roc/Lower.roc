@@ -96,7 +96,14 @@ Lower :: [].{
 				return Err("${fault.why} (${place})")
 			}
 		}
-		Lower.tree_module(tree, { proved: LoweringBasics.unannotated, signatures: Dict.empty() })
+		Lower.tree_module(
+			tree,
+			{
+				proved: LoweringBasics.unannotated,
+				signatures: Dict.empty(),
+				bindings: Dict.empty(),
+			},
+		)
 	}
 
 	## The module a program's tree compiles to (a KavaScript program's, as
@@ -106,8 +113,9 @@ Lower :: [].{
 	{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
+		bindings : Dict(Ast.Where, KavaTypes.Shape),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures }| {
+	tree_module = |tree, { proved, signatures, bindings }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -117,7 +125,11 @@ Lower :: [].{
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
 		match Kinds.analysis_of(program, proved) {
-			Ok(analysis) => program_module(analysis, typed_signatures(analysis.program, signatures))
+			Ok(analysis) => {
+				code_types = typed_signatures(analysis.program, signatures)
+				whole_locals = whole_locals_of(analysis.program, bindings)
+				program_module(analysis, { code_types, whole_locals })
+			}
 			Err(why) => Err("refused: ${why}")
 		}
 	}
@@ -414,8 +426,12 @@ item_set = |items, { index, replacement }|
 ## memory exported as `memory`, the string constants and the runtime's area
 ## in data segments, and the heap's next address in global 0. `main` is
 ## exported as `_start` too, the name a WASI host calls.
-program_module : Facts.Analysis, List(Typed) -> Try(Wasm.Module, Str)
-program_module = |analysis, code_types| {
+program_module : Facts.Analysis,
+{
+	code_types : List(Typed),
+	whole_locals : List(List(U64)),
+} -> Try(Wasm.Module, Str)
+program_module = |analysis, { code_types, whole_locals }| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(program_texts(program))
@@ -439,6 +455,7 @@ program_module = |analysis, code_types| {
 		classes,
 		mark_at,
 		replaceable_sites: replaceable_sites(analysis),
+		whole_locals,
 	}
 	top_constants = top_constants_of(program, unknown)
 	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
@@ -454,7 +471,7 @@ program_module = |analysis, code_types| {
 		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
 	}
-	signatures = integer_signatures(program, { gathered: resolved, analysis, shared })
+	signatures = integer_signatures(program, { gathered: resolved, code_types, shared })
 	constant_globals = shared.top_constants.keep_oks(
 		|each|
 			match each.read_as {
@@ -642,6 +659,9 @@ Shared : {
 	# Each code's object literals js-x86's escape facts prove `Local`, by
 	# their places: the ones a lowering may scalar replace (`Scalar`).
 	replaceable_sites : List(List(U64)),
+	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
+	# (`whole_locals_of`).
+	whole_locals : List(List(U64)),
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -733,7 +753,12 @@ found_hints = |context, { states, earlier_hints }| {
 ## A code's parameters' and result's kinds as kava's types prove them, by
 ## its code's index: `Untyped` where a type has no kind here (a class's
 ## instance) or the code has no signature.
-Typed : { parameters : List([Typed(Kind), Untyped]), result : [Typed(Kind), Untyped] }
+Typed : {
+	parameters : List([Typed(Kind), Untyped]),
+	result : [Typed(Kind), Untyped],
+	# The parameters typed an `i32` or an `i64`, by slot.
+	wholes : List(U64),
+}
 
 ## Each code's kinds from kava's signatures (KavaTyping.Proved's
 ## `signatures`, by each function's definition, which the `MakeClosure`
@@ -754,7 +779,11 @@ typed_signatures = |program, signatures| {
 	program.codes.map_with_index(
 		|code, index| {
 			count = parameter_count(code)
-			untyped = { parameters: List.repeat(Untyped, count), result: Untyped }
+			untyped = {
+				parameters: List.repeat(Untyped, count),
+				result: Untyped,
+				wholes: [],
+			}
 			match $places.get(index) {
 				Ok(at) =>
 					match signatures.get(at) {
@@ -763,6 +792,10 @@ typed_signatures = |program, signatures| {
 								|parameter| proof_kind(parameter.proof),
 							),
 							result: proof_kind(signature.result),
+							wholes: signature.parameters
+								.map_with_index(|parameter, slot| (parameter.proof, slot))
+								.keep_if(|(proof, _)| is_whole(proof))
+								.map(|(_, slot)| slot),
 						}
 						_ => untyped
 					}
@@ -770,6 +803,41 @@ typed_signatures = |program, signatures| {
 			}
 		},
 	)
+}
+
+## Whether a proof is of an integer type, `i32` or `i64`.
+is_whole : KavaTyping.Proof -> Bool
+is_whole = |proof| match proof {
+	Proved(Whole32) | Proved(Whole64) => True
+	_ => False
+}
+
+## Each code's locals kava's types prove an `i32` or an `i64`
+## (KavaTyping.Proved's `bindings`), by the slot js's compiler put each
+## declaration in (Bytecode.Code's `declarations`): the slots an `i64`
+## local holds.
+whole_locals_of : Bytecode.Program, Dict(Ast.Where, KavaTypes.Shape) -> List(List(U64))
+whole_locals_of = |program, bindings| {
+	is_whole_at = |at| is_whole(bindings.get(at).map_ok(|shape| Proved(shape)) ?? Unknown)
+	program.codes.map(
+		|code| code.declarations.keep_if(|{ at, .. }| is_whole_at(at)).map(|{ slot, .. }| slot),
+	)
+}
+
+## A `let` kava proves an i32 holds an `i64` local, by the slot js's
+## compiler gave it; one it proves a number holds none.
+expect {
+	tree = Parser.program_of(
+		"let i = 0; let x = 1.5;",
+		Core,
+	) ?? crash "Lower: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower: a program that compiles"
+	bindings : Dict(Ast.Where, KavaTypes.Shape)
+	bindings = Dict.empty().insert(
+		{ line: 1, column: 5 },
+		Whole32,
+	).insert({ line: 1, column: 16 }, Number)
+	whole_locals_of(program, bindings) == [[0]]
 }
 
 ## The kind of a value of a proved type.
@@ -1151,7 +1219,12 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	(facts, integer_slots) = match shared.codes.get(index) {
 		Ok(found) => (
 			Facts(found),
-			integer_parameters.concat(integer_locals(code, { facts: found, slots, parameters })),
+			integer_parameters.concat(
+				integer_locals(
+					code,
+					{ wholes: shared.whole_locals.get(index) ?? [], slots, parameters },
+				),
+			),
 		)
 		Err(_) => (NoFacts, [])
 	}
@@ -1179,20 +1252,18 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	Ok({ context, parameters })
 }
 
-## The slots of a code an `i64` local holds: those js-x86's facts keep an
-## `Integer` in at every place (`Kinds.integer_slots`), of the plain
-## variables that are no parameter (a parameter's type is its signature's)
-## and no `for ... of`'s array or place (its step's code is a double's).
+## The slots of a code an `i64` local holds: those kava's types prove an
+## `i32` or an `i64` (`whole_locals_of`), of the plain variables that are no
+## parameter (a parameter's type is its signature's) and no `for ... of`'s
+## array or place (its step's code is a double's).
 integer_locals : Bytecode.Code,
 {
-	facts : Facts.CodeFacts,
+	wholes : List(U64),
 	slots : List(SlotUse),
 	parameters : U64,
 } -> List(U64)
-integer_locals = |code, { facts, slots, parameters }|
-	Kinds.integer_slots(facts).keep_if(
-		|slot| slot >= parameters and is_plain_integer(code, { slots, slot }),
-	)
+integer_locals = |code, { wholes, slots, parameters }|
+	wholes.keep_if(|slot| slot >= parameters and is_plain_integer(code, { slots, slot }))
 
 ## Whether an `i64` local may hold a slot the facts keep an `Integer` in: a
 ## plain variable of the frame, no `for ... of`'s array or place (its step's
@@ -1209,27 +1280,27 @@ is_plain_integer = |code, { slots, slot }| {
 	slot < code.frame_size and slots.get(slot) == Ok(Plain) and !walked
 }
 
-## The signatures gathered (`signatures_of`), each parameter of a function
-## that js-x86's facts settle at an `Integer` (`Kinds.integer_parameters`)
-## made one, where the lowering gathered a number and the slot is a plain
-## variable: its wasm type is an `i64`, and every call passes the raw
-## integer. A result stays as gathered, since js-x86 makes every returned
-## `Integer` a double (x86/README.md, "An integer kind"), so the facts
-## never settle a result at one.
+## The signatures gathered (`signatures_of`), each parameter kava's types
+## prove an `i32` or an `i64` (`Typed`'s `wholes`) made an `Integer` where
+## the slot is a plain variable: its wasm type is an `i64`, and every call
+## passes the raw integer. A result stays a number (a double) for now.
 integer_signatures : Bytecode.Program,
 {
 	gathered : List(Signature),
-	analysis : Facts.Analysis,
+	code_types : List(Typed),
 	shared : Shared,
 } -> List(Signature)
-integer_signatures = |program, { gathered, analysis, shared }|
+integer_signatures = |program, { gathered, code_types, shared }|
 	gathered.map_with_index(
 		|signature, index| {
 			if index == program.main {
 				return signature
 			}
 			code = item_at(program.codes, index)
-			integers = Kinds.integer_parameters(analysis, index)
+			integers = match code_types.get(index) {
+				Ok(types) => types.wholes
+				Err(_) => []
+			}
 			slots = slot_uses(
 				program,
 				{
@@ -2986,8 +3057,8 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 		# A direct call's argument is an `Integer` where the callee's parameter
-		# is one (`integer_signatures`) and the facts keep one there; a number
-		# held in a local is made one at the call.
+		# is one (`integer_signatures`): a number is made one at the call, exact
+		# since kava's types prove it whole and in range.
 		Call({ count, .. }) if size > count => {
 			wanted = match low.stack_entries.get(size - 1 - count) {
 				Ok({ kind: Function(callee), .. }) =>
@@ -2999,7 +3070,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 			for j in 0..<count {
 				depth = size - count + j
-				if wanted.get(j) == Ok(Integer) and kept(depth) {
+				if wanted.get(j) == Ok(Integer) {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -4394,26 +4465,19 @@ expect {
 	Lower.refusal_text(src) == "compiled" and random.starts_with(wanted)
 }
 
-## A parameter every call passes an `Integer` is an `i64` (js-x86's facts
-## settle it at one), and its function's `Math.floor(bits / place)` is one
-## `i64.div_s`, the dividend never below 0 there; a dividend that may be is
-## moved by `1 - b` through a `select` first, so it rounds down.
+## `Math.floor((i - 9) / 2)` of a counter js-x86's facts keep an `Integer`
+## is one `i64.div_s`, its dividend, which may be below 0, moved by `1 - b`
+## through a `select` first, so it rounds down. (A parameter is an `i64`
+## only where kava's types prove it an integer, so untyped code has none.)
 expect {
 	src = [
-		"function digit(bits, place) { return Math.floor(bits / place) % 4; }",
 		"let s = 0;",
-		"for (let b = 0; b < 64; b++) s = s + digit(b, 4);",
 		"for (let i = 0; i < 18; i++) s = s + Math.floor((i - 9) / 2);",
 		"console.log(s);",
 	]
 	made = Lower.module_of(Str.join_with(src, " ")) ?? crash "a module"
-	digit = made.functions.first() ?? crash "a function"
-	main = made.functions.get(1) ?? crash "the program's code"
-	integers = match made.types.get(digit.type_index) {
-		Ok({ parameters: [I64, I64], .. }) => True
-		_ => False
-	}
-	integers and division_counts(digit) == (1, 0) and division_counts(main) == (1, 1)
+	main = made.functions.first() ?? crash "the program's code"
+	division_counts(main) == (1, 1)
 }
 
 ## A function's `i64.div_s`es and `select`s, and its `f64.floor`s, for the
@@ -4542,7 +4606,10 @@ allocating_codes = |src| {
 		program,
 		LoweringBasics.unannotated,
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
-	made = program_module(analysis, []) ?? crash "Lower.allocating_codes: a module"
+	made = program_module(
+		analysis,
+		{ code_types: [], whole_locals: [] },
+	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine

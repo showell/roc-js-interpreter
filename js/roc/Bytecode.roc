@@ -194,6 +194,11 @@ Bytecode :: [].{
 	## environment, by its place there.
 	Entry : [FreshBox(U64), FilledBox(U64), CapturedBox({ slot : U64, capture : U64 })]
 
+	## A name a `let`, a `const` or a `for ... of` declares, by the slot it
+	## sits in and its name's place in the tree: what a backend that reads
+	## kava's types by place (wasm/roc/Lower.roc) reads a slot's type by.
+	Declaration : { slot : U64, at : Ast.Where }
+
 	## What a `try`'s handler is for: a `catch`, given the value thrown, or a
 	## `finally`, given the throw to finish once it has run.
 	Handling : [Catching, Finishing]
@@ -211,6 +216,8 @@ Bytecode :: [].{
 		entry : List(Bytecode.Entry),
 		# Its function's form: a `Method` takes the receiver first.
 		form : Ast.Form,
+		# Each name its declarations bind, by its slot (`Declared`).
+		declarations : List(Bytecode.Declaration),
 	}
 
 	## Every function's code, which of them is the program's own, and where

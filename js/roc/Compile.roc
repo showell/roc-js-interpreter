@@ -120,6 +120,8 @@ Compile :: [].{
 		slots : U64,
 		captures : List(Compile.Capture),
 		entry : List(Bytecode.Entry),
+		# The names its declarations bind, by slot (Bytecode.Declaration).
+		declarations : List(Bytecode.Declaration),
 	}
 
 	## A captured variable, by its scope (a place in `State.scopes`) and its
@@ -171,7 +173,7 @@ Compile :: [].{
 }
 
 no_function_yet : Compile.Function
-no_function_yet = { slots: 0, captures: [], entry: [] }
+no_function_yet = { slots: 0, captures: [], entry: [], declarations: [] }
 
 refusal : Str -> Try(a, [Unsupported(Str)])
 refusal = |what| Err(Unsupported("unsupported (vm): ${what}"))
@@ -209,6 +211,7 @@ finished_code = |state, { ops, arguments, form }| {
 		arguments: arguments,
 		entry: function.entry,
 		form: form,
+		declarations: function.declarations,
 	}
 }
 
@@ -509,6 +512,22 @@ hoisted_functions = |state, statements| {
 	compiled($state, $ops)
 }
 
+# A declaration's `declaration_ops`, its name's slot kept by its place
+# (Bytecode.Declaration).
+name_declared : Compile.State, { slot : Ast.Slot, at : Ast.Where } -> Compile.Compiled
+name_declared = |state, { slot, at }| {
+	declared = declaration_ops(state, slot)
+	kept = match declared.ops {
+		[Do(SetLocal(index))] | [Do(SetBoxed(index))] =>
+			with_function(
+				declared.state,
+				|made| { ..made, declarations: made.declarations.append({ slot: index, at }) },
+			)
+		_ => declared.state
+	}
+	{ ..declared, state: kept }
+}
+
 # The code that takes the value on the stack into a declaration's variable.
 declaration_ops : Compile.State, Ast.Slot -> Compile.Compiled
 declaration_ops = |state, slot| {
@@ -611,12 +630,12 @@ declarations = |state, declarators| {
 	var $ops = []
 	for declarator in declarators {
 		match (declarator.pattern, declarator.init) {
-			(Leaf(ToName(_, slot, _)), init) => {
+			(Leaf(ToName(_, slot, at)), init) => {
 				value = match init {
 					Initialized(tree) => expression_compiled($state, tree)?
 					Uninitialized => { state: $state, ops: [Do(PushUndefined)] }
 				}
-				declared = declaration_ops(value.state, slot)
+				declared = name_declared(value.state, { slot, at })
 				$state = with_ready(declared.state, slot)
 				$ops = List.concat(List.concat($ops, value.ops), declared.ops)
 			}
@@ -1056,8 +1075,8 @@ defaulted = |state, default|
 leaf_bound : Compile.State, Ast.Target, Compile.PatternBinding -> Try(Compile.Compiled, [Unsupported(Str)])
 leaf_bound = |state, target, binding|
 	match (binding.how, target) {
-		(Declaring, ToName(_, slot, _)) => {
-			declared = declaration_ops(state, slot)
+		(Declaring, ToName(_, slot, at)) => {
+			declared = name_declared(state, { slot, at })
 			compiled(with_ready(declared.state, slot), declared.ops)
 		}
 		(Declaring, _) => crash "Compile.leaf_bound: Parser.pattern declares names alone"
