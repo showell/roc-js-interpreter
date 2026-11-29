@@ -11,6 +11,7 @@
 import js.Ast
 import js.Lexer
 import KavaCostCheck
+import KavaFacts
 import KavaOwnership
 import KavaReader
 import KavaRules
@@ -27,6 +28,9 @@ KavaProgram :: [].{
 		tree : Ast.Program,
 		found : KavaOwnership.Found,
 		typing : KavaTyping.Proved,
+		# Each trap the type rules found, with the messages checked mode
+		# throws there (KavaFacts), for js-x86.
+		traps : List(KavaFacts.Trapped),
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -66,13 +70,14 @@ KavaProgram :: [].{
 			KavaRules.enforced_only(reader)?
 			KavaTyping.found_in(reader, judged.tree)?
 		} else {
-			{ traps: [] }
+			{ traps: [], declared_fields: [] }
 		}
 		Ok({
 			reader: reader,
 			tree: judged.tree,
 			found: judged.found,
 			typing: typing,
+			traps: typing.traps.map(|trap| KavaFacts.trap_messages(reader, trap)),
 		})
 	}
 }

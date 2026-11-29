@@ -1,0 +1,10 @@
+// refused: type: `c.add` has a typed parameter, so it is called only on its instance: write `c.add(...)`
+class C {
+  n: number = 0;
+  add(k: number) {
+    this.n += k;
+  }
+}
+const c: C = new C();
+const f = c.add;
+console.log(f);

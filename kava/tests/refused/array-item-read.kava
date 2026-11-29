@@ -1,4 +1,4 @@
-// refused: an item read of a { a: number }[] isn't proved yet
+// refused: type: `rs[0]`: an item read of a { a: number }[] isn't proved yet: it may be `undefined`, and untyped code could change it: loop with `for...of`
 const rs: { a: number }[] = [{ a: 1 }];
 const r = rs[0];
 console.log(r);

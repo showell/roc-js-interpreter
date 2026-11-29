@@ -258,7 +258,10 @@ KavaOwnership :: [].{
 		Lexer.Fault,
 	)
 	found_in = |reader| {
-		blank = match Edits.blank_additions(reader.src, reader.strip_edits) {
+		blank = match Edits.blank_additions(
+			reader.src,
+			List.concat(reader.strip_edits, reader.tree_cuts),
+		) {
 			Ok(text) => text
 			Err(Unblankable(at)) => {
 				why = "strip mode's edit at byte ${at.to_str()} writes text, a fault of kava's own"

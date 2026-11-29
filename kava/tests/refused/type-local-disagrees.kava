@@ -1,4 +1,4 @@
-// refused: `count` has no known type (it is given both number and string), and `limit` is i32
+// refused: type: `count` has no known type (it is given both number and string), and `limit` is i32: type `count` where it is declared: `let count: i32 = ...`
 let count = 1.5;
 count = "a";
 const limit: i32 = count;

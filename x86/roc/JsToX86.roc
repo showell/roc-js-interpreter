@@ -30,20 +30,25 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
 # the time of each phase is the difference of two such runs. The phases are
 # in `stopped_at`.
 #
-#   js-x86 kava "<program>" [<mode>]
+#   js-x86 kava [file=<name>] "<program>" [<mode>]
 #
-# compiles a KavaScript program (kava/README.md) in any of those modes. It
+# compiles a KavaScript program (kava/README.md) in any of those modes,
+# its file's name the one its traps' messages give (`program.kava` unless
+# named), as checked mode's do: `kava: i32 overflow: a + b (sum.kava, line
+# 4)`. It
 # is read by kava's own front end (kava.KavaProgram, a package): the
 # reader's facts, kava's static rules and ownership rules judged, and the
 # subset's tree of its text with the additions blanked out, each byte where
 # it was, which is the tree compiled here. One parser, one tree: the facts
 # the program states are carried forward, never stripped and inferred
 # again. A program kava refuses ends with a line `js-x86: kava: <why> (line
-# <n>, column <n>)` and exit 1. A `.js` program, given without `kava`,
-# compiles as it always has.
+# <n>, column <n>)` and exit 1. The proved types' traps are compiled
+# (TypedLowering.roc): each throws the Error checked mode throws. A `.js`
+# program, given without `kava`, compiles as it always has.
 import js.Ast
 import js.Compile
 import js.Parser
+import kava.KavaFacts
 import kava.KavaOwnership
 import kava.KavaProgram
 import kava.KavaTyping
@@ -54,6 +59,7 @@ import Facts
 import Forwarding
 import Jumps
 import Lowering
+import LoweringBasics
 import Moves
 import Remarks
 import RuntimeCode
@@ -61,7 +67,18 @@ import X86
 
 main! = |arguments| {
 	(src, rest) = match (arguments.get(0), arguments.get(1)) {
-		(Ok("kava"), Ok(text)) => ({ text, dialect: Annotated }, arguments.drop_first(2))
+		(Ok("kava"), Ok(named)) if named.starts_with("file=") =>
+			match arguments.get(2) {
+				Ok(text) => (
+					{ text, dialect: Annotated(named.drop_prefix("file=")) },
+					arguments.drop_first(3),
+				)
+				Err(_) => return write_usage!()
+			}
+		(Ok("kava"), Ok(text)) => {
+			unnamed = Annotated("program.kava")
+			({ text, dialect: unnamed }, arguments.drop_first(2))
+		}
 		(Ok(text), _) => ({ text, dialect: Plain }, arguments.drop_first(1))
 		_ => return write_usage!()
 	}
@@ -85,18 +102,22 @@ write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
 	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
 	modes = "${lowerings} | counted | countmap | stop=<phase>"
-	echo!("usage: js-x86 [kava] \"<program>\" [${modes}]\n")
+	echo!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
 }
 
 ## A program to compile: its text, and whether it is plain JavaScript,
 ## compiled as it is, or KavaScript with its annotations, read by kava's
-## front end first.
-Source : { text : Str, dialect : [Plain, Annotated] }
+## front end first, from the file it names.
+Source : { text : Str, dialect : [Plain, Annotated(Str)] }
 
-## A program's tree, and what kava's ownership rules found in it (nothing
-## for JavaScript), or why it has none.
-Read : { tree : Ast.Program, found : KavaOwnership.Found }
+## A program's tree, what kava's ownership rules found in it and the traps
+## its type rules found (nothing for JavaScript), or why it has none.
+Read : {
+	tree : Ast.Program,
+	found : KavaOwnership.Found,
+	traps : List(KavaFacts.Trapped),
+}
 
 ## The program read: JavaScript by the subset's parser, KavaScript by
 ## kava's front end, whose tree is the same parser's of its text with the
@@ -107,19 +128,19 @@ read_of = |{ text, dialect }| {
 	match dialect {
 		Plain =>
 			match Parser.program_of(text, Core) {
-				Ok(tree) => Ok({ tree, found: { moves: [], appends: [], takes: [] } })
+				Ok(tree) => Ok({ tree, found: { moves: [], appends: [], takes: [] }, traps: [] })
 				Err(fault) => Err(placed(fault))
 			}
-		Annotated =>
+		Annotated(file) =>
 			match KavaProgram.read({
-				file: "program.kava",
+				file,
 				text,
 				claims: Checked,
 				additions: EnforcedOnly,
 			}) {
-				# An integer's trap isn't compiled yet, and compiled code must
-				# mean what checked mode means, so a program with one is refused.
-				# kava's `take` (KavaChecks.take_method) isn't compiled yet either.
+				# A class's declared field isn't compiled yet, so a program with one
+				# is refused (KavaTyping.compile_refusal); nor is kava's `take`
+				# (KavaChecks.take_method).
 				Ok(read) =>
 					match (KavaTyping.compile_refusal(read.typing), read.found.takes.first()) {
 						(Err(fault), _) => Err("kava: ${placed(fault)}")
@@ -127,7 +148,11 @@ read_of = |{ text, dialect }| {
 							at = "(line ${take.line.to_str()}, column ${take.column.to_str()})"
 							Err("kava: `take` isn't compiled yet ${at}")
 						}
-						(Ok({}), Err(ListWasEmpty)) => Ok({ tree: read.tree, found: read.found })
+						(Ok({}), Err(ListWasEmpty)) => Ok({
+							tree: read.tree,
+							found: read.found,
+							traps: read.traps,
+						})
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}
@@ -407,9 +432,38 @@ lowering_of = |src, { flip }| {
 		Ok(compiled) => compiled
 		Err(Unsupported(why)) => return Err(why)
 	}
-	owned = read.found.appends.map(|append| append.operator)
-	match Lowering.program_lowering_with(program, { flip, owned }) {
+	proved = {
+		appends: read.found.appends.map(|append| append.operator),
+		traps: read.traps.map(lowered_trap),
+	}
+	match Lowering.program_lowering_with(program, { flip, proved }) {
 		Ok(lowered) => Ok(lowered)
 		Err(Refused(why)) => Err("refused: ${why}")
+	}
+}
+
+## A trap kava found, as the lowering reads it (LoweringBasics.Trap).
+lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
+lowered_trap = |{ trap, overflow, zero, before, after }| {
+	kind = match trap.kind {
+		Remainder | Compound("%=") => Remainder
+		Divided => Divided
+		Converted(_) => Converted
+		Kept => Kept
+		_ => Arithmetic
+	}
+	scalar = if trap.scalar == Whole32 {
+		Whole32
+	} else {
+		Whole64
+	}
+	{
+		at: trap.at,
+		scalar,
+		kind,
+		overflow,
+		zero,
+		before,
+		after,
 	}
 }

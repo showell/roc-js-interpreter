@@ -1,0 +1,52 @@
+rule number-items
+main 1
+statics 0
+escaped -
+called 0
+f0 code name=total returns=number parameters=number
+f0 cells -
+f0 skipped -
+f0 fused 7
+f0 demoted 1,2
+f0 slot 0 kinds=number range=-
+f0 slot 1 kinds=unready,number range=-
+f0 slot 2 kinds=unready,number range=-
+f0 head 4 slots=number,number,number stack=-
+f0 at 0 slots=number,unready,unready stack=-
+f0 at 1 slots=number,unready,unready stack=number
+f0 at 2 slots=number,number,unready stack=-
+f0 at 3 slots=number,number,unready stack=number
+f0 at 4 slots=number,number,number stack=-
+f0 at 5 slots=number,number,number stack=number
+f0 at 6 slots=number,number,number stack=number,number
+f0 at 7 slots=number,number,number stack=-
+f0 at 8 slots=number,number,number stack=-
+f0 at 9 slots=number,number,number stack=number
+f0 at 10 slots=number,number,number stack=number,int[255..255]
+f0 arrived 11 slots=number,number,number stack=int[0..255]
+f0 at 11 slots=number,number,number stack=number
+f0 at 12 slots=number,number,number stack=number
+f0 at 13 slots=number,number,number stack=-
+f0 at 14 slots=number,number,number stack=number
+f0 at 15 slots=number,number,number stack=-
+f0 at 16 slots=number,number,number stack=-
+f0 at 17 slots=number,number,number stack=number
+f1 code name=<main> returns=number parameters=-
+f1 cells -
+f1 skipped 0,1
+f1 fused -
+f1 demoted -
+f1 slot 0 kinds=unready,number range=-
+f1 slot 1 kinds=function:0 range=-
+f1 at 0 slots=unready,function:0 stack=-
+f1 at 1 slots=unready,function:0 stack=-
+f1 at 2 slots=unready,function:0 stack=-
+f1 at 3 slots=unready,function:0 stack=number
+f1 at 4 slots=number,function:0 stack=-
+f1 at 5 slots=number,function:0 stack=console
+f1 at 6 slots=number,function:0 stack=console,log
+f1 at 7 slots=number,function:0 stack=console,log,function:0
+f1 at 8 slots=number,function:0 stack=console,log,function:0,number
+f1 at 9 slots=number,function:0 stack=console,log,number
+f1 at 10 slots=number,function:0 stack=undefined
+f1 at 11 slots=number,function:0 stack=-

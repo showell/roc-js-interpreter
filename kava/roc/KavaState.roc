@@ -116,6 +116,20 @@ KavaState :: [].{
 			},
 		),
 		signatures : List(KavaState.TypedFunction),
+		# Each class's declared field, `balance: number = 0;`: its class, its
+		# name's token, its type, and its initializer's tokens (none when
+		# `first` is `past`). Its name and value are cut from the tree alone
+		# (`tree_cuts`), since the subset has no fields; node runs them as
+		# JavaScript's own class fields.
+		typed_fields : List(
+			{
+				class_name : Str,
+				index : U64,
+				shape : KavaTypes.Shape,
+				initializer : KavaState.Stretch,
+			},
+		),
+		tree_cuts : List(Edits.Edit),
 	}
 
 	## A function's types: each parameter's, in order, and its result's.
@@ -202,6 +216,8 @@ KavaState :: [].{
 		drafted: [],
 		typed_names: [],
 		signatures: [],
+		typed_fields: [],
+		tree_cuts: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------

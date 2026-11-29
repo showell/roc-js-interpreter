@@ -1,0 +1,5 @@
+// refused: type: `C`'s field `n` has no value: write `n: number = <a literal>;`
+class C {
+  n: number;
+}
+console.log(new C());

@@ -1,3 +1,3 @@
-// refused: a number[]'s `length` isn't written
+// refused: type: a number[]'s `length` isn't written: its items would no longer be its type: make a new array: `xs.slice(0, n)`
 const xs: number[] = [1];
 xs.length = 0;

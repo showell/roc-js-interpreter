@@ -544,7 +544,7 @@ KavaReader :: [].{
 		read = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
 		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
-		drafted = if proved and reader.code == Ordinary and KavaTypes.is_proved(read.shape) {
+		drafted = if proved and reader.code == Ordinary {
 			cut.drafted
 		} else {
 			cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })
@@ -2120,6 +2120,10 @@ KavaReader :: [].{
 	## members, its invariants read first so each method's checks hold them.
 	class_rest : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	class_rest = |reader| {
+		class_name = match KavaState.token(reader).kind {
+			Name(word) if !KavaReader.is_keyword(word) => word
+			_ => ""
+		}
 		named = match KavaState.token(reader).kind {
 			Name(word) if !KavaReader.is_keyword(word) => KavaState.advance(
 				KavaState.with_use(
@@ -2150,7 +2154,7 @@ KavaReader :: [].{
 				Ok(each) => { ..$reader, at: each.past }
 				Err(NotFound) => KavaReader.member(
 					$reader,
-					invariants.parsed.map(|each| each.clause),
+					{ invariants: invariants.parsed.map(|each| each.clause), class_name },
 				)?
 			}
 		}
@@ -2234,8 +2238,12 @@ KavaReader :: [].{
 
 	## One member of a class: a method, a constructor, a ghost field, or a
 	## field (which the subset refuses, and its parser says so).
-	member : KavaState.State, List(KavaChecks.Clause) -> Try(KavaState.State, Lexer.Fault)
-	member = |reader, invariants| {
+	member : KavaState.State,
+	{
+		invariants : List(KavaChecks.Clause),
+		class_name : Str,
+	} -> Try(KavaState.State, Lexer.Fault)
+	member = |reader, { invariants, class_name }| {
 		if KavaState.is_punct(reader, ";") {
 			return Ok(KavaState.advance(reader))
 		}
@@ -2289,6 +2297,8 @@ KavaReader :: [].{
 					site: key.at,
 				},
 			)
+		} else if KavaState.is_punct(named, ":") and !is_static and !is_accessor {
+			KavaReader.declared_field(named, { class_name, name_index: key.at })
 		} else {
 			typed = if KavaState.is_punct(named, ":") {
 				KavaReader.annotation(named, False)?.reader
@@ -2302,6 +2312,56 @@ KavaReader :: [].{
 			}
 			KavaReader.statement_end(valued)
 		}
+	}
+
+	## A class's declared field, `balance: number = 0;`, from its `:`: its
+	## type deleted in both modes, its name and value cut from the tree the
+	## rules judge alone, and its fact recorded for the typing pass.
+	declared_field : KavaState.State,
+	{
+		class_name : Str,
+		name_index : U64,
+	} -> Try(KavaState.State, Lexer.Fault)
+	declared_field = |reader, { class_name, name_index }| {
+		typed = KavaReader.annotation(reader, True)?
+		after_type = typed.reader
+		valued = if KavaState.is_punct(after_type, "=") {
+			KavaReader.expression(KavaState.advance(after_type), AtStatementEnd)?
+		} else {
+			after_type
+		}
+		initializer = if KavaState.is_punct(after_type, "=") {
+			{ first: after_type.at + 1, past: valued.at }
+		} else {
+			{ first: valued.at, past: valued.at }
+		}
+		ended = KavaReader.statement_end(valued)?
+		name_token = KavaState.token_at(reader, name_index)
+		rest_start = KavaState.token_at(reader, after_type.at).start
+		rest_end = KavaState.previous_token(ended).end
+		cuts = [
+			{
+				start: name_token.start,
+				end: name_token.end,
+				text: "",
+			},
+			{
+				start: rest_start,
+				end: rest_end,
+				text: "",
+			},
+		]
+		field = {
+			class_name,
+			index: name_index,
+			shape: typed.parsed.shape,
+			initializer,
+		}
+		Ok({
+			..ended,
+			typed_fields: ended.typed_fields.append(field),
+			tree_cuts: List.concat(ended.tree_cuts, cuts),
+		})
 	}
 
 	# ---- ghosts ----------------------------------------------------------------

@@ -1145,6 +1145,7 @@ OperatorLowering :: [].{
 					Function(_) | Closure(_) => Named("runtime_text_type_function")
 					Log | Method(_) => Named("runtime_text_type_function")
 					ErrorClass(_) | StaticMethod(_) => Named("runtime_text_type_function")
+					Conversion(_) => Named("runtime_text_type_function")
 					CollectionClass(_) | TimerFunction(_) => Named("runtime_text_type_function")
 					Static("Math") => Named("runtime_text_type_object")
 					Static(_) => Named("runtime_text_type_function")
@@ -1394,11 +1395,11 @@ word_items = |site, { kind, place, constant, piece }|
 		}
 	}
 
-# `word_items` sends a value that isn't a number to `runtime_word_of` by
-# `cvttsd2si`'s -2^63 alone, which holds while every tag, shifted into a
-# value's top 16 bits, sets every bit of a double's exponent (0x7FF0 and
-# up): such bits are an infinity's or a NaN's, never a double below 2^63
-# in size.
+## `word_items` sends a value that isn't a number to `runtime_word_of` by
+## `cvttsd2si`'s -2^63 alone, which holds while every tag, shifted into a
+## value's top 16 bits, sets every bit of a double's exponent (0x7FF0 and
+## up): such bits are an infinity's or a NaN's, never a double below 2^63
+## in size.
 expect Boxing.first_tag.bitwise_and(0x7FF0) == 0x7FF0 and Boxing.collection_tag <= 0xFFFF
 
 ## A bitwise operator on `rax`'s low 32 bits and the second operand's (an
@@ -1758,38 +1759,48 @@ fits_ranges : {
 fits_ranges = |{ low, high, least, most }|
 	fits_div32({ dividend: Integer({ low, high }), divisor: Integer({ low: least, high: most }) })
 
-# Both at their tops, 2^32 - 1, fit; a dividend that may be 2^32 or -1, a
-# divisor that may be 0, negative or 2^32 don't.
+## A dividend and a divisor both at their tops, 2^32 - 1, fit the 32-bit
+## divide.
 expect fits_ranges({
 	low: 0,
 	high: 4294967295,
 	least: 1,
 	most: 4294967295,
 })
+
+## A dividend that may be 2^32 doesn't fit.
 expect !fits_ranges({
 	low: 0,
 	high: 4294967296,
 	least: 1,
 	most: 6,
 })
+
+## A dividend that may be -1 doesn't fit.
 expect !fits_ranges({
 	low: -1,
 	high: 100,
 	least: 1,
 	most: 6,
 })
+
+## A divisor that may be 0 doesn't fit.
 expect !fits_ranges({
 	low: 0,
 	high: 100,
 	least: 0,
 	most: 6,
 })
+
+## A negative divisor doesn't fit.
 expect !fits_ranges({
 	low: 0,
 	high: 100,
 	least: -6,
 	most: -1,
 })
+
+## A divisor that may be 2^32 doesn't fit.
 expect !fits_ranges({
 	low: 0,
 	high: 100,
@@ -1954,10 +1965,10 @@ magic_remainder = |dividend, divisor| {
 	(wide - quotient * divisor.to_i128()).to_i64_wrap()
 }
 
+## The magic remainder is the truncating one for every divisor the tests
+## use, the race's among them, over dividends of both signs up to 2^63 in
+## size.
 expect {
-	# The magic remainder is the truncating one for every divisor the
-	# tests use, the race's among them, over dividends of both signs up to
-	# 2^63 in size.
 	divisors = [
 		2,
 		3,
@@ -2004,10 +2015,10 @@ expect {
 	divisors.all(|divisor| dividends.all(|dividend| is_truncating(divisor, dividend)))
 }
 
-# `i < n` with `i` any `Integer` and `n` a length: where it holds, `i` is at
-# most the length's most less 1, and `n` at least 1 more than `i`'s least
-# (floored by `n`'s own 0); `<=` keeps the most; a side not loaded from a
-# slot narrows nothing.
+## `i < n` with `i` any `Integer` and `n` a length: where it holds, `i` is
+## at most the length's most less 1, and `n` at least 1 more than `i`'s
+## least (floored by `n`'s own 0); `<=` keeps the most; a side not loaded
+## from a slot narrows nothing.
 expect {
 	length = Integer({ low: 0, high: 4294967296 })
 	state = { slots: [Ready(LoweringBasics.any_integer), Ready(length)], stack_kinds: [] }
@@ -2027,7 +2038,7 @@ expect {
 		]
 }
 
-# `i >= 0`, as `0 <= i`: `i` is at least 0 where it holds, its most kept.
+## `i >= 0`, as `0 <= i`: `i` is at least 0 where it holds, its most kept.
 expect {
 	state = { slots: [Ready(Integer({ low: -2, high: 99 }))], stack_kinds: [] }
 	narrowed = narrowed_below(

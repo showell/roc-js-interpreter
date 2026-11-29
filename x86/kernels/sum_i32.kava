@@ -1,0 +1,12 @@
+// sum_i32.kava: x86/kernels/sum_i32.js typed i32, so `s += i & 255`
+// traps past 2^31 - 1 (x86/roc/TypedLowering.roc), as Roc's I32 add does in
+// sum_i32.roc.
+const N: i32 = 5000000;
+
+function total(n: i32): i32 {
+  let s: i32 = 0;
+  for (let i: i32 = 0; i < n; i++) s += i & 255;
+  return s;
+}
+
+console.log(total(N));

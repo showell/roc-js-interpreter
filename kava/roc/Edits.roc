@@ -84,8 +84,11 @@ Edits :: [].{
 		Err(OutOfBounds) => False
 	}
 
-	## Which of two numbered edits comes first: the one that starts first,
-	## and at one start the one given first.
+	## Which of two numbered edits comes first: the one that starts first;
+	## at one start an insertion before an edit that replaces bytes, since
+	## the insertion can only go there (counted mode's `{` opening a loop's
+	## body before a trap's swap of the step that is the body); and else the
+	## one given first.
 	order_of : {
 		edit : Edits.Edit,
 		order : U64,
@@ -95,6 +98,10 @@ Edits :: [].{
 		if left.edit.start < right.edit.start {
 			Before
 		} else if left.edit.start > right.edit.start {
+			After
+		} else if left.edit.end == left.edit.start and right.edit.end > right.edit.start {
+			Before
+		} else if right.edit.end == right.edit.start and left.edit.end > left.edit.start {
 			After
 		} else if left.order < right.order {
 			Before
@@ -159,6 +166,18 @@ Edits :: [].{
 		}
 		whole = "Edits.blank_additions: a space stands for whole characters"
 		Ok(Str.from_utf8($out) ?? crash whole)
+	}
+
+	## An insertion at a replacement's start goes before it, whichever was
+	## given first.
+	expect {
+		swapped = {
+			start: 1,
+			end: 4,
+			text: "(n = n + 1)",
+		}
+		opened = Edits.insertion(1, "{ ")
+		Edits.text_with("xn++;".to_utf8(), [swapped, opened]) == Ok("x{ (n = n + 1);")
 	}
 
 	## A blanked addition keeps its bytes' places as spaces, and the line break.

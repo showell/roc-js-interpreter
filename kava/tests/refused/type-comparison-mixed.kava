@@ -1,4 +1,4 @@
-// refused: `a < b` compares i32 and number: convert one (`toNumber(a)`)
+// refused: type: `a < b` compares i32 and number: convert one (`toNumber(a)`)
 const a: i32 = 1;
 const b: number = 2.5;
 console.log(a < b);

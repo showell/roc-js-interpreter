@@ -7,7 +7,10 @@
 -- It holds, each a line, PASS or FAIL:
 --   - **kava/tests/:** each `.kava` program, compiled by js-x86 and run,
 --     prints what node printed of its strip-mode JavaScript and ends with
---     its exit: `<name>.strip.out`, which kava/programs.shale holds to node.
+--     its exit: `<name>.strip.out`, which kava/programs.shale holds to node;
+--     or, for a program whose integers trap (CHECKED), what node printed of
+--     its checked build, `<name>.checked.out`, each trap's line included:
+--     compiled code throws what checked mode throws (x86/roc/TypedLowering.roc).
 --     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc).
 --     Each runs with `heapwalk`, every block's header checked at its exit,
 --     so an append past its buffer's room is caught where it lands;
@@ -28,22 +31,31 @@ const WHO = "x86/kava.shale"
 -- The programs of kava/tests/ that reach what js-x86's executables don't
 -- do yet, none of it KavaScript's: each must stop there, saying so, after
 -- printing node's lines before it.
+const FRACTION = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet"
 const GAPS = {
-  ["kava/tests/contracts.kava"] = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet",
-  ["kava/tests/violations.kava"] = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet",
+  ["kava/tests/collections.kava"] = FRACTION,
+  ["kava/tests/contracts.kava"] = FRACTION,
+  ["kava/tests/typed.kava"] = FRACTION,
+  ["kava/tests/violations.kava"] = FRACTION,
 }
 
--- The programs of kava/tests/ js-x86 refuses until it compiles an
--- integer's traps: compiled code must mean what checked mode means, so a
--- program whose typed integer arithmetic could overflow is refused, by why.
-const UNTRAPPED = {
-  ["kava/tests/typed.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
-  ["kava/tests/collections.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
+-- The programs of kava/tests/ whose typed integers trap, each held to its
+-- checked build's transcript: compiled code must mean what checked mode
+-- means. traps.kava holds every trap whole; typed.kava and
+-- collections.kava stop at a gap of x86's first (GAPS).
+const CHECKED = {
+  ["kava/tests/collections.kava"] = true,
+  ["kava/tests/traps.kava"] = true,
+  ["kava/tests/typed.kava"] = true,
 }
 
--- The programs of kava/tests/ js-x86 refuses until it compiles kava's
--- `take` (kava/roc/KavaChecks.roc's take_method), by why.
-const UNTAKEN = {
+-- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
+-- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
+-- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
+-- `this.balance += amount` waits behind it; nor is kava's `take`
+-- (kava/roc/KavaChecks.roc's take_method), which containers.kava calls.
+const UNCOMPILED = {
+  ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
   ["kava/tests/containers.kava"] = "js-x86: kava: `take` isn't compiled yet",
 }
 
@@ -70,7 +82,7 @@ end
 -- The program compiled and run: `{out}`, its output and exit as node's
 -- transcript has them, or `{refused}`, what js-x86 said.
 function compiled_transcript(exe, path, dir)
-  local made = driver_run(exe, kava_text(read(path)))
+  local made = driver_run(exe, kava_text(read(path), basename(path)))
   if made.code ~= 0 then return {refused = trim(made.out)} end
   local file = dir .. "/" .. basename(path) .. ".exe"
   hex_written(WHO, made.out, file)
@@ -90,16 +102,13 @@ function compiled_tests(exe, dir)
   local files = kava_files("kava/tests")
   for f in files do
     local got = compiled_transcript(exe, f, dir)
-    local want = read(sub(f, 1, #f - 5) .. ".strip.out")
-    if has_key(UNTAKEN, f) then
-      if not contains(last_line(get(got, "refused", "")), UNTAKEN[f]) then
+    local held = ".strip.out"
+    if has_key(CHECKED, f) then held = ".checked.out" end
+    local want = read(sub(f, 1, #f - 5) .. held)
+    if has_key(UNCOMPILED, f) then
+      if not contains(last_line(get(got, "refused", "")), UNCOMPILED[f]) then
         bad = bad + 1
-        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNTAKEN[f] .. "`")
-      end
-    elseif has_key(UNTRAPPED, f) then
-      if not contains(last_line(get(got, "refused", "")), UNTRAPPED[f]) then
-        bad = bad + 1
-        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNTRAPPED[f] .. "`")
+        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNCOMPILED[f] .. "`")
       end
     elseif has_key(got, "refused") then
       bad = bad + 1
@@ -115,7 +124,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(UNTRAPPED) .. " refused until its traps are compiled, " .. #keys(UNTAKEN) .. " until `take` is)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(CHECKED) .. " held to their checked builds' traps, " .. #keys(UNCOMPILED) .. " refused until a declared field or `take` is compiled)")
   return nil
 end
 
