@@ -3693,16 +3693,18 @@ unary_lowered = |low, { said, instructions }| {
 
 ## The names kava reserves for its conversions (kava/README.md, "Numbers").
 conversion_names : List(Str)
-conversion_names = ["toI32", "toI64", "toNumber", "divTrunc"]
+conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
 
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
 ## the value, tested whole and in the type's range where kava found a trap
-## (`toI64` of an `i32` has none), and `divTrunc(a, b)` `Math.trunc(a / b)`,
-## its zero divisor tested before and its quotient's range after, by the
-## trap's type. Each failing test is checked mode's throw (`kava_trap`, a
-## conversion's message with its value). The conversion's name under the
-## arguments has no value, so it leaves the stack with them.
+## (`toI64` of an `i32` has none); `divTrunc(a, b)` `Math.trunc(a / b)`
+## and `divFloor(a, b)` `Math.floor(a / b)`, each zero divisor tested
+## before and the quotient's range after, by the trap's type; and
+## `wrapI32(x)` JavaScript's ToInt32 (`x | 0`), which never traps. Each
+## failing test is checked mode's throw (the trap routine, a conversion's
+## message with its value). The conversion's name under the arguments has
+## no value, so it leaves the stack with them.
 conversion_called : Context,
 {
 	low : Low,
@@ -3711,7 +3713,8 @@ conversion_called : Context,
 	at : Ast.Where,
 } -> Try(Low, Str)
 conversion_called = |context, { low, name, count, at }| {
-	wanted = if name == "divTrunc" {
+	divides = name == "divTrunc" or name == "divFloor"
+	wanted = if divides {
 		2
 	} else {
 		1
@@ -3765,7 +3768,14 @@ conversion_called = |context, { low, name, count, at }| {
 				[LocalGet(value)],
 			])
 		}
-		("divTrunc", Ok(trap)) =>
+		("wrapI32", _) =>
+			List.join([[LocalSet(value)], integer_instructions(value), [F64ConvertI32S]])
+		(_, Ok(trap)) if divides => {
+			rounding = if name == "divFloor" {
+				F64Floor
+			} else {
+				F64Trunc
+			}
 			List.join([
 				[LocalSet(divisor), LocalSet(value)],
 				guard(
@@ -3776,7 +3786,7 @@ conversion_called = |context, { low, name, count, at }| {
 					LocalGet(value),
 					LocalGet(divisor),
 					F64Div,
-					F64Trunc,
+					rounding,
 					LocalSet(value),
 				],
 				guard(
@@ -3785,7 +3795,8 @@ conversion_called = |context, { low, name, count, at }| {
 				),
 				[LocalGet(value)],
 			])
-		("divTrunc", Err(_)) => return Err("`divTrunc` with no trap found")
+		}
+		(_, Err(_)) if divides => return Err("`${name}` with no trap found")
 		_ => []
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
