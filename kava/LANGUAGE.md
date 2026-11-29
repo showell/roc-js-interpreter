@@ -104,7 +104,7 @@ A function with a typed parameter is called only by its name. Taking it as a val
 
 ### 2.6 Arrays and records
 
-`T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms.
+`T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms. A conditional `c ? a : b` gives each side the type of its place, so a fresh `[]` or record on either side fits it as it would standing alone (`kava/tests/conditional.kava`); queens.kava's `focus >= 0 ? e.before.slice(0, focus) : []` motivated it (`canvas/queens/queens.kava`).
 
 | Use | Rule | Test |
 |---|---|---|
@@ -117,7 +117,7 @@ A function with a typed parameter is called only by its name. Taking it as a val
 | `xs[i]` of scalars (`i32[]`, `i64[]`, `number[]`, `string[]`, `boolean[]`) | the item type, at an integer index; a read outside the array traps | `kava/tests/reads.kava`, `kava/tests/trap-index.kava`, `refused/index-not-integer.kava`, `refused/type-item-write-back.kava` |
 | `xs[i]` of arrays or records | refused | `refused/array-item-read.kava` |
 | a record's field | read and written by its type; a missing field is refused | `refused/record-field-read.kava`, `refused/record-field-write.kava`, `refused/record-field-step.kava` |
-| a spread into a typed record | refused: write each field out | `refused/record-spread.kava` |
+| a record update, `{ ...a, f: v }` (motivated by the bank port's ids idiom, which wrote every field again to change one) | `a` is exactly the record type the place wants, spread first and once; each new field fits its type; a record with a field that can change is refused, since the two records would share it | `kava/tests/updates.kava`, `refused/record-spread.kava`, `refused/record-update-other.kava`, `refused/record-update-order.kava`, `refused/record-update-shares.kava` |
 | a pattern taking a typed array apart | refused | `refused/pattern-takes-apart.kava` |
 
 An item read of a scalar array is a copy, so ownership has nothing to say about it. Its index must be an integer (an `i32`, an `i64` or an integer literal), and checked mode traps a read outside the array as it traps an overflow, ``kava: item read outside the array: `[]` (trap-index.kava, line 4, column 12)``, and js-x86 compiles the same test before the read (`x86/roc/TypedLowering.roc`). Motivated by the campfire port, which had 47 reads like `pts[3 * i + k]` (`canvas/campfire/FRICTION.md`), and the raster kernel, whose `at_i64` and `at_i32` helpers stood in for them (`canvas/campfire/raster.kava`).
@@ -315,9 +315,9 @@ Closures capture by value. A closure may read a captured variable, and reassigni
 
 A typed Map's `take(k)` moves a value out, as an untyped Map's does today (section 2.10); the type rules don't know it on a typed Map yet.
 
-### Record update and field loans
+### Field loans
 
-`{ ...a, f: v }` is a typed record update: its result has exactly `a`'s type, each override fits its field's type, and it adds no field. It makes a new record, done in place when `a` is owned. Today a record spread is refused (`refused/record-spread.kava`). Motivated by the bank port's ids idiom, which writes every field again to change one.
+A record update (section 2.6) makes a new record; done in place when `a` is owned is a compiler's choice still to make, and a record with a field that can change waits on it.
 
 `inout` takes a field path, `helper(inout bank.accounts)`, when the holder is itself owned or `inout`, so a helper borrows only the part it changes. A path never goes through a lent value or an array item. Today only a plain name may be `inout`. Motivated by the bank port, which had to lend the whole record.
 
