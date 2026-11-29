@@ -3473,8 +3473,8 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			method_called(context, { low, count: site.count })
 		} else if name == "push" and site.count == 1 {
 			item_put(context, { low, place: AtEnd })
-		} else if name == "push" {
-			Err("a `push` of ${site.count.to_str()} items")
+		} else if name == "push" and site.count > 1 {
+			items_pushed(context, { low, count: site.count })
 		} else if is_math_call(low, site.count) {
 			math_lowered(low, { name, count: site.count })
 		} else {
@@ -4011,6 +4011,42 @@ item_put = |context, { low, place }| {
 			Ok(push(taken.low, { kind: Number, instructions: boxed.append(appended) }))
 		}
 	}
+}
+
+## `a.push(x, y, ...)` of `count` items (the array, its `push` and the items
+## on top): each pushed in order, as `push` of one does, the last new length
+## left.
+items_pushed : Context, { low : Low, count : U64 } -> Try(Low, Str)
+items_pushed = |context, { low, count }| {
+	ready = spill(low)
+	size = ready.stack_entries.len()
+	array = size - 2 - count
+	items = match item_at(ready.stack_entries, array).kind {
+		Array(found) => found
+		_ => return Err("the method `push` of a value but an array")
+	}
+	appended = array_routine(ready, { mark: items, number: Arrays.push_routine })
+	var $code = []
+	for j in 0..<count {
+		depth = array + 2 + j
+		given = item_at(ready.stack_entries, depth).kind
+		item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
+		dropped = if j == 0 {
+			[]
+		} else {
+			[Drop]
+		}
+		$code = List.join([
+			$code,
+			dropped,
+			read_instructions(ready, array),
+			read_instructions(ready, depth),
+			Arrays.boxed_instructions(items),
+			[appended],
+		])
+	}
+	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(count + 2) }
+	Ok(push(rest, { kind: Number, instructions: $code }))
 }
 
 ## Whether the method a call of `count` arguments calls is one of Math's.
