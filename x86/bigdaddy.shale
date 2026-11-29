@@ -17,7 +17,9 @@
 -- line `compiled: not compiled yet: <js-x86's refusal>`, and node runs alone.
 -- node's last two lines (the ledgers and midnight's report) are held to
 -- LEDGERS for a count it holds; the compiled program's whole output is held
--- to node's. The contestants run niced, one after the other.
+-- to node's. The contestants run niced, one after the other, each pinned to
+-- core 1, with its CPU time and peak memory beside its wall time
+-- (x86/executables.shale's `pinned_run`).
 
 use("./executables.shale")
 
@@ -35,11 +37,12 @@ const LEDGERS = {
   ["30"] = "ledgers: census 399094, clerk 620346, sort 800951, streets 942957, sieve 783853, words 921042, evening 553857\nmidnight: { rounds: 30, size: 10, done: true, combined: 358237 }\n",
 }
 
--- A contestant's run: its wall time and its output.
+-- A contestant's run, pinned to core 1: its wall time, CPU time, peak
+-- memory and output.
 function raced(who, argv, want)
-  local r = run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want, nice = 19})
-  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
-  return {who = who, out = r.out, ms = r.ms}
+  local r = pinned_run(argv, {timeout_ms = TIMEOUT_MS, whole = 100000, want = want})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": " .. who .. " ended " .. r.ended .. " " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
+  return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
 
 -- Milliseconds as seconds, to the hundredth.
@@ -63,6 +66,22 @@ function median(list)
   for x in list do push(sorted, x) end
   sort(sorted)
   return sorted[(#sorted + 1) // 2]
+end
+
+-- A contestant's runs' medians, each measure's own: `{ms, cpu_ms, rss_kb,
+-- text}`, the text as the medians line gives it (x86/ladder.shale reads it).
+function medians(rs)
+  local ms = {}
+  local cpu = {}
+  local rss = {}
+  for r in rs do
+    push(ms, r.ms)
+    push(cpu, r.cpu_ms)
+    push(rss, r.rss_kb)
+  end
+  local m = {ms = median(ms), cpu_ms = median(cpu), rss_kb = median(rss)}
+  m.text = secs(m.ms) .. " " .. usage_text(m.cpu_ms, m.rss_kb)
+  return m
 end
 
 -- The race's text with ROUNDS set to `n`, and the count it holds.
@@ -99,8 +118,7 @@ function main()
   local compiled = made.code == 0
   local bytes = 0
   if compiled then
-    bytes = #bytes_of_hex(WHO, made.out)
-    written_executable(WHO, exe, race.text, path)
+    bytes = hex_written(WHO, made.out, path)
   end
   local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
@@ -111,24 +129,28 @@ function main()
   local times = {compiled = {}, node = {}}
   for i = 1, runs do
     local js = raced("node", {"node", real(copy)}, WANT_NODE)
-    push(times.node, js.ms)
+    push(times.node, js)
     local verdict = node_verdict(js.out, race.n)
     if compiled then
       local own = raced("compiled", {real(path)}, WANT_BINARY)
-      push(times.compiled, own.ms)
+      push(times.compiled, own)
       local c_ok = "WRONG"
       if own.out == js.out then c_ok = "matched node" end
-      print("compiled: " .. secs(own.ms) .. ", " .. c_ok)
-      print("node: " .. secs(js.ms) .. ", " .. verdict .. "; compiled/node " .. ratio(own.ms, js.ms))
+      print("compiled: " .. secs(own.ms) .. " " .. usage_text(own.cpu_ms, own.rss_kb) .. ", " .. c_ok)
+      print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. verdict .. "; compiled/node " .. ratio(own.ms, js.ms))
     else
-      print("node: " .. secs(js.ms) .. ", " .. verdict)
+      print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. verdict)
     end
     if verdict == "WRONG" then fail(WHO .. ": node's ledgers are not the ones held for " .. race.n .. " rounds: " .. sub(js.out, #js.out - 400)) end
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-    local line = "medians of " .. runs .. ": node " .. secs(median(times.node))
-    if compiled then line = line .. ", compiled " .. secs(median(times.compiled)) .. "; compiled/node " .. ratio(median(times.compiled), median(times.node)) end
+    local j = medians(times.node)
+    local line = "medians of " .. runs .. ": node " .. j.text
+    if compiled then
+      local c = medians(times.compiled)
+      line = line .. ", compiled " .. c.text .. "; compiled/node " .. ratio(c.ms, j.ms)
+    end
     print(line .. "; " .. after)
   end
 end
