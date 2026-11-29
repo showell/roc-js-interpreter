@@ -111,6 +111,11 @@ KavaFacts :: [].{
 			Indexed => {
 				{ ..blank, overflow: "kava: item read outside the array: `[]` (${place})" }
 			}
+			# A Map's `get` of a key it doesn't hold, placed at its `get`.
+			Missing => {
+				got = placed(index - 1)
+				{ ..blank, overflow: "kava: get of a key the Map doesn't hold: `get` (${got})" }
+			}
 		}
 	}
 }

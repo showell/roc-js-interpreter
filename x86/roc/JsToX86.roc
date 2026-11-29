@@ -512,7 +512,7 @@ kind_of_type = |proved|
 		Boolean => Boolean
 		Items(_) => Array
 		Record(_) => Object
-		Big | Instance(_) => Value
+		Big | Instance(_) | Keyed(_, _) | Members(_) => Value
 	}
 
 ## The kinds kava's types prove of the values the lowering can't name the
@@ -827,6 +827,7 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		Converted(_) => Converted
 		Kept => Kept
 		Indexed => Indexed
+		Missing => Missing
 		# Each kind named: a new one of kava's is a compile error here, never
 		# lowered as another.
 		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
