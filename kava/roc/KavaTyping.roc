@@ -609,6 +609,14 @@ KavaTyping :: [].{
 			walk
 		}
 
+	## Whether a value fits a typed place.
+	is_fit : KavaTyping.Known, KavaTypes.Shape -> Bool
+	is_fit = |known, scalar| match known {
+		Declared(found) => found == scalar
+		Plain(found) => found == scalar and !KavaTyping.is_changeable(found)
+		_ => False
+	}
+
 	## Whether a value fits a typed place, and the refusal's words when not.
 	fit_why : KavaTyping.Known,
 	{
@@ -617,13 +625,14 @@ KavaTyping :: [].{
 		scalar : KavaTypes.Shape,
 	} -> Try({}, Str)
 	fit_why = |known, { text, place, scalar }| {
+		if KavaTyping.is_fit(known, scalar) {
+			return Ok({})
+		}
 		wanted = "${place} is ${KavaTyping.name_of(scalar)}"
 		unset = "it is never given a value"
 		fix = KavaTyping.fix_for(known, { text, place, scalar })
 		mismatch = |found| "`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}: ${fix}"
 		match known {
-			Declared(found) if found == scalar => Ok({})
-			Plain(found) if found == scalar and !KavaTyping.is_changeable(found) => Ok({})
 			Declared(found) => Err(mismatch(found))
 			Plain(found) => Err(mismatch(found))
 			Literal => Err("`${text}` is a number, and ${wanted}: ${fix}")
@@ -722,6 +731,9 @@ KavaTyping :: [].{
 			Declared(scalar)
 		} else {
 			known
+		}
+		if KavaTyping.is_fit(fitted, scalar) {
+			return after
 		}
 		match KavaTyping.fit_why(fitted, { text: KavaTyping.text_of(code), place, scalar }) {
 			Ok({}) => after
@@ -2015,9 +2027,12 @@ KavaTyping :: [].{
 		(after_left, left_known) = KavaTyping.free_type({ ..walk, here: at }, left)
 		(after_right, right_known) = KavaTyping.free_type(after_left, right)
 		spelled = KavaTyping.operator_spelling(operator)
-		text = "${KavaTyping.text_of(left)} ${spelled} ${KavaTyping.text_of(right)}"
+		# The operation's text and place, made only for a refusal's words: a
+		# chain of operators would otherwise write its whole left side's text
+		# again at each operator.
+		text = || "${KavaTyping.text_of(left)} ${spelled} ${KavaTyping.text_of(right)}"
 		compares = KavaTyping.is_comparison(operator)
-		place = KavaTyping.place_of(left, at)
+		place = || KavaTyping.place_of(left, at)
 		is_text = |known| match known {
 			Declared(Text) => True
 			Plain(Text) => True
@@ -2101,7 +2116,7 @@ KavaTyping :: [].{
 						_ => (
 							after_right,
 							KavaTyping.unknown(
-								text,
+								text(),
 								"is JavaScript's own arithmetic on values of no one type",
 							),
 						)
@@ -2121,10 +2136,10 @@ KavaTyping :: [].{
 				verb = KavaTyping.verb_of(operator)
 				types = "${KavaTyping.name_of(one)} and ${KavaTyping.name_of(other)}"
 				fix = "`${convert}(${KavaTyping.text_of(narrow)})`"
-				why = "`${text}` ${verb} ${types}: convert one (${fix})"
+				why = "`${text()}` ${verb} ${types}: convert one (${fix})"
 				(
-					KavaTyping.with_refusal(after_right, { at: place, why }),
-					KavaTyping.unknown(text, "mixes two types"),
+					KavaTyping.with_refusal(after_right, { at: place(), why }),
+					KavaTyping.unknown(text(), "mixes two types"),
 				)
 			}
 			Settled(scalar, loosely_declared, given) => {
@@ -2146,44 +2161,44 @@ KavaTyping :: [].{
 						}
 					} else if declared and KavaTyping.is_numeric(scalar) {
 						cut = "JavaScript would cut their bits to 32: convert them, `toI32(...)`"
-						why = "`${text}` takes i32s, and its operands are ${named}: ${cut}"
+						why = "`${text()}` takes i32s, and its operands are ${named}: ${cut}"
 						(
-							KavaTyping.with_refusal(given, { at: place, why }),
-							KavaTyping.unknown(text, "is refused"),
+							KavaTyping.with_refusal(given, { at: place(), why }),
+							KavaTyping.unknown(text(), "is refused"),
 						)
 					} else {
-						(given, KavaTyping.unknown(text, "is JavaScript's own bitwise arithmetic"))
+						(given, KavaTyping.unknown(text(), "is JavaScript's own bitwise arithmetic"))
 					}
 				} else if !KavaTyping.is_numeric(scalar) {
 					if declared {
 						verb = KavaTyping.verb_of(operator)
-						why = "`${text}` ${verb} ${named}s, which aren't numbers"
+						why = "`${text()}` ${verb} ${named}s, which aren't numbers"
 						(
-							KavaTyping.with_refusal(given, { at: place, why }),
-							KavaTyping.unknown(text, "is refused"),
+							KavaTyping.with_refusal(given, { at: place(), why }),
+							KavaTyping.unknown(text(), "is refused"),
 						)
 					} else {
-						(given, KavaTyping.unknown(text, "is JavaScript's own arithmetic"))
+						(given, KavaTyping.unknown(text(), "is JavaScript's own arithmetic"))
 					}
 				} else if KavaTyping.is_integer(scalar) and declared and operator == Divide {
 					divided = "divTrunc(${KavaTyping.text_of(left)}, ${KavaTyping.text_of(right)})"
 					fraction = "its answer is a fraction"
 					fixes = "write `${divided}`, or convert both (`toNumber`)"
-					why = "`${text}` divides ${named}s, and ${fraction}: ${fixes}"
-					(KavaTyping.with_refusal(given, { at: place, why }), Declared(Number))
+					why = "`${text()}` divides ${named}s, and ${fraction}: ${fixes}"
+					(KavaTyping.with_refusal(given, { at: place(), why }), Declared(Number))
 				} else if KavaTyping.is_integer(scalar) and declared and operator == Power {
 					unbuilt = "an integer's `**` isn't built yet"
 					why = Str.concat(
-						"`${text}` raises an ${named}, and ",
+						"`${text()}` raises an ${named}, and ",
 						"${unbuilt}: convert both, `toNumber(...)`",
 					)
-					(KavaTyping.with_refusal(given, { at: place, why }), Declared(scalar))
+					(KavaTyping.with_refusal(given, { at: place(), why }), Declared(scalar))
 				} else if KavaTyping.is_integer(scalar) and !declared {
 					# JavaScript's own arithmetic on a builtin's answer: no type.
 					(
 						given,
 						KavaTyping.unknown(
-							text,
+							text(),
 							"is JavaScript's own arithmetic on a builtin's answer",
 						),
 					)
