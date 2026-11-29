@@ -548,6 +548,8 @@ program_module = |analysis| {
 program_texts : Bytecode.Program -> List(Str)
 program_texts = |program| {
 	var $texts = []
+	# The same texts as a set, so each occurrence's test is constant.
+	var $met = Set.empty()
 	var $templates = False
 	# An instance's keys are made with it, so each key a constructor may set is
 	# a constant.
@@ -572,16 +574,18 @@ program_texts = |program| {
 				_ => []
 			}
 			for text in found {
-				if !$texts.contains(text) {
+				if !$met.contains(text) {
 					$texts = $texts.append(text)
+					$met = $met.insert(text)
 				}
 			}
 		}
 	}
 	if $templates {
 		for text in ["true", "false"] {
-			if !$texts.contains(text) {
+			if !$met.contains(text) {
 				$texts = $texts.append(text)
+				$met = $met.insert(text)
 			}
 		}
 	}
