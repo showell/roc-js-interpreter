@@ -1,0 +1,63 @@
+-- budget: steps=20000000
+-- canvas/font/kava_check.shale: KavaScript's polygon font
+-- (kava/lib/font.kava) held to the scripts the page runs. From the
+-- repository's root:
+--
+--   shale canvas/font/kava_check.shale
+--
+-- The committed canvas/font/font.js and demo.js must be kava's strip of the
+-- font and its demo (canvas/font/font_strip.shale; shale
+-- canvas/font/font_js.shale writes them). kava then writes the font, the
+-- demo and canvas/font/digest.kava as one program in checked and strip
+-- modes (so the font passes every static rule, the type rules among them),
+-- node runs each, and each must print exactly what canvas/font/digest.mjs
+-- prints from font.js and demo.js under node: the demo's polygon count,
+-- checksums of its coordinates, colours and order, and three widths. No
+-- type's guard may fire in the checked run, and no glyph's hole may miss
+-- its outline (faults=0).
+
+use("./font_strip.shale")
+
+const WHO = "canvas/font/kava_check.shale"
+const WANT_NODE = "kava: node is KavaScript's oracle"
+
+function node_transcript(path)
+  local r = run({"node", real(path)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "node " .. path, whole = 100000, want = WANT_NODE})
+  if r.ended ~= "exit" then return r.out .. "[ended: " .. r.ended .. "]\n" end
+  return r.out .. "[exit " .. r.code .. "]\n"
+end
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local scripts = font_scripts(WHO, exe)
+  for name in {"font", "demo"} do
+    local path = "canvas/font/" .. name .. ".js"
+    if scripts[name] ~= read(path) then fail(WHO .. ": " .. path .. " is not kava's strip: run shale canvas/font/font_js.shale") end
+  end
+  local want = node_transcript("canvas/font/digest.mjs")
+  if not contains(want, " faults=0\n") or not contains(want, "[exit 0]") then fail(WHO .. ": digest.mjs printed\n" .. want) end
+  local out_dir = "build:roc-js-interpreter/gen/font-kava/" .. basename(real("."))
+  mkdir(out_dir)
+  local program = read(FONT_KAVA) .. read(DEMO_KAVA) .. read("canvas/font/digest.kava")
+  local wrong = 0
+  for mode in {"checked", "strip"} do
+    local r = run({exe, mode, "digest.kava", program}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " font", whole = 4000000, want = FONT_WANT_KAVA})
+    if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
+    local js = out_dir .. "/font." .. mode .. ".js"
+    replace(js, r.out)
+    local got = node_transcript(js)
+    if mode == "checked" and contains(got, "kava: type ") then
+      print("FAIL checked: a type's guard fired\n" .. got)
+      wrong = wrong + 1
+    elseif got ~= want then
+      print("FAIL " .. mode .. ": node printed\n" .. want .. "for font.js and demo.js, and\n" .. got .. "for the font in kava")
+      wrong = wrong + 1
+    else
+      print("PASS " .. mode)
+    end
+  end
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
+  print("canvas/font/kava_check: the font and its demo in kava, checked and strip, print under node what font.js and demo.js print:\n" .. want)
+end
+
+main()

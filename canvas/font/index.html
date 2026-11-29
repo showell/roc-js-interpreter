@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polygon Font</title>
+<style>
+	/* The still is drawn at a fixed 960 by 540 (16:9), as the corner kick
+	   is, and scaled to fit the window, letterboxed and centred. Every
+	   letter in it is a polygon of kava/lib/font.kava's. */
+	:root { --bg: #000; }
+	html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+	body { display: flex; align-items: center; justify-content: center; }
+	#scene { display: block; width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; }
+</style>
+</head>
+<body>
+<canvas id="scene" width="960" height="540"></canvas>
+<script src="font.js"></script>
+<script src="demo.js"></script>
+<script src="driver.js"></script>
+</body>
+</html>

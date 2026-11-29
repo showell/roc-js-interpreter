@@ -1,0 +1,24 @@
+-- budget: steps=20000000
+-- canvas/font/font_js.shale: writes canvas/font/font.js, the classic script
+-- of KavaScript's polygon font (kava/lib/font.kava), and canvas/font/demo.js,
+-- the font's demo (canvas/font/demo.kava), from kava's strip mode. From the
+-- repository's root:
+--
+--   shale canvas/font/font_js.shale
+--
+-- canvas/font/kava_check.shale holds the committed two to what this
+-- writes, so they never drift.
+
+use("./font_strip.shale")
+
+const WHO = "canvas/font/font_js.shale"
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local scripts = font_scripts(WHO, exe)
+  replace("canvas/font/font.js", scripts.font)
+  replace("canvas/font/demo.js", scripts.demo)
+  print("canvas/font/font_js: wrote canvas/font/font.js from kava/lib/font.kava and canvas/font/demo.js from canvas/font/demo.kava")
+end
+
+main()
