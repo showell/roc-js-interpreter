@@ -86,8 +86,147 @@ end
 
 const WANT_PINNED = "x86: taskset pins a timed contestant to core 1, and /usr/bin/time reads its peak memory"
 
+-- ── The box's health over a timed run ─────────────────────────────────────
+--
+-- `taskset -c 1` keeps our contestant on core 1, but nothing keeps the
+-- box's other processes off it (that takes root: isolcpus or a cpuset), and
+-- the hypervisor may take core 1's time for another guest (steal). So each
+-- pinned run reads /proc/stat and /proc/loadavg just before and just after
+-- itself, and says what core 1 did meanwhile:
+--   - **steal**: core 1's steal ticks over all its ticks in the run;
+--   - **others on core 1**: core 1's busy ticks (user, nice, system, irq,
+--     softirq) less the contestant's own CPU time, over all its ticks. The
+--     contestant is pinned, so all of its CPU time is core 1's; what is left
+--     is every other process's and the kernel's. The ticks are 10 ms
+--     (CLK_TCK) and sampled, while the contestant's CPU time is its rusage,
+--     so a few ticks either way are noise: HEALTH_GRACE_TICKS of it are
+--     forgiven before the share is held. Shale's own dd reads at either end
+--     are inside the window and count as others' (a few ms).
+--   - **load**: the 1-minute load average before and after, the box's.
+--     It lags by its nature and counts our own contestant, so it is the
+--     loosest of the three.
+-- A guarded run (`guard = true`, a timing: rungs 2 and 3) past any bound
+-- stops with the numbers: a refused run beats a doubtful row.
+--
+-- The bounds come from readings of 2026-11-29, 01:34 to 01:36, a pinned
+-- `dd` of about 2 s of CPU (x86/LADDER.md, "The box's health", has them):
+--   - under the whole lock, five runs: others on core 1 0 to 6 ticks (0.0%
+--     to 1.1%) in four, and 26 of 226 ticks (10.2%) in one, whose wall time
+--     rose 11% over its CPU time; steal 0.0% in four, 1.8% (5 ticks) in one;
+--   - under one slot, beside another lane's work, four runs: others 0 to 4
+--     ticks; steal at most 0.5%;
+--   - beside two unpinned busy `dd`s (nice 0): others 93.2%, the run's wall
+--     time 29.8 s for its 2.0 s of CPU (niced to 19, it waited);
+--   - core 1 idle (no contestant) beside the other lanes: others 10% to 95%,
+--     so the scheduler moves the others to core 0 once our contestant runs,
+--     but not always, and nothing makes it.
+-- So the bounds: others on core 1 5.0%, between the quiet runs' 1.1% and
+-- the disturbed one's 10.2%; steal 3.0%, over the highest seen (1.8%; the
+-- box's steal since boot is 0.15% of its time), where it moves a timing as
+-- much as 5% of others would; the load 3.00, a backstop only (it lags a
+-- minute and counts our contestant; readings 1.03 to 2.18, two busy `dd`s
+-- included). HEALTH_GRACE_TICKS is the tick noise of the quiet runs.
+const CLK_TCK = 100
+const HEALTH_GRACE_TICKS = 3
+const HEALTH_STEAL_PM = 30
+const HEALTH_OTHERS_PM = 50
+const HEALTH_LOAD_CENTI = 300
+
+-- A /proc file's text (Shale's `read` reaches no absolute path, so dd reads
+-- it, as x86/heavy_lock.shale reads /proc/<pid>/stat).
+function proc_text(path)
+  local r = run({"dd", "if=" .. path, "status=none"}, {timeout_ms = 10000, whole = 65536})
+  if r.code ~= 0 then fail("x86/executables.shale: dd of " .. path .. " exited " .. get(r, "code", -1) .. ": " .. r.out) end
+  return r.out
+end
+
+-- One cpu line of /proc/stat's text, as ticks: `{total, busy, steal}`.
+-- The fields are user, nice, system, idle, iowait, irq, softirq, steal (and
+-- guest, guest_nice, already inside user and nice).
+function cpu_ticks(stat, name)
+  for l in lines(stat) do
+    local w = words(l)
+    if #w >= 9 and w[1] == name then
+      local f = {}
+      for i = 2, 9 do push(f, tonumber(w[i])) end
+      local busy = f[1] + f[2] + f[3] + f[6] + f[7]
+      return {total = busy + f[4] + f[5] + f[8], busy = busy, steal = f[8]}
+    end
+  end
+  fail("x86/executables.shale: /proc/stat has no `" .. name .. "` line")
+  return nil
+end
+
+-- A load average's text, "2.04", in hundredths: 204.
+function load_centi(s)
+  local m = re_find(s, "^([0-9]+)\\.([0-9][0-9])$")
+  if m == nil then fail("x86/executables.shale: a load average of " .. json_write(s) .. " is not d.dd") end
+  return tonumber(m.groups[1]) * 100 + tonumber(m.groups[2])
+end
+
+-- The box now: core 1's ticks and the 1-minute load, in hundredths.
+function box_sample()
+  local core = cpu_ticks(proc_text("/proc/stat"), "cpu1")
+  local load = words(proc_text("/proc/loadavg"))[1]
+  return {total = core.total, busy = core.busy, steal = core.steal, load = load_centi(load)}
+end
+
+-- What core 1 did between two samples while a contestant pinned there took
+-- `cpu_ms` of CPU: `{ticks, steal, others, steal_pm, others_pm,
+-- load_before, load_after}`, the shares in thousandths of core 1's ticks.
+function box_health(before, after, cpu_ms)
+  local ticks = after.total - before.total
+  local steal = after.steal - before.steal
+  local ours = (cpu_ms * CLK_TCK + 500) // 1000
+  local others = after.busy - before.busy - ours
+  if others < 0 then others = 0 end
+  local held = others - HEALTH_GRACE_TICKS
+  if held < 0 then held = 0 end
+  local steal_pm = 0
+  local others_pm = 0
+  if ticks > 0 then
+    steal_pm = (steal * 1000 + ticks // 2) // ticks
+    others_pm = (held * 1000 + ticks // 2) // ticks
+  end
+  return {ticks = ticks, steal = steal, others = others, steal_pm = steal_pm, others_pm = others_pm, load_before = before.load, load_after = after.load}
+end
+
+-- Thousandths as a percent to the tenth: 23 is "2.3%".
+function permille_text(pm)
+  return (pm // 10) .. "." .. (pm % 10) .. "%"
+end
+
+-- Hundredths as the load average writes them: 204 is "2.04".
+function centi_text(c)
+  local frac = "" .. c % 100
+  if #frac < 2 then frac = "0" .. frac end
+  return (c // 100) .. "." .. frac
+end
+
+-- Milliseconds as seconds to the hundredth, for this file's own messages
+-- (the scripts have their `secs`).
+function secs_of(ms)
+  return centi_text((ms + 5) // 10) .. " s"
+end
+
+-- A run's health as a row gives it.
+function health_text(h)
+  return "steal " .. permille_text(h.steal_pm) .. ", others on core 1 " .. permille_text(h.others_pm) .. " (" .. h.others .. " of " .. h.ticks .. " ticks), load " .. centi_text(h.load_before) .. " to " .. centi_text(h.load_after)
+end
+
+-- The bounds a run's health is past, as a sentence, or "" for none.
+function health_breaches(h)
+  local out = {}
+  if h.steal_pm > HEALTH_STEAL_PM then push(out, "steal " .. permille_text(h.steal_pm) .. " is over " .. permille_text(HEALTH_STEAL_PM)) end
+  if h.others_pm > HEALTH_OTHERS_PM then push(out, "others on core 1 " .. permille_text(h.others_pm) .. " is over " .. permille_text(HEALTH_OTHERS_PM)) end
+  local load = h.load_before
+  if h.load_after > load then load = h.load_after end
+  if load > HEALTH_LOAD_CENTI then push(out, "load " .. centi_text(load) .. " is over " .. centi_text(HEALTH_LOAD_CENTI)) end
+  return join(out, "; ")
+end
+
 -- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
--- cpu_ms, rss_kb}`. `taskset -c 1` sets the affinity before the program
+-- cpu_ms, rss_kb, health}`. `taskset -c 1` sets the affinity before the program
 -- starts, and every thread it starts inherits it, so node's compiler and
 -- collector threads share the program's one core, as everything in our
 -- executable already does. `ms` is the wall time from outside, start to
@@ -97,15 +236,25 @@ const WANT_PINNED = "x86: taskset pins a timed contestant to core 1, and /usr/bi
 -- thread of it are in it; the two wrappers add about 3 ms of CPU and 7 ms of
 -- wall, measured 2026-11-28). `rss_kb` is the program's peak resident set in
 -- KiB, /usr/bin/time's `%M` (its rusage's ru_maxrss), written to a file of
--- its own so it never mixes with the program's output. `opts` are
--- `timeout_ms`, `whole` and `want` (the contestant's own, kept in the log
--- beside the pin's); every run is niced to 19.
+-- its own so it never mixes with the program's output. `health` is the
+-- box's over the run (`box_health`, above). `opts` are `timeout_ms`,
+-- `whole` and `want` (the contestant's own, kept in the log beside the
+-- pin's), and `guard`: true for a timing, which stops on a run past the
+-- health bounds, naming them; every run is niced to 19.
 function pinned_run(argv, opts)
   local file = executables_dir() .. "/pinned.time"
   if exists(file) then remove(file) end
   local full = {"taskset", "-c", "1", "/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
   for a in argv do push(full, a) end
+  local before = box_sample()
   local r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19})
+  local health = box_health(before, box_sample(), r.cpu_ms)
+  if get(opts, "guard", false) then
+    -- One line a guarded run, which x86/ladder.shale's rung 3 reads back.
+    print("box: " .. basename(argv[1]) .. ": " .. health_text(health))
+    local past = health_breaches(health)
+    if past ~= "" then fail("x86/executables.shale: a timed run of " .. join(argv, " ") .. " is refused, the box was not quiet: " .. past .. " (" .. health_text(health) .. "; " .. secs_of(r.ms) .. " wall, " .. secs_of(r.cpu_ms) .. " CPU)") end
+  end
   local rss = -1
   if exists(file) then
     local ls = lines(trim(read(file)))
@@ -113,7 +262,7 @@ function pinned_run(argv, opts)
     if m ~= nil then rss = tonumber(m.group) end
   end
   if r.ended == "exit" and r.code == 0 and rss < 0 then fail("x86/executables.shale: /usr/bin/time wrote no peak memory for " .. join(argv, " ")) end
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss}
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = rss, health = health}
 end
 
 -- A run's CPU time and peak memory as the races print them beside its wall
