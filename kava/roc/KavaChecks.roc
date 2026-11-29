@@ -28,6 +28,8 @@ KavaChecks :: [].{
 		shape : [Typed(KavaTypes.Shape, Str), Untyped],
 		hold : [Shared, Owned, Lent, InOut],
 		line : U64,
+		# The token of its name (of its pattern's first, for a pattern).
+		index : U64,
 	}
 
 	## A checked build's hand-over of `name` at `line`, written in place of

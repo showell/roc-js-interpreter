@@ -70,7 +70,7 @@ KavaProgram :: [].{
 			KavaRules.enforced_only(reader)?
 			KavaTyping.found_in(reader, judged.tree)?
 		} else {
-			{ traps: [], declared_fields: [] }
+			KavaTyping.nothing_proved
 		}
 		Ok({
 			reader: reader,
@@ -79,5 +79,102 @@ KavaProgram :: [].{
 			typing: typing,
 			traps: typing.traps.map(|trap| KavaFacts.trap_messages(reader, trap)),
 		})
+	}
+
+	## What the type rules hand on for a small program (kava/README.md's
+	## "What the type rules hand on"), nothing when it is refused.
+	proved_of : Str -> KavaTyping.Proved
+	proved_of = |text| match KavaProgram.read({
+		file: "proved.kava",
+		text,
+		claims: Checked,
+		additions: EnforcedOnly,
+	}) {
+		Ok(program) => program.typing
+		Err(_) => KavaTyping.nothing_proved
+	}
+
+	## Typed functions, an untyped one, and a call of each, the places the
+	## expects below name by line and column.
+	proved_program : Str
+	proved_program = Str.join_with(
+		[
+			"function sum(n: i32): i32 {",
+			"  let total = 0;",
+			"  for (let i: i32 = 0; i < n; i++) {",
+			"    total += i;",
+			"  }",
+			"  return total;",
+			"}",
+			"function size(s: string): i64 {",
+			"  return s.length + 1;",
+			"}",
+			"function show(v) {",
+			"  return v;",
+			"}",
+			"console.log(sum(4), size(\"ab\"), show(1));",
+		],
+		"\n",
+	)
+
+	## An untyped local has the type its values agree on: `total`, given 0
+	## and `total += i` with `i` an i32, is an i32, as is its `+=`.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		agreed = proved.bindings.get({ line: 2, column: 7 }) == Ok(Whole32)
+		added = proved.expressions.get({ node: Binary, at: { line: 4, column: 5 } }) == Ok(Whole32)
+		agreed and added
+	}
+
+	## Typed parameters and a loop's typed `let` by their names' places,
+	## and the loop's `i++` by its target's, as its bytecode places it.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		parameter = proved.bindings.get({ line: 1, column: 14 }) == Ok(Whole32)
+		text = proved.bindings.get({ line: 8, column: 15 }) == Ok(Text)
+		counter = proved.bindings.get({ line: 3, column: 12 }) == Ok(Whole32)
+		stepped = proved.expressions.get({ node: Step, at: { line: 3, column: 31 } }) == Ok(Whole32)
+		parameter and text and counter and stepped
+	}
+
+	## A literal takes its type from its context: `s.length + 1` is an i64,
+	## kept at the `+`; the literal itself has no place of its own.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		proved.expressions.get({ node: Binary, at: { line: 9, column: 19 } }) == Ok(Whole64)
+	}
+
+	## A string's `.length` is an i64, kept at its `.`.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		proved.expressions.get({ node: Member, at: { line: 9, column: 11 } }) == Ok(Whole64)
+	}
+
+	## A comparison of two i32s is a boolean; a call of a typed function has
+	## its result's type, one of an untyped function none.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		compared = proved.expressions.get({ node: Binary, at: { line: 3, column: 26 } }) == Ok(Boolean)
+		called = proved.expressions.get({ node: Call, at: { line: 14, column: 16 } }) == Ok(Whole32)
+		untyped = proved.expressions.get({ node: Call, at: { line: 14, column: 37 } }).is_err()
+		compared and called and untyped
+	}
+
+	## Every function has a signature, an untyped one's types `Unknown`.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_program)
+		shown = proved.signatures.values().find_first(|signature| signature.name == "show")
+		summed = proved.signatures.values().find_first(|signature| signature.name == "sum")
+		untyped = {
+			name: "show",
+			parameters: [{ name: "v", proof: Unknown }],
+			result: Unknown,
+		}
+		typed = {
+			name: "sum",
+			parameters: [{ name: "n", proof: Proved(Whole32) }],
+			result: Proved(Whole32),
+		}
+		shown == Ok(untyped) and summed == Ok(typed) and proved.signatures.len() == 3
 	}
 }

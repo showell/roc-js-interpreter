@@ -720,6 +720,7 @@ KavaReader :: [].{
 					shape: Untyped,
 					hold: Shared,
 					line: current.line,
+					index: reader.at,
 				}
 				bound = KavaState.with_use(
 					reader,
@@ -1478,7 +1479,20 @@ KavaReader :: [].{
 					Untyped => Untyped
 				},
 			}
-			{ ..reader, signatures: reader.signatures.append(signature) }
+			var $typed = reader.typed_parameters
+			for parameter in met.parameters {
+				match (parameter.name, parameter.shape) {
+					(Named(_), Typed(shape, _)) => {
+						$typed = $typed.append({ index: parameter.index, shape })
+					}
+					_ => {}
+				}
+			}
+			{
+				..reader,
+				signatures: reader.signatures.append(signature),
+				typed_parameters: $typed,
+			}
 		}
 	}
 
@@ -1551,6 +1565,7 @@ KavaReader :: [].{
 				)
 			}
 			line = KavaState.token($reader).line
+			name_index = $reader.at
 			$reader = KavaReader.binding($reader)?
 			shape = if KavaState.is_punct($reader, ":") {
 				typed = KavaReader.annotation($reader, name != Patterned)?
@@ -1566,6 +1581,7 @@ KavaReader :: [].{
 				shape: shape,
 				hold: hold,
 				line: line,
+				index: name_index,
 			})
 		}
 		Ok({ reader: KavaState.expect_punct($reader, ")")?, parsed: $parameters })

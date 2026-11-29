@@ -125,6 +125,9 @@ KavaState :: [].{
 			},
 		),
 		signatures : List(KavaState.TypedFunction),
+		# Each typed parameter, by its name's token, for what the typing pass
+		# hands on (`KavaTyping.Proved`'s bindings).
+		typed_parameters : List({ index : U64, shape : KavaTypes.Shape }),
 		# Each class's declared field, `balance: number = 0;`: its class, its
 		# name's token, its type, and its initializer's tokens (none when
 		# `first` is `past`). Its name and value are cut from the tree alone
@@ -239,6 +242,7 @@ KavaState :: [].{
 		drafted: [],
 		typed_names: [],
 		signatures: [],
+		typed_parameters: [],
 		typed_fields: [],
 		tree_cuts: [],
 		aliases: [],
