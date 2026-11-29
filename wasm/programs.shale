@@ -26,7 +26,10 @@ const WHO = "wasm/programs.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
 const WASMTIME = "wasmtime:bin/wasmtime"
-const RACES = {{name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = 2}}
+const RACES = {
+  {name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = 2},
+  {name = "rocco", path = "x86/rocco/rocco.js", rounds = 2},
+}
 
 -- A race's program with its `const ROUNDS` line set to `rounds`, written
 -- under `dir`; its path.
@@ -126,7 +129,7 @@ function main()
     if why ~= nil then push(wrong, race.path .. " at " .. race.rounds .. " rounds: " .. why) end
   end
   if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #refused + #RACES) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. #held .. " programs printed under node and under wasmtime what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " race at a few rounds printed node's lines under both")
+  print("wasm/programs: " .. #held .. " programs printed under node and under wasmtime what node prints running them, " .. #refused .. " came to their refusals, and " .. #RACES .. " races at a few rounds printed node's lines under both")
 end
 
 main()

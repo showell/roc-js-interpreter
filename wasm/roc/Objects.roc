@@ -33,9 +33,10 @@
 ## **A shape is a text** (`shape_with`, `fields_of`), so a kind holding one
 ## compares by `==` as every kind does: `pool:a,n:n,ok:b,name:t,at:{x:n}`,
 ## each key then what it holds (`n` a number, `b` a boolean, `t` a string,
-## `a` an array of numbers, an object's own shape in braces). Only this
-## module writes and reads it; a key is a name, so it holds none of `:`,
-## `,` and the braces.
+## an array's items' mark in brackets, `[n]` for numbers, an object's own
+## shape in braces). A mark of a field is Arrays.roc's mark of an item too.
+## Only this module writes and reads it; a key is a name, so it holds none
+## of `:`, `,`, the brackets and the braces.
 import Arrays
 import Strings
 import Wasm
@@ -47,9 +48,19 @@ Objects :: [].{
 		Number,
 		Boolean,
 		Text,
-		Array,
+		# An array, by its items' mark (wasm/roc/Arrays.roc).
+		Array(Str),
 		Object(Str),
 	]
+
+	## A field's mark in a shape's text: `n`, `b`, `t`, `[items]` or
+	## `{shape}`.
+	mark_of : Objects.Field -> Str
+	mark_of = |field| field_text(field)
+
+	## The field a mark spells, `mark_of`'s inverse.
+	field_of_mark : Str -> Objects.Field
+	field_of_mark = |mark| mark_field(mark.to_utf8())
 
 	## A field of a shape, by its key.
 	Keyed : { key : Str, field : Objects.Field }
@@ -259,8 +270,8 @@ is_name_byte = |byte| is_name_start(byte) or (byte >= '0' and byte <= '9')
 ## How a byte of a shape's text moves the depth of the braces.
 depth_change : U8 -> I64
 depth_change = |byte| match byte {
-	'{' => 1
-	'}' => -1
+	'{' | '[' => 1
+	'}' | ']' => -1
 	_ => 0
 }
 
@@ -270,7 +281,7 @@ field_text = |field| match field {
 	Number => "n"
 	Boolean => "b"
 	Text => "t"
-	Array => "a"
+	Array(items) => "[${items}]"
 	Object(inner) => "{${inner}}"
 }
 
@@ -284,18 +295,20 @@ keyed_of = |bytes| {
 		}
 	}
 	key = Str.from_utf8(bytes.take_first($colon)) ?? crash "Objects.keyed_of: a key is a name"
-	mark = bytes.drop_first($colon + 1)
-	field = match mark.first() {
+	{ key, field: mark_field(bytes.drop_first($colon + 1)) }
+}
+
+## The field a mark's bytes spell.
+mark_field : List(U8) -> Objects.Field
+mark_field = |mark| {
+	inner = Str.from_utf8(mark.drop_first(1).drop_last(1)) ?? crash "Objects.mark_field: a shape is names and marks"
+	match mark.first() {
 		Ok('n') => Number
 		Ok('b') => Boolean
 		Ok('t') => Text
-		Ok('a') => Array
-		_ => {
-			inner = mark.drop_first(1).drop_last(1)
-			Object(Str.from_utf8(inner) ?? crash "Objects.keyed_of: a shape is names and marks")
-		}
+		Ok('[') => Array(inner)
+		_ => Object(inner)
 	}
-	{ key, field }
 }
 
 ## Whether an object of `count` keys has its entries full, so the next key
@@ -327,10 +340,8 @@ entries_code = 5
 object_asked : I64
 object_asked = 40 + 4 * 16
 
-## `false_bits`, Boxing's: the tag 0xFFF9 and the payload 2 (true's is
-## 3).
 false_bits : I64
-false_bits = Arrays.header_bits(0xFFF9) + 2
+false_bits = Arrays.false_bits
 
 ## A word of a record, whole.
 record_word : U64 -> Wasm.MemoryArgument
@@ -459,11 +470,17 @@ expect {
 
 # A key's entry is its place in the shape; a key not there is missing.
 expect {
-	shape = "a:n,b:{c:a,d:t},e:a"
+	shape = "a:n,b:{c:[n],d:t},e:[{x:n,y:[t]}]"
 	Objects.field_of(shape, "e") == Ok({
 		slot: 2,
-		field: Array,
+		field: Array("{x:n,y:[t]}"),
 	}) and Objects.field_of(shape, "c") == Err(Missing)
+}
+
+# A field's mark reads back as the field.
+expect {
+	fields = [Number, Boolean, Text, Array("n"), Array("[{a:t}]"), Object("p:[b]")]
+	fields.map(|field| Objects.field_of_mark(Objects.mark_of(field))) == fields
 }
 
 # The entries are full at 4 keys, then 8, 16 and so on.

@@ -8,6 +8,7 @@
 --   shale wasm/bench.shale tier=turbofan runs=9     # node --no-liftoff
 --   shale wasm/bench.shale tier=liftoff programs=fib-recursive
 --   shale wasm/bench.shale programs=fourteen rounds=21000 runs=3 warmups=1   # the fourteen race at full size
+--   shale wasm/bench.shale programs=rocco rounds=60000 runs=3 warmups=1      # the Rocco math race at full size
 --
 -- It builds js-to-wasm on the dev backend (the module's bytes are the same
 -- whichever backend built the compiler), compiles each of PROGRAMS to its
@@ -27,7 +28,9 @@
 -- written under the build mount, and the module and node both run the
 -- copy. Its own 21,000 rounds take node about 23 s a run, so a full-size
 -- timing names `rounds=21000` and few runs. Its output must hold PASS, as
--- well as be the JavaScript's.
+-- well as be the JavaScript's. **The Rocco math race**, x86/rocco/rocco.js,
+-- is sized by `rounds` the same way (its own 60,000 take about a minute);
+-- it prints a checksum, which bench.mjs holds to the JavaScript's.
 --
 -- The heavy lock is reached through the `repos` mount, the main checkout's
 -- x86/heavy_lock.shale: a library is `use`d beside its script or through a
@@ -46,7 +49,8 @@ const PROGRAMS = {
   {name = "fib_remainder_race", path = "wasm/race/fib_remainder_race.js"},
   {name = "fib-recursive", path = "wasm/tests/fib-recursive.js"},
   {name = "fib-remainder", path = "wasm/tests/fib-remainder.js"},
-  {name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = true},
+  {name = "fourteen", path = "x86/fourteen/fourteen.js", rounds = true, pass = true},
+  {name = "rocco", path = "x86/rocco/rocco.js", rounds = true},
 }
 const TIERS = {default = {}, turbofan = {"--no-liftoff"}, liftoff = {"--liftoff-only"}}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
@@ -88,7 +92,7 @@ function chosen()
     for p in PROGRAMS do
       if p.name == name then found = p end
     end
-    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive, fib-remainder and fourteen") end
+    if found == nil then fail(WHO .. ": no program `" .. name .. "`; PROGRAMS are fib_remainder_race, fib-recursive, fib-remainder, fourteen and rocco") end
     push(out, found)
   end
   return out
@@ -125,7 +129,7 @@ function main()
     local js_path = sized(p, dir, rounds)
     module_written(exe, js_path, path)
     local f = benched(TIERS[tier], path, js_path, runs, warmups)
-    if get(p, "rounds", false) and not contains(get(f, "output", ""), "PASS") then fail(WHO .. ": " .. p.name .. " printed no PASS: " .. get(f, "output", "")) end
+    if get(p, "pass", false) and not contains(get(f, "output", ""), "PASS") then fail(WHO .. ": " .. p.name .. " printed no PASS: " .. get(f, "output", "")) end
     said_tier = f.tier
     local name = p.name
     if get(p, "rounds", false) then name = p.name .. " (" .. rounds .. " rounds)" end

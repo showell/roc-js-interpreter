@@ -105,8 +105,8 @@ Kind : [
 	Number,
 	Text,
 	Boolean,
-	# An array of numbers (wasm/roc/Arrays.roc), a NaN-boxed `i64`.
-	Array,
+	# An array (wasm/roc/Arrays.roc), a NaN-boxed `i64`, by its items' mark.
+	Array(Str),
 	# An array's `push`, which a method lookup on it finds.
 	ArrayPush,
 	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
@@ -139,9 +139,14 @@ Holds : [
 	HoldsNumber,
 	HoldsText,
 	HoldsBoolean,
-	HoldsArray,
+	HoldsArray(Str),
 	HoldsObject(Str),
 ]
+
+## An empty array literal's items' mark, by its site (Arrays.pending_mark):
+## the kind of what a push or a store onto it puts in, gathered as the
+## signatures are.
+Hint : { site : Str, mark : Str }
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -205,6 +210,10 @@ Context : {
 	# The places of the declarations' `MakeClosure`s at the code's start.
 	declared : List(U64),
 	is_main : Bool,
+	# The code's index in the program.
+	index : U64,
+	# Each empty array literal's items, as far as they are known.
+	hints : List(Hint),
 	# Each string constant's address in memory.
 	constants : List({ text : Str, at : U64 }),
 	routines : U64,
@@ -248,18 +257,21 @@ mixed_said = |one, other| {
 		HoldsNumber => 0
 		HoldsText => 1
 		HoldsBoolean => 2
-		HoldsArray => 3
+		HoldsArray(_) => 3
 		_ => 4
 	}
 	said = |held| match held {
 		HoldsNumber => "a number"
 		HoldsText => "a string"
 		HoldsBoolean => "a boolean"
-		HoldsArray => "an array"
+		HoldsArray(_) => "an array"
 		_ => "an object"
 	}
 	if rank(one) == 4 and rank(other) == 4 {
 		return "a variable holding objects of two shapes"
+	}
+	if rank(one) == 3 and rank(other) == 3 {
+		return "a variable holding arrays of two kinds of items"
 	}
 	(first, second) = if rank(one) <= rank(other) {
 		(one, other)
@@ -276,7 +288,7 @@ holds_of = |kind| match kind {
 	Number => Holding(HoldsNumber)
 	Text => Holding(HoldsText)
 	Boolean => Holding(HoldsBoolean)
-	Array => Holding(HoldsArray)
+	Array(items) => Holding(HoldsArray(items))
 	Object(shape) => Holding(HoldsObject(shape))
 	_ => NotHeld
 }
@@ -286,7 +298,7 @@ holds_of = |kind| match kind {
 value_type : Kind -> Wasm.ValueType
 value_type = |kind| match kind {
 	Boolean => I32
-	Text | Array | Object(_) => I64
+	Text | Array(_) | Object(_) => I64
 	_ => F64
 }
 
@@ -294,7 +306,7 @@ value_type = |kind| match kind {
 value_code : Kind -> U8
 value_code = |kind| match kind {
 	Boolean => 1
-	Text | Array | Object(_) => 2
+	Text | Array(_) | Object(_) => 2
 	Undefined => 3
 	_ => 0
 }
@@ -322,12 +334,19 @@ program_module = |program| {
 	constants = Strings.constants(program_texts(program))
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
-	unknown = { constants: constants.places, routines, heap, top_constants: [] }
+	unknown = { constants: constants.places, routines, heap, top_constants: [], hints: [] }
 	top_constants = top_constants_of(program, unknown)
-	shared = { ..unknown, top_constants }
 	classless(program)?
-	signatures = signatures_of(program, shared)?
-	constant_globals = top_constants.keep_oks(
+	gathered = signatures_of(program, { ..unknown, top_constants })?
+	hints = settled_hints(program, gathered.hints)
+	signatures = gathered.signatures.map(
+		|each| {
+			parameters: each.parameters.map(|kind| resolved_kind(kind, hints)),
+			result: resolved_kind(each.result, hints),
+		},
+	)
+	shared = { ..unknown, top_constants: resolved_constants(top_constants, hints), hints }
+	constant_globals = shared.top_constants.keep_oks(
 		|each|
 			match each.read_as {
 				Global(_) => Ok({
@@ -503,6 +522,82 @@ Shared : {
 	routines : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
+	hints : List(Hint),
+}
+
+## A kind with every pending mark in it put as its hint's.
+resolved_kind : Kind, List(Hint) -> Kind
+resolved_kind = |kind, hints| match kind {
+	Array(items) => Array(Arrays.resolved(items, hints))
+	Object(shape) => Object(Arrays.resolved(shape, hints))
+	_ => kind
+}
+
+## The top-level constants with their kinds resolved.
+resolved_constants : List(TopConstant), List(Hint) -> List(TopConstant)
+resolved_constants = |constants, hints|
+	constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) })
+
+## The hints gathered, with an array of numbers for every empty literal no
+## push or store names, each mark resolved by the others: an array of
+## arrays' mark names its inner literal's site until then.
+settled_hints : Bytecode.Program, List(Hint) -> List(Hint)
+settled_hints = |program, found| {
+	var $hints = found
+	for index in 0..<program.codes.len() {
+		ops = item_at(program.codes, index).ops
+		for at in 0..<ops.len() {
+			match item_at(ops, at) {
+				MakeArray(0) => {
+					site = Arrays.pending_mark({ code: index, at })
+					if !$hints.any(|each| each.site == site) {
+						$hints = $hints.append({ site, mark: Arrays.numbers_mark })
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	for _ in 0..<($hints.len() + 1) {
+		now = $hints
+		$hints = now.map(|each| { ..each, mark: Arrays.resolved(each.mark, now) })
+	}
+	$hints
+}
+
+## The hints a code's pushes and stores onto an empty literal's array give,
+## added to those found: the mark of what is put in, the first that isn't
+## a number's winning, as a signature's kind does.
+found_hints : Context, { states : States, earlier : List(Hint) } -> List(Hint)
+found_hints = |context, { states, earlier }| {
+	var $found = earlier
+	for at in 0..<states.len() {
+		put = match (item_at(states, at), item_at(context.code.ops, at)) {
+			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 => state.kinds.take_last(3)
+			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
+			_ => []
+		}
+		match put {
+			[Array(items), _, given] if items.starts_with("?") =>
+				match field_of_kind(given) {
+					Ok(field) => {
+						mark = Objects.mark_of(field)
+						match $found.find_first(|each| each.site == items) {
+							Ok(had) if had.mark == Arrays.numbers_mark and mark != had.mark => {
+								$found = $found.drop_if(|each| each.site == items).append({ site: items, mark })
+							}
+							Ok(_) => {}
+							Err(_) => {
+								$found = $found.append({ site: items, mark })
+							}
+						}
+					}
+					Err(_) => {}
+				}
+			_ => {}
+		}
+	}
+	$found
 }
 
 ## A wasm global's first value, for a kind's type, before the program's own
@@ -712,6 +807,8 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		),
 		declared: declarations(code.ops).map(|each| each.place),
 		is_main,
+		index,
+		hints: shared.hints,
 		constants: shared.constants,
 		routines: shared.routines,
 		top_constants: shared.top_constants,
@@ -728,23 +825,28 @@ context_of = |program, { index, shared, signatures, gathering }| {
 ## no signature changes. A code that is refused in a pass, as one whose
 ## parameter is still taken for a number may be, adds nothing to it; the
 ## last lowering holds every call and return to the signatures, so a pass
-## bound that ends early never compiles a wrong one.
-signatures_of : Bytecode.Program, Shared -> Try(List(Signature), Str)
+## bound that ends early never compiles a wrong one. The hints of empty
+## array literals (`found_hints`) are gathered beside them, an array's kind
+## naming its literal's site while they are, so a kind stays the same from
+## pass to pass as its literal's items are found.
+signatures_of : Bytecode.Program, Shared -> Try({ signatures : List(Signature), hints : List(Hint) }, Str)
 signatures_of = |program, shared| {
 	first = program.codes.map(
 		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
 	)
 	var $signatures = first
-	for _ in 0..<(2 * program.codes.len() + 2) {
+	var $hints = []
+	for _ in 0..<(2 * program.codes.len() + 4) {
 		var $found = first.map(
 			|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen },
 		)
+		var $found_hints = []
 		for index in 0..<program.codes.len() {
 			made = context_of(
 				program,
 				{
 					index,
-					shared,
+					shared: { ..shared, hints: $hints },
 					signatures: $signatures,
 					gathering: True,
 				},
@@ -757,6 +859,7 @@ signatures_of = |program, shared| {
 								context,
 								{ index, states, earlier_finds: $found },
 							)?
+							$found_hints = found_hints(context, { states, earlier: $found_hints })
 						}
 						Err(_) => {}
 					}
@@ -769,12 +872,13 @@ signatures_of = |program, shared| {
 				result: seen_or_number(each.result),
 			},
 		)
-		if next == $signatures {
-			return Ok($signatures)
+		if next == $signatures and $found_hints == $hints {
+			return Ok({ signatures: $signatures, hints: $hints })
 		}
 		$signatures = next
+		$hints = $found_hints
 	}
-	Ok($signatures)
+	Ok({ signatures: $signatures, hints: $hints })
 }
 
 ## A kind found, or a number where none was.
@@ -887,7 +991,7 @@ code_lowered = |program, { index, shared, signatures, type_index }| {
 	var $locals = []
 	for slot in parameters..<code.frame_size {
 		local = match item_at(holds, slot) {
-			HoldsText | HoldsArray | HoldsObject(_) => I64
+			HoldsText | HoldsArray(_) | HoldsObject(_) => I64
 			HoldsBoolean => I32
 			_ => F64
 		}
@@ -1154,8 +1258,8 @@ successors = |context, { at, state }| {
 				Err("a jump before the code's start")
 			}
 		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
-			branch_successors(low, { instruction, at, count, state })
-		IterNext({ exit, .. }) => branch_successors(low, { instruction, at, count: exit, state })
+			branch_successors(context, low, { instruction, at, count, state })
+		IterNext({ exit, .. }) => branch_successors(context, low, { instruction, at, count: exit, state })
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -1170,15 +1274,16 @@ successors = |context, { at, state }| {
 
 ## A conditional jump's two ways: the place `count` past it, with the
 ## kinds the jump keeps, and the next place, with those that fall through.
-branch_successors : Low,
+branch_successors : Context,
+Low,
 {
 	instruction : Bytecode.Op,
 	at : U64,
 	count : U64,
 	state : State,
 } -> Try(List({ to : U64, state : State }), Str)
-branch_successors = |low, { instruction, at, count, state }| {
-	jumped = jump_lowered(low, instruction)?
+branch_successors = |context, low, { instruction, at, count, state }| {
+	jumped = jump_lowered(context, low, instruction)?
 	Ok([
 		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
 		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
@@ -1226,6 +1331,7 @@ body_instructions = |context, { states, items, layout }| {
 					run_start(state_at(states, at), { layout, out: $low.out })
 				}
 				jumped = jump_lowered(
+					context,
 					low,
 					item_at(context.code.ops, at),
 				).map_err(|why| { at, why })?
@@ -1280,7 +1386,7 @@ run_start = |state, { layout, out }| {
 ## Where a value of a kind rests between runs: in its local, or nowhere.
 resting : Kind -> Held
 resting = |kind| match kind {
-	Number | Text | Boolean | Array | Object(_) => InLocal
+	Number | Text | Boolean | Array(_) | Object(_) => InLocal
 	_ => Virtual
 }
 
@@ -1290,7 +1396,7 @@ kind_said = |kind| match kind {
 	Number => "a number"
 	Text => "a string"
 	Boolean => "a boolean"
-	Array => "an array"
+	Array(_) => "an array"
 	ArrayPush => "an array's `push`"
 	Object(_) => "an object"
 	Function(_) => "a function"
@@ -1307,7 +1413,7 @@ kind_said = |kind| match kind {
 depth_local : Low, { depth : U64, kind : Kind } -> U64
 depth_local = |low, { depth, kind }| match kind {
 	Boolean => low.frame + 3 + 2 * depth
-	Text | Array | Object(_) => low.texts + 1 + depth
+	Text | Array(_) | Object(_) => low.texts + 1 + depth
 	_ => low.frame + 2 + 2 * depth
 }
 
@@ -1480,7 +1586,7 @@ plain_read = |low, slot|
 		kind = match held_by(low, slot) {
 			HoldsText => Text
 			HoldsBoolean => Boolean
-			HoldsArray => Array
+			HoldsArray(items) => Array(items)
 			HoldsObject(shape) => Object(shape)
 			_ => Number
 		}
@@ -1591,7 +1697,7 @@ update_slot = |context, { low, slot, step }| {
 	match held_by(low, changed) {
 		HoldsText => return Err("`++` or `--` of a string")
 		HoldsBoolean => return Err("`++` or `--` of a boolean")
-		HoldsArray => return Err("`++` or `--` of an array")
+		HoldsArray(_) => return Err("`++` or `--` of an array")
 		HoldsObject(_) => return Err("`++` or `--` of an object")
 		_ => {}
 	}
@@ -1638,7 +1744,7 @@ slot_sum = |context, { low, slot }| {
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
 		(HoldsBoolean, _) => Err("`+=` to a boolean")
-		(HoldsArray, _) => Err("`+=` to an array")
+		(HoldsArray(_), _) => Err("`+=` to an array")
 		(HoldsObject(_), _) => Err("`+=` to an object")
 		(_, Text) => Err(mixed_slot)
 		(_, Number) => Ok(
@@ -1679,7 +1785,7 @@ test_instructions = |frame, { kind, falsy }| {
 		]
 		Boolean => []
 		# An array and an object are always truthy.
-		Array | Object(_) => [Drop, I32Const(1)]
+		Array(_) | Object(_) => [Drop, I32Const(1)]
 		other => return Err("a test of ${kind_said(other)}")
 	}
 	if falsy {
@@ -1848,7 +1954,7 @@ binary_lowered = |low, operator| {
 					[equal, I32Eqz]
 				}
 				# Two arrays or two objects are the same when they are one.
-				(Array, Array) | (Object(_), Object(_)) => if same {
+				(Array(_), Array(_)) | (Object(_), Object(_)) => if same {
 					[I64Eq]
 				} else {
 					[I64Ne]
@@ -1924,7 +2030,7 @@ template_part = |context, { low, piece }| {
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
 is_value : Kind -> Bool
 is_value = |kind| match kind {
-	Number | Text | Boolean | Array | Object(_) => True
+	Number | Text | Boolean | Array(_) | Object(_) => True
 	_ => False
 }
 
@@ -1964,12 +2070,12 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			}
 			Ok({ kind: Text, .. }) => Err("the property `${name}` of a string")
 			# An array's length word, a whole number, made a double.
-			Ok({ kind: Array, .. }) if name == "length" => {
+			Ok({ kind: Array(_), .. }) if name == "length" => {
 				taken = operands(low, 1)
 				code = [I32WrapI64, I64Load(Arrays.length_place), F64ConvertI64U]
 				Ok(push(taken.low, { kind: Number, instructions: code }))
 			}
-			Ok({ kind: Array, .. }) => Err("the property `${name}` of an array")
+			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
 			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
 			_ => Err("an object")
 		}
@@ -2035,10 +2141,10 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 				push(low, { kind: Log, instructions: [] }),
 			)
 			# The array stays under its method, the receiver of the call.
-			Ok({ kind: Array, .. }) if name == "push" => Ok(
+			Ok({ kind: Array(_), .. }) if name == "push" => Ok(
 				push(low, { kind: ArrayPush, instructions: [] }),
 			)
-			Ok({ kind: Array, .. }) => Err("the method `${name}` of an array")
+			Ok({ kind: Array(_), .. }) => Err("the method `${name}` of an array")
 			Ok({ kind: MathObject, .. }) =>
 				if Math.is_compiled(name) {
 					Ok(push(low, { kind: MathMethod(name), instructions: [] }))
@@ -2049,7 +2155,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 		}
 	CallMethod({ name, site }) =>
 		if name == "push" {
-			push_lowered(low, site.count)
+			push_lowered(context, { low, count: site.count })
 		} else if is_math_call(low, site.count) {
 			math_lowered(low, { name, count: site.count })
 		} else {
@@ -2082,7 +2188,7 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 			taken = operands(low, 1)
 			returned = taken.kinds.first() ?? Undefined
 			match returned {
-				Number | Text | Boolean | Array | Object(_) | Undefined =>
+				Number | Text | Boolean | Array(_) | Object(_) | Undefined =>
 					if context.gathering or returned == context.signature.result {
 						Ok({ ..taken.low, out: taken.low.out.append(Return) })
 					} else {
@@ -2109,39 +2215,16 @@ instruction_lowered = |context, { at, instruction, low }| match instruction {
 	SetProperty(key, _) => property_written(low, key)
 	UpdateProperty({ key, step }) => property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
-	MakeArray(count) => array_made(low, count)
+	MakeArray(count) => array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
-	GetIndex(_) => {
-		taken = operands(low, 2)
-		match taken.kinds {
-			[Array, Number] => {
-				item = Call(low.routines + Strings.routines_count + Arrays.item_routine)
-				Ok(push(taken.low, { kind: Number, instructions: [item] }))
-			}
-			[Array, other] => Err("an array's index that is ${kind_said(other)}")
-			[other, _] => Err("an index `[...]` of ${kind_said(other)}")
-			_ => crash "Lower.instruction_lowered: two operands"
-		}
-	}
-	SetIndex(_) => {
-		taken = operands(low, 3)
-		match taken.kinds {
-			[Array, Number, Number] => {
-				set = Call(low.routines + Strings.routines_count + Arrays.store_routine)
-				Ok(push(taken.low, { kind: Number, instructions: [set] }))
-			}
-			[Array, Number, other] => Err("an array's item that is ${kind_said(other)}")
-			[Array, other, _] => Err("an array's index that is ${kind_said(other)}")
-			[other, _, _] => Err("an index `[...]` of ${kind_said(other)}")
-			_ => crash "Lower.instruction_lowered: three operands"
-		}
-	}
+	GetIndex(_) => item_read(context, low)
+	SetIndex(_) => item_written(context, low)
 	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
 	# A `for ... of` walks an array as it is.
 	IterStart(_) =>
 		match low.stack_entries.last() {
-			Ok({ kind: Array, .. }) => Ok(low)
+			Ok({ kind: Array(_), .. }) => Ok(low)
 			Ok({ kind, .. }) => Err("a `for ... of` of ${kind_said(kind)}")
 			Err(_) => crash "Lower.instruction_lowered: a value to walk"
 		}
@@ -2203,7 +2286,7 @@ call_declaration = |context, { low, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		match kind {
-			Number | Text | Boolean | Array | Object(_) => {}
+			Number | Text | Boolean | Array(_) | Object(_) => {}
 			other => return Err("an argument that is ${kind_said(other)}")
 		}
 	}
@@ -2216,40 +2299,158 @@ call_declaration = |context, { low, count }| {
 	Ok(push(rest, { kind: signature.result, instructions: [Call(code_function(callee_code))] }))
 }
 
-## An array literal of `count` numbers: the array made, each item's kind
-## kept and the item stored in its place, through the scratch `i64`.
-array_made : Low, U64 -> Try(Low, Str)
-array_made = |low, count| {
+## An array literal of `count` items of one kind: the array made, each
+## item stored in its place, through the scratch `i64`. An empty literal's
+## items are its hint's, or pending while there is none.
+array_made : Context, { low : Low, count : U64, at : U64 } -> Try(Low, Str)
+array_made = |context, { low, count, at }| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
 	base = size - count
 	routine = |number| Call(ready.routines + Strings.routines_count + number)
-	var $out = ready.out.concat([
+	items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
+	mark = match items.first() {
+		Err(_) => {
+			site = Arrays.pending_mark({ code: context.index, at })
+			# While the kinds are gathered the array's kind names its site, so
+			# it is the same from pass to pass; then it is its hint's.
+			if context.gathering {
+				site
+			} else {
+				match context.hints.find_first(|each| each.site == site) {
+					Ok(hint) => hint.mark
+					Err(_) => Arrays.numbers_mark
+				}
+			}
+		}
+		Ok(kind) => {
+			marks = items.map_try(
+				|each|
+					match field_of_kind(each) {
+						Ok(field) => Ok(Objects.mark_of(field))
+						Err(_) => Err("an array of ${kind_said(each)}")
+					},
+			)?
+			# While the kinds are gathered, an empty literal among the items
+			# takes the others' mark.
+			chosen = marks.find_first(|each| !Arrays.is_pending(each)) ?? (marks.first() ?? Arrays.numbers_mark)
+			for i in 0..<marks.len() {
+				each_mark = item_at(marks, i)
+				pending = context.gathering and (Arrays.is_pending(each_mark) or Arrays.is_pending(chosen))
+				if each_mark != chosen and !pending {
+					other = item_at(items, i)
+					return Err("an array literal of ${kind_said(kind)} and ${kind_said(other)}")
+				}
+			}
+			chosen
+		}
+	}
+	made = ready.out.concat([
 		I32Const(count.to_i32_wrap()),
 		routine(Arrays.new_routine),
 		LocalSet(ready.texts),
 	])
+	var $out = if count > 0 and mark != Arrays.numbers_mark {
+		made.concat(Arrays.values_kind_instructions(ready.texts))
+	} else {
+		made
+	}
 	for i in 0..<count {
-		entry = item_at(ready.stack_entries, base + i)
-		if entry.kind != Number {
-			return Err("an array of ${kind_said(entry.kind)}")
-		}
-		item = read_instructions(ready, base + i)
-		record = [LocalGet(ready.texts), I32WrapI64]
-		$out = $out
-			.concat(record)
-			.concat(item)
-			.append(routine(Arrays.kind_kept_routine))
-			.concat(record)
-			.concat(item)
-			.append(F64Store({ align: 3, offset: 24 + 8 * i }))
+		$out = $out.concat(
+			Arrays.literal_item_instructions({
+				array: ready.texts,
+				index: i,
+				mark,
+				item: read_instructions(ready, base + i),
+				kind_kept: ready.routines + Strings.routines_count + Arrays.kind_kept_routine,
+			}),
+		)
 	}
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
 		out: $out,
 	}
-	Ok(push(rest, { kind: Array, instructions: [LocalGet(ready.texts)] }))
+	Ok(push(rest, { kind: Array(mark), instructions: [LocalGet(ready.texts)] }))
+}
+
+## The kind of an array's items, by their mark, or the refusal of items no
+## push or store has named yet.
+item_kind : Context, Str -> Try(Kind, Str)
+item_kind = |context, items| {
+	mark = Arrays.resolved(items, context.hints)
+	if mark.starts_with("?") {
+		Err("an item of an array nothing is put in")
+	} else {
+		Ok(kind_of_field(Objects.field_of_mark(mark)))
+	}
+}
+
+## Whether a value of `given` may be put in an array of `items`: its mark is
+## theirs, or, while the kinds are gathered, one of them is still pending.
+item_fits : Context, { items : Str, given : Kind } -> Try({}, Str)
+item_fits = |context, { items, given }| {
+	field = field_of_kind(given).map_err(|_| "an array's item that is ${kind_said(given)}")?
+	mark = Objects.mark_of(field)
+	if mark == items or (context.gathering and (Arrays.is_pending(items) or Arrays.is_pending(mark))) {
+		Ok({})
+	} else {
+		match item_kind(context, items) {
+			Ok(kind) if kind_said(kind) == kind_said(given) =>
+				Err("an array of ${items_said(kind)} given one of another shape")
+			Ok(kind) => Err("an array of ${items_said(kind)} given ${kind_said(given)}")
+			Err(why) => Err(why)
+		}
+	}
+}
+
+## What an array of items of a kind holds, for a refusal.
+items_said : Kind -> Str
+items_said = |kind| match kind {
+	Number => "numbers"
+	Text => "strings"
+	Boolean => "booleans"
+	Array(_) => "arrays"
+	_ => "objects"
+}
+
+## The routine of an array's `number` for its items' mark, by function
+## index.
+array_routine : Low, U64 -> Wasm.Instruction
+array_routine = |low, number| Call(low.routines + Strings.routines_count + number)
+
+## `a[i]` of the array and index on top: the item as its kind's wasm value.
+item_read : Context, Low -> Try(Low, Str)
+item_read = |context, low| {
+	taken = operands(low, 2)
+	match taken.kinds {
+		[Array(items), Number] => {
+			kind = item_kind(context, items)?
+			code = [array_routine(low, Arrays.item_routine_of(items))].concat(Arrays.unboxed_instructions(items))
+			Ok(push(taken.low, { kind, instructions: code }))
+		}
+		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
+		[other, _] => Err("an index `[...]` of ${kind_said(other)}")
+		_ => crash "Lower.item_read: two operands"
+	}
+}
+
+## `a[i] = x` of the array, index and value on top: `x` stored, and left.
+item_written : Context, Low -> Try(Low, Str)
+item_written = |context, low| {
+	taken = operands(low, 3)
+	match taken.kinds {
+		[Array(items), Number, given] => {
+			item_fits(context, { items, given })?
+			code = Arrays.boxed_instructions(items)
+				.append(array_routine(low, Arrays.store_routine_of(items)))
+				.concat(Arrays.unboxed_instructions(items))
+			Ok(push(taken.low, { kind: given, instructions: code }))
+		}
+		[Array(_), other, _] => Err("an array's index that is ${kind_said(other)}")
+		[other, _, _] => Err("an index `[...]` of ${kind_said(other)}")
+		_ => crash "Lower.item_written: three operands"
+	}
 }
 
 ## Whether the method a call of `count` arguments calls is one of Math's.
@@ -2280,19 +2481,19 @@ math_lowered = |low, { name, count }| {
 	Ok(push(rest, { kind: Number, instructions: code }))
 }
 
-## An array's `push` of one number: its new length.
-push_lowered : Low, U64 -> Try(Low, Str)
-push_lowered = |low, count| {
+## An array's `push` of one item of its items' kind: its new length.
+push_lowered : Context, { low : Low, count : U64 } -> Try(Low, Str)
+push_lowered = |context, { low, count }| {
 	if count != 1 {
 		return Err("a `push` of ${count.to_str()} items")
 	}
 	taken = operands(low, 3)
 	match taken.kinds {
-		[Array, ArrayPush, Number] => {
-			push_call = Call(low.routines + Strings.routines_count + Arrays.push_routine)
-			Ok(push(taken.low, { kind: Number, instructions: [push_call] }))
+		[Array(items), ArrayPush, given] => {
+			item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
+			code = Arrays.boxed_instructions(items).append(array_routine(low, Arrays.push_routine_of(items)))
+			Ok(push(taken.low, { kind: Number, instructions: code }))
 		}
-		[Array, ArrayPush, other] => Err("a `push` of ${kind_said(other)}")
 		_ => Err("the method `push` of a value but an array")
 	}
 }
@@ -2312,7 +2513,7 @@ field_of_kind = |kind| match kind {
 	Number => Ok(Number)
 	Boolean => Ok(Boolean)
 	Text => Ok(Text)
-	Array => Ok(Array)
+	Array(items) => Ok(Array(items))
 	Object(shape) => Ok(Object(shape))
 	other => Err("an object's field holding ${kind_said(other)}")
 }
@@ -2323,7 +2524,7 @@ kind_of_field = |field| match field {
 	Number => Number
 	Boolean => Boolean
 	Text => Text
-	Array => Array
+	Array(items) => Array(items)
 	Object(shape) => Object(shape)
 }
 
@@ -2530,7 +2731,8 @@ log_values = |{ low, name, count }| {
 ## A conditional jump's test: the `i32` that is nonzero when it is taken,
 ## with every value set into its local first, and the kinds left on each
 ## way. A `Skip*` keeps its value on the way it jumps.
-jump_lowered : Low,
+jump_lowered : Context,
+Low,
 Bytecode.Op -> Try(
 	{
 		low : Low,
@@ -2539,7 +2741,7 @@ Bytecode.Op -> Try(
 	},
 	Str,
 )
-jump_lowered = |low, instruction| {
+jump_lowered = |context, low, instruction| {
 	ready = spill(low)
 	kinds = ready.stack_entries.map(|entry| entry.kind)
 	size = kinds.len()
@@ -2586,11 +2788,13 @@ jump_lowered = |low, instruction| {
 		# is set into the local of the depth it takes and the place moved on.
 		IterNext({ slot, .. }) => {
 			place = slot + 1
-			if held_by(ready, slot) != HoldsArray or held_by(ready, place) != HoldsNumber {
-				return Err("a `for ... of` of a value but an array")
+			items = match (held_by(ready, slot), held_by(ready, place)) {
+				(HoldsArray(found), HoldsNumber) => found
+				_ => return Err("a `for ... of` of a value but an array")
 			}
+			kind = item_kind(context, items)?
 			past = depth_local(ready, { depth: size, kind: Boolean })
-			item = depth_local(ready, { depth: size, kind: Number })
+			item = depth_local(ready, { depth: size, kind })
 			step = [
 				LocalGet(place),
 				LocalGet(slot),
@@ -2609,16 +2813,18 @@ jump_lowered = |low, instruction| {
 				I32Const(3),
 				I32Shl,
 				I32Add,
-				F64Load(Arrays.item_place),
-				LocalSet(item),
-				LocalGet(place),
-				F64Const(1.0),
-				F64Add,
-				LocalSet(place),
-				End,
-				LocalGet(past),
 			]
-			(step, kinds, kinds.append(Number))
+				.concat(Arrays.item_load_instructions(items))
+				.concat([
+					LocalSet(item),
+					LocalGet(place),
+					F64Const(1.0),
+					F64Add,
+					LocalSet(place),
+					End,
+					LocalGet(past),
+				])
+			(step, kinds, kinds.append(kind))
 		}
 		_ => crash "Lower.jump_lowered: a conditional jump"
 	}
@@ -2679,14 +2885,14 @@ expect {
 	Lower.refusal_text(src) == "compiled"
 }
 
-# A program has the runtime's 26 routines after its codes (the strings'
-# 8, the arrays' 5, the objects' 2 and the printing's 11), a memory
+# A program has the runtime's 29 routines after its codes (the strings'
+# 8, the arrays' 8, the objects' 2 and the printing's 11), a memory
 # exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 27 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 # An object literal compiles, its fields read, written and stepped, and so
@@ -2769,10 +2975,28 @@ expect {
 	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
 }
 
-# A string in an array literal is refused.
+# A number and a string in one array literal are refused.
 expect {
 	said = Lower.refusal_text("const a = [1, \"b\"]; console.log(a.length);")
-	said.starts_with("refused: an array of a string (code 0, ")
+	said.starts_with("refused: an array literal of a number and a string (code 0, ")
+}
+
+# An empty array's items are what its pushes put in: objects of one shape
+# made in a function, read back through a parameter as that shape.
+expect {
+	src = [
+		"function p(x) { return { x: x, y: [x] }; }",
+		"function sum(ps) { let s = 0; for (const q of ps) s = s + q.x + q.y[0]; return s; }",
+		"const ps = []; for (let i = 0; i < 3; i++) ps.push(p(i));",
+		"ps[1] = p(5); console.log(sum(ps), ps[1].x);",
+	]
+	Lower.refusal_text(Str.join_with(src, " ")) == "compiled"
+}
+
+# An object pushed onto an array of numbers is refused at the push.
+expect {
+	said = Lower.refusal_text("const a = [1]; a.push({ x: 1 }); console.log(a.length);")
+	said.starts_with("refused: a `push`: an array of numbers given an object (code 0, ")
 }
 
 # A boolean compiles held in a variable, passed, returned and printed.
@@ -2794,7 +3018,7 @@ expect {
 
 # The module for `console.log(-0)`: WASI's one import, main as function 1,
 # its body the constant, its negation set into depth 2's local and read
-# back for the runtime's print_number, function 2 + 15 + 1; one memory, and the
+# back for the runtime's print_number, function 2 + 18 + 1; one memory, and the
 # runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -2804,7 +3028,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(18),
+		Call(21),
 		Return,
 	]
 	held = {
