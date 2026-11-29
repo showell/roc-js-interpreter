@@ -1,0 +1,27 @@
+// A vector routine written out step by step: one function, a long body of
+// typed statements of one kind (kava/compile_scaling.shale writes the
+// `//@ repeat` block n times).
+//
+// **IT STRESSES** the walks over one function's statements: the ownership
+// rules' paths through a block (each statement's flow joined to the next),
+// the type rules' scope of locals (KavaTyping's `bindings`, looked up by
+// name at each use), and checked mode's edits, one a typed `const`. A walk
+// that, at each statement, looks back over every statement before it (a
+// scope searched as a flat list, a block's paths copied whole) is quadratic
+// in the body's length.
+//
+//@ n 4
+//@ bound 2.15
+function blend(scale: number, limit: number, weight: number): number {
+  let total: number = 0;
+//@ repeat
+  const step_K: number = weight * scale + total;
+  total = total + step_K * 0.5;
+  if (total > limit) {
+    total = total - limit;
+  }
+//@ end
+  return total;
+}
+
+console.log(blend(1.5, 1000, 2.25));

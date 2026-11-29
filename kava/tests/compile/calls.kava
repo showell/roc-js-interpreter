@@ -1,0 +1,32 @@
+// A pipeline of typed stages, each calling the one before it and the first
+// (a chain), and a driver that calls every stage (a fan)
+// (kava/compile_scaling.shale writes each `//@ repeat` block n times).
+//
+// **IT STRESSES** the call graph: each call of a declared function is held
+// to its signature (the type rules' parameters and result, the ownership
+// rules' holds at each argument), so every call looks its callee up. A
+// lookup that scans every function (KavaTyping's `facts.signatures`, the
+// ownership rules' `facts.parameters`) at each call, or that walks a
+// callee's body again at each call, is quadratic in the calls.
+//
+//@ n 4
+//@ bound 2.15
+function stage_0(x: i32): i32 {
+  return x % 7;
+}
+
+//@ repeat
+function stage_K(x: i32): i32 {
+  return stage_J(x) + stage_0(x);
+}
+
+//@ end
+function driver(x: i32): i32 {
+  let total: i32 = 0;
+//@ repeat
+  total = total % 1000 + stage_K(x);
+//@ end
+  return total;
+}
+
+console.log(driver(3));

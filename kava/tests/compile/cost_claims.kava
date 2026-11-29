@@ -1,0 +1,32 @@
+// A module of counting functions, each claiming O(n) with its size
+// generator beside it (kava/compile_scaling.shale writes the `//@ repeat`
+// block n times).
+//
+// **IT STRESSES** the cost claims: the reader's claims and frames
+// (KavaReader's `cost_claims`, closed at each function's end), the static
+// rules' match of each claim to its generator (KavaRules' `reader.sizes`),
+// the static cost check's walk of each claimed function's loops
+// (KavaCostCheck.roc), and the typed loop inside each. A rule that matches
+// each claim by scanning every generator, or every token for a claim's
+// line, or that walks the whole program again for each claimed function,
+// is quadratic in the claims.
+//
+//@ n 2
+//@ bound 2.15
+//@ repeat
+function count_K(xs: i32[]): i32 cost O(n) where n = xs.length {
+  let hits: i32 = 0;
+  for (const x of xs) {
+    if (x > 3) hits = hits + 1;
+  }
+  return hits;
+}
+
+size count_K(n) {
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push(i % 7);
+  return [xs];
+}
+
+//@ end
+console.log(count_N([1, 5, 9]));

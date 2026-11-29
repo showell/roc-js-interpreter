@@ -1,0 +1,28 @@
+// A tally kept in a chain of untyped locals, each taking its value from the
+// one before it, assigned in reverse order (kava/compile_scaling.shale
+// writes the first `//@ repeat` block n times and the `//@ repeat reverse`
+// block from n down to 1).
+//
+// **IT STRESSES** the type rules' untyped locals: each local's type is the
+// one its values agree on, found by walking the program to a fixed point
+// (KavaTyping's `settled_entries`), and `v_K`'s value is `v_J + 1`, so its
+// type waits on `v_J`'s. With the assignments written last first, a walk in
+// program order that learns one local's type each time round would take n
+// walks of the whole function, quadratic (and past `settled_entries`'
+// limit of 40 walks, a refusal); so would a table of the locals' types
+// searched as a flat list at each read.
+//
+//@ n 16
+//@ bound 2.15
+function tally(seed: i32): i32 {
+  const v_0: i32 = seed;
+//@ repeat
+  let v_K = seed;
+//@ end
+//@ repeat reverse
+  v_K = v_J + 1;
+//@ end
+  return v_N;
+}
+
+console.log(tally(5));
