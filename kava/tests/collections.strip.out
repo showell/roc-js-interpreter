@@ -1,0 +1,7 @@
+9.5 4 true 2 0.5-2-3-4
+[ 0, 2, 4, 6, 8 ]
+{ owner: 'ada', balance: 70 }
+105
+[ 'Ada Lovelace', 'Alan Turing' ]
+deposit gave 9007199254741096
+[exit 0]

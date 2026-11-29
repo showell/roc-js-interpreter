@@ -1,0 +1,6 @@
+// refused: `xs` is number[], and `show`'s parameters have no type, so untyped code could change it
+function show(v) {
+  v.push("x");
+}
+const xs: number[] = [1];
+show(xs);

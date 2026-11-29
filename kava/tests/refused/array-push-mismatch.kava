@@ -1,0 +1,3 @@
+// refused: `1` is a number, and the string[]'s item is string
+const xs: string[] = [];
+xs.push(1);

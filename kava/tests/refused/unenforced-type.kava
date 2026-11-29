@@ -1,3 +1,4 @@
-// refused: a type (`: number[]`) isn't enforced yet, so a program can't use it (line 2, column 7)
-let xs: number[] = [1];
-console.log(xs);
+// refused: a type (`: C`) isn't enforced yet, so a program can't use it (line 3, column 6)
+class C {}
+let c: C = new C();
+console.log(c);

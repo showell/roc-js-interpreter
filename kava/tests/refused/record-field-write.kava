@@ -1,0 +1,3 @@
+// refused: `"x"` is string, and `r.a` is number
+const r: { a: number } = { a: 1 };
+r.a = "x";

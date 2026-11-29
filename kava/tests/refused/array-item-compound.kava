@@ -1,0 +1,3 @@
+// refused: `xs[0]` is changed from its old value, an item of a number[], which may be `undefined`
+const xs: number[] = [1];
+xs[0] += 1;

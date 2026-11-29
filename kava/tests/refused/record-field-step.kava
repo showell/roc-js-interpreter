@@ -1,0 +1,3 @@
+// refused: `r.a` is stepped as a number, and it is string
+const r: { a: string } = { a: "x" };
+r.a++;

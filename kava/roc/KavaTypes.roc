@@ -28,7 +28,64 @@ KavaTypes :: [].{
 		Items(KavaTypes.Shape),
 		Record(List((Str, KavaTypes.Shape))),
 		Instance(Str),
-	]
+	].{
+
+		## Two types are one when they are spelled alike, a record's fields
+		## in any order.
+		is_eq : KavaTypes.Shape, KavaTypes.Shape -> Bool
+		is_eq = |one, other| KavaTypes.spelling(one) == KavaTypes.spelling(other)
+	}
+
+	## A type's spelling, a record's fields in the order of their names, so
+	## that two records of the same fields are spelled alike.
+	spelling : KavaTypes.Shape -> Str
+	spelling = |shape| match shape {
+		Number => "number"
+		Whole32 => "i32"
+		Whole64 => "i64"
+		Text => "string"
+		Boolean => "boolean"
+		Big => "bigint"
+		Items(inner) => "${KavaTypes.spelling(inner)}[]"
+		Record(fields) => {
+			spelled = fields.map(
+				|
+					(field_name, field),
+				| "${field_name}: ${KavaTypes.spelling(field)}",
+			)
+			"{ ${Str.join_with(KavaTypes.sorted_texts(spelled), ", ")} }"
+		}
+		Instance(class_name) => class_name
+	}
+
+	## The texts in the order of their bytes.
+	sorted_texts : List(Str) -> List(Str)
+	sorted_texts = |texts| {
+		is_before = |one, other| {
+			left = one.to_utf8()
+			right = other.to_utf8()
+			var $at = 0
+			var $order = Same
+			while $order == Same and ($at < left.len() or $at < right.len()) {
+				$order = match (left.get($at), right.get($at)) {
+					(Ok(left_byte), Ok(right_byte)) =>
+						if left_byte < right_byte {
+							Before
+						} else if left_byte > right_byte {
+							After
+						} else {
+							Same
+						}
+					(Err(_), Ok(_)) => Before
+					(Ok(_), Err(_)) => After
+					_ => Same
+				}
+				$at = $at + 1
+			}
+			$order
+		}
+		texts.sort_with(is_before)
+	}
 
 	## A type read from the tokens, and the index of the token after it.
 	Reading : { shape : KavaTypes.Shape, next : U64 }
@@ -157,17 +214,14 @@ KavaTypes :: [].{
 	}
 
 	## Whether the type is one the typing pass (KavaTyping) proves: a number,
-	## a string, a boolean or a bigint. Arrays, records and classes stay
-	## refused until their rules are built.
-	is_scalar : KavaTypes.Shape -> Bool
-	is_scalar = |shape| match shape {
-		Number => True
-		Whole32 => True
-		Whole64 => True
-		Text => True
-		Boolean => True
-		Big => True
-		_ => False
+	## a string, a boolean, a bigint, or an array or a record of such types.
+	## A class's stays refused until its rules are built.
+	is_proved : KavaTypes.Shape -> Bool
+	is_proved = |shape| match shape {
+		Items(inner) => KavaTypes.is_proved(inner)
+		Record(fields) => fields.all(|(_, field)| KavaTypes.is_proved(field))
+		Instance(_) => False
+		_ => True
 	}
 
 	## The JavaScript that is true when `subject` holds a value of the type,

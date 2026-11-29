@@ -1,4 +1,4 @@
-// refused: a type (`: { owner: string, balance: i64 }`) isn't enforced yet, so a program can't use it (line 5, column 26)
+// refused: `requires` isn't enforced yet, so a program can't use it (line 6, column 3)
 // Contracts that hold: requires, ensures with result and old(x), a loop's
 // invariant, a class's invariant, types, a ghost, own and lent. Strip mode
 // and a checked build print the same, since nothing here fails.

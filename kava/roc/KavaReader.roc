@@ -543,7 +543,7 @@ KavaReader :: [].{
 		read = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
 		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
-		drafted = if proved and reader.code == Ordinary and KavaTypes.is_scalar(read.shape) {
+		drafted = if proved and reader.code == Ordinary and KavaTypes.is_proved(read.shape) {
 			cut.drafted
 		} else {
 			cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })

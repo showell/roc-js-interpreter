@@ -1,0 +1,3 @@
+// refused: `"a"` is string, and this number[]'s item is number
+const xs: number[] = [1, "a"];
+console.log(xs);

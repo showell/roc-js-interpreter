@@ -1,0 +1,4 @@
+// refused: a pattern takes a { a: number }[] apart, and its untyped names could change the parts
+const rs: { a: number }[] = [{ a: 1 }];
+const [first] = rs;
+console.log(first);

@@ -38,6 +38,7 @@ const GAPS = {
 -- program whose typed integer arithmetic could overflow is refused, by why.
 const UNTRAPPED = {
   ["kava/tests/typed.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
+  ["kava/tests/collections.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
 }
 
 const board = {lines = {}, failed = 0}

@@ -1,0 +1,4 @@
+// refused: an item read of a { a: number }[] isn't proved yet
+const rs: { a: number }[] = [{ a: 1 }];
+const r = rs[0];
+console.log(r);

@@ -1,0 +1,6 @@
+// refused: `keep` is a method of a value with no known type, so untyped code could change it
+function f(o) {
+  const xs: number[] = [1];
+  o.keep(xs);
+}
+f({ keep: (v) => v });

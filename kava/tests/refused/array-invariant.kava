@@ -1,0 +1,4 @@
+// refused: `a` is i32[], and `b` is number[]
+const a: i32[] = [1];
+const b: number[] = a;
+console.log(b);

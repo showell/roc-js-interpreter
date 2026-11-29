@@ -1,0 +1,3 @@
+// refused: `copyWithin` on a number[] isn't among the methods the type rules know
+const xs: number[] = [1];
+xs.copyWithin(0, 1);

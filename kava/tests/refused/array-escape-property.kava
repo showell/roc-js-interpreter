@@ -1,0 +1,6 @@
+// refused: `o.items` is a property of a value with no known type, so untyped code could change it
+function f(o) {
+  const xs: number[] = [1];
+  o.items = xs;
+}
+f({});
