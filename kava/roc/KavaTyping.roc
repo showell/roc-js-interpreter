@@ -4640,34 +4640,16 @@ KavaTyping :: [].{
 	## isn't in the tree js-x86 compiles. (Its traps it compiles:
 	## kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc.)
 	compile_refusal : KavaTyping.Proved -> Try({}, Lexer.Fault)
-	compile_refusal = |found| {
-		uncompiled = |trap| match trap.kind {
-			Floored => "divFloor"
-			Wrapped => "wrapI32"
-			_ => ""
-		}
-		match found.traps.find_first(|trap| uncompiled(trap) != "") {
-			Ok(trap) => {
-				name = uncompiled(trap)
-				Err({
-					why: "`${name}` isn't compiled yet: js-x86's lowering has no way to write it",
-					line: trap.at.line,
-					column: trap.at.column,
-				})
-			}
-			Err(NotFound) =>
-				match found.declared_fields.first() {
-					Ok(at) => Err({
-						why: Str.concat(
-							"a class's declared field isn't compiled yet: ",
-							"its value isn't in the tree js-x86 compiles",
-						),
-						line: at.line,
-						column: at.column,
-					})
-					Err(ListWasEmpty) => Ok({})
-				}
-		}
+	compile_refusal = |found| match found.declared_fields.first() {
+		Ok(at) => Err({
+			why: Str.concat(
+				"a class's declared field isn't compiled yet: ",
+				"its value isn't in the tree js-x86 compiles",
+			),
+			line: at.line,
+			column: at.column,
+		})
+		Err(ListWasEmpty) => Ok({})
 	}
 
 	## A program with no declared field is one js-x86 compiles, traps and all.

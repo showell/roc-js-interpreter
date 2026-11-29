@@ -48,6 +48,7 @@ const CHECKED = {
   ["kava/tests/trap-times.kava"] = true,
   ["kava/tests/trap-whole.kava"] = true,
   ["kava/tests/typed.kava"] = true,
+  ["kava/tests/wraps.kava"] = true,
 }
 
 -- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
@@ -56,13 +57,11 @@ const CHECKED = {
 -- `this.balance += amount` waits behind it; nor is kava's `take`
 -- (kava/roc/KavaChecks.roc's take_method), which containers.kava calls; nor
 -- is an i32's `Math.abs` trap, which sits on a call (TypedLowering's
--- place_of names no call's place), absolute.kava's; nor are `wrapI32` and
--- `divFloor`, which wraps.kava calls.
+-- place_of names no call's place), absolute.kava's.
 const UNCOMPILED = {
   ["kava/tests/absolute.kava"] = "an integer's trap at line 6, column 18 isn't compiled yet",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
   ["kava/tests/containers.kava"] = "js-x86: kava: `take` isn't compiled yet",
-  ["kava/tests/wraps.kava"] = "isn't compiled yet: js-x86's lowering has no way to write it",
 }
 
 const board = {lines = {}, failed = 0}

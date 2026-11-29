@@ -823,9 +823,9 @@ lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
 lowered_trap = |{ trap, overflow, zero, before, after }| {
 	kind = match trap.kind {
 		Remainder | Compound("%=") => Remainder
-		Divided => Divided
+		Divided | Floored => Divided
 		Converted(_) => Converted
-		Kept => Kept
+		Kept | Wrapped => Kept
 		_ => Arithmetic
 	}
 	scalar = if trap.scalar == Whole32 {
