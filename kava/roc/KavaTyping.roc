@@ -124,7 +124,7 @@ KavaTyping :: [].{
 		# The `let`s and `const`s (a class's among them) of the statements
 		# being walked, in this function, whose declarations the walk hasn't
 		# met yet: a read of one runs before it, where JavaScript throws.
-		pending_declarations : List({ variable : KavaTyping.Variable, at : Ast.Where }),
+		pending_declarations : Dict(KavaTyping.Variable, Ast.Where),
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
@@ -588,7 +588,7 @@ KavaTyping :: [].{
 			declared: [],
 			expressions: Dict.empty(),
 			signatures: Dict.empty(),
-			pending_declarations: [],
+			pending_declarations: Dict.empty(),
 		}
 		KavaTyping.block(walk, tree)
 	}
@@ -1195,9 +1195,7 @@ KavaTyping :: [].{
 							Leaf(ToName(_, slot, at)) =>
 								match KavaTyping.variable_of($walk, slot) {
 									Ok(variable) => {
-										pending = $walk.pending_declarations.append(
-											{ variable, at },
-										)
+										pending = $walk.pending_declarations.insert(variable, at)
 										$walk = { ..$walk, pending_declarations: pending }
 									}
 									Err(Unplaced) => {}
@@ -1251,9 +1249,7 @@ KavaTyping :: [].{
 						match KavaTyping.variable_of($walk, slot) {
 							Ok(variable) => {
 								..$walk,
-								pending_declarations: $walk.pending_declarations.drop_if(
-									|each| each.variable == variable,
-								),
+								pending_declarations: $walk.pending_declarations.remove(variable),
 							}
 							Err(Unplaced) => $walk
 						}
@@ -1704,7 +1700,7 @@ KavaTyping :: [].{
 			..KavaTyping.scope_entered(walk),
 			here: definition.at,
 			in_class: "",
-			pending_declarations: [],
+			pending_declarations: Dict.empty(),
 		}
 		serial = inside.serial
 		var $walk = inside
@@ -2322,11 +2318,10 @@ KavaTyping :: [].{
 				_ => (walk, KavaTyping.unknown(name, "is declared nowhere"))
 			}
 		Ok(variable) => {
-			is_this = |each| each.variable == variable
-			match (walk.mode, walk.pending_declarations.find_first(is_this)) {
-				(Judging, Ok(pending)) => {
+			match (walk.mode, walk.pending_declarations.get(variable)) {
+				(Judging, Ok(declared_at)) => {
 					why = Str.concat(
-						"`${name}` is declared at line ${pending.at.line.to_str()}; ",
+						"`${name}` is declared at line ${declared_at.line.to_str()}; ",
 						"JavaScript throws if it's read before then: move the declaration up",
 					)
 					refused = KavaTyping.with_refusal(walk, { at, why })

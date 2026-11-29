@@ -167,103 +167,202 @@ KavaRules :: [].{
 	## bodies the reader recorded.
 	early_calls_held : KavaState.State -> Try({}, Lexer.Fault)
 	early_calls_held = |reader| {
-		is_inside = |index, stretch| index >= stretch.first and index < stretch.past
-		is_top = |index| !reader.bodies.any(|stretch| is_inside(index, stretch))
-		# A function's own body starts where it does, so it is held to the others.
-		is_around = |at, stretch| stretch.first < at and at < stretch.past
-		is_nested = |declared| reader.bodies.any(|stretch| is_around(declared.first, stretch))
-		top_functions = reader.functions.keep_if(|declared| !is_nested(declared))
-		# Each top-level function's own reads: the names read in its body
-		# that neither it nor a function inside it binds.
-		own_reads = top_functions.map(
-			|declared| {
-				is_its_name = |met| {
-					is_before = met.index < declared.first
-					met.role == Bound and met.name == declared.name and is_before
+		outer_stretches_list = KavaRules.outer_stretches(reader.bodies)
+		var $top_names = Dict.empty()
+		for declared in reader.functions {
+			match KavaRules.holder_of(outer_stretches_list, declared.first) {
+				Ok(stretch) if stretch.first == declared.first => {
+					$top_names = $top_names.insert(declared.first, declared.name)
 				}
-				named_at = reader.uses.keep_if(is_its_name).last()
-				from = match named_at {
-					Ok(met) => met.index + 1
-					Err(ListWasEmpty) => declared.first
-				}
-				inside = reader.uses.keep_if(|met| met.index >= from and met.index < declared.past)
-				bound = inside.keep_if(|met| met.role == Bound).map(|met| met.name)
-				read = inside
-					.keep_if(|met| met.role == Read or met.role == Shorthand)
-					.map(|met| met.name)
-					.keep_if(|name| !bound.contains(name))
-				(declared.name, read)
-			},
-		)
-		function_names = own_reads.map(|(name, _)| name)
-		# What each reads through its calls too, grown until nothing is added.
-		size_of = |pairs| {
-			var $total = 0
-			for (_, read) in pairs {
-				$total = $total + read.len()
+				_ => {}
 			}
-			$total
 		}
-		var $reads = own_reads
-		var $growing = True
-		while $growing {
-			before = size_of($reads)
-			var $next = []
-			for (name, read) in $reads {
-				var $all = read
-				for callee in read {
-					for (other, other_read) in $reads {
-						if other == callee {
-							for each in other_read {
-								if !$all.contains(each) {
-									$all = $all.append(each)
-								}
+		top_names = $top_names
+		function_names = Set.from_list(top_names.values())
+		constant_tokens = Set.from_list(reader.constants)
+		# One pass over the uses: each top-level function's reads and own
+		# bindings (its parameters, bound between its name and its body,
+		# among them), the top-level `const`s, and the top-level reads of a
+		# function's name.
+		var $reads = Dict.empty()
+		var $bound = Dict.empty()
+		var $constants = Dict.empty()
+		var $called = []
+		var $naming = ""
+		for met in reader.uses {
+			match KavaRules.holder_of(outer_stretches_list, met.index) {
+				Ok(stretch) => {
+					# A body reached: the parameters before it are done.
+					$naming = ""
+					match top_names.get(stretch.first) {
+						Ok(name) => {
+							if met.role == Bound {
+								names = ($bound.get(name) ?? Set.empty()).insert(met.name)
+								$bound = $bound.insert(name, names)
+							} else if met.role == Read or met.role == Shorthand {
+								read = ($reads.get(name) ?? []).append(met.name)
+								$reads = $reads.insert(name, read)
 							}
 						}
+						Err(KeyNotFound) => {}
 					}
 				}
-				$next = $next.append((name, $all))
+				Err(Outside) => {
+					if met.role == Bound and function_names.contains(met.name) {
+						$naming = met.name
+					} else if met.role == Bound and $naming != "" {
+						names = ($bound.get($naming) ?? Set.empty()).insert(met.name)
+						$bound = $bound.insert($naming, names)
+					}
+					if met.role == Bound and constant_tokens.contains(met.index) {
+						$constants = $constants.insert(met.name, met)
+						$naming = ""
+					}
+					if met.role == Read and function_names.contains(met.name) {
+						$called = $called.append(met)
+					}
+				}
 			}
-			$reads = $next
-			# A pass that adds nothing ends it.
-			$growing = size_of($reads) > before
 		}
-		grown = $reads
-		is_top_constant = |met| {
-			is_constant = reader.constants.contains(met.index)
-			met.role == Bound and is_constant and is_top(met.index)
-		}
-		constants = reader.uses.keep_if(is_top_constant)
-		for met in reader.uses {
-			if met.role == Read and is_top(met.index) and function_names.contains(met.name) {
-				reads = match grown.find_first(|(name, _)| name == met.name) {
-					Ok((_, read)) => read
-					Err(NotFound) => []
-				}
-				is_later_read = |constant| {
-					constant.index > met.index and reads.contains(constant.name)
-				}
-				later = constants.find_first(is_later_read)
-				match later {
-					Ok(constant) => {
-						named = "`${met.name}`"
-						place = "line ${constant.line.to_str()}"
-						why = Str.join_with(
-							[
-								"${named} reads `${constant.name}`, ",
-								"which is declared at ${place}; ",
-								"JavaScript throws if it's read before then: ",
-								"move the declaration above this call",
-							],
-							"",
-						)
-						return Err(KavaRules.fault_at(met, why))
+		constants = $constants
+		# Each function's graph: the `const`s it reads and the functions it
+		# calls, its own bindings taken out.
+		var $graph = Dict.empty()
+		for name in function_names.to_list() {
+			own = $bound.get(name) ?? Set.empty()
+			var $reached = Set.empty()
+			var $callees = Set.empty()
+			for read in $reads.get(name) ?? [] {
+				if !own.contains(read) {
+					if constants.contains(read) {
+						$reached = $reached.insert(read)
 					}
-					Err(NotFound) => {}
+					if function_names.contains(read) and read != name {
+						$callees = $callees.insert(read)
+					}
 				}
+			}
+			$graph = $graph.insert(name, { reached: $reached, callees: $callees })
+		}
+		graph = $graph
+		var $memo = Dict.empty()
+		for met in $called {
+			following = {
+				name: met.name,
+				memo: $memo,
+				visiting: Set.empty(),
+			}
+			$memo = KavaRules.constants_reached(graph, following)
+			reached = $memo.get(met.name) ?? Set.empty()
+			var $first = Err(NoneLater)
+			for constant_name in reached.to_list() {
+				match constants.get(constant_name) {
+					Ok(constant) if constant.index > met.index => {
+						$first = match $first {
+							Ok(earlier) if earlier.index < constant.index => Ok(earlier)
+							_ => Ok(constant)
+						}
+					}
+					_ => {}
+				}
+			}
+			match $first {
+				Ok(constant) => {
+					named = "`${met.name}`"
+					place = "line ${constant.line.to_str()}"
+					why = Str.join_with(
+						[
+							"${named} reads `${constant.name}`, ",
+							"which is declared at ${place}; ",
+							"JavaScript throws if it's read before then: ",
+							"move the declaration above this call",
+						],
+						"",
+					)
+					return Err(KavaRules.fault_at(met, why))
+				}
+				Err(NoneLater) => {}
 			}
 		}
 		Ok({})
+	}
+
+	## The `const`s a function reads, directly or through the functions it
+	## calls, each function's found once (`memo`); a function already being
+	## followed (`visiting`, a recursion) adds nothing more.
+	constants_reached : Dict(Str, { reached : Set(Str), callees : Set(Str) }),
+	{
+		name : Str,
+		memo : Dict(Str, Set(Str)),
+		visiting : Set(Str),
+	} -> Dict(Str, Set(Str))
+	constants_reached = |graph, { name, memo, visiting }| {
+		if memo.contains(name) or visiting.contains(name) {
+			return memo
+		}
+		node = graph.get(name) ?? { reached: Set.empty(), callees: Set.empty() }
+		inside = visiting.insert(name)
+		var $memo = memo
+		var $reached = node.reached
+		for callee in node.callees.to_list() {
+			following = {
+				name: callee,
+				memo: $memo,
+				visiting: inside,
+			}
+			$memo = KavaRules.constants_reached(graph, following)
+			$reached = $reached.union($memo.get(callee) ?? Set.empty())
+		}
+		$memo.insert(name, $reached)
+	}
+
+	## The stretches no other holds, in the order they start.
+	outer_stretches : List(KavaState.Stretch) -> List(KavaState.Stretch)
+	outer_stretches = |stretches| {
+		sorted = stretches.sort_with(
+			|one, other|
+				if one.first < other.first {
+					Before
+				} else if one.first > other.first {
+					After
+				} else {
+					Same
+				},
+		)
+		var $outer_stretches_list = []
+		var $reach = 0
+		for stretch in sorted {
+			if stretch.first >= $reach {
+				$outer_stretches_list = $outer_stretches_list.append(stretch)
+				$reach = stretch.past
+			}
+		}
+		$outer_stretches_list
+	}
+
+	## The outer_stretches_list stretch that holds the token `index`, found by halving.
+	holder_of : List(KavaState.Stretch), U64 -> Try(KavaState.Stretch, [Outside])
+	holder_of = |outer_stretches_list, index| {
+		var $low = 0
+		var $high = outer_stretches_list.len()
+		while $low < $high {
+			middle = ($low + $high) // 2
+			starts = match outer_stretches_list.get(middle) {
+				Ok(stretch) => stretch.first
+				Err(OutOfBounds) => 0
+			}
+			if starts <= index {
+				$low = middle + 1
+			} else {
+				$high = middle
+			}
+		}
+		match outer_stretches_list.get($low.minus_saturated(1)) {
+			Ok(stretch) if $low > 0 and index >= stretch.first and index < stretch.past => {
+				Ok(stretch)
+			}
+			_ => Err(Outside)
+		}
 	}
 
 	## A checked build's reads of each handed-over name, each through
