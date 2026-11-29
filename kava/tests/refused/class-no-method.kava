@@ -1,4 +1,4 @@
-// refused: class `C` has no method `nope`
+// refused: type: `c.nope()`: class `C` has no method `nope`: declare it among its members
 class C {
   n: number = 0;
   add(k: number) {

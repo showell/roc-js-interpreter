@@ -1,4 +1,4 @@
-// refused: `B()` is B, and `a` is A
+// refused: type: `B()` is B, and `a` is A: type `a` as `B`
 class A {
   n: number = 0;
 }

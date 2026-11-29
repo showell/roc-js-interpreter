@@ -1,4 +1,4 @@
-// refused: `f` has no result type, so untyped code could change it
+// refused: type: `xs` is number[], and `f` has no result type, so untyped code could change it: give it the result type `number[]`
 function f() {
   const xs: number[] = [1];
   return xs;

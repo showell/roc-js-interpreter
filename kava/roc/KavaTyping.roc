@@ -193,7 +193,7 @@ KavaTyping :: [].{
 	found_in = |reader, tree| {
 		for met in reader.uses {
 			if met.role == Bound and KavaTyping.reserved.contains(met.name) {
-				forbidden = "a program may not declare it"
+				forbidden = "a program may not declare it: rename it"
 				return Err({
 					why: "type: `${met.name}` is kava's own conversion: ${forbidden}",
 					line: met.line,
@@ -617,20 +617,82 @@ KavaTyping :: [].{
 	fit_why = |known, { text, place, scalar }| {
 		wanted = "${place} is ${KavaTyping.name_of(scalar)}"
 		unset = "it is never given a value"
+		fix = KavaTyping.fix_for(known, { text, place, scalar })
+		mismatch = |found| "`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}: ${fix}"
 		match known {
 			Declared(found) if found == scalar => Ok({})
 			Plain(found) if found == scalar and !KavaTyping.is_changeable(found) => Ok({})
-			Declared(found) => Err("`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}")
-			Plain(found) => Err("`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}")
-			Literal => Err("`${text}` is a number, and ${wanted}")
-			Unassigned => Err("`${text}` has no known type (${unset}), and ${wanted}")
+			Declared(found) => Err(mismatch(found))
+			Plain(found) => Err(mismatch(found))
+			Literal => Err("`${text}` is a number, and ${wanted}: ${fix}")
+			Unassigned => Err("`${text}` has no known type (${unset}), and ${wanted}: ${fix}")
 			Unknown({ subject, why }) => {
 				said = if subject == "" or subject == text {
 					"it ${why}"
 				} else {
 					"`${subject}` ${why}"
 				}
-				Err("`${text}` has no known type (${said}), and ${wanted}")
+				Err("`${text}` has no known type (${said}), and ${wanted}: ${fix}")
+			}
+		}
+	}
+
+	## The fix of a value that doesn't fit its typed place, as an agent
+	## porting the program would make it: a conversion between number types,
+	## the annotation that gives an unknown value its type at its source, or
+	## the place typed as what reaches it.
+	fix_for : KavaTyping.Known,
+	{
+		text : Str,
+		place : Str,
+		scalar : KavaTypes.Shape,
+	} -> Str
+	fix_for = |known, { text, place, scalar }| {
+		target = KavaTyping.name_of(scalar)
+		convert = match scalar {
+			Number => "toNumber"
+			Whole32 => "toI32"
+			Whole64 => "toI64"
+			_ => ""
+		}
+		converted = "convert it: `${convert}(${text})`"
+		match known {
+			Declared(found) if convert != "" and KavaTyping.is_numeric(found) => converted
+			Plain(found) if convert != "" and KavaTyping.is_numeric(found) => converted
+			Declared(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
+			Plain(found) => "type ${place} as `${KavaTyping.name_of(found)}`"
+			Literal => "type ${place} as `number`"
+			Unassigned => Str.concat(
+				"give `${text}` a ${target} where it is ",
+				"declared: `let ${text}: ${target} = ...`",
+			)
+			Unknown({ subject, why }) => {
+				named = if subject == "" {
+					text
+				} else {
+					subject
+				}
+				if why == "is a parameter with no type" {
+					"type the parameter `${named}` as `${target}`"
+				} else if why.starts_with("is given ") {
+					"type `${named}` where it is declared: `let ${named}: ${target} = ...`"
+				} else if why.contains("has no result type") {
+					Str.concat(
+						"give the function it calls the result type ",
+						"`${target}`: `function f(...): ${target}`",
+					)
+				} else if why.contains("may be `undefined`") {
+					"read the items with `for (const item of ...)`, which gives each its item type"
+				} else if why == "fits no type" {
+					"give ${place} a ${target} value on every way there"
+				} else if convert != "" {
+					Str.concat(
+						"convert it to its type where it comes from: `${convert}(...)` ",
+						"of a number, or annotate its source as `${target}`",
+					)
+				} else {
+					"annotate where `${named}` comes from as `${target}`"
+				}
 			}
 		}
 	}
@@ -984,7 +1046,8 @@ KavaTyping :: [].{
 		}
 		if has_changeable_part {
 			parts = "its untyped names could change the parts"
-			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}"
+			by_name = "read its parts by their typed name instead"
+			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}: ${by_name}"
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
 			KavaTyping.pattern_unknown(
@@ -1099,7 +1162,7 @@ KavaTyping :: [].{
 									at: at,
 									why: Str.concat(
 										"`${name}` is ${KavaTyping.name_of(scalar)}, ",
-										"and it is declared with no value",
+										"and it has no value: write `= <a value>`",
 									),
 								},
 							)
@@ -1187,7 +1250,10 @@ KavaTyping :: [].{
 			match KavaTyping.binding_of(walk, variable) {
 				Local(Declared(agreed)) if agreed == shape => walk
 				_ => {
-					hides = "so it would hide a typed value from the rules"
+					hides = Str.concat(
+						"so it would hide a typed value: type ",
+						"`${name}` as `${KavaTyping.name_of(shape)}`",
+					)
 					given = "a ${KavaTyping.name_of(shape)} and other values"
 					why = "`${name}` is given ${given}, ${hides}"
 					KavaTyping.with_refusal(walk, { at, why })
@@ -1208,7 +1274,16 @@ KavaTyping :: [].{
 	kept_typed = |walk, { known, text, place, at }| match known {
 		Declared(shape) if KavaTyping.is_changeable(shape) => {
 			named = KavaTyping.name_of(shape)
-			why = "`${text}` is ${named}, and ${place}, so untyped code could change it"
+			fix = if place.contains("has no result type") {
+				"give it the result type `${named}`"
+			} else if place.contains("parameter") {
+				"type that parameter as `${named}`"
+			} else if place.contains("has no type") {
+				"write it with a type: `const written: <its type> = ...`"
+			} else {
+				"type that value as the type it holds, or keep `${text}` from it"
+			}
+			why = "`${text}` is ${named}, and ${place}, so untyped code could change it: ${fix}"
 			KavaTyping.with_refusal(walk, { at, why })
 		}
 		_ => walk
@@ -1284,8 +1359,8 @@ KavaTyping :: [].{
 				{
 					at: definition.at,
 					why: Str.concat(
-						"${name} can reach its end, which gives `undefined`, ",
-						"and its result is ${KavaTyping.name_of(scalar)}",
+						"${name} can reach its end, which gives `undefined`, and its result is ",
+						"${KavaTyping.name_of(scalar)}: end each way with a `return`",
 					),
 				},
 			)
@@ -1465,7 +1540,10 @@ KavaTyping :: [].{
 						Err(NotFound) => {
 							record = KavaTyping.name_of(Record(fields))
 							object_text = KavaTyping.text_of(object)
-							why = "`${object_text}` is ${record}, which has no field `${key}`"
+							why = Str.concat(
+								"`${object_text}` is ${record}, which has ",
+								"no field `${key}`: add `${key}` to its type",
+							)
 							(
 								KavaTyping.with_refusal(
 									after,
@@ -1490,7 +1568,10 @@ KavaTyping :: [].{
 			after = match object_known {
 				Declared(Items(item)) if KavaTyping.is_changeable(item) => {
 					unread = "an item read of a ${KavaTyping.name_of(Items(item))} isn't proved yet"
-					risks = "it may be `undefined`, and untyped code could change it"
+					risks = Str.concat(
+						"it may be `undefined`, and untyped code ",
+						"could change it: loop with `for...of`",
+					)
 					why = "`${KavaTyping.text_of(code)}`: ${unread}: ${risks}"
 					KavaTyping.with_refusal(
 						read_object,
@@ -1541,7 +1622,7 @@ KavaTyping :: [].{
 						at: definition.at,
 						why: Str.concat(
 							"a function with a typed parameter is called only by its name, ",
-							"so it can't be taken as a value here",
+							"so it can't be taken as a value here: declare it by name and call it",
 						),
 					},
 				)
@@ -1654,7 +1735,10 @@ KavaTyping :: [].{
 							}
 							Err(NotFound) => {
 								key = property.key
-								why = "this object has a field `${key}`, which `${record}` lacks"
+								why = Str.concat(
+									"this object has a field `${key}`, which ",
+									"`${record}` lacks: drop it, or add it to the type",
+								)
 								at = KavaTyping.place_of(property.value, $walk.here)
 								KavaTyping.with_refusal(
 									KavaTyping.free_type($walk, property.value).0,
@@ -1663,7 +1747,10 @@ KavaTyping :: [].{
 							}
 						}
 					Spread(value, spread_at) => {
-						why = "a spread into an object of type `${record}` isn't proved yet"
+						why = Str.concat(
+							"a spread into an object of type `${record}` ",
+							"isn't proved yet: write each field out",
+						)
 						KavaTyping.with_refusal(
 							KavaTyping.free_type($walk, value).0,
 							{ at: spread_at, why },
@@ -1673,7 +1760,10 @@ KavaTyping :: [].{
 			}
 			for (field_name, _) in fields {
 				if !$written.contains(field_name) {
-					why = "this object lacks the field `${field_name}` of `${record}`"
+					why = Str.concat(
+						"this object lacks the field `${field_name}` ",
+						"of `${record}`: write `${field_name}: ...`",
+					)
 					$walk = KavaTyping.with_refusal($walk, { at: walk.here, why })
 				}
 			}
@@ -1734,7 +1824,10 @@ KavaTyping :: [].{
 						(walk, Declared(Whole32))
 					} else {
 						range = "from -2147483648 to 2147483647"
-						why = "`${KavaTyping.number_text(value)}` is out of i32's range, ${range}"
+						why = Str.concat(
+							"`${KavaTyping.number_text(value)}` is ",
+							"out of i32's range, ${range}: type it `i64`",
+						)
 						(KavaTyping.with_refusal(walk, { at: walk.here, why }), Declared(Whole32))
 					}
 				Want(Whole64) => (walk, Declared(Whole64))
@@ -1764,7 +1857,10 @@ KavaTyping :: [].{
 					if KavaTyping.has_typed_parameter(signature) {
 						by_name = "so it is called only by its name"
 						as_value = "it can't be taken as a value"
-						why = "`${name}` has a typed parameter, ${by_name}: ${as_value}"
+						why = Str.concat(
+							"`${name}` has a typed parameter, ",
+							"${by_name}: ${as_value}: call `${name}(...)`",
+						)
 						(
 							KavaTyping.with_refusal(walk, { at: at, why }),
 							KavaTyping.unknown(name, "is a function"),
@@ -2051,7 +2147,7 @@ KavaTyping :: [].{
 							(given, made(Whole32))
 						}
 					} else if declared and KavaTyping.is_numeric(scalar) {
-						cut = "JavaScript would cut their bits to 32"
+						cut = "JavaScript would cut their bits to 32: convert them, `toI32(...)`"
 						why = "`${text}` takes i32s, and its operands are ${named}: ${cut}"
 						(
 							KavaTyping.with_refusal(given, { at: place, why }),
@@ -2079,7 +2175,10 @@ KavaTyping :: [].{
 					(KavaTyping.with_refusal(given, { at: place, why }), Declared(Number))
 				} else if KavaTyping.is_integer(scalar) and declared and operator == Power {
 					unbuilt = "an integer's `**` isn't built yet"
-					why = "`${text}` raises an ${named}, and ${unbuilt}: it needs range proofs"
+					why = Str.concat(
+						"`${text}` raises an ${named}, and ",
+						"${unbuilt}: convert both, `toNumber(...)`",
+					)
 					(KavaTyping.with_refusal(given, { at: place, why }), Declared(scalar))
 				} else if KavaTyping.is_integer(scalar) and !declared {
 					# JavaScript's own arithmetic on a builtin's answer: no type.
@@ -2154,7 +2253,7 @@ KavaTyping :: [].{
 					Declared(Whole32) => (after, known)
 					Declared(scalar) if KavaTyping.is_numeric(scalar) => {
 						operand = KavaTyping.text_of(value)
-						cut = "JavaScript would cut its bits to 32"
+						cut = "JavaScript would cut its bits to 32: convert it, `toI32(...)`"
 						named = KavaTyping.name_of(scalar)
 						why = "`~${operand}` takes an i32, and `${operand}` is ${named}: ${cut}"
 						(KavaTyping.with_refusal(after, { at: at, why }), Declared(Whole32))
@@ -2249,7 +2348,10 @@ KavaTyping :: [].{
 									}
 								}
 							Callable(signature) if KavaTyping.has_typed_parameter(signature) => {
-								why = "`${name}` has a typed parameter: it takes no new value"
+								why = Str.concat(
+									"`${name}` has a typed parameter: it ",
+									"takes no new value: declare a new name",
+								)
 								(
 									KavaTyping.with_refusal(
 										KavaTyping.free_type(here, value).0,
@@ -2338,7 +2440,10 @@ KavaTyping :: [].{
 					Err(NotFound) => {
 						record = KavaTyping.name_of(Record(fields))
 						object_text = KavaTyping.text_of(object)
-						why = "`${object_text}` is ${record}, which has no field `${key}`"
+						why = Str.concat(
+							"`${object_text}` is ${record}, which has ",
+							"no field `${key}`: add `${key}` to its type",
+						)
 						(
 							KavaTyping.with_refusal(after_object, { at, why }),
 							KavaTyping.unknown(written, "is refused"),
@@ -2371,7 +2476,11 @@ KavaTyping :: [].{
 			}
 			Declared(Items(item)) => {
 				lost = "its items would no longer be its type"
-				why = "a ${KavaTyping.name_of(Items(item))}'s `${key}` isn't written: ${lost}"
+				slice_instead = "make a new array: `xs.slice(0, n)`"
+				why = Str.concat(
+					"a ${KavaTyping.name_of(Items(item))}'s ",
+					"`${key}` isn't written: ${lost}: ${slice_instead}",
+				)
 				(
 					KavaTyping.with_refusal(after_object, { at, why }),
 					KavaTyping.unknown(written, "is refused"),
@@ -2417,7 +2526,8 @@ KavaTyping :: [].{
 			}
 			(Declared(Items(item)), _) => {
 				old = "an item of a ${KavaTyping.name_of(Items(item))}, which may be `undefined`"
-				why = "`${written}` is changed from its old value, ${old}"
+				write_new = "write it a new value: `${written} = <a value>`"
+				why = "`${written}` is changed from its old value, ${old}: ${write_new}"
 				(
 					KavaTyping.with_refusal(after_key, { at, why }),
 					KavaTyping.unknown(written, "is refused"),
@@ -2495,7 +2605,10 @@ KavaTyping :: [].{
 					(after, Declared(field))
 				} else {
 					named = KavaTyping.name_of(field)
-					why = "`${written}` is stepped as a number, and it is ${named}"
+					why = Str.concat(
+						"`${written}` is stepped as a number, ",
+						"and it is ${named}: type it as a number",
+					)
 					(KavaTyping.with_refusal(walk, { at, why }), Declared(field))
 				}
 		}
@@ -2769,7 +2882,10 @@ KavaTyping :: [].{
 						object_text = KavaTyping.text_of(object)
 						member = "a typed class has a member `${method}`"
 						reach = "${member}, which this call could reach"
-						why = "`${text}`: `${object_text}` has no known type, and ${reach}"
+						why = Str.concat(
+							"`${text}`: `${object_text}` has no known ",
+							"type, and ${reach}: type `${object_text}`",
+						)
 						KavaTyping.with_refusal(reached, { at, why })
 					}
 					_ => {
@@ -2832,7 +2948,11 @@ KavaTyping :: [].{
 	| {
 		array = KavaTyping.name_of(Items(item))
 		hands_over = KavaTyping.is_changeable(item)
-		handed = "`${text}` hands the items of a ${array} to untyped code, which could change them"
+		loop = "loop with `for (const item of ...)`, where each item keeps its type"
+		handed = Str.concat(
+			"`${text}` hands the items of a ${array} to ",
+			"untyped code, which could change them: ${loop}",
+		)
 		read = KavaTyping.elements_walked(walk, arguments)
 		walked = if hands_over and [
 			"pop",
@@ -2902,7 +3022,14 @@ KavaTyping :: [].{
 			"find" => (walked, KavaTyping.unknown(text, "may be `undefined`"))
 			"flatMap" => (walked, KavaTyping.unknown(text, "is a callback's answer, with no type"))
 			_ => {
-				why = "`${method}` on a ${array} isn't among the methods the type rules know"
+				known = Str.concat(
+					"use `push`, `pop`, `includes`, `indexOf`, ",
+					"`join`, `slice` or `filter`, or a loop",
+				)
+				why = Str.concat(
+					"`${method}` on a ${array} isn't among ",
+					"the methods the type rules know: ${known}",
+				)
 				(KavaTyping.with_refusal(read, { at, why }), KavaTyping.unknown(text, "is refused"))
 			}
 		}
@@ -3030,7 +3157,10 @@ KavaTyping :: [].{
 					KavaTyping.free_type($walk, value).0,
 					{
 						at: spread_at,
-						why: "a spread can't give `${name}`'s typed parameters their values",
+						why: Str.concat(
+							"a spread can't give `${name}`'s typed ",
+							"parameters their values: pass each one",
+						),
 					},
 				)
 				_ => {
@@ -3179,7 +3309,7 @@ KavaTyping :: [].{
 			_ => (
 				KavaTyping.with_refusal(
 					KavaTyping.elements_walked(walk, arguments),
-					{ at: at, why: "`${name}` takes one value" },
+					{ at: at, why: "`${name}` takes one value: `${name}(x)`" },
 				),
 				Declared(target),
 			)

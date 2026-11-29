@@ -1,4 +1,4 @@
-// refused: has a typed parameter, so it is called only on its instance: write `c.add(...)`
+// refused: type: `c.add` has a typed parameter, so it is called only on its instance: write `c.add(...)`
 class C {
   n: number = 0;
   add(k: number) {

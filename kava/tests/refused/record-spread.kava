@@ -1,4 +1,4 @@
-// refused: a spread into an object of type `{ a: number }` isn't proved yet
+// refused: type: a spread into an object of type `{ a: number }` isn't proved yet: write each field out
 const s = { a: 1 };
 const r: { a: number } = { ...s };
 console.log(r);

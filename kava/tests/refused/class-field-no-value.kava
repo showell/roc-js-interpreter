@@ -1,4 +1,4 @@
-// refused: `C`'s field `n` has no value: write `n: number = <a literal>;`
+// refused: type: `C`'s field `n` has no value: write `n: number = <a literal>;`
 class C {
   n: number;
 }

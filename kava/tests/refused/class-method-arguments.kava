@@ -1,4 +1,4 @@
-// refused: `"x"` is string, and `C.add`'s parameter `k` is number
+// refused: type: `"x"` is string, and `C.add`'s parameter `k` is number: type `C.add`'s parameter `k` as `string`
 class C {
   n: number = 0;
   add(k: number) {

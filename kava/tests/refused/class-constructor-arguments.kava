@@ -1,4 +1,4 @@
-// refused: `"x"` is string, and `C`'s parameter `n` is number
+// refused: type: `"x"` is string, and `C`'s parameter `n` is number: type `C`'s parameter `n` as `string`
 class C {
   n: number = 0;
   constructor(n: number) {

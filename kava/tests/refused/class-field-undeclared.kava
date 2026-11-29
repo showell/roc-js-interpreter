@@ -1,4 +1,4 @@
-// refused: class `C` declares no field `m`: declare it among `C`'s members: `m: <its type> = <a literal>;`
+// refused: type: `this.m`: class `C` declares no field `m`: declare it among `C`'s members: `m: <its type> = <a literal>;`
 class C {
   n: number = 0;
   up() {
