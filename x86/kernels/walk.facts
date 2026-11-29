@@ -2,6 +2,7 @@ rule number-items
 main 1
 statics 0
 escaped -
+called 0
 f0 code name=main returns=undefined parameters=-
 f0 cells 3,5
 f0 skipped -

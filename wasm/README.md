@@ -128,9 +128,20 @@ supervision.
   values are numbers, booleans, strings, arrays and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
   object passed to a function and returned, `===` and a test. A key added
-  after the literal, a computed key `o[k]`, a method, a spread, printing an
-  object and a class are refused by name. **An object that never leaves
-  its function is never allocated** (below, "Values").
+  after the literal, a computed key `o[k]`, a method, a spread and printing
+  an object are refused by name. **Classes** (roc/Classes.roc): an instance
+  is an object of a known shape, its class's key `þC` (js-x86's) and then
+  the fields its constructor sets from its parameters and literals, all
+  made with the instance; `this` is a method's first parameter, and a
+  method call on an instance is a direct `call` of the method's code. The
+  entries are js-x86's exactly: first the mark (the one byte 0xFE, a
+  constant after the program's texts), holding the class's number among
+  the program's classes where js-x86's holds its table, since no method is
+  looked up as the program runs; then the class's key; then the fields. A
+  class that extends another, a static method, `instanceof` and a
+  constructor that does more than set fields are refused by name. **An
+  object that never leaves its function is never allocated** (below,
+  "Values").
 - **[roc/Strings.roc](roc/Strings.roc)** is the runtime's first brick, as
   wasm/SPLIT.md's "The runtime" chose: each routine plain Roc data, a
   `List(Wasm.Instruction)`. It lays out the constants and holds eight
@@ -302,6 +313,24 @@ math race spent nearly all its time there (wasm/roc/Strings.roc's
 `allocate` has the numbers). Nothing is freed: `s += "x"` in a loop makes
 a new string each time, as js-x86's first heap did before its collector.
 
+## Where wasm decides
+
+The facts are js-x86's (Kinds.roc reads them), and wasm re-derives none of
+their rules. A few kinds the facts don't settle are wasm's own, each
+gathered by Lower.roc's passes until none changes:
+
+- **Each code's signature**, its parameters' and result's kinds (a number,
+  a string, a boolean, an array or an object of a shape), from its calls
+  and returns. Only an `Integer` parameter is the facts'.
+- **An object's shape** (Objects.roc), from its literal's keys and values.
+- **An empty array literal's items** (Arrays.roc's hints), from its pushes
+  and stores.
+- **A class's fields** (Classes.roc), from the kinds the signatures give
+  its constructor's parameters. The facts can't settle them: a class's
+  constructor and methods are escaped codes (their closures are values in
+  the class's table), and js-x86's facts settle no escaped code's
+  parameters (`parameters=-` in its facts).
+
 ## How it is checked
 
 `shale wasm/hello.shale`, from the repository's root, runs
@@ -366,7 +395,8 @@ program in [tests/refused/](tests/refused/) names in its first line,
 number and a string, or a number and a boolean, a closure over a variable that changes, a constant a
 function reads before it is set, `Math.random`, and for objects a key
 added, a key missing, a computed key, a method, printing, a spread, two
-shapes in one variable, a field given two kinds, a class; for arrays,
+shapes in one variable, a field given two kinds, a class that extends
+another; for arrays,
 items of two kinds in a literal, a push or a store, and objects of two
 shapes). Then it holds the fourteen race, x86/fourteen/fourteen.js, and
 the Rocco math race, x86/rocco/rocco.js, at 2 rounds to node.
