@@ -490,10 +490,14 @@ function newell_normal(world) {
 }
 
 // ── shared with campfire.js, verbatim (its lines 1154-1178): the sky's gradient ──
+// One change from the copy: campfire's `SKY_KEYS` table is renamed here
+// `DUSK_SKY_KEYS`, since this scene declares its own `SKY_KEYS` (the
+// afternoon's, further down) and a second `var` of one name is refused.
+// `sky_colour_at` reads `SKY_KEYS`, the afternoon's, as it always did here.
 
 // The dusk sky's colour (0..255) `down` of the way from the zenith to the
 // horizon: night blue overhead, through violet, to the afterglow.
-var SKY_KEYS = [[4, 6, 18], [12, 14, 36], [30, 24, 56], [70, 40, 60], [118, 62, 52]];
+var DUSK_SKY_KEYS = [[4, 6, 18], [12, 14, 36], [30, 24, 56], [70, 40, 60], [118, 62, 52]];
 function sky_colour_at(down) {
 	var at = clamp01(down) * (SKY_KEYS.length - 1);
 	var i = Math.min(SKY_KEYS.length - 2, Math.floor(at));
