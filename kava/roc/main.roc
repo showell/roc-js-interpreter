@@ -6,4 +6,13 @@
 # proved among them (`KavaTyping.Proved`, in `KavaTypes.Shape`, which
 # js-x86 reads by its tags, so KavaTypes is exposed too). The other
 # modules these import are the package's too, unexposed.
-package [KavaFacts, KavaOwnership, KavaProgram, KavaTypes, KavaTyping] { js: "../../js/roc/main.roc" }
+package
+	[
+		KavaFacts,
+		KavaOwnership,
+		KavaProgram,
+		KavaProved,
+		KavaTypes,
+		KavaTyping,
+	]
+	{ js: "../../js/roc/main.roc" }

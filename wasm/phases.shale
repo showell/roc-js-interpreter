@@ -26,7 +26,9 @@ function main()
   local before = 0
   local times = {}
   for phase in PHASES do
-    local r = run({exe, "file=campfire.kava", text, "stop=" .. phase}, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+    local argv = wasm_argv(WHO, {exe, "file=campfire.kava"}, text)
+    push(argv, "stop=" .. phase)
+    local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
     if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
     times[phase] = r.cpu_ms
     print(phase .. ": " .. r.cpu_ms .. " ms in all, " .. (r.cpu_ms - before) .. " ms its own (" .. trim(r.out) .. ")")

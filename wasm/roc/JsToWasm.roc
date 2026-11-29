@@ -16,6 +16,13 @@ app [main!] {
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" counted   # counting its blocks (Counter)
 #   js-to-wasm [file=<name>] [exports=<f>,<g>] "<program>" stop=<phase>   # one line (`phase_line`)
 #
+# **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
+# with nothing between: Linux holds one argument to 131,072 bytes
+# (MAX_ARG_STRLEN), and Roc's default platform reads no file and no stdin,
+# so a program past that comes split at its lines' ends
+# (wasm/split_source.shale). A last argument that is `counted` or
+# `stop=<phase>` is the mode, never the program's.
+#
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
 # else; wasm/programs.shale turns the hex back into the .wasm file, as
@@ -32,6 +39,7 @@ import js.Ast
 import js.Compile
 import kava.KavaFacts
 import kava.KavaProgram
+import kava.KavaProved
 import kava.KavaTyping
 import Counter
 import Kinds
@@ -54,12 +62,22 @@ main! = |arguments| {
 		)
 		_ => ([], rest)
 	}
-	match (given.get(0), given.get(1), given.len()) {
-		(Ok(text), _, 1) => write_module!({ file, text, exports }, |made| made)
-		(Ok(text), Ok("counted"), 2) =>
-			write_module!({ file, text, exports }, Counter.counted_module)
-		(Ok(text), Ok(phase), 2) if phase.starts_with("stop=") =>
-			match phase_line({ file, text, exports }, phase.drop_prefix("stop=")) {
+	# The program is every argument left but a last that names a mode,
+	# joined in order (the header's `SPLIT`).
+	(parts, mode) = match given.last() {
+		Ok("counted") => (given.drop_last(1), Counted)
+		Ok(last) if last.starts_with("stop=") => {
+			phase = last.drop_prefix("stop=")
+			(given.drop_last(1), Stop(phase))
+		}
+		_ => (given, Module)
+	}
+	text = Str.join_with(parts, "")
+	match (parts.is_empty(), mode) {
+		(False, Module) => write_module!({ file, text, exports }, |made| made)
+		(False, Counted) => write_module!({ file, text, exports }, Counter.counted_module)
+		(False, Stop(phase)) =>
+			match phase_line({ file, text, exports }, phase) {
 				Ok(line) => {
 					echo!(line)
 					Ok({})
@@ -72,7 +90,7 @@ main! = |arguments| {
 		_ => {
 			options = "[file=<name>] [exports=<f>,<g>]"
 			modes = "[counted | stop=<phase>]"
-			echo!("usage: js-to-wasm ${options} \"<program>\" ${modes}")
+			echo!("usage: js-to-wasm ${options} \"<program>\"... ${modes}")
 			Err(Exit(2))
 		}
 	}
@@ -204,7 +222,17 @@ typed_tree = |{ file, text }| {
 			traps = read.traps.map(lowered_trap)
 			Ok({
 				tree: read.tree,
-				proved: { ..LoweringBasics.unannotated, traps },
+				proved: {
+					..LoweringBasics.unannotated,
+					traps,
+					signatures: LoweringBasics.kava_signatures(KavaProved.signatures(read.typing)),
+					kinds: LoweringBasics.kava_kinds(
+						KavaProved.kinds(
+							read.tree,
+							{ typing: read.typing, tokens: read.reader.tokens },
+						),
+					),
+				},
 				typing: read.typing,
 			})
 		}

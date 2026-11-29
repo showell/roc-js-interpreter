@@ -212,6 +212,48 @@ LoweringBasics :: [].{
 		cells: Dict.empty(),
 	}
 
+	## A kind a type kava proves names (kava's `KavaProved.Kind`, whose one
+	## home is kava's package; this package reads it by its tags alone).
+	KavaKind : [Number, String, Boolean, Array, Object]
+
+	## The kinds kava proved of a program's values (kava's
+	## `KavaProved.kinds`), as the lowering reads them.
+	kava_kinds : {
+		operations : Dict(LoweringBasics.Operation, LoweringBasics.KavaKind),
+		bindings : Dict(Ast.Where, LoweringBasics.KavaKind),
+		cells : Dict(Str, LoweringBasics.KavaKind),
+	} -> LoweringBasics.ProvedKinds
+	kava_kinds = |{ operations, bindings, cells }| {
+		operations: operations.map(|_, kind| kava_kind(kind)),
+		bindings: bindings.map(|_, kind| kava_kind(kind)),
+		cells: cells.map(|_, kind| kava_kind(kind)),
+	}
+
+	## The functions' signatures kava proved (kava's
+	## `KavaProved.signatures`), as the lowering reads them: a parameter
+	## kava proved no kind of is a `Value`.
+	kava_signatures : List(
+		{
+			at : Ast.Where,
+			parameters : List({ name : Str, kind : Try(LoweringBasics.KavaKind, [NoKind]) }),
+		},
+	) -> List(LoweringBasics.Signature)
+	kava_signatures = |signatures|
+		signatures.map(
+			|{ at, parameters }| {
+				at,
+				parameters: parameters.map(
+					|{ name, kind }| {
+						name,
+						kind: match kind {
+							Ok(named) => kava_kind(named)
+							Err(NoKind) => Value
+						},
+					},
+				),
+			},
+		)
+
 	## A function's parameters as kava's types prove them (kava's
 	## `KavaState.TypedFunction`), by the place its definition starts
 	## (`Ast.FunctionDefinition`'s `at`): each parameter's name and the kind
@@ -1500,3 +1542,14 @@ expect {
 		and literal(2.5) == Err(NotInteger)
 		and LoweringBasics.integer_stepped(Integer({ low: 0, high: limit }), 1.0) == Err(NotInteger)
 }
+
+## A kind kava's types name, as a lowering's kind.
+kava_kind : LoweringBasics.KavaKind -> LoweringBasics.Kind
+kava_kind = |kind|
+	match kind {
+		Number => Number
+		String => String
+		Boolean => Boolean
+		Array => Array
+		Object => Object
+	}

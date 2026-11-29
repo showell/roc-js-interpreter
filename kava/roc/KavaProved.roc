@@ -1,0 +1,369 @@
+## This module holds what kava's types prove of a program in the kinds a
+## backend lowers by, for js-x86 and js-to-wasm alike (each reads it through
+## x86's LoweringBasics, `kava_signatures` and `kava_kinds`): each
+## function's parameters, each operation's result, each binding's value and
+## each captured name's, as a value's kind. It is its one home: both
+## backends hand the analysis the same facts.
+import js.Ast
+import js.Lexer
+import KavaTypes
+import KavaTyping
+
+KavaProved :: [].{
+
+	## The kind of a value a type kava proves names: every number type's a
+	## double's bits as a value holds them (an `i32` too: a call may pass it
+	## from anywhere, as a value), and a string's, a boolean's, an array's and
+	## a record's their kinds. Any other type (`bigint`, a class's instance)
+	## names none.
+	Kind : [Number, String, Boolean, Array, Object]
+
+	## A function's parameters as kava's type rules proved them
+	## (`KavaTyping.Signature`), placed by its definition's `at`: each
+	## parameter's kind (`kind_of_type`), `Err(NoKind)` where none is proved.
+	Signature : {
+		at : Ast.Where,
+		parameters : List({ name : Str, kind : Try(KavaProved.Kind, [NoKind]) }),
+	}
+
+	## Each function's signature, as `Signature` places it.
+	signatures : KavaTyping.Proved -> List(KavaProved.Signature)
+	signatures = |typing|
+		typing.signatures.to_list().map(
+			|(at, { name: _, parameters, result: _ })| {
+				proved = parameters.map(
+					|{ name, proof }| {
+						kind = match proof {
+							Proved(shape) => kind_of_type(shape)
+							Unknown => Err(NoKind)
+						}
+						{ name, kind }
+					},
+				)
+				{ at, parameters: proved }
+			},
+		)
+
+	## The kinds kava's types prove of the values a lowering can't name the
+	## kinds of itself: each operation's, by its site; each binding's, by its
+	## declaring place, which is a `for ... of`'s too when its item is a plain
+	## name (the parser places the loop at its pattern); and each cell's, by
+	## its name, when the program declares the name once (no other scope
+	## lists it, `block_names`), so every read of the name reads that
+	## declaration. A type that names no kind says nothing.
+	kinds : Ast.Program,
+	{
+		typing : KavaTyping.Proved,
+		tokens : List(
+			{
+				kind : Lexer.TokenKind,
+				line : U64,
+				column : U64,
+				before : Lexer.Break,
+				start : U64,
+				end : U64,
+			},
+		),
+	} -> {
+		operations : Dict(KavaTyping.Site, KavaProved.Kind),
+		bindings : Dict(Ast.Where, KavaProved.Kind),
+		cells : Dict(Str, KavaProved.Kind),
+	}
+	kinds = |tree, { typing, tokens }| {
+		var $operations = Dict.empty()
+		for (site, shape) in typing.expressions.to_list() {
+			match kind_of_type(shape) {
+				Ok(kind) => {
+					$operations = $operations.insert(site, kind)
+				}
+				Err(NoKind) => {}
+			}
+		}
+		var $bindings = Dict.empty()
+		for (at, shape) in typing.bindings.to_list() {
+			match kind_of_type(shape) {
+				Ok(kind) => {
+					$bindings = $bindings.insert(at, kind)
+				}
+				Err(NoKind) => {}
+			}
+		}
+		var $counts = Dict.empty()
+		for name in block_names(tree) {
+			count = match $counts.get(name) {
+				Ok(before) => before + 1
+				Err(_) => 1
+			}
+			$counts = $counts.insert(name, count)
+		}
+		var $cells = Dict.empty()
+		for token in tokens {
+			match token.kind {
+				Name(word) if $counts.get(word) == Ok(1) =>
+					match $bindings.get({ line: token.line, column: token.column }) {
+						Ok(kind) => {
+							$cells = $cells.insert(word, kind)
+						}
+						Err(_) => {}
+					}
+				_ => {}
+			}
+		}
+		{
+			operations: $operations,
+			bindings: $bindings,
+			cells: $cells,
+		}
+	}
+}
+
+## The kind a type kava proves names (`KavaProved.Kind`), or none.
+kind_of_type : KavaTypes.Shape -> Try(KavaProved.Kind, [NoKind])
+kind_of_type = |proved|
+	match proved {
+		Number | Whole32 | Whole64 => Ok(Number)
+		Text => Ok(String)
+		Boolean => Ok(Boolean)
+		Items(_) => Ok(Array)
+		Record(_) => Ok(Object)
+		Big | Instance(_) | Keyed(_, _) | Members(_) => Err(NoKind)
+	}
+
+## Every name each scope of a block holds (the program's, for the whole
+## program), a name once for each scope that holds it: the block's own,
+## each function's (its parameters and what its body declares), each
+## block's that declares, each `for`'s, each `for ... of`'s pass, each
+## `catch`'s and each `switch`'s, as the parser lays them out (Ast's `EVERY
+## SCOPE IS LAID OUT`).
+block_names : Ast.Block -> List(Str)
+block_names = |{ statements, scoping, capture: _ }| {
+	own = match scoping {
+		Scoped(names) => names
+		Unscoped => []
+	}
+	statements_names(own, statements)
+}
+
+## `outer_names` and the names each statement's scopes hold.
+statements_names : List(Str), List(Ast.Statement) -> List(Str)
+statements_names = |outer_names, statements| {
+	var $names = outer_names
+	for statement in statements {
+		$names = $names.concat(statement_names(statement))
+	}
+	$names
+}
+
+statement_names : Ast.Statement -> List(Str)
+statement_names = |statement|
+	match statement {
+		Expression(expression) => expression_names(expression)
+		Declare(_, declarators) => {
+			var $names = []
+			for declarator in declarators {
+				from_init = match declarator.init {
+					Initialized(expression) => expression_names(expression)
+					Uninitialized => []
+				}
+				$names = joined_names([$names, pattern_names(declarator.pattern), from_init])
+			}
+			$names
+		}
+		FunctionDeclaration(definition, _) => function_names(Box.unbox(definition))
+		If(test, yes, no) =>
+			joined_names([
+				expression_names(test),
+				statement_names(yes),
+				statement_names(no),
+			])
+		While(loop) => expression_names(loop.test).concat(statement_names(loop.body))
+		For(loop) => {
+			test = match loop.test {
+				Tested(expression) => expression_names(expression)
+				Always => []
+			}
+			update = match loop.update {
+				Updated(expression) => expression_names(expression)
+				NoUpdate => []
+			}
+			joined_names([
+				loop.names,
+				statement_names(loop.init),
+				test,
+				update,
+				statement_names(loop.body),
+			])
+		}
+		ForOf(loop) =>
+			joined_names([
+				loop.names,
+				pattern_names(loop.pattern),
+				expression_names(loop.iterable),
+				statement_names(loop.body),
+			])
+		BlockStatement(block) => block_names(block)
+		Return(expression) => expression_names(expression)
+		Throw(expression, _) => expression_names(expression)
+		Try({ block, handler, finalizer }) => {
+			caught = match handler {
+				Caught(clause) => {
+					bound = match clause.parameter {
+						Bound(pattern) => pattern_names(pattern)
+						Unbound => []
+					}
+					joined_names([clause.names, bound, block_names(clause.body)])
+				}
+				Uncaught => []
+			}
+			finished = match finalizer {
+				Finally(last) => block_names(last)
+				NoFinally => []
+			}
+			joined_names([block_names(block), caught, finished])
+		}
+		Switch({ discriminant, cases, scoping, capture: _ }) => {
+			own = match scoping {
+				Scoped(names) => names
+				Unscoped => []
+			}
+			var $names = own.concat(expression_names(discriminant))
+			for { test, statements } in cases {
+				tested = match test {
+					Matches(expression) => expression_names(expression)
+					Otherwise => []
+				}
+				$names = statements_names($names.concat(tested), statements)
+			}
+			$names
+		}
+		Labelled(_, inner) => statement_names(inner)
+		Break(_) | Continue(_) | Empty => []
+	}
+
+function_names : Ast.FunctionDefinition -> List(Str)
+function_names = |definition| {
+	defaults = match definition.binding {
+		Plain => []
+		Patterned({ items, rest }) => {
+			var $names = rest_names(rest)
+			for { pattern, default } in items {
+				$names = joined_names([$names, pattern_names(pattern), default_names(default)])
+			}
+			$names
+		}
+	}
+	statements_names(definition.names.concat(defaults), definition.statements)
+}
+
+## The names the scopes inside a pattern's defaults hold (its own names are
+## its scope's, listed there).
+pattern_names : Ast.Pattern -> List(Str)
+pattern_names = |pattern|
+	match pattern {
+		Leaf(target) => target_names(target)
+		ArrayPattern(items, rest) => {
+			var $names = rest_names(rest)
+			for item in items {
+				match item {
+					Item(inner, default) => {
+						from_inner = pattern_names(inner)
+						$names = joined_names([$names, from_inner, default_names(default)])
+					}
+					Hole => {}
+				}
+			}
+			$names
+		}
+		ObjectPattern(properties, rest) => {
+			var $names = rest_names(rest)
+			for { key: _, pattern: inner, default } in properties {
+				$names = joined_names([$names, pattern_names(inner), default_names(default)])
+			}
+			$names
+		}
+	}
+
+default_names : Ast.Default -> List(Str)
+default_names = |default|
+	match default {
+		Defaulted(expression) => expression_names(expression)
+		NoDefault => []
+	}
+
+rest_names : Ast.Rest -> List(Str)
+rest_names = |rest|
+	match rest {
+		RestOf(inner) => pattern_names(inner)
+		NoRest => []
+	}
+
+target_names : Ast.Target -> List(Str)
+target_names = |target|
+	match target {
+		ToName(_, _, _) => []
+		ToMember(object, _) => expression_names(object)
+		ToIndex(object, key) => expression_names(object).concat(expression_names(key))
+	}
+
+## The lists' names, one after another.
+joined_names : List(List(Str)) -> List(Str)
+joined_names = |lists| {
+	var $names = []
+	for list in lists {
+		$names = $names.concat(list)
+	}
+	$names
+}
+
+elements_names : List(Ast.Element) -> List(Str)
+elements_names = |elements| {
+	var $names = []
+	for element in elements {
+		inner = match element {
+			Single(expression) => expression
+			Spread(expression, _) => expression
+		}
+		$names = $names.concat(expression_names(inner))
+	}
+	$names
+}
+
+expression_names : Ast.Expression -> List(Str)
+expression_names = |expression|
+	match expression {
+		Number(_) | Text(_) | Boolean(_) | Null | Undefined | Name(_, _, _) => []
+		Template(_, parts) => elements_names(parts.map(|part| Single(part)))
+		ArrayLit(elements) => elements_names(elements)
+		ObjectLit(parts) =>
+			elements_names(
+				parts.map(
+					|part|
+						match part {
+							Field(property) => Single(property.value)
+							Spread(inner, at) => Spread(inner, at)
+						},
+				),
+			)
+		Unary(_, inner, _) => expression_names(inner)
+		Binary(_, left, right, _) => expression_names(left).concat(expression_names(right))
+		Logical(_, left, right) => expression_names(left).concat(expression_names(right))
+		Conditional(test, yes, no) =>
+			joined_names([
+				expression_names(test),
+				expression_names(yes),
+				expression_names(no),
+			])
+		Assign(target, _, value, _) => target_names(target).concat(expression_names(value))
+		Update(target, _, _, _) => target_names(target)
+		Member(object, _, _) | OptionalMember(object, _, _) => expression_names(object)
+		Index(object, key, _) | OptionalIndex(object, key, _) =>
+			expression_names(object).concat(expression_names(key))
+		Call(callee, arguments, _) => expression_names(callee).concat(elements_names(arguments))
+		OptionalCall(callee, arguments, _) | New(callee, arguments, _) =>
+			expression_names(callee).concat(elements_names(arguments))
+		Chain(inner) => expression_names(inner)
+		Function(definition) => function_names(Box.unbox(definition))
+		Destructure(pattern, value, _) => pattern_names(pattern).concat(expression_names(value))
+		Instance(_, inner) => expression_names(inner)
+		InstanceOf(value, class, _, _) => expression_names(value).concat(expression_names(class))
+	}
