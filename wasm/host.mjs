@@ -14,7 +14,19 @@
 // stderr after (below). wasmtime runs the same js-to-wasm modules with
 // nothing of ours (wasm/programs.shale runs both).
 import { readFileSync, writeSync } from "node:fs";
+import { setFlagsFromString } from "node:v8";
 import { host_imports } from "./host_imports.mjs";
+
+// node:wasi's syscalls are V8 fast API calls, which wasm code makes with no
+// trip through JavaScript, and node 22's fast `fd_write` can read the
+// memory at a place gone stale once the memory has grown past about 32 MiB
+// (512 pages in one memory.grow, or about 3,000 one at a time): node dies
+// of SIGSEGV after the write's first bytes, now and then. The allocator
+// (wasm/roc/Strings.roc) grows the memory by doubling, so a program of
+// 40 MB met it most runs. Turned off, each syscall is V8's ordinary call,
+// which reads the memory afresh; wasmtime, and wasm/bench.mjs, whose
+// `fd_write` is JavaScript's, never had it.
+setFlagsFromString("--no-turbo-fast-api-calls");
 
 const path = process.argv[2];
 if (path === undefined) {

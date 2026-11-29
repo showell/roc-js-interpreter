@@ -276,9 +276,14 @@ in the data segment from address 8 (0 is never a string), each 8-aligned;
 the runtime's area (wasm/roc/Printing.roc) follows them, and the heap
 starts after it, its next free address global 0. `allocate`
 moves that address past the block and, when it passes the memory's end,
-grows the memory by the pages it lacks (`memory.grow`), trapping when the
-engine gives no more. Nothing is freed: `s += "x"` in a loop makes a new
-string each time, as js-x86's first heap did before its collector.
+grows the memory (`memory.grow`) by the pages it lacks or by the memory's
+own size, whichever is more, so the memory doubles and a program grows it
+a few dozen times at most, trapping when the engine gives no more. It grew
+by the pages lacked alone at first, a page most often, and V8's
+`memory.grow` costs a time that rises with the memory's size: the Rocco
+math race spent nearly all its time there (wasm/roc/Strings.roc's
+`allocate` has the numbers). Nothing is freed: `s += "x"` in a loop makes
+a new string each time, as js-x86's first heap did before its collector.
 
 ## How it is checked
 
@@ -318,7 +323,9 @@ negative (Infinity, NaN and -0), and strings: literals,
 `switch`, orderings across ASCII, accented, CJK and astral text (the
 surrogates' trap among them), strings through calls and recursion,
 template literals of every kind with -0, NaN and nesting, `.length` of text that isn't ASCII, the empty string, printing
-strings and numbers mixed, and a string grown past many pages of memory;
+strings and numbers mixed, a string grown past many pages of memory,
+and small objects made until the memory passes 40 MB, a line printed
+before and after (wasm/host.mjs says why node needs that held);
 booleans: flags in loops, `!`, `&&`, `||`, `===` between them, booleans
 passed, returned and kept in a top-level constant, and printed alone and
 mixed with numbers and strings; top-level constants read in
