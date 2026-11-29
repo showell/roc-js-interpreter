@@ -9,7 +9,7 @@
 ##   whole file, so the rule needs no scopes. A ghost's calls are trusted:
 ##   a ghost that calls a method that writes ordinary state isn't seen.
 ## - **Only what is enforced:** an addition whose enforcement isn't built
-##   (a type, `requires`, `ensures`, `invariant`, a loop's `cost`, a `cost`
+##   (a type KavaTyping doesn't prove, `requires`, `ensures`, `invariant`, a loop's `cost`, a `cost`
 ##   claim with no `size` generator to measure it) refuses the program, in
 ##   every mode (`enforced_only`, kava/README.md's "The principles").
 ## - `own` hands over a `let` or a parameter: a `const` can't be poisoned

@@ -1,0 +1,9 @@
+55 3 -3 2.5 kava x3 true
+sumTo threw: kava: i32 overflow: total += i (typed.kava, line 8)
+i32 add threw: kava: i32 overflow: big + 1 (typed.kava, line 38)
+i64 subtract threw: kava: i64 overflow: small - 1 (typed.kava, line 39)
+divTrunc threw: kava: i32 division by zero: divTrunc(big, 0) (typed.kava, line 40)
+remainder threw: kava: i32 remainder by zero: big % (big - big) (typed.kava, line 41)
+toI32 threw: kava: toI32 of 4294967294 traps: no i32 holds it (typed.kava, line 42)
+negate threw: kava: i32 overflow: -least (typed.kava, line 45)
+[exit 0]

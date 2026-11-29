@@ -3,7 +3,8 @@
 ## (KavaRules.roc, and unless the claims are to be measured the static cost
 ## check, KavaCostCheck.roc), and the subset's own parse of its text with
 ## every addition blanked out, each byte where it was, with the ownership
-## rules judged on that tree (KavaOwnership.roc). kava's own command
+## rules judged on that tree (KavaOwnership.roc), then the type rules
+## (KavaTyping.roc), which find each trap an integer's arithmetic makes. kava's own command
 ## (Kava.roc) writes JavaScript from it, and js-x86 compiles its tree,
 ## carrying what the rules found (each owned append's place) into its
 ## lowering: one parser, one tree.
@@ -15,6 +16,7 @@ import KavaReader
 import KavaRules
 import KavaState
 import KavaTokens
+import KavaTyping
 
 KavaProgram :: [].{
 
@@ -24,6 +26,7 @@ KavaProgram :: [].{
 		reader : KavaState.State,
 		tree : Ast.Program,
 		found : KavaOwnership.Found,
+		typing : KavaTyping.Found,
 	}
 
 	## A program's text and the file it came from; whether an addition whose
@@ -57,13 +60,19 @@ KavaProgram :: [].{
 			KavaCostCheck.claims_held(reader)?
 		}
 		judged = KavaOwnership.found_in(reader)?
-		if additions == EnforcedOnly {
+		# The type rules prove scalar types alone; a draft's other types are
+		# never proved, so the drafts harness writes them unjudged.
+		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
+			KavaTyping.found_in(reader, judged.tree)?
+		} else {
+			{ traps: [] }
 		}
 		Ok({
 			reader: reader,
 			tree: judged.tree,
 			found: judged.found,
+			typing: typing,
 		})
 	}
 }

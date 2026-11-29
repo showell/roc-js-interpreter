@@ -11,6 +11,7 @@
 import js.Lexer
 import Edits
 import KavaTokens
+import KavaTypes
 
 KavaState :: [].{
 
@@ -104,6 +105,18 @@ KavaState :: [].{
 		# principles"): a type, `requires`, `ensures`, `invariant` and a loop's
 		# `cost`.
 		drafted : List({ what : Str, index : U64 }),
+		# The typing pass's facts (KavaTyping): each typed `let` or `const`, by
+		# its name's token, and each function with a typed parameter or result,
+		# by the token its function starts at as the subset's parser places it.
+		typed_names : List({ index : U64, shape : KavaTypes.Shape, text : Str }),
+		signatures : List(KavaState.Signature),
+	}
+
+	## A function's types: each parameter's, in order, and its result's.
+	Signature : {
+		site : U64,
+		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+		result : [Typed(KavaTypes.Shape, Str), Untyped],
 	}
 
 	## How a parameter or an argument is held: plainly, handed over (`own`),
@@ -181,6 +194,8 @@ KavaState :: [].{
 		parameter_holds: [],
 		argument_holds: [],
 		drafted: [],
+		typed_names: [],
+		signatures: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------

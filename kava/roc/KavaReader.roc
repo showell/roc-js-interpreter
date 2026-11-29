@@ -481,6 +481,7 @@ KavaReader :: [].{
 		var $more = True
 		while $more {
 			first = KavaState.token($reader)
+			first_index = $reader.at
 			name = match first.kind {
 				Name(word) => Named(word)
 				_ => Patterned
@@ -495,10 +496,18 @@ KavaReader :: [].{
 				Let => bound
 			}
 			if KavaState.is_punct($reader, ":") {
-				typed = KavaReader.annotation($reader)?
+				typed = KavaReader.annotation($reader, name != Patterned)?
 				$reader = typed.reader
 				match name {
 					Named(word) => {
+						$reader = {
+							..$reader,
+							typed_names: $reader.typed_names.append({
+								index: first_index,
+								shape: typed.parsed.shape,
+								text: typed.parsed.text,
+							}),
+						}
 						$typed = $typed.append({
 							name: word,
 							shape: typed.parsed.shape,
@@ -522,16 +531,23 @@ KavaReader :: [].{
 	}
 
 	## A type after the `:` here, deleted in both modes: its shape and its
-	## text as written.
-	annotation : KavaState.State -> Try(
+	## text as written. A type the typing pass proves (`proved`: a scalar on
+	## a named parameter, a result, or a named `let` or `const`) is a fact
+	## for it; any other is refused until its rules are built (`drafted`).
+	annotation : KavaState.State,
+	Bool -> Try(
 		KavaReader.Parsed({ shape : KavaTypes.Shape, text : Str }),
 		Lexer.Fault,
 	)
-	annotation = |reader| {
+	annotation = |reader, proved| {
 		read = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
 		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
-		drafted = cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })
+		drafted = if proved and KavaTypes.is_scalar(read.shape) {
+			cut.drafted
+		} else {
+			cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })
+		}
 		Ok({ reader: { ..cut, at: read.next, drafted }, parsed: { shape: read.shape, text: text } })
 	}
 
@@ -1246,7 +1262,12 @@ KavaReader :: [].{
 			{ site: placing.site, parameters: parameters.parsed },
 		)
 		result = KavaReader.result_type(held)?
-		clauses = KavaReader.function_clauses(result.reader)?
+		clauses = KavaReader.function_clauses(
+			KavaReader.with_signature(
+				result.reader,
+				{ site: placing.site, parameters: parameters.parsed, result: result.parsed },
+			),
+		)?
 		invariants = match placing.contract_of {
 			Plain => []
 			_ => placing.invariants
@@ -1282,7 +1303,12 @@ KavaReader :: [].{
 			{ site: arrow_head.site, parameters: arrow_head.parameters },
 		)
 		result = KavaReader.result_type(reader)?
-		clauses = KavaReader.function_clauses(result.reader)?
+		clauses = KavaReader.function_clauses(
+			KavaReader.with_signature(
+				result.reader,
+				{ site: arrow_head.site, parameters: arrow_head.parameters, result: result.parsed },
+			),
+		)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
 		contract = KavaReader.contract_of(clauses.parsed, signature)
 		arrow = KavaState.expect_punct(clauses.reader, "=>")?
@@ -1360,6 +1386,46 @@ KavaReader :: [].{
 		}
 	}
 
+	## The reader having met a function's parameters and result, their types
+	## recorded for the typing pass when any has one.
+	with_signature : KavaState.State,
+	{
+		site : U64,
+		parameters : List(KavaChecks.Parameter),
+		result : KavaReader.ResultType,
+	} -> KavaState.State
+	with_signature = |reader, met| {
+		is_typed = |parameter| match parameter.shape {
+			Typed(_, _) => True
+			Untyped => False
+		}
+		has_result = match met.result {
+			Typed(_, _, _) => True
+			Untyped => False
+		}
+		if !has_result and !met.parameters.any(is_typed) {
+			reader
+		} else {
+			signature = {
+				site: met.site,
+				parameters: met.parameters.map(
+					|parameter| {
+						name: match parameter.name {
+							Named(word) => word
+							Patterned => ""
+						},
+						shape: parameter.shape,
+					},
+				),
+				result: match met.result {
+					Typed(shape, text, _) => Typed(shape, text)
+					Untyped => Untyped
+				},
+			}
+			{ ..reader, signatures: reader.signatures.append(signature) }
+		}
+	}
+
 	## A function's parameters, from their `(`, each with its type and
 	## whether it is handed over, lent or lent for change.
 	parameter_list : KavaState.State -> Try(
@@ -1431,7 +1497,7 @@ KavaReader :: [].{
 			line = KavaState.token($reader).line
 			$reader = KavaReader.binding($reader)?
 			shape = if KavaState.is_punct($reader, ":") {
-				typed = KavaReader.annotation($reader)?
+				typed = KavaReader.annotation($reader, name != Patterned)?
 				$reader = typed.reader
 				Typed(typed.parsed.shape, typed.parsed.text)
 			} else {
@@ -1457,7 +1523,7 @@ KavaReader :: [].{
 	result_type = |reader|
 		if KavaState.is_punct(reader, ":") {
 			line = KavaState.token(reader).line
-			typed = KavaReader.annotation(reader)?
+			typed = KavaReader.annotation(reader, True)?
 			Ok({ reader: typed.reader, parsed: Typed(typed.parsed.shape, typed.parsed.text, line) })
 		} else {
 			Ok({ reader: reader, parsed: Untyped })
@@ -2186,7 +2252,7 @@ KavaReader :: [].{
 			)
 		} else {
 			typed = if KavaState.is_punct(named, ":") {
-				KavaReader.annotation(named)?.reader
+				KavaReader.annotation(named, False)?.reader
 			} else {
 				named
 			}
@@ -2268,7 +2334,7 @@ KavaReader :: [].{
 		}?
 		past_name = KavaState.advance({ ..named, ghost_fields: named.ghost_fields.append(field) })
 		typed = if KavaState.is_punct(past_name, ":") {
-			KavaReader.annotation(past_name)?.reader
+			KavaReader.annotation(past_name, False)?.reader
 		} else {
 			past_name
 		}

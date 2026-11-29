@@ -156,6 +156,34 @@ KavaTypes :: [].{
 		Ok({ shape: Record($fields), next: $at + 1 })
 	}
 
+	## Whether the type is one the typing pass (KavaTyping) proves: a number,
+	## a string, a boolean or a bigint. Arrays, records and classes stay
+	## refused until their rules are built.
+	is_scalar : KavaTypes.Shape -> Bool
+	is_scalar = |shape| match shape {
+		Number => True
+		Whole32 => True
+		Whole64 => True
+		Text => True
+		Boolean => True
+		Big => True
+		_ => False
+	}
+
+	## The type as a message names it.
+	name_of : KavaTypes.Shape -> Str
+	name_of = |shape| match shape {
+		Number => "number"
+		Whole32 => "i32"
+		Whole64 => "i64"
+		Text => "string"
+		Boolean => "boolean"
+		Big => "bigint"
+		Items(inner) => "${KavaTypes.name_of(inner)}[]"
+		Record(_) => "a record"
+		Instance(class_name) => class_name
+	}
+
 	## The JavaScript that is true when `subject` holds a value of the type,
 	## `depth` naming an array's items apart from those of an array around
 	## it. The `$kava_is_*` functions are the checked build's own

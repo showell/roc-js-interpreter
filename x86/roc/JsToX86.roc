@@ -46,6 +46,7 @@ import js.Compile
 import js.Parser
 import kava.KavaOwnership
 import kava.KavaProgram
+import kava.KavaTyping
 import Assembly
 import Counter
 import Elf
@@ -116,7 +117,13 @@ read_of = |{ text, dialect }| {
 				claims: Checked,
 				additions: EnforcedOnly,
 			}) {
-				Ok(read) => Ok({ tree: read.tree, found: read.found })
+				# An integer's trap isn't compiled yet, and compiled code must
+				# mean what checked mode means, so a program with one is refused.
+				Ok(read) =>
+					match KavaTyping.uncompiled(read.typing) {
+						Ok({}) => Ok({ tree: read.tree, found: read.found })
+						Err(fault) => Err("kava: ${placed(fault)}")
+					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}
 	}

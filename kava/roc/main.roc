@@ -4,4 +4,4 @@
 # (KavaOwnership's `Found`: each owned append's place), so the compiler
 # carries the program's facts into its lowering. The modules these import
 # are the package's too, unexposed.
-package [KavaOwnership, KavaProgram] { js: "../../js/roc/main.roc" }
+package [KavaOwnership, KavaProgram, KavaTyping] { js: "../../js/roc/main.roc" }

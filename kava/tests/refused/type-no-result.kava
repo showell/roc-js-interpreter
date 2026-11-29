@@ -1,0 +1,6 @@
+// refused: `load()` has no known type (it is a call of `load`, which has no result type), and `rows` is number
+function load() {
+  return 5;
+}
+const rows: number = load();
+console.log(rows);

@@ -1,0 +1,9 @@
+55 3 -3 2.5 kava x3 true
+sumTo gave 5000050000
+i32 add gave 2147483648
+i64 subtract gave -9007199254740992
+divTrunc gave Infinity
+remainder gave NaN
+toI32 gave 4294967294
+negate gave 2147483648
+[exit 0]

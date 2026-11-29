@@ -1,0 +1,5 @@
+// refused: `f` has a typed parameter, so it is called only by its name: it can't be taken as a value
+function f(x: i32): i32 {
+  return x;
+}
+console.log([1].map(f));

@@ -1,0 +1,4 @@
+// refused: `xs[0]` has no known type (it is an item read, which may be `undefined`), and `n` is number
+const xs = [1];
+const n: number = xs[0];
+console.log(n);

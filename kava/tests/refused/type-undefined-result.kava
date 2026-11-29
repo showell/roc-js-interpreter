@@ -1,0 +1,5 @@
+// refused: fits no type), and `f`'s result is number
+function f(): number {
+  return;
+}
+console.log(f());

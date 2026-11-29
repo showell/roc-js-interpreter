@@ -13,6 +13,7 @@ import KavaOwnership
 import KavaProgram
 import KavaRules
 import KavaState
+import KavaTyping
 
 KavaOutput :: [].{
 	Writing : [Strip, Check, Count]
@@ -45,12 +46,13 @@ KavaOutput :: [].{
 			additions: request.additions,
 		})?
 		reader = read.reader
-		stripped = applied_or_fault(src, reader.strip_edits)?
+		stripped = applied_or_fault(src, List.concat(reader.strip_edits, KavaTyping.strip_edits(reader, read.typing)))?
+		traps = KavaTyping.checked_edits(reader, read.typing)
 		owned = owned_of(reader, read.found)
 		match request.mode {
 			Strip => Ok(stripped)
 			Check => {
-				edits = List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))
+				edits = List.concat(traps, List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved)))
 				if edits.is_empty() {
 					Ok(text)
 				} else {
@@ -60,7 +62,7 @@ KavaOutput :: [].{
 					} else {
 						"${checked}\n"
 					}
-					Ok("${ended}${KavaChecks.helpers}")
+					Ok("${ended}${KavaChecks.helpers}${KavaTyping.helpers}")
 				}
 			}
 			Count => {
@@ -71,7 +73,7 @@ KavaOutput :: [].{
 					sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
 				}
 				edits = List.concat(
-					List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved)),
+					List.concat(traps, List.concat(reader.checked_edits, KavaRules.live_reads(reader, owned.moved))),
 					KavaCost.edits(counted_reader),
 				)
 				counted = applied_or_fault(src, edits)?
@@ -80,7 +82,7 @@ KavaOutput :: [].{
 				} else {
 					"${counted}\n"
 				}
-				Ok("${ended}${KavaChecks.helpers}${KavaCost.helpers(counted_reader)}")
+				Ok("${ended}${KavaChecks.helpers}${KavaTyping.helpers}${KavaCost.helpers(counted_reader)}")
 			}
 		}
 	}

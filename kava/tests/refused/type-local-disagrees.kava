@@ -1,0 +1,5 @@
+// refused: `count` has no known type (it is given both number and string), and `limit` is i32
+let count = 1.5;
+count = "a";
+const limit: i32 = count;
+console.log(limit);

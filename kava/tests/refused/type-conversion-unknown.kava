@@ -1,0 +1,5 @@
+// refused: `toI32` takes an i32, an i64 or a number
+function f(x) {
+  return toI32(x);
+}
+console.log(f(1));

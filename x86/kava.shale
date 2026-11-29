@@ -33,6 +33,13 @@ const GAPS = {
   ["kava/tests/violations.kava"] = "x86: console.log of a number that is not an integer of at most 2^53 is not compiled yet",
 }
 
+-- The programs of kava/tests/ js-x86 refuses until it compiles an
+-- integer's traps: compiled code must mean what checked mode means, so a
+-- program whose typed integer arithmetic could overflow is refused, by why.
+const UNTRAPPED = {
+  ["kava/tests/typed.kava"] = "js-x86: kava: i32 arithmetic isn't compiled yet: it must trap on overflow",
+}
+
 const board = {lines = {}, failed = 0}
 
 function say(ok, what)
@@ -77,7 +84,12 @@ function compiled_tests(exe, dir)
   for f in files do
     local got = compiled_transcript(exe, f, dir)
     local want = read(sub(f, 1, #f - 5) .. ".strip.out")
-    if has_key(got, "refused") then
+    if has_key(UNTRAPPED, f) then
+      if not contains(last_line(get(got, "refused", "")), UNTRAPPED[f]) then
+        bad = bad + 1
+        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNTRAPPED[f] .. "`")
+      end
+    elseif has_key(got, "refused") then
       bad = bad + 1
       print("FAIL " .. f .. ": " .. got.refused)
     elseif has_key(GAPS, f) then
@@ -91,7 +103,7 @@ function compiled_tests(exe, dir)
       print("FAIL " .. f .. ": it printed\n" .. got.out .. "node printed\n" .. want)
     end
   end
-  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's)")
+  say(bad == 0, "kava/tests: " .. (#files - bad) .. " of " .. #files .. " compiled by js-x86 print what node prints (" .. #keys(GAPS) .. " up to a gap of x86's, " .. #keys(UNTRAPPED) .. " refused until its traps are compiled)")
   return nil
 end
 

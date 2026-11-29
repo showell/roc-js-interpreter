@@ -16,7 +16,7 @@ KavaScript (a code name: K comes after J) is the JavaScript subset that `js/` in
 - **An annotation is strict.** The compiler proves an annotation or refuses the program, naming why. Nothing is advisory, and no annotation falls back to a guard at run time. Checked mode still runs its checks under node, because that is the oracle's job.
 - **Strictness is local and deep.** Each annotation makes the compiler stricter at once, along every path its value takes: no silent slow path, no generic fallback, no hidden copy. Code with no annotation compiles as it does today.
 - **A desugaring is a first form.** Checked mode writes `requires` as a throw and `own` as a poisoned variable. Any of these may move down into the bytecode, the lowering or the runtime when the code shows that is better.
-- **An addition is refused until it is enforced.** Syntax without its enforcement is a half-written feature, so an addition whose proof isn't built refuses the program in every mode (strip, checked, counted, and js-x86's `kava`), naming it: `kava: \`requires\` isn't enforced yet, so a program can't use it (line 12, column 5)` (`roc/KavaRules.roc`'s `enforced_only`, run last in `KavaProgram.read`). The additions table says which are enforced. A refused addition's reading and its checked mode's code stay, for the lane that builds its enforcement: `kava/tests/drafts/` holds the programs that use them, each refused, and the drafts harness (`roc/KavaDrafts.roc`, which nothing but `kava/programs.shale` runs) writes their checked builds for node, so that code is tested and can't rot.
+- **An addition is refused until it is enforced.** Syntax without its enforcement is a half-written feature, so an addition whose proof isn't built refuses the program in every mode (strip, checked, counted, and js-x86's `kava`), naming it: `kava: \`requires\` isn't enforced yet, so a program can't use it (line 12, column 5)` (`roc/KavaRules.roc`'s `enforced_only`, run in `KavaProgram.read` after the ownership rules and before the type rules). The additions table says which are enforced. A refused addition's reading and its checked mode's code stay, for the lane that builds its enforcement: `kava/tests/drafts/` holds the programs that use them, each refused, and the drafts harness (`roc/KavaDrafts.roc`, which nothing but `kava/programs.shale` runs) writes their checked builds for node, so that code is tested and can't rot.
 - **Plain JavaScript is KavaScript without annotations.** There is no boundary between the two: the whole program compiles as one. An owned value goes to a parameter with no annotation only by an explicit hand-over (`own` at the call).
 
 ## The additions
@@ -31,7 +31,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | `size name(n) { ... }` | where a statement goes, at the top level: the generator of `name`'s arguments at size `n`, returned as an array (`return [xs]`) | enforced, with its claim |
 | `invariant e` | after a `while`'s or a `for`'s head, before its block; `invariant e;` among a class's members, holding after its constructor and each method that isn't static | refused until enforced |
 | `ghost let x = e;`, `ghost <statement>`, `ghost { ... }`, a class's `ghost f = e;` | where a statement or a member goes | enforced (`roc/KavaRules.roc`) |
-| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name, after a ghost field's name | refused until enforced ("The type rules" below is the design) |
+| `: T` (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`) | after a parameter, after the parameters (the result), after a `let`'s or a `const`'s name, after a ghost field's name | the scalar types (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`) on a named parameter, a result and a named `let` or `const` are enforced (`roc/KavaTyping.roc`), with the conversions `toI32`, `toI64`, `toNumber` and `divTrunc` and checked mode's overflow traps; `T[]`, records, classes, a pattern's type and a field's (a class's, a ghost's) are refused until enforced ("The type rules" below) |
 | `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)` | enforced (`roc/KavaOwnership.roc`) |
 | `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` | enforced, and its appends compiled in place by js-x86 |
 
@@ -78,7 +78,7 @@ Claims of O(log n), O(n log n) and O(n^2) aren't checked statically yet, nor wha
 
 ## The type rules
 
-**This section is a design, not yet code.** Types are refused until this pass is built (the additions table). Steve answered the first draft's twelve questions (2026-11-29): yes to all but the numbers, which he made stricter. This draft has his answers in it, and the few questions that are still open are at the end.
+**The core is built** (`roc/KavaTyping.roc`, the first lane of "The cost, and what comes first" below): the scalar types, the number rules, untyped locals, the builtins with known results, the checks at typed `let`s and `const`s, assignments, results and direct calls, the conversions, and checked mode's traps. Arrays, records and classes, the escape rule and the by-name rules are the next lane's, and stay refused. js-x86 refuses a program with a trap (`i32 arithmetic isn't compiled yet: it must trap on overflow`) until the proved types reach it. Steve answered the first draft's twelve questions (2026-11-29): yes to all but the numbers, which he made stricter. This draft has his answers in it, and the few questions that are still open are at the end.
 
 ### Where the pass runs
 
@@ -141,6 +141,8 @@ A value **fits** a type when its known type is that type (or is `nothing` where 
 - **A class type** `C`: a value of class `C` or of a class that extends it, from `new`, a typed name or a typed result. Inside a method, `this` is its class.
 
 ### The boundary with untyped code
+
+As built, a literal's or a builtin's type (`"a"`, `1.5`, `s.length`) fits a place of its type, but arithmetic on such values alone, with no declared type among them, is JavaScript's own and held to nothing, so untyped code compiles as it does today: `s.length / 2` is refused only where `s` is declared. A local whose values are integer literals alone (`let i = 0; i++`) fits no typed place, since nothing gives its literals a type; write `let i: i32 = 0`. The tree doesn't tell `1.0` from `1`, so a whole literal written with a fraction is an integer literal.
 
 The principles say an annotation is strict and untyped code compiles as it does today. Both hold only if a value the proof covers can't be changed by code the proof doesn't see. So:
 

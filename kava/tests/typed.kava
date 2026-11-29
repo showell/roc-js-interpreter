@@ -1,0 +1,46 @@
+// The scalar types proved: typed parameters, results and locals; an untyped
+// local that takes the type its values agree on (`total`, an i32 from
+// `total += i`); the conversions; and the traps an integer's arithmetic
+// makes past its range, which a checked build throws and strip mode, which
+// only feeds node, leaves to node's own answer.
+function sumTo(n: i32): i32 {
+  let total = 0;
+  for (let i: i32 = 1; i <= n; i++) total += i;
+  return total;
+}
+
+function half(n: i64): i64 {
+  return divTrunc(n, 2);
+}
+
+function mean(total: number, count: i64): number {
+  return total / toNumber(count);
+}
+
+function label(word: string, times: i32): string {
+  return word + " x" + times;
+}
+
+function attempt(what, run) {
+  try {
+    console.log(what, "gave", run());
+  } catch (e) {
+    console.log(what, "threw:", e.message);
+  }
+}
+
+const big: i32 = 2147483647;
+const small: i64 = -9007199254740991;
+const word: string = "kava";
+const yes: boolean = sumTo(3) === 6;
+console.log(sumTo(10), half(7), half(-7), mean(10, 4), label(word, 3), yes);
+attempt("sumTo", () => sumTo(100000));
+attempt("i32 add", () => big + 1);
+attempt("i64 subtract", () => small - 1);
+attempt("divTrunc", () => divTrunc(big, 0));
+attempt("remainder", () => big % (big - big));
+attempt("toI32", () => toI32(toNumber(big) * 2));
+attempt("negate", () => {
+  const least: i32 = -2147483648;
+  return -least;
+});

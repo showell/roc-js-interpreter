@@ -1,0 +1,5 @@
+// refused: `n / 2` divides i32s, and its answer is a fraction: write `divTrunc(n, 2)`
+function half(n: i32): i32 {
+  return n / 2;
+}
+console.log(half(7));

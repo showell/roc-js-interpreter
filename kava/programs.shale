@@ -41,7 +41,10 @@
 --     writes it in strip and checked modes, run by node and held to its
 --     `.strip.out` and `.checked.out`, so the code that writes types',
 --     contracts' and invariants' checks stays tested until their checkers
---     land.
+--     land;
+--   - **no fired guard:** no checked run of kava/tests/ prints a type's
+--     guard failing (`kava: type ... failed`): every program there passed
+--     the type rules, so a guard that fires is a fault of the rules.
 --
 -- A moved expected output moves only by `freeze=1`, in a commit that says
 -- why each moved. kava is built on the dev backend by tools/roc_build.shale
@@ -187,9 +190,20 @@ function counted_corpus(exe, out_dir)
   return nil
 end
 
+-- Whether a checked run printed a type's guard firing: a guard is the
+-- oracle's second check of a program the type rules accepted, so one that
+-- fires is a fault of the rules (kava/README.md, "The type rules").
+function guard_fired(transcript)
+  for l in lines(transcript) do
+    if contains(l, "kava: type ") and contains(l, " failed (") then return true end
+  end
+  return false
+end
+
 function tests(exe, out_dir)
   local n = 0
   local bad = 0
+  local fired = {}
   for f in files_in("kava/tests", ".kava") do
     local name = sub(basename(f), 1, #basename(f) - 5)
     for mode in MODES do
@@ -203,6 +217,7 @@ function tests(exe, out_dir)
         local js = out_dir .. "/" .. name .. "." .. mode .. ".js"
         replace(js, r.out)
         local got = node_transcript(js)
+        if mode == "checked" and guard_fired(got) then push(fired, f) end
         if FREEZE then replace(expected_path, got) end
         local want = "<no " .. expected_path .. ">"
         if exists(expected_path) then want = read(expected_path) end
@@ -234,6 +249,8 @@ function tests(exe, out_dir)
     end
   end
   say(bad == 0, "kava/tests: " .. (n - bad) .. " of " .. n .. " writings (strip, checked and counted) print what their .out files hold, under node")
+  for f in fired do print("  a type's guard fired in " .. f .. "'s checked run") end
+  say(#fired == 0, "kava/tests: no type's guard fires in the checked run of a program the type rules accept (" .. #fired .. " fired)")
   return nil
 end
 
