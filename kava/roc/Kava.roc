@@ -164,10 +164,7 @@ owned_of = |reader, found| {
 		placed = "Kava.owned_of: the rules place names at tokens"
 		reader.tokens.find_first_index(is_here) ?? crash placed
 	}
-	{
-		moved: found.moves.map(index_of),
-		appended: found.appends.map(|made| index_of(made.name)),
-	}
+	{ moved: found.moves.map(index_of), appended: found.appends.map(|made| index_of(made.name)) }
 }
 
 applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)

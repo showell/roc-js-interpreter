@@ -60,9 +60,9 @@ import X86
 
 main! = |arguments| {
 	(src, rest) = match (arguments.get(0), arguments.get(1)) {
-		(Ok("kava"), Ok(text)) => ({ text, dialect: Kava }, arguments.drop_first(2))
-		(Ok(text), _) => ({ text, dialect: Js }, arguments.drop_first(1))
-		_ => return usage!()
+		(Ok("kava"), Ok(text)) => ({ text, dialect: Annotated }, arguments.drop_first(2))
+		(Ok(text), _) => ({ text, dialect: Plain }, arguments.drop_first(1))
+		_ => return write_usage!()
 	}
 	match (rest.get(0), rest.get(1)) {
 		(Err(_), _) => write_program!(src, { flip: False })
@@ -76,21 +76,22 @@ main! = |arguments| {
 		(Ok("remarks"), Err(_)) => write_remarks!(src)
 		(Ok("facts"), Err(_)) => write_facts!(src)
 		(Ok(phase), Err(_)) => write_stopped!(src, phase)
-		_ => usage!()
+		_ => write_usage!()
 	}
 }
 
-usage! : () => Try({}, [Exit(I8)])
-usage! = || {
+write_usage! : () => Try({}, [Exit(I8)])
+write_usage! = || {
 	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
 	modes = "${lowerings} | counted | countmap | stop=<phase>"
 	echo!("usage: js-x86 [kava] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
 }
 
-## A program to compile: its text, and whether it is JavaScript, compiled
-## as it is, or KavaScript, read by kava's front end first.
-Source : { text : Str, dialect : [Js, Kava] }
+## A program to compile: its text, and whether it is plain JavaScript,
+## compiled as it is, or KavaScript with its annotations, read by kava's
+## front end first.
+Source : { text : Str, dialect : [Plain, Annotated] }
 
 ## A program's tree, and what kava's ownership rules found in it (nothing
 ## for JavaScript), or why it has none.
@@ -103,12 +104,12 @@ read_of : Source -> Try(Read, Str)
 read_of = |{ text, dialect }| {
 	placed = |fault| "${fault.why} (line ${fault.line.to_str()}, column ${fault.column.to_str()})"
 	match dialect {
-		Js =>
+		Plain =>
 			match Parser.program_of(text, Core) {
 				Ok(tree) => Ok({ tree, found: { moves: [], appends: [] } })
 				Err(fault) => Err(placed(fault))
 			}
-		Kava =>
+		Annotated =>
 			match KavaProgram.read({ file: "program.kava", text, claims: Checked }) {
 				Ok(read) => Ok({ tree: read.tree, found: read.found })
 				Err(fault) => Err("kava: ${placed(fault)}")

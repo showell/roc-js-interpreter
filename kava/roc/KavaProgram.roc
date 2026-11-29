@@ -30,14 +30,14 @@ KavaProgram :: [].{
 	## claims are checked statically (`Checked`) or left to be measured
 	## (`Measured`, the cost runner's counted build, whose measurement is a
 	## second opinion of a claim the static check refuses).
-	Source : {
+	Given : {
 		file : Str,
 		text : Str,
 		claims : [Checked, Measured],
 	}
 
 	## The program read and judged, or the first refusal.
-	read : KavaProgram.Source -> Try(KavaProgram.Read, Lexer.Fault)
+	read : KavaProgram.Given -> Try(KavaProgram.Read, Lexer.Fault)
 	read = |{ file, text, claims }| {
 		src = text.to_utf8()
 		tokens = KavaTokens.spanned_tokens_of(src)?
@@ -52,6 +52,10 @@ KavaProgram :: [].{
 			KavaCostCheck.claims_held(reader)?
 		}
 		judged = KavaOwnership.found_in(reader)?
-		Ok({ reader: reader, tree: judged.tree, found: judged.found })
+		Ok({
+			reader: reader,
+			tree: judged.tree,
+			found: judged.found,
+		})
 	}
 }

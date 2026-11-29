@@ -25,11 +25,8 @@ main! = |arguments| {
 	}
 	bytes = $text.to_utf8()
 	var $sum = 0
-	var $j = 0
-	while $j < bytes.len() {
-		byte = bytes.get($j) ?? 0
+	for byte in bytes {
 		$sum = ($sum * 31 + byte.to_u64()) % 1000003
-		$j = $j + 1
 	}
 	echo!("${bytes.len().to_str()} ${$sum.to_str()}\n")
 	Ok({})
