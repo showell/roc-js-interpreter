@@ -86,7 +86,7 @@ supervision.
   otherwise. A pass over each function first finds the kinds at each place,
   the variables certainly assigned and what each holds, so a read that may
   come before an assignment, a variable holding a number and a string,
-  a string's `slice`, `indexOf` and `charCodeAt`, `null`, an array of anything but numbers, a closure
+  a string's `slice`, `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
   variable that functions read and nothing changes** (Lower.roc's
@@ -98,15 +98,19 @@ supervision.
   call, is still refused. **`Math`** (roc/Math.roc): `floor`, `ceil`,
   `trunc`, `abs`, `sqrt`, `fround` and `min` and `max` of any count, each
   one or two wasm instructions exact to JavaScript at every edge; its other
-  methods are refused by name. **Arrays of numbers** (roc/Arrays.roc):
-  literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`, a test and
-  `===`; an array passes to a function and returns from one. Each code's
+  methods are refused by name. **Arrays** (roc/Arrays.roc), of numbers or
+  of any one kind of value (strings, booleans, arrays, objects of one
+  shape): literals, `a[i]` and `a[i] = x`, `.length`, `push`, `for ... of`,
+  a test and `===`; an array passes to a function and returns from one, and
+  is a field of an object. An empty literal's items are what its pushes and
+  stores put in, wherever they are, gathered beside the signatures. Items of
+  two kinds in one array, or objects of two shapes, are refused by name. Each code's
   signature, its parameters' and result's kinds, is gathered by passes over
   every code until none changes, and the last lowering holds every call and
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
   result any of those or `undefined` (a function with no `return`).
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
-  values are numbers, booleans, strings, arrays of numbers and objects;
+  values are numbers, booleans, strings, arrays and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
   object passed to a function and returned, `===` and a test. A key added
   after the literal, a computed key `o[k]`, a method, a spread, printing an
@@ -137,15 +141,18 @@ supervision.
 - **[roc/Remainder.roc](roc/Remainder.roc)** is JavaScript's `%` of two
   doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
   doesn't take.
-- **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays of numbers,
-  js-x86's layout exactly: the heap's 8-byte header (the kind code, 15
-  Int32Array or 14 NumbersArray, kept true on every store as js-x86 keeps
-  it, and the bytes asked), then the record (length, capacity, items'
-  address) with room for at least 4 items, each a double's bits, boxed with
-  the tag 0xFFFB. Its routines are `new`, `kind_kept`, `item`, `store` and
-  `push` (a full array copied to twice its room). An index outside the
-  array traps: node's `undefined` and holes have no place in an array of
-  numbers, so a run that would see one stops rather than print a wrong value.
+- **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays, js-x86's
+  layout exactly: the heap's 8-byte header (the kind code, 15 Int32Array or
+  14 NumbersArray, kept true on every store as js-x86 keeps it, or 2 Array,
+  an array of values, from its first store of one; and the bytes asked),
+  then the record (length, capacity, items' address) with room for at least
+  4 items, each 8 bytes, a number's double or a value NaN-boxed as Boxing
+  boxes it; the array itself is boxed with the tag 0xFFFB. Its routines are
+  `new`, `kind_kept`, `item`, `store` and `push` (a full array copied to
+  twice its room), and the values' `value_item`, `value_store` and
+  `value_push`. An index outside the array traps: node's `undefined` and
+  holes have no place in an array whose items have one kind, so a run that
+  would see one stops rather than print a wrong value.
 - **[roc/Objects.roc](roc/Objects.roc)** is the runtime's plain objects,
   js-x86's layout exactly: the heap's header (kind 4, Object), the record
   of five words (the count of keys, the capacity, the entries' address, the
@@ -185,8 +192,8 @@ supervision.
   on the programs long enough to time, among them the race candidate
   [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
   at about a second of node's CPU, and the fourteen race,
-  x86/fourteen/fourteen.js, at `rounds=` (300 unset). Timings are the
-  orchestrator's to run.
+  x86/fourteen/fourteen.js, and the Rocco math race, x86/rocco/rocco.js,
+  each at `rounds=` (300 unset). Timings are the orchestrator's to run.
 
 ## Values
 
@@ -194,8 +201,18 @@ supervision.
 pass over each function, so each kind has its own wasm type and no value
 carries a test of its tag: a number is an `f64`, a boolean an `i32`, and a
 string an `i64`. A variable's local has one type in all its function, so
-a variable holds one kind: numbers, strings, booleans, arrays or objects
-of one shape.
+a variable holds one kind: numbers, strings, booleans, arrays of one kind
+of item or objects of one shape.
+
+**An array's kind is its items' mark** (Arrays.roc): `n` for numbers, else
+an object field's mark, `t`, `b`, `[items]` or `{shape}`, so an array of
+objects of one shape reads back each item as that shape, and an object's
+shape names what its arrays hold (`points:[{x:n,y:n}]`). An empty literal
+(`const a = []`) has no items to say, so while the signatures are gathered
+its kind names its site (`?<code>.<place>;`), and each push or store onto
+it, in any function, gives the site its hint, the mark of what was put in;
+the last lowering makes the literal with its hint's mark (numbers when no
+push names it) and holds every push and store to it exactly.
 
 **A string's `i64` is js-x86's NaN-boxed value** (x86/roc/Boxing.roc): the
 tag 0xFFFA in the top 16 bits and the string's address in the low 48, 32
@@ -292,14 +309,20 @@ const shadowed by a parameter), and Math's methods at their edges (±0.5,
 and ±0, fround's ties); objects: literals of each kind of field, a key
 written twice, writes, `+=` and `++` of fields, objects through functions
 and `===`, an object of 19 keys whose entries grow past 4, 8 and 16,
-nested objects, and SAT's `push_watch` on a state object of arrays. Each
+nested objects, and SAT's `push_watch` on a state object of arrays;
+arrays of objects of one shape, of strings and of booleans (a sieve),
+arrays of arrays (a grid) and of objects holding arrays of objects,
+walked two deep, and an array's header kind from Int32 to Numbers and to
+Values. Each
 program in [tests/refused/](tests/refused/) names in its first line,
 `// refused: <text>`, the refusal it must come to (a variable holding a
 number and a string, or a number and a boolean, a closure over a variable that changes, a constant a
 function reads before it is set, `Math.random`, and for objects a key
 added, a key missing, a computed key, a method, printing, a spread, two
-shapes in one variable, a field given two kinds, a class). Then it holds
-the fourteen race, x86/fourteen/fourteen.js, at 2 rounds to node.
+shapes in one variable, a field given two kinds, a class; for arrays,
+items of two kinds in a literal, a push or a store, and objects of two
+shapes). Then it holds the fourteen race, x86/fourteen/fourteen.js, and
+the Rocco math race, x86/rocco/rocco.js, at 2 rounds to node.
 
 `shale wasm/counted.shale` holds the counted mode to a loop whose count
 is worked out by hand in its header: a loop of n trips runs 17 + 15 n

@@ -9,7 +9,7 @@
 ## through WASI (wasm/roc/Printing.roc, NumberText.roc), the methods of
 ## `Math` that are wasm instructions (wasm/roc/Math.roc), and top-level
 ## variables that functions read and nothing changes (`TopConstant`).
-## Arrays of numbers (wasm/roc/Arrays.roc) and plain objects
+## Arrays (wasm/roc/Arrays.roc) and plain objects
 ## (wasm/roc/Objects.roc) are their own kinds. Anything else (a closure over
 ## a variable that changes, a `try`, a class) is refused with a line naming
 ## the construct, never compiled to a wrong answer.
