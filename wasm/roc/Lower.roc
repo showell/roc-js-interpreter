@@ -140,9 +140,16 @@ Lower :: [].{
 			Ok(analysis) => {
 				code_types = typed_signatures(analysis.program, signatures)
 				whole_locals = whole_locals_of(analysis.program, bindings)
+				top_scope = scope_size(tree)
 				program_module(
 					analysis,
-					{ code_types, whole_locals, traps: proved.traps, operations },
+					{
+						code_types,
+						whole_locals,
+						traps: proved.traps,
+						operations,
+						top_scope,
+					},
 				)
 			}
 			Err(why) => Err("refused: ${why}")
@@ -290,9 +297,11 @@ SlotUse : [
 ]
 
 ## A top-level variable of the program's own code that functions read and
-## nothing changes: set once, by a `SetBoxed` before the code's first call
-## or jump, so no function can run before it is set, and never written
-## again, there or in any function. The program's own code keeps it in its
+## nothing changes: set once, by a `SetBoxed` in the program's own scope,
+## and never written again, there or in any function. kava refuses a
+## top-level call made before a `const` its callee reads (kava/LANGUAGE.md;
+## the kava-faults lane's rule), so a program it accepts sets each one
+## before any read of it can run, whatever calls come first. The program's own code keeps it in its
 ## local as a plain variable; a function reads it as a constant, a number
 ## the program wrote as a literal, or else from its wasm global, which the
 ## program's own code sets beside its local.
@@ -452,8 +461,9 @@ program_module : Facts.Analysis,
 	whole_locals : List(List(U64)),
 	traps : List(LoweringBasics.Trap),
 	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
+	top_scope : U64,
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, { code_types, whole_locals, traps, operations }| {
+program_module = |analysis, { code_types, whole_locals, traps, operations, top_scope }| {
 	program = analysis.program
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
@@ -479,8 +489,9 @@ program_module = |analysis, { code_types, whole_locals, traps, operations }| {
 		replaceable_sites: replaceable_sites(analysis),
 		whole_locals,
 		traps,
+		top_scope,
 	}
-	top_constants = top_constants_of(program, unknown)
+	top_constants = top_constants_of(program, { unknown, code_types })
 	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
@@ -692,6 +703,8 @@ Shared : {
 	whole_locals : List(List(U64)),
 	# The traps kava found, by place.
 	traps : List(LoweringBasics.Trap),
+	# How many slots the program's own scope has (its top-level names).
+	top_scope : U64,
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -870,6 +883,14 @@ expect {
 	whole_locals_of(program, bindings) == [[0]]
 }
 
+## How many slots the program's own scope has: its top-level names, which
+## js's compiler puts first in the program's frame.
+scope_size : Ast.Program -> U64
+scope_size = |tree| match tree.scoping {
+	Scoped(names) => names.len()
+	Unscoped => 0
+}
+
 ## The kind of a value of a proved type.
 proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
 proof_kind = |proof| match proof {
@@ -1026,9 +1047,13 @@ zero_of = |kind| match value_type(kind) {
 ## holding anything but a value (`is_value`) is left out, and a
 ## function reading it is refused as a closure. Each that isn't a literal
 ## number gets a wasm global, after the heap's.
-top_constants_of : Bytecode.Program, Shared -> List(TopConstant)
-top_constants_of = |program, unknown| {
-	candidates = top_candidates(program)
+top_constants_of : Bytecode.Program,
+{
+	unknown : Shared,
+	code_types : List(Typed),
+} -> List(TopConstant)
+top_constants_of = |program, { unknown, code_types }| {
+	candidates = top_candidates(program, unknown.top_scope)
 	if candidates.is_empty() {
 		return []
 	}
@@ -1039,8 +1064,12 @@ top_constants_of = |program, unknown| {
 			read_as: Global(0),
 		},
 	)
-	first = program.codes.map(
-		|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+	# Kava's signatures, so a constant a call sets has its result's kind.
+	first = typed_over(
+		program.codes.map(
+			|code| { parameters: List.repeat(Number, parameter_count(code)), result: Number },
+		),
+		code_types,
 	)
 	made = context_of(
 		program,
@@ -1092,18 +1121,20 @@ top_constants_of = |program, unknown| {
 }
 
 ## The slots of the program's own code that may be top-level constants:
-## each set by one `SetBoxed` before the code's first call or jump, written
-## nowhere else in that code, captured by a function, and not a function
-## declaration's. Each with its set's place, and the number it sets when
-## the instruction before is a literal.
-top_candidates : Bytecode.Program -> List(
+## each of the program's own scope (its first `scope` slots, as js's
+## compiler lays them out), set by one `SetBoxed`, written nowhere else in
+## that code, captured by a function, and not a function declaration's.
+## Each with its set's place, and the number it sets when the instruction
+## before is a literal.
+top_candidates : Bytecode.Program,
+U64 -> List(
 	{
 		slot : U64,
 		at : U64,
 		literal : [Literal(F64), Computed],
 	},
 )
-top_candidates = |program| {
+top_candidates = |program, scope| {
 	code = item_at(program.codes, program.main)
 	class_slots = (Classes.classes_of(program) ?? []).join_map(
 		|class| [class.table_slot, class.construct_slot, class.class_slot],
@@ -1112,7 +1143,6 @@ top_candidates = |program| {
 	var $captured = []
 	var $writes = List.repeat(0, code.frame_size)
 	var $sets = []
-	var $open = True
 	for at in 0..<code.ops.len() {
 		instruction = item_at(code.ops, at)
 		match instruction {
@@ -1131,22 +1161,18 @@ top_candidates = |program| {
 			_ => {}
 		}
 		match instruction {
-			SetBoxed(slot) =>
-				if $open {
-					literal = if at == 0 {
-						Computed
-					} else {
-						match item_at(code.ops, at - 1) {
-							PushNumber(x) => Literal(x)
-							_ => Computed
-						}
+			SetBoxed(slot) if slot < scope => {
+				literal = if at == 0 {
+					Computed
+				} else {
+					match item_at(code.ops, at - 1) {
+						PushNumber(x) => Literal(x)
+						_ => Computed
 					}
-					$sets = $sets.append({ slot, at, literal })
 				}
-			_ =>
-				if ends_prefix(instruction) {
-					$open = False
-				}
+				$sets = $sets.append({ slot, at, literal })
+			}
+			_ => {}
 		}
 	}
 	captured = $captured
@@ -1167,18 +1193,6 @@ slot_written_by = |instruction| match instruction {
 	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
 	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
 	_ => WritesNone
-}
-
-## Whether an instruction ends the run before a code's first call or jump:
-## a call, which may run a function, or any jump, past which a set may not
-## run.
-ends_prefix : Bytecode.Op -> Bool
-ends_prefix = |instruction| match instruction {
-	Call(_) | CallSpread(_) | CallMethodSpread(_) | CallIndexed(_) | Construct(_) => True
-	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => True
-	SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) => True
-	IterNext(_) | EnterTry(_) | Throw(_) | Return | Finish => True
-	_ => False
 }
 
 ## The count of a code's parameters, or none for packed ones.
@@ -3332,6 +3346,11 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	)
 	GetProperty(name, _) =>
 		match low.stack_entries.last() {
+			# `Math.PI`, the double nearest pi; `Math` itself has no value.
+			Ok({ kind: MathObject, .. }) if name == "PI" => {
+				taken = operands(low, 1)
+				Ok(push(taken.low, { kind: Number, instructions: [F64Const(3.141592653589793)] }))
+			}
 			Ok({ kind: Text, .. }) if name == "length" => {
 				taken = operands(low, 1)
 				length = Call(low.routines + Strings.length_routine)
@@ -4017,7 +4036,7 @@ math_lowered = |low, { name, count }| {
 			return Err("`Math.${name}` of ${kind_said(kind)}")
 		}
 	}
-	code = Math.instructions(name, count)?
+	code = Math.instructions(name, { count, scratch: low.frame })?
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
 	Ok(push(rest, { kind: Number, instructions: code }))
 }
@@ -4733,9 +4752,16 @@ allocating_codes = |src| {
 		program,
 		LoweringBasics.unannotated,
 	) ?? crash "Lower.allocating_codes: a program js-x86 types"
+	top_scope = scope_size(tree)
 	made = program_module(
 		analysis,
-		{ code_types: [], whole_locals: [], traps: [], operations: Dict.empty() },
+		{
+			code_types: [],
+			whole_locals: [],
+			traps: [],
+			operations: Dict.empty(),
+			top_scope,
+		},
 	) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
 	routines = imports_count + count
