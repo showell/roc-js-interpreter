@@ -1,0 +1,3 @@
+// refused: type: the alias `Pair` names `Nope`, which is no type of this program: declare `type Nope = <type>;` or `class Nope`, or name a type it declares (line 2, column 6)
+type Pair = { left: Nope, right: number };
+console.log(1);

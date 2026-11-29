@@ -1,0 +1,3 @@
+// refused: expected `;` to end the alias `Count`: write `type Count = <type>;` (line 3, column 1)
+type Count = i32
+console.log(1);

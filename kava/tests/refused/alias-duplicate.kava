@@ -1,0 +1,5 @@
+// refused: type: a second alias `Point`: an alias is declared once: rename this one, or delete it (line 3, column 6)
+type Point = { x: number, y: number };
+type Point = { x: i32, y: i32 };
+const p: Point = { x: 1, y: 2 };
+console.log(p.x);

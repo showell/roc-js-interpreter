@@ -139,6 +139,11 @@ KavaState :: [].{
 			},
 		),
 		tree_cuts : List(Edits.Edit),
+		# The program's type aliases, each resolved (KavaTypingAliases), and
+		# the token each declaration starts at, scanned before any statement
+		# is read so that an alias may be named anywhere in the file.
+		aliases : List({ name : Str, shape : KavaTypes.Shape }),
+		alias_starts : List(U64),
 	}
 
 	## A function's types: each parameter's, in order, and its result's.
@@ -236,6 +241,8 @@ KavaState :: [].{
 		signatures: [],
 		typed_fields: [],
 		tree_cuts: [],
+		aliases: [],
+		alias_starts: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------

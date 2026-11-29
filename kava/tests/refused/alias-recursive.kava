@@ -1,0 +1,3 @@
+// refused: type: the alias `Tree` names itself: an alias is exactly its definition, so it can't hold itself: write the inner type out, or declare a class for it (line 2, column 6)
+type Tree = { value: number, children: Tree[] };
+console.log(1);

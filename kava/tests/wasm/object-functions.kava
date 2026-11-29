@@ -1,30 +1,35 @@
 // Objects passed to functions and returned, `===` by identity, an object
 // of many keys whose entries grow past 4, 8 and 16 (js-x86's capacities),
-// and an object holding an object.
-function bump(c: { count: i32 }): { count: i32 } {
+// and an object holding an object. The port names its record types by
+// aliases, each exactly its definition.
+type Counter = { count: i32 };
+type Made = { x: i32, y: i32, inner: { sum: i32 } };
+type Stack = { items: i32[], inner: { sum: i32 } };
+type Wide = { k0: i32, k1: i32, k2: i32, k3: i32, k4: i32, k5: i32, k6: i32, k7: i32, k8: i32, k9: i32, k10: i32, k11: i32, k12: i32, k13: i32, k14: i32, k15: i32, k16: i32, k17: i32, last: string };
+function bump(c: Counter): Counter {
   c.count += 1;
   return c;
 }
-function made(x: i32, y: i32): { x: i32, y: i32, inner: { sum: i32 } } {
+function made(x: i32, y: i32): Made {
   return { x: x, y: y, inner: { sum: x + y } };
 }
-function sum(st: { items: i32[], inner: { sum: i32 } }): i32 {
+function sum(st: Stack): i32 {
   let t: i32 = 0;
   for (const v of st.items) t = t + v;
   return t + st.inner.sum;
 }
 function main() {
-  const c: { count: i32 } = { count: 0 };
-  const same: { count: i32 } = bump(bump(c));
+  const c: Counter = { count: 0 };
+  const same: Counter = bump(bump(c));
   console.log(c.count, same === c ? "same" : "not", same !== c ? "not" : "same");
-  const p: { x: i32, y: i32, inner: { sum: i32 } } = made(2, 3);
-  const q: { x: i32, y: i32, inner: { sum: i32 } } = made(2, 3);
+  const p: Made = made(2, 3);
+  const q: Made = made(2, 3);
   console.log(p === q ? "same" : "not", p === p ? "same" : "not", p.inner.sum, q.x);
-  const st: { items: i32[], inner: { sum: i32 } } = { items: [1, 2, 3], inner: p.inner };
+  const st: Stack = { items: [1, 2, 3], inner: p.inner };
   console.log(sum(st));
   p.inner.sum = 100;
   console.log(sum(st), st.inner === p.inner ? "shared" : "apart");
-  const wide: { k0: i32, k1: i32, k2: i32, k3: i32, k4: i32, k5: i32, k6: i32, k7: i32, k8: i32, k9: i32, k10: i32, k11: i32, k12: i32, k13: i32, k14: i32, k15: i32, k16: i32, k17: i32, last: string } = { k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, k7: 7, k8: 8, k9: 9, k10: 10, k11: 11, k12: 12, k13: 13, k14: 14, k15: 15, k16: 16, k17: 17, last: "end" };
+  const wide: Wide = { k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, k7: 7, k8: 8, k9: 9, k10: 10, k11: 11, k12: 12, k13: 13, k14: 14, k15: 15, k16: 16, k17: 17, last: "end" };
   wide.k16 = wide.k16 * 2;
   console.log(wide.k0, wide.k3, wide.k4, wide.k8, wide.k15, wide.k16, wide.k17, wide.last);
 }
