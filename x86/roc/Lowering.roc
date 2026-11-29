@@ -808,6 +808,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				traps: proved.traps,
 				typed_parameters: typed_by_code.get(index) ?? [],
 				proved_kinds: proved.kinds,
+				takes: proved.takes,
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
 			match code_items(context, frames) {
@@ -5450,8 +5451,12 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				kept: Kept,
 			},
 		)
-		MethodLookup(name, _) =>
+		MethodLookup(name, looked_at) =>
 			match (LoweringBasics.kind_below(state, 0), name) {
+				# KavaScript's `take`, a Map's or an Array's (BuiltinLowering's
+				# `take_items`); JavaScript's own `o.take` is a method call.
+				(_, "take") if site.context.takes.contains(looked_at) =>
+					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Console, "log") => Ok(
 					LoweringBasics.falling([], LoweringBasics.with_top(state, Log)),
 				)

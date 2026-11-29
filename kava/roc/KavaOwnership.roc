@@ -120,11 +120,13 @@ KavaOwnership :: [].{
 
 	## What the rules found in a program they let be.
 	## Each `take` is placed by the `.` or `?.` before it, which checked and
-	## strip modes write as kava's method (`m[$kava_take()](k)`).
+	## strip modes write as kava's method (`m[$kava_take()](k)`), and by its
+	## call's place, which js-x86's bytecode carries (`take_calls`).
 	Found : {
 		moves : List(KavaOwnership.Place),
 		appends : List(KavaOwnership.Append),
 		takes : List(KavaOwnership.Place),
+		take_calls : List(KavaOwnership.Place),
 	}
 
 	## How a variable is held; `Part` is an item lent by the container named,
@@ -176,6 +178,7 @@ KavaOwnership :: [].{
 		# Each variable spent anywhere, as it was then, for a `catch`.
 		spent : List(KavaOwnership.Tracked),
 		takes : List(KavaOwnership.Place),
+		take_calls : List(KavaOwnership.Place),
 	}
 
 	## Where the walk stands: the facts, the scopes around it by number
@@ -353,6 +356,7 @@ KavaOwnership :: [].{
 				matched: [],
 				spent: [],
 				takes: [],
+				take_calls: [],
 			},
 			walk: {
 				facts: facts,
@@ -379,6 +383,7 @@ KavaOwnership :: [].{
 			moves: out.gathered.moves,
 			appends: out.gathered.appends,
 			takes: out.gathered.takes,
+			take_calls: out.gathered.take_calls,
 		})
 	}
 
@@ -2082,7 +2087,7 @@ KavaOwnership :: [].{
 			handlings: (Lent, Lent),
 			flow,
 		})
-		Call(callee, arguments, _) => KavaOwnership.call({ code: { callee, arguments }, flow })
+		Call(callee, arguments, at) => KavaOwnership.call({ code: { callee, arguments, at }, flow })
 		OptionalCall(
 			Member(_, "take", at),
 			_,
@@ -2091,8 +2096,8 @@ KavaOwnership :: [].{
 			why = "a `take` is called with its arguments at once: write `m.take(k)`"
 			Err(KavaOwnership.fault_at(at, why))
 		}
-		OptionalCall(callee, arguments, _) => KavaOwnership.call({
-			code: { callee, arguments },
+		OptionalCall(callee, arguments, at) => KavaOwnership.call({
+			code: { callee, arguments, at },
 			flow,
 		})
 		Chain(chain) => KavaOwnership.expression({ code: chain, handling, flow })
@@ -2461,11 +2466,15 @@ KavaOwnership :: [].{
 	## A call: its callee read, and each argument in the handling its hold
 	## and the callee's parameter give it.
 	call : {
-		code : { callee : Ast.Expression, arguments : List(Ast.Element) },
+		code : {
+			callee : Ast.Expression,
+			arguments : List(Ast.Element),
+			at : Ast.Where,
+		},
 		flow : KavaOwnership.Flow,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
 	call = |{ code, flow }| {
-		{ callee, arguments } = code
+		{ callee, arguments, at: call_at } = code
 		called = match callee {
 			Member(object, method, _) => {
 				object_handling = if KavaOwnership.self_giving_methods.contains(method) {
@@ -2478,7 +2487,7 @@ KavaOwnership :: [].{
 			_ => KavaOwnership.expression({ code: callee, handling: Lent, flow })?
 		}
 		is_log = KavaOwnership.is_console_log(callee)
-		var $flow = KavaOwnership.take_met({ callee, flow: called })?
+		var $flow = KavaOwnership.take_met({ callee, call_at, flow: called })?
 		visiting = KavaOwnership.visiting_of({ callee, count: arguments.len() }, flow)
 		var $number = 0
 		for argument in arguments {
@@ -2570,9 +2579,10 @@ KavaOwnership :: [].{
 	## which it would change.
 	take_met : {
 		callee : Ast.Expression,
+		call_at : Ast.Where,
 		flow : KavaOwnership.Flow,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
-	take_met = |{ callee, flow }| {
+	take_met = |{ callee, call_at, flow }| {
 		(object, at) = match callee {
 			Member(inner, "take", dot) => (inner, dot)
 			OptionalMember(inner, "take", dot) => (inner, dot)
@@ -2594,7 +2604,8 @@ KavaOwnership :: [].{
 		}
 		gathered = flow.gathered
 		takes = gathered.takes.append(KavaOwnership.place_of(at))
-		Ok({ ..flow, gathered: { ..gathered, takes: takes } })
+		take_calls = gathered.take_calls.append(KavaOwnership.place_of(call_at))
+		Ok({ ..flow, gathered: { ..gathered, takes, take_calls } })
 	}
 
 	## Whether a call visits a held container's items with its first

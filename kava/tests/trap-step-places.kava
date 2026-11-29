@@ -1,0 +1,17 @@
+// An integer's step traps wherever its target is: a record's field
+// (`c.n++`), a captured variable (a closure's `count++`), each near miss
+// printed, then one trap at the end. The wasm ports' counters and fields
+// (kava/tests/wasm/) step these places; general policy for the traps.
+const c: { n: i32 } = { n: 2147483645 };
+c.n++;
+++c.n;
+console.log(c.n);
+let count: i32 = -2147483647;
+const down = () => {
+  count--;
+};
+down();
+console.log(count);
+c.n--;
+console.log(c.n);
+down();

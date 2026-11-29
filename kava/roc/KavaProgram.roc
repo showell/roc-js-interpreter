@@ -60,6 +60,7 @@ KavaProgram :: [].{
 		})?
 		KavaRules.ghosts_kept_apart(reader)?
 		KavaRules.handovers_held(reader)?
+		KavaRules.early_calls_held(reader)?
 		if claims == Checked {
 			KavaCostCheck.claims_held(reader)?
 		}

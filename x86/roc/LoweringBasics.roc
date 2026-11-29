@@ -145,6 +145,9 @@ LoweringBasics :: [].{
 		# The kinds kava's types prove of the values operations, cells and
 		# `for ... of` items give (`ProvedKinds`); none for JavaScript.
 		proved_kinds : LoweringBasics.ProvedKinds,
+		# KavaScript's `take` calls, by their call's place; none for
+		# JavaScript, whose `o.take(...)` is an ordinary method call.
+		takes : List(Ast.Where),
 	}
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
@@ -153,6 +156,7 @@ LoweringBasics :: [].{
 	## operations, cells and items give (`ProvedKinds`).
 	Proved : {
 		appends : List(Ast.Where),
+		takes : List(Ast.Where),
 		traps : List(LoweringBasics.Trap),
 		signatures : List(LoweringBasics.Signature),
 		kinds : LoweringBasics.ProvedKinds,
@@ -160,7 +164,13 @@ LoweringBasics :: [].{
 
 	## A program's facts when it is JavaScript.
 	unannotated : LoweringBasics.Proved
-	unannotated = { appends: [], traps: [], signatures: [], kinds: LoweringBasics.nothing_proved }
+	unannotated = {
+		appends: [],
+		takes: [],
+		traps: [],
+		signatures: [],
+		kinds: LoweringBasics.nothing_proved,
+	}
 
 	## The kinds of values kava's types prove (kava/README.md's "What the
 	## type rules hand on"), each a value's kind, never `Value`:
