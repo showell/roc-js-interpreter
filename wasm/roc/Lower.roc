@@ -395,7 +395,7 @@ program_module = |analysis| {
 		top_constants: [],
 		codes: analysis.codes,
 		hints: [],
-		replaceable: replaceable_sites(analysis),
+		replaceable_sites: replaceable_sites(analysis),
 	}
 	top_constants = top_constants_of(program, unknown)
 	classless(program)?
@@ -594,7 +594,7 @@ Shared : {
 	hints : List(Hint),
 	# Each code's object literals js-x86's escape facts prove `Local`, by
 	# their places: the ones a lowering may scalar replace (`Scalar`).
-	replaceable : List(List(U64)),
+	replaceable_sites : List(List(U64)),
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -603,12 +603,11 @@ Shared : {
 ## a call or a throw. Read here, never derived: the rule has one home.
 replaceable_sites : Facts.Analysis -> List(List(U64))
 replaceable_sites = |analysis| {
-	sites = Facts.allocations(analysis)
+	local_objects = Facts.allocations(analysis).keep_if(
+		|site| site.kind == Object and site.outcome == Local,
+	)
 	analysis.program.codes.map_with_index(
-		|_, index|
-			sites
-				.keep_if(|site| site.code == index and site.kind == Object and site.outcome == Local)
-				.map(|site| site.at),
+		|_, index| local_objects.keep_if(|site| site.code == index).map(|site| site.at),
 	)
 }
 
@@ -1140,7 +1139,7 @@ code_lowered : Bytecode.Program,
 } -> Try(Wasm.Function, Str)
 code_lowered = |program, { index, shared, signatures, type_index }| {
 	{ context, parameters } = context_of(program, { index, shared, signatures, gathering: False })?
-	candidates = shared.replaceable.get(index) ?? []
+	candidates = shared.replaceable_sites.get(index) ?? []
 	accepted = candidates.keep_if(
 		|site| replaceable_alone({ ..context, scalar_sites: [site] }, parameters),
 	)
@@ -1997,7 +1996,9 @@ plain_read = |context, { low, slot }|
 			HoldsBoolean => Boolean
 			HoldsArray(items) => Array(items)
 			HoldsObject(shape) => Object(shape)
-			HoldsScalar(replaced) => return Ok(push(low, { kind: Scalar(replaced), instructions: [] }))
+			HoldsScalar(replaced) => {
+				return Ok(push(low, { kind: Scalar(replaced), instructions: [] }))
+			}
 			_ if context.integer_slots.contains(slot) => Integer
 			_ => Number
 		}
@@ -2752,7 +2753,12 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 				found = object_entry({ shape: replaced.shape, key: name })?
 				local = field_local(low, { site: replaced.site, slot: found.slot })?
 				taken = operands(low, 1)
-				Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: [LocalGet(local)] }))
+				Ok(
+					push(
+						taken.low,
+						{ kind: kind_of_field(found.field), instructions: [LocalGet(local)] },
+					),
+				)
 			}
 			_ => Err("an object")
 		}
@@ -2894,12 +2900,8 @@ instruction_made = |context, { at, instruction, low, arriving_integers }| match 
 		if context.scalar_sites.contains(at) {
 			scalar_made(low, at)
 		} else {
-			Ok(
-				push(
-					low,
-					{ kind: Object(""), instructions: [Call(objects_routine(low, Objects.new_routine))] },
-				),
-			)
+			allocated = Call(objects_routine(low, Objects.new_routine))
+			Ok(push(low, { kind: Object(""), instructions: [allocated] }))
 		}
 	SetField(key) => field_set(context, { low, key })
 	SpreadFields(_) => Err("an object spread `{...}`")
@@ -3927,7 +3929,8 @@ allocating_codes = |src| {
 	analysis = Kinds.analysis_of(program) ?? crash "Lower.allocating_codes: a program js-x86 types"
 	made = program_module(analysis) ?? crash "Lower.allocating_codes: a module"
 	count = analysis.program.codes.len()
-	new = imports_count + count + Strings.routines_count + Arrays.routines_count + Objects.new_routine
+	routines = imports_count + count
+	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine
 	calls_new = |function|
 		function.instructions.any(
 			|instruction|
@@ -3957,8 +3960,11 @@ expect {
 ## An object whose identity is asked (`===`) is allocated, though its facts
 ## have it `Local`.
 expect {
-	src = "function f(n) { const a = { v: n }; const b = a; if (a === b) return a.v; return 0; } console.log(f(2));"
-	allocating_codes(src) == [0]
+	src = [
+		"function f(n) { const a = { v: n }; const b = a;",
+		"if (a === b) return a.v; return 0; } console.log(f(2));",
+	]
+	allocating_codes(Str.join_with(src, " ")) == [0]
 }
 
 ## An object stored into an array on one branch escapes, so it is
