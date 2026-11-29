@@ -539,7 +539,8 @@ Lexer :: [].{
 		rest = src.sublist({ start: scanner.at, len: 4 })
 		match Lexer.punctuators.find_first(|punctuator| rest.starts_with(punctuator.to_utf8())) {
 			Ok(punctuator) => {
-				made = Lexer.with_token(scanner, Punct(punctuator), scanner.at)
+				from = scanner.at
+				made = Lexer.with_token(scanner, Punct(punctuator), from)
 				opened = if punctuator == "{" {
 					made.depth + 1
 				} else {
@@ -547,7 +548,7 @@ Lexer :: [].{
 				}
 				Ok({
 					..made,
-					at: scanner.at + punctuator.count_utf8_bytes(),
+					at: from + punctuator.count_utf8_bytes(),
 					depth: opened,
 				})
 			}
@@ -576,10 +577,11 @@ Lexer :: [].{
 				Middle,
 			)
 		} else {
-			made = Lexer.with_token(scanner, Punct("}"), scanner.at)
+			from = scanner.at
+			made = Lexer.with_token(scanner, Punct("}"), from)
 			Ok({
 				..made,
-				at: scanner.at + 1,
+				at: from + 1,
 				depth: made.depth.minus_saturated(1),
 			})
 		}
