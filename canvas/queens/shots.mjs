@@ -3,11 +3,12 @@
 //
 //   node canvas/queens/shots.mjs OUT_DIR 4.5 9.2 11
 //
-// Each is index.html with its clock set to T and paused (the page has no
-// address parameters), taken twice: at 960 by 600, a laptop's window, saved
-// as OUT_DIR/queens-T.png, and at 390 by 844, a phone's, as
-// OUT_DIR/queens-T-phone.png. Any exception the page throws is printed and
-// fails the run.
+// Each is a page with its clock set to T and paused (the page has no
+// address parameters), index.html and wasm.html alike, in three windows: a
+// short wide one, 1440 by 760 and 1280 by 600, and a normal one, 1440 by
+// 900, saved as OUT_DIR/queens-PAGE-T-WxH.png. Any exception a page throws
+// is printed and fails the run. wasm.html needs queens_wasm_module.js beside
+// it (queens_wasm_check.shale writes it).
 
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -24,12 +25,13 @@ mkdirSync(resolve(out), { recursive: true });
 let failed = false;
 await withBrowser(async (link) => {
 	for (const t of times) {
-		for (const [width, height, suffix] of [[960, 600, ""], [390, 844, "-phone"]]) {
+		for (const [name, html] of [["js", "index.html"], ["wasm", "wasm.html"]]) for (const [width, height] of [[1440, 760], [1280, 600], [1440, 900]]) {
 			const page = await tab(link, { width, height });
-			await load(link, page, pathToFileURL(join(here, "index.html")).href);
+			await load(link, page, pathToFileURL(join(here, html)).href);
+			for (let i = 0; i < 50 && !(await evaluate(page, "typeof tick === 'function'")); i++) await sleep(100);
 			await evaluate(page, "paused = true; clock = " + Number(t) + ";");
-			await sleep(200);
-			const file = join(resolve(out), "queens-" + t + suffix + ".png");
+			await sleep(400);
+			const file = join(resolve(out), "queens-" + name + "-" + t + "-" + width + "x" + height + ".png");
 			await shot(page, file);
 			for (const e of page.thrown) { console.error("thrown at t=" + t + ": " + e); failed = true; }
 			console.log(file);

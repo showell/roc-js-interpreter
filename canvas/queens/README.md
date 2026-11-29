@@ -43,8 +43,13 @@ strip changes with every move, as the board does. A counter in the top left
 gives the solutions found, the backtracks (each queen moved on or taken off)
 and the speed.
 
-**The list of solutions** stands beside the board, or under it on a phone,
-and gains a line as each solution is found, in step with the counter. A
+**The picture** is a fixed 960 by 540, letterboxed in the window and scaled
+by the browser, the same on index.html and wasm.html (queens.css): the
+counters in the left column, the strip above the board, the board on the
+left, the list of solutions to its right. Every part over the picture is
+sized in the stage's container units, so it scales with it.
+
+**The list of solutions** stands to the board's right, and gains a line as each solution is found, in step with the counter. A
 line is the solution's number and its 24 bits: each queen's column, 0 to 7,
 in 3 bits, bottom row first. The first solution, 1 5 8 6 3 7 2 4, is columns
 0 4 7 5 2 6 1 3, so its line is `#01 000 100 111 101 010 110 001 011`. The
@@ -101,8 +106,9 @@ page has no hidden options or address parameters.
     frame is deterministic, the loop comes round, and a frame costs well under
     16 ms of CPU.
 - `node canvas/queens/shots.mjs OUT_DIR 20.3 30 42.6 51.5 90 101.18` saves
-  stills from headless Chromium, through `tools/chromium.mjs`, each at 960 by
-  600 (a laptop) and at 390 by 844 (a phone). Those times show row 8's first
+  stills of index.html and wasm.html from headless Chromium, through
+  `tools/chromium.mjs`, each in a short wide window (1440 by 760, 1280 by
+  600) and a normal one (1440 by 900). Those times show row 8's first
   stuck beat, the warm-up, the victory lap, the restart's advance, the snap
   and a green flash.
 

@@ -1,0 +1,55 @@
+/* Eight Queens' page, shared by index.html (queens.js) and wasm.html (the
+   search compiled to wasm). The picture is a fixed 960 by 540 canvas the
+   browser scales into #stage, letterboxed in the window; every part over it
+   is placed and sized in the stage's container units (cqw, cqh), so it
+   scales with the picture and nothing is sized against the window. The
+   board's place is queens.js's layout(): its left at 18% of the width, its
+   top at 13% of the height, its side 78% of the height; the strip sits in
+   the band above it, the counters in the column to its left, the list of
+   solutions (placed by driver.js from layout()) to its right, the title
+   under the list. The strip's look follows the Nibble pages' cells
+   (cook-levin's web/nibble.css). */
+:root { --bg: #12161c; --text: #e6eaee; --muted: #8d96a3; --line: #34343a; --panel: #1c2129; --accent: #7aa2f0; --good: #ffce40; --bad: #d62828; --purple: #612bde; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+#stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); background: var(--bg); overflow: hidden; container-type: size; }
+#scene { display: block; width: 100%; height: 100%; }
+/* The strip: centred over the board (its middle at 18cqw + 39cqh), in the band above it. */
+#strip { position: absolute; left: calc(18cqw + 39cqh); top: 2.2cqh; transform: translateX(-50%); display: flex; gap: 0.9cqh; pointer-events: none; }
+.cell { display: flex; flex-direction: column; align-items: center; width: 6.4cqh; padding: 0.5cqh 0 0.3cqh; border: 1px solid var(--line); border-radius: 0.9cqh; background: var(--panel); transition: background 0.08s; }
+.cell b { font: 700 4.4cqh/1.1 ui-monospace, Menlo, Consolas, monospace; }
+.cell small { font-size: 1.6cqh; color: var(--muted); letter-spacing: 0.03em; }
+.cell.empty b { color: var(--muted); }
+.cell.changing { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.cell.changing b { color: var(--accent); }
+.cell.stuck { background: var(--bad); border-color: var(--bad); }
+.cell.stuck b, .cell.stuck small { color: #fff; }
+.cell.solved { background: var(--good); border-color: var(--good); }
+.cell.solved b, .cell.solved small { color: #1d1608; }
+.cell.won { background: #46dc6e; border-color: #46dc6e; }
+.cell.won b, .cell.won small { color: #08200f; }
+/* The counters, in the column left of the board (which starts at 18cqw). */
+#hud { position: absolute; left: 1.4cqw; top: 13cqh; width: 15cqw; display: grid; grid-template-columns: auto; gap: 0.2cqh; pointer-events: none; font: 600 2cqh/1.3 system-ui, sans-serif; letter-spacing: 0.06em; }
+#hud span { color: var(--muted); }
+#hud b { font: 700 3.4cqh/1.2 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; margin-bottom: 1.2cqh; }
+#ff { position: absolute; right: 1.4cqw; top: 2.2cqh; pointer-events: none; padding: 0.9cqh 1.6cqh; background: #b3121b; color: #fff; font: italic 900 2.6cqh/1 system-ui, sans-serif; letter-spacing: 0.08em; opacity: 0; }
+/* The commentary, in the band under the board. */
+#caption { position: absolute; left: 18cqw; width: 78cqh; bottom: 0.6cqh; text-align: center; pointer-events: none; font-size: 2.3cqh; line-height: 1.2; text-shadow: 0 1px 3px #000; }
+#strap { position: absolute; left: 1.4cqw; bottom: 16cqh; display: flex; pointer-events: none; font: 700 3cqh/1 system-ui, sans-serif; letter-spacing: 0.05em; box-shadow: 0 2px 10px rgba(0,0,0,0.5); opacity: 0; }
+#strap span { padding: 0.45em 0.7em; }
+#strap-title { background: var(--purple); color: #fff; }
+#strap.stuck #strap-title { background: var(--bad); }
+#strap-line { background: rgba(16,22,31,0.92); color: #f2f4f6; font-weight: 600; }
+/* The title (and on wasm.html, what of the page is KavaScript), under the list. */
+#title { position: absolute; right: 1.4cqw; bottom: 6.6cqh; width: 34cqw; text-align: right; opacity: 0.7; pointer-events: none; font-size: 1.9cqh; }
+#note { position: absolute; right: 1.4cqw; bottom: 1cqh; width: 34cqw; text-align: right; pointer-events: none; font-size: 1.9cqh; line-height: 1.3; }
+#info { position: absolute; left: 1.4cqw; bottom: 1cqh; width: 15cqw; opacity: 0.6; pointer-events: none; font-size: 1.6cqh; }
+#error { position: absolute; left: 1.4cqw; top: 2cqh; width: 60cqw; color: #ff8a80; white-space: pre-wrap; font-size: 2cqh; }
+/* The list of solutions: placed and sized by driver.js from the core's layout(). Each line's 24 bits in eight groups of three, one a queen, shaded in turn so each group reads. */
+#ledger { position: absolute; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; padding: 6px 6px 4px; border: 1px solid var(--line); border-radius: 8px; background: rgba(28,33,41,0.85); }
+#ledger-head { font: 1em/1.3 system-ui, sans-serif; color: var(--muted); }
+#ledger-list { flex: 1; overflow-y: auto; scrollbar-width: thin; font-family: ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.line { display: flex; white-space: pre; line-height: 1.45; border-radius: 3px; }
+.line .number { color: var(--muted); margin-right: 0.5em; }
+.line .bits { padding: 0 0.12em; margin-right: 0.12em; border-radius: 2px; }
+.line .bits:nth-child(even) { background: rgba(122,162,240,0.16); }
+.line .bits:nth-child(odd) { background: rgba(255,255,255,0.05); }

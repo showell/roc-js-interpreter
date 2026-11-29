@@ -6,6 +6,10 @@
 --
 --   shale kava/cost.shale file=kava/tests/cost/dedupe.kava
 --   shale kava/cost.shale file=kava/tests/cost/cliff.kava base=4096
+--   shale kava/cost.shale file=canvas/queens/queens.kava before=kava/lib/math.kava
+--
+-- `before=` names files (comma-separated) put in front of the program, as a
+-- scene's own checks put KavaScript's math until kava has modules.
 --
 -- `kava counted` writes the program with a counter of its work
 -- (kava/roc/KavaCost.roc: a loop's trip counts one, a builtin of the cost
@@ -220,8 +224,8 @@ end
 -- The static check's refusal of the program (kava/roc/KavaCostCheck.roc),
 -- which `kava checked` judges before anything runs, or nil when it passes;
 -- any other refusal stops the run.
-function static_check(exe, file)
-  local s = run({exe, "checked", basename(file), read(file)}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
+function static_check(exe, file, text)
+  local s = run({exe, "checked", basename(file), text}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if s.code == 0 then return nil end
   local said = lines(trim(s.out))
   local last = get(said, #said, "")
@@ -236,8 +240,15 @@ function main()
   local k = log2_of(base)
   if k == nil or base < 16 then fail(WHO .. ": base= is a power of two of 16 or more, not " .. base) end
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
-  local static_fault = static_check(exe, file)
-  local r = run({exe, "counted", basename(file), read(file)}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
+  -- `before=`: files put in front of the program, as a scene's checks put
+  -- KavaScript's math (kava/lib/math.kava) until kava has modules.
+  local text = ""
+  for f in split(arg("before", ""), ",") do
+    if f ~= "" then text = text .. read(f) end
+  end
+  text = text .. read(file)
+  local static_fault = static_check(exe, file, text)
+  local r = run({exe, "counted", basename(file), text}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/cost"
   mkdir(out_dir)

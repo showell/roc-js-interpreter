@@ -464,26 +464,18 @@ function queen(out, x, y, size, k, alpha, layer, C) {
 	emit(out, placed([0.3, 0.66, 0.7, 0.66, 0.7, 0.69, 0.3, 0.69], x, y, size, k), C.shine, alpha * 0.8, layer, 0);
 }
 
-// Where the board sits on the screen (its left, its top, its side and a
-// square's), and the panel that holds the list of solutions. On a wide
-// screen the panel stands to the board's right, the board moving left to
-// make room when it must; on a tall one (a phone) it sits under the board.
+// Where the board sits in the 16:9 picture (its left, its top, its side
+// and a square's), and the panel that holds the list of solutions. The
+// picture is a fixed 960 by 540, letterboxed by the page: the counters in
+// the left column, the strip in the band above the board, the board on the
+// left, the list of solutions to its right, the title under the list.
 function layout(width, height, n) {
 	const gap = height * 0.03;
-	if (width >= height * 1.15) {
-		const panel_w = Math.min(height * 0.42, width * 0.3);
-		const side = Math.min(height * 0.74, width - panel_w - 3 * gap);
-		const top = height * 0.56 - side / 2;
-		let left = (width - side) / 2;
-		if (left < panel_w + 2 * gap) left = (width - side - panel_w - gap) / 2;
-		const px = left + side + gap;
-		return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: Math.min(panel_w, width - px - gap / 2), h: side } };
-	}
-	const side = Math.min(width * 0.92, height * 0.52);
-	const top = height * 0.17;
-	const left = (width - side) / 2;
-	const py = top + side + gap * 1.2;
-	return { left: left, top: top, sq: side / n, side: side, panel: { x: left, y: py, w: side, h: height * 0.9 - py } };
+	const side = height * 0.78;
+	const top = height * 0.13;
+	const left = width * 0.18;
+	const px = left + side + gap;
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.86 } };
 }
 
 // The squares in `row` attacked by queens below it (each the nearest

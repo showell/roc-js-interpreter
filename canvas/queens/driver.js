@@ -1,8 +1,11 @@
-// The thin driver: each animation frame, ask the core (queens.js) for
-// frame(t)'s polygons and fill them on the canvas, then print what hud(t)
-// and strip(t) say in the page's DOM. Space or a click pauses; the polygon
-// count and the frame time show in the corner. Adapted from
-// canvas/corner/driver.js.
+// The thin driver: each animation frame, ask the core for frame(t)'s
+// polygons and fill them on the canvas, then print what hud(t), strip(t)
+// and ledger(t) say in the page's DOM. The picture is a fixed 960 by 540
+// canvas the browser scales into a letterboxed stage (queens.css), the
+// strip, counters and ledger placed on the stage. index.html runs it over
+// queens.js; wasm.html over queens.js with its event_at, board_at and plan
+// the module's (wasm_boot.js). Space or a click pauses; the polygon count
+// and the frame time show in the corner. Adapted from canvas/corner/driver.js.
 
 var canvas = document.getElementById("scene");
 var g = canvas.getContext("2d");
@@ -14,10 +17,12 @@ var clock = 0;
 var last = null;
 var average_ms = 0;
 
+// The picture is always 960 by 540; the stage's CSS letterboxes it.
+var W = 960;
+var H = 540;
 function fit() {
-	var scale = window.devicePixelRatio || 1;
-	canvas.width = Math.round(canvas.clientWidth * scale);
-	canvas.height = Math.round(canvas.clientHeight * scale);
+	canvas.width = W;
+	canvas.height = H;
 }
 
 function paint(polys) {
@@ -114,7 +119,8 @@ function ledger_line(line) {
 	return row;
 }
 function lay_ledger(t) {
-	var scale = window.devicePixelRatio || 1;
+	// The stage's CSS pixels a picture pixel.
+	var scale = W / canvas.clientWidth;
 	var p = layout(canvas.width, canvas.height, 8).panel;
 	var box = ledger_el.style;
 	box.left = (p.x / scale) + "px";
@@ -157,7 +163,6 @@ function tick(now) {
 	requestAnimationFrame(tick);
 }
 
-window.addEventListener("resize", fit);
 window.addEventListener("keydown", function (event) {
 	if (event.code === "Space") { paused = !paused; event.preventDefault(); }
 });

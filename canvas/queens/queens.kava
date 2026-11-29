@@ -106,7 +106,8 @@ function distance(a: i32, b: i32): i32 {
 	return d < 0 ? -d : d;
 }
 
-function is_safe(cols: i32[], row: i32, col: i32): boolean {
+// Cost: one look at each queen below the row, so linear in the row.
+function is_safe(cols: i32[], row: i32, col: i32): boolean cost linear(row) {
 	for (let below: i32 = 0; below < row; below++) {
 		const other: i32 = cols[below];
 		if (other === col || distance(other, col) === row - below) return false;
@@ -114,11 +115,31 @@ function is_safe(cols: i32[], row: i32, col: i32): boolean {
 	return true;
 }
 
-function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 {
+// The search's step. Cost: each column of the row against each queen
+// below it, so quadratic in the board's size (the row is below n).
+function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 cost quadratic(n) {
 	for (let col: i32 = from; col < n; col++) {
 		if (is_safe(cols, row, col)) return col;
 	}
 	return -1;
+}
+
+// is_safe's worst case: n queens below, none attacking the column, so it
+// looks at every one. (The column, n, is off the board, and each queen far
+// to its left: no diagonal reaches it.)
+size is_safe(n) {
+	const cols = [];
+	for (let i = 0; i < n; i++) cols.push(-2 * n);
+	return [cols, n, n];
+}
+
+// first_safe's worst case: a row with every column attacked, each by the
+// queen in its own column below, so every column is looked at, each past
+// the queens before its attacker.
+size first_safe(n) {
+	const cols = [];
+	for (let i = 0; i < n; i++) cols.push(i);
+	return [cols, n, 0, n];
 }
 
 // A copy of an array, its first `count` items, and the texts of a list
@@ -402,8 +423,9 @@ function plan_made(): Plan {
 	return { story: S, events: events, starts: starts, cycle: clock, solutions: solutions, families: fam, family_count: family_count };
 }
 
-// Event `k` of the plan, found by a walk.
-function event_numbered(events: Timed[], k: i32): Timed {
+// Event `k` of the plan, found by a walk (an index read of a record
+// holding arrays is refused). Cost: linear in the events.
+function event_numbered(events: Timed[], k: i32): Timed cost linear(events.length) {
 	let i: i32 = 0;
 	for (const e of events) {
 		if (i === k) return e;
@@ -417,21 +439,50 @@ function event_numbered(events: Timed[], k: i32): Timed {
 	};
 }
 
+// The walk's worst case: n events, and the last asked for.
+size event_numbered(n) {
+	const events = [];
+	for (let i = 0; i < n; i++) {
+		events.push({
+			kind: "place", row: 0, from: -1, to: 0, before: [], after: [0],
+			start: i, dur: 1, speed: 1, snap: false, victory: false,
+			solutions: 0, backtracks: 0, dead_ends: 0,
+			number: 0, family: 0, earlier: -1, turn: 0, earlier_cols: [],
+		});
+	}
+	return [events, n - 1];
+}
+
 function plan(): Plan {
 	return PLAN;
+}
+
+// The last event starting at or before `looped`, by halving. Cost: a
+// binary search is logarithmic in the events; `cost logarithmic(...)` isn't
+// enforced yet (LANGUAGE.md 2.11), so the claim is linear, which holds.
+function start_at(starts: number[], looped: number): i32 cost linear(starts.length) {
+	let lo: i32 = 0;
+	let hi: i32 = toI32(starts.length - 1);
+	while (lo < hi) {
+		const mid: i32 = divTrunc(lo + hi + 1, 2);
+		if (starts[mid] <= looped) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo;
+}
+
+// n events a second apart, and a time past the last.
+size start_at(n) {
+	const starts = [];
+	for (let i = 0; i < n; i++) starts.push(i);
+	return [starts, n + 0.5];
 }
 
 function event_at(t: number): At {
 	const P: Plan = plan();
 	const cycle: number = P.cycle;
 	const looped: number = t - Math.floor(t / cycle) * cycle;
-	let lo: i32 = 0;
-	let hi: i32 = toI32(P.starts.length - 1);
-	while (lo < hi) {
-		const mid: i32 = divTrunc(lo + hi + 1, 2);
-		if (P.starts[mid] <= looped) lo = mid;
-		else hi = mid - 1;
-	}
+	const lo: i32 = start_at(P.starts, looped);
 	const e: Timed = event_numbered(P.events, lo);
 	return { index: lo, event: e, u: Math.min(1, Math.max(0, (looped - e.start) / e.dur)), local: looped - e.start, looped: looped };
 }
@@ -566,22 +617,14 @@ function queen(out: Poly[], x: number, y: number, size: number, k: number, alpha
 	emit(out, placed(SHINE, x, y, size, k), C.shine, alpha * 0.8, layer, 0);
 }
 
+// The board in the 16:9 picture, as queens.js's `layout` places it.
 function layout(width: number, height: number, n: i32): Layout {
 	const gap: number = height * 0.03;
-	if (width >= height * 1.15) {
-		const panel_w: number = Math.min(height * 0.42, width * 0.3);
-		const side: number = Math.min(height * 0.74, width - panel_w - 3 * gap);
-		const top: number = height * 0.56 - side / 2;
-		let left: number = (width - side) / 2;
-		if (left < panel_w + 2 * gap) left = (width - side - panel_w - gap) / 2;
-		const px: number = left + side + gap;
-		return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: Math.min(panel_w, width - px - gap / 2), h: side } };
-	}
-	const side: number = Math.min(width * 0.92, height * 0.52);
-	const top: number = height * 0.17;
-	const left: number = (width - side) / 2;
-	const py: number = top + side + gap * 1.2;
-	return { left: left, top: top, sq: side / n, side: side, panel: { x: left, y: py, w: side, h: height * 0.9 - py } };
+	const side: number = height * 0.78;
+	const top: number = height * 0.13;
+	const left: number = width * 0.18;
+	const px: number = left + side + gap;
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.86 } };
 }
 
 function attackers(cols: i32[], row: i32, n: i32): i32[] {
