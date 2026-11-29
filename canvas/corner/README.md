@@ -106,6 +106,13 @@ gives.
 
 ## How it is built
 
+**In KavaScript.** `corner.js` is in the JS subset, and `corner.kava` is its
+core typed in KavaScript, everything inside the canvas: `shale
+canvas/corner/kava_check.shale` holds `corner.js` to the subset and
+`corner.kava`, in kava's checked and strip modes behind
+kava/lib/math.kava, to `digest.mjs`'s digest of `corner.js`'s frames. The
+header of `corner.kava` lists where the types made it differ.
+
 `corner.js` is the pure core, built the way the campfire's is. It has no
 DOM, no `Math.random` and no `Map`, and its output depends only on t.
 `frame(t)` returns the polygons to paint on the fixed 960 by 540 (16:9)
