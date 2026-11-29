@@ -1,10 +1,11 @@
 kava cost: owned.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
-PASS owned (owned.kava, line 5): O(n) where n = n holds
+FAIL statically (owned.kava): cost: the loop at line 17 runs n times and the string `s` grown at line 17 costs linear(s.length) each time, so the loop can be quadratic, not the declared linear(n): claim `cost quadratic(n)`, or take the growing of `s` out of the loop (line 17, column 35)
+PASS owned (owned.kava, line 5): linear(n) holds
   n = 1024, 2048, 4096, 8192
-  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; O(n) allows at most 2.08
-FAIL copied (owned.kava, line 15): the counts grow faster than O(n) where n = n
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+FAIL copied (owned.kava, line 15): the counts grow faster than linear(n)
   n = 1024, 2048, 4096, 8192
-  counts 1048576, 4194304, 16777216, 67108864: ratio 4.00, 4.00, 4.00 a doubling; O(n) allows at most 2.08
+  counts 1048576, 4194304, 16777216, 67108864: ratio 4.00, 4.00, 4.00 a doubling; linear allows at most 2.08
   the cliff: line 17, the string `s` grown inside the loop at line 17, counts 1047552, 4192256, 16773120, 67100672: ratio 4.00, 4.00, 4.00 a doubling
 kava cost: 1 of 2 claims hold
 [exit 1]

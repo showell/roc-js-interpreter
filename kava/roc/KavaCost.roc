@@ -1,7 +1,7 @@
 ## This module writes what KavaScript's counted mode adds to a checked
 ## build: a counter of the work the program does, run by node, which the
 ## cost runner (kava/cost.shale) reads at several sizes to check each
-## function's `cost O(...)` claim.
+## function's `cost` claim (`cost linear(xs.length)`).
 ##
 ## **THE COUNT IS ONE NUMBER, AND EACH PLACE THAT ADDS TO IT IS A SITE:**
 ##
@@ -152,6 +152,12 @@ KavaCost :: [].{
 			measure: One,
 		},
 	]
+
+	## The builtins of the table that call their callback once an item
+	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
+	## as a loop's body, run once an item.
+	calls_back : List(Str)
+	calls_back = ["map", "filter", "forEach", "reduce"]
 
 	## A measure as the counter's JavaScript names it.
 	measure_word : KavaCost.Measure -> Str
@@ -332,17 +338,39 @@ KavaCost :: [].{
 		$edits
 	}
 
+	## A claim's class as the counter's table names it.
+	class_word : KavaState.CostClass -> Str
+	class_word = |class| match class {
+		Constant => "constant"
+		Linear(_) => "linear"
+		Quadratic(_) => "quadratic"
+		Drafted(word, _) => word
+	}
+
+	## A claim's size's code, "" for `constant`.
+	size_of : KavaState.CostClass -> Str
+	size_of = |class| match class {
+		Constant => ""
+		Linear(size) => size
+		Quadratic(size) => size
+		Drafted(_, size) => size
+	}
+
 	## The frame round a costed function's body, the function `id` of the
-	## counter's table: entered after its `{`, with its sizes as its `where`
-	## gives them, and left at its every way out.
+	## counter's table: entered after its `{`, with its claim's size as the
+	## claim gives it (`null` for `constant`), and left at its every way out.
 	frame_edits : KavaState.Costed, U64 -> List(Edits.Edit)
 	frame_edits = |costed, id| match costed.body {
 		Framed(body) => {
 			number = id.to_str()
-			sizes = costed.claim.wheres.map(|given| "${given.name}: (${given.code})")
+			size = KavaCost.size_of(costed.claim.class)
 			frame = "$kava_frame_${number}"
-			given = Str.join_with(sizes, ", ")
-			entered = "const ${frame} = $kava_enter(${number}, { ${given} });"
+			given = if size == "" {
+				"null"
+			} else {
+				"(${size})"
+			}
+			entered = "const ${frame} = $kava_enter(${number}, ${given});"
 			left = "} finally { $kava_leave(${number}, ${frame}); } "
 			[Edits.insertion(body.open, " ${entered} try {"), Edits.insertion(body.close, left)]
 		}
@@ -405,7 +433,6 @@ KavaCost :: [].{
 	function_row : KavaState.Costed, U64 -> Str
 	function_row = |costed, id| {
 		name = costed.name
-		wheres = costed.claim.wheres.map(|given| "${given.name} = ${given.code}")
 		run = if name == "" {
 			"null"
 		} else {
@@ -424,8 +451,8 @@ KavaCost :: [].{
 			"id: ${id.to_str()}",
 			"name: ${KavaChecks.string_literal(name)}",
 			"line: ${costed.claim.line.to_str()}",
-			"claim: ${KavaChecks.string_literal(costed.claim.claim)}",
-			"where: ${KavaChecks.string_literal(Str.join_with(wheres, ", "))}",
+			"claim: ${KavaChecks.string_literal(KavaCost.class_word(costed.claim.class))}",
+			"over: ${KavaChecks.string_literal(KavaCost.size_of(costed.claim.class))}",
 			"framed: ${framed}",
 			"run: ${run}",
 			"size: ${size}",
@@ -523,19 +550,19 @@ KavaCost :: [].{
 			"  }",
 			"  return cost;",
 			"}",
-			"function $kava_enter(id, sizes) {",
+			"function $kava_enter(id, size) {",
 			"  const depth = $kava_cost.depth[id] || 0;",
 			"  $kava_cost.depth[id] = depth + 1;",
 			"  if (depth > 0) { return null; }",
 			"  const counts = Array.from($kava_cost.counts);",
-			"  return { sizes: sizes, total: $kava_cost.total, counts: counts };",
+			"  return { size: size, total: $kava_cost.total, counts: counts };",
 			"}",
 			"function $kava_leave(id, frame) {",
 			"  $kava_cost.depth[id] -= 1;",
 			"  if (frame === null) { return; }",
 			"  const counts = Array.from($kava_cost.counts, (c, i) => c - frame.counts[i]);",
 			"  const count = $kava_cost.total - frame.total;",
-			"  $kava_cost.measured[id] = { sizes: frame.sizes, count: count, counts: counts };",
+			"  $kava_cost.measured[id] = { size: frame.size, count: count, counts: counts };",
 			"}",
 			"function $kava_cost_fault(f) {",
 			"  if (f.name === \"\") {",
@@ -552,7 +579,7 @@ KavaCost :: [].{
 			"}",
 			"function $kava_cost_report(f, base) {",
 			"  const report = {",
-			"    name: f.name, line: f.line, claim: f.claim, where: f.where,",
+			"    name: f.name, line: f.line, claim: f.claim, over: f.over,",
 			"    sizes: [], ns: [], counts: [], sites: [],",
 			"  };",
 			"  const fault = $kava_cost_fault(f);",
@@ -570,7 +597,7 @@ KavaCost :: [].{
 			"      throw new Error(\"its call at size \" + n + \" wasn't measured\");",
 			"    }",
 			"    report.sizes.push(n);",
-			"    report.ns.push(m.sizes.n === undefined ? null : m.sizes.n);",
+			"    report.ns.push(m.size);",
 			"    report.counts.push(m.count);",
 			"    per.push(m.counts);",
 			"  }",
@@ -592,8 +619,8 @@ KavaCost :: [].{
 			"      report = $kava_cost_report(f, base);",
 			"    } catch (e) {",
 			"      const said = String(e && e.message);",
-			"      const { name, line, claim, where } = f;",
-			"      report = { name, line, claim, where, fault: said };",
+			"      const { name, line, claim, over } = f;",
+			"      report = { name, line, claim, over, fault: said };",
 			"    }",
 			"    console.log(\"kava-cost \" + JSON.stringify(report));",
 			"  }",
@@ -610,6 +637,8 @@ KavaCost :: [].{
 	)
 
 	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 18
+
+	expect KavaCost.calls_back.all(|method| KavaCost.is_costed_method(method))
 
 	expect {
 		methods = KavaCost.builtins.map(|builtin| builtin.method)

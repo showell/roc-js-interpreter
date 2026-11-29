@@ -1,5 +1,5 @@
-// refused: cost: the loop at line 4 runs n times and `out.includes` at line 5 costs O(out.length) each time, so the loop can be O(n^2), not the declared O(n) (line 5, column 14)
-function dedupe(xs: string[]): string[] cost O(n) where n = xs.length {
+// refused: cost: the loop at line 4 runs n times and `out.includes` at line 5 costs linear(out.length) each time, so the loop can be quadratic, not the declared linear(xs.length): claim `cost quadratic(xs.length)`, or take `out.includes` out of the loop (line 5, column 14)
+function dedupe(xs: string[]): string[] cost linear(xs.length) {
   const out = [];
   for (const x of xs) {
     if (!out.includes(x)) out.push(x);

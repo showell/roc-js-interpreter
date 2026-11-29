@@ -11,8 +11,10 @@
 ##
 ## - **Contracts,** between a function's parameters (and its result's type)
 ##   and its body: `requires e`, `ensures e` (which reads `result` and
-##   `old(x)`, `x` as it was at entry), and `cost O(...) [where n = e, ...]`.
-## - **Loops:** `invariant e` and `cost O(...)` after a `while`'s or a
+##   `old(x)`, `x` as it was at entry), and a cost claim: `cost constant`,
+##   `cost linear(e)` or `cost quadratic(e)`, `e` one expression, the size
+##   the claim is over (`cost_clause` has the rest).
+## - **Loops:** `invariant e` and a cost claim after a `while`'s or a
 ##   `for`'s head, its expression on the keyword's line and not starting
 ##   with `(`, `+` or `-` (or JavaScript would read a call or an operator).
 ## - **Classes:** `invariant e;` among the members, holding after the
@@ -275,7 +277,7 @@ KavaReader :: [].{
 					),
 				)
 			}
-			Name("cost") if on_line and next_kind == Name("O") => {
+			Name("cost") if KavaReader.is_cost_start(reader) => {
 				Err(
 					KavaState.fault_here(
 						reader,
@@ -1687,68 +1689,187 @@ KavaReader :: [].{
 		}
 	}
 
-	## `cost O(...) [where n = e, ...]`, read and carried, and its claim
-	## given for counted mode (KavaCost) to measure: strip mode deletes it,
-	## and a checked build keeps it as a comment.
+	## The classes a `cost` claim names: those the static check enforces
+	## (KavaCostCheck), and those read but refused until it does
+	## (KavaRules.enforced_only).
+	enforced_classes : List(Str)
+	enforced_classes = ["constant", "linear", "quadratic"]
+
+	drafted_classes : List(Str)
+	drafted_classes = ["logarithmic", "linearithmic", "cubic"]
+
+	## Whether the `cost` here starts a claim after a loop's head or where a
+	## statement goes: a name follows it on its line, which JavaScript reads
+	## as an error.
+	is_cost_start : KavaState.State -> Bool
+	is_cost_start = |reader| {
+		is_named = match KavaState.next_token(reader).kind {
+			Name(word) => !["in", "of", "instanceof"].contains(word)
+			_ => False
+		}
+		KavaState.is_word(reader, "cost") and KavaState.is_next_on_line(reader) and is_named
+	}
+
+	## `cost constant`, `cost linear(e)` or `cost quadratic(e)`, read and
+	## carried, and its claim given for the static check (KavaCostCheck) and
+	## counted mode (KavaCost): strip mode deletes it, and a checked build
+	## keeps it as a comment. The size `e` is one expression, read at the
+	## function's entry; several sizes are a sum, `linear(xs.length +
+	## ys.length)`. A drafted class is read the same and refused.
 	cost_clause : KavaState.State -> Try(KavaReader.Parsed(KavaState.Claim), Lexer.Fault)
 	cost_clause = |reader| {
-		if KavaState.next_token(reader).kind != Name("O") or KavaState.token_at(
-			reader,
-			reader.at + 2,
-		).kind != Punct("(") {
-			return Err(KavaState.fault_here(reader, "expected `O(...)` after `cost`"))
-		}
-		past_claim = KavaState.past_closing(reader, reader.at + 2)
-		var $reader = { ..reader, at: past_claim }
-		code = reader.code
-		var $wheres = []
-		if KavaState.is_word($reader, "where") {
-			$reader = KavaState.with_code(KavaState.advance($reader), Clausal)
-			var $more = True
-			while $more {
-				name = match KavaState.token($reader).kind {
-					Name(word) => word
-					_ => {
-						return Err(KavaState.fault_here($reader, "expected a name after `where`"))
-					}
-				}
-				first = $reader.at + 2
-				$reader = KavaReader.expression(
-					KavaState.expect_punct(KavaState.advance($reader), "=")?,
-					AtWhereEnd,
-				)?
-				if $reader.at == first {
-					return Err(
-						KavaState.fault_here(
-							$reader,
-							"expected an expression after `where ${name} =`",
-						),
-					)
-				}
-				code_read = KavaState.one_line($reader, { first: first, past: $reader.at })
-				$wheres = $wheres.append({ name: name, code: code_read })
-				if KavaState.is_punct($reader, ",") {
-					$reader = KavaState.advance($reader)
-				} else {
-					$more = False
-				}
+		class_at = reader.at + 1
+		at_class = { ..reader, at: class_at }
+		word = match KavaState.token(at_class).kind {
+			Name(named) => named
+			_ => {
+				return Err(KavaState.fault_here(at_class, KavaReader.classes_named("`cost` takes a class")))
 			}
-			$reader = KavaState.with_code($reader, code)
+		}
+		if word == "O" {
+			return Err(KavaReader.old_cost_port(reader))
+		}
+		is_enforced = KavaReader.enforced_classes.contains(word)
+		if !is_enforced and !KavaReader.drafted_classes.contains(word) {
+			return Err(KavaState.fault_here(at_class, KavaReader.classes_named("`${word}` is no claim's class")))
+		}
+		after_class = KavaState.advance(at_class)
+		sized = if word == "constant" {
+			if KavaState.is_punct(after_class, "(") {
+				return Err(
+					KavaState.fault_here(after_class, "`constant` takes no size: write `cost constant`"),
+				)
+			}
+			{ reader: after_class, parsed: "" }
+		} else {
+			KavaReader.claim_size(after_class, word)?
+		}
+		class = if word == "constant" {
+			Constant
+		} else if word == "linear" {
+			Linear(sized.parsed)
+		} else if word == "quadratic" {
+			Quadratic(sized.parsed)
+		} else {
+			Drafted(word, sized.parsed)
 		}
 		claim = {
-			claim: KavaState.one_line(reader, { first: reader.at + 3, past: past_claim - 1 }),
-			wheres: $wheres,
+			class: class,
 			line: KavaState.token(reader).line,
 		}
 		carried = KavaReader.carry(
-			$reader,
+			sized.reader,
 			{
 				first: reader.at,
-				past: $reader.at,
+				past: sized.reader.at,
 				side: SpacesBefore,
 			},
 		)?
-		Ok({ reader: carried, parsed: claim })
+		drafted = if is_enforced {
+			carried
+		} else {
+			what = "a `cost ${word}(...)` claim"
+			{ ..carried, drafted: carried.drafted.append({ what: what, index: class_at }) }
+		}
+		Ok({ reader: drafted, parsed: claim })
+	}
+
+	## The claims the static check enforces, as a fault names them.
+	enforced_spellings : Str
+	enforced_spellings = "`cost constant`, `cost linear(size)` or `cost quadratic(size)`"
+
+	## What a fault says of the classes a claim may name, after `lead`.
+	classes_named : Str -> Str
+	classes_named = |lead| "${lead}: write ${KavaReader.enforced_spellings}"
+
+	## A class's size, `(e)`, from its `(`, read as a clause's code is, and
+	## its code on one line.
+	claim_size : KavaState.State, Str -> Try(KavaReader.Parsed(Str), Lexer.Fault)
+	claim_size = |reader, word| {
+		takes = "`${word}` takes its size: `cost ${word}(xs.length)`"
+		if !KavaState.is_punct(reader, "(") {
+			return Err(KavaState.fault_here(reader, takes))
+		}
+		first = reader.at + 1
+		code = reader.code
+		read = KavaReader.expression(
+			KavaState.with_code(KavaState.advance(reader), Clausal),
+			AtWhereEnd,
+		)?
+		if read.at == first {
+			return Err(KavaState.fault_here(read, takes))
+		}
+		if KavaState.is_punct(read, ",") {
+			summed = "`cost ${word}(xs.length + ys.length)`"
+			return Err(
+				KavaState.fault_here(read, "a claim is over one size: write several as a sum, ${summed}"),
+			)
+		}
+		closed = KavaState.expect_punct(read, ")")?
+		size = KavaState.one_line(read, { first: first, past: read.at })
+		Ok({ reader: KavaState.with_code(closed, code), parsed: size })
+	}
+
+	## The fault at a claim in the old spelling, `cost O(n) where n = e`,
+	## naming the new one: its class by its `O(...)`, its size by its `where
+	## n = ...`.
+	old_cost_port : KavaState.State -> Lexer.Fault
+	old_cost_port = |reader| {
+		port = |written| KavaState.fault_here(
+			reader,
+			"`cost O(...)` is the old spelling of a claim: write ${written}",
+		)
+		if KavaState.token_at(reader, reader.at + 2).kind != Punct("(") {
+			return port(KavaReader.enforced_spellings)
+		}
+		past_claim = KavaState.past_closing(reader, reader.at + 2)
+		claim = KavaState.one_line(reader, { first: reader.at + 3, past: past_claim - 1 })
+		size = KavaReader.old_size(reader, past_claim)
+		sized = |word| "`cost ${word}(${size})`"
+		if claim == "1" {
+			port("`cost constant`")
+		} else if claim == "n" {
+			port(sized("linear"))
+		} else if claim == "n^2" or claim == "n²" or claim == "n * n" {
+			port(sized("quadratic"))
+		} else if claim == "log n" {
+			port(sized("logarithmic"))
+		} else if claim == "n log n" {
+			port(sized("linearithmic"))
+		} else if claim == "n^3" or claim == "n³" {
+			port(sized("cubic"))
+		} else {
+			port(KavaReader.enforced_spellings)
+		}
+	}
+
+	## The code of an old claim's `where n = e`, read from `at`, or `size`
+	## for none.
+	old_size : KavaState.State, U64 -> Str
+	old_size = |reader, at| {
+		if KavaState.token_at(reader, at).kind != Name("where") {
+			return "size"
+		}
+		var $at = at + 1
+		while KavaState.token_at(reader, $at + 1).kind == Punct("=") {
+			first = $at + 2
+			match KavaReader.expression({ ..reader, at: first, code: Clausal }, AtWhereEnd) {
+				Ok(past) => {
+					if KavaState.token_at(reader, $at).kind == Name("n") {
+						return KavaState.one_line(reader, { first: first, past: past.at })
+					}
+					if KavaState.is_punct(past, ",") {
+						$at = past.at + 1
+					} else {
+						return "size"
+					}
+				}
+				Err(_) => {
+					return "size"
+				}
+			}
+		}
+		"size"
 	}
 
 	## The reader having carried the addition `first` up to `past`: deleted
@@ -1831,11 +1952,17 @@ KavaReader :: [].{
 				body: Framed({ open: open, close: closing.start }),
 			},
 		)
+		declared = if costing.name == "" {
+			closed.functions
+		} else {
+			closed.functions.append({ name: costing.name, first: first, past: inside.at })
+		}
 		framed = {
 			..closed,
 			frames: closed.frames.drop_last(1),
 			bodies: closed.bodies.append(stretch),
 			cost_claims: List.concat(closed.cost_claims, claimed),
+			functions: declared,
 		}
 		entry = KavaChecks.entry_checks(framed.file, contract)
 		exits = KavaChecks.exit_checks(framed.file, contract)
@@ -1999,7 +2126,7 @@ KavaReader :: [].{
 					{ first: $reader.at, past: read.reader.at },
 				)
 				$invariants = $invariants.append(read.parsed.clause)
-			} else if KavaState.is_word($reader, "cost") and on_line and next_kind == Name("O") {
+			} else if KavaReader.is_cost_start($reader) {
 				read = KavaReader.cost_clause($reader)?
 				$reader = {
 					..read.reader,

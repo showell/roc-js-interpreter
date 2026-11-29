@@ -1,7 +1,7 @@
 -- budget: steps=100000000
--- kava/cost.shale: each `cost O(...) where n = ...` claim of a KavaScript
--- program checked by counting its work under node. From the repository's
--- root:
+-- kava/cost.shale: each `cost` claim of a KavaScript program (`cost
+-- constant`, `cost linear(e)`, `cost quadratic(e)`) checked by counting its
+-- work under node. From the repository's root:
 --
 --   shale kava/cost.shale file=kava/tests/cost/dedupe.kava
 --   shale kava/cost.shale file=kava/tests/cost/cliff.kava base=4096
@@ -19,15 +19,17 @@
 -- grow slower than claimed, never faster. Each doubling's ratio, the count
 -- at 2m over the count at m, must stay at or under the class's own ratio
 -- times 1 + 1/(2K):
---   - O(1): 1; O(log n): (k+1)/k; O(n): 2; O(n log n): 2(k+1)/k; O(n^2): 4,
---     where m = 2^k (so `base` is a power of two, and the logs are exact);
---   - K = log2(4·base), the k of the last doubling.
--- **WHY 1/(2K):** the classes nearest each other are O(n) and O(n log n)
--- (and O(1) and O(log n)), whose ratios differ by 2/k, at least 2/K at the
--- sizes measured. Half that gap, 1/K, is the most the bound may give
--- without letting the next class pass, so the tolerance is half of half,
--- 1/(2K) of the ratio, which is 1/K for O(n): at base 1024, K = 12, and
--- O(n) is allowed 2.08 a doubling, where O(n log n) shows at least 2.17.
+--   - `constant`: 1; `linear`: 2; `quadratic`: 4, the classes kava
+--     enforces (a claim of another is refused before it reaches here);
+--   - K = log2(4·base), the k of the last doubling, where m = 2^k (so
+--     `base` is a power of two).
+-- **WHY 1/(2K):** the class nearest above `linear` is n log n (and above
+-- `constant`, log n), whose ratio at m = 2^k is 2(k+1)/k, past 2 by 2/k, at
+-- least 2/K at the sizes measured. Half that gap, 1/K, is the most the
+-- bound may give without letting the next class pass for `linear`, so the
+-- tolerance is half of half, 1/(2K) of the ratio, which is 1/K for linear:
+-- at base 1024, K = 12, and linear is allowed 2.08 a doubling, where n log
+-- n shows at least 2.17.
 -- What the tolerance absorbs is a count's lower terms, which an exact count
 -- still has: a loop of n - 1 trips, or a setup's constant cost. A constant
 -- term pulls a ratio under the class's; a negative one, as n - 1, pushes it
@@ -40,13 +42,13 @@
 -- Each claim prints PASS or FAIL with its counts and ratios, and a failing
 -- one names the site whose count grows fastest: its line, what it is, and
 -- the loop it is in. A claim the runner can't measure fails too, saying
--- why: a function with no `size` generator, no name, a claim of another
--- class, a `where` without `n`, or a `cost` clause on a loop, which isn't
--- checked yet. The run fails when any claim does.
+-- why: a function with no `size` generator, no name, a generator whose
+-- arguments make the claim's size another than asked, or a `cost` clause on
+-- a loop, which isn't checked yet. The run fails when any claim does.
 --
 -- **THE STATIC CHECK COMES FIRST:** `kava checked` judges the program before
--- it runs (kava/roc/KavaCostCheck.roc: a builtin that walks its receiver
--- inside a loop of an O(n) or O(1) function), and its refusal is a line
+-- it runs (kava/roc/KavaCostCheck.roc: each loop, walking builtin and call
+-- of a costed function, against its claim), and its refusal is a line
 -- `FAIL statically (<file>): <why>` that fails the run. Counted mode
 -- doesn't judge it, so the measurement still runs, the second opinion.
 --
@@ -75,25 +77,15 @@ function log2_of(m)
   return k
 end
 
--- A claim's class: its name and its ratio for the doubling from 2^k, as a
--- fraction `{num, den}`; nil for a class the runner doesn't check.
+-- A claim's class by its word: its name and its ratio a doubling, `num`;
+-- nil for a class the runner doesn't check.
 function class_of(claim)
-  local c = re_replace(trim(claim), " +", " ")
-  if c == "1" then return {name = "O(1)", growth = "one"} end
-  if c == "log n" then return {name = "O(log n)", growth = "log"} end
-  if c == "n" then return {name = "O(n)", growth = "linear"} end
-  if c == "n log n" then return {name = "O(n log n)", growth = "n log n"} end
-  if c == "n^2" or c == "n²" or c == "n * n" then return {name = "O(n^2)", growth = "square"} end
+  if claim == "constant" then return {name = "constant", num = 1} end
+  if claim == "linear" then return {name = "linear", num = 2} end
+  if claim == "quadratic" then return {name = "quadratic", num = 4} end
   return nil
 end
 
-function class_ratio(class, k)
-  if class.growth == "one" then return {num = 1, den = 1} end
-  if class.growth == "log" then return {num = k + 1, den = k} end
-  if class.growth == "linear" then return {num = 2, den = 1} end
-  if class.growth == "n log n" then return {num = 2 * (k + 1), den = k} end
-  return {num = 4, den = 1}
-end
 
 -- A fraction to two places, as `2.08`.
 function hundredths(num, den)
@@ -103,12 +95,11 @@ function hundredths(num, den)
   return (h // 100) .. "." .. pad_cents
 end
 
--- Whether `c2` over `c1` stays within the class's ratio from 2^k, given the
+-- Whether `c2` over `c1` stays within the class's ratio, given the
 -- tolerance 1/(2K).
-function within(class, k, big_k, c1, c2)
+function within(class, big_k, c1, c2)
   if c1 == 0 then return c2 == 0 end
-  local r = class_ratio(class, k)
-  return c2 * r.den * 2 * big_k <= c1 * r.num * (2 * big_k + 1)
+  return c2 * 2 * big_k <= c1 * class.num * (2 * big_k + 1)
 end
 
 function ratio_text(c1, c2)
@@ -128,12 +119,12 @@ end
 
 -- The site whose count grows fastest at the last doubling, past the bound,
 -- the largest count first among equals; nil for none.
-function cliff_of(sites, class, k, big_k)
+function cliff_of(sites, class, big_k)
   local best = nil
   for s in sites do
     local c1 = s.counts[DOUBLINGS]
     local c2 = s.counts[DOUBLINGS + 1]
-    if not within(class, k, big_k, c1, c2) then
+    if not within(class, big_k, c1, c2) then
       if best == nil then
         best = s
       else
@@ -163,19 +154,21 @@ function judge(report, file, base)
   local head = name .. " (" .. file .. ", line " .. report.line .. ")"
   local class = class_of(report.claim)
   if class == nil then
-    verdict(false, head .. ": O(" .. report.claim .. ") is no class the runner checks: O(1), O(log n), O(n), O(n log n) or O(n^2)", {})
+    verdict(false, head .. ": `" .. report.claim .. "` is no class the runner checks: constant, linear or quadratic", {})
     return nil
   end
-  local claimed = class.name .. (report.where == "" and "" or (" where " .. report.where))
+  local claimed = class.name .. (report.over == "" and "" or ("(" .. report.over .. ")"))
   if has_key(report, "fault") then
     verdict(false, head .. ": " .. claimed .. " can't be measured: " .. report.fault, {})
     return nil
   end
+  -- A sized claim's size, read at the function's entry, must be the size
+  -- its generator was asked for; `constant` has none.
   for i = 1, #report.sizes do
-    if get(report.ns, i, nil) ~= report.sizes[i] then
-      local made = get(report.ns, i, nil)
-      local said = (made == nil or made == -1) and "no `where n = ...`" or ("n = " .. made)
-      verdict(false, head .. ": size(" .. report.sizes[i] .. ") made " .. said, {})
+    local made = get(report.ns, i, nil)
+    if report.over ~= "" and made ~= report.sizes[i] then
+      local said = (made == nil or made == -1) and "no number" or ("" .. made)
+      verdict(false, head .. ": size(" .. report.sizes[i] .. ") made `" .. report.over .. "` " .. said .. ", not " .. report.sizes[i], {})
       return nil
     end
   end
@@ -183,10 +176,9 @@ function judge(report, file, base)
   local big_k = k0 + DOUBLINGS - 1
   local ok = true
   for i = 1, DOUBLINGS do
-    if not within(class, k0 + i - 1, big_k, report.counts[i], report.counts[i + 1]) then ok = false end
+    if not within(class, big_k, report.counts[i], report.counts[i + 1]) then ok = false end
   end
-  local last = class_ratio(class, big_k)
-  local allowed = hundredths(last.num * (2 * big_k + 1), last.den * 2 * big_k)
+  local allowed = hundredths(class.num * (2 * big_k + 1), 2 * big_k)
   local detail = {
     "n = " .. counts_text(report.sizes),
     "counts " .. counts_text(report.counts) .. ": ratio " .. ratios_of(report.counts) .. " a doubling; " .. class.name .. " allows at most " .. allowed,
@@ -195,7 +187,7 @@ function judge(report, file, base)
     verdict(true, head .. ": " .. claimed .. " holds", detail)
     return nil
   end
-  local cliff = cliff_of(report.sites, class, big_k, big_k)
+  local cliff = cliff_of(report.sites, class, big_k)
   if cliff == nil then
     push(detail, "no one site grows past the bound alone: the claim fails on their sum")
   else

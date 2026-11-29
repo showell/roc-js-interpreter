@@ -1,0 +1,4 @@
+// refused: cost: the loop at line 3 runs n times and `ys.includes` at line 3 costs linear(ys.length) each time, so the loop can be quadratic, not the declared linear(xs.length): claim `cost quadratic(xs.length)`, or take `ys.includes` out of the loop (line 3, column 30)
+function common(xs, ys) cost linear(xs.length) {
+  return xs.filter((x) => ys.includes(x));
+}

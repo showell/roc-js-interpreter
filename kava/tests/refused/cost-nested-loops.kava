@@ -1,0 +1,10 @@
+// refused: cost: the loop at line 4 runs n times and the loop at line 5 inside it runs n times each time, so the loops can be quadratic, not the declared linear(xs.length): claim `cost quadratic(xs.length)`, or bound the inner loop by a literal, `for (let i = 0; i < 3; i++)` (line 5, column 5)
+function pairs(xs) cost linear(xs.length) {
+  let count = 0;
+  for (const x of xs) {
+    for (const y of xs) {
+      if (x < y) count++;
+    }
+  }
+  return count;
+}
