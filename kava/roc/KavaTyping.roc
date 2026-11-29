@@ -145,7 +145,8 @@ KavaTyping :: [].{
 	}
 
 	## An operation by its node and the place the js bytecode carries for
-	## it: `Binary` an operator's `Binary(op, at)`, a compound assignment's
+	## it. An operation's node is its kind, as the bytecode names it:
+	## `Binary` an operator's `Binary(op, at)`, a compound assignment's
 	## too (`x += e`, at the assignment); `Unary` a `Unary(op, at)`; `Step`
 	## a `++` or `--` (`UpdateLocal`'s and the others' `step.at`); `Call` a
 	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
@@ -293,17 +294,23 @@ KavaTyping :: [].{
 		}
 		classes = KavaTyping.classes_checked(reader, { tree, facts })?
 		typed_facts = {
-			names: KavaTyping.by_place(
+			names: KavaTyping.values_by_place(
 				facts.names.map(|fact| ({ line: fact.line, column: fact.column }, fact.scalar)),
 			),
-			signatures: KavaTyping.by_place(
-				facts.signatures.map(|fact| ({ line: fact.line, column: fact.column }, fact.signature)),
+			signatures: KavaTyping.values_by_place(
+				facts.signatures.map(
+					|fact| ({ line: fact.line, column: fact.column }, fact.signature),
+				),
 			),
 			classes,
 		}
 		optimistic = KavaTyping.settled_entries(
 			tree,
-			{ facts: typed_facts, previous: Dict.empty(), mode: Optimistic },
+			{
+				facts: typed_facts,
+				previous: Dict.empty(),
+				mode: Optimistic,
+			},
 		)?
 		strict = KavaTyping.settled_entries(
 			tree,
@@ -346,8 +353,8 @@ KavaTyping :: [].{
 	}
 
 	## Each place's value, the first given for it.
-	by_place : List((Ast.Where, v)) -> Dict(Ast.Where, v)
-	by_place = |pairs| {
+	values_by_place : List((Ast.Where, v)) -> Dict(Ast.Where, v)
+	values_by_place = |pairs| {
 		var $places = Dict.empty()
 		for (at, value) in pairs {
 			if !$places.contains(at) {
@@ -576,7 +583,11 @@ KavaTyping :: [].{
 	}
 
 	## The walk with a named local's declaring place kept, when it judges.
-	with_declared : KavaTyping.Sweep, { at : Ast.Where, variable : KavaTyping.Variable } -> KavaTyping.Sweep
+	with_declared : KavaTyping.Sweep,
+	{
+		at : Ast.Where,
+		variable : KavaTyping.Variable,
+	} -> KavaTyping.Sweep
 	with_declared = |walk, { at, variable }|
 		if walk.mode == Judging {
 			{ ..walk, declared: walk.declared.append((at, variable)) }
@@ -588,11 +599,10 @@ KavaTyping :: [].{
 	## is proved.
 	with_expression : KavaTyping.Sweep,
 	{
-		node : [Binary, Unary, Step, Call, Member],
-		at : Ast.Where,
+		site : KavaTyping.Site,
 		known : KavaTyping.Known,
 	} -> KavaTyping.Sweep
-	with_expression = |walk, { node, at, known }| {
+	with_expression = |walk, { site, known }| {
 		proved = match known {
 			Declared(shape) => Ok(shape)
 			Plain(shape) => Ok(shape)
@@ -601,7 +611,7 @@ KavaTyping :: [].{
 		match proved {
 			Ok(shape) if walk.mode == Judging => {
 				..walk,
-				expressions: walk.expressions.insert({ node, at }, shape),
+				expressions: walk.expressions.insert(site, shape),
 			}
 			_ => walk
 		}
@@ -625,10 +635,7 @@ KavaTyping :: [].{
 	}
 
 	binding_of : KavaTyping.Sweep, KavaTyping.Variable -> KavaTyping.Binding
-	binding_of = |
-		walk,
-		variable,
-	| match walk.previous.get(variable) {
+	binding_of = |walk, variable| match walk.previous.get(variable) {
 		Ok(entry) => entry.binding
 		Err(KeyNotFound) => Local(Unassigned)
 	}
@@ -654,12 +661,13 @@ KavaTyping :: [].{
 		name : Str,
 		known : KavaTyping.Known,
 	} -> KavaTyping.Sweep
-	value_given = |
-		walk,
-		{ variable, name, known },
-	| match walk.bindings.get(variable) {
+	value_given = |walk, { variable, name, known }| match walk.bindings.get(variable) {
 		Ok({ binding: Local(before), .. }) => {
-			joined = { variable, name, binding: Local(KavaTyping.join(before, known)) }
+			joined = {
+				variable,
+				name,
+				binding: Local(KavaTyping.join(before, known)),
+			}
 			{ ..walk, bindings: walk.bindings.insert(variable, joined) }
 		}
 		Ok(_) => walk
@@ -1687,7 +1695,7 @@ KavaTyping :: [].{
 		ObjectLit(parts) => KavaTyping.object_type(walk, { parts, want })
 		Unary(operator, operand, at) => {
 			(after, known) = KavaTyping.unary(walk, { operator, operand, at, want })
-			(KavaTyping.with_expression(after, { node: Unary, at, known }), known)
+			(KavaTyping.with_expression(after, { site: { node: Unary, at }, known }), known)
 		}
 		Binary(operator, left, right, at) => KavaTyping.binary(
 			walk,
@@ -1727,7 +1735,7 @@ KavaTyping :: [].{
 		Update(target, step, fixity, at) => KavaTyping.update(walk, { target, step, fixity, at })
 		Member(object, key, at) => {
 			(after, known) = KavaTyping.member_read(walk, { code, object, key })
-			(KavaTyping.with_expression(after, { node: Member, at, known }), known)
+			(KavaTyping.with_expression(after, { site: { node: Member, at }, known }), known)
 		}
 		Index(object, key, _) => {
 			(read_object, object_known) = KavaTyping.free_type(walk, object)
@@ -1755,7 +1763,7 @@ KavaTyping :: [].{
 		}
 		Call(callee, arguments, at) => {
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
-			(KavaTyping.with_expression(after, { node: Call, at, known }), known)
+			(KavaTyping.with_expression(after, { site: { node: Call, at }, known }), known)
 		}
 		OptionalMember(object, _, _) => (
 			KavaTyping.free_type(walk, object).0,
@@ -1887,10 +1895,7 @@ KavaTyping :: [].{
 			_ =>
 				match object {
 					Name("Math", Global(_), _) => (after, Plain(Number))
-					_ => (
-						after,
-						KavaTyping.unknown(text, "is a property, whose type isn't known"),
-					)
+					_ => (after, KavaTyping.unknown(text, "is a property, whose type isn't known"))
 				}
 		}
 	}
@@ -2251,9 +2256,18 @@ KavaTyping :: [].{
 	binary = |walk, given| {
 		(after, known) = KavaTyping.operation(walk, given)
 		kept = match given.trap {
-			Operator => KavaTyping.with_expression(after, { node: Binary, at: given.at, known })
-			AsCompound(_, _) => KavaTyping.with_expression(after, { node: Binary, at: given.at, known })
-			AsStep(_, _, _) => KavaTyping.with_expression(after, { node: Step, at: given.at, known })
+			Operator => KavaTyping.with_expression(
+				after,
+				{ site: { node: Binary, at: given.at }, known },
+			)
+			AsCompound(_, _) => KavaTyping.with_expression(
+				after,
+				{ site: { node: Binary, at: given.at }, known },
+			)
+			AsStep(_, _, _) => KavaTyping.with_expression(
+				after,
+				{ site: { node: Step, at: given.at }, known },
+			)
 			NoTrap => after
 		}
 		(kept, known)
@@ -2422,7 +2436,10 @@ KavaTyping :: [].{
 							KavaTyping.unknown(text(), "is refused"),
 						)
 					} else {
-						(given, KavaTyping.unknown(text(), "is JavaScript's own bitwise arithmetic"))
+						(
+							given,
+							KavaTyping.unknown(text(), "is JavaScript's own bitwise arithmetic"),
+						)
 					}
 				} else if !KavaTyping.is_numeric(scalar) {
 					if declared {
@@ -3590,7 +3607,10 @@ KavaTyping :: [].{
 	index_at = |reader, at| {
 		# The tokens are in the program's order, so the first at or past `at`
 		# is found by halving.
-		is_before = |token| token.line < at.line or (token.line == at.line and token.column < at.column)
+		is_before = |token| {
+			is_on_the_line = token.line == at.line and token.column < at.column
+			token.line < at.line or is_on_the_line
+		}
 		var $low = 0
 		var $high = reader.tokens.len()
 		while $low < $high {

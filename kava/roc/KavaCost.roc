@@ -360,7 +360,7 @@ KavaCost :: [].{
 		what : Str,
 		method : Str,
 		loop_line : U64,
-		counted : [Trips(KavaState.LoopBody), Charged(KavaState.Site)],
+		counted : [Trips(KavaState.LoopBody), Charged(KavaState.ChargedSite)],
 	}
 
 	## The line of the innermost loop holding a token, 0 for none.
@@ -379,7 +379,7 @@ KavaCost :: [].{
 
 	## The charge of a site the reader recorded, when it is one the counter
 	## charges: a method the table doesn't name is no site.
-	site_charge : KavaState.State, KavaState.Site -> Try(KavaCost.Charge, [Uncharged])
+	site_charge : KavaState.State, KavaState.ChargedSite -> Try(KavaCost.Charge, [Uncharged])
 	site_charge = |reader, site| {
 		what = match site.kind {
 			Called(method) if KavaCost.is_costed_method(method) => Ok("`${method}`")

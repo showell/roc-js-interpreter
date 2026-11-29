@@ -100,20 +100,17 @@ KavaTypes :: [].{
 	fault_at : List(KavaTokens.Spanned), { index : U64, why : Str } -> Lexer.Fault
 	fault_at = |tokens, place| {
 		why = place.why
-		KavaTypes.fault_at_token(tokens.get(place.index), why)
-	}
-
-	fault_at_token : Try(KavaTokens.Spanned, [OutOfBounds]), Str -> Lexer.Fault
-	fault_at_token = |found_token, why| match found_token {
-		Ok(found) => {
-			why: why,
-			line: found.line,
-			column: found.column,
-		}
-		Err(OutOfBounds) => {
-			why: why,
-			line: 0,
-			column: 0,
+		match tokens.get(place.index) {
+			Ok(found) => {
+				why: why,
+				line: found.line,
+				column: found.column,
+			}
+			Err(OutOfBounds) => {
+				why: why,
+				line: 0,
+				column: 0,
+			}
 		}
 	}
 

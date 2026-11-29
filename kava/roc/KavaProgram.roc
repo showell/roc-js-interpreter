@@ -154,7 +154,10 @@ KavaProgram :: [].{
 	## its result's type, one of an untyped function none.
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)
-		compared = proved.expressions.get({ node: Binary, at: { line: 3, column: 26 } }) == Ok(Boolean)
+		compared = proved.expressions.get({
+			node: Binary,
+			at: { line: 3, column: 26 },
+		}) == Ok(Boolean)
 		called = proved.expressions.get({ node: Call, at: { line: 14, column: 16 } }) == Ok(Whole32)
 		untyped = proved.expressions.get({ node: Call, at: { line: 14, column: 37 } }).is_err()
 		compared and called and untyped
