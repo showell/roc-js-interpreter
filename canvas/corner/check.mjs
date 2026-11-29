@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The core's top-level functions, as the browser's classic script makes
 // them globals, inside a function scope (a vm context's globals are slow).
 const source = readFileSync(join(here, "corner.js"), "utf8");
-const core = new Function(source + "\nreturn { KITS, tone, frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
+const core = new Function(source + "\nreturn { KITS, tone, player_time, player_pos, frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;
 const H = 600;
@@ -57,9 +57,12 @@ for (const f of frames) {
 }
 check("painter's order: layers rising, far before near", unordered === 0, unordered + " out of order");
 
-const started = performance.now();
+// The frame's cost is timed in CPU, not wall time: on a busy machine the
+// wall clock counts other programs' turns too.
+const started = process.cpuUsage();
 const repeated = times.map((t) => core.frame(t, W, H));
-const ms = (performance.now() - started) / times.length;
+const spent = process.cpuUsage(started);
+const ms = (spent.user + spent.system) / 1000 / times.length;
 check("deterministic: the same t gives the same frame", repeated.every((f, i) => JSON.stringify(f) === JSON.stringify(frames[i])));
 const once = core.frame(2.6, W, H);
 const looped = core.frame(2.6 + S.cycle, W, H);
@@ -109,8 +112,11 @@ const lined = S.lineup.order.map((name, i) => {
 	const dx = st.root.x - (S.lineup.x + S.lineup.gap * i), dz = st.root.z - S.lineup.z;
 	return Math.hypot(dx, dz) < 0.15 && st.facing.x * S.lineup.face[0] + st.facing.z * S.lineup.face[1] > 0.98;
 });
-check("the celebration ends in a line facing the fans", lined.every((ok) => ok), lined.filter((ok) => ok).length + " of " + lined.length + " in place, at " + (S.lineup.at - S.start).toFixed(2) + " s");
-const wall = (story) => story - S.start;
+check("the celebration ends in a line facing the fans", lined.every((ok) => ok), lined.filter((ok) => ok).length + " of " + lined.length + " in place, at " + (S.lineup.at + S.hold - S.start).toFixed(2) + " s");
+// Wall times: `wall` for a time on the players' clock (which stands still
+// through the disbelief beat), `wall_b` for one on the story's.
+const wall = (p) => (p <= S.goal_at ? p : p + S.hold) - S.start;
+const wall_b = (b) => b - S.start;
 const silent = [];
 for (let t = 0; t < S.banner_at; t += 0.05) if (core.banner(wall(t)).text !== "") silent.push(t);
 check("no GOAL until a full second after the line-up", silent.length === 0 && S.banner_at - S.lineup.at >= 1 && core.banner(wall(S.banner_at + 0.05)).text.startsWith("GOAL"),
@@ -119,11 +125,11 @@ const jog_start = core.player_state(S.scorer, S.banner_at - 0.05);
 const jog_end = core.player_state(S.scorer, S.cut_at);
 const toward = Math.hypot(S.jog_back.toward[0] - jog_end.root.x, S.jog_back.toward[1] - jog_end.root.z) < Math.hypot(S.jog_back.toward[0] - jog_start.root.x, S.jog_back.toward[1] - jog_start.root.z) - 5;
 check("as GOAL starts they jog slowly back toward the halfway line", jog_start.speed < 0.2 && toward && jog_end.speed > 1.5 && jog_end.speed < 3.5, "the scorer at " + jog_end.speed.toFixed(1) + " m/s at the cut");
-const before_score = core.overlay(wall(S.goal_at + 0.2));
-const after_score = core.overlay(wall(S.goal_at + S.bug.score_after + 0.1));
-const early = core.overlay(wall(S.goal_at + S.bug.score_after - 0.1));
+const before_score = core.overlay(wall_b(S.goal_at + 0.2));
+const after_score = core.overlay(wall_b(S.goal_at + S.bug.score_after + 0.1));
+const early = core.overlay(wall_b(S.goal_at + S.bug.score_after - 0.1));
 check("the score bug reads 1-1, then 2-1 a second after the goal", before_score.score.join("-") === "1-1" && early.score.join("-") === "1-1" && after_score.score.join("-") === "2-1" && after_score.flash > 0,
-	before_score.home + " " + before_score.score.join("-") + " " + before_score.away + ", then " + after_score.score.join("-") + " at " + wall(S.goal_at + S.bug.score_after).toFixed(2) + " s");
+	before_score.home + " " + before_score.score.join("-") + " " + before_score.away + ", then " + after_score.score.join("-") + " at " + wall_b(S.goal_at + S.bug.score_after).toFixed(2) + " s");
 const c0 = core.overlay(0).clock, c1 = core.overlay(S.live_length + 3.2).clock;
 const secs = (c) => Number(c.split(":")[0]) * 60 + Number(c.split(":")[1]);
 check("the match clock starts at 91:23 +7 and never stops, through the replays", c0 === "91:23" && core.overlay(0).added === "+7" && secs(c1) - secs(c0) === Math.floor(S.live_length + 3.2), c0 + " to " + c1);
@@ -142,8 +148,27 @@ const covered = [0, 1].map((n) => {
 	return f.some((p) => p.layer === 8 && p.a === 1 && p.r === 12 && Math.max(p.pts[0], p.pts[6]) <= 0 && Math.min(p.pts[2], p.pts[4]) >= W);
 });
 check("a stinger plays over each cut into a replay, covering the screen at the cut", sting_wrong === 0 && covered.every((c) => c), "at " + S.live_length.toFixed(2) + " and " + (S.live_length + S.replay_length).toFixed(2) + " s");
-const quiet = core.banner(S.banner_at - S.start - 0.05).text === "" && core.banner(S.live_length + 0.5).text === "";
-const grown = core.banner(S.goal_off - S.start - 0.05).text;
+const quiet = core.banner(wall(S.banner_at) - 0.05).text === "" && core.banner(S.live_length + 0.5).text === "";
+const grown = core.banner(wall(S.goal_off) - 0.05).text;
+// The disbelief beat: from the goal everyone stands where he was, the
+// scorer's side then throws their hands up, and both replays end before it.
+const D = S.disbelief;
+let moved = 0;
+for (const p of S.players) {
+	const at = core.player_pos(p, core.player_time(S.goal_at));
+	for (let b = S.goal_at; b <= S.goal_at + S.hold; b += 0.05) {
+		const now = core.player_pos(p, core.player_time(b));
+		if (Math.hypot(now.x - at.x, now.z - at.z) > 1e-9) moved++;
+	}
+}
+const mate = S.by.decoy;
+const up_b = S.goal_at + D.freeze + D.hands;
+const mate_st = core.player_state(mate, core.player_time(up_b));
+const mate_up = core.player_pose(mate, core.player_time(up_b), mate_st, core.ball_at(up_b), up_b);
+const mate_still = core.player_pose(mate, core.player_time(S.goal_at + 0.05), mate_st, core.ball_at(S.goal_at + 0.05), S.goal_at + 0.05);
+const replay_end = S.replay.to + S.replay.linger;
+check("after the goal they freeze for " + D.freeze + " s, then hands up, then run; the replays end inside the freeze", moved === 0 && mate_up.hands.left.y > 0.85 && mate_still.hands.left.y < 0.6 && replay_end <= S.goal_at + D.freeze,
+	"the beat from " + wall_b(S.goal_at).toFixed(2) + " to " + wall_b(S.goal_at + S.hold).toFixed(2) + " s, the replays end " + (replay_end - S.goal_at).toFixed(2) + " s after the goal");
 check("GOAL waits for the celebration, grows its Ls, and is gone in the replay", quiet && grown === "GOA" + "L".repeat(20) + "!", grown);
 const live = core.timeline(S.header_at - S.start);
 const first = core.timeline(S.live_length + (S.header_at - S.replay.from) * S.replay.slow);
@@ -159,7 +184,7 @@ check("a replay ends as the ball goes in, lingering on the net before the stinge
 const carried = core.ball_at(S.start + 0.5);
 const set_down = core.ball_at(S.taker.does.places + 0.6);
 check("the taker carries the ball to the arc and sets it down before he steps back", carried.y > 0.8 && Math.hypot(carried.x - S.spot.x, carried.z - S.spot.z) > 2 && Math.abs(set_down.x - S.spot.x) < 1e-9 && Math.abs(set_down.y - S.spot.y) < 1e-9,
-	"held " + carried.y.toFixed(2) + " m up, set down by " + wall(S.taker.does.places + 0.55).toFixed(2) + " s");
+	"held " + carried.y.toFixed(2) + " m up, set down by " + wall_b(S.taker.does.places + 0.55).toFixed(2) + " s");
 const shots_in_order = S.director.every((d, i) => i === 0 || d[0] > S.director[i - 1][0]) && S.director[0][0] <= S.start && S.director[S.director.length - 1][0] < S.kick_at - 0.5;
 check("the director's walk-up: " + S.director.map((d) => d[1]).join(", "), shots_in_order, S.director.map((d) => wall(d[0]).toFixed(2) + " s").join(", "));
 const corner_strap = core.overlay(wall((S.straps.corner[0] + S.straps.corner[1]) / 2)).strap;
@@ -176,7 +201,7 @@ const hex = (c) => ((core.tone(c.r) << 16) | (core.tone(c.g) << 8) | core.tone(c
 const roc = hex(core.KITS.home.shirt);
 const zig = core.KITS.away.shirt;
 check("ROC wear the Roc logo's purple, ZIG wear red", roc === "612bde" && hex(core.KITS.home.socks) === "612bde" && zig.r > 0.4 && zig.g < 0.1 && zig.b < 0.1, "ROC #" + roc + ", ZIG #" + hex(zig));
-check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms a frame under node");
+check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
 process.exit(passed === total ? 0 : 1);

@@ -28,6 +28,13 @@ function story() {
 		header_at: 2.55, // the scorer's forehead meets it; his jump is timed to this
 		goal_at: 2.85, // the ball is over the line, in the net: it snaps off his head
 		celebrate_at: 3.15,
+		// The beat after the ball goes in: nobody can believe it. Every player
+		// stands frozen where he was for `freeze` seconds (the camera holds
+		// too), then for `hands` more the scorer's side throw their hands up
+		// and the other side put theirs on their heads, still rooted; only then
+		// does the play go on, and they run to the scorer. All the times after
+		// the goal are on the players' clock, which stands still for the beat.
+		disbelief: { freeze: 0.5, hands: 0.45 },
 		// The walk-up: the taker carries the ball to the arc and sets it down
 		// at `places` (see his `does`), steps back and waits. The director's
 		// shots before the kick, each from its time: on the taker, tight on
@@ -73,7 +80,7 @@ function story() {
 		// `slow` times slower: first from the far side, the ball coming at us,
 		// then from behind the net. It lingers `linger` seconds of the story
 		// past the goal, still slowed, as the net bulges, before the stinger.
-		replay: { from: 0.7, slow: 3, linger: 0.45, shots: ["far_side", "behind_net"] },
+		replay: { from: 0.7, slow: 3, linger: 0.3, shots: ["far_side", "behind_net"] },
 		ball: { spot: [33.55, 0.45], peak: 4.6, curl: 1.7, drag: 0.8 },
 		aim: [-2.7, 0.55, -0.3], // where in the goal the header goes
 		keeper_late: 0.1, // how long after the header the keeper dives
@@ -653,7 +660,8 @@ function play() {
 	PLAY = s;
 	for (var j = 0; j < s.players.length; j++) s.players[j].phases = gait_table(s.players[j]);
 	s.contact = header_contact();
-	s.live_length = s.cut_at - s.start;
+	s.hold = s.disbelief.freeze + s.disbelief.hands;
+	s.live_length = s.cut_at + s.hold - s.start;
 	s.replay.to = s.goal_at + 0.12;
 	s.replay_length = (s.replay.to + s.replay.linger - s.replay.from) * s.replay.slow;
 	s.cycle = s.live_length + s.replay_length * s.replay.shots.length;
@@ -685,6 +693,17 @@ function lined_up(s) {
 	}
 }
 
+// The players' clock at story time `b`: the story's own until the ball
+// goes in, then still for the disbelief beat, then behind it by the beat.
+// The players, the live camera, GOAL and the straps run on it; the ball,
+// the net, the crowd and the score run on the story's.
+function player_time(b) {
+	var S = PLAY;
+	if (b <= S.goal_at) return b;
+	if (b < S.goal_at + S.hold) return S.goal_at;
+	return b - S.hold;
+}
+
 // Where the broadcast is at wall-clock `t`: the story's time and the shot
 // ("live", or a replay's camera), and how far into its shot it is.
 function timeline(t) {
@@ -703,12 +722,12 @@ var GOAL_LS = 20;
 function banner(t) {
 	var S = play();
 	var tl = timeline(t);
-	var since = tl.story - S.banner_at;
+	var since = player_time(tl.story) - S.banner_at;
 	if (tl.replay || since < 0) return { text: "", alpha: 0 };
 	var ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / S.announce.grow * (GOAL_LS - 1)));
 	// It gives way to the replay's stinger as the bands come in.
 	// Held, it fades, and the picture breathes before the replays.
-	var going = room_smooth((tl.story - S.goal_off) / S.announce.fade);
+	var going = room_smooth((player_time(tl.story) - S.goal_off) / S.announce.fade);
 	if (going >= 1) return { text: "", alpha: 0 };
 	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) * (1 - going) };
 }
@@ -734,9 +753,10 @@ function overlay(t) {
 	var minute = function (at) { var m = Math.floor((B.clock[0] * 60 + B.clock[1] + Math.floor(at - S.start)) / 60) + 1; return "90+" + (m - 90) + "'"; };
 	var strap = { title: "", line: "", alpha: 0 };
 	if (!tl.replay) {
-		var corner = crew_window(tl.story, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
+		var pt = player_time(tl.story);
+		var corner = crew_window(pt, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
 		var goal_from = S.goal_off + S.announce.fade + R.goal_after;
-		var scored = crew_window(tl.story, { from: goal_from, to: goal_from + R.goal_for, fade_in: 0.35, fade_out: 0.35 });
+		var scored = crew_window(pt, { from: goal_from, to: goal_from + R.goal_for, fade_in: 0.35, fade_out: 0.35 });
 		if (corner > 0) strap = { title: "CORNER", line: B.home + " · " + minute(S.start), alpha: corner };
 		if (scored > 0) strap = { title: "GOAL", line: B.home + " · No. " + R.number + " · " + R.how + " · " + minute(S.goal_at), alpha: scored };
 	}
@@ -1064,7 +1084,7 @@ function blend_hands(a, b, w) { return { left: vec3_lerp(a.left, b.left, w), rig
 
 // The pose in the player's frame, +z his front. `ball` is where the ball is,
 // for his eyes; null when his eyes don't matter (the header's own sum).
-function player_pose(p, t, st, ball) {
+function player_pose(p, t, st, ball, b) {
 	var S = PLAY;
 	var s = st.speed;
 	var run = room_smooth(s / 1.2);
@@ -1233,6 +1253,18 @@ function player_pose(p, t, st, ball) {
 		pose.stoop += 0.08 * sad;
 		pose.looks *= 1 - sad;
 		pose.head = { yaw: pose.head.yaw, pitch: pose.head.pitch + 0.45 * sad };
+	}
+
+	// The disbelief beat, on the story's clock `b` (the players' clock stands
+	// still through it): hands up for the scorer's side, hands on heads for
+	// the others, the body frozen as it was.
+	var story_t = b === undefined ? t : b;
+	var stun = crew_window(story_t, { from: S.goal_at + S.disbelief.freeze, to: S.goal_at + S.hold + 0.6, fade_in: 0.15, fade_out: 0.5 });
+	if (stun > 0) {
+		var ours = p.team === "home";
+		pose.hands = blend_hands(pose.hands, hands_both(function (side) {
+			return ours ? vec3(side * 0.34, 1.0, 0.1) : vec3(side * 0.15, 0.78, 0.04);
+		}), stun);
 	}
 
 	// The eyes on the ball, the head turned and tipped on the torso.
@@ -1852,9 +1884,10 @@ function frame(t, width, height) {
 	if (STILL === null) STILL = still_draws();
 	var tl = timeline(t);
 	var now = tl.story;
+	var pt = player_time(now);
 	var cam = tl.shot === "far_side" ? far_side_camera_at(now, width, height)
 		: tl.shot === "behind_net" ? behind_net_camera_at(now, width, height)
-		: camera_at(now, width, height);
+		: camera_at(pt, width, height);
 	// A backdrop of the sky's horizon colour under everything, so no patch
 	// of the screen keeps an earlier frame where nothing else is painted.
 	var low = SKY_KEYS[SKY_KEYS.length - 1];
@@ -1869,8 +1902,8 @@ function frame(t, width, height) {
 	emit_blob(cam, ball, ball.y, 0.14, out);
 	for (var i = 0; i < S.players.length; i++) {
 		var p = S.players[i];
-		var st = player_state(p, now);
-		var pose = player_pose(p, now, st, ball);
+		var st = player_state(p, pt);
+		var pose = player_pose(p, pt, st, ball, now);
 		draws = join([draws, player_draws(p, st, pose)]);
 		emit_blob(cam, st.root, pose.pelvis.y - 0.9, 0.42, out);
 	}
