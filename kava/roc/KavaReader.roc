@@ -57,11 +57,11 @@ KavaReader :: [].{
 	## The whole program, read.
 	program : KavaState.Source -> Try(KavaState.State, Lexer.Fault)
 	program = |source| {
-		declared = KavaTypingAliases.declared_in(source.tokens)?
+		scanned = KavaTypingAliases.scanned_in(source.tokens)?
 		var $reader = {
 			..KavaState.start_of(source),
-			aliases: declared.aliases,
-			alias_starts: declared.starts,
+			aliases: scanned.aliases,
+			alias_starts: scanned.starts,
 		}
 		while KavaState.token($reader).kind != End {
 			if KavaState.is_punct($reader, "}") {

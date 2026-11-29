@@ -1,0 +1,3 @@
+// refused: type: `Math` has no known type (it is a builtin), and `m` is number: `Math` is a builtin kava gives no type: write a number value in its place
+const m: number = Math;
+console.log(m);

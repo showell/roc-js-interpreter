@@ -1,0 +1,5 @@
+// refused: type: `flags[0] && flags[1]` has no known type (`flags[0]` is an item read, which may be `undefined`), and `both`'s result is boolean: compare each item read, which gives a boolean: `flags[0] === true`
+function both(flags: boolean[]): boolean {
+  return flags[0] && flags[1];
+}
+console.log(both([true, false]));
