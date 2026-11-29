@@ -248,9 +248,9 @@ function plan() {
 	// The speed of event i, starting at `now`, stretch by stretch.
 	function speed_of(i, now) {
 		if (i <= top_stuck) return 1;
-		if (i < first_win) return Math.pow(pace.warm_to, smooth((now - warm_from) / pace.warm_seconds));
+		if (i < first_win) return math_pow(pace.warm_to, smooth((now - warm_from) / pace.warm_seconds));
 		if (i <= resumed) return 1;
-		return Math.pow(pace.cap, smooth((now - run_from) / pace.run_seconds));
+		return math_pow(pace.cap, smooth((now - run_from) / pace.run_seconds));
 	}
 	const events = [];
 	let clock = 0;
@@ -275,7 +275,7 @@ function plan() {
 		if (e.kind === "solution") {
 			if (i === first_win) dur = pace.victory;
 			else if (snap) dur = pace.flash;
-			else dur = Math.max(S.floor.solution, S.beat.solution * Math.pow(S.solution_decay, solved - 2));
+			else dur = Math.max(S.floor.solution, S.beat.solution * math_pow(S.solution_decay, solved - 2));
 		}
 		const timed = { kind: e.kind, row: e.row, from: e.from, to: e.to, before: e.before, after: e.after, start: clock, dur: dur, speed: speed, snap: snap, victory: i === first_win, solutions: solved, backtracks: backs, dead_ends: dead };
 		if (e.kind === "solution") {
@@ -318,7 +318,7 @@ function event_at(t) {
 
 function ease(x) {
 	const c = Math.min(1, Math.max(0, x));
-	return 0.5 - 0.5 * Math.cos(Math.PI * c);
+	return 0.5 - 0.5 * math_cos(Math.PI * c);
 }
 
 // The queens as they stand at t: each { row, x (a column, maybe between two
@@ -422,7 +422,7 @@ function blob(out, cx, cy, rx, ry, sides, colour, alpha, layer, add) {
 	const pts = [];
 	for (let k = 0; k < sides; k++) {
 		const ang = 2 * Math.PI * k / sides;
-		pts.push(cx + rx * Math.cos(ang), cy + ry * Math.sin(ang));
+		pts.push(cx + rx * math_cos(ang), cy + ry * math_sin(ang));
 	}
 	emit(out, pts, colour, alpha, layer, add);
 }
@@ -554,7 +554,7 @@ function frame(t, width, height) {
 		const hit = attackers(below_focus, focus, n);
 		const stuck = e.kind === "stuck";
 		// The stuck row flashes red, every square crossed.
-		const pulse = stuck ? 0.55 + 0.45 * Math.cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0;
+		const pulse = stuck ? 0.55 + 0.45 * math_cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0;
 		for (let c = 0; c < n; c++) {
 			const x = sx(c);
 			const y = sy(focus);
@@ -581,7 +581,7 @@ function frame(t, width, height) {
 
 	// A solution, and the final beat: the queens glow, pulsing.
 	const glowing = e.kind === "solution" || (e.kind === "final" && u < 0.8);
-	const glow = glowing ? 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, u * 1.4)) : 0;
+	const glow = glowing ? 0.55 + 0.45 * math_sin(Math.PI * Math.min(1, u * 1.4)) : 0;
 	// In the snap a solution's glow and flash are green.
 	const glow_colour = e.snap ? C.win : C.glow;
 
@@ -594,12 +594,12 @@ function frame(t, width, height) {
 			// The victory lap: the queens hop in a wave, bottom row first,
 			// three times over.
 			const phase = u * 3.4 - q.row * 0.06;
-			y -= sq * 0.28 * Math.max(0, Math.sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
+			y -= sq * 0.28 * Math.max(0, math_sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
 		}
 		let jitter = 0;
 		if (e.kind === "stuck" && q.row === e.row - 1) {
 			// The queen that locked the board trembles.
-			jitter = S.stuck.shake * sq * Math.sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
+			jitter = S.stuck.shake * sq * math_sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
 		}
 		if (q.lift > 0.001) {
 			blob(out, x + sq / 2, y + sq * 0.8, sq * 0.32 * q.scale, sq * 0.09 * q.scale, 12, [0, 0, 0], 0.3 * q.alpha, LAYER_QUEENS, 0);
@@ -622,7 +622,7 @@ function frame(t, width, height) {
 
 // A number in [0, 1) from an integer, the same every time (no Math.random).
 function hash01(k) {
-	const s = Math.sin(k * 12.9898 + 78.233) * 43758.5453;
+	const s = math_sin(k * 12.9898 + 78.233) * 43758.5453;
 	return s - Math.floor(s);
 }
 
@@ -635,12 +635,12 @@ function confetti(out, u, width, height, C) {
 	for (let k = 0; k < CONFETTI; k++) {
 		const fall = u * (1.1 + 0.6 * hash01(k * 3 + 1)) - 0.35 * hash01(k * 3 + 2);
 		if (fall < 0) continue;
-		const cx = width * hash01(k * 3) + width * 0.04 * Math.sin(6 * fall + k);
+		const cx = width * hash01(k * 3) + width * 0.04 * math_sin(6 * fall + k);
 		const cy = -20 + (height + 40) * fall;
 		const size = 5 + 5 * hash01(k * 7);
 		const ang = 9 * fall + k;
-		const ca = Math.cos(ang) * size;
-		const sa = Math.sin(ang) * size * 0.5;
+		const ca = math_cos(ang) * size;
+		const sa = math_sin(ang) * size * 0.5;
 		emit(out, [cx - ca, cy - sa, cx + sa, cy - ca * 0.3, cx + ca, cy + sa, cx - sa, cy + ca * 0.3], colours[k % colours.length], fade, LAYER_FLASH, 0);
 	}
 }
@@ -675,8 +675,8 @@ function ghost(out, e, u, L, n, C) {
 		if (tr.axis < 0) {
 			// A quarter turn takes (x, y) to (y, -x): clockwise as shown.
 			const ang = -Math.PI / 2 * tr.rot * p;
-			x1 = x0 * Math.cos(ang) - y0 * Math.sin(ang);
-			y1 = x0 * Math.sin(ang) + y0 * Math.cos(ang);
+			x1 = x0 * math_cos(ang) - y0 * math_sin(ang);
+			y1 = x0 * math_sin(ang) + y0 * math_cos(ang);
 		} else {
 			// The axis's direction, and the part across it shrinks through 0.
 			let ax = 0;
@@ -685,7 +685,7 @@ function ghost(out, e, u, L, n, C) {
 			if (tr.axis === 2) { ax = Math.sqrt(0.5); ay = Math.sqrt(0.5); }
 			if (tr.axis === 3) { ax = Math.sqrt(0.5); ay = -Math.sqrt(0.5); }
 			const along = x0 * ax + y0 * ay;
-			const across = Math.cos(Math.PI * p);
+			const across = math_cos(Math.PI * p);
 			x1 = along * ax + (x0 - along * ax) * across;
 			y1 = along * ay + (y0 - along * ay) * across;
 		}

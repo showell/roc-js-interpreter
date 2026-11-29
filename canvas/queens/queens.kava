@@ -304,9 +304,9 @@ function smooth(x: number): number {
 // The speed of event i, starting at `now`, stretch by stretch.
 function speed_of(pace: Pace, edges: i32[], ramps: number[], i: i32, now: number): number {
 	if (i <= edges[0]) return 1;
-	if (i < edges[1]) return Math.pow(pace.warm_to, smooth((now - ramps[0]) / pace.warm_seconds));
+	if (i < edges[1]) return math_pow(pace.warm_to, smooth((now - ramps[0]) / pace.warm_seconds));
 	if (i <= edges[2]) return 1;
-	return Math.pow(pace.cap, smooth((now - ramps[1]) / pace.run_seconds));
+	return math_pow(pace.cap, smooth((now - ramps[1]) / pace.run_seconds));
 }
 
 function timed_of(e: Found, start: number, dur: number, speed: number, snap: boolean, victory: boolean, counts: i32[]): Timed {
@@ -372,7 +372,7 @@ function plan_made(): Plan {
 		if (e.kind === "solution") {
 			if (i === first_win) dur = pace.victory;
 			else if (snap) dur = pace.flash;
-			else dur = Math.max(S.floor.solution, S.beat.solution * Math.pow(S.solution_decay, solved - 2));
+			else dur = Math.max(S.floor.solution, S.beat.solution * math_pow(S.solution_decay, solved - 2));
 		}
 		const timed: Timed = timed_of(e, clock, dur, speed, snap, i === first_win, [solved, backs, dead]);
 		if (e.kind === "solution") {
@@ -440,7 +440,7 @@ function event_at(t: number): At {
 
 function ease(x: number): number {
 	const c: number = Math.min(1, Math.max(0, x));
-	return 0.5 - 0.5 * Math.cos(Math.PI * c);
+	return 0.5 - 0.5 * math_cos(Math.PI * c);
 }
 
 function board_at(t: number): Board {
@@ -528,7 +528,7 @@ function blob(out: Poly[], cx: number, cy: number, rx: number, ry: number, sides
 	const pts: number[] = [];
 	for (let k: i32 = 0; k < sides; k++) {
 		const ang: number = 2 * Math.PI * k / sides;
-		pts.push(cx + rx * Math.cos(ang), cy + ry * Math.sin(ang));
+		pts.push(cx + rx * math_cos(ang), cy + ry * math_sin(ang));
 	}
 	emit(out, pts, colour, alpha, layer, add);
 }
@@ -648,7 +648,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 	if (focus >= 0) {
 		const hit: i32[] = attackers(below_focus, focus, n);
 		const stuck: boolean = e.kind === "stuck";
-		const pulse: number = stuck ? 0.55 + 0.45 * Math.cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0.0;
+		const pulse: number = stuck ? 0.55 + 0.45 * math_cos(2 * Math.PI * Math.min(3, 1 + Math.floor(e.dur * 1.6)) * u) : 0.0;
 		for (let c: i32 = 0; c < n; c++) {
 			const x: number = sx(L, c);
 			const y: number = sy(L, n, focus);
@@ -673,7 +673,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 	}
 
 	const glowing: boolean = e.kind === "solution" || (e.kind === "final" && u < 0.8);
-	const glow: number = glowing ? 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, u * 1.4)) : 0.0;
+	const glow: number = glowing ? 0.55 + 0.45 * math_sin(Math.PI * Math.min(1, u * 1.4)) : 0.0;
 	const glow_colour: Colour = e.snap ? C.win : C.glow;
 
 	for (const q of B.queens) {
@@ -681,11 +681,11 @@ function frame(t: number, width: number, height: number): Poly[] {
 		let y: number = sy(L, n, q.row);
 		if (e.victory) {
 			const phase: number = u * 3.4 - q.row * 0.06;
-			y -= sq * 0.28 * Math.max(0, Math.sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
+			y -= sq * 0.28 * Math.max(0, math_sin(2 * Math.PI * (phase - Math.floor(phase)))) * (1 - ease((u - 0.85) / 0.15));
 		}
 		let jitter: number = 0.0;
 		if (e.kind === "stuck" && q.row === e.row - 1) {
-			jitter = S.stuck.shake * sq * Math.sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
+			jitter = S.stuck.shake * sq * math_sin(2 * Math.PI * S.stuck.shakes * B.at.local * Math.max(1, e.speed)) * (1 - ease((u - 0.8) / 0.2));
 		}
 		if (q.lift > 0.001) {
 			blob(out, x + sq / 2, y + sq * 0.8, sq * 0.32 * q.scale, sq * 0.09 * q.scale, 12, [0, 0, 0], 0.3 * q.alpha, LAYER_QUEENS, 0);
@@ -703,7 +703,7 @@ function frame(t: number, width: number, height: number): Poly[] {
 }
 
 function hash01(k: i32): number {
-	const s: number = Math.sin(k * 12.9898 + 78.233) * 43758.5453;
+	const s: number = math_sin(k * 12.9898 + 78.233) * 43758.5453;
 	return s - Math.floor(s);
 }
 
@@ -724,12 +724,12 @@ function confetti(out: Poly[], u: number, width: number, height: number, C: Colo
 	for (let k: i32 = 0; k < CONFETTI; k++) {
 		const fall: number = u * (1.1 + 0.6 * hash01(k * 3 + 1)) - 0.35 * hash01(k * 3 + 2);
 		if (fall < 0) continue;
-		const cx: number = width * hash01(k * 3) + width * 0.04 * Math.sin(6 * fall + k);
+		const cx: number = width * hash01(k * 3) + width * 0.04 * math_sin(6 * fall + k);
 		const cy: number = -20 + (height + 40) * fall;
 		const size: number = 5 + 5 * hash01(k * 7);
 		const ang: number = 9 * fall + k;
-		const ca: number = Math.cos(ang) * size;
-		const sa: number = Math.sin(ang) * size * 0.5;
+		const ca: number = math_cos(ang) * size;
+		const sa: number = math_sin(ang) * size * 0.5;
 		emit(out, [cx - ca, cy - sa, cx + sa, cy - ca * 0.3, cx + ca, cy + sa, cx - sa, cy + ca * 0.3], colour_numbered(colours, toI32(k % colours.length)), fade, LAYER_FLASH, 0);
 	}
 }
@@ -758,8 +758,8 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 		let y1: number = y0;
 		if (axis < 0) {
 			const ang: number = -Math.PI / 2 * rot * p;
-			x1 = x0 * Math.cos(ang) - y0 * Math.sin(ang);
-			y1 = x0 * Math.sin(ang) + y0 * Math.cos(ang);
+			x1 = x0 * math_cos(ang) - y0 * math_sin(ang);
+			y1 = x0 * math_sin(ang) + y0 * math_cos(ang);
 		} else {
 			let ax: number = 0.0;
 			let ay: number = 1.0;
@@ -767,7 +767,7 @@ function ghost(out: Poly[], e: Timed, u: number, L: Layout, n: i32, C: Colours):
 			if (axis === 2) { ax = Math.sqrt(0.5); ay = Math.sqrt(0.5); }
 			if (axis === 3) { ax = Math.sqrt(0.5); ay = -Math.sqrt(0.5); }
 			const along: number = x0 * ax + y0 * ay;
-			const across: number = Math.cos(Math.PI * p);
+			const across: number = math_cos(Math.PI * p);
 			x1 = along * ax + (x0 - along * ax) * across;
 			y1 = along * ay + (y0 - along * ay) * across;
 		}

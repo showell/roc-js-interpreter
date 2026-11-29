@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(join(here, "queens.js"), "utf8");
+// KavaScript's math (the campfire's math.js) in front of the core, as the
+// page loads them.
+const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + readFileSync(join(here, "queens.js"), "utf8");
 const { frame, hud, strip, ledger } = new Function(source + "\nreturn { frame, hud, strip, ledger };")();
 
 function poly_text(p) {
