@@ -11,7 +11,10 @@
 // prefix (`Room.piece` is `room_piece`), so a reader can map it back.
 //
 // The browser loads this as a classic script (its functions are globals);
-// check.mjs loads it into a node vm context.
+// check.mjs loads it into a node vm context. Its sin, cos, tan, atan2, exp
+// and pow are KavaScript's own (math_sin and the rest, kava/lib/math.kava),
+// from math.js, which every loader puts in front of it, so this file and
+// campfire.kava compute the same digits under node and in wasm.
 
 // ── Vec3 (linalg/Vec3.roc) ──
 
@@ -39,9 +42,9 @@ function vec3_lerp(a, b, s) {
 function quat_identity() { return { x: 0, y: 0, z: 0, w: 1 }; }
 function quat_from_axis_angle(axis, angle) {
 	var half = angle / 2;
-	var s = Math.sin(half);
+	var s = math_sin(half);
 	var n = vec3_normalize(axis);
-	return { x: n.x * s, y: n.y * s, z: n.z * s, w: Math.cos(half) };
+	return { x: n.x * s, y: n.y * s, z: n.z * s, w: math_cos(half) };
 }
 function quat_from_yaw(yaw) { return quat_from_axis_angle(vec3(0, 1, 0), yaw); }
 function quat_mul(a, b) {
@@ -205,7 +208,7 @@ function crew_pulse(since, fade) {
 }
 function crew_settle(since) {
 	if (since < 0 || since > 0.8) return 0;
-	return 0.25 * Math.abs(Math.sin(22 * since)) * (1 - since / 0.8);
+	return 0.25 * Math.abs(math_sin(22 * since)) * (1 - since / 0.8);
 }
 // A share rising over `fade_in` from `from` and falling to 0 at `to`.
 function crew_window(into, w) {
@@ -254,7 +257,7 @@ function crew_target_in_frame(place, target) {
 }
 function crew_yaw_toward(place, target) {
 	var local = crew_target_in_frame(place, target);
-	return Math.max(-1.1, Math.min(1.1, Math.atan2(local.x, local.z)));
+	return Math.max(-1.1, Math.min(1.1, math_atan2(local.x, local.z)));
 }
 
 function crew_bottle_up(round) {
@@ -266,12 +269,12 @@ function crew_drinker_draws(round, eye) {
 	var up = crew_bottle_up(round) * (1 - seen);
 	var tip = up * room_smooth((round - 0.6) / 1.6);
 	var talk = crew_window(round, CREW_TALKING) * (1 - seen);
-	var wag = Math.sin(11 * round);
+	var wag = math_sin(11 * round);
 	var nod = 0.12 * room_smooth((seen - 0.7) / 0.3) * Math.max(0, 1 - Math.abs(eye.z - CAMP_HEARTH.z - 17.5) / 3.5);
 	var to_crew = crew_yaw_toward(CREW_DRINKER_PLACE, CREW_LAUGHER_PLACE.root) * Math.max(talk, crew_window(round, CREW_CHUCKLING));
 	var resting = vec3(0.3 + 0.03 * wag * talk, 1.02 + 0.08 * talk + 0.05 * wag * talk, 0.3 + 0.06 * talk);
 	var body = {
-		pelvis: vec3(0.025 * Math.sin(0.6 * round), 0.95, 0),
+		pelvis: vec3(0.025 * math_sin(0.6 * round), 0.95, 0),
 		stoop: -0.06 * tip,
 		head: {
 			yaw: to_crew + seen * (crew_yaw_toward(CREW_DRINKER_PLACE, eye) - to_crew),
@@ -296,8 +299,8 @@ function crew_drinker_draws(round, eye) {
 
 function crew_laugher_draws(round, seconds) {
 	var laugh = crew_window(round, CREW_CHUCKLING);
-	var shake = Math.sin(2 * 3.1415927 * 3 * seconds);
-	var pat = laugh * (0.5 + 0.5 * Math.sin(2 * 3.1415927 * 1.4 * seconds));
+	var shake = math_sin(2 * 3.1415927 * 3 * seconds);
+	var pat = laugh * (0.5 + 0.5 * math_sin(2 * 3.1415927 * 1.4 * seconds));
 	var pose = {
 		pelvis: vec3(0, 0.63 + 0.008 * laugh * Math.abs(shake), -0.05),
 		stoop: -0.14 - 0.14 * laugh + 0.03 * laugh * shake,
@@ -332,7 +335,7 @@ function crew_stoker_draws(round, seconds) {
 	var now = crew_stoke(seconds);
 	var busy = Math.min(1, now.wind + now.thrust) * (1 - now.back);
 	var glance = crew_window(round, CREW_GLANCING) * (1 - busy);
-	var stir = 0.03 * (1 - busy) * Math.sin(3 * seconds);
+	var stir = 0.03 * (1 - busy) * math_sin(3 * seconds);
 	var fire = crew_target_in_frame(CREW_STOKER_PLACE, CAMP_HEARTH);
 	var resting = crew_hold(0.32, 0.55, -0.05, 0.5, vec3(-0.3, 0.74, 0.38), vec3(fire.x - 0.1 + stir, 0.13, fire.z - 0.32));
 	var wound = crew_hold(0.16, 0.61, -0.08, 0.38, vec3(-0.36, 1.0, 0.2), vec3(fire.x - 0.3, 0.78, fire.z - 0.3));
@@ -598,7 +601,7 @@ function robot_art_parts(build, pose) {
 
 function campfire_state(seconds) {
 	var stoke = crew_stoke(seconds);
-	var flicker = 0.12 * Math.sin(7.3 * seconds) + 0.08 * Math.sin(13.1 * seconds + 1.3) + 0.05 * Math.sin(23.9 * seconds + 0.4);
+	var flicker = 0.12 * math_sin(7.3 * seconds) + 0.08 * math_sin(13.1 * seconds + 1.3) + 0.05 * math_sin(23.9 * seconds + 0.4);
 	return { heat: 1 + flicker + 0.85 * stoke.flare, flare: stoke.flare, burst: stoke.burst, shifted: stoke.shifted };
 }
 
@@ -610,7 +613,7 @@ var OVER_FIRE = vec3(CAMP_HEARTH.x, 0.9, CAMP_HEARTH.z);
 
 // A fixed pseudo-random number from 0 to 1 for `seed`.
 function campfire_art_hash(seed) {
-	var spread = Math.sin(seed * 12.9898) * 43758.5453;
+	var spread = math_sin(seed * 12.9898) * 43758.5453;
 	return spread - Math.floor(spread);
 }
 
@@ -630,15 +633,15 @@ function campfire_art_hearth(heat, shifted) {
 	for (var s = 0; s < 9; s++) {
 		var turn = 6.2831853 * s / 9;
 		var size = 0.8 + 0.4 * campfire_art_hash(s + 3);
-		out.push(room_piece(SPHERE, campfire_art_at(0.58 * Math.cos(turn), 0.04, 0.58 * Math.sin(turn)),
+		out.push(room_piece(SPHERE, campfire_art_at(0.58 * math_cos(turn), 0.04, 0.58 * math_sin(turn)),
 			vec3(0.24 * size, 0.15 * size, 0.2 * size), quat_from_yaw(turn + campfire_art_hash(s)), soot));
 	}
 	for (var l = 0; l < 5; l++) {
 		var log_turn = 6.2831853 * l / 5 + 0.3;
 		var lurch = shifted * (0.6 + 0.8 * campfire_art_hash(l + 7));
 		out.push(room_rod(CYLINDER,
-			campfire_art_at(0.36 * Math.cos(log_turn), 0.04, 0.36 * Math.sin(log_turn)),
-			campfire_art_at(0.04 * Math.cos(log_turn) + 0.04 * lurch, 0.46 + 0.16 * lurch, 0.04 * Math.sin(log_turn) + 0.12 * lurch),
+			campfire_art_at(0.36 * math_cos(log_turn), 0.04, 0.36 * math_sin(log_turn)),
+			campfire_art_at(0.04 * math_cos(log_turn) + 0.04 * lurch, 0.46 + 0.16 * lurch, 0.04 * math_sin(log_turn) + 0.12 * lurch),
 			0.09, bark));
 	}
 	var firewood = [[0, 0], [0.12, 0.08], [0.06, 0.19]];
@@ -649,7 +652,7 @@ function campfire_art_hearth(heat, shifted) {
 	}
 	for (var f = 0; f < 5; f++) {
 		var foot_turn = 6.2831853 * f / 5 + 0.3;
-		out.push(room_lamp_glow(CUBE, campfire_art_at(0.3 * Math.cos(foot_turn), 0.08, 0.3 * Math.sin(foot_turn)),
+		out.push(room_lamp_glow(CUBE, campfire_art_at(0.3 * math_cos(foot_turn), 0.08, 0.3 * math_sin(foot_turn)),
 			vec3(0.08, 0.06, 0.08), quat_from_yaw(foot_turn), room_scale(rgb(2.4, 0.55, 0.06), heat)));
 	}
 	return out;
@@ -755,8 +758,8 @@ function particle_about_axis(p, e, step) {
 	var reach = Math.sqrt(ox * ox + oz * oz);
 	if (reach === 0) return p;
 	var turn = e.swirl * step;
-	var c = Math.cos(turn);
-	var s = Math.sin(turn);
+	var c = math_cos(turn);
+	var s = math_sin(turn);
 	var tx = ox * c + oz * s;
 	var tz = -ox * s + oz * c;
 	var k = Math.max(0, reach + e.outward * step) / reach;
@@ -777,7 +780,7 @@ function particle_at(kind, j, born, age) {
 	if (e.spawn_radius > 0) {
 		var angle = (particle_random(e.seed, j, 3) + 1) * Math.PI;
 		var reach = e.spawn_radius * Math.sqrt((particle_random(e.seed, j, 4) + 1) / 2);
-		p = vec3(p.x + reach * Math.cos(angle), p.y, p.z + reach * Math.sin(angle));
+		p = vec3(p.x + reach * math_cos(angle), p.y, p.z + reach * math_sin(angle));
 	}
 	var step = age / PARTICLE_STEPS;
 	for (var i = 0; i < PARTICLE_STEPS; i++) {
@@ -835,7 +838,7 @@ function backdrop_trees() {
 	for (var i = 0; i < 40 && out.length < 18 * 4; i++) {
 		var turn = 6.2831853 * campfire_art_hash(i + 11.5);
 		var far = 10 + 24 * campfire_art_hash(i + 31.5);
-		var at = vec3(CAMP_HEARTH.x + far * Math.sin(turn), 0, CAMP_HEARTH.z + far * Math.cos(turn));
+		var at = vec3(CAMP_HEARTH.x + far * math_sin(turn), 0, CAMP_HEARTH.z + far * math_cos(turn));
 		var near_road = Math.abs(at.x) < 4.5;
 		var by_camera = at.z - CAMP_HEARTH.z > 2 && far < 16;
 		if (!near_road && !by_camera) out = join([out, backdrop_pine(at, 3.2 + 2.6 * campfire_art_hash(i + 51.5))]);
@@ -849,8 +852,8 @@ function backdrop_rocks() {
 		var turn = 6.2831853 * campfire_art_hash(i + 71.5);
 		var far = 4 + 6 * campfire_art_hash(i + 81.5);
 		var size = 0.3 + 0.6 * campfire_art_hash(i + 91.5);
-		var at = vec3(CAMP_HEARTH.x + far * Math.sin(turn), 0.15 * size, CAMP_HEARTH.z + far * Math.cos(turn));
-		var by_truck = far * Math.sin(turn) < -3 && Math.abs(far * Math.cos(turn)) < 3.5;
+		var at = vec3(CAMP_HEARTH.x + far * math_sin(turn), 0.15 * size, CAMP_HEARTH.z + far * math_cos(turn));
+		var by_truck = far * math_sin(turn) < -3 && Math.abs(far * math_cos(turn)) < 3.5;
 		if (Math.abs(at.x) > 4 && !by_truck) out.push(room_piece(SPHERE, at, vec3(size, 0.55 * size, 0.8 * size), quat_from_yaw(turn), ROCK_GREY));
 	}
 	return out;
@@ -897,18 +900,18 @@ var FIELD_OF_VIEW = 0.9;
 var NEAR = 0.1;
 
 function camera_at(t, width, height) {
-	var swing = 0.25 + 0.6 * Math.sin(6.2831853 * t / 50);
-	var reach = 6.4 + 1.1 * Math.sin(6.2831853 * t / 37 + 0.7);
-	var rise = 1.8 + 0.5 * Math.sin(6.2831853 * t / 29 + 1.9);
+	var swing = 0.25 + 0.6 * math_sin(6.2831853 * t / 50);
+	var reach = 6.4 + 1.1 * math_sin(6.2831853 * t / 37 + 0.7);
+	var rise = 1.8 + 0.5 * math_sin(6.2831853 * t / 29 + 1.9);
 	var aim = vec3(CAMP_HEARTH.x - 0.1, 0.85, CAMP_HEARTH.z - 0.7);
-	var eye = vec3(aim.x + reach * Math.sin(swing), rise, aim.z + reach * Math.cos(swing));
+	var eye = vec3(aim.x + reach * math_sin(swing), rise, aim.z + reach * math_cos(swing));
 	var forward = vec3_normalize(vec3_sub(aim, eye));
 	var right = vec3_normalize(vec3_cross(forward, UP_AXIS));
 	var up = vec3_cross(right, forward);
 	return {
 		eye: eye, forward: forward, right: right, up: up,
 		width: width, height: height,
-		focal: 0.5 * height / Math.tan(FIELD_OF_VIEW / 2),
+		focal: 0.5 * height / math_tan(FIELD_OF_VIEW / 2),
 	};
 }
 
@@ -940,13 +943,13 @@ function shade(tint, glow, n, p, light, eye) {
 		tint.r * (DUSK_SKY.r * sky + light.colour.r * fall) + glow.r,
 		tint.g * (DUSK_SKY.g * sky + light.colour.g * fall) + glow.g,
 		tint.b * (DUSK_SKY.b * sky + light.colour.b * fall) + glow.b);
-	var haze = 1 - Math.exp(-vec3_length(vec3_sub(p, eye)) / 45);
+	var haze = 1 - math_exp(-vec3_length(vec3_sub(p, eye)) / 45);
 	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
 }
 
 // A linear channel to a 0..255 screen value: exposure, a soft shoulder, gamma.
 function tone(c) {
-	var v = Math.pow(1 - Math.exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
+	var v = math_pow(1 - math_exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
 	return Math.round(255 * v);
 }
 
@@ -990,7 +993,7 @@ function mesh_sphere(around, rings) {
 	return faces;
 }
 function mesh_push_sphere_point(face, lat, lon) {
-	face.push(0.5 * Math.cos(lat) * Math.cos(lon), 0.5 * Math.sin(lat), 0.5 * Math.cos(lat) * Math.sin(lon));
+	face.push(0.5 * math_cos(lat) * math_cos(lon), 0.5 * math_sin(lat), 0.5 * math_cos(lat) * math_sin(lon));
 }
 function mesh_cylinder(around, top) {
 	var faces = [];
@@ -999,7 +1002,7 @@ function mesh_cylinder(around, top) {
 	for (var s = 0; s < around; s++) {
 		var b0 = 2 * Math.PI * s / around;
 		var b1 = 2 * Math.PI * (s + 1) / around;
-		var x0 = 0.5 * Math.cos(b0), z0 = 0.5 * Math.sin(b0), x1 = 0.5 * Math.cos(b1), z1 = 0.5 * Math.sin(b1);
+		var x0 = 0.5 * math_cos(b0), z0 = 0.5 * math_sin(b0), x1 = 0.5 * math_cos(b1), z1 = 0.5 * math_sin(b1);
 		if (top > 0) faces.push([x0, -0.5, z0, x1, -0.5, z1, x1 * top, 0.5, z1 * top, x0 * top, 0.5, z0 * top]);
 		else faces.push([x0, -0.5, z0, x1, -0.5, z1, 0, 0.5, 0]);
 		cap_bottom.push(x0, -0.5, z0);
@@ -1144,7 +1147,7 @@ function emit_particle(cam, p, out) {
 	var pts = [];
 	for (var k = 0; k < 8; k++) {
 		var a = Math.PI * k / 4;
-		pts.push(cx + radius * Math.cos(a), cy + radius * Math.sin(a));
+		pts.push(cx + radius * math_cos(a), cy + radius * math_sin(a));
 	}
 	out.push({ pts: pts, r: tone(p.r), g: tone(p.g), b: tone(p.b), a: Math.max(0, Math.min(1, p.a * (p.blend === BLEND_ADD ? 1 : SPRITE_SOFTEN))), add: p.blend === BLEND_ADD ? 1 : 0, layer: LAYER_SCENE, depth: v.z });
 }
@@ -1181,7 +1184,7 @@ function emit_stars(cam, out) {
 	for (var i = 0; i < 70; i++) {
 		var turn = 6.2831853 * campfire_art_hash(i + 101.5);
 		var height = 0.12 + 1.3 * campfire_art_hash(i + 201.5);
-		var dir = vec3(Math.cos(height) * Math.sin(turn), Math.sin(height), Math.cos(height) * Math.cos(turn));
+		var dir = vec3(math_cos(height) * math_sin(turn), math_sin(height), math_cos(height) * math_cos(turn));
 		var v = camera_view(cam, vec3_add(cam.eye, vec3_scale(dir, 900)));
 		if (v.z < NEAR) continue;
 		var sx = cam.width / 2 + v.x * cam.focal / v.z;
@@ -1205,14 +1208,14 @@ function emit_ground(cam, light, out) {
 			var b0 = 6.2831853 * s / GROUND_SECTORS;
 			var b1 = 6.2831853 * (s + 1) / GROUND_SECTORS;
 			var world = [
-				CAMP_HEARTH.x + r0 * Math.cos(b0), 0, CAMP_HEARTH.z + r0 * Math.sin(b0),
-				CAMP_HEARTH.x + r1 * Math.cos(b0), 0, CAMP_HEARTH.z + r1 * Math.sin(b0),
-				CAMP_HEARTH.x + r1 * Math.cos(b1), 0, CAMP_HEARTH.z + r1 * Math.sin(b1),
+				CAMP_HEARTH.x + r0 * math_cos(b0), 0, CAMP_HEARTH.z + r0 * math_sin(b0),
+				CAMP_HEARTH.x + r1 * math_cos(b0), 0, CAMP_HEARTH.z + r1 * math_sin(b0),
+				CAMP_HEARTH.x + r1 * math_cos(b1), 0, CAMP_HEARTH.z + r1 * math_sin(b1),
 			];
-			if (r0 > 0) world.push(CAMP_HEARTH.x + r0 * Math.cos(b1), 0, CAMP_HEARTH.z + r0 * Math.sin(b1));
+			if (r0 > 0) world.push(CAMP_HEARTH.x + r0 * math_cos(b1), 0, CAMP_HEARTH.z + r0 * math_sin(b1));
 			var mid = (r0 + r1) / 2;
 			var bm = (b0 + b1) / 2;
-			var c = vec3(CAMP_HEARTH.x + mid * Math.cos(bm), 0, CAMP_HEARTH.z + mid * Math.sin(bm));
+			var c = vec3(CAMP_HEARTH.x + mid * math_cos(bm), 0, CAMP_HEARTH.z + mid * math_sin(bm));
 			var vary = 0.8 + 0.4 * campfire_art_hash(ring * 31 + s + 0.5);
 			emit_polygon(cam, world, shade(room_scale(GRASS, vary), BLACK, UP_AXIS, c, light, cam.eye), 1, 0, LAYER_GROUND, out);
 		}

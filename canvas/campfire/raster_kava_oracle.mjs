@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const core = readFileSync(join(here, "campfire.js"), "utf8");
+// KavaScript's math (math.js) in front of the core, as the page loads them.
+const core = readFileSync(join(here, "math.js"), "utf8") + "\n" + readFileSync(join(here, "campfire.js"), "utf8");
 const fill = readFileSync(join(here, "raster.js"), "utf8");
 const { frame, raster, raster_black } = new Function(core + "\n" + fill + "\nreturn { frame, raster, raster_black };")();
 
