@@ -58,7 +58,21 @@ KavaCost :: [].{
 	## - `map`, `filter`, `forEach` and `reduce` visit every item (and the
 	##   callback's own work counts where it is done);
 	## - a Map's `get`, `set`, `has` and `delete`, and a Set's `has`, `add`
-	##   and `delete`, are hashed: one each.
+	##   and `delete`, are hashed: one each;
+	## - `some`, `every`, `find` and `findIndex` visit every item at most, as
+	##   `map` does; `fill` and `reverse` write every item; a string's
+	##   `toUpperCase`, `toLowerCase`, `trim`, `split`, `startsWith` and
+	##   `endsWith` read it whole at most;
+	## - an array's `push` (O(1) amortized) and `pop`, `at`, a string's
+	##   `charAt` and `charCodeAt`, and `Math`'s `floor`, `ceil`, `round`,
+	##   `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max` and `random` are
+	##   one each (a spread argument, `Math.max(...xs)`, costs its length as
+	##   every spread does).
+	##
+	## The static check (KavaCostCheck) refuses, in a claimed function and in
+	## whatever its cost depends on, a call of a method this table doesn't
+	## name, and of a function the program doesn't declare but kava's
+	## conversions (`constant_functions`).
 	builtins : List(KavaCost.Builtin)
 	builtins = [
 		{
@@ -151,13 +165,163 @@ KavaCost :: [].{
 			owners: ["Map", "Set"],
 			measure: One,
 		},
+		{
+			method: "some",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "every",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "find",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "findIndex",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "fill",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "reverse",
+			owners: ["Array"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "toUpperCase",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "toLowerCase",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "trim",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "split",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "startsWith",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "endsWith",
+			owners: ["String"],
+			measure: ReceiverLength,
+		},
+		{
+			method: "push",
+			owners: ["Array"],
+			measure: One,
+		},
+		{
+			method: "pop",
+			owners: ["Array"],
+			measure: One,
+		},
+		{
+			method: "at",
+			owners: ["Array", "String"],
+			measure: One,
+		},
+		{
+			method: "charAt",
+			owners: ["String"],
+			measure: One,
+		},
+		{
+			method: "charCodeAt",
+			owners: ["String"],
+			measure: One,
+		},
+		{
+			method: "floor",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "ceil",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "round",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "trunc",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "abs",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "sign",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "sqrt",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "pow",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "min",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "max",
+			owners: ["Math"],
+			measure: One,
+		},
+		{
+			method: "random",
+			owners: ["Math"],
+			measure: One,
+		},
 	]
 
 	## The builtins of the table that call their callback once an item
 	## (`xs.map(f)`): the static check (KavaCostCheck) takes their arguments
 	## as a loop's body, run once an item.
 	callback_methods : List(Str)
-	callback_methods = ["map", "filter", "forEach", "reduce"]
+	callback_methods = ["map", "filter", "forEach", "reduce", "some", "every", "find", "findIndex"]
+
+	## The functions a program calls by name, not declaring them, that the
+	## static check takes as constant: kava's conversions.
+	constant_functions : List(Str)
+	constant_functions = ["toI32", "toI64", "toNumber", "divTrunc"]
+
+	## The classes whose `new C()` with no arguments the static check takes
+	## as constant, and whose `new C(v)` copies `v`, linear in its length.
+	constructors : List(Str)
+	constructors = ["Set", "Map"]
 
 	## A measure as the counter's JavaScript names it.
 	measure_word : KavaCost.Measure -> Str
@@ -492,7 +656,7 @@ KavaCost :: [].{
 			"  });",
 			"  const owners = {",
 			"    Array: Array.prototype, String: String.prototype,",
-			"    Map: Map.prototype, Set: Set.prototype,",
+			"    Map: Map.prototype, Set: Set.prototype, Math: Math,",
 			"  };",
 			"  const table = $kava_cost_table();",
 			"  sites.forEach((site, i) => {",
@@ -636,8 +800,8 @@ KavaCost :: [].{
 		"\n",
 	)
 
-	## The cost table names eighteen methods.
-	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 18
+	## The cost table names forty-six methods.
+	expect KavaCost.builtins.map(|builtin| builtin.method).len() == 46
 
 	## Every callback builtin is a method the table counts.
 	expect KavaCost.callback_methods.all(|method| KavaCost.is_costed_method(method))
@@ -650,7 +814,7 @@ KavaCost :: [].{
 
 	## Every method has an owner, each a class the counter knows.
 	expect {
-		known = ["Array", "String", "Map", "Set"]
+		known = ["Array", "String", "Map", "Set", "Math"]
 		is_known = |owner| known.contains(owner)
 		KavaCost.builtins.all(|builtin| !builtin.owners.is_empty() and builtin.owners.all(is_known))
 	}

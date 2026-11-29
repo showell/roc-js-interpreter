@@ -48,7 +48,24 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 - Ghosts are ordinary code (strip mode deletes them).
 - `own a` hands `a`'s value over and leaves a poison in `a`, which throws at any use, and every later read of `a` is checked; so does a hand-over of an owned value by assignment (`const t = s`), and an `own const` is written as a `let` so the poison can land. `lent` passes a view whose every write throws. `inout` writes nothing: its rules are all static.
 
-**`counted`** is the checked build with a counter of the program's work written in (`roc/KavaCost.roc`, whose header and cost table say what counts): every trip of an ordinary loop counts one, every call of a builtin the table names counts its cost at run time (`includes`, `indexOf`, `lastIndexOf`, `shift`, `join`, `map`, `filter`, `forEach` and `reduce` the receiver's length; `unshift` and `splice` that and their arguments; `concat` the receiver's and every argument's length; `slice` its result's; a Map's or a Set's `get`, `set`, `has`, `add` and `delete` one), a spread `...v` counts `v`'s length, and a string grown by name (`s += e` as a statement, `s = s + e`) counts `s`'s length. A function with a `cost` clause is framed, its entry to its every way out, so its count holds every call it makes, a helper's with no claim included; a helper with its own claim is measured on its own as well. Ghosts and clauses count nothing. A counted build prints what its checked build prints; only an error that quotes a counted expression reads differently.
+**`counted`** is the checked build with a counter of the program's work written in (`roc/KavaCost.roc`, whose header and cost table say what counts): every trip of an ordinary loop counts one, every call of a builtin the table names counts its cost at run time (the cost table below), a spread `...v` counts `v`'s length, and a string grown by name (`s += e` as a statement, `s = s + e`) counts `s`'s length. A function with a `cost` clause is framed, its entry to its every way out, so its count holds every call it makes, a helper's with no claim included; a helper with its own claim is measured on its own as well. Ghosts and clauses count nothing. A counted build prints what its checked build prints; only an error that quotes a counted expression reads differently.
+
+**The cost table** (`KavaCost.builtins`) is part of the language: a claimed function may call only what it names, and the static check and the counter both read it. A length is an array's or a string's `length`, a Map's or a Set's `size`.
+
+| methods | of | cost |
+|---|---|---|
+| `includes`, `indexOf`, `lastIndexOf` | Array, String | the receiver's length |
+| `shift`, `join`, `fill`, `reverse` | Array | the receiver's length |
+| `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find`, `findIndex` | Array | the receiver's length, the callback's body run once an item |
+| `toUpperCase`, `toLowerCase`, `trim`, `split`, `startsWith`, `endsWith` | String | the receiver's length |
+| `unshift`, `splice` | Array | the receiver's length and the argument count |
+| `concat` | Array, String | the receiver's and every argument's length |
+| `slice` | Array, String | the result's length |
+| `get`, `set`, `has`, `delete`; `has`, `add`, `delete` | Map; Set | one (hashed) |
+| `push` (amortized), `pop`, `at`; `at`, `charAt`, `charCodeAt` | Array; String | one |
+| `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `pow`, `min`, `max`, `random` | Math | one |
+
+Beside it, for the static check alone: kava's conversions `toI32`, `toI64`, `toNumber` and `divTrunc` are constant, `new Set()` and `new Map()` are constant, and `new Set(v)` and `new Map(v)` are linear in `v`'s length. A method is found by its name, whatever its receiver.
 
 ## Checking a cost claim
 A claim names its class after `cost`: `cost constant`, `cost linear(e)` or `cost quadratic(e)`. The size `e` is one expression, read at the function's entry; several sizes are written as their sum, `cost linear(xs.length + ys.length)`, since the runner measures one n and the static check bounds every size by it, so a sum says which. Only the classes the static check enforces are allowed: `logarithmic`, `linearithmic` and `cubic` are read and refused (`` a `cost logarithmic(...)` claim isn't enforced yet ``), any other word is refused naming the three, and the first spelling, `cost O(n) where n = xs.length`, is refused with its port: `` `cost O(...)` is the old spelling of a claim: write `cost linear(xs.length)` ``. The word always follows `cost`, so it never clashes with a linear type.
@@ -56,7 +73,7 @@ A claim names its class after `cost`: `cost constant`, `cost linear(e)` or `cost
 **The static check** (`roc/KavaCostCheck.roc`, whose header has the model whole) comes first, in strip and checked modes, before anything runs. It gives each claimed function a degree in n (0 constant, 1 linear, 2 quadratic) and every size it can't see is taken as at most n, the claim's size:
 
 - a loop runs n times, unless its head is counted, `for (let i = 0; i < 3; i++)` with a literal bound and `i` written nowhere in its body, or `for (const x of [a, b])` over a string or an array written out in place;
-- a builtin of the cost table that walks or copies its receiver (`includes`, `indexOf`, `slice`, `concat`, `map`, ...) costs n, unless the receiver is a string or an array written out in place, and a callback builtin's arguments (`map`, `filter`, `forEach`, `reduce`) are a loop's body, run once an item;
+- a builtin of the cost table that walks or copies its receiver (`includes`, `indexOf`, `slice`, `concat`, `map`, ...) costs n, unless the receiver is a string or an array written out in place, and a callback builtin's arguments (`map`, `filter`, `some`, `find`, ...) are a loop's body, run once an item;
 - a spread `...v` costs n, and so does a string grown by name, unless the function declares it owned (`own let s`, O(1) amortized) or a number (`let s = 0`);
 - a call of a declared function costs its summary: its claim when it has one, else its own cost, inferred the same way from its body, to a fixed point over the calls.
 
@@ -68,6 +85,11 @@ A call, inside a loop, of a function with no claim that isn't constant is refuse
 
     kava: cost: the loop at line 8 runs n times and calls `seenBefore` at line 9, which has no cost claim and isn't constant (`xs.indexOf` at line 3 costs linear(xs.length)): give `seenBefore` a cost claim (line 9, column 10)
     kava: cost: `countDown` at line 4, which calls itself, has no cost the check can bound: a recursive function's cost isn't enforced yet, so write `countDown` with a loop (line 4, column 14)
+
+**Cost is where kava is strictest:** a claim is specified all the way down, or not made. In a claimed function, and in every function its calls reach, a call the cost table doesn't price is refused: a method it doesn't name (a class's own method too, since a method isn't summarized yet), and a name the program doesn't declare but kava's conversions (a builtin such as `parseInt` or `String`, a function value's `f(x)`, a `new C(...)` but `new Set` and `new Map`):
+
+    kava: cost: `xs.flatMap` at line 3 has no cost in kava's table: give `pairs` no cost claim, or call a method the table names (see kava/README.md's cost table) (line 3, column 13)
+    kava: cost: `label` at line 7 calls `String` at line 3, which has no cost in kava's table: give `labels` no cost claim, or call a function the program declares or one the table names in `label` (see kava/README.md's cost table) (line 7, column 24)
 
 A claim past quadratic has no class to raise it to, and the fix names the point to move. A loop's own claim stays refused: the function's claim already covers its loops, and a loop has no generator to measure it by.
 

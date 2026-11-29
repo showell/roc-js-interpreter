@@ -16,7 +16,8 @@
 ##   builtin's arguments (`xs.map(...)`, KavaCost.callback_methods) are a loop's
 ##   body, run once an item;
 ## - a spread `...v` costs n, and so does a string grown by name, unless it is
-##   owned (`own let s`), whose append is O(1) amortized;
+##   owned (`own let s`), whose append is O(1) amortized; `new Set(v)` and
+##   `new Map(v)` cost n, and with no argument nothing;
 ## - a call of a declared function costs its summary: its claim, when it has
 ##   one; else its own cost, inferred the same way from its body, to a fixed
 ##   point over the calls. A function that reaches itself has no summary.
@@ -30,7 +31,14 @@
 ##   refused, naming the fix: give it a claim, so its cost is stated where it
 ##   is written;
 ## - a call of a function that reaches itself, from a claimed function, is
-##   refused: a recursive function's cost isn't enforced yet.
+##   refused: a recursive function's cost isn't enforced yet;
+## - a call the cost table doesn't price, in a claimed function or in a
+##   function its calls reach, is refused, naming its fix: a method the
+##   table doesn't name (`xs.flatMap(...)`, a class's own method, which isn't
+##   summarized), or a name the program doesn't declare but kava's
+##   conversions (`parseInt(s)`, a function value's `f(x)`, `new C(...)`
+##   but a `new Set` or `new Map`). Cost is where kava is strictest: a
+##   claim is stated all the way down, or not made.
 ##
 ## A claim of a drafted class (`logarithmic`, ...) isn't judged here:
 ## KavaRules.enforced_only refuses it.
@@ -57,20 +65,32 @@ KavaCostCheck :: [].{
 	Point : {
 		index : U64,
 		degree : U64,
-		kind : [
-			Walked(Str),
-			Spread,
-			Grown(Str),
-			Trips,
-			Calls(Str),
-		],
+		kind : KavaCostCheck.PointKind,
 	}
+
+	## What a point is: a walking builtin, a spread, a grown string, a loop's
+	## trips, a call of a declared function, a `new Set(v)` or `new Map(v)`,
+	## or a call the cost table doesn't price.
+	PointKind : [
+		Walked(Str),
+		Spread,
+		Grown(Str),
+		Trips,
+		Calls(Str),
+		Built(Str),
+		Unpriced(KavaCostCheck.Unpriced),
+	]
+
+	## A call the cost table doesn't price: as a fault names it (`` `xs.flatMap` ``),
+	## its line, and what it calls, a method or a function.
+	Unpriced : { text : Str, line : U64, what : [Method, Function] }
 
 	## A declared function's cost, as its callers take it.
 	Summary : [
 		Claimed(KavaState.CostClass),
 		Inferred(U64, Str),
 		Recursive(Str),
+		Unknown(KavaCostCheck.Unpriced),
 	]
 
 	## The reader's lists a span is looked up in, each sorted by its token
@@ -323,7 +343,22 @@ KavaCostCheck :: [].{
 							kind: Walked(method),
 						})
 					}
-					Called(_) => Err(Free)
+					Called(method) if KavaCost.is_costed_method(method) => Err(Free)
+					Called(method) => {
+						(named, _) = KavaCostCheck.receiver_text(
+							reader,
+							{ index: site.index, method: method },
+						)
+						Ok({
+							index: site.index,
+							degree: 0,
+							kind: Unpriced({
+								text: named,
+								line: KavaState.token_at(reader, site.index).line,
+								what: Method,
+							}),
+						})
+					}
 					Spread => Ok({
 						index: site.index,
 						degree: 1,
@@ -347,7 +382,7 @@ KavaCostCheck :: [].{
 					)
 				}
 				match point {
-					Ok(found) if found.degree > 0 => {
+					Ok(found) if found.degree > 0 or KavaCostCheck.is_unpriced(found.kind) => {
 						$found = $found.append(found)
 					}
 					_ => {}
@@ -364,7 +399,12 @@ KavaCostCheck :: [].{
 							kind: Calls(met.name),
 						})
 					}
-					Err(NotDeclared) => {}
+					Err(NotDeclared) => match KavaCostCheck.undeclared_point(reader, met) {
+						Ok(found) => {
+							$found = $found.append(found)
+						}
+						Err(Free) => {}
+					}
 				}
 			}
 		}
@@ -444,6 +484,50 @@ KavaCostCheck :: [].{
 		is_member = before == Punct(".") or before == Punct("?.")
 		after = KavaState.token_at(reader, met.index + 1).kind
 		met.code == Ordinary and met.role == Read and after == Punct("(") and !is_member
+	}
+
+	## The point at a call of a name the program doesn't declare: none for
+	## kava's conversions and a `new Set()` or `new Map()` with no arguments,
+	## linear for one that copies its argument (`new Set(xs)`), and unpriced
+	## for any other, a builtin the cost table doesn't name or a function
+	## value's call (`f(x)`), whose cost the check can't see.
+	undeclared_point : KavaState.State, KavaState.Use -> Try(KavaCostCheck.Point, [Free])
+	undeclared_point = |reader, met| {
+		is_new = KavaState.token_at(reader, met.index.minus_saturated(1)).kind == Name("new")
+		if !is_new and KavaCost.constant_functions.contains(met.name) {
+			Err(Free)
+		} else if is_new and KavaCost.constructors.contains(met.name) {
+			if KavaState.token_at(reader, met.index + 2).kind == Punct(")") {
+				Err(Free)
+			} else {
+				Ok({
+					index: met.index,
+					degree: 1,
+					kind: Built(met.name),
+				})
+			}
+		} else {
+			text = if is_new {
+				"`new ${met.name}`"
+			} else {
+				"`${met.name}`"
+			}
+			Ok({
+				index: met.index,
+				degree: 0,
+				kind: Unpriced({
+					text: text,
+					line: KavaState.token_at(reader, met.index).line,
+					what: Function,
+				}),
+			})
+		}
+	}
+
+	is_unpriced : KavaCostCheck.PointKind -> Bool
+	is_unpriced = |kind| match kind {
+		Unpriced(_) => True
+		_ => False
 	}
 
 	## The degree of a callback builtin's or a walking builtin's call at
@@ -785,7 +869,13 @@ KavaCostCheck :: [].{
 					Ok(Recursive(reached)) => {
 						return Recursive(reached)
 					}
+					Ok(Unknown(unpriced)) => {
+						return Unknown(unpriced)
+					}
 					_ => {}
+				}
+				Unpriced(unpriced) => {
+					return Unknown(unpriced)
 				}
 				_ => {}
 			}
@@ -818,6 +908,7 @@ KavaCostCheck :: [].{
 		Claimed(class) => KavaCostCheck.bound_of(class)
 		Inferred(degree, _) => degree
 		Recursive(_) => 0
+		Unknown(_) => 0
 	}
 
 	# ---- the judgment ----------------------------------------------------------
@@ -874,6 +965,19 @@ KavaCostCheck :: [].{
 								),
 							)
 						}
+						Ok(Unknown(unpriced)) => {
+							line = KavaState.token_at(reader, point.index).line.to_str()
+							return faulted(
+								KavaCostCheck.unpriced_text(
+									unpriced,
+									{
+										costed: judged.costed,
+										within: name,
+										call: "`${name}` at line ${line}",
+									},
+								),
+							)
+						}
 						Ok(Inferred(degree, why)) if degree > 0 and trips > 0 => {
 							# A call, inside a loop, of a function with no claim
 							# that isn't constant.
@@ -890,6 +994,18 @@ KavaCostCheck :: [].{
 						}
 						_ => {}
 					}
+				}
+				Unpriced(unpriced) => {
+					return faulted(
+						KavaCostCheck.unpriced_text(
+							unpriced,
+							{
+								costed: judged.costed,
+								within: "",
+								call: "",
+							},
+						),
+					)
 				}
 				_ => {}
 			}
@@ -927,6 +1043,8 @@ KavaCostCheck :: [].{
 			Spread => "a spread `...` at line ${line} costs linear(its value's length)"
 			Grown(name) => "the string `${name}` grown at line ${line} costs linear(${name}.length)"
 			Trips => "the loop at line ${line} runs n times"
+			Built(name) => "`new ${name}(...)` at line ${line} costs linear(its argument's length)"
+			Unpriced(unpriced) => "${unpriced.text} at line ${line} has no cost in kava's table"
 			Calls(name) => {
 				cost = match KavaCostCheck.summary_of(judging, name) {
 					Ok(Claimed(class)) => KavaCostCheck.class_text(class)
@@ -1024,6 +1142,8 @@ KavaCostCheck :: [].{
 			Spread => "the spread"
 			Grown(name) => "the growing of `${name}`"
 			Calls(name) => "the call of `${name}`"
+			Built(name) => "`new ${name}(...)`"
+			Unpriced(unpriced) => unpriced.text
 		}
 		where_from = if is_loop {
 			"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
@@ -1093,6 +1213,40 @@ KavaCostCheck :: [].{
 		}
 	}
 
+	## The fault at a call the cost table doesn't price, in a claimed
+	## function or in a function `within` that it calls ("" for none), by
+	## its `call` there.
+	unpriced_text : KavaCostCheck.Unpriced,
+	{
+		costed : KavaState.Costed,
+		within : Str,
+		call : Str,
+	} -> Str
+	unpriced_text = |unpriced, found| {
+		claimed = if found.costed.name == "" {
+			"the function it's in"
+		} else {
+			"`${found.costed.name}`"
+		}
+		named = match unpriced.what {
+			Method => "a method the table names"
+			Function => "a function the program declares or one the table names"
+		}
+		inside = if found.within == "" {
+			""
+		} else {
+			" in `${found.within}`"
+		}
+		line = unpriced.line.to_str()
+		unknown = if found.within == "" {
+			"${unpriced.text} at line ${line} has no cost in kava's table"
+		} else {
+			"${found.call} calls ${unpriced.text} at line ${line}, which has no cost in kava's table"
+		}
+		fix = "give ${claimed} no cost claim, or call ${named}${inside}"
+		"${unknown}: ${fix} (see kava/README.md's cost table)"
+	}
+
 	## The fault at a call that reaches a function calling itself.
 	recursive_text : KavaCostCheck.Judging, { point : KavaCostCheck.Point, name : Str } -> Str
 	recursive_text = |judging, found| {
@@ -1118,8 +1272,9 @@ KavaCostCheck :: [].{
 	## `slice` copies what it returns, and a Set's `has` is hashed.
 	expect KavaCostCheck.walks_receiver("slice") and !KavaCostCheck.walks_receiver("has")
 
-	## `push`, which the table doesn't name, walks nothing.
-	expect !KavaCostCheck.walks_receiver("push")
+	## `push`, O(1) amortized, walks nothing, and `flatMap`, which the table
+	## doesn't name, is no method it prices.
+	expect !KavaCostCheck.walks_receiver("push") and KavaCost.is_costed_method("push") and !KavaCost.is_costed_method("flatMap")
 
 	## A degree is named by its class, and past cubic by its power.
 	expect KavaCostCheck.degree_word(2) == "quadratic" and KavaCostCheck.degree_word(4) == "n^4"
