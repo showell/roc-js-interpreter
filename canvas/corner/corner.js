@@ -1397,7 +1397,10 @@ function frame(t, width, height) {
 	if (STILL === null) STILL = still_draws();
 	var now = room_cycle(t, S.loop);
 	var cam = camera_at(now, width, height);
-	var out = [];
+	// A backdrop of the sky's horizon colour under everything, so no patch
+	// of the screen keeps an earlier frame where nothing else is painted.
+	var low = SKY_KEYS[SKY_KEYS.length - 1];
+	var out = [{ pts: [0, 0, width, 0, width, height, 0, height], r: low[0], g: low[1], b: low[2], a: 1, add: 0, layer: LAYER_SKY, depth: 1e9 }];
 	emit_sky(cam, out);
 	emit_stand(cam, now, vec3(-46, 0, -7), X_AXIS, vec3(0, 0, -1), 74, 100, out);
 	emit_stand(cam, now, vec3(-40, 0, -6), Z_AXIS, vec3(-1, 0, 0), 76, 9000, out);
