@@ -70,19 +70,18 @@ Two number types on one operator meet at the wider when the narrower widens exac
 | `toNumber(x)` | `number` | never |
 | `divTrunc(a, b)` | the integers' type, rounded toward zero | `b` is 0, or the answer overflows (`-2^31` divided by `-1`) |
 
-Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is refused (`refused/type-conversion-unknown.kava`). These four names are kava's: a program may not declare them (`refused/type-reserved-name.kava`). Strip mode writes `divTrunc(a, b)` as `Math.trunc((a) / (b))` and each conversion as its value. `kava/tests/typed.kava` and `kava/tests/traps.kava` use all four.
+Each takes an `i32`, an `i64` or a `number`. An unknown value given to one is refused (`refused/type-conversion-unknown.kava`). These four names are kava's: a program may not declare them (`refused/type-reserved-name.kava`). Strip mode writes `divTrunc(a, b)` as `Math.trunc((a) / (b))` and each conversion as its value. `kava/tests/typed.kava` and the `kava/tests/trap-*.kava` programs use all four.
 
 ### 2.4 Overflow traps
 
-An `i32` result past its range and an `i64` result past ±(2^53 - 1) stop the program, as Roc's arithmetic does. The trap is the operator's defined meaning, so the types are still proved statically. `kava/tests/traps.kava` shows each kind, and its `.checked.out` gives the messages:
+An `i32` result past its range and an `i64` result past ±(2^53 - 1) stop the program, as Roc's arithmetic does. The trap is the operator's defined meaning, so the types are still proved statically. Each `kava/tests/trap-*.kava` shows one kind, after its near miss, and its `.checked.out` gives the message:
 
-    kava: i32 overflow: a + b (traps.kava, line 8)
-    kava: i32 remainder by zero: a % b (traps.kava, line 32)
-    kava: toI32 of 2147483648 traps: no i32 holds it (traps.kava, line 48)
+    kava: i32 overflow: a + b (trap-add.kava, line 4)
+    kava: i32 remainder by zero: a % b (trap-remainder.kava, line 4)
 
 `i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node.
 
-As built today, a trap is a thrown `Error`, and js-x86 throws the same message, so a `try`/`catch` can catch it. The tests rely on that. Section 3 records the decision to change it.
+A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3).
 
 ### 2.5 Where a type goes, and what is proved
 
@@ -92,6 +91,7 @@ A type `: T` is written after a parameter, after the parameter list (the result)
 |---|---|
 | a typed parameter | each argument at every call by name (`refused/type-untyped-parameter.kava`) |
 | a typed result | every `return`, and the end of the body if it can be reached (`refused/type-reaches-end.kava`, `refused/type-undefined-result.kava`) |
+| `: void` | the function returns nothing: a `return` with a value is refused (`refused/type-void-return.kava`); a function with a typed parameter must write a result type, `: void` when it returns nothing (`refused/type-void-unsaid.kava`), a constructor aside. Motivated by the campfire port's ten functions that return nothing (`canvas/campfire/campfire.kava`) |
 | a typed `let` or `const` | its initializer and every later assignment, `+=` and `++` included; it must have a value (`refused/type-no-value.kava`) |
 
 An untyped local takes the type that every value assigned to it agrees on, anywhere in the program. `let total = 0; ... total += i;` with `i` an `i32` makes `total` an `i32` (`kava/tests/typed.kava`). A local whose values disagree is unknown (`refused/type-local-disagrees.kava`). An untyped parameter is always unknown.
@@ -261,7 +261,7 @@ Each item below is decided and refused until built. Where today's compiler accep
 
 ### Errors and traps
 
-`try`/`catch` is refused in typed KavaScript. Overflow and the other run-time faults are traps on every target (checked mode, x86 and wasm), and a trap stops the program; it can't be caught. Today a trap is a thrown `Error` that `catch` sees, and `kava/tests/traps.kava` catches each one in untyped code.
+Built for checked mode (section 2.4). js-x86 still throws a trap as an `Error`, and wasm doesn't read `.kava` yet; on both a trap will end the program as checked mode's does.
 
 Errors that a program handles go through Result-style tagged unions. Builtins that can fail, such as `JSON.parse`, get versions that return a Result once unions land.
 
@@ -276,8 +276,6 @@ type Txn = { tag: "deposit", amount: i64 } | { tag: "close" };
 A `switch` on `.tag` must name every case.
 
 ### Functions
-
-A typed function that returns nothing is written `: void`. A function with typed parameters and no result type is refused. Today such a function is accepted (`credit` in `kava/tests/traps.kava` is one).
 
 A function type is a function header with its name and body removed:
 

@@ -26,7 +26,7 @@ class Account {
     this.balance = balance;
   }
 
-  deposit(amount: i64) {
+  deposit(amount: i64): void {
     this.balance += amount;
     this.deposits += 1;
   }
@@ -89,7 +89,7 @@ function withdrawn(inout accounts: Account[], payer: i64, amount: i64): boolean 
   return false;
 }
 
-function deposit(inout accounts: Account[], payee: i64, amount: i64) {
+function deposit(inout accounts: Account[], payee: i64, amount: i64): void {
   let k: i64 = 0;
   for (const account of accounts) {
     if (k === payee) account.deposit(amount);
@@ -97,7 +97,7 @@ function deposit(inout accounts: Account[], payee: i64, amount: i64) {
   }
 }
 
-function transfers(inout accounts: Account[], inout ledger: Ledger, inout random: Random, from: i64, to: i64) {
+function transfers(inout accounts: Account[], inout ledger: Ledger, inout random: Random, from: i64, to: i64): void {
   let step: i64 = from;
   while (step < to) {
     const payer: i64 = random.next() % COUNT;

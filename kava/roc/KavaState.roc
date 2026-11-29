@@ -153,7 +153,7 @@ KavaState :: [].{
 	TypedFunction : {
 		site : U64,
 		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
-		result : [Typed(KavaTypes.Shape, Str), Untyped],
+		result : [Typed(KavaTypes.Shape, Str), Void, Untyped],
 	}
 
 	## How a parameter or an argument is held: plainly, handed over (`own`),

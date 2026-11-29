@@ -1,0 +1,3 @@
+-3
+kava: i32 division by zero: divTrunc(a, b) (trap-quotient-zero.kava, line 4)
+[exit 1]

@@ -1311,6 +1311,16 @@ KavaReader :: [].{
 			{ site: placing.site, parameters: parameters.parsed },
 		)
 		result = KavaReader.result_type(held)?
+		KavaReader.result_said(
+			result.reader,
+			{
+				site: placing.site,
+				name: placing.name,
+				parameters: parameters.parsed,
+				result: result.parsed,
+				is_constructor: placing.contract_of == Constructor,
+			},
+		)?
 		clauses = KavaReader.function_clauses(
 			KavaReader.with_signature(
 				result.reader,
@@ -1356,6 +1366,16 @@ KavaReader :: [].{
 			{ site: arrow_head.site, parameters: arrow_head.parameters },
 		)
 		result = KavaReader.result_type(reader)?
+		KavaReader.result_said(
+			result.reader,
+			{
+				site: arrow_head.site,
+				name: "",
+				parameters: arrow_head.parameters,
+				result: result.parsed,
+				is_constructor: False,
+			},
+		)?
 		clauses = KavaReader.function_clauses(
 			KavaReader.with_signature(
 				result.reader,
@@ -1458,6 +1478,7 @@ KavaReader :: [].{
 		}
 		has_result = match met.result {
 			Typed(_, _, _) => True
+			Void => True
 			Untyped => False
 		}
 		if !has_result and !met.parameters.any(is_typed) {
@@ -1476,6 +1497,7 @@ KavaReader :: [].{
 				),
 				result: match met.result {
 					Typed(shape, text, _) => Typed(shape, text)
+					Void => Void
 					Untyped => Untyped
 				},
 			}
@@ -1588,18 +1610,59 @@ KavaReader :: [].{
 	}
 
 	## A function's result's type, after its parameters, when it has one.
-	result_type : KavaState.State -> Try(
-		KavaReader.Parsed([Typed(KavaTypes.Shape, Str, U64), Untyped]),
-		Lexer.Fault,
-	)
+	result_type : KavaState.State -> Try(KavaReader.Parsed(KavaReader.ResultType), Lexer.Fault)
 	result_type = |reader|
-		if KavaState.is_punct(reader, ":") {
+		if KavaState.is_punct(reader, ":") and KavaState.next_token(reader).kind == Name("void") {
+			cut = KavaState.deleted_in_both(reader, { first: reader.at, past: reader.at + 2 })
+			Ok({ reader: { ..cut, at: reader.at + 2 }, parsed: Void })
+		} else if KavaState.is_punct(reader, ":") {
 			line = KavaState.token(reader).line
 			typed = KavaReader.annotation(reader, True)?
 			Ok({ reader: typed.reader, parsed: Typed(typed.parsed.shape, typed.parsed.text, line) })
 		} else {
 			Ok({ reader: reader, parsed: Untyped })
 		}
+
+	## A typed function says what it gives: one with a typed parameter and
+	## no result type is refused, since its result could be anything (a
+	## constructor gives its instance). General policy; the campfire port
+	## (canvas/campfire/campfire.kava) has ten functions that return nothing.
+	result_said : KavaState.State,
+	{
+		site : U64,
+		name : Str,
+		parameters : List(KavaChecks.Parameter),
+		result : KavaReader.ResultType,
+		is_constructor : Bool,
+	} -> Try({}, Lexer.Fault)
+	result_said = |reader, met| {
+		is_typed = |parameter| match parameter.shape {
+			Typed(_, _) => True
+			Untyped => False
+		}
+		is_unsaid = match met.result {
+			Untyped => True
+			_ => False
+		}
+		if is_unsaid and !met.is_constructor and met.parameters.any(is_typed) {
+			name = match KavaState.token_at(reader, met.site).kind {
+				_ if met.name != "" => "`${met.name}`"
+				Name(word) if word != "function" => "`${word}`"
+				_ => "the function"
+			}
+			Err(
+				KavaState.fault_here(
+					{ ..reader, at: met.site },
+					Str.concat(
+						"type: ${name} has typed parameters and no result type: if it returns ",
+						"nothing, say so with `: void`; else give its result's type",
+					),
+				),
+			)
+		} else {
+			Ok({})
+		}
+	}
 
 	Clauses : {
 		required : List(KavaChecks.Clause),
@@ -1615,7 +1678,11 @@ KavaReader :: [].{
 		invariants : List(KavaChecks.Clause),
 	}
 
-	ResultType : [Typed(KavaTypes.Shape, Str, U64), Untyped]
+	ResultType : [
+		Typed(KavaTypes.Shape, Str, U64),
+		Void,
+		Untyped,
+	]
 
 	contract_of : KavaReader.Clauses, KavaReader.ContractParts -> KavaChecks.Contract
 	contract_of = |clauses, signature| {

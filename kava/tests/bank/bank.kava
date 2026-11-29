@@ -42,7 +42,7 @@ class Account {
     this.balance = balance;
   }
 
-  deposit(amount: i64) {
+  deposit(amount: i64): void {
     this.balance += amount;
     this.deposits += 1;
   }

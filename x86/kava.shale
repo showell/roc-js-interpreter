@@ -34,7 +34,18 @@ const WHO = "x86/kava.shale"
 -- stopped at a fraction console.log couldn't write until 2026-11-29).
 const CHECKED = {
   ["kava/tests/collections.kava"] = true,
-  ["kava/tests/traps.kava"] = true,
+  ["kava/tests/trap-add.kava"] = true,
+  ["kava/tests/trap-compound.kava"] = true,
+  ["kava/tests/trap-field.kava"] = true,
+  ["kava/tests/trap-less.kava"] = true,
+  ["kava/tests/trap-narrow.kava"] = true,
+  ["kava/tests/trap-negated.kava"] = true,
+  ["kava/tests/trap-quotient-past.kava"] = true,
+  ["kava/tests/trap-quotient-zero.kava"] = true,
+  ["kava/tests/trap-remainder.kava"] = true,
+  ["kava/tests/trap-step.kava"] = true,
+  ["kava/tests/trap-times.kava"] = true,
+  ["kava/tests/trap-whole.kava"] = true,
   ["kava/tests/typed.kava"] = true,
 }
 

@@ -21,7 +21,7 @@ class Account {
     this.open = true;
   }
 
-  deposit(amount: i32) {
+  deposit(amount: i32): void {
     this.balance += amount;
     this.deposits += 1;
   }

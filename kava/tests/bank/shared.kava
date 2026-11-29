@@ -26,7 +26,7 @@ class Account {
     this.balance = balance;
   }
 
-  deposit(amount: i64) {
+  deposit(amount: i64): void {
     this.balance += amount;
     this.deposits += 1;
   }
@@ -91,7 +91,7 @@ function at(accounts: Account[], k: i64): Account {
   return new Account("none", 0);
 }
 
-function transfers(accounts: Account[], ledger: Ledger, random: Random, from: i64, to: i64) {
+function transfers(accounts: Account[], ledger: Ledger, random: Random, from: i64, to: i64): void {
   let step: i64 = from;
   while (step < to) {
     const payer: Account = at(accounts, random.next() % COUNT);

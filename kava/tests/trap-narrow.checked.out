@@ -1,0 +1,3 @@
+-2147483648
+kava: toI32 of 2147483648 traps: no i32 holds it (trap-narrow.kava, line 4)
+[exit 1]

@@ -1,0 +1,6 @@
+// refused: type: `show` has typed parameters and no result type: if it returns nothing, say so with `: void`; else give its result's type
+// Motivated by the campfire port (canvas/campfire/campfire.kava), whose ten functions that return nothing say so with `: void`.
+function show(n: i32) {
+  console.log(n);
+}
+show(1);
