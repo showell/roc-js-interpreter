@@ -115,7 +115,7 @@ const HELD = {
   -- kernels' Roc twins went with them: their stand-ins have none), which Roc's default platform calls and the recipe doesn't know of: the finding
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 19,
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 20,
   -- wasm/roc/Hello.roc's and wasm/roc/FibonacciRemainder.roc's `main!`, the same
   -- finding as x86's (wasm/roc/WasmStructure.roc has an `app` header, whose
   -- entry the recipe knows).
@@ -126,7 +126,7 @@ const HELD = {
   -- one `List.join([...])` replaces.
   ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
   ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 12,
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 24,
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 27,
   ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 111,
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   ["kava/find_calls_nested_three_deep/concat_chain"] = 1,

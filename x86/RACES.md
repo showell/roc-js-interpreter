@@ -8,6 +8,33 @@ Each race has its own README, which says what it runs and how (x86/race for fib,
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
+## 2026-11-29, 00:50 to 00:53, master 491d674, load 1.66 to 2.06
+
+The Rocco race after x86-literals, which builds an object literal of known keys in its final shape instead of key by key. The compiled executables came from the dev build of js-x86 at 491d674.
+
+Every run was pinned to core 1 (`taskset -c 1`), so node's compiler and collector threads shared the program's one core, as everything in our executable does; wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of three.
+
+Wall time:
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| rocco, 60,000 rounds | 30.21 s | 9.44 s | 1.23 s | 3.20 | 24.56 |
+
+CPU time (user + sys):
+
+| race | compiled | node | Roc | compiled/node | compiled/Roc |
+|---|---|---|---|---|---|
+| rocco, 60,000 rounds | 27.85 s | 8.69 s | 1.14 s | 3.20 | 24.43 |
+
+Peak memory (RSS):
+
+| race | compiled | node | Roc |
+|---|---|---|---|
+| rocco, 60,000 rounds | 8.5 MiB | 81.8 MiB | 0.3 MiB |
+
+Against the first Rocco row below: compiled 52.72 s to 30.21 s (-43%), compiled/node 5.79 to 3.20, compiled/Roc 46.65 to 24.56. The load was higher here (1.66 to 2.06, other lanes running on core 0), and node's and Roc's own times rose 4% and 9%, so CPU time is the steadier reading: compiled 52.16 s to 27.85 s.
+
+
 ## 2026-11-29, 00:05 to 00:08, master eaf2063, load 0.85 to 1.08
 
 The first verdict of the Rocco race (x86/rocco/: Rocco's vec3, quat and pose math in doubles, three ways), and the first under the pinned method. The compiled executables came from the dev build of js-x86 at eaf2063.

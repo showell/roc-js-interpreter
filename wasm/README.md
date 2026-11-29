@@ -108,7 +108,22 @@ supervision.
   signature, its parameters' and result's kinds, is gathered by passes over
   every code until none changes, and the last lowering holds every call and
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
-  result any of those or `undefined` (a function with no `return`).
+  result any of those or `undefined` (a function with no `return`). **An
+  integer parameter**: where js-x86's facts settle a parameter at an
+  `Integer` (every direct call passes one) and the function keeps one in
+  it at every place (Kinds.roc's `integer_parameters`), it is a raw `i64`,
+  and each call passes the integer, a double in a local made one at the
+  call. A result is never one: js-x86 makes a returned `Integer` a double,
+  so its facts settle no result at one. **`Math.floor(a / b)`** of two
+  `Integer`s whose `/` js-x86 took the call into (its `fused`, the divisor
+  at least 1; Kinds.roc's `floored_quotient`) is `i64.div_s`, the dividend
+  first moved by `1 - b` through a `select` where its range reaches below
+  0, so it rounds down as JavaScript's floor does. Any other `/` under a
+  floor, a divisor that may be 0 or negative among them, is a double's
+  `f64.div` and `f64.floor`, so `Infinity`, NaN and -0 are as JavaScript
+  has them. `%` of two `Integer`s is `i64.rem_s` only where the facts make
+  its result one (a dividend at least 0, a divisor never 0), so no -0 is
+  lost.
   **Plain objects** (roc/Objects.roc): literals with names as keys whose
   values are numbers, booleans, strings, arrays and objects;
   `o.k`, `o.k = v`, `o.k += v` and `o.k++` of a key the literal wrote; an
@@ -294,7 +309,11 @@ fibonacci_remainder.js's moduli, nested and labelled loops with `break`
 and `continue`, calls between functions, printing's edges (-0, NaN,
 the infinities, 1e21, 0.1 + 0.2, `%`'s signs), the edges an integer kind
 must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
-0, counters past i32's range and past 2^53), and strings: literals,
+0, counters past i32's range and past 2^53), integer parameters (a
+literal argument, a negative one, one beside a fraction, one written with
+a fraction inside its function, a recursion), `Math.floor(a / b)` of
+integers at negative dividends, near 2^53, and divisors that may be 0 or
+negative (Infinity, NaN and -0), and strings: literals,
 `+` and `+=` in loops with numbers either way round, comparisons and a
 `switch`, orderings across ASCII, accented, CJK and astral text (the
 surrogates' trap among them), strings through calls and recursion,

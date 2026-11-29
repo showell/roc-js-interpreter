@@ -20,7 +20,7 @@
 use("./executables.shale")
 
 const WHO = "x86/fib.shale"
-const EXPECTS = 386 -- held: additive
+const EXPECTS = 405 -- held: additive (kava's package's 19 since kava-step3)
 const PROGRAM = "x86/fib.js"
 const LAST_LINE = "console.log(fib(30));\n"
 const RUNS = 3
