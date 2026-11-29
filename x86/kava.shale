@@ -39,6 +39,7 @@ const CHECKED = {
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,
   ["kava/tests/trap-index.kava"] = true,
+  ["kava/tests/trap-missing.kava"] = true,
   ["kava/tests/trap-less.kava"] = true,
   ["kava/tests/trap-narrow.kava"] = true,
   ["kava/tests/trap-negated.kava"] = true,

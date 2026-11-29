@@ -21,8 +21,7 @@
 -- The idioms, each the whole race:
 --   a. take both accounts out of the container, change them, put them
 --      back: refused (kava/tests/refused/bank-take.kava: the type rules know
---      no `take` on a typed array), and so is the original's dictionary
---      (kava/tests/refused/bank-map.kava: a typed account can't enter a Map).
+--      no `take` on a typed array).
 --   b. bank.kava, the port: one owned Bank record, taken by the transfers
 --      (`own bank`) and handed back; a helper lends it for change to find
 --      and change one account.
@@ -32,7 +31,10 @@
 --      a walk and written back by index.
 --   d. shared.kava: the original's shared mutation, nothing owned: `at`
 --      hands back an account the array still holds.
--- Every lookup is a `for...of` walk: an item read `xs[k]` isn't proved yet.
+--   e. map.kava: the original's dictionary, a typed `Map<string, Account>`
+--      keyed by name, each account changed where the Map holds it.
+-- The ports a-d look accounts up by a `for...of` walk, as they were written
+-- before item reads and Maps were typed; map.kava by `get`.
 --
 -- kava/programs.shale runs this; its last line is `kava/bank: ...`.
 

@@ -5,15 +5,20 @@
 ##
 ##   type    := [own | lent] primary ("[" "]")*
 ##   primary := number | i32 | i64 | string | boolean | bigint
+##            | Map "<" key "," type ">" | Set "<" key ">"
 ##            | Name                     (a class: an instance of it)
 ##            | "{" [field ("," field)* [","]] "}"   (a record of that shape)
 ##            | "(" type ")"
 ##   field   := Name ":" type
+##   key     := string | i32 | i64
 ##
 ## `i32` and `i64` are numbers that are whole and in their range. A record
 ## holds exactly its fields, each of its type. `own` and `lent` on a type
 ## are carried, never checked, so `): own number[]` reads as the sketch
-## writes it.
+## writes it. A Map's key and a Set's item is a string or an integer: a
+## number may be NaN or -0, and an object is keyed by its identity, which
+## no type can say (the bank port's dictionary of accounts by name
+## motivated typed Maps).
 import js.Lexer
 import KavaTokens
 
@@ -28,6 +33,8 @@ KavaTypes :: [].{
 		Items(KavaTypes.Shape),
 		Record(List((Str, KavaTypes.Shape))),
 		Instance(Str),
+		Keyed(KavaTypes.Shape, KavaTypes.Shape),
+		Members(KavaTypes.Shape),
 	].{
 
 		## Two types are one when they are spelled alike, a record's fields
@@ -56,6 +63,8 @@ KavaTypes :: [].{
 			"{ ${Str.join_with(KavaTypes.sorted_texts(spelled), ", ")} }"
 		}
 		Instance(class_name) => class_name
+		Keyed(key, value) => "Map<${KavaTypes.spelling(key)}, ${KavaTypes.spelling(value)}>"
+		Members(item) => "Set<${KavaTypes.spelling(item)}>"
 	}
 
 	## The texts in the order of their bytes.
@@ -137,6 +146,28 @@ KavaTypes :: [].{
 
 	primary_at : List(KavaTokens.Spanned), U64 -> Try(KavaTypes.Reading, Lexer.Fault)
 	primary_at = |tokens, index| match KavaTypes.kind_at(tokens, index) {
+		Name("Map") if KavaTypes.kind_at(tokens, index + 1) == Punct("<") => {
+			key = KavaTypes.key_at(tokens, index + 2)?
+			if KavaTypes.kind_at(tokens, key.next) != Punct(",") {
+				return Err(
+					KavaTypes.fault_at(
+						tokens,
+						{
+							index: key.next,
+							why: "expected `,` after a Map's key type: `Map<string, i64>`",
+						},
+					),
+				)
+			}
+			value = KavaTypes.shape_at(tokens, key.next + 1)?
+			next = KavaTypes.closed_at(tokens, value.next)?
+			Ok({ shape: Keyed(key.shape, value.shape), next })
+		}
+		Name("Set") if KavaTypes.kind_at(tokens, index + 1) == Punct("<") => {
+			item = KavaTypes.key_at(tokens, index + 2)?
+			next = KavaTypes.closed_at(tokens, item.next)?
+			Ok({ shape: Members(item.shape), next })
+		}
 		Name(word) => Ok({ shape: KavaTypes.named_shape(word), next: index + 1 })
 		Punct("(") => {
 			inner = KavaTypes.shape_at(tokens, index + 1)?
@@ -153,6 +184,44 @@ KavaTypes :: [].{
 		}
 		Punct("{") => KavaTypes.record_at(tokens, index + 1)
 		_ => Err(KavaTypes.fault_at(tokens, { index: index, why: "expected a type" }))
+	}
+
+	## A Map's key type or a Set's item type: a string or an integer.
+	key_at : List(KavaTokens.Spanned), U64 -> Try(KavaTypes.Reading, Lexer.Fault)
+	key_at = |tokens, index| {
+		read = KavaTypes.shape_at(tokens, index)?
+		match read.shape {
+			Text | Whole32 | Whole64 => Ok(read)
+			other => {
+				spelled = KavaTypes.spelling(other)
+				why = Str.join_with(
+					[
+						"a Map's key or a Set's item is a string, an i32 or an i64,",
+						"not ${spelled}:",
+						"a number may be NaN or -0, and an object is keyed by its identity:",
+						"key by a string or an integer id",
+					],
+					" ",
+				)
+				Err(KavaTypes.fault_at(tokens, { index, why }))
+			}
+		}
+	}
+
+	## The token past a Map's or a Set's closing `>`.
+	closed_at : List(KavaTokens.Spanned), U64 -> Try(U64, Lexer.Fault)
+	closed_at = |tokens, index| match KavaTypes.kind_at(tokens, index) {
+		Punct(">") => Ok(index + 1)
+		Punct(">>") => {
+			nested = "a `>>` closes two types at once: write `> >`"
+			Err(KavaTypes.fault_at(tokens, { index, why: nested }))
+		}
+		_ => Err(
+			KavaTypes.fault_at(
+				tokens,
+				{ index, why: "expected `>` to close a Map's or a Set's type" },
+			),
+		)
 	}
 
 	named_shape : Str -> KavaTypes.Shape
@@ -248,6 +317,20 @@ KavaTypes :: [].{
 				"(${Str.join_with(List.concat(whole, checks), " && ")})"
 			}
 			Instance(class_name) => "${subject} instanceof ${class_name}"
+			Keyed(key, value) => {
+				named = "$kava_key_${depth.to_str()}"
+				held = "$kava_value_${depth.to_str()}"
+				keys = KavaTypes.check_at_depth(key, { subject: named, depth: depth + 1 })
+				values = KavaTypes.check_at_depth(value, { subject: held, depth: depth + 1 })
+				pair = "[${named}, ${held}]"
+				every = "Array.from(${subject}).every((${pair}) => ${keys} && ${values})"
+				"(${subject} instanceof Map && ${every})"
+			}
+			Members(item) => {
+				named = "$kava_member_${depth.to_str()}"
+				each = KavaTypes.check_at_depth(item, { subject: named, depth: depth + 1 })
+				"(${subject} instanceof Set && Array.from(${subject}).every((${named}) => ${each}))"
+			}
 		}
 	}
 

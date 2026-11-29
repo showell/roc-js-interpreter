@@ -233,6 +233,10 @@ KavaTypingAliases :: [].{
 			}
 			Ok(Record($fields))
 		}
+		Keyed(key, value) => {
+			found = KavaTypingAliases.expansion(value, expanding)?
+			Ok(Keyed(key, found))
+		}
 		_ => Ok(shape)
 	}
 
@@ -258,6 +262,7 @@ KavaTypingAliases :: [].{
 					)
 					Record(fields.map(resolve))
 				}
+				Keyed(key, value) => Keyed(key, KavaTypingAliases.resolved_in(value, aliases))
 				_ => shape
 			}
 		}
