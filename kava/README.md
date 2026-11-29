@@ -75,6 +75,112 @@ Claims of O(log n), O(n log n) and O(n^2) aren't checked statically yet, nor wha
 
 **The static rules** refuse a program before it is written. `roc/KavaRules.roc` refuses ordinary code that names a ghost or declares a ghost's name, a ghost that writes ordinary state, and a hand-over of a plain `const`. **The ownership rules** (`roc/KavaOwnership.roc`, whose header has them whole) are Swift's and Hylo's mutable value semantics, with no lifetimes, and run on the subset's parse of the program with its additions blanked out, every byte where it was, so the reader's facts land on the tree by line and column. A use of an owned value is a lend (a property or item read, a method that can't give the value back, an operator whose answer is new, a test, console.log, `lent`, and its own append, `s = s + e` or `s += e`), a hand-over (`let t = s`, `return s`, `[s]`, `o.k = s`, `own s`, a closure's capture), after which the variable is **spent**, or a refusal: `` `s` is owned, and this use would share it ``. A spent variable's use is refused on every path, the paths joined at an `if`'s merge, a loop's head, a `switch` and a `catch`: `` `xs` may be spent here: it was handed over at line 5 on a way that reaches here ``. An `inout` parameter is lent for change: changed in place, never given a new value (node wouldn't carry it back), handed over, shared or captured; an `inout a` argument is used nowhere else in its call. A call of a function the program declares is held to its parameters' holds. In counted mode an owned append is charged nothing past its loop's trip, since it appends in place, O(1) amortized: kava/tests/cost/owned.kava's owned builder holds O(n), and the same code on a plain string fails as the cliff.
 
+## The type rules
+
+**This section is a design, not yet code.** Today a type is checked only at run time, by checked mode under node. The rules below are what a static type pass is to prove before anything is written, so that a `: T` the compiler can't prove refuses the program. Each rule marked **(Q*n*)** is a choice Steve is asked to make; the list is at the end.
+
+### Where the pass runs
+
+The pass is `roc/KavaTyping.roc`, a sibling of `roc/KavaOwnership.roc`, on the same tree: the subset's parse of the program with its additions blanked out, each byte where it was. The reader adds the types to the facts it already hands the ownership rules: each typed parameter, result, `let` and `const`, by its line and column. `KavaProgram.read` runs the pass after the ownership rules, so every mode (strip, checked, counted, and js-x86's `kava`) refuses the same programs with the same words. Its refusals read as the other rules' do:
+
+    kava: type: `total` is number, and `sumTo`'s result is i32 (line 20, column 3)
+
+### What has a type
+
+Each expression has a **known** type or is **unknown**. The types are the grammar's (`number`, `i32`, `i64`, `string`, `boolean`, `bigint`, a class, `T[]`, `{ a: T, ... }`), plus two the pass uses internally: `nothing`, the item type of an empty `[]`, which fits any `T[]`, and `undefined`, which fits no type.
+
+The known types come from these rules alone:
+
+- **Literals:** an integer literal from -2^31 to 2^31 - 1 is `i32`; any other integer literal up to 2^53 - 1 in size is `i64`; any other number literal is `number`. A string or a template literal is `string`, `true` and `false` are `boolean`, and `5n` is `bigint`.
+- **Typed names:** a typed parameter, `let` or `const` has its type wherever it is read, closures included.
+- **Untyped locals (Q2):** a `let` or `const` with no type, in a function the pass can see whole, has the join of every value assigned to it anywhere in the program (its initializer, each `=`, `+=`, `++`, in closures too). The join is the wider of two types where one fits the other (`i32` then `i64` then `number`) and unknown otherwise (`number` and `string`). So `let total = 0; ... total += i;` is `number`, and `let n = 0; n = "x";` is unknown. A local initialized with `[]` has the join of every item stored through it (`push`, `xs[i] = v`), and is unknown if it is ever handed anywhere but a typed place or a `return`.
+- **Untyped parameters** are unknown, always.
+- **Calls:** a call of a declared function with a result type has that type; any other call is unknown (Q3). `new C(...)` is the class `C`.
+- **Operators:** `+` is `string` if either side is a `string`, `number` if both are numbers of any kind, `bigint` if both are `bigint`, and unknown otherwise. `-`, `*`, `/`, `%` and `**` are `number` on numbers and `bigint` on two `bigint`s. **`|`, `&`, `^`, `~`, `<<` and `>>` are `i32` whatever they are given**, since JavaScript makes their answer a 32-bit integer; `>>>` is `i64`. Comparisons, `===`, `!==`, `!`, `in` and `instanceof` are `boolean`; `typeof` is `string`.
+- **Reads:** a field of a record type has its field's type; a declared field of a class (Q8) has its declared type; any other property is unknown. `.length` of a string or an array is `i64`. An item read `xs[i]` of `T[]` is unknown (it may be `undefined`) (Q6); a `for (const x of xs)` gives `x` the type `T`.
+- **Builtins** with a known result, a table beside the cost table: `String(...)`, `x.toString()`, `s.slice(...)`, `s.charAt(...)`, `s.toUpperCase()`, `xs.join(...)` are `string`; `Number(...)`, `parseInt(...)`, `Math.floor(...)` and the rest of `Math`, `s.charCodeAt(...)` are `number`; `s.indexOf(...)`, `xs.indexOf(...)` are `i64`; `xs.includes(...)`, `s.startsWith(...)`, `Array.isArray(...)` are `boolean`; `xs.slice(...)` of `T[]` is `T[]`. `JSON.parse(...)`, a Map's `get`, `xs.pop()` and anything not in the table are unknown.
+
+### What is proved, and where
+
+A value **fits** a type when its known type is that type, or `i32` where `i64` or `number` is wanted, or `i64` where `number` is wanted. An unknown value fits no type: **an untyped value never reaches a typed place**, and nothing is checked at run time in its place.
+
+- **A typed parameter:** each argument at every call of the function by its name. A function with a typed parameter is called only by its name (or a method by a receiver whose class is known): taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (Q10).
+- **A typed `let` or `const`:** its initializer, and every later assignment to it, anywhere. `x += e` and `x++` are assignments of `x + e` and `x + 1`, so on an `i32` they give `number` and are refused (Q4).
+- **A typed result:** every `return e`, and the end of the body if it can be reached (`undefined`, which fits no type).
+- **A record type** `{ a: T, b: U }`: a value of exactly those fields, each fitting its type. An object literal is checked field by field; a value of another record type fits only if its type is the same record, field for field (Q7). A read of a field it lacks, or a write of one, is refused.
+- **An array type** `T[]`: an array literal, each item fitting `T`; and every store into a value of that type, `xs.push(v)`, `xs[i] = v`, `xs.unshift(v)`, each `v` fitting `T`. A value of another array type fits only if its item type is the same (Q7): an `i32[]` is not a `number[]`, since a write through the `number[]` could store `0.5` into it.
+- **A class type** `C`: a value of class `C` or of a class that extends it, from `new`, a typed name or a typed result. Inside a method, `this` is its class.
+
+### The boundary with untyped code (Q1)
+
+The principles say an annotation is strict and untyped code compiles as it does today. Both hold only if a value the proof covers can't be changed by code the proof doesn't see. So:
+
+- **An untyped value reaching a typed place is refused**, naming why it's unknown:
+
+      kava: type: `n` has no known type (it is a parameter with no type), and `post`'s parameter `amount` is i32 (line 35, column 15)
+      kava: type: `load(path)` has no known type (`load` has no result type), and `rows` is number[] (line 8, column 21)
+      kava: type: `count` has no known type (it is assigned number at line 3 and string at line 5), and `limit` is i32 (line 9, column 7)
+
+- **A typed value of a type that can change (an array, a record, a class) never reaches an untyped place:** an untyped parameter, a property of an unknown value, an untyped function's argument. Numbers, strings, booleans and bigints are never changed in place, so they go anywhere.
+
+      kava: type: `xs` is number[], and `show`'s parameter `v` has no type, so untyped code could change it (line 12, column 8)
+
+- **By name, conservatively (Q9):** a property write on an unknown value (`o.count = v`) is refused when any class declares a typed field of that name, and a method call on an unknown value (`o.post(v)`) when any class has a method of that name with a typed parameter, since either could reach an instance the proof covers:
+
+      kava: type: `o.post(...)`: `o` has no known type, and `Ledger.post` has a typed parameter (line 14, column 3)
+
+`console.log` and the other builtins of the cost table only read their arguments, so a typed value may be given to them.
+
+### i32 and i64 (Q4, Q5)
+
+`i32` is a whole number from -2^31 to 2^31 - 1, and **`i64` is a safe integer**, from -(2^53 - 1) to 2^53 - 1 (Q5: today's checked mode admits up to 2^63, which a number can't hold exactly, and the check would become `Number.isSafeInteger`). The simplest strict rule is the one above: a literal in range, a typed name or result, `.length` and `indexOf` (`i64`), and the bitwise operators (`i32`). Arithmetic on two `i32`s is `number`: `a + b` may be past 2^31, `a / b` may be a fraction, `a % 0` is `NaN`. The way to an `i32` is JavaScript's own, `(a + b) | 0`, which wraps as Roc's and C's 32-bit additions do.
+
+Range proofs are the later step this rule leaves room for: `i++` in a loop whose head is `i < xs.length` and whose body doesn't write `i` is an `i64`, and `xs[i]` there is a `T` (js-x86's lowering already proves both, for its bounds checks). They come in their own lane, each as a rule that adds a known type, never as a guard.
+
+**What TypeScript does differently.** It has no `i32` or `i64`: every number is `number`. Its `any` (an untyped parameter, `JSON.parse`) fits every type silently; here it fits none. Its arrays and records are covariant (a `Dog[]` is accepted where an `Animal[]` is wanted, and a `Cat` pushed through the `Animal[]` breaks it), which is unsound under writes; here they are invariant, but a fresh literal. It checks that a literal has no extra fields only when the literal is fresh; here a record type has exactly its fields always. It infers an untyped `let` from its initializer alone and errors at a later assignment of another type; here an untyped `let` stays legal JavaScript and is unknown. And `xs[i]` is `T` to it (unless `noUncheckedIndexedAccess`); here it is unknown until proved in range.
+
+### own, lent, inout and classes
+
+The holds and the types are separate facts on one parameter, and each pass proves its own: `own xs: number[]` is an argument that fits `number[]` and is handed over. A hand-over doesn't change a type. An `inout xs: number[]` is changed in place by the callee, which is why array types are invariant: the callee's pushes are checked against `number[]`, and the caller's variable must be exactly that. A `lent xs: number[]` is read only, so a `lent` parameter could take an `i32[]` safely; the rule keeps invariance for it too, for one rule.
+
+A class's fields are typed by declaration (Q8): `balance: number = 0;` among its members, as a ghost field is typed today (`ghost total: number = 0;`), blanked out for the subset's parser and written as `this.balance = 0` at the constructor's start. A field with no declaration is unknown. A declared field's every write (`this.balance += amount`, `ledger.balance = v` on a known `Ledger`) is checked as a typed `let`'s.
+
+### What becomes of checked mode's run-time checks
+
+They stay, as the oracle's second check. A checked build still writes each typed parameter's, result's and `let`'s guard, and runs it under node; but every program that reaches checked mode has passed the static pass, so a guard that fires is a bug in the pass. `kava/programs.shale` holds that: no accepted program's checked run prints `kava: type ... failed`. The compiler relies on none of them. `kava/tests/violations.kava`'s type cases, which exist to make those guards fire, become refused programs in `kava/tests/refused/`, each named by its refusal.
+
+Some programs of `kava/tests/` are refused by these rules as written and change with the lane that brings them: `contracts.kava`'s `withdraw` (`account.balance - amount` is `number`, its result's field `i64`) and `sumTo` (`total` is `number`, its result `i32`), its `Counter` (`this.count` an undeclared field read into a `number` result), and `ghosts.kava`'s `ledger.post(i)` (an untyped loop counter, `number`, into `amount: i32`). Each gets the annotation or the `| 0` that proves it, and the change is the rule's example.
+
+### What reaches js-x86
+
+The proved types can reach js-x86 as facts beside the ownership rules' `Found`: a list of `{ place, shape }` for each typed parameter, by its function's start as the parser places it (the ownership facts' key). At a function's entry js-x86 then starts an `i32` parameter's slot as an `Integer` kind of that range, a `number[]` one as an array of numbers, and so on, where today it starts each as a `Value` and learns the kind by a guard; the lowering's `entered` slots (whole at entry) are the place it lands. It is cheap only because the pass proves every call: a typed function is called only by its name, so no call reaches it with a value the facts don't describe. The estimate is one lane of three or four commits after the checker (`Found` carries the shapes, the entry kinds are seeded, the remarks and facts goldens of a typed kernel show the guards gone), and none of it in the checker's lanes, so the checker is judged on its own.
+
+### The cost, and what comes first
+
+About two lanes, ten to fourteen commits:
+
+1. **The facts and the core** (one lane): the reader's typed places into the facts; `KavaTyping.roc` with literals, operators, typed names, untyped locals' joins, the builtins table, and the checks at typed `let`s, assignments, results and direct calls; a refused test for each refusal above; the programs of `kava/tests/` annotated to pass; `violations.kava`'s type cases moved to refused tests; the held count of no fired guards.
+2. **Records, arrays and classes** (the second lane): fresh literals and invariance, stores into `T[]`, the escape rule, declared class fields (a reader change), methods by a known receiver, the by-name rules, functions as values.
+
+Then the js-x86 facts lane, and then range proofs. I'd build the core first because every later rule is a new way for an expression to be known, and the core is where "unknown fits nothing" is first held.
+
+### The questions
+
+Each is a yes or no, with the lean.
+
+- **Q1.** Typed and untyped code exchange only numbers, strings, booleans and bigints: an untyped value never fits a typed place, and a typed array, record or instance never reaches an untyped one. *Lean: yes.*
+- **Q2.** An untyped local's type is the join of every value assigned to it (not TypeScript's initializer alone). *Lean: yes.*
+- **Q3.** A call of a function with no result type is unknown: no inference across functions. *Lean: yes.*
+- **Q4.** Arithmetic is `number`; only the bitwise operators make an `i32`, so `i++` on an `i32` is refused until range proofs come. *Lean: yes.*
+- **Q5.** `i64` means a safe integer (up to 2^53 - 1), and checked mode's `$kava_is_i64` becomes `Number.isSafeInteger`. *Lean: yes.*
+- **Q6.** `xs[i]` is unknown until range proofs, and `for...of` is how a typed item is read. *Lean: yes.*
+- **Q7.** Array and record types are invariant, but for a fresh literal. *Lean: yes.*
+- **Q8.** A class's fields are typed by a declaration among its members (`balance: number = 0;`), a new addition, and an undeclared field is unknown. *Lean: yes.*
+- **Q9.** The by-name rules for an unknown receiver (a typed field's name written, a typed method's name called) refuse rather than guard. *Lean: yes.*
+- **Q10.** A function with a typed parameter can't be taken as a value until there are function types. *Lean: yes.*
+- **Q11.** The pass refuses in every mode, `violations.kava`'s type cases become refused tests, and the guards stay as a held second check. *Lean: yes.*
+- **Q12.** js-x86 gets the proved types in a lane of its own after the checker, not in the checker's lanes. *Lean: yes.*
+
 ## The tests
 
 `kava/programs.shale` holds strip and checked to the identity on every program of `js/tests/` and `x86/tests/`, and counted mode to printing under node what each of them prints; each `.kava` program of `kava/tests/` in strip and checked modes to its `.strip.out` and `.checked.out` under node, and in counted mode to its `.checked.out`; each of `kava/tests/refused/` to the refusal its first line names; and each program of `kava/tests/cost/` to the cost runner's report in its `.cost.out`: the sketch's good `dedupe` holds, its cliff fails with the message above, and `composed.kava` shows costs composing through calls.
