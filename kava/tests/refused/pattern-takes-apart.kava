@@ -1,4 +1,4 @@
-// refused: a pattern takes a { a: number }[] apart, and its untyped names could change the parts
+// refused: type: a pattern takes a { a: number }[] apart, and its untyped names could change the parts: read its parts by their typed name instead
 const rs: { a: number }[] = [{ a: 1 }];
 const [first] = rs;
 console.log(first);

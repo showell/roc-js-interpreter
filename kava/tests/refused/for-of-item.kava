@@ -1,4 +1,4 @@
-// refused: `x` is string, and `n` is number
+// refused: type: `x` is string, and `n` is number: type `n` as `string`
 const xs: string[] = ["a"];
 for (const x of xs) {
   const n: number = x;

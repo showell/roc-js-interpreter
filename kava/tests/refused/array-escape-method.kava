@@ -1,4 +1,4 @@
-// refused: `keep` is a method of a value with no known type, so untyped code could change it
+// refused: type: `xs` is number[], and `keep` is a method of a value with no known type, so untyped code could change it: type that value as the type it holds, or keep `xs` from it
 function f(o) {
   const xs: number[] = [1];
   o.keep(xs);

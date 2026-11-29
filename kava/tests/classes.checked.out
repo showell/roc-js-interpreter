@@ -1,0 +1,4 @@
+ada has 105 bob has 40 20
+145
+deposit threw: kava: i64 overflow: this.balance += amount (classes.kava, line 12)
+[exit 0]

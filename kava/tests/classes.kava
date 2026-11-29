@@ -1,0 +1,50 @@
+// Classes typed: declared fields, `this` typed in methods, `new` giving the
+// class (a subclass's instance fits its parent's place), methods called on
+// a known receiver held to their parameters, and an integer field's trap.
+class Account {
+  owner: string = "";
+  balance: i64 = 0;
+  constructor(owner: string, balance: i64) {
+    this.owner = owner;
+    this.balance = balance;
+  }
+  deposit(amount: i64): i64 {
+    this.balance += amount;
+    return this.balance;
+  }
+  describe(): string {
+    return this.owner + " has " + this.balance;
+  }
+}
+
+class Savings extends Account {
+  rate: number = 0.5;
+  constructor(owner: string, balance: i64) {
+    super(owner, balance);
+  }
+  interest(): number {
+    return toNumber(this.balance) * this.rate;
+  }
+}
+
+function total(accounts: Account[]): i64 {
+  let sum: i64 = 0;
+  for (const account of accounts) sum += account.balance;
+  return sum;
+}
+
+function attempt(what, run) {
+  try {
+    console.log(what, "gave", run());
+  } catch (e) {
+    console.log(what, "threw:", e.message);
+  }
+}
+
+const ada: Account = new Account("ada", 100);
+const bob: Savings = new Savings("bob", 40);
+ada.deposit(5);
+console.log(ada.describe(), bob.describe(), bob.interest());
+const all: Account[] = [ada, bob];
+console.log(total(all));
+attempt("deposit", () => ada.deposit(9007199254740991));

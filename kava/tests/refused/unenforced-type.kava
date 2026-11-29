@@ -1,4 +1,5 @@
-// refused: a type (`: C`) isn't enforced yet, so a program can't use it (line 3, column 6)
-class C {}
-let c: C = new C();
-console.log(c);
+// refused: a type (`: number`) isn't enforced yet, so a program can't use it (line 3, column 10)
+class C {
+  ghost n: number = 0;
+}
+console.log(new C());

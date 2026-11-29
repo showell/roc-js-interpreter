@@ -1,4 +1,4 @@
-// refused: `a + b` adds i32 and i64: convert one (`toI64(a)`)
+// refused: type: `a + b` adds i32 and i64: convert one (`toI64(a)`)
 const a: i32 = 1;
 const b: i64 = 2;
 console.log(a + b);

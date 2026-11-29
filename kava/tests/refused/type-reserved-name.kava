@@ -1,4 +1,4 @@
-// refused: `toI32` is kava's own conversion: a program may not declare it
+// refused: type: `toI32` is kava's own conversion: a program may not declare it: rename it
 function toI32(x) {
   return x;
 }
