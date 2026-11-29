@@ -457,10 +457,11 @@ KavaReader :: [].{
 		} else {
 			[cut]
 		}
+		from = reader.at
 		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: checked })
 		marked = {
 			..edited,
-			owned_declared: edited.owned_declared.append({ index: reader.at + 2, fixed: is_const }),
+			owned_declared: edited.owned_declared.append({ index: from + 2, fixed: is_const }),
 		}
 		KavaReader.declaration_statement(KavaState.advance(marked), Let)
 	}
@@ -1038,19 +1039,20 @@ KavaReader :: [].{
 				side: SpacesAfter,
 			},
 		)
+		from = reader.at
 		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [poisoned] })
 		handed = KavaState.with_use(
 			edited,
 			{
-				index: reader.at + 1,
+				index: from + 1,
 				name: name,
 				role: Handed,
 			},
 		)
-		held = handed.argument_holds.append({ index: reader.at + 1, hold: Owned })
+		held = handed.argument_holds.append({ index: from + 1, hold: Owned })
 		Ok({
 			..handed,
-			at: reader.at + 2,
+			at: from + 2,
 			argument_holds: held,
 		})
 	}
@@ -1084,19 +1086,20 @@ KavaReader :: [].{
 				side: SpacesAfter,
 			},
 		)
+		from = reader.at
 		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] })
 		used = KavaState.with_use(
 			edited,
 			{
-				index: reader.at + 1,
+				index: from + 1,
 				name: name,
 				role: Read,
 			},
 		)
-		held = used.argument_holds.append({ index: reader.at + 1, hold: InOut })
+		held = used.argument_holds.append({ index: from + 1, hold: InOut })
 		Ok({
 			..used,
-			at: reader.at + 2,
+			at: from + 2,
 			argument_holds: held,
 		})
 	}
@@ -2254,8 +2257,9 @@ KavaReader :: [].{
 			first: reader.at + 1,
 			past: body.at,
 		}
+		past = ended.at
 		looped = KavaReader.with_loop_body(ended, { code: reader.code, body: do_body })
-		Ok({ ..looped, loops: looped.loops.append({ first: reader.at, past: ended.at }) })
+		Ok({ ..looped, loops: looped.loops.append({ first: reader.at, past: past }) })
 	}
 
 	# ---- classes ---------------------------------------------------------------
