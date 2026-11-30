@@ -119,7 +119,7 @@ gives.
 core typed in KavaScript, everything inside the canvas: `shale
 canvas/corner/kava_check.shale` holds `corner.js` to the subset and
 `corner.kava`, in kava's checked and strip modes behind
-kava/lib/math.kava, to `digest.mjs`'s digest of `corner.js`'s frames. The
+kava/lib/math.kava, kava/lib/font.kava and kava/lib/scene.kava, to `digest.mjs`'s digest of `corner.js`'s frames. The
 header of `corner.kava` lists where the types made it differ.
 
 `corner.js` is the pure core, built the way the campfire's is. It has no
@@ -142,53 +142,30 @@ players. With the font the program passes the 131,072 bytes Linux lets one
 argument hold, so the checks hand it to kava and js-to-wasm in pieces (the
 prelude's `program_argv`).
 
-**Shared code.** Below the story come sections copied from `campfire.js`
-and written in the JS subset (`let` and `const`, no `new Array(n)`, `imul`
-written out, KavaScript's math): Vec3 and Quat, the primitives and how a
-draw is set down, the easing curves, the eased window, the limbs' two-bone
-IK, the seeded hash, the camera's frame, the tone curve, the meshes, the
-face painting (`clip_near`, `emit_polygon`, `rotate_into`, `emit_draw`,
-`newell_normal`), the sky's gradient and the painter's sort. Here they go
-by neutral names (`limb_bend`, `eased_window`, `draw_piece`,
-`smoothstep`), and the campfire's own copies still go by its rigs' names
-(`robot_bend`, `crew_window`, `room_piece`, `room_smooth`). Each scene
-defines what the copies call: `shade` (here a sunny afternoon rather than
-the campfire's dusk and firelight), `MESHES` (here with a six-sided limb
-and a rounder head added), `EXPOSURE`, `SKY_KEYS`, `NEAR` and the `LAYER_`
-numbers.
+**Shared code.** In the KavaScript, the primitives the campfire also draws
+with are one file, `kava/lib/scene.kava`, which every check and page puts
+after the math and the font and in front of `corner.kava`, and which the
+"Read the KavaScript" view shows as a file of its own: the type aliases,
+Vec3 and Quat, `rgb`, the four primitives, the draw builders, the easing
+curves, `join`, `eased_window`, `limb_bend`'s two-bone IK, the seeded
+hash, `camera_view`, `tone`, the mesh builders and the four primitives'
+meshes, the clip, `emit_polygon`, `rotated`, `newell_normal` and the
+painter's sort. Each scene keeps what differs: `shade` and `Light` (here a
+sunny afternoon rather than the campfire's dusk and firelight), `mesh_of`
+with its own meshes (here a six-sided limb and a rounder head), `emit_draw`,
+the sky, `EXPOSURE`, `NEAR` and the `LAYER_` numbers. A library function
+may read a name the scene declares after it (`draw_piece` reads
+`LAYER_SCENE`, `tone` reads `EXPOSURE`), since it runs only once the whole
+program has loaded; a top-level constant that runs one as it loads may
+not, so `NO_NUDGE`, which the mesh builders read as the meshes load, is
+the library's.
 
-**The shared module, planned.** The copies are meant to become one file,
-`kava/lib/scene.kava`, which each check and page puts in front of the
-scene's text as `kava/lib/math.kava` is today, and which the "Read the
-KavaScript" view shows as a file of its own. It is more than a cut and
-paste, so it is done in steps, each held to both scenes' digests:
-
-1. The campfire takes the neutral names, in `campfire.kava` and
-   `campfire.js` (`robot_bend` to `limb_bend` and the rest, as here).
-2. `campfire.kava` takes the type aliases (`V3`, `Quat`, `Rgb`, `Draw`,
-   `Polygon`, `Cam`, `Face`, `Window`) that `corner.kava` has; today it
-   writes each record type out in full.
-3. The two painter's sorts become one (the campfire's is split into
-   `merge_pass`), and the two meshes' builders, clip and painting code are
-   checked to be the same text.
-4. The shared text moves to `kava/lib/scene.kava`: the aliases, Vec3, Quat,
-   `rgb` and `BLACK`, the four primitives' numbers, the draw builders,
-   the easing curves, `join`, `eased_window`, `limb_bend`, the seeded
-   hash, `camera_view`, the mesh builders and `mesh_faces`, the clip,
-   `emit_polygon`, `rotated`, `newell_normal` and the painter's sort.
-   What stays in each scene is what differs: `shade` and `Light`,
-   `mesh_of` and its meshes, `emit_draw`, the sky's keys and gradient,
-   `tone`'s `EXPOSURE`, `NEAR`, and the `LAYER_` numbers (`draw_piece`
-   reads `LAYER_SCENE`, so whether kava lets a library read a name the
-   scene declares after it is the first thing to try).
-5. Every assembler puts it in front: both scenes' `kava_check.shale`,
-   `wasm_check.shale` and `kava_page_check.shale`, `program.shale`,
-   `raster_kava_check.shale`, `stinger_cost.mjs`, the page checks' file
-   lists and `source_view.js`'s `kava/lib/` names.
-6. Its strip, `scene.js`, replaces the copies in `corner.js` and
-   `campfire.js`, as `math.js` does. corner.js's copies hold faces as flat
-   `[x, y, z, ...]` lists and the kava as lists of points, so this step
-   must show the digests unchanged.
+`corner.js` still holds its own copies of these, in the JS subset (`let`
+and `const`, no `new Array(n)`, `imul` written out, KavaScript's math),
+with faces as flat `[x, y, z, ...]` lists where the kava has lists of
+points, and so does `campfire.js`. The last step planned is a `scene.js`,
+kava's strip of `scene.kava`, replacing those copies as `math.js` does
+the math's.
 
 **The players.** The rig is WorkRobot's: a pelvis, a torso that stoops and
 rolls, a head that turns and tips, and limbs solved by `limb_bend`'s

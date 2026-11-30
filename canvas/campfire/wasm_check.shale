@@ -5,8 +5,8 @@
 --   shale canvas/campfire/wasm_check.shale
 --
 -- js-to-wasm (wasm/roc/JsToWasm.roc) compiles campfire.kava, with
--- KavaScript's math (kava/lib/math.kava) in front of it as kava_check.shale
--- puts it, to a module under the build mount; the module runs under node
+-- KavaScript's math (kava/lib/math.kava) and the scene library
+-- (kava/lib/scene.kava) in front of it as kava_check.shale puts them, to a module under the build mount; the module runs under node
 -- through wasm/host.mjs and under wasmtime with nothing of ours, and each
 -- must print exactly what canvas/campfire/digest.mjs prints running
 -- campfire.js under node: for a few t, frame(t, 960, 600)'s polygon count
@@ -22,7 +22,7 @@ const WASMTIME = "wasmtime:bin/wasmtime"
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local text = read("kava/lib/math.kava") .. read("canvas/campfire/campfire.kava")
+  local text = read("kava/lib/math.kava") .. read("kava/lib/scene.kava") .. "\n" .. read("canvas/campfire/campfire.kava")
   local made = run(program_argv(WHO, {exe, "file=campfire.kava"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/campfire"

@@ -4,7 +4,8 @@
 --
 --   shale canvas/campfire/raster_kava_check.shale
 --
--- The program kava compiles is campfire.kava, its closing `main();` call
+-- The program kava compiles is kava/lib/math.kava, kava/lib/scene.kava and
+-- campfire.kava, its closing `main();` call
 -- left out, then raster.kava and raster_report.kava: the frames' polygons come from the typed
 -- port's `frame(t, w, h)`. kava writes it in checked and strip modes (so it
 -- passes every static rule, the type rules among them), node runs each, and
@@ -12,7 +13,7 @@
 -- over campfire.js's frames: one FNV-1a hash of the buffer for each of
 -- raster_check.mjs's hand-worked cases and for two frames at 320x180. No
 -- type's guard may fire in the checked run. A kava refusal's line number
--- counts campfire.kava's lines first. The program goes to kava in pieces
+-- counts math.kava's and scene.kava's lines first. The program goes to kava in pieces
 -- (the prelude's `program_argv`), each under Linux's 131,072 bytes for one
 -- argument, which kava joins in order. RASTER_FRICTION.md says where the
 -- types made the port differ.
@@ -34,8 +35,9 @@ end
 -- campfire.kava without its last line, `main();`, then raster.kava and
 -- raster_report.kava.
 function program()
-  -- KavaScript's math in front of the scene, until kava has modules.
-  local scene = read("kava/lib/math.kava") .. read(SCENE)
+  -- KavaScript's math and the scene library in front of the scene, until
+-- kava has modules.
+  local scene = read("kava/lib/math.kava") .. read("kava/lib/scene.kava") .. "\n" .. read(SCENE)
   local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
   if cut == scene then fail(WHO .. ": " .. SCENE .. " no longer ends with `main();`") end
   return cut .. "\n" .. read(PORT) .. "\n" .. read(REPORT)

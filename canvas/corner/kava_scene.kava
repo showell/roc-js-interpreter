@@ -1,5 +1,5 @@
-// The all-KavaScript corner kick's module: kava/lib/math.kava, corner.kava
-// (its closing `main();` cut), canvas/campfire/raster.kava, then this file,
+// The all-KavaScript corner kick's module: kava/lib/math.kava,
+// kava/lib/font.kava, kava/lib/scene.kava, corner.kava (its closing `main();` cut), canvas/campfire/raster.kava, then this file,
 // one program (KavaScript has no includes yet), compiled by js-to-wasm with
 // `exports=buffer,draw`, as canvas/campfire/kava_scene.kava is. kava.html
 // loads it; kava_page_check.shale builds and checks it. wasm/README.md, "The
