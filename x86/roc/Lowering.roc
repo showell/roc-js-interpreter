@@ -543,18 +543,25 @@ rules_items = |program, { limits, proved }| {
 		} else {
 			[NumberItems, AnyItems]
 		}
+	# The setup is the same under every rule (`Setup`), and so is a code's
+	# walk that reads no rule under the same kinds (`Trail`).
+	setup = match items_setup(program, { versions: plain_versions_of(program), limits, proved }) {
+		Ok(found) => found
+		Err(Refused(why)) => return Err(Refused(why))
+	}
 	var $answer = Err(Refused("Lowering.program_items: no rule"))
+	var $trail = []
 	for rule in rules {
-		match items_unposted(
-			program,
+		passed = items_passes(
+			setup,
 			{
 				arrays: rule,
-				versions: plain_versions_of(program),
 				seed: Unseeded,
-				limits,
-				proved,
+				trail: $trail,
 			},
-		) {
+		)
+		$trail = passed.trail
+		match passed.answer {
 			Ok(lowered) => return Ok({
 				unposted: lowered.unposted,
 				heads: lowered.heads,
@@ -682,27 +689,198 @@ items_unposted : Bytecode.Program,
 	seed : [Unseeded, Seeded(Settled)],
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
-} -> Try(
-	{
-		unposted : Unposted,
-		heads : List(Dict(U64, LoweringBasics.State)),
-		settled : Settled,
-		remarks : List(Remarks.Remark),
-		analysis : Facts.Analysis,
-	},
-	[Refused(Str), Uncountable],
-)
-items_unposted = |program, { arrays, versions, seed, limits, proved }| {
+} -> Try(ItemsLowered, [Refused(Str), Uncountable])
+items_unposted = |program, { arrays, versions, seed, limits, proved }|
+	match items_setup(program, { versions, limits, proved }) {
+		Ok(setup) => items_passes(setup, { arrays, seed, trail: [] }).answer
+		Err(Refused(why)) => Err(Refused(why))
+	}
+
+## A program lowered by `items_unposted`.
+ItemsLowered : {
+	unposted : Unposted,
+	heads : List(Dict(U64, LoweringBasics.State)),
+	settled : Settled,
+	remarks : List(Remarks.Remark),
+	analysis : Facts.Analysis,
+}
+
+## What `items_unposted`'s walks read of a program but the passes' kinds and
+## the rule for arrays of numbers: the same under every rule, so
+## `rules_items` finds it once for all its rules, not once a rule. Each
+## code's context (`contexts`) holds all of it, and each pass puts in its
+## kinds and the rule (`items_passes`); `fixed` is each code's codes that
+## `reads_unchanged` starts from; `rule_free_codes` are the codes whose
+## walks read no rule (`Trail`).
+Setup : {
+	program : Bytecode.Program,
+	makers : Dict(U64, LoweringBasics.Maker),
+	statics : List(U64),
+	trying : Bool,
+	literals : Dict(Str, U64),
+	escaped : List(U64),
+	contexts : List(LoweringBasics.Context),
+	frames : List(FramePlans),
+	fixed : List(List(U64)),
+	rule_free_codes : List(U64),
+}
+
+## A code's walk in a pass (`code_items`).
+Walked : Try(CodeItems, { refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) })
+
+## Each pass's kinds and each code's walk under them, by the pass, of the
+## rule `rules_items` tried before. **A CODE WITH NO ARRAY LITERAL READS NO
+## RULE:** a walk reads the rule for arrays of numbers only at a `MakeArray`
+## of its own code (`literal_array_kind`) and at a number literal that such
+## a `MakeArray` takes (`integer_item`), and all else it reads but the
+## passes' kinds is the program's (`Setup`), the same under every rule. So
+## such a code's walk at a pass of the next rule is its walk at the same pass
+## of this one whenever the kinds it reads are the same (`reads_unchanged`):
+## every rule's first pass starts from the same kinds, and most codes' kinds
+## move alike from there.
+Trail : List({ kinds : Settled, walks : List(Walked) })
+
+## `items_unposted`'s setup of a program (`Setup`), or its refusal.
+items_setup : Bytecode.Program,
+{
+	versions : List(LoweringBasics.Versions),
+	limits : LoweringBasics.Limits,
+	proved : LoweringBasics.Proved,
+} -> Try(Setup, [Refused(Str)])
+items_setup = |program, { versions, limits, proved }| {
 	makers = KnownFunctions.makers_of(program)?
 	TypedLowering.trap_placement(program, proved.traps)?
 	literals = TypedLowering.with_trap_texts(literals_of(program, limits)?, proved.traps)
 	field_slots = FieldSlots.with_literal_slots(FieldSlots.field_slots(program, makers), program)
 	statics = KnownFunctions.statics_of(program, makers)
-	var $escaped_codes =
-		makers
-			.to_list()
-			.keep_if(|(made, _)| !statics.contains(made))
-			.map(|(made, _)| made)
+	known = { program, makers, statics }
+	methods = MethodTables.method_tables(known)
+	typed_by_code = typed_parameters_of(program, proved.signatures)
+	trying = program.codes.any(
+		|code|
+			code.ops.any(
+				|instruction|
+					match instruction {
+						EnterTry(_) => True
+						_ => False
+					},
+			),
+	)
+	# Each code's context, all but the passes' kinds and the rule, which
+	# each pass puts in (`items_passes`): its cells, captured numbers, held
+	# and declared functions, owned appends and the rest are the same in
+	# every pass, so they are found once.
+	contexts = program.codes.map_with_index(
+		|code, index| {
+			program,
+			makers,
+			statics,
+			escaped_codes: [],
+			cells: KnownFunctions.celled_slots(known, index),
+			numbers: KnownFunctions.constant_numbers(known, index),
+			held: held_slots(known, index),
+			declared: declared_statics(statics, code),
+			skipped: skipped_places(statics, code),
+			trying,
+			arrays: AnyItems,
+			returns: Dict.empty(),
+			parameters: Dict.empty(),
+			literals,
+			field_slots,
+			methods,
+			versions: versions.get(index) ?? LoweringBasics.plain_versions,
+			index,
+			limits,
+			owned: OwnedLowering.owned_of(code, proved.appends),
+			traps: proved.traps,
+			typed_parameters: typed_by_code.get(index) ?? [],
+			proved_kinds: proved.kinds,
+			takes: proved.takes,
+		},
+	)
+	# Each code's kept shapes, its loops' hoisted facts and its loops' heads
+	# are the same in every walk of every pass, so they are planned once.
+	frames = program.codes.map_with_index(
+		|code, index|
+			frame_plans_of(
+				code,
+				{
+					trying,
+					field_slots,
+					versions: versions.get(index) ?? LoweringBasics.plain_versions,
+				},
+			),
+	)
+	# The codes whose function values each code's walk may hold without the
+	# passes' kinds (`reads_unchanged`): its own, those it makes, holds or
+	# declares, those its typed parameters and kava's proved kinds name, and
+	# the methods its method calls may guess (CallLowering.method_call_items).
+	proved_codes = proved.kinds.bindings.to_list().join_map(|(_, kind)| kind_codes(kind))
+	fixed = program.codes.map_with_index(
+		|code, index| {
+			context = contexts.get(index) ?? crash "Lowering.items_setup: a context"
+			made = code.ops.join_map(
+				|instruction|
+					match instruction {
+						MakeClosure(closure) => [closure.code]
+						CallMethod({ name, site: _ }) => methods.codes.get(name) ?? []
+						_ => []
+					},
+			)
+			[
+				[index],
+				context.held.to_list().map(|(_, function)| function),
+				context.declared.map(|(_, function)| function),
+				made,
+				context.typed_parameters.join_map(kind_codes),
+				proved_codes,
+			].join_map(|codes| codes)
+		},
+	)
+	rule_free_codes = program.codes.map_with_index(|code, index| (code, index)).keep_if(
+		|(code, _)|
+			!code.ops.any(
+				|instruction|
+					match instruction {
+						MakeArray(_) => True
+						_ => False
+					},
+			),
+	).map(|(_, index)| index)
+	Ok({
+		program,
+		makers,
+		statics,
+		trying,
+		literals,
+		escaped: makers.to_list().keep_if(
+			|
+				(made, _),
+			| !statics.contains(made),
+		).map(|(made, _)| made),
+		contexts,
+		frames,
+		fixed,
+		rule_free_codes,
+	})
+}
+
+## `items_unposted`'s passes over a program's setup under the rule `arrays`,
+## and each pass's kinds and walks (`Trail`), whose walks the next rule may
+## take; `trail` is the rule's before, or none.
+items_passes : Setup,
+{
+	arrays : LoweringBasics.ArrayRule,
+	seed : [Unseeded, Seeded(Settled)],
+	trail : Trail,
+} -> { answer : Try(ItemsLowered, [Refused(Str), Uncountable]), trail : Trail }
+items_passes = |setup, { arrays, seed, trail }| {
+	program = setup.program
+	makers = setup.makers
+	statics = setup.statics
+	trying = setup.trying
+	literals = setup.literals
+	var $escaped_codes = setup.escaped
 	var $returns = Dict.empty()
 	for index in 0..<program.codes.len() {
 		$returns = $returns.insert(index, Number)
@@ -719,83 +897,6 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 		}
 		Unseeded => {}
 	}
-	known = { program, makers, statics }
-	methods = MethodTables.method_tables(known)
-	# Each function's cells and captured numbers are the same in every pass,
-	# so they are found once, not once a pass.
-	var $cells_by_code = []
-	var $numbers_by_code = []
-	var $held_by_code = []
-	var $declared_by_code = []
-	var $skipped_by_code = []
-	for index in 0..<program.codes.len() {
-		$cells_by_code = $cells_by_code.append(KnownFunctions.celled_slots(known, index))
-		$numbers_by_code = $numbers_by_code.append(KnownFunctions.constant_numbers(known, index))
-		$held_by_code = $held_by_code.append(held_slots(known, index))
-		code = program.codes.get(index) ?? crash "Lowering.items_with_numbers: a code"
-		$declared_by_code = $declared_by_code.append(declared_statics(statics, code))
-		$skipped_by_code = $skipped_by_code.append(skipped_places(statics, code))
-	}
-	cells_by_code = $cells_by_code
-	numbers_by_code = $numbers_by_code
-	held_by_code = $held_by_code
-	declared_by_code = $declared_by_code
-	skipped_by_code = $skipped_by_code
-	# Each code's owned appends and the slots they append to
-	# (OwnedLowering.roc), found once: the same in every pass.
-	owned_by_code = program.codes.map(|code| OwnedLowering.owned_of(code, proved.appends))
-	typed_by_code = typed_parameters_of(program, proved.signatures)
-	trying = program.codes.any(
-		|code|
-			code.ops.any(
-				|instruction|
-					match instruction {
-						EnterTry(_) => True
-						_ => False
-					},
-			),
-	)
-	# Each code's kept shapes, its loops' hoisted facts and its loops' heads
-	# are the same in every walk of every pass, so they are planned once.
-	frames_by_code = program.codes.map_with_index(
-		|code, index|
-			frame_plans_of(
-				code,
-				{
-					trying,
-					field_slots,
-					versions: versions.get(index) ?? LoweringBasics.plain_versions,
-				},
-			),
-	)
-	# The codes whose function values each code's walk may hold without the
-	# passes' kinds (`reads_unchanged`): its own, those it makes, holds or
-	# declares, those its typed parameters and kava's proved kinds name, and
-	# the methods its method calls may guess (CallLowering.method_call_items).
-	proved_codes = proved.kinds.bindings.to_list().join_map(|(_, kind)| kind_codes(kind))
-	fixed_by_code = program.codes.map_with_index(
-		|code, index| {
-			held = held_by_code.get(index) ?? crash "Lowering.items_unposted: held"
-			declared = declared_by_code.get(index) ?? crash "Lowering.items_unposted: declared"
-			typed = typed_by_code.get(index) ?? []
-			made = code.ops.join_map(
-				|instruction|
-					match instruction {
-						MakeClosure(closure) => [closure.code]
-						CallMethod({ name, site: _ }) => methods.codes.get(name) ?? []
-						_ => []
-					},
-			)
-			[
-				[index],
-				held.to_list().map(|(_, function)| function),
-				declared.map(|(_, function)| function),
-				made,
-				typed.join_map(kind_codes),
-				proved_codes,
-			].join_map(|codes| codes)
-		},
-	)
 	# Whether each pass's kinds are met with the last pass's (`KINDS ONLY
 	# RISE` above), and the kinds each pass began with before then.
 	var $rising = False
@@ -803,6 +904,8 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 	# Each code's walk in the last pass, kept for a pass whose kinds it reads
 	# are the same (`reads_unchanged`).
 	var $walked = []
+	# Each pass's kinds and walks, for the next rule (`Trail`).
+	var $trail = []
 	for pass in 0..<(most_passes + most_rises(program)) {
 		var $functions = []
 		var $found = $returns
@@ -833,52 +936,43 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 			escaped: $escaped_codes,
 		}
 		for index in 0..<program.codes.len() {
-			cells = cells_by_code.get(index) ?? crash "Lowering.items_with_numbers: cells"
-			numbers = numbers_by_code.get(index) ?? crash "Lowering.items_with_numbers: numbers"
-			held = held_by_code.get(index) ?? crash "Lowering.items_with_numbers: held"
-			declared = declared_by_code.get(index) ?? crash "Lowering.items_with_numbers: declared"
-			skipped = skipped_by_code.get(index) ?? crash "Lowering.items_with_numbers: skipped"
-			context = {
-				program,
-				makers,
-				statics,
-				escaped_codes: $escaped_codes,
-				cells,
-				numbers,
-				held,
-				declared,
-				skipped,
-				trying,
-				arrays,
-				returns: $returns,
-				parameters: $parameters,
-				literals,
-				field_slots,
-				methods,
-				versions: versions.get(index) ?? LoweringBasics.plain_versions,
-				index,
-				limits,
-				owned: owned_by_code.get(index) ?? crash "Lowering.items_unposted: owned",
-				traps: proved.traps,
-				typed_parameters: typed_by_code.get(index) ?? [],
-				proved_kinds: proved.kinds,
-				takes: proved.takes,
-			}
-			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
+			fixed = setup.fixed.get(index) ?? crash "Lowering.items_passes: fixed"
+			# The code's walk in the last pass when the kinds it reads are the
+			# same, else its walk at this pass of the rule before when it reads
+			# no rule (`Trail`), else a walk of its own.
 			kept = match before {
-				Ok(last) => {
-					fixed = fixed_by_code.get(index) ?? crash "Lowering.items_unposted: fixed"
-					if reads_unchanged({ fixed, before: last, now, index }) {
-						$walked.get(index)
-					} else {
-						Err(OutOfBounds)
-					}
-				}
-				Err(_) => Err(OutOfBounds)
+				Ok(last) if reads_unchanged({
+					fixed,
+					before: last,
+					now,
+					index,
+				}) => $walked.get(index)
+				_ => Err(OutOfBounds)
 			}
-			walk = match kept {
+			earlier = |{}|
+				match trail.get(pass) {
+					Ok(tried) if setup.rule_free_codes.contains(index) and reads_unchanged(
+						{ fixed, before: tried.kinds, now, index },
+					) => tried.walks.get(index)
+					_ => Err(OutOfBounds)
+				}
+			reused = match kept {
+				Ok(walked) => Ok(walked)
+				Err(_) => earlier({})
+			}
+			walk = match reused {
 				Ok(walked) => walked
-				Err(_) => code_items(context, frames)
+				Err(_) => {
+					context = {
+						..(setup.contexts.get(index) ?? crash "Lowering.items_passes: a context"),
+						escaped_codes: $escaped_codes,
+						arrays,
+						returns: $returns,
+						parameters: $parameters,
+					}
+					frames = setup.frames.get(index) ?? crash "Lowering.items_passes: frames"
+					code_items(context, frames)
+				}
 			}
 			$walks = $walks.append(walk)
 			match walk {
@@ -924,6 +1018,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 			}
 		}
 		$walked = $walks
+		$trail = $trail.append({ kinds: now, walks: $walks })
 		# A function no call reached this pass (its caller refused, say)
 		# keeps the kinds its parameters had, unless it refused with them.
 		for (index, kinds) in $parameters.to_list() {
@@ -939,7 +1034,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 			# `Value`), which a later rule's arrays would not: only the last
 			# rule's refusal of a counted walk holds under every rule.
 			if $uncountable and arrays == AnyItems {
-				return Err(Uncountable)
+				return { answer: Err(Uncountable), trail: $trail }
 			}
 			escaping = numbers_escape({
 				calls: $calls,
@@ -947,9 +1042,9 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				escaped: $escaped_codes,
 			})
 			if escaping {
-				return Err(Refused(numbers_escape_text))
+				return { answer: Err(Refused(numbers_escape_text)), trail: $trail }
 			}
-			return match $first_refusal {
+			answer = match $first_refusal {
 				Ok({}) => {
 					closures = KnownFunctions.closure_statements({
 						program,
@@ -985,6 +1080,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				}
 				Err(Refused(why)) => Err(Refused(why))
 			}
+			return { answer, trail: $trail }
 		}
 		# Kinds that go round would go round for good, and so would kinds
 		# still moving after `most_passes`: from here on they only rise.
