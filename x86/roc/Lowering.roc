@@ -767,10 +767,41 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				},
 			),
 	)
+	# The codes whose function values each code's walk may hold without the
+	# passes' kinds (`reads_unchanged`): its own, those it makes, holds or
+	# declares, those its typed parameters and kava's proved kinds name, and
+	# the methods its method calls may guess (CallLowering.method_call_items).
+	proved_codes = proved.kinds.bindings.to_list().join_map(|(_, kind)| kind_codes(kind))
+	fixed_by_code = program.codes.map_with_index(
+		|code, index| {
+			held = held_by_code.get(index) ?? crash "Lowering.items_unposted: held"
+			declared = declared_by_code.get(index) ?? crash "Lowering.items_unposted: declared"
+			typed = typed_by_code.get(index) ?? []
+			made = code.ops.join_map(
+				|instruction|
+					match instruction {
+						MakeClosure(closure) => [closure.code]
+						CallMethod({ name, site: _ }) => methods.codes.get(name) ?? []
+						_ => []
+					},
+			)
+			[
+				[index],
+				held.to_list().map(|(_, function)| function),
+				declared.map(|(_, function)| function),
+				made,
+				typed.join_map(kind_codes),
+				proved_codes,
+			].join_map(|codes| codes)
+		},
+	)
 	# Whether each pass's kinds are met with the last pass's (`KINDS ONLY
 	# RISE` above), and the kinds each pass began with before then.
 	var $rising = False
 	var $begun = []
+	# Each code's walk in the last pass, kept for a pass whose kinds it reads
+	# are the same (`reads_unchanged`).
+	var $walked = []
 	for pass in 0..<(most_passes + most_rises(program)) {
 		var $functions = []
 		var $found = $returns
@@ -780,6 +811,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 			} else {
 				Dict.empty()
 			}
+		before = $begun.last()
 		$begun = $begun.append({
 			returns: $returns,
 			parameters: $parameters,
@@ -793,6 +825,12 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 		var $heads = []
 		var $remarks = []
 		var $facts = []
+		var $walks = []
+		now = {
+			returns: $returns,
+			parameters: $parameters,
+			escaped: $escaped_codes,
+		}
 		for index in 0..<program.codes.len() {
 			cells = cells_by_code.get(index) ?? crash "Lowering.items_with_numbers: cells"
 			numbers = numbers_by_code.get(index) ?? crash "Lowering.items_with_numbers: numbers"
@@ -826,7 +864,23 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				takes: proved.takes,
 			}
 			frames = frames_by_code.get(index) ?? crash "Lowering.items_unposted: frames"
-			match code_items(context, frames) {
+			kept = match before {
+				Ok(last) => {
+					fixed = fixed_by_code.get(index) ?? crash "Lowering.items_unposted: fixed"
+					if reads_unchanged({ fixed, before: last, now, index }) {
+						$walked.get(index)
+					} else {
+						Err(OutOfBounds)
+					}
+				}
+				Err(_) => Err(OutOfBounds)
+			}
+			walk = match kept {
+				Ok(walked) => walked
+				Err(_) => code_items(context, frames)
+			}
+			$walks = $walks.append(walk)
+			match walk {
 				Ok(lowered) => {
 					$functions = $functions.append({ index, statements: lowered.statements })
 					$heads = $heads.append(lowered.heads)
@@ -868,6 +922,7 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 				}
 			}
 		}
+		$walked = $walks
 		# A function no call reached this pass (its caller refused, say)
 		# keeps the kinds its parameters had, unless it refused with them.
 		for (index, kinds) in $parameters.to_list() {
@@ -943,6 +998,59 @@ items_unposted = |program, { arrays, versions, seed, limits, proved }| {
 		$escaped_codes = $escaped
 	}
 	crash "Lowering.items_with_numbers: kinds that only rise settle within `most_rises`"
+}
+
+## The codes a kind names as a function's: `Function`'s and `Closure`'s.
+kind_codes : LoweringBasics.Kind -> List(U64)
+kind_codes = |kind|
+	match kind {
+		Function(made) | Closure(made) => [made]
+		_ => []
+	}
+
+## Whether a code's walk under the kinds `now` reads only what it read under
+## `before`, so its last walk is its walk again (`items_unposted`). **A WALK
+## READS THE PASSES' KINDS ONLY AT FUNCTIONS IT HOLDS:** its own parameters
+## and whether its own code escaped, and of a function a value holds by its
+## code (`Function` or `Closure`), its result (a direct call), its
+## parameters (`integer_arguments`) and whether it escaped. Such a code is
+## one of `fixed` (those of the code's own instructions, holds and
+## declarations, the methods' and the proved kinds'), or one its own
+## parameters' kinds name, or one a result of such a code names. So the walk
+## is the same when the escaped codes are, and the result and parameters of
+## every code reached so from `fixed` are.
+reads_unchanged : {
+	fixed : List(U64),
+	before : Settled,
+	now : Settled,
+	index : U64,
+} -> Bool
+reads_unchanged = |{ fixed, before, now, index }| {
+	if before.escaped != now.escaped {
+		return False
+	}
+	own = now.parameters.get(index) ?? []
+	var $reached = fixed.concat(own.join_map(kind_codes))
+	var $at = 0
+	while $at < $reached.len() {
+		made = $reached.get($at) ?? crash "Lowering.reads_unchanged: a code reached"
+		result = now.returns.get(made)
+		taken = now.parameters.get(made)
+		if result != before.returns.get(made) or taken != before.parameters.get(made) {
+			return False
+		}
+		match result {
+			Ok(kind) =>
+				for named in kind_codes(kind) {
+					if !$reached.contains(named) {
+						$reached = $reached.append(named)
+					}
+				}
+			Err(_) => {}
+		}
+		$at = $at + 1
+	}
+	True
 }
 
 ## A function's result, as the passes that only rise keep it: met with what
