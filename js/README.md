@@ -267,8 +267,9 @@ pointing at the memory link, whose chart shows each collection as a tooth;
 first line starts with `// KavaScript` is checked by kava inside the wasm
 (`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
 JavaScript the interpreter runs; a refusal shows kava's own line.
-`page_check.mjs` holds its output, and plants the two one-line edits its
-comments name, a broken contract and a quadratic loop, to see each refused.
+`page_check.mjs` holds its output, and plants the three one-line edits its
+comments name, a broken contract, a quadratic loop and a looser claim than
+kava proves, to see each refused.
 Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
 
 **One queue, one clock.** A timer's callback, a click and the next
