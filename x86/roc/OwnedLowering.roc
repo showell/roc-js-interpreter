@@ -149,7 +149,7 @@ OwnedLowering :: [].{
 				match LoweringBasics.added_kind((left, LoweringBasics.kind_below(state, 0))) {
 					Ok(kind) => {
 						after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind)
-						items = [
+						items = |_| [
 							Emit.load(Rdi, top(1)),
 							Emit.load(Rsi, top(0)),
 							Emit.call(OwnedLowering.append_routine),
@@ -158,7 +158,7 @@ OwnedLowering :: [].{
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, |_| items),
+									LoweringBasics.site_items(site, items),
 									after,
 								),
 							),
@@ -179,7 +179,7 @@ OwnedLowering :: [].{
 							LoweringBasics.without_top({ ..state, slots }, 1),
 							kind,
 						)
-						items = [
+						items = |_| [
 							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
 							Emit.load(Rsi, top(0)),
 							Emit.call(OwnedLowering.append_routine),
@@ -189,7 +189,7 @@ OwnedLowering :: [].{
 						Ok(
 							Lowered(
 								LoweringBasics.falling(
-									LoweringBasics.site_items(site, |_| items),
+									LoweringBasics.site_items(site, items),
 									after,
 								),
 							),

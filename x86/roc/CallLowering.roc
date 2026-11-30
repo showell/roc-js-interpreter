@@ -135,25 +135,24 @@ CallLowering :: [].{
 		base = state.stack_kinds.len() - count - 1
 		pushed = arguments_pushed(site, { state, count })?
 		call = CallTo(LoweringBasics.code_label(made))
-		var $items = record_statements.concat(pushed).concat(counted).append(call)
-		if count > 0 {
-			$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
-		}
 		result = site.context.returns.get(made) ?? crash "CallLowering.direct_call_items: a result"
+		called = |_| {
+			var $items = record_statements.concat(pushed({})).concat(counted).append(call)
+			if count > 0 {
+				$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
+			}
+			$items.append(
+				Instruction(
+					MovMemReg({
+						to: LoweringBasics.stack_place(site.code, base),
+						from: Rax,
+					}),
+				),
+			)
+		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(
-					site,
-					|_|
-						$items.append(
-							Instruction(
-								MovMemReg({
-									to: LoweringBasics.stack_place(site.code, base),
-									from: Rax,
-								}),
-							),
-						),
-				),
+				LoweringBasics.site_items(site, called),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), result),
 			),
 		)
@@ -165,24 +164,30 @@ CallLowering :: [].{
 	{
 		state : LoweringBasics.State,
 		count : U64,
-	} -> Try(List(Assembly.Statement), [Refused(Str)])
+	} -> Try({} -> List(Assembly.Statement), [Refused(Str)])
 	arguments_pushed = |site, { state, count }| {
 		base = state.stack_kinds.len() - count
-		var $items = []
 		for back in 0..<count {
-			argument = count - 1 - back
 			if !LoweringBasics.is_argument_kind(LoweringBasics.kind_below(state, back)) {
 				return LoweringBasics.refusal(
 					site,
 					"a call with a function, `console` or a method as an argument",
 				)
 			}
-			$items = $items.concat([
-				Emit.load(Rax, LoweringBasics.stack_place(site.code, base + argument)),
-				Emit.save(Rax),
-			])
 		}
-		Ok($items)
+		Ok(
+			|_| {
+				var $items = []
+				for back in 0..<count {
+					argument = count - 1 - back
+					$items = $items.concat([
+						Emit.load(Rax, LoweringBasics.stack_place(site.code, base + argument)),
+						Emit.save(Rax),
+					])
+				}
+				$items
+			},
+		)
 	}
 
 	## A call through the value below the `count` arguments on top of the
@@ -199,34 +204,36 @@ CallLowering :: [].{
 	value_call_items = |site, { state, count, taken }| {
 		depth = state.stack_kinds.len()
 		pushed = arguments_pushed(site, { state, count })?
-		var $items = [
-			Emit.load(Rax, LoweringBasics.stack_place(site.code, depth - count - 1)),
-			Emit.call(Runtime.check_function),
-			Emit.shl(Rax, 16),
-			Emit.shr(Rax, 16),
-			Emit.mov(Rbx, Rax),
-		]
-			.concat(pushed)
-			.concat([
-				Emit.load(Rax, Emit.mem(Rbx, 0)),
-				Emit.plus(Rax, Rbx),
-				Emit.imm(Rcx, count.to_i64_wrap()),
-				# A method's receiver, or `undefined` (Lowering's `entry_items`).
-				if taken == count + 2 {
-					Emit.load(Rdx, LoweringBasics.stack_place(site.code, depth - count - 2))
-				} else {
-					Emit.imm(Rdx, Boxing.undefined_bits)
-				},
-				Instruction(CallReg(Rax)),
-			])
-		if count > 0 {
-			$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
-		}
 		result_place = LoweringBasics.stack_place(site.code, depth - taken)
+		called = |_| {
+			var $items = [
+				Emit.load(Rax, LoweringBasics.stack_place(site.code, depth - count - 1)),
+				Emit.call(Runtime.check_function),
+				Emit.shl(Rax, 16),
+				Emit.shr(Rax, 16),
+				Emit.mov(Rbx, Rax),
+			]
+				.concat(pushed({}))
+				.concat([
+					Emit.load(Rax, Emit.mem(Rbx, 0)),
+					Emit.plus(Rax, Rbx),
+					Emit.imm(Rcx, count.to_i64_wrap()),
+					# A method's receiver, or `undefined` (Lowering's `entry_items`).
+					if taken == count + 2 {
+						Emit.load(Rdx, LoweringBasics.stack_place(site.code, depth - count - 2))
+					} else {
+						Emit.imm(Rdx, Boxing.undefined_bits)
+					},
+					Instruction(CallReg(Rax)),
+				])
+			if count > 0 {
+				$items = $items.append(Emit.plus_imm(Rsp, (8 * count).to_i64_wrap()))
+			}
+			$items.append(Emit.store(result_place, Rax))
+		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_|
-					$items.append(Emit.store(result_place, Rax))),
+				LoweringBasics.site_items(site, called),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, taken), Value),
 			),
 		)
@@ -270,6 +277,7 @@ CallLowering :: [].{
 		pushed = arguments_pushed(site, { state, count })?
 		# The guesses' tests and direct calls, then the call through a value.
 		written = |_| {
+			pushed_items = pushed({})
 			opened =
 				[Emit.load(Rax, callee_place)]
 					.concat(RuntimeBuilders.tag_load_items(Rax))
@@ -304,7 +312,7 @@ CallLowering :: [].{
 					.map(
 						|made|
 							[Emit.mark(direct_label(made))]
-								.concat(pushed)
+								.concat(pushed_items)
 								.concat([
 									Emit.load(Rax, receiver_place),
 									Emit.save(Rax),
@@ -514,28 +522,29 @@ CallLowering :: [].{
 					),
 				)
 			PropertiesLeft({ keys, at: _ }) => {
-				var $listed = [
-					Emit.imm(Rdi, keys.len().to_i64_wrap()),
-					Emit.call(Runtime.new_array),
-				]
-				for (at, key) in keys.map_with_index(|key, at| (at, key)) {
-					$listed = $listed.concat([
-						Emit.address_of(Rcx, LoweringBasics.text_label(site, key)),
-						Emit.imm(R8, Boxing.tag_bits(Boxing.string_tag)),
-						Emit.plus(Rcx, R8),
-						Emit.store(Emit.mem(Rdx, (8 * at).to_i64_wrap()), Rcx),
+				left = |_| {
+					var $listed = [
+						Emit.imm(Rdi, keys.len().to_i64_wrap()),
+						Emit.call(Runtime.new_array),
+					]
+					for (at, key) in keys.map_with_index(|key, at| (at, key)) {
+						$listed = $listed.concat([
+							Emit.address_of(Rcx, LoweringBasics.text_label(site, key)),
+							Emit.imm(R8, Boxing.tag_bits(Boxing.string_tag)),
+							Emit.plus(Rcx, R8),
+							Emit.store(Emit.mem(Rdx, (8 * at).to_i64_wrap()), Rcx),
+						])
+					}
+					$listed.concat([
+						Emit.mov(Rsi, Rax),
+						Emit.load(Rdi, top_place(0)),
+						Emit.call(Runtime.properties_left),
+						Emit.store(top_place(0), Rax),
 					])
 				}
-				called = [
-					Emit.mov(Rsi, Rax),
-					Emit.load(Rdi, top_place(0)),
-					Emit.call(Runtime.properties_left),
-					Emit.store(top_place(0), Rax),
-				]
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_|
-							$listed.concat(called)),
+						LoweringBasics.site_items(site, left),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Object),
 					),
 				)

@@ -6112,17 +6112,17 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			),
 		)
 		DuplicatePair => {
-			items = LoweringBasics.copy_items({ from: top_place(1), to: next_place }).concat(
-				LoweringBasics.copy_items({
-					from: top_place(0),
-					to: LoweringBasics.stack_place(site.code, depth + 1),
-				}),
-			)
+			items = |_|
+				LoweringBasics.copy_items({ from: top_place(1), to: next_place }).concat(
+					LoweringBasics.copy_items({
+						from: top_place(0),
+						to: LoweringBasics.stack_place(site.code, depth + 1),
+					}),
+				)
 			second = LoweringBasics.with_top(state, LoweringBasics.kind_below(state, 1))
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						items),
+					LoweringBasics.site_items(site, items),
 					LoweringBasics.with_top(second, LoweringBasics.kind_below(state, 0)),
 				),
 			)
@@ -6138,7 +6138,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			),
 		)
 		Swap => {
-			items = [
+			items = |_| [
 				Instruction(MovRegMem({ to: Rax, from: top_place(1) })),
 				Instruction(MovRegMem({ to: Rcx, from: top_place(0) })),
 				Instruction(MovMemReg({ to: top_place(1), from: Rcx })),
@@ -6150,14 +6150,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			)
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						items),
+					LoweringBasics.site_items(site, items),
 					LoweringBasics.with_top(first, LoweringBasics.kind_below(state, 1)),
 				),
 			)
 		}
 		Rotate => {
-			items = [
+			items = |_| [
 				Instruction(MovRegMem({ to: Rax, from: top_place(2) })),
 				Instruction(MovRegMem({ to: Rcx, from: top_place(1) })),
 				Instruction(MovRegMem({ to: Rdx, from: top_place(0) })),
@@ -6172,8 +6171,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			]
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						items),
+					LoweringBasics.site_items(site, items),
 					{
 						..state,
 						stack_kinds: LoweringBasics.without_top(state, 3).stack_kinds.concat(moved),
@@ -6398,7 +6396,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			if held != Number or LoweringBasics.kind_below(state, 0) != Number {
 				return BuiltinLowering.appended_items(site, { state, slot, held })
 			}
-			items = [
+			items = |_| [
 				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
 				Instruction(MovsdLoad({ to: Xmm1, from: top_place(0) })),
 				Instruction(
@@ -6411,7 +6409,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
 				Instruction(MovsdStore({ to: top_place(0), from: Xmm0 })),
 			]
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| items), state))
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), state))
 		}
 		Unary(BitNot, _) => OperatorLowering.bitwise_not_items(site, state)
 		Unary(operator, _) => OperatorLowering.unary_items(site, { state, operator })
@@ -6578,14 +6576,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					"a function returns ${LoweringBasics.kind_phrase(kind)}",
 				)
 			}
-			items = [
+			items = |_| [
 				Instruction(MovRegMem({ to: Rax, from: top_place(0) })),
 				Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 				Instruction(Pop(Rbp)),
 				Instruction(Ret),
 			]
 			Ok({
-				statements: LoweringBasics.site_items(site, |_| items),
+				statements: LoweringBasics.site_items(site, items),
 				falls: Ends,
 				branch: NoBranch,
 				result: Gives(kind),
@@ -6593,9 +6591,9 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		}
 		# The timers run once the program's own code is done.
 		Finish => {
-			items = [Emit.jmp(Runtime.run_timers)]
+			items = |_| [Emit.jmp(Runtime.run_timers)]
 			Ok({
-				statements: LoweringBasics.site_items(site, |_| items),
+				statements: LoweringBasics.site_items(site, items),
 				falls: Ends,
 				branch: NoBranch,
 				result: GivesNothing,
