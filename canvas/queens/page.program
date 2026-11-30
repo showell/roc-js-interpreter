@@ -1,0 +1,10 @@
+# canvas/queens/page.program: queens' page module (wasm.html), for
+# canvas/queens/queens_wasm_check.shale; its source view lists these
+# files.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+canvas/queens/queens.kava
+canvas/queens/queens_wasm.kava
+canvas/queens/queens_state_check.kava

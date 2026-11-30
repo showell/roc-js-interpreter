@@ -1,0 +1,9 @@
+# canvas/queens/digest.program: queens.kava's transcript, for
+# canvas/queens/kava_check.shale (under node) and wasm_check.shale
+# (compiled to wasm).
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+canvas/queens/queens.kava
+canvas/queens/queens_check.kava

@@ -9,8 +9,9 @@
 -- font and its demo (canvas/font/font_strip.shale; shale
 -- canvas/font/font_js.shale writes them). kava then writes the font, the
 -- demo and canvas/font/digest.kava as one program in checked and strip
--- modes (so the font passes every static rule, the type rules among them),
--- node runs each, and each must print exactly what canvas/font/digest.mjs
+-- modes, as canvas/font/digest.program lists them (so the font passes every
+-- static rule, the type rules among them), node runs each, and each must
+-- print exactly what canvas/font/digest.mjs
 -- prints from font.js and demo.js under node: the demo's polygon count,
 -- checksums of its coordinates, colours and order, and three widths. No
 -- type's guard may fire in the checked run, and no glyph's hole may miss
@@ -28,6 +29,8 @@ use("./font_strip.shale")
 const WHO = "canvas/font/kava_check.shale"
 const GOLDEN = "canvas/font/digest.golden"
 const WANT_NODE = "kava: node is KavaScript's oracle"
+-- The font, the demo and the digest: their files, in order.
+const PROGRAM = "canvas/font/digest.program"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "node " .. path, whole = 100000, want = WANT_NODE})
@@ -46,7 +49,7 @@ function main()
   if not contains(want, " faults=0\n") or not contains(want, "[exit 0]") then fail(WHO .. ": digest.mjs printed\n" .. want) end
   local out_dir = "build:roc-js-interpreter/gen/font-kava/" .. basename(real("."))
   mkdir(out_dir)
-  local program = read(FONT_KAVA) .. read(DEMO_KAVA) .. read("canvas/font/digest.kava")
+  local program = program_text(WHO, PROGRAM)
   local wrong = 0
   local twin_fault = golden_fault(GOLDEN, "twin", want, out_dir)
   if twin_fault ~= nil then

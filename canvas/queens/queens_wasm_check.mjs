@@ -2,7 +2,7 @@
 // to queens.js, under node and in wasm.html. queens_wasm_check.shale runs
 // it after compiling the module and holding its own run to queens.kava's:
 //
-//   node canvas/queens/queens_wasm_check.mjs MODULE.wasm
+//   node canvas/queens/queens_wasm_check.mjs MODULE.wasm SOURCE.json
 //
 // 1. It writes queens_wasm_module.js beside wasm.html: the module as
 //    base64, so the page opens from a file with no server, and the
@@ -23,25 +23,21 @@
 // The last line is `queens_wasm_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withBrowser, tab, load, evaluate, sleep } from "../../tools/chromium.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repo_root = join(here, "..", "..");
-const [module_path] = process.argv.slice(2);
-if (!module_path) {
-	console.error("usage: node canvas/queens/queens_wasm_check.mjs MODULE.wasm");
+const [module_path, source_path] = process.argv.slice(2);
+if (!module_path || !source_path) {
+	console.error("usage: node canvas/queens/queens_wasm_check.mjs MODULE.wasm SOURCE.json");
 	process.exit(2);
 }
 const bytes = readFileSync(module_path);
-// The module's source, in the order queens_wasm_check.shale compiles it.
-const KAVA_SOURCE = [
-	{ name: "math.kava", path: "../../kava/lib/math.kava" },
-	{ name: "queens.kava", path: "queens.kava", main: true },
-	{ name: "queens_wasm.kava", path: "queens_wasm.kava" },
-	{ name: "queens_state_check.kava", path: "queens_state_check.kava" },
-].map((f) => ({ name: f.name, repo: relative(repo_root, join(here, f.path)), main: f.main === true, text: readFileSync(join(here, f.path), "utf8") }));
+// The module's source, in the order queens_wasm_check.shale compiled it
+// (SOURCE.json, from canvas/queens/page.program by the prelude's
+// program_source_json); the view opens on queens.kava.
+const KAVA_SOURCE = JSON.parse(readFileSync(source_path, "utf8")).map((f) => ({ name: f.name, repo: f.repo, main: f.name === "queens.kava", text: f.text }));
 writeFileSync(join(here, "queens_wasm_module.js"), "// Written by queens_wasm_check.mjs from queens_wasm.kava's module; not kept in git.\nvar QUEENS_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");

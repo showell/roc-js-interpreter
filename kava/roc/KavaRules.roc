@@ -132,7 +132,7 @@ KavaRules :: [].{
 	## Each `own x` of a `const` refused. The `x` is the nearest name bound
 	## before it, not any `const` of its name in the program: another
 	## function's `const edges` is no reason to refuse `own edges` here (the
-	## raster port, canvas/campfire/raster.kava, met that).
+	## raster port, now kava/lib/raster.kava, met that).
 	handovers_held : KavaState.State -> Try({}, Lexer.Fault)
 	handovers_held = |reader| {
 		var $binding = Dict.empty()
