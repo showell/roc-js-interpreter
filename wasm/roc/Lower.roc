@@ -1762,14 +1762,30 @@ declarations = |instructions| {
 }
 
 ## How each code uses each slot (`slot_uses`), by the code's index, worked
-## out once for the program.
+## out once for the program. Each code's `Maker` is found first, the
+## program's codes and their instructions read in order once.
 slot_uses_of : Bytecode.Program,
 {
 	top_slots : List(U64),
 	classes : List(Classes.Class),
 } -> List(List(SlotUse))
 slot_uses_of = |program, { top_slots, classes }| {
-	makers = makers_of(program)
+	var $makers = List.repeat(Err(NoMaker), program.codes.len())
+	for maker in 0..<program.codes.len() {
+		for instruction in item_at(program.codes, maker).ops {
+			match instruction {
+				MakeClosure({ code, captures, .. }) =>
+					if $makers.get(code) == Ok(Err(NoMaker)) {
+						$makers = item_set(
+							$makers,
+							{ index: code, replacement: Ok({ maker, captures }) },
+						)
+					}
+				_ => {}
+			}
+		}
+	}
+	makers = $makers
 	fuel = program.codes.len()
 	program.codes.map_with_index(
 		|_, index| slot_uses(program, { index, fuel, top_slots, classes, makers }),
@@ -1779,25 +1795,6 @@ slot_uses_of = |program, { top_slots, classes }| {
 ## The closure that first makes a code: the code whose instruction makes
 ## it and the boxes it captures.
 Maker : Try({ maker : U64, captures : List(U64) }, [NoMaker])
-
-## Each code's `Maker`, by the code's index, the program's codes and their
-## instructions read in order once.
-makers_of : Bytecode.Program -> List(Maker)
-makers_of = |program| {
-	var $makers = List.repeat(Err(NoMaker), program.codes.len())
-	for maker in 0..<program.codes.len() {
-		for instruction in item_at(program.codes, maker).ops {
-			match instruction {
-				MakeClosure({ code, captures, .. }) =>
-					if $makers.get(code) == Ok(Err(NoMaker)) {
-						$makers = item_set($makers, { index: code, replacement: Ok({ maker, captures }) })
-					}
-				_ => {}
-			}
-		}
-	}
-	$makers
-}
 
 ## How the code at `index` uses each slot, `top_slots` the slots of the
 ## program's own code that hold top-level constants. A captured box is
@@ -1842,7 +1839,17 @@ slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel, top_slots, classes, makers })
+					found = captured_use(
+						program,
+						{
+							index,
+							capture,
+							fuel,
+							top_slots,
+							classes,
+							makers,
+						},
+					)
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -1862,7 +1869,17 @@ captured_use : Bytecode.Program,
 	classes : List(Classes.Class),
 	makers : List(Maker),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel, top_slots, classes, makers }| {
+captured_use = |
+	program,
+	{
+		index,
+		capture,
+		fuel,
+		top_slots,
+		classes,
+		makers,
+	},
+| {
 	if fuel == 0 {
 		return Captured
 	}
