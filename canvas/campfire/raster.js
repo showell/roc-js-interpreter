@@ -136,6 +136,13 @@ function blend_add(pixels, i, r, g, b, alpha) {
 function span_fill(pixels, w, y, from, to, r, g, b, alpha, add) {
 	var x0 = from < 0 ? 0 : from;
 	var x1 = to > w ? w : to;
+	// An opaque over: (s * 255 + 127) div 255 is s, whatever was there.
+	if (add !== 1 && alpha === 255 && r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
+		for (var i = 4 * (y * w + x0); i < 4 * (y * w + x1); i += 4) {
+			pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = 255;
+		}
+		return;
+	}
 	for (var x = x0; x < x1; x++) {
 		var i = 4 * (y * w + x);
 		if (add === 1) blend_add(pixels, i, r, g, b, alpha);
