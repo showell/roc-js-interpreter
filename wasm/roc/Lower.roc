@@ -88,7 +88,6 @@ import Structure
 import Wasm
 import kava.KavaTypes
 import kava.KavaTyping
-import x86.Facts
 import x86.LoweringBasics
 
 Lower :: [].{
@@ -139,13 +138,13 @@ Lower :: [].{
 		# the place its facts name. No program is lowered without facts: one
 		# the analysis refuses is refused here with its reason, whose rules
 		# have one home.
-		match Kinds.analysis_of(program, proved) {
-			Ok(analysis) => {
-				code_types = typed_signatures(analysis.program, signatures)
-				whole_locals = whole_locals_of(analysis.program, bindings)
+		match Kinds.facts_of(program) {
+			Ok(facts) => {
+				code_types = typed_signatures(facts.program, signatures)
+				whole_locals = whole_locals_of(facts.program, bindings)
 				top_scope = scope_size(tree)
 				program_module(
-					analysis,
+					facts,
 					{
 						code_types,
 						whole_locals,
@@ -465,7 +464,7 @@ item_set = |items, { index, replacement }|
 ## exported as `_start` too, the name a WASI host calls. Each function
 ## `exports` names is exported by its name, lowered though the program never
 ## calls it, and with any, global 0 as `heap`.
-program_module : Facts.Analysis,
+program_module : Kinds.Facts,
 {
 	code_types : List(Typed),
 	whole_locals : List(List(U64)),
@@ -474,7 +473,7 @@ program_module : Facts.Analysis,
 	exports : List(Str),
 	top_scope : U64,
 } -> Try(Wasm.Module, Str)
-program_module = |analysis, given| {
+program_module = |facts, given| {
 	{
 		code_types,
 		whole_locals,
@@ -483,7 +482,7 @@ program_module = |analysis, given| {
 		exports,
 		top_scope,
 	} = given
-	program = analysis.program
+	program = facts.program
 	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
@@ -506,7 +505,7 @@ program_module = |analysis, given| {
 		hints: [],
 		classes,
 		mark_at,
-		replaceable_sites: replaceable_sites(analysis),
+		replaceable_sites: facts.replaceable_sites,
 		whole_locals,
 		traps,
 		top_scope,
@@ -576,7 +575,7 @@ program_module = |analysis, given| {
 		}
 		# A code js-x86's lowered program never runs is a stub (Kinds.roc).
 		function =
-			if Kinds.is_unreached(analysis, index) and !exported.any(|each| each.code == index) {
+			if Kinds.is_unreached(facts, index) and !exported.any(|each| each.code == index) {
 				{ type_index, locals: [], instructions: [Unreachable] }
 			} else {
 				code_lowered(program, { index, shared, signatures, type_index })?
@@ -763,20 +762,6 @@ Shared : {
 	# Each code's slots' uses, by its index (`slot_uses_of`), worked out once
 	# for these top-level constants rather than at each pass over a code.
 	slot_uses : List(List(SlotUse)),
-}
-
-## The object literals of each code, by its index, whose objects js-x86's
-## escape facts (x86/roc/Escapes.roc) prove `Local`: no value a site makes
-## leaves the code that made it, by a return, a store into the heap, a cell,
-## a call or a throw. Read here, never derived: the rule has one home.
-replaceable_sites : Facts.Analysis -> List(List(U64))
-replaceable_sites = |analysis| {
-	local_objects = Facts.allocations(analysis).keep_if(
-		|site| site.kind == Object and site.outcome == Local,
-	)
-	analysis.program.codes.map_with_index(
-		|_, index| local_objects.keep_if(|site| site.code == index).map(|site| site.at),
-	)
 }
 
 ## A kind with every pending mark in it put as its hint's.
@@ -5725,13 +5710,10 @@ allocating_codes : Str -> List(U64)
 allocating_codes = |src| {
 	tree = Parser.program_of(src, Core) ?? crash "Lower.allocating_codes: a program that parses"
 	program = Compile.program(tree) ?? crash "Lower.allocating_codes: a program that compiles"
-	analysis = Kinds.analysis_of(
-		program,
-		LoweringBasics.unannotated,
-	) ?? crash "Lower.allocating_codes: a program js-x86 types"
+	facts = Kinds.facts_of(program) ?? crash "Lower.allocating_codes: a program's facts"
 	top_scope = scope_size(tree)
 	made = program_module(
-		analysis,
+		facts,
 		{
 			code_types: [],
 			whole_locals: [],
@@ -5741,7 +5723,7 @@ allocating_codes = |src| {
 			top_scope,
 		},
 	) ?? crash "Lower.allocating_codes: a module"
-	count = analysis.program.codes.len()
+	count = facts.program.codes.len()
 	routines = imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine
 	calls_new = |function|
