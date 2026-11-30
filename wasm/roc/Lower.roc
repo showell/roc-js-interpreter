@@ -2020,7 +2020,10 @@ merged_state = |old, arriving_integers| match old {
 				if had != Unset and held != Unset and held != had {
 					return Clash(mixed_said(had, held))
 				}
-				dropped = item_at(seen.assigned, slot) and !item_at(arriving_integers.assigned, slot)
+				dropped = item_at(seen.assigned, slot) and !item_at(
+					arriving_integers.assigned,
+					slot,
+				)
 				if dropped or (had == Unset and held != Unset) {
 					$changes = True
 				}
@@ -2031,7 +2034,10 @@ merged_state = |old, arriving_integers| match old {
 				var $merged = seen.assigned
 				var $holds = seen.holds
 				for slot in 0..<seen.assigned.len() {
-					both = item_at(seen.assigned, slot) and item_at(arriving_integers.assigned, slot)
+					both = item_at(seen.assigned, slot) and item_at(
+						arriving_integers.assigned,
+						slot,
+					)
 					$merged = item_set($merged, { index: slot, replacement: both })
 					if item_at(seen.holds, slot) == Unset {
 						held = item_at(arriving_integers.holds, slot)

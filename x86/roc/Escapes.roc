@@ -143,7 +143,20 @@ Escapes :: [].{
 				settled = walks.get(index) ?? crash "Escapes.sites_of: each code's walk"
 				# Each site's events, gathered once rather than searched for each site.
 				by_site = match walk_events(context, settled) {
-					Ok(events) => Ok(events_by_site(events))
+					Ok(events) =>
+						Ok(
+							events.fold(
+								Dict.empty(),
+								|gathered, event|
+									match event.origin {
+										Site(at) => gathered.insert(
+											at,
+											(gathered.get(at) ?? []).append(event),
+										)
+										Parameter(_) => gathered
+									},
+							),
+						)
 					Err(Unknown) => Err(Unknown)
 				}
 				places = found.to_list().sort_with(|(one, _), (other, _)| place_order(one, other))
@@ -167,7 +180,10 @@ Escapes :: [].{
 	List(
 		Dict(U64, Escapes.AllocationKind),
 	) -> Dict(U64, Escapes.Summary)
-	summaries_of = |known, kinds| settled_summaries(known, { kinds, walks: settled_walks(known, kinds) })
+	summaries_of = |known, kinds| settled_summaries(
+		known,
+		{ kinds, walks: settled_walks(known, kinds) },
+	)
 
 	## An outcome's words: `local`, `passed-down to=f3,f5`, `escapes returned`.
 	outcome_text : Escapes.EscapeOutcome -> Str
@@ -298,18 +314,6 @@ settled_summaries = |known, { kinds, walks }| {
 	guarded = counts.map(|(index, count)| (index, uniform_summary(count, True)))
 	Dict.from_list(guarded)
 }
-
-## A code's events of its sites, by each site's place, in their order.
-events_by_site : List(Event) -> Dict(U64, List(Event))
-events_by_site = |events|
-	events.fold(
-		Dict.empty(),
-		|gathered, event|
-			match event.origin {
-				Site(at) => gathered.insert(at, (gathered.get(at) ?? []).append(event))
-				Parameter(_) => gathered
-			},
-	)
 
 ## Every code walked once under `summaries`: each code's summary after it.
 summary_round : {
@@ -463,10 +467,11 @@ outcome_of = |events, at| {
 	}
 }
 
-## A code's walk, settled: the walk at each reached place and its entry's
-## events, or `Unknown` when the walk can't follow the code. The summaries change only a call's events, never a way on, so a
-## code settles once and each round of the summaries reads its events again.
-SettledWalk : Try({ states : Dict(U64, Walk), entry : List(Event) }, [Unknown])
+## A code's walk, settled: the walk at each reached place and the events
+## at its entry, or `Unknown` when the walk can't follow the code. The
+## summaries change only a call's events, never a way on, so a code settles
+## once and each round of the summaries reads its events again.
+SettledWalk : Try({ states : Dict(U64, Walk), entry_events : List(Event) }, [Unknown])
 
 ## Every code's walk, settled, by its index.
 settled_walks : LoweringBasics.Known, List(Dict(U64, Escapes.AllocationKind)) -> List(SettledWalk)
@@ -474,15 +479,21 @@ settled_walks = |known, kinds|
 	known.program.codes.map_with_index(
 		|code, index| {
 			sites = kinds.get(index) ?? Dict.empty()
-			settled_walk({ known, summaries: Dict.empty(), sites, code, index })
+			settled_walk({
+				known,
+				summaries: Dict.empty(),
+				sites,
+				code,
+				index,
+			})
 		},
 	)
 
 ## Every reached instruction's events, under `context`'s summaries.
 walk_events : CodeWalk, SettledWalk -> Try(List(Event), [Unknown])
 walk_events = |context, settled| {
-	{ states, entry } = settled?
-	var $events = entry
+	{ states, entry_events } = settled?
+	var $events = entry_events
 	for (at, walk) in states.to_list() {
 		instruction = context.code.ops.get(at) ?? crash "Escapes.walk_events: a reached place"
 		move = step_of(context, { at, instruction, walk })?
@@ -517,7 +528,7 @@ settled_walk = |context| {
 			}
 		}
 	}
-	Ok({ states: $states, entry: start.events })
+	Ok({ states: $states, entry_events: start.events })
 }
 
 ## The walk at a code's entry: each parameter its own origin, each box a
