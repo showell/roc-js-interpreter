@@ -161,7 +161,7 @@ function pack(r: Byte, g: Byte, b: Byte, a: Byte): Pixel {
 }
 
 // d + s, at most 255.
-function add_clamped(d: Byte, s: Byte): Byte {
+function add_clamped(d: Byte, s: Byte): Byte ensures result <= 255 {
 	const v: Byte = d + s;
 	return v > 255 ? 255 : v;
 }
