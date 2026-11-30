@@ -238,14 +238,19 @@ KavaReader :: [].{
 					Ok(yes)
 				}
 			}
+			# Each loop's start is read before its head is, so nothing keeps
+			# the reader given alive while the head grows its lists
+			# (QUADRATIC.md, entry 12).
 			Name("while") => {
+				at = reader.at
 				tested = KavaReader.skip_parentheses(KavaState.advance(reader))?
-				KavaReader.loop_rest(tested, reader.at)
+				KavaReader.loop_rest(tested, at)
 			}
-			Name("for") => KavaReader.loop_rest(
-				KavaReader.read_for_head(KavaState.advance(reader))?,
-				reader.at,
-			)
+			Name("for") => {
+				at = reader.at
+				headed = KavaReader.read_for_head(KavaState.advance(reader))?
+				KavaReader.loop_rest(headed, at)
+			}
 			Name("do") => KavaReader.do_while(reader)
 			Name("return") => KavaReader.return_statement(reader)
 			Name("try") => KavaReader.try_statement(reader)
@@ -1125,18 +1130,23 @@ KavaReader :: [].{
 	lending = |reader| {
 		keyword = KavaState.token(reader)
 		first = reader.at + 1
+		# What the edits read of the reader given is read before the
+		# expression is, so nothing keeps it alive while the expression
+		# grows its lists (QUADRATIC.md, entry 12).
+		place = "${reader.file}, line ${keyword.line.to_str()}"
+		first_start = KavaState.token_at(reader, first).start
+		src = reader.src
 		lent = KavaReader.expression(KavaState.advance(reader), AtElementEnd)?
 		text = KavaState.one_line(lent, { first: first, past: lent.at })
-		place = "${reader.file}, line ${keyword.line.to_str()}"
 		said = KavaChecks.string_literal("kava: lent ${text} failed: it was written (${place})")
 		opened = {
 			start: keyword.start,
-			end: KavaState.token_at(reader, first).start,
+			end: first_start,
 			text: "$kava_lend(",
 		}
 		closed = Edits.insertion(KavaState.previous_token(lent).end, ", ${said})")
 		cut = Edits.deletion(
-			reader.src,
+			src,
 			{
 				start: keyword.start,
 				end: keyword.end,
@@ -1783,9 +1793,14 @@ KavaReader :: [].{
 		keyword = KavaState.token(reader)
 		first = reader.at + 1
 		code = reader.code
+		# What is read of the reader given is read before the expression is,
+		# so nothing keeps it alive while the expression grows its lists
+		# (QUADRATIC.md, entry 12).
+		empty = KavaState.fault_here(reader, "a clause with no expression")
+		word = KavaState.one_line(reader, { first: reader.at, past: reader.at + 1 })
 		read = KavaReader.expression(KavaState.with_code(KavaState.advance(reader), Clausal), stop)?
 		if read.at == first {
-			return Err(KavaState.fault_here(reader, "a clause with no expression"))
+			return Err(empty)
 		}
 		olds = KavaReader.olds_in(read, { first: first, past: read.at })
 		value = {
@@ -1796,8 +1811,7 @@ KavaReader :: [].{
 			},
 			olds: olds.olds,
 		}
-		word = KavaState.one_line(reader, { first: reader.at, past: reader.at + 1 })
-		drafted = read.drafted.append({ what: "`${word}`", index: reader.at })
+		drafted = read.drafted.append({ what: "`${word}`", index: first - 1 })
 		Ok({
 			reader: {
 				..read,
@@ -2457,10 +2471,17 @@ KavaReader :: [].{
 
 	do_while : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	do_while = |reader| {
+		# What is read of the reader given is read before the body is, so
+		# nothing keeps it alive while the body grows its lists
+		# (QUADRATIC.md, entry 12).
+		line = KavaState.token(reader).line
+		at = reader.at
+		code = reader.code
 		body = KavaReader.statement(KavaState.advance(reader))?
 		if !KavaState.is_word(body, "while") {
 			return Err(KavaState.fault_here(body, "expected `while` after a `do` loop's body"))
 		}
+		body_past = body.at
 		tested = KavaReader.skip_parentheses(KavaState.advance(body))?
 		ended = if KavaState.is_punct(tested, ";") {
 			KavaState.advance(tested)
@@ -2468,13 +2489,13 @@ KavaReader :: [].{
 			tested
 		}
 		do_body = {
-			line: KavaState.token(reader).line,
-			first: reader.at + 1,
-			past: body.at,
+			line: line,
+			first: at + 1,
+			past: body_past,
 		}
 		past = ended.at
-		looped = KavaReader.with_loop_body(ended, { code: reader.code, body: do_body })
-		Ok({ ..looped, loops: looped.loops.append({ first: reader.at, past: past }) })
+		looped = KavaReader.with_loop_body(ended, { code: code, body: do_body })
+		Ok({ ..looped, loops: looped.loops.append({ first: at, past: past }) })
 	}
 
 	# ---- classes ---------------------------------------------------------------
