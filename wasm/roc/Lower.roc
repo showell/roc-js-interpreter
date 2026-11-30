@@ -510,9 +510,14 @@ program_module = |analysis, given| {
 		whole_locals,
 		traps,
 		top_scope,
+		slot_uses: [],
 	}
 	top_constants = top_constants_of(program, { unknown, code_types })
-	gathered = signatures_of(program, { shared: { ..unknown, top_constants }, code_types })?
+	uses = slot_uses_of(program, { top_slots: top_constants.map(|each| each.slot), classes })
+	gathered = signatures_of(
+		program,
+		{ shared: { ..unknown, top_constants, slot_uses: uses }, code_types },
+	)?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
 		|each| {
@@ -524,6 +529,7 @@ program_module = |analysis, given| {
 		..unknown,
 		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
+		slot_uses: uses,
 	}
 	signatures = integer_signatures(program, { gathered: resolved, code_types, shared })
 	constant_globals = shared.top_constants.keep_oks(
@@ -754,6 +760,9 @@ Shared : {
 	traps : List(LoweringBasics.Trap),
 	# How many slots the program's own scope has (its top-level names).
 	top_scope : U64,
+	# Each code's slots' uses, by its index (`slot_uses_of`), worked out once
+	# for these top-level constants rather than at each pass over a code.
+	slot_uses : List(List(SlotUse)),
 }
 
 ## The object literals of each code, by its index, whose objects js-x86's
@@ -1124,7 +1133,14 @@ top_constants_of = |program, { unknown, code_types }| {
 		program,
 		{
 			index: program.main,
-			shared: { ..unknown, top_constants: guessed },
+			shared: {
+				..unknown,
+				top_constants: guessed,
+				slot_uses: slot_uses_of(
+					program,
+					{ top_slots: guessed.map(|each| each.slot), classes: unknown.classes },
+				),
+			},
 			signatures: first,
 			gathering: True,
 		},
@@ -1271,15 +1287,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	if is_main and parameters > 0 {
 		return Err("refused: a program with parameters (${placed(0)})")
 	}
-	slots = slot_uses(
-		program,
-		{
-			index,
-			fuel: program.codes.len(),
-			top_slots: shared.top_constants.map(|each| each.slot),
-			classes: shared.classes,
-		},
-	)
+	slots = item_at(shared.slot_uses, index)
 	signature = item_at(signatures, index)
 	# A parameter whose signature is an `Integer` is an `i64` parameter, read
 	# and written as the integer locals are.
@@ -1387,15 +1395,7 @@ integer_signatures = |program, { gathered, code_types, shared }|
 				Ok(types) => types.wholes
 				Err(_) => []
 			}
-			slots = slot_uses(
-				program,
-				{
-					index,
-					fuel: program.codes.len(),
-					top_slots: shared.top_constants.map(|each| each.slot),
-					classes: shared.classes,
-				},
-			)
+			slots = item_at(shared.slot_uses, index)
 			parameters = signature.parameters.map_with_index(
 				|kind, slot| {
 					plain = is_plain_integer(code, { slots, slot })
@@ -1761,17 +1761,57 @@ declarations = |instructions| {
 	$found
 }
 
+## How each code uses each slot (`slot_uses`), by the code's index, worked
+## out once for the program.
+slot_uses_of : Bytecode.Program,
+{
+	top_slots : List(U64),
+	classes : List(Classes.Class),
+} -> List(List(SlotUse))
+slot_uses_of = |program, { top_slots, classes }| {
+	makers = makers_of(program)
+	fuel = program.codes.len()
+	program.codes.map_with_index(
+		|_, index| slot_uses(program, { index, fuel, top_slots, classes, makers }),
+	)
+}
+
+## The closure that first makes a code: the code whose instruction makes
+## it and the boxes it captures.
+Maker : Try({ maker : U64, captures : List(U64) }, [NoMaker])
+
+## Each code's `Maker`, by the code's index, the program's codes and their
+## instructions read in order once.
+makers_of : Bytecode.Program -> List(Maker)
+makers_of = |program| {
+	var $makers = List.repeat(Err(NoMaker), program.codes.len())
+	for maker in 0..<program.codes.len() {
+		for instruction in item_at(program.codes, maker).ops {
+			match instruction {
+				MakeClosure({ code, captures, .. }) =>
+					if $makers.get(code) == Ok(Err(NoMaker)) {
+						$makers = item_set($makers, { index: code, replacement: Ok({ maker, captures }) })
+					}
+				_ => {}
+			}
+		}
+	}
+	$makers
+}
+
 ## How the code at `index` uses each slot, `top_slots` the slots of the
 ## program's own code that hold top-level constants. A captured box is
-## followed to the code that made the closure, `fuel` codes deep at most.
+## followed to the code that made the closure (`makers`), `fuel` codes deep
+## at most.
 slot_uses : Bytecode.Program,
 {
 	index : U64,
 	fuel : U64,
 	top_slots : List(U64),
 	classes : List(Classes.Class),
+	makers : List(Maker),
 } -> List(SlotUse)
-slot_uses = |program, { index, fuel, top_slots, classes }| {
+slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
 	code = item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
@@ -1802,7 +1842,7 @@ slot_uses = |program, { index, fuel, top_slots, classes }| {
 		match entry {
 			CapturedBox({ slot, capture }) =>
 				if slot < code.frame_size {
-					found = captured_use(program, { index, capture, fuel, top_slots, classes })
+					found = captured_use(program, { index, capture, fuel, top_slots, classes, makers })
 					$uses = item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
@@ -1820,38 +1860,35 @@ captured_use : Bytecode.Program,
 	fuel : U64,
 	top_slots : List(U64),
 	classes : List(Classes.Class),
+	makers : List(Maker),
 } -> SlotUse
-captured_use = |program, { index, capture, fuel, top_slots, classes }| {
+captured_use = |program, { index, capture, fuel, top_slots, classes, makers }| {
 	if fuel == 0 {
 		return Captured
 	}
-	for maker in 0..<program.codes.len() {
-		for instruction in item_at(program.codes, maker).ops {
-			match instruction {
-				MakeClosure({ code, captures, .. }) if code == index =>
-					return match captures.get(capture) {
-						Ok(slot) =>
-							match slot_uses(
-								program,
-								{
-									index: maker,
-									fuel: fuel - 1,
-									top_slots,
-									classes,
-								},
-							).get(slot) {
-								Ok(Known(made)) => Known(made)
-								Ok(Constant(held)) => Constant(held)
-								Ok(Table(name)) => Table(name)
-								_ => Captured
-							}
-						Err(_) => Captured
+	match makers.get(index) {
+		Ok(Ok({ maker, captures })) =>
+			match captures.get(capture) {
+				Ok(slot) =>
+					match slot_uses(
+						program,
+						{
+							index: maker,
+							fuel: fuel - 1,
+							top_slots,
+							classes,
+							makers,
+						},
+					).get(slot) {
+						Ok(Known(made)) => Known(made)
+						Ok(Constant(held)) => Constant(held)
+						Ok(Table(name)) => Table(name)
+						_ => Captured
 					}
-				_ => {}
+				Err(_) => Captured
 			}
-		}
+		_ => Captured
 	}
-	Captured
 }
 
 ## What each slot holds in all the function, from every place's state, or
