@@ -541,10 +541,19 @@ Runtime :: [].{
 	hash_top_bit : U64
 	hash_top_bit = 0x8000000000000000
 
+	## An empty string's hash lies right past its length's word.
 	expect Runtime.text_hash_place(0) == 8
+
+	## A string of 1 byte has its bytes rounded up to a word before its hash.
 	expect Runtime.text_hash_place(1) == 16
+
+	## A string of 8 bytes fills its word exactly.
 	expect Runtime.text_hash_place(8) == 16
+
+	## An empty string's data is its length and its hash.
 	expect Runtime.string_data("").len() == 16
+
+	## A string of 3 bytes takes one word for them, between its length and its hash.
 	expect Runtime.string_data("abc").len() == 24
 
 	## The program's first statements: the heap mapped, the four registers

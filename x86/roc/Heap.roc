@@ -626,12 +626,25 @@ known_class_place = |{ class, past }| Emit.mem(
 	classes_place + class_bytes * (class - least_class) + past,
 )
 
+## An empty block takes the least class's 16 bytes.
 expect class_block(class_of(0)) == 16
+
+## A block of 8 bytes and its header fit the least class.
 expect class_block(class_of(8)) == 16
+
+## 16 bytes and a header need the next class, 32.
 expect class_block(class_of(16)) == 32
+
+## 56 bytes and a header fill a class of 64 exactly.
 expect class_block(class_of(56)) == 64
+
+## A new object's 104 bytes and its header take a class of 128.
 expect class_block(class_of(104)) == 128
+
+## The biggest block a page of blocks holds is in the most class.
 expect class_of(32760) == most_class
+
+## A block past it is in no class of a page: the shared path takes it.
 expect class_of(32768) == most_class + 1
 
 ## A kind's word in its entry's label.
@@ -2177,17 +2190,23 @@ block_header_check_items = [
 	Emit.jcc(Ne, "runtime_heap_bad"),
 ]
 
+## The kinds' codes are 1 to 15, in the order `Heap.kinds` lists them.
 expect Heap.kinds.map(Heap.kind_code) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-# A kind only falls, so its codes fall with it, and each fits the header's
-# byte that `Heap.element_kind_place` names.
+
+## A kind only falls, so its codes fall with it, and each fits the header's
+## byte that `Heap.element_kind_place` names.
 expect {
 	codes = [Int32, Numbers, Values].map(Heap.element_code)
 	codes == [15, 14, 2] and codes.all(|code| code < 256)
 }
+
+## A mode's word is its text's 8 bytes, the first the lowest.
 expect word_bits("heapwalk") == 0x6b6c617770616568
-# The state's places fit before the first page's room, and every
-# displacement past `r15` fits 32 bits.
+
+## The state's places fit before the first page's room, and every
+## displacement past `r15` fits 32 bits.
 expect state_size == 168 + 32 * 12 + 32768 + 32768 * 8
-# A header's bytes asked lie below its mark: the heap holds no block of
-# 2^47 bytes.
+
+## A header's bytes asked lie below its mark: the heap holds no block of
+## 2^47 bytes.
 expect Heap.mapped_size < mark_bit

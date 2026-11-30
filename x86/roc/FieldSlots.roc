@@ -230,8 +230,8 @@ has_literal_slots = |source_lines, expected| {
 		)
 }
 
-# A literal's keys take their places in the order it writes them, a key
-# written twice at its first; two literals give a key the places of both.
+## A literal's keys take their places in the order it writes them, a key
+## written twice at its first; two literals give a key the places of both.
 expect has_literal_slots(
 	["const a = { x: 1, y: [2], x: 3 };", "const b = { z: 0, y: 1 };", "console.log(a, b);"],
 	[
@@ -241,9 +241,9 @@ expect has_literal_slots(
 	],
 )
 
-# A literal inside another ends the outer one's count; the inner one's
-# keys are its own, and the outer key after it is guessed at the inner's
-# next place, a wrong guess the test in line turns away.
+## A literal inside another ends the outer one's count; the inner one's
+## keys are its own, and the outer key after it is guessed at the inner's
+## next place, a wrong guess the test in line turns away.
 expect has_literal_slots(
 	["const a = { p: 1, q: { r: 2 }, s: 3 };", "console.log(a);"],
 	[
@@ -462,16 +462,16 @@ has_program_slots = |source_lines, expected| {
 		)
 }
 
-# A class's fields take the places after its mark and its class's key, in
-# the order its constructor sets them, a key set twice at its first.
+## A class's fields take the places after its mark and its class's key, in
+## the order its constructor sets them, a key set twice at its first.
 expect has_program_slots(
 	["class A { constructor(v) { this.x = v; this.y = 2; this.x = 3; } }", "new A(1);"],
 	[("x", [2]), ("y", [3])],
 )
 
-# A subclass's instances hold a key for each class, then its parent's
-# fields, set by `super(...)`, before its own: a key two classes set has
-# two places.
+## A subclass's instances hold a key for each class, then its parent's
+## fields, set by `super(...)`, before its own: a key two classes set has
+## two places.
 expect has_program_slots(
 	[
 		"class A { constructor() { this.x = 1; this.y = 2; } }",
@@ -485,5 +485,5 @@ expect has_program_slots(
 	],
 )
 
-# A near miss of the rule above: a place it doesn't give fails the test.
+## A near miss of the rule above: a place it doesn't give fails the test.
 expect !has_program_slots(["class A { constructor() { this.x = 1; } }", "new A();"], [("x", [3])])
