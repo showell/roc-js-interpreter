@@ -902,7 +902,11 @@ KavaContracts :: [].{
 			Ok(estimate) => estimate
 			Err(KeyNotFound) => {
 				if known.subst.closed {
-					Outside("`${name}` is no parameter, so a call can't prove it")
+					# A clause names its own parameters and the top-level constants.
+					match known.context.constants.get(name) {
+						Ok(top) => KavaContracts.constant(top.value)
+						Err(KeyNotFound) => Outside("`${name}` is no parameter, so a call can't prove it")
+					}
 				} else if known.context.volatile.contains(name) {
 					Outside("`${name}` is written by another function, so nothing here bounds it")
 				} else {
