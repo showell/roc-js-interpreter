@@ -89,7 +89,7 @@ const CSS = `
   }
   body { margin: 0; background: var(--paper); color: var(--ink);
          font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 16px 28px; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 0 16px 28px; }
   .top { padding: 28px 0 16px; box-sizing: border-box; }
   h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
   h2 { font-size: 15px; margin: 24px 0 6px; font-weight: 600; }
@@ -103,6 +103,10 @@ const CSS = `
   button.primary:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   .cols { display: flex; gap: 18px; flex-wrap: wrap; }
   .col { flex: 1 1 380px; min-width: 0; }
+  /* The program's column is wide enough for an 80-column line, so a
+     sample's comments read as written; it gives up width only on a
+     narrow screen, and never wraps a line (the editor scrolls instead). */
+  .col:first-child { flex: 0 1 680px; }
   label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
           color: var(--dim); margin: 0 0 6px; }
   textarea, pre { width: 100%; box-sizing: border-box; background: transparent; color: inherit;
@@ -155,7 +159,7 @@ export function buildPage(runner, env = window) {
   const pauseButton = element("button", { textContent: "Pause" });
   const memoryLink = element("button", { className: "link", textContent: "memory", title: "what the last run's heap held, and how the VM collects it" });
   const status = element("span", { className: "status", textContent: "" });
-  const editor = element("textarea", { spellcheck: false, value: SAMPLES[0].source });
+  const editor = element("textarea", { spellcheck: false, wrap: "off", value: SAMPLES[0].source });
   const canvas = element("canvas", { width: SIZE, height: SIZE, tabIndex: 0 });
   const output = element("pre", { textContent: "" });
   const canvasLabel = element("label", { textContent: "Canvas, 400 by 400" });
