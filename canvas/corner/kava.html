@@ -7,8 +7,9 @@
 <style>
 	/* The picture is drawn at a fixed 960 by 540 (16:9) and scaled to fit the
 	   window, letterboxed and centred, smoothed as video is. The broadcast's
-	   graphics are drawn in the picture by the module; outside it are only
-	   the title, the module's size and the frame rate. */
+	   graphics are drawn in the picture by the module; over it are only
+	   the title, the module's size, the link to its KavaScript and the frame
+	   rate. */
 	:root { --bg: #000; --text: #e6eaee; }
 	html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
 	body { display: flex; align-items: center; justify-content: center; }
@@ -16,7 +17,9 @@
 	#scene { display: block; width: 100%; height: 100%; image-rendering: auto; }
 	#info { position: absolute; left: 1.3cqw; bottom: 1.1cqw; opacity: 0.8; pointer-events: none; font-size: 1.35cqw; text-shadow: 0 1px 2px #000; }
 	#running { position: absolute; left: 1.3cqw; top: 3.4cqw; opacity: 0.85; pointer-events: none; font-size: 1.35cqw; text-shadow: 0 1px 2px #000; }
-	#error { position: absolute; left: 1.3cqw; top: 5.6cqw; color: #ff8a80; white-space: pre-wrap; font-size: 1.35cqw; }
+	#source-link { position: absolute; left: 1.3cqw; top: 5.6cqw; padding: 0.2cqw 0.7cqw; border: 1px solid #34343a; border-radius: 0.5cqw; background: rgba(18, 22, 28, 0.85); color: #7aa2f0; text-decoration: none; font-size: 1.35cqw; }
+	#source-link:hover { border-color: #7aa2f0; }
+	#error { position: absolute; left: 1.3cqw; top: 8.4cqw; color: #ff8a80; white-space: pre-wrap; font-size: 1.35cqw; }
 	#title { position: absolute; left: 1.3cqw; top: 1.1cqw; opacity: 0.85; pointer-events: none; font-size: 1.35cqw; text-shadow: 0 1px 2px #000; }
 </style>
 </head>
@@ -25,11 +28,13 @@
 <canvas id="scene" width="960" height="540"></canvas>
 <div id="title">A corner kick, headed in: the picture in KavaScript compiled to wasm. Space or a click pauses.</div>
 <div id="running"></div>
+<a id="source-link" href="#">Read the KavaScript</a>
 <div id="error"></div>
 <div id="info"></div>
 </div>
 <script src="../campfire/wasm_convention.js"></script>
 <script src="kava_module.js"></script>
+<script src="../campfire/source_view.js"></script>
 <script src="kava_driver.js"></script>
 </body>
 </html>

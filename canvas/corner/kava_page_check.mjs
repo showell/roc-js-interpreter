@@ -6,10 +6,13 @@
 //   node canvas/corner/kava_page_check.mjs MODULE.wasm
 //
 // 1. It writes kava_module.js beside kava.html: the module as base64, so the
-//    page opens from a file with no server.
+//    page opens from a file with no server, and the KavaScript it was
+//    compiled from, for the page's source view (../campfire/source_view.js).
 // 2. It holds kava.html's scripts to those the page may load: the calling
-//    convention, the module and the driver. The canvas, the broadcast's
-//    graphics with it, is the module's: nothing in JavaScript draws on it.
+//    convention, the module, the source view and the driver. The canvas,
+//    the broadcast's graphics with it, is the module's: nothing in
+//    JavaScript draws on it. (source_view.js shows the KavaScript; it draws
+//    nothing.)
 // 3. Through wasm_convention.js's `draw`, the page's own side of the calling
 //    convention, it holds the module's buffer at 960 by 540 for a few t to
 //    raster.js filling corner.js's frame(t).
@@ -17,7 +20,9 @@
 //    frame and raster.js's fill, after warm-up runs.
 // 5. It opens kava.html in headless Chromium at 960 by 540, sets the clock
 //    and pauses at a few t, and holds the canvas to the same. Anything the
-//    page throws or prints to its error line fails the run.
+//    page throws or prints to its error line fails the run. Its source view
+//    must open on corner.kava, saying it has no cost claims, pause the
+//    animation, and close again.
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,13 +37,33 @@ if (!module_path) {
 	process.exit(2);
 }
 const bytes = readFileSync(module_path);
-writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\n");
+// The module's source, in the order kava_page_check.shale joins it:
+// font.kava up to its string functions, which the module leaves out
+// (program.shale's font_for_wasm), and corner.kava without its closing
+// `main();`. The view shows them with their comments, which the compile
+// is handed without.
+const font_cut = (text) => {
+	const at = text.indexOf("\n// A string's UTF-16 code units");
+	if (at < 0) throw new Error("kava/lib/font.kava no longer has its string functions last");
+	return text.slice(0, at + 1);
+};
+const KAVA_SOURCE = [
+	{ name: "math.kava", path: "../../kava/lib/math.kava" },
+	{ name: "font.kava", path: "../../kava/lib/font.kava", cut: font_cut },
+	{ name: "corner.kava", path: "corner.kava", main: true },
+	{ name: "raster.kava", path: "../campfire/raster.kava" },
+	{ name: "kava_scene.kava", path: "kava_scene.kava" },
+].map((f) => {
+	const text = readFileSync(join(here, f.path), "utf8");
+	return { name: f.name, main: f.main === true, text: f.cut ? f.cut(text) : text.replace(/\nmain\(\);\n$/, "\n") };
+});
+writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");
 let wrong = 0;
 
 const scripts = [...read("kava.html").matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-const allowed = ["../campfire/wasm_convention.js", "kava_module.js", "kava_driver.js"];
+const allowed = ["../campfire/wasm_convention.js", "kava_module.js", "../campfire/source_view.js", "kava_driver.js"];
 if (scripts.join(",") !== allowed.join(",") || /<script>/.test(read("kava.html"))) {
 	console.log("FAIL kava.html loads " + scripts.join(", ") + ", not just " + allowed.join(", "));
 	wrong++;
@@ -120,6 +145,37 @@ await withBrowser(async (link) => {
 		} else {
 			console.log("page t=" + t + " fnv1a " + hex(got.h) + ", as raster.js over corner.js");
 		}
+	}
+	// The source view: the link opens it on corner.kava, which names no
+	// cost claim, the animation paused behind it; raster.kava names its
+	// one, and its link marks the line; the button closes the view and the
+	// animation runs again.
+	await evaluate(page, "paused = false;");
+	const source = await evaluate(page, `(() => {
+		document.getElementById("source-link").click();
+		const v = document.getElementById("source-view");
+		const file = (name) => [...v.querySelectorAll(".files button")].find((b) => b.textContent === name);
+		const r = { shown: v.style.display !== "none", paused_open: paused,
+			files: [...v.querySelectorAll(".files button")].map((b) => b.textContent).join(","),
+			on: v.querySelector(".files button.on").textContent,
+			claims_line: v.querySelector(".claims").textContent,
+			lines: v.querySelectorAll("pre .ln").length };
+		file("raster.kava").click();
+		r.raster_claims = [...v.querySelectorAll(".claims a")].map((a) => a.textContent);
+		v.querySelector(".claims a").click();
+		r.here = v.querySelectorAll("pre .ln.claim.here").length;
+		file("corner.kava").click();
+		v.querySelector("header button").click();
+		r.closed = v.style.display === "none";
+		r.paused_after = paused;
+		return r;
+	})()`);
+	const want_lines = read("corner.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,font.kava,corner.kava,raster.kava,kava_scene.kava" || source.on !== "corner.kava" || source.lines !== want_lines || source.claims_line !== "No cost claims in corner.kava." || source.raster_claims.length !== 1 || !source.raster_claims[0].startsWith("span_fill: cost linear(") || source.here !== 1) {
+		console.log("FAIL the source view: " + JSON.stringify(source));
+		wrong++;
+	} else {
+		console.log("the source view: " + source.files + "; corner.kava's " + source.lines + " lines, no cost claims; raster.kava's " + source.raster_claims.join(", ") + "; closing it runs the animation again");
 	}
 	const error_text = await evaluate(page, "document.getElementById('error').textContent");
 	if (error_text !== "") { console.log("FAIL the page's error line: " + error_text); wrong++; }
