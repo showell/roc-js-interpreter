@@ -14,7 +14,6 @@
 //
 //@ n 50
 //@ bound 2.15
-//@ known 2.30: a pass still does work the size of the program at each function; entry 11 took out the copies it found, and what is left is not found yet
 //@ repeat
 function f_K() {}
 //@ end
