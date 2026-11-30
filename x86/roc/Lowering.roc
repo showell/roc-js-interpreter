@@ -2893,6 +2893,12 @@ code_walk = |
 						}
 					_ => lowered_here
 				}
+				# An analysis walk builds no machine code: every emitter is asked
+				# through `LoweringBasics.site_items`, in the walk that writes.
+				if !emit and !lowered.statements.is_empty() {
+					named = Str.inspect(instruction)
+					crash "Lowering.code_walk: an analysis walk wrote code, at ${named}"
+				}
 				if emit {
 					$body = $body.concat(integers_converted_items(valued.converted))
 					$body = $body
