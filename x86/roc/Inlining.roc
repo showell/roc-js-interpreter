@@ -43,7 +43,8 @@
 ## wherever it sits. A constructor is inlined at a call outside a loop too:
 ## the call's pushes, frame and saves go, and the object it makes becomes a
 ## site of the caller's, which Escapes.roc can then find local or passed
-## down rather than returned (what scalar replacement would take next).
+## down rather than returned, and which ScalarObjects.roc replaces by slots
+## when the caller only keeps it in slots and reads its keys.
 ## The size and growth limits are the same for every site.
 ##
 ## The numbers are V8's inlining limits (`--max-inlined-bytecode-size` and
