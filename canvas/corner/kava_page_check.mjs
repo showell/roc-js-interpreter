@@ -16,6 +16,9 @@
 // 3. Through wasm_convention.js's `draw`, the page's own side of the calling
 //    convention, it holds the module's buffer at 960 by 540 for a few t to
 //    raster.js filling corner.js's frame(t).
+//    Then it draws pairs of t in one stinger, in order, so the second of
+//    each copies back the held picture the first made (kava_scene.kava's
+//    `draw`), and holds the second's buffer to the same.
 // 4. It times a frame at 960 by 540, the module's draw against corner.js's
 //    frame and raster.js's fill, after warm-up runs.
 // 5. It opens kava.html in headless Chromium at 960 by 540, sets the clock
@@ -98,6 +101,23 @@ for (const t of TIMES) {
 		wrong++;
 	} else {
 		console.log("t=" + t + " " + W + "x" + H + " fnv1a " + hex(got) + ", as raster.js over corner.js");
+	}
+}
+
+// The held picture's copy-back: each pair's first t, inside a stinger,
+// fills its held scene, and the second, under the same hold, copies it
+// back and fills only the bands and the graphics over it.
+const PAIRS = [[31.0, 31.1]];
+for (const [first, second] of PAIRS) {
+	const out = new Uint8ClampedArray(W * H * 4);
+	if (!scene.draw(first, W, H, out) || !scene.draw(second, W, H, out)) throw new Error("the module trapped: " + said);
+	const got = fnv1a(out);
+	const want = oracle(second);
+	if (got !== want) {
+		console.log("FAIL t=" + second + " after t=" + first + ", the held picture copied back: wasm " + hex(got) + ", raster.js " + hex(want));
+		wrong++;
+	} else {
+		console.log("t=" + second + " after t=" + first + ", the held picture copied back: fnv1a " + hex(got) + ", as raster.js over corner.js");
 	}
 }
 
