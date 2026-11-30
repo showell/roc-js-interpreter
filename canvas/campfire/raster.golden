@@ -1,0 +1,11 @@
+triangle fnv1a 84a1dac5
+shared edge fnv1a c3d34dc5
+additive once fnv1a beb55d65
+additive twice fnv1a 73bd52a5
+additive three times fnv1a b208c145
+additive four times fnv1a d7d56565
+red over blue fnv1a 416af325
+clipped fnv1a 78e348ce
+t=0 320x180 polygons=3107 fnv1a 37115919
+t=33.3 320x180 polygons=3080 fnv1a c5e100c1
+[exit 0]

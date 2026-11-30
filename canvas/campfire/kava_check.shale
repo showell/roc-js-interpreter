@@ -15,8 +15,16 @@
 -- texts go in front of the port's; the check
 -- holds canvas/campfire/math.js, which campfire.js runs beside, to kava's
 -- strip of it.
+--
+-- campfire.js's digest and each of the port's are held to
+-- canvas/campfire/digest.golden too, the committed lines (and `[exit 0]`)
+-- written by neither, so the port is never held only to its twin. It moves
+-- only in a commit that says why (a deliberate pixel change); a mismatch
+-- names the one step that copies the new lines over it (the prelude's
+-- `golden_fault`).
 
 const WHO = "canvas/campfire/kava_check.shale"
+const GOLDEN = "canvas/campfire/digest.golden"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/campfire/campfire.kava"
@@ -40,23 +48,34 @@ function main()
   if stripped.code ~= 0 or stripped.out ~= read("canvas/campfire/math.js") then fail(WHO .. ": canvas/campfire/math.js is not kava's strip of " .. MATH .. ": run shale canvas/campfire/math_js.shale") end
   local want = node_transcript("canvas/campfire/digest.mjs")
   local wrong = 0
+  local twin_fault = golden_fault(GOLDEN, "twin", want, out_dir)
+  if twin_fault ~= nil then
+    print(twin_fault)
+    wrong = wrong + 1
+  else
+    print("PASS the twin: campfire.js's digest is " .. GOLDEN)
+  end
   for mode in {"checked", "strip"} do
     local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(MATH) .. read(SCENE) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/campfire." .. mode .. ".js"
     replace(js, r.out)
     local got = node_transcript(js)
+    local port_fault = golden_fault(GOLDEN, mode, got, out_dir)
     if mode == "checked" and contains(got, "kava: type ") then
       print("FAIL checked: a type's guard fired")
+      wrong = wrong + 1
+    elseif port_fault ~= nil then
+      print(port_fault)
       wrong = wrong + 1
     elseif got ~= want then
       print("FAIL " .. mode .. ": node printed\n" .. want .. "for campfire.js and\n" .. got .. "for the port")
       wrong = wrong + 1
     else
-      print("PASS " .. mode)
+      print("PASS " .. mode .. ": the twin's digest and the golden")
     end
   end
-  if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " transcripts differ") end
   -- The cost claims of scene.kava's painter_sort and its merge pass, made
 -- in the campfire's program, then
   -- raster.kava's, held by

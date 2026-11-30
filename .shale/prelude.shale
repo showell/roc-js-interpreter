@@ -53,6 +53,23 @@ function check_roc_version(who, roc, pin, said)
   return nil
 end
 
+-- A scene's digest check held to its committed golden: nil when `got`, a
+-- transcript as the check holds it (what node printed, then `[exit N]`), is
+-- the golden file's text, else a FAIL line saying how they differ. No
+-- program the check runs writes the golden, so a KavaScript port and its
+-- JS twin are held to the pixels as they last moved on purpose, not only
+-- to each other. A mismatch writes `got` to `<out_dir>/<label>.golden`; a
+-- deliberate pixel change copies that file over the golden, in a commit
+-- that says why, with the one step the line names.
+function golden_fault(golden, label, got, out_dir)
+  local held = "(no such file)\n"
+  if exists(golden) then held = read(golden) end
+  if got == held then return nil end
+  local fresh = out_dir .. "/" .. label .. ".golden"
+  replace(fresh, got)
+  return "FAIL golden, " .. label .. ": " .. golden .. " holds\n" .. held .. "and the " .. label .. " run printed\n" .. got .. "(a deliberate pixel change: replace(\"" .. golden .. "\", read(\"" .. fresh .. "\")) in a heredoc, in a commit that says why)"
+end
+
 -- kava's or js-to-wasm's argv: `head` (the program and what comes before
 -- the text: kava's mode and file, js-to-wasm's `file=` and `exports=`),
 -- then the KavaScript program's text in pieces cut at its lines' ends,

@@ -15,10 +15,18 @@
 -- checksums of its coordinates, colours and order, and three widths. No
 -- type's guard may fire in the checked run, and no glyph's hole may miss
 -- its outline (faults=0).
+--
+-- digest.mjs's lines and each of the kava runs' are held to
+-- canvas/font/digest.golden too, the committed lines (and `[exit 0]`)
+-- written by neither, so the font in kava is never held only to its strip.
+-- It moves only in a commit that says why (a deliberate pixel change); a
+-- mismatch names the one step that copies the new lines over it (the
+-- prelude's `golden_fault`).
 
 use("./font_strip.shale")
 
 const WHO = "canvas/font/kava_check.shale"
+const GOLDEN = "canvas/font/digest.golden"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 
 function node_transcript(path)
@@ -40,23 +48,34 @@ function main()
   mkdir(out_dir)
   local program = read(FONT_KAVA) .. read(DEMO_KAVA) .. read("canvas/font/digest.kava")
   local wrong = 0
+  local twin_fault = golden_fault(GOLDEN, "twin", want, out_dir)
+  if twin_fault ~= nil then
+    print(twin_fault)
+    wrong = wrong + 1
+  else
+    print("PASS the twin: font.js and demo.js's digest is " .. GOLDEN)
+  end
   for mode in {"checked", "strip"} do
     local r = run(program_argv(WHO, {exe, mode, "digest.kava"}, program), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " font", whole = 4000000, want = FONT_WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/font." .. mode .. ".js"
     replace(js, r.out)
     local got = node_transcript(js)
+    local port_fault = golden_fault(GOLDEN, mode, got, out_dir)
     if mode == "checked" and contains(got, "kava: type ") then
       print("FAIL checked: a type's guard fired\n" .. got)
+      wrong = wrong + 1
+    elseif port_fault ~= nil then
+      print(port_fault)
       wrong = wrong + 1
     elseif got ~= want then
       print("FAIL " .. mode .. ": node printed\n" .. want .. "for font.js and demo.js, and\n" .. got .. "for the font in kava")
       wrong = wrong + 1
     else
-      print("PASS " .. mode)
+      print("PASS " .. mode .. ": the twin's digest and the golden")
     end
   end
-  if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " transcripts differ") end
   print("canvas/font/kava_check: the font and its demo in kava, checked and strip, print under node what font.js and demo.js print:\n" .. want)
 end
 

@@ -4,7 +4,7 @@
 --
 --   shale canvas/corner/kava_check.shale
 --
--- Two holds, each a line:
+-- Three holds:
 --   - **the subset:** corner.js, with KavaScript's math (canvas/campfire/
 --     math.js) in front as its loaders put it, is the JS subset: kava's
 --     strip mode gives its text back unchanged, so the subset's parser and
@@ -13,9 +13,16 @@
 --     library (kava/lib/scene.kava), is
 --     written by kava in checked and strip modes, node runs each, and each
 --     must print exactly what canvas/corner/digest.mjs prints running
---     corner.js; no type's guard may fire in the checked run.
+--     corner.js; no type's guard may fire in the checked run;
+--   - **the golden:** corner.js's digest and each of the port's are held to
+--     canvas/corner/digest.golden too, the committed lines (and `[exit 0]`)
+--     written by neither, so the port is never held only to its twin. It
+--     moves only in a commit that says why (a deliberate pixel change); a
+--     mismatch names the one step that copies the new lines over it (the
+--     prelude's `golden_fault`).
 
 const WHO = "canvas/corner/kava_check.shale"
+const GOLDEN = "canvas/corner/digest.golden"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const CORE = "canvas/corner/corner.js"
@@ -49,24 +56,35 @@ function main()
   print("PASS the subset: " .. CORE .. ", behind " .. MATH_JS .. ", is the JS subset unchanged")
   local want = node_transcript("canvas/corner/digest.mjs")
   local wrong = 0
+  local twin_fault = golden_fault(GOLDEN, "twin", want, out_dir)
+  if twin_fault ~= nil then
+    print(twin_fault)
+    wrong = wrong + 1
+  else
+    print("PASS the twin: corner.js's digest is " .. GOLDEN)
+  end
   for mode in {"checked", "strip"} do
     local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(SCENE) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/corner." .. mode .. ".js"
     replace(js, r.out)
     local got = node_transcript(js)
+    local port_fault = golden_fault(GOLDEN, mode, got, out_dir)
     if mode == "checked" and contains(got, "kava: type ") then
       print("FAIL checked: a type's guard fired")
+      wrong = wrong + 1
+    elseif port_fault ~= nil then
+      print(port_fault)
       wrong = wrong + 1
     elseif got ~= want then
       print("FAIL " .. mode .. ": node printed\n" .. want .. "for corner.js and\n" .. got .. "for the port")
       wrong = wrong + 1
     else
-      print("PASS the port, " .. mode)
+      print("PASS the port, " .. mode .. ": the twin's digest and the golden")
     end
   end
-  if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
-  print("canvas/corner/kava_check: corner.js is the JS subset, and corner.kava, checked and strip, prints under node what corner.js's digest prints:\n" .. want)
+  if wrong > 0 then fail(WHO .. ": " .. wrong .. " transcripts differ") end
+  print("canvas/corner/kava_check: corner.js is the JS subset, and corner.kava, checked and strip, prints under node what corner.js's digest prints and " .. GOLDEN .. " holds:\n" .. want)
 end
 
 main()
