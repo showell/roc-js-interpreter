@@ -45,9 +45,9 @@ main! = |arguments| {
 		arguments.get(1),
 		arguments.len() > 2,
 	) {
-		(Ok("strip"), Ok(file), True) => write_output!({ file: file, text: text, mode: Strip })
-		(Ok("checked"), Ok(file), True) => write_output!({ file: file, text: text, mode: Check })
-		(Ok("counted"), Ok(file), True) => write_output!({ file: file, text: text, mode: Count })
+		(Ok("strip"), Ok(file), True) => write_output!({ file, text, mode: Strip })
+		(Ok("checked"), Ok(file), True) => write_output!({ file, text, mode: Check })
+		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
 		_ => {
 			echo!("usage: kava strip|checked|counted <file> \"<program>\"...\n")
 			Err(Exit(2))

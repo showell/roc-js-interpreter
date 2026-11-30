@@ -20,7 +20,7 @@ app [main!] {
 # with nothing between: Linux holds one argument to 131,072 bytes
 # (MAX_ARG_STRLEN), and Roc's default platform reads no file and no stdin,
 # so a program past that comes split at its lines' ends
-# (wasm/split_source.shale). A last argument that is `counted` or
+# (the prelude's `program_argv`). A last argument that is `counted` or
 # `stop=<phase>` is the mode, never the program's.
 #
 # It runs on Roc's default platform, whose one effect writes text to
@@ -44,6 +44,7 @@ import kava.KavaTyping
 import Counter
 import Kinds
 import Lower
+import Names
 import Wasm
 import x86.LoweringBasics
 
@@ -109,21 +110,32 @@ Given : {
 write_module! : Given, (Wasm.Module -> Wasm.Module) => Try({}, [Exit(I8)])
 write_module! = |given, finish| {
 	made = match typed_tree({ file: given.file, text: given.text }) {
-		Ok(typed) => Lower.tree_module(
-			typed.tree,
-			{
-				proved: typed.proved,
-				signatures: typed.typing.signatures,
-				bindings: typed.typing.bindings,
-				operations: typed.typing.expressions,
-				exports: given.exports,
-			},
-		)
+		Ok(typed) =>
+			match Lower.tree_module(
+				typed.tree,
+				{
+					proved: typed.proved,
+					signatures: typed.typing.signatures,
+					bindings: typed.typing.bindings,
+					operations: typed.typing.expressions,
+					exports: given.exports,
+				},
+			) {
+				Ok(lowered) => Ok((lowered, typed.tree))
+				Err(why) => Err(why)
+			}
 		Err(why) => Err(why)
 	}
 	match made {
-		Ok(lowered) => {
-			bytes = Wasm.module_bytes(finish(lowered))
+		Ok((lowered, tree)) => {
+			finished = finish(lowered)
+			# The name section last, after Wasm.roc's own (Names.roc), by the
+			# compiled program's codes, which the lowering's are one for one.
+			names = match Compile.program(tree) {
+				Ok(compiled) => Names.section(compiled, finished.function_imports.len())
+				Err(Unsupported(_)) => crash "JsToWasm: a program the lowering compiled"
+			}
+			bytes = Wasm.module_bytes(finished).concat(names)
 			echo!(Wasm.hex_text(bytes))
 			Ok({})
 		}
