@@ -38,7 +38,10 @@ its only control: the page has no hidden options or address parameters.
 - `shale canvas/campfire/kava_check.shale` holds `campfire.kava`, the
   core ported to fully typed KavaScript, in kava's checked and strip
   modes, to what `digest.mjs` prints of `campfire.js` under node. What the
-  port ran into is in `FRICTION.md`.
+  port ran into is in `FRICTION.md`. The primitives it shares with the
+  corner kick (vectors, draws, easing, meshes, the clip and the painter's
+  sort) are `kava/lib/scene.kava`, which every check puts after the math
+  and in front of `campfire.kava`.
 - `node canvas/campfire/shots.mjs OUT_DIR 0 12 40` saves stills from
   headless Chromium, through `tools/chromium.mjs`.
 
@@ -123,12 +126,12 @@ hashes by `shale canvas/campfire/raster_kava_check.shale`;
 ## The wasm pages
 
 - **`kava.html` is the whole scene in KavaScript compiled to wasm.** One
-  module, built from `kava/lib/math.kava`, `campfire.kava`, `raster.kava` and
-  `kava_scene.kava`, works out each frame's polygons and fills the pixel
+  module, built from `kava/lib/math.kava`, `kava/lib/scene.kava`,
+  `campfire.kava`, `raster.kava` and `kava_scene.kava`, works out each frame's polygons and fills the pixel
   buffer; the page only blits it. It loads no JavaScript core or raster, so
   nothing on it could draw without wasm, and a line on it names the sources
   and the module's size. A link under that line, "Read the KavaScript",
-  opens the four files read-only (`source_view.js`), each function's cost
+  opens the five files read-only (`source_view.js`), each function's cost
   claim named above the text; it pauses the scene until it is closed. `shale canvas/campfire/kava_page_check.shale`
   builds the module (a few minutes) and holds the page's canvas to
   campfire.js and raster.js.

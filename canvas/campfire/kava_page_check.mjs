@@ -19,8 +19,9 @@
 // 5. It opens kava.html in headless Chromium at 960 by 600, sets the clock
 //    and pauses at a few t, and holds the canvas to the same. Anything the
 //    page throws or prints to its error line fails the run. Its source view
-//    must open on campfire.kava with its cost claims named, pause the
-//    animation, and close again.
+//    must open on campfire.kava, pause the animation, name scene.kava's
+//    cost claims (the painter's sort's) when that file is picked, and close
+//    again.
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -135,9 +136,10 @@ await withBrowser(async (link) => {
 			console.log("page t=" + t + " " + got.w + "x" + got.hh + " fnv1a " + hex(got.h) + ", as raster.js over campfire.js");
 		}
 	}
-	// The source view: the link opens it on campfire.kava, its cost claims
-	// named above the text, the animation paused behind it; its button
-	// closes it and the animation runs again.
+	// The source view: the link opens it on campfire.kava, which makes no
+	// cost claim, the animation paused behind it; scene.kava, picked, names
+	// its claims above the text; its button closes it and the animation
+	// runs again.
 	await evaluate(page, "paused = false;");
 	const source = await evaluate(page, `(() => {
 		document.getElementById("source-link").click();
@@ -145,19 +147,21 @@ await withBrowser(async (link) => {
 		const r = { shown: v.style.display !== "none", paused_open: paused,
 			files: [...v.querySelectorAll(".files button")].map((b) => b.textContent).join(","),
 			on: v.querySelector(".files button.on").textContent,
-			claims: [...v.querySelectorAll(".claims a")].map((a) => a.textContent),
+			claims_open: v.querySelectorAll(".claims a").length,
 			lines: v.querySelectorAll("pre .ln").length };
+		[...v.querySelectorAll(".files button")].find((b) => b.textContent === "scene.kava").click();
+		r.claims = [...v.querySelectorAll(".claims a")].map((a) => a.textContent);
 		v.querySelector("header button").click();
 		r.closed = v.style.display === "none";
 		r.paused_after = paused;
 		return r;
 	})()`);
 	const want_lines = read("campfire.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
-	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,scene.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,scene.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims_open !== 0 || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
 		console.log("FAIL the source view: " + JSON.stringify(source));
 		wrong++;
 	} else {
-		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, its cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
+		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, no cost claims; scene.kava's cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
 	}
 	const error_text = await evaluate(page, "document.getElementById('error').textContent");
 	if (error_text !== "") { console.log("FAIL the page's error line: " + error_text); wrong++; }

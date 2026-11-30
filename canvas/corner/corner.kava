@@ -5,7 +5,10 @@
 // order); canvas/corner/kava_check.shale holds that, in checked and strip
 // modes, to what digest.mjs prints running corner.js under node. Its sin,
 // cos, tan, atan2, exp, pow and log are kava/lib/math.kava's, whose text the
-// check puts in front of this file's until kava has modules.
+// check puts in front of this file's until kava has modules. The
+// primitives it shares with the campfire (vectors, draws, easing, meshes,
+// the clip and the painter's sort) are kava/lib/scene.kava's, put after
+// the math and the font; this file keeps what is its own.
 //
 // Everything inside the canvas is here: `frame(t)`'s polygons, the
 // broadcast's graphics (GOAL, the score bug, the stinger's word, the

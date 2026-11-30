@@ -1,6 +1,6 @@
 // The all-KavaScript page's thin driver (kava.html): each animation frame,
-// the wasm module (kava_scene.kava's: campfire.kava, math.kava and
-// raster.kava compiled together) works out frame(t)'s polygons and fills
+// the wasm module (kava_scene.kava's: campfire.kava, math.kava,
+// scene.kava and raster.kava compiled together) works out frame(t)'s polygons and fills
 // the pixel buffer, and this blits it with putImageData. No JavaScript here
 // draws: without the module the canvas stays empty. Space or a click
 // pauses; the frame time and the measured frame rate show in the corner. A

@@ -1,6 +1,6 @@
 // The all-KavaScript page's thin driver (kava.html): each animation frame,
-// the wasm module (kava_scene.kava's: corner.kava, math.kava and
-// raster.kava compiled together) works out frame(t)'s polygons and fills
+// the wasm module (kava_scene.kava's: corner.kava, math.kava,
+// font.kava, scene.kava and raster.kava compiled together) works out frame(t)'s polygons and fills
 // the 960 by 540 pixel buffer, and this blits it with putImageData. No
 // JavaScript draws on the canvas, and the broadcast's graphics are in the
 // module's picture. Space or a click pauses. A trap's message goes to the console

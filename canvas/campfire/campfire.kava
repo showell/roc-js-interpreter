@@ -6,7 +6,10 @@
 // to what canvas/campfire/digest.mjs prints running campfire.js under node.
 // Its sin, cos, tan, atan2, exp and pow are kava/lib/math.kava's (math_sin
 // and the rest), whose text the check puts in front of this file's until
-// kava has modules; campfire.js runs the same functions from math.js.
+// kava has modules; campfire.js runs the same functions from math.js. The
+// primitives it shares with the corner kick (vectors, draws, easing,
+// meshes, the clip and the painter's sort) are kava/lib/scene.kava's, put
+// after the math; this file keeps what is its own.
 //
 // Where the types made it differ from campfire.js (the friction log is
 // canvas/campfire/FRICTION.md):
