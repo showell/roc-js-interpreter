@@ -766,6 +766,21 @@ items_setup = |program, { versions, limits, proved }| {
 					},
 			),
 	)
+	# Each code's kept shapes, its loops' hoisted facts, its loops' heads
+	# and its reads again are the same in every walk of every pass, so they
+	# are planned once.
+	frames = program.codes.map_with_index(
+		|code, index|
+			frame_plans_of(
+				code,
+				{
+					trying,
+					field_slots,
+					versions: versions.get(index) ?? LoweringBasics.plain_versions,
+					skipped: skipped_places(statics, code),
+				},
+			),
+	)
 	# Each code's context, all but the passes' kinds and the rule, which
 	# each pass puts in (`items_passes`): its cells, captured numbers, held
 	# and declared functions, owned appends and the rest are the same in
@@ -796,20 +811,11 @@ items_setup = |program, { versions, limits, proved }| {
 			typed_parameters: typed_by_code.get(index) ?? [],
 			proved_kinds: proved.kinds,
 			takes: proved.takes,
+			repeats: match frames.get(index) {
+				Ok(framed) => framed.repeats
+				Err(_) => Dict.empty()
+			},
 		},
-	)
-	# Each code's kept shapes, its loops' hoisted facts and its loops' heads
-	# are the same in every walk of every pass, so they are planned once.
-	frames = program.codes.map_with_index(
-		|code, index|
-			frame_plans_of(
-				code,
-				{
-					trying,
-					field_slots,
-					versions: versions.get(index) ?? LoweringBasics.plain_versions,
-				},
-			),
 	)
 	# The codes whose function values each code's walk may hold without the
 	# passes' kinds (`reads_unchanged`): its own, those it makes, holds or
@@ -2046,18 +2052,22 @@ FramePlans : {
 	shaped : ShapeGuards.ShapePlan,
 	planned : { plans : List(LoopInvariants.LoopPlan), frame_size : U64 },
 	looped_to : List(U64),
+	repeats : Dict(U64, [Save(U64), Reuse(U64)]),
 }
 
-## A code's `FramePlans`: none of shapes or loops' facts in a program with
-## a `try`, whose handler may land inside a loop. The loops' facts leave out
-## the generic copies of versioned loops (`generic_places`).
+## A code's `FramePlans`: none of shapes, loops' facts or reads again in a
+## program with a `try`, whose handler may land inside a loop or a run. The
+## loops' facts leave out the generic copies of versioned loops
+## (`generic_places`); the reads again (`FieldSlots.repeat_reads`) take
+## their slots past the loops'.
 frame_plans_of : Bytecode.Code,
 {
 	trying : Bool,
 	field_slots : Dict(Str, List(U64)),
 	versions : LoweringBasics.Versions,
+	skipped : List(U64),
 } -> FramePlans
-frame_plans_of = |original, { trying, field_slots, versions }| {
+frame_plans_of = |original, { trying, field_slots, versions, skipped }| {
 	shaped =
 		if trying {
 			{ shapes: [], written_once_slots: [], frame_size: original.frame_size }
@@ -2077,7 +2087,21 @@ frame_plans_of = |original, { trying, field_slots, versions }| {
 				},
 			)
 		}
-	{ shaped, planned, looped_to: loop_targets(original) }
+	repeated =
+		if trying {
+			{ reads: Dict.empty(), frame_size: planned.frame_size }
+		} else {
+			FieldSlots.repeat_reads(
+				original,
+				{ base: planned.frame_size, skipped, landings: generic_places(versions) },
+			)
+		}
+	{
+		shaped,
+		planned: { ..planned, frame_size: repeated.frame_size },
+		looped_to: loop_targets(original),
+		repeats: repeated.reads,
+	}
 }
 
 ## What a walk holds as it goes, taken at each loop's head before the
@@ -2151,7 +2175,7 @@ code_walk = |
 		marks,
 	},
 | {
-	{ shaped, planned, looped_to } = frames
+	{ shaped, planned, looped_to, repeats: _ } = frames
 	original = context.program.codes.get(context.index) ?? crash "Lowering.code_walk: a code"
 	function_kept = ShapeGuards.kept_of(shaped)
 	code = { ..original, frame_size: planned.frame_size }
@@ -5023,13 +5047,26 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										slow_items: called,
 									},
 								)
-								if key == "size" and kind == Value {
-									BuiltinLowering.collection_size_items(
-										site,
-										{ place: top_place(0), slow_items: read },
-									)
-								} else {
-									read
+								first =
+									if key == "size" and kind == Value {
+										BuiltinLowering.collection_size_items(
+											site,
+											{ place: top_place(0), slow_items: read },
+										)
+									} else {
+										read
+									}
+								# A read again in a straight run (FieldSlots' header).
+								match site.context.repeats.get(site.at) {
+									Ok(Save(kept)) => first.concat([
+										Emit.load(Rax, top_place(0)),
+										Emit.store(LoweringBasics.slot_place(kept), Rax),
+									])
+									Ok(Reuse(kept)) => [
+										Emit.load(Rax, LoweringBasics.slot_place(kept)),
+										Emit.store(top_place(0), Rax),
+									]
+									Err(_) => first
 								}
 							},
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), given),

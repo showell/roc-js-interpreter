@@ -26,6 +26,23 @@
 ## that moves the entries up moves the key with its value, so a hit_items is
 ## always the object's own property, which JavaScript reads before any
 ## class's method.
+##
+## **A read again** (`repeat_reads`). A function's straight run reading
+## `o.k` twice, `o` a slot, gives the second read the first's value, kept in
+## a slot of the frame past its own, with no test at all: 2 instructions
+## where the test above is 13 or more. The run is held to instructions that
+## write no property of any object, run no code of the program and don't
+## jump (`keeps_values`), with no jump's target inside it, and the slot not
+## written in it; the subset has no getters (a property's read is a value in
+## the entries or the runtime's look-up, both reading only), no `delete`
+## and no proxies, so nothing else can change what `o.k` reads. A versioned
+## loop's side exits land in its generic copy where no bytecode jump says
+## so, so each place one may land at (`landings`) ends a run as a jump's
+## target does. The kept value is in
+## the frame, which the collector reads (conservative, never moving), so an
+## object it holds stays alive and in place. A read again whose receiver
+## takes another way than the field's (a builtin's static, a `length`) is
+## lowered as a first read, and so is its first, since both see one kind.
 import js.Bytecode
 import js.Compile
 import js.Parser
@@ -35,6 +52,8 @@ import Emit
 import KnownFunctions
 import LoweringBasics
 import RuntimeBuilders
+import ShapeGuards
+import Versioning
 import X86
 
 FieldSlots :: [].{
@@ -188,7 +207,121 @@ FieldSlots :: [].{
 	## at every read and write of it.
 	most_guesses : U64
 	most_guesses = 3
+
+	## The reads of a code read again (the header's "A read again"): by each
+	## `GetProperty`'s place, `Save(slot)` for a first read whose value is
+	## kept in that slot past `base`, `Reuse(slot)` for a later one that takes
+	## it from there; and the frame's size with those slots.
+	repeat_reads : Bytecode.Code,
+	{
+		base : U64,
+		skipped : List(U64),
+		landings : List(U64),
+	} -> { reads : Dict(U64, [Save(U64), Reuse(U64)]), frame_size : U64 }
+	repeat_reads = |code, { base, skipped, landings }| {
+		jumped_to = code.ops
+			.map_with_index(|instruction, at| Versioning.target_of(instruction, at))
+			.keep_oks(|target| target)
+			.concat(landings)
+		var $seen = []
+		var $reads = Dict.empty()
+		var $next = base
+		for at in 0..<code.ops.len() {
+			if jumped_to.contains(at) {
+				$seen = []
+			}
+			instruction = code.ops.get(at) ?? crash "FieldSlots.repeat_reads: an instruction"
+			read_at = at + 1
+			match (instruction, code.ops.get(read_at)) {
+				(LoadLocal(slot), Ok(GetProperty(key, _))) if key != "length" and !jumped_to.contains(read_at) and !skipped.contains(read_at) =>
+					match $seen.find_first(|seen| seen.slot == slot and seen.key == key) {
+						Ok(first) => {
+							temp = match $reads.get(first.at) {
+								Ok(Save(held)) => held
+								_ => {
+									made = $next
+									$next = $next + 1
+									$reads = $reads.insert(first.at, Save(made))
+									made
+								}
+							}
+							$reads = $reads.insert(read_at, Reuse(temp))
+						}
+						Err(_) => {
+							$seen = $seen.append({ slot, key, at: read_at })
+						}
+					}
+				_ => {}
+			}
+			$seen =
+				if keeps_values(instruction) {
+					match ShapeGuards.plain_write(instruction) {
+						Ok(written) => $seen.drop_if(|seen| seen.slot == written)
+						Err(NoWrite) => $seen
+					}
+				} else {
+					[]
+				}
+		}
+		{ reads: $reads, frame_size: $next }
+	}
 }
+
+## Whether an instruction writes no property of any object, runs no code of
+## the program and doesn't jump: a read again past it reads what the first
+## read did (the header's "A read again"). `SetField` writes the literal
+## being made, which no slot holds yet; a slot's plain write is the caller's.
+keeps_values : Bytecode.Op -> Bool
+keeps_values = |instruction|
+	match instruction {
+		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => True
+		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => True
+		LoadLocal(_) | StoreLocal(_) | SetLocal(_) | LoadBoxed(_) | PeekBoxed(_) | LoadBuiltin(_) => True
+		Unary(_, _) | Binary(_, _) | InstanceOf(_) => True
+		MakeArray(_) | NewObject | SetField(_) | GetProperty(_, _) | GetIndex(_) => True
+		_ => False
+	}
+
+## The reads `repeat_reads` keeps and reuses in a program's codes, each as
+## `(key, Save or Reuse)` in the code's order, for the expects.
+repeats_of : List(Str) -> List((Str, [Save, Reuse]))
+repeats_of = |source_lines| {
+	src = Str.join_with(source_lines, "\n")
+	tree = Parser.program_of(src, Core) ?? crash "FieldSlots.repeats_of: a program"
+	program = match Compile.program(tree) {
+		Ok(compiled) => compiled
+		Err(_) => crash "FieldSlots.repeats_of: a program that compiles"
+	}
+	program.codes.join_map(
+		|code| {
+			found = FieldSlots.repeat_reads(code, { base: code.frame_size, skipped: [], landings: [] }).reads
+			code.ops.map_with_index(|instruction, at| (instruction, at)).join_map(
+				|(instruction, at)|
+					match (instruction, found.get(at)) {
+						(GetProperty(key, _), Ok(Save(_))) => [(key, Save)]
+						(GetProperty(key, _), Ok(Reuse(_))) => [(key, Reuse)]
+						_ => []
+					},
+			)
+		},
+	)
+}
+
+# A field read twice of one parameter, with only arithmetic and a literal
+# between, is kept at its first read and reused at its second.
+expect repeats_of([
+	"function f(a, b) { return { x: a.y * b.z - a.z * b.y, y: a.z * b.x }; }",
+	"console.log(f({ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }));",
+]) == [("z", Save), ("z", Reuse)]
+
+# A call or a property's write between the two reads ends the run, and so
+# does a write of the slot.
+expect repeats_of([
+	"function g(o) { o.x = 2; }",
+	"function f(a) { const s = a.x; g(a); const t = a.x; a.x = 3; const u = a.x;",
+	"  a = { x: 4 }; return s + t + u + a.x; }",
+	"console.log(f({ x: 1 }));",
+]) == []
 
 ## The keys an object literal whose `NewObject` is just before `from`
 ## writes, in order, each once: up to the first literal, spread or instance
