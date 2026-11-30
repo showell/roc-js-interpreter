@@ -290,62 +290,82 @@ const MESH_CONE: Face[] = mesh_faces(mesh_cylinder(8, 0));
 
 // ── Painting: a face to a screen polygon ──
 
-// One step of the near clip, the edge from `a` to `b`, into `out`.
-function clip_edge(a: V3, b: V3, out: V3[]): void {
-	if (a.z >= NEAR) out.push(vec3(a.x, a.y, a.z));
-	if ((a.z >= NEAR) !== (b.z >= NEAR)) {
-		const s: number = (NEAR - a.z) / (b.z - a.z);
-		out.push(vec3(a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, NEAR));
-	}
-}
-
-// Clips a polygon in the camera's frame to z >= NEAR (Sutherland-Hodgman
-// against one plane). The edges (i, i + 1 mod n) in order: a `for...of`
-// keeps the previous point, and the last edge closes on the first.
-function clip_near(view: V3[]): V3[] {
-	const out: V3[] = [];
-	let first: V3 = NO_NUDGE;
-	let prev: V3 = NO_NUDGE;
-	let started: boolean = false;
-	for (const v of view) {
-		const here: V3 = vec3(v.x, v.y, v.z);
-		if (started) clip_edge(prev, here, out);
-		else first = here;
-		started = true;
-		prev = here;
-	}
-	if (started) clip_edge(prev, first, out);
+// emit_polygon's scratch: a polygon's points in the camera's frame, then
+// clipped, one coordinate a list, written by index each call. They are made
+// once, by the program's own run, below the heap's mark a page resets each
+// frame to (wasm/README.md), so a frame makes no records and no lists for
+// them. A polygon has at most CLIP_MOST points; the clip against one plane
+// keeps at most two for each. An index past them traps in wasm.
+const CLIP_MOST: i64 = 64;
+function scratch(n: i64): number[] {
+	const out: number[] = [];
+	for (let i: i64 = 0; i < n; i++) out.push(0);
 	return out;
+}
+const VIEW_X: number[] = scratch(CLIP_MOST);
+const VIEW_Y: number[] = scratch(CLIP_MOST);
+const VIEW_Z: number[] = scratch(CLIP_MOST);
+const CLIP_X: number[] = scratch(2 * CLIP_MOST);
+const CLIP_Y: number[] = scratch(2 * CLIP_MOST);
+const CLIP_Z: number[] = scratch(2 * CLIP_MOST);
+
+// Clips the `count` points in VIEW_ to z >= NEAR (Sutherland-Hodgman
+// against one plane) into CLIP_, giving how many it wrote. The edges
+// (i, i + 1 mod count) in order, the last closing on the first.
+function clip_near(count: i64): i64 {
+	let m: i64 = 0;
+	for (let i: i64 = 0; i < count; i++) {
+		const j: i64 = i + 1 < count ? i + 1 : 0;
+		const az: number = VIEW_Z[i];
+		const bz: number = VIEW_Z[j];
+		if (az >= NEAR) {
+			CLIP_X[m] = VIEW_X[i];
+			CLIP_Y[m] = VIEW_Y[i];
+			CLIP_Z[m] = az;
+			m++;
+		}
+		if ((az >= NEAR) !== (bz >= NEAR)) {
+			const s: number = (NEAR - az) / (bz - az);
+			CLIP_X[m] = VIEW_X[i] + (VIEW_X[j] - VIEW_X[i]) * s;
+			CLIP_Y[m] = VIEW_Y[i] + (VIEW_Y[j] - VIEW_Y[i]) * s;
+			CLIP_Z[m] = NEAR;
+			m++;
+		}
+	}
+	return m;
 }
 
 // A polygon of world points, painted `colour` (linear), into `out`;
 // dropped when it lies behind the eye or off the screen.
 function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
-	const view: V3[] = [];
 	let depth: number = 0;
 	const n: number = toNumber(world.length);
 	const r: V3 = cam.right;
 	const u: V3 = cam.up;
 	const f: V3 = cam.forward;
 	const e: V3 = cam.eye;
+	let count: i64 = 0;
 	for (const w of world) {
 		const dx: number = w.x - e.x;
 		const dy: number = w.y - e.y;
 		const dz: number = w.z - e.z;
 		const vz: number = dx * f.x + dy * f.y + dz * f.z;
-		view.push(vec3(dx * r.x + dy * r.y + dz * r.z, dx * u.x + dy * u.y + dz * u.z, vz));
+		VIEW_X[count] = dx * r.x + dy * r.y + dz * r.z;
+		VIEW_Y[count] = dx * u.x + dy * u.y + dz * u.z;
+		VIEW_Z[count] = vz;
+		count++;
 		depth += vz;
 	}
-	const clipped: V3[] = clip_near(view);
-	if (clipped.length < 3) return;
+	const clipped: i64 = clip_near(count);
+	if (clipped < 3) return;
 	const pts: number[] = [];
 	let off_left: boolean = true;
 	let off_right: boolean = true;
 	let off_top: boolean = true;
 	let off_bottom: boolean = true;
-	for (const c of clipped) {
-		const sx: number = cam.width / 2 + c.x * cam.focal / c.z;
-		const sy: number = cam.height / 2 - c.y * cam.focal / c.z;
+	for (let c: i64 = 0; c < clipped; c++) {
+		const sx: number = cam.width / 2 + CLIP_X[c] * cam.focal / CLIP_Z[c];
+		const sy: number = cam.height / 2 - CLIP_Y[c] * cam.focal / CLIP_Z[c];
 		pts.push(sx, sy);
 		if (sx >= 0) off_left = false;
 		if (sx <= cam.width) off_right = false;

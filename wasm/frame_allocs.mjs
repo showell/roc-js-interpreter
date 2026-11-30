@@ -49,11 +49,16 @@ Object.defineProperty(Array.prototype, "__push", {
 	},
 });
 
-const frame = new Function(lines.join("\n") + "\nreturn frame;")();
+const { frame, scratch_lengths } = new Function(lines.join("\n") + "\nreturn { frame, scratch_lengths: () => [VIEW_X.length, CLIP_X.length] };")();
 frame(T);
 counting = true;
 const polys = frame(T);
 counting = false;
+
+// node grows a list written past its end, where wasm traps: the scratch
+// lists must be the lengths scene.kava made them.
+const [view_length, clip_length] = scratch_lengths();
+if (view_length !== 64 || clip_length !== 128) throw new Error("emit_polygon's scratch grew to " + view_length + " and " + clip_length);
 
 const total = (m) => Object.values(m).reduce((a, b) => a + b, 0);
 const names = new Set([...Object.keys(records), ...Object.keys(arrays), ...Object.keys(pushes)]);
