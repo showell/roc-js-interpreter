@@ -241,14 +241,6 @@ KavaCostCheck :: [].{
 		Drafted(_, _) => Err(Drafted)
 	}
 
-	## A class's degree as a caller takes it, a drafted one's by the power of
-	## n that bounds it.
-	bound_of : KavaState.CostClass -> KavaCostCheck.Degree
-	bound_of = |class| match KavaCostCheck.claimed_degree(class) {
-		Ok(degree) => degree
-		Err(Drafted) => { power: 3, logs: 0 }
-	}
-
 	## The cheapest class the check enforces that holds a degree, or none
 	## past quadratic.
 	class_holding : KavaCostCheck.Degree -> Try(KavaCostCheck.Degree, [PastQuadratic])
@@ -781,19 +773,19 @@ KavaCostCheck :: [].{
 		kind = |at| KavaState.token_at(reader, at).kind
 		text = |first, past| KavaState.one_line(reader, { first: first, past: past })
 		close = body.first.minus_saturated(1)
-		(lo, hi) = match (kind(keyword + 2), kind(keyword + 4)) {
-			(Name(low), Name(high)) => (low, high)
+		(low, high) = match (kind(keyword + 2), kind(keyword + 4)) {
+			(Name(lower_name), Name(upper_name)) => (lower_name, upper_name)
 			_ => return False
 		}
 		is_while = kind(keyword) == Name("while") and kind(keyword + 1) == Punct("(")
 		heads = is_while and kind(keyword + 3) == Punct("<")
-		if !heads or close != keyword + 5 or kind(close) != Punct(")") or lo == hi {
+		if !heads or close != keyword + 5 or kind(close) != Punct(")") or low == high {
 			return False
 		}
-		is_lo_integer = KavaCostCheck.is_integer_let(reader, { name: lo, before: keyword })
-		is_hi_integer = KavaCostCheck.is_integer_let(reader, { name: hi, before: keyword })
+		is_low_integer = KavaCostCheck.is_integer_let(reader, { name: low, before: keyword })
+		is_high_integer = KavaCostCheck.is_integer_let(reader, { name: high, before: keyword })
 		braced = kind(body.first) == Punct("{") and kind(body.past - 1) == Punct("}")
-		if !is_lo_integer or !is_hi_integer or !braced {
+		if !is_low_integer or !is_high_integer or !braced {
 			return False
 		}
 		inner_past = body.past - 1
@@ -819,15 +811,18 @@ KavaCostCheck :: [].{
 			}
 		}
 		midpoint = text(equals + 1, $semicolon)
-		floored = midpoint == "Math.floor((${lo} + ${hi}) / 2)"
-		lower = floored or midpoint == "divTrunc(${lo} + ${hi}, 2)"
-		upper = ["divTrunc(${lo} + ${hi} + 1, 2)", "Math.floor((${lo} + ${hi} + 1) / 2)"].contains(midpoint)
+		floored = midpoint == "Math.floor((${low} + ${high}) / 2)"
+		lower = floored or midpoint == "divTrunc(${low} + ${high}, 2)"
+		upper = [
+			"divTrunc(${low} + ${high} + 1, 2)",
+			"Math.floor((${low} + ${high} + 1) / 2)",
+		].contains(midpoint)
 		allowed = if lower and floored {
-			["${lo} = ${mid} + 1", "${hi} = ${mid} - 1", "${hi} = ${mid}"]
+			["${low} = ${mid} + 1", "${high} = ${mid} - 1", "${high} = ${mid}"]
 		} else if lower {
-			["${lo} = ${mid} + 1", "${hi} = ${mid} - 1"]
+			["${low} = ${mid} + 1", "${high} = ${mid} - 1"]
 		} else if upper {
-			["${lo} = ${mid}", "${lo} = ${mid} + 1", "${hi} = ${mid} - 1"]
+			["${low} = ${mid}", "${low} = ${mid} + 1", "${high} = ${mid} - 1"]
 		} else {
 			return False
 		}
@@ -836,7 +831,7 @@ KavaCostCheck :: [].{
 		if kind(at_if) != Name("if") or kind(at_if + 1) != Punct("(") {
 			return False
 		}
-		cond_past = KavaState.past_closing(reader, at_if + 1)
+		condition_past = KavaState.past_closing(reader, at_if + 1)
 		update = |first| {
 			opened = kind(first) == Punct("{")
 			start = if opened {
@@ -865,7 +860,7 @@ KavaCostCheck :: [].{
 				Ok({ past: past, name: named })
 			}
 		}
-		then_part = match update(cond_past) {
+		then_part = match update(condition_past) {
 			Ok(found) => found
 			Err(_) => return False
 		}
@@ -877,14 +872,16 @@ KavaCostCheck :: [].{
 			Err(_) => return False
 		}
 		names = [then_part.name, else_part.name]
-		if else_part.past != inner_past or !names.contains(lo) or !names.contains(hi) {
+		if else_part.past != inner_past or !names.contains(low) or !names.contains(high) {
 			return False
 		}
-		# `lo`, `hi` and `mid` written only there: twice in all, by A and B.
+		# `low`, `high` and `mid` written only there: twice in all, by A and B.
 		body_span = { first: body.first, past: body.past }
 		is_write = |met| met.role == Assigned or met.role == Updated
-		is_ours = |met| met.name == lo or met.name == hi or met.name == mid
-		writes = KavaCostCheck.uses_in(judging.index, body_span).keep_if(|met| is_ours(met) and is_write(met))
+		is_ours = |met| met.name == low or met.name == high or met.name == mid
+		writes = KavaCostCheck.uses_in(judging.index, body_span).keep_if(
+			|met| is_ours(met) and is_write(met),
+		)
 		writes.len() == 2
 	}
 
@@ -1284,7 +1281,11 @@ KavaCostCheck :: [].{
 
 	summary_degree : KavaCostCheck.Summary -> KavaCostCheck.Degree
 	summary_degree = |summary| match summary {
-		Claimed(class) => KavaCostCheck.bound_of(class)
+		# A drafted class (`cubic`) is taken as n^3, the power that bounds it.
+		Claimed(class) => match KavaCostCheck.claimed_degree(class) {
+			Ok(degree) => degree
+			Err(Drafted) => { power: 3, logs: 0 }
+		}
 		Inferred(degree, _) => degree
 		Recursive(_) => KavaCostCheck.constant
 		Unknown(_) => KavaCostCheck.constant
@@ -1541,7 +1542,9 @@ KavaCostCheck :: [].{
 			_ => False
 		}
 		where_from = if is_loop and is_logarithmic {
-			"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`, or halve a gap in it as a binary search does, in a shape LANGUAGE.md 2.11 names"
+			literal = "bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
+			halved = "halve a gap in it as a binary search does"
+			"${literal}, or ${halved}, in a shape LANGUAGE.md 2.11 names"
 		} else if is_loop {
 			"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
 		} else if found.enclosing_loops.is_empty() {
