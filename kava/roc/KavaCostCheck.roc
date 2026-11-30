@@ -1305,6 +1305,8 @@ KavaCostCheck :: [].{
 		reader = judging.reader
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
+		# The dearest point's cost, the class the body is proved to run in.
+		var $proved = KavaCostCheck.constant
 		for point in KavaCostCheck.points(judging, judged.span) {
 			enclosing_loops = repeats
 				.keep_if(|repeat| !KavaCostCheck.is_free(repeat.trips))
@@ -1390,7 +1392,8 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			if KavaCostCheck.is_past(KavaCostCheck.plus(trips, point.degree), judged.degree) {
+			cost = KavaCostCheck.plus(trips, point.degree)
+			if KavaCostCheck.is_past(cost, judged.degree) {
 				return faulted(
 					KavaCostCheck.excess_text(
 						judging,
@@ -1402,6 +1405,41 @@ KavaCostCheck :: [].{
 					),
 				)
 			}
+			if KavaCostCheck.is_past(cost, $proved) {
+				$proved = cost
+			}
+		}
+		# A claim is exact: one looser than the cheapest class that holds the
+		# proved cost is refused at the claim, naming that class.
+		tight = KavaCostCheck.class_holding($proved) ?? judged.degree
+		if KavaCostCheck.is_past(judged.degree, tight) {
+			claim = judged.costed.claim
+			named = if judged.costed.name == "" {
+				"the function"
+			} else {
+				"`${judged.costed.name}`"
+			}
+			declared = KavaCostCheck.class_text(claim.class)
+			# A looser claim is never `constant`, so it has a size.
+			size = match claim.class {
+				Logarithmic(sized) => sized
+				Linear(sized) => sized
+				Linearithmic(sized) => sized
+				Quadratic(sized) => sized
+				Drafted(_, sized) => sized
+				Constant => "size"
+			}
+			word = KavaCostCheck.degree_word(tight)
+			(proved, fix) = if tight == KavaCostCheck.constant {
+				("constant time", "cost constant")
+			} else {
+				("${word}(${size})", "cost ${word}(${size})")
+			}
+			return Err({
+				why: "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}: claim `${fix}`",
+				line: claim.line,
+				column: claim.column,
+			})
 		}
 		Ok({})
 	}

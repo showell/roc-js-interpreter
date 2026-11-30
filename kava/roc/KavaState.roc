@@ -221,9 +221,9 @@ KavaState :: [].{
 
 	## A cost clause, `cost constant`, `cost logarithmic(size)`, `cost
 	## linear(size)`, `cost linearithmic(size)` or `cost quadratic(size)`, and
-	## its line. `Drafted` is a class whose enforcement isn't built (`cubic`), which
-	## KavaRules.enforced_only refuses.
-	Claim : { class : KavaState.CostClass, line : U64 }
+	## its `cost` keyword's line and column. `Drafted` is a class whose
+	## enforcement isn't built (`cubic`), which KavaRules.enforced_only refuses.
+	Claim : { class : KavaState.CostClass, line : U64, column : U64 }
 
 	## A claim's class, with its size's code, the expression the claim is
 	## over, read at the function's entry.
