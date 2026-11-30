@@ -148,6 +148,10 @@ LoweringBasics :: [].{
 		# KavaScript's `take` calls, by their call's place; none for
 		# JavaScript, whose `o.take(...)` is an ordinary method call.
 		takes : List(Ast.Where),
+		# Whether this walk writes code (Lowering's `Emitting`): an analysis
+		# walk runs the state transfers alone, and asks no emitter
+		# (`site_code`).
+		emitting : Bool,
 	}
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
@@ -622,6 +626,17 @@ LoweringBasics :: [].{
 		origins : List(LoweringBasics.StackOrigin),
 		kept : LoweringBasics.Kept,
 	}
+
+	## An emitter's code at a site, asked only by a walk that writes code
+	## (the context's `emitting`); an analysis walk runs the state transfer
+	## beside it alone, and gets none.
+	site_code : LoweringBasics.Site, ({} -> List(Assembly.Statement)) -> List(Assembly.Statement)
+	site_code = |site, items|
+		if site.context.emitting {
+			items({})
+		} else {
+			[]
+		}
 
 	## Where a stack place's value came from: a slot, by `LoadLocal`, or not
 	## known.

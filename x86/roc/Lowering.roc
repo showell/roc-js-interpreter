@@ -847,6 +847,7 @@ items_setup = |program, { versions, limits, proved }| {
 			typed_parameters: typed_by_code.get(index) ?? [],
 			proved_kinds: proved.kinds,
 			takes: proved.takes,
+			emitting: False,
 		},
 	)
 	# Each code's kept shapes, its loops' hoisted facts and its loops' heads
@@ -2357,7 +2358,7 @@ code_walk : LoweringBasics.Context,
 	[Refused(Str)],
 )
 code_walk = |
-	context,
+	given,
 	{
 		frames,
 		setup,
@@ -2372,6 +2373,7 @@ code_walk = |
 		Analysing(_) => False
 		Emitting(_) => True
 	}
+	context = { ..given, emitting: emit }
 	{
 		shaped,
 		planned: _,
@@ -2504,9 +2506,9 @@ code_walk = |
 				# brings a value is made a value first.
 				made = values_met(context, { state, waiting })
 				if emit {
-					$body = $body.concat(values_made_items(made.made))
+					$body = $body.concat(values_made_items(made.values))
 				}
-				$escaped = $escaped.concat(made.made.map(|value| value.code))
+				$escaped = $escaped.concat(made.values.map(|value| value.code))
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
 					return Ok({
@@ -2684,8 +2686,8 @@ code_walk = |
 				valued =
 					if skipped.contains(at) or $fused_at.contains(at) {
 						{
-							made: [],
-							before: [],
+							values: [],
+							before: { test: Untested, state },
 							state,
 							converted: [],
 							exit: NoExit,
@@ -2698,24 +2700,27 @@ code_walk = |
 								site,
 								{ instruction, state: made.state, fast: info },
 							)
-							Err(_) => { statements: [], state: made.state, exit: NoExit }
+							Err(_) => { test: Untested, state: made.state }
 						}
 						{
-							made: made.made,
-							before: before.statements,
+							values: made.values,
+							before,
 							state: before.state,
 							converted: converted.converted,
-							exit: before.exit,
+							exit: match before.test {
+								Tested({ top: _, tagged: _, exit }) => Exits(exit)
+								Untested => NoExit
+							},
 						}
 					}
-				$escaped = $escaped.concat(valued.made.map(|value| value.code))
+				$escaped = $escaped.concat(valued.values.map(|value| value.code))
 				$states = $states.insert(at, valued.state)
 				# Whether code runs before the instruction's own that changes
 				# what it is lowered from: a function made a value, or a fast
 				# copy's test of a store (`rewrites`); or an `Integer` made a
 				# double besides (`converts`).
 				rewrites =
-					!valued.made.is_empty()
+					!valued.values.is_empty()
 						or (
 							match valued.exit {
 								Exits(_) => True
@@ -2849,9 +2854,10 @@ code_walk = |
 						}
 					}
 				# The kept shapes after an instruction that may change one, before a
-				# fast copy's tests after it (whose exits take this way too).
+				# fast copy's tests after it (whose exits take this way too): code
+				# alone, so only the walk that writes it asks.
 				lowered_here = match lowered_base.falls {
-					Falls(next) if !shaped.shapes.is_empty() => {
+					Falls(next) if emit and !shaped.shapes.is_empty() => {
 						after = shapes_after_items(
 							site,
 							{
@@ -2889,8 +2895,21 @@ code_walk = |
 				if emit {
 					$body = $body.concat(integers_converted_items(valued.converted))
 					$body = $body
-						.concat(values_made_items(valued.made))
-						.concat(valued.before)
+						.concat(values_made_items(valued.values))
+						.concat(
+							# A fast copy's test of a store (`fast_before`).
+							match valued.before.test {
+								Tested({ top, tagged, exit }) =>
+									flip_items(site, exit.label).concat(
+										int32_array_tested_items({
+											from: top,
+											tagged,
+											failed: exit.label,
+										}),
+									)
+								Untested => []
+							},
+						)
 						.concat(lowered.statements)
 				}
 				# What the instruction's jump sends: what falls, less what only the
@@ -3413,13 +3432,13 @@ side_exit_items : LoweringBasics.Site,
 } -> SideExit
 side_exit_items = |site, { state, fast, target, piece }| {
 	label = LoweringBasics.inner_label(site, piece)
-	stacked = integers_met(site.code, { state, kept: [] })
+	stacked = integers_met_state(site.code, { state, kept: [] })
 	copied = exit_copies_items({ state: stacked.state, copies: fast.copies, generic_integers: [] })
 
 	{
 		label,
 		statements: [Mark(label)]
-			.concat(stacked.statements)
+			.concat(integers_converted_items(stacked.converted))
 			.concat(copied.statements)
 			.append(JmpTo(LoweringBasics.place_label(site.context, target))),
 		target,
@@ -3530,11 +3549,7 @@ fast_before : LoweringBasics.Site,
 	instruction : Bytecode.Op,
 	state : LoweringBasics.State,
 	fast : LoweringBasics.Fast,
-} -> {
-	statements : List(Assembly.Statement),
-	state : LoweringBasics.State,
-	exit : [Exits(SideExit), NoExit],
-}
+} -> FastBefore
 fast_before = |site, { instruction, state, fast }| {
 	taken = match int32_items_taken(instruction) {
 		Top(count) => top_arrays_retyped(state, count)
@@ -3568,19 +3583,29 @@ fast_before = |site, { instruction, state, fast }| {
 			)
 			top = LoweringBasics.stack_place(site.code, taken.stack_kinds.len() - 1)
 			{
-				statements: flip_items(site, exit.label).concat(
-					int32_array_tested_items({
-						from: top,
-						tagged: tag,
-						failed: exit.label,
-					}),
-				),
+				test: Tested({ top, tagged: tag, exit }),
 				state: LoweringBasics.with_top(LoweringBasics.without_top(taken, 1), Int32Items),
-				exit: Exits(exit),
 			}
 		}
-		Err(Untested) => { statements: [], state: taken, exit: NoExit }
+		Err(Untested) => { test: Untested, state: taken }
 	}
+}
+
+## The state transfer of `fast_before`: the state after, and the store it
+## tests (`Tested`): the place of the value stored, whether its tag is
+## tested, and the side exit taken when it isn't an Int32 array.
+FastBefore : {
+	test : [
+		Tested(
+			{
+				top : X86.Mem,
+				tagged : Bool,
+				exit : SideExit,
+			},
+		),
+		Untested,
+	],
+	state : LoweringBasics.State,
 }
 
 ## How many of the stack's places on top an instruction takes that may hold
@@ -4185,7 +4210,10 @@ values_made = |site, { instruction, state }| {
 		place = depth - 1 - down
 		match $kinds.get(place) {
 			Ok(Function(made)) => {
-				$made = $made.append({ place: LoweringBasics.stack_place(site.code, place), code: made })
+				$made = $made.append({
+					place: LoweringBasics.stack_place(site.code, place),
+					code: made,
+				})
 				$kinds = $kinds.set(
 					place,
 					Closure(made),
@@ -4194,7 +4222,7 @@ values_made = |site, { instruction, state }| {
 			_ => {}
 		}
 	}
-	{ made: $made, state: { ..state, stack_kinds: $kinds } }
+	{ values: $made, state: { ..state, stack_kinds: $kinds } }
 }
 
 ## The state falling to a place a jump reaches with `waiting`, each place
@@ -4223,15 +4251,15 @@ values_met = |context, { state, waiting }| {
 			_ => {}
 		}
 	}
-	{ made: $made, state: { ..state, stack_kinds: $kinds } }
+	{ values: $made, state: { ..state, stack_kinds: $kinds } }
 }
 
 ## The emitter of `values_made` and `values_met`: each function `made` a
 ## value, its closure record boxed and written in its place.
 values_made_items : List(ValueMade) -> List(Assembly.Statement)
-values_made_items = |made| {
+values_made_items = |values| {
 	var $items = []
-	for { place, code } in made {
+	for { place, code } in values {
 		$items = $items.concat([
 			Emit.address_of(Rax, LoweringBasics.closure_label(code)),
 			Emit.imm(Rcx, Boxing.tag_bits(Boxing.function_tag)),
@@ -4655,19 +4683,8 @@ integer_arguments = |site, { state, count }| {
 }
 
 ## Each `Integer` on the stack made a double, in its place, but those
-## `kept`.
-integers_met : Bytecode.Code,
-{ state : LoweringBasics.State, kept : List(Bool) } -> {
-	statements : List(Assembly.Statement),
-	state : LoweringBasics.State,
-}
-integers_met = |code, { state, kept }| {
-	met = integers_met_state(code, { state, kept })
-	{ statements: integers_converted_items(met.converted), state: met.state }
-}
-
-## The state transfer of `integers_met`: the state after, and the places
-## whose `Integer`s are made doubles, bottom first (`converted`), which
+## `kept`: the state transfer, giving the state after and the places whose
+## `Integer`s are made doubles, bottom first (`converted`), which
 ## `integers_converted_items` writes the code of.
 integers_met_state : Bytecode.Code,
 { state : LoweringBasics.State, kept : List(Bool) } -> {
@@ -4866,10 +4883,7 @@ most_threshold_walks = 8
 ## `values_met`: each function made a value, by its place and code, which
 ## `values_made_items` writes the code of, and the state after. The codes
 ## made are the functions that escape.
-Valued : {
-	made : List(ValueMade),
-	state : LoweringBasics.State,
-}
+Valued : { values : List(ValueMade), state : LoweringBasics.State }
 
 ## A function known by its code made a value in its place on the stack.
 ValueMade : { place : X86.Mem, code : U64 }
@@ -5277,7 +5291,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	match instruction {
 		PushNumber(number) => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.constant_items({ bits: number.to_bits(), to: next_place }),
+				LoweringBasics.site_code(
+					site,
+					|_| LoweringBasics.constant_items({ bits: number.to_bits(), to: next_place }),
+				),
 				LoweringBasics.with_top(state, Number),
 			),
 		)
@@ -5288,28 +5305,37 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.constant_items({ bits, to: next_place }),
+					LoweringBasics.site_code(
+						site,
+						|_| LoweringBasics.constant_items({ bits, to: next_place }),
+					),
 					LoweringBasics.with_top(state, Boolean),
 				),
 			)
 		}
 		PushText(text) => Ok(
 			LoweringBasics.falling(
-				[
-					Emit.address_of(Rax, LoweringBasics.text_label(site, text)),
-					Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
-					Emit.plus(Rax, Rcx),
-					Emit.store(next_place, Rax),
-				],
+				LoweringBasics.site_code(
+					site,
+					|_| [
+						Emit.address_of(Rax, LoweringBasics.text_label(site, text)),
+						Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
+						Emit.plus(Rax, Rcx),
+						Emit.store(next_place, Rax),
+					],
+				),
 				LoweringBasics.with_top(state, String),
 			),
 		)
 		PushNull => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.constant_items({
-					bits: Boxing.null_bits.to_u64_wrap(),
-					to: next_place,
-				}),
+				LoweringBasics.site_code(
+					site,
+					|_| LoweringBasics.constant_items({
+						bits: Boxing.null_bits.to_u64_wrap(),
+						to: next_place,
+					}),
+				),
 				LoweringBasics.with_top(state, Null),
 			),
 		)
@@ -5986,7 +6012,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			kind = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.load_items(site, { state, slot }),
+					LoweringBasics.site_code(
+						site,
+						|_| LoweringBasics.load_items(site, { state, slot }),
+					),
 					LoweringBasics.with_top(state, kind),
 				),
 			)
@@ -5999,10 +6028,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Ok(number) =>
 					return Ok(
 						LoweringBasics.falling(
-							LoweringBasics.constant_items({
-								bits: number.to_bits(),
-								to: next_place,
-							}),
+							LoweringBasics.site_code(
+								site,
+								|_| LoweringBasics.constant_items({
+									bits: number.to_bits(),
+									to: next_place,
+								}),
+							),
 							LoweringBasics.with_top(state, Number),
 						),
 					)
@@ -6010,7 +6042,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					CallLowering.boxed_load_items(site, { state, slot }),
+					LoweringBasics.site_code(
+						site,
+						|_| CallLowering.boxed_load_items(site, { state, slot }),
+					),
 					LoweringBasics.with_top(state, kind),
 				),
 			)
@@ -6019,10 +6054,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		PeekBoxed(slot) if state.slots.get(slot) == Ok(Unready) =>
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.constant_items({
-						bits: Boxing.undefined_bits.to_u64_wrap(),
-						to: next_place,
-					}),
+					LoweringBasics.site_code(
+						site,
+						|_| LoweringBasics.constant_items({
+							bits: Boxing.undefined_bits.to_u64_wrap(),
+							to: next_place,
+						}),
+					),
 					LoweringBasics.with_top(state, Undefined),
 				),
 			)
@@ -6030,20 +6068,34 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			kind = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 			Ok(
 				LoweringBasics.falling(
-					CallLowering.boxed_load_items(site, { state, slot }),
+					LoweringBasics.site_code(
+						site,
+						|_| CallLowering.boxed_load_items(site, { state, slot }),
+					),
 					LoweringBasics.with_top(state, kind),
 				),
 			)
 		}
 		StoreLocal(slot) => {
 			after = LoweringBasics.written_slot(site, { state, slot })?
-			Ok(LoweringBasics.falling(LoweringBasics.store_items(site, { state, slot }), after))
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_code(
+						site,
+						|_| LoweringBasics.store_items(site, { state, slot }),
+					),
+					after,
+				),
+			)
 		}
 		SetLocal(slot) | SetBoxed(slot) => {
 			after = LoweringBasics.written_slot(site, { state, slot })?
 			Ok(
 				LoweringBasics.falling(
-					CallLowering.boxed_store_items(site, { state, slot }),
+					LoweringBasics.site_code(
+						site,
+						|_| CallLowering.boxed_store_items(site, { state, slot }),
+					),
 					LoweringBasics.without_top(after, 1),
 				),
 			)
@@ -6061,7 +6113,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					after = LoweringBasics.written_slot(site, { state, slot })?
 					Ok(
 						LoweringBasics.falling(
-							CallLowering.boxed_store_items(site, { state, slot }),
+							LoweringBasics.site_code(
+								site,
+								|_| CallLowering.boxed_store_items(site, { state, slot }),
+							),
 							after,
 						),
 					)
