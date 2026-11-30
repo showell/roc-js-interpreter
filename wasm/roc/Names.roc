@@ -9,8 +9,9 @@
 ## declaration's, a nested one's or a method's), and the program's own code
 ## `main`; a code no closure names stays unnamed. The runtime's routines,
 ## which follow the codes, are named `runtime.` and their own names
-## (Printing.routine_names), so a profile says which one took the time. The names come from the compiled program (js/roc's Compile),
-## whose codes are the lowered program's one for one: js-x86's analysis
+## (Printing.routine_names), so a profile says which one took the time.
+## The names come from the compiled program (js/roc's Compile), whose codes
+## are the lowered program's one for one: js-x86's analysis
 ## rewrites each code in its place and adds none (x86/roc/Inlining.roc,
 ## Versioning.roc), so a code's index names the same function in both.
 import js.Bytecode
@@ -21,11 +22,11 @@ Names :: [].{
 
 	## The name section of `program`'s codes, each code's function being
 	## `first` (the module's imported functions' count) more than its
-	## index, and of the `runtime` routines after them, in order: the id 0,
-	## its size, `name`, then the subsection 1 of each named function's
-	## index and name. Nothing when no function is named.
-	section : Bytecode.Program, U64, List(Str) -> List(U8)
-	section = |program, first, runtime| {
+	## index, and of the runtime's `routines` after them, by their names in
+	## order: the id 0, its size, `name`, then the subsection 1 of each named
+	## function's index and name. Nothing when no function is named.
+	section : Bytecode.Program, { first : U64, routines : List(Str) } -> List(U8)
+	section = |program, { first, routines }| {
 		unnamed : Dict(U64, Str)
 		unnamed = Dict.empty()
 		var $made = unnamed
@@ -51,9 +52,8 @@ Names :: [].{
 				Err(_) => {}
 			}
 		}
-		routines = first + program.codes.len()
-		var $routine = routines
-		for name in runtime {
+		var $routine = first + program.codes.len()
+		for name in routines {
 			$count = $count + 1
 			$map = append_name(append_unsigned($map, $routine), "runtime.${name}")
 			$routine = $routine + 1
@@ -77,7 +77,7 @@ expect {
 	program = Compile.program(tree) ?? crash "Names: a program that compiles"
 	named = [0x02, 0x02, 0x01, 0x66, 0x03, 0x04, 0x6d, 0x61, 0x69, 0x6e]
 	header = [0x00, 0x11, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x01, 0x0a]
-	Names.section(program, 2, []) == header.concat(named)
+	Names.section(program, { first: 2, routines: [] }) == header.concat(named)
 }
 
 ## A runtime routine after those two codes is function 4, `runtime.` its
@@ -89,7 +89,7 @@ expect {
 	routine = [0x04, 0x09].concat(Str.to_utf8("runtime.r"))
 	named = [0x03, 0x02, 0x01, 0x66, 0x03, 0x04, 0x6d, 0x61, 0x69, 0x6e].concat(routine)
 	header = [0x00, 0x1c, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x01, 0x15]
-	Names.section(program, 2, ["r"]) == header.concat(named)
+	Names.section(program, { first: 2, routines: ["r"] }) == header.concat(named)
 }
 
 ## `value`'s unsigned LEB128 appended to `out`.

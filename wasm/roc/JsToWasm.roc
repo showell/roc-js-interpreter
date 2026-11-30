@@ -133,7 +133,14 @@ write_module! = |given, finish| {
 			# The name section last, after Wasm.roc's own (Names.roc), by the
 			# compiled program's codes, which the lowering's are one for one.
 			names = match Compile.program(tree) {
-				Ok(compiled) => Names.section(compiled, finished.function_imports.len(), Printing.routine_names)
+				Ok(compiled) =>
+					Names.section(
+						compiled,
+						{
+							first: finished.function_imports.len(),
+							routines: Printing.routine_names,
+						},
+					)
 				Err(Unsupported(_)) => crash "JsToWasm: a program the lowering compiled"
 			}
 			bytes = Wasm.module_bytes(finished).concat(names)

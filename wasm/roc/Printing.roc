@@ -536,6 +536,11 @@ expect {
 
 ## Every runtime routine has its name, one for one.
 expect {
-	made = Printing.runtime({ first: 10, area: 8, heap: True, calls: [] })
+	made = Printing.runtime({
+		first: 10,
+		area: 8,
+		heap: True,
+		calls: [],
+	})
 	made.routines.len() == Printing.routine_names.len()
 }
