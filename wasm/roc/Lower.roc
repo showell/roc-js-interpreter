@@ -320,20 +320,23 @@ Context : {
 	code : Bytecode.Code,
 	slots : List(SlotUse),
 	# The places of the declarations' `MakeClosure`s at the code's start.
-	declared : List(U64),
+	declared : Set(U64),
 	is_main : Bool,
 	# The code's index in the program.
 	index : U64,
-	# Each empty array literal's items, as far as they are known.
+	# Each empty array literal's items, as far as they are known, and once
+	# gathered, each site's mark (empty while gathering).
 	hints : List(Hint),
-	# Each string constant's address in memory.
-	constants : List({ text : Str, at : U64 }),
+	hint_marks : Dict(Str, Str),
+	# Each string constant's address in memory, by its text.
+	constants : Dict(Str, U64),
 	routines : U64,
-	top_constants : List(TopConstant),
-	# The program's classes, their instances' shapes, and the address of an
-	# instance's mark.
+	# The top-level constants, by slot.
+	top_constants : Dict(U64, TopConstant),
+	# The program's classes, their instances' shapes by the class's name, and
+	# the address of an instance's mark.
 	classes : List(Classes.Class),
-	instances : List({ name : Str, shape : Str }),
+	instances : Dict(Str, Str),
 	mark_at : U64,
 	# Every code's signature, this one's among them.
 	signatures : List(Signature),
@@ -345,15 +348,15 @@ Context : {
 	# `expressions`), and the plain variables they prove integers, each an
 	# `i64` local.
 	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
-	integer_slots : List(U64),
+	integer_slots : Set(U64),
 	# The places of the code's object literals scalar replaced (`Scalar`).
 	scalar_sites : List(U64),
 	# The traps kava found (KavaProgram.Read's `traps`), by place.
-	traps : List(LoweringBasics.Trap),
+	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
 	# The item reads and stores whose index a test before their loop proved
 	# inside the array (`hoisted_loop`), lowered with no test of their own:
 	# empty but in a loop's tested copy.
-	unchecked : List(Ast.Where),
+	unchecked : Set(Ast.Where),
 }
 
 ## A refusal, at a place.
@@ -496,8 +499,17 @@ program_module = |facts, given| {
 	}
 	routines = imports_count + program.codes.len()
 	heap = !constants.places.is_empty() or makes_blocks(program)
+	# The traps by place, each place's in kava's order, so an instruction's
+	# traps are a lookup, not a scan of every trap (QUADRATIC.md, entry 14).
+	var $by_place = Dict.empty()
+	for trap in traps {
+		# Taken out before it grows (QUADRATIC.md's class B).
+		earlier = $by_place.get(trap.at) ?? []
+		$by_place = $by_place.insert(trap.at, [])
+		$by_place = $by_place.insert(trap.at, earlier.append(trap))
+	}
 	unknown = {
-		constants: constants.places,
+		constants: first_by_key(constants.places, { key: |each| each.text, value: |each| each.at }),
 		routines,
 		heap,
 		top_constants: [],
@@ -507,7 +519,7 @@ program_module = |facts, given| {
 		mark_at,
 		replaceable_sites: facts.replaceable_sites,
 		whole_locals,
-		traps,
+		traps: $by_place,
 		top_scope,
 		slot_uses: [],
 	}
@@ -739,7 +751,8 @@ makes_blocks = |program|
 ## routine's function index, whether the module has a heap, and the
 ## program's top-level constants.
 Shared : {
-	constants : List({ text : Str, at : U64 }),
+	# Each string constant's address, by its text.
+	constants : Dict(Str, U64),
 	routines : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
@@ -756,7 +769,7 @@ Shared : {
 	# (`whole_locals_of`).
 	whole_locals : List(List(U64)),
 	# The traps kava found, by place.
-	traps : List(LoweringBasics.Trap),
+	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
 	# How many slots the program's own scope has (its top-level names).
 	top_scope : U64,
 	# Each code's slots' uses, by its index (`slot_uses_of`), worked out once
@@ -1309,26 +1322,51 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		program,
 		code,
 		slots,
-		declared: declarations(code.ops).map(|each| each.place).concat(class_places),
+		declared: Set.from_list(declarations(code.ops).map(|each| each.place).concat(class_places)),
 		classes: shared.classes,
-		instances,
+		instances: first_by_key(instances, { key: |each| each.name, value: |each| each.shape }),
 		mark_at: shared.mark_at,
 		is_main,
 		index,
 		hints: shared.hints,
+		# Read only once gathered (`array_made`).
+		hint_marks: if gathering {
+			Dict.empty()
+		} else {
+			first_by_key(shared.hints, { key: |each| each.site, value: |each| each.mark })
+		},
 		constants: shared.constants,
 		routines: shared.routines,
-		top_constants: shared.top_constants,
+		top_constants: first_by_key(
+			shared.top_constants,
+			{ key: |each| each.slot, value: |each| each },
+		),
 		signatures,
 		signature,
 		gathering,
 		operations: shared.operations,
-		integer_slots,
+		integer_slots: Set.from_list(integer_slots),
 		scalar_sites: [],
 		traps: shared.traps,
-		unchecked: [],
+		unchecked: Set.empty(),
 	}
 	Ok({ context, parameters })
+}
+
+## A list's items by a key of each, built once (a program's or a code's),
+## so a lookup is no scan of the list at each instruction (QUADRATIC.md,
+## entry 14). The first item of a key wins, as a scan's first match did.
+first_by_key = |items, { key, value }| {
+	var $found = Dict.empty()
+	for each in items {
+		match $found.get(key(each)) {
+			Ok(_) => {}
+			Err(_) => {
+				$found = $found.insert(key(each), value(each))
+			}
+		}
+	}
+	$found
 }
 
 ## The slots of a code an `i64` local holds: those kava's types prove an
@@ -2128,7 +2166,7 @@ body_instructions = |context, { states, items, layout }| {
 	}
 	var $running = False
 	planned = items_hoisted(context, { states, items })
-	fast = { ..context, unchecked: planned.sites }
+	fast = { ..context, unchecked: Set.from_list(planned.sites) }
 	for entry in planned.items {
 		context_here = if entry.fast {
 			fast
@@ -3034,7 +3072,7 @@ plain_read = |context, { low, slot }|
 ## The top-level constant the program's own code keeps in `slot`.
 top_constant : Context, U64 -> TopConstant
 top_constant = |context, slot|
-	context.top_constants.find_first(|each| each.slot == slot)
+	context.top_constants.get(slot)
 		?? crash "Lower.top_constant: a constant's slot is one of top_constants"
 
 ## How a code uses a slot it writes: a top-level constant is a plain
@@ -3664,14 +3702,13 @@ text_bits = |context, text| Strings.boxed_bits(text_address(context, text))
 
 ## A string constant's address.
 text_address : Context, Str -> U64
-text_address = |context, text| {
-	for each in context.constants {
-		if each.text == text {
-			return each.at
-		}
-	}
-	crash "Lower.text_address: every text the program pushes and every key it writes is a constant"
-}
+text_address = |context, text|
+	context.constants.get(text)
+		?? crash "Lower.text_address: every text pushed and every key written is a constant"
+
+## The traps kava found at a place, in kava's order.
+traps_at : Context, Ast.Where -> List(LoweringBasics.Trap)
+traps_at = |context, place| context.traps.get(place) ?? []
 
 ## One instruction at a place that isn't a jump, lowered onto the run, its
 ## `Integer`s as kava's types have them. An operator's operands are each
@@ -3782,7 +3819,7 @@ trap_of = |context, instruction| {
 		UpdateLocal({ step, .. }) => step.at
 		_ => return Err(NoTrap)
 	}
-	match context.traps.find_first(|each| each.at == place) {
+	match traps_at(context, place).first() {
 		Ok(found) if [Arithmetic, Kept, Remainder].contains(found.kind) => Ok(found)
 		_ => Err(NoTrap)
 	}
@@ -3827,7 +3864,7 @@ item_guarded = |context, { low, instruction }| {
 	if context.unchecked.contains(place) {
 		return low
 	}
-	found = match context.traps.find_first(|each| each.at == place and each.kind == Indexed) {
+	found = match traps_at(context, place).find_first(|each| each.kind == Indexed) {
 		Ok(trap) => trap
 		Err(_) => return low
 	}
@@ -4394,9 +4431,7 @@ conversion_called = |context, { low, name, count, at }| {
 	}
 	value = low.frame
 	divisor = low.frame + 1
-	found = context.traps.find_first(
-		|each| each.at == at and (each.kind == Converted or each.kind == Divided),
-	)
+	found = traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided)
 	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
 	outside = |scalar| {
 		(lowest, highest) = whole_range(scalar)
@@ -4560,8 +4595,8 @@ instance_made = |context, low| {
 		Ok({ kind: ClassTable(found), .. }) => found
 		_ => return Err("an instance made from a value that isn't a class's table")
 	}
-	shape = match context.instances.find_first(|each| each.name == name) {
-		Ok(found) => found.shape
+	shape = match context.instances.get(name) {
+		Ok(found) => found
 		Err(_) => crash "Lower.instance_made: every class has its instances' shape"
 	}
 	taken = operands(low, 1)
@@ -4621,8 +4656,8 @@ array_made = |context, { low, count, at }| {
 			if context.gathering {
 				site
 			} else {
-				match context.hints.find_first(|each| each.site == site) {
-					Ok(hint) => hint.mark
+				match context.hint_marks.get(site) {
+					Ok(hinted) => hinted
 					Err(_) => Arrays.numbers_mark
 				}
 			}
@@ -4725,7 +4760,7 @@ item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
 item_read = |context, { low, at }| {
 	taken = operands(low, 2)
 	guarded = context.unchecked.contains(at)
-		or context.traps.any(|each| each.at == at and each.kind == Indexed)
+		or traps_at(context, at).any(|each| each.kind == Indexed)
 	match taken.kinds {
 		[Array(items), Number] => {
 			kind = item_kind(context, items)?
