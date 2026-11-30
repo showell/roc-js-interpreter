@@ -2087,11 +2087,17 @@ KavaOwnership :: [].{
 					KavaOwnership.name_assigned({ name, slot, at }, read)
 				}
 				ToMember(object, _) => {
-					KavaOwnership.change_met({ object, change: "this update", at: updated_at }, flow)?
+					KavaOwnership.change_met(
+						{ object, change: "this update", at: updated_at },
+						flow,
+					)?
 					KavaOwnership.expression({ code: object, handling: Lent, flow })
 				}
 				ToIndex(object, key) => {
-					KavaOwnership.change_met({ object, change: "this update", at: updated_at }, flow)?
+					KavaOwnership.change_met(
+						{ object, change: "this update", at: updated_at },
+						flow,
+					)?
 					KavaOwnership.operands({
 						code: (object, key),
 						handlings: (Lent, Lent),
@@ -2662,7 +2668,8 @@ KavaOwnership :: [].{
 				if is_lent_container {
 					item = "`${name}` is an item lent by `${container}`, which is lent"
 					lend = "lend `${container}` for change instead (`inout ${container}`)"
-					Err(KavaOwnership.fault_at(place, "${item}, and ${change} would change it: ${lend}"))
+					why = "${item}, and ${change} would change it: ${lend}"
+					Err(KavaOwnership.fault_at(place, why))
 				} else {
 					Ok({})
 				}
