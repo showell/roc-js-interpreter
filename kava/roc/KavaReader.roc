@@ -794,7 +794,8 @@ KavaReader :: [].{
 	is_held_opener : KavaState.State, Str -> Bool
 	is_held_opener = |reader, word| {
 		next = KavaState.next_token(reader).kind
-		is_literal = (next == Punct("[") or next == Punct("{")) and KavaState.is_next_on_line(reader)
+		opens_literal = next == Punct("[") or next == Punct("{")
+		is_literal = opens_literal and KavaState.is_next_on_line(reader)
 		is_call = next == Punct("(")
 		is_named = if reader.at == 0 {
 			False
@@ -819,7 +820,9 @@ KavaReader :: [].{
 		}
 		bare = "name it first (${named}) or pass it bare"
 		if opener == Punct("(") {
-			"`${word}` goes before a variable's bare name, `${word} a`: JavaScript reads `${word}(...)` as a call of a function `${word}`, which KavaScript doesn't allow: drop the parentheses"
+			placed = "`${word}` goes before a variable's bare name, `${word} a`"
+			call = "JavaScript reads `${word}(...)` as a call of a function `${word}`"
+			"${placed}: ${call}, which KavaScript doesn't allow: drop the parentheses"
 		} else if word == "inout" {
 			"`inout` ${does}"
 		} else {
