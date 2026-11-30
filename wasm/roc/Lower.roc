@@ -3171,9 +3171,22 @@ instruction_lowered = |context, { at, instruction, low }| {
 					}
 				_ => []
 			}
+			# A division's whole dividend over a literal that can't trap it
+			# stays an `Integer` (`conversion_called`).
+			divided = match low.stack_entries.get(size - 1 - count) {
+				Ok({ kind: Conversion({ name, .. }), .. }) =>
+					["divTrunc", "divFloor"].contains(name)
+				_ => False
+			}
+			kept = divided
+				and count == 2
+				and item_at(low.stack_entries, size - 2).kind == Integer
+				and is_safe_divisor(low)
 			for j in 0..<count {
 				depth = size - count + j
-				if wanted.get(j) == Ok(Integer) {
+				if kept and j == 0 {
+					{}
+				} else if wanted.get(j) == Ok(Integer) {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
@@ -3181,10 +3194,10 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 		}
 		# An index that is an `Integer` stays one (`item_read`), as does a
-		# store's into an array of numbers (`number_stored_whole`): its test
-		# against the length is one unsigned compare, with no double.
+		# store's into an array of numbers (`item_put`): its test against the
+		# length is one unsigned compare, with no double.
 		GetIndex(_) if size >= 2 => {}
-		SetIndex(_) if size >= 3 and item_at(low.stack_entries, size - 3).kind == Array(Arrays.numbers_mark) => {
+		SetIndex(_) if size >= 3 and is_numbers_array(item_at(low.stack_entries, size - 3)) => {
 			$low = number_at($low, size - 1)
 		}
 		_ => {
@@ -3272,7 +3285,12 @@ item_guarded = |context, { low, instruction }| {
 		whole_test = List.join([
 			read_instructions(ready, size - 1),
 			read_instructions(ready, size - 2),
-			[I32WrapI64, I64Load(Arrays.length_place), I64GeU, If(Empty)],
+			[
+				I32WrapI64,
+				I64Load(Arrays.length_place),
+				I64GeU,
+				If(Empty),
+			],
 		])
 		whole_code = whole_test.concat(
 			trap_call_instructions(context, { low: ready, message: found.overflow }),
@@ -3714,6 +3732,29 @@ unary_lowered = |low, { said, instructions }| {
 conversion_names : List(Str)
 conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
 
+## Whether a kind is an array of numbers.
+is_numbers_array : StackEntry -> Bool
+is_numbers_array = |entry| entry.kind == Array(Arrays.numbers_mark)
+
+## An array of numbers is one; of strings, not.
+expect {
+	numbers = is_numbers_array({ kind: Array(Arrays.numbers_mark), held: OnStack })
+	numbers and !is_numbers_array({ kind: Array("t"), held: OnStack })
+}
+
+## Whether the value on top is a literal divisor no whole dividend's
+## division can trap on: whole, and neither 0 nor -1 (`-2^31` over -1 is
+## past `i32`'s range), so the quotient is no larger than the dividend.
+is_safe_divisor : Low -> Bool
+is_safe_divisor = |low| match (low.stack_entries.last(), low.out.last()) {
+	(Ok({ held: OnStack, .. }), Ok(F64Const(x))) =>
+		match x.to_i64_try() {
+			Ok(whole) => whole.to_f64() == x and (whole >= 1 or whole <= -2)
+			Err(_) => False
+		}
+	_ => False
+}
+
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
 ## the value, tested whole and in the type's range where kava found a trap
@@ -3742,6 +3783,26 @@ conversion_called = |context, { low, name, count, at }| {
 		return Err("`${name}` of ${count.to_str()} arguments")
 	}
 	taken = operands(low, count)
+	# `instruction_lowered` leaves a whole dividend as it is over a literal
+	# that can't trap it (`is_safe_divisor`): the quotient is whole, and no
+	# larger than the dividend, so it neither divides by 0 nor leaves the
+	# type's range.
+	if divides and taken.kinds == [Integer, Number] {
+		rounded = if name == "divFloor" {
+			F64Floor
+		} else {
+			F64Trunc
+		}
+		code = [
+			LocalSet(low.frame + 1),
+			F64ConvertI64S,
+			LocalGet(low.frame + 1),
+			F64Div,
+			rounded,
+		]
+		rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
+		return Ok(push(rest, { kind: Number, instructions: code }))
+	}
 	if !taken.kinds.all(|kind| kind == Number) {
 		return Err("`${name}` of a value that is not a number")
 	}
@@ -4135,8 +4196,47 @@ item_put = |context, { low, place }| {
 		(AtIndex, [Array(found), Integer, kind]) if found == Arrays.numbers_mark => {
 			item_fits(context, { items: found, given: kind })?
 			store = array_routine(low, { mark: found, number: Arrays.store_routine })
+			# The index waits in its own depth local, free once it is taken,
+			# and the array in the scratch `i64`: inside the array is one
+			# unsigned compare with the length, below 0 being past it, and
+			# the routine takes the index as a double.
 			index = taken.low.integers + taken.low.stack_entries.len() + 1
-			code = number_stored_whole(taken.low, { store, index })
+			x = taken.low.frame + 1
+			array = taken.low.texts
+			record = [LocalGet(array), I32WrapI64]
+			code = List.join([
+				[
+					LocalSet(x),
+					LocalSet(index),
+					LocalSet(array),
+					LocalGet(index),
+				],
+				record,
+				[
+					I64Load(Arrays.length_place),
+					I64LtU,
+					If(Value(F64)),
+				],
+				record,
+				[
+					I32Load(Arrays.items_place),
+					LocalGet(index),
+					I32WrapI64,
+					I32Const(3),
+					I32Shl,
+					I32Add,
+					LocalGet(x),
+					F64Store(Arrays.item_place),
+					LocalGet(x),
+					Else,
+					LocalGet(array),
+					LocalGet(index),
+					F64ConvertI64S,
+					LocalGet(x),
+					store,
+					End,
+				],
+			])
 			return Ok(push(taken.low, { kind, instructions: code }))
 		}
 		(AtIndex, [Array(found), Number, kind]) => (found, kind)
@@ -4220,44 +4320,6 @@ number_stored = |low, store| {
 		inside.append(If(Value(F64))),
 		record,
 		stored_or_called,
-	])
-}
-
-## `number_stored` of a whole index, an `Integer` in the local `index` (the
-## index's own depth local, free once it is taken): inside the array is one
-## unsigned compare with the length, below 0 being past it, and the routine
-## takes the index as a double.
-number_stored_whole : Low, { store : Wasm.Instruction, index : U64 } -> List(Wasm.Instruction)
-number_stored_whole = |low, { store, index }| {
-	x = low.frame + 1
-	array = low.texts
-	record = [LocalGet(array), I32WrapI64]
-	[
-		LocalSet(x),
-		LocalSet(index),
-		LocalSet(array),
-		LocalGet(index),
-	].concat(record).concat([
-		I64Load(Arrays.length_place),
-		I64LtU,
-		If(Value(F64)),
-	]).concat(record).concat([
-		I32Load(Arrays.items_place),
-		LocalGet(index),
-		I32WrapI64,
-		I32Const(3),
-		I32Shl,
-		I32Add,
-		LocalGet(x),
-		F64Store(Arrays.item_place),
-		LocalGet(x),
-		Else,
-		LocalGet(array),
-		LocalGet(index),
-		F64ConvertI64S,
-		LocalGet(x),
-		store,
-		End,
 	])
 }
 
