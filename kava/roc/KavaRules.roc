@@ -197,11 +197,9 @@ KavaRules :: [].{
 					match top_names.get(stretch.first) {
 						Ok(name) => {
 							if met.role == Bound {
-								names = ($bound.get(name) ?? Set.empty()).insert(met.name)
-								$bound = $bound.insert(name, names)
+								$bound = KavaRules.inserted_at($bound, name, met.name)
 							} else if met.role == Read or met.role == Shorthand {
-								read = ($reads.get(name) ?? []).append(met.name)
-								$reads = $reads.insert(name, read)
+								$reads = KavaRules.appended_at($reads, name, met.name)
 							}
 						}
 						Err(KeyNotFound) => {}
@@ -221,8 +219,7 @@ KavaRules :: [].{
 					if met.role == Bound and is_head {
 						$naming = met.name
 					} else if met.role == Bound and $naming != "" {
-						names = ($bound.get($naming) ?? Set.empty()).insert(met.name)
-						$bound = $bound.insert($naming, names)
+						$bound = KavaRules.inserted_at($bound, $naming, met.name)
 					}
 					if met.role == Bound and constant_tokens.contains(met.index) {
 						$constants = $constants.insert(met.name, met)
@@ -295,6 +292,26 @@ KavaRules :: [].{
 			}
 		}
 		Ok({})
+	}
+
+	## `reads` with `read` appended to the list at `name`. The list is taken
+	## out of the Dict before it grows, so it has one owner and grows in place:
+	## grown while the Dict still held it, it was copied at every append,
+	## quadratic in a function's reads (QUADRATIC.md, entry 11).
+	appended_at : Dict(Str, List(Str)), Str, Str -> Dict(Str, List(Str))
+	appended_at = |reads, name, read| {
+		held = reads.get(name) ?? []
+		let_go = reads.insert(name, [])
+		let_go.insert(name, held.append(read))
+	}
+
+	## `bound` with `binding` in the Set at `name`, taken out first as
+	## `appended_at` takes its list.
+	inserted_at : Dict(Str, Set(Str)), Str, Str -> Dict(Str, Set(Str))
+	inserted_at = |bound, name, binding| {
+		held = bound.get(name) ?? Set.empty()
+		let_go = bound.insert(name, Set.empty())
+		let_go.insert(name, held.insert(binding))
 	}
 
 	## The `const`s a function reads, directly or through the functions it
