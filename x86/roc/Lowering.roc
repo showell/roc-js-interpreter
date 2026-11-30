@@ -2490,9 +2490,9 @@ code_walk = |
 		# converts its own, and every jump converts before it goes.
 		$flowing = match $flowing {
 			Flowing(state) if meets => {
-				converted = integers_met(code, { state, kept: [] })
+				converted = integers_met_state(code, { state, kept: [] })
 				if emit {
-					$body = $body.concat(converted.statements)
+					$body = $body.concat(integers_converted_items(converted.converted))
 				}
 				Flowing(converted.state)
 			}
@@ -2504,9 +2504,9 @@ code_walk = |
 				# brings a value is made a value first.
 				made = values_met(context, { state, waiting })
 				if emit {
-					$body = $body.concat(made.statements)
+					$body = $body.concat(values_made_items(made.made))
 				}
-				$escaped = $escaped.concat(made.escaped)
+				$escaped = $escaped.concat(made.made.map(|value| value.code))
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
 					return Ok({
@@ -2684,9 +2684,9 @@ code_walk = |
 				valued =
 					if skipped.contains(at) or $fused_at.contains(at) {
 						{
-							statements: [],
+							made: [],
+							before: [],
 							state,
-							escaped: [],
 							converted: [],
 							exit: NoExit,
 						}
@@ -2701,16 +2701,29 @@ code_walk = |
 							Err(_) => { statements: [], state: made.state, exit: NoExit }
 						}
 						{
-							statements: made.statements.concat(before.statements),
+							made: made.made,
+							before: before.statements,
 							state: before.state,
-							escaped: made.escaped,
-							converted: converted.statements,
+							converted: converted.converted,
 							exit: before.exit,
 						}
 					}
-				$escaped = $escaped.concat(valued.escaped)
+				$escaped = $escaped.concat(valued.made.map(|value| value.code))
 				$states = $states.insert(at, valued.state)
-				if !valued.converted.is_empty() or !valued.statements.is_empty() {
+				# Whether code runs before the instruction's own that changes
+				# what it is lowered from: a function made a value, or a fast
+				# copy's test of a store (`rewrites`); or an `Integer` made a
+				# double besides (`converts`).
+				rewrites =
+					!valued.made.is_empty()
+						or (
+							match valued.exit {
+								Exits(_) => True
+								NoExit => False
+							}
+						)
+				converts = rewrites or !valued.converted.is_empty()
+				if converts {
 					$arrived = $arrived.insert(at, state)
 				}
 				# A call's kinds are its arguments' before any was made a double.
@@ -2874,8 +2887,11 @@ code_walk = |
 					_ => lowered_here
 				}
 				if emit {
-					$body = $body.concat(valued.converted)
-					$body = $body.concat(valued.statements).concat(lowered.statements)
+					$body = $body.concat(integers_converted_items(valued.converted))
+					$body = $body
+						.concat(values_made_items(valued.made))
+						.concat(valued.before)
+						.concat(lowered.statements)
 				}
 				# What the instruction's jump sends: what falls, less what only the
 				# falling way proved (`IndexLowering.fall_through_checks`).
@@ -2887,7 +2903,7 @@ code_walk = |
 						} else if context.versions.guards.contains(at) {
 							# A guard changes no slot of the generic copy's.
 							checked
-						} else if skipped.contains(at) or !valued.statements.is_empty() {
+						} else if skipped.contains(at) or rewrites {
 							IndexLowering.nothing_proved(depth)
 						} else {
 							IndexLowering.checked_after(
@@ -2899,7 +2915,7 @@ code_walk = |
 					Ends => IndexLowering.nothing_proved(0)
 				}
 				$checked = match lowered.falls {
-					Falls(_) if !skipped.contains(at) and valued.statements.is_empty() =>
+					Falls(_) if !skipped.contains(at) and !rewrites =>
 						IndexLowering.fall_through_checks(
 							jumping,
 							{ checked, instruction, before: valued.state },
@@ -4163,33 +4179,22 @@ values_made : LoweringBasics.Site,
 values_made = |site, { instruction, state }| {
 	depth = state.stack_kinds.len()
 	taken = U64.min(taken_count(instruction), depth)
-	var $items = []
+	var $made = []
 	var $kinds = state.stack_kinds
-	var $escaped = []
 	for down in 0..<taken {
 		place = depth - 1 - down
 		match $kinds.get(place) {
 			Ok(Function(made)) => {
-				$items = $items.concat([
-					Emit.address_of(Rax, LoweringBasics.closure_label(made)),
-					Emit.imm(Rcx, Boxing.tag_bits(Boxing.function_tag)),
-					Emit.plus(Rax, Rcx),
-					Emit.store(LoweringBasics.stack_place(site.code, place), Rax),
-				])
+				$made = $made.append({ place: LoweringBasics.stack_place(site.code, place), code: made })
 				$kinds = $kinds.set(
 					place,
 					Closure(made),
 				) ?? crash "Lowering.values_made: a place on the stack"
-				$escaped = $escaped.append(made)
 			}
 			_ => {}
 		}
 	}
-	{
-		statements: $items,
-		state: { ..state, stack_kinds: $kinds },
-		escaped: $escaped,
-	}
+	{ made: $made, state: { ..state, stack_kinds: $kinds } }
 }
 
 ## The state falling to a place a jump reaches with `waiting`, each place
@@ -4203,9 +4208,8 @@ values_met : LoweringBasics.Context,
 } -> Valued
 values_met = |context, { state, waiting }| {
 	code = context.program.codes.get(context.index) ?? crash "Lowering.values_met: a code's index"
-	var $items = []
+	var $made = []
 	var $kinds = state.stack_kinds
-	var $escaped = []
 	for (place, (kind, other)) in List.map2(
 		state.stack_kinds,
 		waiting.stack_kinds,
@@ -4213,23 +4217,29 @@ values_met = |context, { state, waiting }| {
 	).map_with_index(|pair, place| (place, pair)) {
 		match kind {
 			Function(made) if LoweringBasics.is_value_kind(other) => {
-				$items = $items.concat([
-					Emit.address_of(Rax, LoweringBasics.closure_label(made)),
-					Emit.imm(Rcx, Boxing.tag_bits(Boxing.function_tag)),
-					Emit.plus(Rax, Rcx),
-					Emit.store(LoweringBasics.stack_place(code, place), Rax),
-				])
+				$made = $made.append({ place: LoweringBasics.stack_place(code, place), code: made })
 				$kinds = $kinds.set(place, Closure(made)) ?? crash "Lowering.values_met: a place"
-				$escaped = $escaped.append(made)
 			}
 			_ => {}
 		}
 	}
-	{
-		statements: $items,
-		state: { ..state, stack_kinds: $kinds },
-		escaped: $escaped,
+	{ made: $made, state: { ..state, stack_kinds: $kinds } }
+}
+
+## The emitter of `values_made` and `values_met`: each function `made` a
+## value, its closure record boxed and written in its place.
+values_made_items : List(ValueMade) -> List(Assembly.Statement)
+values_made_items = |made| {
+	var $items = []
+	for { place, code } in made {
+		$items = $items.concat([
+			Emit.address_of(Rax, LoweringBasics.closure_label(code)),
+			Emit.imm(Rcx, Boxing.tag_bits(Boxing.function_tag)),
+			Emit.plus(Rax, Rcx),
+			Emit.store(place, Rax),
+		])
 	}
+	$items
 }
 
 ## Whether the stack's two top places hold `Integer`s.
@@ -4495,16 +4505,16 @@ integers_made : LoweringBasics.Site,
 	state : LoweringBasics.State,
 	demoted : List(U64),
 	joined : Bool,
-} -> { statements : List(Assembly.Statement), state : LoweringBasics.State }
+} -> { converted : List(X86.Mem), state : LoweringBasics.State }
 integers_made = |site, { instruction, state, demoted, joined }| {
 	# With no `Integer` on the stack there is none to make a double, and
 	# `integers_kept` need not be asked.
 	stacked =
 		if state.stack_kinds.any(LoweringBasics.is_integer) {
 			kept = integers_kept(site, { instruction, state, demoted, joined })
-			integers_met(site.code, { state, kept })
+			integers_met_state(site.code, { state, kept })
 		} else {
-			{ statements: [], state }
+			{ converted: [], state }
 		}
 	stepped = match instruction {
 		UpdateLocal({ slot, step }) => Ok({ slot, steps: integers_stepped(state, { slot, step }) })
@@ -4518,9 +4528,7 @@ integers_made = |site, { instruction, state, demoted, joined }| {
 					slots = stacked.state.slots.set(slot, Ready(Number))
 						?? crash "Lowering.integers_made: a slot"
 					{
-						statements: stacked.statements.concat(
-							LoweringBasics.integer_converted_items(LoweringBasics.slot_place(slot)),
-						),
+						converted: stacked.converted.append(LoweringBasics.slot_place(slot)),
 						state: { ..stacked.state, slots },
 					}
 				}
@@ -4654,16 +4662,39 @@ integers_met : Bytecode.Code,
 	state : LoweringBasics.State,
 }
 integers_met = |code, { state, kept }| {
-	var $items = []
+	met = integers_met_state(code, { state, kept })
+	{ statements: integers_converted_items(met.converted), state: met.state }
+}
+
+## The state transfer of `integers_met`: the state after, and the places
+## whose `Integer`s are made doubles, bottom first (`converted`), which
+## `integers_converted_items` writes the code of.
+integers_met_state : Bytecode.Code,
+{ state : LoweringBasics.State, kept : List(Bool) } -> {
+	converted : List(X86.Mem),
+	state : LoweringBasics.State,
+}
+integers_met_state = |code, { state, kept }| {
+	var $converted = []
 	var $kinds = state.stack_kinds
 	for (kind, place) in state.stack_kinds.map_with_index(|kind, place| (kind, place)) {
 		if LoweringBasics.is_integer(kind) and kept.get(place) != Ok(True) {
-			at = LoweringBasics.stack_place(code, place)
-			$items = $items.concat(LoweringBasics.integer_converted_items(at))
-			$kinds = $kinds.set(place, Number) ?? crash "Lowering.integers_met: a place"
+			$converted = $converted.append(LoweringBasics.stack_place(code, place))
+			$kinds = $kinds.set(place, Number) ?? crash "Lowering.integers_met_state: a place"
 		}
 	}
-	{ statements: $items, state: { ..state, stack_kinds: $kinds } }
+	{ converted: $converted, state: { ..state, stack_kinds: $kinds } }
+}
+
+## The emitter of `integers_met_state` and `integers_made`: each `Integer`
+## at the places `converted` made a double, in order.
+integers_converted_items : List(X86.Mem) -> List(Assembly.Statement)
+integers_converted_items = |converted| {
+	var $items = []
+	for place in converted {
+		$items = $items.concat(LoweringBasics.integer_converted_items(place))
+	}
+	$items
 }
 
 ## The slots that hold an `Integer` on one of two ways that meet and anything
@@ -4831,13 +4862,17 @@ most_thresholds = 8
 most_threshold_walks : U64
 most_threshold_walks = 8
 
-## An instruction's values made: the code that makes them, the state
-## after, and the functions it made values of.
+## An instruction's values made, the state transfer of `values_made` and
+## `values_met`: each function made a value, by its place and code, which
+## `values_made_items` writes the code of, and the state after. The codes
+## made are the functions that escape.
 Valued : {
-	statements : List(Assembly.Statement),
+	made : List(ValueMade),
 	state : LoweringBasics.State,
-	escaped : List(U64),
 }
+
+## A function known by its code made a value in its place on the stack.
+ValueMade : { place : X86.Mem, code : U64 }
 
 ## Whether the instruction may let an array of numbers (`Numbers`) reach
 ## code that could store something else in it, or read it as another kind:
