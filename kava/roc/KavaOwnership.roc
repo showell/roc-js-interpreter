@@ -895,7 +895,10 @@ KavaOwnership :: [].{
 					name: known.name,
 					holds: holds,
 				}
-				{ ..flow, gathered: { ..gathered, callees: gathered.callees.insert(variable, callee) } }
+				{
+					..flow,
+					gathered: { ..gathered, callees: gathered.callees.insert(variable, callee) },
+				}
 			}
 			Err(Unplaced) => flow
 		}

@@ -197,9 +197,15 @@ KavaRules :: [].{
 					match top_names.get(stretch.first) {
 						Ok(name) => {
 							if met.role == Bound {
-								$bound = KavaRules.inserted_at($bound, name, met.name)
+								$bound = KavaRules.inserted_at($bound, { name, binding: met.name })
 							} else if met.role == Read or met.role == Shorthand {
-								$reads = KavaRules.appended_at($reads, name, met.name)
+								# The list is taken out of the Dict before it grows, so it
+								# has one owner and grows in place: grown while the Dict
+								# still held it, it was copied at every read, quadratic in
+								# a function's reads (QUADRATIC.md, entry 11).
+								held = $reads.get(name) ?? []
+								$reads = $reads.insert(name, [])
+								$reads = $reads.insert(name, held.append(met.name))
 							}
 						}
 						Err(KeyNotFound) => {}
@@ -219,7 +225,7 @@ KavaRules :: [].{
 					if met.role == Bound and is_head {
 						$naming = met.name
 					} else if met.role == Bound and $naming != "" {
-						$bound = KavaRules.inserted_at($bound, $naming, met.name)
+						$bound = KavaRules.inserted_at($bound, { name: $naming, binding: met.name })
 					}
 					if met.role == Bound and constant_tokens.contains(met.index) {
 						$constants = $constants.insert(met.name, met)
@@ -294,21 +300,12 @@ KavaRules :: [].{
 		Ok({})
 	}
 
-	## `reads` with `read` appended to the list at `name`. The list is taken
-	## out of the Dict before it grows, so it has one owner and grows in place:
-	## grown while the Dict still held it, it was copied at every append,
-	## quadratic in a function's reads (QUADRATIC.md, entry 11).
-	appended_at : Dict(Str, List(Str)), Str, Str -> Dict(Str, List(Str))
-	appended_at = |reads, name, read| {
-		held = reads.get(name) ?? []
-		let_go = reads.insert(name, [])
-		let_go.insert(name, held.append(read))
-	}
-
-	## `bound` with `binding` in the Set at `name`, taken out first as
-	## `appended_at` takes its list.
-	inserted_at : Dict(Str, Set(Str)), Str, Str -> Dict(Str, Set(Str))
-	inserted_at = |bound, name, binding| {
+	## `bound` with `binding` in the Set at `name`. The Set is taken out of
+	## the Dict before it grows, so it has one owner and grows in place: grown
+	## while the Dict still held it, it was copied at every binding, quadratic
+	## in a function's bindings (QUADRATIC.md, entry 11).
+	inserted_at : Dict(Str, Set(Str)), { name : Str, binding : Str } -> Dict(Str, Set(Str))
+	inserted_at = |bound, { name, binding }| {
 		held = bound.get(name) ?? Set.empty()
 		let_go = bound.insert(name, Set.empty())
 		let_go.insert(name, held.insert(binding))
