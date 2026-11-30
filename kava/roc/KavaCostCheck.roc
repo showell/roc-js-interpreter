@@ -10,7 +10,7 @@
 ## measures that it is):
 ##
 ## - a loop runs n times (degree 1), unless its head is one of the counted
-##   shapes, `for (let i = 0; i < 3; i++)` with a literal bound and `i`
+##   shapes, `for (let i = 0; i < 3; i++)` (`let i: i64` too) with a literal bound and `i`
 ##   written nowhere in its body, or `for (const x of [a, b])` over a string
 ##   or an array written out in place (degree 0);
 ## - a builtin of the cost table (KavaCost.builtins) that walks or copies
@@ -44,7 +44,7 @@
 ##   but a `new Set` or `new Map`). Cost is where kava is strictest: a
 ##   claim is stated all the way down, or not made.
 ##
-## A claim of a drafted class (`logarithmic`, ...) isn't judged here:
+## A claim of a drafted class (`cubic`) isn't judged here:
 ## KavaRules.enforced_only refuses it.
 import js.Lexer
 import KavaCost
@@ -210,6 +210,10 @@ KavaCostCheck :: [].{
 	quadratic : KavaCostCheck.Degree
 	quadratic = { power: 2, logs: 0 }
 
+	## log n, a binary search's.
+	logarithmic : KavaCostCheck.Degree
+	logarithmic = { power: 0, logs: 1 }
+
 	## n log n, a sort's.
 	linearithmic : KavaCostCheck.Degree
 	linearithmic = { power: 1, logs: 1 }
@@ -230,22 +234,11 @@ KavaCostCheck :: [].{
 	claimed_degree : KavaState.CostClass -> Try(KavaCostCheck.Degree, [Drafted])
 	claimed_degree = |class| match class {
 		Constant => Ok(KavaCostCheck.constant)
+		Logarithmic(_) => Ok(KavaCostCheck.logarithmic)
 		Linear(_) => Ok(KavaCostCheck.linear)
 		Linearithmic(_) => Ok(KavaCostCheck.linearithmic)
 		Quadratic(_) => Ok(KavaCostCheck.quadratic)
 		Drafted(_, _) => Err(Drafted)
-	}
-
-	## A class's degree as a caller takes it, a drafted one's by the power of
-	## n that bounds it.
-	bound_of : KavaState.CostClass -> KavaCostCheck.Degree
-	bound_of = |class| match KavaCostCheck.claimed_degree(class) {
-		Ok(degree) => degree
-		Err(Drafted) =>
-			match class {
-				Drafted("logarithmic", _) => KavaCostCheck.linear
-				_ => { power: 3, logs: 0 }
-			}
 	}
 
 	## The cheapest class the check enforces that holds a degree, or none
@@ -254,6 +247,7 @@ KavaCostCheck :: [].{
 	class_holding = |degree| {
 		classes = [
 			KavaCostCheck.constant,
+			KavaCostCheck.logarithmic,
 			KavaCostCheck.linear,
 			KavaCostCheck.linearithmic,
 			KavaCostCheck.quadratic,
@@ -268,6 +262,7 @@ KavaCostCheck :: [].{
 	class_text : KavaState.CostClass -> Str
 	class_text = |class| match class {
 		Constant => "constant"
+		Logarithmic(size) => "logarithmic(${size})"
 		Linear(size) => "linear(${size})"
 		Linearithmic(size) => "linearithmic(${size})"
 		Quadratic(size) => "quadratic(${size})"
@@ -665,13 +660,16 @@ KavaCostCheck :: [].{
 
 	## How often a loop runs, as a degree: a counted number of times
 	## (`has_counted_trips`), log n times when its counter doubles
-	## (`has_doubling_trips`), else n times.
+	## (`has_doubling_trips`) or halves a gap as a binary search does
+	## (`has_halving_trips`), else n times.
 	loop_trips : KavaCostCheck.Judging, KavaState.LoopBody -> KavaCostCheck.Degree
 	loop_trips = |judging, body|
 		if KavaCostCheck.has_counted_trips(judging, body) {
 			KavaCostCheck.constant
 		} else if KavaCostCheck.has_doubling_trips(judging, body) {
-			{ power: 0, logs: 1 }
+			KavaCostCheck.logarithmic
+		} else if KavaCostCheck.has_halving_trips(judging, body) {
+			KavaCostCheck.logarithmic
 		} else {
 			KavaCostCheck.linear
 		}
@@ -749,8 +747,167 @@ KavaCostCheck :: [].{
 		doubles and !KavaCostCheck.uses_in(judging.index, body_span).any(is_written)
 	}
 
+	## Whether a loop is a binary search, which halves the gap between two
+	## integers each trip and so runs log n times: `while (lo < hi)` round
+	## exactly `const mid = M;` and `if (c) A; else B;`, `lo` and `hi` each
+	## declared `let` with `i32` or `i64` in the function (integers, so a gap
+	## of at least 1 halves to nothing), and written nowhere in the body but
+	## in A and B, one of them each (braced or not). The midpoint and the
+	## updates go together so that every trip shrinks the gap by at least
+	## half:
+	##
+	## - `divTrunc(lo + hi, 2)` or `Math.floor((lo + hi) / 2)`, the lower
+	##   midpoint, with `lo = mid + 1` and `hi = mid - 1`, or `hi = mid`
+	##   under `Math.floor` alone (a truncation of a negative sum rounds up,
+	##   to `hi`, and `hi = mid` would stand still);
+	## - `divTrunc(lo + hi + 1, 2)` or `Math.floor((lo + hi + 1) / 2)`, the
+	##   upper midpoint, past `lo` and at most `hi`, with `lo = mid`, `lo =
+	##   mid + 1` or `hi = mid - 1` (queens' start_at,
+	##   canvas/queens/queens.kava).
+	##
+	## Any other shape runs n times, as any loop does.
+	has_halving_trips : KavaCostCheck.Judging, KavaState.LoopBody -> Bool
+	has_halving_trips = |judging, body| {
+		reader = judging.reader
+		keyword = KavaCostCheck.keyword_of(judging.index, body)
+		kind = |at| KavaState.token_at(reader, at).kind
+		text = |first, past| KavaState.one_line(reader, { first: first, past: past })
+		close = body.first.minus_saturated(1)
+		(low, high) = match (kind(keyword + 2), kind(keyword + 4)) {
+			(Name(lower_name), Name(upper_name)) => (lower_name, upper_name)
+			_ => return False
+		}
+		is_while = kind(keyword) == Name("while") and kind(keyword + 1) == Punct("(")
+		heads = is_while and kind(keyword + 3) == Punct("<")
+		if !heads or close != keyword + 5 or kind(close) != Punct(")") or low == high {
+			return False
+		}
+		is_low_integer = KavaCostCheck.is_integer_let(reader, { name: low, before: keyword })
+		is_high_integer = KavaCostCheck.is_integer_let(reader, { name: high, before: keyword })
+		braced = kind(body.first) == Punct("{") and kind(body.past - 1) == Punct("}")
+		if !is_low_integer or !is_high_integer or !braced {
+			return False
+		}
+		inner_past = body.past - 1
+		# `const mid[: T] = M;`
+		mid = match kind(body.first + 2) {
+			Name(word) => word
+			_ => return False
+		}
+		equals = if kind(body.first + 3) == Punct(":") {
+			body.first + 5
+		} else {
+			body.first + 3
+		}
+		if kind(body.first + 1) != Name("const") or kind(equals) != Punct("=") {
+			return False
+		}
+		var $semicolon = equals + 1
+		while $semicolon < inner_past and kind($semicolon) != Punct(";") {
+			$semicolon = if kind($semicolon) == Punct("(") {
+				KavaState.past_closing(reader, $semicolon)
+			} else {
+				$semicolon + 1
+			}
+		}
+		midpoint = text(equals + 1, $semicolon)
+		floored = midpoint == "Math.floor((${low} + ${high}) / 2)"
+		lower = floored or midpoint == "divTrunc(${low} + ${high}, 2)"
+		upper = [
+			"divTrunc(${low} + ${high} + 1, 2)",
+			"Math.floor((${low} + ${high} + 1) / 2)",
+		].contains(midpoint)
+		allowed = if lower and floored {
+			["${low} = ${mid} + 1", "${high} = ${mid} - 1", "${high} = ${mid}"]
+		} else if lower {
+			["${low} = ${mid} + 1", "${high} = ${mid} - 1"]
+		} else if upper {
+			["${low} = ${mid}", "${low} = ${mid} + 1", "${high} = ${mid} - 1"]
+		} else {
+			return False
+		}
+		# `if (c) A else B`, each an update, braced or not.
+		at_if = $semicolon + 1
+		if kind(at_if) != Name("if") or kind(at_if + 1) != Punct("(") {
+			return False
+		}
+		condition_past = KavaState.past_closing(reader, at_if + 1)
+		update = |first| {
+			opened = kind(first) == Punct("{")
+			start = if opened {
+				first + 1
+			} else {
+				first
+			}
+			var $end = start
+			while $end < inner_past and kind($end) != Punct(";") {
+				$end = $end + 1
+			}
+			past = if !opened {
+				$end + 1
+			} else if kind($end + 1) == Punct("}") {
+				$end + 2
+			} else {
+				0
+			}
+			named = match kind(start) {
+				Name(word) => word
+				_ => ""
+			}
+			if past == 0 or !allowed.contains(text(start, $end)) {
+				Err(NotAnUpdate)
+			} else {
+				Ok({ past: past, name: named })
+			}
+		}
+		then_part = match update(condition_past) {
+			Ok(found) => found
+			Err(_) => return False
+		}
+		if kind(then_part.past) != Name("else") {
+			return False
+		}
+		else_part = match update(then_part.past + 1) {
+			Ok(found) => found
+			Err(_) => return False
+		}
+		names = [then_part.name, else_part.name]
+		if else_part.past != inner_past or !names.contains(low) or !names.contains(high) {
+			return False
+		}
+		# `low`, `high` and `mid` written only there: twice in all, by A and B.
+		body_span = { first: body.first, past: body.past }
+		is_write = |met| met.role == Assigned or met.role == Updated
+		is_ours = |met| met.name == low or met.name == high or met.name == mid
+		writes = KavaCostCheck.uses_in(judging.index, body_span).keep_if(
+			|met| is_ours(met) and is_write(met),
+		)
+		writes.len() == 2
+	}
+
+	## Whether a name is declared `let name: i32` (or `i64`) before a token,
+	## back to the nearest `function`: an integer, whatever it is set to.
+	is_integer_let : KavaState.State, { name : Str, before : U64 } -> Bool
+	is_integer_let = |reader, found| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $at = found.before
+		while $at > 0 {
+			$at = $at - 1
+			if kind($at) == Name("function") {
+				return False
+			}
+			is_let = kind($at) == Name("let")
+			is_typed = kind($at + 1) == Name(found.name) and kind($at + 2) == Punct(":")
+			is_integer = kind($at + 3) == Name("i32") or kind($at + 3) == Name("i64")
+			if is_let and is_typed and is_integer {
+				return True
+			}
+		}
+		False
+	}
+
 	## Whether a loop runs a counted number of times, whatever n is: `for
-	## (let i = 0; i < 3; i++)` (or `<=`, `++i`, `i += 1`), its bound a literal
+	## (let i = 0; i < 3; i++)` (or `let i: i64 = 0`, `<=`, `++i`, `i += 1`), its bound a literal
 	## and `i` written nowhere in its body; or `for (const x of e)` over a
 	## string or an array written out in place.
 	has_counted_trips : KavaCostCheck.Judging, KavaState.LoopBody -> Bool
@@ -786,12 +943,19 @@ KavaCostCheck :: [].{
 				_ => False
 			}
 		} else {
-			bounded = kind(7) == Name(counter) and KavaCostCheck.is_bound(kind(8))
-			started = kind(4) == Punct("=") and is_number(5) and kind(6) == Punct(";")
-			steps = kind(10) == Punct(";") and KavaCostCheck.is_step(
+			# A type after the counter, `i: i64`, is two tokens, as the type
+			# rules want of a counter that indexes an array.
+			at = if kind(4) == Punct(":") {
+				6
+			} else {
+				4
+			}
+			bounded = kind(at + 3) == Name(counter) and KavaCostCheck.is_bound(kind(at + 4))
+			started = kind(at) == Punct("=") and is_number(at + 1) and kind(at + 2) == Punct(";")
+			steps = kind(at + 6) == Punct(";") and KavaCostCheck.is_step(
 				reader,
 				{
-					first: keyword + 11,
+					first: keyword + at + 7,
 					past: close,
 					counter: counter,
 				},
@@ -802,7 +966,7 @@ KavaCostCheck :: [].{
 				met.name == counter and is_write
 			}
 			is_fixed = !KavaCostCheck.uses_in(judging.index, body_span).any(is_written)
-			counter != "" and started and bounded and is_number(9) and steps and is_fixed
+			counter != "" and started and bounded and is_number(at + 5) and steps and is_fixed
 		}
 	}
 
@@ -1117,7 +1281,11 @@ KavaCostCheck :: [].{
 
 	summary_degree : KavaCostCheck.Summary -> KavaCostCheck.Degree
 	summary_degree = |summary| match summary {
-		Claimed(class) => KavaCostCheck.bound_of(class)
+		# A drafted class (`cubic`) is taken as n^3, the power that bounds it.
+		Claimed(class) => match KavaCostCheck.claimed_degree(class) {
+			Ok(degree) => degree
+			Err(Drafted) => { power: 3, logs: 0 }
+		}
 		Inferred(degree, _) => degree
 		Recursive(_) => KavaCostCheck.constant
 		Unknown(_) => KavaCostCheck.constant
@@ -1369,7 +1537,15 @@ KavaCostCheck :: [].{
 			Built(name) => "`new ${name}(...)`"
 			Unpriced(unpriced) => unpriced.text
 		}
-		where_from = if is_loop {
+		is_logarithmic = match found.costed.claim.class {
+			Logarithmic(_) => True
+			_ => False
+		}
+		where_from = if is_loop and is_logarithmic {
+			literal = "bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
+			halved = "halve a gap in it as a binary search does"
+			"${literal}, or ${halved}, in a shape LANGUAGE.md 2.11 names"
+		} else if is_loop {
 			"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
 		} else if found.enclosing_loops.is_empty() {
 			"take ${moved} out"
@@ -1395,6 +1571,7 @@ KavaCostCheck :: [].{
 	## claim the size the point walks.
 	size_text : KavaState.State, { point : KavaCostCheck.Point, class : KavaState.CostClass } -> Str
 	size_text = |reader, found| match found.class {
+		Logarithmic(size) => size
 		Linear(size) => size
 		Linearithmic(size) => size
 		Quadratic(size) => size

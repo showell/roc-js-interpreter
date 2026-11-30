@@ -1,0 +1,6 @@
+kava cost: halving.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS first_at_least (halving.kava, line 4): logarithmic(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 10, 11, 12, 13: ratio 1.10, 1.09, 1.08 a doubling; logarithmic allows at most 1.13
+kava cost: 1 of 1 claims hold
+[exit 0]
