@@ -162,16 +162,30 @@ function emit_draw(cam: Cam, draw: Draw, light: Light, out: Polygon[]): void {
 	const faces: Face[] = mesh_of(draw.shape);
 	const s: V3 = draw.scale;
 	if (s.x === 0 || s.y === 0 || s.z === 0) return;
-	const zero: V3 = vec3(0, 0, 0);
+	const q: Quat = draw.rot;
+	const at: V3 = draw.pos;
 	for (const face of faces) {
-		const middle: V3 = rotated(face.cx * s.x, face.cy * s.y, face.cz * s.z, draw.rot, draw.pos);
-		const normal: V3 = rotated(face.nx / s.x, face.ny / s.y, face.nz / s.z, draw.rot, zero);
-		const toward: number = (middle.x - cam.eye.x) * normal.x + (middle.y - cam.eye.y) * normal.y + (middle.z - cam.eye.z) * normal.z;
+		// Each point turned into scene.kava's scratch, TURNED, and read out:
+		// the middle and the normal as scalars, the corners straight into the
+		// camera's frame, so a face culled or painted makes no point records.
+		rotate_to(face.cx * s.x, face.cy * s.y, face.cz * s.z, q, at.x, at.y, at.z);
+		const mx: number = TURNED[0];
+		const my: number = TURNED[1];
+		const mz: number = TURNED[2];
+		rotate_to(face.nx / s.x, face.ny / s.y, face.nz / s.z, q, 0, 0, 0);
+		const nx: number = TURNED[0];
+		const ny: number = TURNED[1];
+		const nz: number = TURNED[2];
+		const toward: number = (mx - cam.eye.x) * nx + (my - cam.eye.y) * ny + (mz - cam.eye.z) * nz;
 		if (toward >= 0) continue;
-		const world: V3[] = [];
-		for (const pt of face.pts) world.push(rotated(pt.x * s.x, pt.y * s.y, pt.z * s.z, draw.rot, draw.pos));
-		const n: V3 = vec3_normalize(normal);
-		emit_polygon(cam, world, shade(draw.tint, draw.glow, n, middle, light, cam.eye), 1, 0, draw.layer, out);
+		let count: i64 = 0;
+		for (const pt of face.pts) {
+			rotate_to(pt.x * s.x, pt.y * s.y, pt.z * s.z, q, at.x, at.y, at.z);
+			view_point(cam, count, TURNED[0], TURNED[1], TURNED[2]);
+			count++;
+		}
+		const n: V3 = vec3_normalize(vec3(nx, ny, nz));
+		emit_view(cam, count, shade(draw.tint, draw.glow, n, vec3(mx, my, mz), light, cam.eye), 1, 0, draw.layer, out);
 	}
 }
 
@@ -226,12 +240,15 @@ const LIGHT: Light = { sun: SUN_DIR };
 function shade(tint: Rgb, glow: Rgb, n: V3, p: V3, light: Light, eye: V3): Rgb {
 	const sky: number = 0.45 + 0.25 * n.y;
 	const sun: number = Math.max(0, vec3_dot(n, light.sun));
-	const c: Rgb = rgb(
-		tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r,
-		tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g,
-		tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b);
-	const haze: number = 1 - math_exp(-vec3_length(vec3_sub(p, eye)) / 600);
-	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
+	// The lit colour and the distance as scalars, so a call makes one record.
+	const cr: number = tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r;
+	const cg: number = tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g;
+	const cb: number = tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b;
+	const dx: number = p.x - eye.x;
+	const dy: number = p.y - eye.y;
+	const dz: number = p.z - eye.z;
+	const haze: number = 1 - math_exp(-Math.sqrt(dx * dx + dy * dy + dz * dz) / 600);
+	return rgb(cr + (HAZE.r - cr) * haze, cg + (HAZE.g - cg) * haze, cb + (HAZE.b - cb) * haze);
 }
 
 // A fixed pseudo-random number from 0 to 1 for the integer `seed`.
