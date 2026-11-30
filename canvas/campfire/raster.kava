@@ -49,13 +49,13 @@ const RASTER_HALF: Sub = 8;
 const RASTER_FAR: number = 16777216; // 2^20 pixels, in subpixels
 
 // a div b, rounded down, for b > 0.
-function floor_div(a: i64, b: i64): i64 {
+function floor_div(a: i64, b: i64): i64 requires 0 < b {
 	const q: i64 = divTrunc(a, b);
 	if (q * b > a) return q - 1;
 	return q;
 }
 
-function ceil_div(a: i64, b: i64): i64 {
+function ceil_div(a: i64, b: i64): i64 requires 0 < b {
 	return -floor_div(-a, b);
 }
 
@@ -122,7 +122,7 @@ function edge_push(own edges: Sub[], ax: Sub, ay: Sub, bx: Sub, by: Sub): own Su
 // The first pixel column whose center is at or right of where the edge
 // crosses the height `yc` (subpixels): the least x with
 // x * 16 + 8 >= x0 + (yc - y0) * dx / dy.
-function edge_column(x0: Sub, y0: Sub, dx: Sub, dy: Sub, yc: Sub): Sub {
+function edge_column(x0: Sub, y0: Sub, dx: Sub, dy: Sub, yc: Sub): Sub requires 0 < dy {
 	return ceil_div((yc - y0) * dx + (x0 - RASTER_HALF) * dy, RASTER_SUB * dy);
 }
 
@@ -137,7 +137,7 @@ function row_crossings(edges: Sub[], yc: Sub, inout xs: Sub[], inout ws: i32[]):
 	for (let k: i64 = 0; k < edges.length; k += 5) {
 		const y0: Sub = edges[k + 1];
 		const dy: Sub = edges[k + 3];
-		if (yc >= y0 && yc < y0 + dy) {
+		if (yc >= y0 && yc - y0 < dy) {
 			const x: Sub = edge_column(edges[k], y0, edges[k + 2], dy, yc);
 			const w: i32 = toI32(edges[k + 4]);
 			let at: i64 = m;
@@ -161,7 +161,7 @@ function pack(r: Byte, g: Byte, b: Byte, a: Byte): Pixel {
 }
 
 // d + s, at most 255.
-function add_clamped(d: Byte, s: Byte): Byte ensures result <= 255 {
+function add_clamped(d: Byte, s: Byte): Byte requires 0 <= d && d <= 255 ensures result <= 255 {
 	const v: Byte = d + s;
 	return v > 255 ? 255 : v;
 }
@@ -176,6 +176,7 @@ function add_clamped(d: Byte, s: Byte): Byte ensures result <= 255 {
 // pixel written, none read.
 function span_fill(inout px: Pixel[], w: i64, h: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64
 	requires 0 <= y && y < h && 0 <= from && from <= to && to <= w
+	ensures 0 <= result
 	cost linear(to - from)
 {
 	const keep: Byte = 255 - alpha;
@@ -249,12 +250,10 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 		for (let c: i64 = 0; c < m; c++) {
 			const x: Sub = xs[c];
 			if (c > 0 && winding !== 0) {
-				// The span clipped to the row: `span_fill` requires it. The
-				// crossings are an array's items, which the prover doesn't
-				// bound, and `toI64` gives each the type's range.
-				let x0: Sub = toI64(from);
+				// The span clipped to the row: `span_fill` requires it.
+				let x0: Sub = from;
 				if (x0 < 0) x0 = 0;
-				let x1: Sub = toI64(x);
+				let x1: Sub = x;
 				if (x1 > w) x1 = w;
 				if (x0 < x1) filled += span_fill(inout px, w, h, y, x0, x1, r, g, b, alpha, p.add);
 			}
@@ -284,7 +283,7 @@ function raster_black(w: i64, h: i64): own Pixel[] {
 // FNV-1a's step, 32 bits, as raster_check.mjs computes it: xor the byte in,
 // then multiply by 16777619 mod 2^32. The xor touches the low byte alone,
 // and the product is split as 2^24 + 403 so no step passes 2^53.
-function fnv_step(h: i64, d: Byte): i64 {
+function fnv_step(h: i64, d: Byte): i64 requires 0 <= d && d <= 255 {
 	const low: i32 = toI32(h % 256);
 	const x: i64 = h - toI64(low) + toI64(low ^ d);
 	return ((x % 256) * 16777216 + x * 403) % 4294967296;
