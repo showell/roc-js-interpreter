@@ -18,11 +18,14 @@ ScopeLayout :: [].{
 	# parameters), then each function and each `let` and `const` that
 	# `statements` declare. A function may share its name with a parameter or
 	# another function, the later made winning; a `let` or a `const` shares
-	# its name with nothing, as JavaScript refuses.
+	# its name with nothing, as JavaScript refuses. Sets beside the list answer
+	# whether a name is in it, so a scope of n names is laid out in n steps,
+	# not n squared (QUADRATIC.md, entry 13).
 	scope_names : List(Str), List(Ast.Statement) -> Try(List(Str), Lexer.Fault)
 	scope_names = |leading_names, statements| {
 		var $names = leading_names
-		var $lexical = []
+		var $held = Set.from_list(leading_names)
+		var $lexical = Set.empty()
 		for listed in statements {
 			match listed {
 				FunctionDeclaration(boxed, _) => {
@@ -30,18 +33,20 @@ ScopeLayout :: [].{
 					if $lexical.contains(definition.name) {
 						return Err(ScopeLayout.redeclaration(definition.at, definition.name))
 					}
-					if !$names.contains(definition.name) {
+					if !$held.contains(definition.name) {
 						$names = $names.append(definition.name)
+						$held = $held.insert(definition.name)
 					}
 				}
 				Declare(_, declarations) => {
 					for d in declarations {
 						for name in Ast.pattern_names(d.pattern) {
-							if $names.contains(name) {
+							if $held.contains(name) {
 								return Err(ScopeLayout.redeclaration(d.at, name))
 							}
 							$names = $names.append(name)
-							$lexical = $lexical.append(name)
+							$held = $held.insert(name)
+							$lexical = $lexical.insert(name)
 						}
 					}
 				}
@@ -59,12 +64,12 @@ ScopeLayout :: [].{
 	# The first name `names` holds twice, if one is.
 	repeated_name : List(Str) -> Try(Str, [NoneRepeated])
 	repeated_name = |names| {
-		var $seen = []
+		var $seen = Set.empty()
 		for name in names {
 			if $seen.contains(name) {
 				return Ok(name)
 			}
-			$seen = $seen.append(name)
+			$seen = $seen.insert(name)
 		}
 		Err(NoneRepeated)
 	}
