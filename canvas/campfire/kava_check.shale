@@ -21,6 +21,7 @@ const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/campfire/campfire.kava"
 -- KavaScript's math, put in front of the port until kava has modules.
 const MATH = "kava/lib/math.kava"
+const RASTER = "canvas/campfire/raster.kava"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -53,11 +54,16 @@ function main()
     end
   end
   if wrong > 0 then fail(WHO .. ": " .. wrong .. " modes differ") end
-  -- The port's cost claims (painter_sort and its merge pass), held by
+  -- The port's cost claims (painter_sort and its merge pass), then
+  -- raster.kava's, held by
   -- kava/cost.shale: the static check, then the counts at n to 8n.
   local cost = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. PORT, "before=" .. MATH}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/cost.shale " .. PORT, tail = 40, re = "^(PASS|FAIL|kava cost:)"})
   print(trim(cost.out))
   if cost.code ~= 0 then fail(WHO .. ": kava/cost.shale fails on " .. PORT) end
+  -- raster.kava's (span_fill's), which corner's frames share.
+  local raster_cost = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. RASTER}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/cost.shale " .. RASTER, tail = 40, re = "^(PASS|FAIL|kava cost:)"})
+  print(trim(raster_cost.out))
+  if raster_cost.code ~= 0 then fail(WHO .. ": kava/cost.shale fails on " .. RASTER) end
   print("canvas/campfire/kava_check: campfire.kava, checked and strip, prints under node what campfire.js's digest prints, and its cost claims hold:\n" .. want)
 end
 

@@ -176,7 +176,7 @@ function add_clamped(d: Byte, s: Byte): Byte {
 // adds it. An opaque over (A = 255, each source byte in 0..255) is
 // (s * 255 + 127) div 255, which is s, whatever d was: the span is one
 // pixel written, none read.
-function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 {
+function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 cost linear(to - from) {
 	const x0: Sub = from < 0 ? 0 : from;
 	const x1: Sub = to > w ? w : to;
 	const keep: Byte = 255 - alpha;
@@ -206,6 +206,11 @@ function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byt
 		}
 	}
 	return x1 > x0 ? x1 - x0 : 0;
+}
+
+// A row of n pixels, the whole row a translucent span: the blend that reads.
+size span_fill(n) {
+	return [raster_black(n, 1), n, 0, 0, n, 200, 100, 50, 128, 0];
 }
 
 // One polygon, every row it covers, and the count of pixels it blended.
