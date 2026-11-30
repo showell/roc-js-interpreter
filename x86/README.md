@@ -173,4 +173,13 @@ From the repository's root:
 
 The drivers alone, once built: `x86-hello "Hello, world!"` and `js-x86 "<program>"` print an executable's bytes as hex; a program js-x86 refuses ends with a line `js-x86: <why>` and exit 1.
 
+Tools no tier runs, by hand from the root (each header says more):
+
+    shale x86/buildtime.shale parts=identity build=dev save=FILE      # byte identity: every output of js-x86 (executables, remarks, facts) hashed
+    shale x86/buildtime.shale parts=identity build=dev against=FILE   # ... and held to the save: the check a refactor is held to
+    shale x86/buildtime.shale parts=phases                            # where js-x86's build time goes, phase by phase
+    shale x86/loop_heads.shale                                        # the analysis's CPU against a function's loop heads, n = 8 to 64
+
+The races' and the ladder's scripts are in [LADDER.md](LADDER.md) and [RACES.md](RACES.md), the cost tools in [COST.md](COST.md), and each race's in its folder's README.
+
 `x86/lints.shale` and `x86/accepted_terms.txt` give Shale's Roc lints the manuals' short words (`rax`, `lea`, `rex`), which they would otherwise read as abbreviations.

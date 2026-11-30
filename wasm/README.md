@@ -546,6 +546,24 @@ FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 
+The tools no tier runs, each run by hand from the repository's root (each
+header says how):
+
+- `shale wasm/identity.shale save=FILE`, then `against=FILE`: byte
+  identity, every output of js-to-wasm (the ports, the traps, the refused
+  and the canvas modules) hashed and held to a save, the check a refactor
+  is held to.
+- `shale wasm/phases.shale`: the campfire's compile split by phase
+  (js-to-wasm's `stop=`), each phase's own CPU time;
+  `shale wasm/phase_split.shale manifest=... file=...` is the same split
+  for any program, and only the phases asked for.
+- `shale wasm/frame_profile.shale`: the all-KavaScript corner kick's
+  page module compiled and its frame timed under node
+  (frame_profile.mjs), `prof=1` adding node's profile by function
+  (profile_summary.mjs).
+- `shale wasm/frame_allocs.shale`: the corner kick's frame's allocations
+  by call site, from kava's strip under node (frame_allocs.mjs).
+
 ## The gaps: a census (2026-11-29)
 
 A one-time audit ran every JavaScript program the repository held through

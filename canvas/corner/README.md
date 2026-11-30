@@ -85,6 +85,9 @@ control: the page has no hidden options or address parameters.
   cut into a replay that covers the screen at the cut.
 - `node canvas/corner/shots.mjs OUT_DIR 0.9 2.55 6` saves stills from
   headless Chromium, through `tools/chromium.mjs`.
+- `shale canvas/corner/kava_page_check.shale` holds the all-KavaScript
+  page's wasm module (`kava.html`'s) to `raster.js` over `corner.js`'s
+  frames, under node and in headless Chromium, and times a frame.
 
 ## The story at the top
 
