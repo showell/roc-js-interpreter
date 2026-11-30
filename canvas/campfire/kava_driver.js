@@ -6,7 +6,9 @@
 // pauses; the frame time and the measured frame rate show in the corner. A
 // trap's message goes to the console and the error line, and the drawing
 // stops. kava_page_check.mjs sets `clock` and `paused` from outside to check
-// a still, and waits for `ready`.
+// a still, and waits for `ready`. The link under the running line opens the
+// KavaScript the module was compiled from (source_view.js, the text from
+// kava_module.js).
 
 var canvas = document.getElementById("scene");
 var g = canvas.getContext("2d");
@@ -30,6 +32,8 @@ var module_bytes = Uint8Array.from(atob(KAVA_WASM_BASE64), function (c) { return
 
 document.getElementById("running").textContent =
 	"KavaScript compiled to wasm: campfire.kava + math.kava + raster.kava, " + module_bytes.length.toLocaleString("en") + " bytes";
+
+source_view(document.getElementById("source-link"));
 
 function fit() {
 	var scale = window.devicePixelRatio || 1;

@@ -46,7 +46,8 @@ and the speed.
 **The picture** is a fixed 960 by 540, letterboxed in the window and scaled
 by the browser, the same on index.html and wasm.html (queens.css): the
 counters in the left column, the strip above the board, the board on the
-left, the list of solutions to its right. Every part over the picture is
+left, the list of solutions to its right with the strap under it, clear of
+the board. Every part over the picture is
 sized in the stage's container units, so it scales with it.
 
 **The list of solutions** stands to the board's right, and gains a line as each solution is found, in step with the counter. A
@@ -76,6 +77,12 @@ The code was written by AI coding agents (Claude), with human supervision.
 Open `index.html` in a browser. It needs `queens.js` and `driver.js` beside
 it, and nothing else. Space or a click pauses, which is its only control: the
 page has no hidden options or address parameters.
+
+wasm.html's link under the counters, "Read the KavaScript", opens the
+KavaScript its module is compiled from, read-only, with each function's cost
+claim named above the text (`../campfire/source_view.js`; the text rides in
+`queens_wasm_module.js`, which `queens_wasm_check.shale` writes). It pauses
+the animation until it is closed.
 
 - `node canvas/queens/check.mjs` runs the core under node and holds what the
   animation claims:

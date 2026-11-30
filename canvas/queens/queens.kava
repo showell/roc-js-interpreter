@@ -624,7 +624,7 @@ function layout(width: number, height: number, n: i32): Layout {
 	const top: number = height * 0.13;
 	const left: number = width * 0.18;
 	const px: number = left + side + gap;
-	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.86 } };
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.78 } };
 }
 
 function attackers(cols: i32[], row: i32, n: i32): i32[] {
