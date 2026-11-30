@@ -2099,8 +2099,42 @@ const SCREEN_HEIGHT = 540;
 
 // The polygons to paint at `t` seconds on the 960 by 540 picture, in
 // painter's order. `t` is the broadcast's clock (`timeline`): the live
-// play, then the replay from behind the net, round and round.
+// play, then the replay from behind the net, round and round. While a
+// stinger plays, the scene under its bands is held (`stinger_hold`), so a
+// page may fill the scene once and keep its picture (kava_scene.kava's
+// `draw` does); the bands and the graphics move on with `t`.
 function frame(t) {
+	let hold = stinger_hold(timeline(t).wall);
+	return join([frame_scene(hold < 0 ? t : hold), frame_over(t)]);
+}
+
+// The wall time (in the cycle) whose scene a stinger holds under its bands
+// at `wall`, or -1 when none plays: the stinger's first moment until its
+// cut, then its last, so the picture stands still while the bands cross it
+// and runs on unbroken at either end.
+function stinger_hold(wall) {
+	let S = PLAY;
+	for (let n = 0; n < S.replay.shots.length; n++) {
+		let cut = S.live_length + n * S.replay_length;
+		let u = (wall - cut) / S.stinger + 0.5;
+		if (u >= 0 && u <= 1) return u < 0.5 ? cut - 0.5 * S.stinger : cut + 0.5 * S.stinger;
+	}
+	return -1;
+}
+
+// What the broadcast lays over the scene at `t`, in painter's order: the
+// stinger's bands and the graphics, every layer above the scene's.
+function frame_over(t) {
+	let out = [];
+	let sting = stinger_at(timeline(t).wall);
+	if (sting >= 0) emit_stinger(sting, SCREEN_WIDTH, SCREEN_HEIGHT, out);
+	emit_graphics(t, out);
+	return painter_sort(out);
+}
+
+// The scene at `t`, in painter's order: every layer below the stinger's
+// bands, the fade at the cycle's ends among them.
+function frame_scene(t) {
 	const width = SCREEN_WIDTH;
 	const height = SCREEN_HEIGHT;
 	let S = play();
@@ -2138,8 +2172,5 @@ function frame(t) {
 	if (tl.shot === S.pen.shot) emit_pen(cam, now, out);
 	let fade = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
-	let sting = stinger_at(tl.wall);
-	if (sting >= 0) emit_stinger(sting, width, height, out);
-	emit_graphics(t, out);
 	return painter_sort(out);
 }
