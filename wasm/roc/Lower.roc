@@ -3180,6 +3180,13 @@ instruction_lowered = |context, { at, instruction, low }| {
 				}
 			}
 		}
+		# An index that is an `Integer` stays one (`item_read`), as does a
+		# store's into an array of numbers (`number_stored_whole`): its test
+		# against the length is one unsigned compare, with no double.
+		GetIndex(_) if size >= 2 => {}
+		SetIndex(_) if size >= 3 and item_at(low.stack_entries, size - 3).kind == Array(Arrays.numbers_mark) => {
+			$low = number_at($low, size - 1)
+		}
 		_ => {
 			first = match operand_count(instruction) {
 				Takes(count) if count <= size => size - count
@@ -3260,6 +3267,18 @@ item_guarded = |context, { low, instruction }| {
 		return low
 	}
 	ready = spill(low)
+	if item_at(ready.stack_entries, size - 1).kind == Integer {
+		# A whole index: below 0 is past the length unsigned.
+		whole_test = List.join([
+			read_instructions(ready, size - 1),
+			read_instructions(ready, size - 2),
+			[I32WrapI64, I64Load(Arrays.length_place), I64GeU, If(Empty)],
+		])
+		whole_code = whole_test.concat(
+			trap_call_instructions(context, { low: ready, message: found.overflow }),
+		).append(End)
+		return { ..ready, out: ready.out.concat(whole_code) }
+	}
 	index = number_read_instructions(ready, size - 1)
 	length = read_instructions(ready, size - 2).concat([
 		I32WrapI64,
@@ -4080,6 +4099,26 @@ item_read = |context, { low, at }| {
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
+		# A whole index, through the scratch `i64`; the routine takes a double.
+		[Array(items), Integer] => {
+			kind = item_kind(context, items)?
+			code = if guarded {
+				[
+					LocalSet(low.texts),
+					I32WrapI64,
+					I32Load(Arrays.items_place),
+					LocalGet(low.texts),
+					I32WrapI64,
+					I32Const(3),
+					I32Shl,
+					I32Add,
+				].concat(Arrays.item_load_instructions(items))
+			} else {
+				read = array_routine(low, { mark: items, number: Arrays.item_routine })
+				[F64ConvertI64S, read].concat(Arrays.unboxed_instructions(items))
+			}
+			Ok(push(taken.low, { kind, instructions: code }))
+		}
 		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
 		[other, _] => Err("an index `[...]` of ${kind_said(other)}")
 		_ => crash "Lower.item_read: two operands"
@@ -4093,6 +4132,13 @@ item_put : Context, { low : Low, place : [AtIndex, AtEnd] } -> Try(Low, Str)
 item_put = |context, { low, place }| {
 	taken = operands(low, 3)
 	(items, given) = match (place, taken.kinds) {
+		(AtIndex, [Array(found), Integer, kind]) if found == Arrays.numbers_mark => {
+			item_fits(context, { items: found, given: kind })?
+			store = array_routine(low, { mark: found, number: Arrays.store_routine })
+			index = taken.low.integers + taken.low.stack_entries.len() + 1
+			code = number_stored_whole(taken.low, { store, index })
+			return Ok(push(taken.low, { kind, instructions: code }))
+		}
 		(AtIndex, [Array(found), Number, kind]) => (found, kind)
 		(AtIndex, [Array(_), other, _]) =>
 			return Err("an array's index that is ${kind_said(other)}")
@@ -4174,6 +4220,44 @@ number_stored = |low, store| {
 		inside.append(If(Value(F64))),
 		record,
 		stored_or_called,
+	])
+}
+
+## `number_stored` of a whole index, an `Integer` in the local `index` (the
+## index's own depth local, free once it is taken): inside the array is one
+## unsigned compare with the length, below 0 being past it, and the routine
+## takes the index as a double.
+number_stored_whole : Low, { store : Wasm.Instruction, index : U64 } -> List(Wasm.Instruction)
+number_stored_whole = |low, { store, index }| {
+	x = low.frame + 1
+	array = low.texts
+	record = [LocalGet(array), I32WrapI64]
+	[
+		LocalSet(x),
+		LocalSet(index),
+		LocalSet(array),
+		LocalGet(index),
+	].concat(record).concat([
+		I64Load(Arrays.length_place),
+		I64LtU,
+		If(Value(F64)),
+	]).concat(record).concat([
+		I32Load(Arrays.items_place),
+		LocalGet(index),
+		I32WrapI64,
+		I32Const(3),
+		I32Shl,
+		I32Add,
+		LocalGet(x),
+		F64Store(Arrays.item_place),
+		LocalGet(x),
+		Else,
+		LocalGet(array),
+		LocalGet(index),
+		F64ConvertI64S,
+		LocalGet(x),
+		store,
+		End,
 	])
 }
 
