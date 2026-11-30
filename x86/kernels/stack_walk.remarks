@@ -6,7 +6,7 @@ bounds code_3_52 42:20 direct array-tag missed:receiver-not-array saved=5 budget
 bounds code_3_52 42:20 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_3_52 42:20 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_3_59 43:30 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
-bounds code_3_59 43:30 direct whole missed:index-not-number saved=9 budget=- count=-
+bounds code_3_59 43:30 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_3_59 43:30 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_3_75 46:22 direct array-tag applied:by-kind saved=5 budget=- count=-
 bounds code_3_75 46:22 direct whole applied:by-kind saved=4 budget=- count=-
@@ -25,7 +25,7 @@ bounds code_3_110 50:11 direct array-tag applied:by-kind saved=5 budget=- count=
 bounds code_3_110 50:11 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_3_110 50:11 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_3_140 46:22 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
-bounds code_3_140 46:22 direct whole missed:index-not-number saved=9 budget=- count=-
+bounds code_3_140 46:22 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_3_140 46:22 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_3_148 48:15 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_3_148 48:15 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
@@ -50,7 +50,7 @@ bounds code_3_228 61:58 direct array-tag applied:by-kind saved=5 budget=- count=
 bounds code_3_228 61:58 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_3_228 61:58 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_3_230 61:47 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
-bounds code_3_230 61:47 direct whole missed:index-not-number saved=9 budget=- count=-
+bounds code_3_230 61:47 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_3_230 61:47 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_5_22 76:5 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_5_22 76:5 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
@@ -102,5 +102,5 @@ bounds code_6_253 123:16 direct array-tag applied:by-kind saved=5 budget=- count
 bounds code_6_253 123:16 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_6_253 123:16 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
 bounds code_6_261 123:29 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
-bounds code_6_261 123:29 direct whole missed:index-not-number saved=9 budget=- count=-
+bounds code_6_261 123:29 direct whole missed:index-not-number saved=8 budget=- count=-
 bounds code_6_261 123:29 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-

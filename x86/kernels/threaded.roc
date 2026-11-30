@@ -19,6 +19,8 @@ size_given = |arguments, place|
 main! = |arguments| {
 	steps = size_given(arguments, 0)
 	var $down = 3
+	# A whole number, as node prints it: an unannotated 0 would make it a Dec.
+	var $sum : U64
 	var $sum = 0
 	var $i = 0
 	while $i < steps {
