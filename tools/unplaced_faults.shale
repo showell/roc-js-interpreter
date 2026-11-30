@@ -1,0 +1,57 @@
+-- **A FAULT PLACED AT LINE 0, COLUMN 0, HELD AT ZERO** over kava's Roc
+-- (kava/roc/*.roc). From the repository's root:
+--
+--   shale tools/unplaced_faults.shale
+--
+-- Every fault kava reports names the source place of what it complains
+-- about, `(line <n>, column <n>)`, lines and columns counted from 1. A
+-- place written as a literal `line: 0` or `column: 0` is no place: a
+-- message that says it points the reader nowhere. Where a fault can't
+-- fire, the code crashes with the reason instead; where it can, it
+-- carries the real place, recorded where the thing is parsed. This holds
+-- the count of such literals at zero, so the class can't come back.
+--
+-- Each run first holds the plants (each shape the fix removed) to a
+-- finding each, so a pattern that stops matching fails here as surely as
+-- a new finding does. It prints one line, PASS or FAIL, and exits nonzero
+-- on FAIL.
+
+const WHO = "tools/unplaced_faults.shale"
+const DIR = "kava/roc"
+const PATTERN = "\\b(?:line|column):\\s*0\\b"
+
+-- The shapes the fix took out, each one a finding.
+const PLANTS = {
+  "\t\tline: 0,",
+  "\t\t\tat = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }",
+  "\t\t\t\tcolumn: 0,",
+}
+
+-- Lines that must not count: a counter that starts at 0 is no place.
+const CLEAN = {
+  "\t\tvar $line = 0",
+  "\t\tline: 10,",
+  "\t\tcolumn: found.column,",
+}
+
+function main()
+  local wrong = {}
+  for p in PLANTS do
+    if re_find(p, PATTERN) == nil then push(wrong, "plant not caught: " .. p) end
+  end
+  for c in CLEAN do
+    if re_find(c, PATTERN) ~= nil then push(wrong, "clean line caught: " .. c) end
+  end
+  local found = grep_tree(DIR, PATTERN, {regex = true, ext = {"roc"}})
+  for h in found.hits do print(h.path .. ":" .. h.line .. ": unplaced: " .. trim(h.text)) end
+  local files = #glob(DIR .. "/*.roc")
+  if #found.hits > 0 then push(wrong, #found.hits .. " findings, held at 0") end
+  if #wrong > 0 then
+    print("FAIL  unplaced_faults on " .. files .. " files: " .. join(wrong, "; "))
+    fail("unplaced_faults: " .. join(wrong, "; "))
+  end
+  print("PASS  unplaced_faults on " .. files .. " files: " .. #PLANTS .. " plants caught, all at zero")
+  return nil
+end
+
+main()
