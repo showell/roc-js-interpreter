@@ -11,7 +11,7 @@
 -- (the prelude's `built_roc`, made only when its cache holds none). The
 -- parts (`parts=`, any of these, all three unset):
 --
--- - `phases`: each race (fib, bank, fourteen, big daddy) compiled as far
+-- - `phases`: each race (fib, bank, fourteen, big daddy, rocco, text) compiled as far
 --   as each phase (js-x86's `stop=<phase>`, JsToX86.roc's `stopped_at`), and
 --   the whole compile, `runs` times each (5); the medians of CPU and wall
 --   time, and each phase's own CPU time, the difference from the phase
@@ -40,6 +40,8 @@ const RACES = {
   {name = "bank", js = "x86/bank/bank_race.js"},
   {name = "fourteen", js = "x86/fourteen/fourteen.js"},
   {name = "bigdaddy", js = "x86/bigdaddy/bigdaddy_race.js"},
+  {name = "rocco", js = "x86/rocco/rocco.js"},
+  {name = "text", js = "x86/textrace/textrace.js"},
 }
 
 -- The phases, in order: each runs the ones before it.
