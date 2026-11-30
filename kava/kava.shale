@@ -23,7 +23,9 @@ const WANT = "kava: the KavaScript front end, built here"
 
 -- kava's output for the program at `path` in `mode`: `{code, out}`.
 function kava_output(exe, path, mode)
-  return run({exe, mode, basename(path), read(path)}, {timeout_ms = 60000, whole = 4000000, want = WANT})
+  -- program_argv splits a program past Linux's 128 KiB argument at its lines' ends.
+  local argv = program_argv(WHO, {exe, mode, basename(path)}, read(path))
+  return run(argv, {timeout_ms = 60000, whole = 4000000, want = WANT})
 end
 
 function main()

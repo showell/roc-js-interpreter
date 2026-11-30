@@ -1,0 +1,5 @@
+// refused: `settle` can reach its end with no `return`, where `ensures result >= 0` goes unproved: end each way out with a `return` (line 2, column 20)
+function settle(x) ensures result >= 0 {
+  if (x >= 0) return 1;
+}
+console.log(settle(1));

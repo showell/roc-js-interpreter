@@ -10,6 +10,7 @@
 ## lowering: one parser, one tree.
 import js.Ast
 import js.Lexer
+import KavaContracts
 import KavaCostCheck
 import KavaFacts
 import KavaOwnership
@@ -57,6 +58,11 @@ KavaProgram :: [].{
 			src: src,
 			tokens: tokens,
 			file: file,
+			contracts: if additions == EnforcedOnly {
+				Proved
+			} else {
+				Guarded
+			},
 		})?
 		KavaRules.ghosts_kept_apart(reader)?
 		KavaRules.handovers_held(reader)?
@@ -69,7 +75,9 @@ KavaProgram :: [].{
 		# never proved, so the drafts harness writes them unjudged.
 		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
-			KavaTyping.found_in(reader, judged.tree)?
+			proved = KavaTyping.found_in(reader, judged.tree)?
+			KavaContracts.proved_in(reader, judged.tree)?
+			proved
 		} else {
 			KavaTyping.nothing_proved
 		}
@@ -162,6 +170,26 @@ KavaProgram :: [].{
 		called = proved.expressions.get({ node: Call, at: { line: 14, column: 16 } }) == Ok(Whole32)
 		untyped = proved.expressions.get({ node: Call, at: { line: 14, column: 37 } }).is_err()
 		compared and called and untyped
+	}
+
+	## A `requires` the caller's `if` proves is read; one it doesn't, refused
+	## (KavaContracts).
+	expect {
+		read_of = |text| KavaProgram.read({
+			file: "c.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		})
+		callee = "function f(n: i32): i32 requires 0 <= n { return n; }\n"
+		proved = Str.concat(
+			"function g(m: i32): i32 { if (m >= 0) return f(m); return 0; }\n",
+			"console.log(g(1));",
+		)
+		unproved = "function g(m: i32): i32 { return f(m); }\nconsole.log(g(1));"
+		read_of(Str.concat(callee, proved)).is_ok() and read_of(
+			Str.concat(callee, unproved),
+		).is_err()
 	}
 
 	## Every function has a signature, an untyped one's types `Unknown`.

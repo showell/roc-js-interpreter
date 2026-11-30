@@ -1,0 +1,60 @@
+// Contracts kava proves (LANGUAGE.md, "Contracts"): a `requires` proved at
+// every call, an `ensures` at every `return`, over integer intervals and the
+// differences of pairs of variables. Strip and checked modes print the same,
+// and neither writes a check of them: the proof is the enforcement.
+function clamp(x: i32, lo: i32, hi: i32): i32 requires lo <= hi ensures lo <= result && result <= hi {
+  if (x < lo) return lo;
+  if (x > hi) return hi;
+  return x;
+}
+
+// A span of a row, `0 <= from <= to <= width`, as the rasterizer's fill
+// will take it.
+function fill(from: i32, to: i32, width: i32): i32
+  requires 0 <= from && from <= to && to <= width
+  ensures 0 <= result
+{
+  let count: i32 = 0;
+  for (let x: i32 = from; x < to; x++) count++;
+  return count;
+}
+
+// Each end clipped to the row: the `if`s prove the span's order and bounds.
+function span(a: i32, b: i32, width: i32): i32 requires 0 < width ensures 0 <= result {
+  let from: i32 = a;
+  if (from < 0) from = 0;
+  let to: i32 = b;
+  if (to > width) to = width;
+  if (from <= to) return fill(from, to, width);
+  return 0;
+}
+
+// `from = to - 1` relates the two: an interval alone can't prove the order.
+function before(to: i32, width: i32): i32 requires 0 <= to && to <= width ensures 0 <= result {
+  let from: i32 = to - 1;
+  if (from < 0) from = 0;
+  return fill(from, to, width);
+}
+
+// `Math.min` and `Math.max` relate their value to each argument.
+function clipped(a: i32, b: i32, width: i32): i32 requires 0 <= width ensures 0 <= result {
+  const from: i32 = Math.max(0, Math.min(a, b));
+  const to: i32 = Math.min(width, Math.max(a, b));
+  if (from <= to) return fill(from, to, width);
+  return 0;
+}
+
+function next(n: i32): i32 requires n < 100 ensures result === old(n) + 1 {
+  return n + 1;
+}
+
+// A loop's counter keeps its lower bound, and its test its upper one.
+function total(n: i32): i32 requires 0 <= n && n <= 100 {
+  let sum: i32 = 0;
+  for (let i: i32 = 0; i < n; i++) sum += next(i);
+  return sum;
+}
+
+console.log(clamp(5, 0, 3), clamp(-2, 0, 3), span(2, 7, 10), span(8, 3, 10));
+console.log(before(4, 10), next(41), total(10), fill(0, 3, 3));
+console.log(clipped(7, 2, 10), clipped(-4, 30, 10), clipped(20, 30, 10));

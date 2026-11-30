@@ -71,6 +71,10 @@ KavaState :: [].{
 		strip_edits : List(Edits.Edit),
 		checked_edits : List(Edits.Edit),
 		uses : List(KavaState.Use),
+		# Each use of the name `result`, apart, so the rule that keeps it for
+		# a function's checks reads these alone (KavaReader.result_kept_apart),
+		# not every use at every function.
+		results_named : List(KavaState.Use),
 		# Each `const`'s name, by the token that binds it.
 		constants : List(U64),
 		# The names `ghost let` and `ghost const` bind.
@@ -124,6 +128,10 @@ KavaState :: [].{
 		# principles"): a type, `requires`, `ensures`, `invariant` and a loop's
 		# `cost`.
 		drafted : List({ what : Str, index : U64 }),
+		contracts : KavaState.Contracts,
+		# Each function with a `requires` or an `ensures`, which KavaContracts
+		# proves (in `Proved` mode).
+		contracted_functions : List(KavaState.Contracted),
 		# The typing pass's facts (KavaTyping): each typed `let` or `const`, by
 		# its name's token, and each function with a typed parameter or result,
 		# by the token its function starts at as the subset's parser places it.
@@ -243,6 +251,30 @@ KavaState :: [].{
 		src : List(U8),
 		tokens : List(KavaTokens.Spanned),
 		file : Str,
+		contracts : KavaState.Contracts,
+	}
+
+	## How a function's `requires` and `ensures` are held: proved statically
+	## (KavaContracts), each erased from both modes' text, or (the drafts
+	## harness alone) written as checked mode's guards, refused unenforced.
+	Contracts : [Proved, Guarded]
+
+	## A `requires` or an `ensures` to prove: its expression as written, on
+	## one line, and its keyword's token.
+	ProvedClause : {
+		word : [Requires, Ensures],
+		text : Str,
+		at : U64,
+	}
+
+	## A function whose contract KavaContracts proves: the token it starts
+	## at as the subset's parser places it, its name ("" for none), its
+	## parameters' names and types, and its clauses.
+	Contracted : {
+		site : U64,
+		name : Str,
+		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+		clauses : List(KavaState.ProvedClause),
 	}
 
 	start_of : KavaState.Source -> KavaState.State
@@ -255,6 +287,7 @@ KavaState :: [].{
 		strip_edits: [],
 		checked_edits: [],
 		uses: [],
+		results_named: [],
 		constants: [],
 		ghost_names: [],
 		ghost_fields: [],
@@ -275,6 +308,8 @@ KavaState :: [].{
 		parameter_holds: [],
 		argument_holds: [],
 		drafted: [],
+		contracts: source.contracts,
+		contracted_functions: [],
 		typed_names: [],
 		signatures: [],
 		typed_parameters: [],
@@ -476,7 +511,15 @@ KavaState :: [].{
 			role: meeting.role,
 			code: reader.code,
 		}
-		{ ..reader, uses: reader.uses.append(met) }
+		if met.name == "result" {
+			{
+				..reader,
+				uses: reader.uses.append(met),
+				results_named: reader.results_named.append(met),
+			}
+		} else {
+			{ ..reader, uses: reader.uses.append(met) }
+		}
 	}
 
 	## The reader reading `code`'s code from `reader`'s and back.
