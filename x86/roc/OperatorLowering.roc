@@ -237,8 +237,10 @@ OperatorLowering :: [].{
 					Multiply => Mulsd
 					_ => Divsd
 				}
-				tested = LoweringBasics.number_check_items({ kind: kinds.0, place: left })
-					.concat(LoweringBasics.number_check_items({ kind: kinds.1, place: right }))
+				tested = numbers_tested_items(
+					[(kinds.0, left), (kinds.1, right)],
+					Runtime.not_a_number_stop,
+				)
 				done = arithmetic(operation)
 				Ok({ ..done, statements: tested.concat(done.statements) })
 			}
@@ -1502,22 +1504,32 @@ numbers_first_items : LoweringBasics.Site,
 numbers_first_items = |site, { kinds, left, right, fast_items, slow_items }| {
 	slow_label = LoweringBasics.inner_label(site, "slow")
 	done_label = LoweringBasics.inner_label(site, "done")
-	LoweringBasics.unless_number_items({
-		kind: kinds.0,
-		place: left,
-		label: slow_label,
-	})
-		.concat(
-			LoweringBasics.unless_number_items({
-				kind: kinds.1,
-				place: right,
-				label: slow_label,
-			}),
-		)
+	numbers_tested_items([(kinds.0, left), (kinds.1, right)], slow_label)
 		.concat(fast_items)
 		.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
 		.concat(slow_items)
 		.append(Emit.mark(done_label))
+}
+
+## The statements that jump to `label` unless the value at each place is a
+## number, a place whose kind is `Number` not tested: the least tag's bits
+## loaded into `rcx` once, then each value compared with them, unsigned, as
+## `LoweringBasics.unless_number_items` tests one by its shifted tag. Two
+## places cost 7 instructions, where a shift for each cost 10. They change
+## `rax` and `rcx`.
+numbers_tested_items : List((LoweringBasics.Kind, X86.Mem)), Str -> List(Assembly.Statement)
+numbers_tested_items = |sides, label| {
+	tested = sides.keep_if(|(kind, _)| kind != Number)
+	if tested.is_empty() {
+		[]
+	} else {
+		[Emit.imm(Rcx, Boxing.tag_bits(Boxing.first_tag))]
+			.concat(
+				tested
+					.map(|(_, place)| [Emit.load(Rax, place), Emit.cmp(Rax, Rcx), Emit.jcc(Ae, label)])
+					.join(),
+			)
+	}
 }
 
 ## One side of an ordering of two `Integer`s: its kind, and where its stack
