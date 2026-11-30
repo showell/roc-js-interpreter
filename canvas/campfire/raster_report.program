@@ -4,7 +4,13 @@
 # (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
 # at the one line that starts with what follows it.
 kava/lib/math.kava
-kava/lib/scene.kava
+kava/lib/vec.kava
+kava/lib/ease.kava
+kava/lib/hash.kava
+kava/lib/rig.kava
+kava/lib/mesh.kava
+kava/lib/view.kava
+kava/lib/sky.kava
 canvas/campfire/campfire.kava
 canvas/campfire/raster.kava
 canvas/campfire/raster_report.kava

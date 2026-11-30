@@ -1,0 +1,20 @@
+// kava/lib/digest.kava: a frame's digest line, for the checks alone. A
+// scene's digest program (canvas/campfire/digest.program,
+// canvas/corner/digest.program) puts it in; no page's module holds it.
+
+// A frame's line for the checks: its polygon count and checksums of the
+// coordinates, the colours and the order, as each scene's digest.mjs
+// prints them of its JS twin.
+function print_digest(t: number, polys: Polygon[]): void {
+	let coords: number = 0;
+	let colours: number = 0;
+	let order: number = 0;
+	let at: number = 0;
+	for (const p of polys) {
+		for (const v of p.pts) coords += v;
+		colours += p.r + 3 * p.g + 7 * p.b + 11 * p.a + 13 * toNumber(p.add);
+		at++;
+		order += at * (toNumber(p.layer) + p.depth);
+	}
+	console.log("t=" + t + " polygons=" + polys.length + " coords=" + Math.round(coords * 1000) + " colours=" + Math.round(colours * 1000) + " order=" + Math.round(order));
+}

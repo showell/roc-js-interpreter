@@ -1,0 +1,125 @@
+// kava/lib/mesh.kava: the primitives' meshes, each a list of faces with
+// its outward normal and middle worked out once. The meshes are made as the
+// program loads, so this file comes after everything they read
+// (kava/lib/vec.kava's points and NO_NUDGE); a scene picks one by its
+// draw's shape in its own `mesh_of`.
+
+type Face = { pts: V3[], nx: number, ny: number, nz: number, cx: number, cy: number, cz: number };
+
+// ── Meshes: each primitive's faces, as lists of points ──
+
+function mesh_cube(): V3[][] {
+	const faces: V3[][] = [];
+	const h: number = 0.5;
+	faces.push([vec3(h, -h, -h), vec3(h, h, -h), vec3(h, h, h), vec3(h, -h, h)]);
+	faces.push([vec3(-h, -h, -h), vec3(-h, -h, h), vec3(-h, h, h), vec3(-h, h, -h)]);
+	faces.push([vec3(-h, h, -h), vec3(-h, h, h), vec3(h, h, h), vec3(h, h, -h)]);
+	faces.push([vec3(-h, -h, -h), vec3(h, -h, -h), vec3(h, -h, h), vec3(-h, -h, h)]);
+	faces.push([vec3(-h, -h, h), vec3(h, -h, h), vec3(h, h, h), vec3(-h, h, h)]);
+	faces.push([vec3(-h, -h, -h), vec3(-h, h, -h), vec3(h, h, -h), vec3(h, -h, -h)]);
+	return faces;
+}
+function mesh_sphere(around: number, rings: number): V3[][] {
+	const faces: V3[][] = [];
+	for (let ring: number = 0; ring < rings; ring++) {
+		const a0: number = Math.PI * ring / rings - Math.PI / 2;
+		const a1: number = Math.PI * (ring + 1) / rings - Math.PI / 2;
+		for (let s: number = 0; s < around; s++) {
+			const b0: number = 2 * Math.PI * s / around;
+			const b1: number = 2 * Math.PI * (s + 1) / around;
+			const face: V3[] = [];
+			if (ring > 0) {
+				face.push(mesh_sphere_point(a0, b0));
+				face.push(mesh_sphere_point(a0, b1));
+			} else {
+				face.push(mesh_sphere_point(a0, b0));
+			}
+			if (ring < rings - 1) {
+				face.push(mesh_sphere_point(a1, b1));
+				face.push(mesh_sphere_point(a1, b0));
+			} else {
+				face.push(mesh_sphere_point(a1, b0));
+			}
+			faces.push(face);
+		}
+	}
+	return faces;
+}
+function mesh_sphere_point(lat: number, lon: number): V3 {
+	return vec3(0.5 * math_cos(lat) * math_cos(lon), 0.5 * math_sin(lat), 0.5 * math_cos(lat) * math_sin(lon));
+}
+function mesh_cylinder(around: number, top: number): V3[][] {
+	const faces: V3[][] = [];
+	const cap_top: V3[] = [];
+	const cap_bottom: V3[] = [];
+	for (let s: number = 0; s < around; s++) {
+		const b0: number = 2 * Math.PI * s / around;
+		const b1: number = 2 * Math.PI * (s + 1) / around;
+		const x0: number = 0.5 * math_cos(b0);
+		const z0: number = 0.5 * math_sin(b0);
+		const x1: number = 0.5 * math_cos(b1);
+		const z1: number = 0.5 * math_sin(b1);
+		if (top > 0) faces.push([vec3(x0, -0.5, z0), vec3(x1, -0.5, z1), vec3(x1 * top, 0.5, z1 * top), vec3(x0 * top, 0.5, z0 * top)]);
+		else faces.push([vec3(x0, -0.5, z0), vec3(x1, -0.5, z1), vec3(0, 0.5, 0)]);
+		cap_bottom.push(vec3(x0, -0.5, z0));
+		if (top > 0) cap_top.push(vec3(x0 * top, 0.5, z0 * top));
+	}
+	faces.push(cap_bottom);
+	if (top > 0) faces.push(cap_top);
+	return faces;
+}
+
+// A polygon's unit normal by Newell's method, whatever its winding: the
+// edges (i, i + 1 mod n) walked as kava/lib/view.kava's `clip_near` walks
+// them.
+function newell_normal(world: V3[]): V3 {
+	let nx: number = 0;
+	let ny: number = 0;
+	let nz: number = 0;
+	let first: V3 = NO_NUDGE;
+	let prev: V3 = NO_NUDGE;
+	let started: boolean = false;
+	for (const w of world) {
+		const here: V3 = vec3(w.x, w.y, w.z);
+		if (started) {
+			nx += (prev.y - here.y) * (prev.z + here.z);
+			ny += (prev.z - here.z) * (prev.x + here.x);
+			nz += (prev.x - here.x) * (prev.y + here.y);
+		} else {
+			first = here;
+		}
+		started = true;
+		prev = here;
+	}
+	if (started) {
+		nx += (prev.y - first.y) * (prev.z + first.z);
+		ny += (prev.z - first.z) * (prev.x + first.x);
+		nz += (prev.x - first.x) * (prev.y + first.y);
+	}
+	return vec3_normalize(vec3(nx, ny, nz));
+}
+
+// Each face with its outward normal and its middle, worked out once, so a
+// face turned away from the eye is culled before its corners are moved.
+function mesh_faces(faces: V3[][]): Face[] {
+	const out: Face[] = [];
+	for (const pts of faces) {
+		const n: number = toNumber(pts.length);
+		let cx: number = 0;
+		let cy: number = 0;
+		let cz: number = 0;
+		for (const pt of pts) { cx += pt.x; cy += pt.y; cz += pt.z; }
+		let normal: V3 = newell_normal(pts);
+		if (normal.x * cx + normal.y * cy + normal.z * cz < 0) normal = vec3_scale(normal, -1);
+		out.push({ pts: pts, nx: normal.x, ny: normal.y, nz: normal.z, cx: cx / n, cy: cy / n, cz: cz / n });
+	}
+	return out;
+}
+
+// The four primitives' meshes. `MESHES[draw.shape]`, an item read of an
+// array of arrays, is refused, so each scene's `mesh_of` picks one by an
+// `if` chain.
+const MESH_CUBE: Face[] = mesh_faces(mesh_cube());
+const MESH_SPHERE: Face[] = mesh_faces(mesh_sphere(8, 4));
+const MESH_CYLINDER: Face[] = mesh_faces(mesh_cylinder(10, 1));
+const MESH_CONE: Face[] = mesh_faces(mesh_cylinder(8, 0));

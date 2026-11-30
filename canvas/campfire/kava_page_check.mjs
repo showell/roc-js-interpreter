@@ -22,7 +22,7 @@
 // 5. It opens kava.html in headless Chromium at 960 by 600, sets the clock
 //    and pauses at a few t, and holds the canvas to the same. Anything the
 //    page throws or prints to its error line fails the run. Its source view
-//    must open on campfire.kava, pause the animation, name scene.kava's
+//    must open on campfire.kava, pause the animation, name view.kava's
 //    cost claims (the painter's sort's) when that file is picked, and close
 //    again.
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
@@ -133,7 +133,7 @@ await withBrowser(async (link) => {
 		}
 	}
 	// The source view: the link opens it on campfire.kava, which makes no
-	// cost claim, the animation paused behind it; scene.kava, picked, names
+	// cost claim, the animation paused behind it; view.kava, picked, names
 	// its claims above the text; its button closes it and the animation
 	// runs again.
 	await evaluate(page, "paused = false;");
@@ -145,7 +145,7 @@ await withBrowser(async (link) => {
 			on: v.querySelector(".files button.on").textContent,
 			claims_open: v.querySelectorAll(".claims a").length,
 			lines: v.querySelectorAll("pre .ln").length };
-		[...v.querySelectorAll(".files button")].find((b) => b.textContent === "scene.kava").click();
+		[...v.querySelectorAll(".files button")].find((b) => b.textContent === "view.kava").click();
 		r.claims = [...v.querySelectorAll(".claims a")].map((a) => a.textContent);
 		v.querySelector("header button").click();
 		r.closed = v.style.display === "none";
@@ -157,7 +157,7 @@ await withBrowser(async (link) => {
 		console.log("FAIL the source view: " + JSON.stringify(source));
 		wrong++;
 	} else {
-		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, no cost claims; scene.kava's cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
+		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, no cost claims; view.kava's cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
 	}
 	const error_text = await evaluate(page, "document.getElementById('error').textContent");
 	if (error_text !== "") { console.log("FAIL the page's error line: " + error_text); wrong++; }
