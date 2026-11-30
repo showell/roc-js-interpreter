@@ -42,6 +42,9 @@ function source_view(link) {
 			"#source-view .ln::before { content: attr(data-n); display: inline-block; width: 4.5em; padding-right: 1em; text-align: right; color: #4d5560; user-select: none; }",
 			"#source-view .ln.claim { background: rgba(255,206,64,0.12); }",
 			"#source-view .ln.claim.here { background: rgba(255,206,64,0.35); }",
+			// The number on a claim's line, light against its yellow.
+			"#source-view .ln.claim::before { color: #c9b77a; }",
+			"#source-view .ln.claim.here::before { color: #fff4cc; }",
 		].join("\n");
 		document.head.appendChild(css);
 	}
