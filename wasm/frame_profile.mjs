@@ -16,7 +16,7 @@ const [module_path] = process.argv.slice(2);
 const bytes = readFileSync(module_path);
 const read = (name) => readFileSync(join(here, "..", name), "utf8");
 const { frame, raster, raster_black, wasm_module } = new Function(
-	read("canvas/campfire/math.js") + "\n" + read("canvas/corner/corner.js") + "\n" + read("canvas/campfire/raster.js") + "\n" + read("canvas/campfire/wasm_convention.js") + "\nreturn { frame, raster, raster_black, wasm_module };",
+	read("canvas/campfire/math.js") + "\n" + read("canvas/font/font.js") + "\n" + read("canvas/corner/corner.js") + "\n" + read("canvas/campfire/raster.js") + "\n" + read("canvas/campfire/wasm_convention.js") + "\nreturn { frame, raster, raster_black, wasm_module };",
 )();
 
 function fnv1a(pixels) {
