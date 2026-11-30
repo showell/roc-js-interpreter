@@ -2244,8 +2244,39 @@ const THE_PLAY: Play = play();
 const STILL: Draw[] = still_draws();
 
 // The polygons to paint at `t` seconds on the 960 by 540 picture, in
-// painter's order.
+// painter's order: the scene, held while a stinger plays (`stinger_hold`),
+// then what lies over it.
 function frame(t: number): Polygon[] {
+	const hold: number = stinger_hold(THE_PLAY, timeline(THE_PLAY, t).wall);
+	const out: Polygon[] = frame_scene(hold < 0 ? t : hold);
+	for (const p of frame_over(t)) out.push(p);
+	return out;
+}
+
+// The wall time (in the cycle) whose scene a stinger holds under its bands
+// at `wall`, or -1 when none plays: the stinger's first moment until its
+// cut, then its last.
+function stinger_hold(S: Play, wall: number): number {
+	for (let n: number = 0; n < toNumber(S.replay.shots.length); n++) {
+		const cut: number = S.live_length + n * S.replay_length;
+		const u: number = (wall - cut) / S.stinger + 0.5;
+		if (u >= 0 && u <= 1) return u < 0.5 ? cut - 0.5 * S.stinger : cut + 0.5 * S.stinger;
+	}
+	return -1;
+}
+
+// What lies over the scene at `t`, in painter's order: the stinger's bands
+// and the graphics.
+function frame_over(t: number): Polygon[] {
+	const out: Polygon[] = [];
+	const sting: number = stinger_at(THE_PLAY, timeline(THE_PLAY, t).wall);
+	if (sting >= 0) emit_stinger(sting, SCREEN_WIDTH, SCREEN_HEIGHT, out);
+	emit_graphics(THE_PLAY, t, out);
+	return painter_sort(out);
+}
+
+// The scene at `t`, in painter's order: every layer below the bands.
+function frame_scene(t: number): Polygon[] {
 	const width: number = SCREEN_WIDTH;
 	const height: number = SCREEN_HEIGHT;
 	const S: Play = THE_PLAY;
@@ -2279,9 +2310,6 @@ function frame(t: number): Polygon[] {
 	if (tl.shot === S.pen.shot) emit_pen(S, cam, now, out);
 	const fade: number = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
-	const sting: number = stinger_at(S, tl.wall);
-	if (sting >= 0) emit_stinger(sting, width, height, out);
-	emit_graphics(S, t, out);
 	return painter_sort(out);
 }
 
