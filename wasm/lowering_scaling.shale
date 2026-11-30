@@ -19,9 +19,9 @@
 -- mode=speed.
 --
 -- The hold: the last doubling's ratio (the lowering at 8n over 4n) is at
--- most BOUND. A linear lowering's ratio is near 2; the scans of every
--- trap and every text constant at each instruction made it 3.28x
--- (QUADRATIC.md, entry 14). check.shale's `scaling=1` tier runs it.
+-- most BOUND. A linear lowering's ratio is near 2 (2.25x once indexed);
+-- the scans of every trap and every text constant at each instruction made
+-- it 3.77x (QUADRATIC.md, entry 14). check.shale's `scaling=1` tier runs it.
 
 const WHO = "wasm/lowering_scaling.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
