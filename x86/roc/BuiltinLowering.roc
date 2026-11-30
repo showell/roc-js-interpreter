@@ -60,7 +60,8 @@ BuiltinLowering :: [].{
 		$items = $items.concat(Runtime.text_items(Newline))
 		Ok(
 			LoweringBasics.falling(
-				$items,
+				LoweringBasics.site_items(site, |_|
+					$items),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), Undefined),
 			),
 		)
@@ -78,13 +79,15 @@ BuiltinLowering :: [].{
 			Ok("console") => Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Console)))
 			Ok("NaN") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: top }),
+					LoweringBasics.site_items(site, |_|
+						LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: top })),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
 			Ok("Infinity") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.constant_items({ bits: 0x7FF0000000000000, to: top }),
+					LoweringBasics.site_items(site, |_|
+						LoweringBasics.constant_items({ bits: 0x7FF0000000000000, to: top })),
 					LoweringBasics.with_top(state, Number),
 				),
 			)
@@ -110,14 +113,17 @@ BuiltinLowering :: [].{
 	}
 
 	## node's TypeError for a constant assigned or stepped, thrown.
-	constant_assigned_items : LoweringBasics.Lowered
-	constant_assigned_items = {
-		statements: [
-			Emit.address_of(Rsi, Runtime.constant_assigned_text),
-			Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
-			Emit.call(Runtime.new_error),
-			Emit.jmp(Runtime.throw),
-		],
+	constant_assigned_items : LoweringBasics.Site -> LoweringBasics.Lowered
+	constant_assigned_items = |site| {
+		statements: LoweringBasics.site_items(
+			site,
+			|_| [
+				Emit.address_of(Rsi, Runtime.constant_assigned_text),
+				Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
+				Emit.call(Runtime.new_error),
+				Emit.jmp(Runtime.throw),
+			],
+		),
 		falls: Ends,
 		branch: NoBranch,
 		result: GivesNothing,
@@ -127,12 +133,18 @@ BuiltinLowering :: [].{
 	## declaration has run, thrown.
 	unready_items : LoweringBasics.Site, Str -> LoweringBasics.Lowered
 	unready_items = |site, name| {
-		statements: [
-			Emit.address_of(Rsi, LoweringBasics.text_label(site, ValueRules.unready_message(name))),
-			Emit.address_of(Rdi, Runtime.error_name_label("ReferenceError")),
-			Emit.call(Runtime.new_error),
-			Emit.jmp(Runtime.throw),
-		],
+		statements: LoweringBasics.site_items(
+			site,
+			|_| [
+				Emit.address_of(
+					Rsi,
+					LoweringBasics.text_label(site, ValueRules.unready_message(name)),
+				),
+				Emit.address_of(Rdi, Runtime.error_name_label("ReferenceError")),
+				Emit.call(Runtime.new_error),
+				Emit.jmp(Runtime.throw),
+			],
+		),
 		falls: Ends,
 		branch: NoBranch,
 		result: GivesNothing,
@@ -261,7 +273,7 @@ BuiltinLowering :: [].{
 		]
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 3), Value)
 		taken = [keyed, dispatch, array_items, map_items, other_items].join()
-		Ok(LoweringBasics.falling(taken, after))
+		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| taken), after))
 	}
 
 	## The methods of a Map or a Set compiled here, by their numbers in
@@ -312,7 +324,12 @@ BuiltinLowering :: [].{
 				Emit.call(method.routine),
 				Emit.store(receiver, Rax),
 			]
-			Ok(LoweringBasics.falling(called, after(string_method_kind(name))))
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(site, |_| called),
+					after(string_method_kind(name)),
+				),
+			)
 		} else {
 			called = LoweringBasics.arguments_array_items(site, { base, count })
 				.concat([
@@ -323,7 +340,7 @@ BuiltinLowering :: [].{
 					Emit.call(StringMethods.method_dispatch),
 					Emit.store(receiver, Rax),
 				])
-			Ok(LoweringBasics.falling(called, after(Value)))
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(Value)))
 		}
 	}
 
@@ -347,7 +364,8 @@ BuiltinLowering :: [].{
 			])
 		}
 		LoweringBasics.falling(
-			$added,
+			LoweringBasics.site_items(site, |_|
+				$added),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), String),
 		)
 	}
@@ -393,7 +411,12 @@ BuiltinLowering :: [].{
 				} else {
 					Number
 				}
-				Ok(LoweringBasics.falling(items, after(answer)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| items),
+						after(answer),
+					),
+				)
 			}
 			("push", given) if given > 0 => {
 				var $pushed = []
@@ -404,16 +427,28 @@ BuiltinLowering :: [].{
 						Emit.call(Runtime.push),
 					])
 				}
-				Ok(LoweringBasics.falling($pushed.append(Emit.store(receiver, Rax)), after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(
+							site,
+							|_| $pushed.append(Emit.store(receiver, Rax)),
+						),
+						after(Number),
+					),
+				)
 			}
 			("pop", 0) =>
 				Ok(
 					LoweringBasics.falling(
-						[
-							Emit.load(Rdi, receiver),
-							Emit.call(Runtime.pop),
-							Emit.store(receiver, Rax),
-						],
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[
+									Emit.load(Rdi, receiver),
+									Emit.call(Runtime.pop),
+									Emit.store(receiver, Rax),
+								],
+						),
 						after(Value),
 					),
 				)
@@ -429,7 +464,7 @@ BuiltinLowering :: [].{
 					Emit.call(routine),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
 			}
 			("reduce", 1) | ("reduce", 2) | ("slice", 0) | ("slice", 1) | ("slice", 2) => {
 				var $loaded = []
@@ -450,7 +485,7 @@ BuiltinLowering :: [].{
 						Emit.call(routine),
 						Emit.store(receiver, Rax),
 					])
-				Ok(LoweringBasics.falling(called, after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
 			}
 			("join", 0) | ("join", 1) => {
 				separator =
@@ -471,7 +506,12 @@ BuiltinLowering :: [].{
 				called = [Emit.load(Rdi, receiver)]
 					.concat(separator)
 					.concat([Emit.call(Runtime.join), Emit.store(receiver, Rax)])
-				Ok(LoweringBasics.falling(called, after(String)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(String),
+					),
+				)
 			}
 			("some", 1) | ("every", 1) | ("find", 1) | ("findIndex", 1) => {
 				(searched, kind) = match name {
@@ -487,7 +527,7 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.search),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
 			}
 			("indexOf", 1) | ("indexOf", 2) | ("includes", 1) | ("includes", 2) => {
 				(sought, kind) = if name == "indexOf" {
@@ -508,7 +548,7 @@ BuiltinLowering :: [].{
 						Emit.call(Runtime.index_of),
 						Emit.store(receiver, Rax),
 					])
-				Ok(LoweringBasics.falling(called, after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
 			}
 			# A `Value` may be a string, whose `concat` is not an array's.
 			("concat", _) => {
@@ -528,7 +568,7 @@ BuiltinLowering :: [].{
 						Emit.call(Runtime.concat_item),
 					])
 				}
-				Ok(LoweringBasics.falling($made, after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| $made), after(Array)))
 			}
 			("sort", 0) | ("sort", 1) | ("reverse", 0) => {
 				(routine, compared) =
@@ -542,7 +582,12 @@ BuiltinLowering :: [].{
 				called = [Emit.load(Rdi, receiver)]
 					.concat(compared)
 					.concat([Emit.call(routine), Emit.store(receiver, Rax)])
-				Ok(LoweringBasics.falling(called, after(Array)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Array),
+					),
+				)
 			}
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
@@ -561,7 +606,7 @@ BuiltinLowering :: [].{
 						collection_fast_items(site, { fast, receiver, base, slow_items: called })
 					Err(NoFastPath) => called
 				}
-				Ok(LoweringBasics.falling(items, after(Value)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| items), after(Value)))
 			}
 			("splice", _) => {
 				called = LoweringBasics.arguments_array_items(site, { base, count })
@@ -571,7 +616,12 @@ BuiltinLowering :: [].{
 						Emit.call(Runtime.splice),
 						Emit.store(receiver, Rax),
 					])
-				Ok(LoweringBasics.falling(called, after(Array)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Array),
+					),
+				)
 			}
 			# `shift` and `unshift` as splices at the start: `splice(0, 1)`'s
 			# item, and `splice(0, 0, ...items)` then the length.
@@ -591,7 +641,12 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.get_index),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(Value)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Value),
+					),
+				)
 			}
 			("unshift", _) => {
 				var $filled = [
@@ -619,7 +674,12 @@ BuiltinLowering :: [].{
 					Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 					Emit.store(receiver, Rax),
 				])
-				Ok(LoweringBasics.falling(called, after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Number),
+					),
+				)
 			}
 			("lastIndexOf", 1) => {
 				called = [
@@ -628,7 +688,12 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.last_index_of),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Number),
+					),
+				)
 			}
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
@@ -661,13 +726,17 @@ BuiltinLowering :: [].{
 		) ?? crash "BuiltinLowering.appended_items: a slot of the frame"
 		Ok(
 			LoweringBasics.falling(
-				[
-					Emit.load(Rdi, LoweringBasics.slot_place(slot)),
-					Emit.load(Rsi, top),
-					Emit.call(Runtime.add),
-					Emit.store(LoweringBasics.slot_place(slot), Rax),
-					Emit.store(top, Rax),
-				],
+				LoweringBasics.site_items(
+					site,
+					|_|
+						[
+							Emit.load(Rdi, LoweringBasics.slot_place(slot)),
+							Emit.load(Rsi, top),
+							Emit.call(Runtime.add),
+							Emit.store(LoweringBasics.slot_place(slot), Rax),
+							Emit.store(top, Rax),
+						],
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), kind),
 			),
 		)
@@ -741,7 +810,13 @@ BuiltinLowering :: [].{
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		numbered = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number)
 		constant = |bits| Ok(
-			LoweringBasics.falling(LoweringBasics.constant_items({ bits, to: top }), numbered),
+			LoweringBasics.falling(
+				LoweringBasics.site_items(
+					site,
+					|_| LoweringBasics.constant_items({ bits, to: top }),
+				),
+				numbered,
+			),
 		)
 		match (owner, key) {
 			# The doubles nearest pi and e.
@@ -827,7 +902,12 @@ BuiltinLowering :: [].{
 					from: LoweringBasics.stack_place(site.code, base),
 					to: receiver,
 				})
-				Ok(LoweringBasics.falling(copied, after(LoweringBasics.kind_below(state, 0))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| copied),
+						after(LoweringBasics.kind_below(state, 0)),
+					),
+				)
 			}
 			("Math", "max") | ("Math", "min") => {
 				start = if name == "max" {
@@ -845,13 +925,23 @@ BuiltinLowering :: [].{
 							Emit.store(receiver, Rax),
 						])
 				}
-				Ok(LoweringBasics.falling($items, after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| $items),
+						after(Number),
+					),
+				)
 			}
 			("Math", "pow") if count >= 2 => {
 				base_loaded = number_in({ at: 0, reg: Rdi })?
 				loaded = base_loaded.concat(number_in({ at: 1, reg: Rsi })?)
 				called = [Emit.call(Runtime.power), Emit.store(receiver, Rax)]
-				Ok(LoweringBasics.falling(loaded.concat(called), after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| loaded.concat(called)),
+						after(Number),
+					),
+				)
 			}
 			# The nearest single, in line: no routine.
 			("Math", "fround") if count > 0 => {
@@ -861,11 +951,17 @@ BuiltinLowering :: [].{
 					Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(loaded.concat(rounded).concat(stored), after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| loaded.concat(rounded).concat(stored)),
+						after(Number),
+					),
+				)
 			}
 			("Math", "fround") => Ok(
 				LoweringBasics.falling(
-					LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: receiver }),
+					LoweringBasics.site_items(site, |_|
+						LoweringBasics.constant_items({ bits: 0x7FF8000000000000, to: receiver })),
 					after(Number),
 				),
 			)
@@ -875,11 +971,21 @@ BuiltinLowering :: [].{
 						bits: 0x7FF8000000000000,
 						to: receiver,
 					})
-					Ok(LoweringBasics.falling(not_a_number, after(Number)))
+					Ok(
+						LoweringBasics.falling(
+							LoweringBasics.site_items(site, |_| not_a_number),
+							after(Number),
+						),
+					)
 				} else {
 					loaded = number_in({ at: 0, reg: Rdi })?
 					called = [Emit.call(Runtime.math_routine(name)), Emit.store(receiver, Rax)]
-					Ok(LoweringBasics.falling(loaded.concat(called), after(Number)))
+					Ok(
+						LoweringBasics.falling(
+							LoweringBasics.site_items(site, |_| loaded.concat(called)),
+							after(Number),
+						),
+					)
 				}
 			("Array", "isArray") => {
 				tested =
@@ -893,14 +999,22 @@ BuiltinLowering :: [].{
 							Instruction(Setcc({ condition: E, to: Al })),
 						].concat(LoweringBasics.boolean_items)
 					}
-				Ok(LoweringBasics.falling(tested.append(Emit.store(receiver, Rax)), after(Boolean)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(
+							site,
+							|_| tested.append(Emit.store(receiver, Rax)),
+						),
+						after(Boolean),
+					),
+				)
 			}
 			("Array", "of") => {
 				made = LoweringBasics.arguments_array_items(
 					site,
 					{ base, count },
 				).append(Emit.store(receiver, Rax))
-				Ok(LoweringBasics.falling(made, after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| made), after(Array)))
 			}
 			("Array", "from") if count == 1 or count == 2 => {
 				mapper =
@@ -915,13 +1029,23 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.array_from),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(Array)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Array),
+					),
+				)
 			}
 			# The milliseconds since the epoch, whole; any argument is unread,
 			# as in node.
 			("Date", "now") => {
 				called = [Emit.call(Runtime.date_now), Emit.store(receiver, Rax)]
-				Ok(LoweringBasics.falling(called, after(Number)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Number),
+					),
+				)
 			}
 			("String", "fromCharCode") => {
 				called = LoweringBasics.arguments_array_items(site, { base, count })
@@ -930,7 +1054,12 @@ BuiltinLowering :: [].{
 						Emit.call(Runtime.from_char_codes),
 						Emit.store(receiver, Rax),
 					])
-				Ok(LoweringBasics.falling(called, after(String)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(String),
+					),
+				)
 			}
 			# Refused by x86 alone (LoweringBasics.Limits): a number, whatever it
 			# is given, which the analysis types as one.
@@ -959,7 +1088,12 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.object_listing),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(called, after(Array)))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, |_| called),
+						after(Array),
+					),
+				)
 			}
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
@@ -1010,7 +1144,8 @@ BuiltinLowering :: [].{
 				]
 				Ok(
 					LoweringBasics.falling(
-						called,
+						LoweringBasics.site_items(site, |_|
+							called),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							Value,
@@ -1031,7 +1166,8 @@ BuiltinLowering :: [].{
 				})
 				Ok(
 					LoweringBasics.falling(
-						cleared.concat(undefined),
+						LoweringBasics.site_items(site, |_|
+							cleared.concat(undefined)),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							Undefined,
@@ -1090,7 +1226,8 @@ BuiltinLowering :: [].{
 		])
 		Ok(
 			LoweringBasics.falling(
-				made,
+				LoweringBasics.site_items(site, |_|
+					made),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), Object),
 			),
 		)
