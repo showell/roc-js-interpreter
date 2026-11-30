@@ -6,7 +6,8 @@
 --
 --   shale wasm/frame_profile.shale            (compile, then time)
 --   shale wasm/frame_profile.shale build=0    (time the module already built)
---   shale wasm/frame_profile.shale prof=1     (also write a --cpu-prof profile)
+--   shale wasm/frame_profile.shale prof=1     (also profile it, and print the module's
+--                                             functions by self time)
 --
 -- The module lands under the build mount beside kava_page_check's.
 
@@ -37,13 +38,22 @@ function main()
     if exists(path) then remove(path) end
     must(run({"xxd", "-r", "-p", "-", real(path)}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
   end
+  local prof = arg("prof", 0) == 1
   local argv = {"node", real("wasm/frame_profile.mjs"), real(path)}
-  if arg("prof", 0) == 1 then
+  if prof then
+    for p in glob(dir .. "/*.cpuprofile") do remove(p) end
     argv = {"node", "--cpu-prof", "--cpu-prof-dir=" .. real(dir), real("wasm/frame_profile.mjs"), real(path)}
   end
   local got = run(argv, {timeout_ms = 300000, whole = 100000, want = WANT_NODE})
   print(got.out)
   if got.code ~= 0 then fail(WHO .. ": frame_profile.mjs exited " .. got.code) end
+  if prof then
+    -- The module's own functions by self time, by their names
+    -- (wasm/roc/Names.roc), over the whole run: its warm-ups and timings.
+    local made = glob(dir .. "/*.cpuprofile")
+    if #made ~= 1 then fail(WHO .. ": " .. #made .. " profiles under " .. dir .. ", not one") end
+    print(must(run({"node", real("wasm/profile_summary.mjs"), real(made[1]), "wasm"}, {timeout_ms = 60000, tail = 20, want = WANT_NODE})).out)
+  end
 end
 
 main()
