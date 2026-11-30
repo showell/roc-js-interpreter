@@ -12,7 +12,9 @@
 -- over campfire.js's frames: one FNV-1a hash of the buffer for each of
 -- raster_check.mjs's hand-worked cases and for two frames at 320x180. No
 -- type's guard may fire in the checked run. A kava refusal's line number
--- counts campfire.kava's lines first. RASTER_FRICTION.md says where the
+-- counts campfire.kava's lines first. The program goes to kava in pieces
+-- (the prelude's `wasm_argv`), each under Linux's 131,072 bytes for one
+-- argument, which kava joins in order. RASTER_FRICTION.md says where the
 -- types made the port differ.
 
 const WHO = "canvas/campfire/raster_kava_check.shale"
@@ -47,7 +49,7 @@ function main()
   local source = program()
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), source}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(wasm_argv(WHO, {exe, mode, basename(PORT)}, source), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/raster." .. mode .. ".js"
     replace(js, r.out)
