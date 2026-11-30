@@ -88,9 +88,6 @@ Wasm :: [].{
 		exports : List(Wasm.Export),
 		element_segments : List(Wasm.ElementSegment),
 		data_segments : List(Wasm.DataSegment),
-		# The name section's function names, for a profiler: each function's
-		# index and its name. None, no name section.
-		function_names : List({ index : U64, name : Str }),
 	}
 
 	## What a `block`, `loop` or `if` takes and leaves: nothing, one value,
@@ -344,7 +341,7 @@ Wasm :: [].{
 				append_entry: append_code_entry,
 			},
 		)
-		$out = append_section(
+		append_section(
 			$out,
 			{
 				id: data_section_id,
@@ -352,7 +349,6 @@ Wasm :: [].{
 				append_entry: append_data_segment,
 			},
 		)
-		append_names($out, wasm.function_names)
 	}
 
 	## Bytes as hex, two lowercase digits a byte and a space between bytes.
@@ -792,26 +788,6 @@ append_section = |out, { id, section_entries, append_entry }|
 		append_unsigned(out.append(id), $contents.len()).concat($contents)
 	}
 
-## The custom section `name` with its function names' subsection (1), each
-## function's index and its name; nothing when there are none. Engines
-## read it for a stack's and a profile's names alone.
-append_names : List(U8), List({ index : U64, name : Str }) -> List(U8)
-append_names = |out, names|
-	if names.is_empty() {
-		out
-	} else {
-		var $map = append_unsigned([], names.len())
-		for { index, name } in names {
-			$map = append_name(append_unsigned($map, index), name)
-		}
-		subsection = append_unsigned([1], $map.len()).concat($map)
-		contents = append_name([], "name").concat(subsection)
-		append_unsigned(out.append(0), contents.len()).concat(contents)
-	}
-
-## A name section of one function's name, after the module's other sections.
-expect Wasm.hex_text(append_names([], [{ index: 2, name: "f" }])) == "00 0b 04 6e 61 6d 65 01 04 01 02 01 66"
-
 ## `value`'s unsigned LEB128 appended to `out`.
 append_unsigned : List(U8), U64 -> List(U8)
 append_unsigned = |out, value| {
@@ -1160,7 +1136,6 @@ empty_module = {
 	exports: [],
 	element_segments: [],
 	data_segments: [],
-	function_names: [],
 }
 
 ## One instruction's bytes as hex, for the expects.

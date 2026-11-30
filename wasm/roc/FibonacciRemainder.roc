@@ -108,7 +108,6 @@ fibonacci_module = |steps, modulus| {
 	exports: [{ name: "main", target: Function(1) }],
 	element_segments: [],
 	data_segments: [],
-	function_names: [],
 }
 
 ## `main`'s body. Local 0 is a, 1 is b, 2 the sum, 3 the steps left;
