@@ -783,10 +783,11 @@ KavaReader :: [].{
 	}
 
 	## Whether `own`, `lent` or `inout` stands before an array or an object
-	## literal on its line (`f(lent [1])`), which JavaScript would read as an
-	## index into, or a stray block after, a name nothing declares; or before
-	## a `(` on any line (`f(lent (a))`, `own(xs)`), which JavaScript reads as
-	## a call of a function of that name, whatever lies between: each
+	## literal (`f(lent [1])`), which JavaScript would read as an index into,
+	## or a stray block after, a name nothing declares; or before a `(`
+	## (`f(lent (a))`, `own(xs)`), which JavaScript reads as a call of a
+	## function of that name. A line's end between them changes nothing
+	## (`f(lent` then `[1])` on the next line is still an index): each
 	## refused, since the word goes before a variable's bare name (LANGUAGE.md
 	## 2.9) and only a variable has an owner to hand over or lend from. A
 	## property of that name (`o.lent[0]`, `o.own(x)`) and a function's own
@@ -794,8 +795,7 @@ KavaReader :: [].{
 	is_held_opener : KavaState.State, Str -> Bool
 	is_held_opener = |reader, word| {
 		next = KavaState.next_token(reader).kind
-		opens_literal = next == Punct("[") or next == Punct("{")
-		is_literal = opens_literal and KavaState.is_next_on_line(reader)
+		is_literal = next == Punct("[") or next == Punct("{")
 		is_call = next == Punct("(")
 		is_named = if reader.at == 0 {
 			False

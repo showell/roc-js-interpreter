@@ -1,0 +1,4 @@
+// refused: `lent` lends a variable: a literal has no owner to lend from; name it first (`const xs = [...]`) or pass it bare (line 3, column 19)
+function total(lent xs) { return xs.length; }
+console.log(total(lent
+  [1, 2]));

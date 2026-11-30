@@ -418,39 +418,58 @@ KavaTyping :: [].{
 				shape: field.shape,
 			},
 		)
-		var $shapes = facts.names.map(|fact| fact.scalar)
+		# Each type written, at the place of what it types: a name's, a
+		# function's, a declared field's.
+		var $placed = facts.names.map(
+			|fact| {
+				shape: fact.scalar,
+				line: fact.line,
+				column: fact.column,
+			},
+		)
 		for fact in facts.signatures {
 			for parameter in fact.signature.parameters {
 				match parameter.scalar {
 					Typed(shape) => {
-						$shapes = $shapes.append(shape)
+						$placed = $placed.append({ shape, line: fact.line, column: fact.column })
 					}
 					Untyped => {}
 				}
 			}
 			match fact.signature.result {
 				Typed(shape) => {
-					$shapes = $shapes.append(shape)
+					$placed = $placed.append({ shape, line: fact.line, column: fact.column })
 				}
 				_ => {}
 			}
 		}
-		$shapes = List.concat($shapes, fields.map(|field| field.shape))
-		var $mentioned = []
-		for shape in $shapes {
-			$mentioned = List.concat($mentioned, KavaTyping.classes_named(shape))
+		for field in reader.typed_fields {
+			here = KavaState.token_at(reader, field.index)
+			$placed = $placed.append({
+				shape: field.shape,
+				line: here.line,
+				column: here.column,
+			})
 		}
+		var $places = []
+		for typed in $placed {
+			for class_name in KavaTyping.classes_named(typed.shape) {
+				$places = $places.append({ class_name, line: typed.line, column: typed.column })
+			}
+		}
+		mentioned = $places.map(|place| place.class_name)
 		signed = facts.signatures.map(|fact| { line: fact.line, column: fact.column })
-		classes = KavaClasses.classes_of(tree, { fields, mentioned: $mentioned, signed })
-		for class_name in $mentioned {
+		classes = KavaClasses.classes_of(tree, { fields, mentioned, signed })
+		for place in $places {
+			class_name = place.class_name
 			if class_name == "void" {
 				return Err({
 					why: Str.concat(
 						"type: `void` is only a function's result, written `): void`; ",
 						"a value has a type: name it",
 					),
-					line: 0,
-					column: 0,
+					line: place.line,
+					column: place.column,
 				})
 			}
 			if KavaClasses.class_named(classes, class_name) == Err(NotFound) {
@@ -459,8 +478,8 @@ KavaTyping :: [].{
 						"type: `${class_name}` names no class of this program: ",
 						"declare `class ${class_name}`, or name a class it declares",
 					),
-					line: 0,
-					column: 0,
+					line: place.line,
+					column: place.column,
 				})
 			}
 		}
