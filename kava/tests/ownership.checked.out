@@ -2,9 +2,9 @@ use after hand-over threw: kava: items is spent: it was handed over (ownership.k
 printing it threw: kava: items is spent: it was handed over (ownership.kava, line 45)
 a new value gave 2
 lent reads gave 9
-lent array written threw: kava: lent new Array(1) failed: it was written (ownership.kava, line 53)
-lent argument written threw: kava: lent new Map([["a", 1]]) failed: it was written (ownership.kava, line 54)
-lent nested write threw: kava: lent Object.assign({}, { name: "ada" }) failed: it was written (ownership.kava, line 55)
+lent array written threw: kava: lent spare failed: it was written (ownership.kava, line 54)
+lent argument written threw: kava: lent new Map([["a", 1]]) failed: it was written (ownership.kava, line 55)
+lent nested write threw: kava: lent ada failed: it was written (ownership.kava, line 57)
 lent map read gave 2
 true [ 4, 5 ]
 [exit 0]

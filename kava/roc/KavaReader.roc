@@ -805,10 +805,11 @@ KavaReader :: [].{
 	held_literal_fault : Str, Lexer.TokenKind -> Str
 	held_literal_fault = |word, opener| {
 		named = if (opener == Punct("[")) "`const xs = [...]`" else "`const o = {...}`"
+		no_owner = "a literal has no owner to lend from"
 		does = match word {
 			"own" => "hands over a variable: a literal has no owner to hand it over"
-			"inout" => "lends a variable for change: a literal has no owner to lend from; name it first (${named})"
-			_ => "lends a variable: a literal has no owner to lend from"
+			"inout" => "lends a variable for change: ${no_owner}; name it first (${named})"
+			_ => "lends a variable: ${no_owner}"
 		}
 		bare = "name it first (${named}) or pass it bare"
 		if (word == "inout") "`inout` ${does}" else "`${word}` ${does}; ${bare}"
