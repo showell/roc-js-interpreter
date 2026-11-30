@@ -22,7 +22,7 @@ shale x86/cost.shale native=<Roc's executable> range=14c0-14e1  # one loop, read
 
 ## The kernels
 
-sum_array (an integer array summed), dot (two arrays of doubles), fibonacci_remainder (Fibonacci modulo a prime), call (a small function in a loop), call_loop (the same with a loop in its callee), fields (two fields of one object), push (pushes onto a new array), map_get (lookups in a Map), concat and append_read (a string built, then read; `append_read.kava` is the same with `own let s`), walk and threaded (two of the fourteen race's costs: a `for ... of`, and its decrement line), method and text_keys (two of the bank race's: `Random.next`, and `accounts[names[...]]`). Each file's header says what it stresses.
+sum_array (an integer array summed), dot (two arrays of doubles), fibonacci_remainder (Fibonacci modulo a prime), call (a small function in a loop), call_loop (the same with a loop in its callee), fields (two fields of one object), push (pushes onto a new array), map_get (lookups in a Map), concat and append_read (a string built, then read; `append_read.kava` is the same with `own let s`), walk and threaded (two of the fourteen race's costs: a `for ... of`, and its decrement line), method and text_keys (two of the bank race's: `Random.next`, and `accounts[names[...]]`), vec3 (Rocco's `vec3Dot`, `vec3Cross` and `vec3Add`: fields of small literal objects, each read again in a straight run). Each file's header says what it stresses.
 
 ## Three kernels with no Roc twin: the SAT kernels' stand-ins
 
