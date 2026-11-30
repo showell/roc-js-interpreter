@@ -161,9 +161,20 @@ function pack(r: Byte, g: Byte, b: Byte, a: Byte): Pixel {
 }
 
 // d + s, at most 255.
-function add_clamped(d: Byte, s: Byte): Byte requires 0 <= d && d <= 255 ensures result <= 255 {
+function add_clamped(d: Byte, s: Byte): Byte
+	requires 0 <= d && d <= 255 && 0 <= s && s <= 255
+	ensures 0 <= result && result <= 255
+{
 	const v: Byte = d + s;
 	return v > 255 ? 255 : v;
+}
+
+// v held to 0..255: a polygon's colour and alpha pass through it once, in
+// `fill_polygon`, so every byte the blend computes is proved in range.
+function byte_clamped(v: i32): Byte ensures 0 <= result && result <= 255 {
+	if (v < 0) return 0;
+	if (v > 255) return 255;
+	return v;
 }
 
 // Pixels from..to-1 of row `y`, blended, and their count. The caller clips
@@ -171,11 +182,13 @@ function add_clamped(d: Byte, s: Byte): Byte requires 0 <= d && d <= 255 ensures
 // the row and the row in the buffer, so no pixel's index needs a check. Over is d = (s * A + d * (255 - A) + 127) div 255; additive is
 // d = min(255, d + (s * A + 127) div 255). The alpha byte's source is 255,
 // so its additive term is (255 * A + 127) div 255, which is A, as raster.js
-// adds it. An opaque over (A = 255, each source byte in 0..255) is
+// adds it. An opaque over (A = 255, each source byte in 0..255, as the
+// `requires` says) is
 // (s * 255 + 127) div 255, which is s, whatever d was: the span is one
 // pixel written, none read.
 function span_fill(inout px: Pixel[], w: i64, h: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64
 	requires 0 <= y && y < h && 0 <= from && from <= to && to <= w
+	requires 0 <= r && r <= 255 && 0 <= g && g <= 255 && 0 <= b && b <= 255 && 0 <= alpha && alpha <= 255
 	ensures 0 <= result
 	cost linear(to - from)
 {
@@ -188,7 +201,7 @@ function span_fill(inout px: Pixel[], w: i64, h: i64, y: i64, from: Sub, to: Sub
 	const ag: Byte = divTrunc(sg, 255);
 	const ab: Byte = divTrunc(sb, 255);
 	const row: i64 = y * w;
-	if (add !== 1 && alpha === 255 && r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
+	if (add !== 1 && alpha === 255) {
 		const solid: Pixel = pack(r, g, b, 255);
 		for (let x: i64 = from; x < to; x++) px[row + x] = solid;
 		return to - from;
@@ -236,10 +249,10 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 	if (y1 > h) y1 = h;
 	const a: number = Math.round(p.a * 255);
 	if (a <= 0) return 0;
-	const alpha: Byte = a > 255 ? 255 : toI32(a);
-	const r: Byte = toI32(p.r);
-	const g: Byte = toI32(p.g);
-	const b: Byte = toI32(p.b);
+	const alpha: Byte = byte_clamped(a > 255 ? 255 : toI32(a));
+	const r: Byte = byte_clamped(toI32(p.r));
+	const g: Byte = byte_clamped(toI32(p.g));
+	const b: Byte = byte_clamped(toI32(p.b));
 	let filled: i64 = 0;
 	own let xs: Sub[] = [];
 	own let ws: i32[] = [];

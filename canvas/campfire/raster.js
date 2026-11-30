@@ -19,7 +19,9 @@
 //   additive: d = min(255, d + (s * A + 127) div 255)
 //   which is canvas's `source-over` and `lighter` with globalAlpha a on an
 //   opaque destination (the sky always paints one first), rounded to the
-//   nearest byte. The alpha byte follows the same two rules.
+//   nearest byte. The alpha byte follows the same two rules. A polygon's
+//   r, g, b and A are each clamped to 0..255 once, before its first row,
+//   so the kernel proves every blended byte in range.
 //
 // The products in an edge's crossing reach about 2^50, past 32 bits: exact
 // in a JS number (below 2^53), and an i64 in the kernel.
@@ -125,6 +127,14 @@ function add_clamped(d, s) {
 	return v > 255 ? 255 : v;
 }
 
+// v held to 0..255: a polygon's colour and alpha pass through it once, in
+// `fill_polygon`, as the kernel's do.
+function byte_clamped(v) {
+	if (v < 0) return 0;
+	if (v > 255) return 255;
+	return v;
+}
+
 function blend_add(pixels, i, r, g, b, alpha) {
 	pixels[i] = add_clamped(pixels[i], ((r * alpha + 127) / 255) | 0);
 	pixels[i + 1] = add_clamped(pixels[i + 1], ((g * alpha + 127) / 255) | 0);
@@ -137,7 +147,7 @@ function span_fill(pixels, w, y, from, to, r, g, b, alpha, add) {
 	var x0 = from < 0 ? 0 : from;
 	var x1 = to > w ? w : to;
 	// An opaque over: (s * 255 + 127) div 255 is s, whatever was there.
-	if (add !== 1 && alpha === 255 && r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
+	if (add !== 1 && alpha === 255) {
 		for (var i = 4 * (y * w + x0); i < 4 * (y * w + x1); i += 4) {
 			pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = 255;
 		}
@@ -170,13 +180,16 @@ function fill_polygon(p, w, h, pixels, edges, xs, ws) {
 	var alpha = Math.round(p.a * 255);
 	if (alpha <= 0) return pixels;
 	if (alpha > 255) alpha = 255;
+	var r = byte_clamped(p.r);
+	var g = byte_clamped(p.g);
+	var b = byte_clamped(p.b);
 	for (var y = y0; y < y1; y++) {
 		var yc = y * RASTER_SUB + RASTER_HALF;
 		var m = row_crossings(edges, count, yc, xs, ws);
 		var winding = 0;
 		for (var c = 0; c + 1 < m; c++) {
 			winding += ws[c];
-			if (winding !== 0) span_fill(pixels, w, y, xs[c], xs[c + 1], p.r, p.g, p.b, alpha, p.add);
+			if (winding !== 0) span_fill(pixels, w, y, xs[c], xs[c + 1], r, g, b, alpha, p.add);
 		}
 	}
 	return pixels;
