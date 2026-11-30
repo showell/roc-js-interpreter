@@ -568,6 +568,7 @@ KavaTyping :: [].{
 		mode : KavaTyping.Phase,
 	} -> Try(KavaTyping.Table, Lexer.Fault)
 	settled_entries = |tree, start| {
+		var $older = start.previous
 		var $previous = start.previous
 		var $rounds = 0
 		while $rounds < 40 {
@@ -575,13 +576,25 @@ KavaTyping :: [].{
 			if walk.bindings == $previous {
 				return Ok($previous)
 			}
+			$older = $previous
 			$previous = walk.bindings
 			$rounds = $rounds + 1
 		}
+		# Placed at a local whose type the last walk still changed: a judging
+		# walk, run on this path alone, gives each local's declaring place.
+		judging = { ..start, previous: $previous, mode: Judging }
+		placing = KavaTyping.sweep_through(tree, judging)
+		is_moving = |(_, variable)| $previous.get(variable) != $older.get(variable)
+		who = "KavaTyping.settled_entries"
+		no_local = "${who}: a walk that changed the table changed a declared local"
+		(at, variable) = placing.declared.find_first(is_moving) ?? crash no_local
+		no_entry = "${who}: a changed local is in the table"
+		name = ($previous.get(variable) ?? crash no_entry).name
+		unsettled = "type: the untyped locals' types didn't settle in 40 walks"
 		Err({
-			why: "type: the untyped locals' types didn't settle in 40 walks, a fault of kava's own",
-			line: 0,
-			column: 0,
+			why: "${unsettled} (`${name}`'s still changed), a fault of kava's own",
+			line: at.line,
+			column: at.column,
 		})
 	}
 

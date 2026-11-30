@@ -275,9 +275,9 @@ taken_edits = |reader, found| {
 applied_or_fault : List(U8), List(Edits.Edit) -> Try(Str, Lexer.Fault)
 applied_or_fault = |src, edits| match Edits.text_with(src, edits) {
 	Ok(text) => Ok(text)
-	Err(Overlapping(at)) => Err({
-		why: "two of KavaScript's edits overlap at byte ${at.to_str()}, a fault of kava's own",
-		line: 0,
-		column: 0,
-	})
+	# kava makes each edit at its own token, so no two overlap.
+	Err(Overlapping(at)) => {
+		who = "KavaOutput.applied_or_fault"
+		crash "${who}: two of KavaScript's edits overlap at byte ${at.to_str()}"
+	}
 }

@@ -267,13 +267,10 @@ KavaOwnership :: [].{
 			List.concat(reader.strip_edits, reader.tree_cuts),
 		) {
 			Ok(text) => text
+			# Strip mode's edits only take text out, so each blanks.
 			Err(Unblankable(at)) => {
-				why = "strip mode's edit at byte ${at.to_str()} writes text, a fault of kava's own"
-				return Err({
-					why: why,
-					line: 0,
-					column: 0,
-				})
+				who = "KavaOwnership.found_in"
+				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
 			}
 		}
 		tree = match Parser.program_of(blank, Core) {
@@ -1739,6 +1736,22 @@ KavaOwnership :: [].{
 		_ => Err(Unplaced)
 	}
 
+	## Where the text of an expression that reaches into a held variable
+	## starts, optional links and chains included (`xs?.[0]`): the held
+	## variable's name, which every such expression starts with.
+	reach_start : Ast.Expression -> Ast.Where
+	reach_start = |tree| match tree {
+		Name(_, _, at) => at
+		Member(object, _, _) => KavaOwnership.reach_start(object)
+		Index(object, _, _) => KavaOwnership.reach_start(object)
+		Call(callee, _, _) => KavaOwnership.reach_start(callee)
+		OptionalMember(object, _, _) => KavaOwnership.reach_start(object)
+		OptionalIndex(object, _, _) => KavaOwnership.reach_start(object)
+		OptionalCall(callee, _, _) => KavaOwnership.reach_start(callee)
+		Chain(chain) => KavaOwnership.reach_start(chain)
+		_ => crash "KavaOwnership.reach_start: a held variable is reached through its name"
+	}
+
 	expressions : {
 		codes : List(Ast.Expression),
 		handling : KavaOwnership.Handling,
@@ -1948,7 +1961,7 @@ KavaOwnership :: [].{
 	spread_walked = |{ code, flow }| {
 		match KavaOwnership.held_of(code, flow) {
 			Ok(held) if !KavaOwnership.are_items_values(held.shape) => {
-				at = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }
+				at = KavaOwnership.reach_start(code)
 				name = held.root.name
 				copies = "`...${name}` copies `${name}`'s items into another value"
 				shares = "${copies}, which would share them"
@@ -1972,7 +1985,7 @@ KavaOwnership :: [].{
 		if keeps {
 			match KavaOwnership.part_of(code, flow) {
 				Ok(part) => {
-					at = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }
+					at = KavaOwnership.reach_start(code)
 					why = KavaOwnership.part_kept(part.reached.root, part.reach)
 					return Err(KavaOwnership.fault_at(at, why))
 				}
@@ -2555,10 +2568,9 @@ KavaOwnership :: [].{
 					in_place = "its use of each item can be held"
 					callback = "`${container}.${method}`'s callback"
 					written = "${callback} must be written in place, so ${in_place}"
-					nowhere = { line: 0, column: 0 }
 					at = match KavaOwnership.first_place(tree) {
 						Ok(place) => place
-						Err(Unplaced) => KavaOwnership.first_place(callee) ?? nowhere
+						Err(Unplaced) => KavaOwnership.first_place(callee) ?? call_at
 					}
 					fix = "write `${container}.${method}((item) => ...)`"
 					return Err(KavaOwnership.fault_at(at, "${written}: ${fix}"))

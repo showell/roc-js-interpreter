@@ -105,21 +105,17 @@ KavaTypes :: [].{
 		Err(OutOfBounds) => End
 	}
 
-	## A fault at a token, saying why.
+	## A fault at a token, saying why: past the last token, at the end of
+	## the source, where the `End` token that closes every token list sits.
 	fault_at : List(KavaTokens.Spanned), { index : U64, why : Str } -> Lexer.Fault
 	fault_at = |tokens, place| {
 		why = place.why
-		match tokens.get(place.index) {
-			Ok(found) => {
-				why: why,
-				line: found.line,
-				column: found.column,
-			}
-			Err(OutOfBounds) => {
-				why: why,
-				line: 0,
-				column: 0,
-			}
+		no_end = "KavaTypes.fault_at: every token list ends with its `End`"
+		found = tokens.get(place.index) ?? (tokens.last() ?? crash no_end)
+		{
+			why: why,
+			line: found.line,
+			column: found.column,
 		}
 	}
 
