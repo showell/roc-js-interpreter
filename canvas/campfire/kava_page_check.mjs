@@ -5,10 +5,12 @@
 //   node canvas/campfire/kava_page_check.mjs MODULE.wasm
 //
 // 1. It writes kava_module.js beside kava.html: the module as base64, so the
-//    page opens from a file with no server.
+//    page opens from a file with no server, and the KavaScript it was
+//    compiled from, for the page's source view (source_view.js).
 // 2. It holds kava.html's scripts to the three the page may load
-//    (wasm_convention.js, kava_module.js, kava_driver.js): no JavaScript
-//    core or raster, so nothing on the page draws without wasm.
+//    (wasm_convention.js, kava_module.js, source_view.js, kava_driver.js):
+//    no JavaScript core or raster, so nothing on the page draws without
+//    wasm. (source_view.js shows the KavaScript; it draws nothing.)
 // 3. Through wasm_convention.js's `draw`, the page's own side of the calling
 //    convention, it holds the module's buffer for a few t at 320x180 to
 //    raster.js filling campfire.js's frame(t).
@@ -16,7 +18,9 @@
 //    frame and raster.js's fill, after warm-up runs.
 // 5. It opens kava.html in headless Chromium at 960 by 600, sets the clock
 //    and pauses at a few t, and holds the canvas to the same. Anything the
-//    page throws or prints to its error line fails the run.
+//    page throws or prints to its error line fails the run. Its source view
+//    must open on campfire.kava with its cost claims named, pause the
+//    animation, and close again.
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -31,13 +35,21 @@ if (!module_path) {
 	process.exit(2);
 }
 const bytes = readFileSync(module_path);
-writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\n");
+// The module's source, in the order kava_page_check.shale compiles it,
+// campfire.kava without its closing `main();` as the module has it.
+const KAVA_SOURCE = [
+	{ name: "math.kava", path: "../../kava/lib/math.kava" },
+	{ name: "campfire.kava", path: "campfire.kava", main: true },
+	{ name: "raster.kava", path: "raster.kava" },
+	{ name: "kava_scene.kava", path: "kava_scene.kava" },
+].map((f) => ({ name: f.name, main: f.main === true, text: readFileSync(join(here, f.path), "utf8").replace(/\nmain\(\);\n$/, "\n") }));
+writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");
 let wrong = 0;
 
 const scripts = [...read("kava.html").matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-const allowed = ["wasm_convention.js", "kava_module.js", "kava_driver.js"];
+const allowed = ["wasm_convention.js", "kava_module.js", "source_view.js", "kava_driver.js"];
 if (scripts.join(",") !== allowed.join(",") || /<script>/.test(read("kava.html"))) {
 	console.log("FAIL kava.html loads " + scripts.join(", ") + ", not just " + allowed.join(", "));
 	wrong++;
@@ -120,6 +132,30 @@ await withBrowser(async (link) => {
 		} else {
 			console.log("page t=" + t + " " + got.w + "x" + got.hh + " fnv1a " + hex(got.h) + ", as raster.js over campfire.js");
 		}
+	}
+	// The source view: the link opens it on campfire.kava, its cost claims
+	// named above the text, the animation paused behind it; its button
+	// closes it and the animation runs again.
+	await evaluate(page, "paused = false;");
+	const source = await evaluate(page, `(() => {
+		document.getElementById("source-link").click();
+		const v = document.getElementById("source-view");
+		const r = { shown: v.style.display !== "none", paused_open: paused,
+			files: [...v.querySelectorAll(".files button")].map((b) => b.textContent).join(","),
+			on: v.querySelector(".files button.on").textContent,
+			claims: [...v.querySelectorAll(".claims a")].map((a) => a.textContent),
+			lines: v.querySelectorAll("pre .ln").length };
+		v.querySelector("header button").click();
+		r.closed = v.style.display === "none";
+		r.paused_after = paused;
+		return r;
+	})()`);
+	const want_lines = read("campfire.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
+		console.log("FAIL the source view: " + JSON.stringify(source));
+		wrong++;
+	} else {
+		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, its cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
 	}
 	const error_text = await evaluate(page, "document.getElementById('error').textContent");
 	if (error_text !== "") { console.log("FAIL the page's error line: " + error_text); wrong++; }

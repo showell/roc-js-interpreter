@@ -11,17 +11,21 @@
 	#info { position: fixed; left: 12px; bottom: 10px; opacity: 0.75; pointer-events: none; }
 	#title { position: fixed; left: 12px; top: 10px; opacity: 0.75; pointer-events: none; }
 	#running { position: fixed; left: 12px; top: 30px; opacity: 0.75; pointer-events: none; }
-	#error { position: fixed; left: 12px; top: 52px; color: var(--error); white-space: pre-wrap; }
+	#source-link { position: fixed; left: 12px; top: 52px; padding: 2px 8px; border: 1px solid #34343a; border-radius: 6px; background: #12161c; color: #7aa2f0; text-decoration: none; }
+	#source-link:hover { border-color: #7aa2f0; }
+	#error { position: fixed; left: 12px; top: 82px; color: var(--error); white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
 <div id="title">The robot campfire, the whole scene in KavaScript compiled to wasm. Space or a click pauses.</div>
 <div id="running"></div>
+<a id="source-link" href="#">Read the KavaScript</a>
 <div id="error"></div>
 <div id="info"></div>
 <script src="wasm_convention.js"></script>
 <script src="kava_module.js"></script>
+<script src="source_view.js"></script>
 <script src="kava_driver.js"></script>
 </body>
 </html>

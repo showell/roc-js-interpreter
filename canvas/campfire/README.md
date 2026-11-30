@@ -127,7 +127,9 @@ hashes by `shale canvas/campfire/raster_kava_check.shale`;
   `kava_scene.kava`, works out each frame's polygons and fills the pixel
   buffer; the page only blits it. It loads no JavaScript core or raster, so
   nothing on it could draw without wasm, and a line on it names the sources
-  and the module's size. `shale canvas/campfire/kava_page_check.shale`
+  and the module's size. A link under that line, "Read the KavaScript",
+  opens the four files read-only (`source_view.js`), each function's cost
+  claim named above the text; it pauses the scene until it is closed. `shale canvas/campfire/kava_page_check.shale`
   builds the module (a few minutes) and holds the page's canvas to
   campfire.js and raster.js.
 - **`wasm.html` is the raster-only preview:** campfire.js (with math.js) makes the
@@ -136,12 +138,13 @@ hashes by `shale canvas/campfire/raster_kava_check.shale`;
 
 Each check writes its module beside the page as base64 in a script
 (`kava_module.js`, `raster_wasm_module.js`), so a page opens from a file
-with no server; neither is kept in git. Every path is relative, so a host
+with no server; neither is kept in git. `kava_module.js` also carries the
+KavaScript the module was compiled from, for the source view. Every path is relative, so a host
 copies the files of a page into one folder:
 
 | Page | Files a host needs |
 |---|---|
-| `kava.html` | `kava.html`, `wasm_convention.js`, `kava_module.js`, `kava_driver.js` |
+| `kava.html` | `kava.html`, `wasm_convention.js`, `kava_module.js`, `source_view.js`, `kava_driver.js` |
 | `wasm.html` | `wasm.html`, `math.js`, `campfire.js`, `wasm_convention.js`, `raster_wasm_module.js`, `wasm_driver.js` |
 | `index.html` | `index.html`, `math.js`, `campfire.js`, `driver.js` |
 
