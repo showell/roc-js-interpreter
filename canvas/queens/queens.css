@@ -6,8 +6,8 @@
    board's place is queens.js's layout(): its left at 18% of the width, its
    top at 13% of the height, its side 78% of the height; the strip sits in
    the band above it, the counters in the column to its left, the list of
-   solutions (placed by driver.js from layout()) to its right, the title
-   under the list. The strip's look follows the Nibble pages' cells
+   solutions (placed by driver.js from layout()) to its right, the strap
+   and the title under the list. The strip's look follows the Nibble pages' cells
    (cook-levin's web/nibble.css). */
 :root { --bg: #12161c; --text: #e6eaee; --muted: #8d96a3; --line: #34343a; --panel: #1c2129; --accent: #7aa2f0; --good: #ffce40; --bad: #d62828; --purple: #612bde; }
 html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
@@ -34,8 +34,9 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--text); font
 #ff { position: absolute; right: 1.4cqw; top: 2.2cqh; pointer-events: none; padding: 0.9cqh 1.6cqh; background: #b3121b; color: #fff; font: italic 900 2.6cqh/1 system-ui, sans-serif; letter-spacing: 0.08em; opacity: 0; }
 /* The commentary, in the band under the board. */
 #caption { position: absolute; left: 18cqw; width: 78cqh; bottom: 0.6cqh; text-align: center; pointer-events: none; font-size: 2.3cqh; line-height: 1.2; text-shadow: 0 1px 3px #000; }
-#strap { position: absolute; left: 1.4cqw; bottom: 16cqh; display: flex; pointer-events: none; font: 700 3cqh/1 system-ui, sans-serif; letter-spacing: 0.05em; box-shadow: 0 2px 10px rgba(0,0,0,0.5); opacity: 0; }
-#strap span { padding: 0.45em 0.7em; }
+/* The strap: in the right column, under the list (which ends at 13cqh + 78cqh * 0.78, about 74cqh) and over the title, its line under its title so it fits the column and never crosses the board. */
+#strap { position: absolute; left: calc(18cqw + 81cqh); top: 76cqh; max-width: calc(82cqw - 84cqh); display: flex; flex-direction: column; align-items: flex-start; pointer-events: none; font: 700 2.6cqh/1 system-ui, sans-serif; letter-spacing: 0.05em; box-shadow: 0 2px 10px rgba(0,0,0,0.5); opacity: 0; }
+#strap span { padding: 0.4em 0.7em; white-space: nowrap; }
 #strap-title { background: var(--purple); color: #fff; }
 #strap.stuck #strap-title { background: var(--bad); }
 #strap-line { background: rgba(16,22,31,0.92); color: #f2f4f6; font-weight: 600; }

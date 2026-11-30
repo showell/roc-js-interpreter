@@ -46,7 +46,8 @@ and the speed.
 **The picture** is a fixed 960 by 540, letterboxed in the window and scaled
 by the browser, the same on index.html and wasm.html (queens.css): the
 counters in the left column, the strip above the board, the board on the
-left, the list of solutions to its right. Every part over the picture is
+left, the list of solutions to its right with the strap under it, clear of
+the board. Every part over the picture is
 sized in the stage's container units, so it scales with it.
 
 **The list of solutions** stands to the board's right, and gains a line as each solution is found, in step with the counter. A

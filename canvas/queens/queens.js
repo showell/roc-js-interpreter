@@ -475,7 +475,7 @@ function layout(width, height, n) {
 	const top = height * 0.13;
 	const left = width * 0.18;
 	const px = left + side + gap;
-	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.86 } };
+	return { left: left, top: top, sq: side / n, side: side, panel: { x: px, y: top, w: width - px - gap, h: side * 0.78 } };
 }
 
 // The squares in `row` attacked by queens below it (each the nearest
