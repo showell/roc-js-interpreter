@@ -674,17 +674,7 @@ finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str
 finished_code = |{ functions, trying, main_label, tail_statements }| {
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
-			functions_trimmed({
-				functions: functions.map(
-					|{ index, emission, promotion }|
-						promoted_function({
-							index,
-							statements: code_statements(emission),
-							promotion,
-						}),
-				),
-				trying,
-			}),
+			functions_trimmed({ functions: functions.map(written_function), trying }),
 		),
 		tail_statements,
 	})
@@ -1137,15 +1127,54 @@ Promotion : [
 	),
 ]
 
-## A code's statements with their registers promoted: once, on the lowering
-## a program keeps (`finished_code`), never in a pass whose walks are
-## relearned or replaced.
-promoted_function : {
+## A settled code's statements, written once and with their registers
+## promoted, on the lowering a program keeps (`finished_code`), never in a
+## pass whose walks are relearned or replaced. They are written by a walk
+## from the code's start with the kinds its walks settled at (`Emission`),
+## which goes as its last walk went (`code_items`: a walk restarted at a
+## head goes as one from the start), writing each instruction's statements
+## as it goes. The analysis's walks write none.
+written_function : {
 	index : U64,
-	statements : List(Assembly.Statement),
+	emission : Emission,
 	promotion : Promotion,
 } -> { index : U64, statements : List(Assembly.Statement) }
-promoted_function = |{ index, statements, promotion }|
+written_function = |{ index, emission, promotion }| {
+	{
+		context,
+		frames,
+		setup,
+		heads,
+		doubted,
+		demoted,
+		thresholds,
+		spent,
+	} = emission
+	walked = code_walk(
+		context,
+		{
+			frames,
+			setup,
+			heads,
+			doubted,
+			demoted,
+			thresholds,
+			spent,
+			from: 0,
+			marks: Dict.empty(),
+			emit: True,
+		},
+	)
+	statements = match walked {
+		Ok(
+			{
+				step: Walked({ lowered: _, statements: written }),
+				reads: _,
+				marks: _,
+			},
+		) => written
+		_ => crash "Lowering.written_function: a settled code walks as its last walk did"
+	}
 	match promotion {
 		Kept => { index, statements }
 		Promote({ frame_bytes, worth_renaming, cold }) => {
@@ -1158,6 +1187,7 @@ promoted_function = |{ index, statements, promotion }|
 			}),
 		}
 	}
+}
 
 ## The codes a kind names as a function's: `Function`'s and `Closure`'s.
 kind_codes : LoweringBasics.Kind -> List(U64)
@@ -1878,7 +1908,7 @@ code_refusal = |context, fault| {
 ## returns, and the kinds of the calls it makes.
 CodeItems : {
 	# What its statements are written from, once its kinds settle
-	# (`code_statements`): only the lowering a program keeps writes them, and
+	# (`written_function`): only the lowering a program keeps writes them, and
 	# a pass's walks read none of them.
 	emission : Emission,
 	promotion : Promotion,
@@ -1990,7 +2020,7 @@ code_items = |context, frames| {
 			Dict.from_list($marks.to_list().keep_if(|(place, _)| place <= $from))
 		}
 		match walk {
-			Ok(Walked({ items, statements: _ })) => return Ok({ ..items, reads: $reads })
+			Ok(Walked({ lowered, statements: _ })) => return Ok({ ..lowered, reads: $reads })
 			Ok(Demoted(slots)) => {
 				if slots.all(|slot| $demoted.contains(slot)) {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
@@ -2223,7 +2253,7 @@ code_walk : LoweringBasics.Context,
 	{
 		marks : Dict(U64, WalkMark),
 		step : [
-			Walked({ items : CodeItems, statements : List(Assembly.Statement) }),
+			Walked({ lowered : CodeItems, statements : List(Assembly.Statement) }),
 			Widened(
 				{
 					at : U64,
@@ -2911,7 +2941,7 @@ code_walk = |
 	}
 	Ok({
 		step: Walked({
-			items: {
+			lowered: {
 				emission: {
 					context,
 					frames,
@@ -2960,50 +2990,6 @@ Emission : {
 	demoted : List(U64),
 	thresholds : List(I64),
 	spent : List(U64),
-}
-
-## A settled code's statements, written once: a walk from its start with the
-## kinds its walks settled at, which goes as its last walk went (`code_items`:
-## a walk restarted at a head goes as one from the start), and writes each
-## instruction's statements as it goes. The analysis's walks write none.
-code_statements : Emission -> List(Assembly.Statement)
-code_statements = |
-	{
-		context,
-		frames,
-		setup,
-		heads,
-		doubted,
-		demoted,
-		thresholds,
-		spent,
-	},
-| {
-	walked = code_walk(
-		context,
-		{
-			frames,
-			setup,
-			heads,
-			doubted,
-			demoted,
-			thresholds,
-			spent,
-			from: 0,
-			marks: Dict.empty(),
-			emit: True,
-		},
-	)
-	match walked {
-		Ok(
-			{
-				step: Walked({ items: _, statements }),
-				reads: _,
-				marks: _,
-			},
-		) => statements
-		_ => crash "Lowering.code_statements: a settled code walks as its last walk did"
-	}
 }
 
 ## The settled functions' statements, each with its frame traffic that
