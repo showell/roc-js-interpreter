@@ -152,7 +152,6 @@ function vec3(x, y, z) { return { x: x, y: y, z: z }; }
 function vec3_add(a, b) { return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }; }
 function vec3_sub(a, b) { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
 function vec3_scale(a, k) { return { x: a.x * k, y: a.y * k, z: a.z * k }; }
-function vec3_mul(a, b) { return { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }; }
 function vec3_dot(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 function vec3_cross(a, b) {
 	return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
@@ -237,11 +236,6 @@ function room_rod(shape, a, b, width, colour) {
 	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
 		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
 }
-function room_lamp_glow(shape, pos, size, rot, glow) {
-	let draw = room_piece(shape, pos, size, rot, BLACK);
-	draw.glow = glow;
-	return draw;
-}
 function draw_moved(draw, pos, scale, rot) {
 	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
 }
@@ -253,19 +247,9 @@ function room_placed(root, turn, draws) {
 	}
 	return out;
 }
-function room_grown(k, draws) {
-	let out = [];
-	for (let i = 0; i < draws.length; i++) {
-		let d = draws[i];
-		out.push(draw_moved(d, vec3_scale(d.pos, k), vec3_scale(d.scale, k), d.rot));
-	}
-	return out;
-}
 function room_facing_turn(facing) {
 	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
 }
-function room_figure(root, facing, draws) { return room_placed(root, room_facing_turn(facing), draws); }
-function room_scale(c, k) { return { r: c.r * k, g: c.g * k, b: c.b * k }; }
 function clamp01(t) { return Math.max(0, Math.min(1, t)); }
 function room_smooth(t) { let c = clamp01(t); return c * c * (3 - 2 * c); }
 function room_ease(t) { let c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
@@ -525,14 +509,8 @@ function newell_normal(world) {
 }
 
 // ── shared with campfire.js, in the JS subset (its lines 1154-1178): the sky's gradient ──
-// One change from the copy: campfire's `SKY_KEYS` table is renamed here
-// `DUSK_SKY_KEYS`, since this scene declares its own `SKY_KEYS` (the
-// afternoon's, further down) and a second declaration of one name is refused.
-// `sky_colour_at` reads `SKY_KEYS`, the afternoon's, as it always did here.
-
-// The dusk sky's colour (0..255) `down` of the way from the zenith to the
-// horizon: night blue overhead, through violet, to the afterglow.
-let DUSK_SKY_KEYS = [[4, 6, 18], [12, 14, 36], [30, 24, 56], [70, 40, 60], [118, 62, 52]];
+// The sky's colour (0..255) `down` of the way from the zenith to the
+// horizon, from this scene's `SKY_KEYS`.
 function sky_colour_at(down) {
 	let at = clamp01(down) * (SKY_KEYS.length - 1);
 	let i = Math.min(SKY_KEYS.length - 2, Math.floor(at));
@@ -618,7 +596,6 @@ let HEAD_SHAPE = 5;
 let MESHES = [mesh_faces(mesh_cube()), mesh_faces(mesh_sphere(8, 4)), mesh_faces(mesh_cylinder(10, 1)), mesh_faces(mesh_cylinder(8, 0)),
 	mesh_faces(mesh_cylinder(6, 1)), mesh_faces(mesh_sphere(9, 5))];
 
-let FIELD_OF_VIEW = 0.55;
 let NEAR = 0.1;
 let EXPOSURE = 0.95;
 let SKY_KEYS = [[52, 92, 160], [78, 118, 182], [112, 148, 198], [150, 176, 210], [182, 198, 214]];

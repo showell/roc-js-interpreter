@@ -135,7 +135,6 @@ function vec3(x: number, y: number, z: number): V3 { return { x: x, y: y, z: z }
 function vec3_add(a: V3, b: V3): V3 { return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }; }
 function vec3_sub(a: V3, b: V3): V3 { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
 function vec3_scale(a: V3, k: number): V3 { return { x: a.x * k, y: a.y * k, z: a.z * k }; }
-function vec3_mul(a: V3, b: V3): V3 { return { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }; }
 function vec3_dot(a: V3, b: V3): number { return a.x * b.x + a.y * b.y + a.z * b.z; }
 function vec3_cross(a: V3, b: V3): V3 {
 	return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
@@ -225,11 +224,6 @@ function room_rod(shape: i32, a: V3, b: V3, width: number, colour: Rgb): Draw {
 	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
 		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
 }
-function room_lamp_glow(shape: i32, pos: V3, size: V3, rot: Quat, glow: Rgb): Draw {
-	const draw: Draw = room_piece(shape, pos, size, rot, BLACK);
-	draw.glow = glow;
-	return draw;
-}
 function draw_moved(draw: Draw, pos: V3, scale: V3, rot: Quat): Draw {
 	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
 }
@@ -240,18 +234,9 @@ function room_placed(root: V3, turn: Quat, draws: Draw[]): Draw[] {
 	}
 	return out;
 }
-function room_grown(k: number, draws: Draw[]): Draw[] {
-	const out: Draw[] = [];
-	for (const d of draws) {
-		out.push(draw_moved(d, vec3_scale(d.pos, k), vec3_scale(d.scale, k), d.rot));
-	}
-	return out;
-}
 function room_facing_turn(facing: V3): Quat {
 	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
 }
-function room_figure(root: V3, facing: V3, draws: Draw[]): Draw[] { return room_placed(root, room_facing_turn(facing), draws); }
-function room_scale(c: Rgb, k: number): Rgb { return { r: c.r * k, g: c.g * k, b: c.b * k }; }
 function clamp01(t: number): number { return Math.max(0, Math.min(1, t)); }
 function room_smooth(t: number): number { const c: number = clamp01(t); return c * c * (3 - 2 * c); }
 function room_ease(t: number): number { const c: number = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
@@ -671,7 +656,6 @@ const UP_AXIS: V3 = vec3(0, 1, 0);
 const LEFT: number = 1;
 const RIGHT: number = -1;
 
-const FIELD_OF_VIEW: number = 0.55;
 const EXPOSURE: number = 0.95;
 
 // An afternoon: a sky light from above and the sun low over the near
