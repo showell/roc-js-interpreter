@@ -28,10 +28,12 @@ more of campfire.js's void functions became value-returning to avoid flat
 lists: `mesh_push_sphere_point` became `mesh_sphere_point` (it returns a
 point), and `rotate_into` became `rotated`. A function with no result type
 is accepted, but nothing says it returns nothing, so a caller could use its
-`undefined`. Writing `: void` is refused with a misleading message, and
-the place it names is wrong:
+`undefined`. Writing `: void` was refused then, as a class the program
+didn't declare, placed at line 0, column 0. It is a function's result
+type now (kava/LANGUAGE.md), and `void` as a value's type is refused at
+its real place, as in `let x: void = undefined;`:
 
-    kava: type: `void` names no class of this program: declare `class void`, or name a class it declares (line 0, column 0)
+    kava: type: `void` is only a function's result, written `): void`; a value has a type: name it (line 1, column 5)
 
 ## 2. Index reads: 81 in campfire.js, none left in the port
 
