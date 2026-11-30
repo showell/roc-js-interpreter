@@ -83,6 +83,42 @@ Printing :: [].{
 	trap_routine : U64
 	trap_routine = 11
 
+	## Each runtime routine's name, in the module's order (the strings',
+	## the arrays', the objects', then this module's), for the name section
+	## (Names.roc), so a profile names the routine that took the time.
+	routine_names : List(Str)
+	routine_names = [
+		"allocate",
+		"string_concat",
+		"string_equal",
+		"string_length",
+		"string_of_number",
+		"string_print",
+		"string_write",
+		"string_compare",
+		"array_new",
+		"array_item",
+		"array_store",
+		"array_push",
+		"array_value_item",
+		"array_value_store",
+		"array_value_push",
+		"object_new",
+		"object_grow",
+		"write_all",
+		"number_print",
+		"number_write",
+		"remainder",
+		"number_text",
+		"number_layout",
+		"number_shortest",
+		"rounded_product",
+		"high_product",
+		"boolean_print",
+		"boolean_write",
+		"trap",
+	]
+
 	## Where this module's routines start, counted from the strings' first.
 	first_offset : U64
 	first_offset = Strings.routines_count + Arrays.routines_count + Objects.routines_count
@@ -496,4 +532,10 @@ expect {
 	})
 	reached = made.routines.keep_if(|routine| routine.instructions.len() > 1).len()
 	reached == 1 and made.area_bytes.len() == table_offset
+}
+
+## Every runtime routine has its name, one for one.
+expect {
+	made = Printing.runtime({ first: 10, area: 8, heap: True, calls: [] })
+	made.routines.len() == Printing.routine_names.len()
 }
