@@ -258,7 +258,15 @@ comments name, a broken contract, a quadratic loop and a looser claim than
 kava proves, to see each refused.
 Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
 
-**The second, "all features,"** is the corpus program
+**The second sample, "KavaScript: own, lent and inout,"** is
+`js/web/ownership.kava`, checked and stripped the same way: a shopping cart
+owned by the program, lent to change (`inout`) and to read (`lent`), then
+handed over (`own`) for its receipt. `page_check.mjs` holds its output, and
+plants the three one-line edits its comments name, a read after the
+handover, a loan to read where the callee changes the cart and a handover
+the call doesn't say, to see each refused.
+
+**The third, "all features,"** is the corpus program
 `js/tests/54-big-daddy.js`, which js/build.shale writes into the page's list,
 so node holds it: a day in a little city that uses every feature of the
 subset, in stages (a census parsed from text, a clerk's lookups that fail, a
@@ -266,7 +274,7 @@ merge sort, Dijkstra's shortest walks, a prime sieve, a word count and an
 evening on the timers), each printing a checksum. Its `SIZE` scales the work;
 at its default, 5, node takes about 55 ms of CPU, 40 of them node's own start.
 
-**The third, "garbage collection,"** is the corpus program
+**The fourth, "garbage collection,"** is the corpus program
 `js/tests/55-garbage.js`, written into the list the same way: rounds of short-lived
 objects, arrays and closures, with a live set that rises and falls, so the
 collector runs about 25 times in a fifth of a second on the page. It ends by

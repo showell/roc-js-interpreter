@@ -29,7 +29,7 @@
 // - holds the page's column to its flow: on load, on a pick and after an
 //   edit, only the line saying the program hasn't run; on Run, the canvas
 //   (or a console sample's console); after Stop, the drawing still in view;
-// - runs the KavaScript sample (its first line `// KavaScript`), which kava
+// - runs each KavaScript sample (its first line `// KavaScript`), which kava
 //   checks and strips in the wasm, to what it must print, then plants one
 //   line of each refusal its comment invites and holds the page to kava's
 //   own line for it;
@@ -313,35 +313,50 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
   if (shown() !== "not run" || page.status.textContent !== "") fail(`after an edit the page shows ${shown()}, status \`${page.status.textContent}\``);
 }
 
-// The KavaScript sample: kava accepts it and the VM runs what kava strips;
-// each one-line change its comment invites is refused by kava, before any of
-// it runs, the page showing kava's own line. Each plant names its line from
-// the line's start, since the comment quotes the same text.
-const KAVA_PRINTS = "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n";
-const KAVA_PLANTS = [
-  ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
-  ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 18 runs n times and `words.includes` at line 19"],
-  ["cost linear(words.length) {", "cost quadratic(words.length) {", "kava: cost: `rows` claims quadratic(words.length), but kava proves it runs in linear(words.length)"],
+// The KavaScript samples, first and second on the page: kava accepts each and
+// the VM runs what kava strips; each one-line change its comment invites is
+// refused by kava, before any of it runs, the page showing kava's own line.
+// Each plant names its line from the line's start, since the comment quotes
+// the same text.
+const KAVA_SAMPLES = [
+  {
+    title: "KavaScript: types, a contract and a cost claim",
+    prints: "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n",
+    plants: [
+      ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
+      ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 18 runs n times and `words.includes` at line 19"],
+      ["cost linear(words.length) {", "cost quadratic(words.length) {", "kava: cost: `rows` claims quadratic(words.length), but kava proves it runs in linear(words.length)"],
+    ],
+  },
+  {
+    title: "KavaScript: own, lent and inout",
+    prints: "apples: 2\nthe cart holds 3 items\nreceipt: apples bread apples \n",
+    plants: [
+      ["\nconsole.log(\"receipt:\", receipt);", "\nconsole.log(\"receipt:\", receipt, cart.length);", "kava: `cart` is spent: it was handed over at line 42 (line 43, column 34)"],
+      ["\nadd(inout cart, \"apples\");", "\nadd(lent cart, \"apples\");", "kava: `add` lends its parameter `cart` for change: write `inout cart` (line 37, column 10)"],
+      ["\nconst receipt: string = checkout(own cart);", "\nconst receipt: string = checkout(cart);", "kava: `checkout` takes its parameter `cart`: hand `cart` over (`own cart`) (line 42, column 34)"],
+    ],
+  },
 ];
 let kavaChecks = 0;
-{
-  const index = SAMPLES.findIndex((s) => s.source.startsWith("// KavaScript"));
-  if (index < 0 || !SAMPLES[index].title.startsWith("KavaScript")) fail("the page offers no sample labelled KavaScript");
-  else {
-    const r = await runSample(index);
-    if (r.said !== "ran to its end" || r.printed !== KAVA_PRINTS) fail(`the KavaScript sample: the status says \`${r.said}\`, and it printed \`${r.printed}\``);
+let kavaPlants = 0;
+for (const [k, sample] of KAVA_SAMPLES.entries()) {
+  const index = SAMPLES.findIndex((s) => s.title === sample.title);
+  if (index !== k || !SAMPLES[index].source.startsWith("// KavaScript")) { fail(`the page offers no sample “${sample.title}” at ${k + 1}, starting \`// KavaScript\``); continue; }
+  const r = await runSample(index);
+  if (r.said !== "ran to its end" || r.printed !== sample.prints) fail(`“${sample.title}”: the status says \`${r.said}\`, and it printed \`${r.printed}\``);
+  else kavaChecks++;
+  for (const [from, to, must] of sample.plants) {
+    kavaPlants++;
+    if (!SAMPLES[index].source.includes(from)) { fail(`“${sample.title}” has no line \`${from.trim()}\``); continue; }
+    page.editor.value = SAMPLES[index].source.replace(from, to);
+    page.editor.fire("input");
+    await page.runNow();
+    const said = page.output.textContent;
+    if (page.status.textContent !== "refused" || !said.startsWith(must) || said.split("\n").length !== 2) fail(`“${sample.title}” with \`${to.trim()}\`: the status says \`${page.status.textContent}\`, and the page shows \`${said}\``);
     else kavaChecks++;
-    for (const [from, to, must] of KAVA_PLANTS) {
-      if (!SAMPLES[index].source.includes(from)) { fail(`the KavaScript sample has no line \`${from.trim()}\``); continue; }
-      page.editor.value = SAMPLES[index].source.replace(from, to);
-      page.editor.fire("input");
-      await page.runNow();
-      const said = page.output.textContent;
-      if (page.status.textContent !== "refused" || !said.startsWith(must) || said.split("\n").length !== 2) fail(`the KavaScript sample with \`${to.trim()}\`: the status says \`${page.status.textContent}\`, and the page shows \`${said}\``);
-      else kavaChecks++;
-    }
-    console.log(`page_check: the KavaScript sample, with \`${KAVA_PLANTS.at(-1)[1].trim()}\`: ${page.output.textContent.trim()}`);
   }
+  console.log(`page_check: “${sample.title}”, with \`${sample.plants.at(-1)[1].trim()}\`: ${page.output.textContent.trim()}`);
 }
 
 // A program that collects: the view counts its collections, marks each, and
@@ -376,6 +391,6 @@ let kavaChecks = 0;
   console.log(`page_check: ${collecting} on the page: ${page.memorySaid.textContent}`);
 }
 
-const total = programs.length + refused.length + goldens.length + SAMPLES.length + 3 + KAVA_PLANTS.length + 1;
+const total = programs.length + refused.length + goldens.length + SAMPLES.length + 3 + kavaPlants + KAVA_SAMPLES.length;
 if (failures > 0) { console.error(`page_check: ${failures} of ${total} failed`); process.exit(1); }
-console.log(`page_check: ${named.size} files, each linked and named by its bytes; the KavaScript sample ran and ${kavaChecks - 1} plants were refused by kava; ${programs.length} programs print what node prints, ${refused.length} refused, ${goldens.length} canvas samples match their logs, ${SAMPLES.length} samples run on the page (${looped} three frames on), each shown from its top, nothing shows before Run and Stop keeps the drawing; the memory view opens and closes each way, and ${memoryChecks} runs drew their memory, collections marked`);
+console.log(`page_check: ${named.size} files, each linked and named by its bytes; the ${KAVA_SAMPLES.length} KavaScript samples ran and ${kavaChecks - KAVA_SAMPLES.length} plants were refused by kava; ${programs.length} programs print what node prints, ${refused.length} refused, ${goldens.length} canvas samples match their logs, ${SAMPLES.length} samples run on the page (${looped} three frames on), each shown from its top, nothing shows before Run and Stop keeps the drawing; the memory view opens and closes each way, and ${memoryChecks} runs drew their memory, collections marked`);

@@ -9,8 +9,9 @@
 -- sample's first line, a `// ` comment, is its title) and the featured
 -- console samples, "all features", "garbage collection" and "classes",
 -- which are the corpus programs js/tests/54-big-daddy.js, 55-garbage.js and
--- 61-classes-tour.js, so node holds them, and the KavaScript sample,
--- js/web/kavascript.kava, whose first line `// KavaScript` has the wasm
+-- 61-classes-tour.js, so node holds them, and the KavaScript samples,
+-- js/web/kavascript.kava and js/web/ownership.kava, whose first line
+-- `// KavaScript` has the wasm
 -- check it with kava and strip it before it runs (JsApp.roc's
 -- `kava_marker`), which js/page_check.mjs holds. The page is replaced only by
 -- a build that js/page_check.mjs passed.
@@ -40,10 +41,11 @@ const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly"
 const HOST_DIR = "js/wasm/platform/targets/wasm32"
 const WANT_NODE = "js-page: page_check.mjs drives the built page under node"
 
--- The KavaScript sample, then the console samples taken from the corpus, in
+-- The KavaScript samples, then the console samples taken from the corpus, in
 -- the page's order: the page opens on the first.
 const FEATURED = {
   {title = "KavaScript: types, a contract and a cost claim", file = "js/web/kavascript.kava"},
+  {title = "KavaScript: own, lent and inout", file = "js/web/ownership.kava"},
   {title = "all features", file = "js/tests/54-big-daddy.js"},
   {title = "garbage collection", file = "js/tests/55-garbage.js"},
   {title = "classes", file = "js/tests/61-classes-tour.js"},

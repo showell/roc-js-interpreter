@@ -1,0 +1,43 @@
+// KavaScript: own, lent and inout
+// kava knows who owns each array. `own` hands a value over, and the giver
+// may not touch it again; `lent` lends it to read, and `inout` lends it to
+// change in place. kava proves before the program runs that no value is used
+// after it was handed over and that no loan is misused, then strips the words
+// out, and the interpreter runs the plain JavaScript that is left.
+//
+// Change one line to see kava refuse the program:
+// - line 43, `console.log("receipt:", receipt);`, to
+//   `console.log("receipt:", receipt, cart.length);`: `checkout` took the
+//   cart at line 42, so it is spent here and no longer ours to read;
+// - line 37, `add(inout cart, "apples");`, to `add(lent cart, "apples");`:
+//   `add` changes the cart, so a loan to read isn't enough;
+// - line 42, `checkout(own cart)`, to `checkout(cart)`: a handover is said
+//   at the call, so the reader sees the cart go.
+
+// Puts an item in the cart, which it borrows to change.
+function add(inout cart: string[], item: string): void {
+  cart.push(item);
+}
+
+// How many times the item is in the cart, which it borrows to read.
+function count(lent cart: string[], item: string): i64 {
+  let n: i64 = 0;
+  for (const c of cart) if (c === item) n++;
+  return n;
+}
+
+// The cart, which it takes for good, as one line.
+function checkout(own cart: string[]): string {
+  own let receipt = "";
+  for (const c of cart) receipt += c + " ";
+  return receipt;
+}
+
+own let cart: string[] = [];
+add(inout cart, "apples");
+add(inout cart, "bread");
+add(inout cart, "apples");
+console.log("apples:", count(lent cart, "apples"));
+console.log("the cart holds", cart.length, "items");
+const receipt: string = checkout(own cart);
+console.log("receipt:", receipt);
