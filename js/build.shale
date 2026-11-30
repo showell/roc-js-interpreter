@@ -40,13 +40,13 @@ const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly"
 const HOST_DIR = "js/wasm/platform/targets/wasm32"
 const WANT_NODE = "js-page: page_check.mjs drives the built page under node"
 
--- The console samples taken from the corpus, then the KavaScript sample, in
--- the page's order.
+-- The KavaScript sample, then the console samples taken from the corpus, in
+-- the page's order: the page opens on the first.
 const FEATURED = {
+  {title = "KavaScript: types, a contract and a cost claim", file = "js/web/kavascript.kava"},
   {title = "all features", file = "js/tests/54-big-daddy.js"},
   {title = "garbage collection", file = "js/tests/55-garbage.js"},
   {title = "classes", file = "js/tests/61-classes-tour.js"},
-  {title = "KavaScript: types, a contract and a cost claim", file = "js/web/kavascript.kava"},
 }
 
 -- The samples of one folder as the items of a list, in their files' order,

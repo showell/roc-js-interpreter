@@ -22,18 +22,17 @@ const FRAMES_PER_SECOND = 30;
 const OUTPUT_KEPT = 20000;
 
 // A console sample draws nothing, so the page hides the canvas for it and its
-// output sits at the top of the column. "all features", "garbage
-// collection" and "classes" (js/tests/54-big-daddy.js, 55-garbage.js and
-// 61-classes-tour.js, written into js_samples.js by js/build.shale) come
-// second to fourth, after the first canvas sample, which the page opens with,
-// and the KavaScript sample (js/web/kavascript.kava) fifth: its first line,
-// `// KavaScript`, has the wasm check it with kava and strip it before it
-// runs (JsApp.roc's `kava_marker`).
+// output sits at the top of the column. The page opens with the KavaScript
+// sample (js/web/kavascript.kava): its first line, `// KavaScript`, has the
+// wasm check it with kava and strip it before it runs (JsApp.roc's
+// `kava_marker`). "all features", "garbage collection" and "classes"
+// (js/tests/54-big-daddy.js, 55-garbage.js and 61-classes-tour.js) come
+// second to fourth, and the canvas samples after them, the bouncing ball
+// fifth; js/build.shale writes the featured ones into js_samples.js.
 const asConsole = (s) => ({ ...s, console: true });
 export const SAMPLES = [
-  CANVAS_SAMPLES[0],
   ...FEATURED_SAMPLES.map(asConsole),
-  ...CANVAS_SAMPLES.slice(1),
+  ...CANVAS_SAMPLES,
   ...CONSOLE_SAMPLES.map(asConsole),
 ];
 

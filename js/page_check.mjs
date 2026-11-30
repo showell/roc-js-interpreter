@@ -305,7 +305,7 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
 
 // Stop leaves the drawing in view; an edit goes back to the line.
 {
-  const r = await runSample(0);
+  const r = await runSample(SAMPLES.findIndex((s) => !s.console));
   page.stopButton.fire("click");
   if (shown() !== "canvas" || page.canvas.calls.length !== r.calls.length) fail(`after Stop the page shows ${shown()}, ${page.canvas.calls.length} calls of ${r.calls.length}`);
   page.editor.value += "\n";

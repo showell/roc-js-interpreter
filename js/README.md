@@ -248,7 +248,17 @@ page lists them:
 - **A frame loop:** a program that declares `function frame(t)` has it
   called 30 times a second, `t` being the frame's number over 30.
 
-**The second sample, "all features,"** is the corpus program
+**The first sample, "KavaScript," which the page opens on,** is
+`js/web/kavascript.kava`: a program whose
+first line starts with `// KavaScript` is checked by kava inside the wasm
+(`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
+JavaScript the interpreter runs; a refusal shows kava's own line.
+`page_check.mjs` holds its output, and plants the three one-line edits its
+comments name, a broken contract, a quadratic loop and a looser claim than
+kava proves, to see each refused.
+Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
+
+**The second, "all features,"** is the corpus program
 `js/tests/54-big-daddy.js`, which js/build.shale writes into the page's list,
 so node holds it: a day in a little city that uses every feature of the
 subset, in stages (a census parsed from text, a clerk's lookups that fail, a
@@ -262,15 +272,6 @@ objects, arrays and closures, with a live set that rises and falls, so the
 collector runs about 25 times in a fifth of a second on the page. It ends by
 pointing at the memory link, whose chart shows each collection as a tooth;
 `page_check.mjs` holds its run to at least 5 collections, each marked.
-
-**The fifth, "KavaScript,"** is `js/web/kavascript.kava`: a program whose
-first line starts with `// KavaScript` is checked by kava inside the wasm
-(`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
-JavaScript the interpreter runs; a refusal shows kava's own line.
-`page_check.mjs` holds its output, and plants the three one-line edits its
-comments name, a broken contract, a quadratic loop and a looser claim than
-kava proves, to see each refused.
-Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
 
 **One queue, one clock.** A timer's callback, a click and the next
 `frame(t)` are each an event on the interpreter's queue (`Events.Queue`),
