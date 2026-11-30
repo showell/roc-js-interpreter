@@ -1,0 +1,46 @@
+// KavaScript: types, a contract and a cost claim
+// KavaScript is this JavaScript with types, contracts and cost claims. kava
+// proves each one before the program runs, then strips them out, and the
+// interpreter runs the plain JavaScript that is left.
+//
+// Change one line to see kava refuse the program:
+// - line 29, `if (width >= 1) {`, to `if (width >= 0) {`: `rows` requires
+//   a width of 1 or more (a width of 0 would loop for good), and kava can
+//   no longer prove it at the call;
+// - line 18, `!seen.has(w)`, to `!words.includes(w)`: a search of the list
+//   inside the loop makes `rows` quadratic, not the linear it claims.
+
+// How many rows of `width` words the distinct words fill.
+function rows(words: string[], width: i64): i64 requires 1 <= width cost linear(words.length) {
+  const seen = new Set();
+  let distinct: i64 = 0;
+  for (const w of words) {
+    if (!seen.has(w)) {
+      seen.add(w);
+      distinct++;
+    }
+  }
+  let count: i64 = 0;
+  for (let left: i64 = distinct; left > 0; left -= width) count++;
+  return count;
+}
+
+function report(words: string[], width: i64): void {
+  if (width >= 1) {
+    console.log(width, "words to a row:", rows(words, width), "rows");
+  } else {
+    console.log(width, "words to a row: no rows");
+  }
+}
+
+// The words `rows` is measured on, n of them, for the cost check.
+size rows(n) {
+  const words = [];
+  for (let i = 0; i < n; i++) words.push("w" + i);
+  return [words, 3];
+}
+
+const words: string[] = ["the", "cat", "saw", "the", "dog", "and", "the", "dog", "saw", "the", "cat"];
+report(words, 2);
+report(words, 4);
+report(words, 0);
