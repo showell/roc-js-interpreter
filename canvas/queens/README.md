@@ -78,6 +78,12 @@ Open `index.html` in a browser. It needs `queens.js` and `driver.js` beside
 it, and nothing else. Space or a click pauses, which is its only control: the
 page has no hidden options or address parameters.
 
+wasm.html's link under the counters, "Read the KavaScript", opens the
+KavaScript its module is compiled from, read-only, with each function's cost
+claim named above the text (`../campfire/source_view.js`; the text rides in
+`queens_wasm_module.js`, which `queens_wasm_check.shale` writes). It pauses
+the animation until it is closed.
+
 - `node canvas/queens/check.mjs` runs the core under node and holds what the
   animation claims:
   - **The search.** It finds 92 distinct, valid solutions in standard order,
