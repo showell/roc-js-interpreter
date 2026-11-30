@@ -338,24 +338,35 @@ function clip_near(count: i64): i64 {
 // A polygon of world points, painted `colour` (linear), into `out`;
 // dropped when it lies behind the eye or off the screen.
 function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
-	let depth: number = 0;
-	const n: number = toNumber(world.length);
+	let count: i64 = 0;
+	for (const w of world) {
+		view_point(cam, count, w.x, w.y, w.z);
+		count++;
+	}
+	emit_view(cam, count, colour, alpha, add, layer, out);
+}
+
+// The world point (x, y, z) in the camera's frame, written into VIEW_ at
+// `k`: camera_view without its records.
+function view_point(cam: Cam, k: i64, x: number, y: number, z: number): void {
 	const r: V3 = cam.right;
 	const u: V3 = cam.up;
 	const f: V3 = cam.forward;
 	const e: V3 = cam.eye;
-	let count: i64 = 0;
-	for (const w of world) {
-		const dx: number = w.x - e.x;
-		const dy: number = w.y - e.y;
-		const dz: number = w.z - e.z;
-		const vz: number = dx * f.x + dy * f.y + dz * f.z;
-		VIEW_X[count] = dx * r.x + dy * r.y + dz * r.z;
-		VIEW_Y[count] = dx * u.x + dy * u.y + dz * u.z;
-		VIEW_Z[count] = vz;
-		count++;
-		depth += vz;
-	}
+	const dx: number = x - e.x;
+	const dy: number = y - e.y;
+	const dz: number = z - e.z;
+	VIEW_X[k] = dx * r.x + dy * r.y + dz * r.z;
+	VIEW_Y[k] = dx * u.x + dy * u.y + dz * u.z;
+	VIEW_Z[k] = dx * f.x + dy * f.y + dz * f.z;
+}
+
+// emit_polygon of the `count` points already in VIEW_ (view_point's), so a
+// scene's hot loop can paint a face with no list of its points.
+function emit_view(cam: Cam, count: i64, colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
+	let depth: number = 0;
+	for (let k: i64 = 0; k < count; k++) depth += VIEW_Z[k];
+	const n: number = toNumber(count);
 	const clipped: i64 = clip_near(count);
 	if (clipped < 3) return;
 	const pts: number[] = [];
@@ -374,6 +385,18 @@ function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i3
 	}
 	if (off_left || off_right || off_top || off_bottom) return;
 	out.push({ pts: pts, r: tone(colour.r), g: tone(colour.g), b: tone(colour.b), a: alpha, add: add, layer: layer, depth: depth / n });
+}
+
+// `rotated`'s point, written into TURNED (made once, as VIEW_ is), so a hot
+// loop turns a point with no record: the same sums, at `at`'s place.
+const TURNED: number[] = scratch(3);
+function rotate_to(x: number, y: number, z: number, q: Quat, atx: number, aty: number, atz: number): void {
+	const tx: number = 2 * (q.y * z - q.z * y);
+	const ty: number = 2 * (q.z * x - q.x * z);
+	const tz: number = 2 * (q.x * y - q.y * x);
+	TURNED[0] = atx + x + q.w * tx + (q.y * tz - q.z * ty);
+	TURNED[1] = aty + y + q.w * ty + (q.z * tx - q.x * tz);
+	TURNED[2] = atz + z + q.w * tz + (q.x * ty - q.y * tx);
 }
 
 // The point (x, y, z) turned by `q` and moved by `at`: Quat.rotate without
