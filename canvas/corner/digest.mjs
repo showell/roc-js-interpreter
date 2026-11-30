@@ -33,4 +33,4 @@ function digest(t) {
 
 // The walk-up, the jostle, the kick, the flight, the header, the goal, the
 // celebration, the line, GOAL, the fans, and each replay.
-for (const t of [0, 0.9, 2.55, 4.2, 5.6, 6.4, 7.1, 9.5, 14, 20, 26.3, 28.6, 31.5, 36, 44]) digest(t);
+for (const t of [0, 0.9, 2.55, 4.2, 5.6, 6.4, 7.1, 9.5, 14, 20, 26.3, 28.6, 31.22, 31.5, 36, 44]) digest(t);

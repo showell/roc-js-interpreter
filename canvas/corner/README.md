@@ -44,7 +44,9 @@ the bands cross, the picture under them stands still: the shot as the
 stinger began until the navy band covers the screen, just before the cut,
 then the replay as it will be when the stinger ends, so each runs on
 unbroken. A slow page (the wasm one) fills
-that held picture once and then only the bands over a copy of it
+that held picture once and then only the bands over a copy of it, and
+fills the replay's held picture a third at a time on those cheap frames,
+so no frame of the wipe fills a whole scene after its first
 (`kava_scene.kava`'s `draw`; `stinger_cost.mjs` times it). In a
 replay a REPLAY badge with the camera's name takes the score's place, and
 the clock runs on beside it. In the first replay, once the ball is off his head, a strap gives the
