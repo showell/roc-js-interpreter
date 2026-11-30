@@ -327,10 +327,17 @@ summary_round = |{ known, kinds, walks, summaries }| {
 		context = { known, summaries, sites, code, index }
 		count = parameter_count(code)
 		walked = walks.get(index) ?? crash "Escapes.summary_round: each code's walk"
-		summary = match walk_events(context, walked) {
-			Ok(events) => summary_of(events, count)
-			Err(Unknown) => uniform_summary(count, True)
-		}
+		# A code with no parameters (the program's own, the largest) has the
+		# empty summary whatever its events, so its events aren't read.
+		summary =
+			if count == 0 {
+				uniform_summary(0, False)
+			} else {
+				match walk_events(context, walked) {
+					Ok(events) => summary_of(events, count)
+					Err(Unknown) => uniform_summary(count, True)
+				}
+			}
 		$next = $next.insert(index, summary)
 	}
 	$next
