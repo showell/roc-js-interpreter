@@ -94,7 +94,7 @@ const CSS = `
                   border: 1px solid var(--line); border-radius: 4px; padding: 10px; margin: 0;
                   font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   textarea { height: 560px; height: min(560px, 60vh); height: min(560px, 60dvh); resize: vertical; }
-  pre { height: 130px; overflow: auto; white-space: pre; margin-top: 10px; }
+  pre { height: 130px; overflow: auto; white-space: pre-wrap; margin-top: 10px; }
   pre.console { height: 70vh; height: 70dvh; min-height: 260px; }
   .waiting, label, canvas { flex: none; }
   /* Side by side, the columns fill the screen below the bar: the editor all
