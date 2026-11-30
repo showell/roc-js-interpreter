@@ -12,7 +12,11 @@
 //@ n 4
 //@ bound 2.15
 function chain_0(xs: i32[]): i32 cost linear(xs.length) {
-  return toI32(xs.length);
+  let hits: i32 = 0;
+  for (const x of xs) {
+    if (x > 3) hits = hits + 1;
+  }
+  return hits;
 }
 
 size chain_0(n) {
