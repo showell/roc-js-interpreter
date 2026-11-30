@@ -1,0 +1,97 @@
+-- budget: steps=40000000
+-- wasm/lowering_scaling.shale: the lowering's cost against a program's traps
+-- and text constants, held to its growth. From the repository's root:
+--
+--   shale wasm/lowering_scaling.shale                 n = 25, 50, 100, 200
+--   shale wasm/lowering_scaling.shale sizes=25,50 exe=build:cache/.../js-to-wasm
+--
+-- The kernel is n small functions, each of two `i32` operations kava finds
+-- a trap at (an overflow's `+` and `*`, each with its own message, so its
+-- own text constant) and a string of its own that it prints, and a `main`
+-- that calls them all. Its traps and its text constants grow with its
+-- instructions, so a lowering that scans the traps or the constants at each
+-- instruction (QUADRATIC.md's class C) costs n² where one that looks them
+-- up costs n. Each size is two phases of js-to-wasm
+-- (wasm/roc/JsToWasm.roc's `stop=`), `analysed` and `lowered`, each the
+-- least CPU of two runs, and the lowering's own CPU is the second less the
+-- first (as wasm/phases.shale
+-- splits its phases). The dev build, as the checks use it, unless
+-- mode=speed.
+--
+-- The hold: the last doubling's ratio (the lowering at 8n over 4n) is at
+-- most BOUND. A linear lowering's ratio is near 2; the scans of every
+-- trap and every text constant at each instruction made it 3.28x
+-- (QUADRATIC.md, entry 14). check.shale's `scaling=1` tier runs it.
+
+const WHO = "wasm/lowering_scaling.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+-- The last doubling's ratio, in hundredths, at most.
+const BOUND = 250
+
+-- The kernel at n functions.
+function kernel(n)
+  local out = {}
+  for k = 1, n do
+    push(out, "function f_" .. k .. "(a: i32, b: i32): i32 {")
+    push(out, "\tconst s: i32 = a + b;")
+    push(out, "\tconsole.log(\"function " .. k .. " ran\");")
+    push(out, "\treturn s * " .. (k + 1) .. ";")
+    push(out, "}")
+  end
+  push(out, "")
+  push(out, "function main(): void {")
+  push(out, "\tlet total: i32 = 0;")
+  for k = 1, n do push(out, "\ttotal = f_" .. k .. "(total % 1000, " .. k .. ");") end
+  push(out, "\tconsole.log(total);")
+  push(out, "}")
+  push(out, "")
+  push(out, "main();")
+  return join(out, "\n") .. "\n"
+end
+
+-- Two places of a hundredth.
+function string_pad(h)
+  if h < 10 then return "0" .. h end
+  return "" .. h
+end
+
+-- The phase's CPU, the least of two runs, so one run a busy box slowed
+-- doesn't move a ratio.
+function cpu_at(exe, text, phase)
+  local argv = program_argv(WHO, {exe, "file=lowering_scaling.kava"}, text)
+  push(argv, "stop=" .. phase)
+  local least = -1
+  for _ = 1, 2 do
+    local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+    if least < 0 or r.cpu_ms < least then least = r.cpu_ms end
+  end
+  return least
+end
+
+function main()
+  local mode = arg("mode", "dev")
+  local exe = arg("exe", "")
+  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode) else exe = real(exe) end
+  local before = 0
+  local last = 0
+  for size in split(arg("sizes", "25,50,100,200"), ",") do
+    local n = tonumber(size)
+    local text = kernel(n)
+    local analysed = cpu_at(exe, text, "analysed")
+    local lowered = cpu_at(exe, text, "lowered")
+    local own = lowered - analysed
+    local ratio = ""
+    if before > 0 then
+      last = (own * 100) // before
+      ratio = " (" .. last // 100 .. "." .. string_pad(last % 100) .. "x the size before)"
+    end
+    print("n = " .. n .. ": the lowering " .. own .. " ms of CPU" .. ratio)
+    before = own
+  end
+  local said = last // 100 .. "." .. string_pad(last % 100) .. "x"
+  if last > BOUND then fail(WHO .. ": the last doubling's ratio is " .. said .. ", past its bound " .. BOUND // 100 .. "." .. string_pad(BOUND % 100) .. "x") end
+  print("wasm lowering scaling: the last doubling " .. said .. ", within " .. BOUND // 100 .. "." .. string_pad(BOUND % 100) .. "x")
+end
+
+main()
