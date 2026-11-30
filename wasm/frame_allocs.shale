@@ -1,0 +1,28 @@
+-- wasm/frame_allocs.shale: the corner kick's frame's allocations by call
+-- site, no wasm compile: corner.kava, behind the math, font and scene
+-- libraries as canvas/corner/kava_check.shale puts them, written by kava's
+-- strip mode, then counted under node by wasm/frame_allocs.mjs. From the
+-- repository's root:
+--
+--   shale wasm/frame_allocs.shale          (at t=7.1, frame_profile's time)
+--   shale wasm/frame_allocs.shale t=31.5
+
+const WHO = "wasm/frame_allocs.shale"
+const WANT_KAVA = "kava: the KavaScript front end, built here"
+const WANT_NODE = "node: the allocation counter"
+
+function main()
+  local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
+  local dir = "build:roc-js-interpreter/gen/frame-allocs/" .. basename(real("."))
+  mkdir(dir)
+  local port = read("kava/lib/math.kava") .. "\n" .. read("kava/lib/font.kava") .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. read("canvas/corner/corner.kava")
+  local r = run(program_argv(WHO, {exe, "strip", "corner.kava"}, port), {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
+  if r.code ~= 0 then fail(WHO .. ": kava strip: " .. trim(r.out)) end
+  local js = dir .. "/corner.strip.js"
+  replace(js, r.out)
+  local got = run({"node", real("wasm/frame_allocs.mjs"), real(js), arg("t", "7.1")}, {timeout_ms = 120000, whole = 20000, want = WANT_NODE})
+  print(got.out)
+  if got.code ~= 0 then fail(WHO .. ": frame_allocs.mjs exited " .. got.code) end
+end
+
+main()
