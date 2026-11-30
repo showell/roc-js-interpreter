@@ -8,7 +8,7 @@
 // CampCrew.roc, CampCrewArt.roc, WorkRobot.roc, WorkRobotArt.roc, Room.roc)
 // and Rocco's linalg (Quat.roc, Vec3.roc) and particles (particles.odin).
 // Each function keeps its Roc name in snake case behind its module's
-// prefix (`Room.piece` is `room_piece`), so a reader can map it back.
+// prefix (`Room.piece` is `draw_piece`), so a reader can map it back.
 //
 // The browser loads this as a classic script (its functions are globals);
 // check.mjs loads it into a node vm context. Its sin, cos, tan, atan2, exp
@@ -98,25 +98,25 @@ var LAYER_SCENE = 5;
 
 // A Draw: a primitive at `pos`, sized `scale`, turned `rot`, its `tint`
 // lit by the dusk and the fire, plus its own `glow`.
-function room_piece(shape, pos, size, rot, colour) {
+function draw_piece(shape, pos, size, rot, colour) {
 	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
 }
-function room_block(pos, size, colour) { return room_piece(CUBE, pos, size, quat_identity(), colour); }
-function room_rod(shape, a, b, width, colour) {
+function draw_block(pos, size, colour) { return draw_piece(CUBE, pos, size, quat_identity(), colour); }
+function draw_rod(shape, a, b, width, colour) {
 	var span = vec3_sub(b, a);
 	var middle = vec3_scale(vec3_add(a, b), 0.5);
-	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
+	return draw_piece(shape, middle, vec3(width, vec3_length(span), width),
 		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
 }
 function room_lamp_glow(shape, pos, size, rot, glow) {
-	var draw = room_piece(shape, pos, size, rot, BLACK);
+	var draw = draw_piece(shape, pos, size, rot, BLACK);
 	draw.glow = glow;
 	return draw;
 }
 function draw_moved(draw, pos, scale, rot) {
 	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
 }
-function room_placed(root, turn, draws) {
+function draws_placed(root, turn, draws) {
 	var out = [];
 	for (var i = 0; i < draws.length; i++) {
 		var d = draws[i];
@@ -132,15 +132,15 @@ function room_grown(k, draws) {
 	}
 	return out;
 }
-function room_facing_turn(facing) {
+function facing_turn(facing) {
 	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
 }
-function room_figure(root, facing, draws) { return room_placed(root, room_facing_turn(facing), draws); }
+function room_figure(root, facing, draws) { return draws_placed(root, facing_turn(facing), draws); }
 function room_scale(c, k) { return { r: c.r * k, g: c.g * k, b: c.b * k }; }
 function clamp01(t) { return Math.max(0, Math.min(1, t)); }
-function room_smooth(t) { var c = clamp01(t); return c * c * (3 - 2 * c); }
-function room_ease(t) { var c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
-function room_cycle(t, every) { return t - every * Math.floor(t / every); }
+function smoothstep(t) { var c = clamp01(t); return c * c * (3 - 2 * c); }
+function smootherstep(t) { var c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
+function cycle_time(t, every) { return t - every * Math.floor(t / every); }
 
 // Lists joined, as Roc's List.join.
 function join(lists) {
@@ -163,14 +163,14 @@ var Z_AXIS = vec3(0, 0, 1);
 var UP_AXIS = vec3(0, 1, 0);
 
 function camp_emblem_leg(across, face, side) {
-	return room_piece(CUBE, vec3(side * 0.055 * across, -0.04 * across, face), vec3(0.06 * across, 0.6 * across, 0.01),
+	return draw_piece(CUBE, vec3(side * 0.055 * across, -0.04 * across, face), vec3(0.06 * across, 0.6 * across, 0.01),
 		quat_from_axis_angle(Z_AXIS, side * 0.17), COMPANY_RED);
 }
 function camp_emblem_brace(across, face, height, width) {
-	return room_block(vec3(0, height * across, face), vec3(width * across, 0.035 * across, 0.01), COMPANY_RED);
+	return draw_block(vec3(0, height * across, face), vec3(width * across, 0.035 * across, 0.01), COMPANY_RED);
 }
 function camp_emblem_wave(across, face, side, out) {
-	return room_piece(CUBE, vec3(side * out * across, 0.33 * across, face), vec3(0.025 * across, 0.13 * across, 0.01),
+	return draw_piece(CUBE, vec3(side * out * across, 0.33 * across, face), vec3(0.025 * across, 0.13 * across, 0.01),
 		quat_from_axis_angle(Z_AXIS, side * 0.35), COMPANY_RED);
 }
 
@@ -179,13 +179,13 @@ function camp_emblem_wave(across, face, side, out) {
 function camp_emblem_draws(across) {
 	var face = 0.03 * across;
 	return [
-		room_piece(CYLINDER, vec3(0, 0, 0), vec3(across, 0.05 * across, across),
+		draw_piece(CYLINDER, vec3(0, 0, 0), vec3(across, 0.05 * across, across),
 			quat_from_axis_angle(X_AXIS, 1.5707964), COMPANY_WHITE),
 		camp_emblem_leg(across, face, 1),
 		camp_emblem_leg(across, face, -1),
 		camp_emblem_brace(across, face, -0.18, 0.2),
 		camp_emblem_brace(across, face, 0.05, 0.12),
-		room_block(vec3(0, 0.31 * across, face), vec3(0.025 * across, 0.16 * across, 0.01), COMPANY_RED),
+		draw_block(vec3(0, 0.31 * across, face), vec3(0.025 * across, 0.16 * across, 0.01), COMPANY_RED),
 		room_lamp_glow(CUBE, vec3(0, 0.4 * across, face), vec3(0.05 * across, 0.05 * across, 0.01), quat_identity(), rgb(2, 0.1, 0.05)),
 		camp_emblem_wave(across, face, 1, 0.14),
 		camp_emblem_wave(across, face, -1, 0.14),
@@ -204,15 +204,15 @@ var CREW_ROBOT_SIZE = 1.4;
 
 function crew_pulse(since, fade) {
 	if (since < 0) return 0;
-	return Math.min(1, since / 0.1) * (1 - room_smooth((since - 0.1) / fade));
+	return Math.min(1, since / 0.1) * (1 - smoothstep((since - 0.1) / fade));
 }
 function crew_settle(since) {
 	if (since < 0 || since > 0.8) return 0;
 	return 0.25 * Math.abs(math_sin(22 * since)) * (1 - since / 0.8);
 }
 // A share rising over `fade_in` from `from` and falling to 0 at `to`.
-function crew_window(into, w) {
-	return Math.min(room_smooth((into - w.from) / w.fade_in), room_smooth((w.to - into) / w.fade_out));
+function eased_window(into, w) {
+	return Math.min(smoothstep((into - w.from) / w.fade_in), smoothstep((w.to - into) / w.fade_out));
 }
 var CREW_TALKING = { from: 3.5, to: 5.8, fade_in: 0.3, fade_out: 0.4 };
 var CREW_CHUCKLING = { from: 5.6, to: 8.8, fade_in: 0.35, fade_out: 0.9 };
@@ -221,28 +221,28 @@ var CREW_GLANCING = { from: 6.0, to: 8.6, fade_in: 0.5, fade_out: 0.6 };
 // One stoke of the fire at `seconds`: the stick's wind, thrust, lever and
 // back, and the fire's flare, burst of sparks and how far the logs shifted.
 function crew_stoke(seconds) {
-	var t = room_cycle(seconds + 1, CREW_STOKE_EVERY);
+	var t = cycle_time(seconds + 1, CREW_STOKE_EVERY);
 	var blow = (t - 1.25) / 0.5;
 	var dropped = t - CREW_DROP_AT;
-	var lever = t < CREW_DROP_AT ? room_ease((t - 1.9) / 0.8) : 1 - room_smooth(dropped / 0.25);
-	var lifted = t < CREW_DROP_AT ? room_ease((t - 1.9) / 0.8) : 1 - room_smooth(dropped / 0.2);
+	var lever = t < CREW_DROP_AT ? smootherstep((t - 1.9) / 0.8) : 1 - smoothstep(dropped / 0.25);
+	var lifted = t < CREW_DROP_AT ? smootherstep((t - 1.9) / 0.8) : 1 - smoothstep(dropped / 0.2);
 	return {
-		wind: room_ease(t / 1),
+		wind: smootherstep(t / 1),
 		thrust: t < 1.25 ? 0 : (t < 1.75 ? blow * blow : 1),
 		lever: lever,
-		back: room_ease((t - 3.2) / 1),
+		back: smootherstep((t - 3.2) / 1),
 		flare: Math.max(crew_pulse(t - CREW_BLOW_AT, 1.6), 0.6 * crew_pulse(dropped, 1)) +
-			0.25 * room_smooth((t - 1.9) / 0.8) * (1 - room_smooth(dropped / 0.4)),
+			0.25 * smoothstep((t - 1.9) / 0.8) * (1 - smoothstep(dropped / 0.4)),
 		burst: Math.max(
-			crew_window(t, { from: CREW_BLOW_AT, to: CREW_BLOW_AT + 0.3, fade_in: 0.04, fade_out: 0.12 }),
-			0.6 * crew_window(t, { from: CREW_DROP_AT + 0.1, to: CREW_DROP_AT + 0.35, fade_in: 0.04, fade_out: 0.1 })),
+			eased_window(t, { from: CREW_BLOW_AT, to: CREW_BLOW_AT + 0.3, fade_in: 0.04, fade_out: 0.12 }),
+			0.6 * eased_window(t, { from: CREW_DROP_AT + 0.1, to: CREW_DROP_AT + 0.35, fade_in: 0.04, fade_out: 0.1 })),
 		shifted: lifted + crew_settle(dropped - 0.2),
 	};
 }
 
 function crew_acknowledge(eye) {
 	var ahead = eye.z - CAMP_HEARTH.z;
-	return Math.min(room_smooth((24 - ahead) / 2.5), room_smooth((ahead - 12) / 2.5));
+	return Math.min(smoothstep((24 - ahead) / 2.5), smoothstep((ahead - 12) / 2.5));
 }
 
 function crew_around(x, z) { return vec3(CAMP_HEARTH.x + x, 0, CAMP_HEARTH.z + z); }
@@ -252,7 +252,7 @@ var CREW_STOKER_PLACE = { root: crew_around(-0.25, -1.8), facing: vec3(0.25, 0, 
 
 function crew_set_down(place, draws) { return room_figure(place.root, place.facing, room_grown(place.size, draws)); }
 function crew_target_in_frame(place, target) {
-	var unturn = quat_conjugate(room_facing_turn(place.facing));
+	var unturn = quat_conjugate(facing_turn(place.facing));
 	return vec3_scale(quat_rotate(vec3_sub(target, place.root), unturn), 1 / place.size);
 }
 function crew_yaw_toward(place, target) {
@@ -261,17 +261,17 @@ function crew_yaw_toward(place, target) {
 }
 
 function crew_bottle_up(round) {
-	return round < 2.4 ? room_ease(round / 0.9) : 1 - room_ease((round - 2.4) / 0.8);
+	return round < 2.4 ? smootherstep(round / 0.9) : 1 - smootherstep((round - 2.4) / 0.8);
 }
 
 function crew_drinker_draws(round, eye) {
 	var seen = crew_acknowledge(eye);
 	var up = crew_bottle_up(round) * (1 - seen);
-	var tip = up * room_smooth((round - 0.6) / 1.6);
-	var talk = crew_window(round, CREW_TALKING) * (1 - seen);
+	var tip = up * smoothstep((round - 0.6) / 1.6);
+	var talk = eased_window(round, CREW_TALKING) * (1 - seen);
 	var wag = math_sin(11 * round);
-	var nod = 0.12 * room_smooth((seen - 0.7) / 0.3) * Math.max(0, 1 - Math.abs(eye.z - CAMP_HEARTH.z - 17.5) / 3.5);
-	var to_crew = crew_yaw_toward(CREW_DRINKER_PLACE, CREW_LAUGHER_PLACE.root) * Math.max(talk, crew_window(round, CREW_CHUCKLING));
+	var nod = 0.12 * smoothstep((seen - 0.7) / 0.3) * Math.max(0, 1 - Math.abs(eye.z - CAMP_HEARTH.z - 17.5) / 3.5);
+	var to_crew = crew_yaw_toward(CREW_DRINKER_PLACE, CREW_LAUGHER_PLACE.root) * Math.max(talk, eased_window(round, CREW_CHUCKLING));
 	var resting = vec3(0.3 + 0.03 * wag * talk, 1.02 + 0.08 * talk + 0.05 * wag * talk, 0.3 + 0.06 * talk);
 	var body = {
 		pelvis: vec3(0.025 * math_sin(0.6 * round), 0.95, 0),
@@ -298,7 +298,7 @@ function crew_drinker_draws(round, eye) {
 }
 
 function crew_laugher_draws(round, seconds) {
-	var laugh = crew_window(round, CREW_CHUCKLING);
+	var laugh = eased_window(round, CREW_CHUCKLING);
 	var shake = math_sin(2 * 3.1415927 * 3 * seconds);
 	var pat = laugh * (0.5 + 0.5 * math_sin(2 * 3.1415927 * 1.4 * seconds));
 	var pose = {
@@ -334,7 +334,7 @@ function crew_hold_between(a, b, share) {
 function crew_stoker_draws(round, seconds) {
 	var now = crew_stoke(seconds);
 	var busy = Math.min(1, now.wind + now.thrust) * (1 - now.back);
-	var glance = crew_window(round, CREW_GLANCING) * (1 - busy);
+	var glance = eased_window(round, CREW_GLANCING) * (1 - busy);
 	var stir = 0.03 * (1 - busy) * math_sin(3 * seconds);
 	var fire = crew_target_in_frame(CREW_STOKER_PLACE, CAMP_HEARTH);
 	var resting = crew_hold(0.32, 0.55, -0.05, 0.5, vec3(-0.3, 0.74, 0.38), vec3(fire.x - 0.1 + stir, 0.13, fire.z - 0.32));
@@ -360,7 +360,7 @@ function crew_stoker_draws(round, seconds) {
 
 // The three robots, the reel, the cooler and the empty bottle.
 function crew_figures(seconds, eye) {
-	var round = room_cycle(seconds, CREW_ROUND_LENGTH);
+	var round = cycle_time(seconds, CREW_ROUND_LENGTH);
 	return join([
 		crew_drinker_draws(round, eye),
 		crew_laugher_draws(round, seconds),
@@ -385,24 +385,24 @@ var BOTTLE_GLASS = rgb(0.3, 0.13, 0.03);
 var AMBER_GLINT = rgb(0.4, 0.15, 0.02);
 
 function crew_art_cylinder(y, across, tall, colour) {
-	return room_piece(CYLINDER, vec3(0, y, 0), vec3(across, tall, across), quat_identity(), colour);
+	return draw_piece(CYLINDER, vec3(0, y, 0), vec3(across, tall, across), quat_identity(), colour);
 }
 function crew_art_glinting(draw) { draw.glow = AMBER_GLINT; return draw; }
 function crew_art_bottle_parts() {
 	return [
 		crew_art_glinting(crew_art_cylinder(0, 0.065, 0.15, BOTTLE_GLASS)),
 		crew_art_cylinder(-0.005, 0.068, 0.075, rgb(0.9, 0.85, 0.68)),
-		crew_art_glinting(room_piece(SPHERE, vec3(0, 0.075, 0), vec3(0.065, 0.05, 0.065), quat_identity(), BOTTLE_GLASS)),
+		crew_art_glinting(draw_piece(SPHERE, vec3(0, 0.075, 0), vec3(0.065, 0.05, 0.065), quat_identity(), BOTTLE_GLASS)),
 		crew_art_glinting(crew_art_cylinder(0.125, 0.026, 0.07, BOTTLE_GLASS)),
 		crew_art_cylinder(0.163, 0.03, 0.012, rgb(0.6, 0.48, 0.15)),
 	];
 }
 function crew_art_beer(grip, axis, size) {
-	return room_placed(grip, quat_between(UP_AXIS, axis), room_grown(size, crew_art_bottle_parts()));
+	return draws_placed(grip, quat_between(UP_AXIS, axis), room_grown(size, crew_art_bottle_parts()));
 }
 function crew_art_reel(at, size) {
 	var wood = rgb(0.36, 0.25, 0.14);
-	return room_placed(at, quat_identity(), room_grown(size, [
+	return draws_placed(at, quat_identity(), room_grown(size, [
 		crew_art_cylinder(0.03, 0.85, 0.05, wood),
 		crew_art_cylinder(0.31, 0.36, 0.52, wood),
 		crew_art_cylinder(0.31, 0.48, 0.3, rgb(0.04, 0.04, 0.04)),
@@ -411,10 +411,10 @@ function crew_art_reel(at, size) {
 }
 function crew_art_cooler(at, turn) {
 	return join([
-		room_placed(at, quat_from_yaw(turn), room_grown(1.3, [
-			room_block(vec3(0, 0.19, 0), vec3(0.56, 0.36, 0.36), rgb(0.55, 0.06, 0.05)),
-			room_block(vec3(0, 0.39, 0), vec3(0.58, 0.06, 0.38), COMPANY_WHITE),
-			room_block(vec3(0, 0.44, 0), vec3(0.3, 0.03, 0.05), rgb(0.1, 0.1, 0.1)),
+		draws_placed(at, quat_from_yaw(turn), room_grown(1.3, [
+			draw_block(vec3(0, 0.19, 0), vec3(0.56, 0.36, 0.36), rgb(0.55, 0.06, 0.05)),
+			draw_block(vec3(0, 0.39, 0), vec3(0.58, 0.06, 0.38), COMPANY_WHITE),
+			draw_block(vec3(0, 0.44, 0), vec3(0.3, 0.03, 0.05), rgb(0.1, 0.1, 0.1)),
 		])),
 		crew_art_beer(vec3_add(at, vec3(0.18, 0.72, 0.06)), UP_AXIS, 1.4),
 	]);
@@ -427,8 +427,8 @@ function crew_art_stick(grip, tip, hot) {
 	var back = vec3_sub(grip, vec3_scale(along, 0.3));
 	var charred = vec3_lerp(grip, tip, 0.85);
 	return [
-		room_rod(CYLINDER, back, charred, 0.045, rgb(0.42, 0.29, 0.16)),
-		room_rod(CYLINDER, charred, tip, 0.038, rgb(0.04, 0.03, 0.03)),
+		draw_rod(CYLINDER, back, charred, 0.045, rgb(0.42, 0.29, 0.16)),
+		draw_rod(CYLINDER, charred, tip, 0.038, rgb(0.04, 0.03, 0.03)),
 		room_lamp_glow(SPHERE, tip, vec3(0.05, 0.05, 0.05), quat_identity(), room_scale(rgb(3.0, 0.8, 0.1), hot)),
 	];
 }
@@ -454,7 +454,7 @@ function robot_mouth(pose) {
 	return vec3_add(robot_on_torso(pose, ROBOT_NECK_TOP), quat_rotate(ROBOT_MOUTH_ON_HEAD, robot_head_turn(pose)));
 }
 // A two-bone limb from `from` toward `to`: its joint, bent toward `pole`.
-function robot_bend(from, to, bone, pole) {
+function limb_bend(from, to, bone, pole) {
 	var span = vec3_sub(to, from);
 	var reach = Math.min(vec3_length(span), 1.98 * bone);
 	var along = vec3_normalize(span);
@@ -480,10 +480,10 @@ var NO_NUDGE = vec3(0, 0, 0);
 
 function robot_art_swell(a, b, share, across, long, nudge, colour) {
 	var along = vec3_normalize(vec3_sub(b, a));
-	return room_piece(SPHERE, vec3_add(vec3_lerp(a, b, share), nudge), vec3(across, long, across), quat_between(UP_AXIS, along), colour);
+	return draw_piece(SPHERE, vec3_add(vec3_lerp(a, b, share), nudge), vec3(across, long, across), quat_between(UP_AXIS, along), colour);
 }
-function robot_art_sphere(pos, size, colour) { return room_piece(SPHERE, pos, size, quat_identity(), colour); }
-function robot_art_cylinder(pos, size, colour) { return room_piece(CYLINDER, pos, size, quat_identity(), colour); }
+function robot_art_sphere(pos, size, colour) { return draw_piece(SPHERE, pos, size, quat_identity(), colour); }
+function robot_art_cylinder(pos, size, colour) { return draw_piece(CYLINDER, pos, size, quat_identity(), colour); }
 
 function robot_art_torso_draws(build) {
 	return join([
@@ -499,21 +499,21 @@ function robot_art_torso_draws(build) {
 			robot_art_sphere(vec3(0.215, 0.595, 0.02), vec3(0.07, 0.025, 0.08), BARE_STEEL),
 			robot_art_cylinder(vec3(0, 0.36, 0), vec3(0.46, 0.24, 0.3), build.vest),
 			robot_art_cylinder(vec3(0, 0.12, 0), vec3(0.25, 0.06, 0.2), LEATHER),
-			room_block(vec3(0.13, 0.07, 0.07), vec3(0.06, 0.1, 0.08), LEATHER),
-			room_block(vec3(-0.13, 0.07, 0.05), vec3(0.06, 0.09, 0.09), LEATHER),
-			room_rod(CYLINDER, vec3(-0.15, 0.1, -0.05), vec3(-0.16, -0.13, -0.04), 0.025, HANDLE_WOOD),
+			draw_block(vec3(0.13, 0.07, 0.07), vec3(0.06, 0.1, 0.08), LEATHER),
+			draw_block(vec3(-0.13, 0.07, 0.05), vec3(0.06, 0.09, 0.09), LEATHER),
+			draw_rod(CYLINDER, vec3(-0.15, 0.1, -0.05), vec3(-0.16, -0.13, -0.04), 0.025, HANDLE_WOOD),
 			robot_art_cylinder(vec3(0, 0.3, 0), vec3(0.47, 0.03, 0.31), REFLECTIVE),
 			robot_art_cylinder(vec3(0, 0.42, 0), vec3(0.47, 0.03, 0.31), REFLECTIVE),
-			room_block(vec3(0, 0.36, 0.152), vec3(0.06, 0.25, 0.01), build.paint),
-			room_block(vec3(-0.15, 0.11, -0.06), vec3(0.04, 0.03, 0.1), BARE_STEEL),
-			room_piece(CYLINDER, vec3(0.15, 0.1, -0.06), vec3(0.06, 0.035, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), TAPE_YELLOW),
+			draw_block(vec3(0, 0.36, 0.152), vec3(0.06, 0.25, 0.01), build.paint),
+			draw_block(vec3(-0.15, 0.11, -0.06), vec3(0.04, 0.03, 0.1), BARE_STEEL),
+			draw_piece(CYLINDER, vec3(0.15, 0.1, -0.06), vec3(0.06, 0.035, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), TAPE_YELLOW),
 		],
-		room_placed(vec3(0, 0.37, -0.155), quat_from_yaw(3.1415927), camp_emblem_draws(0.13)),
+		draws_placed(vec3(0, 0.37, -0.155), quat_from_yaw(3.1415927), camp_emblem_draws(0.13)),
 	]);
 }
 
 function robot_art_pod(build, side) {
-	return room_piece(CYLINDER, vec3(0.1 * side, 0.13, 0), vec3(0.06, 0.025, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), build.trim);
+	return draw_piece(CYLINDER, vec3(0.1 * side, 0.13, 0), vec3(0.06, 0.025, 0.06), quat_from_axis_angle(Z_AXIS, 1.5707964), build.trim);
 }
 
 function robot_art_head_draws(build, face_glow) {
@@ -527,8 +527,8 @@ function robot_art_head_draws(build, face_glow) {
 			robot_art_sphere(vec3(0, 0.15, 0.04), vec3(0.17, 0.08, 0.16), VISOR_BLACK),
 			robot_art_sphere(vec3(0, 0.25, -0.005), vec3(0.24, 0.14, 0.26), white),
 			robot_art_cylinder(vec3(0, 0.235, 0.02), vec3(0.28, 0.014, 0.31), white),
-			room_block(vec3(0, 0.32, -0.005), vec3(0.035, 0.025, 0.22), white),
-			room_block(vec3(0, 0.275, 0.118), vec3(0.09, 0.028, 0.012), COMPANY_RED),
+			draw_block(vec3(0, 0.32, -0.005), vec3(0.035, 0.025, 0.22), white),
+			draw_block(vec3(0, 0.275, 0.118), vec3(0.09, 0.028, 0.012), COMPANY_RED),
 		],
 		robot_art_face_lights(build, face_glow),
 	]);
@@ -553,30 +553,30 @@ function robot_art_face_lights(build, face_glow) {
 }
 
 function robot_art_arm_draws(build, from, to, side) {
-	var limb = robot_bend(from, to, ROBOT_ARM_BONE, vec3(0.7 * side, -0.4, -0.6));
+	var limb = limb_bend(from, to, ROBOT_ARM_BONE, vec3(0.7 * side, -0.4, -0.6));
 	var joint = limb.joint;
 	var end = limb.end;
 	var toward = vec3_normalize(vec3_sub(end, joint));
 	var palm = vec3_add(end, vec3_scale(toward, 0.045));
 	return [
 		robot_art_sphere(from, vec3(0.15, 0.14, 0.15), build.paint),
-		room_rod(CYLINDER, from, joint, 0.075, build.paint),
+		draw_rod(CYLINDER, from, joint, 0.075, build.paint),
 		robot_art_swell(from, joint, 0.45, 0.1, 0.2, NO_NUDGE, build.paint),
-		room_rod(CYLINDER, joint, end, 0.065, build.paint),
+		draw_rod(CYLINDER, joint, end, 0.065, build.paint),
 		robot_art_swell(joint, end, 0.3, 0.085, 0.17, NO_NUDGE, build.paint),
 		robot_art_sphere(joint, vec3(0.075, 0.075, 0.075), build.trim),
-		room_piece(SPHERE, palm, vec3(0.085, 0.11, 0.065), quat_between(UP_AXIS, toward), GLOVE),
+		draw_piece(SPHERE, palm, vec3(0.085, 0.11, 0.065), quat_between(UP_AXIS, toward), GLOVE),
 	];
 }
 
 function robot_art_leg_draws(build, from, to, side) {
-	var limb = robot_bend(from, to, ROBOT_LEG_BONE, vec3(0.12 * side, 0, 1));
+	var limb = limb_bend(from, to, ROBOT_LEG_BONE, vec3(0.12 * side, 0, 1));
 	var joint = limb.joint;
 	var end = limb.end;
 	return [
-		room_rod(CYLINDER, from, joint, 0.1, build.paint),
+		draw_rod(CYLINDER, from, joint, 0.1, build.paint),
 		robot_art_swell(from, joint, 0.45, 0.13, 0.3, NO_NUDGE, build.paint),
-		room_rod(CYLINDER, joint, end, 0.075, build.paint),
+		draw_rod(CYLINDER, joint, end, 0.075, build.paint),
 		robot_art_swell(joint, end, 0.32, 0.1, 0.22, vec3(0, 0, -0.02), build.paint),
 		robot_art_sphere(joint, vec3(0.09, 0.09, 0.09), build.trim),
 		robot_art_sphere(vec3_add(joint, vec3(0, -0.01, 0.045)), vec3(0.1, 0.12, 0.05), RUBBER),
@@ -588,8 +588,8 @@ function robot_art_leg_draws(build, from, to, side) {
 // The robot built by `build`, in `pose`, in its own frame (+z its front).
 function robot_art_parts(build, pose) {
 	return join([
-		room_placed(pose.pelvis, robot_lean(pose), robot_art_torso_draws(build)),
-		room_placed(robot_on_torso(pose, ROBOT_NECK_TOP), robot_head_turn(pose), robot_art_head_draws(build, pose.face_glow)),
+		draws_placed(pose.pelvis, robot_lean(pose), robot_art_torso_draws(build)),
+		draws_placed(robot_on_torso(pose, ROBOT_NECK_TOP), robot_head_turn(pose), robot_art_head_draws(build, pose.face_glow)),
 		robot_art_arm_draws(build, robot_on_torso(pose, robot_shoulder(LEFT)), pose.hands.left, LEFT),
 		robot_art_arm_draws(build, robot_on_torso(pose, robot_shoulder(RIGHT)), pose.hands.right, RIGHT),
 		robot_art_leg_draws(build, robot_on_torso(pose, robot_hip(LEFT)), pose.feet.left, LEFT),
@@ -623,9 +623,9 @@ function campfire_art_hearth(heat, shifted) {
 	var soot = rgb(0.27, 0.26, 0.24);
 	var bark = rgb(0.2, 0.12, 0.06);
 	var out = [];
-	var dirt = room_piece(CYLINDER, campfire_art_at(0, 0.005, 0), vec3(4.2, 0.01, 4.2), quat_identity(), rgb(0.2, 0.16, 0.11));
+	var dirt = draw_piece(CYLINDER, campfire_art_at(0, 0.005, 0), vec3(4.2, 0.01, 4.2), quat_identity(), rgb(0.2, 0.16, 0.11));
 	dirt.layer = LAYER_DECAL;
-	var ash = room_piece(CYLINDER, campfire_art_at(0, 0.012, 0), vec3(1.5, 0.01, 1.5), quat_identity(), rgb(0.07, 0.065, 0.06));
+	var ash = draw_piece(CYLINDER, campfire_art_at(0, 0.012, 0), vec3(1.5, 0.01, 1.5), quat_identity(), rgb(0.07, 0.065, 0.06));
 	ash.layer = LAYER_DECAL;
 	out.push(dirt);
 	out.push(ash);
@@ -633,13 +633,13 @@ function campfire_art_hearth(heat, shifted) {
 	for (var s = 0; s < 9; s++) {
 		var turn = 6.2831853 * s / 9;
 		var size = 0.8 + 0.4 * campfire_art_hash(s + 3);
-		out.push(room_piece(SPHERE, campfire_art_at(0.58 * math_cos(turn), 0.04, 0.58 * math_sin(turn)),
+		out.push(draw_piece(SPHERE, campfire_art_at(0.58 * math_cos(turn), 0.04, 0.58 * math_sin(turn)),
 			vec3(0.24 * size, 0.15 * size, 0.2 * size), quat_from_yaw(turn + campfire_art_hash(s)), soot));
 	}
 	for (var l = 0; l < 5; l++) {
 		var log_turn = 6.2831853 * l / 5 + 0.3;
 		var lurch = shifted * (0.6 + 0.8 * campfire_art_hash(l + 7));
-		out.push(room_rod(CYLINDER,
+		out.push(draw_rod(CYLINDER,
 			campfire_art_at(0.36 * math_cos(log_turn), 0.04, 0.36 * math_sin(log_turn)),
 			campfire_art_at(0.04 * math_cos(log_turn) + 0.04 * lurch, 0.46 + 0.16 * lurch, 0.04 * math_sin(log_turn) + 0.12 * lurch),
 			0.09, bark));
@@ -648,7 +648,7 @@ function campfire_art_hearth(heat, shifted) {
 	for (var w = 0; w < firewood.length; w++) {
 		var across = firewood[w][0];
 		var up = firewood[w][1];
-		out.push(room_rod(CYLINDER, campfire_art_at(-0.6 + across, 0.06 + up, 1.45), campfire_art_at(0.1 + across, 0.06 + up, 1.75), 0.11, bark));
+		out.push(draw_rod(CYLINDER, campfire_art_at(-0.6 + across, 0.06 + up, 1.45), campfire_art_at(0.1 + across, 0.06 + up, 1.75), 0.11, bark));
 	}
 	for (var f = 0; f < 5; f++) {
 		var foot_turn = 6.2831853 * f / 5 + 0.3;
@@ -825,10 +825,10 @@ var PINE_NEEDLES = rgb(0.06, 0.13, 0.07);
 var ROCK_GREY = rgb(0.3, 0.29, 0.27);
 
 function backdrop_pine(at, tall) {
-	var out = [room_piece(CYLINDER, vec3_add(at, vec3(0, 0.3 * tall, 0)), vec3(0.16 * tall, 0.6 * tall, 0.16 * tall), quat_identity(), PINE_BARK)];
+	var out = [draw_piece(CYLINDER, vec3_add(at, vec3(0, 0.3 * tall, 0)), vec3(0.16 * tall, 0.6 * tall, 0.16 * tall), quat_identity(), PINE_BARK)];
 	for (var tier = 0; tier < 3; tier++) {
 		var wide = (0.75 - 0.18 * tier) * tall;
-		out.push(room_piece(CONE, vec3_add(at, vec3(0, (0.55 + 0.32 * tier) * tall, 0)), vec3(wide, 0.55 * tall, wide), quat_from_yaw(tier), PINE_NEEDLES));
+		out.push(draw_piece(CONE, vec3_add(at, vec3(0, (0.55 + 0.32 * tier) * tall, 0)), vec3(wide, 0.55 * tall, wide), quat_from_yaw(tier), PINE_NEEDLES));
 	}
 	return out;
 }
@@ -854,7 +854,7 @@ function backdrop_rocks() {
 		var size = 0.3 + 0.6 * campfire_art_hash(i + 91.5);
 		var at = vec3(CAMP_HEARTH.x + far * math_sin(turn), 0.15 * size, CAMP_HEARTH.z + far * math_cos(turn));
 		var by_truck = far * math_sin(turn) < -3 && Math.abs(far * math_cos(turn)) < 3.5;
-		if (Math.abs(at.x) > 4 && !by_truck) out.push(room_piece(SPHERE, at, vec3(size, 0.55 * size, 0.8 * size), quat_from_yaw(turn), ROCK_GREY));
+		if (Math.abs(at.x) > 4 && !by_truck) out.push(draw_piece(SPHERE, at, vec3(size, 0.55 * size, 0.8 * size), quat_from_yaw(turn), ROCK_GREY));
 	}
 	return out;
 }
@@ -865,27 +865,27 @@ function backdrop_truck() {
 	var dark = rgb(0.06, 0.06, 0.06);
 	var glass = rgb(0.05, 0.07, 0.1);
 	var parts = [
-		room_block(vec3(0, 0.6, 0), vec3(1.9, 0.3, 5.0), dark),
-		room_block(vec3(0, 1.3, 1.45), vec3(1.9, 1.1, 1.9), COMPANY_WHITE),
-		room_block(vec3(0, 1.0, -1.1), vec3(1.9, 0.6, 2.9), COMPANY_WHITE),
-		room_block(vec3(0, 1.0, 1.45), vec3(1.93, 0.14, 1.93), COMPANY_RED),
-		room_block(vec3(0, 1.0, -1.1), vec3(1.93, 0.14, 2.93), COMPANY_RED),
-		room_block(vec3(0, 1.55, 2.41), vec3(1.6, 0.5, 0.02), glass),
+		draw_block(vec3(0, 0.6, 0), vec3(1.9, 0.3, 5.0), dark),
+		draw_block(vec3(0, 1.3, 1.45), vec3(1.9, 1.1, 1.9), COMPANY_WHITE),
+		draw_block(vec3(0, 1.0, -1.1), vec3(1.9, 0.6, 2.9), COMPANY_WHITE),
+		draw_block(vec3(0, 1.0, 1.45), vec3(1.93, 0.14, 1.93), COMPANY_RED),
+		draw_block(vec3(0, 1.0, -1.1), vec3(1.93, 0.14, 2.93), COMPANY_RED),
+		draw_block(vec3(0, 1.55, 2.41), vec3(1.6, 0.5, 0.02), glass),
 		room_lamp_glow(CUBE, vec3(0.7, 0.95, 2.42), vec3(0.25, 0.12, 0.02), quat_identity(), rgb(1.2, 1.1, 0.8)),
 		room_lamp_glow(CUBE, vec3(-0.7, 0.95, 2.42), vec3(0.25, 0.12, 0.02), quat_identity(), rgb(1.2, 1.1, 0.8)),
-		room_rod(CYLINDER, vec3(0.8, 2.0, -2.4), vec3(0.8, 2.0, 1.2), 0.06, BARE_STEEL),
-		room_rod(CYLINDER, vec3(-0.8, 2.0, -2.4), vec3(-0.8, 2.0, 1.2), 0.06, BARE_STEEL),
+		draw_rod(CYLINDER, vec3(0.8, 2.0, -2.4), vec3(0.8, 2.0, 1.2), 0.06, BARE_STEEL),
+		draw_rod(CYLINDER, vec3(-0.8, 2.0, -2.4), vec3(-0.8, 2.0, 1.2), 0.06, BARE_STEEL),
 	];
 	var wheels = [];
 	for (var i = 0; i < 4; i++) wheels.push(backdrop_truck_wheel(i));
-	var door = room_placed(vec3(0.97, 1.3, 1.45), quat_from_yaw(1.5707964), camp_emblem_draws(0.6));
-	var other_door = room_placed(vec3(-0.97, 1.3, 1.45), quat_from_yaw(-1.5707964), camp_emblem_draws(0.6));
+	var door = draws_placed(vec3(0.97, 1.3, 1.45), quat_from_yaw(1.5707964), camp_emblem_draws(0.6));
+	var other_door = draws_placed(vec3(-0.97, 1.3, 1.45), quat_from_yaw(-1.5707964), camp_emblem_draws(0.6));
 	return room_figure(CAMP_TRUCK_AT, CAMP_TRUCK_FACING, join([parts, wheels, door, other_door]));
 }
 function backdrop_truck_wheel(i) {
 	var side = i % 2 === 0 ? 1 : -1;
 	var along = i < 2 ? 1.6 : -1.6;
-	return room_piece(CYLINDER, vec3(0.85 * side, 0.4, along), vec3(0.8, 0.32, 0.8), quat_from_axis_angle(Z_AXIS, 1.5707964), rgb(0.03, 0.03, 0.03));
+	return draw_piece(CYLINDER, vec3(0.85 * side, 0.4, along), vec3(0.8, 0.32, 0.8), quat_from_axis_angle(Z_AXIS, 1.5707964), rgb(0.03, 0.03, 0.03));
 }
 
 var BACKDROP = join([backdrop_trees(), backdrop_rocks(), backdrop_truck()]);
@@ -938,7 +938,7 @@ function shade(tint, glow, n, p, light, eye) {
 	var to_light = vec3_sub(light.pos, p);
 	var d = vec3_length(to_light);
 	var facing = d > 0 ? Math.max(0, vec3_dot(n, vec3_scale(to_light, 1 / d))) : 0;
-	var fall = facing * (1 - room_smooth(d / light.reach)) / (1 + 1.4 * d * d);
+	var fall = facing * (1 - smoothstep(d / light.reach)) / (1 + 1.4 * d * d);
 	var c = rgb(
 		tint.r * (DUSK_SKY.r * sky + light.colour.r * fall) + glow.r,
 		tint.g * (DUSK_SKY.g * sky + light.colour.g * fall) + glow.g,

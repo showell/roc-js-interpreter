@@ -37,7 +37,7 @@ the place it names is wrong:
 
 | Kind | Reads | Where | What would admit them |
 |---|---|---|---|
-| an array of records or arrays, by a plain loop counter `i < xs.length` | 10 | `join` (2), `room_placed`, `room_grown`, `mesh_faces`'s `faces[f]`, `emit_draw`'s `faces[f]`, `firewood[w][0]` and `[1]`, `frame`'s `draws[d]` and `particles[p]` | the loop-counter proof (not built: `faces[f]` under `for (let f: i64 = 0; f < faces.length; f++)` is still refused) |
+| an array of records or arrays, by a plain loop counter `i < xs.length` | 10 | `join` (2), `draws_placed`, `room_grown`, `mesh_faces`'s `faces[f]`, `emit_draw`'s `faces[f]`, `firewood[w][0]` and `[1]`, `frame`'s `draws[d]` and `particles[p]` | the loop-counter proof (not built: `faces[f]` under `for (let f: i64 = 0; f < faces.length; f++)` is still refused) |
 | a number[] at an affine index of a counter (`3*i+2`, `(i+1) % n`, `i+1`) | 47 | `clip_near` (10), `emit_polygon` (8), `mesh_faces`'s `pts` (3), `emit_draw`'s `local` (3), `newell_normal` (12), `GROUND_RINGS[ring]` and `[ring+1]` (2), `sky_colour_at`'s `a[k]` and `b[k]` (9) | range proofs over counter arithmetic; even `xs[i]` under a proved `i < xs.length` is unknown today |
 | an array of arrays at a computed index | 3 | `MESHES[draw.shape]`, `SKY_KEYS[i]`, `SKY_KEYS[i + 1]` | a Result-returning get, or a proof that the enum is in range |
 | a number[] at a constant index of a fixed-length literal | 15 | `middle[0..2]` and `normal[0..2]` in `emit_draw` (12), `c[0..2]` in `emit_sky` (3) | a tuple type, or just records (which the port uses) |

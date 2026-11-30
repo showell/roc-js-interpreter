@@ -53,8 +53,8 @@ them with `requestAnimationFrame`, using additive blending (`lighter`)
 where `add` is 1.
 
 Each function keeps its Roc name behind its module's prefix. For example,
-`Room.piece` is `room_piece`, `CampCrew.stoke` is `crew_stoke`,
-`WorkRobot.bend` is `robot_bend` and `CampfireArt.flames` is
+`Room.piece` is `draw_piece`, `CampCrew.stoke` is `crew_stoke`,
+`WorkRobot.bend` is `limb_bend` and `CampfireArt.flames` is
 `campfire_art_flames`. Scene parts are `Draw` records (a primitive, its
 place, size, turn, tint and glow), built in a figure's own frame and then
 grown, turned and set down, as in the Roc.
@@ -166,5 +166,5 @@ numbers and flat arrays in, numbers out:
   sort on two keys.
 - **The light** (`shade`, `tone`): a Lambert term from a point light, a
   smoothstep falloff, an exponential tone curve and gamma.
-- **The two-bone IK** (`robot_bend`): a closed-form elbow or knee from a
+- **The two-bone IK** (`limb_bend`): a closed-form elbow or knee from a
   shoulder, a hand and a pole.
