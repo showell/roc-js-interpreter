@@ -20,17 +20,88 @@ function buffer(w: i64, h: i64): own Pixel[] {
 const HELD: Pixel[] = raster_black(960, 540);
 const HELD_AT: number[] = [-1, -1];
 
+// The scene the stinger holds next, once the navy band covers the screen,
+// filled a slice of its polygons at a time while the first is copied back:
+// its picture, its held wall time, the pixel count and the share of its
+// polygons that is in (-1 for none). raster fills polygons one after
+// another into the buffer, so the slices, in order, make one fill's pixels.
+const NEXT: Pixel[] = raster_black(960, 540);
+const NEXT_AT: number[] = [-1, -1, 0];
+// SLICES slices, spread over the copy-back frames from u 0.05 to 0.4: the
+// first frame past each step fills the slices the stinger's u has reached
+// since the last, so a slow driver's frame catches up the ones it skipped.
+// A slice's frame makes the whole scene's polygons (frame_scene sorts them
+// last) and fills its share, so making them is paid once a slice.
+const SLICE_FROM: number = 0.05;
+const SLICE_TO: number = 0.4;
+const SLICES: number = 3;
+
+// The scene the stinger at `wall` holds once the navy covers the screen,
+// while it still holds its first (corner.kava's `stinger_hold`), or -1.
+function stinger_next(S: Play, wall: number): number {
+	for (let n: number = 0; n < toNumber(S.replay.shots.length); n++) {
+		const cut: number = S.live_length + n * S.replay_length;
+		const u: number = (wall - cut) / S.stinger + 0.5;
+		if (u >= 0 && u < STING_COVERED) return cut + 0.5 * S.stinger;
+	}
+	return -1;
+}
+
+// Fills NEXT with `hold`'s scene up to `share` of its polygons (all at 1),
+// starting it black when it held another scene or size. The share in is
+// kept, not a count, so a frame that has nothing to add makes no polygons.
+function fill_next(hold: number, share: number, n: i64, w: i64, h: i64): void {
+	if (NEXT_AT[0] !== hold || NEXT_AT[1] !== toNumber(n)) {
+		const black: Pixel = pack(0, 0, 0, 255);
+		for (let i: i64 = 0; i < n; i++) NEXT[i] = black;
+		NEXT_AT[0] = hold;
+		NEXT_AT[1] = toNumber(n);
+		NEXT_AT[2] = 0;
+	}
+	if (share <= NEXT_AT[2]) return;
+	const scene: Polygon[] = frame_scene(hold);
+	const total: number = toNumber(scene.length);
+	const from: number = Math.ceil(NEXT_AT[2] * total);
+	const upto: number = share >= 1 ? total : Math.ceil(share * total);
+	const part: Polygon[] = [];
+	let k: number = 0;
+	for (const p of scene) {
+		if (k >= from && k < upto) part.push(p);
+		k++;
+	}
+	NEXT_AT[2] = share;
+	raster(part, w, h, inout NEXT);
+}
+
 // frame(t)'s polygons, on the fixed 960 by 540 picture, filled into the
-// buffer, made black first, and the count of pixels blended. While a
-// stinger plays its scene is held (corner.kava's `stinger_hold`): the
+// buffer, made black first, and the count of pixels blended into it. While
+// a stinger plays its scene is held (corner.kava's `stinger_hold`): the
 // first frame to show a held scene fills it and keeps its picture, and
 // each frame after copies the picture back and fills only what lies over
-// it, the bands and the graphics. The pixels are frame(t)'s either way.
+// it, the bands and the graphics. Those frames also fill the next held
+// scene's slices into NEXT, and the first frame under the next hold fills
+// what is left of it and keeps it as the held picture. The pixels are
+// frame(t)'s either way.
 function draw(t: number, inout px: Pixel[], w: i64, h: i64): i64 {
 	const n: i64 = w * h;
-	const hold: number = stinger_hold(THE_PLAY, timeline(THE_PLAY, t).wall);
+	const wall: number = timeline(THE_PLAY, t).wall;
+	const hold: number = stinger_hold(THE_PLAY, wall);
 	if (hold >= 0 && HELD_AT[0] === hold && HELD_AT[1] === toNumber(n)) {
 		for (let i: i64 = 0; i < n; i++) px[i] = HELD[i];
+		const next: number = stinger_next(THE_PLAY, wall);
+		const reached: number = Math.floor(SLICES * (stinger_at(THE_PLAY, wall) - SLICE_FROM) / (SLICE_TO - SLICE_FROM));
+		const share: number = reached >= SLICES ? 1 : reached / SLICES;
+		if (next >= 0 && share > 0) fill_next(next, share, n, w, h);
+		return raster(frame_over(t), w, h, inout px);
+	}
+	if (hold >= 0 && NEXT_AT[0] === hold && NEXT_AT[1] === toNumber(n)) {
+		fill_next(hold, 1, n, w, h);
+		for (let i: i64 = 0; i < n; i++) {
+			HELD[i] = NEXT[i];
+			px[i] = NEXT[i];
+		}
+		HELD_AT[0] = hold;
+		HELD_AT[1] = toNumber(n);
 		return raster(frame_over(t), w, h, inout px);
 	}
 	const black: Pixel = pack(0, 0, 0, 255);
@@ -45,7 +116,9 @@ function draw(t: number, inout px: Pixel[], w: i64, h: i64): i64 {
 
 // The program's own calls of its exports, at 1 by 1: js-x86's analysis,
 // which wasm reads, finds a function's kinds from its calls.
-// The second call is inside the first stinger, so its held path is called
-// too, twice: once filling the held scene, once copying it back.
+// The later calls are inside the first stinger, so its held paths are
+// called too: filling the held scene, copying it back while filling the
+// next one's slices, filling the rest of the next under the navy, and
+// copying that back.
 own let warm: Pixel[] = buffer(1, 1);
-const warmed: i64 = draw(0, inout warm, 1, 1) + draw(31, inout warm, 1, 1) + draw(31.1, inout warm, 1, 1);
+const warmed: i64 = draw(0, inout warm, 1, 1) + draw(31, inout warm, 1, 1) + draw(31.1, inout warm, 1, 1) + draw(31.22, inout warm, 1, 1) + draw(31.3, inout warm, 1, 1);
