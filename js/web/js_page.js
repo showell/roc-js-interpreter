@@ -25,7 +25,7 @@ const OUTPUT_KEPT = 20000;
 // output sits at the top of the column. The page opens with the KavaScript
 // sample (js/web/kavascript.kava): its first line, `// KavaScript`, has the
 // wasm check it with kava and strip it before it runs (JsApp.roc's
-// `kava_marker`). "all features", "garbage collection" and "classes"
+// `start!`). "all features", "garbage collection" and "classes"
 // (js/tests/54-big-daddy.js, 55-garbage.js and 61-classes-tour.js) come
 // second to fourth, and the canvas samples after them, the bouncing ball
 // fifth; js/build.shale writes the featured ones into js_samples.js.

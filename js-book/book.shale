@@ -71,7 +71,7 @@ const CHECK_WANT = "script: book_check.mjs drives the staged pages in headless C
 -- The playground's order of its samples, as js/web/js_page.js lists them:
 -- the first canvas sample, the featured console samples, the other canvas
 -- samples, then the console samples of js/console/.
-const PAGE_ORDER = "  CANVAS_SAMPLES[0],\n  ...FEATURED_SAMPLES.map(asConsole),\n  ...CANVAS_SAMPLES.slice(1),\n  ...CONSOLE_SAMPLES.map(asConsole),\n];"
+const PAGE_ORDER = "  ...FEATURED_SAMPLES.map(asConsole),\n  ...CANVAS_SAMPLES,\n  ...CONSOLE_SAMPLES.map(asConsole),\n];"
 
 -- The featured console samples, as js/build.shale's FEATURED names them.
 function featured_samples()
@@ -124,9 +124,9 @@ end
 function write_listings(exe)
   if not contains(read("js/web/js_page.js"), PAGE_ORDER) then fail("book: js/web/js_page.js no longer lists its samples in the order write_listings follows") end
   local canvas = titled_sections("js/canvas")
-  local samples = {canvas[1]}
+  local samples = {}
   for s in featured_samples() do push(samples, sample_section(s.title, s.file)) end
-  for s in drop(canvas, 1) do push(samples, s) end
+  for s in canvas do push(samples, s) end
   for f in glob("js/console/*.js") do push(samples, printed_section(exe, f)) end
   create(PREPARED .. "/listing-samples.md", join(samples, "\n"))
   local corpus = {"| program | lines |", "|---|---|"}
