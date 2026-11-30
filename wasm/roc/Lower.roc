@@ -2011,24 +2011,33 @@ merged_state = |old, arriving_integers| match old {
 		if seen.kinds != arriving_integers.kinds {
 			Clash("values of different kinds meeting at one place")
 		} else {
-			var $merged = seen.assigned
-			var $holds = seen.holds
+			# A read first, so a meeting that changes nothing (most of them, a
+			# loop's head met again) copies neither of a large frame's lists.
+			var $changes = False
 			for slot in 0..<seen.assigned.len() {
-				both = item_at(seen.assigned, slot) and item_at(arriving_integers.assigned, slot)
-				$merged = item_set($merged, { index: slot, replacement: both })
 				had = item_at(seen.holds, slot)
 				held = item_at(arriving_integers.holds, slot)
-				if had == Unset {
-					$holds = item_set($holds, { index: slot, replacement: held })
-				} else {
-					if held != Unset and held != had {
-						return Clash(mixed_said(had, held))
-					}
+				if had != Unset and held != Unset and held != had {
+					return Clash(mixed_said(had, held))
+				}
+				dropped = item_at(seen.assigned, slot) and !item_at(arriving_integers.assigned, slot)
+				if dropped or (had == Unset and held != Unset) {
+					$changes = True
 				}
 			}
-			if $merged == seen.assigned and $holds == seen.holds {
+			if !$changes {
 				Same
 			} else {
+				var $merged = seen.assigned
+				var $holds = seen.holds
+				for slot in 0..<seen.assigned.len() {
+					both = item_at(seen.assigned, slot) and item_at(arriving_integers.assigned, slot)
+					$merged = item_set($merged, { index: slot, replacement: both })
+					if item_at(seen.holds, slot) == Unset {
+						held = item_at(arriving_integers.holds, slot)
+						$holds = item_set($holds, { index: slot, replacement: held })
+					}
+				}
 				Changed({
 					kinds: seen.kinds,
 					assigned: $merged,
