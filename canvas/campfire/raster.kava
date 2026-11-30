@@ -126,22 +126,17 @@ function edge_column(x0: Sub, y0: Sub, dx: Sub, dy: Sub, yc: Sub): Sub {
 // The row's crossings (column, winding) into the scratch `xs` and `ws`,
 // sorted by column with an insertion sort (a face has a handful), and their
 // count. The scratch arrays are the polygon's, reused row after row, so
-// their items past the count are an earlier row's.
+// their items past the count are an earlier row's. Each edge's top and
+// height are read first, as raster.js reads them, and its other three
+// numbers only when it crosses the row: most of a polygon's edges miss it.
 function row_crossings(edges: Sub[], yc: Sub, inout xs: Sub[], inout ws: i32[]): i64 {
 	let m: i64 = 0;
-	let field: i64 = 0;
-	let x0: Sub = 0;
-	let y0: Sub = 0;
-	let dx: Sub = 0;
-	let dy: Sub = 0;
-	for (const v of edges) {
-		if (field === 0) x0 = v;
-		else if (field === 1) y0 = v;
-		else if (field === 2) dx = v;
-		else if (field === 3) dy = v;
-		else if (yc >= y0 && yc < y0 + dy) {
-			const x: Sub = edge_column(x0, y0, dx, dy, yc);
-			const w: i32 = toI32(v);
+	for (let k: i64 = 0; k < edges.length; k += 5) {
+		const y0: Sub = edges[k + 1];
+		const dy: Sub = edges[k + 3];
+		if (yc >= y0 && yc < y0 + dy) {
+			const x: Sub = edge_column(edges[k], y0, edges[k + 2], dy, yc);
+			const w: i32 = toI32(edges[k + 4]);
 			let at: i64 = m;
 			while (at > 0 && xs[at - 1] > x) {
 				xs[at] = xs[at - 1];
@@ -152,7 +147,6 @@ function row_crossings(edges: Sub[], yc: Sub, inout xs: Sub[], inout ws: i32[]):
 			ws[at] = w;
 			m++;
 		}
-		field = field === 4 ? 0 : field + 1;
 	}
 	return m;
 }
