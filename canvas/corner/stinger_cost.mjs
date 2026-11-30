@@ -1,5 +1,5 @@
 // The cost of the stinger's frames on the all-KavaScript page, in node:
-// kava's strip of the page's whole module (math.kava, font.kava, corner.kava,
+// kava's strip of the page's whole module (math.kava, font.kava, scene.kava, corner.kava,
 // raster.kava and kava_scene.kava, as kava_page_check.shale joins them), its
 // `draw(t, px, w, h)` timed at 960 by 540. The strip is the module's own
 // program in JavaScript, so its held pictures work as the wasm's do.

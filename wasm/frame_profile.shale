@@ -24,7 +24,7 @@ function program()
   local font = read("kava/lib/font.kava")
   local at = find(font, "\n// A string's UTF-16 code units")
   if at == nil then fail(WHO .. ": kava/lib/font.kava no longer has its string functions last") end
-  return read("kava/lib/math.kava") .. sub(font, 1, at) .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
+  return read("kava/lib/math.kava") .. sub(font, 1, at) .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
 end
 
 function main()

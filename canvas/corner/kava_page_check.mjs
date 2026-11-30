@@ -46,7 +46,7 @@ if (!module_path) {
 const bytes = readFileSync(module_path);
 // The module's source, in the order kava_page_check.shale joins it:
 // font.kava up to its string functions, which the module leaves out
-// (program.shale's font_for_wasm), and corner.kava without its closing
+// (program.shale's font_for_wasm), scene.kava, and corner.kava without its closing
 // `main();`. The view shows them with their comments, which the compile
 // is handed without.
 const font_cut = (text) => {
@@ -57,6 +57,7 @@ const font_cut = (text) => {
 const KAVA_SOURCE = [
 	{ name: "math.kava", path: "../../kava/lib/math.kava" },
 	{ name: "font.kava", path: "../../kava/lib/font.kava", cut: font_cut },
+	{ name: "scene.kava", path: "../../kava/lib/scene.kava" },
 	{ name: "corner.kava", path: "corner.kava", main: true },
 	{ name: "raster.kava", path: "../campfire/raster.kava" },
 	{ name: "kava_scene.kava", path: "kava_scene.kava" },
@@ -218,7 +219,7 @@ await withBrowser(async (link) => {
 		return r;
 	})()`);
 	const want_lines = read("corner.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
-	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,font.kava,corner.kava,raster.kava,kava_scene.kava" || source.on !== "corner.kava" || source.lines !== want_lines || source.claims_line !== "No cost claims in corner.kava." || source.raster_claims.length !== 1 || !source.raster_claims[0].startsWith("span_fill: cost linear(") || source.here !== 1) {
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,font.kava,scene.kava,corner.kava,raster.kava,kava_scene.kava" || source.on !== "corner.kava" || source.lines !== want_lines || source.claims_line !== "No cost claims in corner.kava." || source.raster_claims.length !== 1 || !source.raster_claims[0].startsWith("span_fill: cost linear(") || source.here !== 1) {
 		console.log("FAIL the source view: " + JSON.stringify(source));
 		wrong++;
 	} else {

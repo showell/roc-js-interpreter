@@ -9,7 +9,8 @@
 --     math.js) in front as its loaders put it, is the JS subset: kava's
 --     strip mode gives its text back unchanged, so the subset's parser and
 --     kava's rules accept it (the interpreter is too slow to run a frame);
---   - **the port:** corner.kava, behind KavaScript's math, is
+--   - **the port:** corner.kava, behind KavaScript's math, font and scene
+--     library (kava/lib/scene.kava), is
 --     written by kava in checked and strip modes, node runs each, and each
 --     must print exactly what canvas/corner/digest.mjs prints running
 --     corner.js; no type's guard may fire in the checked run.
@@ -28,6 +29,8 @@ const PORT_MATH = MATH
 -- strip, font.js, is what corner.js runs beside.
 const FONT = "kava/lib/font.kava"
 const FONT_JS = "canvas/font/font.js"
+-- The scene library the campfire shares, put in front after the font.
+const SCENE = "kava/lib/scene.kava"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 300000, cpu_budget_ms = 200000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -47,7 +50,7 @@ function main()
   local want = node_transcript("canvas/corner/digest.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(SCENE) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/corner." .. mode .. ".js"
     replace(js, r.out)

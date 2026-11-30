@@ -6,7 +6,7 @@
 --   shale wasm/phases.shale mode=speed   the release build
 --
 -- It compiles what canvas/campfire/wasm_check.shale compiles (kava/lib/
--- math.kava, then campfire.kava) with js-to-wasm's `stop=<phase>`
+-- math.kava, kava/lib/scene.kava, then campfire.kava) with js-to-wasm's `stop=<phase>`
 -- (wasm/roc/JsToWasm.roc's `phase_line`), once for each phase, each run
 -- through the phases before it, so a phase's CPU time is its run's less the
 -- run before. `lowered` compiles and analyses the program again inside
@@ -22,7 +22,7 @@ const PHASES = {"typed", "compiled", "analysed", "lowered", "emitted"}
 function main()
   local mode = arg("mode", "dev")
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode)
-  local text = read("kava/lib/math.kava") .. read("canvas/campfire/campfire.kava")
+  local text = read("kava/lib/math.kava") .. read("kava/lib/scene.kava") .. "\n" .. read("canvas/campfire/campfire.kava")
   local before = 0
   local times = {}
   for phase in PHASES do

@@ -5,7 +5,8 @@
 --
 --   shale canvas/corner/kava_page_check.shale
 --
--- It builds js-to-wasm and compiles kava/lib/math.kava, kava/lib/font.kava, corner.kava (its
+-- It builds js-to-wasm and compiles kava/lib/math.kava, kava/lib/font.kava,
+-- kava/lib/scene.kava, corner.kava (its
 -- closing `main();` cut), canvas/campfire/raster.kava and kava_scene.kava
 -- as one program, with `exports=buffer,draw` (wasm/README.md, "The browser's calling
 -- convention"), to a module under the build mount. Its own run, under
@@ -27,13 +28,13 @@ const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the corner kick's oracle and the module's host"
 const WASMTIME = "wasmtime:bin/wasmtime"
 
--- math.kava, font.kava without its string functions, corner.kava without
+-- math.kava, font.kava without its string functions, scene.kava, corner.kava without
 -- its last line, `main();`, raster.kava and kava_scene.kava.
 function program()
   local scene = read("canvas/corner/corner.kava")
   local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
   if cut == scene then fail(WHO .. ": corner.kava no longer ends with `main();`") end
-  return read("kava/lib/math.kava") .. font_for_wasm(read("kava/lib/font.kava")) .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
+  return read("kava/lib/math.kava") .. font_for_wasm(read("kava/lib/font.kava")) .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
 end
 
 function main()

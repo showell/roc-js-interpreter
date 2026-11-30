@@ -40,6 +40,7 @@ const bytes = readFileSync(module_path);
 // campfire.kava without its closing `main();` as the module has it.
 const KAVA_SOURCE = [
 	{ name: "math.kava", path: "../../kava/lib/math.kava" },
+	{ name: "scene.kava", path: "../../kava/lib/scene.kava" },
 	{ name: "campfire.kava", path: "campfire.kava", main: true },
 	{ name: "raster.kava", path: "raster.kava" },
 	{ name: "kava_scene.kava", path: "kava_scene.kava" },
@@ -152,7 +153,7 @@ await withBrowser(async (link) => {
 		return r;
 	})()`);
 	const want_lines = read("campfire.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
-	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,scene.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
 		console.log("FAIL the source view: " + JSON.stringify(source));
 		wrong++;
 	} else {

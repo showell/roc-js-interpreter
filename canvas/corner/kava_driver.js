@@ -26,7 +26,7 @@ var ready = false;
 var module_bytes = Uint8Array.from(atob(KAVA_WASM_BASE64), function (c) { return c.charCodeAt(0); });
 
 document.getElementById("running").textContent =
-	"KavaScript compiled to wasm: corner.kava + math.kava + font.kava + raster.kava, " + module_bytes.length.toLocaleString("en") + " bytes";
+	"KavaScript compiled to wasm: corner.kava + math.kava + font.kava + scene.kava + raster.kava, " + module_bytes.length.toLocaleString("en") + " bytes";
 
 source_view(document.getElementById("source-link"));
 
