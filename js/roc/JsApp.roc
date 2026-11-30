@@ -21,12 +21,17 @@
 # - `end thrown <line>`: the program stopped with a throw nothing caught,
 #   `<line>` what js-vm prints for it (`Uncaught TypeError: ...`);
 # - `end refused <why>`: the parser or the compiler refused the program,
-#   before any of it ran.
+#   before any of it ran; for a KavaScript program (`kava_marker`), kava
+#   may refuse it first, its `<why>` starting `kava: `.
 #
 # The `<why>` is what js-vm's last line says after its `js: `.
-app [Model, program] { pf: platform "../wasm/platform/main.roc" }
+app [Model, program] {
+	kava: "../../kava/roc/main.roc",
+	pf: platform "../wasm/platform/main.roc",
+}
 
 import pf.Host
+import kava.KavaOutput
 import Canvas
 import Compile
 import Parser
@@ -47,7 +52,33 @@ source_buffer = |length| List.repeat(0, length.to_u64())
 
 start! : List(U8) => Box(Model)
 start! = |bytes| {
-	src = Str.from_utf8_lossy(bytes)
+	text = Str.from_utf8_lossy(bytes)
+	if text.starts_with(kava_marker) {
+		match KavaOutput.output_of({ file: "program.kava", text, mode: Strip, additions: EnforcedOnly }) {
+			Ok(stripped) => started!(stripped)
+			Err(fault) => {
+				place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
+				Host.emit!("end refused kava: ${fault.why} (${place})".to_utf8())
+				Box.box(Refused)
+			}
+		}
+	} else {
+		started!(text)
+	}
+}
+
+# The first line that marks a program as KavaScript: kava judges it (its
+# types, contracts and cost claims) and strips it to the JavaScript the VM
+# runs, each line where it was, or refuses it with kava's own line, `end
+# refused kava: <why> (line <n>, column <n>)`. Any other program is
+# JavaScript, run as it is. The marker is the program's own text, so it is
+# in view on the page, and a program of the reader's own may carry it.
+kava_marker : Str
+kava_marker = "// KavaScript"
+
+# The JavaScript `src` parsed, compiled and started.
+started! : Str => Box(Model)
+started! = |src| {
 	match Parser.program_of(src, Canvas) {
 		Ok(tree) => match Compile.program(tree) {
 			Ok(program) => {
