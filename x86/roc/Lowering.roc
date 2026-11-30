@@ -940,20 +940,25 @@ items_passes = |setup, { arrays, seed, trail }| {
 			# The code's walk in the last pass when the kinds it reads are the
 			# same, else its walk at this pass of the rule before when it reads
 			# no rule (`Trail`), else a walk of its own.
-			kept = match before {
-				Ok(last) if reads_unchanged({
+			kept = match (before, $walked.get(index)) {
+				(Ok(last), Ok(walked)) if reads_unchanged({
 					fixed,
 					before: last,
 					now,
 					index,
-				}) => $walked.get(index)
+					walked,
+				}) => Ok(walked)
 				_ => Err(OutOfBounds)
 			}
 			earlier = |{}|
 				match trail.get(pass) {
-					Ok(tried) if setup.rule_free_codes.contains(index) and reads_unchanged(
-						{ fixed, before: tried.kinds, now, index },
-					) => tried.walks.get(index)
+					Ok(tried) if setup.rule_free_codes.contains(index) =>
+						match tried.walks.get(index) {
+							Ok(walked) if reads_unchanged(
+								{ fixed, before: tried.kinds, now, index, walked },
+							) => Ok(walked)
+							_ => Err(OutOfBounds)
+						}
 					_ => Err(OutOfBounds)
 				}
 			reused = match kept {
@@ -1116,15 +1121,43 @@ kind_codes = |kind|
 ## parameters' kinds name, or one a result of such a code names. So the walk
 ## is the same when the escaped codes are, and the result and parameters of
 ## every code reached so from `fixed` are.
+##
+## **A WALK THAT LOWERED SAYS WHICH IT READ** (`CodeItems`' `reads`), a far
+## smaller set, since most of `fixed` is never called: of other codes, a walk
+## reads a result only in `CallLowering.direct_call_items` and parameters
+## only in `integer_arguments`, both at a `Call` and both of the function
+## code below its arguments on the stack of the state the walk reached the
+## `Call` with, or of a state made from it by `integers_made`, `values_made`
+## or `fast_before`, which make `Integer`s doubles, functions values and
+## arrays tested, and never name a function code the state didn't. So every
+## function code on that stack at every `Call` of every walk `code_items`
+## made (a widened head's walks too) holds every code read. A walk is a
+## function of its context, so when its own parameters, the escaped codes
+## and each such code's result and parameters are the same, each read gives
+## what it gave before, in the same order, and the walk is the same walk. A
+## refused walk keeps no record and is held to the reach from `fixed`.
 reads_unchanged : {
 	fixed : List(U64),
 	before : Settled,
 	now : Settled,
 	index : U64,
+	walked : Walked,
 } -> Bool
-reads_unchanged = |{ fixed, before, now, index }| {
+reads_unchanged = |{ fixed, before, now, index, walked }| {
 	if before.escaped != now.escaped {
 		return False
+	}
+	if now.parameters.get(index) != before.parameters.get(index) {
+		return False
+	}
+	match walked {
+		Ok(lowered) =>
+			return lowered.reads.all(
+				|made|
+					now.returns.get(made) == before.returns.get(made)
+						and now.parameters.get(made) == before.parameters.get(made),
+			)
+		Err(_) => {}
 	}
 	own = now.parameters.get(index) ?? []
 	var $reached = fixed.concat(own.join_map(kind_codes))
@@ -1798,6 +1831,9 @@ CodeItems : {
 	remarks : List(Remarks.Remark),
 	# What its walk knew, place by place (Facts.roc).
 	facts : Facts.CodeFacts,
+	# The codes whose results and parameters its walks may have read
+	# (`code_walk`'s `$reads`): every walk's, a widened head's included.
+	reads : List(U64),
 }
 
 ## One function's machine code: its entry, which makes its frame and
@@ -1834,8 +1870,10 @@ code_items = |context, frames| {
 	thresholds = integer_thresholds(context, code)
 	var $stepped = Dict.empty()
 	var $spent = []
+	# What every walk so far may have read of other codes' kinds (`CodeItems`).
+	var $reads = []
 	while True {
-		walk = code_walk(
+		walked = code_walk(
 			context,
 			{
 				frames,
@@ -1846,8 +1884,19 @@ code_items = |context, frames| {
 				spent: $spent,
 			},
 		)
+		walk = match walked {
+			Ok({ step, reads }) => {
+				for made in reads {
+					if !$reads.contains(made) {
+						$reads = $reads.append(made)
+					}
+				}
+				Ok(step)
+			}
+			Err(refused) => Err(refused)
+		}
 		match walk {
-			Ok(Walked(done)) => return Ok(done)
+			Ok(Walked(done)) => return Ok({ ..done, reads: $reads })
 			Ok(Demoted(slots)) => {
 				if slots.all(|slot| $demoted.contains(slot)) {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
@@ -1878,10 +1927,9 @@ code_items = |context, frames| {
 			}
 			Ok(Doubted({ at, slots })) => {
 				$widenings = widened_once_more(context, { widenings: $widenings, at })?
-				before = match $doubted.get(at) {
-					Ok(known) => known
-					Err(_) => []
-				}
+				before = $doubted.get(at) ?? []
+				# The Dict lets go of the list first, so it grows in place.
+				$doubted = $doubted.insert(at, [])
 				$doubted = $doubted.insert(at, before.concat(slots))
 			}
 			Ok(Halted(halted)) => return Err(halted)
@@ -1993,19 +2041,22 @@ code_walk : LoweringBasics.Context,
 	thresholds : List(I64),
 	spent : List(U64),
 } -> Try(
-	[
-		Walked(CodeItems),
-		Widened(
-			{
-				at : U64,
-				state : LoweringBasics.State,
-				integers_only : Bool,
-			},
-		),
-		Doubted({ at : U64, slots : List(U64) }),
-		Demoted(List(U64)),
-		Halted({ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) }),
-	],
+	{
+		step : [
+			Walked(CodeItems),
+			Widened(
+				{
+					at : U64,
+					state : LoweringBasics.State,
+					integers_only : Bool,
+				},
+			),
+			Doubted({ at : U64, slots : List(U64) }),
+			Demoted(List(U64)),
+			Halted({ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) }),
+		],
+		reads : List(U64),
+	},
 	[Refused(Str)],
 )
 code_walk = |
@@ -2042,6 +2093,9 @@ code_walk = |
 	var $deepest = 0
 	var $result = GivesNothing
 	var $calls = []
+	# The codes whose results and parameters this walk may read
+	# (`reads_unchanged`): each function code on the stack at a `Call`.
+	var $reads = []
 	# What the straight run so far has proved of its index checks
 	# (IndexLowering's header).
 	var $checked = IndexLowering.nothing_proved(0)
@@ -2092,7 +2146,7 @@ code_walk = |
 				$escaped = $escaped.concat(made.escaped)
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
-					return Ok(Demoted(clashing))
+					return Ok({ step: Demoted(clashing), reads: $reads })
 				}
 				Arrives(meeting_state(context, { at, one: made.state, other: waiting })?)
 			}
@@ -2154,7 +2208,7 @@ code_walk = |
 					Ok(head) => {
 						clashing = integer_clashes(reached, head)
 						if !clashing.is_empty() {
-							return Ok(Demoted(clashing))
+							return Ok({ step: Demoted(clashing), reads: $reads })
 						}
 						meeting_state(context, { at, one: reached, other: head })?
 					}
@@ -2162,6 +2216,17 @@ code_walk = |
 				}
 				$seen = $seen.insert(at, state)
 				instruction = code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
+				match instruction {
+					Call(_) =>
+						for kind in state.stack_kinds {
+							for made in kind_codes(kind) {
+								if !$reads.contains(made) {
+									$reads = $reads.append(made)
+								}
+							}
+						}
+					_ => {}
+				}
 				depth_here = state.stack_kinds.len()
 				origins_here =
 					if meets or $origins.len() != depth_here {
@@ -2356,7 +2421,7 @@ code_walk = |
 												{ instruction, lowered: done, walked_items },
 											)
 											Err(refused) => return Ok(
-												Halted({ refused, calls: $calls }),
+												{ step: Halted({ refused, calls: $calls }), reads: $reads },
 											)
 										}
 									}
@@ -2393,7 +2458,7 @@ code_walk = |
 							},
 						) {
 							Ok(done) => done
-							Err(refused) => return Ok(Halted({ refused, calls: $calls }))
+							Err(refused) => return Ok({ step: Halted({ refused, calls: $calls }), reads: $reads })
 						}
 					_ => lowered_here
 				}
@@ -2465,7 +2530,7 @@ code_walk = |
 								Ok(waiting) => {
 									clashing = integer_clashes(waiting, sent)
 									if !clashing.is_empty() {
-										return Ok(Demoted(clashing))
+										return Ok({ step: Demoted(clashing), reads: $reads })
 									}
 									$pending.insert(
 										target,
@@ -2488,7 +2553,7 @@ code_walk = |
 							}
 							unkept = IndexLowering.unkept_at_back(assumed, checked)
 							if !unkept.is_empty() {
-								return Ok(Doubted({ at: target, slots: unkept }))
+								return Ok({ step: Doubted({ at: target, slots: unkept }), reads: $reads })
 							}
 							head = $seen.get(target) ?? crash "Lowering.code_walk: a loop's head"
 							if sent.stack_kinds.any(LoweringBasics.is_integer) {
@@ -2496,7 +2561,7 @@ code_walk = |
 							}
 							clashing = integer_clashes(head, sent)
 							if !clashing.is_empty() {
-								return Ok(Demoted(clashing))
+								return Ok({ step: Demoted(clashing), reads: $reads })
 							}
 							met = meeting_state(
 								context,
@@ -2514,7 +2579,7 @@ code_walk = |
 							again = integers_widened(head, { met, thresholds: open })
 							if again != head {
 								integers_only = only_integers_widened(head, again)
-								return Ok(Widened({ at: target, state: again, integers_only }))
+								return Ok({ step: Widened({ at: target, state: again, integers_only }), reads: $reads })
 							}
 						}
 				}
@@ -2555,8 +2620,8 @@ code_walk = |
 			Err(_) => {}
 		}
 	}
-	Ok(
-		Walked({
+	Ok({
+		step: Walked({
 			statements,
 			result: $result,
 			calls: $calls,
@@ -2575,8 +2640,10 @@ code_walk = |
 				plans: $active,
 				shapes: shaped.shapes,
 			},
+			reads: $reads,
 		}),
-	)
+		reads: $reads,
+	})
 }
 
 ## The settled functions' statements, each with its frame traffic that
