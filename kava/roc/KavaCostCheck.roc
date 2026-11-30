@@ -1435,8 +1435,9 @@ KavaCostCheck :: [].{
 			} else {
 				("${word}(${size})", "cost ${word}(${size})")
 			}
+			why = "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}"
 			return Err({
-				why: "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}: claim `${fix}`",
+				why: "${why}: claim `${fix}`",
 				line: claim.line,
 				column: claim.column,
 			})

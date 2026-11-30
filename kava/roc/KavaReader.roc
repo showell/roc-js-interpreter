@@ -1957,7 +1957,11 @@ KavaReader :: [].{
 			Drafted(word, sized.parsed)
 		}
 		cost_token = KavaState.token(reader)
-		claim = { class: class, line: cost_token.line, column: cost_token.column }
+		claim = {
+			class: class,
+			line: cost_token.line,
+			column: cost_token.column,
+		}
 		carried = KavaReader.carry(
 			sized.reader,
 			{
