@@ -30,7 +30,7 @@ const WHO = "x86/kernels.shale"
 const DIR = "x86/kernels"
 const WANT_KERNEL = "x86: a kernel's Roc twin, built by the release build, run to check it"
 
-const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "call_loop", "fields", "push", "map_get", "concat", "walk", "threaded", "method", "text_keys", "list_moves", "stack_walk", "heap_reset", "append_read", "sum_i32"}
+const KERNELS = {"sum_array", "dot", "fibonacci_remainder", "call", "call_loop", "fields", "push", "map_get", "concat", "walk", "threaded", "method", "text_keys", "list_moves", "stack_walk", "heap_reset", "append_read", "sum_i32", "vec3"}
 const SIZES = {
   sum_array = {"SIZE", "ROUNDS"},
   dot = {"SIZE", "ROUNDS"},
@@ -38,6 +38,7 @@ const SIZES = {
   call = {"N"},
   call_loop = {"N"},
   fields = {"N"},
+  vec3 = {"N"},
   push = {"SIZE", "ROUNDS"},
   map_get = {"KEYS", "N"},
   concat = {"SIZE", "ROUNDS"},

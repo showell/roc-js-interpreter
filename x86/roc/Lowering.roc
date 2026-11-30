@@ -135,6 +135,7 @@ import OwnedLowering
 import TypedLowering
 import Registers
 import Remarks
+import ScalarObjects
 import Runtime
 import RuntimeBuilders
 import RuntimeCode
@@ -318,7 +319,7 @@ inlined_lowering : Bytecode.Program,
 	recount : Bool,
 } -> Try(Tried, [Refused(Str), Uncountable])
 inlined_lowering = |threaded, { flip, limits, proved, recount }| {
-	inlining = Inlining.inlined_program(threaded)
+	inlining = ScalarObjects.replaced(Inlining.inlined_program(threaded))
 	if inlining.sites > 0 {
 		# The walks counted again once the calls are in line: a walk whose
 		# loop held a call LoopInvariants can't plan may keep its facts now.
