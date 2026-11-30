@@ -2080,22 +2080,24 @@ KavaOwnership :: [].{
 			code: { target, operator, given, at },
 			flow,
 		})
-		Update(target, _, _, _) =>
+		Update(target, _, _, updated_at) =>
 			match target {
 				ToName(name, slot, at) => {
 					read = KavaOwnership.name_used({ name, slot, at, handling: Lent }, flow)?
 					KavaOwnership.name_assigned({ name, slot, at }, read)
 				}
-				ToMember(object, _) => KavaOwnership.expression({
-					code: object,
-					handling: Lent,
-					flow,
-				})
-				ToIndex(object, key) => KavaOwnership.operands({
-					code: (object, key),
-					handlings: (Lent, Lent),
-					flow,
-				})
+				ToMember(object, _) => {
+					KavaOwnership.change_met({ object, change: "this update", at: updated_at }, flow)?
+					KavaOwnership.expression({ code: object, handling: Lent, flow })
+				}
+				ToIndex(object, key) => {
+					KavaOwnership.change_met({ object, change: "this update", at: updated_at }, flow)?
+					KavaOwnership.operands({
+						code: (object, key),
+						handlings: (Lent, Lent),
+						flow,
+					})
+				}
 			}
 		Member(object, _, _) => KavaOwnership.expression({ code: object, handling: Lent, flow })
 		OptionalMember(object, _, _) => KavaOwnership.expression({
@@ -2363,6 +2365,7 @@ KavaOwnership :: [].{
 				}
 			}
 			ToMember(object, _) => {
+				KavaOwnership.change_met({ object, change: "this assignment", at }, flow)?
 				read = KavaOwnership.expression({ code: object, handling: Lent, flow })?
 				KavaOwnership.expression({
 					code: given,
@@ -2371,6 +2374,7 @@ KavaOwnership :: [].{
 				})
 			}
 			ToIndex(object, key) => {
+				KavaOwnership.change_met({ object, change: "this assignment", at }, flow)?
 				keyed = KavaOwnership.operands({
 					code: (object, key),
 					handlings: (Lent, Lent),
@@ -2459,6 +2463,10 @@ KavaOwnership :: [].{
 				takes = "`${held.callee}` takes its parameter `${held.name}`"
 				Err("${takes}: hand `${written}` over (`own ${written}`)")
 			}
+			(Lent, Ok(held)) if held.hold == Owned => {
+				takes = "`${held.callee}` takes its parameter `${held.name}`, so a loan won't do"
+				Err("${takes}: hand `${written}` over (`own ${written}`)")
+			}
 			(Owned, _) => Ok(Handed)
 			(Lent, _) => Ok(Lent)
 			(InOut, _) => Ok(LentForChange)
@@ -2513,6 +2521,7 @@ KavaOwnership :: [].{
 			_ => KavaOwnership.expression({ code: callee, handling: Lent, flow })?
 		}
 		is_log = KavaOwnership.is_console_log(callee)
+		KavaOwnership.method_change_met(callee, called)?
 		var $flow = KavaOwnership.take_met({ callee, call_at, flow: called })?
 		visiting = KavaOwnership.visiting_of({ callee, count: arguments.len() }, flow)
 		var $number = 0
@@ -2600,33 +2609,94 @@ KavaOwnership :: [].{
 		Ok($flow)
 	}
 
+	## Methods that change their receiver in place, kava's `take` among them:
+	## called on a `lent` parameter, or on anything it holds, they are
+	## refused (`change_met`).
+	changing_methods : List(Str)
+	changing_methods = [
+		"push",
+		"pop",
+		"shift",
+		"unshift",
+		"splice",
+		"sort",
+		"reverse",
+		"fill",
+		"copyWithin",
+		"set",
+		"delete",
+		"clear",
+		"add",
+		"take",
+	]
+
+	## A change in place of what `object` names (`change` says which change):
+	## refused when it reaches a `lent` parameter, which is lent to be read
+	## alone, with the fix, the parameter lent for change.
+	change_met : {
+		object : Ast.Expression,
+		change : Str,
+		at : Ast.Where,
+	},
+	KavaOwnership.Flow -> Try({}, Lexer.Fault)
+	change_met = |{ object, change, at }, flow| {
+		place = KavaOwnership.first_place(object) ?? at
+		fix = |name| "lend it for change instead (`inout ${name}`)"
+		root = match KavaOwnership.held_of(object, flow) {
+			Ok(held) => held.root
+			Err(NotHeld) => return Ok({})
+		}
+		name = root.name
+		match root.mode {
+			LentParameter => {
+				lent = "`${name}` is lent, and ${change} would change it"
+				Err(KavaOwnership.fault_at(place, "${lent}: ${fix(name)}"))
+			}
+			Part(container) => {
+				# A loop's or a callback's item over a lent parameter's items (the
+				# callback's own function is not the parameter's, so it is found by
+				# its name alone).
+				is_lent_container = flow.path.any(
+					|tracked| tracked.name == container and tracked.mode == LentParameter,
+				)
+				if is_lent_container {
+					item = "`${name}` is an item lent by `${container}`, which is lent"
+					lend = "lend `${container}` for change instead (`inout ${container}`)"
+					Err(KavaOwnership.fault_at(place, "${item}, and ${change} would change it: ${lend}"))
+				} else {
+					Ok({})
+				}
+			}
+			_ => Ok({})
+		}
+	}
+
+	## A call of a method that changes its receiver (`changing_methods`),
+	## held to `change_met`.
+	method_change_met : Ast.Expression, KavaOwnership.Flow -> Try({}, Lexer.Fault)
+	method_change_met = |callee, flow| match callee {
+		Member(object, method, at) if KavaOwnership.changing_methods.contains(method) => {
+			KavaOwnership.change_met({ object, change: "`${method}`", at }, flow)
+		}
+		OptionalMember(object, method, at) if KavaOwnership.changing_methods.contains(method) => {
+			KavaOwnership.change_met({ object, change: "`${method}`", at }, flow)
+		}
+		_ => Ok({})
+	}
+
 	## A call of `take`, kava's method that moves an item out of a Map or an
-	## Array: placed for the modes to write, and refused on a lent receiver,
-	## which it would change.
+	## Array: placed for the modes to write (a lent receiver, which it would
+	## change, is refused before, by `method_change_met`).
 	take_met : {
 		callee : Ast.Expression,
 		call_at : Ast.Where,
 		flow : KavaOwnership.Flow,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
 	take_met = |{ callee, call_at, flow }| {
-		(object, at) = match callee {
-			Member(inner, "take", dot) => (inner, dot)
-			OptionalMember(inner, "take", dot) => (inner, dot)
+		at = match callee {
+			Member(_, "take", dot) => dot
+			OptionalMember(_, "take", dot) => dot
 			_ => return Ok(flow)
-		}
-		match KavaOwnership.held_of(object, flow) {
-			Ok(held) if held.root.mode == LentParameter => {
-				name = held.root.name
-				lent = "`${name}` is lent, and `take` would change it"
-				place = KavaOwnership.first_place(object) ?? at
-				return Err(
-					KavaOwnership.fault_at(
-						place,
-						"${lent}: lend it for change instead (`inout ${name}`)",
-					),
-				)
-			}
-			_ => {}
 		}
 		gathered = flow.gathered
 		takes = gathered.takes.append(KavaOwnership.place_of(at))

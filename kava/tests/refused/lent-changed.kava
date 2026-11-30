@@ -1,0 +1,7 @@
+// refused: `cart` is lent, and `push` would change it: lend it for change instead (`inout cart`) (line 3, column 3)
+function count(lent cart: string[], item: string): i64 {
+  cart.push(item);
+  return cart.length;
+}
+own let cart: string[] = [];
+console.log(count(lent cart, "apples"));

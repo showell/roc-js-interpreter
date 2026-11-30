@@ -169,7 +169,7 @@ Ownership follows Swift's and Hylo's mutable value semantics, with no lifetimes.
 |---|---|---|
 | `own let s = ""`, `own const xs = []` | an owned value, one name a declaration | `kava/tests/owned.kava`, `refused/own-let-two.kava` |
 | `function f(own xs)`, called `f(own a)` | the caller hands `a` over, and `a` is spent | `refused/owned-param-taken.kava`, `refused/own-used-after.kava` |
-| `function f(lent xs)`, called `f(lent a)` | a read-only loan; the callee can't hand it over or change it | `refused/lent-handed-over.kava` |
+| `function f(lent xs)`, called `f(lent a)` | a read-only loan; the callee can't hand it over or change it (a changing method, an assignment to an item or a field, an `inout` argument), nor pass it to an `own` parameter | `refused/lent-handed-over.kava`, `refused/lent-changed.kava`, `refused/lent-for-own.kava` |
 | `function f(inout xs)`, called `f(inout a)` | a loan for change in place | `refused/inout-not-written.kava`, `refused/inout-not-a-parameter.kava` |
 | `): own number[]` | an owned result | `refused/own-used-after.kava` |
 | `o.k = own v` | `v` is handed into `o` and spent | `refused/own-assigned-spent.kava` |

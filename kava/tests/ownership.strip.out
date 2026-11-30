@@ -2,7 +2,7 @@ use after hand-over gave 3
 printing it gave object
 a new value gave 2
 lent reads gave 9
-lent parameter written gave 2
+lent array written gave 2
 lent argument written gave 2
 lent nested write gave 12
 lent map read gave 2

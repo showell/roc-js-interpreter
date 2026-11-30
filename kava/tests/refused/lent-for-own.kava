@@ -1,0 +1,4 @@
+// refused: `keep` takes its parameter `list`, so a loan won't do: hand `items` over (`own items`) (line 4, column 23)
+function keep(own list) { return list.length; }
+own let items = [1, 2];
+console.log(keep(lent items));

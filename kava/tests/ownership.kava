@@ -1,6 +1,7 @@
 // own and lent at run time. A use after a hand-over in another block is
 // not seen statically (kava/tests/refused/ holds the ones that are), so a
-// checked build's poison meets it; a write to a lent value throws.
+// checked build's poison meets it; a write to a lent value throws (a write
+// through a `lent` parameter is refused statically: refused/lent-changed.kava).
 function attempt(what, run) {
   try {
     console.log(what, "gave", run());
@@ -19,12 +20,12 @@ function sum(lent xs) {
   return s;
 }
 
-function sneaky(lent xs) {
+function sneaky(xs) {
   xs.push(99);
   return xs.length;
 }
 
-function rename(lent person) {
+function rename(person) {
   person.name = "someone else";
   return person.name.length;
 }
@@ -49,8 +50,8 @@ attempt("printing it", () => typeof items);
 items = [4, 5];
 attempt("a new value", () => items.length);
 attempt("lent reads", () => sum(lent items));
-attempt("lent parameter written", () => sneaky([1]));
+attempt("lent array written", () => sneaky(lent new Array(1)));
 attempt("lent argument written", () => grow(lent new Map([["a", 1]])));
-attempt("lent nested write", () => rename({ name: "ada" }));
+attempt("lent nested write", () => rename(lent Object.assign({}, { name: "ada" })));
 attempt("lent map read", () => count(new Map([["a", 1]])));
 console.log(handed, items);
