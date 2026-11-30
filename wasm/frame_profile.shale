@@ -1,0 +1,44 @@
+-- budget: steps=60000000
+-- wasm/frame_profile.shale: compiles the all-KavaScript corner kick's page
+-- module (as canvas/corner/kava_page_check.shale does) with a name section's
+-- worth of names kept apart, then times and profiles a frame under node with
+-- wasm/frame_profile.mjs. From the repository's root:
+--
+--   shale wasm/frame_profile.shale            (compile, then time)
+--   shale wasm/frame_profile.shale build=0    (time the module already built)
+--   shale wasm/frame_profile.shale prof=1     (also write a --cpu-prof profile)
+--
+-- The module lands under the build mount beside kava_page_check's.
+
+const WHO = "wasm/frame_profile.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the frame's timing harness"
+
+function program()
+  local scene = read("canvas/corner/corner.kava")
+  local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
+  if cut == scene then fail(WHO .. ": corner.kava no longer ends with `main();`") end
+  return read("kava/lib/math.kava") .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
+end
+
+function main()
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/frame-profile"
+  mkdir(dir)
+  local path = dir .. "/corner.wasm"
+  if arg("build", 1) == 1 then
+    local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+    local made = run({exe, "file=kava_scene.kava", "exports=buffer,draw", program()}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
+    if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
+    if exists(path) then remove(path) end
+    must(run({"xxd", "-r", "-p", "-", real(path)}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  end
+  local argv = {"node", real("wasm/frame_profile.mjs"), real(path)}
+  if arg("prof", 0) == 1 then
+    argv = {"node", "--cpu-prof", "--cpu-prof-dir=" .. real(dir), real("wasm/frame_profile.mjs"), real(path)}
+  end
+  local got = run(argv, {timeout_ms = 300000, whole = 100000, want = WANT_NODE})
+  print(got.out)
+  if got.code ~= 0 then fail(WHO .. ": frame_profile.mjs exited " .. got.code) end
+end
+
+main()
