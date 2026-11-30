@@ -149,11 +149,12 @@ after the math and the font and in front of `corner.kava`, and which the
 Vec3 and Quat, `rgb`, the four primitives, the draw builders, the easing
 curves, `join`, `eased_window`, `limb_bend`'s two-bone IK, the seeded
 hash, `camera_view`, `tone`, the mesh builders and the four primitives'
-meshes, the clip, `emit_polygon`, `rotated`, `newell_normal` and the
-painter's sort. Each scene keeps what differs: `shade` and `Light` (here a
+meshes, the clip, `emit_polygon`, `rotated`, `newell_normal`, the
+painter's sort, `emit_sky`'s bands and `print_digest`, the line the checks
+hold. Each scene keeps what differs: `shade` and `Light` (here a
 sunny afternoon rather than the campfire's dusk and firelight), `mesh_of`
 with its own meshes (here a six-sided limb and a rounder head), `emit_draw`,
-the sky, `EXPOSURE`, `NEAR` and the `LAYER_` numbers. A library function
+the sky's keys and `sky_colour_at`, `EXPOSURE`, `NEAR` and the `LAYER_` numbers. A library function
 may read a name the scene declares after it (`draw_piece` reads
 `LAYER_SCENE`, `tone` reads `EXPOSURE`), since it runs only once the whole
 program has loaded; a top-level constant that runs one as it loads may

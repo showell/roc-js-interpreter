@@ -330,6 +330,12 @@ function speed_of(pace: Pace, edges: i32[], ramps: number[], i: i32, now: number
 	return math_pow(pace.cap, smooth((now - ramps[1]) / pace.run_seconds));
 }
 
+// A beat that moves no queen (the intro, the final beat), as the search's
+// events are written.
+function beat_event(kind: string, before: i32[]): Found {
+	return { kind: kind, row: -1, from: -1, to: -1, before: before, after: [] };
+}
+
 function timed_of(e: Found, start: number, dur: number, speed: number, snap: boolean, victory: boolean, counts: i32[]): Timed {
 	return {
 		kind: e.kind, row: e.row, from: e.from, to: e.to, before: e.before, after: e.after,
@@ -365,12 +371,7 @@ function plan_made(): Plan {
 	const events: Timed[] = [];
 	const starts: number[] = [];
 	let clock: number = 0;
-	events.push({
-		kind: "intro", row: -1, from: -1, to: -1, before: [], after: [],
-		start: 0, dur: S.beat.intro, speed: 1, snap: false, victory: false,
-		solutions: 0, backtracks: 0, dead_ends: 0,
-		number: 0, family: 0, earlier: -1, turn: 0, earlier_cols: [],
-	});
+	events.push(timed_of(beat_event("intro", []), 0, S.beat.intro, 1, false, false, [0, 0, 0]));
 	starts.push(0);
 	clock = S.beat.intro;
 	let solved: i32 = 0;
@@ -412,12 +413,7 @@ function plan_made(): Plan {
 	const last: Timed = event_numbered(events, toI32(events.length - 1));
 	let family_count: i32 = 0;
 	for (const f of fam) family_count = Math.max(family_count, f.family);
-	events.push({
-		kind: "final", row: -1, from: -1, to: -1, before: last.after, after: [],
-		start: clock, dur: S.beat.final, speed: last.speed, snap: false, victory: false,
-		solutions: solved, backtracks: backs, dead_ends: dead,
-		number: 0, family: 0, earlier: -1, turn: 0, earlier_cols: [],
-	});
+	events.push(timed_of(beat_event("final", last.after), clock, S.beat.final, last.speed, false, false, [solved, backs, dead]));
 	starts.push(clock);
 	clock += S.beat.final;
 	return { story: S, events: events, starts: starts, cycle: clock, solutions: solutions, families: fam, family_count: family_count };
@@ -431,12 +427,7 @@ function event_numbered(events: Timed[], k: i32): Timed cost linear(events.lengt
 		if (i === k) return e;
 		i++;
 	}
-	return {
-		kind: "none", row: -1, from: -1, to: -1, before: [], after: [],
-		start: 0, dur: 1, speed: 1, snap: false, victory: false,
-		solutions: 0, backtracks: 0, dead_ends: 0,
-		number: 0, family: 0, earlier: -1, turn: 0, earlier_cols: [],
-	};
+	return timed_of(beat_event("none", []), 0, 1, 1, false, false, [0, 0, 0]);
 }
 
 // The walk's worst case: n events, and the last asked for.
@@ -604,15 +595,19 @@ function placed(shape: number[], x: number, y: number, size: number, k: number):
 	return pts;
 }
 
+// The crown, band and base at `k * grow`, and a ball of radius `dot * k`
+// on each tip.
+function queen_layer(out: Poly[], x: number, y: number, size: number, k: number, grow: number, dot: number, colour: Colour, alpha: number, layer: i32): void {
+	for (const shape of SHAPES) emit(out, placed(shape, x, y, size, k * grow), colour, alpha, layer, 0);
+	for (let i: i32 = 0; i < TIPS.length; i += 2) {
+		blob(out, x + size * (0.5 + (TIPS[i] - 0.5) * k * grow), y + size * (0.5 + (TIPS[i + 1] - 0.5) * k * grow), size * dot * k, size * dot * k, 8, colour, alpha, layer, 0);
+	}
+}
+
+// A queen: her rim a little larger behind her, then her body and its shine.
 function queen(out: Poly[], x: number, y: number, size: number, k: number, alpha: number, layer: i32, C: Colours): void {
-	for (const shape of SHAPES) emit(out, placed(shape, x, y, size, k * 1.1), C.rim, alpha, layer, 0);
-	for (let i: i32 = 0; i < TIPS.length; i += 2) {
-		blob(out, x + size * (0.5 + (TIPS[i] - 0.5) * k * 1.1), y + size * (0.5 + (TIPS[i + 1] - 0.5) * k * 1.1), size * 0.065 * k, size * 0.065 * k, 8, C.rim, alpha, layer, 0);
-	}
-	for (const shape of SHAPES) emit(out, placed(shape, x, y, size, k), C.queen, alpha, layer, 0);
-	for (let i: i32 = 0; i < TIPS.length; i += 2) {
-		blob(out, x + size * (0.5 + (TIPS[i] - 0.5) * k), y + size * (0.5 + (TIPS[i + 1] - 0.5) * k), size * 0.05 * k, size * 0.05 * k, 8, C.queen, alpha, layer, 0);
-	}
+	queen_layer(out, x, y, size, k, 1.1, 0.065, C.rim, alpha, layer);
+	queen_layer(out, x, y, size, k, 1, 0.05, C.queen, alpha, layer);
 	emit(out, placed(SHINE, x, y, size, k), C.shine, alpha * 0.8, layer, 0);
 }
 
