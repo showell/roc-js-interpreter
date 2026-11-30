@@ -655,7 +655,13 @@ items_with_numbers = |program, { arrays, versions }| {
 ## (`finished_code`),
 ## never on one a versioned lowering replaces.
 Unposted : {
-	functions : List({ index : U64, statements : List(Assembly.Statement) }),
+	functions : List(
+		{
+			index : U64,
+			emission : Emission,
+			promotion : Promotion,
+		},
+	),
 	trying : Bool,
 	main_label : Str,
 	tail_statements : List(Assembly.Statement),
@@ -668,7 +674,17 @@ finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str
 finished_code = |{ functions, trying, main_label, tail_statements }| {
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
-			functions_trimmed({ functions, trying }),
+			functions_trimmed({
+				functions: functions.map(
+					|{ index, emission, promotion }|
+						promoted_function({
+							index,
+							statements: code_statements(emission),
+							promotion,
+						}),
+				),
+				trying,
+			}),
 		),
 		tail_statements,
 	})
@@ -987,7 +1003,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 			match walk {
 				Ok(lowered) => {
 					$functions = $functions.append(
-						{ index, statements: lowered.statements, promotion: lowered.promotion },
+						{ index, emission: lowered.emission, promotion: lowered.promotion },
 					)
 					$heads = $heads.append(lowered.heads)
 					$remarks = $remarks.concat(lowered.remarks)
@@ -1070,7 +1086,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 					}
 					Ok({
 						unposted: {
-							functions: $functions.map(promoted_function),
+							functions: $functions,
 							trying,
 							main_label: LoweringBasics.code_label(program.main),
 							tail_statements: literal_statements(literals).concat(closures),
@@ -1122,7 +1138,8 @@ Promotion : [
 ]
 
 ## A code's statements with their registers promoted: once, on the lowering
-## a program keeps, never in a pass whose walks are relearned or replaced.
+## a program keeps (`finished_code`), never in a pass whose walks are
+## relearned or replaced.
 promoted_function : {
 	index : U64,
 	statements : List(Assembly.Statement),
@@ -1860,9 +1877,10 @@ code_refusal = |context, fault| {
 ## What a function lowers to: its machine code, the kind of what it
 ## returns, and the kinds of the calls it makes.
 CodeItems : {
-	# Its statements before registers are promoted (`promoted_function`), which only
-	# the lowering a program keeps needs: a pass's walks read none of them.
-	statements : List(Assembly.Statement),
+	# What its statements are written from, once its kinds settle
+	# (`code_statements`): only the lowering a program keeps writes them, and
+	# a pass's walks read none of them.
+	emission : Emission,
 	promotion : Promotion,
 	result : [Gives(LoweringBasics.Kind), GivesNothing],
 	calls : List(LoweringBasics.CallKinds),
@@ -1946,6 +1964,7 @@ code_items = |context, frames| {
 				spent: $spent,
 				from: $from,
 				marks: $marks,
+				emit: False,
 			},
 		)
 		walk = match walked {
@@ -1971,7 +1990,7 @@ code_items = |context, frames| {
 			Dict.from_list($marks.to_list().keep_if(|(place, _)| place <= $from))
 		}
 		match walk {
-			Ok(Walked(done)) => return Ok({ ..done, reads: $reads })
+			Ok(Walked({ items, statements: _ })) => return Ok({ ..items, reads: $reads })
 			Ok(Demoted(slots)) => {
 				if slots.all(|slot| $demoted.contains(slot)) {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
@@ -2134,7 +2153,6 @@ WalkMark : {
 	fused : List(U64),
 	fused_at : Set(U64),
 	escaped : List(U64),
-	body_statements : List(Assembly.Statement),
 	pending : Dict(U64, LoweringBasics.State),
 	seen : Dict(U64, LoweringBasics.State),
 	states : Dict(U64, LoweringBasics.State),
@@ -2200,11 +2218,12 @@ code_walk : LoweringBasics.Context,
 	spent : List(U64),
 	from : U64,
 	marks : Dict(U64, WalkMark),
+	emit : Bool,
 } -> Try(
 	{
 		marks : Dict(U64, WalkMark),
 		step : [
-			Walked(CodeItems),
+			Walked({ items : CodeItems, statements : List(Assembly.Statement) }),
 			Widened(
 				{
 					at : U64,
@@ -2232,6 +2251,7 @@ code_walk = |
 		spent,
 		from,
 		marks,
+		emit,
 	},
 | {
 	{
@@ -2249,7 +2269,6 @@ code_walk = |
 				fused: [],
 				fused_at: Set.empty(),
 				escaped: [],
-				body_statements: [],
 				pending: Dict.empty(),
 				seen: Dict.empty(),
 				states: Dict.empty(),
@@ -2276,7 +2295,8 @@ code_walk = |
 	# The same places as a set, so each instruction's test is constant.
 	var $fused_at = begun.fused_at
 	var $escaped = begun.escaped
-	var $body = begun.body_statements
+	# The statements written so far, when this walk writes them (`emit`).
+	var $body = []
 	var $pending = begun.pending
 	var $seen = begun.seen
 	# The state each reached instruction is lowered with, and the one it
@@ -2316,7 +2336,6 @@ code_walk = |
 					fused: $fused,
 					fused_at: $fused_at,
 					escaped: $escaped,
-					body_statements: $body,
 					pending: $pending,
 					seen: $seen,
 					states: $states,
@@ -2354,7 +2373,9 @@ code_walk = |
 		$flowing = match $flowing {
 			Flowing(state) if meets => {
 				converted = integers_met(code, { state, kept: [] })
-				$body = $body.concat(converted.statements)
+				if emit {
+					$body = $body.concat(converted.statements)
+				}
 				Flowing(converted.state)
 			}
 			_ => $flowing
@@ -2364,7 +2385,9 @@ code_walk = |
 				# A function known by its code that falls to where a jump
 				# brings a value is made a value first.
 				made = values_met(context, { state, waiting })
-				$body = $body.concat(made.statements)
+				if emit {
+					$body = $body.concat(made.statements)
+				}
 				$escaped = $escaped.concat(made.escaped)
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
@@ -2396,9 +2419,11 @@ code_walk = |
 						Ok(Ready(kind)) => kind
 						_ => Undefined
 					}
-				$body = $body.concat(
-					ShapeGuards.entry_items(entry_site, { planned: shaped, kind_of }),
-				)
+				if emit {
+					$body = $body.concat(
+						ShapeGuards.entry_items(entry_site, { planned: shaped, kind_of }),
+					)
+				}
 			}
 			_ => {}
 		}
@@ -2415,16 +2440,20 @@ code_walk = |
 						origins: [],
 						kept: { arrays: [], fields: [], shapes: [] },
 					}
-					$body = $body.concat(
-						LoopInvariants.preheader_items(head_site, { kept, piece: "in" }),
-					)
+					if emit {
+						$body = $body.concat(
+							LoopInvariants.preheader_items(head_site, { kept, piece: "in" }),
+						)
+					}
 					$active = $active.append({ ..plan, kept })
 					$live = $live.append({ ..plan, kept })
 				}
 			}
 			_ => {}
 		}
-		$body = $body.append(Mark(LoweringBasics.place_label(context, at)))
+		if emit {
+			$body = $body.append(Mark(LoweringBasics.place_label(context, at)))
+		}
 		match arriving {
 			Unreached => {
 				$flowing = Stopped
@@ -2700,8 +2729,10 @@ code_walk = |
 						}
 					_ => lowered_here
 				}
-				$body = $body.concat(valued.converted)
-				$body = $body.concat(valued.statements).concat(lowered.statements)
+				if emit {
+					$body = $body.concat(valued.converted)
+					$body = $body.concat(valued.statements).concat(lowered.statements)
+				}
 				# What the instruction's jump sends: what falls, less what only the
 				# falling way proved (`IndexLowering.fall_through_checks`).
 				jumping = match lowered.falls {
@@ -2853,7 +2884,12 @@ code_walk = |
 	if context.limits == X86Limits and frame_bytes > 1048576 {
 		return Err(code_refusal(context, FrameTooLarge))
 	}
-	statements = entry_items(context, { code, frame_bytes, entered }).concat($body)
+	statements =
+		if emit {
+			entry_items(context, { code, frame_bytes, entered }).concat($body)
+		} else {
+			[]
+		}
 	promotion =
 		if context.trying {
 			Kept
@@ -2875,30 +2911,99 @@ code_walk = |
 	}
 	Ok({
 		step: Walked({
-			statements,
-			promotion,
-			result: $result,
-			calls: $calls,
-			escaped: $escaped,
-			heads: $heads,
-			remarks: $remarks,
-			facts: {
-				states: $states,
-				arrived: $arrived,
+			items: {
+				emission: {
+					context,
+					frames,
+					setup,
+					heads,
+					doubted,
+					demoted,
+					thresholds,
+					spent,
+				},
+				promotion,
+				result: $result,
+				calls: $calls,
+				escaped: $escaped,
 				heads: $heads,
-				skipped,
-				fused: $fused,
-				cells: context.cells,
-				demoted,
-				versions: context.versions,
-				plans: $active,
-				shapes: shaped.shapes,
+				remarks: $remarks,
+				facts: {
+					states: $states,
+					arrived: $arrived,
+					heads: $heads,
+					skipped,
+					fused: $fused,
+					cells: context.cells,
+					demoted,
+					versions: context.versions,
+					plans: $active,
+					shapes: shaped.shapes,
+				},
+				reads: $reads,
 			},
-			reads: $reads,
+			statements,
 		}),
 		reads: $reads,
 		marks: $marks,
 	})
+}
+
+## What a settled code's statements are written from: its last walk's
+## inputs, the kinds its loops' heads and its demotions settled at.
+Emission : {
+	context : LoweringBasics.Context,
+	frames : FramePlans,
+	setup : WalkSetup,
+	heads : Dict(U64, LoweringBasics.State),
+	doubted : Dict(U64, List(U64)),
+	demoted : List(U64),
+	thresholds : List(I64),
+	spent : List(U64),
+}
+
+## A settled code's statements, written once: a walk from its start with the
+## kinds its walks settled at, which goes as its last walk went (`code_items`:
+## a walk restarted at a head goes as one from the start), and writes each
+## instruction's statements as it goes. The analysis's walks write none.
+code_statements : Emission -> List(Assembly.Statement)
+code_statements = |
+	{
+		context,
+		frames,
+		setup,
+		heads,
+		doubted,
+		demoted,
+		thresholds,
+		spent,
+	},
+| {
+	walked = code_walk(
+		context,
+		{
+			frames,
+			setup,
+			heads,
+			doubted,
+			demoted,
+			thresholds,
+			spent,
+			from: 0,
+			marks: Dict.empty(),
+			emit: True,
+		},
+	)
+	match walked {
+		Ok(
+			{
+				step: Walked({ items: _, statements }),
+				reads: _,
+				marks: _,
+			},
+		) => statements
+		_ => crash "Lowering.code_statements: a settled code walks as its last walk did"
+	}
 }
 
 ## The settled functions' statements, each with its frame traffic that
