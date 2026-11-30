@@ -165,7 +165,8 @@ reached_codes = |known| {
 				Ok(slot) =>
 					match KnownFunctions.held_function(known, { code: index, slot }) {
 						Ok(held) => {
-							$reached = $reached.set(held, True) ?? $reached
+							$reached =
+								$reached.set(held, True) ?? crash "Kinds.reached_codes: a code"
 						}
 						Err(Unheld) => {}
 					}

@@ -3,4 +3,15 @@
 # `analysis` (Facts.roc), with the kinds and states they are written in
 # (LoweringBasics), the closure analysis (KnownFunctions) and the NaN-boxed
 # layout (Boxing). The modules these import are the package's too, unexposed.
-package [Boxing, CountedWalks, Escapes, Facts, Inlining, KnownFunctions, Lowering, LoweringBasics] { js: "../../js/roc/main.roc" }
+package
+	[
+		Boxing,
+		CountedWalks,
+		Escapes,
+		Facts,
+		Inlining,
+		KnownFunctions,
+		Lowering,
+		LoweringBasics,
+	]
+	{ js: "../../js/roc/main.roc" }
