@@ -22,7 +22,8 @@
 --     refused: <text>`, what js-x86's refusal must say: the owned programs
 --     kava lets be that js-x86 doesn't compile yet, each by name.
 --   Each refusal's last line is its lead then its first line's text,
---   exactly (the prelude's refusal_fault, the rule's one home).
+--   exactly (the prelude's refusal_fault, the rule's one home), and so is
+--   each of UNCOMPILED's, its text whole.
 --
 -- js-x86 is built on the dev backend (the prelude's built_roc), and the
 -- run takes the box's heavy lock (x86/heavy_lock.shale).
@@ -62,7 +63,7 @@ const CHECKED = {
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
 -- `this.balance += amount` waits behind it.
 const UNCOMPILED = {
-  ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet",
+  ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
 }
 
 const board = {lines = {}, failed = 0}
@@ -97,11 +98,6 @@ function compiled_transcript(exe, path, dir)
   return {out = r.out .. "[exit " .. r.code .. "]\n"}
 end
 
-function last_line(text)
-  local said = lines(trim(text))
-  return get(said, #said, "")
-end
-
 -- Each program of kava/tests/ held to its strip-mode transcript.
 function compiled_tests(exe, dir)
   local bad = 0
@@ -112,9 +108,10 @@ function compiled_tests(exe, dir)
     if has_key(CHECKED, f) then held = ".checked.out" end
     local want = read(sub(f, 1, #f - 5) .. held)
     if has_key(UNCOMPILED, f) then
-      if not contains(last_line(get(got, "refused", "")), UNCOMPILED[f]) then
+      local why = refusal_fault(WHO, f, "", get(got, "refused", ""), UNCOMPILED[f])
+      if why ~= nil then
         bad = bad + 1
-        print("FAIL " .. f .. ": wanted js-x86 to refuse it, `" .. UNCOMPILED[f] .. "`")
+        print("FAIL " .. f .. ": " .. why)
       end
     elseif has_key(got, "refused") then
       bad = bad + 1

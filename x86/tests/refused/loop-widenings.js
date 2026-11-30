@@ -1,4 +1,4 @@
-// refused: a loop's kinds don't settle within 16 widenings of its head
+// refused: the program: a loop's kinds don't settle within 16 widenings of its head, at instruction 42
 // One loop whose head widens once a walk, a variable at a time: the string
 // in `a20` reaches `a19` on the next walk, `a18` on the one after, and so
 // on down the chain. Kinds only rise, so it would settle after twenty, but

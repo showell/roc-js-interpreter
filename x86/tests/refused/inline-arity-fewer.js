@@ -1,4 +1,4 @@
-// refused: a call with 1 argument to 2 parameters
+// refused: the function `fewer`, instruction 11: a call with 1 argument to 2 parameters
 // A leaf called in a loop, which Inlining would put in line, with fewer
 // arguments than its parameters: x86/roc/Inlining.roc declines the site
 // (`ParameterCountDiffers`), so the lowering refuses the call as it

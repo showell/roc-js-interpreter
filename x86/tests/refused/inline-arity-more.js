@@ -1,4 +1,4 @@
-// refused: a call with 3 arguments to 2 parameters
+// refused: the function `more`, instruction 18: a call with 3 arguments to 2 parameters
 // A leaf called in a loop, which Inlining would put in line, with more
 // arguments than its parameters, the third made for its push: as
 // inline-arity-fewer.js, Inlining declines the site and the lowering

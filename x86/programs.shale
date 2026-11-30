@@ -22,10 +22,11 @@
 --     posts` says `posts: beside`; x86/roc/RuntimePosts.roc), so a change
 --     that sends programs back to passing the whole runtime is seen;
 --   - each program in x86/tests/refused/ names in its first line what it must
---     come to: `// refused: <text>`, a line js-x86 prints as it exits 1
---     without writing an executable, or `// stops: <text>`, a line the
---     executable it writes prints as it exits 1 (`%` of numbers that aren't
---     whole), where node would print the answer;
+--     come to: `// refused: <text>`, js-x86's last line after `js-x86:
+--     refused: `, exactly (the prelude's refusal_fault, the rule's one
+--     home), as it exits 1 without writing an executable, or `// stops:
+--     <text>`, a line the executable it writes prints as it exits 1 (`%` of
+--     numbers that aren't whole), where node would print the answer;
 --   - each race of RACES (a program outside x86/tests/, too long a run at
 --     its own size) is compiled and run at a small size, a copy with its
 --     `const` line set written under the build mount, and held to node's
@@ -206,9 +207,7 @@ function held_to_refusal(exe, dir, js_path)
   local made = driver_run(exe, read(js_path))
   if refused ~= nil then
     if made.code ~= 1 then return "js-x86 exited " .. made.code .. ", not 1" end
-    local said = trim(made.out)
-    if not starts_with(said, "js-x86: refused: ") or not contains(said, refused.group) then return "js-x86 said " .. json_write(said) .. ", not a refusal holding " .. json_write(refused.group) end
-    return nil
+    return refusal_fault(WHO, js_path, "js-x86: refused: ", made.out)
   end
   if stops == nil then return "its first line is neither `// refused: <text>` nor `// stops: <text>`" end
   if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. trim(made.out) end

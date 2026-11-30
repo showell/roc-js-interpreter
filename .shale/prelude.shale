@@ -70,21 +70,29 @@ function golden_fault(golden, label, got, out_dir)
   return "FAIL golden, " .. label .. ": " .. golden .. " holds\n" .. held .. "and the " .. label .. " run printed\n" .. got .. "(a deliberate pixel change: replace(\"" .. golden .. "\", read(\"" .. fresh .. "\")) in a heredoc, in a commit that says why)"
 end
 
--- The one rule a refused KavaScript test is held to, its home for kava's
--- harness (kava/programs.shale) and js-x86's (x86/kava.shale): the program
--- at `path` names in its first line, `// refused: <text>`, its refusal's
--- text whole, and the last line of `said`, what the tool printed, must be
--- `lead` (kava's `kava: `, js-x86's `js-x86: kava: ` or `js-x86: refused:
--- `) then that text, exactly: a line that merely holds the text fails. Nil
--- when it is, else why not, both lines quoted. A first line of another
--- shape stops the run.
-function refusal_fault(who, path, lead, said)
-  local m = re_find(lines(read(path))[1], "^// refused: (.+)$")
-  if m == nil then fail(who .. ": " .. path .. " has no first line `// refused: <text>`") end
+-- The one rule every refused-program harness holds its refusals to:
+-- kava's (kava/programs.shale), js-x86's (x86/kava.shale and
+-- x86/programs.shale), js-to-wasm's (wasm/programs.shale) and js-vm's
+-- (js/oracle.shale). The program at `path` names in its first line, `//
+-- refused: <text>`, its refusal's text whole, and the last line of `said`,
+-- what the tool printed, must be `lead` (kava's `kava: `, js-x86's `js-x86:
+-- kava: ` or `js-x86: refused: `, js-to-wasm's `js-to-wasm: `, js-vm's `js:
+-- `) then that text, exactly: a line that merely holds the text fails. A
+-- harness that lists a refusal's text beside the program instead (a port
+-- waiting on one, a test refused until it compiles) passes it as `text`,
+-- and the first line isn't read. Nil when the line is the refusal, else
+-- why not, both lines quoted. A first line of another shape stops the run.
+function refusal_fault(who, path, lead, said, text?)
+  local wanted = text
+  if wanted == nil then
+    local m = re_find(lines(read(path))[1], "^// refused: (.+)$")
+    if m == nil then fail(who .. ": " .. path .. " has no first line `// refused: <text>`") end
+    wanted = m.group
+  end
   local all = lines(trim(said))
   local last = get(all, #all, "")
-  if last == lead .. m.group then return nil end
-  return "wanted `" .. lead .. m.group .. "`, said `" .. last .. "`"
+  if last == lead .. wanted then return nil end
+  return "wanted `" .. lead .. wanted .. "`, said `" .. last .. "`"
 end
 
 -- kava's or js-to-wasm's argv: `head` (the program and what comes before

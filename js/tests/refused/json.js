@@ -1,2 +1,2 @@
-// refused: unsupported: the builtin `JSON`
+// refused: unsupported: the builtin `JSON` (line 2)
 console.log(JSON.stringify({}));

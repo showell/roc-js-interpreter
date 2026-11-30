@@ -1,4 +1,4 @@
-// refused: `P`'s parameters have no type: type each (`n: number`, or the type it holds)
+// refused: refused: `P`'s parameters have no type: type each (`n: number`, or the type it holds) (line 2, column 1)
 class P {
   constructor(x) {
     this.x = x;

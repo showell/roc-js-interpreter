@@ -16,15 +16,16 @@
 --     what each printed and its exit code must be node's running the
 --     original, exactly;
 --   - each port of PORTS_REFUSED isn't compiled yet, and must come to the
---     refusal it names (js-to-wasm exits 1 with a line holding the text),
---     so the list moves when one compiles;
+--     refusal it names (js-to-wasm exits 1, its last line `js-to-wasm: `
+--     then the text, exactly), so the list moves when one compiles;
 --   - each program in wasm/tests/traps/ (typed KavaScript) names in its
 --     first line, `// trap: <text>`, the trap of kava's checked mode it
 --     must come to: under node and under wasmtime the module exits 1, its
 --     output holding the text, checked mode's message;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
---     module, with a line `js-to-wasm: ...` holding the text.
+--     module, its last line `js-to-wasm: ` then the text, exactly (the
+--     prelude's refusal_fault, the rule's one home).
 -- The races (x86/fourteen/fourteen.js, x86/rocco/rocco.js) are plain
 -- JavaScript, which js-to-wasm refuses, until they have typed ports.
 -- Nothing is skipped: the run fails unless every program passes, and a
@@ -38,11 +39,12 @@ const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under, and the oracle it is held to"
 const WASMTIME = "wasmtime:bin/wasmtime"
 const PORTS = "kava/tests/wasm"
--- The ports js-to-wasm refuses yet, each by the refusal it comes to.
+-- The ports js-to-wasm refuses yet, each by the refusal it comes to, whole
+-- (after `js-to-wasm: `).
 const PORTS_REFUSED = {
-  ["class-fields"] = "kava: a class's declared field isn't compiled yet",
-  ["classes"] = "kava: a class's declared field isn't compiled yet",
-  ["object-sat-push"] = "the method `slice` of an array",
+  ["class-fields"] = "kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 4, column 3)",
+  ["classes"] = "kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 8, column 3)",
+  ["object-sat-push"] = "refused: the method `slice` of an array (code 0, instruction 1)",
 }
 
 function js_files(dir)
@@ -125,20 +127,12 @@ function held_to_trap(exe, dir, path)
   return nil
 end
 
--- Why the program at `path` failed to come to the refusal `text`, or nil.
-function refused_as(exe, path, text)
+-- Why the program at `path` failed to come to its refusal, or nil: `text`
+-- when given (a port waiting on one), else its first line's.
+function refused_as(exe, path, text?)
   local made = driver_run(exe, basename(path), read(path))
-  if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1" end
-  local said = trim(made.out)
-  if not starts_with(said, "js-to-wasm: ") or not contains(said, text) then return "js-to-wasm said " .. json_write(said) .. ", not a refusal holding " .. json_write(text) end
-  return nil
-end
-
--- Why the refused program at `js_path` failed, or nil.
-function held_to_refusal(exe, js_path)
-  local refused = re_find(lines(read(js_path))[1], "^// refused: (.+)$")
-  if refused == nil then return "its first line is not `// refused: <text>`" end
-  return refused_as(exe, js_path, refused.group)
+  if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1: " .. trim(made.out) end
+  return refusal_fault(WHO, path, "js-to-wasm: ", made.out, text)
 end
 
 function main()
@@ -175,7 +169,7 @@ function main()
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
   for p in refused do
-    local why = held_to_refusal(exe, p)
+    local why = refused_as(exe, p)
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
   if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #traps + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
