@@ -1156,8 +1156,12 @@ KavaTyping :: [].{
 	block : KavaTyping.Sweep, Ast.Block -> KavaTyping.Sweep
 	block = |walk, code| match code.scoping {
 		Scoped(_) => {
+			# The scopes are read before the walk goes in, so nothing keeps
+			# the outer walk alive while the inner one grows its tables
+			# (QUADRATIC.md, entry 11).
+			outer_scopes = walk.scopes
 			inside = KavaTyping.statements(KavaTyping.scope_entered(walk), code.statements)
-			KavaTyping.scope_left(inside, walk.scopes)
+			KavaTyping.scope_left(inside, outer_scopes)
 		}
 		Unscoped => KavaTyping.statements(walk, code.statements)
 	}
@@ -1166,6 +1170,7 @@ KavaTyping :: [].{
 	## declaration is hoisted).
 	statements : KavaTyping.Sweep, List(Ast.Statement) -> KavaTyping.Sweep
 	statements = |walk, codes| {
+		outer_pending = walk.pending_declarations
 		var $walk = walk
 		for each in codes {
 			match each {
@@ -1210,7 +1215,7 @@ KavaTyping :: [].{
 		for each in codes {
 			$walk = KavaTyping.statement($walk, each)
 		}
-		{ ..$walk, pending_declarations: walk.pending_declarations }
+		{ ..$walk, pending_declarations: outer_pending }
 	}
 
 	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes
@@ -1694,6 +1699,15 @@ KavaTyping :: [].{
 		# A typed class's method or constructor has its `this`; a function
 		# inside it is a value again.
 		owner = walk.in_class
+		is_owner_typed = KavaTyping.is_typed_class(walk, owner)
+		# What the function's end puts back is read before its body is
+		# walked, so nothing keeps the outer walk alive while the inner one
+		# grows its tables (QUADRATIC.md, entry 11).
+		outer = {
+			scopes: walk.scopes,
+			here: walk.here,
+			pending_declarations: walk.pending_declarations,
+		}
 		# A function's body runs when it is called, not where it is written,
 		# so the reads before a declaration that are refused are its own.
 		inside = {
@@ -1709,7 +1723,7 @@ KavaTyping :: [].{
 			index = definition.names.find_first_index(|each| each == parameter_name) ?? 0
 			variable = { scope: serial, index: index }
 			typed = signature.parameters.find_first(|parameter| parameter.name == parameter_name)
-			is_receiver = parameter_name == "this" and KavaTyping.is_typed_class(walk, owner)
+			is_receiver = parameter_name == "this" and is_owner_typed
 			binding = match typed {
 				_ if is_receiver => Typed(Instance(owner))
 				Ok({ scalar: Typed(scalar), .. }) => Typed(scalar)
@@ -1750,11 +1764,11 @@ KavaTyping :: [].{
 			_ => $walk
 		}
 		{
-			..KavaTyping.scope_left($walk, walk.scopes),
+			..KavaTyping.scope_left($walk, outer.scopes),
 			results: results,
-			here: walk.here,
+			here: outer.here,
 			in_class: owner,
-			pending_declarations: walk.pending_declarations,
+			pending_declarations: outer.pending_declarations,
 		}
 	}
 
