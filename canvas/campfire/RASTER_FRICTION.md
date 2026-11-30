@@ -2,10 +2,10 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-`raster.kava` is `raster.js` (the scanline fill into an RGBA buffer) in
+`raster.kava` (now `kava/lib/raster.kava`) is `raster.js` (the scanline fill into an RGBA buffer) in
 typed KavaScript, the first typed drawing kernel. `raster_kava_check.shale`
-compiles `campfire.kava` (its closing `main();` cut) followed by
-`raster.kava`, so the frames' polygons come from the typed port's own
+compiles `campfire.kava` and its libraries followed by
+`raster.kava` (`raster_report.program` lists them), so the frames' polygons come from the typed port's own
 `frame(t, w, h)`, and holds checked and strip modes to
 `raster_kava_oracle.mjs`, which prints the same report from `raster.js`
 over `campfire.js`'s frames. All ten hashes match: raster_check.mjs's five

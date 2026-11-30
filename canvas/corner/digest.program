@@ -1,0 +1,17 @@
+# canvas/corner/digest.program: the corner kick's digest under node,
+# for canvas/corner/kava_check.shale and wasm/frame_allocs.shale.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+kava/lib/font.kava
+kava/lib/vec.kava
+kava/lib/ease.kava
+kava/lib/hash.kava
+kava/lib/rig.kava
+kava/lib/mesh.kava
+kava/lib/view.kava
+kava/lib/sky.kava
+kava/lib/digest.kava
+canvas/corner/corner.kava
+canvas/corner/digest_main.kava

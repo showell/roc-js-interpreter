@@ -25,13 +25,12 @@ function source_view(link) {
 	var REPO = "https://github.com/showell/roc-js-interpreter";
 
 	// The file's path in the repo. A module built before its check wrote
-	// `repo` has only names, which say the path: the library files live in
-	// kava/lib, the raster with the campfire, and a scene file with its page's
+	// `repo` has only names, which say the path: the library files and the
+	// raster live in kava/lib, and a scene file with its page's
 	// main file.
 	function repo_path(file) {
 		if (file.repo) return file.repo;
-		if (file.name === "math.kava" || file.name === "font.kava" || file.name === "scene.kava") return "kava/lib/" + file.name;
-		if (file.name === "raster.kava") return "canvas/campfire/raster.kava";
+		if (file.name === "math.kava" || file.name === "font.kava" || file.name === "scene.kava" || file.name === "raster.kava") return "kava/lib/" + file.name;
 		var home = null;
 		KAVA_SOURCE.forEach(function (f) {
 			if (f.main) home = { "corner.kava": "canvas/corner/", "campfire.kava": "canvas/campfire/", "queens.kava": "canvas/queens/" }[f.name] || null;

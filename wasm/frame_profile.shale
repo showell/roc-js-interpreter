@@ -15,16 +15,9 @@ const WHO = "wasm/frame_profile.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the frame's timing harness"
 
+-- The page module's program: canvas/corner/page.program's files.
 function program()
-  local scene = read("canvas/corner/corner.kava")
-  local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
-  if cut == scene then fail(WHO .. ": corner.kava no longer ends with `main();`") end
-  -- font.kava without its string functions, as canvas/corner/program.shale's
-  -- font_for_wasm cuts it (a library there, which no script here can use).
-  local font = read("kava/lib/font.kava")
-  local at = find(font, "\n// A string's UTF-16 code units")
-  if at == nil then fail(WHO .. ": kava/lib/font.kava no longer has its string functions last") end
-  return read("kava/lib/math.kava") .. sub(font, 1, at) .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
+  return program_text(WHO, "canvas/corner/page.program")
 end
 
 function main()

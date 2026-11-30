@@ -1,0 +1,17 @@
+// kava/lib/ease.kava: easing curves and timing, the shares of a move that
+// a scene's animation reads: clamp01, smoothstep, smootherstep, a cycle's
+// time and the eased window.
+
+type Window = { from: number, to: number, fade_in: number, fade_out: number };
+
+function clamp01(t: number): number { return Math.max(0, Math.min(1, t)); }
+function smoothstep(t: number): number { const c: number = clamp01(t); return c * c * (3 - 2 * c); }
+function smootherstep(t: number): number { const c: number = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
+function cycle_time(t: number, every: number): number { return t - every * Math.floor(t / every); }
+
+// ── The eased window ──
+
+// A share rising over `fade_in` from `from` and falling to 0 at `to`.
+function eased_window(into: number, w: Window): number {
+	return Math.min(smoothstep((into - w.from) / w.fade_in), smoothstep((w.to - into) / w.fade_out));
+}

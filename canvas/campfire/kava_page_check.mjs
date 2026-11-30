@@ -2,7 +2,10 @@
 // and raster.js, under node and in kava.html. kava_page_check.shale runs it
 // after compiling the module:
 //
-//   node canvas/campfire/kava_page_check.mjs MODULE.wasm
+//   node canvas/campfire/kava_page_check.mjs MODULE.wasm SOURCE.json
+//
+// SOURCE.json is the module's files as the check compiled them, from
+// canvas/campfire/page.program (the prelude's program_source_json).
 //
 // 1. It writes kava_module.js beside kava.html: the module as base64, so the
 //    page opens from a file with no server, and the KavaScript it was
@@ -19,33 +22,26 @@
 // 5. It opens kava.html in headless Chromium at 960 by 600, sets the clock
 //    and pauses at a few t, and holds the canvas to the same. Anything the
 //    page throws or prints to its error line fails the run. Its source view
-//    must open on campfire.kava, pause the animation, name scene.kava's
+//    must open on campfire.kava, pause the animation, name view.kava's
 //    cost claims (the painter's sort's) when that file is picked, and close
 //    again.
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withBrowser, tab, load, evaluate, sleep } from "../../tools/chromium.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repo_root = join(here, "..", "..");
-const [module_path] = process.argv.slice(2);
-if (!module_path) {
-	console.error("usage: node canvas/campfire/kava_page_check.mjs MODULE.wasm");
+const [module_path, source_path] = process.argv.slice(2);
+if (!module_path || !source_path) {
+	console.error("usage: node canvas/campfire/kava_page_check.mjs MODULE.wasm SOURCE.json");
 	process.exit(2);
 }
 const bytes = readFileSync(module_path);
-// The module's source, in the order kava_page_check.shale compiles it,
-// campfire.kava without its closing `main();` as the module has it.
-const KAVA_SOURCE = [
-	{ name: "math.kava", path: "../../kava/lib/math.kava" },
-	{ name: "scene.kava", path: "../../kava/lib/scene.kava" },
-	{ name: "campfire.kava", path: "campfire.kava", main: true },
-	{ name: "raster.kava", path: "raster.kava" },
-	{ name: "kava_scene.kava", path: "kava_scene.kava" },
-].map((f) => ({ name: f.name, repo: relative(repo_root, join(here, f.path)), main: f.main === true, text: readFileSync(join(here, f.path), "utf8").replace(/\nmain\(\);\n$/, "\n") }));
+// The module's source, in the order kava_page_check.shale compiled it; the
+// view opens on campfire.kava.
+const KAVA_SOURCE = JSON.parse(readFileSync(source_path, "utf8")).map((f) => ({ name: f.name, repo: f.repo, main: f.name === "campfire.kava", text: f.text }));
 writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");
@@ -137,7 +133,7 @@ await withBrowser(async (link) => {
 		}
 	}
 	// The source view: the link opens it on campfire.kava, which makes no
-	// cost claim, the animation paused behind it; scene.kava, picked, names
+	// cost claim, the animation paused behind it; view.kava, picked, names
 	// its claims above the text; its button closes it and the animation
 	// runs again.
 	await evaluate(page, "paused = false;");
@@ -149,19 +145,19 @@ await withBrowser(async (link) => {
 			on: v.querySelector(".files button.on").textContent,
 			claims_open: v.querySelectorAll(".claims a").length,
 			lines: v.querySelectorAll("pre .ln").length };
-		[...v.querySelectorAll(".files button")].find((b) => b.textContent === "scene.kava").click();
+		[...v.querySelectorAll(".files button")].find((b) => b.textContent === "view.kava").click();
 		r.claims = [...v.querySelectorAll(".claims a")].map((a) => a.textContent);
 		v.querySelector("header button").click();
 		r.closed = v.style.display === "none";
 		r.paused_after = paused;
 		return r;
 	})()`);
-	const want_lines = read("campfire.kava").replace(/\nmain\(\);\n$/, "\n").split("\n").length;
-	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== "math.kava,scene.kava,campfire.kava,raster.kava,kava_scene.kava" || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims_open !== 0 || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
+	const want_lines = read("campfire.kava").split("\n").length;
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== KAVA_SOURCE.map((f) => f.name).join(",") || source.on !== "campfire.kava" || source.lines !== want_lines || source.claims_open !== 0 || source.claims.length !== 2 || source.claims[0] !== "merge_pass: cost linear(n)") {
 		console.log("FAIL the source view: " + JSON.stringify(source));
 		wrong++;
 	} else {
-		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, no cost claims; scene.kava's cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
+		console.log("the source view: " + source.files + "; campfire.kava's " + source.lines + " lines, no cost claims; view.kava's cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
 	}
 	const error_text = await evaluate(page, "document.getElementById('error').textContent");
 	if (error_text !== "") { console.log("FAIL the page's error line: " + error_text); wrong++; }

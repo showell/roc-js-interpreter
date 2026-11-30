@@ -5,10 +5,9 @@
 --
 --   shale canvas/campfire/kava_page_check.shale
 --
--- It builds js-to-wasm and compiles kava/lib/math.kava, kava/lib/scene.kava,
--- campfire.kava (its
--- closing `main();` cut), raster.kava and kava_scene.kava as one program,
--- with `exports=buffer,draw` (wasm/README.md, "The browser's calling
+-- It builds js-to-wasm and compiles canvas/campfire/page.program's files
+-- (the math and scene libraries, campfire.kava, raster.kava and
+-- kava_scene.kava) as one program, with `exports=buffer,draw` (wasm/README.md, "The browser's calling
 -- convention"), to a module under the build mount. Its own run, under
 -- wasmtime with nothing of ours and under node through wasm/host.mjs, must
 -- end 0 having printed nothing. Then kava_page_check.mjs writes
@@ -26,18 +25,11 @@ const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the campfire's oracle and the module's host"
 const WASMTIME = "wasmtime:bin/wasmtime"
 
--- math.kava, scene.kava, campfire.kava without its last line, `main();`, raster.kava
--- and kava_scene.kava.
-function program()
-  local scene = read("canvas/campfire/campfire.kava")
-  local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
-  if cut == scene then fail(WHO .. ": campfire.kava no longer ends with `main();`") end
-  return read("kava/lib/math.kava") .. read("kava/lib/scene.kava") .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/campfire/kava_scene.kava")
-end
+const PROGRAM = "canvas/campfire/page.program"
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local text = program()
+  local text = program_text(WHO, PROGRAM)
   local made = run(program_argv(WHO, {exe, "file=kava_scene.kava", "exports=buffer,draw"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/kava-scene"
@@ -54,7 +46,10 @@ function main()
     if get(got, "code", -1) ~= 0 or got.out ~= "" then fail(WHO .. ": under " .. runner.who .. " the module ended " .. get(got, "code", -1) .. " printing " .. json_write(got.out)) end
     print("PASS " .. runner.who .. ": its own run ends 0, printing nothing")
   end
-  local check = run({"node", real("canvas/campfire/kava_page_check.mjs"), real(path)}, {timeout_ms = 300000, cpu_budget_ms = 150000, whole = 100000, want = WANT_NODE})
+  -- The source view's files, as the module was compiled from them.
+  local source = dir .. "/kava_source.json"
+  replace(source, program_source_json(WHO, PROGRAM))
+  local check = run({"node", real("canvas/campfire/kava_page_check.mjs"), real(path), real(source)}, {timeout_ms = 300000, cpu_budget_ms = 150000, whole = 100000, want = WANT_NODE})
   print(check.out)
   if check.code ~= 0 then fail(WHO .. ": kava_page_check.mjs exited " .. check.code) end
   print("canvas/campfire/kava_page_check: " .. stat(path).size .. " bytes of wasm from " .. #text .. " bytes of KavaScript; its buffers through the page's calling convention and kava.html's canvas are raster.js's over campfire.js's frames")

@@ -1,6 +1,6 @@
 -- wasm/frame_allocs.shale: the corner kick's frame's allocations by call
--- site, no wasm compile: corner.kava, behind the math, font and scene
--- libraries as canvas/corner/kava_check.shale puts them, written by kava's
+-- site, no wasm compile: canvas/corner/digest.program's files, as
+-- canvas/corner/kava_check.shale puts them, written by kava's
 -- strip mode, then counted under node by wasm/frame_allocs.mjs. From the
 -- repository's root:
 --
@@ -15,7 +15,7 @@ function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local dir = "build:roc-js-interpreter/gen/frame-allocs/" .. basename(real("."))
   mkdir(dir)
-  local port = read("kava/lib/math.kava") .. "\n" .. read("kava/lib/font.kava") .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. read("canvas/corner/corner.kava")
+  local port = program_text(WHO, "canvas/corner/digest.program")
   local r = run(program_argv(WHO, {exe, "strip", "corner.kava"}, port), {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": kava strip: " .. trim(r.out)) end
   local js = dir .. "/corner.strip.js"

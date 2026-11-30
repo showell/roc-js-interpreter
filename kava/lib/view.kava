@@ -1,0 +1,251 @@
+// kava/lib/view.kava: the camera and the painting, a face to a screen
+// polygon: the camera's frame, tone, the clip against the near plane, the
+// scratch buffers a frame reuses, and the painter's sort. It reads names
+// each scene declares after it (a function may read a name declared
+// later): `EXPOSURE` (tone) and `NEAR` (the clip).
+
+type Polygon = { pts: number[], r: number, g: number, b: number, a: number, add: i32, layer: i32, depth: number };
+type Cam = { eye: V3, forward: V3, right: V3, up: V3, width: number, height: number, focal: number };
+
+// ── The camera's frame ──
+
+// A world point in the camera's frame: x right, y up, z ahead.
+function camera_view(cam: Cam, p: V3): V3 {
+	const d: V3 = vec3_sub(p, cam.eye);
+	return vec3(vec3_dot(d, cam.right), vec3_dot(d, cam.up), vec3_dot(d, cam.forward));
+}
+
+// ── Tone ──
+
+// A linear channel to a 0..255 screen value: exposure, a soft shoulder, gamma.
+function tone(c: number): number {
+	const v: number = math_pow(1 - math_exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
+	return Math.round(255 * v);
+}
+
+// ── Painting: a face to a screen polygon ──
+
+// emit_polygon's scratch: a polygon's points in the camera's frame, then
+// clipped, one coordinate a list, written by index each call. They are made
+// once, by the program's own run, below the heap's mark a page resets each
+// frame to (wasm/README.md), so a frame makes no records and no lists for
+// them. A polygon has at most CLIP_MOST points; the clip against one plane
+// keeps at most two for each. An index past them traps in wasm.
+const CLIP_MOST: i64 = 64;
+function scratch(n: i64): number[] {
+	const out: number[] = [];
+	for (let i: i64 = 0; i < n; i++) out.push(0);
+	return out;
+}
+const VIEW_X: number[] = scratch(CLIP_MOST);
+const VIEW_Y: number[] = scratch(CLIP_MOST);
+const VIEW_Z: number[] = scratch(CLIP_MOST);
+const CLIP_X: number[] = scratch(2 * CLIP_MOST);
+const CLIP_Y: number[] = scratch(2 * CLIP_MOST);
+const CLIP_Z: number[] = scratch(2 * CLIP_MOST);
+
+// Clips the `count` points in VIEW_ to z >= NEAR (Sutherland-Hodgman
+// against one plane) into CLIP_, giving how many it wrote. The edges
+// (i, i + 1 mod count) in order, the last closing on the first.
+function clip_near(count: i64): i64 {
+	let m: i64 = 0;
+	for (let i: i64 = 0; i < count; i++) {
+		const j: i64 = i + 1 < count ? i + 1 : 0;
+		const az: number = VIEW_Z[i];
+		const bz: number = VIEW_Z[j];
+		if (az >= NEAR) {
+			CLIP_X[m] = VIEW_X[i];
+			CLIP_Y[m] = VIEW_Y[i];
+			CLIP_Z[m] = az;
+			m++;
+		}
+		if ((az >= NEAR) !== (bz >= NEAR)) {
+			const s: number = (NEAR - az) / (bz - az);
+			CLIP_X[m] = VIEW_X[i] + (VIEW_X[j] - VIEW_X[i]) * s;
+			CLIP_Y[m] = VIEW_Y[i] + (VIEW_Y[j] - VIEW_Y[i]) * s;
+			CLIP_Z[m] = NEAR;
+			m++;
+		}
+	}
+	return m;
+}
+
+// A polygon of world points, painted `colour` (linear), into `out`;
+// dropped when it lies behind the eye or off the screen.
+function emit_polygon(cam: Cam, world: V3[], colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
+	let count: i64 = 0;
+	for (const w of world) {
+		view_point(cam, count, w.x, w.y, w.z);
+		count++;
+	}
+	emit_view(cam, count, colour, alpha, add, layer, out);
+}
+
+// The world point (x, y, z) in the camera's frame, written into VIEW_ at
+// `k`: camera_view without its records.
+function view_point(cam: Cam, k: i64, x: number, y: number, z: number): void {
+	const r: V3 = cam.right;
+	const u: V3 = cam.up;
+	const f: V3 = cam.forward;
+	const e: V3 = cam.eye;
+	const dx: number = x - e.x;
+	const dy: number = y - e.y;
+	const dz: number = z - e.z;
+	VIEW_X[k] = dx * r.x + dy * r.y + dz * r.z;
+	VIEW_Y[k] = dx * u.x + dy * u.y + dz * u.z;
+	VIEW_Z[k] = dx * f.x + dy * f.y + dz * f.z;
+}
+
+// emit_polygon of the `count` points already in VIEW_ (view_point's), so a
+// scene's hot loop can paint a face with no list of its points.
+function emit_view(cam: Cam, count: i64, colour: Rgb, alpha: number, add: i32, layer: i32, out: Polygon[]): void {
+	let depth: number = 0;
+	for (let k: i64 = 0; k < count; k++) depth += VIEW_Z[k];
+	const n: number = toNumber(count);
+	const clipped: i64 = clip_near(count);
+	if (clipped < 3) return;
+	const pts: number[] = [];
+	let off_left: boolean = true;
+	let off_right: boolean = true;
+	let off_top: boolean = true;
+	let off_bottom: boolean = true;
+	for (let c: i64 = 0; c < clipped; c++) {
+		const sx: number = cam.width / 2 + CLIP_X[c] * cam.focal / CLIP_Z[c];
+		const sy: number = cam.height / 2 - CLIP_Y[c] * cam.focal / CLIP_Z[c];
+		pts.push(sx, sy);
+		if (sx >= 0) off_left = false;
+		if (sx <= cam.width) off_right = false;
+		if (sy >= 0) off_top = false;
+		if (sy <= cam.height) off_bottom = false;
+	}
+	if (off_left || off_right || off_top || off_bottom) return;
+	out.push({ pts: pts, r: tone(colour.r), g: tone(colour.g), b: tone(colour.b), a: alpha, add: add, layer: layer, depth: depth / n });
+}
+
+// `rotated`'s point, written into TURNED (made once, as VIEW_ is), so a hot
+// loop turns a point with no record: the same sums, at `at`'s place.
+const TURNED: number[] = scratch(3);
+function rotate_to(x: number, y: number, z: number, q: Quat, atx: number, aty: number, atz: number): void {
+	const tx: number = 2 * (q.y * z - q.z * y);
+	const ty: number = 2 * (q.z * x - q.x * z);
+	const tz: number = 2 * (q.x * y - q.y * x);
+	TURNED[0] = atx + x + q.w * tx + (q.y * tz - q.z * ty);
+	TURNED[1] = aty + y + q.w * ty + (q.z * tx - q.x * tz);
+	TURNED[2] = atz + z + q.w * tz + (q.x * ty - q.y * tx);
+}
+
+// The point (x, y, z) turned by `q` and moved by `at`: Quat.rotate without
+// its records.
+function rotated(x: number, y: number, z: number, q: Quat, at: V3): V3 {
+	const tx: number = 2 * (q.y * z - q.z * y);
+	const ty: number = 2 * (q.z * x - q.x * z);
+	const tz: number = 2 * (q.x * y - q.y * x);
+	return vec3(
+		at.x + x + q.w * tx + (q.y * tz - q.z * ty),
+		at.y + y + q.w * ty + (q.z * tx - q.x * tz),
+		at.z + z + q.w * tz + (q.x * ty - q.y * tx));
+}
+
+// ── Painter's order ──
+
+// Whether polygon number `a` is painted before number `b`, by their keys:
+// lower layers first, within a layer the farther first, and of two the
+// same, the earlier.
+function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean {
+	if (layers[a] !== layers[b]) return layers[a] < layers[b];
+	if (depths[a] !== depths[b]) return depths[a] > depths[b];
+	return a < b;
+}
+
+// One pass of the merge sort: each pair of runs of `width` in `order`
+// merged into `spare`, in one walk of the n places (a run's bounds move on
+// as the walk reaches them), so it is linear in n, as the static check can
+// see. The same steps, in the same order, as a loop over the pairs with a
+// loop over each pair's places inside.
+function merge_pass(layers: i32[], depths: number[], order: i64[], spare: i64[], width: i64, n: i64): void cost linear(n) {
+	let lo: i64 = 0;
+	let mid: i64 = width < n ? width : n;
+	let hi: i64 = 2 * width < n ? 2 * width : n;
+	let i: i64 = lo;
+	let j: i64 = mid;
+	for (let k: i64 = 0; k < n; k++) {
+		if (k === hi) {
+			lo = hi;
+			mid = lo + width < n ? lo + width : n;
+			hi = lo + 2 * width < n ? lo + 2 * width : n;
+			i = lo;
+			j = mid;
+		}
+		if (j >= hi || (i < mid && painted_ahead(layers, depths, order[i], order[j]))) {
+			spare[k] = order[i];
+			i++;
+		} else {
+			spare[k] = order[j];
+			j++;
+		}
+	}
+}
+
+// A pass at the first width over n polygons' keys, every layer the same
+// and the depths falling, so each merge takes from both runs.
+size merge_pass(n) {
+	const layers = [];
+	const depths = [];
+	const order = [];
+	const spare = [];
+	for (let i = 0; i < n; i++) {
+		layers.push(2);
+		depths.push((i * 7919) % n);
+		order.push(i);
+		spare.push(0);
+	}
+	return [layers, depths, order, spare, 1, n];
+}
+
+// The JS scenes sort by a bottom-up merge sort, which is stable, so the
+// order is the stable order of `painted_ahead`. A merge reads `from[i]`, an
+// item read of an array of records, which is refused; so the merge sort is
+// of the polygons' numbers, by their keys (layer and depth, scalars, read
+// by index), and each polygon is then written at its place by index.
+// O(n log n), as the JS scenes' sort; it was a count of each polygon's place,
+// O(n^2), and over half of a frame's time in wasm.
+function painter_sort(polys: Polygon[]): Polygon[] cost linearithmic(polys.length) {
+	const layers: i32[] = [];
+	const depths: number[] = [];
+	const order: i64[] = [];
+	const spare: i64[] = [];
+	let n: i64 = 0;
+	for (const p of polys) {
+		layers.push(p.layer);
+		depths.push(p.depth);
+		order.push(n);
+		spare.push(n);
+		n++;
+	}
+	// Runs of `width`, merged pairwise from `order` into `spare` and copied
+	// back, the width doubling: log n passes of n steps each.
+	for (let width: i64 = 1; width < n; width = width * 2) {
+		merge_pass(layers, depths, order, spare, width, n);
+		for (let k: i64 = 0; k < n; k++) order[k] = spare[k];
+	}
+	// Each polygon's place: the inverse of `order`.
+	const place: i64[] = [];
+	for (let k: i64 = 0; k < n; k++) place.push(0);
+	for (let k: i64 = 0; k < n; k++) place[order[k]] = k;
+	const out: Polygon[] = [];
+	for (const p of polys) out.push(p);
+	let at: i64 = 0;
+	for (const p of polys) {
+		out[place[at]] = p;
+		at++;
+	}
+	return out;
+}
+
+// n polygons in two layers, their depths a stride through 0..n-1, so the
+// sort has work to do.
+size painter_sort(n) {
+	const polys = [];
+	for (let i = 0; i < n; i++) polys.push({ pts: [], r: 0, g: 0, b: 0, a: 1, add: 0, layer: i % 2, depth: (i * 7919) % n });
+	return [polys];
+}

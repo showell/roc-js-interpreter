@@ -1,0 +1,77 @@
+// kava/lib/rig.kava: draws, the pieces a scene's figures and props are
+// built from: a primitive set down at a place, size, turn and colour, and
+// the ways a figure moves them as one, faces somewhere, bends a limb and
+// joins its lists. It reads `LAYER_SCENE` (draw_piece), which each scene
+// declares after it: a function may read a name declared later.
+
+type Rgb = { r: number, g: number, b: number };
+type Draw = { shape: i32, pos: V3, scale: V3, rot: Quat, tint: Rgb, glow: Rgb, layer: i32 };
+
+// ── Colours ──
+
+function rgb(r: number, g: number, b: number): Rgb { return { r: r, g: g, b: b }; }
+const BLACK: Rgb = { r: 0, g: 0, b: 0 };
+
+// ── The primitives and draws set down ──
+
+// The primitives, each a unit shape about its middle: a cube of side 1, a
+// sphere of diameter 1, a cylinder and a cone of diameter 1 and height 1
+// along y (kava/lib/mesh.kava has their meshes); a scene may add its own
+// after them.
+const CUBE: i32 = 0;
+const SPHERE: i32 = 1;
+const CYLINDER: i32 = 2;
+const CONE: i32 = 3;
+
+function draw_piece(shape: i32, pos: V3, size: V3, rot: Quat, colour: Rgb): Draw {
+	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
+}
+function draw_block(pos: V3, size: V3, colour: Rgb): Draw { return draw_piece(CUBE, pos, size, quat_identity(), colour); }
+function draw_rod(shape: i32, a: V3, b: V3, width: number, colour: Rgb): Draw {
+	const span: V3 = vec3_sub(b, a);
+	const middle: V3 = vec3_scale(vec3_add(a, b), 0.5);
+	return draw_piece(shape, middle, vec3(width, vec3_length(span), width),
+		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
+}
+function draw_moved(draw: Draw, pos: V3, scale: V3, rot: Quat): Draw {
+	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
+}
+function draws_placed(root: V3, turn: Quat, draws: Draw[]): Draw[] {
+	const out: Draw[] = [];
+	for (const d of draws) {
+		out.push(draw_moved(d, vec3_add(root, quat_rotate(d.pos, turn)), d.scale, quat_mul(turn, d.rot)));
+	}
+	return out;
+}
+function facing_turn(facing: V3): Quat {
+	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
+}
+
+// Lists joined, as Roc's List.join.
+function join(lists: Draw[][]): Draw[] {
+	const out: Draw[] = [];
+	for (const list of lists) {
+		for (const d of list) out.push(d);
+	}
+	return out;
+}
+
+// ── The limbs' two-bone IK ──
+
+// A two-bone limb from `from` toward `to`: its joint, bent toward `pole`.
+function limb_bend(from: V3, to: V3, bone: number, pole: V3): { joint: V3, end: V3 } {
+	const span: V3 = vec3_sub(to, from);
+	const reach: number = Math.min(vec3_length(span), 1.98 * bone);
+	const along: V3 = vec3_normalize(span);
+	const pole_along: V3 = vec3_scale(along, vec3_dot(pole, along));
+	const out: V3 = vec3_normalize(vec3_sub(pole, pole_along));
+	const rise: number = Math.sqrt(bone * bone - 0.25 * reach * reach);
+	const middle: V3 = vec3_add(from, vec3_scale(along, 0.5 * reach));
+	return { joint: vec3_add(middle, vec3_scale(out, rise)), end: vec3_add(from, vec3_scale(along, reach)) };
+}
+
+// ── Sides ──
+
+// A figure's two sides, as a sign.
+const LEFT: number = 1;
+const RIGHT: number = -1;

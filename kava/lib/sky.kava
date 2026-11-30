@@ -1,0 +1,21 @@
+// kava/lib/sky.kava: the sky behind a scene, in bands from above the
+// screen's top to the horizon. It reads names each scene declares after it
+// (a function may read a name declared later): `sky_colour_at`, the
+// scene's own gradient, and `LAYER_SKY`.
+
+// The sky as 24 bands, from above the screen's top to just past the
+// horizon straight ahead, each band the scene's `sky_colour_at` of its
+// share of the way down.
+function emit_sky(cam: Cam, out: Polygon[]): void {
+	const ahead: V3 = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
+	const far: V3 = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
+	const horizon: number = cam.height / 2 - far.y * cam.focal / far.z;
+	const top: number = Math.min(-1, horizon - 700);
+	const count: number = 24;
+	for (let i: number = 0; i < count; i++) {
+		const y0: number = top + (horizon + 8 - top) * i / count;
+		const y1: number = top + (horizon + 8 - top) * (i + 1) / count;
+		const c: Rgb = sky_colour_at((i + 0.5) / count);
+		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: c.r, g: c.g, b: c.b, a: 1, add: 0, layer: LAYER_SKY, depth: -i });
+	}
+}

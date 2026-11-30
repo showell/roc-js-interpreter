@@ -1,0 +1,18 @@
+# canvas/corner/digest_wasm.program: the corner kick's digest compiled to
+# wasm, for canvas/corner/wasm_check.shale: the font without its string
+# functions, which wasm refuses.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+kava/lib/font.kava until // A string's UTF-16 code units
+kava/lib/vec.kava
+kava/lib/ease.kava
+kava/lib/hash.kava
+kava/lib/rig.kava
+kava/lib/mesh.kava
+kava/lib/view.kava
+kava/lib/sky.kava
+kava/lib/digest.kava
+canvas/corner/corner.kava
+canvas/corner/digest_main.kava
