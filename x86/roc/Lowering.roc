@@ -196,7 +196,7 @@ Lowering :: [].{
 		[Refused(Str)],
 	)
 	program_lowering_with = |compiled, { flip, proved }|
-		limited_lowering(compiled, { flip, limits: X86Limits, proved })
+		limited_lowering(compiled, { flip, limits: X86Limits, proved }).map_ok(finished_lowering)
 
 	## What the lowering proves of a program, whatever the target, or the
 	## analysis's refusal: the program lowered as `program_lowering` lowers
@@ -235,13 +235,39 @@ Lowering :: [].{
 		).map_ok(|lowered| lowered.analysis)
 }
 
+## A program lowered as `Lowering.ProgramLowered` holds it, but with its
+## code before the post-passes (`Unposted`): the post-passes run only for
+## the lowering whose code is wanted (`finished_lowering`), never for the
+## analysis, which reads none of the code (`program_analysis`).
+Tried : {
+	unposted : Unposted,
+	inlined : { sites : U64, instructions : U64 },
+	versioned : { loops : U64, instructions : U64 },
+	remarks : List(Remarks.Remark),
+	analysis : Facts.Analysis,
+}
+
+## A lowering tried, its code through the post-passes (`finished_code`).
+finished_lowering : Tried -> Lowering.ProgramLowered
+finished_lowering = |tried| {
+	finished = finished_code(tried.unposted)
+	{
+		statements: finished.statements,
+		inlined: tried.inlined,
+		versioned: tried.versioned,
+		posts: finished.posts,
+		remarks: tried.remarks,
+		analysis: tried.analysis,
+	}
+}
+
 ## A program lowered under `limits` (`program_lowering_with`'s rule).
 limited_lowering : Bytecode.Program,
 {
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
-} -> Try(Lowering.ProgramLowered, [Refused(Str)])
+} -> Try(Tried, [Refused(Str)])
 limited_lowering = |compiled, { flip, limits, proved }| {
 	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
 	# The walks counted first (CountedWalks), and the program as it was
@@ -262,10 +288,7 @@ limited_lowering = |compiled, { flip, limits, proved }| {
 
 ## A lowering's answer with an `Uncountable` (of a lowering whose walks were
 ## not counted, so it holds none) a refusal.
-as_refused : Try(
-	Lowering.ProgramLowered,
-	[Refused(Str), Uncountable],
-) -> Try(Lowering.ProgramLowered, [Refused(Str)])
+as_refused : Try(Tried, [Refused(Str), Uncountable]) -> Try(Tried, [Refused(Str)])
 as_refused = |answer|
 	match answer {
 		Ok(lowered) => Ok(lowered)
@@ -292,7 +315,7 @@ inlined_lowering : Bytecode.Program,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
 	recount : Bool,
-} -> Try(Lowering.ProgramLowered, [Refused(Str), Uncountable])
+} -> Try(Tried, [Refused(Str), Uncountable])
 inlined_lowering = |threaded, { flip, limits, proved, recount }| {
 	inlining = Inlining.inlined_program(threaded)
 	if inlining.sites > 0 {
@@ -372,7 +395,7 @@ versions_tried : Bytecode.Program,
 	flip : Bool,
 	limits : LoweringBasics.Limits,
 	proved : LoweringBasics.Proved,
-} -> Lowering.ProgramLowered
+} -> Tried
 versions_tried = |
 	program,
 	{
@@ -384,18 +407,14 @@ versions_tried = |
 		proved,
 	},
 | {
-	# The program's code as it was, through its post-passes only when it is
-	# the answer: a versioned lowering that lowers replaces it.
+	# The program's code as it was, when it is the answer: a versioned
+	# lowering that lowers replaces it.
 	unversioned = |{}| {
-		finished = finished_code(lowered.unposted)
-		{
-			statements: finished.statements,
-			inlined,
-			versioned: { loops: 0, instructions: 0 },
-			posts: finished.posts,
-			remarks: lowered.remarks.concat(inlining_remarks),
-			analysis: lowered.analysis,
-		}
+		unposted: lowered.unposted,
+		inlined,
+		versioned: { loops: 0, instructions: 0 },
+		remarks: lowered.remarks.concat(inlining_remarks),
+		analysis: lowered.analysis,
 	}
 	makers = match KnownFunctions.makers_of(program) {
 		Ok(found) => found
@@ -429,15 +448,11 @@ versions_tried = |
 		},
 	) {
 		Ok(again) => {
-			finished = finished_code(again.unposted)
-			{
-				statements: finished.statements,
-				inlined,
-				versioned: { loops: versioning.loops, instructions: versioning.instructions },
-				posts: finished.posts,
-				remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
-				analysis: again.analysis,
-			}
+			unposted: again.unposted,
+			inlined,
+			versioned: { loops: versioning.loops, instructions: versioning.instructions },
+			remarks: again.remarks.concat(placed_remarks(inlining_remarks, versioning)),
+			analysis: again.analysis,
 		}
 		Err(_) => unversioned({})
 	}
