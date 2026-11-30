@@ -55,6 +55,20 @@ const BUILTINS = [
   ["function frame(t) { ... }", "if the program declares it, called 30 times a second, t in seconds"],
 ];
 
+// What KavaScript adds to the JavaScript below, for a reader of the sample;
+// kava/LANGUAGE.md has it whole.
+const KAVASCRIPT = [
+  ["// KavaScript", "a program whose first line starts so is checked by kava before it runs; any other program runs as plain JavaScript"],
+  ["i32, i64, number, string, boolean", "the scalar types; i32 and i64 are whole numbers that trap on overflow, an exact widening happens by itself, and any other conversion is written by name: toI32, toI64, toNumber"],
+  ["string[], { x: i64, y: i64 }, Map<string, i64>, Set<i64>", "arrays, records, Maps and Sets of a type; a Map's keys and a Set's items are strings or integers"],
+  ["function f(xs: string[], n: i64): i64, let count: i64 = 0", "a type goes after a parameter, after the parameters for the result (void when there is none), and after a let's or a const's name; each value that reaches a typed place is proved to fit"],
+  ["requires 1 <= width, ensures result >= 0", "contracts after the result type, integer comparisons joined by && and ||; a requires is proved at every call and an ensures at every return, so nothing is checked as it runs"],
+  ["cost constant, logarithmic(e), linear(e), linearithmic(e), quadratic(e)", "a cost claim in the size e, and an exact one: kava refuses a body that costs more, and a claim looser than the cheapest class that holds"],
+  ["size f(n) { ... return [args]; }", "builds f's arguments at size n, to measure its claim by; every cost claim needs one"],
+  ["own let, f(own a), lent, inout", "ownership: a value handed over with own is spent, and a later use is refused; lent and inout lend a value to a call, to read or to change in place"],
+  ["what runs", "once kava has proved all of this it strips the additions, keeping each line where it was, and the VM runs the JavaScript left; a refusal is kava's own line, naming the fix"],
+];
+
 // What of JavaScript the interpreter runs; js/README.md, "The subset", has
 // it whole.
 const LANGUAGE = [
@@ -148,13 +162,15 @@ export function buildPage(runner, env = window) {
   const wrap = element("div", { className: "wrap" }, [
     element("div", { className: "top" }, [
       element("h1", { textContent: "JavaScript, in Roc" }),
-      element("p", { className: "sub", textContent: "A subset of JavaScript run by a bytecode VM written in Roc. Its console.log prints what node prints; the canvas builtins below are this page's own, named after p5.js's but not p5.js." }),
+      element("p", { className: "sub", textContent: "A subset of JavaScript, and KavaScript, its typed dialect, run by a bytecode VM written in Roc. Its console.log prints what node prints; the canvas builtins below are this page's own, named after p5.js's but not p5.js." }),
       element("div", { className: "bar" }, [picker, runButton, stopButton, pauseButton, memoryLink, status]),
       element("div", { className: "cols" }, [
         element("div", { className: "col" }, [element("label", { textContent: "Program" }), editor]),
         element("div", { className: "col" }, [waiting, canvasLabel, canvas, output]),
       ]),
     ]),
+    element("h2", { textContent: "The KavaScript it checks" }),
+    element("dl", {}, KAVASCRIPT.flatMap(([what, more]) => [element("dt", { textContent: what }), element("dd", { textContent: more })])),
     element("h2", { textContent: "The JavaScript it runs" }),
     element("dl", {}, LANGUAGE.flatMap(([what, more]) => [element("dt", { textContent: what }), element("dd", { textContent: more })])),
     element("h2", { textContent: "The canvas builtins" }),
