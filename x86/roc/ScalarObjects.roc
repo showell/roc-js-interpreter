@@ -269,10 +269,9 @@ code_replaced = |code, kept| {
 											)
 									}
 								Err(_) =>
-									if is_load(instruction) and replaced_flows.any(|flow| flow.from == at and flow.source == Slot(load_slot(instruction))) {
-										[]
-									} else {
-										[instruction]
+									match instruction {
+										LoadLocal(loaded) if replaced_flows.any(|flow| flow.from == at and flow.source == Slot(loaded)) => []
+										_ => [instruction]
 									}
 							}
 					}
@@ -299,30 +298,6 @@ code_replaced = |code, kept| {
 	}
 	{ code: { ..code, ops: $out, frame_size }, starts }
 }
-
-## Whether the instruction is a `LoadLocal`.
-is_load : Bytecode.Op -> Bool
-is_load = |instruction|
-	match instruction {
-		LoadLocal(_) => True
-		_ => False
-	}
-
-## Whether the instruction is a `SetLocal`.
-is_set : Bytecode.Op -> Bool
-is_set = |instruction|
-	match instruction {
-		SetLocal(_) => True
-		_ => False
-	}
-
-## The slot a `LoadLocal` loads.
-load_slot : Bytecode.Op -> U64
-load_slot = |instruction|
-	match instruction {
-		LoadLocal(slot) => slot
-		_ => crash "ScalarObjects.load_slot: a load"
-	}
 
 ## The keys of a replaced slot, from `slot_keys`.
 keys_of : List((U64, List(Str))), U64 -> List(Str)
@@ -429,7 +404,13 @@ is_replaced = |{ slot, slots, keys, sites, flows, ops, landings, jumps }| {
 	first = places.first().map_ok(|(_, at)| at) ?? 0
 	last = places.last().map_ok(|(_, at)| at) ?? 0
 	straight = !lands_within(landings, first + 1, last + 1) and !jumps.any(|at| at >= first and at <= last)
-	sets = places.keep_if(|(instruction, _)| is_set(instruction)).map(|(_, at)| at)
+	sets = places.keep_if(
+		|(instruction, _)|
+			match instruction {
+				SetLocal(_) => True
+				_ => False
+			},
+	).map(|(_, at)| at)
 	starts_with_set = sets.first().map_ok(|at| at == first) ?? False
 	each_known = places.all(
 		|(instruction, at)|
