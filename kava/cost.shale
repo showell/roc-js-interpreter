@@ -11,7 +11,7 @@
 -- `before=` names files (comma-separated) put in front of the program, as a
 -- scene's own checks put KavaScript's math until kava has modules. kava
 -- counts lines across the whole, so each line a report names is said by
--- the file it is in and its line there: `painter_sort (scene.kava, line
+-- the file it is in and its line there: `painter_sort (view.kava, line
 -- 412)`, and `line 7` alone in the program's own file.
 --
 -- `kava counted` writes the program with a counter of its work
@@ -100,7 +100,7 @@ const board = {held = 0, failed = 0}
 const pieces = {list = {}, program = ""}
 
 -- A line of the whole program said where it really is: `line N` in the
--- program's own file, `scene.kava, line N` in a file put in front of it.
+-- program's own file, `view.kava, line N` in a file put in front of it.
 function where(line)
   for p in pieces.list do
     if line >= p.first and line <= p.last then
@@ -112,7 +112,7 @@ function where(line)
   return "line " .. line
 end
 
--- A head's place, `(scene.kava, line 412)`, by the file the line is in.
+-- A head's place, `(view.kava, line 412)`, by the file the line is in.
 function head_place(line)
   for p in pieces.list do
     if line >= p.first and line <= p.last then return "(" .. p.name .. ", line " .. (line - p.first + 1) .. ")" end

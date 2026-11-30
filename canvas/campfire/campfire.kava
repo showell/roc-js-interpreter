@@ -1,16 +1,16 @@
 // The robot campfire's pure core (campfire.js), ported to typed
-// KavaScript by following kava's refusals. `main` at the end computes
-// `frame(t, 960, 600)` for a few t and prints a digest of each (the polygon
+// KavaScript by following kava's refusals. digest_main.kava's `main`, put
+// after it by the checks, computes `frame(t, 960, 600)` for a few t and prints a digest of each (the polygon
 // count and checksums of the coordinates, the colours and the order), and
 // canvas/campfire/kava_check.shale holds that, in checked and strip modes,
 // to what canvas/campfire/digest.mjs prints running campfire.js under node.
 // Its sin, cos, tan, atan2, exp and pow are kava/lib/math.kava's (math_sin
 // and the rest), whose text the check puts in front of this file's until
 // kava has modules; campfire.js runs the same functions from math.js. The
-// primitives it shares with the corner kick (vectors, draws, easing,
-// meshes, the clip, the painter's sort, the sky's bands and the digest's
-// line) are kava/lib/scene.kava's, put
-// after the math; this file keeps what is its own.
+// primitives it shares with the corner kick are the scene libraries in
+// kava/lib/ (vec, ease, hash, rig, mesh, view and sky), put after the math;
+// each program's manifest (digest.program, page.program) lists its files
+// in order. This file keeps what is its own.
 //
 // Where the types made it differ from campfire.js (the friction log is
 // canvas/campfire/FRICTION.md):

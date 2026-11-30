@@ -119,7 +119,7 @@ gives.
 core typed in KavaScript, everything inside the canvas: `shale
 canvas/corner/kava_check.shale` holds `corner.js` to the subset and
 `corner.kava`, in kava's checked and strip modes behind
-kava/lib/math.kava, kava/lib/font.kava and kava/lib/scene.kava, to `digest.mjs`'s digest of `corner.js`'s frames. The
+the math, font and scene libraries (`digest.program` lists them), to `digest.mjs`'s digest of `corner.js`'s frames. The
 header of `corner.kava` lists where the types made it differ.
 
 `corner.js` is the pure core, built the way the campfire's is. It has no
@@ -143,30 +143,35 @@ argument hold, so the checks hand it to kava and js-to-wasm in pieces (the
 prelude's `program_argv`).
 
 **Shared code.** In the KavaScript, the primitives the campfire also draws
-with are one file, `kava/lib/scene.kava`, which every check and page puts
-after the math and the font and in front of `corner.kava`, and which the
-"Read the KavaScript" view shows as a file of its own: the type aliases,
-Vec3 and Quat, `rgb`, the four primitives, the draw builders, the easing
-curves, `join`, `eased_window`, `limb_bend`'s two-bone IK, the seeded
-hash, `camera_view`, `tone`, the mesh builders and the four primitives'
-meshes, the clip, `emit_polygon`, `rotated`, `newell_normal`, the
-painter's sort, `emit_sky`'s bands and `print_digest`, the line the checks
-hold. Each scene keeps what differs: `shade` and `Light` (here a
+with are libraries in `kava/lib/`, one a concern, which the "Read the
+KavaScript" view shows as files of their own: `vec.kava` (Vec3 and Quat),
+`ease.kava` (the easing curves and `eased_window`), `hash.kava` (the
+seeded hash), `rig.kava` (`rgb`, the draw builders, `join` and
+`limb_bend`'s two-bone IK), `mesh.kava` (the mesh builders and the four
+primitives' meshes), `view.kava` (`camera_view`, `tone`, the clip,
+`emit_polygon`, `rotate_to` and the painter's sort) and `sky.kava`
+(`emit_sky`'s bands). `digest.kava`'s `print_digest`, the line the checks
+hold, is in the digest programs alone. Each program's files, in order, are
+its manifest: `digest.program` (the checks under node),
+`digest_wasm.program` (`wasm_check.shale`) and `page.program` (`kava.html`'s
+module); every script that puts one together reads it (the prelude's
+`program_pieces`). Each scene keeps what differs: `shade` and `Light` (here a
 sunny afternoon rather than the campfire's dusk and firelight), `mesh_of`
 with its own meshes (here a six-sided limb and a rounder head), `emit_draw`,
 the sky's keys and `sky_colour_at`, `EXPOSURE`, `NEAR` and the `LAYER_` numbers. A library function
 may read a name the scene declares after it (`draw_piece` reads
 `LAYER_SCENE`, `tone` reads `EXPOSURE`), since it runs only once the whole
 program has loaded; a top-level constant that runs one as it loads may
-not, so `NO_NUDGE`, which the mesh builders read as the meshes load, is
-the library's.
+not, so the libraries go in the order their loads read them: `NO_NUDGE`,
+which the mesh builders read as the meshes load, is `vec.kava`'s, and
+`mesh.kava` comes after it.
 
 `corner.js` still holds its own copies of these, in the JS subset (`let`
 and `const`, no `new Array(n)`, `imul` written out, KavaScript's math),
 with faces as flat `[x, y, z, ...]` lists where the kava has lists of
-points, and so does `campfire.js`. The last step planned is a `scene.js`,
-kava's strip of `scene.kava`, replacing those copies as `math.js` does
-the math's.
+points, and so does `campfire.js`. The last step planned is kava's strip
+of the scene libraries, replacing those copies as `math.js` does the
+math's.
 
 **The players.** The rig is WorkRobot's: a pelvis, a torso that stoops and
 rolls, a head that turns and tips, and limbs solved by `limb_bend`'s
