@@ -173,7 +173,8 @@ KavaOwnership :: [].{
 		moves : List(KavaOwnership.Place),
 		appends : List(KavaOwnership.Append),
 		captured : List(KavaOwnership.Variable),
-		callees : List(KavaOwnership.Callee),
+		# By the variable that names each, so a call finds its callee at once.
+		callees : Dict(KavaOwnership.Variable, KavaOwnership.Callee),
 		matched : List(KavaOwnership.Place),
 		# Each variable spent anywhere, as it was then, for a `catch`.
 		spent : List(KavaOwnership.Tracked),
@@ -352,7 +353,7 @@ KavaOwnership :: [].{
 				moves: [],
 				appends: [],
 				captured: [],
-				callees: [],
+				callees: Dict.empty(),
 				matched: [],
 				spent: [],
 				takes: [],
@@ -757,12 +758,16 @@ KavaOwnership :: [].{
 		flow : KavaOwnership.Flow,
 	} -> Try(KavaOwnership.Out, Lexer.Fault)
 	statements = |{ codes, flow }| {
+		# The walk is read before the statements are, so nothing keeps the
+		# flow given alive while its gathered lists grow (QUADRATIC.md,
+		# entry 11).
+		outer_walk = flow.walk
 		var $flow = KavaOwnership.with_hoisted({ codes, flow })?
 		var $jumps = []
 		for each in codes {
 			out = KavaOwnership.statement({ code: each, flow: $flow })?
 			$jumps = List.concat($jumps, out.jumps)
-			match KavaOwnership.next_flow(out, flow.walk) {
+			match KavaOwnership.next_flow(out, outer_walk) {
 				Reached(next) => {
 					$flow = next
 				}
@@ -890,9 +895,10 @@ KavaOwnership :: [].{
 					name: known.name,
 					holds: holds,
 				}
-				others = gathered.callees.drop_if(|other| other.variable == variable)
-				callees = others.append(callee)
-				{ ..flow, gathered: { ..gathered, callees: callees } }
+				{
+					..flow,
+					gathered: { ..gathered, callees: gathered.callees.insert(variable, callee) },
+				}
 			}
 			Err(Unplaced) => flow
 		}
@@ -1554,16 +1560,29 @@ KavaOwnership :: [].{
 		lent_items : KavaOwnership.Items,
 	} -> Try(KavaOwnership.Flow, Lexer.Fault)
 	function_made = |{ code, flow, lent_items: visited }| {
+		# What the function's end puts back is read before its body is
+		# walked, and the flow given is not read after, so nothing keeps it
+		# alive while the body's gathered lists grow (QUADRATIC.md, entry 11).
+		outer_path = flow.path
+		outer_walk = flow.walk
+		is_here = |fact| KavaOwnership.is_place(code.at, { line: fact.line, column: fact.column })
+		matched_fact = outer_walk.facts.parameters.find_first(is_here)
 		entered = KavaOwnership.scope_entered(flow)
 		serial = entered.serial
-		is_here = |fact| KavaOwnership.is_place(code.at, { line: fact.line, column: fact.column })
-		(holds, shapes, matched) = match flow.walk.facts.parameters.find_first(is_here) {
+		entered_walk = entered.flow.walk
+		gathered = entered.flow.gathered
+		outer_captured = gathered.captured
+		before_matched = gathered.matched
+		# The gathered record lets go of its `matched` before it grows, so
+		# the list has one owner and grows in place.
+		emptied = { ..gathered, captured: [], matched: [] }
+		(holds, shapes, matched) = match matched_fact {
 			Ok(fact) => (
 				fact.holds,
 				fact.shapes,
-				entered.flow.gathered.matched.append({ line: fact.line, column: fact.column }),
+				before_matched.append({ line: fact.line, column: fact.column }),
 			)
-			Err(NotFound) => ([], [], entered.flow.gathered.matched)
+			Err(NotFound) => ([], [], before_matched)
 		}
 		tracking = {
 			definition: code,
@@ -1572,12 +1591,11 @@ KavaOwnership :: [].{
 			serial,
 			lent_items: visited,
 		}
-		path = KavaOwnership.parameters_tracked(tracking, flow.path)
-		outer_captured = entered.flow.gathered.captured
+		path = KavaOwnership.parameters_tracked(tracking, outer_path)
 		inside = {
 			path: path,
-			gathered: { ..entered.flow.gathered, captured: [], matched: matched },
-			walk: { ..entered.flow.walk, function: serial },
+			gathered: { ..emptied, matched: matched },
+			walk: { ..entered_walk, function: serial },
 		}
 		bound = match code.binding {
 			Plain => inside
@@ -1595,14 +1613,14 @@ KavaOwnership :: [].{
 		}
 		out = KavaOwnership.statements({ codes: code.statements, flow: bound })?
 		var $after = {
-			path: flow.path,
+			path: outer_path,
 			gathered: out.gathered,
-			walk: flow.walk,
+			walk: outer_walk,
 		}
 		var $still = outer_captured
 		for variable in out.gathered.captured {
-			match KavaOwnership.tracked_of(flow.path, variable) {
-				Ok(tracked) if tracked.owner == flow.walk.function => {
+			match KavaOwnership.tracked_of(outer_path, variable) {
+				Ok(tracked) if tracked.owner == outer_walk.function => {
 					match KavaOwnership.spent_why(tracked.name, tracked.status) {
 						Ok({}) => {}
 						Err(why) => {
@@ -2384,7 +2402,7 @@ KavaOwnership :: [].{
 		Name(_, slot, _) =>
 			match KavaOwnership.variable_of(flow.walk, slot) {
 				Ok(variable) =>
-					match flow.gathered.callees.find_first(|known| known.variable == variable) {
+					match flow.gathered.callees.get(variable) {
 						Ok(found) =>
 							match found.holds.get(number) {
 								Ok(held) => Ok({
@@ -2394,7 +2412,7 @@ KavaOwnership :: [].{
 								})
 								Err(OutOfBounds) => Err(Unknown)
 							}
-						Err(NotFound) => Err(Unknown)
+						Err(KeyNotFound) => Err(Unknown)
 					}
 				Err(Unplaced) => Err(Unknown)
 			}

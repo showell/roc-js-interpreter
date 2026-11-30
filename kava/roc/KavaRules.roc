@@ -197,11 +197,15 @@ KavaRules :: [].{
 					match top_names.get(stretch.first) {
 						Ok(name) => {
 							if met.role == Bound {
-								names = ($bound.get(name) ?? Set.empty()).insert(met.name)
-								$bound = $bound.insert(name, names)
+								$bound = KavaRules.inserted_at($bound, { name, binding: met.name })
 							} else if met.role == Read or met.role == Shorthand {
-								read = ($reads.get(name) ?? []).append(met.name)
-								$reads = $reads.insert(name, read)
+								# The list is taken out of the Dict before it grows, so it
+								# has one owner and grows in place: grown while the Dict
+								# still held it, it was copied at every read, quadratic in
+								# a function's reads (QUADRATIC.md, entry 11).
+								held = $reads.get(name) ?? []
+								$reads = $reads.insert(name, [])
+								$reads = $reads.insert(name, held.append(met.name))
 							}
 						}
 						Err(KeyNotFound) => {}
@@ -221,8 +225,7 @@ KavaRules :: [].{
 					if met.role == Bound and is_head {
 						$naming = met.name
 					} else if met.role == Bound and $naming != "" {
-						names = ($bound.get($naming) ?? Set.empty()).insert(met.name)
-						$bound = $bound.insert($naming, names)
+						$bound = KavaRules.inserted_at($bound, { name: $naming, binding: met.name })
 					}
 					if met.role == Bound and constant_tokens.contains(met.index) {
 						$constants = $constants.insert(met.name, met)
@@ -295,6 +298,17 @@ KavaRules :: [].{
 			}
 		}
 		Ok({})
+	}
+
+	## `bound` with `binding` in the Set at `name`. The Set is taken out of
+	## the Dict before it grows, so it has one owner and grows in place: grown
+	## while the Dict still held it, it was copied at every binding, quadratic
+	## in a function's bindings (QUADRATIC.md, entry 11).
+	inserted_at : Dict(Str, Set(Str)), { name : Str, binding : Str } -> Dict(Str, Set(Str))
+	inserted_at = |bound, { name, binding }| {
+		held = bound.get(name) ?? Set.empty()
+		let_go = bound.insert(name, Set.empty())
+		let_go.insert(name, held.insert(binding))
 	}
 
 	## The `const`s a function reads, directly or through the functions it
