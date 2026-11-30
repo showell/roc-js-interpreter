@@ -120,9 +120,24 @@ Runtime :: [].{
 	new_numbers_array : Str
 	new_numbers_array = "runtime_new_numbers_array"
 
-	## The routine that makes an empty object, in `rax`.
+	## The routine that makes an empty object, in `rax`. It changes `rax`,
+	## `rcx`, `rdx` and `rdi` alone: its allocation changes `rax` and `rdi`
+	## (`Heap.allocate_known_written_items`), and a collection inside it keeps
+	## every register, reading each as a root.
 	new_object : Str
 	new_object = "runtime_new_object"
+
+	## Whether a call of the routine at `label` keeps `r9`, `r10`, `r11` and
+	## `rbx`, the registers Registers.roc keeps a function's places in, so a
+	## place held in one needs no store before the call and no load after.
+	keeps_spare_registers : Str -> Bool
+	keeps_spare_registers = |label| label == Runtime.new_object
+
+	## A new object keeps the spare registers; a new array's routine isn't said to.
+	expect {
+		kept = Runtime.keeps_spare_registers(Runtime.new_object)
+		kept and !Runtime.keeps_spare_registers(Runtime.new_array)
+	}
 
 	## The routine that sets the property named by the string at `rsi` of
 	## the object `rdi` to `rdx`.

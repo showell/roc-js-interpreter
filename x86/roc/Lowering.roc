@@ -114,6 +114,7 @@ import js.ValueRules
 import Assembly
 import Boxing
 import BuiltinLowering
+import ColdPaths
 import Emit
 import FrameValues
 import KnownFunctions
@@ -2487,7 +2488,8 @@ code_walk = |
 ## whose handlers read the frame where no jump shows it. Run once, on the
 ## lowering that is the program's answer (`finished_code`), so the passes before
 ## it, and a lowering a versioned one replaces, pay nothing for it.
-## A jump to one of the runtime's stops reads none of the frame.
+## A jump to one of the runtime's stops reads none of the frame. Each
+## function's slow ways then move after its end (ColdPaths).
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
@@ -2498,13 +2500,14 @@ functions_trimmed = |{ functions, trying }| {
 	functions.join_map(
 		|{ index, statements }|
 			if trying {
-				statements
+				ColdPaths.slow_ways_last(statements)
 			} else {
 				# Only the function's own places' labels are named by its own
 				# statements alone; its entries are named from outside it.
 				own = "${LoweringBasics.code_label(index)}_"
 				outside = |label| !is_place_label(label, own)
-				FrameValues.trim_frame_statements({ statements, outside, stops })
+				trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
+				ColdPaths.slow_ways_last(trimmed)
 			},
 	)
 }

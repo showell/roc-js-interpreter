@@ -1097,8 +1097,11 @@ LoweringBasics :: [].{
 		LoweringBasics.unless_number_items({ kind, place, label: Runtime.not_a_number_stop })
 
 	## The statements that jump to `label` unless the value at `place` is a
-	## number, for a kind that may not be one; none for a number. They change
-	## `rax` and `rcx`.
+	## number, for a kind that may not be one; none for a number: the value
+	## compared, unsigned, with the least tag's bits, as
+	## `OperatorLowering.numbers_tested_items` tests two, 4 instructions where
+	## the tag shifted down and compared took 5. They change `rax` (the value)
+	## and `rcx` (the least tag's bits).
 	unless_number_items : {
 		kind : LoweringBasics.Kind,
 		place : X86.Mem,
@@ -1108,10 +1111,9 @@ LoweringBasics :: [].{
 		match kind {
 			Number => []
 			_ => [
+				Emit.imm(Rcx, Boxing.tag_bits(Boxing.first_tag)),
 				Emit.load(Rax, place),
-				Emit.mov(Rcx, Rax),
-				Emit.shr(Rcx, Boxing.tag_shift),
-				Emit.cmp_imm(Rcx, Boxing.first_tag),
+				Emit.cmp(Rax, Rcx),
 				Emit.jcc(Ae, label),
 			]
 		}
