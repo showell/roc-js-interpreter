@@ -253,18 +253,20 @@ page lists them:
 first line starts with `// KavaScript` is checked by kava inside the wasm
 (`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
 JavaScript the interpreter runs; a refusal shows kava's own line.
-`page_check.mjs` holds its output, and plants the three one-line edits its
-comments name, a broken contract, a quadratic loop and a looser claim than
-kava proves, to see each refused.
+Each edit a reader may try is marked on the line it changes by a
+`// CHANGE:` comment just above it, saying what to change it to and why kava
+refuses; the samples name no line numbers. `page_check.mjs` holds its
+output, and plants the three edits its markers name, a broken contract, a
+quadratic loop and a looser claim than kava proves, to see each refused.
 Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
 
 **The second sample, "KavaScript: own, lent and inout,"** is
 `js/web/ownership.kava`, checked and stripped the same way: a shopping cart
 owned by the program, lent to change (`inout`) and to read (`lent`), then
 handed over (`own`) for its receipt. `page_check.mjs` holds its output, and
-plants the three one-line edits its comments name, a read after the
-handover, a loan to read where the callee changes the cart and a handover
-the call doesn't say, to see each refused.
+plants the three edits its `// CHANGE:` markers name, a push to a cart lent
+to read, a handover the call doesn't say and a read after the handover, to
+see each refused.
 
 **The third, "all features,"** is the corpus program
 `js/tests/54-big-daddy.js`, which js/build.shale writes into the page's list,

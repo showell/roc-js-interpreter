@@ -30,9 +30,9 @@
 //   edit, only the line saying the program hasn't run; on Run, the canvas
 //   (or a console sample's console); after Stop, the drawing still in view;
 // - runs each KavaScript sample (its first line `// KavaScript`), which kava
-//   checks and strips in the wasm, to what it must print, then plants one
-//   line of each refusal its comment invites and holds the page to kava's
-//   own line for it;
+//   checks and strips in the wasm, to what it must print, then plants the
+//   edit each of its `// CHANGE:` markers invites, on the line below the
+//   marker, and holds the page to kava's own line for it;
 // - holds the memory view to its flow: the "memory" link opens it, saying
 //   before any run that none has run; Escape, its Close button and a click
 //   outside it close it, a click inside doesn't; every sample's run records
@@ -314,41 +314,55 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
 }
 
 // The KavaScript samples, first and second on the page: kava accepts each and
-// the VM runs what kava strips; each one-line change its comment invites is
-// refused by kava, before any of it runs, the page showing kava's own line.
-// Each plant names its line from the line's start, since the comment quotes
-// the same text.
+// the VM runs what kava strips; each one-line change a `// CHANGE:` marker
+// invites is refused by kava, before any of it runs, the page showing kava's
+// own line. A plant names its line by its code, from the line's start, and
+// that line must sit under a comment holding a `// CHANGE:` marker, so a
+// plant and its marker never drift apart; each sample's markers and plants
+// are as many.
 const KAVA_SAMPLES = [
   {
     title: "KavaScript: types, a contract and a cost claim",
     prints: "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n",
     plants: [
       ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
-      ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 18 runs n times and `words.includes` at line 19"],
-      ["cost linear(words.length) {", "cost quadratic(words.length) {", "kava: cost: `rows` claims quadratic(words.length), but kava proves it runs in linear(words.length)"],
+      ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 15 runs n times and `words.includes` at line 18"],
+      ["\n  cost linear(words.length) {", "\n  cost quadratic(words.length) {", "kava: cost: `rows` claims quadratic(words.length), but kava proves it runs in linear(words.length)"],
     ],
   },
   {
     title: "KavaScript: own, lent and inout",
     prints: "apples: 2\nthe cart holds 3 items\nreceipt: apples bread apples \n",
     plants: [
-      ["\nconsole.log(\"receipt:\", receipt);", "\nconsole.log(\"receipt:\", receipt, cart.length);", "kava: `cart` is spent: it was handed over at line 42 (line 43, column 34)"],
-      ["\nadd(inout cart, \"apples\");", "\nadd(lent cart, \"apples\");", "kava: `add` lends its parameter `cart` for change: write `inout cart` (line 37, column 10)"],
-      ["\nconst receipt: string = checkout(own cart);", "\nconst receipt: string = checkout(cart);", "kava: `checkout` takes its parameter `cart`: hand `cart` over (`own cart`) (line 42, column 34)"],
+      ["\n  for (const c of cart) if (c === item) n++;", "\n  for (const c of cart) if (c === item) cart.push(item);", "kava: `cart` is lent, and `push` would change it: lend it for change instead (`inout cart`) (line 20, column 41)"],
+      ["\nconst receipt: string = checkout(own cart);", "\nconst receipt: string = checkout(cart);", "kava: `checkout` takes its parameter `cart`: hand `cart` over (`own cart`) (line 39, column 34)"],
+      ["\nconsole.log(\"receipt:\", receipt);", "\nconsole.log(\"receipt:\", receipt, cart.length);", "kava: `cart` is spent: it was handed over at line 39 (line 42, column 34)"],
     ],
   },
 ];
+// Whether the line `from` starts sits under a run of comment lines, one of
+// them a `// CHANGE:` marker.
+function underChangeMarker(source, from) {
+  const above = source.slice(0, source.indexOf(from)).split("\n");
+  for (let i = above.length - 1; i >= 0 && above[i].trim().startsWith("//"); i--) {
+    if (above[i].trim().startsWith("// CHANGE:")) return true;
+  }
+  return false;
+}
 let kavaChecks = 0;
 let kavaPlants = 0;
 for (const [k, sample] of KAVA_SAMPLES.entries()) {
   const index = SAMPLES.findIndex((s) => s.title === sample.title);
   if (index !== k || !SAMPLES[index].source.startsWith("// KavaScript")) { fail(`the page offers no sample “${sample.title}” at ${k + 1}, starting \`// KavaScript\``); continue; }
+  const markers = SAMPLES[index].source.split("\n").filter((l) => l.trim().startsWith("// CHANGE:")).length;
+  if (markers !== sample.plants.length) fail(`“${sample.title}” has ${markers} \`// CHANGE:\` markers and ${sample.plants.length} plants`);
   const r = await runSample(index);
   if (r.said !== "ran to its end" || r.printed !== sample.prints) fail(`“${sample.title}”: the status says \`${r.said}\`, and it printed \`${r.printed}\``);
   else kavaChecks++;
   for (const [from, to, must] of sample.plants) {
     kavaPlants++;
     if (!SAMPLES[index].source.includes(from)) { fail(`“${sample.title}” has no line \`${from.trim()}\``); continue; }
+    if (!underChangeMarker(SAMPLES[index].source, from)) { fail(`“${sample.title}”: no \`// CHANGE:\` marker sits over \`${from.trim()}\``); continue; }
     page.editor.value = SAMPLES[index].source.replace(from, to);
     page.editor.fire("input");
     await page.runNow();

@@ -5,14 +5,7 @@
 // after it was handed over and that no loan is misused, then strips the words
 // out, and the interpreter runs the plain JavaScript that is left.
 //
-// Change one line to see kava refuse the program:
-// - line 43, `console.log("receipt:", receipt);`, to
-//   `console.log("receipt:", receipt, cart.length);`: `checkout` took the
-//   cart at line 42, so it is spent here and no longer ours to read;
-// - line 37, `add(inout cart, "apples");`, to `add(lent cart, "apples");`:
-//   `add` changes the cart, so a loan to read isn't enough;
-// - line 42, `checkout(own cart)`, to `checkout(cart)`: a handover is said
-//   at the call, so the reader sees the cart go.
+// Scan down to the CHANGE markers: each names a one-line edit kava refuses.
 
 // Puts an item in the cart, which it borrows to change.
 function add(inout cart: string[], item: string): void {
@@ -22,6 +15,8 @@ function add(inout cart: string[], item: string): void {
 // How many times the item is in the cart, which it borrows to read.
 function count(lent cart: string[], item: string): i64 {
   let n: i64 = 0;
+  // CHANGE: `n++` to `cart.push(item)`, and kava refuses: `cart` is lent
+  // to read here, and a push would change it.
   for (const c of cart) if (c === item) n++;
   return n;
 }
@@ -39,5 +34,9 @@ add(inout cart, "bread");
 add(inout cart, "apples");
 console.log("apples:", count(lent cart, "apples"));
 console.log("the cart holds", cart.length, "items");
+// CHANGE: drop `own`, and kava refuses: a handover is said at the call,
+// so the reader sees the cart go.
 const receipt: string = checkout(own cart);
+// CHANGE: add `, cart.length` after `receipt`, and kava refuses: `checkout`
+// took the cart, so it is spent here and no longer ours to read.
 console.log("receipt:", receipt);

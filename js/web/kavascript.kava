@@ -3,19 +3,18 @@
 // proves each one before the program runs, then strips them out, and the
 // interpreter runs the plain JavaScript that is left.
 //
-// Change one line to see kava refuse the program:
-// - line 30, `if (width >= 1) {`, to `if (width >= 0) {`: `rows` requires
-//   a width of 1 or more (a width of 0 would loop for good), and kava can
-//   no longer prove it at the call;
-// - line 19, `!seen.has(w)`, to `!words.includes(w)`: a search of the list
-//   inside the loop makes `rows` quadratic, not the linear it claims;
-// - line 15, `linear` to `quadratic`: a claim must be exact, not loose.
+// Scan down to the CHANGE markers: each names a one-line edit kava refuses.
 
 // How many rows of `width` words the distinct words fill.
-function rows(words: string[], width: i64): i64 requires 1 <= width cost linear(words.length) {
+function rows(words: string[], width: i64): i64
+  requires 1 <= width
+  // CHANGE: `linear` to `quadratic`, and kava refuses: a claim must be exact.
+  cost linear(words.length) {
   const seen = new Set();
   let distinct: i64 = 0;
   for (const w of words) {
+    // CHANGE: to `!words.includes(w)`, and kava refuses: a search inside
+    // the loop makes `rows` quadratic, not the linear it claims.
     if (!seen.has(w)) {
       seen.add(w);
       distinct++;
@@ -27,6 +26,8 @@ function rows(words: string[], width: i64): i64 requires 1 <= width cost linear(
 }
 
 function report(words: string[], width: i64): void {
+  // CHANGE: `1` to `0`, and kava refuses: `rows` requires a width of 1 or
+  // more (0 would loop for good), and kava can no longer prove it here.
   if (width >= 1) {
     console.log(width, "words to a row:", rows(words, width), "rows");
   } else {
@@ -41,7 +42,9 @@ size rows(n) {
   return [words, 3];
 }
 
-const words: string[] = ["the", "cat", "saw", "the", "dog", "and", "the", "dog", "saw", "the", "cat"];
+const words: string[] = [
+  "the", "cat", "saw", "the", "dog", "and", "the", "dog", "saw", "the", "cat",
+];
 report(words, 2);
 report(words, 4);
 report(words, 0);
