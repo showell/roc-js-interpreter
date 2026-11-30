@@ -9,7 +9,10 @@
 --   shale kava/cost.shale file=canvas/queens/queens.kava before=kava/lib/math.kava
 --
 -- `before=` names files (comma-separated) put in front of the program, as a
--- scene's own checks put KavaScript's math until kava has modules.
+-- scene's own checks put KavaScript's math until kava has modules. kava
+-- counts lines across the whole, so each line a report names is said by
+-- the file it is in and its line there: `painter_sort (scene.kava, line
+-- 412)`, and `line 7` alone in the program's own file.
 --
 -- `kava counted` writes the program with a counter of its work
 -- (kava/roc/KavaCost.roc: a loop's trip counts one, a builtin of the cost
@@ -75,6 +78,43 @@ const NODE_CLOCK = "js/node_clock.cjs"
 const DOUBLINGS = 3
 
 const board = {held = 0, failed = 0}
+
+-- The files the program was put together from, in order: `before=`'s, then
+-- `file=`'s, each `{name, first, last}`, its lines' numbers in the whole.
+const pieces = {list = {}, program = ""}
+
+-- A line of the whole program said where it really is: `line N` in the
+-- program's own file, `scene.kava, line N` in a file put in front of it.
+function where(line)
+  for p in pieces.list do
+    if line >= p.first and line <= p.last then
+      local n = line - p.first + 1
+      if p.name == pieces.program then return "line " .. n end
+      return p.name .. ", line " .. n
+    end
+  end
+  return "line " .. line
+end
+
+-- A head's place, `(scene.kava, line 412)`, by the file the line is in.
+function head_place(line)
+  for p in pieces.list do
+    if line >= p.first and line <= p.last then return "(" .. p.name .. ", line " .. (line - p.first + 1) .. ")" end
+  end
+  return "(" .. pieces.program .. ", line " .. line .. ")"
+end
+
+-- Every `line N` in a text kava wrote about the whole program, said where
+-- it really is.
+function placed(text)
+  local out = ""
+  local from = 1
+  for m in re_find_all(text, "line ([0-9]+)") do
+    out = out .. sub(text, from, m.at - 1) .. where(tonumber(m.group))
+    from = m.at + #m.text
+  end
+  return out .. sub(text, from)
+end
 
 -- The exponent of a power of two, or nil for anything else.
 function log2_of(m)
@@ -171,13 +211,13 @@ function verdict(ok, head, detail)
   return nil
 end
 
-function judge(report, file, base)
+function judge(report, base)
   if has_key(report, "loop") then
-    verdict(false, "the loop at line " .. report.loop .. " (" .. file .. "): a loop's `cost` isn't checked yet, only a function's", {})
+    verdict(false, "the loop " .. head_place(report.loop) .. ": a loop's `cost` isn't checked yet, only a function's", {})
     return nil
   end
   local name = report.name == "" and "a function" or report.name
-  local head = name .. " (" .. file .. ", line " .. report.line .. ")"
+  local head = name .. " " .. head_place(report.line)
   local class = class_of(report.claim)
   if class == nil then
     verdict(false, head .. ": `" .. report.claim .. "` is no class the runner checks: constant, logarithmic, linear, linearithmic or quadratic", {})
@@ -217,9 +257,9 @@ function judge(report, file, base)
   if cliff == nil then
     push(detail, "no one site grows past the bound alone: the claim fails on their sum")
   else
-    local inside = cliff.loop == 0 and "" or (" inside the loop at line " .. cliff.loop)
+    local inside = cliff.loop == 0 and "" or (" inside the loop at " .. where(cliff.loop))
     if cliff.loop == cliff.line and cliff.what == "a trip of the loop" then inside = "" end
-    push(detail, "the cliff: line " .. cliff.line .. ", " .. cliff.what .. inside .. ", counts " .. counts_text(cliff.counts) .. ": ratio " .. ratios_of(cliff.counts) .. " a doubling")
+    push(detail, "the cliff: " .. where(cliff.line) .. ", " .. cliff.what .. inside .. ", counts " .. counts_text(cliff.counts) .. ": ratio " .. ratios_of(cliff.counts) .. " a doubling")
   end
   verdict(false, head .. ": the counts grow faster than " .. claimed, detail)
   return nil
@@ -246,11 +286,24 @@ function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   -- `before=`: files put in front of the program, as a scene's checks put
   -- KavaScript's math (kava/lib/math.kava) until kava has modules.
+  -- Each piece ends at a line's end, so every line of the whole is one
+  -- file's, and a claim's line is said by its own file (`where`).
   local text = ""
+  local files = {}
   for f in split(arg("before", ""), ",") do
-    if f ~= "" then text = text .. read(f) end
+    if f ~= "" then push(files, f) end
   end
-  text = text .. read(file)
+  push(files, file)
+  pieces.program = basename(file)
+  local first = 1
+  for f in files do
+    local piece = read(f)
+    if piece ~= "" and not ends_with(piece, "\n") then piece = piece .. "\n" end
+    local count = #find_all(piece, "\n")
+    push(pieces.list, {name = basename(f), first = first, last = first + count - 1})
+    first = first + count
+    text = text .. piece
+  end
   local static_fault = static_check(exe, file, text)
   local r = run({exe, "counted", basename(file), text}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end
@@ -262,12 +315,12 @@ function main()
   if n.code ~= 0 then fail(WHO .. ": node exited " .. n.code .. " on " .. file .. ": " .. trim(n.out)) end
   local big_k = k + DOUBLINGS - 1
   print("kava cost: " .. basename(file) .. " at n = " .. base .. " to " .. (base * 8) .. ", each ratio within 1/" .. (2 * big_k) .. " of its class's")
-  if static_fault ~= nil then print("FAIL statically (" .. basename(file) .. "): " .. static_fault) end
+  if static_fault ~= nil then print("FAIL statically (" .. basename(file) .. "): " .. placed(static_fault)) end
   local claims = 0
   for l in lines(n.out) do
     if starts_with(l, "kava-cost ") then
       claims = claims + 1
-      judge(json_read(sub(l, 11), {null = -1}), basename(file), base)
+      judge(json_read(sub(l, 11), {null = -1}), base)
     end
   end
   if claims == 0 then fail(WHO .. ": " .. file .. " makes no cost claim") end
