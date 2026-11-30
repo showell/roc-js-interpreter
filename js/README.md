@@ -263,6 +263,14 @@ collector runs about 25 times in a fifth of a second on the page. It ends by
 pointing at the memory link, whose chart shows each collection as a tooth;
 `page_check.mjs` holds its run to at least 5 collections, each marked.
 
+**The fifth, "KavaScript,"** is `js/web/kavascript.kava`: a program whose
+first line starts with `// KavaScript` is checked by kava inside the wasm
+(`KavaOutput.output_of`, the `kava` command's own entry) and stripped to the
+JavaScript the interpreter runs; a refusal shows kava's own line.
+`page_check.mjs` holds its output, and plants the two one-line edits its
+comments name, a broken contract and a quadratic loop, to see each refused.
+Kava more than doubles the page's wasm (2.6 MB to 6.4 MB).
+
 **One queue, one clock.** A timer's callback, a click and the next
 `frame(t)` are each an event on the interpreter's queue (`Events.Queue`),
 due at a time on its virtual clock. The page ticks the clock a frame at a
