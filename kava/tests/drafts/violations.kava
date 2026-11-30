@@ -1,4 +1,4 @@
-// refused: `requires` isn't enforced yet, so a program can't use it (line 14, column 3)
+// refused: `invariant` isn't enforced yet, so a program can't use it (line 24, column 17)
 // Each kind of violation a checked build throws, caught and printed, so
 // node's output holds each message exactly. In strip mode nothing is
 // checked, so each call runs on and prints what it made.

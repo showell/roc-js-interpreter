@@ -1343,12 +1343,22 @@ KavaReader :: [].{
 			invariants: invariants,
 		}
 		contract = KavaReader.contract_of(clauses.parsed, signature)
-		KavaReader.function_body(
+		contracted = KavaReader.with_contracted(
 			clauses.reader,
+			{
+				site: placing.site,
+				name: placing.name,
+				parameters: parameters.parsed,
+				clauses: clauses.parsed.proved,
+			},
+		)
+		KavaReader.function_body(
+			contracted,
 			{
 				contract: contract,
 				name: placing.name,
 				claims: clauses.parsed.claims,
+				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
 			},
 		)
 	}
@@ -1390,7 +1400,16 @@ KavaReader :: [].{
 		)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
 		contract = KavaReader.contract_of(clauses.parsed, signature)
-		arrow = KavaState.expect_punct(clauses.reader, "=>")?
+		contracted = KavaReader.with_contracted(
+			clauses.reader,
+			{
+				site: arrow_head.site,
+				name: "",
+				parameters: arrow_head.parameters,
+				clauses: clauses.parsed.proved,
+			},
+		)
+		arrow = KavaState.expect_punct(contracted, "=>")?
 		if KavaState.is_punct(arrow, "{") {
 			KavaReader.function_body(
 				arrow,
@@ -1398,6 +1417,7 @@ KavaReader :: [].{
 					contract: contract,
 					name: "",
 					claims: clauses.parsed.claims,
+					proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
 				},
 			)
 		} else {
@@ -1672,6 +1692,10 @@ KavaReader :: [].{
 		ensured : List(KavaChecks.Clause),
 		olds : List(KavaChecks.Old),
 		claims : List(KavaState.Claim),
+		# In `Proved` mode, each `requires` and `ensures`, which KavaContracts
+		# proves; `required`, `ensured` and `olds` are then empty, so no guard
+		# is written.
+		proved : List(KavaState.ProvedClause),
 	}
 
 	## A function's parts that make its contract, read apart.
@@ -1702,7 +1726,7 @@ KavaReader :: [].{
 	function_clauses : KavaState.State -> Try(KavaReader.Parsed(KavaReader.Clauses), Lexer.Fault)
 	function_clauses = |reader| {
 		var $reader = reader
-		var $clauses = { required: [], ensured: [], olds: [], claims: [] }
+		var $clauses = { required: [], ensured: [], olds: [], claims: [], proved: [] }
 		while KavaReader.is_clause_word(KavaState.token($reader).kind) {
 			if KavaState.is_word($reader, "cost") {
 				if !$clauses.claims.is_empty() {
@@ -1713,12 +1737,27 @@ KavaReader :: [].{
 				$clauses = { ..$clauses, claims: $clauses.claims.append(read.parsed) }
 			} else {
 				is_ensures = KavaState.is_word($reader, "ensures")
+				keyword_at = $reader.at
 				read = KavaReader.clause($reader, AtClauseEnd)?
-				$reader = KavaState.deleted_in_both(
+				deleted = KavaState.deleted_in_both(
 					read.reader,
 					{ first: $reader.at, past: read.reader.at },
 				)
-				$clauses = if is_ensures {
+				# A proved clause is no draft: KavaContracts holds it.
+				$reader = if deleted.contracts == Proved {
+					{ ..deleted, drafted: deleted.drafted.drop_last(1) }
+				} else {
+					deleted
+				}
+				word = if is_ensures {
+					Ensures
+				} else {
+					Requires
+				}
+				proved_clause = { word, text: read.parsed.clause.text, at: keyword_at }
+				$clauses = if deleted.contracts == Proved {
+					{ ..$clauses, proved: $clauses.proved.append(proved_clause) }
+				} else if is_ensures {
 					{
 						..$clauses,
 						ensured: $clauses.ensured.append(read.parsed.clause),
@@ -2091,6 +2130,35 @@ KavaReader :: [].{
 		contract : KavaChecks.Contract,
 		name : Str,
 		claims : List(KavaState.Claim),
+		# Whether an `ensures` KavaContracts proves names `result` here.
+		proves_result : Bool,
+	}
+
+	## The reader having met a function's `requires` and `ensures` in
+	## `Proved` mode, recorded for KavaContracts.
+	with_contracted : KavaState.State,
+	{
+		site : U64,
+		name : Str,
+		parameters : List(KavaChecks.Parameter),
+		clauses : List(KavaState.ProvedClause),
+	} -> KavaState.State
+	with_contracted = |reader, met| {
+		if met.clauses.is_empty() {
+			reader
+		} else {
+			parameters = met.parameters.map(
+				|parameter| {
+					name: match parameter.name {
+						Named(word) => word
+						Patterned => ""
+					},
+					shape: parameter.shape,
+				},
+			)
+			contracted = { site: met.site, name: met.name, parameters, clauses: met.clauses }
+			{ ..reader, contracted: reader.contracted.append(contracted) }
+		}
 	}
 
 	## A function's body, from its `{`, then its checks: those at its entry
@@ -2156,6 +2224,9 @@ KavaReader :: [].{
 			[]
 		} else {
 			[Edits.insertion(open, " ${entry}")]
+		}
+		if costing.proves_result {
+			KavaReader.result_kept_apart(framed, stretch)?
 		}
 		if exits == "" {
 			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: entered }))

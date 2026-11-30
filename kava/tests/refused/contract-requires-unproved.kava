@@ -1,0 +1,8 @@
+// refused: `half`'s `requires 0 <= n` isn't proved at this call: here `n` is known only as -2147483648..2147483647: add an `if` before the call, a `requires` to `twice`, or an `ensures` to what the value comes from (line 6, column 14)
+function half(n: i32): i32 requires 0 <= n {
+  return n;
+}
+function twice(n: i32): i32 {
+  return half(n) + half(n);
+}
+console.log(twice(4));

@@ -124,6 +124,10 @@ KavaState :: [].{
 		# principles"): a type, `requires`, `ensures`, `invariant` and a loop's
 		# `cost`.
 		drafted : List({ what : Str, index : U64 }),
+		contracts : KavaState.Contracts,
+		# Each function with a `requires` or an `ensures`, which KavaContracts
+		# proves (in `Proved` mode).
+		contracted : List(KavaState.Contracted),
 		# The typing pass's facts (KavaTyping): each typed `let` or `const`, by
 		# its name's token, and each function with a typed parameter or result,
 		# by the token its function starts at as the subset's parser places it.
@@ -242,6 +246,30 @@ KavaState :: [].{
 		src : List(U8),
 		tokens : List(KavaTokens.Spanned),
 		file : Str,
+		contracts : KavaState.Contracts,
+	}
+
+	## How a function's `requires` and `ensures` are held: proved statically
+	## (KavaContracts), each erased from both modes' text, or (the drafts
+	## harness alone) written as checked mode's guards, refused unenforced.
+	Contracts : [Proved, Guarded]
+
+	## A `requires` or an `ensures` to prove: its expression as written, on
+	## one line, and its keyword's token.
+	ProvedClause : {
+		word : [Requires, Ensures],
+		text : Str,
+		at : U64,
+	}
+
+	## A function whose contract KavaContracts proves: the token it starts
+	## at as the subset's parser places it, its name ("" for none), its
+	## parameters' names and types, and its clauses.
+	Contracted : {
+		site : U64,
+		name : Str,
+		parameters : List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+		clauses : List(KavaState.ProvedClause),
 	}
 
 	start_of : KavaState.Source -> KavaState.State
@@ -274,6 +302,8 @@ KavaState :: [].{
 		parameter_holds: [],
 		argument_holds: [],
 		drafted: [],
+		contracts: source.contracts,
+		contracted: [],
 		typed_names: [],
 		signatures: [],
 		typed_parameters: [],

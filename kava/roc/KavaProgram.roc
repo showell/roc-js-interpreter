@@ -10,6 +10,7 @@
 ## lowering: one parser, one tree.
 import js.Ast
 import js.Lexer
+import KavaContracts
 import KavaCostCheck
 import KavaFacts
 import KavaOwnership
@@ -57,6 +58,11 @@ KavaProgram :: [].{
 			src: src,
 			tokens: tokens,
 			file: file,
+			contracts: if additions == EnforcedOnly {
+				Proved
+			} else {
+				Guarded
+			},
 		})?
 		KavaRules.ghosts_kept_apart(reader)?
 		KavaRules.handovers_held(reader)?
@@ -69,7 +75,9 @@ KavaProgram :: [].{
 		# never proved, so the drafts harness writes them unjudged.
 		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
-			KavaTyping.found_in(reader, judged.tree)?
+			proved = KavaTyping.found_in(reader, judged.tree)?
+			KavaContracts.proved_in(reader, judged.tree)?
+			proved
 		} else {
 			KavaTyping.nothing_proved
 		}

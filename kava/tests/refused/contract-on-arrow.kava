@@ -1,0 +1,3 @@
+// refused: a contract is proved on a declared function alone: declare it `function name(...) { ... }`, or take the clause off (line 2, column 28)
+const half = (x: i32): i32 requires x >= 0 => x;
+console.log(half(4));

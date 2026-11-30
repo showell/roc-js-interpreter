@@ -1,5 +1,0 @@
-// refused: `requires` isn't enforced yet, so a program can't use it (line 2, column 15)
-function f(x) requires x > 0 {
-  return x;
-}
-console.log(f(1));

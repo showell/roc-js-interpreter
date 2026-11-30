@@ -22,7 +22,7 @@ Every addition erases to JavaScript. Strip mode takes the additions out and keep
     shale kava/kava.shale file=prog.kava mode=checked out=build:kava/prog.js
     shale kava/cost.shale file=prog.kava
 
-An addition whose proof isn't built is refused in every mode, naming it (`refused/unenforced-requires.kava`). Nothing is advisory, and nothing falls back to a guard at run time in place of a proof.
+An addition whose proof isn't built is refused in every mode, naming it (`refused/unenforced-loop-invariant.kava`). Nothing is advisory, and nothing falls back to a guard at run time in place of a proof.
 
 ## 2. Built
 
@@ -274,18 +274,33 @@ Methods, constructors and arrow functions keep their guards at their entry for n
 
 A Map's values are lent as an array's items are (section 2.10): `m.get(k).balance += 5` changes the value in place. Strip mode writes the plain methods; checked mode wraps each `get` in `$kava_held(...)`. The cost table prices `get`, `set`, `has` and `delete` (and a Set's `has`, `add` and `delete`) at one, hashed.
 
-### 2.15 Read but refused until enforced
+### 2.15 Contracts: `requires` and `ensures`
+
+A declared function's `requires e` and `ensures e`, between its result's type and its body, are proved statically (`roc/KavaContracts.roc`), and a program whose contracts aren't all proved is refused, naming the clause, why and the fix. Neither mode writes a check of a contract: strip mode deletes it as it deletes every addition, and checked mode adds no guard, since the proof is the enforcement. Motivated by the rasterizer's span fill, whose `0 <= from <= to <= width` lets compiled code drop a bounds check per pixel.
+
+**What is proved.** Each `requires` at every call of the function, the call's arguments standing for its parameters, from what the caller knows there; each `ensures` at every `return`, `result` standing for the value returned and `old(p)` for the parameter `p` as the function was entered (a parameter of an integer type). A function with an `ensures` ends each way out with a `return`. A caller takes a callee's `ensures` as a fact about the call's value.
+
+**The fragment.** A clause is integer comparisons (`<`, `<=`, `>`, `>=`, `===`, `!==`) of integer expressions, joined by `&&` and `||`. What is known at a place is each integer variable's interval and bounds on the differences of pairs of variables (`x - y <= c`), taken from:
+
+- integer literals, an `i32` or `i64` parameter's range, the function's own `requires`, a call's result type and its callee's `ensures`, `toI32(e)` and `toI64(e)` (within the type's range), and an array's or a string's `.length` (at least 0, forgotten when the array is handed to a call or assigned);
+- assignments, through `+`, `-`, `*`, `%` by a positive constant, `-x`, `c ? a : b`, `Math.min` and `Math.max`; `x = y + c` relates `x` and `y`, and `x += c`, `x++` move every fact about `x`;
+- the conditions of each `if`, `while`, `for`, `&&`, `||` and `?:` on the path, and a loop's failed test after it (unless it can `break`).
+
+A loop forgets at its head what its body writes, except that a variable the body only counts up keeps its lower bound (one it only counts down, its upper bound): `for (let i = 0; i < n; i++)` knows `0 <= i` and `i < n` inside. Where two paths meet, a pair's bound is kept at the larger of the two paths' bounds, a path's intervals counting toward it. A pair's bound is read directly, from the two intervals, or through one variable between, and at most 64 pair bounds are held at once (a new one past that is dropped, losing a fact, never claiming one), so the prover's cost is linear in the program. `Math.min(a, b)` gives an interval, not a relation: to prove `to <= width`, clip with `if (to > width) to = width;`.
+
+**Refused, each with its fix:** a clause the facts don't prove, naming what is known (`refused/contract-requires-unproved.kava`, `refused/contract-ensures-unproved.kava`); a value outside the fragment, a number that isn't an integer (`refused/contract-number.kava`) or a call whose result nothing bounds (`refused/contract-call-result.kava`); a loop-carried value with no bound (`refused/contract-loop-carried.kava`); a function with an `ensures` that can reach its end (`refused/contract-no-return.kava`); a contract on anything but a declared `function` (`refused/contract-on-arrow.kava`); and a function with a `requires` taken as a value, whose calls nothing could prove (`refused/contract-as-value.kava`). A variable another function writes is unknown. Accepted forms are in `kava/tests/contracts.kava`, and `canvas/queens/queens.kava`'s `is_safe` carries one.
+
+`result` is reserved for these clauses, so a variable may not be named it (`refused/result-named.kava`).
+
+### 2.16 Read but refused until enforced
 
 These are parsed so that their checked code can be tested in `kava/tests/drafts/`, and every program that uses them is refused.
 
 | Addition | Test |
 |---|---|
-| `requires e`, `ensures e` (with `result` and `old(x)`) | `refused/unenforced-requires.kava`, `refused/unenforced-ensures.kava` |
 | `invariant e` on a loop or a class | `refused/unenforced-loop-invariant.kava`, `refused/unenforced-class-invariant.kava` |
 | a cost claim on a loop | `refused/unenforced-loop-cost.kava` |
 | a type on a ghost, a static field or a pattern | `refused/type-in-ghost.kava`, `refused/unenforced-type.kava` |
-
-`result` is reserved for these clauses, so a variable may not be named it (`refused/result-named.kava`).
 
 ## 3. Decided, not yet built
 
