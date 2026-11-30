@@ -2500,13 +2500,14 @@ functions_trimmed = |{ functions, trying }| {
 	functions.join_map(
 		|{ index, statements }|
 			if trying {
-				ColdPaths.moved(statements)
+				ColdPaths.slow_ways_last(statements)
 			} else {
 				# Only the function's own places' labels are named by its own
 				# statements alone; its entries are named from outside it.
 				own = "${LoweringBasics.code_label(index)}_"
 				outside = |label| !is_place_label(label, own)
-				ColdPaths.moved(FrameValues.trim_frame_statements({ statements, outside, stops }))
+				trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
+				ColdPaths.slow_ways_last(trimmed)
 			},
 	)
 }

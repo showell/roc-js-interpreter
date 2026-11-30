@@ -133,6 +133,12 @@ Runtime :: [].{
 	keeps_spare_registers : Str -> Bool
 	keeps_spare_registers = |label| label == Runtime.new_object
 
+	## A new object keeps the spare registers; a new array's routine isn't said to.
+	expect {
+		kept = Runtime.keeps_spare_registers(Runtime.new_object)
+		kept and !Runtime.keeps_spare_registers(Runtime.new_array)
+	}
+
 	## The routine that sets the property named by the string at `rsi` of
 	## the object `rdi` to `rdx`.
 	set_property : Str

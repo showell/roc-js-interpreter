@@ -540,6 +540,7 @@ direct_registers = |instruction|
 		_ => []
 	}
 
+## A loop's busiest place is kept in r9, spilled around a call.
 expect {
 	# A loop's place loaded and stored often is kept in r9, spilled around a
 	# call, and r9 is saved below the frame and put back before the `ret`.
@@ -590,15 +591,16 @@ expect {
 	promotes_to(body, expected)
 }
 
-# InstructionTable's forms against the rule: no form reads a spare
-# register or `rbp` besides its operands, or writes `rbp`, so what spoils a
-# place's register is an implicit write, which `kept_around_statements` covers; and a
-# call, either form, spoils all four, by the convention.
+## InstructionTable's forms against the rule: no form reads a spare
+## register or `rbp` besides its operands, or writes `rbp`, so what spoils a
+## place's register is an implicit write, which `kept_around_statements` covers.
 expect InstructionTable.forms.all(
 	|form|
 		!form.implicit.reads.any(|one| is_spare(one) or is_frame_pointer(one))
 			and !form.implicit.writes.any(is_frame_pointer),
 )
+
+## A call, either form, spoils all four spare registers, by the convention.
 expect [Call(0), CallReg(Rax)].all(
 	|call| spoiled_places(
 		InstructionTable.form_of(call),
@@ -607,6 +609,7 @@ expect [Call(0), CallReg(Rax)].all(
 		== spare_registers.len(),
 )
 
+## Around a `syscall`, only r11's place is stored and loaded back.
 expect {
 	# Three places in registers around a `syscall`: only r11's is stored
 	# before it and loaded back after, since `syscall` spoils r11 alone.
@@ -658,6 +661,7 @@ expect {
 	$kept == [X86.register_index(R11), X86.register_index(R11)]
 }
 
+## A place whose address is taken stays in the frame.
 expect {
 	# A place whose address is taken stays in the frame, and so does every
 	# place of a function with no loop.
@@ -681,6 +685,7 @@ expect {
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
 }
 
+## Only a versioned loop's hot copy is counted for the spare registers.
 expect {
 	# Only a versioned loop's hot copy is counted when the four spare
 	# registers are given out. Its generic copy (the place `code_0_2`, which

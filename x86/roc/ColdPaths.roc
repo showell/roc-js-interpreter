@@ -7,11 +7,11 @@
 ## end.
 ##
 ## **What is moved.** A slow way is the statements from a label whose name
-## ends in `slow` (an inner label, `LoweringBasics.inner_label(site,
-## "field_slow")`) up to its `done`, when the last statement before that
+## ends in `slow` (an inner label, as `LoweringBasics.inner_label` makes a
+## field read's) up to its `done`, when the last statement before that
 ## label that isn't a label is a `jmp done` and `done` is marked later in the
 ## function. The labels between go with it (a field read's last miss, its
-## `entry_miss_<n>`, is marked with its `field_slow`). Nothing falls into it
+## `entry_miss_<n>`, is marked with its slow label). Nothing falls into it
 ## (the jump before it is unconditional), and only its end falls
 ## out, into `done`, which the moved copy reaches by a jump instead. A slow way
 ## inside another stays with it.
@@ -27,8 +27,8 @@ import Assembly
 ColdPaths :: [].{
 
 	## The function's statements with each slow way moved after its end.
-	moved : List(Assembly.Statement) -> List(Assembly.Statement)
-	moved = |statements| {
+	slow_ways_last : List(Assembly.Statement) -> List(Assembly.Statement)
+	slow_ways_last = |statements| {
 		var $marks = Dict.empty()
 		for at in 0..<statements.len() {
 			match statements.get(at) {
@@ -79,7 +79,7 @@ ColdPaths :: [].{
 		if $cold.is_empty() or !ends_unconditionally(body) {
 			statements
 		} else {
-			body.concat($cold).concat($kept.drop_first(body_end))
+			[body, $cold, $kept.drop_first(body_end)].join()
 		}
 	}
 }
@@ -109,11 +109,11 @@ ends_unconditionally = |statements|
 		_ => False
 	}
 
-# A fast way's jump over its slow way: the slow way moves after the `ret`,
-# with a jump back to `done`, and the fast way falls through.
+## A fast way's jump over its slow way: the slow way moves after the `ret`,
+## with a jump back to `done`, and the fast way falls through.
 expect
 	Assembly.assemble(
-		ColdPaths.moved([
+		ColdPaths.slow_ways_last([
 			JccTo({ condition: Ae, label: "p_slow" }),
 			Instruction(Syscall),
 			JmpTo("p_done"),
@@ -133,11 +133,11 @@ expect
 			JmpTo("p_done"),
 		])
 
-# A field read's shape: the last miss's label is marked with the slow way's,
-# and moves with it.
+## A field read's shape: the last miss's label is marked with the slow way's,
+## and moves with it.
 expect
 	Assembly.assemble(
-		ColdPaths.moved([
+		ColdPaths.slow_ways_last([
 			JccTo({ condition: Ne, label: "p_miss" }),
 			Instruction(Syscall),
 			JmpTo("p_done"),
@@ -159,7 +159,7 @@ expect
 			JmpTo("p_done"),
 		])
 
-# A function that may fall off its end keeps its slow ways where they are.
+## A function that may fall off its end keeps its slow ways where they are.
 expect {
 	statements = [
 		JmpTo("p_done"),
@@ -167,5 +167,5 @@ expect {
 		Instruction(Push(Rax)),
 		Mark("p_done"),
 	]
-	Assembly.assemble(ColdPaths.moved(statements)) == Assembly.assemble(statements)
+	Assembly.assemble(ColdPaths.slow_ways_last(statements)) == Assembly.assemble(statements)
 }
