@@ -5,7 +5,9 @@
 //   node canvas/queens/queens_wasm_check.mjs MODULE.wasm
 //
 // 1. It writes queens_wasm_module.js beside wasm.html: the module as
-//    base64, so the page opens from a file with no server.
+//    base64, so the page opens from a file with no server, and the
+//    KavaScript it was compiled from, for the page's source view
+//    (../campfire/source_view.js).
 // 2. At each of kava_oracle.mjs's values of t, the state queens_wasm.js
 //    makes from the module's numbers (event_at(t), board_at(t), and the
 //    plan's solutions and families) must be queens.js's own exactly, as
@@ -15,7 +17,9 @@
 //    and holds its canvas pixels and text, drawn from the module's state, to
 //    the same page drawn from queens.js's own search (wasm_boot.js keeps it
 //    as `js_state`). Anything wasm.html throws or prints to its error line
-//    fails the run, and the page must say what of it is KavaScript.
+//    fails the run, and the page must say what of it is KavaScript. Its
+//    source view must open on queens.kava with its four cost claims named,
+//    pause the animation, and close again.
 // The last line is `queens_wasm_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -30,7 +34,14 @@ if (!module_path) {
 	process.exit(2);
 }
 const bytes = readFileSync(module_path);
-writeFileSync(join(here, "queens_wasm_module.js"), "// Written by queens_wasm_check.mjs from queens_wasm.kava's module; not kept in git.\nvar QUEENS_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\n");
+// The module's source, in the order queens_wasm_check.shale compiles it.
+const KAVA_SOURCE = [
+	{ name: "math.kava", path: "../../kava/lib/math.kava" },
+	{ name: "queens.kava", path: "queens.kava", main: true },
+	{ name: "queens_wasm.kava", path: "queens_wasm.kava" },
+	{ name: "queens_state_check.kava", path: "queens_state_check.kava" },
+].map((f) => ({ name: f.name, main: f.main === true, text: readFileSync(join(here, f.path), "utf8") }));
+writeFileSync(join(here, "queens_wasm_module.js"), "// Written by queens_wasm_check.mjs from queens_wasm.kava's module; not kept in git.\nvar QUEENS_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");
 const core = read("../campfire/math.js") + "\n" + read("queens.js");
@@ -109,6 +120,30 @@ await withBrowser(async (link) => {
 	for (let i = 0; i < 100 && !(await evaluate(page, "typeof tick === 'function'")); i++) await sleep(100);
 	const note = await evaluate(page, "document.getElementById('note').textContent");
 	if (!note.startsWith("The backtracking search and its timing are KavaScript compiled to wasm")) { console.log("FAIL the page's note: " + note); wrong++; }
+	// The source view: the link opens it on queens.kava, its cost claims
+	// named above the text, the animation paused behind it; its button
+	// closes it and the animation runs again.
+	const source = await evaluate(page, `(() => {
+		document.getElementById("source-link").click();
+		const v = document.getElementById("source-view");
+		const r = { shown: v.style.display !== "none", paused_open: paused,
+			files: [...v.querySelectorAll(".files button")].map((b) => b.textContent).join(","),
+			on: v.querySelector(".files button.on").textContent,
+			claims: [...v.querySelectorAll(".claims a")].map((a) => a.textContent),
+			lines: v.querySelectorAll("pre .ln").length };
+		v.querySelector("header button").click();
+		r.closed = v.style.display === "none";
+		r.paused_after = paused;
+		return r;
+	})()`);
+	const want_files = "math.kava,queens.kava,queens_wasm.kava,queens_state_check.kava";
+	const want_lines = read("queens.kava").split("\n").length;
+	if (!source.shown || !source.paused_open || !source.closed || source.paused_after || source.files !== want_files || source.on !== "queens.kava" || source.lines !== want_lines || source.claims.length !== 4 || source.claims[0] !== "is_safe: cost linear(row)") {
+		console.log("FAIL the source view: " + JSON.stringify(source));
+		wrong++;
+	} else {
+		console.log("the source view: " + source.files + "; queens.kava's " + source.lines + " lines, its cost claims " + source.claims.join(", ") + "; closing it runs the animation again");
+	}
 	const drawn = {};
 	for (const source of ["wasm", "js"]) {
 		if (source === "js") await evaluate(page, "event_at = js_state.event_at; board_at = js_state.board_at; plan = js_state.plan;");
