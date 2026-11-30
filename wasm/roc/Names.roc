@@ -11,9 +11,10 @@
 ## which follow the codes, are named `runtime.` and their own names
 ## (Printing.routine_names), so a profile says which one took the time.
 ## The names come from the compiled program (js/roc's Compile), whose codes
-## are the lowered program's one for one: js-x86's analysis
-## rewrites each code in its place and adds none (x86/roc/Inlining.roc,
-## Versioning.roc), so a code's index names the same function in both.
+## are the lowered program's one for one: the program wasm lowers
+## (Kinds.roc) has each code rewritten in its place and none added
+## (x86/roc/CountedWalks.roc, Inlining.roc), so a code's index names the
+## same function in both.
 import js.Bytecode
 import js.Compile
 import js.Parser

@@ -1,2 +1,2 @@
-// refused: refused: the program, instruction 4: `Less` of a string and a number is not compiled yet
+// refused: `<` of a string (code 0, instruction 4)
 console.log("10" < 9);

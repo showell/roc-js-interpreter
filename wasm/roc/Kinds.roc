@@ -16,8 +16,18 @@
 ##   `JumpIfFalse` made that jump (Lowering.roc's `threaded_skips`), its
 ##   walks counted (CountedWalks), its calls put in line (Inlining) and its
 ##   walks counted again: the program the analysis takes first, and keeps
-##   whenever it types it. Versioning, which the analysis tries after, is
-##   no part of it.
+##   whenever it types it.
+## - **THE ONE EXCEPTION: NO LOOP IS VERSIONED.** The analysis then tried
+##   Versioning (x86/roc/Versioning.roc), which needs its loops' heads'
+##   kinds, and wasm lowered the versioned program when it lowered. wasm
+##   lowers the unversioned one, so a program with a versioned loop has a
+##   smaller module that runs the same (the one named exception to byte
+##   identity, 2026-11-30). In the bytecode a versioned loop's guard is a plain `Jump`
+##   to the generic copy; only js-x86's lowering makes it the tests, from the
+##   analysis's `versions`, which wasm never read. So no way reached the fast
+##   copy or its exits (every jump into the loop lands on the guard, and the
+##   fast copy's own jumps stay in it or go to its exits): wasm compiled them
+##   as code nothing runs.
 ## - **A code is reached** when it is the program's own, when it isn't known
 ##   before the program runs (`KnownFunctions.statics_of`: its value is made
 ##   as the program runs, so it may be called through it), or when some code

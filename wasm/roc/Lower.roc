@@ -5503,8 +5503,7 @@ expect {
 ## The bitwise operators of numbers compile, and of a string are refused.
 expect {
 	src = "let x = 5; x = (x << 3) ^ (x >>> 1) | ~x & -7 >> 2; console.log(x);"
-	why = "`|` of a string and a number is not compiled yet"
-	refused = "refused: the program, instruction 4: ${why}"
+	refused = "refused: `|` of a string (code 0, instruction 4)"
 	compiled = Lower.refusal_text(src) == "compiled"
 	compiled and Lower.refusal_text("console.log(\"a\" | 1);") == refused
 }
@@ -5515,13 +5514,11 @@ expect {
 	said == "refused: a variable holding a number and a string (code 0, instruction 3)"
 }
 
-## A string's `<` of a string compiles; of a number, js-x86's analysis
-## refuses it first.
+## A string's `<` of a string compiles; of a number, it is refused.
 expect {
 	said = Lower.refusal_text("console.log(\"a\" < 1 ? 1 : 2);")
 	compiled = Lower.refusal_text("console.log(\"a\" < \"b\" ? 1 : 2);")
-	wanted = "`Less` of a string and a number is not compiled yet"
-	said == "refused: the program, instruction 4: ${wanted}" and compiled == "compiled"
+	said == "refused: `<` of a string (code 0, instruction 4)" and compiled == "compiled"
 }
 
 ## A string passed to a function, returned and made in a template literal
