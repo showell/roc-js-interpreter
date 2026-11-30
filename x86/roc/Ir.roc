@@ -89,7 +89,11 @@ Ir :: [].{
 	## Where a variable lives: a frame slot of the bytecode's, a place on
 	## the bytecode's stack (by depth), or a temporary of the IR's own that
 	## neither names.
-	Home : [Slot(U64), Stack(U64), Fresh(U64)]
+	Home : [
+		Slot(U64),
+		Stack(U64),
+		Fresh(U64),
+	]
 
 	## The values a variable holds, and so how it is held: an integer, a
 	## double, a truth, or a NaN-boxed value (Boxing.roc).

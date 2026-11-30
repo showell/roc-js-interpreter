@@ -121,6 +121,7 @@ import KnownFunctions
 import LoopInvariants
 import LoweringBasics
 import FieldSlots
+import Ir
 import Heap
 import MethodTables
 import ObjectLiterals
@@ -670,11 +671,55 @@ Unposted : {
 ## The program's code, the runtime's, then the texts and the closure
 ## records, through the post-passes, the runtime's done once when js-x86 is
 ## built where they may be (RuntimePosts), and how they ran.
+## The codes are written from the IR of the settled lowering (Ir.roc):
+## each code's ops, every one `Legacy` for now, at their bytecode places,
+## with what its last walk settled at attached by place, and what x86 writes
+## the code with beside them (`WrittenWith`).
 finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str }
 finished_code = |{ functions, trying, main_label, tail_statements }| {
+	codes = functions.map(
+		|{ index, emission, promotion }| {
+			{
+				context,
+				frames,
+				setup,
+				heads,
+				doubted,
+				demoted,
+				thresholds,
+				spent,
+			} = emission
+			spent_at = Set.from_list(spent)
+			places = setup.code.ops.map_with_index(
+				|op, at| {
+					at,
+					op: Legacy(op),
+					widened: match heads.get(at) {
+						Ok(head) => Widened(head)
+						Err(_) => Unwidened
+					},
+					doubted: doubted.get(at) ?? [],
+					spent: spent_at.contains(at),
+				},
+			)
+			{
+				index,
+				places,
+				vars: [],
+				demoted,
+				thresholds,
+				backend: { context, frames, setup, promotion },
+			}
+		},
+	)
+	program : Ir.Program(WrittenWith)
+	program = { codes, trying }
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
-			functions_trimmed({ functions: functions.map(written_function), trying }),
+			functions_trimmed({
+				functions: program.codes.map(written_function),
+				trying: program.trying,
+			}),
 		),
 		tail_statements,
 	})
@@ -1130,39 +1175,33 @@ Promotion : [
 ## A settled code's statements, written once and with their registers
 ## promoted, on the lowering a program keeps (`finished_code`), never in a
 ## pass whose walks are relearned or replaced. They are written by a walk
-## from the code's start with the kinds its walks settled at (`Emission`),
-## which goes as its last walk went (`code_items`: a walk restarted at a
-## head goes as one from the start), writing each instruction's statements
-## as it goes. The analysis's walks write none.
-written_function : {
-	index : U64,
-	emission : Emission,
-	promotion : Promotion,
-} -> { index : U64, statements : List(Assembly.Statement) }
-written_function = |{ index, emission, promotion }| {
+## from the code's start over its IR (Ir.roc), which carries the kinds its
+## walks settled at by place, so it goes as its last walk went
+## (`code_items`: a walk restarted at a head goes as one from the start),
+## writing each instruction's statements as it goes. The analysis's walks
+## write none.
+written_function : Ir.Code(WrittenWith) -> { index : U64, statements : List(Assembly.Statement) }
+written_function = |
 	{
-		context,
-		frames,
-		setup,
-		heads,
-		doubted,
+		index,
+		places,
+		vars: _,
 		demoted,
 		thresholds,
-		spent,
-	} = emission
+		backend,
+	},
+| {
+	{ context, frames, setup, promotion } = backend
 	walked = code_walk(
 		context,
 		{
 			frames,
 			setup,
-			heads,
-			doubted,
+			walking: Emitting(places),
 			demoted,
 			thresholds,
-			spent,
 			from: 0,
 			marks: Dict.empty(),
-			emit: True,
 		},
 	)
 	statements = match walked {
@@ -1927,6 +1966,34 @@ CodeItems : {
 	reads : List(U64),
 }
 
+## What one walk of a function gives back: its `CodeItems` but the
+## `Emission`, which only `code_items` holds, as the last walk's inputs.
+WalkedItems : {
+	promotion : Promotion,
+	result : [Gives(LoweringBasics.Kind), GivesNothing],
+	calls : List(LoweringBasics.CallKinds),
+	escaped : List(U64),
+	heads : Dict(U64, LoweringBasics.State),
+	remarks : List(Remarks.Remark),
+	facts : Facts.CodeFacts,
+	reads : List(U64),
+}
+
+## What a walk reads of the loops' heads: the kinds the analysis has
+## widened them to so far (`Analysing`, the walks of `code_items`), or, once
+## they have settled, the IR's places (`Emitting`, `written_function`'s one
+## walk, the only walk that writes statements).
+Walking : [
+	Analysing(
+		{
+			heads : Dict(U64, LoweringBasics.State),
+			doubted : Dict(U64, List(U64)),
+			spent : List(U64),
+		},
+	),
+	Emitting(List(Ir.Place)),
+]
+
 ## One function's machine code: its entry, which makes its frame and
 ## copies its arguments to their slots, then each instruction's. A loop
 ## whose body gives a variable another kind than it had at the loop's head
@@ -1987,14 +2054,15 @@ code_items = |context, frames| {
 			{
 				frames,
 				setup: $setup,
-				heads: $heads,
-				doubted: $doubted,
+				walking: Analysing({
+					heads: $heads,
+					doubted: $doubted,
+					spent: $spent,
+				}),
 				demoted: $demoted,
 				thresholds,
-				spent: $spent,
 				from: $from,
 				marks: $marks,
-				emit: False,
 			},
 		)
 		walk = match walked {
@@ -2020,7 +2088,26 @@ code_items = |context, frames| {
 			Dict.from_list($marks.to_list().keep_if(|(place, _)| place <= $from))
 		}
 		match walk {
-			Ok(Walked({ lowered, statements: _ })) => return Ok({ ..lowered, reads: $reads })
+			Ok(Walked({ lowered, statements: _ })) => return Ok({
+				emission: {
+					context,
+					frames,
+					setup: $setup,
+					heads: $heads,
+					doubted: $doubted,
+					demoted: $demoted,
+					thresholds,
+					spent: $spent,
+				},
+				promotion: lowered.promotion,
+				result: lowered.result,
+				calls: lowered.calls,
+				escaped: lowered.escaped,
+				heads: lowered.heads,
+				remarks: lowered.remarks,
+				facts: lowered.facts,
+				reads: $reads,
+			})
 			Ok(Demoted(slots)) => {
 				if slots.all(|slot| $demoted.contains(slot)) {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
@@ -2241,19 +2328,16 @@ code_walk : LoweringBasics.Context,
 {
 	frames : FramePlans,
 	setup : WalkSetup,
-	heads : Dict(U64, LoweringBasics.State),
-	doubted : Dict(U64, List(U64)),
+	walking : Walking,
 	demoted : List(U64),
 	thresholds : List(I64),
-	spent : List(U64),
 	from : U64,
 	marks : Dict(U64, WalkMark),
-	emit : Bool,
 } -> Try(
 	{
 		marks : Dict(U64, WalkMark),
 		step : [
-			Walked({ lowered : CodeItems, statements : List(Assembly.Statement) }),
+			Walked({ lowered : WalkedItems, statements : List(Assembly.Statement) }),
 			Widened(
 				{
 					at : U64,
@@ -2274,16 +2358,17 @@ code_walk = |
 	{
 		frames,
 		setup,
-		heads,
-		doubted,
+		walking,
 		demoted,
 		thresholds,
-		spent,
 		from,
 		marks,
-		emit,
 	},
 | {
+	emit = match walking {
+		Analysing(_) => False
+		Emitting(_) => True
+	}
 	{
 		shaped,
 		planned: _,
@@ -2490,8 +2575,19 @@ code_walk = |
 				$origins = []
 			}
 			Arrives(reached) => {
-				state = match heads.get(at) {
-					Ok(head) => {
+				widened = match walking {
+					Analysing(analysing) =>
+						match analysing.heads.get(at) {
+							Ok(head) => Widened(head)
+							Err(_) => Unwidened
+						}
+					Emitting(places) => {
+						place = places.get(at) ?? crash "Lowering.code_walk: a place"
+						place.widened
+					}
+				}
+				state = match widened {
+					Widened(head) => {
 						clashing = integer_clashes(reached, head)
 						if !clashing.is_empty() {
 							return Ok({
@@ -2502,10 +2598,16 @@ code_walk = |
 						}
 						meeting_state(context, { at, one: reached, other: head })?
 					}
-					Err(_) => reached
+					Unwidened => reached
 				}
 				$seen = $seen.insert(at, state)
-				instruction = code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
+				instruction = match walking {
+					Analysing(_) => code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
+					Emitting(places) =>
+						match (places.get(at) ?? crash "Lowering.code_walk: a place").op {
+							Legacy(op) => op
+						}
+				}
 				match instruction {
 					Call(_) =>
 						for kind in state.stack_kinds {
@@ -2538,9 +2640,16 @@ code_walk = |
 					if !meets {
 						$checked
 					} else if head_alone {
-						doubts = match doubted.get(at) {
-							Ok(slots) => slots
-							Err(_) => []
+						doubts = match walking {
+							Analysing(analysing) =>
+								match analysing.doubted.get(at) {
+									Ok(slots) => slots
+									Err(_) => []
+								}
+							Emitting(places) => {
+								place = places.get(at) ?? crash "Lowering.code_walk: a place"
+								place.doubted
+							}
 						}
 						started = IndexLowering.at_loop_head(
 							$checked,
@@ -2882,7 +2991,14 @@ code_walk = |
 									other: sent,
 								},
 							)?
-							open = if spent.contains(target) {
+							spent = match walking {
+								Analysing(analysing) => analysing.spent.contains(target)
+								Emitting(places) => {
+									back = places.get(target) ?? crash "Lowering.code_walk: a loop's head"
+									back.spent
+								}
+							}
+							open = if spent {
 								[]
 							} else {
 								thresholds
@@ -2942,16 +3058,6 @@ code_walk = |
 	Ok({
 		step: Walked({
 			lowered: {
-				emission: {
-					context,
-					frames,
-					setup,
-					heads,
-					doubted,
-					demoted,
-					thresholds,
-					spent,
-				},
 				promotion,
 				result: $result,
 				calls: $calls,
@@ -2990,6 +3096,16 @@ Emission : {
 	demoted : List(U64),
 	thresholds : List(I64),
 	spent : List(U64),
+}
+
+## What x86 writes a settled code with beside its IR (`Ir.Code`'s
+## `backend`), until its families read the IR alone: the code's context, its
+## frame's plans, its walks' start, and its registers' promotion.
+WrittenWith : {
+	context : LoweringBasics.Context,
+	frames : FramePlans,
+	setup : WalkSetup,
+	promotion : Promotion,
 }
 
 ## The settled functions' statements, each with its frame traffic that
