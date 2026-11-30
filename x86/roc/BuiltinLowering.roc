@@ -316,7 +316,7 @@ BuiltinLowering :: [].{
 				} else {
 					Emit.imm(reg, Boxing.undefined_bits)
 				}
-			called = [
+			called = |_| [
 				Emit.load(Rdi, receiver),
 				argument({ at: 0, reg: Rsi }),
 				argument({ at: 1, reg: Rdx }),
@@ -326,21 +326,22 @@ BuiltinLowering :: [].{
 			]
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| called),
+					LoweringBasics.site_items(site, called),
 					after(string_method_kind(name)),
 				),
 			)
 		} else {
-			called = LoweringBasics.arguments_array_items(site, { base, count })
-				.concat([
-					Emit.mov(Rdx, Rax),
-					Emit.load(Rdi, receiver),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-					Emit.imm(Rcx, number.to_i64_wrap()),
-					Emit.call(StringMethods.method_dispatch),
-					Emit.store(receiver, Rax),
-				])
-			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(Value)))
+			called = |_|
+				LoweringBasics.arguments_array_items(site, { base, count })
+					.concat([
+						Emit.mov(Rdx, Rax),
+						Emit.load(Rdi, receiver),
+						Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
+						Emit.imm(Rcx, number.to_i64_wrap()),
+						Emit.call(StringMethods.method_dispatch),
+						Emit.store(receiver, Rax),
+					])
+			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Value)))
 		}
 	}
 
@@ -458,13 +459,13 @@ BuiltinLowering :: [].{
 					"filter" => (Runtime.filter, Array)
 					_ => (Runtime.for_each, Undefined)
 				}
-				called = [
+				called = |_| [
 					Emit.load(Rdi, receiver),
 					Emit.load(Rsi, argument(0)),
 					Emit.call(routine),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
 			}
 			("reduce", 1) | ("reduce", 2) | ("slice", 0) | ("slice", 1) | ("slice", 2) => {
 				var $loaded = []
@@ -520,14 +521,14 @@ BuiltinLowering :: [].{
 					"find" => (2, Value)
 					_ => (3, Number)
 				}
-				called = [
+				called = |_| [
 					Emit.load(Rdi, receiver),
 					Emit.load(Rsi, argument(0)),
 					Emit.imm(Rdx, searched),
 					Emit.call(Runtime.search),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
 			}
 			("indexOf", 1) | ("indexOf", 2) | ("includes", 1) | ("includes", 2) => {
 				(sought, kind) = if name == "indexOf" {
@@ -540,15 +541,16 @@ BuiltinLowering :: [].{
 				} else {
 					[]
 				}
-				called = [Emit.load(Rdi, receiver), Emit.load(Rsi, argument(0))]
-					.concat(from)
-					.concat([
-						Emit.imm(Rcx, count.to_i64_wrap()),
-						Emit.imm(R8, sought),
-						Emit.call(Runtime.index_of),
-						Emit.store(receiver, Rax),
-					])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| called), after(kind)))
+				called = |_|
+					[Emit.load(Rdi, receiver), Emit.load(Rsi, argument(0))]
+						.concat(from)
+						.concat([
+							Emit.imm(Rcx, count.to_i64_wrap()),
+							Emit.imm(R8, sought),
+							Emit.call(Runtime.index_of),
+							Emit.store(receiver, Rax),
+						])
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(kind)))
 			}
 			# A `Value` may be a string, whose `concat` is not an array's.
 			("concat", _) => {
