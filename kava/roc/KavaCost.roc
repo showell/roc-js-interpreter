@@ -525,6 +525,7 @@ KavaCost :: [].{
 	class_word : KavaState.CostClass -> Str
 	class_word = |class| match class {
 		Constant => "constant"
+		Logarithmic(_) => "logarithmic"
 		Linear(_) => "linear"
 		Linearithmic(_) => "linearithmic"
 		Quadratic(_) => "quadratic"
@@ -535,6 +536,7 @@ KavaCost :: [].{
 	size_of : KavaState.CostClass -> Str
 	size_of = |class| match class {
 		Constant => ""
+		Logarithmic(size) => size
 		Linear(size) => size
 		Linearithmic(size) => size
 		Quadratic(size) => size

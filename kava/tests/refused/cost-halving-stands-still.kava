@@ -1,0 +1,17 @@
+// refused: cost: the loop at line 5 runs n times, so `last_at_most` can be linear, not the declared logarithmic(xs.length): claim `cost linear(xs.length)`, or bound the loop by a literal, `for (let i = 0; i < 3; i++)`, or halve a gap in it as a binary search does, in a shape LANGUAGE.md 2.11 names (line 5, column 3)
+function last_at_most(xs: number[], x: number): i32 cost logarithmic(xs.length) {
+  let lo: i32 = 0;
+  let hi: i32 = toI32(xs.length - 1);
+  while (lo < hi) {
+    const mid: i32 = divTrunc(lo + hi, 2);
+    if (xs[mid] <= x) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+size last_at_most(n) {
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push(i);
+  return [xs, n + 0.5];
+}

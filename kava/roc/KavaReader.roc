@@ -1825,10 +1825,10 @@ KavaReader :: [].{
 	## (KavaCostCheck), and those read but refused until it does
 	## (KavaRules.enforced_only).
 	enforced_classes : List(Str)
-	enforced_classes = ["constant", "linear", "linearithmic", "quadratic"]
+	enforced_classes = ["constant", "logarithmic", "linear", "linearithmic", "quadratic"]
 
 	drafted_classes : List(Str)
-	drafted_classes = ["logarithmic", "cubic"]
+	drafted_classes = ["cubic"]
 
 	## Whether the `cost` here starts a claim after a loop's head or where a
 	## statement goes: a name follows it on its line, which JavaScript reads
@@ -1842,8 +1842,8 @@ KavaReader :: [].{
 		KavaState.is_word(reader, "cost") and KavaState.is_next_on_line(reader) and is_named
 	}
 
-	## `cost constant`, `cost linear(e)`, `cost linearithmic(e)` or `cost
-	## quadratic(e)`, read and
+	## `cost constant`, `cost logarithmic(e)`, `cost linear(e)`, `cost
+	## linearithmic(e)` or `cost quadratic(e)`, read and
 	## carried, and its claim given for the static check (KavaCostCheck) and
 	## counted mode (KavaCost): strip mode deletes it, and a checked build
 	## keeps it as a comment. The size `e` is one expression, read at the
@@ -1892,6 +1892,8 @@ KavaReader :: [].{
 		}
 		class = if word == "constant" {
 			Constant
+		} else if word == "logarithmic" {
+			Logarithmic(sized.parsed)
 		} else if word == "linear" {
 			Linear(sized.parsed)
 		} else if word == "linearithmic" {
@@ -1922,8 +1924,8 @@ KavaReader :: [].{
 	## The claims the static check enforces, as a fault names them.
 	enforced_spellings : Str
 	enforced_spellings = Str.concat(
-		"`cost constant`, `cost linear(size)`, `cost linearithmic(size)` ",
-		"or `cost quadratic(size)`",
+		"`cost constant`, `cost logarithmic(size)`, `cost linear(size)`, ",
+		"`cost linearithmic(size)` or `cost quadratic(size)`",
 	)
 
 	## What a fault says of the classes a claim may name, after `lead`.
