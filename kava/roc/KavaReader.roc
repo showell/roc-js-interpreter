@@ -2158,8 +2158,13 @@ KavaReader :: [].{
 					shape: parameter.shape,
 				},
 			)
-			contracted = { site: met.site, name: met.name, parameters, clauses: met.clauses }
-			{ ..reader, contracted: reader.contracted.append(contracted) }
+			contracted = {
+				site: met.site,
+				name: met.name,
+				parameters,
+				clauses: met.clauses,
+			}
+			{ ..reader, contracted_functions: reader.contracted_functions.append(contracted) }
 		}
 	}
 
@@ -2275,8 +2280,8 @@ KavaReader :: [].{
 	result_kept_apart = |reader, stretch| {
 		is_inside = |met| met.index >= stretch.first and met.index < stretch.past
 		is_variable = |met| met.code != Clausal and met.role != Field and met.role != FieldWritten
-		is_result = |met| met.name == "result" and is_inside(met) and is_variable(met)
-		named = reader.uses.find_first(is_result)
+		is_result = |met| is_inside(met) and is_variable(met)
+		named = reader.results_named.find_first(is_result)
 		match named {
 			Ok(met) => Err({
 				why: KavaReader.result_named,

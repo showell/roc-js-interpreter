@@ -71,6 +71,10 @@ KavaState :: [].{
 		strip_edits : List(Edits.Edit),
 		checked_edits : List(Edits.Edit),
 		uses : List(KavaState.Use),
+		# Each use of the name `result`, apart, so the rule that keeps it for
+		# a function's checks reads these alone (KavaReader.result_kept_apart),
+		# not every use at every function.
+		results_named : List(KavaState.Use),
 		# Each `const`'s name, by the token that binds it.
 		constants : List(U64),
 		# The names `ghost let` and `ghost const` bind.
@@ -127,7 +131,7 @@ KavaState :: [].{
 		contracts : KavaState.Contracts,
 		# Each function with a `requires` or an `ensures`, which KavaContracts
 		# proves (in `Proved` mode).
-		contracted : List(KavaState.Contracted),
+		contracted_functions : List(KavaState.Contracted),
 		# The typing pass's facts (KavaTyping): each typed `let` or `const`, by
 		# its name's token, and each function with a typed parameter or result,
 		# by the token its function starts at as the subset's parser places it.
@@ -283,6 +287,7 @@ KavaState :: [].{
 		strip_edits: [],
 		checked_edits: [],
 		uses: [],
+		results_named: [],
 		constants: [],
 		ghost_names: [],
 		ghost_fields: [],
@@ -304,7 +309,7 @@ KavaState :: [].{
 		argument_holds: [],
 		drafted: [],
 		contracts: source.contracts,
-		contracted: [],
+		contracted_functions: [],
 		typed_names: [],
 		signatures: [],
 		typed_parameters: [],
@@ -506,7 +511,15 @@ KavaState :: [].{
 			role: meeting.role,
 			code: reader.code,
 		}
-		{ ..reader, uses: reader.uses.append(met) }
+		if met.name == "result" {
+			{
+				..reader,
+				uses: reader.uses.append(met),
+				results_named: reader.results_named.append(met),
+			}
+		} else {
+			{ ..reader, uses: reader.uses.append(met) }
+		}
 	}
 
 	## The reader reading `code`'s code from `reader`'s and back.
