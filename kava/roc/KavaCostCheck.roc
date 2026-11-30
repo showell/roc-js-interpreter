@@ -10,7 +10,7 @@
 ## measures that it is):
 ##
 ## - a loop runs n times (degree 1), unless its head is one of the counted
-##   shapes, `for (let i = 0; i < 3; i++)` with a literal bound and `i`
+##   shapes, `for (let i = 0; i < 3; i++)` (`let i: i64` too) with a literal bound and `i`
 ##   written nowhere in its body, or `for (const x of [a, b])` over a string
 ##   or an array written out in place (degree 0);
 ## - a builtin of the cost table (KavaCost.builtins) that walks or copies
@@ -750,7 +750,7 @@ KavaCostCheck :: [].{
 	}
 
 	## Whether a loop runs a counted number of times, whatever n is: `for
-	## (let i = 0; i < 3; i++)` (or `<=`, `++i`, `i += 1`), its bound a literal
+	## (let i = 0; i < 3; i++)` (or `let i: i64 = 0`, `<=`, `++i`, `i += 1`), its bound a literal
 	## and `i` written nowhere in its body; or `for (const x of e)` over a
 	## string or an array written out in place.
 	has_counted_trips : KavaCostCheck.Judging, KavaState.LoopBody -> Bool
@@ -786,12 +786,19 @@ KavaCostCheck :: [].{
 				_ => False
 			}
 		} else {
-			bounded = kind(7) == Name(counter) and KavaCostCheck.is_bound(kind(8))
-			started = kind(4) == Punct("=") and is_number(5) and kind(6) == Punct(";")
-			steps = kind(10) == Punct(";") and KavaCostCheck.is_step(
+			# A type after the counter, `i: i64`, is two tokens, as the type
+			# rules want of a counter that indexes an array.
+			at = if kind(4) == Punct(":") {
+				6
+			} else {
+				4
+			}
+			bounded = kind(at + 3) == Name(counter) and KavaCostCheck.is_bound(kind(at + 4))
+			started = kind(at) == Punct("=") and is_number(at + 1) and kind(at + 2) == Punct(";")
+			steps = kind(at + 6) == Punct(";") and KavaCostCheck.is_step(
 				reader,
 				{
-					first: keyword + 11,
+					first: keyword + at + 7,
 					past: close,
 					counter: counter,
 				},
@@ -802,7 +809,7 @@ KavaCostCheck :: [].{
 				met.name == counter and is_write
 			}
 			is_fixed = !KavaCostCheck.uses_in(judging.index, body_span).any(is_written)
-			counter != "" and started and bounded and is_number(9) and steps and is_fixed
+			counter != "" and started and bounded and is_number(at + 5) and steps and is_fixed
 		}
 	}
 
