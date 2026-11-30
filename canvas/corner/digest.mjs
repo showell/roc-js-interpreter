@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 // KavaScript's math (canvas/campfire/math.js) in front of the core, as the
 // page loads them.
-const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + readFileSync(join(here, "corner.js"), "utf8");
+const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + readFileSync(join(here, "../font/font.js"), "utf8") + "\n" + readFileSync(join(here, "corner.js"), "utf8");
 const { frame } = new Function(source + "\nreturn { frame };")();
 
 function digest(t) {

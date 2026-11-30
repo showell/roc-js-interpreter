@@ -603,6 +603,7 @@ let LAYER_SHADOW = 5;
 let LAYER_SCENE = 6;
 let LAYER_FADE = 7;
 let LAYER_WIPE = 8;
+let LAYER_GRAPHICS = 9;
 
 let X_AXIS = vec3(1, 0, 0);
 let Z_AXIS = vec3(0, 0, 1);
@@ -863,6 +864,161 @@ function emit_stinger(u, width, height, out) {
 	}
 	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
 	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
+}
+
+// ── The broadcast's graphics, drawn in the picture ──
+//
+// GOAL, the score bug (or the replay badge in its place), the stinger's
+// word and the strap, as `banner` and `overlay` say, in kava/lib/font.kava's
+// letters (canvas/font/font.js here), on the top layer in the order pushed:
+// every polygon's depth is 0, and the painter's sort keeps their order. The
+// sizes are the DOM graphics' they replace, in pixels of the 960 by 540
+// picture (a cqw is 9.6 px): the cap height about 0.7 of a font size.
+function gfx_box(x, y, w, h, r, g, b, a, out) {
+	out.push({ pts: [x, y, x + w, y, x + w, y + h, x, y + h], r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
+}
+function gfx_text(codes, x, y, size, slant, spacing, r, g, b, a, out) {
+	font_codes_draw(codes, x, y, { size: size, slant: slant, spacing: spacing, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 }, out);
+}
+// A round dot, twelve-sided.
+function gfx_dot(cx, cy, radius, r, g, b, a, out) {
+	let pts = [];
+	for (let j = 0; j < 12; j++) {
+		let angle = 2 * Math.PI * j / 12;
+		pts.push(cx + radius * math_cos(angle), cy + radius * math_sin(angle));
+	}
+	out.push({ pts: pts, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
+}
+
+// The score bug: 5% from the top, 3.5% from the right, its parts 31 px tall
+// with letters 12 px high, each part at least `least` wide.
+let BUG_TOP = 27;
+let BUG_RIGHT = 926.4;
+let BUG_HIGH = 31;
+let BUG_CAP = 12;
+let BUG_PAD = 9.2;
+let BUG_SPACING = 0.06;
+function bug_width(codes, least) { return Math.max(least, font_codes_width(codes, BUG_CAP, BUG_SPACING) + 2 * BUG_PAD); }
+// One part of the bug, its text centred in its box, scaled by `k` about
+// its middle (the score's flash).
+function bug_part(codes, x, w, k, br, bg, bb, tr, tg, tb, out) {
+	let cx = x + w / 2;
+	let cy = BUG_TOP + BUG_HIGH / 2;
+	gfx_box(cx - k * w / 2, cy - k * BUG_HIGH / 2, k * w, k * BUG_HIGH, br, bg, bb, 1, out);
+	let cap = k * BUG_CAP;
+	gfx_text(codes, cx - font_codes_width(codes, cap, BUG_SPACING) / 2, cy - cap / 2, cap, 0, BUG_SPACING, tr, tg, tb, 1, out);
+}
+// The replay badge, in the place of the teams and the score: a blinking
+// dot, REPLAY and the camera's name, smaller.
+let REPLAY_CODES = font_codes("REPLAY");
+let BADGE_GAP = 6.9;
+let BADGE_DOT = 9.2;
+let BADGE_SMALL = 8.3;
+function badge_width(name) {
+	return 2 * BUG_PAD + BADGE_DOT + BADGE_GAP + font_codes_width(REPLAY_CODES, BUG_CAP, BUG_SPACING) + BADGE_GAP + font_codes_width(name, BADGE_SMALL, BUG_SPACING);
+}
+function emit_badge(name, blink, x, out) {
+	gfx_box(x, BUG_TOP, badge_width(name), BUG_HIGH, 179, 18, 27, 1, out);
+	let at = x + BUG_PAD;
+	gfx_dot(at + BADGE_DOT / 2, BUG_TOP + BUG_HIGH / 2, BADGE_DOT / 2, 255, 255, 255, blink ? 1 : 0.25, out);
+	at += BADGE_DOT + BADGE_GAP;
+	gfx_text(REPLAY_CODES, at, BUG_TOP + (BUG_HIGH - BUG_CAP) / 2, BUG_CAP, 0, BUG_SPACING, 255, 255, 255, 1, out);
+	at += font_codes_width(REPLAY_CODES, BUG_CAP, BUG_SPACING) + BADGE_GAP;
+	gfx_text(name, at, BUG_TOP + (BUG_HIGH - BADGE_SMALL) / 2, BADGE_SMALL, 0, BUG_SPACING, 255, 255, 255, 0.85, out);
+}
+function emit_bug(clock, added, home, score, away, flash, replay, blink, out) {
+	let wc = bug_width(clock, 55.3);
+	let wa = bug_width(added, 0);
+	let wh = 0;
+	let ws = 0;
+	let ww = 0;
+	let wr = 0;
+	if (replay.length === 0) {
+		wh = bug_width(home, 40);
+		ws = bug_width(score, 40);
+		ww = bug_width(away, 40);
+	} else {
+		wr = badge_width(replay);
+	}
+	let x = BUG_RIGHT - (wc + wa + wh + ws + ww + wr);
+	gfx_box(x, BUG_TOP + 2, wc + wa + wh + ws + ww + wr, BUG_HIGH + 1, 0, 0, 0, 0.3, out);
+	bug_part(clock, x, wc, 1, 16, 22, 31, 242, 244, 246, out);
+	x += wc;
+	bug_part(added, x, wa, 1, 255, 210, 31, 16, 22, 31, out);
+	x += wa;
+	if (replay.length > 0) {
+		emit_badge(replay, blink, x, out);
+		return;
+	}
+	bug_part(home, x, wh, 1, 97, 43, 222, 255, 255, 255, out);
+	x += wh;
+	bug_part(away, x + ws, ww, 1, 179, 18, 27, 255, 255, 255, out);
+	// The score last, so its flash grows over its neighbours.
+	bug_part(score, x, ws, 1 + 0.12 * flash, 255, Math.round(242 - 32 * flash), Math.round(246 - 200 * flash), 16, 22, 31, out);
+}
+
+// GOAL: 3% from the left, its capitals 63 px high, italic gold with a
+// purple outline, a purple drop and a soft dark shadow; it runs off the
+// right edge as its Ls grow, as the DOM's did.
+let GOAL_X = 28.8;
+let GOAL_Y = 40;
+let GOAL_CAP = 63;
+let GOAL_SLANT = 0.2;
+let GOAL_SPACING = 0.025;
+let GOAL_RING = 1.9;
+function emit_goal(codes, alpha, out) {
+	if (alpha <= 0 || codes.length === 0) return;
+	gfx_text(codes, GOAL_X, GOAL_Y + 7.7, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 0, 0, 0, 0.3 * alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y + 3.8, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X - GOAL_RING, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X + GOAL_RING, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y - GOAL_RING, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 255, 210, 31, alpha, out);
+}
+
+// The stinger's word: REPLAY, white italic with a red drop, its left edge
+// a little left of the middle, centred on the picture's height.
+let STING_CAP = 57;
+let STING_SPACING = 0.076;
+function emit_sting_word(alpha, out) {
+	if (alpha <= 0) return;
+	let x = SCREEN_WIDTH / 2 - 0.04 * font_codes_width(REPLAY_CODES, STING_CAP, STING_SPACING);
+	let y = SCREEN_HEIGHT / 2 - STING_CAP / 2;
+	gfx_text(REPLAY_CODES, x, y + 2.9, STING_CAP, GOAL_SLANT, STING_SPACING, 179, 18, 27, alpha, out);
+	gfx_text(REPLAY_CODES, x, y, STING_CAP, GOAL_SLANT, STING_SPACING, 255, 255, 255, alpha, out);
+}
+
+// The strap: 5% from the left, its bottom 11% from the bottom, a purple
+// title and a dark line, sliding in from the left as it fades in.
+let STRAP_X = 48;
+let STRAP_Y = 438.6;
+let STRAP_HIGH = 42;
+let STRAP_CAP = 16;
+let STRAP_PAD = 15.5;
+let STRAP_SPACING = 0.07;
+function emit_strap(title, line, alpha, out) {
+	if (alpha <= 0) return;
+	let x = STRAP_X - 24 * (1 - alpha);
+	let wt = font_codes_width(title, STRAP_CAP, STRAP_SPACING) + 2 * STRAP_PAD;
+	let wl = font_codes_width(line, STRAP_CAP, STRAP_SPACING) + 2 * STRAP_PAD;
+	let ty = STRAP_Y + (STRAP_HIGH - STRAP_CAP) / 2;
+	gfx_box(x, STRAP_Y + 3, wt + wl, STRAP_HIGH, 0, 0, 0, 0.35 * alpha, out);
+	gfx_box(x, STRAP_Y, wt, STRAP_HIGH, 97, 43, 222, alpha, out);
+	gfx_text(title, x + STRAP_PAD, ty, STRAP_CAP, 0, STRAP_SPACING, 255, 255, 255, alpha, out);
+	gfx_box(x + wt, STRAP_Y, wl, STRAP_HIGH, 16, 22, 31, 0.92 * alpha, out);
+	gfx_text(line, x + wt + STRAP_PAD, ty, STRAP_CAP, 0, STRAP_SPACING, 242, 244, 246, alpha, out);
+}
+
+// All of them at wall-clock `t`, in the DOM's order: GOAL, the bug, the
+// stinger's word, the strap.
+function emit_graphics(t, out) {
+	let b = banner(t);
+	let o = overlay(t);
+	emit_goal(font_codes(b.text), b.alpha, out);
+	emit_bug(font_codes(o.clock), font_codes(o.added), font_codes(o.home), font_codes(o.score[0] + "–" + o.score[1]), font_codes(o.away),
+		o.flash, font_codes(o.replay), o.replay_blink, out);
+	emit_sting_word(o.stinger_word, out);
+	emit_strap(font_codes(o.strap.title), font_codes(o.strap.line), o.strap.alpha, out);
 }
 
 // The analyst's pen, drawn on the grass in the first replay: the scorer's
@@ -1984,5 +2140,6 @@ function frame(t) {
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
 	let sting = stinger_at(tl.wall);
 	if (sting >= 0) emit_stinger(sting, width, height, out);
+	emit_graphics(t, out);
 	return painter_sort(out);
 }

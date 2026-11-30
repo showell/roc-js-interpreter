@@ -14,6 +14,8 @@
 --     must print exactly what canvas/corner/digest.mjs prints running
 --     corner.js; no type's guard may fire in the checked run.
 
+use("./program.shale")
+
 const WHO = "canvas/corner/kava_check.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
@@ -24,6 +26,10 @@ const PORT = "canvas/corner/corner.kava"
 const MATH = "kava/lib/math.kava"
 const MATH_JS = "canvas/campfire/math.js"
 const PORT_MATH = MATH
+-- KavaScript's polygon font, put in front of the port after the math; its
+-- strip, font.js, is what corner.js runs beside.
+const FONT = "kava/lib/font.kava"
+const FONT_JS = "canvas/font/font.js"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 300000, cpu_budget_ms = 200000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -35,7 +41,7 @@ function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local out_dir = "build:roc-js-interpreter/gen/corner-kava/" .. basename(real("."))
   mkdir(out_dir)
-  local core = read(MATH_JS) .. "\n" .. read(CORE)
+  local core = read(MATH_JS) .. "\n" .. read(FONT_JS) .. "\n" .. read(CORE)
   local subset = run({exe, "strip", basename(CORE), core}, {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava strip " .. CORE, whole = 4000000, want = WANT_KAVA})
   if subset.code ~= 0 then fail(WHO .. ": " .. CORE .. " is not in the JS subset: " .. trim(subset.out)) end
   if subset.out ~= core then fail(WHO .. ": kava's strip of " .. CORE .. " changed its text, so it holds an addition") end
@@ -43,7 +49,7 @@ function main()
   local want = node_transcript("canvas/corner/digest.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), read(PORT_MATH) .. "\n" .. read(PORT)}, {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run({exe, mode, basename(PORT), uncommented(read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(PORT))}, {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/corner." .. mode .. ".js"
     replace(js, r.out)

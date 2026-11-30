@@ -57,10 +57,11 @@ The code was written by AI coding agents (Claude), with human supervision.
 
 Open `index.html` in a browser. The picture is drawn at a fixed 960 by
 540 and scaled to fit the window, letterboxed and smoothed as video is,
-with the broadcast's graphics in crisp DOM text placed and sized against
-the picture, as a TV's are. It needs `corner.js` and `driver.js` beside
-it and KavaScript's math, `../campfire/math.js` (kava/lib/math.kava's
-sin, cos, tan, atan2, exp, pow and log, stripped), and nothing else. Space or a click pauses the play, which is its only
+with the broadcast's graphics drawn in the picture. It needs `corner.js`
+and `driver.js` beside it, KavaScript's math, `../campfire/math.js`
+(kava/lib/math.kava's sin, cos, tan, atan2, exp, pow and log, stripped),
+and its font, `../font/font.js` (kava/lib/font.kava, stripped), and
+nothing else. Outside the canvas are only the title and the frame time. Space or a click pauses the play, which is its only
 control: the page has no hidden options or address parameters.
 
 - `node canvas/corner/check.mjs` runs the core under node and holds its
@@ -124,10 +125,14 @@ and a shot: the live play, then each replay slowed. `banner(t)` spells
 GOAL, and `overlay(t)` gives the rest of what lies over the picture: the
 clock, the added time, the teams and the score (with a flash as it
 changes), the replay badge's camera name, and the stinger's progress and
-its word's fade. The page prints these in DOM elements, so the text is
-crisp; the core decides what shows when, so `check.mjs` can hold it. The
-stinger's bands and ball and the analyst's pen are polygons in `frame`, on
-a layer above the fade and on the grass under the players.
+its word's fade. `emit_graphics` draws these as polygons in `frame`, in
+kava/lib/font.kava's letters, on the top layer, sized and coloured as the
+DOM graphics they replaced; the core decides what shows when, so
+`check.mjs` can hold it. The stinger's bands and ball and the analyst's pen
+are polygons too, on a layer under the graphics and on the grass under the
+players. The checks hand kava and js-to-wasm the program without its lines
+of comment alone (`program.shale`): with the font it passes the 131,072
+bytes Linux lets one argument hold.
 
 **Shared code.** Below the story come sections copied from `campfire.js`,
 each headed with the lines it came from and written in the JS subset

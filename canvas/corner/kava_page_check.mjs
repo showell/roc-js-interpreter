@@ -7,10 +7,9 @@
 //
 // 1. It writes kava_module.js beside kava.html: the module as base64, so the
 //    page opens from a file with no server.
-// 2. It holds kava.html's scripts to those the page may load: KavaScript's
-//    math and corner.js for the broadcast's DOM graphics alone (`banner` and
-//    `overlay`), the calling convention, the module and the driver. The
-//    canvas is the module's: nothing in JavaScript draws on it.
+// 2. It holds kava.html's scripts to those the page may load: the calling
+//    convention, the module and the driver. The canvas, the broadcast's
+//    graphics with it, is the module's: nothing in JavaScript draws on it.
 // 3. Through wasm_convention.js's `draw`, the page's own side of the calling
 //    convention, it holds the module's buffer at 960 by 540 for a few t to
 //    raster.js filling corner.js's frame(t).
@@ -39,14 +38,14 @@ const read = (name) => readFileSync(join(here, name), "utf8");
 let wrong = 0;
 
 const scripts = [...read("kava.html").matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-const allowed = ["../campfire/math.js", "corner.js", "../campfire/wasm_convention.js", "kava_module.js", "kava_driver.js"];
+const allowed = ["../campfire/wasm_convention.js", "kava_module.js", "kava_driver.js"];
 if (scripts.join(",") !== allowed.join(",") || /<script>/.test(read("kava.html"))) {
 	console.log("FAIL kava.html loads " + scripts.join(", ") + ", not just " + allowed.join(", "));
 	wrong++;
 }
 
 const { frame, raster, raster_black, wasm_module } = new Function(
-	read("../campfire/math.js") + "\n" + read("corner.js") + "\n" + read("../campfire/raster.js") + "\n" + read("../campfire/wasm_convention.js") + "\nreturn { frame, raster, raster_black, wasm_module };",
+	read("../campfire/math.js") + "\n" + read("../font/font.js") + "\n" + read("corner.js") + "\n" + read("../campfire/raster.js") + "\n" + read("../campfire/wasm_convention.js") + "\nreturn { frame, raster, raster_black, wasm_module };",
 )();
 
 function fnv1a(pixels) {
