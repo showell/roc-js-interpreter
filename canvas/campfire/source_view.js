@@ -19,7 +19,9 @@
 function source_view(link) {
 	var view = null;
 	var was_paused = false;
-	var CLAIM = /^function (\w+)\(.*\scost (\w+(?:\(.*\))?)\s*\{\s*$/;
+	var FUNCTION = /^function (\w+)\(/;
+	var COST = /\bcost (\w+(?:\([^)]*\))?)/;
+	var CLAUSE = /\b(requires|ensures) (.+?)(?=\s+(?:requires|ensures|cost)\b|\s*\{|$)/g;
 	var REPO = "https://github.com/showell/roc-js-interpreter";
 
 	// The file's path in the repo. A module built before its check wrote
@@ -52,6 +54,8 @@ function source_view(link) {
 			"#source-view h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 auto; }",
 			"#source-view button { font: inherit; color: inherit; background: #21262d; border: 1px solid #30363d; border-radius: 6px; padding: 3px 10px; cursor: pointer; }",
 			"#source-view button.on { background: #612bde; border-color: #612bde; color: #fff; }",
+			"#source-view .contracts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 16px 8px; border-bottom: 1px solid #30363d; color: #8d96a3; }",
+			"#source-view .contracts a { color: #7ee2a8; cursor: pointer; text-decoration: underline dotted; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }",
 			"#source-view .files, #source-view .claims { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px 0; }",
 			"#source-view .claims { padding-bottom: 8px; border-bottom: 1px solid #30363d; color: #8d96a3; }",
 			"#source-view a.gh { color: #7aa2f0; font-size: 13px; }",
@@ -80,30 +84,51 @@ function source_view(link) {
 			view.gh.href = REPO + "/blob/master/" + path;
 			view.gh.textContent = path + " on GitHub";
 		}
+		// A function's header runs from its `function` line to the line with
+		// its body's `{`, so a claim or a contract on a line of its own still
+		// belongs to it.
 		var claims = [];
+		var contracts = [];
+		var header = null;
 		file.text.split("\n").forEach(function (text, k) {
 			var line = make("span", "ln", text);
 			line.setAttribute("data-n", String(k + 1));
-			var m = CLAIM.exec(text);
-			if (m) {
-				line.className = "ln claim";
-				claims.push({ name: m[1], cost: m[2], line: line });
+			var start = FUNCTION.exec(text);
+			if (start) header = start[1];
+			if (header !== null) {
+				var cost = COST.exec(text);
+				if (cost) {
+					line.className = "ln claim";
+					claims.push({ name: header, text: "cost " + cost[1], line: line });
+				}
+				var clause;
+				CLAUSE.lastIndex = 0;
+				while ((clause = CLAUSE.exec(text)) !== null) {
+					line.className = "ln claim";
+					contracts.push({ name: header, text: clause[1] + " " + clause[2].trim(), line: line });
+				}
+				if (text.indexOf("{") >= 0) header = null;
 			}
 			view.pre.appendChild(line);
 		});
-		view.claims.appendChild(make("span", "", claims.length === 0
-			? "No cost claims in " + file.name + "."
-			: "Cost claims in " + file.name + ", held by kava's cost check:"));
-		claims.forEach(function (c) {
-			var a = make("a", "", c.name + ": cost " + c.cost);
+		function jump(c) {
+			var a = make("a", "", c.name + ": " + c.text);
 			a.addEventListener("click", function () {
 				var here = view.pre.querySelector(".here");
 				if (here) here.classList.remove("here");
 				c.line.classList.add("here");
 				view.pre.scrollTop = c.line.offsetTop - view.pre.offsetTop - 40;
 			});
-			view.claims.appendChild(a);
-		});
+			return a;
+		}
+		view.claims.appendChild(make("span", "", claims.length === 0
+			? "No cost claims in " + file.name + "."
+			: "Cost claims in " + file.name + ", held by kava's cost check:"));
+		claims.forEach(function (c) { view.claims.appendChild(jump(c)); });
+		view.contracts.textContent = "";
+		view.contracts.style.display = contracts.length === 0 ? "none" : "";
+		view.contracts.appendChild(make("span", "", "Contracts in " + file.name + ", proved by kava before it compiles:"));
+		contracts.forEach(function (c) { view.contracts.appendChild(jump(c)); });
 		view.pre.scrollTop = 0;
 	}
 
@@ -136,13 +161,15 @@ function source_view(link) {
 		gh.rel = "noopener";
 		files.appendChild(gh);
 		var claims = make("div", "claims");
+		var contracts = make("div", "contracts");
 		var pre = make("pre");
 		root.appendChild(header);
 		root.appendChild(files);
 		root.appendChild(claims);
+		root.appendChild(contracts);
 		root.appendChild(pre);
 		document.body.appendChild(root);
-		view = { root: root, files: files, claims: claims, pre: pre, gh: gh };
+		view = { root: root, files: files, claims: claims, contracts: contracts, pre: pre, gh: gh };
 		var first = 0;
 		KAVA_SOURCE.forEach(function (f, i) { if (first === 0 && f.main) first = i; });
 		show(first);
