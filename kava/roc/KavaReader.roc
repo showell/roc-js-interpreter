@@ -773,10 +773,45 @@ KavaReader :: [].{
 					),
 				)
 			}
+			Name(word) if KavaReader.is_held_literal(reader, word) => {
+				Err(KavaState.fault_here(reader, KavaReader.held_literal_fault(word, next.kind)))
+			}
 			Name(word) if KavaReader.is_keyword(word) => Ok(KavaState.advance(reader))
 			Name(word) => Ok(KavaState.advance(KavaReader.name_met(reader, word)))
 			_ => Ok(KavaState.advance(reader))
 		}
+	}
+
+	## Whether `own`, `lent` or `inout` stands before an array or an object
+	## literal on its line (`f(lent [1])`), which JavaScript would read as an
+	## index into, or a stray block after, a name nothing declares: refused,
+	## since only a variable has an owner to hand over or lend from. A
+	## property of that name (`o.lent[0]`) is no such word.
+	is_held_literal : KavaState.State, Str -> Bool
+	is_held_literal = |reader, word| {
+		next = KavaState.next_token(reader).kind
+		is_literal = next == Punct("[") or next == Punct("{")
+		is_property = if reader.at == 0 {
+			False
+		} else {
+			previous = KavaState.previous_token(reader).kind
+			previous == Punct(".") or previous == Punct("?.")
+		}
+		is_word = ["own", "lent", "inout"].contains(word)
+		is_word and is_literal and !is_property and KavaState.is_next_on_line(reader)
+	}
+
+	## The refusal of `word` before a literal opened by `opener`.
+	held_literal_fault : Str, Lexer.TokenKind -> Str
+	held_literal_fault = |word, opener| {
+		named = if (opener == Punct("[")) "`const xs = [...]`" else "`const o = {...}`"
+		does = match word {
+			"own" => "hands over a variable: a literal has no owner to hand it over"
+			"inout" => "lends a variable for change: a literal has no owner to lend from; name it first (${named})"
+			_ => "lends a variable: a literal has no owner to lend from"
+		}
+		bare = "name it first (${named}) or pass it bare"
+		if (word == "inout") "`inout` ${does}" else "`${word}` ${does}; ${bare}"
 	}
 
 	## The reader with the place here recorded when counted mode charges it
