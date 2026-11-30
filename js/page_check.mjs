@@ -320,7 +320,8 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
 const KAVA_PRINTS = "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n";
 const KAVA_PLANTS = [
   ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
-  ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 17 runs n times and `words.includes` at line 18"],
+  ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 18 runs n times and `words.includes` at line 19"],
+  ["cost linear(words.length) {", "cost quadratic(words.length) {", "kava: cost: `rows` claims quadratic(words.length), but kava proves it runs in linear(words.length)"],
 ];
 let kavaChecks = 0;
 {

@@ -4,11 +4,12 @@
 // interpreter runs the plain JavaScript that is left.
 //
 // Change one line to see kava refuse the program:
-// - line 29, `if (width >= 1) {`, to `if (width >= 0) {`: `rows` requires
+// - line 30, `if (width >= 1) {`, to `if (width >= 0) {`: `rows` requires
 //   a width of 1 or more (a width of 0 would loop for good), and kava can
 //   no longer prove it at the call;
-// - line 18, `!seen.has(w)`, to `!words.includes(w)`: a search of the list
-//   inside the loop makes `rows` quadratic, not the linear it claims.
+// - line 19, `!seen.has(w)`, to `!words.includes(w)`: a search of the list
+//   inside the loop makes `rows` quadratic, not the linear it claims;
+// - line 15, `linear` to `quadratic`: a claim must be exact, not loose.
 
 // How many rows of `width` words the distinct words fill.
 function rows(words: string[], width: i64): i64 requires 1 <= width cost linear(words.length) {
