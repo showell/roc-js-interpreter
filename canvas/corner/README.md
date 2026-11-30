@@ -39,7 +39,12 @@ which turns to 2-1 a second after the ball goes in. Then come two slowed
 replays, the first from the far side and the second from behind the net,
 each lingering a moment on the net after the ball goes in and each
 brought in by a stinger: red, gold and navy bands wipe across the
-screen with a spinning ball and the word REPLAY, hiding the cut. In a
+screen with a spinning ball and the word REPLAY, hiding the cut. While
+the bands cross, the picture under them stands still: the shot as the
+stinger began until the cut, then the replay as it will be when the
+stinger ends, so each runs on unbroken. A slow page (the wasm one) fills
+that held picture once and then only the bands over a copy of it
+(`kava_scene.kava`'s `draw`; `stinger_cost.mjs` times it). In a
 replay a REPLAY badge with the camera's name takes the score's place, and
 the clock runs on beside it. In the first replay, once the ball is off his head, a strap gives the
 header's speed, measured from the play at a real pace. The analyst's pen draws
