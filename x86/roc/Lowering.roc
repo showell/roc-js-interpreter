@@ -1908,11 +1908,18 @@ code_items = |context, frames| {
 	# starts at the function's start, with no marks.
 	var $from = 0
 	var $marks = Dict.empty()
+	# What every walk starts from, made once and again at each demotion,
+	# which changes the entry (`WalkSetup`).
+	var $setup = match walk_setup(context, { frames, demoted: [] }) {
+		Ok(made) => made
+		Err(refused) => return Err({ refused, calls: [] })
+	}
 	while True {
 		walked = code_walk(
 			context,
 			{
 				frames,
+				setup: $setup,
 				heads: $heads,
 				doubted: $doubted,
 				demoted: $demoted,
@@ -1953,6 +1960,10 @@ code_items = |context, frames| {
 				# A demotion is no widening: each slot is demoted at most once,
 				# so those walks end too.
 				$demoted = $demoted.concat(slots)
+				$setup = match walk_setup(context, { frames, demoted: $demoted }) {
+					Ok(made) => made
+					Err(refused) => return Err({ refused, calls: [] })
+				}
 				# A loop's head widened before holds the slots' `Integer`s,
 				# which are doubles from now on.
 				$heads = $heads.map(|_, head| without_integers(head, slots))
@@ -2045,7 +2056,12 @@ without_integers = |state, slots| {
 FramePlans : {
 	shaped : ShapeGuards.ShapePlan,
 	planned : { plans : List(LoopInvariants.LoopPlan), frame_size : U64 },
+	# The first plan of each planned loop's head, so a walk finds a head's
+	# plan at its place without a scan of them all.
+	plan_at : Dict(U64, LoopInvariants.LoopPlan),
 	looped_to : List(U64),
+	# The same places as a set, so each instruction's test is constant.
+	looped_at : Set(U64),
 }
 
 ## A code's `FramePlans`: none of shapes or loops' facts in a program with
@@ -2077,7 +2093,14 @@ frame_plans_of = |original, { trying, field_slots, versions }| {
 				},
 			)
 		}
-	{ shaped, planned, looped_to: loop_targets(original) }
+	var $plan_at = Dict.empty()
+	for plan in planned.plans {
+		if !$plan_at.contains(plan.head) {
+			$plan_at = $plan_at.insert(plan.head, plan)
+		}
+	}
+	looped_to = loop_targets(original)
+	{ shaped, planned, plan_at: $plan_at, looped_to, looped_at: Set.from_list(looped_to) }
 }
 
 ## What a walk holds as it goes, taken at each loop's head before the
@@ -2101,7 +2124,36 @@ WalkMark : {
 	assumed : Dict(U64, List(U64)),
 	origins : List(LoweringBasics.StackOrigin),
 	active : List(LoopInvariants.LoopPlan),
+	live : List(LoopInvariants.LoopPlan),
 	remarks : List(Remarks.Remark),
+}
+
+## What each of a code's walks starts from, the same for every walk
+## between two demotions: the code with its planned frame, what the function
+## keeps, the kinds kava proves of its walks' items (`proved_items`), the
+## parameters its entry makes doubles (`entry_doubles`) and its start state.
+WalkSetup : {
+	code : Bytecode.Code,
+	function_kept : LoweringBasics.Kept,
+	walked_items : Dict(U64, LoweringBasics.Kind),
+	entered : List(U64),
+	start : LoweringBasics.State,
+}
+
+## A code's `WalkSetup` with the slots `demoted` so far.
+walk_setup : LoweringBasics.Context, { frames : FramePlans, demoted : List(U64) } -> Try(WalkSetup, [Refused(Str)])
+walk_setup = |context, { frames, demoted }| {
+	original = context.program.codes.get(context.index) ?? crash "Lowering.walk_setup: a code"
+	code = { ..original, frame_size: frames.planned.frame_size }
+	entered = entry_doubles(context, { code, demoted })
+	start = start_state(context, { code, entered })?
+	Ok({
+		code,
+		function_kept: ShapeGuards.kept_of(frames.shaped),
+		walked_items: proved_items(context, code),
+		entered,
+		start,
+	})
 }
 
 ## One pass of `code_items` with the loop heads widened so far, from the
@@ -2111,6 +2163,7 @@ WalkMark : {
 code_walk : LoweringBasics.Context,
 {
 	frames : FramePlans,
+	setup : WalkSetup,
 	heads : Dict(U64, LoweringBasics.State),
 	doubted : Dict(U64, List(U64)),
 	demoted : List(U64),
@@ -2142,6 +2195,7 @@ code_walk = |
 	context,
 	{
 		frames,
+		setup,
 		heads,
 		doubted,
 		demoted,
@@ -2151,12 +2205,8 @@ code_walk = |
 		marks,
 	},
 | {
-	{ shaped, planned, looped_to } = frames
-	original = context.program.codes.get(context.index) ?? crash "Lowering.code_walk: a code"
-	function_kept = ShapeGuards.kept_of(shaped)
-	code = { ..original, frame_size: planned.frame_size }
-	entered = entry_doubles(context, { code, demoted })
-	start = start_state(context, { code, entered })?
+	{ shaped, planned: _, plan_at, looped_to, looped_at } = frames
+	{ code, function_kept, walked_items, entered, start } = setup
 	skipped = context.skipped
 	begun =
 		if from == 0 {
@@ -2179,6 +2229,7 @@ code_walk = |
 				assumed: Dict.empty(),
 				origins: [],
 				active: [],
+				live: [],
 				remarks: [],
 			}
 		} else {
@@ -2216,13 +2267,14 @@ code_walk = |
 	# were loaded at their way in (LoopInvariants).
 	var $origins = begun.origins
 	var $active = begun.active
+	# Those of them whose loops the walk is still inside, as it goes past a
+	# loop's end for good (`LoopInvariants.kept_at` reads no other).
+	var $live = begun.live
 	# The bounds checks' remarks, place by place (IndexLowering's
 	# `access_remarks`).
 	var $remarks = begun.remarks
-	# The kind kava's types prove of each walk's items, by its hidden slot.
-	walked_items = proved_items(context, code)
 	for at in from..<code.ops.len() {
-		if looped_to.contains(at) {
+		if looped_at.contains(at) {
 			$marks = $marks.insert(
 				at,
 				{
@@ -2244,6 +2296,7 @@ code_walk = |
 					assumed: $assumed,
 					origins: $origins,
 					active: $active,
+					live: $live,
 					remarks: $remarks,
 				},
 			)
@@ -2253,7 +2306,7 @@ code_walk = |
 			Flowing(_) => True
 		}
 		meets =
-			looped_to.contains(at)
+			looped_at.contains(at)
 				or $pending.contains(at)
 				or (
 					match $flowing {
@@ -2311,7 +2364,7 @@ code_walk = |
 			_ => {}
 		}
 		# A planned loop's facts, loaded on the way in alone, before its head.
-		match (planned.plans.find_first(|plan| plan.head == at), arriving) {
+		match (plan_at.get(at), arriving) {
 			(Ok(plan), Arrives(reached)) if fell and !$pending.contains(at) => {
 				kept = LoopInvariants.kept_at_entry(plan.kept, reached)
 				if LoopInvariants.is_kept(kept) {
@@ -2327,6 +2380,7 @@ code_walk = |
 						LoopInvariants.preheader_items(head_site, { kept, piece: "in" }),
 					)
 					$active = $active.append({ ..plan, kept })
+					$live = $live.append({ ..plan, kept })
 				}
 			}
 			_ => {}
@@ -2368,15 +2422,16 @@ code_walk = |
 					} else {
 						$origins
 					}
+				$live = $live.keep_if(|plan| at <= plan.back)
 				site = {
 					context,
 					code,
 					at,
 					skipped,
 					origins: origins_here,
-					kept: with_function_kept(function_kept, LoopInvariants.kept_at($active, at)),
+					kept: with_function_kept(function_kept, LoopInvariants.kept_at($live, at)),
 				}
-				head_alone = looped_to.contains(at) and fell and !$pending.contains(at)
+				head_alone = looped_at.contains(at) and fell and !$pending.contains(at)
 				checked =
 					if !meets {
 						$checked
@@ -2391,7 +2446,7 @@ code_walk = |
 						)
 						$assumed = $assumed.insert(at, started.whole_slots)
 						started
-					} else if fell or looped_to.contains(at) {
+					} else if fell or looped_at.contains(at) {
 						IndexLowering.nothing_proved(depth_here)
 					} else {
 						match $arrivals.get(at) {
@@ -2401,7 +2456,7 @@ code_walk = |
 							_ => IndexLowering.nothing_proved(depth_here)
 						}
 					}
-				joined_at = |place| $pending.contains(place) or looped_to.contains(place)
+				joined_at = |place| $pending.contains(place) or looped_at.contains(place)
 				joined = joined_at(at + 1)
 				# What an instruction's `Integer`s are made doubles by changes no
 				# value, so what the run proved holds past it; a function made a
