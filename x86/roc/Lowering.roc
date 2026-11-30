@@ -5466,7 +5466,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 			# The key's hash, worked out here, saves hashing it as it runs
 			# (ObjectTable's header); so do the write's and the method's below.
-			called = [
+			called = |_| [
 				Emit.load(Rdi, top_place(0)),
 				Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
 				Emit.imm(R8, ObjectTable.key_hash(key)),
@@ -5489,7 +5489,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 												place: top_place(0),
 												integer: LoweringBasics.is_integer(given),
 												hoisted: hoisted_receiver(site, { state, down: 0 }),
-												slow_items: called,
+												slow_items: called({}),
 											},
 										)
 									} else {
@@ -5499,7 +5499,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 												kind,
 												key,
 												receiver: top_place(0),
-												slow_items: called,
+												slow_items: called({}),
 											},
 										)
 										if key == "size" and kind == Value {
@@ -5685,29 +5685,31 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					value = LoweringBasics.kind_below(state, 0)
 					# The runtime's write may add a key, so a loop's kept facts are
 					# loaded again after it (LoopInvariants).
-					called = [
-						Emit.load(Rdi, top_place(1)),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
-						Emit.load(Rdx, top_place(0)),
-						Emit.imm(R8, ObjectTable.key_hash(key)),
-						Emit.call(ObjectTable.set_property_hashed),
-					].concat(LoopInvariants.refresh_items(site))
-					written = field_write_items(
-						site,
-						{
-							kind: LoweringBasics.kind_below(state, 1),
-							key,
-							receiver: top_place(1),
-							value_place: top_place(0),
-							slow_items: called,
-						},
-					)
+					written = |_| {
+						called = [
+							Emit.load(Rdi, top_place(1)),
+							Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
+							Emit.load(Rdx, top_place(0)),
+							Emit.imm(R8, ObjectTable.key_hash(key)),
+							Emit.call(ObjectTable.set_property_hashed),
+						].concat(LoopInvariants.refresh_items(site))
+						field_write_items(
+							site,
+							{
+								kind: LoweringBasics.kind_below(state, 1),
+								key,
+								receiver: top_place(1),
+								value_place: top_place(0),
+								slow_items: called,
+							},
+						)
+					}
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
 								site,
 								|_|
-									written.concat(
+									written({}).concat(
 										LoweringBasics.copy_items({
 											from: top_place(0),
 											to: top_place(1),
@@ -5803,22 +5805,23 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		}
 		GetIndex(_) if LoweringBasics.holds_numbers(LoweringBasics.kind_below(state, 1)) => {
 			access = item_access(state, { checked, instruction })
-			read = IndexLowering.item_read_items(
-				site,
-				{
-					kinds: access.kinds,
-					receiver: top_place(1),
-					index: top_place(0),
-					checks: access.checks,
-					hoisted: hoisted_receiver(site, { state, down: 1 }),
-					slow_items: [Emit.jmp(Runtime.numbers_read_not_compiled)],
-				},
-			)
+			read = |_|
+				IndexLowering.item_read_items(
+					site,
+					{
+						kinds: access.kinds,
+						receiver: top_place(1),
+						index: top_place(0),
+						checks: access.checks,
+						hoisted: hoisted_receiver(site, { state, down: 1 }),
+						slow_items: [Emit.jmp(Runtime.numbers_read_not_compiled)],
+					},
+				)
 			item = item_integer(LoweringBasics.kind_below(state, 1), top_place(1))
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, |_|
-						read.concat(item.statements)),
+						read({}).concat(item.statements)),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item.kind),
 				),
 			)
@@ -5826,12 +5829,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		GetIndex(_) =>
 			match LoweringBasics.kind_below(state, 1) {
 				Array | String | Object | Value | Null | Undefined => {
-					called = index_double_items(site, { state, down: 0 }).concat([
-						Emit.load(Rdi, top_place(1)),
-						Emit.load(Rsi, top_place(0)),
-						Emit.call(Runtime.get_index),
-						Emit.store(top_place(1), Rax),
-					])
+					called = |_|
+						index_double_items(site, { state, down: 0 }).concat([
+							Emit.load(Rdi, top_place(1)),
+							Emit.load(Rsi, top_place(0)),
+							Emit.call(Runtime.get_index),
+							Emit.store(top_place(1), Rax),
+						])
 					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
@@ -5846,7 +5850,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											index: top_place(0),
 											checks: access.checks,
 											hoisted: hoisted_receiver(site, { state, down: 1 }),
-											slow_items: called,
+											slow_items: called({}),
 										},
 									),
 							),
@@ -5866,14 +5870,15 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					written = LoweringBasics.kind_below(state, 2)
 					# The runtime's write may append or add a key, so a loop's kept
 					# facts are loaded again after it (LoopInvariants).
-					called = index_double_items(site, { state, down: 1 })
-						.concat([
-							Emit.load(Rdi, top_place(2)),
-							Emit.load(Rsi, top_place(1)),
-							Emit.load(Rdx, top_place(0)),
-							Emit.call(Runtime.set_index),
-						])
-						.concat(LoopInvariants.refresh_items(site))
+					called = |_|
+						index_double_items(site, { state, down: 1 })
+							.concat([
+								Emit.load(Rdi, top_place(2)),
+								Emit.load(Rsi, top_place(1)),
+								Emit.load(Rdx, top_place(0)),
+								Emit.call(Runtime.set_index),
+							])
+							.concat(LoopInvariants.refresh_items(site))
 					access = item_access(state, { checked, instruction })
 					Ok(
 						LoweringBasics.falling(
@@ -5890,7 +5895,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 											stored: item_stored({ array: written, stored: value }),
 											hoisted: hoisted_receiver(site, { state, down: 2 }),
 											checks: access.checks,
-											slow_items: called,
+											slow_items: called({}),
 										},
 									).concat(
 										LoweringBasics.copy_items({
@@ -6509,35 +6514,37 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				(Object, _) | (Value, _) | (Null, _) | (Undefined, _) => {
 					kind = LoweringBasics.kind_below(state, 0)
 					reader = property_reader(site, name)
-					slow_items = [
-						Emit.load(Rdi, top_place(0)),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-						Emit.imm(R8, ObjectTable.key_hash(name)),
-						Emit.call(reader),
-						Emit.store(next_place, Rax),
-					]
 					# A method's name read in line from the instance's class's table
 					# (MethodTables' header), as the runtime's method read reads it.
 					is_instance_kind = kind == Object or kind == Value
 					reads_table = reader == ObjectTable.get_method_hashed and is_instance_kind
-					items = match site.context.methods.places.get(name) {
-						Ok(places) if reads_table =>
-							MethodTables.table_read_items(
-								site,
-								{
-									places,
-									receiver: top_place(0),
-									receiver_kind: kind,
-									key: name,
-									result: next_place,
-									slow_items,
-								},
-							)
-						_ => slow_items
+					items = |_| {
+						slow_items = [
+							Emit.load(Rdi, top_place(0)),
+							Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
+							Emit.imm(R8, ObjectTable.key_hash(name)),
+							Emit.call(reader),
+							Emit.store(next_place, Rax),
+						]
+						match site.context.methods.places.get(name) {
+							Ok(places) if reads_table =>
+								MethodTables.table_read_items(
+									site,
+									{
+										places,
+										receiver: top_place(0),
+										receiver_kind: kind,
+										key: name,
+										result: next_place,
+										slow_items,
+									},
+								)
+							_ => slow_items
+						}
 					}
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, |_| items),
+							LoweringBasics.site_items(site, items),
 							LoweringBasics.with_top(state, Value),
 						),
 					)

@@ -605,21 +605,23 @@ BuiltinLowering :: [].{
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
 				number = numbered ?? crash "BuiltinLowering.array_method_items: a method's number"
-				called = LoweringBasics.arguments_array_items(site, { base, count })
-					.concat([
-						Emit.mov(Rdx, Rax),
-						Emit.load(Rdi, receiver),
-						Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
-						Emit.imm(Rcx, number.to_i64_wrap()),
-						Emit.call(Runtime.collection_method),
-						Emit.store(receiver, Rax),
-					])
-				items = match collection_fast_path(name, count) {
-					Ok(fast) =>
-						collection_fast_items(site, { fast, receiver, base, slow_items: called })
-					Err(NoFastPath) => called
-				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| items), after(Value)))
+				called = |_|
+					LoweringBasics.arguments_array_items(site, { base, count })
+						.concat([
+							Emit.mov(Rdx, Rax),
+							Emit.load(Rdi, receiver),
+							Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
+							Emit.imm(Rcx, number.to_i64_wrap()),
+							Emit.call(Runtime.collection_method),
+							Emit.store(receiver, Rax),
+						])
+				items = |_|
+					match collection_fast_path(name, count) {
+						Ok(fast) =>
+							collection_fast_items(site, { fast, receiver, base, slow_items: called({}) })
+						Err(NoFastPath) => called({})
+					}
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(Value)))
 			}
 			("splice", _) => {
 				called = |_|

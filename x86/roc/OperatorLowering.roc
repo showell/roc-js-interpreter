@@ -206,7 +206,7 @@ OperatorLowering :: [].{
 			(Add, _) =>
 				match LoweringBasics.added_kind(kinds) {
 					Ok(kind) => {
-						called = [
+						called = |_| [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.add),
@@ -214,7 +214,7 @@ OperatorLowering :: [].{
 						]
 						# Two values that may be numbers are added in line when they
 						# are, and by `runtime_add` when either isn't.
-						statements =
+						statements = |_|
 							if LoweringBasics.are_numeric(kinds) {
 								numbers_first_items(
 									site,
@@ -223,16 +223,15 @@ OperatorLowering :: [].{
 										left,
 										right,
 										fast_items: arithmetic(Addsd).statements,
-										slow_items: called,
+										slow_items: called({}),
 									},
 								)
 							} else {
-								called
+								called({})
 							}
 						Ok(
 							LoweringBasics.falling(
-								LoweringBasics.site_items(site, |_|
-									statements),
+								LoweringBasics.site_items(site, statements),
 								LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 							),
 						)
@@ -303,17 +302,18 @@ OperatorLowering :: [].{
 						Instruction(Setcc({ condition: Be, to: Al })),
 					]
 				}
-				called = [
-					Emit.load(Rdi, left),
-					Emit.load(Rsi, right),
-					Emit.call(Runtime.compare),
-				]
-					.concat(mapped)
-					.concat(LoweringBasics.boolean_items)
-					.append(Emit.store(left, Rax))
+				called = |_|
+					[
+						Emit.load(Rdi, left),
+						Emit.load(Rsi, right),
+						Emit.call(Runtime.compare),
+					]
+						.concat(mapped)
+						.concat(LoweringBasics.boolean_items)
+						.append(Emit.store(left, Rax))
 				# Two values that may be numbers are ordered in line when they are,
 				# and by `runtime_compare` when either isn't (two strings).
-				statements =
+				statements = |_|
 					if LoweringBasics.are_numeric(kinds) {
 						numbers_first_items(
 							site,
@@ -322,16 +322,15 @@ OperatorLowering :: [].{
 								left,
 								right,
 								fast_items: numbered.statements,
-								slow_items: called,
+								slow_items: called({}),
 							},
 						)
 					} else {
-						called
+						called({})
 					}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_|
-							statements),
+						LoweringBasics.site_items(site, statements),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 					),
 				)
@@ -340,29 +339,30 @@ OperatorLowering :: [].{
 				Remainder,
 				_,
 			) if LoweringBasics.is_numeric(kinds.0) and LoweringBasics.is_numeric(kinds.1) => {
-				called = [
+				called = |_| [
 					Emit.load(Rdi, left),
 					Emit.load(Rsi, right),
 					Emit.call(Runtime.remainder),
 					Emit.store(left, Rax),
 				]
-				statements = match known_divisor(site, { state, checked }) {
-					Ok(divisor) =>
-						constant_remainder_items(
-							site,
-							{
-								kind: kinds.0,
-								left,
-								divisor,
-								slow_items: called,
-							},
-						)
-					Err(Unknown) => called
-				}
+				divided = known_divisor(site, { state, checked })
+				statements = |_|
+					match divided {
+						Ok(divisor) =>
+							constant_remainder_items(
+								site,
+								{
+									kind: kinds.0,
+									left,
+									divisor,
+									slow_items: called({}),
+								},
+							)
+						Err(Unknown) => called({})
+					}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_|
-							statements),
+						LoweringBasics.site_items(site, statements),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 					),
 				)
@@ -575,12 +575,6 @@ OperatorLowering :: [].{
 				Emit.jcc(A, label),
 			]
 		}
-		called = [
-			Emit.load(Rdi, left),
-			Emit.load(Rsi, right),
-			Emit.call(Runtime.compare),
-		]
-			.concat(answered)
 		statements = |_|
 			if kinds == (Number, Number) {
 				compared
@@ -592,7 +586,12 @@ OperatorLowering :: [].{
 						left,
 						right,
 						fast_items: compared,
-						slow_items: called,
+						slow_items: [
+							Emit.load(Rdi, left),
+							Emit.load(Rsi, right),
+							Emit.call(Runtime.compare),
+						]
+							.concat(answered),
 					},
 				)
 			}
@@ -939,12 +938,6 @@ OperatorLowering :: [].{
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(unequal, label),
 		]
-		called = [
-			Emit.load(Rdi, left),
-			Emit.load(Rsi, right),
-			Emit.call(Runtime.strict_equal),
-		]
-			.concat(answered)
 		statements = |_|
 			if kinds == (Number, Number) {
 				compared.concat(jumped)
@@ -956,7 +949,12 @@ OperatorLowering :: [].{
 						left,
 						right,
 						fast_items: compared.concat(jumped),
-						slow_items: called,
+						slow_items: [
+							Emit.load(Rdi, left),
+							Emit.load(Rsi, right),
+							Emit.call(Runtime.strict_equal),
+						]
+							.concat(answered),
 					},
 				)
 			}
