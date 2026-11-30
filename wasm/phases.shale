@@ -9,10 +9,10 @@
 -- math.kava, kava/lib/scene.kava, then campfire.kava) with js-to-wasm's `stop=<phase>`
 -- (wasm/roc/JsToWasm.roc's `phase_line`), once for each phase, each run
 -- through the phases before it, so a phase's CPU time is its run's less the
--- run before. `lowered` compiles and analyses the program again inside
--- Lower.tree_module, so its own share is a compile, an analysis and the
--- lowering, and the last line says the lowering's alone: `lowered` less
--- `analysed`, less `analysed`'s own share again.
+-- run before. `lowered` analyses the program once, as `analysed` does, but
+-- compiles it twice (once for the phase's line, once inside
+-- Lower.tree_module), so the last line says the lowering's alone: `lowered`
+-- less `analysed`, less `compiled`'s own share.
 -- Each run is one process: its start is in every phase's run alike.
 
 const WHO = "wasm/phases.shale"
@@ -34,7 +34,7 @@ function main()
     print(phase .. ": " .. r.cpu_ms .. " ms in all, " .. (r.cpu_ms - before) .. " ms its own (" .. trim(r.out) .. ")")
     before = r.cpu_ms
   end
-  print("the lowering alone (lowered less analysed, less a compile and an analysis): " .. (times.lowered - 2 * times.analysed + times.typed) .. " ms")
+  print("the lowering alone (lowered less analysed, less a compile): " .. (times.lowered - times.analysed - (times.compiled - times.typed)) .. " ms")
 end
 
 main()
