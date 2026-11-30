@@ -53,6 +53,13 @@
 -- **THE CHECK CAN SEE:** with `within` planted to take every ratio as 2,
 -- kava/programs.shale went red, the cliff and composed.kava's helper both
 -- passing against their .cost.out files (2026-11-28), and was put back.
+-- Both are refused statically now, so they are no longer measured, and no
+-- test of kava/tests/cost/ holds the measurement's FAIL.
+--
+-- **THE BOUND CAN FIRE:** a planted claim whose loop never ends (beside
+-- one that holds) printed the PASS, then `FAIL claim spins (plant.kava,
+-- line 13): the measured run passed 90 s`, exit 1 (2026-11-30). It costs
+-- the whole bound, so it is not kept as a test.
 --
 -- Each claim prints PASS or FAIL with its counts and ratios, and a failing
 -- one names the site whose count grows fastest: its line, what it is, and
@@ -64,8 +71,11 @@
 -- **THE STATIC CHECK COMES FIRST:** `kava checked` judges the program before
 -- it runs (kava/roc/KavaCostCheck.roc: each loop, walking builtin and call
 -- of a costed function, against its claim), and its refusal is a line
--- `FAIL statically (<file>): <why>` that fails the run. Counted mode
--- doesn't judge it, so the measurement still runs, the second opinion.
+-- `FAIL statically (<file>): <why>` that fails the run. A refused program
+-- is not measured: node never runs it, since the claim refused may not end
+-- under node (a loop that stands still). The static check stops at its
+-- first refusal, naming a line, not a claim, so the whole program is left
+-- unmeasured; the measurement, the second opinion, runs once it passes.
 --
 -- kava is built on the dev backend by tools/roc_build.shale (the prelude's
 -- built_roc), only when its cache holds no build of these inputs; the
@@ -76,6 +86,12 @@ const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const NODE_CLOCK = "js/node_clock.cjs"
 const DOUBLINGS = 3
+-- node's measured run is held to this many seconds of wall time, and one
+-- past it fails naming the claim it was measuring. The slowest of the
+-- claims checked today take about 21 s (the campfire's) and 17 s
+-- (tests/cost/calls.kava, typed_cliff.kava) on a quiet box; a busy one
+-- doubles that, and the rest is margin.
+const NODE_LIMIT_S = 90
 
 const board = {held = 0, failed = 0}
 
@@ -305,17 +321,26 @@ function main()
     text = text .. piece
   end
   local static_fault = static_check(exe, file, text)
+  local big_k = k + DOUBLINGS - 1
+  print("kava cost: " .. basename(file) .. " at n = " .. base .. " to " .. (base * 8) .. ", each ratio within 1/" .. (2 * big_k) .. " of its class's")
+  -- A program the static check refuses is not measured: its refusal is the
+  -- verdict, and the claim it names may not end under node (a loop that
+  -- stands still, as refused/cost-halving-stands-still.kava's).
+  if static_fault ~= nil then
+    print("FAIL statically (" .. basename(file) .. "): " .. placed(static_fault))
+    print("kava cost: not measured, since the static check refuses the program")
+    fail(WHO .. ": the static check refuses " .. file)
+  end
   local r = run({exe, "counted", basename(file), text}, {timeout_ms = 60000, whole = 4000000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real(".")) .. "/cost"
   mkdir(out_dir)
   local js = out_dir .. "/" .. basename(file) .. ".js"
   replace(js, r.out)
-  local n = run({"node", "--require", real(NODE_CLOCK), real(js), "--kava-cost", "" .. base}, {timeout_ms = 300000, cpu_budget_ms = 120000, stage = "node --kava-cost " .. file, whole = 4000000, want = WANT_NODE, nice = 19})
-  if n.code ~= 0 then fail(WHO .. ": node exited " .. n.code .. " on " .. file .. ": " .. trim(n.out)) end
-  local big_k = k + DOUBLINGS - 1
-  print("kava cost: " .. basename(file) .. " at n = " .. base .. " to " .. (base * 8) .. ", each ratio within 1/" .. (2 * big_k) .. " of its class's")
-  if static_fault ~= nil then print("FAIL statically (" .. basename(file) .. "): " .. placed(static_fault)) end
+  -- The wall bound is the one that fires: the CPU budget sits past it, so
+  -- a run that never ends is this script's loud failure, naming the claim.
+  local n = run({"node", "--require", real(NODE_CLOCK), real(js), "--kava-cost", "" .. base}, {timeout_ms = NODE_LIMIT_S * 1000, cpu_budget_ms = NODE_LIMIT_S * 2000, stage = "node --kava-cost " .. file, whole = 4000000, want = WANT_NODE, nice = 19})
+  if n.ended ~= "timeout" and get(n, "code", -1) ~= 0 then fail(WHO .. ": node ended (" .. n.ended .. ") on " .. file .. ": " .. trim(n.out)) end
   local claims = 0
   for l in lines(n.out) do
     if starts_with(l, "kava-cost ") then
@@ -323,10 +348,22 @@ function main()
       judge(json_read(sub(l, 11), {null = -1}), base)
     end
   end
+  if n.ended == "timeout" then
+    -- node prints each claim's line as its measurement ends, so the claim
+    -- running is the first of the counted program's table not yet printed.
+    local rows = re_find_all(r.out, "\\{ id: [0-9]+, name: \"([^\"]*)\", line: ([0-9]+),")
+    local row = get(rows, claims + 1, nil)
+    local who = "the loop claims"
+    if row ~= nil then
+      who = (row.groups[1] == "" and "a function" or row.groups[1]) .. " " .. head_place(tonumber(row.groups[2]))
+      if claims == 0 then who = who .. " (or the program's top level, which runs before it)" end
+    end
+    verdict(false, "claim " .. who .. ": the measured run passed " .. NODE_LIMIT_S .. " s", {})
+    fail(WHO .. ": node passed its " .. NODE_LIMIT_S .. " s on " .. file)
+  end
   if claims == 0 then fail(WHO .. ": " .. file .. " makes no cost claim") end
   print("kava cost: " .. board.held .. " of " .. claims .. " claims hold")
   if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. claims .. " claims fail") end
-  if static_fault ~= nil then fail(WHO .. ": the static check refuses " .. file) end
 end
 
 main()
