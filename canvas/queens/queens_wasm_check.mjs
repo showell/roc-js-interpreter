@@ -23,11 +23,12 @@
 // The last line is `queens_wasm_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withBrowser, tab, load, evaluate, sleep } from "../../tools/chromium.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repo_root = join(here, "..", "..");
 const [module_path] = process.argv.slice(2);
 if (!module_path) {
 	console.error("usage: node canvas/queens/queens_wasm_check.mjs MODULE.wasm");
@@ -40,7 +41,7 @@ const KAVA_SOURCE = [
 	{ name: "queens.kava", path: "queens.kava", main: true },
 	{ name: "queens_wasm.kava", path: "queens_wasm.kava" },
 	{ name: "queens_state_check.kava", path: "queens_state_check.kava" },
-].map((f) => ({ name: f.name, main: f.main === true, text: readFileSync(join(here, f.path), "utf8") }));
+].map((f) => ({ name: f.name, repo: relative(repo_root, join(here, f.path)), main: f.main === true, text: readFileSync(join(here, f.path), "utf8") }));
 writeFileSync(join(here, "queens_wasm_module.js"), "// Written by queens_wasm_check.mjs from queens_wasm.kava's module; not kept in git.\nvar QUEENS_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");

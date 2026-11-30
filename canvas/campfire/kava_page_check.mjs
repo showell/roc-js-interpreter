@@ -24,11 +24,12 @@
 // The last line is `kava_page_check: ...`, or it exits 1 saying what differed.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withBrowser, tab, load, evaluate, sleep } from "../../tools/chromium.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repo_root = join(here, "..", "..");
 const [module_path] = process.argv.slice(2);
 if (!module_path) {
 	console.error("usage: node canvas/campfire/kava_page_check.mjs MODULE.wasm");
@@ -42,7 +43,7 @@ const KAVA_SOURCE = [
 	{ name: "campfire.kava", path: "campfire.kava", main: true },
 	{ name: "raster.kava", path: "raster.kava" },
 	{ name: "kava_scene.kava", path: "kava_scene.kava" },
-].map((f) => ({ name: f.name, main: f.main === true, text: readFileSync(join(here, f.path), "utf8").replace(/\nmain\(\);\n$/, "\n") }));
+].map((f) => ({ name: f.name, repo: relative(repo_root, join(here, f.path)), main: f.main === true, text: readFileSync(join(here, f.path), "utf8").replace(/\nmain\(\);\n$/, "\n") }));
 writeFileSync(join(here, "kava_module.js"), "// Written by kava_page_check.mjs from kava_scene.kava's module; not kept in git.\nvar KAVA_WASM_BASE64 = \"" + bytes.toString("base64") + "\";\nvar KAVA_SOURCE = " + JSON.stringify(KAVA_SOURCE) + ";\n");
 
 const read = (name) => readFileSync(join(here, name), "utf8");

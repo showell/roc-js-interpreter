@@ -12,12 +12,30 @@
 // kava/LANGUAGE.md, which kava's cost check holds), each a jump to its line,
 // and shows the text plain and monospaced. Opening it pauses the page's
 // animation (its driver's `paused`); "Back to the animation" or Escape
-// closes it and puts `paused` back as it was.
+// closes it and puts `paused` back as it was. Each file links to its copy
+// on GitHub (master), by the repo path its check wrote (`repo`), or, for a
+// module built before checks wrote one, by the path its name implies.
 
 function source_view(link) {
 	var view = null;
 	var was_paused = false;
 	var CLAIM = /^function (\w+)\(.*\scost (\w+(?:\(.*\))?)\s*\{\s*$/;
+	var REPO = "https://github.com/showell/roc-js-interpreter";
+
+	// The file's path in the repo. A module built before its check wrote
+	// `repo` has only names, which say the path: the library files live in
+	// kava/lib, the raster with the campfire, and a scene file with its page's
+	// main file.
+	function repo_path(file) {
+		if (file.repo) return file.repo;
+		if (file.name === "math.kava" || file.name === "font.kava") return "kava/lib/" + file.name;
+		if (file.name === "raster.kava") return "canvas/campfire/raster.kava";
+		var home = null;
+		KAVA_SOURCE.forEach(function (f) {
+			if (f.main) home = { "corner.kava": "canvas/corner/", "campfire.kava": "canvas/campfire/", "queens.kava": "canvas/queens/" }[f.name] || null;
+		});
+		return home === null ? null : home + file.name;
+	}
 
 	function make(tag, cls, text) {
 		var el = document.createElement(tag);
@@ -36,6 +54,7 @@ function source_view(link) {
 			"#source-view button.on { background: #612bde; border-color: #612bde; color: #fff; }",
 			"#source-view .files, #source-view .claims { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px 0; }",
 			"#source-view .claims { padding-bottom: 8px; border-bottom: 1px solid #30363d; color: #8d96a3; }",
+			"#source-view a.gh { color: #7aa2f0; font-size: 13px; }",
 			"#source-view .claims a { color: #ffce40; cursor: pointer; text-decoration: underline dotted; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }",
 			"#source-view pre { flex: 1; margin: 0; padding: 8px 0; overflow: auto; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; tab-size: 4; }",
 			"#source-view .ln { display: block; padding: 0 16px 0 0; white-space: pre; }",
@@ -55,6 +74,12 @@ function source_view(link) {
 		for (var b = 0; b < buttons.length; b++) buttons[b].className = b === i ? "on" : "";
 		view.pre.textContent = "";
 		view.claims.textContent = "";
+		var path = repo_path(file);
+		view.gh.style.display = path === null ? "none" : "";
+		if (path !== null) {
+			view.gh.href = REPO + "/blob/master/" + path;
+			view.gh.textContent = path + " on GitHub";
+		}
 		var claims = [];
 		file.text.split("\n").forEach(function (text, k) {
 			var line = make("span", "ln", text);
@@ -92,6 +117,11 @@ function source_view(link) {
 		var total = 0;
 		KAVA_SOURCE.forEach(function (f) { total += f.text.split("\n").length; });
 		header.appendChild(make("h2", "", "The KavaScript compiled into this page's wasm module: " + KAVA_SOURCE.length + " files, " + total.toLocaleString("en") + " lines, read-only"));
+		var repo = make("a", "gh", "The repo on GitHub");
+		repo.href = REPO;
+		repo.target = "_blank";
+		repo.rel = "noopener";
+		header.appendChild(repo);
 		var back = make("button", "", "Back to the animation");
 		back.addEventListener("click", close);
 		header.appendChild(back);
@@ -101,6 +131,10 @@ function source_view(link) {
 			b.addEventListener("click", function () { show(i); });
 			files.appendChild(b);
 		});
+		var gh = make("a", "gh");
+		gh.target = "_blank";
+		gh.rel = "noopener";
+		files.appendChild(gh);
 		var claims = make("div", "claims");
 		var pre = make("pre");
 		root.appendChild(header);
@@ -108,7 +142,7 @@ function source_view(link) {
 		root.appendChild(claims);
 		root.appendChild(pre);
 		document.body.appendChild(root);
-		view = { root: root, files: files, claims: claims, pre: pre };
+		view = { root: root, files: files, claims: claims, pre: pre, gh: gh };
 		var first = 0;
 		KAVA_SOURCE.forEach(function (f, i) { if (first === 0 && f.main) first = i; });
 		show(first);
