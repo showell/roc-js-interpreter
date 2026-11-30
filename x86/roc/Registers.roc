@@ -47,7 +47,9 @@
 ## the runtime, a function of the program, through a value too) spoils all
 ## four, by the calling convention (`calling`), so the callee may use them
 ## freely and a routine that reads the frame through a call (none does)
-## would still see it; `syscall` spoils `r11` alone, so only its place is
+## would still see it, but a routine of the runtime that keeps them
+## (`Runtime.keeps_spare_registers`: `runtime_new_object`, which every
+## object literal calls) spoils none; `syscall` spoils `r11` alone, so only its place is
 ## stored and loaded around one. (Every `syscall` today is in a routine of
 ## the runtime, which is never renamed.) The function saves the registers
 ## it uses below its frame at its entries and puts them back before its
@@ -56,6 +58,7 @@
 ## back as it was.
 import Assembly
 import InstructionTable
+import Runtime
 import X86
 
 Registers :: [].{
@@ -219,8 +222,13 @@ Registers :: [].{
 							)
 							.append(statement)
 				}
-				CallTo(_) => {
-					places = spoiled_places(InstructionTable.form_of(Call(0)), chosen)
+				CallTo(label) => {
+					places =
+						if Runtime.keeps_spare_registers(label) {
+							[]
+						} else {
+							spoiled_places(InstructionTable.form_of(Call(0)), chosen)
+						}
 					$out = $out.concat(kept_around_statements(statement, places))
 				}
 				Instruction(instruction) => {
