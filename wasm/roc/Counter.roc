@@ -212,6 +212,7 @@ empty_module = {
 	exports: [],
 	element_segments: [],
 	data_segments: [],
+	function_names: [],
 }
 
 ## The bytes of a module whose one function's body is `instructions`, for

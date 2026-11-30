@@ -639,7 +639,42 @@ program_module = |analysis, given| {
 			{ name: "memory", target: Memory(0) },
 		].concat(host_exports),
 		data_segments,
+		function_names: code_names(program).map(|{ code, name }| { index: code_function(code), name }),
 	})
+}
+
+## Each code's function name for the name section, by the code's place:
+## the name its closure is made with (a top-level declaration's, a nested
+## one's or a method's), the program's own code `main`, and no entry for a
+## code no closure names.
+code_names : Bytecode.Program -> List({ code : U64, name : Str })
+code_names = |program| {
+	var $made = []
+	for each in program.codes {
+		for instruction in each.ops {
+			match instruction {
+				MakeClosure({ code, definition, .. }) => {
+					$made = $made.append({ code, name: definition.unbox().name })
+				}
+				_ => {}
+			}
+		}
+	}
+	var $names = []
+	for index in 0..<program.codes.len() {
+		named = if index == program.main {
+			"main"
+		} else {
+			match $made.find_first(|each| each.code == index) {
+				Ok(found) => found.name
+				Err(_) => ""
+			}
+		}
+		if named != "" {
+			$names = $names.append({ code: index, name: named })
+		}
+	}
+	$names
 }
 
 ## The codes of the top-level functions `names` names, each by its name, or

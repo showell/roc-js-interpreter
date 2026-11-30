@@ -58,6 +58,7 @@ printing_module = |message| {
 	exports: [{ name: "memory", target: Memory(0) }, { name: "main", target: Function(1) }],
 	element_segments: [],
 	data_segments: [{ offset: 0, bytes: message }],
+	function_names: [],
 }
 
 # The whole module for "hi", section by section past the version: the two
