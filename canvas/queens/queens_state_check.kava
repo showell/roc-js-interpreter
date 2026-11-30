@@ -4,20 +4,10 @@
 // checked build under node and the module under wasmtime and node can be
 // held to each other line for line.
 
-function numbers_line(values: number[]): string {
-	let said: string = "";
-	let first: boolean = true;
-	for (const v of values) {
-		said = first ? spelled(v) : said + " " + v;
-		first = false;
-	}
-	return said;
-}
-
 function state_main(): void {
 	const times: number[] = [0, 2, 5, 9, 14, 21, 30, 38, 41, 44, 47, 52, 58, 66, 70, 75, 90, 110, 130, 170, 175.5, 200];
-	for (const t of times) console.log("t=" + t + " " + numbers_line(state_numbers(t)));
-	console.log("plan " + numbers_line(plan_numbers()));
+	for (const t of times) console.log("t=" + t + " " + numbers_joined(state_numbers(t), " "));
+	console.log("plan " + numbers_joined(plan_numbers(), " "));
 }
 
 state_main();
