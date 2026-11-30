@@ -458,9 +458,8 @@ function plan(): Plan {
 }
 
 // The last event starting at or before `looped`, by halving. Cost: a
-// binary search is logarithmic in the events; `cost logarithmic(...)` isn't
-// enforced yet (LANGUAGE.md 2.11), so the claim is linear, which holds.
-function start_at(starts: number[], looped: number): i32 cost linear(starts.length) {
+// binary search, logarithmic in the events (LANGUAGE.md 2.11).
+function start_at(starts: number[], looped: number): i32 cost logarithmic(starts.length) {
 	let lo: i32 = 0;
 	let hi: i32 = toI32(starts.length - 1);
 	while (lo < hi) {

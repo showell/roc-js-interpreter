@@ -1,0 +1,8 @@
+kava cost: halving_cliff.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+FAIL statically (halving_cliff.kava): cost: the loop at line 7 runs n times, so `first_at_least` can be linear, not the declared logarithmic(xs.length): claim `cost linear(xs.length)`, or bound the loop by a literal, `for (let i = 0; i < 3; i++)`, or halve a gap in it as a binary search does, in a shape LANGUAGE.md 2.11 names (line 7, column 3)
+FAIL first_at_least (halving_cliff.kava, line 4): the counts grow faster than logarithmic(xs.length)
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; logarithmic allows at most 1.13
+  the cliff: line 7, a trip of the loop, counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling
+kava cost: 0 of 1 claims hold
+[exit 1]

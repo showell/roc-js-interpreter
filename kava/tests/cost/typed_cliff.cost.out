@@ -1,0 +1,8 @@
+kava cost: typed_cliff.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+FAIL statically (typed_cliff.kava): cost: the loop at line 6 runs n times and the loop at line 7 inside it runs n times each time, so the loops can be quadratic, not the declared linear(xs.length): claim `cost quadratic(xs.length)`, or bound the inner loop by a literal, `for (let i = 0; i < 3; i++)` (line 7, column 5)
+FAIL window_sums (typed_cliff.kava, line 4): the counts grow faster than linear(xs.length)
+  n = 1024, 2048, 4096, 8192
+  counts 1049600, 4196352, 16781312, 67117056: ratio 4.00, 4.00, 4.00 a doubling; linear allows at most 2.08
+  the cliff: line 7, a trip of the loop, counts 1048576, 4194304, 16777216, 67108864: ratio 4.00, 4.00, 4.00 a doubling
+kava cost: 0 of 1 claims hold
+[exit 1]

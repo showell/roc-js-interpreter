@@ -1,0 +1,18 @@
+// A typed counter bounded by a size, not a literal, still runs n times:
+// reading past `j: i64` must not make any bounded loop counted. The cost
+// runner must refuse it, statically and by its counts.
+function window_sums(xs: number[], runs: number[]): number cost linear(xs.length) {
+  let total: number = 0;
+  for (const x of xs) {
+    for (let j: i64 = 0; j < runs.length; j++) total += runs[j] * x;
+  }
+  return total;
+}
+
+size window_sums(n) {
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push(1);
+  return [xs, xs];
+}
+
+console.log(window_sums([1, 2, 3], [1, 2]));
