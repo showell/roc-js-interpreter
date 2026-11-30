@@ -106,8 +106,10 @@ for (const t of TIMES) {
 
 // The held picture's copy-back: each pair's first t, inside a stinger,
 // fills its held scene, and the second, under the same hold, copies it
-// back and fills only the bands and the graphics over it.
-const PAIRS = [[31.0, 31.1]];
+// back and fills only the bands and the graphics over it. The second pair
+// fills the replay's held scene under the navy band, before the cut, and
+// copies it back after the cut.
+const PAIRS = [[31.0, 31.1], [31.22, 31.3]];
 for (const [first, second] of PAIRS) {
 	const out = new Uint8ClampedArray(W * H * 4);
 	if (!scene.draw(first, W, H, out) || !scene.draw(second, W, H, out)) throw new Error("the module trapped: " + said);

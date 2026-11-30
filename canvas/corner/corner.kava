@@ -920,6 +920,9 @@ function stinger_at(S: Play, wall: number): number {
 // the navy covers the screen, then leave to the right, navy first, and a
 // ball spins in the middle while it is covered.
 const STING_BANDS: number[] = [196, 22, 30, 255, 198, 28, 12, 22, 50];
+// The navy band covers the whole screen from u 0.46 (its front past the
+// right edge) to 0.54 (its back in from the left).
+const STING_COVERED: number = 0.46;
 function sting_x(s: number, k: number, width: number): number { return -k + (width + 2 * k) * room_ease(s); }
 function emit_stinger(u: number, width: number, height: number, out: Polygon[]): void {
 	const k: number = 0.45 * height;
@@ -2254,13 +2257,15 @@ function frame(t: number): Polygon[] {
 }
 
 // The wall time (in the cycle) whose scene a stinger holds under its bands
-// at `wall`, or -1 when none plays: the stinger's first moment until its
-// cut, then its last.
+// at `wall`, or -1 when none plays: the stinger's first moment until the
+// navy band covers the screen, then its last. The switch is hidden under
+// the navy, before the cut, so kava_scene.kava's `draw` refills its held
+// picture there and the frames after the cut only copy it back.
 function stinger_hold(S: Play, wall: number): number {
 	for (let n: number = 0; n < toNumber(S.replay.shots.length); n++) {
 		const cut: number = S.live_length + n * S.replay_length;
 		const u: number = (wall - cut) / S.stinger + 0.5;
-		if (u >= 0 && u <= 1) return u < 0.5 ? cut - 0.5 * S.stinger : cut + 0.5 * S.stinger;
+		if (u >= 0 && u <= 1) return u < STING_COVERED ? cut - 0.5 * S.stinger : cut + 0.5 * S.stinger;
 	}
 	return -1;
 }

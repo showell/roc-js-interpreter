@@ -41,8 +41,9 @@ each lingering a moment on the net after the ball goes in and each
 brought in by a stinger: red, gold and navy bands wipe across the
 screen with a spinning ball and the word REPLAY, hiding the cut. While
 the bands cross, the picture under them stands still: the shot as the
-stinger began until the cut, then the replay as it will be when the
-stinger ends, so each runs on unbroken. A slow page (the wasm one) fills
+stinger began until the navy band covers the screen, just before the cut,
+then the replay as it will be when the stinger ends, so each runs on
+unbroken. A slow page (the wasm one) fills
 that held picture once and then only the bands over a copy of it
 (`kava_scene.kava`'s `draw`; `stinger_cost.mjs` times it). In a
 replay a REPLAY badge with the camera's name takes the score's place, and
