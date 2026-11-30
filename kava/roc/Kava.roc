@@ -29,43 +29,27 @@ app [main!] { js: "../../js/roc/main.roc" }
 # It runs on Roc's default platform, whose one effect writes text to
 # stdout, so the program comes as an argument (kava/kava.shale reads the
 # file and writes the output).
+#
+# **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
+# with nothing between: Linux holds one argument to 131,072 bytes
+# (MAX_ARG_STRLEN), so a program past that comes split at its lines' ends,
+# as js-to-wasm's does (the prelude's `wasm_argv`).
 import KavaOutput
 
 main! = |arguments| {
+	# The program is every argument after <file>, joined in order with
+	# nothing between (the header's `SPLIT`).
+	text = Str.join_with(arguments.drop_first(2), "")
 	match (
 		arguments.get(0),
 		arguments.get(1),
-		arguments.get(2),
+		arguments.len() > 2,
 	) {
-		(
-			Ok("strip"),
-			Ok(file),
-			Ok(src),
-		) => write_output!({
-			file: file,
-			text: src,
-			mode: Strip,
-		})
-		(
-			Ok("checked"),
-			Ok(file),
-			Ok(src),
-		) => write_output!({
-			file: file,
-			text: src,
-			mode: Check,
-		})
-		(
-			Ok("counted"),
-			Ok(file),
-			Ok(src),
-		) => write_output!({
-			file: file,
-			text: src,
-			mode: Count,
-		})
+		(Ok("strip"), Ok(file), True) => write_output!({ file: file, text: text, mode: Strip })
+		(Ok("checked"), Ok(file), True) => write_output!({ file: file, text: text, mode: Check })
+		(Ok("counted"), Ok(file), True) => write_output!({ file: file, text: text, mode: Count })
 		_ => {
-			echo!("usage: kava strip|checked|counted <file> \"<program>\"\n")
+			echo!("usage: kava strip|checked|counted <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
