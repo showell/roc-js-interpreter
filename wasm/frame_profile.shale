@@ -18,7 +18,12 @@ function program()
   local scene = read("canvas/corner/corner.kava")
   local cut = re_replace(scene, "\nmain\\(\\);\n$", "\n")
   if cut == scene then fail(WHO .. ": corner.kava no longer ends with `main();`") end
-  return read("kava/lib/math.kava") .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
+  -- font.kava without its string functions, as canvas/corner/program.shale's
+  -- font_for_wasm cuts it (a library there, which no script here can use).
+  local font = read("kava/lib/font.kava")
+  local at = find(font, "\n// A string's UTF-16 code units")
+  if at == nil then fail(WHO .. ": kava/lib/font.kava no longer has its string functions last") end
+  return read("kava/lib/math.kava") .. sub(font, 1, at) .. "\n" .. cut .. "\n" .. read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/corner/kava_scene.kava")
 end
 
 function main()
@@ -27,7 +32,7 @@ function main()
   local path = dir .. "/corner.wasm"
   if arg("build", 1) == 1 then
     local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-    local made = run({exe, "file=kava_scene.kava", "exports=buffer,draw", program()}, {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
+    local made = run(program_argv(WHO, {exe, "file=kava_scene.kava", "exports=buffer,draw"}, program()), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
     if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
     if exists(path) then remove(path) end
     must(run({"xxd", "-r", "-p", "-", real(path)}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))

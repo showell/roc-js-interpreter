@@ -26,7 +26,7 @@ const WASMTIME = "wasmtime:bin/wasmtime"
 function main()
   local source = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_wasm.kava") .. read("canvas/queens/queens_state_check.kava")
   local kava = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
-  local checked = run({kava, "checked", "queens_wasm.kava", source}, {timeout_ms = 120000, cpu_budget_ms = 30000, stage = "kava checked queens_wasm.kava", whole = 8000000, want = WANT_KAVA})
+  local checked = run(program_argv(WHO, {kava, "checked", "queens_wasm.kava"}, source), {timeout_ms = 120000, cpu_budget_ms = 30000, stage = "kava checked queens_wasm.kava", whole = 8000000, want = WANT_KAVA})
   if checked.code ~= 0 then fail(WHO .. ": kava checked: " .. sub(trim(checked.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/queens"
   mkdir(dir)
@@ -34,7 +34,7 @@ function main()
   local want = run({"node", real(dir .. "/queens_state.checked.js")}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node queens_state.checked.js", whole = 4000000, want = WANT_NODE})
   if want.code ~= 0 then fail(WHO .. ": the checked build ended " .. want.code .. ": " .. sub(trim(want.out), -400)) end
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local made = run({exe, "file=queens_wasm.kava", "exports=state_numbers,plan_numbers", source}, {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "js-to-wasm queens_wasm.kava", whole = 8000000, want = WANT_DRIVER, nice = 10})
+  local made = run(program_argv(WHO, {exe, "file=queens_wasm.kava", "exports=state_numbers,plan_numbers"}, source), {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "js-to-wasm queens_wasm.kava", whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.code ~= 0 then fail(WHO .. ": js-to-wasm exited " .. made.code .. ": " .. sub(trim(made.out), 1, 400)) end
   local path = dir .. "/queens_state.wasm"
   if exists(path) then remove(path) end

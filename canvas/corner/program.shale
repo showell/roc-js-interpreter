@@ -1,17 +1,6 @@
--- canvas/corner/program.shale: a library for the corner kick's checks. kava
--- and js-to-wasm take a program as one argument, which Linux holds under
--- 131,072 bytes (MAX_ARG_STRLEN); math.kava, font.kava and corner.kava
--- together pass it with their comments, so the checks hand them over
--- without the lines that are only a comment.
-
--- `text` without its lines that hold only a `//` comment.
-function uncommented(text)
-  local kept = {}
-  for l in lines(text) do
-    if not starts_with(trim(l), "//") then kept[#kept + 1] = l end
-  end
-  return join(kept, "\n") .. "\n"
-end
+-- canvas/corner/program.shale: a library for the corner kick's wasm checks.
+-- The program reaches kava and js-to-wasm in pieces (the prelude's
+-- program_argv), so it goes whole, its comments kept.
 
 -- kava/lib/font.kava without its last three functions, which read a
 -- string's characters (`charCodeAt`), which wasm refuses: a module passes

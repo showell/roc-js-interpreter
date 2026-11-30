@@ -13,7 +13,7 @@ const DEMO_KAVA = "canvas/font/demo.kava"
 const FONT_WANT_KAVA = "kava: the KavaScript front end, built here"
 
 function font_strip_of(who, exe, name, text)
-  local r = run({exe, "strip", name, text}, {timeout_ms = 60000, whole = 2000000, want = FONT_WANT_KAVA})
+  local r = run(program_argv(who, {exe, "strip", name}, text), {timeout_ms = 60000, whole = 2000000, want = FONT_WANT_KAVA})
   if r.code ~= 0 then fail(who .. ": kava strip " .. name .. ": " .. trim(r.out)) end
   return r.out
 end

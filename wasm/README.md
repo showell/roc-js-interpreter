@@ -413,15 +413,15 @@ wasm.html), and a scene core adopts it as is.
   drawing.
 ## A program past one argument
 
-js-to-wasm takes its program as command-line arguments, since Roc's default
-platform, which it runs on, reads no file and no stdin. Linux holds one
+js-to-wasm and kava take their program as command-line arguments, since
+Roc's default platform, which they run on, reads no file and no stdin. Linux holds one
 argument to 131,072 bytes (MAX_ARG_STRLEN), and the campfire's program is
-about 125 KB, so a program may come in several arguments, which js-to-wasm
-joins in order with nothing between. A last argument that is `counted` or
-`stop=<phase>` is the mode, never part of the program. A caller cuts its
-program with the prelude's `wasm_argv`, at its lines' ends, each piece at
-most 120,000 bytes, as canvas/campfire/wasm_check.shale and
-kava_page_check.shale do.
+about 125 KB, so a program may come in several arguments, which each
+joins in order with nothing between: js-to-wasm's after `file=` and
+`exports=`, where a last argument that is `counted` or `stop=<phase>` is
+the mode, never part of the program, and kava's after its mode and file.
+A caller cuts its program with the prelude's `program_argv`, at its lines'
+ends, each piece at most 120,000 bytes, as the canvas checks do.
 
 ## Where wasm decides
 

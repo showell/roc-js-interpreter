@@ -14,8 +14,6 @@
 --     must print exactly what canvas/corner/digest.mjs prints running
 --     corner.js; no type's guard may fire in the checked run.
 
-use("./program.shale")
-
 const WHO = "canvas/corner/kava_check.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
@@ -42,14 +40,14 @@ function main()
   local out_dir = "build:roc-js-interpreter/gen/corner-kava/" .. basename(real("."))
   mkdir(out_dir)
   local core = read(MATH_JS) .. "\n" .. read(FONT_JS) .. "\n" .. read(CORE)
-  local subset = run({exe, "strip", basename(CORE), core}, {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava strip " .. CORE, whole = 4000000, want = WANT_KAVA})
+  local subset = run(program_argv(WHO, {exe, "strip", basename(CORE)}, core), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava strip " .. CORE, whole = 4000000, want = WANT_KAVA})
   if subset.code ~= 0 then fail(WHO .. ": " .. CORE .. " is not in the JS subset: " .. trim(subset.out)) end
   if subset.out ~= core then fail(WHO .. ": kava's strip of " .. CORE .. " changed its text, so it holds an addition") end
   print("PASS the subset: " .. CORE .. ", behind " .. MATH_JS .. ", is the JS subset unchanged")
   local want = node_transcript("canvas/corner/digest.mjs")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, basename(PORT), uncommented(read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(PORT))}, {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/corner." .. mode .. ".js"
     replace(js, r.out)

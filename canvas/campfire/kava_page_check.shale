@@ -17,7 +17,7 @@
 -- Chromium to the same at a few t.
 --
 -- The program goes to js-to-wasm in pieces cut at its lines' ends (the
--- prelude's wasm_argv), each under Linux's 131,072 bytes for one argument.
+-- prelude's program_argv), each under Linux's 131,072 bytes for one argument.
 -- The compile takes minutes, most of it js-x86's analysis.
 
 const WHO = "canvas/campfire/kava_page_check.shale"
@@ -37,7 +37,7 @@ end
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local text = program()
-  local made = run(wasm_argv(WHO, {exe, "file=kava_scene.kava", "exports=buffer,draw"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
+  local made = run(program_argv(WHO, {exe, "file=kava_scene.kava", "exports=buffer,draw"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/kava-scene"
   mkdir(dir)

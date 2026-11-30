@@ -130,9 +130,9 @@ kava/lib/font.kava's letters, on the top layer, sized and coloured as the
 DOM graphics they replaced; the core decides what shows when, so
 `check.mjs` can hold it. The stinger's bands and ball and the analyst's pen
 are polygons too, on a layer under the graphics and on the grass under the
-players. The checks hand kava and js-to-wasm the program without its lines
-of comment alone (`program.shale`): with the font it passes the 131,072
-bytes Linux lets one argument hold.
+players. With the font the program passes the 131,072 bytes Linux lets one
+argument hold, so the checks hand it to kava and js-to-wasm in pieces (the
+prelude's `program_argv`).
 
 **Shared code.** Below the story come sections copied from `campfire.js`,
 each headed with the lines it came from and written in the JS subset

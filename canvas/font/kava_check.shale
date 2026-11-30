@@ -41,7 +41,7 @@ function main()
   local program = read(FONT_KAVA) .. read(DEMO_KAVA) .. read("canvas/font/digest.kava")
   local wrong = 0
   for mode in {"checked", "strip"} do
-    local r = run({exe, mode, "digest.kava", program}, {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " font", whole = 4000000, want = FONT_WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, "digest.kava"}, program), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " font", whole = 4000000, want = FONT_WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/font." .. mode .. ".js"
     replace(js, r.out)
