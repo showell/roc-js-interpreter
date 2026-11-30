@@ -35,6 +35,9 @@
 //   reach 2^50); the bytes and the packed pixels are i32.
 // - A span's source terms (s * A + 127, and the additive (s * A + 127)
 //   div 255) are worked out once a span, not once a pixel.
+// - `fill_polygon` clips each span to the row, where raster.js's
+//   `span_fill` clips it, so `span_fill` can state the clip as a `requires`
+//   that kava proves at its call.
 
 type Sub = i64;
 type Byte = i32;
@@ -158,21 +161,23 @@ function pack(r: Byte, g: Byte, b: Byte, a: Byte): Pixel {
 }
 
 // d + s, at most 255.
-function add_clamped(d: Byte, s: Byte): Byte {
+function add_clamped(d: Byte, s: Byte): Byte ensures result <= 255 {
 	const v: Byte = d + s;
 	return v > 255 ? 255 : v;
 }
 
-// Pixels from..to-1 of row `y`, kept inside the buffer, blended, and their
-// count. Over is d = (s * A + d * (255 - A) + 127) div 255; additive is
+// Pixels from..to-1 of row `y`, blended, and their count. The caller clips
+// the span to the buffer, and the `requires` says it did: the span lies in
+// the row and the row in the buffer, so no pixel's index needs a check. Over is d = (s * A + d * (255 - A) + 127) div 255; additive is
 // d = min(255, d + (s * A + 127) div 255). The alpha byte's source is 255,
 // so its additive term is (255 * A + 127) div 255, which is A, as raster.js
 // adds it. An opaque over (A = 255, each source byte in 0..255) is
 // (s * 255 + 127) div 255, which is s, whatever d was: the span is one
 // pixel written, none read.
-function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64 cost linear(to - from) {
-	const x0: Sub = from < 0 ? 0 : from;
-	const x1: Sub = to > w ? w : to;
+function span_fill(inout px: Pixel[], w: i64, h: i64, y: i64, from: Sub, to: Sub, r: Byte, g: Byte, b: Byte, alpha: Byte, add: i32): i64
+	requires 0 <= y && y < h && 0 <= from && from <= to && to <= w
+	cost linear(to - from)
+{
 	const keep: Byte = 255 - alpha;
 	const sr: Byte = r * alpha + 127;
 	const sg: Byte = g * alpha + 127;
@@ -184,10 +189,10 @@ function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byt
 	const row: i64 = y * w;
 	if (add !== 1 && alpha === 255 && r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
 		const solid: Pixel = pack(r, g, b, 255);
-		for (let x: i64 = x0; x < x1; x++) px[row + x] = solid;
-		return x1 > x0 ? x1 - x0 : 0;
+		for (let x: i64 = from; x < to; x++) px[row + x] = solid;
+		return to - from;
 	}
-	for (let x: i64 = x0; x < x1; x++) {
+	for (let x: i64 = from; x < to; x++) {
 		const d: Pixel = px[row + x];
 		const dr: Byte = d & 255;
 		const dg: Byte = (d >> 8) & 255;
@@ -199,12 +204,12 @@ function span_fill(inout px: Pixel[], w: i64, y: i64, from: Sub, to: Sub, r: Byt
 			px[row + x] = pack(divTrunc(sr + dr * keep, 255), divTrunc(sg + dg * keep, 255), divTrunc(sb + db * keep, 255), divTrunc(sa + da * keep, 255));
 		}
 	}
-	return x1 > x0 ? x1 - x0 : 0;
+	return to - from;
 }
 
 // A row of n pixels, the whole row a translucent span: the blend that reads.
 size span_fill(n) {
-	return [raster_black(n, 1), n, 0, 0, n, 200, 100, 50, 128, 0];
+	return [raster_black(n, 1), n, 1, 0, 0, n, 200, 100, 50, 128, 0];
 }
 
 // One polygon, every row it covers, and the count of pixels it blended.
@@ -243,7 +248,16 @@ function fill_polygon(p: Poly, w: i64, h: i64, inout px: Pixel[]): i64 {
 		let from: Sub = 0;
 		for (let c: i64 = 0; c < m; c++) {
 			const x: Sub = xs[c];
-			if (c > 0 && winding !== 0) filled += span_fill(inout px, w, y, from, x, r, g, b, alpha, p.add);
+			if (c > 0 && winding !== 0) {
+				// The span clipped to the row: `span_fill` requires it. The
+				// crossings are an array's items, which the prover doesn't
+				// bound, and `toI64` gives each the type's range.
+				let x0: Sub = toI64(from);
+				if (x0 < 0) x0 = 0;
+				let x1: Sub = toI64(x);
+				if (x1 > w) x1 = w;
+				if (x0 < x1) filled += span_fill(inout px, w, h, y, x0, x1, r, g, b, alpha, p.add);
+			}
 			winding += ws[c];
 			from = x;
 		}
