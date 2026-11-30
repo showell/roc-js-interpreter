@@ -150,7 +150,7 @@ LoweringBasics :: [].{
 		takes : List(Ast.Where),
 		# Whether this walk writes code (Lowering's `Emitting`): an analysis
 		# walk runs the state transfers alone, and asks no emitter
-		# (`site_code`).
+		# (`site_items`).
 		emitting : Bool,
 	}
 
@@ -630,8 +630,8 @@ LoweringBasics :: [].{
 	## An emitter's code at a site, asked only by a walk that writes code
 	## (the context's `emitting`); an analysis walk runs the state transfer
 	## beside it alone, and gets none.
-	site_code : LoweringBasics.Site, ({} -> List(Assembly.Statement)) -> List(Assembly.Statement)
-	site_code = |site, items|
+	site_items : LoweringBasics.Site, ({} -> List(Assembly.Statement)) -> List(Assembly.Statement)
+	site_items = |site, items|
 		if site.context.emitting {
 			items({})
 		} else {

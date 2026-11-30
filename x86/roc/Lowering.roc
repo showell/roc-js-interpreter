@@ -5291,7 +5291,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	match instruction {
 		PushNumber(number) => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_code(
+				LoweringBasics.site_items(
 					site,
 					|_| LoweringBasics.constant_items({ bits: number.to_bits(), to: next_place }),
 				),
@@ -5305,7 +5305,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| LoweringBasics.constant_items({ bits, to: next_place }),
 					),
@@ -5315,7 +5315,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		}
 		PushText(text) => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_code(
+				LoweringBasics.site_items(
 					site,
 					|_| [
 						Emit.address_of(Rax, LoweringBasics.text_label(site, text)),
@@ -5329,7 +5329,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		)
 		PushNull => Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_code(
+				LoweringBasics.site_items(
 					site,
 					|_| LoweringBasics.constant_items({
 						bits: Boxing.null_bits.to_u64_wrap(),
@@ -6012,7 +6012,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			kind = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| LoweringBasics.load_items(site, { state, slot }),
 					),
@@ -6028,7 +6028,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				Ok(number) =>
 					return Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_code(
+							LoweringBasics.site_items(
 								site,
 								|_| LoweringBasics.constant_items({
 									bits: number.to_bits(),
@@ -6042,7 +6042,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| CallLowering.boxed_load_items(site, { state, slot }),
 					),
@@ -6054,7 +6054,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		PeekBoxed(slot) if state.slots.get(slot) == Ok(Unready) =>
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| LoweringBasics.constant_items({
 							bits: Boxing.undefined_bits.to_u64_wrap(),
@@ -6068,7 +6068,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			kind = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| CallLowering.boxed_load_items(site, { state, slot }),
 					),
@@ -6080,7 +6080,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			after = LoweringBasics.written_slot(site, { state, slot })?
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| LoweringBasics.store_items(site, { state, slot }),
 					),
@@ -6092,7 +6092,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			after = LoweringBasics.written_slot(site, { state, slot })?
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_code(
+					LoweringBasics.site_items(
 						site,
 						|_| CallLowering.boxed_store_items(site, { state, slot }),
 					),
@@ -6113,7 +6113,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					after = LoweringBasics.written_slot(site, { state, slot })?
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_code(
+							LoweringBasics.site_items(
 								site,
 								|_| CallLowering.boxed_store_items(site, { state, slot }),
 							),
