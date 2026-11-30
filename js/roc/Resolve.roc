@@ -13,11 +13,29 @@ import Ast
 
 Resolve :: [].{
 	# The scopes around the code being placed, the innermost last, each the
-	# names it declares in its order. The first is the builtins'.
-	Scopes : List(List(Str))
+	# names it declares, each name's place in its order. The first is the
+	# builtins'. A Dict, not the list itself, so a name is placed in one
+	# lookup a scope, never a scan of every name the scope holds (QUADRATIC.md,
+	# entry 13).
+	Scopes : List(Dict(Str, U64))
+
+	# A scope's names by their places, the first place a name holds winning,
+	# as a search from the list's start finds it.
+	frame : List(Str) -> Dict(Str, U64)
+	frame = |names| {
+		var $places = Dict.empty()
+		var $at = 0
+		for name in names {
+			if !$places.contains(name) {
+				$places = $places.insert(name, $at)
+			}
+			$at = $at + 1
+		}
+		$places
+	}
 
 	program : Ast.Program, Ast.Library -> Ast.Program
-	program = |tree, library| Resolve.block([Ast.global_names_of(library)], tree)
+	program = |tree, library| Resolve.block([Resolve.frame(Ast.global_names_of(library))], tree)
 
 	slot : Resolve.Scopes, Str -> Ast.Slot
 	slot = |scopes, name| {
@@ -26,33 +44,33 @@ Resolve :: [].{
 		var $found = Undeclared
 		while $frame > 1 {
 			names = scopes.get($frame - 1) ?? crash "Resolve.slot: inside the scopes"
-			match names.find_first_index(|number| number == name) {
+			match names.get(name) {
 				Ok(index) => {
 					$found = Local({ hops: $hops, index: index })
 					$frame = 0
 				}
-				Err(NotFound) => {
+				Err(_) => {
 					$frame = $frame - 1
 					$hops = $hops + 1
 				}
 			}
 		}
 		match $found {
-			Undeclared => match Resolve.builtin_names(scopes).find_first_index(|number| number == name) {
+			Undeclared => match Resolve.builtin_names(scopes).get(name) {
 				Ok(index) => Global(index)
-				Err(NotFound) => Undeclared
+				Err(_) => Undeclared
 			}
 			placed => placed
 		}
 	}
 
-	builtin_names : Resolve.Scopes -> List(Str)
+	builtin_names : Resolve.Scopes -> Dict(Str, U64)
 	builtin_names = |scopes| scopes.first() ?? crash "Resolve.builtin_names: Resolve.program puts the builtins' names first"
 
 	block : Resolve.Scopes, Ast.Block -> Ast.Block
 	block = |scopes, tree_block| {
 		inner = match tree_block.scoping {
-			Scoped(names) => scopes.append(names)
+			Scoped(names) => scopes.append(Resolve.frame(names))
 			Unscoped => scopes
 		}
 		{
@@ -63,7 +81,7 @@ Resolve :: [].{
 
 	fun : Resolve.Scopes, Ast.FunctionDefinition -> Ast.FunctionDefinition
 	fun = |scopes, definition| {
-		inner = scopes.append(definition.names)
+		inner = scopes.append(Resolve.frame(definition.names))
 		{
 			..definition,
 			binding: match definition.binding {
@@ -147,7 +165,7 @@ Resolve :: [].{
 				body: Resolve.statement(scopes, loop.body),
 			})
 			For(loop) => {
-				inner = scopes.append(loop.names)
+				inner = scopes.append(Resolve.frame(loop.names))
 				For({
 					..loop,
 					init: Resolve.statement(inner, loop.init),
@@ -163,7 +181,7 @@ Resolve :: [].{
 				})
 			}
 			ForOf(loop) => {
-				inner = scopes.append(loop.names)
+				inner = scopes.append(Resolve.frame(loop.names))
 				ForOf({
 					..loop,
 					pattern: Resolve.pattern(inner, loop.pattern),
@@ -176,7 +194,7 @@ Resolve :: [].{
 			Throw(tree, site) => Throw(Resolve.expression(scopes, tree), site)
 			Switch(switch) => {
 				inner = match switch.scoping {
-					Scoped(names) => scopes.append(names)
+					Scoped(names) => scopes.append(Resolve.frame(names))
 					Unscoped => scopes
 				}
 				Switch({
@@ -198,7 +216,7 @@ Resolve :: [].{
 				handler: match handler {
 					Caught(clause) => {
 						inner = match clause.parameter {
-							Bound(_) => scopes.append(clause.names)
+							Bound(_) => scopes.append(Resolve.frame(clause.names))
 							Unbound => scopes
 						}
 						Caught({
