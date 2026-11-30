@@ -190,7 +190,7 @@ function quat_rotate(v: V3, q: Quat): V3 {
 function rgb(r: number, g: number, b: number): Rgb { return { r: r, g: g, b: b }; }
 const BLACK: Rgb = { r: 0, g: 0, b: 0 };
 
-// ── Room.roc: primitives set down, figures, easing curves ──
+// ── The primitives, draws set down, and easing curves ──
 
 // The primitives, each a unit shape about its middle: a cube of side 1, a
 // sphere of diameter 1, a cylinder and a cone of diameter 1 and height 1
@@ -214,33 +214,33 @@ const LAYER_FADE: i32 = 7;
 const LAYER_WIPE: i32 = 8;
 const LAYER_GRAPHICS: i32 = 9;
 
-function room_piece(shape: i32, pos: V3, size: V3, rot: Quat, colour: Rgb): Draw {
+function draw_piece(shape: i32, pos: V3, size: V3, rot: Quat, colour: Rgb): Draw {
 	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
 }
-function room_block(pos: V3, size: V3, colour: Rgb): Draw { return room_piece(CUBE, pos, size, quat_identity(), colour); }
-function room_rod(shape: i32, a: V3, b: V3, width: number, colour: Rgb): Draw {
+function draw_block(pos: V3, size: V3, colour: Rgb): Draw { return draw_piece(CUBE, pos, size, quat_identity(), colour); }
+function draw_rod(shape: i32, a: V3, b: V3, width: number, colour: Rgb): Draw {
 	const span: V3 = vec3_sub(b, a);
 	const middle: V3 = vec3_scale(vec3_add(a, b), 0.5);
-	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
+	return draw_piece(shape, middle, vec3(width, vec3_length(span), width),
 		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
 }
 function draw_moved(draw: Draw, pos: V3, scale: V3, rot: Quat): Draw {
 	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
 }
-function room_placed(root: V3, turn: Quat, draws: Draw[]): Draw[] {
+function draws_placed(root: V3, turn: Quat, draws: Draw[]): Draw[] {
 	const out: Draw[] = [];
 	for (const d of draws) {
 		out.push(draw_moved(d, vec3_add(root, quat_rotate(d.pos, turn)), d.scale, quat_mul(turn, d.rot)));
 	}
 	return out;
 }
-function room_facing_turn(facing: V3): Quat {
+function facing_turn(facing: V3): Quat {
 	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
 }
 function clamp01(t: number): number { return Math.max(0, Math.min(1, t)); }
-function room_smooth(t: number): number { const c: number = clamp01(t); return c * c * (3 - 2 * c); }
-function room_ease(t: number): number { const c: number = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
-function room_cycle(t: number, every: number): number { return t - every * Math.floor(t / every); }
+function smoothstep(t: number): number { const c: number = clamp01(t); return c * c * (3 - 2 * c); }
+function smootherstep(t: number): number { const c: number = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
+function cycle_time(t: number, every: number): number { return t - every * Math.floor(t / every); }
 
 // Lists joined, as Roc's List.join.
 function join(lists: Draw[][]): Draw[] {
@@ -251,17 +251,17 @@ function join(lists: Draw[][]): Draw[] {
 	return out;
 }
 
-// ── CampCrew's eased window ──
+// ── The eased window ──
 
 // A share rising over `fade_in` from `from` and falling to 0 at `to`.
-function crew_window(into: number, w: Window): number {
-	return Math.min(room_smooth((into - w.from) / w.fade_in), room_smooth((w.to - into) / w.fade_out));
+function eased_window(into: number, w: Window): number {
+	return Math.min(smoothstep((into - w.from) / w.fade_in), smoothstep((w.to - into) / w.fade_out));
 }
 
-// ── WorkRobot's two-bone IK ──
+// ── The limbs' two-bone IK ──
 
 // A two-bone limb from `from` toward `to`: its joint, bent toward `pole`.
-function robot_bend(from: V3, to: V3, bone: number, pole: V3): { joint: V3, end: V3 } {
+function limb_bend(from: V3, to: V3, bone: number, pole: V3): { joint: V3, end: V3 } {
 	const span: V3 = vec3_sub(to, from);
 	const reach: number = Math.min(vec3_length(span), 1.98 * bone);
 	const along: V3 = vec3_normalize(span);
@@ -599,7 +599,7 @@ function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean
 // `from[i]`, an item read of an array of records, which is refused; so the
 // merge sort is of the polygons' numbers, by their keys (layer and depth,
 // scalars, read by index), and each polygon is then written at its place by
-// index, as campfire.kava's (wasm-page's d8240ec).
+// index.
 function painter_sort(polys: Polygon[]): Polygon[] {
 	const layers: i32[] = [];
 	const depths: number[] = [];
@@ -667,7 +667,7 @@ const HAZE: Rgb = rgb(0.55, 0.62, 0.7);
 const LIGHT: Light = { sun: SUN_DIR };
 
 // The linear colour of a surface of `tint` facing `n` at `p`, plus `glow`:
-// emit_draw's light, for a sunny pitch instead of the campfire's dusk.
+// emit_draw's light, for a sunny pitch. `glow` is black for every draw here.
 function shade(tint: Rgb, glow: Rgb, n: V3, p: V3, light: Light, eye: V3): Rgb {
 	const sky: number = 0.45 + 0.25 * n.y;
 	const sun: number = Math.max(0, vec3_dot(n, light.sun));
@@ -880,7 +880,7 @@ function player_time(S: Play, b: number): number {
 // Where the broadcast is at wall-clock `t`: the story's time and the shot
 // ("live", or a replay's camera), and how far into its shot it is.
 function timeline(S: Play, t: number): Timeline {
-	const w: number = room_cycle(t, S.cycle);
+	const w: number = cycle_time(t, S.cycle);
 	if (w < S.live_length) return { story: S.start + w, shot: "live", replay: false, wall: w };
 	const r: number = w - S.live_length;
 	const n: i64 = toI64(Math.min(toNumber(S.replay.shots.length - 1), Math.floor(r / S.replay_length)));
@@ -907,7 +907,7 @@ const STING_BANDS: number[] = [196, 22, 30, 255, 198, 28, 12, 22, 50];
 // The navy band covers the whole screen from u 0.46 (its front past the
 // right edge) to 0.54 (its back in from the left).
 const STING_COVERED: number = 0.46;
-function sting_x(s: number, k: number, width: number): number { return -k + (width + 2 * k) * room_ease(s); }
+function sting_x(s: number, k: number, width: number): number { return -k + (width + 2 * k) * smootherstep(s); }
 function emit_stinger(u: number, width: number, height: number, out: Polygon[]): void {
 	const k: number = 0.45 * height;
 	for (let i: i64 = 0; i < 3; i++) {
@@ -917,7 +917,7 @@ function emit_stinger(u: number, width: number, height: number, out: Polygon[]):
 		out.push({ pts: [back + k / 2, 0, front + k / 2, 0, front - k / 2, height, back - k / 2, height],
 			r: STING_BANDS[3 * i], g: STING_BANDS[3 * i + 1], b: STING_BANDS[3 * i + 2], a: 1, add: 0, layer: LAYER_WIPE, depth: toNumber(10 - i) });
 	}
-	const show: number = crew_window(u, { from: 0.3, to: 0.7, fade_in: 0.08, fade_out: 0.08 });
+	const show: number = eased_window(u, { from: 0.3, to: 0.7, fade_in: 0.08, fade_out: 0.08 });
 	if (show <= 0) return;
 	const cx: number = width / 2 - 0.16 * height;
 	const cy: number = height / 2;
@@ -1116,7 +1116,7 @@ function emit_graphics(S: Play, t: number, out: Polygon[]): void {
 	const pt: number = player_time(S, tl.story);
 	const since_banner: number = pt - S.banner_at;
 	if (!tl.replay && since_banner >= 0) {
-		const going: number = room_smooth((pt - S.goal_off) / S.announce.fade);
+		const going: number = smoothstep((pt - S.goal_off) / S.announce.fade);
 		if (going < 1) {
 			const ls: number = 1 + Math.min(GOAL_LS - 1, Math.floor(since_banner / S.announce.grow * (GOAL_LS - 1)));
 			const goal: i32[] = [71, 79, 65];
@@ -1140,27 +1140,27 @@ function emit_graphics(S: Play, t: number, out: Polygon[]): void {
 	codes_digits(score, S.bug.before[0] + (up ? 1 : 0));
 	score.push(8211);
 	codes_digits(score, S.bug.before[1]);
-	const flash: number = tl.replay ? 0 : crew_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 });
+	const flash: number = tl.replay ? 0 : eased_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 });
 	let replay: i32[] = [];
 	if (tl.replay) replay = spelled(tl.shot);
 	emit_bug(clock, added, spelled(S.bug.home), score, spelled(S.bug.away), flash, replay, tl.replay && tl.wall % 1 < 0.6, out);
 	const u: number = stinger_at(S, tl.wall);
-	emit_sting_word(u < 0 ? 0 : crew_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }), out);
+	emit_sting_word(u < 0 ? 0 : eased_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }), out);
 	// The lower-third: the corner as it is taken, the scorer once GOAL has
 	// gone, the header's speed in its replay.
 	let title: i32[] = [];
 	const line: i32[] = [];
 	let alpha: number = 0;
 	if (tl.replay && tl.shot === S.speed_strap.shot && tl.story >= S.header_at + S.speed_strap.after) {
-		alpha = crew_window(tl.story, { from: S.header_at + S.speed_strap.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
+		alpha = eased_window(tl.story, { from: S.header_at + S.speed_strap.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
 		title = [72, 69, 65, 68, 69, 82];
 		codes_digits(line, header_speed(S));
 		codes_add(line, [32, 75, 77, 47, 72]);
 	}
 	if (!tl.replay) {
-		const corner: number = crew_window(pt, { from: S.straps.corner[0], to: S.straps.corner[1], fade_in: 0.35, fade_out: 0.35 });
+		const corner: number = eased_window(pt, { from: S.straps.corner[0], to: S.straps.corner[1], fade_in: 0.35, fade_out: 0.35 });
 		const goal_from: number = S.goal_off + S.announce.fade + S.straps.goal_after;
-		const scored: number = crew_window(pt, { from: goal_from, to: goal_from + S.straps.goal_for, fade_in: 0.35, fade_out: 0.35 });
+		const scored: number = eased_window(pt, { from: goal_from, to: goal_from + S.straps.goal_for, fade_in: 0.35, fade_out: 0.35 });
 		if (scored > 0) {
 			title = [71, 79, 65, 76];
 			codes_add(line, spelled(S.bug.home));
@@ -1190,7 +1190,7 @@ const PEN_WHITE: Rgb = rgb(0.95, 0.95, 0.95);
 const PEN_RED: Rgb = rgb(1.0, 0.3, 0.25);
 function emit_pen(S: Play, cam: Cam, t: number, out: Polygon[]): void {
 	const P: { shot: string, from: number, who: string, lost: string } = S.pen;
-	const ink: number = room_smooth((t - P.from) / 0.3) * (1 - room_smooth((t - S.header_at - 0.15) / 0.35));
+	const ink: number = smoothstep((t - P.from) / 0.3) * (1 - smoothstep((t - S.header_at - 0.15) / 0.35));
 	if (ink <= 0.004) return;
 	const who: Player = player_named(S, P.who);
 	const step: number = 0.06;
@@ -1299,18 +1299,18 @@ function player_base(S: Play, p: Player, t: number): V3 {
 	let at: V3 = p.jogs && t > p.jog[0] ? path_at(p.jog, t) : path_at(p.path, t);
 	if (p.does.shadowed) {
 		const sh: Shadow = p.does.shadow;
-		const w: number = (sh.from <= 0 ? 1 : room_smooth((t - sh.from) / 0.4)) * room_smooth((sh.to - t) / 0.5);
-		const lag: number = sh.lag + sh.slips * room_smooth((t - S.kick_at) / (S.header_at - S.kick_at));
+		const w: number = (sh.from <= 0 ? 1 : smoothstep((t - sh.from) / 0.4)) * smoothstep((sh.to - t) / 0.5);
+		const lag: number = sh.lag + sh.slips * smoothstep((t - S.kick_at) / (S.header_at - S.kick_at));
 		const target: V3 = player_base(S, player_named(S, sh.who), t - lag);
 		at = vec3_lerp(at, vec3(target.x + sh.side_x, 0, target.z + sh.side_z), w);
 	}
 	if (p.does.kicks) {
-		const set_up: V3 = vec3_sub(vec3(S.spot.x, 0, S.spot.z), quat_rotate(KICK_BALL_FROM_ROOT, room_facing_turn(S.chord)));
-		at = vec3_lerp(at, set_up, crew_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.12, fade_in: 0.45, fade_out: 0.3 }));
+		const set_up: V3 = vec3_sub(vec3(S.spot.x, 0, S.spot.z), quat_rotate(KICK_BALL_FROM_ROOT, facing_turn(S.chord)));
+		at = vec3_lerp(at, set_up, eased_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.12, fade_in: 0.45, fade_out: 0.3 }));
 	}
 	if (p.does.dives) {
 		const side: number = S.aim_at.x < at.x ? -1 : 1;
-		const d: number = room_ease((t - S.dive_at) / DIVE_TIME);
+		const d: number = smootherstep((t - S.dive_at) / DIVE_TIME);
 		at = vec3_add(at, vec3(side * 1.9 * d, 0, -0.25 * d));
 	}
 	return at;
@@ -1324,7 +1324,7 @@ function player_pos(S: Play, p: Player, t: number): V3 {
 		const since: number = t - e.at;
 		if (since < 0 || since > 1) continue;
 		const away: V3 = flat_dir(vec3_sub(at, player_base(S, player_named(S, e.from), t)), X_AXIS);
-		at = vec3_add(at, vec3_scale(away, 0.24 * crew_window(since, { from: 0, to: 0.45, fade_in: 0.12, fade_out: 0.4 })));
+		at = vec3_add(at, vec3_scale(away, 0.24 * eased_window(since, { from: 0, to: 0.45, fade_in: 0.12, fade_out: 0.4 })));
 	}
 	return at;
 }
@@ -1356,14 +1356,14 @@ function gait_phase(S: Play, p: Player, t: number): number {
 
 // One foot's ankle in the runner's frame.
 function gait_foot(side: number, phase: number, sigma: number, stride: number, dir: V3, speed: number): V3 {
-	const q: number = room_cycle(phase + (side === LEFT ? 0 : 0.5), 1);
+	const q: number = cycle_time(phase + (side === LEFT ? 0 : 0.5), 1);
 	const span: number = stride * sigma;
 	let along: number = 0;
 	let lift: number = 0;
 	if (q < sigma) along = span * (0.5 - q / sigma);
 	else {
 		const k: number = (q - sigma) / (1 - sigma);
-		along = span * (room_smooth(k) - 0.5) - 0.1 * clamp01(speed / 7) * math_sin(Math.PI * k);
+		along = span * (smoothstep(k) - 0.5) - 0.1 * clamp01(speed / 7) * math_sin(Math.PI * k);
 		lift = (0.07 + 0.035 * speed) * math_sin(Math.PI * k);
 	}
 	return vec3(0.1 * side + dir.x * along, 0.09 + lift, dir.z * along);
@@ -1378,16 +1378,16 @@ function player_state(S: Play, p: Player, t: number): State {
 	const speed: number = vec3_length(vel);
 	const watch_at: number = p.does.dives ? Math.min(t, S.dive_at) : t;
 	const to_ball: V3 = flat_dir(vec3_sub(ball_guess(S, watch_at), root), Z_AXIS);
-	let runs: number = room_smooth((speed - 1.2) / 2.5);
+	let runs: number = smoothstep((speed - 1.2) / 2.5);
 	if (p.team === "keeper") runs = 0;
-	if (p.team === "home" && t > S.celebrate_at) runs = room_smooth((speed - 0.3) / 1);
+	if (p.team === "home" && t > S.celebrate_at) runs = smoothstep((speed - 0.3) / 1);
 	let facing: V3 = flat_dir(vec3_lerp(to_ball, flat_dir(vel, to_ball), runs), to_ball);
 	if (p.does.kicks) {
-		const kw: number = crew_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.3, fade_in: 0.3, fade_out: 0.3 });
+		const kw: number = eased_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.3, fade_in: 0.3, fade_out: 0.3 });
 		facing = flat_dir(vec3_lerp(facing, S.chord, kw), S.chord);
 	}
 	if (p.does.heads_it) {
-		const hw: number = crew_window(t, { from: S.header_at - 0.6, to: S.header_at + 0.25, fade_in: 0.3, fade_out: 0.3 });
+		const hw: number = eased_window(t, { from: S.header_at - 0.6, to: S.header_at + 0.25, fade_in: 0.3, fade_out: 0.3 });
 		const to_aim: V3 = flat_dir(vec3_sub(S.aim_at, root), Z_AXIS);
 		facing = flat_dir(vec3_lerp(facing, to_aim, hw), to_aim);
 	}
@@ -1395,10 +1395,10 @@ function player_state(S: Play, p: Player, t: number): State {
 		// In the line he faces the fans, from a little before he is in place
 		// until he jogs off.
 		const face: V3 = vec3(S.lineup.face[0], 0, S.lineup.face[1]);
-		const lw: number = crew_window(t, { from: S.lineup.at - 0.5, to: p.jog_from + 0.35, fade_in: 0.6, fade_out: 0.45 });
+		const lw: number = eased_window(t, { from: S.lineup.at - 0.5, to: p.jog_from + 0.35, fade_in: 0.6, fade_out: 0.45 });
 		facing = flat_dir(vec3_lerp(facing, face, lw), face);
 	}
-	const turn: Quat = room_facing_turn(facing);
+	const turn: Quat = facing_turn(facing);
 	const unturn: Quat = quat_conjugate(turn);
 	return {
 		root: root, facing: facing, turn: turn, unturn: unturn, speed: speed,
@@ -1423,7 +1423,7 @@ function keyed(keys: number[], u: number): V3 {
 		const a: i64 = 4 * i;
 		const b: i64 = 4 * (i + 1);
 		if (u <= keys[b]) {
-			const s: number = room_smooth((u - keys[a]) / (keys[b] - keys[a]));
+			const s: number = smoothstep((u - keys[a]) / (keys[b] - keys[a]));
 			return vec3(keys[a + 1] + (keys[b + 1] - keys[a + 1]) * s, keys[a + 2] + (keys[b + 2] - keys[a + 2]) * s, keys[a + 3] + (keys[b + 3] - keys[a + 3]) * s);
 		}
 	}
@@ -1443,7 +1443,7 @@ const NO_REACH: Reach = { on: false, at: NOWHERE, w: 0 };
 // is, for his eyes, when `sees`; `b` is the story's clock.
 function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ball: V3, b: number): Pose {
 	const s: number = st.speed;
-	const run: number = room_smooth(s / 1.2);
+	const run: number = smoothstep(s / 1.2);
 	const fast: number = clamp01(s / 7.5);
 	const dir: V3 = flat_dir(st.vl, Z_AXIS);
 	const sigma: number = 0.62 - 0.22 * fast;
@@ -1477,7 +1477,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 	}
 	if (p.does.dives) {
 		const tau: number = t - S.dive_at;
-		const d: number = room_ease(tau / DIVE_TIME);
+		const d: number = smootherstep(tau / DIVE_TIME);
 		const toward: V3 = in_frame(st, vec3_add(st.root, vec3(S.aim_at.x < st.root.x ? -1 : 1, 0, 0)));
 		const sl: number = toward.x < 0 ? -1 : 1;
 		stepping *= 1 - d;
@@ -1499,18 +1499,18 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 
 	// The walk-up: the ball in both hands, then bent over to set it down.
 	if (p.does.has_places && sees) {
-		const hold: number = crew_window(t, { from: S.start - 1, to: p.does.places + 0.5, fade_in: 0.1, fade_out: 0.25 });
+		const hold: number = eased_window(t, { from: S.start - 1, to: p.does.places + 0.5, fade_in: 0.1, fade_out: 0.25 });
 		if (hold > 0) {
 			const on: V3 = in_frame(st, ball);
 			pose.reach.left = { on: true, at: vec3_add(on, vec3(0.13, 0, -0.04)), w: hold };
 			pose.reach.right = { on: true, at: vec3_add(on, vec3(-0.13, 0, -0.04)), w: hold };
 		}
-		pose.stoop += 0.55 * crew_window(t, { from: p.does.places - 0.15, to: p.does.places + 0.6, fade_in: 0.4, fade_out: 0.35 });
+		pose.stoop += 0.55 * eased_window(t, { from: p.does.places - 0.15, to: p.does.places + 0.6, fade_in: 0.4, fade_out: 0.35 });
 	}
 
 	// The delivery: a plant, a backswing, the strike, the follow-through.
 	if (p.does.kicks) {
-		const kw: number = crew_window(t, { from: S.kick_at - 0.45, to: S.kick_at + 0.4, fade_in: 0.12, fade_out: 0.25 });
+		const kw: number = eased_window(t, { from: S.kick_at - 0.45, to: S.kick_at + 0.4, fade_in: 0.12, fade_out: 0.25 });
 		const u: number = (t - (S.kick_at - 0.4)) / 0.65;
 		pose.feet = {
 			left: vec3_lerp(pose.feet.left, vec3(0.22, 0.09, 0.15), kw),
@@ -1527,13 +1527,13 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 	const takeoff: number = p.does.heads_it ? S.header_at - JUMP_AIR / 2 : p.does.jumps;
 	if (jumping) {
 		const tj: number = t - takeoff;
-		const crouch: number = crew_window(tj, { from: -0.24, to: 0, fade_in: 0.16, fade_out: 0.08 }) +
-			crew_window(tj, { from: JUMP_AIR, to: JUMP_AIR + 0.25, fade_in: 0.05, fade_out: 0.2 });
+		const crouch: number = eased_window(tj, { from: -0.24, to: 0, fade_in: 0.16, fade_out: 0.08 }) +
+			eased_window(tj, { from: JUMP_AIR, to: JUMP_AIR + 0.25, fade_in: 0.05, fade_out: 0.2 });
 		const aloft_now: boolean = tj > 0 && tj < JUMP_AIR;
 		const air: number = aloft_now ? 4.9 * JUMP_AIR * tj - 4.9 * tj * tj : 0;
 		const tuck: number = aloft_now ? math_sin(Math.PI * tj / JUMP_AIR) : 0;
-		const aloft: number = crew_window(tj, { from: 0, to: JUMP_AIR, fade_in: 0.05, fade_out: 0.05 });
-		const near: number = crew_window(tj, { from: -0.3, to: JUMP_AIR + 0.15, fade_in: 0.12, fade_out: 0.2 });
+		const aloft: number = eased_window(tj, { from: 0, to: JUMP_AIR, fade_in: 0.05, fade_out: 0.05 });
+		const near: number = eased_window(tj, { from: -0.3, to: JUMP_AIR + 0.15, fade_in: 0.12, fade_out: 0.2 });
 		pose.pelvis = vec3_add(pose.pelvis, vec3(0, -0.17 * crouch + air, 0));
 		pose.stoop += 0.25 * crouch;
 		const landing: Hands = { left: vec3(0.14, 0.09, 0.1), right: vec3(-0.14, 0.09, -0.05) };
@@ -1544,8 +1544,8 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 		pose.feet = blend_hands(blend_hands(pose.feet, landing, 0.8 * near), flying, aloft);
 		pose.hands = blend_hands(pose.hands, hands_sym(0.4, 0.5, 0.2), near);
 		if (p.does.heads_it) {
-			const arch: number = crew_window(t, { from: S.header_at - 0.3, to: S.header_at - 0.03, fade_in: 0.2, fade_out: 0.05 });
-			const snap: number = crew_window(t, { from: S.header_at - 0.03, to: S.header_at + 0.15, fade_in: 0.05, fade_out: 0.25 });
+			const arch: number = eased_window(t, { from: S.header_at - 0.3, to: S.header_at - 0.03, fade_in: 0.2, fade_out: 0.05 });
+			const snap: number = eased_window(t, { from: S.header_at - 0.03, to: S.header_at + 0.15, fade_in: 0.05, fade_out: 0.25 });
 			pose.stoop += -0.3 * arch + 0.38 * snap;
 			pose.head = { yaw: 0, pitch: -0.3 * arch + 0.3 * snap };
 			pose.looks = 1 - near;
@@ -1555,7 +1555,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 	// A shirt pulled: one hand on the other man's back, leaning on him.
 	if (p.does.grabbing) {
 		const g: Grab = p.does.grabs;
-		const gw: number = crew_window(t, { from: g.from, to: g.to, fade_in: 0.25, fade_out: 0.25 });
+		const gw: number = eased_window(t, { from: g.from, to: g.to, fade_in: 0.25, fade_out: 0.25 });
 		const held: V3 = in_frame(st, vec3_add(player_pos(S, player_named(S, g.who), t), vec3(0, 1.2, 0)));
 		const lean: V3 = flat_dir(held, Z_AXIS);
 		pose.reach.right = { on: true, at: vec3_sub(held, vec3_scale(lean, 0.14)), w: gw };
@@ -1569,7 +1569,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 		const since: number = t - e.at;
 		if (since < -0.3 || since > 1.4) continue;
 		if (e.from === p.name) {
-			const pw: number = crew_window(since, { from: -0.15, to: 0.2, fade_in: 0.12, fade_out: 0.25 });
+			const pw: number = eased_window(since, { from: -0.15, to: 0.2, fade_in: 0.12, fade_out: 0.25 });
 			const at: V3 = in_frame(st, vec3_add(player_pos(S, player_named(S, e.to), t), vec3(0, 1.15, 0)));
 			const into: V3 = flat_dir(at, Z_AXIS);
 			pose.stoop += 0.2 * pw * into.z;
@@ -1589,7 +1589,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 
 	// After the goal: the scorer's aeroplane, his team's fists up, the
 	// defence's hands on hips and heads down.
-	const after: number = room_smooth((t - S.celebrate_at) / 0.4);
+	const after: number = smoothstep((t - S.celebrate_at) / 0.4);
 	if (p.team === "home" && after > 0) {
 		if (p.name === S.scorer) {
 			pose.hands = blend_hands(pose.hands, hands_sym(0.8, 0.42, -0.05), after);
@@ -1597,7 +1597,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 			pose.head = { yaw: 0, pitch: -0.25 * after };
 			pose.looks = 1 - after;
 		} else {
-			const up: number = crew_window(t, { from: S.celebrate_at, to: S.celebrate_at + 3, fade_in: 0.3, fade_out: 0.6 });
+			const up: number = eased_window(t, { from: S.celebrate_at, to: S.celebrate_at + 3, fade_in: 0.3, fade_out: 0.6 });
 			const fists: Hands = {
 				left: vec3(LEFT * 0.2, 0.95 + 0.08 * math_sin(9 * t + p.index + LEFT), 0.12),
 				right: vec3(RIGHT * 0.2, 0.95 + 0.08 * math_sin(9 * t + p.index + RIGHT), 0.12),
@@ -1605,7 +1605,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 			pose.hands = blend_hands(pose.hands, fists, up);
 		}
 	}
-	const sad: number = room_smooth((t - S.goal_at - 0.5) / 0.8);
+	const sad: number = smoothstep((t - S.goal_at - 0.5) / 0.8);
 	if (p.team === "away" && sad > 0) {
 		pose.hands = blend_hands(pose.hands, hands_sym(0.21, 0.04, 0.03), sad);
 		pose.stoop += 0.08 * sad;
@@ -1615,7 +1615,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 
 	// The disbelief beat, on the story's clock `b`: hands up for the
 	// scorer's side, hands on heads for the others, the body frozen as it was.
-	const stun: number = crew_window(b, { from: S.goal_at + S.disbelief.freeze, to: S.goal_at + S.hold + 0.6, fade_in: 0.15, fade_out: 0.5 });
+	const stun: number = eased_window(b, { from: S.goal_at + S.disbelief.freeze, to: S.goal_at + S.hold + 0.6, fade_in: 0.15, fade_out: 0.5 });
 	if (stun > 0) {
 		const stunned: Hands = p.team === "home" ? hands_sym(0.34, 1.0, 0.1) : hands_sym(0.15, 0.78, 0.04);
 		pose.hands = blend_hands(pose.hands, stunned, stun);
@@ -1635,7 +1635,7 @@ function player_pose(S: Play, p: Player, t: number, st: State, sees: boolean, ba
 	return pose;
 }
 
-// ── The human rig: WorkRobot's skeleton at human proportions ──
+// ── The players' rig: a skeleton at human proportions ──
 
 const HUMAN_NECK_TOP: V3 = vec3(0, 0.6, 0);
 const HUMAN_HEAD_MID: V3 = vec3(0, 0.12, 0.012);
@@ -1661,7 +1661,7 @@ function human_hand(pose: Pose, side: number): V3 {
 }
 
 // Turns draws by `q` about `pivot`: the keeper's whole body in his dive.
-function room_turned_about(pivot: V3, q: Quat, draws: Draw[]): Draw[] {
+function draws_turned_about(pivot: V3, q: Quat, draws: Draw[]): Draw[] {
 	const out: Draw[] = [];
 	for (const d of draws) {
 		out.push(draw_moved(d, vec3_add(pivot, quat_rotate(vec3_sub(d.pos, pivot), q)), d.scale, quat_mul(q, d.rot)));
@@ -1712,22 +1712,22 @@ function colour_at(list: Rgb[], k: i64): Rgb {
 }
 
 function human_arm(kit: Kit, skin: Rgb, from: V3, to: V3, side: number): Draw[] {
-	const limb: { joint: V3, end: V3 } = robot_bend(from, to, HUMAN_ARM_BONE, vec3(0.5 * side, -0.3, -1));
+	const limb: { joint: V3, end: V3 } = limb_bend(from, to, HUMAN_ARM_BONE, vec3(0.5 * side, -0.3, -1));
 	const elbow: V3 = limb.joint;
 	const wrist: V3 = limb.end;
 	const sleeve: V3 = vec3_lerp(from, elbow, 0.5);
 	const toward: V3 = vec3_normalize(vec3_sub(wrist, elbow));
 	const hand: Rgb = kit.gloved ? kit.gloves : skin;
 	return [
-		room_piece(SPHERE, from, vec3(0.12, 0.12, 0.12), QI, kit.shirt),
-		room_rod(LIMB, from, sleeve, 0.105, kit.shirt),
-		room_rod(LIMB, sleeve, elbow, 0.075, skin),
-		room_rod(LIMB, elbow, wrist, 0.065, skin),
-		room_piece(CUBE, vec3_add(wrist, vec3_scale(toward, 0.05)), kit.gloved ? vec3(0.1, 0.13, 0.06) : vec3(0.06, 0.1, 0.04), quat_between(UP_AXIS, toward), hand),
+		draw_piece(SPHERE, from, vec3(0.12, 0.12, 0.12), QI, kit.shirt),
+		draw_rod(LIMB, from, sleeve, 0.105, kit.shirt),
+		draw_rod(LIMB, sleeve, elbow, 0.075, skin),
+		draw_rod(LIMB, elbow, wrist, 0.065, skin),
+		draw_piece(CUBE, vec3_add(wrist, vec3_scale(toward, 0.05)), kit.gloved ? vec3(0.1, 0.13, 0.06) : vec3(0.06, 0.1, 0.04), quat_between(UP_AXIS, toward), hand),
 	];
 }
 function human_leg(kit: Kit, skin: Rgb, from: V3, to: V3, side: number): Draw[] {
-	const limb: { joint: V3, end: V3 } = robot_bend(from, to, HUMAN_LEG_BONE, vec3(0.1 * side, 0, 1));
+	const limb: { joint: V3, end: V3 } = limb_bend(from, to, HUMAN_LEG_BONE, vec3(0.1 * side, 0, 1));
 	const knee: V3 = limb.joint;
 	const ankle: V3 = limb.end;
 	const hem: V3 = vec3_lerp(from, knee, 0.4);
@@ -1735,11 +1735,11 @@ function human_leg(kit: Kit, skin: Rgb, from: V3, to: V3, side: number): Draw[] 
 	const shin: V3 = vec3_normalize(vec3_sub(ankle, knee));
 	const toe: V3 = vec3_normalize(vec3_sub(Z_AXIS, vec3_scale(shin, vec3_dot(shin, Z_AXIS))));
 	return [
-		room_rod(LIMB, from, hem, 0.17, kit.shorts),
-		room_rod(LIMB, hem, knee, 0.125, skin),
-		room_rod(LIMB, knee, sock, 0.095, skin),
-		room_rod(LIMB, sock, ankle, 0.095, kit.socks),
-		room_piece(SPHERE, vec3_add(ankle, vec3_add(vec3_scale(toe, 0.06), vec3_scale(shin, 0.03))), vec3(0.1, 0.09, 0.27), quat_between(Z_AXIS, toe), BOOT),
+		draw_rod(LIMB, from, hem, 0.17, kit.shorts),
+		draw_rod(LIMB, hem, knee, 0.125, skin),
+		draw_rod(LIMB, knee, sock, 0.095, skin),
+		draw_rod(LIMB, sock, ankle, 0.095, kit.socks),
+		draw_piece(SPHERE, vec3_add(ankle, vec3_add(vec3_scale(toe, 0.06), vec3_scale(shin, 0.03))), vec3(0.1, 0.09, 0.27), quat_between(Z_AXIS, toe), BOOT),
 	];
 }
 function human_hip(pose: Pose, hips: Quat, side: number): V3 { return vec3_add(pose.pelvis, quat_rotate(vec3(0.095 * side, -0.05, 0), hips)); }
@@ -1748,22 +1748,22 @@ function human_shoulder(pose: Pose, side: number): V3 { return human_on_torso(po
 // A player built in `pose`, in his own frame. With `haired`, a few faces
 // more on the head: a cap of `hair` over its top and back, and a beard.
 function human_parts(kit: Kit, skin: Rgb, pose: Pose, haired: boolean, hair: Rgb): Draw[] {
-	const head: Draw[] = [room_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)];
+	const head: Draw[] = [draw_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)];
 	if (haired) {
-		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, 0.06, -0.018)), vec3(0.218, 0.17, 0.238), QI, hair));
-		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, -0.072, 0.038)), vec3(0.172, 0.14, 0.17), QI, hair));
+		head.push(draw_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, 0.06, -0.018)), vec3(0.218, 0.17, 0.238), QI, hair));
+		head.push(draw_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, -0.072, 0.038)), vec3(0.172, 0.14, 0.17), QI, hair));
 	}
 	const torso: Quat = human_torso_turn(pose);
 	const hips: Quat = human_hips_turn(pose);
 	return join([
-		room_placed(pose.pelvis, hips, [room_piece(SPHERE, vec3(0, 0, 0), vec3(0.33, 0.24, 0.23), QI, kit.shorts)]),
-		room_placed(pose.pelvis, torso, [
-			room_piece(SPHERE, vec3(0, 0.17, 0), vec3(0.3, 0.24, 0.2), QI, kit.shirt),
-			room_piece(SPHERE, vec3(0, 0.37, 0.005), vec3(0.4, 0.32, 0.25), QI, kit.shirt),
-			room_piece(SPHERE, vec3(0, 0.48, -0.01), vec3(0.45, 0.13, 0.21), QI, kit.shirt),
-			room_piece(LIMB, vec3(0, 0.575, 0), vec3(0.09, 0.1, 0.09), QI, skin),
+		draws_placed(pose.pelvis, hips, [draw_piece(SPHERE, vec3(0, 0, 0), vec3(0.33, 0.24, 0.23), QI, kit.shorts)]),
+		draws_placed(pose.pelvis, torso, [
+			draw_piece(SPHERE, vec3(0, 0.17, 0), vec3(0.3, 0.24, 0.2), QI, kit.shirt),
+			draw_piece(SPHERE, vec3(0, 0.37, 0.005), vec3(0.4, 0.32, 0.25), QI, kit.shirt),
+			draw_piece(SPHERE, vec3(0, 0.48, -0.01), vec3(0.45, 0.13, 0.21), QI, kit.shirt),
+			draw_piece(LIMB, vec3(0, 0.575, 0), vec3(0.09, 0.1, 0.09), QI, skin),
 		]),
-		room_placed(human_neck(pose), human_head_turn(pose), head),
+		draws_placed(human_neck(pose), human_head_turn(pose), head),
 		human_arm(kit, skin, human_shoulder(pose, LEFT), human_hand(pose, LEFT), LEFT),
 		human_arm(kit, skin, human_shoulder(pose, RIGHT), human_hand(pose, RIGHT), RIGHT),
 		human_leg(kit, skin, human_hip(pose, hips, LEFT), pose.feet.left, LEFT),
@@ -1774,8 +1774,8 @@ function human_parts(kit: Kit, skin: Rgb, pose: Pose, haired: boolean, hair: Rgb
 function player_draws(p: Player, st: State, pose: Pose): Draw[] {
 	const skin: Rgb = p.does.has_looks ? p.does.skin : colour_at(SKINS, toI64(Math.floor(hash01(p.index + 40) * toNumber(SKINS.length))));
 	let draws: Draw[] = human_parts(kit_of(p.team), skin, pose, p.does.has_looks, p.does.hair);
-	if (pose.tilt !== 0) draws = room_turned_about(pose.pelvis, quat_from_axis_angle(Z_AXIS, pose.tilt), draws);
-	return room_placed(st.root, st.turn, draws);
+	if (pose.tilt !== 0) draws = draws_turned_about(pose.pelvis, quat_from_axis_angle(Z_AXIS, pose.tilt), draws);
+	return draws_placed(st.root, st.turn, draws);
 }
 
 // Where the ball meets the scorer's forehead: his head's middle at the
@@ -1808,7 +1808,7 @@ function ball_walked_up(S: Play, t: number): V3 {
 	const root: V3 = player_pos(S, taker, Math.min(t, down));
 	const ahead: V3 = flat_dir(vec3_sub(S.spot, root), X_AXIS);
 	const held: V3 = vec3(root.x + 0.4 * ahead.x, 1.02, root.z + 0.4 * ahead.z);
-	return vec3_lerp(held, S.spot, room_smooth((t - down) / 0.55));
+	return vec3_lerp(held, S.spot, smoothstep((t - down) / 0.55));
 }
 
 // The ball: still at the corner arc, then the delivery, off the forehead
@@ -1871,32 +1871,32 @@ function camera_at(S: Play, t: number, width: number, height: number): Cam {
 	const taker: Player = player_named(S, S.taker);
 	if (shot_name === "taker") {
 		const him: V3 = player_pos(S, taker, t - 0.25);
-		return look(vec3(42.5, 2.0, -3.2), vec3(him.x, 0.95, him.z), 0.3 - 0.06 * room_smooth(into / 3), width, height);
+		return look(vec3(42.5, 2.0, -3.2), vec3(him.x, 0.95, him.z), 0.3 - 0.06 * smoothstep(into / 3), width, height);
 	}
 	if (shot_name === "box") {
-		return look(LIVE_EYE, vec3_add(TIGHT_AIM, vec3(0.9 - 0.9 * room_smooth(into / 2.2), 0, 0)), TIGHT_FIELD, width, height);
+		return look(LIVE_EYE, vec3_add(TIGHT_AIM, vec3(0.9 - 0.9 * smoothstep(into / 2.2), 0, 0)), TIGHT_FIELD, width, height);
 	}
 	if (shot_name === "taker_close") {
 		const at: V3 = player_pos(S, taker, t);
 		return look(vec3(at.x + 3.4, 2.0, at.z + 0.45 - 0.15 * into), vec3(at.x - 9, 1.1, at.z + 0.9), 0.36, width, height);
 	}
-	const out: number = room_ease(into / 1.1);
+	const out: number = smootherstep(into / 1.1);
 	let aim: V3 = vec3_lerp(vec3(29, 0.6, 3.6), WIDE_AIM, out);
 	let fov: number = 0.46 + (WIDE_FIELD - 0.46) * out;
 	if (t > S.kick_at) {
 		let chase: V3 = vec3(0, 0, 0);
 		for (let k: number = 0; k < 5; k++) chase = vec3_add(chase, vec3_scale(ball_at(S, Math.min(t, S.goal_at + 0.3) - 0.07 * k), 0.2));
 		const flight: number = clamp01((t - S.kick_at) / (S.header_at - S.kick_at));
-		const zoom: number = room_ease(flight);
+		const zoom: number = smootherstep(flight);
 		const mouth: V3 = vec3_lerp(S.contact, S.aim_at, 0.45);
 		let target: V3 = vec3_lerp(chase, mouth, 0.45 * zoom);
 		target = vec3(target.x, 0.5 * target.y + 0.45, target.z);
-		const follow: number = room_smooth((t - S.kick_at) / 0.35);
+		const follow: number = smoothstep((t - S.kick_at) / 0.35);
 		aim = vec3_lerp(aim, target, follow);
 		fov = fov + (FOLLOW_TIGHT - fov) * zoom * follow;
 	}
 	let eye: V3 = LIVE_EYE;
-	const party: number = room_ease((t - S.celebrate_at) / 1.8);
+	const party: number = smootherstep((t - S.celebrate_at) / 1.8);
 	if (party > 0) {
 		const scorer: V3 = player_pos(S, player_named(S, S.scorer), t - 0.3);
 		const at: V3 = vec3(scorer.x, 1, scorer.z);
@@ -1910,17 +1910,17 @@ function camera_at(S: Play, t: number, width: number, height: number): Cam {
 
 function crowd_camera_at(S: Play, t: number, width: number, height: number): Cam {
 	const into: number = t - S.crowd_at;
-	const drift: number = room_smooth(into / S.announce.crowd);
+	const drift: number = smoothstep(into / S.announce.crowd);
 	return look(vec3(34 - 3 * drift, 5.5, 26), vec3(12 - 3 * drift, 2.6, 0), 0.6, width, height);
 }
 
 function front_camera_at(S: Play, t: number, width: number, height: number): Cam {
 	const L: { at: number, x: number, z: number, gap: number, face: number[], cut_before: number, order: string[] } = S.lineup;
 	const middle: number = L.x + L.gap * toNumber(L.order.length - 1) / 2;
-	const settle: number = room_ease((t - (L.at - L.cut_before)) / (L.cut_before + 0.6));
+	const settle: number = smootherstep((t - (L.at - L.cut_before)) / (L.cut_before + 0.6));
 	let eye: V3 = vec3(middle + 7.6 - 0.8 * settle, 2.4, -3.9 + 0.3 * settle);
 	let aim: V3 = vec3(middle - 0.6, 1.0, L.z + 1.2);
-	const away: number = room_ease((t - S.banner_at) / 3.5);
+	const away: number = smootherstep((t - S.banner_at) / 3.5);
 	if (away > 0) {
 		const lead: V3 = player_pos(S, player_named(S, S.scorer), t);
 		aim = vec3_lerp(aim, vec3(lead.x - 2, 0.9, lead.z), away);
@@ -1932,16 +1932,16 @@ function front_camera_at(S: Play, t: number, width: number, height: number): Cam
 const FAR_EYE: V3 = vec3(-25, 12, 13);
 const FAR_AIM: V3 = vec3(8, -1.2, 4.5);
 function far_side_camera_at(S: Play, t: number, width: number, height: number): Cam {
-	const u: number = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	const u: number = smoothstep((t - S.replay.from) / (S.replay.to - S.replay.from));
 	const aim: V3 = vec3_lerp(FAR_AIM, vec3(1, 0.6, 6), u);
 	return look(vec3_add(FAR_EYE, vec3(0, -1.2 * u, -1.5 * u)), aim, 0.62, width, height);
 }
 
 const NET_EYE: V3 = vec3(-2.6, 2.1, -5.8);
 function behind_net_camera_at(S: Play, t: number, width: number, height: number): Cam {
-	const u: number = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	const u: number = smoothstep((t - S.replay.from) / (S.replay.to - S.replay.from));
 	const eye: V3 = vec3_add(NET_EYE, vec3(2.2 * u, 0.3 * u, 0));
-	const aim: V3 = vec3_lerp(S.contact, ball_at(S, t), 0.4 * room_smooth((t - S.kick_at) / 0.6));
+	const aim: V3 = vec3_lerp(S.contact, ball_at(S, t), 0.4 * smoothstep((t - S.kick_at) / 0.6));
 	return look(eye, vec3(aim.x, 0.6 * aim.y + 0.5, aim.z), 0.5, width, height);
 }
 
@@ -2019,19 +2019,19 @@ function still_draws(): Draw[] {
 	const out: Draw[] = [];
 	for (let side: number = -1; side <= 1; side += 2) {
 		const x: number = side * GOAL_HALF;
-		out.push(room_rod(CYLINDER, vec3(x, 0, 0), vec3(x, GOAL_HIGH + 0.06, 0), 0.12, POST_WHITE));
-		out.push(room_rod(LIMB, vec3(x, GOAL_HIGH, -0.05), vec3(x, 2.25, -1.0), 0.04, NET_GREY));
-		out.push(room_rod(LIMB, vec3(x, 2.25, -1.0), vec3(x, 0, -2.0), 0.04, NET_GREY));
+		out.push(draw_rod(CYLINDER, vec3(x, 0, 0), vec3(x, GOAL_HIGH + 0.06, 0), 0.12, POST_WHITE));
+		out.push(draw_rod(LIMB, vec3(x, GOAL_HIGH, -0.05), vec3(x, 2.25, -1.0), 0.04, NET_GREY));
+		out.push(draw_rod(LIMB, vec3(x, 2.25, -1.0), vec3(x, 0, -2.0), 0.04, NET_GREY));
 	}
-	out.push(room_rod(CYLINDER, vec3(-GOAL_HALF - 0.06, GOAL_HIGH, 0), vec3(GOAL_HALF + 0.06, GOAL_HIGH, 0), 0.12, POST_WHITE));
-	out.push(room_rod(LIMB, vec3(-GOAL_HALF, 0.02, -2.0), vec3(GOAL_HALF, 0.02, -2.0), 0.04, NET_GREY));
-	out.push(room_rod(LIMB, vec3(34, 0, 0), vec3(34, 1.5, 0), 0.04, rgb(0.8, 0.7, 0.05)));
+	out.push(draw_rod(CYLINDER, vec3(-GOAL_HALF - 0.06, GOAL_HIGH, 0), vec3(GOAL_HALF + 0.06, GOAL_HIGH, 0), 0.12, POST_WHITE));
+	out.push(draw_rod(LIMB, vec3(-GOAL_HALF, 0.02, -2.0), vec3(GOAL_HALF, 0.02, -2.0), 0.04, NET_GREY));
+	out.push(draw_rod(LIMB, vec3(34, 0, 0), vec3(34, 1.5, 0), 0.04, rgb(0.8, 0.7, 0.05)));
 	for (let b: i64 = 0; b < 9; b++) {
 		const x0: number = -36 + 8 * toNumber(b);
-		out.push(room_block(vec3(x0 + 4, 0.45, -4.5), vec3(7.9, 0.9, 0.12), colour_at(BOARD_COLOURS, b % BOARD_COLOURS.length)));
+		out.push(draw_block(vec3(x0 + 4, 0.45, -4.5), vec3(7.9, 0.9, 0.12), colour_at(BOARD_COLOURS, b % BOARD_COLOURS.length)));
 	}
 	for (let c: i64 = 0; c < 6; c++) {
-		out.push(room_block(vec3(-37.5, 0.45, 2 + 8 * toNumber(c)), vec3(0.12, 0.9, 7.9), colour_at(BOARD_COLOURS, (c + 2) % BOARD_COLOURS.length)));
+		out.push(draw_block(vec3(-37.5, 0.45, 2 + 8 * toNumber(c)), vec3(0.12, 0.9, 7.9), colour_at(BOARD_COLOURS, (c + 2) % BOARD_COLOURS.length)));
 	}
 	return out;
 }
@@ -2086,7 +2086,7 @@ const NET_WHITE: Rgb = rgb(0.8, 0.8, 0.8);
 // The net: each point worked out where a line needs it (a grid of points
 // would be read as an array of arrays, which is refused), the same points.
 function emit_net(S: Play, cam: Cam, t: number, ball: V3, out: Polygon[]): void {
-	const bulge: number = 0.4 * crew_window(t, { from: S.goal_at + 0.05, to: S.goal_at + 0.7, fade_in: 0.12, fade_out: 0.7 });
+	const bulge: number = 0.4 * eased_window(t, { from: S.goal_at + 0.05, to: S.goal_at + 0.7, fade_in: 0.12, fade_out: 0.7 });
 	for (let i2: number = 0; i2 <= NET_ACROSS; i2++) {
 		for (let j2: number = 0; j2 <= NET_DOWN; j2++) {
 			const here: V3 = net_point(i2 / NET_ACROSS, j2 / NET_DOWN, ball, bulge);
@@ -2170,7 +2170,7 @@ function emit_stand(S: Play, cam: Cam, t: number, o: V3, along: V3, out_dir: V3,
 		stand_point(o, along, out_dir, 0, TIERS, top_of), stand_point(o, along, out_dir, 0, 0, 1.3), CONCRETE, vec3_scale(along, -1), LAYER_STAND, out);
 	emit_face(cam, stand_point(o, along, out_dir, length, 0, 0), stand_point(o, along, out_dir, length, TIERS, 0),
 		stand_point(o, along, out_dir, length, TIERS, top_of), stand_point(o, along, out_dir, length, 0, 1.3), CONCRETE, along, LAYER_STAND, out);
-	const cheer: number = room_smooth((t - S.goal_at - 0.2) / 0.3);
+	const cheer: number = smoothstep((t - S.goal_at - 0.2) / 0.3);
 	// The crowd is lit once a colour a stand, from the stand's middle.
 	const middle: V3 = vec3_add(o, vec3_add(vec3_scale(along, length / 2), vec3_scale(out_dir, TIERS / 2)));
 	const lit: Rgb[] = [];
@@ -2200,7 +2200,7 @@ const FAN_FLAGS: number[] = [12.5, 2, 15.8, 4, 18.4, 1, 20.9, 5, 23.6, 3, 26.2, 
 const FLAG_PURPLE: Rgb = ROC_PURPLE;
 const FLAG_WHITE: Rgb = rgb(0.85, 0.85, 0.85);
 function emit_fan_flags(S: Play, cam: Cam, t: number, out: Polygon[]): void {
-	const up: number = room_smooth((t - S.goal_at - 0.6) / 0.8);
+	const up: number = smoothstep((t - S.goal_at - 0.6) / 0.8);
 	if (up <= 0) return;
 	for (let i: i64 = 0; 2 * i < FAN_FLAGS.length; i++) {
 		const x: number = FAN_FLAGS[2 * i];
@@ -2283,7 +2283,7 @@ function frame_scene(t: number): Polygon[] {
 	pitch_ground(cam, out);
 	pitch_lines(cam, out);
 	const ball: V3 = ball_at(S, now);
-	let draws: Draw[] = [room_piece(SPHERE, ball, vec3(BALL_SIZE, BALL_SIZE, BALL_SIZE), quat_from_yaw(9 * now), rgb(0.9, 0.9, 0.88))];
+	let draws: Draw[] = [draw_piece(SPHERE, ball, vec3(BALL_SIZE, BALL_SIZE, BALL_SIZE), quat_from_yaw(9 * now), rgb(0.9, 0.9, 0.88))];
 	emit_blob(cam, ball, ball.y, 0.14, out);
 	for (const p of S.players) {
 		const st: State = player_state(S, p, pt);
@@ -2297,7 +2297,7 @@ function frame_scene(t: number): Polygon[] {
 	emit_flag(cam, now, out);
 	emit_fan_flags(S, cam, now, out);
 	if (tl.shot === S.pen.shot) emit_pen(S, cam, now, out);
-	const fade: number = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
+	const fade: number = Math.max(1 - smoothstep(tl.wall / 0.35), smoothstep((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
 	return painter_sort(out);
 }

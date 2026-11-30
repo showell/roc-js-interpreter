@@ -144,8 +144,6 @@ function push(from, to, at) { return { from: from, to: to, at: at }; }
 // call names each scene defines for itself: `shade`, `MESHES`,
 // `EXPOSURE`, `SKY_KEYS`, `NEAR` and the `LAYER_` numbers.
 
-// ── shared with campfire.js, in the JS subset (its lines 16-71): Vec3 and Quat ──
-
 // ── Vec3 (linalg/Vec3.roc) ──
 
 function vec3(x, y, z) { return { x: x, y: y, z: z }; }
@@ -202,16 +200,12 @@ function quat_rotate(v, q) {
 	return vec3_add(v, vec3_add(vec3_scale(t, q.w), vec3_cross(u, t)));
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 73-76): colours ──
-
 // ── Colours ──
 
 function rgb(r, g, b) { return { r: r, g: g, b: b }; }
 let BLACK = { r: 0, g: 0, b: 0 };
 
-// ── shared with campfire.js, in the JS subset (its lines 78-87): Room's primitives ──
-
-// ── Room.roc: primitives set down, figures, easing curves ──
+// ── The primitives ──
 
 // The primitives, each a unit shape about its middle: a cube of side 1, a
 // sphere of diameter 1, a cylinder and a cone of diameter 1 and height 1
@@ -221,25 +215,24 @@ let SPHERE = 1;
 let CYLINDER = 2;
 let CONE = 3;
 
-
-// ── shared with campfire.js, in the JS subset (its lines 96-149): Room's draws and easing curves ──
+// ── Draws set down, and easing curves ──
 
 // A Draw: a primitive at `pos`, sized `scale`, turned `rot`, its `tint`
-// lit by the dusk and the fire, plus its own `glow`.
-function room_piece(shape, pos, size, rot, colour) {
+// lit by `shade`, plus its own `glow` (black for every draw here).
+function draw_piece(shape, pos, size, rot, colour) {
 	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
 }
-function room_block(pos, size, colour) { return room_piece(CUBE, pos, size, quat_identity(), colour); }
-function room_rod(shape, a, b, width, colour) {
+function draw_block(pos, size, colour) { return draw_piece(CUBE, pos, size, quat_identity(), colour); }
+function draw_rod(shape, a, b, width, colour) {
 	let span = vec3_sub(b, a);
 	let middle = vec3_scale(vec3_add(a, b), 0.5);
-	return room_piece(shape, middle, vec3(width, vec3_length(span), width),
+	return draw_piece(shape, middle, vec3(width, vec3_length(span), width),
 		quat_between(vec3(0, 1, 0), vec3_normalize(span)), colour);
 }
 function draw_moved(draw, pos, scale, rot) {
 	return { shape: draw.shape, pos: pos, scale: scale, rot: rot, tint: draw.tint, glow: draw.glow, layer: draw.layer };
 }
-function room_placed(root, turn, draws) {
+function draws_placed(root, turn, draws) {
 	let out = [];
 	for (let i = 0; i < draws.length; i++) {
 		let d = draws[i];
@@ -247,13 +240,13 @@ function room_placed(root, turn, draws) {
 	}
 	return out;
 }
-function room_facing_turn(facing) {
+function facing_turn(facing) {
 	return quat_between(vec3(0, 0, 1), vec3_normalize(vec3(facing.x, 0, facing.z)));
 }
 function clamp01(t) { return Math.max(0, Math.min(1, t)); }
-function room_smooth(t) { let c = clamp01(t); return c * c * (3 - 2 * c); }
-function room_ease(t) { let c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
-function room_cycle(t, every) { return t - every * Math.floor(t / every); }
+function smoothstep(t) { let c = clamp01(t); return c * c * (3 - 2 * c); }
+function smootherstep(t) { let c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10); }
+function cycle_time(t, every) { return t - every * Math.floor(t / every); }
 
 // Lists joined, as Roc's List.join.
 function join(lists) {
@@ -264,17 +257,17 @@ function join(lists) {
 	return out;
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 210-213): CampCrew's eased window ──
+// ── The eased window ──
 
 // A share rising over `fade_in` from `from` and falling to 0 at `to`.
-function crew_window(into, w) {
-	return Math.min(room_smooth((into - w.from) / w.fade_in), room_smooth((w.to - into) / w.fade_out));
+function eased_window(into, w) {
+	return Math.min(smoothstep((into - w.from) / w.fade_in), smoothstep((w.to - into) / w.fade_out));
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 453-463): WorkRobot's two-bone IK ──
+// ── The limbs' two-bone IK ──
 
 // A two-bone limb from `from` toward `to`: its joint, bent toward `pole`.
-function robot_bend(from, to, bone, pole) {
+function limb_bend(from, to, bone, pole) {
 	let span = vec3_sub(to, from);
 	let reach = Math.min(vec3_length(span), 1.98 * bone);
 	let along = vec3_normalize(span);
@@ -285,11 +278,11 @@ function robot_bend(from, to, bone, pole) {
 	return { joint: vec3_add(middle, vec3_scale(out, rise)), end: vec3_add(from, vec3_scale(along, reach)) };
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 734-743): the seeded hash ──
+// ── The seeded hash ──
 
 // Math.imul, written out (the JS subset has no Math.imul): the 16-bit
 // halves multiplied in numbers, each product and sum exact below 2^53, and
-// wrapped by `| 0`, as canvas/campfire/campfire.kava's `imul` does.
+// wrapped by `| 0`, as corner.kava's `imul` does.
 function imul(a, b) {
 	const au = a >>> 0;
 	const bu = b >>> 0;
@@ -311,7 +304,7 @@ function mix32(x) {
 	return (x >>> 0) / 4294967296;
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 915-919): the camera's frame ──
+// ── The camera's frame ──
 
 // A world point in the camera's frame: x right, y up, z ahead.
 function camera_view(cam, p) {
@@ -319,15 +312,13 @@ function camera_view(cam, p) {
 	return vec3(vec3_dot(d, cam.right), vec3_dot(d, cam.up), vec3_dot(d, cam.forward));
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 947-951): tone ──
+// ── Tone ──
 
 // A linear channel to a 0..255 screen value: exposure, a soft shoulder, gamma.
 function tone(c) {
 	let v = math_pow(1 - math_exp(-Math.max(0, c) * EXPOSURE), 1 / 2.2);
 	return Math.round(255 * v);
 }
-
-// ── shared with campfire.js, in the JS subset (its lines 953-1027): meshes ──
 
 // ── Meshes: each primitive's faces, as flat [x, y, z, ...] lists ──
 
@@ -404,8 +395,6 @@ function mesh_faces(faces) {
 	}
 	return out;
 }
-
-// ── shared with campfire.js, in the JS subset (its lines 1031-1130): painting a face ──
 
 // ── Painting: a face to a screen polygon ──
 
@@ -508,7 +497,7 @@ function newell_normal(world) {
 	return vec3_normalize(vec3(nx, ny, nz));
 }
 
-// ── shared with campfire.js, in the JS subset (its lines 1154-1178): the sky's gradient ──
+// ── The sky's gradient ──
 // The sky's colour (0..255) `down` of the way from the zenith to the
 // horizon, from this scene's `SKY_KEYS`.
 function sky_colour_at(down) {
@@ -533,8 +522,6 @@ function emit_sky(cam, out) {
 		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: c[0], g: c[1], b: c[2], a: 1, add: 0, layer: LAYER_SKY, depth: -i });
 	}
 }
-
-// ── shared with campfire.js, in the JS subset (its lines 1233-1262): painter's order ──
 
 // ── Painter's order: a bottom-up merge sort of the polygons ──
 
@@ -567,7 +554,7 @@ function painter_sort(polys) {
 	return from;
 }
 
-// ═══ Ours: the corner kick's own code, below the copies from campfire.js ═══
+// ═══ Ours: the corner kick's own code, below the shared primitives ═══
 
 // ── Layers, axes, meshes and the light ──
 
@@ -589,7 +576,7 @@ let UP_AXIS = vec3(0, 1, 0);
 let LEFT = 1;
 let RIGHT = -1;
 
-// campfire.js's four primitives, then two of ours: a six-sided limb (a
+// The four shared primitives, then two of ours: a six-sided limb (a
 // cylinder cheap enough for every arm and leg) and a rounder head.
 let LIMB = 4;
 let HEAD_SHAPE = 5;
@@ -609,7 +596,7 @@ let HAZE = rgb(0.55, 0.62, 0.7);
 let LIGHT = { sun: SUN_DIR };
 
 // The linear colour of a surface of `tint` facing `n` at `p`, plus `glow`:
-// emit_draw's light, for a sunny pitch instead of the campfire's dusk.
+// emit_draw's light, for a sunny pitch.
 function shade(tint, glow, n, p, light, eye) {
 	let sky = 0.45 + 0.25 * n.y;
 	let sun = Math.max(0, vec3_dot(n, light.sun));
@@ -712,7 +699,7 @@ function player_time(b) {
 // ("live", or a replay's camera), and how far into its shot it is.
 function timeline(t) {
 	let S = play();
-	let w = room_cycle(t, S.cycle);
+	let w = cycle_time(t, S.cycle);
 	if (w < S.live_length) return { story: S.start + w, shot: "live", replay: false, wall: w };
 	let r = w - S.live_length;
 	let n = Math.min(S.replay.shots.length - 1, Math.floor(r / S.replay_length));
@@ -731,7 +718,7 @@ function banner(t) {
 	let ls = 1 + Math.min(GOAL_LS - 1, Math.floor(since / S.announce.grow * (GOAL_LS - 1)));
 	// It gives way to the replay's stinger as the bands come in.
 	// Held, it fades, and the picture breathes before the replays.
-	let going = room_smooth((player_time(tl.story) - S.goal_off) / S.announce.fade);
+	let going = smoothstep((player_time(tl.story) - S.goal_off) / S.announce.fade);
 	if (going >= 1) return { text: "", alpha: 0 };
 	return { text: "GOA" + "L".repeat(ls) + (since >= S.announce.grow ? "!" : ""), alpha: Math.min(1, since / 0.1) * (1 - going) };
 }
@@ -758,14 +745,14 @@ function overlay(t) {
 	let strap = { title: "", line: "", alpha: 0 };
 	let SP = S.speed_strap;
 	if (tl.replay && tl.shot === SP.shot && tl.story >= S.header_at + SP.after) {
-		let off = crew_window(tl.story, { from: S.header_at + SP.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
+		let off = eased_window(tl.story, { from: S.header_at + SP.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
 		strap = { title: "HEADER", line: header_speed() + " km/h", alpha: off };
 	}
 	if (!tl.replay) {
 		let pt = player_time(tl.story);
-		let corner = crew_window(pt, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
+		let corner = eased_window(pt, { from: R.corner[0], to: R.corner[1], fade_in: 0.35, fade_out: 0.35 });
 		let goal_from = S.goal_off + S.announce.fade + R.goal_after;
-		let scored = crew_window(pt, { from: goal_from, to: goal_from + R.goal_for, fade_in: 0.35, fade_out: 0.35 });
+		let scored = eased_window(pt, { from: goal_from, to: goal_from + R.goal_for, fade_in: 0.35, fade_out: 0.35 });
 		if (corner > 0) strap = { title: "CORNER", line: B.home + " · " + minute(S.start), alpha: corner };
 		if (scored > 0) strap = { title: "GOAL", line: B.home + " · No. " + R.number + " · " + R.how + " · " + minute(S.goal_at), alpha: scored };
 	}
@@ -776,11 +763,11 @@ function overlay(t) {
 		home: B.home,
 		away: B.away,
 		score: [B.before[0] + (up ? 1 : 0), B.before[1]],
-		flash: tl.replay ? 0 : crew_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 }),
+		flash: tl.replay ? 0 : eased_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 }),
 		replay: tl.replay ? REPLAY_NAMES[tl.shot] : "",
 		replay_blink: tl.replay && tl.wall % 1 < 0.6,
 		stinger: u,
-		stinger_word: u < 0 ? 0 : crew_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }),
+		stinger_word: u < 0 ? 0 : eased_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }),
 	};
 }
 
@@ -818,7 +805,7 @@ let STING_BANDS = [[196, 22, 30], [255, 198, 28], [12, 22, 50]];
 const STING_COVERED = 0.46;
 function emit_stinger(u, width, height, out) {
 	let k = 0.45 * height;
-	let x_at = function (s) { return -k + (width + 2 * k) * room_ease(s); };
+	let x_at = function (s) { return -k + (width + 2 * k) * smootherstep(s); };
 	for (let i = 0; i < STING_BANDS.length; i++) {
 		let front = x_at((u - 0.07 * i) / 0.32);
 		let back = x_at((u - 0.54 - 0.07 * (STING_BANDS.length - 1 - i)) / 0.32);
@@ -827,7 +814,7 @@ function emit_stinger(u, width, height, out) {
 		out.push({ pts: [back + k / 2, 0, front + k / 2, 0, front - k / 2, height, back - k / 2, height],
 			r: c[0], g: c[1], b: c[2], a: 1, add: 0, layer: LAYER_WIPE, depth: 10 - i });
 	}
-	let show = crew_window(u, { from: 0.3, to: 0.7, fade_in: 0.08, fade_out: 0.08 });
+	let show = eased_window(u, { from: 0.3, to: 0.7, fade_in: 0.08, fade_out: 0.08 });
 	if (show <= 0) return;
 	let cx = width / 2 - 0.16 * height;
 	let cy = height / 2;
@@ -1012,7 +999,7 @@ let PEN_RED = rgb(1.0, 0.3, 0.25);
 function emit_pen(cam, t, out) {
 	let S = PLAY;
 	let P = S.pen;
-	let ink = room_smooth((t - P.from) / 0.3) * (1 - room_smooth((t - S.header_at - 0.15) / 0.35));
+	let ink = smoothstep((t - P.from) / 0.3) * (1 - smoothstep((t - S.header_at - 0.15) / 0.35));
 	if (ink <= 0.004) return;
 	let who = S.by[P.who];
 	let step = 0.06;
@@ -1116,18 +1103,18 @@ function player_base(p, t) {
 	let at = p.jog && t > p.jog[0][0] ? path_at(p.jog, t) : path_at(p.path, t);
 	let sh = p.does.shadow;
 	if (sh) {
-		let w = (sh.from <= 0 ? 1 : room_smooth((t - sh.from) / 0.4)) * room_smooth((sh.to - t) / 0.5);
-		let lag = sh.lag + sh.slips * room_smooth((t - S.kick_at) / (S.header_at - S.kick_at));
+		let w = (sh.from <= 0 ? 1 : smoothstep((t - sh.from) / 0.4)) * smoothstep((sh.to - t) / 0.5);
+		let lag = sh.lag + sh.slips * smoothstep((t - S.kick_at) / (S.header_at - S.kick_at));
 		let target = player_base(S.by[sh.who], t - lag);
 		at = vec3_lerp(at, vec3(target.x + sh.side[0], 0, target.z + sh.side[1]), w);
 	}
 	if (p.does.kicks) {
-		let set_up = vec3_sub(vec3(S.spot.x, 0, S.spot.z), quat_rotate(KICK_BALL_FROM_ROOT, room_facing_turn(S.chord)));
-		at = vec3_lerp(at, set_up, crew_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.12, fade_in: 0.45, fade_out: 0.3 }));
+		let set_up = vec3_sub(vec3(S.spot.x, 0, S.spot.z), quat_rotate(KICK_BALL_FROM_ROOT, facing_turn(S.chord)));
+		at = vec3_lerp(at, set_up, eased_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.12, fade_in: 0.45, fade_out: 0.3 }));
 	}
 	if (p.does.dives) {
 		let side = S.aim_at.x < at.x ? -1 : 1;
-		let d = room_ease((t - S.dive_at) / DIVE_TIME);
+		let d = smootherstep((t - S.dive_at) / DIVE_TIME);
 		at = vec3_add(at, vec3(side * 1.9 * d, 0, -0.25 * d));
 	}
 	return at;
@@ -1143,7 +1130,7 @@ function player_pos(p, t) {
 		let since = t - e.at;
 		if (since < 0 || since > 1) continue;
 		let away = flat_dir(vec3_sub(at, player_base(S.by[e.from], t)), X_AXIS);
-		at = vec3_add(at, vec3_scale(away, 0.24 * crew_window(since, { from: 0, to: 0.45, fade_in: 0.12, fade_out: 0.4 })));
+		at = vec3_add(at, vec3_scale(away, 0.24 * eased_window(since, { from: 0, to: 0.45, fade_in: 0.12, fade_out: 0.4 })));
 	}
 	return at;
 }
@@ -1181,14 +1168,14 @@ function gait_phase(p, t) {
 // kicks back and comes through. `dir` is his travel in his own frame, so a
 // sideways shuffle steps sideways.
 function gait_foot(side, phase, sigma, stride, dir, speed) {
-	let q = room_cycle(phase + (side === LEFT ? 0 : 0.5), 1);
+	let q = cycle_time(phase + (side === LEFT ? 0 : 0.5), 1);
 	let span = stride * sigma;
 	let along;
 	let lift = 0;
 	if (q < sigma) along = span * (0.5 - q / sigma);
 	else {
 		let k = (q - sigma) / (1 - sigma);
-		along = span * (room_smooth(k) - 0.5) - 0.1 * clamp01(speed / 7) * math_sin(Math.PI * k);
+		along = span * (smoothstep(k) - 0.5) - 0.1 * clamp01(speed / 7) * math_sin(Math.PI * k);
 		lift = (0.07 + 0.035 * speed) * math_sin(Math.PI * k);
 	}
 	return vec3(0.1 * side + dir.x * along, 0.09 + lift, dir.z * along);
@@ -1204,16 +1191,16 @@ function player_state(p, t) {
 	let speed = vec3_length(vel);
 	let watch_at = p.does.dives ? Math.min(t, S.dive_at) : t;
 	let to_ball = flat_dir(vec3_sub(ball_guess(watch_at), root), Z_AXIS);
-	let runs = room_smooth((speed - 1.2) / 2.5);
+	let runs = smoothstep((speed - 1.2) / 2.5);
 	if (p.team === "keeper") runs = 0;
-	if (p.team === "home" && t > S.celebrate_at) runs = room_smooth((speed - 0.3) / 1);
+	if (p.team === "home" && t > S.celebrate_at) runs = smoothstep((speed - 0.3) / 1);
 	let facing = flat_dir(vec3_lerp(to_ball, flat_dir(vel, to_ball), runs), to_ball);
 	if (p.does.kicks) {
-		let kw = crew_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.3, fade_in: 0.3, fade_out: 0.3 });
+		let kw = eased_window(t, { from: S.kick_at - 0.6, to: S.kick_at + 0.3, fade_in: 0.3, fade_out: 0.3 });
 		facing = flat_dir(vec3_lerp(facing, S.chord, kw), S.chord);
 	}
 	if (p.does.heads_it) {
-		let hw = crew_window(t, { from: S.header_at - 0.6, to: S.header_at + 0.25, fade_in: 0.3, fade_out: 0.3 });
+		let hw = eased_window(t, { from: S.header_at - 0.6, to: S.header_at + 0.25, fade_in: 0.3, fade_out: 0.3 });
 		let to_aim = flat_dir(vec3_sub(S.aim_at, root), Z_AXIS);
 		facing = flat_dir(vec3_lerp(facing, to_aim, hw), to_aim);
 	}
@@ -1221,10 +1208,10 @@ function player_state(p, t) {
 		// In the line he faces the fans, from a little before he is in place
 		// until he jogs off.
 		let face = vec3(S.lineup.face[0], 0, S.lineup.face[1]);
-		let lw = crew_window(t, { from: S.lineup.at - 0.5, to: p.jog_from + 0.35, fade_in: 0.6, fade_out: 0.45 });
+		let lw = eased_window(t, { from: S.lineup.at - 0.5, to: p.jog_from + 0.35, fade_in: 0.6, fade_out: 0.45 });
 		facing = flat_dir(vec3_lerp(facing, face, lw), face);
 	}
-	let turn = room_facing_turn(facing);
+	let turn = facing_turn(facing);
 	let unturn = quat_conjugate(turn);
 	return {
 		root: root, facing: facing, turn: turn, unturn: unturn, speed: speed,
@@ -1250,7 +1237,7 @@ function keyed(keys, u) {
 		let a = keys[i];
 		let b = keys[i + 1];
 		if (u <= b[0]) {
-			let s = room_smooth((u - a[0]) / (b[0] - a[0]));
+			let s = smoothstep((u - a[0]) / (b[0] - a[0]));
 			return vec3(a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s, a[3] + (b[3] - a[3]) * s);
 		}
 	}
@@ -1266,7 +1253,7 @@ function blend_hands(a, b, w) { return { left: vec3_lerp(a.left, b.left, w), rig
 function player_pose(p, t, st, ball, b) {
 	let S = PLAY;
 	let s = st.speed;
-	let run = room_smooth(s / 1.2);
+	let run = smoothstep(s / 1.2);
 	let fast = clamp01(s / 7.5);
 	let dir = flat_dir(st.vl, Z_AXIS);
 	let sigma = 0.62 - 0.22 * fast;
@@ -1300,7 +1287,7 @@ function player_pose(p, t, st, ball, b) {
 	}
 	if (p.does.dives) {
 		let tau = t - S.dive_at;
-		let d = room_ease(tau / DIVE_TIME);
+		let d = smootherstep(tau / DIVE_TIME);
 		let toward = in_frame(st, vec3_add(st.root, vec3(S.aim_at.x < st.root.x ? -1 : 1, 0, 0)));
 		let sl = toward.x < 0 ? -1 : 1;
 		stepping *= 1 - d;
@@ -1322,18 +1309,18 @@ function player_pose(p, t, st, ball, b) {
 
 	// The walk-up: the ball in both hands, then bent over to set it down.
 	if (p.does.places !== undefined && ball !== null) {
-		let hold = crew_window(t, { from: S.start - 1, to: p.does.places + 0.5, fade_in: 0.1, fade_out: 0.25 });
+		let hold = eased_window(t, { from: S.start - 1, to: p.does.places + 0.5, fade_in: 0.1, fade_out: 0.25 });
 		if (hold > 0) {
 			let on = in_frame(st, ball);
 			pose.reach.left = { at: vec3_add(on, vec3(0.13, 0, -0.04)), w: hold };
 			pose.reach.right = { at: vec3_add(on, vec3(-0.13, 0, -0.04)), w: hold };
 		}
-		pose.stoop += 0.55 * crew_window(t, { from: p.does.places - 0.15, to: p.does.places + 0.6, fade_in: 0.4, fade_out: 0.35 });
+		pose.stoop += 0.55 * eased_window(t, { from: p.does.places - 0.15, to: p.does.places + 0.6, fade_in: 0.4, fade_out: 0.35 });
 	}
 
 	// The delivery: a plant, a backswing, the strike, the follow-through.
 	if (p.does.kicks) {
-		let kw = crew_window(t, { from: S.kick_at - 0.45, to: S.kick_at + 0.4, fade_in: 0.12, fade_out: 0.25 });
+		let kw = eased_window(t, { from: S.kick_at - 0.45, to: S.kick_at + 0.4, fade_in: 0.12, fade_out: 0.25 });
 		let u = (t - (S.kick_at - 0.4)) / 0.65;
 		pose.feet = {
 			left: vec3_lerp(pose.feet.left, vec3(0.22, 0.09, 0.15), kw),
@@ -1349,13 +1336,13 @@ function player_pose(p, t, st, ball, b) {
 	let takeoff = p.does.heads_it ? S.header_at - JUMP_AIR / 2 : p.does.jumps;
 	if (takeoff !== undefined) {
 		let tj = t - takeoff;
-		let crouch = crew_window(tj, { from: -0.24, to: 0, fade_in: 0.16, fade_out: 0.08 }) +
-			crew_window(tj, { from: JUMP_AIR, to: JUMP_AIR + 0.25, fade_in: 0.05, fade_out: 0.2 });
+		let crouch = eased_window(tj, { from: -0.24, to: 0, fade_in: 0.16, fade_out: 0.08 }) +
+			eased_window(tj, { from: JUMP_AIR, to: JUMP_AIR + 0.25, fade_in: 0.05, fade_out: 0.2 });
 		let aloft_now = tj > 0 && tj < JUMP_AIR;
 		let air = aloft_now ? 4.9 * JUMP_AIR * tj - 4.9 * tj * tj : 0;
 		let tuck = aloft_now ? math_sin(Math.PI * tj / JUMP_AIR) : 0;
-		let aloft = crew_window(tj, { from: 0, to: JUMP_AIR, fade_in: 0.05, fade_out: 0.05 });
-		let near = crew_window(tj, { from: -0.3, to: JUMP_AIR + 0.15, fade_in: 0.12, fade_out: 0.2 });
+		let aloft = eased_window(tj, { from: 0, to: JUMP_AIR, fade_in: 0.05, fade_out: 0.05 });
+		let near = eased_window(tj, { from: -0.3, to: JUMP_AIR + 0.15, fade_in: 0.12, fade_out: 0.2 });
 		pose.pelvis = vec3_add(pose.pelvis, vec3(0, -0.17 * crouch + air, 0));
 		pose.stoop += 0.25 * crouch;
 		let landing = { left: vec3(0.14, 0.09, 0.1), right: vec3(-0.14, 0.09, -0.05) };
@@ -1366,8 +1353,8 @@ function player_pose(p, t, st, ball, b) {
 		pose.feet = blend_hands(blend_hands(pose.feet, landing, 0.8 * near), flying, aloft);
 		pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(side * 0.4, 0.5, 0.2); }), near);
 		if (p.does.heads_it) {
-			let arch = crew_window(t, { from: S.header_at - 0.3, to: S.header_at - 0.03, fade_in: 0.2, fade_out: 0.05 });
-			let snap = crew_window(t, { from: S.header_at - 0.03, to: S.header_at + 0.15, fade_in: 0.05, fade_out: 0.25 });
+			let arch = eased_window(t, { from: S.header_at - 0.3, to: S.header_at - 0.03, fade_in: 0.2, fade_out: 0.05 });
+			let snap = eased_window(t, { from: S.header_at - 0.03, to: S.header_at + 0.15, fade_in: 0.05, fade_out: 0.25 });
 			pose.stoop += -0.3 * arch + 0.38 * snap;
 			pose.head = { yaw: 0, pitch: -0.3 * arch + 0.3 * snap };
 			pose.looks = 1 - near;
@@ -1377,7 +1364,7 @@ function player_pose(p, t, st, ball, b) {
 	// A shirt pulled: one hand on the other man's back, leaning on him.
 	let g = p.does.grabs;
 	if (g) {
-		let gw = crew_window(t, { from: g.from, to: g.to, fade_in: 0.25, fade_out: 0.25 });
+		let gw = eased_window(t, { from: g.from, to: g.to, fade_in: 0.25, fade_out: 0.25 });
 		let held = in_frame(st, vec3_add(player_pos(S.by[g.who], t), vec3(0, 1.2, 0)));
 		let lean = flat_dir(held, Z_AXIS);
 		pose.reach.right = { at: vec3_sub(held, vec3_scale(lean, 0.14)), w: gw };
@@ -1392,7 +1379,7 @@ function player_pose(p, t, st, ball, b) {
 		let since = t - e.at;
 		if (since < -0.3 || since > 1.4) continue;
 		if (e.from === p.name) {
-			let pw = crew_window(since, { from: -0.15, to: 0.2, fade_in: 0.12, fade_out: 0.25 });
+			let pw = eased_window(since, { from: -0.15, to: 0.2, fade_in: 0.12, fade_out: 0.25 });
 			let at = in_frame(st, vec3_add(player_pos(S.by[e.to], t), vec3(0, 1.15, 0)));
 			let into = flat_dir(at, Z_AXIS);
 			pose.stoop += 0.2 * pw * into.z;
@@ -1412,7 +1399,7 @@ function player_pose(p, t, st, ball, b) {
 
 	// After the goal: the scorer's aeroplane, his team's fists up, the
 	// defence's hands on hips and heads down.
-	let after = room_smooth((t - S.celebrate_at) / 0.4);
+	let after = smoothstep((t - S.celebrate_at) / 0.4);
 	if (p.team === "home" && after > 0) {
 		if (p === S.scorer) {
 			pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(side * 0.8, 0.42, -0.05); }), after);
@@ -1420,13 +1407,13 @@ function player_pose(p, t, st, ball, b) {
 			pose.head = { yaw: 0, pitch: -0.25 * after };
 			pose.looks = 1 - after;
 		} else {
-			let up = crew_window(t, { from: S.celebrate_at, to: S.celebrate_at + 3, fade_in: 0.3, fade_out: 0.6 });
+			let up = eased_window(t, { from: S.celebrate_at, to: S.celebrate_at + 3, fade_in: 0.3, fade_out: 0.6 });
 			pose.hands = blend_hands(pose.hands, hands_both(function (side) {
 				return vec3(side * 0.2, 0.95 + 0.08 * math_sin(9 * t + p.index + side), 0.12);
 			}), up);
 		}
 	}
-	let sad = room_smooth((t - S.goal_at - 0.5) / 0.8);
+	let sad = smoothstep((t - S.goal_at - 0.5) / 0.8);
 	if (p.team === "away" && sad > 0) {
 		pose.hands = blend_hands(pose.hands, hands_both(function (side) { return vec3(side * 0.21, 0.04, 0.03); }), sad);
 		pose.stoop += 0.08 * sad;
@@ -1438,7 +1425,7 @@ function player_pose(p, t, st, ball, b) {
 	// still through it): hands up for the scorer's side, hands on heads for
 	// the others, the body frozen as it was.
 	let story_t = b === undefined ? t : b;
-	let stun = crew_window(story_t, { from: S.goal_at + S.disbelief.freeze, to: S.goal_at + S.hold + 0.6, fade_in: 0.15, fade_out: 0.5 });
+	let stun = eased_window(story_t, { from: S.goal_at + S.disbelief.freeze, to: S.goal_at + S.hold + 0.6, fade_in: 0.15, fade_out: 0.5 });
 	if (stun > 0) {
 		let ours = p.team === "home";
 		pose.hands = blend_hands(pose.hands, hands_both(function (side) {
@@ -1460,7 +1447,7 @@ function player_pose(p, t, st, ball, b) {
 	return pose;
 }
 
-// ── The human rig: WorkRobot's skeleton at human proportions ──
+// ── The players' rig: a skeleton at human proportions ──
 
 let HUMAN_NECK_TOP = vec3(0, 0.6, 0);
 let HUMAN_HEAD_MID = vec3(0, 0.12, 0.012);
@@ -1486,7 +1473,7 @@ function human_hand(pose, side) {
 }
 
 // Turns draws by `q` about `pivot`: the keeper's whole body in his dive.
-function room_turned_about(pivot, q, draws) {
+function draws_turned_about(pivot, q, draws) {
 	let out = [];
 	for (let i = 0; i < draws.length; i++) {
 		let d = draws[i];
@@ -1522,22 +1509,22 @@ let KITS = {
 let SKINS = [rgb(0.62, 0.42, 0.3), rgb(0.4, 0.25, 0.15), rgb(0.22, 0.13, 0.08), rgb(0.7, 0.5, 0.38), rgb(0.5, 0.33, 0.21)];
 
 function human_arm(kit, skin, from, to, side) {
-	let limb = robot_bend(from, to, HUMAN_ARM_BONE, vec3(0.5 * side, -0.3, -1));
+	let limb = limb_bend(from, to, HUMAN_ARM_BONE, vec3(0.5 * side, -0.3, -1));
 	let elbow = limb.joint;
 	let wrist = limb.end;
 	let sleeve = vec3_lerp(from, elbow, 0.5);
 	let toward = vec3_normalize(vec3_sub(wrist, elbow));
 	let hand = kit.gloves === null ? skin : kit.gloves;
 	return [
-		room_piece(SPHERE, from, vec3(0.12, 0.12, 0.12), QI, kit.shirt),
-		room_rod(LIMB, from, sleeve, 0.105, kit.shirt),
-		room_rod(LIMB, sleeve, elbow, 0.075, skin),
-		room_rod(LIMB, elbow, wrist, 0.065, skin),
-		room_piece(CUBE, vec3_add(wrist, vec3_scale(toward, 0.05)), kit.gloves === null ? vec3(0.06, 0.1, 0.04) : vec3(0.1, 0.13, 0.06), quat_between(UP_AXIS, toward), hand),
+		draw_piece(SPHERE, from, vec3(0.12, 0.12, 0.12), QI, kit.shirt),
+		draw_rod(LIMB, from, sleeve, 0.105, kit.shirt),
+		draw_rod(LIMB, sleeve, elbow, 0.075, skin),
+		draw_rod(LIMB, elbow, wrist, 0.065, skin),
+		draw_piece(CUBE, vec3_add(wrist, vec3_scale(toward, 0.05)), kit.gloves === null ? vec3(0.06, 0.1, 0.04) : vec3(0.1, 0.13, 0.06), quat_between(UP_AXIS, toward), hand),
 	];
 }
 function human_leg(kit, skin, from, to, side) {
-	let limb = robot_bend(from, to, HUMAN_LEG_BONE, vec3(0.1 * side, 0, 1));
+	let limb = limb_bend(from, to, HUMAN_LEG_BONE, vec3(0.1 * side, 0, 1));
 	let knee = limb.joint;
 	let ankle = limb.end;
 	let hem = vec3_lerp(from, knee, 0.4);
@@ -1545,11 +1532,11 @@ function human_leg(kit, skin, from, to, side) {
 	let shin = vec3_normalize(vec3_sub(ankle, knee));
 	let toe = vec3_normalize(vec3_sub(Z_AXIS, vec3_scale(shin, vec3_dot(shin, Z_AXIS))));
 	return [
-		room_rod(LIMB, from, hem, 0.17, kit.shorts),
-		room_rod(LIMB, hem, knee, 0.125, skin),
-		room_rod(LIMB, knee, sock, 0.095, skin),
-		room_rod(LIMB, sock, ankle, 0.095, kit.socks),
-		room_piece(SPHERE, vec3_add(ankle, vec3_add(vec3_scale(toe, 0.06), vec3_scale(shin, 0.03))), vec3(0.1, 0.09, 0.27), quat_between(Z_AXIS, toe), BOOT),
+		draw_rod(LIMB, from, hem, 0.17, kit.shorts),
+		draw_rod(LIMB, hem, knee, 0.125, skin),
+		draw_rod(LIMB, knee, sock, 0.095, skin),
+		draw_rod(LIMB, sock, ankle, 0.095, kit.socks),
+		draw_piece(SPHERE, vec3_add(ankle, vec3_add(vec3_scale(toe, 0.06), vec3_scale(shin, 0.03))), vec3(0.1, 0.09, 0.27), quat_between(Z_AXIS, toe), BOOT),
 	];
 }
 
@@ -1558,24 +1545,24 @@ function human_leg(kit, skin, from, to, side) {
 // `hair` (a colour), a few faces more on the head: a cap of hair over its
 // top and back, and a beard round the jaw and chin.
 function human_parts(kit, skin, pose, hair) {
-	let head = [room_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)];
+	let head = [draw_piece(HEAD_SHAPE, HUMAN_HEAD_MID, vec3(0.2, 0.245, 0.225), QI, skin)];
 	if (hair) {
-		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, 0.06, -0.018)), vec3(0.218, 0.17, 0.238), QI, hair));
-		head.push(room_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, -0.072, 0.038)), vec3(0.172, 0.14, 0.17), QI, hair));
+		head.push(draw_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, 0.06, -0.018)), vec3(0.218, 0.17, 0.238), QI, hair));
+		head.push(draw_piece(SPHERE, vec3_add(HUMAN_HEAD_MID, vec3(0, -0.072, 0.038)), vec3(0.172, 0.14, 0.17), QI, hair));
 	}
 	let torso = human_torso_turn(pose);
 	let hips = human_hips_turn(pose);
 	let hip = function (side) { return vec3_add(pose.pelvis, quat_rotate(vec3(0.095 * side, -0.05, 0), hips)); };
 	let shoulder = function (side) { return human_on_torso(pose, vec3(0.2 * side, 0.47, 0)); };
 	return join([
-		room_placed(pose.pelvis, hips, [room_piece(SPHERE, vec3(0, 0, 0), vec3(0.33, 0.24, 0.23), QI, kit.shorts)]),
-		room_placed(pose.pelvis, torso, [
-			room_piece(SPHERE, vec3(0, 0.17, 0), vec3(0.3, 0.24, 0.2), QI, kit.shirt),
-			room_piece(SPHERE, vec3(0, 0.37, 0.005), vec3(0.4, 0.32, 0.25), QI, kit.shirt),
-			room_piece(SPHERE, vec3(0, 0.48, -0.01), vec3(0.45, 0.13, 0.21), QI, kit.shirt),
-			room_piece(LIMB, vec3(0, 0.575, 0), vec3(0.09, 0.1, 0.09), QI, skin),
+		draws_placed(pose.pelvis, hips, [draw_piece(SPHERE, vec3(0, 0, 0), vec3(0.33, 0.24, 0.23), QI, kit.shorts)]),
+		draws_placed(pose.pelvis, torso, [
+			draw_piece(SPHERE, vec3(0, 0.17, 0), vec3(0.3, 0.24, 0.2), QI, kit.shirt),
+			draw_piece(SPHERE, vec3(0, 0.37, 0.005), vec3(0.4, 0.32, 0.25), QI, kit.shirt),
+			draw_piece(SPHERE, vec3(0, 0.48, -0.01), vec3(0.45, 0.13, 0.21), QI, kit.shirt),
+			draw_piece(LIMB, vec3(0, 0.575, 0), vec3(0.09, 0.1, 0.09), QI, skin),
 		]),
-		room_placed(human_neck(pose), human_head_turn(pose), head),
+		draws_placed(human_neck(pose), human_head_turn(pose), head),
 		human_arm(kit, skin, shoulder(LEFT), human_hand(pose, LEFT), LEFT),
 		human_arm(kit, skin, shoulder(RIGHT), human_hand(pose, RIGHT), RIGHT),
 		human_leg(kit, skin, hip(LEFT), pose.feet.left, LEFT),
@@ -1587,8 +1574,8 @@ function player_draws(p, st, pose) {
 	let looks = p.does.looks;
 	let skin = looks ? rgb(looks.skin[0], looks.skin[1], looks.skin[2]) : SKINS[Math.floor(hash01(p.index + 40) * SKINS.length)];
 	let draws = human_parts(KITS[p.team], skin, pose, looks ? rgb(looks.hair[0], looks.hair[1], looks.hair[2]) : null);
-	if (pose.tilt !== 0) draws = room_turned_about(pose.pelvis, quat_from_axis_angle(Z_AXIS, pose.tilt), draws);
-	return room_placed(st.root, st.turn, draws);
+	if (pose.tilt !== 0) draws = draws_turned_about(pose.pelvis, quat_from_axis_angle(Z_AXIS, pose.tilt), draws);
+	return draws_placed(st.root, st.turn, draws);
 }
 
 // Where the ball meets the scorer's forehead: his head's middle at the
@@ -1623,7 +1610,7 @@ function ball_walked_up(t) {
 	let root = player_pos(S.taker, Math.min(t, down));
 	let ahead = flat_dir(vec3_sub(S.spot, root), X_AXIS);
 	let held = vec3(root.x + 0.4 * ahead.x, 1.02, root.z + 0.4 * ahead.z);
-	return vec3_lerp(held, S.spot, room_smooth((t - down) / 0.55));
+	return vec3_lerp(held, S.spot, smoothstep((t - down) / 0.55));
 }
 
 // The ball: still at the corner arc, then the delivery (a parabola over
@@ -1685,11 +1672,11 @@ function camera_at(t, width, height) {
 		// Close on the taker as he walks the ball to the flag, from low by
 		// the boards behind him, easing after him.
 		let him = player_pos(S.taker, t - 0.25);
-		return look(vec3(42.5, 2.0, -3.2), vec3(him.x, 0.95, him.z), 0.3 - 0.06 * room_smooth(into / 3), width, height);
+		return look(vec3(42.5, 2.0, -3.2), vec3(him.x, 0.95, him.z), 0.3 - 0.06 * smoothstep(into / 3), width, height);
 	}
 	if (shot[1] === "box") {
 		// Tight on the box, drifting slowly across the jostling.
-		return look(LIVE_EYE, vec3_add(TIGHT_AIM, vec3(0.9 - 0.9 * room_smooth(into / 2.2), 0, 0)), TIGHT_FIELD, width, height);
+		return look(LIVE_EYE, vec3_add(TIGHT_AIM, vec3(0.9 - 0.9 * smoothstep(into / 2.2), 0, 0)), TIGHT_FIELD, width, height);
 	}
 	if (shot[1] === "taker_close") {
 		// Over his shoulder as he waits, the box packed beyond him.
@@ -1697,7 +1684,7 @@ function camera_at(t, width, height) {
 		return look(vec3(at.x + 3.4, 2.0, at.z + 0.45 - 0.15 * into), vec3(at.x - 9, 1.1, at.z + 0.9), 0.36, width, height);
 	}
 	// The wide: it settles from a little tighter on the taker as he runs.
-	let out = room_ease(into / 1.1);
+	let out = smootherstep(into / 1.1);
 	let aim = vec3_lerp(vec3(29, 0.6, 3.6), WIDE_AIM, out);
 	let fov = 0.46 + (WIDE_FIELD - 0.46) * out;
 	// From the kick the camera follows the ball through its flight (a short
@@ -1708,16 +1695,16 @@ function camera_at(t, width, height) {
 		let chase = vec3(0, 0, 0);
 		for (let k = 0; k < 5; k++) chase = vec3_add(chase, vec3_scale(ball_at(Math.min(t, S.goal_at + 0.3) - 0.07 * k), 0.2));
 		let flight = clamp01((t - S.kick_at) / (S.header_at - S.kick_at));
-		let zoom = room_ease(flight);
+		let zoom = smootherstep(flight);
 		let mouth = vec3_lerp(S.contact, S.aim_at, 0.45);
 		let target = vec3_lerp(chase, mouth, 0.45 * zoom);
 		target = vec3(target.x, 0.5 * target.y + 0.45, target.z);
-		let follow = room_smooth((t - S.kick_at) / 0.35);
+		let follow = smoothstep((t - S.kick_at) / 0.35);
 		aim = vec3_lerp(aim, target, follow);
 		fov = fov + (FOLLOW_TIGHT - fov) * zoom * follow;
 	}
 	let eye = LIVE_EYE;
-	let party = room_ease((t - S.celebrate_at) / 1.8);
+	let party = smootherstep((t - S.celebrate_at) / 1.8);
 	if (party > 0) {
 		let scorer = player_pos(S.scorer, t - 0.3);
 		let at = vec3(scorer.x, 1, scorer.z);
@@ -1736,7 +1723,7 @@ function camera_at(t, width, height) {
 function crowd_camera_at(t, width, height) {
 	let S = PLAY;
 	let into = t - S.crowd_at;
-	let drift = room_smooth(into / S.announce.crowd);
+	let drift = smoothstep(into / S.announce.crowd);
 	return look(vec3(34 - 3 * drift, 5.5, 26), vec3(12 - 3 * drift, 2.6, 0), 0.6, width, height);
 }
 
@@ -1747,10 +1734,10 @@ function front_camera_at(t, width, height) {
 	let S = PLAY;
 	let L = S.lineup;
 	let middle = L.x + L.gap * (L.order.length - 1) / 2;
-	let settle = room_ease((t - (L.at - L.cut_before)) / (L.cut_before + 0.6));
+	let settle = smootherstep((t - (L.at - L.cut_before)) / (L.cut_before + 0.6));
 	let eye = vec3(middle + 7.6 - 0.8 * settle, 2.4, -3.9 + 0.3 * settle);
 	let aim = vec3(middle - 0.6, 1.0, L.z + 1.2);
-	let away = room_ease((t - S.banner_at) / 3.5);
+	let away = smootherstep((t - S.banner_at) / 3.5);
 	if (away > 0) {
 		let lead = player_pos(S.scorer, t);
 		aim = vec3_lerp(aim, vec3(lead.x - 2, 0.9, lead.z), away);
@@ -1765,7 +1752,7 @@ let FAR_EYE = vec3(-25, 12, 13);
 let FAR_AIM = vec3(8, -1.2, 4.5);
 function far_side_camera_at(t, width, height) {
 	let S = PLAY;
-	let u = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	let u = smoothstep((t - S.replay.from) / (S.replay.to - S.replay.from));
 	let aim = vec3_lerp(FAR_AIM, vec3(1, 0.6, 6), u);
 	return look(vec3_add(FAR_EYE, vec3(0, -1.2 * u, -1.5 * u)), aim, 0.62, width, height);
 }
@@ -1775,9 +1762,9 @@ function far_side_camera_at(t, width, height) {
 let NET_EYE = vec3(-2.6, 2.1, -5.8);
 function behind_net_camera_at(t, width, height) {
 	let S = PLAY;
-	let u = room_smooth((t - S.replay.from) / (S.replay.to - S.replay.from));
+	let u = smoothstep((t - S.replay.from) / (S.replay.to - S.replay.from));
 	let eye = vec3_add(NET_EYE, vec3(2.2 * u, 0.3 * u, 0));
-	let aim = vec3_lerp(S.contact, ball_at(t), 0.4 * room_smooth((t - S.kick_at) / 0.6));
+	let aim = vec3_lerp(S.contact, ball_at(t), 0.4 * smoothstep((t - S.kick_at) / 0.6));
 	return look(eye, vec3(aim.x, 0.6 * aim.y + 0.5, aim.z), 0.5, width, height);
 }
 
@@ -1855,19 +1842,19 @@ function still_draws() {
 	let out = [];
 	for (let side = -1; side <= 1; side += 2) {
 		let x = side * GOAL_HALF;
-		out.push(room_rod(CYLINDER, vec3(x, 0, 0), vec3(x, GOAL_HIGH + 0.06, 0), 0.12, POST_WHITE));
-		out.push(room_rod(LIMB, vec3(x, GOAL_HIGH, -0.05), vec3(x, 2.25, -1.0), 0.04, NET_GREY));
-		out.push(room_rod(LIMB, vec3(x, 2.25, -1.0), vec3(x, 0, -2.0), 0.04, NET_GREY));
+		out.push(draw_rod(CYLINDER, vec3(x, 0, 0), vec3(x, GOAL_HIGH + 0.06, 0), 0.12, POST_WHITE));
+		out.push(draw_rod(LIMB, vec3(x, GOAL_HIGH, -0.05), vec3(x, 2.25, -1.0), 0.04, NET_GREY));
+		out.push(draw_rod(LIMB, vec3(x, 2.25, -1.0), vec3(x, 0, -2.0), 0.04, NET_GREY));
 	}
-	out.push(room_rod(CYLINDER, vec3(-GOAL_HALF - 0.06, GOAL_HIGH, 0), vec3(GOAL_HALF + 0.06, GOAL_HIGH, 0), 0.12, POST_WHITE));
-	out.push(room_rod(LIMB, vec3(-GOAL_HALF, 0.02, -2.0), vec3(GOAL_HALF, 0.02, -2.0), 0.04, NET_GREY));
-	out.push(room_rod(LIMB, vec3(34, 0, 0), vec3(34, 1.5, 0), 0.04, rgb(0.8, 0.7, 0.05)));
+	out.push(draw_rod(CYLINDER, vec3(-GOAL_HALF - 0.06, GOAL_HIGH, 0), vec3(GOAL_HALF + 0.06, GOAL_HIGH, 0), 0.12, POST_WHITE));
+	out.push(draw_rod(LIMB, vec3(-GOAL_HALF, 0.02, -2.0), vec3(GOAL_HALF, 0.02, -2.0), 0.04, NET_GREY));
+	out.push(draw_rod(LIMB, vec3(34, 0, 0), vec3(34, 1.5, 0), 0.04, rgb(0.8, 0.7, 0.05)));
 	for (let b = 0; b < 9; b++) {
 		let x0 = -36 + 8 * b;
-		out.push(room_block(vec3(x0 + 4, 0.45, -4.5), vec3(7.9, 0.9, 0.12), BOARD_COLOURS[b % BOARD_COLOURS.length]));
+		out.push(draw_block(vec3(x0 + 4, 0.45, -4.5), vec3(7.9, 0.9, 0.12), BOARD_COLOURS[b % BOARD_COLOURS.length]));
 	}
 	for (let c = 0; c < 6; c++) {
-		out.push(room_block(vec3(-37.5, 0.45, 2 + 8 * c), vec3(0.12, 0.9, 7.9), BOARD_COLOURS[(c + 2) % BOARD_COLOURS.length]));
+		out.push(draw_block(vec3(-37.5, 0.45, 2 + 8 * c), vec3(0.12, 0.9, 7.9), BOARD_COLOURS[(c + 2) % BOARD_COLOURS.length]));
 	}
 	return out;
 }
@@ -1921,7 +1908,7 @@ let NET_WHITE = rgb(0.8, 0.8, 0.8);
 
 function emit_net(cam, t, ball, out) {
 	let S = PLAY;
-	let bulge = 0.4 * crew_window(t, { from: S.goal_at + 0.05, to: S.goal_at + 0.7, fade_in: 0.12, fade_out: 0.7 });
+	let bulge = 0.4 * eased_window(t, { from: S.goal_at + 0.05, to: S.goal_at + 0.7, fade_in: 0.12, fade_out: 0.7 });
 	let grid = [];
 	for (let i = 0; i <= NET_ACROSS; i++) {
 		let row = [];
@@ -2013,7 +2000,7 @@ function emit_stand(cam, t, o, along, out_dir, length, seed, out) {
 		stand_point(o, along, out_dir, 0, TIERS, top_of), stand_point(o, along, out_dir, 0, 0, 1.3)], CONCRETE, vec3_scale(along, -1), LAYER_STAND, out);
 	emit_face(cam, [stand_point(o, along, out_dir, length, 0, 0), stand_point(o, along, out_dir, length, TIERS, 0),
 		stand_point(o, along, out_dir, length, TIERS, top_of), stand_point(o, along, out_dir, length, 0, 1.3)], CONCRETE, along, LAYER_STAND, out);
-	let cheer = room_smooth((t - S.goal_at - 0.2) / 0.3);
+	let cheer = smoothstep((t - S.goal_at - 0.2) / 0.3);
 	// The crowd is lit once a colour a stand, from the stand's middle: a
 	// block of it is too small for its own haze to show.
 	let middle = vec3_add(o, vec3_add(vec3_scale(along, length / 2), vec3_scale(out_dir, TIERS / 2)));
@@ -2046,7 +2033,7 @@ let FLAG_PURPLE = ROC_PURPLE;
 let FLAG_WHITE = rgb(0.85, 0.85, 0.85);
 function emit_fan_flags(cam, t, out) {
 	let S = PLAY;
-	let up = room_smooth((t - S.goal_at - 0.6) / 0.8);
+	let up = smoothstep((t - S.goal_at - 0.6) / 0.8);
 	if (up <= 0) return;
 	for (let i = 0; i < FAN_FLAGS.length; i++) {
 		let x = FAN_FLAGS[i][0];
@@ -2139,7 +2126,7 @@ function frame_scene(t) {
 	pitch_ground(cam, out);
 	pitch_lines(cam, out);
 	let ball = ball_at(now);
-	let draws = [room_piece(SPHERE, ball, vec3(BALL_SIZE, BALL_SIZE, BALL_SIZE), quat_from_yaw(9 * now), rgb(0.9, 0.9, 0.88))];
+	let draws = [draw_piece(SPHERE, ball, vec3(BALL_SIZE, BALL_SIZE, BALL_SIZE), quat_from_yaw(9 * now), rgb(0.9, 0.9, 0.88))];
 	emit_blob(cam, ball, ball.y, 0.14, out);
 	for (let i = 0; i < S.players.length; i++) {
 		let p = S.players[i];
@@ -2154,7 +2141,7 @@ function frame_scene(t) {
 	emit_flag(cam, now, out);
 	emit_fan_flags(cam, now, out);
 	if (tl.shot === S.pen.shot) emit_pen(cam, now, out);
-	let fade = Math.max(1 - room_smooth(tl.wall / 0.35), room_smooth((tl.wall - (S.cycle - 0.45)) / 0.45));
+	let fade = Math.max(1 - smoothstep(tl.wall / 0.35), smoothstep((tl.wall - (S.cycle - 0.45)) / 0.45));
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
 	return painter_sort(out);
 }

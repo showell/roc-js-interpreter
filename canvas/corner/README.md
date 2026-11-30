@@ -156,7 +156,7 @@ dusk and firelight), `MESHES` (here with a six-sided limb and a rounder
 head added), `EXPOSURE`, `SKY_KEYS`, `NEAR` and the `LAYER_` numbers.
 
 **The players.** The rig is WorkRobot's: a pelvis, a torso that stoops and
-rolls, a head that turns and tips, and limbs solved by `robot_bend`'s
+rolls, a head that turns and tips, and limbs solved by `limb_bend`'s
 two-bone IK. The proportions are a person's: thinner limbs, a round head,
 shorts, a shirt and socks in each team's colours, and the keeper in his
 own kit with gloves. The motion comes from a few procedural parts:
