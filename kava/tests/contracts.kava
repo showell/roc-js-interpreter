@@ -36,6 +36,14 @@ function before(to: i32, width: i32): i32 requires 0 <= to && to <= width ensure
   return fill(from, to, width);
 }
 
+// `Math.min` and `Math.max` relate their value to each argument.
+function clipped(a: i32, b: i32, width: i32): i32 requires 0 <= width ensures 0 <= result {
+  const from: i32 = Math.max(0, Math.min(a, b));
+  const to: i32 = Math.min(width, Math.max(a, b));
+  if (from <= to) return fill(from, to, width);
+  return 0;
+}
+
 function next(n: i32): i32 requires n < 100 ensures result === old(n) + 1 {
   return n + 1;
 }
@@ -49,3 +57,4 @@ function total(n: i32): i32 requires 0 <= n && n <= 100 {
 
 console.log(clamp(5, 0, 3), clamp(-2, 0, 3), span(2, 7, 10), span(8, 3, 10));
 console.log(before(4, 10), next(41), total(10), fill(0, 3, 3));
+console.log(clipped(7, 2, 10), clipped(-4, 30, 10), clipped(20, 30, 10));

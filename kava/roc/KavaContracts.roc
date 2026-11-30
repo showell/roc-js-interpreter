@@ -1856,6 +1856,62 @@ KavaContracts :: [].{
 		}
 	}
 
+	## The facts once `name` holds `expression`'s value, which is a
+	## `Math.min` or `Math.max` of variables: `x = Math.min(a, b)` knows
+	## `x <= a` and `x <= b`, and `Math.max` the other way.
+	assign_extreme : KavaContracts.Knowledge,
+	{
+		name : Str,
+		expression : Ast.Expression,
+	} -> KavaContracts.Knowledge
+	assign_extreme = |known, { name, expression }| match expression {
+		Call(
+			Member(
+				Name("Math", _, _),
+				which,
+				_,
+			),
+			[Single(first), Single(second)],
+			_,
+		) if which == "min" or which == "max" => {
+			[first, second].fold(
+				known,
+				|held, argument| match KavaContracts.estimate_of(known, argument) {
+					Whole(
+						{
+							low: _,
+							high: _,
+							base: Variable(other, offset),
+						},
+					) if other != name => {
+						if which == "min" {
+							KavaContracts.with_difference(
+								held,
+								{
+									left: name,
+									right: other,
+									bound: offset,
+								},
+							)
+						} else {
+							back = KavaContracts.negation_of(offset)
+							KavaContracts.with_difference(
+								held,
+								{
+									left: other,
+									right: name,
+									bound: back,
+								},
+							)
+						}
+					}
+					_ => held
+				},
+			)
+		}
+		_ => known
+	}
+
 	## The facts after an expression statement runs.
 	effect : KavaContracts.Knowledge, Ast.Expression -> KavaContracts.Knowledge
 	effect = |known, expression| match expression {
@@ -1883,7 +1939,12 @@ KavaContracts :: [].{
 				Combine(Multiply) => combined(Multiply)
 				_ => Outside("")
 			}
-			KavaContracts.assign(before, { name, estimate })
+			assigned_known = KavaContracts.assign(before, { name, estimate })
+			if operator == Set {
+				KavaContracts.assign_extreme(assigned_known, { name, expression: assigned })
+			} else {
+				assigned_known
+			}
 		}
 		Update(
 			ToName(name, _, _),
@@ -1924,7 +1985,11 @@ KavaContracts :: [].{
 						KavaContracts.expression_checked($known, initial)?
 						before = KavaContracts.forget_all($known, KavaContracts.writes_of(initial))
 						estimate = KavaContracts.estimate_of(before, initial)
-						KavaContracts.assign(KavaContracts.forget(before, name), { name, estimate })
+						assigned_known = KavaContracts.assign(
+							KavaContracts.forget(before, name),
+							{ name, estimate },
+						)
+						KavaContracts.assign_extreme(assigned_known, { name, expression: initial })
 					}
 					(pattern, Initialized(initial)) => {
 						KavaContracts.expression_checked($known, initial)?
