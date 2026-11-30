@@ -16,7 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // them globals, inside a function scope (a vm context's globals are slow).
 // KavaScript's math (canvas/campfire/math.js) in front of the core, as the
 // page loads them.
-const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + readFileSync(join(here, "corner.js"), "utf8");
+const source = readFileSync(join(here, "../campfire/math.js"), "utf8") + "\n" + readFileSync(join(here, "../font/font.js"), "utf8") + "\n" + readFileSync(join(here, "corner.js"), "utf8");
 const core = new Function(source + "\nreturn { KITS, tone, player_time, player_pos, frame, play, banner, overlay, stinger_at, timeline, ball_at, player_state, player_pose, human_head_mid, tilted };")();
 
 const W = 960;

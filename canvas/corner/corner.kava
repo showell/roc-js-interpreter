@@ -7,9 +7,10 @@
 // cos, tan, atan2, exp, pow and log are kava/lib/math.kava's, whose text the
 // check puts in front of this file's until kava has modules.
 //
-// Everything inside the canvas is here: `frame(t)`'s polygons. The page's
-// broadcast graphics outside the canvas (`banner` and `overlay`, the score
-// bug, GOAL, the straps) stay corner.js's.
+// Everything inside the canvas is here: `frame(t)`'s polygons, the
+// broadcast's graphics (GOAL, the score bug, the stinger's word, the
+// straps) among them, in kava/lib/font.kava's letters, which the check puts
+// after the math.
 //
 // Where the types made it differ from corner.js:
 // - The shapes are type aliases (V3, Quat, Rgb, Draw, Polygon, Cam, Face, ...).
@@ -29,6 +30,11 @@
 //   shoulder) are functions of their own or written out side by side.
 // - The play is worked out once, `THE_PLAY`, and handed to what reads it;
 //   the story's derived times are its last fields.
+// - The broadcast's text is its UTF-16 code units, `i32[]`, built where
+//   corner.js builds a string (wasm reads no string's characters): numbers
+//   by `codes_digits`, the story's words by `spelled`, the fixed words as
+//   code lists; and `banner` and `overlay` are written into
+//   `emit_graphics`, which draws what they give in corner.js.
 
 // ═══ THE STORY OF THE PLAY: edit this part ═══
 //
@@ -207,6 +213,7 @@ const LAYER_SHADOW: i32 = 5;
 const LAYER_SCENE: i32 = 6;
 const LAYER_FADE: i32 = 7;
 const LAYER_WIPE: i32 = 8;
+const LAYER_GRAPHICS: i32 = 9;
 
 function room_piece(shape: i32, pos: V3, size: V3, rot: Quat, colour: Rgb): Draw {
 	return { shape: shape, pos: pos, scale: size, rot: rot, tint: colour, glow: BLACK, layer: LAYER_SCENE };
@@ -941,6 +948,251 @@ function emit_stinger(u: number, width: number, height: number, out: Polygon[]):
 	}
 	out.push({ pts: disc, r: 240, g: 240, b: 236, a: show, add: 0, layer: LAYER_WIPE, depth: 2 });
 	out.push({ pts: patch, r: 14, g: 14, b: 18, a: show, add: 0, layer: LAYER_WIPE, depth: 1 });
+}
+// ── The broadcast's graphics, drawn in the picture ──
+//
+// GOAL, the score bug (or the replay badge in its place), the stinger's
+// word and the strap, in kava/lib/font.kava's letters, on the top layer in
+// the order pushed: every polygon's depth is 0, and the painter's sort keeps
+// their order. The sizes are the DOM graphics' they replaced, in pixels of
+// the 960 by 540 picture.
+function gfx_box(x: number, y: number, w: number, h: number, r: number, g: number, b: number, a: number, out: Polygon[]): void {
+	out.push({ pts: [x, y, x + w, y, x + w, y + h, x, y + h], r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
+}
+function gfx_text(codes: i32[], x: number, y: number, size: number, slant: number, spacing: number, r: number, g: number, b: number, a: number, out: Polygon[]): void {
+	font_codes_draw(codes, x, y, { size: size, slant: slant, spacing: spacing, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 }, out);
+}
+// A round dot, twelve-sided.
+function gfx_dot(cx: number, cy: number, radius: number, r: number, g: number, b: number, a: number, out: Polygon[]): void {
+	const pts: number[] = [];
+	for (let j: number = 0; j < 12; j++) {
+		const angle: number = 2 * Math.PI * j / 12;
+		pts.push(cx + radius * math_cos(angle), cy + radius * math_sin(angle));
+	}
+	out.push({ pts: pts, r: r, g: g, b: b, a: a, add: 0, layer: LAYER_GRAPHICS, depth: 0 });
+}
+
+// A whole number's digits onto `out`.
+function codes_digits(out: i32[], n: number): void {
+	if (n >= 10) codes_digits(out, Math.floor(n / 10));
+	out.push(toI32(48 + n % 10));
+}
+function codes_add(out: i32[], more: i32[]): void {
+	for (const c of more) out.push(c);
+}
+// The story's words as the broadcast prints them; any other is the
+// missing glyph's box, so it shows.
+function spelled(s: string): i32[] {
+	if (s === "ROC") return [82, 79, 67];
+	if (s === "CPP") return [67, 80, 80];
+	if (s === "header") return [72, 69, 65, 68, 69, 82];
+	if (s === "far_side") return [70, 65, 82, 32, 83, 73, 68, 69];
+	if (s === "behind_net") return [66, 69, 72, 73, 78, 68, 32, 84, 72, 69, 32, 71, 79, 65, 76];
+	return [0];
+}
+const REPLAY_CODES: i32[] = [82, 69, 80, 76, 65, 89];
+
+// The score bug: 5% from the top, 3.5% from the right, its parts 31 px tall
+// with letters 12 px high, each part at least `least` wide.
+const BUG_TOP: number = 27;
+const BUG_RIGHT: number = 926.4;
+const BUG_HIGH: number = 31;
+const BUG_CAP: number = 12;
+const BUG_PAD: number = 9.2;
+const BUG_SPACING: number = 0.06;
+function bug_width(codes: i32[], least: number): number { return Math.max(least, font_codes_width(codes, BUG_CAP, BUG_SPACING) + 2 * BUG_PAD); }
+// One part of the bug, its text centred in its box, scaled by `k` about
+// its middle (the score's flash).
+function bug_part(codes: i32[], x: number, w: number, k: number, br: number, bg: number, bb: number, tr: number, tg: number, tb: number, out: Polygon[]): void {
+	const cx: number = x + w / 2;
+	const cy: number = BUG_TOP + BUG_HIGH / 2;
+	gfx_box(cx - k * w / 2, cy - k * BUG_HIGH / 2, k * w, k * BUG_HIGH, br, bg, bb, 1, out);
+	const cap: number = k * BUG_CAP;
+	gfx_text(codes, cx - font_codes_width(codes, cap, BUG_SPACING) / 2, cy - cap / 2, cap, 0, BUG_SPACING, tr, tg, tb, 1, out);
+}
+// The replay badge, in the place of the teams and the score.
+const BADGE_GAP: number = 6.9;
+const BADGE_DOT: number = 9.2;
+const BADGE_SMALL: number = 8.3;
+function badge_width(name: i32[]): number {
+	return 2 * BUG_PAD + BADGE_DOT + BADGE_GAP + font_codes_width(REPLAY_CODES, BUG_CAP, BUG_SPACING) + BADGE_GAP + font_codes_width(name, BADGE_SMALL, BUG_SPACING);
+}
+function emit_badge(name: i32[], blink: boolean, x: number, out: Polygon[]): void {
+	gfx_box(x, BUG_TOP, badge_width(name), BUG_HIGH, 179, 18, 27, 1, out);
+	let at: number = x + BUG_PAD;
+	gfx_dot(at + BADGE_DOT / 2, BUG_TOP + BUG_HIGH / 2, BADGE_DOT / 2, 255, 255, 255, blink ? 1 : 0.25, out);
+	at += BADGE_DOT + BADGE_GAP;
+	gfx_text(REPLAY_CODES, at, BUG_TOP + (BUG_HIGH - BUG_CAP) / 2, BUG_CAP, 0, BUG_SPACING, 255, 255, 255, 1, out);
+	at += font_codes_width(REPLAY_CODES, BUG_CAP, BUG_SPACING) + BADGE_GAP;
+	gfx_text(name, at, BUG_TOP + (BUG_HIGH - BADGE_SMALL) / 2, BADGE_SMALL, 0, BUG_SPACING, 255, 255, 255, 0.85, out);
+}
+function emit_bug(clock: i32[], added: i32[], home: i32[], score: i32[], away: i32[], flash: number, replay: i32[], blink: boolean, out: Polygon[]): void {
+	const wc: number = bug_width(clock, 55.3);
+	const wa: number = bug_width(added, 0);
+	let wh: number = 0;
+	let ws: number = 0;
+	let ww: number = 0;
+	let wr: number = 0;
+	if (replay.length === 0) {
+		wh = bug_width(home, 40);
+		ws = bug_width(score, 40);
+		ww = bug_width(away, 40);
+	} else {
+		wr = badge_width(replay);
+	}
+	let x: number = BUG_RIGHT - (wc + wa + wh + ws + ww + wr);
+	gfx_box(x, BUG_TOP + 2, wc + wa + wh + ws + ww + wr, BUG_HIGH + 1, 0, 0, 0, 0.3, out);
+	bug_part(clock, x, wc, 1, 16, 22, 31, 242, 244, 246, out);
+	x += wc;
+	bug_part(added, x, wa, 1, 255, 210, 31, 16, 22, 31, out);
+	x += wa;
+	if (replay.length > 0) {
+		emit_badge(replay, blink, x, out);
+		return;
+	}
+	bug_part(home, x, wh, 1, 97, 43, 222, 255, 255, 255, out);
+	x += wh;
+	bug_part(away, x + ws, ww, 1, 179, 18, 27, 255, 255, 255, out);
+	// The score last, so its flash grows over its neighbours.
+	bug_part(score, x, ws, 1 + 0.12 * flash, 255, Math.round(242 - 32 * flash), Math.round(246 - 200 * flash), 16, 22, 31, out);
+}
+
+// GOAL: 3% from the left, its capitals 63 px high, italic gold with a
+// purple outline, a purple drop and a soft dark shadow.
+const GOAL_LS: number = 20;
+const GOAL_X: number = 28.8;
+const GOAL_Y: number = 40;
+const GOAL_CAP: number = 63;
+const GOAL_SLANT: number = 0.2;
+const GOAL_SPACING: number = 0.025;
+const GOAL_RING: number = 1.9;
+function emit_goal(codes: i32[], alpha: number, out: Polygon[]): void {
+	if (alpha <= 0 || codes.length === 0) return;
+	gfx_text(codes, GOAL_X, GOAL_Y + 7.7, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 0, 0, 0, 0.3 * alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y + 3.8, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X - GOAL_RING, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X + GOAL_RING, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y - GOAL_RING, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 46, 18, 112, alpha, out);
+	gfx_text(codes, GOAL_X, GOAL_Y, GOAL_CAP, GOAL_SLANT, GOAL_SPACING, 255, 210, 31, alpha, out);
+}
+
+// The stinger's word.
+const STING_CAP: number = 57;
+const STING_SPACING: number = 0.076;
+function emit_sting_word(alpha: number, out: Polygon[]): void {
+	if (alpha <= 0) return;
+	const x: number = SCREEN_WIDTH / 2 - 0.04 * font_codes_width(REPLAY_CODES, STING_CAP, STING_SPACING);
+	const y: number = SCREEN_HEIGHT / 2 - STING_CAP / 2;
+	gfx_text(REPLAY_CODES, x, y + 2.9, STING_CAP, GOAL_SLANT, STING_SPACING, 179, 18, 27, alpha, out);
+	gfx_text(REPLAY_CODES, x, y, STING_CAP, GOAL_SLANT, STING_SPACING, 255, 255, 255, alpha, out);
+}
+
+// The strap.
+const STRAP_X: number = 48;
+const STRAP_Y: number = 438.6;
+const STRAP_HIGH: number = 42;
+const STRAP_CAP: number = 16;
+const STRAP_PAD: number = 15.5;
+const STRAP_SPACING: number = 0.07;
+function emit_strap(title: i32[], line: i32[], alpha: number, out: Polygon[]): void {
+	if (alpha <= 0) return;
+	const x: number = STRAP_X - 24 * (1 - alpha);
+	const wt: number = font_codes_width(title, STRAP_CAP, STRAP_SPACING) + 2 * STRAP_PAD;
+	const wl: number = font_codes_width(line, STRAP_CAP, STRAP_SPACING) + 2 * STRAP_PAD;
+	const ty: number = STRAP_Y + (STRAP_HIGH - STRAP_CAP) / 2;
+	gfx_box(x, STRAP_Y + 3, wt + wl, STRAP_HIGH, 0, 0, 0, 0.35 * alpha, out);
+	gfx_box(x, STRAP_Y, wt, STRAP_HIGH, 97, 43, 222, alpha, out);
+	gfx_text(title, x + STRAP_PAD, ty, STRAP_CAP, 0, STRAP_SPACING, 255, 255, 255, alpha, out);
+	gfx_box(x + wt, STRAP_Y, wl, STRAP_HIGH, 16, 22, 31, 0.92 * alpha, out);
+	gfx_text(line, x + wt + STRAP_PAD, ty, STRAP_CAP, 0, STRAP_SPACING, 242, 244, 246, alpha, out);
+}
+
+// The header's speed in km/h, at a real pace (corner.js's `header_speed`).
+function header_speed(S: Play): number {
+	const crossing: V3 = ball_at(S, S.goal_at);
+	const metres: number = vec3_length(vec3_sub(crossing, S.contact));
+	const seconds: number = (S.goal_at - S.header_at) / S.flight_stretch;
+	return Math.round(metres / seconds * 3.6);
+}
+// The match minute at story time `at`, as "90+N'".
+function codes_minute(S: Play, out: i32[], at: number): void {
+	const m: number = Math.floor((S.bug.clock[0] * 60 + S.bug.clock[1] + Math.floor(at - S.start)) / 60) + 1;
+	codes_add(out, [57, 48, 43]);
+	codes_digits(out, m - 90);
+	out.push(39);
+}
+
+// All of them at wall-clock `t`, in the DOM's order: GOAL, the bug, the
+// stinger's word, the strap; corner.js's `banner` and `overlay`, written in.
+function emit_graphics(S: Play, t: number, out: Polygon[]): void {
+	const tl: Timeline = timeline(S, t);
+	const pt: number = player_time(S, tl.story);
+	const since_banner: number = pt - S.banner_at;
+	if (!tl.replay && since_banner >= 0) {
+		const going: number = room_smooth((pt - S.goal_off) / S.announce.fade);
+		if (going < 1) {
+			const ls: number = 1 + Math.min(GOAL_LS - 1, Math.floor(since_banner / S.announce.grow * (GOAL_LS - 1)));
+			const goal: i32[] = [71, 79, 65];
+			for (let i: number = 0; i < ls; i++) goal.push(76);
+			if (since_banner >= S.announce.grow) goal.push(33);
+			emit_goal(goal, Math.min(1, since_banner / 0.1) * (1 - going), out);
+		}
+	}
+	const secs: number = S.bug.clock[0] * 60 + S.bug.clock[1] + Math.floor(tl.wall);
+	const ss: number = secs % 60;
+	const clock: i32[] = [];
+	codes_digits(clock, Math.floor(secs / 60));
+	clock.push(58);
+	if (ss < 10) clock.push(48);
+	codes_digits(clock, ss);
+	const added: i32[] = [43];
+	codes_digits(added, S.bug.added);
+	const since: number = tl.story - S.goal_at - S.bug.score_after;
+	const up: boolean = tl.replay || since >= 0;
+	const score: i32[] = [];
+	codes_digits(score, S.bug.before[0] + (up ? 1 : 0));
+	score.push(8211);
+	codes_digits(score, S.bug.before[1]);
+	const flash: number = tl.replay ? 0 : crew_window(since, { from: 0, to: 2.4, fade_in: 0.05, fade_out: 1.2 });
+	let replay: i32[] = [];
+	if (tl.replay) replay = spelled(tl.shot);
+	emit_bug(clock, added, spelled(S.bug.home), score, spelled(S.bug.away), flash, replay, tl.replay && tl.wall % 1 < 0.6, out);
+	const u: number = stinger_at(S, tl.wall);
+	emit_sting_word(u < 0 ? 0 : crew_window(u, { from: 0.34, to: 0.74, fade_in: 0.08, fade_out: 0.1 }), out);
+	// The lower-third: the corner as it is taken, the scorer once GOAL has
+	// gone, the header's speed in its replay.
+	let title: i32[] = [];
+	const line: i32[] = [];
+	let alpha: number = 0;
+	if (tl.replay && tl.shot === S.speed_strap.shot && tl.story >= S.header_at + S.speed_strap.after) {
+		alpha = crew_window(tl.story, { from: S.header_at + S.speed_strap.after, to: S.replay.to + S.replay.linger, fade_in: 0.08, fade_out: 0.06 });
+		title = [72, 69, 65, 68, 69, 82];
+		codes_digits(line, header_speed(S));
+		codes_add(line, [32, 75, 77, 47, 72]);
+	}
+	if (!tl.replay) {
+		const corner: number = crew_window(pt, { from: S.straps.corner[0], to: S.straps.corner[1], fade_in: 0.35, fade_out: 0.35 });
+		const goal_from: number = S.goal_off + S.announce.fade + S.straps.goal_after;
+		const scored: number = crew_window(pt, { from: goal_from, to: goal_from + S.straps.goal_for, fade_in: 0.35, fade_out: 0.35 });
+		if (scored > 0) {
+			title = [71, 79, 65, 76];
+			codes_add(line, spelled(S.bug.home));
+			codes_add(line, [32, 183, 32, 78, 79, 46, 32]);
+			codes_digits(line, S.straps.number);
+			codes_add(line, [32, 183, 32]);
+			codes_add(line, spelled(S.straps.how));
+			codes_add(line, [32, 183, 32]);
+			codes_minute(S, line, S.goal_at);
+			alpha = scored;
+		} else if (corner > 0) {
+			title = [67, 79, 82, 78, 69, 82];
+			codes_add(line, spelled(S.bug.home));
+			codes_add(line, [32, 183, 32]);
+			codes_minute(S, line, S.start);
+			alpha = corner;
+		}
+	}
+	emit_strap(title, line, alpha, out);
 }
 
 // The analyst's pen, drawn on the grass in the first replay: the scorer's
@@ -2029,6 +2281,7 @@ function frame(t: number): Polygon[] {
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
 	const sting: number = stinger_at(S, tl.wall);
 	if (sting >= 0) emit_stinger(sting, width, height, out);
+	emit_graphics(S, t, out);
 	return painter_sort(out);
 }
 
