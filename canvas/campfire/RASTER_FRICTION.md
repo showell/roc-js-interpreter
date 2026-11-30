@@ -108,3 +108,13 @@ mode 4.3 s. A profile of the checked run puts most of it in the guards
 (`emit_polygon`, `painter_sort`); the kernel's own functions (`span_fill`,
 `fill_polygon`, `raster`, `fnv1a`, `raster_black`) take about 4% of the
 samples by themselves.
+
+**Where a 960x600 frame's raster work goes** (t=0, 3,080 polygons): 1.30M
+pixels blended, 2.26 times the screen, against 37.5k rows, 164k edge tests
+and 75k crossings. So the fill is the pixels, not the edges. 904k of those
+pixels (70%) are an opaque over, 368k a translucent over and 31k additive.
+An opaque over is (s * 255 + 127) div 255, which is s, so `span_fill`
+writes those spans' one pixel and reads none. The strip JS's raster went
+from 36.4 ms to 21.1 ms (best of 7 under node), with every hash unchanged.
+123 polygons lie off the screen; their rows are already skipped. The next
+cut is the covered work: pixels an opaque face paints over later.
