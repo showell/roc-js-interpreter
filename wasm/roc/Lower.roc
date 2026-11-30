@@ -2817,10 +2817,12 @@ operator_said = |operator| match operator {
 	ShiftRightUnsigned => ">>>"
 }
 
-## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
+## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`). A
+## `*` has two `Integer`s only where its product is kept one
+## (`integer_product`).
 exact_in_integers : Ast.BinaryOperator -> Bool
 exact_in_integers = |operator| match operator {
-	Add | Subtract => True
+	Add | Subtract | Multiply => True
 	Less | LessOrEqual | Greater | GreaterOrEqual => True
 	StrictEqual | StrictNotEqual => True
 	_ => False
@@ -2841,8 +2843,9 @@ integer_bitwise = |operator| match operator {
 
 ## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
 ## and the comparisons are `i64`'s, exact within 2^53, the answer's range
-## trapped (`range_guarded`), and the bitwise operators `i32`'s. `*` and
-## `%` are a double's (their operands are made numbers,
+## trapped (`range_guarded`), and the bitwise operators `i32`'s. A `*` is
+## `i64`'s where its product is kept an `Integer` (`integer_product`).
+## Otherwise `*` and `%` are a double's (their operands are made numbers,
 ## `instruction_lowered`), which keeps JavaScript's -0;
 ## a double's product of two integers is exact up to 2^53, and past it the
 ## range trap fires as it must. Any other pair is numbers.
@@ -2855,6 +2858,7 @@ binary_lowered = |given, operator| {
 		(kind, code) = match operator {
 			Add => (Integer, I64Add)
 			Subtract => (Integer, I64Sub)
+			Multiply => (Integer, I64Mul)
 			Less => (Boolean, I64LtS)
 			LessOrEqual => (Boolean, I64LeS)
 			Greater => (Boolean, I64GtS)
@@ -3148,8 +3152,10 @@ instruction_lowered = |context, { at, instruction, low }| {
 			compared = is_comparison(operator)
 				and low.stack_entries.drop_first(size - 2).any(|entry| entry.kind == Integer)
 			# `*` and `%` stay a double's: JavaScript's -0 (`-5 * 0`, `-5 % 5`)
-			# has no `i64`, and kava's integer types hold it as checked mode does.
-			keeps_sign = operator == Multiply or operator == Remainder
+			# has no `i64`, and kava's integer types hold it as checked mode does;
+			# a `*` whose -0 nothing sees is `i64`'s (`integer_product`).
+			product = operator == Multiply and integer_product(context, { at, place })
+			keeps_sign = (operator == Multiply and !product) or operator == Remainder
 			integers = (is_whole_answer(context, place) and !keeps_sign) or compared
 			for depth in (size - 2)..<size {
 				if integers {
@@ -3413,6 +3419,33 @@ expect {
 		after: "",
 	}
 	with_trap_texts(["z"], [trap, trap]) == ["z", "o"]
+}
+
+## Whether the `*` at `at` (its place `place`) is `i64`'s, its product an
+## `Integer`. Its product must be exact in `i64`: kava proves it an `i32`'s,
+## so both operands are `i32`s (an `i64` never narrows unasked) and the
+## product is below 2^62 in size, never wrapping, its range trapped after
+## (`range_guarded`); or it is an `i64`'s with no range trap, kava having
+## proved it within 2^53. And its -0 must go unseen: the next instruction is
+## a `+` or a `-` whose answer kava proves whole, which takes both operands
+## as `Integer`s, so a double's -0 would be its 0 there too (`integer_at`).
+## Any other `*` keeps its double, and JavaScript's -0 with it.
+integer_product : Context, { at : U64, place : Ast.Where } -> Bool
+integer_product = |context, { at, place }| {
+	exact = match context.operations.get({ node: Binary, at: place }) {
+		Ok(Whole32) => True
+		Ok(Whole64) =>
+			match trap_of(context, Binary(Multiply, place)) {
+				Ok(found) => found.overflow == ""
+				Err(_) => True
+			}
+		_ => False
+	}
+	taken = match context.code.ops.get(at + 1) {
+		Ok(Binary(Add, next)) | Ok(Binary(Subtract, next)) => is_whole_answer(context, next)
+		_ => False
+	}
+	exact and taken
 }
 
 ## Whether kava's types prove the answer of the operation at `place` an
