@@ -897,7 +897,7 @@ BuiltinLowering :: [].{
 			kind = LoweringBasics.kind_below(state, count - 1 - at)
 			place = LoweringBasics.stack_place(site.code, base + at)
 			if LoweringBasics.is_value_kind(kind) {
-				Ok(LoweringBasics.number_check_items({ kind, place }).append(Emit.load(reg, place)))
+				Ok(|_| LoweringBasics.number_check_items({ kind, place }).append(Emit.load(reg, place)))
 			} else {
 				LoweringBasics.refusal(
 					site,
@@ -929,30 +929,41 @@ BuiltinLowering :: [].{
 				} else {
 					0x7FF0000000000000
 				}
-				var $items = LoweringBasics.constant_items({ bits: start, to: receiver })
+				var $loaders = []
 				for at in 0..<count {
-					$items = $items
-						.concat(number_in({ at, reg: Rsi })?)
-						.concat([
-							Emit.load(Rdi, receiver),
-							Emit.call(Runtime.math_routine(name)),
-							Emit.store(receiver, Rax),
-						])
+					$loaders = $loaders.append(number_in({ at, reg: Rsi })?)
+				}
+				loaders = $loaders
+				extreme = |_| {
+					var $items = LoweringBasics.constant_items({ bits: start, to: receiver })
+					for loader in loaders {
+						$items = $items
+							.concat(loader({}))
+							.concat([
+								Emit.load(Rdi, receiver),
+								Emit.call(Runtime.math_routine(name)),
+								Emit.store(receiver, Rax),
+							])
+					}
+					$items
 				}
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_| $items),
+						LoweringBasics.site_items(site, extreme),
 						after(Number),
 					),
 				)
 			}
 			("Math", "pow") if count >= 2 => {
 				base_loaded = number_in({ at: 0, reg: Rdi })?
-				loaded = base_loaded.concat(number_in({ at: 1, reg: Rsi })?)
-				called = [Emit.call(Runtime.power), Emit.store(receiver, Rax)]
+				power_loaded = number_in({ at: 1, reg: Rsi })?
+				called = |_|
+					base_loaded({})
+						.concat(power_loaded({}))
+						.concat([Emit.call(Runtime.power), Emit.store(receiver, Rax)])
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_| loaded.concat(called)),
+						LoweringBasics.site_items(site, called),
 						after(Number),
 					),
 				)
@@ -960,14 +971,17 @@ BuiltinLowering :: [].{
 			# The nearest single, in line: no routine.
 			("Math", "fround") if count > 0 => {
 				loaded = number_in({ at: 0, reg: Rax })?
-				rounded = [Emit.to_xmm(Xmm0, Rax)].concat(Emit.single_rounded(Xmm0))
-				stored = [
-					Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-					Emit.store(receiver, Rax),
-				]
+				rounded = |_|
+					loaded({})
+						.concat([Emit.to_xmm(Xmm0, Rax)])
+						.concat(Emit.single_rounded(Xmm0))
+						.concat([
+							Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+							Emit.store(receiver, Rax),
+						])
 				Ok(
 					LoweringBasics.falling(
-						LoweringBasics.site_items(site, |_| loaded.concat(rounded).concat(stored)),
+						LoweringBasics.site_items(site, rounded),
 						after(Number),
 					),
 				)
@@ -993,10 +1007,14 @@ BuiltinLowering :: [].{
 					)
 				} else {
 					loaded = number_in({ at: 0, reg: Rdi })?
-					called = [Emit.call(Runtime.math_routine(name)), Emit.store(receiver, Rax)]
+					called = |_|
+						loaded({}).concat([
+							Emit.call(Runtime.math_routine(name)),
+							Emit.store(receiver, Rax),
+						])
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, |_| loaded.concat(called)),
+							LoweringBasics.site_items(site, called),
 							after(Number),
 						),
 					)

@@ -1151,7 +1151,7 @@ OperatorLowering :: [].{
 						LoweringBasics.site_items(
 							site,
 							|_|
-								tested
+								tested({})
 									.append(Instruction(Setcc({ condition: E, to: Al })))
 									.concat(LoweringBasics.boolean_items)
 									.append(Instruction(MovMemReg({ to: top, from: Rax }))),
@@ -1194,7 +1194,7 @@ OperatorLowering :: [].{
 						LoweringBasics.site_items(
 							site,
 							|_|
-								tested
+								tested({})
 									.append(Instruction(Setcc({ condition: E, to: Al })))
 									.concat(LoweringBasics.boolean_items)
 									.append(Emit.store(top, Rax)),
@@ -1410,7 +1410,7 @@ OperatorLowering :: [].{
 		}
 		jump = JccTo({ condition, label: LoweringBasics.place_label(site.context, target) })
 		Ok({
-			statements: LoweringBasics.site_items(site, |_| tested.append(jump)),
+			statements: LoweringBasics.site_items(site, |_| tested({}).append(jump)),
 			falls: Falls(LoweringBasics.without_top(state, 1)),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,

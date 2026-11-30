@@ -928,37 +928,43 @@ LoweringBasics :: [].{
 	## `E` holds when it is falsy (false, 0, -0 or NaN).
 	truth_items : LoweringBasics.Site,
 	LoweringBasics.State -> Try(
-		List(Assembly.Statement),
+		{} -> List(Assembly.Statement),
 		[Refused(Str)],
 	)
 	truth_items = |site, state| {
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		match LoweringBasics.kind_below(state, 0) {
-			Boolean => Ok([
-				Instruction(MovRegMem({ to: Rax, from: top })),
-				Emit.imm(Rcx, Boxing.false_bits),
-				Emit.cmp(Rax, Rcx),
-			])
+			Boolean => Ok(
+				|_| [
+					Instruction(MovRegMem({ to: Rax, from: top })),
+					Emit.imm(Rcx, Boxing.false_bits),
+					Emit.cmp(Rax, Rcx),
+				],
+			)
 			Number =>
-				Ok([
-					Instruction(MovsdLoad({ to: Xmm0, from: top })),
-					Instruction(
-						Alu({
-							operation: Xor,
-							to: Rcx,
-							from: Rcx,
-						}),
-					),
-					Instruction(MovqToXmm({ to: Xmm1, from: Rcx })),
-					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-				])
+				Ok(
+					|_| [
+						Instruction(MovsdLoad({ to: Xmm0, from: top })),
+						Instruction(
+							Alu({
+								operation: Xor,
+								to: Rcx,
+								from: Rcx,
+							}),
+						),
+						Instruction(MovqToXmm({ to: Xmm1, from: Rcx })),
+						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+					],
+				)
 			kind =>
 				if LoweringBasics.is_value_kind(kind) {
-					Ok([
-						Emit.load(Rdi, top),
-						Emit.call(Runtime.truthy),
-						Emit.test(Rax, Rax),
-					])
+					Ok(
+						|_| [
+							Emit.load(Rdi, top),
+							Emit.call(Runtime.truthy),
+							Emit.test(Rax, Rax),
+						],
+					)
 				} else {
 					LoweringBasics.refusal(site, "a test of ${LoweringBasics.kind_phrase(kind)}")
 				}
