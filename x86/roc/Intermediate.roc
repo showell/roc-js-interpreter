@@ -15,34 +15,34 @@
 import js.Bytecode
 import LoweringBasics
 
-Ir :: [].{
+Intermediate :: [].{
 
 	## A program as the backend writes it: each code it keeps, in the order
 	## the codes are written, and whether it has a `try`. `backend` is what
 	## a backend writes a code with beside the IR (x86: `Lowering.WrittenWith`)
 	## until its families read the IR alone. Read by `Lowering.finished_code`.
 	Program(backend) : {
-		codes : List(Ir.Code(backend)),
+		codes : List(Intermediate.Code(backend)),
 
 		## Whether the program has a `try`, whose handlers read the frame
 		## where no jump shows it (Lowering's `functions_trimmed`).
 		trying : Bool,
 	}
 
-	## One code, by its index in the bytecode program: its places in order,
+	## One code, by its index in the bytecode program: its lines in order,
 	## its variables, and the facts the analysis settled at for the code as
 	## a whole. Read by Lowering's `written_function`.
 	Code(backend) : {
 		index : U64,
 
 		## One for each of the bytecode's instructions, the `n`th at place
-		## `n`: a place unreached keeps its op, as the bytecode does.
-		places : List(Ir.Place),
+		## `n`: a place unreached keeps its line, as the bytecode does.
+		lines : List(Intermediate.Line),
 
 		## None while every op is `Legacy`: a `Legacy` op names the
 		## bytecode's slots and stack places itself. Each typed op names its
 		## variables here.
-		vars : List(Ir.Var),
+		variables : List(Intermediate.Variable),
 
 		## The slots that never hold an `Integer`: each met an `Integer` on
 		## one way and another kind on another (x86/README.md, "An integer
@@ -56,12 +56,13 @@ Ir :: [].{
 		backend : backend,
 	}
 
-	## One bytecode place: its op and what the analysis settled at there.
-	## The place is the key of its remarks and facts (Remarks.roc, Facts.roc)
-	## and of its label, a versioned loop's copies each at their own places.
-	Place : {
+	## One line of a code: the command at a bytecode place, and what the
+	## analysis settled at there. The place is the key of its remarks and
+	## facts (Remarks.roc, Facts.roc) and of its label, a versioned loop's
+	## copies each at their own places.
+	Line : {
 		at : U64,
-		op : Ir.Op,
+		command : Intermediate.Command,
 
 		## At a loop's head, the state its last widening left there: what
 		## arrives meets it. Read where the walk reaches the place.
@@ -77,14 +78,14 @@ Ir :: [].{
 		spent : Bool,
 	}
 
-	## An operation. `Legacy` is a bytecode instruction the backend lowers
+	## A command of the IR. `Legacy` is a bytecode instruction the backend lowers
 	## as it did before the IR, from the kinds at its place; the typed ops
 	## replace it, one family of operations at a time.
-	Op : [Legacy(Bytecode.Op)]
+	Command : [Legacy(Bytecode.Op)]
 
 	## A variable: where it lives and the family of values it holds, for its
 	## whole life. Read by the typed ops' lowering.
-	Var : { home : Ir.Home, family : Ir.Family }
+	Variable : { home : Intermediate.Home, family : Intermediate.Family }
 
 	## Where a variable lives: a frame slot of the bytecode's, a place on
 	## the bytecode's stack (by depth), or a temporary of the IR's own that
@@ -97,5 +98,5 @@ Ir :: [].{
 
 	## The values a variable holds, and so how it is held: an integer, a
 	## double, a truth, or a NaN-boxed value (Boxing.roc).
-	Family : [Int, F64, Bool, Box]
+	Family : [Integer, F64, Bool, Box]
 }

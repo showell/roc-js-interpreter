@@ -121,7 +121,7 @@ import KnownFunctions
 import LoopInvariants
 import LoweringBasics
 import FieldSlots
-import Ir
+import Intermediate
 import Heap
 import MethodTables
 import ObjectLiterals
@@ -671,8 +671,8 @@ Unposted : {
 ## The program's code, the runtime's, then the texts and the closure
 ## records, through the post-passes, the runtime's done once when js-x86 is
 ## built where they may be (RuntimePosts), and how they ran.
-## The codes are written from the IR of the settled lowering (Ir.roc):
-## each code's ops, every one `Legacy` for now, at their bytecode places,
+## The codes are written from the IR of the settled lowering (Intermediate.roc):
+## each code's commands, every one `Legacy` for now, at their bytecode places,
 ## with what its last walk settled at attached by place, and what x86 writes
 ## the code with beside them (`WrittenWith`).
 finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str }
@@ -690,10 +690,10 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 				spent,
 			} = emission
 			spent_at = Set.from_list(spent)
-			places = setup.code.ops.map_with_index(
-				|op, at| {
+			lines = setup.code.ops.map_with_index(
+				|instruction, at| {
 					at,
-					op: Legacy(op),
+					command: Legacy(instruction),
 					widened: match heads.get(at) {
 						Ok(head) => Widened(head)
 						Err(_) => Unwidened
@@ -704,15 +704,15 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 			)
 			{
 				index,
-				places,
-				vars: [],
+				lines,
+				variables: [],
 				demoted,
 				thresholds,
 				backend: { context, frames, setup, promotion },
 			}
 		},
 	)
-	program : Ir.Program(WrittenWith)
+	program : Intermediate.Program(WrittenWith)
 	program = { codes, trying }
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
@@ -1175,17 +1175,20 @@ Promotion : [
 ## A settled code's statements, written once and with their registers
 ## promoted, on the lowering a program keeps (`finished_code`), never in a
 ## pass whose walks are relearned or replaced. They are written by a walk
-## from the code's start over its IR (Ir.roc), which carries the kinds its
+## from the code's start over its IR (Intermediate.roc), which carries the kinds its
 ## walks settled at by place, so it goes as its last walk went
 ## (`code_items`: a walk restarted at a head goes as one from the start),
 ## writing each instruction's statements as it goes. The analysis's walks
 ## write none.
-written_function : Ir.Code(WrittenWith) -> { index : U64, statements : List(Assembly.Statement) }
+written_function : Intermediate.Code(WrittenWith) -> {
+	index : U64,
+	statements : List(Assembly.Statement),
+}
 written_function = |
 	{
 		index,
-		places,
-		vars: _,
+		lines,
+		variables: _,
 		demoted,
 		thresholds,
 		backend,
@@ -1197,7 +1200,7 @@ written_function = |
 		{
 			frames,
 			setup,
-			walking: Emitting(places),
+			walking: Emitting(lines),
 			demoted,
 			thresholds,
 			from: 0,
@@ -1981,7 +1984,7 @@ WalkedItems : {
 
 ## What a walk reads of the loops' heads: the kinds the analysis has
 ## widened them to so far (`Analysing`, the walks of `code_items`), or, once
-## they have settled, the IR's places (`Emitting`, `written_function`'s one
+## they have settled, the IR's lines (`Emitting`, `written_function`'s one
 ## walk, the only walk that writes statements).
 Walking : [
 	Analysing(
@@ -1991,7 +1994,7 @@ Walking : [
 			spent : List(U64),
 		},
 	),
-	Emitting(List(Ir.Place)),
+	Emitting(List(Intermediate.Line)),
 ]
 
 ## One function's machine code: its entry, which makes its frame and
@@ -2581,9 +2584,9 @@ code_walk = |
 							Ok(head) => Widened(head)
 							Err(_) => Unwidened
 						}
-					Emitting(places) => {
-						place = places.get(at) ?? crash "Lowering.code_walk: a place"
-						place.widened
+					Emitting(lines) => {
+						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
+						line.widened
 					}
 				}
 				state = match widened {
@@ -2603,10 +2606,12 @@ code_walk = |
 				$seen = $seen.insert(at, state)
 				instruction = match walking {
 					Analysing(_) => code.ops.get(at) ?? crash "Lowering.code_walk: an instruction"
-					Emitting(places) =>
-						match (places.get(at) ?? crash "Lowering.code_walk: a place").op {
-							Legacy(op) => op
+					Emitting(lines) => {
+						line = lines.get(at) ?? crash "Lowering.code_walk: a line"
+						match line.command {
+							Legacy(bytecode) => bytecode
 						}
+					}
 				}
 				match instruction {
 					Call(_) =>
@@ -2646,9 +2651,9 @@ code_walk = |
 									Ok(slots) => slots
 									Err(_) => []
 								}
-							Emitting(places) => {
-								place = places.get(at) ?? crash "Lowering.code_walk: a place"
-								place.doubted
+							Emitting(lines) => {
+								line = lines.get(at) ?? crash "Lowering.code_walk: a line"
+								line.doubted
 							}
 						}
 						started = IndexLowering.at_loop_head(
@@ -2993,8 +2998,8 @@ code_walk = |
 							)?
 							spent = match walking {
 								Analysing(analysing) => analysing.spent.contains(target)
-								Emitting(places) => {
-									back = places.get(target) ?? crash "Lowering.code_walk: a loop's head"
+								Emitting(lines) => {
+									back = lines.get(target) ?? crash "Lowering.code_walk: a head"
 									back.spent
 								}
 							}
@@ -3098,7 +3103,7 @@ Emission : {
 	spent : List(U64),
 }
 
-## What x86 writes a settled code with beside its IR (`Ir.Code`'s
+## What x86 writes a settled code with beside its IR (`Intermediate.Code`'s
 ## `backend`), until its families read the IR alone: the code's context, its
 ## frame's plans, its walks' start, and its registers' promotion.
 WrittenWith : {
