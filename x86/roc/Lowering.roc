@@ -2119,7 +2119,13 @@ frame_plans_of = |original, { trying, field_slots, versions }| {
 		}
 	}
 	looped_to = loop_targets(original)
-	{ shaped, planned, plan_at: $plan_at, looped_to, looped_at: Set.from_list(looped_to) }
+	{
+		shaped,
+		planned,
+		plan_at: $plan_at,
+		looped_to,
+		looped_at: Set.from_list(looped_to),
+	}
 }
 
 ## What a walk holds as it goes, taken at each loop's head before the
@@ -2160,7 +2166,11 @@ WalkSetup : {
 }
 
 ## A code's `WalkSetup` with the slots `demoted` so far.
-walk_setup : LoweringBasics.Context, { frames : FramePlans, demoted : List(U64) } -> Try(WalkSetup, [Refused(Str)])
+walk_setup : LoweringBasics.Context,
+{
+	frames : FramePlans,
+	demoted : List(U64),
+} -> Try(WalkSetup, [Refused(Str)])
 walk_setup = |context, { frames, demoted }| {
 	original = context.program.codes.get(context.index) ?? crash "Lowering.walk_setup: a code"
 	code = { ..original, frame_size: frames.planned.frame_size }
@@ -2224,7 +2234,13 @@ code_walk = |
 		marks,
 	},
 | {
-	{ shaped, planned: _, plan_at, looped_to, looped_at } = frames
+	{
+		shaped,
+		planned: _,
+		plan_at,
+		looped_to,
+		looped_at,
+	} = frames
 	{ code, function_kept, walked_items, entered, start } = setup
 	skipped = context.skipped
 	begun =
