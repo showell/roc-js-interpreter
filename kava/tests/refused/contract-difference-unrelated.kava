@@ -1,0 +1,5 @@
+// refused: `gap`'s `ensures 0 <= result` isn't proved at a `return`: here `result` is known only as -4294967295..4294967295: add a `requires`, or an `if` before the `return` (line 2, column 35)
+function gap(a: i32, b: i32): i32 ensures 0 <= result {
+  return b - a;
+}
+console.log(gap(3, 7));
