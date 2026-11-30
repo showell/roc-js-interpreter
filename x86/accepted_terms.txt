@@ -41,6 +41,7 @@ shl    -- an instruction's mnemonic
 shr    -- an instruction's mnemonic
 rep    -- an instruction prefix's mnemonic (rep movsb)
 null   -- JavaScript's own value, by its name
+kava   -- KavaScript's code name: LoweringBasics' `KavaKind`, `kava_kinds` and `kava_signatures` read the facts kava/roc/KavaProved.roc proves
 jmp    -- an instruction's mnemonic
 jcc    -- the manual's name for the conditional jumps
 ret    -- an instruction's mnemonic

@@ -21,13 +21,13 @@ KavaProved :: [].{
 	## A function's parameters as kava's type rules proved them
 	## (`KavaTyping.Signature`), placed by its definition's `at`: each
 	## parameter's kind (`kind_of_type`), `Err(NoKind)` where none is proved.
-	Signature : {
+	KindedSignature : {
 		at : Ast.Where,
 		parameters : List({ name : Str, kind : Try(KavaProved.Kind, [NoKind]) }),
 	}
 
-	## Each function's signature, as `Signature` places it.
-	signatures : KavaTyping.Proved -> List(KavaProved.Signature)
+	## Each function's signature, as `KindedSignature` places it.
+	signatures : KavaTyping.Proved -> List(KavaProved.KindedSignature)
 	signatures = |typing|
 		typing.signatures.to_list().map(
 			|(at, { name: _, parameters, result: _ })| {
