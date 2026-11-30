@@ -1,0 +1,15 @@
+// trap: kava: item read outside the array: `[]`
+// A span that starts left of its row's first pixel, in row 0: the read at
+// index -1 traps, as checked mode's does, before any pixel prints.
+function span_sum(px: i32[], row: i64, from: i64, to: i64): i32 {
+	let sum: i32 = 0;
+	for (let x: i64 = from; x < to; x++) {
+		const d: i32 = px[row + x];
+		console.log(d);
+		sum = sum + d;
+	}
+	return sum;
+}
+const px: i32[] = [1, 2, 3, 4, 5, 6];
+console.log(span_sum(px, 0, 0, 2));
+console.log(span_sum(px, 0, -1, 2));
