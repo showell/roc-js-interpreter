@@ -240,12 +240,15 @@ const LIGHT: Light = { sun: SUN_DIR };
 function shade(tint: Rgb, glow: Rgb, n: V3, p: V3, light: Light, eye: V3): Rgb {
 	const sky: number = 0.45 + 0.25 * n.y;
 	const sun: number = Math.max(0, vec3_dot(n, light.sun));
-	const c: Rgb = rgb(
-		tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r,
-		tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g,
-		tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b);
-	const haze: number = 1 - math_exp(-vec3_length(vec3_sub(p, eye)) / 600);
-	return rgb(c.r + (HAZE.r - c.r) * haze, c.g + (HAZE.g - c.g) * haze, c.b + (HAZE.b - c.b) * haze);
+	// The lit colour and the distance as scalars, so a call makes one record.
+	const cr: number = tint.r * (SKY_LIGHT.r * sky + SUNLIGHT.r * sun) + glow.r;
+	const cg: number = tint.g * (SKY_LIGHT.g * sky + SUNLIGHT.g * sun) + glow.g;
+	const cb: number = tint.b * (SKY_LIGHT.b * sky + SUNLIGHT.b * sun) + glow.b;
+	const dx: number = p.x - eye.x;
+	const dy: number = p.y - eye.y;
+	const dz: number = p.z - eye.z;
+	const haze: number = 1 - math_exp(-Math.sqrt(dx * dx + dy * dy + dz * dz) / 600);
+	return rgb(cr + (HAZE.r - cr) * haze, cg + (HAZE.g - cg) * haze, cb + (HAZE.b - cb) * haze);
 }
 
 // A fixed pseudo-random number from 0 to 1 for the integer `seed`.
