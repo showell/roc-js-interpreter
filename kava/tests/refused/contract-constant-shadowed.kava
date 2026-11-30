@@ -1,0 +1,10 @@
+// refused: `positive`'s `requires 0 < n` isn't proved at this call (it passes `K` for `n`): here `n` is known only as any integer: add an `if` before the call, a `requires` to `shadowed`, or an `ensures` to what the value comes from (line 8, column 18)
+const K: i64 = 16;
+function positive(n: i64): i64 requires 0 < n {
+  return n;
+}
+function shadowed(xs: i64[]): i64 {
+  const K: i64 = xs[0];
+  return positive(K);
+}
+console.log(positive(K), shadowed([3]));

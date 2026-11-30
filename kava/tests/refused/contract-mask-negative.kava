@@ -1,0 +1,8 @@
+// refused: `byte`'s `requires 0 <= b && b <= 255` isn't proved at this call (it passes `d & -1` for `b`): `d & -1` is outside what kava proves: `&` is bounded by a constant mask at least 0: add an `if` before the call, a `requires` to `low`, or an `ensures` to what the value comes from (line 6, column 14)
+function byte(b: i32): i32 requires 0 <= b && b <= 255 {
+  return b;
+}
+function low(d: i32): i32 {
+  return byte(d & -1);
+}
+console.log(low(7));

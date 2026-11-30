@@ -5,9 +5,11 @@
 ## enforcement. One it can't prove is refused, with the reason and the fix.
 ##
 ## - **What is known** at a place: each integer variable's interval (`low`
-##   to `high`, from constants, its parameter's type, `toI32`/`toI64`, an
-##   array's or string's `.length`, and assignments through `+ - *`, `%` by
-##   a constant, `Math.min` and `Math.max`), and bounds on the differences
+##   to `high`, from constants and top-level literal `const`s, its declared
+##   type (a parameter's or a typed `let`'s), `toI32`/`toI64`, an array's or
+##   string's `.length`, and assignments through `+ - *`, `%` and `divTrunc`
+##   by a positive value, `&` by a mask at least 0, `Math.min` and
+##   `Math.max`; `x - y` also by the pair's bound), and bounds on the differences
 ##   of pairs (`x - y <= c`), from the conditions of each `if`, loop and
 ##   `&&` on the path and from assignments like `from = to - 1`. A pair's
 ##   bound is read directly, from the two intervals, or through one
@@ -113,6 +115,14 @@ KavaContracts :: [].{
 		current : Str,
 		ensured : List(KavaContracts.ParsedClause),
 		typed : Dict(Str, KavaContracts.Bounds),
+
+		## Each typed `let` or `const` of an integer type, by its name's place:
+		## its type's range, which it keeps whatever is written to it.
+		declared : Dict(Str, KavaContracts.Bounds),
+
+		## Each top-level `const` whose value is one known integer, not
+		## shadowed where the facts are.
+		constants : Dict(Str, { value : I64, site : Str }),
 	}
 
 	most : I64
@@ -250,7 +260,16 @@ KavaContracts :: [].{
 			$contracts = $contracts.insert(name, contract)
 			$by_site = $by_site.insert(key, contract)
 		}
-		context = {
+		var $declared = Dict.empty()
+		for named in reader.typed_names {
+			match KavaContracts.range_of_shape(named.shape) {
+				Ok(range) => {
+					$declared = $declared.insert(placed(named.index), range)
+				}
+				Err(NotWhole) => {}
+			}
+		}
+		unconstant = {
 			contracts: $contracts,
 			by_site: $by_site,
 			signatures: $signatures,
@@ -259,9 +278,47 @@ KavaContracts :: [].{
 			current: "",
 			ensured: [],
 			typed: Dict.empty(),
+			declared: $declared,
+			constants: Dict.empty(),
 		}
+		context = { ..unconstant, constants: KavaContracts.constants_of(unconstant, tree.statements) }
 		_ = KavaContracts.walk_statements(KavaContracts.knowing_nothing(context), tree.statements)?
 		Ok({})
+	}
+
+	## Each top-level `const` whose value is one integer, from literals and
+	## the constants above it: `const K: i64 = 16;`.
+	constants_of : KavaContracts.Context,
+	List(Ast.Statement) -> Dict(
+		Str,
+		{ value : I64, site : Str },
+	)
+	constants_of = |context, statements| {
+		var $constants = Dict.empty()
+		for statement in statements {
+			match statement {
+				Declare(Const, declarators) => {
+					for declarator in declarators {
+						match (declarator.pattern, declarator.init) {
+							(Leaf(ToName(name, _, at)), Initialized(initial)) => {
+								ranges = $constants.map(|_, held| { low: held.value, high: held.value })
+								known = { ..KavaContracts.knowing_nothing(context), ranges }
+								match KavaContracts.estimate_of(known, initial) {
+									Whole(interval) if interval.low == interval.high => {
+										site = KavaContracts.site_key(at)
+										$constants = $constants.insert(name, { value: interval.low, site })
+									}
+									_ => {}
+								}
+							}
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		$constants
 	}
 
 	site_key : Ast.Where -> Str
@@ -548,6 +605,28 @@ KavaContracts :: [].{
 		(Ends, Ends) => Ends
 	}
 
+	## The facts once `name` is declared at `at`: its type's range, when it
+	## has an integer type, is what it holds whatever is written to it.
+	declared_type : KavaContracts.Knowledge,
+	{
+		name : Str,
+		at : Ast.Where,
+	} -> KavaContracts.Knowledge
+	declared_type = |known, { name, at }| {
+		context = known.context
+		typed = match context.declared.get(KavaContracts.site_key(at)) {
+			Ok(range) => context.typed.insert(name, range)
+			Err(KeyNotFound) => context.typed.remove(name)
+		}
+		# A declaration of the name but the constant's own shadows it.
+		site = KavaContracts.site_key(at)
+		constants = match context.constants.get(name) {
+			Ok(held) if held.site == site => context.constants
+			_ => context.constants.remove(name)
+		}
+		{ ..known, context: { ..context, typed, constants } }
+	}
+
 	## The names a block declared, as `outer` knew them: its scope ends.
 	restore_scope : KavaContracts.Knowledge,
 	{
@@ -555,7 +634,7 @@ KavaContracts :: [].{
 		names : List(Str),
 	} -> KavaContracts.Knowledge
 	restore_scope = |known, { outer, names }| {
-		var $known = known
+		var $known = { ..known, context: outer.context }
 		for name in names {
 			$known = KavaContracts.forget($known, name)
 			$known = match outer.ranges.get(name) {
@@ -704,7 +783,22 @@ KavaContracts :: [].{
 		Binary(operator, left, right, _) => {
 			one = KavaContracts.estimate_of(known, left)
 			other = KavaContracts.estimate_of(known, right)
-			KavaContracts.arithmetic({ operator, one, other }, expression)
+			match operator {
+				# `x & c` is ToInt32's bits, so a mask `c >= 0` bounds it whatever
+				# `x` is.
+				BitAnd => KavaContracts.mask_of({ one, other }, expression)
+				Subtract => KavaContracts.difference_of(known, { one, other }, expression)
+				_ => KavaContracts.arithmetic({ operator, one, other }, expression)
+			}
+		}
+		Call(
+			Name("divTrunc", _, _),
+			[Single(dividend), Single(divisor)],
+			_,
+		) => {
+			one = KavaContracts.estimate_of(known, dividend)
+			other = KavaContracts.estimate_of(known, divisor)
+			KavaContracts.quotient_of({ one, other }, expression)
 		}
 		Conditional(test, yes, no) => {
 			one = KavaContracts.estimate_of(KavaContracts.assume(known, test), yes)
@@ -986,6 +1080,87 @@ KavaContracts :: [].{
 					Outside("`${spelled}` ${KavaContracts.outside_why}")
 				}
 			}
+		}
+	}
+
+	## `x - y`, its interval narrowed by what is known of the pair: `requires
+	## a <= b` knows `0 <= b - a`.
+	difference_of : KavaContracts.Knowledge,
+	{
+		one : KavaContracts.Estimate,
+		other : KavaContracts.Estimate,
+	},
+	Ast.Expression -> KavaContracts.Estimate
+	difference_of = |known, { one, other }, expression| {
+		combined = KavaContracts.arithmetic({ operator: Subtract, one, other }, expression)
+		match (one, other, combined) {
+			(Whole(first), Whole(second), Whole(value)) => {
+				above = KavaContracts.upper_difference(known, { left: first, right: second })
+				below = KavaContracts.upper_difference(known, { left: second, right: first })
+				Whole({
+					..value,
+					low: KavaContracts.larger(value.low, KavaContracts.negation_of(below)),
+					high: KavaContracts.smaller(value.high, above),
+				})
+			}
+			_ => combined
+		}
+	}
+
+	## `x & y`: within `0..c` when either is a constant `c >= 0` (whatever
+	## the other is, since `&` works on ToInt32's bits), and within `0..`
+	## the smaller top when both are at least 0.
+	mask_of : {
+		one : KavaContracts.Estimate,
+		other : KavaContracts.Estimate,
+	},
+	Ast.Expression -> KavaContracts.Estimate
+	mask_of = |{ one, other }, expression| {
+		mask = |estimate| match estimate {
+			Whole(interval) if interval.low == interval.high and interval.low >= 0 => Ok(interval.low)
+			_ => Err(NoMask)
+		}
+		match (mask(one), mask(other), one, other) {
+			(Ok(first), Ok(second), _, _) => Whole({ low: 0, high: KavaContracts.smaller(first, second), base: NoBase })
+			(Ok(top), Err(NoMask), _, _) => Whole({ low: 0, high: top, base: NoBase })
+			(Err(NoMask), Ok(top), _, _) => Whole({ low: 0, high: top, base: NoBase })
+			(_, _, Whole(first), Whole(second)) if first.low >= 0 and second.low >= 0 => {
+				Whole({ low: 0, high: KavaContracts.smaller(first.high, second.high), base: NoBase })
+			}
+			_ => {
+				spelled = KavaContracts.spelling_of(expression)
+				Outside("`${spelled}` is outside what kava proves: `&` is bounded by a constant mask at least 0")
+			}
+		}
+	}
+
+	## `divTrunc(a, b)` with `b` known to be at least 1: rounding toward zero
+	## is monotone in `a`, so the corners bound it.
+	quotient_of : {
+		one : KavaContracts.Estimate,
+		other : KavaContracts.Estimate,
+	},
+	Ast.Expression -> KavaContracts.Estimate
+	quotient_of = |{ one, other }, expression| match (one, other) {
+		(Outside(why), _) => Outside(why)
+		(_, Outside(why)) => Outside(why)
+		(Whole(first), Whole(second)) if second.low > 0 => {
+			divided = |number, by| {
+				if number == KavaContracts.least or number == KavaContracts.most {
+					number
+				} else if by == KavaContracts.most {
+					0
+				} else {
+					number // by
+				}
+			}
+			low = KavaContracts.smaller(divided(first.low, second.low), divided(first.low, second.high))
+			high = KavaContracts.larger(divided(first.high, second.low), divided(first.high, second.high))
+			Whole({ low, high, base: NoBase })
+		}
+		_ => {
+			spelled = KavaContracts.spelling_of(expression)
+			Outside("`${spelled}` is outside what kava proves: its divisor isn't known to be at least 1")
 		}
 	}
 
@@ -1585,8 +1760,18 @@ KavaContracts :: [].{
 			Ok(found) => found.name
 			Err(KeyNotFound) => definition.name
 		}
-		inner = { ..context, current: name, ensured, typed }
-		var $known = { ..KavaContracts.knowing_nothing(inner), ranges: typed }
+		# A top-level constant is known here unless this function names its own.
+		own_names = KavaContracts.gather_statements(
+			KavaContracts.footprint_none,
+			definition.statements,
+		).declared.union(Set.from_list(definition.names).union(Set.from_list(definition.parameters)))
+		constants = context.constants.keep_if(|(held_name, _)| !own_names.contains(held_name))
+		inner = { ..context, current: name, ensured, typed, constants }
+		known_ranges = constants.fold(
+			typed,
+			|held, held_name, top| held.insert(held_name, { low: top.value, high: top.value }),
+		)
+		var $known = { ..KavaContracts.knowing_nothing(inner), ranges: known_ranges }
 		match contract {
 			Ok(found) => {
 				for parameter in found.parameters {
@@ -1981,12 +2166,13 @@ KavaContracts :: [].{
 			var $known = known
 			for declarator in declarators {
 				$known = match (declarator.pattern, declarator.init) {
-					(Leaf(ToName(name, _, _)), Initialized(initial)) => {
+					(Leaf(ToName(name, _, at)), Initialized(initial)) => {
 						KavaContracts.expression_checked($known, initial)?
 						before = KavaContracts.forget_all($known, KavaContracts.writes_of(initial))
 						estimate = KavaContracts.estimate_of(before, initial)
+						typed = KavaContracts.declared_type(before, { name, at })
 						assigned_known = KavaContracts.assign(
-							KavaContracts.forget(before, name),
+							KavaContracts.forget(typed, name),
 							{ name, estimate },
 						)
 						KavaContracts.assign_extreme(assigned_known, { name, expression: initial })
@@ -1995,6 +2181,9 @@ KavaContracts :: [].{
 						KavaContracts.expression_checked($known, initial)?
 						names = KavaContracts.writes_of(initial).concat(Ast.pattern_names(pattern))
 						KavaContracts.forget_all($known, names)
+					}
+					(Leaf(ToName(name, _, at)), Uninitialized) => {
+						KavaContracts.forget(KavaContracts.declared_type($known, { name, at }), name)
 					}
 					(pattern, Uninitialized) => KavaContracts.forget_all(
 						$known,
