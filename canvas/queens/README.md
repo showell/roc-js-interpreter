@@ -84,6 +84,12 @@ claim named above the text (`../campfire/source_view.js`; the text rides in
 `queens_wasm_module.js`, which `queens_wasm_check.shale` writes). It pauses
 the animation until it is closed.
 
+Each KavaScript program here is put together from its manifest, one
+repository path a line in order (the prelude's `program_pieces`):
+`page.program` is wasm.html's module, whose files the source view lists, and
+`digest.program` is the transcript `kava_check.shale` and `wasm_check.shale`
+hold to queens.js.
+
 - `node canvas/queens/check.mjs` runs the core under node and holds what the
   animation claims:
   - **The search.** It finds 92 distinct, valid solutions in standard order,

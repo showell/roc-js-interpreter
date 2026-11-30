@@ -18,10 +18,14 @@ a strap, and a score at 90 pixels. Its sizes and colours follow the corner
 kick's broadcast graphics (canvas/corner/index.html).
 
 - `font.js` and `demo.js` are kava's strip of the font and of `demo.kava`,
-  the page's scripts; `shale canvas/font/font_js.shale` writes them.
+  the page's scripts, as `demo.program` lists them; `shale
+  canvas/font/font_js.shale` writes them.
 - `shale canvas/font/kava_check.shale` holds the two to kava's strip, and
-  the font, the demo and `digest.kava` in kava's checked and strip modes to
-  what `digest.mjs` prints from font.js and demo.js under node.
+  the font, the demo and `digest.kava` (`digest.program`) in kava's checked
+  and strip modes to what `digest.mjs` prints from font.js and demo.js under
+  node.
+- A `.program` file is a program's manifest: one repository path a line, in
+  order, read by the prelude's `program_pieces`.
 - `node canvas/font/shots.mjs OUT_DIR` takes a still of the page, and one
   of its top left at four times the size.
 

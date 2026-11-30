@@ -1,0 +1,8 @@
+# canvas/font/demo.program: the font and its demo, the page's two
+# scripts, for canvas/font/font_strip.shale (font.js is the strip of the
+# first file, demo.js of the rest with it in front).
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/font.kava
+canvas/font/demo.kava

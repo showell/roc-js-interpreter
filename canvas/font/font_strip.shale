@@ -2,14 +2,14 @@
 -- its demo as the page's two scripts. canvas/font/font_js.shale writes
 -- them and canvas/font/kava_check.shale holds the committed ones to them.
 --
--- font.js is the strip of kava/lib/font.kava. demo.js is the strip of
--- canvas/font/demo.kava with the font in front (its types are the font's),
--- less the font's lines: strip mode keeps every line where it was, so the
+-- canvas/font/demo.program lists the two programs' files: font.js is the
+-- strip of its first, kava/lib/font.kava. demo.js is the strip of the
+-- whole, canvas/font/demo.kava with the font in front (its types are the
+-- font's), less the font's lines: strip mode keeps every line where it was, so the
 -- demo's lines start after the font's, and the check holds that the
 -- strip's first lines are font.js exactly.
 
-const FONT_KAVA = "kava/lib/font.kava"
-const DEMO_KAVA = "canvas/font/demo.kava"
+const FONT_DEMO_PROGRAM = "canvas/font/demo.program"
 const FONT_WANT_KAVA = "kava: the KavaScript front end, built here"
 
 function font_strip_of(who, exe, name, text)
@@ -31,9 +31,11 @@ end
 
 -- {font, demo}: the two scripts' texts.
 function font_scripts(who, exe)
-  local font = read(FONT_KAVA)
-  local font_js = font_strip_of(who, exe, "font.kava", font)
-  local both = font_strip_of(who, exe, "demo.kava", font .. read(DEMO_KAVA))
+  local pieces = program_pieces(who, FONT_DEMO_PROGRAM)
+  if #pieces < 2 then fail(who .. ": " .. FONT_DEMO_PROGRAM .. " names the font and no demo after it") end
+  local font = pieces[1].text
+  local font_js = font_strip_of(who, exe, basename(pieces[1].path), font)
+  local both = font_strip_of(who, exe, basename(pieces[#pieces].path), program_text(who, FONT_DEMO_PROGRAM))
   local n = 0
   for l in lines(font) do n = n + 1 end
   local at = font_after_lines(both, n)

@@ -13,8 +13,9 @@
 -- frame(t, 960, 600) and frame(t, 400, 800), a line each, then hud(t),
 -- strip(t) and ledger(t) written out field by field. No type's guard or
 -- trap may fire in the checked run. The port's header says where the types
--- made it differ. Then kava/cost.shale holds the port's cost claims, with
--- math.kava in front.
+-- made it differ. The program's files, the math in front and the check's
+-- printing main after, are canvas/queens/digest.program's. Then
+-- kava/cost.shale holds the port's cost claims, with math.kava in front.
 --
 -- queens.js's transcript and each of the port's are held to
 -- canvas/queens/digest.golden too, written by neither, so the port is never
@@ -30,11 +31,11 @@ const GOLDEN = "canvas/queens/digest.golden"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/queens/queens.kava"
--- KavaScript's math, put in front of the port until kava has modules; the
+-- KavaScript's math, put in front of the port for kava/cost.shale; the
 -- page runs queens.js beside its strip, canvas/campfire/math.js.
 const MATH = "kava/lib/math.kava"
--- The check's printing main, after the core.
-const MAIN = "canvas/queens/queens_check.kava"
+-- The port's program: its files, in order.
+const PROGRAM = "canvas/queens/digest.program"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 8000000, want = WANT_NODE, nice = 19})
@@ -105,7 +106,7 @@ function main()
     print("PASS the twin: queens.js's transcript is " .. GOLDEN .. "'s")
   end
   for mode in {"checked", "strip"} do
-    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(MATH) .. read(PORT) .. read(MAIN)), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, program_text(WHO, PROGRAM)), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/queens." .. mode .. ".js"
     replace(js, r.out)

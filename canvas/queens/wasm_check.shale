@@ -5,8 +5,9 @@
 --   shale canvas/queens/wasm_check.shale
 --
 -- js-to-wasm (wasm/roc/JsToWasm.roc) compiles queens.kava, with
--- KavaScript's math (kava/lib/math.kava) in front of it as kava_check.shale
--- puts it, to a module under the build mount; the module runs under node
+-- KavaScript's math (kava/lib/math.kava) in front of it, as
+-- canvas/queens/digest.program lists the files for kava_check.shale too,
+-- to a module under the build mount; the module runs under node
 -- through wasm/host.mjs and under wasmtime with nothing of ours, and each
 -- must print exactly what canvas/queens/kava_oracle.mjs prints running
 -- queens.js under node: every polygon at two screen sizes, the hud, the
@@ -33,7 +34,7 @@ end
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local text = read("kava/lib/math.kava") .. read("canvas/queens/queens.kava") .. read("canvas/queens/queens_check.kava")
+  local text = program_text(WHO, "canvas/queens/digest.program")
   local made = run(program_argv(WHO, {exe, "file=queens.kava"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10, stage = "js-to-wasm queens.kava", cpu_budget_ms = 600000})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/queens"
