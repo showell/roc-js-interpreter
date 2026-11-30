@@ -1,0 +1,10 @@
+# canvas/campfire/raster_report.program: the raster kernel's report over the
+# campfire's frames, for canvas/campfire/raster_kava_check.shale.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+kava/lib/scene.kava
+canvas/campfire/campfire.kava
+canvas/campfire/raster.kava
+canvas/campfire/raster_report.kava

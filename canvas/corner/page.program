@@ -1,0 +1,12 @@
+# canvas/corner/page.program: the corner kick's page module
+# (kava.html), for canvas/corner/kava_page_check.shale and
+# wasm/frame_profile.shale; its source view lists these files.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+kava/lib/font.kava until // A string's UTF-16 code units
+kava/lib/scene.kava
+canvas/corner/corner.kava
+canvas/campfire/raster.kava
+canvas/corner/kava_scene.kava

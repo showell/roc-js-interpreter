@@ -10,8 +10,8 @@
 --     strip mode gives its text back unchanged, so the subset's parser and
 --     kava's rules accept it (the interpreter is too slow to run a frame);
 --   - **the port:** corner.kava, behind KavaScript's math, font and scene
---     library (kava/lib/scene.kava), is
---     written by kava in checked and strip modes, node runs each, and each
+--     libraries and before its digest, as canvas/corner/digest.program
+--     lists them, is written by kava in checked and strip modes, node runs each, and each
 --     must print exactly what canvas/corner/digest.mjs prints running
 --     corner.js; no type's guard may fire in the checked run;
 --   - **the golden:** corner.js's digest and each of the port's are held to
@@ -27,17 +27,11 @@ const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const CORE = "canvas/corner/corner.js"
 const PORT = "canvas/corner/corner.kava"
--- KavaScript's math, put in front of the port until kava has modules; its
--- strip, math.js, is what corner.js runs beside.
-const MATH = "kava/lib/math.kava"
+-- The strips of KavaScript's math and font, which corner.js runs beside.
 const MATH_JS = "canvas/campfire/math.js"
-const PORT_MATH = MATH
--- KavaScript's polygon font, put in front of the port after the math; its
--- strip, font.js, is what corner.js runs beside.
-const FONT = "kava/lib/font.kava"
 const FONT_JS = "canvas/font/font.js"
--- The scene library the campfire shares, put in front after the font.
-const SCENE = "kava/lib/scene.kava"
+-- The port's program: its files, in order.
+const PROGRAM = "canvas/corner/digest.program"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 300000, cpu_budget_ms = 200000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -64,7 +58,7 @@ function main()
     print("PASS the twin: corner.js's digest is " .. GOLDEN)
   end
   for mode in {"checked", "strip"} do
-    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(PORT_MATH) .. "\n" .. read(FONT) .. "\n" .. read(SCENE) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, program_text(WHO, PROGRAM)), {timeout_ms = 60000, cpu_budget_ms = 30000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/corner." .. mode .. ".js"
     replace(js, r.out)

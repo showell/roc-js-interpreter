@@ -967,13 +967,3 @@ function frame(t: number, width: number, height: number): Polygon[] {
 	for (const p of particles) emit_particle(cam, p, out);
 	return painter_sort(out);
 }
-
-// ── The digest (canvas/campfire/digest.mjs computes the same of campfire.js;
-// print_digest is scene.kava's) ──
-
-function main(): void {
-	const times: number[] = [0, 0.75, 1.3, 8, 33.3, 61.7];
-	for (const t of times) print_digest(t, frame(t, 960, 600));
-}
-
-main();

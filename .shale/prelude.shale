@@ -95,3 +95,64 @@ function program_argv(who, head, text)
   push(argv, join(group, "\n"))
   return argv
 end
+
+-- A KavaScript program's files, read from its manifest: one file per
+-- program (`canvas/corner/page.program` and the like), the one home of which
+-- files the program is built from and in what order, read by every script
+-- that assembles it and by the page checks' source views. A line is a
+-- repository path; `#` lines and blank ones are skipped. A path followed by
+-- ` until <literal>` is that file's text up to the line that starts with
+-- the literal, which must start exactly one line (kava/lib/font.kava's
+-- string functions, which wasm refuses, are cut so). Each entry is
+-- `{path, text}`, its text ending at a line's end.
+function program_pieces(who, manifest)
+  if not exists(manifest) then fail(who .. ": no manifest " .. manifest) end
+  local pieces = {}
+  for l in lines(read(manifest)) do
+    local line = trim(l)
+    if line ~= "" and not starts_with(line, "#") then
+      local path = line
+      local until_text = nil
+      local at = find(line, " until ")
+      if at ~= nil then
+        path = sub(line, 1, at - 1)
+        until_text = sub(line, at + 7)
+      end
+      if not exists(path) then fail(who .. ": " .. manifest .. " names " .. path .. ", which is not there") end
+      local text = read(path)
+      if until_text ~= nil then
+        local hits = find_all(text, "\n" .. until_text)
+        if #hits ~= 1 then fail(who .. ": " .. manifest .. ": " .. path .. " has " .. #hits .. " lines starting `" .. until_text .. "`, not one") end
+        text = sub(text, 1, hits[1])
+      end
+      if text ~= "" and not ends_with(text, "\n") then text = text .. "\n" end
+      push(pieces, {path = path, text = text})
+    end
+  end
+  if #pieces == 0 then fail(who .. ": " .. manifest .. " names no file") end
+  return pieces
+end
+
+-- The program's text: its manifest's pieces joined in order.
+function program_text(who, manifest)
+  local parts = {}
+  for p in program_pieces(who, manifest) do push(parts, p.text) end
+  return join(parts, "")
+end
+
+-- The manifest's paths, in order.
+function program_paths(who, manifest)
+  local out = {}
+  for p in program_pieces(who, manifest) do push(out, p.path) end
+  return out
+end
+
+-- The program's source for a page's source view, as JSON: a list of
+-- `{name, repo, text}`, its files in the order they were compiled. A page
+-- check writes it beside its module and hands it to its .mjs, which puts it
+-- in the page's module file as `KAVA_SOURCE` (canvas/campfire/source_view.js).
+function program_source_json(who, manifest)
+  local out = {}
+  for p in program_pieces(who, manifest) do push(out, {name = basename(p.path), repo = p.path, text = p.text}) end
+  return json_write(out)
+end

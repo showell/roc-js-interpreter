@@ -1,0 +1,11 @@
+# canvas/campfire/page.program: the campfire's page module
+# (kava.html), for canvas/campfire/kava_page_check.shale; its source view
+# lists these files.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it). `until` cuts a file
+# at the one line that starts with what follows it.
+kava/lib/math.kava
+kava/lib/scene.kava
+canvas/campfire/campfire.kava
+canvas/campfire/raster.kava
+canvas/campfire/kava_scene.kava

@@ -1858,13 +1858,3 @@ function frame_scene(t: number): Polygon[] {
 	if (fade > 0.004) out.push({ pts: [0, 0, width, 0, width, height, 0, height], r: 0, g: 0, b: 0, a: Math.min(1, fade), add: 0, layer: LAYER_FADE, depth: 0 });
 	return painter_sort(out);
 }
-
-// ── The digest (canvas/corner/digest.mjs computes the same of corner.js;
-// print_digest is scene.kava's) ──
-
-function main(): void {
-	const times: number[] = [0, 0.9, 2.55, 4.2, 5.6, 6.4, 7.1, 9.5, 14, 20, 26.3, 28.6, 31.22, 31.5, 36, 44];
-	for (const t of times) print_digest(t, frame(t));
-}
-
-main();

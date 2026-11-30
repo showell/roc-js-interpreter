@@ -5,17 +5,16 @@
 --   shale canvas/corner/wasm_check.shale
 --
 -- js-to-wasm (wasm/roc/JsToWasm.roc) compiles corner.kava, with
--- KavaScript's math (kava/lib/math.kava) and font (kava/lib/font.kava,
--- without its string functions) and the scene library (kava/lib/scene.kava)
--- in front of it as kava_check.shale puts them, to a module under the build mount; the module runs under node
+-- KavaScript's math, font (without its string functions) and scene
+-- libraries in front of it and its digest after, as
+-- canvas/corner/digest_wasm.program lists them, to a module under the
+-- build mount; the module runs under node
 -- through wasm/host.mjs and under wasmtime with nothing of ours, and each
 -- must print exactly what canvas/corner/digest.mjs prints running
 -- corner.js under node: for 15 t, frame(t)'s polygon count at 960 by 540
 -- and checksums of its coordinates, colours and order.
 --
 -- The compile takes minutes, most of it js-x86's analysis of the file.
-
-use("./program.shale")
 
 const WHO = "canvas/corner/wasm_check.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
@@ -24,7 +23,7 @@ const WASMTIME = "wasmtime:bin/wasmtime"
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
-  local text = read("kava/lib/math.kava") .. font_for_wasm(read("kava/lib/font.kava")) .. "\n" .. read("kava/lib/scene.kava") .. "\n" .. read("canvas/corner/corner.kava")
+  local text = program_text(WHO, "canvas/corner/digest_wasm.program")
   local made = run(program_argv(WHO, {exe, "file=corner.kava"}, text), {timeout_ms = 900000, whole = 8000000, want = WANT_DRIVER, nice = 10})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm: " .. sub(trim(made.out), 1, 400)) end
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/corner"

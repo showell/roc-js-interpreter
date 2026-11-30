@@ -11,8 +11,9 @@
 -- checksums of its coordinates, colours and order. No type's guard may
 -- fire in the checked run. The port's header and FRICTION.md say where the
 -- types made it differ. Its sin, cos, tan, atan2, exp and pow are
--- kava/lib/math.kava's, and its primitives kava/lib/scene.kava's, whose
--- texts go in front of the port's; the check
+-- kava/lib/math.kava's, and its primitives the scene libraries', whose
+-- texts go in front of the port's, and its digest after it, as
+-- canvas/campfire/digest.program lists them; the check
 -- holds canvas/campfire/math.js, which campfire.js runs beside, to kava's
 -- strip of it.
 --
@@ -28,11 +29,11 @@ const GOLDEN = "canvas/campfire/digest.golden"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/campfire/campfire.kava"
--- KavaScript's math, put in front of the port until kava has modules.
+-- KavaScript's math, whose strip is canvas/campfire/math.js.
 const MATH = "kava/lib/math.kava"
 const RASTER = "canvas/campfire/raster.kava"
--- The scene library the corner kick shares, put after the math.
-const SCENE = "kava/lib/scene.kava"
+-- The port's program: its files, in order.
+const PROGRAM = "canvas/campfire/digest.program"
 
 function node_transcript(path)
   local r = run({"node", real(path)}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "node " .. path, whole = 100000, want = WANT_NODE, nice = 19})
@@ -56,7 +57,7 @@ function main()
     print("PASS the twin: campfire.js's digest is " .. GOLDEN)
   end
   for mode in {"checked", "strip"} do
-    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, read(MATH) .. read(SCENE) .. "\n" .. read(PORT)), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
+    local r = run(program_argv(WHO, {exe, mode, basename(PORT)}, program_text(WHO, PROGRAM)), {timeout_ms = 60000, cpu_budget_ms = 20000, stage = "kava " .. mode .. " " .. PORT, whole = 4000000, want = WANT_KAVA})
     if r.code ~= 0 then fail(WHO .. ": kava " .. mode .. ": " .. trim(r.out)) end
     local js = out_dir .. "/campfire." .. mode .. ".js"
     replace(js, r.out)
@@ -76,11 +77,16 @@ function main()
     end
   end
   if wrong > 0 then fail(WHO .. ": " .. wrong .. " transcripts differ") end
-  -- The cost claims of scene.kava's painter_sort and its merge pass, made
--- in the campfire's program, then
+  -- The cost claims of the painter's sort and its merge pass, made in the
+  -- campfire's program (the files its manifest puts before the port), then
   -- raster.kava's, held by
   -- kava/cost.shale: the static check, then the counts at n to 8n.
-  local cost = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. PORT, "before=" .. MATH .. "," .. SCENE}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/cost.shale " .. PORT, tail = 40, re = "^(PASS|FAIL|kava cost:)"})
+  local before = {}
+  for p in program_paths(WHO, PROGRAM) do
+    if p == PORT then break end
+    push(before, p)
+  end
+  local cost = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. PORT, "before=" .. join(before, ",")}, {timeout_ms = 600000, cpu_budget_ms = 300000, stage = "kava/cost.shale " .. PORT, tail = 40, re = "^(PASS|FAIL|kava cost:)"})
   print(trim(cost.out))
   if cost.code ~= 0 then fail(WHO .. ": kava/cost.shale fails on " .. PORT) end
   -- raster.kava's (span_fill's), which corner's frames share.
