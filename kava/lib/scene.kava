@@ -7,10 +7,10 @@
 //
 // What it reads of the scene, declared after it there (a function may read
 // a name declared after it): `LAYER_SCENE` (draw_piece), `EXPOSURE` (tone),
-// `NEAR` (the clip), `shade` and `mesh_of` (the painting). What differs
-// stays in each scene: `shade` and `Light`, `mesh_of` and its meshes,
-// `emit_draw`, the sky's keys and gradient, `EXPOSURE`, `NEAR` and the
-// `LAYER_` numbers.
+// `NEAR` (the clip), `shade` and `mesh_of` (the painting), `LAYER_SKY` and
+// `sky_colour_at` (the sky). What differs stays in each scene: `shade` and
+// `Light`, `mesh_of` and its meshes, `emit_draw`, the sky's keys and
+// gradient, `EXPOSURE`, `NEAR` and the `LAYER_` numbers.
 
 type V3 = { x: number, y: number, z: number };
 type Quat = { x: number, y: number, z: number, w: number };
@@ -542,6 +542,44 @@ size painter_sort(n) {
 	const polys = [];
 	for (let i = 0; i < n; i++) polys.push({ pts: [], r: 0, g: 0, b: 0, a: 1, add: 0, layer: i % 2, depth: (i * 7919) % n });
 	return [polys];
+}
+
+// ── The sky ──
+
+// The sky as 24 bands, from above the screen's top to just past the
+// horizon straight ahead, each band the scene's `sky_colour_at` of its
+// share of the way down.
+function emit_sky(cam: Cam, out: Polygon[]): void {
+	const ahead: V3 = vec3_normalize(vec3(cam.forward.x, 0, cam.forward.z));
+	const far: V3 = camera_view(cam, vec3_add(cam.eye, vec3_scale(ahead, 1000)));
+	const horizon: number = cam.height / 2 - far.y * cam.focal / far.z;
+	const top: number = Math.min(-1, horizon - 700);
+	const count: number = 24;
+	for (let i: number = 0; i < count; i++) {
+		const y0: number = top + (horizon + 8 - top) * i / count;
+		const y1: number = top + (horizon + 8 - top) * (i + 1) / count;
+		const c: Rgb = sky_colour_at((i + 0.5) / count);
+		out.push({ pts: [0, y0, cam.width, y0, cam.width, y1 + 1, 0, y1 + 1], r: c.r, g: c.g, b: c.b, a: 1, add: 0, layer: LAYER_SKY, depth: -i });
+	}
+}
+
+// ── The digest ──
+
+// A frame's line for the checks: its polygon count and checksums of the
+// coordinates, the colours and the order, as each scene's digest.mjs
+// prints them of its JS twin.
+function print_digest(t: number, polys: Polygon[]): void {
+	let coords: number = 0;
+	let colours: number = 0;
+	let order: number = 0;
+	let at: number = 0;
+	for (const p of polys) {
+		for (const v of p.pts) coords += v;
+		colours += p.r + 3 * p.g + 7 * p.b + 11 * p.a + 13 * toNumber(p.add);
+		at++;
+		order += at * (toNumber(p.layer) + p.depth);
+	}
+	console.log("t=" + t + " polygons=" + polys.length + " coords=" + Math.round(coords * 1000) + " colours=" + Math.round(colours * 1000) + " order=" + Math.round(order));
 }
 
 // ── Axes and sides ──
