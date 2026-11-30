@@ -38,14 +38,24 @@ KavaContracts :: [].{
 	## when it is a variable plus a constant, which (`base`); or unknown, and
 	## why.
 	Value : [
-		Whole({ lo : I64, hi : I64, base : [Var(Str, I64), NoBase] }),
+		Whole(
+			{
+				lo : I64,
+				hi : I64,
+				base : [Var(Str, I64), NoBase],
+			},
+		),
 		Outside(Str),
 	]
 
 	Bounds : { lo : I64, hi : I64 }
 
 	## A bound on a pair's difference: `left - right <= bound`.
-	Difference : { left : Str, right : Str, bound : I64 }
+	Difference : {
+		left : Str,
+		right : Str,
+		bound : I64,
+	}
 
 	Facts : {
 		ranges : Dict(Str, KavaContracts.Bounds),
@@ -88,7 +98,10 @@ KavaContracts :: [].{
 	Context : {
 		contracts : Dict(Str, KavaContracts.Contract),
 		by_site : Dict(Str, KavaContracts.Contract),
-		signatures : Dict(Str, List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] })),
+		signatures : Dict(
+			Str,
+			List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+		),
 		results : Dict(Str, KavaContracts.Bounds),
 		volatile : Set(Str),
 		current : Str,
@@ -137,15 +150,20 @@ KavaContracts :: [].{
 		var $pending = top.functions
 		var $declared_at = Dict.empty()
 		var $volatile = Set.empty()
-		while !$pending.is_empty() {
-			next = $pending.first() ?? crash "KavaContracts.proved_in: a list not empty has a first"
-			$pending = $pending.drop_first(1)
+		# A worklist read by its index, so no item is moved as it is taken.
+		var $at = 0
+		while $at < $pending.len() {
+			next = $pending.get($at) ?? crash "KavaContracts.proved_in: an index below the length holds an item"
+			$at = $at + 1
 			definition = next.definition
 			if next.declared {
 				key = KavaContracts.site_key(definition.at)
 				$declared_at = $declared_at.insert(key, definition.name)
 			}
-			inner = KavaContracts.gather_statements(KavaContracts.gathered_none, definition.statements)
+			inner = KavaContracts.gather_statements(
+				KavaContracts.gathered_none,
+				definition.statements,
+			)
 			own = inner.declared.union(Set.from_list(definition.names)).union(Set.from_list(definition.parameters))
 			for (name, _) in inner.writes.to_list() {
 				root = KavaContracts.root_of(name)
@@ -216,7 +234,11 @@ KavaContracts :: [].{
 			ensured: [],
 			typed: Dict.empty(),
 		}
-		_ = KavaContracts.walk_statements(context, Falls(KavaContracts.nothing_known), tree.statements)?
+		_ = KavaContracts.walk_statements(
+			context,
+			Falls(KavaContracts.nothing_known),
+			tree.statements,
+		)?
 		Ok({})
 	}
 
@@ -314,8 +336,16 @@ KavaContracts :: [].{
 		} else if a == KavaContracts.least or b == KavaContracts.least or a == KavaContracts.most or b == KavaContracts.most {
 			infinite
 		} else {
-			magnitude_a = if a < 0 { -a } else { a }
-			magnitude_b = if b < 0 { -b } else { b }
+			magnitude_a = if a < 0 {
+				-a
+			} else {
+				a
+			}
+			magnitude_b = if b < 0 {
+				-b
+			} else {
+				b
+			}
 			if magnitude_a > KavaContracts.most // magnitude_b {
 				infinite
 			} else {
@@ -325,10 +355,18 @@ KavaContracts :: [].{
 	}
 
 	smaller : I64, I64 -> I64
-	smaller = |a, b| if a < b { a } else { b }
+	smaller = |a, b| if a < b {
+		a
+	} else {
+		b
+	}
 
 	larger : I64, I64 -> I64
-	larger = |a, b| if a > b { a } else { b }
+	larger = |a, b| if a > b {
+		a
+	} else {
+		b
+	}
 
 	described : KavaContracts.Bounds -> Str
 	described = |range| {
@@ -344,7 +382,11 @@ KavaContracts :: [].{
 	}
 
 	constant : I64 -> KavaContracts.Value
-	constant = |n| Whole({ lo: n, hi: n, base: NoBase })
+	constant = |n| Whole({
+		lo: n,
+		hi: n,
+		base: NoBase,
+	})
 
 	# ---- facts -----------------------------------------------------------------
 
@@ -419,7 +461,10 @@ KavaContracts :: [].{
 		ranges = match facts.ranges.get(name) {
 			Ok(range) => facts.ranges.insert(
 				name,
-				{ lo: KavaContracts.plus_low(range.lo, c), hi: KavaContracts.plus_high(range.hi, c) },
+				{
+					lo: KavaContracts.plus_low(range.lo, c),
+					hi: KavaContracts.plus_high(range.hi, c),
+				},
 			)
 			Err(KeyNotFound) => facts.ranges
 		}
@@ -429,7 +474,10 @@ KavaContracts :: [].{
 				moved = { ..difference, bound: KavaContracts.plus_high(difference.bound, c) }
 				$differences = $differences.insert(key, moved)
 			} else if difference.right == name {
-				moved = { ..difference, bound: KavaContracts.plus_high(difference.bound, KavaContracts.negated(c)) }
+				moved = {
+					..difference,
+					bound: KavaContracts.plus_high(difference.bound, KavaContracts.negated(c)),
+				}
 				$differences = $differences.insert(key, moved)
 			}
 		}
@@ -443,7 +491,10 @@ KavaContracts :: [].{
 		for (name, range) in one.ranges.to_list() {
 			match other.ranges.get(name) {
 				Ok(that) => {
-					hull = { lo: KavaContracts.smaller(range.lo, that.lo), hi: KavaContracts.larger(range.hi, that.hi) }
+					hull = {
+						lo: KavaContracts.smaller(range.lo, that.lo),
+						hi: KavaContracts.larger(range.hi, that.hi),
+					}
 					$ranges = $ranges.insert(name, hull)
 				}
 				Err(KeyNotFound) => {}
@@ -480,7 +531,12 @@ KavaContracts :: [].{
 	}
 
 	## The names `inner` declared, as `outer` knew them: a block's scope ends.
-	restored : KavaContracts.Context, KavaContracts.Facts, { outer : KavaContracts.Facts, names : List(Str) } -> KavaContracts.Facts
+	restored : KavaContracts.Context,
+	KavaContracts.Facts,
+	{
+		outer : KavaContracts.Facts,
+		names : List(Str),
+	} -> KavaContracts.Facts
 	restored = |context, facts, { outer, names }| {
 		var $facts = facts
 		for name in names {
@@ -495,7 +551,12 @@ KavaContracts :: [].{
 
 	## The facts at a loop's head: what its body writes forgotten, but the
 	## bound a counting variable keeps.
-	havocked : KavaContracts.Context, KavaContracts.Facts, Dict(Str, KavaContracts.Write) -> KavaContracts.Facts
+	havocked : KavaContracts.Context,
+	KavaContracts.Facts,
+	Dict(
+		Str,
+		KavaContracts.Write,
+	) -> KavaContracts.Facts
 	havocked = |context, facts, writes| {
 		var $facts = facts
 		for (name, write) in writes.to_list() {
@@ -503,12 +564,24 @@ KavaContracts :: [].{
 			floor = (context.typed.get(name) ?? KavaContracts.whole64).lo
 			$facts = match (write, $facts.ranges.get(name)) {
 				(Up, Ok(range)) => {
-					kept = KavaContracts.differences_kept($facts.differences, |difference| difference.left != name)
-					{ ranges: $facts.ranges.insert(name, { lo: range.lo, hi: ceiling }), differences: kept }
+					kept = KavaContracts.differences_kept(
+						$facts.differences,
+						|difference| difference.left != name,
+					)
+					{
+						ranges: $facts.ranges.insert(name, { lo: range.lo, hi: ceiling }),
+						differences: kept,
+					}
 				}
 				(Down, Ok(range)) => {
-					kept = KavaContracts.differences_kept($facts.differences, |difference| difference.right != name)
-					{ ranges: $facts.ranges.insert(name, { lo: floor, hi: range.hi }), differences: kept }
+					kept = KavaContracts.differences_kept(
+						$facts.differences,
+						|difference| difference.right != name,
+					)
+					{
+						ranges: $facts.ranges.insert(name, { lo: floor, hi: range.hi }),
+						differences: kept,
+					}
 				}
 				_ => KavaContracts.forgotten(context, $facts, name)
 			}
@@ -516,7 +589,11 @@ KavaContracts :: [].{
 		$facts
 	}
 
-	differences_kept : Dict(Str, KavaContracts.Difference), (KavaContracts.Difference -> Bool) -> Dict(Str, KavaContracts.Difference)
+	differences_kept : Dict(
+		Str,
+		KavaContracts.Difference,
+	),
+	(KavaContracts.Difference -> Bool) -> Dict(Str, KavaContracts.Difference)
 	differences_kept = |differences, keep| {
 		var $kept = differences
 		for (key, difference) in differences.to_list() {
@@ -538,14 +615,20 @@ KavaContracts :: [].{
 		var $best = direct(left, right)
 		match (KavaContracts.range_in(facts, left), KavaContracts.range_in(facts, right)) {
 			(Ok(l), Ok(r)) => {
-				$best = KavaContracts.smaller($best, KavaContracts.plus_high(l.hi, KavaContracts.negated(r.lo)))
+				$best = KavaContracts.smaller(
+					$best,
+					KavaContracts.plus_high(l.hi, KavaContracts.negated(r.lo)),
+				)
 			}
 			_ => {}
 		}
 		for (_, difference) in facts.differences.to_list() {
 			if difference.left == left and difference.right != right {
 				onward = direct(difference.right, right)
-				$best = KavaContracts.smaller($best, KavaContracts.plus_high(difference.bound, onward))
+				$best = KavaContracts.smaller(
+					$best,
+					KavaContracts.plus_high(difference.bound, onward),
+				)
 			}
 		}
 		$best
@@ -568,18 +651,38 @@ KavaContracts :: [].{
 			}
 		}
 		Name(name, _, _) => KavaContracts.name_value(context, facts, subst, name)
-		Member(Name(name, _, _), "length", _) => {
+		Member(
+			Name(name, _, _),
+			"length",
+			_,
+		) => {
 			key = "${name}.length"
 			if context.volatile.contains(key) or context.volatile.contains(name) {
-				Whole({ lo: 0, hi: KavaContracts.lengths.hi, base: NoBase })
+				Whole({
+					lo: 0,
+					hi: KavaContracts.lengths.hi,
+					base: NoBase,
+				})
 			} else {
 				range = KavaContracts.range_in(facts, key) ?? KavaContracts.lengths
-				Whole({ lo: range.lo, hi: range.hi, base: Var(key, 0) })
+				Whole({
+					lo: range.lo,
+					hi: range.hi,
+					base: Var(key, 0),
+				})
 			}
 		}
-		Member(_, "length", _) => Whole({ lo: 0, hi: KavaContracts.lengths.hi, base: NoBase })
+		Member(_, "length", _) => Whole({
+			lo: 0,
+			hi: KavaContracts.lengths.hi,
+			base: NoBase,
+		})
 		Unary(Negate, inner, _) => match KavaContracts.value_of(context, facts, subst, inner) {
-			Whole(v) => Whole({ lo: KavaContracts.negated(v.hi), hi: KavaContracts.negated(v.lo), base: NoBase })
+			Whole(v) => Whole({
+				lo: KavaContracts.negated(v.hi),
+				hi: KavaContracts.negated(v.lo),
+				base: NoBase,
+			})
 			Outside(why) => Outside(why)
 		}
 		Unary(Plus, inner, _) => KavaContracts.value_of(context, facts, subst, inner)
@@ -589,41 +692,102 @@ KavaContracts :: [].{
 			KavaContracts.arithmetic(operator, one, other, expression)
 		}
 		Conditional(test, yes, no) => {
-			one = KavaContracts.value_of(context, KavaContracts.assumed(context, facts, subst, test), subst, yes)
-			other = KavaContracts.value_of(context, KavaContracts.assumed_not(context, facts, subst, test), subst, no)
+			one = KavaContracts.value_of(
+				context,
+				KavaContracts.assumed(context, facts, subst, test),
+				subst,
+				yes,
+			)
+			other = KavaContracts.value_of(
+				context,
+				KavaContracts.assumed_not(context, facts, subst, test),
+				subst,
+				no,
+			)
 			match (one, other) {
 				(Whole(a), Whole(b)) => {
-					base = if a.base == b.base { a.base } else { NoBase }
-					Whole({ lo: KavaContracts.smaller(a.lo, b.lo), hi: KavaContracts.larger(a.hi, b.hi), base })
+					base = if a.base == b.base {
+						a.base
+					} else {
+						NoBase
+					}
+					Whole({
+						lo: KavaContracts.smaller(a.lo, b.lo),
+						hi: KavaContracts.larger(a.hi, b.hi),
+						base,
+					})
 				}
 				(Outside(why), _) => Outside(why)
 				(_, Outside(why)) => Outside(why)
 			}
 		}
-		Call(Name("old", _, _), [Single(Name(name, _, _))], _) => {
+		Call(
+			Name("old", _, _),
+			[Single(Name(name, _, _))],
+			_,
+		) => {
 			KavaContracts.name_value(context, facts, subst, "old ${name}")
 		}
-		Call(Name(conversion, _, _), [Single(inner)], _) if conversion == "toI32" or conversion == "toI64" => {
-			bounds = if conversion == "toI32" { KavaContracts.whole32 } else { KavaContracts.whole64 }
+		Call(
+			Name(conversion, _, _),
+			[Single(inner)],
+			_,
+		) if conversion == "toI32" or conversion == "toI64" => {
+			bounds = if conversion == "toI32" {
+				KavaContracts.whole32
+			} else {
+				KavaContracts.whole64
+			}
 			match KavaContracts.value_of(context, facts, subst, inner) {
-				Whole(v) => Whole({ lo: KavaContracts.larger(v.lo, bounds.lo), hi: KavaContracts.smaller(v.hi, bounds.hi), base: v.base })
-				Outside(_) => Whole({ lo: bounds.lo, hi: bounds.hi, base: NoBase })
+				Whole(v) => Whole({
+					lo: KavaContracts.larger(v.lo, bounds.lo),
+					hi: KavaContracts.smaller(v.hi, bounds.hi),
+					base: v.base,
+				})
+				Outside(_) => Whole({
+					lo: bounds.lo,
+					hi: bounds.hi,
+					base: NoBase,
+				})
 			}
 		}
-		Call(Member(Name("Math", _, _), which, _), [Single(a), Single(b)], _) if which == "min" or which == "max" => {
-			match (KavaContracts.value_of(context, facts, subst, a), KavaContracts.value_of(context, facts, subst, b)) {
+		Call(
+			Member(
+				Name("Math", _, _),
+				which,
+				_,
+			),
+			[Single(a), Single(b)],
+			_,
+		) if which == "min" or which == "max" => {
+			match (
+				KavaContracts.value_of(context, facts, subst, a),
+				KavaContracts.value_of(context, facts, subst, b),
+			) {
 				(Whole(x), Whole(y)) => {
 					if which == "min" {
-						Whole({ lo: KavaContracts.smaller(x.lo, y.lo), hi: KavaContracts.smaller(x.hi, y.hi), base: NoBase })
+						Whole({
+							lo: KavaContracts.smaller(x.lo, y.lo),
+							hi: KavaContracts.smaller(x.hi, y.hi),
+							base: NoBase,
+						})
 					} else {
-						Whole({ lo: KavaContracts.larger(x.lo, y.lo), hi: KavaContracts.larger(x.hi, y.hi), base: NoBase })
+						Whole({
+							lo: KavaContracts.larger(x.lo, y.lo),
+							hi: KavaContracts.larger(x.hi, y.hi),
+							base: NoBase,
+						})
 					}
 				}
 				(Outside(why), _) => Outside(why)
 				(_, Outside(why)) => Outside(why)
 			}
 		}
-		Call(Name(callee, _, _), arguments, _) => KavaContracts.call_value(context, facts, subst, { callee, arguments })
+		Call(
+			Name(callee, _, _),
+			arguments,
+			_,
+		) => KavaContracts.call_value(context, facts, subst, { callee, arguments })
 		_ => Outside("`${KavaContracts.spoken(expression)}` is outside what kava proves (integers through `+ - *`, comparisons, `Math.min` and `Math.max`)")
 	}
 
@@ -638,7 +802,11 @@ KavaContracts :: [].{
 					Outside("`${name}` is written by another function, so nothing here bounds it")
 				} else {
 					match facts.ranges.get(name) {
-						Ok(range) => Whole({ lo: range.lo, hi: range.hi, base: Var(name, 0) })
+						Ok(range) => Whole({
+							lo: range.lo,
+							hi: range.hi,
+							base: Var(name, 0),
+						})
 						Err(KeyNotFound) => {
 							shown = match name.split_first(" ") {
 								Ok({ before: "old", after }) => "old(${after})"
@@ -654,33 +822,73 @@ KavaContracts :: [].{
 
 	## A call's value: its callee's result type's range, narrowed by its
 	## `ensures`, the call's arguments in place of the parameters.
-	call_value : KavaContracts.Context, KavaContracts.Facts, KavaContracts.Subst, { callee : Str, arguments : List(Ast.Element) } -> KavaContracts.Value
+	call_value : KavaContracts.Context,
+	KavaContracts.Facts,
+	KavaContracts.Subst,
+	{
+		callee : Str,
+		arguments : List(Ast.Element),
+	} -> KavaContracts.Value
 	call_value = |context, facts, subst, { callee, arguments }| {
 		match context.results.get(callee) {
 			Err(KeyNotFound) => Outside("`${callee}(...)` has no integer result type")
 			Ok(range) => match context.contracts.get(callee) {
-				Err(KeyNotFound) => Whole({ lo: range.lo, hi: range.hi, base: NoBase })
+				Err(KeyNotFound) => Whole({
+					lo: range.lo,
+					hi: range.hi,
+					base: NoBase,
+				})
 				Ok(contract) => {
-					given = KavaContracts.arguments_given(context, facts, subst, { contract, arguments })
+					given = KavaContracts.arguments_given(
+						context,
+						facts,
+						subst,
+						{ contract, arguments },
+					)
 					returned = "$result"
 					scratch = KavaContracts.with_range(facts, returned, range)
-					values = given.insert("result", Whole({ lo: range.lo, hi: range.hi, base: Var(returned, 0) }))
-					with_olds = contract.parameters.fold(values, |held, parameter| match given.get(parameter) {
-						Ok(value) => held.insert("old ${parameter}", value)
-						Err(KeyNotFound) => held
-					})
+					values = given.insert(
+						"result",
+						Whole({
+							lo: range.lo,
+							hi: range.hi,
+							base: Var(returned, 0),
+						}),
+					)
+					with_olds = contract.parameters.fold(
+						values,
+						|held, parameter| match given.get(parameter) {
+							Ok(value) => held.insert("old ${parameter}", value)
+							Err(KeyNotFound) => held
+						},
+					)
 					var $scratch = scratch
 					for clause in contract.ensured {
-						$scratch = KavaContracts.assumed(context, $scratch, { values: with_olds, closed: True }, clause.expression)
+						$scratch = KavaContracts.assumed(
+							context,
+							$scratch,
+							{ values: with_olds, closed: True },
+							clause.expression,
+						)
 					}
 					narrowed = KavaContracts.range_in($scratch, returned) ?? range
-					Whole({ lo: narrowed.lo, hi: narrowed.hi, base: NoBase })
+					Whole({
+						lo: narrowed.lo,
+						hi: narrowed.hi,
+						base: NoBase,
+					})
 				}
 			}
 		}
 	}
 
-	arguments_given : KavaContracts.Context, KavaContracts.Facts, KavaContracts.Subst, { contract : KavaContracts.Contract, arguments : List(Ast.Element) } -> Dict(Str, KavaContracts.Value)
+	arguments_given : KavaContracts.Context,
+	KavaContracts.Facts,
+	KavaContracts.Subst,
+	{
+		contract : KavaContracts.Contract,
+		arguments : List(Ast.Element),
+	} -> Dict(Str, KavaContracts.Value)
 	arguments_given = |context, facts, subst, { contract, arguments }| {
 		var $values = Dict.empty()
 		var $index = 0
@@ -709,11 +917,18 @@ KavaContracts :: [].{
 						(_, Var(y, c)) if is_constant(a) => Var(y, KavaContracts.plus_high(c, a.lo))
 						_ => NoBase
 					}
-					Whole({ lo: KavaContracts.plus_low(a.lo, b.lo), hi: KavaContracts.plus_high(a.hi, b.hi), base })
+					Whole({
+						lo: KavaContracts.plus_low(a.lo, b.lo),
+						hi: KavaContracts.plus_high(a.hi, b.hi),
+						base,
+					})
 				}
 				Subtract => {
 					base = match a.base {
-						Var(x, c) if is_constant(b) => Var(x, KavaContracts.plus_high(c, KavaContracts.negated(b.lo)))
+						Var(x, c) if is_constant(b) => Var(
+							x,
+							KavaContracts.plus_high(c, KavaContracts.negated(b.lo)),
+						)
 						_ => NoBase
 					}
 					Whole({
@@ -731,14 +946,26 @@ KavaContracts :: [].{
 					]
 					low = corners.fold(KavaContracts.most, KavaContracts.smaller)
 					high = corners.fold(KavaContracts.least, KavaContracts.larger)
-					Whole({ lo: low, hi: high, base: NoBase })
+					Whole({
+						lo: low,
+						hi: high,
+						base: NoBase,
+					})
 				}
 				Remainder if is_constant(b) and b.lo > 0 => {
 					top = b.lo - 1
 					if a.lo >= 0 {
-						Whole({ lo: 0, hi: KavaContracts.smaller(top, a.hi), base: NoBase })
+						Whole({
+							lo: 0,
+							hi: KavaContracts.smaller(top, a.hi),
+							base: NoBase,
+						})
 					} else {
-						Whole({ lo: -top, hi: top, base: NoBase })
+						Whole({
+							lo: -top,
+							hi: top,
+							base: NoBase,
+						})
 					}
 				}
 				_ => Outside("`${KavaContracts.spoken(expression)}` is outside what kava proves (integers through `+ - *`, comparisons, `Math.min` and `Math.max`)")
@@ -767,15 +994,27 @@ KavaContracts :: [].{
 	# ---- conditions ------------------------------------------------------------
 
 	## The facts once `left - right <= bound` is known.
-	bounded : KavaContracts.Facts, { left : KavaContracts.Value, right : KavaContracts.Value, bound : I64 } -> KavaContracts.Facts
+	bounded : KavaContracts.Facts,
+	{
+		left : KavaContracts.Value,
+		right : KavaContracts.Value,
+		bound : I64,
+	} -> KavaContracts.Facts
 	bounded = |facts, { left, right, bound }| match (left, right) {
 		(Whole(a), Whole(b)) => {
 			var $facts = facts
 			match a.base {
 				Var(x, c) => match KavaContracts.range_in($facts, x) {
 					Ok(range) => {
-						high = KavaContracts.plus_high(KavaContracts.plus_high(b.hi, bound), KavaContracts.negated(c))
-						$facts = KavaContracts.with_range($facts, x, { ..range, hi: KavaContracts.smaller(range.hi, high) })
+						high = KavaContracts.plus_high(
+							KavaContracts.plus_high(b.hi, bound),
+							KavaContracts.negated(c),
+						)
+						$facts = KavaContracts.with_range(
+							$facts,
+							x,
+							{ ..range, hi: KavaContracts.smaller(range.hi, high) },
+						)
 					}
 					Err(Unknown) => {}
 				}
@@ -784,8 +1023,15 @@ KavaContracts :: [].{
 			match b.base {
 				Var(y, c) => match KavaContracts.range_in($facts, y) {
 					Ok(range) => {
-						low = KavaContracts.plus_low(KavaContracts.plus_low(a.lo, KavaContracts.negated(bound)), KavaContracts.negated(c))
-						$facts = KavaContracts.with_range($facts, y, { ..range, lo: KavaContracts.larger(range.lo, low) })
+						low = KavaContracts.plus_low(
+							KavaContracts.plus_low(a.lo, KavaContracts.negated(bound)),
+							KavaContracts.negated(c),
+						)
+						$facts = KavaContracts.with_range(
+							$facts,
+							y,
+							{ ..range, lo: KavaContracts.larger(range.lo, low) },
+						)
 					}
 					Err(Unknown) => {}
 				}
@@ -793,8 +1039,18 @@ KavaContracts :: [].{
 			}
 			match (a.base, b.base) {
 				(Var(x, c1), Var(y, c2)) => {
-					between = KavaContracts.plus_high(KavaContracts.plus_high(bound, KavaContracts.negated(c1)), c2)
-					$facts = KavaContracts.with_difference($facts, { left: x, right: y, bound: between })
+					between = KavaContracts.plus_high(
+						KavaContracts.plus_high(bound, KavaContracts.negated(c1)),
+						c2,
+					)
+					$facts = KavaContracts.with_difference(
+						$facts,
+						{
+							left: x,
+							right: y,
+							bound: between,
+						},
+					)
 				}
 				_ => {}
 			}
@@ -804,15 +1060,41 @@ KavaContracts :: [].{
 	}
 
 	## The facts once a comparison holds.
-	compared : KavaContracts.Facts, { operator : Ast.BinaryOperator, left : KavaContracts.Value, right : KavaContracts.Value } -> KavaContracts.Facts
+	compared : KavaContracts.Facts,
+	{
+		operator : Ast.BinaryOperator,
+		left : KavaContracts.Value,
+		right : KavaContracts.Value,
+	} -> KavaContracts.Facts
 	compared = |facts, { operator, left, right }| match operator {
 		Less => KavaContracts.bounded(facts, { left, right, bound: -1 })
 		LessOrEqual => KavaContracts.bounded(facts, { left, right, bound: 0 })
-		Greater => KavaContracts.bounded(facts, { left: right, right: left, bound: -1 })
-		GreaterOrEqual => KavaContracts.bounded(facts, { left: right, right: left, bound: 0 })
+		Greater => KavaContracts.bounded(
+			facts,
+			{
+				left: right,
+				right: left,
+				bound: -1,
+			},
+		)
+		GreaterOrEqual => KavaContracts.bounded(
+			facts,
+			{
+				left: right,
+				right: left,
+				bound: 0,
+			},
+		)
 		StrictEqual => {
 			once = KavaContracts.bounded(facts, { left, right, bound: 0 })
-			KavaContracts.bounded(once, { left: right, right: left, bound: 0 })
+			KavaContracts.bounded(
+				once,
+				{
+					left: right,
+					right: left,
+					bound: 0,
+				},
+			)
 		}
 		_ => facts
 	}
@@ -838,7 +1120,12 @@ KavaContracts :: [].{
 		Logical(Or, one, other) => {
 			KavaContracts.joined(
 				KavaContracts.assumed(context, facts, subst, one),
-				KavaContracts.assumed(context, KavaContracts.assumed_not(context, facts, subst, one), subst, other),
+				KavaContracts.assumed(
+					context,
+					KavaContracts.assumed_not(context, facts, subst, one),
+					subst,
+					other,
+				),
 			)
 		}
 		Unary(Not, inner, _) => KavaContracts.assumed_not(context, facts, subst, inner)
@@ -861,7 +1148,12 @@ KavaContracts :: [].{
 		Logical(And, one, other) => {
 			KavaContracts.joined(
 				KavaContracts.assumed_not(context, facts, subst, one),
-				KavaContracts.assumed_not(context, KavaContracts.assumed(context, facts, subst, one), subst, other),
+				KavaContracts.assumed_not(
+					context,
+					KavaContracts.assumed(context, facts, subst, one),
+					subst,
+					other,
+				),
 			)
 		}
 		Logical(Or, one, other) => {
@@ -883,7 +1175,17 @@ KavaContracts :: [].{
 	}
 
 	## The least known bound on `left - right`'s value.
-	upper_difference : KavaContracts.Facts, { lo : I64, hi : I64, base : [Var(Str, I64), NoBase] }, { lo : I64, hi : I64, base : [Var(Str, I64), NoBase] } -> I64
+	upper_difference : KavaContracts.Facts,
+	{
+		lo : I64,
+		hi : I64,
+		base : [Var(Str, I64), NoBase],
+	},
+	{
+		lo : I64,
+		hi : I64,
+		base : [Var(Str, I64), NoBase],
+	} -> I64
 	upper_difference = |facts, a, b| {
 		by_ranges = KavaContracts.plus_high(a.hi, KavaContracts.negated(b.lo))
 		by_relation = match (a.base, b.base) {
@@ -891,7 +1193,10 @@ KavaContracts :: [].{
 				if x == y {
 					c1 - c2
 				} else {
-					KavaContracts.plus_high(KavaContracts.plus_high(KavaContracts.difference_bound(facts, x, y), c1), KavaContracts.negated(c2))
+					KavaContracts.plus_high(
+						KavaContracts.plus_high(KavaContracts.difference_bound(facts, x, y), c1),
+						KavaContracts.negated(c2),
+					)
 				}
 			}
 			_ => KavaContracts.most
@@ -900,16 +1205,32 @@ KavaContracts :: [].{
 	}
 
 	## Nothing when `condition` holds wherever the facts do, or why not.
-	proved : KavaContracts.Context, KavaContracts.Facts, KavaContracts.Subst, Ast.Expression -> Try({}, Str)
+	proved : KavaContracts.Context,
+	KavaContracts.Facts,
+	KavaContracts.Subst,
+	Ast.Expression -> Try(
+		{},
+		Str,
+	)
 	proved = |context, facts, subst, condition| match condition {
 		Boolean(True) => Ok({})
 		Logical(And, one, other) => {
 			KavaContracts.proved(context, facts, subst, one)?
-			KavaContracts.proved(context, KavaContracts.assumed(context, facts, subst, one), subst, other)
+			KavaContracts.proved(
+				context,
+				KavaContracts.assumed(context, facts, subst, one),
+				subst,
+				other,
+			)
 		}
 		Logical(Or, one, other) => match KavaContracts.proved(context, facts, subst, one) {
 			Ok({}) => Ok({})
-			Err(_) => KavaContracts.proved(context, KavaContracts.assumed_not(context, facts, subst, one), subst, other)
+			Err(_) => KavaContracts.proved(
+				context,
+				KavaContracts.assumed_not(context, facts, subst, one),
+				subst,
+				other,
+			)
 		}
 		Binary(operator, left, right, _) => {
 			one = KavaContracts.value_of(context, facts, subst, left)
@@ -942,8 +1263,16 @@ KavaContracts :: [].{
 	why_unproved : {
 		left : Ast.Expression,
 		right : Ast.Expression,
-		a : { lo : I64, hi : I64, base : [Var(Str, I64), NoBase] },
-		b : { lo : I64, hi : I64, base : [Var(Str, I64), NoBase] },
+		a : {
+			lo : I64,
+			hi : I64,
+			base : [Var(Str, I64), NoBase],
+		},
+		b : {
+			lo : I64,
+			hi : I64,
+			base : [Var(Str, I64), NoBase],
+		},
 	} -> Str
 	why_unproved = |{ left, right, a, b }| {
 		one = "`${KavaContracts.spoken(left)}` is known only as ${KavaContracts.described({ lo: a.lo, hi: a.hi })}"
@@ -960,7 +1289,12 @@ KavaContracts :: [].{
 	# ---- gathering -------------------------------------------------------------
 
 	gathered_none : KavaContracts.Gathered
-	gathered_none = { writes: Dict.empty(), declared: Set.empty(), breaks: False, functions: [] }
+	gathered_none = {
+		writes: Dict.empty(),
+		declared: Set.empty(),
+		breaks: False,
+		functions: [],
+	}
 
 	with_write : KavaContracts.Gathered, Str, KavaContracts.Write -> KavaContracts.Gathered
 	with_write = |gathered, name, write| {
@@ -974,7 +1308,11 @@ KavaContracts :: [].{
 
 	target_written : KavaContracts.Gathered, Ast.Target, KavaContracts.Write -> KavaContracts.Gathered
 	target_written = |gathered, target, write| match target {
-		ToName(name, _, _) => KavaContracts.with_write(KavaContracts.with_write(gathered, name, write), "${name}.length", Any)
+		ToName(name, _, _) => KavaContracts.with_write(
+			KavaContracts.with_write(gathered, name, write),
+			"${name}.length",
+			Any,
+		)
 		ToIndex(Name(name, _, _), _) => KavaContracts.with_write(gathered, "${name}.length", Any)
 		ToMember(Name(name, _, _), _) => KavaContracts.with_write(gathered, "${name}.length", Any)
 		_ => gathered
@@ -983,20 +1321,29 @@ KavaContracts :: [].{
 	pattern_written : KavaContracts.Gathered, Ast.Pattern -> KavaContracts.Gathered
 	pattern_written = |gathered, pattern| match pattern {
 		Leaf(target) => KavaContracts.target_written(gathered, target, Any)
-		ArrayPattern(items, _) => items.fold(gathered, |held, item| match item {
-			Item(inner, _) => KavaContracts.pattern_written(held, inner)
-			Hole => held
-		})
-		ObjectPattern(properties, _) => properties.fold(gathered, |held, property| KavaContracts.pattern_written(held, property.pattern))
+		ArrayPattern(items, _) => items.fold(
+			gathered,
+			|held, item| match item {
+				Item(inner, _) => KavaContracts.pattern_written(held, inner)
+				Hole => held
+			},
+		)
+		ObjectPattern(properties, _) => properties.fold(
+			gathered,
+			|held, property| KavaContracts.pattern_written(held, property.pattern),
+		)
 	}
 
 	## A name handed to a call: the call may change its length.
 	handed : KavaContracts.Gathered, List(Ast.Element) -> KavaContracts.Gathered
-	handed = |gathered, elements| elements.fold(gathered, |held, element| match element {
-		Single(Name(name, _, _)) => KavaContracts.with_write(held, "${name}.length", Any)
-		Spread(Name(name, _, _), _) => KavaContracts.with_write(held, "${name}.length", Any)
-		_ => held
-	})
+	handed = |gathered, elements| elements.fold(
+		gathered,
+		|held, element| match element {
+			Single(Name(name, _, _)) => KavaContracts.with_write(held, "${name}.length", Any)
+			Spread(Name(name, _, _), _) => KavaContracts.with_write(held, "${name}.length", Any)
+			_ => held
+		},
+	)
 
 	target_parts : Ast.Target -> List(Ast.Expression)
 	target_parts = |target| match target {
@@ -1006,20 +1353,24 @@ KavaContracts :: [].{
 	}
 
 	elements_parts : List(Ast.Element) -> List(Ast.Expression)
-	elements_parts = |elements| elements.map(|element| match element {
-		Single(inner) => inner
-		Spread(inner, _) => inner
-	})
+	elements_parts = |elements| elements.map(
+		|element| match element {
+			Single(inner) => inner
+			Spread(inner, _) => inner
+		},
+	)
 
 	## An expression's own parts, not entering a function written in it.
 	expression_parts : Ast.Expression -> List(Ast.Expression)
 	expression_parts = |expression| match expression {
 		Template(_, inner) => inner
 		ArrayLit(elements) => KavaContracts.elements_parts(elements)
-		ObjectLit(parts) => parts.map(|part| match part {
-			Field(property) => property.value
-			Spread(inner, _) => inner
-		})
+		ObjectLit(parts) => parts.map(
+			|part| match part {
+				Field(property) => property.value
+				Spread(inner, _) => inner
+			},
+		)
 		Unary(_, inner, _) => [inner]
 		Binary(_, left, right, _) => [left, right]
 		Logical(_, left, right) => [left, right]
@@ -1031,7 +1382,11 @@ KavaContracts :: [].{
 		Call(callee, arguments, _) => [callee].concat(KavaContracts.elements_parts(arguments))
 		OptionalMember(inner, _, _) => [inner]
 		OptionalIndex(inner, index, _) => [inner, index]
-		OptionalCall(callee, arguments, _) => [callee].concat(KavaContracts.elements_parts(arguments))
+		OptionalCall(
+			callee,
+			arguments,
+			_,
+		) => [callee].concat(KavaContracts.elements_parts(arguments))
 		Chain(inner) => [inner]
 		Destructure(_, value, _) => [value]
 		New(callee, arguments, _) => [callee].concat(KavaContracts.elements_parts(arguments))
@@ -1054,13 +1409,30 @@ KavaContracts :: [].{
 			Update(target, Increment, _, _) => KavaContracts.target_written(gathered, target, Up)
 			Update(target, Decrement, _, _) => KavaContracts.target_written(gathered, target, Down)
 			Destructure(pattern, _, _) => KavaContracts.pattern_written(gathered, pattern)
-			Call(Member(Name(name, _, _), _, _), arguments, _) => {
-				KavaContracts.handed(KavaContracts.with_write(gathered, "${name}.length", Any), arguments)
+			Call(
+				Member(
+					Name(name, _, _),
+					_,
+					_,
+				),
+				arguments,
+				_,
+			) => {
+				KavaContracts.handed(
+					KavaContracts.with_write(gathered, "${name}.length", Any),
+					arguments,
+				)
 			}
 			Call(_, arguments, _) => KavaContracts.handed(gathered, arguments)
 			New(_, arguments, _) => KavaContracts.handed(gathered, arguments)
 			Function(definition) => {
-				{ ..gathered, functions: gathered.functions.append({ definition: Box.unbox(definition), declared: False }) }
+				{
+					..gathered,
+					functions: gathered.functions.append({
+						definition: Box.unbox(definition),
+						declared: False,
+					}),
+				}
 			}
 			_ => gathered
 		}
@@ -1068,10 +1440,16 @@ KavaContracts :: [].{
 	}
 
 	gather_statements : KavaContracts.Gathered, List(Ast.Statement) -> KavaContracts.Gathered
-	gather_statements = |gathered, statements| statements.fold(gathered, KavaContracts.gather_statement)
+	gather_statements = |gathered, statements| statements.fold(
+		gathered,
+		KavaContracts.gather_statement,
+	)
 
 	declaring : KavaContracts.Gathered, List(Str) -> KavaContracts.Gathered
-	declaring = |gathered, names| { ..gathered, declared: gathered.declared.union(Set.from_list(names)) }
+	declaring = |gathered, names| {
+		..gathered,
+		declared: gathered.declared.union(Set.from_list(names)),
+	}
 
 	scoped_names : Ast.Scoping -> List(Str)
 	scoped_names = |scoping| match scoping {
@@ -1101,9 +1479,15 @@ KavaContracts :: [].{
 			tested = KavaContracts.gather_expression(gathered, test)
 			KavaContracts.gather_statement(KavaContracts.gather_statement(tested, yes), no)
 		}
-		While(loop) => KavaContracts.gather_statement(KavaContracts.gather_expression(gathered, loop.test), loop.body)
+		While(loop) => KavaContracts.gather_statement(
+			KavaContracts.gather_expression(gathered, loop.test),
+			loop.body,
+		)
 		For(loop) => {
-			named = KavaContracts.gather_statement(KavaContracts.declaring(gathered, loop.names), loop.init)
+			named = KavaContracts.gather_statement(
+				KavaContracts.declaring(gathered, loop.names),
+				loop.init,
+			)
 			tested = match loop.test {
 				Tested(test) => KavaContracts.gather_expression(named, test)
 				Always => named
@@ -1116,17 +1500,26 @@ KavaContracts :: [].{
 		}
 		ForOf(loop) => {
 			named = KavaContracts.declaring(gathered, loop.names)
-			KavaContracts.gather_statement(KavaContracts.gather_expression(named, loop.iterable), loop.body)
+			KavaContracts.gather_statement(
+				KavaContracts.gather_expression(named, loop.iterable),
+				loop.body,
+			)
 		}
 		BlockStatement(block) => {
-			KavaContracts.gather_statements(KavaContracts.declaring(gathered, KavaContracts.scoped_names(block.scoping)), block.statements)
+			KavaContracts.gather_statements(
+				KavaContracts.declaring(gathered, KavaContracts.scoped_names(block.scoping)),
+				block.statements,
+			)
 		}
 		Return(value) => KavaContracts.gather_expression(gathered, value)
 		Throw(value, _) => KavaContracts.gather_expression(gathered, value)
 		Try(attempt) => {
 			tried = KavaContracts.gather_statements(gathered, attempt.block.statements)
 			caught = match attempt.handler {
-				Caught(clause) => KavaContracts.gather_statements(KavaContracts.declaring(tried, clause.names), clause.body.statements)
+				Caught(clause) => KavaContracts.gather_statements(
+					KavaContracts.declaring(tried, clause.names),
+					clause.body.statements,
+				)
 				Uncaught => tried
 			}
 			match attempt.finalizer {
@@ -1135,7 +1528,10 @@ KavaContracts :: [].{
 			}
 		}
 		Switch(switch) => {
-			tested = KavaContracts.gather_expression(KavaContracts.declaring(gathered, KavaContracts.scoped_names(switch.scoping)), switch.discriminant)
+			tested = KavaContracts.gather_expression(
+				KavaContracts.declaring(gathered, KavaContracts.scoped_names(switch.scoping)),
+				switch.discriminant,
+			)
 			switch.cases.fold(
 				tested,
 				|held, case| {
@@ -1195,14 +1591,33 @@ KavaContracts :: [].{
 						Ok(range) => {
 							old = "old ${parameter}"
 							$facts = KavaContracts.with_range($facts, old, range)
-							$facts = KavaContracts.with_difference($facts, { left: old, right: parameter, bound: 0 })
-							$facts = KavaContracts.with_difference($facts, { left: parameter, right: old, bound: 0 })
+							$facts = KavaContracts.with_difference(
+								$facts,
+								{
+									left: old,
+									right: parameter,
+									bound: 0,
+								},
+							)
+							$facts = KavaContracts.with_difference(
+								$facts,
+								{
+									left: parameter,
+									right: old,
+									bound: 0,
+								},
+							)
 						}
 						Err(KeyNotFound) => {}
 					}
 				}
 				for clause in found.required {
-					$facts = KavaContracts.assumed(inner, $facts, KavaContracts.open_subst, clause.expression)
+					$facts = KavaContracts.assumed(
+						inner,
+						$facts,
+						KavaContracts.open_subst,
+						clause.expression,
+					)
 				}
 			}
 			Err(KeyNotFound) => {}
@@ -1221,7 +1636,12 @@ KavaContracts :: [].{
 		}
 	}
 
-	walk_statements : KavaContracts.Context, KavaContracts.Flow, List(Ast.Statement) -> Try(KavaContracts.Flow, Lexer.Fault)
+	walk_statements : KavaContracts.Context,
+	KavaContracts.Flow,
+	List(Ast.Statement) -> Try(
+		KavaContracts.Flow,
+		Lexer.Fault,
+	)
 	walk_statements = |context, flow, statements| {
 		var $flow = flow
 		for statement in statements {
@@ -1231,7 +1651,10 @@ KavaContracts :: [].{
 				}
 				Ends => match statement {
 					# A declaration after a `return` is still hoisted.
-					FunctionDeclaration(definition, _) => KavaContracts.function_proved(context, Box.unbox(definition))?
+					FunctionDeclaration(definition, _) => KavaContracts.function_proved(
+						context,
+						Box.unbox(definition),
+					)?
 					_ => {}
 				}
 			}
@@ -1241,17 +1664,36 @@ KavaContracts :: [].{
 
 	## The calls in an expression proved, from the facts with what it writes
 	## forgotten (a write in it may come before a call).
-	expression_checked : KavaContracts.Context, KavaContracts.Facts, Ast.Expression -> Try({}, Lexer.Fault)
+	expression_checked : KavaContracts.Context,
+	KavaContracts.Facts,
+	Ast.Expression -> Try(
+		{},
+		Lexer.Fault,
+	)
 	expression_checked = |context, facts, expression| {
 		checked = match expression {
-			Assign(ToName(_, _, _), _, value, _) => value
+			Assign(
+				ToName(_, _, _),
+				_,
+				value,
+				_,
+			) => value
 			_ => expression
 		}
 		writes = KavaContracts.gather_expression(KavaContracts.gathered_none, checked).writes.keys()
-		KavaContracts.calls_proved(context, KavaContracts.forgotten_all(context, facts, writes), checked)
+		KavaContracts.calls_proved(
+			context,
+			KavaContracts.forgotten_all(context, facts, writes),
+			checked,
+		)
 	}
 
-	calls_proved : KavaContracts.Context, KavaContracts.Facts, Ast.Expression -> Try({}, Lexer.Fault)
+	calls_proved : KavaContracts.Context,
+	KavaContracts.Facts,
+	Ast.Expression -> Try(
+		{},
+		Lexer.Fault,
+	)
 	calls_proved = |context, facts, expression| match expression {
 		Function(definition) => KavaContracts.function_proved(context, Box.unbox(definition))
 		Name(name, _, at) => match context.contracts.get(name) {
@@ -1263,24 +1705,49 @@ KavaContracts :: [].{
 		}
 		Logical(And, one, other) => {
 			KavaContracts.calls_proved(context, facts, one)?
-			KavaContracts.calls_proved(context, KavaContracts.assumed(context, facts, KavaContracts.open_subst, one), other)
+			KavaContracts.calls_proved(
+				context,
+				KavaContracts.assumed(context, facts, KavaContracts.open_subst, one),
+				other,
+			)
 		}
 		Logical(Or, one, other) => {
 			KavaContracts.calls_proved(context, facts, one)?
-			KavaContracts.calls_proved(context, KavaContracts.assumed_not(context, facts, KavaContracts.open_subst, one), other)
+			KavaContracts.calls_proved(
+				context,
+				KavaContracts.assumed_not(context, facts, KavaContracts.open_subst, one),
+				other,
+			)
 		}
 		Conditional(test, yes, no) => {
 			KavaContracts.calls_proved(context, facts, test)?
-			KavaContracts.calls_proved(context, KavaContracts.assumed(context, facts, KavaContracts.open_subst, test), yes)?
-			KavaContracts.calls_proved(context, KavaContracts.assumed_not(context, facts, KavaContracts.open_subst, test), no)
+			KavaContracts.calls_proved(
+				context,
+				KavaContracts.assumed(context, facts, KavaContracts.open_subst, test),
+				yes,
+			)?
+			KavaContracts.calls_proved(
+				context,
+				KavaContracts.assumed_not(context, facts, KavaContracts.open_subst, test),
+				no,
+			)
 		}
-		Call(Name(callee, _, _), arguments, at) => {
+		Call(
+			Name(callee, _, _),
+			arguments,
+			at,
+		) => {
 			for argument in KavaContracts.elements_parts(arguments) {
 				KavaContracts.calls_proved(context, facts, argument)?
 			}
 			match context.contracts.get(callee) {
 				Ok(contract) => {
-					given = KavaContracts.arguments_given(context, facts, KavaContracts.open_subst, { contract, arguments })
+					given = KavaContracts.arguments_given(
+						context,
+						facts,
+						KavaContracts.open_subst,
+						{ contract, arguments },
+					)
 					subst = { values: given, closed: True }
 					for clause in contract.required {
 						match KavaContracts.proved(context, facts, subst, clause.expression) {
@@ -1291,7 +1758,10 @@ KavaContracts :: [].{
 								} else {
 									"add an `if` before the call, a `requires` to `${context.current}`, or an `ensures` to what the value comes from"
 								}
-								passes = KavaContracts.passed(contract, { arguments, named: KavaContracts.names_in(clause.expression) })
+								passes = KavaContracts.passed(
+									contract,
+									{ arguments, named: KavaContracts.names_in(clause.expression) },
+								)
 								why = "`${callee}`'s `requires ${clause.text}` isn't proved at this call${passes}: ${reason}: ${fix}"
 								return Err(KavaContracts.fault_at(at, why))
 							}
@@ -1314,7 +1784,10 @@ KavaContracts :: [].{
 	names_in : Ast.Expression -> Set(Str)
 	names_in = |expression| match expression {
 		Name(name, _, _) => Set.empty().insert(name)
-		_ => KavaContracts.expression_parts(expression).fold(Set.empty(), |held, part| held.union(KavaContracts.names_in(part)))
+		_ => KavaContracts.expression_parts(expression).fold(
+			Set.empty(),
+			|held, part| held.union(KavaContracts.names_in(part)),
+		)
 	}
 
 	## What a call passes for each parameter whose argument is spelled
@@ -1343,14 +1816,25 @@ KavaContracts :: [].{
 	}
 
 	## The facts once `name` holds `value`.
-	assigned : KavaContracts.Context, KavaContracts.Facts, { name : Str, value : KavaContracts.Value } -> KavaContracts.Facts
+	assigned : KavaContracts.Context,
+	KavaContracts.Facts,
+	{
+		name : Str,
+		value : KavaContracts.Value,
+	} -> KavaContracts.Facts
 	assigned = |context, facts, { name, value }| {
 		length_forgotten = KavaContracts.forgotten(context, facts, "${name}.length")
 		if context.volatile.contains(name) {
 			return KavaContracts.forgotten(context, length_forgotten, name)
 		}
 		match value {
-			Whole({ lo: _, hi: _, base: Var(same, c) }) if same == name => KavaContracts.shifted(length_forgotten, name, c)
+			Whole(
+				{
+					lo: _,
+					hi: _,
+					base: Var(same, c),
+				},
+			) if same == name => KavaContracts.shifted(length_forgotten, name, c)
 			Whole(v) => {
 				cleared = KavaContracts.forgotten(context, length_forgotten, name)
 				typed = context.typed.get(name) ?? KavaContracts.whole64
@@ -1361,8 +1845,22 @@ KavaContracts :: [].{
 				ranged = KavaContracts.with_range(cleared, name, range)
 				match v.base {
 					Var(other, c) => {
-						once = KavaContracts.with_difference(ranged, { left: name, right: other, bound: c })
-						KavaContracts.with_difference(once, { left: other, right: name, bound: KavaContracts.negated(c) })
+						once = KavaContracts.with_difference(
+							ranged,
+							{
+								left: name,
+								right: other,
+								bound: c,
+							},
+						)
+						KavaContracts.with_difference(
+							once,
+							{
+								left: other,
+								right: name,
+								bound: KavaContracts.negated(c),
+							},
+						)
 					}
 					NoBase => ranged
 				}
@@ -1375,33 +1873,77 @@ KavaContracts :: [].{
 	effect : KavaContracts.Context, KavaContracts.Facts, Ast.Expression -> KavaContracts.Facts
 	effect = |context, facts, expression| {
 		forget_writes = |held, part| {
-			writes = KavaContracts.gather_expression(KavaContracts.gathered_none, part).writes.keys()
+			writes = KavaContracts.gather_expression(
+				KavaContracts.gathered_none,
+				part,
+			).writes.keys()
 			KavaContracts.forgotten_all(context, held, writes)
 		}
 		match expression {
-			Assign(ToName(name, _, _), operator, value, _) => {
+			Assign(
+				ToName(name, _, _),
+				operator,
+				value,
+				_,
+			) => {
 				before = forget_writes(facts, value)
 				given = KavaContracts.value_of(context, before, KavaContracts.open_subst, value)
 				current = KavaContracts.name_value(context, before, KavaContracts.open_subst, name)
 				result = match operator {
 					Set => given
 					Combine(Add) => KavaContracts.arithmetic(Add, current, given, expression)
-					Combine(Subtract) => KavaContracts.arithmetic(Subtract, current, given, expression)
-					Combine(Multiply) => KavaContracts.arithmetic(Multiply, current, given, expression)
+					Combine(Subtract) => KavaContracts.arithmetic(
+						Subtract,
+						current,
+						given,
+						expression,
+					)
+					Combine(Multiply) => KavaContracts.arithmetic(
+						Multiply,
+						current,
+						given,
+						expression,
+					)
 					_ => Outside("")
 				}
 				KavaContracts.assigned(context, before, { name, value: result })
 			}
-			Update(ToName(name, _, _), step, _, _) => {
+			Update(
+				ToName(name, _, _),
+				step,
+				_,
+				_,
+			) => {
 				current = KavaContracts.name_value(context, facts, KavaContracts.open_subst, name)
-				by = if step == Increment { 1 } else { -1 }
-				KavaContracts.assigned(context, facts, { name, value: KavaContracts.arithmetic(Add, current, KavaContracts.constant(by), expression) })
+				by = if step == Increment {
+					1
+				} else {
+					-1
+				}
+				KavaContracts.assigned(
+					context,
+					facts,
+					{
+						name,
+						value: KavaContracts.arithmetic(
+							Add,
+							current,
+							KavaContracts.constant(by),
+							expression,
+						),
+					},
+				)
 			}
 			_ => forget_writes(facts, expression)
 		}
 	}
 
-	walk_statement : KavaContracts.Context, KavaContracts.Facts, Ast.Statement -> Try(KavaContracts.Flow, Lexer.Fault)
+	walk_statement : KavaContracts.Context,
+	KavaContracts.Facts,
+	Ast.Statement -> Try(
+		KavaContracts.Flow,
+		Lexer.Fault,
+	)
 	walk_statement = |context, facts, statement| match statement {
 		Expression(expression) => {
 			KavaContracts.expression_checked(context, facts, expression)?
@@ -1413,17 +1955,40 @@ KavaContracts :: [].{
 				$facts = match (declarator.pattern, declarator.init) {
 					(Leaf(ToName(name, _, _)), Initialized(value)) => {
 						KavaContracts.expression_checked(context, $facts, value)?
-						writes = KavaContracts.gather_expression(KavaContracts.gathered_none, value).writes.keys()
+						writes = KavaContracts.gather_expression(
+							KavaContracts.gathered_none,
+							value,
+						).writes.keys()
 						before = KavaContracts.forgotten_all(context, $facts, writes)
-						given = KavaContracts.value_of(context, before, KavaContracts.open_subst, value)
-						KavaContracts.assigned(context, KavaContracts.forgotten(context, before, name), { name, value: given })
+						given = KavaContracts.value_of(
+							context,
+							before,
+							KavaContracts.open_subst,
+							value,
+						)
+						KavaContracts.assigned(
+							context,
+							KavaContracts.forgotten(context, before, name),
+							{ name, value: given },
+						)
 					}
 					(pattern, Initialized(value)) => {
 						KavaContracts.expression_checked(context, $facts, value)?
-						writes = KavaContracts.gather_expression(KavaContracts.gathered_none, value).writes.keys()
-						KavaContracts.forgotten_all(context, $facts, writes.concat(Ast.pattern_names(pattern)))
+						writes = KavaContracts.gather_expression(
+							KavaContracts.gathered_none,
+							value,
+						).writes.keys()
+						KavaContracts.forgotten_all(
+							context,
+							$facts,
+							writes.concat(Ast.pattern_names(pattern)),
+						)
 					}
-					(pattern, Uninitialized) => KavaContracts.forgotten_all(context, $facts, Ast.pattern_names(pattern))
+					(pattern, Uninitialized) => KavaContracts.forgotten_all(
+						context,
+						$facts,
+						Ast.pattern_names(pattern),
+					)
 				}
 			}
 			Ok(Falls($facts))
@@ -1435,27 +2000,50 @@ KavaContracts :: [].{
 		If(test, yes, no) => {
 			KavaContracts.expression_checked(context, facts, test)?
 			after_test = KavaContracts.effect(context, facts, test)
-			one = KavaContracts.walk_statement(context, KavaContracts.assumed(context, after_test, KavaContracts.open_subst, test), yes)?
-			other = KavaContracts.walk_statement(context, KavaContracts.assumed_not(context, after_test, KavaContracts.open_subst, test), no)?
+			one = KavaContracts.walk_statement(
+				context,
+				KavaContracts.assumed(context, after_test, KavaContracts.open_subst, test),
+				yes,
+			)?
+			other = KavaContracts.walk_statement(
+				context,
+				KavaContracts.assumed_not(context, after_test, KavaContracts.open_subst, test),
+				no,
+			)?
 			Ok(KavaContracts.joined_flows(one, other))
 		}
 		While(loop) => {
-			gathered = KavaContracts.gather_statement(KavaContracts.gather_expression(KavaContracts.gathered_none, loop.test), loop.body)
+			gathered = KavaContracts.gather_statement(
+				KavaContracts.gather_expression(KavaContracts.gathered_none, loop.test),
+				loop.body,
+			)
 			head = KavaContracts.havocked(context, facts, gathered.writes)
 			KavaContracts.expression_checked(context, head, loop.test)?
 			inside = match loop.order {
-				TestFirst => KavaContracts.assumed(context, head, KavaContracts.open_subst, loop.test)
+				TestFirst => KavaContracts.assumed(
+					context,
+					head,
+					KavaContracts.open_subst,
+					loop.test,
+				)
 				TestAfter => head
 			}
 			_ = KavaContracts.walk_statement(context, inside, loop.body)?
-			KavaContracts.loop_ended(context, head, { test: Tested(loop.test), breaks: gathered.breaks })
+			KavaContracts.loop_ended(
+				context,
+				head,
+				{ test: Tested(loop.test), breaks: gathered.breaks },
+			)
 		}
 		For(loop) => {
 			started = KavaContracts.walk_statement(context, facts, loop.init)?
 			match started {
 				Ends => Ok(Ends)
 				Falls(entered) => {
-					gathered = KavaContracts.gather_statement(KavaContracts.gathered_none, statement)
+					gathered = KavaContracts.gather_statement(
+						KavaContracts.gathered_none,
+						statement,
+					)
 					head = KavaContracts.havocked(context, entered, gathered.writes)
 					inside = match loop.test {
 						Tested(test) => {
@@ -1469,9 +2057,21 @@ KavaContracts :: [].{
 						Updated(update) => KavaContracts.expression_checked(context, head, update)?
 						NoUpdate => {}
 					}
-					ended = KavaContracts.loop_ended(context, head, { test: loop.test, breaks: gathered.breaks })?
+					ended = KavaContracts.loop_ended(
+						context,
+						head,
+						{ test: loop.test, breaks: gathered.breaks },
+					)?
 					match ended {
-						Falls(after) => Ok(Falls(KavaContracts.restored(context, after, { outer: facts, names: loop.names })))
+						Falls(after) => Ok(
+							Falls(
+								KavaContracts.restored(
+									context,
+									after,
+									{ outer: facts, names: loop.names },
+								),
+							),
+						)
 						Ends => Ok(Ends)
 					}
 				}
@@ -1480,15 +2080,29 @@ KavaContracts :: [].{
 		ForOf(loop) => {
 			KavaContracts.expression_checked(context, facts, loop.iterable)?
 			gathered = KavaContracts.gather_statement(KavaContracts.gathered_none, loop.body)
-			head = KavaContracts.forgotten_all(context, KavaContracts.havocked(context, facts, gathered.writes), loop.names)
+			head = KavaContracts.forgotten_all(
+				context,
+				KavaContracts.havocked(context, facts, gathered.writes),
+				loop.names,
+			)
 			_ = KavaContracts.walk_statement(context, head, loop.body)?
-			Ok(Falls(KavaContracts.restored(context, head, { outer: facts, names: loop.names })))
+			Ok(
+				Falls(
+					KavaContracts.restored(
+						context,
+						head,
+						{ outer: facts, names: loop.names },
+					),
+				),
+			)
 		}
 		BlockStatement(block) => {
 			flow = KavaContracts.walk_statements(context, Falls(facts), block.statements)?
 			names = KavaContracts.scoped_names(block.scoping)
 			match flow {
-				Falls(after) => Ok(Falls(KavaContracts.restored(context, after, { outer: facts, names })))
+				Falls(after) => Ok(
+					Falls(KavaContracts.restored(context, after, { outer: facts, names })),
+				)
 				Ends => Ok(Ends)
 			}
 		}
@@ -1517,7 +2131,10 @@ KavaContracts :: [].{
 		}
 		Try(attempt) => {
 			tried = KavaContracts.walk_statements(context, Falls(facts), attempt.block.statements)?
-			gathered = KavaContracts.gather_statements(KavaContracts.gathered_none, attempt.block.statements)
+			gathered = KavaContracts.gather_statements(
+				KavaContracts.gathered_none,
+				attempt.block.statements,
+			)
 			unsure = KavaContracts.havocked(context, facts, gathered.writes)
 			caught = match attempt.handler {
 				Caught(clause) => {
@@ -1528,9 +2145,16 @@ KavaContracts :: [].{
 			}
 			match attempt.finalizer {
 				Finally(block) => {
-					everything = KavaContracts.gather_statement(KavaContracts.gathered_none, statement)
+					everything = KavaContracts.gather_statement(
+						KavaContracts.gathered_none,
+						statement,
+					)
 					start = KavaContracts.havocked(context, facts, everything.writes)
-					finished = KavaContracts.walk_statements(context, Falls(start), block.statements)?
+					finished = KavaContracts.walk_statements(
+						context,
+						Falls(start),
+						block.statements,
+					)?
 					match (finished, KavaContracts.joined_flows(tried, caught)) {
 						(Falls(after), Falls(_)) => Ok(Falls(after))
 						_ => Ok(Ends)
@@ -1564,14 +2188,28 @@ KavaContracts :: [].{
 
 	## What a loop's way out knows: its test failed, unless a `break` can
 	## leave it; and none, for a loop that never tests and never breaks.
-	loop_ended : KavaContracts.Context, KavaContracts.Facts, { test : Ast.Test, breaks : Bool } -> Try(KavaContracts.Flow, Lexer.Fault)
+	loop_ended : KavaContracts.Context,
+	KavaContracts.Facts,
+	{
+		test : Ast.Test,
+		breaks : Bool,
+	} -> Try(KavaContracts.Flow, Lexer.Fault)
 	loop_ended = |context, head, { test, breaks }| {
 		if breaks {
 			Ok(Falls(head))
 		} else {
 			match test {
 				Tested(Boolean(True)) => Ok(Ends)
-				Tested(condition) => Ok(Falls(KavaContracts.assumed_not(context, head, KavaContracts.open_subst, condition)))
+				Tested(condition) => Ok(
+					Falls(
+						KavaContracts.assumed_not(
+							context,
+							head,
+							KavaContracts.open_subst,
+							condition,
+						),
+					),
+				)
 				Always => Ok(Ends)
 			}
 		}

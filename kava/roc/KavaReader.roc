@@ -2227,10 +2227,12 @@ KavaReader :: [].{
 		} else {
 			[Edits.insertion(open, " ${entry}")]
 		}
-		if costing.proves_result {
-			KavaReader.result_kept_apart(framed, stretch)?
-		}
 		if exits == "" {
+			# A proved `ensures` names `result` too (exits that check it already
+			# hold it apart).
+			if costing.proves_result {
+				KavaReader.result_kept_apart(framed, stretch)?
+			}
 			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: entered }))
 		} else {
 			KavaReader.result_kept_apart(framed, stretch)?

@@ -107,7 +107,7 @@ function distance(a: i32, b: i32): i32 {
 }
 
 // Cost: one look at each queen below the row, so linear in the row.
-function is_safe(cols: i32[], row: i32, col: i32): boolean cost linear(row) {
+function is_safe(cols: i32[], row: i32, col: i32): boolean requires 0 <= row cost linear(row) {
 	for (let below: i32 = 0; below < row; below++) {
 		const other: i32 = cols[below];
 		if (other === col || distance(other, col) === row - below) return false;
@@ -117,7 +117,7 @@ function is_safe(cols: i32[], row: i32, col: i32): boolean cost linear(row) {
 
 // The search's step. Cost: each column of the row against each queen
 // below it, so quadratic in the board's size (the row is below n).
-function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 cost quadratic(n) {
+function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 requires 0 <= row cost quadratic(n) {
 	for (let col: i32 = from; col < n; col++) {
 		if (is_safe(cols, row, col)) return col;
 	}

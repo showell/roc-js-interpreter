@@ -172,6 +172,16 @@ KavaProgram :: [].{
 		compared and called and untyped
 	}
 
+	## A `requires` the caller's `if` proves is read; one it doesn't, refused
+	## (KavaContracts).
+	expect {
+		read_of = |text| KavaProgram.read({ file: "c.kava", text, claims: Checked, additions: EnforcedOnly })
+		callee = "function f(n: i32): i32 requires 0 <= n { return n; }\n"
+		proved = "function g(m: i32): i32 { if (m >= 0) return f(m); return 0; }\nconsole.log(g(1));"
+		unproved = "function g(m: i32): i32 { return f(m); }\nconsole.log(g(1));"
+		read_of(Str.concat(callee, proved)).is_ok() and read_of(Str.concat(callee, unproved)).is_err()
+	}
+
 	## Every function has a signature, an untyped one's types `Unknown`.
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)
