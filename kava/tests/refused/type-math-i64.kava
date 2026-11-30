@@ -1,4 +1,4 @@
-// refused: type: `Math.sqrt(n)` has no known type (it is `Math.sqrt` on an i64, and an i64 can exceed 2^53, where a number may round it), and `r` is number: convert it to its type where it comes from: `toNumber(...)` of a number, or annotate its source as `number`
+// refused: type: `Math.sqrt(n)` has no known type (it is `Math.sqrt` on an i64, and an i64 can exceed 2^53, where a number may round it), and `r` is number: convert it to its type where it comes from: `toNumber(...)` of a number, or annotate its source as `number` (line 6, column 19)
 // `Math` of an i64 that gives a number needs the i64 converted first, for
 // the reason an i64 never widens (kava/LANGUAGE.md, 2.5; the campfire
 // port's typed `Math`).

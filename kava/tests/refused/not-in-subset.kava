@@ -1,4 +1,4 @@
-// refused: the program without its additions is not in the JavaScript subset
+// refused: the program without its additions is not in the JavaScript subset: unsupported: `var` (use `let` or `const`) (line 3, column 3)
 function f(x: number): number requires x > 0 {
   var y = x;
   return y;

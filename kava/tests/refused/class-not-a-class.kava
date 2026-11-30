@@ -1,3 +1,3 @@
-// refused: type: `Nope` names no class of this program: declare `class Nope`, or name a class it declares
+// refused: type: `Nope` names no class of this program: declare `class Nope`, or name a class it declares (line 0, column 0)
 let c: Nope = 1;
 console.log(c);

@@ -1,3 +1,3 @@
-// refused: type: `"a"` is string, and this number[]'s item is number: type this number[]'s item as `string`
+// refused: type: `"a"` is string, and this number[]'s item is number: type this number[]'s item as `string` (line 2, column 7)
 const xs: number[] = [1, "a"];
 console.log(xs);

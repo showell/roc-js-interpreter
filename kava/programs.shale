@@ -30,7 +30,8 @@
 --     sketch's good `dedupe` holds, its cliff fails statically and measured,
 --     each naming the loop, and costs compose through calls;
 --   - **kava/tests/refused/:** each program names in its first line, `//
---     refused: <text>`, what kava's last line must say, a static rule's
+--     refused: <text>`, kava's last line after `kava: `, exactly (the
+--     prelude's refusal_fault, the rule's one home), a static rule's
 --     fault (a ghost read by ordinary code, a use after a hand-over, an
 --     addition whose enforcement isn't built) or a reading's, and kava must
 --     exit 1, in each of strip, checked and counted modes (a static cost
@@ -311,13 +312,12 @@ function refused(exe, dir)
     for mode in modes do
       n = n + 1
       local r = kava_run(exe, mode, f)
-      local said = lines(trim(r.out))
-      local last = get(said, #said, "")
-      if r.code == 1 and starts_with(last, "kava: ") and contains(last, m.group) then
+      local why = refusal_fault(WHO, f, "kava: ", r.out)
+      if r.code == 1 and why == nil then
         print("PASS " .. f .. " (" .. mode .. ")")
       else
         bad = bad + 1
-        print("FAIL " .. f .. " (" .. mode .. "): wanted `" .. m.group .. "`, kava said `" .. last .. "` (exit " .. r.code .. ")")
+        print("FAIL " .. f .. " (" .. mode .. "): " .. (why or "the refusal's line") .. " (exit " .. r.code .. ")")
       end
     end
   end

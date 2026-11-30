@@ -1,4 +1,4 @@
-// refused: type: `a` is given a number[] and other values, so it would hide a typed value: type `a` as `number[]`
+// refused: type: `a` is given a number[] and other values, so it would hide a typed value: type `a` as `number[]` (line 3, column 5)
 const xs: number[] = [1];
 let a = xs;
 a = "s";

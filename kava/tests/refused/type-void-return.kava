@@ -1,4 +1,4 @@
-// refused: type: `show`'s result is `void`, so a `return` gives no value: write `return;`, or give `show` its result's type
+// refused: type: `show`'s result is `void`, so a `return` gives no value: write `return;`, or give `show` its result's type (line 5, column 10)
 // Motivated by the campfire port (canvas/campfire/campfire.kava): a `: void` function gives nothing, on every path.
 function show(n: i32): void {
   if (n > 0) return;

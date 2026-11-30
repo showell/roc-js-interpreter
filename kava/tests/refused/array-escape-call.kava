@@ -1,4 +1,4 @@
-// refused: type: `xs` is number[], and `show`'s parameters have no type, so untyped code could change it: type that parameter as `number[]`
+// refused: type: `xs` is number[], and `show`'s parameters have no type, so untyped code could change it: type that parameter as `number[]` (line 6, column 6)
 function show(v) {
   v.push("x");
 }

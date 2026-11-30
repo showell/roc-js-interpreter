@@ -1,4 +1,4 @@
-// refused: type: `n` is i64, and `x` is number: an i64 can exceed 2^53, where a number may round it: write `toNumber(n)`
+// refused: type: `n` is i64, and `x` is number: an i64 can exceed 2^53, where a number may round it: write `toNumber(n)` (line 6, column 19)
 // An i64 doesn't widen to a number, as an i32 does: the conversion could
 // change it, so it is written (kava/LANGUAGE.md, 2.1; the rule the
 // campfire port's widenings left standing).

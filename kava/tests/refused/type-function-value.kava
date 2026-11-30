@@ -1,4 +1,4 @@
-// refused: type: `f` has a typed parameter, so it is called only by its name: it can't be taken as a value: call `f(...)`
+// refused: type: `f` has a typed parameter, so it is called only by its name: it can't be taken as a value: call `f(...)` (line 5, column 21)
 function f(x: i32): i32 {
   return x;
 }

@@ -1,4 +1,4 @@
-// refused: type: `undefined` has no known type (it fits no type), and `f`'s result is number: give `f`'s result a number value on every way there
+// refused: type: `undefined` has no known type (it fits no type), and `f`'s result is number: give `f`'s result a number value on every way there (line 2, column 1)
 function f(): number {
   return;
 }
