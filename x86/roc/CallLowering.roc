@@ -143,10 +143,7 @@ CallLowering :: [].{
 			}
 			$items.append(
 				Instruction(
-					MovMemReg({
-						to: LoweringBasics.stack_place(site.code, base),
-						from: Rax,
-					}),
+					MovMemReg({ to: LoweringBasics.stack_place(site.code, base), from: Rax }),
 				),
 			)
 		}
