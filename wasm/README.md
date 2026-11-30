@@ -370,6 +370,15 @@ wasm.html), and a scene core adopts it as is.
   with no such trap still calls the `item` routine, which tests it again.
   A store of a number into an array is in line when its index is inside,
   and calls `store` (a push at the length, else the trap) otherwise.
+- **A span loop is tested once, before it** (Lower.roc's `loop_hoisting`):
+  a `for (x = x0; x < t; x++)` reading or storing `a[b + x]` or `a[x]`,
+  with `x`, `t` and `b` integer locals and `a` an array local that the
+  loop doesn't write (`x` but by its update), is lowered twice. When
+  `0 <= x0`, `0 <= b` and `t <= a.length - b` at the entry, a copy runs
+  whose reads and stores there have no test of their own; otherwise the
+  loop as it was runs, so a span outside its array traps as checked mode
+  does, at the same item. No array shrinks, so the entry's length holds
+  for every pass. The raster's `span_fill` is the loop it was made for.
 - **Kinds at the boundary**, as the module's own signatures have them: an
   `i32` or `i64` parameter is an `i64` (a BigInt in JS), a `number` an
   `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
