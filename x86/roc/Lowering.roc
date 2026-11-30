@@ -954,9 +954,13 @@ items_passes = |setup, { arrays, seed, trail }| {
 				match trail.get(pass) {
 					Ok(tried) if setup.rule_free_codes.contains(index) =>
 						match tried.walks.get(index) {
-							Ok(walked) if reads_unchanged(
-								{ fixed, before: tried.kinds, now, index, walked },
-							) => Ok(walked)
+							Ok(walked) if reads_unchanged({
+								fixed,
+								before: tried.kinds,
+								now,
+								index,
+								walked,
+							}) => Ok(walked)
 							_ => Err(OutOfBounds)
 						}
 					_ => Err(OutOfBounds)
@@ -1066,7 +1070,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 					}
 					Ok({
 						unposted: {
-							functions: $functions.map(promoted),
+							functions: $functions.map(promoted_function),
 							trying,
 							main_label: LoweringBasics.code_label(program.main),
 							tail_statements: literal_statements(literals).concat(closures),
@@ -1106,20 +1110,35 @@ items_passes = |setup, { arrays, seed, trail }| {
 
 ## How a code's statements get their registers (`Registers.promote_statements`),
 ## or none, in a program with a `try`.
-Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool, cold : Set(Str) })]
+Promotion : [
+	Kept,
+	Promote(
+		{
+			frame_bytes : U64,
+			worth_renaming : Bool,
+			cold : Set(Str),
+		},
+	),
+]
 
 ## A code's statements with their registers promoted: once, on the lowering
 ## a program keeps, never in a pass whose walks are relearned or replaced.
-promoted : { index : U64, statements : List(Assembly.Statement), promotion : Promotion } -> {
+promoted_function : {
 	index : U64,
 	statements : List(Assembly.Statement),
-}
-promoted = |{ index, statements, promotion }|
+	promotion : Promotion,
+} -> { index : U64, statements : List(Assembly.Statement) }
+promoted_function = |{ index, statements, promotion }|
 	match promotion {
 		Kept => { index, statements }
 		Promote({ frame_bytes, worth_renaming, cold }) => {
 			index,
-			statements: Registers.promote_statements({ statements, frame_bytes, worth_renaming, cold }),
+			statements: Registers.promote_statements({
+				statements,
+				frame_bytes,
+				worth_renaming,
+				cold,
+			}),
 		}
 	}
 
@@ -1841,7 +1860,7 @@ code_refusal = |context, fault| {
 ## What a function lowers to: its machine code, the kind of what it
 ## returns, and the kinds of the calls it makes.
 CodeItems : {
-	# Its statements before registers are promoted (`promoted`), which only
+	# Its statements before registers are promoted (`promoted_function`), which only
 	# the lowering a program keeps needs: a pass's walks read none of them.
 	statements : List(Assembly.Statement),
 	promotion : Promotion,
@@ -2086,7 +2105,7 @@ WalkMark : {
 	fused : List(U64),
 	fused_at : Set(U64),
 	escaped : List(U64),
-	body : List(Assembly.Statement),
+	body_statements : List(Assembly.Statement),
 	pending : Dict(U64, LoweringBasics.State),
 	seen : Dict(U64, LoweringBasics.State),
 	states : Dict(U64, LoweringBasics.State),
@@ -2100,7 +2119,7 @@ WalkMark : {
 	arrivals : Dict(U64, { count : U64, proved : IndexLowering.Checked }),
 	assumed : Dict(U64, List(U64)),
 	origins : List(LoweringBasics.StackOrigin),
-	active : List(LoopInvariants.LoopPlan),
+	active_plans : List(LoopInvariants.LoopPlan),
 	remarks : List(Remarks.Remark),
 }
 
@@ -2164,7 +2183,7 @@ code_walk = |
 				fused: [],
 				fused_at: Set.empty(),
 				escaped: [],
-				body: [],
+				body_statements: [],
 				pending: Dict.empty(),
 				seen: Dict.empty(),
 				states: Dict.empty(),
@@ -2178,7 +2197,7 @@ code_walk = |
 				arrivals: Dict.empty(),
 				assumed: Dict.empty(),
 				origins: [],
-				active: [],
+				active_plans: [],
 				remarks: [],
 			}
 		} else {
@@ -2190,7 +2209,7 @@ code_walk = |
 	# The same places as a set, so each instruction's test is constant.
 	var $fused_at = begun.fused_at
 	var $escaped = begun.escaped
-	var $body = begun.body
+	var $body = begun.body_statements
 	var $pending = begun.pending
 	var $seen = begun.seen
 	# The state each reached instruction is lowered with, and the one it
@@ -2215,7 +2234,7 @@ code_walk = |
 	# Where each stack place came from, and the planned loops whose facts
 	# were loaded at their way in (LoopInvariants).
 	var $origins = begun.origins
-	var $active = begun.active
+	var $active = begun.active_plans
 	# The bounds checks' remarks, place by place (IndexLowering's
 	# `access_remarks`).
 	var $remarks = begun.remarks
@@ -2229,7 +2248,7 @@ code_walk = |
 					fused: $fused,
 					fused_at: $fused_at,
 					escaped: $escaped,
-					body: $body,
+					body_statements: $body,
 					pending: $pending,
 					seen: $seen,
 					states: $states,
@@ -2243,7 +2262,7 @@ code_walk = |
 					arrivals: $arrivals,
 					assumed: $assumed,
 					origins: $origins,
-					active: $active,
+					active_plans: $active,
 					remarks: $remarks,
 				},
 			)
@@ -2280,7 +2299,11 @@ code_walk = |
 				$escaped = $escaped.concat(made.escaped)
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
-					return Ok({ step: Demoted(clashing), reads: $reads, marks: $marks })
+					return Ok({
+						step: Demoted(clashing),
+						reads: $reads,
+						marks: $marks,
+					})
 				}
 				Arrives(meeting_state(context, { at, one: made.state, other: waiting })?)
 			}
@@ -2342,7 +2365,11 @@ code_walk = |
 					Ok(head) => {
 						clashing = integer_clashes(reached, head)
 						if !clashing.is_empty() {
-							return Ok({ step: Demoted(clashing), reads: $reads, marks: $marks })
+							return Ok({
+								step: Demoted(clashing),
+								reads: $reads,
+								marks: $marks,
+							})
 						}
 						meeting_state(context, { at, one: reached, other: head })?
 					}
@@ -2554,9 +2581,11 @@ code_walk = |
 												context,
 												{ instruction, lowered: done, walked_items },
 											)
-											Err(refused) => return Ok(
-												{ step: Halted({ refused, calls: $calls }), reads: $reads, marks: $marks },
-											)
+											Err(refused) => return Ok({
+												step: Halted({ refused, calls: $calls }),
+												reads: $reads,
+												marks: $marks,
+											})
 										}
 									}
 								}
@@ -2592,7 +2621,11 @@ code_walk = |
 							},
 						) {
 							Ok(done) => done
-							Err(refused) => return Ok({ step: Halted({ refused, calls: $calls }), reads: $reads, marks: $marks })
+							Err(refused) => return Ok({
+								step: Halted({ refused, calls: $calls }),
+								reads: $reads,
+								marks: $marks,
+							})
 						}
 					_ => lowered_here
 				}
@@ -2664,7 +2697,11 @@ code_walk = |
 								Ok(waiting) => {
 									clashing = integer_clashes(waiting, sent)
 									if !clashing.is_empty() {
-										return Ok({ step: Demoted(clashing), reads: $reads, marks: $marks })
+										return Ok({
+											step: Demoted(clashing),
+											reads: $reads,
+											marks: $marks,
+										})
 									}
 									$pending.insert(
 										target,
@@ -2687,7 +2724,11 @@ code_walk = |
 							}
 							unkept = IndexLowering.unkept_at_back(assumed, checked)
 							if !unkept.is_empty() {
-								return Ok({ step: Doubted({ at: target, slots: unkept }), reads: $reads, marks: $marks })
+								return Ok({
+									step: Doubted({ at: target, slots: unkept }),
+									reads: $reads,
+									marks: $marks,
+								})
 							}
 							head = $seen.get(target) ?? crash "Lowering.code_walk: a loop's head"
 							if sent.stack_kinds.any(LoweringBasics.is_integer) {
@@ -2695,7 +2736,11 @@ code_walk = |
 							}
 							clashing = integer_clashes(head, sent)
 							if !clashing.is_empty() {
-								return Ok({ step: Demoted(clashing), reads: $reads, marks: $marks })
+								return Ok({
+									step: Demoted(clashing),
+									reads: $reads,
+									marks: $marks,
+								})
 							}
 							met = meeting_state(
 								context,
@@ -2713,7 +2758,11 @@ code_walk = |
 							again = integers_widened(head, { met, thresholds: open })
 							if again != head {
 								integers_only = only_integers_widened(head, again)
-								return Ok({ step: Widened({ at: target, state: again, integers_only }), reads: $reads, marks: $marks })
+								return Ok({
+									step: Widened({ at: target, state: again, integers_only }),
+									reads: $reads,
+									marks: $marks,
+								})
 							}
 						}
 				}
