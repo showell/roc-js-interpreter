@@ -1,0 +1,37 @@
+-- budget: steps=40000000
+-- wasm/phase_split.shale: wasm/phases.shale's split for any program, and
+-- only the phases asked for. From the repository's root:
+--
+--   shale wasm/phase_split.shale manifest=canvas/corner/page.program file=kava_scene.kava exports=buffer,draw phases=typed,compiled,analysed
+--
+-- Each phase is one process of js-to-wasm (`stop=<phase>`, dev build unless
+-- mode=speed), run through the phases before it, so a phase's own time is
+-- its CPU time less the phase listed before it.
+
+const WHO = "wasm/phase_split.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+
+function main()
+  local mode = arg("mode", "dev")
+  local manifest = arg("manifest", "canvas/campfire/digest.program")
+  local file = arg("file", "campfire.kava")
+  local exports = arg("exports", "")
+  local phases = split(arg("phases", "typed,compiled,analysed,lowered,emitted"), ",")
+  local exe = arg("exe", "")
+  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode) end
+  local text = program_text(WHO, manifest)
+  print(manifest .. ": " .. #text .. " bytes")
+  local before = 0
+  for phase in phases do
+    local head = {exe, "file=" .. file}
+    if exports ~= "" then push(head, "exports=" .. exports) end
+    local argv = program_argv(WHO, head, text)
+    push(argv, "stop=" .. phase)
+    local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+    print(phase .. ": " .. r.cpu_ms .. " ms cpu in all (" .. r.ms .. " ms wall), " .. (r.cpu_ms - before) .. " ms over the last (" .. trim(r.out) .. ")")
+    before = r.cpu_ms
+  end
+end
+
+main()
