@@ -1,0 +1,72 @@
+-- budget: steps=40000000
+-- x86/loop_heads.shale: the analysis's cost against a function's loop heads.
+-- From the repository's root:
+--
+--   shale x86/loop_heads.shale                  n = 8, 16, 32, 64
+--   shale x86/loop_heads.shale sizes=8,16 exe=build:cache/.../js-to-wasm
+--
+-- The kernel is one function of n `for ... of` loops, one after another,
+-- each adding to one float accumulator and to an integer counter of its own,
+-- so each loop's head widens (the float and its counter's range) after the
+-- heads before it settled. A walk that went back to the function's start at
+-- each widening (x86/roc/Lowering.roc's `code_items`) costs n walks of the
+-- whole function, n² in all; one that resumes at the widened head costs n.
+-- Each size is two processes of js-to-wasm (wasm/roc/JsToWasm.roc's
+-- `stop=`), `compiled` and `analysed`, and the analysis's own CPU is the
+-- second less the first (as wasm/phases.shale splits its phases). The dev
+-- build, as the checks use it, unless mode=speed. compile_scaling's
+-- valgrind counts are kava's front end alone, so they can't hold this one.
+
+const WHO = "x86/loop_heads.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+
+-- The kernel at n loops.
+function kernel(n)
+  local out = {"function sums(scale: number): number {", "\tconst xs: number[] = [1.5, 2, 3];", "\tlet total: number = scale;"}
+  for k = 1, n do push(out, "\tlet count_" .. k .. ": number = 0;") end
+  for k = 1, n do
+    push(out, "\tfor (const x_" .. k .. " of xs) {")
+    push(out, "\t\ttotal = total + x_" .. k .. " * 0.5;")
+    push(out, "\t\tcount_" .. k .. " = count_" .. k .. " + 1;")
+    push(out, "\t}")
+  end
+  local counts = {}
+  for k = 1, n do push(counts, "count_" .. k) end
+  push(out, "\treturn total + " .. join(counts, " + ") .. ";")
+  push(out, "}")
+  push(out, "")
+  push(out, "function main(): void {")
+  push(out, "\tconsole.log(sums(3));")
+  push(out, "}")
+  push(out, "")
+  push(out, "main();")
+  return join(out, "\n") .. "\n"
+end
+
+function cpu_at(exe, text, phase)
+  local argv = program_argv(WHO, {exe, "file=loop_heads.kava"}, text)
+  push(argv, "stop=" .. phase)
+  local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+  return r.cpu_ms
+end
+
+function main()
+  local mode = arg("mode", "dev")
+  local exe = arg("exe", "")
+  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode) else exe = real(exe) end
+  local before = 0
+  for size in split(arg("sizes", "8,16,32,64"), ",") do
+    local n = tonumber(size)
+    local text = kernel(n)
+    local compiled = cpu_at(exe, text, "compiled")
+    local analysed = cpu_at(exe, text, "analysed")
+    local own = analysed - compiled
+    local ratio = ""
+    if before > 0 then ratio = " (" .. (own * 10 // before) // 10 .. "." .. (own * 10 // before) % 10 .. "x the size before)" end
+    print("n = " .. n .. ": the analysis " .. own .. " ms of CPU" .. ratio)
+    before = own
+  end
+end
+
+main()

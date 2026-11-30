@@ -64,7 +64,6 @@ const PLANTS = {
 const HELD = {
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(slot))", why = "the list is capped at most_guesses, so a copy is bounded"},
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(place))", why = "the list is capped at most_guesses, so a copy is bounded"},
-  {path = "x86/roc/Lowering.roc", shape = "dict_regrow", text = "$doubted = $doubted.insert(at, before.concat(slots))", why = "x86/roc is another lane's; a real copy a doubt, to let go first as KavaRules.appended_at does"},
 }
 
 -- The modules whose functions give no state to grow (inner_walk).
