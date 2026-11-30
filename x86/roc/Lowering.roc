@@ -982,7 +982,9 @@ items_passes = |setup, { arrays, seed, trail }| {
 			$walks = $walks.append(walk)
 			match walk {
 				Ok(lowered) => {
-					$functions = $functions.append({ index, statements: lowered.statements })
+					$functions = $functions.append(
+						{ index, statements: lowered.statements, promotion: lowered.promotion },
+					)
 					$heads = $heads.append(lowered.heads)
 					$remarks = $remarks.concat(lowered.remarks)
 					$facts = $facts.append(lowered.facts)
@@ -1064,7 +1066,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 					}
 					Ok({
 						unposted: {
-							functions: $functions,
+							functions: $functions.map(promoted),
 							trying,
 							main_label: LoweringBasics.code_label(program.main),
 							tail_statements: literal_statements(literals).concat(closures),
@@ -1101,6 +1103,25 @@ items_passes = |setup, { arrays, seed, trail }| {
 	}
 	crash "Lowering.items_with_numbers: kinds that only rise settle within `most_rises`"
 }
+
+## How a code's statements get their registers (`Registers.promote_statements`),
+## or none, in a program with a `try`.
+Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool, cold : Set(Str) })]
+
+## A code's statements with their registers promoted: once, on the lowering
+## a program keeps, never in a pass whose walks are relearned or replaced.
+promoted : { index : U64, statements : List(Assembly.Statement), promotion : Promotion } -> {
+	index : U64,
+	statements : List(Assembly.Statement),
+}
+promoted = |{ index, statements, promotion }|
+	match promotion {
+		Kept => { index, statements }
+		Promote({ frame_bytes, worth_renaming, cold }) => {
+			index,
+			statements: Registers.promote_statements({ statements, frame_bytes, worth_renaming, cold }),
+		}
+	}
 
 ## The codes a kind names as a function's: `Function`'s and `Closure`'s.
 kind_codes : LoweringBasics.Kind -> List(U64)
@@ -1820,7 +1841,10 @@ code_refusal = |context, fault| {
 ## What a function lowers to: its machine code, the kind of what it
 ## returns, and the kinds of the calls it makes.
 CodeItems : {
+	# Its statements before registers are promoted (`promoted`), which only
+	# the lowering a program keeps needs: a pass's walks read none of them.
 	statements : List(Assembly.Statement),
+	promotion : Promotion,
 	result : [Gives(LoweringBasics.Kind), GivesNothing],
 	calls : List(LoweringBasics.CallKinds),
 	# The functions known before the program runs that it uses as values.
@@ -2599,13 +2623,12 @@ code_walk = |
 	if context.limits == X86Limits and frame_bytes > 1048576 {
 		return Err(code_refusal(context, FrameTooLarge))
 	}
-	made = entry_items(context, { code, frame_bytes, entered }).concat($body)
-	statements =
+	statements = entry_items(context, { code, frame_bytes, entered }).concat($body)
+	promotion =
 		if context.trying {
-			made
+			Kept
 		} else {
-			Registers.promote_statements({
-				statements: made,
+			Promote({
 				frame_bytes,
 				worth_renaming: !looped_to.is_empty() or !code.ops.any(calls_code),
 				cold: generic_labels(context),
@@ -2623,6 +2646,7 @@ code_walk = |
 	Ok({
 		step: Walked({
 			statements,
+			promotion,
 			result: $result,
 			calls: $calls,
 			escaped: $escaped,
