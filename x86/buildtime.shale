@@ -4,12 +4,13 @@
 --
 --   shale x86/buildtime.shale                          # every part, this tree's release js-x86
 --   shale x86/buildtime.shale parts=phases runs=5
---   shale x86/buildtime.shale parts=identity save=build:scratch/buildtime/base.tsv
---   shale x86/buildtime.shale parts=identity against=build:scratch/buildtime/base.tsv
+--   shale x86/buildtime.shale parts=identity build=dev save=build:scratch/buildtime/base.tsv
+--   shale x86/buildtime.shale parts=identity build=dev against=build:scratch/buildtime/base.tsv
 --
--- `exe=` is a js-x86 by its Shale path; unset, this tree's release build
--- (the prelude's `built_roc`, made only when its cache holds none). The
--- parts (`parts=`, any of these, all three unset):
+-- `exe=` is a js-x86 by its Shale path; unset, this tree's build of
+-- `build=` (`speed` unset, the release build; `dev` for the dev build a
+-- lane already has), from the prelude's `built_roc`, made only when its
+-- cache holds none. The parts (`parts=`, any of these, all three unset):
 --
 -- - `phases`: each race (fib, bank, fourteen, big daddy, rocco, text) compiled as far
 --   as each phase (js-x86's `stop=<phase>`, JsToX86.roc's `stopped_at`), and
@@ -19,9 +20,17 @@
 -- - `scaling`: a made-up program of N small functions, for N in `sizes`
 --   (25,50,100,200), each lowered (`stop=lower`) and compiled whole, so a
 --   phase whose time grows faster than the program shows.
--- - `identity`: every program in x86/tests/, x86/tests/refused/, js/tests/
---   and the four races compiled, its output's sha256 and exit code written to
---   `save=` (a TSV), or held to `against=`'s, each one that differs named.
+-- - `identity`: x86 byte identity, the check a refactor of js-x86 is held
+--   to (it changes no output, byte for byte). Every program in x86/tests/,
+--   x86/kernels/ (`.js` and `.kava`), x86/tests/refused/, js/tests/ and the
+--   races compiled; for x86/tests/, the kernels and the races, its
+--   `remarks` and `facts` too. Each output's sha256 and exit code are
+--   written to `save=` (a TSV: path, mode, code, hash), or held to
+--   `against=`'s, each one that differs named, and the run fails if any
+--   does. `only=` keeps the programs whose path holds it. A lane saves on
+--   master's tree (or its base), then runs `against=` in its worktree:
+--     shale x86/buildtime.shale parts=identity build=dev save=build:scratch/<lane>/base.tsv
+--     shale x86/buildtime.shale parts=identity build=dev against=build:scratch/<lane>/base.tsv
 --
 -- Everything runs niced (19), one program at a time, and each table says the
 -- load average before it, since other work on the box moves every number.
@@ -168,12 +177,16 @@ function part_scaling(exe, runs, sizes)
   return nil
 end
 
+-- Each program identity compiles, `deep` when its remarks and facts are
+-- held too.
 function identity_programs()
   local out = {}
-  for p in glob("x86/tests/*.js") do push(out, p) end
-  for p in glob("x86/tests/refused/*.js") do push(out, p) end
-  for p in glob("js/tests/*.js") do push(out, p) end
-  for r in RACES do push(out, r.js) end
+  for p in glob("x86/tests/*.js") do push(out, {path = p, deep = true}) end
+  for p in glob("x86/kernels/*.js") do push(out, {path = p, deep = true}) end
+  for p in glob("x86/kernels/*.kava") do push(out, {path = p, deep = true}) end
+  for p in glob("x86/tests/refused/*.js") do push(out, {path = p, deep = false}) end
+  for p in glob("js/tests/*.js") do push(out, {path = p, deep = false}) end
+  for r in RACES do push(out, {path = r.js, deep = true}) end
   return out
 end
 
@@ -182,19 +195,36 @@ function sha256(text)
   return sub(trim(r.out), 1, 64)
 end
 
-function part_identity(exe, save, against)
+-- One output of js-x86, whole (an executable's hex runs to megabytes), as
+-- a TSV row: path, mode (empty for the executable), exit code, sha256.
+function identity_row(exe, path, mode)
+  local argv = {exe, read(path)}
+  if ends_with(path, ".kava") then argv = {exe, "kava", "file=" .. basename(path), read(path)} end
+  if mode ~= "" then push(argv, mode) end
+  local r = run(argv, {timeout_ms = 300000, whole = 16000000, nice = 19, want = WANT_DRIVER})
+  local code = -1
+  if r.ended == "exit" then code = r.code end
+  return path .. "\t" .. mode .. "\t" .. code .. "\t" .. sha256(r.out)
+end
+
+function part_identity(exe, save, against, only)
   print("")
   print("## Identity, load " .. load_average())
   local rows = {}
-  local made = 0
-  for p in identity_programs() do
-    local r = driver_run(exe, read(p))
-    if r.code == 0 then made = made + 1 end
-    push(rows, p .. "\t" .. r.code .. "\t" .. sha256(r.out))
+  local programs = 0
+  for g in identity_programs() do
+    if only == "" or find(g.path, only) ~= nil then
+      programs = programs + 1
+      push(rows, identity_row(exe, g.path, ""))
+      if g.deep then
+        push(rows, identity_row(exe, g.path, "remarks"))
+        push(rows, identity_row(exe, g.path, "facts"))
+      end
+    end
     yield()
   end
   local text = join(rows, "\n") .. "\n"
-  print(#rows .. " programs, " .. made .. " compiled to an executable, " .. (#rows - made) .. " refused")
+  print(programs .. " programs, " .. #rows .. " outputs")
   if save ~= "" then
     mkdir(dirname(save))
     if exists(save) then remove(save) end
@@ -205,19 +235,20 @@ function part_identity(exe, save, against)
     local want = {}
     for l in lines(read(against)) do
       local f = split(l, "\t")
-      if #f == 3 then want[f[1]] = f[2] .. "\t" .. f[3] end
+      if #f ~= 4 then fail(WHO .. ": " .. against .. " holds a line that isn't path, mode, code and hash (an older save? save a new one): " .. l) end
+      want[f[1] .. "\t" .. f[2]] = f[3] .. "\t" .. f[4]
     end
     local differ = 0
     for l in rows do
       local f = split(l, "\t")
-      local got = f[2] .. "\t" .. f[3]
-      if get(want, f[1], "") ~= got then
+      local k = f[1] .. "\t" .. f[2]
+      if get(want, k, "") ~= f[3] .. "\t" .. f[4] then
         differ = differ + 1
-        print("DIFFERS " .. f[1])
+        print("DIFFERS " .. f[1] .. " " .. f[2])
       end
     end
-    print(differ .. " of " .. #rows .. " differ from " .. against)
-    if differ > 0 then fail(WHO .. ": " .. differ .. " programs' output moved") end
+    print(differ .. " of " .. #rows .. " outputs differ from " .. against)
+    if differ > 0 then fail(WHO .. ": " .. differ .. " outputs moved") end
   end
   return nil
 end
@@ -230,7 +261,9 @@ function main()
   local runs = arg("runs", 5)
   local given = arg("exe", "")
   local exe = ""
-  if given == "" then exe = built_roc(WHO, JS_X86_APP, "js-x86", "speed") else exe = real(given) end
+  local build = arg("build", "speed")
+  if build ~= "speed" and build ~= "dev" then fail(WHO .. ": build= is speed or dev, not " .. build) end
+  if given == "" then exe = built_roc(WHO, JS_X86_APP, "js-x86", build) else exe = real(given) end
   print("# js-x86 build time: " .. exe .. "; load " .. load_average())
   if has_key(parts, "phases") then part_phases(exe, runs) end
   if has_key(parts, "scaling") then
@@ -238,7 +271,7 @@ function main()
     for s in split(arg("sizes", "25,50,100,200"), ",") do push(sizes, tonumber(s)) end
     part_scaling(exe, runs, sizes)
   end
-  if has_key(parts, "identity") then part_identity(exe, arg("save", ""), arg("against", "")) end
+  if has_key(parts, "identity") then part_identity(exe, arg("save", ""), arg("against", ""), arg("only", "")) end
   return nil
 end
 

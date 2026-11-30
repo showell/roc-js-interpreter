@@ -1,0 +1,113 @@
+-- budget: steps=400000000 reads=100000 read_bytes=2000000000 arena_bytes=1500000000
+-- wasm/identity.shale: wasm byte identity, the check a refactor of
+-- js-to-wasm is held to (it changes no output, byte for byte). From the
+-- repository's root:
+--
+--   shale wasm/identity.shale save=build:scratch/<lane>/wasm.tsv
+--   shale wasm/identity.shale against=build:scratch/<lane>/wasm.tsv
+--
+-- It compiles every program js-to-wasm takes: each port in kava/tests/wasm/,
+-- each program in wasm/tests/traps/ and wasm/tests/refused/, and the canvas
+-- modules (each page's and each digest's, and the campfire's raster, from
+-- their manifests). Each output's exit code and sha256 are written to
+-- `save=` (a TSV: name, code, hash), or held to `against=`'s, each one that
+-- differs named, and the run fails if any does. A lane saves on master's
+-- tree (or its base), then runs `against=` in its worktree.
+--
+-- `exe=` is a js-to-wasm by its Shale path; unset, this tree's dev build
+-- (the prelude's `built_roc`). `only=small` leaves out the canvas modules,
+-- which take most of the time; `only=canvas` runs them alone. Every compile
+-- runs niced (10), one at a time. wasm/programs.shale holds what the modules
+-- print; this holds only that their bytes did not move.
+
+const WHO = "wasm/identity.shale"
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+
+-- The canvas modules: name, manifest, the file kava names, exports.
+const CANVAS = {
+  {"campfire_page", "canvas/campfire/page.program", "kava_scene.kava", "buffer,draw"},
+  {"corner_page", "canvas/corner/page.program", "kava_scene.kava", "buffer,draw"},
+  {"queens_page", "canvas/queens/page.program", "queens_wasm.kava", "state_numbers,plan_numbers"},
+  {"queens_digest", "canvas/queens/digest.program", "queens.kava", ""},
+  {"campfire_digest", "canvas/campfire/digest.program", "campfire.kava", ""},
+  {"corner_digest", "canvas/corner/digest_wasm.program", "corner.kava", ""},
+  {"campfire_raster", "canvas/campfire/raster_wasm.program", "raster_wasm.kava", "input,buffer,render"},
+}
+
+function sha256(text)
+  local r = must(run({"sha256sum"}, {stdin = text, timeout_ms = 60000, tail = 2}))
+  return sub(trim(r.out), 1, 64)
+end
+
+-- One output of js-to-wasm, whole, as a TSV row.
+function row(name, head, text)
+  local r = run(program_argv(WHO, head, text), {timeout_ms = 900000, whole = 16000000, want = WANT_DRIVER, nice = 10})
+  local code = -1
+  if r.ended == "exit" then code = r.code end
+  return name .. "\t" .. code .. "\t" .. sha256(r.out)
+end
+
+function rows_of(exe, only)
+  local rows = {}
+  if only == "all" or only == "small" then
+    for d in {"kava/tests/wasm", "wasm/tests/traps", "wasm/tests/refused"} do
+      local names = {}
+      for n in ls(d) do
+        if ends_with(n, ".kava") or ends_with(n, ".js") then push(names, n) end
+      end
+      sort(names)
+      if #names == 0 then fail(WHO .. ": " .. d .. " holds no program") end
+      for n in names do
+        push(rows, row(d .. "/" .. n, {exe, "file=" .. n}, read(d .. "/" .. n)))
+        yield()
+      end
+    end
+  end
+  if only == "all" or only == "canvas" then
+    for c in CANVAS do
+      local head = {exe, "file=" .. c[3]}
+      if c[4] ~= "" then push(head, "exports=" .. c[4]) end
+      push(rows, row(c[1], head, program_text(WHO, c[2])))
+    end
+  end
+  return rows
+end
+
+function main()
+  local only = arg("only", "all")
+  if not has_item({"all", "small", "canvas"}, only) then fail(WHO .. ": only= is all, small or canvas, not " .. only) end
+  local save = arg("save", "")
+  local against = arg("against", "")
+  local exe = arg("exe", "")
+  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev") else exe = real(exe) end
+  local rows = rows_of(exe, only)
+  local text = join(rows, "\n") .. "\n"
+  print(#rows .. " outputs")
+  if save ~= "" then
+    mkdir(dirname(save))
+    if exists(save) then remove(save) end
+    create(save, text)
+    print("saved " .. save)
+  end
+  if against ~= "" then
+    local want = {}
+    for l in lines(read(against)) do
+      local f = split(l, "\t")
+      if #f ~= 3 then fail(WHO .. ": " .. against .. " holds a line that isn't name, code and hash: " .. l) end
+      want[f[1]] = f[2] .. "\t" .. f[3]
+    end
+    local differ = 0
+    for l in rows do
+      local f = split(l, "\t")
+      if get(want, f[1], "") ~= f[2] .. "\t" .. f[3] then
+        differ = differ + 1
+        print("DIFFERS " .. f[1])
+      end
+    end
+    print(differ .. " of " .. #rows .. " outputs differ from " .. against)
+    if differ > 0 then fail(WHO .. ": " .. differ .. " outputs moved") end
+  end
+  return nil
+end
+
+main()
