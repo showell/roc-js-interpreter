@@ -55,6 +55,22 @@ function total(n: i32): i32 requires 0 <= n && n <= 100 {
   return sum;
 }
 
+// A value the loop only moves toward zero (`divTrunc` or `%` by a literal
+// at least 1) keeps the 0 it starts at or above.
+function digit16(d: i32): i32 requires 0 <= d && d < 16 {
+  return d;
+}
+function digit_sum(n: i32): i32 requires 0 <= n {
+  let v: i32 = n;
+  let sum: i32 = 0;
+  while (v > 0) {
+    sum += digit16(v % 16);
+    v = divTrunc(v, 16);
+  }
+  return sum;
+}
+
 console.log(clamp(5, 0, 3), clamp(-2, 0, 3), span(2, 7, 10), span(8, 3, 10));
 console.log(before(4, 10), next(41), total(10), fill(0, 3, 3));
 console.log(clipped(7, 2, 10), clipped(-4, 30, 10), clipped(20, 30, 10));
+console.log(digit_sum(255), digit_sum(0));

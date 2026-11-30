@@ -19,7 +19,9 @@
 ## - **A loop** forgets, at its head, what its body writes, except that a
 ##   variable the body only counts up keeps its lower bound (and one it only
 ##   counts down, its upper bound): `for (let i = 0; i < n; i++)` knows
-##   `0 <= i` and `i < n` inside.
+##   `0 <= i` and `i < n` inside. One the body only moves toward zero
+##   (`x = divTrunc(x, c)` or `x = x % c`, `c` a literal at least 1) keeps
+##   its interval, widened to take 0.
 ## - **A `requires`** is assumed at its function's entry and proved at every
 ##   call, the call's arguments in place of the parameters. **An `ensures`**
 ##   is proved at every `return`, `result` the value returned and `old(p)`
@@ -92,7 +94,10 @@ KavaContracts :: [].{
 	## return.
 	Subst : { values : Dict(Str, KavaContracts.Estimate), closed : Bool }
 
-	Write : [Up, Down, Any]
+	## How a loop's body writes a variable: only counting up, only counting
+	## down, only toward zero (`x = divTrunc(x, c)` or `x = x % c`, `c` a
+	## literal at least 1), or any other way.
+	Write : [Up, Down, TowardZero, Any]
 
 	## What a stretch of code writes and declares, whether it may `break`, and
 	## the functions written inside it (whose bodies are not gathered).
@@ -668,6 +673,14 @@ KavaContracts :: [].{
 					)
 					ranges = $known.ranges.insert(name, { low: range.low, high: typed.high })
 					{ ..$known, ranges, differences: kept }
+				}
+				(TowardZero, Ok(range)) => {
+					# Each write lies between 0 and the value before it, so the
+					# interval widened to take 0 holds at every pass.
+					low = KavaContracts.smaller(range.low, 0)
+					high = KavaContracts.larger(range.high, 0)
+					forgotten = KavaContracts.forget($known, name)
+					KavaContracts.with_range(forgotten, { name, range: { low, high } })
 				}
 				(Down, Ok(range)) => {
 					kept = KavaContracts.differences_kept(
@@ -1514,6 +1527,35 @@ KavaContracts :: [].{
 		functions: [],
 	}
 
+	## Whether `target = assigned` moves the target's own value toward zero:
+	## `divTrunc(x, c)` or `x % c` of the target `x`, by a literal `c >= 1`,
+	## lies between 0 and `x` whatever `x`'s sign.
+	is_toward_zero : Ast.Target, Ast.Expression -> Bool
+	is_toward_zero = |target, assigned| match target {
+		ToName(name, _, _) => match assigned {
+			Call(
+				Name("divTrunc", _, _),
+				[Single(dividend), Single(divisor)],
+				_,
+			) => KavaContracts.is_shrinking(name, { dividend, divisor })
+			Binary(Remainder, dividend, divisor, _) => {
+				KavaContracts.is_shrinking(name, { dividend, divisor })
+			}
+			_ => False
+		}
+		_ => False
+	}
+
+	## Whether a quotient or remainder is of the name itself by a literal at
+	## least 1.
+	Quotient : { dividend : Ast.Expression, divisor : Ast.Expression }
+
+	is_shrinking : Str, KavaContracts.Quotient -> Bool
+	is_shrinking = |name, { dividend, divisor }| match (dividend, divisor) {
+		(Name(source, _, _), Number(number)) => source == name and number >= 1.0
+		_ => False
+	}
+
 	with_write : KavaContracts.Footprint,
 	{
 		name : Str,
@@ -1645,6 +1687,7 @@ KavaContracts :: [].{
 				write = match (operator, assigned) {
 					(Combine(Add), Number(number)) if number >= 0.0 => Up
 					(Combine(Subtract), Number(number)) if number >= 0.0 => Down
+					(Set, shrunk) if KavaContracts.is_toward_zero(target, shrunk) => TowardZero
 					_ => Any
 				}
 				KavaContracts.target_written(footprint, { target, write })
