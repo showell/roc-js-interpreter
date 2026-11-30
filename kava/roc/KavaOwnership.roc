@@ -730,11 +730,13 @@ KavaOwnership :: [].{
 	## The flow inside a new scope, and the scope's number.
 	scope_entered : KavaOwnership.Flow -> { flow : KavaOwnership.Flow, serial : U64 }
 	scope_entered = |flow| {
-		serial = flow.gathered.serial + 1
-		walk = flow.walk
+		# The flow is taken apart before its parts change, so each has one
+		# owner and changes in place (QUADRATIC.md, entry 12).
+		{ path, gathered, walk } = flow
+		serial = gathered.serial + 1
 		inside = {
-			..flow,
-			gathered: { ..flow.gathered, serial: serial },
+			path,
+			gathered: { ..gathered, serial: serial },
 			walk: { ..walk, scopes: walk.scopes.append(serial) },
 		}
 		{ flow: inside, serial: serial }
@@ -889,15 +891,22 @@ KavaOwnership :: [].{
 		}
 		match KavaOwnership.variable_of(flow.walk, known.slot) {
 			Ok(variable) => {
-				gathered = flow.gathered
 				callee = {
 					variable: variable,
 					name: known.name,
 					holds: holds,
 				}
+				# The flow is taken apart and the Dict taken out of what it
+				# gathered before the Dict grows, so it has one owner and grows
+				# in place: read while the flow still held it, it was copied at
+				# every function a scope declares (QUADRATIC.md, entry 12).
+				{ path, gathered, walk } = flow
+				callees = gathered.callees
+				emptied = { ..gathered, callees: Dict.empty() }
 				{
-					..flow,
-					gathered: { ..gathered, callees: gathered.callees.insert(variable, callee) },
+					path,
+					gathered: { ..emptied, callees: callees.insert(variable, callee) },
+					walk,
 				}
 			}
 			Err(Unplaced) => flow
@@ -1567,10 +1576,9 @@ KavaOwnership :: [].{
 		outer_walk = flow.walk
 		is_here = |fact| KavaOwnership.is_place(code.at, { line: fact.line, column: fact.column })
 		matched_fact = outer_walk.facts.parameters.find_first(is_here)
-		entered = KavaOwnership.scope_entered(flow)
-		serial = entered.serial
-		entered_walk = entered.flow.walk
-		gathered = entered.flow.gathered
+		# The scope entered is taken apart, so what it gathered has one owner.
+		{ flow: entered_flow, serial } = KavaOwnership.scope_entered(flow)
+		{ path: _, gathered, walk: entered_walk } = entered_flow
 		outer_captured = gathered.captured
 		before_matched = gathered.matched
 		# The gathered record lets go of its `matched` before it grows, so
