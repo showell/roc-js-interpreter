@@ -155,7 +155,14 @@ OwnedLowering :: [].{
 							Emit.call(OwnedLowering.append_routine),
 							Emit.store(top(1), Rax),
 						]
-						Ok(Lowered(LoweringBasics.falling(items, after)))
+						Ok(
+							Lowered(
+								LoweringBasics.falling(
+									LoweringBasics.site_items(site, |_| items),
+									after,
+								),
+							),
+						)
 					}
 					Err(Unadded) => Ok(Plain)
 				}
@@ -179,7 +186,14 @@ OwnedLowering :: [].{
 							Emit.store(LoweringBasics.slot_place(slot), Rax),
 							Emit.store(top(0), Rax),
 						]
-						Ok(Lowered(LoweringBasics.falling(items, after)))
+						Ok(
+							Lowered(
+								LoweringBasics.falling(
+									LoweringBasics.site_items(site, |_| items),
+									after,
+								),
+							),
+						)
 					}
 					Err(Unadded) => Ok(Plain)
 				}
@@ -192,13 +206,13 @@ OwnedLowering :: [].{
 				if appended or is_unowned_kind(LoweringBasics.kind_below(state, 0)) {
 					Ok(Plain)
 				} else {
-					Ok(Before(taken_items(top(0))))
+					Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
 				}
 			}
 			SetIndex(_) if depth >= 3 and is_owned_origin(site, { owned, place: depth - 2 }) =>
-				Ok(Before(taken_items(top(1))))
+				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(1)))))
 			UpdateIndex(_) if depth >= 2 and is_owned_origin(site, { owned, place: depth - 1 }) =>
-				Ok(Before(taken_items(top(0))))
+				Ok(Before(LoweringBasics.site_items(site, |_| taken_items(top(0)))))
 			_ => Ok(Plain)
 		}
 	}

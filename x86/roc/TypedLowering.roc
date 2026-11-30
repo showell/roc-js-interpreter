@@ -176,7 +176,13 @@ TypedLowering :: [].{
 						label: ok_label(site, "zero"),
 					},
 				)
-				Ok({ ..lowered, statements: List.concat(zeroed, lowered.statements) })
+				Ok({
+					..lowered,
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(zeroed, lowered.statements),
+					),
+				})
 			}
 			# An item read's trap, its message in `overflow`: the index tested
 			# whole and below the array's length before the read.
@@ -191,7 +197,13 @@ TypedLowering :: [].{
 						label: ok_label(site, "item"),
 					},
 				)
-				Ok({ ..lowered, statements: List.concat(bounded, lowered.statements) })
+				Ok({
+					..lowered,
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(bounded, lowered.statements),
+					),
+				})
 			}
 			# A Map's `get`, its message in `overflow`: a typed Map holds no
 			# `undefined`, so the answer is one exactly when the key is missing.
@@ -207,7 +219,13 @@ TypedLowering :: [].{
 							Emit.jcc(Ne, label),
 						]
 						thrown = thrown_items(site, { message: trap.overflow, label })
-						Ok({ ..lowered, statements: [lowered.statements, tested, thrown].join() })
+						Ok({
+							..lowered,
+							statements: LoweringBasics.site_items(
+								site,
+								|_| [lowered.statements, tested, thrown].join(),
+							),
+						})
 					}
 					kind => {
 						phrase = LoweringBasics.kind_phrase(kind)
@@ -236,7 +254,10 @@ TypedLowering :: [].{
 				)
 				Ok({
 					..lowered,
-					statements: List.concat(lowered.statements, checked),
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(lowered.statements, checked),
+					),
 					falls: Falls(narrowed),
 				})
 			}
@@ -274,7 +295,10 @@ TypedLowering :: [].{
 				}
 				Ok({
 					..lowered,
-					statements: List.concat(lowered.statements, checked),
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(lowered.statements, checked),
+					),
 					falls: Falls(narrowed),
 				})
 			}
@@ -305,7 +329,13 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
-				Ok({ ..lowered, statements: List.concat(lowered.statements, checked) })
+				Ok({
+					..lowered,
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(lowered.statements, checked),
+					),
+				})
 			}
 			_ => {
 				named = if trap.scalar == Whole32 {
@@ -712,7 +742,8 @@ conversion_items = |site, { state, count, name, trap }| {
 			]
 			Ok(
 				LoweringBasics.falling(
-					[zeroed, divided, checked, floored, truncated].join(),
+					LoweringBasics.site_items(site, |_|
+						[zeroed, divided, checked, floored, truncated].join()),
 					LoweringBasics.with_top(gone, Number),
 				),
 			)
@@ -746,8 +777,13 @@ conversion_items = |site, { state, count, name, trap }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					whole.concat(
-						[Instruction(Movsxd({ to: Rax, from: Rax })), Emit.store(callee, Rax)],
+					LoweringBasics.site_items(
+						site,
+						|_|
+							whole.concat([
+								Instruction(Movsxd({ to: Rax, from: Rax })),
+								Emit.store(callee, Rax),
+							]),
 					),
 					LoweringBasics.with_top(gone, Integer(range_of(Whole32))),
 				),
@@ -757,7 +793,8 @@ conversion_items = |site, { state, count, name, trap }| {
 			kind = LoweringBasics.kind_below(state, 0)
 			Ok(
 				LoweringBasics.falling(
-					[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)],
+					LoweringBasics.site_items(site, |_|
+						[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]),
 					LoweringBasics.with_top(gone, kind),
 				),
 			)
@@ -813,7 +850,8 @@ conversion_items = |site, { state, count, name, trap }| {
 			}
 			Ok(
 				LoweringBasics.falling(
-					tested.concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]),
+					LoweringBasics.site_items(site, |_|
+						tested.concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)])),
 					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.scalar)),
 				),
 			)

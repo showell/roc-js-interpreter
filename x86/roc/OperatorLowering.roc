@@ -76,64 +76,80 @@ OperatorLowering :: [].{
 		]
 		arithmetic = |operation|
 			LoweringBasics.falling(
-				loaded.concat([
-					Instruction(Sse({ operation, to: Xmm0, from: Xmm1 })),
-					Instruction(MovsdStore({ to: left, from: Xmm0 })),
-				]),
+				LoweringBasics.site_items(
+					site,
+					|_|
+						loaded.concat([
+							Instruction(Sse({ operation, to: Xmm0, from: Xmm1 })),
+							Instruction(MovsdStore({ to: left, from: Xmm0 })),
+						]),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 			)
 		# The flags of a `ucomisd` leave CF and ZF clear only when the first is
 		# the greater and neither is a NaN, so `a < b` is `b > a`.
 		ordered = |{ first, second, condition }|
 			LoweringBasics.falling(
-				[
-					Instruction(MovsdLoad({ to: Xmm0, from: first })),
-					Instruction(MovsdLoad({ to: Xmm1, from: second })),
-					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-					Instruction(Setcc({ condition, to: Al })),
-				]
-					.concat(LoweringBasics.boolean_items)
-					.append(Instruction(MovMemReg({ to: left, from: Rax }))),
+				LoweringBasics.site_items(
+					site,
+					|_|
+						[
+							Instruction(MovsdLoad({ to: Xmm0, from: first })),
+							Instruction(MovsdLoad({ to: Xmm1, from: second })),
+							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+							Instruction(Setcc({ condition, to: Al })),
+						]
+							.concat(LoweringBasics.boolean_items)
+							.append(Instruction(MovMemReg({ to: left, from: Rax }))),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			)
 		# Two doubles are equal when ZF is set and PF, the NaN's flag, is not.
 		equality = |{ same, parity, joined }|
 			LoweringBasics.falling(
-				loaded.concat([
-					Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-					Instruction(Setcc({ condition: same, to: Al })),
-					Instruction(Setcc({ condition: parity, to: Cl })),
-					Instruction(MovzxByte({ to: Rax, from: Al })),
-					Instruction(MovzxByte({ to: Rcx, from: Cl })),
-					Instruction(
-						Alu({
-							operation: joined,
-							to: Rax,
-							from: Rcx,
-						}),
-					),
-					Emit.imm(Rcx, Boxing.false_bits),
-					Emit.plus(Rax, Rcx),
-					Instruction(MovMemReg({ to: left, from: Rax })),
-				]),
+				LoweringBasics.site_items(
+					site,
+					|_|
+						loaded.concat([
+							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+							Instruction(Setcc({ condition: same, to: Al })),
+							Instruction(Setcc({ condition: parity, to: Cl })),
+							Instruction(MovzxByte({ to: Rax, from: Al })),
+							Instruction(MovzxByte({ to: Rcx, from: Cl })),
+							Instruction(
+								Alu({
+									operation: joined,
+									to: Rax,
+									from: Rcx,
+								}),
+							),
+							Emit.imm(Rcx, Boxing.false_bits),
+							Emit.plus(Rax, Rcx),
+							Instruction(MovMemReg({ to: left, from: Rax })),
+						]),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			)
 		booleans_compared = |condition|
 			LoweringBasics.falling(
-				[
-					Instruction(MovRegMem({ to: Rax, from: left })),
-					Instruction(MovRegMem({ to: Rcx, from: right })),
-					Instruction(
-						Alu({
-							operation: Cmp,
-							to: Rax,
-							from: Rcx,
-						}),
-					),
-					Instruction(Setcc({ condition, to: Al })),
-				]
-					.concat(LoweringBasics.boolean_items)
-					.append(Instruction(MovMemReg({ to: left, from: Rax }))),
+				LoweringBasics.site_items(
+					site,
+					|_|
+						[
+							Instruction(MovRegMem({ to: Rax, from: left })),
+							Instruction(MovRegMem({ to: Rcx, from: right })),
+							Instruction(
+								Alu({
+									operation: Cmp,
+									to: Rax,
+									from: Rcx,
+								}),
+							),
+							Instruction(Setcc({ condition, to: Al })),
+						]
+							.concat(LoweringBasics.boolean_items)
+							.append(Instruction(MovMemReg({ to: left, from: Rax }))),
+				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			)
 		match (operator, kinds) {
@@ -215,7 +231,8 @@ OperatorLowering :: [].{
 							}
 						Ok(
 							LoweringBasics.falling(
-								statements,
+								LoweringBasics.site_items(site, |_|
+									statements),
 								LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 							),
 						)
@@ -242,7 +259,10 @@ OperatorLowering :: [].{
 					Runtime.not_a_number_stop,
 				)
 				done = arithmetic(operation)
-				Ok({ ..done, statements: tested.concat(done.statements) })
+				Ok({
+					..done,
+					statements: LoweringBasics.site_items(site, |_| tested.concat(done.statements)),
+				})
 			}
 			(Less, _)
 			| (LessOrEqual, _)
@@ -310,7 +330,8 @@ OperatorLowering :: [].{
 					}
 				Ok(
 					LoweringBasics.falling(
-						statements,
+						LoweringBasics.site_items(site, |_|
+							statements),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 					),
 				)
@@ -340,7 +361,8 @@ OperatorLowering :: [].{
 				}
 				Ok(
 					LoweringBasics.falling(
-						statements,
+						LoweringBasics.site_items(site, |_|
+							statements),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 					),
 				)
@@ -353,12 +375,16 @@ OperatorLowering :: [].{
 					.concat(LoweringBasics.number_check_items({ kind: kinds.1, place: right }))
 				Ok(
 					LoweringBasics.falling(
-						tested.concat([
-							Emit.load(Rdi, left),
-							Emit.load(Rsi, right),
-							Emit.call(Runtime.power),
-							Emit.store(left, Rax),
-						]),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								tested.concat([
+									Emit.load(Rdi, left),
+									Emit.load(Rsi, right),
+									Emit.call(Runtime.power),
+									Emit.store(left, Rax),
+								]),
+						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 					),
 				)
@@ -441,7 +467,7 @@ OperatorLowering :: [].{
 			.concat(operated)
 			.concat(word_stored_items(site, left))
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), word_kind(site, kind))
-		Ok(LoweringBasics.falling(statements, after))
+		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| statements), after))
 	}
 
 	## `~` of the value on top, in its place: the operand made its 32-bit
@@ -476,7 +502,15 @@ OperatorLowering :: [].{
 		]
 		answer = word_kind(site, LoweringBasics.bitwise_not_kind(kind))
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), answer)
-		Ok(LoweringBasics.falling(made.concat(turned).concat(word_stored_items(site, top)), after))
+		Ok(
+			LoweringBasics.falling(
+				LoweringBasics.site_items(
+					site,
+					|_| made.concat(turned).concat(word_stored_items(site, top)),
+				),
+				after,
+			),
+		)
 	}
 
 	## An ordering of the two values on top that may be numbers, followed by a
@@ -547,7 +581,7 @@ OperatorLowering :: [].{
 			Emit.call(Runtime.compare),
 		]
 			.concat(answered)
-		statements =
+		statements = |_|
 			if kinds == (Number, Number) {
 				compared
 			} else {
@@ -564,7 +598,7 @@ OperatorLowering :: [].{
 			}
 		after = LoweringBasics.without_top(state, 2)
 		{
-			statements,
+			statements: LoweringBasics.site_items(site, statements),
 			falls: Falls(after),
 			branch: Branch({ target, state: after }),
 			result: GivesNothing,
@@ -616,7 +650,8 @@ OperatorLowering :: [].{
 			_ => [Emit.load(Rax, left)].concat(operated).append(Emit.store(left, Rax))
 		}
 		LoweringBasics.falling(
-			statements,
+			LoweringBasics.site_items(site, |_|
+				statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
@@ -713,7 +748,8 @@ OperatorLowering :: [].{
 			}
 		}
 		LoweringBasics.falling(
-			statements,
+			LoweringBasics.site_items(site, |_|
+				statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 4), kind),
 		)
 	}
@@ -807,12 +843,15 @@ OperatorLowering :: [].{
 			)
 		}
 		{
-			statements: [
-				Emit.load(Rax, left),
-				Emit.load(Rcx, right),
-				Emit.cmp(Rax, Rcx),
-				Emit.jcc(falsy, label),
-			],
+			statements: LoweringBasics.site_items(
+				site,
+				|_| [
+					Emit.load(Rax, left),
+					Emit.load(Rcx, right),
+					Emit.cmp(Rax, Rcx),
+					Emit.jcc(falsy, label),
+				],
+			),
 			falls: Falls(narrowed),
 			branch: Branch({ target, state: after }),
 			result: GivesNothing,
@@ -849,7 +888,10 @@ OperatorLowering :: [].{
 			slot,
 			Ready(stepped),
 		) ?? crash "OperatorLowering.integer_update_items: a slot"
-		LoweringBasics.falling(items, LoweringBasics.with_top({ ..state, slots }, pushed))
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, |_| items),
+			LoweringBasics.with_top({ ..state, slots }, pushed),
+		)
 	}
 
 	## A `===` or `!==` of the two values on top, each a known number or a
@@ -903,7 +945,7 @@ OperatorLowering :: [].{
 			Emit.call(Runtime.strict_equal),
 		]
 			.concat(answered)
-		statements =
+		statements = |_|
 			if kinds == (Number, Number) {
 				compared.concat(jumped)
 			} else {
@@ -920,7 +962,7 @@ OperatorLowering :: [].{
 			}
 		after = LoweringBasics.without_top(state, 2)
 		{
-			statements,
+			statements: LoweringBasics.site_items(site, statements),
 			falls: Falls(after),
 			branch: Branch({ target, state: after }),
 			result: GivesNothing,
@@ -988,7 +1030,8 @@ OperatorLowering :: [].{
 			Instruction(MovMemReg({ to: left, from: Rcx })),
 		]
 		LoweringBasics.falling(
-			statements,
+			LoweringBasics.site_items(site, |_|
+				statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 		)
 	}
@@ -1036,7 +1079,8 @@ OperatorLowering :: [].{
 			}
 		Ok(
 			LoweringBasics.falling(
-				compared.concat(flipped).append(Emit.store(left, Rax)),
+				LoweringBasics.site_items(site, |_|
+					compared.concat(flipped).append(Emit.store(left, Rax))),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			),
 		)
@@ -1054,20 +1098,27 @@ OperatorLowering :: [].{
 			(Negate, Number) =>
 				Ok(
 					LoweringBasics.falling(
-						[
-							Instruction(MovRegMem({ to: Rax, from: top })),
-							Instruction(
-								MovRegImm({ to: Rcx, value: (0x8000000000000000).to_i64_wrap() }),
-							),
-							Instruction(
-								Alu({
-									operation: Xor,
-									to: Rax,
-									from: Rcx,
-								}),
-							),
-							Instruction(MovMemReg({ to: top, from: Rax })),
-						],
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[
+									Instruction(MovRegMem({ to: Rax, from: top })),
+									Instruction(
+										MovRegImm({
+											to: Rcx,
+											value: (0x8000000000000000).to_i64_wrap(),
+										}),
+									),
+									Instruction(
+										Alu({
+											operation: Xor,
+											to: Rax,
+											from: Rcx,
+										}),
+									),
+									Instruction(MovMemReg({ to: top, from: Rax })),
+								],
+						),
 						state,
 					),
 				)
@@ -1075,17 +1126,21 @@ OperatorLowering :: [].{
 			(Not, Boolean) =>
 				Ok(
 					LoweringBasics.falling(
-						[
-							Instruction(MovRegMem({ to: Rax, from: top })),
-							Instruction(
-								AluImm({
-									operation: Xor,
-									to: Rax,
-									value: 1,
-								}),
-							),
-							Instruction(MovMemReg({ to: top, from: Rax })),
-						],
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[
+									Instruction(MovRegMem({ to: Rax, from: top })),
+									Instruction(
+										AluImm({
+											operation: Xor,
+											to: Rax,
+											value: 1,
+										}),
+									),
+									Instruction(MovMemReg({ to: top, from: Rax })),
+								],
+						),
 						state,
 					),
 				)
@@ -1093,10 +1148,14 @@ OperatorLowering :: [].{
 				tested = LoweringBasics.truth_items(site, state)?
 				Ok(
 					LoweringBasics.falling(
-						tested
-							.append(Instruction(Setcc({ condition: E, to: Al })))
-							.concat(LoweringBasics.boolean_items)
-							.append(Instruction(MovMemReg({ to: top, from: Rax }))),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								tested
+									.append(Instruction(Setcc({ condition: E, to: Al })))
+									.concat(LoweringBasics.boolean_items)
+									.append(Instruction(MovMemReg({ to: top, from: Rax }))),
+						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Boolean),
 					),
 				)
@@ -1117,9 +1176,13 @@ OperatorLowering :: [].{
 				}
 				Ok(
 					LoweringBasics.falling(
-						[Emit.load(Rax, top), Emit.call(Runtime.check_number)]
-							.concat(negated)
-							.append(Emit.store(top, Rax)),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[Emit.load(Rax, top), Emit.call(Runtime.check_number)]
+									.concat(negated)
+									.append(Emit.store(top, Rax)),
+						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 					),
 				)
@@ -1128,10 +1191,14 @@ OperatorLowering :: [].{
 				tested = LoweringBasics.truth_items(site, state)?
 				Ok(
 					LoweringBasics.falling(
-						tested
-							.append(Instruction(Setcc({ condition: E, to: Al })))
-							.concat(LoweringBasics.boolean_items)
-							.append(Emit.store(top, Rax)),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								tested
+									.append(Instruction(Setcc({ condition: E, to: Al })))
+									.concat(LoweringBasics.boolean_items)
+									.append(Emit.store(top, Rax)),
+						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Boolean),
 					),
 				)
@@ -1163,7 +1230,8 @@ OperatorLowering :: [].{
 				}
 				Ok(
 					LoweringBasics.falling(
-						found.append(Emit.store(top, Rax)),
+						LoweringBasics.site_items(site, |_|
+							found.append(Emit.store(top, Rax))),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), String),
 					),
 				)
@@ -1216,8 +1284,9 @@ OperatorLowering :: [].{
 		}
 		target = LoweringBasics.forward(site, skip)
 		Ok({
-			statements: tested.append(
-				Emit.jcc(Ne, LoweringBasics.place_label(site.context, target)),
+			statements: LoweringBasics.site_items(
+				site,
+				|_| tested.append(Emit.jcc(Ne, LoweringBasics.place_label(site.context, target))),
 			),
 			falls: Falls(LoweringBasics.without_top(state, 1)),
 			branch: Branch({ target, state }),
@@ -1248,12 +1317,18 @@ OperatorLowering :: [].{
 		target = LoweringBasics.forward(site, skip)
 		dropped = LoweringBasics.without_top(after, 1)
 		Ok({
-			statements: compared.statements.concat([
-				Emit.load(Rax, LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)),
-				Emit.imm(Rcx, Boxing.true_bits),
-				Emit.cmp(Rax, Rcx),
-				Emit.jcc(E, LoweringBasics.place_label(site.context, target)),
-			]),
+			statements: LoweringBasics.site_items(
+				site,
+				|_| compared.statements.concat([
+					Emit.load(
+						Rax,
+						LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),
+					),
+					Emit.imm(Rcx, Boxing.true_bits),
+					Emit.cmp(Rax, Rcx),
+					Emit.jcc(E, LoweringBasics.place_label(site.context, target)),
+				]),
+			),
 			falls: Falls(dropped),
 			branch: Branch({ target, state: dropped }),
 			result: GivesNothing,
@@ -1282,7 +1357,7 @@ OperatorLowering :: [].{
 		match LoweringBasics.kind_below(state, 0) {
 			Undefined | Null =>
 				Ok({
-					statements: jumped,
+					statements: LoweringBasics.site_items(site, |_| jumped),
 					falls: Ends,
 					branch: Branch({ target, state: shorted }),
 					result: GivesNothing,
@@ -1299,7 +1374,10 @@ OperatorLowering :: [].{
 					Emit.mark(short_label),
 				]
 				Ok({
-					statements: tested.concat(jumped).append(Emit.mark(going_label)),
+					statements: LoweringBasics.site_items(
+						site,
+						|_| tested.concat(jumped).append(Emit.mark(going_label)),
+					),
 					falls: Falls(state),
 					branch: Branch({ target, state: shorted }),
 					result: GivesNothing,
@@ -1332,7 +1410,7 @@ OperatorLowering :: [].{
 		}
 		jump = JccTo({ condition, label: LoweringBasics.place_label(site.context, target) })
 		Ok({
-			statements: tested.append(jump),
+			statements: LoweringBasics.site_items(site, |_| tested.append(jump)),
 			falls: Falls(LoweringBasics.without_top(state, 1)),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,

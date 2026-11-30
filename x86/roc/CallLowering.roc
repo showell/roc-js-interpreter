@@ -57,12 +57,15 @@ CallLowering :: [].{
 			# node's TypeError for `Map()` or `Set()` without `new`.
 			CollectionClass(name) =>
 				Ok({
-					statements: [
-						Emit.address_of(Rsi, Runtime.new_required_text(name)),
-						Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
-						Emit.call(Runtime.new_error),
-						Emit.jmp(Runtime.throw),
-					],
+					statements: LoweringBasics.site_items(
+						site,
+						|_| [
+							Emit.address_of(Rsi, Runtime.new_required_text(name)),
+							Emit.address_of(Rdi, Runtime.error_name_label("TypeError")),
+							Emit.call(Runtime.new_error),
+							Emit.jmp(Runtime.throw),
+						],
+					),
 					falls: Ends,
 					branch: NoBranch,
 					result: GivesNothing,
@@ -91,7 +94,8 @@ CallLowering :: [].{
 					}
 				Ok(
 					LoweringBasics.falling(
-						made.append(Emit.store(callee_place, Rax)),
+						LoweringBasics.site_items(site, |_|
+							made.append(Emit.store(callee_place, Rax))),
 						LoweringBasics.with_top(
 							LoweringBasics.without_top(state, count + 1),
 							String,
@@ -138,10 +142,17 @@ CallLowering :: [].{
 		result = site.context.returns.get(made) ?? crash "CallLowering.direct_call_items: a result"
 		Ok(
 			LoweringBasics.falling(
-				$items.append(
-					Instruction(
-						MovMemReg({ to: LoweringBasics.stack_place(site.code, base), from: Rax }),
-					),
+				LoweringBasics.site_items(
+					site,
+					|_|
+						$items.append(
+							Instruction(
+								MovMemReg({
+									to: LoweringBasics.stack_place(site.code, base),
+									from: Rax,
+								}),
+							),
+						),
 				),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, count + 1), result),
 			),
@@ -214,7 +225,8 @@ CallLowering :: [].{
 		result_place = LoweringBasics.stack_place(site.code, depth - taken)
 		Ok(
 			LoweringBasics.falling(
-				$items.append(Emit.store(result_place, Rax)),
+				LoweringBasics.site_items(site, |_|
+					$items.append(Emit.store(result_place, Rax))),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, taken), Value),
 			),
 		)
@@ -256,59 +268,61 @@ CallLowering :: [].{
 		done_label = LoweringBasics.inner_label(site, "method_call_done")
 		direct_label = |made| LoweringBasics.inner_label(site, "method_call_${made.to_str()}")
 		pushed = arguments_pushed(site, { state, count })?
-		opened =
-			[Emit.load(Rax, callee_place)]
-				.concat(RuntimeBuilders.tag_load_items(Rax))
-				.concat([
-					Emit.cmp_imm(Rcx, Boxing.function_tag),
-					Emit.jcc(Ne, slow_label),
-					Emit.shl(Rax, 16),
-					Emit.shr(Rax, 16),
-					Emit.mov(Rbx, Rax),
-					Emit.load(Rax, Emit.mem(Rbx, 0)),
-					Emit.plus(Rax, Rbx),
-				])
-		# The first guess's direct call follows its test, which jumps away
-		# when it misses; each other guess's test jumps to its own.
-		(first, others) = match guessed {
-			[one, .. as rest] => (one, rest)
-			[] => crash "CallLowering.method_call_items: a guess, tested above"
-		}
-		entry_test = |made| [
-			Emit.address_of(Rcx, LoweringBasics.value_label(made)),
-			Emit.cmp(Rax, Rcx),
-		]
-		tests =
-			others
-				.map(|made| entry_test(made).append(Emit.jcc(E, direct_label(made))))
-				.join()
-				.concat(entry_test(first))
-				.append(Emit.jcc(Ne, slow_label))
-		directs =
-			[first]
-				.concat(others)
-				.map(
-					|made|
-						[Emit.mark(direct_label(made))]
-							.concat(pushed)
-							.concat([
-								Emit.load(Rax, receiver_place),
-								Emit.save(Rax),
-								CallTo(LoweringBasics.code_label(made)),
-								Emit.plus_imm(Rsp, (8 * (count + 1)).to_i64_wrap()),
-								Emit.store(receiver_place, Rax),
-								Emit.jmp(done_label),
-							]),
-				)
-				.join()
-		statements =
+		# The guesses' tests and direct calls, then the call through a value.
+		written = |_| {
+			opened =
+				[Emit.load(Rax, callee_place)]
+					.concat(RuntimeBuilders.tag_load_items(Rax))
+					.concat([
+						Emit.cmp_imm(Rcx, Boxing.function_tag),
+						Emit.jcc(Ne, slow_label),
+						Emit.shl(Rax, 16),
+						Emit.shr(Rax, 16),
+						Emit.mov(Rbx, Rax),
+						Emit.load(Rax, Emit.mem(Rbx, 0)),
+						Emit.plus(Rax, Rbx),
+					])
+			# The first guess's direct call follows its test, which jumps away
+			# when it misses; each other guess's test jumps to its own.
+			(first, others) = match guessed {
+				[one, .. as rest] => (one, rest)
+				[] => crash "CallLowering.method_call_items: a guess, tested above"
+			}
+			entry_test = |made| [
+				Emit.address_of(Rcx, LoweringBasics.value_label(made)),
+				Emit.cmp(Rax, Rcx),
+			]
+			tests =
+				others
+					.map(|made| entry_test(made).append(Emit.jcc(E, direct_label(made))))
+					.join()
+					.concat(entry_test(first))
+					.append(Emit.jcc(Ne, slow_label))
+			directs =
+				[first]
+					.concat(others)
+					.map(
+						|made|
+							[Emit.mark(direct_label(made))]
+								.concat(pushed)
+								.concat([
+									Emit.load(Rax, receiver_place),
+									Emit.save(Rax),
+									CallTo(LoweringBasics.code_label(made)),
+									Emit.plus_imm(Rsp, (8 * (count + 1)).to_i64_wrap()),
+									Emit.store(receiver_place, Rax),
+									Emit.jmp(done_label),
+								]),
+					)
+					.join()
 			opened
 				.concat(tests)
 				.concat(directs)
 				.append(Emit.mark(slow_label))
 				.concat(slow.statements)
 				.append(Emit.mark(done_label))
-		Ok({ ..slow, statements })
+		}
+		Ok({ ..slow, statements: LoweringBasics.site_items(site, written) })
 	}
 
 	## A closure made as the program runs: its record taken from the heap, the
@@ -421,7 +435,12 @@ CallLowering :: [].{
 			Postfix => old.append(Emit.store(top, Rax)).concat(stepped)
 			Prefix => old.concat(stepped).append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
 		}
-		Ok(LoweringBasics.falling(items, LoweringBasics.with_top(state, Number)))
+		Ok(
+			LoweringBasics.falling(
+				LoweringBasics.site_items(site, |_| items),
+				LoweringBasics.with_top(state, Number),
+			),
+		)
 	}
 
 	## The instructions of spreads and rests: an array literal's items and
@@ -448,34 +467,49 @@ CallLowering :: [].{
 			AppendItem =>
 				Ok(
 					LoweringBasics.falling(
-						[Emit.load(Rdi, top_place(1))]
-							.concat(unboxed(Rdi))
-							.concat([Emit.load(Rsi, top_place(0)), Emit.call("runtime_push_item")]),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[Emit.load(Rdi, top_place(1))]
+									.concat(unboxed(Rdi))
+									.concat([
+										Emit.load(Rsi, top_place(0)),
+										Emit.call("runtime_push_item"),
+									]),
+						),
 						LoweringBasics.without_top(state, 1),
 					),
 				)
 			AppendSpread(_) =>
 				Ok(
 					LoweringBasics.falling(
-						[
-							Emit.load(Rdi, top_place(0)),
-							Emit.call(Runtime.items_of),
-							Emit.mov(Rsi, Rax),
-							Emit.load(Rdi, top_place(1)),
-						]
-							.concat(unboxed(Rdi))
-							.append(Emit.call(Runtime.concat_item)),
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[
+									Emit.load(Rdi, top_place(0)),
+									Emit.call(Runtime.items_of),
+									Emit.mov(Rsi, Rax),
+									Emit.load(Rdi, top_place(1)),
+								]
+									.concat(unboxed(Rdi))
+									.append(Emit.call(Runtime.concat_item)),
+						),
 						LoweringBasics.without_top(state, 1),
 					),
 				)
 			SpreadFields(_) =>
 				Ok(
 					LoweringBasics.falling(
-						[
-							Emit.load(Rdi, top_place(1)),
-							Emit.load(Rsi, top_place(0)),
-							Emit.call(Runtime.spread_fields),
-						],
+						LoweringBasics.site_items(
+							site,
+							|_|
+								[
+									Emit.load(Rdi, top_place(1)),
+									Emit.load(Rsi, top_place(0)),
+									Emit.call(Runtime.spread_fields),
+								],
+						),
 						LoweringBasics.without_top(state, 1),
 					),
 				)
@@ -500,7 +534,8 @@ CallLowering :: [].{
 				]
 				Ok(
 					LoweringBasics.falling(
-						$listed.concat(called),
+						LoweringBasics.site_items(site, |_|
+							$listed.concat(called)),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Object),
 					),
 				)
@@ -510,13 +545,17 @@ CallLowering :: [].{
 					Closure(_) | Value =>
 						Ok(
 							LoweringBasics.falling(
-								[
-									Emit.load(Rdi, top_place(1)),
-									Emit.load(Rsi, top_place(0)),
-									Emit.imm(Rdx, Boxing.undefined_bits),
-									Emit.call(Runtime.call_spread),
-									Emit.store(top_place(1), Rax),
-								],
+								LoweringBasics.site_items(
+									site,
+									|_|
+										[
+											Emit.load(Rdi, top_place(1)),
+											Emit.load(Rsi, top_place(0)),
+											Emit.imm(Rdx, Boxing.undefined_bits),
+											Emit.call(Runtime.call_spread),
+											Emit.store(top_place(1), Rax),
+										],
+								),
 								LoweringBasics.with_top(
 									LoweringBasics.without_top(state, 2),
 									Value,
@@ -535,7 +574,8 @@ CallLowering :: [].{
 					Log =>
 						Ok(
 							LoweringBasics.falling(
-								[Emit.load(Rdi, top_place(0)), Emit.call(Runtime.log_spread)],
+								LoweringBasics.site_items(site, |_|
+									[Emit.load(Rdi, top_place(0)), Emit.call(Runtime.log_spread)]),
 								after(Undefined),
 							),
 						)
@@ -551,18 +591,27 @@ CallLowering :: [].{
 							Emit.call(Runtime.extreme_of),
 							Emit.store(receiver, Rax),
 						]
-						Ok(LoweringBasics.falling(called, after(Number)))
+						Ok(
+							LoweringBasics.falling(
+								LoweringBasics.site_items(site, |_| called),
+								after(Number),
+							),
+						)
 					}
 					Value =>
 						Ok(
 							LoweringBasics.falling(
-								[
-									Emit.load(Rdi, top_place(1)),
-									Emit.load(Rsi, top_place(0)),
-									Emit.load(Rdx, receiver),
-									Emit.call(Runtime.call_spread),
-									Emit.store(receiver, Rax),
-								],
+								LoweringBasics.site_items(
+									site,
+									|_|
+										[
+											Emit.load(Rdi, top_place(1)),
+											Emit.load(Rsi, top_place(0)),
+											Emit.load(Rdx, receiver),
+											Emit.call(Runtime.call_spread),
+											Emit.store(receiver, Rax),
+										],
+								),
 								after(Value),
 							),
 						)
@@ -624,7 +673,7 @@ CallLowering :: [].{
 				),
 			)
 		}
-		statements = [
+		statements = |_| [
 			Emit.address_of(Rax, landing),
 			Emit.save(Rax),
 			Emit.save(Rbp),
@@ -637,7 +686,7 @@ CallLowering :: [].{
 			.concat(placed)
 			.concat([Emit.jmp(LoweringBasics.place_label(site.context, target)), Emit.mark(after)])
 		Ok({
-			statements,
+			statements: LoweringBasics.site_items(site, statements),
 			falls: Falls(state),
 			branch: Branch({ target, state: sent }),
 			result: GivesNothing,

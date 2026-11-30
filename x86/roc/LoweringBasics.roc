@@ -1014,7 +1014,12 @@ LoweringBasics :: [].{
 			}).concat(stepped)
 			Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
 		}
-		Ok(LoweringBasics.falling(checked.concat(items), LoweringBasics.with_top(numbered, Number)))
+		Ok(
+			LoweringBasics.falling(
+				LoweringBasics.site_items(site, |_| checked.concat(items)),
+				LoweringBasics.with_top(numbered, Number),
+			),
+		)
 	}
 
 	## `o.k++`, `--o.k` and their kin, the receiver on top: the runtime's
@@ -1052,7 +1057,8 @@ LoweringBasics :: [].{
 		]
 		Ok(
 			LoweringBasics.falling(
-				items,
+				LoweringBasics.site_items(site, |_|
+					items),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),
 		)
