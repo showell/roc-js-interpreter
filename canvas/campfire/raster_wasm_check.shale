@@ -26,7 +26,7 @@ function main()
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/raster"
   mkdir(dir)
   local source = read("canvas/campfire/raster.kava") .. "\n" .. read("canvas/campfire/raster_wasm.kava")
-  local made = run({exe, "file=raster_wasm.kava", "exports=input,buffer,render", source}, {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "js-to-wasm raster_wasm.kava", whole = 4000000, want = WANT_DRIVER})
+  local made = run(program_argv(WHO, {exe, "file=raster_wasm.kava", "exports=input,buffer,render"}, source), {timeout_ms = 120000, cpu_budget_ms = 60000, stage = "js-to-wasm raster_wasm.kava", whole = 4000000, want = WANT_DRIVER})
   if made.code ~= 0 then fail(WHO .. ": js-to-wasm exited " .. made.code .. ": " .. trim(made.out)) end
   local path = dir .. "/raster.wasm"
   if exists(path) then remove(path) end

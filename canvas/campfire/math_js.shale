@@ -13,7 +13,7 @@ const WANT_KAVA = "kava: the KavaScript front end, built here"
 
 function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
-  local r = run({exe, "strip", "math.kava", read("kava/lib/math.kava")}, {timeout_ms = 60000, whole = 400000, want = WANT_KAVA})
+  local r = run(program_argv(WHO, {exe, "strip", "math.kava"}, read("kava/lib/math.kava")), {timeout_ms = 60000, whole = 400000, want = WANT_KAVA})
   if r.code ~= 0 then fail(WHO .. ": kava strip: " .. trim(r.out)) end
   replace("canvas/campfire/math.js", r.out)
   print("canvas/campfire/math_js: wrote canvas/campfire/math.js from kava/lib/math.kava")

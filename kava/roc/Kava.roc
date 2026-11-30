@@ -33,7 +33,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes
 # (MAX_ARG_STRLEN), so a program past that comes split at its lines' ends,
-# as js-to-wasm's does (the prelude's `wasm_argv`).
+# as js-to-wasm's does (the prelude's `program_argv`).
 import KavaOutput
 
 main! = |arguments| {
@@ -45,9 +45,9 @@ main! = |arguments| {
 		arguments.get(1),
 		arguments.len() > 2,
 	) {
-		(Ok("strip"), Ok(file), True) => write_output!({ file: file, text: text, mode: Strip })
-		(Ok("checked"), Ok(file), True) => write_output!({ file: file, text: text, mode: Check })
-		(Ok("counted"), Ok(file), True) => write_output!({ file: file, text: text, mode: Count })
+		(Ok("strip"), Ok(file), True) => write_output!({ file, text, mode: Strip })
+		(Ok("checked"), Ok(file), True) => write_output!({ file, text, mode: Check })
+		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
 		_ => {
 			echo!("usage: kava strip|checked|counted <file> \"<program>\"...\n")
 			Err(Exit(2))
