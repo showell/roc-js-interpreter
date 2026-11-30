@@ -18,7 +18,10 @@
 //    raster.js filling corner.js's frame(t).
 //    Then it draws pairs of t in one stinger, in order, so the second of
 //    each copies back the held picture the first made (kava_scene.kava's
-//    `draw`), and holds the second's buffer to the same.
+//    `draw`), and holds the second's buffer to the same. Then it draws a
+//    slow driver's frames, one every 140 ms through the first stinger, so
+//    the replay's held picture is filled in slices on frames far apart,
+//    and holds each frame's buffer to the same.
 // 4. It times a frame at 960 by 540, the module's draw against corner.js's
 //    frame and raster.js's fill, after warm-up runs.
 // 5. It opens kava.html in headless Chromium at 960 by 540, sets the clock
@@ -121,6 +124,27 @@ for (const [first, second] of PAIRS) {
 	} else {
 		console.log("t=" + second + " after t=" + first + ", the held picture copied back: fnv1a " + hex(got) + ", as raster.js over corner.js");
 	}
+}
+
+// A slow driver's frames through the first stinger, one every 140 ms, as
+// the page draws at on a slow screen: the copy-back frames fill the
+// replay's held scene a slice at a time, a frame catching up the slices
+// it skipped, and the first frame under the navy fills the rest and keeps
+// it. Each frame's buffer must be raster.js's all the same.
+{
+	const out = new Uint8ClampedArray(W * H * 4);
+	let held = 0;
+	for (let k = 0; k <= 10; k++) {
+		const t = Math.round((30.62 + 0.14 * k) * 100) / 100;
+		if (!scene.draw(t, W, H, out)) throw new Error("the module trapped: " + said);
+		const got = fnv1a(out);
+		const want = oracle(t);
+		if (got !== want) {
+			console.log("FAIL t=" + t + " in a slow driver's run through the stinger: wasm " + hex(got) + ", raster.js " + hex(want));
+			wrong++;
+		} else held++;
+	}
+	console.log("a slow driver's run, t=30.62 to 32.02 every 0.14: " + held + " of 11 frames as raster.js over corner.js");
 }
 
 // The frame time at the page's size: each side makes frame(t)'s polygons
