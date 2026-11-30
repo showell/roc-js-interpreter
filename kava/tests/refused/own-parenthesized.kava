@@ -1,0 +1,4 @@
+// refused: `own` goes before a variable's bare name, `own a`: JavaScript reads `own(...)` as a call of a function `own`, which KavaScript doesn't allow: drop the parentheses (line 3, column 11)
+own const xs = [1];
+const y = own (xs);
+console.log(y);

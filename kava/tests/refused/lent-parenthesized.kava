@@ -1,0 +1,4 @@
+// refused: `lent` goes before a variable's bare name, `lent a`: JavaScript reads `lent(...)` as a call of a function `lent`, which KavaScript doesn't allow: drop the parentheses (line 4, column 19)
+function total(lent xs) { return xs.length; }
+const a = [1, 2];
+console.log(total(lent (a)));

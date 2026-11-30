@@ -773,8 +773,8 @@ KavaReader :: [].{
 					),
 				)
 			}
-			Name(word) if KavaReader.is_held_literal(reader, word) => {
-				Err(KavaState.fault_here(reader, KavaReader.held_literal_fault(word, next.kind)))
+			Name(word) if KavaReader.is_held_opener(reader, word) => {
+				Err(KavaState.fault_here(reader, KavaReader.held_opener_fault(word, next.kind)))
 			}
 			Name(word) if KavaReader.is_keyword(word) => Ok(KavaState.advance(reader))
 			Name(word) => Ok(KavaState.advance(KavaReader.name_met(reader, word)))
@@ -784,26 +784,32 @@ KavaReader :: [].{
 
 	## Whether `own`, `lent` or `inout` stands before an array or an object
 	## literal on its line (`f(lent [1])`), which JavaScript would read as an
-	## index into, or a stray block after, a name nothing declares: refused,
-	## since only a variable has an owner to hand over or lend from. A
-	## property of that name (`o.lent[0]`) is no such word.
-	is_held_literal : KavaState.State, Str -> Bool
-	is_held_literal = |reader, word| {
+	## index into, or a stray block after, a name nothing declares; or before
+	## a `(` on any line (`f(lent (a))`, `own(xs)`), which JavaScript reads as
+	## a call of a function of that name, whatever lies between: each
+	## refused, since the word goes before a variable's bare name (LANGUAGE.md
+	## 2.9) and only a variable has an owner to hand over or lend from. A
+	## property of that name (`o.lent[0]`, `o.own(x)`) and a function's own
+	## name (`function lent(`) are no such word.
+	is_held_opener : KavaState.State, Str -> Bool
+	is_held_opener = |reader, word| {
 		next = KavaState.next_token(reader).kind
-		is_literal = next == Punct("[") or next == Punct("{")
-		is_property = if reader.at == 0 {
+		is_literal = (next == Punct("[") or next == Punct("{")) and KavaState.is_next_on_line(reader)
+		is_call = next == Punct("(")
+		is_named = if reader.at == 0 {
 			False
 		} else {
 			previous = KavaState.previous_token(reader).kind
-			previous == Punct(".") or previous == Punct("?.")
+			previous == Punct(".") or previous == Punct("?.") or previous == Name("function")
 		}
 		is_word = ["own", "lent", "inout"].contains(word)
-		is_word and is_literal and !is_property and KavaState.is_next_on_line(reader)
+		is_word and (is_literal or is_call) and !is_named
 	}
 
-	## The refusal of `word` before a literal opened by `opener`.
-	held_literal_fault : Str, Lexer.TokenKind -> Str
-	held_literal_fault = |word, opener| {
+	## The refusal of `word` before the literal or the parenthesis `opener`
+	## opens.
+	held_opener_fault : Str, Lexer.TokenKind -> Str
+	held_opener_fault = |word, opener| {
 		named = if (opener == Punct("[")) "`const xs = [...]`" else "`const o = {...}`"
 		no_owner = "a literal has no owner to lend from"
 		does = match word {
@@ -812,7 +818,13 @@ KavaReader :: [].{
 			_ => "lends a variable: ${no_owner}"
 		}
 		bare = "name it first (${named}) or pass it bare"
-		if (word == "inout") "`inout` ${does}" else "`${word}` ${does}; ${bare}"
+		if opener == Punct("(") {
+			"`${word}` goes before a variable's bare name, `${word} a`: JavaScript reads `${word}(...)` as a call of a function `${word}`, which KavaScript doesn't allow: drop the parentheses"
+		} else if word == "inout" {
+			"`inout` ${does}"
+		} else {
+			"`${word}` ${does}; ${bare}"
+		}
 	}
 
 	## The reader with the place here recorded when counted mode charges it
