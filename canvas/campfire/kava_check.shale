@@ -31,7 +31,7 @@ const WANT_NODE = "kava: node is KavaScript's oracle"
 const PORT = "canvas/campfire/campfire.kava"
 -- KavaScript's math, whose strip is canvas/campfire/math.js.
 const MATH = "kava/lib/math.kava"
-const RASTER = "canvas/campfire/raster.kava"
+const RASTER = "kava/lib/raster.kava"
 -- The port's program: its files, in order.
 const PROGRAM = "canvas/campfire/digest.program"
 

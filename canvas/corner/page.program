@@ -14,5 +14,5 @@ kava/lib/mesh.kava
 kava/lib/view.kava
 kava/lib/sky.kava
 canvas/corner/corner.kava
-canvas/campfire/raster.kava
+kava/lib/raster.kava
 canvas/corner/kava_scene.kava

@@ -31,7 +31,7 @@ function source_view(link) {
 	function repo_path(file) {
 		if (file.repo) return file.repo;
 		if (file.name === "math.kava" || file.name === "font.kava" || file.name === "scene.kava") return "kava/lib/" + file.name;
-		if (file.name === "raster.kava") return "canvas/campfire/raster.kava";
+		if (file.name === "raster.kava") return "kava/lib/raster.kava";
 		var home = null;
 		KAVA_SOURCE.forEach(function (f) {
 			if (f.main) home = { "corner.kava": "canvas/corner/", "campfire.kava": "canvas/campfire/", "queens.kava": "canvas/queens/" }[f.name] || null;

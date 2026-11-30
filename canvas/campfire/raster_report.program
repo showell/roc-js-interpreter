@@ -12,5 +12,5 @@ kava/lib/mesh.kava
 kava/lib/view.kava
 kava/lib/sky.kava
 canvas/campfire/campfire.kava
-canvas/campfire/raster.kava
+kava/lib/raster.kava
 canvas/campfire/raster_report.kava

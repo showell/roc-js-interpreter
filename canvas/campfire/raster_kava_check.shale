@@ -29,7 +29,7 @@ const WHO = "canvas/campfire/raster_kava_check.shale"
 const GOLDEN = "canvas/campfire/raster.golden"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
-const PORT = "canvas/campfire/raster.kava"
+const PORT = "kava/lib/raster.kava"
 const PROGRAM = "canvas/campfire/raster_report.program"
 
 function node_transcript(path)
