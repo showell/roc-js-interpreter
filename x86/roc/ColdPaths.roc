@@ -8,15 +8,18 @@
 ##
 ## **What is moved.** A slow way is the statements from a label whose name
 ## ends in `slow` (an inner label, `LoweringBasics.inner_label(site,
-## "field_slow")`) up to its `done`, when the statement just before that
-## label is a `jmp done` and `done` is marked later in the function. Nothing
-## falls into it (the jump before it is unconditional), and only its end falls
+## "field_slow")`) up to its `done`, when the last statement before that
+## label that isn't a label is a `jmp done` and `done` is marked later in the
+## function. The labels between go with it (a field read's last miss, its
+## `entry_miss_<n>`, is marked with its `field_slow`). Nothing falls into it
+## (the jump before it is unconditional), and only its end falls
 ## out, into `done`, which the moved copy reaches by a jump instead. A slow way
 ## inside another stays with it.
 ##
-## **Where.** After the function's last statement, which must be a `ret` or
-## an unconditional jump, so no way falls into the moved code; a function that
-## ends otherwise is left as it was. Labels are labels, so every jump into the
+## **Where.** After the function's last instruction, which must be a `ret` or
+## an unconditional jump, so no way falls into the moved code, and before the
+## labels that end the function, which stay last; a function that ends
+## otherwise is left as it was. Labels are labels, so every jump into the
 ## moved code still reaches it, and the post-passes (Jumps, Forwarding,
 ## Moves) see ordinary jumps.
 import Assembly
@@ -40,7 +43,10 @@ ColdPaths :: [].{
 		var $at = 0
 		while $at < statements.len() {
 			statement = statements.get($at) ?? crash "ColdPaths.moved: a statement"
-			way = match (statement, $kept.last()) {
+			labels_before = trailing_marks($kept)
+			jump_at = $kept.len() - labels_before
+			before = if (jump_at == 0) Err(OutOfBounds) else $kept.get(jump_at - 1)
+			way = match (statement, before) {
 				(Mark(label), Ok(JmpTo(done))) if label.ends_with("slow") =>
 					match $marks.get(done) {
 						Ok(end) if end > $at => Ok({ done, end })
@@ -50,13 +56,15 @@ ColdPaths :: [].{
 			}
 			match way {
 				Ok({ done, end }) => {
-					block = statements.sublist({ start: $at, len: end - $at })
+					block = $kept
+						.drop_first(jump_at)
+						.concat(statements.sublist({ start: $at, len: end - $at }))
 					$cold = $cold.concat(block)
 					if !ends_unconditionally(block) {
 						$cold = $cold.append(JmpTo(done))
 					}
 					# The fast way's `jmp done` now lies just before `done:`.
-					$kept = $kept.drop_last(1)
+					$kept = $kept.take_first(jump_at - 1)
 					$at = end
 				}
 				Err(NotSlow) => {
@@ -65,12 +73,32 @@ ColdPaths :: [].{
 				}
 			}
 		}
-		if $cold.is_empty() or !ends_unconditionally($kept) {
+		# The labels that end the function stay at its end.
+		body_end = $kept.len() - trailing_marks($kept)
+		body = $kept.take_first(body_end)
+		if $cold.is_empty() or !ends_unconditionally(body) {
 			statements
 		} else {
-			$kept.concat($cold)
+			body.concat($cold).concat($kept.drop_first(body_end))
 		}
 	}
+}
+
+## How many statements at the end of `statements` are labels.
+trailing_marks : List(Assembly.Statement) -> U64
+trailing_marks = |statements| {
+	var $count = 0
+	var $at = statements.len()
+	while $at > 0 {
+		match statements.get($at - 1) {
+			Ok(Mark(_)) => {
+				$count = $count + 1
+				$at = $at - 1
+			}
+			_ => return $count
+		}
+	}
+	$count
 }
 
 ## Whether the last statement never falls through: a `ret` or a jump.
@@ -101,6 +129,32 @@ expect
 			Mark("p_done"),
 			Instruction(Ret),
 			Mark("p_slow"),
+			Instruction(Push(Rax)),
+			JmpTo("p_done"),
+		])
+
+# A field read's shape: the last miss's label is marked with the slow way's,
+# and moves with it.
+expect
+	Assembly.assemble(
+		ColdPaths.moved([
+			JccTo({ condition: Ne, label: "p_miss" }),
+			Instruction(Syscall),
+			JmpTo("p_done"),
+			Mark("p_miss"),
+			Mark("p_field_slow"),
+			Instruction(Push(Rax)),
+			Mark("p_done"),
+			Instruction(Ret),
+		]),
+	)
+		== Assembly.assemble([
+			JccTo({ condition: Ne, label: "p_miss" }),
+			Instruction(Syscall),
+			Mark("p_done"),
+			Instruction(Ret),
+			Mark("p_miss"),
+			Mark("p_field_slow"),
 			Instruction(Push(Rax)),
 			JmpTo("p_done"),
 		])
