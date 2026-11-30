@@ -1526,7 +1526,13 @@ numbers_tested_items = |sides, label| {
 		[Emit.imm(Rcx, Boxing.tag_bits(Boxing.first_tag))]
 			.concat(
 				tested
-					.map(|(_, place)| [Emit.load(Rax, place), Emit.cmp(Rax, Rcx), Emit.jcc(Ae, label)])
+					.map(
+						|(_, place)| [
+							Emit.load(Rax, place),
+							Emit.cmp(Rax, Rcx),
+							Emit.jcc(Ae, label),
+						],
+					)
 					.join(),
 			)
 	}

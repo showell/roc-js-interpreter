@@ -278,19 +278,31 @@ guarded_items : LoweringBasics.Site,
 } -> List(Assembly.Statement)
 guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
 	slow_label = LoweringBasics.inner_label(site, "field_slow")
+	# A value that may be no object has the object's tag taken off its top
+	# bits by an `xor`, which leaves them 0 exactly when it was an object, and
+	# its address with them: one instruction fewer than the tag shifted down,
+	# compared, and cleared by two shifts. Every way to `slow_label` loads the
+	# receiver again.
 	tag_test =
 		if receiver_kind == Value {
-			RuntimeBuilders.tag_load_items(Rdi).concat([
-				Emit.cmp_imm(Rcx, Boxing.object_tag),
-				Emit.jcc(Ne, slow_label),
-			])
+			[
+				Emit.imm(Rcx, Boxing.tag_bits(Boxing.object_tag)),
+				Instruction(
+					Alu({
+						operation: Xor,
+						to: Rdi,
+						from: Rcx,
+					}),
+				),
+			]
+				.concat(RuntimeBuilders.tag_load_items(Rdi))
+				.append(Emit.jcc(Ne, slow_label))
 		} else {
-			[]
+			RuntimeBuilders.unboxed_items(Rdi)
 		}
 	opened =
 		[Emit.load(Rdi, receiver)]
 			.concat(tag_test)
-			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.load(Rcx, Emit.mem(Rdi, 0)),
 				Emit.load(Rdi, Emit.mem(Rdi, 16)),

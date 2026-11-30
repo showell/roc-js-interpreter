@@ -325,7 +325,20 @@ Heap :: [].{
 		size : I64,
 		label : Str,
 	} -> List(Assembly.Statement)
-	allocate_known_items = |{ kind, size, label }| {
+	allocate_known_items = |{ kind, size, label }|
+		Heap.allocate_known_written_items({ kind, size, label, written: 0 })
+
+	## `allocate_known_items`, for a site that writes the block's first
+	## `written` words itself before anything can collect: those are not
+	## zeroed. A new object's record writes its five words of counts and
+	## addresses (Runtime's new object routine).
+	allocate_known_written_items : {
+		kind : Heap.BlockKind,
+		size : I64,
+		label : Str,
+		written : I64,
+	} -> List(Assembly.Statement)
+	allocate_known_written_items = |{ kind, size, label, written }| {
 		asked = (size + kept_bytes(kind) + 7) // 8 * 8
 		class = class_of(asked)
 		block = class_block(class)
@@ -368,7 +381,7 @@ Heap :: [].{
 				Emit.mark(header),
 				Emit.zero(Rax),
 			]
-				.concat(zeroed_words_items(asked // 8))
+				.concat(zeroed_words_items({ from: written, words: asked // 8 }))
 				.concat([
 					Emit.load(Rax, Heap.allocations_place),
 					Emit.plus_imm(Rax, 1),
@@ -585,12 +598,12 @@ class_of = |asked| {
 	}
 }
 
-## The stores of `rax`, which holds 0, to the first `words` words past the
-## header of the block whose header is at `rdi`.
-zeroed_words_items : I64 -> List(Assembly.Statement)
-zeroed_words_items = |words| {
+## The stores of `rax`, which holds 0, to the words from `from` up to
+## `words` past the header of the block whose header is at `rdi`.
+zeroed_words_items : { from : I64, words : I64 } -> List(Assembly.Statement)
+zeroed_words_items = |{ from, words }| {
 	var $out = []
-	for word in 0..<words {
+	for word in from..<words {
 		$out = $out.append(Emit.store(Emit.mem(Rdi, 8 + 8 * word), Rax))
 	}
 	$out

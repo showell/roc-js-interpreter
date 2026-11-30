@@ -1558,10 +1558,11 @@ container_items = {
 	].join()
 	new_object = [Emit.mark(Runtime.new_object)]
 		.concat(
-			Heap.allocate_known_items({
+			Heap.allocate_known_written_items({
 				kind: Object,
 				size: 40 + 4 * 16,
 				label: Runtime.new_object,
+				written: 5,
 			}),
 		)
 		.concat([
