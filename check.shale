@@ -81,9 +81,10 @@
 -- valgrind on each kernel of kava/tests/compile/ at n, 2n, 4n and 8n, and
 -- holds each doubling's ratio to the kernel's bound, a `//@ known` line
 -- holding a known failure at its ratio; and wasm/lowering_scaling.shale
--- holds js-to-wasm's lowering, by its CPU at n, 2n, 4n and 8n functions
--- whose traps and text constants grow with it, to a last doubling of at
--- most 2.50x.
+-- holds js-to-wasm's lowering, its instructions counted under valgrind at
+-- n, 2n, 4n and 8n functions whose traps and text constants grow with it,
+-- to each doubling's bound. tools/scaling_counted.shale, first, holds each
+-- of the tier's scripts to counting with valgrind, never timing CPU.
 --
 -- Each of these runs but counts=1 takes the box's heavy lock (x86/heavy_lock.shale) once, for
 -- the whole run: a heavy tier it runs goes on under it, and another heavy
@@ -314,6 +315,7 @@ if COUNTS then
 else
   local held = heavy_lock("check.shale")
   if SCALING then
+    script_check("tools/scaling_counted.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
     script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000, "kava compile scaling: ")
     script_check("wasm/lowering_scaling.shale", "js-to-wasm's lowering against a program's traps and text constants, held to its growth", nil, 600000, "wasm lowering scaling: ")
   elseif JS then

@@ -1,0 +1,42 @@
+-- tools/scaling_counted.shale: each script of check.shale's scaling tier
+-- counts instructions with valgrind (cachegrind), never times CPU. A count
+-- is exact on a busy box; a CPU time held to a ratio flaked (the first form
+-- of wasm/lowering_scaling.shale). From the repository's root:
+--
+--   shale tools/scaling_counted.shale
+--
+-- A script passes when a line outside a comment names valgrind's argv,
+-- `"valgrind", "--tool=cachegrind"`. The plant, a script that times CPU,
+-- must fail every run, so the check can't pass by matching nothing.
+
+const WHO = "tools/scaling_counted.shale"
+-- The scaling tier's scripts (check.shale's `scaling=1`).
+const SCRIPTS = {"kava/compile_scaling.shale", "wasm/lowering_scaling.shale"}
+
+const PLANT = [==[
+-- counts with valgrind, says this comment, which doesn't count
+function cpu_at(exe, text)
+  local r = run({exe, text}, {timeout_ms = 900000, whole = 100000})
+  return r.cpu_ms
+end
+]==]
+
+-- Whether a script's text runs valgrind's cachegrind.
+function counts_with_valgrind(text)
+  for l in lines(text) do
+    if not starts_with(trim(l), "--") and contains(l, "\"valgrind\", \"--tool=cachegrind\"") then return true end
+  end
+  return false
+end
+
+function main()
+  if counts_with_valgrind(PLANT) then fail(WHO .. ": the plant, a script that times CPU, passed") end
+  local failed = {}
+  for script in SCRIPTS do
+    if not counts_with_valgrind(read(script)) then push(failed, script) end
+  end
+  if #failed > 0 then fail(WHO .. ": " .. join(failed, ", ") .. " doesn't count with valgrind (`\"valgrind\", \"--tool=cachegrind\"`): a scaling script counts instructions, never times CPU") end
+  print("PASS  scaling_counted: " .. #SCRIPTS .. " scaling scripts count with valgrind, the plant caught")
+end
+
+main()

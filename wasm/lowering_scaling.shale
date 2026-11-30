@@ -12,21 +12,38 @@
 -- instructions, so a lowering that scans the traps or the constants at each
 -- instruction (QUADRATIC.md's class C) costs n² where one that looks them
 -- up costs n. Each size is two phases of js-to-wasm
--- (wasm/roc/JsToWasm.roc's `stop=`), `analysed` and `lowered`, each the
--- least CPU of two runs, and the lowering's own CPU is the second less the
--- first (as wasm/phases.shale
--- splits its phases). The dev build, as the checks use it, unless
--- mode=speed.
+-- (wasm/roc/JsToWasm.roc's `stop=`), `analysed` and `lowered`, and the
+-- lowering's own count is the second less the first (as wasm/phases.shale
+-- splits its phases). The dev build, as the checks use it.
 --
--- The hold: the last doubling's ratio (the lowering at 8n over 4n) is at
--- most BOUND. A linear lowering's ratio is near 2 (2.25x once indexed);
--- the scans of every trap and every text constant at each instruction made
--- it 3.77x (QUADRATIC.md, entry 14). check.shale's `scaling=1` tier runs it.
+-- **THE COUNT** is valgrind's, as kava/compile_scaling.shale's is:
+-- `valgrind --tool=cachegrind` counts every instruction js-to-wasm runs,
+-- exactly, so a count is the same on a loaded box as on a quiet one and
+-- the hold doesn't flake as a CPU time's did. It runs niced under the
+-- box's heavy lock (x86/heavy_lock.shale; under check.shale, which holds
+-- it, it goes on under its holder's), its programs and valgrind's logs in
+-- a folder of its own under gen/wasm/<checkout>/lowering/, removed when
+-- the run passes and kept when it fails.
+--
+-- **THE HOLD.** Each doubling's ratio is at most BOUND, 2.70. With the
+-- indexes the doublings are 2.14, 2.33, 2.60; with the scans of every trap
+-- and text constant they were 2.26, 2.52, 2.86 (QUADRATIC.md, entry 14).
+-- The counts are exact, so the bound needs no room for noise, only for a
+-- change's own cost: 0.10 above the indexes' worst, 0.16 under the scans'.
+-- The lowering is still superlinear here (`states_of` at every pass over
+-- every code); a fix there should lower the bound.
+-- check.shale's `scaling=1` tier runs it.
+
+use("repos:roc-js-interpreter/x86/heavy_lock.shale")
 
 const WHO = "wasm/lowering_scaling.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
--- The last doubling's ratio, in hundredths, at most.
-const BOUND = 250
+const WANT_VALGRIND = "wasm: valgrind's cachegrind counts the lowering's instructions"
+-- Each doubling's ratio, in hundredths, at most.
+const BOUND = 270
+-- n, 2n, 4n and 8n. At n = 200, js-to-wasm runs out of memory under
+-- valgrind.
+const SIZES = {12, 24, 48, 96}
 
 -- The kernel at n functions.
 function kernel(n)
@@ -49,49 +66,66 @@ function kernel(n)
   return join(out, "\n") .. "\n"
 end
 
--- Two places of a hundredth.
-function string_pad(h)
-  if h < 10 then return "0" .. h end
-  return "" .. h
+-- A count with its thousands marked, as `1,234,567`.
+function commas(v)
+  local s = "" .. v
+  local out = ""
+  while #s > 3 do
+    out = "," .. sub(s, #s - 2) .. out
+    s = sub(s, 1, #s - 3)
+  end
+  return s .. out
 end
 
--- The phase's CPU, the least of two runs, so one run a busy box slowed
--- doesn't move a ratio.
-function cpu_at(exe, text, phase)
-  local argv = program_argv(WHO, {exe, "file=lowering_scaling.kava"}, text)
+-- Two places of hundredths, as `2.08`.
+function hundredths_text(h)
+  local cents = h % 100
+  return (h // 100) .. "." .. (cents < 10 and ("0" .. cents) or ("" .. cents))
+end
+
+-- js-to-wasm's instructions through one phase under cachegrind.
+function counted(exe, text, phase, log)
+  if exists(log) then remove(log) end
+  local argv = {"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log)}
+  for a in program_argv(WHO, {exe, "file=lowering_scaling.kava"}, text) do push(argv, a) end
   push(argv, "stop=" .. phase)
-  local least = -1
-  for _ = 1, 2 do
-    local r = run(argv, {timeout_ms = 900000, whole = 100000, want = WANT_DRIVER})
-    if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
-    if least < 0 or r.cpu_ms < least then least = r.cpu_ms end
-  end
-  return least
+  local r = run(argv, {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "valgrind js-to-wasm stop=" .. phase, whole = 100000, want = WANT_VALGRIND .. "; " .. WANT_DRIVER, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
+  local m = re_find(read(log), "I refs: +([0-9,]+)")
+  if m == nil then fail(WHO .. ": valgrind's log " .. log .. " has no `I refs:` line") end
+  return tonumber(re_replace(m.group, ",", ""))
 end
 
 function main()
-  local mode = arg("mode", "dev")
   local exe = arg("exe", "")
-  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", mode) else exe = real(exe) end
-  local before = 0
-  local last = 0
-  for size in split(arg("sizes", "25,50,100,200"), ",") do
-    local n = tonumber(size)
+  if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev") else exe = real(exe) end
+  local held = heavy_lock(WHO)
+  local me = heavy_self()
+  local dir = "build:roc-js-interpreter/gen/wasm/" .. basename(real(".")) .. "/lowering/run-" .. me.pid .. "-" .. me.start
+  mkdir(dir)
+  local counts = {}
+  local ratios = {}
+  local worst = 0
+  for n in SIZES do
     local text = kernel(n)
-    local analysed = cpu_at(exe, text, "analysed")
-    local lowered = cpu_at(exe, text, "lowered")
+    local analysed = counted(exe, text, "analysed", dir .. "/analysed-" .. n .. ".log")
+    local lowered = counted(exe, text, "lowered", dir .. "/lowered-" .. n .. ".log")
     local own = lowered - analysed
     local ratio = ""
-    if before > 0 then
-      last = (own * 100) // before
-      ratio = " (" .. last // 100 .. "." .. string_pad(last % 100) .. "x the size before)"
+    if #counts > 0 then
+      local before = counts[#counts]
+      local r = (own * 100 + before // 2) // before
+      push(ratios, hundredths_text(r))
+      if r > worst then worst = r end
+      ratio = " (" .. hundredths_text(r) .. "x the size before)"
     end
-    print("n = " .. n .. ": the lowering " .. own .. " ms of CPU" .. ratio)
-    before = own
+    push(counts, own)
+    print("n = " .. n .. ": the lowering " .. commas(own) .. " instructions" .. ratio)
   end
-  local said = last // 100 .. "." .. string_pad(last % 100) .. "x"
-  if last > BOUND then fail(WHO .. ": the last doubling's ratio is " .. said .. ", past its bound " .. BOUND // 100 .. "." .. string_pad(BOUND % 100) .. "x") end
-  print("wasm lowering scaling: the last doubling " .. said .. ", within " .. BOUND // 100 .. "." .. string_pad(BOUND % 100) .. "x")
+  heavy_unlock(held)
+  if worst > BOUND then fail(WHO .. ": a doubling's ratio is " .. hundredths_text(worst) .. "x, past its bound " .. hundredths_text(BOUND) .. "x; the programs and logs are in " .. dir) end
+  remove_tree(dir)
+  print("wasm lowering scaling: n = " .. join(SIZES, ", ") .. ", the doublings " .. join(ratios, ", ") .. ", each within " .. hundredths_text(BOUND) .. "x")
 end
 
 main()
