@@ -315,11 +315,12 @@ else console.log(`page_check: “${GARBAGE_SAMPLE}” on the page: ${garbageSaid
 
 // The KavaScript sample: kava accepts it and the VM runs what kava strips;
 // each one-line change its comment invites is refused by kava, before any of
-// it runs, the page showing kava's own line.
+// it runs, the page showing kava's own line. Each plant names its line from
+// the line's start, since the comment quotes the same text.
 const KAVA_PRINTS = "2 words to a row: 3 rows\n4 words to a row: 2 rows\n0 words to a row: no rows\n";
 const KAVA_PLANTS = [
-  ["if (width >= 1) {", "if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
-  ["if (!seen.has(w)) {", "if (!words.includes(w)) {", "kava: cost: the loop at line 17 runs n times and `words.includes` at line 18"],
+  ["\n  if (width >= 1) {", "\n  if (width >= 0) {", "kava: `rows`'s `requires 1 <= width` isn't proved at this call"],
+  ["\n    if (!seen.has(w)) {", "\n    if (!words.includes(w)) {", "kava: cost: the loop at line 17 runs n times and `words.includes` at line 18"],
 ];
 let kavaChecks = 0;
 {
@@ -330,15 +331,15 @@ let kavaChecks = 0;
     if (r.said !== "ran to its end" || r.printed !== KAVA_PRINTS) fail(`the KavaScript sample: the status says \`${r.said}\`, and it printed \`${r.printed}\``);
     else kavaChecks++;
     for (const [from, to, must] of KAVA_PLANTS) {
-      if (!SAMPLES[index].source.includes(from)) { fail(`the KavaScript sample has no line \`${from}\``); continue; }
+      if (!SAMPLES[index].source.includes(from)) { fail(`the KavaScript sample has no line \`${from.trim()}\``); continue; }
       page.editor.value = SAMPLES[index].source.replace(from, to);
       page.editor.fire("input");
       await page.runNow();
       const said = page.output.textContent;
-      if (page.status.textContent !== "refused" || !said.startsWith(must) || said.split("\n").length !== 2) fail(`the KavaScript sample with \`${to}\`: the status says \`${page.status.textContent}\`, and the page shows \`${said}\``);
+      if (page.status.textContent !== "refused" || !said.startsWith(must) || said.split("\n").length !== 2) fail(`the KavaScript sample with \`${to.trim()}\`: the status says \`${page.status.textContent}\`, and the page shows \`${said}\``);
       else kavaChecks++;
     }
-    console.log(`page_check: the KavaScript sample, with \`${KAVA_PLANTS.at(-1)[1]}\`: ${page.output.textContent.trim()}`);
+    console.log(`page_check: the KavaScript sample, with \`${KAVA_PLANTS.at(-1)[1].trim()}\`: ${page.output.textContent.trim()}`);
   }
 }
 
