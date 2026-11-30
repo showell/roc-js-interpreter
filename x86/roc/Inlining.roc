@@ -43,7 +43,8 @@
 ## wherever it sits. A constructor is inlined at a call outside a loop too:
 ## the call's pushes, frame and saves go, and the object it makes becomes a
 ## site of the caller's, which Escapes.roc can then find local or passed
-## down rather than returned (what scalar replacement would take next).
+## down rather than returned, and which ScalarObjects.roc replaces by slots
+## when the caller only keeps it in slots and reads its keys.
 ## The size and growth limits are the same for every site.
 ##
 ## The numbers are V8's inlining limits (`--max-inlined-bytecode-size` and
@@ -177,6 +178,30 @@ Inlining :: [].{
 	## `most_growth_instructions`: V8's 27-byte small function, about 16 of ours.
 	always_leaf_instructions : U64
 	always_leaf_instructions = 16
+
+	## The place a jump at `at` goes to (Bytecode's header: every jump is
+	## relative to the instruction after it).
+	jump_target : Bytecode.Op, U64 -> Try(U64, [NoJump])
+	jump_target = |instruction, at|
+		match instruction {
+			Jump(skip) | JumpIfFalse(skip) | SkipIfFalsy(skip) | SkipIfTruthy(skip) => Ok(at + 1 + skip)
+			SkipIfDefined(skip) | SkipIfNotUndefined(skip) => Ok(at + 1 + skip)
+			JumpIfSame(skip) | ShortIfNullish(skip) => Ok(at + 1 + skip)
+			IterNext({ slot: _, exit }) => Ok(at + 1 + exit)
+			EnterTry({ handler, kind: _ }) => Ok(at + 1 + handler)
+			Loop(back) => Ok(at + 1 - back)
+			_ => Err(NoJump)
+		}
+
+	## The jump at `at` aimed at `target`.
+	jump_with_target : Bytecode.Op, { at : U64, target : U64 } -> Bytecode.Op
+	jump_with_target = |instruction, { at, target }| {
+		match instruction {
+			Loop(_) => Loop(at + 1 - target)
+			_ => forward_jump_with_skip(instruction, target - (at + 1))
+		}
+	}
+
 }
 
 ## How an instruction moves the stack: what it takes from the top, and what
@@ -455,7 +480,7 @@ placed_instructions = |code, sites| {
 						}
 					}
 					Err(_) => {
-						target = match jump_target(instruction, at) {
+						target = match Inlining.jump_target(instruction, at) {
 							Ok(old) => Old(old)
 							Err(NoJump) => Nowhere
 						}
@@ -473,9 +498,9 @@ placed_instructions = |code, sites| {
 					target =
 						$starts.get(old)
 							?? crash "Inlining.placed_instructions: a jump's old target"
-					jump_with_target(placed.instruction, { at, target })
+					Inlining.jump_with_target(placed.instruction, { at, target })
 				}
-				New(target) => jump_with_target(placed.instruction, { at, target })
+				New(target) => Inlining.jump_with_target(placed.instruction, { at, target })
 				Nowhere => placed.instruction
 			},
 	)
@@ -567,7 +592,7 @@ site_at = |known, { code, index, call, count }| {
 	}
 	landed = code.ops.map_with_index(|instruction, at| (instruction, at)).any(
 		|(instruction, at)|
-			match jump_target(instruction, at) {
+			match Inlining.jump_target(instruction, at) {
 				Ok(target) => target > load and target <= call
 				Err(NoJump) => False
 			},
@@ -683,7 +708,7 @@ leaf_body = |known, { made, count }| {
 						Err(_) => return refused(Missed(CalleeCaptures))
 					}
 				_ =>
-					match jump_target(instruction, at) {
+					match Inlining.jump_target(instruction, at) {
 						Ok(target) => {
 							instruction: instruction,
 							target: Toward(placed_at(target)),
@@ -867,29 +892,6 @@ window_effect = |instruction|
 				Err(NotLeaf) => Err(Unknown)
 			}
 	}
-
-## The place a jump at `at` goes to (Bytecode's header: every jump is
-## relative to the instruction after it).
-jump_target : Bytecode.Op, U64 -> Try(U64, [NoJump])
-jump_target = |instruction, at|
-	match instruction {
-		Jump(skip) | JumpIfFalse(skip) | SkipIfFalsy(skip) | SkipIfTruthy(skip) => Ok(at + 1 + skip)
-		SkipIfDefined(skip) | SkipIfNotUndefined(skip) => Ok(at + 1 + skip)
-		JumpIfSame(skip) | ShortIfNullish(skip) => Ok(at + 1 + skip)
-		IterNext({ slot: _, exit }) => Ok(at + 1 + exit)
-		EnterTry({ handler, kind: _ }) => Ok(at + 1 + handler)
-		Loop(back) => Ok(at + 1 - back)
-		_ => Err(NoJump)
-	}
-
-## The jump at `at` aimed at `target`.
-jump_with_target : Bytecode.Op, { at : U64, target : U64 } -> Bytecode.Op
-jump_with_target = |instruction, { at, target }| {
-	match instruction {
-		Loop(_) => Loop(at + 1 - target)
-		_ => forward_jump_with_skip(instruction, target - (at + 1))
-	}
-}
 
 ## The forward jump made a skip of `ahead` instructions.
 forward_jump_with_skip : Bytecode.Op, U64 -> Bytecode.Op

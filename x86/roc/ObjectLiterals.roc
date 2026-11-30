@@ -46,7 +46,7 @@ ObjectLiterals :: [].{
 	## its count of keys, or by the general writes.
 	plan_at : List(Bytecode.Op), U64 -> [InLine(U64), General]
 	plan_at = |instructions, at|
-		match literal_from(instructions, at) {
+		match ObjectLiterals.literal_from(instructions, at) {
 			Ok(literal) if is_in_line(literal.keys) => InLine(literal.keys.len())
 			_ => General
 		}
@@ -61,7 +61,7 @@ ObjectLiterals :: [].{
 			$from = $from - 1
 			match instructions.get($from) {
 				Ok(NewObject) =>
-					match literal_from(instructions, $from) {
+					match ObjectLiterals.literal_from(instructions, $from) {
 						Ok(literal) =>
 							match literal.sets.find_first_index(|set| set == at) {
 								Ok(place) =>
@@ -139,6 +139,70 @@ ObjectLiterals :: [].{
 				Emit.store(Emit.mem(Rdi, 0), Rdx),
 			])
 	}
+
+	## The literal whose `NewObject` is at `from`, or `Unknown` when an
+	## instruction before its end moves the stack in a way `effect_of` doesn't
+	## know. `above` counts the values above the object.
+	literal_from : List(Bytecode.Op), U64 -> Try(Literal, [Unknown])
+	literal_from = |instructions, from| {
+		var $above = 0
+		var $keys = []
+		var $sets = []
+		var $at = from + 1
+		while $at < instructions.len() {
+			instruction = instructions.get($at) ?? crash "ObjectLiterals.literal_from: an instruction"
+			match instruction {
+				SetField(key) if $above == 1 => {
+					$keys = $keys.append(key)
+					$sets = $sets.append($at)
+					$above = 0
+				}
+				_ => {
+					effect = ObjectLiterals.effect_of(instruction)?
+					if effect.taken > $above {
+						return Ok({
+							keys: $keys,
+							sets: $sets,
+							end: $at,
+						})
+					}
+					$above = $above - effect.taken + effect.given
+				}
+			}
+			$at = $at + 1
+		}
+		Err(Unknown)
+	}
+
+	## How an instruction a literal's values may hold moves the stack: what it
+	## takes from the top and what it gives back. Inlining's `leaf_effect` and
+	## `window_effect` count the same, with a literal's own two instructions
+	## (a `SetField` takes the value and keeps the object below it).
+	effect_of : Bytecode.Op -> Try({ taken : U64, given : U64 }, [Unknown])
+	effect_of = |instruction|
+		match instruction {
+			PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => Ok({
+				taken: 0,
+				given: 1,
+			})
+			LoadLocal(_) | LoadBoxed(_) | UpdateLocal(_) | LoadBuiltin(_) | NewObject => Ok({
+				taken: 0,
+				given: 1,
+			})
+			StoreLocal(_) | Unary(_, _) | GetProperty(_, _) => Ok({ taken: 1, given: 1 })
+			SetLocal(_) | Pop | Return | SetField(_) => Ok({ taken: 1, given: 0 })
+			Duplicate => Ok({ taken: 1, given: 2 })
+			Swap => Ok({ taken: 2, given: 2 })
+			Nip | Binary(_, _) | GetIndex(_) => Ok({ taken: 2, given: 1 })
+			MethodLookup(_, _) => Ok({ taken: 1, given: 2 })
+			CallMethod(
+				{ name: _, site: { count, written: _, at: _ } },
+			) => Ok({ taken: count + 2, given: 1 })
+			Call({ count, written: _, at: _ }) => Ok({ taken: count + 1, given: 1 })
+			MakeArray(count) => Ok({ taken: count, given: 1 })
+			_ => Err(Unknown)
+		}
+
 }
 
 ## The entries a new object's record holds (`runtime_new_object`).
@@ -202,69 +266,6 @@ Literal : {
 	end : U64,
 }
 
-## The literal whose `NewObject` is at `from`, or `Unknown` when an
-## instruction before its end moves the stack in a way `effect_of` doesn't
-## know. `above` counts the values above the object.
-literal_from : List(Bytecode.Op), U64 -> Try(Literal, [Unknown])
-literal_from = |instructions, from| {
-	var $above = 0
-	var $keys = []
-	var $sets = []
-	var $at = from + 1
-	while $at < instructions.len() {
-		instruction = instructions.get($at) ?? crash "ObjectLiterals.literal_from: an instruction"
-		match instruction {
-			SetField(key) if $above == 1 => {
-				$keys = $keys.append(key)
-				$sets = $sets.append($at)
-				$above = 0
-			}
-			_ => {
-				effect = effect_of(instruction)?
-				if effect.taken > $above {
-					return Ok({
-						keys: $keys,
-						sets: $sets,
-						end: $at,
-					})
-				}
-				$above = $above - effect.taken + effect.given
-			}
-		}
-		$at = $at + 1
-	}
-	Err(Unknown)
-}
-
-## How an instruction a literal's values may hold moves the stack: what it
-## takes from the top and what it gives back. Inlining's `leaf_effect` and
-## `window_effect` count the same, with a literal's own two instructions
-## (a `SetField` takes the value and keeps the object below it).
-effect_of : Bytecode.Op -> Try({ taken : U64, given : U64 }, [Unknown])
-effect_of = |instruction|
-	match instruction {
-		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => Ok({
-			taken: 0,
-			given: 1,
-		})
-		LoadLocal(_) | LoadBoxed(_) | UpdateLocal(_) | LoadBuiltin(_) | NewObject => Ok({
-			taken: 0,
-			given: 1,
-		})
-		StoreLocal(_) | Unary(_, _) | GetProperty(_, _) => Ok({ taken: 1, given: 1 })
-		SetLocal(_) | Pop | Return | SetField(_) => Ok({ taken: 1, given: 0 })
-		Duplicate => Ok({ taken: 1, given: 2 })
-		Swap => Ok({ taken: 2, given: 2 })
-		Nip | Binary(_, _) | GetIndex(_) => Ok({ taken: 2, given: 1 })
-		MethodLookup(_, _) => Ok({ taken: 1, given: 2 })
-		CallMethod(
-			{ name: _, site: { count, written: _, at: _ } },
-		) => Ok({ taken: count + 2, given: 1 })
-		Call({ count, written: _, at: _ }) => Ok({ taken: count + 1, given: 1 })
-		MakeArray(count) => Ok({ taken: count, given: 1 })
-		_ => Err(Unknown)
-	}
-
 ## The keys and the `SetField`s' places `literal_from` reads from a
 ## program's first object literal, for the expects.
 first_literal : List(Str) -> Try({ keys : List(Str), sets : List(U64) }, [Unknown, NoLiteral])
@@ -285,7 +286,7 @@ first_literal = |source_lines| {
 		)
 		match made {
 			Ok(at) => {
-				literal = literal_from(code.ops, at)?
+				literal = ObjectLiterals.literal_from(code.ops, at)?
 				return Ok({ keys: literal.keys, sets: literal.sets })
 			}
 			Err(_) => {}
