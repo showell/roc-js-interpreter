@@ -13,15 +13,39 @@ function buffer(w: i64, h: i64): own Pixel[] {
 	return raster_black(w, h);
 }
 
+// The scene a stinger holds, kept across frames: its picture at 960 by 540
+// and which one it is, the held wall time and the pixel count (-1 for
+// none). Both are made by the program's own run, below the heap's mark the
+// page resets each frame to (wasm/README.md), so they last.
+const HELD: Pixel[] = raster_black(960, 540);
+const HELD_AT: number[] = [-1, -1];
+
 // frame(t)'s polygons, on the fixed 960 by 540 picture, filled into the
-// buffer, made black first, and the count of pixels blended.
+// buffer, made black first, and the count of pixels blended. While a
+// stinger plays its scene is held (corner.kava's `stinger_hold`): the
+// first frame to show a held scene fills it and keeps its picture, and
+// each frame after copies the picture back and fills only what lies over
+// it, the bands and the graphics. The pixels are frame(t)'s either way.
 function draw(t: number, inout px: Pixel[], w: i64, h: i64): i64 {
+	const n: i64 = w * h;
+	const hold: number = stinger_hold(THE_PLAY, timeline(THE_PLAY, t).wall);
+	if (hold >= 0 && HELD_AT[0] === hold && HELD_AT[1] === toNumber(n)) {
+		for (let i: i64 = 0; i < n; i++) px[i] = HELD[i];
+		return raster(frame_over(t), w, h, inout px);
+	}
 	const black: Pixel = pack(0, 0, 0, 255);
-	for (let i: i64 = 0; i < w * h; i++) px[i] = black;
-	return raster(frame(t), w, h, inout px);
+	for (let i: i64 = 0; i < n; i++) px[i] = black;
+	if (hold < 0) return raster(frame(t), w, h, inout px);
+	const filled: i64 = raster(frame_scene(hold), w, h, inout px);
+	for (let i: i64 = 0; i < n; i++) HELD[i] = px[i];
+	HELD_AT[0] = hold;
+	HELD_AT[1] = toNumber(n);
+	return filled + raster(frame_over(t), w, h, inout px);
 }
 
 // The program's own calls of its exports, at 1 by 1: js-x86's analysis,
 // which wasm reads, finds a function's kinds from its calls.
+// The second call is inside the first stinger, so its held path is called
+// too, twice: once filling the held scene, once copying it back.
 own let warm: Pixel[] = buffer(1, 1);
-const warmed: i64 = draw(0, inout warm, 1, 1);
+const warmed: i64 = draw(0, inout warm, 1, 1) + draw(31, inout warm, 1, 1) + draw(31.1, inout warm, 1, 1);
