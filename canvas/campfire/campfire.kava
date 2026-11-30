@@ -1291,16 +1291,9 @@ function emit_road(cam: Cam, light: { pos: V3, colour: Rgb, reach: number }, out
 
 // ── Painter's order ──
 
-// Whether polygon `a` is painted before `b`: lower layers first, and
-// within a layer the farther first.
-function poly_before(a: Polygon, b: Polygon): boolean {
-	if (a.layer !== b.layer) return a.layer < b.layer;
-	return a.depth >= b.depth;
-}
-
 // Whether polygon number `a` is painted before number `b`, by their keys:
-// `poly_before`'s order (lower layers first, within a layer the farther
-// first), and of two the same, the earlier.
+// lower layers first, within a layer the farther first, and of two the
+// same, the earlier.
 function painted_ahead(layers: i32[], depths: number[], a: i64, b: i64): boolean {
 	if (layers[a] !== layers[b]) return layers[a] < layers[b];
 	if (depths[a] !== depths[b]) return depths[a] > depths[b];
@@ -1352,12 +1345,12 @@ size merge_pass(n) {
 	return [layers, depths, order, spare, 1, n];
 }
 
-// campfire.js sorts by a bottom-up merge sort, which is stable, so its
-// order is the stable order of `poly_before`. A merge reads `from[i]`, an
+// The JS scenes sort by a bottom-up merge sort, which is stable, so the
+// order is the stable order of `painted_ahead`. A merge reads `from[i]`, an
 // item read of an array of records, which is refused; so the merge sort is
 // of the polygons' numbers, by their keys (layer and depth, scalars, read
 // by index), and each polygon is then written at its place by index.
-// O(n log n), as campfire.js's; it was a count of each polygon's place,
+// O(n log n), as the JS scenes' sort; it was a count of each polygon's place,
 // O(n^2), and over half of a frame's time in wasm.
 function painter_sort(polys: Polygon[]): Polygon[] cost linearithmic(polys.length) {
 	const layers: i32[] = [];
