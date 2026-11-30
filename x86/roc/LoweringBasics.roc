@@ -148,6 +148,10 @@ LoweringBasics :: [].{
 		# KavaScript's `take` calls, by their call's place; none for
 		# JavaScript, whose `o.take(...)` is an ordinary method call.
 		takes : List(Ast.Where),
+		# The field reads a straight run reads again, by their places: a first
+		# read's value kept in a slot of the frame, and a later one taken from
+		# it (`FieldSlots.repeat_reads`).
+		repeats : Dict(U64, [Save(U64), Reuse(U64)]),
 	}
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
