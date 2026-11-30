@@ -989,10 +989,8 @@ LoweringBasics :: [].{
 			return LoweringBasics.refusal(site, "`++` or `--` of a value that is not a number")
 		}
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
-		checked = LoweringBasics.number_check_items({
-			kind,
-			place: LoweringBasics.slot_place(slot),
-		})
+		checked = |_|
+			LoweringBasics.number_check_items({ kind, place: LoweringBasics.slot_place(slot) })
 		numbered = {
 			..state,
 			slots: state.slots.set(
@@ -1000,29 +998,31 @@ LoweringBasics :: [].{
 				Ready(Number),
 			) ?? crash "LoweringBasics.update_items: a slot",
 		}
-		stepped = [
-			Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
-			Instruction(MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() })),
-			Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
-			Instruction(
-				Sse({
-					operation: Addsd,
-					to: Xmm0,
-					from: Xmm1,
-				}),
-			),
-			Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
-		]
-		items = match step.fixity {
-			Postfix => LoweringBasics.copy_items({
-				from: LoweringBasics.slot_place(slot),
-				to: top,
-			}).concat(stepped)
-			Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
+		items = |_| {
+			stepped = [
+				Instruction(MovsdLoad({ to: Xmm0, from: LoweringBasics.slot_place(slot) })),
+				Instruction(MovRegImm({ to: Rax, value: step.delta.to_bits().to_i64_wrap() })),
+				Instruction(MovqToXmm({ to: Xmm1, from: Rax })),
+				Instruction(
+					Sse({
+						operation: Addsd,
+						to: Xmm0,
+						from: Xmm1,
+					}),
+				),
+				Instruction(MovsdStore({ to: LoweringBasics.slot_place(slot), from: Xmm0 })),
+			]
+			match step.fixity {
+				Postfix => LoweringBasics.copy_items({
+					from: LoweringBasics.slot_place(slot),
+					to: top,
+				}).concat(stepped)
+				Prefix => stepped.append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
+			}
 		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| checked.concat(items)),
+				LoweringBasics.site_items(site, |_| checked({}).concat(items({}))),
 				LoweringBasics.with_top(numbered, Number),
 			),
 		)
@@ -1052,7 +1052,7 @@ LoweringBasics :: [].{
 			Postfix => 0
 			Prefix => 1
 		}
-		items = [
+		items = |_| [
 			Emit.load(Rdi, top),
 			Emit.address_of(Rsi, LoweringBasics.text_label(site, key)),
 			Emit.imm(R8, ObjectTable.key_hash(key)),
@@ -1063,8 +1063,7 @@ LoweringBasics :: [].{
 		]
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_|
-					items),
+				LoweringBasics.site_items(site, items),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Number),
 			),
 		)

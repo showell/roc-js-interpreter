@@ -417,32 +417,36 @@ CallLowering :: [].{
 	cell_update_items = |site, { state, slot, step }| {
 		_ = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
-		old = [
-			Emit.load(Rax, LoweringBasics.slot_place(slot)),
-			Emit.load(Rax, Emit.mem(Rax, 0)),
-			Emit.call(Runtime.check_number),
-		]
-		stepped = [
-			Emit.to_xmm(Xmm0, Rax),
-			Emit.imm(Rax, step.delta.to_bits().to_i64_wrap()),
-			Emit.to_xmm(Xmm1, Rax),
-			Instruction(
-				Sse({
-					operation: Addsd,
-					to: Xmm0,
-					from: Xmm1,
-				}),
-			),
-			Emit.load(Rcx, LoweringBasics.slot_place(slot)),
-			Instruction(MovsdStore({ to: Emit.mem(Rcx, 0), from: Xmm0 })),
-		]
-		items = match step.fixity {
-			Postfix => old.append(Emit.store(top, Rax)).concat(stepped)
-			Prefix => old.concat(stepped).append(Instruction(MovsdStore({ to: top, from: Xmm0 })))
+		items = |_| {
+			old = [
+				Emit.load(Rax, LoweringBasics.slot_place(slot)),
+				Emit.load(Rax, Emit.mem(Rax, 0)),
+				Emit.call(Runtime.check_number),
+			]
+			stepped = [
+				Emit.to_xmm(Xmm0, Rax),
+				Emit.imm(Rax, step.delta.to_bits().to_i64_wrap()),
+				Emit.to_xmm(Xmm1, Rax),
+				Instruction(
+					Sse({
+						operation: Addsd,
+						to: Xmm0,
+						from: Xmm1,
+					}),
+				),
+				Emit.load(Rcx, LoweringBasics.slot_place(slot)),
+				Instruction(MovsdStore({ to: Emit.mem(Rcx, 0), from: Xmm0 })),
+			]
+			match step.fixity {
+				Postfix => old.append(Emit.store(top, Rax)).concat(stepped)
+				Prefix => old.concat(stepped).append(
+					Instruction(MovsdStore({ to: top, from: Xmm0 })),
+				)
+			}
 		}
 		Ok(
 			LoweringBasics.falling(
-				LoweringBasics.site_items(site, |_| items),
+				LoweringBasics.site_items(site, items),
 				LoweringBasics.with_top(state, Number),
 			),
 		)
@@ -591,7 +595,7 @@ CallLowering :: [].{
 						} else {
 							1
 						}
-						called = [
+						called = |_| [
 							Emit.load(Rdi, top_place(0)),
 							Emit.imm(Rsi, extreme),
 							Emit.call(Runtime.extreme_of),
@@ -599,7 +603,7 @@ CallLowering :: [].{
 						]
 						Ok(
 							LoweringBasics.falling(
-								LoweringBasics.site_items(site, |_| called),
+								LoweringBasics.site_items(site, called),
 								after(Number),
 							),
 						)

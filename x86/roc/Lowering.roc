@@ -5529,7 +5529,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			made_kind = literal_array_kind(site, made_of)
 			# The array starts at the element kind its items hold (`Heap`'s
 			# header): known here, or found from them as the program runs.
-			kinded =
+			kinded = |_|
 				match literal_element({ made_kind, item_kinds, unconverted: made_of.unconverted }) {
 					Int32 => LoweringBasics.array_made_items(
 						site,
@@ -5544,11 +5544,12 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						Emit.call(Heap.find_element_kind),
 					)
 				}
-			made = kinded.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rax))
+			made = |_| kinded({}).append(
+				Emit.store(LoweringBasics.stack_place(site.code, base), Rax),
+			)
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						made),
+					LoweringBasics.site_items(site, made),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, count), made_kind),
 				),
 			)
@@ -5556,15 +5557,21 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		NewObject => {
 			# A literal built in line has its entries' room made now
 			# (ObjectLiterals).
-			grown =
+			grown = |_|
 				match ObjectLiterals.plan_at(site.code.ops, site.at) {
 					InLine(count) => ObjectLiterals.made_items({ count, place: next_place })
 					General => []
 				}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						[Emit.call(Runtime.new_object), Emit.store(next_place, Rax)].concat(grown)),
+					LoweringBasics.site_items(
+						site,
+						|_|
+							[
+								Emit.call(Runtime.new_object),
+								Emit.store(next_place, Rax),
+							].concat(grown({})),
+					),
 					LoweringBasics.with_top(state, Object),
 				),
 			)
@@ -5657,7 +5664,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		)
 		SetField(key) => {
 			key_label = LoweringBasics.text_label(site, key)
-			stored =
+			stored = |_|
 				match ObjectLiterals.entry_at(site.code.ops, site.at) {
 					Entry(written) => ObjectLiterals.stored_items({
 						written,
@@ -5674,7 +5681,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_| stored),
+					LoweringBasics.site_items(site, stored),
 					LoweringBasics.without_top(state, 1),
 				),
 			)
@@ -6310,7 +6317,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						slot,
 						Unready,
 					) ?? crash "Lowering.instruction_items: a slot of the frame"
-					made =
+					made = |_|
 						if site.context.cells.contains(slot) {
 							[
 								Emit.imm(Rsi, Boxing.undefined_bits),
@@ -6322,7 +6329,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						}
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, |_| made),
+							LoweringBasics.site_items(site, made),
 							{ ..state, slots },
 						),
 					)
@@ -6330,13 +6337,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 		CopyBox(slot) =>
 			if site.context.cells.contains(slot) {
-				copied = [
+				copied = |_| [
 					Emit.load(Rax, LoweringBasics.slot_place(slot)),
 					Emit.load(Rsi, Emit.mem(Rax, 0)),
 					Emit.call(Runtime.new_cell),
 					Emit.store(LoweringBasics.slot_place(slot), Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| copied), state))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, copied), state))
 			} else {
 				Ok(LoweringBasics.falling([], state))
 			}
@@ -6365,18 +6372,18 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						Postfix => 0
 						Prefix => 1
 					}
-					items = index_double_items(site, { state, down: 0 }).concat([
-						Emit.load(Rdi, top_place(1)),
-						Emit.load(Rsi, top_place(0)),
-						Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
-						Emit.imm(Rcx, fixity),
-						Emit.call(Runtime.update_index),
-						Emit.store(top_place(1), Rax),
-					])
+					items = |_|
+						index_double_items(site, { state, down: 0 }).concat([
+							Emit.load(Rdi, top_place(1)),
+							Emit.load(Rsi, top_place(0)),
+							Emit.imm(Rdx, step.delta.to_bits().to_i64_wrap()),
+							Emit.imm(Rcx, fixity),
+							Emit.call(Runtime.update_index),
+							Emit.store(top_place(1), Rax),
+						])
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, |_|
-								items),
+							LoweringBasics.site_items(site, items),
 							LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 						),
 					)
@@ -6686,15 +6693,18 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					} else {
 						1
 					}
-					made = given.concat([
-						Emit.imm(Rdi, kind),
-						Emit.call(Runtime.new_collection),
-						Emit.store(LoweringBasics.stack_place(site.code, depth - count - 1), Rax),
-					])
+					made = |_|
+						given.concat([
+							Emit.imm(Rdi, kind),
+							Emit.call(Runtime.new_collection),
+							Emit.store(
+								LoweringBasics.stack_place(site.code, depth - count - 1),
+								Rax,
+							),
+						])
 					Ok(
 						LoweringBasics.falling(
-							LoweringBasics.site_items(site, |_|
-								made),
+							LoweringBasics.site_items(site, made),
 							LoweringBasics.with_top(
 								LoweringBasics.without_top(state, count + 1),
 								Value,

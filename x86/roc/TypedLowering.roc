@@ -754,7 +754,7 @@ conversion_items = |site, { state, count, name, trap }| {
 			# 2^63's bits name, whose low half is 0, which is right for NaN and
 			# the infinities and is stopped for any finite value.
 			kind = LoweringBasics.kind_below(state, 0)
-			whole = if LoweringBasics.is_integer(kind) {
+			whole = |_| if LoweringBasics.is_integer(kind) {
 				[Emit.load(Rax, argument(0))]
 			} else {
 				done = ok_label(site, "wrapped")
@@ -780,7 +780,7 @@ conversion_items = |site, { state, count, name, trap }| {
 					LoweringBasics.site_items(
 						site,
 						|_|
-							whole.concat([
+							whole({}).concat([
 								Instruction(Movsxd({ to: Rax, from: Rax })),
 								Emit.store(callee, Rax),
 							]),
@@ -803,55 +803,57 @@ conversion_items = |site, { state, count, name, trap }| {
 			kind = LoweringBasics.kind_below(state, 0)
 			range = range_of(trap.scalar)
 			label = ok_label(site, "converted")
-			# The value made a string by the routine is a double's bits.
-			thrown = List.concat(
-				double_items({
-					place: argument(0),
-					kind,
-					xmm: Xmm0,
-				}),
-				[
-					Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
-					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
-					Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
-					Emit.jmp(TypedLowering.conversion_routine),
-					Emit.mark(label),
-				],
-			)
-			in_range = [
-				Emit.imm(Rcx, 0 - range.low),
-				Emit.mov(Rdx, Rax),
-				Emit.plus(Rdx, Rcx),
-				Emit.imm(Rcx, range.high - range.low),
-				Emit.cmp(Rdx, Rcx),
-				Emit.jcc(Be, label),
-			]
-			# Whole: the double back from its truncation is itself; in range:
-			# the truncation's distance from the least is at most the span.
-			tested = match kind {
-				Integer({ low, high }) if low >= range.low and high <= range.high => []
-				Integer(_) => [
-					[Emit.load(Rax, argument(0))],
-					in_range,
-					thrown,
-				].join()
-				_ => {
-					fail = "${label}_fail"
-					whole = [
-						Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
-						Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
-						Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
-						Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
-						Emit.jcc(P, fail),
-						Emit.jcc(Ne, fail),
-					]
-					[whole, in_range, [Emit.mark(fail)], thrown].join()
+			tested = |_| {
+				# The value made a string by the routine is a double's bits.
+				thrown = List.concat(
+					double_items({
+						place: argument(0),
+						kind,
+						xmm: Xmm0,
+					}),
+					[
+						Instruction(MovqFromXmm({ to: Rdi, from: Xmm0 })),
+						Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.before)),
+						Emit.address_of(Rdx, LoweringBasics.text_label(site, trap.after)),
+						Emit.jmp(TypedLowering.conversion_routine),
+						Emit.mark(label),
+					],
+				)
+				in_range = [
+					Emit.imm(Rcx, 0 - range.low),
+					Emit.mov(Rdx, Rax),
+					Emit.plus(Rdx, Rcx),
+					Emit.imm(Rcx, range.high - range.low),
+					Emit.cmp(Rdx, Rcx),
+					Emit.jcc(Be, label),
+				]
+				# Whole: the double back from its truncation is itself; in range:
+				# the truncation's distance from the least is at most the span.
+				match kind {
+					Integer({ low, high }) if low >= range.low and high <= range.high => []
+					Integer(_) => [
+						[Emit.load(Rax, argument(0))],
+						in_range,
+						thrown,
+					].join()
+					_ => {
+						fail = "${label}_fail"
+						whole = [
+							Instruction(MovsdLoad({ to: Xmm0, from: argument(0) })),
+							Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+							Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
+							Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
+							Emit.jcc(P, fail),
+							Emit.jcc(Ne, fail),
+						]
+						[whole, in_range, [Emit.mark(fail)], thrown].join()
+					}
 				}
 			}
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, |_|
-						tested.concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)])),
+						tested({}).concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)])),
 					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.scalar)),
 				),
 			)

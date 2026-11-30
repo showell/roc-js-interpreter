@@ -253,14 +253,18 @@ OperatorLowering :: [].{
 					Multiply => Mulsd
 					_ => Divsd
 				}
-				tested = numbers_tested_items(
-					[(kinds.0, left), (kinds.1, right)],
-					Runtime.not_a_number_stop,
-				)
+				tested = |_|
+					numbers_tested_items(
+						[(kinds.0, left), (kinds.1, right)],
+						Runtime.not_a_number_stop,
+					)
 				done = arithmetic(operation)
 				Ok({
 					..done,
-					statements: LoweringBasics.site_items(site, |_| tested.concat(done.statements)),
+					statements: LoweringBasics.site_items(
+						site,
+						|_| tested({}).concat(done.statements),
+					),
 				})
 			}
 			(Less, _)
@@ -371,14 +375,15 @@ OperatorLowering :: [].{
 				Power,
 				_,
 			) if LoweringBasics.is_numeric(kinds.0) and LoweringBasics.is_numeric(kinds.1) => {
-				tested = LoweringBasics.number_check_items({ kind: kinds.0, place: left })
-					.concat(LoweringBasics.number_check_items({ kind: kinds.1, place: right }))
+				tested = |_|
+					LoweringBasics.number_check_items({ kind: kinds.0, place: left })
+						.concat(LoweringBasics.number_check_items({ kind: kinds.1, place: right }))
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
 							|_|
-								tested.concat([
+								tested({}).concat([
 									Emit.load(Rdi, left),
 									Emit.load(Rsi, right),
 									Emit.call(Runtime.power),
@@ -438,7 +443,7 @@ OperatorLowering :: [].{
 			}
 		side = |{ kind, down, place, piece }| {
 			constant = word_constant(kind, origin(down))
-			{ constant, made: word_items(site, { kind, place, constant, piece }) }
+			{ constant, made: |_| word_items(site, { kind, place, constant, piece }) }
 		}
 		one = side({
 			kind: kinds.0,
@@ -461,13 +466,14 @@ OperatorLowering :: [].{
 		masked = is_low_word(kinds.0, one.constant) or is_low_word(kinds.1, other.constant)
 		operated = word_operation_items({ operator, count: other.constant, right, masked })
 		kind = LoweringBasics.bitwise_kind({ operator, left: kinds.0, right: kinds.1 })
-		statements = one.made
-			.concat(other.made)
-			.concat(loaded)
-			.concat(operated)
-			.concat(word_stored_items(site, left))
+		statements = |_|
+			(one.made)({})
+				.concat((other.made)({}))
+				.concat(loaded)
+				.concat(operated)
+				.concat(word_stored_items(site, left))
 		after = LoweringBasics.with_top(LoweringBasics.without_top(state, 2), word_kind(site, kind))
-		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, |_| statements), after))
+		Ok(LoweringBasics.falling(LoweringBasics.site_items(site, statements), after))
 	}
 
 	## `~` of the value on top, in its place: the operand made its 32-bit
@@ -486,15 +492,16 @@ OperatorLowering :: [].{
 			phrase = LoweringBasics.kind_phrase(kind)
 			return LoweringBasics.refusal(site, "`~` of ${phrase} is not compiled yet")
 		}
-		made = word_items(
-			site,
-			{
-				kind,
-				place: top,
-				constant: Err(Unknown),
-				piece: "word",
-			},
-		)
+		made = |_|
+			word_items(
+				site,
+				{
+					kind,
+					place: top,
+					constant: Err(Unknown),
+					piece: "word",
+				},
+			)
 		turned = [
 			Emit.load(Rax, top),
 			Instruction(Not(Rax)),
@@ -506,7 +513,7 @@ OperatorLowering :: [].{
 			LoweringBasics.falling(
 				LoweringBasics.site_items(
 					site,
-					|_| made.concat(turned).concat(word_stored_items(site, top)),
+					|_| made({}).concat(turned).concat(word_stored_items(site, top)),
 				),
 				after,
 			),
@@ -558,14 +565,14 @@ OperatorLowering :: [].{
 				falsy: B,
 			}
 		}
-		compared = [
+		compared = |_| [
 			Instruction(MovsdLoad({ to: Xmm0, from: first })),
 			Instruction(MovsdLoad({ to: Xmm1, from: second })),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 			Emit.jcc(falsy, label),
 		]
 		# `runtime_compare` answers 0 for less, 1 equal, 2 greater, 3 unordered.
-		answered = match operator {
+		answered = |_| match operator {
 			Less => [Emit.cmp_imm(Rax, 0), Emit.jcc(Ne, label)]
 			LessOrEqual => [Emit.cmp_imm(Rax, 1), Emit.jcc(A, label)]
 			Greater => [Emit.cmp_imm(Rax, 2), Emit.jcc(Ne, label)]
@@ -577,7 +584,7 @@ OperatorLowering :: [].{
 		}
 		statements = |_|
 			if kinds == (Number, Number) {
-				compared
+				compared({})
 			} else {
 				numbers_first_items(
 					site,
@@ -585,13 +592,13 @@ OperatorLowering :: [].{
 						kinds,
 						left,
 						right,
-						fast_items: compared,
+						fast_items: compared({}),
 						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.compare),
 						]
-							.concat(answered),
+							.concat(answered({})),
 					},
 				)
 			}
@@ -638,7 +645,7 @@ OperatorLowering :: [].{
 			(Subtract, _) => [Emit.load(Rcx, right), Emit.minus(Rax, Rcx)]
 			_ => [Emit.load(Rcx, right), Instruction(Imul({ to: Rax, from: Rcx }))]
 		}
-		statements = match operator {
+		statements = |_| match operator {
 			Remainder =>
 				integer_remainder_items({
 					left,
@@ -649,8 +656,7 @@ OperatorLowering :: [].{
 			_ => [Emit.load(Rax, left)].concat(operated).append(Emit.store(left, Rax))
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_|
-				statements),
+			LoweringBasics.site_items(site, statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), kind),
 		)
 	}
@@ -680,7 +686,7 @@ OperatorLowering :: [].{
 			Integer({ low, high: _ }) => low < 0
 			_ => crash "OperatorLowering.integer_floor_items: an Integer dividend"
 		}
-		statements = match constant_size(divisor) {
+		statements = |_| match constant_size(divisor) {
 			Ok(1) => [Emit.load(Rax, left), Emit.store(receiver, Rax)]
 			Ok(size) if is_power_of_two(size) => [
 				Emit.load(Rax, left),
@@ -747,8 +753,7 @@ OperatorLowering :: [].{
 			}
 		}
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_|
-				statements),
+			LoweringBasics.site_items(site, statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 4), kind),
 		)
 	}
@@ -913,12 +918,12 @@ OperatorLowering :: [].{
 		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
 		target = site.at + 2 + skip
 		label = LoweringBasics.place_label(site.context, target)
-		compared = [
+		compared = |_| [
 			Instruction(MovsdLoad({ to: Xmm0, from: left })),
 			Instruction(MovsdLoad({ to: Xmm1, from: right })),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm1 })),
 		]
-		jumped = match operator {
+		jumped = |_| match operator {
 			StrictEqual => [Emit.jcc(Ne, label), Emit.jcc(P, label)]
 			_ => {
 				unordered = LoweringBasics.inner_label(site, "unordered")
@@ -933,14 +938,14 @@ OperatorLowering :: [].{
 			StrictEqual => Ne
 			_ => E
 		}
-		answered = [
+		answered = |_| [
 			Emit.imm(Rcx, Boxing.true_bits),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(unequal, label),
 		]
 		statements = |_|
 			if kinds == (Number, Number) {
-				compared.concat(jumped)
+				compared({}).concat(jumped({}))
 			} else {
 				numbers_first_items(
 					site,
@@ -948,13 +953,13 @@ OperatorLowering :: [].{
 						kinds,
 						left,
 						right,
-						fast_items: compared.concat(jumped),
+						fast_items: compared({}).concat(jumped({})),
 						slow_items: [
 							Emit.load(Rdi, left),
 							Emit.load(Rsi, right),
 							Emit.call(Runtime.strict_equal),
 						]
-							.concat(answered),
+							.concat(answered({})),
 					},
 				)
 			}
@@ -1012,7 +1017,7 @@ OperatorLowering :: [].{
 				truthy: Ae,
 			}
 		}
-		statements = [
+		statements = |_| [
 			Instruction(arm_load(held, Rax)),
 			Instruction(arm_load(otherwise, Rcx)),
 			Instruction(MovsdLoad({ to: Xmm0, from: first })),
@@ -1028,8 +1033,7 @@ OperatorLowering :: [].{
 			Instruction(MovMemReg({ to: left, from: Rcx })),
 		]
 		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_|
-				statements),
+			LoweringBasics.site_items(site, statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Number),
 		)
 	}
@@ -1065,7 +1069,7 @@ OperatorLowering :: [].{
 			_ => []
 		}
 		settled = one != other and one != Value and other != Value
-		compared =
+		compared = |_|
 			if settled {
 				[Emit.imm(Rax, Boxing.false_bits)]
 			} else {
@@ -1078,7 +1082,7 @@ OperatorLowering :: [].{
 		Ok(
 			LoweringBasics.falling(
 				LoweringBasics.site_items(site, |_|
-					compared.concat(flipped).append(Emit.store(left, Rax))),
+					compared({}).concat(flipped).append(Emit.store(left, Rax))),
 				LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
 			),
 		)
@@ -1218,7 +1222,7 @@ OperatorLowering :: [].{
 					Static(_) => Named("runtime_text_type_function")
 					Value => Unnamed
 				}
-				found = match named {
+				found = |_| match named {
 					Named(label) => [
 						Emit.address_of(Rax, label),
 						Emit.imm(Rcx, Boxing.tag_bits(Boxing.string_tag)),
@@ -1229,7 +1233,7 @@ OperatorLowering :: [].{
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(site, |_|
-							found.append(Emit.store(top, Rax))),
+							found({}).append(Emit.store(top, Rax))),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), String),
 					),
 				)
@@ -1261,7 +1265,7 @@ OperatorLowering :: [].{
 		}
 		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
 		# `undefined` and `null` differ in their lowest bit alone.
-		tested = match settles {
+		tested = |_| match settles {
 			Defined => [
 				Emit.load(Rax, top),
 				Instruction(
@@ -1284,7 +1288,9 @@ OperatorLowering :: [].{
 		Ok({
 			statements: LoweringBasics.site_items(
 				site,
-				|_| tested.append(Emit.jcc(Ne, LoweringBasics.place_label(site.context, target))),
+				|_| tested({}).append(
+					Emit.jcc(Ne, LoweringBasics.place_label(site.context, target)),
+				),
 			),
 			falls: Falls(LoweringBasics.without_top(state, 1)),
 			branch: Branch({ target, state }),
@@ -1347,21 +1353,19 @@ OperatorLowering :: [].{
 		shorted = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Undefined)
 		short_label = "${LoweringBasics.place_label(site.context, site.at)}_short"
 		going_label = "${LoweringBasics.place_label(site.context, site.at)}_going"
-		jumped = LoweringBasics.constant_items({
-			bits: Boxing.undefined_bits.to_u64_wrap(),
-			to: top,
-		})
-			.append(JmpTo(LoweringBasics.place_label(site.context, target)))
+		jumped = |_|
+			LoweringBasics.constant_items({ bits: Boxing.undefined_bits.to_u64_wrap(), to: top })
+				.append(JmpTo(LoweringBasics.place_label(site.context, target)))
 		match LoweringBasics.kind_below(state, 0) {
 			Undefined | Null =>
 				Ok({
-					statements: LoweringBasics.site_items(site, |_| jumped),
+					statements: LoweringBasics.site_items(site, jumped),
 					falls: Ends,
 					branch: Branch({ target, state: shorted }),
 					result: GivesNothing,
 				})
 			Value => {
-				tested = [
+				tested = |_| [
 					Emit.load(Rax, top),
 					Emit.imm(Rcx, Boxing.undefined_bits),
 					Emit.cmp(Rax, Rcx),
@@ -1374,7 +1378,7 @@ OperatorLowering :: [].{
 				Ok({
 					statements: LoweringBasics.site_items(
 						site,
-						|_| tested.concat(jumped).append(Emit.mark(going_label)),
+						|_| tested({}).concat(jumped({})).append(Emit.mark(going_label)),
 					),
 					falls: Falls(state),
 					branch: Branch({ target, state: shorted }),
