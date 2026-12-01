@@ -552,6 +552,17 @@ KavaCostCheck :: [].{
 				}
 				Err(NotValueCall) => {}
 			}
+			# A rest in a destructuring copies its source, as a spread does.
+			match KavaCostCheck.rest_source(reader, $at) {
+				Ok(_) => {
+					$found = $found.append({
+						index: $at,
+						degree: KavaCostCheck.linear,
+						kind: Spread,
+					})
+				}
+				Err(NotRest) => {}
+			}
 			$at = $at + 1
 		}
 		for met in KavaCostCheck.uses_in(judging.index, span) {
@@ -1893,6 +1904,10 @@ KavaCostCheck :: [].{
 				KavaCostCheck.arguments_at(reader, point.index + 1),
 				"`new ${name}(...)` at line ${line}",
 			)
+			Spread => (
+				[{ range: KavaCostCheck.spread_operand(reader, point.index), is_array: True }],
+				"the spread `...` at line ${line}",
+			)
 			Calls(callee) => {
 				return KavaCostCheck.callee_unnamed(
 					judging,
@@ -2348,6 +2363,64 @@ KavaCostCheck :: [].{
 			keeps: Dict.empty(),
 			holds: Dict.empty(),
 		}
+	}
+
+	## The value a `...` at `at` walks: a rest's source (`ys` in `const [a,
+	## ...rest] = ys`), or the spread's own operand, to the `,` or bracket
+	## that ends it.
+	spread_operand : KavaState.State, U64 -> KavaCostCheck.Span
+	spread_operand = |reader, at| match KavaCostCheck.rest_source(reader, at) {
+		Ok(source) => source
+		Err(NotRest) => KavaCostCheck.value_from(reader, at + 1)
+	}
+
+	## The tokens of a value from `first` to the `,`, `;` or closing bracket
+	## that ends it.
+	value_from : KavaState.State, U64 -> KavaCostCheck.Span
+	value_from = |reader, first| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		count = reader.tokens.len()
+		var $at = first
+		var $going = True
+		while $going and $at < count {
+			here = kind($at)
+			is_end = [Punct(","), Punct(";"), Punct(")"), Punct("]"), Punct("}")].contains(here)
+			if is_end {
+				$going = False
+			} else if [Punct("("), Punct("["), Punct("{")].contains(here) {
+				$at = KavaState.past_closing(reader, $at)
+			} else {
+				$at = $at + 1
+			}
+		}
+		{ first, past: $at }
+	}
+
+	## The source a rest `...` at `at` copies, when it stands in a
+	## destructuring pattern followed by `=` or `of`: the value after it.
+	rest_source : KavaState.State, U64 -> Try(KavaCostCheck.Span, [NotRest])
+	rest_source = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		if kind(at) != Punct("...") {
+			return Err(NotRest)
+		}
+		var $outer = at
+		var $going = True
+		while $going {
+			match KavaCostCheck.opener_of(reader, $outer) {
+				Ok(open) if kind(open) == Punct("[") or kind(open) == Punct("{") => {
+					closed = KavaState.past_closing(reader, open)
+					if kind(closed) == Punct("=") or kind(closed) == Name("of") {
+						return Ok(KavaCostCheck.value_from(reader, closed + 1))
+					}
+					$outer = open
+				}
+				_ => {
+					$going = False
+				}
+			}
+		}
+		Err(NotRest)
 	}
 
 	## Nothing, or the fault at the first write of an array's `length` (`xs.length

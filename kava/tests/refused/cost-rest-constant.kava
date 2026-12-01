@@ -1,0 +1,10 @@
+// refused: cost: a spread `...` at line 3 costs linear(its value's length), so `main` can be linear, not the declared constant: claim `cost linear(size)`, or take the spread out (line 3, column 13)
+function main(xs) cost constant {
+  const [a, ...rest] = xs;
+  return rest.length;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(main([1, 2, 3]));

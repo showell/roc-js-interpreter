@@ -1,0 +1,18 @@
+// The near misses of refused/cost-spread-unnamed-* and cost-rest-*: a
+// spread and a rest of the walked array, whose size the claim names.
+function main(xs) cost linear(xs.length) {
+  const c = [...xs];
+  const [first, ...rest] = xs;
+  c.push(...xs);
+  let s = 0;
+  for (const x of c) {
+    s += x;
+  }
+  return s + rest.length;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(main([1, 2, 3]));
