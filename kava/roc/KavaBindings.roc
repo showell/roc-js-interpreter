@@ -706,6 +706,10 @@ KavaBindings :: [].{
 		)
 	}
 
+	## Whether a value is a number (`numeric_value`).
+	is_numeric_value : KavaBindings.Bindings, Ast.Expression -> Bool
+	is_numeric_value = |bindings, given| KavaBindings.numeric_value(bindings, { given, seen: Set.empty() })
+
 	numeric_value : KavaBindings.Bindings, { given : Ast.Expression, seen : Set(Str) } -> Bool
 	numeric_value = |bindings, { given, seen }| match given {
 		Number(_) => True
@@ -723,65 +727,63 @@ KavaBindings :: [].{
 		_ => False
 	}
 
-	## Whether a value is a sum or a difference, the shape that grows a local
-	## that reaches itself.
-	is_sum : Ast.Expression -> Bool
-	is_sum = |value| match value {
-		Binary(Add, _, _, _) => True
-		Binary(Subtract, _, _, _) => True
-		Assign(_, _, inner, _) => KavaBindings.is_sum(inner)
-		_ => False
+	## The places of every name an expression reads, at any depth, the
+	## bodies of the functions written in it included.
+	places_in : Ast.Expression -> List(Ast.Where)
+	places_in = |tree| {
+		start = {
+			bindings: {
+				at: Dict.empty(),
+				facts: Dict.empty(),
+				functions: [],
+				parents: Dict.empty(),
+			},
+			scopes: [0],
+			serial: 0,
+		}
+		KavaBindings.expression(start, tree).bindings.at.keys()
 	}
 
-	## The line of a plain write through which a variable's own value comes
-	## back to it through a sum, `n = 1 + n` or `m = n + k; n = m`: such a
-	## variable grows with each write, so its size can't be traced.
-	self_summed : KavaBindings.Bindings, KavaBindings.Variable -> Try(U64, [NotSelf])
-	self_summed = |bindings, variable| {
+	## The places of the names a write reads.
+	reads_of : KavaBindings.VariableWrite -> List(Ast.Where)
+	reads_of = |write| match write.assigned {
+		Given(value) => KavaBindings.places_in(value)
+		Mixed(places, _) => places
+	}
+
+	## The line of a write through which a variable's own value comes back
+	## to it: a value that names it anywhere (`n = n + 1`, `n = c ? n + k :
+	## 0`, `n = Math.max(n, k)`), directly or through other locals (`m = n
+	## + k; n = m`). Such a variable is rewritten from itself, so its size
+	## can't be traced.
+	self_written : KavaBindings.Bindings, KavaBindings.Variable -> Try(U64, [NotSelf])
+	self_written = |bindings, variable| {
 		start = KavaBindings.key_of(variable)
-		var $waiting = [{ variable, summed: False, line: 0 }]
+		var $waiting = [{ variable, line: 0 }]
 		var $seen = Set.empty()
 		while !$waiting.is_empty() {
-			next = $waiting.last() ?? crash "KavaBindings.self_summed: one waiting"
+			next = $waiting.last() ?? crash "KavaBindings.self_written: one waiting"
 			$waiting = $waiting.drop_last(1)
 			for write in KavaBindings.facts_of(bindings, next.variable).writes {
-				match write.assigned {
-					Given(value) => {
-						summed = next.summed or KavaBindings.is_sum(value)
-						line = if next.line == 0 {
-							write.line
-						} else {
-							next.line
-						}
-						for source in KavaBindings.sources(value) ?? [] {
-							match KavaBindings.place_at(
-								bindings,
-								{ at: source.at, name: source.name },
-							) {
-								Bound(reached) => {
-									key = KavaBindings.key_of(reached)
-									if key == start and summed {
-										return Ok(line)
-									}
-									seen_key = if summed {
-										"${key}.summed"
-									} else {
-										key
-									}
-									if !$seen.contains(seen_key) {
-										$seen = $seen.insert(seen_key)
-										$waiting = $waiting.append({
-											variable: reached,
-											summed,
-											line,
-										})
-									}
-								}
-								Free(_) => {}
+				line = if next.line == 0 {
+					write.line
+				} else {
+					next.line
+				}
+				for at in KavaBindings.reads_of(write) {
+					match bindings.at.get(at) ?? Free("") {
+						Bound(reached) => {
+							key = KavaBindings.key_of(reached)
+							if key == start {
+								return Ok(line)
+							}
+							if !$seen.contains(key) {
+								$seen = $seen.insert(key)
+								$waiting = $waiting.append({ variable: reached, line })
 							}
 						}
+						Free(_) => {}
 					}
-					Mixed(_, _) => {}
 				}
 			}
 		}
