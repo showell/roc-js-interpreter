@@ -179,6 +179,9 @@ Tools no tier runs, by hand from the root (each header says more):
     shale x86/buildtime.shale parts=identity build=dev against=FILE   # ... and held to the save: the check a refactor is held to
     shale x86/buildtime.shale parts=phases                            # where js-x86's build time goes, phase by phase
     shale x86/loop_heads.shale                                        # the analysis's CPU against a function's loop heads, n = 8 to 64
+    shale tools/profile.shale --args-stdin                            # callgrind's profile of a compile, by Roc function name (exe=js-x86, args=, program=, label= on stdin)
+
+`tools/profile.shale` says where a compile's instructions go, function by function, named as the Roc source names them (`Lower.lower_expr`): callgrind on js-x86, js-to-wasm or any Roc-built program, self cost exact, inclusive for direction only. Its header has the launches and what to trust.
 
 The races' and the ladder's scripts are in [LADDER.md](LADDER.md) and [RACES.md](RACES.md), the cost tools in [COST.md](COST.md), and each race's in its folder's README.
 

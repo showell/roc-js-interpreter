@@ -563,6 +563,11 @@ header says how):
   (profile_summary.mjs).
 - `shale wasm/frame_allocs.shale`: the corner kick's frame's allocations
   by call site, from kava's strip under node (frame_allocs.mjs).
+- `shale tools/profile.shale --args-stdin` (`exe=js-to-wasm`, `args=`,
+  `program=`, `label=`): where a compile's instructions go, from
+  callgrind, by Roc function name (`Lower.lower_expr`), self cost exact;
+  the same tool profiles js-x86. Its header has the launches and what to
+  trust.
 
 ## The gaps: a census (2026-11-29)
 
