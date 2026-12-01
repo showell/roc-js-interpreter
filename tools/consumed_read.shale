@@ -37,6 +37,23 @@
 --             var still held the old one, and the change copied it whole.
 --             Measured on the pinned Roc's dev build: 40,000 appends cost
 --             162 ms of CPU with the read between and 3 ms without.
+--   field_taken `var $v = r.f`, then `$v = ...$v.append(` (or `.concat(`,
+--             `.insert(`), and r used after that first growth, or anywhere
+--             in a loop around it (a read, a spread `..r`, r handed on):
+--             r still holds the list, so the first growth copies it whole.
+--             Found in wasm/roc/Lower.roc's `spill`, `kind_converted` and
+--             `operands` (97f5e73, QUADRATIC.md entry 14); the cure takes
+--             the list out first, `rest = { ..r, f: [] }`, and reads rest.
+--   given_read `y = f(x, ...)`, f's signature (the file's own, or `M.f` in
+--             M.roc beside it) taking a T first and answering one (a T, or
+--             a record or Try holding one), then a read `x.` later in the
+--             block: x still holds what f grows. Found in Lower.roc's
+--             `binary_lowered` (`operands(given, 2)`, then `given.texts`;
+--             entry 15). A callee two_line judges is left to it.
+--
+-- field_taken and given_read are judged by callgrind, never by shape:
+-- small programs of the same shape copy nothing (Roc inlines them), so a
+-- finding is fixed where the real code's count falls, and held otherwise.
 --
 -- handed_on is narrowed the same way. The call must be the line's own (a
 -- var handed into a call nested in its arguments, `f(advance($x))`, is
@@ -79,6 +96,8 @@ const PLANTS = {
   {name = "the two-line dict shape", text = "\theld = counts.get(key) ?? []\n\tgrown = held.append(1)\n\tcounts.insert(key, grown)\n"},
   {name = "the handed-on shape, as measured", text = "\twhile $i < n {\n\t\tlowered = lowering($s, $i)\n\t\t$k = $k + $s.count\n\t\t$s = lowered\n\t\t$i = $i + 1\n\t}\n"},
   {name = "the handed-on shape in a record", text = "\tfor entry in items {\n\t\tmade = instruction_made(context, { entry, low: $low })?\n\t\tsize = $low.out.len()\n\t\t$low = { ..made, size }\n\t}\n"},
+  {name = "wasm/roc/Lower.roc's spill before 97f5e73", text = "spill = |low| {\n\tvar $stack = low.stack_entries\n\tvar $out = low.out\n\tcount = low.stack_entries.len()\n\tfor back in 0..<count {\n\t\tdepth = count - 1 - back\n\t\tentry = item_at($stack, depth)\n\t\tmatch entry.held {\n\t\t\tOnStack => {\n\t\t\t\t$out = $out.append(LocalSet(depth_local(low, { depth, kind: entry.kind })))\n\t\t\t\t$stack = item_set(\n\t\t\t\t\t$stack,\n\t\t\t\t\t{ index: depth, replacement: { kind: entry.kind, held: InLocal } },\n\t\t\t\t)\n\t\t\t}\n\t\t\t_ => {}\n\t\t}\n\t}\n\t{ ..low, stack_entries: $stack, out: $out }\n}\n"},
+  {name = "wasm/roc/Lower.roc's binary_lowered before entry 15", text = "operands : Low, U64 -> { low : Low, kinds : List(Kind) }\noperands = |low, count| {\n\tlow\n}\nbinary_lowered = |given, operator| {\n\tif both {\n\t\ttaken = operands(given, 2)\n\t\twrapped = [\n\t\t\tLocalSet(given.texts),\n\t\t\tI32WrapI64,\n\t\t]\n\t\treturn Ok(push(taken.low, { kind: Integer, instructions: wrapped }))\n\t}\n}\n"},
 }
 
 -- The findings held, each with its reason: a finding is held when its
@@ -87,6 +106,10 @@ const PLANTS = {
 const HELD = {
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(slot))", why = "the list is capped at most_guesses, so a copy is bounded"},
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(place))", why = "the list is capped at most_guesses, so a copy is bounded"},
+  {path = "x86/roc/RuntimePosts.roc", shape = "field_taken", text = "$out = $out.concat(second_cut.passed.get(at) ?? [])", why = "one copy of the code a trial, never one a statement: linear"},
+  {path = "x86/roc/FrameValues.roc", shape = "field_taken", text = "$immediates = $immediates.insert(number, value)", why = "one copy of a frame's immediates a join; not measured"},
+  {path = "kava/roc/KavaContracts.roc", shape = "field_taken", text = "$differences = $differences.insert(key, moved)", why = "one copy of the differences a shift; not measured"},
+  {path = "kava/roc/KavaReader.roc", shape = "field_taken", text = "$typed = $typed.append({ index: parameter.index, shape })", why = "one copy of the typed parameters a typed method; not measured"},
 }
 
 -- The modules whose functions give no state to grow (inner_walk).
@@ -295,11 +318,168 @@ function handed_on(path, ls, i, depth, y, x, out)
   return nil
 end
 
-function findings_of(path, text)
-  local out = {}
+-- Whether `text` uses the name r: a read `r.`, a spread `..r`, or r handed
+-- on whole; never a field of another value (`x.r`) or a record's label
+-- (`r:`).
+function uses(text, r)
+  local t = " " .. text .. " "
+  if re_find(t, "\\.\\." .. name_re(r) .. "[^A-Za-z0-9_]") ~= nil then return true end
+  return re_find(t, "[^A-Za-z0-9_$.]" .. name_re(r) .. "[^A-Za-z0-9_:]") ~= nil
+end
+
+-- The last line of the block line i opens (lines after it indented at least
+-- as deep), stopped before r is bound again.
+function block_end(ls, i, depth, r)
+  for j = i + 1, #ls do
+    local t = ls[j]
+    if trim(t) ~= "" then
+      if indent_of(t) < depth then return j - 1 end
+      if re_find(t, "^[ \t]*" .. name_re(r) .. " = ") ~= nil then return j - 1 end
+    end
+  end
+  return #ls
+end
+
+-- field_taken at line i: `var $v = r.f`, then `$v = $v.append(` (or
+-- `.concat(`, `.insert(`), and r used after that first growth, or anywhere
+-- in a loop around it: r still holds the list, so the growth copies it.
+function field_taken(path, ls, i, out)
+  local m = re_find(ls[i], "^([ \t]*)var (\\$[a-z][a-z0-9_]*) = (" .. NAME .. ")\\.([a-z][a-z0-9_]*)$")
+  if m == nil then return nil end
+  local depth = #m.groups[1]
+  local v = m.groups[2]
+  local r = m.groups[3]
+  local last = block_end(ls, i, depth, r)
+  local g = 0
+  for j = i + 1, last do
+    if g == 0 and re_find(ls[j], "^[ \t]*" .. name_re(v) .. " = .*" .. name_re(v) .. "\\.(?:append|concat|insert)\\(") ~= nil then g = j end
+  end
+  if g == 0 then return nil end
+  -- The live region: after the growth, or from the outermost loop around
+  -- it that starts after the take.
+  local from = g + 1
+  local gi = indent_of(ls[g])
+  for j = g - 1, i + 1, -1 do
+    local t = ls[j]
+    if re_find(t, "^[ \t]*(?:for|while) ") ~= nil and indent_of(t) < gi then
+      local inside = true
+      for k = j + 1, g do
+        if trim(ls[k]) ~= "" and indent_of(ls[k]) <= indent_of(t) then inside = false end
+      end
+      if inside then from = j end
+    end
+  end
+  for j = from, last do
+    if uses(ls[j], r) then
+      push(out, path .. ":" .. g .. ": field_taken: `" .. trim(ls[g]) .. "` grows " .. v .. ", taken from " .. r .. "." .. m.groups[4] .. " at line " .. i .. ", while line " .. j .. " still uses " .. r)
+      return nil
+    end
+  end
+  return nil
+end
+
+-- field_grown at line i: a record update `{ ..r, ... }` whose fields grow
+-- one of r's own lists (`out: r.out.concat(code)`): the spread still holds
+-- r, so the growth copies the list.
+function field_grown(path, ls, i, out)
+  local l = ls[i]
+  local body = ""
+  local r = nil
+  local one = re_find(l, "\\{ *\\.\\.(" .. NAME .. ")[ ,}]")
+  if one ~= nil then
+    r = one.groups[1]
+    body = sub(l, find(l, one.text))
+  else
+    local own = re_find(l, "^([ \t]*)\\.\\.(" .. NAME .. "),$")
+    if own == nil then return nil end
+    r = own.groups[2]
+    local depth = #own.groups[1]
+    for j = i + 1, #ls do
+      if trim(ls[j]) ~= "" and indent_of(ls[j]) < depth then break end
+      body = body .. ls[j] .. "\n"
+    end
+  end
+  local g = re_find(" " .. body, "[^A-Za-z0-9_$.]" .. name_re(r) .. "\\.[a-z][a-z0-9_]*\\.(?:append|concat|insert)\\(")
+  if g ~= nil then push(out, path .. ":" .. i .. ": field_grown: `" .. trim(l) .. "` grows " .. trim(sub(g.text, 2)) .. " while the update still holds " .. r) end
+  return nil
+end
+
+-- Each function's signature in a file, by name: its first argument's type
+-- and its answer's type, both as written.
+function signatures(text)
+  local sigs = {}
   local ls = lines(text)
   for i = 1, #ls do
+    local h = re_find(ls[i], "^([a-z][a-z0-9_]*) :(.*)$")
+    if h ~= nil then
+      local name = h.groups[1]
+      local body = h.groups[2]
+      local j = i + 1
+      while j <= #ls and j < i + 30 and not starts_with(ls[j], name .. " =") do
+        body = body .. " " .. trim(ls[j])
+        j = j + 1
+      end
+      local arrow = 0
+      local at = find(body, "->")
+      while at ~= nil do
+        arrow = at
+        at = find(body, "->", at + 2)
+      end
+      if arrow > 0 then
+        local first = re_find(trim(body), "^([A-Z][A-Za-z0-9]*) *(?:,|->)")
+        if first ~= nil then sigs[name] = {first = first.groups[1], answer = sub(body, arrow + 2)} end
+      end
+    end
+  end
+  return sigs
+end
+
+-- The signature of a callee as a line names it: one of the file's own, or
+-- `M.f`, f in M.roc beside the file (read once, kept in `cache`). nil for
+-- any other.
+function callee_signature(path, own, callee, cache)
+  local parts = split(callee, ".")
+  if #parts == 1 then return get(own, callee, nil) end
+  if #parts ~= 2 or not re_match(parts[1], "^[A-Z][A-Za-z0-9]*$") or path == "plant" then return nil end
+  local file = parts[1] .. ".roc"
+  if find(path, "/") ~= nil then file = dirname(path) .. "/" .. file end
+  if not has_key(cache, file) then
+    if exists(file) then cache[file] = signatures(read(file)) else cache[file] = {} end
+  end
+  return get(cache[file], parts[2], nil)
+end
+
+-- given_read at line i, `y = f(x, ...)`: f's signature takes a T first and
+-- answers a T (or a record or Try holding one), so it hands back x grown,
+-- and x is read `x.` later in the block: x still holds what f grows. A
+-- callee two_line judges (an updater's name) is left to it, and a var to
+-- handed_on.
+function given_read(path, ls, i, own, cache, out)
+  local b = re_find(ls[i], "^([ \t]*)(" .. NAME .. ") = ([A-Za-z][A-Za-z0-9_.]*)\\(")
+  if b == nil then return nil end
+  local callee = b.groups[3]
+  local parts = split(callee, ".")
+  if re_find(parts[#parts], UPDATER_RE) ~= nil then return nil end
+  local sig = callee_signature(path, own, callee, cache)
+  if sig == nil then return nil end
+  if re_find(" " .. sig.answer .. " ", "[^A-Za-z0-9_]" .. sig.first .. "[^A-Za-z0-9_]") == nil then return nil end
+  local args = top_args(ls[i], #b.text)
+  if #args == 0 or not re_match(args[1], "^[a-z][a-z0-9_]*$") then return nil end
+  local x = args[1]
+  if x == b.groups[2] then return nil end
+  local j = read_later(ls, i, #b.groups[1], x)
+  if j > 0 then push(out, path .. ":" .. j .. ": given_read: `" .. trim(ls[j]) .. "` reads " .. x .. " after line " .. i .. ", `" .. trim(ls[i]) .. "`, handed it to " .. callee .. ", which answers a " .. sig.first) end
+  return nil
+end
+
+function findings_of(path, text, cache)
+  local out = {}
+  local ls = lines(text)
+  local own = signatures(text)
+  for i = 1, #ls do
     local l = ls[i]
+    field_taken(path, ls, i, out)
+    given_read(path, ls, i, own, cache, out)
     -- one_line: from the `{ ..f(x` to the record's close.
     local a = re_find(l, "\\{ *\\.\\.([A-Za-z_][A-Za-z0-9_.]*)\\( *(" .. NAME .. ") *[,)]")
     if a ~= nil then
@@ -368,16 +548,17 @@ end
 function main()
   local wrong = {}
   for p in PLANTS do
-    local n = #findings_of("plant", p.text)
-    if n ~= 1 then push(wrong, "the plant " .. p.name .. " gave " .. n .. " findings, not 1") end
+    local got = findings_of("plant", p.text, {})
+    if #got ~= 1 then push(wrong, "the plant " .. p.name .. " gave " .. #got .. " findings, not 1: " .. join(got, " | ")) end
   end
   local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
   local files = 0
   local found = {}
+  local cache = {}
   for f in lines(trim(r.out)) do
     if f ~= "" then
       files = files + 1
-      for x in findings_of(f, read(f)) do push(found, x) end
+      for x in findings_of(f, read(f), cache) do push(found, x) end
     end
   end
   local open = {}

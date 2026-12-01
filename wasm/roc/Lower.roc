@@ -3010,8 +3010,9 @@ shuffle = |low, { count, picks }| {
 	base = size - count
 	top = ready.stack_entries.drop_first(base)
 	var $out = ready.out
+	rest = { ..ready, out: [] }
 	for i in picks {
-		$out = $out.concat(read_instructions(ready, base + i))
+		$out = $out.concat(read_instructions(rest, base + i))
 	}
 	made = picks.map(|i| item_at(top, i))
 	for back in 0..<made.len() {
@@ -3019,13 +3020,13 @@ shuffle = |low, { count, picks }| {
 		entry = item_at(made, place)
 		if entry.held != Virtual {
 			$out = $out.append(
-				LocalSet(depth_local(ready, { depth: base + place, kind: entry.kind })),
+				LocalSet(depth_local(rest, { depth: base + place, kind: entry.kind })),
 			)
 		}
 	}
 	{
-		..ready,
-		stack_entries: ready.stack_entries.take_first(base).concat(made),
+		..rest,
+		stack_entries: rest.stack_entries.take_first(base).concat(made),
 		out: $out,
 	}
 }
@@ -3467,6 +3468,11 @@ integer_bitwise = |operator| match operator {
 ## range trap fires as it must. Any other pair is numbers.
 binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
 binary_lowered = |given, operator| {
+	# Read before `operands` takes the run, so the run is its alone
+	# (QUADRATIC.md, entry 15).
+	frame = given.frame
+	texts = given.texts
+	routines = given.routines
 	size = given.stack_entries.len()
 	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
 	if both and exact_in_integers(operator) {
@@ -3492,9 +3498,9 @@ binary_lowered = |given, operator| {
 				# wraps to its `i32` exactly; the right one waits in the scratch
 				# `i64` while the left is wrapped.
 				wrapped = [
-					LocalSet(given.texts),
+					LocalSet(texts),
 					I32WrapI64,
-					LocalGet(given.texts),
+					LocalGet(texts),
 					I32WrapI64,
 					code,
 					widened,
@@ -3516,8 +3522,8 @@ binary_lowered = |given, operator| {
 			(Number, Number) => Ok(push(taken.low, { kind, instructions: code }))
 			(Number, other) | (other, _) => Err("`${said}` of ${kind_said(other)}")
 		}
-	concat = Call(low.routines + Strings.concat_routine)
-	number_text = Call(low.routines + Strings.number_text_routine)
+	concat = Call(routines + Strings.concat_routine)
+	number_text = Call(routines + Strings.number_text_routine)
 	match operator {
 		Add =>
 			match (left, right) {
@@ -3529,9 +3535,9 @@ binary_lowered = |given, operator| {
 					# The string waits in the scratch `i64` while the number
 					# under it is made its string.
 					code = [
-						LocalSet(low.texts),
+						LocalSet(texts),
 						number_text,
-						LocalGet(low.texts),
+						LocalGet(texts),
 						concat,
 					]
 					Ok(push(taken.low, { kind: Text, instructions: code }))
@@ -3542,10 +3548,7 @@ binary_lowered = |given, operator| {
 		Multiply => numbers([F64Mul], Number)
 		Divide => numbers([F64Div], Number)
 		Remainder => numbers(
-			remainder_instructions(
-				low.frame,
-				printing_routine(low.routines, Printing.remainder_routine),
-			),
+			remainder_instructions(frame, printing_routine(routines, Printing.remainder_routine)),
 			Number,
 		)
 		Less => ordering_lowered(
@@ -3566,7 +3569,7 @@ binary_lowered = |given, operator| {
 		)
 		StrictEqual | StrictNotEqual => {
 			same = operator == StrictEqual
-			equal = Call(low.routines + Strings.equal_routine)
+			equal = Call(routines + Strings.equal_routine)
 			compared = match (left, right) {
 				(Number, Number) => if same {
 					[F64Eq]
@@ -3601,27 +3604,24 @@ binary_lowered = |given, operator| {
 		}
 		Power => Err("`**`")
 		BitAnd => numbers(
-			bitwise_instructions(low.frame, { operator: I32And, unsigned: False }),
+			bitwise_instructions(frame, { operator: I32And, unsigned: False }),
 			Number,
 		)
-		BitOr => numbers(
-			bitwise_instructions(low.frame, { operator: I32Or, unsigned: False }),
-			Number,
-		)
+		BitOr => numbers(bitwise_instructions(frame, { operator: I32Or, unsigned: False }), Number)
 		BitExclusiveOr => numbers(
-			bitwise_instructions(low.frame, { operator: I32Xor, unsigned: False }),
+			bitwise_instructions(frame, { operator: I32Xor, unsigned: False }),
 			Number,
 		)
 		ShiftLeft => numbers(
-			bitwise_instructions(low.frame, { operator: I32Shl, unsigned: False }),
+			bitwise_instructions(frame, { operator: I32Shl, unsigned: False }),
 			Number,
 		)
 		ShiftRight => numbers(
-			bitwise_instructions(low.frame, { operator: I32ShrS, unsigned: False }),
+			bitwise_instructions(frame, { operator: I32ShrS, unsigned: False }),
 			Number,
 		)
 		ShiftRightUnsigned => numbers(
-			bitwise_instructions(low.frame, { operator: I32ShrU, unsigned: True }),
+			bitwise_instructions(frame, { operator: I32ShrU, unsigned: True }),
 			Number,
 		)
 	}
@@ -3696,11 +3696,12 @@ ordering_lowered = |{ low, left, right, said }, { number, sign }| {
 ## `true` or `false`) and added to the string under it, then the piece.
 template_part : Context, { low : Low, piece : Str } -> Try(Low, Str)
 template_part = |context, { low, piece }| {
+	routines = low.routines
 	taken = operands(low, 2)
-	concat = Call(low.routines + Strings.concat_routine)
+	concat = Call(routines + Strings.concat_routine)
 	made = match taken.kinds {
 		[Text, Text] => [concat]
-		[Text, Number] => [Call(low.routines + Strings.number_text_routine), concat]
+		[Text, Number] => [Call(routines + Strings.number_text_routine), concat]
 		[Text, Boolean] => [
 			If(Value(I64)),
 			I64Const(text_bits(context, "true")),
@@ -4119,8 +4120,8 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Number, instructions: [F64Const(3.141592653589793)] }))
 			}
 			Ok({ kind: Text, .. }) if name == "length" => {
-				taken = operands(low, 1)
 				length = Call(low.routines + Strings.length_routine)
+				taken = operands(low, 1)
 				Ok(push(taken.low, { kind: Number, instructions: [length] }))
 			}
 			Ok({ kind: Text, .. }) => Err("the property `${name}` of a string")
@@ -4250,9 +4251,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	Unary(Negate, _) => unary_lowered(low, { said: "-", instructions: [F64Neg] })
 	Unary(Plus, _) => unary_lowered(low, { said: "+", instructions: [] })
 	Unary(Not, _) => {
+		frame = low.frame
 		taken = operands(low, 1)
 		kind = taken.kinds.first() ?? Undefined
-		code = test_instructions(low.frame, { kind, falsy: True })?
+		code = test_instructions(frame, { kind, falsy: True })?
 		Ok(push(taken.low, { kind: Boolean, instructions: code }))
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
@@ -4436,6 +4438,8 @@ conversion_called = |context, { low, name, count, at }| {
 	if count != wanted {
 		return Err("`${name}` of ${count.to_str()} arguments")
 	}
+	frame = low.frame
+	routines = low.routines
 	taken = operands(low, count)
 	# `instruction_lowered` leaves a whole dividend as it is over a literal
 	# that can't trap it (`is_safe_divisor`): the quotient is whole, and no
@@ -4448,9 +4452,9 @@ conversion_called = |context, { low, name, count, at }| {
 			F64Trunc
 		}
 		code = [
-			LocalSet(low.frame + 1),
+			LocalSet(frame + 1),
 			F64ConvertI64S,
-			LocalGet(low.frame + 1),
+			LocalGet(frame + 1),
 			F64Div,
 			rounded,
 		]
@@ -4460,8 +4464,8 @@ conversion_called = |context, { low, name, count, at }| {
 	if !taken.kinds.all(|kind| kind == Number) {
 		return Err("`${name}` of a value that is not a number")
 	}
-	value = low.frame
-	divisor = low.frame + 1
+	value = frame
+	divisor = frame + 1
 	found = traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided)
 	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
 	outside = |scalar| {
@@ -4492,7 +4496,7 @@ conversion_called = |context, { low, name, count, at }| {
 				I32Const(1),
 				I32Const(after),
 				I32Const(trap.after.count_utf8_bytes().to_i32_wrap()),
-				Call(printing_routine(low.routines, Printing.trap_routine)),
+				Call(printing_routine(routines, Printing.trap_routine)),
 			]
 			List.join([
 				[LocalSet(value)],
@@ -4789,6 +4793,8 @@ array_routine = |low, chosen| {
 ## second test.
 item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
 item_read = |context, { low, at }| {
+	frame = low.frame
+	texts = low.texts
 	taken = operands(low, 2)
 	guarded = context.unchecked.contains(at)
 		or traps_at(context, at).any(|each| each.kind == Indexed)
@@ -4798,10 +4804,10 @@ item_read = |context, { low, at }| {
 			# Every item is 8 bytes.
 			code = if guarded {
 				[
-					LocalSet(low.frame),
+					LocalSet(frame),
 					I32WrapI64,
 					I32Load(Arrays.items_place),
-					LocalGet(low.frame),
+					LocalGet(frame),
 					I32TruncF64U,
 					I32Const(3),
 					I32Shl,
@@ -4818,10 +4824,10 @@ item_read = |context, { low, at }| {
 			kind = item_kind(context, items)?
 			code = if guarded {
 				[
-					LocalSet(low.texts),
+					LocalSet(texts),
 					I32WrapI64,
 					I32Load(Arrays.items_place),
-					LocalGet(low.texts),
+					LocalGet(texts),
 					I32WrapI64,
 					I32Const(3),
 					I32Shl,
@@ -5058,13 +5064,14 @@ is_math_call = |low, count| {
 ## method under them (wasm/roc/Math.roc).
 math_lowered : Low, { name : Str, count : U64 } -> Try(Low, Str)
 math_lowered = |low, { name, count }| {
+	frame = low.frame
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		if kind != Number {
 			return Err("`Math.${name}` of ${kind_said(kind)}")
 		}
 	}
-	code = Math.instructions(name, { count, scratch: low.frame })?
+	code = Math.instructions(name, { count, scratch: frame })?
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
 	Ok(push(rest, { kind: Number, instructions: code }))
 }
@@ -5399,35 +5406,36 @@ log_values = |{ low, name, count }| {
 		return Err("the method `log` of a value but console")
 	}
 	var $out = ready.out
+	rest = { ..ready, out: [] }
 	for i in 0..<count {
-		entry = item_at(ready.stack_entries, base + i)
+		entry = item_at(rest.stack_entries, base + i)
 		last = i + 1 == count
 		host = match entry.kind {
 			Number => if last {
-				printing_routine(ready.routines, Printing.print_number_routine)
+				printing_routine(rest.routines, Printing.print_number_routine)
 			} else {
-				printing_routine(ready.routines, Printing.write_number_routine)
+				printing_routine(rest.routines, Printing.write_number_routine)
 			}
 			Text => if last {
-				ready.routines + Strings.print_routine
+				rest.routines + Strings.print_routine
 			} else {
-				ready.routines + Strings.write_routine
+				rest.routines + Strings.write_routine
 			}
 			Boolean => if last {
-				printing_routine(ready.routines, Printing.print_boolean_routine)
+				printing_routine(rest.routines, Printing.print_boolean_routine)
 			} else {
-				printing_routine(ready.routines, Printing.write_boolean_routine)
+				printing_routine(rest.routines, Printing.write_boolean_routine)
 			}
 			other => return Err("`console.log` of ${kind_said(other)}")
 		}
-		$out = $out.concat(read_instructions(ready, base + i)).append(Call(host))
+		$out = $out.concat(read_instructions(rest, base + i)).append(Call(host))
 	}
-	rest = {
-		..ready,
-		stack_entries: ready.stack_entries.take_first(base - 2),
+	logged = {
+		..rest,
+		stack_entries: rest.stack_entries.take_first(base - 2),
 		out: $out,
 	}
-	Ok(push(rest, { kind: Undefined, instructions: [] }))
+	Ok(push(logged, { kind: Undefined, instructions: [] }))
 }
 
 ## A conditional jump's test: the `i32` that is nonzero when it is taken,
