@@ -1,0 +1,18 @@
+// refused: cost: `scan(n)` at line 13 passes `n` for `k`, and `n` is written from its own value at line 12, so kava can't trace it to a size the claim `xs.length` names: pass a parameter or a local by name (line 13, column 10)
+function scan(k: i64): i64 cost linear(k) {
+  let t: i64 = 0;
+  for (let i: i64 = 0; i < k; i++) t += 1;
+  return t;
+}
+size scan(n) {
+  return [n];
+}
+function f(xs: i64[]): i64 cost linear(xs.length) {
+  let n: i64 = xs.length;
+  for (const x of xs) n = xs.length + n;
+  return scan(n);
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
