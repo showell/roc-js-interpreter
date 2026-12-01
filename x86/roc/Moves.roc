@@ -615,13 +615,15 @@ settled_labels = |statements, { named, beside, walk }| {
 	crash "Moves.settled_labels: what is read at the labels never settled"
 }
 
-## The statements in the other order.
+## The statements in the other order, by a while loop from the last: a
+## `for` over a range cost the dev build thousands of instructions a step.
 reverse_statements : List(Assembly.Statement) -> List(Assembly.Statement)
 reverse_statements = |statements| {
 	var $out = List.with_capacity(statements.len())
-	for back in 0..<statements.len() {
-		at = statements.len() - 1 - back
-		statement = statements.get(at) ?? crash "Moves.reverse_statements: a statement"
+	var $at = statements.len()
+	while $at > 0 {
+		$at = $at - 1
+		statement = statements.get($at) ?? crash "Moves.reverse_statements: a statement"
 		$out = $out.append(statement)
 	}
 	$out
