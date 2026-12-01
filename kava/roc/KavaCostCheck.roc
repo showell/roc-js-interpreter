@@ -47,7 +47,9 @@
 ##
 ## A claim of a drafted class (`cubic`) isn't judged here:
 ## KavaRules.enforced_only refuses it.
+import js.Ast
 import js.Lexer
+import KavaBindings
 import KavaCost
 import KavaState
 
@@ -104,6 +106,18 @@ KavaCostCheck :: [].{
 		name : Str,
 		lengthed : Bool,
 		line : U64,
+		# Whether it is a parameter of the claimed function, and whether
+		# the body writes it.
+		is_parameter : Bool,
+		is_written : Bool,
+	}
+
+	## The claimed function whose sizes are traced: its scope in the
+	## bindings, its parameters' names, and its tree's place.
+	Owner : {
+		serial : U64,
+		parameters : List(Str),
+		at : Ast.Where,
 	}
 
 	## A declared function, by its name and its body's tokens.
@@ -140,12 +154,13 @@ KavaCostCheck :: [].{
 		summaries : Dict(Str, KavaCostCheck.Summary),
 		reaches : Dict(Str, Set(Str)),
 		index : KavaCostCheck.Index,
+		bindings : KavaBindings.Bindings,
 	}
 
 	## Nothing, or a fault at the first point of a claimed function that
 	## breaks a rule.
-	claims_held : KavaState.State -> Try({}, Lexer.Fault)
-	claims_held = |reader| {
+	claims_held : KavaState.State, Ast.Program -> Try({}, Lexer.Fault)
+	claims_held = |reader, tree| {
 		# A program with no claim has nothing to judge, and its summaries,
 		# over every function it declares, aren't made.
 		if reader.cost_claims.is_empty() {
@@ -154,6 +169,7 @@ KavaCostCheck :: [].{
 		index = KavaCostCheck.index_of(reader)
 		calls = KavaCostCheck.calls_of(reader, index)
 		reaches = KavaCostCheck.function_reaches(reader, calls)
+		bindings = KavaBindings.of(tree)
 		judging = {
 			reader: reader,
 			summaries: KavaCostCheck.summaries(
@@ -162,10 +178,12 @@ KavaCostCheck :: [].{
 					index: index,
 					calls: calls,
 					reaches: reaches,
+					bindings: bindings,
 				},
 			),
 			reaches: reaches,
 			index: index,
+			bindings: bindings,
 		}
 		tokens = reader.tokens
 		start_of = |token| token.start
@@ -642,13 +660,21 @@ KavaCostCheck :: [].{
 	## `sort`'s linearithmic.
 	walk_degree : KavaState.State, U64 -> KavaCostCheck.Degree
 	walk_degree = |reader, index|
-		if KavaCostCheck.is_constant_size(reader, index) {
+		if KavaCostCheck.is_constant_size(reader, index) and KavaCostCheck.has_constant_arguments(reader, index) {
 			KavaCostCheck.constant
 		} else if KavaState.token_at(reader, index).kind == Name("sort") {
 			KavaCostCheck.linearithmic
 		} else {
 			KavaCostCheck.linear
 		}
+
+	## Whether a builtin that walks its arguments too (`concat`) is given
+	## only strings and arrays written out in place; any other is.
+	has_constant_arguments : KavaState.State, U64 -> Bool
+	has_constant_arguments = |reader, index| match KavaState.token_at(reader, index).kind {
+		Name(method) if KavaCostCheck.walks_arguments(method) => KavaCostCheck.arguments_at(reader, index + 1).is_empty()
+		_ => True
+	}
 
 	## The token a loop starts at: the innermost loop whose span holds its
 	## body, the nearest one starting before it (the loops by their start).
@@ -1099,6 +1125,7 @@ KavaCostCheck :: [].{
 		index : KavaCostCheck.Index,
 		calls : Dict(Str, List(Str)),
 		reaches : Dict(Str, Set(Str)),
+		bindings : KavaBindings.Bindings,
 	} -> Dict(Str, KavaCostCheck.Summary)
 	summaries = |reader, found| {
 		# A name's first summary is its summary.
@@ -1123,6 +1150,7 @@ KavaCostCheck :: [].{
 					summaries: $known,
 					reaches: found.reaches,
 					index: found.index,
+					bindings: found.bindings,
 				}
 				summary = KavaCostCheck.inferred_summary(
 					judging,
@@ -1315,6 +1343,7 @@ KavaCostCheck :: [].{
 		reader = judging.reader
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
+		owner = KavaCostCheck.owner_of(judging, judged)
 		# The dearest point's cost, the class the body is proved to run in.
 		var $proved = KavaCostCheck.constant
 		for point in KavaCostCheck.points(judging, judged.span) {
@@ -1404,7 +1433,7 @@ KavaCostCheck :: [].{
 			}
 			match KavaCostCheck.unnamed_size(
 				judging,
-				{ point, costed: judged.costed, span: judged.span },
+				{ point, costed: judged.costed, owner },
 			) {
 				Ok(why) => return faulted(why)
 				Err(Named) => {}
@@ -1509,6 +1538,31 @@ KavaCostCheck :: [].{
 		}
 	}
 
+	## The claimed function in the bindings: the function whose tree place
+	## is the last one before its body, of its name. One the tree doesn't
+	## hold has no scope (`serial` 0), so nothing is its local and no
+	## parameter of it bounds a size.
+	owner_of : KavaCostCheck.Judging,
+	{
+		span : KavaCostCheck.Span,
+		degree : KavaCostCheck.Degree,
+		costed : KavaState.Costed,
+	} -> KavaCostCheck.Owner
+	owner_of = |judging, judged| {
+		opened = KavaState.token_at(judging.reader, judged.span.first)
+		is_before = |at| at.line < opened.line or (at.line == opened.line and at.column < opened.column)
+		var $found = { serial: 0, parameters: [], at: { line: 0, column: 0 } }
+		for scope in judging.bindings.functions {
+			is_later = scope.at.line > $found.at.line or (
+				scope.at.line == $found.at.line and scope.at.column > $found.at.column
+			)
+			if scope.name == judged.costed.name and is_before(scope.at) and is_later {
+				$found = { serial: scope.serial, parameters: scope.parameters, at: scope.at }
+			}
+		}
+		$found
+	}
+
 	## The fault at a loop or a walk over a size the claim doesn't name: a
 	## claim's n is its own size, and `for (const y of ys)` under
 	## `linear(xs.length)` runs `ys.length` times, which nothing bounds by it.
@@ -1520,7 +1574,7 @@ KavaCostCheck :: [].{
 	{
 		point : KavaCostCheck.Point,
 		costed : KavaState.Costed,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Try(Str, [Named])
 	unnamed_size = |judging, found| {
 		reader = judging.reader
@@ -1533,19 +1587,38 @@ KavaCostCheck :: [].{
 			return Err(Named)
 		}
 		line = KavaState.token_at(reader, point.index).line.to_str()
-		(range, is_array, said) = match point.kind {
+		(walks, said) = match point.kind {
 			Trips => match KavaCostCheck.loop_walk(reader, point.index) {
-				Ok(walk) => (walk.range, walk.is_array, "the loop at line ${line}")
+				Ok(walked) => (walked, "the loop at line ${line}")
 				Err(Unsized) => return Err(Named)
+				Err(Unjudged) => {
+					judged = "counts in a form kava can't judge"
+					traced = "so kava can't trace its trips to a size the claim `${sized}` names"
+					fix = "write `for (let i = 0; i < e; i++)` or `for (const x of e)`"
+					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
+				}
 			}
 			Walked(method) => {
 				(named, _) = KavaCostCheck.receiver_text(
 					reader,
 					{ index: point.index, method: method },
 				)
-				receiver = KavaCostCheck.receiver_range(reader, point.index)
-				(receiver, True, "${named} at line ${line}")
+				receiver = if KavaCostCheck.is_constant_size(reader, point.index) {
+					[]
+				} else {
+					[{ range: KavaCostCheck.receiver_range(reader, point.index), is_array: True }]
+				}
+				arguments = if KavaCostCheck.walks_arguments(method) {
+					KavaCostCheck.arguments_at(reader, point.index + 1)
+				} else {
+					[]
+				}
+				(receiver.concat(arguments), "${named} at line ${line}")
 			}
+			Built(name) => (
+				KavaCostCheck.arguments_at(reader, point.index + 1),
+				"`new ${name}(...)` at line ${line}",
+			)
 			Calls(callee) => {
 				return KavaCostCheck.callee_unnamed(
 					judging,
@@ -1554,69 +1627,120 @@ KavaCostCheck :: [].{
 						callee: callee,
 						sized: sized,
 						costed: found.costed,
-						span: found.span,
+						owner: found.owner,
 					},
 				)
 			}
 			_ => return Err(Named)
 		}
-		text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, range))
-		walked = if is_array and KavaCostCheck.is_word(text) {
-			"`${text}.length`"
-		} else if is_array {
-			"the length of `${text}`"
-		} else {
-			"`${text}`"
-		}
-		looked = KavaCostCheck.loose_size(
-			reader,
-			{
-				range: range,
-				lengthed: is_array,
-				claimed_words: KavaCostCheck.words_of(sized),
-				costed: found.costed,
-				span: found.span,
-			},
-		)
-		match looked {
-			Err(Bounded) => Err(Named)
-			Err(Unresolved(why)) => {
-				traced = "kava can't trace it to a size the claim `${sized}` names"
-				fix = "walk a parameter or a local by name"
-				Ok("${said} walks ${walked}${why}, so ${traced}: ${fix}")
+		for walk in walks {
+			range = walk.range
+			is_array = walk.is_array
+			text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, range))
+			walked = if is_array and KavaCostCheck.is_word(text) {
+				"`${text}.length`"
+			} else if is_array {
+				"the length of `${text}`"
+			} else {
+				"`${text}`"
 			}
-			Ok(loose) => {
-				held = loose.held
-				claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
-				word = KavaCostCheck.degree_word(claimed)
-				term = KavaCostCheck.size_term(held.name, loose.lengthed)
-				through = if held.name == loose.root {
-					""
-				} else {
-					", and `${loose.root}` holds `${held.name}` (line ${held.line.to_str()})"
+			looked = KavaCostCheck.loose_size(
+				judging,
+				{
+					range: range,
+					lengthed: is_array,
+					claimed_words: KavaCostCheck.claim_roots(sized),
+					costed: found.costed,
+					owner: found.owner,
+				},
+			)
+			match looked {
+				Err(Bounded) => {}
+				Err(Unresolved(why)) => {
+					traced = "kava can't trace it to a size the claim `${sized}` names"
+					fix = "walk a parameter or a local by name"
+					return Ok("${said} walks ${walked}${why}, so ${traced}: ${fix}")
 				}
-				unnamed = "which the claim's size `${sized}` doesn't name"
-				unbounded = "${said} walks ${walked}${through}, ${unnamed}"
-				claim_fix = "claim `cost ${word}(${sized} + ${term})`"
-				parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
-				fix = "${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
-				Ok("${unbounded}, so nothing bounds it by n: ${fix}")
+				Ok(loose) => {
+					held = loose.held
+					claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
+					word = KavaCostCheck.degree_word(claimed)
+					term = KavaCostCheck.size_term(held.name, loose.lengthed)
+					through = if held.name == loose.root {
+						""
+					} else {
+						", and `${loose.root}` holds `${held.name}` (line ${held.line.to_str()})"
+					}
+					unnamed = "which the claim's size `${sized}` doesn't name"
+					unbounded = "${said} walks ${walked}${through}, ${unnamed}"
+					claim_fix = "claim `cost ${word}(${sized} + ${term})`"
+					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
+					fix = "${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
+					return Ok("${unbounded}, so nothing bounds it by n: ${fix}")
+				}
 			}
+		}
+		Err(Named)
+	}
+
+	## A call's arguments, the call's `(` at `opened`, each a walked array
+	## but one of a constant size (`is_constant_piece`).
+	arguments_at : KavaState.State, U64 -> List({ range : KavaCostCheck.Span, is_array : Bool })
+	arguments_at = |reader, opened| {
+		if KavaState.token_at(reader, opened).kind != Punct("(") {
+			return []
+		}
+		closed = KavaState.past_closing(reader, opened)
+		pieces = KavaCostCheck.split_spans_at(
+			reader,
+			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
+		)
+		pieces
+			.drop_if(|piece| KavaCostCheck.is_constant_piece(reader, piece))
+			.map(|piece| { range: piece, is_array: True })
+	}
+
+	## Whether a piece is a string or an array written out in place.
+	is_constant_piece : KavaState.State, KavaCostCheck.Span -> Bool
+	is_constant_piece = |reader, piece| {
+		last = piece.past.minus_saturated(1)
+		match KavaState.token_at(reader, piece.first).kind {
+			Text(_) => piece.past == piece.first + 1
+			TemplateWhole(_) => piece.past == piece.first + 1
+			Punct("[") => {
+				is_closed = KavaState.token_at(reader, last).kind == Punct("]")
+				is_closed and KavaCostCheck.opening_of(reader, last) == piece.first and KavaCostCheck.is_array_literal(reader, last)
+			}
+			_ => False
 		}
 	}
 
+	## Whether the cost table charges a method its arguments' lengths too.
+	walks_arguments : Str -> Bool
+	walks_arguments = |method| KavaCost.builtins.any(
+		|builtin| builtin.method == method and builtin.measure == ReceiverAndArgumentLengths,
+	)
+
 	## What a loop at its keyword walks: a `for (... of e)`'s `e`, an array;
-	## or a counted loop's bound, `e` in `for (...; i < e; ...)` (or `<=`).
-	## Any other loop (`while`, `for (;;)`) has no walked expression.
+	## or a counting loop's trips, read from its init, test and update
+	## together: counting up, `i++` (or `++i`, `i += 1`) under `i < e`,
+	## `i <= e`, `e > i` or `e >= i`, walks `e` and its start when that
+	## isn't a number; counting down, `i--` (or `--i`, `i -= 1`) from `let
+	## i = s` over `i > e`, `i >= e`, `e < i` or `e <= i`, walks `s` and `e`
+	## when that isn't a number. Any other `for` is `Unjudged`, refused in
+	## a claimed function; a `while` isn't judged here.
 	loop_walk : KavaState.State,
 	U64 -> Try(
-		{ range : KavaCostCheck.Span, is_array : Bool },
-		[Unsized],
+		List({ range : KavaCostCheck.Span, is_array : Bool }),
+		[Unsized, Unjudged],
 	)
 	loop_walk = |reader, keyword| {
 		kind = |at| KavaState.token_at(reader, at).kind
-		if kind(keyword) != Name("for") or kind(keyword + 1) != Punct("(") {
+		if kind(keyword) != Name("for") {
 			return Err(Unsized)
+		}
+		if kind(keyword + 1) != Punct("(") {
+			return Err(Unjudged)
 		}
 		head_past = KavaState.past_closing(reader, keyword + 1).minus_saturated(1)
 		head = { first: keyword + 2, past: head_past }
@@ -1632,28 +1756,89 @@ KavaCostCheck :: [].{
 				} else if here == Punct(")") or here == Punct("]") or here == Punct("}") {
 					$depth = $depth.minus_saturated(1)
 				} else if $depth == 0 and here == Name("of") {
-					return Ok({ range: { first: $at + 1, past: head.past }, is_array: True })
+					return Ok([{ range: { first: $at + 1, past: head.past }, is_array: True }])
 				}
 				$at = $at + 1
 			}
-			return Err(Unsized)
+			return Err(Unjudged)
 		}
-		match pieces.get(1) {
-			Ok(condition) if pieces.len() == 3 => {
-				is_counter = match kind(condition.first) {
-					Name(_) => True
-					_ => False
-				}
-				if is_counter and KavaCostCheck.is_bound(kind(condition.first + 1)) {
-					Ok({
-						range: { first: condition.first + 2, past: condition.past },
-						is_array: False,
-					})
-				} else {
-					Err(Unsized)
-				}
+		(init, test, update) = match pieces {
+			[first, second, third] => (first, KavaCostCheck.inside_parens(reader, second), third)
+			_ => return Err(Unjudged)
+		}
+		is_number = |span| match kind(span.first) {
+			Number(_) => span.past == span.first + 1
+			_ => False
+		}
+		step = match KavaCostCheck.step_of(reader, update) {
+			Ok(stepped) => stepped
+			Err(Unjudged) => return Err(Unjudged)
+		}
+		counter = step.counter
+		first_is = kind(test.first) == Name(counter)
+		last_is = test.past >= test.first + 3 and kind(test.past - 1) == Name(counter)
+		before_last = kind(test.past.minus_saturated(2))
+		start = KavaCostCheck.counter_start(reader, { init, counter })
+		bound = if step.up and first_is and KavaCostCheck.is_bound(kind(test.first + 1)) {
+			Ok({ first: test.first + 2, past: test.past })
+		} else if step.up and last_is and (before_last == Punct(">") or before_last == Punct(">=")) {
+			Ok({ first: test.first, past: test.past - 2 })
+		} else if !step.up and first_is and (kind(test.first + 1) == Punct(">") or kind(test.first + 1) == Punct(">=")) {
+			Ok({ first: test.first + 2, past: test.past })
+		} else if !step.up and last_is and KavaCostCheck.is_bound(before_last) {
+			Ok({ first: test.first, past: test.past - 2 })
+		} else {
+			Err(Unjudged)
+		}
+		match (bound, start) {
+			(Ok(limit), Ok(from)) => {
+				walked = [limit, from].drop_if(is_number)
+				Ok(walked.map(|range| { range, is_array: False }))
 			}
-			_ => Err(Unsized)
+			_ => Err(Unjudged)
+		}
+	}
+
+	## A `for` loop's update that steps one counter by a number: up (`i++`,
+	## `++i`, `i += 1`) or down (`i--`, `--i`, `i -= 1`).
+	step_of : KavaState.State, KavaCostCheck.Span -> Try({ counter : Str, up : Bool }, [Unjudged])
+	step_of = |reader, update| {
+		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
+		length = update.past.minus_saturated(update.first)
+		is_number = match kind(2) {
+			Number(_) => True
+			_ => False
+		}
+		match (length, kind(0), kind(1)) {
+			(2, Name(counter), Punct("++")) => Ok({ counter, up: True })
+			(2, Name(counter), Punct("--")) => Ok({ counter, up: False })
+			(2, Punct("++"), Name(counter)) => Ok({ counter, up: True })
+			(2, Punct("--"), Name(counter)) => Ok({ counter, up: False })
+			(3, Name(counter), Punct("+=")) if is_number => Ok({ counter, up: True })
+			(3, Name(counter), Punct("-=")) if is_number => Ok({ counter, up: False })
+			_ => Err(Unjudged)
+		}
+	}
+
+	## A `for` loop's init that declares its counter alone, `let i = s` (a
+	## type on `i` or not), as the tokens of `s`.
+	counter_start : KavaState.State, { init : KavaCostCheck.Span, counter : Str } -> Try(KavaCostCheck.Span, [Unjudged])
+	counter_start = |reader, { init, counter }| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		declares = kind(init.first) == Name("let") or kind(init.first) == Name("var")
+		if !declares or kind(init.first + 1) != Name(counter) {
+			return Err(Unjudged)
+		}
+		equals = if kind(init.first + 2) == Punct(":") {
+			init.first + 4
+		} else {
+			init.first + 2
+		}
+		pieces = KavaCostCheck.split_spans_at(reader, { span: init, separators: [","] })
+		if kind(equals) != Punct("=") or pieces.len() != 1 or equals + 1 >= init.past {
+			Err(Unjudged)
+		} else {
+			Ok({ first: equals + 1, past: init.past })
 		}
 	}
 
@@ -1744,7 +1929,7 @@ KavaCostCheck :: [].{
 	## (`xs.length - 1`). Anything else can't be traced.
 	size_roots : KavaState.State,
 	KavaCostCheck.Span -> Try(
-		List({ name : Str, lengthed : Bool }),
+		List({ name : Str, lengthed : Bool, at : U64 }),
 		[Unresolved],
 	)
 	size_roots = |reader, range| {
@@ -1776,13 +1961,13 @@ KavaCostCheck :: [].{
 	## The first size an expression reaches that the claim doesn't bound,
 	## with the root it came through; none when every one is bounded; or,
 	## when the expression or a local on its way can't be traced, why.
-	loose_size : KavaState.State,
+	loose_size : KavaCostCheck.Judging,
 	{
 		range : KavaCostCheck.Span,
 		lengthed : Bool,
 		claimed_words : List(Str),
 		costed : KavaState.Costed,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Try(
 		{
 			root : Str,
@@ -1791,15 +1976,21 @@ KavaCostCheck :: [].{
 		},
 		[Bounded, Unresolved(Str)],
 	)
-	loose_size = |reader, found| {
+	loose_size = |judging, found| {
+		reader = judging.reader
 		roots = match KavaCostCheck.size_roots(reader, found.range) {
 			Ok(traced) => traced
 			Err(Unresolved) => return Err(Unresolved(""))
 		}
 		for root in roots {
+			here = KavaState.token_at(reader, root.at)
+			place = KavaBindings.place_at(
+				judging.bindings,
+				{ at: { line: here.line, column: here.column }, name: root.name },
+			)
 			reached = match KavaCostCheck.reached_arrays(
-				reader,
-				{ name: root.name, span: found.span },
+				judging.bindings,
+				{ place, name: root.name, owner: found.owner },
 			) {
 				Ok(arrays) => arrays
 				Err(Untracked(why)) => return Err(Unresolved(", and ${why}"))
@@ -1812,8 +2003,7 @@ KavaCostCheck :: [].{
 						held: held,
 						lengthed: lengthed,
 						claimed_words: found.claimed_words,
-						costed: found.costed,
-						span: found.span,
+						owner: found.owner,
 					},
 				)
 				if is_loose {
@@ -1841,7 +2031,7 @@ KavaCostCheck :: [].{
 		callee : Str,
 		sized : Str,
 		costed : KavaState.Costed,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Try(Str, [Named])
 	callee_unnamed = |judging, found| {
 		reader = judging.reader
@@ -1862,8 +2052,8 @@ KavaCostCheck :: [].{
 			reader,
 			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
 		)
-		claimed_words = KavaCostCheck.words_of(found.sized)
-		callee_words = KavaCostCheck.words_of(callee_sized)
+		claimed_words = KavaCostCheck.claim_roots(found.sized)
+		callee_words = KavaCostCheck.claim_roots(callee_sized)
 		var $at = 0
 		for parameter in parameters {
 			argument = arguments.get($at)
@@ -1873,13 +2063,13 @@ KavaCostCheck :: [].{
 				Ok(piece) if is_sized => {
 					is_length = callee_sized.contains("${parameter}.length")
 					looked = KavaCostCheck.loose_size(
-						reader,
+						judging,
 						{
 							range: KavaCostCheck.bare(reader, piece),
 							lengthed: is_length,
 							claimed_words: claimed_words,
 							costed: found.costed,
-							span: found.span,
+							owner: found.owner,
 						},
 					)
 					match looked {
@@ -1928,7 +2118,7 @@ KavaCostCheck :: [].{
 			callee : Str,
 			sized : Str,
 			costed : KavaState.Costed,
-			span : KavaCostCheck.Span,
+			owner : KavaCostCheck.Owner,
 		},
 		parameter : Str,
 		source : { name : Str, lengthed : Bool },
@@ -1979,56 +2169,50 @@ KavaCostCheck :: [].{
 	}
 
 	## Whether a size the lineage reaches is unbounded by the claim: its
-	## array isn't a word of the claim's size, and no proved `requires`
-	## bounds it (`is_required_below`).
+	## array is no parameter of the claimed function named by a root of the
+	## claim's size, and no proved `requires` bounds it (`is_required_below`).
 	is_unbounded : KavaState.State,
 	{
 		held : KavaCostCheck.SizeSource,
 		lengthed : Bool,
 		claimed_words : List(Str),
-		costed : KavaState.Costed,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Bool
 	is_unbounded = |reader, found| {
-		is_named = found.claimed_words.contains(found.held.name)
-		bound = {
-			name: found.held.name,
-			claimed_words: found.claimed_words,
-			costed: found.costed,
-			span: found.span,
-		}
-		is_required = !found.lengthed and KavaCostCheck.is_required_below(reader, bound)
+		held = found.held
+		is_named = held.is_parameter and found.claimed_words.contains(held.name)
+		is_bounded = held.is_parameter and !held.is_written and !found.lengthed
+		is_required = is_bounded and KavaCostCheck.is_required_below(
+			reader,
+			{ name: held.name, claimed_words: found.claimed_words, owner: found.owner },
+		)
 		!is_named and !is_required
 	}
 
-	## Whether the function's own `requires` bounds a parameter by a word of
-	## its claim's size: a conjunct `k <= b`, `k < b`, `b >= k` or `b > k`,
-	## `b` a word of the claim (`n`) or its length (`xs.length`), in a clause
-	## with no `||`. KavaContracts proves each `requires` at every call, and
-	## both the claim's size and the clause are read at the function's
-	## entry, so the bound holds wherever `k` keeps its entry value: `k` is
-	## a parameter of the function the body never writes (`k = ...`, `k += ...`,
-	## `k++`, `--k`). A length isn't bounded this way: a body may grow its
-	## array.
+	## Whether the claimed function's own `requires` bounds a parameter the
+	## body never writes by a root of its claim's size: a conjunct `k <= b`,
+	## `k < b`, `b >= k` or `b > k`, `b` a root of the claim (`n`) or its
+	## length (`xs.length`), in a clause with no `||`. KavaContracts proves
+	## each `requires` at every call, and both the claim's size and the
+	## clause are read at the function's entry, so the bound holds wherever
+	## `k` keeps its entry value. The clause is the function's own, found by
+	## its tree place, never a nested function's of the same name. A length
+	## isn't bounded this way: a body may grow its array.
 	is_required_below : KavaState.State,
 	{
 		name : Str,
 		claimed_words : List(Str),
-		costed : KavaState.Costed,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Bool
 	is_required_below = |reader, found| {
 		name = found.name
-		is_named_function = |contracted| contracted.name == found.costed.name
-		contracted = match reader.contracted_functions.find_first(is_named_function) {
-			Ok(match_found) if found.costed.name != "" => match_found
-			_ => return False
+		is_own = |contracted| {
+			here = KavaState.token_at(reader, contracted.site)
+			{ line: here.line, column: here.column } == found.owner.at
 		}
-		is_parameter = contracted.parameters.any(|parameter| parameter.name == name)
-		named = { name: name, span: found.span }
-		is_rebound = KavaCostCheck.is_rebound_in(reader, named)
-		if !is_parameter or is_rebound or KavaCostCheck.is_written_in(reader, named) {
-			return False
+		contracted = match reader.contracted_functions.find_first(is_own) {
+			Ok(match_found) if found.owner.serial != 0 => match_found
+			_ => return False
 		}
 		is_claimed = |text| {
 			root = match text.split_first(".length") {
@@ -2072,108 +2256,6 @@ KavaCostCheck :: [].{
 		Str.from_utf8(kept) ?? crash "KavaCostCheck.without_spaces: UTF-8 less its spaces is UTF-8"
 	}
 
-	## Whether a body binds a name again, so a use of it may not be the
-	## parameter: a `const`, `let` or `var` of it (a pattern's included), a
-	## nested function's or an arrow's parameter, or a `catch`'s. An arrow
-	## whose parameters can't be read (`(a): T => ...`) counts as one.
-	is_rebound_in : KavaState.State, { name : Str, span : KavaCostCheck.Span } -> Bool
-	is_rebound_in = |reader, { name, span }| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		holds = |stretch| {
-			var $at = stretch.first
-			var $found = False
-			while $at < stretch.past and !$found {
-				$found = kind($at) == Name(name)
-				$at = $at + 1
-			}
-			$found
-		}
-		var $at = span.first
-		while $at < span.past {
-			here = kind($at)
-			is_declaring = here == Name("const") or here == Name("let") or here == Name("var")
-			next = kind($at + 1)
-			is_pattern = next == Punct("[") or next == Punct("{")
-			binds = if is_declaring and next == Name(name) {
-				True
-			} else if is_declaring and is_pattern {
-				holds({ first: $at + 1, past: KavaState.past_closing(reader, $at + 1) })
-			} else if here == Name("function") or here == Name("catch") {
-				var $open = $at + 1
-				is_open = |at| kind(at) == Punct("(") or kind(at) == Punct("{")
-				while $open < span.past and !is_open($open) {
-					$open = $open + 1
-				}
-				kind($open) == Punct("(") and holds({
-					first: $open,
-					past: KavaState.past_closing(reader, $open),
-				})
-			} else if here == Punct("=>") {
-				before = kind($at.minus_saturated(1))
-				if before == Punct(")") {
-					open = KavaCostCheck.opening_of(reader, $at - 1)
-					holds({ first: open, past: $at })
-				} else {
-					# `x => ...` binds `x`; a typed result, `(...): T => ...`,
-					# isn't read, so it counts.
-					match before {
-						Name(word) => word == name or kind($at - 2) == Punct(":")
-						_ => True
-					}
-				}
-			} else {
-				False
-			}
-			if binds {
-				return True
-			}
-			$at = $at + 1
-		}
-		False
-	}
-
-	## Whether a body writes a name: `k = ...`, `k += ...` (any compound
-	## assignment), `k++`, `k--`, `++k` or `--k`, not a field's `o.k = ...`.
-	is_written_in : KavaState.State, { name : Str, span : KavaCostCheck.Span } -> Bool
-	is_written_in = |reader, { name, span }| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		writes = [
-			"=",
-			"+=",
-			"-=",
-			"*=",
-			"/=",
-			"%=",
-			"**=",
-			"<<=",
-			">>=",
-			">>>=",
-			"&=",
-			"|=",
-			"^=",
-			"&&=",
-			"||=",
-			"??=",
-			"++",
-			"--",
-		]
-		is_write = |at| match kind(at) {
-			Punct(text) => writes.contains(text)
-			_ => False
-		}
-		var $at = span.first
-		while $at < span.past {
-			before = kind($at.minus_saturated(1))
-			is_member = before == Punct(".") or before == Punct("?.")
-			is_prefixed = before == Punct("++") or before == Punct("--")
-			if kind($at) == Name(name) and !is_member and (is_write($at + 1) or is_prefixed) {
-				return True
-			}
-			$at = $at + 1
-		}
-		False
-	}
-
 	## A claim's size, or none for `constant`.
 	class_size : KavaState.CostClass -> Try(Str, [Unsized])
 	class_size = |class| match class {
@@ -2195,60 +2277,119 @@ KavaCostCheck :: [].{
 		}
 
 	## The arrays outside the function that a name in its body reaches, its
-	## size's lineage: a name the body doesn't declare is itself one; a local
-	## reaches what each of its declarations' values reaches, read by
-	## `value_source`, so `const zs = ys` reaches `ys`. A value of any other
-	## shape is fresh, built in the body, and reaches nothing outside it: its
-	## size is taken as at most n, which the runner measures. A local's later
-	## `zs = value` is one more value. Any other write to a local (`+=`,
-	## `++`) can't be traced: a lineage that reaches an outside array through
-	## such a local is refused, while a local whose values are all fresh (a
-	## counter, `let n = 0; n++`) stays fresh.
-	reached_arrays : KavaState.State,
+	## size's lineage, over the bindings: a name that is no local of the
+	## function (a parameter, an outer variable, a builtin) is itself one; a
+	## local reaches what each of its plain values reaches, read by
+	## KavaBindings.sources, so `const zs = (ys)` and `a = zs = ys` reach
+	## `ys`. A value of any other shape is fresh, built in the body, and
+	## reaches nothing outside it: its size is taken as at most n, which the
+	## runner measures. A write that can't be traced (`+=`, `++`, a
+	## destructuring) refuses a lineage that reaches an outside array through
+	## the local it writes or through the names its value reads, while a local
+	## whose values are all fresh (a counter, `let n = 0; n++`) stays fresh.
+	## `Infinity`, `NaN` and `undefined` are no size: refused.
+	reached_arrays : KavaBindings.Bindings,
 	{
+		place : KavaBindings.Place,
 		name : Str,
-		span : KavaCostCheck.Span,
+		owner : KavaCostCheck.Owner,
 	} -> Try(List(KavaCostCheck.SizeSource), [Untracked(Str)])
-	reached_arrays = |reader, { name, span }| {
-		var $waiting = [
-			{
-				name: name,
-				lengthed: False,
-				line: 0,
-			},
-		]
+	reached_arrays = |bindings, { place, name, owner }| {
+		parameters = owner.parameters.len()
+		is_parameter = |variable| variable.scope == owner.serial and variable.index < parameters
+		is_local = |variable| {
+			is_inner = owner.serial != 0 and KavaBindings.is_inside(
+				bindings,
+				{ inner: variable.scope, outer: owner.serial },
+			)
+			is_inner and !is_parameter(variable)
+		}
+		var $waiting = [{ place, name, lengthed: False, line: 0, mixed: "" }]
 		var $seen = Set.empty()
 		var $outside = []
 		var $untraced = []
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
-			if !$seen.contains(next.name) {
-				$seen = $seen.insert(next.name)
-				if KavaCostCheck.is_declared_in(reader, { name: next.name, span }) {
-					declared = KavaCostCheck.declared_values(reader, { name: next.name, span })
-					assigned = KavaCostCheck.assigned_values(reader, { name: next.name, span })
-					$untraced = $untraced.concat(assigned.writes)
-					for value in declared.concat(assigned.values) {
-						stretch = { first: value.first, past: value.past }
-						match KavaCostCheck.value_source(reader, stretch) {
-							Ok(source) => {
-								line = if next.line == 0 {
-									value.line
-								} else {
-									next.line
-								}
-								$waiting = $waiting.append({
-									name: source.name,
-									lengthed: next.lengthed or source.lengthed,
-									line: line,
-								})
+			key = match next.place {
+				Bound(variable) => "${variable.scope.to_str()}.${variable.index.to_str()}.${next.mixed}"
+				Free(word) => "free ${word}.${next.mixed}"
+			}
+			if !$seen.contains(key) {
+				$seen = $seen.insert(key)
+				match next.place {
+					Bound(variable) if is_local(variable) => {
+						facts = KavaBindings.facts_of(bindings, variable)
+						for write in facts.writes {
+							line = if next.line == 0 {
+								write.line
+							} else {
+								next.line
 							}
-							Err(Fresh) => {}
+							match write.value {
+								Given(value) => match KavaBindings.sources(value) {
+									Ok(found) => {
+										for source in found {
+											$waiting = $waiting.append({
+												place: KavaBindings.place_at(bindings, { at: source.at, name: source.name }),
+												name: source.name,
+												lengthed: next.lengthed or source.lengthed,
+												line,
+												mixed: next.mixed,
+											})
+										}
+									}
+									Err(Fresh) => {}
+								}
+								Mixed(places, why) => {
+									said = "`${facts.name}` ${why}"
+									$untraced = $untraced.append(said)
+									for at in places {
+										$waiting = $waiting.append({
+											place: KavaBindings.place_at(bindings, { at, name: "" }),
+											name: "",
+											lengthed: next.lengthed,
+											line,
+											mixed: said,
+										})
+									}
+								}
+							}
 						}
 					}
-				} else if !KavaCostCheck.literal_words.contains(next.name) {
-					$outside = $outside.append(next)
+					Bound(variable) => {
+						if next.mixed != "" {
+							return Err(Untracked(next.mixed))
+						}
+						facts = KavaBindings.facts_of(bindings, variable)
+						named = if facts.name == "" {
+							next.name
+						} else {
+							facts.name
+						}
+						$outside = $outside.append({
+							name: named,
+							lengthed: next.lengthed,
+							line: next.line,
+							is_parameter: is_parameter(variable),
+							is_written: !facts.writes.is_empty(),
+						})
+					}
+					Free(word) => {
+						if next.mixed != "" {
+							return Err(Untracked(next.mixed))
+						}
+						if ["Infinity", "NaN", "undefined"].contains(word) {
+							return Err(Untracked("`${word}` is no array's size"))
+						}
+						$outside = $outside.append({
+							name: word,
+							lengthed: next.lengthed,
+							line: next.line,
+							is_parameter: False,
+							is_written: False,
+						})
+					}
 				}
 			}
 		}
@@ -2258,180 +2399,13 @@ KavaCostCheck :: [].{
 		}
 	}
 
-	## The values a body's plain assignments give a local, `zs = value`, each
-	## by its tokens and line; and, for each other write (`zs += ...`, `zs++`,
-	## `--zs`), why it can't be traced.
-	assigned_values : KavaState.State,
-	{ name : Str, span : KavaCostCheck.Span } -> {
-		values : List(
-			{
-				first : U64,
-				past : U64,
-				line : U64,
-			},
-		),
-		writes : List(Str),
-	}
-	assigned_values = |reader, { name, span }| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		writes = [
-			"+=",
-			"-=",
-			"*=",
-			"/=",
-			"%=",
-			"**=",
-			"<<=",
-			">>=",
-			">>>=",
-			"&=",
-			"|=",
-			"^=",
-			"&&=",
-			"||=",
-			"??=",
-			"++",
-			"--",
-		]
-		var $values = []
-		var $writes = []
-		var $at = span.first
-		while $at < span.past {
-			before = kind($at.minus_saturated(1))
-			is_member = before == Punct(".") or before == Punct("?.")
-			is_declared = before == Name("const") or before == Name("let") or before == Name("var")
-			if kind($at) == Name(name) and !is_member and !is_declared {
-				line = KavaState.token_at(reader, $at).line
-				operator = match kind($at + 1) {
-					Punct(text) => text
-					_ => ""
-				}
-				prefixed = match before {
-					Punct(text) if text == "++" or text == "--" => text
-					_ => ""
-				}
-				if operator == "=" {
-					past = KavaCostCheck.value_past(reader, { first: $at + 2, past: span.past })
-					$values = $values.append({
-						first: $at + 2,
-						past: past,
-						line: line,
-					})
-				} else if writes.contains(operator) or prefixed != "" {
-					written = if prefixed != "" {
-						prefixed
-					} else {
-						operator
-					}
-					said = line.to_str()
-					$writes = $writes.append("`${name}` is written by `${written}` at line ${said}")
-				}
-			}
-			$at = $at + 1
-		}
-		{ values: $values, writes: $writes }
-	}
-
-	## The words that are values, never an array's name.
-	literal_words : List(Str)
-	literal_words = ["null", "undefined", "true", "false", "this", "NaN", "Infinity"]
-
-	## The values a body's declarations of `name` give it, `const`, `let` or
-	## `var NAME = value` (with a type or not), each by its tokens and the
-	## declaration's line.
-	declared_values : KavaState.State,
-	{ name : Str, span : KavaCostCheck.Span } -> List(
-		{
-			first : U64,
-			past : U64,
-			line : U64,
-		},
-	)
-	declared_values = |reader, { name, span }| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		var $values = []
-		var $at = span.first
-		while $at + 1 < span.past {
-			word = kind($at)
-			declares = word == Name("const") or word == Name("let") or word == Name("var")
-			if declares and kind($at + 1) == Name(name) {
-				match KavaCostCheck.equals_after(reader, { first: $at + 2, past: span.past }) {
-					Ok(equals) => {
-						value = KavaCostCheck.value_past(
-							reader,
-							{ first: equals + 1, past: span.past },
-						)
-						$values = $values.append({
-							first: equals + 1,
-							past: value,
-							line: KavaState.token_at(reader, $at).line,
-						})
-					}
-					Err(NoValue) => {}
-				}
-			}
-			$at = $at + 1
-		}
-		$values
-	}
-
-	## The `=` of a declaration whose name ends before `first`, past its type
-	## if it has one; none for `for (const x of xs)` or `let x;`.
-	equals_after : KavaState.State, KavaCostCheck.Span -> Try(U64, [NoValue])
-	equals_after = |reader, span| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		if kind(span.first) == Punct("=") {
-			return Ok(span.first)
-		}
-		if kind(span.first) != Punct(":") {
-			return Err(NoValue)
-		}
-		var $at = span.first + 1
-		while $at < span.past {
-			match kind($at) {
-				Punct("=") => return Ok($at)
-				Punct(";") => return Err(NoValue)
-				Name("of") => return Err(NoValue)
-				Name("in") => return Err(NoValue)
-				End => return Err(NoValue)
-				_ => {}
-			}
-			$at = $at + 1
-		}
-		Err(NoValue)
-	}
-
-	## Where a declaration's value ends: its `;` or `,`, or the bracket that
-	## closes round it.
-	value_past : KavaState.State, KavaCostCheck.Span -> U64
-	value_past = |reader, span| {
-		var $depth = 0
-		var $at = span.first
-		while $at < span.past {
-			kind = KavaState.token_at(reader, $at).kind
-			opens = kind == Punct("(") or kind == Punct("[") or kind == Punct("{")
-			closes = kind == Punct(")") or kind == Punct("]") or kind == Punct("}")
-			ends = kind == Punct(";") or kind == Punct(",")
-			if kind == End or ($depth == 0 and (closes or ends)) {
-				return $at
-			}
-			if opens {
-				$depth = $depth + 1
-			} else if closes {
-				$depth = $depth - 1
-			}
-			$at = $at + 1
-		}
-		$at
-	}
-
 	## The array a value's size is of, when the value is one of the shapes
 	## that keep it: the array itself (`ys`), its length (`ys.length`), or a
 	## copy no longer than it (`ys.slice(...)`, `ys.map(...)`,
 	## `ys.filter(...)`). Any other value is fresh.
 	value_source : KavaState.State,
 	KavaCostCheck.Span -> Try(
-		{ name : Str, lengthed : Bool },
+		{ name : Str, lengthed : Bool, at : U64 },
 		[Fresh],
 	)
 	value_source = |reader, value| {
@@ -2445,14 +2419,14 @@ KavaCostCheck :: [].{
 				is_narrowing = is_copy or method == Name("filter")
 				is_called = is_member and is_narrowing and kind(value.first + 3) == Punct("(")
 				if value.past == value.first + 1 {
-					Ok({ name: source, lengthed: False })
+					Ok({ name: source, lengthed: False, at: value.first })
 				} else if is_length and value.past == value.first + 3 {
-					Ok({ name: source, lengthed: True })
+					Ok({ name: source, lengthed: True, at: value.first })
 				} else if is_called and KavaState.past_closing(
 					reader,
 					value.first + 3,
 				) == value.past {
-					Ok({ name: source, lengthed: False })
+					Ok({ name: source, lengthed: False, at: value.first })
 				} else {
 					Err(Fresh)
 				}
@@ -2550,24 +2524,6 @@ KavaCostCheck :: [].{
 		)
 	}
 
-	## Whether a body declares `name` (`const`, `let` or `var`): a local's
-	## size is taken as at most n, which the runner measures.
-	is_declared_in : KavaState.State, { name : Str, span : KavaCostCheck.Span } -> Bool
-	is_declared_in = |reader, { name, span }| {
-		var $at = span.first
-		while $at + 1 < span.past {
-			declares = match KavaState.token_at(reader, $at).kind {
-				Name(word) => word == "const" or word == "let" or word == "var"
-				_ => False
-			}
-			if declares and KavaState.token_at(reader, $at + 1).kind == Name(name) {
-				return True
-			}
-			$at = $at + 1
-		}
-		False
-	}
-
 	## Whether a text is one name: letters, digits, `_` and `$`, not
 	## starting with a digit.
 	is_word : Str -> Bool
@@ -2588,20 +2544,29 @@ KavaCostCheck :: [].{
 		is_letter or (byte >= '0' and byte <= '9') or byte == '_' or byte == '$'
 	}
 
-	## The names in a size's text, in order.
-	words_of : Str -> List(Str)
-	words_of = |text| {
+	## The root names of a claim's size, in order: its words that aren't a
+	## field (`xs` of `xs.length`, never `length`).
+	claim_roots : Str -> List(Str)
+	claim_roots = |text| {
 		var $words = []
 		var $current = []
+		var $is_field = False
+		var $after_dot = False
 		for byte in text.to_utf8() {
 			if KavaCostCheck.is_word_byte(byte) {
+				if $current.is_empty() {
+					$is_field = $after_dot
+				}
 				$current = $current.append(byte)
-			} else if !$current.is_empty() {
-				$words = $words.append(KavaCostCheck.word_text($current))
+			} else {
+				if !$current.is_empty() and !$is_field {
+					$words = $words.append(KavaCostCheck.word_text($current))
+				}
 				$current = []
+				$after_dot = byte == '.'
 			}
 		}
-		if $current.is_empty() {
+		if $current.is_empty() or $is_field {
 			$words
 		} else {
 			$words.append(KavaCostCheck.word_text($current))

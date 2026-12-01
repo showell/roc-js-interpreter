@@ -67,10 +67,10 @@ KavaProgram :: [].{
 		KavaRules.ghosts_kept_apart(reader)?
 		KavaRules.handovers_held(reader)?
 		KavaRules.early_calls_held(reader)?
-		if claims == Checked {
-			KavaCostCheck.claims_held(reader)?
-		}
 		judged = KavaOwnership.found_in(reader)?
+		if claims == Checked {
+			KavaCostCheck.claims_held(reader, judged.tree)?
+		}
 		# The type rules prove scalar types alone; a draft's other types are
 		# never proved, so the drafts harness writes them unjudged.
 		typing = if additions == EnforcedOnly {
