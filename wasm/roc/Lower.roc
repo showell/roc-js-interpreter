@@ -1457,11 +1457,27 @@ signatures_of = |program, { shared, code_types }| {
 	)
 	var $signatures = first
 	var $hints = []
+	# The pass before's signatures, hints and each code's states, which a code
+	# keeps while every signature it read is unchanged (`callees_read`).
+	var $before = {
+		signatures: first,
+		hints: [],
+		states: List.repeat(Unwalked, program.codes.len()),
+	}
 	for _ in 0..<(2 * program.codes.len() + 4) {
+		constructors_kept = shared.classes.all(
+			|class| {
+				was = item_at($before.signatures, class.construct).parameters
+				was == item_at($signatures, class.construct).parameters
+			},
+		)
+		unchanged = constructors_kept and $before.hints == $hints
+		before = $before.signatures
 		var $found = first.map(
 			|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen },
 		)
 		var $found_hints = []
+		var $walks = List.with_capacity(program.codes.len())
 		for index in 0..<program.codes.len() {
 			made = context_of(
 				program,
@@ -1473,8 +1489,19 @@ signatures_of = |program, { shared, code_types }| {
 				},
 			)
 			match made {
-				Ok({ context, parameters }) =>
-					match states_of(context, parameters) {
+				Ok({ context, parameters }) => {
+					own = item_at(before, index).parameters == context.signature.parameters
+					reusable = unchanged and own
+					walked = match item_at($before.states, index) {
+						Walked(earlier) if reusable and callees_kept(context, { earlier, before }) =>
+							Ok(earlier)
+						_ => states_of(context, parameters)
+					}
+					$walks = match walked {
+						Ok(states) => $walks.append(Walked(states))
+						Err(_) => $walks.append(Unwalked)
+					}
+					match walked {
 						Ok(states) => {
 							$found = found_signatures(
 								context,
@@ -1493,7 +1520,10 @@ signatures_of = |program, { shared, code_types }| {
 						}
 						Err(_) => {}
 					}
-				Err(_) => {}
+				}
+				Err(_) => {
+					$walks = $walks.append(Unwalked)
+				}
 			}
 		}
 		found = $found.map(
@@ -1506,10 +1536,59 @@ signatures_of = |program, { shared, code_types }| {
 		if next == $signatures and $found_hints == $hints {
 			return Ok({ signatures: $signatures, hints: $hints })
 		}
+		$before = { signatures: $signatures, hints: $hints, states: $walks }
 		$signatures = next
 		$hints = $found_hints
 	}
 	Ok({ signatures: $signatures, hints: $hints })
+}
+
+## Whether every signature a code's walk read in the pass before (`earlier`,
+## its states then, with `before`, the signatures then) is the same now. Of
+## what a pass of `signatures_of` changes, a walk reads its own parameters
+## (`states_of`'s frame, `integer_slots`), the class constructors'
+## (`instances`), the hints (`array_made`) and the signatures of the codes it
+## calls (`callees_read`); `signatures_of` holds the first three, so with
+## these the same every read is, and so every step and the states.
+callees_kept : Context, { earlier : States, before : List(Signature) } -> Bool
+callees_kept = |context, { earlier, before }|
+	callees_read(context.code, earlier).all(
+		|callee| item_at(before, callee) == item_at(context.signatures, callee),
+	)
+
+## The codes whose signatures a walk that found `states` read: a lowering
+## reads another code's signature only at a `Call` of a `Function` and a
+## `CallMethod` of a `MethodOf` (`call_declaration`, `method_called` and
+## `instruction_lowered`'s `Call`), that kind under the arguments, and a
+## place's kinds are the same at every visit (`merged_state` keeps them), so
+## its state's are those the lowering met there.
+callees_read : Bytecode.Code, States -> List(U64)
+callees_read = |code, states| {
+	var $callees = []
+	var $at = 0
+	while $at < states.len() {
+		callee = match (item_at(states, $at), item_at(code.ops, $at)) {
+			(Seen(state), Call({ count, .. })) if state.kinds.len() > count =>
+				match state.kinds.get(state.kinds.len() - 1 - count) {
+					Ok(Function(found)) => Ok(found)
+					_ => Err(NoCallee)
+				}
+			(Seen(state), CallMethod({ site, .. })) if state.kinds.len() >= site.count + 2 =>
+				match state.kinds.get(state.kinds.len() - 1 - site.count) {
+					Ok(MethodOf(found)) => Ok(found)
+					_ => Err(NoCallee)
+				}
+			_ => Err(NoCallee)
+		}
+		match callee {
+			Ok(found) => {
+				$callees = $callees.append(found)
+			}
+			Err(NoCallee) => {}
+		}
+		$at = $at + 1
+	}
+	$callees
 }
 
 ## A kind found, or a number where none was.
