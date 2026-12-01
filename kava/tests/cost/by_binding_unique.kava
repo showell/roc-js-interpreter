@@ -1,0 +1,25 @@
+// The near miss of refused/cost-call-binding-twice.kava: the nested
+// function and the top-level one have names of their own.
+function helper(n) {
+  return h(n);
+  function h(n) {
+    return 0;
+  }
+}
+
+function g(n) {
+  return n + 1;
+}
+
+function main(xs) cost linear(xs.length) {
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) {
+    s += g(xs.length) + helper(1);
+  }
+  return s;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(main([1, 2, 3]));

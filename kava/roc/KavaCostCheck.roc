@@ -2220,7 +2220,7 @@ KavaCostCheck :: [].{
 		spans : Dict(Str, List(KavaCostCheck.Span)),
 		top_functions : Set(Str),
 		# The keys of the variables declared functions bind, which a call
-		# must name to reach one.
+		# must name to reach one; a name declared more than once binds none.
 		functions : Set(Str),
 		keeps : Dict(Str, Bool),
 		holds : Dict(Str, Bool),
@@ -2307,10 +2307,22 @@ KavaCostCheck :: [].{
 				$top_functions = $top_functions.insert(scope.name)
 			}
 		}
+		# A name declared twice anywhere (nested and top-level, or twice)
+		# is looked up by name below, so a call of it fails closed.
+		var $named = Set.empty()
+		var $twice = Set.empty()
+		for entry in bindings.declarations.to_list() {
+			if $named.contains(entry.1) {
+				$twice = $twice.insert(entry.1)
+			}
+			$named = $named.insert(entry.1)
+		}
+		twice = $twice
 		var $functions = Set.empty()
-		for variable in bindings.declarations.to_list() {
-			if KavaBindings.is_declared_function(bindings, variable) {
-				$functions = $functions.insert(KavaBindings.key_of(variable))
+		for entry in bindings.declarations.to_list() {
+			is_unique = !twice.contains(entry.1)
+			if is_unique and KavaBindings.is_declared_function(bindings, entry.0) {
+				$functions = $functions.insert(KavaBindings.key_of(entry.0))
 			}
 		}
 		var $spans = Dict.empty()

@@ -50,8 +50,9 @@ KavaBindings :: [].{
 		at : Dict(Ast.Where, KavaBindings.NamePlace),
 		facts : Dict(KavaBindings.Variable, KavaBindings.VariableFacts),
 		functions : List(KavaBindings.FunctionScope),
-		# The variables a `function name(...)` declaration binds, its name's.
-		declarations : Set(KavaBindings.Variable),
+		# The variables a `function name(...)` declaration binds, its name's,
+		# each with the name.
+		declarations : Dict(KavaBindings.Variable, Str),
 		# Each scope's enclosing scope, by number; the program's is 0.
 		parents : Dict(U64, U64),
 	}
@@ -70,7 +71,7 @@ KavaBindings :: [].{
 				at: Dict.empty(),
 				facts: Dict.empty(),
 				functions: [],
-				declarations: Set.empty(),
+				declarations: Dict.empty(),
 				parents: Dict.empty(),
 			},
 			scopes: [0],
@@ -369,7 +370,7 @@ KavaBindings :: [].{
 		}
 		FunctionDeclaration(definition, slot) => {
 			declared = match KavaBindings.variable_of(walk, slot) {
-				Ok(variable) => walk.bindings.declarations.insert(variable)
+				Ok(variable) => walk.bindings.declarations.insert(variable, definition.unbox().name)
 				Err(Unplaced) => walk.bindings.declarations
 			}
 			named = { ..walk, bindings: { ..walk.bindings, declarations: declared } }
@@ -759,7 +760,7 @@ KavaBindings :: [].{
 				at: Dict.empty(),
 				facts: Dict.empty(),
 				functions: [],
-				declarations: Set.empty(),
+				declarations: Dict.empty(),
 				parents: Dict.empty(),
 			},
 			scopes: [0],
