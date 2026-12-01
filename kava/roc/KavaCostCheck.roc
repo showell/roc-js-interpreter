@@ -1653,9 +1653,27 @@ KavaCostCheck :: [].{
 		reaches = judging.reaches
 		owner = KavaCostCheck.owner_of(judging, judged)
 		KavaCostCheck.length_held(judging, { span: judged.span, own: judged.costed.name })?
+		found_points = KavaCostCheck.points(judging, judged.span)
+		# A function or constructor the table doesn't price (`new Array(k)`)
+		# is refused before any loop around it is judged, so the fault names
+		# the call, not the array it makes.
+		for point in found_points {
+			match point.kind {
+				Unpriced(unpriced) if unpriced.what == Function => {
+					here = KavaState.token_at(reader, point.index)
+					none = { costed: judged.costed, within: "", call: "" }
+					return Err({
+						why: "cost: ${KavaCostCheck.unpriced_text(unpriced, none)}",
+						line: here.line,
+						column: here.column,
+					})
+				}
+				_ => {}
+			}
+		}
 		# The dearest point's cost, the class the body is proved to run in.
 		var $proved = KavaCostCheck.constant
-		for point in KavaCostCheck.points(judging, judged.span) {
+		for point in found_points {
 			enclosing_loops = repeats
 				.keep_if(|repeat| !KavaCostCheck.is_free(repeat.trips))
 				.keep_if(|repeat| repeat.first <= point.index and point.index < repeat.past)
@@ -3621,6 +3639,8 @@ KavaCostCheck :: [].{
 			}
 		}
 		NotPassed => Err(Grows("which its body hands on"))
+		# Refused where the call is written, so it is no growth.
+		Refused => Ok({})
 		_ => Err(Passed)
 	}
 
@@ -3706,6 +3726,7 @@ KavaCostCheck :: [].{
 		Builtin(Str),
 		Declared(Str, U64),
 		Opaque,
+		Refused,
 	]
 	call_of_argument = |judging, at| {
 		reader = judging.reader
@@ -3752,6 +3773,9 @@ KavaCostCheck :: [].{
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
 						Name(word) if is_named_value(word) => Opaque
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
+						# A constructor the table doesn't price (`new Array(k)`) is
+						# refused where it is written, as unpriced.
+						Name(_) if is_new => Refused
 						Name(word) if KavaCostCheck.is_value_word(statements, word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
 						Name(word) if !is_method and !is_new => Declared(word, $commas)
