@@ -452,8 +452,15 @@ KavaCostCheck :: [].{
 			{ key: |site| site.index, span },
 		) {
 			if KavaCostCheck.is_within(span, site.index) {
+				is_unknown = match site.kind {
+					Called(method) => {
+						called = { index: site.index, method }
+						KavaCostCheck.is_unknown_receiver(judging, called)
+					}
+					_ => False
+				}
 				point = match site.kind {
-					Called(method) if KavaCost.is_costed_method(method) and !KavaCostCheck.is_known_receiver(judging, site.index) => {
+					Called(method) if is_unknown => {
 						(named, _) = KavaCostCheck.receiver_text(
 							reader,
 							{ index: site.index, method: method },
@@ -550,6 +557,14 @@ KavaCostCheck :: [].{
 					Same
 				},
 		)
+	}
+
+	## Whether a method the table prices is called on a receiver kava can't
+	## trace to an array, a string, a Set or a Map (`is_known_receiver`).
+	is_unknown_receiver : KavaCostCheck.Judging, { index : U64, method : Str } -> Bool
+	is_unknown_receiver = |judging, { index, method }| {
+		is_priced = KavaCost.is_costed_method(method)
+		is_priced and !KavaCostCheck.is_known_receiver(judging, index)
 	}
 
 	## Whether a priced method's receiver, the method named at `index`, is
@@ -668,13 +683,13 @@ KavaCostCheck :: [].{
 			}
 		}
 		!$values.is_empty() and $values.all(
-			|value| KavaCostCheck.is_array_like(judging, { value, seen: inner }),
+			|value| KavaCostCheck.is_array_like(judging, { given: value, seen: inner }),
 		)
 	}
 
 	## Whether a value is an array, a string, a Set or a Map, by its shape.
-	is_array_like : KavaCostCheck.Judging, { value : Ast.Expression, seen : Set(Str) } -> Bool
-	is_array_like = |judging, { value, seen }| match value {
+	is_array_like : KavaCostCheck.Judging, { given : Ast.Expression, seen : Set(Str) } -> Bool
+	is_array_like = |judging, { given, seen }| match given {
 		ArrayLit(_) => True
 		Text(_) => True
 		Template(_, _) => True
@@ -692,21 +707,21 @@ KavaCostCheck :: [].{
 			_,
 			_,
 		) if KavaCost.is_costed_method(method) => {
-			KavaCostCheck.is_array_like(judging, { value: receiver, seen })
+			KavaCostCheck.is_array_like(judging, { given: receiver, seen })
 		}
 		Call(
 			Name(name, _, _),
 			_,
 			_,
 		) => KavaCost.constant_functions.contains(name)
-		Index(receiver, _, _) => KavaCostCheck.is_array_like(judging, { value: receiver, seen })
+		Index(receiver, _, _) => KavaCostCheck.is_array_like(judging, { given: receiver, seen })
 		Conditional(_, yes, no) => {
-			is_yes = KavaCostCheck.is_array_like(judging, { value: yes, seen })
-			is_yes and KavaCostCheck.is_array_like(judging, { value: no, seen })
+			is_yes = KavaCostCheck.is_array_like(judging, { given: yes, seen })
+			is_yes and KavaCostCheck.is_array_like(judging, { given: no, seen })
 		}
 		Logical(_, left_side, right_side) => {
-			is_left = KavaCostCheck.is_array_like(judging, { value: left_side, seen })
-			is_left and KavaCostCheck.is_array_like(judging, { value: right_side, seen })
+			is_left = KavaCostCheck.is_array_like(judging, { given: left_side, seen })
+			is_left and KavaCostCheck.is_array_like(judging, { given: right_side, seen })
 		}
 		_ => False
 	}
@@ -2373,22 +2388,29 @@ KavaCostCheck :: [].{
 					if growth.family.contains(key) {
 						match KavaCostCheck.array_use(judging, { at: $at, growth, is_callee }) {
 							Ok({}) => {}
-							Err(Grows(why)) => return Err(Grows("`${spelled}`, ${why} at line ${line}"))
+							Err(Grows(why)) => {
+								return Err(Grows("`${spelled}`, ${why} at line ${line}"))
+							}
 							Err(Passed) => {
-								passed = "which its body passes to a call at line ${line} that may grow it"
+								call = "a call at line ${line}"
+								passed = "which its body passes to ${call} that may grow it"
 								return Err(Grows("`${spelled}`, ${passed}"))
 							}
 						}
 					} else if growth.numbers.contains(key) {
-						written = KavaCostCheck.is_writing(kind($at + 1)) or before == Punct("++") or before == Punct("--")
+						is_stepped = before == Punct("++") or before == Punct("--")
+						written = KavaCostCheck.is_writing(kind($at + 1)) or is_stepped
 						if written {
-							return Err(Rebound("`${spelled}`, a bound its body writes at line ${line}"))
+							rebound = "a bound its body writes at line ${line}"
+							return Err(Rebound("`${spelled}`, ${rebound}"))
 						}
 					} else if growth.guarded.contains(key) and KavaCostCheck.is_grown_at(
 						judging,
 						{ at: $at, is_callee },
 					) {
-						guarded = "another parameter its body may grow at line ${line}, which a call may pass the walked array for"
+						grown = "another parameter its body may grow at line ${line}"
+						aliased = "which a call may pass the walked array for"
+						guarded = "${grown}, ${aliased}"
 						return Err(Grows("`${spelled}`, ${guarded}"))
 					}
 					# A declared function called here, which may capture the family.
@@ -2411,7 +2433,8 @@ KavaCostCheck :: [].{
 								}
 								named = $named
 								if named {
-									return Err(Grows("`${spelled}`, a function that reaches the walked array at line ${line}"))
+									reaches = KavaCostCheck.reaching_fault
+									return Err(Grows("`${spelled}`, ${reaches} at line ${line}"))
 								}
 							}
 							Err(NotDeclared) => {}
@@ -2424,6 +2447,11 @@ KavaCostCheck :: [].{
 		}
 		Ok({})
 	}
+
+	## What a fault says of a function the loop calls that names the walked
+	## array.
+	reaching_fault : Str
+	reaching_fault = "a function that reaches the walked array"
 
 	## Whether the name at `at` declares a parameter, inside the brackets
 	## after `function` (and its name), followed by `,`, `)`, `:` or `=`.
@@ -2537,7 +2565,8 @@ KavaCostCheck :: [].{
 			}
 		}
 		match KavaCostCheck.call_of_argument(reader, at) {
-			Builtin(method) if method == "" or KavaCostCheck.keeping_methods.contains(method) => Ok({})
+			Builtin("") => Ok({})
+			Builtin(method) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
 			Declared(callee, position) if !is_callee => {
 				if KavaCostCheck.callee_keeps(judging, { callee, position, growth }) {
 					Ok({})
@@ -3801,7 +3830,7 @@ KavaCostCheck :: [].{
 		}
 		named = match unpriced.what {
 			Method => "a method the table names"
-			Receiver => "it on a value kava traces to an array or a string (a parameter, a typed local, or a local given one)"
+			Receiver => "it on a parameter, a typed local, or a local given an array or a string"
 			Function => "a function the program declares or one the table names"
 		}
 		inside = if found.within == "" {
@@ -3810,11 +3839,20 @@ KavaCostCheck :: [].{
 			" in `${found.within}`"
 		}
 		line = unpriced.line.to_str()
+		# Why it has no cost: a method priced on an array, a string, a Set or
+		# a Map has none on a receiver kava can't trace to one.
+		why = match unpriced.what {
+			Receiver => {
+				kinds = "an array, a string, a Set or a Map"
+				"is priced only on ${kinds}, and kava can't trace its receiver to one"
+			}
+			_ => "has no cost in kava's table"
+		}
 		unknown = if found.within == "" {
-			"${unpriced.text} at line ${line} has no cost in kava's table"
+			"${unpriced.text} at line ${line} ${why}"
 		} else {
 			called = "${found.call} calls ${unpriced.text} at line ${line}"
-			"${called}, which has no cost in kava's table"
+			"${called}, which ${why}"
 		}
 		fix = "give ${claimed} no cost claim, or call ${named}${inside}"
 		"${unknown}: ${fix} (see kava/README.md's cost table)"
