@@ -1,0 +1,22 @@
+// refused: cost: the loop at line 13 walks `xs`, which the function passes to `stash`, which lets it escape at line 11, where anything may grow it, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 13, column 3)
+let G = [];
+function stash(a) {
+  G = a;
+}
+function growG() {
+  G.push(0);
+}
+function f(xs) cost linear(xs.length) {
+  const n0 = xs.length;
+  stash(xs);
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) {
+    s += 1;
+    if (xs.length < n0 * n0) growG();
+  }
+  return s;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
