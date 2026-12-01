@@ -856,7 +856,11 @@ KavaCostCheck :: [].{
 	is_value_use : KavaState.State, KavaState.Use -> Bool
 	is_value_use = |reader, met| {
 		before = KavaState.token_at(reader, met.index.minus_saturated(1)).kind
-		is_member = [Punct("."), Punct("?."), Name("function")].contains(before)
+		is_member = [
+			Punct("."),
+			Punct("?."),
+			Name("function"),
+		].contains(before)
 		after = KavaState.token_at(reader, met.index + 1).kind
 		met.code == Ordinary and met.role == Read and after != Punct("(") and !is_member
 	}
@@ -1518,7 +1522,8 @@ KavaCostCheck :: [].{
 		var $names = []
 		var $met = Set.empty()
 		for met in KavaCostCheck.uses_in(index, span) {
-			is_reached = KavaCostCheck.is_call(reader, met) or KavaCostCheck.is_value_use(reader, met)
+			is_called = KavaCostCheck.is_call(reader, met)
+			is_reached = is_called or KavaCostCheck.is_value_use(reader, met)
 			is_named = is_reached and index.declared.contains(met.name)
 			key = KavaCostCheck.name_key(reader, { bindings, at: met.index })
 			is_callee = is_named and flow.functions.contains(key)
@@ -2439,10 +2444,20 @@ KavaCostCheck :: [].{
 		var $going = True
 		while $going and $at < count {
 			here = kind($at)
-			is_end = [Punct(","), Punct(";"), Punct(")"), Punct("]"), Punct("}")].contains(here)
+			is_end = [
+				Punct(","),
+				Punct(";"),
+				Punct(")"),
+				Punct("]"),
+				Punct("}"),
+			].contains(here)
 			if is_end {
 				$going = False
-			} else if [Punct("("), Punct("["), Punct("{")].contains(here) {
+			} else if [
+				Punct("("),
+				Punct("["),
+				Punct("{"),
+			].contains(here) {
 				$at = KavaState.past_closing(reader, $at)
 			} else {
 				$at = $at + 1
@@ -2498,7 +2513,8 @@ KavaCostCheck :: [].{
 			var $at = each.first
 			while $at < each.past {
 				is_length = kind($at) == Punct(".") and kind($at + 1) == Name("length")
-				is_stepped_before = [Punct("++"), Punct("--")].contains(kind($at.minus_saturated(2)))
+				stepper = kind($at.minus_saturated(2))
+				is_stepped_before = stepper == Punct("++") or stepper == Punct("--")
 				if is_length and (KavaCostCheck.is_writing(kind($at + 2)) or is_stepped_before) {
 					here = KavaState.token_at(reader, $at + 1)
 					written = "an array's `length` is written at line ${here.line.to_str()}"
