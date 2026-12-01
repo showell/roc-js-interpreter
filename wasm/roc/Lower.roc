@@ -2808,12 +2808,16 @@ read_instructions = |low, depth| {
 }
 
 ## The run with every value on wasm's stack set into its depth's local, the
-## top first.
+## top first. Its stack and code are taken out of the run before they grow,
+## and the run read without them: a run still holding its code while a var
+## grows the same list copies the whole list at the first append
+## (QUADRATIC.md, entry 14). `kind_converted` and `operands` do the same.
 spill : Low -> Low
-spill = |low| {
-	var $stack = low.stack_entries
-	var $out = low.out
-	count = low.stack_entries.len()
+spill = |given| {
+	var $stack = given.stack_entries
+	var $out = given.out
+	low = { ..given, stack_entries: [], out: [] }
+	count = $stack.len()
 	for back in 0..<count {
 		depth = count - 1 - back
 		entry = item_at($stack, depth)
@@ -2899,13 +2903,14 @@ kind_converted = |low, { depth, from, to }| {
 		OnStack => {
 			var $stack = low.stack_entries
 			var $out = low.out
-			count = low.stack_entries.len()
+			rest = { ..low, stack_entries: [], out: [] }
+			count = $stack.len()
 			for back in 0..<(count - 1 - depth) {
 				above = count - 1 - back
 				over = item_at($stack, above)
 				if over.held == OnStack {
 					$out = $out.append(
-						LocalSet(depth_local(low, { depth: above, kind: over.kind })),
+						LocalSet(depth_local(rest, { depth: above, kind: over.kind })),
 					)
 					$stack = item_set(
 						$stack,
@@ -2924,7 +2929,7 @@ kind_converted = |low, { depth, from, to }| {
 				_ => $out.append(conversion)
 			}
 			stack = item_set($stack, { index: depth, replacement: { kind: to, held: OnStack } })
-			{ ..low, stack_entries: stack, out: converted }
+			{ ..rest, stack_entries: stack, out: converted }
 		}
 		Virtual => low
 	}
@@ -2961,16 +2966,17 @@ operands = |low, count| {
 		spill(low)
 	}
 	var $out = ready.out
+	rest = { ..ready, out: [] }
 	for i in 0..<count {
-		if item_at(ready.stack_entries, base + i).held == InLocal {
-			$out = $out.concat(read_instructions(ready, base + i))
+		if item_at(rest.stack_entries, base + i).held == InLocal {
+			$out = $out.concat(read_instructions(rest, base + i))
 		}
 	}
 	kinds = top.map(|entry| entry.kind)
 	{
 		low: {
-			..ready,
-			stack_entries: ready.stack_entries.take_first(base),
+			..rest,
+			stack_entries: rest.stack_entries.take_first(base),
 			out: $out,
 		},
 		kinds,
