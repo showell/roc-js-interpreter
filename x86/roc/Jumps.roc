@@ -177,7 +177,9 @@ thread_each_jump = |statements, outside| {
 }
 
 ## The statements with what follows a jump or a `ret`, up to the next label
-## a statement names, taken out, data kept.
+## a statement names, taken out, data kept. A while loop walks them, not a
+## `for`, whose every step cost the dev build over a thousand instructions
+## on this hot walk.
 unreached_dropped : List(Assembly.Statement),
 {
 	named : Set(Str),
@@ -186,7 +188,10 @@ unreached_dropped : List(Assembly.Statement),
 unreached_dropped = |statements, { named, beside }| {
 	var $kept = List.with_capacity(statements.len())
 	var $reached = True
-	for statement in statements {
+	var $at = 0
+	while $at < statements.len() {
+		statement = statements.get($at) ?? crash "Jumps.unreached_dropped: a statement"
+		$at = $at + 1
 		match statement {
 			Mark(label) if named.contains(label) or beside.contains(label) => {
 				$reached = True
