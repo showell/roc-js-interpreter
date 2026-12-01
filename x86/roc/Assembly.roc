@@ -29,11 +29,16 @@ Assembly :: [].{
 		Distance(Str),
 	]
 
-	## Every label a statement names: a place another way may reach.
+	## Every label a statement names: a place another way may reach. A while
+	## loop walks the statements, not a `for`, whose every step cost the dev
+	## build over a thousand instructions on this hot walk.
 	named_labels : List(Assembly.Statement) -> Set(Str)
 	named_labels = |statements| {
 		var $named = Set.empty()
-		for statement in statements {
+		var $at = 0
+		while $at < statements.len() {
+			statement = statements.get($at) ?? crash "Assembly.named_labels: a statement"
+			$at = $at + 1
 			match statement {
 				JmpTo(label) | CallTo(label) | Distance(label) => {
 					$named = $named.insert(label)
