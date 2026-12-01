@@ -3835,7 +3835,9 @@ traps_at = |context, place| context.traps.get(place) ?? []
 ## `Integer` among its operands (`operand_count`) is made one first. A value
 ## is made an `Integer` or a number only where an instruction takes it so,
 ## never at the place it is made; the types prove it whole and in range, so
-## the conversion is exact.
+## the conversion is exact. Its loops over the operands are while loops: a
+## `for` over a range cost the dev build thousands of instructions a step,
+## at every instruction lowered.
 instruction_lowered : Context,
 {
 	at : U64,
@@ -3857,12 +3859,10 @@ instruction_lowered = |context, { at, instruction, low }| {
 			product = operator == Multiply and integer_product(context, { at, place })
 			keeps_sign = (operator == Multiply and !product) or operator == Remainder
 			integers = (is_whole_answer(context, place) and !keeps_sign) or compared
-			for depth in (size - 2)..<size {
-				if integers {
-					$low = integer_at($low, depth)
-				} else {
-					$low = number_at($low, depth)
-				}
+			if integers {
+				$low = integer_at(integer_at($low, size - 2), size - 1)
+			} else {
+				$low = number_at(number_at($low, size - 2), size - 1)
 			}
 		}
 		# A direct call's argument is an `Integer` where the callee's parameter
@@ -3888,15 +3888,17 @@ instruction_lowered = |context, { at, instruction, low }| {
 				and count == 2
 				and item_at(low.stack_entries, size - 2).kind == Integer
 				and is_safe_divisor(low)
-			for j in 0..<count {
-				depth = size - count + j
-				if kept and j == 0 {
+			var $j = 0
+			while $j < count {
+				depth = size - count + $j
+				if kept and $j == 0 {
 					{}
-				} else if wanted.get(j) == Ok(Integer) {
+				} else if wanted.get($j) == Ok(Integer) {
 					$low = integer_at($low, depth)
 				} else {
 					$low = number_at($low, depth)
 				}
+				$j = $j + 1
 			}
 		}
 		# An index that is an `Integer` stays one (`item_read`), as does a
@@ -3911,8 +3913,10 @@ instruction_lowered = |context, { at, instruction, low }| {
 				Takes(count) if count <= size => size - count
 				_ => 0
 			}
-			for depth in first..<size {
-				$low = number_at($low, depth)
+			var $depth = first
+			while $depth < size {
+				$low = number_at($low, $depth)
+				$depth = $depth + 1
 			}
 		}
 	}
