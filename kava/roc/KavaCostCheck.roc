@@ -1986,10 +1986,15 @@ KavaCostCheck :: [].{
 				KavaCostCheck.arguments_at(reader, point.index + 1),
 				"`new ${name}(...)` at line ${line}",
 			)
-			Spread => (
-				[{ range: KavaCostCheck.spread_operand(reader, point.index), is_array: True }],
-				"the spread `...` at line ${line}",
-			)
+			Spread => {
+				# What a `...` walks: a rest's source (`ys` in `const [a,
+				# ...rest] = ys`), or the spread's own operand.
+				operand = match KavaCostCheck.rest_source(reader, point.index) {
+					Ok(source) => source
+					Err(NotRest) => KavaCostCheck.value_from(reader, point.index + 1)
+				}
+				([{ range: operand, is_array: True }], "the spread `...` at line ${line}")
+			}
 			Calls(callee) => {
 				return KavaCostCheck.callee_unnamed(
 					judging,
@@ -2445,15 +2450,6 @@ KavaCostCheck :: [].{
 			keeps: Dict.empty(),
 			holds: Dict.empty(),
 		}
-	}
-
-	## The value a `...` at `at` walks: a rest's source (`ys` in `const [a,
-	## ...rest] = ys`), or the spread's own operand, to the `,` or bracket
-	## that ends it.
-	spread_operand : KavaState.State, U64 -> KavaCostCheck.Span
-	spread_operand = |reader, at| match KavaCostCheck.rest_source(reader, at) {
-		Ok(source) => source
-		Err(NotRest) => KavaCostCheck.value_from(reader, at + 1)
 	}
 
 	## The tokens of a value from `first` to the `,`, `;` or closing bracket
