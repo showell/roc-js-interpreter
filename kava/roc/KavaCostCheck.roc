@@ -1661,7 +1661,11 @@ KavaCostCheck :: [].{
 			match point.kind {
 				Unpriced(unpriced) if unpriced.what == Function => {
 					here = KavaState.token_at(reader, point.index)
-					none = { costed: judged.costed, within: "", call: "" }
+					none = {
+						costed: judged.costed,
+						within: "",
+						call: "",
+					}
 					return Err({
 						why: "cost: ${KavaCostCheck.unpriced_text(unpriced, none)}",
 						line: here.line,
