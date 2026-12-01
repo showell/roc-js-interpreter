@@ -1560,7 +1560,7 @@ KavaCostCheck :: [].{
 			}
 			_ => return Err(Named)
 		}
-		text = KavaState.one_line(reader, KavaCostCheck.unwrapped(reader, range))
+		text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, range))
 		walked = if is_array and KavaCostCheck.is_word(text) {
 			"`${text}.length`"
 		} else if is_array {
@@ -1620,18 +1620,18 @@ KavaCostCheck :: [].{
 		}
 		head_past = KavaState.past_closing(reader, keyword + 1).minus_saturated(1)
 		head = { first: keyword + 2, past: head_past }
-		pieces = KavaCostCheck.split_at(reader, { span: head, separators: [";"] })
+		pieces = KavaCostCheck.split_spans_at(reader, { span: head, separators: [";"] })
 		if pieces.len() == 1 {
 			# `for (const x of e)`: the `of` outside brackets.
 			var $at = head.first
 			var $depth = 0
 			while $at < head.past {
-				k = kind($at)
-				if k == Punct("(") or k == Punct("[") or k == Punct("{") {
+				here = kind($at)
+				if here == Punct("(") or here == Punct("[") or here == Punct("{") {
 					$depth = $depth + 1
-				} else if k == Punct(")") or k == Punct("]") or k == Punct("}") {
+				} else if here == Punct(")") or here == Punct("]") or here == Punct("}") {
 					$depth = $depth.minus_saturated(1)
-				} else if $depth == 0 and k == Name("of") {
+				} else if $depth == 0 and here == Name("of") {
 					return Ok({ range: { first: $at + 1, past: head.past }, is_array: True })
 				}
 				$at = $at + 1
@@ -1666,8 +1666,8 @@ KavaCostCheck :: [].{
 		var $at = past.minus_saturated(1)
 		var $going = True
 		while $going {
-			k = kind($at)
-			if k == Punct(")") or k == Punct("]") {
+			here = kind($at)
+			if here == Punct(")") or here == Punct("]") {
 				open = KavaCostCheck.opening_of(reader, $at)
 				before = kind(open.minus_saturated(1))
 				is_applied = match before {
@@ -1726,8 +1726,8 @@ KavaCostCheck :: [].{
 	]
 
 	## A span without the parentheses round all of it, `((ys))` as `ys`.
-	unwrapped : KavaState.State, KavaCostCheck.Span -> KavaCostCheck.Span
-	unwrapped = |reader, span| {
+	inside_parens : KavaState.State, KavaCostCheck.Span -> KavaCostCheck.Span
+	inside_parens = |reader, span| {
 		var $span = span
 		while KavaState.token_at(reader, $span.first).kind == Punct("(") and KavaState.past_closing(
 			reader,
@@ -1748,7 +1748,7 @@ KavaCostCheck :: [].{
 		[Unresolved],
 	)
 	size_roots = |reader, range| {
-		inner = KavaCostCheck.unwrapped(reader, range)
+		inner = KavaCostCheck.inside_parens(reader, range)
 		if inner.past <= inner.first {
 			return Err(Unresolved)
 		}
@@ -1756,7 +1756,7 @@ KavaCostCheck :: [].{
 			Ok(source) => return Ok([source])
 			Err(Fresh) => {}
 		}
-		terms = KavaCostCheck.split_at(reader, { span: inner, separators: ["+", "-"] })
+		terms = KavaCostCheck.split_spans_at(reader, { span: inner, separators: ["+", "-"] })
 		if terms.len() < 2 {
 			return Err(Unresolved)
 		}
@@ -1858,7 +1858,7 @@ KavaCostCheck :: [].{
 		parameters = KavaCostCheck.parameters_of(reader, found.callee)
 		opened = found.point.index + 1
 		closed = KavaState.past_closing(reader, opened)
-		arguments = KavaCostCheck.split_at(
+		arguments = KavaCostCheck.split_spans_at(
 			reader,
 			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
 		)
@@ -2090,15 +2090,15 @@ KavaCostCheck :: [].{
 		}
 		var $at = span.first
 		while $at < span.past {
-			k = kind($at)
-			is_declaring = k == Name("const") or k == Name("let") or k == Name("var")
+			here = kind($at)
+			is_declaring = here == Name("const") or here == Name("let") or here == Name("var")
 			next = kind($at + 1)
 			is_pattern = next == Punct("[") or next == Punct("{")
 			binds = if is_declaring and next == Name(name) {
 				True
 			} else if is_declaring and is_pattern {
 				holds({ first: $at + 1, past: KavaState.past_closing(reader, $at + 1) })
-			} else if k == Name("function") or k == Name("catch") {
+			} else if here == Name("function") or here == Name("catch") {
 				var $open = $at + 1
 				is_open = |at| kind(at) == Punct("(") or kind(at) == Punct("{")
 				while $open < span.past and !is_open($open) {
@@ -2108,7 +2108,7 @@ KavaCostCheck :: [].{
 					first: $open,
 					past: KavaState.past_closing(reader, $open),
 				})
-			} else if k == Punct("=>") {
+			} else if here == Punct("=>") {
 				before = kind($at.minus_saturated(1))
 				if before == Punct(")") {
 					open = KavaCostCheck.opening_of(reader, $at - 1)
@@ -2263,7 +2263,13 @@ KavaCostCheck :: [].{
 	## `--zs`), why it can't be traced.
 	assigned_values : KavaState.State,
 	{ name : Str, span : KavaCostCheck.Span } -> {
-		values : List({ first : U64, past : U64, line : U64 }),
+		values : List(
+			{
+				first : U64,
+				past : U64,
+				line : U64,
+			},
+		),
 		writes : List(Str),
 	}
 	assigned_values = |reader, { name, span }| {
@@ -2296,7 +2302,7 @@ KavaCostCheck :: [].{
 			is_declared = before == Name("const") or before == Name("let") or before == Name("var")
 			if kind($at) == Name(name) and !is_member and !is_declared {
 				line = KavaState.token_at(reader, $at).line
-				op = match kind($at + 1) {
+				operator = match kind($at + 1) {
 					Punct(text) => text
 					_ => ""
 				}
@@ -2304,18 +2310,18 @@ KavaCostCheck :: [].{
 					Punct(text) if text == "++" or text == "--" => text
 					_ => ""
 				}
-				if op == "=" {
+				if operator == "=" {
 					past = KavaCostCheck.value_past(reader, { first: $at + 2, past: span.past })
 					$values = $values.append({
 						first: $at + 2,
 						past: past,
 						line: line,
 					})
-				} else if writes.contains(op) or prefixed != "" {
+				} else if writes.contains(operator) or prefixed != "" {
 					written = if prefixed != "" {
 						prefixed
 					} else {
-						op
+						operator
 					}
 					said = line.to_str()
 					$writes = $writes.append("`${name}` is written by `${written}` at line ${said}")
@@ -2471,12 +2477,12 @@ KavaCostCheck :: [].{
 
 	## A span's pieces by their tokens, split at each separator outside
 	## brackets: a list's items at `,`, a sum's terms at `+` and `-`.
-	split_at : KavaState.State,
+	split_spans_at : KavaState.State,
 	{
 		span : KavaCostCheck.Span,
 		separators : List(Str),
 	} -> List(KavaCostCheck.Span)
-	split_at = |reader, { span, separators }| {
+	split_spans_at = |reader, { span, separators }| {
 		var $pieces = []
 		var $start = span.first
 		var $depth = 0
@@ -2532,7 +2538,7 @@ KavaCostCheck :: [].{
 		}
 		opened = $at + 2
 		closed = KavaState.past_closing(reader, opened)
-		pieces = KavaCostCheck.split_at(
+		pieces = KavaCostCheck.split_spans_at(
 			reader,
 			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
 		)
