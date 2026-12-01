@@ -1,4 +1,4 @@
-// refused: cost: the loop at line 5 walks `xs`, whose length its body writes at line 7, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 5, column 3)
+// refused: cost: an array's `length` is written at line 7, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 7, column 33)
 function f(xs) cost linear(xs.length) {
   const n0 = xs.length;
   let s = 0;

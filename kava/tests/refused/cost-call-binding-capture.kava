@@ -1,4 +1,4 @@
-// refused: cost: `apply` at line 9 calls `g(...)` at line 3, which calls a value kava can't resolve to a function, so it has no cost: give `main` no cost claim, or call a function the program declares, by its name in `apply` (see kava/README.md's cost table) (line 9, column 30)
+// refused: cost: the loop at line 7 walks `xs`, which its body grows at line 12, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 7, column 3)
 function g() { return 0; }
 function apply(g) { return g(); }
 function main(xs) cost linear(xs.length) {

@@ -481,6 +481,17 @@ KavaCostCheck :: [].{
 							}),
 						})
 					}
+					Called("join") if !KavaCostCheck.is_literal_separator(reader, site.index) => {
+						Ok({
+							index: site.index,
+							degree: KavaCostCheck.constant,
+							kind: Unpriced({
+								text: "`join` with a separator that isn't a string literal",
+								line: KavaState.token_at(reader, site.index).line,
+								what: Method,
+							}),
+						})
+					}
 					Called(method) if KavaCostCheck.walks_receiver(method) => {
 						Ok({
 							index: site.index,
@@ -552,10 +563,23 @@ KavaCostCheck :: [].{
 				}
 				Err(NotValueCall) => {}
 			}
+			# A rest in a destructuring copies its source, as a spread does.
+			match KavaCostCheck.rest_source(reader, $at) {
+				Ok(_) => {
+					$found = $found.append({
+						index: $at,
+						degree: KavaCostCheck.linear,
+						kind: Spread,
+					})
+				}
+				Err(NotRest) => {}
+			}
 			$at = $at + 1
 		}
 		for met in KavaCostCheck.uses_in(judging.index, span) {
-			is_value = KavaCostCheck.callee_at(judging, met.index) == Value
+			callee = KavaCostCheck.callee_at(judging, met.index)
+			is_value = callee == Value
+			is_function = callee == Function
 			if KavaCostCheck.is_call(reader, met) and is_value {
 				before = KavaState.token_at(reader, met.index.minus_saturated(1))
 				text = if before.kind == Name("new") {
@@ -572,6 +596,19 @@ KavaCostCheck :: [].{
 						what: Value,
 					}),
 				})
+			} else if KavaCostCheck.is_value_use(reader, met) and is_function {
+				# A declared function handed on as a value (a callback) may be
+				# called wherever it goes: it costs as a call of it.
+				match KavaCostCheck.summary_of(judging, met.name) {
+					Ok(summary) => {
+						$found = $found.append({
+							index: met.index,
+							degree: KavaCostCheck.summary_degree(summary),
+							kind: Calls(met.name),
+						})
+					}
+					Err(NotDeclared) => {}
+				}
 			} else if KavaCostCheck.is_call(reader, met) {
 				match KavaCostCheck.summary_of(judging, met.name) {
 					Ok(summary) => {
@@ -812,6 +849,38 @@ KavaCostCheck :: [].{
 		}
 		callee = KavaCostCheck.receiver_range(reader, at + 1)
 		Ok("`${KavaState.one_line(reader, callee)}(...)`")
+	}
+
+	## Whether a name met is read as a value, handed on rather than called
+	## (`xs.forEach(helper)`, `const f = helper`), in ordinary code.
+	is_value_use : KavaState.State, KavaState.Use -> Bool
+	is_value_use = |reader, met| {
+		before = KavaState.token_at(reader, met.index.minus_saturated(1)).kind
+		is_member = [
+			Punct("."),
+			Punct("?."),
+			Name("function"),
+		].contains(before)
+		after = KavaState.token_at(reader, met.index + 1).kind
+		met.code == Ordinary and met.role == Read and after != Punct("(") and !is_member
+	}
+
+	## Whether a `join` at `at` (its name, or its `(`) has no separator or a
+	## string literal one: any other separator is repeated between every
+	## item, so its length multiplies the walk.
+	is_literal_separator : KavaState.State, U64 -> Bool
+	is_literal_separator = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		open = if kind(at) == Punct("(") {
+			at
+		} else {
+			at + 1
+		}
+		is_text = match kind(open + 1) {
+			Text(_) => kind(open + 2) == Punct(")")
+			_ => False
+		}
+		kind(open) == Punct("(") and (kind(open + 1) == Punct(")") or is_text)
 	}
 
 	## Whether a name met is a call of it, `f(...)`, in ordinary code.
@@ -1453,7 +1522,9 @@ KavaCostCheck :: [].{
 		var $names = []
 		var $met = Set.empty()
 		for met in KavaCostCheck.uses_in(index, span) {
-			is_named = KavaCostCheck.is_call(reader, met) and index.declared.contains(met.name)
+			is_called = KavaCostCheck.is_call(reader, met)
+			is_reached = is_called or KavaCostCheck.is_value_use(reader, met)
+			is_named = is_reached and index.declared.contains(met.name)
 			key = KavaCostCheck.name_key(reader, { bindings, at: met.index })
 			is_callee = is_named and flow.functions.contains(key)
 			if is_callee and !$met.contains(met.name) {
@@ -1581,9 +1652,32 @@ KavaCostCheck :: [].{
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
 		owner = KavaCostCheck.owner_of(judging, judged)
+		KavaCostCheck.length_held(judging, { span: judged.span, own: judged.costed.name })?
+		found_points = KavaCostCheck.points(judging, judged.span)
+		# A function or constructor the table doesn't price (`new Array(k)`)
+		# is refused before any loop around it is judged, so the fault names
+		# the call, not the array it makes.
+		for point in found_points {
+			match point.kind {
+				Unpriced(unpriced) if unpriced.what == Function => {
+					here = KavaState.token_at(reader, point.index)
+					none = {
+						costed: judged.costed,
+						within: "",
+						call: "",
+					}
+					return Err({
+						why: "cost: ${KavaCostCheck.unpriced_text(unpriced, none)}",
+						line: here.line,
+						column: here.column,
+					})
+				}
+				_ => {}
+			}
+		}
 		# The dearest point's cost, the class the body is proved to run in.
 		var $proved = KavaCostCheck.constant
-		for point in KavaCostCheck.points(judging, judged.span) {
+		for point in found_points {
 			enclosing_loops = repeats
 				.keep_if(|repeat| !KavaCostCheck.is_free(repeat.trips))
 				.keep_if(|repeat| repeat.first <= point.index and point.index < repeat.past)
@@ -1892,6 +1986,15 @@ KavaCostCheck :: [].{
 				KavaCostCheck.arguments_at(reader, point.index + 1),
 				"`new ${name}(...)` at line ${line}",
 			)
+			Spread => {
+				# What a `...` walks: a rest's source (`ys` in `const [a,
+				# ...rest] = ys`), or the spread's own operand.
+				operand = match KavaCostCheck.rest_source(reader, point.index) {
+					Ok(source) => source
+					Err(NotRest) => KavaCostCheck.value_from(reader, point.index + 1)
+				}
+				([{ range: operand, is_array: True }], "the spread `...` at line ${line}")
+			}
 			Calls(callee) => {
 				return KavaCostCheck.callee_unnamed(
 					judging,
@@ -2349,6 +2452,104 @@ KavaCostCheck :: [].{
 		}
 	}
 
+	## The tokens of a value from `first` to the `,`, `;` or closing bracket
+	## that ends it.
+	value_from : KavaState.State, U64 -> KavaCostCheck.Span
+	value_from = |reader, first| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		count = reader.tokens.len()
+		var $at = first
+		var $going = True
+		while $going and $at < count {
+			here = kind($at)
+			is_end = [
+				Punct(","),
+				Punct(";"),
+				Punct(")"),
+				Punct("]"),
+				Punct("}"),
+			].contains(here)
+			if is_end {
+				$going = False
+			} else if [
+				Punct("("),
+				Punct("["),
+				Punct("{"),
+			].contains(here) {
+				$at = KavaState.past_closing(reader, $at)
+			} else {
+				$at = $at + 1
+			}
+		}
+		{ first, past: $at }
+	}
+
+	## The source a rest `...` at `at` copies, when it stands in a
+	## destructuring pattern followed by `=` or `of`: the value after it.
+	rest_source : KavaState.State, U64 -> Try(KavaCostCheck.Span, [NotRest])
+	rest_source = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		if kind(at) != Punct("...") {
+			return Err(NotRest)
+		}
+		var $outer = at
+		var $going = True
+		while $going {
+			match KavaCostCheck.opener_of(reader, $outer) {
+				Ok(open) if kind(open) == Punct("[") or kind(open) == Punct("{") => {
+					closed = KavaState.past_closing(reader, open)
+					if kind(closed) == Punct("=") or kind(closed) == Name("of") {
+						return Ok(KavaCostCheck.value_from(reader, closed + 1))
+					}
+					$outer = open
+				}
+				_ => {
+					$going = False
+				}
+			}
+		}
+		Err(NotRest)
+	}
+
+	## Nothing, or the fault at the first write of an array's `length` (`xs.length
+	## = k`, `+=`, `++`) in a claimed body or any function its calls reach:
+	## a size set so is one nothing bounds, before, in or after a loop, so
+	## any such write fails closed, whatever its receiver.
+	length_held : KavaCostCheck.Judging,
+	{
+		span : KavaCostCheck.Span,
+		own : Str,
+	} -> Try({}, Lexer.Fault)
+	length_held = |judging, { span, own }| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $spans = [span]
+		for name in KavaCostCheck.reached_by(judging.reaches, own).to_list() {
+			$spans = $spans.concat(judging.flow.spans.get(name) ?? [])
+		}
+		for each in $spans {
+			var $at = each.first
+			while $at < each.past {
+				is_length = kind($at) == Punct(".") and kind($at + 1) == Name("length")
+				stepper = kind($at.minus_saturated(2))
+				is_stepped_before = stepper == Punct("++") or stepper == Punct("--")
+				if is_length and (KavaCostCheck.is_writing(kind($at + 2)) or is_stepped_before) {
+					here = KavaState.token_at(reader, $at + 1)
+					written = "an array's `length` is written at line ${here.line.to_str()}"
+					unbounded = "so nothing bounds the size it sets by the claim"
+					fix = "make a new array instead, `xs.slice(0, k)`"
+					return Err({
+						why: "cost: ${written}, ${unbounded}: ${fix}",
+						line: here.line,
+						column: here.column,
+					})
+				}
+				$at = $at + 1
+			}
+		}
+		Ok({})
+	}
+
 	## The judging with each top-level function's summaries made, callees
 	## first, so a caller's read finds its callees' summaries made: whether
 	## it keeps, and holds, what each parameter is given, read with that
@@ -2662,7 +2863,7 @@ KavaCostCheck :: [].{
 						}
 					}
 					# A declared function called here, which may capture the family.
-					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_called = before != Name("function")
 					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
@@ -3185,7 +3386,7 @@ KavaCostCheck :: [].{
 						}
 					}
 					# A declared function called here, which may capture the family.
-					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_called = before != Name("function")
 					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
@@ -3438,6 +3639,8 @@ KavaCostCheck :: [].{
 			}
 		}
 		NotPassed => Err(Grows("which its body hands on"))
+		# Refused where the call is written, so it is no growth.
+		Refused => Ok({})
 		_ => Err(Passed)
 	}
 
@@ -3523,6 +3726,7 @@ KavaCostCheck :: [].{
 		Builtin(Str),
 		Declared(Str, U64),
 		Opaque,
+		Refused,
 	]
 	call_of_argument = |judging, at| {
 		reader = judging.reader
@@ -3569,6 +3773,9 @@ KavaCostCheck :: [].{
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
 						Name(word) if is_named_value(word) => Opaque
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
+						# A constructor the table doesn't price (`new Array(k)`) is
+						# refused where it is written, as unpriced.
+						Name(_) if is_new => Refused
 						Name(word) if KavaCostCheck.is_value_word(statements, word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
 						Name(word) if !is_method and !is_new => Declared(word, $commas)
@@ -3956,6 +4163,12 @@ KavaCostCheck :: [].{
 		}
 		if KavaCostCheck.is_free(found.point.degree) {
 			return Err(Named)
+		}
+		if KavaState.token_at(reader, found.point.index + 1).kind != Punct("(") {
+			line = KavaState.token_at(reader, found.point.index).line.to_str()
+			handed = "`${found.callee}` at line ${line} is handed on as a value"
+			unread = "so kava can't read the arguments its claim's size is given"
+			return Ok("${handed}, ${unread}: call it by name")
 		}
 		parameters = KavaCostCheck.parameters_of(reader, found.callee)
 		opened = found.point.index + 1

@@ -1,0 +1,12 @@
+// refused: cost: an array's `length` is written at line 3, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 3, column 6)
+function main(xs, k) cost linear(xs.length) {
+  xs.length = k;
+  let c = 0;
+  for (let i = 0; i < xs.length; i++) c++;
+  return c;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i), n];
+}
+console.log(main([1, 2, 3], 2));
