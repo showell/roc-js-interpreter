@@ -450,15 +450,20 @@ KavaBindings :: [].{
 					KavaBindings.expression(walk, value),
 					{ target: assigned, write: Given(value) },
 				)
-				Combine(_) => {
+				Combine(combined) => {
 					(read, places) = KavaBindings.read_places(walk, value)
-					why = "is written by a compound assignment at line ${at.line.to_str()}"
+					spelled = KavaBindings.operator_text(combined)
+					why = "is written by `${spelled}=` at line ${at.line.to_str()}"
 					KavaBindings.target(read, { target: assigned, write: Mixed(places, why) })
 				}
 			}
 		}
-		Update(assigned, _, _, at) => {
-			why = "is stepped at line ${at.line.to_str()}"
+		Update(assigned, step, _, at) => {
+			spelled = match step {
+				Increment => "++"
+				Decrement => "--"
+			}
+			why = "is written by `${spelled}` at line ${at.line.to_str()}"
 			KavaBindings.target(walk, { target: assigned, write: Mixed([], why) })
 		}
 		Member(object, _, _) => KavaBindings.expression(walk, object)
@@ -476,6 +481,25 @@ KavaBindings :: [].{
 		New(callee, arguments, _) => KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
 		Instance(_, methods) => KavaBindings.expression(walk, methods)
 		InstanceOf(value, class, _, _) => KavaBindings.expressions(walk, [value, class])
+	}
+
+	## A compound assignment's operator as the program spells it, less its
+	## `=`.
+	operator_text : Ast.BinaryOperator -> Str
+	operator_text = |operator| match operator {
+		Add => "+"
+		Subtract => "-"
+		Multiply => "*"
+		Divide => "/"
+		Remainder => "%"
+		Power => "**"
+		BitAnd => "&"
+		BitOr => "|"
+		BitExclusiveOr => "^"
+		ShiftLeft => "<<"
+		ShiftRight => ">>"
+		ShiftRightUnsigned => ">>>"
+		_ => crash "KavaBindings.operator_text: no compound assignment combines by a comparison"
 	}
 
 	## The names a value's size comes from, when the value is one of the

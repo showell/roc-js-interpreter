@@ -2317,8 +2317,11 @@ KavaCostCheck :: [].{
 			}
 			if !$seen.contains(key) {
 				$seen = $seen.insert(key)
+				# A nested function's parameter is given whatever its calls
+				# pass: no local's value, so it is a size of its own.
+				is_traced = |variable| KavaBindings.facts_of(bindings, variable).origin == Local
 				match next.place {
-					Bound(variable) if is_local(variable) => {
+					Bound(variable) if is_local(variable) and is_traced(variable) => {
 						facts = KavaBindings.facts_of(bindings, variable)
 						for write in facts.writes {
 							line = if next.line == 0 {
