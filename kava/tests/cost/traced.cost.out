@@ -1,18 +1,21 @@
 kava cost: traced.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
-PASS total (traced.kava, line 5): linear(vs.length) holds
+PASS total (traced.kava, line 6): linear(vs.length) holds
   n = 1024, 2048, 4096, 8192
   counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS wrapped (traced.kava, line 15): linear(xs.length) holds
+PASS wrapped (traced.kava, line 16): linear(xs.length) holds
   n = 1024, 2048, 4096, 8192
   counts 3072, 6144, 12288, 24576: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS reassigned (traced.kava, line 25): linear(xs.length) holds
+PASS reassigned (traced.kava, line 26): linear(xs.length) holds
   n = 1024, 2048, 4096, 8192
   counts 2046, 4094, 8190, 16382: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS scan (traced.kava, line 37): linear(k) holds
+PASS counted (traced.kava, line 38): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS scan (traced.kava, line 50): linear(k) holds
   n = 1024, 2048, 4096, 8192
   counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS rows (traced.kava, line 47): quadratic(n) holds
+PASS rows (traced.kava, line 60): quadratic(n) holds
   n = 1024, 2048, 4096, 8192
   counts 1049600, 4196352, 16781312, 67117056: ratio 4.00, 4.00, 4.00 a doubling; quadratic allows at most 4.17
-kava cost: 5 of 5 claims hold
+kava cost: 6 of 6 claims hold
 [exit 0]

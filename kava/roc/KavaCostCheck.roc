@@ -2200,8 +2200,10 @@ KavaCostCheck :: [].{
 	## `value_source`, so `const zs = ys` reaches `ys`. A value of any other
 	## shape is fresh, built in the body, and reaches nothing outside it: its
 	## size is taken as at most n, which the runner measures. A local's later
-	## `zs = value` is one more value; any other write to it (`+=`, `++`)
-	## can't be traced, and neither can the local.
+	## `zs = value` is one more value. Any other write to a local (`+=`,
+	## `++`) can't be traced: a lineage that reaches an outside array through
+	## such a local is refused, while a local whose values are all fresh (a
+	## counter, `let n = 0; n++`) stays fresh.
 	reached_arrays : KavaState.State,
 	{
 		name : Str,
@@ -2217,6 +2219,7 @@ KavaCostCheck :: [].{
 		]
 		var $seen = Set.empty()
 		var $outside = []
+		var $untraced = []
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
@@ -2224,8 +2227,9 @@ KavaCostCheck :: [].{
 				$seen = $seen.insert(next.name)
 				if KavaCostCheck.is_declared_in(reader, { name: next.name, span }) {
 					declared = KavaCostCheck.declared_values(reader, { name: next.name, span })
-					assigned = KavaCostCheck.assigned_values(reader, { name: next.name, span })?
-					for value in declared.concat(assigned) {
+					assigned = KavaCostCheck.assigned_values(reader, { name: next.name, span })
+					$untraced = $untraced.concat(assigned.writes)
+					for value in declared.concat(assigned.values) {
 						stretch = { first: value.first, past: value.past }
 						match KavaCostCheck.value_source(reader, stretch) {
 							Ok(source) => {
@@ -2248,23 +2252,20 @@ KavaCostCheck :: [].{
 				}
 			}
 		}
-		Ok($outside)
+		match $untraced.first() {
+			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
+			_ => Ok($outside)
+		}
 	}
 
 	## The values a body's plain assignments give a local, `zs = value`, each
-	## by its tokens and line; or, at any other write (`zs += ...`, `zs++`,
+	## by its tokens and line; and, for each other write (`zs += ...`, `zs++`,
 	## `--zs`), why it can't be traced.
 	assigned_values : KavaState.State,
-	{ name : Str, span : KavaCostCheck.Span } -> Try(
-		List(
-			{
-				first : U64,
-				past : U64,
-				line : U64,
-			},
-		),
-		[Untracked(Str)],
-	)
+	{ name : Str, span : KavaCostCheck.Span } -> {
+		values : List({ first : U64, past : U64, line : U64 }),
+		writes : List(Str),
+	}
 	assigned_values = |reader, { name, span }| {
 		kind = |at| KavaState.token_at(reader, at).kind
 		writes = [
@@ -2287,6 +2288,7 @@ KavaCostCheck :: [].{
 			"--",
 		]
 		var $values = []
+		var $writes = []
 		var $at = span.first
 		while $at < span.past {
 			before = kind($at.minus_saturated(1))
@@ -2316,12 +2318,12 @@ KavaCostCheck :: [].{
 						op
 					}
 					said = line.to_str()
-					return Err(Untracked("`${name}` is written by `${written}` at line ${said}"))
+					$writes = $writes.append("`${name}` is written by `${written}` at line ${said}")
 				}
 			}
 			$at = $at + 1
 		}
-		Ok($values)
+		{ values: $values, writes: $writes }
 	}
 
 	## The words that are values, never an array's name.

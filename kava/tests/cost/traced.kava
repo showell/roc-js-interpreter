@@ -1,7 +1,8 @@
 // The near misses of the walks kava traces through: parentheses round a
 // walked array or an argument, a local assigned the claimed array again, and
-// a `requires` bound beside a nested function that binds another name. Each
-// walks only what its claim names.
+// a `requires` bound beside a nested function that binds another name, and a
+// counter built in the body and used as a bound, fresh as any local built
+// there. Each walks only what its claim names.
 function total(vs) cost linear(vs.length) {
   let s = 0;
   for (const v of vs) s += v;
@@ -34,6 +35,18 @@ size reassigned(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
+function counted(xs) cost linear(xs.length) {
+  let n = 0;
+  for (const x of xs) n++;
+  let s = 0;
+  for (let i = 0; i < n; i++) s += xs[i];
+  return s;
+}
+
+size counted(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
 function scan(k: i32): i32 requires 0 <= k cost linear(k) {
   let t: i32 = 0;
   for (let i: i32 = 0; i < k; i++) t++;
@@ -57,4 +70,4 @@ size rows(n) {
   return [n, n];
 }
 
-console.log(wrapped([1, 2, 3]), reassigned([4, 5]), scan(3), rows(2, 4));
+console.log(wrapped([1, 2, 3]), reassigned([4, 5]), counted([6, 7]), scan(3), rows(2, 4));
