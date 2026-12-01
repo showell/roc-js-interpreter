@@ -109,7 +109,7 @@ const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc"
 -- imports no Canvas; and kava's, its own 19 (KavaCost.roc's 5 hold the
 -- cost table) and the 11 of NumberText, which js/'s parser brings.
 const EXPECTS = {
-  {root = "js/roc/JsApp.roc", count = 20}, -- held: additive
+  {root = "js/roc/JsApp.roc", count = 66}, -- held: additive (46 since 67d4267: JsApp.roc imports kava's package to check and strip a KavaScript program, so Kava.roc's 46 expects are in its reach)
   {root = "js/roc/JsCanvas.roc", count = 20}, -- held: additive
   {root = "js/roc/JsDump.roc", count = 11}, -- held: additive
   {root = "js/roc/JsVm.roc", count = 20}, -- held: additive
