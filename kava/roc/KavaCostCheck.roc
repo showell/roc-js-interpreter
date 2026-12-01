@@ -1588,13 +1588,29 @@ KavaCostCheck :: [].{
 		}
 		line = KavaState.token_at(reader, point.index).line.to_str()
 		(walks, said) = match point.kind {
-			Trips => match KavaCostCheck.loop_walk(reader, point.index) {
+			Trips => match KavaCostCheck.loop_walk(judging, { keyword: point.index, owner: found.owner }) {
 				Ok(walked) => (walked, "the loop at line ${line}")
 				Err(Unsized) => return Err(Named)
 				Err(Unjudged) => {
 					judged = "counts in a form kava can't judge"
 					traced = "so kava can't trace its trips to a size the claim `${sized}` names"
 					fix = "write `for (let i = 0; i < e; i++)` or `for (const x of e)`"
+					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
+				}
+				Err(Unstepped(by)) => {
+					judged = "steps by `${by}`, which kava can't prove is at least 1"
+					traced = "so kava can't bound its trips by the claim `${sized}`"
+					fix = "add `${by} >= 1` to the function's `requires`, `${by}` a parameter it never writes"
+					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
+				}
+				Err(Unfloored(floor)) => {
+					judged = "counts from `${floor}`, which kava can't prove is at least 0"
+					traced = "so it can run more times than its bound"
+					fix = if KavaCostCheck.is_word(floor) {
+						"add `0 <= ${floor}` to the function's `requires`, `${floor}` a parameter it never writes"
+					} else {
+						"count from 0, a length, or a parameter the function's `requires` bounds below"
+					}
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
 			}
@@ -1723,18 +1739,22 @@ KavaCostCheck :: [].{
 
 	## What a loop at its keyword walks: a `for (... of e)`'s `e`, an array;
 	## or a counting loop's trips, read from its init, test and update
-	## together: counting up, `i++` (or `++i`, `i += 1`) under `i < e`,
-	## `i <= e`, `e > i` or `e >= i`, walks `e` and its start when that
-	## isn't a number; counting down, `i--` (or `--i`, `i -= 1`) from `let
-	## i = s` over `i > e`, `i >= e`, `e < i` or `e <= i`, walks `s` and `e`
-	## when that isn't a number. Any other `for` is `Unjudged`, refused in
-	## a claimed function; a `while` isn't judged here.
-	loop_walk : KavaState.State,
-	U64 -> Try(
+	## together. Counting up, `i++` (or `++i`, `i += k`, a doubling's `w *= 2`)
+	## under `i < e`, `i <= e`, `e > i` or `e >= i`, it walks `e`; counting
+	## down, `i--` (or `--i`, `i -= k`) from `let i = s` over `i > e`, `i >= e`,
+	## `e < i` or `e <= i`, it walks `s`. The other end, the floor (up's
+	## start, down's `e`), must be at least 0 (`is_floored`), or a loop could
+	## run past its bound's trips (`Unfloored`); a step `k` is a number of at
+	## least 1, or a parameter the function never writes whose own `requires`
+	## proves it at least 1 (`Unstepped`). Any other `for` is `Unjudged`,
+	## refused in a claimed function; a `while` isn't judged here.
+	loop_walk : KavaCostCheck.Judging,
+	{ keyword : U64, owner : KavaCostCheck.Owner } -> Try(
 		List({ range : KavaCostCheck.Span, is_array : Bool }),
-		[Unsized, Unjudged],
+		[Unsized, Unjudged, Unstepped(Str), Unfloored(Str)],
 	)
-	loop_walk = |reader, keyword| {
+	loop_walk = |judging, { keyword, owner }| {
+		reader = judging.reader
 		kind = |at| KavaState.token_at(reader, at).kind
 		if kind(keyword) != Name("for") {
 			return Err(Unsized)
@@ -1766,64 +1786,166 @@ KavaCostCheck :: [].{
 			[first, second, third] => (first, KavaCostCheck.inside_parens(reader, second), third)
 			_ => return Err(Unjudged)
 		}
-		is_number = |span| match kind(span.first) {
-			Number(_) => span.past == span.first + 1
-			_ => False
-		}
 		step = match KavaCostCheck.step_of(reader, update) {
 			Ok(stepped) => stepped
 			Err(Unjudged) => return Err(Unjudged)
+		}
+		match step.by {
+			ByName(at) => {
+				if KavaCostCheck.parameter_floor(judging, { owner, at }) != AtLeastOne {
+					return Err(Unstepped(KavaState.one_line(reader, { first: at, past: at + 1 })))
+				}
+			}
+			ByNumber => {}
+			Doubled => {}
 		}
 		counter = step.counter
 		first_is = kind(test.first) == Name(counter)
 		last_is = test.past >= test.first + 3 and kind(test.past - 1) == Name(counter)
 		before_last = kind(test.past.minus_saturated(2))
-		start = KavaCostCheck.counter_start(reader, { init, counter })
-		bound = if step.up and first_is and KavaCostCheck.is_bound(kind(test.first + 1)) {
-			Ok({ first: test.first + 2, past: test.past })
-		} else if step.up and last_is and (before_last == Punct(">") or before_last == Punct(">=")) {
-			Ok({ first: test.first, past: test.past - 2 })
-		} else if !step.up and first_is and (kind(test.first + 1) == Punct(">") or kind(test.first + 1) == Punct(">=")) {
-			Ok({ first: test.first + 2, past: test.past })
-		} else if !step.up and last_is and KavaCostCheck.is_bound(before_last) {
-			Ok({ first: test.first, past: test.past - 2 })
-		} else {
-			Err(Unjudged)
+		start = match KavaCostCheck.counter_start(reader, { init, counter }) {
+			Ok(from) => from
+			Err(Unjudged) => return Err(Unjudged)
 		}
-		match (bound, start) {
-			(Ok(limit), Ok(from)) => {
-				walked = [limit, from].drop_if(is_number)
-				Ok(walked.map(|range| { range, is_array: False }))
-			}
-			_ => Err(Unjudged)
+		bound = if step.up and first_is and KavaCostCheck.is_bound(kind(test.first + 1)) {
+			{ first: test.first + 2, past: test.past }
+		} else if step.up and last_is and (before_last == Punct(">") or before_last == Punct(">=")) {
+			{ first: test.first, past: test.past - 2 }
+		} else if !step.up and first_is and (kind(test.first + 1) == Punct(">") or kind(test.first + 1) == Punct(">=")) {
+			{ first: test.first + 2, past: test.past }
+		} else if !step.up and last_is and KavaCostCheck.is_bound(before_last) {
+			{ first: test.first, past: test.past - 2 }
+		} else {
+			return Err(Unjudged)
+		}
+		is_one_or_more = match KavaState.token_at(reader, start.first).kind {
+			Number(value) => value >= 1 and start.past == start.first + 1
+			_ => False
+		}
+		if step.by == Doubled and !is_one_or_more {
+			return Err(Unjudged)
+		}
+		(ceiling, floor) = if step.up {
+			(bound, start)
+		} else {
+			(start, bound)
+		}
+		if !KavaCostCheck.is_floored(judging, { owner, range: floor }) {
+			return Err(Unfloored(KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor))))
+		}
+		Ok([{ range: ceiling, is_array: False }])
+	}
+
+	## Whether a loop's floor is at least 0: a number, a length
+	## (`xs.length`), or a parameter its function never writes whose own
+	## `requires` bounds it below (`parameter_floor`).
+	is_floored : KavaCostCheck.Judging, { owner : KavaCostCheck.Owner, range : KavaCostCheck.Span } -> Bool
+	is_floored = |judging, { owner, range }| {
+		inner = KavaCostCheck.inside_parens(judging.reader, range)
+		kind = |at| KavaState.token_at(judging.reader, at).kind
+		length = inner.past.minus_saturated(inner.first)
+		is_length = length == 3 and kind(inner.first + 1) == Punct(".") and kind(inner.first + 2) == Name("length")
+		match (length, kind(inner.first)) {
+			(1, Number(_)) => True
+			(1, Name(_)) => KavaCostCheck.parameter_floor(judging, { owner, at: inner.first }) != Unbounded
+			(3, Name(_)) => is_length
+			_ => False
 		}
 	}
 
-	## A `for` loop's update that steps one counter by a number: up (`i++`,
-	## `++i`, `i += 1`, or a doubling's `w *= 2` and `w = w * 2`) or down
-	## (`i--`, `--i`, `i -= 1`).
-	step_of : KavaState.State, KavaCostCheck.Span -> Try({ counter : Str, up : Bool }, [Unjudged])
+	## What the claimed function's own `requires` proves of the parameter
+	## named at token `at` from below, when it is a parameter the body never
+	## writes: at least 1 (`k >= 1`, `1 <= k`, `k > 0`, `0 < k`), at least 0
+	## (`k >= 0`, `0 <= k`), or nothing.
+	parameter_floor : KavaCostCheck.Judging,
+	{ owner : KavaCostCheck.Owner, at : U64 } -> [AtLeastOne, AtLeastZero, Unbounded]
+	parameter_floor = |judging, { owner, at }| {
+		reader = judging.reader
+		here = KavaState.token_at(reader, at)
+		name = match here.kind {
+			Name(word) => word
+			_ => return Unbounded
+		}
+		place = KavaBindings.place_at(
+			judging.bindings,
+			{ at: { line: here.line, column: here.column }, name },
+		)
+		is_unwritten_parameter = match place {
+			Bound(variable) => {
+				is_own = variable.scope == owner.serial and variable.index < owner.parameters.len()
+				is_own and owner.serial != 0 and KavaBindings.facts_of(judging.bindings, variable).writes.is_empty()
+			}
+			Free(_) => False
+		}
+		if !is_unwritten_parameter {
+			return Unbounded
+		}
+		conjuncts = KavaCostCheck.own_conjuncts(reader, owner)
+		ones = ["${name}>=1", "1<=${name}", "${name}>0", "0<${name}"]
+		zeros = ["${name}>=0", "0<=${name}"]
+		if conjuncts.any(|conjunct| ones.contains(conjunct)) {
+			AtLeastOne
+		} else if conjuncts.any(|conjunct| zeros.contains(conjunct)) {
+			AtLeastZero
+		} else {
+			Unbounded
+		}
+	}
+
+	## The conjuncts of the claimed function's own `requires` clauses with
+	## no `||`, each with its spaces out (`0<=k`); none for a function the
+	## bindings don't place.
+	own_conjuncts : KavaState.State, KavaCostCheck.Owner -> List(Str)
+	own_conjuncts = |reader, owner| {
+		is_own = |contracted| {
+			here = KavaState.token_at(reader, contracted.site)
+			{ line: here.line, column: here.column } == owner.at
+		}
+		contracted = match reader.contracted_functions.find_first(is_own) {
+			Ok(match_found) if owner.serial != 0 => match_found
+			_ => return []
+		}
+		var $conjuncts = []
+		for clause in contracted.clauses {
+			text = KavaCostCheck.without_spaces(clause.text)
+			if clause.word == Requires and !text.contains("||") {
+				$conjuncts = $conjuncts.concat(Str.split_on(text, "&&"))
+			}
+		}
+		$conjuncts
+	}
+
+	## A `for` loop's update that steps one counter: up (`i++`, `++i`, `i +=
+	## k`, or a doubling's `w *= 2` and `w = w * 2`) or down (`i--`, `--i`,
+	## `i -= k`), `k` a number of at least 1 or a name (`ByName`, its token).
+	## A doubling (`Doubled`) must start at a number of at least 1.
+	step_of : KavaState.State,
+	KavaCostCheck.Span -> Try(
+		{ counter : Str, up : Bool, by : [ByNumber, ByName(U64), Doubled] },
+		[Unjudged],
+	)
 	step_of = |reader, update| {
 		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
 		length = update.past.minus_saturated(update.first)
-		is_number = match kind(2) {
-			Number(_) => True
-			_ => False
+		by = match kind(2) {
+			Number(value) if value >= 1 => Ok(ByNumber)
+			Name(_) => Ok(ByName(update.first + 2))
+			_ => Err(Unjudged)
 		}
 		is_two = |offset| KavaState.one_line(
 			reader,
 			{ first: update.first + offset, past: update.first + offset + 1 },
 		) == "2"
 		match (length, kind(0), kind(1)) {
-			(2, Name(counter), Punct("++")) => Ok({ counter, up: True })
-			(2, Name(counter), Punct("--")) => Ok({ counter, up: False })
-			(2, Punct("++"), Name(counter)) => Ok({ counter, up: True })
-			(2, Punct("--"), Name(counter)) => Ok({ counter, up: False })
-			(3, Name(counter), Punct("+=")) if is_number => Ok({ counter, up: True })
-			(3, Name(counter), Punct("-=")) if is_number => Ok({ counter, up: False })
-			(3, Name(counter), Punct("*=")) if is_two(2) => Ok({ counter, up: True })
+			(2, Name(counter), Punct("++")) => Ok({ counter, up: True, by: ByNumber })
+			(2, Name(counter), Punct("--")) => Ok({ counter, up: False, by: ByNumber })
+			(2, Punct("++"), Name(counter)) => Ok({ counter, up: True, by: ByNumber })
+			(2, Punct("--"), Name(counter)) => Ok({ counter, up: False, by: ByNumber })
+			(3, Name(counter), Punct("+=")) => Ok({ counter, up: True, by: by? })
+			(3, Name(counter), Punct("-=")) => Ok({ counter, up: False, by: by? })
+			(3, Name(counter), Punct("*=")) if is_two(2) => Ok({ counter, up: True, by: Doubled })
 			(5, Name(counter), Punct("=")) if kind(2) == Name(counter) and kind(3) == Punct("*") and is_two(4) => {
-				Ok({ counter, up: True })
+				Ok({ counter, up: True, by: Doubled })
 			}
 			_ => Err(Unjudged)
 		}
@@ -2215,14 +2337,6 @@ KavaCostCheck :: [].{
 	} -> Bool
 	is_required_below = |reader, found| {
 		name = found.name
-		is_own = |contracted| {
-			here = KavaState.token_at(reader, contracted.site)
-			{ line: here.line, column: here.column } == found.owner.at
-		}
-		contracted = match reader.contracted_functions.find_first(is_own) {
-			Ok(match_found) if found.owner.serial != 0 => match_found
-			_ => return False
-		}
 		is_claimed = |text| {
 			root = match text.split_first(".length") {
 				Ok({ before, after: "" }) => before
@@ -2249,13 +2363,7 @@ KavaCostCheck :: [].{
 			}
 			at_most or at_least or under or over
 		}
-		contracted.clauses.any(
-			|clause| {
-				text = KavaCostCheck.without_spaces(clause.text)
-				is_required = clause.word == Requires and !text.contains("||")
-				is_required and Str.split_on(text, "&&").any(is_below)
-			},
-		)
+		KavaCostCheck.own_conjuncts(reader, found.owner).any(is_below)
 	}
 
 	## A text with its spaces taken out, so `k <= n` reads as `k<=n`.
