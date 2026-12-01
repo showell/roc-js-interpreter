@@ -623,7 +623,13 @@ dropped_of = |standing, at| standing.dropped.get(at) ?? crash "RuntimePosts.drop
 standing_length : Standing, (Segment -> U64) -> U64
 standing_length = |standing, rest| {
 	var $sum = 0
-	for at in 0..<units.len() {
+	# A while loop, not a `for` over a range, whose every step cost the dev
+	# build thousands of instructions: this walk runs in every phase of
+	# every trial.
+	var $at = 0
+	while $at < units.len() {
+		at = $at
+		$at = $at + 1
 		unit = units.get(at) ?? crash "RuntimePosts.standing_length: a unit"
 		from = if unit.code {
 			place_of(standing, at)
