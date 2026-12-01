@@ -666,6 +666,7 @@ KavaBindings :: [].{
 			_ => False
 		}
 	}
+
 	## A variable's key, the same for the same variable.
 	key_of : KavaBindings.Variable -> Str
 	key_of = |variable| "${variable.scope.to_str()}.${variable.index.to_str()}"
@@ -675,9 +676,16 @@ KavaBindings :: [].{
 	## difference, a local that holds one); never a string, whose growing
 	## costs its length.
 	is_numeric : KavaBindings.Bindings, KavaBindings.Variable -> Bool
-	is_numeric = |bindings, variable| KavaBindings.numeric_variable(bindings, { variable, seen: Set.empty() })
+	is_numeric = |bindings, variable| KavaBindings.numeric_variable(
+		bindings,
+		{ variable, seen: Set.empty() },
+	)
 
-	numeric_variable : KavaBindings.Bindings, { variable : KavaBindings.Variable, seen : Set(Str) } -> Bool
+	numeric_variable : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		seen : Set(Str),
+	} -> Bool
 	numeric_variable = |bindings, { variable, seen }| {
 		key = KavaBindings.key_of(variable)
 		if seen.contains(key) {
@@ -693,17 +701,19 @@ KavaBindings :: [].{
 				Mixed(_, _) => {}
 			}
 		}
-		!$values.is_empty() and $values.all(|value| KavaBindings.numeric_value(bindings, { value, seen: inner }))
+		!$values.is_empty() and $values.all(
+			|value| KavaBindings.numeric_value(bindings, { given: value, seen: inner }),
+		)
 	}
 
-	numeric_value : KavaBindings.Bindings, { value : Ast.Expression, seen : Set(Str) } -> Bool
-	numeric_value = |bindings, { value, seen }| match value {
+	numeric_value : KavaBindings.Bindings, { given : Ast.Expression, seen : Set(Str) } -> Bool
+	numeric_value = |bindings, { given, seen }| match given {
 		Number(_) => True
 		Member(_, "length", _) => True
-		Unary(Negate, operand, _) => KavaBindings.numeric_value(bindings, { value: operand, seen })
+		Unary(Negate, operand, _) => KavaBindings.numeric_value(bindings, { given: operand, seen })
 		Binary(Add, left_side, right_side, _) => {
-			is_left = KavaBindings.numeric_value(bindings, { value: left_side, seen })
-			is_left and KavaBindings.numeric_value(bindings, { value: right_side, seen })
+			is_left = KavaBindings.numeric_value(bindings, { given: left_side, seen })
+			is_left and KavaBindings.numeric_value(bindings, { given: right_side, seen })
 		}
 		Binary(_, _, _, _) => True
 		Name(name, _, at) => match KavaBindings.place_at(bindings, { at, name }) {
@@ -744,7 +754,10 @@ KavaBindings :: [].{
 							next.line
 						}
 						for source in KavaBindings.sources(value) ?? [] {
-							match KavaBindings.place_at(bindings, { at: source.at, name: source.name }) {
+							match KavaBindings.place_at(
+								bindings,
+								{ at: source.at, name: source.name },
+							) {
 								Bound(reached) => {
 									key = KavaBindings.key_of(reached)
 									if key == start and summed {
@@ -757,7 +770,11 @@ KavaBindings :: [].{
 									}
 									if !$seen.contains(seen_key) {
 										$seen = $seen.insert(seen_key)
-										$waiting = $waiting.append({ variable: reached, summed, line })
+										$waiting = $waiting.append({
+											variable: reached,
+											summed,
+											line,
+										})
 									}
 								}
 								Free(_) => {}

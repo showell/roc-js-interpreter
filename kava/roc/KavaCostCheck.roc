@@ -1831,7 +1831,10 @@ KavaCostCheck :: [].{
 			{ at: { line: counter_at.line, column: counter_at.column }, name: counter },
 		)
 		match counter_place {
-			Bound(variable) if KavaBindings.facts_of(judging.bindings, variable).writes.len() <= 2 => {}
+			Bound(variable) if KavaBindings.facts_of(
+				judging.bindings,
+				variable,
+			).writes.len() <= 2 => {}
 			_ => return Err(Rewritten(counter))
 		}
 		first_is = kind(test.first) == Name(counter)
@@ -1909,7 +1912,11 @@ KavaCostCheck :: [].{
 			judging.index.bodies,
 			{ key: |body| body.first, target: head_past.minus_saturated(1) },
 		)
-		body = judging.index.bodies.get(found) ?? { line: 0, first: head_past, past: head_past }
+		body = judging.index.bodies.get(found) ?? {
+			line: 0,
+			first: head_past,
+			past: head_past,
+		}
 		KavaCostCheck.growth_in(
 			judging,
 			{
@@ -1964,7 +1971,10 @@ KavaCostCheck :: [].{
 						Given(value) => {
 							for source in KavaBindings.sources(value) ?? [] {
 								if !source.lengthed {
-									holder = match KavaBindings.place_at(bindings, { at: source.at, name: source.name }) {
+									holder = match KavaBindings.place_at(
+										bindings,
+										{ at: source.at, name: source.name },
+									) {
 										Bound(reached) => KavaBindings.key_of(reached)
 										Free(free) => "free ${free}"
 									}
@@ -2053,7 +2063,13 @@ KavaCostCheck :: [].{
 	## What call, if any, the name at `at` is an argument of: none, a
 	## builtin the cost table prices (which keeps it), a declared function's
 	## by its name and the argument's place, or a call kava can't see into.
-	call_of_argument : KavaState.State, U64 -> [NotPassed, Builtin, Declared(Str, U64), Opaque]
+	call_of_argument : KavaState.State,
+	U64 -> [
+		NotPassed,
+		Builtin,
+		Declared(Str, U64),
+		Opaque,
+	]
 	call_of_argument = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		is_held = match kind(at.minus_saturated(1)) {
@@ -2760,7 +2776,10 @@ KavaCostCheck :: [].{
 						# A local whose own value comes back to it through a sum
 						# grows with each write: untraceable, as a compound write.
 						self_why = match KavaBindings.self_summed(bindings, variable) {
-							Ok(line) => "`${facts.name}` is written from its own value at line ${line.to_str()}"
+							Ok(line) => {
+								own = "is written from its own value"
+								"`${facts.name}` ${own} at line ${line.to_str()}"
+							}
 							Err(NotSelf) => ""
 						}
 						if self_why != "" {
