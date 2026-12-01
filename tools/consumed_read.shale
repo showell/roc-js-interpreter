@@ -50,8 +50,13 @@
 --             block: x still holds what f grows. Found in Lower.roc's
 --             `binary_lowered` (`operands(given, 2)`, then `given.texts`;
 --             entry 15). A callee two_line judges is left to it.
+--   param_var `var $v = p`, p a parameter, $v threaded through calls and
+--             handed on or grown, then p used on that line or after, or
+--             anywhere in a loop around the handing: p still holds what
+--             $v began as. Found in KavaTyping.roc's `object_type` (10ada86,
+--             entry 16).
 --
--- field_taken and given_read are judged by callgrind, never by shape:
+-- field_taken, given_read and param_var are judged by callgrind, never by shape:
 -- small programs of the same shape copy nothing (Roc inlines them), so a
 -- finding is fixed where the real code's count falls, and held otherwise.
 --
@@ -98,6 +103,8 @@ const PLANTS = {
   {name = "the handed-on shape in a record", text = "\tfor entry in items {\n\t\tmade = instruction_made(context, { entry, low: $low })?\n\t\tsize = $low.out.len()\n\t\t$low = { ..made, size }\n\t}\n"},
   {name = "wasm/roc/Lower.roc's spill before 97f5e73", text = "spill = |low| {\n\tvar $stack = low.stack_entries\n\tvar $out = low.out\n\tcount = low.stack_entries.len()\n\tfor back in 0..<count {\n\t\tdepth = count - 1 - back\n\t\tentry = item_at($stack, depth)\n\t\tmatch entry.held {\n\t\t\tOnStack => {\n\t\t\t\t$out = $out.append(LocalSet(depth_local(low, { depth, kind: entry.kind })))\n\t\t\t\t$stack = item_set(\n\t\t\t\t\t$stack,\n\t\t\t\t\t{ index: depth, replacement: { kind: entry.kind, held: InLocal } },\n\t\t\t\t)\n\t\t\t}\n\t\t\t_ => {}\n\t\t}\n\t}\n\t{ ..low, stack_entries: $stack, out: $out }\n}\n"},
   {name = "wasm/roc/Lower.roc's binary_lowered before entry 15", text = "operands : Low, U64 -> { low : Low, kinds : List(Kind) }\noperands = |low, count| {\n\tlow\n}\nbinary_lowered = |given, operator| {\n\tif both {\n\t\ttaken = operands(given, 2)\n\t\twrapped = [\n\t\t\tLocalSet(given.texts),\n\t\t\tI32WrapI64,\n\t\t]\n\t\treturn Ok(push(taken.low, { kind: Integer, instructions: wrapped }))\n\t}\n}\n"},
+  {name = "kava/roc/KavaTyping.roc's object_type before 10ada86", text = "object_type = |walk, { parts, want }| match want {\n\t_ => {\n\t\tvar $walk = walk\n\t\tfor part in parts {\n\t\t\tvalue = part.value\n\t\t\t(after, known) = KavaTyping.free_type($walk, value)\n\t\t\tat = KavaTyping.place_of(value, walk.here)\n\t\t\t$walk = KavaTyping.kept_typed(after, { known, at })\n\t\t}\n\t\t($walk, known)\n\t}\n}\n"},
+  {name = "kava/roc/KavaTyping.roc's object_type record arm before 10ada86", text = "object_type = |walk, { parts, want }| match want {\n\tWant(Record(fields)) => {\n\t\tvar $walk = walk\n\t\tfor part in parts {\n\t\t\t$walk = KavaTyping.held_to(\n\t\t\t\t$walk,\n\t\t\t\t{ code: part.value },\n\t\t\t)\n\t\t}\n\t\tfor (field_name, _) in fields {\n\t\t\t$walk = KavaTyping.with_refusal($walk, { at: walk.here, why })\n\t\t}\n\t\t($walk, Declared(Record(fields)))\n\t}\n}\n"},
 }
 
 -- The findings held, each with its reason: a finding is held when its
@@ -110,6 +117,11 @@ const HELD = {
   {path = "x86/roc/FrameValues.roc", shape = "field_taken", text = "$immediates = $immediates.insert(number, value)", why = "one copy of a frame's immediates a join; not measured"},
   {path = "kava/roc/KavaContracts.roc", shape = "field_taken", text = "$differences = $differences.insert(key, moved)", why = "one copy of the differences a shift; not measured"},
   {path = "kava/roc/KavaReader.roc", shape = "field_taken", text = "$typed = $typed.append({ index: parameter.index, shape })", why = "measured linear: kava/tests/compile/methods.kava counts 1.98, 2.00, 2.02 a doubling, and taking the list out first changed no count, so the build copies nothing here"},
+  {path = "js/roc/Parser.roc", shape = "param_var", text = "Name(text) if parser.class_names.contains(text) => {", why = "measured: js-x86 stop=parse of 100 classes and 100 functions (300 object patterns) counted 688,426,666 instructions under callgrind as is and 688,350,090 with this read and class_body's taken first, a constant a site, so no list is copied"},
+  {path = "js/roc/Parser.roc", shape = "param_var", text = "$at = { ..definition.parser, receiver: parser.receiver }", why = "measured with object_pattern's read: 688,426,666 instructions as is, 688,350,090 with the receiver read first, a constant a class, so no list is copied"},
+  {path = "kava/roc/KavaContracts.roc", shape = "param_var", text = "typed = known.context.typed.get(name) ?? KavaContracts.whole64", why = "measured: a contracted function of n counting loops (n = 10 to 80) counted 499,134,535 at 80 as is and 499,090,055 with the types read first, 556 a loop at every size: linear, no growing copy"},
+  {path = "kava/roc/KavaReader.roc", shape = "param_var", text = "reader,", why = "a class `invariant` is refused (not enforced yet), so the clause that grows the reader runs at most once a program; classes.kava at 160 classes counted 1,375,643,327 as is and 1,379,696,621 with the reader read first"},
+  {path = "x86/roc/RuntimePosts.roc", shape = "param_var", text = "Err(Apart(_)) => return passed", why = "the fallback answer is the set given, by design; seed_of runs over the runtime's two seed programs alone, at most most_tries rounds, whatever the program; not measured"},
 }
 
 -- The modules whose functions give no state to grow (inner_walk).
@@ -472,6 +484,135 @@ function given_read(path, ls, i, own, cache, out)
   return nil
 end
 
+-- The names the lambdas around line i bind (`|walk, { parts, want }|`),
+-- nearest first, up to the function's own: each line above i indented less
+-- than the lines after it, until a signature or the top level.
+function params_around(ls, i)
+  local names = {}
+  local depth = indent_of(ls[i])
+  for j = i - 1, 1, -1 do
+    local t = ls[j]
+    if trim(t) ~= "" and indent_of(t) < depth then
+      depth = indent_of(t)
+      if re_find(t, "^[ \t]*[a-z][a-z0-9_]* :") ~= nil then return names end
+      local h = re_find(t, "\\|([^|]*)\\|")
+      if h ~= nil then
+        for m in re_find_all(" " .. h.groups[1] .. " ", "[^A-Za-z0-9_.]([a-z][a-z0-9_]*)[^A-Za-z0-9_:]") do
+          if not has_item(names, m.groups[1]) then push(names, m.groups[1]) end
+        end
+      end
+      if depth == 0 then return names end
+    end
+  end
+  return names
+end
+
+-- A line with its string literals emptied, so a word in a message is no use.
+function unquoted(t)
+  return re_replace(t, "\"[^\"]*\"", "\"\"")
+end
+
+-- Whether line `t` hands the var v on: an argument of a call (`f($v, ...)`,
+-- or `$v,` on a line of its own inside one), a record's base inside a
+-- call's parentheses (`f({ ..$v, at })`), or a method called on it
+-- (`$v.append(`, a growth).
+function hands(t, v)
+  local n = name_re(v)
+  if re_find(t, "[(,] *" .. n .. " *[,)]") ~= nil then return true end
+  local spread = re_find(t, "\\.\\." .. n .. "[ ,}]")
+  if spread ~= nil then
+    local depth = 0
+    for k = 1, spread.at do
+      local c = sub(t, k, k)
+      if c == "(" then depth = depth + 1 end
+      if c == ")" then depth = depth - 1 end
+    end
+    if depth > 0 then return true end
+  end
+  if re_find(t, "^[ \t]*" .. n .. ",?$") ~= nil then return true end
+  return re_find(t, n .. "\\.[a-z][a-z0-9_]*\\(") ~= nil
+end
+
+-- param_var at line i: `var $v = p`, p a parameter of a lambda around it,
+-- then $v handed to a call or grown, then p used (a read `p.`, p handed on
+-- or spread) on that line or after it in the var's block, or anywhere in a
+-- loop around the handing: p still holds the value $v began as, so the
+-- first growth of what $v was handed copies it whole. Found in
+-- KavaTyping.roc's `object_type` and `untyped_reached` (10ada86,
+-- QUADRATIC.md entry 16), which read `walk.here` after `$walk` went on.
+-- Judged by callgrind, as field_taken is.
+function param_var(path, ls, i, out)
+  local m = re_find(ls[i], "^([ \t]*)var (\\$[a-z][a-z0-9_]*) = ([a-z][a-z0-9_]*)$")
+  if m == nil then return nil end
+  local depth = #m.groups[1]
+  local v = m.groups[2]
+  local p = m.groups[3]
+  if not has_item(params_around(ls, i), p) then return nil end
+  local last = block_end(ls, i, depth, p)
+  -- The var must be threaded: given back a call's answer or a record's
+  -- update somewhere in its block (`$v = f($v, ...)`, `$v = { ..cut }`). A
+  -- var only stepped (`$at = $at - 1`) or moved along names (`$at = next`)
+  -- holds a number or a key, which nothing grows.
+  local threaded = false
+  for j = i + 1, last do
+    local back = re_find(ls[j], "^[ \t]*" .. name_re(v) .. " = (.*)$")
+    if back ~= nil and re_find(back.groups[1], "[({]") ~= nil then threaded = true end
+  end
+  if not threaded then return nil end
+  local h = 0
+  for j = i + 1, last do
+    if h == 0 and hands(unquoted(ls[j]), v) then h = j end
+  end
+  if h == 0 then return nil end
+  -- The live region: from the handing, or from the outermost loop around
+  -- it that starts after the var. A `for`'s own line is left out, since
+  -- what it walks is read once, before the first handing; a `while`'s
+  -- condition is read every round.
+  local from = h
+  local hi = indent_of(ls[h])
+  local level = hi
+  for j = h - 1, i + 1, -1 do
+    local t = ls[j]
+    local loop = re_find(t, "^[ \t]*(for|while) ")
+    if loop ~= nil and indent_of(t) < hi then
+      local inside = true
+      for k = j + 1, h do
+        -- A condition's closing `) {` is the loop's own line.
+        local closes = re_find(ls[k], "^[ \t]*\\) *\\{$") ~= nil
+        if trim(ls[k]) ~= "" and not closes and indent_of(ls[k]) <= indent_of(t) then inside = false end
+      end
+      if inside then
+        from = j
+        level = indent_of(t)
+        if loop.groups[1] == "for" then from = j + 1 end
+      end
+    end
+  end
+  -- A read in another arm of a `match` or `if` around the handing (or the
+  -- loop around it) never runs after it: an arm's start (`=>`, `else`) at
+  -- or above that level begins a sibling, and a line less indented that
+  -- starts none ends it.
+  local sibling = false
+  for j = from, last do
+    local t = unquoted(ls[j])
+    if j > h and trim(t) ~= "" then
+      local arm = find(t, "=>") ~= nil or re_find(t, "^[ \t]*(?:\\} *)?else") ~= nil
+      if indent_of(t) <= level and arm then
+        sibling = true
+        level = indent_of(t)
+      elseif indent_of(t) < level then
+        sibling = false
+        level = indent_of(t)
+      end
+    end
+    if not sibling and uses(t, p) then
+      push(out, path .. ":" .. j .. ": param_var: `" .. trim(ls[j]) .. "` uses " .. p .. ", the parameter " .. v .. " began as at line " .. i .. ", after line " .. h .. " handed " .. v .. " on")
+      return nil
+    end
+  end
+  return nil
+end
+
 function findings_of(path, text, cache)
   local out = {}
   local ls = lines(text)
@@ -479,6 +620,7 @@ function findings_of(path, text, cache)
   for i = 1, #ls do
     local l = ls[i]
     field_taken(path, ls, i, out)
+    param_var(path, ls, i, out)
     given_read(path, ls, i, own, cache, out)
     -- one_line: from the `{ ..f(x` to the record's close.
     local a = re_find(l, "\\{ *\\.\\.([A-Za-z_][A-Za-z0-9_.]*)\\( *(" .. NAME .. ") *[,)]")
