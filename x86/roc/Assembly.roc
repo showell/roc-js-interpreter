@@ -145,12 +145,14 @@ Assembly :: [].{
 		Instruction(Ret),
 		JmpTo("top"),
 	]).map_ok(X86.hex_text) == Ok("c3 e9 fa ff ff ff")
+
 	## A conditional jump forward over one instruction to its label.
 	expect Assembly.assemble([
 		JccTo({ condition: E, label: "out" }),
 		Instruction(Ret),
 		Mark("out"),
 	]).map_ok(X86.hex_text) == Ok("0f 84 01 00 00 00 c3")
+
 	## A call forward to a label marked after the caller's `ret`.
 	expect Assembly.assemble([
 		CallTo("f"),
@@ -158,6 +160,7 @@ Assembly :: [].{
 		Mark("f"),
 		Instruction(Ret),
 	]).map_ok(X86.hex_text) == Ok("e8 01 00 00 00 c3 c3")
+
 	## An address loaded relative to the next instruction, of the data right
 	## after it.
 	expect Assembly.assemble([
@@ -165,11 +168,13 @@ Assembly :: [].{
 		Mark("m"),
 		Data([0x41]),
 	]).map_ok(X86.hex_text) == Ok("48 8d 35 00 00 00 00 41")
+
 	## A jump to its own label goes five bytes back.
 	expect Assembly.assemble([
 		Mark("here"),
 		JmpTo("here"),
 	]).map_ok(X86.hex_text) == Ok("e9 fb ff ff ff")
+
 	## Two distances, eight bytes each, to a label behind them and one ahead.
 	expect Assembly.assemble([
 		Mark("m"),
@@ -178,8 +183,10 @@ Assembly :: [].{
 		Distance("n"),
 		Mark("n"),
 	]).map_ok(X86.hex_text) == Ok("c3 ff ff ff ff ff ff ff ff 08 00 00 00 00 00 00 00")
+
 	## A jump to a label no statement marks is refused.
 	expect Assembly.assemble([JmpTo("nowhere")]) == Err(UnknownLabel("nowhere"))
+
 	## A label marked twice is refused.
 	expect Assembly.assemble([
 		Mark("a"),
