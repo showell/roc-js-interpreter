@@ -100,7 +100,7 @@ KavaCostCheck :: [].{
 	## An array outside a function that a size in its body reaches: its name,
 	## whether the size is its length (`const m = ys.length`), and the line of
 	## the local's declaration that reaches it (0 for the name itself).
-	Held : {
+	SizeSource : {
 		name : Str,
 		lengthed : Bool,
 		line : U64,
@@ -1568,7 +1568,7 @@ KavaCostCheck :: [].{
 			return Err(Named)
 		}
 		claimed_words = KavaCostCheck.words_of(sized)
-		reached = KavaCostCheck.outside_of(reader, { name: root, span: found.span })
+		reached = KavaCostCheck.reached_arrays(reader, { name: root, span: found.span })
 		match reached.find_first(|held| !claimed_words.contains(held.name)) {
 			Err(_) => Err(Named)
 			Ok(held) => {
@@ -1629,50 +1629,83 @@ KavaCostCheck :: [].{
 		claimed_words = KavaCostCheck.words_of(found.sized)
 		callee_words = KavaCostCheck.words_of(callee_sized)
 		var $at = 0
-		while $at < parameters.len() {
-			parameter = parameters.get($at) ?? ""
-			argument = arguments.get($at) ?? { first: 0, past: 0 }
+		for parameter in parameters {
+			argument = arguments.get($at)
 			$at = $at + 1
 			is_sized = parameter != "" and callee_words.contains(parameter)
-			match KavaCostCheck.value_source(reader, KavaCostCheck.bare(reader, argument)) {
-				Ok(source) if is_sized => {
-					reached = KavaCostCheck.outside_of(
-						reader,
-						{ name: source.name, span: found.span },
-					)
-					match reached.find_first(|held| !claimed_words.contains(held.name)) {
-						Ok(held) => {
-							is_length = callee_sized.contains("${parameter}.length")
-							lengthed = held.lengthed or source.lengthed or is_length
-							term = KavaCostCheck.size_term(held.name, lengthed)
-							call = KavaState.one_line(
+			match argument {
+				Ok(piece) if is_sized => {
+					match KavaCostCheck.value_source(reader, KavaCostCheck.bare(reader, piece)) {
+						Ok(source) => {
+							reached = KavaCostCheck.reached_arrays(
 								reader,
-								{ first: found.point.index, past: closed },
+								{ name: source.name, span: found.span },
 							)
-							line = KavaState.token_at(reader, found.point.index).line.to_str()
-							held_line = held.line.to_str()
-							through = if held.name == source.name {
-								""
-							} else {
-								" (`${source.name}` holds `${held.name}`, line ${held_line})"
+							match reached.find_first(|held| !claimed_words.contains(held.name)) {
+								Ok(held) => {
+									return Ok(
+										KavaCostCheck.callee_text(
+											judging,
+											{
+												found: found,
+												parameter: parameter,
+												source: source,
+												held: held,
+												callee_sized: callee_sized,
+											},
+										),
+									)
+								}
+								Err(_) => {}
 							}
-							theirs = KavaCostCheck.size_term(parameter, is_length)
-							class = found.costed.claim.class
-							claimed = KavaCostCheck.claimed_degree(class) ?? found.point.degree
-							word = KavaCostCheck.degree_word(claimed)
-							called = "`${call}` at line ${line} walks `${term}`"
-							walks = "${called}, its claim's `${theirs}` at this call${through}"
-							unbounded = "${walks}, which the claim's size `${found.sized}` doesn't name"
-							fix = "claim `cost ${word}(${found.sized} + ${term})`"
-							return Ok("${unbounded}, so nothing bounds it by n: ${fix}")
 						}
-						Err(_) => {}
+						Err(Fresh) => {}
 					}
 				}
 				_ => {}
 			}
 		}
 		Err(Named)
+	}
+
+	## The fault `callee_unnamed` finds: the call, the size it walks at this
+	## call, the local that reaches it if any, and the sum to claim.
+	callee_text : KavaCostCheck.Judging,
+	{
+		found : {
+			point : KavaCostCheck.Point,
+			callee : Str,
+			sized : Str,
+			costed : KavaState.Costed,
+			span : KavaCostCheck.Span,
+		},
+		parameter : Str,
+		source : { name : Str, lengthed : Bool },
+		held : KavaCostCheck.SizeSource,
+		callee_sized : Str,
+	} -> Str
+	callee_text = |judging, { found, parameter, source, held, callee_sized }| {
+		reader = judging.reader
+		is_length = callee_sized.contains("${parameter}.length")
+		lengthed = held.lengthed or source.lengthed or is_length
+		term = KavaCostCheck.size_term(held.name, lengthed)
+		closed = KavaState.past_closing(reader, found.point.index + 1)
+		call = KavaState.one_line(reader, { first: found.point.index, past: closed })
+		line = KavaState.token_at(reader, found.point.index).line.to_str()
+		held_line = held.line.to_str()
+		through = if held.name == source.name {
+			""
+		} else {
+			" (`${source.name}` holds `${held.name}`, line ${held_line})"
+		}
+		theirs = KavaCostCheck.size_term(parameter, is_length)
+		claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? found.point.degree
+		word = KavaCostCheck.degree_word(claimed)
+		called = "`${call}` at line ${line} walks `${term}`"
+		walks = "${called}, its claim's `${theirs}` at this call${through}"
+		unnamed = "which the claim's size `${found.sized}` doesn't name"
+		fix = "claim `cost ${word}(${found.sized} + ${term})`"
+		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
 	}
 
 	## A claim's size, or none for `constant`.
@@ -1701,12 +1734,12 @@ KavaCostCheck :: [].{
 	## `value_source`, so `const zs = ys` reaches `ys`. A value of any other
 	## shape is fresh, built in the body, and reaches nothing outside it: its
 	## size is taken as at most n, which the runner measures.
-	outside_of : KavaState.State,
+	reached_arrays : KavaState.State,
 	{
 		name : Str,
 		span : KavaCostCheck.Span,
-	} -> List(KavaCostCheck.Held)
-	outside_of = |reader, { name, span }| {
+	} -> List(KavaCostCheck.SizeSource)
+	reached_arrays = |reader, { name, span }| {
 		var $waiting = [
 			{
 				name: name,
@@ -1717,7 +1750,7 @@ KavaCostCheck :: [].{
 		var $seen = Set.empty()
 		var $outside = []
 		while !$waiting.is_empty() {
-			next = $waiting.last() ?? crash "KavaCostCheck.outside_of: one waiting"
+			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
 			if !$seen.contains(next.name) {
 				$seen = $seen.insert(next.name)
