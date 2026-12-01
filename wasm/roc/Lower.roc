@@ -1457,9 +1457,13 @@ signatures_of = |program, { shared, code_types }| {
 	)
 	var $signatures = first
 	var $hints = []
-	# The pass before's signatures, hints and each code's states, which a code
-	# keeps while every signature it read is unchanged (`callees_read`).
-	var $before = {
+	# The last pass's signatures, hints and each code's states. Of what a pass
+	# changes, a code's walk reads its own parameters (`states_of`'s frame,
+	# `integer_slots`), the class constructors' (`instances`), the hints
+	# (`array_made`) and the signatures of the codes it calls
+	# (`called_codes`); with all of those the last pass's, every read is the
+	# same, and so every step and the states, which it keeps.
+	var $last = {
 		signatures: first,
 		hints: [],
 		states: List.repeat(Unwalked, program.codes.len()),
@@ -1467,12 +1471,12 @@ signatures_of = |program, { shared, code_types }| {
 	for _ in 0..<(2 * program.codes.len() + 4) {
 		constructors_kept = shared.classes.all(
 			|class| {
-				was = item_at($before.signatures, class.construct).parameters
+				was = item_at($last.signatures, class.construct).parameters
 				was == item_at($signatures, class.construct).parameters
 			},
 		)
-		unchanged = constructors_kept and $before.hints == $hints
-		before = $before.signatures
+		unchanged = constructors_kept and $last.hints == $hints
+		last_signatures = $last.signatures
 		var $found = first.map(
 			|each| { parameters: each.parameters.map(|_| Unseen), result: Unseen },
 		)
@@ -1490,11 +1494,23 @@ signatures_of = |program, { shared, code_types }| {
 			)
 			match made {
 				Ok({ context, parameters }) => {
-					own = item_at(before, index).parameters == context.signature.parameters
-					reusable = unchanged and own
-					walked = match item_at($before.states, index) {
-						Walked(earlier) if reusable and callees_kept(context, { earlier, before }) =>
-							Ok(earlier)
+					had = item_at(last_signatures, index).parameters
+					own = had == context.signature.parameters
+					walked = match item_at($last.states, index) {
+						Walked(earlier) if unchanged and own => {
+							callees = called_codes(context.code, earlier)
+							same = callees.all(
+								|callee| {
+									was = item_at(last_signatures, callee)
+									was == item_at(context.signatures, callee)
+								},
+							)
+							if same {
+								Ok(earlier)
+							} else {
+								states_of(context, parameters)
+							}
+						}
 						_ => states_of(context, parameters)
 					}
 					$walks = match walked {
@@ -1536,25 +1552,16 @@ signatures_of = |program, { shared, code_types }| {
 		if next == $signatures and $found_hints == $hints {
 			return Ok({ signatures: $signatures, hints: $hints })
 		}
-		$before = { signatures: $signatures, hints: $hints, states: $walks }
+		$last = {
+			signatures: $signatures,
+			hints: $hints,
+			states: $walks,
+		}
 		$signatures = next
 		$hints = $found_hints
 	}
 	Ok({ signatures: $signatures, hints: $hints })
 }
-
-## Whether every signature a code's walk read in the pass before (`earlier`,
-## its states then, with `before`, the signatures then) is the same now. Of
-## what a pass of `signatures_of` changes, a walk reads its own parameters
-## (`states_of`'s frame, `integer_slots`), the class constructors'
-## (`instances`), the hints (`array_made`) and the signatures of the codes it
-## calls (`callees_read`); `signatures_of` holds the first three, so with
-## these the same every read is, and so every step and the states.
-callees_kept : Context, { earlier : States, before : List(Signature) } -> Bool
-callees_kept = |context, { earlier, before }|
-	callees_read(context.code, earlier).all(
-		|callee| item_at(before, callee) == item_at(context.signatures, callee),
-	)
 
 ## The codes whose signatures a walk that found `states` read: a lowering
 ## reads another code's signature only at a `Call` of a `Function` and a
@@ -1562,8 +1569,8 @@ callees_kept = |context, { earlier, before }|
 ## `instruction_lowered`'s `Call`), that kind under the arguments, and a
 ## place's kinds are the same at every visit (`merged_state` keeps them), so
 ## its state's are those the lowering met there.
-callees_read : Bytecode.Code, States -> List(U64)
-callees_read = |code, states| {
+called_codes : Bytecode.Code, States -> List(U64)
+called_codes = |code, states| {
 	var $callees = []
 	var $at = 0
 	while $at < states.len() {
@@ -1621,8 +1628,11 @@ found_signatures : Context,
 } -> Try(List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }), Str)
 found_signatures = |context, { index, states, earlier_finds }| {
 	var $found = earlier_finds
-	for at in 0..<states.len() {
-		match (item_at(states, at), item_at(context.code.ops, at)) {
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		match (item_at(states, $at), item_at(context.code.ops, $at)) {
 			(Seen(state), Call({ count, .. })) => {
 				size = state.kinds.len()
 				match state.kinds.get(size - 1 - count) {
@@ -1686,6 +1696,7 @@ found_signatures = |context, { index, states, earlier_finds }| {
 				}
 			_ => {}
 		}
+		$at = $at + 1
 	}
 	Ok($found)
 }
