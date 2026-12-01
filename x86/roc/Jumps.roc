@@ -265,8 +265,8 @@ threads_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
 threads_to = |statements, expected|
 	Assembly.assemble(Jumps.thread_jumps(statements)) == Assembly.assemble(expected)
 
-# A test's slow way that is a jump elsewhere: the test jumps there, and the
-# fast way's jump over the slow way goes.
+## A test's slow way that is a jump elsewhere: the test jumps there, and the
+## fast way's jump over the slow way goes.
 expect {
 	threads_to(
 		[
@@ -291,7 +291,7 @@ expect {
 	)
 }
 
-# A cycle of jumps ends, and code another way reaches stays.
+## A cycle of jumps ends, and code another way reaches stays.
 expect {
 	body = [
 		Assembly.Statement.Mark("one"),

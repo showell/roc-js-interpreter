@@ -549,6 +549,7 @@ closed = {
 	counts and labels_kept and settles(first_jumps) and settles(second_jumps)
 }
 
+## The runtime's posts keep their rules (`closed`).
 expect closed
 
 ## Whether a round of Jumps left statements as they were: the same count

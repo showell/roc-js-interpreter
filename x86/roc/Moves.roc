@@ -818,7 +818,7 @@ trims_to = |statements, expected|
 slot : I32 -> X86.Mem
 slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
 
-# A load through rax into r9, rax written again after: one load into r9.
+## A load through rax into r9, rax written again after: one load into r9.
 expect {
 	trims_to(
 		[
@@ -839,8 +839,8 @@ expect {
 	)
 }
 
-# A copy back of a register that holds the value already goes, and a move
-# overwritten before it is read goes.
+## A copy back of a register that holds the value already goes, and a move
+## overwritten before it is read goes.
 expect {
 	trims_to(
 		[
@@ -860,9 +860,9 @@ expect {
 	)
 }
 
-# A second `cvttsd2si` of the same value into the same register goes, past
-# a conditional jump, which writes no register; with that register written
-# between, it stays.
+## A second `cvttsd2si` of the same value into the same register goes, past
+## a conditional jump, which writes no register; with that register written
+## between, it stays.
 expect {
 	head = [
 		Assembly.Statement.Instruction(MovqToXmm({ to: Xmm0, from: R9 })),
@@ -889,9 +889,9 @@ expect {
 	trims_to(head.append(again).concat(tail), head.concat(tail)) and trims_to(spoiled, spoiled)
 }
 
-# A jump reads what its label reads: `rax`, read at the loop's top, stays
-# though the way that falls through writes it again, and `rcx`, read on
-# neither way, goes.
+## A jump reads what its label reads: `rax`, read at the loop's top, stays
+## though the way that falls through writes it again, and `rcx`, read on
+## neither way, goes.
 expect {
 	trims_to(
 		[
@@ -914,7 +914,7 @@ expect {
 	)
 }
 
-# A call and a `ret` read every register: nothing before them goes.
+## A call and a `ret` read every register: nothing before them goes.
 expect {
 	body = [
 		Assembly.Statement.Instruction(MovRegImm({ to: Rcx, value: 1 })),
@@ -927,7 +927,7 @@ expect {
 	trims_to(body, body)
 }
 
-# A load from anywhere but the frame stays, though nothing reads it.
+## A load from anywhere but the frame stays, though nothing reads it.
 expect {
 	body = [
 		Assembly.Statement.Instruction(
