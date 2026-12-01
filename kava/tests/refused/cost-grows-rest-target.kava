@@ -1,0 +1,17 @@
+// refused: cost: the loop at line 6 walks `xs`, which its body writes in a destructuring at line 10, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 6, column 3)
+function f(xs) cost linear(xs.length) {
+  const n0 = xs.length;
+  const big = [];
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) {
+    s += 1;
+    big.push(0);
+    big.push(0);
+    if (i + 1 === xs.length && big.length < n0 * n0) [...xs] = big;
+  }
+  return s;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
