@@ -248,8 +248,14 @@ Placement : [Unplaced, Placed(List({ site : U64, first : U64 }))]
 Hint : { site : Str, mark : Str }
 
 ## Every code's signature and the hints of the empty array literals, as
-## `signatures_of` gathers them.
-Gathered : { signatures : List(Signature), hints : List(Hint) }
+## `signatures_of` gathers them, and each code's walk in the pass that found
+## them settled, over these signatures and hints (`Unwalked` for a code
+## refused there, and for every code when the passes' bound ends them).
+Gathered : {
+	signatures : List(Signature),
+	hints : List(Hint),
+	walks : List([Unwalked, Walked(StatesWalk)]),
+}
 
 ## What a code's pass knows at a place: the kinds on the stack, bottom
 ## first, which slots are certainly assigned, and what each holds.
@@ -364,6 +370,10 @@ Refusal : { at : U64, why : Str }
 
 ## Each place's state, `Unseen` where no path reaches.
 States : List([Unseen, Seen(State)])
+
+## A code's walk (`walked_states`): its states, and whether it passed by no
+## refusal.
+StatesWalk : { states : States, clean : Bool }
 
 ## The two imports, WASI's `fd_write` (function 0) and `proc_exit`
 ## (function 1, a trap's exit).
@@ -543,6 +553,14 @@ program_module = |facts, given| {
 		slot_uses: uses,
 	}
 	signatures = integer_signatures(program, { gathered: resolved, code_types, shared })
+	# The gathering's walks, for the last lowering to take where they are its
+	# own (`settled_states`).
+	settled = {
+		signatures: gathered.signatures,
+		walks: gathered.walks,
+		constants_kept: top_constants == shared.top_constants
+			and !top_constants.any(|each| is_pending_kind(each.kind)),
+	}
 	constant_globals = shared.top_constants.keep_oks(
 		|each|
 			match each.read_as {
@@ -590,7 +608,7 @@ program_module = |facts, given| {
 			if Kinds.is_unreached(facts, index) and !exported.any(|each| each.code == index) {
 				{ type_index, locals: [], instructions: [Unreachable] }
 			} else {
-				code_lowered(program, { index, shared, signatures, type_index })?
+				code_lowered(program, { index, shared, signatures, type_index, settled })?
 			}
 		$functions = $functions.append(function)
 	}
@@ -1506,7 +1524,7 @@ signatures_of = |program, { shared, code_types }| {
 					own = had == context.signature.parameters
 					walked = match item_at($last.states, index) {
 						Walked(earlier) if unchanged and own => {
-							callees = called_codes(context.code, earlier)
+							callees = called_codes(context.code, earlier.states)
 							same = callees.all(
 								|callee| {
 									was = item_at(last_signatures, callee)
@@ -1516,17 +1534,17 @@ signatures_of = |program, { shared, code_types }| {
 							if same {
 								Ok(earlier)
 							} else {
-								states_of(context, parameters)
+								walked_states(context, parameters)
 							}
 						}
-						_ => states_of(context, parameters)
+						_ => walked_states(context, parameters)
 					}
 					$walks = match walked {
-						Ok(states) => $walks.append(Walked(states))
+						Ok(walk) => $walks.append(Walked(walk))
 						Err(_) => $walks.append(Unwalked)
 					}
 					match walked {
-						Ok(states) => {
+						Ok({ states, .. }) => {
 							$found = found_signatures(
 								context,
 								{ index, states, earlier_finds: $found },
@@ -1558,7 +1576,11 @@ signatures_of = |program, { shared, code_types }| {
 		)
 		next = typed_over(found, code_types)
 		if next == $signatures and $found_hints == $hints {
-			return Ok({ signatures: $signatures, hints: $hints })
+			return Ok({
+				signatures: $signatures,
+				hints: $hints,
+				walks: $walks,
+			})
 		}
 		$last = {
 			signatures: $signatures,
@@ -1568,7 +1590,11 @@ signatures_of = |program, { shared, code_types }| {
 		$signatures = next
 		$hints = $found_hints
 	}
-	Ok({ signatures: $signatures, hints: $hints })
+	Ok({
+		signatures: $signatures,
+		hints: $hints,
+		walks: List.repeat(Unwalked, program.codes.len()),
+	})
 }
 
 ## The codes whose signatures a walk that found `states` read: a lowering
@@ -1719,14 +1745,15 @@ code_lowered : Bytecode.Program,
 	shared : Shared,
 	signatures : List(Signature),
 	type_index : U64,
+	settled : Settled,
 } -> Try(Wasm.Function, Str)
-code_lowered = |program, { index, shared, signatures, type_index }| {
+code_lowered = |program, { index, shared, signatures, type_index, settled }| {
 	{ context, parameters } = context_of(program, { index, shared, signatures, gathering: False })?
 	candidates = shared.replaceable_sites.get(index) ?? []
 	accepted = candidates.keep_if(
 		|site| replaceable_alone({ ..context, scalar_sites: [site] }, parameters),
 	)
-	plain = { context, parameters, shared, type_index }
+	plain = { context, parameters, shared, type_index, settled }
 	if accepted.is_empty() {
 		return function_lowered(plain)
 	}
@@ -1782,19 +1809,127 @@ replaced_shape = |states, site| {
 	$shape
 }
 
+## What the gathering's walks settled, for the last lowering: the
+## signatures they read (`signatures_of`'s), each code's walk in the pass
+## that settled them, and whether the top-level constants are those the
+## walks read, with no pending mark.
+Settled : {
+	signatures : List(Signature),
+	walks : List([Unwalked, Walked(StatesWalk)]),
+	constants_kept : Bool,
+}
+
+## The states of a code's last lowering, as `states_of` finds them: its
+## walk in the pass that settled the signatures where that walk is the same
+## computation (`reads_kept`), and a walk of its own otherwise.
+settled_states : Context, { parameters : U64, settled : Settled } -> Try(States, Refusal)
+settled_states = |context, { parameters, settled }|
+	match settled.walks.get(context.index) {
+		Ok(Walked(walk)) if walk.clean and reads_kept(context, { walk, settled }) => Ok(walk.states)
+		_ => states_of(context, parameters)
+	}
+
+## Whether the last lowering's walk of a code would take every step its
+## gathering walk took (`walk`, which passed by no refusal), and so find
+## its states. The two contexts differ in the signatures (resolved and made
+## `Integer`s, `integer_signatures`), the hints, the top-level constants'
+## kinds and `gathering`; each read of those is the same here:
+## - its own parameters, rested (`resting_kind`): a walk reads them as the
+##   first state's holds (`holds_of`, a number's for an `Integer` too) and
+##   as `integer_slots`, which makes a read, a write, a `++` or a `+=` of
+##   the slot (`plain_read`, `variable_written`, `update_slot`, `slot_sum`)
+##   answer an `Integer` where it answered a number, with the same holds and
+##   no refusal either way; a state's kinds are rested, and each place a run
+##   of its own, so no other instruction meets that `Integer`;
+## - the class constructors' parameters, rested (`instances` takes an
+##   `Integer` as a number);
+## - the results of the codes it calls (`called_codes`); a call reads their
+##   parameters only to make its arguments `Integer`s or numbers, which
+##   it then takes off, and in the check below;
+## - the top-level constants, the same (`constants_kept`);
+## - no pending mark anywhere: none in what it reads and no empty array
+##   literal (the one maker of one, `array_made`), so `hint_marks`, the
+##   hints (`item_kind`) and the pending exceptions of `array_made` and
+##   `item_fits` are never read;
+## - the checks a gathering walk skips (`gathering`): a `return`'s result
+##   and a call's arguments against the signature, each reading the kinds
+##   at its place alone, which a walk without a clash sets once, so each is
+##   tried once, at its state.
+## The bound and the rest of the context are the same in both.
+reads_kept : Context, { walk : StatesWalk, settled : Settled } -> Bool
+reads_kept = |context, { walk, settled }| {
+	plain = context.scalar_sites.is_empty() and context.unchecked.is_empty()
+	if !plain or !settled.constants_kept {
+		return False
+	}
+	rested = |kinds| kinds.map(resting_kind)
+	clear = |kinds| !kinds.any(is_pending_kind)
+	gathered_own = item_at(settled.signatures, context.index).parameters
+	own_kept = rested(gathered_own) == rested(context.signature.parameters) and clear(gathered_own)
+	constructors_kept = context.classes.all(
+		|class| {
+			was = item_at(settled.signatures, class.construct).parameters
+			clear(was) and rested(was) == rested(
+				item_at(context.signatures, class.construct).parameters,
+			)
+		},
+	)
+	results_kept = called_codes(context.code, walk.states).all(
+		|callee| {
+			was = item_at(settled.signatures, callee).result
+			!is_pending_kind(was) and was == item_at(context.signatures, callee).result
+		},
+	)
+	empty_literal = context.code.ops.any(
+		|instruction|
+			match instruction {
+				MakeArray(0) => True
+				_ => False
+			},
+	)
+	if !own_kept or !constructors_kept or !results_kept or empty_literal {
+		return False
+	}
+	# Each `return` and call passes the last lowering's checks at its place's
+	# state.
+	states = walk.states
+	var $at = 0
+	while $at < states.len() {
+		checked = match (item_at(states, $at), item_at(context.code.ops, $at)) {
+			(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
+				successors(context, { at: $at, state }).is_ok()
+			_ => True
+		}
+		if !checked {
+			return False
+		}
+		$at = $at + 1
+	}
+	True
+}
+
+## Whether a kind names an array or an object of a pending mark
+## (Arrays.is_pending).
+is_pending_kind : Kind -> Bool
+is_pending_kind = |kind| match kind {
+	Array(mark) | Object(mark) => Arrays.is_pending(mark)
+	_ => False
+}
+
 ## The function of one code, as its context says to lower it.
 function_lowered : {
 	context : Context,
 	parameters : U64,
 	shared : Shared,
 	type_index : U64,
+	settled : Settled,
 } -> Try(Wasm.Function, Str)
-function_lowered = |{ context, parameters, shared, type_index }| {
+function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	code = context.code
 	index = context.index
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
 	refused = |{ at, why }| "refused: ${why} (${placed(at)})"
-	states = states_of(context, parameters).map_err(refused)?
+	states = settled_states(context, { parameters, settled }).map_err(refused)?
 	items = match Structure.structured_items(code.ops) {
 		Ok(structured) => structured
 		Err(fault) => {
@@ -2075,7 +2210,13 @@ slot_holds = |states, frame| {
 ## The state at each place of the code, or the first refusal: a worklist
 ## over the places until no state changes.
 states_of : Context, U64 -> Try(States, Refusal)
-states_of = |context, parameters| {
+states_of = |context, parameters| walked_states(context, parameters).map_ok(|walk| walk.states)
+
+## `states_of`'s walk, and whether it passed by no refusal: while the
+## signatures are gathered a refused instruction or a clash ends its way
+## and the walk goes on (`clean` false); otherwise either ends the walk.
+walked_states : Context, U64 -> Try(StatesWalk, Refusal)
+walked_states = |context, parameters| {
 	size = context.code.ops.len()
 	frame = context.code.frame_size
 	var $assigned = List.repeat(False, frame)
@@ -2096,8 +2237,9 @@ states_of = |context, parameters| {
 	}
 	var $states = List.repeat(Unseen, size)
 	if size == 0 {
-		return Ok($states)
+		return Ok({ states: $states, clean: True })
 	}
+	var $clean = True
 	first = Seen({ kinds: [], assigned: $assigned, holds: $holds })
 	$states = item_set($states, { index: 0, replacement: first })
 	var $work = [0]
@@ -2111,7 +2253,7 @@ states_of = |context, parameters| {
 	while $passes < bound {
 		$passes = $passes + 1
 		match $work.last() {
-			Err(_) => return Ok($states)
+			Err(_) => return Ok({ states: $states, clean: $clean })
 			Ok(at) => {
 				$work = $work.drop_last(1)
 				state = state_at($states, at)
@@ -2120,7 +2262,10 @@ states_of = |context, parameters| {
 				# next pass corrects never hides the calls past it.
 				nexts = match successors(context, { at, state }) {
 					Ok(found) => found
-					Err(_) if context.gathering => []
+					Err(_) if context.gathering => {
+						$clean = False
+						[]
+					}
 					Err(why) => return Err({ at, why })
 				}
 				for next in nexts {
@@ -2134,14 +2279,16 @@ states_of = |context, parameters| {
 							$states = item_set($states, { index: next.to, replacement: Seen(made) })
 							$work = $work.append(next.to)
 						}
-						Clash(_) if context.gathering => {}
+						Clash(_) if context.gathering => {
+							$clean = False
+						}
 						Clash(why) => return Err({ at: next.to, why })
 					}
 				}
 			}
 		}
 	}
-	Ok($states)
+	Ok({ states: $states, clean: $clean })
 }
 
 ## A state arriving at a place merged with what the place had: the slots
