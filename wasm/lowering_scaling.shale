@@ -25,13 +25,15 @@
 -- a folder of its own under gen/wasm/<checkout>/lowering/, removed when
 -- the run passes and kept when it fails.
 --
--- **THE HOLD.** Each doubling's ratio is at most BOUND, 2.70. With the
--- indexes the doublings are 2.14, 2.33, 2.60; with the scans of every trap
--- and text constant they were 2.26, 2.52, 2.86 (QUADRATIC.md, entry 14).
--- The counts are exact, so the bound needs no room for noise, only for a
--- change's own cost: 0.10 above the indexes' worst, 0.16 under the scans'.
--- The lowering is still superlinear here (`states_of` at every pass over
--- every code); a fix there should lower the bound.
+-- **THE HOLD.** Each doubling's ratio is at most BOUND, 2.28. With
+-- `slot_holds` reading a place's holds only where they change and
+-- `body_instructions` keeping a run's last instruction alone, the doublings
+-- are 2.00, 2.08, 2.18; with the indexes alone they were 2.14, 2.33, 2.60,
+-- and with the scans of every trap and text constant 2.26, 2.52, 2.86
+-- (QUADRATIC.md, entry 14). The counts are exact, so the bound needs no
+-- room for noise, only for a change's own cost: 0.10 above the worst now,
+-- 0.32 under the indexes' alone. What still grows is `slot_holds`' list
+-- compare at each place of a code whose frame grows with the program.
 -- check.shale's `scaling=1` tier runs it.
 
 use("repos:roc-js-interpreter/x86/heavy_lock.shale")
@@ -40,7 +42,7 @@ const WHO = "wasm/lowering_scaling.shale"
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_VALGRIND = "wasm: valgrind's cachegrind counts the lowering's instructions"
 -- Each doubling's ratio, in hundredths, at most.
-const BOUND = 270
+const BOUND = 228
 -- n, 2n, 4n and 8n. At n = 200, js-to-wasm runs out of memory under
 -- valgrind.
 const SIZES = {12, 24, 48, 96}
