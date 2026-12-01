@@ -156,6 +156,7 @@ KavaCostCheck :: [].{
 		reaches : Dict(Str, Set(Str)),
 		index : KavaCostCheck.Index,
 		bindings : KavaBindings.Bindings,
+		flow : KavaCostCheck.ProgramFlow,
 	}
 
 	## Nothing, or a fault at the first point of a claimed function that
@@ -171,7 +172,8 @@ KavaCostCheck :: [].{
 		calls = KavaCostCheck.calls_of(reader, index)
 		reaches = KavaCostCheck.function_reaches(reader, calls)
 		bindings = KavaBindings.of(tree)
-		judging = {
+		flow = KavaCostCheck.flow_of(reader, bindings)
+		unsummed = {
 			reader: reader,
 			summaries: KavaCostCheck.summaries(
 				reader,
@@ -180,12 +182,15 @@ KavaCostCheck :: [].{
 					calls: calls,
 					reaches: reaches,
 					bindings: bindings,
+					flow: flow,
 				},
 			),
 			reaches: reaches,
 			index: index,
 			bindings: bindings,
+			flow: flow,
 		}
+		judging = KavaCostCheck.with_summaries(unsummed, calls)
 		tokens = reader.tokens
 		start_of = |token| token.start
 		for costed in reader.cost_claims {
@@ -672,24 +677,7 @@ KavaCostCheck :: [].{
 		if seen.contains(key) or facts.origin == Parameter {
 			return True
 		}
-		reader = judging.reader
-		is_typed = reader.typed_names.any(
-			|typed| {
-				named = KavaState.token_at(reader, typed.index)
-				placed = { line: named.line, column: named.column }
-				is_container = match typed.shape {
-					Items(_) => True
-					Text => True
-					Keyed(_, _) => True
-					Members(_) => True
-					_ => False
-				}
-				is_container and KavaBindings.place_at(
-					judging.bindings,
-					{ at: placed, name: "" },
-				) == Bound(variable)
-			},
-		)
+		is_typed = judging.flow.typed.contains(key)
 		if is_typed {
 			return True
 		}
@@ -1347,6 +1335,7 @@ KavaCostCheck :: [].{
 		calls : Dict(Str, List(Str)),
 		reaches : Dict(Str, Set(Str)),
 		bindings : KavaBindings.Bindings,
+		flow : KavaCostCheck.ProgramFlow,
 	} -> Dict(Str, KavaCostCheck.Summary)
 	summaries = |reader, found| {
 		# A name's first summary is its summary.
@@ -1372,6 +1361,7 @@ KavaCostCheck :: [].{
 					reaches: found.reaches,
 					index: found.index,
 					bindings: found.bindings,
+					flow: found.flow,
 				}
 				summary = KavaCostCheck.inferred_summary(
 					judging,
@@ -1779,7 +1769,7 @@ KavaCostCheck :: [].{
 			at: { line: 0, column: 0 },
 			span: judged.span,
 		}
-		for scope in judging.bindings.functions {
+		for scope in judging.flow.scopes.get(judged.costed.name) ?? [] {
 			is_later = is_earlier($found.at, scope.at)
 			if scope.name == judged.costed.name and is_before(scope.at) and is_later {
 				$found = {
@@ -2187,6 +2177,200 @@ KavaCostCheck :: [].{
 		_ => False
 	}
 
+	## What the growth and escape rules read of the program, made once a
+	## program (`flow_of`) so no judgment rescans it: each variable's writes
+	## with the keys of the names each reads, the variables that read each
+	## key, the numbers, the top-level variables, the typed containers, the
+	## functions by their names, and each top-level function's summaries,
+	## whether it keeps (`keeps`, by `callee@position`) and holds (`holds`,
+	## by `callee#position`) what a parameter is given.
+	ProgramFlow : {
+		writes : Dict(Str, List(KavaCostCheck.FlowWrite)),
+		readers : Dict(Str, List(Str)),
+		numeric : Set(Str),
+		top_level : Set(Str),
+		typed : Set(Str),
+		scopes : Dict(Str, List(KavaBindings.FunctionScope)),
+		spans : Dict(Str, List(KavaCostCheck.Span)),
+		top_functions : Set(Str),
+		keeps : Dict(Str, Bool),
+		holds : Dict(Str, Bool),
+	}
+
+	## A write of a variable, and the keys of the names its value reads.
+	FlowWrite : {
+		assigned : [Given(Ast.Expression), Mixed(List(Ast.Where), Str)],
+		reads : List(Str),
+	}
+
+	## The flow of a program, its tables made in one pass over the bindings.
+	flow_of : KavaState.State, KavaBindings.Bindings -> KavaCostCheck.ProgramFlow
+	flow_of = |reader, bindings| {
+		var $function_serials = Set.empty()
+		for scope in bindings.functions {
+			$function_serials = $function_serials.insert(scope.serial)
+		}
+		function_serials = $function_serials
+		# Whether a scope lies inside a function, read up its parents.
+		is_in_function = |serial| {
+			var $at = serial
+			var $inside = False
+			var $steps = 0
+			while $at != 0 and !$inside and $steps <= bindings.parents.len() {
+				$inside = function_serials.contains($at)
+				parented = "KavaCostCheck.flow_of: every scope but the program's has a parent"
+				$at = bindings.parents.get($at) ?? crash parented
+				$steps = $steps + 1
+			}
+			$inside
+		}
+		var $writes = Dict.empty()
+		var $readers = Dict.empty()
+		var $numeric = Set.empty()
+		var $top_level = Set.empty()
+		for entry in bindings.facts.to_list() {
+			key = KavaBindings.key_of(entry.0)
+			if KavaBindings.is_numeric(bindings, entry.0) {
+				$numeric = $numeric.insert(key)
+			}
+			if !is_in_function(entry.0.scope) {
+				$top_level = $top_level.insert(key)
+			}
+			var $own = []
+			for write in entry.1.writes {
+				reads = KavaBindings.reads_of(write).map(
+					|at| KavaCostCheck.place_key(bindings.at.get(at) ?? Free("")),
+				)
+				$own = $own.append({ assigned: write.assigned, reads })
+				for read in reads {
+					$readers = $readers.insert(read, ($readers.get(read) ?? []).append(key))
+				}
+			}
+			$writes = $writes.insert(key, $own)
+		}
+		var $typed = Set.empty()
+		for typed in reader.typed_names {
+			is_container = match typed.shape {
+				Items(_) => True
+				Text => True
+				Keyed(_, _) => True
+				Members(_) => True
+				_ => False
+			}
+			if is_container {
+				named = KavaState.token_at(reader, typed.index)
+				placed = { line: named.line, column: named.column }
+				match bindings.at.get(placed) ?? Free("") {
+					Bound(variable) => {
+						$typed = $typed.insert(KavaBindings.key_of(variable))
+					}
+					Free(_) => {}
+				}
+			}
+		}
+		var $scopes = Dict.empty()
+		var $top_functions = Set.empty()
+		for scope in bindings.functions {
+			$scopes = $scopes.insert(scope.name, ($scopes.get(scope.name) ?? []).append(scope))
+			parented = "KavaCostCheck.flow_of: a function's scope has a parent"
+			outer = bindings.parents.get(scope.serial) ?? crash parented
+			if !is_in_function(outer) {
+				$top_functions = $top_functions.insert(scope.name)
+			}
+		}
+		var $spans = Dict.empty()
+		for declared in reader.functions {
+			var $at = declared.first
+			while $at > 0 and KavaState.token_at(reader, $at).kind != Name("function") {
+				$at = $at - 1
+			}
+			span = { first: $at, past: declared.past }
+			$spans = $spans.insert(declared.name, ($spans.get(declared.name) ?? []).append(span))
+		}
+		{
+			writes: $writes,
+			readers: $readers,
+			numeric: $numeric,
+			top_level: $top_level,
+			typed: $typed,
+			scopes: $scopes,
+			spans: $spans,
+			top_functions: $top_functions,
+			keeps: Dict.empty(),
+			holds: Dict.empty(),
+		}
+	}
+
+	## The judging with each top-level function's summaries made, callees
+	## first, so a caller's read finds its callees' summaries made: whether
+	## it keeps, and holds, what each parameter is given, read with that
+	## parameter's family alone (a top-level function captures no caller's
+	## local).
+	with_summaries : KavaCostCheck.Judging, Dict(Str, List(Str)) -> KavaCostCheck.Judging
+	with_summaries = |judging, calls| {
+		ordered = KavaCostCheck.callee_first_functions(judging.reader, calls)
+		var $judging = judging
+		for declared in ordered {
+			name = declared.name
+			match $judging.flow.scopes.get(name) ?? [] {
+				[scope] if $judging.flow.top_functions.contains(name) => {
+					var $position = 0
+					while $position < scope.parameters.len() {
+						nothing = {
+							arrays: Set.empty(),
+							holders: Set.empty(),
+							numbers: Set.empty(),
+							guarded: Set.empty(),
+						}
+						kept = KavaCostCheck.callee_keeps(
+							$judging,
+							{
+								callee: name,
+								position: $position,
+								growth: nothing,
+								visited: Set.empty(),
+							},
+						)
+						held = KavaCostCheck.callee_holds(
+							$judging,
+							{
+								callee: name,
+								position: $position,
+								members: Set.empty(),
+								walked: Set.empty(),
+								visited: Set.empty(),
+							},
+						)
+						flow = $judging.flow
+						at = $position.to_str()
+						$judging = {
+							..$judging,
+							flow: {
+								..flow,
+								keeps: flow.keeps.insert("${name}@${at}", kept),
+								holds: flow.holds.insert("${name}#${at}", held),
+							},
+						}
+						$position = $position + 1
+					}
+				}
+				_ => {}
+			}
+		}
+		$judging
+	}
+
+	## Whether a function reached by a call is one a span's family can't be
+	## captured by: a top-level function, when the family holds no top-level
+	## name.
+	is_beyond_capture : KavaCostCheck.Judging, { callee : Str, family : Set(Str) } -> Bool
+	is_beyond_capture = |judging, { callee, family }| {
+		is_top = judging.flow.top_functions.contains(callee)
+		# A top-level variable or a free name, which any function may reach.
+		is_shared = |key| key.starts_with("free ") or judging.flow.top_level.contains(key)
+		is_top and !family.to_list().any(is_shared)
+	}
+
 	## The methods of the cost table whose result is a number, a boolean or a
 	## string, never an element: a value they give holds no array.
 	counting_methods : List(Str)
@@ -2306,13 +2490,30 @@ KavaCostCheck :: [].{
 		members = family.arrays.union(family.holders)
 		escaped = KavaCostCheck.escape_in(
 			judging,
-			{ members, walked: members, span: owner.span, visited: Set.empty() },
+			{
+				members,
+				walked: members,
+				span: owner.span,
+				visited: Set.empty(),
+			},
 		)
 		match escaped {
 			Ok({}) => Ok({})
 			Err(Escapes(why)) => Err(Grows(why))
 		}
 	}
+
+	## Whether a word before a `(` begins a statement's head or a value,
+	## so the bracket calls nothing.
+	is_value_word : List(Str), Str -> Bool
+	is_value_word = |
+		statements,
+		word,
+	| statements.contains(word) or KavaCostCheck.value_keywords.contains(word)
+
+	## Whether the program declares a function of the name.
+	is_declared_name : KavaCostCheck.Judging, Str -> Bool
+	is_declared_name = |judging, name| judging.flow.spans.contains(name)
 
 	## The builtin methods that store what they are given.
 	storing_methods : List(Str)
@@ -2333,6 +2534,7 @@ KavaCostCheck :: [].{
 		visited : Set(Str),
 	} -> Try({}, [Escapes(Str)])
 	escape_in = |judging, { members, walked, span, visited }| {
+		capture_family = members
 		reader = judging.reader
 		kind = |at| KavaState.token_at(reader, at).kind
 		var $visited = visited
@@ -2348,16 +2550,25 @@ KavaCostCheck :: [].{
 					if !is_reached and members.contains(KavaCostCheck.key_at(judging, $at)) {
 						spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
 						line = KavaState.token_at(reader, $at).line.to_str()
-						escapes = |how| Err(Escapes("`${spelled}`, which ${how} at line ${line}, where anything may grow it"))
-						is_assigned = KavaCostCheck.is_writing(before) and before != Punct("++") and before != Punct("--")
+						grown = "where anything may grow it"
+						placed_at = "at line ${line}, ${grown}"
+						escapes = |how| Err(Escapes("`${spelled}`, which ${how} ${placed_at}"))
+						is_stepped = before == Punct("++") or before == Punct("--")
+						is_assigned = KavaCostCheck.is_writing(before) and !is_stepped
 						# A plain write of a local of the walk's own family (`a = zs = xs`)
 						# keeps it in the family.
 						target = $at.minus_saturated(2)
 						target_before = kind(target.minus_saturated(1))
-						is_plain_write = ["=", "&&=", "||=", "??="].any(|operator| before == Punct(operator))
+						is_plain_write = [
+							"=",
+							"&&=",
+							"||=",
+							"??=",
+						].any(|operator| before == Punct(operator))
 						is_family_write = is_plain_write and match kind(target) {
 							Name(_) => {
-								is_plain = target_before != Punct(".") and target_before != Punct("?.")
+								is_field = [Punct("."), Punct("?.")].contains(target_before)
+								is_plain = !is_field
 								is_plain and walked.contains(KavaCostCheck.key_at(judging, target))
 							}
 							_ => False
@@ -2375,29 +2586,51 @@ KavaCostCheck :: [].{
 							}
 							# A name the program doesn't declare is unpriced, refused
 							# where its call is.
-							Declared(callee, _) if !reader.functions.any(|declared| declared.name == callee) => {}
+							Declared(name, _) if !KavaCostCheck.is_declared_name(
+								judging,
+								name,
+							) => {}
 							Declared(callee, position) => {
 								kept = KavaCostCheck.callee_holds(
 									judging,
-									{ callee, position, members, walked, visited: $visited },
+									{
+										callee,
+										position,
+										members,
+										walked,
+										visited: $visited,
+									},
 								)
 								if !kept {
-									return escapes("the function passes to `${callee}`, which lets it escape")
+									passed = "the function passes to `${callee}`"
+									return escapes("${passed}, which lets it escape")
 								}
 							}
-							Opaque => return escapes("the function passes to a call kava can't see into")
+							Opaque => {
+								unseen = "a call kava can't see into"
+								return escapes("the function passes to ${unseen}")
+							}
 							_ => {}
 						}
 					}
 					# A declared function called here, which may capture the family.
 					is_called = kind($at + 1) == Punct("(") and before != Name("function")
-					if is_called and !$visited.contains(word) {
+					is_capturing = !KavaCostCheck.is_beyond_capture(
+						judging,
+						{ callee: word, family: capture_family },
+					)
+					if is_called and !$visited.contains(word) and is_capturing {
 						match KavaCostCheck.declared_span(judging, word) {
 							Ok(called) => {
 								$visited = $visited.insert(word)
 								KavaCostCheck.escape_in(
 									judging,
-									{ members, walked, span: called, visited: $visited },
+									{
+										members,
+										walked,
+										span: called,
+										visited: $visited,
+									},
 								)?
 							}
 							Err(NotDeclared) => {}
@@ -2428,7 +2661,14 @@ KavaCostCheck :: [].{
 		if visited.contains(marker) {
 			return True
 		}
-		scopes = judging.bindings.functions.keep_if(|scope| scope.name == callee)
+		reached = members.union(walked)
+		if KavaCostCheck.is_beyond_capture(judging, { callee, family: reached }) {
+			match judging.flow.holds.get(marker) {
+				Ok(held) => return held
+				Err(_) => {}
+			}
+		}
+		scopes = judging.flow.scopes.get(callee) ?? []
 		match (scopes, KavaCostCheck.declared_span(judging, callee)) {
 			([scope], Ok(span)) if position < scope.parameters.len() => {
 				if KavaCostCheck.has_rest_parameter(judging.reader, span) {
@@ -2439,7 +2679,12 @@ KavaCostCheck :: [].{
 				inside = members.union(family.arrays).union(family.holders)
 				escaped = KavaCostCheck.escape_in(
 					judging,
-					{ members: inside, walked, span, visited: visited.insert(marker).insert(callee) },
+					{
+						members: inside,
+						walked,
+						span,
+						visited: visited.insert(marker).insert(callee),
+					},
 				)
 				escaped.is_ok()
 			}
@@ -2561,11 +2806,6 @@ KavaCostCheck :: [].{
 	bound_lineage : KavaCostCheck.Judging, Str -> { family : Set(Str), numbers : Set(Str) }
 	bound_lineage = |judging, start| {
 		bindings = judging.bindings
-		var $by_key = Dict.empty()
-		for entry in bindings.facts.to_list() {
-			$by_key = $by_key.insert(KavaBindings.key_of(entry.0), entry.1)
-		}
-		by_key = $by_key
 		var $waiting = [start]
 		var $seen = Set.empty()
 		var $family = Set.empty()
@@ -2575,8 +2815,7 @@ KavaCostCheck :: [].{
 			$waiting = $waiting.drop_last(1)
 			if !$seen.contains(key) {
 				$seen = $seen.insert(key)
-				facts = by_key.get(key) ?? { name: "", origin: Parameter, writes: [] }
-				for write in facts.writes {
+				for write in judging.flow.writes.get(key) ?? [] {
 					match write.assigned {
 						Given(value) => {
 							for source in KavaBindings.sources(value) ?? [] {
@@ -2613,61 +2852,61 @@ KavaCostCheck :: [].{
 	## one (`joined_by`) joins nothing, and a number never does.
 	family_of : KavaCostCheck.Judging, Set(Str) -> KavaCostCheck.Family
 	family_of = |judging, seeds| {
-		bindings = judging.bindings
+		flow = judging.flow
 		var $arrays = seeds
 		var $holders = Set.empty()
-		var $changed = True
-		while $changed {
-			$changed = False
-			for entry in bindings.facts.to_list() {
-				held = KavaBindings.key_of(entry.0)
-				is_number = KavaBindings.is_numeric(bindings, entry.0)
-				for write in entry.1.writes {
-					family = { arrays: $arrays, holders: $holders }
-					is_member = |key| $arrays.contains(key) or $holders.contains(key)
-					reads = KavaBindings.reads_of(write).map(
-						|at| KavaCostCheck.place_key(bindings.at.get(at) ?? Free("")),
-					)
-					joins = if is_number {
-						Nothing
-					} else {
-						match write.assigned {
-							Given(value) => KavaCostCheck.joined_by(
-								judging,
-								{ assigned: value, family, reads },
-							)
-							Mixed(_, _) if reads.any(is_member) => Holder
-							Mixed(_, _) => Nothing
-						}
-					}
-					match joins {
-						Array if !$arrays.contains(held) => {
-							$arrays = $arrays.insert(held)
-							$holders = $holders.remove(held)
-							$changed = True
-						}
-						Holder if !is_member(held) => {
-							$holders = $holders.insert(held)
-							$changed = True
-						}
-						_ => {}
-					}
-					# A plain copy an array of the family was made from is one too.
+		var $waiting = seeds.to_list()
+		while !$waiting.is_empty() {
+			key = $waiting.last() ?? crash "KavaCostCheck.family_of: one waiting"
+			$waiting = $waiting.drop_last(1)
+			# A plain copy an array of the family was made from is one too.
+			if $arrays.contains(key) {
+				for write in flow.writes.get(key) ?? [] {
 					match write.assigned {
-						Given(value) if $arrays.contains(held) => {
+						Given(value) => {
 							for source in KavaBindings.sources(value) ?? [] {
 								place = KavaBindings.place_at(
-									bindings,
+									judging.bindings,
 									{ at: source.at, name: source.name },
 								)
 								copied = KavaCostCheck.place_key(place)
-								if !source.lengthed and !is_member(copied) {
+								is_member = $arrays.contains(copied) or $holders.contains(copied)
+								if !source.lengthed and !is_member {
 									$arrays = $arrays.insert(copied)
-									$changed = True
+									$waiting = $waiting.append(copied)
 								}
 							}
 						}
-						_ => {}
+						Mixed(_, _) => {}
+					}
+				}
+			}
+			# Each variable that reads it, joined by its writes.
+			for held in flow.readers.get(key) ?? [] {
+				if !flow.numeric.contains(held) {
+					for write in flow.writes.get(held) ?? [] {
+						family = { arrays: $arrays, holders: $holders }
+						is_member = |member| $arrays.contains(member) or $holders.contains(member)
+						joins = match write.assigned {
+							Given(value) => KavaCostCheck.joined_by(
+								judging,
+								{ assigned: value, family, reads: write.reads },
+							)
+							Mixed(_, _) if write.reads.any(is_member) => Holder
+							Mixed(_, _) => Nothing
+						}
+						match joins {
+							Array if !$arrays.contains(held) => {
+								$arrays = $arrays.insert(held)
+								$holders = $holders.remove(held)
+								$waiting = $waiting.append(held)
+							}
+							Holder if !is_member(held) => {
+								$holders = $holders.insert(held)
+								$waiting = $waiting.append(held)
+							}
+							_ => {}
+						}
 					}
 				}
 			}
@@ -2828,6 +3067,7 @@ KavaCostCheck :: [].{
 		visited : Set(Str),
 	} -> Try({}, [Grows(Str), Rebound(Str)])
 	growth_in = |judging, { growth, span, visited }| {
+		capture_family = growth.arrays.union(growth.holders).union(growth.guarded)
 		reader = judging.reader
 		kind = |at| KavaState.token_at(reader, at).kind
 		var $visited = visited
@@ -2872,7 +3112,11 @@ KavaCostCheck :: [].{
 					}
 					# A declared function called here, which may capture the family.
 					is_called = kind($at + 1) == Punct("(") and before != Name("function")
-					if is_called and !$visited.contains(word) {
+					is_capturing = !KavaCostCheck.is_beyond_capture(
+						judging,
+						{ callee: word, family: capture_family },
+					)
+					if is_called and !$visited.contains(word) and is_capturing {
 						match KavaCostCheck.declared_span(judging, word) {
 							Ok(called) => {
 								$visited = $visited.insert(word)
@@ -2985,18 +3229,9 @@ KavaCostCheck :: [].{
 	## parameters' defaults are read) past its body, when one function has
 	## the name.
 	declared_span : KavaCostCheck.Judging, Str -> Try(KavaCostCheck.Span, [NotDeclared])
-	declared_span = |judging, name| {
-		reader = judging.reader
-		match reader.functions.keep_if(|declared| declared.name == name) {
-			[declared] => {
-				var $at = declared.first
-				while $at > 0 and KavaState.token_at(reader, $at).kind != Name("function") {
-					$at = $at - 1
-				}
-				Ok({ first: $at, past: declared.past })
-			}
-			_ => Err(NotDeclared)
-		}
+	declared_span = |judging, name| match judging.flow.spans.get(name) ?? [] {
+		[span] => Ok(span)
+		_ => Err(NotDeclared)
 	}
 
 	## Nothing, or why a use of an array or a holder of the family may grow
@@ -3148,7 +3383,14 @@ KavaCostCheck :: [].{
 		if visited.contains(marker) {
 			return True
 		}
-		scopes = judging.bindings.functions.keep_if(|scope| scope.name == callee)
+		reached = growth.arrays.union(growth.holders).union(growth.guarded)
+		if KavaCostCheck.is_beyond_capture(judging, { callee, family: reached }) {
+			match judging.flow.keeps.get(marker) {
+				Ok(kept) => return kept
+				Err(_) => {}
+			}
+		}
+		scopes = judging.flow.scopes.get(callee) ?? []
 		match (scopes, KavaCostCheck.declared_span(judging, callee)) {
 			([scope], Ok(span)) if position < scope.parameters.len() => {
 				if KavaCostCheck.has_rest_parameter(judging.reader, span) {
@@ -3242,7 +3484,7 @@ KavaCostCheck :: [].{
 					return match callee {
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
-						Name(word) if statements.contains(word) or KavaCostCheck.value_keywords.contains(word) => NotPassed
+						Name(word) if KavaCostCheck.is_value_word(statements, word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
 						Name(word) if !is_method and !is_new => Declared(word, $commas)
 						# Parentheses round the value alone, `f((x))`: what they stand in.
