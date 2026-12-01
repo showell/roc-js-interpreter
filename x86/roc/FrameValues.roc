@@ -968,9 +968,12 @@ drop_dead_stores = |statements, stops| {
 reverse_kept : List(Assembly.Statement) -> List(Assembly.Statement)
 reverse_kept = |statements| {
 	var $out = List.with_capacity(statements.len())
-	for back in 0..<statements.len() {
-		at = statements.len() - 1 - back
-		$out = $out.append(statements.get(at) ?? crash "FrameValues.reverse_kept: a statement")
+	# A while loop from the last, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions.
+	var $at = statements.len()
+	while $at > 0 {
+		$at = $at - 1
+		$out = $out.append(statements.get($at) ?? crash "FrameValues.reverse_kept: a statement")
 	}
 	$out
 }
