@@ -583,9 +583,13 @@ settled_labels = |statements, { named, beside, walk }| {
 	for _ in 0..<statements.len() {
 		var $read = every_unit
 		var $grown = False
-		for back in 0..<statements.len() {
-			at = statements.len() - 1 - back
-			statement = statements.get(at) ?? crash "Moves.settled_labels: a statement"
+		# A while loop, last statement first, not a `for` over a range, whose
+		# every step cost the dev build thousands of instructions on this hot
+		# walk.
+		var $at = statements.len()
+		while $at > 0 {
+			$at = $at - 1
+			statement = statements.get($at) ?? crash "Moves.settled_labels: a statement"
 			match statement {
 				Mark(label) =>
 					if named.contains(label) and !is_addressed($labels, label) {
