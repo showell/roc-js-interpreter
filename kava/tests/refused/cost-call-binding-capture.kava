@@ -1,0 +1,18 @@
+// refused: cost: `apply` at line 9 calls `g(...)` at line 3, which calls a value kava can't resolve to a function, so it has no cost: give `main` no cost claim, or call a function the program declares, by its name in `apply` (see kava/README.md's cost table) (line 9, column 30)
+function g() { return 0; }
+function apply(g) { return g(); }
+function main(xs) cost linear(xs.length) {
+  const n0 = xs.length;
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) {
+    s += 1;
+    if (xs.length < n0 * n0) apply(grow);
+  }
+  return s;
+  function grow() { xs.push(0); return 0; }
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(main([1, 2, 3]));
