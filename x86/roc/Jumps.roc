@@ -145,11 +145,15 @@ jump_labels = |statements| {
 }
 
 ## Where a jump to `label` ends up, following jumps to jumps, at most
-## eight of them, so a cycle of jumps ends.
+## eight of them, so a cycle of jumps ends. A while loop counts them, not a
+## `for` over a range, whose every step cost the dev build thousands of
+## instructions at every jump.
 final_target : { hops : Dict(Str, Str), outside : Dict(Str, Str) }, Str -> Str
 final_target = |{ hops, outside }, label| {
 	var $at = label
-	for _ in 0..<8 {
+	var $hops_followed = 0
+	while $hops_followed < 8 {
+		$hops_followed = $hops_followed + 1
 		hop = match hops.get($at) {
 			Ok(next) => Ok(next)
 			Err(_) => outside.get($at)
