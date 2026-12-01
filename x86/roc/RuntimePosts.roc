@@ -587,11 +587,15 @@ opening_dropped = |unit, named| {
 ## there whose label is named, or past its last (the unit dropped).
 kept_from : Unit, { from : U64, named : List(Bool) } -> U64
 kept_from = |unit, { from, named }| {
-	for place in from..<unit.segments.len() {
-		segment = unit.segments.get(place) ?? crash "RuntimePosts.kept_from: a segment"
+	# A while loop, not a `for` over a range, whose every step cost the dev
+	# build thousands of instructions, for every unit in every phase.
+	var $place = from
+	while $place < unit.segments.len() {
+		segment = unit.segments.get($place) ?? crash "RuntimePosts.kept_from: a segment"
 		if is_named(named, segment.number) {
-			return place
+			return $place
 		}
+		$place = $place + 1
 	}
 	unit.segments.len()
 }
