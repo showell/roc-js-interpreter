@@ -3032,10 +3032,13 @@ operands = |low, count| {
 	top = low.stack_entries.drop_first(base)
 	# The values on wasm's stack stay there when none in a local is under
 	# one of them: those in locals are read on top of them.
+	# While loops, not `for`s, whose every step cost the dev build a thousand
+	# instructions and more, at every instruction's operands.
 	var $local = False
 	var $ordered = True
-	for entry in top {
-		match entry.held {
+	var $at = base
+	while $at < size {
+		match item_at(low.stack_entries, $at).held {
 			InLocal => {
 				$local = True
 			}
@@ -3044,6 +3047,7 @@ operands = |low, count| {
 			}
 			_ => {}
 		}
+		$at = $at + 1
 	}
 	ready = if $ordered {
 		low
@@ -3052,10 +3056,12 @@ operands = |low, count| {
 	}
 	var $out = ready.out
 	rest = { ..ready, out: [] }
-	for i in 0..<count {
-		if item_at(rest.stack_entries, base + i).held == InLocal {
-			$out = $out.concat(read_instructions(rest, base + i))
+	var $i = 0
+	while $i < count {
+		if item_at(rest.stack_entries, base + $i).held == InLocal {
+			$out = $out.concat(read_instructions(rest, base + $i))
 		}
+		$i = $i + 1
 	}
 	kinds = top.map(|entry| entry.kind)
 	{
