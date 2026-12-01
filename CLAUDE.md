@@ -10,7 +10,9 @@ The general habits are roc-apps' (its `CLAUDE.md`, `docs/roc-style.md` and
 Shale for every shell step. This file adds only what is particular here.
 
 - **The gate** is `shale check.shale`, from the root. A change is done when
-  it prints `check: N of N passed`. `shale check.shale js=1` is the
+  it prints `check: N of N passed`. `shale check.shale counts=1` is the
+  tier run after every merge: the held counts, wasm's programs and every
+  canvas demo's check (canvas/*/, each named in its README). `shale check.shale js=1` is the
   allocation tier, `shale check.shale scaling=1` is the compile-scaling
   tier, run before any merge that touches kava/, and `js/build.shale` and `js-book/book.shale` are the
   page's and the book's own gates. Every count is held exact: the corpus's,

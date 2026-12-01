@@ -5,7 +5,7 @@
 --
 --   shale check.shale            the default run
 --   shale check.shale js=1       the allocation tier instead
---   shale check.shale counts=1   the held counts and wasm's programs, after every merge
+--   shale check.shale counts=1   the held counts, wasm's programs and the canvas demos' checks, after every merge
 --   shale check.shale scaling=1  the compile-scaling tier, before any merge that touches kava/
 --
 -- The default run fails unless every line passed:
@@ -85,6 +85,12 @@
 -- n, 2n, 4n and 8n functions whose traps and text constants grow with it,
 -- to each doubling's bound. tools/scaling_counted.shale, first, holds each
 -- of the tier's scripts to counting with valgrind, never timing CPU.
+--
+-- `counts=1` is run after every merge: each root's expects held, js/canvas.shale,
+-- x86/hello.shale, x86/fib.shale and wasm/programs.shale, then every canvas
+-- demo's check under canvas/*/ (canvas_checks: the cores under node, the
+-- KavaScript ports, their wasm modules and their pages in headless
+-- Chromium), which only this tier runs.
 --
 -- Each of these runs but counts=1 takes the box's heavy lock (x86/heavy_lock.shale) once, for
 -- the whole run: a heavy tier it runs goes on under it, and another heavy
@@ -206,6 +212,46 @@ function script_check(script, what, args?, limit_ms?, summary?)
   return nil
 end
 
+-- One canvas demo's own node check (canvas/*/check.mjs and the like): it
+-- prints a line a check, then its `check: N of N passed`, which is shown
+-- here, and exits 1 on any failure.
+function node_check(script, what)
+  local r = run({"node", script}, {timeout_ms = 300000, tail = 80, not_re = "^PASS ", want = "canvas: a demo's own check runs under node", nice = 19})
+  if not has_key(r, "code") then r.code = -1 end
+  if r.code ~= 0 then print(trim(r.out)) end
+  local said = ""
+  for l in lines(trim(r.out)) do
+    if contains(l, "check: ") then said = ": " .. trim(l) end
+  end
+  say(r.code == 0, script .. ", " .. what .. said)
+  return nil
+end
+
+-- The canvas demos' checks, each named in its folder's README (canvas/*/),
+-- cheapest first: the cores under node, then each KavaScript port held to
+-- its JavaScript and its golden, then the wasm modules, then the pages in
+-- headless Chromium (tools/chromium.mjs). About two minutes of CPU in all,
+-- most of it js-to-wasm's compiles; corner's page alone is half a minute.
+function canvas_checks()
+  node_check("canvas/campfire/check.mjs", "the campfire's core and its invariants")
+  node_check("canvas/campfire/raster_check.mjs", "the campfire's raster on hand-worked cases")
+  node_check("canvas/corner/check.mjs", "the corner kick's core, its story and a frame's CPU time")
+  node_check("canvas/queens/check.mjs", "Eight Queens' core, its search, its pace and a frame's CPU time")
+  script_check("canvas/campfire/kava_check.shale", "campfire.kava held to campfire.js and its golden")
+  script_check("canvas/campfire/raster_kava_check.shale", "raster.kava held to raster.js and its golden")
+  script_check("canvas/corner/kava_check.shale", "corner.kava held to corner.js and its golden")
+  script_check("canvas/font/kava_check.shale", "the font and its demo in kava held to font.js and its golden")
+  script_check("canvas/queens/kava_check.shale", "queens.kava held to queens.js and its golden, and its cost claims")
+  script_check("canvas/campfire/wasm_check.shale", "the campfire's core compiled to wasm, held to its oracle")
+  script_check("canvas/corner/wasm_check.shale", "the corner kick's core compiled to wasm, held to its oracle")
+  script_check("canvas/queens/wasm_check.shale", "queens' typed core compiled to wasm, held to its oracle")
+  script_check("canvas/campfire/raster_wasm_check.shale", "raster.kava compiled to wasm, held to raster.js and drawn in Chromium")
+  script_check("canvas/queens/queens_wasm_check.shale", "queens' search and timing in wasm, held to queens.kava and queens.js and drawn in Chromium")
+  script_check("canvas/campfire/kava_page_check.shale", "the all-KavaScript campfire page's module held to campfire.js and raster.js, and its canvas in Chromium")
+  script_check("canvas/corner/kava_page_check.shale", "the all-KavaScript corner kick page's module held to corner.js and raster.js, and its canvas in Chromium")
+  return nil
+end
+
 function all()
   lints()
   local files = tracked_roc_files()
@@ -289,8 +335,11 @@ end
 -- (wasm/programs.shale, under a minute), since a lane on js-x86 can break
 -- wasm's lowering through the facts (x86-inline-ctors broke wasm's arrays of
 -- objects, and only wasm/programs.shale showed it). x86/programs.shale
--- takes over ten minutes, so it stays in the default run. A few minutes; it
--- takes no lock.
+-- takes over ten minutes, so it stays in the default run. Then the canvas
+-- demos' checks (canvas_checks), which no other tier runs, so a lane that
+-- breaks a demo through kava, js-to-wasm or the raster shows at its merge.
+-- A few minutes in all, the canvas checks about two of CPU (seven of wall
+-- on a busy box); it takes no lock.
 function counts_tier()
   local roc = pinned_roc("check")
   for e in EXPECTS do
@@ -304,6 +353,7 @@ function counts_tier()
   script_check("x86/hello.shale", "the x86-64 backend's expects and its hello-world executable")
   script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
   script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
+  canvas_checks()
   return nil
 end
 
