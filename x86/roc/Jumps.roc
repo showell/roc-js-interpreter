@@ -114,13 +114,18 @@ alone : Jumps.Others
 alone = { named: Set.empty(), hops: Dict.empty() }
 
 ## Each label's first instruction that is an unconditional jump to a label,
-## by the label: the jump's target.
+## by the label: the jump's target. A while loop walks the statements, not a
+## `for`, whose every step cost the dev build over a thousand instructions
+## on this hot walk.
 jump_labels : List(Assembly.Statement) -> Dict(Str, Str)
 jump_labels = |statements| {
 	var $hops = Dict.empty()
 	# The labels marked since the last instruction.
 	var $marks = []
-	for statement in statements {
+	var $at = 0
+	while $at < statements.len() {
+		statement = statements.get($at) ?? crash "Jumps.jump_labels: a statement"
+		$at = $at + 1
 		match statement {
 			Mark(label) => {
 				$marks = $marks.append(label)
