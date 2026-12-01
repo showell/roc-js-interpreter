@@ -201,8 +201,7 @@ KavaProgram :: [].{
 
 	## The loop forms the cost check judges: a countdown and a bound written
 	## the other way round walk their claimed array; `!==` is no form it
-	## judges; a start or a variable step is held to the function's own
-	## `requires`.
+	## judges.
 	expect {
 		read_of = |text| KavaProgram.read({
 			file: "c.kava",
@@ -211,7 +210,19 @@ KavaProgram :: [].{
 			additions: EnforcedOnly,
 		})
 		walked = |loop| read_of(
-			"function f(xs) cost linear(xs.length) {\n  let s = 0;\n  ${loop} s++;\n  return s;\n}\nsize f(n) {\n  return [[n]];\n}\n",
+			Str.join_with(
+				[
+					"function f(xs) cost linear(xs.length) {",
+					"  let s = 0;",
+					"  ${loop} s++;",
+					"  return s;",
+					"}",
+					"size f(n) {",
+					"  return [[n]];",
+					"}",
+				],
+				"\n",
+			),
 		)
 		down = walked("for (let i = xs.length; i > 0; i--)").is_ok()
 		reversed = walked("for (let i = 0; xs.length > i; i++)").is_ok()
@@ -219,6 +230,8 @@ KavaProgram :: [].{
 		down and reversed and unequal
 	}
 
+	## A variable step and a start are held to the function's own
+	## `requires`: at least 1 for the step, at least 0 for the start.
 	expect {
 		read_of = |text| KavaProgram.read({
 			file: "c.kava",
@@ -227,10 +240,25 @@ KavaProgram :: [].{
 			additions: EnforcedOnly,
 		})
 		counted = |head, loop| read_of(
-			"function f(n: i32, k: i32): i32 requires ${head} cost linear(n) {\n  let t: i32 = 0;\n  ${loop} t++;\n  return t;\n}\nsize f(n) {\n  return [n, 1];\n}\nconsole.log(f(4, 1));\n",
+			Str.join_with(
+				[
+					"function f(n: i32, k: i32): i32 requires ${head} cost linear(n) {",
+					"  let t: i32 = 0;",
+					"  ${loop} t++;",
+					"  return t;",
+					"}",
+					"size f(n) {",
+					"  return [n, 1];",
+					"}",
+					"console.log(f(4, 1));",
+				],
+				"\n",
+			),
 		)
 		stepped = counted("0 <= n && k >= 1", "for (let i: i32 = 0; i < n; i += k)").is_ok()
-		unstepped = KavaProgram.is_cost_fault(counted("0 <= n && k >= 0", "for (let i: i32 = 0; i < n; i += k)"))
+		unstepped = KavaProgram.is_cost_fault(
+			counted("0 <= n && k >= 0", "for (let i: i32 = 0; i < n; i += k)"),
+		)
 		floored = counted("0 <= k && k <= n", "for (let i: i32 = k; i < n; i++)").is_ok()
 		unfloored = KavaProgram.is_cost_fault(counted("k <= n", "for (let i: i32 = k; i < n; i++)"))
 		stepped and unstepped and floored and unfloored

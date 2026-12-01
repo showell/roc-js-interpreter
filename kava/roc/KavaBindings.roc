@@ -10,6 +10,7 @@
 ## a `catch`'s, a `switch`'s and a call's, each numbered as the walk meets
 ## it, with the scope it sits in.
 import js.Ast
+import js.Parser
 
 KavaBindings :: [].{
 
@@ -19,24 +20,21 @@ KavaBindings :: [].{
 
 	## What a name written stands for: a variable the program declares, or
 	## a name it doesn't (a builtin, `Infinity`, or one declared nowhere).
-	Place : [Bound(KavaBindings.Variable), Free(Str)]
+	NamePlace : [Bound(KavaBindings.Variable), Free(Str)]
 
 	## One value a variable is given, and the line it is given at: a plain
 	## value (`=`, a declaration's, `&&=`, `||=` and `??=`), whose size
 	## the check traces, or a write it can't trace (`+=`, `++`, a
 	## destructuring), with the places of the names its value reads and
 	## why it can't be traced.
-	Write : {
-		value : [Given(Ast.Expression), Mixed(List(Ast.Where), Str)],
-		line : U64,
-	}
+	VariableWrite : { assigned : [Given(Ast.Expression), Mixed(List(Ast.Where), Str)], line : U64 }
 
 	## A variable's name, whether it is a function's parameter, and its
 	## writes.
-	Facts : {
+	VariableFacts : {
 		name : Str,
 		origin : [Parameter, Local],
-		writes : List(KavaBindings.Write),
+		writes : List(KavaBindings.VariableWrite),
 	}
 
 	## A function, by its tree's place (the `function` keyword's, or the
@@ -49,8 +47,8 @@ KavaBindings :: [].{
 	}
 
 	Bindings : {
-		at : Dict(Ast.Where, KavaBindings.Place),
-		facts : Dict(KavaBindings.Variable, KavaBindings.Facts),
+		at : Dict(Ast.Where, KavaBindings.NamePlace),
+		facts : Dict(KavaBindings.Variable, KavaBindings.VariableFacts),
 		functions : List(KavaBindings.FunctionScope),
 		# Each scope's enclosing scope, by number; the program's is 0.
 		parents : Dict(U64, U64),
@@ -80,12 +78,16 @@ KavaBindings :: [].{
 
 	## The place a name written at `where` stands for; a name the tree
 	## doesn't hold there is free.
-	place_at : KavaBindings.Bindings, { at : Ast.Where, name : Str } -> KavaBindings.Place
+	place_at : KavaBindings.Bindings, { at : Ast.Where, name : Str } -> KavaBindings.NamePlace
 	place_at = |bindings, { at, name }| bindings.at.get(at) ?? Free(name)
 
 	## A variable's facts; one never written is a local with none.
-	facts_of : KavaBindings.Bindings, KavaBindings.Variable -> KavaBindings.Facts
-	facts_of = |bindings, variable| bindings.facts.get(variable) ?? { name: "", origin: Local, writes: [] }
+	facts_of : KavaBindings.Bindings, KavaBindings.Variable -> KavaBindings.VariableFacts
+	facts_of = |bindings, variable| bindings.facts.get(variable) ?? {
+		name: "",
+		origin: Local,
+		writes: [],
+	}
 
 	## Whether scope `inner` is `outer` or inside it.
 	is_inside : KavaBindings.Bindings, { inner : U64, outer : U64 } -> Bool
@@ -93,7 +95,8 @@ KavaBindings :: [].{
 		var $at = inner
 		var $steps = 0
 		while $at != outer and $at != 0 and $steps < bindings.parents.len() + 1 {
-			$at = bindings.parents.get($at) ?? 0
+			why = "KavaBindings.is_inside: every scope but the program's has a parent"
+			$at = bindings.parents.get($at) ?? crash why
 			$steps = $steps + 1
 		}
 		$at == outer
@@ -101,10 +104,11 @@ KavaBindings :: [].{
 
 	# ---- the walk --------------------------------------------------------------
 
-	entered : KavaBindings.Gather -> (KavaBindings.Gather, U64)
-	entered = |walk| {
+	enter_scope : KavaBindings.Gather -> (KavaBindings.Gather, U64)
+	enter_scope = |walk| {
 		serial = walk.serial + 1
-		outer = walk.scopes.last() ?? 0
+		why = "KavaBindings.enter_scope: the walk starts in the program's scope"
+		outer = walk.scopes.last() ?? crash why
 		bindings = { ..walk.bindings, parents: walk.bindings.parents.insert(serial, outer) }
 		({ bindings, scopes: walk.scopes.append(serial), serial }, serial)
 	}
@@ -117,7 +121,8 @@ KavaBindings :: [].{
 		Local({ hops, index }) => {
 			count = walk.scopes.len()
 			if hops < count {
-				serial = walk.scopes.get(count - 1 - hops) ?? crash "KavaBindings.variable_of: a scope among the walk's"
+				why = "KavaBindings.variable_of: a scope among the walk's"
+				serial = walk.scopes.get(count - 1 - hops) ?? crash why
 				Ok({ scope: serial, index: index })
 			} else {
 				Err(Unplaced)
@@ -127,8 +132,13 @@ KavaBindings :: [].{
 	}
 
 	## The walk with a name written at `where` placed.
-	named : KavaBindings.Gather, { name : Str, slot : Ast.Slot, at : Ast.Where } -> KavaBindings.Gather
-	named = |walk, { name, slot, at }| {
+	place_name : KavaBindings.Gather,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+	} -> KavaBindings.Gather
+	place_name = |walk, { name, slot, at }| {
 		place = match KavaBindings.variable_of(walk, slot) {
 			Ok(variable) => Bound(variable)
 			Err(Unplaced) => Free(name)
@@ -137,21 +147,28 @@ KavaBindings :: [].{
 	}
 
 	## The walk with a write of the variable a name at `where` stands for.
-	written : KavaBindings.Gather,
+	record_write : KavaBindings.Gather,
 	{
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
-		write : [Given(Ast.Expression), Mixed(List(Ast.Where), Str), Bare],
+		write : [
+			Given(Ast.Expression),
+			Mixed(List(Ast.Where), Str),
+			Bare,
+		],
 	} -> KavaBindings.Gather
-	written = |walk, { name, slot, at, write }| {
-		placed = KavaBindings.named(walk, { name, slot, at })
+	record_write = |walk, { name, slot, at, write }| {
+		placed = KavaBindings.place_name(walk, { name, slot, at })
 		match KavaBindings.variable_of(walk, slot) {
 			Ok(variable) => {
 				before = placed.bindings.facts.get(variable) ?? { name, origin: Local, writes: [] }
 				writes = match write {
-					Given(value) => before.writes.append({ value: Given(value), line: at.line })
-					Mixed(places, why) => before.writes.append({ value: Mixed(places, why), line: at.line })
+					Given(value) => before.writes.append({ assigned: Given(value), line: at.line })
+					Mixed(places, why) => before.writes.append({
+						assigned: Mixed(places, why),
+						line: at.line,
+					})
 					Bare => before.writes
 				}
 				facts = placed.bindings.facts.insert(variable, { ..before, writes })
@@ -164,7 +181,10 @@ KavaBindings :: [].{
 	## The walk over an expression, and the places of the names it reads.
 	read_places : KavaBindings.Gather, Ast.Expression -> (KavaBindings.Gather, List(Ast.Where))
 	read_places = |walk, tree| {
-		inner = KavaBindings.expression({ ..walk, bindings: { ..walk.bindings, at: Dict.empty() } }, tree)
+		inner = KavaBindings.expression(
+			{ ..walk, bindings: { ..walk.bindings, at: Dict.empty() } },
+			tree,
+		)
 		var $at = walk.bindings.at
 		for entry in inner.bindings.at.to_list() {
 			$at = $at.insert(entry.0, entry.1)
@@ -177,7 +197,7 @@ KavaBindings :: [].{
 	block = |walk, tree_block| match tree_block.scoping {
 		Scoped(_) => {
 			outer = walk.scopes
-			(inside, _) = KavaBindings.entered(walk)
+			(inside, _) = KavaBindings.enter_scope(walk)
 			KavaBindings.left(KavaBindings.statements(inside, tree_block.statements), outer)
 		}
 		Unscoped => KavaBindings.statements(walk, tree_block.statements)
@@ -195,14 +215,22 @@ KavaBindings :: [].{
 	function : KavaBindings.Gather, Ast.FunctionDefinition -> KavaBindings.Gather
 	function = |walk, definition| {
 		outer = walk.scopes
-		(inside, serial) = KavaBindings.entered(walk)
+		(inside, serial) = KavaBindings.enter_scope(walk)
 		var $facts = inside.bindings.facts
 		var $index = 0
 		for parameter in definition.parameters {
-			$facts = $facts.insert({ scope: serial, index: $index }, { name: parameter, origin: Parameter, writes: [] })
+			$facts = $facts.insert(
+				{ scope: serial, index: $index },
+				{ name: parameter, origin: Parameter, writes: [] },
+			)
 			$index = $index + 1
 		}
-		scope = { at: definition.at, name: definition.name, serial, parameters: definition.parameters }
+		scope = {
+			at: definition.at,
+			name: definition.name,
+			serial,
+			parameters: definition.parameters,
+		}
 		started = {
 			..inside,
 			bindings: {
@@ -217,7 +245,7 @@ KavaBindings :: [].{
 				var $walk = started
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
-					$walk = KavaBindings.defaulted($walk, item.default)
+					$walk = KavaBindings.walk_default($walk, item.default)
 				}
 				KavaBindings.rest($walk, { rest: rest_of, write: Bare })
 			}
@@ -225,8 +253,8 @@ KavaBindings :: [].{
 		KavaBindings.left(KavaBindings.statements(bound, definition.statements), outer)
 	}
 
-	defaulted : KavaBindings.Gather, Ast.Default -> KavaBindings.Gather
-	defaulted = |walk, given| match given {
+	walk_default : KavaBindings.Gather, Ast.Default -> KavaBindings.Gather
+	walk_default = |walk, given| match given {
 		Defaulted(tree) => KavaBindings.expression(walk, tree)
 		NoDefault => walk
 	}
@@ -234,7 +262,11 @@ KavaBindings :: [].{
 	rest : KavaBindings.Gather,
 	{
 		rest : Ast.Rest,
-		write : [Given(Ast.Expression), Mixed(List(Ast.Where), Str), Bare],
+		write : [
+			Given(Ast.Expression),
+			Mixed(List(Ast.Where), Str),
+			Bare,
+		],
 	} -> KavaBindings.Gather
 	rest = |walk, { rest: given, write }| match given {
 		RestOf(inner) => KavaBindings.pattern(walk, { pattern: inner, write })
@@ -245,19 +277,26 @@ KavaBindings :: [].{
 	pattern : KavaBindings.Gather,
 	{
 		pattern : Ast.Pattern,
-		write : [Given(Ast.Expression), Mixed(List(Ast.Where), Str), Bare],
+		write : [
+			Given(Ast.Expression),
+			Mixed(List(Ast.Where), Str),
+			Bare,
+		],
 	} -> KavaBindings.Gather
 	pattern = |walk, { pattern: given, write }| match given {
-		Leaf(ToName(name, slot, at)) => KavaBindings.written(walk, { name, slot, at, write })
+		Leaf(ToName(name, slot, at)) => KavaBindings.record_write(walk, { name, slot, at, write })
 		Leaf(ToMember(object, _)) => KavaBindings.expression(walk, object)
-		Leaf(ToIndex(object, key)) => KavaBindings.expression(KavaBindings.expression(walk, object), key)
+		Leaf(ToIndex(object, key)) => KavaBindings.expression(
+			KavaBindings.expression(walk, object),
+			key,
+		)
 		ArrayPattern(items, rest_of) => {
 			var $walk = walk
 			for item in items {
 				match item {
 					Item(inner, default) => {
 						$walk = KavaBindings.pattern($walk, { pattern: inner, write })
-						$walk = KavaBindings.defaulted($walk, default)
+						$walk = KavaBindings.walk_default($walk, default)
 					}
 					Hole => {}
 				}
@@ -268,7 +307,7 @@ KavaBindings :: [].{
 			var $walk = walk
 			for property in properties {
 				$walk = KavaBindings.pattern($walk, { pattern: property.pattern, write })
-				$walk = KavaBindings.defaulted($walk, property.default)
+				$walk = KavaBindings.walk_default($walk, property.default)
 			}
 			KavaBindings.rest($walk, { rest: rest_of, write })
 		}
@@ -276,14 +315,14 @@ KavaBindings :: [].{
 
 	## A value taken apart, a write of each name a pattern holds: no size
 	## is traced through it.
-	destructured : KavaBindings.Gather,
+	take_apart : KavaBindings.Gather,
 	{
 		pattern : Ast.Pattern,
-		value : Ast.Expression,
+		taken_from : Ast.Expression,
 		line : U64,
 	} -> KavaBindings.Gather
-	destructured = |walk, { pattern: taken, value, line }| {
-		(read, places) = KavaBindings.read_places(walk, value)
+	take_apart = |walk, { pattern: taken, taken_from, line }| {
+		(read, places) = KavaBindings.read_places(walk, taken_from)
 		why = "is destructured at line ${line.to_str()}"
 		KavaBindings.pattern(read, { pattern: taken, write: Mixed(places, why) })
 	}
@@ -299,11 +338,18 @@ KavaBindings :: [].{
 						KavaBindings.expression($walk, value),
 						{ pattern: declarator.pattern, write: Given(value) },
 					)
-					(_, Initialized(value)) => KavaBindings.destructured(
+					(_, Initialized(value)) => KavaBindings.take_apart(
 						$walk,
-						{ pattern: declarator.pattern, value, line: declarator.at.line },
+						{
+							pattern: declarator.pattern,
+							taken_from: value,
+							line: declarator.at.line,
+						},
 					)
-					(_, Uninitialized) => KavaBindings.pattern($walk, { pattern: declarator.pattern, write: Bare })
+					(_, Uninitialized) => KavaBindings.pattern(
+						$walk,
+						{ pattern: declarator.pattern, write: Bare },
+					)
 				}
 			}
 			$walk
@@ -316,7 +362,7 @@ KavaBindings :: [].{
 		While(loop) => KavaBindings.statement(KavaBindings.expression(walk, loop.test), loop.body)
 		For(loop) => {
 			outer = walk.scopes
-			(inside, _) = KavaBindings.entered(walk)
+			(inside, _) = KavaBindings.enter_scope(walk)
 			started = KavaBindings.statement(inside, loop.init)
 			tested = match loop.test {
 				Tested(tree) => KavaBindings.expression(started, tree)
@@ -331,7 +377,7 @@ KavaBindings :: [].{
 		ForOf(loop) => {
 			outer = walk.scopes
 			iterated = KavaBindings.expression(walk, loop.iterable)
-			(inside, _) = KavaBindings.entered(iterated)
+			(inside, _) = KavaBindings.enter_scope(iterated)
 			# Each item is fresh: the known-open nested arrays.
 			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: Bare })
 			KavaBindings.left(KavaBindings.statement(bound, loop.body), outer)
@@ -343,7 +389,7 @@ KavaBindings :: [].{
 			outer = walk.scopes
 			compared = KavaBindings.expression(walk, switch.discriminant)
 			inside = match switch.scoping {
-				Scoped(_) => KavaBindings.entered(compared).0
+				Scoped(_) => KavaBindings.enter_scope(compared).0
 				Unscoped => compared
 			}
 			var $walk = inside
@@ -363,7 +409,7 @@ KavaBindings :: [].{
 					outer = after_try.scopes
 					inside = match clause.parameter {
 						Bound(bound) => KavaBindings.pattern(
-							KavaBindings.entered(after_try).0,
+							KavaBindings.enter_scope(after_try).0,
 							{ pattern: bound, write: Bare },
 						)
 						Unbound => after_try
@@ -408,10 +454,14 @@ KavaBindings :: [].{
 	target : KavaBindings.Gather,
 	{
 		target : Ast.Target,
-		write : [Given(Ast.Expression), Mixed(List(Ast.Where), Str), Bare],
+		write : [
+			Given(Ast.Expression),
+			Mixed(List(Ast.Where), Str),
+			Bare,
+		],
 	} -> KavaBindings.Gather
 	target = |walk, { target: assigned, write }| match assigned {
-		ToName(name, slot, at) => KavaBindings.written(walk, { name, slot, at, write })
+		ToName(name, slot, at) => KavaBindings.record_write(walk, { name, slot, at, write })
 		ToMember(object, _) => KavaBindings.expression(walk, object)
 		ToIndex(object, key) => KavaBindings.expression(KavaBindings.expression(walk, object), key)
 	}
@@ -424,7 +474,7 @@ KavaBindings :: [].{
 		Null => walk
 		Undefined => walk
 		Template(_, parts) => KavaBindings.expressions(walk, parts)
-		Name(name, slot, at) => KavaBindings.named(walk, { name, slot, at })
+		Name(name, slot, at) => KavaBindings.place_name(walk, { name, slot, at })
 		ArrayLit(items) => KavaBindings.elements(walk, items)
 		ObjectLit(parts) => {
 			var $walk = walk
@@ -437,7 +487,10 @@ KavaBindings :: [].{
 			$walk
 		}
 		Unary(_, operand, _) => KavaBindings.expression(walk, operand)
-		Binary(_, left_side, right_side, _) => KavaBindings.expressions(walk, [left_side, right_side])
+		Binary(_, left_side, right_side, _) => KavaBindings.expressions(
+			walk,
+			[left_side, right_side],
+		)
 		Logical(_, left_side, right_side) => KavaBindings.expressions(walk, [left_side, right_side])
 		Conditional(test, yes, no) => KavaBindings.expressions(walk, [test, yes, no])
 		Assign(assigned, operator, value, at) => {
@@ -468,17 +521,30 @@ KavaBindings :: [].{
 		}
 		Member(object, _, _) => KavaBindings.expression(walk, object)
 		Index(object, key, _) => KavaBindings.expressions(walk, [object, key])
-		Call(callee, arguments, _) => KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+		Call(callee, arguments, _) => KavaBindings.elements(
+			KavaBindings.expression(walk, callee),
+			arguments,
+		)
 		OptionalMember(object, _, _) => KavaBindings.expression(walk, object)
 		OptionalIndex(object, key, _) => KavaBindings.expressions(walk, [object, key])
-		OptionalCall(callee, arguments, _) => KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+		OptionalCall(callee, arguments, _) => KavaBindings.elements(
+			KavaBindings.expression(walk, callee),
+			arguments,
+		)
 		Chain(chain) => KavaBindings.expression(walk, chain)
 		Function(definition) => KavaBindings.function(walk, definition.unbox())
-		Destructure(assigned, value, at) => KavaBindings.destructured(
+		Destructure(assigned, value, at) => KavaBindings.take_apart(
 			walk,
-			{ pattern: assigned, value, line: at.line },
+			{
+				pattern: assigned,
+				taken_from: value,
+				line: at.line,
+			},
 		)
-		New(callee, arguments, _) => KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+		New(callee, arguments, _) => KavaBindings.elements(
+			KavaBindings.expression(walk, callee),
+			arguments,
+		)
 		Instance(_, methods) => KavaBindings.expression(walk, methods)
 		InstanceOf(value, class, _, _) => KavaBindings.expressions(walk, [value, class])
 	}
@@ -507,22 +573,58 @@ KavaBindings :: [].{
 	## no longer than it (`ys.slice(...)`, `ys.map(...)`, `ys.filter(...)`),
 	## the value of a plain assignment (`a = zs = ys`), or a sum or
 	## difference of those and numbers. Any other value is fresh.
-	sources : Ast.Expression -> Try(List({ at : Ast.Where, name : Str, lengthed : Bool }), [Fresh])
+	sources : Ast.Expression -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Fresh],
+	)
 	sources = |tree| match tree {
 		Name(name, _, at) => Ok([{ at, name, lengthed: False }])
-		Member(Name(name, _, at), "length", _) => Ok([{ at, name, lengthed: True }])
-		Call(Member(Name(name, _, at), method, _), _, _) if ["slice", "map", "filter"].contains(method) => {
+		Member(
+			Name(name, _, at),
+			"length",
+			_,
+		) => Ok([{ at, name, lengthed: True }])
+		Call(
+			Member(
+				Name(name, _, at),
+				method,
+				_,
+			),
+			_,
+			_,
+		) if ["slice", "map", "filter"].contains(method) => {
 			Ok([{ at, name, lengthed: False }])
 		}
 		Assign(_, Set, value, _) => KavaBindings.sources(value)
 		Assign(_, Logically(_), value, _) => KavaBindings.sources(value)
-		Binary(Add, left_side, right_side, _) => KavaBindings.summed(left_side, right_side)
-		Binary(Subtract, left_side, right_side, _) => KavaBindings.summed(left_side, right_side)
+		Binary(Add, left_side, right_side, _) => KavaBindings.sum_sources(left_side, right_side)
+		Binary(
+			Subtract,
+			left_side,
+			right_side,
+			_,
+		) => KavaBindings.sum_sources(left_side, right_side)
 		_ => Err(Fresh)
 	}
 
-	summed : Ast.Expression, Ast.Expression -> Try(List({ at : Ast.Where, name : Str, lengthed : Bool }), [Fresh])
-	summed = |left_side, right_side| {
+	sum_sources : Ast.Expression,
+	Ast.Expression -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Fresh],
+	)
+	sum_sources = |left_side, right_side| {
 		left_found = KavaBindings.sources(left_side) ?? []
 		right_found = KavaBindings.sources(right_side) ?? []
 		found = left_found.concat(right_found)
@@ -530,6 +632,38 @@ KavaBindings :: [].{
 			Err(Fresh)
 		} else {
 			Ok(found)
+		}
+	}
+
+	## A name is its variable, never its spelling: the loop's `ys` is the
+	## parameter, which the nested function's own `ys` doesn't hide, and its
+	## declaration's value is written to that inner `ys` alone.
+	expect {
+		text = Str.join_with(
+			[
+				"function f(ys) {",
+				"  function g() {",
+				"    const ys = [];",
+				"    return ys;",
+				"  }",
+				"  for (const y of ys) g();",
+				"}",
+			],
+			"\n",
+		)
+		bindings = match Parser.program_of(text, Core) {
+			Ok(tree) => KavaBindings.of(tree)
+			Err(_) => crash "KavaBindings: the expect's program parses"
+		}
+		loop_ys = KavaBindings.place_at(bindings, { at: { line: 6, column: 19 }, name: "ys" })
+		inner_ys = KavaBindings.place_at(bindings, { at: { line: 3, column: 11 }, name: "ys" })
+		match (loop_ys, inner_ys) {
+			(Bound(outer), Bound(inner)) => {
+				parameter = KavaBindings.facts_of(bindings, outer)
+				local = KavaBindings.facts_of(bindings, inner)
+				outer != inner and parameter.origin == Parameter and local.writes.len() == 1
+			}
+			_ => False
 		}
 	}
 }
