@@ -1,0 +1,6 @@
+kava cost: length_read.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS main (length_read.kava, line 7): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 1 of 1 claims hold
+[exit 0]

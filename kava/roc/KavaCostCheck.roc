@@ -1581,6 +1581,7 @@ KavaCostCheck :: [].{
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
 		owner = KavaCostCheck.owner_of(judging, judged)
+		KavaCostCheck.length_held(judging, { span: judged.span, own: judged.costed.name })?
 		# The dearest point's cost, the class the body is proved to run in.
 		var $proved = KavaCostCheck.constant
 		for point in KavaCostCheck.points(judging, judged.span) {
@@ -2347,6 +2348,44 @@ KavaCostCheck :: [].{
 			keeps: Dict.empty(),
 			holds: Dict.empty(),
 		}
+	}
+
+	## Nothing, or the fault at the first write of an array's `length` (`xs.length
+	## = k`, `+=`, `++`) in a claimed body or any function its calls reach:
+	## a size set so is one nothing bounds, before, in or after a loop, so
+	## any such write fails closed, whatever its receiver.
+	length_held : KavaCostCheck.Judging,
+	{
+		span : KavaCostCheck.Span,
+		own : Str,
+	} -> Try({}, Lexer.Fault)
+	length_held = |judging, { span, own }| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $spans = [span]
+		for name in KavaCostCheck.reached_by(judging.reaches, own).to_list() {
+			$spans = $spans.concat(judging.flow.spans.get(name) ?? [])
+		}
+		for each in $spans {
+			var $at = each.first
+			while $at < each.past {
+				is_length = kind($at) == Punct(".") and kind($at + 1) == Name("length")
+				is_stepped_before = [Punct("++"), Punct("--")].contains(kind($at.minus_saturated(2)))
+				if is_length and (KavaCostCheck.is_writing(kind($at + 2)) or is_stepped_before) {
+					here = KavaState.token_at(reader, $at + 1)
+					written = "an array's `length` is written at line ${here.line.to_str()}"
+					unbounded = "so nothing bounds the size it sets by the claim"
+					fix = "make a new array instead, `xs.slice(0, k)`"
+					return Err({
+						why: "cost: ${written}, ${unbounded}: ${fix}",
+						line: here.line,
+						column: here.column,
+					})
+				}
+				$at = $at + 1
+			}
+		}
+		Ok({})
 	}
 
 	## The judging with each top-level function's summaries made, callees
