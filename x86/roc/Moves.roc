@@ -370,9 +370,13 @@ dead_dropped = |statements, { named, beside, walk }| {
 	# and the one kept after that, in a straight run.
 	var $next = NoNext
 	var $second = NoNext
-	for back in 0..<statements.len() {
-		at = statements.len() - 1 - back
-		statement = statements.get(at) ?? crash "Moves.dead_dropped: a statement"
+	# A while loop, last statement first, not a `for` over a range, whose
+	# every step cost the dev build thousands of instructions on this hot
+	# walk.
+	var $at = statements.len()
+	while $at > 0 {
+		$at = $at - 1
+		statement = statements.get($at) ?? crash "Moves.dead_dropped: a statement"
 		match statement {
 			Mark(label) if !named.contains(label) => {
 				$kept = $kept.append(statement)
