@@ -29,6 +29,27 @@
 --             still held by the Dict while it grows, so it is copied each
 --             time. Found in KavaRules.roc in 4153c48 (now its
 --             `appended_at`, which lets go first).
+--   handed_on `y = f(..., $x, ...)`, a var handed bare to a call (an
+--             argument, a record's `..$x` base or a field's value among the
+--             call's arguments), then $x read later in the same block, then
+--             `$x = ...y...`: the var given back what the call answered, so
+--             the call returned the state it was handed, changed, while the
+--             var still held the old one, and the change copied it whole.
+--             Measured on the pinned Roc's dev build: 40,000 appends cost
+--             162 ms of CPU with the read between and 3 ms without.
+--
+-- handed_on is narrowed the same way. The call must be the line's own (a
+-- var handed into a call nested in its arguments, `f(advance($x))`, is
+-- inner_walk's kind, and a step such as `advance` changes no list), the
+-- line no `if` or `match` (a condition hands $x to a predicate, which
+-- answers no state), and the read no comparison of the answer with the var
+-- (`if walk.bindings == $previous`, a fixed point's test, which needs both
+-- by design and costs a copy a round at most). A call two_line judges (an
+-- updater's first argument or var) is left to it.
+--
+-- Handing a var on and giving it back with no read between copies nothing:
+-- `low = $s` (or `low = if c { $s } else { ... }`) then `$s = f(low)` ran in
+-- 3 ms on the same measure, so an alias is no finding.
 --
 -- two_line is narrowed, precision over recall, since the count is held at
 -- zero: the callee's last name part must say it returns an updated record
@@ -56,6 +77,8 @@ const PLANTS = {
   {name = "KavaTyping.roc before 4153c48", text = "\t\tScoped(_) => {\n\t\t\tinside = KavaTyping.statements(KavaTyping.scope_entered(walk), code.statements)\n\t\t\tKavaTyping.scope_left(inside, walk.scopes)\n\t\t}\n"},
   {name = "KavaRules.roc before 4153c48", text = "\t\t\t\t\t\t\t\tread = ($reads.get(name) ?? []).append(met.name)\n\t\t\t\t\t\t\t\t$reads = $reads.insert(name, read)\n"},
   {name = "the two-line dict shape", text = "\theld = counts.get(key) ?? []\n\tgrown = held.append(1)\n\tcounts.insert(key, grown)\n"},
+  {name = "the handed-on shape, as measured", text = "\twhile $i < n {\n\t\tlowered = lowering($s, $i)\n\t\t$k = $k + $s.count\n\t\t$s = lowered\n\t\t$i = $i + 1\n\t}\n"},
+  {name = "the handed-on shape in a record", text = "\tfor entry in items {\n\t\tmade = instruction_made(context, { entry, low: $low })?\n\t\tsize = $low.out.len()\n\t\t$low = { ..made, size }\n\t}\n"},
 }
 
 -- The findings held, each with its reason: a finding is held when its
@@ -226,6 +249,52 @@ function dict_regrow(path, ls, i, out)
   return nil
 end
 
+-- The vars `rhs` hands bare to its own call: an argument, a record's
+-- `..$x` base or a field's value, inside the line's first parentheses and
+-- no deeper, and not one two_line judges.
+function handed_args(rhs)
+  local found = {}
+  if re_find(rhs, "^(?:if|match) ") ~= nil then return found end
+  local judged = set_of(updater_args(rhs))
+  for m in re_find_all(rhs, "(?:[(,] *|\\.\\.|: )(\\$[a-z][a-z0-9_]*) *[,)}]") do
+    local x = m.groups[1]
+    local depth = 0
+    for i = 1, m.at do
+      local c = sub(rhs, i, i)
+      if c == "(" then depth = depth + 1 end
+      if c == ")" then depth = depth - 1 end
+    end
+    if depth == 1 and not has_key(judged, x) and not has_item(found, x) then push(found, x) end
+  end
+  return found
+end
+
+-- handed_on from line i, `y = ...` at `depth`: x read later in the block,
+-- then `$x = ` given an answer that names y.
+function handed_on(path, ls, i, depth, y, x, out)
+  local read_at = 0
+  for j = i + 1, #ls do
+    local t = ls[j]
+    if trim(t) ~= "" then
+      if indent_of(t) < depth then return nil end
+      local back = re_find(t, "^[ \t]*" .. name_re(x) .. " = (.*)$")
+      if back ~= nil then
+        if read_at > 0 and re_find(" " .. join(split(back.groups[1], ".."), " ") .. " ", "[^A-Za-z0-9_$.]" .. name_re(y) .. "[^A-Za-z0-9_]") ~= nil then
+          push(out, path .. ":" .. read_at .. ": handed_on: `" .. trim(ls[read_at]) .. "` reads " .. x .. " after line " .. i .. ", `" .. trim(ls[i]) .. "`, handed it on, and " .. x .. " is given back the answer")
+        end
+        return nil
+      end
+      if read_at == 0 and re_find(t .. " ", name_re(x) .. "[^A-Za-z0-9_]") ~= nil then
+        -- A fixed point's test of the answer against the var needs both.
+        local compares = re_find(t, "[=!]=") ~= nil and re_find(" " .. t .. " ", "[^A-Za-z0-9_$.]" .. name_re(y) .. "[^A-Za-z0-9_]") ~= nil
+        if compares then return nil end
+        read_at = j
+      end
+    end
+  end
+  return nil
+end
+
 function findings_of(path, text)
   local out = {}
   local ls = lines(text)
@@ -263,6 +332,11 @@ function findings_of(path, text)
       end
     end
     dict_regrow(path, ls, i, out)
+    if b ~= nil and not starts_with(b.groups[3], "|") then
+      for x in handed_args(b.groups[3]) do
+        if x ~= b.groups[2] then handed_on(path, ls, i, #b.groups[1], b.groups[2], x, out) end
+      end
+    end
     if b ~= nil and not starts_with(b.groups[3], "|") then
       local y = b.groups[2]
       local depth = #b.groups[1]
