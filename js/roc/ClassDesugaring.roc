@@ -517,7 +517,9 @@ ClassDesugaring :: [].{
 	member_of : ParserBasics.State, ClassDesugaring.MemberRead -> Ast.Expression
 	member_of = |parser, { object, key, at }| {
 		static_name = match object {
-			Name(class_name, _, _) => {
+			# A name no class declares is no class's (`class_names_in`), so the
+			# classes parsed are searched only for one that is.
+			Name(class_name, _, _) if parser.class_names.contains(class_name) => {
 				declared = parser.classes.find_first(|parsed| parsed.name == class_name)
 				match declared {
 					Ok(parsed) if parsed.statics.contains(key) => Ok("${class_name}.${key}")
