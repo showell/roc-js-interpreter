@@ -1047,8 +1047,11 @@ shape_hints = |had, typed| {
 typed_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
 typed_hints = |context, { states, earlier_hints }| {
 	var $found = earlier_hints
-	for at in 0..<states.len() {
-		given = match (item_at(states, at), item_at(context.code.ops, at)) {
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		given = match (item_at(states, $at), item_at(context.code.ops, $at)) {
 			(Seen(state), Return) if !context.is_main =>
 				match state.kinds.last() {
 					Ok(kind) => consumer_hints(kind, context.signature.result)
@@ -1084,6 +1087,7 @@ typed_hints = |context, { states, earlier_hints }| {
 				$found = $found.append(hint)
 			}
 		}
+		$at = $at + 1
 	}
 	$found
 }
