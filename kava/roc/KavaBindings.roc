@@ -50,6 +50,8 @@ KavaBindings :: [].{
 		at : Dict(Ast.Where, KavaBindings.NamePlace),
 		facts : Dict(KavaBindings.Variable, KavaBindings.VariableFacts),
 		functions : List(KavaBindings.FunctionScope),
+		# The variables a `function name(...)` declaration binds, its name's.
+		declarations : Set(KavaBindings.Variable),
 		# Each scope's enclosing scope, by number; the program's is 0.
 		parents : Dict(U64, U64),
 	}
@@ -68,12 +70,23 @@ KavaBindings :: [].{
 				at: Dict.empty(),
 				facts: Dict.empty(),
 				functions: [],
+				declarations: Set.empty(),
 				parents: Dict.empty(),
 			},
 			scopes: [0],
 			serial: 0,
 		}
 		KavaBindings.block(start, tree).bindings
+	}
+
+	## Whether a variable is a declared function's own: the binding a
+	## `function name(...)` declaration makes, never written again. A
+	## parameter, a local, a pattern's or a loop's name is none, whatever it
+	## is called.
+	is_declared_function : KavaBindings.Bindings, KavaBindings.Variable -> Bool
+	is_declared_function = |bindings, variable| {
+		is_declared = bindings.declarations.contains(variable)
+		is_declared and KavaBindings.facts_of(bindings, variable).writes.is_empty()
 	}
 
 	## The place a name written at `where` stands for; a name the tree
@@ -354,7 +367,14 @@ KavaBindings :: [].{
 			}
 			$walk
 		}
-		FunctionDeclaration(definition, _) => KavaBindings.function(walk, definition.unbox())
+		FunctionDeclaration(definition, slot) => {
+			declared = match KavaBindings.variable_of(walk, slot) {
+				Ok(variable) => walk.bindings.declarations.insert(variable)
+				Err(Unplaced) => walk.bindings.declarations
+			}
+			named = { ..walk, bindings: { ..walk.bindings, declarations: declared } }
+			KavaBindings.function(named, definition.unbox())
+		}
 		If(test, yes, no) => KavaBindings.statement(
 			KavaBindings.statement(KavaBindings.expression(walk, test), yes),
 			no,
@@ -739,6 +759,7 @@ KavaBindings :: [].{
 				at: Dict.empty(),
 				facts: Dict.empty(),
 				functions: [],
+				declarations: Set.empty(),
 				parents: Dict.empty(),
 			},
 			scopes: [0],

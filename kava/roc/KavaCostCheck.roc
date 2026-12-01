@@ -169,10 +169,10 @@ KavaCostCheck :: [].{
 			return Ok({})
 		}
 		index = KavaCostCheck.index_of(reader)
-		calls = KavaCostCheck.calls_of(reader, index)
-		reaches = KavaCostCheck.function_reaches(reader, calls)
 		bindings = KavaBindings.of(tree)
 		flow = KavaCostCheck.flow_of(reader, bindings)
+		calls = KavaCostCheck.calls_of(reader, { index, bindings, flow })
+		reaches = KavaCostCheck.function_reaches(reader, calls)
 		unsummed = {
 			reader: reader,
 			summaries: KavaCostCheck.summaries(
@@ -555,7 +555,24 @@ KavaCostCheck :: [].{
 			$at = $at + 1
 		}
 		for met in KavaCostCheck.uses_in(judging.index, span) {
-			if KavaCostCheck.is_call(reader, met) {
+			is_value = KavaCostCheck.callee_at(judging, met.index) == Value
+			if KavaCostCheck.is_call(reader, met) and is_value {
+				is_new = KavaState.token_at(reader, met.index.minus_saturated(1)).kind == Name("new")
+				text = if is_new {
+					"`new ${met.name}(...)`"
+				} else {
+					"`${met.name}(...)`"
+				}
+				$found = $found.append({
+					index: met.index,
+					degree: KavaCostCheck.constant,
+					kind: Unpriced({
+						text,
+						line: KavaState.token_at(reader, met.index).line,
+						what: Value,
+					}),
+				})
+			} else if KavaCostCheck.is_call(reader, met) {
 				match KavaCostCheck.summary_of(judging, met.name) {
 					Ok(summary) => {
 						$found = $found.append({
@@ -1427,14 +1444,18 @@ KavaCostCheck :: [].{
 	callees_of : KavaState.State,
 	{
 		index : KavaCostCheck.Index,
+		bindings : KavaBindings.Bindings,
+		flow : KavaCostCheck.ProgramFlow,
 		declared : KavaCostCheck.FunctionSpan,
 	} -> List(Str)
-	callees_of = |reader, { index, declared }| {
+	callees_of = |reader, { index, bindings, flow, declared }| {
 		span = { first: declared.first, past: declared.past }
 		var $names = []
 		var $met = Set.empty()
 		for met in KavaCostCheck.uses_in(index, span) {
-			is_callee = KavaCostCheck.is_call(reader, met) and index.declared.contains(met.name)
+			is_named = KavaCostCheck.is_call(reader, met) and index.declared.contains(met.name)
+			key = KavaCostCheck.name_key(reader, { bindings, at: met.index })
+			is_callee = is_named and flow.functions.contains(key)
 			if is_callee and !$met.contains(met.name) {
 				$names = $names.append(met.name)
 				$met = $met.insert(met.name)
@@ -1444,13 +1465,18 @@ KavaCostCheck :: [].{
 	}
 
 	## Each declared function's callees, found once a program.
-	calls_of : KavaState.State, KavaCostCheck.Index -> Dict(Str, List(Str))
-	calls_of = |reader, index| {
+	calls_of : KavaState.State,
+	{
+		index : KavaCostCheck.Index,
+		bindings : KavaBindings.Bindings,
+		flow : KavaCostCheck.ProgramFlow,
+	} -> Dict(Str, List(Str))
+	calls_of = |reader, { index, bindings, flow }| {
 		var $callees = Dict.empty()
 		for declared in reader.functions {
 			$callees = $callees.insert(
 				declared.name,
-				KavaCostCheck.callees_of(reader, { index, declared }),
+				KavaCostCheck.callees_of(reader, { index, bindings, flow, declared }),
 			)
 		}
 		$callees
@@ -2193,6 +2219,9 @@ KavaCostCheck :: [].{
 		scopes : Dict(Str, List(KavaBindings.FunctionScope)),
 		spans : Dict(Str, List(KavaCostCheck.Span)),
 		top_functions : Set(Str),
+		# The keys of the variables declared functions bind, which a call
+		# must name to reach one.
+		functions : Set(Str),
 		keeps : Dict(Str, Bool),
 		holds : Dict(Str, Bool),
 	}
@@ -2278,6 +2307,12 @@ KavaCostCheck :: [].{
 				$top_functions = $top_functions.insert(scope.name)
 			}
 		}
+		var $functions = Set.empty()
+		for variable in bindings.declarations.to_list() {
+			if KavaBindings.is_declared_function(bindings, variable) {
+				$functions = $functions.insert(KavaBindings.key_of(variable))
+			}
+		}
 		var $spans = Dict.empty()
 		for declared in reader.functions {
 			var $at = declared.first
@@ -2296,6 +2331,7 @@ KavaCostCheck :: [].{
 			scopes: $scopes,
 			spans: $spans,
 			top_functions: $top_functions,
+			functions: $functions,
 			keeps: Dict.empty(),
 			holds: Dict.empty(),
 		}
@@ -2580,7 +2616,7 @@ KavaCostCheck :: [].{
 						if KavaCostCheck.is_stored_in_literal(reader, $at) {
 							return escapes("the function writes into a literal it hands on")
 						}
-						match KavaCostCheck.call_of_argument(reader, $at) {
+						match KavaCostCheck.call_of_argument(judging, $at) {
 							Builtin(method) if KavaCostCheck.storing_methods.contains(method) => {
 								return escapes("the function stores by `${method}`")
 							}
@@ -2615,11 +2651,13 @@ KavaCostCheck :: [].{
 					}
 					# A declared function called here, which may capture the family.
 					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
 						{ callee: word, family: capture_family },
 					)
-					if is_called and !$visited.contains(word) and is_capturing {
+					is_entered = is_called and is_function and is_capturing
+					if is_entered and !$visited.contains(word) {
 						match KavaCostCheck.declared_span(judging, word) {
 							Ok(called) => {
 								$visited = $visited.insert(word)
@@ -2784,7 +2822,7 @@ KavaCostCheck :: [].{
 		while $at < span.past {
 			after = kind($at + 1)
 			is_reached = after == Punct(".") or after == Punct("?.") or after == Punct("[")
-			is_handed = match KavaCostCheck.call_of_argument(reader, $at) {
+			is_handed = match KavaCostCheck.call_of_argument(judging, $at) {
 				Declared(_, _) => True
 				Opaque => True
 				_ => False
@@ -3041,17 +3079,38 @@ KavaCostCheck :: [].{
 
 	## A name's variable as a key (KavaBindings.key_of), or a free name's.
 	key_at : KavaCostCheck.Judging, U64 -> Str
-	key_at = |judging, at| {
-		here = KavaState.token_at(judging.reader, at)
+	key_at = |judging, at| KavaCostCheck.name_key(judging.reader, { bindings: judging.bindings, at })
+
+	## The key of the name at token `at` (`key_at`), from the bindings alone.
+	name_key : KavaState.State, { bindings : KavaBindings.Bindings, at : U64 } -> Str
+	name_key = |reader, { bindings, at }| {
+		here = KavaState.token_at(reader, at)
 		match here.kind {
 			Name(word) => {
 				placed = { line: here.line, column: here.column }
-				match KavaBindings.place_at(judging.bindings, { at: placed, name: word }) {
+				match KavaBindings.place_at(bindings, { at: placed, name: word }) {
 					Bound(variable) => KavaBindings.key_of(variable)
 					Free(free) => "free ${free}"
 				}
 			}
 			_ => ""
+		}
+	}
+
+	## What the callee named at token `at` binds to, by its place, never its
+	## spelling: a declared function's own binding (`Function`), a name the
+	## program doesn't declare (`Unbound`: a builtin, or one declared
+	## nowhere), or any other variable, a parameter, a local, a pattern's or
+	## a loop's name (`Value`), whose call kava can't resolve.
+	callee_at : KavaCostCheck.Judging, U64 -> [Function, Unbound, Value]
+	callee_at = |judging, at| {
+		key = KavaCostCheck.key_at(judging, at)
+		if judging.flow.functions.contains(key) {
+			Function
+		} else if key.starts_with("free ") {
+			Unbound
+		} else {
+			Value
 		}
 	}
 
@@ -3112,11 +3171,13 @@ KavaCostCheck :: [].{
 					}
 					# A declared function called here, which may capture the family.
 					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
 						{ callee: word, family: capture_family },
 					)
-					if is_called and !$visited.contains(word) and is_capturing {
+					is_entered = is_called and is_function and is_capturing
+					if is_entered and !$visited.contains(word) {
 						match KavaCostCheck.declared_span(judging, word) {
 							Ok(called) => {
 								$visited = $visited.insert(word)
@@ -3351,7 +3412,7 @@ KavaCostCheck :: [].{
 	argument_use = |
 		judging,
 		{ at, growth, visited },
-	| match KavaCostCheck.call_of_argument(judging.reader, at) {
+	| match KavaCostCheck.call_of_argument(judging, at) {
 		Builtin("") => Ok({})
 		Builtin(method) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
 		Declared(callee, position) => {
@@ -3438,15 +3499,18 @@ KavaCostCheck :: [].{
 	## What call, if any, the name at `at` is an argument of: none, a
 	## builtin the cost table prices, by its method (`""` for a copying
 	## constructor or a conversion), a declared function's by its name and
-	## the argument's place, or a call kava can't see into.
-	call_of_argument : KavaState.State,
+	## the argument's place, or a call kava can't see into, a value's among
+	## them (a callee bound to a parameter, a local, a pattern or a loop's
+	## name, whatever it is called).
+	call_of_argument : KavaCostCheck.Judging,
 	U64 -> [
 		NotPassed,
 		Builtin(Str),
 		Declared(Str, U64),
 		Opaque,
 	]
-	call_of_argument = |reader, at| {
+	call_of_argument = |judging, at| {
+		reader = judging.reader
 		kind = |index| KavaState.token_at(reader, index).kind
 		is_held = match kind(at.minus_saturated(1)) {
 			Name(word) => ["own", "lent", "inout"].contains(word)
@@ -3480,16 +3544,18 @@ KavaCostCheck :: [].{
 					member = kind($index.minus_saturated(2))
 					is_method = member == Punct(".")
 					is_new = member == Name("new")
+					is_value = KavaCostCheck.callee_at(judging, $index.minus_saturated(1)) == Value
 					statements = ["if", "while", "for", "switch", "catch", "return", "typeof"]
 					return match callee {
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
+						Name(word) if is_value and !is_method and !KavaCostCheck.is_value_word(statements, word) => Opaque
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
 						Name(word) if KavaCostCheck.is_value_word(statements, word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
 						Name(word) if !is_method and !is_new => Declared(word, $commas)
 						# Parentheses round the value alone, `f((x))`: what they stand in.
 						Punct(word) if word != ")" and word != "]" and $commas == 0 => {
-							KavaCostCheck.call_of_argument(reader, $index)
+							KavaCostCheck.call_of_argument(judging, $index)
 						}
 						_ => Opaque
 					}
