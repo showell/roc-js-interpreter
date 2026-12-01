@@ -1,0 +1,20 @@
+// refused: cost: the loop at line 5 walks `b`, another parameter its body may grow at line 7, which a call may pass the walked array for, so kava can't bound its trips by the claim `a.length`: grow a fresh array instead, and walk it after the loop (line 5, column 3)
+function g(a, b) cost linear(a.length) {
+  const n0 = a.length;
+  let s = 0;
+  for (const x of a) {
+    s += 1;
+    if (b.length < n0 * n0) b.push(0);
+  }
+  return s;
+}
+size g(n) {
+  return [Array.from({ length: n }, (_, i) => i), []];
+}
+function f(xs) cost linear(xs.length) {
+  return g(xs, xs);
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
