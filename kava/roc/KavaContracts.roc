@@ -208,7 +208,9 @@ KavaContracts :: [].{
 					Ok({ before, after: _ }) => before
 					Err(_) => name
 				}
-				if !own.contains(root) {
+				# Every length is forgotten at each call, where another function's
+				# change could happen, so it makes nothing volatile.
+				if !own.contains(root) and name != KavaContracts.every_length {
 					$volatile = $volatile.insert(name)
 				}
 			}
@@ -529,6 +531,9 @@ KavaContracts :: [].{
 	## Every fact about `name` forgotten (its type's range kept).
 	forget : KavaContracts.Knowledge, Str -> KavaContracts.Knowledge
 	forget = |known, name| {
+		if name == KavaContracts.every_length {
+			return KavaContracts.forget_lengths(known)
+		}
 		var $differences = known.differences
 		for (key, difference) in known.differences.to_list() {
 			if difference.left == name or difference.right == name {
@@ -540,6 +545,17 @@ KavaContracts :: [].{
 			Err(KeyNotFound) => known.ranges.remove(name)
 		}
 		{ ..known, ranges, differences: $differences }
+	}
+
+	## Every length's facts forgotten: `b.length` for each array `b`.
+	forget_lengths : KavaContracts.Knowledge -> KavaContracts.Knowledge
+	forget_lengths = |known| {
+		is_length = |held_name| held_name.ends_with(".length")
+		differences = known.differences.keep_if(
+			|(_, difference)| !(is_length(difference.left) or is_length(difference.right)),
+		)
+		ranges = known.ranges.keep_if(|(held_name, _)| !is_length(held_name))
+		{ ..known, ranges, differences }
 	}
 
 	forget_all : KavaContracts.Knowledge, List(Str) -> KavaContracts.Knowledge
@@ -1576,6 +1592,26 @@ KavaContracts :: [].{
 		KavaContracts.with_write(footprint, { name: "${name}.length", write: Any })
 	}
 
+	## The write that stands for every array's length: a call may change an
+	## array that other names reach (an alias, a record's field, a capture),
+	## so after one no length's fact is kept.
+	every_length : Str
+	every_length = "*.length"
+
+	with_every_length_write : KavaContracts.Footprint -> KavaContracts.Footprint
+	with_every_length_write = |footprint| {
+		KavaContracts.with_write(footprint, { name: KavaContracts.every_length, write: Any })
+	}
+
+	## Whether a call's callee changes no array: `Math`'s functions and the
+	## integer conversions.
+	changes_no_array : Ast.Expression -> Bool
+	changes_no_array = |callee| match callee {
+		Member(Name("Math", _, _), _, _) => True
+		Name(name, _, _) => ["toI32", "toI64", "toNumber", "divTrunc"].contains(name)
+		_ => False
+	}
+
 	target_written : KavaContracts.Footprint,
 	{
 		target : Ast.Target,
@@ -1701,6 +1737,9 @@ KavaContracts :: [].{
 				{ target, write: Down },
 			)
 			Destructure(pattern, _, _) => KavaContracts.pattern_written(footprint, pattern)
+			Call(callee, arguments, _) if KavaContracts.changes_no_array(callee) => {
+				KavaContracts.with_handed_names(footprint, arguments)
+			}
 			Call(
 				Member(
 					Name(name, _, _),
@@ -1710,13 +1749,23 @@ KavaContracts :: [].{
 				arguments,
 				_,
 			) => {
-				KavaContracts.with_handed_names(
-					KavaContracts.with_length_write(footprint, name),
-					arguments,
+				KavaContracts.with_every_length_write(
+					KavaContracts.with_handed_names(
+						KavaContracts.with_length_write(footprint, name),
+						arguments,
+					),
 				)
 			}
-			Call(_, arguments, _) => KavaContracts.with_handed_names(footprint, arguments)
-			New(_, arguments, _) => KavaContracts.with_handed_names(footprint, arguments)
+			Call(_, arguments, _) => {
+				KavaContracts.with_every_length_write(
+					KavaContracts.with_handed_names(footprint, arguments),
+				)
+			}
+			New(_, arguments, _) => {
+				KavaContracts.with_every_length_write(
+					KavaContracts.with_handed_names(footprint, arguments),
+				)
+			}
 			Function(definition) => {
 				written = { definition: Box.unbox(definition), declared: False }
 				{ ..footprint, functions: footprint.functions.append(written) }
@@ -1974,10 +2023,16 @@ KavaContracts :: [].{
 			) => assigned
 			_ => expression
 		}
-		KavaContracts.calls_proved(
-			KavaContracts.forget_all(known, KavaContracts.writes_of(checked)),
-			checked,
+		# The call itself changes arrays only after its `requires` is proved,
+		# so every length is forgotten only for a call among its parts.
+		inner = KavaContracts.expression_parts(checked).fold(
+			KavaContracts.footprint_none,
+			KavaContracts.gather_expression,
+		).writes.keys()
+		writes = KavaContracts.writes_of(checked).keep_if(
+			|name| name != KavaContracts.every_length or inner.contains(name),
 		)
+		KavaContracts.calls_proved(KavaContracts.forget_all(known, writes), checked)
 	}
 
 	calls_proved : KavaContracts.Knowledge, Ast.Expression -> Try({}, Lexer.Fault)
