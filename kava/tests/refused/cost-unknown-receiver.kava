@@ -1,0 +1,11 @@
+// refused: cost: `box.push` at line 5 has no cost in kava's table: give `f` no cost claim, or call it on a value kava traces to an array or a string (a parameter, a typed local, or a local given one) (see kava/README.md's cost table) (line 5, column 32)
+const box = { push: (v) => 0 };
+function f(xs) cost linear(xs.length) {
+  let s = 0;
+  for (const x of xs) s += box.push(x);
+  return s;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
