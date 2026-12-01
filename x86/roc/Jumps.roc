@@ -209,18 +209,23 @@ unreached_dropped = |statements, { named, beside }| {
 }
 
 ## The statements with each jump to the labels right after it taken out.
+## A while loop walks them, not a `for` over a range, whose every step cost
+## the dev build thousands of instructions on one of the lowering's hottest
+## walks.
 next_jumps_dropped : List(Assembly.Statement) -> List(Assembly.Statement)
 next_jumps_dropped = |statements| {
 	var $kept = List.with_capacity(statements.len())
-	for at in 0..<statements.len() {
-		statement = statements.get(at) ?? crash "Jumps.next_jumps_dropped: a statement"
+	var $at = 0
+	while $at < statements.len() {
+		statement = statements.get($at) ?? crash "Jumps.next_jumps_dropped: a statement"
 		next_to = match statement {
-			JmpTo(label) => marks_after(statements, at).contains(label)
+			JmpTo(label) => marks_after(statements, $at).contains(label)
 			_ => False
 		}
 		if !next_to {
 			$kept = $kept.append(statement)
 		}
+		$at = $at + 1
 	}
 	$kept
 }
