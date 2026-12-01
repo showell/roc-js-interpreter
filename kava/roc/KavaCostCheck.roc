@@ -2271,10 +2271,11 @@ KavaCostCheck :: [].{
 	}
 
 	## Whether a value can't hold an array: a number, a length, an element,
-	## or what a keeping method gives.
+	## a copy (`new Set(xs)`), or what a keeping method gives.
 	is_detached : KavaBindings.Bindings, Ast.Expression -> Bool
 	is_detached = |bindings, value| match value {
 		Index(_, _, _) => True
+		New(Name(name, _, _), _, _) => KavaCost.constructors.contains(name)
 		Call(Member(_, method, _), _, _) => KavaCostCheck.keeping_methods.contains(method)
 		_ => KavaBindings.is_numeric_value(bindings, value)
 	}
@@ -2437,6 +2438,9 @@ KavaCostCheck :: [].{
 		if KavaCostCheck.is_parameter_declaration(reader, at) {
 			return Ok({})
 		}
+		if after == Punct("?.") {
+			return Err(Grows("on which its body calls through `?.`"))
+		}
 		if after == Punct(".") and kind(at + 2) == Name("length") {
 			return if KavaCostCheck.is_writing(kind(at + 3)) {
 				Err(Grows("whose length its body writes"))
@@ -2456,7 +2460,8 @@ KavaCostCheck :: [].{
 			return match (kind(at + 2), kind(at + 3)) {
 				(Name(method), Punct("(")) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
 				(Name(method), _) if ["push", "unshift", "splice"].contains(method) => Err(Grows("which its body grows"))
-				(Name(method), _) => Err(Grows("on which its body calls `${method}`"))
+				(Name(method), Punct("(")) => Err(Grows("on which its body calls `${method}`"))
+				(Name(field), _) => Err(Grows("whose field `${field}` its body reaches"))
 				_ => Err(Grows("which its body may grow"))
 			}
 		}
