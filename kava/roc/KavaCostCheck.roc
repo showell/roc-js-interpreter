@@ -2205,12 +2205,18 @@ KavaCostCheck :: [].{
 			judging.index.bodies,
 			{ key: |body| body.first, target: head_past.minus_saturated(1) },
 		)
-		body = judging.index.bodies.get(found) ?? { line: 0, first: head_past, past: head_past }
+		body = judging.index.bodies.get(found) ?? {
+			line: 0,
+			first: head_past,
+			past: head_past,
+		}
 		span = { first: body.first, past: body.past }
 		var $parameters = []
 		var $index = 0
 		while $index < owner.parameters.len() {
-			$parameters = $parameters.append(KavaBindings.key_of({ scope: owner.serial, index: $index }))
+			$parameters = $parameters.append(
+				KavaBindings.key_of({ scope: owner.serial, index: $index }),
+			)
 			$index = $index + 1
 		}
 		parameters = $parameters
@@ -2222,7 +2228,8 @@ KavaCostCheck :: [].{
 			var $others = Set.empty()
 			for key in parameters {
 				own = KavaCostCheck.family_of(judging, Set.empty().insert(key))
-				is_used = own.arrays.union(own.holders).to_list().any(|member| used.contains(member))
+				members = own.arrays.union(own.holders).to_list()
+				is_used = members.any(|member| used.contains(member))
 				if !family.arrays.contains(key) and is_used {
 					$others = $others.insert(key)
 				}
@@ -2345,7 +2352,10 @@ KavaCostCheck :: [].{
 						Nothing
 					} else {
 						match write.assigned {
-							Given(value) => KavaCostCheck.joined_by(judging, { value, family, reads })
+							Given(value) => KavaCostCheck.joined_by(
+								judging,
+								{ assigned: value, family, reads },
+							)
 							Mixed(_, _) if reads.any(is_member) => Holder
 							Mixed(_, _) => Nothing
 						}
@@ -2366,7 +2376,10 @@ KavaCostCheck :: [].{
 					match write.assigned {
 						Given(value) if $arrays.contains(held) => {
 							for source in KavaBindings.sources(value) ?? [] {
-								place = KavaBindings.place_at(bindings, { at: source.at, name: source.name })
+								place = KavaBindings.place_at(
+									bindings,
+									{ at: source.at, name: source.name },
+								)
 								copied = KavaCostCheck.place_key(place)
 								if !source.lengthed and !is_member(copied) {
 									$arrays = $arrays.insert(copied)
@@ -2394,11 +2407,12 @@ KavaCostCheck :: [].{
 	## otherwise), or nothing (a value that can't hold one).
 	joined_by : KavaCostCheck.Judging,
 	{
-		value : Ast.Expression,
+		assigned : Ast.Expression,
 		family : KavaCostCheck.Family,
 		reads : List(Str),
 	} -> [Array, Holder, Nothing]
-	joined_by = |judging, { value, family, reads }| {
+	joined_by = |judging, { assigned, family, reads }| {
+		value = assigned
 		bindings = judging.bindings
 		is_member = |key| family.arrays.contains(key) or family.holders.contains(key)
 		is_aliased = (KavaBindings.sources(value) ?? []).any(
@@ -2408,8 +2422,15 @@ KavaCostCheck :: [].{
 			},
 		)
 		is_holder_element = match value {
-			Index(receiver, _, _) => KavaCostCheck.is_holder_value(judging, { tree: receiver, family })
-			Call(Member(receiver, method, _), _, _) => {
+			Index(receiver, _, _) => KavaCostCheck.is_holder_value(
+				judging,
+				{ tree: receiver, family },
+			)
+			Call(
+				Member(receiver, method, _),
+				_,
+				_,
+			) => {
 				is_element = !KavaCostCheck.counting_methods.contains(method)
 				is_element and KavaCostCheck.is_holder_value(judging, { tree: receiver, family })
 			}
@@ -2422,7 +2443,11 @@ KavaCostCheck :: [].{
 		# A Map or a Set made of copies, or of nothing of the family, holds
 		# none of it; made of an array of the family itself, it holds it.
 		is_copied_new = match value {
-			New(Name(name, _, _), arguments, _) if KavaCost.constructors.contains(name) => {
+			New(
+				Name(name, _, _),
+				arguments,
+				_,
+			) if KavaCost.constructors.contains(name) => {
 				arguments.all(
 					|argument| match argument {
 						Single(tree) => KavaCostCheck.is_items_copy(tree) or !reads_family(tree)
@@ -2445,7 +2470,11 @@ KavaCostCheck :: [].{
 	}
 
 	## Whether a value is a holder of the family, or an element of one.
-	is_holder_value : KavaCostCheck.Judging, { tree : Ast.Expression, family : KavaCostCheck.Family } -> Bool
+	is_holder_value : KavaCostCheck.Judging,
+	{
+		tree : Ast.Expression,
+		family : KavaCostCheck.Family,
+	} -> Bool
 	is_holder_value = |judging, { tree, family }| match tree {
 		Name(name, _, at) => {
 			place = KavaBindings.place_at(judging.bindings, { at, name })
@@ -2461,8 +2490,16 @@ KavaCostCheck :: [].{
 	is_counted : KavaBindings.Bindings, Ast.Expression -> Bool
 	is_counted = |bindings, value| match value {
 		Member(_, "length", _) => True
-		Index(Name(_, _, _), _, _) => True
-		Call(Member(_, method, _), _, _) => KavaCostCheck.counting_methods.contains(method)
+		Index(
+			Name(_, _, _),
+			_,
+			_,
+		) => True
+		Call(
+			Member(_, method, _),
+			_,
+			_,
+		) => KavaCostCheck.counting_methods.contains(method)
 		_ => KavaBindings.is_numeric_value(bindings, value)
 	}
 
@@ -2471,7 +2508,15 @@ KavaCostCheck :: [].{
 	## hold no family member but by a callback's reads.
 	is_items_copy : Ast.Expression -> Bool
 	is_items_copy = |value| match value {
-		Call(Member(Name(_, _, _), method, _), _, _) => KavaCostCheck.keeping_methods.contains(method)
+		Call(
+			Member(
+				Name(_, _, _),
+				method,
+				_,
+			),
+			_,
+			_,
+		) => KavaCostCheck.keeping_methods.contains(method)
 		_ => False
 	}
 
@@ -2573,7 +2618,12 @@ KavaCostCheck :: [].{
 	is_parameter_declaration = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		leads = [Punct("("), Punct(",")].contains(kind(at.minus_saturated(1)))
-		follows = leads and [Punct(","), Punct(")"), Punct(":"), Punct("=")].contains(kind(at + 1))
+		follows = leads and [
+			Punct(","),
+			Punct(")"),
+			Punct(":"),
+			Punct("="),
+		].contains(kind(at + 1))
 		match KavaCostCheck.opener_of(reader, at) {
 			Ok(open) => {
 				named = kind(open.minus_saturated(2)) == Name("function")
@@ -2714,7 +2764,10 @@ KavaCostCheck :: [].{
 	## element of a holder, or a holder's element method's result, is read
 	## on by the same rule.
 	reach_after : KavaCostCheck.Judging,
-	{ end : U64, is_holder : Bool } -> [Reached(Try({}, Str)), Bare]
+	{
+		end : U64,
+		is_holder : Bool,
+	} -> [Reached(Try({}, Str)), Bare]
 	reach_after = |judging, { end, is_holder }| {
 		reader = judging.reader
 		kind = |index| KavaState.token_at(reader, index).kind
@@ -2765,7 +2818,10 @@ KavaCostCheck :: [].{
 	## at `end`: the reach an array may have; as a bare value, a hand-on,
 	## refused.
 	element_reach : KavaCostCheck.Judging, U64 -> [Reached(Try({}, Str)), Bare]
-	element_reach = |judging, end| match KavaCostCheck.reach_after(judging, { end, is_holder: False }) {
+	element_reach = |judging, end| match KavaCostCheck.reach_after(
+		judging,
+		{ end, is_holder: False },
+	) {
 		Bare => Reached(Err("an element of which its body hands on"))
 		reached => reached
 	}
@@ -2777,7 +2833,10 @@ KavaCostCheck :: [].{
 		growth : KavaCostCheck.Growth,
 		visited : Set(Str),
 	} -> Try({}, [Grows(Str), Passed])
-	argument_use = |judging, { at, growth, visited }| match KavaCostCheck.call_of_argument(judging.reader, at) {
+	argument_use = |
+		judging,
+		{ at, growth, visited },
+	| match KavaCostCheck.call_of_argument(judging.reader, at) {
 		Builtin("") => Ok({})
 		Builtin(method) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
 		Declared(callee, position) => {
@@ -2824,7 +2883,11 @@ KavaCostCheck :: [].{
 				}
 				read = KavaCostCheck.growth_in(
 					judging,
-					{ growth: grown, span, visited: visited.insert(marker).insert(callee) },
+					{
+						growth: grown,
+						span,
+						visited: visited.insert(marker).insert(callee),
+					},
 				)
 				read.is_ok()
 			}
