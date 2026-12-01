@@ -1,0 +1,21 @@
+// refused: cost: `scan(k)` at line 15 walks `k`, its claim's `k` at this call, which the claim's size `n` doesn't name, so nothing bounds it by n: claim `cost quadratic(n + k)`, or bound it in the function's `requires`, `k <= n` (line 15, column 41)
+function scan(k: i32): i32 requires 0 <= k cost linear(k) {
+  let t: i32 = 0;
+  for (let i: i32 = 0; i < k; i++) t++;
+  return t;
+}
+
+size scan(n) {
+  return [n];
+}
+
+function rows(k: i32, n: i32): i32 requires 0 <= k && k <= n cost quadratic(n) {
+  k = k + n;
+  let t: i32 = 0;
+  for (let j: i32 = 0; j < n; j++) t += scan(k);
+  return t;
+}
+
+size rows(n) {
+  return [n, n];
+}

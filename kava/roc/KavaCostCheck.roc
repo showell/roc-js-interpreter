@@ -1569,7 +1569,19 @@ KavaCostCheck :: [].{
 		}
 		claimed_words = KavaCostCheck.words_of(sized)
 		reached = KavaCostCheck.reached_arrays(reader, { name: root, span: found.span })
-		match reached.find_first(|held| !claimed_words.contains(held.name)) {
+		is_loose = |held| {
+			KavaCostCheck.is_unbounded(
+				reader,
+				{
+					held: held,
+					lengthed: held.lengthed or root != walked,
+					claimed_words: claimed_words,
+					costed: found.costed,
+					span: found.span,
+				},
+			)
+		}
+		match reached.find_first(is_loose) {
 			Err(_) => Err(Named)
 			Ok(held) => {
 				claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
@@ -1586,7 +1598,8 @@ KavaCostCheck :: [].{
 				}
 				unnamed = "which the claim's size `${sized}` doesn't name"
 				unbounded = "${said} walks `${walked}`${through}, ${unnamed}"
-				fix = "claim `cost ${word}(${sized} + ${term})`"
+				claim_fix = "claim `cost ${word}(${sized} + ${term})`"
+				fix = "${claim_fix}${KavaCostCheck.required_fix(term, sized)}"
 				Ok("${unbounded}, so nothing bounds it by n: ${fix}")
 			}
 		}
@@ -1641,7 +1654,20 @@ KavaCostCheck :: [].{
 								reader,
 								{ name: source.name, span: found.span },
 							)
-							match reached.find_first(|held| !claimed_words.contains(held.name)) {
+							is_length = callee_sized.contains("${parameter}.length")
+							is_loose = |held| {
+								KavaCostCheck.is_unbounded(
+									reader,
+									{
+										held: held,
+										lengthed: held.lengthed or source.lengthed or is_length,
+										claimed_words: claimed_words,
+										costed: found.costed,
+										span: found.span,
+									},
+								)
+							}
+							match reached.find_first(is_loose) {
 								Ok(held) => {
 									return Ok(
 										KavaCostCheck.callee_text(
@@ -1704,8 +1730,159 @@ KavaCostCheck :: [].{
 		called = "`${call}` at line ${line} walks `${term}`"
 		walks = "${called}, its claim's `${theirs}` at this call${through}"
 		unnamed = "which the claim's size `${found.sized}` doesn't name"
-		fix = "claim `cost ${word}(${found.sized} + ${term})`"
+		claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
+		fix = "${claim_fix}${KavaCostCheck.required_fix(term, found.sized)}"
 		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
+	}
+
+	## The second fix for a size a `requires` could bound
+	## (`is_required_below`): a parameter's word, under a claim of one word
+	## or one length; else none.
+	required_fix : Str, Str -> Str
+	required_fix = |term, sized| {
+		root = match sized.split_first(".length") {
+			Ok({ before, after: "" }) => before
+			_ => sized
+		}
+		if KavaCostCheck.is_word(term) and KavaCostCheck.is_word(root) {
+			", or bound it in the function's `requires`, `${term} <= ${sized}`"
+		} else {
+			""
+		}
+	}
+
+	## Whether a size the lineage reaches is unbounded by the claim: its
+	## array isn't a word of the claim's size, and no proved `requires`
+	## bounds it (`is_required_below`).
+	is_unbounded : KavaState.State,
+	{
+		held : KavaCostCheck.SizeSource,
+		lengthed : Bool,
+		claimed_words : List(Str),
+		costed : KavaState.Costed,
+		span : KavaCostCheck.Span,
+	} -> Bool
+	is_unbounded = |reader, found| {
+		is_named = found.claimed_words.contains(found.held.name)
+		bound = {
+			name: found.held.name,
+			claimed_words: found.claimed_words,
+			costed: found.costed,
+			span: found.span,
+		}
+		is_required = !found.lengthed and KavaCostCheck.is_required_below(reader, bound)
+		!is_named and !is_required
+	}
+
+	## Whether the function's own `requires` bounds a parameter by a word of
+	## its claim's size: a conjunct `k <= b`, `k < b`, `b >= k` or `b > k`,
+	## `b` a word of the claim (`n`) or its length (`xs.length`), in a clause
+	## with no `||`. KavaContracts proves each `requires` at every call, and
+	## both the claim's size and the clause are read at the function's
+	## entry, so the bound holds wherever `k` keeps its entry value: `k` is
+	## a parameter of the function the body never writes (`k = ...`, `k += ...`,
+	## `k++`, `--k`). A length isn't bounded this way: a body may grow its
+	## array.
+	is_required_below : KavaState.State,
+	{
+		name : Str,
+		claimed_words : List(Str),
+		costed : KavaState.Costed,
+		span : KavaCostCheck.Span,
+	} -> Bool
+	is_required_below = |reader, found| {
+		name = found.name
+		is_named_function = |contracted| contracted.name == found.costed.name
+		contracted = match reader.contracted_functions.find_first(is_named_function) {
+			Ok(match_found) if found.costed.name != "" => match_found
+			_ => return False
+		}
+		is_parameter = contracted.parameters.any(|parameter| parameter.name == name)
+		if !is_parameter or KavaCostCheck.is_written_in(reader, { name: name, span: found.span }) {
+			return False
+		}
+		is_claimed = |text| {
+			root = match text.split_first(".length") {
+				Ok({ before, after: "" }) => before
+				_ => text
+			}
+			KavaCostCheck.is_word(root) and found.claimed_words.contains(root)
+		}
+		is_below = |conjunct| {
+			at_most = match conjunct.split_first("<=") {
+				Ok({ before, after }) => before == name and is_claimed(after)
+				Err(_) => False
+			}
+			at_least = match conjunct.split_first(">=") {
+				Ok({ before, after }) => after == name and is_claimed(before)
+				Err(_) => False
+			}
+			under = match conjunct.split_first("<") {
+				Ok({ before, after }) => before == name and is_claimed(after)
+				Err(_) => False
+			}
+			over = match conjunct.split_first(">") {
+				Ok({ before, after }) => after == name and is_claimed(before)
+				Err(_) => False
+			}
+			at_most or at_least or under or over
+		}
+		contracted.clauses.any(
+			|clause| {
+				text = KavaCostCheck.without_spaces(clause.text)
+				is_required = clause.word == Requires and !text.contains("||")
+				is_required and Str.split_on(text, "&&").any(is_below)
+			},
+		)
+	}
+
+	## A text with its spaces taken out, so `k <= n` reads as `k<=n`.
+	without_spaces : Str -> Str
+	without_spaces = |text| {
+		kept = text.to_utf8().drop_if(|byte| byte == ' ')
+		Str.from_utf8(kept) ?? crash "KavaCostCheck.without_spaces: UTF-8 less its spaces is UTF-8"
+	}
+
+	## Whether a body writes a name: `k = ...`, `k += ...` (any compound
+	## assignment), `k++`, `k--`, `++k` or `--k`, not a field's `o.k = ...`.
+	is_written_in : KavaState.State, { name : Str, span : KavaCostCheck.Span } -> Bool
+	is_written_in = |reader, { name, span }| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		writes = [
+			"=",
+			"+=",
+			"-=",
+			"*=",
+			"/=",
+			"%=",
+			"**=",
+			"<<=",
+			">>=",
+			">>>=",
+			"&=",
+			"|=",
+			"^=",
+			"&&=",
+			"||=",
+			"??=",
+			"++",
+			"--",
+		]
+		is_write = |at| match kind(at) {
+			Punct(text) => writes.contains(text)
+			_ => False
+		}
+		var $at = span.first
+		while $at < span.past {
+			before = kind($at.minus_saturated(1))
+			is_member = before == Punct(".") or before == Punct("?.")
+			is_prefixed = before == Punct("++") or before == Punct("--")
+			if kind($at) == Name(name) and !is_member and (is_write($at + 1) or is_prefixed) {
+				return True
+			}
+			$at = $at + 1
+		}
+		False
 	}
 
 	## A claim's size, or none for `constant`.
@@ -2269,6 +2446,10 @@ KavaCostCheck :: [].{
 		rewritten = "so write `${found.name}` with a loop"
 		"`${called}` at line ${line}, ${reaching}, ${unbounded}: ${recursive}, ${rewritten}"
 	}
+
+	## A `requires` is read with its spaces out, so `k <= n` and `k<=n` match
+	## the same bound.
+	expect KavaCostCheck.without_spaces("0 <= k && k <= n") == "0<=k&&k<=n"
 
 	## `includes` and `splice` walk their receiver.
 	expect KavaCostCheck.walks_receiver("includes") and KavaCostCheck.walks_receiver("splice")
