@@ -532,7 +532,13 @@ KavaContracts :: [].{
 	forget : KavaContracts.Knowledge, Str -> KavaContracts.Knowledge
 	forget = |known, name| {
 		if name == KavaContracts.every_length {
-			return KavaContracts.forget_lengths(known)
+			# Every length's facts: `b.length` for each array `b`.
+			is_length = |held_name| held_name.ends_with(".length")
+			kept = known.differences.keep_if(
+				|(_, difference)| !(is_length(difference.left) or is_length(difference.right)),
+			)
+			lengthless = known.ranges.keep_if(|(held_name, _)| !is_length(held_name))
+			return { ..known, ranges: lengthless, differences: kept }
 		}
 		var $differences = known.differences
 		for (key, difference) in known.differences.to_list() {
@@ -545,17 +551,6 @@ KavaContracts :: [].{
 			Err(KeyNotFound) => known.ranges.remove(name)
 		}
 		{ ..known, ranges, differences: $differences }
-	}
-
-	## Every length's facts forgotten: `b.length` for each array `b`.
-	forget_lengths : KavaContracts.Knowledge -> KavaContracts.Knowledge
-	forget_lengths = |known| {
-		is_length = |held_name| held_name.ends_with(".length")
-		differences = known.differences.keep_if(
-			|(_, difference)| !(is_length(difference.left) or is_length(difference.right)),
-		)
-		ranges = known.ranges.keep_if(|(held_name, _)| !is_length(held_name))
-		{ ..known, ranges, differences }
 	}
 
 	forget_all : KavaContracts.Knowledge, List(Str) -> KavaContracts.Knowledge
@@ -1607,7 +1602,11 @@ KavaContracts :: [].{
 	## integer conversions.
 	changes_no_array : Ast.Expression -> Bool
 	changes_no_array = |callee| match callee {
-		Member(Name("Math", _, _), _, _) => True
+		Member(
+			Name("Math", _, _),
+			_,
+			_,
+		) => True
 		Name(name, _, _) => ["toI32", "toI64", "toNumber", "divTrunc"].contains(name)
 		_ => False
 	}

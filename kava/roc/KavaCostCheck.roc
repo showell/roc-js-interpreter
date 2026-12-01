@@ -1393,7 +1393,10 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			match KavaCostCheck.unnamed_size(judging, { point, costed: judged.costed, span: judged.span }) {
+			match KavaCostCheck.unnamed_size(
+				judging,
+				{ point, costed: judged.costed, span: judged.span },
+			) {
 				Ok(why) => return faulted(why)
 				Err(Named) => {}
 			}
@@ -1538,14 +1541,18 @@ KavaCostCheck :: [].{
 			Ok({ before, after: "" }) => before
 			_ => walked
 		}
-		claimed_words = KavaCostCheck.words_of(sized)
 		# `size` is loop_size's word for a loop whose shape says no size.
-		if KavaCostCheck.is_free(point.degree) or walked == "size" or !KavaCostCheck.is_word(root) or claimed_words.contains(root) or KavaCostCheck.is_declared_in(reader, { name: root, span: found.span }) {
+		is_unsized = walked == "size" or !KavaCostCheck.is_word(root)
+		is_named = KavaCostCheck.words_of(sized).contains(root)
+		is_local = KavaCostCheck.is_declared_in(reader, { name: root, span: found.span })
+		if KavaCostCheck.is_free(point.degree) or is_unsized or is_named or is_local {
 			return Err(Named)
 		}
-		word = KavaCostCheck.degree_word(KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree)
+		claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
+		word = KavaCostCheck.degree_word(claimed)
 		unbounded = "${said} walks `${walked}`, which the claim's size `${sized}` doesn't name"
-		Ok("${unbounded}, so nothing bounds it by n: claim `cost ${word}(${sized} + ${walked})`")
+		fix = "claim `cost ${word}(${sized} + ${walked})`"
+		Ok("${unbounded}, so nothing bounds it by n: ${fix}")
 	}
 
 	## Whether a body declares `name` (`const`, `let` or `var`): a local's
@@ -1572,14 +1579,18 @@ KavaCostCheck :: [].{
 	is_word = |text| {
 		bytes = text.to_utf8()
 		match bytes.first() {
-			Ok(first) => !(first >= '0' and first <= '9') and bytes.all(KavaCostCheck.is_word_byte)
+			Ok(first) => {
+				is_digit = first >= '0' and first <= '9'
+				!is_digit and bytes.all(KavaCostCheck.is_word_byte)
+			}
 			Err(_) => False
 		}
 	}
 
 	is_word_byte : U8 -> Bool
 	is_word_byte = |byte| {
-		(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '_' or byte == '$'
+		is_letter = (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z')
+		is_letter or (byte >= '0' and byte <= '9') or byte == '_' or byte == '$'
 	}
 
 	## The names in a size's text, in order.
@@ -1591,16 +1602,20 @@ KavaCostCheck :: [].{
 			if KavaCostCheck.is_word_byte(byte) {
 				$current = $current.append(byte)
 			} else if !$current.is_empty() {
-				$words = $words.append(Str.from_utf8($current) ?? crash "KavaCostCheck.words_of: a word is ASCII")
+				$words = $words.append(KavaCostCheck.word_text($current))
 				$current = []
 			}
 		}
 		if $current.is_empty() {
 			$words
 		} else {
-			$words.append(Str.from_utf8($current) ?? crash "KavaCostCheck.words_of: a word is ASCII")
+			$words.append(KavaCostCheck.word_text($current))
 		}
 	}
+
+	## A word's bytes as text: each is ASCII (`is_word_byte`).
+	word_text : List(U8) -> Str
+	word_text = |bytes| Str.from_utf8(bytes) ?? crash "KavaCostCheck.word_text: a word is ASCII"
 
 	## What the loops round a point run, one inside the other.
 	trips_of : List(KavaCostCheck.Repeat) -> KavaCostCheck.Degree
