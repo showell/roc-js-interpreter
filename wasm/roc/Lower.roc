@@ -1851,13 +1851,19 @@ declarations : List(Bytecode.Op) -> List(
 declarations = |instructions| {
 	var $found = []
 	var $at = 0
-	for _ in 0..<instructions.len() {
+	# A while loop, not a `for` over a range, whose every step cost the dev
+	# build thousands of instructions, at every code's context: each pair
+	# read moves on two, so it ends by the code's end.
+	var $more = True
+	while $more {
 		match (instructions.get($at), instructions.get($at + 1)) {
 			(Ok(MakeClosure({ code, .. })), Ok(SetBoxed(slot))) => {
 				$found = $found.append({ place: $at, slot, made: code })
 				$at = $at + 2
 			}
-			_ => return $found
+			_ => {
+				$more = False
+			}
 		}
 	}
 	$found
