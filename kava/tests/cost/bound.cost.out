@@ -1,0 +1,30 @@
+kava cost: bound.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS shadowed (bound.kava, line 8): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS declarators (bound.kava, line 22): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS countdown (bound.kava, line 32): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS chained (bound.kava, line 43): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS joined (bound.kava, line 58): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 3078, 6150, 12294, 24582: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS stepped (bound.kava, line 68): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS floored (bound.kava, line 78): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS scan (bound.kava, line 88): linear(k) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS rows (bound.kava, line 105): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 9 of 9 claims hold
+[exit 0]

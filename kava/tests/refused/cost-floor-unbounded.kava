@@ -1,0 +1,12 @@
+// refused: cost: the loop at line 4 counts from `from`, which kava can't prove is at least 0, so it can run more times than its bound: add `0 <= from` to the function's `requires`, `from` a parameter it never writes (line 4, column 3)
+function from_start(n: i32, from: i32): i32 requires from <= n cost linear(n) {
+  let t: i32 = 0;
+  for (let i: i32 = from; i < n; i++) t++;
+  return t;
+}
+
+size from_start(n) {
+  return [n, 0];
+}
+
+console.log(from_start(3, 1));

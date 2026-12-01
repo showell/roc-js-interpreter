@@ -1,0 +1,22 @@
+// refused: cost: the loop at line 12 walks `Infinity`, and `Infinity` is no array's size, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 12, column 3)
+function total(vs) cost linear(vs.length) {
+  let s = 0;
+  for (const v of vs) s += v;
+  return s;
+}
+size total(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+function work(xs, ys) cost linear(xs.length) {
+  let s = 0;
+  for (let i = 0; i < Infinity; i++) {
+    if (i >= ys.length) break;
+    s += i;
+  }
+  return s + xs.length;
+}
+
+size work(n) {
+  return [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, (_, i) => i)];
+}
+console.log(work([1, 2], [3, 4]));

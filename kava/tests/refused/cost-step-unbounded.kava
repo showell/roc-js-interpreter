@@ -1,0 +1,12 @@
+// refused: cost: the loop at line 4 steps by `step`, which kava can't prove is at least 1, so kava can't bound its trips by the claim `n`: add `step >= 1` to the function's `requires`, `step` a parameter it never writes (line 4, column 3)
+function strided(n: i32, step: i32): i32 requires 0 <= n && step >= 0 cost linear(n) {
+  let t: i32 = 0;
+  for (let i: i32 = 0; i < n; i += step) t++;
+  return t;
+}
+
+size strided(n) {
+  return [n, 1];
+}
+
+console.log(strided(6, 2));
