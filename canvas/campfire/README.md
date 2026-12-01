@@ -34,7 +34,8 @@ its only control: the page has no hidden options or address parameters.
 - `node canvas/campfire/check.mjs` runs the core under node and holds its
   invariants: the polygon count stays in range, every number is finite,
   the painter's order holds, the same t gives the same frame, the stoke
-  throws its shower, and a frame takes under 60 ms.
+  throws its shower, and a frame takes under 25 ms of CPU (CPU time, not
+  wall time, so a busy machine can't fail it).
 - `shale canvas/campfire/kava_check.shale` holds `campfire.kava`, the
   core ported to fully typed KavaScript, in kava's checked and strip
   modes, to what `digest.mjs` prints of `campfire.js` under node. What the

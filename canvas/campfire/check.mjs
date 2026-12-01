@@ -57,10 +57,13 @@ for (const f of frames) {
 }
 check("painter's order: layers rising, far before near", unordered === 0, unordered + " out of order");
 
-// The second pass, warm, is the one timed.
-const started = performance.now();
+// The second pass, warm, is the one timed. The frame's cost is timed in
+// CPU, not wall time: on a busy machine the wall clock counts other
+// programs' turns too.
+const started = process.cpuUsage();
 const repeated = times.map((t) => frame(t, W, H));
-const ms = (performance.now() - started) / times.length;
+const spent = process.cpuUsage(started);
+const ms = (spent.user + spent.system) / 1000 / times.length;
 const again = repeated.map((f) => JSON.stringify(f));
 check("deterministic: the same t gives the same frame", again.every((s, i) => s === JSON.stringify(frames[i])));
 
@@ -76,7 +79,7 @@ check("the fire flickers about 1 and flares at the stoke",
 const lit = frames[0].filter((p) => p.add === 1).length;
 check("the fire's particles are drawn", lit > 20, lit + " additive polygons at t=0");
 
-check("a frame is quick enough for a browser", ms < 60, ms.toFixed(1) + " ms a frame under node");
+check("a frame is under 25 ms at 960 by 600", ms < 25, ms.toFixed(1) + " ms of CPU a frame under node");
 
 console.log("check: " + passed + " of " + total + " passed");
 process.exit(passed === total ? 0 : 1);
