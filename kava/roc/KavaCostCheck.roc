@@ -1544,6 +1544,18 @@ KavaCostCheck :: [].{
 				)
 				(size, "${named} at line ${line}")
 			}
+			Calls(callee) => {
+				return KavaCostCheck.callee_unnamed(
+					judging,
+					{
+						point: point,
+						callee: callee,
+						sized: sized,
+						costed: found.costed,
+						span: found.span,
+					},
+				)
+			}
 			_ => return Err(Named)
 		}
 		root = match walked.split_first(".length") {
