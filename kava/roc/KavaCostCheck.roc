@@ -96,7 +96,7 @@ KavaCostCheck :: [].{
 	Unpriced : {
 		text : Str,
 		line : U64,
-		what : [Method, Function, Receiver],
+		what : [Method, Function, Receiver, Value],
 	}
 
 	## An array outside a function that a size in its body reaches: its name,
@@ -118,6 +118,7 @@ KavaCostCheck :: [].{
 		serial : U64,
 		parameters : List(Str),
 		at : Ast.Where,
+		span : KavaCostCheck.Span,
 	}
 
 	## A declared function, by its name and its body's tokens.
@@ -528,6 +529,26 @@ KavaCostCheck :: [].{
 				}
 			}
 		}
+		# A call of a value, an element's or a call's result (`fs[0]()`,
+		# `m.get("g")()`), which kava can't resolve to a function.
+		var $at = span.first
+		while $at < span.past {
+			match KavaCostCheck.value_call_at(reader, $at) {
+				Ok(text) => {
+					$found = $found.append({
+						index: $at,
+						degree: KavaCostCheck.constant,
+						kind: Unpriced({
+							text,
+							line: KavaState.token_at(reader, $at).line,
+							what: Value,
+						}),
+					})
+				}
+				Err(NotValueCall) => {}
+			}
+			$at = $at + 1
+		}
 		for met in KavaCostCheck.uses_in(judging.index, span) {
 			if KavaCostCheck.is_call(reader, met) {
 				match KavaCostCheck.summary_of(judging, met.name) {
@@ -763,6 +784,29 @@ KavaCostCheck :: [].{
 				kind: Grown(grown.name),
 			})
 		}
+	}
+
+	## The callee as a fault names it, when the `(` at `at` calls the value
+	## an element or a call gives (`fs[0](...)`, `m.get("g")(...)`): no
+	## name kava resolves to a function, so its cost is unknown.
+	value_call_at : KavaState.State, U64 -> Try(Str, [NotValueCall])
+	value_call_at = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		before = kind(at.minus_saturated(1))
+		if kind(at) != Punct("(") or (before != Punct("]") and before != Punct(")")) {
+			return Err(NotValueCall)
+		}
+		# A `)` that closes a statement's head (`if (c) (f)(x)`) calls nothing.
+		head_open = KavaCostCheck.opening_of(reader, at.minus_saturated(1))
+		is_head = match kind(head_open.minus_saturated(1)) {
+			Name(word) => ["if", "while", "for", "switch", "catch", "function"].contains(word)
+			_ => False
+		}
+		if before == Punct(")") and is_head {
+			return Err(NotValueCall)
+		}
+		callee = KavaCostCheck.receiver_range(reader, at + 1)
+		Ok("`${KavaState.one_line(reader, callee)}(...)`")
 	}
 
 	## Whether a name met is a call of it, `f(...)`, in ordinary code.
@@ -1733,6 +1777,7 @@ KavaCostCheck :: [].{
 			serial: 0,
 			parameters: [],
 			at: { line: 0, column: 0 },
+			span: judged.span,
 		}
 		for scope in judging.bindings.functions {
 			is_later = is_earlier($found.at, scope.at)
@@ -1741,6 +1786,7 @@ KavaCostCheck :: [].{
 					serial: scope.serial,
 					parameters: scope.parameters,
 					at: scope.at,
+					span: judged.span,
 				}
 			}
 		}
@@ -1882,11 +1928,20 @@ KavaCostCheck :: [].{
 					} else {
 						", and `${loose.root}` holds `${held.name}` (line ${held.line.to_str()})"
 					}
-					unnamed = "which the claim's size `${sized}` doesn't name"
+					is_root = KavaCostCheck.claim_roots(sized).contains(held.name)
+					unnamed = if is_root {
+						"which the claim's size `${sized}` names, but not as a parameter"
+					} else {
+						"which the claim's size `${sized}` doesn't name"
+					}
 					unbounded = "${said} walks ${walked}${through}, ${unnamed}"
 					claim_fix = "claim `cost ${word}(${sized} + ${term})`"
 					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
-					fix = "${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
+					fix = if is_root {
+						KavaCostCheck.unparameterized_fix(held.name)
+					} else {
+						"${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
+					}
 					return Ok("${unbounded}, so nothing bounds it by n: ${fix}")
 				}
 			}
@@ -2245,7 +2300,232 @@ KavaCostCheck :: [].{
 			numbers: $numbers.remove(""),
 			guarded: guarded_family.arrays.union(guarded_family.holders),
 		}
-		KavaCostCheck.growth_in(judging, { growth, span, visited: Set.empty() })
+		KavaCostCheck.growth_in(judging, { growth, span, visited: Set.empty() })?
+		# The walked family may escape nowhere in the function, before, in or
+		# after the loop, nor in anything it reaches.
+		members = family.arrays.union(family.holders)
+		escaped = KavaCostCheck.escape_in(
+			judging,
+			{ members, walked: members, span: owner.span, visited: Set.empty() },
+		)
+		match escaped {
+			Ok({}) => Ok({})
+			Err(Escapes(why)) => Err(Grows(why))
+		}
+	}
+
+	## The builtin methods that store what they are given.
+	storing_methods : List(Str)
+	storing_methods = ["push", "unshift", "splice", "set", "add", "fill"]
+
+	## Nothing, or how a member of the walked family escapes a span of code
+	## (and every declared function it reaches by a call): stored by a
+	## storing method, assigned (`=`, `||=`, ...) to anything but a plain
+	## local declaration that joins the family, written into an array or
+	## object literal that isn't such a declaration's value, or passed to a
+	## call that lets it escape, read by the same rule, or that kava can't
+	## see into. Once escaped, an array may be grown from anywhere.
+	escape_in : KavaCostCheck.Judging,
+	{
+		members : Set(Str),
+		walked : Set(Str),
+		span : KavaCostCheck.Span,
+		visited : Set(Str),
+	} -> Try({}, [Escapes(Str)])
+	escape_in = |judging, { members, walked, span, visited }| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $visited = visited
+		var $at = span.first
+		while $at < span.past {
+			before = kind($at.minus_saturated(1))
+			is_member = before == Punct(".") or before == Punct("?.")
+			match kind($at) {
+				Name(word) if !is_member => {
+					after = kind($at + 1)
+					# A read through it (`x.length`, `x[i]`, `x.m()`) hands nothing on.
+					is_reached = after == Punct(".") or after == Punct("?.") or after == Punct("[")
+					if !is_reached and members.contains(KavaCostCheck.key_at(judging, $at)) {
+						spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
+						line = KavaState.token_at(reader, $at).line.to_str()
+						escapes = |how| Err(Escapes("`${spelled}`, which ${how} at line ${line}, where anything may grow it"))
+						is_assigned = KavaCostCheck.is_writing(before) and before != Punct("++") and before != Punct("--")
+						# A plain write of a local of the walk's own family (`a = zs = xs`)
+						# keeps it in the family.
+						target = $at.minus_saturated(2)
+						target_before = kind(target.minus_saturated(1))
+						is_plain_write = ["=", "&&=", "||=", "??="].any(|operator| before == Punct(operator))
+						is_family_write = is_plain_write and match kind(target) {
+							Name(_) => {
+								is_plain = target_before != Punct(".") and target_before != Punct("?.")
+								is_plain and walked.contains(KavaCostCheck.key_at(judging, target))
+							}
+							_ => False
+						}
+						is_kept = is_family_write or KavaCostCheck.is_declared_value(reader, $at)
+						if is_assigned and !is_kept {
+							return escapes("the function assigns away")
+						}
+						if KavaCostCheck.is_stored_in_literal(reader, $at) {
+							return escapes("the function writes into a literal it hands on")
+						}
+						match KavaCostCheck.call_of_argument(reader, $at) {
+							Builtin(method) if KavaCostCheck.storing_methods.contains(method) => {
+								return escapes("the function stores by `${method}`")
+							}
+							# A name the program doesn't declare is unpriced, refused
+							# where its call is.
+							Declared(callee, _) if !reader.functions.any(|declared| declared.name == callee) => {}
+							Declared(callee, position) => {
+								kept = KavaCostCheck.callee_holds(
+									judging,
+									{ callee, position, members, walked, visited: $visited },
+								)
+								if !kept {
+									return escapes("the function passes to `${callee}`, which lets it escape")
+								}
+							}
+							Opaque => return escapes("the function passes to a call kava can't see into")
+							_ => {}
+						}
+					}
+					# A declared function called here, which may capture the family.
+					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					if is_called and !$visited.contains(word) {
+						match KavaCostCheck.declared_span(judging, word) {
+							Ok(called) => {
+								$visited = $visited.insert(word)
+								KavaCostCheck.escape_in(
+									judging,
+									{ members, walked, span: called, visited: $visited },
+								)?
+							}
+							Err(NotDeclared) => {}
+						}
+					}
+				}
+				_ => {}
+			}
+			$at = $at + 1
+		}
+		Ok({})
+	}
+
+	## Whether a declared function keeps the array its parameter at
+	## `position` is given from escaping (`escape_in` inside it, the
+	## parameter's family with the caller's members). A name declared twice,
+	## a position past its parameters, or a rest parameter holds nothing.
+	callee_holds : KavaCostCheck.Judging,
+	{
+		callee : Str,
+		position : U64,
+		members : Set(Str),
+		walked : Set(Str),
+		visited : Set(Str),
+	} -> Bool
+	callee_holds = |judging, { callee, position, members, walked, visited }| {
+		marker = "${callee}#${position.to_str()}"
+		if visited.contains(marker) {
+			return True
+		}
+		scopes = judging.bindings.functions.keep_if(|scope| scope.name == callee)
+		match (scopes, KavaCostCheck.declared_span(judging, callee)) {
+			([scope], Ok(span)) if position < scope.parameters.len() => {
+				if KavaCostCheck.has_rest_parameter(judging.reader, span) {
+					return False
+				}
+				seed = KavaBindings.key_of({ scope: scope.serial, index: position })
+				family = KavaCostCheck.family_of(judging, Set.empty().insert(seed))
+				inside = members.union(family.arrays).union(family.holders)
+				escaped = KavaCostCheck.escape_in(
+					judging,
+					{ members: inside, walked, span, visited: visited.insert(marker).insert(callee) },
+				)
+				escaped.is_ok()
+			}
+			_ => False
+		}
+	}
+
+	## Whether the name at `at` is a plain local declaration's value, `const
+	## z = x` (or `let`, `var`): it joins the family, and is read with it.
+	is_declared_value : KavaState.State, U64 -> Bool
+	is_declared_value = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		is_named = match kind(at.minus_saturated(2)) {
+			Name(_) => True
+			_ => False
+		}
+		# The statement's start, back over its declarators.
+		var $index = at.minus_saturated(2)
+		var $declares = False
+		var $going = True
+		while $going and $index > 0 {
+			$index = $index - 1
+			here = kind($index)
+			if ["const", "let", "var"].any(|word| here == Name(word)) {
+				$declares = True
+				$going = False
+			} else if here == Punct(")") or here == Punct("]") or here == Punct("}") {
+				open = KavaCostCheck.opening_of(reader, $index)
+				$going = kind(open) != Punct("{")
+				$index = open
+			} else if here == Punct(";") or here == Punct("{") or here == Punct("(") {
+				$going = False
+			}
+		}
+		kind(at.minus_saturated(1)) == Punct("=") and is_named and $declares
+	}
+
+	## Whether the name at `at` is written into an array or object literal
+	## (`[x]`, `{ a: x }`, any depth) that isn't a plain local declaration's
+	## value, so it ends up somewhere the family doesn't follow.
+	is_stored_in_literal : KavaState.State, U64 -> Bool
+	is_stored_in_literal = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		if kind(at.minus_saturated(1)) == Punct("...") {
+			return False
+		}
+		var $outermost = at
+		var $is_literal = False
+		var $going = True
+		while $going {
+			match KavaCostCheck.opener_of(reader, $outermost) {
+				Ok(open) if KavaCostCheck.is_literal_opener(reader, open) => {
+					$outermost = open
+					$is_literal = True
+				}
+				_ => {
+					$going = False
+				}
+			}
+		}
+		$is_literal and !KavaCostCheck.is_declared_value(reader, $outermost)
+	}
+
+	## Whether the bracket at `open` opens an array or object literal: a `[`
+	## that indexes nothing, or a `{` where a value stands.
+	is_literal_opener : KavaState.State, U64 -> Bool
+	is_literal_opener = |reader, open| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		before = kind(open.minus_saturated(1))
+		match kind(open) {
+			Punct("[") => match before {
+				Name(word) => KavaCostCheck.value_keywords.contains(word)
+				Punct(")") => False
+				Punct("]") => False
+				_ => True
+			}
+			Punct("{") => [
+				Punct("="),
+				Punct("("),
+				Punct(","),
+				Punct(":"),
+				Punct("["),
+				Name("return"),
+			].contains(before)
+			_ => False
+		}
 	}
 
 	## The names a span uses as an array: read through `.`, `?.` or `[`, or
@@ -2962,9 +3242,13 @@ KavaCostCheck :: [].{
 					return match callee {
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
-						Name(word) if statements.contains(word) => NotPassed
+						Name(word) if statements.contains(word) or KavaCostCheck.value_keywords.contains(word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
 						Name(word) if !is_method and !is_new => Declared(word, $commas)
+						# Parentheses round the value alone, `f((x))`: what they stand in.
+						Punct(word) if word != ")" and word != "]" and $commas == 0 => {
+							KavaCostCheck.call_of_argument(reader, $index)
+						}
 						_ => Opaque
 					}
 				}
@@ -3449,8 +3733,21 @@ KavaCostCheck :: [].{
 		claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
 		parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
 		required = KavaCostCheck.required_fix(term, { sized: found.sized, parameters })
-		fix = "${claim_fix}${required}"
+		fix = if KavaCostCheck.claim_roots(found.sized).contains(held.name) {
+			KavaCostCheck.unparameterized_fix(held.name)
+		} else {
+			"${claim_fix}${required}"
+		}
 		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
+	}
+
+	## The fix for a size the claim names by a name that is no parameter of
+	## the function (a top-level array): naming it again in the claim can't
+	## bound it, so the fix is to pass it in.
+	unparameterized_fix : Str -> Str
+	unparameterized_fix = |name| {
+		bound = "the claim's `${name}` bounds only a parameter of the function"
+		"${bound}: pass `${name}` as a parameter and claim it there"
 	}
 
 	## The second fix for a size a `requires` could bound
@@ -4104,6 +4401,7 @@ KavaCostCheck :: [].{
 			Method => "a method the table names"
 			Receiver => "it on a parameter, a typed local, or a local given an array or a string"
 			Function => "a function the program declares or one the table names"
+			Value => "a function the program declares, by its name"
 		}
 		inside = if found.within == "" {
 			""
@@ -4118,6 +4416,7 @@ KavaCostCheck :: [].{
 				kinds = "an array, a string, a Set or a Map"
 				"is priced only on ${kinds}, and kava can't trace its receiver to one"
 			}
+			Value => "calls a value kava can't resolve to a function, so it has no cost"
 			_ => "has no cost in kava's table"
 		}
 		unknown = if found.within == "" {
