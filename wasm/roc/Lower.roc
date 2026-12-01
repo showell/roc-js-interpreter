@@ -1948,16 +1948,17 @@ slot_holds = |states, frame| {
 		match item_at(states, at) {
 			Seen(seen) =>
 				if seen.holds != $last {
-					for slot in 0..<frame {
-						held = item_at(seen.holds, slot)
+					var $slot = 0
+					for held in seen.holds {
 						if held != Unset {
-							had = item_at($holds, slot)
+							had = item_at($holds, $slot)
 							if had == Unset {
-								$holds = item_set($holds, { index: slot, replacement: held })
+								$holds = item_set($holds, { index: $slot, replacement: held })
 							} else if held != had {
 								return Err({ at, why: mixed_said(had, held) })
 							}
 						}
+						$slot = $slot + 1
 					}
 					$last = seen.holds
 				}
