@@ -482,7 +482,7 @@ KavaCostCheck :: [].{
 						kind: Spread,
 					})
 					Grown(name) => KavaCostCheck.grown_point(
-						reader,
+						judging,
 						{
 							index: site.index,
 							name: name,
@@ -490,7 +490,7 @@ KavaCostCheck :: [].{
 						},
 					)
 					GrownBy(name) => KavaCostCheck.grown_point(
-						reader,
+						judging,
 						{
 							index: site.index,
 							name: name,
@@ -538,14 +538,16 @@ KavaCostCheck :: [].{
 	}
 
 	## A string grown by name: a point unless the function declares it owned
-	## (`own let s`), whose append is O(1) amortized.
-	grown_point : KavaState.State,
+	## (`own let s`), whose append is O(1) amortized, or the name holds a
+	## number (KavaBindings.is_numeric), whose `+=` or `n = n + 1` adds.
+	grown_point : KavaCostCheck.Judging,
 	{
 		index : U64,
 		name : Str,
 		span : KavaCostCheck.Span,
 	} -> Try(KavaCostCheck.Point, [Free])
-	grown_point = |reader, grown| {
+	grown_point = |judging, grown| {
+		reader = judging.reader
 		is_owned = reader.owned_declared.any(
 			|declared| {
 				spelled = KavaState.one_line(
@@ -555,7 +557,15 @@ KavaCostCheck :: [].{
 				KavaCostCheck.is_within(grown.span, declared.index) and spelled == grown.name
 			},
 		)
-		if is_owned or KavaCostCheck.is_number_local(reader, grown) {
+		here = KavaState.token_at(reader, grown.index)
+		is_number = match KavaBindings.place_at(
+			judging.bindings,
+			{ at: { line: here.line, column: here.column }, name: grown.name },
+		) {
+			Bound(variable) => KavaBindings.is_numeric(judging.bindings, variable)
+			Free(_) => False
+		}
+		if is_owned or is_number {
 			Err(Free)
 		} else {
 			Ok({
@@ -564,34 +574,6 @@ KavaCostCheck :: [].{
 				kind: Grown(grown.name),
 			})
 		}
-	}
-
-	## Whether the function declares a grown name a number, `let s = 0` (or
-	## `let s: i32 = 0`), whose `+=` adds and costs nothing.
-	is_number_local : KavaState.State,
-	{
-		index : U64,
-		name : Str,
-		span : KavaCostCheck.Span,
-	} -> Bool
-	is_number_local = |reader, grown| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		is_number = |at| match kind(at) {
-			Number(_) => True
-			_ => False
-		}
-		var $at = grown.span.first
-		while $at < grown.span.past {
-			is_let = kind($at) == Name("let") or kind($at) == Name("var")
-			plain = kind($at + 2) == Punct("=") and is_number($at + 3)
-			is_typed = kind($at + 2) == Punct(":") and kind($at + 4) == Punct("=")
-			typed = is_typed and is_number($at + 5)
-			if is_let and kind($at + 1) == Name(grown.name) and (plain or typed) {
-				return True
-			}
-			$at = $at + 1
-		}
-		False
 	}
 
 	## Whether a name met is a call of it, `f(...)`, in ordinary code.
@@ -1620,6 +1602,17 @@ KavaCostCheck :: [].{
 					fix = "${required}, `${by}` a parameter it never writes"
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
+				Err(Rewritten(counter)) => {
+					judged = "writes its counter `${counter}` in its body"
+					traced = "so kava can't bound its trips by the claim `${sized}`"
+					fix = "write the counter in the loop's update alone"
+					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
+				}
+				Err(Grows(why)) => {
+					traced = "so kava can't bound its trips by the claim `${sized}`"
+					fix = "grow a fresh array instead, and walk it after the loop"
+					return Ok("the loop at line ${line} walks ${why}, ${traced}: ${fix}")
+				}
 				Err(Unfloored(floor)) => {
 					judged = "counts from `${floor}`, which kava can't prove is at least 0"
 					traced = "so it can run more times than its bound"
@@ -1777,6 +1770,8 @@ KavaCostCheck :: [].{
 			Unjudged,
 			Unstepped(Str),
 			Unfloored(Str),
+			Rewritten(Str),
+			Grows(Str),
 		],
 	)
 	loop_walks = |judging, { keyword, owner }| {
@@ -1802,7 +1797,9 @@ KavaCostCheck :: [].{
 				} else if here == Punct(")") or here == Punct("]") or here == Punct("}") {
 					$depth = $depth.minus_saturated(1)
 				} else if $depth == 0 and here == Name("of") {
-					return Ok([{ range: { first: $at + 1, past: head.past }, is_array: True }])
+					walked = [{ range: { first: $at + 1, past: head.past }, is_array: True }]
+					KavaCostCheck.unchanged_in_body(judging, { keyword, walked })?
+					return Ok(walked)
 				}
 				$at = $at + 1
 			}
@@ -1826,6 +1823,17 @@ KavaCostCheck :: [].{
 			Doubled => {}
 		}
 		counter = step.counter
+		# The counter is written by its declaration and its update alone,
+		# never in the body nor by a function the body declares.
+		counter_at = KavaState.token_at(reader, init.first + 1)
+		counter_place = KavaBindings.place_at(
+			judging.bindings,
+			{ at: { line: counter_at.line, column: counter_at.column }, name: counter },
+		)
+		match counter_place {
+			Bound(variable) if KavaBindings.facts_of(judging.bindings, variable).writes.len() <= 2 => {}
+			_ => return Err(Rewritten(counter))
+		}
 		first_is = kind(test.first) == Name(counter)
 		last_is = test.past >= test.first + 3 and kind(test.past - 1) == Name(counter)
 		before_last = kind(test.past.minus_saturated(2))
@@ -1862,7 +1870,240 @@ KavaCostCheck :: [].{
 				Unfloored(KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor))),
 			)
 		}
-		Ok([{ range: ceiling, is_array: False }])
+		walked = [{ range: ceiling, is_array: False }]
+		KavaCostCheck.unchanged_in_body(judging, { keyword, walked })?
+		Ok(walked)
+	}
+
+	## Nothing, or why a loop's walk may grow while it runs: its body grows
+	## an array its walk reads, or any local holding it (by the bindings),
+	## with `push`, `unshift` or `splice` or a write of its `length`, or
+	## passes one to a call the cost table doesn't price as a builtin (a
+	## declared function, whose body kava doesn't read for growth here).
+	unchanged_in_body : KavaCostCheck.Judging,
+	{
+		keyword : U64,
+		walked : List({ range : KavaCostCheck.Span, is_array : Bool }),
+	} -> Try({}, [Grows(Str)])
+	unchanged_in_body = |judging, { keyword, walked }| {
+		reader = judging.reader
+		# The arrays the walk reads, each by its variable.
+		var $family = Set.empty()
+		for walk in walked {
+			match KavaCostCheck.size_roots(reader, walk.range) {
+				Ok(roots) => {
+					# A number's bound can't grow; an array walked or a length
+					# read can.
+					for root in roots {
+						if walk.is_array or root.lengthed {
+							$family = $family.insert(KavaCostCheck.key_at(judging, root.at))
+						}
+					}
+				}
+				Err(Unresolved) => {}
+			}
+		}
+		# The loop's body, after its head.
+		head_past = KavaState.past_closing(reader, keyword + 1)
+		found = KavaCostCheck.first_at(
+			judging.index.bodies,
+			{ key: |body| body.first, target: head_past.minus_saturated(1) },
+		)
+		body = judging.index.bodies.get(found) ?? { line: 0, first: head_past, past: head_past }
+		KavaCostCheck.growth_in(
+			judging,
+			{
+				seeds: $family.remove(""),
+				span: { first: body.first, past: body.past },
+				is_callee: False,
+			},
+		)
+	}
+
+	## A name's variable as a key (KavaBindings.key_of), or a free name's.
+	key_at : KavaCostCheck.Judging, U64 -> Str
+	key_at = |judging, at| {
+		here = KavaState.token_at(judging.reader, at)
+		match here.kind {
+			Name(word) => {
+				placed = { line: here.line, column: here.column }
+				match KavaBindings.place_at(judging.bindings, { at: placed, name: word }) {
+					Bound(variable) => KavaBindings.key_of(variable)
+					Free(free) => "free ${free}"
+				}
+			}
+			_ => ""
+		}
+	}
+
+	## Nothing, or how a span of code may grow one of the arrays `seeds`
+	## names or any local holding one (by the bindings): `push`, `unshift`
+	## or `splice` on it, a write of its `length`, or a call it is passed
+	## to that kava can't see keep it. A declared function's call is read
+	## once, its body held to the same rule for that parameter, with no call
+	## of its own passing it on (`is_callee`).
+	growth_in : KavaCostCheck.Judging,
+	{
+		seeds : Set(Str),
+		span : KavaCostCheck.Span,
+		is_callee : Bool,
+	} -> Try({}, [Grows(Str)])
+	growth_in = |judging, { seeds, span, is_callee }| {
+		reader = judging.reader
+		bindings = judging.bindings
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $family = seeds
+		# Every local that holds one of them, or that one of them holds.
+		var $changed = True
+		while $changed {
+			$changed = False
+			for entry in bindings.facts.to_list() {
+				held = KavaBindings.key_of(entry.0)
+				for write in entry.1.writes {
+					match write.assigned {
+						Given(value) => {
+							for source in KavaBindings.sources(value) ?? [] {
+								if !source.lengthed {
+									holder = match KavaBindings.place_at(bindings, { at: source.at, name: source.name }) {
+										Bound(reached) => KavaBindings.key_of(reached)
+										Free(free) => "free ${free}"
+									}
+									if $family.contains(held) and !$family.contains(holder) {
+										$family = $family.insert(holder)
+										$changed = True
+									} else if $family.contains(holder) and !$family.contains(held) {
+										$family = $family.insert(held)
+										$changed = True
+									}
+								}
+							}
+						}
+						Mixed(_, _) => {}
+					}
+				}
+			}
+		}
+		family = $family
+		growing = ["push", "unshift", "splice"]
+		var $at = span.first
+		while $at < span.past {
+			before = kind($at.minus_saturated(1))
+			is_member = before == Punct(".") or before == Punct("?.")
+			is_name = match kind($at) {
+				Name(_) => True
+				_ => False
+			}
+			if is_name and !is_member and family.contains(KavaCostCheck.key_at(judging, $at)) {
+				spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
+				line = KavaState.token_at(reader, $at).line.to_str()
+				is_member_call = kind($at + 1) == Punct(".")
+				is_length_written = kind($at + 2) == Name("length") and match kind($at + 3) {
+					Punct(operator) => ["=", "+=", "-=", "++", "--"].contains(operator)
+					_ => False
+				}
+				is_grown = match kind($at + 2) {
+					Name(word) => growing.contains(word)
+					_ => False
+				}
+				if is_member_call and (is_grown or is_length_written) {
+					return Err(Grows("`${spelled}`, which its body grows at line ${line}"))
+				}
+				passed = "which its body passes to a call at line ${line} that may grow it"
+				match KavaCostCheck.call_of_argument(reader, $at) {
+					NotPassed => {}
+					Builtin => {}
+					Declared(callee, position) if !is_callee => {
+						if !KavaCostCheck.callee_keeps(judging, { callee, position }) {
+							return Err(Grows("`${spelled}`, ${passed}"))
+						}
+					}
+					_ => return Err(Grows("`${spelled}`, ${passed}"))
+				}
+			}
+			$at = $at + 1
+		}
+		Ok({})
+	}
+
+	## Whether a declared function keeps the array its parameter at
+	## `position` is given: its body grows it nowhere and passes it to no
+	## call kava doesn't price as a builtin. A name declared twice is held
+	## to grow it, as is a position past its parameters' list.
+	callee_keeps : KavaCostCheck.Judging, { callee : Str, position : U64 } -> Bool
+	callee_keeps = |judging, { callee, position }| {
+		scopes = judging.bindings.functions.keep_if(|scope| scope.name == callee)
+		bodies = judging.reader.functions.keep_if(|declared| declared.name == callee)
+		match (scopes, bodies) {
+			([scope], [declared]) if position < scope.parameters.len() => {
+				seed = KavaBindings.key_of({ scope: scope.serial, index: position })
+				kept = KavaCostCheck.growth_in(
+					judging,
+					{
+						seeds: Set.empty().insert(seed),
+						span: { first: declared.first, past: declared.past },
+						is_callee: True,
+					},
+				)
+				kept.is_ok()
+			}
+			_ => False
+		}
+	}
+
+	## What call, if any, the name at `at` is an argument of: none, a
+	## builtin the cost table prices (which keeps it), a declared function's
+	## by its name and the argument's place, or a call kava can't see into.
+	call_of_argument : KavaState.State, U64 -> [NotPassed, Builtin, Declared(Str, U64), Opaque]
+	call_of_argument = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		is_held = match kind(at.minus_saturated(1)) {
+			Name(word) => ["own", "lent", "inout"].contains(word)
+			_ => False
+		}
+		start = if is_held {
+			at.minus_saturated(1)
+		} else {
+			at
+		}
+		before = kind(start.minus_saturated(1))
+		if before != Punct("(") and before != Punct(",") {
+			return NotPassed
+		}
+		# The bracket that opens round the argument, and the commas before
+		# it at its depth.
+		var $depth = 0
+		var $commas = 0
+		var $index = start
+		while $index > 0 {
+			$index = $index - 1
+			here = kind($index)
+			if here == Punct(")") or here == Punct("]") or here == Punct("}") {
+				$depth = $depth + 1
+			} else if $depth == 0 and here == Punct(",") {
+				$commas = $commas + 1
+			} else if here == Punct("(") or here == Punct("[") or here == Punct("{") {
+				if $depth == 0 {
+					if here != Punct("(") {
+						return NotPassed
+					}
+					callee = kind($index.minus_saturated(1))
+					member = kind($index.minus_saturated(2))
+					is_method = member == Punct(".") or member == Punct("?.")
+					is_new = member == Name("new")
+					statements = ["if", "while", "for", "switch", "catch", "return", "typeof"]
+					return match callee {
+						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin
+						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin
+						Name(word) if statements.contains(word) => NotPassed
+						Name(word) if KavaCost.constant_functions.contains(word) => Builtin
+						Name(word) if !is_method and !is_new => Declared(word, $commas)
+						_ => Opaque
+					}
+				}
+				$depth = $depth - 1
+			}
+		}
+		NotPassed
 	}
 
 	## Whether a loop's floor is at least 0: a number, a length
@@ -2516,6 +2757,20 @@ KavaCostCheck :: [].{
 				match next.place {
 					Bound(variable) if is_local(variable) and is_traced(variable) => {
 						facts = KavaBindings.facts_of(bindings, variable)
+						# A local whose own value comes back to it through a sum
+						# grows with each write: untraceable, as a compound write.
+						self_why = match KavaBindings.self_summed(bindings, variable) {
+							Ok(line) => "`${facts.name}` is written from its own value at line ${line.to_str()}"
+							Err(NotSelf) => ""
+						}
+						if self_why != "" {
+							$untraced = $untraced.append(self_why)
+						}
+						carried = if self_why == "" {
+							next.mixed
+						} else {
+							self_why
+						}
 						for write in facts.writes {
 							line = if next.line == 0 {
 								write.line
@@ -2534,7 +2789,7 @@ KavaCostCheck :: [].{
 												name: source.name,
 												lengthed: next.lengthed or source.lengthed,
 												line,
-												mixed: next.mixed,
+												mixed: carried,
 											})
 										}
 									}

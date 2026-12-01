@@ -666,4 +666,108 @@ KavaBindings :: [].{
 			_ => False
 		}
 	}
+	## A variable's key, the same for the same variable.
+	key_of : KavaBindings.Variable -> Str
+	key_of = |variable| "${variable.scope.to_str()}.${variable.index.to_str()}"
+
+	## Whether a variable holds a number: it is given a value, and each value
+	## it is given plainly is a number (`0`, `xs.length`, a sum of numbers, a
+	## difference, a local that holds one); never a string, whose growing
+	## costs its length.
+	is_numeric : KavaBindings.Bindings, KavaBindings.Variable -> Bool
+	is_numeric = |bindings, variable| KavaBindings.numeric_variable(bindings, { variable, seen: Set.empty() })
+
+	numeric_variable : KavaBindings.Bindings, { variable : KavaBindings.Variable, seen : Set(Str) } -> Bool
+	numeric_variable = |bindings, { variable, seen }| {
+		key = KavaBindings.key_of(variable)
+		if seen.contains(key) {
+			return True
+		}
+		inner = seen.insert(key)
+		var $values = []
+		for write in KavaBindings.facts_of(bindings, variable).writes {
+			match write.assigned {
+				Given(value) => {
+					$values = $values.append(value)
+				}
+				Mixed(_, _) => {}
+			}
+		}
+		!$values.is_empty() and $values.all(|value| KavaBindings.numeric_value(bindings, { value, seen: inner }))
+	}
+
+	numeric_value : KavaBindings.Bindings, { value : Ast.Expression, seen : Set(Str) } -> Bool
+	numeric_value = |bindings, { value, seen }| match value {
+		Number(_) => True
+		Member(_, "length", _) => True
+		Unary(Negate, operand, _) => KavaBindings.numeric_value(bindings, { value: operand, seen })
+		Binary(Add, left_side, right_side, _) => {
+			is_left = KavaBindings.numeric_value(bindings, { value: left_side, seen })
+			is_left and KavaBindings.numeric_value(bindings, { value: right_side, seen })
+		}
+		Binary(_, _, _, _) => True
+		Name(name, _, at) => match KavaBindings.place_at(bindings, { at, name }) {
+			Bound(variable) => KavaBindings.numeric_variable(bindings, { variable, seen })
+			Free(_) => False
+		}
+		_ => False
+	}
+
+	## Whether a value is a sum or a difference, the shape that grows a local
+	## that reaches itself.
+	is_sum : Ast.Expression -> Bool
+	is_sum = |value| match value {
+		Binary(Add, _, _, _) => True
+		Binary(Subtract, _, _, _) => True
+		Assign(_, _, inner, _) => KavaBindings.is_sum(inner)
+		_ => False
+	}
+
+	## The line of a plain write through which a variable's own value comes
+	## back to it through a sum, `n = 1 + n` or `m = n + k; n = m`: such a
+	## variable grows with each write, so its size can't be traced.
+	self_summed : KavaBindings.Bindings, KavaBindings.Variable -> Try(U64, [NotSelf])
+	self_summed = |bindings, variable| {
+		start = KavaBindings.key_of(variable)
+		var $waiting = [{ variable, summed: False, line: 0 }]
+		var $seen = Set.empty()
+		while !$waiting.is_empty() {
+			next = $waiting.last() ?? crash "KavaBindings.self_summed: one waiting"
+			$waiting = $waiting.drop_last(1)
+			for write in KavaBindings.facts_of(bindings, next.variable).writes {
+				match write.assigned {
+					Given(value) => {
+						summed = next.summed or KavaBindings.is_sum(value)
+						line = if next.line == 0 {
+							write.line
+						} else {
+							next.line
+						}
+						for source in KavaBindings.sources(value) ?? [] {
+							match KavaBindings.place_at(bindings, { at: source.at, name: source.name }) {
+								Bound(reached) => {
+									key = KavaBindings.key_of(reached)
+									if key == start and summed {
+										return Ok(line)
+									}
+									seen_key = if summed {
+										"${key}.summed"
+									} else {
+										key
+									}
+									if !$seen.contains(seen_key) {
+										$seen = $seen.insert(seen_key)
+										$waiting = $waiting.append({ variable: reached, summed, line })
+									}
+								}
+								Free(_) => {}
+							}
+						}
+					}
+					Mixed(_, _) => {}
+				}
+			}
+		}
+		Err(NotSelf)
+	}
 }
