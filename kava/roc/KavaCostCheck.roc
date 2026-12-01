@@ -574,7 +574,10 @@ KavaCostCheck :: [].{
 			Text(_) => True
 			TemplateWhole(_) => True
 			Punct("[") => True
-			Punct("(") if is_wrapped and span.past == span.first + 3 => KavaCostCheck.is_known_name(judging, span.first + 1)
+			Punct("(") if is_wrapped and span.past == span.first + 3 => KavaCostCheck.is_known_name(
+				judging,
+				span.first + 1,
+			)
 			Name(_) => {
 				# The chain after the name: indexes and keeping methods' calls.
 				var $at = span.first + 1
@@ -615,11 +618,18 @@ KavaCostCheck :: [].{
 		}
 		match KavaBindings.place_at(judging.bindings, { at: placed, name: word }) {
 			Free(_) => True
-			Bound(variable) => KavaCostCheck.is_known_variable(judging, { variable, seen: Set.empty() })
+			Bound(variable) => KavaCostCheck.is_known_variable(
+				judging,
+				{ variable, seen: Set.empty() },
+			)
 		}
 	}
 
-	is_known_variable : KavaCostCheck.Judging, { variable : KavaBindings.Variable, seen : Set(Str) } -> Bool
+	is_known_variable : KavaCostCheck.Judging,
+	{
+		variable : KavaBindings.Variable,
+		seen : Set(Str),
+	} -> Bool
 	is_known_variable = |judging, { variable, seen }| {
 		key = KavaBindings.key_of(variable)
 		facts = KavaBindings.facts_of(judging.bindings, variable)
@@ -638,7 +648,10 @@ KavaCostCheck :: [].{
 					Members(_) => True
 					_ => False
 				}
-				is_container and KavaBindings.place_at(judging.bindings, { at: placed, name: "" }) == Bound(variable)
+				is_container and KavaBindings.place_at(
+					judging.bindings,
+					{ at: placed, name: "" },
+				) == Bound(variable)
 			},
 		)
 		if is_typed {
@@ -654,7 +667,9 @@ KavaCostCheck :: [].{
 				Mixed(_, _) => {}
 			}
 		}
-		!$values.is_empty() and $values.all(|value| KavaCostCheck.is_array_like(judging, { value, seen: inner }))
+		!$values.is_empty() and $values.all(
+			|value| KavaCostCheck.is_array_like(judging, { value, seen: inner }),
+		)
 	}
 
 	## Whether a value is an array, a string, a Set or a Map, by its shape.
@@ -663,15 +678,27 @@ KavaCostCheck :: [].{
 		ArrayLit(_) => True
 		Text(_) => True
 		Template(_, _) => True
-		New(Name(name, _, _), _, _) => KavaCost.constructors.contains(name)
+		New(
+			Name(name, _, _),
+			_,
+			_,
+		) => KavaCost.constructors.contains(name)
 		Name(name, _, at) => match KavaBindings.place_at(judging.bindings, { at, name }) {
 			Bound(variable) => KavaCostCheck.is_known_variable(judging, { variable, seen })
 			Free(_) => True
 		}
-		Call(Member(receiver, method, _), _, _) if KavaCost.is_costed_method(method) => {
+		Call(
+			Member(receiver, method, _),
+			_,
+			_,
+		) if KavaCost.is_costed_method(method) => {
 			KavaCostCheck.is_array_like(judging, { value: receiver, seen })
 		}
-		Call(Name(name, _, _), _, _) => KavaCost.constant_functions.contains(name)
+		Call(
+			Name(name, _, _),
+			_,
+			_,
+		) => KavaCost.constant_functions.contains(name)
 		Index(receiver, _, _) => KavaCostCheck.is_array_like(judging, { value: receiver, seen })
 		Conditional(_, yes, no) => {
 			is_yes = KavaCostCheck.is_array_like(judging, { value: yes, seen })
@@ -1853,7 +1880,11 @@ KavaCostCheck :: [].{
 		if point.kind == Trips {
 			growth = KavaCostCheck.unchanged_in_body(
 				judging,
-				{ keyword: point.index, walked: walks, owner: found.owner },
+				{
+					keyword: point.index,
+					walked: walks,
+					owner: found.owner,
+				},
 			)
 			traced = "so kava can't bound its trips by the claim `${sized}`"
 			match growth {
@@ -2135,7 +2166,9 @@ KavaCostCheck :: [].{
 		var $parameters = []
 		var $index = 0
 		while $index < owner.parameters.len() {
-			$parameters = $parameters.append(KavaBindings.key_of({ scope: owner.serial, index: $index }))
+			$parameters = $parameters.append(
+				KavaBindings.key_of({ scope: owner.serial, index: $index }),
+			)
 			$index = $index + 1
 		}
 		parameters = $parameters
@@ -2156,7 +2189,11 @@ KavaCostCheck :: [].{
 			judging.index.bodies,
 			{ key: |body| body.first, target: head_past.minus_saturated(1) },
 		)
-		body = judging.index.bodies.get(found) ?? { line: 0, first: head_past, past: head_past }
+		body = judging.index.bodies.get(found) ?? {
+			line: 0,
+			first: head_past,
+			past: head_past,
+		}
 		KavaCostCheck.growth_in(
 			judging,
 			{
@@ -2192,7 +2229,10 @@ KavaCostCheck :: [].{
 					match write.assigned {
 						Given(value) => {
 							for source in KavaBindings.sources(value) ?? [] {
-								place = KavaBindings.place_at(bindings, { at: source.at, name: source.name })
+								place = KavaBindings.place_at(
+									bindings,
+									{ at: source.at, name: source.name },
+								)
 								reached = match place {
 									Bound(variable) => KavaBindings.key_of(variable)
 									Free(free) => "free ${free}"
@@ -2250,7 +2290,10 @@ KavaCostCheck :: [].{
 							Given(value) if $family.contains(held) => {
 								for source in KavaBindings.sources(value) ?? [] {
 									if !source.lengthed {
-										copied = match KavaBindings.place_at(bindings, { at: source.at, name: source.name }) {
+										copied = match KavaBindings.place_at(
+											bindings,
+											{ at: source.at, name: source.name },
+										) {
 											Bound(variable) => KavaBindings.key_of(variable)
 											Free(free) => "free ${free}"
 										}
@@ -2275,8 +2318,16 @@ KavaCostCheck :: [].{
 	is_detached : KavaBindings.Bindings, Ast.Expression -> Bool
 	is_detached = |bindings, value| match value {
 		Index(_, _, _) => True
-		New(Name(name, _, _), _, _) => KavaCost.constructors.contains(name)
-		Call(Member(_, method, _), _, _) => KavaCostCheck.keeping_methods.contains(method)
+		New(
+			Name(name, _, _),
+			_,
+			_,
+		) => KavaCost.constructors.contains(name)
+		Call(
+			Member(_, method, _),
+			_,
+			_,
+		) => KavaCostCheck.keeping_methods.contains(method)
 		_ => KavaBindings.is_numeric_value(bindings, value)
 	}
 
@@ -2333,7 +2384,10 @@ KavaCostCheck :: [].{
 						if written {
 							return Err(Rebound("`${spelled}`, a bound its body writes at line ${line}"))
 						}
-					} else if growth.guarded.contains(key) and KavaCostCheck.is_grown_at(judging, { at: $at, is_callee }) {
+					} else if growth.guarded.contains(key) and KavaCostCheck.is_grown_at(
+						judging,
+						{ at: $at, is_callee },
+					) {
 						guarded = "another parameter its body may grow at line ${line}, which a call may pass the walked array for"
 						return Err(Grows("`${spelled}`, ${guarded}"))
 					}
@@ -2341,13 +2395,18 @@ KavaCostCheck :: [].{
 					if kind($at + 1) == Punct("(") and before != Name("function") {
 						match KavaCostCheck.declared_span(judging, word) {
 							Ok(called) if !is_callee => {
-								KavaCostCheck.growth_in(judging, { growth, span: called, is_callee: True })?
+								KavaCostCheck.growth_in(
+									judging,
+									{ growth, span: called, is_callee: True },
+								)?
 							}
 							Ok(called) => {
 								var $named = False
 								var $index = called.first
 								while $index < called.past and !$named {
-									$named = growth.family.contains(KavaCostCheck.key_at(judging, $index))
+									$named = growth.family.contains(
+										KavaCostCheck.key_at(judging, $index),
+									)
 									$index = $index + 1
 								}
 								named = $named
@@ -2372,7 +2431,12 @@ KavaCostCheck :: [].{
 	is_parameter_declaration = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		leads = [Punct("("), Punct(",")].contains(kind(at.minus_saturated(1)))
-		follows = leads and [Punct(","), Punct(")"), Punct(":"), Punct("=")].contains(kind(at + 1))
+		follows = leads and [
+			Punct(","),
+			Punct(")"),
+			Punct(":"),
+			Punct("="),
+		].contains(kind(at + 1))
 		var $depth = 0
 		var $index = at
 		while $index > 0 {
@@ -2458,8 +2522,15 @@ KavaCostCheck :: [].{
 		}
 		if after == Punct(".") {
 			return match (kind(at + 2), kind(at + 3)) {
-				(Name(method), Punct("(")) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
-				(Name(method), _) if ["push", "unshift", "splice"].contains(method) => Err(Grows("which its body grows"))
+				(
+					Name(method),
+					Punct("("),
+				) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
+				(Name(method), _) if [
+					"push",
+					"unshift",
+					"splice",
+				].contains(method) => Err(Grows("which its body grows"))
 				(Name(method), Punct("(")) => Err(Grows("on which its body calls `${method}`"))
 				(Name(field), _) => Err(Grows("whose field `${field}` its body reaches"))
 				_ => Err(Grows("which its body may grow"))
@@ -2500,7 +2571,11 @@ KavaCostCheck :: [].{
 		match KavaCostCheck.call_of_argument(reader, at) {
 			Declared(callee, position) if !is_callee => {
 				seed = Set.empty().insert(KavaCostCheck.key_at(judging, at))
-				growth = { family: seed, numbers: Set.empty(), guarded: Set.empty() }
+				growth = {
+					family: seed,
+					numbers: Set.empty(),
+					guarded: Set.empty(),
+				}
 				!KavaCostCheck.callee_keeps(judging, { callee, position, growth })
 			}
 			_ => False
@@ -2525,7 +2600,11 @@ KavaCostCheck :: [].{
 				family = KavaCostCheck.family_of(judging, growth.family.insert(seed))
 				kept = KavaCostCheck.growth_in(
 					judging,
-					{ growth: { ..growth, family }, span, is_callee: True },
+					{
+						growth: { ..growth, family },
+						span,
+						is_callee: True,
+					},
 				)
 				kept.is_ok()
 			}
@@ -2537,7 +2616,13 @@ KavaCostCheck :: [].{
 	## builtin the cost table prices, by its method (`""` for a copying
 	## constructor or a conversion), a declared function's by its name and
 	## the argument's place, or a call kava can't see into.
-	call_of_argument : KavaState.State, U64 -> [NotPassed, Builtin(Str), Declared(Str, U64), Opaque]
+	call_of_argument : KavaState.State,
+	U64 -> [
+		NotPassed,
+		Builtin(Str),
+		Declared(Str, U64),
+		Opaque,
+	]
 	call_of_argument = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		is_held = match kind(at.minus_saturated(1)) {

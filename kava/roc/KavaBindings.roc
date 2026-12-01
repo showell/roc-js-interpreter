@@ -708,7 +708,10 @@ KavaBindings :: [].{
 
 	## Whether a value is a number (`numeric_value`).
 	is_numeric_value : KavaBindings.Bindings, Ast.Expression -> Bool
-	is_numeric_value = |bindings, given| KavaBindings.numeric_value(bindings, { given, seen: Set.empty() })
+	is_numeric_value = |bindings, given| KavaBindings.numeric_value(
+		bindings,
+		{ given, seen: Set.empty() },
+	)
 
 	numeric_value : KavaBindings.Bindings, { given : Ast.Expression, seen : Set(Str) } -> Bool
 	numeric_value = |bindings, { given, seen }| match given {
