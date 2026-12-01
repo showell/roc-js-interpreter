@@ -985,10 +985,10 @@ sum = Alu({
 	from: Rdx,
 })
 
+## A copy's number survives the copy's register being written: the load
+## is a move from the register copied, and both stores go, since nothing
+## loads either place again before the `ret`.
 expect {
-	# A copy's number survives the copy's register being written: the load
-	# is a move from the register copied, and both stores go, since nothing
-	# loads either place again before the `ret`.
 	body = [
 		Assembly.Statement.Instruction(MovRegReg({ to: Rax, from: Rbx })),
 		Instruction(MovMemReg({ to: slot(-16), from: Rax })),
@@ -1012,10 +1012,10 @@ expect {
 	trims_to(body, expected)
 }
 
+## A store before a jump to a label every place is live at stays; a store
+## overwritten on every way goes, and so does one whose one load, on a
+## jump's way, became a move from the register stored.
 expect {
-	# A store before a jump to a label every place is live at stays; a store
-	# overwritten on every way goes, and so does one whose one load, on a
-	# jump's way, became a move from the register stored.
 	body = [
 		Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: Rax })),
 		JccTo({ condition: E, label: "exit" }),
@@ -1049,11 +1049,11 @@ expect {
 		== Assembly.assemble(expected)
 }
 
+## A store that only a jump to a stop passes before it is stored again
+## goes, since a stop reads no frame; a store before a jump to a label
+## that is no stop, and that this function doesn't mark, stays. Neither label is marked in
+## what is trimmed; both are marked after, so the code assembles.
 expect {
-	# A store that only a jump to a stop passes before it is stored again
-	# goes, since a stop reads no frame; a store before a jump to a label
-	# that is no stop, and that this function doesn't mark, stays. Neither label is marked in
-	# what is trimmed; both are marked after, so the code assembles.
 	body = [
 		Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: Rax })),
 		JccTo({ condition: E, label: "stop" }),
@@ -1078,10 +1078,10 @@ expect {
 	Assembly.assemble(trimmed.concat(marks)) == Assembly.assemble(expected.concat(marks))
 }
 
+## A slot copied to a stack place, its register written before the stack
+## place is read: the read is a load of the slot, and the stack place's
+## store goes.
 expect {
-	# A slot copied to a stack place, its register written before the stack
-	# place is read: the read is a load of the slot, and the stack place's
-	# store goes.
 	body = [
 		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
 		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
@@ -1098,9 +1098,9 @@ expect {
 	trims_to(body, expected)
 }
 
+## The slot is stored again before the stack place is read, so the slot
+## no longer holds the copy: the read stays, and so does its store.
 expect {
-	# The slot is stored again before the stack place is read, so the slot
-	# no longer holds the copy: the read stays, and so does its store.
 	body = [
 		Assembly.Statement.Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
 		Instruction(MovMemReg({ to: slot(-24), from: Rcx })),
@@ -1121,9 +1121,9 @@ expect {
 	trims_to(body, expected)
 }
 
+## A copy carried over a label that a way from before the copy reaches is
+## not known there: the read after the label stays.
 expect {
-	# A copy carried over a label that a way from before the copy reaches is
-	# not known there: the read after the label stays.
 	body = [
 		Assembly.Statement.JccTo({ condition: E, label: "join" }),
 		Instruction(MovRegMem({ to: Rcx, from: slot(-16) })),
@@ -1136,8 +1136,8 @@ expect {
 	trims_to(body, body)
 }
 
+## A function that takes a place's address is left as it is.
 expect {
-	# A function that takes a place's address is left as it is.
 	body = [
 		Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: Rax })),
 		Instruction(Lea({ to: Rdi, from: slot(-8) })),
