@@ -1,0 +1,60 @@
+// The near misses of the walks kava traces through: parentheses round a
+// walked array or an argument, a local assigned the claimed array again, and
+// a `requires` bound beside a nested function that binds another name. Each
+// walks only what its claim names.
+function total(vs) cost linear(vs.length) {
+  let s = 0;
+  for (const v of vs) s += v;
+  return s;
+}
+
+size total(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function wrapped(xs) cost linear(xs.length) {
+  let s = 0;
+  for (const x of (xs)) s += x;
+  return s + (xs).indexOf(3) + total((xs));
+}
+
+size wrapped(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function reassigned(xs) cost linear(xs.length) {
+  let zs = xs;
+  zs = xs.slice(1);
+  let s = 0;
+  for (const z of zs) s += z;
+  return s;
+}
+
+size reassigned(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function scan(k: i32): i32 requires 0 <= k cost linear(k) {
+  let t: i32 = 0;
+  for (let i: i32 = 0; i < k; i++) t++;
+  return t;
+}
+
+size scan(n) {
+  return [n];
+}
+
+function rows(k: i32, n: i32): i32 requires 0 <= k && k <= n cost quadratic(n) {
+  function twice(j: i32): i32 {
+    return j + j;
+  }
+  let t: i32 = 0;
+  for (let j: i32 = 0; j < n; j++) t += scan(k);
+  return twice(t);
+}
+
+size rows(n) {
+  return [n, n];
+}
+
+console.log(wrapped([1, 2, 3]), reassigned([4, 5]), scan(3), rows(2, 4));

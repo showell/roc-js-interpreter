@@ -1,4 +1,4 @@
 kava cost: typed_cliff.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
-FAIL statically (typed_cliff.kava): cost: the loop at line 6 runs n times and the loop at line 7 inside it runs n times each time, so the loops can be quadratic, not the declared linear(xs.length): claim `cost quadratic(xs.length)`, or bound the inner loop by a literal, `for (let i = 0; i < 3; i++)` (line 7, column 5)
+FAIL statically (typed_cliff.kava): cost: the loop at line 6 runs n times and the loop at line 7 inside it runs n times each time, so the loops can be quadratic, not the declared linear(xs.length + runs.length): claim `cost quadratic(xs.length + runs.length)`, or bound the inner loop by a literal, `for (let i = 0; i < 3; i++)` (line 7, column 5)
 kava cost: not measured, since the static check refuses the program
 [exit 1]
