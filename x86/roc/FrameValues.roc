@@ -200,16 +200,19 @@ registers_forgotten = |numbering| { ..numbering, units: List.repeat(0, 32) }
 ## The numbering after an instruction that is no plain move of the frame or
 ## between registers: what it writes forgotten, and every register when it
 ## may write any. No place changes: only the plain moves write the frame.
+## The written units are visited lowest first, by their set bits alone: an
+## instruction writes one register or none almost always, and a loop over all
+## 32 units cost the dev build thousands of instructions a unit.
 numbering_after : Numbering, X86.Instruction -> Numbering
 numbering_after = |numbering, instruction|
 	match Moves.accesses(instruction) {
 		Ok({ reads: _, writes }) => {
 			var $numbering = numbering
-			for unit in 0..<32 {
-				bit = U32.shl_wrap(1, unit.to_u8_wrap())
-				if U32.bitwise_and(writes, bit) != 0 {
-					$numbering = with_number($numbering, { unit, number: 0 })
-				}
+			var $left = writes
+			while $left != 0 {
+				unit = U32.count_trailing_zero_bits($left).to_u64()
+				$numbering = with_number($numbering, { unit, number: 0 })
+				$left = U32.bitwise_and($left, $left - 1)
 			}
 			$numbering
 		}
