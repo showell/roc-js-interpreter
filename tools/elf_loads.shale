@@ -1,0 +1,124 @@
+-- tools/elf_loads.shale: an ELF's program headers read from its bytes, and
+-- a copy whose adjacent writable loads are joined into one, so valgrind
+-- 3.22 reads the symbols of a Roc-built executable. A library:
+-- tools/profile.shale `use`s it, and tools/elf_loads_test.shale holds it to
+-- a planted ELF.
+--
+-- **Why.** A Roc-linked executable is a static PIE with three writable
+-- PT_LOADs, two of them on adjacent pages from contiguous file offsets.
+-- Valgrind counts three writable loads in the ELF, but the kernel's mappings
+-- of those two merge into one, so it sees two writable mappings, never
+-- reaches "Reading syms" for the program, and names every function
+-- `???:0x...`. `elf_joined(text, who)` gives the file's text with the two as
+-- one load (the first header widened over both, the second made PT_NULL),
+-- which runs as the original does: it refuses unless every byte between
+-- them in the file is zero, since the joined load maps those bytes where
+-- the original had zero-filled memory.
+--
+-- It reads ELF64 little-endian alone (x86-64), and joins pairs only: three
+-- writable loads in a row, each adjacent to the next, stop it rather than
+-- guess.
+
+const ELF_BYTES = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
+const ELF_PAGE = 4096
+const ELF_PHDR_SIZE = 56
+const ELF_PT_LOAD = 1
+const ELF_PF_W = 2
+
+-- The byte at offset `at` (from 0) of `text`, as an integer.
+function elf_byte(text, at)
+  return find(ELF_BYTES, sub(text, at + 1, at + 1)) - 1
+end
+
+-- The little-endian unsigned integer of `width` bytes at offset `at`.
+function elf_uint(text, at, width)
+  local n = 0
+  for i = width - 1, 0, -1 do n = n * 256 + elf_byte(text, at + i) end
+  return n
+end
+
+-- `n` as `width` little-endian bytes.
+function elf_le(n, width)
+  local out = ""
+  local v = n
+  for i = 1, width do
+    out = out .. sub(ELF_BYTES, v % 256 + 1, v % 256 + 1)
+    v = v // 256
+  end
+  return out
+end
+
+-- The program headers of `text`, an ELF64 little-endian file's bytes:
+-- `{phoff, list}`, each `{index, at, type, flags, off, vaddr, filesz, memsz,
+-- align}` in table order (`at` the header's own offset).
+function elf_program_headers(text, who)
+  if sub(text, 1, 4) ~= "\x7fELF" then fail(who .. ": not an ELF file") end
+  if elf_byte(text, 4) ~= 2 or elf_byte(text, 5) ~= 1 then fail(who .. ": not ELF64 little-endian, the one kind elf_loads.shale reads") end
+  local phoff = elf_uint(text, 32, 8)
+  local size = elf_uint(text, 54, 2)
+  local count = elf_uint(text, 56, 2)
+  if size ~= ELF_PHDR_SIZE then fail(who .. ": program headers of " .. size .. " bytes, not " .. ELF_PHDR_SIZE) end
+  if phoff + count * size > #text then fail(who .. ": the program headers run past the file's end") end
+  local list = {}
+  for i = 0, count - 1 do
+    local at = phoff + i * size
+    push(list, {index = i + 1, at = at, type = elf_uint(text, at, 4), flags = elf_uint(text, at + 4, 4),
+      off = elf_uint(text, at + 8, 8), vaddr = elf_uint(text, at + 16, 8), filesz = elf_uint(text, at + 32, 8),
+      memsz = elf_uint(text, at + 40, 8), align = elf_uint(text, at + 48, 8)})
+  end
+  return {phoff = phoff, list = list}
+end
+
+-- Whether writable load `b` starts on the page after `a`'s memory ends, from
+-- the file bytes right after `a`'s place, so one load can map both.
+function elf_adjacent(a, b)
+  local a_end_page = (a.vaddr + a.memsz + ELF_PAGE - 1) // ELF_PAGE * ELF_PAGE
+  return b.vaddr == a_end_page and b.vaddr - a.vaddr == b.off - a.off and a.flags == b.flags
+end
+
+-- `{text, joins}`: `text` with each pair of adjacent writable loads joined
+-- (the header above), or `text` itself and no joins when there is none.
+-- `joins` says each, `{first, second, vaddr_first, vaddr_second}`, by the
+-- headers' numbers from 1. A nonzero byte between a pair, or three in a row,
+-- stops the run.
+function elf_joined(text, who)
+  local ph = elf_program_headers(text, who)
+  local rw = {}
+  for p in ph.list do
+    if p.type == ELF_PT_LOAD and (p.flags // ELF_PF_W) % 2 == 1 then push(rw, p) end
+  end
+  local patches = {}
+  local joins = {}
+  local k = 1
+  while k < #rw do
+    local a = rw[k]
+    local b = rw[k + 1]
+    if elf_adjacent(a, b) then
+      if k + 2 <= #rw and elf_adjacent(b, rw[k + 2]) then fail(who .. ": three adjacent writable loads from program header " .. a.index .. "; elf_loads.shale joins pairs only") end
+      local from = a.off + a.filesz
+      local gap = sub(text, from + 1, b.off)
+      local zero = sub(ELF_BYTES, 1, 1)
+      for i = 1, #gap do
+        if sub(gap, i, i) ~= zero then fail(who .. ": byte " .. (from + i - 1) .. " between the writable loads of program headers " .. a.index .. " and " .. b.index .. " is not zero; joining them would change the program") end
+      end
+      local joined = elf_le(a.type, 4) .. elf_le(a.flags, 4) .. elf_le(a.off, 8) .. elf_le(a.vaddr, 8) .. elf_le(a.vaddr, 8) .. elf_le(b.off + b.filesz - a.off, 8) .. elf_le(b.vaddr + b.memsz - a.vaddr, 8) .. elf_le(a.align, 8)
+      push(patches, {at = a.at, bytes = joined})
+      push(patches, {at = b.at, bytes = elf_le(0, ELF_PHDR_SIZE)})
+      push(joins, {first = a.index, second = b.index, vaddr_first = a.vaddr, vaddr_second = b.vaddr})
+      k = k + 2
+    else
+      k = k + 1
+    end
+  end
+  if #patches == 0 then return {text = text, joins = joins} end
+  sort(patches, "at")
+  local parts = {}
+  local from = 1
+  for p in patches do
+    push(parts, sub(text, from, p.at))
+    push(parts, p.bytes)
+    from = p.at + #p.bytes + 1
+  end
+  push(parts, sub(text, from, #text))
+  return {text = join(parts, ""), joins = joins}
+end

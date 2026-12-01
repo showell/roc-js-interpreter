@@ -1,0 +1,101 @@
+-- tools/elf_loads_test.shale: tools/elf_loads.shale held to a planted ELF,
+-- built in memory (a header, three program headers, 8 KiB of bytes), so it
+-- runs in a second with no executable and no valgrind. From the
+-- repository's root:
+--
+--   shale tools/elf_loads_test.shale
+--
+-- Its cases: two adjacent writable loads are joined into one header over
+-- both, the second made PT_NULL, every other byte kept; a nonzero byte
+-- between them, in the middle of the gap or the first byte after the first
+-- load's file bytes, is refused; loads that aren't adjacent are left alone.
+-- It prints a line a case, then `elf_loads_test: N of N passed`, and stops
+-- when any fails.
+
+use("./elf_loads.shale")
+
+const results = {passed = 0, failed = 0}
+
+function say(ok, what)
+  if ok then
+    results.passed = results.passed + 1
+    print("PASS " .. what)
+  else
+    results.failed = results.failed + 1
+    print("FAIL " .. what)
+  end
+  return nil
+end
+
+function zeros(n)
+  local out = ""
+  local chunk = sub(ELF_BYTES, 1, 1)
+  local left = n
+  while left > 0 do
+    if left % 2 == 1 then out = out .. chunk end
+    chunk = chunk .. chunk
+    left = left // 2
+  end
+  return out
+end
+
+-- `text` with `bytes` written over it at offset `at` (from 0).
+function put(text, at, bytes)
+  return sub(text, 1, at) .. bytes .. sub(text, at + #bytes + 1, #text)
+end
+
+function phdr(type, flags, off, vaddr, filesz, memsz)
+  return elf_le(type, 4) .. elf_le(flags, 4) .. elf_le(off, 8) .. elf_le(vaddr, 8) .. elf_le(vaddr, 8) .. elf_le(filesz, 8) .. elf_le(memsz, 8) .. elf_le(4096, 8)
+end
+
+-- The planted ELF: a read-only load, then writable loads at 0x1000 (16
+-- bytes in the file, 32 in memory) and at `second_vaddr` (16 bytes from
+-- 0x2000 in the file, 48 in memory).
+function planted(second_vaddr)
+  local t = zeros(8208)
+  t = put(t, 0, "\x7fELF\x02\x01\x01")
+  t = put(t, 32, elf_le(64, 8))
+  t = put(t, 54, elf_le(56, 2) .. elf_le(3, 2))
+  t = put(t, 64, phdr(1, 4, 0, 0, 512, 512))
+  t = put(t, 120, phdr(1, 6, 4096, 4096, 16, 32))
+  t = put(t, 176, phdr(1, 6, 8192, second_vaddr, 16, 48))
+  t = put(t, 4096, "DDDDDDDDDDDDDDDD")
+  t = put(t, 8192, "EEEEEEEEEEEEEEEE")
+  return t
+end
+
+function joins_adjacent()
+  local t = planted(8192)
+  local got = elf_joined(t, "test")
+  local ph = elf_program_headers(got.text, "test")
+  local a = ph.list[2]
+  local b = ph.list[3]
+  say(#got.joins == 1 and got.joins[1].first == 2 and got.joins[1].second == 3, "one join, of program headers 2 and 3")
+  say(a.type == 1 and a.flags == 6 and a.off == 4096 and a.vaddr == 4096 and a.filesz == 4112 and a.memsz == 4144, "the first header covers both: 4112 bytes of file, 4144 of memory")
+  say(sub(got.text, 177, 232) == zeros(56), "the second header is all zero, PT_NULL")
+  say(#got.text == #t and sub(got.text, 233, #t) == sub(t, 233, #t) and sub(got.text, 1, 120) == sub(t, 1, 120), "every other byte is kept")
+end
+
+function refuses_gap(at, what)
+  local t = put(planted(8192), at, "\x01")
+  local r = attempt(elf_joined, t, "test")
+  say(not r.ok and contains(r.error, "byte " .. at .. " between the writable loads") and contains(r.error, "is not zero"), "a nonzero byte " .. what .. " is refused: " .. get(r, "error", "(it passed)"))
+end
+
+function leaves_apart()
+  local t = planted(12288)
+  local got = elf_joined(t, "test")
+  say(#got.joins == 0 and got.text == t, "loads a page apart are left alone")
+end
+
+function main()
+  joins_adjacent()
+  refuses_gap(6144, "in the middle of the gap")
+  refuses_gap(4112, "right after the first load's file bytes")
+  leaves_apart()
+  local all = results.passed + results.failed
+  if results.failed > 0 then fail("elf_loads_test: " .. results.failed .. " of " .. all .. " failed") end
+  print("elf_loads_test: " .. results.passed .. " of " .. all .. " passed")
+end
+
+main()
