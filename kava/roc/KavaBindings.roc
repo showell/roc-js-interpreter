@@ -27,7 +27,25 @@ KavaBindings :: [].{
 	## the check traces, or a write it can't trace (`+=`, `++`, a
 	## destructuring), with the places of the names its value reads and
 	## why it can't be traced.
-	VariableWrite : { assigned : [Given(Ast.Expression), Mixed(List(Ast.Where), Str)], line : U64 }
+	VariableWrite : { assigned : KavaBindings.Assigned, line : U64 }
+
+	## How a write gives its value: plainly; by a write kava can't trace,
+	## with the places its value reads and why; or as a counter in a loop
+	## (`n++`, `n += 1`), the same with the size the loop counts it to.
+	Assigned : [
+		Given(Ast.Expression),
+		Mixed(List(Ast.Where), Str),
+		Counted(List(Ast.Where), Str, KavaBindings.Count),
+	]
+
+	## What a counter written in a loop counts to: the length a `for ... of`
+	## walks or a counting `for`'s bound (`By`), or a size kava can't read
+	## (nested loops, a `while`, a function's body), with why.
+	Count : [By(Ast.Expression), Unsized(Str)]
+
+	## A loop round a write, or the start of a function's body (its scope),
+	## past which no loop is round it.
+	Around : [Loop(KavaBindings.Count), Body(U64)]
 
 	## A variable's name, whether it is a function's parameter, and its
 	## writes.
@@ -61,6 +79,7 @@ KavaBindings :: [].{
 		bindings : KavaBindings.Bindings,
 		scopes : List(U64),
 		serial : U64,
+		around : List(KavaBindings.Around),
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
@@ -76,6 +95,7 @@ KavaBindings :: [].{
 			},
 			scopes: [0],
 			serial: 0,
+			around: [],
 		}
 		KavaBindings.block(start, tree).bindings
 	}
@@ -124,7 +144,7 @@ KavaBindings :: [].{
 		why = "KavaBindings.enter_scope: the walk starts in the program's scope"
 		outer = walk.scopes.last() ?? crash why
 		bindings = { ..walk.bindings, parents: walk.bindings.parents.insert(serial, outer) }
-		({ bindings, scopes: walk.scopes.append(serial), serial }, serial)
+		({ bindings, scopes: walk.scopes.append(serial), serial, around: walk.around }, serial)
 	}
 
 	left : KavaBindings.Gather, List(U64) -> KavaBindings.Gather
@@ -172,7 +192,28 @@ KavaBindings :: [].{
 			Bare,
 		],
 	} -> KavaBindings.Gather
-	record_write = |walk, { name, slot, at, write }| {
+	record_write = |walk, { name, slot, at, write: given }| {
+		# A write that steps a counter in a loop is counted to its loop's size.
+		write = match given {
+			Mixed(places, why) if Str.starts_with(why, "is written by `") => {
+				match KavaBindings.variable_of(walk, slot) {
+					Ok(variable) => match KavaBindings.count_of(walk, variable) {
+						Ok(count) if KavaBindings.is_stepping(why) and places.is_empty() => {
+							Counted(places, why, count)
+						}
+						Ok(_) => {
+							stepped = "steps by more than a number each trip of a loop"
+							Counted(places, why, Unsized(stepped))
+						}
+						Err(Unlooped) => Mixed(places, why)
+					}
+					Err(Unplaced) => Mixed(places, why)
+				}
+			}
+			Given(value) => Given(value)
+			Mixed(places, why) => Mixed(places, why)
+			Bare => Bare
+		}
 		placed = KavaBindings.place_name(walk, { name, slot, at })
 		match KavaBindings.variable_of(walk, slot) {
 			Ok(variable) => {
@@ -183,6 +224,10 @@ KavaBindings :: [].{
 						assigned: Mixed(places, why),
 						line: at.line,
 					})
+					Counted(places, why, count) => before.writes.append({
+						assigned: Counted(places, why, count),
+						line: at.line,
+					})
 					Bare => before.writes
 				}
 				facts = placed.bindings.facts.insert(variable, { ..before, writes })
@@ -191,6 +236,70 @@ KavaBindings :: [].{
 			Err(Unplaced) => placed
 		}
 	}
+
+	## Whether a write's why is a counter's step: `++`, `--`, `+=` or `-=`.
+	is_stepping : Str -> Bool
+	is_stepping = |why| ["++", "--", "+=", "-="].any(
+		|step| Str.starts_with(why, "is written by `${step}`"),
+	)
+
+	## What a counter written here counts to, read from the loops round the
+	## write inside the function it is in: none (`Unlooped`) when no loop is
+	## round it; one loop's size; else a size kava can't read, nested loops
+	## multiplying their sizes, and a variable outside the function being
+	## stepped as often as the function is called.
+	count_of : KavaBindings.Gather, KavaBindings.Variable -> Try(KavaBindings.Count, [Unlooped])
+	count_of = |walk, variable| {
+		var $loops = []
+		var $body = 0
+		var $at = walk.around.len()
+		while $at > 0 and $body == 0 {
+			$at = $at - 1
+			match walk.around.get($at) ?? Body(0) {
+				Loop(count) => {
+					$loops = $loops.append(count)
+				}
+				Body(serial) => {
+					$body = serial
+				}
+			}
+		}
+		is_within = $body == 0 or KavaBindings.is_inside(
+			walk.bindings,
+			{ inner: variable.scope, outer: $body },
+		)
+		if !is_within {
+			return Ok(Unsized("is stepped inside a function, as often as it is called"))
+		}
+		match $loops {
+			[] => Err(Unlooped)
+			[count] => Ok(count)
+			_ => Ok(Unsized("is stepped inside nested loops, whose sizes multiply"))
+		}
+	}
+
+	## The size a counting `for`'s test bounds its counter by: `e` of `i <
+	## e`, `i <= e`, `e > i` or `e >= i`; any other test is a size kava can't
+	## read.
+	for_count : Ast.Test -> KavaBindings.Count
+	for_count = |test| {
+		unread = Unsized("is stepped in a `for` whose bound kava can't read")
+		match test {
+			Tested(Binary(Less, Name(_, _, _), bound, _)) => By(bound)
+			Tested(Binary(LessOrEqual, Name(_, _, _), bound, _)) => By(bound)
+			Tested(Binary(Greater, bound, Name(_, _, _), _)) => By(bound)
+			Tested(Binary(GreaterOrEqual, bound, Name(_, _, _), _)) => By(bound)
+			_ => unread
+		}
+	}
+
+	## The walk with a loop round what it walks next.
+	looped : KavaBindings.Gather, KavaBindings.Around -> KavaBindings.Gather
+	looped = |walk, loop| { ..walk, around: walk.around.append(loop) }
+
+	## The walk with its loops as they were.
+	unlooped : KavaBindings.Gather, List(KavaBindings.Around) -> KavaBindings.Gather
+	unlooped = |walk, around| { ..walk, around }
 
 	## The walk over an expression, and the places of the names it reads.
 	read_places : KavaBindings.Gather, Ast.Expression -> (KavaBindings.Gather, List(Ast.Where))
@@ -229,7 +338,8 @@ KavaBindings :: [].{
 	function : KavaBindings.Gather, Ast.FunctionDefinition -> KavaBindings.Gather
 	function = |walk, definition| {
 		outer = walk.scopes
-		(inside, serial) = KavaBindings.enter_scope(walk)
+		(entered, serial) = KavaBindings.enter_scope(walk)
+		inside = KavaBindings.looped(entered, Body(serial))
 		var $facts = inside.bindings.facts
 		var $index = 0
 		for parameter in definition.parameters {
@@ -264,7 +374,8 @@ KavaBindings :: [].{
 				KavaBindings.rest($walk, { rest: rest_of, write: Bare })
 			}
 		}
-		KavaBindings.left(KavaBindings.statements(bound, definition.statements), outer)
+		body = KavaBindings.statements(bound, definition.statements)
+		KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
 	}
 
 	walk_default : KavaBindings.Gather, Ast.Default -> KavaBindings.Gather
@@ -380,20 +491,31 @@ KavaBindings :: [].{
 			KavaBindings.statement(KavaBindings.expression(walk, test), yes),
 			no,
 		)
-		While(loop) => KavaBindings.statement(KavaBindings.expression(walk, loop.test), loop.body)
+		While(loop) => {
+			tested = KavaBindings.expression(walk, loop.test)
+			unread = Loop(Unsized("is stepped in a `while`, whose trips kava can't read"))
+			body = KavaBindings.statement(KavaBindings.looped(tested, unread), loop.body)
+			KavaBindings.unlooped(body, walk.around)
+		}
 		For(loop) => {
 			outer = walk.scopes
-			(inside, _) = KavaBindings.enter_scope(walk)
+			(inside, serial) = KavaBindings.enter_scope(walk)
 			started = KavaBindings.statement(inside, loop.init)
 			tested = match loop.test {
 				Tested(tree) => KavaBindings.expression(started, tree)
 				Always => started
 			}
+			count = KavaBindings.for_count(loop.test)
+			# The loop's own counter, stepped in its update, counts to its
+			# bound alone: its init starts it again each time the loop runs.
+			own = KavaBindings.looped(KavaBindings.looped(tested, Body(serial)), Loop(count))
 			updated = match loop.update {
-				Updated(tree) => KavaBindings.expression(tested, tree)
-				NoUpdate => tested
+				Updated(tree) => KavaBindings.expression(own, tree)
+				NoUpdate => own
 			}
-			KavaBindings.left(KavaBindings.statement(updated, loop.body), outer)
+			counting = KavaBindings.looped(KavaBindings.unlooped(updated, walk.around), Loop(count))
+			body = KavaBindings.statement(counting, loop.body)
+			KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
 		}
 		ForOf(loop) => {
 			outer = walk.scopes
@@ -401,7 +523,9 @@ KavaBindings :: [].{
 			(inside, _) = KavaBindings.enter_scope(iterated)
 			# Each item is fresh: the known-open nested arrays.
 			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: Bare })
-			KavaBindings.left(KavaBindings.statement(bound, loop.body), outer)
+			walked = Loop(By(Member(loop.iterable, "length", { line: 0, column: 0 })))
+			body = KavaBindings.statement(KavaBindings.looped(bound, walked), loop.body)
+			KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
 		}
 		BlockStatement(tree_block) => KavaBindings.block(walk, tree_block)
 		Return(tree) => KavaBindings.expression(walk, tree)
@@ -688,6 +812,89 @@ KavaBindings :: [].{
 		}
 	}
 
+	## The names a local's value sizes it by, for the cost check's trace: a
+	## name (`ys`), a length (of any of these, `[...ys].length`), a copy no
+	## longer than its source (`ys.slice(...)`, `ys.map(...)`,
+	## `ys.filter(...)`, `[...ys]`, `Array.from(ys)`), a concatenation
+	## (`xs.concat(ys)`, `[].concat(ys)`), a plain assignment's value, a sum or
+	## difference, each branch of a choice (`c ? ys : xs` is as long as either
+	## is), a part of one by a number (`e / 2`, `e * 2`, `Math.floor(e)`), a
+	## `Math.min` or `Math.max` of them (at most their sum), and numbers. Any
+	## other value that reads a name (`xs[0]`, `id(ys)`, `m * m`, `2 ** m`) is
+	## opaque: kava can't trace its size.
+	size_sources : Ast.Expression -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Opaque],
+	)
+	size_sources = |tree| {
+		both = |one, other| Ok(KavaBindings.size_sources(one)?.concat(KavaBindings.size_sources(other)?))
+		is_part = |number| match number {
+			Number(value) => value >= 1
+			_ => False
+		}
+		match tree {
+			Number(_) => Ok([])
+			Name(name, _, at) => Ok([{ at, name, lengthed: False }])
+			Member(inner, "length", _) => {
+				found = KavaBindings.size_sources(inner)?
+				Ok(found.map(|source| { ..source, lengthed: True }))
+			}
+			Call(
+				Member(
+					Name(name, _, at),
+					method,
+					_,
+				),
+				_,
+				_,
+			) if ["slice", "map", "filter"].contains(method) => {
+				Ok([{ at, name, lengthed: False }])
+			}
+			ArrayLit([Spread(inner, _)]) => KavaBindings.size_sources(inner)
+			ArrayLit([]) => Ok([])
+			Call(Member(Name("Array", _, _), "from", _), [Single(inner)], _) => KavaBindings.size_sources(inner)
+			Call(Member(receiver, "concat", _), arguments, _) => {
+				var $found = KavaBindings.size_sources(receiver)?
+				for argument in arguments {
+					inner = match argument {
+						Single(one) => one
+						Spread(one, _) => one
+					}
+					$found = $found.concat(KavaBindings.size_sources(inner)?)
+				}
+				Ok($found)
+			}
+			Call(Member(Name("Math", _, _), method, _), arguments, _) if ["floor", "ceil", "round", "trunc", "min", "max"].contains(method) => {
+				var $found = []
+				for argument in arguments {
+					match argument {
+						Single(one) => {
+							$found = $found.concat(KavaBindings.size_sources(one)?)
+						}
+						Spread(_, _) => return Err(Opaque)
+					}
+				}
+				Ok($found)
+			}
+			Assign(_, Set, value, _) => KavaBindings.size_sources(value)
+			Assign(_, Logically(_), value, _) => KavaBindings.size_sources(value)
+			Binary(Add, left_side, right_side, _) => both(left_side, right_side)
+			Binary(Subtract, left_side, right_side, _) => both(left_side, right_side)
+			Binary(Divide, left_side, right_side, _) if is_part(right_side) => KavaBindings.size_sources(left_side)
+			Binary(Multiply, left_side, Number(_), _) => KavaBindings.size_sources(left_side)
+			Binary(Multiply, Number(_), right_side, _) => KavaBindings.size_sources(right_side)
+			Conditional(_, yes, no) => both(yes, no)
+			_ if KavaBindings.places_in(tree).is_empty() => Ok([])
+			_ => Err(Opaque)
+		}
+	}
+
 	## A variable's key, the same for the same variable.
 	key_of : KavaBindings.Variable -> Str
 	key_of = |variable| "${variable.scope.to_str()}.${variable.index.to_str()}"
@@ -720,6 +927,7 @@ KavaBindings :: [].{
 					$values = $values.append(value)
 				}
 				Mixed(_, _) => {}
+				Counted(_, _, _) => {}
 			}
 		}
 		!$values.is_empty() and $values.all(
@@ -765,6 +973,7 @@ KavaBindings :: [].{
 			},
 			scopes: [0],
 			serial: 0,
+			around: [],
 		}
 		KavaBindings.expression(start, tree).bindings.at.keys()
 	}
@@ -774,6 +983,7 @@ KavaBindings :: [].{
 	reads_of = |write| match write.assigned {
 		Given(value) => KavaBindings.places_in(value)
 		Mixed(places, _) => places
+		Counted(places, _, _) => places
 	}
 
 	## The line of a write through which a variable's own value comes back

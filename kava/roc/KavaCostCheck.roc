@@ -743,6 +743,7 @@ KavaCostCheck :: [].{
 					$values = $values.append(value)
 				}
 				Mixed(_, _) => {}
+				Counted(_, _, _) => {}
 			}
 		}
 		!$values.is_empty() and $values.all(
@@ -1652,6 +1653,7 @@ KavaCostCheck :: [].{
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
 		owner = KavaCostCheck.owner_of(judging, judged)
+		KavaCostCheck.claim_held(judging, { costed: judged.costed, owner })?
 		KavaCostCheck.length_held(judging, { span: judged.span, own: judged.costed.name })?
 		found_points = KavaCostCheck.points(judging, judged.span)
 		# A function or constructor the table doesn't price (`new Array(k)`)
@@ -1815,6 +1817,54 @@ KavaCostCheck :: [].{
 				line: claim.line,
 				column: claim.column,
 			})
+		}
+		Ok({})
+	}
+
+	## Nothing, or the fault at a claim whose size isn't a sum of names and
+	## `.length`s (`xs.length - ys.length`, `Math.min(...)` and `ys.length *
+	## 0` all shrink a size), or one a word of which the body writes: a
+	## claim's size is read at entry, so a body that writes its word (`n = n
+	## * n`, `xs = ys`) walks a size the claim never read.
+	claim_held : KavaCostCheck.Judging,
+	{
+		costed : KavaState.Costed,
+		owner : KavaCostCheck.Owner,
+	} -> Try({}, Lexer.Fault)
+	claim_held = |judging, { costed, owner }| {
+		sized = match KavaCostCheck.class_size(costed.claim.class) {
+			Ok(size) => size
+			Err(Unsized) => return Ok({})
+		}
+		at_claim = |why| Err({
+			why: "cost: ${why}",
+			line: costed.claim.line,
+			column: costed.claim.column,
+		})
+		is_term = |term| {
+			piece = KavaCostCheck.without_spaces(term)
+			match Str.split_on(piece, ".") {
+				[word] => KavaCostCheck.is_word(word)
+				[word, "length"] => KavaCostCheck.is_word(word)
+				_ => False
+			}
+		}
+		if !Str.split_on(sized, "+").all(is_term) {
+			sum = "a sum of names and `.length`s, `xs.length + k`"
+			return at_claim("the claim's size `${sized}` isn't ${sum}: write the size as one")
+		}
+		roots = KavaCostCheck.claim_roots(sized)
+		var $index = 0
+		for parameter in owner.parameters {
+			variable = { scope: owner.serial, index: $index }
+			facts = KavaBindings.facts_of(judging.bindings, variable)
+			is_root = owner.serial != 0 and roots.contains(parameter)
+			if is_root and !facts.writes.is_empty() {
+				line = (facts.writes.first() ?? { assigned: Mixed([], ""), line: 0 }).line
+				written = "the claim's size `${sized}` names `${parameter}`, which the body writes at line ${line.to_str()}"
+				return at_claim("${written}, so the size the claim reads at entry isn't the one it walks: leave `${parameter}` as it is given")
+			}
+			$index = $index + 1
 		}
 		Ok({})
 	}
@@ -2157,6 +2207,21 @@ KavaCostCheck :: [].{
 	loop_walks = |judging, { keyword, owner }| {
 		reader = judging.reader
 		kind = |at| KavaState.token_at(reader, at).kind
+		if kind(keyword) == Name("while") {
+			# A `while` is judged only as a binary search's halving: any
+			# other runs as often as its body says, which kava can't read.
+			is_halving = judging.index.bodies.any(
+				|body| {
+					is_its = KavaCostCheck.keyword_of(judging.index, body) == keyword
+					is_its and KavaCostCheck.has_halving_trips(judging, body)
+				},
+			)
+			return if is_halving {
+				Err(Unsized)
+			} else {
+				Err(Unjudged)
+			}
+		}
 		if kind(keyword) != Name("for") {
 			return Err(Unsized)
 		}
@@ -2331,7 +2396,7 @@ KavaCostCheck :: [].{
 
 	## A write of a variable, and the keys of the names its value reads.
 	FlowWrite : {
-		assigned : [Given(Ast.Expression), Mixed(List(Ast.Where), Str)],
+		assigned : KavaBindings.Assigned,
 		reads : List(Str),
 	}
 
@@ -3087,6 +3152,7 @@ KavaCostCheck :: [].{
 							}
 						}
 						Mixed(_, _) => {}
+						Counted(_, _, _) => {}
 					}
 				}
 			}
@@ -3129,6 +3195,7 @@ KavaCostCheck :: [].{
 							}
 						}
 						Mixed(_, _) => {}
+						Counted(_, _, _) => {}
 					}
 				}
 			}
@@ -3145,6 +3212,8 @@ KavaCostCheck :: [].{
 							)
 							Mixed(_, _) if write.reads.any(is_member) => Holder
 							Mixed(_, _) => Nothing
+							Counted(_, _, _) if write.reads.any(is_member) => Holder
+							Counted(_, _, _) => Nothing
 						}
 						match joins {
 							Array if !$arrays.contains(held) => {
@@ -4486,7 +4555,7 @@ KavaCostCheck :: [].{
 								next.line
 							}
 							match write.assigned {
-								Given(value) => match KavaBindings.sources(value) {
+								Given(value) => match KavaBindings.size_sources(value) {
 									Ok(found) => {
 										for source in found {
 											$waiting = $waiting.append({
@@ -4501,7 +4570,65 @@ KavaCostCheck :: [].{
 											})
 										}
 									}
-									Err(Fresh) => {}
+									Err(Opaque) => {
+										# A value kava can't size: any variable it reads
+										# that reaches an outside array refuses it.
+										said = "`${facts.name}` is given a value at line ${write.line.to_str()} whose size kava can't trace"
+										for at in KavaBindings.places_in(value) {
+											match KavaBindings.place_at(bindings, { at, name: "" }) {
+												Bound(reached) => {
+													$waiting = $waiting.append({
+														place: Bound(reached),
+														name: "",
+														lengthed: next.lengthed,
+														line,
+														mixed: said,
+													})
+												}
+												Free(_) => {}
+											}
+										}
+									}
+								}
+								Counted(places, why, count) => {
+									said = "`${facts.name}` ${why}"
+									if !places.is_empty() {
+										$untraced = $untraced.append(said)
+									}
+									for at in places {
+										$waiting = $waiting.append({
+											place: KavaBindings.place_at(bindings, { at, name: "" }),
+											name: "",
+											lengthed: next.lengthed,
+											line,
+											mixed: said,
+										})
+									}
+									match count {
+										Unsized(unsized) => {
+											return Err(Untracked("`${facts.name}` ${unsized} (line ${write.line.to_str()})"))
+										}
+										By(size) => match KavaBindings.size_sources(size) {
+											Ok(found) => {
+												for source in found {
+													$waiting = $waiting.append({
+														place: KavaBindings.place_at(
+															bindings,
+															{ at: source.at, name: source.name },
+														),
+														name: source.name,
+														lengthed: next.lengthed or source.lengthed,
+														line,
+														mixed: carried,
+													})
+												}
+											}
+											Err(Opaque) => {
+												counted = "`${facts.name}` counts the trips of a loop at line ${write.line.to_str()} whose size kava can't trace"
+												return Err(Untracked(counted))
+											}
+										}
+									}
 								}
 								Mixed(places, why) => {
 									said = "`${facts.name}` ${why}"
