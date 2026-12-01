@@ -1800,7 +1800,8 @@ KavaCostCheck :: [].{
 	}
 
 	## A `for` loop's update that steps one counter by a number: up (`i++`,
-	## `++i`, `i += 1`) or down (`i--`, `--i`, `i -= 1`).
+	## `++i`, `i += 1`, or a doubling's `w *= 2` and `w = w * 2`) or down
+	## (`i--`, `--i`, `i -= 1`).
 	step_of : KavaState.State, KavaCostCheck.Span -> Try({ counter : Str, up : Bool }, [Unjudged])
 	step_of = |reader, update| {
 		kind = |offset| KavaState.token_at(reader, update.first + offset).kind
@@ -1809,6 +1810,10 @@ KavaCostCheck :: [].{
 			Number(_) => True
 			_ => False
 		}
+		is_two = |offset| KavaState.one_line(
+			reader,
+			{ first: update.first + offset, past: update.first + offset + 1 },
+		) == "2"
 		match (length, kind(0), kind(1)) {
 			(2, Name(counter), Punct("++")) => Ok({ counter, up: True })
 			(2, Name(counter), Punct("--")) => Ok({ counter, up: False })
@@ -1816,6 +1821,10 @@ KavaCostCheck :: [].{
 			(2, Punct("--"), Name(counter)) => Ok({ counter, up: False })
 			(3, Name(counter), Punct("+=")) if is_number => Ok({ counter, up: True })
 			(3, Name(counter), Punct("-=")) if is_number => Ok({ counter, up: False })
+			(3, Name(counter), Punct("*=")) if is_two(2) => Ok({ counter, up: True })
+			(5, Name(counter), Punct("=")) if kind(2) == Name(counter) and kind(3) == Punct("*") and is_two(4) => {
+				Ok({ counter, up: True })
+			}
 			_ => Err(Unjudged)
 		}
 	}
