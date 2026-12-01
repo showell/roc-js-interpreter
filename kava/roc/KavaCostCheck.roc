@@ -557,8 +557,8 @@ KavaCostCheck :: [].{
 		for met in KavaCostCheck.uses_in(judging.index, span) {
 			is_value = KavaCostCheck.callee_at(judging, met.index) == Value
 			if KavaCostCheck.is_call(reader, met) and is_value {
-				is_new = KavaState.token_at(reader, met.index.minus_saturated(1)).kind == Name("new")
-				text = if is_new {
+				before = KavaState.token_at(reader, met.index.minus_saturated(1))
+				text = if before.kind == Name("new") {
 					"`new ${met.name}(...)`"
 				} else {
 					"`${met.name}(...)`"
@@ -3079,7 +3079,10 @@ KavaCostCheck :: [].{
 
 	## A name's variable as a key (KavaBindings.key_of), or a free name's.
 	key_at : KavaCostCheck.Judging, U64 -> Str
-	key_at = |judging, at| KavaCostCheck.name_key(judging.reader, { bindings: judging.bindings, at })
+	key_at = |judging, at| {
+		bindings = judging.bindings
+		KavaCostCheck.name_key(judging.reader, { bindings, at })
+	}
 
 	## The key of the name at token `at` (`key_at`), from the bindings alone.
 	name_key : KavaState.State, { bindings : KavaBindings.Bindings, at : U64 } -> Str
@@ -3546,9 +3549,13 @@ KavaCostCheck :: [].{
 					is_new = member == Name("new")
 					is_value = KavaCostCheck.callee_at(judging, $index.minus_saturated(1)) == Value
 					statements = ["if", "while", "for", "switch", "catch", "return", "typeof"]
+					is_named_value = |word| {
+						is_plain = is_value and !is_method
+						is_plain and !KavaCostCheck.is_value_word(statements, word)
+					}
 					return match callee {
 						Name(word) if is_method and KavaCost.is_costed_method(word) => Builtin(word)
-						Name(word) if is_value and !is_method and !KavaCostCheck.is_value_word(statements, word) => Opaque
+						Name(word) if is_named_value(word) => Opaque
 						Name(word) if is_new and KavaCost.constructors.contains(word) => Builtin("")
 						Name(word) if KavaCostCheck.is_value_word(statements, word) => NotPassed
 						Name(word) if KavaCost.constant_functions.contains(word) => Builtin("")
