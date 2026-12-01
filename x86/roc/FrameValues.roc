@@ -895,7 +895,12 @@ drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Stat
 drop_dead_stores = |statements, stops| {
 	var $marked = Set.empty()
 	var $jumped = Set.empty()
-	for statement in statements {
+	# While loops, not `for`s, whose every step cost the dev build a thousand
+	# instructions and more on these hot walks.
+	var $at = 0
+	while $at < statements.len() {
+		statement = statements.get($at) ?? crash "FrameValues.drop_dead_stores: a statement"
+		$at = $at + 1
 		match statement {
 			Mark(label) => {
 				$marked = $marked.insert(label)
@@ -909,9 +914,10 @@ drop_dead_stores = |statements, stops| {
 	labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
 	var $kept = List.with_capacity(statements.len())
 	var $live = all_live
-	for back in 0..<statements.len() {
-		at = statements.len() - 1 - back
-		statement = statements.get(at) ?? crash "FrameValues.drop_dead_stores: a statement"
+	var $back = statements.len()
+	while $back > 0 {
+		$back = $back - 1
+		statement = statements.get($back) ?? crash "FrameValues.drop_dead_stores: a statement"
 		match statement {
 			Instruction(instruction) =>
 				match place_move(instruction) {
