@@ -88,6 +88,7 @@ import Structure
 import Wasm
 import kava.KavaTypes
 import kava.KavaTyping
+import x86.Intermediate
 import x86.LoweringBasics
 
 Lower :: [].{
@@ -577,7 +578,8 @@ program_module = |facts, given| {
 		{ parameters: [F64, F64], results: [F64] },
 		{ parameters: [], results: [] },
 	]
-	var $functions = []
+	# Each code's IR (Intermediate.roc), its function written beside it.
+	var $settled_codes = []
 	# Each code type made so far, by its kinds' wasm types, as `value_type`
 	# names them, its result's last.
 	var $made = []
@@ -610,8 +612,30 @@ program_module = |facts, given| {
 			} else {
 				code_lowered(program, { index, shared, signatures, type_index, settled })?
 			}
-		$functions = $functions.append(function)
+		# Its IR: every op `Legacy`, at the bytecode's own place, with none of
+		# x86's facts (no widening, doubt, demotion or thresholds).
+		lines = item_at(program.codes, index).ops.map_with_index(
+			|instruction, at| {
+				at,
+				command: Legacy(instruction),
+				widened: Unwidened,
+				doubted: [],
+				spent: False,
+			},
+		)
+		$settled_codes = $settled_codes.append({
+			index,
+			lines,
+			variables: [],
+			demoted: [],
+			thresholds: [],
+			backend: { function },
+		})
 	}
+	# wasm refuses a `try` (`instruction_made`).
+	written : Intermediate.Program(WrittenWith)
+	written = { codes: $settled_codes, trying: False }
+	var $functions = written.codes.map(|each| each.backend.function)
 	write_imports = [
 		{
 			module_name: Printing.write_import.module_name,
@@ -1808,6 +1832,10 @@ replaced_shape = |states, site| {
 	}
 	$shape
 }
+
+## What wasm writes a settled code with beside its IR (`Intermediate.Code`'s
+## `backend`): for now its whole function, lowered from the bytecode.
+WrittenWith : { function : Wasm.Function }
 
 ## What the gathering's walks settled, for the last lowering: the
 ## signatures they read (`signatures_of`'s), each code's walk in the pass

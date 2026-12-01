@@ -9,9 +9,11 @@
 ## operations then moves from `Legacy` to typed ops of its own, and the count
 ## of `Legacy` ops falls to zero.
 ##
-## It lives with x86 while x86 alone reads it: its facts are still written
-## in the lowering's kinds (LoweringBasics.State). When wasm reads it too,
-## it moves where both backends' packages reach it.
+## x86's package exposes it (x86/roc/main.roc), and wasm builds one for its
+## settled codes too (wasm/roc/Lower.roc's `program_module`), its lines
+## carrying none of x86's facts. It lives with x86 while its facts are
+## still written in x86's kinds (LoweringBasics.State): once a line's facts
+## are a backend's own, it moves to a package of its own.
 import js.Bytecode
 import LoweringBasics
 
