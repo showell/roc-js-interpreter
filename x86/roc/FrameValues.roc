@@ -222,15 +222,19 @@ numbering_after = |numbering, instruction|
 ## What two ways both know.
 meet : Numbering, Numbering -> Numbering
 meet = |one, other| {
+	# A while loop over the 32 units, not a `for` over a range, whose every
+	# step cost the dev build thousands of instructions.
 	var $units = List.with_capacity(32)
-	for unit in 0..<32 {
-		mine = number_of(one, unit)
-		kept = if mine == number_of(other, unit) {
+	var $unit = 0
+	while $unit < 32 {
+		mine = number_of(one, $unit)
+		kept = if mine == number_of(other, $unit) {
 			mine
 		} else {
 			0
 		}
 		$units = $units.append(kept)
+		$unit = $unit + 1
 	}
 	var $places = Dict.empty()
 	for (offset, number) in one.places.to_list() {
