@@ -117,7 +117,7 @@ function is_safe(cols: i32[], row: i32, col: i32): boolean requires 0 <= row cos
 
 // The search's step. Cost: each column of the row against each queen
 // below it, so quadratic in the board's size (the row is below n).
-function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 requires 0 <= row && row <= n cost quadratic(n) {
+function first_safe(cols: i32[], row: i32, from: i32, n: i32): i32 requires 0 <= row && row <= n && 0 <= from cost quadratic(n) {
 	for (let col: i32 = from; col < n; col++) {
 		if (is_safe(cols, row, col)) return col;
 	}
@@ -224,6 +224,11 @@ function search(n: i32, limit: i32): Found[] {
 			// ensures that carries it.
 			if (top >= n) break;
 			const was: i32 = board[top];
+			// A workaround that never fires: every board entry is a column, 0 or
+			// more, but kava can't yet prove `was >= 0`, which `first_safe`'s
+			// start requires. It goes once kava's contracts have loop invariants
+			// or an ensures that carries it.
+			if (was < 0) break;
 			const next: i32 = first_safe(board, top, was + 1, n);
 			start = copied(board);
 			if (next >= 0) {
