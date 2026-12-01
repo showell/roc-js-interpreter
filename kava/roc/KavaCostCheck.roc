@@ -2915,6 +2915,12 @@ KavaCostCheck :: [].{
 		"`${called}` at line ${line}, ${reaching}, ${unbounded}: ${recursive}, ${rewritten}"
 	}
 
+	## A claim's roots are its names that aren't fields: `length` of
+	## `xs.length` is none, so a parameter called `length` isn't named.
+	expect KavaCostCheck.claim_roots("xs.length + ys.length") == ["xs", "ys"]
+
+	expect KavaCostCheck.claim_roots("n + m") == ["n", "m"] and KavaCostCheck.claim_roots("length") == ["length"]
+
 	## A `requires` is read with its spaces out, so `k <= n` and `k<=n` match
 	## the same bound.
 	expect KavaCostCheck.without_spaces("0 <= k && k <= n") == "0<=k&&k<=n"
