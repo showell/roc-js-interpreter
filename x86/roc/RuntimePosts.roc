@@ -646,21 +646,31 @@ standing_length = |standing, rest| {
 standing_named : Standing, (Segment -> List(U64)) -> List(Bool)
 standing_named = |standing, names| {
 	var $named = List.repeat(False, label_count)
-	for at in 0..<units.len() {
-		unit = units.get(at) ?? crash "RuntimePosts.standing_named: a unit"
-		from = if unit.code {
-			place_of(standing, at)
+	# While loops, not `for`s, whose every step cost the dev build a thousand
+	# instructions and more: this walk runs in every phase of every trial.
+	var $at = 0
+	while $at < units.len() {
+		unit = units.get($at) ?? crash "RuntimePosts.standing_named: a unit"
+		var $place = if unit.code {
+			place_of(standing, $at)
 		} else {
 			0
 		}
-		for segment in segments_from(unit, from) {
-			for number in names(segment) {
+		while $place < unit.segments.len() {
+			segment = unit.segments.get($place) ?? crash "RuntimePosts.standing_named: a segment"
+			numbers = names(segment)
+			var $each = 0
+			while $each < numbers.len() {
+				number = numbers.get($each) ?? crash "RuntimePosts.standing_named: a number"
 				$named = $named.set(
 					number,
 					True,
 				) ?? crash "RuntimePosts.standing_named: a label's number"
+				$each = $each + 1
 			}
+			$place = $place + 1
 		}
+		$at = $at + 1
 	}
 	$named
 }
