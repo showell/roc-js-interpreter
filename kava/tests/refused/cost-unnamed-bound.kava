@@ -1,0 +1,10 @@
+// refused: cost: the loop at line 4 walks `ys.length`, which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 4, column 3)
+function count(xs, ys) cost linear(xs.length) {
+  let n = xs.length;
+  for (let i = 0; i < ys.length; i++) n++;
+  return n;
+}
+
+size count(n) {
+  return [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, (_, i) => i)];
+}

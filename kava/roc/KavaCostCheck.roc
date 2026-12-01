@@ -7,7 +7,8 @@
 ## n^1 log n, `quadratic` n^2. Degrees add as their powers and logs do, and
 ## one is past another by its power first, then its logs. Every size the
 ## check can't see is taken as at most n, the claim's size (the runner
-## measures that it is):
+## measures that it is), except an array the function doesn't declare,
+## whose size the claim must name (`unnamed_size`):
 ##
 ## - a loop runs n times (degree 1), unless its head is one of the counted
 ##   shapes, `for (let i = 0; i < 3; i++)` (`let i: i64` too) with a literal bound and `i`
@@ -1392,6 +1393,10 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
+			match KavaCostCheck.unnamed_size(judging, { point, costed: judged.costed, span: judged.span }) {
+				Ok(why) => return faulted(why)
+				Err(Named) => {}
+			}
 			cost = KavaCostCheck.plus(trips, point.degree)
 			if KavaCostCheck.is_past(cost, judged.degree) {
 				return faulted(
@@ -1489,6 +1494,111 @@ KavaCostCheck :: [].{
 				("`${spelled}`", "${receiver}.length")
 			}
 			_ => ("`${found.method}`", "the length of its receiver")
+		}
+	}
+
+	## The fault at a loop or a walk over a size the claim doesn't name: a
+	## claim's n is its own size, and `for (const y of ys)` under
+	## `linear(xs.length)` runs `ys.length` times, which nothing bounds by it.
+	## A size is named when its array (or its bound, `i < n`) is a word of
+	## the claim's size; a size whose array isn't a name isn't judged here.
+	unnamed_size : KavaCostCheck.Judging,
+	{
+		point : KavaCostCheck.Point,
+		costed : KavaState.Costed,
+		span : KavaCostCheck.Span,
+	} -> Try(Str, [Named])
+	unnamed_size = |judging, found| {
+		reader = judging.reader
+		point = found.point
+		sized = match found.costed.claim.class {
+			Logarithmic(size) => size
+			Linear(size) => size
+			Linearithmic(size) => size
+			Quadratic(size) => size
+			Drafted(_, size) => size
+			Constant => return Err(Named)
+		}
+		(walked, said) = match point.kind {
+			Trips => {
+				line = KavaState.token_at(reader, point.index).line.to_str()
+				(KavaCostCheck.loop_size(reader, point.index), "the loop at line ${line}")
+			}
+			Walked(method) => {
+				line = KavaState.token_at(reader, point.index).line.to_str()
+				(named, size) = KavaCostCheck.receiver_text(
+					reader,
+					{ index: point.index, method: method },
+				)
+				(size, "${named} at line ${line}")
+			}
+			_ => return Err(Named)
+		}
+		root = match walked.split_first(".length") {
+			Ok({ before, after: "" }) => before
+			_ => walked
+		}
+		claimed_words = KavaCostCheck.words_of(sized)
+		# `size` is loop_size's word for a loop whose shape says no size.
+		if KavaCostCheck.is_free(point.degree) or walked == "size" or !KavaCostCheck.is_word(root) or claimed_words.contains(root) or KavaCostCheck.is_declared_in(reader, { name: root, span: found.span }) {
+			return Err(Named)
+		}
+		word = KavaCostCheck.degree_word(KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree)
+		unbounded = "${said} walks `${walked}`, which the claim's size `${sized}` doesn't name"
+		Ok("${unbounded}, so nothing bounds it by n: claim `cost ${word}(${sized} + ${walked})`")
+	}
+
+	## Whether a body declares `name` (`const`, `let` or `var`): a local's
+	## size is taken as at most n, which the runner measures.
+	is_declared_in : KavaState.State, { name : Str, span : KavaCostCheck.Span } -> Bool
+	is_declared_in = |reader, { name, span }| {
+		var $at = span.first
+		while $at + 1 < span.past {
+			declares = match KavaState.token_at(reader, $at).kind {
+				Name(word) => word == "const" or word == "let" or word == "var"
+				_ => False
+			}
+			if declares and KavaState.token_at(reader, $at + 1).kind == Name(name) {
+				return True
+			}
+			$at = $at + 1
+		}
+		False
+	}
+
+	## Whether a text is one name: letters, digits, `_` and `$`, not
+	## starting with a digit.
+	is_word : Str -> Bool
+	is_word = |text| {
+		bytes = text.to_utf8()
+		match bytes.first() {
+			Ok(first) => !(first >= '0' and first <= '9') and bytes.all(KavaCostCheck.is_word_byte)
+			Err(_) => False
+		}
+	}
+
+	is_word_byte : U8 -> Bool
+	is_word_byte = |byte| {
+		(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '_' or byte == '$'
+	}
+
+	## The names in a size's text, in order.
+	words_of : Str -> List(Str)
+	words_of = |text| {
+		var $words = []
+		var $current = []
+		for byte in text.to_utf8() {
+			if KavaCostCheck.is_word_byte(byte) {
+				$current = $current.append(byte)
+			} else if !$current.is_empty() {
+				$words = $words.append(Str.from_utf8($current) ?? crash "KavaCostCheck.words_of: a word is ASCII")
+				$current = []
+			}
+		}
+		if $current.is_empty() {
+			$words
+		} else {
+			$words.append(Str.from_utf8($current) ?? crash "KavaCostCheck.words_of: a word is ASCII")
 		}
 	}
 
