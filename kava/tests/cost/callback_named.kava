@@ -1,0 +1,22 @@
+// The near misses of refused/cost-join-separator and
+// cost-callback-recursion: a join with a literal separator, and a declared
+// function handed on as a callback that calls nothing back.
+function bump(x) {
+  return x + 1;
+}
+
+function main(xs) cost linear(xs.length) {
+  const joined = xs.join(",");
+  const bumped = xs.map(bump);
+  let s = 0;
+  for (const x of bumped) {
+    s += x;
+  }
+  return s + joined.length;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(main([1, 2, 3]));

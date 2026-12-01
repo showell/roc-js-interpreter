@@ -1,0 +1,9 @@
+// refused: cost: `join` with a separator that isn't a string literal at line 3 has no cost in kava's table: give `main` no cost claim, or call a method the table names (see kava/README.md's cost table) (line 3, column 13)
+function main(xs: i64[], s: string): i64 cost linear(xs.length) {
+  return xs.join(s).length;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i), "ab".repeat(n)];
+}
+console.log(main([1, 2, 3], "-"));

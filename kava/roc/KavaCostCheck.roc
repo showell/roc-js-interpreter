@@ -481,6 +481,17 @@ KavaCostCheck :: [].{
 							}),
 						})
 					}
+					Called("join") if !KavaCostCheck.is_literal_separator(reader, site.index) => {
+						Ok({
+							index: site.index,
+							degree: KavaCostCheck.constant,
+							kind: Unpriced({
+								text: "`join` with a separator that isn't a string literal",
+								line: KavaState.token_at(reader, site.index).line,
+								what: Method,
+							}),
+						})
+					}
 					Called(method) if KavaCostCheck.walks_receiver(method) => {
 						Ok({
 							index: site.index,
@@ -566,7 +577,9 @@ KavaCostCheck :: [].{
 			$at = $at + 1
 		}
 		for met in KavaCostCheck.uses_in(judging.index, span) {
-			is_value = KavaCostCheck.callee_at(judging, met.index) == Value
+			callee = KavaCostCheck.callee_at(judging, met.index)
+			is_value = callee == Value
+			is_function = callee == Function
 			if KavaCostCheck.is_call(reader, met) and is_value {
 				before = KavaState.token_at(reader, met.index.minus_saturated(1))
 				text = if before.kind == Name("new") {
@@ -583,6 +596,19 @@ KavaCostCheck :: [].{
 						what: Value,
 					}),
 				})
+			} else if KavaCostCheck.is_value_use(reader, met) and is_function {
+				# A declared function handed on as a value (a callback) may be
+				# called wherever it goes: it costs as a call of it.
+				match KavaCostCheck.summary_of(judging, met.name) {
+					Ok(summary) => {
+						$found = $found.append({
+							index: met.index,
+							degree: KavaCostCheck.summary_degree(summary),
+							kind: Calls(met.name),
+						})
+					}
+					Err(NotDeclared) => {}
+				}
 			} else if KavaCostCheck.is_call(reader, met) {
 				match KavaCostCheck.summary_of(judging, met.name) {
 					Ok(summary) => {
@@ -823,6 +849,34 @@ KavaCostCheck :: [].{
 		}
 		callee = KavaCostCheck.receiver_range(reader, at + 1)
 		Ok("`${KavaState.one_line(reader, callee)}(...)`")
+	}
+
+	## Whether a name met is read as a value, handed on rather than called
+	## (`xs.forEach(helper)`, `const f = helper`), in ordinary code.
+	is_value_use : KavaState.State, KavaState.Use -> Bool
+	is_value_use = |reader, met| {
+		before = KavaState.token_at(reader, met.index.minus_saturated(1)).kind
+		is_member = [Punct("."), Punct("?."), Name("function")].contains(before)
+		after = KavaState.token_at(reader, met.index + 1).kind
+		met.code == Ordinary and met.role == Read and after != Punct("(") and !is_member
+	}
+
+	## Whether a `join` at `at` (its name, or its `(`) has no separator or a
+	## string literal one: any other separator is repeated between every
+	## item, so its length multiplies the walk.
+	is_literal_separator : KavaState.State, U64 -> Bool
+	is_literal_separator = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		open = if kind(at) == Punct("(") {
+			at
+		} else {
+			at + 1
+		}
+		is_text = match kind(open + 1) {
+			Text(_) => kind(open + 2) == Punct(")")
+			_ => False
+		}
+		kind(open) == Punct("(") and (kind(open + 1) == Punct(")") or is_text)
 	}
 
 	## Whether a name met is a call of it, `f(...)`, in ordinary code.
@@ -1464,7 +1518,8 @@ KavaCostCheck :: [].{
 		var $names = []
 		var $met = Set.empty()
 		for met in KavaCostCheck.uses_in(index, span) {
-			is_named = KavaCostCheck.is_call(reader, met) and index.declared.contains(met.name)
+			is_reached = KavaCostCheck.is_call(reader, met) or KavaCostCheck.is_value_use(reader, met)
+			is_named = is_reached and index.declared.contains(met.name)
 			key = KavaCostCheck.name_key(reader, { bindings, at: met.index })
 			is_callee = is_named and flow.functions.contains(key)
 			if is_callee and !$met.contains(met.name) {
@@ -2774,7 +2829,7 @@ KavaCostCheck :: [].{
 						}
 					}
 					# A declared function called here, which may capture the family.
-					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_called = before != Name("function")
 					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
@@ -3297,7 +3352,7 @@ KavaCostCheck :: [].{
 						}
 					}
 					# A declared function called here, which may capture the family.
-					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					is_called = before != Name("function")
 					is_function = KavaCostCheck.callee_at(judging, $at) == Function
 					is_capturing = !KavaCostCheck.is_beyond_capture(
 						judging,
@@ -4068,6 +4123,12 @@ KavaCostCheck :: [].{
 		}
 		if KavaCostCheck.is_free(found.point.degree) {
 			return Err(Named)
+		}
+		if KavaState.token_at(reader, found.point.index + 1).kind != Punct("(") {
+			line = KavaState.token_at(reader, found.point.index).line.to_str()
+			handed = "`${found.callee}` at line ${line} is handed on as a value"
+			unread = "so kava can't read the arguments its claim's size is given"
+			return Ok("${handed}, ${unread}: call it by name")
 		}
 		parameters = KavaCostCheck.parameters_of(reader, found.callee)
 		opened = found.point.index + 1
