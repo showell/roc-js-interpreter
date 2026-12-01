@@ -2132,23 +2132,45 @@ KavaCostCheck :: [].{
 		_ => False
 	}
 
+	## The methods of the cost table whose result is a number, a boolean or a
+	## string, never an element: a value they give holds no array.
+	counting_methods : List(Str)
+	counting_methods = [
+		"indexOf",
+		"lastIndexOf",
+		"includes",
+		"findIndex",
+		"findLastIndex",
+		"some",
+		"every",
+		"join",
+		"has",
+	]
+
 	## The sets a loop's growth is judged by: the arrays its walk reads, or
-	## whose length its bound holds, and every local holding one of them
-	## (`family`); the locals its bound is a number held in (`numbers`);
-	## and, when it walks a parameter, the function's other parameters
-	## (`guarded`), which a call may pass the same array for.
+	## whose length its bound holds, with every alias of one (`arrays`);
+	## every value that holds one of those at any depth (an object or array
+	## literal, a Map or Set made of one, a destructuring, a function that
+	## captures one: `holders`), whose elements are arrays of the family
+	## again; the locals its bound is a number held in (`numbers`); and,
+	## when it walks a parameter, the family of each other parameter the
+	## loop uses as an array (`guarded`), which a call may pass the same
+	## array for.
 	Growth : {
-		family : Set(Str),
+		arrays : Set(Str),
+		holders : Set(Str),
 		numbers : Set(Str),
 		guarded : Set(Str),
 	}
 
-	## Nothing, or why a loop's walk may grow while it runs, judged as an
-	## allow-list (`array_use`): inside the loop's body, and inside each
-	## declared function it calls, an array of the walk's family may only be
-	## read; a number its bound is held in may not be written; and another
-	## parameter of the function may not be grown, when the walk is over a
-	## parameter.
+	## A family: its arrays and its holders.
+	Family : { arrays : Set(Str), holders : Set(Str) }
+
+	## Nothing, or why a loop's walk may grow while it runs, judged as one
+	## allow-list (`array_use`) over every array and holder of the walk's
+	## family and of the guarded parameters', inside the loop's body and in
+	## every declared function it reaches by a call; a number its bound is
+	## held in may not be written.
 	unchanged_in_body : KavaCostCheck.Judging,
 	{
 		keyword : U64,
@@ -2157,7 +2179,7 @@ KavaCostCheck :: [].{
 	} -> Try({}, [Grows(Str), Rebound(Str)])
 	unchanged_in_body = |judging, { keyword, walked, owner }| {
 		reader = judging.reader
-		var $family = Set.empty()
+		var $seeds = Set.empty()
 		var $numbers = Set.empty()
 		for walk in walked {
 			match KavaCostCheck.size_roots(reader, walk.range) {
@@ -2165,58 +2187,85 @@ KavaCostCheck :: [].{
 					for root in roots {
 						key = KavaCostCheck.key_at(judging, root.at)
 						if walk.is_array or root.lengthed {
-							$family = $family.insert(key)
+							$seeds = $seeds.insert(key)
 						} else {
 							$numbers = $numbers.insert(key)
 						}
 						lineage = KavaCostCheck.bound_lineage(judging, key)
-						$family = $family.union(lineage.family)
+						$seeds = $seeds.union(lineage.family)
 						$numbers = $numbers.union(lineage.numbers)
 					}
 				}
 				Err(Unresolved) => {}
 			}
 		}
-		family = KavaCostCheck.family_of(judging, $family.remove(""))
-		var $parameters = []
-		var $index = 0
-		while $index < owner.parameters.len() {
-			$parameters = $parameters.append(
-				KavaBindings.key_of({ scope: owner.serial, index: $index }),
-			)
-			$index = $index + 1
-		}
-		parameters = $parameters
-		walks_parameter = parameters.any(|key| family.contains(key))
-		guarded = if walks_parameter and owner.serial != 0 {
-			var $guarded = Set.empty()
-			for key in parameters {
-				if !family.contains(key) {
-					$guarded = $guarded.insert(key)
-				}
-			}
-			$guarded
-		} else {
-			Set.empty()
-		}
+		family = KavaCostCheck.family_of(judging, $seeds.remove(""))
 		head_past = KavaState.past_closing(reader, keyword + 1)
 		found = KavaCostCheck.first_at(
 			judging.index.bodies,
 			{ key: |body| body.first, target: head_past.minus_saturated(1) },
 		)
-		body = judging.index.bodies.get(found) ?? {
-			line: 0,
-			first: head_past,
-			past: head_past,
+		body = judging.index.bodies.get(found) ?? { line: 0, first: head_past, past: head_past }
+		span = { first: body.first, past: body.past }
+		var $parameters = []
+		var $index = 0
+		while $index < owner.parameters.len() {
+			$parameters = $parameters.append(KavaBindings.key_of({ scope: owner.serial, index: $index }))
+			$index = $index + 1
 		}
-		KavaCostCheck.growth_in(
-			judging,
-			{
-				growth: { family, numbers: $numbers.remove(""), guarded },
-				span: { first: body.first, past: body.past },
-				is_callee: False,
-			},
-		)
+		parameters = $parameters
+		walks_parameter = parameters.any(|key| family.arrays.contains(key))
+		# Each other parameter the loop uses as an array, itself or through
+		# a local of its family.
+		others = if walks_parameter and owner.serial != 0 {
+			used = KavaCostCheck.used_as_arrays(judging, span)
+			var $others = Set.empty()
+			for key in parameters {
+				own = KavaCostCheck.family_of(judging, Set.empty().insert(key))
+				is_used = own.arrays.union(own.holders).to_list().any(|member| used.contains(member))
+				if !family.arrays.contains(key) and is_used {
+					$others = $others.insert(key)
+				}
+			}
+			$others
+		} else {
+			Set.empty()
+		}
+		guarded_family = KavaCostCheck.family_of(judging, others)
+		growth = {
+			arrays: family.arrays,
+			holders: family.holders.union(guarded_family.holders),
+			numbers: $numbers.remove(""),
+			guarded: guarded_family.arrays.union(guarded_family.holders),
+		}
+		KavaCostCheck.growth_in(judging, { growth, span, visited: Set.empty() })
+	}
+
+	## The names a span uses as an array: read through `.`, `?.` or `[`, or
+	## handed to a declared function.
+	used_as_arrays : KavaCostCheck.Judging, KavaCostCheck.Span -> Set(Str)
+	used_as_arrays = |judging, span| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		var $used = Set.empty()
+		var $at = span.first
+		while $at < span.past {
+			after = kind($at + 1)
+			is_reached = after == Punct(".") or after == Punct("?.") or after == Punct("[")
+			is_handed = match KavaCostCheck.call_of_argument(reader, $at) {
+				Declared(_, _) => True
+				Opaque => True
+				_ => False
+			}
+			match kind($at) {
+				Name(_) if is_reached or is_handed => {
+					$used = $used.insert(KavaCostCheck.key_at(judging, $at))
+				}
+				_ => {}
+			}
+			$at = $at + 1
+		}
+		$used
 	}
 
 	## The locals a bound's number comes through, and the arrays whose
@@ -2268,82 +2317,162 @@ KavaCostCheck :: [].{
 		{ family: $family, numbers: $numbers }
 	}
 
-	## A walk's family: the arrays it reads, and every local whose value
-	## mentions one of them anywhere (an alias, an object or array holding
-	## it, a destructuring of one, a function that captures it), and every
-	## local one of them is a plain copy of; a value that can't hold an
-	## array (a number, a length, an element, a keeping method's result) is
-	## no mention.
-	family_of : KavaCostCheck.Judging, Set(Str) -> Set(Str)
+	## A family grown from its seeds to a fixed point over the bindings: a
+	## local given an array of it (a plain alias or copy, `zs = xs`) is an
+	## array of it, and so is a local given an element of a holder
+	## (`holder[0]`, `m.get(0)`); a local whose value holds one anywhere
+	## else (`[xs]`, `{ a: xs }`, `new Map([[0, xs]])`, a destructuring of
+	## one, a function capturing one) is a holder. A value that can't hold
+	## one (`joined_by`) joins nothing, and a number never does.
+	family_of : KavaCostCheck.Judging, Set(Str) -> KavaCostCheck.Family
 	family_of = |judging, seeds| {
 		bindings = judging.bindings
-		var $family = seeds
+		var $arrays = seeds
+		var $holders = Set.empty()
 		var $changed = True
 		while $changed {
 			$changed = False
 			for entry in bindings.facts.to_list() {
 				held = KavaBindings.key_of(entry.0)
-				# A number (a counter, a sum) holds no array, whatever it adds.
 				is_number = KavaBindings.is_numeric(bindings, entry.0)
 				for write in entry.1.writes {
-					holds_none = is_number or match write.assigned {
-						Given(value) => KavaCostCheck.is_detached(bindings, value)
-						Mixed(_, _) => False
+					family = { arrays: $arrays, holders: $holders }
+					is_member = |key| $arrays.contains(key) or $holders.contains(key)
+					reads = KavaBindings.reads_of(write).map(
+						|at| KavaCostCheck.place_key(bindings.at.get(at) ?? Free("")),
+					)
+					joins = if is_number {
+						Nothing
+					} else {
+						match write.assigned {
+							Given(value) => KavaCostCheck.joined_by(judging, { value, family, reads })
+							Mixed(_, _) if reads.any(is_member) => Holder
+							Mixed(_, _) => Nothing
+						}
 					}
-					if !holds_none {
-						reads = KavaBindings.reads_of(write).map(
-							|at| match bindings.at.get(at) ?? Free("") {
-								Bound(variable) => KavaBindings.key_of(variable)
-								Free(free) => "free ${free}"
-							},
-						)
-						if !$family.contains(held) and reads.any(|read| $family.contains(read)) {
-							$family = $family.insert(held)
+					match joins {
+						Array if !$arrays.contains(held) => {
+							$arrays = $arrays.insert(held)
+							$holders = $holders.remove(held)
 							$changed = True
 						}
-						match write.assigned {
-							Given(value) if $family.contains(held) => {
-								for source in KavaBindings.sources(value) ?? [] {
-									if !source.lengthed {
-										copied = match KavaBindings.place_at(
-											bindings,
-											{ at: source.at, name: source.name },
-										) {
-											Bound(variable) => KavaBindings.key_of(variable)
-											Free(free) => "free ${free}"
-										}
-										if !$family.contains(copied) {
-											$family = $family.insert(copied)
-											$changed = True
-										}
-									}
+						Holder if !is_member(held) => {
+							$holders = $holders.insert(held)
+							$changed = True
+						}
+						_ => {}
+					}
+					# A plain copy an array of the family was made from is one too.
+					match write.assigned {
+						Given(value) if $arrays.contains(held) => {
+							for source in KavaBindings.sources(value) ?? [] {
+								place = KavaBindings.place_at(bindings, { at: source.at, name: source.name })
+								copied = KavaCostCheck.place_key(place)
+								if !source.lengthed and !is_member(copied) {
+									$arrays = $arrays.insert(copied)
+									$changed = True
 								}
 							}
-							_ => {}
 						}
+						_ => {}
 					}
 				}
 			}
 		}
-		$family
+		{ arrays: $arrays, holders: $holders }
 	}
 
-	## Whether a value can't hold an array: a number, a length, an element,
-	## a copy (`new Set(xs)`), or what a keeping method gives.
-	is_detached : KavaBindings.Bindings, Ast.Expression -> Bool
-	is_detached = |bindings, value| match value {
-		Index(_, _, _) => True
-		New(
-			Name(name, _, _),
-			_,
-			_,
-		) => KavaCost.constructors.contains(name)
-		Call(
-			Member(_, method, _),
-			_,
-			_,
-		) => KavaCostCheck.keeping_methods.contains(method)
+	## A place's key: its variable's, or a free name's.
+	place_key : KavaBindings.NamePlace -> Str
+	place_key = |place| match place {
+		Bound(variable) => KavaBindings.key_of(variable)
+		Free(free) => "free ${free}"
+	}
+
+	## What a local given `value` becomes in a family: an array of it (an
+	## alias, or an element of a holder), a holder of it (a value reading it
+	## otherwise), or nothing (a value that can't hold one).
+	joined_by : KavaCostCheck.Judging,
+	{
+		value : Ast.Expression,
+		family : KavaCostCheck.Family,
+		reads : List(Str),
+	} -> [Array, Holder, Nothing]
+	joined_by = |judging, { value, family, reads }| {
+		bindings = judging.bindings
+		is_member = |key| family.arrays.contains(key) or family.holders.contains(key)
+		is_aliased = (KavaBindings.sources(value) ?? []).any(
+			|source| {
+				place = KavaBindings.place_at(bindings, { at: source.at, name: source.name })
+				!source.lengthed and family.arrays.contains(KavaCostCheck.place_key(place))
+			},
+		)
+		is_holder_element = match value {
+			Index(receiver, _, _) => KavaCostCheck.is_holder_value(judging, { tree: receiver, family })
+			Call(Member(receiver, method, _), _, _) => {
+				is_element = !KavaCostCheck.counting_methods.contains(method)
+				is_element and KavaCostCheck.is_holder_value(judging, { tree: receiver, family })
+			}
+			_ => False
+		}
+		is_read = reads.any(is_member)
+		reads_family = |tree| KavaBindings.places_in(tree).any(
+			|at| is_member(KavaCostCheck.place_key(bindings.at.get(at) ?? Free(""))),
+		)
+		# A Map or a Set made of copies, or of nothing of the family, holds
+		# none of it; made of an array of the family itself, it holds it.
+		is_copied_new = match value {
+			New(Name(name, _, _), arguments, _) if KavaCost.constructors.contains(name) => {
+				arguments.all(
+					|argument| match argument {
+						Single(tree) => KavaCostCheck.is_items_copy(tree) or !reads_family(tree)
+						Spread(tree, _) => KavaCostCheck.is_items_copy(tree) or !reads_family(tree)
+					},
+				)
+			}
+			_ => False
+		}
+		if is_aliased or is_holder_element {
+			Array
+		} else if !is_read or is_copied_new or KavaCostCheck.is_counted(bindings, value) {
+			Nothing
+		} else if KavaCostCheck.is_items_copy(value) {
+			# A copy of the walked array holds its items, not the array.
+			Nothing
+		} else {
+			Holder
+		}
+	}
+
+	## Whether a value is a holder of the family, or an element of one.
+	is_holder_value : KavaCostCheck.Judging, { tree : Ast.Expression, family : KavaCostCheck.Family } -> Bool
+	is_holder_value = |judging, { tree, family }| match tree {
+		Name(name, _, at) => {
+			place = KavaBindings.place_at(judging.bindings, { at, name })
+			family.holders.contains(KavaCostCheck.place_key(place))
+		}
+		Index(receiver, _, _) => KavaCostCheck.is_holder_value(judging, { tree: receiver, family })
+		_ => False
+	}
+
+	## Whether a value can't hold an array whatever it reads: a number, a
+	## length, a counting method's result, or an element of an array of the
+	## family (its items, the open question of nested arrays aside).
+	is_counted : KavaBindings.Bindings, Ast.Expression -> Bool
+	is_counted = |bindings, value| match value {
+		Member(_, "length", _) => True
+		Index(Name(_, _, _), _, _) => True
+		Call(Member(_, method, _), _, _) => KavaCostCheck.counting_methods.contains(method)
 		_ => KavaBindings.is_numeric_value(bindings, value)
+	}
+
+	## Whether a value is a copy of an array of the family's items: a keeping
+	## method's result on a name (`xs.slice()`, `xs.map(f)`), whose arguments
+	## hold no family member but by a callback's reads.
+	is_items_copy : Ast.Expression -> Bool
+	is_items_copy = |value| match value {
+		Call(Member(Name(_, _, _), method, _), _, _) => KavaCostCheck.keeping_methods.contains(method)
+		_ => False
 	}
 
 	## A name's variable as a key (KavaBindings.key_of), or a free name's.
@@ -2362,20 +2491,21 @@ KavaCostCheck :: [].{
 		}
 	}
 
-	## Nothing, or why a span of code may grow the walk: each use of a name
-	## of the family held to `array_use`, each write of a number of the bound,
-	## each growth of a guarded parameter, and each declared function called
-	## here read the same way (once: inside it, a call of a declared function
-	## that names the family at all is refused).
+	## Nothing, or why a span of code may grow the walk: each use of an array
+	## or a holder of the family or of a guarded parameter's, held to
+	## `array_use`; each write of a number of the bound; and each declared
+	## function the span calls, read the same way, to the end of the calls
+	## it reaches (`visited` holds the functions read, so recursion ends).
 	growth_in : KavaCostCheck.Judging,
 	{
 		growth : KavaCostCheck.Growth,
 		span : KavaCostCheck.Span,
-		is_callee : Bool,
+		visited : Set(Str),
 	} -> Try({}, [Grows(Str), Rebound(Str)])
-	growth_in = |judging, { growth, span, is_callee }| {
+	growth_in = |judging, { growth, span, visited }| {
 		reader = judging.reader
 		kind = |at| KavaState.token_at(reader, at).kind
+		var $visited = visited
 		var $at = span.first
 		while $at < span.past {
 			before = kind($at.minus_saturated(1))
@@ -2385,9 +2515,19 @@ KavaCostCheck :: [].{
 					key = KavaCostCheck.key_at(judging, $at)
 					spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
 					line = KavaState.token_at(reader, $at).line.to_str()
-					if growth.family.contains(key) {
-						match KavaCostCheck.array_use(judging, { at: $at, growth, is_callee }) {
+					is_family = growth.arrays.contains(key) or growth.holders.contains(key)
+					if is_family or growth.guarded.contains(key) {
+						used = KavaCostCheck.array_use(
+							judging,
+							{ at: $at, growth, visited: $visited },
+						)
+						match used {
 							Ok({}) => {}
+							Err(_) if !is_family => {
+								grown = "another parameter its body may grow at line ${line}"
+								aliased = "which a call may pass the walked array for"
+								return Err(Grows("`${spelled}`, ${grown}, ${aliased}"))
+							}
 							Err(Grows(why)) => {
 								return Err(Grows("`${spelled}`, ${why} at line ${line}"))
 							}
@@ -2404,38 +2544,17 @@ KavaCostCheck :: [].{
 							rebound = "a bound its body writes at line ${line}"
 							return Err(Rebound("`${spelled}`, ${rebound}"))
 						}
-					} else if growth.guarded.contains(key) and KavaCostCheck.is_grown_at(
-						judging,
-						{ at: $at, is_callee },
-					) {
-						grown = "another parameter its body may grow at line ${line}"
-						aliased = "which a call may pass the walked array for"
-						guarded = "${grown}, ${aliased}"
-						return Err(Grows("`${spelled}`, ${guarded}"))
 					}
 					# A declared function called here, which may capture the family.
-					if kind($at + 1) == Punct("(") and before != Name("function") {
+					is_called = kind($at + 1) == Punct("(") and before != Name("function")
+					if is_called and !$visited.contains(word) {
 						match KavaCostCheck.declared_span(judging, word) {
-							Ok(called) if !is_callee => {
+							Ok(called) => {
+								$visited = $visited.insert(word)
 								KavaCostCheck.growth_in(
 									judging,
-									{ growth, span: called, is_callee: True },
+									{ growth, span: called, visited: $visited },
 								)?
-							}
-							Ok(called) => {
-								var $named = False
-								var $index = called.first
-								while $index < called.past and !$named {
-									$named = growth.family.contains(
-										KavaCostCheck.key_at(judging, $index),
-									)
-									$index = $index + 1
-								}
-								named = $named
-								if named {
-									reaches = KavaCostCheck.reaching_fault
-									return Err(Grows("`${spelled}`, ${reaches} at line ${line}"))
-								}
 							}
 							Err(NotDeclared) => {}
 						}
@@ -2448,23 +2567,27 @@ KavaCostCheck :: [].{
 		Ok({})
 	}
 
-	## What a fault says of a function the loop calls that names the walked
-	## array.
-	reaching_fault : Str
-	reaching_fault = "a function that reaches the walked array"
-
 	## Whether the name at `at` declares a parameter, inside the brackets
 	## after `function` (and its name), followed by `,`, `)`, `:` or `=`.
 	is_parameter_declaration : KavaState.State, U64 -> Bool
 	is_parameter_declaration = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		leads = [Punct("("), Punct(",")].contains(kind(at.minus_saturated(1)))
-		follows = leads and [
-			Punct(","),
-			Punct(")"),
-			Punct(":"),
-			Punct("="),
-		].contains(kind(at + 1))
+		follows = leads and [Punct(","), Punct(")"), Punct(":"), Punct("=")].contains(kind(at + 1))
+		match KavaCostCheck.opener_of(reader, at) {
+			Ok(open) => {
+				named = kind(open.minus_saturated(2)) == Name("function")
+				anonymous = kind(open.minus_saturated(1)) == Name("function")
+				follows and kind(open) == Punct("(") and (named or anonymous)
+			}
+			Err(Unopened) => False
+		}
+	}
+
+	## The bracket that opens round the token at `at`.
+	opener_of : KavaState.State, U64 -> Try(U64, [Unopened])
+	opener_of = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
 		var $depth = 0
 		var $index = at
 		while $index > 0 {
@@ -2474,14 +2597,58 @@ KavaCostCheck :: [].{
 				$depth = $depth + 1
 			} else if here == Punct("(") or here == Punct("[") or here == Punct("{") {
 				if $depth == 0 {
-					named = kind($index.minus_saturated(2)) == Name("function")
-					anonymous = kind($index.minus_saturated(1)) == Name("function")
-					return follows and here == Punct("(") and (named or anonymous)
+					return Ok($index)
 				}
 				$depth = $depth - 1
 			}
 		}
-		False
+		Err(Unopened)
+	}
+
+	## Whether the token at `at` stands in an assignment's target that takes
+	## a value apart: inside `[...]` or `{...}` patterns, any depth, the
+	## outermost followed by `=` (`[xs.length] = v`, `({ v: xs } = o)`,
+	## `[...xs] = v`).
+	is_in_target : KavaState.State, U64 -> Bool
+	is_in_target = |reader, at| {
+		kind = |index| KavaState.token_at(reader, index).kind
+		var $at = at
+		var $going = True
+		var $found = False
+		while $going {
+			match KavaCostCheck.opener_of(reader, $at) {
+				Ok(open) => {
+					here = kind(open)
+					before = kind(open.minus_saturated(1))
+					# A `)` that closes a statement's head (`if (c) [x] = v`) ends
+					# no value.
+					closes_head = match KavaCostCheck.opening_of(reader, open.minus_saturated(1)) {
+						head_open => match kind(head_open.minus_saturated(1)) {
+							Name(word) => ["if", "while", "for"].contains(word)
+							_ => False
+						}
+					}
+					is_index = here == Punct("[") and match before {
+						Name(word) => !KavaCostCheck.value_keywords.contains(word)
+						Punct(")") => !closes_head
+						Punct("]") => True
+						_ => False
+					}
+					if here == Punct("(") or is_index {
+						$going = False
+					} else if kind(KavaState.past_closing(reader, open)) == Punct("=") {
+						$found = True
+						$going = False
+					} else {
+						$at = open
+					}
+				}
+				Err(Unopened) => {
+					$going = False
+				}
+			}
+		}
+		$found
 	}
 
 	## A declared function's tokens from its `function` keyword (so its
@@ -2502,143 +2669,185 @@ KavaCostCheck :: [].{
 		}
 	}
 
-	## Nothing, or why a use of an array of the walk's family may grow it.
-	## The uses allowed: its `.length` read; an element read, `x[i]`; a
-	## keeping method called on it (`keeping_methods`); an argument of a
-	## keeping method or of a builtin that copies it (`new Set(x)`); a
-	## `for (... of x)` or a spread `...x`; a parameter's own declaration;
-	## and an argument of a declared function whose body keeps it, read by
-	## the same rule once. Any other use is refused: a growing or unpriced
-	## method, `?.`, a write through it, a store, a return, a bare value.
+	## Nothing, or why a use of an array or a holder of the family may grow
+	## it. Allowed, and nothing else: its `.length` read; an element read
+	## (`x[i]`), which for a holder is an array of the family again, held to
+	## the same rule; a keeping method called on it (a holder's element
+	## method gives such an element); an argument of a keeping method or of
+	## a builtin that copies it; `for (... of x)` or a spread `...x` in a
+	## value; a parameter's own declaration; and an argument of a declared
+	## function that keeps it (`callee_keeps`). A use in a destructuring
+	## target is a write, and so is `++` or `--` before it.
 	array_use : KavaCostCheck.Judging,
 	{
 		at : U64,
 		growth : KavaCostCheck.Growth,
-		is_callee : Bool,
+		visited : Set(Str),
 	} -> Try({}, [Grows(Str), Passed])
-	array_use = |judging, { at, growth, is_callee }| {
+	array_use = |judging, { at, growth, visited }| {
 		reader = judging.reader
 		kind = |index| KavaState.token_at(reader, index).kind
 		before = kind(at.minus_saturated(1))
-		after = kind(at + 1)
+		if KavaCostCheck.is_in_target(reader, at) {
+			return Err(Grows("which its body writes in a destructuring"))
+		}
 		if before == Punct("++") or before == Punct("--") {
 			return Err(Grows("which its body writes"))
 		}
 		if before == Name("of") or before == Punct("...") {
 			return Ok({})
 		}
-		if KavaCostCheck.is_parameter_declaration(reader, at) {
+		is_declared = ["const", "let", "var"].any(|word| before == Name(word))
+		if is_declared or KavaCostCheck.is_parameter_declaration(reader, at) {
 			return Ok({})
 		}
-		if after == Punct("?.") {
-			return Err(Grows("on which its body calls through `?.`"))
+		is_holder = growth.holders.contains(KavaCostCheck.key_at(judging, at))
+		match KavaCostCheck.reach_after(judging, { end: at, is_holder }) {
+			Reached(Ok({})) => Ok({})
+			Reached(Err(why)) => Err(Grows(why))
+			Bare => KavaCostCheck.argument_use(judging, { at, growth, visited })
 		}
-		if after == Punct(".") and kind(at + 2) == Name("length") {
-			return if KavaCostCheck.is_writing(kind(at + 3)) {
-				Err(Grows("whose length its body writes"))
+	}
+
+	## What follows a value of the family ending at `end`: a reach that is
+	## allowed or not (`Reached`), or nothing, a bare value (`Bare`). An
+	## element of a holder, or a holder's element method's result, is read
+	## on by the same rule.
+	reach_after : KavaCostCheck.Judging,
+	{ end : U64, is_holder : Bool } -> [Reached(Try({}, Str)), Bare]
+	reach_after = |judging, { end, is_holder }| {
+		reader = judging.reader
+		kind = |index| KavaState.token_at(reader, index).kind
+		after = kind(end + 1)
+		if after == Punct("?.") {
+			return Reached(Err("on which its body calls through `?.`"))
+		}
+		if after == Punct(".") and kind(end + 2) == Name("length") {
+			return if KavaCostCheck.is_writing(kind(end + 3)) {
+				Reached(Err("whose length its body writes"))
 			} else {
-				Ok({})
+				Reached(Ok({}))
 			}
 		}
 		if after == Punct("[") {
-			closed = KavaState.past_closing(reader, at + 1)
+			closed = KavaState.past_closing(reader, end + 1)
 			return if KavaCostCheck.is_writing(kind(closed)) {
-				Err(Grows("which its body writes through"))
+				Reached(Err("which its body writes through"))
+			} else if is_holder {
+				KavaCostCheck.element_reach(judging, closed.minus_saturated(1))
 			} else {
+				Reached(Ok({}))
+			}
+		}
+		if after == Punct(".") {
+			return match (kind(end + 2), kind(end + 3)) {
+				(Name(method), Punct("(")) if KavaCostCheck.keeping_methods.contains(method) => {
+					is_element = is_holder and !KavaCostCheck.counting_methods.contains(method)
+					if is_element {
+						call_end = KavaState.past_closing(reader, end + 3).minus_saturated(1)
+						KavaCostCheck.element_reach(judging, call_end)
+					} else {
+						Reached(Ok({}))
+					}
+				}
+				(Name(method), _) if ["push", "unshift", "splice"].contains(method) => {
+					Reached(Err("which its body grows"))
+				}
+				(Name(method), Punct("(")) => Reached(Err("on which its body calls `${method}`"))
+				(Name(field), _) => Reached(Err("whose field `${field}` its body reaches"))
+				_ => Reached(Err("which its body may grow"))
+			}
+		}
+		Bare
+	}
+
+	## What follows an element of a holder, an array of the family, ending
+	## at `end`: the reach an array may have; as a bare value, a hand-on,
+	## refused.
+	element_reach : KavaCostCheck.Judging, U64 -> [Reached(Try({}, Str)), Bare]
+	element_reach = |judging, end| match KavaCostCheck.reach_after(judging, { end, is_holder: False }) {
+		Bare => Reached(Err("an element of which its body hands on"))
+		reached => reached
+	}
+
+	## Whether a bare value of the family is an argument a call keeps.
+	argument_use : KavaCostCheck.Judging,
+	{
+		at : U64,
+		growth : KavaCostCheck.Growth,
+		visited : Set(Str),
+	} -> Try({}, [Grows(Str), Passed])
+	argument_use = |judging, { at, growth, visited }| match KavaCostCheck.call_of_argument(judging.reader, at) {
+		Builtin("") => Ok({})
+		Builtin(method) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
+		Declared(callee, position) => {
+			if KavaCostCheck.callee_keeps(judging, { callee, position, growth, visited }) {
 				Ok({})
+			} else {
+				Err(Passed)
 			}
 		}
-		if after == Punct(".") {
-			return match (kind(at + 2), kind(at + 3)) {
-				(
-					Name(method),
-					Punct("("),
-				) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
-				(Name(method), _) if [
-					"push",
-					"unshift",
-					"splice",
-				].contains(method) => Err(Grows("which its body grows"))
-				(Name(method), Punct("(")) => Err(Grows("on which its body calls `${method}`"))
-				(Name(field), _) => Err(Grows("whose field `${field}` its body reaches"))
-				_ => Err(Grows("which its body may grow"))
-			}
-		}
-		match KavaCostCheck.call_of_argument(reader, at) {
-			Builtin("") => Ok({})
-			Builtin(method) if KavaCostCheck.keeping_methods.contains(method) => Ok({})
-			Declared(callee, position) if !is_callee => {
-				if KavaCostCheck.callee_keeps(judging, { callee, position, growth }) {
-					Ok({})
-				} else {
-					Err(Passed)
-				}
-			}
-			NotPassed => Err(Grows("which its body hands on"))
-			_ => Err(Passed)
-		}
+		NotPassed => Err(Grows("which its body hands on"))
+		_ => Err(Passed)
 	}
 
-	## Whether a guarded parameter's use may grow it: a method that isn't a
-	## keeping one, `?.`, a write of its length, or a declared function's
-	## call that doesn't keep it.
-	is_grown_at : KavaCostCheck.Judging, { at : U64, is_callee : Bool } -> Bool
-	is_grown_at = |judging, { at, is_callee }| {
-		reader = judging.reader
-		kind = |index| KavaState.token_at(reader, index).kind
-		after = kind(at + 1)
-		if after == Punct("?.") {
-			return True
-		}
-		if after == Punct(".") {
-			return match (kind(at + 2), kind(at + 3)) {
-				(Name("length"), written) => KavaCostCheck.is_writing(written)
-				(Name(method), Punct("(")) => !KavaCostCheck.keeping_methods.contains(method)
-				_ => False
-			}
-		}
-		match KavaCostCheck.call_of_argument(reader, at) {
-			Declared(callee, position) if !is_callee => {
-				seed = Set.empty().insert(KavaCostCheck.key_at(judging, at))
-				growth = {
-					family: seed,
-					numbers: Set.empty(),
-					guarded: Set.empty(),
-				}
-				!KavaCostCheck.callee_keeps(judging, { callee, position, growth })
-			}
-			_ => False
-		}
-	}
-
-	## Whether a declared function keeps the array its parameter at
-	## `position` is given, by `array_use` inside it, the caller's family
-	## kept too (a function may capture it). A name declared twice is held
-	## to grow it, as is a position past its parameters.
+	## Whether a declared function keeps what its parameter at `position`
+	## is given, read by `growth_in` with the parameter in the family (and
+	## the caller's family, which it may capture). A name declared twice, a
+	## position past its parameters, or a rest parameter (which collects
+	## arguments into a holder) keeps nothing. A function already being read
+	## for that parameter is taken to keep it: that read judges its body.
 	callee_keeps : KavaCostCheck.Judging,
 	{
 		callee : Str,
 		position : U64,
 		growth : KavaCostCheck.Growth,
+		visited : Set(Str),
 	} -> Bool
-	callee_keeps = |judging, { callee, position, growth }| {
+	callee_keeps = |judging, { callee, position, growth, visited }| {
+		marker = "${callee}@${position.to_str()}"
+		if visited.contains(marker) {
+			return True
+		}
 		scopes = judging.bindings.functions.keep_if(|scope| scope.name == callee)
 		match (scopes, KavaCostCheck.declared_span(judging, callee)) {
 			([scope], Ok(span)) if position < scope.parameters.len() => {
+				if KavaCostCheck.has_rest_parameter(judging.reader, span) {
+					return False
+				}
 				seed = KavaBindings.key_of({ scope: scope.serial, index: position })
-				family = KavaCostCheck.family_of(judging, growth.family.insert(seed))
-				kept = KavaCostCheck.growth_in(
+				family = KavaCostCheck.family_of(judging, growth.arrays.insert(seed))
+				grown = {
+					..growth,
+					arrays: family.arrays,
+					holders: growth.holders.union(family.holders),
+				}
+				read = KavaCostCheck.growth_in(
 					judging,
-					{
-						growth: { ..growth, family },
-						span,
-						is_callee: True,
-					},
+					{ growth: grown, span, visited: visited.insert(marker).insert(callee) },
 				)
-				kept.is_ok()
+				read.is_ok()
 			}
 			_ => False
 		}
+	}
+
+	## Whether a function's parameters, from its `function` keyword at
+	## `span.first` to their `)`, hold a rest parameter, `...rest`.
+	has_rest_parameter : KavaState.State, KavaCostCheck.Span -> Bool
+	has_rest_parameter = |reader, span| {
+		var $open = span.first
+		while $open < span.past and KavaState.token_at(reader, $open).kind != Punct("(") {
+			$open = $open + 1
+		}
+		closed = KavaState.past_closing(reader, $open)
+		var $at = $open
+		var $found = False
+		while $at < closed and !$found {
+			$found = KavaState.token_at(reader, $at).kind == Punct("...")
+			$at = $at + 1
+		}
+		$found
 	}
 
 	## What call, if any, the name at `at` is an argument of: none, a

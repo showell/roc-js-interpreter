@@ -1,0 +1,12 @@
+kava cost: reached.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS f (reached.kava, line 6): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS g (reached.kava, line 29): linear(a.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS h (reached.kava, line 44): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 3 of 3 claims hold
+[exit 0]

@@ -1,0 +1,60 @@
+// The near misses of the fifth pass's cost lies: functions reached through
+// several calls that only read the walked array, another parameter read
+// through an alias and a helper, destructuring into a fresh local, a Set
+// made of a copy, a holder of no member of the family, and a rest
+// parameter given none of it.
+function f(xs) cost linear(xs.length) {
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) s += a();
+  return s;
+  function a() {
+    return b();
+  }
+  function b() {
+    return c();
+  }
+  function c() {
+    return xs[0];
+  }
+}
+
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function peek(p) {
+  return p.length;
+}
+
+function g(a, b) cost linear(a.length) {
+  const c = b;
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += c.length + peek(b);
+  return s;
+}
+
+size g(n) {
+  return [Array.from({ length: n }, (_, i) => i), [1]];
+}
+
+function note(p, ...rest) {
+  return p + rest.length;
+}
+
+function h(xs) cost linear(xs.length) {
+  const copy = [...xs];
+  const holder = [1];
+  let first = 0;
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) {
+    [first] = [xs[i]];
+    s += first + holder[0] + note(0, 1) + copy.length;
+  }
+  return s;
+}
+
+size h(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(f([1, 2]), g([3, 4], [5]), h([6, 7]));

@@ -1,6 +1,6 @@
 // The near misses of the fourth pass's cost lies: inside a loop, the walked
 // array is only read (its length, an element, a keeping method, a copy, a
-// keeping helper, a nested function that reads it), fresh arrays and other
+// keeping helper, a nested function that reads it, a Set of a copy of it), fresh arrays and other
 // parameters are only read or grown when they are fresh, a priced method is
 // called on an array, and a local that names itself adds to nothing outside.
 function length_of(vs) {
@@ -13,7 +13,7 @@ function reads(xs) cost quadratic(xs.length) {
   for (let i = 0; i < xs.length; i++) {
     t += xs[i] + length_of(xs) + measured();
     if (xs.includes(i)) out.push(i);
-    const seen = new Set(xs);
+    const seen = new Set(xs.slice());
     t += seen.size;
   }
   return t + out.length;
