@@ -2078,8 +2078,13 @@ states_of = |context, parameters| {
 	var $work = [0]
 	# Each pass of a place can only take slots out of its assigned ones and
 	# give a slot that held nothing a kind, so the work ends; the bound is
-	# that many passes over every place.
-	for _ in 0..<(size * (2 * frame + 2) + 1) {
+	# that many passes over every place. A while loop counts them, not a
+	# `for` over a range, whose every step cost the dev build thousands of
+	# instructions, one a place visited.
+	bound = size * (2 * frame + 2) + 1
+	var $passes = 0
+	while $passes < bound {
+		$passes = $passes + 1
 		match $work.last() {
 			Err(_) => return Ok($states)
 			Ok(at) => {
