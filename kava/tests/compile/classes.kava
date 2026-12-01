@@ -1,0 +1,32 @@
+// Many small classes, each with one typed field and a method that writes
+// it (kava/compile_scaling.shale writes the `//@ repeat` block n times).
+//
+// **IT STRESSES** what the type rules know of a program's classes and how
+// each class's methods are walked. A class's field, method, constructor and
+// typedness are looked up by its name at every `this.level`, every `new`
+// and every method's `this`, on every walk of the fixed point, so a lookup
+// that scans the classes costs the classes so far a lookup: quadratic in
+// the classes. And a class's methods are walked as the object its
+// desugaring makes of them (KavaTyping's `object_type`), so a walk of that
+// object that keeps the walk it was given alive while the methods grow the
+// walk's tables copies those tables once a class, each as large as the
+// program so far: quadratic again.
+//
+// Both were there (QUADRATIC.md, entry 16): master counted 2.13, 2.26, 2.46
+// a doubling (2026-12-01). The classes as a Dict by name, with a Set of the
+// typed classes' members, made it 2.03, 2.06, 2.13; reading the walk's
+// place before handing the walk on made it 2.00, 2.02, 2.05. Its plants,
+// each past the bound: `class_named` scanning a list of the classes again
+// (2.18, 2.34, 2.59), and `object_type` reading `walk.here` inside its loop
+// again (2.03, 2.06, 2.13). Kava under valgrind runs out of memory (its brk
+// segment) on a program of about 25 KB, so the sizes stop at 160 classes.
+//
+//@ n 20
+//@ bound 2.08
+//@ repeat
+class Box_K {
+  level: i64 = 0;
+  bump(): void { this.level = this.level + 1; }
+}
+//@ end
+console.log(1);

@@ -26,6 +26,12 @@ KavaClasses :: [].{
 		typed : Bool,
 	}
 
+	## The program's classes, by their names, and the names of every typed
+	## class's fields and methods: each lookup a program's walks make is one
+	## search, never a scan of the classes, so a program of many classes
+	## costs its walks no more a class than a program of few.
+	Classes : { by_name : Dict(Str, KavaClasses.Class), typed_members : Set(Str) }
+
 	## A declared field, by its class.
 	Field : {
 		class_name : Str,
@@ -41,38 +47,63 @@ KavaClasses :: [].{
 		fields : List(KavaClasses.Field),
 		mentioned : List(Str),
 		signed : List(Ast.Where),
-	} -> List(KavaClasses.Class)
+	} -> KavaClasses.Classes
 	classes_of = |tree, { fields, mentioned, signed }| {
-		var $classes = []
+		var $parts = Dict.empty()
 		for statement in tree.statements {
 			match statement {
 				Declare(_, declarators) => {
 					for declarator in declarators {
-						$classes = KavaClasses.with_declarator($classes, declarator)
+						$parts = KavaClasses.with_declarator($parts, declarator)
 					}
 				}
 				_ => {}
 			}
 		}
-		read = $classes.map(
-			|class| {
-				own = fields.keep_if(|field| field.class_name == class.name)
-				is_signed = |method| signed.contains(method.at)
-				constructor_signed = match class.constructor {
-					Written(at) => signed.contains(at)
-					Unwritten => False
+		# Each class's own fields, in the order they are declared: the map lets
+		# go of the list before it grows, so it grows in place.
+		var $own = Dict.empty()
+		for field in fields {
+			before = $own.get(field.class_name) ?? []
+			$own = $own.insert(field.class_name, [])
+			$own = $own.insert(field.class_name, before.append((field.name, field.shape)))
+		}
+		owned = $own
+		named = Set.from_list(mentioned)
+		signs = Set.from_list(signed)
+		var $read = []
+		for (_, class) in $parts.to_list() {
+			own = owned.get(class.name) ?? []
+			constructor_signed = match class.constructor {
+				Written(at) => signs.contains(at)
+				Unwritten => False
+			}
+			is_named = named.contains(class.name)
+			is_method_signed = class.methods.any(|method| signs.contains(method.at))
+			is_signed_anywhere = is_method_signed or constructor_signed
+			typed = !own.is_empty() or is_named or is_signed_anywhere
+			$read = $read.append({ ..class, fields: own, typed })
+		}
+		KavaClasses.classes_by_name(KavaClasses.typed_along($read))
+	}
+
+	## The classes by their names, with their typed members' names.
+	classes_by_name : List(KavaClasses.Class) -> KavaClasses.Classes
+	classes_by_name = |classes| {
+		var $by_name = Dict.empty()
+		var $members = Set.empty()
+		for class in classes {
+			$by_name = $by_name.insert(class.name, class)
+			if class.typed {
+				for (field_name, _) in class.fields {
+					$members = $members.insert(field_name)
 				}
-				is_named = mentioned.contains(class.name)
-				is_signed_anywhere = class.methods.any(is_signed) or constructor_signed
-				typed = !own.is_empty() or is_named or is_signed_anywhere
-				{
-					..class,
-					fields: own.map(|field| (field.name, field.shape)),
-					typed,
+				for method in class.methods {
+					$members = $members.insert(method.name)
 				}
-			},
-		)
-		KavaClasses.typed_along(read)
+			}
+		}
+		{ by_name: $by_name, typed_members: $members }
 	}
 
 	## The classes with a typed class's parents and children typed too.
@@ -83,10 +114,20 @@ KavaClasses :: [].{
 		while $changed {
 			$changed = False
 			current = $classes
+			var $typed_names = Set.empty()
+			var $typed_parents = Set.empty()
+			for class in current {
+				if class.typed {
+					$typed_names = $typed_names.insert(class.name)
+					$typed_parents = $typed_parents.insert(class.parent)
+				}
+			}
+			typed_names = $typed_names
+			typed_parents = $typed_parents
 			var $next = []
 			for class in current {
-				parent_typed = current.any(|other| other.name == class.parent and other.typed)
-				child_typed = current.any(|other| other.parent == class.name and other.typed)
+				parent_typed = typed_names.contains(class.parent)
+				child_typed = typed_parents.contains(class.name)
 				if !class.typed and (parent_typed or child_typed) {
 					$changed = True
 					$next = $next.append({ ..class, typed: True })
@@ -100,7 +141,7 @@ KavaClasses :: [].{
 	}
 
 	## A class's parts, from one of the declarators its desugaring writes.
-	with_declarator : List(KavaClasses.Class), Ast.Declarator -> List(KavaClasses.Class)
+	with_declarator : Dict(Str, KavaClasses.Class), Ast.Declarator -> Dict(Str, KavaClasses.Class)
 	with_declarator = |classes, declarator| match (declarator.pattern, declarator.init) {
 		(Leaf(ToName(name, _, _)), Initialized(init)) =>
 			if name.starts_with("#methods ") {
@@ -152,13 +193,13 @@ KavaClasses :: [].{
 	}
 
 	## The classes with the one named changed, made first when it is new.
-	with_class_changed : List(KavaClasses.Class),
+	with_class_changed : Dict(Str, KavaClasses.Class),
 	{
 		class_name : Str,
 		change : KavaClasses.Class -> KavaClasses.Class,
-	} -> List(KavaClasses.Class)
+	} -> Dict(Str, KavaClasses.Class)
 	with_class_changed = |classes, { class_name, change }| {
-		found = classes.find_first(|class| class.name == class_name) ?? {
+		found = classes.get(class_name) ?? {
 			name: class_name,
 			parent: "",
 			fields: [],
@@ -166,15 +207,18 @@ KavaClasses :: [].{
 			constructor: Unwritten,
 			typed: False,
 		}
-		classes.drop_if(|class| class.name == class_name).append(change(found))
+		classes.insert(class_name, change(found))
 	}
 
 	## The class of that name, if the program declares it.
-	class_named : List(KavaClasses.Class), Str -> Try(KavaClasses.Class, [NotFound])
-	class_named = |classes, class_name| classes.find_first(|class| class.name == class_name)
+	class_named : KavaClasses.Classes, Str -> Try(KavaClasses.Class, [NotFound])
+	class_named = |classes, class_name| match classes.by_name.get(class_name) {
+		Ok(class) => Ok(class)
+		Err(KeyNotFound) => Err(NotFound)
+	}
 
 	## A field's type, the class's own or its parents', nearest first.
-	field_of : List(KavaClasses.Class),
+	field_of : KavaClasses.Classes,
 	{
 		class_name : Str,
 		name : Str,
@@ -182,7 +226,7 @@ KavaClasses :: [].{
 	field_of = |classes, { class_name, name }| {
 		var $at = class_name
 		var $steps = 0
-		while $at != "" and $steps <= classes.len() {
+		while $at != "" and $steps <= classes.by_name.len() {
 			match KavaClasses.class_named(classes, $at) {
 				Ok(class) => {
 					match class.fields.find_first(|(field_name, _)| field_name == name) {
@@ -204,15 +248,11 @@ KavaClasses :: [].{
 	}
 
 	## A method's place, the class's own or its parents', nearest first.
-	method_of : List(KavaClasses.Class),
-	{
-		class_name : Str,
-		name : Str,
-	} -> Try(Ast.Where, [NotFound])
+	method_of : KavaClasses.Classes, { class_name : Str, name : Str } -> Try(Ast.Where, [NotFound])
 	method_of = |classes, { class_name, name }| {
 		var $at = class_name
 		var $steps = 0
-		while $at != "" and $steps <= classes.len() {
+		while $at != "" and $steps <= classes.by_name.len() {
 			match KavaClasses.class_named(classes, $at) {
 				Ok(class) => {
 					match class.methods.find_first(|method| method.name == name) {
@@ -234,11 +274,11 @@ KavaClasses :: [].{
 	}
 
 	## Whether `child` is `ancestor` or extends it.
-	descends : List(KavaClasses.Class), { child : Str, ancestor : Str } -> Bool
+	descends : KavaClasses.Classes, { child : Str, ancestor : Str } -> Bool
 	descends = |classes, { child, ancestor }| {
 		var $at = child
 		var $steps = 0
-		while $at != "" and $steps <= classes.len() {
+		while $at != "" and $steps <= classes.by_name.len() {
 			if $at == ancestor {
 				return True
 			}
@@ -262,12 +302,12 @@ KavaClasses :: [].{
 			constructor: Unwritten,
 			typed: True,
 		}
-		classes = [
+		classes = KavaClasses.classes_by_name([
 			class("A", ""),
 			class("B", "A"),
 			class("C", "B"),
 			class("D", ""),
-		]
+		])
 		is_c_an_a = KavaClasses.descends(classes, { child: "C", ancestor: "A" })
 		is_d_an_a = KavaClasses.descends(classes, { child: "D", ancestor: "A" })
 		is_c_an_a and !is_d_an_a
@@ -275,14 +315,6 @@ KavaClasses :: [].{
 
 	## Whether any typed class declares a field of the name, or has a method
 	## of the name: what a write or a call on an unknown value could reach.
-	has_typed_member : List(KavaClasses.Class), Str -> Bool
-	has_typed_member = |classes, name| classes.any(
-		|class| class.typed and (
-			class.fields.any(
-				|
-					(field_name, _),
-				| field_name == name,
-			) or class.methods.any(|method| method.name == name)
-		),
-	)
+	has_typed_member : KavaClasses.Classes, Str -> Bool
+	has_typed_member = |classes, name| classes.typed_members.contains(name)
 }

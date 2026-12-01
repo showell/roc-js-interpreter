@@ -93,7 +93,7 @@ KavaTyping :: [].{
 	TypedPlaces : {
 		names : Dict(Ast.Where, KavaTypes.Shape),
 		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
-		classes : List(KavaClasses.Class),
+		classes : KavaClasses.Classes,
 	}
 
 	## The untyped locals' types, by their variable.
@@ -409,7 +409,7 @@ KavaTyping :: [].{
 				},
 			),
 		},
-	} -> Try(List(KavaClasses.Class), Lexer.Fault)
+	} -> Try(KavaClasses.Classes, Lexer.Fault)
 	classes_checked = |reader, { tree, facts }| {
 		fields = reader.typed_fields.map(
 			|field| {
@@ -1696,6 +1696,9 @@ KavaTyping :: [].{
 		place : Str,
 	} -> KavaTyping.Sweep
 	untyped_reached = |walk, { values, place }| {
+		# The place is read before the walk is handed on, so nothing keeps the
+		# walk given alive while its tables grow (QUADRATIC.md, entry 16).
+		here = walk.here
 		var $walk = walk
 		for element in values {
 			value = match element {
@@ -1703,7 +1706,7 @@ KavaTyping :: [].{
 				Spread(spread, _) => spread
 			}
 			(after, known) = KavaTyping.free_type($walk, value)
-			at = KavaTyping.place_of(value, walk.here)
+			at = KavaTyping.place_of(value, here)
 			$walk = KavaTyping.kept_typed(
 				after,
 				{
@@ -2242,6 +2245,7 @@ KavaTyping :: [].{
 	object_type = |walk, { parts, want }| match want {
 		Want(Record(fields)) => {
 			record = KavaTyping.name_of(Record(fields))
+			here = walk.here
 			var $walk = walk
 			var $written = []
 			var $index = 0
@@ -2298,12 +2302,15 @@ KavaTyping :: [].{
 						"this object lacks the field `${field_name}` ",
 						"of `${record}`: write `${field_name}: ...`",
 					)
-					$walk = KavaTyping.with_refusal($walk, { at: walk.here, why })
+					$walk = KavaTyping.with_refusal($walk, { at: here, why })
 				}
 			}
 			($walk, Declared(Record(fields)))
 		}
 		_ => {
+			# The place is read before the walk is handed on (QUADRATIC.md,
+			# entry 16).
+			here = walk.here
 			var $walk = walk
 			for part in parts {
 				value = match part {
@@ -2311,7 +2318,7 @@ KavaTyping :: [].{
 					Spread(spread, _) => spread
 				}
 				(after, known) = KavaTyping.free_type($walk, value)
-				at = KavaTyping.place_of(value, walk.here)
+				at = KavaTyping.place_of(value, here)
 				place = "the object it goes in has no type"
 				$walk = KavaTyping.kept_typed(
 					after,

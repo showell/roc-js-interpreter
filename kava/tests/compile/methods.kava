@@ -20,8 +20,8 @@
 // real (`var $typed = reader.typed_parameters.map(|p| p)`), which counts
 // 2.01, 2.06, 2.13 a doubling, past the bound.
 //
-// The methods share one class on purpose: a program of many classes grows
-// faster than linear in the number of classes, a cost of its own.
+// The methods share one class on purpose: a program of many classes is
+// classes.kava's.
 //
 //@ n 20
 //@ bound 2.08
