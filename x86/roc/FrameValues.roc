@@ -831,9 +831,13 @@ settle_labels = |statements, { marked, jumped, stops }| {
 	for _ in 0..<statements.len() {
 		var $live = all_live
 		var $grown = False
-		for back in 0..<statements.len() {
-			at = statements.len() - 1 - back
-			statement = statements.get(at) ?? crash "FrameValues.settle_labels: a statement"
+		# A while loop, last statement first, not a `for` over a range, whose
+		# every step cost the dev build thousands of instructions on this hot
+		# walk.
+		var $at = statements.len()
+		while $at > 0 {
+			$at = $at - 1
+			statement = statements.get($at) ?? crash "FrameValues.settle_labels: a statement"
 			match statement {
 				Mark(label) if jumped.contains(label) => {
 					known = $labels.get(label) ?? all_dead
