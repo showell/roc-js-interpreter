@@ -818,8 +818,11 @@ settled_hints = |program, gathered_hints| {
 found_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
 found_hints = |context, { states, earlier_hints }| {
 	var $found = earlier_hints
-	for at in 0..<states.len() {
-		put = match (item_at(states, at), item_at(context.code.ops, at)) {
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		put = match (item_at(states, $at), item_at(context.code.ops, $at)) {
 			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
 				state.kinds.take_last(3)
 			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
@@ -845,6 +848,7 @@ found_hints = |context, { states, earlier_hints }| {
 				}
 			_ => {}
 		}
+		$at = $at + 1
 	}
 	$found
 }
