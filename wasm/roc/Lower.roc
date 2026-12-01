@@ -1933,23 +1933,33 @@ captured_use = |
 
 ## What each slot holds in all the function, from every place's state, or
 ## the refusal where one holds a number at one place and a string at
-## another, which no join of the two ways met.
+## another, which no join of the two ways met. A slot that holds nothing
+## at a place is passed by: it neither sets nor clashes. A place whose holds
+## are the last place read's is passed by whole: once a place's holds are
+## read, each slot it holds something in holds that here for good, so a
+## second reading changes nothing and finds no clash. Most places hold what
+## the place before held, so a large frame is read at the few places where
+## what its slots hold changes (QUADRATIC.md, entry 14).
 slot_holds : States, U64 -> Try(List(Holds), Refusal)
 slot_holds = |states, frame| {
 	var $holds = List.repeat(Unset, frame)
+	var $last = []
 	for at in 0..<states.len() {
 		match item_at(states, at) {
 			Seen(seen) =>
-				for slot in 0..<frame {
-					had = item_at($holds, slot)
-					held = item_at(seen.holds, slot)
-					if had == Unset {
-						$holds = item_set($holds, { index: slot, replacement: held })
-					} else {
-						if held != Unset and held != had {
-							return Err({ at, why: mixed_said(had, held) })
+				if seen.holds != $last {
+					for slot in 0..<frame {
+						held = item_at(seen.holds, slot)
+						if held != Unset {
+							had = item_at($holds, slot)
+							if had == Unset {
+								$holds = item_set($holds, { index: slot, replacement: held })
+							} else if held != had {
+								return Err({ at, why: mixed_said(had, held) })
+							}
 						}
 					}
+					$last = seen.holds
 				}
 			Unseen => {}
 		}
