@@ -2156,6 +2156,13 @@ branch_successors = |context, { low, instruction, at, count, state }| {
 ## `Taken` its test, the values left set into locals before each control.
 ## A function with a result ends in `unreachable`, since every way out of
 ## it is a `return`.
+##
+## The run's instructions are its last one alone: the rest are moved to
+## `$done` before each item. A lowering only adds to the run's instructions,
+## reads the last (`is_safe_divisor`) and puts another in its place
+## (`kind_converted`'s literal), so it makes the same code from the last one
+## as from all; and the run's list, copied where a lowering shares it, stays
+## short instead of the function's whole code (QUADRATIC.md, entry 14).
 body_instructions : Context,
 {
 	states : States,
@@ -2174,6 +2181,7 @@ body_instructions = |context, { states, items, layout }| {
 		holds: [],
 		out: [],
 	}
+	var $done = []
 	var $running = False
 	planned = items_hoisted(context, { states, items })
 	fast = { ..context, unchecked: Set.from_list(planned.sites) }
@@ -2182,6 +2190,11 @@ body_instructions = |context, { states, items, layout }| {
 			fast
 		} else {
 			context
+		}
+		made = $low.out.len()
+		if made > 1 {
+			$done = $done.concat($low.out.take_first(made - 1))
+			$low = { ..$low, out: $low.out.drop_first(made - 1) }
 		}
 		match entry.structured {
 			Code(at) => {
@@ -2224,10 +2237,11 @@ body_instructions = |context, { states, items, layout }| {
 	} else {
 		$low
 	}
+	body = $done.concat(finished.out)
 	if context.is_main {
-		Ok(finished.out)
+		Ok(body)
 	} else {
-		Ok(finished.out.append(Unreachable))
+		Ok(body.append(Unreachable))
 	}
 }
 
