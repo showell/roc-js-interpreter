@@ -1,0 +1,11 @@
+// refused: cost: the loop at line 5 walks `G.length`, which the claim's size `G.length` names, but not as a parameter, so nothing bounds it by n: the claim's `G` bounds only a parameter of the function: pass `G` as a parameter and claim it there (line 5, column 3)
+const G = [1, 2, 3];
+function f() cost linear(G.length) {
+  let s = 0;
+  for (let i = 0; i < G.length; i++) s += 1;
+  return s;
+}
+size f(n) {
+  return [];
+}
+console.log(f());
