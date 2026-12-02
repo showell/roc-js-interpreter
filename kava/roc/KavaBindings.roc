@@ -862,8 +862,9 @@ KavaBindings :: [].{
 	## The names a local's value sizes it by, for the cost check's trace: a
 	## name (`ys`), a length (of any of these, `[...ys].length`), a copy no
 	## longer than its source (`ys.slice(...)`, `ys.map(...)`,
-	## `ys.filter(...)`, `[...ys]`, `Array.from(ys)`), an array written out (its
-	## items count, its spreads' lengths), a concatenation
+	## `ys.filter(...)`, `[...ys]`, `Array.from(ys)`), an array written out (each
+	## item's own size, a spread's length, so an element read of it carries
+	## them), a concatenation
 	## (`xs.concat(ys)`, `[].concat(ys)`), a plain assignment's value, a sum or
 	## difference, each branch of a choice (`c ? ys : xs` is as long as either
 	## is), a part of one by a number (`e / 2`, `e * 2`, `Math.floor(e)`), a
@@ -908,16 +909,16 @@ KavaBindings :: [].{
 				Ok([{ at, name, lengthed: False }])
 			}
 			ArrayLit(items) => {
-				# As long as its items, each one but a spread's, whose
-				# length it adds.
+				# Its items' sizes, each one's own, so an element read
+				# of it (`box[0]`) is never smaller than what it holds:
+				# at least as long as it is, a spread's length added.
 				var $found = []
 				for item in items {
-					match item {
-						Single(_) => {}
-						Spread(inner, _) => {
-							$found = $found.concat(KavaBindings.size_sources(inner)?)
-						}
+					inner = match item {
+						Single(one) => one
+						Spread(one, _) => one
 					}
+					$found = $found.concat(KavaBindings.size_sources(inner)?)
 				}
 				Ok($found)
 			}

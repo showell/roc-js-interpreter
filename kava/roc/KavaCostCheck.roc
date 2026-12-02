@@ -1114,8 +1114,8 @@ KavaCostCheck :: [].{
 		if !heads or close != keyword + 5 or kind(close) != Punct(")") or low == high {
 			return False
 		}
-		is_low_integer = KavaCostCheck.is_integer_let(reader, { name: low, before: keyword })
-		is_high_integer = KavaCostCheck.is_integer_let(reader, { name: high, before: keyword })
+		is_low_integer = KavaCostCheck.is_integer_let(judging, keyword + 2)
+		is_high_integer = KavaCostCheck.is_integer_let(judging, keyword + 4)
 		braced = kind(body.first) == Punct("{") and kind(body.past - 1) == Punct("}")
 		if !is_low_integer or !is_high_integer or !braced {
 			return False
@@ -1214,28 +1214,55 @@ KavaCostCheck :: [].{
 		writes = KavaCostCheck.uses_in(judging.index, body_span).keep_if(
 			|met| is_ours(met) and is_write(met),
 		)
-		writes.len() == 2
-	}
-
-	## Whether a name is declared `let name: i32` (or `i64`) before a token,
-	## back to the nearest `function`: an integer, whatever it is set to.
-	is_integer_let : KavaState.State, { name : Str, before : U64 } -> Bool
-	is_integer_let = |reader, found| {
-		kind = |at| KavaState.token_at(reader, at).kind
-		var $at = found.before
-		while $at > 0 {
-			$at = $at - 1
-			if kind($at) == Name("function") {
-				return False
-			}
-			is_let = kind($at) == Name("let")
-			is_typed = kind($at + 1) == Name(found.name) and kind($at + 2) == Punct(":")
-			is_integer = kind($at + 3) == Name("i32") or kind($at + 3) == Name("i64")
-			if is_let and is_typed and is_integer {
-				return True
+		# And nowhere else, by their bindings: a function the loop calls, or
+		# any write before or after it, may set `lo` or `hi` anywhere.
+		is_kept = |at| {
+			here = KavaState.token_at(reader, at)
+			placed = { line: here.line, column: here.column }
+			match KavaBindings.place_at(judging.bindings, { at: placed, name: "" }) {
+				Bound(variable) => KavaBindings.facts_of(
+					judging.bindings,
+					variable,
+				).writes.len() == 2
+				Free(_) => False
 			}
 		}
-		False
+		writes.len() == 2 and is_kept(keyword + 2) and is_kept(keyword + 4)
+	}
+
+	## Whether the variable a name at a token stands for is declared `let
+	## name: i32` (or `i64`): an integer, whatever it is set to. Its
+	## declaration is found by its binding, the first place the variable is
+	## written, wherever the name is.
+	is_integer_let : KavaCostCheck.Judging, U64 -> Bool
+	is_integer_let = |judging, named| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		here = KavaState.token_at(reader, named)
+		start = { line: here.line, column: here.column }
+		variable = match KavaBindings.place_at(judging.bindings, { at: start, name: "" }) {
+			Bound(bound) => bound
+			Free(_) => return False
+		}
+		is_earlier = |one, other| {
+			is_same_line = one.line == other.line
+			one.line < other.line or (is_same_line and one.column < other.column)
+		}
+		var $first = start
+		for entry in judging.bindings.at.to_list() {
+			if entry.1 == Bound(variable) and is_earlier(entry.0, $first) {
+				$first = entry.0
+			}
+		}
+		position = |token| token.line * 1_000_000 + token.column
+		declared = KavaCostCheck.first_at(
+			reader.tokens,
+			{ key: position, target: position($first) },
+		)
+		is_let = declared > 0 and kind(declared - 1) == Name("let")
+		is_typed = kind(declared + 1) == Punct(":")
+		is_integer = kind(declared + 2) == Name("i32") or kind(declared + 2) == Name("i64")
+		is_let and is_typed and is_integer
 	}
 
 	## Whether a loop runs a counted number of times, whatever n is: `for

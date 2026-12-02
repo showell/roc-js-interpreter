@@ -1,0 +1,12 @@
+// refused: cost: the loop at line 6 walks `k`, and `box` is given a value at line 3 whose size kava can't trace, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 6, column 3)
+function main(xs: i64[]): i64 cost linear(xs.length) {
+  const box = [xs.length * xs.length];
+  const k = box[0];
+  let c: i64 = 0;
+  for (let i = 0; i < k; i++) c++;
+  return c;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
