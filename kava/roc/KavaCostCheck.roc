@@ -1764,12 +1764,20 @@ KavaCostCheck :: [].{
 				}
 				_ => {}
 			}
-			match KavaCostCheck.unnamed_size(judging, { point, costed: judged.costed, owner }) {
-				Ok(why) => return faulted(why)
-				Err(Named) => {}
-			}
 			cost = KavaCostCheck.plus(trips, point.degree)
-			if KavaCostCheck.is_past(cost, judged.degree) {
+			is_past_claim = KavaCostCheck.is_past(cost, judged.degree)
+			# A `while` that runs past the claim (a search that looks like a
+			# binary search's but steps by one) is refused as a cliff first,
+			# naming its class; any other `while` as a form kava can't judge.
+			is_while = KavaState.token_at(reader, point.index).kind == Name("while")
+			is_while_cliff = point.kind == Trips and is_while and is_past_claim
+			if !is_while_cliff {
+				match KavaCostCheck.unnamed_size(judging, { point, costed: judged.costed, owner }) {
+					Ok(why) => return faulted(why)
+					Err(Named) => {}
+				}
+			}
+			if is_past_claim {
 				return faulted(
 					KavaCostCheck.excess_text(
 						judging,
@@ -1849,9 +1857,26 @@ KavaCostCheck :: [].{
 				_ => False
 			}
 		}
-		if !Str.split_on(sized, "+").all(is_term) {
-			sum = "a sum of names and `.length`s, `xs.length + k`"
-			return at_claim("the claim's size `${sized}` isn't ${sum}: write the size as one")
+		conjuncts = KavaCostCheck.own_conjuncts(judging.reader, owner)
+		# A difference `a - b` is a size only when the function's own
+		# `requires` proves it at least 0 and at most `a`: `0 <= b` and `b <= a`.
+		is_difference = |term| match Str.split_on(KavaCostCheck.without_spaces(term), "-") {
+			[larger, smaller] => {
+				is_nonnegative = ["0<=${smaller}", "${smaller}>=0"].any(|form| conjuncts.contains(form))
+				is_at_most = ["${smaller}<=${larger}", "${larger}>=${smaller}"].any(
+					|form| conjuncts.contains(form),
+				)
+				is_named = is_term(larger) and KavaCostCheck.is_word(smaller)
+				is_named and owner.parameters.contains(smaller) and is_nonnegative and is_at_most
+			}
+			_ => False
+		}
+		for term in Str.split_on(sized, "+") {
+			if !is_term(term) and !is_difference(term) {
+				sum = "a sum of names and `.length`s, `xs.length + k`"
+				difference = "a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`"
+				return at_claim("the claim's size `${sized}` isn't ${sum}, or ${difference}: write the size as one")
+			}
 		}
 		roots = KavaCostCheck.claim_roots(sized)
 		var $index = 0
