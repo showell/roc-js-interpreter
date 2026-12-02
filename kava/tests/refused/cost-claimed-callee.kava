@@ -7,6 +7,6 @@ function sum(xs) cost linear(xs.length) {
 
 function total(rows) cost linear(rows.length) {
   let t = 0;
-  for (const row of rows) t += sum(row);
+  for (const row of rows) t += sum(rows);
   return t;
 }
