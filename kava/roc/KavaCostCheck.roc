@@ -62,13 +62,15 @@ KavaCostCheck :: [].{
 	Degree : { power : U64, logs : U64 }
 
 	## A span a function runs again and again: a loop's body, or a callback
-	## builtin's arguments; `trips` is how often, as a degree, and `line` the
-	## loop's (or the call's) line.
+	## builtin's arguments; `trips` is how often, as a degree, `line` the
+	## loop's (or the call's) line, and `kind` which of the two it is, the
+	## callback's by its method, so a fault names what runs again.
 	Repeat : {
 		first : U64,
 		past : U64,
 		trips : KavaCostCheck.Degree,
 		line : U64,
+		kind : [Loop, Callback(Str)],
 	}
 
 	## A place that costs, by its token: its own degree, and what it is.
@@ -562,6 +564,7 @@ KavaCostCheck :: [].{
 					past: body.past,
 					trips: trips,
 					line: body.line,
+					kind: Loop,
 				})
 			}
 		}
@@ -578,6 +581,7 @@ KavaCostCheck :: [].{
 						past: past.minus_saturated(1),
 						trips: KavaCostCheck.walk_degree(reader, site.index),
 						line: KavaState.token_at(reader, site.index).line,
+						kind: Callback(method),
 					})
 				}
 				_ => {}
@@ -5881,12 +5885,37 @@ KavaCostCheck :: [].{
 			Ok(line) => line
 			Err(_) => crash "KavaCostCheck.loops_text: a point inside no loop names none"
 		}
-		if lines.len() == 1 {
+		is_plain = enclosing_loops.all(|repeat| repeat.kind == Loop and repeat.trips == KavaCostCheck.linear)
+		if lines.len() == 1 and is_plain {
 			"the loop at line ${last} runs n times"
-		} else {
+		} else if is_plain {
 			firsts = Str.join_with(lines.drop_last(1), ", ")
 			"the loops at lines ${firsts} and ${last} run n times each, one inside the other,"
+		} else {
+			said = enclosing_loops.map(KavaCostCheck.repeat_text)
+			Str.join_with(said, ", and inside it ")
 		}
+	}
+
+	## One span that runs again, as a fault names it: a loop or a callback,
+	## its line and how often it runs (a halving loop log n times, a sort's
+	## comparator n log n times).
+	repeat_text : KavaCostCheck.Repeat -> Str
+	repeat_text = |repeat| {
+		line = repeat.line.to_str()
+		times = match (repeat.trips.power, repeat.trips.logs) {
+			(0, 0) => "a bounded number of"
+			(1, 0) => "n"
+			(0, 1) => "log n"
+			(1, 1) => "n log n"
+			(power, 0) => "n^${power.to_str()}"
+			(power, logs) => "n^${power.to_str()} log^${logs.to_str()} n"
+		}
+		what = match repeat.kind {
+			Loop => "the loop at line ${line}"
+			Callback(method) => "`${method}`'s callback at line ${line}"
+		}
+		"${what} runs ${times} times"
 	}
 
 	## The fault at a point that costs more than its function's claim, with
@@ -5904,6 +5933,13 @@ KavaCostCheck :: [].{
 		declared = KavaCostCheck.class_text(found.costed.claim.class)
 		said = KavaCostCheck.point_text(judging, point)
 		is_loop = point.kind == Trips
+		# A callback (a sort's comparator) is named as one, never as a loop.
+		is_callback = |repeat| repeat.kind != Loop
+		noun = if !is_loop and found.enclosing_loops.all(is_callback) {
+			"callback"
+		} else {
+			"loop"
+		}
 		loops = if found.enclosing_loops.len() + (
 			if is_loop {
 				1
@@ -5911,9 +5947,9 @@ KavaCostCheck :: [].{
 				0
 			}
 		) > 1 {
-			"the loops"
+			"the ${noun}s"
 		} else {
-			"the loop"
+			"the ${noun}"
 		}
 		(head, whole) = if found.enclosing_loops.is_empty() {
 			named = if found.costed.name == "" {
@@ -5960,7 +5996,7 @@ KavaCostCheck :: [].{
 		} else if found.enclosing_loops.is_empty() {
 			"take ${moved} out"
 		} else {
-			"take ${moved} out of the loop"
+			"take ${moved} out of the ${noun}"
 		}
 		size = KavaCostCheck.size_text(
 			judging.reader,
@@ -5969,7 +6005,11 @@ KavaCostCheck :: [].{
 		fix = match KavaCostCheck.class_holding(degree) {
 			Ok(class) => {
 				word = KavaCostCheck.degree_word(class)
-				"claim `cost ${word}(${size})`, or ${where_from}"
+				if size == "size" {
+					"claim `cost ${word}(...)` of the size it walks, or ${where_from}"
+				} else {
+					"claim `cost ${word}(${size})`, or ${where_from}"
+				}
 			}
 			Err(PastQuadratic) => "no class past quadratic is enforced, so ${where_from}"
 		}
@@ -6000,6 +6040,33 @@ KavaCostCheck :: [].{
 			}
 			Grown(name) => "${name}.length"
 			Trips => KavaCostCheck.loop_size(reader, found.point.index)
+			Spread => KavaCostCheck.spread_size(reader, found.point.index)
+			_ => "size"
+		}
+	}
+
+	## What a spread at its `...` copies, as a size: `xs.length` for `...xs`,
+	## and for a rest, the name its pattern takes apart, `const [...r] = xs`
+	## or `for (const [...r] of xs)`; else `size`.
+	spread_size : KavaState.State, U64 -> Str
+	spread_size = |reader, dots| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		is_bare = |at| match kind(at) {
+			Punct(".") => False
+			Punct("?.") => False
+			Punct("(") => False
+			Punct("[") => False
+			_ => True
+		}
+		var $at = dots + 1
+		while kind($at) != Punct("]") and kind($at) != Punct(")") and kind($at) != End {
+			$at = $at + 1
+		}
+		closed = $at
+		match (kind(dots + 1), kind(closed), kind(closed + 1), kind(closed + 2)) {
+			(Name(_), Punct("]"), Punct("="), Name(source)) if is_bare(closed + 3) => "${source}.length"
+			(Name(_), Punct("]"), Name("of"), Name(source)) if is_bare(closed + 3) => "${source}.length"
+			(Name(operand), _, _, _) if is_bare(dots + 2) => "${operand}.length"
 			_ => "size"
 		}
 	}
