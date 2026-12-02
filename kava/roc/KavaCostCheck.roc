@@ -159,7 +159,16 @@ KavaCostCheck :: [].{
 		index : KavaCostCheck.Index,
 		bindings : KavaBindings.Bindings,
 		flow : KavaCostCheck.ProgramFlow,
+		# Each unclaimed function's walks, in its parameters' terms.
+		walked : Dict(Str, KavaCostCheck.ParameterWalks),
 	}
+
+	## What an unclaimed function walks, read once a program: the sizes of
+	## its parameters its loops and walks (and its callees', at its calls)
+	## run over, each a parameter's name and whether it is the length; or,
+	## when it walks something no parameter gives or kava can't trace, why.
+	## A call of it walks each one through the argument the call passes.
+	ParameterWalks : [Parameters(List({ parameter : Str, lengthed : Bool })), Unbounded(Str)]
 
 	## Nothing, or a fault at the first point of a claimed function that
 	## breaks a rule.
@@ -191,8 +200,25 @@ KavaCostCheck :: [].{
 			index: index,
 			bindings: bindings,
 			flow: flow,
+			walked: Dict.empty(),
 		}
-		judging = KavaCostCheck.with_summaries(unsummed, calls)
+		summed = KavaCostCheck.with_summaries(unsummed, calls)
+		# Each unclaimed function's walks (ParameterWalks), read once a
+		# program, callees first, so a caller's read finds its callees'.
+		var $walked = Dict.empty()
+		for declared in KavaCostCheck.callee_first_functions(reader, calls) {
+			is_unclaimed = match KavaCostCheck.summary_of(summed, declared.name) {
+				Ok(Inferred(_, _)) => True
+				_ => False
+			}
+			if is_unclaimed and !$walked.contains(declared.name) {
+				span = { first: declared.first, past: declared.past }
+				read_so_far = { ..summed, walked: $walked }
+				walks = KavaCostCheck.parameter_walks(read_so_far, { span, name: declared.name })
+				$walked = $walked.insert(declared.name, walks)
+			}
+		}
+		judging = { ..summed, walked: $walked }
 		tokens = reader.tokens
 		start_of = |token| token.start
 		for costed in reader.cost_claims {
@@ -1505,6 +1531,7 @@ KavaCostCheck :: [].{
 					index: found.index,
 					bindings: found.bindings,
 					flow: found.flow,
+					walked: Dict.empty(),
 				}
 				summary = KavaCostCheck.inferred_summary(
 					judging,
@@ -2397,6 +2424,187 @@ KavaCostCheck :: [].{
 		Ok({})
 	}
 
+	## What the function `name` whose body is `span` walks, in its
+	## parameters' terms (ParameterWalks).
+	parameter_walks : KavaCostCheck.Judging,
+	{
+		span : KavaCostCheck.Span,
+		name : Str,
+	} -> KavaCostCheck.ParameterWalks
+	parameter_walks = |judging, { span, name }| {
+		reader = judging.reader
+		owner = KavaCostCheck.owner_named(judging, { span, name })
+		var $found = []
+		for point in KavaCostCheck.points(judging, span) {
+			line = KavaState.token_at(reader, point.index).line.to_str()
+			at_line = "`${name}` at line ${line}"
+			walks = match point.kind {
+				Calls(callee) => match KavaCostCheck.call_walks(judging, { point, callee }) {
+					Ok(passed) => passed
+					Err(Unbounded(why)) => return Unbounded("${at_line} calls `${callee}`, ${why}")
+				}
+				Trips => match KavaCostCheck.loop_walks(judging, { keyword: point.index, owner }) {
+					Ok(walked) => walked.walks.map(
+						|walk| {
+							range: walk.range,
+							is_array: walk.is_array,
+							each: False,
+						},
+					)
+					Err(Unsized) => []
+					Err(_) => return Unbounded("${at_line} counts in a form kava can't judge")
+				}
+				_ => KavaCostCheck.point_walks(judging, { point, owner })
+			}
+			for walk in walks {
+				match KavaCostCheck.parameters_reached(
+					judging,
+					{
+						range: walk.range,
+						lengthed: walk.is_array,
+						each: walk.each,
+						owner,
+					},
+				) {
+					Ok(reached) => {
+						$found = $found.concat(reached)
+					}
+					Err(Unbounded(why)) => return Unbounded("${at_line} walks ${why}")
+				}
+			}
+		}
+		Parameters($found)
+	}
+
+	## The parameters of the function `owner` a walked expression's size
+	## comes from, or why it comes from something else.
+	parameters_reached : KavaCostCheck.Judging,
+	{
+		range : KavaCostCheck.Span,
+		lengthed : Bool,
+		each : Bool,
+		owner : KavaCostCheck.Owner,
+	} -> Try(List({ parameter : Str, lengthed : Bool }), [Unbounded(Str)])
+	parameters_reached = |judging, { range, lengthed, each, owner }| {
+		reader = judging.reader
+		text = KavaState.one_line(reader, range)
+		roots = match KavaCostCheck.size_roots(reader, range) {
+			Ok(traced) => traced
+			Err(Unresolved) => return Err(Unbounded("`${text}`, whose size kava can't trace"))
+		}
+		var $found = []
+		for root in roots {
+			here = KavaState.token_at(reader, root.at)
+			at = { line: here.line, column: here.column }
+			place = KavaBindings.place_at(judging.bindings, { at, name: root.name })
+			asked = {
+				place,
+				name: root.name,
+				owner,
+				element: each,
+			}
+			match KavaCostCheck.reached_arrays(judging.bindings, asked) {
+				Ok(reached) => {
+					if each and !reached.is_empty() {
+						unnamed = "and no claim names an item's size"
+						return Err(Unbounded("each item of `${text}`, ${unnamed}"))
+					}
+					for held in reached {
+						if !held.is_parameter {
+							reaches = "which reaches `${held.name}`"
+							return Err(Unbounded("`${text}`, ${reaches}, no parameter of it"))
+						}
+						$found = $found.append({
+							parameter: held.name,
+							lengthed: lengthed or root.lengthed or held.lengthed,
+						})
+					}
+				}
+				Err(Untracked(why)) => return Err(Unbounded("`${text}`, and ${why}"))
+				Err(Itemed(why)) => return Err(Unbounded("`${text}`, and ${why}"))
+			}
+		}
+		Ok($found)
+	}
+
+	## What a call walks of the caller's sizes: the arguments it passes for
+	## each parameter the callee walks (its claim's, or its ParameterWalks),
+	## each with whether its length is walked.
+	call_walks : KavaCostCheck.Judging,
+	{ point : KavaCostCheck.Point, callee : Str } -> Try(
+		List(
+			{
+				range : KavaCostCheck.Span,
+				is_array : Bool,
+				each : Bool,
+			},
+		),
+		[Unbounded(Str)],
+	)
+	call_walks = |judging, { point, callee }| {
+		reader = judging.reader
+		walked = KavaCostCheck.walked_parameters(judging, callee)?
+		if walked.is_empty() {
+			return Ok([])
+		}
+		if KavaState.token_at(reader, point.index + 1).kind != Punct("(") {
+			unread = "so kava can't read what its parameters are given"
+			return Err(Unbounded("handed on as a value, ${unread}"))
+		}
+		parameters = KavaCostCheck.parameters_of(reader, callee)
+		opened = point.index + 1
+		closed = KavaState.past_closing(reader, opened)
+		arguments = KavaCostCheck.split_spans_at(
+			reader,
+			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
+		)
+		var $walks = []
+		var $at = 0
+		for parameter in parameters {
+			match arguments.get($at) {
+				Ok(piece) => {
+					for walk in walked {
+						if walk.parameter == parameter {
+							$walks = $walks.append({
+								range: KavaCostCheck.bare(reader, piece),
+								is_array: walk.lengthed,
+								each: False,
+							})
+						}
+					}
+				}
+				Err(_) => {}
+			}
+			$at = $at + 1
+		}
+		Ok($walks)
+	}
+
+	## The parameters a function walks: a claimed one's claim's roots, an
+	## unclaimed one's ParameterWalks; none for another (recursive, unknown
+	## or not declared, each refused elsewhere).
+	walked_parameters : KavaCostCheck.Judging,
+	Str -> Try(
+		List({ parameter : Str, lengthed : Bool }),
+		[Unbounded(Str)],
+	)
+	walked_parameters = |judging, callee| match KavaCostCheck.summary_of(judging, callee) {
+		Ok(Claimed(class)) => match KavaCostCheck.class_size(class) {
+			Ok(size) => Ok(
+				KavaCostCheck.claim_roots(size).map(
+					|root| { parameter: root, lengthed: size.contains("${root}.length") },
+				),
+			)
+			Err(Unsized) => Ok([])
+		}
+		Ok(Inferred(_, _)) => match judging.walked.get(callee) {
+			Ok(Parameters(found)) => Ok(found)
+			Ok(Unbounded(why)) => Err(Unbounded(why))
+			Err(_) => Ok([])
+		}
+		_ => Ok([])
+	}
+
 	## What a point walks, for `callee_items`: a loop's walked sizes, a
 	## walking builtin's receiver and walked arguments, a spread's operand or
 	## a rest's source, `each` when a rest in a loop's head copies each item
@@ -2405,10 +2613,22 @@ KavaCostCheck :: [].{
 	{
 		point : KavaCostCheck.Point,
 		owner : KavaCostCheck.Owner,
-	} -> List({ range : KavaCostCheck.Span, each : Bool })
+	} -> List(
+		{
+			range : KavaCostCheck.Span,
+			is_array : Bool,
+			each : Bool,
+		},
+	)
 	point_walks = |judging, { point, owner }| {
 		reader = judging.reader
-		whole = |walks| walks.map(|walk| { range: walk.range, each: False })
+		whole = |walks| walks.map(
+			|walk| {
+				range: walk.range,
+				is_array: walk.is_array,
+				each: False,
+			},
+		)
 		match point.kind {
 			Trips => match KavaCostCheck.loop_walks(judging, { keyword: point.index, owner }) {
 				Ok(walked) => whole(walked.walks)
@@ -2418,7 +2638,13 @@ KavaCostCheck :: [].{
 				receiver = if KavaCostCheck.is_constant_size(reader, point.index) {
 					[]
 				} else {
-					[{ range: KavaCostCheck.receiver_range(reader, point.index), each: False }]
+					[
+						{
+							range: KavaCostCheck.receiver_range(reader, point.index),
+							is_array: True,
+							each: False,
+						},
+					]
 				}
 				arguments = if KavaCostCheck.walks_arguments(method) {
 					whole(KavaCostCheck.arguments_at(reader, point.index + 1))
@@ -2429,10 +2655,16 @@ KavaCostCheck :: [].{
 			}
 			Built(_) => whole(KavaCostCheck.arguments_at(reader, point.index + 1))
 			Spread => match KavaCostCheck.rest_source(reader, point.index) {
-				Ok({ span, each }) => [{ range: span, each }]
+				Ok({ span, each }) => [{ range: span, is_array: True, each }]
 				Err(NotRest) => {
 					operand = KavaCostCheck.value_from(reader, point.index + 1)
-					[{ range: operand, each: False }]
+					[
+						{
+							range: operand,
+							is_array: True,
+							each: False,
+						},
+					]
 				}
 			}
 			_ => []
@@ -4576,6 +4808,7 @@ KavaCostCheck :: [].{
 				Ok(size) => size
 				Err(Unsized) => return Err(Named)
 			}
+			Ok(Inferred(_, _)) => return KavaCostCheck.unclaimed_unnamed(judging, found)
 			_ => return Err(Named)
 		}
 		if KavaCostCheck.is_free(found.point.degree) {
@@ -4646,6 +4879,79 @@ KavaCostCheck :: [].{
 					}
 				}
 				_ => {}
+			}
+		}
+		Err(Named)
+	}
+
+	## The fault at a call of an unclaimed function that walks, through the
+	## arguments it is given, a size the caller's claim doesn't name, or
+	## one kava can't trace (`h(ys)` under `linear(xs.length)`, where `h`
+	## walks its parameter): its walks are read once, in its parameters'
+	## terms (ParameterWalks), and each is the argument's size here.
+	unclaimed_unnamed : KavaCostCheck.Judging,
+	{
+		point : KavaCostCheck.Point,
+		callee : Str,
+		sized : Str,
+		costed : KavaState.Costed,
+		owner : KavaCostCheck.Owner,
+	} -> Try(Str, [Named])
+	unclaimed_unnamed = |judging, found| {
+		reader = judging.reader
+		line = KavaState.token_at(reader, found.point.index).line.to_str()
+		reached = "`${found.callee}` at line ${line}, which has no cost claim"
+		walks = match KavaCostCheck.call_walks(
+			judging,
+			{ point: found.point, callee: found.callee },
+		) {
+			Ok(passed) => passed
+			Err(Unbounded(why)) => {
+				return Ok("${reached}, can't be bounded by the claim `${found.sized}`: ${why}")
+			}
+		}
+		for walk in walks {
+			passed = KavaState.one_line(reader, walk.range)
+			looked = KavaCostCheck.loose_size(
+				judging,
+				{
+					range: walk.range,
+					lengthed: walk.is_array,
+					claimed_words: KavaCostCheck.summed_roots(found.sized),
+					costed: found.costed,
+					owner: found.owner,
+				},
+			)
+			head = "${reached}, walks `${passed}`"
+			match looked {
+				Err(Bounded) => {}
+				Err(Unresolved(why)) => {
+					traced = "kava can't trace it to a size the claim `${found.sized}` names"
+					return Ok("${head}${why}, so ${traced}: pass a parameter or a local by name")
+				}
+				Ok(loose) => {
+					held = loose.held
+					term = KavaCostCheck.size_term(held.name, loose.lengthed)
+					named = "which the claim's size `${found.sized}` doesn't name"
+					unnamed = "its size `${term}`, ${named}"
+					class = found.costed.claim.class
+					claimed = KavaCostCheck.claimed_degree(class) ?? found.point.degree
+					word = KavaCostCheck.degree_word(claimed)
+					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
+					fix = if held.is_inner_parameter {
+						KavaCostCheck.inner_parameter_fix(held.name)
+					} else if KavaCostCheck.summed_roots(found.sized).contains(held.name) {
+						KavaCostCheck.unparameterized_fix(held.name)
+					} else {
+						claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
+						required = KavaCostCheck.required_fix(
+							term,
+							{ sized: found.sized, parameters },
+						)
+						"${claim_fix}${required}"
+					}
+					return Ok("${head}, ${unnamed}, so nothing bounds it by n: ${fix}")
+				}
 			}
 		}
 		Err(Named)
