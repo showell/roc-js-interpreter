@@ -369,9 +369,12 @@ KavaCostCheck :: [].{
 			}
 			PatternDefault => {
 				default = "the default value at line ${line} is no literal"
-				runs = "it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it"
+				given = "it runs each time its pattern is given `undefined`"
+				unpriced = "where the check doesn't price it"
+				runs = "${given}, on every trip of a loop whose head holds it, ${unpriced}"
 				only = "in ${read}, a pattern's default is a literal or nothing"
-				fix = "read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a`"
+				tested = "`const [a] = r; const v = a === undefined ? d : a`"
+				fix = "read the item, then test it in the body: ${tested}"
 				"${default}, and ${runs}: ${only}: ${fix}"
 			}
 			Rest(_) => {
@@ -5885,7 +5888,8 @@ KavaCostCheck :: [].{
 			Ok(line) => line
 			Err(_) => crash "KavaCostCheck.loops_text: a point inside no loop names none"
 		}
-		is_plain = enclosing_loops.all(|repeat| repeat.kind == Loop and repeat.trips == KavaCostCheck.linear)
+		is_plain_one = |repeat| repeat.kind == Loop and repeat.trips == KavaCostCheck.linear
+		is_plain = enclosing_loops.all(is_plain_one)
 		if lines.len() == 1 and is_plain {
 			"the loop at line ${last} runs n times"
 		} else if is_plain {
@@ -6063,9 +6067,24 @@ KavaCostCheck :: [].{
 			$at = $at + 1
 		}
 		closed = $at
-		match (kind(dots + 1), kind(closed), kind(closed + 1), kind(closed + 2)) {
-			(Name(_), Punct("]"), Punct("="), Name(source)) if is_bare(closed + 3) => "${source}.length"
-			(Name(_), Punct("]"), Name("of"), Name(source)) if is_bare(closed + 3) => "${source}.length"
+		match (
+			kind(dots + 1),
+			kind(closed),
+			kind(closed + 1),
+			kind(closed + 2),
+		) {
+			(
+				Name(_),
+				Punct("]"),
+				Punct("="),
+				Name(source),
+			) if is_bare(closed + 3) => "${source}.length"
+			(
+				Name(_),
+				Punct("]"),
+				Name("of"),
+				Name(source),
+			) if is_bare(closed + 3) => "${source}.length"
 			(Name(operand), _, _, _) if is_bare(dots + 2) => "${operand}.length"
 			_ => "size"
 		}

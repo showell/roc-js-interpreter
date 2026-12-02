@@ -666,7 +666,11 @@ KavaBindings :: [].{
 	## given `undefined`, on every trip of a loop whose head holds it, so
 	## only a value of fixed cost may stand there. A parameter's own default
 	## is recorded apart (`parameter_shapes`), never through here.
-	default_shapes : KavaBindings.Gather, { pattern : Ast.Pattern, default : Ast.Default } -> KavaBindings.Gather
+	default_shapes : KavaBindings.Gather,
+	{
+		pattern : Ast.Pattern,
+		default : Ast.Default,
+	} -> KavaBindings.Gather
 	default_shapes = |walk, { pattern: given, default }| {
 		is_literal = match default {
 			NoDefault => True
@@ -689,7 +693,8 @@ KavaBindings :: [].{
 				function: "",
 				kind: PatternDefault,
 			}
-			{ ..walk, bindings: { ..walk.bindings, shapes: walk.bindings.shapes.append(shape) } }
+			shapes = walk.bindings.shapes.append(shape)
+			{ ..walk, bindings: { ..walk.bindings, shapes } }
 		}
 	}
 
