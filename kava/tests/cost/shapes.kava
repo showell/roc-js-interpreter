@@ -1,0 +1,108 @@
+// The near misses of adversarial pass 13's lies, each a shape the cost
+// check reads: a rest at the top of `const [...r] = name`, a callback and a
+// nested function taking a row by name, a helper copying its parameter by
+// a top-level rest, an object pattern without a rest, and the ports of a
+// pattern parameter (destructured in the body) and of default values
+// (passed at every call).
+function rest_of(grid) cost linear(grid.length) {
+  const [...r] = grid;
+  return r.length + grid.length;
+}
+
+size rest_of(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
+function rows_by_name(grid) cost linear(grid.length) {
+  let t = 0;
+  grid.forEach((r) => {
+    t += r.length;
+  });
+  return t;
+}
+
+size rows_by_name(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
+function copied(g) {
+  const [...r] = g;
+  return r.length;
+}
+
+function copies(grid) cost linear(grid.length) {
+  return copied(grid) + grid.length;
+}
+
+size copies(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
+function nested_first(grid) cost linear(grid.length) {
+  function first(r) {
+    return r[0];
+  }
+  let t = 0;
+  for (let i = 0; i < grid.length; i++) t += first(grid[i]);
+  return t;
+}
+
+size nested_first(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
+function object_named(grid) cost linear(grid.length) {
+  const { 0: a } = grid;
+  const c = grid.slice();
+  return a[0] + c.length;
+}
+
+size object_named(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
+function head(xs) {
+  const [a] = xs;
+  return a;
+}
+
+function first_item(xs) cost constant {
+  return head(xs);
+}
+
+size first_item(n) {
+  return [Array.from({ length: n }, () => 1)];
+}
+
+function passed(a, c) {
+  return c + a.length;
+}
+
+function passes(xs) cost linear(xs.length) {
+  let t = 0;
+  for (let i = 0; i < xs.length; i++) t += passed(xs, xs.length);
+  return t;
+}
+
+size passes(n) {
+  return [Array.from({ length: n }, () => 1)];
+}
+
+function given(xs, c) cost constant {
+  return c + xs.length;
+}
+
+size given(n) {
+  return [Array.from({ length: n }, () => 1), n];
+}
+
+console.log(
+  rest_of([[1, 2], [3]]),
+  rows_by_name([[1, 2], [3]]),
+  copies([[1, 2], [3]]),
+  nested_first([[1, 2], [3]]),
+  object_named([[1, 2], [3]]),
+  first_item([4, 5]),
+  passes([1, 2]),
+  given([1, 2], 3),
+);

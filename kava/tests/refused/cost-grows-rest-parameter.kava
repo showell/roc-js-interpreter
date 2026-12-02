@@ -1,4 +1,4 @@
-// refused: cost: the loop at line 8 walks `xs`, which its body passes to a call at line 10 that may grow it, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 8, column 3)
+// refused: cost: `grow` at line 2 takes a rest parameter `...`, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: take an array by name (line 2, column 21)
 function grow(p, ...rest) {
   rest[0].push(p);
 }

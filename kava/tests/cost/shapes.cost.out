@@ -1,0 +1,27 @@
+kava cost: shapes.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS rest_of (shapes.kava, line 7): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 0, 0, 0, 0: ratio 1.00, 1.00, 1.00 a doubling; linear allows at most 2.08
+PASS rows_by_name (shapes.kava, line 16): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS copies (shapes.kava, line 33): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 0, 0, 0, 0: ratio 1.00, 1.00, 1.00 a doubling; linear allows at most 2.08
+PASS nested_first (shapes.kava, line 41): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS object_named (shapes.kava, line 54): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS first_item (shapes.kava, line 69): constant holds
+  n = 1024, 2048, 4096, 8192
+  counts 0, 0, 0, 0: ratio 1.00, 1.00, 1.00 a doubling; constant allows at most 1.04
+PASS passes (shapes.kava, line 81): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS given (shapes.kava, line 91): constant holds
+  n = 1024, 2048, 4096, 8192
+  counts 0, 0, 0, 0: ratio 1.00, 1.00, 1.00 a doubling; constant allows at most 1.04
+kava cost: 8 of 8 claims hold
+[exit 0]

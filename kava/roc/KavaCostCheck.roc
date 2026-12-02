@@ -219,32 +219,13 @@ KavaCostCheck :: [].{
 			}
 		}
 		judging = { ..summed, walked: $walked }
-		tokens = reader.tokens
-		start_of = |token| token.start
+		KavaCostCheck.shapes_held(judging)?
 		for costed in reader.cost_claims {
-			match (costed.body, KavaCostCheck.claimed_degree(costed.claim.class)) {
-				(Framed(body), Ok(degree)) => {
-					# The tokens between the body's bytes `open` and `close`,
-					# found by a binary search of the tokens, in source order.
-					first_found = KavaCostCheck.first_at(
-						tokens,
-						{ key: start_of, target: body.open },
-					)
-					first = if first_found < tokens.len() {
-						first_found
-					} else {
-						0
-					}
-					past_found = KavaCostCheck.first_at(
-						tokens,
-						{ key: start_of, target: body.close },
-					)
-					past = if past_found < tokens.len() {
-						past_found
-					} else {
-						first
-					}
-					span = { first: first, past: past }
+			match (
+				KavaCostCheck.claimed_span(reader, costed),
+				KavaCostCheck.claimed_degree(costed.claim.class),
+			) {
+				(Ok(span), Ok(degree)) => {
 					KavaCostCheck.body_held(
 						judging,
 						{
@@ -258,6 +239,141 @@ KavaCostCheck :: [].{
 			}
 		}
 		Ok({})
+	}
+
+	## The tokens of a claimed function's body, between its bytes `open`
+	## and `close`, found by a binary search of the tokens, in source order;
+	## none for an arrow whose body is an expression.
+	claimed_span : KavaState.State, KavaState.Costed -> Try(KavaCostCheck.Span, [Unframed])
+	claimed_span = |reader, costed| match costed.body {
+		Framed(body) => {
+			tokens = reader.tokens
+			start_of = |token| token.start
+			first_found = KavaCostCheck.first_at(tokens, { key: start_of, target: body.open })
+			first = if first_found < tokens.len() {
+				first_found
+			} else {
+				0
+			}
+			past_found = KavaCostCheck.first_at(tokens, { key: start_of, target: body.close })
+			past = if past_found < tokens.len() {
+				past_found
+			} else {
+				first
+			}
+			Ok({ first: first, past: past })
+		}
+		Unframed => Err(Unframed)
+	}
+
+	# ---- the shapes the check reads --------------------------------------------
+
+	## Nothing, or the fault at the first shape the check doesn't read, in a
+	## function it reads: a claimed one, one its calls reach, and every
+	## function written inside either (a nested one, a callback). **An
+	## allow-list:** a parameter there is a plain name (with its type) and
+	## nothing else, and a rest `...r` stands only at the top of `const [a,
+	## ...r] = name` or `for (const [a, ...r] of name)`, where the check
+	## prices its copy. Every other shape is refused, so no cost hides where
+	## the check doesn't look (a pattern's copy, a default's walk).
+	shapes_held : KavaCostCheck.Judging -> Try({}, Lexer.Fault)
+	shapes_held = |judging| {
+		reader = judging.reader
+		bindings = judging.bindings
+		var $read = Set.empty()
+		for costed in reader.cost_claims {
+			match KavaCostCheck.claimed_span(reader, costed) {
+				Ok(span) => {
+					owner = KavaCostCheck.owner_named(judging, { span, name: costed.name })
+					if owner.serial != 0 {
+						$read = $read.insert(owner.serial)
+					}
+				}
+				Err(Unframed) => {}
+			}
+			for name in KavaCostCheck.reached_by(judging.reaches, costed.name).to_list() {
+				for scope in judging.flow.scopes.get(name) ?? [] {
+					$read = $read.insert(scope.serial)
+				}
+			}
+		}
+		read = $read
+		is_read = |serial| {
+			var $at = serial
+			var $found = False
+			var $steps = 0
+			while $at != 0 and !$found and $steps <= bindings.parents.len() {
+				$found = read.contains($at)
+				$at = bindings.parents.get($at) ?? 0
+				$steps = $steps + 1
+			}
+			$found
+		}
+		is_earlier = |
+			one,
+			other,
+		| one.line < other.line or (one.line == other.line and one.column < other.column)
+		var $first = Err(NoShape)
+		for shape in bindings.shapes {
+			is_allowed = match shape.kind {
+				Rest({ depth: TopOfArray, site: ConstOfName }) => True
+				Rest({ depth: TopOfArray, site: ForConstOfName }) => True
+				_ => False
+			}
+			if !is_allowed and is_read(shape.scope) {
+				is_first = match $first {
+					Ok(found) => is_earlier(shape.at, found.at)
+					Err(NoShape) => True
+				}
+				if is_first {
+					$first = Ok(shape)
+				}
+			}
+		}
+		match $first {
+			Ok(shape) => Err(KavaCostCheck.shape_fault(shape))
+			Err(NoShape) => Ok({})
+		}
+	}
+
+	## The fault at a shape the check doesn't read, naming what it allows.
+	shape_fault : KavaBindings.Shape -> Lexer.Fault
+	shape_fault = |shape| {
+		line = shape.at.line.to_str()
+		named = if shape.function == "" {
+			"a function"
+		} else {
+			"`${shape.function}`"
+		}
+		reached = "one its calls reach, or one written inside either"
+		read = "a function the cost check reads (a claimed one, ${reached})"
+		plain = "takes each parameter as a plain name, with its type, and nothing else"
+		parameter = "a parameter of ${named} at line ${line}"
+		allowed = "`const [a, ...r] = name` or `for (const [a, ...r] of name)`"
+		why = match shape.kind {
+			PatternParameter => {
+				fix = "take it by name and destructure it in the body, `const [a, ...r] = xs`"
+				"${parameter} is a pattern, but ${read} ${plain}: ${fix}"
+			}
+			DefaultParameter => {
+				fix = "drop the default and pass the value at every call"
+				"${parameter} has a default value, but ${read} ${plain}: ${fix}"
+			}
+			RestParameter => {
+				taken = "${named} at line ${line} takes a rest parameter `...`"
+				"${taken}, but ${read} ${plain}: take an array by name"
+			}
+			Rest(_) => {
+				unpriced = "the rest `...` at line ${line} stands where the cost check prices no copy"
+				only = "in ${read}, a rest stands only at the top of ${allowed}"
+				"${unpriced}: ${only}: take the rest there, or read the items by index"
+			}
+		}
+		{
+			why: "cost: ${why}",
+			line: shape.at.line,
+			column: shape.at.column,
+		}
 	}
 
 	## A constant's cost: n^0.
@@ -2334,7 +2450,27 @@ KavaCostCheck :: [].{
 				Ok({}) => {}
 				Err(Grows(why)) => {
 					fix = "grow a fresh array instead, and walk it after the loop"
-					return Ok("the loop at line ${line} walks ${why}, ${traced}: ${fix}")
+					# `why` names the name the body uses, which may be another
+					# of the walked array's family (`const [[a]] = grid`): the
+					# fault names what the loop walks first, then that name.
+					var $roots = []
+					for walk in walks {
+						match KavaCostCheck.size_roots(reader, walk.range) {
+							Ok(roots) => {
+								$roots = $roots.concat(roots.map(|root| root.name))
+							}
+							Err(Unresolved) => {}
+						}
+					}
+					is_walked_named = $roots.any(|root| why.starts_with("`${root}`"))
+					walked_text = walks.map(|walk| "`${KavaState.one_line(reader, walk.range)}`")
+					walked = Str.join_with(walked_text, " and ")
+					return if is_walked_named or walked == "" {
+						Ok("the loop at line ${line} walks ${why}, ${traced}: ${fix}")
+					} else {
+						tied = "tied to ${why}"
+						Ok("the loop at line ${line} walks ${walked}, ${tied}, ${traced}: ${fix}")
+					}
 				}
 				Err(Rebound(why)) => {
 					fix = "set the bound before the loop and leave it"

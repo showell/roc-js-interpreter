@@ -1,4 +1,4 @@
-// refused: cost: the loop at line 4 walks `n`, which its body hands on at line 4, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 4, column 3)
+// refused: cost: the loop at line 4 walks `xs`, tied to `n`, which its body hands on at line 4, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 4, column 3)
 function f(xs) cost linear(xs.length) {
   let n = xs.length;
   for (const x of xs) n = x >= 0 ? n + xs.length : 0;

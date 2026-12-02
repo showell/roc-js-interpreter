@@ -1,0 +1,15 @@
+// refused: cost: a parameter of a function at line 6 is a pattern, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: take it by name and destructure it in the body, `const [a, ...r] = xs` (line 6, column 21)
+// Adversarial pass 13: a callback's parameter pattern `([...r])` copies
+// each row.
+function main(grid) cost linear(grid.length) {
+  let t = 0;
+  grid.forEach(([...r]) => {
+    t += r.length;
+  });
+  return t;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, () => Array.from({ length: n }, () => 1))];
+}
+console.log(main([[1, 2], [3]]));

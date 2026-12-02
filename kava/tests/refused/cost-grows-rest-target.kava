@@ -1,4 +1,4 @@
-// refused: cost: the claim's size `xs.length` names `xs`, which the body writes at line 10, so the size the claim reads at entry isn't the one it walks: leave `xs` as it is given (line 2, column 16)
+// refused: cost: the rest `...` at line 10 stands where the cost check prices no copy: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`: take the rest there, or read the items by index (line 10, column 58)
 function f(xs) cost linear(xs.length) {
   const n0 = xs.length;
   const big = [];

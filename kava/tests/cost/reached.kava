@@ -1,8 +1,9 @@
 // The near misses of the fifth pass's cost lies: functions reached through
 // several calls that only read the walked array, another parameter read
 // through an alias and a helper, destructuring into a fresh local, a Set
-// made of a copy, a holder of no member of the family, and a rest
-// parameter given none of it.
+// made of a copy, a holder of no member of the family, and a helper
+// given an array written in place (once a rest parameter, which the check
+// now refuses: adversarial pass 13).
 function f(xs) cost linear(xs.length) {
   let s = 0;
   for (let i = 0; i < xs.length; i++) s += a();
@@ -37,7 +38,7 @@ size g(n) {
   return [Array.from({ length: n }, (_, i) => i), [1]];
 }
 
-function note(p, ...rest) {
+function note(p, rest) {
   return p + rest.length;
 }
 
@@ -48,7 +49,7 @@ function h(xs) cost linear(xs.length) {
   let s = 0;
   for (let i = 0; i < xs.length; i++) {
     [first] = [xs[i]];
-    s += first + holder[0] + note(0, 1) + copy.length;
+    s += first + holder[0] + note(0, [1]) + copy.length;
   }
   return s;
 }

@@ -90,6 +90,33 @@ KavaBindings :: [].{
 		declarations : Dict(KavaBindings.Variable, Str),
 		# Each scope's enclosing scope, by number; the program's is 0.
 		parents : Dict(U64, U64),
+		# Each parameter that is no plain name, and each rest, in the order
+		# the walk meets them (KavaCostCheck.shapes_held judges them).
+		shapes : List(KavaBindings.Shape),
+	}
+
+	## A parameter that is no plain name, or a rest `...r` in a pattern: the
+	## scope it is written in (a parameter's, its function's), its place,
+	## the function's name for a parameter, and what it is. A rest says where
+	## it stands: at the top of an array pattern or an object pattern, or
+	## inside another pattern; and in what: `const [...] = name`
+	## (`ConstOfName`), `for (const [...] of name)` (`ForConstOfName`), or
+	## anything else.
+	Shape : {
+		scope : U64,
+		at : Ast.Where,
+		function : Str,
+		kind : [
+			PatternParameter,
+			DefaultParameter,
+			RestParameter,
+			Rest(
+				{
+					depth : [TopOfArray, TopOfObject, Nested],
+					site : [ConstOfName, ForConstOfName, Elsewhere],
+				},
+			),
+		],
 	}
 
 	Gather : {
@@ -109,6 +136,7 @@ KavaBindings :: [].{
 				functions: [],
 				declarations: Dict.empty(),
 				parents: Dict.empty(),
+				shapes: [],
 			},
 			scopes: [0],
 			serial: 0,
@@ -473,7 +501,10 @@ KavaBindings :: [].{
 		bound = match definition.binding {
 			Plain => started
 			Patterned({ items, rest: rest_of }) => {
-				var $walk = started
+				var $walk = KavaBindings.parameter_shapes(
+					started,
+					{ serial, definition, items, rest: rest_of },
+				)
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
 					$walk = KavaBindings.walk_default($walk, item.default)
@@ -483,6 +514,148 @@ KavaBindings :: [].{
 		}
 		body = KavaBindings.statements(bound, definition.statements)
 		KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
+	}
+
+	## The walk with each parameter that is no plain name recorded: a
+	## pattern, a default value, a rest.
+	parameter_shapes : KavaBindings.Gather,
+	{
+		serial : U64,
+		definition : Ast.FunctionDefinition,
+		items : List(Ast.Parameter),
+		rest : Ast.Rest,
+	} -> KavaBindings.Gather
+	parameter_shapes = |walk, { serial, definition, items, rest: rest_of }| {
+		shape = |kind, written| {
+			scope: serial,
+			at: KavaBindings.first_place(written) ?? definition.at,
+			function: definition.name,
+			kind,
+		}
+		var $shapes = walk.bindings.shapes
+		for item in items {
+			match item.pattern {
+				Leaf(ToName(_, _, _)) => {}
+				_ => {
+					$shapes = $shapes.append(shape(PatternParameter, item.pattern))
+				}
+			}
+			match item.default {
+				Defaulted(_) => {
+					$shapes = $shapes.append(shape(DefaultParameter, item.pattern))
+				}
+				NoDefault => {}
+			}
+		}
+		match rest_of {
+			RestOf(inner) => {
+				$shapes = $shapes.append(shape(RestParameter, inner))
+			}
+			NoRest => {}
+		}
+		{ ..walk, bindings: { ..walk.bindings, shapes: $shapes } }
+	}
+
+	## The place of the first name a pattern binds or writes, if any.
+	first_place : Ast.Pattern -> Try(Ast.Where, [NoName])
+	first_place = |given| match given {
+		Leaf(ToName(_, _, at)) => Ok(at)
+		Leaf(_) => Err(NoName)
+		ArrayPattern(items, rest_of) => {
+			for item in items {
+				match item {
+					Item(inner, _) => {
+						match KavaBindings.first_place(inner) {
+							Ok(at) => return Ok(at)
+							Err(NoName) => {}
+						}
+					}
+					Hole => {}
+				}
+			}
+			KavaBindings.rest_place(rest_of)
+		}
+		ObjectPattern(properties, rest_of) => {
+			for property in properties {
+				match KavaBindings.first_place(property.pattern) {
+					Ok(at) => return Ok(at)
+					Err(NoName) => {}
+				}
+			}
+			KavaBindings.rest_place(rest_of)
+		}
+	}
+
+	rest_place : Ast.Rest -> Try(Ast.Where, [NoName])
+	rest_place = |rest_of| match rest_of {
+		RestOf(inner) => KavaBindings.first_place(inner)
+		NoRest => Err(NoName)
+	}
+
+	## The walk with each rest of a pattern recorded, where it stands in the
+	## pattern and in what (`site`), in the scope the walk is in.
+	rest_shapes : KavaBindings.Gather,
+	{
+		pattern : Ast.Pattern,
+		site : [ConstOfName, ForConstOfName, Elsewhere],
+	} -> KavaBindings.Gather
+	rest_shapes = |walk, { pattern: given, site }| {
+		why = "KavaBindings.rest_shapes: the walk is in a scope"
+		scope = walk.scopes.last() ?? crash why
+		var $shapes = walk.bindings.shapes
+		for found in KavaBindings.rests_in(given, Top) {
+			$shapes = $shapes.append({
+				scope,
+				at: found.at,
+				function: "",
+				kind: Rest({ depth: found.depth, site }),
+			})
+		}
+		{ ..walk, bindings: { ..walk.bindings, shapes: $shapes } }
+	}
+
+	## Each rest a pattern holds, at any depth: the place of the first name
+	## it binds, and whether it is the top of an array pattern or an object
+	## pattern or nested in another.
+	rests_in : Ast.Pattern,
+	[Top, Inside] -> List(
+		{ at : Ast.Where, depth : [TopOfArray, TopOfObject, Nested] },
+	)
+	rests_in = |given, level| {
+		here = |rest_of, top_depth| match rest_of {
+			RestOf(inner) => {
+				depth = if level == Top {
+					top_depth
+				} else {
+					Nested
+				}
+				at = KavaBindings.first_place(inner) ?? { line: 0, column: 0 }
+				List.concat([{ at, depth }], KavaBindings.rests_in(inner, Inside))
+			}
+			NoRest => []
+		}
+		match given {
+			Leaf(_) => []
+			ArrayPattern(items, rest_of) => {
+				var $found = []
+				for item in items {
+					match item {
+						Item(inner, _) => {
+							$found = List.concat($found, KavaBindings.rests_in(inner, Inside))
+						}
+						Hole => {}
+					}
+				}
+				List.concat($found, here(rest_of, TopOfArray))
+			}
+			ObjectPattern(properties, rest_of) => {
+				var $found = []
+				for property in properties {
+					$found = List.concat($found, KavaBindings.rests_in(property.pattern, Inside))
+				}
+				List.concat($found, here(rest_of, TopOfObject))
+			}
+		}
 	}
 
 	walk_default : KavaBindings.Gather, Ast.Default -> KavaBindings.Gather
@@ -564,9 +737,14 @@ KavaBindings :: [].{
 	statement : KavaBindings.Gather, Ast.Statement -> KavaBindings.Gather
 	statement = |walk, given| match given {
 		Expression(tree) => KavaBindings.expression(walk, tree)
-		Declare(_, declarators) => {
+		Declare(binding, declarators) => {
 			var $walk = walk
 			for declarator in declarators {
+				site = match (binding, declarator.init) {
+					(Const, Initialized(Name(_, _, _))) => ConstOfName
+					_ => Elsewhere
+				}
+				$walk = KavaBindings.rest_shapes($walk, { pattern: declarator.pattern, site })
 				$walk = match (declarator.pattern, declarator.init) {
 					(Leaf(_), Initialized(value)) => KavaBindings.pattern(
 						KavaBindings.expression($walk, value),
@@ -642,7 +820,12 @@ KavaBindings :: [].{
 				(Leaf(_), ArrayLit(_)) => Given(loop.iterable)
 				_ => ItemOf(KavaBindings.places_in(loop.iterable))
 			}
-			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: item })
+			site = match (loop.binding, loop.iterable) {
+				(Const, Name(_, _, _)) => ForConstOfName
+				_ => Elsewhere
+			}
+			shaped = KavaBindings.rest_shapes(inside, { pattern: loop.pattern, site })
+			bound = KavaBindings.pattern(shaped, { pattern: loop.pattern, write: item })
 			walked = Loop(
 				By(
 					Member(
@@ -682,7 +865,10 @@ KavaBindings :: [].{
 					outer = after_try.scopes
 					inside = match clause.parameter {
 						Bound(bound) => KavaBindings.pattern(
-							KavaBindings.enter_scope(after_try).0,
+							KavaBindings.rest_shapes(
+								KavaBindings.enter_scope(after_try).0,
+								{ pattern: bound, site: Elsewhere },
+							),
 							{ pattern: bound, write: Bare },
 						)
 						Unbound => after_try
@@ -839,7 +1025,7 @@ KavaBindings :: [].{
 		Chain(chain) => KavaBindings.expression(walk, chain)
 		Function(definition) => KavaBindings.function(walk, definition.unbox())
 		Destructure(assigned, value, at) => KavaBindings.take_apart(
-			walk,
+			KavaBindings.rest_shapes(walk, { pattern: assigned, site: Elsewhere }),
 			{
 				pattern: assigned,
 				taken_from: value,
@@ -1173,6 +1359,7 @@ KavaBindings :: [].{
 				functions: [],
 				declarations: Dict.empty(),
 				parents: Dict.empty(),
+				shapes: [],
 			},
 			scopes: [0],
 			serial: 0,
