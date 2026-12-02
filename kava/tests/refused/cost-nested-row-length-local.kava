@@ -1,0 +1,12 @@
+// refused: TBD
+function widest(grid) cost linear(grid.length) {
+  let w = 0;
+  for (const row of grid) w = row.length;
+  let t = 0;
+  for (let i = 0; i < w; i++) t++;
+  return t;
+}
+size widest(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+console.log(widest([[1, 2], [3]]));

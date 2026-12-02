@@ -1,0 +1,18 @@
+// refused: TBD
+function total(vs: i32[]): i32 cost linear(vs.length) {
+  let s: i32 = 0;
+  for (const v of vs) s += v;
+  return s;
+}
+size total(n) {
+  return [Array.from({ length: n }, () => 1)];
+}
+function cells(grid: i32[][]): i32 cost quadratic(grid.length) {
+  let t: i32 = 0;
+  for (const row of grid) t += total(row);
+  return t;
+}
+size cells(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+console.log(cells([[1, 2], [3]]));

@@ -1,0 +1,12 @@
+// refused: TBD
+function cells(grid) cost quadratic(grid.length) {
+  let t = 0;
+  for (const row of grid) {
+    for (let j = 0; j < row.length; j++) t += row[j];
+  }
+  return t;
+}
+size cells(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+console.log(cells([[1, 2], [3]]));

@@ -1,0 +1,9 @@
+kava cost: nested.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS firsts (nested.kava, line 5): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS pairs (nested.kava, line 15): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 3072, 6144, 12288, 24576: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 2 of 2 claims hold
+[exit 0]
