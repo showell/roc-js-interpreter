@@ -1,4 +1,4 @@
-// refused: TBD
+// refused: cost: `total(row)` at line 12 passes `row` for `vs`, and `row` is an item of the array its loop at line 12 walks, and no claim names an item's size, so kava can't trace it to a size the claim `grid.length` names: pass a parameter or a local by name (line 12, column 32)
 function total(vs: i32[]): i32 cost linear(vs.length) {
   let s: i32 = 0;
   for (const v of vs) s += v;

@@ -744,6 +744,7 @@ KavaCostCheck :: [].{
 				}
 				Mixed(_, _) => {}
 				Counted(_, _, _) => {}
+				ItemOf(_) => {}
 			}
 		}
 		!$values.is_empty() and $values.all(
@@ -3295,6 +3296,7 @@ KavaCostCheck :: [].{
 						}
 						Mixed(_, _) => {}
 						Counted(_, _, _) => {}
+						ItemOf(_) => {}
 					}
 				}
 			}
@@ -3338,6 +3340,7 @@ KavaCostCheck :: [].{
 						}
 						Mixed(_, _) => {}
 						Counted(_, _, _) => {}
+						ItemOf(_) => {}
 					}
 				}
 			}
@@ -3356,6 +3359,8 @@ KavaCostCheck :: [].{
 							Mixed(_, _) => Nothing
 							Counted(_, _, _) if write.reads.any(is_member) => Holder
 							Counted(_, _, _) => Nothing
+							# An element of an array of the family holds none.
+							ItemOf(_) => Nothing
 						}
 						match joins {
 							Array if !$arrays.contains(held) => {
@@ -4786,6 +4791,25 @@ KavaCostCheck :: [].{
 											lengthed: next.lengthed or source.lengthed,
 											line,
 											mixed: carried,
+										})
+									}
+								}
+								ItemOf(places) => {
+									# An item's size is its own, a row's length or
+									# a number's value, never its array's: refused
+									# when the array reaches outside the function.
+									walks = "its loop at line ${write.line.to_str()} walks"
+									said = "`${facts.name}` is an item of the array ${walks}, and no claim names an item's size"
+									for at in places {
+										$waiting = $waiting.append({
+											place: KavaBindings.place_at(
+												bindings,
+												{ at, name: "" },
+											),
+											name: "",
+											lengthed: next.lengthed,
+											line,
+											mixed: said,
 										})
 									}
 								}

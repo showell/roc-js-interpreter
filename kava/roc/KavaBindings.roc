@@ -26,16 +26,21 @@ KavaBindings :: [].{
 	## value (`=`, a declaration's, `&&=`, `||=` and `??=`), whose size
 	## the check traces, or a write it can't trace (`+=`, `++`, a
 	## destructuring), with the places of the names its value reads and
-	## why it can't be traced.
+	## why it can't be traced, or a `for ... of`'s item, with the places of
+	## the names its loop's array reads.
 	VariableWrite : { assigned : KavaBindings.Assigned, line : U64 }
 
 	## How a write gives its value: plainly; by a write kava can't trace,
-	## with the places its value reads and why; or as a counter in a loop
-	## (`n++`, `n += 1`), the same with the size the loop counts it to.
+	## with the places its value reads and why; as a counter in a loop
+	## (`n++`, `n += 1`), the same with the size the loop counts it to; or
+	## as an item of the array a `for ... of` walks (`ItemOf`), whose
+	## length no claim names: a row of a grid is as long as it is, not as
+	## long as the grid.
 	Assigned : [
 		Given(Ast.Expression),
 		Mixed(List(Ast.Where), Str),
 		Counted(List(Ast.Where), Str, KavaBindings.Count),
+		ItemOf(List(Ast.Where)),
 	]
 
 	## What a counter written in a loop counts to: the length a `for ... of`
@@ -197,6 +202,7 @@ KavaBindings :: [].{
 		write : [
 			Given(Ast.Expression),
 			Mixed(List(Ast.Where), Str),
+			ItemOf(List(Ast.Where)),
 			Bare,
 		],
 	} -> KavaBindings.Gather
@@ -220,6 +226,7 @@ KavaBindings :: [].{
 			}
 			Given(value) => Given(value)
 			Mixed(places, why) => Mixed(places, why)
+			ItemOf(places) => ItemOf(places)
 			Bare => Bare
 		}
 		placed = KavaBindings.place_name(walk, { name, slot, at })
@@ -234,6 +241,10 @@ KavaBindings :: [].{
 					})
 					Counted(places, why, count) => before.writes.append({
 						assigned: Counted(places, why, count),
+						line: at.line,
+					})
+					ItemOf(places) => before.writes.append({
+						assigned: ItemOf(places),
 						line: at.line,
 					})
 					Bare => before.writes
@@ -426,6 +437,7 @@ KavaBindings :: [].{
 		write : [
 			Given(Ast.Expression),
 			Mixed(List(Ast.Where), Str),
+			ItemOf(List(Ast.Where)),
 			Bare,
 		],
 	} -> KavaBindings.Gather
@@ -441,6 +453,7 @@ KavaBindings :: [].{
 		write : [
 			Given(Ast.Expression),
 			Mixed(List(Ast.Where), Str),
+			ItemOf(List(Ast.Where)),
 			Bare,
 		],
 	} -> KavaBindings.Gather
@@ -560,13 +573,14 @@ KavaBindings :: [].{
 			outer = walk.scopes
 			iterated = KavaBindings.expression(walk, loop.iterable)
 			(inside, _) = KavaBindings.enter_scope(iterated)
-			# Each item is fresh: the known-open nested arrays.
 			# An item of an array written out in the loop's head is given its
-			# items, so it is as long as they are; any other item is fresh, the
-			# known-open nested arrays.
+			# items, so it is as long as they are. Any other item is an item of
+			# the array walked: its length (a row of a grid) or its value (a
+			# number of a list) is bounded by no size a claim names, so a walk
+			# of it is refused when that array reaches outside the function.
 			item = match (loop.pattern, loop.iterable) {
 				(Leaf(_), ArrayLit(_)) => Given(loop.iterable)
-				_ => Bare
+				_ => ItemOf(KavaBindings.places_in(loop.iterable))
 			}
 			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: item })
 			walked = Loop(
@@ -656,6 +670,7 @@ KavaBindings :: [].{
 		write : [
 			Given(Ast.Expression),
 			Mixed(List(Ast.Where), Str),
+			ItemOf(List(Ast.Where)),
 			Bare,
 		],
 	} -> KavaBindings.Gather
@@ -1024,6 +1039,7 @@ KavaBindings :: [].{
 				}
 				Mixed(_, _) => {}
 				Counted(_, _, _) => {}
+				ItemOf(_) => {}
 			}
 		}
 		!$values.is_empty() and $values.all(
@@ -1080,6 +1096,7 @@ KavaBindings :: [].{
 		Given(value) => KavaBindings.places_in(value)
 		Mixed(places, _) => places
 		Counted(places, _, _) => places
+		ItemOf(places) => places
 	}
 
 	## The line of a write through which a variable's own value comes back
