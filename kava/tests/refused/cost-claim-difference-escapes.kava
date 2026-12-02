@@ -1,0 +1,12 @@
+// refused: cost: the loop at line 6 walks `xs`, which the function stores by `push` at line 4, where anything may grow it, so kava can't bound its trips by the claim `xs.length - from`: grow a fresh array instead, and walk it after the loop (line 6, column 3)
+let STASH: i32[][] = [];
+function main(xs: i32[], from: i32): i32 requires 0 <= from && from <= xs.length cost linear(xs.length - from) {
+  STASH.push(xs);
+  let t: i32 = 0;
+  for (let i = from; i < xs.length; i++) t++;
+  return t;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i), 0];
+}

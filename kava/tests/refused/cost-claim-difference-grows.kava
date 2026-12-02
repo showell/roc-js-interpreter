@@ -1,0 +1,13 @@
+// refused: cost: the loop at line 4 walks `xs`, which its body grows at line 6, so kava can't bound its trips by the claim `xs.length - from`: grow a fresh array instead, and walk it after the loop (line 4, column 3)
+function main(xs: i32[], from: i32): i32 requires 0 <= from && from <= xs.length cost linear(xs.length - from) {
+  let t: i32 = 0;
+  for (let i = from; i < xs.length; i++) {
+    t++;
+    xs.push(1);
+  }
+  return t;
+}
+
+size main(n) {
+  return [Array.from({ length: n }, (_, i) => i), 0];
+}

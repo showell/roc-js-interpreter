@@ -2036,30 +2036,29 @@ KavaCostCheck :: [].{
 			return Err(Named)
 		}
 		line = KavaState.token_at(reader, point.index).line.to_str()
+		# A walk of a claimed difference itself: it needs no root named, and
+		# its family is still held to growth and escape below.
+		var $spanned = False
 		(walks, said) = match point.kind {
 			Trips => match KavaCostCheck.loop_walks(
 				judging,
 				{ keyword: point.index, owner: found.owner },
 			) {
 				Ok(walked) => {
-					ceiling = match walked.walks {
-						[only] => KavaState.one_line(
-							reader,
-							KavaCostCheck.inside_parens(reader, only.range),
-						)
-						_ => ""
-					}
 					# A loop from `b` up to `a` walks `a - b`, which a term of the claim names.
-					is_span = walked.floor != "" and KavaCostCheck.is_claimed_difference(
-						sized,
-						{ larger: ceiling, smaller: walked.floor },
-					)
-					spanned = if is_span {
-						[]
-					} else {
-						walked.walks
+					$spanned = match (walked.walks, walked.floors) {
+						([ceiling], [floor]) => KavaCostCheck.is_claimed_difference(
+							judging,
+							{
+								sized,
+								owner: found.owner,
+								larger: ceiling.range,
+								smaller: floor,
+							},
+						)
+						_ => False
 					}
-					(spanned, "the loop at line ${line}")
+					(walked.walks, "the loop at line ${line}")
 				}
 				Err(Unsized) => return Err(Named)
 				Err(Unjudged) => {
@@ -2109,24 +2108,19 @@ KavaCostCheck :: [].{
 					[]
 				}
 				# `xs.slice(b, a)` copies `a - b` items, which a term of the claim names.
-				sliced = KavaCostCheck.arguments_at(reader, point.index + 1).map(
-					|argument| KavaState.one_line(
-						reader,
-						KavaCostCheck.inside_parens(reader, argument.range),
-					),
-				)
-				is_span = match sliced {
+				$spanned = match KavaCostCheck.arguments_at(reader, point.index + 1) {
 					[smaller, larger] if method == "slice" => KavaCostCheck.is_claimed_difference(
-						sized,
-						{ larger, smaller },
+						judging,
+						{
+							sized,
+							owner: found.owner,
+							larger: larger.range,
+							smaller: smaller.range,
+						},
 					)
 					_ => False
 				}
-				if is_span {
-					([], "${named} at line ${line}")
-				} else {
-					(receiver.concat(arguments), "${named} at line ${line}")
-				}
+				(receiver.concat(arguments), "${named} at line ${line}")
 			}
 			Built(name) => (
 				KavaCostCheck.arguments_at(reader, point.index + 1),
@@ -2155,7 +2149,12 @@ KavaCostCheck :: [].{
 			}
 			_ => return Err(Named)
 		}
-		for walk in walks {
+		named_walks = if $spanned {
+			[]
+		} else {
+			walks
+		}
+		for walk in named_walks {
 			range = walk.range
 			is_array = walk.is_array
 			text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, range))
@@ -2291,7 +2290,10 @@ KavaCostCheck :: [].{
 	## refused in a claimed function; a `while` isn't judged here.
 	loop_walks : KavaCostCheck.Judging,
 	{ keyword : U64, owner : KavaCostCheck.Owner } -> Try(
-		{ walks : List({ range : KavaCostCheck.Span, is_array : Bool }), floor : Str },
+		{
+			walks : List({ range : KavaCostCheck.Span, is_array : Bool }),
+			floors : List(KavaCostCheck.Span),
+		},
 		[
 			Unsized,
 			Unjudged,
@@ -2339,7 +2341,7 @@ KavaCostCheck :: [].{
 					$depth = $depth.minus_saturated(1)
 				} else if $depth == 0 and here == Name("of") {
 					walked = { range: { first: $at + 1, past: head.past }, is_array: True }
-					return Ok({ walks: [walked], floor: "" })
+					return Ok({ walks: [walked], floors: [] })
 				}
 				$at = $at + 1
 			}
@@ -2413,8 +2415,7 @@ KavaCostCheck :: [].{
 				Unfloored(KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor))),
 			)
 		}
-		floor_text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor))
-		Ok({ walks: [{ range: ceiling, is_array: False }], floor: floor_text })
+		Ok({ walks: [{ range: ceiling, is_array: False }], floors: [floor] })
 	}
 
 	## The methods of the cost table that never change their receiver, the
@@ -5017,11 +5018,61 @@ KavaCostCheck :: [].{
 		.map(KavaCostCheck.claim_roots)
 		.join()
 
-	## Whether a claim's size has the term `larger - smaller`, spaces aside.
-	is_claimed_difference : Str, { larger : Str, smaller : Str } -> Bool
-	is_claimed_difference = |sized, { larger, smaller }| {
-		wanted = KavaCostCheck.without_spaces("${larger}-${smaller}")
-		Str.split_on(sized, "+").any(|term| KavaCostCheck.without_spaces(term) == wanted)
+	## Whether two spans are a term `a - b` of a claim's size: each the
+	## claimed function's own parameter (or its `.length`) by its binding,
+	## never a local that shares the name.
+	is_claimed_difference : KavaCostCheck.Judging,
+	{
+		sized : Str,
+		owner : KavaCostCheck.Owner,
+		larger : KavaCostCheck.Span,
+		smaller : KavaCostCheck.Span,
+	} -> Bool
+	is_claimed_difference = |judging, { sized, owner, larger, smaller }| {
+		Str.split_on(sized, "+").any(
+			|term| match Str.split_on(KavaCostCheck.without_spaces(term), "-") {
+				[larger_term, smaller_term] => {
+					is_larger = KavaCostCheck.is_own_term(
+						judging,
+						{ owner, range: larger, term: larger_term },
+					)
+					is_larger and KavaCostCheck.is_own_term(
+						judging,
+						{ owner, range: smaller, term: smaller_term },
+					)
+				}
+				_ => False
+			},
+		)
+	}
+
+	## Whether a span is written as a claim's term, `n` or `xs.length`, and
+	## its name is the claimed function's own parameter by its binding.
+	is_own_term : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		range : KavaCostCheck.Span,
+		term : Str,
+	} -> Bool
+	is_own_term = |judging, { owner, range, term }| {
+		reader = judging.reader
+		inner = KavaCostCheck.inside_parens(reader, range)
+		text = KavaCostCheck.without_spaces(KavaState.one_line(reader, inner))
+		if inner.past <= inner.first or text != term or owner.serial == 0 {
+			return False
+		}
+		here = KavaState.token_at(reader, inner.first)
+		placed = { line: here.line, column: here.column }
+		match (here.kind, KavaBindings.place_at(judging.bindings, { at: placed, name: "" })) {
+			(Name(word), Bound(variable)) => {
+				is_own = variable.scope == owner.serial
+				match owner.parameters.get(variable.index) {
+					Ok(parameter) => is_own and parameter == word
+					Err(OutOfBounds) => False
+				}
+			}
+			_ => False
+		}
 	}
 
 	## A word's bytes as text: each is ASCII (`is_word_byte`).

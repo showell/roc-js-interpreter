@@ -561,7 +561,14 @@ KavaBindings :: [].{
 			iterated = KavaBindings.expression(walk, loop.iterable)
 			(inside, _) = KavaBindings.enter_scope(iterated)
 			# Each item is fresh: the known-open nested arrays.
-			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: Bare })
+			# An item of an array written out in the loop's head is given its
+			# items, so it is as long as they are; any other item is fresh, the
+			# known-open nested arrays.
+			item = match (loop.pattern, loop.iterable) {
+				(Leaf(_), ArrayLit(_)) => Given(loop.iterable)
+				_ => Bare
+			}
+			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: item })
 			walked = Loop(
 				By(
 					Member(

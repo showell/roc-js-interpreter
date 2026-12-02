@@ -1,0 +1,13 @@
+// refused: cost: the loop at line 6 walks `to`, and `to` holds `ys` (line 5), which the claim's size `to - from` doesn't name, so nothing bounds it by n: claim `cost linear(to - from + ys.length)` (line 6, column 5)
+function main(from: i32, to: i32, ys: i32[]): i32 requires 0 <= from && from <= to cost linear(to - from) {
+  let t: i32 = 0;
+  {
+    const to = ys.length;
+    for (let i = from; i < to; i++) t++;
+  }
+  return t;
+}
+
+size main(n) {
+  return [0, 0, Array.from({ length: n }, (_, i) => i)];
+}
