@@ -1,0 +1,20 @@
+// refused: cost: `scan(big)` at line 14 passes `big` for `k`, and `big` is given a value at line 13 whose size kava can't trace, so kava can't trace it to a size the claim `xs.length` names: pass a parameter or a local by name (line 14, column 22)
+function scan(k: i32): i32 requires 0 <= k cost linear(k) {
+  let t: i32 = 0;
+  for (let i: i32 = 0; i < k; i++) t++;
+  return t;
+}
+size scan(n) {
+  return [n];
+}
+function f(xs: i32[], ys: i32[]): i32 cost linear(xs.length) {
+  let t: i32 = 0;
+  for (const x of xs) t += x;
+  const big: i32 = ys[0];
+  if (big >= 0) t += scan(big);
+  return t;
+}
+size f(n) {
+  return [[n], [n]];
+}
+console.log(f([1], [2]));

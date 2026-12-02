@@ -1,0 +1,18 @@
+kava cost: traced_open.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS copied (traced_open.kava, line 6): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS chosen (traced_open.kava, line 17): linear(xs.length + ys.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 512, 1024, 2048, 4096: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS halved (traced_open.kava, line 28): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 513, 1025, 2049, 4097: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS counted (traced_open.kava, line 39): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2048, 4096, 8192, 16384: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS span (traced_open.kava, line 51): linear(to - from) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 5 of 5 claims hold
+[exit 0]

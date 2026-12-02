@@ -1,0 +1,61 @@
+// The near misses of the sizes kava traces through a local's value and a
+// counter, and of a claim's size: a copy walks its source, a choice either
+// branch, half a length is at most the length, a counter stepped in one
+// loop counts to that loop's size, a `requires` that bounds a difference
+// makes it a size, and a binary search's `while` halves its gap.
+function copied(xs) cost linear(xs.length) {
+  const zs = [...xs];
+  let s = 0;
+  for (const z of zs) s += z;
+  return s;
+}
+
+size copied(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function chosen(xs, ys) cost linear(xs.length + ys.length) {
+  const zs = xs.length > ys.length ? xs : ys;
+  let s = 0;
+  for (const z of zs) s += z;
+  return s;
+}
+
+size chosen(n) {
+  return [Array.from({ length: n / 2 }, (_, i) => i), Array.from({ length: n / 2 }, (_, i) => i)];
+}
+
+function halved(xs) cost linear(xs.length) {
+  const half = Math.floor(xs.length / 2);
+  let s = 0;
+  for (let i = 0; i < half; i++) s += xs[i];
+  return s;
+}
+
+size halved(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function counted(xs) cost linear(xs.length) {
+  let n = 0;
+  for (let i = 0; i < xs.length; i++) n++;
+  let s = 0;
+  for (let j = 0; j < n; j++) s += xs[j];
+  return s;
+}
+
+size counted(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function span(from: i32, to: i32): i32 requires 0 <= from && from <= to cost linear(to - from) {
+  let t: i32 = 0;
+  for (let i: i32 = from; i < to; i++) t++;
+  return t;
+}
+
+size span(n) {
+  return [0, n];
+}
+
+console.log(copied([1, 2]), chosen([1], [2, 3]), halved([4, 5, 6]), counted([7, 8]), span(1, 4));

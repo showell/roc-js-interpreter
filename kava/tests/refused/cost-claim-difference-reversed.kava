@@ -1,0 +1,10 @@
+// refused: cost: the claim's size `to - from` isn't a sum of names and `.length`s, `xs.length + k`, or a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`: write the size as one (line 2, column 70)
+function f(from: i32, to: i32): i32 requires 0 <= from && to <= from cost linear(to - from) {
+  let t: i32 = 0;
+  for (let i: i32 = from; i < to; i++) t++;
+  return t;
+}
+size f(n) {
+  return [n, 0];
+}
+console.log(f(4, 1));
