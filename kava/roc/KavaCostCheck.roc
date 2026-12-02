@@ -106,9 +106,11 @@ KavaCostCheck :: [].{
 		name : Str,
 		lengthed : Bool,
 		line : U64,
-		# Whether it is a parameter of the claimed function, and whether
-		# the body writes it.
+		# Whether it is a parameter of the claimed function, whether it is
+		# one of a function nested in it (a callback's item, which no claim
+		# can name), and whether the body writes it.
 		is_parameter : Bool,
+		is_inner_parameter : Bool,
 		is_written : Bool,
 	}
 
@@ -1706,7 +1708,7 @@ KavaCostCheck :: [].{
 		reader = judging.reader
 		repeats = KavaCostCheck.repeats_in(judging, judged.span)
 		reaches = judging.reaches
-		owner = KavaCostCheck.owner_of(judging, judged)
+		owner = KavaCostCheck.owner_named(judging, { span: judged.span, name: judged.costed.name })
 		KavaCostCheck.claim_held(judging, { costed: judged.costed, owner })?
 		KavaCostCheck.length_held(judging, { span: judged.span, own: judged.costed.name })?
 		found_points = KavaCostCheck.points(judging, judged.span)
@@ -1795,6 +1797,19 @@ KavaCostCheck :: [].{
 							called = "${loops} and calls `${name}` at line ${line}"
 							unclaimed = "which has no cost claim and isn't constant (${why})"
 							return faulted("${called}, ${unclaimed}: give `${name}` a cost claim")
+						}
+						Ok(Inferred(_, _)) if !is_self => {
+							match KavaCostCheck.callee_items(
+								judging,
+								{ name, costed: judged.costed },
+							) {
+								Ok({}) => {}
+								Err(Walks(why)) => {
+									line = KavaState.token_at(reader, point.index).line.to_str()
+									unclaimed = "`${name}` at line ${line} has no cost claim"
+									return faulted("${unclaimed}, ${why}")
+								}
+							}
 						}
 						_ if is_self => {
 							return faulted(
@@ -2002,17 +2017,17 @@ KavaCostCheck :: [].{
 		}
 	}
 
-	## The claimed function in the bindings: the function whose tree place
-	## is the last one before its body, of its name. One the tree doesn't
-	## hold has no scope (`serial` 0), so nothing is its local and no
-	## parameter of it bounds a size.
-	owner_of : KavaCostCheck.Judging,
+	## A function in the bindings, the one named `name` whose body is
+	## `span`: the function whose tree place is the last one before its body,
+	## of its name. One the tree doesn't hold has no scope (`serial` 0), so
+	## nothing is its local and no parameter of it bounds a size. A claimed
+	## function is found so, and so is an unclaimed one a claim reaches.
+	owner_named : KavaCostCheck.Judging,
 	{
 		span : KavaCostCheck.Span,
-		degree : KavaCostCheck.Degree,
-		costed : KavaState.Costed,
+		name : Str,
 	} -> KavaCostCheck.Owner
-	owner_of = |judging, judged| {
+	owner_named = |judging, judged| {
 		opened = KavaState.token_at(judging.reader, judged.span.first)
 		is_earlier = |one, other| {
 			is_same_line = one.line == other.line
@@ -2025,9 +2040,9 @@ KavaCostCheck :: [].{
 			at: { line: 0, column: 0 },
 			span: judged.span,
 		}
-		for scope in judging.flow.scopes.get(judged.costed.name) ?? [] {
+		for scope in judging.flow.scopes.get(judged.name) ?? [] {
 			is_later = is_earlier($found.at, scope.at)
-			if scope.name == judged.costed.name and is_before(scope.at) and is_later {
+			if scope.name == judged.name and is_before(scope.at) and is_later {
 				$found = {
 					serial: scope.serial,
 					parameters: scope.parameters,
@@ -2156,11 +2171,47 @@ KavaCostCheck :: [].{
 			Spread => {
 				# What a `...` walks: a rest's source (`ys` in `const [a,
 				# ...rest] = ys`), or the spread's own operand.
+				spread = "the spread `...` at line ${line}"
 				operand = match KavaCostCheck.rest_source(reader, point.index) {
-					Ok(source) => source
+					Ok({ span, each: True }) => {
+						# A rest in a loop's head copies each item: as long as
+						# an item, which no claim names when the array reaches
+						# outside the function.
+						text = KavaState.one_line(reader, span)
+						copies = "the rest `...` at line ${line} copies each item of `${text}`"
+						unnamed = "and no claim names an item's size"
+						traced = "so kava can't trace it to a size the claim `${sized}` names"
+						fix = "walk the items' own elements by index"
+						refused = Ok("${copies}, ${unnamed}, ${traced}: ${fix}")
+						roots = match KavaCostCheck.size_roots(reader, span) {
+							Ok(traced_roots) => traced_roots
+							Err(Unresolved) => return refused
+						}
+						for root in roots {
+							here = KavaState.token_at(reader, root.at)
+							place = KavaBindings.place_at(
+								judging.bindings,
+								{ at: { line: here.line, column: here.column }, name: root.name },
+							)
+							match KavaCostCheck.reached_arrays(
+								judging.bindings,
+								{
+									place,
+									name: root.name,
+									owner: found.owner,
+									element: True,
+								},
+							) {
+								Ok([]) => {}
+								_ => return refused
+							}
+						}
+						return Err(Named)
+					}
+					Ok({ span, each: False }) => span
 					Err(NotRest) => KavaCostCheck.value_from(reader, point.index + 1)
 				}
-				([{ range: operand, is_array: True }], "the spread `...` at line ${line}")
+				([{ range: operand, is_array: True }], spread)
 			}
 			Calls(callee) => {
 				return KavaCostCheck.callee_unnamed(
@@ -2228,7 +2279,9 @@ KavaCostCheck :: [].{
 					unbounded = "${said} walks ${walked}${through}, ${unnamed}"
 					claim_fix = "claim `cost ${word}(${sized} + ${term})`"
 					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
-					fix = if is_root {
+					fix = if held.is_inner_parameter {
+						KavaCostCheck.inner_parameter_fix(held.name)
+					} else if is_root {
 						KavaCostCheck.unparameterized_fix(held.name)
 					} else {
 						"${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
@@ -2263,6 +2316,127 @@ KavaCostCheck :: [].{
 			}
 		}
 		Err(Named)
+	}
+
+	## Nothing, or the item walk an unclaimed callee makes, or any unclaimed
+	## function it reaches: a loop or a walk there whose size is an item of
+	## an array from outside that function (its parameter's rows,
+	## `for (const row of g) for (const c of row)`), which no claim names,
+	## so the caller's claim can't bound it however the callee is priced.
+	callee_items : KavaCostCheck.Judging,
+	{
+		name : Str,
+		costed : KavaState.Costed,
+	} -> Try({}, [Walks(Str)])
+	callee_items = |judging, { name, costed }| {
+		claimed = match KavaCostCheck.class_size(costed.claim.class) {
+			Ok(size) => "the claim `${size}`"
+			Err(Unsized) => "the claim"
+		}
+		reached = KavaCostCheck.reached_by(judging.reaches, name).to_list()
+		for callee in [name].concat(reached) {
+			is_unclaimed = match KavaCostCheck.summary_of(judging, callee) {
+				Ok(Inferred(_, _)) => True
+				_ => False
+			}
+			declared = if is_unclaimed {
+				judging.reader.functions.keep_if(|one| one.name == callee)
+			} else {
+				[]
+			}
+			for function in declared {
+				span = { first: function.first, past: function.past }
+				match KavaCostCheck.items_walked(judging, { span, name: callee }) {
+					Ok({}) => {}
+					Err(Walks(why)) => {
+						return Err(Walks("${why}, so ${claimed} can't bound it"))
+					}
+				}
+			}
+		}
+		Ok({})
+	}
+
+	## Nothing, or the first walk in the function `name` whose body is
+	## `span` of an item of an array from outside it (`callee_items`).
+	items_walked : KavaCostCheck.Judging,
+	{
+		span : KavaCostCheck.Span,
+		name : Str,
+	} -> Try({}, [Walks(Str)])
+	items_walked = |judging, { span, name }| {
+		reader = judging.reader
+		owner = KavaCostCheck.owner_named(judging, { span, name })
+		for point in KavaCostCheck.points(judging, span) {
+			line = KavaState.token_at(reader, point.index).line.to_str()
+			for walk in KavaCostCheck.point_walks(judging, { point, owner }) {
+				roots = KavaCostCheck.size_roots(reader, walk.range) ?? []
+				for root in roots {
+					here = KavaState.token_at(reader, root.at)
+					at = { line: here.line, column: here.column }
+					place = KavaBindings.place_at(judging.bindings, { at, name: root.name })
+					asked = {
+						place,
+						name: root.name,
+						owner,
+						element: walk.each,
+					}
+					match KavaCostCheck.reached_arrays(judging.bindings, asked) {
+						Err(Itemed(why)) => {
+							return Err(Walks("and in `${name}` at line ${line} ${why}"))
+						}
+						Ok(found) if walk.each and !found.is_empty() => {
+							copies = "a rest at line ${line} of `${name}` copies each item"
+							return Err(Walks("${copies}, and no claim names an item's size"))
+						}
+						_ => {}
+					}
+				}
+			}
+		}
+		Ok({})
+	}
+
+	## What a point walks, for `callee_items`: a loop's walked sizes, a
+	## walking builtin's receiver and walked arguments, a spread's operand or
+	## a rest's source, `each` when a rest in a loop's head copies each item
+	## of it.
+	point_walks : KavaCostCheck.Judging,
+	{
+		point : KavaCostCheck.Point,
+		owner : KavaCostCheck.Owner,
+	} -> List({ range : KavaCostCheck.Span, each : Bool })
+	point_walks = |judging, { point, owner }| {
+		reader = judging.reader
+		whole = |walks| walks.map(|walk| { range: walk.range, each: False })
+		match point.kind {
+			Trips => match KavaCostCheck.loop_walks(judging, { keyword: point.index, owner }) {
+				Ok(walked) => whole(walked.walks)
+				Err(_) => []
+			}
+			Walked(method) => {
+				receiver = if KavaCostCheck.is_constant_size(reader, point.index) {
+					[]
+				} else {
+					[{ range: KavaCostCheck.receiver_range(reader, point.index), each: False }]
+				}
+				arguments = if KavaCostCheck.walks_arguments(method) {
+					whole(KavaCostCheck.arguments_at(reader, point.index + 1))
+				} else {
+					[]
+				}
+				receiver.concat(arguments)
+			}
+			Built(_) => whole(KavaCostCheck.arguments_at(reader, point.index + 1))
+			Spread => match KavaCostCheck.rest_source(reader, point.index) {
+				Ok({ span, each }) => [{ range: span, each }]
+				Err(NotRest) => {
+					operand = KavaCostCheck.value_from(reader, point.index + 1)
+					[{ range: operand, each: False }]
+				}
+			}
+			_ => []
+		}
 	}
 
 	## A call's arguments, the call's `(` at `opened`, each a walked array
@@ -2693,8 +2867,10 @@ KavaCostCheck :: [].{
 	}
 
 	## The source a rest `...` at `at` copies, when it stands in a
-	## destructuring pattern followed by `=` or `of`: the value after it.
-	rest_source : KavaState.State, U64 -> Try(KavaCostCheck.Span, [NotRest])
+	## destructuring pattern followed by `=` or `of`: the value after it,
+	## and whether it copies each item of it (`each`, a loop's head, `for
+	## (const [...rest] of grid)`) rather than the value itself.
+	rest_source : KavaState.State, U64 -> Try({ span : KavaCostCheck.Span, each : Bool }, [NotRest])
 	rest_source = |reader, at| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		if kind(at) != Punct("...") {
@@ -2707,7 +2883,10 @@ KavaCostCheck :: [].{
 				Ok(open) if kind(open) == Punct("[") or kind(open) == Punct("{") => {
 					closed = KavaState.past_closing(reader, open)
 					if kind(closed) == Punct("=") or kind(closed) == Name("of") {
-						return Ok(KavaCostCheck.value_from(reader, closed + 1))
+						return Ok({
+							span: KavaCostCheck.value_from(reader, closed + 1),
+							each: kind(closed) == Name("of"),
+						})
 					}
 					$outer = open
 				}
@@ -4341,10 +4520,16 @@ KavaCostCheck :: [].{
 			)
 			reached = match KavaCostCheck.reached_arrays(
 				judging.bindings,
-				{ place, name: root.name, owner: found.owner },
+				{
+					place,
+					name: root.name,
+					owner: found.owner,
+					element: False,
+				},
 			) {
 				Ok(arrays) => arrays
 				Err(Untracked(why)) => return Err(Unresolved(", and ${why}"))
+				Err(Itemed(why)) => return Err(Unresolved(", and ${why}"))
 			}
 			for held in reached {
 				lengthed = found.lengthed or root.lengthed or held.lengthed
@@ -4505,12 +4690,24 @@ KavaCostCheck :: [].{
 		claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
 		parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
 		required = KavaCostCheck.required_fix(term, { sized: found.sized, parameters })
-		fix = if KavaCostCheck.summed_roots(found.sized).contains(held.name) {
+		fix = if held.is_inner_parameter {
+			KavaCostCheck.inner_parameter_fix(held.name)
+		} else if KavaCostCheck.summed_roots(found.sized).contains(held.name) {
 			KavaCostCheck.unparameterized_fix(held.name)
 		} else {
 			"${claim_fix}${required}"
 		}
 		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
+	}
+
+	## The words for a size a nested function's parameter holds (a
+	## callback's item, `grid.forEach((row) => ...)`'s `row`): a claim names
+	## only the claimed function's parameters, so no term of one can bound
+	## it, and none is suggested.
+	inner_parameter_fix : Str -> Str
+	inner_parameter_fix = |name| {
+		nested = "`${name}` is a parameter of a function nested in this one"
+		"${nested}, which no claim term can name, as no claim names an item's size"
 	}
 
 	## The fix for a size the claim names by a name that is no parameter of
@@ -4653,8 +4850,10 @@ KavaCostCheck :: [].{
 		place : KavaBindings.NamePlace,
 		name : Str,
 		owner : KavaCostCheck.Owner,
-	} -> Try(List(KavaCostCheck.SizeSource), [Untracked(Str)])
-	reached_arrays = |bindings, { place, name, owner }| {
+		# Whether the size asked for is an item's or an element's of it.
+		element : Bool,
+	} -> Try(List(KavaCostCheck.SizeSource), [Untracked(Str), Itemed(Str)])
+	reached_arrays = |bindings, { place, name, owner, element }| {
 		parameters = owner.parameters.len()
 		is_parameter = |variable| variable.scope == owner.serial and variable.index < parameters
 		is_local = |variable| {
@@ -4671,20 +4870,24 @@ KavaCostCheck :: [].{
 				lengthed: False,
 				line: 0,
 				mixed: "",
+				element,
 			},
 		]
 		var $seen = Set.empty()
 		var $outside = []
 		var $untraced = []
+		# The words of each item that reaches outside, so a refusal through
+		# one says it is an item's (`Itemed`).
+		var $item_whys = Set.empty()
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
 			key = match next.place {
 				Bound(variable) => {
 					placed = "${variable.scope.to_str()}.${variable.index.to_str()}"
-					"${placed}.${next.mixed}"
+					"${placed}.${next.mixed}.${Str.inspect(next.element)}"
 				}
-				Free(word) => "free ${word}.${next.mixed}"
+				Free(word) => "free ${word}.${next.mixed}.${Str.inspect(next.element)}"
 			}
 			if !$seen.contains(key) {
 				$seen = $seen.insert(key)
@@ -4730,6 +4933,7 @@ KavaCostCheck :: [].{
 												lengthed: next.lengthed or source.lengthed,
 												line,
 												mixed: carried,
+												element: next.element,
 											})
 										}
 									}
@@ -4756,6 +4960,7 @@ KavaCostCheck :: [].{
 														lengthed: next.lengthed,
 														line,
 														mixed: said,
+														element: True,
 													})
 												}
 												Free(_) => {}
@@ -4778,6 +4983,7 @@ KavaCostCheck :: [].{
 											lengthed: next.lengthed,
 											line,
 											mixed: said,
+											element: next.element,
 										})
 									}
 									counted = { name: facts.name, line: write.line, count }
@@ -4791,6 +4997,7 @@ KavaCostCheck :: [].{
 											lengthed: next.lengthed or source.lengthed,
 											line,
 											mixed: carried,
+											element: next.element,
 										})
 									}
 								}
@@ -4802,6 +5009,7 @@ KavaCostCheck :: [].{
 									item = "`${facts.name}` is an item of the array"
 									unnamed = "and no claim names an item's size"
 									said = "${item} ${looped} walks, ${unnamed}"
+									$item_whys = $item_whys.insert(said)
 									for at in places {
 										$waiting = $waiting.append({
 											place: KavaBindings.place_at(
@@ -4812,6 +5020,8 @@ KavaCostCheck :: [].{
 											lengthed: next.lengthed,
 											line,
 											mixed: said,
+											# Its array is asked for its items' size.
+											element: True,
 										})
 									}
 								}
@@ -4828,6 +5038,32 @@ KavaCostCheck :: [].{
 											lengthed: next.lengthed,
 											line,
 											mixed: said,
+											element: next.element,
+										})
+									}
+								}
+							}
+						}
+						# An item or an element of a local (`h[0]`, `for (const r
+						# of h)`) is as large as what was stored into it: a value
+						# a method that may store gave it (any but the cost
+						# table's keeping methods, `h.push(row)`, `m.set(0, row)`)
+						# or an index write (`h[0] = row`), each read by its own
+						# size.
+						if next.element {
+							for store in facts.stores {
+								if !KavaCostCheck.keeping_methods.contains(store.method) {
+									for at in store.places {
+										$waiting = $waiting.append({
+											place: KavaBindings.place_at(
+												bindings,
+												{ at, name: "" },
+											),
+											name: "",
+											lengthed: next.lengthed,
+											line: store.line,
+											mixed: carried,
+											element: False,
 										})
 									}
 								}
@@ -4835,6 +5071,9 @@ KavaCostCheck :: [].{
 						}
 					}
 					Bound(variable) => {
+						if $item_whys.contains(next.mixed) {
+							return Err(Itemed(next.mixed))
+						}
 						if next.mixed != "" {
 							return Err(Untracked(next.mixed))
 						}
@@ -4849,10 +5088,14 @@ KavaCostCheck :: [].{
 							lengthed: next.lengthed,
 							line: next.line,
 							is_parameter: is_parameter(variable),
+							is_inner_parameter: is_local(variable) and facts.origin == Parameter,
 							is_written: !facts.writes.is_empty(),
 						})
 					}
 					Free(word) => {
+						if $item_whys.contains(next.mixed) {
+							return Err(Itemed(next.mixed))
+						}
 						if next.mixed != "" {
 							return Err(Untracked(next.mixed))
 						}
@@ -4864,6 +5107,7 @@ KavaCostCheck :: [].{
 							lengthed: next.lengthed,
 							line: next.line,
 							is_parameter: False,
+							is_inner_parameter: False,
 							is_written: False,
 						})
 					}

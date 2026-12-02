@@ -52,12 +52,24 @@ KavaBindings :: [].{
 	## past which no loop is round it.
 	Around : [Loop(KavaBindings.Count), Body(U64)]
 
-	## A variable's name, whether it is a function's parameter, and its
-	## writes.
+	## A variable's name, whether it is a function's parameter, its writes,
+	## and the values stored into it (`stores`).
 	VariableFacts : {
 		name : Str,
 		origin : [Parameter, Local],
 		writes : List(KavaBindings.VariableWrite),
+		stores : List(KavaBindings.Store),
+	}
+
+	## A value stored into a variable's array, Map or Set without writing
+	## the variable: an argument of a method called on it (`h.push(row)`,
+	## `m.set(0, row)`, by `method`) or the value an index write gives
+	## (`h[0] = row`, `method` empty), with the places of the names it reads.
+	## The cost check reads which methods store (KavaCostCheck.reached_arrays).
+	Store : {
+		places : List(Ast.Where),
+		method : Str,
+		line : U64,
 	}
 
 	## A function, by its tree's place (the `function` keyword's, or the
@@ -126,6 +138,7 @@ KavaBindings :: [].{
 		name: "",
 		origin: Local,
 		writes: [],
+		stores: [],
 	}
 
 	## Whether scope `inner` is `outer` or inside it.
@@ -232,7 +245,12 @@ KavaBindings :: [].{
 		placed = KavaBindings.place_name(walk, { name, slot, at })
 		match KavaBindings.variable_of(walk, slot) {
 			Ok(variable) => {
-				before = placed.bindings.facts.get(variable) ?? { name, origin: Local, writes: [] }
+				before = placed.bindings.facts.get(variable) ?? {
+					name,
+					origin: Local,
+					writes: [],
+					stores: [],
+				}
 				writes = match write {
 					Given(value) => before.writes.append({ assigned: Given(value), line: at.line })
 					Mixed(places, why) => before.writes.append({
@@ -254,6 +272,43 @@ KavaBindings :: [].{
 			}
 			Err(Unplaced) => placed
 		}
+	}
+
+	## The walk with a store into the variable a name at `at` stands for
+	## (KavaBindings.Store); a name the walk can't place stores nothing.
+	record_store : KavaBindings.Gather,
+	{
+		slot : Ast.Slot,
+		store : KavaBindings.Store,
+	} -> KavaBindings.Gather
+	record_store = |walk, { slot, store }| match KavaBindings.variable_of(walk, slot) {
+		Ok(variable) => {
+			before = KavaBindings.facts_of(walk.bindings, variable)
+			stored = { ..before, stores: before.stores.append(store) }
+			facts = walk.bindings.facts.insert(variable, stored)
+			{ ..walk, bindings: { ..walk.bindings, facts } }
+		}
+		Err(Unplaced) => walk
+	}
+
+	## The places a call's arguments read, each but a function written out
+	## there (a callback, which stores nothing by being passed).
+	argument_places : List(Ast.Element) -> List(Ast.Where)
+	argument_places = |arguments| {
+		var $places = []
+		for argument in arguments {
+			inner = match argument {
+				Single(one) => one
+				Spread(one, _) => one
+			}
+			match inner {
+				Function(_) => {}
+				_ => {
+					$places = $places.concat(KavaBindings.places_in(inner))
+				}
+			}
+		}
+		$places
 	}
 
 	## Whether a write's why is a counter's step: `++`, `--`, `+=` or `-=`.
@@ -392,7 +447,12 @@ KavaBindings :: [].{
 		for parameter in definition.parameters {
 			$facts = $facts.insert(
 				{ scope: serial, index: $index },
-				{ name: parameter, origin: Parameter, writes: [] },
+				{
+					name: parameter,
+					origin: Parameter,
+					writes: [],
+					stores: [],
+				},
 			)
 			$index = $index + 1
 		}
@@ -708,17 +768,31 @@ KavaBindings :: [].{
 		Logical(_, left_side, right_side) => KavaBindings.expressions(walk, [left_side, right_side])
 		Conditional(test, yes, no) => KavaBindings.expressions(walk, [test, yes, no])
 		Assign(assigned, operator, value, at) => {
+			stored = match assigned {
+				ToIndex(Name(_, slot, _), _) => KavaBindings.record_store(
+					walk,
+					{
+						slot,
+						store: {
+							places: KavaBindings.places_in(value),
+							method: "",
+							line: at.line,
+						},
+					},
+				)
+				_ => walk
+			}
 			match operator {
 				Set => KavaBindings.target(
-					KavaBindings.expression(walk, value),
+					KavaBindings.expression(stored, value),
 					{ target: assigned, write: Given(value) },
 				)
 				Logically(_) => KavaBindings.target(
-					KavaBindings.expression(walk, value),
+					KavaBindings.expression(stored, value),
 					{ target: assigned, write: Given(value) },
 				)
 				Combine(combined) => {
-					(read, places) = KavaBindings.read_places(walk, value)
+					(read, places) = KavaBindings.read_places(stored, value)
 					spelled = KavaBindings.operator_text(combined)
 					why = "is written by `${spelled}=` at line ${at.line.to_str()}"
 					KavaBindings.target(read, { target: assigned, write: Mixed(places, why) })
@@ -735,10 +809,27 @@ KavaBindings :: [].{
 		}
 		Member(object, _, _) => KavaBindings.expression(walk, object)
 		Index(object, key, _) => KavaBindings.expressions(walk, [object, key])
-		Call(callee, arguments, _) => KavaBindings.elements(
-			KavaBindings.expression(walk, callee),
-			arguments,
-		)
+		Call(callee, arguments, _) => {
+			called = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
+			match callee {
+				Member(
+					Name(_, slot, at),
+					method,
+					_,
+				) => KavaBindings.record_store(
+					called,
+					{
+						slot,
+						store: {
+							places: KavaBindings.argument_places(arguments),
+							method,
+							line: at.line,
+						},
+					},
+				)
+				_ => called
+			}
+		}
 		OptionalMember(object, _, _) => KavaBindings.expression(walk, object)
 		OptionalIndex(object, key, _) => KavaBindings.expressions(walk, [object, key])
 		OptionalCall(callee, arguments, _) => KavaBindings.elements(
