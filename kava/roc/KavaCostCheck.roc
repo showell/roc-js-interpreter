@@ -4798,8 +4798,10 @@ KavaCostCheck :: [].{
 									# An item's size is its own, a row's length or
 									# a number's value, never its array's: refused
 									# when the array reaches outside the function.
-									walks = "its loop at line ${write.line.to_str()} walks"
-									said = "`${facts.name}` is an item of the array ${walks}, and no claim names an item's size"
+									looped = "its loop at line ${write.line.to_str()}"
+									item = "`${facts.name}` is an item of the array"
+									unnamed = "and no claim names an item's size"
+									said = "${item} ${looped} walks, ${unnamed}"
 									for at in places {
 										$waiting = $waiting.append({
 											place: KavaBindings.place_at(
