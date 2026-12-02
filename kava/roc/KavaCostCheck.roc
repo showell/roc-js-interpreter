@@ -274,8 +274,10 @@ KavaCostCheck :: [].{
 	## allow-list:** a parameter there is a plain name (with its type) and
 	## nothing else, and a rest `...r` stands only at the top of `const [a,
 	## ...r] = name` or `for (const [a, ...r] of name)`, where the check
-	## prices its copy. Every other shape is refused, so no cost hides where
-	## the check doesn't look (a pattern's copy, a default's walk).
+	## prices its copy, and a default value in a pattern, anywhere (a `const`,
+	## a `let`, a loop's head, a `catch`, nested), is a literal. Every other
+	## shape is refused, so no cost hides where the check doesn't look (a
+	## pattern's copy, a default's walk, run on every trip of a loop).
 	shapes_held : KavaCostCheck.Judging -> Try({}, Lexer.Fault)
 	shapes_held = |judging| {
 		reader = judging.reader
@@ -362,6 +364,13 @@ KavaCostCheck :: [].{
 			RestParameter => {
 				taken = "${named} at line ${line} takes a rest parameter `...`"
 				"${taken}, but ${read} ${plain}: take an array by name"
+			}
+			PatternDefault => {
+				default = "the default value at line ${line} is no literal"
+				runs = "it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it"
+				only = "in ${read}, a pattern's default is a literal or nothing"
+				fix = "read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a`"
+				"${default}, and ${runs}: ${only}: ${fix}"
 			}
 			Rest(_) => {
 				rest = "the rest `...` at line ${line}"

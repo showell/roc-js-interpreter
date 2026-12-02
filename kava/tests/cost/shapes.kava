@@ -3,7 +3,9 @@
 // nested function taking a row by name, a helper copying its parameter by
 // a top-level rest, an object pattern without a rest, and the ports of a
 // pattern parameter (destructured in the body) and of default values
-// (passed at every call).
+// (passed at every call). Adversarial pass 14's: a literal default in a
+// loop's head, and the port of any other default (read, then tested in the
+// body).
 function rest_of(grid) cost linear(grid.length) {
   const [...r] = grid;
   return r.length + grid.length;
@@ -96,7 +98,30 @@ size given(n) {
   return [Array.from({ length: n }, () => 1), n];
 }
 
+function literal_default(grid) cost linear(grid.length) {
+  let t = 0;
+  for (const [a = 0] of grid) t += a;
+  return t;
+}
+
+size literal_default(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+
+function tested_default(grid) cost linear(grid.length) {
+  const fallback = grid.length;
+  let t = 0;
+  for (const [a] of grid) t += a === undefined ? fallback : a;
+  return t;
+}
+
+size tested_default(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+
 console.log(
+  literal_default([[], [2]]),
+  tested_default([[], [2]]),
   rest_of([[1, 2], [3]]),
   rows_by_name([[1, 2], [3]]),
   copies([[1, 2], [3]]),

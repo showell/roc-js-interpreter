@@ -1,0 +1,23 @@
+// refused: cost: the default value at line 16 is no literal, and it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a pattern's default is a literal or nothing: read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a` (line 16, column 15)
+// Adversarial pass 14: a head's default calls a claimed linear function on
+// grid, once a trip.
+function total(g) cost linear(g.length) {
+  let t = 0;
+  for (let i = 0; i < g.length; i++) t += 1;
+  return t;
+}
+
+size total(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+
+function heads(grid) cost linear(grid.length) {
+  let t = 0;
+  for (const [a = total(grid)] of grid) t += a;
+  return t;
+}
+
+size heads(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+console.log(heads([[], []]));
