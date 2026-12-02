@@ -364,7 +364,8 @@ KavaCostCheck :: [].{
 				"${taken}, but ${read} ${plain}: take an array by name"
 			}
 			Rest(_) => {
-				unpriced = "the rest `...` at line ${line} stands where the cost check prices no copy"
+				rest = "the rest `...` at line ${line}"
+				unpriced = "${rest} stands where the cost check prices no copy"
 				only = "in ${read}, a rest stands only at the top of ${allowed}"
 				"${unpriced}: ${only}: take the rest there, or read the items by index"
 			}
