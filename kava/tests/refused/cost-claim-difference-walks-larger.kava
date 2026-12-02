@@ -1,0 +1,10 @@
+// refused: cost: the loop at line 4 walks `to`, which the claim's size `to - from` doesn't name, so nothing bounds it by n: claim `cost linear(to - from + to)` (line 4, column 3)
+function f(from: i32, to: i32): i32 requires 0 <= from && from <= to cost linear(to - from) {
+  let t: i32 = 0;
+  for (let i: i32 = 0; i < to; i++) t++;
+  return t;
+}
+size f(n) {
+  return [n, n];
+}
+console.log(f(1, 4));
