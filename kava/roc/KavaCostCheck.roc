@@ -1862,7 +1862,10 @@ KavaCostCheck :: [].{
 		# `requires` proves it at least 0 and at most `a`: `0 <= b` and `b <= a`.
 		is_difference = |term| match Str.split_on(KavaCostCheck.without_spaces(term), "-") {
 			[larger, smaller] => {
-				is_nonnegative = ["0<=${smaller}", "${smaller}>=0"].any(|form| conjuncts.contains(form))
+				is_nonnegative = [
+					"0<=${smaller}",
+					"${smaller}>=0",
+				].any(|form| conjuncts.contains(form))
 				is_at_most = ["${smaller}<=${larger}", "${larger}>=${smaller}"].any(
 					|form| conjuncts.contains(form),
 				)
@@ -1874,8 +1877,10 @@ KavaCostCheck :: [].{
 		for term in Str.split_on(sized, "+") {
 			if !is_term(term) and !is_difference(term) {
 				sum = "a sum of names and `.length`s, `xs.length + k`"
-				difference = "a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`"
-				return at_claim("the claim's size `${sized}` isn't ${sum}, or ${difference}: write the size as one")
+				proved = "the function's `requires` proves `0 <= b` and `b <= a`"
+				difference = "a difference `a - b` only when ${proved}"
+				claimed = "the claim's size `${sized}`"
+				return at_claim("${claimed} isn't ${sum}, or ${difference}: write the size as one")
 			}
 		}
 		roots = KavaCostCheck.claim_roots(sized)
@@ -1886,8 +1891,10 @@ KavaCostCheck :: [].{
 			is_root = owner.serial != 0 and roots.contains(parameter)
 			if is_root and !facts.writes.is_empty() {
 				line = (facts.writes.first() ?? { assigned: Mixed([], ""), line: 0 }).line
-				written = "the claim's size `${sized}` names `${parameter}`, which the body writes at line ${line.to_str()}"
-				return at_claim("${written}, so the size the claim reads at entry isn't the one it walks: leave `${parameter}` as it is given")
+				named = "the claim's size `${sized}` names `${parameter}`"
+				written = "${named}, which the body writes at line ${line.to_str()}"
+				entry = "so the size the claim reads at entry isn't the one it walks"
+				return at_claim("${written}, ${entry}: leave `${parameter}` as it is given")
 			}
 			$index = $index + 1
 		}
@@ -2420,10 +2427,7 @@ KavaCostCheck :: [].{
 	}
 
 	## A write of a variable, and the keys of the names its value reads.
-	FlowWrite : {
-		assigned : KavaBindings.Assigned,
-		reads : List(Str),
-	}
+	FlowWrite : { assigned : KavaBindings.Assigned, reads : List(Str) }
 
 	## The flow of a program, its tables made in one pass over the bindings.
 	flow_of : KavaState.State, KavaBindings.Bindings -> KavaCostCheck.ProgramFlow
@@ -4598,9 +4602,19 @@ KavaCostCheck :: [].{
 									Err(Opaque) => {
 										# A value kava can't size: any variable it reads
 										# that reaches an outside array refuses it.
-										said = "`${facts.name}` is given a value at line ${write.line.to_str()} whose size kava can't trace"
+										at_line = "at line ${write.line.to_str()}"
+										given = "`${facts.name}` is given a value ${at_line}"
+										# A local written from its own value says so first.
+										said = if self_why == "" {
+											"${given} whose size kava can't trace"
+										} else {
+											self_why
+										}
 										for at in KavaBindings.places_in(value) {
-											match KavaBindings.place_at(bindings, { at, name: "" }) {
+											match KavaBindings.place_at(
+												bindings,
+												{ at, name: "" },
+											) {
 												Bound(reached) => {
 													$waiting = $waiting.append({
 														place: Bound(reached),
@@ -4622,37 +4636,28 @@ KavaCostCheck :: [].{
 									}
 									for at in places {
 										$waiting = $waiting.append({
-											place: KavaBindings.place_at(bindings, { at, name: "" }),
+											place: KavaBindings.place_at(
+												bindings,
+												{ at, name: "" },
+											),
 											name: "",
 											lengthed: next.lengthed,
 											line,
 											mixed: said,
 										})
 									}
-									match count {
-										Unsized(unsized) => {
-											return Err(Untracked("`${facts.name}` ${unsized} (line ${write.line.to_str()})"))
-										}
-										By(size) => match KavaBindings.size_sources(size) {
-											Ok(found) => {
-												for source in found {
-													$waiting = $waiting.append({
-														place: KavaBindings.place_at(
-															bindings,
-															{ at: source.at, name: source.name },
-														),
-														name: source.name,
-														lengthed: next.lengthed or source.lengthed,
-														line,
-														mixed: carried,
-													})
-												}
-											}
-											Err(Opaque) => {
-												counted = "`${facts.name}` counts the trips of a loop at line ${write.line.to_str()} whose size kava can't trace"
-												return Err(Untracked(counted))
-											}
-										}
+									counted = { name: facts.name, line: write.line, count }
+									for source in KavaCostCheck.counted_sources(counted)? {
+										$waiting = $waiting.append({
+											place: KavaBindings.place_at(
+												bindings,
+												{ at: source.at, name: source.name },
+											),
+											name: source.name,
+											lengthed: next.lengthed or source.lengthed,
+											line,
+											mixed: carried,
+										})
 									}
 								}
 								Mixed(places, why) => {
@@ -4713,6 +4718,37 @@ KavaCostCheck :: [].{
 		match $untraced.first() {
 			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
 			_ => Ok($outside)
+		}
+	}
+
+	## The names a counter's loop sizes it by (KavaBindings.Count): its
+	## loop's size, read by KavaBindings.size_sources, or why kava can't
+	## size it.
+	counted_sources : {
+		name : Str,
+		line : U64,
+		count : KavaBindings.Count,
+	} -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Untracked(Str)],
+	)
+	counted_sources = |{ name, line, count }| {
+		at_line = "line ${line.to_str()}"
+		match count {
+			Unsized(unsized) => Err(Untracked("`${name}` ${unsized} (${at_line})"))
+			By(size) => match KavaBindings.size_sources(size) {
+				Ok(found) => Ok(found)
+				Err(Opaque) => {
+					trips = "counts the trips of a loop at ${at_line}"
+					Err(Untracked("`${name}` ${trips} whose size kava can't trace"))
+				}
+			}
 		}
 	}
 

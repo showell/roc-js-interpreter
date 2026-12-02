@@ -79,7 +79,7 @@ KavaBindings :: [].{
 		bindings : KavaBindings.Bindings,
 		scopes : List(U64),
 		serial : U64,
-		around : List(KavaBindings.Around),
+		surroundings : List(KavaBindings.Around),
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
@@ -95,7 +95,7 @@ KavaBindings :: [].{
 			},
 			scopes: [0],
 			serial: 0,
-			around: [],
+			surroundings: [],
 		}
 		KavaBindings.block(start, tree).bindings
 	}
@@ -144,7 +144,15 @@ KavaBindings :: [].{
 		why = "KavaBindings.enter_scope: the walk starts in the program's scope"
 		outer = walk.scopes.last() ?? crash why
 		bindings = { ..walk.bindings, parents: walk.bindings.parents.insert(serial, outer) }
-		({ bindings, scopes: walk.scopes.append(serial), serial, around: walk.around }, serial)
+		(
+			{
+				bindings,
+				scopes: walk.scopes.append(serial),
+				serial,
+				surroundings: walk.surroundings,
+			},
+			serial,
+		)
 	}
 
 	left : KavaBindings.Gather, List(U64) -> KavaBindings.Gather
@@ -252,10 +260,10 @@ KavaBindings :: [].{
 	count_of = |walk, variable| {
 		var $loops = []
 		var $body = 0
-		var $at = walk.around.len()
+		var $at = walk.surroundings.len()
 		while $at > 0 and $body == 0 {
 			$at = $at - 1
-			match walk.around.get($at) ?? Body(0) {
+			match walk.surroundings.get($at) ?? Body(0) {
 				Loop(count) => {
 					$loops = $loops.append(count)
 				}
@@ -285,21 +293,49 @@ KavaBindings :: [].{
 	for_count = |test| {
 		unread = Unsized("is stepped in a `for` whose bound kava can't read")
 		match test {
-			Tested(Binary(Less, Name(_, _, _), bound, _)) => By(bound)
-			Tested(Binary(LessOrEqual, Name(_, _, _), bound, _)) => By(bound)
-			Tested(Binary(Greater, bound, Name(_, _, _), _)) => By(bound)
-			Tested(Binary(GreaterOrEqual, bound, Name(_, _, _), _)) => By(bound)
+			Tested(
+				Binary(
+					Less,
+					Name(_, _, _),
+					bound,
+					_,
+				),
+			) => By(bound)
+			Tested(
+				Binary(
+					LessOrEqual,
+					Name(_, _, _),
+					bound,
+					_,
+				),
+			) => By(bound)
+			Tested(
+				Binary(
+					Greater,
+					bound,
+					Name(_, _, _),
+					_,
+				),
+			) => By(bound)
+			Tested(
+				Binary(
+					GreaterOrEqual,
+					bound,
+					Name(_, _, _),
+					_,
+				),
+			) => By(bound)
 			_ => unread
 		}
 	}
 
 	## The walk with a loop round what it walks next.
-	looped : KavaBindings.Gather, KavaBindings.Around -> KavaBindings.Gather
-	looped = |walk, loop| { ..walk, around: walk.around.append(loop) }
+	surround : KavaBindings.Gather, KavaBindings.Around -> KavaBindings.Gather
+	surround = |walk, loop| { ..walk, surroundings: walk.surroundings.append(loop) }
 
 	## The walk with its loops as they were.
-	unlooped : KavaBindings.Gather, List(KavaBindings.Around) -> KavaBindings.Gather
-	unlooped = |walk, around| { ..walk, around }
+	restore_surroundings : KavaBindings.Gather, List(KavaBindings.Around) -> KavaBindings.Gather
+	restore_surroundings = |walk, surroundings| { ..walk, surroundings }
 
 	## The walk over an expression, and the places of the names it reads.
 	read_places : KavaBindings.Gather, Ast.Expression -> (KavaBindings.Gather, List(Ast.Where))
@@ -339,7 +375,7 @@ KavaBindings :: [].{
 	function = |walk, definition| {
 		outer = walk.scopes
 		(entered, serial) = KavaBindings.enter_scope(walk)
-		inside = KavaBindings.looped(entered, Body(serial))
+		inside = KavaBindings.surround(entered, Body(serial))
 		var $facts = inside.bindings.facts
 		var $index = 0
 		for parameter in definition.parameters {
@@ -375,7 +411,7 @@ KavaBindings :: [].{
 			}
 		}
 		body = KavaBindings.statements(bound, definition.statements)
-		KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
+		KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
 	}
 
 	walk_default : KavaBindings.Gather, Ast.Default -> KavaBindings.Gather
@@ -494,8 +530,8 @@ KavaBindings :: [].{
 		While(loop) => {
 			tested = KavaBindings.expression(walk, loop.test)
 			unread = Loop(Unsized("is stepped in a `while`, whose trips kava can't read"))
-			body = KavaBindings.statement(KavaBindings.looped(tested, unread), loop.body)
-			KavaBindings.unlooped(body, walk.around)
+			body = KavaBindings.statement(KavaBindings.surround(tested, unread), loop.body)
+			KavaBindings.restore_surroundings(body, walk.surroundings)
 		}
 		For(loop) => {
 			outer = walk.scopes
@@ -508,14 +544,17 @@ KavaBindings :: [].{
 			count = KavaBindings.for_count(loop.test)
 			# The loop's own counter, stepped in its update, counts to its
 			# bound alone: its init starts it again each time the loop runs.
-			own = KavaBindings.looped(KavaBindings.looped(tested, Body(serial)), Loop(count))
+			own = KavaBindings.surround(KavaBindings.surround(tested, Body(serial)), Loop(count))
 			updated = match loop.update {
 				Updated(tree) => KavaBindings.expression(own, tree)
 				NoUpdate => own
 			}
-			counting = KavaBindings.looped(KavaBindings.unlooped(updated, walk.around), Loop(count))
+			counting = KavaBindings.surround(
+				KavaBindings.restore_surroundings(updated, walk.surroundings),
+				Loop(count),
+			)
 			body = KavaBindings.statement(counting, loop.body)
-			KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
+			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
 		}
 		ForOf(loop) => {
 			outer = walk.scopes
@@ -523,9 +562,17 @@ KavaBindings :: [].{
 			(inside, _) = KavaBindings.enter_scope(iterated)
 			# Each item is fresh: the known-open nested arrays.
 			bound = KavaBindings.pattern(inside, { pattern: loop.pattern, write: Bare })
-			walked = Loop(By(Member(loop.iterable, "length", { line: 0, column: 0 })))
-			body = KavaBindings.statement(KavaBindings.looped(bound, walked), loop.body)
-			KavaBindings.unlooped(KavaBindings.left(body, outer), walk.around)
+			walked = Loop(
+				By(
+					Member(
+						loop.iterable,
+						"length",
+						{ line: 0, column: 0 },
+					),
+				),
+			)
+			body = KavaBindings.statement(KavaBindings.surround(bound, walked), loop.body)
+			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
 		}
 		BlockStatement(tree_block) => KavaBindings.block(walk, tree_block)
 		Return(tree) => KavaBindings.expression(walk, tree)
@@ -815,7 +862,8 @@ KavaBindings :: [].{
 	## The names a local's value sizes it by, for the cost check's trace: a
 	## name (`ys`), a length (of any of these, `[...ys].length`), a copy no
 	## longer than its source (`ys.slice(...)`, `ys.map(...)`,
-	## `ys.filter(...)`, `[...ys]`, `Array.from(ys)`), a concatenation
+	## `ys.filter(...)`, `[...ys]`, `Array.from(ys)`), an array written out (its
+	## items count, its spreads' lengths), a concatenation
 	## (`xs.concat(ys)`, `[].concat(ys)`), a plain assignment's value, a sum or
 	## difference, each branch of a choice (`c ? ys : xs` is as long as either
 	## is), a part of one by a number (`e / 2`, `e * 2`, `Math.floor(e)`), a
@@ -833,7 +881,10 @@ KavaBindings :: [].{
 		[Opaque],
 	)
 	size_sources = |tree| {
-		both = |one, other| Ok(KavaBindings.size_sources(one)?.concat(KavaBindings.size_sources(other)?))
+		both = |
+			one,
+			other,
+		| Ok(KavaBindings.size_sources(one)?.concat(KavaBindings.size_sources(other)?))
 		is_part = |number| match number {
 			Number(value) => value >= 1
 			_ => False
@@ -856,10 +907,34 @@ KavaBindings :: [].{
 			) if ["slice", "map", "filter"].contains(method) => {
 				Ok([{ at, name, lengthed: False }])
 			}
-			ArrayLit([Spread(inner, _)]) => KavaBindings.size_sources(inner)
-			ArrayLit([]) => Ok([])
-			Call(Member(Name("Array", _, _), "from", _), [Single(inner)], _) => KavaBindings.size_sources(inner)
-			Call(Member(receiver, "concat", _), arguments, _) => {
+			ArrayLit(items) => {
+				# As long as its items, each one but a spread's, whose
+				# length it adds.
+				var $found = []
+				for item in items {
+					match item {
+						Single(_) => {}
+						Spread(inner, _) => {
+							$found = $found.concat(KavaBindings.size_sources(inner)?)
+						}
+					}
+				}
+				Ok($found)
+			}
+			Call(
+				Member(
+					Name("Array", _, _),
+					"from",
+					_,
+				),
+				[Single(inner)],
+				_,
+			) => KavaBindings.size_sources(inner)
+			Call(
+				Member(receiver, "concat", _),
+				arguments,
+				_,
+			) => {
 				var $found = KavaBindings.size_sources(receiver)?
 				for argument in arguments {
 					inner = match argument {
@@ -870,7 +945,15 @@ KavaBindings :: [].{
 				}
 				Ok($found)
 			}
-			Call(Member(Name("Math", _, _), method, _), arguments, _) if ["floor", "ceil", "round", "trunc", "min", "max"].contains(method) => {
+			Call(
+				Member(
+					Name("Math", _, _),
+					method,
+					_,
+				),
+				arguments,
+				_,
+			) if ["floor", "ceil", "round", "trunc", "min", "max"].contains(method) => {
 				var $found = []
 				for argument in arguments {
 					match argument {
@@ -886,7 +969,12 @@ KavaBindings :: [].{
 			Assign(_, Logically(_), value, _) => KavaBindings.size_sources(value)
 			Binary(Add, left_side, right_side, _) => both(left_side, right_side)
 			Binary(Subtract, left_side, right_side, _) => both(left_side, right_side)
-			Binary(Divide, left_side, right_side, _) if is_part(right_side) => KavaBindings.size_sources(left_side)
+			Binary(
+				Divide,
+				left_side,
+				right_side,
+				_,
+			) if is_part(right_side) => KavaBindings.size_sources(left_side)
 			Binary(Multiply, left_side, Number(_), _) => KavaBindings.size_sources(left_side)
 			Binary(Multiply, Number(_), right_side, _) => KavaBindings.size_sources(right_side)
 			Conditional(_, yes, no) => both(yes, no)
@@ -973,7 +1061,7 @@ KavaBindings :: [].{
 			},
 			scopes: [0],
 			serial: 0,
-			around: [],
+			surroundings: [],
 		}
 		KavaBindings.expression(start, tree).bindings.at.keys()
 	}

@@ -1,4 +1,4 @@
-// refused: cost: the loop at line 6 walks `xs`, which its body writes in a destructuring at line 10, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 6, column 3)
+// refused: cost: the claim's size `xs.length` names `xs`, which the body writes at line 10, so the size the claim reads at entry isn't the one it walks: leave `xs` as it is given (line 2, column 16)
 function f(xs) cost linear(xs.length) {
   const n0 = xs.length;
   const big = [];
