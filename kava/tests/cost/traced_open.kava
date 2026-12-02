@@ -2,7 +2,8 @@
 // counter, and of a claim's size: a copy walks its source, a choice either
 // branch, half a length is at most the length, a counter stepped in one
 // loop counts to that loop's size, a `requires` that bounds a difference
-// makes it a size, and a binary search's `while` halves its gap.
+// makes it a size, walked by a loop or a slice from its smaller name to its
+// larger, and a binary search's `while` halves its gap.
 function copied(xs) cost linear(xs.length) {
   const zs = [...xs];
   let s = 0;
@@ -58,4 +59,13 @@ size span(n) {
   return [0, n];
 }
 
-console.log(copied([1, 2]), chosen([1], [2, 3]), halved([4, 5, 6]), counted([7, 8]), span(1, 4));
+function sliced(xs: i32[], from: i32, to: i32): i32 requires 0 <= from && from <= to cost linear(to - from) {
+  const ys: i32[] = xs.slice(from, to);
+  return toI32(ys.length);
+}
+
+size sliced(n) {
+  return [Array.from({ length: n }, (_, i) => i), 0, n];
+}
+
+console.log(copied([1, 2]), chosen([1], [2, 3]), halved([4, 5, 6]), counted([7, 8]), span(1, 4), sliced([1, 2, 3], 1, 2));
