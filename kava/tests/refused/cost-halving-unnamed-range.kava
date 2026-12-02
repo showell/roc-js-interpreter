@@ -1,0 +1,14 @@
+// refused: cost: the loop at line 5 walks `ys.length`, which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost logarithmic(xs.length + ys.length)` (line 5, column 3)
+function main(xs: i64[], ys: i64[]): i64 cost logarithmic(xs.length) {
+  let lo: i64 = 0;
+  let hi: i64 = ys.length;
+  while (lo < hi) {
+    const mid = divTrunc(lo + hi, 2);
+    if (mid < 0) hi = mid - 1; else lo = mid + 1;
+  }
+  return lo;
+}
+
+size main(n) {
+  return [[1], Array.from({ length: n }, (_, i) => i)];
+}

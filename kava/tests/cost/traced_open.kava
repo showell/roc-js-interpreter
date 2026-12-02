@@ -5,7 +5,8 @@
 // makes it a size, walked by a loop or a slice from its smaller name to its
 // larger, and an array written out is as long as its items' sizes (an element read of
 // one that reaches a parameter is refused, and an item of one walked in a
-// loop's head is as long as its items), and a binary search's `while` halves its gap.
+// loop's head is as long as its items), and a binary search's gap runs from
+// `lo`'s first value to `hi`'s, a length the claim names, and a binary search's `while` halves its gap.
 function copied(xs) cost linear(xs.length) {
   const zs = [...xs];
   let s = 0;
@@ -93,4 +94,18 @@ size listed(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
-console.log(listed([1, 2]), boxed([1, 2]), copied([1, 2]), chosen([1], [2, 3]), halved([4, 5, 6]), counted([7, 8]), span(1, 4), sliced([1, 2, 3], 1, 2));
+function searched(xs: i64[]): i64 cost logarithmic(xs.length) {
+  let lo: i64 = 0;
+  let hi: i64 = xs.length;
+  while (lo < hi) {
+    const mid = divTrunc(lo + hi + 1, 2);
+    if (mid > 0) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+size searched(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(searched([1, 2]), listed([1, 2]), boxed([1, 2]), copied([1, 2]), chosen([1], [2, 3]), halved([4, 5, 6]), counted([7, 8]), span(1, 4), sliced([1, 2, 3], 1, 2));

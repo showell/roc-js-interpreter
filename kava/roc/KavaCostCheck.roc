@@ -1236,13 +1236,27 @@ KavaCostCheck :: [].{
 	## written, wherever the name is.
 	is_integer_let : KavaCostCheck.Judging, U64 -> Bool
 	is_integer_let = |judging, named| {
+		kind = |at| KavaState.token_at(judging.reader, at).kind
+		declared = match KavaCostCheck.declaration_of(judging, named) {
+			Ok(found) => found
+			Err(Undeclared) => return False
+		}
+		is_let = declared > 0 and kind(declared - 1) == Name("let")
+		is_typed = kind(declared + 1) == Punct(":")
+		is_integer = kind(declared + 2) == Name("i32") or kind(declared + 2) == Name("i64")
+		is_let and is_typed and is_integer
+	}
+
+	## The token that declares the variable a name at a token stands for:
+	## the first place its binding is written, wherever the name is.
+	declaration_of : KavaCostCheck.Judging, U64 -> Try(U64, [Undeclared])
+	declaration_of = |judging, named| {
 		reader = judging.reader
-		kind = |at| KavaState.token_at(reader, at).kind
 		here = KavaState.token_at(reader, named)
 		start = { line: here.line, column: here.column }
 		variable = match KavaBindings.place_at(judging.bindings, { at: start, name: "" }) {
 			Bound(bound) => bound
-			Free(_) => return False
+			Free(_) => return Err(Undeclared)
 		}
 		is_earlier = |one, other| {
 			is_same_line = one.line == other.line
@@ -1255,14 +1269,26 @@ KavaCostCheck :: [].{
 			}
 		}
 		position = |token| token.line * 1_000_000 + token.column
-		declared = KavaCostCheck.first_at(
-			reader.tokens,
-			{ key: position, target: position($first) },
-		)
-		is_let = declared > 0 and kind(declared - 1) == Name("let")
-		is_typed = kind(declared + 1) == Punct(":")
-		is_integer = kind(declared + 2) == Name("i32") or kind(declared + 2) == Name("i64")
-		is_let and is_typed and is_integer
+		Ok(KavaCostCheck.first_at(reader.tokens, { key: position, target: position($first) }))
+	}
+
+	## A typed `let name: T = value;`'s value, by its name's token there.
+	typed_value : KavaState.State, U64 -> Try(KavaCostCheck.Span, [Untyped])
+	typed_value = |reader, declared| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		if kind(declared + 1) != Punct(":") or kind(declared + 3) != Punct("=") {
+			return Err(Untyped)
+		}
+		first = declared + 4
+		var $at = first
+		while $at < reader.tokens.len() and kind($at) != Punct(";") {
+			$at = if kind($at) == Punct("(") or kind($at) == Punct("[") {
+				KavaState.past_closing(reader, $at)
+			} else {
+				$at + 1
+			}
+		}
+		Ok({ first, past: $at })
 	}
 
 	## Whether a loop runs a counted number of times, whatever n is: `for
@@ -2210,8 +2236,10 @@ KavaCostCheck :: [].{
 				}
 			}
 		}
-		# A loop whose walk traces to the claim may still grow it as it runs.
-		if point.kind == Trips {
+		# A loop whose walk traces to the claim may still grow it as it runs;
+		# a binary search's gap is two integers, which no growth widens.
+		is_for = KavaState.token_at(reader, point.index).kind == Name("for")
+		if point.kind == Trips and is_for {
 			growth = KavaCostCheck.unchanged_in_body(
 				judging,
 				{
@@ -2314,11 +2342,29 @@ KavaCostCheck :: [].{
 					is_its and KavaCostCheck.has_halving_trips(judging, body)
 				},
 			)
-			return if is_halving {
-				Err(Unsized)
-			} else {
-				Err(Unjudged)
+			if !is_halving {
+				return Err(Unjudged)
 			}
+			# Its gap runs from `lo`'s first value up to `hi`'s, read as a
+			# counting loop's floor and ceiling are.
+			initial = |named| {
+				match KavaCostCheck.declaration_of(judging, named) {
+					Ok(declared) => KavaCostCheck.typed_value(reader, declared)
+					Err(Undeclared) => Err(Untyped)
+				}
+			}
+			(floor, ceiling) = match (initial(keyword + 2), initial(keyword + 4)) {
+				(Ok(low), Ok(high)) => (low, high)
+				_ => return Err(Unjudged)
+			}
+			if !KavaCostCheck.is_floored(judging, { owner, range: floor }) {
+				return Err(
+					Unfloored(
+						KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor)),
+					),
+				)
+			}
+			return Ok({ walks: [{ range: ceiling, is_array: False }], floors: [floor] })
 		}
 		if kind(keyword) != Name("for") {
 			return Err(Unsized)
@@ -4220,6 +4266,22 @@ KavaCostCheck :: [].{
 		inner = KavaCostCheck.inside_parens(reader, range)
 		if inner.past <= inner.first {
 			return Err(Unresolved)
+		}
+		# An integer conversion keeps its value, or traps: `toI32(xs.length)`
+		# is the size `xs.length` is.
+		is_conversion = match KavaState.token_at(reader, inner.first).kind {
+			Name(word) => word == "toI32" or word == "toI64"
+			_ => False
+		}
+		is_called = KavaState.token_at(reader, inner.first + 1).kind == Punct("(")
+		if is_conversion and is_called and KavaState.past_closing(
+			reader,
+			inner.first + 1,
+		) == inner.past {
+			return KavaCostCheck.size_roots(
+				reader,
+				{ first: inner.first + 2, past: inner.past - 1 },
+			)
 		}
 		match KavaCostCheck.value_source(reader, inner) {
 			Ok(source) => return Ok([source])
