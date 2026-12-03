@@ -1,0 +1,69 @@
+// The squares challenge in typed KavaScript: how many axis-aligned squares
+// a map of trees holds, every square's four corners a tree (`#`), its side
+// at least 1. Only the corners matter; tilted squares don't count
+// (README.md). squares.roc beside it is the same count in Roc.
+//
+// The maps are MAPS, the ten examples as written; x86/squares/same_answers.shale
+// writes a copy of the stripped program with that line changed to its own
+// maps. It prints one line a map, its count.
+
+const MAPS: string[] = ["#...#\n.....\n.....\n.....\n#...#", ".#..#\n.....\n.....\n.#..#\n.....", ".....\n.....\n.##..\n.##..\n.....", "#.###\n.##.#\n##.##\n.#.#.\n.##.#", "#..#\n.##.\n.##.\n#..#", "#...#\n.....\n..#.#\n.....\n#.#.#", "#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#", ".##..\n.##.#\n.....\n#.##.\n..##.", "#.#.#\n.....\n#.#.#\n.....\n#.#.#", "#####\n#####\n#####\n#####\n#####"];
+
+// The squares in a map of `width` columns, its cells row by row, each
+// whether it is a tree. Each square is counted once, from its top side: for
+// each tree at row r, column c1, and each tree to its right in the row, at
+// c2 = c1 + side, the square is there when row r + side holds trees at c1
+// and c2 too.
+//
+// The work is about rows × width², which is cells.length × width. kava's
+// claim has one size and a degree in it, so the claim is quadratic in
+// cells.length + width (README.md, "The cost claim").
+function squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
+  let count: i64 = 0;
+  for (let i: i64 = 0; i < cells.length; i++) {
+    if (cells[i]) {
+      const row: i64 = divTrunc(i, width);
+      const left: i64 = i % width;
+      for (let side: i64 = 1; side < width; side++) {
+        const right: i64 = left + side;
+        if (right >= width) break;
+        if (cells[row * width + right]) {
+          // The bottom corners, `side` rows down; the map holds that row when
+          // its right corner is a cell.
+          const bottomLeft: i64 = (row + side) * width + left;
+          const bottomRight: i64 = bottomLeft + side;
+          if (bottomRight < cells.length && cells[bottomLeft] && cells[bottomRight]) count++;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+// A map of 7 rows of n / 8 columns, every cell a tree, the densest map:
+// cells.length + width is n.
+size squares(n) {
+  const width = n / 8;
+  const cells = [];
+  for (let i = 0; i < 7 * width; i++) cells.push(true);
+  return [cells, width];
+}
+
+// A map's cells, row by row, each whether it is a tree.
+function cellsOf(text: string): boolean[] {
+  const cells: boolean[] = [];
+  for (let i: i64 = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === "#") cells.push(true);
+    else if (c === ".") cells.push(false);
+  }
+  return cells;
+}
+
+// A map's width: the length of its first row.
+function widthOf(text: string): i64 {
+  const end: i64 = text.indexOf("\n");
+  return end < 0 ? text.length : end;
+}
+
+for (const map of MAPS) console.log(squares(cellsOf(map), widthOf(map)));
