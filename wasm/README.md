@@ -384,7 +384,8 @@ wasm.html), and a scene core adopts it as is.
   `f64`, and an array a NaN-boxed `i64` whose low 32 bits are its record's
   address. The record's first word (8 bytes) is the length, and the word at
   16 is the items' address; each item is a double, `Float64Array`-readable
-  in place (Arrays.roc has the layout).
+  in place (Arrays.roc has the layout). A `boolean[]` crosses as bytes,
+  one an item, 0 or 1, `Uint8Array`-readable in place.
 - **The page brings data in through an array the module makes.** It calls
   an export that answers a `number[]` of n zeros (`input(n)`), writes the
   doubles into its items, and passes the boxed value back to the export
