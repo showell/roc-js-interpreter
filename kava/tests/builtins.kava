@@ -3,7 +3,7 @@
 // each built-in called as its signature says (KavaCoercions.signature).
 function f(xs: number[], n: i64, s: string, r: number[]): void {
   console.log(xs.slice(0, n).join("-"), xs.indexOf(2, 0), xs.includes(3, n));
-  console.log(s.slice(1, n), s.padStart(5, "*"), parseInt("12", 10), isNaN(1.5));
+  console.log(s.slice(1, n), s.padStart(5, "*"));
   console.log(r?.[0], xs.slice().sort((a, b) => a - b).join(","));
   r[0] = 7;
   xs.forEach(() => console.log("row " + xs.join(",")));

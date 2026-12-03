@@ -1,0 +1,8 @@
+// The global conversions typed code may call, each as its signature in
+// KavaCoercions.signature says. Held apart from builtins.kava and
+// coercions.kava, since js-x86 doesn't compile `Number` and `parseInt` yet
+// (x86/kava.shale's UNCOMPILED).
+function f(a: number, s: string): void {
+  console.log(String(a), Number(s), parseInt("12", 10), isNaN(1.5));
+}
+f(1, "abc");
