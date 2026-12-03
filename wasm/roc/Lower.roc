@@ -3701,6 +3701,54 @@ remainder_instructions = |frame, remainder| {
 	])
 }
 
+## JavaScript's `%` of two `Integer`s, each read by its code: both are whole
+## and within 2^53 already, so `remainder_instructions`' tests come to the
+## divisor's alone. A divisor that isn't 0 is i64's `rem_s` (never a trap:
+## -1 can't meet -2^63 here), its zero after a negative dividend -0, as the
+## double's path makes it; a 0 divisor goes to the runtime's `remainder`, NaN.
+integer_remainder_instructions :
+	List(Wasm.Instruction), List(Wasm.Instruction), U64 -> List(Wasm.Instruction)
+integer_remainder_instructions = |dividend, divisor, remainder| List.join([
+	divisor,
+	[I64Eqz, If(Value(F64))],
+	dividend,
+	[F64ConvertI64S],
+	divisor,
+	[F64ConvertI64S, Call(remainder), Else],
+	dividend,
+	divisor,
+	[I64RemS, F64ConvertI64S],
+	dividend,
+	[F64ConvertI64S, F64Copysign, End],
+])
+
+## The product of two `Integer`s within 2^53, each read by its code, as an
+## `Integer` that is exact wherever it is within 2^53, never wrapped:
+## `i64.mul` when both are at most 2^26 in size (x + 2^26 below 2^27
+## unsigned, one test for the two by their `or`), so the product is at most
+## 2^52; else the doubles' product, exact within 2^53 and past it at least
+## 2^53 in size, made an `Integer` by the saturating truncation, still past
+## 2^53, so the range trap after it (`range_guarded`) fires as the double's
+## would. kava's checked mode traps the same products.
+checked_product_instructions : List(Wasm.Instruction), List(Wasm.Instruction) -> List(Wasm.Instruction)
+checked_product_instructions = |left, right| List.join([
+	left,
+	[I64Const(product_half_limit), I64Add],
+	right,
+	[I64Const(product_half_limit), I64Add, I64Or, I64Const(2 * product_half_limit), I64LtU, If(Value(I64))],
+	left,
+	right,
+	[I64Mul, Else],
+	left,
+	[F64ConvertI64S],
+	right,
+	[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
+])
+
+## 2^26: two `Integer`s no larger make a product of at most 2^52.
+product_half_limit : I64
+product_half_limit = 67108864
+
 ## An operator as the program writes it, for a refusal.
 operator_said : Ast.BinaryOperator -> Str
 operator_said = |operator| match operator {
@@ -3756,8 +3804,8 @@ integer_bitwise = |operator| match operator {
 ## `instruction_lowered`), which keeps JavaScript's -0;
 ## a double's product of two integers is exact up to 2^53, and past it the
 ## range trap fires as it must. Any other pair is numbers.
-binary_lowered : Low, Ast.BinaryOperator -> Try(Low, Str)
-binary_lowered = |given, operator| {
+binary_lowered : Low, { operator : Ast.BinaryOperator, checked : Bool } -> Try(Low, Str)
+binary_lowered = |given, { operator, checked }| {
 	# Read before `operands` takes the run, so the run is its alone
 	# (QUADRATIC.md, entry 15).
 	frame = given.frame
@@ -3765,6 +3813,25 @@ binary_lowered = |given, operator| {
 	routines = given.routines
 	size = given.stack_entries.len()
 	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+	if both and checked {
+		ready = spill(given)
+		code = checked_product_instructions(
+			read_instructions(ready, size - 2),
+			read_instructions(ready, size - 1),
+		)
+		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
+		return Ok(push(rest, { kind: Integer, instructions: code }))
+	}
+	if both and operator == Remainder {
+		ready = spill(given)
+		code = integer_remainder_instructions(
+			read_instructions(ready, size - 2),
+			read_instructions(ready, size - 1),
+			printing_routine(routines, Printing.remainder_routine),
+		)
+		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
+		return Ok(push(rest, { kind: Number, instructions: code }))
+	}
 	if both and exact_in_integers(operator) {
 		taken = operands(given, 2)
 		(kind, code) = match operator {
@@ -4065,7 +4132,13 @@ instruction_lowered = |context, { at, instruction, low }| {
 			product = operator == Multiply and integer_product(context, { at, place })
 			keeps_sign = (operator == Multiply and !product) or operator == Remainder
 			integers = (is_whole_answer(context, place) and !keeps_sign) or compared
-			if integers {
+			# A `%` of two `Integer`s takes them as they are, its answer a
+			# double with its sign (`integer_remainder_instructions`).
+			whole_remainder = operator == Remainder
+				and low.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+			if whole_remainder {
+				{}
+			} else if integers {
 				$low = integer_at(integer_at($low, size - 2), size - 1)
 			} else {
 				$low = number_at(number_at($low, size - 2), size - 1)
@@ -4094,10 +4167,16 @@ instruction_lowered = |context, { at, instruction, low }| {
 				and count == 2
 				and item_at(low.stack_entries, size - 2).kind == Integer
 				and is_safe_divisor(low)
+			# A division of two `Integer`s takes them as they are
+			# (`integer_division_instructions`).
+			whole = divided
+				and count == 2
+				and item_at(low.stack_entries, size - 2).kind == Integer
+				and item_at(low.stack_entries, size - 1).kind == Integer
 			var $j = 0
 			while $j < count {
 				depth = size - count + $j
-				if kept and $j == 0 {
+				if whole or (kept and $j == 0) {
 					{}
 				} else if wanted.get($j) == Ok(Integer) {
 					$low = integer_at($low, depth)
@@ -4338,23 +4417,26 @@ expect {
 ## `Integer`. Its product must be exact in `i64`: kava proves it an `i32`'s,
 ## so both operands are `i32`s (an `i64` never narrows unasked) and the
 ## product is below 2^62 in size, never wrapping, its range trapped after
-## (`range_guarded`); or it is an `i64`'s with no range trap, kava having
-## proved it within 2^53. And its -0 must go unseen: the next instruction is
-## a `+` or a `-` whose answer kava proves whole, which takes both operands
-## as `Integer`s, so a double's -0 would be its 0 there too (`integer_at`).
-## Any other `*` keeps its double, and JavaScript's -0 with it.
+## (`range_guarded`); or it is an `i64`'s, both operands within 2^53, which
+## `checked_product_instructions` multiplies without wrapping where kava
+## found its range trap. And its -0 must go unseen: the instruction that
+## takes it is a `+` or a `-` whose answer kava proves whole, which takes
+## both operands as `Integer`s, so a double's -0 would be its 0 there too
+## (`integer_at`). That is the next instruction, or the one after a single
+## local or literal pushed over the product (`row * width + right`), which
+## the `+` takes with it. Any other `*` keeps its double, and JavaScript's
+## -0 with it.
 integer_product : Context, { at : U64, place : Ast.Where } -> Bool
 integer_product = |context, { at, place }| {
 	exact = match context.operations.get({ node: Binary, at: place }) {
-		Ok(Whole32) => True
-		Ok(Whole64) =>
-			match trap_of(context, Binary(Multiply, place)) {
-				Ok(found) => found.overflow == ""
-				Err(_) => True
-			}
+		Ok(Whole32) | Ok(Whole64) => True
 		_ => False
 	}
-	taken = match context.code.ops.get(at + 1) {
+	taker = match context.code.ops.get(at + 1) {
+		Ok(LoadLocal(_)) | Ok(PushNumber(_)) => context.code.ops.get(at + 2)
+		other => other
+	}
+	taken = match taker {
 		Ok(Binary(Add, next)) | Ok(Binary(Subtract, next)) => is_whole_answer(context, next)
 		_ => False
 	}
@@ -4561,7 +4643,15 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		top = number_at(low, low.stack_entries.len() - 1)
 		unary_lowered(top, { said: "~", instructions: code })
 	}
-	Binary(operator, _) => binary_lowered(low, operator)
+	Binary(operator, place) => {
+		# An `i64` product whose range kava traps may be past 2^63, where
+		# `i64.mul` wraps (`checked_product_instructions`).
+		checked = match trap_of(context, Binary(Multiply, place)) {
+			Ok(found) => operator == Multiply and found.scalar == Whole64 and found.overflow != ""
+			Err(_) => False
+		}
+		binary_lowered(low, { operator, checked })
+	}
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {
 			Err("a function used as a value (only function declarations are compiled)")
@@ -4705,6 +4795,57 @@ is_safe_divisor = |low| match (low.stack_entries.last(), low.out.last()) {
 	_ => False
 }
 
+## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as a
+## double: the zero divisor trapped first, as the doubles' path traps it;
+## then i64's `div_s` (never a trap: -1 can't meet -2^63 here), less one for
+## `divFloor` where a remainder is left and the signs differ. Within 2^53 the
+## doubles' `Math.trunc(a / b)` is this quotient exactly: a quotient short
+## of a whole n by 1/b or more can't round to n, since n · b < 2^53. Its sign
+## is the operands' (`copysign` from a xor b), so 0 over a negative and a
+## quotient that truncates to 0 from below are -0, as the doubles make them.
+## Then the quotient's range trapped by the trap's type (`-2^31 / -1` past
+## `i32`'s), with the doubles' message.
+integer_division_instructions : Context,
+{
+	low : Low,
+	dividend : List(Wasm.Instruction),
+	divisor : List(Wasm.Instruction),
+	floored : Bool,
+	trap : LoweringBasics.Trap,
+} -> List(Wasm.Instruction)
+integer_division_instructions = |context, { low, dividend, divisor, floored, trap }| {
+	value = low.frame
+	(lowest, highest) = whole_range(trap.scalar)
+	quotient = List.join([dividend, divisor, [I64DivS]])
+	floor_step = if floored {
+		List.join([
+			dividend,
+			divisor,
+			[I64RemS, I64Const(0), I64Ne],
+			dividend,
+			divisor,
+			[I64Xor, I64Const(0), I64LtS, I32And, I64ExtendI32U, I64Sub],
+		])
+	} else {
+		[]
+	}
+	List.join([
+		divisor,
+		[I64Eqz, If(Empty)],
+		trap_call_instructions(context, { low, message: trap.zero }),
+		[End],
+		quotient,
+		floor_step,
+		[F64ConvertI64S],
+		dividend,
+		divisor,
+		[I64Xor, F64ConvertI64S, F64Copysign, LocalSet(value)],
+		[LocalGet(value), F64Const(lowest), F64Lt, LocalGet(value), F64Const(highest), F64Gt, I32Or, If(Empty)],
+		trap_call_instructions(context, { low, message: trap.overflow }),
+		[End, LocalGet(value)],
+	])
+}
+
 ## A call of one of kava's conversions on numbers, each a double here as
 ## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
 ## the value, tested whole and in the type's range where kava found a trap
@@ -4734,6 +4875,27 @@ conversion_called = |context, { low, name, count, at }| {
 	}
 	frame = low.frame
 	routines = low.routines
+	size = low.stack_entries.len()
+	if divides and size >= 3 and item_at(low.stack_entries, size - 2).kind == Integer and item_at(low.stack_entries, size - 1).kind == Integer {
+		trap = match traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided) {
+			Ok(found) => found
+			Err(_) => return Err("`${name}` with no trap found")
+		}
+		ready = spill(low)
+		code = integer_division_instructions(
+			context,
+			{
+				low: ready,
+				dividend: read_instructions(ready, size - 2),
+				divisor: read_instructions(ready, size - 1),
+				floored: name == "divFloor",
+				trap,
+			},
+		)
+		# The conversion's name under the arguments leaves with them.
+		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 3) }
+		return Ok(push(rest, { kind: Number, instructions: code }))
+	}
 	taken = operands(low, count)
 	# `instruction_lowered` leaves a whole dividend as it is over a literal
 	# that can't trap it (`is_safe_divisor`): the quotient is whole, and no

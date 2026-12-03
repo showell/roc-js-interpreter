@@ -1,0 +1,7 @@
+// trap: kava: i64 overflow: `*`
+// An i64's `*` with a local pushed over it before its `+` traps past 2^53
+// where i64.mul would wrap: 2^32 · 2^32 is 2^64, 0 in i64 (wasm/roc/Lower.roc,
+// `integer_product` and `checked_product_instructions`).
+function f(r: i64, w: i64, c: i64): i64 { return r * w + c; }
+console.log(f(199, 200, 199));
+console.log(f(4294967296, 4294967296, 1));
