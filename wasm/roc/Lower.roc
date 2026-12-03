@@ -1416,6 +1416,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 ## span is read once for each loop around it.
 bounded_steps : List(Bytecode.Op), Set(U64) -> Set(U64)
 bounded_steps = |ops, integer_slots| {
+	writes = slot_writes(ops)
 	var $found = Set.empty()
 	var $at = 0
 	count = ops.len()
@@ -1428,6 +1429,7 @@ bounded_steps = |ops, integer_slots| {
 						head: $at + 1 - back,
 						back_edge: $at,
 						integer_slots,
+						writes,
 					},
 				) {
 					Ok(step) => {
@@ -1456,8 +1458,9 @@ bounded_step :
 		head : U64,
 		back_edge : U64,
 		integer_slots : Set(U64),
+		writes : Dict(U64, List(U64)),
 	} -> Try(U64, [NotBounded])
-bounded_step = |ops, { head, back_edge, integer_slots }| {
+bounded_step = |ops, { head, back_edge, integer_slots, writes }| {
 	counter = match ops.get(head) {
 		Ok(LoadLocal(slot)) if integer_slots.contains(slot) => slot
 		_ => return Err(NotBounded)
@@ -1509,19 +1512,69 @@ bounded_step = |ops, { head, back_edge, integer_slots }| {
 	if !steps_counter {
 		return Err(NotBounded)
 	}
-	written = ops.sublist({ start: head, len: step - head }).any(
-		|op|
-			match op {
-				StoreLocal(slot) | SetLocal(slot) | NewBox(slot) | CopyBox(slot) => slot == counter
-				UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => slot == counter
-				_ => False
-			},
-	)
+	written = is_written_between(writes.get(counter) ?? [], { from: head, to: step })
 	if exits and !written {
 		Ok(step)
 	} else {
 		Err(NotBounded)
 	}
+}
+
+## Each slot's writes, the places of the instructions that write it, in
+## order: one pass, so each loop's test of its counter is a search, and the
+## loops' spans are never read again for each loop around them.
+slot_writes : List(Bytecode.Op) -> Dict(U64, List(U64))
+slot_writes = |ops| {
+	var $writes = Dict.empty()
+	var $at = 0
+	count = ops.len()
+	while $at < count {
+		written = match ops.get($at) {
+			Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) => Ok(slot)
+			Ok(NewBox(slot)) | Ok(CopyBox(slot)) => Ok(slot)
+			Ok(UpdateLocal({ slot, .. })) | Ok(AppendLocal({ slot, .. })) => Ok(slot)
+			_ => Err(NoWrite)
+		}
+		match written {
+			Ok(slot) => {
+				# Taken out before it grows (QUADRATIC.md's class B).
+				earlier = $writes.get(slot) ?? []
+				$writes = $writes.insert(slot, [])
+				$writes = $writes.insert(slot, earlier.append($at))
+			}
+			Err(NoWrite) => {}
+		}
+		$at = $at + 1
+	}
+	$writes
+}
+
+## Whether a slot's writes, in order, hold one at a place from `from` up to
+## but not at `to`: a binary search for the first at `from` or later.
+is_written_between : List(U64), { from : U64, to : U64 } -> Bool
+is_written_between = |places, { from, to }| {
+	var $low = 0
+	var $high = places.len()
+	while $low < $high {
+		middle = ($low + $high) // 2
+		if (places.get(middle) ?? 0) < from {
+			$low = middle + 1
+		} else {
+			$high = middle
+		}
+	}
+	match places.get($low) {
+		Ok(place) => place < to
+		Err(_) => False
+	}
+}
+
+## A write before the span, one in it and one at its end: only the one in
+## it counts.
+expect {
+	inside = is_written_between([2, 7, 12], { from: 5, to: 12 })
+	at_end = is_written_between([2, 12], { from: 5, to: 12 })
+	inside and !at_end and !is_written_between([], { from: 0, to: 9 })
 }
 
 ## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
