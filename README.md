@@ -13,6 +13,7 @@ Its parts, each with its own README or manuscript:
 - [wasm/](wasm/README.md): a WebAssembly target, for typed KavaScript.
 - [canvas/](canvas/campfire/README.md): scenes in plain JavaScript drawn on a canvas (the robot campfire), headed for typed KavaScript on wasm.
 - [QUADRATIC.md](QUADRATIC.md): the ledger of the compiler's own slowdowns that grew faster than they should.
+- [GBA.md](GBA.md): a future backend to the Game Boy Advance, and what it must respect before it's built.
 
 The first two moved here from [roc-apps](https://github.com/showell/roc-apps) with their history, so a commit message older than the move may name a file of roc-apps that this repository doesn't have.
 
