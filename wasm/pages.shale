@@ -1,0 +1,44 @@
+-- budget: steps=20000000
+-- wasm/pages.shale: the free lists' gain held as pages. From the
+-- repository's root:
+--
+--   shale wasm/pages.shale
+--
+-- It builds js-to-wasm on the dev backend, compiles GROWN, which keeps
+-- 2,000 arrays each grown by push to 1,000 numbers in a loop no rule proves
+-- (each array is kept, so no pass hands its heap back), runs it under node
+-- through wasm/host.mjs with WASM_PAGES=1, and holds what it printed and
+-- the memory's pages once it returned (memory.size, deterministic) to
+-- PAGES exactly. Each growth frees the block it leaves, a power of two
+-- (wasm/roc/Arrays.roc), and the next array's growth of that size takes
+-- it back, so the kept items and their records fit 16 MiB; with no free
+-- the dropped blocks double it to 32 MiB (512 pages), and a free list a
+-- growth misses (the class mismatch of 590294b) left 512 too. A change to
+-- the allocator that moves the pages moves PAGES, with its reason.
+--
+-- The last line is `wasm/pages: ...`, or a stop naming what differed.
+
+const WHO = "wasm/pages.shale"
+const GROWN = "const all: number[][] = []; for (let k: number = 0; k < 2000; k++) { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); all.push(a); } let t: number = 0; for (const a of all) t = t + a[999]; console.log(t);"
+const PRINTED = "3997000\n"
+const PAGES = 256
+const WANT_DRIVER = "wasm: the lowering's driver, built here"
+const WANT_NODE = "node: the host the WebAssembly module runs under"
+
+function main()
+  local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
+  local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/pages"
+  mkdir(dir)
+  local made = run({exe, GROWN}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm ended " .. made.ended .. ": " .. trim(made.out)) end
+  local path = dir .. "/grown.wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/grown.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local r = run({"node", real("wasm/host.mjs"), real(path)}, {timeout_ms = 60000, whole = 100000, want = WANT_NODE, env = {WASM_PAGES = "1"}})
+  if get(r, "code", -1) ~= 0 then fail(WHO .. ": the module ended " .. get(r, "code", -1) .. ": " .. trim(r.out)) end
+  local expected = PRINTED .. "pages: " .. PAGES .. "\n"
+  if r.out ~= expected then fail(WHO .. ": it printed " .. json_write(r.out) .. ", not " .. json_write(expected)) end
+  print("wasm/pages: 2,000 kept arrays grown by push to 1,000 numbers each ended in " .. PAGES .. " pages, as held, and printed node's total")
+end
+
+main()

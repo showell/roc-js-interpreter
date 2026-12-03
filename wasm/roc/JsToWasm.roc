@@ -46,6 +46,7 @@ import Kinds
 import Lower
 import Names
 import Printing
+import Strings
 import Wasm
 import x86.LoweringBasics
 
@@ -443,6 +444,52 @@ typed_reset_counts = |text| {
 					},
 			).len(),
 	)
+}
+
+## How many calls of the runtime's `free` (Strings.roc) a typed program's
+## module holds, given its exports.
+free_calls : Str, List(Str) -> U64
+free_calls = |text, exports| {
+	typed = typed_tree({ file: "free.kava", text }) ?? crash "JsToWasm.free_calls: a typed program"
+	made = Lower.tree_module(
+		typed.tree,
+		{
+			proved: typed.proved,
+			signatures: typed.typing.signatures,
+			bindings: typed.typing.bindings,
+			operations: typed.typing.expressions,
+			exports,
+		},
+	) ?? crash "JsToWasm.free_calls: a module"
+	program = Compile.program(typed.tree) ?? crash "JsToWasm.free_calls: a program"
+	free = made.function_imports.len() + program.codes.len() + Strings.free_routine
+	made.functions
+		.map(
+			|function|
+				function.instructions.keep_if(
+					|instruction|
+						match instruction {
+							Call(callee) => callee == free
+							_ => False
+						},
+				).len(),
+		)
+		.sum()
+}
+
+## A module's growths free their old blocks (push's three, reserve's and
+## objects' grow); a module with exports frees none, since its page sets the
+## heap's address back without the free lists (Arrays.roc's `Frees`).
+expect {
+	text = Str.join_with(
+		[
+			"function f(n: number): number {",
+			"const a: number[] = []; a.push(n); return toNumber(a.length); }",
+			"console.log(f(1));",
+		],
+		"\n",
+	)
+	free_calls(text, []) == 5 and free_calls(text, ["f"]) == 0
 }
 
 ## A span loop lowered twice, its tested copy and the loop as it was

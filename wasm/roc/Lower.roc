@@ -729,6 +729,7 @@ program_module = |facts, given| {
 		first: routines,
 		area,
 		heap,
+		frees: exported.is_empty(),
 		calls: Printing.calls_of($functions),
 	})
 	for routine in runtime.routines {
@@ -3305,11 +3306,13 @@ body_instructions = |context, { states, items, layout }| {
 	actions = reset_actions(planned.items, context.resets)
 	for (entry, index) in planned.items.map_with_index(|entry, index| (entry, index)) {
 		action = actions.get(index)
-		# A proved loop's mark, saved before its head's code: instructions that
+		# A proved loop's mark, saved before its head's code, and the free
+		# lists' floor set to it (Strings.roc's `floor`): instructions that
 		# leave wasm's stack as it was, so a run may go on over them.
 		match action {
 			Ok(Save(mark)) => {
-				$low = { ..$low, out: $low.out.concat([GlobalGet(0), LocalSet(mark)]) }
+				floor = Call($low.routines + Strings.floor_routine)
+				$low = { ..$low, out: $low.out.concat([GlobalGet(0), LocalTee(mark), floor]) }
 			}
 			_ => {}
 		}
@@ -3363,16 +3366,23 @@ body_instructions = |context, { states, items, layout }| {
 				} else {
 					$low
 				}
-				# A jump back to a proved loop sets the heap's mark back first.
+				# A jump back to a proved loop sets the heap's mark back first,
+				# and drops the blocks the free lists hold above it
+				# (Strings.roc's `lists_reset_routine`).
+				reset = |mark| [
+					LocalGet(mark),
+					GlobalSet(0),
+					LocalGet(mark),
+					Call(ready.routines + Strings.lists_reset_routine),
+				]
 				made_here = match (action, instruction) {
-					(Ok(Restore(mark)), _) => [LocalGet(mark), GlobalSet(0), instruction]
-					(Ok(RestoreIf(mark)), BrIf(depth)) => [
-						If(Empty),
-						LocalGet(mark),
-						GlobalSet(0),
-						Br(depth + 1),
-						End,
-					]
+					(Ok(Restore(mark)), _) => reset(mark).append(instruction)
+					(Ok(RestoreIf(mark)), BrIf(depth)) =>
+						List.join([
+							[If(Empty)],
+							reset(mark),
+							[Br(depth + 1), End],
+						])
 					_ => [instruction]
 				}
 				$low = { ..ready, out: ready.out.concat(made_here) }
@@ -7510,14 +7520,14 @@ expect {
 	Lower.refusal_text(src) == "compiled"
 }
 
-## A program has the runtime's 30 routines after its codes (the strings'
-## 8, the arrays' 8, the objects' 2 and the printing's 12), a memory
+## A program has the runtime's 37 routines after its codes (the strings'
+## 12, the arrays' 11, the objects' 2 and the printing's 12), a memory
 ## exported, and a string's constants in a data segment from address 8.
 expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 34 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 38 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -7662,7 +7672,7 @@ expect {
 
 ## The module for `console.log(-0)`: WASI's two imports, main as function
 ## 2, its body the constant, its negation set into depth 2's local and read
-## back for the runtime's print_number, function 3 + 18 + 1; one memory, and the
+## back for the runtime's print_number, function 3 + 25 + 1; one memory, and the
 ## runtime's area its one data segment.
 expect {
 	made = Lower.module_of("console.log(-0);") ?? crash "a module"
@@ -7672,7 +7682,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(25),
+		Call(29),
 		Return,
 	]
 	held = {

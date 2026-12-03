@@ -13,19 +13,26 @@
 ## `length` reads the units' word, so any text compiles and `.length` is one
 ## load.
 ##
-## **Memory is a bump allocator, with no collector yet.** The constants sit
-## in the data segment from `data_start`; the heap starts after them, its
-## next free address in a global, and `allocate` grows the memory by
+## **Memory is a bump allocator with free lists, and no collector yet.** The
+## constants sit in the data segment from `data_start`; the heap starts after
+## them, its next free address in a global, and `bump` grows the memory by
 ## `memory.grow` when a block would pass its end, doubling it, and traps
-## when the engine gives no more. Nothing is freed: a program that makes many strings runs
-## until the memory's 4 GiB, as js-x86's first heap ran before its collector.
+## when the engine gives no more. `free(block, size)` puts a block on the
+## free list of its size class, the k whose 2^k is the most that fits in it,
+## and `allocate(n)` takes the first block of the class of the least 2^k at
+## least n, so any block it takes holds n bytes; with none there, it bumps.
+## A block is handed back only where a rule proves nothing reaches it
+## (wasm/README.md says which frees exist); every other block stays, so a
+## program that makes many strings runs until the memory's 4 GiB, as
+## js-x86's first heap ran before its collector.
 import StringLayout
 import Wasm
 
 Strings :: [].{
 
 	## The routine that gives a block of a count of bytes (`i32`) and answers
-	## its address, 8-aligned; the others call it.
+	## its address, 8-aligned: a block off its size class's free list, else
+	## `bump`'s. The others call it.
 	allocate_routine : U64
 	allocate_routine = 0
 
@@ -58,10 +65,40 @@ Strings :: [].{
 	compare_routine : U64
 	compare_routine = 7
 
+	## `bump(n)`: a block at the heap's next free address, never off a free
+	## list; `number_text`'s, which moves that address back past its text.
+	bump_routine : U64
+	bump_routine = 8
+
+	## `free(block, size)`: the block of `size` bytes (its header counted) at
+	## `block` put on its size class's free list, the list's link in its first
+	## word; a block under 8 bytes is left.
+	free_routine : U64
+	free_routine = 9
+
+	## `floor(at)`: no block below `at` is listed or taken from here on; a
+	## proved loop's head sets it to its mark (wasm/roc/PassReset.roc).
+	floor_routine : U64
+	floor_routine = 10
+
+	## The free lists' reset, given a mark (`lists_reset_instructions`): a
+	## proved loop's jump back, the heap's address
+	## already set back to the mark: the floor set to it and every listed
+	## block at or above it dropped.
+	lists_reset_routine : U64
+	lists_reset_routine = 11
+
 	## How many routines `routines` gives; the arrays' (wasm/roc/Arrays.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 8
+	routines_count = 12
+
+	## The bytes of the free lists' table, which follows the runtime's area
+	## in a module with a heap: 33 `i32` heads, the list of class k at 4 * k
+	## (class 32, of a count of 0, is never filled), the floor (`floor_word`),
+	## the highest listed address (`high_word`), and a word kept 0.
+	free_lists_bytes : U64
+	free_lists_bytes = 144
 
 	## Where the constants start in memory: address 0 is never a string.
 	data_start : U64
@@ -101,10 +138,12 @@ Strings :: [].{
 	## module puts them: `first`, the first routine's function index; `heap`,
 	## the global holding the heap's next free address; the function indexes
 	## of wasm/roc/Printing.roc's `write_all` and NumberText's `number_text`;
-	## and the addresses of the separators " " and "\n".
+	## the addresses of the separators " " and "\n"; and the free lists'
+	## table's (`free_lists_bytes`).
 	routines : {
 		first : U64,
 		heap : U64,
+		table : U64,
 		write : U64,
 		number_text : U64,
 		space : U64,
@@ -112,11 +151,15 @@ Strings :: [].{
 	} -> List(Strings.Routine)
 	routines = |places| {
 		allocate = places.first + Strings.allocate_routine
+		bump = places.first + Strings.bump_routine
 		[
 			{
 				signature: { parameters: [I32], results: [I32] },
-				locals: [I32, I32, I32, I32],
-				instructions: allocate_instructions(places.heap),
+				locals: [I32, I32, I32, I32, I32, I32],
+				instructions: List.concat(
+					taken_instructions(places.table),
+					bump_instructions(places.heap),
+				),
 			},
 			{
 				signature: { parameters: [I64, I64], results: [I64] },
@@ -137,7 +180,7 @@ Strings :: [].{
 				signature: { parameters: [F64], results: [I64] },
 				locals: [I32, I32],
 				instructions: number_text_instructions(
-					{ allocate, heap: places.heap, text: places.number_text },
+					{ bump, heap: places.heap, text: places.number_text },
 				),
 			},
 			{
@@ -157,6 +200,26 @@ Strings :: [].{
 				signature: { parameters: [I64, I64], results: [I32] },
 				locals: List.repeat(I32, 9),
 				instructions: compare_instructions,
+			},
+			{
+				signature: { parameters: [I32], results: [I32] },
+				locals: [I32, I32, I32, I32],
+				instructions: bump_instructions(places.heap),
+			},
+			{
+				signature: { parameters: [I32, I32], results: [] },
+				locals: [I32],
+				instructions: free_instructions(places.table),
+			},
+			{
+				signature: { parameters: [I32], results: [] },
+				locals: [],
+				instructions: floor_instructions(places.table),
+			},
+			{
+				signature: { parameters: [I32], results: [] },
+				locals: [I32, I32],
+				instructions: lists_reset_instructions(places.table),
 			},
 		]
 	}
@@ -186,7 +249,202 @@ text_byte = { align: 0, offset: StringLayout.text_offset }
 text_start : Wasm.Instruction
 text_start = I32Const(StringLayout.text_offset.to_i32_wrap())
 
-## `allocate(n)`: the heap's next free address, the next one moved past n
+## `allocate(n)`'s first part: the first block of the free list of n's
+## class, the least k with 2^k at least n, taken off the list and answered
+## when it is at or above the floor (`floor_word`). The class's head is at
+## `table + 4 * k`, k being 32 - clz(n - 1): 0 for n = 1, and 32 for n = 0,
+## a list never filled. With the list empty or its first block below the
+## floor, the code after it (`bump_instructions`) runs. Its locals are
+## `bump`'s and two more, 5 and 6.
+taken_instructions : U64 -> List(Wasm.Instruction)
+taken_instructions = |table| {
+	count = 0
+	head = 5
+	block = 6
+	List.join([
+		[
+			I32Const((table + 128).to_i32_wrap()),
+			LocalGet(count),
+			I32Const(1),
+			I32Sub,
+			I32Clz,
+			I32Const(2),
+			I32Shl,
+			I32Sub,
+			LocalTee(head),
+		],
+		[
+			I32Load(word),
+			LocalTee(block),
+			I32Eqz,
+			I32Eqz,
+			LocalGet(block),
+			I32Const((table + floor_word).to_i32_wrap()),
+			I32Load(word),
+			I32GeU,
+			I32And,
+			If(Empty),
+		],
+		[
+			LocalGet(head),
+			LocalGet(block),
+			I32Load(word),
+			I32Store(word),
+			LocalGet(block),
+			Return,
+			End,
+		],
+	])
+}
+
+## `free(block, size)`: the block pushed onto the list of its class, the
+## greatest k with 2^k at most `size` (31 - clz(size)), its first word the
+## link to the block that headed the list, and the highest listed address
+## (`high_word`) raised to it. A block under 8 bytes, or below the floor, is
+## left: a leak, never a block listed under a pass's mark.
+free_instructions : U64 -> List(Wasm.Instruction)
+free_instructions = |table| {
+	block = 0
+	size = 1
+	head = 2
+	high = I32Const((table + high_word).to_i32_wrap())
+	List.join([
+		[
+			LocalGet(size),
+			I32Const(8),
+			I32LtU,
+			LocalGet(block),
+			I32Const((table + floor_word).to_i32_wrap()),
+			I32Load(word),
+			I32LtU,
+			I32Or,
+			If(Empty),
+			Return,
+			End,
+		],
+		[
+			I32Const((table + 124).to_i32_wrap()),
+			LocalGet(size),
+			I32Clz,
+			I32Const(2),
+			I32Shl,
+			I32Sub,
+			LocalSet(head),
+		],
+		[
+			LocalGet(block),
+			LocalGet(head),
+			I32Load(word),
+			I32Store(word),
+			LocalGet(head),
+			LocalGet(block),
+			I32Store(word),
+		],
+		[
+			high,
+			LocalGet(block),
+			high,
+			I32Load(word),
+			LocalGet(block),
+			high,
+			I32Load(word),
+			I32GtU,
+			Select,
+			I32Store(word),
+		],
+	])
+}
+
+## `floor(at)`: the floor set to `at`, a proved loop's mark, taken at its
+## head (wasm/roc/PassReset.roc).
+floor_instructions : U64 -> List(Wasm.Instruction)
+floor_instructions = |table| [
+	I32Const((table + floor_word).to_i32_wrap()),
+	LocalGet(0),
+	I32Store(word),
+]
+
+## The free lists' reset, given a `mark`, at a proved loop's jump back, once the heap's next
+## address is the mark again: the floor set to the mark, and every block at
+## or above it taken off the lists. While the floor is the mark, `free` lists
+## no block below it and `allocate` takes none, so each list's blocks at or
+## above the mark lie above every block below it, and popping each list's
+## head while it is at or above the mark takes exactly those. With the
+## highest listed address below the mark, there are none, and no list is
+## walked.
+lists_reset_instructions : U64 -> List(Wasm.Instruction)
+lists_reset_instructions = |table| {
+	mark = 0
+	head = 1
+	block = 2
+	high = I32Const((table + high_word).to_i32_wrap())
+	List.join([
+		[
+			I32Const((table + floor_word).to_i32_wrap()),
+			LocalGet(mark),
+			I32Store(word),
+			high,
+			I32Load(word),
+			LocalGet(mark),
+			I32LtU,
+			If(Empty),
+			Return,
+			End,
+		],
+		[
+			I32Const(table.to_i32_wrap()),
+			LocalSet(head),
+			Block(Empty),
+			Loop(Empty),
+			Block(Empty),
+			Loop(Empty),
+		],
+		[
+			LocalGet(head),
+			I32Load(word),
+			LocalTee(block),
+			LocalGet(mark),
+			I32LtU,
+			BrIf(1),
+			LocalGet(head),
+			LocalGet(block),
+			I32Load(word),
+			I32Store(word),
+			Br(0),
+			End,
+			End,
+		],
+		[
+			LocalGet(head),
+			I32Const(4),
+			I32Add,
+			LocalTee(head),
+			I32Const((table + floor_word).to_i32_wrap()),
+			I32LtU,
+			BrIf(0),
+			End,
+			End,
+		],
+		[
+			high,
+			LocalGet(mark),
+			I32Const(1),
+			I32Sub,
+			I32Store(word),
+		],
+	])
+}
+
+## The floor's word in the free lists' table, past the 33 heads: no block
+## below it is listed or taken.
+floor_word : U64
+floor_word = 132
+
+## The word past the floor's: at least every listed block's address.
+high_word : U64
+high_word = 136
+
+## `bump(n)`: the heap's next free address, the next one moved past n
 ## bytes and up to a multiple of 8; when that passes the memory's end, the
 ## memory grows, and a refused growth traps.
 ##
@@ -202,8 +460,8 @@ text_start = I32Const(StringLayout.text_offset.to_i32_wrap())
 ## 65,536 pages (`growth_cap`), where `memory_end`'s `i32` would wrap to 0,
 ## and a doubling the engine refuses falls back to the pages lacked, so a
 ## program reaches every page it did before.
-allocate_instructions : U64 -> List(Wasm.Instruction)
-allocate_instructions = |heap| {
+bump_instructions : U64 -> List(Wasm.Instruction)
+bump_instructions = |heap| {
 	count = 0
 	start = 1
 	end = 2
@@ -615,18 +873,20 @@ length_instructions = [
 ## `number_text(x)`: a block of 48 bytes, x's text written past its two
 ## words (a number's text is at most 25 bytes), both counts set to its
 ## length (the text is ASCII, a unit a byte), and the heap's next address
-## moved back to just past the text.
+## moved back to just past the text. The block is `bump`'s, never a free
+## list's: moving the heap's address back is right only for a block at its
+## top.
 number_text_instructions : {
-	allocate : U64,
+	bump : U64,
 	heap : U64,
 	text : U64,
 } -> List(Wasm.Instruction)
-number_text_instructions = |{ allocate, heap, text }| {
+number_text_instructions = |{ bump, heap, text }| {
 	made = 1
 	count = 2
 	[
 		I32Const(48),
-		Call(allocate),
+		Call(bump),
 		LocalSet(made),
 	]
 		.concat([

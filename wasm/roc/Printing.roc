@@ -19,10 +19,11 @@
 ##     96  "falsetrue", a boolean's texts
 ##     112 Schubfach's table, 617 entries of 16 bytes (wasm/roc/NumberTable.roc)
 ##
-## and the heap starts past it.
+## then, in a module with a heap, the allocator's free lists (Strings.roc's
+## `free_lists_bytes`), and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
-## program: Strings.roc's eight, Arrays.roc's eleven, Objects.roc's two, then
+## program: Strings.roc's twelve, Arrays.roc's eleven, Objects.roc's two, then
 ## this module's twelve,
 ## writing all of a text, printing a number last or before another, the
 ## remainder (wasm/roc/Remainder.roc), NumberText's five, printing a
@@ -96,6 +97,10 @@ Printing :: [].{
 		"string_print",
 		"string_write",
 		"string_compare",
+		"bump",
+		"free",
+		"floor",
+		"lists_reset",
 		"array_new",
 		"array_item",
 		"array_store",
@@ -156,15 +161,17 @@ Printing :: [].{
 	Runtime : { routines : List(Strings.Routine), area_bytes : List(U8) }
 
 	## The runtime of a module, given the first routine's function index, the
-	## heap's global, the area's address, whether the module has a heap, and
-	## every function its codes call.
+	## heap's global, the area's address, whether the module has a heap,
+	## whether its growths free the blocks they leave (Arrays.roc's `Frees`),
+	## and every function its codes call.
 	runtime : {
 		first : U64,
 		area : U64,
 		heap : Bool,
+		frees : Bool,
 		calls : List(U64),
 	} -> Printing.Runtime
-	runtime = |{ first, area, heap, calls }| {
+	runtime = |{ first, area, heap, frees, calls }| {
 		own = first + Printing.first_offset
 		numbers = calls.contains(own + Printing.print_number_routine)
 			or calls.contains(own + Printing.write_number_routine)
@@ -174,20 +181,35 @@ Printing :: [].{
 			or calls.contains(own + Printing.write_boolean_routine)
 		traps = calls.contains(own + Printing.trap_routine)
 		trap_numbers = numbers or traps
+		numbered_area = if trap_numbers {
+			small_area_bytes.concat(NumberText.table_bytes)
+		} else {
+			small_area_bytes
+		}
+		# A module with a heap gets the free lists' table past the area.
+		area_bytes = if heap {
+			numbered_area.concat(List.repeat(0, Strings.free_lists_bytes))
+		} else {
+			numbered_area
+		}
 		strings = Strings.routines({
 			first,
 			heap: 0,
+			table: area + numbered_area.len(),
 			write: own + Printing.write_all_routine,
 			number_text: own + Printing.number_text_routine,
 			space: area + space_offset,
 			newline: area + space_offset + 1,
 		})
-		arrays = Arrays.routines({
-			first: first + Strings.routines_count,
-			allocate: first + Strings.allocate_routine,
-		})
+		allocate = first + Strings.allocate_routine
+		free = if frees {
+			Freeing(first + Strings.free_routine)
+		} else {
+			Kept
+		}
+		arrays = Arrays.routines({ first: first + Strings.routines_count, allocate, free })
 		printing = own_routines({ own, area })
-		objects = Objects.routines(first + Strings.allocate_routine)
+		objects = Objects.routines({ allocate, free })
 		blocks = strings.concat(arrays).concat(objects)
 		heaped = if heap {
 			blocks
@@ -204,11 +226,6 @@ Printing :: [].{
 				traps,
 			}),
 		)
-		area_bytes = if trap_numbers {
-			small_area_bytes.concat(NumberText.table_bytes)
-		} else {
-			small_area_bytes
-		}
 		{ routines: heaped.concat(mine), area_bytes }
 	}
 
@@ -532,6 +549,7 @@ expect {
 		first: 10,
 		area: 8,
 		heap: False,
+		frees: True,
 		calls: [],
 	})
 	reached = made.routines.keep_if(|routine| routine.instructions.len() > 1).len()
@@ -544,7 +562,21 @@ expect {
 		first: 10,
 		area: 8,
 		heap: True,
+		frees: True,
 		calls: [],
 	})
 	made.routines.len() == Printing.routine_names.len()
+}
+
+## A module with a heap gets the free lists' table, zeros, past the area.
+expect {
+	made = Printing.runtime({
+		first: 10,
+		area: 8,
+		heap: True,
+		frees: True,
+		calls: [],
+	})
+	table = made.area_bytes.drop_first(table_offset)
+	table.len() == Strings.free_lists_bytes and table.all(|byte| byte == 0)
 }

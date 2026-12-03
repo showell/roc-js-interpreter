@@ -17,8 +17,15 @@
 ## address, an `i64`.
 ##
 ## **A full object grows as js-x86's does**: its entries are copied to an
-## Entries block (kind 5) of twice its capacity (`grow`), the old ones left
-## where they were, as every block is in the bump allocator.
+## Entries block (kind 5) of twice its capacity (`grow`). **The old entries'
+## block is freed** when it is a block of its own, not the room inside the
+## record's block (the first 4, at the record + 40), and the module frees
+## (Arrays.roc's `Frees`). It is safe because the record's entries word is
+## the only place that holds the block's address: `new` and `grow` alone
+## write it, and every reader (`load_instructions`, `store_instructions`,
+## `added_instructions`) loads it from the record and uses it at once, the
+## value stored being a local's read or a load, never a call, so after the
+## new address is stored nothing can reach the old block.
 ##
 ## **Every key is found at compile time.** An object's kind holds its shape,
 ## the keys its literal writes in order and what each holds, so a read or a
@@ -77,9 +84,9 @@ Objects :: [].{
 	grow_routine = 1
 
 	## The routines, in the order of their numbers above, given where the
-	## module puts Strings' allocator.
-	routines : U64 -> List(Strings.Routine)
-	routines = |allocate| [
+	## module puts Strings' allocator, and whether `grow` frees (`free`).
+	routines : { allocate : U64, free : Arrays.Frees } -> List(Strings.Routine)
+	routines = |{ allocate, free }| [
 		{
 			signature: { parameters: [], results: [I64] },
 			locals: [I32, I32],
@@ -87,8 +94,8 @@ Objects :: [].{
 		},
 		{
 			signature: { parameters: [I32], results: [] },
-			locals: [I32, I32, I32],
-			instructions: grow_instructions(allocate),
+			locals: [I32, I32, I32, I32],
+			instructions: grow_instructions({ allocate, free }),
 		},
 	]
 
@@ -400,12 +407,13 @@ new_instructions = |allocate| {
 ## `grow(record)`: an Entries block of the capacity's 32 bytes (twice the
 ## entries), the full entries copied in, its address and the doubled
 ## capacity stored.
-grow_instructions : U64 -> List(Wasm.Instruction)
-grow_instructions = |allocate| {
+grow_instructions : { allocate : U64, free : Arrays.Frees } -> List(Wasm.Instruction)
+grow_instructions = |{ allocate, free }| {
 	record = 0
 	room = 1
 	asked = 2
 	entries = 3
+	old = 4
 	[
 		LocalGet(record),
 		I32Load({ align: 2, offset: 8 }),
@@ -437,6 +445,16 @@ grow_instructions = |allocate| {
 			I32Shl,
 			MemoryCopy,
 		])
+		.concat(
+			Arrays.old_freed_instructions({
+				free,
+				record,
+				old,
+				place: entries_place,
+				inline: 40,
+				size_instructions: [LocalGet(room), I32Const(4), I32Shl],
+			}),
+		)
 		.concat([
 			LocalGet(record),
 			LocalGet(entries),

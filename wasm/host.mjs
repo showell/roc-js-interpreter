@@ -64,3 +64,8 @@ if (typeof instance.exports._start === "function") {
 if (instance.exports.counted instanceof WebAssembly.Global) {
   writeSync(2, `counted: ${instance.exports.counted.value}\n`);
 }
+// With WASM_PAGES=1 in its environment, the memory's pages once the program
+// returns, to stderr: memory.size, which wasm/pages.shale holds.
+if (process.env.WASM_PAGES === "1") {
+  writeSync(2, `pages: ${memory.buffer.byteLength / 65536}\n`);
+}

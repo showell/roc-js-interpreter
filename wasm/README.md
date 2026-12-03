@@ -357,7 +357,38 @@ starts after it, its next free address global 0. `allocate`
 moves that address past the block and, when it passes the memory's end,
 grows the memory (`memory.grow`) by the pages it lacks or by the memory's
 own size, whichever is more, so the memory doubles and a program grows it
-a few dozen times at most, trapping when the engine gives no more. It grew
+a few dozen times at most, trapping when the engine gives no more.
+`allocate` looks first at a free list: Strings.roc's `free(block, size)`
+puts a block on the list of its size class (the greatest k with 2^k at
+most its size), and `allocate(n)` takes the first block of the class of
+the least 2^k at least n, bumping only when that list is empty. The lists'
+heads are a table past the runtime's area. **The frees that exist** are
+the growths': an array's `push` and `reserve` free the items' old block,
+and an object's `grow` its old entries' block, each when it is a block of
+its own (not the room inside the record's block, which a first growth
+leaves). The record's word is the one place that holds that address, and
+every reader loads it from the record and uses it at once (Arrays.roc and
+Objects.roc have the audit). **No other block is freed yet**: a string, an
+array or an object that dies stays where it is until ownership places its
+free. **A module with exports frees nothing**: its page sets `heap` back
+between calls without the lists, and may hold a view of an array's items
+(JsToWasm.roc's `free_calls` expect holds it). A proved loop's head sets the
+lists' floor to its mark, and each jump back drops every listed block at or
+above it (Strings.roc's `lists_reset_routine`), so a pass's freed blocks go
+with its heap. An array's items block is the least power of two that holds
+its room and header, all of it room, so a freed block serves the next
+growth of its own size; objects' entries keep their doubling counts, so
+theirs serve one class down. **Measured once each** (2026-12-03, pages
+after the run): 2,000 kept arrays grown by push to 1,000 numbers, 512
+pages (32 MiB) before the frees, still 512 with step 3's free lists (a
+freed block one class short of its own size's growth), and 256 (16 MiB)
+with power-of-two blocks, which wasm/pages.shale holds; 1,200 such arrays
+512 -> 256; wasm/tests/array-free.js 8 pages throughout. The squares race
+(400 maps) barely moved, as its loop already hands each map's heap back:
+wasm 7.57 s, peak 50.4 MiB before; 7.00 s and 7.18 s, peak 50.5 MiB
+after (single runs; Roc 5.26 to 5.75 s on the same runs). `number_text`, which moves the heap's
+address back past its own text, takes its block from `bump`, never a
+list. It grew
 by the pages lacked alone at first, a page most often, and V8's
 `memory.grow` costs a time that rises with the memory's size: the Rocco
 math race spent nearly all its time there (wasm/roc/Strings.roc's

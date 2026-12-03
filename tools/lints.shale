@@ -138,7 +138,10 @@ const HELD = {
   -- Lower.roc's instance_made.
   -- 24 -> 23 with wasm-free: Lower.roc's settled_states gained a second
   -- caller, reset_states, which judges callees for the heap's hand back.
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 23,
+  -- 23 -> 25 with wasm-alloc: Strings.roc's taken_instructions and
+  -- free_instructions, the free lists' routine bodies, each named beside the
+  -- routines' others (bump_instructions, concat_instructions).
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 25,
   -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
   -- sites), past what the recipe reads as a one-caller function to inline;
   -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);

@@ -37,8 +37,18 @@
 ## until a push or a store onto it names them (Lower.roc's hints).
 ##
 ## **A full array grows as js-x86's does**: its items are copied to a block
-## of twice its capacity (`push`). There is no collector yet: the old items
-## stay where they were, as every block does in the bump allocator.
+## that holds twice its capacity (`push`, and `reserve` the room asked),
+## each block the least power of two that fits, its room all of it past the
+## header, so a freed block serves the next growth of its size.
+## **The old items' block is freed** (Strings.roc's `free`) when it is a
+## block of its own, not the room inside the record's block (the first
+## items, at the record + 24), and the module frees at all (`Frees`). It is
+## safe because the record's items word is the only place that holds the
+## block's address: `new`, `push` and `reserve` alone write it, and every
+## reader (the routines here, and Lower.roc's in-line item reads, stores,
+## for-of steps and span tests) loads it from the record and uses it at
+## once, with no call between, so after the new address is stored nothing
+## can reach the old block.
 ##
 ## **An index outside the array traps.** node reads one as `undefined` and
 ## writes one past the end as a hole, neither of which an array of numbers
@@ -108,6 +118,60 @@ Arrays :: [].{
 	## loop's (Lower.roc's `presize_added`). Its length is left.
 	reserve_routine : U64
 	reserve_routine = 10
+
+	## Whether a module's growth routines free the block they leave
+	## (`Freeing`, with Strings.roc's `free`), or keep it (`Kept`): a module
+	## with exports keeps every block, since its page sets the heap's address
+	## back between calls without the free lists, and may hold a view of an
+	## array's items across calls (wasm/README.md).
+	Frees : [Freeing(U64), Kept]
+
+	## The code that frees a container's old block, whose address is the
+	## `place` word of the record in local `record`, when it isn't the room
+	## `inline` bytes past the record, the block's bytes being 8 (its header)
+	## and what `size_instructions` leave. Local `old` is the routine's own scratch.
+	old_freed_instructions : {
+		free : Arrays.Frees,
+		record : U64,
+		old : U64,
+		place : Wasm.MemoryArgument,
+		inline : I32,
+		size_instructions : List(Wasm.Instruction),
+	} -> List(Wasm.Instruction)
+	old_freed_instructions = |
+		{
+			free,
+			record,
+			old,
+			place,
+			inline,
+			size_instructions,
+		},
+	|
+		match free {
+			Kept => []
+			Freeing(routine) =>
+				List.join([
+					[
+						LocalGet(record),
+						I32Load(place),
+						LocalTee(old),
+						LocalGet(record),
+						I32Const(inline),
+						I32Add,
+						I32Ne,
+						If(Empty),
+					],
+					[LocalGet(old), I32Const(8), I32Sub],
+					size_instructions,
+					[
+						I32Const(8),
+						I32Add,
+						Call(routine),
+						End,
+					],
+				])
+		}
 
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
@@ -237,9 +301,13 @@ Arrays :: [].{
 
 	## The routines, in the order of their numbers above, given where the
 	## module puts them: `first`, the first array routine's function index,
-	## and `allocate`, Strings' allocator's.
-	routines : { first : U64, allocate : U64 } -> List(Strings.Routine)
-	routines = |{ first, allocate }| {
+	## `allocate`, Strings' allocator's, and whether the growths free (`free`).
+	routines : {
+		first : U64,
+		allocate : U64,
+		free : Arrays.Frees,
+	} -> List(Strings.Routine)
+	routines = |{ first, allocate, free }| {
 		push = first + Arrays.push_routine
 		value_push = first + Arrays.value_push_routine
 		byte_push = first + Arrays.byte_push_routine
@@ -271,11 +339,12 @@ Arrays :: [].{
 			},
 			{
 				signature: { parameters: [I64, F64], results: [F64] },
-				locals: [I32, I32, I32, I32, I32],
+				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
 					kept: numbers_kept,
 					store: numbers_stored,
 					allocate,
+					free,
 					shift: value_shift,
 				}),
 			},
@@ -299,11 +368,12 @@ Arrays :: [].{
 			},
 			{
 				signature: { parameters: [I64, I64], results: [F64] },
-				locals: [I32, I32, I32, I32, I32],
+				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
 					kept: values_kept,
 					store: values_stored,
 					allocate,
+					free,
 					shift: value_shift,
 				}),
 			},
@@ -324,28 +394,30 @@ Arrays :: [].{
 			},
 			{
 				signature: { parameters: [I64, I32], results: [F64] },
-				locals: [I32, I32, I32, I32, I32],
+				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
 					kept: numbers_kept,
 					store: bytes_stored,
 					allocate,
+					free,
 					shift: 0,
 				}),
 			},
 			{
 				signature: { parameters: [I64, I64, I32], results: [] },
-				locals: [I32, I32, I32, I32, I32],
-				instructions: reserving_instructions(allocate),
+				locals: [I32, I32, I32, I32, I32, I32],
+				instructions: reserving_instructions({ allocate, free }),
 			},
 		]
 	}
 }
 
 ## `reserve(array, count, shift)` (`reserve_routine`): when the length and
-## `count` pass the room, a block of exactly that room, the items copied in,
-## its address and room stored.
-reserving_instructions : U64 -> List(Wasm.Instruction)
-reserving_instructions = |allocate| {
+## `count` pass the room, a block of the least power of two that holds that
+## room and its header (`class_payload_instructions`), the items copied in,
+## its address and its whole room stored.
+reserving_instructions : { allocate : U64, free : Arrays.Frees } -> List(Wasm.Instruction)
+reserving_instructions = |{ allocate, free }| {
 	array = 0
 	count = 1
 	shift = 2
@@ -354,6 +426,7 @@ reserving_instructions = |allocate| {
 	wanted = 5
 	asked = 6
 	items = 7
+	old = 8
 	List.join([
 		[LocalGet(array), I32WrapI64, LocalSet(record)],
 		[
@@ -373,6 +446,12 @@ reserving_instructions = |allocate| {
 			LocalGet(wanted),
 			LocalGet(shift),
 			I32Shl,
+			I32Const(8),
+			I32Add,
+			LocalSet(asked),
+		],
+		class_payload_instructions(asked),
+		[
 			LocalTee(asked),
 			I32Const(8),
 			I32Add,
@@ -396,19 +475,55 @@ reserving_instructions = |allocate| {
 			I32Shl,
 			MemoryCopy,
 		],
+		Arrays.old_freed_instructions({
+			free,
+			record,
+			old,
+			place: Arrays.items_place,
+			inline: 24,
+			size_instructions: [
+				LocalGet(record),
+				I32Load({ align: 2, offset: 8 }),
+				LocalGet(shift),
+				I32Shl,
+			],
+		}),
 		[
 			LocalGet(record),
 			LocalGet(items),
 			I64ExtendI32U,
 			I64Store(record_word(16)),
 			LocalGet(record),
-			LocalGet(wanted),
+			LocalGet(asked),
+			LocalGet(shift),
+			I32ShrU,
 			I64ExtendI32U,
 			I64Store(record_word(8)),
 			End,
 		],
 	])
 }
+
+## The code that leaves the bytes past the header of the block a growth
+## asks for, given the bytes it needs, its header's 8 among them, in local
+## `asked`: the least power of two at least that, less the header. **Every
+## items block is a power of two**, so the room past its header is its
+## whole, and its free (`old_freed_instructions`, its room's bytes and 8)
+## files it under its own class, the one the next growth of that size asks
+## of `allocate`.
+class_payload_instructions : U64 -> List(Wasm.Instruction)
+class_payload_instructions = |asked| [
+	I32Const(1),
+	I32Const(32),
+	LocalGet(asked),
+	I32Const(1),
+	I32Sub,
+	I32Clz,
+	I32Sub,
+	I32Shl,
+	I32Const(8),
+	I32Sub,
+]
 
 ## A boolean item at its address, one byte.
 byte_place : Wasm.MemoryArgument
@@ -612,15 +727,18 @@ storing_instructions = |{ kept, store, push, shift }| {
 }
 
 ## `push(array, x)`: the kind kept; a full record's items copied to an
-## Items block of twice the room, its address and room stored; then `x`
+## Items block of the least power of two that holds twice the room and its
+## header (`class_payload_instructions`), its address and whole room
+## stored; then `x`
 ## stored past the last item by `store` and the length moved on.
 appending_instructions : {
 	kept : U64, U64 -> List(Wasm.Instruction),
 	store : Wasm.Instruction,
 	allocate : U64,
+	free : Arrays.Frees,
 	shift : I32,
 } -> List(Wasm.Instruction)
-appending_instructions = |{ kept, store, allocate, shift }| {
+appending_instructions = |{ kept, store, allocate, free, shift }| {
 	array = 0
 	x = 1
 	record = 2
@@ -628,6 +746,7 @@ appending_instructions = |{ kept, store, allocate, shift }| {
 	room = 4
 	asked = 5
 	items = 6
+	old = 7
 	[LocalGet(array), I32WrapI64, LocalSet(record)]
 		.concat(kept(record, x))
 		.concat([
@@ -646,6 +765,12 @@ appending_instructions = |{ kept, store, allocate, shift }| {
 			LocalGet(room),
 			I32Const(shift + 1),
 			I32Shl,
+			I32Const(8),
+			I32Add,
+			LocalSet(asked),
+		])
+		.concat(class_payload_instructions(asked))
+		.concat([
 			LocalTee(asked),
 			I32Const(8),
 			I32Add,
@@ -671,15 +796,25 @@ appending_instructions = |{ kept, store, allocate, shift }| {
 			I32Shl,
 			MemoryCopy,
 		])
+		.concat(
+			Arrays.old_freed_instructions({
+				free,
+				record,
+				old,
+				place: Arrays.items_place,
+				inline: 24,
+				size_instructions: [LocalGet(room), I32Const(shift), I32Shl],
+			}),
+		)
 		.concat([
 			LocalGet(record),
 			LocalGet(items),
 			I64ExtendI32U,
 			I64Store(record_word(16)),
 			LocalGet(record),
-			LocalGet(room),
-			I32Const(1),
-			I32Shl,
+			LocalGet(asked),
+			I32Const(shift),
+			I32ShrU,
 			I64ExtendI32U,
 			I64Store(record_word(8)),
 			End,
@@ -772,4 +907,8 @@ expect {
 }
 
 ## `routines_count` is the routines' count.
-expect Arrays.routines({ first: 0, allocate: 0 }).len() == Arrays.routines_count
+expect Arrays.routines({
+	first: 0,
+	allocate: 0,
+	free: Kept,
+}).len() == Arrays.routines_count
