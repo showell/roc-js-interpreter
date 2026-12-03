@@ -957,9 +957,17 @@ KavaTyping :: [].{
 				} else if why.starts_with("is given ") {
 					"type `${named}` where it is declared: `let ${named}: ${target} = ...`"
 				} else if why.contains("has no result type") {
+					callee = match why.split_first("call of `") {
+						Ok({ after, .. }) =>
+							match after.split_first("`") {
+								Ok({ before, .. }) => before
+								Err(_) => "f"
+							}
+						Err(_) => "f"
+					}
 					Str.concat(
-						"give the function it calls the result type ",
-						"`${target}`: `function f(...): ${target}`",
+						"give `${callee}` the result type ",
+						"`${target}`, declared by name: `function ${callee}(...): ${target}`",
 					)
 				} else if why.starts_with("is an item read at `") {
 					Str.concat(
