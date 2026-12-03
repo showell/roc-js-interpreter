@@ -123,17 +123,19 @@ expect squares_in("#####\n#####\n#####\n#####\n#####") == 30
 ## A seeded map's cells, `size` by `size`, row by row: each a tree when the
 ## Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
 ## under `density`, as x86/squares/maps.shale's `generated` draws them:
-## squares.kava's `seededCells`, line for line, but that the list starts at
-## its size (README.md, "The two programs side by side").
+## squares.kava's `seededCells`, line for line: the list starts empty and
+## grows as the KavaScript's does (README.md, "The two programs side by
+## side").
 seeded_cells : {
 	size : U64,
 	density : U64,
 	seed : U64,
 } -> List(Bool)
 seeded_cells = |{ size, density, seed }| {
-	var $cells = List.with_capacity(size * size)
+	var $cells = []
 	var $draw = seed
-	for _ in 0..<(size * size) {
+	cell_count = size * size
+	for _ in 0..<cell_count {
 		$draw = ($draw * 48271) % 2147483647
 		$cells = $cells.append($draw % 100 < density)
 	}

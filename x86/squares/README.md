@@ -46,11 +46,11 @@ It asks whether either program grows faster than its algorithm. A step is one sc
 
 | a map | steps | Roc instructions (a step) | Roc allocs, reallocs | node instructions (a step) |
 |---|---|---|---|---|
-| 10 by 10 (1000 maps) | 180 | 21,219 (117.8) | 12, 0 | 79,215 (439.9) |
-| 100 by 100 (10 maps) | 197,930 | 4,750,037 (24.0) | 103, 1 | 11,922,611 (60.2) |
-| 200 by 200 (3 maps) | 1,599,551 | 32,197,412 (20.1) | 203, 2 | 67,647,936 (42.3) |
+| 10 by 10 (1000 maps) | 180 | 21,380 (118.7) | 3, 1 | 88,048 (489.0) |
+| 100 by 100 (10 maps) | 197,930 | 5,956,761 (30.1) | 9, 9 | 12,732,334 (64.3) |
+| 200 by 200 (3 maps) | 1,599,551 | 41,901,340 (26.2) | 10, 12 | 70,918,325 (44.3) |
 
-From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 224x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Allocations grow with the rows, not the cells: one a row, since each list starts at its size (the rows at the count of lines, a row at the width of the row before it), and never a copy. Before that, each row grew from empty: 207 allocations and 106 reallocations a 100 by 100 map, 607 and 407 a 200 by 200 one, all on the row's `append` (roc-alloc-trace's `where`: `list_reserve_for_append`), for about the same instructions. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too.
+These are the flat layout's (the two programs side by side, below), measured on 2026-12-03 at 16:30. From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 279x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Roc's allocations are a map's few lists, each grown by doubling (a reallocation a doubling), so they grow with the log of the cells, never a copy. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too. (The earlier list of rows cost 103 allocations a 100 by 100 map, one a row, and 207 before its rows started at their size.)
 
 ## The race
 
@@ -74,20 +74,20 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 | 5 | the output | **the same**: one line, `400 maps of 200 by 200 at 40% trees: <total> squares`, the total summed in the same order |
 | 6 | the integer types: Roc's are `U64`, the KavaScript's `i64` | **forced**: a Roc list is indexed by `U64` alone, and KavaScript has no unsigned type; no value of the race leaves 0 to 2^47, so neither type's overflow trap can fire |
 | 7 | the sizes: Roc reads its four numbers from its arguments; the KavaScript holds them as `const` lines js-to-wasm sees | **forced**: js-to-wasm's module takes no arguments (its host passes none), and Roc runs at compile time any call whose arguments are all known then, so a Roc race of constants would be counted while compiling: a probe with the four numbers written in `main!` was still in `roc build --opt=speed` after 7 minutes (stopped there), where the program that reads them builds in 1.6 s |
-| 8 | the generated map's list: Roc starts it at its size (`List.with_capacity`), the KavaScript's `[]` grows by doubling | **kept**: KavaScript has no way to say a capacity, and this repository's Roc starts an accumulator at its size; the cost is one growth a doubling, linear in the cells, beside the race's rows × width² |
+| 8 | the generated map's list: Roc started it at its size (`List.with_capacity`), the KavaScript's `[]` grows by doubling | **same**: Roc's starts empty and grows too; KavaScript has no way to reserve, and a later wasm lane presizes arrays whose trip count is known |
 | 9 | a cell's size: Roc's `Bool` is a byte; wasm's `boolean[]` item is 8 bytes | **forced**: js-to-wasm's representation |
 | 10 | the process: wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare | **forced**: how each runs |
 | 11 | memory: wasm has no collector and frees nothing, so its peak holds every map; Roc frees each map | **forced**: js-to-wasm's runtime |
 
 The examples' path differs too (Roc reads a map from an argument, the KavaScript from its MAPS line), but the race never takes it: the race's KavaScript has it cut out, since js-to-wasm refuses `charAt` and `charCodeAt`.
 
-**The verdict,** 2026-12-03, 16:28 to 16:29, after the programs were made alike (this branch at 3b40ba7), load 0.93 to 0.98, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
+**The verdict,** 2026-12-03, 16:30 to 16:32, with the programs alike and Roc's generated map grown from `[]` as the KavaScript's is, load 0.77 to 0.99, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
 
 | contestant | wall | CPU | peak |
 |---|---|---|---|
-| wasm (js-to-wasm, V8) | 10.72 s | 10.71 s | 374.5 MiB |
-| roc | 5.54 s | 5.42 s | 0.3 MiB |
+| wasm (js-to-wasm, V8) | 10.88 s | 10.77 s | 374.5 MiB |
+| roc | 5.96 s | 5.96 s | 0.3 MiB |
 
-On wall time, Roc is 1.94x faster than wasm. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`. Before the programs were made alike, at master 4adc73e, it was wasm 11.37 s and Roc 3.93 s, Roc 2.89x faster: Roc's own time rose 41% with the flat layout (a division and a remainder a tree, and every read checked), and wasm's fell 6%, within the box's drift.
+On wall time, Roc is 1.83x faster than wasm. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`. Before the programs were made alike, at master 4adc73e, it was wasm 11.37 s and Roc 3.93 s, Roc 2.89x faster; the flat layout (a division and a remainder a tree, every read checked) and the grown list took Roc's time up 52%.
 
 It has no rung sizes or compile-time budget in x86/ladder.shale yet, and no row in x86/RACES.md.
