@@ -1,10 +1,10 @@
 -- budget: steps=100000000 arena_bytes=268435456
 -- x86/squares.shale: the squares race, x86/squares/squares.kava's race mode
 -- (the squares in MAPS seeded maps, each 200 by 200 at 40% trees, made in
--- the program and counted; x86/squares/README.md) four ways: compiled by
--- js-x86, compiled by js-to-wasm and run by node's WebAssembly, stripped and
--- run by node, and x86/squares/squares.roc's race mode built by Roc's
--- release build (LLVM, --opt=speed, from the shared cache). The race is the
+-- the program and counted; x86/squares/README.md) two ways: compiled by
+-- js-to-wasm and run by node's WebAssembly, and x86/squares/squares.roc's
+-- race mode built by Roc's release build (LLVM, --opt=speed, from the
+-- shared cache). Roc against wasm alone (Steve, 2026-12-03). The race is the
 -- wall time of each one's whole run. check.shale does not run it: its
 -- numbers are timings. From the repository's root:
 --
@@ -13,17 +13,17 @@
 --   shale x86/squares.shale maps=50         # any count of at least 1
 --   shale x86/squares.shale runs=3          # three runs of each in turn, and the medians
 --
--- The three KavaScript contestants run one program, the race's: a copy of
+-- The KavaScript contestant runs the race's program: a copy of
 -- squares.kava under the build mount with its RACE_MAPS line set and the
 -- examples' parse cut out (from its `// A map's cells` comment to its
 -- `// A seeded map's cells` one, and the `else` that reads MAPS), since
 -- js-to-wasm refuses `charAt` and `charCodeAt` and the race never parses.
 -- Roc's sizes are its arguments (`squares-roc race MAPS SIZE DENSITY
 -- SEED`), so nothing of the race is known when Roc compiles it. Each
--- contestant prints one line, which must be node's, and node's must name
--- the maps asked for.
+-- contestant prints one line, which must name the maps asked for, and the
+-- two lines must be the same.
 --
--- The four run niced, one after the other, each pinned to core 1, with
+-- The two run niced, one after the other, each pinned to core 1, with
 -- its CPU time and peak memory beside its wall time (x86/executables.shale's
 -- `pinned_run`). It takes the box's heavy lock (x86/heavy_lock.shale): one
 -- slot for a single run, the whole box for `runs=` above 1, which times.
@@ -137,27 +137,20 @@ function main()
   local text = race_text(n)
   local dir = executables_dir()
   local kava_copy = dir .. "/squares-race.kava"
-  local js_copy = dir .. "/squares-race.js"
-  local path = dir .. "/squares-race"
   local wasm = dir .. "/squares-race.wasm"
   replace(kava_copy, text)
-  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
-  local bytes = written_executable(WHO, exe, kava_text(text, "squares.kava"), path)
   local wasm_exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local wasm_bytes = wasm_written(wasm_exe, text, wasm)
-  must(run({"shale", "kava/kava.shale", "file=" .. kava_copy, "mode=strip", "out=" .. js_copy}, {timeout_ms = 600000, tail = 20, nice = 19}))
   local roc_exe = built_roc(WHO, ROC_RACE, "squares-roc", "speed")
   local roc_argv = {roc_exe, "race", "" .. n, "" .. SIZE, "" .. DENSITY, "" .. SEED}
   local contestants = {
-    {who = "compiled", argv = {real(path)}, want = WANT_BINARY},
     {who = "wasm", argv = {"node", real("wasm/host.mjs"), real(wasm)}, want = WANT_WASM},
-    {who = "node", argv = {"node", real(js_copy)}, want = WANT_NODE},
     {who = "roc", argv = roc_argv, want = WANT_ROC_RACE},
   }
   local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   local first = n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "% trees: "
-  print(n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "%; the executable: " .. bytes .. " bytes; the module: " .. wasm_bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
+  print(n .. " maps of " .. SIZE .. " by " .. SIZE .. " at " .. DENSITY .. "%; the module: " .. wasm_bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
   if runs > 1 then
     local warm = {}
     for c in contestants do
@@ -173,8 +166,8 @@ function main()
     local got = {}
     for c in contestants do got[c.who] = raced(c.who, c.argv, c.want) end
     if want == nil then
-      want = got.node.out
-      if not starts_with(want, first) or #lines(trim(want)) ~= 1 then fail(WHO .. ": node printed not the one line wanted:\n" .. want) end
+      want = got.roc.out
+      if not starts_with(want, first) or #lines(trim(want)) ~= 1 then fail(WHO .. ": roc printed not the one line wanted:\n" .. want) end
       print(trim(want))
     end
     for c in contestants do
@@ -185,14 +178,14 @@ function main()
       local line = c.who .. ": " .. secs(r.ms) .. " " .. usage_text(r.cpu_ms, r.rss_kb) .. ", " .. ok
       if c.who ~= "roc" then line = line .. "; " .. c.who .. "/roc " .. ratio(r.ms, got.roc.ms) end
       print(line)
-      if ok ~= "matched" then fail(WHO .. ": " .. c.who .. " printed\n" .. r.out .. "where node printed\n" .. want) end
+      if ok ~= "matched" then fail(WHO .. ": " .. c.who .. " printed\n" .. r.out .. "where roc printed\n" .. want) end
     end
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
     local m = {}
     for c in contestants do m[c.who] = medians(times[c.who]) end
-    print("medians of " .. runs .. ": compiled " .. m.compiled.text .. ", wasm " .. m.wasm.text .. ", node " .. m.node.text .. ", roc " .. m.roc.text .. "; on wall time compiled/roc " .. ratio(m.compiled.ms, m.roc.ms) .. ", wasm/roc " .. ratio(m.wasm.ms, m.roc.ms) .. ", node/roc " .. ratio(m.node.ms, m.roc.ms) .. ", compiled/node " .. ratio(m.compiled.ms, m.node.ms) .. "; " .. after)
+    print("medians of " .. runs .. ": wasm " .. m.wasm.text .. ", roc " .. m.roc.text .. "; on wall time wasm/roc " .. ratio(m.wasm.ms, m.roc.ms) .. "; " .. after)
   end
   heavy_unlock(held)
 end
