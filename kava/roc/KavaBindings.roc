@@ -93,7 +93,7 @@ KavaBindings :: [].{
 		# Each parameter that is no plain name, each rest, and each default
 		# value in a pattern that isn't a literal, in the order the walk
 		# meets them (KavaCostCheck.shapes_held judges them).
-		shapes : List(KavaBindings.Shape),
+		shapes : List(KavaBindings.ParameterForm),
 	}
 
 	## A parameter that is no plain name, a rest `...r` in a pattern, or a
@@ -104,7 +104,7 @@ KavaBindings :: [].{
 	## inside another pattern; and in what: `const [...] = name`
 	## (`ConstOfName`), `for (const [...] of name)` (`ForConstOfName`), or
 	## anything else.
-	Shape : {
+	ParameterForm : {
 		scope : U64,
 		at : Ast.Where,
 		function : Str,
@@ -506,7 +506,12 @@ KavaBindings :: [].{
 			Patterned({ items, rest: rest_of }) => {
 				var $walk = KavaBindings.parameter_shapes(
 					started,
-					{ serial, definition, items, rest: rest_of },
+					{
+						serial,
+						definition,
+						parameters: items,
+						rest: rest_of,
+					},
 				)
 				for item in items {
 					$walk = KavaBindings.pattern($walk, { pattern: item.pattern, write: Bare })
@@ -525,10 +530,10 @@ KavaBindings :: [].{
 	{
 		serial : U64,
 		definition : Ast.FunctionDefinition,
-		items : List(Ast.Parameter),
+		parameters : List(Ast.Parameter),
 		rest : Ast.Rest,
 	} -> KavaBindings.Gather
-	parameter_shapes = |walk, { serial, definition, items, rest: rest_of }| {
+	parameter_shapes = |walk, { serial, definition, parameters, rest: rest_of }| {
 		shape = |kind, written| {
 			scope: serial,
 			at: KavaBindings.first_place(written) ?? definition.at,
@@ -536,7 +541,7 @@ KavaBindings :: [].{
 			kind,
 		}
 		var $shapes = walk.bindings.shapes
-		for item in items {
+		for item in parameters {
 			match item.pattern {
 				Leaf(ToName(_, _, _)) => {}
 				_ => {

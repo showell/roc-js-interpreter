@@ -45,16 +45,21 @@ NumberReading :: [].{
 
 	## `parseInt` of the value `rdi` with the radix `rsi` (`undefined` when
 	## none is given), in `rax` (the header).
-	parse_int : Str
-	parse_int = "runtime_parse_int"
+	parse_integer : Str
+	parse_integer = "runtime_parse_int"
 
 	## `isNaN` of the value `rdi`, a boolean's bits in `rax`.
-	is_nan : Str
-	is_nan = "runtime_is_nan"
+	not_a_number_test : Str
+	not_a_number_test = "runtime_is_nan"
 
 	## The routines, laid down with Runtime's.
 	items : List(Assembly.Statement)
-	items = [number_of_text_items, number_of_value_items, parse_int_items, is_nan_items].join()
+	items = [
+		text_number_items,
+		value_number_items,
+		parse_integer_items,
+		not_a_number_test_items,
+	].join()
 
 	## The texts the routines stop with, each under its label.
 	texts : List((Str, Str))
@@ -86,8 +91,8 @@ NumberReading :: [].{
 }
 
 ## The bits of NaN, as `NaN` is written.
-nan_bits : I64
-nan_bits = 0x7FF8000000000000
+not_a_number_bits : I64
+not_a_number_bits = 0x7FF8000000000000
 
 ## The 8 bytes of `Infinity`, read as one little-endian word.
 infinity_word : I64
@@ -105,8 +110,8 @@ byte_at = |reg, past| Emit.byte_load(
 )
 
 ## `reg` or-ed with 0x20: an ASCII letter made lower case.
-lowered : X86.Register -> Assembly.Statement
-lowered = |reg| Instruction(
+lower_case_statement : X86.Register -> Assembly.Statement
+lower_case_statement = |reg| Instruction(
 	AluImm({
 		operation: Or,
 		to: reg,
@@ -117,8 +122,8 @@ lowered = |reg| Instruction(
 ## The statements that jump to `label` unless the byte in `rax` is
 ## JavaScript's whitespace in ASCII: a space, or a tab to a carriage return.
 ## They change `rax`.
-unless_space : Str -> List(Assembly.Statement)
-unless_space = |label| [
+unless_space_statements : Str -> List(Assembly.Statement)
+unless_space_statements = |label| [
 	Emit.cmp_imm(Rax, 32),
 	Emit.jcc(E, "${label}_space"),
 	Emit.minus_imm(Rax, 9),
@@ -129,28 +134,32 @@ unless_space = |label| [
 
 ## The statements that move the cursor `rsi` past the whitespace that
 ## starts the string `r10` (unboxed), whose end is `r9`, jumping to `empty`
-## when nothing else is left. They change `rax`.
-leading_space : { label : Str, empty : Str } -> List(Assembly.Statement)
-leading_space = |{ label, empty }| [
+## when nothing else is left; their labels are under `routine`'s. They
+## change `rax`.
+leading_space_statements : { routine : Str, empty : Str } -> List(Assembly.Statement)
+leading_space_statements = |{ routine, empty }| {
+	label = "${routine}_lead"
 	[
-		Emit.mark("${label}_byte"),
-		Emit.cmp(Rsi, R9),
-		Emit.jcc(Ae, empty),
-		byte_at(Rax, 0),
-	],
-	unless_space("${label}_done"),
-	[
-		Emit.plus_imm(Rsi, 1),
-		Emit.jmp("${label}_byte"),
-		Emit.mark("${label}_done"),
-	],
-].join()
+		[
+			Emit.mark("${label}_byte"),
+			Emit.cmp(Rsi, R9),
+			Emit.jcc(Ae, empty),
+			byte_at(Rax, 0),
+		],
+		unless_space_statements("${label}_done"),
+		[
+			Emit.plus_imm(Rsi, 1),
+			Emit.jmp("${label}_byte"),
+			Emit.mark("${label}_done"),
+		],
+	].join()
+}
 
 ## The statements that move the cursor `rsi` past a `+` or a `-`, `rdx`
 ## set to 1 for a `-` and 0 otherwise. The cursor is before the end. They
 ## change `rax`.
-signed : Str -> List(Assembly.Statement)
-signed = |label| [
+sign_statements : Str -> List(Assembly.Statement)
+sign_statements = |label| [
 	Emit.zero(Rdx),
 	byte_at(Rax, 0),
 	Emit.cmp_imm(Rax, '+'),
@@ -164,9 +173,9 @@ signed = |label| [
 ]
 
 ## The statements that move the cursor `rsi` past a run of decimal digits,
-## before the end `r9`, adding their count to `counter`. They change `rax`.
-digit_run : { label : Str, counter : X86.Register } -> List(Assembly.Statement)
-digit_run = |{ label, counter }| [
+## before the end `r9`, adding their count to `r11`. They change `rax`.
+digit_run_statements : Str -> List(Assembly.Statement)
+digit_run_statements = |label| [
 	Emit.mark("${label}_byte"),
 	Emit.cmp(Rsi, R9),
 	Emit.jcc(Ae, "${label}_done"),
@@ -174,7 +183,7 @@ digit_run = |{ label, counter }| [
 	Emit.minus_imm(Rax, '0'),
 	Emit.cmp_imm(Rax, 10),
 	Emit.jcc(Ae, "${label}_done"),
-	Emit.plus_imm(counter, 1),
+	Emit.plus_imm(R11, 1),
 	Emit.plus_imm(Rsi, 1),
 	Emit.jmp("${label}_byte"),
 	Emit.mark("${label}_done"),
@@ -182,8 +191,8 @@ digit_run = |{ label, counter }| [
 
 ## The whole number `rax` made a double's bits in `rax`, its sign `rdx` (1
 ## for a minus) put on it, so `-0` keeps its sign; then the return.
-signed_double_return : List(Assembly.Statement)
-signed_double_return = [
+signed_double_return_statements : List(Assembly.Statement)
+signed_double_return_statements = [
 	Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
 	Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 	Emit.shl(Rdx, 63),
@@ -201,15 +210,18 @@ signed_double_return = [
 ## cursor and `r9` the end, each end's whitespace trimmed first; `r8` keeps
 ## where the trimmed text starts, for the recognizer. The fast way reads a
 ## sign and up to 15 digits into `rax`, counted in `r11`; anything else is
-## the recognizer's (`number_text_items`).
-number_of_text_items : List(Assembly.Statement)
-number_of_text_items = {
+## the recognizer's (`numeric_literal_items`).
+text_number_items : List(Assembly.Statement)
+text_number_items = {
 	start = NumberReading.number_of_text
 	[
 		[Emit.mark(start), Emit.mov(R10, Rdi)],
 		RuntimeBuilders.unboxed_items(R10),
 		[Emit.load(R9, Emit.mem(R10, 0)), Emit.zero(Rsi)],
-		leading_space({ label: "${start}_lead", empty: "${start}_empty" }),
+		leading_space_statements({
+			routine: NumberReading.number_of_text,
+			empty: "${start}_empty",
+		}),
 		# A byte that isn't whitespace lies before the end, so this walk
 		# stops there.
 		[
@@ -223,14 +235,14 @@ number_of_text_items = {
 				}),
 			),
 		],
-		unless_space("${start}_trailed"),
+		unless_space_statements("${start}_trailed"),
 		[
 			Emit.minus_imm(R9, 1),
 			Emit.jmp("${start}_trail_byte"),
 			Emit.mark("${start}_trailed"),
 			Emit.mov(R8, Rsi),
 		],
-		signed("${start}_sign"),
+		sign_statements("${start}_sign"),
 		[
 			Emit.zero(Rax),
 			Emit.zero(R11),
@@ -261,7 +273,7 @@ number_of_text_items = {
 			Emit.test(R11, R11),
 			Emit.jcc(E, "${start}_other"),
 		],
-		signed_double_return,
+		signed_double_return_statements,
 		[
 			Emit.mark("${start}_empty"),
 			Emit.zero(Rax),
@@ -269,7 +281,7 @@ number_of_text_items = {
 			Emit.mark("${start}_other"),
 			Emit.mov(Rsi, R8),
 		],
-		number_text_items,
+		numeric_literal_items,
 	].join()
 }
 
@@ -280,11 +292,11 @@ number_of_text_items = {
 ## optional fraction, at least one digit in all, then an optional exponent
 ## of a sign and a digit or more. Text it matches stops the program (the
 ## fast way took every form compiled); text it doesn't is NaN.
-number_text_items : List(Assembly.Statement)
-number_text_items = {
+numeric_literal_items : List(Assembly.Statement)
+numeric_literal_items = {
 	at = "runtime_number_text"
 	valid = "${at}_valid"
-	nan = "${at}_nan"
+	not_a_number = "${at}_nan"
 	# A run of digits of a radix of 2, 8 or 16 to the end, at least one.
 	radix_run = |{ label, digit }| [
 		[
@@ -301,17 +313,17 @@ number_text_items = {
 	below = |limit| [
 		Emit.minus_imm(Rax, '0'),
 		Emit.cmp_imm(Rax, limit),
-		Emit.jcc(Ae, nan),
+		Emit.jcc(Ae, not_a_number),
 	]
 	hex_digit = [
 		Emit.mov(Rcx, Rax),
 		Emit.minus_imm(Rcx, '0'),
 		Emit.cmp_imm(Rcx, 10),
 		Emit.jcc(B, "${at}_hex_digit"),
-		lowered(Rax),
+		lower_case_statement(Rax),
 		Emit.minus_imm(Rax, 'a'),
 		Emit.cmp_imm(Rax, 6),
-		Emit.jcc(Ae, nan),
+		Emit.jcc(Ae, not_a_number),
 		Emit.mark("${at}_hex_digit"),
 	]
 	[
@@ -325,7 +337,7 @@ number_text_items = {
 			Emit.cmp_imm(Rax, '0'),
 			Emit.jcc(Ne, "${at}_decimal"),
 			byte_at(Rax, 1),
-			lowered(Rax),
+			lower_case_statement(Rax),
 			Emit.cmp_imm(Rax, 'x'),
 			Emit.jcc(E, "${at}_hex"),
 			Emit.cmp_imm(Rax, 'o'),
@@ -338,7 +350,7 @@ number_text_items = {
 		radix_run({ label: "${at}_octal", digit: below(8) }),
 		radix_run({ label: "${at}_binary", digit: below(2) }),
 		[Emit.mark("${at}_decimal")],
-		signed("${at}_sign"),
+		sign_statements("${at}_sign"),
 		[
 			Emit.mov(Rcx, R9),
 			Emit.minus(Rcx, Rsi),
@@ -358,7 +370,7 @@ number_text_items = {
 			Emit.mark("${at}_digits"),
 			Emit.zero(R11),
 		],
-		digit_run({ label: "${at}_whole", counter: R11 }),
+		digit_run_statements("${at}_whole"),
 		[
 			Emit.cmp(Rsi, R9),
 			Emit.jcc(Ae, "${at}_mantissa"),
@@ -367,43 +379,43 @@ number_text_items = {
 			Emit.jcc(Ne, "${at}_mantissa"),
 			Emit.plus_imm(Rsi, 1),
 		],
-		digit_run({ label: "${at}_fraction", counter: R11 }),
+		digit_run_statements("${at}_fraction"),
 		[
 			Emit.mark("${at}_mantissa"),
 			Emit.test(R11, R11),
-			Emit.jcc(E, nan),
+			Emit.jcc(E, not_a_number),
 			Emit.cmp(Rsi, R9),
 			Emit.jcc(Ae, valid),
 			byte_at(Rax, 0),
-			lowered(Rax),
+			lower_case_statement(Rax),
 			Emit.cmp_imm(Rax, 'e'),
-			Emit.jcc(Ne, nan),
+			Emit.jcc(Ne, not_a_number),
 			Emit.plus_imm(Rsi, 1),
 			Emit.cmp(Rsi, R9),
-			Emit.jcc(Ae, nan),
+			Emit.jcc(Ae, not_a_number),
 		],
-		signed("${at}_exponent_sign"),
+		sign_statements("${at}_exponent_sign"),
 		[Emit.zero(R11)],
-		digit_run({ label: "${at}_exponent", counter: R11 }),
+		digit_run_statements("${at}_exponent"),
 		[
 			Emit.test(R11, R11),
-			Emit.jcc(E, nan),
+			Emit.jcc(E, not_a_number),
 			Emit.cmp(Rsi, R9),
-			Emit.jcc(Ne, nan),
+			Emit.jcc(Ne, not_a_number),
 			Emit.mark(valid),
 		],
 		RuntimeBuilders.stopping_items("runtime_text_number_of_text"),
 		[
-			Emit.mark(nan),
-			Emit.imm(Rax, nan_bits),
+			Emit.mark(not_a_number),
+			Emit.imm(Rax, not_a_number_bits),
 			Emit.ret,
 		],
 	].join()
 }
 
 ## `runtime_number_of_value`, by the value's tag.
-number_of_value_items : List(Assembly.Statement)
-number_of_value_items = {
+value_number_items : List(Assembly.Statement)
+value_number_items = {
 	start = NumberReading.number_of_value
 	[
 		[Emit.mark(start)],
@@ -427,10 +439,10 @@ number_of_value_items = {
 ## (unboxed), `rsi` the cursor and `r9` the end, as in `Number`'s routine.
 ## `r11` says whether a `0x` may set the radix, then counts the digits; the
 ## value is built in `rax`.
-parse_int_items : List(Assembly.Statement)
-parse_int_items = {
-	start = NumberReading.parse_int
-	nan = "${start}_nan"
+parse_integer_items : List(Assembly.Statement)
+parse_integer_items = {
+	start = NumberReading.parse_integer
+	not_a_number = "${start}_nan"
 	[
 		[Emit.mark(start), Emit.mov(R8, Rsi)],
 		RuntimeBuilders.unless_string_items({ reg: Rdi, label: "${start}_not_text" }),
@@ -463,8 +475,8 @@ parse_int_items = {
 		],
 		RuntimeBuilders.unboxed_items(R10),
 		[Emit.load(R9, Emit.mem(R10, 0)), Emit.zero(Rsi)],
-		leading_space({ label: "${start}_lead", empty: nan }),
-		signed("${start}_sign"),
+		leading_space_statements({ routine: NumberReading.parse_integer, empty: not_a_number }),
+		sign_statements("${start}_sign"),
 		[
 			# Radix 0 is 10, with a `0x` read; any other outside 2 to 36 is
 			# NaN; only 16 reads a `0x`.
@@ -475,9 +487,9 @@ parse_int_items = {
 			Emit.jmp("${start}_prefix"),
 			Emit.mark("${start}_radix_given"),
 			Emit.cmp_imm(R8, 2),
-			Emit.jcc(L, nan),
+			Emit.jcc(L, not_a_number),
 			Emit.cmp_imm(R8, 36),
-			Emit.jcc(G, nan),
+			Emit.jcc(G, not_a_number),
 			Emit.cmp_imm(R8, 16),
 			Emit.jcc(E, "${start}_prefix"),
 			Emit.zero(R11),
@@ -492,7 +504,7 @@ parse_int_items = {
 			Emit.cmp_imm(Rax, '0'),
 			Emit.jcc(Ne, "${start}_digits"),
 			byte_at(Rax, 1),
-			lowered(Rax),
+			lower_case_statement(Rax),
 			Emit.cmp_imm(Rax, 'x'),
 			Emit.jcc(Ne, "${start}_digits"),
 			Emit.plus_imm(Rsi, 2),
@@ -511,7 +523,7 @@ parse_int_items = {
 			Emit.minus_imm(Rcx, '0'),
 			Emit.jmp("${start}_valued"),
 			Emit.mark("${start}_letter"),
-			lowered(Rcx),
+			lower_case_statement(Rcx),
 			Emit.cmp_imm(Rcx, 'a'),
 			Emit.jcc(B, "${start}_done"),
 			Emit.minus_imm(Rcx, 'a' - 10),
@@ -530,12 +542,12 @@ parse_int_items = {
 			Emit.jmp("${start}_digit"),
 			Emit.mark("${start}_done"),
 			Emit.test(R11, R11),
-			Emit.jcc(E, nan),
+			Emit.jcc(E, not_a_number),
 		],
-		signed_double_return,
+		signed_double_return_statements,
 		[
-			Emit.mark(nan),
-			Emit.imm(Rax, nan_bits),
+			Emit.mark(not_a_number),
+			Emit.imm(Rax, not_a_number_bits),
 			Emit.ret,
 		],
 		[Emit.mark("${start}_not_text")],
@@ -548,15 +560,15 @@ parse_int_items = {
 }
 
 ## `runtime_is_nan`: `Number` of the value, then NaN's test.
-is_nan_items : List(Assembly.Statement)
-is_nan_items = [
-	Emit.mark(NumberReading.is_nan),
+not_a_number_test_items : List(Assembly.Statement)
+not_a_number_test_items = [
+	Emit.mark(NumberReading.not_a_number_test),
 	Emit.call(NumberReading.number_of_value),
 	Emit.to_xmm(Xmm0, Rax),
 	Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
 	Emit.imm(Rax, Boxing.false_bits),
-	Emit.jcc(Np, "${NumberReading.is_nan}_done"),
+	Emit.jcc(Np, "${NumberReading.not_a_number_test}_done"),
 	Emit.imm(Rax, Boxing.true_bits),
-	Emit.mark("${NumberReading.is_nan}_done"),
+	Emit.mark("${NumberReading.not_a_number_test}_done"),
 	Emit.ret,
 ]

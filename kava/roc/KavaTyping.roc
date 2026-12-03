@@ -489,7 +489,7 @@ KavaTyping :: [].{
 					column: place.column,
 				})
 			}
-			if KavaTyping.typescript_only.contains(class_name) {
+			if KavaTyping.typescript_only_names.contains(class_name) {
 				return Err({
 					why: Str.join_with(
 						[
@@ -524,8 +524,8 @@ KavaTyping :: [].{
 	## TypeScript's type names that KavaScript has no type for, named apart
 	## so the refusal says to write the value's own type, not to declare a
 	## class. Any other unknown name is refused as naming no class.
-	typescript_only : List(Str)
-	typescript_only = ["any", "unknown", "object", "never", "undefined", "null", "symbol"]
+	typescript_only_names : List(Str)
+	typescript_only_names = ["any", "unknown", "object", "never", "undefined", "null", "symbol"]
 
 	## Each class a type names, inside arrays and records too.
 	classes_named : KavaTypes.Shape -> List(Str)
@@ -2047,7 +2047,7 @@ KavaTyping :: [].{
 			var $walk = walk
 			for part in parts {
 				(after, known) = KavaTyping.free_type($walk, part)
-				$walk = KavaTyping.coerced(
+				$walk = KavaTyping.operands_coerced(
 					after,
 					{
 						site: Slot,
@@ -2127,7 +2127,7 @@ KavaTyping :: [].{
 				_ => read_object
 			}
 			(after_key, key_known) = KavaTyping.free_type(after, key)
-			keyed = KavaTyping.coerced(
+			keyed = KavaTyping.operands_coerced(
 				after_key,
 				{
 					site: Key,
@@ -2147,7 +2147,7 @@ KavaTyping :: [].{
 		)
 		OptionalIndex(object, key, at) => {
 			(after_key, key_known) = KavaTyping.free_type(KavaTyping.free_type(walk, object).0, key)
-			keyed = KavaTyping.coerced(
+			keyed = KavaTyping.operands_coerced(
 				after_key,
 				{
 					site: Key,
@@ -2733,23 +2733,23 @@ KavaTyping :: [].{
 	## The walk with a refusal when typed code converts a value its type
 	## doesn't allow (KavaCoercions.roc, the allow-list): each operand its
 	## code and what the walk proved of it. Untyped code is held to nothing.
-	coerced : KavaTyping.Sweep,
+	operands_coerced : KavaTyping.Sweep,
 	{
-		site : KavaCoercions.Site,
+		site : KavaCoercions.Conversion,
 		operands : List((Ast.Expression, KavaTyping.Known)),
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
-	coerced = |walk, { site, operands, at }|
+	operands_coerced = |walk, { site, operands, at }|
 		if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
 			walk
 		} else {
 			seen = operands.map(
 				|(code, known)| {
-					value: KavaTyping.coerced_value(known),
+					evidence: KavaTyping.coerced_value(known),
 					text: || KavaTyping.text_of(code),
 				},
 			)
-			match KavaCoercions.held(site, seen) {
+			match KavaCoercions.check_operands(site, seen) {
 				Ok({}) => walk
 				Err(why) => KavaTyping.with_coercion_refusal(walk, { at, why })
 			}
@@ -2759,7 +2759,7 @@ KavaTyping :: [].{
 	## their type doesn't allow: `join`, and `sort` with no comparator.
 	item_coerced : KavaTyping.Sweep,
 	{
-		site : KavaCoercions.Site,
+		site : KavaCoercions.Conversion,
 		item : KavaTypes.Shape,
 		text : Str,
 		at : Ast.Where,
@@ -2768,8 +2768,8 @@ KavaTyping :: [].{
 		if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
 			walk
 		} else {
-			operand = { value: Shaped(item), text: || text }
-			match KavaCoercions.held(site, [operand]) {
+			operand = { evidence: Shaped(item), text: || text }
+			match KavaCoercions.check_operands(site, [operand]) {
 				Ok({}) => walk
 				Err(why) => KavaTyping.with_coercion_refusal(walk, { at, why })
 			}
@@ -2779,7 +2779,7 @@ KavaTyping :: [].{
 	## allow-list. A spread's values have no one proved type.
 	arguments_coerced : KavaTyping.Sweep,
 	{
-		site : KavaCoercions.Site,
+		site : KavaCoercions.Conversion,
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
@@ -2795,7 +2795,7 @@ KavaTyping :: [].{
 				Single(_) => known
 				Spread(_, _) => KavaTyping.unknown("", "is a spread")
 			}
-			$walk = KavaTyping.coerced(
+			$walk = KavaTyping.operands_coerced(
 				after,
 				{
 					site,
@@ -2850,14 +2850,14 @@ KavaTyping :: [].{
 	## The walk over a built-in's arguments, from the `skip`th, each held to
 	## its parameter in the built-in's signature (KavaCoercions.signature);
 	## typed code may call no built-in the table doesn't name.
-	called : KavaTyping.Sweep,
+	builtin_called : KavaTyping.Sweep,
 	{
-		builtin : KavaCoercions.Builtin,
+		builtin : KavaCoercions.BuiltinCall,
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
 	} -> KavaTyping.Sweep
-	called = |walk, { builtin, arguments, at, skip }| {
+	builtin_called = |walk, { builtin, arguments, at, skip }| {
 		rest = arguments.drop_first(skip)
 		if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
 			KavaTyping.elements_walked(walk, rest)
@@ -2888,7 +2888,7 @@ KavaTyping :: [].{
 		}
 	}
 
-	coerced_value : KavaTyping.Known -> KavaCoercions.Value
+	coerced_value : KavaTyping.Known -> KavaCoercions.Evidence
 	coerced_value = |known| match known {
 		Declared(shape) => Shaped(shape)
 		Plain(shape) => Shaped(shape)
@@ -3022,7 +3022,7 @@ KavaTyping :: [].{
 			Err(NoCoercion)
 		}
 		after_right = match coercion {
-			Ok(site) => KavaTyping.coerced(
+			Ok(site) => KavaTyping.operands_coerced(
 				after_operands,
 				{
 					site,
@@ -3261,7 +3261,7 @@ KavaTyping :: [].{
 			(Negate, Number(number)) => KavaTyping.literal(here, { value: -number, want })
 			(Negate, _) => {
 				(after_signed, known) = KavaTyping.expression(here, { code: value, want: want })
-				after = KavaTyping.coerced(
+				after = KavaTyping.operands_coerced(
 					after_signed,
 					{
 						site: Signed,
@@ -3299,7 +3299,7 @@ KavaTyping :: [].{
 			(TypeOf, _) => (KavaTyping.free_type(here, value).0, Plain(Text))
 			(Plus, _) => {
 				(after_signed, known) = KavaTyping.free_type(here, value)
-				after = KavaTyping.coerced(
+				after = KavaTyping.operands_coerced(
 					after_signed,
 					{
 						site: Signed,
@@ -3556,7 +3556,7 @@ KavaTyping :: [].{
 	item_written = |walk, { object, key, change, at }| {
 		(after_object, known) = KavaTyping.free_type(walk, object)
 		(walked_key, key_known) = KavaTyping.free_type(after_object, key)
-		after_key = KavaTyping.coerced(
+		after_key = KavaTyping.operands_coerced(
 			walked_key,
 			{
 				site: Key,
@@ -3832,10 +3832,10 @@ KavaTyping :: [].{
 								skip: 0,
 							}
 							after = match slot {
-								Global(_) => KavaTyping.called(here, global)
+								Global(_) => KavaTyping.builtin_called(here, global)
 								# A name declared nowhere is a global's (`parseInt`): typed code
 								# calls one only as the table names it.
-								Undeclared => KavaTyping.called(here, global)
+								Undeclared => KavaTyping.builtin_called(here, global)
 								_ => KavaTyping.untyped_reached(
 									here,
 									{ values: arguments, place: "`${name}` is untyped code" },
@@ -3875,7 +3875,7 @@ KavaTyping :: [].{
 			Member(object, method, _) => {
 				(after, known) = KavaTyping.free_type(here, object)
 				passed = match known {
-					Declared(Text) => KavaTyping.called(
+					Declared(Text) => KavaTyping.builtin_called(
 						after,
 						{
 							builtin: OfText(method),
@@ -3884,7 +3884,7 @@ KavaTyping :: [].{
 							skip: 0,
 						},
 					)
-					Plain(Text) => KavaTyping.called(
+					Plain(Text) => KavaTyping.builtin_called(
 						after,
 						{
 							builtin: OfText(method),
@@ -3971,7 +3971,7 @@ KavaTyping :: [].{
 						# A `join` or a comparator-less `sort` of a value with no proved
 						# type converts items whose types aren't known.
 						match method {
-							"join" => KavaTyping.coerced(
+							"join" => KavaTyping.operands_coerced(
 								reached,
 								{
 									site: Joined,
@@ -3979,7 +3979,7 @@ KavaTyping :: [].{
 									at,
 								},
 							)
-							"sort" if arguments.is_empty() => KavaTyping.coerced(
+							"sort" if arguments.is_empty() => KavaTyping.operands_coerced(
 								reached,
 								{
 									site: Sorted,
@@ -4052,7 +4052,7 @@ KavaTyping :: [].{
 			"`${text}` hands the items of a ${array} to ",
 			"untyped code, which could change them: ${loop}",
 		)
-		read = KavaTyping.called(
+		read = KavaTyping.builtin_called(
 			walk,
 			{
 				builtin: OfArray(method),
@@ -4098,7 +4098,7 @@ KavaTyping :: [].{
 					{ item_type: item, arguments: arguments.take_first(1) },
 				)
 				(
-					KavaTyping.called(
+					KavaTyping.builtin_called(
 						filled,
 						{
 							builtin: OfArray(method),
@@ -4574,7 +4574,7 @@ KavaTyping :: [].{
 			match argument {
 				Single(value) => {
 					(after, known) = KavaTyping.free_type($walk, value)
-					$walk = KavaTyping.coerced(
+					$walk = KavaTyping.operands_coerced(
 						after,
 						{
 							site: Argument(Number),

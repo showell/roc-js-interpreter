@@ -7,7 +7,7 @@
 ## in kind; an array's, a record's or an instance's is a walk of the whole
 ## value, and its text is rarely what the program meant.
 ##
-## One entry point, `held`, which KavaTyping calls the same way at every
+## One entry point, `check_operands`, which KavaTyping calls the same way at every
 ## site from the walk it already makes. The rules below are each a plain
 ## match: what a site takes, then the words of a refusal, each a porting
 ## instruction.
@@ -16,7 +16,7 @@ import KavaTypes
 KavaCoercions :: [].{
 
 	## A site where JavaScript converts a value by itself.
-	Site : [
+	Conversion : [
 		# a `+` with a string on either side: each side
 		Concatenated,
 		# `+` with no string side, `-`, `*`, `/`, `%`, `**`: the two sides
@@ -24,7 +24,7 @@ KavaCoercions :: [].{
 		# a unary `+` or `-`: its operand
 		Signed,
 		# a built-in's argument, held to its parameter (`signature`)
-		Argument(KavaCoercions.Parameter),
+		Argument(KavaCoercions.ArgumentRule),
 		# a template's `${...}`
 		Slot,
 		# `<`, `<=`, `>`, `>=`: the two sides
@@ -40,11 +40,11 @@ KavaCoercions :: [].{
 	## A built-in's parameter: what an argument there may be. `Passed` is
 	## an item, a value stored or a callback, which the type rules hold
 	## where the built-in uses it, not as a conversion.
-	Parameter : [Index, Text, Number, Scalar, Convertible, Passed]
+	ArgumentRule : [Index, Text, Number, Scalar, Convertible, Passed]
 
 	## A built-in typed code calls: a method of an array or a string, a
 	## global function, or `Math`'s.
-	Builtin : [
+	BuiltinCall : [
 		OfArray(Str),
 		OfText(Str),
 		OfGlobal(Str),
@@ -52,26 +52,26 @@ KavaCoercions :: [].{
 	]
 
 	## Its parameters in order, then what any further arguments are.
-	Signature : {
-		fixed : List(KavaCoercions.Parameter),
-		more : [Repeats(KavaCoercions.Parameter), NoMore],
+	BuiltinSignature : {
+		fixed : List(KavaCoercions.ArgumentRule),
+		more : [Repeats(KavaCoercions.ArgumentRule), NoMore],
 	}
 
-	## What the type rules proved of a value: its type, a whole number
-	## written bare, or nothing.
-	Value : [Shaped(KavaTypes.Shape), Literal, Unproved]
+	## The evidence of what a value is: the type the rules proved of it, a
+	## whole number written bare, or nothing.
+	Evidence : [Shaped(KavaTypes.Shape), Literal, Unproved]
 
 	## An operand: its value, and its text, made only for a refusal's words.
-	Operand : { value : KavaCoercions.Value, text : () -> Str }
+	Operand : { evidence : KavaCoercions.Evidence, text : () -> Str }
 
 	## Nothing, or why the site refuses one of its operands.
-	held : KavaCoercions.Site, List(KavaCoercions.Operand) -> Try({}, Str)
-	held = |site, operands| {
+	check_operands : KavaCoercions.Conversion, List(KavaCoercions.Operand) -> Try({}, Str)
+	check_operands = |site, operands| {
 		if site == Compared or site == Arithmetic {
-			return KavaCoercions.paired(site, operands)
+			return KavaCoercions.check_pair(site, operands)
 		}
 		for operand in operands {
-			if !KavaCoercions.takes(site, operand.value) {
+			if !KavaCoercions.takes(site, operand.evidence) {
 				return Err(KavaCoercions.refusal(site, operand))
 			}
 		}
@@ -82,7 +82,7 @@ KavaCoercions :: [].{
 
 	## Whether a site takes a value. **The allow-list:** anything unnamed is
 	## refused.
-	takes : KavaCoercions.Site, KavaCoercions.Value -> Bool
+	takes : KavaCoercions.Conversion, KavaCoercions.Evidence -> Bool
 	takes = |site, value| match (site, value) {
 		(Concatenated, Literal) => True
 		(Concatenated, Shaped(shape)) => KavaCoercions.is_scalar(shape)
@@ -116,7 +116,7 @@ KavaCoercions :: [].{
 
 	## Each built-in typed code may call, with its parameters. **The
 	## allow-list:** a built-in not named here is refused in typed code.
-	signature : KavaCoercions.Builtin -> Try(KavaCoercions.Signature, [Unlisted])
+	signature : KavaCoercions.BuiltinCall -> Try(KavaCoercions.BuiltinSignature, [Unlisted])
 	signature = |builtin| match builtin {
 		OfArray("push") => Ok(KavaCoercions.repeating(Passed))
 		OfArray("unshift") => Ok(KavaCoercions.repeating(Passed))
@@ -175,15 +175,15 @@ KavaCoercions :: [].{
 		_ => Err(Unlisted)
 	}
 
-	taking : List(KavaCoercions.Parameter) -> KavaCoercions.Signature
+	taking : List(KavaCoercions.ArgumentRule) -> KavaCoercions.BuiltinSignature
 	taking = |fixed| { fixed, more: NoMore }
 
-	repeating : KavaCoercions.Parameter -> KavaCoercions.Signature
+	repeating : KavaCoercions.ArgumentRule -> KavaCoercions.BuiltinSignature
 	repeating = |each| { fixed: [], more: Repeats(each) }
 
 	## Each argument's parameter, for a call of `count` arguments, or why
 	## typed code may not make the call.
-	parameters : KavaCoercions.Builtin, U64 -> Try(List(KavaCoercions.Parameter), Str)
+	parameters : KavaCoercions.BuiltinCall, U64 -> Try(List(KavaCoercions.ArgumentRule), Str)
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
 		match KavaCoercions.signature(builtin) {
@@ -218,7 +218,7 @@ KavaCoercions :: [].{
 		}
 	}
 
-	parameter_text : KavaCoercions.Parameter -> Str
+	parameter_text : KavaCoercions.ArgumentRule -> Str
 	parameter_text = |parameter| match parameter {
 		Index => "a built-in's index or count, an i32 or an i64"
 		Text => "a built-in's text, a string"
@@ -228,7 +228,7 @@ KavaCoercions :: [].{
 		Passed => "passed on"
 	}
 
-	builtin_text : KavaCoercions.Builtin -> Str
+	builtin_text : KavaCoercions.BuiltinCall -> Str
 	builtin_text = |builtin| match builtin {
 		OfArray(method) => "an array's ${method}"
 		OfText(method) => "a string's ${method}"
@@ -238,9 +238,9 @@ KavaCoercions :: [].{
 
 	## The sites of two sides, each pair they take: a comparison two numbers
 	## or two strings; arithmetic two numbers or two bigints.
-	paired : KavaCoercions.Site, List(KavaCoercions.Operand) -> Try({}, Str)
-	paired = |site, operands| {
-		kinds = operands.map(|operand| KavaCoercions.kind_of(operand.value))
+	check_pair : KavaCoercions.Conversion, List(KavaCoercions.Operand) -> Try({}, Str)
+	check_pair = |site, operands| {
+		kinds = operands.map(|operand| KavaCoercions.kind_of(operand.evidence))
 		is_taken = match (site, kinds) {
 			(Compared, [Numeric, Numeric]) => True
 			(Compared, [Textual, Textual]) => True
@@ -277,7 +277,7 @@ KavaCoercions :: [].{
 		}
 	}
 
-	kind_of : KavaCoercions.Value -> [Numeric, Textual, Large, Other]
+	kind_of : KavaCoercions.Evidence -> [Numeric, Textual, Large, Other]
 	kind_of = |value| match value {
 		Literal => Numeric
 		Shaped(Number) => Numeric
@@ -310,8 +310,8 @@ KavaCoercions :: [].{
 
 	# ---- the words of a refusal -----------------------------------------------
 
-	refusal : KavaCoercions.Site, KavaCoercions.Operand -> Str
-	refusal = |site, { value, text }| {
+	refusal : KavaCoercions.Conversion, KavaCoercions.Operand -> Str
+	refusal = |site, { evidence, text }| {
 		said = "`${text()}`"
 		place = match site {
 			Concatenated => "${said} is joined to a string by `+`, which converts it to text"
@@ -324,7 +324,7 @@ KavaCoercions :: [].{
 			Joined => "${said} is joined, which converts each item to text"
 			Sorted => "${said} is sorted with no comparator, which compares each item's text"
 		}
-		"${place}, ${KavaCoercions.fix(site, value)}"
+		"${place}, ${KavaCoercions.fix(site, evidence)}"
 	}
 
 	rows_joined : Str
@@ -353,7 +353,7 @@ KavaCoercions :: [].{
 	}
 
 	## What to write instead, by the value's type.
-	fix : KavaCoercions.Site, KavaCoercions.Value -> Str
+	fix : KavaCoercions.Conversion, KavaCoercions.Evidence -> Str
 	fix = |site, value| match (site, value) {
 		(Joined, Shaped(Items(_))) => KavaCoercions.rows_joined
 		(Joined, _) => "but its items aren't numbers, booleans or strings: build the text in a loop"

@@ -1219,7 +1219,10 @@ BuiltinLowering :: [].{
 					Integer(_) => answered([Emit.imm(Rax, Boxing.false_bits)], Boolean)
 					kind if is_scalar(kind) =>
 						answered(
-							[Emit.load(Rdi, argument(0)), Emit.call(NumberReading.is_nan)],
+							[
+								Emit.load(Rdi, argument(0)),
+								Emit.call(NumberReading.not_a_number_test),
+							],
 							Boolean,
 						)
 					_ => refused("of ${phrase(0)}")
@@ -1243,7 +1246,7 @@ BuiltinLowering :: [].{
 							_ => return refused("with a radix of ${phrase(1)}")
 						}
 					}
-				answered([text, radix, [Emit.call(NumberReading.parse_int)]].join(), Number)
+				answered([text, radix, [Emit.call(NumberReading.parse_integer)]].join(), Number)
 			}
 			_ => refused("with ${LoweringBasics.count_text(count, "argument")}")
 		}

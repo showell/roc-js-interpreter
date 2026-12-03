@@ -308,7 +308,8 @@ KavaCostCheck :: [].{
 			var $steps = 0
 			while $at != 0 and !$found and $steps <= bindings.parents.len() {
 				$found = read.contains($at)
-				$at = bindings.parents.get($at) ?? 0
+				parented = "KavaCostCheck.shapes_held: every scope but the program's has a parent"
+				$at = bindings.parents.get($at) ?? crash parented
 				$steps = $steps + 1
 			}
 			$found
@@ -341,7 +342,7 @@ KavaCostCheck :: [].{
 	}
 
 	## The fault at a shape the check doesn't read, naming what it allows.
-	shape_fault : KavaBindings.Shape -> Lexer.Fault
+	shape_fault : KavaBindings.ParameterForm -> Lexer.Fault
 	shape_fault = |shape| {
 		line = shape.at.line.to_str()
 		named = if shape.function == "" {
