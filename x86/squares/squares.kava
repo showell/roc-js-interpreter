@@ -30,7 +30,8 @@ const RACE_SEED: i64 = 20261203;
 // cells.length + width (README.md, "The cost claim").
 function squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
   let count: i64 = 0;
-  for (let i: i64 = 0; i < cells.length; i++) {
+  const cellCount: i64 = cells.length;
+  for (let i: i64 = 0; i < cellCount; i++) {
     if (cells[i]) {
       const row: i64 = divTrunc(i, width);
       const left: i64 = i % width;
@@ -82,7 +83,8 @@ function widthOf(text: string): i64 {
 function seededCells(size: i64, density: i64, seed: i64): boolean[] {
   const cells: boolean[] = [];
   let s: i64 = seed;
-  for (let i: i64 = 0; i < size * size; i++) {
+  const cellCount: i64 = size * size;
+  for (let i: i64 = 0; i < cellCount; i++) {
     s = (s * 48271) % 2147483647;
     cells.push(s % 100 < density);
   }

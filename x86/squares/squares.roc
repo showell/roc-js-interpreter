@@ -6,76 +6,44 @@
 # line a map, its count. The expects below hold the ten example maps to the
 # counts the puzzle states for them.
 
-## A map's rows read from its text, a row a line, each cell whether it is a
-## tree.
-## Blank lines are skipped, so a map may end with a newline. Each list
-## starts at its size: the rows at the count of lines, and a row at the
-## width of the row before it (every row of a map is as wide).
-rows_of : Str -> List(List(Bool))
-rows_of = |text| {
-	bytes = text.to_utf8()
-	var $lines = 1
-	for byte in bytes {
-		if byte == '\n' {
-			$lines = $lines + 1
-		}
-	}
-	var $rows = List.with_capacity($lines)
-	var $row = []
-	for byte in bytes {
-		if byte == '\n' {
-			width = $row.len()
-			if width > 0 {
-				$rows = $rows.append($row)
-			}
-			$row = List.with_capacity(width)
-		} else {
-			$row = $row.append(byte == '#')
-		}
-	}
-	if $row.is_empty() {
-		$rows
-	} else {
-		$rows.append($row)
-	}
-}
-
-## Whether the cell at `row`, `column` is a tree; a cell off the map isn't.
-tree_at : List(List(Bool)), { row : U64, column : U64 } -> Bool
-tree_at = |rows, { row, column }|
-	match rows.get(row) {
-		Ok(cells) =>
-			match cells.get(column) {
-				Ok(tree) => tree
-				Err(_) => False
-			}
-		Err(_) => False
+## Whether the cell at `place` is a tree. A place off the map crashes, as
+## squares.kava's read outside its array traps.
+cell : List(Bool), U64 -> Bool
+cell = |cells, place|
+	match cells.get(place) {
+		Ok(tree) => tree
+		Err(_) => crash "squares: a read outside the map"
 	}
 
-## The squares in the map. Each square is counted once, from its top side:
-## for each row and each pair of trees in it, c1 < c2, the side is
-## d = c2 - c1, and the square is there when row + d holds trees at c1 and
-## c2 too.
-squares : List(List(Bool)) -> U64
-squares = |rows| {
-	height = rows.len()
+## The squares in a map of `width` columns, its cells row by row, each
+## whether it is a tree: squares.kava's `squares`, line for line. Each square
+## is counted once, from its top side: for each tree at row r, column c1,
+## and each tree to its right in the row, at c2 = c1 + side, the square is
+## there when row r + side holds trees at c1 and c2 too.
+squares : List(Bool), U64 -> U64
+squares = |cells, width| {
 	var $count = 0
-	for row in 0..<height {
-		width = match rows.get(row) {
-			Ok(cells) => cells.len()
-			Err(_) => 0
-		}
-		for left in 0..<width {
-			if tree_at(rows, { row, column: left }) {
-				for right in (left + 1)..<width {
-					if tree_at(rows, { row, column: right }) {
-						below = row + (right - left)
-						bottom_left = tree_at(rows, { row: below, column: left })
-						bottom_right = tree_at(rows, { row: below, column: right })
-						if below < height and bottom_left and bottom_right {
-							$count = $count + 1
-						}
-					}
+	for i in 0..<cells.len() {
+		if cell(cells, i) {
+			row = i // width
+			left = i % width
+			for side in 1..<width {
+				right = left + side
+				if right >= width {
+					break
+				}
+				if cell(cells, row * width + right) {
+					# The bottom corners, `side` rows down; the map holds that
+					# row when its right corner is a cell.
+					bottom_left = (row + side) * width + left
+					bottom_right = bottom_left + side
+					if
+						bottom_right < cells.len()
+							and cell(cells, bottom_left)
+							and cell(cells, bottom_right)
+							{
+								$count = $count + 1
+							}
 				}
 			}
 		}
@@ -83,9 +51,43 @@ squares = |rows| {
 	$count
 }
 
+## A map's cells, row by row, each whether it is a tree: squares.kava's
+## `cellsOf`.
+cells_of : Str -> List(Bool)
+cells_of = |text| {
+	var $cells = []
+	for byte in text.to_utf8() {
+		if byte == '#' {
+			$cells = $cells.append(True)
+		} else if byte == '.' {
+			$cells = $cells.append(False)
+		}
+	}
+	$cells
+}
+
+## Each `#` a tree and each `.` not, newlines skipped.
+expect cells_of("#.\n.#") == [True, False, False, True]
+
+## A map's width, the length of its first row: squares.kava's `widthOf`.
+width_of : Str -> U64
+width_of = |text| {
+	var $width = 0
+	for byte in text.to_utf8() {
+		if byte == '\n' {
+			break
+		}
+		$width = $width + 1
+	}
+	$width
+}
+
+## The first row's length, whatever the rows after it.
+expect width_of("#..\n.") == 3
+
 ## The squares in a map's text.
 squares_in : Str -> U64
-squares_in = |text| squares(rows_of(text))
+squares_in = |text| squares(cells_of(text), width_of(text))
 
 ## Example 1: the four corners of a 5 by 5 map, one square.
 expect squares_in("#...#\n.....\n.....\n.....\n#...#") == 1
@@ -118,37 +120,35 @@ expect squares_in("#.#.#\n.....\n#.#.#\n.....\n#.#.#") == 5
 ## Example 10: a full 5 by 5 map, 16 + 9 + 4 + 1 squares of sides 1 to 4.
 expect squares_in("#####\n#####\n#####\n#####\n#####") == 30
 
-## A seeded map's rows, `size` by `size`: each cell a tree when the
+## A seeded map's cells, `size` by `size`, row by row: each a tree when the
 ## Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
-## under `density`, as x86/squares/maps.shale's `generated` draws them.
-seeded_rows : {
+## under `density`, as x86/squares/maps.shale's `generated` draws them:
+## squares.kava's `seededCells`, line for line, but that the list starts at
+## its size (README.md, "The two programs side by side").
+seeded_cells : {
 	size : U64,
 	density : U64,
 	seed : U64,
-} -> List(List(Bool))
-seeded_rows = |{ size, density, seed }| {
+} -> List(Bool)
+seeded_cells = |{ size, density, seed }| {
+	var $cells = List.with_capacity(size * size)
 	var $draw = seed
-	var $rows = List.with_capacity(size)
-	for _ in 0..<size {
-		var $row = List.with_capacity(size)
-		for _ in 0..<size {
-			$draw = ($draw * 48271) % 2147483647
-			$row = $row.append($draw % 100 < density)
-		}
-		$rows = $rows.append($row)
+	for _ in 0..<(size * size) {
+		$draw = ($draw * 48271) % 2147483647
+		$cells = $cells.append($draw % 100 < density)
 	}
-	$rows
+	$cells
 }
 
 ## At 100% every draw is a tree, so a seeded 5 by 5 map is example 10's full
 ## map, 30 squares.
 expect {
-	full = seeded_rows({
+	full = seeded_cells({
 		size: 5,
 		density: 100,
 		seed: 1,
 	})
-	squares(full) == 30
+	squares(full, 5) == 30
 }
 
 ## The race's number at `place` of its arguments.
@@ -174,7 +174,7 @@ race_line : {
 race_line = |{ maps, size, density, seed }| {
 	var $total = 0
 	for k in 0..<maps {
-		$total = $total + squares(seeded_rows({ size, density, seed: seed + k }))
+		$total = $total + squares(seeded_cells({ size, density, seed: seed + k }), size)
 	}
 	map_count = maps.to_str()
 	side = size.to_str()

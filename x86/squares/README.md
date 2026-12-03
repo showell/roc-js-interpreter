@@ -63,14 +63,23 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 - **wasm**: the race's KavaScript compiled by js-to-wasm, run by node's WebAssembly through wasm/host.mjs;
 - **roc**: `squares.roc race 400 200 40 20261203`, Roc's release build (`--opt=speed`).
 
-**What differs in their work, up front:**
+**The two programs side by side.** The race compares the compilers, so the two programs are written to do the same work, line for line where the languages allow. Each difference found, and what became of it:
 
-- **No map is read or parsed.** Both make their maps from the same Park-Miller draws, one map from each seed. The race's KavaScript is `squares.kava` with its RACE_MAPS line set and the examples' parse cut out, since js-to-wasm refuses `charAt` and `charCodeAt`; the race never calls it.
-- **The sizes:** Roc reads its four numbers from its arguments, so its compiler knows nothing of the race; the KavaScript holds them as `const` lines, which js-to-wasm sees when it compiles.
-- **The process:** one start each. wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare.
-- **The map's shape:** Roc keeps rows, a `List(List(Bool))`, and reads a cell with two `List.get`s; the KavaScript keeps one flat `boolean[]` and indexes it. Both scan the same cells, each tree the rest of its row.
-- **The checks:** wasm traps an `i64` overflow and a read outside the array, as Roc's `get` checks its bounds.
-- **Memory:** wasm has no collector and frees nothing, and each map's `boolean[]` grows by doubling, 8 bytes an item, so its peak holds every map's blocks; Roc frees each map.
+| | difference | now |
+|---|---|---|
+| 1 | Roc kept rows, a `List(List(Bool))`, read with two `List.get`s a cell; the KavaScript one flat `boolean[]` | **fixed**: Roc's map is one flat `List(Bool)` too, indexed `row * width + column`, and `squares` is the KavaScript's line for line: the loop over cells, `row = i // width`, `left = i % width`, the loop over `side` from 1 with its `break` at the row's end, the right corner's test, then `bottom_right < len and bottom_left and bottom_right` in the same short-circuit order |
+| 2 | a read outside the array: wasm traps, Roc's `get` gave `False` | **fixed**: Roc's `cell` crashes on a place off the map, as wasm's read traps |
+| 3 | the loops' bounds: the KavaScript read `cells.length` and computed `size * size` at every trip's test, Roc's ranges once | **fixed**: the KavaScript holds each in a `const` before its loop, as Roc's range does |
+| 4 | the generator | **the same**: the same Park-Miller draw, `draw * 48271 % 2147483647`, then `draw % 100 < density`, one draw a cell in row order, a map from seed + k for k from 0 |
+| 5 | the output | **the same**: one line, `400 maps of 200 by 200 at 40% trees: <total> squares`, the total summed in the same order |
+| 6 | the integer types: Roc's are `U64`, the KavaScript's `i64` | **forced**: a Roc list is indexed by `U64` alone, and KavaScript has no unsigned type; no value of the race leaves 0 to 2^47, so neither type's overflow trap can fire |
+| 7 | the sizes: Roc reads its four numbers from its arguments; the KavaScript holds them as `const` lines js-to-wasm sees | **forced**: js-to-wasm's module takes no arguments (its host passes none), and Roc runs at compile time any call whose arguments are all known then, so a Roc race of constants would be counted while compiling: a probe with the four numbers written in `main!` was still in `roc build --opt=speed` after 7 minutes (stopped there), where the program that reads them builds in 1.6 s |
+| 8 | the generated map's list: Roc starts it at its size (`List.with_capacity`), the KavaScript's `[]` grows by doubling | **kept**: KavaScript has no way to say a capacity, and this repository's Roc starts an accumulator at its size; the cost is one growth a doubling, linear in the cells, beside the race's rows × width² |
+| 9 | a cell's size: Roc's `Bool` is a byte; wasm's `boolean[]` item is 8 bytes | **forced**: js-to-wasm's representation |
+| 10 | the process: wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare | **forced**: how each runs |
+| 11 | memory: wasm has no collector and frees nothing, so its peak holds every map; Roc frees each map | **forced**: js-to-wasm's runtime |
+
+The examples' path differs too (Roc reads a map from an argument, the KavaScript from its MAPS line), but the race never takes it: the race's KavaScript has it cut out, since js-to-wasm refuses `charAt` and `charCodeAt`.
 
 **The verdict,** 2026-12-03, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
 
