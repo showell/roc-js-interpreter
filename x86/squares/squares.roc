@@ -118,15 +118,67 @@ expect squares_in("#.#.#\n.....\n#.#.#\n.....\n#.#.#") == 5
 ## Example 10: a full 5 by 5 map, 16 + 9 + 4 + 1 squares of sides 1 to 4.
 expect squares_in("#####\n#####\n#####\n#####\n#####") == 30
 
-# The maps come from the command line, so nothing of them is known when the
-# program is compiled: Roc runs at compile time any call whose arguments are
-# all known then.
+## A seeded map's rows, `size` by `size`: each cell a tree when the
+## Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
+## under `density`, as x86/squares/maps.shale's `generated` draws them.
+seeded_rows : { size : U64, density : U64, seed : U64 } -> List(List(Bool))
+seeded_rows = |{ size, density, seed }| {
+	var $draw = seed
+	var $rows = List.with_capacity(size)
+	for _ in 0..<size {
+		var $row = List.with_capacity(size)
+		for _ in 0..<size {
+			$draw = ($draw * 48271) % 2147483647
+			$row = $row.append($draw % 100 < density)
+		}
+		$rows = $rows.append($row)
+	}
+	$rows
+}
+
+## The race's number at `place` of its arguments.
+race_number : List(Str), U64 -> U64
+race_number = |arguments, place|
+	match arguments.get(place) {
+		Ok(word) =>
+			match U64.from_str(word) {
+				Ok(given) => given
+				Err(_) => crash "usage: squares race MAPS SIZE DENSITY SEED, each a number"
+			}
+		Err(_) => crash "usage: squares race MAPS SIZE DENSITY SEED, each a number"
+	}
+
+## The race's one line: the squares in `maps` seeded maps, the k-th from the
+## seed `seed + k`, as squares.kava's race prints it.
+race_line : { maps : U64, size : U64, density : U64, seed : U64 } -> Str
+race_line = |{ maps, size, density, seed }| {
+	var $total = 0
+	for k in 0..<maps {
+		$total = $total + squares(seeded_rows({ size, density, seed: seed + k }))
+	}
+	"${maps.to_str()} maps of ${size.to_str()} by ${size.to_str()} at ${density.to_str()}% trees: ${$total.to_str()} squares"
+}
+
+# The maps come from the command line, each an argument, so nothing of them
+# is known when the program is compiled: Roc runs at compile time any call
+# whose arguments are all known then. `squares race MAPS SIZE DENSITY SEED`
+# counts seeded maps instead, as x86/squares.shale races it.
 main! = |arguments| {
 	if arguments.is_empty() {
 		crash "usage: squares MAP..., each map's rows apart by newlines"
 	}
-	for text in arguments {
-		echo!("${squares_in(text).to_str()}\n")
+	if arguments.get(0) == Ok("race") {
+		race = {
+			maps: race_number(arguments, 1),
+			size: race_number(arguments, 2),
+			density: race_number(arguments, 3),
+			seed: race_number(arguments, 4),
+		}
+		echo!("${race_line(race)}\n")
+	} else {
+		for text in arguments {
+			echo!("${squares_in(text).to_str()}\n")
+		}
 	}
 	Ok({})
 }

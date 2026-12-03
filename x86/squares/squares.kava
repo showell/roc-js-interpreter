@@ -6,8 +6,18 @@
 // The maps are MAPS, the ten examples as written; x86/squares/same_answers.shale
 // writes a copy of the stripped program with that line changed to its own
 // maps. It prints one line a map, its count.
+//
+// The race (x86/squares.shale) sets RACE_MAPS above 0 instead: the program
+// then counts the squares in that many seeded maps, RACE_SIZE by RACE_SIZE
+// at RACE_DENSITY% trees, the k-th from the seed RACE_SEED + k (k from 0),
+// and prints one line, their total.
 
 const MAPS: string[] = ["#...#\n.....\n.....\n.....\n#...#", ".#..#\n.....\n.....\n.#..#\n.....", ".....\n.....\n.##..\n.##..\n.....", "#.###\n.##.#\n##.##\n.#.#.\n.##.#", "#..#\n.##.\n.##.\n#..#", "#...#\n.....\n..#.#\n.....\n#.#.#", "#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#", ".##..\n.##.#\n.....\n#.##.\n..##.", "#.#.#\n.....\n#.#.#\n.....\n#.#.#", "#####\n#####\n#####\n#####\n#####"];
+
+const RACE_MAPS: i64 = 0;
+const RACE_SIZE: i64 = 200;
+const RACE_DENSITY: i64 = 40;
+const RACE_SEED: i64 = 20261203;
 
 // The squares in a map of `width` columns, its cells row by row, each
 // whether it is a tree. Each square is counted once, from its top side: for
@@ -66,4 +76,23 @@ function widthOf(text: string): i64 {
   return end < 0 ? text.length : end;
 }
 
-for (const map of MAPS) console.log(squares(cellsOf(map), widthOf(map)));
+// A seeded map's cells, `size` by `size`, row by row: each a tree when the
+// Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
+// under `density`, as x86/squares/maps.shale's `generated` draws them.
+function seededCells(size: i64, density: i64, seed: i64): boolean[] {
+  const cells: boolean[] = [];
+  let s: i64 = seed;
+  for (let i: i64 = 0; i < size * size; i++) {
+    s = (s * 48271) % 2147483647;
+    cells.push(s % 100 < density);
+  }
+  return cells;
+}
+
+if (RACE_MAPS > 0) {
+  let total: i64 = 0;
+  for (let k: i64 = 0; k < RACE_MAPS; k++) total += squares(seededCells(RACE_SIZE, RACE_DENSITY, RACE_SEED + k), RACE_SIZE);
+  console.log(RACE_MAPS + " maps of " + RACE_SIZE + " by " + RACE_SIZE + " at " + RACE_DENSITY + "% trees: " + total + " squares");
+} else {
+  for (const map of MAPS) console.log(squares(cellsOf(map), widthOf(map)));
+}
