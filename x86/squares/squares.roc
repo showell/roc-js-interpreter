@@ -121,7 +121,11 @@ expect squares_in("#####\n#####\n#####\n#####\n#####") == 30
 ## A seeded map's rows, `size` by `size`: each cell a tree when the
 ## Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
 ## under `density`, as x86/squares/maps.shale's `generated` draws them.
-seeded_rows : { size : U64, density : U64, seed : U64 } -> List(List(Bool))
+seeded_rows : {
+	size : U64,
+	density : U64,
+	seed : U64,
+} -> List(List(Bool))
 seeded_rows = |{ size, density, seed }| {
 	var $draw = seed
 	var $rows = List.with_capacity(size)
@@ -134,6 +138,17 @@ seeded_rows = |{ size, density, seed }| {
 		$rows = $rows.append($row)
 	}
 	$rows
+}
+
+## At 100% every draw is a tree, so a seeded 5 by 5 map is example 10's full
+## map, 30 squares.
+expect {
+	full = seeded_rows({
+		size: 5,
+		density: 100,
+		seed: 1,
+	})
+	squares(full) == 30
 }
 
 ## The race's number at `place` of its arguments.
@@ -150,13 +165,33 @@ race_number = |arguments, place|
 
 ## The race's one line: the squares in `maps` seeded maps, the k-th from the
 ## seed `seed + k`, as squares.kava's race prints it.
-race_line : { maps : U64, size : U64, density : U64, seed : U64 } -> Str
+race_line : {
+	maps : U64,
+	size : U64,
+	density : U64,
+	seed : U64,
+} -> Str
 race_line = |{ maps, size, density, seed }| {
 	var $total = 0
 	for k in 0..<maps {
 		$total = $total + squares(seeded_rows({ size, density, seed: seed + k }))
 	}
-	"${maps.to_str()} maps of ${size.to_str()} by ${size.to_str()} at ${density.to_str()}% trees: ${$total.to_str()} squares"
+	map_count = maps.to_str()
+	side = size.to_str()
+	percent = density.to_str()
+	total = $total.to_str()
+	"${map_count} maps of ${side} by ${side} at ${percent}% trees: ${total} squares"
+}
+
+## Two full 5 by 5 maps hold 30 squares each.
+expect {
+	line = race_line({
+		maps: 2,
+		size: 5,
+		density: 100,
+		seed: 1,
+	})
+	line == "2 maps of 5 by 5 at 100% trees: 60 squares"
 }
 
 # The maps come from the command line, each an argument, so nothing of them
