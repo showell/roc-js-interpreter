@@ -1817,11 +1817,14 @@ KavaTyping :: [].{
 	## and the result is typed.
 	function : KavaTyping.Sweep, Ast.FunctionDefinition -> KavaTyping.Sweep
 	function = |walk, definition| {
+		is_comparator = walk.placed.contains(definition.at)
 		signature = match walk.placed.get(definition.at) {
 			Ok(by_place) => by_place
 			Err(KeyNotFound) => KavaTyping.signature_at(walk, definition.at)
 		}
-		name = if definition.name == "" {
+		name = if is_comparator {
+			KavaTyping.comparator_name
+		} else if definition.name == "" {
 			"the function"
 		} else {
 			"`${definition.name}`"
@@ -1951,6 +1954,17 @@ KavaTyping :: [].{
 
 	check_return : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
 	check_return = |walk, value| match walk.results.last() {
+		Ok({ name, result: Typed(scalar), .. }) if name == KavaTyping.comparator_name => {
+			(after, known) = KavaTyping.free_type(walk, value)
+			if KavaTyping.is_fit(known, scalar) or known == Literal {
+				after
+			} else {
+				text = KavaTyping.text_of(value)
+				orders = "a comparator answers a number, which `sort` orders by, and `${text}` isn't one"
+				why = "${orders}: write `(a, b) => a - b`, or `a < b ? -1 : 1`"
+				KavaTyping.with_refusal(after, { at: KavaTyping.place_of(value, walk.here), why })
+			}
+		}
 		Ok({ name, result: Typed(scalar), .. }) => {
 			place = if name == "the function" {
 				"the function's result"
@@ -2771,6 +2785,9 @@ KavaTyping :: [].{
 		}
 		$walk
 	}
+
+	comparator_name : Str
+	comparator_name = "the comparator"
 
 	## The walk with a sort's comparator typed by its place: its two
 	## parameters the array's items, its answer a number (an integer
