@@ -5,6 +5,7 @@ function f(a: number, b: i64, s: string, xs: number[], words: string[], r: { a: 
   console.log(`slot ${a} ${s}`);
   console.log(a < 2, s < "z");
   console.log(a + toNumber(b) - 1, -a, +a);
+  console.log(String(a), Number(s));
   console.log(Math.floor(a + 0.5));
   console.log(s.includes("b"), s.indexOf("c"));
   console.log(xs[b], r["a"]);
