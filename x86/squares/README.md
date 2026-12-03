@@ -81,13 +81,13 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 
 The examples' path differs too (Roc reads a map from an argument, the KavaScript from its MAPS line), but the race never takes it: the race's KavaScript has it cut out, since js-to-wasm refuses `charAt` and `charCodeAt`.
 
-**The verdict,** 2026-12-03, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
+**The verdict,** 2026-12-03, 16:28 to 16:29, after the programs were made alike (this branch at 3b40ba7), load 0.93 to 0.98, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
 
 | contestant | wall | CPU | peak |
 |---|---|---|---|
-| wasm (js-to-wasm, V8) | 11.37 s | 11.33 s | 374.4 MiB |
-| roc | 3.93 s | 3.93 s | 0.3 MiB |
+| wasm (js-to-wasm, V8) | 10.72 s | 10.71 s | 374.5 MiB |
+| roc | 5.54 s | 5.42 s | 0.3 MiB |
 
-On wall time, Roc is 2.89x faster than wasm. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`.
+On wall time, Roc is 1.94x faster than wasm. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`. Before the programs were made alike, at master 4adc73e, it was wasm 11.37 s and Roc 3.93 s, Roc 2.89x faster: Roc's own time rose 41% with the flat layout (a division and a remainder a tree, and every read checked), and wasm's fell 6%, within the box's drift.
 
 It has no rung sizes or compile-time budget in x86/ladder.shale yet, and no row in x86/RACES.md.
