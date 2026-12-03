@@ -52,4 +52,37 @@ It asks whether either program grows faster than its algorithm. A step is one sc
 
 From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 224x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Allocations grow with the rows, not the cells: one a row, since each list starts at its size (the rows at the count of lines, a row at the width of the row before it), and never a copy. Before that, each row grew from empty: 207 allocations and 106 reallocations a 100 by 100 map, 607 and 407 a 200 by 200 one, all on the row's `append` (roc-alloc-trace's `where`: `list_reserve_for_append`), for about the same instructions. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too.
 
-It isn't a race yet: there is no js-x86 contestant, no timing and no rung size.
+## The race
+
+    shale x86/squares.shale                # 400 maps
+    shale x86/squares.shale size=small     # 20 maps, for tuning
+    shale x86/squares.shale runs=3         # a warm-up round, three rounds, the medians
+
+Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total; the race is each one's wall time, start to exit, pinned to core 1 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). The contestants:
+
+- **compiled**: the race's KavaScript compiled by js-x86;
+- **wasm**: the same KavaScript compiled by js-to-wasm, run by node's WebAssembly through wasm/host.mjs;
+- **node**: the same KavaScript stripped, run by node;
+- **roc**: `squares.roc race 400 200 40 20261203`, Roc's release build (`--opt=speed`).
+
+**What differs in their work, up front:**
+
+- **No map is read or parsed.** Every contestant makes its maps from the same Park-Miller draws, one map from each seed, so the parse is out of the race. The race's KavaScript is `squares.kava` with its RACE_MAPS line set and the examples' parse cut out, since js-to-wasm refuses `charAt` and `charCodeAt`; the race never calls it.
+- **The sizes:** Roc reads its four numbers from its arguments, so its compiler knows nothing of the race; the KavaScript holds them as `const` lines, which js-x86 and js-to-wasm see when they compile.
+- **The process:** one start each. node and wasm start node itself, and wasm also has V8 compile its module (Liftoff, then TurboFan); node's JIT warms up inside the timed run. js-x86's executable and Roc's start bare.
+- **The map's shape:** Roc keeps rows, a `List(List(Bool))`, and reads a cell with two `List.get`s; the KavaScript keeps one flat `boolean[]` and indexes it. Both scan the same cells, each tree the rest of its row.
+- **The checks:** the compiled and wasm builds trap an `i64` overflow and a read outside the array, as Roc's `get` checks its bounds; node's stripped program checks neither.
+- **Memory:** the wasm module's peak is 374 MiB against node's 91 MiB, js-x86's 8.8 MiB and Roc's 0.3 MiB, since it keeps the 400 maps' cells (not looked into).
+
+**The first verdict,** 2026-12-03, 15:21 to 15:24, this branch at 4c6e167 with x86/squares.shale, load 0.29 to 1.07, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-x86 and js-to-wasm dev builds:
+
+| contestant | wall | CPU | peak |
+|---|---|---|---|
+| compiled (js-x86) | 20.21 s | 20.18 s | 8.8 MiB |
+| wasm (js-to-wasm, V8) | 14.24 s | 14.22 s | 374.4 MiB |
+| node | 7.46 s | 7.45 s | 91.4 MiB |
+| roc | 3.72 s | 3.69 s | 0.3 MiB |
+
+On wall time, Roc is 5.44x faster than the compiled program, 3.83x faster than wasm and 2.01x faster than node; node is 2.71x faster than the compiled program. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`, and the box held: steal at most 0.5%, others on core 1 at most 2.0%.
+
+It has no rung sizes or compile-time budget in x86/ladder.shale yet, and no row in x86/RACES.md.
