@@ -9,6 +9,7 @@
 ## own routines, and `RuntimeCode` puts the two together.
 import Assembly
 import Heap
+import NumberReading
 import Runtime
 import RuntimeBuilders
 
@@ -20,7 +21,7 @@ RuntimeTexts :: [].{
 	text_statements : List(Assembly.Statement)
 	text_statements = {
 		var $out = []
-		for (label, text) in texts {
+		for (label, text) in texts.concat(NumberReading.texts) {
 			$out = $out.concat([Mark(label), Data(Runtime.string_data(text))])
 		}
 		# The error's key: one byte, 0xFF, which no string a program writes

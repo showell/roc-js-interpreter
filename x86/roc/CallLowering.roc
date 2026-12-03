@@ -103,6 +103,8 @@ CallLowering :: [].{
 					),
 				)
 			}
+			Static(name) if BuiltinLowering.conversion_names.contains(name) =>
+				BuiltinLowering.conversion_call_items(site, { state, count, name })
 			kind => LoweringBasics.refusal(site, "a call of ${LoweringBasics.kind_phrase(kind)}")
 		}
 	}

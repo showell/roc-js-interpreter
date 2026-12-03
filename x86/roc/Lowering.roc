@@ -6626,6 +6626,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		MissingName({ name: "Date", at: _ }) => BuiltinLowering.date_items(site, { state: state })
+		# `parseInt` and `isNaN`, which the front end declares nowhere (the VM
+		# has neither), are the functions BuiltinLowering's
+		# `conversion_call_items` compiles.
+		MissingName({ name, at: _ }) if name == "parseInt" or name == "isNaN" =>
+			Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name))))
 		MissingName({ name, at: _ }) => LoweringBasics.refusal(
 			site,
 			"`${name}` is declared nowhere, which throws in node",

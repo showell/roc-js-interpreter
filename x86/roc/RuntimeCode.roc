@@ -1,7 +1,7 @@
 ## This module assembles the runtime's whole machine code, the list of
 ## statements every compiled program carries after its own: Runtime's
 ## routines, then the object table's, then the language's, then the array
-## methods', then the string methods', then inspect's, then the
+## methods', then the string methods', then the numbers read from text, then inspect's, then the
 ## collections', then the timers', then the texts.
 ##
 ## It stands apart from Runtime, its one caller being `Lowering`, because
@@ -15,6 +15,7 @@ import Assembly
 import Collections
 import Inspect
 import LanguageRoutines
+import NumberReading
 import ObjectTable
 import OwnedLowering
 import Runtime
@@ -35,6 +36,7 @@ RuntimeCode :: [].{
 			.concat(LanguageRoutines.items)
 			.concat(ArrayMethods.items)
 			.concat(StringMethods.items)
+			.concat(NumberReading.items)
 			.concat(Inspect.items)
 			.concat(Collections.items)
 			.concat(Timers.items)

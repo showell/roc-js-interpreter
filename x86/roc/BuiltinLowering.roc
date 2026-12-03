@@ -19,6 +19,7 @@ import Boxing
 import Emit
 import Heap
 import LoweringBasics
+import NumberReading
 import Runtime
 import RuntimeBuilders
 import StringMethods
@@ -728,9 +729,9 @@ BuiltinLowering :: [].{
 	}
 
 	## The builtins that are objects of functions: `Math`, `Object`, and
-	## `String`, which is a function too.
+	## `String` and `Number`, which are functions too.
 	static_names : List(Str)
-	static_names = ["Math", "Object", "String", "Array"]
+	static_names = ["Math", "Object", "String", "Array", "Number"]
 
 	## `Date`, which the front end declares nowhere (the VM has none), read
 	## where its property follows: `Date.now()` is compiled, and every other
@@ -1155,6 +1156,93 @@ BuiltinLowering :: [].{
 				counted = "${given} (a timer's arguments past its delay)"
 				LoweringBasics.refusal(site, "`${name}` with ${counted} is not compiled yet")
 			}
+		}
+	}
+
+	## The global conversions compiled with a scoped meaning
+	## (NumberReading.roc's header): `Number`, `parseInt` and `isNaN`.
+	conversion_names : List(Str)
+	conversion_names = ["Number", "parseInt", "isNaN"]
+
+	## A call of `Number`, `parseInt` or `isNaN`. A number's `Number` is
+	## itself, and `isNaN` of an `Integer` is `false`; any other argument a
+	## value may hold goes to NumberReading's routines, which stop at what
+	## they don't compile. The answer takes the place of the function.
+	conversion_call_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		count : U64,
+		name : Str,
+	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	conversion_call_items = |site, { state, count, name }| {
+		depth = state.stack_kinds.len()
+		callee = LoweringBasics.stack_place(site.code, depth - count - 1)
+		argument = |index| LoweringBasics.stack_place(site.code, depth - count + index)
+		kind_of = |index| LoweringBasics.kind_below(state, count - 1 - index)
+		gone = LoweringBasics.without_top(state, count + 1)
+		answered = |statements, kind|
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(site, |_| statements.append(Emit.store(callee, Rax))),
+					LoweringBasics.with_top(gone, kind),
+				),
+			)
+		refused = |what| LoweringBasics.refusal(site, "`${name}` ${what} is not compiled yet")
+		phrase = |index| LoweringBasics.kind_phrase(kind_of(index))
+		# A value of a kind the routines take: one with boxed bits that isn't
+		# an array, an object or a function.
+		is_scalar = |kind|
+			match kind {
+				Number | Boolean | Undefined | Null | String | Value => True
+				_ => False
+			}
+		match (name, count) {
+			("Number", 0) => answered([Emit.zero(Rax)], Number)
+			("Number", 1) =>
+				match kind_of(0) {
+					Number => answered([Emit.load(Rax, argument(0))], Number)
+					Integer(range) => answered([Emit.load(Rax, argument(0))], Integer(range))
+					Boolean | Undefined | Null =>
+						answered([Emit.load(Rdi, argument(0)), Emit.call(Runtime.to_number)], Number)
+					String | Value =>
+						answered(
+							[Emit.load(Rdi, argument(0)), Emit.call(NumberReading.number_of_value)],
+							Number,
+						)
+					_ => refused("of ${phrase(0)}")
+				}
+			("isNaN", 1) =>
+				match kind_of(0) {
+					Integer(_) => answered([Emit.imm(Rax, Boxing.false_bits)], Boolean)
+					kind if is_scalar(kind) =>
+						answered(
+							[Emit.load(Rdi, argument(0)), Emit.call(NumberReading.is_nan)],
+							Boolean,
+						)
+					_ => refused("of ${phrase(0)}")
+				}
+			("parseInt", 1) | ("parseInt", 2) => {
+				text = match kind_of(0) {
+					String | Value => [Emit.load(Rdi, argument(0))]
+					_ => return refused("of ${phrase(0)}")
+				}
+				radix =
+					if count == 1 {
+						[Emit.imm(Rsi, Boxing.undefined_bits)]
+					} else {
+						match kind_of(1) {
+							Number | Undefined | Value => [Emit.load(Rsi, argument(1))]
+							Integer(_) => [
+								Emit.load(Rax, argument(1)),
+								Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+								Instruction(MovqFromXmm({ to: Rsi, from: Xmm0 })),
+							]
+							_ => return refused("with a radix of ${phrase(1)}")
+						}
+					}
+				answered([text, radix, [Emit.call(NumberReading.parse_int)]].join(), Number)
+			}
+			_ => refused("with ${LoweringBasics.count_text(count, "argument")}")
 		}
 	}
 
