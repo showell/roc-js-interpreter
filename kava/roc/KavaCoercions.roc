@@ -23,12 +23,8 @@ KavaCoercions :: [].{
 		Arithmetic,
 		# a unary `+` or `-`: its operand
 		Signed,
-		# `String(x)` and `Number(x)`: the argument
-		Converted,
-		# `Math.floor(x)` and the rest of `Math`: each argument
-		MathArgument,
-		# a string's method, `s.includes(t)`: each argument
-		TextArgument,
+		# a built-in's argument, held to its parameter (`signature`)
+		Argument(KavaCoercions.Parameter),
 		# a template's `${...}`
 		Slot,
 		# `<`, `<=`, `>`, `>=`: the two sides
@@ -40,6 +36,26 @@ KavaCoercions :: [].{
 		# `xs.sort()` with no comparator: the receiver's item
 		Sorted,
 	]
+
+	## A built-in's parameter: what an argument there may be. `Passed` is
+	## an item, a value stored or a callback, which the type rules hold
+	## where the built-in uses it, not as a conversion.
+	Parameter : [Index, Text, Number, Scalar, Convertible, Passed]
+
+	## A built-in typed code calls: a method of an array or a string, a
+	## global function, or `Math`'s.
+	Builtin : [
+		OfArray(Str),
+		OfText(Str),
+		OfGlobal(Str),
+		OfMath(Str),
+	]
+
+	## Its parameters in order, then what any further arguments are.
+	Signature : {
+		fixed : List(KavaCoercions.Parameter),
+		more : [Repeats(KavaCoercions.Parameter), NoMore],
+	}
 
 	## What the type rules proved of a value: its type, a whole number
 	## written bare, or nothing.
@@ -74,13 +90,18 @@ KavaCoercions :: [].{
 		(Slot, Shaped(shape)) => KavaCoercions.is_scalar(shape)
 		(Signed, Literal) => True
 		(Signed, Shaped(shape)) => KavaCoercions.is_number(shape)
-		(Converted, Literal) => True
-		(Converted, Shaped(Big)) => True
-		(Converted, Shaped(shape)) => KavaCoercions.is_scalar(shape)
-		(MathArgument, Literal) => True
-		(MathArgument, Shaped(shape)) => KavaCoercions.is_number(shape)
-		(TextArgument, Literal) => True
-		(TextArgument, Shaped(shape)) => KavaCoercions.is_scalar(shape)
+		(Argument(Passed), _) => True
+		(Argument(Index), Literal) => True
+		(Argument(Index), Shaped(Whole32)) => True
+		(Argument(Index), Shaped(Whole64)) => True
+		(Argument(Text), Shaped(Text)) => True
+		(Argument(Number), Literal) => True
+		(Argument(Number), Shaped(shape)) => KavaCoercions.is_number(shape)
+		(Argument(Scalar), Literal) => True
+		(Argument(Scalar), Shaped(shape)) => KavaCoercions.is_scalar(shape)
+		(Argument(Convertible), Literal) => True
+		(Argument(Convertible), Shaped(Big)) => True
+		(Argument(Convertible), Shaped(shape)) => KavaCoercions.is_scalar(shape)
 		(Key, Literal) => True
 		(Key, Shaped(Text)) => True
 		(Key, Shaped(Whole32)) => True
@@ -89,6 +110,125 @@ KavaCoercions :: [].{
 		# JavaScript sorts by text, so only strings sort right with no comparator.
 		(Sorted, Shaped(Text)) => True
 		_ => False
+	}
+
+	# ---- the built-ins' signatures ---------------------------------------------
+
+	## Each built-in typed code may call, with its parameters. **The
+	## allow-list:** a built-in not named here is refused in typed code.
+	signature : KavaCoercions.Builtin -> Try(KavaCoercions.Signature, [Unlisted])
+	signature = |builtin| match builtin {
+		OfArray("push") => Ok(KavaCoercions.repeating(Passed))
+		OfArray("unshift") => Ok(KavaCoercions.repeating(Passed))
+		OfArray("pop") => Ok(KavaCoercions.taking([]))
+		OfArray("shift") => Ok(KavaCoercions.taking([]))
+		OfArray("reverse") => Ok(KavaCoercions.taking([]))
+		OfArray("slice") => Ok(KavaCoercions.taking([Index, Index]))
+		OfArray("splice") => Ok({ fixed: [Index, Index], more: Repeats(Passed) })
+		OfArray("fill") => Ok(KavaCoercions.taking([Passed, Index, Index]))
+		OfArray("indexOf") => Ok(KavaCoercions.taking([Passed, Index]))
+		OfArray("lastIndexOf") => Ok(KavaCoercions.taking([Passed, Index]))
+		OfArray("includes") => Ok(KavaCoercions.taking([Passed, Index]))
+		OfArray("join") => Ok(KavaCoercions.taking([Text]))
+		OfArray("sort") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("concat") => Ok(KavaCoercions.repeating(Passed))
+		OfArray("map") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("forEach") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("filter") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("flatMap") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("some") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("every") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("find") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("findIndex") => Ok(KavaCoercions.taking([Passed]))
+		OfArray("reduce") => Ok(KavaCoercions.taking([Passed, Passed]))
+		OfArray("take") => Ok(KavaCoercions.taking([Index]))
+		OfText("slice") => Ok(KavaCoercions.taking([Index, Index]))
+		OfText("substring") => Ok(KavaCoercions.taking([Index, Index]))
+		OfText("charAt") => Ok(KavaCoercions.taking([Index]))
+		OfText("charCodeAt") => Ok(KavaCoercions.taking([Index]))
+		OfText("codePointAt") => Ok(KavaCoercions.taking([Index]))
+		OfText("at") => Ok(KavaCoercions.taking([Index]))
+		OfText("repeat") => Ok(KavaCoercions.taking([Index]))
+		OfText("padStart") => Ok(KavaCoercions.taking([Index, Text]))
+		OfText("padEnd") => Ok(KavaCoercions.taking([Index, Text]))
+		OfText("indexOf") => Ok(KavaCoercions.taking([Text, Index]))
+		OfText("lastIndexOf") => Ok(KavaCoercions.taking([Text, Index]))
+		OfText("includes") => Ok(KavaCoercions.taking([Text, Index]))
+		OfText("startsWith") => Ok(KavaCoercions.taking([Text, Index]))
+		OfText("endsWith") => Ok(KavaCoercions.taking([Text, Index]))
+		OfText("split") => Ok(KavaCoercions.taking([Text]))
+		OfText("concat") => Ok(KavaCoercions.repeating(Text))
+		OfText("localeCompare") => Ok(KavaCoercions.taking([Text]))
+		OfText("trim") => Ok(KavaCoercions.taking([]))
+		OfText("trimStart") => Ok(KavaCoercions.taking([]))
+		OfText("trimEnd") => Ok(KavaCoercions.taking([]))
+		OfText("toUpperCase") => Ok(KavaCoercions.taking([]))
+		OfText("toLowerCase") => Ok(KavaCoercions.taking([]))
+		OfText("toString") => Ok(KavaCoercions.taking([]))
+		OfGlobal("String") => Ok(KavaCoercions.taking([Convertible]))
+		OfGlobal("Number") => Ok(KavaCoercions.taking([Convertible]))
+		OfGlobal("parseInt") => Ok(KavaCoercions.taking([Text, Index]))
+		OfGlobal("parseFloat") => Ok(KavaCoercions.taking([Text]))
+		OfGlobal("isNaN") => Ok(KavaCoercions.taking([Number]))
+		OfGlobal("isFinite") => Ok(KavaCoercions.taking([Number]))
+		OfMath(_) => Ok(KavaCoercions.repeating(Number))
+		_ => Err(Unlisted)
+	}
+
+	taking : List(KavaCoercions.Parameter) -> KavaCoercions.Signature
+	taking = |fixed| { fixed, more: NoMore }
+
+	repeating : KavaCoercions.Parameter -> KavaCoercions.Signature
+	repeating = |each| { fixed: [], more: Repeats(each) }
+
+	## Each argument's parameter, for a call of `count` arguments, or why
+	## typed code may not make the call.
+	parameters : KavaCoercions.Builtin, U64 -> Try(List(KavaCoercions.Parameter), Str)
+	parameters = |builtin, count| {
+		named = KavaCoercions.builtin_text(builtin)
+		match KavaCoercions.signature(builtin) {
+			Err(Unlisted) => Err("kava doesn't know `${named}`'s types yet: write what it does with the built-ins it knows, or out of typed code")
+			Ok({ fixed, more }) => {
+				var $each = []
+				var $index = 0
+				while $index < count {
+					parameter = match (fixed.get($index), more) {
+						(Ok(found), _) => Ok(found)
+						(Err(OutOfBounds), Repeats(each)) => Ok(each)
+						(Err(OutOfBounds), NoMore) => Err(TooMany)
+					}
+					match parameter {
+						Ok(found) => {
+							$each = $each.append(found)
+						}
+						Err(TooMany) => {
+							most = fixed.len().to_str()
+							return Err("`${named}` takes at most ${most} arguments, and is given ${count.to_str()}: pass those it takes")
+						}
+					}
+					$index = $index + 1
+				}
+				Ok($each)
+			}
+		}
+	}
+
+	parameter_text : KavaCoercions.Parameter -> Str
+	parameter_text = |parameter| match parameter {
+		Index => "a built-in's index or count, an i32 or an i64"
+		Text => "a built-in's text, a string"
+		Number => "a built-in's number, which it converts to one"
+		Scalar => "a built-in's value, which it converts to text"
+		Convertible => "converted"
+		Passed => "passed on"
+	}
+
+	builtin_text : KavaCoercions.Builtin -> Str
+	builtin_text = |builtin| match builtin {
+		OfArray(method) => "an array's ${method}"
+		OfText(method) => "a string's ${method}"
+		OfGlobal(name) => name
+		OfMath(method) => "Math.${method}"
 	}
 
 	## The sites of two sides, each pair they take: a comparison two numbers
@@ -174,9 +314,7 @@ KavaCoercions :: [].{
 			Compared => "${said} is compared"
 			Arithmetic => "${said} is arithmetic's operand"
 			Signed => "${said} takes a sign, which converts it to a number"
-			Converted => "${said} is converted"
-			MathArgument => "${said} is given to `Math`, which converts it to a number"
-			TextArgument => "${said} is given to a string's method, which converts it to text"
+			Argument(parameter) => "${said} is ${KavaCoercions.parameter_text(parameter)}"
 			Key => "${said} is a computed key, which converts it to a string"
 			Joined => "${said} is joined, which converts each item to text"
 			Sorted => "${said} is sorted with no comparator, which compares each item's text"
@@ -218,13 +356,25 @@ KavaCoercions :: [].{
 		(Sorted, Shaped(_)) => KavaCoercions.others_sorted
 		(Sorted, _) => "but its items have no known type: type the array where it comes from"
 		(Signed, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
-		(MathArgument, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
+		(Argument(Number), Shaped(Text)) => "but it is a string: write `Number(s)` of it"
+		(
+			Argument(Index),
+			Shaped(Number),
+		) => "but it is a number, which may hold a fraction: convert it, `toI64(...)`"
+		(
+			Argument(Index),
+			Shaped(found),
+		) => "but it is ${KavaTypes.spelling(found)}: pass an i32 or an i64"
+		(Argument(Text), Shaped(found)) => "but it is ${KavaTypes.spelling(found)}: pass a string"
 		(
 			Key,
 			Shaped(found),
 		) => "but it is ${KavaTypes.spelling(found)}: key by a string or an integer"
 		(Signed, Shaped(Items(_))) => "but it is an array: name the item you mean, `xs[i]`"
-		(MathArgument, Shaped(Items(_))) => "but it is an array: name the item you mean, `xs[i]`"
+		(
+			Argument(Number),
+			Shaped(Items(_)),
+		) => "but it is an array: name the item you mean, `xs[i]`"
 		(
 			_,
 			Shaped(Items(_)),

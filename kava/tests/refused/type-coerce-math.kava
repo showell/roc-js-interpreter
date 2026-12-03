@@ -1,4 +1,4 @@
-// refused: type: `xs` is given to `Math`, which converts it to a number, but it is an array: name the item you mean, `xs[i]` (line 3, column 24)
+// refused: type: `xs` is a built-in's number, which it converts to one, but it is an array: name the item you mean, `xs[i]` (line 3, column 24)
 function f(xs: number[]): i64 {
   const z = Math.floor(xs);
   return 1;
