@@ -22,7 +22,7 @@
 ## and the heap starts past it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
-## program: Strings.roc's eight, Arrays.roc's eight, Objects.roc's two, then
+## program: Strings.roc's eight, Arrays.roc's ten, Objects.roc's two, then
 ## this module's twelve,
 ## writing all of a text, printing a number last or before another, the
 ## remainder (wasm/roc/Remainder.roc), NumberText's five, printing a
@@ -103,6 +103,9 @@ Printing :: [].{
 		"array_value_item",
 		"array_value_store",
 		"array_value_push",
+		"array_byte_item",
+		"array_byte_store",
+		"array_byte_push",
 		"object_new",
 		"object_grow",
 		"write_all",

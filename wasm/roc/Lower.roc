@@ -5582,13 +5582,13 @@ item_read = |context, { low, at }| {
 					I32Load(Arrays.items_place),
 					LocalGet(frame),
 					I32TruncF64U,
-					I32Const(3),
+					I32Const(Arrays.item_shift(items)),
 					I32Shl,
 					I32Add,
 				].concat(Arrays.item_load_instructions(items))
 			} else {
 				read = array_routine(low, { mark: items, number: Arrays.item_routine })
-				[read].concat(Arrays.unboxed_instructions(items))
+				[read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
@@ -5602,13 +5602,13 @@ item_read = |context, { low, at }| {
 					I32Load(Arrays.items_place),
 					LocalGet(texts),
 					I32WrapI64,
-					I32Const(3),
+					I32Const(Arrays.item_shift(items)),
 					I32Shl,
 					I32Add,
 				].concat(Arrays.item_load_instructions(items))
 			} else {
 				read = array_routine(low, { mark: items, number: Arrays.item_routine })
-				[F64ConvertI64S, read].concat(Arrays.unboxed_instructions(items))
+				[F64ConvertI64S, read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
@@ -5707,7 +5707,6 @@ item_put = |context, { low, place, unchecked }| {
 		(AtEnd, [Array(found), ArrayPush, kind]) => (found, kind)
 		_ => return Err("the method `push` of a value but an array")
 	}
-	boxed = Arrays.boxed_instructions(items)
 	match place {
 		AtIndex => {
 			item_fits(context, { items, given })?
@@ -5715,14 +5714,14 @@ item_put = |context, { low, place, unchecked }| {
 			code = if items == Arrays.numbers_mark {
 				number_stored(low, store)
 			} else {
-				boxed.append(store).concat(Arrays.unboxed_instructions(items))
+				[store]
 			}
 			Ok(push(taken.low, { kind: given, instructions: code }))
 		}
 		AtEnd => {
 			item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
 			appended = array_routine(low, { mark: items, number: Arrays.push_routine })
-			Ok(push(taken.low, { kind: Number, instructions: boxed.append(appended) }))
+			Ok(push(taken.low, { kind: Number, instructions: [appended] }))
 		}
 	}
 }
@@ -5812,7 +5811,6 @@ items_pushed = |context, { low, count }| {
 			dropped,
 			read_instructions(ready, array),
 			read_instructions(ready, depth),
-			Arrays.boxed_instructions(items),
 			[appended],
 		])
 	}
@@ -6294,7 +6292,7 @@ jump_lowered = |context, { low, instruction }| {
 				I32Load(Arrays.items_place),
 				LocalGet(place),
 				I32TruncF64U,
-				I32Const(3),
+				I32Const(Arrays.item_shift(items)),
 				I32Shl,
 				I32Add,
 			]
@@ -6382,7 +6380,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 30 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 33 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -6537,7 +6535,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(21),
+		Call(24),
 		Return,
 	]
 	held = {
