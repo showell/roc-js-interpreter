@@ -1203,7 +1203,10 @@ BuiltinLowering :: [].{
 					Number => answered([Emit.load(Rax, argument(0))], Number)
 					Integer(range) => answered([Emit.load(Rax, argument(0))], Integer(range))
 					Boolean | Undefined | Null =>
-						answered([Emit.load(Rdi, argument(0)), Emit.call(Runtime.to_number)], Number)
+						answered(
+							[Emit.load(Rdi, argument(0)), Emit.call(Runtime.to_number)],
+							Number,
+						)
 					String | Value =>
 						answered(
 							[Emit.load(Rdi, argument(0)), Emit.call(NumberReading.number_of_value)],

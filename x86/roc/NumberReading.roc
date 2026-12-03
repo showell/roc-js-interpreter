@@ -61,7 +61,10 @@ NumberReading :: [].{
 	texts = [
 		(
 			"runtime_text_number_of_text",
-			"x86: `Number` of this text is not compiled yet: only whole numbers of up to 15 digits are\n",
+			Str.concat(
+				"x86: `Number` of this text is not compiled yet:",
+				" only whole numbers of up to 15 digits are\n",
+			),
 		),
 		(
 			"runtime_text_number_of_value",
@@ -94,12 +97,22 @@ infinity_word = 0x7974696E69666E49
 byte_at : X86.Register, I64 -> Assembly.Statement
 byte_at = |reg, past| Emit.byte_load(
 	reg,
-	Emit.mem_index({ base: R10, index: Rsi, displacement: 8 + past }),
+	Emit.mem_index({
+		base: R10,
+		index: Rsi,
+		displacement: 8 + past,
+	}),
 )
 
 ## `reg` or-ed with 0x20: an ASCII letter made lower case.
 lowered : X86.Register -> Assembly.Statement
-lowered = |reg| Instruction(AluImm({ operation: Or, to: reg, value: 0x20 }))
+lowered = |reg| Instruction(
+	AluImm({
+		operation: Or,
+		to: reg,
+		value: 0x20,
+	}),
+)
 
 ## The statements that jump to `label` unless the byte in `rax` is
 ## JavaScript's whitespace in ASCII: a space, or a tab to a carriage return.
@@ -174,7 +187,13 @@ signed_double_return = [
 	Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
 	Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 	Emit.shl(Rdx, 63),
-	Instruction(Alu({ operation: Or, to: Rax, from: Rdx })),
+	Instruction(
+		Alu({
+			operation: Or,
+			to: Rax,
+			from: Rdx,
+		}),
+	),
 	Emit.ret,
 ]
 
@@ -195,7 +214,14 @@ number_of_text_items = {
 		# stops there.
 		[
 			Emit.mark("${start}_trail_byte"),
-			Emit.byte_load(Rax, Emit.mem_index({ base: R10, index: R9, displacement: 7 })),
+			Emit.byte_load(
+				Rax,
+				Emit.mem_index({
+					base: R10,
+					index: R9,
+					displacement: 7,
+				}),
+			),
 		],
 		unless_space("${start}_trailed"),
 		[
@@ -318,7 +344,14 @@ number_text_items = {
 			Emit.minus(Rcx, Rsi),
 			Emit.cmp_imm(Rcx, 8),
 			Emit.jcc(Ne, "${at}_digits"),
-			Emit.load(Rax, Emit.mem_index({ base: R10, index: Rsi, displacement: 8 })),
+			Emit.load(
+				Rax,
+				Emit.mem_index({
+					base: R10,
+					index: Rsi,
+					displacement: 8,
+				}),
+			),
 			Emit.imm(Rcx, infinity_word),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(E, valid),
@@ -360,7 +393,11 @@ number_text_items = {
 			Emit.mark(valid),
 		],
 		RuntimeBuilders.stopping_items("runtime_text_number_of_text"),
-		[Emit.mark(nan), Emit.imm(Rax, nan_bits), Emit.ret],
+		[
+			Emit.mark(nan),
+			Emit.imm(Rax, nan_bits),
+			Emit.ret,
+		],
 	].join()
 }
 
@@ -496,7 +533,11 @@ parse_int_items = {
 			Emit.jcc(E, nan),
 		],
 		signed_double_return,
-		[Emit.mark(nan), Emit.imm(Rax, nan_bits), Emit.ret],
+		[
+			Emit.mark(nan),
+			Emit.imm(Rax, nan_bits),
+			Emit.ret,
+		],
 		[Emit.mark("${start}_not_text")],
 		RuntimeBuilders.stopping_items("runtime_text_parse_int_text"),
 		[Emit.mark("${start}_bad_radix")],
