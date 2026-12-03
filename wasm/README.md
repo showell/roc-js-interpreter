@@ -516,6 +516,20 @@ back below the length by the next, so it keeps its trap. In squares this is
 node, 2 maps) went from 617.0M instructions and 64.6M branches to 592.4M and
 61.0M.
 
+**A product the loop never changes is made before it** (Lower.roc's
+`invariant_products`). The allow-list is a `*` in the
+innermost loop around it. Each operand is either an `Integer` local the loop
+never writes or a whole literal, and no jump lands inside the expression.
+The loop must be entered only by falling in from a set or a `Pop`. The
+product is made by `checked_product_instructions` into a local of its own.
+That code never traps, because a product past 2^53 saturates. So a loop
+that runs no pass, or a pass that never reaches the `*`, behaves as before,
+even when the product would overflow (wasm/tests/loop-invariant.js,
+`never`). The range trap stays at the `*`, on the local read there, so it
+fires at the same place with the same message
+(wasm/tests/traps/hoisted-product.kava). In squares it is `row * width`,
+made once before the side loop.
+
 ## How it is checked
 
 `shale wasm/hello.shale`, from the repository's root, runs

@@ -373,6 +373,29 @@ Context : {
 	# The `if`s lowered branch-free (`branch_free_tests`), by the place of
 	# their first jump: empty but in the last lowering's body.
 	branch_free : Dict(U64, BranchFree),
+	# The products made before their loop (`invariant_products`), and once
+	# their locals are placed, each one's local by the place of its `*`, and
+	# each loop's products by the place of the instruction before it: empty
+	# but in the last lowering's body.
+	invariants : List(Invariant),
+	hoisted : Dict(U64, U64),
+	hoists : Dict(U64, List(Hoist)),
+}
+
+## A loop-invariant `i64` product (`invariant_products`): the place of its
+## `*`, the place of the instruction before its loop, and its two operands.
+Invariant : {
+	at : U64,
+	before : U64,
+	left : Bytecode.Op,
+	right : Bytecode.Op,
+}
+
+## An invariant product made before its loop, into its own local.
+Hoist : {
+	local : U64,
+	left : Bytecode.Op,
+	right : Bytecode.Op,
 }
 
 ## A refusal, at a place.
@@ -1411,6 +1434,9 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		presized: presized_loops(code.ops, Set.from_list(integer_slots)),
 		unchecked: Set.empty(),
 		branch_free: Dict.empty(),
+		invariants: invariant_products(code.ops, Set.from_list(integer_slots)),
+		hoisted: Dict.empty(),
+		hoists: Dict.empty(),
 	}
 	Ok({ context, parameters })
 }
@@ -1726,6 +1752,127 @@ presize_added = |context, { at, low }| {
 		],
 	])
 	{ ..low, out: low.out.concat(code) }
+}
+
+## The products of a loop's body worth making once before the loop, held
+## to an allow-list: a `*` of two operands, each an `Integer` local the loop
+## writes nowhere or a whole literal within 2^53, in the innermost loop
+## around it, no jump landing on either operand's end or on the `*` (so its
+## operands are those two), and a loop entered only by falling in from a
+## set or a `Pop` before its head, where the product is made. Each loop's span is read once:
+## the loops open and close as one walk passes them.
+##
+## The product is made by `checked_product_instructions`, which never traps
+## (a product past 2^53 saturates), so making it before a loop that runs no
+## pass, or before a pass that never reaches the `*`, changes nothing. Its
+## range trap stays at the `*` (`range_guarded`, on the local read there):
+## the operands are the same values at every pass, so the local holds what
+## the `*` would make, and the trap fires where and when it fired before.
+invariant_products : List(Bytecode.Op), Set(U64) -> List(Invariant)
+invariant_products = |ops, integer_slots| {
+	writes = slot_writes(ops)
+	count = ops.len()
+	var $ends = Dict.empty()
+	var $landings = Set.empty()
+	var $at = 0
+	while $at < count {
+		match ops.get($at) {
+			Ok(Loop(back)) if back <= $at and back >= 1 => {
+				$ends = $ends.insert($at + 1 - back, $at)
+			}
+			Ok(Jump(skip)) | Ok(JumpIfFalse(skip)) => {
+				$landings = $landings.insert($at + 1 + skip)
+			}
+			Ok(SkipIfFalsy(skip)) | Ok(SkipIfTruthy(skip)) => {
+				$landings = $landings.insert($at + 1 + skip)
+			}
+			Ok(SkipIfDefined(skip)) | Ok(SkipIfNotUndefined(skip)) => {
+				$landings = $landings.insert($at + 1 + skip)
+			}
+			Ok(JumpIfSame(skip)) | Ok(ShortIfNullish(skip)) => {
+				$landings = $landings.insert($at + 1 + skip)
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	landings = $landings
+	var $open = []
+	var $found = []
+	$at = 0
+	while $at < count {
+		while ($open.last() ?? { head: 0, back_edge: count }).back_edge < $at {
+			$open = $open.drop_last(1)
+		}
+		match $ends.get($at) {
+			Ok(back_edge) => {
+				$open = $open.append({ head: $at, back_edge })
+			}
+			Err(_) => {}
+		}
+		match (ops.get($at), $open.last()) {
+			(Ok(Binary(Multiply, _)), Ok(loop)) if $at >= loop.head + 2 => {
+				invariant = |operand| match operand {
+					Ok(LoadLocal(slot)) if integer_slots.contains(slot) =>
+						!is_written_between(
+							writes.get(slot) ?? [],
+							{ from: loop.head, to: loop.back_edge + 1 },
+						)
+					Ok(PushNumber(x)) => is_safe_whole(x)
+					_ => False
+				}
+				falls_in = if loop.head == 0 {
+					False
+				} else {
+					match ops.get(loop.head - 1) {
+						Ok(SetLocal(_)) | Ok(StoreLocal(_)) | Ok(Pop) => True
+						_ => False
+					}
+				}
+				left = ops.get($at - 2)
+				right = ops.get($at - 1)
+				entered = falls_in and !landings.contains(loop.head)
+				straight = !landings.contains($at - 1) and !landings.contains($at)
+				if entered and straight and invariant(left) and invariant(right) {
+					$found = $found.append({
+						at: $at,
+						before: loop.head - 1,
+						left: left ?? Pop,
+						right: right ?? Pop,
+					})
+				}
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	$found
+}
+
+## A product of two locals the inner loop never writes is made before it;
+## one whose operand the loop writes, and one outside every loop, aren't.
+expect {
+	found = |text| {
+		tree = Parser.program_of(text, Core) ?? crash "Lower: a program that parses"
+		program = Compile.program(tree) ?? crash "Lower: a program that compiles"
+		all = Set.from_list([0, 1, 2, 3, 4, 5, 6, 7])
+		program.codes.join_map(|code| invariant_products(code.ops, all)).len()
+	}
+	hoisted = found("function f(a,b,n){let s=0;for(let i=0;i<n;i++)s=s+a*b+i;return s}")
+	written = found("function f(a,b,n){let s=0;for(let i=0;i<n;i++){s=s+a*b+i;a=a+1}return s}")
+	outside = found("function f(a,b){let s=0;s=s+a*b;return s}")
+	hoisted == 1 and written == 0 and outside == 0
+}
+
+## A hoisted product's operand as `i64` code: its local, or its literal.
+operand_instructions : Bytecode.Op -> List(Wasm.Instruction)
+operand_instructions = |operand| match operand {
+	LoadLocal(slot) => [LocalGet(slot)]
+	PushNumber(x) => {
+		whole = x.to_i64_try() ?? crash "Lower.operand_instructions: a whole literal"
+		[I64Const(whole)]
+	}
+	_ => crash "Lower.operand_instructions: a local or a literal"
 }
 
 ## Each slot's writes, the places of the instructions that write it, in
@@ -2432,8 +2579,32 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		integers,
 		scalars: Placed($places),
 	}
+	# Each loop-invariant product's local, after the others; none before a
+	# loop whose instruction before it a branch-free `if` lowers, which
+	# `hoists_added` never sees.
+	in_free = |place| tests.any(|test| place >= test.first and place <= test.last)
+	var $hoisted = Dict.empty()
+	var $hoists = Dict.empty()
+	for invariant in context.invariants {
+		if !in_free(invariant.before) {
+			local = parameters + $locals.len()
+			$locals = $locals.append(I64)
+			$hoisted = $hoisted.insert(invariant.at, local)
+			earlier = $hoists.get(invariant.before) ?? []
+			$hoists = $hoists.insert(invariant.before, [])
+			$hoists = $hoists.insert(
+				invariant.before,
+				earlier.append({ local, left: invariant.left, right: invariant.right }),
+			)
+		}
+	}
 	branch_free = first_by_key(tests, { key: |test| test.first, value: |test| test })
-	lowering = { ..context, branch_free }
+	lowering = {
+		..context,
+		branch_free,
+		hoisted: $hoisted,
+		hoists: $hoists,
+	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
 }
@@ -5077,10 +5248,20 @@ instruction_lowered = |context, { at, instruction, low }| {
 			instruction,
 		},
 	)
-	made = presize_added(
+	presized = presize_added(
 		context,
 		{ at, low: instruction_made(context, { at, instruction, low: guarded })? },
 	)
+	# Each loop-invariant product of the loop after this instruction, made
+	# into its local (`invariant_products`).
+	hoisted = (context.hoists.get(at) ?? []).join_map(
+		|hoist|
+			checked_product_instructions({
+				left_instructions: operand_instructions(hoist.left),
+				right_instructions: operand_instructions(hoist.right),
+			}).append(LocalSet(hoist.local)),
+	)
+	made = { ..presized, out: presized.out.concat(hoisted) }
 	bounded = match trap {
 		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
 		Err(_) => False
@@ -5629,7 +5810,18 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok(found) => operator == Multiply and found.scalar == Whole64 and found.overflow != ""
 			Err(_) => False
 		}
-		binary_lowered(low, { operator, checked })
+		size = low.stack_entries.len()
+		both = size >= 2
+			and low.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
+		match context.hoisted.get(at) {
+			# Its loop made the product before it (`invariant_products`).
+			Ok(local) if checked and both => {
+				ready = spill(low)
+				rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
+				Ok(push(rest, { kind: Integer, instructions: [LocalGet(local)] }))
+			}
+			_ => binary_lowered(low, { operator, checked })
+		}
 	}
 	MakeClosure({ code, captures, .. }) =>
 		if !context.declared.contains(at) {

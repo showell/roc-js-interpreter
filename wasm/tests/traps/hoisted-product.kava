@@ -1,0 +1,12 @@
+// trap: kava: i64 overflow: `*`
+// A product made before its loop (wasm/roc/Lower.roc, `invariant_products`)
+// keeps its range trap at the `*`: a loop whose pass reaches it traps there,
+// after the loops that ran no pass or stayed within 2^53.
+function at(a: i64, b: i64, n: i64): i64 {
+  let sum: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) sum = sum + a * b + i;
+  return sum;
+}
+console.log(at(9007199254740991, 9007199254740991, 0));
+console.log(at(3, 4, 2));
+console.log(at(9007199254740991, 2, 1));
