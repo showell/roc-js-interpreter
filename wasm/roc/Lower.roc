@@ -4344,6 +4344,30 @@ range_guarded : Context,
 range_guarded = |context, { low, trap, instruction }| match trap {
 	Ok(found) if found.overflow != "" => {
 		ready = spill(low)
+		# An `Integer`'s range is one unsigned compare in i64: x less the
+		# lowest is past the width when x is outside. A sum of two within
+		# 2^53 and an `i32`'s product never wrap there; a saturated product
+		# (`checked_product_instructions`) wraps to 2^63 or more unsigned,
+		# still past the width.
+		integer_read = match instruction {
+			UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) => [LocalGet(slot)]
+			UpdateLocal(_) => []
+			_ if ready.stack_entries.is_empty() => []
+			_ =>
+				if item_at(ready.stack_entries, ready.stack_entries.len() - 1).kind == Integer {
+					read_instructions(ready, ready.stack_entries.len() - 1)
+				} else {
+					[]
+				}
+		}
+		if !integer_read.is_empty() {
+			(lowest, highest) = whole_integer_range(found.scalar)
+			test = integer_read.concat([I64Const(lowest), I64Sub, I64Const(highest - lowest), I64GtU, If(Empty)])
+			code = test.concat(
+				trap_call_instructions(context, { low: ready, message: found.overflow }),
+			).append(End)
+			return { ..ready, out: ready.out.concat(code) }
+		}
 		read = match instruction {
 			UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) => [
 				LocalGet(slot),
@@ -4383,6 +4407,15 @@ whole_range = |scalar|
 		(-2147483648.0, 2147483647.0)
 	} else {
 		(-9007199254740991.0, 9007199254740991.0)
+	}
+
+## An integer type's range, as `i64`s (`whole_range`'s).
+whole_integer_range : [Whole32, Whole64] -> (I64, I64)
+whole_integer_range = |scalar|
+	if scalar == Whole32 {
+		(-2147483648, 2147483647)
+	} else {
+		(-9007199254740991, 9007199254740991)
 	}
 
 ## The program's texts with each trap's messages after them, once.
