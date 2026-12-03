@@ -1,0 +1,10 @@
+// trap: kava: item read outside the array: `[]`
+// A difference read at once as an item, below 0, is past the length
+// unsigned and traps with the read's message (wasm/roc/Lower.roc,
+// `index_sum_trap`), after the reads inside.
+const xs: i32[] = [1, 2, 3];
+let total: i32 = 0;
+for (let i: i64 = 3; i > -2; i--) {
+  total = total + xs[i - 1];
+  console.log(total);
+}

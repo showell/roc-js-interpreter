@@ -505,6 +505,17 @@ squares race. The next attempt can start from its design:
   2^53 on a legal input (cells.length 2^32, width 2^27, a square of side
   near 2^27), so those traps stay whatever we build.
 
+**What does move a trap:** a `+` or `-` of two `Integer`s whose answer is
+read at once as an item keeps its range trap only in the item read's test
+for an index past the length (Lower.roc's `index_sum_trap`). That test now
+checks the sum's range first, with the sum's message, then fires the read's
+trap. An index below the length is below 2^32, so the sum was in range.
+Only the last operation moves: an earlier one past 2^53 could be brought
+back below the length by the next, so it keeps its trap. In squares this is
+`row * width + right`'s `+`. The deterministic count (cachegrind under
+node, 2 maps) went from 617.0M instructions and 64.6M branches to 592.4M and
+61.0M.
+
 ## How it is checked
 
 `shale wasm/hello.shale`, from the repository's root, runs

@@ -5071,7 +5071,11 @@ instruction_lowered = |context, { at, instruction, low }| {
 	trap = trap_of(context, instruction)
 	guarded = item_guarded(
 		context,
-		{ low: zero_guarded(context, { low: $low, trap }), instruction },
+		{
+			low: zero_guarded(context, { low: $low, trap }),
+			step: at,
+			instruction,
+		},
 	)
 	made = presize_added(
 		context,
@@ -5081,7 +5085,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
 		Err(_) => False
 	}
-	if bounded {
+	if bounded or index_sum_trap(context, { at, low: made }).is_ok() {
 		Ok(made)
 	} else {
 		Ok(range_guarded(context, { low: made, trap, instruction }))
@@ -5134,8 +5138,13 @@ number_read_instructions = |low, depth| {
 ## An item read outside its array trapped before it lands, with checked
 ## mode's message, where kava found the trap (`Indexed`): an index that
 ## isn't whole, is below 0, or isn't below the array's length.
-item_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
-item_guarded = |context, { low, instruction }| {
+item_guarded : Context,
+{
+	low : Low,
+	step : U64,
+	instruction : Bytecode.Op,
+} -> Low
+item_guarded = |context, { low, step, instruction }| {
 	place = match instruction {
 		GetIndex(at) => at
 		_ => return low
@@ -5164,9 +5173,36 @@ item_guarded = |context, { low, instruction }| {
 				If(Empty),
 			],
 		])
-		whole_code = whole_test.concat(
+		# An index summed just before keeps its range trap on this way alone
+		# (`index_sum_trap`), first, as it fired before the read.
+		summed = if step == 0 {
+			Err(NotIndex)
+		} else {
+			index_sum_trap(context, { at: step - 1, low: ready })
+		}
+		(lowest, highest) = whole_integer_range(Whole64)
+		sum_test = match summed {
+			Ok(sum) =>
+				List.join([
+					read_instructions(ready, size - 1),
+					[
+						I64Const(lowest),
+						I64Sub,
+						I64Const(highest - lowest),
+						I64GtU,
+						If(Empty),
+					],
+					trap_call_instructions(context, { low: ready, message: sum.overflow }),
+					[End],
+				])
+			_ => []
+		}
+		whole_code = List.join([
+			whole_test,
+			sum_test,
 			trap_call_instructions(context, { low: ready, message: found.overflow }),
-		).append(End)
+			[End],
+		])
 		return { ..ready, out: ready.out.concat(whole_code) }
 	}
 	index = number_read_instructions(ready, size - 1)
@@ -5353,6 +5389,37 @@ integer_product = |context, { at, place }| {
 		_ => False
 	}
 	exact and taken
+}
+
+## The range trap of the `+` or `-` at `at` whose `Integer` answer, on top
+## of `low`'s stack over its array, is at once read as an item
+## (`item_guarded`), or `NotIndex`. Its trap moves into the read's test of
+## its index: an index below the array's length is below 2^32, so the sum
+## was within 2^53 and its trap couldn't fire; past the length, the sum's
+## range is tested first, with its own message, then the read's trap fires.
+## Nothing runs between the sum and the read. Its operands are `Integer`s
+## within 2^53, so the `i64` sum never wraps into the length's window.
+## Only the last operation is moved: an earlier one out of range could be
+## brought back below the length by the next (2^53 + 1 then - 2^53), so
+## each earlier one keeps its trap.
+index_sum_trap : Context, { at : U64, low : Low } -> Try(LoweringBasics.Trap, [NotIndex])
+index_sum_trap = |context, { at, low }| {
+	read_at = match (context.code.ops.get(at), context.code.ops.get(at + 1)) {
+		(Ok(Binary(Add, _)), Ok(GetIndex(place)))
+		| (Ok(Binary(Subtract, _)), Ok(GetIndex(place))) => place
+		_ => return Err(NotIndex)
+	}
+	checked = traps_at(context, read_at).any(|each| each.kind == Indexed)
+	size = low.stack_entries.len()
+	whole = size >= 2 and item_at(low.stack_entries, size - 1).kind == Integer
+	if !checked or !whole or context.unchecked.contains(read_at) {
+		return Err(NotIndex)
+	}
+	operation = context.code.ops.get(at) ?? crash "Lower.index_sum_trap: an operation"
+	match trap_of(context, operation) {
+		Ok(found) if found.scalar == Whole64 and found.overflow != "" => Ok(found)
+		_ => Err(NotIndex)
+	}
 }
 
 ## Whether kava's types prove the answer of the operation at `place` an
