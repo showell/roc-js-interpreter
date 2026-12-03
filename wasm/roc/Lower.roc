@@ -1459,7 +1459,9 @@ bounded_steps = |ops, integer_slots| {
 ## and `*` of them (each with its own range trap); then `<` and the
 ## `JumpIfFalse` out past the loop; the last instruction before the `Loop`
 ## (or before its `Pop`) the counter's `UpdateLocal` of 1; and no write of
-## the counter in between. Any other shape is `NotBounded`.
+## the counter in between. Any other shape is `NotBounded`. A `.length` here
+## is an integer within 2^53 whatever holds it: kava refuses a `<` of an
+## `i64` and a number (wasm/tests/refused/loop-bound-number-length.js).
 bounded_step :
 	List(Bytecode.Op),
 	{
