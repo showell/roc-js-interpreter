@@ -3935,11 +3935,19 @@ KavaTyping :: [].{
 						match method {
 							"join" => KavaTyping.coerced(
 								reached,
-								{ site: Joined, operands: [(object, known)], at },
+								{
+									site: Joined,
+									operands: [(object, known)],
+									at,
+								},
 							)
 							"sort" if arguments.is_empty() => KavaTyping.coerced(
 								reached,
-								{ site: Sorted, operands: [(object, known)], at },
+								{
+									site: Sorted,
+									operands: [(object, known)],
+									at,
+								},
 							)
 							_ => reached
 						}

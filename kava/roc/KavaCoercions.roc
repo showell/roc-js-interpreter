@@ -187,7 +187,10 @@ KavaCoercions :: [].{
 	parameters = |builtin, count| {
 		named = KavaCoercions.builtin_text(builtin)
 		match KavaCoercions.signature(builtin) {
-			Err(Unlisted) => Err("kava doesn't know `${named}`'s types yet: write what it does with the built-ins it knows, or out of typed code")
+			Err(Unlisted) => {
+				instead = "write what it does with the built-ins it knows, or out of typed code"
+				Err("kava doesn't know `${named}`'s types yet: ${instead}")
+			}
 			Ok({ fixed, more }) => {
 				var $each = []
 				var $index = 0
@@ -203,7 +206,9 @@ KavaCoercions :: [].{
 						}
 						Err(TooMany) => {
 							most = fixed.len().to_str()
-							return Err("`${named}` takes at most ${most} arguments, and is given ${count.to_str()}: pass those it takes")
+							given = count.to_str()
+							said = "`${named}` takes at most ${most} arguments"
+							return Err("${said}, and is given ${given}: pass those it takes")
 						}
 					}
 					$index = $index + 1
