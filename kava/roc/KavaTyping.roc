@@ -965,10 +965,8 @@ KavaTyping :: [].{
 							}
 						Err(_) => "f"
 					}
-					Str.concat(
-						"give `${callee}` the result type ",
-						"`${target}`, declared by name: `function ${callee}(...): ${target}`",
-					)
+					declared = "`function ${callee}(...): ${target}`"
+					"give `${callee}` the result type `${target}`, declared by name: ${declared}"
 				} else if why.starts_with("is an item read at `") {
 					Str.concat(
 						"an index is a whole number, and a read outside the array traps: ",
