@@ -1,0 +1,5 @@
+// refused: type: `any` is TypeScript's, and KavaScript has no such type: write the value's own type, a scalar (`number`, `i64`, `string`, ...), an array, a record or a class (line 2, column 1)
+function f(xs: any): i64 {
+  return 1;
+}
+console.log(f([1]));

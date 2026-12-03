@@ -472,6 +472,16 @@ KavaTyping :: [].{
 					column: place.column,
 				})
 			}
+			if KavaTyping.typescript_only.contains(class_name) {
+				return Err({
+					why: Str.concat(
+						"type: `${class_name}` is TypeScript's, and KavaScript has no such type: ",
+						"write the value's own type, a scalar (`number`, `i64`, `string`, ...), an array, a record or a class",
+					),
+					line: place.line,
+					column: place.column,
+				})
+			}
 			if KavaClasses.class_named(classes, class_name) == Err(NotFound) {
 				return Err({
 					why: Str.concat(
@@ -488,6 +498,12 @@ KavaTyping :: [].{
 		}
 		Ok(classes)
 	}
+
+	## TypeScript's type names that KavaScript has no type for, named apart
+	## so the refusal says to write the value's own type, not to declare a
+	## class. Any other unknown name is refused as naming no class.
+	typescript_only : List(Str)
+	typescript_only = ["any", "unknown", "object", "never", "undefined", "null", "symbol"]
 
 	## Each class a type names, inside arrays and records too.
 	classes_named : KavaTypes.Shape -> List(Str)
