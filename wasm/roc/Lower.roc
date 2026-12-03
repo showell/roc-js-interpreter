@@ -1557,10 +1557,13 @@ is_written_between = |places, { from, to }| {
 	var $high = places.len()
 	while $low < $high {
 		middle = ($low + $high) // 2
-		if (places.get(middle) ?? 0) < from {
-			$low = middle + 1
-		} else {
-			$high = middle
+		match places.get(middle) {
+			Ok(place) if place < from => {
+				$low = middle + 1
+			}
+			_ => {
+				$high = middle
+			}
 		}
 	}
 	match places.get($low) {
