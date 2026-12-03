@@ -3707,18 +3707,22 @@ remainder_instructions = |frame, remainder| {
 ## -1 can't meet -2^63 here), its zero after a negative dividend -0, as the
 ## double's path makes it; a 0 divisor goes to the runtime's `remainder`, NaN.
 integer_remainder_instructions :
-	List(Wasm.Instruction), List(Wasm.Instruction), U64 -> List(Wasm.Instruction)
-integer_remainder_instructions = |dividend, divisor, remainder| List.join([
-	divisor,
+	{
+		dividend_instructions : List(Wasm.Instruction),
+		divisor_instructions : List(Wasm.Instruction),
+		remainder : U64,
+	} -> List(Wasm.Instruction)
+integer_remainder_instructions = |{ dividend_instructions, divisor_instructions, remainder }| List.join([
+	divisor_instructions,
 	[I64Eqz, If(Value(F64))],
-	dividend,
+	dividend_instructions,
 	[F64ConvertI64S],
-	divisor,
+	divisor_instructions,
 	[F64ConvertI64S, Call(remainder), Else],
-	dividend,
-	divisor,
+	dividend_instructions,
+	divisor_instructions,
 	[I64RemS, F64ConvertI64S],
-	dividend,
+	dividend_instructions,
 	[F64ConvertI64S, F64Copysign, End],
 ])
 
@@ -3730,18 +3734,26 @@ integer_remainder_instructions = |dividend, divisor, remainder| List.join([
 ## 2^53 in size, made an `Integer` by the saturating truncation, still past
 ## 2^53, so the range trap after it (`range_guarded`) fires as the double's
 ## would. kava's checked mode traps the same products.
-checked_product_instructions : List(Wasm.Instruction), List(Wasm.Instruction) -> List(Wasm.Instruction)
-checked_product_instructions = |left, right| List.join([
-	left,
+checked_product_instructions :
+	{ left_instructions : List(Wasm.Instruction), right_instructions : List(Wasm.Instruction) } -> List(Wasm.Instruction)
+checked_product_instructions = |{ left_instructions, right_instructions }| List.join([
+	left_instructions,
 	[I64Const(product_half_limit), I64Add],
-	right,
-	[I64Const(product_half_limit), I64Add, I64Or, I64Const(2 * product_half_limit), I64LtU, If(Value(I64))],
-	left,
-	right,
+	right_instructions,
+	[
+		I64Const(product_half_limit),
+		I64Add,
+		I64Or,
+		I64Const(2 * product_half_limit),
+		I64LtU,
+		If(Value(I64)),
+	],
+	left_instructions,
+	right_instructions,
 	[I64Mul, Else],
-	left,
+	left_instructions,
 	[F64ConvertI64S],
-	right,
+	right_instructions,
 	[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
 ])
 
@@ -3815,20 +3827,20 @@ binary_lowered = |given, { operator, checked }| {
 	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
 	if both and checked {
 		ready = spill(given)
-		code = checked_product_instructions(
-			read_instructions(ready, size - 2),
-			read_instructions(ready, size - 1),
-		)
+		code = checked_product_instructions({
+			left_instructions: read_instructions(ready, size - 2),
+			right_instructions: read_instructions(ready, size - 1),
+		})
 		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 		return Ok(push(rest, { kind: Integer, instructions: code }))
 	}
 	if both and operator == Remainder {
 		ready = spill(given)
-		code = integer_remainder_instructions(
-			read_instructions(ready, size - 2),
-			read_instructions(ready, size - 1),
-			printing_routine(routines, Printing.remainder_routine),
-		)
+		code = integer_remainder_instructions({
+			dividend_instructions: read_instructions(ready, size - 2),
+			divisor_instructions: read_instructions(ready, size - 1),
+			remainder: printing_routine(routines, Printing.remainder_routine),
+		})
 		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 		return Ok(push(rest, { kind: Number, instructions: code }))
 	}
@@ -4362,7 +4374,13 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 		}
 		if !integer_read.is_empty() {
 			(lowest, highest) = whole_integer_range(found.scalar)
-			test = integer_read.concat([I64Const(lowest), I64Sub, I64Const(highest - lowest), I64GtU, If(Empty)])
+			test = integer_read.concat([
+				I64Const(lowest),
+				I64Sub,
+				I64Const(highest - lowest),
+				I64GtU,
+				If(Empty),
+			])
 			code = test.concat(
 				trap_call_instructions(context, { low: ready, message: found.overflow }),
 			).append(End)
@@ -4841,39 +4859,55 @@ is_safe_divisor = |low| match (low.stack_entries.last(), low.out.last()) {
 integer_division_instructions : Context,
 {
 	low : Low,
-	dividend : List(Wasm.Instruction),
-	divisor : List(Wasm.Instruction),
+	dividend_instructions : List(Wasm.Instruction),
+	divisor_instructions : List(Wasm.Instruction),
 	floored : Bool,
 	trap : LoweringBasics.Trap,
 } -> List(Wasm.Instruction)
-integer_division_instructions = |context, { low, dividend, divisor, floored, trap }| {
+integer_division_instructions = |context, { low, dividend_instructions, divisor_instructions, floored, trap }| {
 	value = low.frame
 	(lowest, highest) = whole_range(trap.scalar)
-	quotient = List.join([dividend, divisor, [I64DivS]])
+	quotient = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
 	floor_step = if floored {
 		List.join([
-			dividend,
-			divisor,
+			dividend_instructions,
+			divisor_instructions,
 			[I64RemS, I64Const(0), I64Ne],
-			dividend,
-			divisor,
-			[I64Xor, I64Const(0), I64LtS, I32And, I64ExtendI32U, I64Sub],
+			dividend_instructions,
+			divisor_instructions,
+			[
+				I64Xor,
+				I64Const(0),
+				I64LtS,
+				I32And,
+				I64ExtendI32U,
+				I64Sub,
+			],
 		])
 	} else {
 		[]
 	}
 	List.join([
-		divisor,
+		divisor_instructions,
 		[I64Eqz, If(Empty)],
 		trap_call_instructions(context, { low, message: trap.zero }),
 		[End],
 		quotient,
 		floor_step,
 		[F64ConvertI64S],
-		dividend,
-		divisor,
+		dividend_instructions,
+		divisor_instructions,
 		[I64Xor, F64ConvertI64S, F64Copysign, LocalSet(value)],
-		[LocalGet(value), F64Const(lowest), F64Lt, LocalGet(value), F64Const(highest), F64Gt, I32Or, If(Empty)],
+		[
+			LocalGet(value),
+			F64Const(lowest),
+			F64Lt,
+			LocalGet(value),
+			F64Const(highest),
+			F64Gt,
+			I32Or,
+			If(Empty),
+		],
 		trap_call_instructions(context, { low, message: trap.overflow }),
 		[End, LocalGet(value)],
 	])
@@ -4909,8 +4943,12 @@ conversion_called = |context, { low, name, count, at }| {
 	frame = low.frame
 	routines = low.routines
 	size = low.stack_entries.len()
-	if divides and size >= 3 and item_at(low.stack_entries, size - 2).kind == Integer and item_at(low.stack_entries, size - 1).kind == Integer {
-		trap = match traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided) {
+	whole_pair = size >= 3
+		and item_at(low.stack_entries, size - 2).kind == Integer
+		and item_at(low.stack_entries, size - 1).kind == Integer
+	if divides and whole_pair {
+		divided = |each| each.kind == Converted or each.kind == Divided
+		trap = match traps_at(context, at).find_first(divided) {
 			Ok(found) => found
 			Err(_) => return Err("`${name}` with no trap found")
 		}
@@ -4919,8 +4957,8 @@ conversion_called = |context, { low, name, count, at }| {
 			context,
 			{
 				low: ready,
-				dividend: read_instructions(ready, size - 2),
-				divisor: read_instructions(ready, size - 1),
+				dividend_instructions: read_instructions(ready, size - 2),
+				divisor_instructions: read_instructions(ready, size - 1),
 				floored: name == "divFloor",
 				trap,
 			},
