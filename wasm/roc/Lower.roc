@@ -3683,14 +3683,21 @@ free_operand = |context, { states, end }| {
 	}
 }
 
+## Where a branch-free test's item read outside its array loads from: byte
+## 0, in the memory's first page, which every module has, and before the
+## constants, which start at 8 (README.md, "Memory"). Nothing is written
+## there, and what is read is and-ed with a test of 0.
+free_scratch_address : I32
+free_scratch_address = 0
+
 ## A branch-free `if`'s code, from its first jump, `a` on the stack, to its
 ## step's end: the test made an `i32` in `a`'s local, each read after `a`
 ## and-ed into it, and the counter stepped by it. An item's read outside its
 ## array still traps, with checked mode's message, where the test would have
-## read it: when every read before it was true. Its load reads item 0 then,
-## which every array has room for, and the test is 0. The step's range trap
-## is the step's, after it: the counter passes its range only where the
-## step would have run.
+## read it: when every read before it was true. An index outside the array
+## loads from `free_scratch_address` instead, whatever room the array has,
+## and the test is 0 then. The step's range trap is the step's, after it:
+## the counter passes its range only where the step would have run.
 branch_free_lowered : Context, { low : Low, test : BranchFree } -> Low
 branch_free_lowered = |context, { low, test }| {
 	ready = spill(low)
@@ -3753,10 +3760,10 @@ branch_free_lowered = |context, { low, test }| {
 						I32Load(Arrays.items_place),
 						LocalGet(index),
 						I32WrapI64,
-						I32Const(0),
+						I32Add,
+						I32Const(free_scratch_address),
 						LocalGet(inside),
 						Select,
-						I32Add,
 					],
 					Arrays.item_load_instructions(Arrays.booleans_mark),
 					and_in,

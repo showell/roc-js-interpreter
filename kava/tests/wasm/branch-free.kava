@@ -43,3 +43,23 @@ console.log(bounded(xs, true, 9), bounded(xs, false, 9), bounded(xs, true, 0));
 console.log(between(2, 8), between(8, 2), between(0, 10));
 console.log(trees(xs), trees([]));
 console.log(kept(xs));
+// An empty array, the last one made, read past its end only while the test
+// is false: the branch-free read loads nothing of the array.
+function guarded(xs: boolean[], flag: boolean, from: i64, n: i64): i64 {
+  let count: i64 = 0;
+  for (let k: i64 = from; k < from + n; k++) {
+    if (flag && xs[k]) count++;
+  }
+  return count;
+}
+function positive(ys: number[], flag: boolean, n: i64): i64 {
+  let count: i64 = 0;
+  for (let k: i64 = 0; k < n; k++) {
+    if (flag && ys[k] > 0) count++;
+  }
+  return count;
+}
+const noNumbers: number[] = [];
+console.log(positive(noNumbers, false, 5));
+const last: boolean[] = [];
+console.log(guarded(last, false, 0, 5), guarded(last, false, 3000000000, 5));
