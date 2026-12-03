@@ -413,3 +413,59 @@ lowered_trap = |{ trap, overflow, zero, before, after }| {
 		after,
 	}
 }
+
+## How many times each code's function of a typed program sets the heap's
+## mark back (wasm/roc/PassReset.roc): its `global.set 0`s.
+typed_reset_counts : Str -> List(U64)
+typed_reset_counts = |text| {
+	typed = typed_tree({
+		file: "reset.kava",
+		text,
+	}) ?? crash "JsToWasm.typed_reset_counts: a typed program"
+	made = Lower.tree_module(
+		typed.tree,
+		{
+			proved: typed.proved,
+			signatures: typed.typing.signatures,
+			bindings: typed.typing.bindings,
+			operations: typed.typing.expressions,
+			exports: [],
+		},
+	) ?? crash "JsToWasm.typed_reset_counts: a module"
+	program = Compile.program(typed.tree) ?? crash "JsToWasm.typed_reset_counts: a program"
+	made.functions.take_first(program.codes.len()).map(
+		|function|
+			function.instructions.keep_if(
+				|instruction|
+					match instruction {
+						GlobalSet(0) => True
+						_ => False
+					},
+			).len(),
+	)
+}
+
+## A span loop lowered twice, its tested copy and the loop as it was
+## (Lower.roc's `loop_hoisting`): each copy sets the mark back at its jump
+## back, so the function holds two; a function that keeps its argument
+## leaves its caller's loop as it was.
+expect {
+	text = [
+		"function spanSum(px: i32[], from: i64, to: i64): i32 {",
+		"  let t: i32 = 0;",
+		"  for (let x: i64 = from; x < to; x++) {",
+		"    const pair: i32[] = [px[x], 1]; t = t + pair[0] + pair[1];",
+		"  }",
+		"  return t;",
+		"}",
+		"const kept: number[][] = [[0, 0]];",
+		"function keepIt(a: number[]): number { kept.push(a); return toNumber(a.length); }",
+		"let s: number = 0;",
+		"for (let i: number = 0; i < 3; i++) { s = s + keepIt([i, 1]); }",
+		"const px: i32[] = [3, 1, 4, 1, 5];",
+		"console.log(spanSum(px, 0, 5), s);",
+	]
+	# `spanSum` is put in line in the program's own code: its loop's two
+	# copies make the two, and `keepIt`'s caller's loop none.
+	typed_reset_counts(Str.join_with(text, "\n")) == [2, 0, 0]
+}

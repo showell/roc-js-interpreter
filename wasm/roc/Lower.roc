@@ -81,6 +81,7 @@ import Classes
 import Kinds
 import Math
 import Objects
+import PassReset
 import Printing
 import StringLayout
 import Strings
@@ -380,6 +381,10 @@ Context : {
 	invariants : List(Invariant),
 	hoisted : Dict(U64, U64),
 	hoists : Dict(U64, List(Hoist)),
+	# The loops whose passes hand the heap back (wasm/roc/PassReset.roc), each
+	# its head's place and the local its mark is saved in: empty but in the
+	# last lowering's body.
+	resets : Dict(U64, U64),
 }
 
 ## A loop-invariant `i64` product (`invariant_products`): the place of its
@@ -565,6 +570,8 @@ program_module = |facts, given| {
 		traps: $by_place,
 		top_scope,
 		slot_uses: [],
+		clean_codes: Set.empty(),
+		allocating_codes: Set.empty(),
 	}
 	top_constants = top_constants_of(program, { unknown, code_types })
 	uses = slot_uses_of(program, { top_slots: top_constants.map(|each| each.slot), classes })
@@ -579,20 +586,56 @@ program_module = |facts, given| {
 			result: resolved_kind(each.result, hints),
 		},
 	)
-	shared = {
+	gathered_shared = {
 		..unknown,
 		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
 		slot_uses: uses,
 	}
-	signatures = integer_signatures(program, { gathered: resolved, code_types, shared })
+	signatures = integer_signatures(
+		program,
+		{ gathered: resolved, code_types, shared: gathered_shared },
+	)
 	# The gathering's walks, for the last lowering to take where they are its
 	# own (`settled_states`).
 	settled = {
 		signatures: gathered.signatures,
 		walks: gathered.walks,
-		constants_kept: top_constants == shared.top_constants
+		constants_kept: top_constants == gathered_shared.top_constants
 			and !top_constants.any(|each| is_pending_kind(each.kind)),
+	}
+	# The codes as the heap's hand back reads them (wasm/roc/PassReset.roc),
+	# from the states their last lowering finds (`reset_states`); a code with
+	# none is never clean, and may allocate.
+	reset_codes = program.codes.map_with_index(
+		|code, index|
+			if Kinds.is_unreached(facts, index) {
+				Unwalked
+			} else {
+				match reset_states(
+					program,
+					{ index, shared: gathered_shared, signatures, settled },
+				) {
+					Ok(states) =>
+						match reset_code(
+							code,
+							{
+								states,
+								slots: item_at(uses, index),
+								presized: [],
+							},
+						) {
+							Ok(made) => Walked(made)
+							Err(_) => Unwalked
+						}
+					Err(_) => Unwalked
+				}
+			},
+	)
+	shared = {
+		..gathered_shared,
+		clean_codes: PassReset.clean_codes(reset_codes),
+		allocating_codes: PassReset.allocating_codes(reset_codes),
 	}
 	constant_globals = shared.top_constants.keep_oks(
 		|each|
@@ -849,6 +892,10 @@ Shared : {
 	# Each code's slots' uses, by its index (`slot_uses_of`), worked out once
 	# for these top-level constants rather than at each pass over a code.
 	slot_uses : List(List(SlotUse)),
+	# The codes a pass whose heap is handed back may call, and those that may
+	# allocate (wasm/roc/PassReset.roc), each by its index.
+	clean_codes : Set(U64),
+	allocating_codes : Set(U64),
 }
 
 ## A kind with every pending mark in it put as its hint's.
@@ -1437,6 +1484,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		invariants: invariant_products(code.ops, Set.from_list(integer_slots)),
 		hoisted: Dict.empty(),
 		hoists: Dict.empty(),
+		resets: Dict.empty(),
 	}
 	Ok({ context, parameters })
 }
@@ -2598,15 +2646,207 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 			)
 		}
 	}
+	# Each loop whose passes hand the heap back, a local for its mark
+	# (wasm/roc/PassReset.roc), after the others.
+	presized = context.presized.to_list().map(|(before, made)| { before, array: made.array })
+	heads = if shared.heap {
+		match reset_code(code, { states, slots: context.slots, presized }) {
+			Ok(made) =>
+				PassReset.proven_heads(
+					made,
+					{ clean: shared.clean_codes, allocating: shared.allocating_codes },
+				)
+			Err(_) => []
+		}
+	} else {
+		[]
+	}
+	var $resets = Dict.empty()
+	for head in heads {
+		$resets = $resets.insert(head, parameters + $locals.len())
+		$locals = $locals.append(I32)
+	}
 	branch_free = first_by_key(tests, { key: |test| test.first, value: |test| test })
 	lowering = {
 		..context,
 		branch_free,
 		hoisted: $hoisted,
 		hoists: $hoists,
+		resets: $resets,
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
+}
+
+## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
+## place's stack as views, its slots of strings, arrays and objects, its
+## top-level constants' slots, and its presized loops.
+reset_code : Bytecode.Code,
+{
+	states : States,
+	slots : List(SlotUse),
+	presized : List({ before : U64, array : U64 }),
+} -> Try(PassReset.Code, Refusal)
+reset_code = |code, { states, slots, presized }| {
+	holds = slot_holds(states, code.frame_size)?
+	pointer_slots = holds.map_with_index(|held, slot| (held, slot)).keep_oks(
+		|(held, slot)|
+			match held {
+				HoldsText | HoldsArray(_) | HoldsObject(_) | HoldsScalar(_) => Ok(slot)
+				_ => Err(NoPointer)
+			},
+	)
+	global_slots = slots.map_with_index(|used, slot| (used, slot)).keep_oks(
+		|(used, slot)|
+			match used {
+				Constant(_) => Ok(slot)
+				_ => Err(NoGlobal)
+			},
+	)
+	places = states.map(
+		|state|
+			match state {
+				Seen(seen) => Reached(seen.kinds.map(reset_view))
+				Unseen => Unreached
+			},
+	)
+	Ok({
+		ops: code.ops,
+		places,
+		pointer_slots: Set.from_list(pointer_slots),
+		global_slots: Set.from_list(global_slots),
+		presized,
+		frame_size: code.frame_size,
+	})
+}
+
+## A code's states as its last lowering finds them, for the heap's hand back:
+## `code_lowered`'s context and `settled_states`, with no object scalar
+## replaced. A scalar replaced object's `Scalar` stands where its `Object`
+## would, one stack place for one, and both are pointers to the proof
+## (`reset_view`), so the depths and the pointers are the lowering's either way.
+reset_states : Bytecode.Program,
+{
+	index : U64,
+	shared : Shared,
+	signatures : List(Signature),
+	settled : Settled,
+} -> Try(States, [NoStates])
+reset_states = |program, { index, shared, signatures, settled }|
+	match context_of(program, { index, shared, signatures, gathering: False }) {
+		Ok({ context, parameters }) =>
+			match settled_states(context, { parameters, settled }) {
+				Ok(states) => Ok(states)
+				Err(_) => Err(NoStates)
+			}
+		Err(_) => Err(NoStates)
+	}
+
+## A kind as the heap's hand back reads it: a string, an array or an object
+## a `Pointer`; a number or a boolean a `Value`; a code a call calls; an
+## array's `push`; anything else, with no value at run time, `Inert`.
+reset_view : Kind -> PassReset.View
+reset_view = |kind| match kind {
+	Text | Array(_) | Object(_) | Scalar(_) => Pointer
+	Number | Integer | Boolean => Value
+	Function(code) | MethodOf(code) => Callee(code)
+	ArrayPush => Pusher
+	_ => Inert
+}
+
+## What the body's lowering adds at a planned item for the heap's hand back
+## (wasm/roc/PassReset.roc), by the item's index: the mark saved before a
+## proved loop's head's first code, set back before a `br` to that loop, and
+## set back inside an `if` around a `br_if` to it. A loop with a branch table
+## inside it gets none, nor does any loop around that table.
+ResetAction : [
+	Save(U64),
+	Restore(U64),
+	RestoreIf(U64),
+]
+
+reset_actions : List(Planned), Dict(U64, U64) -> Dict(U64, ResetAction)
+reset_actions = |planned_items, resets| {
+	if resets.is_empty() {
+		return Dict.empty()
+	}
+	# The labels open, innermost last: a loop's head place once found.
+	var $labels = []
+	var $actions = Dict.empty()
+	var $tabled = []
+	for (entry, index) in planned_items.map_with_index(|entry, index| (entry, index)) {
+		match entry.structured {
+			Wasm(Loop(_)) => {
+				$labels = $labels.append(Headed(Pending))
+			}
+			Wasm(Block(_)) | Wasm(If(_)) => {
+				$labels = $labels.append(Plain)
+			}
+			Wasm(End) => {
+				$labels = $labels.drop_last(1)
+			}
+			Wasm(Br(depth)) | Wasm(BrIf(depth)) => {
+				target = if depth < $labels.len() {
+					$labels.get($labels.len() - 1 - depth) ?? Plain
+				} else {
+					Plain
+				}
+				match target {
+					Headed(Head(head)) =>
+						match resets.get(head) {
+							Ok(mark) => {
+								action = match entry.structured {
+									Wasm(BrIf(_)) => RestoreIf(mark)
+									_ => Restore(mark)
+								}
+								$actions = $actions.insert(index, action)
+							}
+							Err(_) => {}
+						}
+					_ => {}
+				}
+			}
+			Wasm(BrTable(_)) => {
+				for label in $labels {
+					match label {
+						Headed(Head(head)) => {
+							$tabled = $tabled.append(head)
+						}
+						_ => {}
+					}
+				}
+			}
+			Code(at) | Taken(at) => {
+				pending = $labels.any(|label| label == Headed(Pending))
+				$labels = $labels.map(
+					|label|
+						match label {
+							Headed(Pending) => Headed(Head(at))
+							other => other
+						},
+				)
+				match resets.get(at) {
+					Ok(mark) if pending => {
+						$actions = $actions.insert(index, Save(mark))
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+	}
+	# A head a branch table may reach keeps no action at all.
+	tabled = $tabled.map(|head| resets.get(head) ?? crash "Lower.reset_actions: a tabled mark")
+	var $kept = Dict.empty()
+	for (index, action) in $actions.to_list() {
+		mark = match action {
+			Save(saved) | Restore(saved) | RestoreIf(saved) => saved
+		}
+		if !tabled.contains(mark) {
+			$kept = $kept.insert(index, action)
+		}
+	}
+	$kept
 }
 
 ## The function declarations at the start of a code: each `MakeClosure`
@@ -3062,7 +3302,17 @@ body_instructions = |context, { states, items, layout }| {
 	var $free_last = 0
 	planned = items_hoisted(context, { states, items })
 	fast = { ..context, unchecked: Set.from_list(planned.sites) }
-	for entry in planned.items {
+	actions = reset_actions(planned.items, context.resets)
+	for (entry, index) in planned.items.map_with_index(|entry, index| (entry, index)) {
+		action = actions.get(index)
+		# A proved loop's mark, saved before its head's code: instructions that
+		# leave wasm's stack as it was, so a run may go on over them.
+		match action {
+			Ok(Save(mark)) => {
+				$low = { ..$low, out: $low.out.concat([GlobalGet(0), LocalSet(mark)]) }
+			}
+			_ => {}
+		}
 		context_here = if entry.fast {
 			fast
 		} else {
@@ -3113,7 +3363,19 @@ body_instructions = |context, { states, items, layout }| {
 				} else {
 					$low
 				}
-				$low = { ..ready, out: ready.out.append(instruction) }
+				# A jump back to a proved loop sets the heap's mark back first.
+				made_here = match (action, instruction) {
+					(Ok(Restore(mark)), _) => [LocalGet(mark), GlobalSet(0), instruction]
+					(Ok(RestoreIf(mark)), BrIf(depth)) => [
+						If(Empty),
+						LocalGet(mark),
+						GlobalSet(0),
+						Br(depth + 1),
+						End,
+					]
+					_ => [instruction]
+				}
+				$low = { ..ready, out: ready.out.concat(made_here) }
 				$running = False
 			}
 		}
@@ -7488,4 +7750,82 @@ expect {
 		"let t = 0; for (let i = 0; i < 3; i++) t = t + f(i); console.log(t, kept.length);",
 	]
 	allocating_codes(Str.join_with(src, " ")) == [0]
+}
+
+## How many times each code's function sets the heap's mark back
+## (wasm/roc/PassReset.roc): its `global.set 0`s, which nothing else in a
+## code's function writes.
+reset_counts : Str -> List(U64)
+reset_counts = |src| {
+	made = Lower.module_of(src) ?? crash "Lower.reset_counts: a module"
+	tree = Parser.program_of(src, Core) ?? crash "Lower.reset_counts: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower.reset_counts: a program that compiles"
+	made.functions.take_first(program.codes.len()).map(
+		|function|
+			function.instructions.keep_if(
+				|instruction|
+					match instruction {
+						GlobalSet(0) => True
+						_ => False
+					},
+			).len(),
+	)
+}
+
+## A pass whose array dies with it hands the heap back, at its one jump back.
+expect {
+	src = [
+		"let t = 0; for (let i = 0; i < 3; i++) {",
+		"const a = [i, i + 1]; t = t + a[1]; } console.log(t);",
+	]
+	reset_counts(Str.join_with(src, " ")) == [1]
+}
+
+## A pass whose array is pushed onto an older array keeps its heap.
+expect {
+	src = [
+		"const keep = [[0]]; for (let i = 0; i < 3; i++) {",
+		"const a = [i]; keep.push(a); } console.log(keep.length);",
+	]
+	reset_counts(Str.join_with(src, " ")) == [0]
+}
+
+## A pass whose array a variable read after the loop holds keeps its heap.
+expect {
+	src = "let last = [0]; for (let i = 0; i < 3; i++) { last = [i]; } console.log(last[0]);"
+	reset_counts(src) == [0]
+}
+
+## A pass that calls a function keeping its argument keeps its heap.
+expect {
+	src = [
+		"const kept = [[0]];",
+		"function keepIt(a) { kept.push(a); return 0; }",
+		"let t = 0; for (let i = 0; i < 3; i++) { t = t + keepIt([i]); }",
+		"console.log(kept.length, t);",
+	]
+	counts = reset_counts(Str.join_with(src, " "))
+	counts.first() == Ok(0)
+}
+
+## A pass that returns its array from inside the loop still hands the heap
+## back on the passes that go on: the `return` leaves the mark as it is.
+expect {
+	src = [
+		"function f(n) { for (let i = 0; i < n; i++) {",
+		"const a = [i, 2]; if (i === 2) return a; } return [0]; }",
+		"console.log(f(5)[0]);",
+	]
+	# `f` is put in line in the program's own code, the loop with it.
+	reset_counts(Str.join_with(src, " ")) == [1, 0]
+}
+
+## Both loops of a nest hand their passes' heap back.
+expect {
+	src = [
+		"let t = 0; for (let i = 0; i < 3; i++) { const a = [i];",
+		"for (let j = 0; j < 3; j++) { const b = [j, i]; t = t + b[0] + a[0]; } }",
+		"console.log(t);",
+	]
+	reset_counts(Str.join_with(src, " ")) == [2]
 }

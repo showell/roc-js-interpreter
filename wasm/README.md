@@ -361,8 +361,26 @@ a few dozen times at most, trapping when the engine gives no more. It grew
 by the pages lacked alone at first, a page most often, and V8's
 `memory.grow` costs a time that rises with the memory's size: the Rocco
 math race spent nearly all its time there (wasm/roc/Strings.roc's
-`allocate` has the numbers). Nothing is freed: `s += "x"` in a loop makes
-a new string each time, as js-x86's first heap did before its collector.
+`allocate` has the numbers). There is no collector: `s += "x"` in a loop
+makes a new string each time, as js-x86's first heap did before its
+collector.
+
+**A loop whose passes' blocks die with them hands them back**
+(wasm/roc/PassReset.roc). At the head of each pass the lowering saves
+global 0 into a local, and before each jump back (the pass's end and every
+`continue`) sets it back, so the next pass makes its blocks over the last
+pass's; a `break` or a `return` leaves it where it is. The proof is an
+allow-list, and any loop it doesn't prove keeps its blocks as before:
+every string, array or object variable live at the head holds the same
+value at each jump back, none is written into a top-level constant, every
+write into an object or an array goes into one the pass made (a number
+stored in place into an older object excepted, which allocates nothing),
+and every function the pass calls is clean, writing only into objects its
+own call made. PassReset.roc's header holds the runtime's audit: no routine
+keeps a heap address past its call. In the squares race (400 maps of 200
+by 200) each map's cells die with their pass, and the module's peak
+memory fell from about 66 MiB to 50.4 MiB, node's own floor being about
+46. A loop that can't allocate is left as it was.
 
 ## The browser's calling convention
 
