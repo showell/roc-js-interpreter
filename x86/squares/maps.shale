@@ -1,0 +1,36 @@
+-- x86/squares/maps.shale: the squares challenge's maps, a library that
+-- same_answers.shale and scaling.shale `use`: seeded maps, and the stripped
+-- KavaScript's text with its MAPS line holding a list of them.
+
+-- Park-Miller, as the races' generators: seed * 48271 mod 2^31 - 1.
+const MULTIPLIER = 48271
+const MODULUS = 2147483647
+
+-- A map of `width` by `height` cells, each a tree when the generator's next
+-- draw, mod 100, is under `density`; its rows apart by newlines.
+function generated(width, height, density, seed)
+  local s = seed
+  local rows = {}
+  for r = 1, height do
+    local row = {}
+    for c = 1, width do
+      s = (s * MULTIPLIER) % MODULUS
+      if s % 100 < density then push(row, "#") else push(row, ".") end
+    end
+    push(rows, join(row, ""))
+  end
+  return join(rows, "\n")
+end
+
+-- The stripped program's text `stripped` with its MAPS line holding `maps`,
+-- each as JavaScript's string: a map holds `#`, `.` and newlines alone. The
+-- line is cut out by place, not by re_replace, so nothing in the maps is
+-- read as a replacement's markup. `who` names a stop.
+function with_maps(who, stripped, maps)
+  local literals = {}
+  for map in maps do push(literals, "\"" .. join(lines(map), "\\n") .. "\"") end
+  local from = find(stripped, "\nconst MAPS = [")
+  if from == nil then fail(who .. ": the stripped program has no line `const MAPS = [...];`") end
+  local to = find(stripped, "\n", from + 1)
+  return sub(stripped, 1, from) .. "const MAPS = [" .. join(literals, ", ") .. "];" .. sub(stripped, to)
+end
