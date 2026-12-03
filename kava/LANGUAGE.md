@@ -234,6 +234,23 @@ Some sizes are held wherever they are written, not only in a loop. A write of an
 The shapes the cost check reads are an allow-list, refused before any claim is judged (`KavaCostCheck.shapes_held`). In a claimed function, in every function its calls reach, and in every function written inside either (a nested function, a callback), a parameter is a plain name, with its type, and nothing else: a pattern, a default value or a rest parameter is refused, since its copy or its walk runs where the check doesn't look. Port one by taking the parameter by name and destructuring it in the body, or by passing the value at every call (`refused/cost-param-pattern.kava`, `-callback`, `-nested`, `refused/cost-param-default.kava`, `-claimed`, `-walk`). A rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`, where it is priced as a spread of that name; a rest nested in a pattern, in an object pattern, or in an assignment is refused (`refused/cost-rest-nested.kava`, `-object-pattern`, `-nested-helper`, `-assigned`). Adversarial pass 13 found each shape a lie hid in; `kava/tests/cost/shapes.kava` holds its near misses and the ports.
 
 A default value in a destructuring pattern, anywhere in those functions (a `const`, a `let`, a loop's head, a `catch`, nested), is a literal (a number, a string, a boolean, `null`, `undefined`) or nothing. A default runs each time its pattern is given `undefined`, which in a loop's head is every trip, where the check didn't price it. Port one by reading the item and testing it in the body, `const v = a === undefined ? d : a`, where the check prices `d` on every trip. Adversarial pass 14 found it (`refused/cost-pattern-default-head.kava`, `-object`, `-claimed`, `-body`; `kava/tests/cost/shapes.kava`'s `literal_default` and `tested_default` are the near misses). A fault names what runs again as it runs: a binary search's loop log n times, a sort's comparator n log n times (`refused/cost-halving-walk-message.kava`, `refused/cost-comparator-walk-message.kava`), and a fix names the size a spread or a rest copies (`refused/cost-rest-constant.kava`).
+Code that claims a cost says what each value is: every parameter of a function the cost check reads carries its type, and a value turns into text only when its type is a scalar. Kava traces how big a value is; it no longer guesses what a value is.
+
+The second half, conversions, holds now; the first half, typed parameters, lands in a later change. The conversions JavaScript makes by itself are an allow-list in typed code, with one home, `roc/KavaCoercions.roc`, and each refusal names the fix. A coercion's fault is reported only when no other type rule refuses, so an older rule's more precise fix comes first.
+
+| Site | Takes |
+|---|---|
+| `+` with a string side, a template's slot | a number, an i32, an i64, a boolean or a string |
+| `+` with no string side, `-`, `*`, `/`, `%`, `**` | two numbers, or two bigints |
+| `<`, `<=`, `>`, `>=` | two numbers, or two strings |
+| a unary `+` or `-`; `Math`'s arguments | a number |
+| `String(x)`, `Number(x)` | a scalar or a bigint |
+| a string method's arguments | a scalar |
+| a computed key, `o[k]` | a string or an integer |
+| `join`'s items | scalars (`join` each row of a grid in a loop) |
+| `sort`'s items, with no comparator | strings (JavaScript sorts numbers by their text: pass `(a, b) => a - b`) |
+
+`refused/type-coerce-*.kava` holds a refusal for each site, and `kava/tests/coercions.kava` their near misses.
 
 The cost table is `KavaCost.builtins` in `roc/KavaCost.roc`, 47 methods. A method is found by its name, whatever its receiver.
 
