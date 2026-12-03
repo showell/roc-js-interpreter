@@ -108,7 +108,13 @@ KavaTyping :: [].{
 		bindings : KavaTyping.Table,
 		scopes : List(U64),
 		serial : U64,
-		results : List({ name : Str, result : [Typed(KavaTypes.Shape), Void, Untyped] }),
+		results : List(
+			{
+				name : Str,
+				role : [Comparator, Written],
+				result : [Typed(KavaTypes.Shape), Void, Untyped],
+			},
+		),
 		mode : KavaTyping.Phase,
 		faults : List(Lexer.Fault),
 		# The coercion check's faults (KavaCoercions.roc), reported only when
@@ -1888,7 +1894,14 @@ KavaTyping :: [].{
 			$walk = { ..$walk, signatures: $walk.signatures.insert(definition.at, judged) }
 		}
 		results = $walk.results
-		$walk = { ..$walk, results: results.append({ name, result: signature.result }) }
+		$walk = {
+			..$walk,
+			results: results.append({
+				name,
+				role: if (is_comparator) Comparator else Written,
+				result: signature.result,
+			}),
+		}
 		$walk = KavaTyping.statements($walk, definition.statements)
 		$walk = match signature.result {
 			Typed(scalar) if !KavaTyping.ends(definition.statements) => KavaTyping.with_refusal(
@@ -1961,14 +1974,15 @@ KavaTyping :: [].{
 
 	check_return : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
 	check_return = |walk, value| match walk.results.last() {
-		Ok({ name, result: Typed(scalar), .. }) if name == KavaTyping.comparator_name => {
+		Ok({ role: Comparator, result: Typed(scalar), .. }) => {
 			(after, known) = KavaTyping.free_type(walk, value)
 			if KavaTyping.is_fit(known, scalar) or known == Literal {
 				after
 			} else {
 				text = KavaTyping.text_of(value)
-				orders = "a comparator answers a number, which `sort` orders by, and `${text}` isn't one"
-				why = "${orders}: write `(a, b) => a - b`, or `a < b ? -1 : 1`"
+				orders = "a comparator answers a number, which `sort` orders by,"
+				not_one = "${orders} and `${text}` isn't one"
+				why = "${not_one}: write `(a, b) => a - b`, or `a < b ? -1 : 1`"
 				KavaTyping.with_refusal(after, { at: KavaTyping.place_of(value, walk.here), why })
 			}
 		}
@@ -1980,7 +1994,7 @@ KavaTyping :: [].{
 			}
 			KavaTyping.held_to(walk, { code: value, place, scalar })
 		}
-		Ok({ name, result: Void }) => match value {
+		Ok({ name, result: Void, .. }) => match value {
 			Undefined => walk
 			_ => KavaTyping.with_refusal(
 				walk,
