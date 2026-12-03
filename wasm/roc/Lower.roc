@@ -370,6 +370,11 @@ Context : {
 	# inside the array (`hoisted_loop`), lowered with no test of their own:
 	# empty but in a loop's tested copy.
 	unchecked : Set(Ast.Where),
+	# The item reads and `.length`s of an array whose length and items'
+	# address a loop around them read once, at its entry (`cached_loops`), by
+	# the place of the `GetIndex` or `GetProperty`: empty but in the last
+	# lowering's body.
+	cached : Dict(U64, CachedArray),
 }
 
 ## A refusal, at a place.
@@ -1407,6 +1412,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		bounded_steps: bounded_steps(code.ops, Set.from_list(integer_slots)),
 		presized: presized_loops(code.ops, Set.from_list(integer_slots)),
 		unchecked: Set.empty(),
+		cached: Dict.empty(),
 	}
 	Ok({ context, parameters })
 }
@@ -2401,6 +2407,40 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		fields = Objects.fields_of(replaced_shape(states, site))
 		$locals = $locals.concat(fields.map(|keyed| value_type(kind_of_field(keyed.field))))
 	}
+	# Each cached loop's arrays (`cached_loops`), a length's `i64` and an
+	# items' address's `i32` each, after the others.
+	var $caches = []
+	for loop in cached_loops(context, states) {
+		var $prologue = []
+		var $held = Dict.empty()
+		for array in loop.arrays {
+			length = parameters + $locals.len()
+			$locals = $locals.concat([I64, I32])
+			$held = $held.insert(
+				array,
+				{
+					length,
+					items: length + 1,
+					head: loop.head,
+				},
+			)
+			$prologue = $prologue.concat([
+				LocalGet(array),
+				I32WrapI64,
+				I64Load(Arrays.length_place),
+				LocalSet(length),
+				LocalGet(array),
+				I32WrapI64,
+				I32Load(Arrays.items_place),
+				LocalSet(length + 1),
+			])
+		}
+		held = $held
+		sites = loop.sites.keep_oks(
+			|site| held.get(site.array).map_ok(|cached| { at: site.at, cached }),
+		)
+		$caches = $caches.append({ head: loop.head, prologue_instructions: $prologue, sites })
+	}
 	layout = {
 		frame: code.frame_size,
 		texts,
@@ -2408,7 +2448,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		integers,
 		scalars: Placed($places),
 	}
-	body = body_instructions(context, { states, items, layout }).map_err(refused)?
+	body = body_instructions(context, { states, items, layout, caches: $caches }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
 }
 
@@ -2845,8 +2885,9 @@ body_instructions : Context,
 	states : States,
 	items : List(Structure.Item),
 	layout : Layout,
+	caches : List(Cache),
 } -> Try(List(Wasm.Instruction), Refusal)
-body_instructions = |context, { states, items, layout }| {
+body_instructions = |given, { states, items, layout, caches }| {
 	var $low = {
 		frame: layout.frame,
 		texts: layout.texts,
@@ -2860,9 +2901,16 @@ body_instructions = |context, { states, items, layout }| {
 	}
 	var $done = []
 	var $running = False
-	planned = items_hoisted(context, { states, items })
-	fast = { ..context, unchecked: Set.from_list(planned.sites) }
-	for entry in planned.items {
+	hoisted = items_hoisted(given, { states, items })
+	# A cached loop's sites read its locals only where its prologue was placed.
+	placed = prologues_placed(hoisted.items, caches)
+	cached = caches.keep_if(|cache| placed.heads.contains(cache.head)).join_map(|cache| cache.sites)
+	context = {
+		..given,
+		cached: first_by_key(cached, { key: |site| site.at, value: |site| site.cached }),
+	}
+	fast = { ..context, unchecked: Set.from_list(hoisted.sites) }
+	for entry in placed.items {
 		context_here = if entry.fast {
 			fast
 		} else {
@@ -3385,6 +3433,305 @@ site_consumer = |
 				_ => Err(NoSite)
 			}
 	}
+}
+
+## A loop whose arrays' lengths and items' addresses are read once, at its
+## entry (`cached_loops`): its head's place, the array locals, and each read
+## of one inside it, by the place of its `GetIndex` or `.length`.
+CachedLoop : {
+	head : U64,
+	arrays : List(U64),
+	sites : List({ at : U64, array : U64 }),
+}
+
+## The locals an array's length (an `i64`) and items' address (an `i32`)
+## are kept in across a cached loop, and that loop's head.
+CachedArray : {
+	length : U64,
+	items : U64,
+	head : U64,
+}
+
+## A cached loop as the body places it: the instructions that fill its
+## locals, before its `loop`, and the sites that read them.
+Cache : {
+	head : U64,
+	prologue_instructions : List(Wasm.Instruction),
+	sites : List({ at : U64, cached : CachedArray }),
+}
+
+## The loops whose arrays' lengths and items' addresses can be read once, at
+## the loop's entry, and kept in locals: the outermost loops whose every
+## instruction is on an allow-list (`is_cache_safe`: no call but a
+## conversion's or `Math`'s, no push, no store into any array), so no array
+## grows or moves while one runs. An array local qualifies when it is a
+## plain variable holding an array at the head, assigned there, and written
+## nowhere in the loop; its sites are the item reads it is the array of and
+## its `.length`s. Each place is read once for the allow-list, and each
+## outermost loop's body once more.
+cached_loops : Context, States -> List(CachedLoop)
+cached_loops = |context, states| {
+	ops = context.code.ops
+	count = ops.len()
+	# How many instructions before each place are off the allow-list, so a
+	# loop's body is held to it by one subtraction.
+	var $outside = [0]
+	var $off = 0
+	var $loops = []
+	var $at = 0
+	while $at < count {
+		instruction = item_at(ops, $at)
+		if !is_cache_safe(instruction, states.get($at) ?? Unseen) {
+			$off = $off + 1
+		}
+		$outside = $outside.append($off)
+		match instruction {
+			Loop(back) if back >= 1 and back <= $at + 1 => {
+				$loops = $loops.append({ head: $at + 1 - back, back_edge: $at })
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	outside = $outside
+	# The outermost safe loops, from the last back jump down: loops nest or
+	# are apart, so a loop is inside one taken iff it is inside the last.
+	loops = $loops
+	var $taken = []
+	var $last = Err(NoLoop)
+	var $back = loops.len()
+	while $back > 0 {
+		$back = $back - 1
+		loop = item_at(loops, $back)
+		safe = item_at(outside, loop.back_edge + 1) == item_at(outside, loop.head)
+		inside = match $last {
+			Ok(head) => loop.head >= head
+			Err(NoLoop) => False
+		}
+		if safe and !inside {
+			$taken = $taken.append(loop)
+			$last = Ok(loop.head)
+		}
+	}
+	if $taken.is_empty() {
+		return []
+	}
+	writes = slot_writes(ops)
+	landings = Set.from_list(jump_targets(ops))
+	$taken.keep_oks(|loop| loop_arrays(context, { states, loop, writes, landings }))
+}
+
+## One outermost safe loop's arrays and sites, or `NotCached` when it reads
+## no array that qualifies.
+loop_arrays : Context,
+{
+	states : States,
+	loop : { head : U64, back_edge : U64 },
+	writes : Dict(U64, List(U64)),
+	landings : Set(U64),
+} -> Try(CachedLoop, [NotCached])
+loop_arrays = |context, { states, loop, writes, landings }| {
+	ops = context.code.ops
+	state = match states.get(loop.head) {
+		Ok(Seen(seen)) => seen
+		_ => return Err(NotCached)
+	}
+	steady = |slot|
+		slot_use(context, slot) == Plain
+			and (state.assigned.get(slot) ?? False)
+			and !is_written_between(
+				writes.get(slot) ?? [],
+				{ from: loop.head, to: loop.back_edge + 1 },
+			)
+			and (
+				match state.holds.get(slot) {
+					Ok(HoldsArray(_)) => True
+					_ => False
+				}
+			)
+	var $arrays = []
+	var $sites = []
+	for at in loop.head..<loop.back_edge {
+		match item_at(ops, at) {
+			LoadLocal(slot) if steady(slot) =>
+				match array_consumer(ops, { states, landings, at, back_edge: loop.back_edge }) {
+					Ok(site) => {
+						$sites = $sites.append({ at: site, array: slot })
+						if !$arrays.contains(slot) {
+							$arrays = $arrays.append(slot)
+						}
+					}
+					Err(NoSite) => {}
+				}
+			_ => {}
+		}
+	}
+	if $sites.is_empty() {
+		Err(NotCached)
+	} else {
+		Ok({
+			head: loop.head,
+			arrays: $arrays,
+			sites: $sites,
+		})
+	}
+}
+
+## Where the array a `LoadLocal` at `at` pushes is taken: its `.length` just
+## after, or the `GetIndex` that takes it as its array, in straight code (no
+## jump, and none landing, between them), with nothing between reaching
+## below the index made on top of it.
+array_consumer : List(Bytecode.Op),
+{
+	states : States,
+	landings : Set(U64),
+	at : U64,
+	back_edge : U64,
+} -> Try(U64, [NoSite])
+array_consumer = |ops, { states, landings, at, back_edge }| {
+	size_at = |place|
+		match states.get(place) {
+			Ok(Seen(seen)) => Ok(seen.kinds.len())
+			_ => Err(NoSite)
+		}
+	match ops.get(at + 1) {
+		Ok(GetProperty("length", _)) if !landings.contains(at + 1) => return Ok(at + 1)
+		_ => {}
+	}
+	depth = size_at(at + 1)?
+	var $j = at + 1
+	while $j < back_edge {
+		if landings.contains($j) {
+			return Err(NoSite)
+		}
+		size = size_at($j)?
+		match item_at(ops, $j) {
+			GetIndex(_) if size == depth + 1 => return Ok($j)
+			Jump(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => return Err(NoSite)
+			Loop(_) | Return => return Err(NoSite)
+			# An operator takes two, which `operand_count` leaves unsaid.
+			Binary(_, _) if size >= 2 and size - 2 >= depth => {
+				$j = $j + 1
+			}
+			instruction =>
+				match operand_count(instruction) {
+					Takes(taken) if size >= taken and size - taken >= depth => {
+						$j = $j + 1
+					}
+					_ => return Err(NoSite)
+				}
+		}
+	}
+	Err(NoSite)
+}
+
+## Whether an instruction may be in a cached loop, an allow-list: loads and
+## sets of locals and boxes, literals, the stack's moves, operators,
+## `.length`, item reads, a local's step and `+=`, the jumps, `return`, and a call of
+## a conversion or a method of `Math` (each in line or a runtime routine
+## that touches no array). No call of a function, no push, no store into an
+## array: nothing that grows or moves an array.
+is_cache_safe : Bytecode.Op, [Unseen, Seen(State)] -> Bool
+is_cache_safe = |instruction, seen| match instruction {
+	PushNumber(_) | PushBoolean(_) | LoadLocal(_) | StoreLocal(_) | SetLocal(_) | Pop => True
+	Duplicate | DuplicatePair | Nip | Swap | Rotate | LoadBoxed(_) | LoadBuiltin(_) => True
+	Binary(_, _) | Unary(_, _) | GetProperty("length", _) | GetIndex(_) => True
+	UpdateLocal(_) | AppendLocal(_) => True
+	Jump(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | Loop(_) | Return => True
+	# A conversion's name, which a call then takes (below).
+	MissingName({ name, .. }) => conversion_names.contains(name)
+	MethodLookup(_, _) =>
+		match seen {
+			Seen(state) => state.kinds.last() == Ok(MathObject)
+			Unseen => False
+		}
+	Call({ count, .. }) =>
+		match seen {
+			Seen(state) if state.kinds.len() > count =>
+				match state.kinds.get(state.kinds.len() - 1 - count) {
+					Ok(Conversion(_)) | Ok(MathMethod(_)) => True
+					_ => False
+				}
+			_ => False
+		}
+	CallMethod({ site, .. }) =>
+		match seen {
+			Seen(state) if state.kinds.len() > site.count =>
+				match state.kinds.get(state.kinds.len() - 1 - site.count) {
+					Ok(MathMethod(_)) => True
+					_ => False
+				}
+			_ => False
+		}
+	_ => False
+}
+
+## The structure's items with each cached loop's prologue before its `loop`:
+## a `loop` whose first code, past the `block`s it opens, is a cached head.
+## A head no such `loop` starts gets no prologue, and its sites keep their
+## loads (`heads` names those placed).
+prologues_placed : List(Planned), List(Cache) -> { items : List(Planned), heads : Set(U64) }
+prologues_placed = |planned_items, caches| {
+	if caches.is_empty() {
+		return { items: planned_items, heads: Set.empty() }
+	}
+	by_head = first_by_key(
+		caches,
+		{ key: |cache| cache.head, value: |cache| cache.prologue_instructions },
+	)
+	var $out = []
+	var $heads = Set.empty()
+	count = planned_items.len()
+	var $k = 0
+	while $k < count {
+		entry = item_at(planned_items, $k)
+		headed = match entry.structured {
+			Wasm(Loop(_)) => first_code_after_blocks(planned_items, $k + 1)
+			_ => Err(NoCode)
+		}
+		match headed {
+			Ok(head) =>
+				match by_head.get(head) {
+					Ok(prologue) => {
+						$out = $out.concat(
+							prologue.map(
+								|instruction| { structured: Wasm(instruction), fast: False },
+							),
+						)
+						$heads = $heads.insert(head)
+					}
+					Err(_) => {}
+				}
+			Err(NoCode) => {}
+		}
+		$out = $out.append(entry)
+		$k = $k + 1
+	}
+	{ items: $out, heads: $heads }
+}
+
+## The place of the first `Code` item from `from` on, past `block`s alone,
+## or `NoCode` when another item comes first.
+first_code_after_blocks : List(Planned), U64 -> Try(U64, [NoCode])
+first_code_after_blocks = |planned_items, from| {
+	var $k = from
+	var $found = Err(NoCode)
+	var $more = True
+	while $more {
+		match planned_items.get($k) {
+			Ok({ structured: Wasm(Block(_)), .. }) => {
+				$k = $k + 1
+			}
+			Ok({ structured: Code(at), .. }) => {
+				$found = Ok(at)
+				$more = False
+			}
+			_ => {
+				$more = False
+			}
+		}
+	}
+	$found
 }
 
 ## Every place a jump of the code lands.
@@ -4660,7 +5007,11 @@ instruction_lowered = |context, { at, instruction, low }| {
 	trap = trap_of(context, instruction)
 	guarded = item_guarded(
 		context,
-		{ low: zero_guarded(context, { low: $low, trap }), instruction },
+		{
+			low: zero_guarded(context, { low: $low, trap }),
+			instruction,
+			at,
+		},
 	)
 	made = presize_added(
 		context,
@@ -4722,11 +5073,18 @@ number_read_instructions = |low, depth| {
 
 ## An item read outside its array trapped before it lands, with checked
 ## mode's message, where kava found the trap (`Indexed`): an index that
-## isn't whole, is below 0, or isn't below the array's length.
-item_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
-item_guarded = |context, { low, instruction }| {
+## isn't whole, is below 0, or isn't below the array's length. Inside a
+## cached loop the length is its local's (`cached_loops`), the same word read
+## once at the loop's entry, which nothing in the loop changes.
+item_guarded : Context,
+{
+	low : Low,
+	instruction : Bytecode.Op,
+	at : U64,
+} -> Low
+item_guarded = |context, { low, instruction, at }| {
 	place = match instruction {
-		GetIndex(at) => at
+		GetIndex(site) => site
 		_ => return low
 	}
 	if context.unchecked.contains(place) {
@@ -4741,17 +5099,19 @@ item_guarded = |context, { low, instruction }| {
 		return low
 	}
 	ready = spill(low)
+	length_word = match context.cached.get(at) {
+		Ok(cached) => [LocalGet(cached.length)]
+		Err(_) => read_instructions(ready, size - 2).concat([
+			I32WrapI64,
+			I64Load(Arrays.length_place),
+		])
+	}
 	if item_at(ready.stack_entries, size - 1).kind == Integer {
 		# A whole index: below 0 is past the length unsigned.
 		whole_test = List.join([
 			read_instructions(ready, size - 1),
-			read_instructions(ready, size - 2),
-			[
-				I32WrapI64,
-				I64Load(Arrays.length_place),
-				I64GeU,
-				If(Empty),
-			],
+			length_word,
+			[I64GeU, If(Empty)],
 		])
 		whole_code = whole_test.concat(
 			trap_call_instructions(context, { low: ready, message: found.overflow }),
@@ -4759,11 +5119,7 @@ item_guarded = |context, { low, instruction }| {
 		return { ..ready, out: ready.out.concat(whole_code) }
 	}
 	index = number_read_instructions(ready, size - 1)
-	length = read_instructions(ready, size - 2).concat([
-		I32WrapI64,
-		I64Load(Arrays.length_place),
-		F64ConvertI64S,
-	])
+	length = length_word.append(F64ConvertI64S)
 	test = List.join([
 		index,
 		index,
@@ -5005,7 +5361,11 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			# An array's length word, a whole number, an `Integer` as it is.
 			Ok({ kind: Array(_), .. }) if name == "length" => {
 				taken = operands(low, 1)
-				code = [I32WrapI64, I64Load(Arrays.length_place)]
+				# Inside a cached loop, its local's word, the array dropped.
+				code = match context.cached.get(at) {
+					Ok(cached) => [Drop, LocalGet(cached.length)]
+					Err(_) => [I32WrapI64, I64Load(Arrays.length_place)]
+				}
 				Ok(push(taken.low, { kind: Integer, instructions: code }))
 			}
 			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
@@ -5219,7 +5579,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
 	MakeArray(count) => array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
-	GetIndex(place) => item_read(context, { low, at: place })
+	GetIndex(place) => item_read(context, { low, site: place, at })
 	SetIndex(place) => {
 		unchecked = context.unchecked.contains(place)
 		item_put(context, { low, place: AtIndex, unchecked })
@@ -5769,28 +6129,41 @@ array_routine = |low, chosen| {
 ## Where kava found the read's trap, `item_guarded` has already tested the
 ## index against the array, so the item is loaded in line, with no routine's
 ## second test.
-item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
-item_read = |context, { low, at }| {
+item_read : Context,
+{
+	low : Low,
+	site : Ast.Where,
+	at : U64,
+} -> Try(Low, Str)
+item_read = |context, { low, site, at }| {
 	frame = low.frame
 	texts = low.texts
 	taken = operands(low, 2)
-	guarded = context.unchecked.contains(at)
-		or traps_at(context, at).any(|each| each.kind == Indexed)
+	guarded = context.unchecked.contains(site)
+		or traps_at(context, site).any(|each| each.kind == Indexed)
+	# The items' address, from the array under the index; inside a cached
+	# loop, its local's, the array dropped.
+	address = match context.cached.get(at) {
+		Ok(cached) => [Drop, LocalGet(cached.items)]
+		Err(_) => [I32WrapI64, I32Load(Arrays.items_place)]
+	}
 	match taken.kinds {
 		[Array(items), Number] => {
 			kind = item_kind(context, items)?
 			# Every item is 8 bytes.
 			code = if guarded {
-				[
-					LocalSet(frame),
-					I32WrapI64,
-					I32Load(Arrays.items_place),
-					LocalGet(frame),
-					I32TruncF64U,
-					I32Const(Arrays.item_shift(items)),
-					I32Shl,
-					I32Add,
-				].concat(Arrays.item_load_instructions(items))
+				List.join([
+					[LocalSet(frame)],
+					address,
+					[
+						LocalGet(frame),
+						I32TruncF64U,
+						I32Const(Arrays.item_shift(items)),
+						I32Shl,
+						I32Add,
+					],
+					Arrays.item_load_instructions(items),
+				])
 			} else {
 				read = array_routine(low, { mark: items, number: Arrays.item_routine })
 				[read]
@@ -5801,16 +6174,18 @@ item_read = |context, { low, at }| {
 		[Array(items), Integer] => {
 			kind = item_kind(context, items)?
 			code = if guarded {
-				[
-					LocalSet(texts),
-					I32WrapI64,
-					I32Load(Arrays.items_place),
-					LocalGet(texts),
-					I32WrapI64,
-					I32Const(Arrays.item_shift(items)),
-					I32Shl,
-					I32Add,
-				].concat(Arrays.item_load_instructions(items))
+				List.join([
+					[LocalSet(texts)],
+					address,
+					[
+						LocalGet(texts),
+						I32WrapI64,
+						I32Const(Arrays.item_shift(items)),
+						I32Shl,
+						I32Add,
+					],
+					Arrays.item_load_instructions(items),
+				])
 			} else {
 				read = array_routine(low, { mark: items, number: Arrays.item_routine })
 				[F64ConvertI64S, read]
