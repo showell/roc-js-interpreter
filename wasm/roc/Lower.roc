@@ -1531,9 +1531,11 @@ is_safe_whole = |x| match x.to_i64_try() {
 	Err(_) => False
 }
 
-expect is_safe_whole(9007199254740991.0)
-expect !is_safe_whole(9007199254740992.0)
-expect !is_safe_whole(0.5)
+## 2^53 - 1 is a safe whole literal; 2^53 and a fraction aren't.
+expect {
+	largest = is_safe_whole(9007199254740991.0)
+	largest and !is_safe_whole(9007199254740992.0) and !is_safe_whole(0.5)
+}
 
 ## A list's items by a key of each, built once (a program's or a code's),
 ## so a lookup is no scan of the list at each instruction (QUADRATIC.md,
