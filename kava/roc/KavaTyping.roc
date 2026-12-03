@@ -111,6 +111,9 @@ KavaTyping :: [].{
 		results : List({ name : Str, result : [Typed(KavaTypes.Shape), Void, Untyped] }),
 		mode : KavaTyping.Phase,
 		faults : List(Lexer.Fault),
+		# The coercion check's faults (KavaCoercions.roc), reported only when
+		# no other rule refuses: an older rule names the fix more precisely.
+		coercion_faults : List(Lexer.Fault),
 		traps : List(KavaTyping.Trap),
 		here : Ast.Where,
 		# The class whose table or constructor is being walked, whose
@@ -352,7 +355,11 @@ KavaTyping :: [].{
 				mode: Judging,
 			},
 		)
-		match judged.faults.first() {
+		reported = match judged.faults.first() {
+			Ok(fault) => Ok(fault)
+			Err(ListWasEmpty) => judged.coercion_faults.first()
+		}
+		match reported {
 			Ok(fault) => Err(fault)
 			Err(ListWasEmpty) => {
 				declared_fields = reader.typed_fields.map(|field| placed(field.index))
@@ -475,9 +482,14 @@ KavaTyping :: [].{
 			}
 			if KavaTyping.typescript_only.contains(class_name) {
 				return Err({
-					why: Str.concat(
-						"type: `${class_name}` is TypeScript's, and KavaScript has no such type: ",
-						"write the value's own type, a scalar (`number`, `i64`, `string`, ...), an array, a record or a class",
+					why: Str.join_with(
+						[
+							"type: `${class_name}` is TypeScript's, ",
+							"and KavaScript has no such type: write the value's own type, ",
+							"a scalar (`number`, `i64`, `string`, ...), ",
+							"an array, a record or a class",
+						],
+						"",
 					),
 					line: place.line,
 					column: place.column,
@@ -631,6 +643,7 @@ KavaTyping :: [].{
 			results: [],
 			mode: start.mode,
 			faults: [],
+			coercion_faults: [],
 			traps: [],
 			here: { line: 1, column: 1 },
 			in_class: "",
@@ -811,6 +824,18 @@ KavaTyping :: [].{
 		} else {
 			walk
 		}
+
+	## The walk with the coercion check's refusal, kept apart from the
+	## other rules' so that theirs is reported first.
+	with_coercion_refusal : KavaTyping.Sweep, { at : Ast.Where, why : Str } -> KavaTyping.Sweep
+	with_coercion_refusal = |walk, { at, why }| {
+		fault = {
+			why: "type: ${why}",
+			line: at.line,
+			column: at.column,
+		}
+		{ ..walk, coercion_faults: walk.coercion_faults.append(fault) }
+	}
 
 	with_trap : KavaTyping.Sweep, KavaTyping.Trap -> KavaTyping.Sweep
 	with_trap = |walk, trap|
@@ -2630,7 +2655,7 @@ KavaTyping :: [].{
 			)
 			match KavaCoercions.held(site, seen) {
 				Ok({}) => walk
-				Err(why) => KavaTyping.with_refusal(walk, { at, why })
+				Err(why) => KavaTyping.with_coercion_refusal(walk, { at, why })
 			}
 		}
 
@@ -2650,7 +2675,7 @@ KavaTyping :: [].{
 			operand = { value: Shaped(item), text: || text }
 			match KavaCoercions.held(site, [operand]) {
 				Ok({}) => walk
-				Err(why) => KavaTyping.with_refusal(walk, { at, why })
+				Err(why) => KavaTyping.with_coercion_refusal(walk, { at, why })
 			}
 		}
 
@@ -2685,6 +2710,10 @@ KavaTyping :: [].{
 		}
 		$walk
 	}
+
+	## The globals that convert their argument: `String(x)`, `Number(x)`.
+	is_conversion_global : Str -> Bool
+	is_conversion_global = |name| name == "String" or name == "Number"
 
 	coerced_value : KavaTyping.Known -> KavaCoercions.Value
 	coerced_value = |known| match known {
@@ -3615,8 +3644,9 @@ KavaTyping :: [].{
 						} else {
 							# A builtin reads its arguments; a name declared nowhere
 							# is untyped code's.
+							is_conversion = KavaTyping.is_conversion_global(name)
 							after = match slot {
-								Global(_) if name == "String" or name == "Number" => KavaTyping.arguments_coerced(
+								Global(_) if is_conversion => KavaTyping.arguments_coerced(
 									here,
 									{ site: Converted, arguments, at },
 								)

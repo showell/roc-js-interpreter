@@ -1,5 +1,6 @@
-// refused: type: `xs` is given to `Math`, which converts it to a number, but it is an array: name the item you mean, `xs[i]` (line 3, column 21)
-function f(xs: number[]): number {
-  return Math.floor(xs);
+// refused: type: `xs` is given to `Math`, which converts it to a number, but it is an array: name the item you mean, `xs[i]` (line 3, column 24)
+function f(xs: number[]): i64 {
+  const z = Math.floor(xs);
+  return 1;
 }
 console.log(f([1]));

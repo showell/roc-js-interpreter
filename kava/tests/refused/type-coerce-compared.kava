@@ -1,5 +1,11 @@
-// refused: type: `s` and `xs` are compared, but a comparison takes two numbers or two strings: compare a number with a number, or text with text, converting one side where it comes from (line 3, column 12)
-function f(xs: number[], s: string): boolean {
-  return s < xs;
+// refused: type: `u` and `v` are compared, but a comparison takes two numbers or two strings: compare a number with a number, or text with text, converting one side where it comes from (line 8, column 18)
+function g(a) {
+  return a;
 }
-console.log(f([1], "a"));
+function f(n: i64): boolean {
+  const u = g(n);
+  const v = g(n);
+  const less = u < v;
+  return true;
+}
+console.log(f(1));

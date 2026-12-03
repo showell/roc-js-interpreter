@@ -1,6 +1,6 @@
-// refused: type: `xs` and `ys` are arithmetic's operands, but arithmetic takes two numbers or two bigints: convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type (line 3, column 16)
-function f(xs: number[], ys: number[]): i64 {
-  const z = xs + ys;
+// refused: type: `b * 2` multiplies boolean and number: convert one (`toNumber(2)`) (line 3, column 13)
+function f(xs: number[], b: boolean): i64 {
+  const z = b * 2;
   return 1;
 }
-console.log(f([1], [2]));
+console.log(f([1], true));

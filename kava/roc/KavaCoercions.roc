@@ -109,13 +109,23 @@ KavaCoercions :: [].{
 			said = Str.join_with(operands.map(|operand| "`${(operand.text)()}`"), " and ")
 			Err(
 				match site {
-					Compared => Str.concat(
-						"${said} are compared, but a comparison takes two numbers or two strings: ",
-						"compare a number with a number, or text with text, converting one side where it comes from",
+					Compared => Str.join_with(
+						[
+							"${said} are compared, but a comparison takes ",
+							"two numbers or two strings: ",
+							"compare a number with a number, or text with text, ",
+							"converting one side where it comes from",
+						],
+						"",
 					)
-					_ => Str.concat(
-						"${said} are arithmetic's operands, but arithmetic takes two numbers or two bigints: ",
-						"convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type",
+					_ => Str.join_with(
+						[
+							"${said} are arithmetic's operands, but arithmetic takes ",
+							"two numbers or two bigints: convert a side where it comes from ",
+							"(`toNumber(...)`, `Number(s)` of a string), ",
+							"or annotate it with its type",
+						],
+						"",
 					)
 				},
 			)
@@ -174,16 +184,38 @@ KavaCoercions :: [].{
 		"${place}, ${KavaCoercions.fix(site, value)}"
 	}
 
+	rows_joined : Str
+	rows_joined = "but its items are arrays: join each row in a loop, then join the rows' texts"
+
+	numbers_sorted : Str
+	numbers_sorted = Str.concat(
+		"but JavaScript sorts numbers by their text (`[10, 9, 1]` sorts to `[1, 10, 9]`): ",
+		"pass a comparator, `(a, b) => a - b`",
+	)
+
+	others_sorted : Str
+	others_sorted = Str.concat(
+		"but its items aren't strings, and JavaScript sorts by text: ",
+		"pass a comparator, `(a, b) => ...`",
+	)
+
+	bigint_text : Str
+	bigint_text = "but it is a bigint, whose text grows with its digits: write `.toString()` of it"
+
+	other_text : KavaTypes.Shape -> Str
+	other_text = |found| {
+		named = KavaTypes.spelling(found)
+		instead = "write the field or the text you mean"
+		"but it is ${named}, not a number, a boolean or a string: ${instead}"
+	}
+
 	## What to write instead, by the value's type.
 	fix : KavaCoercions.Site, KavaCoercions.Value -> Str
 	fix = |site, value| match (site, value) {
-		(
-			Joined,
-			Shaped(Items(_)),
-		) => "but its items are arrays: join each row in a loop, then join the rows' texts"
+		(Joined, Shaped(Items(_))) => KavaCoercions.rows_joined
 		(Joined, _) => "but its items aren't numbers, booleans or strings: build the text in a loop"
-		(Sorted, Shaped(found)) if KavaCoercions.is_number(found) => "but JavaScript sorts numbers by their text (`[10, 9, 1]` sorts to `[1, 10, 9]`): pass a comparator, `(a, b) => a - b`"
-		(Sorted, Shaped(_)) => "but its items aren't strings, and JavaScript sorts by text: pass a comparator, `(a, b) => ...`"
+		(Sorted, Shaped(found)) if KavaCoercions.is_number(found) => KavaCoercions.numbers_sorted
+		(Sorted, Shaped(_)) => KavaCoercions.others_sorted
 		(Sorted, _) => "but its items have no known type: type the array where it comes from"
 		(Signed, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
 		(MathArgument, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
@@ -197,11 +229,8 @@ KavaCoercions :: [].{
 			_,
 			Shaped(Items(_)),
 		) => "but it is an array: write `.join(\",\")` of it, or the one item you mean"
-		(
-			_,
-			Shaped(Big),
-		) => "but it is a bigint, whose text grows with its digits: write `.toString()` of it"
-		(_, Shaped(found)) => "but it is ${KavaTypes.spelling(found)}, not a number, a boolean or a string: write the field or the text you mean"
+		(_, Shaped(Big)) => KavaCoercions.bigint_text
+		(_, Shaped(found)) => KavaCoercions.other_text(found)
 		_ => "but it has no proved type: annotate where it comes from with its type"
 	}
 }
