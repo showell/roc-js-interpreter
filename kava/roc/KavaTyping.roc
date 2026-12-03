@@ -3795,13 +3795,9 @@ KavaTyping :: [].{
 							}
 							after = match slot {
 								Global(_) => KavaTyping.called(here, global)
-								# A name declared nowhere that the table names (`parseInt`) is
-								# held to it; any other is a ReferenceError if reached, or a
-								# fragment's, declared where the fragment is composed.
-								Undeclared if KavaCoercions.signature(OfGlobal(name)) != Err(Unlisted) => KavaTyping.called(
-									here,
-									global,
-								)
+								# A name declared nowhere is a global's (`parseInt`): typed code
+								# calls one only as the table names it.
+								Undeclared => KavaTyping.called(here, global)
 								_ => KavaTyping.untyped_reached(
 									here,
 									{ values: arguments, place: "`${name}` is untyped code" },
@@ -3933,7 +3929,20 @@ KavaTyping :: [].{
 					}
 					_ => {
 						place = "`${method}` is a method of a value with no known type"
-						KavaTyping.untyped_reached(after, { values: arguments, place })
+						reached = KavaTyping.untyped_reached(after, { values: arguments, place })
+						# A `join` or a comparator-less `sort` of a value with no proved
+						# type converts items whose types aren't known.
+						match method {
+							"join" => KavaTyping.coerced(
+								reached,
+								{ site: Joined, operands: [(object, known)], at },
+							)
+							"sort" if arguments.is_empty() => KavaTyping.coerced(
+								reached,
+								{ site: Sorted, operands: [(object, known)], at },
+							)
+							_ => reached
+						}
 					}
 				}
 				answer = match known {

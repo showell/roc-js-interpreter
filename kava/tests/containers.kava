@@ -49,8 +49,8 @@ own let first = ["x", "y"];
 own let second = ["z"];
 queue.push(own first);
 queue.push(own second);
-console.log(longest(lent queue), queue.map((row) => row.length).join(","));
-console.log(drain(inout queue), queue.length, queue[0].join(""));
+console.log(longest(lent queue), lengths_joined(lent queue));
+console.log(drain(inout queue), queue.length, first_joined(lent queue));
 
 own const box = { items: [1, 2, 3], label: "box" };
 let more = [4];
@@ -73,3 +73,12 @@ console.log(letter);
 attempt("a take of a lent Map", () => peek(lent new Map([["a", [1]]])));
 attempt("a take of an object", () => ({ k: 1 }).take("k"));
 attempt("a take past the end", () => [1].take(3));
+
+// Untyped, as `queue` is: its rows' lengths, joined, and its first row.
+function lengths_joined(lent rows) {
+  return rows.map((row) => row.length).join(",");
+}
+
+function first_joined(lent rows) {
+  return rows[0].join("");
+}
