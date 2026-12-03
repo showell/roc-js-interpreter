@@ -34,6 +34,7 @@ import js.Lexer
 import Edits
 import KavaChecks
 import KavaClasses
+import KavaCoercions
 import KavaState
 import KavaTypes
 
@@ -1932,7 +1933,8 @@ KavaTyping :: [].{
 		Template(_, parts) => {
 			var $walk = walk
 			for part in parts {
-				$walk = KavaTyping.free_type($walk, part).0
+				(after, known) = KavaTyping.free_type($walk, part)
+				$walk = KavaTyping.coerced(after, { site: Slot, operands: [(part, known)], at: KavaTyping.place_of(part, walk.here) })
 			}
 			($walk, Plain(Text))
 		}
@@ -2592,6 +2594,53 @@ KavaTyping :: [].{
 		_ => Shapeless
 	}
 
+	## The walk with a refusal when typed code converts a value its type
+	## doesn't allow (KavaCoercions.roc, the allow-list): each operand its
+	## code and what the walk proved of it. Untyped code is held to nothing.
+	coerced : KavaTyping.Sweep,
+	{
+		site : KavaCoercions.Site,
+		operands : List((Ast.Expression, KavaTyping.Known)),
+		at : Ast.Where,
+	} -> KavaTyping.Sweep
+	coerced = |walk, { site, operands, at }|
+		if walk.mode != Judging or !KavaTyping.is_typed_code(walk) {
+			walk
+		} else {
+			seen = operands.map(
+				|(code, known)| {
+					value: KavaTyping.coerced_value(known),
+					text: || KavaTyping.text_of(code),
+				},
+			)
+			match KavaCoercions.held(site, seen) {
+				Ok({}) => walk
+				Err(why) => KavaTyping.with_refusal(walk, { at, why })
+			}
+		}
+
+	## The walk with a refusal when typed code converts an array's items
+	## their type doesn't allow: `join`, and `sort` with no comparator.
+	item_coerced : KavaTyping.Sweep, { site : KavaCoercions.Site, item : KavaTypes.Shape, text : Str, at : Ast.Where } -> KavaTyping.Sweep
+	item_coerced = |walk, { site, item, text, at }|
+		if walk.mode != Judging or !KavaTyping.is_typed_code(walk) {
+			walk
+		} else {
+			operand = { value: Shaped(item), text: || text }
+			match KavaCoercions.held(site, [operand]) {
+				Ok({}) => walk
+				Err(why) => KavaTyping.with_refusal(walk, { at, why })
+			}
+		}
+
+	coerced_value : KavaTyping.Known -> KavaCoercions.Value
+	coerced_value = |known| match known {
+		Declared(shape) => Shaped(shape)
+		Plain(shape) => Shaped(shape)
+		Literal => Literal
+		_ => Unproved
+	}
+
 	verb_of : Ast.BinaryOperator -> Str
 	verb_of = |operator| match operator {
 		Add => "adds"
@@ -2692,7 +2741,7 @@ KavaTyping :: [].{
 		},
 	| {
 		(after_left, left_known) = KavaTyping.free_type({ ..walk, here: at }, left)
-		(after_right, right_known) = KavaTyping.free_type(after_left, right)
+		(after_operands, right_known) = KavaTyping.free_type(after_left, right)
 		spelled = KavaTyping.operator_spelling(operator)
 		# The operation's text and place, made only for a refusal's words: a
 		# chain of operators would otherwise write its whole left side's text
@@ -2705,7 +2754,24 @@ KavaTyping :: [].{
 			Plain(Text) => True
 			_ => False
 		}
-		if operator == Add and (is_text(left_known) or is_text(right_known)) {
+		is_concatenated = operator == Add and (is_text(left_known) or is_text(right_known))
+		# The conversion JavaScript makes by itself here, held to its
+		# allow-list (KavaCoercions.roc).
+		coercion = if [Less, LessOrEqual, Greater, GreaterOrEqual].contains(operator) {
+			Ok(Compared)
+		} else if is_concatenated {
+			Ok(Concatenated)
+		} else {
+			Err(NoCoercion)
+		}
+		after_right = match coercion {
+			Ok(site) => KavaTyping.coerced(
+				after_operands,
+				{ site, operands: [(left, left_known), (right, right_known)], at },
+			)
+			Err(NoCoercion) => after_operands
+		}
+		if is_concatenated {
 			is_declared_text = match (left_known, right_known) {
 				(Declared(_), _) => True
 				(_, Declared(_)) => True
@@ -3682,10 +3748,17 @@ KavaTyping :: [].{
 			"indexOf" => (walked, Declared(Whole64))
 			"lastIndexOf" => (walked, Declared(Whole64))
 			"findIndex" => (walked, Declared(Whole64))
-			"join" => (walked, Declared(Text))
+			"join" => (
+				KavaTyping.item_coerced(walked, { site: Joined, item, text, at }),
+				Declared(Text),
+			)
 			"slice" => (walked, Declared(Items(item)))
 			"filter" => (walked, Declared(Items(item)))
 			"reverse" => (walked, Declared(Items(item)))
+			"sort" if arguments.is_empty() => (
+				KavaTyping.item_coerced(walked, { site: Sorted, item, text, at }),
+				Declared(Items(item)),
+			)
 			"sort" => (walked, Declared(Items(item)))
 			"splice" if arguments.len() > 2 => {
 				instead = "use `push` or `xs[i] = v`"
