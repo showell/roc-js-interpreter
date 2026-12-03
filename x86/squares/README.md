@@ -38,4 +38,18 @@ It builds `squares.roc`'s release executable (the prelude's `built_roc`) and str
 
     PASS: 34 maps, squares.roc and squares.kava gave the same count on each
 
+## No cliffs
+
+    shale x86/squares/scaling.shale
+
+It asks whether either program grows faster than its algorithm. A step is one scan of a cell to a tree's right in its row, the inner loops' work, counted from the maps. The script counts each program's instructions with valgrind's cachegrind and the Roc program's allocations with roc-alloc-trace, with a run on the one map "." taken out. On 2026-12-03, at 40% trees, with Roc's release build:
+
+| a map | steps | Roc instructions (a step) | Roc allocs, reallocs | node instructions (a step) |
+|---|---|---|---|---|
+| 10 by 10 (1000 maps) | 180 | 22,692 (126.0) | 14, 3 | 84,734 (470.6) |
+| 100 by 100 (10 maps) | 197,930 | 4,733,957 (23.9) | 207, 106 | 12,322,292 (62.3) |
+| 200 by 200 (3 maps) | 1,599,551 | 32,126,340 (20.1) | 607, 407 | 71,692,695 (44.8) |
+
+From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 209x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Allocations grow with the rows, not the cells: roc-alloc-trace's `where` puts them all on the row's `append` while the map is read (`list_reserve_for_append`), one a row up to about 100 cells and a growth or two past that, never a copy. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too.
+
 It isn't a race yet: there is no js-x86 contestant, no timing and no rung size.
