@@ -6,7 +6,9 @@
 // `divTrunc` and `divFloor` of two integers by `i64.div_s`
 // (`integer_division_instructions`), with their -0 kept, by 1 and -1, and
 // near 2^53; and `%` of two integers by `i64.rem_s`
-// (`integer_remainder_instructions`), its -0 after a negative dividend.
+// (`integer_remainder_instructions`), its -0 after a negative dividend;
+// and loops whose counter's step has no range trap, up to 2^53 - 1
+// (`bounded_steps`).
 // Each is held to node.
 function wide(s, d, k) {
   return s + d * k;
@@ -40,6 +42,11 @@ for (let i = 0; i + 1 < pairs.length; i += 2) {
   console.log(a, b, trunc(a, b), floor(a, b), rem(a, b));
 }
 console.log(lin(-5, 0, 0), lin(0, -5, 0), lin(199, 200, 199), lin(-94906265, 94906265, 5), lin(2147483648, 4194303, -1));
+let near = 0;
+for (let i = 9007199254740985; i < 9007199254740991; i++) near = near + (i - 9007199254740985);
+const top = 9007199254740991;
+for (let i = top - 3; i < top; i++) near = near + 1;
+console.log(near);
 let walked = 0;
 for (let i = -50; i < 50; i++) walked = walked + Math.trunc((i) / ( 7)) * 3 + Math.floor((i) / ( 7)) + i % 7;
 console.log(walked);

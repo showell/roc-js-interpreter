@@ -360,6 +360,9 @@ Context : {
 	scalar_sites : List(U64),
 	# The traps kava found (KavaProgram.Read's `traps`), by place.
 	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
+	# The `++` of an `i64` counter that can't pass 2^53 - 1, by the place of
+	# its `UpdateLocal` (`bounded_steps`), lowered with no range trap.
+	bounded_steps : Set(U64),
 	# The item reads and stores whose index a test before their loop proved
 	# inside the array (`hoisted_loop`), lowered with no test of their own:
 	# empty but in a loop's tested copy.
@@ -1398,10 +1401,139 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		integer_slots: Set.from_list(integer_slots),
 		scalar_sites: [],
 		traps: shared.traps,
+		bounded_steps: bounded_steps(code.ops, Set.from_list(integer_slots)),
 		unchecked: Set.empty(),
 	}
 	Ok({ context, parameters })
 }
+
+## The steps an `i64` counter's range trap can't fire at, each the place of
+## an `UpdateLocal` that adds 1: a C-form loop's update, by its `Loop` back
+## to the test (`bounded_step`). The test is `counter < bound`, and nothing
+## from the test to the update writes the counter, so the counter at the
+## update is below the bound, which is at most 2^53 - 1 (an `i64`'s, or an
+## array's length), and one more is still at most 2^53 - 1. Each loop's
+## span is read once for each loop around it.
+bounded_steps : List(Bytecode.Op), Set(U64) -> Set(U64)
+bounded_steps = |ops, integer_slots| {
+	var $found = Set.empty()
+	var $at = 0
+	count = ops.len()
+	while $at < count {
+		match ops.get($at) {
+			Ok(Loop(back)) if back <= $at + 1 =>
+				match bounded_step(
+					ops,
+					{
+						head: $at + 1 - back,
+						back_edge: $at,
+						integer_slots,
+					},
+				) {
+					Ok(step) => {
+						$found = $found.insert(step)
+					}
+					Err(NotBounded) => {}
+				}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	$found
+}
+
+## The place of the bounded step of the loop from `head` to its `Loop` at
+## `back_edge`, held to an allow-list of shapes: at the head the counter
+## (an `Integer` local), then the bound, one value made of `Integer`
+## locals, whole literals within 2^53, an array's `.length`, and `+`, `-`
+## and `*` of them (each with its own range trap); then `<` and the
+## `JumpIfFalse` out past the loop; the last instruction before the `Loop`
+## (or before its `Pop`) the counter's `UpdateLocal` of 1; and no write of
+## the counter in between. Any other shape is `NotBounded`.
+bounded_step :
+	List(Bytecode.Op),
+	{
+		head : U64,
+		back_edge : U64,
+		integer_slots : Set(U64),
+	} -> Try(U64, [NotBounded])
+bounded_step = |ops, { head, back_edge, integer_slots }| {
+	counter = match ops.get(head) {
+		Ok(LoadLocal(slot)) if integer_slots.contains(slot) => slot
+		_ => return Err(NotBounded)
+	}
+	arithmetic = [Add, Subtract, Multiply]
+	var $i = head + 1
+	var $depth = 0
+	var $compared = 0
+	while $compared == 0 {
+		match ops.get($i) {
+			Ok(LoadLocal(slot)) if integer_slots.contains(slot) => {
+				$depth = $depth + 1
+				$i = $i + 1
+			}
+			Ok(LoadLocal(_)) =>
+				match ops.get($i + 1) {
+					Ok(GetProperty("length", _)) => {
+						$depth = $depth + 1
+						$i = $i + 2
+					}
+					_ => return Err(NotBounded)
+				}
+			Ok(PushNumber(x)) if is_safe_whole(x) => {
+				$depth = $depth + 1
+				$i = $i + 1
+			}
+			Ok(Binary(operator, _)) if $depth >= 2 and arithmetic.contains(operator) => {
+				$depth = $depth - 1
+				$i = $i + 1
+			}
+			Ok(Binary(Less, _)) if $depth == 1 => {
+				$compared = $i
+			}
+			_ => return Err(NotBounded)
+		}
+	}
+	exits = match ops.get($compared + 1) {
+		Ok(JumpIfFalse(skip)) => $compared + 2 + skip > back_edge
+		_ => False
+	}
+	step = match ops.get(back_edge - 1) {
+		Ok(Pop) => back_edge - 2
+		_ => back_edge - 1
+	}
+	steps_counter = match ops.get(step) {
+		Ok(UpdateLocal({ slot, step: update })) => slot == counter and update.delta == 1.0
+		_ => False
+	}
+	if !steps_counter {
+		return Err(NotBounded)
+	}
+	written = ops.sublist({ start: head, len: step - head }).any(
+		|op|
+			match op {
+				StoreLocal(slot) | SetLocal(slot) | NewBox(slot) | CopyBox(slot) => slot == counter
+				UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => slot == counter
+				_ => False
+			},
+	)
+	if exits and !written {
+		Ok(step)
+	} else {
+		Err(NotBounded)
+	}
+}
+
+## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
+is_safe_whole : F64 -> Bool
+is_safe_whole = |x| match x.to_i64_try() {
+	Ok(whole) => whole.to_f64() == x and whole <= 9007199254740991 and whole >= -9007199254740991
+	Err(_) => False
+}
+
+expect is_safe_whole(9007199254740991.0)
+expect !is_safe_whole(9007199254740992.0)
+expect !is_safe_whole(0.5)
 
 ## A list's items by a key of each, built once (a program's or a code's),
 ## so a lookup is no scan of the list at each instruction (QUADRATIC.md,
@@ -4271,7 +4403,15 @@ instruction_lowered = |context, { at, instruction, low }| {
 		{ low: zero_guarded(context, { low: $low, trap }), instruction },
 	)
 	made = instruction_made(context, { at, instruction, low: guarded })?
-	Ok(range_guarded(context, { low: made, trap, instruction }))
+	bounded = match trap {
+		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
+		Err(_) => False
+	}
+	if bounded {
+		Ok(made)
+	} else {
+		Ok(range_guarded(context, { low: made, trap, instruction }))
+	}
 }
 
 ## The trap kava found at an instruction's place (`Arithmetic`, `Kept` and
