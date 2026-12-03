@@ -271,7 +271,10 @@ own routines taking the byte's `i32`; every other array's items are 8
 bytes. **A loop that pushes once a pass reserves its room first**
 (Lower.roc's `presized_loops`): a bounded loop whose body holds to an
 allow-list and one push onto an array local gets the routine `reserve`
-before it, for (bound - counter) items, 1 to 2^20. Known misses:
+before it, for (bound - counter) items, 1 to 2^20. Keeping an array's length and
+items' address in locals across a loop that can't move them was tried and
+reverted: it measured no gain on the squares race, likely because V8 removes
+the reloads itself. Known misses:
 
 - A body whose item is a string's `+` (`words.push("w" + i)`) isn't
   presized, and in one program's top-level code later loops weren't
