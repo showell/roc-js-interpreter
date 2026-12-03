@@ -474,6 +474,37 @@ by Lower.roc's passes until none changes:
   the class's table), and js-x86's facts settle no escaped code's
   parameters (`parameters=-` in its facts).
 
+## Range facts: an interval analysis, shelved
+
+An `Integer`'s `+`, `-` and `*` keep a range trap past 2^53 - 1. An
+interval analysis that drops it where it can't fire was built and
+shelved (wasm-ranges lane, 2026-12-03), since it removed no trap from the
+squares race. The next attempt can start from its design:
+
+- **The lattice:** each value is `Bottom` (no write has reached it yet),
+  `Within(lowest, highest)` (I128, so products don't wrap), or `Unknown`.
+  A write to an `Integer` local is clipped to ±(2^53 - 1), as every such
+  write is trapped or proved.
+- **The sources, an allow-list:** a whole literal; `.length` of a local
+  holding an array or a string (0 to 2^32, wasm's memory); an `Integer`
+  local (a parameter starts at the whole range); `+`, `-`, `*`; and `%` by
+  a divisor whose range leaves out 0. Anything else is `Unknown`, and the
+  stack's ranges are forgotten at every jump's landing.
+- **Loops:** a local's range is the hull of all its writes over the whole
+  code, found by rounds of one pass each. After three rounds a side still
+  growing is widened to the range's edge, and after twelve nothing is
+  proved. Inside a loop `bounded_step` proves, the counter is held below
+  its bound's highest from the test to the step.
+- **Why it removes nothing in squares:** the side loop's test is
+  `side < width`, and `width` is a parameter with no bound but 2^53, so
+  `left + side` is proved only by the `right >= width` break, a relation
+  between three locals (left + side <= width), which intervals don't hold.
+  `row * width` and `row * width + right` need `divTrunc`'s facts and a
+  product's bound, which intervals don't give either.
+- **What no analysis may drop:** `(row + side) * width + left` can pass
+  2^53 on a legal input (cells.length 2^32, width 2^27, a square of side
+  near 2^27), so those traps stay whatever we build.
+
 ## How it is checked
 
 `shale wasm/hello.shale`, from the repository's root, runs
