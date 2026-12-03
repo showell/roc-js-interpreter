@@ -5823,65 +5823,6 @@ item_read = |context, { low, at }| {
 	}
 }
 
-## `a.push(x)` of a number onto an array of numbers or a boolean onto an
-## array of booleans, the array, its `push` and `x` on top, with its fast
-## path in line: below the room, `x` stored past the last item (by the
-## items' size) and the length moved on, the new length left as a double;
-## at the room, the `push` routine, which grows the array. An array of any
-## other items, and an item that doesn't fit, is `NotInLine`: `item_put`
-## takes it as before, the routine setting a values array's kind.
-pushed_in_line : Low -> Try(Low, [NotInLine])
-pushed_in_line = |given| {
-	size = given.stack_entries.len()
-	if size < 3 {
-		return Err(NotInLine)
-	}
-	array_kind = item_at(given.stack_entries, size - 3).kind
-	(items, store) = match (array_kind, item_at(given.stack_entries, size - 1).kind) {
-		(Array(found), Number) if found == Arrays.numbers_mark =>
-			(found, F64Store(Arrays.item_place))
-		(Array(found), Boolean) if found == Arrays.booleans_mark =>
-			(found, I32Store8({ align: 0, offset: 0 }))
-		_ => return Err(NotInLine)
-	}
-	ready = spill(given)
-	array = read_instructions(ready, size - 3)
-	x = read_instructions(ready, size - 1)
-	record = array.append(I32WrapI64)
-	length = record.append(I32Load({ align: 2, offset: 0 }))
-	appended = array_routine(ready, { mark: items, number: Arrays.push_routine })
-	code = List.join([
-		length,
-		record,
-		[
-			I32Load({ align: 2, offset: 8 }),
-			I32LtU,
-			If(Value(F64)),
-		],
-		record,
-		[I32Load(Arrays.items_place)],
-		length,
-		[I32Const(Arrays.item_shift(items)), I32Shl, I32Add],
-		x,
-		[store],
-		record,
-		length,
-		[
-			I32Const(1),
-			I32Add,
-			I64ExtendI32U,
-			I64Store(Arrays.length_place),
-		],
-		length,
-		[F64ConvertI32U, Else],
-		array,
-		x,
-		[appended, End],
-	])
-	rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 3) }
-	Ok(push(rest, { kind: Number, instructions: code }))
-}
-
 ## `a[i] = x` (`AtIndex`: the array, the index and `x` on top; `x` stored
 ## and left) or `a.push(x)` (`AtEnd`: the array, its `push` and `x`; the
 ## new length left), `x` of the array's items' kind.
@@ -5892,12 +5833,6 @@ item_put : Context,
 	unchecked : Bool,
 } -> Try(Low, Str)
 item_put = |context, { low, place, unchecked }| {
-	if place == AtEnd {
-		match pushed_in_line(low) {
-			Ok(made) => return Ok(made)
-			Err(NotInLine) => {}
-		}
-	}
 	taken = operands(low, 3)
 	(items, given) = match (place, taken.kinds) {
 		(AtIndex, [Array(found), Integer, kind]) if found == Arrays.numbers_mark => {

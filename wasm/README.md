@@ -266,6 +266,20 @@ it, in any function, gives the site its hint, the mark of what was put in;
 the last lowering makes the literal with its hint's mark (numbers when no
 push names it) and holds every push and store to it exactly.
 
+**A `boolean[]` is one byte an item** (Arrays.roc's `booleans_mark`), its
+own routines taking the byte's `i32`; every other array's items are 8
+bytes. **A loop that pushes once a pass reserves its room first**
+(Lower.roc's `presized_loops`): a bounded loop whose body holds to an
+allow-list and one push onto an array local gets the routine `reserve`
+before it, for (bound - counter) items, 1 to 2^20. Known misses:
+
+- A body whose item is a string's `+` (`words.push("w" + i)`) isn't
+  presized, and in one program's top-level code later loops weren't
+  either, though each alone was; both keep the doubling growth.
+- The reserve can't change a trap's message, but it moves memory use
+  earlier: a loop a trap would end early has already asked for its room,
+  at most 8 MiB.
+
 **An object literal js-x86's escape facts prove `Local` is scalar
 replaced** (x86/roc/Escapes.roc's outcomes, read through Facts.roc and
 never derived here): no value it makes leaves the function that made it,
