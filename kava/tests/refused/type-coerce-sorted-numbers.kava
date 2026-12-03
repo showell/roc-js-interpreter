@@ -1,0 +1,5 @@
+// refused: type: `xs.slice().sort()` is sorted with no comparator, which compares each item's text, but JavaScript sorts numbers by their text (`[10, 9, 1]` sorts to `[1, 10, 9]`): pass a comparator, `(a, b) => a - b` (line 3, column 25)
+function f(xs: number[]): number[] {
+  return xs.slice().sort();
+}
+console.log(f([10, 9, 1]));

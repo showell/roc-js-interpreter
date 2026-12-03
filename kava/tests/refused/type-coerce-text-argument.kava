@@ -1,0 +1,5 @@
+// refused: type: `xs` is given to a string's method, which converts it to text, but it is an array: write `.join(",")` of it, or the one item you mean (line 3, column 25)
+function f(xs: number[]): boolean {
+  return "abc".includes(xs);
+}
+console.log(f([1]));

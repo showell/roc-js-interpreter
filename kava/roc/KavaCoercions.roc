@@ -19,6 +19,16 @@ KavaCoercions :: [].{
 	Site : [
 		# a `+` with a string on either side: each side
 		Concatenated,
+		# `+` with no string side, `-`, `*`, `/`, `%`, `**`: the two sides
+		Arithmetic,
+		# a unary `+` or `-`: its operand
+		Signed,
+		# `String(x)` and `Number(x)`: the argument
+		Converted,
+		# `Math.floor(x)` and the rest of `Math`: each argument
+		MathArgument,
+		# a string's method, `s.includes(t)`: each argument
+		TextArgument,
 		# a template's `${...}`
 		Slot,
 		# `<`, `<=`, `>`, `>=`: the two sides
@@ -41,8 +51,8 @@ KavaCoercions :: [].{
 	## Nothing, or why the site refuses one of its operands.
 	held : KavaCoercions.Site, List(KavaCoercions.Operand) -> Try({}, Str)
 	held = |site, operands| {
-		if site == Compared {
-			return KavaCoercions.compared(operands)
+		if site == Compared or site == Arithmetic {
+			return KavaCoercions.paired(site, operands)
 		}
 		for operand in operands {
 			if !KavaCoercions.takes(site, operand.value) {
@@ -62,42 +72,73 @@ KavaCoercions :: [].{
 		(Concatenated, Shaped(shape)) => KavaCoercions.is_scalar(shape)
 		(Slot, Literal) => True
 		(Slot, Shaped(shape)) => KavaCoercions.is_scalar(shape)
+		(Signed, Literal) => True
+		(Signed, Shaped(shape)) => KavaCoercions.is_number(shape)
+		(Converted, Literal) => True
+		(Converted, Shaped(Big)) => True
+		(Converted, Shaped(shape)) => KavaCoercions.is_scalar(shape)
+		(MathArgument, Literal) => True
+		(MathArgument, Shaped(shape)) => KavaCoercions.is_number(shape)
+		(TextArgument, Literal) => True
+		(TextArgument, Shaped(shape)) => KavaCoercions.is_scalar(shape)
 		(Key, Literal) => True
 		(Key, Shaped(Text)) => True
 		(Key, Shaped(Whole32)) => True
 		(Key, Shaped(Whole64)) => True
 		(Joined, Shaped(item)) => KavaCoercions.is_scalar(item)
-		(Sorted, Shaped(item)) => KavaCoercions.is_scalar(item)
+		# JavaScript sorts by text, so only strings sort right with no comparator.
+		(Sorted, Shaped(Text)) => True
 		_ => False
 	}
 
-	## A comparison takes two numbers or two strings.
-	compared : List(KavaCoercions.Operand) -> Try({}, Str)
-	compared = |operands| {
-		kinds = operands.map(|operand| KavaCoercions.ordered_kind(operand.value))
-		match kinds {
-			[Numeric, Numeric] => Ok({})
-			[Textual, Textual] => Ok({})
-			_ => {
-				said = operands.map(|operand| "`${(operand.text)()}`")
-				Err(
-					Str.concat(
-						"${Str.join_with(said, " and ")} are compared, but a comparison takes two numbers or two strings: ",
+	## The sites of two sides, each pair they take: a comparison two numbers
+	## or two strings; arithmetic two numbers or two bigints.
+	paired : KavaCoercions.Site, List(KavaCoercions.Operand) -> Try({}, Str)
+	paired = |site, operands| {
+		kinds = operands.map(|operand| KavaCoercions.kind_of(operand.value))
+		is_taken = match (site, kinds) {
+			(Compared, [Numeric, Numeric]) => True
+			(Compared, [Textual, Textual]) => True
+			(Arithmetic, [Numeric, Numeric]) => True
+			(Arithmetic, [Large, Large]) => True
+			_ => False
+		}
+		if is_taken {
+			Ok({})
+		} else {
+			said = Str.join_with(operands.map(|operand| "`${(operand.text)()}`"), " and ")
+			Err(
+				match site {
+					Compared => Str.concat(
+						"${said} are compared, but a comparison takes two numbers or two strings: ",
 						"compare a number with a number, or text with text, converting one side where it comes from",
-					),
-				)
-			}
+					)
+					_ => Str.concat(
+						"${said} are arithmetic's operands, but arithmetic takes two numbers or two bigints: ",
+						"convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type",
+					)
+				},
+			)
 		}
 	}
 
-	ordered_kind : KavaCoercions.Value -> [Numeric, Textual, Other]
-	ordered_kind = |value| match value {
+	kind_of : KavaCoercions.Value -> [Numeric, Textual, Large, Other]
+	kind_of = |value| match value {
 		Literal => Numeric
 		Shaped(Number) => Numeric
 		Shaped(Whole32) => Numeric
 		Shaped(Whole64) => Numeric
 		Shaped(Text) => Textual
+		Shaped(Big) => Large
 		_ => Other
+	}
+
+	is_number : KavaTypes.Shape -> Bool
+	is_number = |shape| match shape {
+		Number => True
+		Whole32 => True
+		Whole64 => True
+		_ => False
 	}
 
 	## The scalars whose text is short: numbers, booleans and strings.
@@ -121,6 +162,11 @@ KavaCoercions :: [].{
 			Concatenated => "${said} is joined to a string by `+`, which converts it to text"
 			Slot => "${said} is a template's slot, which converts it to text"
 			Compared => "${said} is compared"
+			Arithmetic => "${said} is arithmetic's operand"
+			Signed => "${said} takes a sign, which converts it to a number"
+			Converted => "${said} is converted"
+			MathArgument => "${said} is given to `Math`, which converts it to a number"
+			TextArgument => "${said} is given to a string's method, which converts it to text"
 			Key => "${said} is a computed key, which converts it to a string"
 			Joined => "${said} is joined, which converts each item to text"
 			Sorted => "${said} is sorted with no comparator, which compares each item's text"
@@ -131,13 +177,30 @@ KavaCoercions :: [].{
 	## What to write instead, by the value's type.
 	fix : KavaCoercions.Site, KavaCoercions.Value -> Str
 	fix = |site, value| match (site, value) {
-		(Joined, Shaped(Items(_))) => "but its items are arrays: join each row in a loop, then join the rows' texts"
+		(
+			Joined,
+			Shaped(Items(_)),
+		) => "but its items are arrays: join each row in a loop, then join the rows' texts"
 		(Joined, _) => "but its items aren't numbers, booleans or strings: build the text in a loop"
-		(Sorted, Shaped(_)) => "but its items aren't numbers, booleans or strings: pass a comparator, `(a, b) => ...`"
+		(Sorted, Shaped(found)) if KavaCoercions.is_number(found) => "but JavaScript sorts numbers by their text (`[10, 9, 1]` sorts to `[1, 10, 9]`): pass a comparator, `(a, b) => a - b`"
+		(Sorted, Shaped(_)) => "but its items aren't strings, and JavaScript sorts by text: pass a comparator, `(a, b) => ...`"
 		(Sorted, _) => "but its items have no known type: type the array where it comes from"
-		(Key, Shaped(found)) => "but it is ${KavaTypes.spelling(found)}: key by a string or an integer"
-		(_, Shaped(Items(_))) => "but it is an array: write `.join(\",\")` of it, or the one item you mean"
-		(_, Shaped(Big)) => "but it is a bigint, whose text grows with its digits: write `.toString()` of it"
+		(Signed, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
+		(MathArgument, Shaped(Text)) => "but it is a string: write `Number(s)` of it"
+		(
+			Key,
+			Shaped(found),
+		) => "but it is ${KavaTypes.spelling(found)}: key by a string or an integer"
+		(Signed, Shaped(Items(_))) => "but it is an array: name the item you mean, `xs[i]`"
+		(MathArgument, Shaped(Items(_))) => "but it is an array: name the item you mean, `xs[i]`"
+		(
+			_,
+			Shaped(Items(_)),
+		) => "but it is an array: write `.join(\",\")` of it, or the one item you mean"
+		(
+			_,
+			Shaped(Big),
+		) => "but it is a bigint, whose text grows with its digits: write `.toString()` of it"
 		(_, Shaped(found)) => "but it is ${KavaTypes.spelling(found)}, not a number, a boolean or a string: write the field or the text you mean"
 		_ => "but it has no proved type: annotate where it comes from with its type"
 	}

@@ -1934,7 +1934,14 @@ KavaTyping :: [].{
 			var $walk = walk
 			for part in parts {
 				(after, known) = KavaTyping.free_type($walk, part)
-				$walk = KavaTyping.coerced(after, { site: Slot, operands: [(part, known)], at: KavaTyping.place_of(part, walk.here) })
+				$walk = KavaTyping.coerced(
+					after,
+					{
+						site: Slot,
+						operands: [(part, known)],
+						at: KavaTyping.place_of(part, walk.here),
+					},
+				)
 			}
 			($walk, Plain(Text))
 		}
@@ -2007,7 +2014,15 @@ KavaTyping :: [].{
 				_ => read_object
 			}
 			(after_key, key_known) = KavaTyping.free_type(after, key)
-			KavaTyping.item_read(after_key, { code, object_known, key, key_known, at })
+			keyed = KavaTyping.coerced(
+				after_key,
+				{
+					site: Key,
+					operands: [(key, key_known)],
+					at,
+				},
+			)
+			KavaTyping.item_read(keyed, { code, object_known, key, key_known, at })
 		}
 		Call(callee, arguments, at) => {
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
@@ -2621,7 +2636,13 @@ KavaTyping :: [].{
 
 	## The walk with a refusal when typed code converts an array's items
 	## their type doesn't allow: `join`, and `sort` with no comparator.
-	item_coerced : KavaTyping.Sweep, { site : KavaCoercions.Site, item : KavaTypes.Shape, text : Str, at : Ast.Where } -> KavaTyping.Sweep
+	item_coerced : KavaTyping.Sweep,
+	{
+		site : KavaCoercions.Site,
+		item : KavaTypes.Shape,
+		text : Str,
+		at : Ast.Where,
+	} -> KavaTyping.Sweep
 	item_coerced = |walk, { site, item, text, at }|
 		if walk.mode != Judging or !KavaTyping.is_typed_code(walk) {
 			walk
@@ -2632,6 +2653,38 @@ KavaTyping :: [].{
 				Err(why) => KavaTyping.with_refusal(walk, { at, why })
 			}
 		}
+
+	## The walk over a call's arguments, each held to the site's
+	## allow-list. A spread's values have no one proved type.
+	arguments_coerced : KavaTyping.Sweep,
+	{
+		site : KavaCoercions.Site,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+	} -> KavaTyping.Sweep
+	arguments_coerced = |walk, { site, arguments, at }| {
+		var $walk = walk
+		for argument in arguments {
+			(value, place) = match argument {
+				Single(code) => (code, KavaTyping.place_of(code, at))
+				Spread(code, spread_at) => (code, spread_at)
+			}
+			(after, known) = KavaTyping.free_type($walk, value)
+			seen = match argument {
+				Single(_) => known
+				Spread(_, _) => KavaTyping.unknown("", "is a spread")
+			}
+			$walk = KavaTyping.coerced(
+				after,
+				{
+					site,
+					operands: [(value, seen)],
+					at: place,
+				},
+			)
+		}
+		$walk
+	}
 
 	coerced_value : KavaTyping.Known -> KavaCoercions.Value
 	coerced_value = |known| match known {
@@ -2761,13 +2814,19 @@ KavaTyping :: [].{
 			Ok(Compared)
 		} else if is_concatenated {
 			Ok(Concatenated)
+		} else if [Add, Subtract, Multiply, Divide, Remainder, Power].contains(operator) {
+			Ok(Arithmetic)
 		} else {
 			Err(NoCoercion)
 		}
 		after_right = match coercion {
 			Ok(site) => KavaTyping.coerced(
 				after_operands,
-				{ site, operands: [(left, left_known), (right, right_known)], at },
+				{
+					site,
+					operands: [(left, left_known), (right, right_known)],
+					at,
+				},
 			)
 			Err(NoCoercion) => after_operands
 		}
@@ -2999,7 +3058,15 @@ KavaTyping :: [].{
 		match (operator, value) {
 			(Negate, Number(number)) => KavaTyping.literal(here, { value: -number, want })
 			(Negate, _) => {
-				(after, known) = KavaTyping.expression(here, { code: value, want: want })
+				(after_signed, known) = KavaTyping.expression(here, { code: value, want: want })
+				after = KavaTyping.coerced(
+					after_signed,
+					{
+						site: Signed,
+						operands: [(value, known)],
+						at,
+					},
+				)
 				match known {
 					Declared(Whole32) => (
 						KavaTyping.with_trap(after, { at, kind: Negated, scalar: Whole32 }),
@@ -3029,7 +3096,15 @@ KavaTyping :: [].{
 			(Not, _) => (KavaTyping.free_type(here, value).0, Plain(Boolean))
 			(TypeOf, _) => (KavaTyping.free_type(here, value).0, Plain(Text))
 			(Plus, _) => {
-				(after, known) = KavaTyping.free_type(here, value)
+				(after_signed, known) = KavaTyping.free_type(here, value)
+				after = KavaTyping.coerced(
+					after_signed,
+					{
+						site: Signed,
+						operands: [(value, known)],
+						at,
+					},
+				)
 				match known {
 					Declared(Number) => (after, known)
 					Plain(Number) => (after, known)
@@ -3541,6 +3616,10 @@ KavaTyping :: [].{
 							# A builtin reads its arguments; a name declared nowhere
 							# is untyped code's.
 							after = match slot {
+								Global(_) if name == "String" or name == "Number" => KavaTyping.arguments_coerced(
+									here,
+									{ site: Converted, arguments, at },
+								)
 								Global(_) => KavaTyping.elements_walked(here, arguments)
 								_ => KavaTyping.untyped_reached(
 									here,
@@ -3581,8 +3660,14 @@ KavaTyping :: [].{
 			Member(object, method, _) => {
 				(after, known) = KavaTyping.free_type(here, object)
 				passed = match known {
-					Declared(Text) => KavaTyping.elements_walked(after, arguments)
-					Plain(Text) => KavaTyping.elements_walked(after, arguments)
+					Declared(Text) => KavaTyping.arguments_coerced(
+						after,
+						{ site: TextArgument, arguments, at },
+					)
+					Plain(Text) => KavaTyping.arguments_coerced(
+						after,
+						{ site: TextArgument, arguments, at },
+					)
 					Declared(Items(item)) => {
 						return KavaTyping.array_method(
 							after,
@@ -4191,7 +4276,14 @@ KavaTyping :: [].{
 			match argument {
 				Single(value) => {
 					(after, known) = KavaTyping.free_type($walk, value)
-					$walk = after
+					$walk = KavaTyping.coerced(
+						after,
+						{
+							site: MathArgument,
+							operands: [(value, known)],
+							at: KavaTyping.place_of(value, at),
+						},
+					)
 					shape = match known {
 						Declared(found) => {
 							$declared = True

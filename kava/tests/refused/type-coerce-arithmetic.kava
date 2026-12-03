@@ -1,0 +1,6 @@
+// refused: type: `xs` and `ys` are arithmetic's operands, but arithmetic takes two numbers or two bigints: convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type (line 3, column 16)
+function f(xs: number[], ys: number[]): i64 {
+  const z = xs + ys;
+  return 1;
+}
+console.log(f([1], [2]));

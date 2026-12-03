@@ -1,0 +1,11 @@
+n=1 b=1 ok=true
+slot 1 abc
+true true
+1 -1 1
+1 NaN
+1
+true 2
+9 4
+10,9,1 a,b
+1,9,10
+[exit 0]

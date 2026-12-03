@@ -1,0 +1,11 @@
+// refused: type: `u` and `v` are arithmetic's operands, but arithmetic takes two numbers or two bigints: convert a side where it comes from (`toNumber(...)`, `Number(s)` of a string), or annotate it with its type (line 8, column 15)
+function g(a) {
+  return a;
+}
+function f(n: i64): i64 {
+  const u = g(n);
+  const v = g(n);
+  const w = u * v;
+  return 1;
+}
+console.log(f(1));

@@ -1,0 +1,5 @@
+// refused: type: `s` and `xs` are compared, but a comparison takes two numbers or two strings: compare a number with a number, or text with text, converting one side where it comes from (line 3, column 12)
+function f(xs: number[], s: string): boolean {
+  return s < xs;
+}
+console.log(f([1], "a"));

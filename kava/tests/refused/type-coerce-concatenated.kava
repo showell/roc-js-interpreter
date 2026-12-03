@@ -1,0 +1,5 @@
+// refused: type: `xs` is joined to a string by `+`, which converts it to text, but it is an array: write `.join(",")` of it, or the one item you mean (line 3, column 20)
+function f(xs: number[]): string {
+  return "items: " + xs;
+}
+console.log(f([1, 2]));
