@@ -4155,6 +4155,7 @@ branch_free_lowered = |context, { low, test }| {
 			Whole(whole) => I64Const(whole)
 		}
 	var $out = ready.out
+	rest = { ..ready, out: [] }
 	for operand in test.operands {
 		code = match operand {
 			Flag(slot) => [LocalGet(slot)].concat(and_in)
@@ -4188,10 +4189,7 @@ branch_free_lowered = |context, { low, test }| {
 								I32And,
 								If(Empty),
 							],
-							trap_call_instructions(
-								context,
-								{ low: ready, message: found.overflow },
-							),
+							trap_call_instructions(context, { low: rest, message: found.overflow }),
 							[End],
 						])
 					Err(_) => []
@@ -4228,7 +4226,7 @@ branch_free_lowered = |context, { low, test }| {
 		stepped,
 		LocalSet(test.counter),
 	])
-	done = { ..ready, stack_entries: [], out: $out }
+	done = { ..rest, stack_entries: [], out: $out }
 	trap = trap_of(context, test.step)
 	bounded = match trap {
 		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(test.step_at)

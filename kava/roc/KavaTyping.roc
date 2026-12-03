@@ -2044,6 +2044,7 @@ KavaTyping :: [].{
 		Number(value) => KavaTyping.literal(walk, { value, want })
 		Text(_) => (walk, Plain(Text))
 		Template(_, parts) => {
+			here = walk.here
 			var $walk = walk
 			for part in parts {
 				(after, known) = KavaTyping.free_type($walk, part)
@@ -2052,7 +2053,7 @@ KavaTyping :: [].{
 					{
 						site: Slot,
 						operands: [(part, known)],
-						at: KavaTyping.place_of(part, walk.here),
+						at: KavaTyping.place_of(part, here),
 					},
 				)
 			}

@@ -1,0 +1,14 @@
+// refused: cost: a default value in the function at line 5 is no literal, and it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a pattern's default is a literal or nothing: read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a` (line 5, column 1)
+// A default on a pattern that binds no name, `[[] = f()]`, has no name to
+// place its fault at: the fault stands at its function and says so.
+// Its near miss, a literal default there, is shapes.kava's unnamed_default.
+function heads(grid) cost linear(grid.length) {
+  let t = 0;
+  for (const [[] = grid.indexOf(null)] of grid) t += 1;
+  return t;
+}
+
+size heads(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+console.log(heads([[], []]));

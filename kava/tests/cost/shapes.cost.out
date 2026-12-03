@@ -29,5 +29,11 @@ PASS literal_default (shapes.kava, line 101): linear(grid.length) holds
 PASS tested_default (shapes.kava, line 111): linear(grid.length) holds
   n = 1024, 2048, 4096, 8192
   counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-kava cost: 10 of 10 claims hold
+PASS unnamed_default (shapes.kava, line 124): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS unnamed_rest (shapes.kava, line 136): linear(grid.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 0, 0, 0, 0: ratio 1.00, 1.00, 1.00 a doubling; linear allows at most 2.08
+kava cost: 12 of 12 claims hold
 [exit 0]

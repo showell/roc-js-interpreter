@@ -103,11 +103,13 @@ KavaCostCheck :: [].{
 
 	## An array outside a function that a size in its body reaches: its name,
 	## whether the size is its length (`const m = ys.length`), and the line of
-	## the local's declaration that reaches it (0 for the name itself).
+	## the local's declaration that reaches it (`Itself` for the name itself).
+	SourceLine : [Itself, DeclaredAt(U64)]
+
 	SizeSource : {
 		name : Str,
 		lengthed : Bool,
-		line : U64,
+		line : KavaCostCheck.SourceLine,
 		# Whether it is a parameter of the claimed function, whether it is
 		# one of a function nested in it (a callback's item, which no claim
 		# can name), and whether the body writes it.
@@ -117,11 +119,12 @@ KavaCostCheck :: [].{
 	}
 
 	## The claimed function whose sizes are traced: its scope in the
-	## bindings, its parameters' names, and its tree's place.
+	## bindings, its parameters' names, its tree's place (none for one the
+	## bindings don't hold) and its body's tokens.
 	Owner : {
 		serial : U64,
 		parameters : List(Str),
-		at : Ast.Where,
+		at : Try(Ast.Where, [NoScope]),
 		span : KavaCostCheck.Span,
 	}
 
@@ -369,7 +372,10 @@ KavaCostCheck :: [].{
 				"${taken}, but ${read} ${plain}: take an array by name"
 			}
 			PatternDefault => {
-				default = "the default value at line ${line} is no literal"
+				default = match shape.placed {
+					AtName => "the default value at line ${line} is no literal"
+					AtFunction => "a default value in the function at line ${line} is no literal"
+				}
 				given = "it runs each time its pattern is given `undefined`"
 				unpriced = "where the check doesn't price it"
 				runs = "${given}, on every trip of a loop whose head holds it, ${unpriced}"
@@ -379,7 +385,10 @@ KavaCostCheck :: [].{
 				"${default}, and ${runs}: ${only}: ${fix}"
 			}
 			Rest(_) => {
-				rest = "the rest `...` at line ${line}"
+				rest = match shape.placed {
+					AtName => "the rest `...` at line ${line}"
+					AtFunction => "a rest `...` in the function at line ${line}"
+				}
 				unpriced = "${rest} stands where the cost check prices no copy"
 				only = "in ${read}, a rest stands only at the top of ${allowed}"
 				"${unpriced}: ${only}: take the rest there, or read the items by index"
@@ -2119,12 +2128,14 @@ KavaCostCheck :: [].{
 			variable = { scope: owner.serial, index: $index }
 			facts = KavaBindings.facts_of(judging.bindings, variable)
 			is_root = owner.serial != 0 and roots.contains(parameter)
-			if is_root and !facts.writes.is_empty() {
-				line = (facts.writes.first() ?? { assigned: Mixed([], ""), line: 0 }).line
-				named = "the claim's size `${sized}` names `${parameter}`"
-				written = "${named}, which the body writes at line ${line.to_str()}"
-				entry = "so the size the claim reads at entry isn't the one it walks"
-				return at_claim("${written}, ${entry}: leave `${parameter}` as it is given")
+			match facts.writes.first() {
+				Ok(write) if is_root => {
+					named = "the claim's size `${sized}` names `${parameter}`"
+					written = "${named}, which the body writes at line ${write.line.to_str()}"
+					entry = "so the size the claim reads at entry isn't the one it walks"
+					return at_claim("${written}, ${entry}: leave `${parameter}` as it is given")
+				}
+				_ => {}
 			}
 			$index = $index + 1
 		}
@@ -2195,24 +2206,30 @@ KavaCostCheck :: [].{
 			one.line < other.line or (is_same_line and one.column < other.column)
 		}
 		is_before = |at| is_earlier(at, { line: opened.line, column: opened.column })
-		var $found = {
-			serial: 0,
-			parameters: [],
-			at: { line: 0, column: 0 },
-			span: judged.span,
-		}
+		var $found = Err(NoScope)
 		for scope in judging.flow.scopes.get(judged.name) ?? [] {
-			is_later = is_earlier($found.at, scope.at)
+			is_later = match $found {
+				Ok(best) => is_earlier(best.at, scope.at)
+				Err(NoScope) => True
+			}
 			if scope.name == judged.name and is_before(scope.at) and is_later {
-				$found = {
-					serial: scope.serial,
-					parameters: scope.parameters,
-					at: scope.at,
-					span: judged.span,
-				}
+				$found = Ok(scope)
 			}
 		}
-		$found
+		match $found {
+			Ok(scope) => {
+				serial: scope.serial,
+				parameters: scope.parameters,
+				at: Ok(scope.at),
+				span: judged.span,
+			}
+			Err(NoScope) => {
+				serial: 0,
+				parameters: [],
+				at: Err(NoScope),
+				span: judged.span,
+			}
+		}
 	}
 
 	## The fault at a loop or a walk over a size the claim doesn't name: a
@@ -2429,7 +2446,9 @@ KavaCostCheck :: [].{
 					through = if held.name == loose.root {
 						""
 					} else {
-						", and `${loose.root}` holds `${held.name}` (line ${held.line.to_str()})"
+						holds = ", and `${loose.root}` holds `${held.name}`"
+						bracket = { before: " (line ", after: ")" }
+						"${holds}${KavaCostCheck.source_line(held.line, bracket)}"
 					}
 					is_root = KavaCostCheck.summed_roots(sized).contains(held.name)
 					unnamed = if is_root {
@@ -3171,11 +3190,12 @@ KavaCostCheck :: [].{
 		var $scopes = Dict.empty()
 		var $top_functions = Set.empty()
 		for scope in bindings.functions {
-			$scopes = $scopes.insert(scope.name, ($scopes.get(scope.name) ?? []).append(scope))
+			name = scope.name
 			parented = "KavaCostCheck.flow_of: a function's scope has a parent"
 			outer = bindings.parents.get(scope.serial) ?? crash parented
+			$scopes = $scopes.insert(name, ($scopes.get(name) ?? []).append(scope))
 			if !is_in_function(outer) {
-				$top_functions = $top_functions.insert(scope.name)
+				$top_functions = $top_functions.insert(name)
 			}
 		}
 		# A name declared twice anywhere (nested and top-level, or twice)
@@ -3223,7 +3243,12 @@ KavaCostCheck :: [].{
 	## The tokens of a value from `first` to the `,`, `;` or closing bracket
 	## that ends it.
 	value_from : KavaState.State, U64 -> KavaCostCheck.Span
-	value_from = |reader, first| {
+	value_from = |reader, first| { first, past: KavaCostCheck.value_past(reader, first) }
+
+	## Where the value from `first` ends: at the `,`, `;` or closing
+	## bracket after it.
+	value_past : KavaState.State, U64 -> U64
+	value_past = |reader, first| {
 		kind = |index| KavaState.token_at(reader, index).kind
 		count = reader.tokens.len()
 		var $at = first
@@ -3249,7 +3274,7 @@ KavaCostCheck :: [].{
 				$at = $at + 1
 			}
 		}
-		{ first, past: $at }
+		$at
 	}
 
 	## The source a rest `...` at `at` copies, when it stands in a
@@ -3466,12 +3491,12 @@ KavaCostCheck :: [].{
 			judging.index.bodies,
 			{ key: |body| body.first, target: head_past.minus_saturated(1) },
 		)
-		body = judging.index.bodies.get(found) ?? {
-			line: 0,
-			first: head_past,
-			past: head_past,
+		# A loop with no body of its own in the index reads nothing past its
+		# head: an empty span.
+		span = match judging.index.bodies.get(found) {
+			Ok(body) => { first: body.first, past: body.past }
+			Err(_) => { first: head_past, past: head_past }
 		}
-		span = { first: body.first, past: body.past }
 		var $parameters = []
 		var $index = 0
 		while $index < owner.parameters.len() {
@@ -4650,7 +4675,7 @@ KavaCostCheck :: [].{
 	own_conjuncts = |reader, owner| {
 		is_own = |contracted| {
 			here = KavaState.token_at(reader, contracted.site)
-			{ line: here.line, column: here.column } == owner.at
+			Ok({ line: here.line, column: here.column }) == owner.at
 		}
 		contracted = match reader.contracted_functions.find_first(is_own) {
 			Ok(match_found) if owner.serial != 0 => match_found
@@ -5135,11 +5160,11 @@ KavaCostCheck :: [].{
 		closed = KavaState.past_closing(reader, found.point.index + 1)
 		call = KavaState.one_line(reader, { first: found.point.index, past: closed })
 		line = KavaState.token_at(reader, found.point.index).line.to_str()
-		held_line = held.line.to_str()
+		held_line = KavaCostCheck.source_line(held.line, { before: ", line ", after: "" })
 		through = if held.name == source.name {
 			""
 		} else {
-			" (`${source.name}` holds `${held.name}`, line ${held_line})"
+			" (`${source.name}` holds `${held.name}`${held_line})"
 		}
 		theirs = KavaCostCheck.size_term(parameter, is_length)
 		claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? found.point.degree
@@ -5328,7 +5353,7 @@ KavaCostCheck :: [].{
 				place,
 				name,
 				lengthed: False,
-				line: 0,
+				line: Itself,
 				mixed: "",
 				element,
 			},
@@ -5375,10 +5400,9 @@ KavaCostCheck :: [].{
 							self_why
 						}
 						for write in facts.writes {
-							line = if next.line == 0 {
-								write.line
-							} else {
-								next.line
+							line = match next.line {
+								Itself => DeclaredAt(write.line)
+								DeclaredAt(first) => DeclaredAt(first)
 							}
 							match write.assigned {
 								Given(value) => match KavaBindings.size_sources(value) {
@@ -5521,7 +5545,7 @@ KavaCostCheck :: [].{
 											),
 											name: "",
 											lengthed: next.lengthed,
-											line: store.line,
+											line: DeclaredAt(store.line),
 											mixed: carried,
 											element: False,
 										})
@@ -5601,14 +5625,52 @@ KavaCostCheck :: [].{
 		at_line = "line ${line.to_str()}"
 		match count {
 			Unsized(unsized) => Err(Untracked("`${name}` ${unsized} (${at_line})"))
-			By(size) => match KavaBindings.size_sources(size) {
-				Ok(found) => Ok(found)
-				Err(Opaque) => {
-					trips = "counts the trips of a loop at ${at_line}"
-					Err(Untracked("`${name}` ${trips} whose size kava can't trace"))
-				}
-			}
+			By(size) => KavaCostCheck.traced_trips(
+				KavaBindings.size_sources(size),
+				{ name, at_line },
+			)
+			LengthOf(array) => KavaCostCheck.traced_trips(
+				KavaBindings.length_sources(array),
+				{ name, at_line },
+			)
 		}
+	}
+
+	## A loop's sources as read, or why a counter of its trips can't be traced.
+	traced_trips : Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Opaque],
+	),
+	{ name : Str, at_line : Str } -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Untracked(Str)],
+	)
+	traced_trips = |sources, { name, at_line }| match sources {
+		Ok(found) => Ok(found)
+		Err(Opaque) => {
+			trips = "counts the trips of a loop at ${at_line}"
+			Err(Untracked("`${name}` ${trips} whose size kava can't trace"))
+		}
+	}
+
+	## A reached array's line as a fault says it, between `before` and
+	## `after`; nothing for the name itself, which needs no line.
+	source_line : KavaCostCheck.SourceLine, { before : Str, after : Str } -> Str
+	source_line = |reached, { before, after }| match reached {
+		Itself => ""
+		DeclaredAt(line) => "${before}${line.to_str()}${after}"
 	}
 
 	## The array a value's size is of, when the value is one of the shapes

@@ -119,8 +119,33 @@ size tested_default(n) {
   return [Array.from({ length: n }, () => [])];
 }
 
+// A literal default on a pattern that binds no name: the near miss of
+// refused/cost-pattern-default-unnamed.kava.
+function unnamed_default(grid) cost linear(grid.length) {
+  let t = 0;
+  for (const [[] = ""] of grid) t += 1;
+  return t;
+}
+
+size unnamed_default(n) {
+  return [Array.from({ length: n }, () => [])];
+}
+
+// A rest at the top of `const [...] = name` that binds no name: the near
+// miss of refused/cost-rest-unnamed-nested.kava.
+function unnamed_rest(grid) cost linear(grid.length) {
+  const [a, ...[]] = grid;
+  return grid.length;
+}
+
+size unnamed_rest(n) {
+  return [Array.from({ length: n }, () => [1, 2])];
+}
+
 console.log(
   literal_default([[], [2]]),
+  unnamed_rest([[1, 2], [3]]),
+  unnamed_default([[], []]),
   tested_default([[], [2]]),
   rest_of([[1, 2], [3]]),
   rows_by_name([[1, 2], [3]]),

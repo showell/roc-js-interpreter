@@ -43,10 +43,15 @@ KavaBindings :: [].{
 		ItemOf(List(Ast.Where)),
 	]
 
-	## What a counter written in a loop counts to: the length a `for ... of`
-	## walks or a counting `for`'s bound (`By`), or a size kava can't read
-	## (nested loops, a `while`, a function's body), with why.
-	Count : [By(Ast.Expression), Unsized(Str)]
+	## What a counter written in a loop counts to: a counting `for`'s bound
+	## (`By`), the length of the array a `for ... of` walks (`LengthOf`), or
+	## a size kava can't read (nested loops, a `while`, a function's body),
+	## with why.
+	Count : [
+		By(Ast.Expression),
+		LengthOf(Ast.Expression),
+		Unsized(Str),
+	]
 
 	## A loop round a write, or the start of a function's body (its scope),
 	## past which no loop is round it.
@@ -107,6 +112,9 @@ KavaBindings :: [].{
 	ParameterForm : {
 		scope : U64,
 		at : Ast.Where,
+		# Whether `at` is the shape's own first name's place, or, with no name
+		# of its own (`[[] = f()]`, `[...[]]`), its function's.
+		placed : KavaBindings.Placed,
 		function : Str,
 		kind : [
 			PatternParameter,
@@ -121,6 +129,8 @@ KavaBindings :: [].{
 			),
 		],
 	}
+
+	Placed : [AtName, AtFunction]
 
 	Gather : {
 		bindings : KavaBindings.Bindings,
@@ -535,10 +545,17 @@ KavaBindings :: [].{
 	} -> KavaBindings.Gather
 	parameter_shapes = |walk, { serial, definition, parameters, rest: rest_of }| {
 		shape = |kind, written| {
-			scope: serial,
-			at: KavaBindings.first_place(written) ?? definition.at,
-			function: definition.name,
-			kind,
+			(at, placed) = match KavaBindings.first_place(written) {
+				Ok(named) => (named, AtName)
+				Err(NoName) => (definition.at, AtFunction)
+			}
+			{
+				scope: serial,
+				at,
+				placed,
+				function: definition.name,
+				kind,
+			}
 		}
 		var $shapes = walk.bindings.shapes
 		for item in parameters {
@@ -612,12 +629,19 @@ KavaBindings :: [].{
 		scope = walk.scopes.last() ?? crash why
 		var $shapes = walk.bindings.shapes
 		for found in KavaBindings.rests_in(given, Top) {
-			$shapes = $shapes.append({
-				scope,
-				at: found.at,
-				function: "",
-				kind: Rest({ depth: found.depth, site }),
-			})
+			match KavaBindings.shape_place(walk, found.at) {
+				Ok((at, placed)) => {
+					$shapes = $shapes.append({
+						scope,
+						at,
+						placed,
+						function: "",
+						kind: Rest({ depth: found.depth, site }),
+					})
+				}
+				# Outside every function with no name of its own: never judged.
+				Err(AtTop) => {}
+			}
 		}
 		{ ..walk, bindings: { ..walk.bindings, shapes: $shapes } }
 	}
@@ -627,7 +651,7 @@ KavaBindings :: [].{
 	## pattern or nested in another.
 	rests_in : Ast.Pattern,
 	[Top, Inside] -> List(
-		{ at : Ast.Where, depth : [TopOfArray, TopOfObject, Nested] },
+		{ at : Try(Ast.Where, [NoName]), depth : [TopOfArray, TopOfObject, Nested] },
 	)
 	rests_in = |given, level| {
 		here = |rest_of, top_depth| match rest_of {
@@ -637,7 +661,7 @@ KavaBindings :: [].{
 				} else {
 					Nested
 				}
-				at = KavaBindings.first_place(inner) ?? { line: 0, column: 0 }
+				at = KavaBindings.first_place(inner)
 				List.concat([{ at, depth }], KavaBindings.rests_in(inner, Inside))
 			}
 			NoRest => []
@@ -687,19 +711,49 @@ KavaBindings :: [].{
 			Defaulted(Unary(Negate, Number(_), _)) => True
 			Defaulted(_) => False
 		}
-		if is_literal {
-			walk
-		} else {
-			why = "KavaBindings.default_shapes: the walk is in a scope"
-			scope = walk.scopes.last() ?? crash why
-			shape = {
-				scope,
-				at: KavaBindings.first_place(given) ?? { line: 0, column: 0 },
-				function: "",
-				kind: PatternDefault,
+		match KavaBindings.shape_place(walk, KavaBindings.first_place(given)) {
+			Ok((at, placed)) if !is_literal => {
+				why = "KavaBindings.default_shapes: the walk is in a scope"
+				scope = walk.scopes.last() ?? crash why
+				shape = {
+					scope,
+					at,
+					placed,
+					function: "",
+					kind: PatternDefault,
+				}
+				shapes = walk.bindings.shapes.append(shape)
+				{ ..walk, bindings: { ..walk.bindings, shapes } }
 			}
-			shapes = walk.bindings.shapes.append(shape)
-			{ ..walk, bindings: { ..walk.bindings, shapes } }
+			# A literal default prices nothing. One with no name to place it
+			# at, outside every function, is never judged: the cost check
+			# reads functions alone.
+			_ => walk
+		}
+	}
+
+	## A shape's place: its first name's, else its function's.
+	shape_place : KavaBindings.Gather,
+	Try(Ast.Where, [NoName]) -> Try(
+		(Ast.Where, KavaBindings.Placed),
+		[AtTop],
+	)
+	shape_place = |walk, named| match named {
+		Ok(at) => Ok((at, AtName))
+		Err(NoName) => {
+			# The innermost function the walk is in (its `function` keyword's
+			# place, or its arrow's), as a parameter's shape is placed.
+			# Outside every function there is none.
+			var $found = Err(AtTop)
+			for serial in walk.scopes {
+				match walk.bindings.functions.find_first(|each| each.serial == serial) {
+					Ok(enclosing) => {
+						$found = Ok((enclosing.at, AtFunction))
+					}
+					Err(_) => {}
+				}
+			}
+			$found
 		}
 	}
 
@@ -876,15 +930,7 @@ KavaBindings :: [].{
 			}
 			shaped = KavaBindings.rest_shapes(inside, { pattern: loop.pattern, site })
 			bound = KavaBindings.pattern(shaped, { pattern: loop.pattern, write: item })
-			walked = Loop(
-				By(
-					Member(
-						loop.iterable,
-						"length",
-						{ line: 0, column: 0 },
-					),
-				),
-			)
+			walked = Loop(LengthOf(loop.iterable))
 			body = KavaBindings.statement(KavaBindings.surround(bound, walked), loop.body)
 			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
 		}
@@ -1220,6 +1266,23 @@ KavaBindings :: [].{
 	## `Math.min` or `Math.max` of them (at most their sum), and numbers. Any
 	## other value that reads a name (`xs[0]`, `id(ys)`, `m * m`, `2 ** m`) is
 	## opaque: kava can't trace its size.
+	## The names an array's length is sized by: its own sources, each read
+	## for its length (`xs.length`, or the array a `for ... of` walks).
+	length_sources : Ast.Expression -> Try(
+		List(
+			{
+				at : Ast.Where,
+				name : Str,
+				lengthed : Bool,
+			},
+		),
+		[Opaque],
+	)
+	length_sources = |array| {
+		found = KavaBindings.size_sources(array)?
+		Ok(found.map(|source| { ..source, lengthed: True }))
+	}
+
 	size_sources : Ast.Expression -> Try(
 		List(
 			{
@@ -1242,10 +1305,7 @@ KavaBindings :: [].{
 		match tree {
 			Number(_) => Ok([])
 			Name(name, _, at) => Ok([{ at, name, lengthed: False }])
-			Member(inner, "length", _) => {
-				found = KavaBindings.size_sources(inner)?
-				Ok(found.map(|source| { ..source, lengthed: True }))
-			}
+			Member(inner, "length", _) => KavaBindings.length_sources(inner)
 			Call(
 				Member(
 					Name(name, _, at),
@@ -1435,16 +1495,16 @@ KavaBindings :: [].{
 	self_written : KavaBindings.Bindings, KavaBindings.Variable -> Try(U64, [NotSelf])
 	self_written = |bindings, variable| {
 		start = KavaBindings.key_of(variable)
-		var $waiting = [{ variable, line: 0 }]
+		# `Start`: the variable itself, whose own write's line is the one said.
+		var $waiting = [{ variable, line: Start }]
 		var $seen = Set.empty()
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaBindings.self_written: one waiting"
 			$waiting = $waiting.drop_last(1)
 			for write in KavaBindings.facts_of(bindings, next.variable).writes {
-				line = if next.line == 0 {
-					write.line
-				} else {
-					next.line
+				line = match next.line {
+					Start => write.line
+					Through(first) => first
 				}
 				for at in KavaBindings.reads_of(write) {
 					match bindings.at.get(at) ?? Free("") {
@@ -1455,7 +1515,10 @@ KavaBindings :: [].{
 							}
 							if !$seen.contains(key) {
 								$seen = $seen.insert(key)
-								$waiting = $waiting.append({ variable: reached, line })
+								$waiting = $waiting.append({
+									variable: reached,
+									line: Through(line),
+								})
 							}
 						}
 						Free(_) => {}
