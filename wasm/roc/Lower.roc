@@ -3712,19 +3712,23 @@ integer_remainder_instructions :
 		divisor_instructions : List(Wasm.Instruction),
 		remainder : U64,
 	} -> List(Wasm.Instruction)
-integer_remainder_instructions = |{ dividend_instructions, divisor_instructions, remainder }| List.join([
-	divisor_instructions,
-	[I64Eqz, If(Value(F64))],
-	dividend_instructions,
-	[F64ConvertI64S],
-	divisor_instructions,
-	[F64ConvertI64S, Call(remainder), Else],
-	dividend_instructions,
-	divisor_instructions,
-	[I64RemS, F64ConvertI64S],
-	dividend_instructions,
-	[F64ConvertI64S, F64Copysign, End],
-])
+integer_remainder_instructions = |remainder_operands| {
+	{ dividend_instructions, divisor_instructions, remainder } = remainder_operands
+	List.join([
+		divisor_instructions,
+		[I64Eqz, If(Value(F64))],
+		dividend_instructions,
+		[F64ConvertI64S],
+		divisor_instructions,
+		[F64ConvertI64S, Call(remainder), Else],
+		dividend_instructions,
+		divisor_instructions,
+		[I64RemS, F64ConvertI64S],
+		dividend_instructions,
+		[F64ConvertI64S, F64Copysign, End],
+
+	])
+}
 
 ## The product of two `Integer`s within 2^53, each read by its code, as an
 ## `Integer` that is exact wherever it is within 2^53, never wrapped:
@@ -3735,7 +3739,10 @@ integer_remainder_instructions = |{ dividend_instructions, divisor_instructions,
 ## 2^53, so the range trap after it (`range_guarded`) fires as the double's
 ## would. kava's checked mode traps the same products.
 checked_product_instructions :
-	{ left_instructions : List(Wasm.Instruction), right_instructions : List(Wasm.Instruction) } -> List(Wasm.Instruction)
+	{
+		left_instructions : List(Wasm.Instruction),
+		right_instructions : List(Wasm.Instruction),
+	} -> List(Wasm.Instruction)
 checked_product_instructions = |{ left_instructions, right_instructions }| List.join([
 	left_instructions,
 	[I64Const(product_half_limit), I64Add],
@@ -3756,6 +3763,47 @@ checked_product_instructions = |{ left_instructions, right_instructions }| List.
 	right_instructions,
 	[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
 ])
+
+## The product's test reads each operand twice and keeps both ways: i64's
+## product under the test, the doubles' saturated one past it.
+expect {
+	code = checked_product_instructions(
+		{ left_instructions: [LocalGet(1)], right_instructions: [LocalGet(2)] },
+	)
+	reads = code.keep_if(
+		|each|
+			match each {
+				LocalGet(_) => True
+				_ => False
+			},
+	)
+	ways = code.keep_if(
+		|each|
+			match each {
+				I64Mul | I64TruncSatF64S | I64LtU => True
+				_ => False
+			},
+	)
+	reads.len() == 6 and ways.len() == 3
+}
+
+## A remainder by a divisor that may be 0 calls the runtime's routine on
+## that way alone, and copies the dividend's sign onto i64's `rem_s`.
+expect {
+	code = integer_remainder_instructions({
+		dividend_instructions: [LocalGet(1)],
+		divisor_instructions: [LocalGet(2)],
+		remainder: 9,
+	})
+	found = code.keep_if(
+		|each|
+			match each {
+				Call(9) | I64RemS | F64Copysign => True
+				_ => False
+			},
+	)
+	found.len() == 3
+}
 
 ## 2^26: two `Integer`s no larger make a product of at most 2^52.
 product_half_limit : I64
@@ -4420,14 +4468,13 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 
 ## An integer type's range, as doubles.
 whole_range : [Whole32, Whole64] -> (F64, F64)
-whole_range = |scalar|
-	if scalar == Whole32 {
-		(-2147483648.0, 2147483647.0)
-	} else {
-		(-9007199254740991.0, 9007199254740991.0)
-	}
+whole_range = |scalar| {
+	(lowest, highest) = whole_integer_range(scalar)
+	(lowest.to_f64(), highest.to_f64())
+}
 
-## An integer type's range, as `i64`s (`whole_range`'s).
+## An integer type's range, as `i64`s: the ranges' one home, which
+## `whole_range` gives as doubles.
 whole_integer_range : [Whole32, Whole64] -> (I64, I64)
 whole_integer_range = |scalar|
 	if scalar == Whole32 {
@@ -4864,7 +4911,8 @@ integer_division_instructions : Context,
 	floored : Bool,
 	trap : LoweringBasics.Trap,
 } -> List(Wasm.Instruction)
-integer_division_instructions = |context, { low, dividend_instructions, divisor_instructions, floored, trap }| {
+integer_division_instructions = |context, division| {
+	{ low, dividend_instructions, divisor_instructions, floored, trap } = division
 	value = low.frame
 	(lowest, highest) = whole_range(trap.scalar)
 	quotient = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
