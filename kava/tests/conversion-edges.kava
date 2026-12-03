@@ -1,0 +1,29 @@
+// Typed code's `Number`, `parseInt` and `isNaN` at the edges of js-x86's
+// scoped meaning (x86/roc/NumberReading.roc): a sign and up to 15 digits
+// read, text that is no number at all NaN, a radix's digits read up to 2^53.
+// Valid text js-x86 doesn't read (a fraction, `0x` in `Number`) stops
+// there, held by x86/tests/refused/number-*.js, so it isn't here.
+function whole(s: string): void {
+  console.log("[" + s + "]", Number(s), isNaN(Number(s)), parseInt(s, 10));
+}
+function radix(s: string, r: i64): void {
+  console.log("[" + s + "] in " + r, parseInt(s, r));
+}
+whole("0");
+whole("-0");
+whole("  42\n");
+whole("");
+whole("+123456789012345");
+whole("abc");
+whole("12abc");
+whole("1e");
+whole("--1");
+radix("0x1F", 16);
+radix("ff", 16);
+radix("101", 2);
+radix("z", 36);
+radix("12", 1);
+radix("12", 37);
+radix("12", 0);
+radix("8", 8);
+radix("  -7f", 16);

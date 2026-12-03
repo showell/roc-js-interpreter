@@ -1,0 +1,20 @@
+[0] 0 false 0
+[-0] -0 false -0
+[  42
+] 42 false 42
+[] 0 false NaN
+[+123456789012345] 123456789012345 false 123456789012345
+[abc] NaN true NaN
+[12abc] NaN true 12
+[1e] NaN true 1
+[--1] NaN true NaN
+[0x1F] in 16 31
+[ff] in 16 255
+[101] in 2 5
+[z] in 36 35
+[12] in 1 NaN
+[12] in 37 NaN
+[12] in 0 12
+[8] in 8 NaN
+[  -7f] in 16 -127
+[exit 0]
