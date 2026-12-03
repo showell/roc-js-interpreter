@@ -356,7 +356,7 @@ Closures capture by value. A closure may read a captured variable, and reassigni
 
 ### Maps' `take`
 
-A typed Map's `take(k)` moves a value out, as an untyped Map's does today (section 2.10); the type rules don't know it on a typed Map yet.
+A typed Map's `take(k)` moves a value out, as an untyped Map's does (section 2.10): its key is held to the Map's key type, its answer is the value type, and a key the Map doesn't hold traps as `get`'s does (`kava/tests/trap-take-missing.kava`). `for (const [key, value] of m)` and `of m.entries()` over a typed Map type each name by the Map's (`kava/tests/map-entries.kava`).
 
 ### Field loans
 

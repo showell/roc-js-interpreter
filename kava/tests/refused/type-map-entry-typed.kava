@@ -1,0 +1,6 @@
+// refused: type: `key` is string, and `n` is i64: type `n` as `string` (line 4, column 18)
+own const m: Map<string, number[]> = new Map();
+for (const [key, row] of m) {
+  const n: i64 = key;
+}
+console.log(m.size);

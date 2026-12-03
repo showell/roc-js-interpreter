@@ -1,0 +1,18 @@
+// A typed Map's entries walked by `for...of`, each name typed by the Map's
+// (`[key, row]` of a Map<string, number[]> is a string and a number[]), the
+// same by `entries()`, and `take`, which moves a value out as `get` then
+// `delete` does.
+own const shelves: Map<string, number[]> = new Map();
+own let a: number[] = [1, 2];
+own let b: number[] = [3, 4, 5];
+shelves.set("a", own a);
+shelves.set("bb", own b);
+let total: i64 = 0;
+for (const [key, row] of shelves) total += row.length + key.length;
+let widest: i64 = 0;
+for (const [key, row] of shelves.entries()) {
+  const width: i64 = key.length * row.length;
+  if (width > widest) widest = width;
+}
+const taken: number[] = shelves.take("a");
+console.log(total, widest, taken.join(","), shelves.has("a"), shelves.size);

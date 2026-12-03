@@ -1368,6 +1368,36 @@ KavaTyping :: [].{
 						)
 						Err(Unplaced) => inside
 					}
+				# A typed Map's entry, `[key, value]`, each name typed by the Map's.
+				(
+					Declared(Keyed(key_type, value_type)),
+					ArrayPattern(
+						[
+							Item(Leaf(ToName(key_name, key_slot, key_at)), NoDefault),
+							Item(Leaf(ToName(value_name, value_slot, value_at)), NoDefault),
+						],
+						NoRest,
+					),
+				) => {
+					keyed = KavaTyping.typed_name(
+						inside,
+						{
+							name: key_name,
+							slot: key_slot,
+							at: key_at,
+							shape: key_type,
+						},
+					)
+					KavaTyping.typed_name(
+						keyed,
+						{
+							name: value_name,
+							slot: value_slot,
+							at: value_at,
+							shape: value_type,
+						},
+					)
+				}
 				(Declared(Items(item)), pattern) => KavaTyping.take_apart(
 					inside,
 					{ pattern, shape: item, at: loop.at },
@@ -1461,6 +1491,22 @@ KavaTyping :: [].{
 	}
 
 	## A pattern that takes a typed value apart: refused when a part could be
+	## A name a loop's pattern declares, bound to its proved type.
+	typed_name : KavaTyping.Sweep,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		shape : KavaTypes.Shape,
+	} -> KavaTyping.Sweep
+	typed_name = |walk, { name, slot, at, shape }| match KavaTyping.variable_of(walk, slot) {
+		Ok(variable) => KavaTyping.bound(
+			KavaTyping.with_declared(walk, { at, variable }),
+			{ variable, name, binding: Typed(shape) },
+		)
+		Err(Unplaced) => walk
+	}
+
 	## changed in place, since its names are untyped; otherwise its names are
 	## unknown, holding numbers, strings, booleans and bigints alone.
 	take_apart : KavaTyping.Sweep,
@@ -3914,6 +3960,15 @@ KavaTyping :: [].{
 	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
 	iterated_item = |walk, iterable| {
 		walked = match iterable {
+			# `m.entries()` walks the Map itself.
+			Call(Member(object, "entries", _), [], _) =>
+				match KavaTyping.free_type(walk, object) {
+					(
+						after,
+						Declared(Keyed(key_type, value_type)),
+					) => Ok((after, Declared(Keyed(key_type, value_type))))
+					_ => Err(Plain)
+				}
 			Call(Member(object, part, _), [], _) if part == "keys" or part == "values" =>
 				match KavaTyping.free_type(walk, object) {
 					(after, Declared(Keyed(key_type, value_type))) => {
@@ -3979,6 +4034,12 @@ KavaTyping :: [].{
 				KavaTyping.with_trap(keyed, { at, kind: Missing, scalar: value_type }),
 				Declared(value_type),
 			)
+			# `take(k)` is `get` then `delete` (LANGUAGE.md 2.10): the value
+			# moves out, and a key the Map doesn't hold traps as `get`'s does.
+			"take" if count == 1 => (
+				KavaTyping.with_trap(keyed, { at, kind: Missing, scalar: value_type }),
+				Declared(value_type),
+			)
 			"has" if count == 1 => (keyed, Declared(Boolean))
 			"delete" if count == 1 => (keyed, Declared(Boolean))
 			"set" if count == 2 => {
@@ -3998,7 +4059,7 @@ KavaTyping :: [].{
 			}
 			_ => {
 				known = Str.concat(
-					"use `get`, `set`, `has` or `delete`, ",
+					"use `get`, `take`, `set`, `has` or `delete`, ",
 					"or walk `m.keys()` or `m.values()` with `for...of`",
 				)
 				KavaTyping.unknown_method(
@@ -5167,7 +5228,10 @@ KavaTyping :: [].{
 					}),
 				]
 			}
-			Missing => KavaTyping.held_patches(reader, { index, said: said("get", index - 1) })
+			Missing => {
+				method = KavaState.one_line(reader, { first: index - 1, past: index })
+				KavaTyping.held_patches(reader, { index, said: said(method, index - 1) })
+			}
 		}
 	}
 
@@ -5420,7 +5484,7 @@ KavaTyping :: [].{
 			"}",
 			"function $kava_held(v, what, place) {",
 			"  if (v !== undefined) return v;",
-			"  $kava_trap(\"get of a key the Map doesn't hold: \" + what, place);",
+			"  $kava_trap(what.slice(1, -1) + \" of a key the Map doesn't hold: \" + what, place);",
 			"}",
 			"function $kava_to_i64(v, place) {",
 			"  if (Number.isSafeInteger(v)) return v;",

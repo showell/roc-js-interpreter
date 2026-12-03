@@ -1,0 +1,7 @@
+// A typed Map's `take` of a key it doesn't hold traps in checked mode, as
+// `get`'s does (trap-missing.kava): a typed Map holds no `undefined`.
+own const m: Map<string, number[]> = new Map();
+own let a: number[] = [1];
+m.set("a", own a);
+const row: number[] = m.take("b");
+console.log(row);

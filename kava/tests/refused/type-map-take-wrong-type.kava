@@ -1,0 +1,4 @@
+// refused: type: `m.take("a")` is number[], and `row` is string: type `row` as `number[]` (line 3, column 21)
+own const m: Map<string, number[]> = new Map();
+const row: string = m.take("a");
+console.log(row.length);

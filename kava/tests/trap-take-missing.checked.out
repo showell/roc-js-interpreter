@@ -1,0 +1,2 @@
+kava: take of a key the Map doesn't hold: `take` (trap-take-missing.kava, line 6, column 25)
+[exit 1]
