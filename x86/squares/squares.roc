@@ -8,17 +8,27 @@
 
 ## A map's rows read from its text, a row a line, each cell whether it is a
 ## tree.
-## Blank lines are skipped, so a map may end with a newline.
+## Blank lines are skipped, so a map may end with a newline. Each list
+## starts at its size: the rows at the count of lines, and a row at the
+## width of the row before it (every row of a map is as wide).
 rows_of : Str -> List(List(Bool))
 rows_of = |text| {
-	var $rows = []
-	var $row = []
-	for byte in text.to_utf8() {
+	bytes = text.to_utf8()
+	var $lines = 1
+	for byte in bytes {
 		if byte == '\n' {
-			if !$row.is_empty() {
+			$lines = $lines + 1
+		}
+	}
+	var $rows = List.with_capacity($lines)
+	var $row = []
+	for byte in bytes {
+		if byte == '\n' {
+			width = $row.len()
+			if width > 0 {
 				$rows = $rows.append($row)
 			}
-			$row = []
+			$row = List.with_capacity(width)
 		} else {
 			$row = $row.append(byte == '#')
 		}

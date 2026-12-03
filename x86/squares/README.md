@@ -46,10 +46,10 @@ It asks whether either program grows faster than its algorithm. A step is one sc
 
 | a map | steps | Roc instructions (a step) | Roc allocs, reallocs | node instructions (a step) |
 |---|---|---|---|---|
-| 10 by 10 (1000 maps) | 180 | 22,692 (126.0) | 14, 3 | 84,734 (470.6) |
-| 100 by 100 (10 maps) | 197,930 | 4,733,957 (23.9) | 207, 106 | 12,322,292 (62.3) |
-| 200 by 200 (3 maps) | 1,599,551 | 32,126,340 (20.1) | 607, 407 | 71,692,695 (44.8) |
+| 10 by 10 (1000 maps) | 180 | 21,219 (117.8) | 12, 0 | 79,215 (439.9) |
+| 100 by 100 (10 maps) | 197,930 | 4,750,037 (24.0) | 103, 1 | 11,922,611 (60.2) |
+| 200 by 200 (3 maps) | 1,599,551 | 32,197,412 (20.1) | 203, 2 | 67,647,936 (42.3) |
 
-From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 209x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Allocations grow with the rows, not the cells: roc-alloc-trace's `where` puts them all on the row's `append` while the map is read (`list_reserve_for_append`), one a row up to about 100 cells and a growth or two past that, never a copy. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too.
+From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 224x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Allocations grow with the rows, not the cells: one a row, since each list starts at its size (the rows at the count of lines, a row at the width of the row before it), and never a copy. Before that, each row grew from empty: 207 allocations and 106 reallocations a 100 by 100 map, 607 and 407 a 200 by 200 one, all on the row's `append` (roc-alloc-trace's `where`: `list_reserve_for_append`), for about the same instructions. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too.
 
 It isn't a race yet: there is no js-x86 contestant, no timing and no rung size.
