@@ -102,10 +102,17 @@ Arrays :: [].{
 	byte_push_routine : U64
 	byte_push_routine = 9
 
+	## `reserve_routine(array, count, shift)`: the array's room made at least
+	## its length and `count` (an `i64`) items of 2^`shift` bytes, its items
+	## copied to a block of exactly that room when they have less; a presized
+	## loop's (Lower.roc's `presize_added`). Its length is left.
+	reserve_routine : U64
+	reserve_routine = 10
+
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
 	routines_count : U64
-	routines_count = 10
+	routines_count = 11
 
 	## The mark of an array of booleans' items, whose items are one byte each.
 	booleans_mark : Str
@@ -325,8 +332,82 @@ Arrays :: [].{
 					shift: 0,
 				}),
 			},
+			{
+				signature: { parameters: [I64, I64, I32], results: [] },
+				locals: [I32, I32, I32, I32, I32],
+				instructions: reserving_instructions(allocate),
+			},
 		]
 	}
+}
+
+## `reserve(array, count, shift)` (`reserve_routine`): when the length and
+## `count` pass the room, a block of exactly that room, the items copied in,
+## its address and room stored.
+reserving_instructions : U64 -> List(Wasm.Instruction)
+reserving_instructions = |allocate| {
+	array = 0
+	count = 1
+	shift = 2
+	record = 3
+	length = 4
+	wanted = 5
+	asked = 6
+	items = 7
+	List.join([
+		[LocalGet(array), I32WrapI64, LocalSet(record)],
+		[
+			LocalGet(record),
+			I32Load({ align: 2, offset: 0 }),
+			LocalTee(length),
+			LocalGet(count),
+			I32WrapI64,
+			I32Add,
+			LocalTee(wanted),
+			LocalGet(record),
+			I32Load({ align: 2, offset: 8 }),
+			I32GtU,
+			If(Empty),
+		],
+		[
+			LocalGet(wanted),
+			LocalGet(shift),
+			I32Shl,
+			LocalTee(asked),
+			I32Const(8),
+			I32Add,
+			Call(allocate),
+			LocalTee(items),
+			I64Const(Arrays.header_bits(items_code)),
+			LocalGet(asked),
+			I64ExtendI32U,
+			I64Or,
+			I64Store(record_word(0)),
+		],
+		[
+			LocalGet(items),
+			I32Const(8),
+			I32Add,
+			LocalTee(items),
+			LocalGet(record),
+			I32Load(Arrays.items_place),
+			LocalGet(length),
+			LocalGet(shift),
+			I32Shl,
+			MemoryCopy,
+		],
+		[
+			LocalGet(record),
+			LocalGet(items),
+			I64ExtendI32U,
+			I64Store(record_word(16)),
+			LocalGet(record),
+			LocalGet(wanted),
+			I64ExtendI32U,
+			I64Store(record_word(8)),
+			End,
+		],
+	])
 }
 
 ## A boolean item at its address, one byte.

@@ -363,6 +363,9 @@ Context : {
 	# The `++` of an `i64` counter that can't pass 2^53 - 1, by the place of
 	# its `UpdateLocal` (`bounded_steps`), lowered with no range trap.
 	bounded_steps : Set(U64),
+	# The loops whose one push a pass is reserved for before them
+	# (`presized_loops`), by the place of the instruction before the loop.
+	presized : Dict(U64, Presized),
 	# The item reads and stores whose index a test before their loop proved
 	# inside the array (`hoisted_loop`), lowered with no test of their own:
 	# empty but in a loop's tested copy.
@@ -1402,6 +1405,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		scalar_sites: [],
 		traps: shared.traps,
 		bounded_steps: bounded_steps(code.ops, Set.from_list(integer_slots)),
+		presized: presized_loops(code.ops, Set.from_list(integer_slots)),
 		unchecked: Set.empty(),
 	}
 	Ok({ context, parameters })
@@ -1432,8 +1436,8 @@ bounded_steps = |ops, integer_slots| {
 						writes,
 					},
 				) {
-					Ok(step) => {
-						$found = $found.insert(step)
+					Ok(loop) => {
+						$found = $found.insert(loop.step)
 					}
 					Err(NotBounded) => {}
 				}
@@ -1459,7 +1463,7 @@ bounded_step :
 		back_edge : U64,
 		integer_slots : Set(U64),
 		writes : Dict(U64, List(U64)),
-	} -> Try(U64, [NotBounded])
+	} -> Try(BoundedLoop, [NotBounded])
 bounded_step = |ops, { head, back_edge, integer_slots, writes }| {
 	counter = match ops.get(head) {
 		Ok(LoadLocal(slot)) if integer_slots.contains(slot) => slot
@@ -1514,10 +1518,208 @@ bounded_step = |ops, { head, back_edge, integer_slots, writes }| {
 	}
 	written = is_written_between(writes.get(counter) ?? [], { from: head, to: step })
 	if exits and !written {
-		Ok(step)
+		Ok({ step, counter, compared: $compared })
 	} else {
 		Err(NotBounded)
 	}
+}
+
+## A loop `bounded_step` proved: its step's place, its counter's slot, and
+## the place of its test's `<`, after the bound's instructions.
+BoundedLoop : {
+	step : U64,
+	counter : U64,
+	compared : U64,
+}
+
+## A loop whose every pass pushes one item onto an array local: the array's
+## slot, the counter's, and the bound's instructions, between the head's
+## counter and its `<`.
+Presized : {
+	array : U64,
+	counter : U64,
+	bound_ops : List(Bytecode.Op),
+}
+
+## The bounded loops (`bounded_step`) whose every pass pushes exactly one
+## item onto one array local, so the loop pushes (bound - counter) items,
+## by the place of the instruction before the loop (`presized_of` holds
+## the shape). Any other loop keeps the array's growth as it is.
+presized_loops : List(Bytecode.Op), Set(U64) -> Dict(U64, Presized)
+presized_loops = |ops, integer_slots| {
+	writes = slot_writes(ops)
+	var $found = Dict.empty()
+	var $at = 0
+	count = ops.len()
+	while $at < count {
+		match ops.get($at) {
+			Ok(Loop(back)) if back <= $at and back >= 1 => {
+				head = $at + 1 - back
+				bounded = bounded_step(ops, { head, back_edge: $at, integer_slots, writes })
+				match bounded {
+					Ok(loop) =>
+						match presized_of(ops, { head, loop, writes }) {
+							Ok(made) => {
+								$found = $found.insert(head - 1, made)
+							}
+							Err(NotPresized) => {}
+						}
+					Err(NotBounded) => {}
+				}
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	$found
+}
+
+## The presize of one bounded loop, or `NotPresized`. The instruction before
+## the loop is a set or a `Pop`, which falls into the loop. The body, from
+## the test's `JumpIfFalse` to the step, is held to an allow-list
+## (`is_presize_safe`) and one `push` of one item whose receiver is an
+## array local the loop writes nowhere: no jump, return or other call, so
+## every pass runs the push once and the loop leaves only at its test.
+presized_of :
+	List(Bytecode.Op),
+	{
+		head : U64,
+		loop : BoundedLoop,
+		writes : Dict(U64, List(U64)),
+	} -> Try(Presized, [NotPresized])
+presized_of = |ops, { head, loop, writes }| {
+	falls_in = match ops.get(head - 1) {
+		Ok(SetLocal(_)) | Ok(StoreLocal(_)) | Ok(Pop) => True
+		_ => False
+	}
+	if !falls_in {
+		return Err(NotPresized)
+	}
+	start = loop.compared + 2
+	var $receivers = []
+	var $i = start
+	while $i < loop.step {
+		match ops.get($i) {
+			Ok(MethodLookup("push", _)) =>
+				match ops.get($i - 1) {
+					Ok(LoadLocal(slot)) if $i > start => {
+						$receivers = $receivers.append(slot)
+					}
+					_ => return Err(NotPresized)
+				}
+			Ok(CallMethod({ name: "push", site })) if site.count == 1 => {}
+			Ok(instruction) if is_presize_safe(instruction) => {}
+			_ => return Err(NotPresized)
+		}
+		$i = $i + 1
+	}
+	array = match $receivers {
+		[slot] => slot
+		_ => return Err(NotPresized)
+	}
+	if is_written_between(writes.get(array) ?? [], { from: head, to: loop.step + 1 }) {
+		return Err(NotPresized)
+	}
+	bound_ops = ops.sublist({ start: head + 1, len: loop.compared - head - 1 })
+	Ok({ array, counter: loop.counter, bound_ops })
+}
+
+## Whether an instruction may be in a presized loop's body, an allow-list:
+## loads and sets of locals, literals, operators, `.length`, item reads and
+## a local's step. None jumps, returns or calls.
+is_presize_safe : Bytecode.Op -> Bool
+is_presize_safe = |instruction| match instruction {
+	PushNumber(_) | PushBoolean(_) | LoadLocal(_) | StoreLocal(_) | SetLocal(_) | Pop => True
+	Binary(_, _) | Unary(_, _) | GetProperty("length", _) | GetIndex(_) | UpdateLocal(_) => True
+	_ => False
+}
+
+## The bound's instructions remade as `i64` code on `Integer` locals,
+## literals and an array local's `.length` (`bounded_step` allows no other),
+## or `NotPresized`.
+bound_instructions : List(Bytecode.Op) -> Try(List(Wasm.Instruction), [NotPresized])
+bound_instructions = |bound_ops| {
+	var $code = []
+	var $i = 0
+	while $i < bound_ops.len() {
+		match (bound_ops.get($i), bound_ops.get($i + 1)) {
+			(Ok(LoadLocal(slot)), Ok(GetProperty("length", _))) => {
+				$code = $code.concat([LocalGet(slot), I32WrapI64, I64Load(Arrays.length_place)])
+				$i = $i + 2
+			}
+			(Ok(LoadLocal(slot)), _) => {
+				$code = $code.append(LocalGet(slot))
+				$i = $i + 1
+			}
+			(Ok(PushNumber(x)), _) =>
+				match x.to_i64_try() {
+					Ok(whole) => {
+						$code = $code.append(I64Const(whole))
+						$i = $i + 1
+					}
+					Err(_) => return Err(NotPresized)
+				}
+			(Ok(Binary(operator, _)), _) => {
+				code = match operator {
+					Add => I64Add
+					Subtract => I64Sub
+					Multiply => I64Mul
+					_ => return Err(NotPresized)
+				}
+				$code = $code.append(code)
+				$i = $i + 1
+			}
+			_ => return Err(NotPresized)
+		}
+	}
+	Ok($code)
+}
+
+## The run with a presized loop's room reserved after the instruction at
+## `at`, the one before the loop (`presized_loops`): the bound less the
+## counter, as an `i64` count, and when it is 1 to 2^20 items, the routine
+## `reserve` makes the array's room at least its length and that many, by
+## its items' size. A larger count reserves nothing, so a loop that a trap
+## would end early never asks for more than a few MiB first; the pushes
+## grow the array as before. Any array the run doesn't hold in its local,
+## or a bound it can't remake, is left alone.
+presize_added : Context, { at : U64, low : Low } -> Low
+presize_added = |context, { at, low }| {
+	presized = match context.presized.get(at) {
+		Ok(found) => found
+		Err(_) => return low
+	}
+	mark = match held_by(low, presized.array) {
+		HoldsArray(items) => items
+		_ => return low
+	}
+	bound = match bound_instructions(presized.bound_ops) {
+		Ok(code) => code
+		Err(NotPresized) => return low
+	}
+	scratch = low.texts
+	reserve = low.routines + Strings.routines_count + Arrays.reserve_routine
+	code = List.join([
+		bound,
+		[
+			LocalGet(presized.counter),
+			I64Sub,
+			LocalTee(scratch),
+			I64Const(1),
+			I64Sub,
+			I64Const(1048576),
+			I64LtU,
+			If(Empty),
+		],
+		[
+			LocalGet(presized.array),
+			LocalGet(scratch),
+			I32Const(Arrays.item_shift(Arrays.marks_resolved(mark, context.hints))),
+			Call(reserve),
+			End,
+		],
+	])
+	{ ..low, out: low.out.concat(code) }
 }
 
 ## Each slot's writes, the places of the instructions that write it, in
@@ -4460,7 +4662,10 @@ instruction_lowered = |context, { at, instruction, low }| {
 		context,
 		{ low: zero_guarded(context, { low: $low, trap }), instruction },
 	)
-	made = instruction_made(context, { at, instruction, low: guarded })?
+	made = presize_added(
+		context,
+		{ at, low: instruction_made(context, { at, instruction, low: guarded })? },
+	)
 	bounded = match trap {
 		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(at)
 		Err(_) => False
@@ -6380,7 +6585,7 @@ expect {
 	made = Lower.module_of("console.log(\"hi\");") ?? crash "a module"
 	data = made.data_segments.first() ?? crash "a data segment"
 	exported = made.exports.map(|each| each.name)
-	made.functions.len() == 33 and exported == ["main", "_start", "memory"] and data.offset == 8
+	made.functions.len() == 34 and exported == ["main", "_start", "memory"] and data.offset == 8
 }
 
 ## An object literal compiles, its fields read, written and stepped, and so
@@ -6535,7 +6740,7 @@ expect {
 		F64Neg,
 		LocalSet(6),
 		LocalGet(6),
-		Call(24),
+		Call(25),
 		Return,
 	]
 	held = {

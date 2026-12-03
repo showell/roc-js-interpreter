@@ -41,5 +41,26 @@ const holder = { name: "flags", flags: [false, true, false] };
 holder.flags.push(true);
 holder.flags[0] = true;
 console.log(holder.name, text(holder.flags), holder.flags.length);
+// Loops whose one push a pass is reserved before them (wasm/roc/Lower.roc,
+// `presized_loops`): onto an array already holding items, from a counter
+// that starts past 0, of no passes, of numbers and of strings; and a loop
+// that breaks, which isn't presized and grows as before.
+const more = [true];
+for (let i = 3; i < 3 + 9; i++) more.push(i % 2 === 0);
+for (let i = 5; i < 2; i++) more.push(true);
+const halves = [0.5];
+for (let i = 0; i < more.length; i++) halves.push((i) / 2);
+const words = [];
+for (let i = 0; i < 6; i++) words.push("w" + i);
+const cut = [];
+for (let i = 0; i < 100; i++) {
+  if (i === 7) break;
+  cut.push(true);
+}
+let sum = 0;
+for (const h of halves) sum = sum + h;
+let said = "";
+for (const w of words) said = said + w;
+console.log(text(more), more.length, halves.length, sum, said, cut.length);
 const same = a;
 console.log(same === a, grown(3) === grown(3), text(grown(0)).length);
