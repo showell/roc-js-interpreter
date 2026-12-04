@@ -1,12 +1,20 @@
 // refused: cost: the loop at line 10 runs n times and `sum` at line 10 costs linear(xs.length) each time, so the loop can be quadratic, not the declared linear(rows.length): claim `cost quadratic(rows.length)`, or take the call of `sum` out of the loop (line 10, column 32)
 function sum(xs: i64[]): i64 cost linear(xs.length) {
-  let s = 0;
+  let s: i64 = 0;
   for (const x of xs) s += x;
   return s;
 }
 
 function total(rows: i64[]): i64 cost linear(rows.length) {
-  let t = 0;
+  let t: i64 = 0;
   for (const row of rows) t += sum(rows);
   return t;
+}
+
+size sum(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+size total(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
 }

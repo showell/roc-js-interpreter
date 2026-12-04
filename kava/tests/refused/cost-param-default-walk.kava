@@ -1,7 +1,7 @@
-// refused: cost: a parameter of `h` at line 4 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 4, column 15)
+// refused: cost: a parameter of `h` at line 4 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 4, column 22)
 // Adversarial pass 13: a claimed callee's default value `k =
 // a.indexOf(-1)` walks a, and main calls it once per index.
-function h(a, k = a.indexOf(-1)) cost constant {
+function h(a: i64[], k: i64 = a.indexOf(-1)): i64 cost constant {
   return k;
 }
 
@@ -10,8 +10,8 @@ size h(n) {
 }
 
 function main(xs: i64[]): i64 cost linear(xs.length) {
-  let t = 0;
-  for (let i = 0; i < xs.length; i++) t += h(xs);
+  let t: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) t += h(xs);
   return t;
 }
 

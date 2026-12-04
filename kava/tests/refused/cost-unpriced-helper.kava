@@ -1,8 +1,12 @@
 // refused: cost: `label` at line 7 calls `String` at line 3, which has no cost in kava's table: give `labels` no cost claim, or call a function the program declares or one the table names in `label` (see kava/README.md's cost table) (line 7, column 24)
-function label(x) {
+function label(x: i64): string {
   return String(x);
 }
 
-function labels(xs: i64[]): i64 cost linear(xs.length) {
+function labels(xs: i64[]): string[] cost linear(xs.length) {
   return xs.map((x) => label(x));
+}
+
+size labels(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
 }

@@ -1,7 +1,7 @@
 // refused: cost: the loop at line 5 counts in a form kava can't judge, so kava can't trace its trips to a size the claim `xs.length` names: write `for (let i = 0; i < e; i++)` or `for (const x of e)` (line 5, column 3)
-function f(xs: i64[], ys): i64 cost linear(xs.length) {
-  let s = 0;
-  let i = 0;
+function f(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+  let s: i64 = 0;
+  let i: i64 = 0;
   while (i < ys.length) { s += i; i++; }
   return s + xs.length;
 }

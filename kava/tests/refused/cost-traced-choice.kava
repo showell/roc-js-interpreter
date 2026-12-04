@@ -1,7 +1,7 @@
 // refused: cost: the loop at line 5 walks `zs.length`, and `zs` holds `ys` (line 3), which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 5, column 3)
-function f(xs: i64[], ys): i64 cost linear(xs.length) {
+function f(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
   const zs = xs.length > 0 ? ys : xs;
-  let s = 0;
+  let s: i64 = 0;
   for (const z of zs) s += z;
   return s;
 }

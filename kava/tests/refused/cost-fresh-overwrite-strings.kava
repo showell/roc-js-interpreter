@@ -10,7 +10,7 @@ function f(xs: i64[]): i64 cost quadratic(xs.length) {
       if (out[i].length < m) out[i] = out[i] + out[i];
     }
   }
-  let t = 0;
+  let t: i64 = 0;
   for (let i: i32 = 0; i < out.length; i++) {
     const s: string = out[i];
     if (s.includes("z")) t += 1;

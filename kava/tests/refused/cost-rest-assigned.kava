@@ -1,9 +1,9 @@
 // refused: cost: the rest `...` at line 8 stands where the cost check prices no copy: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`: take the rest there, or read the items by index (line 8, column 10)
 // Adversarial pass 13: a destructuring assignment `[[...r]] = grid` copies
 // the first row on every trip.
-function main(grid: i64[]): i64 cost linear(grid.length) {
-  let t = 0;
-  let r = [];
+function main(grid: i64[][]): i64 cost linear(grid.length) {
+  let t: i64 = 0;
+  let r: i64[] = [];
   for (const x of grid) {
     [[...r]] = grid;
     t += 1;

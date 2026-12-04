@@ -1,16 +1,16 @@
 // refused: cost: the loop at line 5 walks `a.length`, tied to `b`, another parameter its body may grow at line 11, which a call may pass the walked array for, so kava can't bound its trips by the claim `a.length`: grow a fresh array instead, and walk it after the loop (line 5, column 3)
 function g(a: i64[], b: i64[]): i64 cost linear(a.length) {
   const n0 = a.length;
-  let s = 0;
-  for (let i = 0; i < a.length; i++) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < a.length; i++) {
     s += 1;
     if (b.length < n0 * n0) grow();
   }
   return s;
-  function grow() {
+  function grow(): void {
     add(b);
   }
-  function add(p) {
+  function add(p: i64[]): void {
     p.push(0);
   }
 }

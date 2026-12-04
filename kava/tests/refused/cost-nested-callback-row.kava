@@ -1,6 +1,6 @@
 // refused: cost: the loop at line 5 walks `row.length`, which the claim's size `grid.length` doesn't name, so nothing bounds it by n: `row` is a parameter of a function nested in this one, which no claim term can name, as no claim names an item's size (line 5, column 5)
-function main(grid: i64[]): i64 cost quadratic(grid.length) {
-  let t = 0;
+function main(grid: i64[][]): i64 cost quadratic(grid.length) {
+  let t: i64 = 0;
   grid.forEach((row) => {
     for (const c of row) t++;
   });

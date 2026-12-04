@@ -3,7 +3,7 @@ function g(a) { return a.length; }
 function growTop(a) { a.push(0); return 0; }
 function main(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  let s = 0;
+  let s: i64 = 0;
   for (let i = 0; i < xs.length; i++) {
     s += 1;
     for (const g of [growTop]) { if (xs.length < n0 * n0) g(xs); }

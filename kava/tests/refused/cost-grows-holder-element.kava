@@ -1,8 +1,8 @@
 // refused: cost: the loop at line 6 walks `xs.length`, tied to `holder`, which its body grows at line 8, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 6, column 3)
 function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  const holder = [xs];
-  let s = 0;
+  const holder: i64[][] = [xs];
+  let s: i64 = 0;
   for (let i = 0; i < xs.length; i++) {
     s += 1;
     if (xs.length < n0 * n0) holder[0].push(0);

@@ -1,12 +1,12 @@
 // refused: cost: the loop at line 10 walks `row.length`, and an item of `rows` is grown by `push` at line 6, so its size may pass n, past what the claim `xs.length` bounds: grow no item of `rows` once its items are walked: build each row as a local of its own (line 10, column 3)
 function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // A row of a fresh holder grown n^2 times, then walked.
-  const rows = [[]];
+  const rows: i64[][] = [[]];
   for (const x of xs) {
     for (const y of xs) rows[0].push(y);
   }
   const row = rows[0];
-  let t = 0;
+  let t: i64 = 0;
   for (const v of row) {
     for (const z of xs) t += v + z;
   }

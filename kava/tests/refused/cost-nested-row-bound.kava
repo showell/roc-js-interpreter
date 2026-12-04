@@ -1,8 +1,8 @@
 // refused: cost: the loop at line 5 walks `row.length`, and `row` is an item of the array its loop at line 4 walks, and no claim names an item's size, so kava can't trace it to a size the claim `grid.length` names: walk a parameter or a local by name (line 5, column 5)
-function cells(grid: i64[]): i64 cost quadratic(grid.length) {
-  let t = 0;
+function cells(grid: i64[][]): i64 cost quadratic(grid.length) {
+  let t: i64 = 0;
   for (const row of grid) {
-    for (let j = 0; j < row.length; j++) t += row[j];
+    for (let j: i64 = 0; j < row.length; j++) t += row[j];
   }
   return t;
 }

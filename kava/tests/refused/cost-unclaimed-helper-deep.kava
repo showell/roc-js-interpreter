@@ -1,13 +1,13 @@
 // refused: cost: `h` at line 11, which has no cost claim, walks `ys`, its size `ys.length`, which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 11, column 10)
-function k(g) {
-  let t = 0;
+function k(g: i64[]): i64 {
+  let t: i64 = 0;
   for (const x of g) t++;
   return t;
 }
-function h(a, b) {
+function h(a: i64[], b: i64[]): i64 {
   return k(b);
 }
-function main(xs: i64[], ys): i64 cost linear(xs.length) {
+function main(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
   return h(xs, ys);
 }
 size main(n) {

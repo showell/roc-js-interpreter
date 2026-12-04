@@ -2,12 +2,12 @@
 function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // A callback hands `b` on, and it is grown n^2 times through `hs[0]`:
   // fresh.kava's `looked_up` reads it in a callback as a receiver.
-  const b = [];
+  const b: i64[] = [];
   const hs = xs.map((x) => b);
   for (const x of xs) {
     for (const y of xs) hs[0].push(y);
   }
-  let t = 0;
+  let t: i64 = 0;
   for (const v of b) {
     for (const z of xs) t += v + z;
   }

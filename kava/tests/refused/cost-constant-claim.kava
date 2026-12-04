@@ -1,7 +1,11 @@
 // refused: cost: `ys.includes` at line 4 costs linear(ys.length), so `firstOf` can be linear, not the declared constant: claim `cost linear(ys.length)`, or take `ys.includes` out (line 4, column 12)
 function firstOf(xs: number[], ys: number[]): number cost constant {
-  for (let i = 0; i < 3; i++) {
+  for (let i: i32 = 0; i < 3; i++) {
     if (ys.includes(xs[i])) return i;
   }
   return -1;
+}
+
+size firstOf(n) {
+  return [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, (_, i) => i)];
 }

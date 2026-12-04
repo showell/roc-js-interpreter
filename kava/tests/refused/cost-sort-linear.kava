@@ -1,9 +1,9 @@
 // refused: cost: `out.sort` at line 5 costs linearithmic(out.length), so `ranked` can be linearithmic, not the declared linear(xs.length): claim `cost linearithmic(xs.length)`, or take `out.sort` out (line 5, column 7)
 // A sort under a linear claim: the static check prices it n log n.
 function ranked(xs: i64[]): i64 cost linear(xs.length) {
-  const out = xs.slice();
+  const out: i64[] = xs.slice();
   out.sort((a, b) => a - b);
-  let total = 0;
+  let total: i64 = 0;
   for (const x of out) total += x;
   return total;
 }
