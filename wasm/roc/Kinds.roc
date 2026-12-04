@@ -39,6 +39,7 @@
 ## - **The escape facts** are Escapes' sites, given no settled states: a
 ##   string's `+` is no site, which no object literal's outcome reads.
 import js.Bytecode
+import SlotEffects
 import x86.CountedWalks
 import x86.Escapes
 import x86.Inlining
@@ -162,9 +163,11 @@ reached_codes = |known| {
 	)
 	for (code, index) in program.codes.map_with_index(|code, index| (code, index)) {
 		for instruction in code.ops {
-			read_slot = match instruction {
-				LoadLocal(slot) | PeekBoxed(slot) => Ok(slot)
-				LoadBoxed({ slot, name: _, at: _ }) => Ok(slot)
+			# The slot a load puts on the stack (SlotEffects.roc). One it
+			# doesn't name loads none: the lowering refuses it wherever it
+			# runs, so no function it might hold is called.
+			read_slot = match SlotEffects.of(instruction) {
+				Ok({ loads: Loads(slot), .. }) => Ok(slot)
 				_ => Err(NoRead)
 			}
 			match read_slot {

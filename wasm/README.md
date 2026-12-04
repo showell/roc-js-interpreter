@@ -381,9 +381,9 @@ program wasm lowers, its calls already in line, so a site's loops are the
 lowered code's. **Ownership frees a literal in a loop when it runs again**
 (rule O2): a site of those facts inside loops, none of them a loop
 PassReset.roc proves, frees the value it made before just ahead of making
-the next, when PassReset.roc's `remade_dead` proves that value dead there
+the next, when RemadeDead.roc's `remade_dead` proves that value dead there
 (no slot live at the site, and no stack place, may hold a value the site
-made, by that module's walk of the whole code, which refuses a code
+made, by PassReset.roc's walk of the whole code, which refuses a code
 writing into an object or an array it didn't make); its last value is
 freed at each return. **Not freed yet:** a literal in a loop PassReset.roc
 proves (its reset owns it) or that O2 doesn't prove, one in the program's own code, a class's instance,
@@ -437,7 +437,10 @@ write into an object or an array goes into one the pass made (a number
 stored in place into an older object excepted, which allocates nothing),
 and every function the pass calls is clean, writing only into objects its
 own call made. PassReset.roc's header holds the runtime's audit: no routine
-keeps a heap address past its call. In the squares race (400 maps of 200
+keeps a heap address past its call. Which slots each instruction reads and
+writes has one home, SlotEffects.roc, an allow-list the walk, its
+liveness and the lowering's own proofs all read: an instruction it doesn't
+name is refused. In the squares race (400 maps of 200
 by 200) each map's cells die with their pass, and the module's peak
 memory fell from about 66 MiB to 50.4 MiB, node's own floor being about
 46. A loop that can't allocate is left as it was.

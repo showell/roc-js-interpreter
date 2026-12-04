@@ -60,6 +60,7 @@
 ## No routine keeps a string, a cache or an interned value: there is no
 ## runtime cache for the reset to refuse around.
 import js.Bytecode
+import SlotEffects
 
 PassReset :: [].{
 
@@ -97,22 +98,11 @@ PassReset :: [].{
 		owns = codes.map(
 			|entry|
 				match entry {
-					Walked(code) => {
-						start = { slots: List.repeat(unknown_tag, code.frame_size), stack_tags: [] }
-						match pass_walk(
-							code,
-							{
-								first: 0,
-								last: code.ops.len(),
-								start,
-								clean: Set.empty(),
-								own: True,
-							},
-						) {
+					Walked(code) =>
+						match PassReset.whole_walk(code) {
 							Ok(found) => Calls(found.calls)
 							Err(_) => Dirty
 						}
-					}
 					Unwalked => Dirty
 				},
 		)
@@ -140,6 +130,43 @@ PassReset :: [].{
 			}
 		}
 		$clean
+	}
+
+	## The walk over a whole code from its start, every slot `unknown`, its
+	## callees kept: each place's frame and the codes it calls. A code's own
+	## check (`clean_codes`) and rule O2's proof (RemadeDead.roc) read it.
+	whole_walk : PassReset.Code -> Try({ frames : Dict(U64, Frame), calls : List(U64) }, [Refused])
+	whole_walk = |code| {
+		start = { slots: List.repeat(unknown_tag, code.frame_size), stack_tags: [] }
+		pass_walk(
+			code,
+			{
+				first: 0,
+				last: code.ops.len(),
+				start,
+				clean: Set.empty(),
+				own: True,
+			},
+		)
+	}
+
+	## An instruction SlotEffects.roc doesn't name (a `throw`, here) refuses
+	## the walk, and holds every slot of a pointer live where it stands.
+	expect {
+		code = {
+			ops: [
+				MakeArray(0),
+				Throw({ line: 1, column: 1 }),
+				Finish,
+			],
+			places: [Reached([]), Reached([Pointer]), Reached([])],
+			pointer_slots: Set.from_list([0, 1]),
+			global_slots: Set.empty(),
+			presized: [],
+			frame_size: 2,
+		}
+		live = PassReset.live_slots(code)
+		PassReset.whole_walk(code) == Err(Refused) and live.get(1) == Ok(Set.from_list([0, 1]))
 	}
 
 	## The codes that may allocate, by index: one with an allocation site, a
@@ -280,171 +307,6 @@ PassReset :: [].{
 		(live.get(2) ?? Set.empty()).contains(0)
 	}
 
-	## **RULE O2's PROOF** (wasm/roc/Lower.roc's `owned_sites`): of the sites
-	## given, those whose earlier value is dead each time the site runs again,
-	## so the lowering may free that value just before the site makes its
-	## next. The walk is this module's own over the whole code (`pass_walk`
-	## from the code's start, every slot `unknown`, its callees kept), so it
-	## refuses what the pass walk refuses: an instruction it doesn't name, and
-	## a write into an object or an array the code didn't make. A site is
-	## proved when, at its place, no slot live there (`live_slots`) and no
-	## stack place may hold a value the site made (its tag names the site).
-	## That is enough only for a site whose values the escape facts prove stay
-	## in the frame's slots and stack (Kinds.roc's `is_owned`): the walk
-	## follows every move between them (a load, a store, the stack's
-	## shuffles, a jump's kept values, a join's union), and every instruction
-	## it tags `unknown` makes a new value, which can't be such a site's (an
-	## item or a field read can't give a value never stored, and a callee that
-	## returned its argument would keep it, an escape).
-	remade_dead : PassReset.Code, List(U64) -> Set(U64)
-	remade_dead = |code, sites| {
-		if sites.is_empty() {
-			return Set.empty()
-		}
-		start = { slots: List.repeat(unknown_tag, code.frame_size), stack_tags: [] }
-		walked = pass_walk(
-			code,
-			{
-				first: 0,
-				last: code.ops.len(),
-				start,
-				clean: Set.empty(),
-				own: True,
-			},
-		)
-		frames = match walked {
-			Ok(found) => found.frames
-			Err(_) => return Set.empty()
-		}
-		live = PassReset.live_slots(code)
-		Set.from_list(
-			sites.keep_if(
-				|site|
-					match frames.get(site) {
-						Ok(frame) => {
-							live_here = (live.get(site) ?? code.pointer_slots).to_list()
-							slots_clear = live_here.all(
-								|slot|
-									match frame.slots.get(slot) {
-										Ok(tag) => !tag.sites.contains(site)
-										Err(_) => False
-									},
-							)
-							stack_clear = frame.stack_tags.all(|tag| !tag.sites.contains(site))
-							slots_clear and stack_clear
-						}
-						Err(_) => False
-					},
-			),
-		)
-	}
-
-	## Rule O2's proof: a literal whose slot is set again before any read is
-	## proved where it runs again; one whose earlier value a live slot still
-	## holds there (read after the literal, before the slot is set) is not.
-	expect {
-		code_of = |ops, places| {
-			ops,
-			places,
-			pointer_slots: Set.from_list([0]),
-			global_slots: Set.empty(),
-			presized: [],
-			frame_size: 1,
-		}
-		set_first = code_of(
-			[
-				MakeArray(0),
-				SetLocal(0),
-				LoadLocal(0),
-				Pop,
-				Loop(5),
-				Finish,
-			],
-			[
-				Reached([]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([]),
-			],
-		)
-		read_first = code_of(
-			[
-				MakeArray(0),
-				LoadLocal(0),
-				Pop,
-				SetLocal(0),
-				Loop(5),
-				Finish,
-			],
-			[
-				Reached([]),
-				Reached([Pointer]),
-				Reached([Pointer, Pointer]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([]),
-			],
-		)
-		PassReset.remade_dead(set_first, [0]) == Set.from_list([0])
-			and PassReset.remade_dead(read_first, [0]) == Set.empty()
-	}
-
-	## Rule O2 through a `for ... of` (`IterNext` reads its array's slot and
-	## writes the place in the slot after): a literal remade inside the walk
-	## of an array it made before (slot 1 takes `cur`, slot 0) is not proved,
-	## since `IterNext` still reads that array; with slot 1 taking a literal of
-	## its own, the remade one is proved.
-	expect {
-		code_of = |ops| {
-			ops,
-			places: [
-				Reached([]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([Value]),
-				Reached([]),
-				Reached([Pointer]),
-				Reached([]),
-				Reached([]),
-				Reached([]),
-			],
-			pointer_slots: Set.from_list([0, 1]),
-			global_slots: Set.empty(),
-			presized: [],
-			frame_size: 3,
-		}
-		body = [
-			SetLocal(1),
-			IterNext({ slot: 1, exit: 4 }),
-			Pop,
-			MakeArray(0),
-			SetLocal(0),
-			Loop(5),
-			Loop(8),
-			Finish,
-		]
-		walked = code_of(
-			[
-				MakeArray(0),
-				SetLocal(0),
-				LoadLocal(0),
-			].concat(body),
-		)
-		own = code_of(
-			[
-				MakeArray(0),
-				SetLocal(0),
-				MakeArray(0),
-			].concat(body),
-		)
-		PassReset.remade_dead(walked, [6]) == Set.empty()
-			and PassReset.remade_dead(own, [6]) == Set.from_list([6])
-	}
-
 	## Each place's slots that hold a string, an array or an object and are
 	## live there: read on some way from the place before any write. A place
 	## the walk can't follow has every such slot live.
@@ -467,13 +329,16 @@ PassReset :: [].{
 						)
 					Err(Unfollowed) => code.pointer_slots
 				}
-				effect = slot_effect(instruction)
-				kept = match effect.kills {
-					Kills(slot) if !effect.reads.contains(slot) => after.remove(slot)
-					_ => after
+				# An instruction SlotEffects.roc doesn't name holds every slot live.
+				now = match SlotEffects.of(instruction) {
+					Ok(effect) => {
+						killed = effect.writes.keep_if(|slot| !effect.reads.contains(slot))
+						kept = killed.fold(after, |so_far, slot| so_far.remove(slot))
+						read = effect.reads.keep_if(|slot| code.pointer_slots.contains(slot))
+						union_of(kept, Set.from_list(read))
+					}
+					Err(Unnamed) => code.pointer_slots
 				}
-				read = effect.reads.keep_if(|slot| code.pointer_slots.contains(slot))
-				now = union_of(kept, Set.from_list(read))
 				if now != item_at($live, $at) {
 					$live = $live.set($at, now) ?? crash "PassReset.live_slots: a place"
 					$changed = True
@@ -553,21 +418,6 @@ ways_of = |instruction, at| match instruction {
 	EnterTry(_) | LeaveTry | Rethrow | Throw(_) => Err(Unfollowed)
 	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) => Err(Unfollowed)
 	_ => Ok([at + 1])
-}
-
-## The slots an instruction reads and the one it sets.
-slot_effect : Bytecode.Op -> { reads : List(U64), kills : [Kills(U64), KillsNone] }
-slot_effect = |instruction| match instruction {
-	LoadLocal(slot) | PeekBoxed(slot) | CopyBox(slot) => { reads: [slot], kills: KillsNone }
-	LoadBoxed({ slot, .. }) => { reads: [slot], kills: KillsNone }
-	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => { reads: [slot], kills: KillsNone }
-	UpdateBoxed({ slot, .. }) | IterNext({ slot, .. }) => { reads: [slot], kills: KillsNone }
-	StoreLocal(slot) | SetLocal(slot) | SetBoxed(slot) | NewBox(slot) => {
-		reads: [],
-		kills: Kills(slot),
-	}
-	StoreBoxed({ slot, .. }) => { reads: [], kills: Kills(slot) }
-	_ => { reads: [], kills: KillsNone }
 }
 
 ## The stack's views at a place, if the walk reached it.
@@ -832,9 +682,17 @@ step = |code, { at, frame, clean, own }| {
 			Ok(set) => Ok(set)
 			Err(_) => Err(Refused)
 		}
+	# Which slots it writes is SlotEffects.roc's; one it doesn't name is refused.
+	effect = match SlotEffects.of(instruction) {
+		Ok(found) => found
+		Err(Unnamed) => return Err(Refused)
+	}
 	# Rule 2: a string, an array or an object written to a top-level constant.
-	global_allowed = |slot, down|
-		if code.global_slots.contains(slot) and view_below(views, down) == Pointer {
+	global_allowed = |down|
+		if effect.writes.any(|slot| code.global_slots.contains(slot)) and view_below(
+			views,
+			down,
+		) == Pointer {
 			Err(Refused)
 		} else {
 			Ok({})
@@ -893,84 +751,70 @@ step = |code, { at, frame, clean, own }| {
 			},
 	)
 	_ = presize_checked?
+	# The tag each slot it writes takes; a write with no tag named here is
+	# refused.
+	written = match instruction {
+		# A store keeps its value on the stack, its tag as it was.
+		StoreLocal(_) | StoreBoxed(_) | SetLocal(_) | SetBoxed(_) => {
+			global_allowed(0)?
+			Ok(tag_below(frame, 0)?)
+		}
+		# `s += e`: a new string, in the slot and on the stack.
+		AppendLocal(_) =>
+			if effect.writes.any(|slot| code.global_slots.contains(slot)) {
+				Err(Refused)
+			} else {
+				Ok(site_tag(at))
+			}
+		# A fresh box holding the same value: the slot's own tag.
+		CopyBox(slot) => Ok(slot_tag(slot)?)
+		# A fresh unready box, a number stepped, a `for ... of`'s place.
+		NewBox(_) | UpdateLocal(_) | UpdateBoxed(_) | IterNext(_) => Ok(unknown_tag)
+		_ => Err(NoWrite)
+	}
+	var $slots = frame.slots
+	for slot in effect.writes {
+		tag = match written {
+			Ok(found) => found
+			Err(_) => return Err(Refused)
+		}
+		$slots = slot_set($slots, slot, tag)?
+	}
+	slots = $slots
+	# The value a load puts on the stack: the slot's tag.
+	loaded = match effect.loads {
+		Loads(slot) => slot_tag(slot)
+		LoadsNone => Err(Refused)
+	}
 	match instruction {
 		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => plain(
 			0,
 			unknown_tag,
-			frame.slots,
+			slots,
 		)
-		LoadBuiltin(_) | MissingName(_) | MakeClosure(_) => plain(0, unknown_tag, frame.slots)
-		Pop => plain(1, unknown_tag, frame.slots)
+		LoadBuiltin(_) | MissingName(_) | MakeClosure(_) => plain(0, unknown_tag, slots)
+		Pop => plain(1, unknown_tag, slots)
 		Duplicate => moved([0, 0], 1)
 		DuplicatePair => moved([0, 1, 0, 1], 2)
 		Nip => moved([1], 2)
 		Swap => moved([1, 0], 2)
 		Rotate => moved([1, 2, 0], 3)
-		LoadLocal(slot) | PeekBoxed(slot) => plain(0, slot_tag(slot)?, frame.slots)
-		LoadBoxed({ slot, .. }) => plain(0, slot_tag(slot)?, frame.slots)
-		# A store keeps its value on the stack, its tag as it was.
-		StoreLocal(slot) => {
-			global_allowed(slot, 0)?
-			plain(
-				0,
-				unknown_tag,
-				slot_set(frame.slots, slot, tag_below(frame, 0)?)?,
-			)
-		}
-		StoreBoxed({ slot, .. }) => {
-			global_allowed(slot, 0)?
-			plain(
-				0,
-				unknown_tag,
-				slot_set(frame.slots, slot, tag_below(frame, 0)?)?,
-			)
-		}
-		SetLocal(slot) | SetBoxed(slot) => {
-			global_allowed(slot, 0)?
-			plain(
-				1,
-				unknown_tag,
-				slot_set(frame.slots, slot, tag_below(frame, 0)?)?,
-			)
-		}
-		NewBox(slot) => plain(
-			0,
-			unknown_tag,
-			slot_set(frame.slots, slot, unknown_tag)?,
-		)
-		CopyBox(_) => plain(0, unknown_tag, frame.slots)
-		UpdateLocal({ slot, .. }) => plain(
-			0,
-			unknown_tag,
-			slot_set(frame.slots, slot, unknown_tag)?,
-		)
-		UpdateBoxed({ slot, .. }) => plain(
-			0,
-			unknown_tag,
-			slot_set(frame.slots, slot, unknown_tag)?,
-		)
-		# `s += e`: a new string, in the slot and on the stack.
-		AppendLocal({ slot, .. }) => {
-			if code.global_slots.contains(slot) {
-				return Err(Refused)
-			}
-			plain(
-				1,
-				site_tag(at),
-				slot_set(frame.slots, slot, site_tag(at))?,
-			)
-		}
-		Unary(_, _) => plain(1, unknown_tag, frame.slots)
-		Binary(_, _) => plain(2, site_tag(at), frame.slots)
-		TemplatePart(_) => plain(2, site_tag(at), frame.slots)
-		MakeArray(count) => plain(count, site_tag(at), frame.slots)
-		NewObject => plain(0, site_tag(at), frame.slots)
-		GetProperty(_, _) => plain(1, unknown_tag, frame.slots)
-		GetIndex(_) => plain(2, unknown_tag, frame.slots)
+		LoadLocal(_) | PeekBoxed(_) | LoadBoxed(_) => plain(0, loaded?, slots)
+		StoreLocal(_) | StoreBoxed(_) => plain(0, unknown_tag, slots)
+		SetLocal(_) | SetBoxed(_) => plain(1, unknown_tag, slots)
+		NewBox(_) | CopyBox(_) | UpdateLocal(_) | UpdateBoxed(_) => plain(0, unknown_tag, slots)
+		AppendLocal(_) => plain(1, site_tag(at), slots)
+		Unary(_, _) => plain(1, unknown_tag, slots)
+		Binary(_, _) => plain(2, site_tag(at), slots)
+		TemplatePart(_) => plain(2, site_tag(at), slots)
+		MakeArray(count) => plain(count, site_tag(at), slots)
+		NewObject => plain(0, site_tag(at), slots)
+		GetProperty(_, _) => plain(1, unknown_tag, slots)
+		GetIndex(_) => plain(2, unknown_tag, slots)
 		# A literal's field: the object stays.
 		SetField(_) => {
 			write_allowed(frame, { views, down: 1 })?
-			plain(2, tag_below(frame, 1)?, frame.slots)
+			plain(2, tag_below(frame, 1)?, slots)
 		}
 		# A number or a boolean in place into any object; anything else only
 		# into one the pass made.
@@ -978,12 +822,12 @@ step = |code, { at, frame, clean, own }| {
 			if view_below(views, 0) != Value {
 				write_allowed(frame, { views, down: 1 })?
 			}
-			plain(2, tag_below(frame, 0)?, frame.slots)
+			plain(2, tag_below(frame, 0)?, slots)
 		}
-		UpdateProperty(_) => plain(1, unknown_tag, frame.slots)
+		UpdateProperty(_) => plain(1, unknown_tag, slots)
 		SetIndex(_) => {
 			write_allowed(frame, { views, down: 2 })?
-			plain(3, tag_below(frame, 0)?, frame.slots)
+			plain(3, tag_below(frame, 0)?, slots)
 		}
 		# The receiver stays under what the lookup finds, which for an array or
 		# a string is the receiver itself again (Bytecode.roc): its sites, and
@@ -991,47 +835,44 @@ step = |code, { at, frame, clean, own }| {
 		MethodLookup(_, _) => plain(
 			0,
 			tag_union(tag_below(frame, 0)?, unknown_tag),
-			frame.slots,
+			slots,
 		)
-		IterStart(_) => plain(0, unknown_tag, frame.slots)
+		IterStart(_) => plain(0, unknown_tag, slots)
 		Call({ count, .. }) =>
 			match view_below(views, count) {
 				Callee(callee) => {
 					calls = call_allowed({ callee, clean, own })?
-					done = plain(count + 1, unknown_tag, frame.slots)?
+					done = plain(count + 1, unknown_tag, slots)?
 					Ok({ ..done, calls })
 				}
-				Inert => plain(count + 1, unknown_tag, frame.slots)
+				Inert => plain(count + 1, unknown_tag, slots)
 				_ => Err(Refused)
 			}
 		CallMethod({ site, .. }) =>
 			match view_below(views, site.count) {
 				Pusher => {
 					write_allowed(frame, { views, down: site.count + 1 })?
-					plain(site.count + 2, unknown_tag, frame.slots)
+					plain(site.count + 2, unknown_tag, slots)
 				}
 				Callee(callee) => {
 					calls = call_allowed({ callee, clean, own })?
-					done = plain(site.count + 2, unknown_tag, frame.slots)?
+					done = plain(site.count + 2, unknown_tag, slots)?
 					Ok({ ..done, calls })
 				}
-				Inert => plain(site.count + 2, unknown_tag, frame.slots)
+				Inert => plain(site.count + 2, unknown_tag, slots)
 				_ => Err(Refused)
 			}
-		# It reads the array in `slot` and writes the place in the slot after
-		# (Bytecode.roc, and `slot_effect`): the array's sites stay, so rule
-		# O2 sees what it walks; `unknown` is added, as before, so rules 1 and
-		# 3 judge the slot as they did.
+		# **THE ONE TAG ON A SLOT NOT WRITTEN.** `IterNext` only reads the
+		# array in `slot` (SlotEffects.roc), and its sites stay, so rule O2
+		# sees what it walks; `unknown` is added to it, as before this walk
+		# took its writes from SlotEffects.roc, so rules 1 and 3 judge the slot
+		# as they did. Dropping it would prove more loops, a change of its own.
 		IterNext({ slot, .. }) => {
-			walked = slot_set(
-				frame.slots,
-				slot,
-				tag_union(slot_tag(slot)?, unknown_tag),
-			)?
-			jumped(slot_set(walked, slot + 1, unknown_tag)?)
+			walked = tag_union(slot_tag(slot)?, unknown_tag)
+			jumped(slot_set(slots, slot, walked)?)
 		}
-		Jump(_) | Loop(_) | JumpIfFalse(_) => jumped(frame.slots)
-		SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) => jumped(frame.slots)
+		Jump(_) | Loop(_) | JumpIfFalse(_) => jumped(slots)
+		SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) => jumped(slots)
 		Return | Finish => Ok({ ways: [], calls: [] })
 		_ => Err(Refused)
 	}

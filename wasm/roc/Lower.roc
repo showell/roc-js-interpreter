@@ -82,7 +82,9 @@ import Kinds
 import Math
 import Objects
 import PassReset
+import RemadeDead
 import Printing
+import SlotEffects
 import StringLayout
 import Strings
 import Structure
@@ -1359,14 +1361,18 @@ top_candidates = |program, scope| {
 			}
 			_ => {}
 		}
-		match slot_written_by(instruction) {
-			Writes(slot) if slot < code.frame_size => {
+		# An instruction SlotEffects.roc doesn't name: no constants.
+		written = match SlotEffects.of(instruction) {
+			Ok(effect) => effect.writes
+			Err(Unnamed) => return []
+		}
+		for slot in written {
+			if slot < code.frame_size {
 				$writes = item_set(
 					$writes,
 					{ index: slot, replacement: item_at($writes, slot) + 1 },
 				)
 			}
-			_ => {}
 		}
 		match instruction {
 			SetBoxed(slot) if slot < scope => {
@@ -1391,16 +1397,6 @@ top_candidates = |program, scope| {
 				and captured.contains(each.slot)
 				and item_at(writes, each.slot) == 1,
 	)
-}
-
-## The slot an instruction writes, if it writes one.
-slot_written_by : Bytecode.Op -> [Writes(U64), WritesNone]
-slot_written_by = |instruction| match instruction {
-	SetBoxed(slot) | SetLocal(slot) | StoreLocal(slot) => Writes(slot)
-	NewBox(slot) | CopyBox(slot) => Writes(slot)
-	StoreBoxed({ slot, .. }) | UpdateBoxed({ slot, .. }) => Writes(slot)
-	UpdateLocal({ slot, .. }) | AppendLocal({ slot, .. }) => Writes(slot)
-	_ => WritesNone
 }
 
 ## The count of a code's parameters, or none for packed ones.
@@ -1516,7 +1512,11 @@ context_of = |program, { index, shared, signatures, gathering }| {
 ## span is read once for each loop around it.
 bounded_steps : List(Bytecode.Op), Set(U64) -> Set(U64)
 bounded_steps = |ops, integer_slots| {
-	writes = slot_writes(ops)
+	# An instruction SlotEffects.roc doesn't name: no step is bounded.
+	writes = match slot_writes(ops) {
+		Ok(found) => found
+		Err(Unnamed) => return Set.empty()
+	}
 	var $found = Set.empty()
 	var $at = 0
 	count = ops.len()
@@ -1645,7 +1645,11 @@ Presized : {
 ## the shape). Any other loop keeps the array's growth as it is.
 presized_loops : List(Bytecode.Op), Set(U64) -> Dict(U64, Presized)
 presized_loops = |ops, integer_slots| {
-	writes = slot_writes(ops)
+	# An instruction SlotEffects.roc doesn't name: no loop is presized.
+	writes = match slot_writes(ops) {
+		Ok(found) => found
+		Err(Unnamed) => return Dict.empty()
+	}
 	var $found = Dict.empty()
 	var $at = 0
 	count = ops.len()
@@ -1836,7 +1840,11 @@ presize_added = |context, { at, low }| {
 ## the `*` would make, and the trap fires where and when it fired before.
 invariant_products : List(Bytecode.Op), Set(U64) -> List(Invariant)
 invariant_products = |ops, integer_slots| {
-	writes = slot_writes(ops)
+	# An instruction SlotEffects.roc doesn't name: no product is hoisted.
+	writes = match slot_writes(ops) {
+		Ok(found) => found
+		Err(Unnamed) => return []
+	}
 	count = ops.len()
 	var $ends = Dict.empty()
 	var $landings = Set.empty()
@@ -1944,30 +1952,22 @@ operand_instructions = |operand| match operand {
 ## Each slot's writes, the places of the instructions that write it, in
 ## order: one pass, so each loop's test of its counter is a search, and the
 ## loops' spans are never read again for each loop around them.
-slot_writes : List(Bytecode.Op) -> Dict(U64, List(U64))
+slot_writes : List(Bytecode.Op) -> Try(Dict(U64, List(U64)), [Unnamed])
 slot_writes = |ops| {
 	var $writes = Dict.empty()
 	var $at = 0
 	count = ops.len()
 	while $at < count {
-		written = match ops.get($at) {
-			Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) => Ok(slot)
-			Ok(NewBox(slot)) | Ok(CopyBox(slot)) => Ok(slot)
-			Ok(UpdateLocal({ slot, .. })) | Ok(AppendLocal({ slot, .. })) => Ok(slot)
-			_ => Err(NoWrite)
-		}
-		match written {
-			Ok(slot) => {
-				# Taken out before it grows (QUADRATIC.md's class B).
-				earlier = $writes.get(slot) ?? []
-				$writes = $writes.insert(slot, [])
-				$writes = $writes.insert(slot, earlier.append($at))
-			}
-			Err(NoWrite) => {}
+		effect = SlotEffects.of(item_at(ops, $at))?
+		for slot in effect.writes {
+			# Taken out before it grows (QUADRATIC.md's class B).
+			earlier = $writes.get(slot) ?? []
+			$writes = $writes.insert(slot, [])
+			$writes = $writes.insert(slot, earlier.append($at))
 		}
 		$at = $at + 1
 	}
-	$writes
+	Ok($writes)
 }
 
 ## Whether a slot's writes, in order, hold one at a place from `from` up to
@@ -2739,7 +2739,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 ## - no loop whose passes hand the heap back (PassReset.roc's proved heads,
 ##   `heads`) holds the site: the reset owns those blocks, and the next pass
 ##   makes its own over them;
-## - PassReset.roc's `remade_dead` proves the earlier value dead there: no
+## - RemadeDead.roc's `remade_dead` proves the earlier value dead there: no
 ##   slot live at the site, and no stack place, may hold a value the site
 ##   made, by that module's walk of the whole code.
 ## Anything else in a loop is left, as before.
@@ -2779,7 +2779,7 @@ owned_sites = |context, { shared, heads, reset }| {
 		|site| loops.any(|each| inside(site, each)) and !reset_loops.any(|each| inside(site, each)),
 	)
 	remade = match reset {
-		Ok(code) => PassReset.remade_dead(code, looped)
+		Ok(code) => RemadeDead.remade_dead(code, looped)
 		Err(_) => Set.empty()
 	}
 	{ sites: once.concat(looped.keep_if(|site| remade.contains(site))), remade }
@@ -3768,11 +3768,13 @@ loop_hoisting = |context, { states, back }| {
 	var $inner = False
 	for at in head..<back {
 		instruction = item_at(ops, at)
-		match slot_written_by(instruction) {
-			Writes(slot) if at != back - 2 => {
-				$written = $written.append(slot)
+		# An instruction SlotEffects.roc doesn't name: nothing hoisted.
+		match SlotEffects.of(instruction) {
+			Ok(effect) if at != back - 2 => {
+				$written = $written.concat(effect.writes)
 			}
-			_ => {}
+			Ok(_) => {}
+			Err(Unnamed) => return Err(NotHoisted)
 		}
 		match instruction {
 			Loop(_) => {
