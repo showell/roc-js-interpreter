@@ -62,6 +62,7 @@
 ## No routine keeps a string, a cache or an interned value: there is no
 ## runtime cache for the reset to refuse around.
 import js.Bytecode
+import js.Exits
 import SlotEffects
 
 PassReset :: [].{
@@ -400,26 +401,21 @@ union_of = |one, other| other.to_list().fold(one, |so_far, slot| so_far.insert(s
 item_at : List(item), U64 -> item
 item_at = |items, index| items.get(index) ?? crash "PassReset.item_at: an index inside its list"
 
-## The places control may go to after an instruction, or `Unfollowed` for
-## one the walk doesn't follow (a `try`, a `throw`).
+## The places control may go to after an instruction, the next place
+## first, or `Unfollowed` for one the walk doesn't follow: a `try`, a throw,
+## a `Loop` before the code's start, and the jumps of `??`, `?.` and a
+## default, which the lowering refuses wherever they run.
 ways_of : Bytecode.Op, U64 -> Try(List(U64), [Unfollowed])
 ways_of = |instruction, at| match instruction {
-	Jump(count) => Ok([at + 1 + count])
-	Loop(count) =>
-		if count <= at + 1 {
-			Ok([at + 1 - count])
-		} else {
-			Err(Unfollowed)
+	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => Err(Unfollowed)
+	_ =>
+		match Exits.of(instruction, at) {
+			Falls | Faults => Ok([at + 1])
+			Jumps(target) | Loops(At(target)) => Ok([target])
+			Branches(target) | Steps(target) => Ok([at + 1, target])
+			Returns => Ok([])
+			Loops(BeforeStart) | Guards(_) | Throws => Err(Unfollowed)
 		}
-	JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) => Ok([
-		at + 1,
-		at + 1 + count,
-	])
-	IterNext({ exit, .. }) => Ok([at + 1, at + 1 + exit])
-	Return | Finish => Ok([])
-	EnterTry(_) | LeaveTry | Rethrow | Throw(_) => Err(Unfollowed)
-	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) => Err(Unfollowed)
-	_ => Ok([at + 1])
 }
 
 ## The stack's views at a place, if the walk reached it.
@@ -915,4 +911,26 @@ expect {
 		],
 	}
 	met == Ok(wanted) and deeper == Err(Refused)
+}
+
+## The ways the reset's walk follows from each kind of instruction at place
+## 10, the next place first; the jumps of `??`, `?.` and a default, a `try`
+## and a throw unfollowed, a fault falling on as laid out.
+expect {
+	[
+		(Pop, Ok([11])),
+		(Jump(2), Ok([13])),
+		(Loop(4), Ok([7])),
+		(Loop(12), Err(Unfollowed)),
+		(SkipIfFalsy(2), Ok([11, 13])),
+		(IterNext({ slot: 1, exit: 3 }), Ok([11, 14])),
+		(SkipIfDefined(2), Err(Unfollowed)),
+		(SkipIfNotUndefined(2), Err(Unfollowed)),
+		(ShortIfNullish(2), Err(Unfollowed)),
+		(LeaveTry, Err(Unfollowed)),
+		(EnterTry({ handler: 2, kind: Catching }), Err(Unfollowed)),
+		(Throw({ line: 1, column: 1 }), Err(Unfollowed)),
+		(ThrowConstant({ line: 1, column: 1 }), Ok([11])),
+		(Return, Ok([])),
+	].all(|(instruction, ways)| ways_of(instruction, 10) == ways)
 }
