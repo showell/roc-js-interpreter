@@ -3028,7 +3028,8 @@ KavaReader :: [].{
 	## ordinary code of the top level (KavaOwnership.found_in), and strip,
 	## checked and counted modes erase it whole. An expression that starts
 	## with `(`, `[` or `-` follows a `;`, so the statement before can't run
-	## on into it once `expect` is blanked out.
+	## on into it once `expect` is blanked out, and the expect ends with its
+	## own `;` (`joined_line`).
 	expect_statement : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	expect_statement = |reader| {
 		next = KavaState.next_token(reader).kind
@@ -3043,8 +3044,51 @@ KavaReader :: [].{
 			return Err(KavaState.fault_here(reader, "${why}: end the statement before it with `;`"))
 		}
 		read = KavaReader.expression(KavaState.advance(reader), AtStatementEnd)?
-		ended = KavaReader.statement_end(read)?
+		# Every expect ends with its own `;`, so none ends where JavaScript
+		# would insert one, and none runs on into the line after it.
+		missing = "an `expect` ends with `;`"
+		match KavaReader.joined_line(read, reader.at + 1) {
+			Ok(at) => {
+				first = KavaState.spelling(read, at)
+				why = "${missing}: the line starting with ${first} reads as part of the `expect` above it"
+				return Err(KavaState.fault_here({ ..read, at }, why))
+			}
+			Err(NotFound) => {}
+		}
+		if !KavaState.is_punct(read, ";") {
+			found = KavaState.spelling(read, read.at)
+			return Err(KavaState.fault_here(read, "${missing}, not ${found}"))
+		}
+		ended = KavaState.advance(read)
 		Ok({ ..ended, expects: ended.expects.append({ keyword: reader.at, past: ended.at }) })
+	}
+
+	## The first token from `first` to the reader's place that starts a line
+	## outside every bracket with `(`, `[`, `+`, `-` or a template: JavaScript
+	## joins such a line to the one before, so an `expect` whose `;` is
+	## missing swallows it.
+	joined_line : KavaState.State, U64 -> Try(U64, [NotFound])
+	joined_line = |reader, first| {
+		var $depth = 0
+		var $at = first
+		while $at < reader.at {
+			token = KavaState.token_at(reader, $at)
+			is_joining = match token.kind {
+				Punct("(") | Punct("[") | Punct("+") | Punct("-") => True
+				TemplateWhole(_) | TemplateHead(_) => True
+				_ => False
+			}
+			if $at > first and $depth == 0 and token.before == NewLine and is_joining {
+				return Ok($at)
+			}
+			$depth = match token.kind {
+				Punct("(") | Punct("[") | Punct("{") => $depth + 1
+				Punct(")") | Punct("]") | Punct("}") => $depth - 1
+				_ => $depth
+			}
+			$at = $at + 1
+		}
+		Err(NotFound)
 	}
 
 	## Every `expect` read as a top-level `expect e;`: any other is a name,

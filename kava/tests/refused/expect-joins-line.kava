@@ -1,0 +1,4 @@
+// refused: an `expect` ends with `;`: the line starting with `[` reads as part of the `expect` above it (line 4, column 1)
+const a = [1, 2];
+expect a.length === 2
+[0].forEach((v) => console.log(v));
