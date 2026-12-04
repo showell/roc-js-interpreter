@@ -791,7 +791,9 @@ KavaTyping :: [].{
 				Ok({ binding: Typed(shape), .. }) => Ok(shape)
 				Ok({ binding: Local(Declared(shape)), .. }) => Ok(shape)
 				# An inferred array is no proved type: untyped code may change it.
-				Ok({ binding: Local(Plain(shape)), .. }) if !KavaTyping.is_changeable(shape) => Ok(shape)
+				Ok({ binding: Local(Plain(shape)), .. }) if !KavaTyping.is_changeable(shape) => {
+					Ok(shape)
+				}
 				_ => Err(Unproved)
 			}
 			match proved {
@@ -1798,7 +1800,7 @@ KavaTyping :: [].{
 	## changed in place, since its names are untyped; otherwise its names are
 	## unknown, holding numbers, strings, booleans and bigints alone, but for
 	## a top-level rest of an array (`[first, ...rest]`), a fresh copy of the
-	## items left over, so of the array's own type (`rest_copied`). A single
+	## items left over, so of the array's own type. A single
 	## item taken apart stays unknown: past the array's end it is
 	## `undefined`.
 	take_apart : KavaTyping.Sweep,
@@ -1820,39 +1822,29 @@ KavaTyping :: [].{
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
 			match (shape, pattern) {
-				(
-					Items(_),
-					ArrayPattern(items, RestOf(Leaf(ToName(name, slot, name_at)))),
-				) => KavaTyping.rest_copied(
-					KavaTyping.pattern_unknown(
+				(Items(_), ArrayPattern(items, RestOf(Leaf(ToName(name, slot, name_at))))) => {
+					parts = KavaTyping.pattern_unknown(
 						walk,
 						{ pattern: ArrayPattern(items, NoRest), why: TakenApart },
-					),
-					{ name, slot, at: name_at, shape },
-				)
+					)
+					# The rest, a fresh copy of the items left over: a local of the
+					# array's type, held as any local given a typed array is.
+					match KavaTyping.variable_of(parts, slot) {
+						Ok(variable) => {
+							known = Declared(shape)
+							declared = KavaTyping.with_declared(parts, { at: name_at, variable })
+							kept = KavaTyping.kept_in_local(
+								declared,
+								{ variable, name, known, at: name_at },
+							)
+							KavaTyping.bound(kept, { variable, name, binding: Local(known) })
+						}
+						Err(Unplaced) => parts
+					}
+				}
 				_ => KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
 			}
 		}
-	}
-
-	## A top-level rest's name, given a fresh copy of a typed array's items
-	## left over: a local of the array's type, held as any local given a
-	## typed array is (`kept_in_local`).
-	rest_copied : KavaTyping.Sweep,
-	{
-		name : Str,
-		slot : Ast.Slot,
-		at : Ast.Where,
-		shape : KavaTypes.Shape,
-	} -> KavaTyping.Sweep
-	rest_copied = |walk, { name, slot, at, shape }| match KavaTyping.variable_of(walk, slot) {
-		Ok(variable) => {
-			known = Declared(shape)
-			declared = KavaTyping.with_declared(walk, { at, variable })
-			kept = KavaTyping.kept_in_local(declared, { variable, name, known, at })
-			KavaTyping.bound(kept, { variable, name, binding: Local(known) })
-		}
-		Err(Unplaced) => walk
 	}
 
 	## Each name a pattern binds, untyped and unknown.
@@ -4590,7 +4582,9 @@ KavaTyping :: [].{
 			Err(Plain) =>
 				match KavaTyping.free_type(walk, iterable) {
 					(after, Declared(Members(item_type))) => (after, Declared(Items(item_type)))
-					(after, Plain(Items(item_type))) if is_written_here => (after, Declared(Items(item_type)))
+					(after, Plain(Items(item_type))) if is_written_here => {
+						(after, Declared(Items(item_type)))
+					}
 					(after, Declared(Text)) => (after, Declared(Items(Text)))
 					(after, Plain(Text)) => (after, Declared(Items(Text)))
 					found => found
