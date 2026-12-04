@@ -39,6 +39,17 @@
 -- ratio is the passes' own. Each program must be ACCEPTED (exit 0), so the
 -- whole pipeline runs; a refusal fails the kernel, naming its size and why.
 --
+-- **UNDER VALGRIND KAVA HAS 8 MiB OF HEAP.** kava runs on Roc's default
+-- platform, whose Linux host allocates by brk alone (no mmap) and crashes
+-- `out of memory` when brk can't grow, and valgrind gives a program a brk
+-- segment of at most 8 MiB (its data limit clamped to 1 to 8 MiB, which no
+-- option raises; `valgrind -d -d -d` shows it reserved). So a kernel's
+-- largest program must stay under 8 MiB of heap, or kava crashes here though
+-- it runs natively. The heap is measured outside valgrind by its brk calls
+-- (`strace -e trace=brk`, the last top less the first): methods.kava at
+-- n = 160 takes 7.8 MB (2026-12-04), 8.5 MB while the bindings were held
+-- through the type rules (KavaProgram.read).
+--
 -- **THE CHECK.** Each doubling's ratio, (count at 2m - startup) over (count
 -- at m - startup), must stay at or under the kernel's bound. A linear pass
 -- gives 2 and a little less (a fixed cost per program); a quadratic one
