@@ -137,8 +137,13 @@ KavaOwnership :: [].{
 		OwnedConst,
 		InOut,
 		LentParameter,
-		Part(Str),
+		Part(KavaOwnership.Container),
 	]
+
+	## The container a `Part` is an item of: its name, for a message, and
+	## its variable, which says which container it is (a nested function's
+	## own container may share a lent parameter's name).
+	Container : { name : Str, variable : KavaOwnership.Variable }
 
 	Status : [Live, Spent(U64), MaybeSpent(U64)]
 
@@ -232,7 +237,7 @@ KavaOwnership :: [].{
 		Items(
 			{
 				numbers : List(U64),
-				container : Str,
+				container : KavaOwnership.Container,
 				shape : KavaOwnership.Typing,
 			},
 		),
@@ -635,11 +640,20 @@ KavaOwnership :: [].{
 					(LentParameter, Kept) => refused("${named} is lent, and this use would keep it")
 					(LentParameter, _) => Ok(flow)
 					(Part(container), _) if is_outer => {
-						refused("${named} is an item lent by `${container}`, and ${no_loan}")
+						refused("${named} is an item lent by `${container.name}`, and ${no_loan}")
 					}
-					(Part(container), Kept) => refused(KavaOwnership.item_kept(name, container))
-					(Part(container), Moved) => refused(KavaOwnership.item_kept(name, container))
-					(Part(container), Handed) => refused(KavaOwnership.item_kept(name, container))
+					(
+						Part(container),
+						Kept,
+					) => refused(KavaOwnership.item_kept(name, container.name))
+					(
+						Part(container),
+						Moved,
+					) => refused(KavaOwnership.item_kept(name, container.name))
+					(
+						Part(container),
+						Handed,
+					) => refused(KavaOwnership.item_kept(name, container.name))
 					(Part(_), _) => Ok(flow)
 					(_, Kept) => refused(shares)
 					(_, Moved) if is_outer => refused(closure_hands)
@@ -1041,8 +1055,22 @@ KavaOwnership :: [].{
 		var $head = entry.path
 		var $gathered = entry.gathered
 		var $rounds = 0
+		# Each pass walks the same body, so it meets the same moves and takes:
+		# a pass after the first starts from the lists as they were at entry,
+		# or each would be gathered once a pass and its edits overlap. (An
+		# append is kept once by `with_append`.)
+		moves_before = entry.gathered.moves.len()
+		takes_before = entry.gathered.takes.len()
+		take_calls_before = entry.gathered.take_calls.len()
 		while $rounds < 16 {
-			walked = pass({ ..entry, path: $head, gathered: $gathered })?
+			from = $gathered
+			restarted = {
+				..from,
+				moves: from.moves.take_first(moves_before),
+				takes: from.takes.take_first(takes_before),
+				take_calls: from.take_calls.take_first(take_calls_before),
+			}
+			walked = pass({ ..entry, path: $head, gathered: restarted })?
 			$gathered = walked.out.gathered
 			continues = KavaOwnership.continue_paths(labels, walked.out.jumps)
 			next = KavaOwnership.join_all(entry.path, List.concat(walked.back_paths, continues))
@@ -1191,7 +1219,7 @@ KavaOwnership :: [].{
 		items = match KavaOwnership.held_of(code.iterable, flow) {
 			Ok(held) if !KavaOwnership.are_items_values(held.shape) => Items({
 				numbers: [],
-				container: held.root.name,
+				container: { name: held.root.name, variable: held.root.variable },
 				shape: KavaOwnership.reached_shape(held.shape, Item),
 			})
 			_ => NoItems
@@ -1428,7 +1456,7 @@ KavaOwnership :: [].{
 	## type it takes apart of `shape`, but those that are values.
 	items_declared : {
 		code : Ast.Pattern,
-		container : Str,
+		container : KavaOwnership.Container,
 		shape : KavaOwnership.Typing,
 	},
 	KavaOwnership.Flow -> KavaOwnership.Flow
@@ -2564,7 +2592,7 @@ KavaOwnership :: [].{
 						Member(_, named, _) => named
 						_ => "the method"
 					}
-					container = items.container
+					container = items.container.name
 					in_place = "its use of each item can be held"
 					callback = "`${container}.${method}`'s callback"
 					written = "${callback} must be written in place, so ${in_place}"
@@ -2671,15 +2699,17 @@ KavaOwnership :: [].{
 				Err(KavaOwnership.fault_at(place, "${lent}: ${fix(name)}"))
 			}
 			Part(container) => {
-				# A loop's or a callback's item over a lent parameter's items (the
-				# callback's own function is not the parameter's, so it is found by
-				# its name alone).
+				# A loop's or a callback's item over a lent parameter's items, the
+				# container found by its variable: a nested function's own
+				# container may share a lent parameter's name.
+				is_container = |tracked| tracked.variable == container.variable
 				is_lent_container = flow.path.any(
-					|tracked| tracked.name == container and tracked.mode == LentParameter,
+					|tracked| is_container(tracked) and tracked.mode == LentParameter,
 				)
 				if is_lent_container {
-					item = "`${name}` is an item lent by `${container}`, which is lent"
-					lend = "lend `${container}` for change instead (`inout ${container}`)"
+					held_by = container.name
+					item = "`${name}` is an item lent by `${held_by}`, which is lent"
+					lend = "lend `${held_by}` for change instead (`inout ${held_by}`)"
 					why = "${item}, and ${change} would change it: ${lend}"
 					Err(KavaOwnership.fault_at(place, why))
 				} else {
@@ -2731,7 +2761,7 @@ KavaOwnership :: [].{
 		Visits(
 			{
 				numbers : List(U64),
-				container : Str,
+				container : KavaOwnership.Container,
 				shape : KavaOwnership.Typing,
 			},
 		),
@@ -2745,7 +2775,7 @@ KavaOwnership :: [].{
 			) {
 				(Ok(held), Ok(numbers)) if !KavaOwnership.are_items_values(held.shape) => Visits({
 					numbers: numbers,
-					container: held.root.name,
+					container: { name: held.root.name, variable: held.root.variable },
 					shape: KavaOwnership.reached_shape(held.shape, Item),
 				})
 				_ => NoVisit

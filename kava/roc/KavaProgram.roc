@@ -10,6 +10,7 @@
 ## lowering: one parser, one tree.
 import js.Ast
 import js.Lexer
+import KavaBindings
 import KavaContracts
 import KavaCostCheck
 import KavaFacts
@@ -65,9 +66,14 @@ KavaProgram :: [].{
 			},
 		})?
 		KavaRules.ghosts_kept_apart(reader)?
-		KavaRules.handovers_held(reader)?
-		KavaRules.early_calls_held(reader)?
 		judged = KavaOwnership.found_in(reader)?
+		# The rules that resolve a name find its variable here, read once from
+		# the tree the ownership pass made.
+		bindings = KavaBindings.of(judged.tree)
+		KavaRules.handovers_held(reader, bindings)?
+		program_scope = KavaBindings.program_scope(judged.tree)
+		KavaRules.block_functions_held(bindings, program_scope)?
+		KavaRules.early_calls_held(reader, { bindings, program_scope })?
 		if claims == Checked {
 			KavaCostCheck.claims_held(reader, judged.tree)?
 		}
@@ -76,7 +82,8 @@ KavaProgram :: [].{
 		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
 			proved = KavaTyping.found_in(reader, judged.tree)?
-			KavaContracts.proved_in(reader, judged.tree)?
+			# Contracts find each call's callee by its binding.
+			KavaContracts.proved_in({ reader, tree: judged.tree, bindings })?
 			proved
 		} else {
 			KavaTyping.nothing_proved

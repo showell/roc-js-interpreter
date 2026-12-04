@@ -23,6 +23,7 @@
 ## write (`let t = s` of an owned `s`).
 import js.Lexer
 import Edits
+import KavaBindings
 import KavaChecks
 import KavaState
 
@@ -129,21 +130,54 @@ KavaRules :: [].{
 		Ok({})
 	}
 
-	## Each `own x` of a `const` refused. The `x` is the nearest name bound
-	## before it, not any `const` of its name in the program: another
-	## function's `const edges` is no reason to refuse `own edges` here (the
-	## raster port, now kava/lib/raster.kava, met that).
-	handovers_held : KavaState.State -> Try({}, Lexer.Fault)
-	handovers_held = |reader| {
-		var $binding = Dict.empty()
-		for met in reader.uses {
-			if met.role == Bound {
-				$binding = $binding.insert(met.name, met.index)
+	## The variable a use of a name stands for, by the tree's bindings.
+	variable_at : KavaBindings.Bindings,
+	{
+		line : U64,
+		column : U64,
+		name : Str,
+	} -> Try(KavaBindings.Variable, [Unbound])
+	variable_at = |bindings, { line, column, name }| match KavaBindings.place_at(
+		bindings,
+		{ at: { line, column }, name },
+	) {
+		Bound(variable) => Ok(variable)
+		Free(_) => Err(Unbound)
+	}
+
+	## Each `own x` of a `const` refused. The `x` is the variable the name
+	## binds there (KavaBindings), not any `const` of its name in the
+	## program: another function's `const edges` is no reason to refuse `own
+	## edges` here (the raster port, now kava/lib/raster.kava, met that).
+	handovers_held : KavaState.State, KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	handovers_held = |reader, bindings| {
+		# The variables the program's `const`s bind.
+		var $constants = Set.empty()
+		for index in reader.constants {
+			here = KavaState.token_at(reader, index)
+			declared = {
+				line: here.line,
+				column: here.column,
+				name: KavaState.one_line(reader, { first: index, past: index + 1 }),
 			}
+			match KavaRules.variable_at(bindings, declared) {
+				Ok(variable) => {
+					$constants = $constants.insert(variable)
+				}
+				Err(Unbound) => {}
+			}
+		}
+		constants = $constants
+		for met in reader.uses {
 			if met.role == Handed {
-				is_constant = match $binding.get(met.name) {
-					Ok(index) => reader.constants.contains(index)
-					Err(KeyNotFound) => False
+				used = {
+					line: met.line,
+					column: met.column,
+					name: met.name,
+				}
+				is_constant = match KavaRules.variable_at(bindings, used) {
+					Ok(variable) => constants.contains(variable)
+					Err(Unbound) => False
 				}
 				if is_constant {
 					named = "`${met.name}`"
@@ -158,15 +192,72 @@ KavaRules :: [].{
 		Ok({})
 	}
 
+	## A function declared inside a block refused: JavaScript outside strict
+	## mode lets its name reach past the block (Annex B), so a later call by
+	## that name may run it, while every pass binds the name to the block. A
+	## declaration is in a block when the scope its name binds in is neither
+	## the program's nor a function's own (a function's body shares its
+	## scope, KavaBindings.function).
+	block_functions_held : KavaBindings.Bindings, U64 -> Try({}, Lexer.Fault)
+	block_functions_held = |bindings, program_scope| {
+		serials = bindings.functions.map(|function| function.serial)
+		own_scopes = Set.from_list(serials).insert(program_scope)
+		# Each declaration's scope and name, so a function expression of the
+		# same name is no declaration.
+		declared_names = Set.from_list(
+			bindings.declarations.to_list().map(
+				|
+					(variable, name),
+				| "${variable.scope.to_str()} ${name}",
+			),
+		)
+		for function in bindings.functions {
+			match bindings.parents.get(function.serial) {
+				Ok(around) if !own_scopes.contains(around) => {
+					if declared_names.contains("${around.to_str()} ${function.name}") {
+						declared = "`${function.name}` is a function declared inside a block"
+						placed = "at the top of a function or the program"
+						fix = "declare it ${placed}, or bind it with `const`"
+						return Err({
+							why: "${declared}: ${fix}",
+							line: function.at.line,
+							column: function.at.column,
+						})
+					}
+				}
+				_ => {}
+			}
+		}
+		Ok({})
+	}
+
 	## A top-level read of a function (its call, or its name handed on)
 	## refused when it comes before a top-level `const` that the function
 	## reads, directly or through the functions it calls: JavaScript throws
-	## there (general policy). Names are matched by spelling, a function's
-	## own bindings (its parameters and locals) taken out of what it reads,
-	## and the calls followed through `functions`, the declared functions'
-	## bodies the reader recorded.
-	early_calls_held : KavaState.State -> Try({}, Lexer.Fault)
-	early_calls_held = |reader| {
+	## there (general policy). A read counts only when the tree's bindings
+	## place it at a variable of the program's own scope (`program_scope`,
+	## KavaBindings' number for the program's block), where one
+	## name is one variable, so a function's parameters, its locals and a
+	## block's names never hide a read or stand for one. The calls are
+	## followed through `functions`, the declared functions' bodies the
+	## reader recorded.
+	early_calls_held : KavaState.State,
+	{
+		bindings : KavaBindings.Bindings,
+		program_scope : U64,
+	} -> Try({}, Lexer.Fault)
+	early_calls_held = |reader, { bindings, program_scope }| {
+		is_top_level = |met| match KavaRules.variable_at(
+			bindings,
+			{
+				line: met.line,
+				column: met.column,
+				name: met.name,
+			},
+		) {
+			Ok(variable) => variable.scope == program_scope
+			Err(Unbound) => False
+		}
 		outer_stretches_list = KavaRules.outer_stretches(reader.bodies)
 		var $top_names = Dict.empty()
 		for declared in reader.functions {
@@ -180,25 +271,19 @@ KavaRules :: [].{
 		top_names = $top_names
 		function_names = Set.from_list(top_names.values())
 		constant_tokens = Set.from_list(reader.constants)
-		# One pass over the uses: each top-level function's reads and own
-		# bindings (its parameters, bound between its name and its body,
-		# among them), the top-level `const`s, and the top-level reads of a
-		# function's name.
+		# One pass over the uses: each top-level function's reads of the
+		# program's own variables, the program's own `const`s, and the
+		# top-level reads of a function's name.
 		var $reads = Dict.empty()
-		var $bound = Dict.empty()
 		var $constants = Dict.empty()
 		var $called = []
-		var $naming = ""
 		for met in reader.uses {
 			match KavaRules.holder_of(outer_stretches_list, met.index) {
 				Ok(stretch) => {
-					# A body reached: the parameters before it are done.
-					$naming = ""
 					match top_names.get(stretch.first) {
 						Ok(name) => {
-							if met.role == Bound {
-								$bound = KavaRules.inserted_at($bound, { name, binding: met.name })
-							} else if met.role == Read or met.role == Shorthand {
+							is_read = met.role == Read or met.role == Shorthand
+							if is_read and is_top_level(met) {
 								# The list is taken out of the Dict before it grows, so it
 								# has one owner and grows in place: grown while the Dict
 								# still held it, it was copied at every read, quadratic in
@@ -212,47 +297,34 @@ KavaRules :: [].{
 					}
 				}
 				Err(Outside) => {
-					# A function's own name: the next body is that function's.
 					# A parameter may share a function's name (`draw` in
-					# `emit_draw(cam, draw, ...)` beside a function `draw`), and is
-					# its own function's binding, not the start of another's.
-					after_it = KavaRules.starting_by(outer_stretches_list, met.index)
-					next_body = outer_stretches_list.get(after_it)
-					is_head = match next_body {
-						Ok(body) => top_names.get(body.first) == Ok(met.name)
-						Err(OutOfBounds) => False
-					}
-					if met.role == Bound and is_head {
-						$naming = met.name
-					} else if met.role == Bound and $naming != "" {
-						$bound = KavaRules.inserted_at($bound, { name: $naming, binding: met.name })
-					}
-					if met.role == Bound and constant_tokens.contains(met.index) {
+					# `emit_draw(cam, draw, ...)` beside a function `draw`): its
+					# binding is its function's, so it is no top-level `const` or
+					# call.
+					is_constant = met.role == Bound and constant_tokens.contains(met.index)
+					if is_constant and is_top_level(met) {
 						$constants = $constants.insert(met.name, met)
-						$naming = ""
 					}
-					if met.role == Read and function_names.contains(met.name) {
+					is_call = met.role == Read and function_names.contains(met.name)
+					if is_call and is_top_level(met) {
 						$called = $called.append(met)
 					}
 				}
 			}
 		}
 		constants = $constants
-		# Each function's graph: the `const`s it reads and the functions it
-		# calls, its own bindings taken out.
+		# Each function's graph: the program's own `const`s it reads and the
+		# functions it calls (its reads were each placed in the program's scope above).
 		var $graph = Dict.empty()
 		for name in function_names.to_list() {
-			own = $bound.get(name) ?? Set.empty()
 			var $reached = Set.empty()
 			var $callees = Set.empty()
 			for read in $reads.get(name) ?? [] {
-				if !own.contains(read) {
-					if constants.contains(read) {
-						$reached = $reached.insert(read)
-					}
-					if function_names.contains(read) and read != name {
-						$callees = $callees.insert(read)
-					}
+				if constants.contains(read) {
+					$reached = $reached.insert(read)
+				}
+				if function_names.contains(read) and read != name {
+					$callees = $callees.insert(read)
 				}
 			}
 			$graph = $graph.insert(name, { reached: $reached, callees: $callees })
@@ -298,17 +370,6 @@ KavaRules :: [].{
 			}
 		}
 		Ok({})
-	}
-
-	## `bound` with `binding` in the Set at `name`. The Set is taken out of
-	## the Dict before it grows, so it has one owner and grows in place: grown
-	## while the Dict still held it, it was copied at every binding, quadratic
-	## in a function's bindings (QUADRATIC.md, entry 11).
-	inserted_at : Dict(Str, Set(Str)), { name : Str, binding : Str } -> Dict(Str, Set(Str))
-	inserted_at = |bound, { name, binding }| {
-		held = bound.get(name) ?? Set.empty()
-		let_go = bound.insert(name, Set.empty())
-		let_go.insert(name, held.insert(binding))
 	}
 
 	## The `const`s a function reads, directly or through the functions it

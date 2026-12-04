@@ -1528,4 +1528,13 @@ KavaBindings :: [].{
 		}
 		Err(NotSelf)
 	}
+
+	## The scope a program's own names live in, as `of` numbers it: the
+	## program's block is the first scope `enter_scope` enters (1) when it is
+	## scoped, and the walk's start (0) when it isn't.
+	program_scope : Ast.Program -> U64
+	program_scope = |tree| match tree.scoping {
+		Scoped(_) => 1
+		Unscoped => 0
+	}
 }

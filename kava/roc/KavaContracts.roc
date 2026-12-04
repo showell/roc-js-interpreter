@@ -36,6 +36,7 @@
 import js.Ast
 import js.Lexer
 import js.Parser
+import KavaBindings
 import KavaState
 import KavaTypes
 import KavaTyping
@@ -109,13 +110,23 @@ KavaContracts :: [].{
 	}
 
 	Context : {
-		contracts : Dict(Str, KavaContracts.ProvedContract),
+		## Each contract by the variable its function's declaration binds, so
+		## a call finds its callee's by binding: a nested or shadowing
+		## function of the same name has another variable.
+		contracts : Dict(KavaBindings.Variable, KavaContracts.ProvedContract),
 		by_site : Dict(Str, KavaContracts.ProvedContract),
 		signatures : Dict(
 			Str,
 			List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
 		),
-		results : Dict(Str, KavaContracts.Bounds),
+
+		## Each declared function's integer result range, by its variable.
+		results : Dict(KavaBindings.Variable, KavaContracts.Bounds),
+		bindings : KavaBindings.Bindings,
+
+		## The names of the functions that carry a contract: a call by one
+		## that no binding places is refused, never resolved by its name.
+		contracted_names : Set(Str),
 		volatile : Set(Str),
 		current : Str,
 		ensured : List(KavaContracts.ParsedClause),
@@ -171,8 +182,12 @@ KavaContracts :: [].{
 	# ---- the entry -------------------------------------------------------------
 
 	## Each contract of the program proved, or the first refusal.
-	proved_in : KavaState.State, Ast.Program -> Try({}, Lexer.Fault)
-	proved_in = |reader, tree| {
+	proved_in : {
+		reader : KavaState.State,
+		tree : Ast.Program,
+		bindings : KavaBindings.Bindings,
+	} -> Try({}, Lexer.Fault)
+	proved_in = |{ reader, tree, bindings }| {
 		if reader.contracted_functions.is_empty() {
 			return Ok({})
 		}
@@ -186,6 +201,7 @@ KavaContracts :: [].{
 		var $pending = top.functions
 		var $declared_at = Dict.empty()
 		var $volatile = Set.empty()
+		var $shadowing = Dict.empty()
 		# A worklist read by its index, so no item is moved as it is taken.
 		var $at = 0
 		while $at < $pending.len() {
@@ -202,6 +218,10 @@ KavaContracts :: [].{
 			)
 			own_names = Set.from_list(definition.names).union(Set.from_list(definition.parameters))
 			own = inner.declared.union(own_names)
+			# The names its body declares, its nested functions' among them.
+			nested = Set.from_list(inner.functions.map(|function| function.definition.name))
+			site = KavaContracts.site_key(definition.at)
+			$shadowing = $shadowing.insert(site, inner.declared.union(nested))
 			for (name, _) in inner.writes.to_list() {
 				# A length's fact is about its array: `b` for `b.length`.
 				root = match name.split_first(".") {
@@ -217,15 +237,23 @@ KavaContracts :: [].{
 			$pending = $pending.concat(inner.functions)
 		}
 		declared_at = $declared_at
+		shadowing = $shadowing
+		variables = KavaContracts.declared_variables(bindings, declared_at)
 		var $signatures = Dict.empty()
 		var $results = Dict.empty()
 		for signature in reader.signatures {
 			key = placed(signature.site)
 			$signatures = $signatures.insert(key, signature.parameters)
-			match (declared_at.get(key), signature.result) {
-				(Ok(name), Typed(shape, _)) => match KavaContracts.range_of_shape(shape) {
+			# A result is trusted only while the function's name is never
+			# written, so each call of the name reaches it.
+			is_kept = |variable| KavaBindings.is_declared_function(bindings, variable)
+			match (variables.get(key), signature.result) {
+				(
+					Ok(variable),
+					Typed(shape, _),
+				) if is_kept(variable) => match KavaContracts.range_of_shape(shape) {
 					Ok(range) => {
-						$results = $results.insert(name, range)
+						$results = $results.insert(variable, range)
 					}
 					Err(NotWhole) => {}
 				}
@@ -234,6 +262,7 @@ KavaContracts :: [].{
 		}
 		var $contracts = Dict.empty()
 		var $by_site = Dict.empty()
+		var $contracted_names = Set.empty()
 		for contracted in reader.contracted_functions {
 			var $required = []
 			var $ensured = []
@@ -258,14 +287,60 @@ KavaContracts :: [].{
 					})
 				}
 			}
+			variable = match variables.get(key) {
+				Ok(found) => found
+				Err(KeyNotFound) => {
+					twice = "`${name}` is declared twice in one scope"
+					unbound = "${twice}, so no one declaration is its binding"
+					fix = "give it a name no other function in its scope has"
+					return Err({
+						why: "${unbound}, so its calls can't be found: ${fix}",
+						line: first.line,
+						column: first.column,
+					})
+				}
+			}
+			if !KavaBindings.is_declared_function(bindings, variable) {
+				written = "`${name}` is written elsewhere"
+				reach = "so a call of it may reach another function"
+				stands = "a contract stands on a function whose name is never written"
+				fix = "take the write out, or the clause off"
+				return Err({
+					why: "${written}, ${reach}: ${stands}: ${fix}",
+					line: first.line,
+					column: first.column,
+				})
+			}
+			parameters = contracted.parameters.map(|parameter| parameter.name)
+			# An `ensures` is proved at each `return`, its names read there, so
+			# a body that declares a parameter's name again would have the
+			# clause read the other variable.
+			declared_inside = match shadowing.get(key) {
+				Ok(names) => names
+				Err(KeyNotFound) => Set.empty()
+			}
+			shadowed = parameters.keep_if(|parameter| declared_inside.contains(parameter))
+			match shadowed.first() {
+				Ok(parameter) if !$ensured.is_empty() => {
+					again = "`${name}` declares its parameter `${parameter}` again in its body"
+					read = "so its `ensures` could read the other `${parameter}` at a `return`"
+					return Err({
+						why: "${again}, ${read}: rename the inner one",
+						line: first.line,
+						column: first.column,
+					})
+				}
+				_ => {}
+			}
 			contract = {
 				name,
-				parameters: contracted.parameters.map(|parameter| parameter.name),
+				parameters,
 				required: $required,
 				ensured: $ensured,
 			}
-			$contracts = $contracts.insert(name, contract)
+			$contracts = $contracts.insert(variable, contract)
 			$by_site = $by_site.insert(key, contract)
+			$contracted_names = $contracted_names.insert(name)
 		}
 		var $declared = Dict.empty()
 		for named in reader.typed_names {
@@ -281,6 +356,8 @@ KavaContracts :: [].{
 			by_site: $by_site,
 			signatures: $signatures,
 			results: $results,
+			bindings,
+			contracted_names: $contracted_names,
 			volatile: $volatile,
 			current: "",
 			ensured: [],
@@ -338,6 +415,80 @@ KavaContracts :: [].{
 
 	site_key : Ast.Where -> Str
 	site_key = |at| "${at.line.to_str()}:${at.column.to_str()}"
+
+	## Each declared function's variable, by its declaration's place: the
+	## variable its `function name(...)` binds in the scope around the
+	## function's own (KavaBindings keeps each declaration's variable with
+	## its name, and each function's scope with the one around it). Matching
+	## the name within that one scope is the binding itself; a name two
+	## declarations of one scope share is left out, and so refused if a
+	## contract needs it.
+	## `declared_at` holds the declarations' places, so a function expression
+	## that happens to share a name is no declaration.
+	declared_variables : KavaBindings.Bindings, Dict(Str, Str) -> Dict(Str, KavaBindings.Variable)
+	declared_variables = |bindings, declared_at| {
+		var $in_scope = Dict.empty()
+		var $twice = Set.empty()
+		for (variable, name) in bindings.declarations.to_list() {
+			key = "${variable.scope.to_str()} ${name}"
+			if $in_scope.contains(key) {
+				$twice = $twice.insert(key)
+			}
+			$in_scope = $in_scope.insert(key, variable)
+		}
+		var $by_site = Dict.empty()
+		# How many declarations bind each variable: JavaScript lets a scope
+		# declare one name twice, one variable whose function is the last.
+		var $declaring = Dict.empty()
+		for function in bindings.functions {
+			site = KavaContracts.site_key(function.at)
+			match bindings.parents.get(function.serial) {
+				Ok(around) if declared_at.contains(site) => {
+					key = "${around.to_str()} ${function.name}"
+					match $in_scope.get(key) {
+						Ok(variable) if !$twice.contains(key) => {
+							$by_site = $by_site.insert(site, variable)
+							$declaring = match $declaring.get(variable) {
+								Ok(_) => $declaring.insert(variable, Twice)
+								Err(KeyNotFound) => $declaring.insert(variable, Once)
+							}
+						}
+						_ => {}
+					}
+				}
+				_ => {}
+			}
+		}
+		declarations_of = $declaring
+		$by_site.keep_if(|(_, variable)| declarations_of.get(variable) == Ok(Once))
+	}
+
+	## The function a call's name stands for, by its binding.
+	callee_variable : KavaContracts.Knowledge,
+	{ name : Str, at : Ast.Where } -> Try(
+		KavaBindings.Variable,
+		[Unbound],
+	)
+	callee_variable = |known, { name, at }| match KavaBindings.place_at(
+		known.context.bindings,
+		{ at, name },
+	) {
+		Bound(variable) => Ok(variable)
+		Free(_) => Err(Unbound)
+	}
+
+	## A call of a name no binding places, refused when a function of that
+	## name carries a contract: kava never finds a contract by spelling.
+	unbound_call : KavaContracts.Knowledge, { name : Str, at : Ast.Where } -> Try({}, Lexer.Fault)
+	unbound_call = |known, { name, at }| {
+		if known.context.contracted_names.contains(name) {
+			unbound = "this call of `${name}` is tied to no binding"
+			why = "${unbound}, so no `${name}`'s contract can be found for it"
+			Err(KavaContracts.fault_at(at, why))
+		} else {
+			Ok({})
+		}
+	}
 
 	range_of_shape : KavaTypes.Shape -> Try(KavaContracts.Bounds, [NotWhole])
 	range_of_shape = |shape| match shape {
@@ -898,10 +1049,10 @@ KavaContracts :: [].{
 			KavaContracts.extreme_of({ which, one, other })
 		}
 		Call(
-			Name(callee, _, _),
+			Name(callee, _, callee_at),
 			arguments,
 			_,
-		) => KavaContracts.call_estimate(known, { callee, arguments })
+		) => KavaContracts.call_estimate(known, { callee, callee_at, arguments })
 		_ => Outside("`${KavaContracts.spelling_of(expression)}` ${KavaContracts.outside_why}")
 	}
 
@@ -968,12 +1119,20 @@ KavaContracts :: [].{
 	call_estimate : KavaContracts.Knowledge,
 	{
 		callee : Str,
+		callee_at : Ast.Where,
 		arguments : List(Ast.Element),
 	} -> KavaContracts.Estimate
-	call_estimate = |known, { callee, arguments }| {
-		match known.context.results.get(callee) {
+	call_estimate = |known, { callee, callee_at, arguments }| {
+		variable = match KavaContracts.callee_variable(known, { name: callee, at: callee_at }) {
+			Ok(found) => found
+			Err(Unbound) => {
+				unbound = "isn't tied to a binding kava can follow"
+				return Outside("`${callee}(...)` ${unbound}")
+			}
+		}
+		match known.context.results.get(variable) {
 			Err(KeyNotFound) => Outside("`${callee}(...)` has no integer result type")
-			Ok(range) => match known.context.contracts.get(callee) {
+			Ok(range) => match known.context.contracts.get(variable) {
 				Err(KeyNotFound) => Whole({
 					low: range.low,
 					high: range.high,
@@ -2037,14 +2196,17 @@ KavaContracts :: [].{
 	calls_proved : KavaContracts.Knowledge, Ast.Expression -> Try({}, Lexer.Fault)
 	calls_proved = |known, expression| match expression {
 		Function(definition) => KavaContracts.function_proved(known.context, Box.unbox(definition))
-		Name(name, _, at) => match known.context.contracts.get(name) {
-			Ok(contract) if !contract.required.is_empty() => {
-				fix = "call it directly"
-				called = "so it is only called by name, where each call proves it"
-				why = "`${name}` has a `requires`, ${called}: ${fix}"
-				Err(KavaContracts.fault_at(at, why))
+		Name(name, _, at) => match KavaContracts.callee_variable(known, { name, at }) {
+			Ok(variable) => match known.context.contracts.get(variable) {
+				Ok(contract) if !contract.required.is_empty() => {
+					fix = "call it directly"
+					called = "so it is only called by name, where each call proves it"
+					why = "`${name}` has a `requires`, ${called}: ${fix}"
+					Err(KavaContracts.fault_at(at, why))
+				}
+				_ => Ok({})
 			}
-			_ => Ok({})
+			Err(Unbound) => KavaContracts.unbound_call(known, { name, at })
 		}
 		Logical(And, one, other) => {
 			KavaContracts.calls_proved(known, one)?
@@ -2060,16 +2222,22 @@ KavaContracts :: [].{
 			KavaContracts.calls_proved(KavaContracts.assume_not(known, test), no)
 		}
 		Call(
-			Name(callee, _, _),
+			Name(callee, _, callee_at),
 			arguments,
 			at,
 		) => {
 			for argument in KavaContracts.elements_parts(arguments) {
 				KavaContracts.calls_proved(known, argument)?
 			}
-			match known.context.contracts.get(callee) {
-				Ok(contract) => KavaContracts.requires_proved(known, { contract, arguments, at })
-				Err(KeyNotFound) => Ok({})
+			match KavaContracts.callee_variable(known, { name: callee, at: callee_at }) {
+				Ok(variable) => match known.context.contracts.get(variable) {
+					Ok(contract) => KavaContracts.requires_proved(
+						known,
+						{ contract, arguments, at },
+					)
+					Err(KeyNotFound) => Ok({})
+				}
+				Err(Unbound) => KavaContracts.unbound_call(known, { name: callee, at })
 			}
 		}
 		_ => {
