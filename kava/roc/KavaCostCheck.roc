@@ -961,7 +961,7 @@ KavaCostCheck :: [].{
 
 	## A string grown by name: a point unless the function declares it owned
 	## (`own let s`), whose append is O(1) amortized, or the name holds a
-	## number (`holds_number`), whose `+=` or `n = n + 1` adds.
+	## number (the flow's `numeric`), whose `+=` or `n = n + 1` adds.
 	grown_point : KavaCostCheck.Judging,
 	{
 		index : U64,
@@ -984,7 +984,7 @@ KavaCostCheck :: [].{
 			judging.bindings,
 			{ at: { line: here.line, column: here.column }, name: grown.name },
 		) {
-			Bound(variable) => KavaCostCheck.holds_number(judging.flow.lengths, variable)
+			Bound(variable) => judging.flow.numeric.contains(KavaBindings.key_of(variable))
 			Free(_) => False
 		}
 		if is_owned or is_number {
@@ -3191,13 +3191,9 @@ KavaCostCheck :: [].{
 		lengths = KavaLengths.of(reader, bindings)
 		var $writes = Dict.empty()
 		var $readers = Dict.empty()
-		var $numeric = Set.empty()
 		var $top_level = Set.empty()
 		for entry in bindings.facts.to_list() {
 			key = KavaBindings.key_of(entry.0)
-			if KavaCostCheck.holds_number(lengths, entry.0) {
-				$numeric = $numeric.insert(key)
-			}
 			if !is_in_function(entry.0.scope) {
 				$top_level = $top_level.insert(key)
 			}
@@ -3274,7 +3270,7 @@ KavaCostCheck :: [].{
 		{
 			writes: $writes,
 			readers: $readers,
-			numeric: $numeric,
+			numeric: KavaCostCheck.numeric_of(lengths),
 			top_level: $top_level,
 			typed: $typed,
 			lengths,
@@ -4082,10 +4078,7 @@ KavaCostCheck :: [].{
 		}
 		if is_aliased or is_holder_element {
 			Array
-		} else if !is_read or is_copied_new or KavaCostCheck.is_counted(
-			judging.flow.lengths,
-			value,
-		) {
+		} else if !is_read or is_copied_new or KavaCostCheck.is_counted(judging.flow, value) {
 			Nothing
 		} else if KavaCostCheck.is_items_copy(value) {
 			# A copy of the walked array holds its items, not the array.
@@ -4114,8 +4107,8 @@ KavaCostCheck :: [].{
 	## (`is_number_value`, an array's or a string's length among them), a
 	## counting method's result, or an element of an array of the family
 	## (its items, the open question of nested arrays aside).
-	is_counted : KavaLengths.Lengths, Ast.Expression -> Bool
-	is_counted = |lengths, value| match value {
+	is_counted : KavaCostCheck.ProgramFlow, Ast.Expression -> Bool
+	is_counted = |flow, value| match value {
 		Index(
 			Name(_, _, _),
 			_,
@@ -4126,69 +4119,115 @@ KavaCostCheck :: [].{
 			_,
 			_,
 		) => KavaCostCheck.counting_methods.contains(method)
-		_ => KavaCostCheck.is_number_value(lengths, value)
-	}
-
-	## Whether a variable holds a number: it is given a value, and each value
-	## it is given plainly is a number (`is_number_value`); never a string,
-	## whose growing costs its length.
-	holds_number : KavaLengths.Lengths, KavaBindings.Variable -> Bool
-	holds_number = |lengths, variable| KavaCostCheck.number_variable(
-		lengths,
-		{ variable, seen: Set.empty() },
-	)
-
-	number_variable : KavaLengths.Lengths,
-	{
-		variable : KavaBindings.Variable,
-		seen : Set(Str),
-	} -> Bool
-	number_variable = |lengths, { variable, seen }| {
-		key = KavaBindings.key_of(variable)
-		if seen.contains(key) {
-			return True
-		}
-		inner = seen.insert(key)
-		var $values = []
-		for write in KavaBindings.facts_of(lengths.bindings, variable).writes {
-			match write.assigned {
-				Given(value) => {
-					$values = $values.append(value)
-				}
-				Mixed(_, _) => {}
-				Counted(_, _, _) => {}
-				ItemOf(_) => {}
-			}
-		}
-		!$values.is_empty() and $values.all(
-			|value| KavaCostCheck.number_value(lengths, { given: value, seen: inner }),
-		)
+		_ => KavaCostCheck.is_number_value(flow, value)
 	}
 
 	## Whether a value is a number: a number written out, an array's or a
 	## string's length (KavaLengths), a sum of numbers, any other arithmetic,
-	## or a local that holds one; never a string.
-	is_number_value : KavaLengths.Lengths, Ast.Expression -> Bool
-	is_number_value = |lengths, given| KavaCostCheck.number_value(
-		lengths,
-		{ given, seen: Set.empty() },
-	)
+	## or a local that holds one (the flow's `numeric`); never a string.
+	is_number_value : KavaCostCheck.ProgramFlow, Ast.Expression -> Bool
+	is_number_value = |flow, given| match KavaCostCheck.number_reads(flow.lengths, given) {
+		Number(read) => read.all(|variable| flow.numeric.contains(KavaBindings.key_of(variable)))
+		NotNumber => False
+	}
 
-	number_value : KavaLengths.Lengths, { given : Ast.Expression, seen : Set(Str) } -> Bool
-	number_value = |lengths, { given, seen }| match given {
-		Number(_) => True
-		Member(_, _, _) => KavaLengths.is_length(lengths, given)
-		Unary(Negate, operand, _) => KavaCostCheck.number_value(lengths, { given: operand, seen })
+	## What a value is as a number, read without following a name: a number
+	## when each variable it reads holds one (`Number`, those variables), or
+	## none whatever they hold.
+	NumberRead : [Number(List(KavaBindings.Variable)), NotNumber]
+
+	number_reads : KavaLengths.Lengths, Ast.Expression -> KavaCostCheck.NumberRead
+	number_reads = |lengths, given| match given {
+		Number(_) => Number([])
+		Member(_, _, _) if KavaLengths.is_length(lengths, given) => Number([])
+		Unary(Negate, operand, _) => KavaCostCheck.number_reads(lengths, operand)
 		Binary(Add, left_side, right_side, _) => {
-			is_left = KavaCostCheck.number_value(lengths, { given: left_side, seen })
-			is_left and KavaCostCheck.number_value(lengths, { given: right_side, seen })
+			match (
+				KavaCostCheck.number_reads(lengths, left_side),
+				KavaCostCheck.number_reads(lengths, right_side),
+			) {
+				(Number(left_read), Number(right_read)) => Number(left_read.concat(right_read))
+				_ => NotNumber
+			}
 		}
-		Binary(_, _, _, _) => True
+		Binary(_, _, _, _) => Number([])
 		Name(name, _, at) => match KavaBindings.place_at(lengths.bindings, { at, name }) {
-			Bound(variable) => KavaCostCheck.number_variable(lengths, { variable, seen })
-			Free(_) => False
+			Bound(variable) => Number([variable])
+			Free(_) => NotNumber
 		}
-		_ => False
+		_ => NotNumber
+	}
+
+	## The keys of the variables that hold a number, worked out once for the
+	## program: a variable is given a value, and each value it is given
+	## plainly is a number (`number_reads`), each variable that value reads
+	## holding one too; never a string, whose growing costs its length. A
+	## variable fails when one of its values is no number or it is given
+	## none, and so does every variable whose value reads one that fails,
+	## each told once, through `readers`. A cycle of reads with no failure
+	## on it holds numbers (`n = n + 1`).
+	numeric_of : KavaLengths.Lengths -> Set(Str)
+	numeric_of = |lengths| {
+		bindings = lengths.bindings
+		var $readers = Dict.empty()
+		var $failed = []
+		for (variable, facts) in bindings.facts.to_list() {
+			var $is_number = False
+			var $fails = False
+			for write in facts.writes {
+				match write.assigned {
+					Given(value) => {
+						$is_number = True
+						match KavaCostCheck.number_reads(lengths, value) {
+							Number(read) => {
+								for source in read {
+									if bindings.facts.contains(source) {
+										$readers = $readers.insert(
+											source,
+											($readers.get(source) ?? []).append(variable),
+										)
+									} else {
+										$fails = True
+									}
+								}
+							}
+							NotNumber => {
+								$fails = True
+							}
+						}
+					}
+					Mixed(_, _) => {}
+					Counted(_, _, _) => {}
+					ItemOf(_) => {}
+				}
+			}
+			if $fails or !$is_number {
+				$failed = $failed.append(variable)
+			}
+		}
+		readers = $readers
+		var $not_number = Set.from_list($failed)
+		var $told = $failed
+		while !$told.is_empty() {
+			var $next = []
+			for told in $told {
+				for reader in readers.get(told) ?? [] {
+					if !$not_number.contains(reader) {
+						$not_number = $not_number.insert(reader)
+						$next = $next.append(reader)
+					}
+				}
+			}
+			$told = $next
+		}
+		not_number = $not_number
+		var $numeric = Set.empty()
+		for (variable, _) in bindings.facts.to_list() {
+			if !not_number.contains(variable) {
+				$numeric = $numeric.insert(KavaBindings.key_of(variable))
+			}
+		}
+		$numeric
 	}
 
 	## Whether a value is a copy of an array of the family's items: a keeping

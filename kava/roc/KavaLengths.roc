@@ -26,10 +26,16 @@ import KavaTypes
 
 KavaLengths :: [].{
 
-	## What a program's names are known to hold: the bindings, and each
+	## What a program's names are known to hold: the bindings, each
 	## variable an annotation types as an array or a string, by its key
-	## (KavaBindings.key_of), with its type.
-	Lengths : { bindings : KavaBindings.Bindings, typed : Dict(Str, KavaTypes.Shape) }
+	## (KavaBindings.key_of), with its type, and what each variable holds
+	## (`kinds`). `of` fills `kinds` for every variable of the bindings, each
+	## once, so a later question reads it and never walks a write again.
+	Lengths : {
+		bindings : KavaBindings.Bindings,
+		typed : Dict(Str, KavaTypes.Shape),
+		kinds : Dict(KavaBindings.Variable, KavaLengths.Receiver),
+	}
 
 	## What a receiver is known to be: an array, with its items' type when
 	## an annotation gives one; a string; or nothing kava knows.
@@ -43,7 +49,8 @@ KavaLengths :: [].{
 	## `let` or `const` by its name's place in the bindings, and each typed
 	## parameter by its function's signature (keyed by the place its
 	## function starts at, as the bindings' function scopes are) and its
-	## name in that function's scope.
+	## name in that function's scope. Then what every variable holds, each
+	## worked out once (`variable_kind`).
 	of : KavaState.State, KavaBindings.Bindings -> KavaLengths.Lengths
 	of = |reader, bindings| {
 		placed = |index| {
@@ -91,7 +98,12 @@ KavaLengths :: [].{
 				}
 			}
 		}
-		{ bindings, typed: $typed }
+		var $lengths = { bindings, typed: $typed, kinds: Dict.empty() }
+		for (variable, _) in bindings.facts.to_list() {
+			asked = { variable, visiting: Set.empty() }
+			$lengths = KavaLengths.variable_kind($lengths, asked).lengths
+		}
+		$lengths
 	}
 
 	## Whether a type has a real length: an array's or a string's.
@@ -112,7 +124,8 @@ KavaLengths :: [].{
 	receiver_of : KavaLengths.Lengths, Ast.Expression -> Try(Ast.Expression, [NotLength, Unknown])
 	receiver_of = |known, value| match value {
 		Member(receiver, "length", _) => {
-			match KavaLengths.known_as(known, { expression: receiver, seen: Set.empty() }) {
+			asked = { expression: receiver, visiting: Set.empty() }
+			match KavaLengths.known_as(known, asked).receiver {
 				Unknown => Err(Unknown)
 				_ => Ok(receiver)
 			}
@@ -143,87 +156,121 @@ KavaLengths :: [].{
 		_ => Unknown
 	}
 
-	## What an expression is known to be. `seen` holds the variables on the way:
-	## one met again is unknown, so a value that reads its own name proves
-	## nothing.
+	## What an expression is known to be, read with what `known` holds of
+	## each variable, and the table as it stands after (`variable_kind` adds
+	## to it the variables it works out on the way). `visiting` holds the
+	## variables whose writes are being read, the way here: a value that
+	## reads one of them reads its own name, and proves nothing.
 	known_as : KavaLengths.Lengths,
 	{
 		expression : Ast.Expression,
-		seen : Set(Str),
-	} -> KavaLengths.Receiver
-	known_as = |known, { expression, seen }| match expression {
-		ArrayLit(_) => Array(Untyped)
-		Text(_) => Text
-		Template(_, _) => Text
-		Name(name, _, at) => match KavaBindings.place_at(known.bindings, { at, name }) {
-			Bound(variable) => KavaLengths.variable_receiver(known, { variable, name, seen })
-			Free(_) => Unknown
-		}
-		Index(array, _, _) => match KavaLengths.known_as(known, { expression: array, seen }) {
-			Array(Typed(item)) => KavaLengths.from_shape(item)
-			_ => Unknown
-		}
-		Call(
-			Member(
-				Name("Array", _, at),
-				maker,
-				_,
-			),
-			_,
-			_,
-		) if maker == "from" or maker == "of" => {
-			match KavaBindings.place_at(known.bindings, { at, name: "Array" }) {
-				Free(_) => Array(Untyped)
-				Bound(_) => Unknown
+		visiting : Set(KavaBindings.Variable),
+	} -> KavaLengths.ReceiverRead
+	known_as = |known, { expression, visiting }| {
+		found = |receiver| { receiver, lengths: known }
+		match expression {
+			ArrayLit(_) => found(Array(Untyped))
+			Text(_) => found(Text)
+			Template(_, _) => found(Text)
+			Name(name, _, at) => match KavaBindings.place_at(known.bindings, { at, name }) {
+				Bound(variable) if KavaBindings.facts_of(known.bindings, variable).name == name => {
+					KavaLengths.variable_kind(known, { variable, visiting })
+				}
+				_ => found(Unknown)
 			}
+			Index(array, _, _) => {
+				read = KavaLengths.known_as(known, { expression: array, visiting })
+				item = match read.receiver {
+					Array(Typed(shape)) => KavaLengths.from_shape(shape)
+					_ => Unknown
+				}
+				{ receiver: item, lengths: read.lengths }
+			}
+			Call(
+				Member(
+					Name("Array", _, at),
+					maker,
+					_,
+				),
+				_,
+				_,
+			) if maker == "from" or maker == "of" => {
+				match KavaBindings.place_at(known.bindings, { at, name: "Array" }) {
+					Free(_) => found(Array(Untyped))
+					Bound(_) => found(Unknown)
+				}
+			}
+			Call(
+				Member(inner, method, _),
+				_,
+				_,
+			) => {
+				made = KavaLengths.known_as(known, { expression: inner, visiting })
+				result = KavaLengths.method_result(made.receiver, method)
+				{ receiver: result, lengths: made.lengths }
+			}
+			_ => found(Unknown)
 		}
-		Call(
-			Member(inner, method, _),
-			_,
-			_,
-		) => {
-			made = KavaLengths.known_as(known, { expression: inner, seen })
-			KavaLengths.method_result(made, method)
-		}
-		_ => Unknown
 	}
 
-	## What a variable holds: its annotation's type, or, for a local, what
-	## each of its writes gives, when every one is a plain value and all
-	## agree.
-	variable_receiver : KavaLengths.Lengths,
+	## A receiver, and the table it was read with as it stands after.
+	ReceiverRead : { receiver : KavaLengths.Receiver, lengths : KavaLengths.Lengths }
+
+	## What a variable holds, worked out once and kept in `kinds`: its
+	## annotation's type; nothing kava knows for an untyped parameter; for a
+	## local, what each of its writes gives, when every one is a plain value
+	## and all agree. A variable met again while its own writes are read is
+	## on a cycle of reads, and every variable on it is unknown.
+	variable_kind : KavaLengths.Lengths,
 	{
 		variable : KavaBindings.Variable,
-		name : Str,
-		seen : Set(Str),
-	} -> KavaLengths.Receiver
-	variable_receiver = |known, { variable, name, seen }| {
-		key = KavaBindings.key_of(variable)
-		facts = KavaBindings.facts_of(known.bindings, variable)
-		if facts.name != name or seen.contains(key) {
-			return Unknown
-		}
-		match known.typed.get(key) {
-			Ok(shape) => return KavaLengths.from_shape(shape)
+		visiting : Set(KavaBindings.Variable),
+	} -> KavaLengths.ReceiverRead
+	variable_kind = |known, { variable, visiting }| {
+		match known.kinds.get(variable) {
+			Ok(kind) => return { receiver: kind, lengths: known }
 			Err(KeyNotFound) => {}
 		}
-		if facts.origin == Parameter {
-			return Unknown
+		if visiting.contains(variable) {
+			return { receiver: Unknown, lengths: known }
 		}
-		inner = seen.insert(key)
+		facts = KavaBindings.facts_of(known.bindings, variable)
+		var $lengths = known
 		var $found = []
-		for write in facts.writes {
-			made = match write.assigned {
-				Given(given) => KavaLengths.known_as(known, { expression: given, seen: inner })
-				_ => Unknown
+		match known.typed.get(KavaBindings.key_of(variable)) {
+			Ok(shape) => {
+				$found = [KavaLengths.from_shape(shape)]
 			}
-			$found = $found.append(made)
+			Err(KeyNotFound) if facts.origin == Parameter => {}
+			Err(KeyNotFound) => {
+				inner = visiting.insert(variable)
+				for write in facts.writes {
+					match write.assigned {
+						Given(given) => {
+							asked = { expression: given, visiting: inner }
+							read = KavaLengths.known_as($lengths, asked)
+							$lengths = read.lengths
+							$found = $found.append(read.receiver)
+						}
+						_ => {
+							$found = $found.append(Unknown)
+						}
+					}
+				}
+			}
 		}
-		match $found {
-			[] => Unknown
-			[first, ..] if $found.all(|made| KavaLengths.is_same_kind(made, first)) => first
-			_ => Unknown
-		}
+		kind = KavaLengths.agreed_kind($found)
+		learned = $lengths
+		{ receiver: kind, lengths: { ..learned, kinds: learned.kinds.insert(variable, kind) } }
+	}
+
+	## The kind every value agrees on: all arrays (the first's items kept)
+	## or all strings; none, or any other mix, is unknown.
+	agreed_kind : List(KavaLengths.Receiver) -> KavaLengths.Receiver
+	agreed_kind = |receivers| match receivers {
+		[] => Unknown
+		[first, ..] if receivers.all(|made| KavaLengths.is_same_kind(made, first)) => first
+		_ => Unknown
 	}
 
 	## Whether two receivers are both arrays (whatever their items) or both
