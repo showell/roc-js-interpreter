@@ -83,6 +83,7 @@
 ## callee isn't known gets none: a remark names its callee. `saved` is 0:
 ## the bytecode doesn't say what a call costs.
 import js.Bytecode
+import js.Exits
 import KnownFunctions
 import LoweringBasics
 import ObjectLiterals
@@ -455,7 +456,7 @@ placed_instructions = |code, sites| {
 						}
 					}
 					Err(_) => {
-						target = match jump_target(instruction, at) {
+						target = match Exits.target_of(Exits.of(instruction, at)) {
 							Ok(old) => Old(old)
 							Err(NoJump) => Nowhere
 						}
@@ -567,7 +568,7 @@ site_at = |known, { code, index, call, count }| {
 	}
 	landed = code.ops.map_with_index(|instruction, at| (instruction, at)).any(
 		|(instruction, at)|
-			match jump_target(instruction, at) {
+			match Exits.target_of(Exits.of(instruction, at)) {
 				Ok(target) => target > load and target <= call
 				Err(NoJump) => False
 			},
@@ -683,7 +684,7 @@ leaf_body = |known, { made, count }| {
 						Err(_) => return refused(Missed(CalleeCaptures))
 					}
 				_ =>
-					match jump_target(instruction, at) {
+					match Exits.target_of(Exits.of(instruction, at)) {
 						Ok(target) => {
 							instruction: instruction,
 							target: Toward(placed_at(target)),
@@ -866,20 +867,6 @@ window_effect = |instruction|
 				Ok(effect) => Ok(effect)
 				Err(NotLeaf) => Err(Unknown)
 			}
-	}
-
-## The place a jump at `at` goes to (Bytecode's header: every jump is
-## relative to the instruction after it).
-jump_target : Bytecode.Op, U64 -> Try(U64, [NoJump])
-jump_target = |instruction, at|
-	match instruction {
-		Jump(skip) | JumpIfFalse(skip) | SkipIfFalsy(skip) | SkipIfTruthy(skip) => Ok(at + 1 + skip)
-		SkipIfDefined(skip) | SkipIfNotUndefined(skip) => Ok(at + 1 + skip)
-		JumpIfSame(skip) | ShortIfNullish(skip) => Ok(at + 1 + skip)
-		IterNext({ slot: _, exit }) => Ok(at + 1 + exit)
-		EnterTry({ handler, kind: _ }) => Ok(at + 1 + handler)
-		Loop(back) => Ok(at + 1 - back)
-		_ => Err(NoJump)
 	}
 
 ## The jump at `at` aimed at `target`.

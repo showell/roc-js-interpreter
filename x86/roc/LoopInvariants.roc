@@ -61,6 +61,7 @@
 ## longer.
 import js.Ast
 import js.Bytecode
+import js.Exits
 import Assembly
 import Boxing
 import Emit
@@ -458,7 +459,7 @@ is_planned = |code, { head, back, excluded, landed }| {
 		if inside(at) and !keeps_facts_of(instruction) and !is_pure_math(code.ops, { at, landed }) {
 			return False
 		}
-		crossing = match Versioning.target_of(instruction, at) {
+		crossing = match Exits.target_of(Exits.of(instruction, at)) {
 			Ok(target) => {
 				leaves_backwards = inside(at) and target < head
 				enters_inside = !inside(at) and inside(target) and target != head
@@ -600,7 +601,7 @@ landings : List(Bytecode.Op) -> List(Bool)
 landings = |instructions| {
 	var $landed = List.repeat(False, instructions.len() + 1)
 	for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
-		match Versioning.target_of(instruction, at) {
+		match Exits.target_of(Exits.of(instruction, at)) {
 			Ok(target) => {
 				$landed = $landed.set(
 					target,
