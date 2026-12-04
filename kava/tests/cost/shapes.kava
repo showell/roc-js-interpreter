@@ -121,8 +121,8 @@ size tested_default(n) {
 
 // A literal default on a pattern that binds no name: the near miss of
 // refused/cost-pattern-default-unnamed.kava.
-function unnamed_default(grid) cost linear(grid.length) {
-  let t = 0;
+function unnamed_default(grid: i64[][]): i64 cost linear(grid.length) {
+  let t: i64 = 0;
   for (const [[] = ""] of grid) t += 1;
   return t;
 }
