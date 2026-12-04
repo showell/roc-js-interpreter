@@ -1,0 +1,39 @@
+// The squares race in typed KavaScript: the program counts the squares in
+// RACE_MAPS seeded maps, RACE_SIZE by RACE_SIZE at RACE_DENSITY% trees, the
+// k-th from the seed RACE_SEED + k (k from 0), and prints one line, their
+// total. RACE_MAPS is 0 as written, so the program counts no map.
+
+const RACE_MAPS: i64 = 0;
+const RACE_SIZE: i64 = 200;
+const RACE_DENSITY: i64 = 40;
+const RACE_SEED: i64 = 20261203;
+
+// A seeded map's cells, `size` by `size`, row by row: each a tree when the
+// Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
+// under `density`. The array starts empty and grows.
+function seeded_cells(size: i64, density: i64, seed: i64): boolean[] {
+  const cells: boolean[] = [];
+  let draw: i64 = seed;
+  const cell_count: i64 = size * size;
+  for (let i: i64 = 0; i < cell_count; i++) {
+    draw = (draw * 48271) % 2147483647;
+    cells.push(draw % 100 < density);
+  }
+  return cells;
+}
+
+// At 100% every draw is a tree, so a seeded 5 by 5 map is full: 30 squares.
+expect count_squares(seeded_cells(5, 100, 1), 5) === 30;
+
+// The race's line: the squares in `maps` seeded maps, the k-th from the
+// seed `seed + k`.
+function race_line(maps: i64, size: i64, density: i64, seed: i64): string {
+  let total: i64 = 0;
+  for (let k: i64 = 0; k < maps; k++) total += count_squares(seeded_cells(size, density, seed + k), size);
+  return maps + " maps of " + size + " by " + size + " at " + density + "% trees: " + total + " squares";
+}
+
+// Two full 5 by 5 maps hold 30 squares each.
+expect race_line(2, 5, 100, 1) === "2 maps of 5 by 5 at 100% trees: 60 squares";
+
+console.log(race_line(RACE_MAPS, RACE_SIZE, RACE_DENSITY, RACE_SEED));

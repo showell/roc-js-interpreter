@@ -8,9 +8,9 @@
 --   shale x86/squares/scaling.shale
 --
 -- Three sets of seeded maps at 40% trees: 1000 maps of 10 by 10, 10 of 100
--- by 100 and 3 of 200 by 200, each set one run of each program (Roc with
--- each map an argument, node on the stripped KavaScript with its MAPS line
--- holding them), and a baseline run on the one map "." whose cost is taken
+-- by 100 and 3 of 200 by 200, each set one run of each examples program
+-- (examples.roc with each map an argument, node on the stripped
+-- examples.program with its MAPS line holding them), and a baseline run on the one map "." whose cost is taken
 -- out, so a run's start and its exit aren't counted as work. For each set
 -- it reports, a map:
 --
@@ -31,14 +31,14 @@
 use("./maps.shale")
 
 const WHO = "x86/squares/scaling.shale"
-const ROC_APP = "x86/squares/squares.roc"
-const KAVA = "x86/squares/squares.kava"
+const ROC_APP = "x86/squares/examples.roc"
+const PROGRAM = "x86/squares/examples.program"
 const DIR = "build:squares/scaling"
-const STRIPPED = "build:squares/scaling/squares.js"
+const STRIPPED = "build:squares/scaling/examples.js"
 const DENSITY = 40
 const SETS = {{size = 10, maps = 1000}, {size = 100, maps = 10}, {size = 200, maps = 3}}
-const WANT_ROC = "x86: squares.roc's release executable, measured"
-const WANT_NODE = "node: the stripped squares.kava, measured"
+const WANT_ROC = "x86: examples.roc's release executable, measured"
+const WANT_NODE = "node: the stripped examples.program, measured"
 const WANT_VALGRIND = "valgrind: cachegrind counts each program's instructions"
 const WANT_TRACE = "alloc-trace: roc-alloc-trace, built here from its checkout, counts the Roc program's allocations"
 
@@ -143,10 +143,10 @@ end
 
 function main()
   mkdir(DIR)
-  local roc_exe = built_roc(WHO, ROC_APP, "squares-roc", "speed")
+  local roc_exe = built_roc(WHO, ROC_APP, "squares-examples", "speed")
   must(run({"cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", real(DIR) .. "/roc-alloc-trace", real("repos:roc-alloc-trace/roc-alloc-trace.c")}, {timeout_ms = 120000, tail = 20}))
   local trace = real(DIR) .. "/roc-alloc-trace"
-  must(run({"shale", "kava/kava.shale", "file=" .. KAVA, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
+  must(run({"shale", "kava/kava.shale", "program=" .. PROGRAM, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
   local stripped = read(STRIPPED)
   local base = measured("baseline", {"."}, roc_exe, trace, stripped)
   print("baseline, the one map \".\": roc " .. shown(base.roc_ir) .. " instructions, " .. base.allocs .. " allocs, " .. base.reallocs .. " reallocs; node " .. shown(base.node_ir) .. " instructions")

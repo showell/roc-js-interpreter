@@ -1,23 +1,7 @@
-// The squares challenge in typed KavaScript: how many axis-aligned squares
-// a map of trees holds, every square's four corners a tree (`#`), its side
-// at least 1. Only the corners matter; tilted squares don't count
-// (README.md). squares.roc beside it is the same count in Roc.
-//
-// The maps are MAPS, the ten examples as written; x86/squares/same_answers.shale
-// writes a copy of the stripped program with that line changed to its own
-// maps. It prints one line a map, its count.
-//
-// The race (x86/squares.shale) sets RACE_MAPS above 0 instead: the program
-// then counts the squares in that many seeded maps, RACE_SIZE by RACE_SIZE
-// at RACE_DENSITY% trees, the k-th from the seed RACE_SEED + k (k from 0),
-// and prints one line, their total.
-
-const MAPS: string[] = ["#...#\n.....\n.....\n.....\n#...#", ".#..#\n.....\n.....\n.#..#\n.....", ".....\n.....\n.##..\n.##..\n.....", "#.###\n.##.#\n##.##\n.#.#.\n.##.#", "#..#\n.##.\n.##.\n#..#", "#...#\n.....\n..#.#\n.....\n#.#.#", "#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#", ".##..\n.##.#\n.....\n#.##.\n..##.", "#.#.#\n.....\n#.#.#\n.....\n#.#.#", "#####\n#####\n#####\n#####\n#####"];
-
-const RACE_MAPS: i64 = 0;
-const RACE_SIZE: i64 = 200;
-const RACE_DENSITY: i64 = 40;
-const RACE_SEED: i64 = 20261203;
+// The squares challenge's solution in typed KavaScript: how many
+// axis-aligned squares a map of trees holds, every square's four corners a
+// tree, its side at least 1 (README.md has the rule). The map is one flat
+// boolean[], row by row, with its width.
 
 // The squares in a map of `width` columns, its cells row by row, each
 // whether it is a tree. Each square is counted once, from its top side: for
@@ -28,10 +12,10 @@ const RACE_SEED: i64 = 20261203;
 // The work is about rows × width², which is cells.length × width. kava's
 // claim has one size and a degree in it, so the claim is quadratic in
 // cells.length + width (README.md, "The cost claim").
-function squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
+function count_squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
   let count: i64 = 0;
-  const cellCount: i64 = cells.length;
-  for (let i: i64 = 0; i < cellCount; i++) {
+  const cell_count: i64 = cells.length;
+  for (let i: i64 = 0; i < cell_count; i++) {
     if (cells[i]) {
       const row: i64 = divTrunc(i, width);
       const left: i64 = i % width;
@@ -41,9 +25,9 @@ function squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length 
         if (cells[row * width + right]) {
           // The bottom corners, `side` rows down; the map holds that row when
           // its right corner is a cell.
-          const bottomLeft: i64 = (row + side) * width + left;
-          const bottomRight: i64 = bottomLeft + side;
-          if (bottomRight < cells.length && cells[bottomLeft] && cells[bottomRight]) count++;
+          const bottom_left: i64 = (row + side) * width + left;
+          const bottom_right: i64 = bottom_left + side;
+          if (bottom_right < cells.length && cells[bottom_left] && cells[bottom_right]) count++;
         }
       }
     }
@@ -51,50 +35,21 @@ function squares(cells: boolean[], width: i64): i64 cost quadratic(cells.length 
   return count;
 }
 
-// A map of 7 rows of n / 8 columns, every cell a tree, the densest map:
-// cells.length + width is n.
-size squares(n) {
+// kava/cost.shale's input: count_squares' arguments whose size,
+// cells.length + width, is n. The map is the densest, every cell a tree, so
+// each tree scans the rest of its row. It has 7 rows of n / 8 columns, so
+// cells.length + width is 7n / 8 + n / 8 = n, and its few rows keep the
+// claim tight: the work, cells.length × width, is 7n² / 64.
+size count_squares(n) {
   const width = n / 8;
   const cells = [];
   for (let i = 0; i < 7 * width; i++) cells.push(true);
   return [cells, width];
 }
 
-// A map's cells, row by row, each whether it is a tree.
-function cellsOf(text: string): boolean[] {
-  const cells: boolean[] = [];
-  for (let i: i64 = 0; i < text.length; i++) {
-    const c = text.charAt(i);
-    if (c === "#") cells.push(true);
-    else if (c === ".") cells.push(false);
-  }
-  return cells;
-}
+// Two rows of three trees: two squares of side 1, and none of side 2, whose
+// bottom row the map doesn't hold.
+expect count_squares([true, true, true, true, true, true], 3) === 2;
 
-// A map's width: the length of its first row.
-function widthOf(text: string): i64 {
-  const end: i64 = text.indexOf("\n");
-  return end < 0 ? text.length : end;
-}
-
-// A seeded map's cells, `size` by `size`, row by row: each a tree when the
-// Park-Miller generator's next draw (seed * 48271 mod 2^31 - 1), mod 100, is
-// under `density`, as x86/squares/maps.shale's `generated` draws them.
-function seededCells(size: i64, density: i64, seed: i64): boolean[] {
-  const cells: boolean[] = [];
-  let s: i64 = seed;
-  const cellCount: i64 = size * size;
-  for (let i: i64 = 0; i < cellCount; i++) {
-    s = (s * 48271) % 2147483647;
-    cells.push(s % 100 < density);
-  }
-  return cells;
-}
-
-if (RACE_MAPS > 0) {
-  let total: i64 = 0;
-  for (let k: i64 = 0; k < RACE_MAPS; k++) total += squares(seededCells(RACE_SIZE, RACE_DENSITY, RACE_SEED + k), RACE_SIZE);
-  console.log(RACE_MAPS + " maps of " + RACE_SIZE + " by " + RACE_SIZE + " at " + RACE_DENSITY + "% trees: " + total + " squares");
-} else {
-  for (const map of MAPS) console.log(squares(cellsOf(map), widthOf(map)));
-}
+// A full 3 by 3 map: four squares of side 1 and one of side 2.
+expect count_squares([true, true, true, true, true, true, true, true, true], 3) === 5;
