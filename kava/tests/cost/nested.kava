@@ -14,10 +14,11 @@ size firsts(n) {
   return [Array.from({ length: n }, () => [1, 2])];
 }
 
-function pairs(grid) cost linear(grid.length) {
-  let t = 0;
+function pairs(grid: i64[][]): i64 cost linear(grid.length) {
+  let t: i64 = 0;
   for (const row of grid) {
-    for (const d of [0, 1]) t += row[d];
+    const first: i32 = 0;
+    for (const d of [first, 1]) t += row[d];
   }
   return t;
 }

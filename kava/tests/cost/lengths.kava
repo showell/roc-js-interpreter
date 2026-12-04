@@ -23,10 +23,10 @@ size typed_string(n) {
   return [n, "abc"];
 }
 
-function literal(n) cost linear(n) {
-  let count = 0;
-  const xs = [1, 2, 3];
-  for (let j = xs.length; j < n; j++) count++;
+function literal(n: i64): i64 cost linear(n) {
+  let count: i64 = 0;
+  const xs = ["a", "b", "c"];
+  for (let j: i64 = xs.length; j < n; j++) count++;
   return count;
 }
 

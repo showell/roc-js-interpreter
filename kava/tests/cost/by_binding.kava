@@ -2,23 +2,24 @@
 // function the program declares, by that function's own binding, where the
 // lies call a parameter, a local, a pattern's or a loop's name that only
 // shares a declared function's name.
-function g(a) {
+function g(a: i64[]): i64 {
   return a.length;
 }
 
-function apply(a) {
+function apply(a: i64[]): i64 {
   return g(a);
 }
 
-function measured(xs) cost linear(xs.length) {
-  let s = 0;
-  for (let i = 0; i < xs.length; i++) {
+function measured(xs: i64[]): i64 cost linear(xs.length) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += apply(xs) + g(xs);
-    for (const y of [1]) s += g(xs) + y;
+    const one: i64 = 1;
+    for (const y of [one]) s += g(xs) + y;
     s += peek();
   }
   return s;
-  function peek() {
+  function peek(): i64 {
     return xs.length;
   }
 }

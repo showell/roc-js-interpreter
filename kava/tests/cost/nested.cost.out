@@ -5,10 +5,10 @@ PASS firsts (nested.kava, line 7): linear(grid.length) holds
 PASS pairs (nested.kava, line 17): linear(grid.length) holds
   n = 1024, 2048, 4096, 8192
   counts 3072, 6144, 12288, 24576: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS stacked (nested.kava, line 29): linear(grid.length) holds
+PASS stacked (nested.kava, line 30): linear(grid.length) holds
   n = 1024, 2048, 4096, 8192
   counts 3076, 6148, 12292, 24580: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-PASS counted (nested.kava, line 51): linear(grid.length) holds
+PASS counted (nested.kava, line 52): linear(grid.length) holds
   n = 1024, 2048, 4096, 8192
   counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
 kava cost: 4 of 4 claims hold
