@@ -5,10 +5,8 @@ The code here was written by AI coding agents (Claude), with human supervision.
 This README is for orientation. Its counts and its census of gaps drift as lanes land, so trust the code and `wasm/programs.shale` over any number here. wasm is becoming the target for typed KavaScript only (kava/LANGUAGE.md, "Targets"), so parts of it describe a path on its way out.
 
 This folder holds the start of a WebAssembly target for the JavaScript
-subset: a writer of the WebAssembly binary format in Roc, a module it
-writes that prints "hello, world", a numeric module it writes that computes
-Fibonacci numbers modulo m in doubles, the structuring of bytecode jumps,
-a first compiler of the subset's programs of numbers and strings,
+subset: a writer of the WebAssembly binary format in Roc, the structuring
+of bytecode jumps, a first compiler of the subset's programs of numbers and strings,
 js-to-wasm, the runtime's routines (strings, a number's text, `%`, and
 printing through WASI), and the node host that runs the modules. A
 js-to-wasm module imports WASI's `fd_write` and `proc_exit` alone, so it runs under
@@ -35,19 +33,6 @@ supervision.
   lack it; the `end` of a `block`, `loop` or `if` is the caller's `End`.
   The imports are functions, a data segment is active in memory 0, and an
   element segment in table 0.
-- **[roc/Hello.roc](roc/Hello.roc)** is an app on Roc's default platform.
-  Given a text, it prints as hex the module that imports
-  `env.print(ptr, len)`, holds the text in a data segment at the start of
-  its memory, and exports that memory as `memory` and a function `main`
-  that hands the host the text's place and length.
-- **[roc/FibonacciRemainder.roc](roc/FibonacciRemainder.roc)** is a second
-  app. Given n and m, it prints as hex the module whose `main` steps
-  a, b = b, (a + b) mod m n times in f64 locals, by a `loop` inside a
-  `block` with an i64 count, and hands a to the host's
-  `env.print_number(f64)`. f64 has no remainder, so the module computes
-  x - trunc(x / m) * m, which is JavaScript's `%` exactly for m up to 2^52;
-  [fibonacci_remainder.js](fibonacci_remainder.js) is the same loop in
-  plain JavaScript.
 - **[roc/Structure.roc](roc/Structure.roc)** turns a function's bytecode,
   whose jumps go by offsets, into WebAssembly's structured control: nested
   `block`, `loop` and `if`, and `br` and `br_if` by depth. It is Norman
@@ -226,17 +211,13 @@ supervision.
   start, so the total is exactly the instructions the module ran, whatever
   the box's load. Its header says where a block starts.
 - **[host.mjs](host.mjs)** is the host, in node: it instantiates a module
-  with node's WASI (`node:wasi`) and [host_imports.mjs](host_imports.mjs)'s
-  `env` imports, which only Hello.roc's and FibonacciRemainder.roc's
-  modules use (`env.print`, the bytes from the module's memory, and
-  `env.print_number`, a number as console.log spells it). A module that
-  exports `_start`, as js-to-wasm's do, is started by node's WASI; any
-  other has `main` called. A module that fails to load or traps ends node
-  with an error. A counted module's total goes to stderr, `counted: N`,
+  with node's WASI (`node:wasi`) and starts it, a WASI command, by its
+  `_start`. A module that fails to load or traps ends node with an
+  error. A counted module's total goes to stderr, `counted: N`,
   when it returns.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
   module and its program's JavaScript run alternately in one node (the
-  module's `fd_write` is host_imports.mjs's `wasi_kept`, which keeps the
+  module's `fd_write` is [host_imports.mjs](host_imports.mjs)'s `wasi_kept`, which keeps the
   bytes as the JavaScript's console.log is kept, so neither side's timing
   holds a write to a file), the
   warm-up runs left out, the first run reported apart, and the medians of
@@ -641,22 +622,11 @@ made once before the side loop.
 
 ## How it is checked
 
-`shale wasm/hello.shale`, from the repository's root, runs
-`roc test wasm/roc/Hello.roc`, which runs every expect of Wasm.roc and
-Hello.roc, and holds their number exactly. The expects hold LEB128 at the
-edges of each byte count and at the 64-bit limits, each instruction's
-bytes, small modules byte for byte, and the hello module whole, section by
-section. Then it builds Hello.roc on the dev backend, writes the module for
-"hello, world" and a newline under the build mount as `hello.wasm`, runs it
-under node through host.mjs, and holds what it printed and its exit code
-exactly.
-
-`shale wasm/fibonacci_remainder.shale` runs FibonacciRemainder.roc's
-expects (Wasm.roc's among them), holding their number exactly, then for
-each of a few cases of n and m writes the module, runs it under node and
-holds what it printed to what fibonacci_remainder.js prints under node,
-exactly. The cases include m = 2^52 - 1, where an inexact remainder would
-show.
+`roc test wasm/roc/JsToWasm.roc` runs every expect js-to-wasm reaches,
+Wasm.roc's among them, and check.shale holds their number exactly.
+Wasm.roc's hold LEB128 at the edges of each byte count and at the 64-bit
+limits, each instruction's bytes, and small modules byte for byte, section
+by section.
 
 `shale wasm/programs.shale` builds js-to-wasm, compiles each program in
 [tests/](tests/) from its typed port, kava/tests/wasm/<name>.kava, to a
@@ -665,8 +635,7 @@ wait on), runs it under node through host.mjs and holds what it printed to
 node running the original program, exactly, and
 runs it again under wasmtime (the `wasmtime:` mount) with nothing of ours,
 held the same: a
-recursive and an iterative fib, F(n) mod m in doubles at
-fibonacci_remainder.js's moduli, nested and labelled loops with `break`
+recursive and an iterative fib, F(n) mod m in doubles up to m = 2^52 - 1, nested and labelled loops with `break`
 and `continue`, calls between functions, printing's edges (-0, NaN,
 the infinities, 1e21, 0.1 + 0.2, `%`'s signs), the edges an integer kind
 must keep (±2^31, 2^53's, -0 from a product and a remainder, division by
@@ -724,8 +693,9 @@ uncounted module prints the program's lines alone. The module prints by
 itself, so its printing's instructions count too; they are measured from
 `console.log(n);` and held beside the loop's hand count.
 
-`check.shale` runs all four, and runs `roc check` and `roc test` of Hello.roc,
-FibonacciRemainder.roc and JsToWasm.roc as roots. wasm/lints.shale gives the Roc lints
+`check.shale` runs wasm/programs.shale, wasm/counted.shale and
+wasm/pages.shale, and runs `roc check` and `roc test` of JsToWasm.roc and
+WasmStructure.roc as roots. wasm/lints.shale gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 

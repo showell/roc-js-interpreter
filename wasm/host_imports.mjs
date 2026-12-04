@@ -1,10 +1,5 @@
-// The imports a WebAssembly module of wasm/ is given by our own JavaScript,
-// the one home of them for wasm/host.mjs and wasm/bench.mjs.
-//
-// `host_imports(write, memory)` is the first bricks' `env` (wasm/roc/Hello.roc,
-// FibonacciRemainder.roc): `env.print(ptr, len)`, the `len` bytes at `ptr`
-// in the module's exported `memory`; `env.print_number(x)`, an f64 as
-// console.log writes a number, and a newline.
+// The imports wasm/bench.mjs gives a WebAssembly module, by our own
+// JavaScript.
 //
 // `wasi_kept(write, memory)` is bench.mjs's WASI: js-to-wasm's modules print
 // through `wasi_snapshot_preview1.fd_write` alone (wasm/roc/Printing.roc),
@@ -16,25 +11,6 @@
 // `write(text)` takes what the module prints, a string or bytes. `memory()`
 // gives the instance's memory, which exists only once the module is
 // instantiated.
-
-// A number as console.log writes it: `String`'s spelling, but for -0,
-// which console.log writes as `-0` and `String` as `0`.
-export function spelled(x) {
-  return Object.is(x, -0) ? "-0" : String(x);
-}
-
-export function host_imports(write, memory) {
-  return {
-    env: {
-      print(ptr, len) {
-        write(new Uint8Array(memory().buffer, ptr >>> 0, len >>> 0));
-      },
-      print_number(x) {
-        write(`${spelled(x)}\n`);
-      },
-    },
-  };
-}
 
 const BAD_FILE = 8;
 
