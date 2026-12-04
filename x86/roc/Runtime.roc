@@ -251,13 +251,13 @@ Runtime :: [].{
 	## `process.argv`'s array once its first read has made it, else 0: a
 	## root, so the collector keeps it, and every read gives the same array,
 	## as node's does.
-	process_argv_place : X86.Mem
-	process_argv_place = Emit.mem(R13, 64)
+	program_arguments_place : X86.Mem
+	program_arguments_place = Emit.mem(R13, 64)
 
 	## The routine that gives `process.argv` in `rax` (LanguageRoutines'
-	## `process_argv_items`).
-	process_argv : Str
-	process_argv = "runtime_process_argv"
+	## `program_arguments_items`).
+	program_arguments : Str
+	program_arguments = "runtime_program_arguments"
 
 	## The same for a class's method called through a value: the array of
 	## its receiver, in `r8`, then the `rsi` arguments at `rdi`.
@@ -649,7 +649,7 @@ stack_size = 6 * 1024 * 1024
 ## `try`'s handler (16, 0 when none waits), the timers' places, 24 to
 ## 48, which `Timers` holds and describes, and whether a method was ever
 ## shadowed (56, `Runtime.shadowed_place`), and `process.argv`'s array (64,
-## `Runtime.process_argv_place`). The collector reads every
+## `Runtime.program_arguments_place`). The collector reads every
 ## place before it as a root (`Heap.runtime_roots_size`).
 buffer_place : I64
 buffer_place = Heap.runtime_roots_size

@@ -28,15 +28,15 @@ LanguageRoutines :: [].{
 		language_items,
 		exception_items,
 		builtin_items,
-		process_argv_items,
+		program_arguments_items,
 		string_method_items,
 		spread_items,
 	].join()
 }
 
-## `runtime_process_argv`: `process.argv`, made at its first read from the
+## `runtime_program_arguments`: `process.argv`, made at its first read from the
 ## kernel's arguments (`Heap.entry_stack_place`) and kept at
-## `Runtime.process_argv_place`. Its items 0 and 1 are both the
+## `Runtime.program_arguments_place`. Its items 0 and 1 are both the
 ## executable's own path, its first argument, since the runtime and the
 ## script are one file; the program's arguments follow from item 2, as in
 ## node. A run mode the start takes from the first argument (the heap's
@@ -46,116 +46,133 @@ LanguageRoutines :: [].{
 ## stops the program, since a length here counts bytes. The array's frame on
 ## the machine's stack: the first argument a program's (8 above `rsp`), the
 ## next item to fill (`rsp`).
-process_argv_items : List(Assembly.Statement)
-process_argv_items = {
+program_arguments_items : List(Assembly.Statement)
+program_arguments_items = {
 	argument = |index| Based({
 		base: R8,
 		index: Scaled({ reg: index, scale: Times8 }),
 		displacement: 8,
 	})
-	made = [
-		Emit.mark(Runtime.process_argv),
-		Emit.load(Rax, Runtime.process_argv_place),
-		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_process_argv_done"),
-		Emit.load(R8, Heap.entry_stack_place),
-		Emit.load(Rcx, Emit.mem(R8, 0)),
-		Emit.imm(Rdx, 1),
-		Emit.cmp_imm(Rcx, 2),
-		Emit.jcc(B, "runtime_process_argv_first"),
-		Emit.load(Rax, Heap.mode_place),
-		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_process_argv_moded"),
-		Emit.load(Rsi, Emit.mem(R8, 16)),
-		Emit.load(Rsi, Emit.mem(Rsi, 0)),
-		Emit.imm(Rax, Profiler.argument_bits),
-		Emit.cmp(Rsi, Rax),
-		Emit.jcc(Ne, "runtime_process_argv_first"),
-		Emit.mark("runtime_process_argv_moded"),
-		Emit.imm(Rdx, 2),
-		Emit.mark("runtime_process_argv_first"),
-		# The items: the path twice, then the arguments from the first, none
-		# when the count is below it (a program started with no arguments).
-		Emit.cmp(Rcx, Rdx),
-		Emit.jcc(Ae, "runtime_process_argv_counted"),
-		Emit.mov(Rcx, Rdx),
-		Emit.mark("runtime_process_argv_counted"),
-		Emit.mov(Rdi, Rcx),
-		Emit.minus(Rdi, Rdx),
-		Emit.plus_imm(Rdi, 2),
-		Emit.save(Rdx),
-		Emit.call(Runtime.new_array),
-		Emit.store(Runtime.process_argv_place, Rax),
-		# The path: none when the kernel gave no arguments at all.
-		Emit.load(R8, Heap.entry_stack_place),
-		Emit.zero(Rdi),
-		Emit.load(Rcx, Emit.mem(R8, 0)),
-		Emit.test(Rcx, Rcx),
-		Emit.jcc(E, "runtime_process_argv_pathless"),
-		Emit.load(Rdi, Emit.mem(R8, 8)),
-		Emit.mark("runtime_process_argv_pathless"),
-		Emit.call("runtime_argument_text"),
-		Emit.load(Rcx, Runtime.process_argv_place),
-	]
-		.concat(RuntimeBuilders.unboxed_items(Rcx))
-		.concat([
+	made = List.join([
+		[
+			Emit.mark(Runtime.program_arguments),
+			Emit.load(Rax, Runtime.program_arguments_place),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, "runtime_program_arguments_done"),
+			Emit.load(R8, Heap.entry_stack_place),
+			Emit.load(Rcx, Emit.mem(R8, 0)),
+			Emit.imm(Rdx, 1),
+			Emit.cmp_imm(Rcx, 2),
+			Emit.jcc(B, "runtime_program_arguments_first"),
+			Emit.load(Rax, Heap.mode_place),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, "runtime_program_arguments_moded"),
+			Emit.load(Rsi, Emit.mem(R8, 16)),
+			Emit.load(Rsi, Emit.mem(Rsi, 0)),
+			Emit.imm(Rax, Profiler.argument_bits),
+			Emit.cmp(Rsi, Rax),
+			Emit.jcc(Ne, "runtime_program_arguments_first"),
+			Emit.mark("runtime_program_arguments_moded"),
+			Emit.imm(Rdx, 2),
+			Emit.mark("runtime_program_arguments_first"),
+			# The items: the path twice, then the arguments from the first, none
+			# when the count is below it (a program started with no arguments).
+			Emit.cmp(Rcx, Rdx),
+			Emit.jcc(Ae, "runtime_program_arguments_counted"),
+			Emit.mov(Rcx, Rdx),
+			Emit.mark("runtime_program_arguments_counted"),
+			Emit.mov(Rdi, Rcx),
+			Emit.minus(Rdi, Rdx),
+			Emit.plus_imm(Rdi, 2),
+			Emit.save(Rdx),
+			Emit.call(Runtime.new_array),
+			Emit.store(Runtime.program_arguments_place, Rax),
+			# The path: none when the kernel gave no arguments at all.
+			Emit.load(R8, Heap.entry_stack_place),
+			Emit.zero(Rdi),
+			Emit.load(Rcx, Emit.mem(R8, 0)),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, "runtime_program_arguments_pathless"),
+			Emit.load(Rdi, Emit.mem(R8, 8)),
+			Emit.mark("runtime_program_arguments_pathless"),
+			Emit.call("runtime_argument_text"),
+			Emit.load(Rcx, Runtime.program_arguments_place),
+		],
+		RuntimeBuilders.unboxed_items(Rcx),
+		[
 			Emit.load(R8, Emit.mem(Rcx, 16)),
 			Emit.store(Emit.mem(R8, 0), Rax),
 			Emit.store(Emit.mem(R8, 8), Rax),
 			Emit.imm(Rax, 2),
 			Emit.save(Rax),
-			Emit.mark("runtime_process_argv_next"),
+			Emit.mark("runtime_program_arguments_next"),
 			Emit.load(R8, Heap.entry_stack_place),
 			Emit.load(Rcx, Emit.mem(R8, 0)),
 			Emit.load(Rax, Emit.mem(Rsp, 0)),
 			Emit.load(Rsi, Emit.mem(Rsp, 8)),
-			Emit.lea(Rsi, Emit.mem_index({ base: Rsi, index: Rax, displacement: -2 })),
+			Emit.lea(
+				Rsi,
+				Emit.mem_index({
+					base: Rsi,
+					index: Rax,
+					displacement: -2,
+				}),
+			),
 			Emit.cmp(Rsi, Rcx),
-			Emit.jcc(Ae, "runtime_process_argv_filled"),
+			Emit.jcc(Ae, "runtime_program_arguments_filled"),
 			Emit.load(Rdi, argument(Rsi)),
 			Emit.call("runtime_argument_text"),
-			Emit.load(Rcx, Runtime.process_argv_place),
-		])
-		.concat(RuntimeBuilders.unboxed_items(Rcx))
-		.concat([
+			Emit.load(Rcx, Runtime.program_arguments_place),
+		],
+		RuntimeBuilders.unboxed_items(Rcx),
+		[
 			Emit.load(R8, Emit.mem(Rcx, 16)),
 			Emit.load(Rdx, Emit.mem(Rsp, 0)),
 			Emit.store(RuntimeBuilders.listed_item(Rdx), Rax),
 			Emit.plus_imm(Rdx, 1),
 			Emit.store(Emit.mem(Rsp, 0), Rdx),
-			Emit.jmp("runtime_process_argv_next"),
-			Emit.mark("runtime_process_argv_filled"),
+			Emit.jmp("runtime_program_arguments_next"),
+			Emit.mark("runtime_program_arguments_filled"),
 			Emit.plus_imm(Rsp, 16),
-			Emit.load(Rax, Runtime.process_argv_place),
-			Emit.mark("runtime_process_argv_done"),
+			Emit.load(Rax, Runtime.program_arguments_place),
+			Emit.mark("runtime_program_arguments_done"),
 			Emit.ret,
-		])
+		],
+	])
 	# `runtime_argument_text`: the string of the NUL-ended bytes at `rdi`
 	# (none, 0, is the empty string), boxed in `rax`: the empty string and a
 	# byte's are the read-only segment's, any other a new block.
-	text = [
-		Emit.mark("runtime_argument_text"),
-		Emit.zero(Rcx),
-		Emit.test(Rdi, Rdi),
-		Emit.jcc(E, "runtime_argument_text_counted"),
-		Emit.mark("runtime_argument_text_byte"),
-		Emit.byte_load(Rax, Emit.mem_index({ base: Rdi, index: Rcx, displacement: 0 })),
-		Emit.test(Rax, Rax),
-		Emit.jcc(E, "runtime_argument_text_counted"),
-		Emit.cmp_imm(Rax, 128),
-		Emit.jcc(Ae, "runtime_argument_text_wide"),
-		Emit.plus_imm(Rcx, 1),
-		Emit.jmp("runtime_argument_text_byte"),
-		Emit.mark("runtime_argument_text_counted"),
-		Emit.address_of(Rax, "runtime_text_empty"),
-		Emit.test(Rcx, Rcx),
-		Emit.jcc(E, "runtime_argument_text_boxed"),
-		Emit.cmp_imm(Rcx, 1),
-		Emit.jcc(Ne, "runtime_argument_text_long"),
-		Emit.byte_load(Rax, Emit.mem(Rdi, 0)),
-	]
-		.concat(RuntimeBuilders.one_byte_text_items)
-		.concat([
+	text = List.join([
+		[
+			Emit.mark("runtime_argument_text"),
+			Emit.zero(Rcx),
+			Emit.test(Rdi, Rdi),
+			Emit.jcc(E, "runtime_argument_text_counted"),
+			Emit.mark("runtime_argument_text_byte"),
+			Emit.byte_load(
+				Rax,
+				Emit.mem_index({
+					base: Rdi,
+					index: Rcx,
+					displacement: 0,
+				}),
+			),
+			Emit.test(Rax, Rax),
+			Emit.jcc(E, "runtime_argument_text_counted"),
+			Emit.cmp_imm(Rax, 128),
+			Emit.jcc(Ae, "runtime_argument_text_wide"),
+			Emit.plus_imm(Rcx, 1),
+			Emit.jmp("runtime_argument_text_byte"),
+			Emit.mark("runtime_argument_text_counted"),
+			Emit.address_of(Rax, "runtime_text_empty"),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, "runtime_argument_text_boxed"),
+			Emit.cmp_imm(Rcx, 1),
+			Emit.jcc(Ne, "runtime_argument_text_long"),
+			Emit.byte_load(Rax, Emit.mem(Rdi, 0)),
+		],
+		RuntimeBuilders.one_byte_text_items,
+		[
 			Emit.jmp("runtime_argument_text_boxed"),
 			Emit.mark("runtime_argument_text_long"),
 			Emit.save(Rdi),
@@ -168,11 +185,12 @@ process_argv_items = {
 			Emit.lea(Rdi, Emit.mem(Rax, 8)),
 			Instruction(RepMovsb),
 			Emit.mark("runtime_argument_text_boxed"),
-		])
-		.concat(RuntimeBuilders.boxed_string_items)
-		.concat([Emit.ret, Emit.mark("runtime_argument_text_wide")])
-		.concat(RuntimeBuilders.stopping_items("runtime_text_wide_argument"))
-	made.concat(text)
+		],
+		RuntimeBuilders.boxed_string_items,
+		[Emit.ret, Emit.mark("runtime_argument_text_wide")],
+		RuntimeBuilders.stopping_items("runtime_text_wide_argument"),
+	])
+	List.concat(made, text)
 }
 
 ## `runtime_power`, `runtime_type_of`, `runtime_pack` and

@@ -5,11 +5,11 @@
 ## program uses neither has neither the imports nor the routines, and is
 ## what it was before this module, byte for byte.
 ##
-## **`process.argv`** is an array of strings made once, by `argv`, which the
+## **`process.argv`** is an array of strings made once, by `array`, which the
 ## program's own code calls first (Lower.roc's `program_module`), so it is
 ## made before any loop's heap can be handed back (wasm/roc/PassReset.roc),
 ## and kept in a global of its own; each read of `process.argv` calls
-## `argv` again, which answers the global. Its items 0 and 1 are both
+## `array` again, which answers the global. Its items 0 and 1 are both
 ## WASI's argument 0, the module's path (what wasm/host.mjs and wasmtime
 ## pass), since the runtime and the script are one file; the program's own
 ## arguments follow from item 2, as in node. Each argument's bytes are
@@ -36,18 +36,26 @@ Arguments :: [].{
 	## The imports a module adds after Printing.roc's two (functions 2 and
 	## 3): WASI's two calls that hand over the arguments, when the program
 	## reads `process.argv`.
-	wasi_imports : Arguments.Uses -> List({ module_name : Str, name : Str, signature : Wasm.FunctionType })
-	wasi_imports = |uses|
+	## A host function a module imports: its module's name, its own and its
+	## type.
+	Import : {
+		module_name : Str,
+		name : Str,
+		signature : Wasm.FunctionType,
+	}
+
+	argument_imports : Arguments.Uses -> List(Arguments.Import)
+	argument_imports = |uses|
 		if uses.arguments {
 			[sizes_import, values_import]
 		} else {
 			[]
 		}
 
-	## `argv()`: `process.argv`, made at the first call and kept in its
+	## `array()`: `process.argv`, made at the first call and kept in its
 	## global, an array boxed in an `i64`.
-	argv_routine : U64
-	argv_routine = 0
+	array_routine : U64
+	array_routine = 0
 
 	## `number(s)`: `Number` of the string `s`, an `f64`, or a stop.
 	number_routine : U64
@@ -55,26 +63,17 @@ Arguments :: [].{
 
 	## The routines' names, in order, for the name section (Names.roc).
 	routine_names : List(Str)
-	routine_names = ["argv", "number_of_text"]
-
-	## How many routines a module of these uses gets after Printing.roc's:
-	## both, when it uses either, a routine its program can't call being
-	## `unreachable` alone; else none.
-	routines_count : Arguments.Uses -> U64
-	routines_count = |uses|
-		if uses.arguments or uses.numbers {
-			Arguments.routine_names.len()
-		} else {
-			0
-		}
+	routine_names = ["arguments_array", "number_of_text"]
 
 	## The text `number` stops with.
 	number_text : Str
 	number_text = "wasm: `Number` of text other than a sign and up to 15 digits is not compiled yet"
 
-	## The routines, given what the program uses and where the module puts
-	## what they call: Strings.roc's `allocate`, Arrays.roc's `new` and
-	## `value_push`, the two imports, the global `argv` keeps its array in,
+	## The routines a module gets after Printing.roc's: both when its program
+	## uses either, a routine it can't call being `unreachable` alone, else
+	## none. Given what the program uses and where the module puts what they
+	## call: Strings.roc's `allocate`, Arrays.roc's `new` and
+	## `value_push`, the two imports, the global `array` keeps its array in,
 	## Printing.roc's trap routine, and the module's string constants by
 	## their texts, `number_text` among them when the program calls `Number`.
 	routines : {
@@ -89,10 +88,10 @@ Arguments :: [].{
 		constants : Dict(Str, U64),
 	} -> List(Strings.Routine)
 	routines = |places| {
-		argv = {
+		array = {
 			signature: { parameters: [], results: [I64] },
 			locals: List.repeat(I32, 9).append(I64),
-			instructions: argv_instructions({
+			instructions: array_instructions({
 				allocate: places.allocate,
 				new_array: places.new_array,
 				value_push: places.value_push,
@@ -104,7 +103,8 @@ Arguments :: [].{
 		number_signature = { parameters: [I64], results: [F64] }
 		number =
 			if places.uses.numbers {
-				text_at = places.constants.get(Arguments.number_text) ?? crash "Arguments.routines: a module that calls `Number` holds its text"
+				missing = "Arguments.routines: a module that calls `Number` holds its text"
+				text_at = places.constants.get(Arguments.number_text) ?? crash missing
 				{
 					signature: number_signature,
 					locals: [I32, I32, I32, I32, I64, I32],
@@ -119,17 +119,17 @@ Arguments :: [].{
 			} else {
 				{ ..routine, locals: [], instructions: [Unreachable] }
 			}
-		if Arguments.routines_count(places.uses) == 0 {
+		if !places.uses.arguments and !places.uses.numbers {
 			[]
 		} else {
-			[kept(argv, places.uses.arguments), number]
+			[kept(array, places.uses.arguments), number]
 		}
 	}
 }
 
 ## WASI's `args_sizes_get(count, bytes)`: the arguments' count and their
 ## bytes', each written at its address.
-sizes_import : { module_name : Str, name : Str, signature : Wasm.FunctionType }
+sizes_import : Arguments.Import
 sizes_import = {
 	module_name: "wasi_snapshot_preview1",
 	name: "args_sizes_get",
@@ -138,7 +138,7 @@ sizes_import = {
 
 ## WASI's `args_get(pointers, bytes)`: each argument's NUL-ended bytes, and
 ## its address among the pointers.
-values_import : { module_name : Str, name : Str, signature : Wasm.FunctionType }
+values_import : Arguments.Import
 values_import = {
 	module_name: "wasi_snapshot_preview1",
 	name: "args_get",
@@ -153,11 +153,11 @@ word = { align: 2, offset: 0 }
 byte : Wasm.MemoryArgument
 byte = { align: 0, offset: 0 }
 
-## `argv`'s body. Its locals: 0 the count of arguments, 1 their bytes, 2
+## `array`'s body. Its locals: 0 the count of arguments, 1 their bytes, 2
 ## the pointers' block, 3 the bytes' block, 4 the next argument's place, 5
 ## an argument's address, 6 its length, 7 its UTF-16 units, 8 a string's
 ## block, 9 the array (an `i64`).
-argv_instructions : {
+array_instructions : {
 	allocate : U64,
 	new_array : U64,
 	value_push : U64,
@@ -165,7 +165,7 @@ argv_instructions : {
 	values_import : U64,
 	global : U64,
 } -> List(Wasm.Instruction)
-argv_instructions = |places| {
+array_instructions = |places| {
 	count = 0
 	bytes = 1
 	pointers = 2
@@ -177,7 +177,13 @@ argv_instructions = |places| {
 	made = 8
 	array = 9
 	# A WASI call's errno, which is 0 unless the host failed: a trap then.
-	checked = [I32Eqz, I32Eqz, If(Empty), Unreachable, End]
+	checked = [
+		I32Eqz,
+		I32Eqz,
+		If(Empty),
+		Unreachable,
+		End,
+	]
 	# The string of the NUL-ended bytes at `at`, its UTF-16 units counted as
 	# StringLayout's `code_units` counts them, pushed onto the array.
 	pushed = List.join([
@@ -353,8 +359,8 @@ argv_instructions = |places| {
 ## The statements that leave 1 when the byte in local `at_byte` is
 ## JavaScript's whitespace in ASCII (a space, or a tab to a carriage
 ## return), else 0.
-spaced : U64 -> List(Wasm.Instruction)
-spaced = |at_byte| [
+whitespace_test_instructions : U64 -> List(Wasm.Instruction)
+whitespace_test_instructions = |at_byte| [
 	LocalGet(at_byte),
 	I32Const(32),
 	I32Eq,
@@ -414,7 +420,7 @@ number_instructions = |places| {
 			I32Load8U(byte),
 			LocalSet(read),
 		],
-		spaced(read),
+		whitespace_test_instructions(read),
 		[
 			I32Eqz,
 			BrIf(1),
@@ -438,7 +444,7 @@ number_instructions = |places| {
 			I32Load8U(byte),
 			LocalSet(read),
 		],
-		spaced(read),
+		whitespace_test_instructions(read),
 		[
 			I32Eqz,
 			BrIf(1),

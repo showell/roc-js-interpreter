@@ -733,33 +733,29 @@ BuiltinLowering :: [].{
 	static_names : List(Str)
 	static_names = ["Math", "Object", "String", "Array", "Number"]
 
-	## `Date`, which the front end declares nowhere (the VM has none), read
-	## where its property follows: `Date.now()` is compiled, and every other
-	## use of it refused, so a program that runs here runs alike in node.
-	date_items : LoweringBasics.Site,
+	## The builtins the front end declares nowhere (the VM has neither),
+	## read where their property follows: `Date`, for `Date.now()`, and
+	## `process`, for `process.argv`. Every other use of either is refused, so
+	## a program that runs here runs alike in node; any other name is
+	## refused as declared nowhere, which throws in node.
+	undeclared_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
+		name : Str,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
-	date_items = |site, { state }|
-		match site.code.ops.get(site.at + 1) {
-			Ok(MethodLookup(_, _)) | Ok(GetProperty(_, _)) =>
-				Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Static("Date"))))
-			_ => LoweringBasics.refusal(site, "`Date` is compiled only as `Date.now()`")
+	undeclared_items = |site, { state, name }| {
+		named = LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name)))
+		match (name, site.code.ops.get(site.at + 1)) {
+			("Date", Ok(MethodLookup(_, _))) | ("Date", Ok(GetProperty(_, _))) => Ok(named)
+			("Date", _) => LoweringBasics.refusal(site, "`Date` is compiled only as `Date.now()`")
+			("process", Ok(GetProperty("argv", _))) => Ok(named)
+			("process", _) => {
+				why = "`process` is compiled only as `process.argv`"
+				LoweringBasics.refusal(site, why)
+			}
+			_ => LoweringBasics.refusal(site, "`${name}` is declared nowhere, which throws in node")
 		}
-
-	## `process`, which the front end declares nowhere (the VM has none), read
-	## where `.argv` follows: `process.argv` is compiled, and every other use
-	## of it refused.
-	process_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
-	process_items = |site, { state }|
-		match site.code.ops.get(site.at + 1) {
-			Ok(GetProperty("argv", _)) =>
-				Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Static("process"))))
-			_ => LoweringBasics.refusal(site, "`process` is compiled only as `process.argv`")
-		}
+	}
 
 	## The functions a builtin object holds, compiled or refused by name when
 	## called.
@@ -823,13 +819,13 @@ BuiltinLowering :: [].{
 			("Math", "PI") => constant(0x400921FB54442D18)
 			("Math", "E") => constant(0x4005BF0A8B145769)
 			# The program's arguments, an array made once (Runtime's
-			# `process_argv`).
+			# `program_arguments`).
 			("process", "argv") =>
 				Ok(
 					LoweringBasics.falling(
 						LoweringBasics.site_items(
 							site,
-							|_| [Emit.call(Runtime.process_argv), Emit.store(top, Rax)],
+							|_| [Emit.call(Runtime.program_arguments), Emit.store(top, Rax)],
 						),
 						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
 					),

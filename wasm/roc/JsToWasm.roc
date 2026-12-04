@@ -144,7 +144,10 @@ write_module! = |given, finish| {
 						compiled,
 						{
 							first: finished.function_imports.len(),
-							routines: Printing.routine_names.concat(Arguments.routine_names.take_first(extra)),
+							routines: List.concat(
+								Printing.routine_names,
+								Arguments.routine_names.take_first(extra),
+							),
 						},
 					)
 				}

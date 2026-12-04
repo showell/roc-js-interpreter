@@ -2622,7 +2622,10 @@ KavaTyping :: [].{
 			_ =>
 				match object {
 					Name("Math", Global(_), _) => (after, Plain(Number))
-					Name("process", Undeclared, _) if key == "argv" => (after, Declared(Items(Text)))
+					Name("process", Undeclared, _) if key == "argv" => (
+						after,
+						Declared(Items(Text)),
+					)
 					_ => (after, KavaTyping.unknown(text, UntypedProperty))
 				}
 		}

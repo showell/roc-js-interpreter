@@ -155,5 +155,8 @@ word_bits = |word| {
 	$bits
 }
 
+## A word's first byte is its bits' lowest.
 expect word_bits("ab") == 0x6261
+
+## `profile`'s seven bytes, its NUL the eighth, a load of 8 bytes.
 expect word_bits("profile") == 0x656C69666F7270
