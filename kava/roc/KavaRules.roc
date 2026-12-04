@@ -45,8 +45,7 @@ KavaRules :: [].{
 			.keep_if(|costed| costed.name == "" or !reader.sizes.contains(costed.name))
 			.map(
 				|costed| {
-					on_line = |token| token.line == costed.claim.line and token.kind == Name("cost")
-					index = reader.tokens.find_first_index(on_line) ?? 0
+					index = costed.claim.token
 					named = if costed.name == "" {
 						"a function with no name"
 					} else {

@@ -51,6 +51,7 @@ import js.Ast
 import js.Lexer
 import KavaBindings
 import KavaCost
+import KavaCostSize
 import KavaState
 
 KavaCostCheck :: [].{
@@ -137,7 +138,7 @@ KavaCostCheck :: [].{
 
 	## A declared function's cost, as its callers take it.
 	Summary : [
-		Claimed(KavaState.CostClass),
+		Claimed(KavaState.Claim),
 		Inferred(KavaCostCheck.Degree, Str),
 		Recursive(Str),
 		Unknown(KavaCostCheck.Unpriced),
@@ -227,7 +228,7 @@ KavaCostCheck :: [].{
 		for costed in reader.cost_claims {
 			match (
 				KavaCostCheck.claimed_span(reader, costed),
-				KavaCostCheck.claimed_degree(costed.claim.class),
+				KavaCostCheck.claimed_degree(costed.claim),
 			) {
 				(Ok(span), Ok(degree)) => {
 					KavaCostCheck.body_held(
@@ -433,14 +434,14 @@ KavaCostCheck :: [].{
 	is_free = |degree| degree == KavaCostCheck.constant
 
 	## A claim's degree, for a class the check enforces.
-	claimed_degree : KavaState.CostClass -> Try(KavaCostCheck.Degree, [Drafted])
-	claimed_degree = |class| match class {
+	claimed_degree : KavaState.Claim -> Try(KavaCostCheck.Degree, [Drafted])
+	claimed_degree = |claim| match claim.over {
 		Constant => Ok(KavaCostCheck.constant)
-		Logarithmic(_) => Ok(KavaCostCheck.logarithmic)
-		Linear(_) => Ok(KavaCostCheck.linear)
-		Linearithmic(_) => Ok(KavaCostCheck.linearithmic)
-		Quadratic(_) => Ok(KavaCostCheck.quadratic)
-		Drafted(_, _) => Err(Drafted)
+		Over({ class: Logarithmic, .. }) => Ok(KavaCostCheck.logarithmic)
+		Over({ class: Linear, .. }) => Ok(KavaCostCheck.linear)
+		Over({ class: Linearithmic, .. }) => Ok(KavaCostCheck.linearithmic)
+		Over({ class: Quadratic, .. }) => Ok(KavaCostCheck.quadratic)
+		Over({ class: Cubic, .. }) => Err(Drafted)
 	}
 
 	## The cheapest class the check enforces that holds a degree, or none
@@ -461,14 +462,10 @@ KavaCostCheck :: [].{
 	}
 
 	## A class as a fault writes it: `linear(xs.length)`.
-	class_text : KavaState.CostClass -> Str
-	class_text = |class| match class {
+	class_text : KavaState.Claim -> Str
+	class_text = |claim| match claim.over {
 		Constant => "constant"
-		Logarithmic(size) => "logarithmic(${size})"
-		Linear(size) => "linear(${size})"
-		Linearithmic(size) => "linearithmic(${size})"
-		Quadratic(size) => "quadratic(${size})"
-		Drafted(word, size) => "${word}(${size})"
+		Over({ class, size }) => "${KavaCost.sized_word(class)}(${size.text})"
 	}
 
 	## A degree as a fault names it.
@@ -1653,7 +1650,7 @@ KavaCostCheck :: [].{
 		var $known = Dict.empty()
 		for costed in reader.cost_claims {
 			if costed.name != "" and !$known.contains(costed.name) {
-				$known = $known.insert(costed.name, Claimed(costed.claim.class))
+				$known = $known.insert(costed.name, Claimed(costed.claim))
 			}
 		}
 		for declared in reader.functions {
@@ -1854,7 +1851,7 @@ KavaCostCheck :: [].{
 	summary_degree : KavaCostCheck.Summary -> KavaCostCheck.Degree
 	summary_degree = |summary| match summary {
 		# A drafted class (`cubic`) is taken as n^3, the power that bounds it.
-		Claimed(class) => match KavaCostCheck.claimed_degree(class) {
+		Claimed(claim) => match KavaCostCheck.claimed_degree(claim) {
 			Ok(degree) => degree
 			Err(Drafted) => { power: 3, logs: 0 }
 		}
@@ -2032,96 +2029,77 @@ KavaCostCheck :: [].{
 			}
 		}
 		# A claim is exact: one looser than the cheapest class that holds the
-		# proved cost is refused at the claim, naming that class.
+		# proved cost is refused at the claim, naming that class. `constant`
+		# is looser than no class.
 		tight = KavaCostCheck.class_holding($proved) ?? judged.degree
-		if KavaCostCheck.is_past(judged.degree, tight) {
-			claim = judged.costed.claim
-			named = if judged.costed.name == "" {
-				"the function"
-			} else {
-				"`${judged.costed.name}`"
+		claim = judged.costed.claim
+		match claim.over {
+			Over({ size, .. }) if KavaCostCheck.is_past(judged.degree, tight) => {
+				named = if judged.costed.name == "" {
+					"the function"
+				} else {
+					"`${judged.costed.name}`"
+				}
+				declared = KavaCostCheck.class_text(claim)
+				word = KavaCostCheck.degree_word(tight)
+				(proved, fix) = if tight == KavaCostCheck.constant {
+					("constant time", "cost constant")
+				} else {
+					("${word}(${size.text})", "cost ${word}(${size.text})")
+				}
+				why = "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}"
+				Err({
+					why: "${why}: claim `${fix}`",
+					line: claim.line,
+					column: claim.column,
+				})
 			}
-			declared = KavaCostCheck.class_text(claim.class)
-			# A looser claim is never `constant`, so it has a size.
-			size = match claim.class {
-				Logarithmic(sized) => sized
-				Linear(sized) => sized
-				Linearithmic(sized) => sized
-				Quadratic(sized) => sized
-				Drafted(_, sized) => sized
-				Constant => "size"
-			}
-			word = KavaCostCheck.degree_word(tight)
-			(proved, fix) = if tight == KavaCostCheck.constant {
-				("constant time", "cost constant")
-			} else {
-				("${word}(${size})", "cost ${word}(${size})")
-			}
-			why = "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}"
-			return Err({
-				why: "${why}: claim `${fix}`",
-				line: claim.line,
-				column: claim.column,
-			})
+			_ => Ok({})
 		}
-		Ok({})
 	}
 
-	## Nothing, or the fault at a claim whose size isn't a sum of names and
-	## `.length`s (`xs.length - ys.length`, `Math.min(...)` and `ys.length *
-	## 0` all shrink a size), or one a word of which the body writes: a
-	## claim's size is read at entry, so a body that writes its word (`n = n
-	## * n`, `xs = ys`) walks a size the claim never read.
+	## Nothing, or the fault at a claim with a difference `a - b` its
+	## function's `requires` doesn't prove at least 0 and at most `a` (the
+	## reader refused every other size that isn't a sum of names and
+	## `.length`s), or one a word of which the body writes: a claim's size is
+	## read at entry, so a body that writes its word (`n = n * n`, `xs = ys`)
+	## walks a size the claim never read.
 	claim_held : KavaCostCheck.Judging,
 	{
 		costed : KavaState.Costed,
 		owner : KavaCostCheck.Owner,
 	} -> Try({}, Lexer.Fault)
 	claim_held = |judging, { costed, owner }| {
-		sized = match KavaCostCheck.class_size(costed.claim.class) {
-			Ok(size) => size
-			Err(Unsized) => return Ok({})
+		size = match costed.claim.over {
+			Over({ size: claimed, .. }) => claimed
+			Constant => return Ok({})
 		}
+		sized = size.text
 		at_claim = |why| Err({
 			why: "cost: ${why}",
 			line: costed.claim.line,
 			column: costed.claim.column,
 		})
-		is_term = |term| {
-			piece = KavaCostCheck.without_spaces(term)
-			match Str.split_on(piece, ".") {
-				[word] => KavaCostCheck.is_word(word)
-				[word, "length"] => KavaCostCheck.is_word(word)
-				_ => False
-			}
-		}
 		conjuncts = KavaCostCheck.own_conjuncts(judging.reader, owner)
 		# A difference `a - b` is a size only when the function's own
 		# `requires` proves it at least 0 and at most `a`: `0 <= b` and `b <= a`.
-		is_difference = |term| match Str.split_on(KavaCostCheck.without_spaces(term), "-") {
-			[larger, smaller] => {
-				is_nonnegative = [
-					"0<=${smaller}",
-					"${smaller}>=0",
-				].any(|form| conjuncts.contains(form))
-				is_at_most = ["${smaller}<=${larger}", "${larger}>=${smaller}"].any(
-					|form| conjuncts.contains(form),
-				)
-				is_named = is_term(larger) and KavaCostCheck.is_word(smaller)
-				is_named and owner.parameters.contains(smaller) and is_nonnegative and is_at_most
-			}
-			_ => False
+		is_proved = |{ larger: larger_atom, smaller }| {
+			larger = KavaCostSize.atom_text(larger_atom)
+			is_nonnegative = ["0<=${smaller}", "${smaller}>=0"].any(|form| conjuncts.contains(form))
+			is_at_most = ["${smaller}<=${larger}", "${larger}>=${smaller}"].any(
+				|form| conjuncts.contains(form),
+			)
+			owner.parameters.contains(smaller) and is_nonnegative and is_at_most
 		}
-		for term in Str.split_on(sized, "+") {
-			if !is_term(term) and !is_difference(term) {
-				sum = "a sum of names and `.length`s, `xs.length + k`"
-				proved = "the function's `requires` proves `0 <= b` and `b <= a`"
-				difference = "a difference `a - b` only when ${proved}"
-				claimed = "the claim's size `${sized}`"
-				return at_claim("${claimed} isn't ${sum}, or ${difference}: write the size as one")
+		for term in size.terms {
+			match term {
+				Difference(difference) if !is_proved(difference) => {
+					return at_claim(KavaCostSize.unread_text(sized))
+				}
+				_ => {}
 			}
 		}
-		roots = KavaCostCheck.claim_roots(sized)
+		roots = KavaCostSize.roots(size)
 		var $index = 0
 		for parameter in owner.parameters {
 			variable = { scope: owner.serial, index: $index }
@@ -2164,7 +2142,7 @@ KavaCostCheck :: [].{
 			Unpriced(unpriced) => "${unpriced.text} at line ${line} has no cost in kava's table"
 			Calls(name) => {
 				cost = match KavaCostCheck.summary_of(judging, name) {
-					Ok(Claimed(class)) => KavaCostCheck.class_text(class)
+					Ok(Claimed(claim)) => KavaCostCheck.class_text(claim)
 					Ok(summary) => KavaCostCheck.degree_word(KavaCostCheck.summary_degree(summary))
 					Err(NotDeclared) => "constant"
 				}
@@ -2247,10 +2225,11 @@ KavaCostCheck :: [].{
 	unnamed_size = |judging, found| {
 		reader = judging.reader
 		point = found.point
-		sized = match KavaCostCheck.class_size(found.costed.claim.class) {
-			Ok(size) => size
-			Err(Unsized) => return Err(Named)
+		size = match found.costed.claim.over {
+			Over({ size: claimed, .. }) => claimed
+			Constant => return Err(Named)
 		}
+		sized = size.text
 		if KavaCostCheck.is_free(point.degree) {
 			return Err(Named)
 		}
@@ -2269,7 +2248,7 @@ KavaCostCheck :: [].{
 						([ceiling], [floor]) => KavaCostCheck.is_claimed_difference(
 							judging,
 							{
-								sized,
+								size,
 								owner: found.owner,
 								larger: ceiling.range,
 								smaller: floor,
@@ -2303,7 +2282,7 @@ KavaCostCheck :: [].{
 					judged = "counts from `${floor}`, which kava can't prove is at least 0"
 					traced = "so it can run more times than its bound"
 					required = "add `0 <= ${floor}` to the function's `requires`"
-					fix = if KavaCostCheck.is_word(floor) {
+					fix = if KavaCostSize.is_word(floor) {
 						"${required}, `${floor}` a parameter it never writes"
 					} else {
 						"count from 0, a length, or a parameter its `requires` bounds below"
@@ -2331,7 +2310,7 @@ KavaCostCheck :: [].{
 					[smaller, larger] if method == "slice" => KavaCostCheck.is_claimed_difference(
 						judging,
 						{
-							sized,
+							size,
 							owner: found.owner,
 							larger: larger.range,
 							smaller: smaller.range,
@@ -2396,7 +2375,7 @@ KavaCostCheck :: [].{
 					{
 						point: point,
 						callee: callee,
-						sized: sized,
+						size: size,
 						costed: found.costed,
 						owner: found.owner,
 					},
@@ -2413,7 +2392,7 @@ KavaCostCheck :: [].{
 			range = walk.range
 			is_array = walk.is_array
 			text = KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, range))
-			walked = if is_array and KavaCostCheck.is_word(text) {
+			walked = if is_array and KavaCostSize.is_word(text) {
 				"`${text}.length`"
 			} else if is_array {
 				"the length of `${text}`"
@@ -2425,7 +2404,7 @@ KavaCostCheck :: [].{
 				{
 					range: range,
 					lengthed: is_array,
-					claimed_words: KavaCostCheck.summed_roots(sized),
+					claimed_words: KavaCostSize.summed_roots(size),
 					costed: found.costed,
 					owner: found.owner,
 				},
@@ -2448,7 +2427,7 @@ KavaCostCheck :: [].{
 				}
 				Ok(loose) => {
 					held = loose.held
-					claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
+					claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? point.degree
 					word = KavaCostCheck.degree_word(claimed)
 					term = KavaCostCheck.size_term(held.name, loose.lengthed)
 					through = if held.name == loose.root {
@@ -2458,7 +2437,7 @@ KavaCostCheck :: [].{
 						bracket = { before: " (line ", after: ")" }
 						"${holds}${KavaCostCheck.source_line(held.line, bracket)}"
 					}
-					is_root = KavaCostCheck.summed_roots(sized).contains(held.name)
+					is_root = KavaCostSize.summed_roots(size).contains(held.name)
 					unnamed = if is_root {
 						"which the claim's size `${sized}` names, but not as a parameter"
 					} else {
@@ -2472,7 +2451,7 @@ KavaCostCheck :: [].{
 					} else if is_root {
 						KavaCostCheck.unparameterized_fix(held.name)
 					} else {
-						"${claim_fix}${KavaCostCheck.required_fix(term, { sized, parameters })}"
+						"${claim_fix}${KavaCostCheck.required_fix(term, { size, parameters })}"
 					}
 					return Ok("${unbounded}, so nothing bounds it by n: ${fix}")
 				}
@@ -2537,9 +2516,9 @@ KavaCostCheck :: [].{
 		costed : KavaState.Costed,
 	} -> Try({}, [Walks(Str)])
 	callee_items = |judging, { name, costed }| {
-		claimed = match KavaCostCheck.class_size(costed.claim.class) {
-			Ok(size) => "the claim `${size}`"
-			Err(Unsized) => "the claim"
+		claimed = match costed.claim.over {
+			Over({ size, .. }) => "the claim `${size.text}`"
+			Constant => "the claim"
 		}
 		reached = KavaCostCheck.reached_by(judging.reaches, name).to_list()
 		for callee in [name].concat(reached) {
@@ -2733,33 +2712,46 @@ KavaCostCheck :: [].{
 			unread = "so kava can't read what its parameters are given"
 			return Err(Unbounded("handed on as a value, ${unread}"))
 		}
-		parameters = KavaCostCheck.parameters_of(reader, callee)
-		opened = point.index + 1
+		var $walks = []
+		for passed in KavaCostCheck.passed_arguments(
+			reader,
+			{ index: point.index, callee },
+		).passed {
+			for walk in walked {
+				if walk.parameter == passed.parameter {
+					$walks = $walks.append({
+						range: passed.argument,
+						is_array: walk.lengthed,
+						each: False,
+					})
+				}
+			}
+		}
+		Ok($walks)
+	}
+
+	## The arguments a call of a declared function passes, `callee(...)` at
+	## the token `index`, each with the callee's parameter it is given for,
+	## in the parameters' order (a parameter given nothing is left out), and
+	## the token past the call's `)`.
+	passed_arguments : KavaState.State,
+	{ index : U64, callee : Str } -> {
+		passed : List({ parameter : Str, argument : KavaCostCheck.Span }),
+		past : U64,
+	}
+	passed_arguments = |reader, { index, callee }| {
+		opened = index + 1
 		closed = KavaState.past_closing(reader, opened)
 		arguments = KavaCostCheck.split_spans_at(
 			reader,
 			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
 		)
-		var $walks = []
-		var $at = 0
-		for parameter in parameters {
-			match arguments.get($at) {
-				Ok(piece) => {
-					for walk in walked {
-						if walk.parameter == parameter {
-							$walks = $walks.append({
-								range: KavaCostCheck.bare(reader, piece),
-								is_array: walk.lengthed,
-								each: False,
-							})
-						}
-					}
-				}
-				Err(_) => {}
-			}
-			$at = $at + 1
-		}
-		Ok($walks)
+		passed = List.map2(
+			KavaCostCheck.parameters_of(reader, callee),
+			arguments,
+			|parameter, piece| { parameter, argument: KavaCostCheck.bare(reader, piece) },
+		)
+		{ passed, past: closed }
 	}
 
 	## The parameters a function walks: a claimed one's claim's roots, an
@@ -2771,13 +2763,13 @@ KavaCostCheck :: [].{
 		[Unbounded(Str)],
 	)
 	walked_parameters = |judging, callee| match KavaCostCheck.summary_of(judging, callee) {
-		Ok(Claimed(class)) => match KavaCostCheck.class_size(class) {
-			Ok(size) => Ok(
-				KavaCostCheck.claim_roots(size).map(
-					|root| { parameter: root, lengthed: size.contains("${root}.length") },
+		Ok(Claimed(claim)) => match claim.over {
+			Over({ size, .. }) => Ok(
+				KavaCostSize.roots(size).map(
+					|root| { parameter: root, lengthed: KavaCostSize.is_length(size, root) },
 				),
 			)
-			Err(Unsized) => Ok([])
+			Constant => Ok([])
 		}
 		Ok(Inferred(_, _)) => match judging.walked.get(callee) {
 			Ok(Parameters(found)) => Ok(found)
@@ -4696,7 +4688,7 @@ KavaCostCheck :: [].{
 		}
 		var $conjuncts = []
 		for clause in contracted.clauses {
-			text = KavaCostCheck.without_spaces(clause.text)
+			text = KavaCostSize.without_spaces(clause.text)
 			if clause.word == Requires and !text.contains("||") {
 				$conjuncts = $conjuncts.concat(Str.split_on(text, "&&"))
 			}
@@ -4990,16 +4982,16 @@ KavaCostCheck :: [].{
 	{
 		point : KavaCostCheck.Point,
 		callee : Str,
-		sized : Str,
+		size : KavaCostSize.ClaimSize,
 		costed : KavaState.Costed,
 		owner : KavaCostCheck.Owner,
 	} -> Try(Str, [Named])
 	callee_unnamed = |judging, found| {
 		reader = judging.reader
 		callee_sized = match KavaCostCheck.summary_of(judging, found.callee) {
-			Ok(Claimed(class)) => match KavaCostCheck.class_size(class) {
-				Ok(size) => size
-				Err(Unsized) => return Err(Named)
+			Ok(Claimed(claim)) => match claim.over {
+				Over({ size, .. }) => size
+				Constant => return Err(Named)
 			}
 			Ok(Inferred(_, _)) => return KavaCostCheck.unclaimed_unnamed(judging, found)
 			_ => return Err(Named)
@@ -5013,78 +5005,70 @@ KavaCostCheck :: [].{
 			unread = "so kava can't read the arguments its claim's size is given"
 			return Ok("${handed}, ${unread}: call it by name")
 		}
-		parameters = KavaCostCheck.parameters_of(reader, found.callee)
-		opened = found.point.index + 1
-		closed = KavaState.past_closing(reader, opened)
-		arguments = KavaCostCheck.split_spans_at(
+		pairing = KavaCostCheck.passed_arguments(
 			reader,
-			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
+			{ index: found.point.index, callee: found.callee },
 		)
-		claimed_words = KavaCostCheck.summed_roots(found.sized)
-		callee_words = KavaCostCheck.claim_roots(callee_sized)
-		var $at = 0
-		for parameter in parameters {
-			argument = arguments.get($at)
-			$at = $at + 1
+		closed = pairing.past
+		claimed_words = KavaCostSize.summed_roots(found.size)
+		callee_words = KavaCostSize.roots(callee_sized)
+		for { parameter, argument } in pairing.passed {
 			is_sized = parameter != "" and callee_words.contains(parameter)
-			match argument {
-				Ok(piece) if is_sized => {
-					is_length = callee_sized.contains("${parameter}.length")
-					looked = KavaCostCheck.loose_size(
-						judging,
-						{
-							range: KavaCostCheck.bare(reader, piece),
-							lengthed: is_length,
-							claimed_words: claimed_words,
-							costed: found.costed,
-							owner: found.owner,
-						},
-					)
-					match looked {
-						Ok(loose) => {
-							return Ok(
-								KavaCostCheck.callee_text(
-									judging,
-									{
-										found: found,
-										parameter: parameter,
-										source: { name: loose.root, lengthed: loose.lengthed },
-										held: loose.held,
-										callee_sized: callee_sized,
-									},
-								),
-							)
-						}
-						Err(Unresolved(why)) => {
-							call = KavaState.one_line(
-								reader,
-								{ first: found.point.index, past: closed },
-							)
-							line = KavaState.token_at(reader, found.point.index).line.to_str()
-							passed = KavaState.one_line(reader, KavaCostCheck.bare(reader, piece))
-							claimed = found.sized
-							traced = "kava can't trace it to a size the claim `${claimed}` names"
-							passes = "`${call}` at line ${line} passes `${passed}`"
-							head = "${passes} for `${parameter}`${why}"
-							return Ok("${head}, so ${traced}: pass a parameter or a local by name")
-						}
-						Err(Overgrown(fault)) => {
-							call = KavaState.one_line(
-								reader,
-								{ first: found.point.index, past: closed },
-							)
-							line = KavaState.token_at(reader, found.point.index).line.to_str()
-							passed = KavaState.one_line(reader, KavaCostCheck.bare(reader, piece))
-							passes = "`${call}` at line ${line} passes `${passed}`"
-							walks = "${passes} for `${parameter}`"
-							return Ok(
-								KavaCostCheck.overgrown_text({ walks, fault, sized: found.sized }),
-							)
-						}
-						Err(Bounded) => {}
+			if is_sized {
+				is_length = KavaCostSize.is_length(callee_sized, parameter)
+				looked = KavaCostCheck.loose_size(
+					judging,
+					{
+						range: argument,
+						lengthed: is_length,
+						claimed_words: claimed_words,
+						costed: found.costed,
+						owner: found.owner,
+					},
+				)
+				match looked {
+					Ok(loose) => {
+						return Ok(
+							KavaCostCheck.callee_text(
+								judging,
+								{
+									found: found,
+									parameter: parameter,
+									source: { name: loose.root, lengthed: loose.lengthed },
+									held: loose.held,
+									callee_sized: callee_sized,
+								},
+							),
+						)
 					}
+					Err(Unresolved(why)) => {
+						call = KavaState.one_line(
+							reader,
+							{ first: found.point.index, past: closed },
+						)
+						line = KavaState.token_at(reader, found.point.index).line.to_str()
+						passed = KavaState.one_line(reader, argument)
+						claimed = found.size.text
+						traced = "kava can't trace it to a size the claim `${claimed}` names"
+						passes = "`${call}` at line ${line} passes `${passed}`"
+						head = "${passes} for `${parameter}`${why}"
+						return Ok("${head}, so ${traced}: pass a parameter or a local by name")
+					}
+					Err(Overgrown(fault)) => {
+						call = KavaState.one_line(
+							reader,
+							{ first: found.point.index, past: closed },
+						)
+						line = KavaState.token_at(reader, found.point.index).line.to_str()
+						passed = KavaState.one_line(reader, argument)
+						passes = "`${call}` at line ${line} passes `${passed}`"
+						walks = "${passes} for `${parameter}`"
+						return Ok(
+							KavaCostCheck.overgrown_text({ walks, fault, sized: found.size.text }),
+						)
+					}
+					Err(Bounded) => {}
 				}
-				_ => {}
 			}
 		}
 		Err(Named)
@@ -5099,7 +5083,7 @@ KavaCostCheck :: [].{
 	{
 		point : KavaCostCheck.Point,
 		callee : Str,
-		sized : Str,
+		size : KavaCostSize.ClaimSize,
 		costed : KavaState.Costed,
 		owner : KavaCostCheck.Owner,
 	} -> Try(Str, [Named])
@@ -5113,7 +5097,7 @@ KavaCostCheck :: [].{
 		) {
 			Ok(passed) => passed
 			Err(Unbounded(why)) => {
-				return Ok("${reached}, can't be bounded by the claim `${found.sized}`: ${why}")
+				return Ok("${reached}, can't be bounded by the claim `${found.size.text}`: ${why}")
 			}
 		}
 		for walk in walks {
@@ -5123,7 +5107,7 @@ KavaCostCheck :: [].{
 				{
 					range: walk.range,
 					lengthed: walk.is_array,
-					claimed_words: KavaCostCheck.summed_roots(found.sized),
+					claimed_words: KavaCostSize.summed_roots(found.size),
 					costed: found.costed,
 					owner: found.owner,
 				},
@@ -5132,32 +5116,35 @@ KavaCostCheck :: [].{
 			match looked {
 				Err(Bounded) => {}
 				Err(Unresolved(why)) => {
-					traced = "kava can't trace it to a size the claim `${found.sized}` names"
+					traced = "kava can't trace it to a size the claim `${found.size.text}` names"
 					return Ok("${head}${why}, so ${traced}: pass a parameter or a local by name")
 				}
 				Err(Overgrown(fault)) => {
 					return Ok(
-						KavaCostCheck.overgrown_text({ walks: head, fault, sized: found.sized }),
+						KavaCostCheck.overgrown_text({
+							walks: head,
+							fault,
+							sized: found.size.text,
+						}),
 					)
 				}
 				Ok(loose) => {
 					held = loose.held
 					term = KavaCostCheck.size_term(held.name, loose.lengthed)
-					named = "which the claim's size `${found.sized}` doesn't name"
+					named = "which the claim's size `${found.size.text}` doesn't name"
 					unnamed = "its size `${term}`, ${named}"
-					class = found.costed.claim.class
-					claimed = KavaCostCheck.claimed_degree(class) ?? found.point.degree
+					claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? found.point.degree
 					word = KavaCostCheck.degree_word(claimed)
 					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
 					fix = if held.is_inner_parameter {
 						KavaCostCheck.inner_parameter_fix(held.name)
-					} else if KavaCostCheck.summed_roots(found.sized).contains(held.name) {
+					} else if KavaCostSize.summed_roots(found.size).contains(held.name) {
 						KavaCostCheck.unparameterized_fix(held.name)
 					} else {
-						claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
+						claim_fix = "claim `cost ${word}(${found.size.text} + ${term})`"
 						required = KavaCostCheck.required_fix(
 							term,
-							{ sized: found.sized, parameters },
+							{ size: found.size, parameters },
 						)
 						"${claim_fix}${required}"
 					}
@@ -5175,18 +5162,18 @@ KavaCostCheck :: [].{
 		found : {
 			point : KavaCostCheck.Point,
 			callee : Str,
-			sized : Str,
+			size : KavaCostSize.ClaimSize,
 			costed : KavaState.Costed,
 			owner : KavaCostCheck.Owner,
 		},
 		parameter : Str,
 		source : { name : Str, lengthed : Bool },
 		held : KavaCostCheck.SizeSource,
-		callee_sized : Str,
+		callee_sized : KavaCostSize.ClaimSize,
 	} -> Str
 	callee_text = |judging, { found, parameter, source, held, callee_sized }| {
 		reader = judging.reader
-		is_length = callee_sized.contains("${parameter}.length")
+		is_length = KavaCostSize.is_length(callee_sized, parameter)
 		lengthed = held.lengthed or source.lengthed or is_length
 		term = KavaCostCheck.size_term(held.name, lengthed)
 		closed = KavaState.past_closing(reader, found.point.index + 1)
@@ -5199,17 +5186,17 @@ KavaCostCheck :: [].{
 			" (`${source.name}` holds `${held.name}`${held_line})"
 		}
 		theirs = KavaCostCheck.size_term(parameter, is_length)
-		claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? found.point.degree
+		claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? found.point.degree
 		word = KavaCostCheck.degree_word(claimed)
 		called = "`${call}` at line ${line} walks `${term}`"
 		walks = "${called}, its claim's `${theirs}` at this call${through}"
-		unnamed = "which the claim's size `${found.sized}` doesn't name"
-		claim_fix = "claim `cost ${word}(${found.sized} + ${term})`"
+		unnamed = "which the claim's size `${found.size.text}` doesn't name"
+		claim_fix = "claim `cost ${word}(${found.size.text} + ${term})`"
 		parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
-		required = KavaCostCheck.required_fix(term, { sized: found.sized, parameters })
+		required = KavaCostCheck.required_fix(term, { size: found.size, parameters })
 		fix = if held.is_inner_parameter {
 			KavaCostCheck.inner_parameter_fix(held.name)
-		} else if KavaCostCheck.summed_roots(found.sized).contains(held.name) {
+		} else if KavaCostSize.summed_roots(found.size).contains(held.name) {
 			KavaCostCheck.unparameterized_fix(held.name)
 		} else {
 			"${claim_fix}${required}"
@@ -5239,14 +5226,10 @@ KavaCostCheck :: [].{
 	## The second fix for a size a `requires` could bound
 	## (`is_required_below`): a parameter's word, under a claim of one word
 	## or one length; else none.
-	required_fix : Str, { sized : Str, parameters : List(Str) } -> Str
-	required_fix = |term, { sized, parameters }| {
-		root = match sized.split_first(".length") {
-			Ok({ before, after: "" }) => before
-			_ => sized
-		}
-		if parameters.contains(term) and KavaCostCheck.is_word(root) {
-			", or bound it in the function's `requires`, `${term} <= ${sized}`"
+	required_fix : Str, { size : KavaCostSize.ClaimSize, parameters : List(Str) } -> Str
+	required_fix = |term, { size, parameters }| {
+		if parameters.contains(term) and KavaCostSize.is_one_atom(size) {
+			", or bound it in the function's `requires`, `${term} <= ${size.text}`"
 		} else {
 			""
 		}
@@ -5299,7 +5282,7 @@ KavaCostCheck :: [].{
 				Ok({ before, after: "" }) => before
 				_ => text
 			}
-			KavaCostCheck.is_word(root) and found.claimed_words.contains(root)
+			KavaCostSize.is_word(root) and found.claimed_words.contains(root)
 		}
 		is_below = |conjunct| {
 			at_most = match conjunct.split_first("<=") {
@@ -5321,24 +5304,6 @@ KavaCostCheck :: [].{
 			at_most or at_least or under or over
 		}
 		KavaCostCheck.own_conjuncts(reader, found.owner).any(is_below)
-	}
-
-	## A text with its spaces taken out, so `k <= n` reads as `k<=n`.
-	without_spaces : Str -> Str
-	without_spaces = |text| {
-		kept = text.to_utf8().drop_if(|byte| byte == ' ')
-		Str.from_utf8(kept) ?? crash "KavaCostCheck.without_spaces: UTF-8 less its spaces is UTF-8"
-	}
-
-	## A claim's size, or none for `constant`.
-	class_size : KavaState.CostClass -> Try(Str, [Unsized])
-	class_size = |class| match class {
-		Logarithmic(size) => Ok(size)
-		Linear(size) => Ok(size)
-		Linearithmic(size) => Ok(size)
-		Quadratic(size) => Ok(size)
-		Drafted(_, size) => Ok(size)
-		Constant => Err(Unsized)
 	}
 
 	## A size as a claim writes it: an array's length, or a bound's name.
@@ -6292,7 +6257,7 @@ KavaCostCheck :: [].{
 	value_source = |reader, value| {
 		kind = |at| KavaState.token_at(reader, at).kind
 		match kind(value.first) {
-			Name(source) if KavaCostCheck.is_word(source) => {
+			Name(source) if KavaCostSize.is_word(source) => {
 				is_member = kind(value.first + 1) == Punct(".")
 				is_length = is_member and kind(value.first + 2) == Name("length")
 				method = kind(value.first + 2)
@@ -6417,88 +6382,31 @@ KavaCostCheck :: [].{
 		)
 	}
 
-	## Whether a text is one name: letters, digits, `_` and `$`, not
-	## starting with a digit.
-	is_word : Str -> Bool
-	is_word = |text| {
-		bytes = text.to_utf8()
-		match bytes.first() {
-			Ok(first) => {
-				is_digit = first >= '0' and first <= '9'
-				!is_digit and bytes.all(KavaCostCheck.is_word_byte)
-			}
-			Err(_) => False
-		}
-	}
-
-	is_word_byte : U8 -> Bool
-	is_word_byte = |byte| {
-		is_letter = (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z')
-		is_letter or (byte >= '0' and byte <= '9') or byte == '_' or byte == '$'
-	}
-
-	## The root names of a claim's size, in order: its words that aren't a
-	## field (`xs` of `xs.length`, never `length`).
-	claim_roots : Str -> List(Str)
-	claim_roots = |text| {
-		var $words = []
-		var $current = []
-		var $is_field = False
-		var $after_dot = False
-		for byte in text.to_utf8() {
-			if KavaCostCheck.is_word_byte(byte) {
-				if $current.is_empty() {
-					$is_field = $after_dot
-				}
-				$current = $current.append(byte)
-			} else {
-				if !$current.is_empty() and !$is_field {
-					$words = $words.append(KavaCostCheck.word_text($current))
-				}
-				$current = []
-				$after_dot = byte == '.'
-			}
-		}
-		if $current.is_empty() or $is_field {
-			$words
-		} else {
-			$words.append(KavaCostCheck.word_text($current))
-		}
-	}
-
-	## The roots of a claim's terms that aren't a difference: a difference
-	## `a - b` names only a walk of `a - b` itself (`is_claimed_difference`),
-	## never `a` or `b` alone.
-	summed_roots : Str -> List(Str)
-	summed_roots = |text| Str.split_on(text, "+")
-		.keep_if(|term| !term.contains("-"))
-		.map(KavaCostCheck.claim_roots)
-		.join()
-
 	## Whether two spans are a term `a - b` of a claim's size: each the
 	## claimed function's own parameter (or its `.length`) by its binding,
 	## never a local that shares the name.
 	is_claimed_difference : KavaCostCheck.Judging,
 	{
-		sized : Str,
+		size : KavaCostSize.ClaimSize,
 		owner : KavaCostCheck.Owner,
 		larger : KavaCostCheck.Span,
 		smaller : KavaCostCheck.Span,
 	} -> Bool
-	is_claimed_difference = |judging, { sized, owner, larger, smaller }| {
-		Str.split_on(sized, "+").any(
-			|term| match Str.split_on(KavaCostCheck.without_spaces(term), "-") {
-				[larger_term, smaller_term] => {
+	is_claimed_difference = |judging, { size, owner, larger, smaller }| {
+		size.terms.any(
+			|term| match term {
+				Difference(difference) => {
+					larger_term = KavaCostSize.atom_text(difference.larger)
 					is_larger = KavaCostCheck.is_own_term(
 						judging,
 						{ owner, range: larger, term: larger_term },
 					)
 					is_larger and KavaCostCheck.is_own_term(
 						judging,
-						{ owner, range: smaller, term: smaller_term },
+						{ owner, range: smaller, term: difference.smaller },
 					)
 				}
-				_ => False
+				Plain(_) => False
 			},
 		)
 	}
@@ -6514,7 +6422,7 @@ KavaCostCheck :: [].{
 	is_own_term = |judging, { owner, range, term }| {
 		reader = judging.reader
 		inner = KavaCostCheck.inside_parens(reader, range)
-		text = KavaCostCheck.without_spaces(KavaState.one_line(reader, inner))
+		text = KavaCostSize.without_spaces(KavaState.one_line(reader, inner))
 		if inner.past <= inner.first or text != term or owner.serial == 0 {
 			return False
 		}
@@ -6531,10 +6439,6 @@ KavaCostCheck :: [].{
 			_ => False
 		}
 	}
-
-	## A word's bytes as text: each is ASCII (`is_word_byte`).
-	word_text : List(U8) -> Str
-	word_text = |bytes| Str.from_utf8(bytes) ?? crash "KavaCostCheck.word_text: a word is ASCII"
 
 	## What the loops round a point run, one inside the other.
 	trips_of : List(KavaCostCheck.Repeat) -> KavaCostCheck.Degree
@@ -6600,7 +6504,7 @@ KavaCostCheck :: [].{
 	excess_text = |judging, found| {
 		point = found.point
 		degree = KavaCostCheck.plus(KavaCostCheck.trips_of(found.enclosing_loops), point.degree)
-		declared = KavaCostCheck.class_text(found.costed.claim.class)
+		declared = KavaCostCheck.class_text(found.costed.claim)
 		said = KavaCostCheck.point_text(judging, point)
 		is_loop = point.kind == Trips
 		# A callback (a sort's comparator) is named as one, never as a loop.
@@ -6653,8 +6557,8 @@ KavaCostCheck :: [].{
 			Built(name) => "`new ${name}(...)`"
 			Unpriced(unpriced) => unpriced.text
 		}
-		is_logarithmic = match found.costed.claim.class {
-			Logarithmic(_) => True
+		is_logarithmic = match found.costed.claim.over {
+			Over({ class: Logarithmic, .. }) => True
 			_ => False
 		}
 		where_from = if is_loop and is_logarithmic {
@@ -6668,10 +6572,7 @@ KavaCostCheck :: [].{
 		} else {
 			"take ${moved} out of the ${noun}"
 		}
-		size = KavaCostCheck.size_text(
-			judging.reader,
-			{ point: point, class: found.costed.claim.class },
-		)
+		size = KavaCostCheck.size_text(judging.reader, { point: point, claim: found.costed.claim })
 		fix = match KavaCostCheck.class_holding(degree) {
 			Ok(class) => {
 				word = KavaCostCheck.degree_word(class)
@@ -6689,13 +6590,9 @@ KavaCostCheck :: [].{
 
 	## The size a fix's claim is over: the claim's own, or for a `constant`
 	## claim the size the point walks.
-	size_text : KavaState.State, { point : KavaCostCheck.Point, class : KavaState.CostClass } -> Str
-	size_text = |reader, found| match found.class {
-		Logarithmic(size) => size
-		Linear(size) => size
-		Linearithmic(size) => size
-		Quadratic(size) => size
-		Drafted(_, size) => size
+	size_text : KavaState.State, { point : KavaCostCheck.Point, claim : KavaState.Claim } -> Str
+	size_text = |reader, found| match found.claim.over {
+		Over({ size, .. }) => size.text
 		Constant => match found.point.kind {
 			Walked(method) => {
 				(_, walked) = KavaCostCheck.receiver_text(
@@ -6844,20 +6741,6 @@ KavaCostCheck :: [].{
 		rewritten = "so write `${found.name}` with a loop"
 		"`${called}` at line ${line}, ${reaching}, ${unbounded}: ${recursive}, ${rewritten}"
 	}
-
-	## A claim's roots are its names that aren't fields: `length` of
-	## `xs.length` is none, so a parameter called `length` isn't named.
-	expect KavaCostCheck.claim_roots("xs.length + ys.length") == ["xs", "ys"]
-
-	## A sum of bounds is each of its names.
-	expect KavaCostCheck.claim_roots("n + m") == [
-		"n",
-		"m",
-	] and KavaCostCheck.claim_roots("length") == ["length"]
-
-	## A `requires` is read with its spaces out, so `k <= n` and `k<=n` match
-	## the same bound.
-	expect KavaCostCheck.without_spaces("0 <= k && k <= n") == "0<=k&&k<=n"
 
 	## `includes` and `splice` walk their receiver.
 	expect KavaCostCheck.walks_receiver("includes") and KavaCostCheck.walks_receiver("splice")

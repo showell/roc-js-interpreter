@@ -521,26 +521,14 @@ KavaCost :: [].{
 		$edits
 	}
 
-	## A claim's class as the counter's table names it.
-	class_word : KavaState.CostClass -> Str
-	class_word = |class| match class {
-		Constant => "constant"
-		Logarithmic(_) => "logarithmic"
-		Linear(_) => "linear"
-		Linearithmic(_) => "linearithmic"
-		Quadratic(_) => "quadratic"
-		Drafted(word, _) => word
-	}
-
-	## A claim's size's code, "" for `constant`.
-	size_of : KavaState.CostClass -> Str
-	size_of = |class| match class {
-		Constant => ""
-		Logarithmic(size) => size
-		Linear(size) => size
-		Linearithmic(size) => size
-		Quadratic(size) => size
-		Drafted(_, size) => size
+	## A sized class as a claim spells it.
+	sized_word : KavaState.SizedClass -> Str
+	sized_word = |class| match class {
+		Logarithmic => "logarithmic"
+		Linear => "linear"
+		Linearithmic => "linearithmic"
+		Quadratic => "quadratic"
+		Cubic => "cubic"
 	}
 
 	## The frame round a costed function's body, the function `id` of the
@@ -550,12 +538,10 @@ KavaCost :: [].{
 	frame_edits = |costed, id| match costed.body {
 		Framed(body) => {
 			number = id.to_str()
-			size = KavaCost.size_of(costed.claim.class)
 			frame = "$kava_frame_${number}"
-			given = if size == "" {
-				"null"
-			} else {
-				"(${size})"
+			given = match costed.claim.over {
+				Constant => "null"
+				Over({ size, .. }) => "(${size.text})"
 			}
 			entered = "const ${frame} = $kava_enter(${number}, ${given});"
 			left = "} finally { $kava_leave(${number}, ${frame}); } "
@@ -634,12 +620,18 @@ KavaCost :: [].{
 			Framed(_) => "true"
 			Unframed => "false"
 		}
+		# The claim's class and its size's code as the counter's table names
+		# them: `constant` over "".
+		(class_word, over) = match costed.claim.over {
+			Constant => ("constant", "")
+			Over({ class, size: claimed }) => (KavaCost.sized_word(class), claimed.text)
+		}
 		fields = [
 			"id: ${id.to_str()}",
 			"name: ${KavaChecks.string_literal(name)}",
 			"line: ${costed.claim.line.to_str()}",
-			"claim: ${KavaChecks.string_literal(KavaCost.class_word(costed.claim.class))}",
-			"over: ${KavaChecks.string_literal(KavaCost.size_of(costed.claim.class))}",
+			"claim: ${KavaChecks.string_literal(class_word)}",
+			"over: ${KavaChecks.string_literal(over)}",
 			"framed: ${framed}",
 			"run: ${run}",
 			"size: ${size}",

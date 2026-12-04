@@ -10,6 +10,7 @@
 ## touches are copied as they were.
 import js.Lexer
 import Edits
+import KavaCostSize
 import KavaTokens
 import KavaTypes
 
@@ -244,26 +245,20 @@ KavaState :: [].{
 		),
 	}
 
-	## A cost clause, `cost constant`, `cost logarithmic(size)`, `cost
-	## linear(size)`, `cost linearithmic(size)` or `cost quadratic(size)`, and
-	## its `cost` keyword's line and column. `Drafted` is a class whose
-	## enforcement isn't built (`cubic`), which KavaRules.enforced_only refuses.
+	## A cost clause, `cost constant` or a class over a size, `cost
+	## linear(size)`; its `cost` keyword's token, and that token's line and
+	## column. `constant` has no size.
 	Claim : {
-		class : KavaState.CostClass,
+		over : [Constant, Over({ class : KavaState.SizedClass, size : KavaCostSize.ClaimSize })],
+		token : U64,
 		line : U64,
 		column : U64,
 	}
 
-	## A claim's class, with its size's code, the expression the claim is
-	## over, read at the function's entry.
-	CostClass : [
-		Constant,
-		Logarithmic(Str),
-		Linear(Str),
-		Linearithmic(Str),
-		Quadratic(Str),
-		Drafted(Str, Str),
-	]
+	## The class of a claim over a size, whose code, the expression the claim
+	## is over, is read at the function's entry (KavaCostSize). `Cubic`'s enforcement isn't
+	## built: the reader marks it drafted and KavaRules.enforced_only refuses it.
+	SizedClass : [Logarithmic, Linear, Linearithmic, Quadratic, Cubic]
 
 	## A function's cost claim: its name ("" for none), and the bytes just
 	## inside its body's `{` and at its `}`; an arrow whose body is an
