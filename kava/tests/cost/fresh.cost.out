@@ -1,0 +1,9 @@
+kava cost: fresh.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS pairs (fresh.kava, line 7): quadratic(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1051648, 4200448, 16789504, 67133440: ratio 3.99, 4.00, 4.00 a doubling; quadratic allows at most 4.17
+PASS rows (fresh.kava, line 22): quadratic(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 10240, 20480, 40960, 81920: ratio 2.00, 2.00, 2.00 a doubling; quadratic allows at most 4.17
+kava cost: 2 of 2 claims hold
+[exit 0]

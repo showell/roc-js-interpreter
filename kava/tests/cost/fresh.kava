@@ -1,0 +1,36 @@
+// A fresh array grown at most once a trip of one loop is at most n long, so
+// walking it inside a loop over n is n^2: the near misses of
+// refused/cost-fresh-nested.kava and cost-fresh-nested-sort.kava, which grow
+// theirs in nested loops.
+
+// Grown in one loop, walked in a loop round a loop.
+function pairs(xs) cost quadratic(xs.length) {
+  const ys = [];
+  for (const a of xs) ys.push(a + 1);
+  let t = 0;
+  for (const a of xs) {
+    for (const y of ys) t += a + y;
+  }
+  return t;
+}
+size pairs(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+// A row made fresh on each pass, so only the inner loop grows it, and
+// walked: a fresh array is taken as n long, so the walk is n a pass.
+function rows(xs) cost quadratic(xs.length) {
+  let t = 0;
+  for (const a of xs) {
+    const row = [];
+    for (const b of [1, 2, 3]) row.push(a + b);
+    for (const r of row) t += r;
+  }
+  return t;
+}
+size rows(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(pairs([1, 2, 3]));
+console.log(rows([1, 2, 3]));

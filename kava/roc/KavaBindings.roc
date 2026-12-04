@@ -53,9 +53,15 @@ KavaBindings :: [].{
 		Unsized(Str),
 	]
 
-	## A loop round a write, or the start of a function's body (its scope),
-	## past which no loop is round it.
-	Around : [Loop(KavaBindings.Count), Body(U64)]
+	## A loop round a write, with the scope a variable lives across its
+	## passes in (a `for`'s own, else the scope it is written in), or the
+	## start of a function's body (its scope), past which no loop is round it.
+	Around : [Loop({ count : KavaBindings.Count, scope : U64 }), Body(U64)]
+
+	## How often a store runs for each value of the variable it stores into:
+	## once, in one loop, in nested loops (whose trips multiply), or inside a
+	## function the variable is outside of (as often as it is called).
+	Repeated : [Once, InLoop, InNestedLoops, InFunction]
 
 	## A variable's name, whether it is a function's parameter, its writes,
 	## and the values stored into it (`stores`).
@@ -69,12 +75,14 @@ KavaBindings :: [].{
 	## A value stored into a variable's array, Map or Set without writing
 	## the variable: an argument of a method called on it (`h.push(row)`,
 	## `m.set(0, row)`, by `method`) or the value an index write gives
-	## (`h[0] = row`, `method` empty), with the places of the names it reads.
+	## (`h[0] = row`, `method` empty), with the places of the names it reads,
+	## and how often it runs for each value of the variable (`repeated`).
 	## The cost check reads which methods store (KavaCostCheck.reached_arrays).
 	Store : {
 		places : List(Ast.Where),
 		method : Str,
 		line : U64,
+		repeated : KavaBindings.Repeated,
 	}
 
 	## A function, by its tree's place (the `function` keyword's, or the
@@ -320,16 +328,80 @@ KavaBindings :: [].{
 	record_store : KavaBindings.Gather,
 	{
 		slot : Ast.Slot,
-		store : KavaBindings.Store,
+		store : {
+			places : List(Ast.Where),
+			method : Str,
+			line : U64,
+		},
 	} -> KavaBindings.Gather
 	record_store = |walk, { slot, store }| match KavaBindings.variable_of(walk, slot) {
 		Ok(variable) => {
 			before = KavaBindings.facts_of(walk.bindings, variable)
-			stored = { ..before, stores: before.stores.append(store) }
+			repeated = KavaBindings.repeated_for(walk, variable)
+			placed = {
+				places: store.places,
+				method: store.method,
+				line: store.line,
+				repeated,
+			}
+			stored = { ..before, stores: before.stores.append(placed) }
 			facts = walk.bindings.facts.insert(variable, stored)
 			{ ..walk, bindings: { ..walk.bindings, facts } }
 		}
 		Err(Unplaced) => walk
+	}
+
+	## How often a store here runs for each value of `variable`: the loops
+	## round it that the variable lives across (each one whose scope is the
+	## variable's or inside it), up to the start of the function the store is
+	## in; a store in a function the variable is outside of runs as often as
+	## that function is called.
+	repeated_for : KavaBindings.Gather, KavaBindings.Variable -> KavaBindings.Repeated
+	repeated_for = |walk, variable| {
+		var $loops = 0
+		var $crossed = False
+		var $done = False
+		var $at = walk.surroundings.len()
+		while $at > 0 and !$done {
+			$at = $at - 1
+			why = "KavaBindings.repeated_for: an index below the length"
+			around = walk.surroundings.get($at) ?? crash why
+			match around {
+				Loop({ scope, .. }) => {
+					if KavaBindings.is_inside(
+						walk.bindings,
+						{ inner: scope, outer: variable.scope },
+					) {
+						$loops = $loops + 1
+					} else {
+						$done = True
+					}
+				}
+				Body(serial) => {
+					$crossed = !KavaBindings.is_inside(
+						walk.bindings,
+						{ inner: variable.scope, outer: serial },
+					)
+					$done = True
+				}
+			}
+		}
+		if $crossed {
+			InFunction
+		} else if $loops >= 2 {
+			InNestedLoops
+		} else if $loops == 1 {
+			InLoop
+		} else {
+			Once
+		}
+	}
+
+	## The innermost scope the walk is in.
+	current_scope : KavaBindings.Gather -> U64
+	current_scope = |walk| {
+		why = "KavaBindings.current_scope: the walk starts in the program's scope"
+		walk.scopes.last() ?? crash why
 	}
 
 	## The places a call's arguments read, each but a function written out
@@ -371,7 +443,7 @@ KavaBindings :: [].{
 		while $at > 0 and $body == 0 {
 			$at = $at - 1
 			match walk.surroundings.get($at) ?? Body(0) {
-				Loop(count) => {
+				Loop({ count, .. }) => {
 					$loops = $loops.append(count)
 				}
 				Body(serial) => {
@@ -884,7 +956,10 @@ KavaBindings :: [].{
 		)
 		While(loop) => {
 			tested = KavaBindings.expression(walk, loop.test)
-			unread = Loop(Unsized("is stepped in a `while`, whose trips kava can't read"))
+			unread = Loop({
+				count: Unsized("is stepped in a `while`, whose trips kava can't read"),
+				scope: KavaBindings.current_scope(walk),
+			})
 			body = KavaBindings.statement(KavaBindings.surround(tested, unread), loop.body)
 			KavaBindings.restore_surroundings(body, walk.surroundings)
 		}
@@ -899,14 +974,17 @@ KavaBindings :: [].{
 			count = KavaBindings.for_count(loop.test)
 			# The loop's own counter, stepped in its update, counts to its
 			# bound alone: its init starts it again each time the loop runs.
-			own = KavaBindings.surround(KavaBindings.surround(tested, Body(serial)), Loop(count))
+			own = KavaBindings.surround(
+				KavaBindings.surround(tested, Body(serial)),
+				Loop({ count, scope: serial }),
+			)
 			updated = match loop.update {
 				Updated(tree) => KavaBindings.expression(own, tree)
 				NoUpdate => own
 			}
 			counting = KavaBindings.surround(
 				KavaBindings.restore_surroundings(updated, walk.surroundings),
-				Loop(count),
+				Loop({ count, scope: serial }),
 			)
 			body = KavaBindings.statement(counting, loop.body)
 			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
@@ -930,7 +1008,12 @@ KavaBindings :: [].{
 			}
 			shaped = KavaBindings.rest_shapes(inside, { pattern: loop.pattern, site })
 			bound = KavaBindings.pattern(shaped, { pattern: loop.pattern, write: item })
-			walked = Loop(LengthOf(loop.iterable))
+			# Its item is bound again each pass, so a variable lives across the
+			# passes only from the scope the loop is written in.
+			walked = Loop({
+				count: LengthOf(loop.iterable),
+				scope: KavaBindings.current_scope(walk),
+			})
 			body = KavaBindings.statement(KavaBindings.surround(bound, walked), loop.body)
 			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
 		}
