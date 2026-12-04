@@ -1,8 +1,9 @@
-// kava's test mode runs a program's top level, then each `expect` in
-// order: one that holds prints nothing, one that is false or throws prints
-// `expect failed (<file>, line <n>): <e>`, and the run exits 1 once all ran.
-// An expect reads the top level as it ended: `seen` holds four items by
-// then, so the first expect fails and the last holds.
+// kava's test mode runs each `expect` where it is written: one that holds
+// prints nothing, one that is false or throws is kept as `expect failed
+// (<file>, line <n>): <e>`, and once the top level has run each kept
+// failure is printed and the run exits 1. An expect reads the program as
+// it stands at its line: `seen` holds three items at the first expect and
+// four at the last, and `word` is read before it is handed over.
 function count(xs) {
   return xs.length;
 }
@@ -12,11 +13,19 @@ function first(xs) {
   return xs[0];
 }
 
+function kept(own t) {
+  return t.length;
+}
+
 let seen = [3, 1, 2];
-console.log("the top level ran first:", count(seen));
+console.log("the top level runs around the expects:", count(seen));
 
 expect count(seen) === 3;
 expect count([]) === 1;
 expect first([]) === 0;
 seen.push(4);
 expect count(seen) === 4 && first(seen) === 3;
+
+own let word = "ab";
+expect word.length === 2;
+console.log("handed over:", kept(own word));

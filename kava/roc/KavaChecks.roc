@@ -352,39 +352,39 @@ KavaChecks :: [].{
 		"\n",
 	)
 
-	## Test mode's call after the program's top level: every expect run, in
-	## the order written.
-	expects_run : Str
-	expects_run = "$kava_expects_run();\n"
+	## Test mode's call after the program's top level: every expect that
+	## failed reported, in the order they ran.
+	expects_reported : Str
+	expects_reported = "$kava_expects_reported();\n"
 
-	## Test mode's functions: `$kava_expect` keeps each expect's check, and
-	## `$kava_expects_run` runs them all, printing `expect failed (<file>,
-	## line <n>): <e>` for each that isn't `true` (and what one threw), then
-	## exits 1 if any failed. The checks are kept on the function, which is
-	## hoisted: a `const` after the program isn't set when the first runs.
+	## Test mode's functions: `$kava_expect` runs an expect's check where the
+	## expect is written and keeps `expect failed (<file>, line <n>): <e>`
+	## when it isn't `true` (and what it threw), and `$kava_expects_reported`
+	## prints each kept failure, then exits 1 if there was one. A trap in a
+	## check ends the run, as anywhere. The failures are kept on the
+	## function, which is hoisted: a `const` after the program isn't set when
+	## the first expect runs.
 	expect_helpers : Str
 	expect_helpers = Str.join_with(
 		[
 			"function $kava_expect(place, text, check) {",
-			"  ($kava_expect.kept ??= []).push({ place, text, check });",
-			"}",
-			"function $kava_expects_run() {",
-			"  let failed = 0;",
-			"  for (const { place, text, check } of $kava_expect.kept ?? []) {",
-			"    let held = false;",
-			"    let threw = \"\";",
-			"    try {",
-			"      held = check() === true;",
-			"    } catch (e) {",
-			"      const said = e instanceof Error ? e.message : String(e);",
-			"      threw = \" (it threw: \" + said + \")\";",
-			"    }",
-			"    if (!held) {",
-			"      failed += 1;",
-			"      console.log(\"expect failed (\" + place + \"): \" + text + threw);",
-			"    }",
+			"  let held = false;",
+			"  let threw = \"\";",
+			"  try {",
+			"    held = check() === true;",
+			"  } catch (e) {",
+			"    const said = e instanceof Error ? e.message : String(e);",
+			"    threw = \" (it threw: \" + said + \")\";",
 			"  }",
-			"  if (failed > 0) process.exit(1);",
+			"  if (!held) {",
+			"    const failure = \"expect failed (\" + place + \"): \" + text + threw;",
+			"    ($kava_expect.failures ??= []).push(failure);",
+			"  }",
+			"}",
+			"function $kava_expects_reported() {",
+			"  const failures = $kava_expect.failures ?? [];",
+			"  for (const failure of failures) console.log(failure);",
+			"  if (failures.length > 0) process.exit(1);",
 			"}",
 			"",
 		],

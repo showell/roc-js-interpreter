@@ -106,23 +106,25 @@ KavaOutput :: [].{
 			}
 			Test => {
 				# The checked build with each expect kept, written as a check
-				# that runs once the top level has (`expect_edits`).
+				# that runs where it stands (`expect_edits`); the failures are
+				# reported once the top level has run.
 				tested = applied_or_fault(src, checked_kept.concat(expect_edits(reader)))?
 				ended = if tested.ends_with("\n") {
 					tested
 				} else {
 					"${tested}\n"
 				}
-				Ok("${ended}${KavaChecks.expects_run}${helpers}${KavaChecks.expect_helpers}")
+				Ok("${ended}${KavaChecks.expects_reported}${helpers}${KavaChecks.expect_helpers}")
 			}
 		}
 	}
 }
 
 ## Test mode's edits: each `expect e;` written in place as
-## `$kava_expect("<file>, line <n>", "<e>", () => (e));`, a check kept for
-## the run after the top level (KavaChecks.expect_helpers). The check is a
-## closure, so the checked edits inside `e` (a trap's call) stay in it.
+## `$kava_expect("<file>, line <n>", "<e>", () => (e));`, a check run where
+## it stands (KavaChecks.expect_helpers). The check is a closure, so the
+## checked edits inside `e` (a trap's call) stay in it, and what it throws
+## is caught as its failure.
 ## Its `))` is given last, so it closes after any edit at `e`'s end.
 expect_edits : KavaState.State -> List(Edits.Edit)
 expect_edits = |reader| {

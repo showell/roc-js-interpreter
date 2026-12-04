@@ -17,9 +17,9 @@ app [main!] { js: "../../js/roc/main.roc" }
 # functions the checks call after it. `counted` writes the checked build
 # with a counter of its work (KavaCost.roc), which kava/cost.shale reads to
 # check each `cost` claim. `test` writes the checked build with each
-# top-level `expect` kept as a check, run in order once the top level has
-# run: each that fails prints `expect failed (<file>, line <n>): <e>`, and
-# the run exits 1 if any did (KavaOutput.expect_edits). Strip, checked and
+# top-level `expect` kept as a check, run where it is written; once the top
+# level has run, each that failed prints `expect failed (<file>, line <n>):
+# <e>`, and the run exits 1 if any did (KavaOutput.expect_edits). Strip, checked and
 # counted modes erase every `expect`. Each writes JavaScript for node, which
 # is the oracle and gives the benchmarks.
 #
