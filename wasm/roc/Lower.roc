@@ -76,6 +76,7 @@ import js.Ast
 import js.Bytecode
 import js.Compile
 import js.Parser
+import Arguments
 import Arrays
 import Classes
 import Kinds
@@ -211,6 +212,12 @@ Kind : [
 	# by its name and the name's place (where kava places its trap), for its
 	# call: it has no value at run time.
 	Conversion({ name : Str, at : Ast.Where }),
+	# `process`, which the front end declares nowhere, for its `.argv`
+	# (wasm/roc/Arguments.roc): it has no value at run time.
+	Process,
+	# The builtin `Number`, for its call of a string or a number: it has no
+	# value at run time.
+	NumberFunction,
 ]
 
 ## A code's parameters' kinds and its result's, from its calls and its
@@ -341,6 +348,7 @@ Context : {
 	# Each string constant's address in memory, by its text.
 	constants : Dict(Str, U64),
 	routines : U64,
+	imported : U64,
 	# The top-level constants, by slot.
 	top_constants : Dict(U64, TopConstant),
 	# The program's classes, their instances' shapes by the class's name, and
@@ -422,19 +430,54 @@ States : List([Unseen, Seen(State)])
 ## refusal.
 StatesWalk : { states : States, clean : Bool }
 
-## The two imports, WASI's `fd_write` (function 0) and `proc_exit`
-## (function 1, a trap's exit).
+## The two imports every module has, WASI's `fd_write` (function 0) and
+## `proc_exit` (function 1, a trap's exit); a module whose program reads
+## `process.argv` has Arguments.roc's two after them (`program_module`'s
+## `imported`).
 imports_count : U64
 imports_count = 2
+
+## What of Arguments.roc a program uses: `process.argv` where a code names
+## `process`, `Number` where a code loads it.
+arguments_uses : Bytecode.Program -> Arguments.Uses
+arguments_uses = |program| {
+	missing = "Lower.arguments_uses: `Number` is a core builtin"
+	core = Ast.global_names_of(Core)
+	number_place = core.find_first_index(|name| name == "Number") ?? crash missing
+	var $uses = { arguments: False, numbers: False }
+	for code in program.codes {
+		for instruction in code.ops {
+			match instruction {
+				MissingName({ name: "process", .. }) => {
+					$uses = { ..$uses, arguments: True }
+				}
+				LoadBuiltin(place) if place == number_place => {
+					$uses = { ..$uses, numbers: True }
+				}
+				_ => {}
+			}
+		}
+	}
+	$uses
+}
+
+## The function index of Arguments.roc's routine `number`, given the
+## strings' first: after Printing.roc's own routines.
+arguments_routine : U64, U64 -> U64
+arguments_routine = |routines, number| {
+	first = routines + Printing.first_offset + Printing.own_routines_count
+	first + number
+}
 
 ## The function index of Printing.roc's routine `number`, given the
 ## strings' first.
 printing_routine : U64, U64 -> U64
 printing_routine = |routines, number| routines + Printing.first_offset + number
 
-## The function index of code `index`, after the imports.
-code_function : U64 -> U64
-code_function = |index| index + imports_count
+## The function index of code `index`, after the module's `imported`
+## functions.
+code_function : U64, U64 -> U64
+code_function = |imported, index| index + imported
 
 ## A refusal of a variable that holds both kinds.
 mixed_slot : Str
@@ -545,7 +588,16 @@ program_module = |facts, given| {
 	program = facts.program
 	exported = exported_codes(program, exports)?
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
-	constants = Strings.constants(with_trap_texts(program_texts(program), traps))
+	uses = arguments_uses(program)
+	# The imports' count: the two every module has, then Arguments.roc's.
+	imported = imports_count + Arguments.argument_imports(uses).len()
+	# `Number` of a string stops with a text of its own (Arguments.roc).
+	texts = if uses.numbers {
+		with_trap_texts(program_texts(program), traps).append(Arguments.number_text)
+	} else {
+		with_trap_texts(program_texts(program), traps)
+	}
+	constants = Strings.constants(texts)
 	# An instance's mark (Classes.roc), after the constants, where the
 	# program has a class.
 	mark_at = Strings.data_start + constants.bytes.len()
@@ -554,8 +606,8 @@ program_module = |facts, given| {
 	} else {
 		constants.bytes.concat(Classes.mark_bytes)
 	}
-	routines = imports_count + program.codes.len()
-	heap = !constants.places.is_empty() or makes_blocks(program)
+	routines = imported + program.codes.len()
+	heap = !constants.places.is_empty() or makes_blocks(program) or uses.arguments
 	# The traps by place, each place's in kava's order, so an instruction's
 	# traps are a lookup, not a scan of every trap (QUADRATIC.md, entry 14).
 	var $by_place = Dict.empty()
@@ -568,6 +620,7 @@ program_module = |facts, given| {
 	unknown = {
 		constants: first_by_key(constants.places, { key: |each| each.text, value: |each| each.at }),
 		routines,
+		imported,
 		heap,
 		top_constants: [],
 		operations,
@@ -586,10 +639,10 @@ program_module = |facts, given| {
 		allocating_codes: Set.empty(),
 	}
 	top_constants = top_constants_of(program, { unknown, code_types })
-	uses = slot_uses_of(program, { top_slots: top_constants.map(|each| each.slot), classes })
+	slot_uses = slot_uses_of(program, { top_slots: top_constants.map(|each| each.slot), classes })
 	gathered = signatures_of(
 		program,
-		{ shared: { ..unknown, top_constants, slot_uses: uses }, code_types },
+		{ shared: { ..unknown, top_constants, slot_uses }, code_types },
 	)?
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
@@ -602,7 +655,7 @@ program_module = |facts, given| {
 		..unknown,
 		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
-		slot_uses: uses,
+		slot_uses,
 	}
 	signatures = integer_signatures(
 		program,
@@ -638,7 +691,7 @@ program_module = |facts, given| {
 						code,
 						{
 							states,
-							slots: item_at(uses, index),
+							slots: item_at(slot_uses, index),
 							presized: [],
 						},
 					) {
@@ -745,7 +798,23 @@ program_module = |facts, given| {
 	# wasm refuses a `try` (`instruction_made`).
 	written : Intermediate.Program(WrittenWith)
 	written = { codes: $settled_codes, trying: False }
-	var $functions = written.codes.map(|each| each.backend.function)
+	lowered_functions = written.codes.map(|each| each.backend.function)
+	# The program's own code makes `process.argv` before anything else
+	# (Arguments.roc), so no loop's heap handed back holds it.
+	made_first = [Call(arguments_routine(routines, Arguments.array_routine)), Drop]
+	var $functions = if uses.arguments {
+		lowered_functions.map_with_index(
+			|function, index|
+				if index == program.main {
+					{ ..function, instructions: made_first.concat(function.instructions) }
+				} else {
+					function
+				},
+		)
+	} else {
+		lowered_functions
+	}
+	arguments_imports = Arguments.argument_imports(uses)
 	write_imports = [
 		{
 			module_name: Printing.write_import.module_name,
@@ -757,17 +826,61 @@ program_module = |facts, given| {
 			name: Printing.exit_import.name,
 			type_index: $types.len() + 1,
 		},
-	]
-	$types = $types.append(Printing.write_import.signature).append(Printing.exit_import.signature)
+	].concat(
+		arguments_imports.map_with_index(
+			|each, index| {
+				module_name: each.module_name,
+				name: each.name,
+				type_index: $types.len() + imports_count + index,
+			},
+		),
+	)
+	$types = $types
+		.append(Printing.write_import.signature)
+		.append(Printing.exit_import.signature)
+		.concat(arguments_imports.map(|each| each.signature))
+	# `process.argv`'s global, after the top-level constants' (Arguments.roc).
+	arguments_globals = if uses.arguments {
+		[
+			{
+				value_type: I64,
+				mutability: Mutable,
+				init: I64Const(0),
+			},
+		]
+	} else {
+		[]
+	}
+	arguments_routines = Arguments.routines({
+		uses,
+		allocate: routines + Strings.allocate_routine,
+		new_array: routines + Strings.routines_count + Arrays.new_routine,
+		value_push: routines + Strings.routines_count + Arrays.value_push_routine,
+		sizes_import: imports_count,
+		values_import: imports_count + 1,
+		global: 1 + constant_globals.len(),
+		trap: printing_routine(routines, Printing.trap_routine),
+		constants: shared.constants,
+	})
 	area = Strings.data_start + constant_bytes.len()
 	runtime = Printing.runtime({
 		first: routines,
 		area,
 		heap,
 		frees: shared.frees,
-		calls: Printing.calls_of($functions),
+		calls: Printing.calls_of(
+			$functions.concat(
+				arguments_routines.map(
+					|routine| {
+						type_index: 0,
+						locals: routine.locals,
+						instructions: routine.instructions,
+					},
+				),
+			),
+		),
 	})
-	for routine in runtime.routines {
+	for routine in runtime.routines.concat(arguments_routines) {
 		made = {
 			type_index: $types.len(),
 			locals: routine.locals,
@@ -783,14 +896,14 @@ program_module = |facts, given| {
 	} else {
 		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
-	main = Function(code_function(program.main))
+	main = Function(code_function(imported, program.main))
 	# With any function exported, the heap's next address too: the page sets
 	# it back before each frame (wasm/README.md).
 	host_exports = if exported.is_empty() {
 		[]
 	} else {
 		exported
-			.map(|{ name, code }| { name, target: Function(code_function(code)) })
+			.map(|{ name, code }| { name, target: Function(code_function(imported, code)) })
 			.append({ name: "heap", target: Global(0) })
 	}
 	Ok({
@@ -800,13 +913,17 @@ program_module = |facts, given| {
 		tables: [],
 		element_segments: [],
 		memories: [{ min_pages: heap_start // 65536 + 1 }],
-		globals: [
-			{
-				value_type: I32,
-				mutability: Mutable,
-				init: I32Const(heap_start.to_i32_wrap()),
-			},
-		].concat(constant_globals),
+		globals: List.join([
+			[
+				{
+					value_type: I32,
+					mutability: Mutable,
+					init: I32Const(heap_start.to_i32_wrap()),
+				},
+			],
+			constant_globals,
+			arguments_globals,
+		]),
 		exports: [
 			{ name: "main", target: main },
 			{ name: "_start", target: main },
@@ -907,6 +1024,9 @@ Shared : {
 	# Each string constant's address, by its text.
 	constants : Dict(Str, U64),
 	routines : U64,
+	# The module's imports' count (`program_module`'s): code k is function
+	# `imported` + k.
+	imported : U64,
 	heap : Bool,
 	top_constants : List(TopConstant),
 	# What kava's types prove each operation answers.
@@ -1506,6 +1626,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		},
 		constants: shared.constants,
 		routines: shared.routines,
+		imported: shared.imported,
 		top_constants: first_by_key(
 			shared.top_constants,
 			{ key: |each| each.slot, value: |each| each },
@@ -4543,6 +4664,8 @@ kind_said = |kind| match kind {
 	ClassTable(name) => "the class `${name}`'s table"
 	MethodOf(_) => "a method"
 	Conversion({ name, .. }) => "`${name}`"
+	Process => "`process`"
+	NumberFunction => "`Number`"
 }
 
 ## The local holding the value of a kind at a depth of the stack: past the
@@ -6197,6 +6320,13 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				Ok(push(taken.low, { kind: Integer, instructions: code }))
 			}
 			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
+			# `process.argv`, an array of strings (Arguments.roc's `array`).
+			Ok({ kind: Process, .. }) if name == "argv" => {
+				taken = operands(low, 1)
+				made = Call(arguments_routine(low.routines, Arguments.array_routine))
+				Ok(push(taken.low, { kind: Array(Objects.mark_of(Text)), instructions: [made] }))
+			}
+			Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
 			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
 			Ok({ kind: Scalar(replaced), .. }) => {
 				found = object_entry({ shape: replaced.shape, key: name })?
@@ -6262,6 +6392,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	)
 	LoadBuiltin(0) => Ok(push(low, { kind: Console, instructions: [] }))
 	LoadBuiltin(1) => Ok(push(low, { kind: MathObject, instructions: [] }))
+	LoadBuiltin(5) => Ok(push(low, { kind: NumberFunction, instructions: [] }))
 	LoadBuiltin(6) => Ok(push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }))
 	LoadBuiltin(7) => Ok(push(low, { kind: Number, instructions: [F64Const(1.0 / 0.0)] }))
 	LoadBuiltin(place) => {
@@ -6369,6 +6500,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				context,
 				{ low, name, count, at: named },
 			)
+			Ok({ kind: NumberFunction, .. }) => number_called({ low, count })
 			_ => call_declaration(context, { low, count })
 		}
 	Return =>
@@ -6472,6 +6604,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	MissingName({ name, at: named }) if conversion_names.contains(name) => Ok(
 		push(low, { kind: Conversion({ name, at: named }), instructions: [] }),
 	)
+	MissingName({ name: "process", .. }) => Ok(push(low, { kind: Process, instructions: [] }))
 	MissingName({ name, .. }) => Err("the name `${name}`, declared nowhere")
 	ThrowUnready({ name, .. }) => Err("the variable `${name}` read before its declaration")
 	ThrowConstant(_) | UpdateFixed(_) => Err("a constant assigned")
@@ -6747,6 +6880,25 @@ conversion_called = |context, { low, name, count, at }| {
 	Ok(push(rest, { kind: Number, instructions: code }))
 }
 
+## `Number(x)` of one string, Arguments.roc's `number`, or of one number,
+## which is that number. The builtin under its argument has no value, so it
+## leaves the stack with it.
+number_called : { low : Low, count : U64 } -> Try(Low, Str)
+number_called = |{ low, count }| {
+	if count != 1 {
+		return Err("`Number` of ${count.to_str()} arguments")
+	}
+	taken = operands(low, 1)
+	code = match taken.kinds {
+		[Text] => [Call(arguments_routine(low.routines, Arguments.number_routine))]
+		[Number] => []
+		[other] => return Err("`Number` of ${kind_said(other)}")
+		_ => crash "Lower.number_called: one argument"
+	}
+	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
+	Ok(push(rest, { kind: Number, instructions: code }))
+}
+
 ## A call of a function declaration with `count` numbers, a wasm `call`.
 call_declaration : Context, { low : Low, count : U64 } -> Try(Low, Str)
 call_declaration = |context, { low, count }| {
@@ -6782,7 +6934,8 @@ call_declaration = |context, { low, count }| {
 		return Err("${why} (a parameter given two kinds)")
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	Ok(push(rest, { kind: signature.result, instructions: [Call(code_function(callee_code))] }))
+	called = Call(code_function(context.imported, callee_code))
+	Ok(push(rest, { kind: signature.result, instructions: [called] }))
 }
 
 ## Whether a `CallMethod` of `count` arguments calls an instance's method
@@ -6825,7 +6978,8 @@ method_called = |context, { low, count }| {
 		why = "a method call whose arguments' kinds are not its parameters'"
 		return Err("${why} (a parameter given two kinds)")
 	}
-	Ok(push(taken.low, { kind: signature.result, instructions: [Call(code_function(method))] }))
+	called = Call(code_function(context.imported, method))
+	Ok(push(taken.low, { kind: signature.result, instructions: [called] }))
 }
 
 ## `new C(...)`'s instance, made from its class's table on top

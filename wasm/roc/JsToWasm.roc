@@ -41,6 +41,7 @@ import kava.KavaFacts
 import kava.KavaProgram
 import kava.KavaProved
 import kava.KavaTyping
+import Arguments
 import Counter
 import Kinds
 import Lower
@@ -133,15 +134,23 @@ write_module! = |given, finish| {
 			finished = finish(lowered)
 			# The name section last, after Wasm.roc's own (Names.roc), by the
 			# compiled program's codes, which the lowering's are one for one.
+			# Arguments.roc's routines follow Printing.roc's where the module has
+			# them.
 			names = match Compile.program(tree) {
-				Ok(compiled) =>
+				Ok(compiled) => {
+					runtime = finished.functions.len() - compiled.codes.len()
+					extra = runtime - Printing.routine_names.len()
 					Names.section(
 						compiled,
 						{
 							first: finished.function_imports.len(),
-							routines: Printing.routine_names,
+							routines: List.concat(
+								Printing.routine_names,
+								Arguments.routine_names.take_first(extra),
+							),
 						},
 					)
+				}
 				Err(Unsupported(_)) => crash "JsToWasm: a program the lowering compiled"
 			}
 			bytes = Wasm.module_bytes(finished).concat(names)

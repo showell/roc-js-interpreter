@@ -23,7 +23,7 @@
 -- build mount, builds fibonacci_race.roc's release executable, then runs the
 -- compiled executable, `node fib_race.js` and `fib-race-roc N` (Roc's N is
 -- its argument, so nothing of the race is known when Roc compiles it),
--- niced, one after the other, never at once (the box has 2 cores), each
+-- at nice 0, one after the other, never at once (the box has 2 cores), each
 -- pinned to core 1 and timed from outside by its wall clock, start to exit,
 -- with its CPU time and peak memory beside (x86/executables.shale's
 -- `pinned_run`; x86/LADDER.md, rung 3). Each contestant's whole output

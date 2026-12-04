@@ -14,14 +14,19 @@
 --     twice, under node through wasm/host.mjs (node's WASI) and under
 --     wasmtime (the `wasmtime:` mount, 51.0.0) with nothing of ours, and
 --     what each printed and its exit code must be node's running the
---     original, exactly;
+--     original, exactly; an original whose first line is `// arguments:
+--     <words>` runs with those words as its arguments, under node and as
+--     the module alike;
 --   - each port of PORTS_REFUSED isn't compiled yet, and must come to the
 --     refusal it names (js-to-wasm exits 1, its last line `js-to-wasm: `
 --     then the text, exactly), so the list moves when one compiles;
 --   - each program in wasm/tests/traps/ (typed KavaScript) names in its
 --     first line, `// trap: <text>`, the trap of kava's checked mode it
 --     must come to: under node and under wasmtime the module exits 1, its
---     output holding the text, checked mode's message;
+--     output holding the text, checked mode's message, or the stop
+--     js-to-wasm compiles where it reads no further (`Number` of a
+--     fraction's text, wasm/roc/Arguments.roc); its second line may be
+--     `// arguments: <words>`, as an original's first;
 --   - each program in wasm/tests/refused/ names in its first line what it
 --     must come to, `// refused: <text>`: js-to-wasm exits 1, writing no
 --     module, its last line `js-to-wasm: ` then the text, exactly (the
@@ -82,6 +87,28 @@ function node_run(argv)
   return {code = get(r, "code", -1), out = r.out}
 end
 
+-- The arguments the program at `path` runs with, under node and as a
+-- module alike: the words of its first or second line when that is `//
+-- arguments: <words>` (a trap's first line is its text), else none.
+function program_arguments(path)
+  local ls = lines(read(path))
+  for i = 1, 2 do
+    if i <= #ls then
+      local m = re_find(ls[i], "^// arguments: (.+)$")
+      if m ~= nil then return words(m.group) end
+    end
+  end
+  return {}
+end
+
+-- `argv` with `given` after it.
+function with_arguments(argv, given)
+  local out = {}
+  for a in argv do push(out, a) end
+  for a in given do push(out, a) end
+  return out
+end
+
 -- Why the port of the program at `js_path` failed, or nil.
 function held_to_node(exe, dir, js_path)
   local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
@@ -91,11 +118,12 @@ function held_to_node(exe, dir, js_path)
   local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
   local bad = hex_written(trim(made.out), path)
   if bad ~= nil then return bad end
-  local wanted = node_run({"node", real(js_path)})
+  local given = program_arguments(js_path)
+  local wanted = node_run(with_arguments({"node", real(js_path)}, given))
   if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
   local runners = {
-    {who = "node", argv = {"node", real("wasm/host.mjs"), real(path)}},
-    {who = "wasmtime", argv = {real(WASMTIME), "run", real(path)}},
+    {who = "node", argv = with_arguments({"node", real("wasm/host.mjs"), real(path)}, given)},
+    {who = "wasmtime", argv = with_arguments({real(WASMTIME), "run", real(path)}, given)},
   }
   for runner in runners do
     local got = node_run(runner.argv)
@@ -115,9 +143,10 @@ function held_to_trap(exe, dir, path)
   local wasm = dir .. "/" .. re_replace(basename(path), "\\.kava$", ".wasm")
   local bad = hex_written(trim(made.out), wasm)
   if bad ~= nil then return bad end
+  local given = program_arguments(path)
   local runners = {
-    {who = "node", argv = {"node", real("wasm/host.mjs"), real(wasm)}},
-    {who = "wasmtime", argv = {real(WASMTIME), "run", real(wasm)}},
+    {who = "node", argv = with_arguments({"node", real("wasm/host.mjs"), real(wasm)}, given)},
+    {who = "wasmtime", argv = with_arguments({real(WASMTIME), "run", real(wasm)}, given)},
   }
   for runner in runners do
     local got = node_run(runner.argv)

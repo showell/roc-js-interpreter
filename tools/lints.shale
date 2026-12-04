@@ -148,7 +148,10 @@ const HELD = {
   -- 110 -> 112 with wasm-compile: LoweringBasics.kava_kinds and
   -- kava_signatures, each one caller's in x86/ (JsToX86's read_of), and
   -- one more's in wasm/roc/JsToWasm.roc, which the x86 run doesn't read.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 112,
+  -- 112 -> 111 with race-argv: BuiltinLowering.date_items went into
+  -- undeclared_items, the one home of the names the front end declares
+  -- nowhere (`Date`, `process`), Lowering's one caller.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 111,
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.

@@ -1,0 +1,10 @@
+// process.argv: two items before the program's own arguments, each a
+// string, and `Number` of a whole number's text, whitespace and empty text
+// among them.
+const args: string[] = process.argv;
+console.log(args.length);
+for (let i: i64 = 2; i < args.length; i++) console.log(args[i]);
+let total: number = 0;
+for (let i: i64 = 3; i < args.length; i++) total += Number(args[i]);
+console.log(total);
+console.log(Number(" 42 ") + Number("") + Number("-0"));

@@ -14,7 +14,7 @@
 -- `rounds=` writes a copy of fourteen.js with its `const ROUNDS` line
 -- changed, under the build mount, and the two JS contestants run the copy;
 -- Roc's count is its argument (`fourteen-roc N`), so nothing of the race is
--- known when Roc compiles it. The three run niced, one after the other,
+-- known when Roc compiles it. The three run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each
 -- contestant's output must be the three lines the count fixes: f is 1 at

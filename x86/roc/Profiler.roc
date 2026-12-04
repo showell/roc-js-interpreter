@@ -33,6 +33,11 @@ Profiler :: [].{
 	code_start : I64
 	code_start = 0x400078
 
+	## The first argument that turns the profiler on, `profile` and its
+	## terminating NUL, as one load of 8 bytes gives them.
+	argument_bits : I64
+	argument_bits = word_bits("profile")
+
 	## The start's part: with `profile` as the first argument, the counts'
 	## file opened and mapped, the handler set and the timer started. It
 	## runs before the program's code, and changes `rax`, `rcx`, `rdx`,
@@ -44,7 +49,7 @@ Profiler :: [].{
 		Emit.jcc(B, "runtime_profile_off"),
 		Emit.load(Rcx, Emit.mem(Rsp, 16)),
 		Emit.load(Rcx, Emit.mem(Rcx, 0)),
-		Emit.imm(Rax, word_bits("profile")),
+		Emit.imm(Rax, Profiler.argument_bits),
 		Emit.cmp(Rcx, Rax),
 		Emit.jcc(Ne, "runtime_profile_off"),
 		# open("x86.prof", O_RDWR | O_CREAT | O_TRUNC, 0644)
@@ -150,5 +155,8 @@ word_bits = |word| {
 	$bits
 }
 
+## A word's first byte is its bits' lowest.
 expect word_bits("ab") == 0x6261
+
+## `profile`'s seven bytes, its NUL the eighth, a load of 8 bytes.
 expect word_bits("profile") == 0x656C69666F7270
