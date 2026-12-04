@@ -5406,6 +5406,8 @@ KavaCostCheck :: [].{
 		var $item_whys = Set.empty()
 		# Why a fresh local written from itself in a loop grows past n, or "".
 		var $self_grown = ""
+		# Why a measured fresh local may grow past n (fresh_growth), or "".
+		var $grown_fault = ""
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
@@ -5438,9 +5440,16 @@ KavaCostCheck :: [].{
 						}
 						# Its length is bounded by n only when every store that may
 						# grow it runs at most once a trip of one loop.
-						if !next.element {
-							match KavaCostCheck.growth_past_n(facts) {
-								Ok(why) => return Err(Overgrown(why))
+						# Said only when nothing else refuses the lineage, as
+						# `$self_grown` is.
+						if $grown_fault == "" {
+							match KavaCostCheck.fresh_growth(
+								bindings,
+								{ variable, facts, element: next.element },
+							) {
+								Ok(why) => {
+									$grown_fault = why
+								}
 								Err(Bounded) => {}
 							}
 						}
@@ -5593,7 +5602,8 @@ KavaCostCheck :: [].{
 						# size.
 						if next.element {
 							for store in facts.stores {
-								if !KavaCostCheck.keeping_methods.contains(store.method) {
+								is_item = KavaCostCheck.is_item_store(store)
+								if !is_item and !KavaCostCheck.keeping_methods.contains(store.method) {
 									for at in store.places {
 										$waiting = $waiting.append({
 											place: KavaBindings.place_at(
@@ -5657,41 +5667,298 @@ KavaCostCheck :: [].{
 		}
 		match $untraced.first() {
 			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
+			_ if $grown_fault != "" => Err(Overgrown($grown_fault))
 			_ if $self_grown != "" => Err(Overgrown($self_grown))
 			_ => Ok($outside)
 		}
 	}
 
-	## Why a local's length may pass n: the first store that may grow it
-	## (any method but the keeping ones, or an index write) and runs more
-	## than once a trip of one loop, nested loops multiplying their trips;
-	## else `Bounded`. The allowed growth: a store run once, or once a trip of
-	## one loop.
-	growth_past_n : KavaBindings.VariableFacts -> Try(Str, [Bounded])
-	growth_past_n = |facts| {
+	## What a measured fresh array (a local whose length, or with `element`
+	## its items' sizes, a walk prices) may do, as an allow-list; anything
+	## else is why its size may pass n, else `Bounded`.
+	##
+	## Its length grows only by `b.push(e)` with one plain argument or
+	## `b[b.length] = e`, each counted by the loops round it that `b` lives
+	## across (at most one, past the loop a fresh literal written as its
+	## body's first statement resets `b` in); an index write proved below
+	## its length (`for (let i = 0; i < b.length; i++) b[i] = e`, `i` written
+	## nowhere else) is free. Its value is held by no other name: no alias
+	## that grows it or holds it again, no array or object written out, no
+	## method of another value, no index or member write and no function the
+	## program declares. A local grown so is given only fresh values, never
+	## another's (an alias, a `for ... of` item). The items of one measured
+	## by its items (`h[0]`, `m.get(0)`) are grown by no store at all.
+	fresh_growth : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		facts : KavaBindings.VariableFacts,
+		element : Bool,
+	} -> Try(Str, [Bounded])
+	fresh_growth = |bindings, { variable, facts, element }| {
+		# The measured local and every local that may be its value itself.
+		var $aliases = [{ variable, facts, via: "" }]
+		var $seen = Set.empty().insert(variable)
+		var $at = 0
+		while $at < $aliases.len() {
+			why = "KavaCostCheck.fresh_growth: an index below the length"
+			alias = $aliases.get($at) ?? crash why
+			$at = $at + 1
+			for (other, other_facts) in bindings.facts.to_list() {
+				if !$seen.contains(other) {
+					for write in other_facts.writes {
+						match write.assigned {
+							Given(value) => {
+								is_alias = KavaBindings.alias_places(value).any(
+									|at| KavaBindings.place_at(bindings, { at, name: "" }) == Bound(alias.variable),
+								)
+								if is_alias and !$seen.contains(other) {
+									$seen = $seen.insert(other)
+									said = "`${other_facts.name}` is given `${alias.facts.name}` at line ${write.line.to_str()}"
+									$aliases = $aliases.append({ variable: other, facts: other_facts, via: said })
+								}
+							}
+							_ => {}
+						}
+					}
+				}
+			}
+		}
+		for alias in $aliases {
+			fault = if element {
+				KavaCostCheck.item_growth(alias.facts)
+			} else {
+				KavaCostCheck.length_growth(bindings, { variable: alias.variable, facts: alias.facts })
+			}
+			match fault {
+				Ok(why) if alias.via == "" => return Ok(why)
+				Ok(why) => return Ok("${alias.via}, and ${why}")
+				Err(Bounded) => {}
+			}
+		}
+		Err(Bounded)
+	}
+
+	## The methods that change their array but never lengthen it: they
+	## reorder, overwrite or shorten it.
+	ungrowing_methods : List(Str)
+	ungrowing_methods = ["sort", "reverse", "fill", "pop", "shift", "copyWithin"]
+
+	## Whether a store is into an item of its local (KavaBindings.StoreForm).
+	is_item_store : KavaBindings.Store -> Bool
+	is_item_store = |store| match store.form {
+		Item => True
+		_ => False
+	}
+
+	## The allowed growth of a measured fresh array: one plain argument to
+	## `push`, `b[b.length] = e` and an index write proved in bounds.
+	allowed_growth : Str -> Str
+	allowed_growth = |name| {
+		push = "`${name}.push(e)` with one plain argument"
+		at_end = "`${name}[${name}.length] = e`"
+		"a walked fresh array grows only by ${push}, ${at_end}, or an index write below its length"
+	}
+
+	## Why stores into an item of a local measured by its items may make one
+	## pass n: any store into one (`h[0].push(y)`), else `Bounded`.
+	item_growth : KavaBindings.VariableFacts -> Try(Str, [Bounded])
+	item_growth = |facts| {
 		for store in facts.stores {
-			if !KavaCostCheck.keeping_methods.contains(store.method) {
+			if KavaCostCheck.is_item_store(store) and !KavaCostCheck.keeping_methods.contains(store.method) {
 				stored = if store.method == "" {
 					"is written by index"
 				} else {
 					"is grown by `${store.method}`"
 				}
-				grown = "`${facts.name}` ${stored}"
 				at_line = "at line ${store.line.to_str()}"
-				match store.repeated {
-					InNestedLoops => {
-						return Ok("${grown} inside nested loops ${at_line}, whose trips multiply")
+				walked = "and an item of a walked fresh array is grown by no store"
+				return Ok("an item of `${facts.name}` ${stored} ${at_line}, ${walked}")
+			}
+		}
+		Err(Bounded)
+	}
+
+	## Why a measured fresh array's length may pass n, read against the
+	## allow-list KavaCostCheck.fresh_growth states, else `Bounded`.
+	length_growth : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		facts : KavaBindings.VariableFacts,
+	} -> Try(Str, [Bounded])
+	length_growth = |bindings, { variable, facts }| {
+		name = facts.name
+		allowed = KavaCostCheck.allowed_growth(name)
+		var $grown = False
+		for store in facts.stores {
+			at_line = "at line ${store.line.to_str()}"
+			counted = match store.form {
+				Item => Free
+				OnePush => Counted("is grown by `push`")
+				Method if KavaCostCheck.keeping_methods.contains(store.method) => Free
+				Method if KavaCostCheck.ungrowing_methods.contains(store.method) => Free
+				# Run once, a spread adds the size of what it spreads, which
+				# its own walk prices.
+				Method if store.method == "push" and KavaCostCheck.trips_past_reset(facts, store.loops) == 0 and store.repeated != InFunction => {
+					Counted("is grown by `push`")
+				}
+				Method if store.method == "push" => {
+					return Ok("`${name}` is grown by `push` with a spread or several arguments ${at_line}, and ${allowed}")
+				}
+				Method => {
+					return Ok("`${name}` is grown by `${store.method}` ${at_line}, and ${allowed}")
+				}
+				IndexAt(key) => {
+					if KavaCostCheck.is_at_length(bindings, { key, variable }) {
+						Counted("is written by index")
+					} else if KavaCostCheck.is_below_length(bindings, { key, variable }) {
+						Free
+					} else {
+						match store.repeated {
+							InNestedLoops => Counted("is written by index")
+							InFunction => Counted("is written by index")
+							_ => {
+								unproved = "at an index kava can't prove below its length"
+								return Ok("`${name}` is written by index ${at_line} ${unproved}, and ${allowed}")
+							}
+						}
 					}
-					InFunction => {
-						inside = "inside a callback or a nested function ${at_line}"
-						return Ok("${grown} ${inside}, whose calls kava can't count")
+				}
+			}
+			match counted {
+				Free => {}
+				Counted(stored) => {
+					$grown = True
+					grown = "`${name}` ${stored}"
+					trips = KavaCostCheck.trips_past_reset(facts, store.loops)
+					match store.repeated {
+						InFunction => {
+							inside = "inside a callback or a nested function ${at_line}"
+							return Ok("${grown} ${inside}, whose calls kava can't count")
+						}
+						_ if trips >= 2 => {
+							return Ok("${grown} inside nested loops ${at_line}, whose trips multiply")
+						}
+						_ => {}
 					}
-					InLoop => {}
-					Once => {}
+				}
+			}
+		}
+		# A number or a string held elsewhere can't be grown there.
+		holds = if KavaCostCheck.is_scalar(facts) {
+			[]
+		} else {
+			facts.holds
+		}
+		for hold in holds {
+			at_line = "at line ${hold.line.to_str()}"
+			held = match hold.how {
+				InLiteral => Ok("is held in an array or an object written out ${at_line}")
+				WrittenInto => Ok("is stored into another value ${at_line}")
+				StoredBy(method) if KavaCostCheck.keeping_methods.contains(method) => Err(Kept)
+				StoredBy(method) => Ok("is passed to `${method}` of another value ${at_line}")
+				Passed(function) => Ok("is passed to `${function}` ${at_line}")
+			}
+			match held {
+				Ok(how) => {
+					unseen = "where another name may grow it unseen"
+					return Ok("`${name}` ${how}, ${unseen}, and a walked fresh array is held by no other value")
+				}
+				Err(Kept) => {}
+			}
+		}
+		if $grown {
+			for write in facts.writes {
+				given = match write.assigned {
+					Given(value) => !KavaBindings.alias_places(value).is_empty()
+					ItemOf(_) => True
+					_ => False
+				}
+				if given {
+					at_line = "at line ${write.line.to_str()}"
+					own = "a walked fresh array is grown only through a name given fresh values"
+					return Ok("`${name}` is grown and is given another value itself ${at_line}, and ${own}")
 				}
 			}
 		}
 		Err(Bounded)
+	}
+
+	## Whether every value a local is given is a number, a string or a
+	## boolean, written out or computed (`0`, `n + 1`, `n++`, `` `a${b}` ``).
+	is_scalar : KavaBindings.VariableFacts -> Bool
+	is_scalar = |facts| facts.writes.all(
+		|write| match write.assigned {
+			Given(Number(_)) => True
+			Given(Text(_)) => True
+			Given(Boolean(_)) => True
+			Given(Binary(_, _, _, _)) => True
+			Given(Unary(_, _, _)) => True
+			Given(Template(_, _)) => True
+			Counted(_, _, _) => True
+			_ => False
+		},
+	) and !facts.writes.is_empty()
+
+	## How many loops round a store run it for each value of its local: the
+	## loops round it, less those round a reset of it (a fresh literal
+	## written as a loop body's first statement, KavaBindings.VariableWrite)
+	## that the store is inside.
+	trips_past_reset : KavaBindings.VariableFacts, List(U64) -> U64
+	trips_past_reset = |facts, loops| {
+		var $kept = loops.len()
+		for write in facts.writes {
+			if write.reset and !write.loops.is_empty() and loops.starts_with(write.loops) {
+				past = loops.len() - write.loops.len()
+				if past < $kept {
+					$kept = past
+				}
+			}
+		}
+		$kept
+	}
+
+	## Whether an index is `b.length` of the array it writes.
+	is_at_length : KavaBindings.Bindings,
+	{
+		key : Ast.Expression,
+		variable : KavaBindings.Variable,
+	} -> Bool
+	is_at_length = |bindings, { key, variable }| match key {
+		Member(Name(_, _, at), "length", _) => KavaBindings.place_at(bindings, { at, name: "" }) == Bound(variable)
+		_ => False
+	}
+
+	## Whether an index is proved below the length of the array it writes:
+	## the counter of `for (let i = start; i < b.length; i++)` (a strict
+	## test, KavaBindings.Bindings' `below`), written nowhere but its start
+	## and its step.
+	is_below_length : KavaBindings.Bindings,
+	{
+		key : Ast.Expression,
+		variable : KavaBindings.Variable,
+	} -> Bool
+	is_below_length = |bindings, { key, variable }| match key {
+		Name(name, _, at) => match KavaBindings.place_at(bindings, { at, name }) {
+			Bound(counter) => {
+				writes = KavaBindings.facts_of(bindings, counter).writes
+				is_tested = |pair| {
+					is_counter = KavaBindings.place_at(bindings, { at: pair.counter, name: "" }) == Bound(counter)
+					is_array = KavaBindings.place_at(bindings, { at: pair.bound, name: "" }) == Bound(variable)
+					is_counter and is_array
+				}
+				is_bounded = |write| match write.assigned {
+					Counted(_, _, By(_)) => bindings.below.any(is_tested)
+					_ => False
+				}
+				is_start = |write| match write.assigned {
+					Given(Number(_)) => True
+					_ => False
+				}
+				writes.len() == 2 and writes.any(is_bounded) and writes.any(is_start)
+			}
+			Free(_) => False
+		}
+		_ => False
 	}
 
 	## Why a local written from its own value (`self_why`, directly or
