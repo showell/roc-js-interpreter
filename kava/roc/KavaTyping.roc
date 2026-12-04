@@ -918,14 +918,19 @@ KavaTyping :: [].{
 		(Declared(mine), Declared(theirs)) if mine == theirs => one
 		# An inferred array (a changeable `Plain`) may have reached untyped code,
 		# so it never joins a typed one: the two disagree.
-		(Declared(mine), Plain(theirs)) if mine == theirs and !KavaTyping.is_changeable(mine) => one
-		(Plain(mine), Declared(theirs)) if mine == theirs and !KavaTyping.is_changeable(mine) => other
+		(Declared(mine), Plain(theirs)) if KavaTyping.is_same_scalar(mine, theirs) => one
+		(Plain(mine), Declared(theirs)) if KavaTyping.is_same_scalar(mine, theirs) => other
 		(Plain(mine), Plain(theirs)) if mine == theirs => one
 		_ => Unknown({
 			subject: "",
 			why: GivenBoth(KavaTyping.description_of(one), KavaTyping.description_of(other)),
 		})
 	}
+
+	## Whether two types are one type that never changes in place, so a
+	## literal's or a builtin's value of it joins a typed one.
+	is_same_scalar : KavaTypes.Shape, KavaTypes.Shape -> Bool
+	is_same_scalar = |one, other| one == other and !KavaTyping.is_changeable(one)
 
 	description_of : KavaTyping.Known -> KavaTyping.Described
 	description_of = |known| match known {
@@ -2382,8 +2387,41 @@ KavaTyping :: [].{
 		Try(
 			{ block: tried, handler: Caught(clause), .. },
 		) => KavaTyping.ends(tried.statements) and KavaTyping.ends(clause.body.statements)
-		Labelled(_, body) => KavaTyping.statement_ends(body)
+		# A `break` to its label leaves it, and the code after it runs.
+		Labelled(label, body) => {
+			KavaTyping.statement_ends(body) and !KavaTyping.breaks_to(body, label)
+		}
 		_ => False
+	}
+
+	## Whether a `break` inside the statement leaves the statement labelled
+	## `label`, by its number. A function written inside is another
+	## function's code, and no `break` leaves it.
+	breaks_to : Ast.Statement, U64 -> Bool
+	breaks_to = |code, label| {
+		inside = |codes| codes.any(|each| KavaTyping.breaks_to(each, label))
+		match code {
+			Break(Named(named)) => named == label
+			If(_, yes, no) => KavaTyping.breaks_to(yes, label) or KavaTyping.breaks_to(no, label)
+			While(loop) => KavaTyping.breaks_to(loop.body, label)
+			For(loop) => KavaTyping.breaks_to(loop.body, label)
+			ForOf(loop) => KavaTyping.breaks_to(loop.body, label)
+			BlockStatement(inner) => inside(inner.statements)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body.statements)
+					Uncaught => False
+				}
+				finally_breaks = match finalizer {
+					Finally(final_block) => inside(final_block.statements)
+					NoFinally => False
+				}
+				inside(tried.statements) or caught or finally_breaks
+			}
+			Switch(switch) => switch.cases.any(|each| inside(each.statements))
+			Labelled(_, body) => KavaTyping.breaks_to(body, label)
+			_ => False
+		}
 	}
 
 	check_return : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
@@ -2787,10 +2825,10 @@ KavaTyping :: [].{
 						match known {
 							# An array of integer literals alone: its own reason is its
 							# property's, the literals agreeing on no type.
-							Unknown({ why: IntegerLiteralsAlone, .. }) => (
-								after,
-								KavaTyping.unknown(KavaTyping.text_of(object), IntegerLiteralsAlone),
-							)
+							Unknown({ why: IntegerLiteralsAlone, .. }) => {
+								array = KavaTyping.text_of(object)
+								(after, KavaTyping.unknown(array, IntegerLiteralsAlone))
+							}
 							_ => (after, KavaTyping.unknown(text, UntypedProperty))
 						}
 				}
@@ -2845,7 +2883,8 @@ KavaTyping :: [].{
 	## record disagree. Such an array is inferred (`Plain`): it fits no typed
 	## place and may reach untyped code, so only its length and, written in
 	## a loop's head, its items are known (`iterated_item`).
-	agreed_item : List(Ast.Element), List(KavaTyping.Known) -> [
+	agreed_item : List(Ast.Element),
+	List(KavaTyping.Known) -> [
 		Agreed(KavaTypes.Shape),
 		LiteralsAlone,
 		Disagreed,
