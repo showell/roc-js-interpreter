@@ -2705,16 +2705,37 @@ KavaOwnership :: [].{
 	## expect's tokens alone: a write anywhere inside it is refused.
 	expects_read_only : KavaState.State -> Try({}, Lexer.Fault)
 	expects_read_only = |reader| {
-		assignments = ["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="]
+		# Assignment's operators, and the steps.
+		writing_operators = [
+			"=",
+			"+=",
+			"-=",
+			"*=",
+			"/=",
+			"%=",
+			"**=",
+			"<<=",
+			">>=",
+			">>>=",
+			"&=",
+			"|=",
+			"^=",
+			"&&=",
+			"||=",
+			"??=",
+			"++",
+			"--",
+		]
 		for expected in reader.expects {
 			var $at = expected.keyword + 1
 			while $at < expected.past {
 				is_called = KavaState.token_at(reader, $at + 2).kind == Punct("(")
+				is_changing = |method| is_called and KavaOwnership.changing_methods.contains(method)
 				written = match KavaState.token_at(reader, $at).kind {
-					Punct(op) if assignments.contains(op) or op == "++" or op == "--" => Ok("`${op}`")
+					Punct(operator) if writing_operators.contains(operator) => Ok("`${operator}`")
 					Name(word) if word == "own" or word == "inout" => Ok("`${word}`")
 					Punct(".") | Punct("?.") => match KavaState.token_at(reader, $at + 1).kind {
-						Name(method) if is_called and KavaOwnership.changing_methods.contains(method) => {
+						Name(method) if is_changing(method) => {
 							Ok("`.${method}(...)`, which changes what it is called on")
 						}
 						_ => Err(Reads)

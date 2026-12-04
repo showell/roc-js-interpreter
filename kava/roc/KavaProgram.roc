@@ -96,7 +96,9 @@ KavaProgram :: [].{
 		} else {
 			KavaOwnership.tree_of(reader, KavaState.expect_statements(reader))?
 		}
-		is_stated = |trap| reader.expects.any(|expected| KavaState.is_place_inside(expected.span, trap.at))
+		is_stated = |trap| reader.expects.any(
+			|expected| KavaState.is_place_inside(expected.span, trap.at),
+		)
 		Ok({
 			reader: reader,
 			tree: compiled,

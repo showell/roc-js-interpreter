@@ -174,13 +174,18 @@ KavaState :: [].{
 	## and its span. The passes read `e;` in its place
 	## (KavaOwnership.found_in), strip and checked modes erase it whole
 	## (`expect_statements`), and so do the compilers' trees.
-	Expected : { keyword : U64, past : U64, span : KavaState.Span }
+	Expected : {
+		keyword : U64,
+		past : U64,
+		span : KavaState.ExpectSpan,
+	}
 
-	## An expect's span, the one home of where it lies: half-open, from its
-	## keyword's first byte up to the byte past its `;` (`start`, `end`),
-	## and those two bounds as places (`first`, `past`), for the passes
-	## that place what they find by line and column.
-	Span : {
+	## An expect's span, the one home of where it lies, read once
+	## (KavaReader.expect_statement): half-open, from its keyword's first
+	## byte up to the byte past its `;` (`start`, `end`), and those two
+	## bounds as places (`first`, `past`), for the passes that place what
+	## they find by line and column.
+	ExpectSpan : {
 		start : U64,
 		end : U64,
 		first : { line : U64, column : U64 },
@@ -519,39 +524,12 @@ KavaState :: [].{
 		KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] })
 	}
 
-	## The `expect` whose keyword is at `keyword`, read up to the reader's
-	## place, just past its `;`.
-	expected_at : KavaState.State, U64 -> KavaState.Expected
-	expected_at = |reader, keyword| {
-		word = KavaState.token_at(reader, keyword)
-		semicolon = KavaState.previous_token(reader)
-		{
-			keyword,
-			past: reader.at,
-			span: {
-				start: word.start,
-				end: semicolon.end,
-				first: { line: word.line, column: word.column },
-				# A `;` is one column wide.
-				past: { line: semicolon.line, column: semicolon.column + 1 },
-			},
-		}
-	}
-
-	## Whether an edit lies inside an expect's span: its bytes within it,
-	## an insertion at either edge belonging to the code beside it.
-	is_edit_inside : KavaState.Span, Edits.Edit -> Bool
-	is_edit_inside = |span, edit| {
-		is_within = edit.start >= span.start and edit.end <= span.end
-		is_edge = edit.end == edit.start and (edit.start == span.start or edit.start == span.end)
-		is_within and !is_edge
-	}
-
 	## Whether a place lies inside an expect's span.
-	is_place_inside : KavaState.Span, { line : U64, column : U64 } -> Bool
+	is_place_inside : KavaState.ExpectSpan, { line : U64, column : U64 } -> Bool
 	is_place_inside = |span, at| {
-		is_after = at.line > span.first.line or (at.line == span.first.line and at.column >= span.first.column)
-		is_before = at.line < span.past.line or (at.line == span.past.line and at.column < span.past.column)
+		{ first, past, .. } = span
+		is_after = at.line > first.line or (at.line == first.line and at.column >= first.column)
+		is_before = at.line < past.line or (at.line == past.line and at.column < past.column)
 		is_after and is_before
 	}
 
@@ -567,18 +545,6 @@ KavaState :: [].{
 			},
 		),
 	)
-
-	## The edits with each that lies inside an `expect` left out, and the
-	## expects' deletions added: how strip, checked and counted modes erase
-	## an `expect` (its expression's own edits go with it).
-	expects_erased : KavaState.State, List(Edits.Edit) -> List(Edits.Edit)
-	expects_erased = |reader, edits| {
-		if reader.expects.is_empty() {
-			return edits
-		}
-		is_inside = |edit| reader.expects.any(|expected| KavaState.is_edit_inside(expected.span, edit))
-		edits.drop_if(is_inside).concat(KavaState.expect_statements(reader))
-	}
 
 	## The reader having met the name at a token, doing `role` with it.
 	with_use : KavaState.State,

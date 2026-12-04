@@ -96,7 +96,7 @@ KavaTyping :: [].{
 		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
 		classes : KavaClasses.Classes,
 		# Each top-level `expect`'s span: its expression is a boolean.
-		expects : List(KavaState.Span),
+		expects : List(KavaState.ExpectSpan),
 	}
 
 	## The untyped locals' types, by their variable.

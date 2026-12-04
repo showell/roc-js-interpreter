@@ -3050,7 +3050,8 @@ KavaReader :: [].{
 		match KavaReader.joined_line(read, reader.at + 1) {
 			Ok(at) => {
 				first = KavaState.spelling(read, at)
-				why = "${missing}: the line starting with ${first} reads as part of the `expect` above it"
+				joins = "reads as part of the `expect` above it"
+				why = "${missing}: the line starting with ${first} ${joins}"
 				return Err(KavaState.fault_here({ ..read, at }, why))
 			}
 			Err(NotFound) => {}
@@ -3060,7 +3061,18 @@ KavaReader :: [].{
 			return Err(KavaState.fault_here(read, "${missing}, not ${found}"))
 		}
 		ended = KavaState.advance(read)
-		Ok({ ..ended, expects: ended.expects.append(KavaState.expected_at(ended, reader.at)) })
+		# The expect's span, read once here (KavaState.ExpectSpan).
+		word = KavaState.token(reader)
+		semicolon = KavaState.token(read)
+		span = {
+			start: word.start,
+			end: semicolon.end,
+			first: { line: word.line, column: word.column },
+			# A `;` is one column wide.
+			past: { line: semicolon.line, column: semicolon.column + 1 },
+		}
+		expected = { keyword: reader.at, past: ended.at, span }
+		Ok({ ..ended, expects: ended.expects.append(expected) })
 	}
 
 	## The first token from `first` to the reader's place that starts a line

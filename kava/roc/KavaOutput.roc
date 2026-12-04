@@ -48,8 +48,18 @@ KavaOutput :: [].{
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
 		strip_all = reader.strip_edits.concat(KavaTyping.strip_edits(reader, read.typing))
-		# Each mode erases every `expect`, its expression's edits with it.
-		erased = |edits| KavaState.expects_erased(reader, edits)
+		# Strip, checked and counted modes erase every `expect`: each edit
+		# inside one goes with it (its bytes within the expect's span; an
+		# insertion at either edge belongs to the code beside it).
+		is_inside = |edit| reader.expects.any(
+			|expected| {
+				span = expected.span
+				is_within = edit.start >= span.start and edit.end <= span.end
+				is_edge = edit.end == edit.start and [span.start, span.end].contains(edit.start)
+				is_within and !is_edge
+			},
+		)
+		erased = |edits| edits.drop_if(is_inside).concat(KavaState.expect_statements(reader))
 		stripped_text = applied_or_fault(src, erased(strip_all.concat(takes)))?
 		# Strip mode writes kava's `take` after the program, where it is
 		# hoisted, only when the program calls it.
@@ -272,7 +282,8 @@ expect {
 	}
 }
 
-## Strip mode erases each `expect`, its line kept: a program with expects
+## Strip mode erases each `expect`, its line kept: this program, whose
+## expects call for no helper of their own (no `take`, no conversion),
 ## comes out byte for byte as the same program with those lines empty, and
 ## its checked build writes none of the expects' checks.
 expect {
