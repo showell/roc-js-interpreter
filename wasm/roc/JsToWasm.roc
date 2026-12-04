@@ -570,8 +570,11 @@ expect {
 ## the older `sums`) frees its earlier value before its next, and its last
 ## at the return (four calls), beside `sums`' own two at the return. In
 ## `prev = cur`, the loop's literal and `cur`'s first meet where `prev` is
-## read, so both escape (a merge) and are left; `prev`'s own first literal,
-## never read, is freed at the return by rule O1 (two calls).
+## read, a merge, which is no escape (Escapes.roc's `merged`): `cur`'s first
+## literal, made in no loop, is freed at the return by rule O1 (two calls),
+## as is `prev`'s own first (two calls), while the loop's literal is left,
+## since `prev` still holds its earlier value where it runs again
+## (RemadeDead.roc's `remade_dead`).
 expect {
 	freed = owned_frees([
 		"function f(n: number): number { const sums: number[] = [];",
@@ -586,7 +589,7 @@ expect {
 		"  return toNumber(sums.length) + cur[0]; }",
 		"console.log(f(3), f(4));",
 	])
-	freed == 6 and chained == 4
+	freed == 6 and chained == 6
 }
 
 ## A span loop lowered twice, its tested copy and the loop as it was

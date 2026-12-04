@@ -38,10 +38,8 @@
 ## **THE RUNTIME'S OWN MEMORY**, audited 2026-12-03 line by line for every
 ## word that may hold a heap address from one call to the next. The globals
 ## any routine sets (each `GlobalSet` in wasm/roc/*.roc):
-## - global 0, the heap's next free address: set by `allocate`
-##   (Strings.roc's `allocate_instructions`) and by `number_text`, which
-##   moves it back to just past the text of the block it allocated itself,
-##   both within one call; the reset's own word;
+## - global 0, the heap's next free address: set by `allocate` alone
+##   (Strings.roc's `allocate_instructions`); the reset's own word;
 ## - the top-level constants' globals (Lower.roc's `slot_written`): rule 2
 ##   refuses a pass that writes a string, an array or an object into one;
 ## - the counted mode's `counted` (Counter.roc), an `i64` count, no address.
@@ -50,6 +48,10 @@
 ##   iovec's (area + 0, `written_to`), stored just before `fd_write` reads
 ##   it in the same call and stored again before every later read, so never
 ##   read stale; the rest holds counts, bytes and the number table;
+## - the scratch string past the free lists' table (Strings.roc's
+##   `scratch_bytes`): a number's text, written and copied out within one
+##   call of `number_joined_routine`, the one routine that forms its address,
+##   so it holds no heap address and no value outlives the call;
 ## - nothing else: every other store (Arrays.roc's record, length and items
 ##   words, Objects.roc's entries, the strings' words) is into a block, so
 ##   into an object rule 3 has proved made in the pass;

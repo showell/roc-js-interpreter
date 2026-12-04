@@ -26,10 +26,20 @@
 ##   a `push`; `Captured` in a cell (a boxed variable, which closures share);
 ##   `PassedToUnknown`, a call not known to keep it to itself (an unknown
 ##   callee, a method, a constructor, a spread, or a known callee whose
-##   summary keeps it); `Thrown`; `MergedWithUnknown`, read where it may be
-##   another value (a join of two ways, or a parameter's); `Unanalyzed`, a
-##   code the walk can't follow (a `try`, a jump past its end, two ways with
-##   two depths of stack).
+##   summary keeps it); `Thrown`; `Unanalyzed`, a code the walk can't follow
+##   (a `try`, a jump past its end, two ways with two depths of stack).
+##
+## **MERGED IS A FACT OF ITS OWN** (`Allocation.merged`): a site is merged
+## when some read of its value may see another value there (a join of two
+## ways, or a parameter's). It says nothing of where the value goes, since a
+## read hands it to nothing, so it is no escape and never moves the outcome:
+## `s += "x"` in a loop reads `s`, the first string or the site's last, and
+## the site stays `Local`. A reader that needs each read to see the site's
+## value alone (wasm's scalar replacement, Kinds.roc's `is_replaceable`)
+## reads both facts; one that asks whether a value outlives its code (wasm's
+## frees, Kinds.roc's `is_owned`) reads the outcome. The facts dump prints a
+## merged site that doesn't escape as it did before the split, `escapes
+## merged-with-unknown` (`site_text`), so js-x86's output is unchanged.
 ##
 ## **THE WALK.** Each code is walked once its abstract states settle: every
 ## slot and stack place holds a `Provenance`, the sites (by their place) and
@@ -44,7 +54,7 @@
 ##
 ## **THE SUMMARIES** (`Summary`, `summaries_of`): for each code, for each of
 ## its parameters, whether the code may keep the argument (any escape of the
-## parameter's value but a merge, which keeps nothing) and whether it may
+## parameter's value, a merge being none) and whether it may
 ## write a property or an item of it (`written`: a store, an update, a
 ## method that may change it, or a pass to a code that may). They are a
 ## fixed point over the program's codes, from "keeps nothing, writes
@@ -95,19 +105,21 @@ Escapes :: [].{
 		Captured,
 		PassedToUnknown,
 		Thrown,
-		MergedWithUnknown,
 		Unanalyzed,
 	]
 
 	## What a site makes.
 	AllocationKind : [Object, Array, Instance, Closure, String]
 
-	## A site: its code, its place there, what it makes, and its outcome.
+	## A site: its code, its place there, what it makes, its outcome, and
+	## whether a read of its value may see another value (the header's
+	## "MERGED IS A FACT OF ITS OWN").
 	Allocation : {
 		code : U64,
 		at : U64,
 		kind : Escapes.AllocationKind,
 		outcome : Escapes.EscapeOutcome,
+		merged : Bool,
 	}
 
 	## What a code may do to each of its parameters' arguments, by index.
@@ -162,12 +174,25 @@ Escapes :: [].{
 				places = found.to_list().sort_with(|(one, _), (other, _)| place_order(one, other))
 				places.map(
 					|(at, kind)| {
-						# A code the walk refuses: its sites escape.
-						outcome = match by_site {
-							Ok(gathered) => outcome_of(gathered.get(at) ?? [], at)
-							Err(Unknown) => Escapes(Unanalyzed)
+						# A code the walk refuses: its sites escape, and no
+						# read of theirs is known, so none is merged.
+						{ outcome, merged } = match by_site {
+							Ok(gathered) => {
+								mine = gathered.get(at) ?? []
+								{
+									outcome: outcome_of(mine, at),
+									merged: mine.any(|event| event.what == Merged),
+								}
+							}
+							Err(Unknown) => { outcome: Escapes(Unanalyzed), merged: False }
 						}
-						{ code: index, at, kind, outcome }
+						{
+							code: index,
+							at,
+							kind,
+							outcome,
+							merged,
+						}
 					},
 				)
 			},
@@ -197,6 +222,17 @@ Escapes :: [].{
 			Escapes(reason) => "escapes ${reason_word(reason)}"
 		}
 
+	## A site's outcome as the facts dump words it: a merged site that doesn't
+	## escape is `escapes merged-with-unknown`, its words from before merged
+	## was a fact of its own (the header), so the dump is unchanged.
+	site_text : Escapes.Allocation -> Str
+	site_text = |site|
+		match site.outcome {
+			Escapes(_) => Escapes.outcome_text(site.outcome)
+			_ if site.merged => "escapes merged-with-unknown"
+			_ => Escapes.outcome_text(site.outcome)
+		}
+
 	## What a site makes, as a word.
 	allocation_word : Escapes.AllocationKind -> Str
 	allocation_word = |kind|
@@ -217,7 +253,6 @@ all_reasons = [
 	Captured,
 	PassedToUnknown,
 	Thrown,
-	MergedWithUnknown,
 	Unanalyzed,
 ]
 
@@ -229,7 +264,6 @@ reason_word = |reason|
 		Captured => "captured"
 		PassedToUnknown => "passed-to-unknown"
 		Thrown => "thrown"
-		MergedWithUnknown => "merged-with-unknown"
 		Unanalyzed => "unanalyzed"
 	}
 
@@ -251,7 +285,17 @@ Provenance : {
 Walk : { slots : List(Provenance), stack_values : List(Provenance) }
 
 ## What an instruction does with a value of one origin.
-Event : { origin : Seed, what : [Escaped(Escapes.Reason), PassedTo(U64), Written] }
+## `Merged` is a read where the value may be another (the header's "MERGED
+## IS A FACT OF ITS OWN"): no escape.
+Event : {
+	origin : Seed,
+	what : [
+		Escaped(Escapes.Reason),
+		PassedTo(U64),
+		Written,
+		Merged,
+	],
+}
 
 ## What an instruction takes and gives: on each of its ways on, the place it
 ## goes to, how many values it takes from the stack's top and the values it
@@ -424,13 +468,13 @@ summary_of = |events, count| {
 	{ kept, written }
 }
 
-## Whether an event keeps a parameter's argument: any escape but a merge.
+## Whether an event keeps a parameter's argument: any escape (a merge is
+## none).
 is_kept : Event, U64 -> Bool
 is_kept = |event, parameter|
 	event.origin
 		== Parameter(parameter)
 		and match event.what {
-			Escaped(MergedWithUnknown) => False
 			Escaped(_) => True
 			_ => False
 		}
@@ -642,7 +686,7 @@ top_values = |walk, count| {
 escapes_of : Provenance, Escapes.Reason -> List(Event)
 escapes_of = |value, reason| value.origins.map(|origin| { origin, what: Escaped(reason) })
 
-## The value read: a site's escape where the read may see another value.
+## The value read: a site's merge where the read may see another value.
 reads_of : Provenance -> List(Event)
 reads_of = |value| {
 	sites = value.origins.keep_if(
@@ -653,7 +697,7 @@ reads_of = |value| {
 			},
 	)
 	if !sites.is_empty() and (value.unknown or value.origins.len() > 1) {
-		sites.map(|origin| { origin, what: Escaped(MergedWithUnknown) })
+		sites.map(|origin| { origin, what: Merged })
 	} else {
 		[]
 	}
@@ -1293,8 +1337,8 @@ outcomes_of = |source_lines| {
 	Escapes.sites_of({ known, states: [] }).map(
 		|site| {
 			outcome = match site.outcome {
-				PassedDown(_) => "passed-down"
-				other => Escapes.outcome_text(other)
+				PassedDown(_) if !site.merged => "passed-down"
+				_ => Escapes.site_text(site)
 			}
 			"${Escapes.allocation_word(site.kind)} ${outcome}"
 		},
@@ -1339,6 +1383,32 @@ expect outcomes_of([
 	"function f(c, p) { const o = c ? { x: 1 } : p; return o.x; }",
 	"console.log(f(true, { x: 2 }));",
 ]) == ["object escapes merged-with-unknown", "object passed-down"]
+
+## The same join: its site is merged, but it doesn't escape; returned, or
+## stored, it escapes for that reason, the merge beside it (the adversary's
+## O1 probes 02 and 03: a ternary returned, a reassignment returned).
+expect {
+	known = known_of([
+		"function f(c, p) { const o = c ? { x: 1 } : p; return o.x; }",
+		"function g(c, p) { const o = c ? { x: 1 } : p; return o; }",
+		"function h(c, p, a) { const o = c ? { x: 1 } : p; a.push(o); return o.x; }",
+		"function k(c, n) { const a = { x: n }; const b = { x: 2 }; let r = b;",
+		"if (c && n > 2) r = a; return r; }",
+		"console.log(f(true, { x: 2 }), g(true, { x: 2 }).x, h(true, { x: 2 }, []), k(true, 3).x);",
+	])
+	sites = Escapes.sites_of({ known, states: [] }).keep_if(|site| site.code != known.program.main)
+	outcomes = sites.map(|site| site.outcome)
+	read_merged = sites.first().map_ok(|site| site.merged) == Ok(True)
+	read_merged
+		and outcomes
+			== [
+				Local,
+				Escapes(Returned),
+				Escapes(StoredInto),
+				Escapes(Returned),
+				Escapes(Returned),
+			]
+}
 
 ## Passed down through two known callees that only read it.
 expect outcomes_of([
@@ -1411,10 +1481,7 @@ expect {
 
 ## A merge keeps nothing; a write is a write.
 expect {
-	events = [
-		{ origin: Parameter(0), what: Escaped(MergedWithUnknown) },
-		{ origin: Parameter(1), what: Written },
-	]
+	events = [{ origin: Parameter(0), what: Merged }, { origin: Parameter(1), what: Written }]
 	summary_of(events, 2) == { kept: [False, False], written: [False, True] }
 }
 

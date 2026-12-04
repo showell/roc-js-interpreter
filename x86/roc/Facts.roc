@@ -271,7 +271,7 @@ code_lines_of = |analysis, { facts, index, sites }| {
 				"alloc",
 				site.at.to_str(),
 				Escapes.allocation_word(site.kind),
-				Escapes.outcome_text(site.outcome),
+				Escapes.site_text(site),
 			]),
 	)
 	[

@@ -102,6 +102,23 @@ function grown(n) {
   return weighed(a) + w.k0 + w.k9 + a.length;
 }
 
+// Merged at a join with a parameter, then only read: a read hands it to
+// nothing (Escapes.roc's `merged`), so it is freed at the return. The same
+// join returned, or pushed into an older array, escapes for that reason.
+function chosen(n, c, p) {
+  const o = c ? { left: n, right: n + 1 } : p;
+  return sumPair(o) + o.left;
+}
+function chosenOut(n, c, p) {
+  const o = c ? { left: n, right: n + 2 } : p;
+  return o;
+}
+function chosenStored(n, c, p, shelf) {
+  const o = c ? { left: n, right: n + 3 } : p;
+  shelf.push(o);
+  return o.left;
+}
+
 // A recursion: each call's literal freed at its own return, below the
 // caller's, which is still read after.
 function depth(n) {
@@ -177,4 +194,16 @@ for (let i = 0; i < 30; i++) {
   check = check + depth(i);
   total = total + churn(i);
 }
+console.log(check, total);
+
+const base = { left: 1, right: 2 };
+const pairs = [];
+check = 0;
+for (let i = 0; i < 100; i++) {
+  check = check + chosen(i, i % 2 === 0, base);
+  pairs.push(chosenOut(i, i % 3 === 0, base));
+  check = check + chosenStored(i, i % 2 === 1, base, pairs);
+  total = total + churn(i);
+}
+for (const q of pairs) check = check + sumPair(q);
 console.log(check, total);

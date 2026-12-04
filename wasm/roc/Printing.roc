@@ -20,7 +20,11 @@
 ##     112 Schubfach's table, 617 entries of 16 bytes (wasm/roc/NumberTable.roc)
 ##
 ## then, in a module with a heap, the allocator's free lists (Strings.roc's
-## `free_lists_bytes`), and the heap starts past it.
+## `free_lists_bytes`) and the scratch string a number's text is written
+## into on its way into a new string (Strings.roc's `scratch_bytes`, read and
+## written inside `number_joined_routine` alone), and the heap starts past
+## it. The scratch overlaps nothing: the iovec, the buffers and the table are before
+## it, the heap after it.
 ##
 ## **The routines** follow the module's codes, at places fixed whatever the
 ## program: Strings.roc's twelve, Arrays.roc's eleven, Objects.roc's two, then
@@ -93,11 +97,11 @@ Printing :: [].{
 		"string_concat",
 		"string_equal",
 		"string_length",
-		"string_of_number",
+		"string_number_joined",
 		"string_print",
 		"string_write",
 		"string_compare",
-		"bump",
+		"string_concat3",
 		"free",
 		"floor",
 		"lists_reset",
@@ -175,7 +179,7 @@ Printing :: [].{
 		own = first + Printing.first_offset
 		numbers = calls.contains(own + Printing.print_number_routine)
 			or calls.contains(own + Printing.write_number_routine)
-			or (heap and calls.contains(first + Strings.number_text_routine))
+			or (heap and calls.contains(first + Strings.number_joined_routine))
 		remainder = calls.contains(own + Printing.remainder_routine)
 		booleans = calls.contains(own + Printing.print_boolean_routine)
 			or calls.contains(own + Printing.write_boolean_routine)
@@ -186,9 +190,10 @@ Printing :: [].{
 		} else {
 			small_area_bytes
 		}
-		# A module with a heap gets the free lists' table past the area.
+		# A module with a heap gets the free lists' table past the area, then the
+		# scratch string.
 		area_bytes = if heap {
-			numbered_area.concat(List.repeat(0, Strings.free_lists_bytes))
+			numbered_area.concat(List.repeat(0, Strings.free_lists_bytes + Strings.scratch_bytes))
 		} else {
 			numbered_area
 		}
@@ -200,6 +205,7 @@ Printing :: [].{
 			number_text: own + Printing.number_text_routine,
 			space: area + space_offset,
 			newline: area + space_offset + 1,
+			scratch: area + numbered_area.len() + Strings.free_lists_bytes,
 		})
 		allocate = first + Strings.allocate_routine
 		free = if frees {
@@ -568,7 +574,8 @@ expect {
 	made.routines.len() == Printing.routine_names.len()
 }
 
-## A module with a heap gets the free lists' table, zeros, past the area.
+## A module with a heap gets the free lists' table and the scratch string,
+## zeros, past the area.
 expect {
 	made = Printing.runtime({
 		first: 10,
@@ -578,5 +585,5 @@ expect {
 		calls: [],
 	})
 	table = made.area_bytes.drop_first(table_offset)
-	table.len() == Strings.free_lists_bytes and table.all(|byte| byte == 0)
+	table.len() == Strings.free_lists_bytes + Strings.scratch_bytes and table.all(|byte| byte == 0)
 }

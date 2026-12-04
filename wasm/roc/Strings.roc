@@ -48,9 +48,13 @@ Strings :: [].{
 	length_routine : U64
 	length_routine = 3
 
-	## A number's string, boxed: its text is `String(x)`, NumberText.roc's.
-	number_text_routine : U64
-	number_text_routine = 4
+	## The routine of `(x, a, b)`: a, then x's text (`String(x)`, NumberText's),
+	## then b, one new string, boxed; a or b 0 for none. x's text is written
+	## into the scratch string (`scratch_bytes`) and copied out within this one
+	## call, so no value the program holds is ever the scratch's: no routine but
+	## this one forms its address (`number_joined_instructions`).
+	number_joined_routine : U64
+	number_joined_routine = 4
 
 	## A string's bytes and a newline to file 1: console.log's last value.
 	print_routine : U64
@@ -65,10 +69,11 @@ Strings :: [].{
 	compare_routine : U64
 	compare_routine = 7
 
-	## `bump(n)`: a block at the heap's next free address, never off a free
-	## list; `number_text`'s, which moves that address back past its text.
-	bump_routine : U64
-	bump_routine = 8
+	## `concat3(a, b, c)`: the three strings' bytes one after another, one new
+	## string, boxed; an operand 0 is none. A template literal's substitution
+	## and the piece after it, so no middle string is made.
+	concat3_routine : U64
+	concat3_routine = 8
 
 	## `free(block, size)`: the block of `size` bytes (its header counted) at
 	## `block` put on its size class's free list, the list's link in its first
@@ -99,6 +104,48 @@ Strings :: [].{
 	## the highest listed address (`high_word`), and a word kept 0.
 	free_lists_bytes : U64
 	free_lists_bytes = 144
+
+	## The bytes of the scratch string, which follows the free lists' table in
+	## a module with a heap: a number's text in a string's layout, its two
+	## words and at most 25 bytes, written and read inside
+	## `number_joined_routine` alone.
+	scratch_bytes : U64
+	scratch_bytes = 48
+
+	## A string site's value, kept in the `i64` local `value`, freed by its
+	## block's class (`block_size_instructions`, the size `concat` and
+	## `concat3` asked for), when the local isn't 0: rules O1 and O2's free of a
+	## string (wasm/roc/Lower.roc's `owned_sites`). The local only ever holds
+	## a string its site made, never a constant.
+	owned_freed_instructions : { free : U64, value : U64 } -> List(Wasm.Instruction)
+	owned_freed_instructions = |{ free, value }| {
+		block = [LocalGet(value), I32WrapI64]
+		List.join([
+			[
+				LocalGet(value),
+				I64Eqz,
+				I32Eqz,
+				If(Empty),
+			],
+			block,
+			Strings.block_size_instructions(block.append(I32Load(word))),
+			[Call(free), End],
+		])
+	}
+
+	## The bytes of a string block holding `count` bytes of text: its two words
+	## and the text, up to the least power of two that holds them, so a freed
+	## block is filed under the very class `allocate` takes it from. The
+	## instructions leave the size, an `i32`, given those that push the count.
+	block_size_instructions : List(Wasm.Instruction) -> List(Wasm.Instruction)
+	block_size_instructions = |count_instructions| {
+		taken = I32Const((StringLayout.text_offset - 1).to_i32_wrap())
+		List.join([
+			[I32Const(1), I32Const(32)],
+			count_instructions,
+			[taken, I32Add, I32Clz, I32Sub, I32Shl],
+		])
+	}
 
 	## Where the constants start in memory: address 0 is never a string.
 	data_start : U64
@@ -138,8 +185,8 @@ Strings :: [].{
 	## module puts them: `first`, the first routine's function index; `heap`,
 	## the global holding the heap's next free address; the function indexes
 	## of wasm/roc/Printing.roc's `write_all` and NumberText's `number_text`;
-	## the addresses of the separators " " and "\n"; and the free lists'
-	## table's (`free_lists_bytes`).
+	## the addresses of the separators " " and "\n"; the free lists' table's
+	## (`free_lists_bytes`); and the scratch string's (`scratch_bytes`).
 	routines : {
 		first : U64,
 		heap : U64,
@@ -148,10 +195,11 @@ Strings :: [].{
 		number_text : U64,
 		space : U64,
 		newline : U64,
+		scratch : U64,
 	} -> List(Strings.Routine)
 	routines = |places| {
 		allocate = places.first + Strings.allocate_routine
-		bump = places.first + Strings.bump_routine
+		concat3 = places.first + Strings.concat3_routine
 		[
 			{
 				signature: { parameters: [I32], results: [I32] },
@@ -177,10 +225,10 @@ Strings :: [].{
 				instructions: length_instructions,
 			},
 			{
-				signature: { parameters: [F64], results: [I64] },
-				locals: [I32, I32],
-				instructions: number_text_instructions(
-					{ bump, heap: places.heap, text: places.number_text },
+				signature: { parameters: [F64, I64, I64], results: [I64] },
+				locals: [I32],
+				instructions: number_joined_instructions(
+					{ concat3, scratch: places.scratch, text: places.number_text },
 				),
 			},
 			{
@@ -202,9 +250,9 @@ Strings :: [].{
 				instructions: compare_instructions,
 			},
 			{
-				signature: { parameters: [I32], results: [I32] },
-				locals: [I32, I32, I32, I32],
-				instructions: bump_instructions(places.heap),
+				signature: { parameters: [I64, I64, I64], results: [I64] },
+				locals: List.repeat(I32, 7),
+				instructions: concat3_instructions(allocate),
 			},
 			{
 				signature: { parameters: [I32, I32], results: [] },
@@ -547,9 +595,9 @@ boxed_instructions = |local| [
 	I64Or,
 ]
 
-## `concat(a, b)`: a block of both lengths' bytes and its two words, the
-## counts of bytes added and the counts of UTF-16 units added, then a's bytes
-## and b's copied in.
+## `concat(a, b)`: a block of both lengths' bytes and its two words, sized
+## to its class (`block_size_instructions`), the counts of bytes added and
+## the counts of UTF-16 units added, then a's bytes and b's copied in.
 concat_instructions : U64 -> List(Wasm.Instruction)
 concat_instructions = |allocate| {
 	first = 2
@@ -571,13 +619,13 @@ concat_instructions = |allocate| {
 			I32Load(word),
 			LocalSet(second_count),
 		])
-		.concat([
-			LocalGet(first_count),
-			LocalGet(second_count),
-			I32Add,
-			text_start,
-			I32Add,
-		])
+		.concat(
+			Strings.block_size_instructions([
+				LocalGet(first_count),
+				LocalGet(second_count),
+				I32Add,
+			]),
+		)
 		.concat([
 			Call(allocate),
 			LocalTee(made),
@@ -870,60 +918,120 @@ length_instructions = [
 	F64ConvertI64U,
 ]
 
-## `number_text(x)`: a block of 48 bytes, x's text written past its two
-## words (a number's text is at most 25 bytes), both counts set to its
-## length (the text is ASCII, a unit a byte), and the heap's next address
-## moved back to just past the text. The block is `bump`'s, never a free
-## list's: moving the heap's address back is right only for a block at its
-## top.
-number_text_instructions : {
-	bump : U64,
-	heap : U64,
+## `number_joined_routine`, of `(x, a, b)`: x's text written past the
+## scratch string's two words (`scratch_bytes`), both its counts set to the
+## text's length (the text is ASCII, a unit a byte), then `concat3(a, scratch, b)`, which
+## copies it into the new string. The scratch's address is formed here
+## alone and is given only to that call, which keeps no address past it, so
+## at most one number's text is alive at a time and no value the program
+## holds is ever the scratch's.
+number_joined_instructions : {
+	concat3 : U64,
+	scratch : U64,
 	text : U64,
 } -> List(Wasm.Instruction)
-number_text_instructions = |{ bump, heap, text }| {
-	made = 1
-	count = 2
+number_joined_instructions = |{ concat3, scratch, text }| {
+	count = 3
+	at = I32Const(scratch.to_i32_wrap())
 	[
-		I32Const(48),
-		Call(bump),
-		LocalSet(made),
+		LocalGet(0),
+		I32Const((scratch + StringLayout.text_offset).to_i32_wrap()),
+		Call(text),
+		LocalSet(count),
 	]
 		.concat([
-			LocalGet(0),
-			LocalGet(made),
-			text_start,
-			I32Add,
-			Call(text),
-			LocalSet(count),
-		])
-		.concat([
-			LocalGet(made),
+			at,
 			LocalGet(count),
 			I64ExtendI32U,
 			I64Store(length_word),
 		])
 		.concat([
-			LocalGet(made),
+			at,
 			LocalGet(count),
 			I64ExtendI32U,
 			I64Store(units_word),
 		])
 		.concat([
-			LocalGet(made),
-			text_start,
-			I32Add,
-			LocalGet(count),
-			I32Add,
+			LocalGet(1),
+			I64Const(Strings.boxed_bits(scratch)),
+			LocalGet(2),
+			Call(concat3),
 		])
-		.concat([
-			I32Const(7),
-			I32Add,
-			I32Const(-8),
-			I32And,
-			GlobalSet(heap),
+}
+
+## `concat3(a, b, c)`: one block of the three lengths' bytes and its two
+## words, sized to its class (`block_size_instructions`), the counts added,
+## then each one's bytes copied in, in order. An operand whose address is 0
+## counts no bytes and no units, so a caller passes 0 for none.
+concat3_instructions : U64 -> List(Wasm.Instruction)
+concat3_instructions = |allocate| {
+	made = 9
+	# Each operand's address (local 3 + i) and count of bytes (local 6 + i),
+	# 0 for an address of 0.
+	unboxed = |operand| [
+		LocalGet(operand),
+		I32WrapI64,
+		LocalTee(3 + operand),
+		I32Load(word),
+		I32Const(0),
+		LocalGet(3 + operand),
+		Select,
+		LocalSet(6 + operand),
+	]
+	units = |operand| [
+		LocalGet(3 + operand),
+		I64Load(units_word),
+		I64Const(0),
+		LocalGet(3 + operand),
+		Select,
+	]
+	all_counts = [
+		LocalGet(6),
+		LocalGet(7),
+		I32Add,
+		LocalGet(8),
+		I32Add,
+	]
+	# The copy of an operand's bytes to the new string, past `before` bytes.
+	copied = |operand, before| {
+		List.join([
+			[LocalGet(made), text_start, I32Add],
+			before,
+			[
+				LocalGet(3 + operand),
+				text_start,
+				I32Add,
+				LocalGet(6 + operand),
+				MemoryCopy,
+			],
 		])
-		.concat(boxed_instructions(made))
+	}
+	List.join([
+		unboxed(0),
+		unboxed(1),
+		unboxed(2),
+		Strings.block_size_instructions(all_counts),
+		[Call(allocate), LocalTee(made)],
+		all_counts,
+		[I64ExtendI32U, I64Store(length_word), LocalGet(made)],
+		units(0),
+		units(1),
+		[I64Add],
+		units(2),
+		[I64Add, I64Store(units_word)],
+		copied(0, []),
+		copied(1, [LocalGet(6), I32Add]),
+		copied(
+			2,
+			[
+				LocalGet(6),
+				I32Add,
+				LocalGet(7),
+				I32Add,
+			],
+		),
+		boxed_instructions(made),
+	])
 }
 
 ## A string's bytes, then a separator's one byte, handed to `write`.
@@ -964,3 +1072,34 @@ expect {
 
 ## The tag is Boxing's, 0xFFFA in the top 16 bits.
 expect Strings.tag_bits.to_u64_wrap() == 0xFFFA000000000000
+
+## The scratch string's address is formed by `number_joined_routine` alone:
+## no other routine holds it, as an address or boxed, so no string the program holds
+## can be the scratch, and at most one number's text is alive at a time.
+expect {
+	scratch = 4144
+	made = Strings.routines({
+		first: 100,
+		heap: 0,
+		table: 4000,
+		write: 50,
+		number_text: 60,
+		space: 12,
+		newline: 13,
+		scratch,
+	})
+	end = scratch + Strings.scratch_bytes
+	inside = |value| value >= scratch.to_i32_wrap() and value < end.to_i32_wrap()
+	holds = |routine|
+		routine.instructions.any(
+			|instruction|
+				match instruction {
+					I32Const(value) => inside(value)
+					I64Const(value) => value == Strings.boxed_bits(scratch)
+					_ => False
+				},
+		)
+	numbered = made.map_with_index(|routine, index| (holds(routine), index))
+	holders = numbered.keep_if(|(held, _)| held).map(|(_, index)| index)
+	holders == [Strings.number_joined_routine]
+}

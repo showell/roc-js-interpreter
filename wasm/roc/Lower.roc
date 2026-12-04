@@ -576,6 +576,7 @@ program_module = |facts, given| {
 		mark_at,
 		replaceable_sites: facts.replaceable_sites,
 		owned_sites: facts.owned_sites,
+		owned_strings: [],
 		frees: exported.is_empty(),
 		whole_locals,
 		traps: $by_place,
@@ -618,33 +619,56 @@ program_module = |facts, given| {
 	# The codes as the heap's hand back reads them (wasm/roc/PassReset.roc),
 	# from the states their last lowering finds (`reset_states`); a code with
 	# none is never clean, and may allocate.
-	reset_codes = program.codes.map_with_index(
-		|code, index|
+	walked_codes = program.codes.map_with_index(
+		|_, index|
 			if Kinds.is_unreached(facts, index) {
-				Unwalked
+				Err(Unreached)
 			} else {
-				match reset_states(
+				reset_states(
 					program,
 					{ index, shared: gathered_shared, signatures, settled },
-				) {
-					Ok(states) =>
-						match reset_code(
-							code,
-							{
-								states,
-								slots: item_at(uses, index),
-								presized: [],
-							},
-						) {
-							Ok(made) => Walked(made)
-							Err(_) => Unwalked
-						}
-					Err(_) => Unwalked
-				}
+				).map_err(|_| Unreached)
 			},
 	)
+	reset_codes = program.codes.map_with_index(
+		|code, index|
+			match walked_codes.get(index) {
+				Ok(Ok(states)) =>
+					match reset_code(
+						code,
+						{
+							states,
+							slots: item_at(uses, index),
+							presized: [],
+						},
+					) {
+						Ok(made) => Walked(made)
+						Err(_) => Unwalked
+					}
+				_ => Unwalked
+			},
+	)
+	# The strings' facts, read only where a code may free one.
+	owned_strings =
+		if gathered_shared.frees and heap {
+			places = program.codes.map_with_index(
+				|code, index|
+					match walked_codes.get(index) {
+						Ok(Ok(states)) => string_places(code, states)
+						_ => []
+					},
+			)
+			if places.any(|each| !each.is_empty()) or program.codes.any(has_template) {
+				Kinds.owned_strings(facts, places)
+			} else {
+				[]
+			}
+		} else {
+			[]
+		}
 	shared = {
 		..gathered_shared,
+		owned_strings,
 		clean_codes: PassReset.clean_codes(reset_codes),
 		allocating_codes: PassReset.allocating_codes(reset_codes),
 	}
@@ -899,6 +923,10 @@ Shared : {
 	# whether the module frees at all (no exports): rule O1's facts
 	# (`owned_sites`).
 	owned_sites : List(List(U64)),
+	# Each code's string sites whose values die when the call that made them
+	# returns (Kinds.roc's `owned_strings`), by their places: rules O1 and
+	# O2's strings, found once each code's kinds are known; empty before.
+	owned_strings : List(List(U64)),
 	frees : Bool,
 	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
 	# (`whole_locals_of`).
@@ -2772,26 +2800,40 @@ owned_sites = |context, { shared, heads, reset }| {
 			made and !context.scalar_sites.contains(site)
 		},
 	)
-	once = made_sites.keep_if(|site| !loops.any(|each| inside(site, each)))
+	# The string sites (`is_string_site`), from the strings' own facts.
+	string_sites = (shared.owned_strings.get(context.index) ?? []).keep_if(
+		|site| is_string_site(ops.get(site) ?? Finish),
+	)
+	in_loop = |site| loops.any(|each| inside(site, each))
+	once = made_sites.concat(string_sites).keep_if(|site| !in_loop(site))
 	# Every jump back to a proved head bounds its loop.
 	reset_loops = loops.keep_if(|each| heads.contains(each.head))
-	looped = made_sites.keep_if(
-		|site| loops.any(|each| inside(site, each)) and !reset_loops.any(|each| inside(site, each)),
+	looped_of = |sites| sites.keep_if(
+		|site| in_loop(site) and !reset_loops.any(|each| inside(site, each)),
 	)
+	looped = looped_of(made_sites)
+	looped_strings = looped_of(string_sites)
 	remade = match reset {
-		Ok(code) => RemadeDead.remade_dead(code, looped)
+		Ok(code) =>
+			RemadeDead.remade_dead(code, looped)
+				.union(RemadeDead.remade_after(code, looped_strings))
 		Err(_) => Set.empty()
 	}
-	{ sites: once.concat(looped.keep_if(|site| remade.contains(site))), remade }
+	{
+		sites: once.concat(looped.concat(looped_strings).keep_if(|site| remade.contains(site))),
+		remade,
+	}
 }
 
 ## Rule O2's free before the owned literal at `at` makes its next value:
 ## the value it made before, when `owned_sites` proved it dead there, else
 ## nothing.
 remade_freed : Context, { routines : U64, at : U64 } -> List(Wasm.Instruction)
-remade_freed = |context, { routines, at }|
+remade_freed = |context, { routines, at }| {
+	# A string site frees after its make (`string_kept`), never before.
+	before = context.remade.contains(at) and !is_string_site(context.code.ops.get(at) ?? Finish)
 	match context.owned.get(at) {
-		Ok(local) if context.remade.contains(at) => {
+		Ok(local) if before => {
 			inline = match context.code.ops.get(at) {
 				Ok(NewObject) => Objects.inline_room
 				_ => Arrays.inline_room
@@ -2801,6 +2843,70 @@ remade_freed = |context, { routines, at }|
 		}
 		_ => []
 	}
+}
+
+## A code's places where its kinds make a string by a `+` or a `+=`
+## (Kinds.roc's `StringPlace`), for the strings' facts.
+string_places : Bytecode.Code, States -> List(Kinds.StringPlace)
+string_places = |code, states|
+	code.ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
+		|(instruction, at)|
+			match (instruction, states.get(at)) {
+				(
+					Binary(Add, _),
+					Ok(Seen(seen)),
+				) if seen.kinds.take_last(2).contains(Text) => Ok(Joined(at))
+				(AppendLocal({ slot, .. }), Ok(Seen(seen))) =>
+					match seen.holds.get(slot) {
+						Ok(HoldsText) => Ok(Appended(at, slot))
+						_ => Err(NoString)
+					}
+				_ => Err(NoString)
+			},
+	)
+
+## Whether a code has a template literal's part, a string site always.
+has_template : Bytecode.Code -> Bool
+has_template = |code|
+	code.ops.any(
+		|instruction|
+			match instruction {
+				TemplatePart(_) => True
+				_ => False
+			},
+	)
+
+## Whether an instruction is a string site rules O1 and O2 may free: a `+`,
+## a `+=` or a template's part (the strings' facts, Kinds.roc's
+## `owned_strings`, name only those of strings).
+is_string_site : Bytecode.Op -> Bool
+is_string_site = |instruction|
+	match instruction {
+		Binary(Add, _) | AppendLocal(_) | TemplatePart(_) => True
+		_ => False
+	}
+
+## A string site's new string kept for rules O1 and O2 (`owned_sites`): the
+## value it made before freed first when rule O2 proved it dead once the
+## site has made its next (RemadeDead.roc's `remade_after`), then the new
+## one kept in the site's local. A site no rule owns is as it was.
+string_kept : Context, { made : Try(Low, Str), at : U64 } -> Try(Low, Str)
+string_kept = |context, { made, at }| {
+	low = made?
+	match context.owned.get(at) {
+		Ok(local) => {
+			freed =
+				if context.remade.contains(at) {
+					free = low.routines + Strings.free_routine
+					Strings.owned_freed_instructions({ free, value: local })
+				} else {
+					[]
+				}
+			Ok({ ..low, out: low.out.concat(freed).append(LocalTee(local)) })
+		}
+		Err(_) => Ok(low)
+	}
+}
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
 ## place's stack as views, its slots of strings, arrays and objects, its
@@ -4956,11 +5062,15 @@ slot_sum = |context, { low, slot }| {
 		Call(low.routines + Strings.concat_routine),
 		LocalTee(changed),
 	]
-	number_text = Call(low.routines + Strings.number_text_routine)
 	match (held_by(low, changed), operand) {
 		(HoldsText, Text) => Ok(push(taken.low, { kind: Text, instructions: concat }))
 		(HoldsText, Number) => {
-			code = [number_text].concat(concat)
+			code = [
+				LocalGet(changed),
+				I64Const(0),
+				Call(low.routines + Strings.number_joined_routine),
+				LocalTee(changed),
+			]
 			Ok(push(taken.low, { kind: Text, instructions: code }))
 		}
 		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
@@ -5309,22 +5419,32 @@ binary_lowered = |given, { operator, checked }| {
 			(Number, other) | (other, _) => Err("`${said}` of ${kind_said(other)}")
 		}
 	concat = Call(routines + Strings.concat_routine)
-	number_text = Call(routines + Strings.number_text_routine)
+	joined = Call(routines + Strings.number_joined_routine)
 	match operator {
 		Add =>
 			match (left, right) {
 				(Text, Text) => Ok(push(taken.low, { kind: Text, instructions: [concat] }))
-				(Text, Number) => Ok(
-					push(taken.low, { kind: Text, instructions: [number_text, concat] }),
-				)
+				(Text, Number) => {
+					# `number_joined(x, a, 0)`: the number waits in the scratch
+					# `f64`, the string in the scratch `i64`.
+					code = [
+						LocalSet(taken.low.frame),
+						LocalSet(texts),
+						LocalGet(taken.low.frame),
+						LocalGet(texts),
+						I64Const(0),
+						joined,
+					]
+					Ok(push(taken.low, { kind: Text, instructions: code }))
+				}
 				(Number, Text) => {
-					# The string waits in the scratch `i64` while the number
-					# under it is made its string.
+					# `number_joined(x, 0, b)`: the string waits in the scratch
+					# `i64`.
 					code = [
 						LocalSet(texts),
-						number_text,
+						I64Const(0),
 						LocalGet(texts),
-						concat,
+						joined,
 					]
 					Ok(push(taken.low, { kind: Text, instructions: code }))
 				}
@@ -5484,27 +5604,41 @@ template_part : Context, { low : Low, piece : Str } -> Try(Low, Str)
 template_part = |context, { low, piece }| {
 	routines = low.routines
 	taken = operands(low, 2)
-	concat = Call(routines + Strings.concat_routine)
+	# The piece, or 0 for none, as `concat3` and `number_joined` take it.
+	after = if piece == "" {
+		I64Const(0)
+	} else {
+		I64Const(text_bits(context, piece))
+	}
+	joined = |substitution| {
+		if piece == "" {
+			substitution.append(Call(routines + Strings.concat_routine))
+		} else {
+			substitution.concat([after, Call(routines + Strings.concat3_routine)])
+		}
+	}
 	made = match taken.kinds {
-		[Text, Text] => [concat]
-		[Text, Number] => [Call(routines + Strings.number_text_routine), concat]
-		[Text, Boolean] => [
-			If(Value(I64)),
-			I64Const(text_bits(context, "true")),
-			Else,
-			I64Const(text_bits(context, "false")),
-			End,
-			concat,
+		[Text, Text] => joined([])
+		[Text, Number] => [
+			LocalSet(taken.low.frame),
+			LocalSet(taken.low.texts),
+			LocalGet(taken.low.frame),
+			LocalGet(taken.low.texts),
+			after,
+			Call(routines + Strings.number_joined_routine),
 		]
+		[Text, Boolean] =>
+			joined([
+				If(Value(I64)),
+				I64Const(text_bits(context, "true")),
+				Else,
+				I64Const(text_bits(context, "false")),
+				End,
+			])
 		[Text, other] => return Err("a template literal's substitution of ${kind_said(other)}")
 		_ => crash "Lower.template_part: a template's string under its substitution"
 	}
-	after = if piece == "" {
-		[]
-	} else {
-		[I64Const(text_bits(context, piece)), concat]
-	}
-	Ok(push(taken.low, { kind: Text, instructions: made.concat(after) }))
+	Ok(push(taken.low, { kind: Text, instructions: made }))
 }
 
 ## Whether a kind is a value wasm holds: a number, a string or a boolean.
@@ -6122,7 +6256,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		}
 	UpdateLocal({ slot, step }) => update_slot(context, { low, slot, step })
 	UpdateBoxed({ slot, step, .. }) => update_slot(context, { low, slot, step })
-	AppendLocal({ slot, .. }) => slot_sum(context, { low, slot })
+	AppendLocal({ slot, .. }) => string_kept(
+		context,
+		{ made: slot_sum(context, { low, slot }), at },
+	)
 	LoadBuiltin(0) => Ok(push(low, { kind: Console, instructions: [] }))
 	LoadBuiltin(1) => Ok(push(low, { kind: MathObject, instructions: [] }))
 	LoadBuiltin(6) => Ok(push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }))
@@ -6215,7 +6352,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 				Ok(push(rest, { kind: Integer, instructions: [LocalGet(local)] }))
 			}
-			_ => binary_lowered(low, { operator, checked })
+			_ => string_kept(context, { made: binary_lowered(low, { operator, checked }), at })
 		}
 	}
 	MakeClosure({ code, captures, .. }) =>
@@ -6248,11 +6385,16 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 						free = taken.low.routines + Strings.free_routine
 						freed = context.owned.to_list().join_map(
 							|(site, local)| {
-								inline = match context.code.ops.get(site) {
-									Ok(NewObject) => Objects.inline_room
+								maker = context.code.ops.get(site) ?? Finish
+								inline = match maker {
+									NewObject => Objects.inline_room
 									_ => Arrays.inline_room
 								}
-								Arrays.owned_freed_instructions({ free, value: local, inline })
+								if is_string_site(maker) {
+									Strings.owned_freed_instructions({ free, value: local })
+								} else {
+									Arrays.owned_freed_instructions({ free, value: local, inline })
+								}
 							},
 						)
 						Ok({ ..taken.low, out: taken.low.out.concat(freed).append(Return) })
@@ -6264,7 +6406,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
-	TemplatePart(piece) => template_part(context, { low, piece })
+	TemplatePart(piece) => string_kept(
+		context,
+		{ made: template_part(context, { low, piece }), at },
+	)
 	PushNull => Err("`null`")
 	# `undefined` has no wasm value: a function's end returns it, and a call
 	# of that function answers it, for a statement to drop.

@@ -154,8 +154,10 @@ supervision.
   `List(Wasm.Instruction)`. It lays out the constants (in
   [roc/StringLayout.roc](roc/StringLayout.roc)'s layout) and holds eight
   routines, which a program with a string gets after its codes:
-  `allocate`, `concat` (two `memory.copy`s), `equal`, `length`,
-  `number_text`, `print` and `write`, which hand a string's bytes to
+  `allocate`, `concat` (two `memory.copy`s) and `concat3` (a template's
+  substitution and the piece after it, with no middle string), `equal`,
+  `length`, `number_joined` (below, "Values"), `print` and `write`, which
+  hand a string's bytes to
   Printing.roc's `write_all`, and `compare`, the orderings' -1, 0 or 1.
 - **[roc/StringLayout.roc](roc/StringLayout.roc)** is a string's layout
   in memory (the count of bytes, the count of UTF-16 units, the UTF-8
@@ -385,16 +387,44 @@ the next, when RemadeDead.roc's `remade_dead` proves that value dead there
 (no slot live at the site, and no stack place, may hold a value the site
 made, by PassReset.roc's walk of the whole code, which refuses a code
 writing into an object or an array it didn't make); its last value is
-freed at each return. **Not freed yet:** a literal in a loop PassReset.roc
-proves (its reset owns it) or that O2 doesn't prove, one in the program's own code, a class's instance,
-a closure, and every string (a `+`'s result is a site only with settled
-kinds, which Kinds.roc doesn't give the facts); each stays where it is.
-A number's text in `"a" + n` (rule O3) was freed once copied and
-measured: 400,000 `"k" + k` in a loop took 512 pages either way, since a
-text's block (16 bytes and its digits) is filed by `free` one class below
-what any `allocate` asks for (`free` rounds down, `allocate` up, and
-`number_text` takes `bump`'s alone), so no freed text is ever taken again.
-It was reverted; it waits on strings sized to their class.
+freed at each return. **Strings are freed by the same two rules.** A
+string's `+`, `+=` and template part are sites once the lowering's kinds
+say which `+` makes a string: Kinds.roc's `owned_strings` reads Escapes'
+sites again with those places' states (its first reading, which every
+object's and array's fact comes from, has none) and keeps the string sites
+`Local` or `PassedDown`. A read of a value that may be the site's or
+another (`s += "x"` reads `s`, the first string or the site's last) is no
+escape: Escapes holds it apart, as `merged`, which only scalar replacement
+reads, so a string a loop carries in its variable is freed, and so is a
+literal met at a join and only read. Each keeps its string in an `i64` local, which
+only ever holds a block the site's concat made, never a constant, freed by
+its class (Strings.roc's `owned_freed_instructions`). In a loop, rule O2's
+strings' form frees the earlier string just after the site makes its next
+(RemadeDead.roc's `remade_after`), since `s += e` reads `s` at the site:
+what the site consumes (the slot it both reads and writes, by
+SlotEffects.roc, and the stack places it takes) is left out of the check
+that no other live slot or stack place may hold the site's value.
+**Not freed yet:** a literal in a loop PassReset.roc proves (its reset owns
+it) or that O2 doesn't prove, one in the program's own code, a class's
+instance, a closure; a printed string (Escapes rules console.log's
+argument `PassedToUnknown`); and a carried string that is also held
+elsewhere (`t = s`, which RemadeDead.roc refuses) or returned. Each stays
+where it is, sized to its class, so it takes up to twice its bytes
+(wasm/pages.shale's `aliased` and `returned`; `appended`, `s += "x"` 5,000
+times, took 512 pages before the merge was a fact of its own, and takes 1).
+**A number's text takes no block** (Strings.roc's `number_joined`): `a + n`,
+`n + a`, `s += n` and a template's `${n}` each call one routine, which
+writes the text into the scratch string, 48 bytes past the free lists'
+table in the runtime's area, and hands it to `concat3`, which copies it
+into the new string. The scratch's address is formed in that routine alone
+(a Strings.roc expect holds that no other routine holds it), so at most one
+number's text is alive at a time, no value the program holds is ever the
+scratch's, and a page calling an export never reads it: no export returns a
+string, and the scratch lies below the heap mark the page sets back to.
+**A string's block is sized to its class**: `concat` and `concat3` ask for
+the least power of two that holds the two words and the text, so a string
+freed by its count's class is filed under the very class `allocate` takes
+from.
 wasm/pages.shale holds the gain: 2,000 calls that each make and drop an
 array of 1,000 numbers took 256 pages before the rule and take 1 with it,
 and so do 2,000 passes of one function's loop that PassReset.roc refuses,
@@ -415,9 +445,7 @@ with power-of-two blocks, which wasm/pages.shale holds; 1,200 such arrays
 512 -> 256; wasm/tests/array-free.js 8 pages throughout. The squares race
 (400 maps) barely moved, as its loop already hands each map's heap back:
 wasm 7.57 s, peak 50.4 MiB before; 7.00 s and 7.18 s, peak 50.5 MiB
-after (single runs; Roc 5.26 to 5.75 s on the same runs). `number_text`, which moves the heap's
-address back past its own text, takes its block from `bump`, never a
-list. It grew
+after (single runs; Roc 5.26 to 5.75 s on the same runs). It grew
 by the pages lacked alone at first, a page most often, and V8's
 `memory.grow` costs a time that rises with the memory's size: the Rocco
 math race spent nearly all its time there (wasm/roc/Strings.roc's

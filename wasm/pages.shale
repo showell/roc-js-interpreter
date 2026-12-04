@@ -40,10 +40,43 @@ const OWNED_PAGES = 1
 -- block stays: 256 pages before rule O2 (2026-12-04, the rule turned off).
 const AGAIN = "function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); sums.push(a[999]); } let t: number = 0; for (const s of sums) t = t + s; return t; } console.log(run(2000));"
 const AGAIN_PAGES = 1
+-- The strings' frees (rules O1 and O2 of strings, Kinds.roc's
+-- `owned_strings`). KEYED makes 400,000 `"k" + k` in one function's loop,
+-- which no rule proves (every thousandth pass pushes into the older `sums`):
+-- each pass's string is freed once the next is made (RemadeDead.roc's
+-- `remade_after`), and the run fits the first page. Before the strings'
+-- frees it took 256 pages (a number's text in the scratch string, 2026-12-04)
+-- and before that 512 (each text a block of its own). TEMPLATED is the same
+-- with a template of two numbers' texts: 512, then 256, now 1.
+const KEYED = [=[function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const s: string = "k" + k; if (k % 1000 === 0) sums.push(toNumber(s.length)); } let t: number = 0; for (const x of sums) t = t + x; return t; } console.log(run(400000));]=]const KEYED_PAGES = 1
+const TEMPLATED = [=[function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const s: string = `${k}-${k + 1}`; if (k % 1000 === 0) sums.push(toNumber(s.length)); } let t: number = 0; for (const x of sums) t = t + x; return t; } console.log(run(200000));]=]const TEMPLATED_PAGES = 1
+-- The near misses, held where they are. PRINTED is KEYED printing every
+-- 100,000th string: console.log's argument escapes (Escapes.roc rules a
+-- method call's arguments `PassedToUnknown`), so no string of the site is
+-- freed. APPENDED is `s += "x"` 5,000 times, freed: the `+=` reads `s`, which
+-- may be the site's string or the first one, a merge, which Escapes holds
+-- apart from an escape (its `merged`), so each earlier string is freed once
+-- the next is made. It took 512 pages while a merged read counted as an
+-- escape (2026-12-04), and takes 1. ALIASED, its near miss, keeps each
+-- earlier string in `t` as well (RemadeDead.roc refuses it), and RETURNED
+-- returns `s` after the loop (`Returned`): no string of either is freed, and
+-- since strings are sized to their class each dropped one takes up to twice
+-- its bytes.
+const PRINTED_TEXT = [=[function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const s: string = "k" + k; if (k % 100000 === 0) console.log(s); if (k % 1000 === 0) sums.push(toNumber(s.length)); } let t: number = 0; for (const x of sums) t = t + x; return t; } console.log(run(400000));]=]const PRINTED_PAGES = 256
+const APPENDED = [=[function grow(n: number): number { let s: string = ""; for (let i: number = 0; i < n; i++) { s += "x"; } return toNumber(s.length); } console.log(grow(5000));]=]const APPENDED_PAGES = 1
+const ALIASED = [=[function grow(n: number): number { let s: string = "a"; let w: number = 0; for (let i: number = 0; i < n; i++) { const t: string = s; s += "x"; w = w + toNumber(t.length); } return w + toNumber(s.length); } console.log(grow(5000));]=]const ALIASED_PAGES = 512
+const RETURNED = [=[function grow(n: number): string { let s: string = ""; for (let i: number = 0; i < n; i++) { s += "x"; } return s; } console.log(toNumber(grow(5000).length));]=]
+const RETURNED_PAGES = 512
 const CASES = {
   {name = "grown", text = GROWN, printed = PRINTED, pages = GROWN_PAGES},
   {name = "owned", text = OWNED, printed = PRINTED, pages = OWNED_PAGES},
   {name = "again", text = AGAIN, printed = PRINTED, pages = AGAIN_PAGES},
+  {name = "keyed", text = KEYED, printed = "2687\n", pages = KEYED_PAGES},
+  {name = "templated", text = TEMPLATED, printed = "2374\n", pages = TEMPLATED_PAGES},
+  {name = "printed", text = PRINTED_TEXT, printed = "k0\nk100000\nk200000\nk300000\n2687\n", pages = PRINTED_PAGES},
+  {name = "appended", text = APPENDED, printed = "5000\n", pages = APPENDED_PAGES},
+  {name = "aliased", text = ALIASED, printed = "12507501\n", pages = ALIASED_PAGES},
+  {name = "returned", text = RETURNED, printed = "5000\n", pages = RETURNED_PAGES},
 }
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under"
@@ -70,7 +103,7 @@ function main()
     local out = pages_of(exe, dir, c.name, c.text)
     if out ~= expected then fail(WHO .. ": " .. c.name .. " printed " .. json_write(out) .. ", not " .. json_write(expected)) end
   end
-  print("wasm/pages: 2,000 kept arrays grown by push to 1,000 numbers each ended in " .. GROWN_PAGES .. " pages, 2,000 calls each dropping such an array in " .. OWNED_PAGES .. ", and 2,000 passes of one loop each dropping one in " .. AGAIN_PAGES .. ", as held, and each printed node's total")
+  print("wasm/pages: 2,000 kept arrays grown by push to 1,000 numbers each ended in " .. GROWN_PAGES .. " pages, 2,000 calls each dropping such an array in " .. OWNED_PAGES .. ", 2,000 passes of one loop each dropping one in " .. AGAIN_PAGES .. ", 400,000 dropped `\"k\" + k` in " .. KEYED_PAGES .. ", 200,000 dropped templates in " .. TEMPLATED_PAGES .. " and 5,000 `s += \"x\"` in " .. APPENDED_PAGES .. "; the near misses held (printed " .. PRINTED_PAGES .. ", aliased " .. ALIASED_PAGES .. ", returned " .. RETURNED_PAGES .. "), and each printed node's lines")
 end
 
 main()

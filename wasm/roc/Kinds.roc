@@ -37,7 +37,10 @@
 ##   or to pass its value on. A code whose every call went in line is read
 ##   by no code, and isn't.
 ## - **The escape facts** are Escapes' sites, given no settled states: a
-##   string's `+` is no site, which no object literal's outcome reads.
+##   string's `+` is no site, which no object literal's outcome reads. The
+##   strings' own facts (`owned_strings`) are a second reading, given the
+##   string places the lowering's kinds find, and only its string sites are
+##   kept, so every object's and array's fact is the first reading's.
 import js.Bytecode
 import SlotEffects
 import x86.CountedWalks
@@ -73,13 +76,57 @@ Kinds :: [].{
 			statics: KnownFunctions.statics_of(program, makers),
 		}
 		sites = Escapes.sites_of({ known, states: [] })
-		local_objects = sites.keep_if(|site| site.kind == Object and site.outcome == Local)
+		local_objects = sites.keep_if(is_replaceable)
 		Ok({
 			program,
 			reached: reached_codes(known),
 			replaceable_sites: sites_by_code(known, local_objects),
 			owned_sites: sites_by_code(known, sites.keep_if(is_owned)),
 		})
+	}
+
+	## A place where the lowering's kinds make a string: a `+` with a string
+	## operand (`Joined`), or a `+=` onto a slot holding strings (`Appended`,
+	## its place and its slot). A template's part is a string's always.
+	StringPlace : [Joined(U64), Appended(U64, U64)]
+
+	## By each code's index, the places of its string sites whose values die
+	## when the call that made them returns (`is_owned_string`), given each
+	## code's string places (`StringPlace`): Escapes' sites read again with
+	## those places' states, the one way it tells a string's `+` from a
+	## number's.
+	owned_strings : Kinds.Facts, List(List(Kinds.StringPlace)) -> List(List(U64))
+	owned_strings = |facts, places| {
+		program = facts.program
+		makers = match KnownFunctions.makers_of(program) {
+			Ok(found) => found
+			Err(_) => return program.codes.map(|_| [])
+		}
+		known = {
+			program,
+			makers,
+			statics: KnownFunctions.statics_of(program, makers),
+		}
+		states = places.map(
+			|each|
+				Dict.from_list(
+					each.map(
+						|place|
+							match place {
+								Joined(at) => (at, { slots: [], stack_kinds: [String] })
+								Appended(at, slot) => (
+									at,
+									{
+										slots: List.repeat(Unsure, slot).append(Ready(String)),
+										stack_kinds: [],
+									},
+								)
+							},
+					),
+				),
+		)
+		sites = Escapes.sites_of({ known, states })
+		sites_by_code(known, sites.keep_if(is_owned_string))
 	}
 
 	## Whether the program never runs a code (the header's rule): it isn't
@@ -186,11 +233,16 @@ reached_codes = |known| {
 	$reached
 }
 
-## The places of the sites given, by each code's index. The object
-## literals scalar replacement may take are those the escape facts
-## (x86/roc/Escapes.roc) prove `Local`: no value a site makes leaves the code
-## that made it, by a return, a store into the heap, a cell, a call or a
-## throw. Read there, never derived: the rule has one home.
+## Whether scalar replacement may take an object literal: the escape facts
+## (x86/roc/Escapes.roc) prove it `Local`, so no value it makes leaves the
+## code that made it, by a return, a store into the heap, a cell, a call or a
+## throw, and no read of its value is `merged`, so every place that reads it
+## reads it alone and its fields can become locals. Read there, never
+## derived: the rule has one home.
+is_replaceable : Escapes.Allocation -> Bool
+is_replaceable = |site| site.kind == Object and site.outcome == Local and !site.merged
+
+## The places of the sites given, by each code's index.
 sites_by_code : LoweringBasics.Known, List(Escapes.Allocation) -> List(List(U64))
 sites_by_code = |known, sites|
 	known.program.codes.map_with_index(
@@ -217,13 +269,29 @@ sites_by_code = |known, sites|
 ##   an unknown callee, a method, a constructor or a spread is
 ##   `PassedToUnknown` too.
 ## A merge keeps nothing itself, and a merged value later returned or stored
-## escapes every origin it may be, the parameter among them.
+## escapes every origin it may be, the parameter among them. So a site whose
+## values are only read where they may be another value (`merged`) is still
+## owned: a read hands its value to nothing, and the frees never ask which
+## value a read sees. Rule O1 frees only the block the site's own local
+## holds, and rule O2's proof (RemadeDead.roc) is that no other live place
+## may hold it.
 is_owned : Escapes.Allocation -> Bool
 is_owned = |site| {
 	made = site.kind == Object or site.kind == Array
-	dies = match site.outcome {
+	made and dies_with_call(site)
+}
+
+## Whether a string site's values die when the call that made them returns,
+## by `is_owned`'s outcomes and audit. A string is printed by a method call
+## (`console.log`), which Escapes rules `PassedToUnknown`, so a printed
+## string is never owned.
+is_owned_string : Escapes.Allocation -> Bool
+is_owned_string = |site| site.kind == String and dies_with_call(site)
+
+## `Local`, or `PassedDown` to callees that keep nothing (`is_owned`).
+dies_with_call : Escapes.Allocation -> Bool
+dies_with_call = |site|
+	match site.outcome {
 		Local | PassedDown(_) => True
 		Escapes(_) => False
 	}
-	made and dies
-}
