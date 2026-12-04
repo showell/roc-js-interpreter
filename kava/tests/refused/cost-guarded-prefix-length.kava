@@ -1,5 +1,5 @@
 // refused: cost: an array's `length` is written at line 7, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 7, column 33)
-function g(a: i64[], b: i64[]): i64 cost linear(a.length) {
+function g(a: i64[], b: { length: i64 }): i64 cost linear(a.length) {
   const n0 = a.length;
   let s: i64 = 0;
   for (let i: i64 = 0; i < a.length; i++) {
@@ -9,10 +9,10 @@ function g(a: i64[], b: i64[]): i64 cost linear(a.length) {
   return s;
 }
 size g(n) {
-  return [Array.from({ length: n }, (_, i) => i), []];
+  return [Array.from({ length: n }, (_, i) => i), { length: 0 }];
 }
 function f(xs: i64[]): i64 cost linear(xs.length) {
-  return g(xs, xs);
+  return g(xs, { length: 0 });
 }
 size f(n) {
   return [Array.from({ length: n }, (_, i) => i)];

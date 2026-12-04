@@ -3,7 +3,7 @@
 // on every trip whose item lacks the key.
 function keyed(objs: { j: i64 }[]): i64 cost linear(objs.length) {
   let t: i64 = 0;
-  for (const { k = objs.indexOf(null) } of objs) t += k;
+  for (const { k = objs.length + objs.indexOf({ j: 0 }) } of objs) t++;
   return t;
 }
 

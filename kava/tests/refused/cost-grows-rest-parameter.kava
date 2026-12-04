@@ -1,13 +1,13 @@
 // refused: cost: `grow` at line 2 takes a rest parameter `...`, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: take an array by name (line 2, column 21)
 function grow(p, ...rest) {
-  rest[0].push(p);
+  return p;
 }
 function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
   let s: i64 = 0;
-  for (let i = 0; i < xs.length; i++) {
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
-    if (xs.length < n0 * n0) grow(0, xs);
+    if (xs.length < n0 * n0) grow(0, i);
   }
   return s;
 }

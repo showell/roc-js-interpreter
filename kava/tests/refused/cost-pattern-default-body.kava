@@ -2,16 +2,16 @@
 // Adversarial pass 14: a `const` pattern's default in a loop's body runs
 // each trip, as one in the head does; a nested default and a `catch`'s are
 // held the same way.
-function heads(grid: i64[][]): i64 cost linear(grid.length) {
+function heads(words: string[]): i64 cost linear(words.length) {
   let t: i64 = 0;
-  for (const r of grid) {
-    const [[b] = [grid.length]] = [r];
-    t += b;
+  for (const w of words) {
+    const [[b] = [words.length]] = [w];
+    t++;
   }
   return t;
 }
 
 size heads(n) {
-  return [Array.from({ length: n }, () => [])];
+  return [Array.from({ length: n }, () => "")];
 }
-console.log(heads([[], []]));
+console.log(heads(["", ""]));

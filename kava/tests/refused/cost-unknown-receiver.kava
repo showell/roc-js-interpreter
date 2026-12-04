@@ -1,8 +1,8 @@
-// refused: cost: `box.push` at line 5 is priced only on an array, a string, a Set or a Map, and kava can't trace its receiver to one: give `f` no cost claim, or call it on a parameter, a typed local, or a local given an array or a string (see kava/README.md's cost table) (line 5, column 32)
+// refused: cost: `box.push` at line 5 is priced only on an array, a string, a Set or a Map, and kava can't trace its receiver to one: give `f` no cost claim, or call it on a parameter, a typed local, or a local given an array or a string (see kava/README.md's cost table) (line 5, column 29)
 const box = { push: (v) => 0 };
 function f(xs: i64[]): i64 cost linear(xs.length) {
-  let s = 0;
-  for (const x of xs) s += box.push(x);
+  let s: i64 = 0;
+  for (const x of xs) { box.push(x); s++; }
   return s;
 }
 size f(n) {

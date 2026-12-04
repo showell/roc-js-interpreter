@@ -1,13 +1,13 @@
-// refused: cost: an array's `length` is written at line 2, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 2, column 44)
-function setlen(a: i64[], k: i64): i64 { a.length = k; return 0; }
-function main(xs: i64[], k: i64): i64 cost linear(xs.length) {
-  setlen(xs, k);
+// refused: cost: an array's `length` is written at line 2, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 2, column 54)
+function setlen(a: { length: i64 }, k: i64): i64 { a.length = k; return 0; }
+function main(xs: i64[], k: i64, rs: { length: i64 }): i64 cost linear(xs.length) {
+  setlen(rs, k);
   let c: i64 = 0;
   for (let i: i64 = 0; i < xs.length; i++) c++;
   return c;
 }
 
 size main(n) {
-  return [Array.from({ length: n }, (_, i) => i), n];
+  return [Array.from({ length: n }, (_, i) => i), n, { length: 0 }];
 }
-console.log(main([1, 2, 3], 2));
+console.log(main([1, 2, 3], 2, { length: 0 }));

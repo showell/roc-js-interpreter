@@ -7,16 +7,16 @@ function total(vs: i64[]): i64 cost linear(vs.length) {
 size total(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
-function work(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+function work(xs: i64[], ys: string[]): i64 cost linear(xs.length) {
   let s: i64 = 0;
   if (s === 0) {
-    const [xs] = [ys];
-    for (const x of xs) s += x;
+    const [xs] = ys;
+    for (const x of xs) s++;
   }
   return s + xs.length;
 }
 
 size work(n) {
-  return [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, (_, i) => i)];
+  return [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, () => "w".repeat(n))];
 }
-console.log(work([1, 2], [3, 4]));
+console.log(work([1, 2], ["ab", "c"]));

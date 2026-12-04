@@ -1,12 +1,12 @@
 // refused: cost: the rest `...` at line 5 stands where the cost check prices no copy: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`: take the rest there, or read the items by index (line 5, column 14)
-// Adversarial pass 13: a rest nested in the pattern, `[[...r]] = grid`,
-// copies the first row, whose size no claim names.
-function main(grid: i64[][]): i64 cost linear(grid.length) {
-  const [[...r]] = grid;
-  return r.length + grid.length;
+// Adversarial pass 13: a rest nested in the pattern, `[[...r]] = words`,
+// copies the first word, whose size no claim names.
+function main(words: string[]): i64 cost linear(words.length) {
+  const [[...r]] = words;
+  return words.length;
 }
 
 size main(n) {
-  return [Array.from({ length: 2 }, () => Array.from({ length: n * n }, () => 1))];
+  return [Array.from({ length: 2 }, () => "w".repeat(n * n))];
 }
-console.log(main([[1, 2], [3]]));
+console.log(main(["ab", "c"]));
