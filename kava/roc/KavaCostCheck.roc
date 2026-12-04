@@ -5404,6 +5404,8 @@ KavaCostCheck :: [].{
 		# The words of each item that reaches outside, so a refusal through
 		# one says it is an item's (`Itemed`).
 		var $item_whys = Set.empty()
+		# Why a fresh local written from itself in a loop grows past n, or "".
+		var $self_grown = ""
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
@@ -5441,6 +5443,13 @@ KavaCostCheck :: [].{
 								Ok(why) => return Err(Overgrown(why))
 								Err(Bounded) => {}
 							}
+						}
+						# A value written from itself again each trip of a loop
+						# grows past any size; one that reaches outside the
+						# function is refused as untraced below, so this is said
+						# only when its lineage is fresh.
+						if self_why != "" and $self_grown == "" {
+							$self_grown = KavaCostCheck.looped_self_write(facts, self_why)
 						}
 						carried = if self_why == "" {
 							next.mixed
@@ -5648,6 +5657,7 @@ KavaCostCheck :: [].{
 		}
 		match $untraced.first() {
 			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
+			_ if $self_grown != "" => Err(Overgrown($self_grown))
 			_ => Ok($outside)
 		}
 	}
@@ -5673,7 +5683,8 @@ KavaCostCheck :: [].{
 						return Ok("${grown} inside nested loops ${at_line}, whose trips multiply")
 					}
 					InFunction => {
-						return Ok("${grown} inside a function ${at_line}, as often as it is called")
+						inside = "inside a callback or a nested function ${at_line}"
+						return Ok("${grown} ${inside}, whose calls kava can't count")
 					}
 					InLoop => {}
 					Once => {}
@@ -5681,6 +5692,53 @@ KavaCostCheck :: [].{
 			}
 		}
 		Err(Bounded)
+	}
+
+	## Why a local written from its own value (`self_why`, directly or
+	## through other locals: `n = n + 1`, `ys = ys.concat(zs)`, `const m =
+	## n + 1; n = m`) grows past n: a plain write of it in a loop, run again
+	## each trip; else "". The allowed growth: a step by a number in one
+	## loop, `n = n + 1` (or `- 1`), as `n++` is, which is sized by its
+	## loop's trips. A counter stepped by `n++` or `n += 1` is a counted write
+	## (KavaBindings.Count), sized by its loop, and never reaches here.
+	looped_self_write : KavaBindings.VariableFacts, Str -> Str
+	looped_self_write = |facts, self_why| {
+		for write in facts.writes {
+			match (write.assigned, write.repeated) {
+				(Given(_), Once) => {}
+				(Given(value), InLoop) if KavaCostCheck.is_number_step(value, facts.name) => {}
+				(Given(_), _) => {
+					return "${self_why}, again each trip of a loop"
+				}
+				_ => {}
+			}
+		}
+		""
+	}
+
+	## Whether a value is `name + k` or `name - k` (`k + name` too), `k` a
+	## number written out: a counter's step.
+	is_number_step : Ast.Expression, Str -> Bool
+	is_number_step = |value, name| match value {
+		Binary(
+			Add,
+			Name(read, _, _),
+			Number(_),
+			_,
+		) => read == name
+		Binary(
+			Subtract,
+			Name(read, _, _),
+			Number(_),
+			_,
+		) => read == name
+		Binary(
+			Add,
+			Number(_),
+			Name(read, _, _),
+			_,
+		) => read == name
+		_ => False
 	}
 
 	## The fault for a walk of a local `growth_past_n` refuses: what it walks,
@@ -5691,8 +5749,9 @@ KavaCostCheck :: [].{
 		sized : Str,
 	} -> Str
 	overgrown_text = |{ walks, why, sized }| {
-		past = "so its length may pass n, past what the claim `${sized}` bounds"
-		fix = "grow it in one loop, or walk what it is built from instead"
+		past = "so its size may pass n, past what the claim `${sized}` bounds"
+		grow = "grow it at most once a trip of one loop (`push`, `++`)"
+		fix = "${grow}, or walk what it is built from instead"
 		"${walks}, and ${why}, ${past}: ${fix}"
 	}
 

@@ -28,7 +28,12 @@ KavaBindings :: [].{
 	## destructuring), with the places of the names its value reads and
 	## why it can't be traced, or a `for ... of`'s item, with the places of
 	## the names its loop's array reads.
-	VariableWrite : { assigned : KavaBindings.Assigned, line : U64 }
+	## `repeated` is how often it runs for each value of the variable.
+	VariableWrite : {
+		assigned : KavaBindings.Assigned,
+		line : U64,
+		repeated : KavaBindings.Repeated,
+	}
 
 	## How a write gives its value: plainly; by a write kava can't trace,
 	## with the places its value reads and why; as a counter in a loop
@@ -300,19 +305,24 @@ KavaBindings :: [].{
 					writes: [],
 					stores: [],
 				}
+				repeated = KavaBindings.repeated_for(walk, variable)
+				line = at.line
 				writes = match write {
-					Given(value) => before.writes.append({ assigned: Given(value), line: at.line })
+					Given(value) => before.writes.append({ assigned: Given(value), line, repeated })
 					Mixed(places, why) => before.writes.append({
 						assigned: Mixed(places, why),
-						line: at.line,
+						line,
+						repeated,
 					})
 					Counted(places, why, count) => before.writes.append({
 						assigned: Counted(places, why, count),
-						line: at.line,
+						line,
+						repeated,
 					})
 					ItemOf(places) => before.writes.append({
 						assigned: ItemOf(places),
-						line: at.line,
+						line,
+						repeated,
 					})
 					Bare => before.writes
 				}

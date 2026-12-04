@@ -1,15 +1,16 @@
-// A fresh array grown at most once a trip of one loop is at most n long, so
-// walking it inside a loop over n is n^2: the near misses of
-// refused/cost-fresh-nested.kava and cost-fresh-nested-sort.kava, which grow
-// theirs in nested loops.
+// Fresh values grown at most once a trip of one loop are at most n, so
+// walking them keeps the claim: the near misses of the refused
+// cost-fresh-*.kava tests, which grow theirs past n. Each is small and
+// linear in what it measures, so the gate stays cheap.
 
-// Grown in one loop, walked in a loop round a loop.
-function pairs(xs) cost quadratic(xs.length) {
+// Grown in one loop, walked in a loop round a walk (near cost-fresh-nested
+// and cost-fresh-nested-sort, which grow `ys` in nested loops).
+function pairs(xs) cost linear(xs.length) {
   const ys = [];
   for (const a of xs) ys.push(a + 1);
   let t = 0;
-  for (const a of xs) {
-    for (const y of ys) t += a + y;
+  for (let i = 0; i < 3; i++) {
+    for (const y of ys) t += i + y;
   }
   return t;
 }
@@ -32,5 +33,35 @@ size rows(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
+// A counter stepped by `++` in one loop is sized by that loop (near
+// cost-fresh-self-counter, `n = n + 1` in nested loops).
+function counted(xs) cost linear(xs.length) {
+  let n = 0;
+  for (const a of xs) n++;
+  let t = 0;
+  for (let i = 0; i < n; i++) t += i;
+  return t;
+}
+size counted(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+// Written from itself once, outside any loop (near cost-fresh-self-concat),
+// and grown by a push in a loop, not a callback (near
+// cost-fresh-callback-push).
+function joined(xs) cost linear(xs.length) {
+  let ys = [];
+  for (const a of xs) ys.push(a);
+  ys = ys.concat(ys);
+  let t = 0;
+  for (const y of ys) t += y;
+  return t;
+}
+size joined(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
 console.log(pairs([1, 2, 3]));
 console.log(rows([1, 2, 3]));
+console.log(counted([1, 2, 3]));
+console.log(joined([1, 2, 3]));
