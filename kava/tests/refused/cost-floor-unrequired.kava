@@ -1,0 +1,13 @@
+// refused: cost: the loop at line 5 counts from `left + 1`, which kava can't prove is at least 0, so it can run more times than its bound: count from what kava proves is at least 0: a number at least 0, an array's or a string's length, a parameter its `requires` bounds below, the counter of a loop counting up from one of these, a `+` of these, a `%` whose left side is one, or a local given one of these once and never written again (line 5, column 3)
+function tail(xs: i64[], k: i64, width: i64): i64 cost linear(xs.length) {
+  let count: i64 = 0;
+  const left: i64 = k % width;
+  for (let j: i64 = left + 1; j < xs.length; j++) count++;
+  return count;
+}
+
+size tail(n) {
+  return [Array.from({ length: n }, (_, i) => i), 0, 3];
+}
+
+console.log(tail([1, 2, 3], 0, 3));

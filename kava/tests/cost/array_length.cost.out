@@ -1,0 +1,18 @@
+kava cost: array_length.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS difference (array_length.kava, line 4): linear(ys.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS sum (array_length.kava, line 14): linear(ys.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1025, 2049, 4097, 8193: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS bound (array_length.kava, line 25): linear(ys.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS scan (array_length.kava, line 35): linear(k) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS passed (array_length.kava, line 45): linear(ys.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1024, 2048, 4096, 8192: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 5 of 5 claims hold
+[exit 0]

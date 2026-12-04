@@ -1,0 +1,37 @@
+// A loop whose start is the length of the last of a chain of untyped
+// locals, each written twice from the one before it, the first given an
+// array (kava/compile_scaling.shale writes the `//@ repeat` block n times).
+//
+// **IT STRESSES** what kava knows a local holds, read before the type rules
+// from the bindings alone: whether a local is an array or a string, so its
+// `.length` is a length (KavaLengths' `kinds`), and whether it holds a
+// number (KavaCostCheck's `numeric_of`). Here `v_N.length` is a length only
+// because every write of every local back to `v_0` gives an array. Each
+// local's two writes both read the one before it, so a walk that follows
+// every write afresh, with nothing kept, takes 2^n steps; one that keeps
+// what it learns only for the question being asked takes n steps a local,
+// quadratic over the program's locals. Each must be worked out once.
+//
+// **THE PLANT** (2026-12-04): KavaLengths.of started each variable's walk
+// from an empty `kinds` (each question kept its own answers, then dropped
+// them), the quadratic fault above: ratios 2.29, 2.65 and 3.04 a doubling,
+// past the bound; 1.87, 1.93 and 1.97 with it taken out.
+//
+//@ n 32
+//@ bound 2.15
+function spin(n) cost linear(n) {
+  let count = 0;
+  let v_0 = [];
+//@ repeat
+  let v_K = v_J;
+  v_K = v_J;
+//@ end
+  for (let i = v_N.length; i < n; i++) count++;
+  return count;
+}
+
+size spin(n) {
+  return [n];
+}
+
+console.log(spin(3));

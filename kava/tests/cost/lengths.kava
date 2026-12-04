@@ -1,0 +1,58 @@
+// The near misses of the `.length` floors kava refuses
+// (kava/tests/refused/cost-length-*): a loop may count up from, or down
+// to, the length of a parameter typed as an array or a `string`, or of a
+// local made from an array literal; and a down-loop's floor is judged as
+// an up-loop's start is, so `k + 1` with `requires 0 <= k` holds.
+function typed_array(n: i64, xs: i64[]): i64 cost linear(n) {
+  let count: i64 = 0;
+  for (let j: i64 = xs.length; j < n; j++) count++;
+  return count;
+}
+
+size typed_array(n) {
+  return [n, [1, 2, 3]];
+}
+
+function typed_string(n: i64, s: string): i64 cost linear(n) {
+  let count: i64 = 0;
+  for (let j: i64 = s.length; j < n; j++) count++;
+  return count;
+}
+
+size typed_string(n) {
+  return [n, "abc"];
+}
+
+function literal(n) cost linear(n) {
+  let count = 0;
+  const xs = [1, 2, 3];
+  for (let j = xs.length; j < n; j++) count++;
+  return count;
+}
+
+size literal(n) {
+  return [n];
+}
+
+function down_to_length(n: i64, xs: i64[]): i64 cost linear(n) {
+  let count: i64 = 0;
+  for (let i: i64 = n; i > xs.length; i--) count++;
+  return count;
+}
+
+size down_to_length(n) {
+  return [n, [1, 2, 3]];
+}
+
+function down_plus(n: i64, k: i64): i64 requires 0 <= k cost linear(n) {
+  let count: i64 = 0;
+  for (let i: i64 = n; i > k + 1; i--) count++;
+  return count;
+}
+
+size down_plus(n) {
+  return [n, 0];
+}
+
+console.log(typed_array(5, [1, 2]), typed_string(5, "ab"), literal(5));
+console.log(down_to_length(5, [1, 2]), down_plus(5, 0));

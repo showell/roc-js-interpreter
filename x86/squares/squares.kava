@@ -5,9 +5,9 @@
 
 // The squares in a map of `width` columns, its cells row by row, each
 // whether it is a tree. Each square is counted once, from its top side: for
-// each tree at row r, column c1, and each tree to its right in the row, at
-// c2 = c1 + side, the square is there when row r + side holds trees at c1
-// and c2 too.
+// each tree at row r, column `left`, and each tree to its right in the row,
+// at column `right`, the square of side right - left is there when row
+// r + side holds trees at `left` and `right` too.
 //
 // The work is about rows × width², which is cells.length × width. kava's
 // claim has one size and a degree in it, so the claim is quadratic in
@@ -19,9 +19,8 @@ function count_squares(cells: boolean[], width: i64): i64 cost quadratic(cells.l
     if (cells[i]) {
       const row: i64 = divTrunc(i, width);
       const left: i64 = i % width;
-      for (let side: i64 = 1; side < width; side++) {
-        const right: i64 = left + side;
-        if (right >= width) break;
+      for (let right: i64 = left + 1; right < width; right++) {
+        const side: i64 = right - left;
         if (cells[row * width + right]) {
           // The bottom corners, `side` rows down; the map holds that row when
           // its right corner is a cell.

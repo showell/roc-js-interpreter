@@ -165,6 +165,9 @@ KavaBindings :: [].{
 		# Each counting `for` whose test is `i < b.length` (or `b.length >
 		# i`): the places of its `i` and its `b` there.
 		strict_bounds : List({ counter : Ast.Where, bound : Ast.Where }),
+		# Each counting `for`'s test, by the place of the one counter its init
+		# declares (`let i = s`): a down-loop's floor is read from it.
+		counted_tests : Dict(Ast.Where, Ast.Expression),
 	}
 
 	## A parameter that is no plain name, a rest `...r` in a pattern, or a
@@ -226,6 +229,7 @@ KavaBindings :: [].{
 			parents: Dict.empty(),
 			shapes: [],
 			strict_bounds: [],
+			counted_tests: Dict.empty(),
 		},
 		scopes: [0],
 		serial: 0,
@@ -1361,11 +1365,18 @@ KavaBindings :: [].{
 				}
 				_ => []
 			}
+			counted_tests = match (loop.init, loop.test) {
+				(Declare(_, [{ pattern: Leaf(ToName(_, _, counter)), .. }]), Tested(tree)) => {
+					tested.bindings.counted_tests.insert(counter, tree)
+				}
+				_ => tested.bindings.counted_tests
+			}
 			tested_below = {
 				..tested,
 				bindings: {
 					..tested.bindings,
 					strict_bounds: tested.bindings.strict_bounds.concat(strict),
+					counted_tests,
 				},
 			}
 			# The loop's own counter, stepped in its update, counts to its
@@ -2066,67 +2077,6 @@ KavaBindings :: [].{
 	## A variable's key, the same for the same variable.
 	key_of : KavaBindings.Variable -> Str
 	key_of = |variable| "${variable.scope.to_str()}.${variable.index.to_str()}"
-
-	## Whether a variable holds a number: it is given a value, and each value
-	## it is given plainly is a number (`0`, `xs.length`, a sum of numbers, a
-	## difference, a local that holds one); never a string, whose growing
-	## costs its length.
-	is_numeric : KavaBindings.Bindings, KavaBindings.Variable -> Bool
-	is_numeric = |bindings, variable| KavaBindings.numeric_variable(
-		bindings,
-		{ variable, seen: Set.empty() },
-	)
-
-	numeric_variable : KavaBindings.Bindings,
-	{
-		variable : KavaBindings.Variable,
-		seen : Set(Str),
-	} -> Bool
-	numeric_variable = |bindings, { variable, seen }| {
-		key = KavaBindings.key_of(variable)
-		if seen.contains(key) {
-			return True
-		}
-		inner = seen.insert(key)
-		var $values = []
-		for write in KavaBindings.facts_of(bindings, variable).writes {
-			match write.assigned {
-				Given(value) => {
-					$values = $values.append(value)
-				}
-				Mixed(_, _) => {}
-				Counted(_, _, _) => {}
-				ItemOf(_) => {}
-			}
-		}
-		!$values.is_empty() and $values.all(
-			|value| KavaBindings.numeric_value(bindings, { given: value, seen: inner }),
-		)
-	}
-
-	## Whether a value is a number (`numeric_value`).
-	is_numeric_value : KavaBindings.Bindings, Ast.Expression -> Bool
-	is_numeric_value = |bindings, given| KavaBindings.numeric_value(
-		bindings,
-		{ given, seen: Set.empty() },
-	)
-
-	numeric_value : KavaBindings.Bindings, { given : Ast.Expression, seen : Set(Str) } -> Bool
-	numeric_value = |bindings, { given, seen }| match given {
-		Number(_) => True
-		Member(_, "length", _) => True
-		Unary(Negate, operand, _) => KavaBindings.numeric_value(bindings, { given: operand, seen })
-		Binary(Add, left_side, right_side, _) => {
-			is_left = KavaBindings.numeric_value(bindings, { given: left_side, seen })
-			is_left and KavaBindings.numeric_value(bindings, { given: right_side, seen })
-		}
-		Binary(_, _, _, _) => True
-		Name(name, _, at) => match KavaBindings.place_at(bindings, { at, name }) {
-			Bound(variable) => KavaBindings.numeric_variable(bindings, { variable, seen })
-			Free(_) => False
-		}
-		_ => False
-	}
 
 	## The places of every name an expression reads, at any depth, the
 	## bodies of the functions written in it included.

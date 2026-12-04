@@ -1,0 +1,14 @@
+// refused: cost: the loop at line 4 walks `ys - 0`, which reads the array `ys` as a number: a bound or a sum reads an array as a number made from its items, which the claim `ys.length` doesn't bound: walk `ys.length` by name (line 4, column 3)
+function spin(ys) cost linear(ys.length) {
+  let count = 0;
+  for (let j = 0; j < ys - 0; j++) count++;
+  return count;
+}
+
+size spin(n) {
+  const ys = [];
+  for (let i = 0; i < n; i++) ys.push(5);
+  return [ys];
+}
+
+console.log(spin([5]));
