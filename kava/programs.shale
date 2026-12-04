@@ -40,6 +40,11 @@
 --     addition whose enforcement isn't built) or a reading's, and kava must
 --     exit 1, in each of strip, checked and counted modes (a static cost
 --     check's refusal in the first two: counted mode skips that check);
+--   - **a cost refusal hides no other fault:** the static cost check runs
+--     before the type rules, so each refused program whose refusal is a
+--     cost one is written in counted mode too, which runs every rule but
+--     that check, and passes there (or is refused there with its own line,
+--     by a rule that runs first): its types are right, not merely unread;
 --   - **kava/tests/drafts/:** each program uses an addition kava refuses
 --     until its enforcement is built, and is refused as a refused test is,
 --     in every mode; and the drafts harness (kava-drafts, KavaDrafts.roc)
@@ -360,6 +365,8 @@ end
 function refused(exe, dir)
   local n = 0
   local bad = 0
+  local costed = 0
+  local untyped = 0
   for f in files_in(dir, ".kava") do
     local m = re_find(lines(read(f))[1], "^// refused: (.+)$")
     if m == nil then fail(WHO .. ": " .. f .. " has no first line `// refused: <text>`") end
@@ -377,8 +384,24 @@ function refused(exe, dir)
         print("FAIL " .. f .. " (" .. mode .. "): " .. (why or "the refusal's line") .. " (exit " .. r.code .. ")")
       end
     end
+    -- A cost refusal is the static cost check's, which runs before the
+    -- type rules, so it would hide a program the type rules refuse. Counted
+    -- mode runs every rule but that check: the program passes there, or is
+    -- refused there too with its own line, by a rule that runs first.
+    if starts_with(m.group, "cost: ") then
+      costed = costed + 1
+      local r = kava_run(exe, "counted", f)
+      if r.code ~= 0 and refusal_fault(WHO, f, "kava: ", r.out) ~= nil then
+        untyped = untyped + 1
+        local said = lines(trim(r.out))
+        print("FAIL " .. f .. " (counted, every rule but the static cost check): " .. get(said, #said, "") .. " (exit " .. r.code .. ")")
+      end
+    end
   end
   say(bad == 0, dir .. ": " .. (n - bad) .. " of " .. n .. " writings (strip, checked and counted) refused as they must be")
+  if costed > 0 then
+    say(untyped == 0, dir .. ": " .. (costed - untyped) .. " of " .. costed .. " cost refusals pass every other rule, the type rules among them, in counted mode")
+  end
   return nil
 end
 
