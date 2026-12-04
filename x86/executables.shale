@@ -301,7 +301,14 @@ end
 -- pin's), and `guard`: true for a timing, which stops on a run past the
 -- health bounds, naming them, once its retries are spent (`guard_verdict`,
 -- above); `retries` is how many tries were refused before the one kept.
--- Every run is niced to 19.
+-- Every run is at nice 0, the box's default, so the contestant waits on no
+-- process whatever its niceness: its core is shared only by what the
+-- heavy lock and the health guard let run. (At nice 19 a contestant
+-- waited on any process at nice 0 that came to core 1, and gave its time
+-- away to it, as the readings above show.) What a script runs that is no
+-- contestant, a build or a strip, runs niced, so it yields to the races.
+-- A `shale` started niced runs its programs at its own niceness, never
+-- below it, so a timed race is started at nice 0 itself.
 function pinned_run(argv, opts)
   local file = executables_dir() .. "/pinned.time"
   local full = {"/usr/bin/time", "-f", "%M", "-o", real(dirname(file)) .. "/" .. basename(file)}
@@ -312,7 +319,7 @@ function pinned_run(argv, opts)
   while true do
     if exists(file) then remove(file) end
     local before = box_sample()
-    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 19, cpus = {1}})
+    r = run(full, {timeout_ms = opts.timeout_ms, whole = opts.whole, want = WANT_PINNED .. "; " .. opts.want, nice = 0, cpus = {1}})
     health = box_health(before, box_sample(), r.cpu_ms)
     if not get(opts, "guard", false) then break end
     -- One `box:` line a kept run, which x86/ladder.shale's rung 3 reads
