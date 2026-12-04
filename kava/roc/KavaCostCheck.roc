@@ -5828,7 +5828,7 @@ KavaCostCheck :: [].{
 			at_line = "at line ${store.line.to_str()}"
 			counted = match store.form {
 				Item => Free
-				OnePush => Counted("is grown by `push`")
+				OnePush(_) => Counted("is grown by `push`")
 				Method if KavaCostCheck.keeping_methods.contains(store.method) => Free
 				Method if KavaCostCheck.ungrowing_methods.contains(store.method) => Free
 				# Run once, a spread adds the size of what it spreads, which
@@ -5849,11 +5849,28 @@ KavaCostCheck :: [].{
 						fix: allowed,
 					})
 				}
-				IndexAt(key) => {
+				IndexAt({ key, stored }) => {
 					if KavaCostCheck.is_at_length(bindings, { key, variable }) {
 						Counted("is written by index")
 					} else if KavaCostCheck.is_below_length(bindings, { key, variable }) {
-						Free
+						# An overwrite keeps the length but may grow an item (a
+						# string doubled), which no trace follows: only arrays of
+						# numbers and booleans are overwritten freely.
+						if KavaCostCheck.has_scalar_items(
+							bindings,
+							{ variable, facts, overwrite: stored },
+						) {
+							Free
+						} else {
+							unproved = "with a value kava can't prove a number or a boolean"
+							unscalar = "${unproved}, so an item may grow"
+							only = "overwrite by index only an array of numbers or booleans"
+							fix = "${only}; build a new array of the grown items instead"
+							return Ok({
+								why: "`${name}` is overwritten by index ${at_line} ${unscalar}",
+								fix,
+							})
+						}
 					} else {
 						unproved = "at an index kava can't prove below its length"
 						counter = "`for (let i = 0; i < ${name}.length; i++)`"
@@ -5998,6 +6015,84 @@ KavaCostCheck :: [].{
 			}
 			_ => False
 		}
+	}
+
+	## Whether every value put into an array is a number or a boolean, as
+	## KavaCostCheck.is_numeric reads it: each item of each literal it is
+	## given, each value pushed one at a time, and `overwrite`, the value
+	## asked about. Any other store or write is not.
+	has_scalar_items : KavaBindings.Bindings,
+	{
+		variable : KavaBindings.Variable,
+		facts : KavaBindings.VariableFacts,
+		overwrite : Ast.Expression,
+	} -> Bool
+	has_scalar_items = |bindings, { variable, facts, overwrite }| {
+		numeric = |tree| KavaCostCheck.is_numeric(bindings, { tree, variable })
+		given = facts.writes.all(
+			|write| match write.assigned {
+				Given(ArrayLit(items)) => items.all(
+					|item| match item {
+						Single(tree) => numeric(tree)
+						Spread(_, _) => False
+					},
+				)
+				_ => False
+			},
+		)
+		stored = facts.stores.all(
+			|store| match store.form {
+				OnePush(tree) => numeric(tree)
+				IndexAt({ stored: tree, .. }) => numeric(tree)
+				Method => {
+					is_kept = KavaCostCheck.keeping_methods.contains(store.method)
+					is_kept or KavaCostCheck.ungrowing_methods.contains(store.method)
+				}
+				Item => False
+			},
+		)
+		given and stored and numeric(overwrite)
+	}
+
+	## Whether a value is a number or a boolean by its shape: a number or a
+	## boolean written out, a comparison, an operator over such values, an
+	## item of the array asked about (`variable`, whose items are judged
+	## together), or a local given only numbers (a counter).
+	is_numeric : KavaBindings.Bindings,
+	{
+		tree : Ast.Expression,
+		variable : KavaBindings.Variable,
+	} -> Bool
+	is_numeric = |bindings, { tree, variable }| match tree {
+		Number(_) => True
+		Boolean(_) => True
+		Unary(_, operand, _) => KavaCostCheck.is_numeric(bindings, { tree: operand, variable })
+		Binary(Less, _, _, _) => True
+		Binary(LessOrEqual, _, _, _) => True
+		Binary(Greater, _, _, _) => True
+		Binary(GreaterOrEqual, _, _, _) => True
+		Binary(_, left_side, right_side, _) => {
+			is_left = KavaCostCheck.is_numeric(bindings, { tree: left_side, variable })
+			is_left and KavaCostCheck.is_numeric(bindings, { tree: right_side, variable })
+		}
+		Index(
+			Name(_, _, at),
+			_,
+			_,
+		) => KavaBindings.place_at(bindings, { at, name: "" }) == Bound(variable)
+		Name(name, _, at) => match KavaBindings.place_at(bindings, { at, name }) {
+			Bound(local) => {
+				writes = KavaBindings.facts_of(bindings, local).writes
+				counts = |write| match write.assigned {
+					Given(Number(_)) => True
+					Counted(_, _, _) => True
+					_ => False
+				}
+				!writes.is_empty() and writes.all(counts)
+			}
+			Free(_) => False
+		}
+		_ => False
 	}
 
 	## Whether an index is `b.length` of the array it writes.

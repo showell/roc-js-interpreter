@@ -117,7 +117,13 @@ KavaBindings :: [].{
 	## method call on it (`Method`), an index write with its index
 	## (`IndexAt`), or a method call or an index write on one of its items
 	## (`h[0].push(y)`, `m.get(0).push(y)`, `h[0][1] = y`: `Item`).
-	StoreForm : [OnePush, Method, IndexAt(Ast.Expression), Item]
+	## `OnePush` and `IndexAt` carry the value stored.
+	StoreForm : [
+		OnePush(Ast.Expression),
+		Method,
+		IndexAt({ key : Ast.Expression, stored : Ast.Expression }),
+		Item,
+	]
 
 	## A value stored into a variable's array, Map or Set without writing
 	## the variable: an argument of a method called on it (`h.push(row)`,
@@ -1269,6 +1275,11 @@ KavaBindings :: [].{
 			}
 			# The loop's own counter, stepped in its update, counts to its
 			# bound alone: its init starts it again each time the loop runs.
+			# ASSUMPTION: the test is walked outside the loop and the update
+			# inside a `Body` boundary, so a store there counts too few loops
+			# round it (KavaBindings.repeated_for, loops_for). That holds only
+			# because KavaCostCheck's loop forms refuse every test and update
+			# that stores; a form that allows one must walk them inside.
 			own = KavaBindings.surround(
 				KavaBindings.surround(tested_below, Body(serial)),
 				Loop({ count, scope: serial, id }),
@@ -1469,7 +1480,7 @@ KavaBindings :: [].{
 							places: KavaBindings.places_in(value),
 							method: "",
 							line: at.line,
-							form: IndexAt(key),
+							form: IndexAt({ key, stored: value }),
 						},
 					},
 				)
@@ -1530,7 +1541,7 @@ KavaBindings :: [].{
 					_,
 				) => {
 					form = match (method, arguments) {
-						("push", [Single(_)]) => OnePush
+						("push", [Single(argument)]) => OnePush(argument)
 						_ => Method
 					}
 					stored = KavaBindings.record_store(
