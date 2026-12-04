@@ -95,13 +95,9 @@ KavaTyping :: [].{
 		names : Dict(Ast.Where, KavaTypes.Shape),
 		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
 		classes : KavaClasses.Classes,
-		# Each top-level `expect`, by the places of its keyword and its last
-		# token: its expression is a boolean.
-		expects : List(KavaTyping.Stated),
+		# Each top-level `expect`'s span: its expression is a boolean.
+		expects : List(KavaState.Span),
 	}
-
-	## A top-level `expect`'s place, from its keyword to its last token.
-	Stated : { first : Ast.Where, last : Ast.Where }
 
 	## The untyped locals' types, by their variable.
 	Table : Dict(KavaTyping.Variable, KavaTyping.VariableType)
@@ -347,9 +343,7 @@ KavaTyping :: [].{
 				),
 			),
 			classes,
-			expects: reader.expects.map(
-				|expected| { first: placed(expected.keyword), last: placed(expected.past - 1) },
-			),
+			expects: reader.expects.map(|expected| expected.span),
 		}
 		optimistic = KavaTyping.settled_entries(
 			tree,
@@ -375,12 +369,12 @@ KavaTyping :: [].{
 				mode: Judging,
 			},
 		)
-		is_unmet = |stated| !judged.expects_met.contains(stated.first)
+		is_unmet = |span| !judged.expects_met.contains(span.first)
 		unmet = typed_facts.expects.find_first(is_unmet).map_ok(
-			|stated| {
+			|span| {
 				why: "type: an `expect` states a comparison or a call, not a lone literal",
-				line: stated.first.line,
-				column: stated.first.column,
+				line: span.first.line,
+				column: span.first.column,
 			},
 		)
 		reported = match judged.faults.first() {
@@ -1345,9 +1339,9 @@ KavaTyping :: [].{
 			return walk
 		}
 		at = KavaTyping.place_of(code, { line: 0, column: 0 })
-		match walk.facts.expects.find_first(|stated| KavaTyping.is_within(at, stated)) {
-			Ok(stated) => {
-				met = { ..walk, expects_met: walk.expects_met.append(stated.first) }
+		match walk.facts.expects.find_first(|span| KavaState.is_place_inside(span, at)) {
+			Ok(span) => {
+				met = { ..walk, expects_met: walk.expects_met.append(span.first) }
 				is_boolean = known == Declared(Boolean) or known == Plain(Boolean)
 				if is_boolean {
 					met
@@ -1361,15 +1355,6 @@ KavaTyping :: [].{
 			}
 			Err(NotFound) => walk
 		}
-	}
-
-	## Whether a place lies in an `expect`'s, its first and last places
-	## counted.
-	is_within : Ast.Where, KavaTyping.Stated -> Bool
-	is_within = |at, { first, last }| {
-		is_after = at.line > first.line or (at.line == first.line and at.column >= first.column)
-		is_before = at.line < last.line or (at.line == last.line and at.column <= last.column)
-		is_after and is_before
 	}
 
 	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes

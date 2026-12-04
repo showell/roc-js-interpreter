@@ -3060,7 +3060,7 @@ KavaReader :: [].{
 			return Err(KavaState.fault_here(read, "${missing}, not ${found}"))
 		}
 		ended = KavaState.advance(read)
-		Ok({ ..ended, expects: ended.expects.append({ keyword: reader.at, past: ended.at }) })
+		Ok({ ..ended, expects: ended.expects.append(KavaState.expected_at(ended, reader.at)) })
 	}
 
 	## The first token from `first` to the reader's place that starts a line

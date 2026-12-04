@@ -96,19 +96,7 @@ KavaProgram :: [].{
 		} else {
 			KavaOwnership.tree_of(reader, KavaState.expect_statements(reader))?
 		}
-		is_stated = |trap| reader.expects.any(
-			|expected| {
-				first = KavaState.token_at(reader, expected.keyword)
-				last = KavaState.token_at(reader, expected.past - 1)
-				KavaTyping.is_within(
-					trap.at,
-					{
-						first: { line: first.line, column: first.column },
-						last: { line: last.line, column: last.column },
-					},
-				)
-			},
-		)
+		is_stated = |trap| reader.expects.any(|expected| KavaState.is_place_inside(expected.span, trap.at))
 		Ok({
 			reader: reader,
 			tree: compiled,

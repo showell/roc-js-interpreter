@@ -131,12 +131,8 @@ expect_edits = |reader| {
 	var $edits = []
 	for expected in reader.expects {
 		word = KavaState.token_at(reader, expected.keyword)
-		ending = KavaState.token_at(reader, expected.past - 1)
-		last = if ending.kind == Punct(";") {
-			expected.past - 2
-		} else {
-			expected.past - 1
-		}
+		# The expression's last token, before the expect's `;`.
+		last = expected.past - 2
 		text = KavaState.one_line(reader, { first: expected.keyword + 1, past: last + 1 })
 		place = KavaChecks.string_literal("${reader.file}, line ${word.line.to_str()}")
 		said = KavaChecks.string_literal(text)
