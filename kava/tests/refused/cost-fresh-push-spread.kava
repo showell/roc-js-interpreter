@@ -1,0 +1,15 @@
+// refused: cost: the loop at line 7 walks `b.length`, and `b` is grown by `push` with a spread or several arguments at line 5, so its size may pass n, past what the claim `xs.length` bounds: grow `b` only by `b.push(e)` with one argument, `b[b.length] = e`, an index write proved below `b.length`, or a reset to `[]` (line 7, column 3)
+function f(xs) cost quadratic(xs.length) {
+  // n^2 items by one spread push a trip: fresh.kava's `spread` is the near miss.
+  const b = [];
+  for (const x of xs) b.push(...xs);
+  let t = 0;
+  for (const y of b) {
+    for (const z of xs) t += y + z;
+  }
+  return t;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));

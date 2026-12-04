@@ -1,0 +1,17 @@
+// refused: cost: the loop at line 10 walks `n`, and `n` is written from its own value at line 6, again each trip of a loop, so its size may pass n, past what the claim `xs.length` bounds: grow it at most once a trip of one loop (`push`, `++`), or walk what it is built from instead (line 10, column 5)
+function f(xs) cost quadratic(xs.length) {
+  // n = n + 1 in nested loops: n^2, then a loop to n inside a loop.
+  let n = 0;
+  for (const a of xs) {
+    for (const b of xs) n = n + 1;
+  }
+  let t = 0;
+  for (const a of xs) {
+    for (let i = 0; i < n; i++) t += i;
+  }
+  return t;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f([1, 2, 3]));
