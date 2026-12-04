@@ -10,10 +10,11 @@
 // (x86/squares/race_wasm.roc) reads its four numbers there.
 //
 // The module is a WASI command, started by node's WASI, which calls its
-// `_start`. A module that fails to load, lacks an export or traps ends node with an error, so the exit code
-// is 0 only when the program returned. A counted module's total goes to
-// stderr after (below). wasmtime runs the same js-to-wasm modules with
-// nothing of ours (wasm/programs.shale runs both).
+// `_start`. A module that fails to load, lacks an export or traps ends node
+// with an error, so the exit code is 0 only when the program returned. A
+// counted module's total goes to stderr after (below). wasmtime runs the
+// same js-to-wasm modules with nothing of ours (wasm/programs.shale runs
+// both).
 import { readFileSync, writeSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 
