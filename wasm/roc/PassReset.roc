@@ -63,6 +63,7 @@
 ## runtime cache for the reset to refuse around.
 import js.Bytecode
 import js.Exits
+import js.InstructionSamples
 import SlotEffects
 
 PassReset :: [].{
@@ -408,15 +409,35 @@ item_at = |items, index| items.get(index) ?? crash "PassReset.item_at: an index 
 ways_of : Bytecode.Op, U64 -> Try(List(U64), [Unfollowed])
 ways_of = |instruction, at| match instruction {
 	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => Err(Unfollowed)
-	_ =>
-		match Exits.of(instruction, at) {
-			Falls | Faults => Ok([at + 1])
-			Jumps(target) | Loops(At(target)) => Ok([target])
-			Branches(target) | Steps(target) => Ok([at + 1, target])
-			Returns => Ok([])
-			Loops(BeforeStart) | Guards(_) | Throws => Err(Unfollowed)
-		}
+	# The kinds that may go anywhere but on (`names_a_place`'s, and the
+	# returns) ask Exits; every other goes on to the next place, without a
+	# call of `Exits.of` for each pass over each instruction, which costs the
+	# dev build more than the walk it serves.
+	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) => exit_ways(Exits.of(instruction, at), at)
+	IterNext(_) | EnterTry(_) | Throw(_) | Rethrow | Return | Finish => exit_ways(Exits.of(instruction, at), at)
+	_ => Ok([at + 1])
 }
+
+## The ways an exit gives the walk, the next place first.
+exit_ways : Exits.Exit, U64 -> Try(List(U64), [Unfollowed])
+exit_ways = |exit, at| match exit {
+	Falls | Faults => Ok([at + 1])
+	Jumps(target) | Loops(At(target)) => Ok([target])
+	Branches(target) | Steps(target) => Ok([at + 1, target])
+	Returns => Ok([])
+	Loops(BeforeStart) | Guards(_) | Throws => Err(Unfollowed)
+}
+
+## `ways_of`'s fast way on is exactly what Exits gives: every kind but the
+## four the walk doesn't follow has the ways its exit gives, at the start of
+## a code and past it.
+expect InstructionSamples.sample_instructions.all(
+	|instruction|
+		match instruction {
+			SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => True
+			_ => [0, 3, 10].all(|at| ways_of(instruction, at) == exit_ways(Exits.of(instruction, at), at))
+		},
+)
 
 ## The stack's views at a place, if the walk reached it.
 views_at : PassReset.Code, U64 -> Try(List(PassReset.View), [Unreached])

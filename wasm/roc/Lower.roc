@@ -76,6 +76,7 @@ import js.Ast
 import js.Bytecode
 import js.Compile
 import js.Exits
+import js.InstructionSamples
 import js.Parser
 import Arguments
 import Arrays
@@ -2004,14 +2005,16 @@ invariant_products = |ops, integer_slots| {
 			Ok(Loop(back)) if back <= $at and back >= 1 => {
 				$ends = $ends.insert($at + 1 - back, $at)
 			}
-			Ok(instruction) =>
-				match Exits.forward_landing(Exits.of(instruction, $at)) {
+			# The kinds that may jump, as `jump_targets` names them: only these ask
+			# Exits (`jump_targets`' doc says why).
+			Ok(Jump(_)) | Ok(Loop(_)) | Ok(JumpIfFalse(_)) | Ok(SkipIfFalsy(_)) | Ok(SkipIfTruthy(_)) | Ok(SkipIfDefined(_)) | Ok(SkipIfNotUndefined(_)) | Ok(JumpIfSame(_)) | Ok(ShortIfNullish(_)) | Ok(IterNext(_)) =>
+				match Exits.forward_landing(Exits.of(item_at(ops, $at), $at)) {
 					Ok(landing) => {
 						$landings = $landings.insert(landing)
 					}
 					Err(NoJump) => {}
 				}
-			Err(_) => {}
+			_ => {}
 		}
 		$at = $at + 1
 	}
@@ -3559,17 +3562,16 @@ successors = |context, { at, state }| {
 	}
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
-	exit = Exits.of(instruction, at)
 	match instruction {
 		Jump(_) | Loop(_) =>
-			match exit {
+			match Exits.of(instruction, at) {
 				Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
 				Loops(BeforeStart) => Err("a jump before the code's start")
 				Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
 					crash "Lower.successors: a Jump or a Loop goes"
 			}
 		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
-			match exit {
+			match Exits.of(instruction, at) {
 				Branches(target) | Steps(target) =>
 					branch_successors(context, { low, instruction, at, target, state })
 				Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
@@ -4582,12 +4584,29 @@ branch_free_lowered = |context, { low, test }| {
 	}
 }
 
-## Every place a jump of the code lands.
+## Every place a jump of the code lands. Only the kinds that may jump ask
+## Exits: a call of `Exits.of` for each instruction costs the dev build
+## more than the scan it serves, here and in `invariant_products`, which
+## asks for the same kinds.
 jump_targets : List(Bytecode.Op) -> List(U64)
 jump_targets = |ops|
 	ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
-		|(instruction, at)| Exits.jump_landing(Exits.of(instruction, at)),
+		|(instruction, at)|
+			match instruction {
+				Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | SkipIfDefined(_) | SkipIfNotUndefined(_) | JumpIfSame(_) | ShortIfNullish(_) | IterNext(_) => Exits.jump_landing(Exits.of(instruction, at))
+				_ => Err(NoJump)
+			},
 	)
+
+## `jump_targets`' fast way past the kinds that land nowhere loses nothing:
+## it gives what Exits gives over every kind of instruction, where each kind
+## sits at a place of its own, and so does `invariant_products`' scan, which
+## asks Exits for the same kinds.
+expect {
+	ops = InstructionSamples.sample_instructions
+	slow = ops.map_with_index(|instruction, at| Exits.of(instruction, at))
+	jump_targets(ops) == slow.keep_oks(Exits.jump_landing)
+}
 
 ## The state the pass found at a place the structure reaches.
 state_at : States, U64 -> State

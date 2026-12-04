@@ -46,6 +46,20 @@ Exits :: [].{
 	## How control leaves the instruction at `at`.
 	of : Bytecode.Op, U64 -> Exits.Exit
 	of = |instruction, at| match instruction {
+		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => Falls
+		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => Falls
+		LoadLocal(_) | StoreLocal(_) | SetLocal(_) | LoadBoxed(_) | PeekBoxed(_) => Falls
+		StoreBoxed(_) | SetBoxed(_) | NewBox(_) | CopyBox(_) | LoadBuiltin(_) => Falls
+		AppendLocal(_) | UpdateLocal(_) | UpdateBoxed(_) => Falls
+		UpdateProperty(_) | UpdateIndex(_) => Falls
+		Unary(_, _) | Binary(_, _) | TemplatePart(_) => Falls
+		MakeArray(_) | NewArray | AppendItem | AppendSpread(_) | NewObject | NewInstance(_) => Falls
+		InstanceOf(_) | SetField(_) | SpreadFields(_) => Falls
+		GetProperty(_, _) | GetIndex(_) | SetProperty(_, _) | SetIndex(_) => Falls
+		MakeClosure(_) | Call(_) | CallSpread(_) | MethodLookup(_, _) | CallMethod(_) => Falls
+		CallMethodSpread(_) | CallIndexed(_) | Construct(_) | IterStart(_) => Falls
+		DestructureItems(_) | ItemOf(_) | ItemsFrom(_) | CheckDestructurable(_) => Falls
+		PropertiesLeft(_) | LeaveTry => Falls
 		Jump(skip) => Jumps(at + 1 + skip)
 		Loop(back) =>
 			if back <= at + 1 {
@@ -62,20 +76,6 @@ Exits :: [].{
 		Throw(_) | Rethrow => Throws
 		MissingName(_) | ThrowUnready(_) | ThrowConstant(_) => Faults
 		UpdateFixed(_) | Refuse(_) => Faults
-		PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => Falls
-		Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => Falls
-		LoadLocal(_) | StoreLocal(_) | SetLocal(_) | LoadBoxed(_) | PeekBoxed(_) => Falls
-		StoreBoxed(_) | SetBoxed(_) | NewBox(_) | CopyBox(_) | LoadBuiltin(_) => Falls
-		AppendLocal(_) | UpdateLocal(_) | UpdateBoxed(_) => Falls
-		UpdateProperty(_) | UpdateIndex(_) => Falls
-		Unary(_, _) | Binary(_, _) | TemplatePart(_) => Falls
-		MakeArray(_) | NewArray | AppendItem | AppendSpread(_) | NewObject | NewInstance(_) => Falls
-		InstanceOf(_) | SetField(_) | SpreadFields(_) => Falls
-		GetProperty(_, _) | GetIndex(_) | SetProperty(_, _) | SetIndex(_) => Falls
-		MakeClosure(_) | Call(_) | CallSpread(_) | MethodLookup(_, _) | CallMethod(_) => Falls
-		CallMethodSpread(_) | CallIndexed(_) | Construct(_) | IterStart(_) => Falls
-		DestructureItems(_) | ItemOf(_) | ItemsFrom(_) | CheckDestructurable(_) => Falls
-		PropertiesLeft(_) | LeaveTry => Falls
 	}
 
 	## Every place an exit names, a handler's included: what a rewrite that
