@@ -305,6 +305,50 @@ KavaProgram :: [].{
 		stepped and unstepped and floored and unfloored
 	}
 
+	## A local that reads itself in its initializer, `const a = a + 1`, is
+	## no proved floor: the proof meets its own variable again and ends,
+	## "not proved", rather than going round. The cost check reads it before
+	## the type rules, whose forward-read rule would refuse it, so the
+	## refusal is the floor's.
+	expect {
+		text = Str.join_with(
+			[
+				"function scan(n: i64): i64 cost linear(n) {",
+				"  let count: i64 = 0;",
+				"  const a = a + 1;",
+				"  for (let j = a; j < n; j++) count++;",
+				"  return count;",
+				"}",
+				"size scan(n) {",
+				"  return [n];",
+				"}",
+			],
+			"\n",
+		)
+		floor = Str.join_with(
+			[
+				"cost: the loop at line 4 counts from `a`, which kava can't prove is at least 0, ",
+				"so it can run more times than its bound: ",
+				"count from what kava proves is at least 0: a number at least 0, ",
+				"an array's or a string's length, a parameter its `requires` bounds below, ",
+				"the counter of a loop counting up from one of these, a `+` of these, ",
+				"a `%` whose left side is one, ",
+				"or a local given one of these once and never written again",
+			],
+			"",
+		)
+		judged = KavaProgram.read({
+			file: "floor.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		})
+		match judged {
+			Err(fault) => fault.why == floor and fault.line == 4 and fault.column == 3
+			Ok(_) => False
+		}
+	}
+
 	## Every function has a signature, an untyped one's types `Unknown`.
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)
