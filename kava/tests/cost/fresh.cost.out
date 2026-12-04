@@ -11,5 +11,17 @@ PASS counted (fresh.kava, line 38): linear(xs.length) holds
 PASS joined (fresh.kava, line 52): linear(xs.length) holds
   n = 1024, 2048, 4096, 8192
   counts 6144, 12288, 24576, 49152: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
-kava cost: 4 of 4 claims hold
+PASS reset (fresh.kava, line 67): quadratic(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 10240, 20480, 40960, 81920: ratio 2.00, 2.00, 2.00 a doubling; quadratic allows at most 4.17
+PASS overwritten (fresh.kava, line 83): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 5122, 10242, 20482, 40962: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS spread (fresh.kava, line 99): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 2049, 4097, 8193, 16385: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS looked_up (fresh.kava, line 112): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 4096, 8192, 16384, 32768: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 8 of 8 claims hold
 [exit 0]

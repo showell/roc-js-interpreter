@@ -2438,11 +2438,11 @@ KavaCostCheck :: [].{
 					fix = "walk a parameter or a local by name"
 					return Ok("${said} walks ${walked}${why}, so ${traced}: ${fix}")
 				}
-				Err(Overgrown(why)) => {
+				Err(Overgrown(fault)) => {
 					return Ok(
 						KavaCostCheck.overgrown_text({
 							walks: "${said} walks ${walked}",
-							why,
+							fault,
 							sized,
 						}),
 					)
@@ -2704,7 +2704,7 @@ KavaCostCheck :: [].{
 				}
 				Err(Untracked(why)) => return Err(Unbounded("`${text}`, and ${why}"))
 				Err(Itemed(why)) => return Err(Unbounded("`${text}`, and ${why}"))
-				Err(Overgrown(why)) => return Err(Unbounded("`${text}`, and ${why}"))
+				Err(Overgrown(fault)) => return Err(Unbounded("`${text}`, and ${fault.why}"))
 			}
 		}
 		Ok($found)
@@ -4392,7 +4392,11 @@ KavaCostCheck :: [].{
 		}
 		if after == Punct("[") {
 			closed = KavaState.past_closing(reader, end + 1)
-			return if KavaCostCheck.is_writing(kind(closed)) {
+			is_overwrite = closed == end + 4 and KavaCostCheck.is_counter_index(
+				judging,
+				{ array: end, index: end + 2 },
+			)
+			return if KavaCostCheck.is_writing(kind(closed)) and !is_overwrite {
 				Reached(Err("which its body writes through"))
 			} else if is_holder {
 				KavaCostCheck.element_reach(judging, closed.minus_saturated(1))
@@ -4925,7 +4929,7 @@ KavaCostCheck :: [].{
 			held : KavaCostCheck.SizeSource,
 			lengthed : Bool,
 		},
-		[Bounded, Unresolved(Str), Overgrown(Str)],
+		[Bounded, Unresolved(Str), Overgrown(KavaCostCheck.GrowthFault)],
 	)
 	loose_size = |judging, found| {
 		reader = judging.reader
@@ -5065,7 +5069,7 @@ KavaCostCheck :: [].{
 							head = "${passes} for `${parameter}`${why}"
 							return Ok("${head}, so ${traced}: pass a parameter or a local by name")
 						}
-						Err(Overgrown(why)) => {
+						Err(Overgrown(fault)) => {
 							call = KavaState.one_line(
 								reader,
 								{ first: found.point.index, past: closed },
@@ -5075,7 +5079,7 @@ KavaCostCheck :: [].{
 							passes = "`${call}` at line ${line} passes `${passed}`"
 							walks = "${passes} for `${parameter}`"
 							return Ok(
-								KavaCostCheck.overgrown_text({ walks, why, sized: found.sized }),
+								KavaCostCheck.overgrown_text({ walks, fault, sized: found.sized }),
 							)
 						}
 						Err(Bounded) => {}
@@ -5132,9 +5136,9 @@ KavaCostCheck :: [].{
 					traced = "kava can't trace it to a size the claim `${found.sized}` names"
 					return Ok("${head}${why}, so ${traced}: pass a parameter or a local by name")
 				}
-				Err(Overgrown(why)) => {
+				Err(Overgrown(fault)) => {
 					return Ok(
-						KavaCostCheck.overgrown_text({ walks: head, why, sized: found.sized }),
+						KavaCostCheck.overgrown_text({ walks: head, fault, sized: found.sized }),
 					)
 				}
 				Ok(loose) => {
@@ -5375,7 +5379,7 @@ KavaCostCheck :: [].{
 		[
 			Untracked(Str),
 			Itemed(Str),
-			Overgrown(Str),
+			Overgrown(KavaCostCheck.GrowthFault),
 		],
 	)
 	reached_arrays = |bindings, { place, name, owner, element }| {
@@ -5406,8 +5410,8 @@ KavaCostCheck :: [].{
 		var $item_whys = Set.empty()
 		# Why a fresh local written from itself in a loop grows past n, or "".
 		var $self_grown = ""
-		# Why a measured fresh local may grow past n (fresh_growth), or "".
-		var $grown_fault = ""
+		# Why a measured fresh local may grow past n (fresh_growth), if so.
+		var $grown_fault = Err(Bounded)
 		while !$waiting.is_empty() {
 			next = $waiting.last() ?? crash "KavaCostCheck.reached_arrays: one waiting"
 			$waiting = $waiting.drop_last(1)
@@ -5442,16 +5446,11 @@ KavaCostCheck :: [].{
 						# grow it runs at most once a trip of one loop.
 						# Said only when nothing else refuses the lineage, as
 						# `$self_grown` is.
-						if $grown_fault == "" {
-							match KavaCostCheck.fresh_growth(
+						if $grown_fault == Err(Bounded) {
+							$grown_fault = KavaCostCheck.fresh_growth(
 								bindings,
 								{ variable, facts, element: next.element },
-							) {
-								Ok(why) => {
-									$grown_fault = why
-								}
-								Err(Bounded) => {}
-							}
+							)
 						}
 						# A value written from itself again each trip of a loop
 						# grows past any size; one that reaches outside the
@@ -5667,8 +5666,8 @@ KavaCostCheck :: [].{
 		}
 		match $untraced.first() {
 			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
-			_ if $grown_fault != "" => Err(Overgrown($grown_fault))
-			_ if $self_grown != "" => Err(Overgrown($self_grown))
+			_ if $grown_fault != Err(Bounded) => Err(Overgrown($grown_fault ?? { why: "", fix: "" }))
+			_ if $self_grown != "" => Err(Overgrown({ why: $self_grown, fix: KavaCostCheck.once_a_trip }))
 			_ => Ok($outside)
 		}
 	}
@@ -5693,7 +5692,7 @@ KavaCostCheck :: [].{
 		variable : KavaBindings.Variable,
 		facts : KavaBindings.VariableFacts,
 		element : Bool,
-	} -> Try(Str, [Bounded])
+	} -> Try(KavaCostCheck.GrowthFault, [Bounded])
 	fresh_growth = |bindings, { variable, facts, element }| {
 		# The measured local and every local that may be its value itself.
 		var $aliases = [{ variable, facts, via: "" }]
@@ -5730,8 +5729,12 @@ KavaCostCheck :: [].{
 				KavaCostCheck.length_growth(bindings, { variable: alias.variable, facts: alias.facts })
 			}
 			match fault {
-				Ok(why) if alias.via == "" => return Ok(why)
-				Ok(why) => return Ok("${alias.via}, and ${why}")
+				Ok(found) if alias.via == "" => return Ok(found)
+				Ok(found) => {
+					root = facts.name
+					fix = "never grow `${root}` through an alias; ${KavaCostCheck.allowed_growth(root)}"
+					return Ok({ why: "${alias.via}, and ${found.why}", fix })
+				}
 				Err(Bounded) => {}
 			}
 		}
@@ -5750,18 +5753,26 @@ KavaCostCheck :: [].{
 		_ => False
 	}
 
-	## The allowed growth of a measured fresh array: one plain argument to
-	## `push`, `b[b.length] = e` and an index write proved in bounds.
+	## Why a measured fresh array may pass n, and what to do (`fix`).
+	GrowthFault : { why : Str, fix : Str }
+
+	## What to do about a walked fresh array grown in nested loops or a
+	## callback, or written from itself: the older faults' words.
+	once_a_trip : Str
+	once_a_trip = "grow it at most once a trip of one loop (`push`, `++`), or walk what it is built from instead"
+
+	## The allow-list's fix: what a measured fresh array may do.
 	allowed_growth : Str -> Str
 	allowed_growth = |name| {
-		push = "`${name}.push(e)` with one plain argument"
+		push = "`${name}.push(e)` with one argument"
 		at_end = "`${name}[${name}.length] = e`"
-		"a walked fresh array grows only by ${push}, ${at_end}, or an index write below its length"
+		below = "an index write proved below `${name}.length`"
+		"grow `${name}` only by ${push}, ${at_end}, ${below}, or a reset to `[]`"
 	}
 
 	## Why stores into an item of a local measured by its items may make one
 	## pass n: any store into one (`h[0].push(y)`), else `Bounded`.
-	item_growth : KavaBindings.VariableFacts -> Try(Str, [Bounded])
+	item_growth : KavaBindings.VariableFacts -> Try(KavaCostCheck.GrowthFault, [Bounded])
 	item_growth = |facts| {
 		for store in facts.stores {
 			if KavaCostCheck.is_item_store(store) and !KavaCostCheck.keeping_methods.contains(store.method) {
@@ -5771,8 +5782,8 @@ KavaCostCheck :: [].{
 					"is grown by `${store.method}`"
 				}
 				at_line = "at line ${store.line.to_str()}"
-				walked = "and an item of a walked fresh array is grown by no store"
-				return Ok("an item of `${facts.name}` ${stored} ${at_line}, ${walked}")
+				fix = "grow no item of `${facts.name}` once its items are walked: build each row as a local of its own"
+				return Ok({ why: "an item of `${facts.name}` ${stored} ${at_line}", fix })
 			}
 		}
 		Err(Bounded)
@@ -5784,10 +5795,11 @@ KavaCostCheck :: [].{
 	{
 		variable : KavaBindings.Variable,
 		facts : KavaBindings.VariableFacts,
-	} -> Try(Str, [Bounded])
+	} -> Try(KavaCostCheck.GrowthFault, [Bounded])
 	length_growth = |bindings, { variable, facts }| {
 		name = facts.name
 		allowed = KavaCostCheck.allowed_growth(name)
+		older = KavaCostCheck.once_a_trip
 		var $grown = False
 		for store in facts.stores {
 			at_line = "at line ${store.line.to_str()}"
@@ -5802,10 +5814,11 @@ KavaCostCheck :: [].{
 					Counted("is grown by `push`")
 				}
 				Method if store.method == "push" => {
-					return Ok("`${name}` is grown by `push` with a spread or several arguments ${at_line}, and ${allowed}")
+					spread = "is grown by `push` with a spread or several arguments"
+					return Ok({ why: "`${name}` ${spread} ${at_line}", fix: allowed })
 				}
 				Method => {
-					return Ok("`${name}` is grown by `${store.method}` ${at_line}, and ${allowed}")
+					return Ok({ why: "`${name}` is grown by `${store.method}` ${at_line}", fix: allowed })
 				}
 				IndexAt(key) => {
 					if KavaCostCheck.is_at_length(bindings, { key, variable }) {
@@ -5813,14 +5826,11 @@ KavaCostCheck :: [].{
 					} else if KavaCostCheck.is_below_length(bindings, { key, variable }) {
 						Free
 					} else {
-						match store.repeated {
-							InNestedLoops => Counted("is written by index")
-							InFunction => Counted("is written by index")
-							_ => {
-								unproved = "at an index kava can't prove below its length"
-								return Ok("`${name}` is written by index ${at_line} ${unproved}, and ${allowed}")
-							}
-						}
+						unproved = "at an index kava can't prove below its length"
+						counter = "`for (let i = 0; i < ${name}.length; i++)`"
+						overwrite = "to overwrite `${name}`, index it by the counter of ${counter}"
+						fix = "${overwrite}; else ${allowed}"
+						return Ok({ why: "`${name}` is written by index ${at_line} ${unproved}", fix })
 					}
 				}
 			}
@@ -5833,10 +5843,11 @@ KavaCostCheck :: [].{
 					match store.repeated {
 						InFunction => {
 							inside = "inside a callback or a nested function ${at_line}"
-							return Ok("${grown} ${inside}, whose calls kava can't count")
+							return Ok({ why: "${grown} ${inside}, whose calls kava can't count", fix: older })
 						}
 						_ if trips >= 2 => {
-							return Ok("${grown} inside nested loops ${at_line}, whose trips multiply")
+							nested = "inside nested loops ${at_line}, whose trips multiply"
+							return Ok({ why: "${grown} ${nested}", fix: older })
 						}
 						_ => {}
 					}
@@ -5857,11 +5868,13 @@ KavaCostCheck :: [].{
 				StoredBy(method) if KavaCostCheck.keeping_methods.contains(method) => Err(Kept)
 				StoredBy(method) => Ok("is passed to `${method}` of another value ${at_line}")
 				Passed(function) => Ok("is passed to `${function}` ${at_line}")
+				Captured => Ok("is named inside a callback or a nested function ${at_line}")
 			}
 			match held {
 				Ok(how) => {
 					unseen = "where another name may grow it unseen"
-					return Ok("`${name}` ${how}, ${unseen}, and a walked fresh array is held by no other value")
+					fix = "hold `${name}` by its own name alone; ${allowed}"
+					return Ok({ why: "`${name}` ${how}, ${unseen}", fix })
 				}
 				Err(Kept) => {}
 			}
@@ -5875,8 +5888,8 @@ KavaCostCheck :: [].{
 				}
 				if given {
 					at_line = "at line ${write.line.to_str()}"
-					own = "a walked fresh array is grown only through a name given fresh values"
-					return Ok("`${name}` is grown and is given another value itself ${at_line}, and ${own}")
+					fix = "never grow `${name}` through a name it shares; ${allowed}"
+					return Ok({ why: "`${name}` is grown and is given another value itself ${at_line}", fix })
 				}
 			}
 		}
@@ -5915,6 +5928,34 @@ KavaCostCheck :: [].{
 			}
 		}
 		$kept
+	}
+
+	## Whether the tokens `x[i]` at `array` and `index` write below `x`'s
+	## length: `i` the counter of `for (let i = start; i < x.length; i++)`,
+	## as KavaCostCheck.is_below_length reads it, so the write never lengthens
+	## `x`.
+	is_counter_index : KavaCostCheck.Judging, { array : U64, index : U64 } -> Bool
+	is_counter_index = |judging, { array, index }| {
+		named = |at| {
+			token = KavaState.token_at(judging.reader, at)
+			match token.kind {
+				Name(word) => {
+					placed = { line: token.line, column: token.column }
+					Ok({ word, place: KavaBindings.place_at(judging.bindings, { at: placed, name: word }), at: placed })
+				}
+				_ => Err(Unnamed)
+			}
+		}
+		match (named(array), named(index)) {
+			(Ok(arrayed), Ok(counter)) => match arrayed.place {
+				Bound(variable) => KavaCostCheck.is_below_length(
+					judging.bindings,
+					{ key: Name(counter.word, Unresolved, counter.at), variable },
+				)
+				Free(_) => False
+			}
+			_ => False
+		}
 	}
 
 	## Whether an index is `b.length` of the array it writes.
@@ -6008,18 +6049,16 @@ KavaCostCheck :: [].{
 		_ => False
 	}
 
-	## The fault for a walk of a local `growth_past_n` refuses: what it walks,
-	## why its length may pass n, and what to do.
+	## The fault for a walk of a local whose size may pass n
+	## (KavaCostCheck.fresh_growth): what it walks, why, and what to do.
 	overgrown_text : {
 		walks : Str,
-		why : Str,
+		fault : KavaCostCheck.GrowthFault,
 		sized : Str,
 	} -> Str
-	overgrown_text = |{ walks, why, sized }| {
+	overgrown_text = |{ walks, fault, sized }| {
 		past = "so its size may pass n, past what the claim `${sized}` bounds"
-		grow = "grow it at most once a trip of one loop (`push`, `++`)"
-		fix = "${grow}, or walk what it is built from instead"
-		"${walks}, and ${why}, ${past}: ${fix}"
+		"${walks}, and ${fault.why}, ${past}: ${fault.fix}"
 	}
 
 	## The names a counter's loop sizes it by (KavaBindings.Count): its
