@@ -1,0 +1,9 @@
+// refused: type: `t += a` has no known type (`a` is a part of a typed value, taken apart), and `t` is i64: convert it to its type where it comes from: `toI64(...)` of a number, or annotate its source as `i64` (line 6, column 41)
+// The item stays unknown, a default that is no literal: a near miss of
+// loop-head-default.kava.
+function firsts(grid: i64[][]): i64 {
+  let t: i64 = 0;
+  for (const [a = grid.length] of grid) t += a;
+  return t;
+}
+console.log(firsts([[1]]));

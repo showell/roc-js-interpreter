@@ -1693,7 +1693,12 @@ KavaTyping :: [].{
 				}
 				(Declared(Items(item)), pattern) => KavaTyping.take_apart(
 					inside,
-					{ pattern, shape: item, at: loop.at },
+					{
+						pattern,
+						shape: item,
+						at: loop.at,
+						head: LoopHead,
+					},
 				)
 				(_, pattern) => {
 					why = match loop.iterable {
@@ -1800,16 +1805,20 @@ KavaTyping :: [].{
 	## changed in place, since its names are untyped; otherwise its names are
 	## unknown, holding numbers, strings, booleans and bigints alone, but for
 	## a top-level rest of an array (`[first, ...rest]`), a fresh copy of the
-	## items left over, so of the array's own type. A single
-	## item taken apart stays unknown: past the array's end it is
+	## items left over, so of the array's own type, and, in a loop's head
+	## (`head`), an item named with a default that is a literal of the item
+	## type (`[a = 0]`): past the array's end the item is `undefined` and the
+	## default applies, so the name always holds the item type. Any other
+	## item taken apart stays unknown, since past the array's end it is
 	## `undefined`.
 	take_apart : KavaTyping.Sweep,
 	{
 		pattern : Ast.Pattern,
 		shape : KavaTypes.Shape,
 		at : Ast.Where,
+		head : [LoopHead, Declaration],
 	} -> KavaTyping.Sweep
-	take_apart = |walk, { pattern, shape, at }| {
+	take_apart = |walk, { pattern, shape, at, head }| {
 		has_changeable_part = match shape {
 			Items(item) => KavaTyping.is_changeable(item)
 			Record(fields) => fields.any(|(_, field)| KavaTyping.is_changeable(field))
@@ -1822,29 +1831,83 @@ KavaTyping :: [].{
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
 			match (shape, pattern) {
-				(Items(_), ArrayPattern(items, RestOf(Leaf(ToName(name, slot, name_at))))) => {
-					parts = KavaTyping.pattern_unknown(
-						walk,
-						{ pattern: ArrayPattern(items, NoRest), why: TakenApart },
-					)
-					# The rest, a fresh copy of the items left over: a local of the
-					# array's type, held as any local given a typed array is.
-					match KavaTyping.variable_of(parts, slot) {
-						Ok(variable) => {
-							known = Declared(shape)
-							declared = KavaTyping.with_declared(parts, { at: name_at, variable })
-							kept = KavaTyping.kept_in_local(
-								declared,
-								{ variable, name, known, at: name_at },
+				(Items(item), ArrayPattern(items, rest)) => {
+					var $walk = walk
+					for each in items {
+						$walk = match each {
+							Item(
+								Leaf(ToName(name, slot, name_at)),
+								Defaulted(default),
+							) if head == LoopHead and KavaTyping.is_default_of(default, item) => {
+								KavaTyping.part_named(
+									$walk,
+									{
+										name,
+										slot,
+										at: name_at,
+										known: Declared(item),
+									},
+								)
+							}
+							Item(inner, _) => KavaTyping.pattern_unknown(
+								$walk,
+								{ pattern: inner, why: TakenApart },
 							)
-							KavaTyping.bound(kept, { variable, name, binding: Local(known) })
+							Hole => $walk
 						}
-						Err(Unplaced) => parts
+					}
+					match rest {
+						# A fresh copy of the items left over.
+						RestOf(Leaf(ToName(name, slot, name_at))) => KavaTyping.part_named(
+							$walk,
+							{
+								name,
+								slot,
+								at: name_at,
+								known: Declared(shape),
+							},
+						)
+						RestOf(inner) => KavaTyping.pattern_unknown(
+							$walk,
+							{ pattern: inner, why: TakenApart },
+						)
+						NoRest => $walk
 					}
 				}
 				_ => KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
 			}
 		}
+	}
+
+	## A name a pattern takes a typed part into: a local of the part's type,
+	## held as any local given a typed value is (`kept_in_local`).
+	part_named : KavaTyping.Sweep,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		known : KavaTyping.Known,
+	} -> KavaTyping.Sweep
+	part_named = |walk, { name, slot, at, known }| match KavaTyping.variable_of(walk, slot) {
+		Ok(variable) => {
+			declared = KavaTyping.with_declared(walk, { at, variable })
+			kept = KavaTyping.kept_in_local(declared, { variable, name, known, at })
+			KavaTyping.bound(kept, { variable, name, binding: Local(known) })
+		}
+		Err(Unplaced) => walk
+	}
+
+	## Whether a default is a literal of a scalar type: a number of a number
+	## type's (a whole one in an integer's range), a string or a boolean.
+	is_default_of : Ast.Expression, KavaTypes.Shape -> Bool
+	is_default_of = |code, shape| match code {
+		Number(_) if shape == Number => True
+		Number(value) => {
+			KavaTyping.is_whole_literal(value) and KavaTyping.is_literal_of(value, shape)
+		}
+		Text(_) => shape == Text
+		Boolean(_) => shape == Boolean
+		_ => False
 	}
 
 	## Each name a pattern binds, untyped and unknown.
@@ -2012,7 +2075,12 @@ KavaTyping :: [].{
 						match known {
 							Declared(shape) => KavaTyping.take_apart(
 								after,
-								{ pattern, shape, at: declarator.at },
+								{
+									pattern,
+									shape,
+									at: declarator.at,
+									head: Declaration,
+								},
 							)
 							_ => KavaTyping.pattern_unknown(after, { pattern, why: BoundByPattern })
 						}
@@ -2789,6 +2857,14 @@ KavaTyping :: [].{
 		}
 	}
 
+	## Whether a number literal is a safe integer, which an integer type
+	## may hold; one with a fraction or past 2^53 is a `number`.
+	is_whole_literal : F64 -> Bool
+	is_whole_literal = |value| {
+		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
+		value.div_trunc_by(1.0) == value and is_safe
+	}
+
 	## Whether a whole literal's value is one of a number type's: any for
 	## `number` and `i64` (a whole literal is a safe integer), `i32`'s range
 	## for `i32`, and none for any other type.
@@ -2982,9 +3058,7 @@ KavaTyping :: [].{
 		want : KavaTyping.Want,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
 	literal = |walk, { value, want }| {
-		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
-		is_whole = value.div_trunc_by(1.0) == value and is_safe
-		if !is_whole {
+		if !KavaTyping.is_whole_literal(value) {
 			(walk, Plain(Number))
 		} else {
 			match want {
