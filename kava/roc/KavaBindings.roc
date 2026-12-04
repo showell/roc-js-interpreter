@@ -2067,9 +2067,10 @@ KavaBindings :: [].{
 				right_side,
 				_,
 			) if is_part(right_side) => KavaBindings.size_sources(left_side)
-			# kava's integer divisions, names a program may not declare.
+			# kava's integer divisions, read where no program's binding of the
+			# name stands (Resolve leaves kava's own names undeclared).
 			Call(
-				Name(division, _, _),
+				Name(division, Undeclared, _),
 				[Single(dividend), Single(divisor)],
 				_,
 			) if (division == "divTrunc" or division == "divFloor") and is_part(divisor) => {
