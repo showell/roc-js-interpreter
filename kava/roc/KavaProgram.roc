@@ -10,6 +10,7 @@
 ## lowering: one parser, one tree.
 import js.Ast
 import js.Lexer
+import KavaBindings
 import KavaContracts
 import KavaCostCheck
 import KavaFacts
@@ -76,7 +77,12 @@ KavaProgram :: [].{
 		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
 			proved = KavaTyping.found_in(reader, judged.tree)?
-			KavaContracts.proved_in(reader, judged.tree)?
+			# Contracts find each call's callee by its binding, so a program
+			# with a contract has its bindings read once, here.
+			if !reader.contracted_functions.is_empty() {
+				bindings = KavaBindings.of(judged.tree)
+				KavaContracts.proved_in({ reader, tree: judged.tree, bindings })?
+			}
 			proved
 		} else {
 			KavaTyping.nothing_proved

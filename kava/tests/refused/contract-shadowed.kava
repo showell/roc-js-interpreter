@@ -1,0 +1,21 @@
+// refused: `digit16`'s `requires 0 <= d && d < 16` isn't proved at this call (it passes `small(...)` for `d`): here `d` is known only as -2147483648..2147483647: add an `if` before the call, a `requires` to `outer`, or an `ensures` to what the value comes from (line 18, column 17)
+// A nested `small` without a contract shadows the top-level `small` that
+// ensures its result is at most 10: the call reaches the nested one, so
+// the top-level `ensures` says nothing of it, and `digit16`'s `requires`
+// goes unproved (kava/tests/contracts-shadowed.kava is the near miss).
+function small(): i32 ensures 0 <= result && result <= 10 {
+  return 3;
+}
+
+function digit16(d: i32): i32 requires 0 <= d && d < 16 {
+  return d;
+}
+
+function outer(): i32 {
+  function small(): i32 {
+    return 100;
+  }
+  return digit16(small());
+}
+
+console.log(outer(), small());
