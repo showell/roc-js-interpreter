@@ -1,0 +1,9 @@
+// refused: type: `v.length` has no known type (it is a property, whose type isn't known), and `sized`'s result is i64: convert it to its type where it comes from: `toI64(...)` of a number, or annotate its source as `i64` (line 7, column 10)
+// Integer literals alone take their type from where they go, so an array
+// of them agrees on no type and its length isn't known: the near miss of
+// inferred-array.kava. Type it: `const v: i64[] = [1, 2, 3]`.
+function sized(): i64 {
+  const v = [1, 2, 3];
+  return v.length;
+}
+console.log(sized());
