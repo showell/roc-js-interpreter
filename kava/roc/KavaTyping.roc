@@ -1122,19 +1122,28 @@ KavaTyping :: [].{
 	## Where an expression starts, or `fallback` for one the tree doesn't
 	## place.
 	place_of : Ast.Expression, Ast.Where -> Ast.Where
-	place_of = |code, fallback| match code {
-		Name(_, _, at) => at
-		Binary(_, left, _, at) => KavaTyping.place_of(left, at)
-		Unary(_, _, at) => at
-		Assign(_, _, _, at) => at
-		Update(_, _, _, at) => at
-		Member(object, _, at) => KavaTyping.place_of(object, at)
-		Index(object, _, at) => KavaTyping.place_of(object, at)
-		Call(callee, _, at) => KavaTyping.place_of(callee, at)
-		Logical(_, left, _) => KavaTyping.place_of(left, fallback)
-		Conditional(test, _, _) => KavaTyping.place_of(test, fallback)
-		New(_, _, at) => at
-		_ => fallback
+	place_of = |code, fallback| KavaTyping.first_place(code) ?? fallback
+
+	## Where an expression starts, or `Unplaced` for one the tree doesn't
+	## place (a literal, or a logical or conditional one that starts with
+	## one).
+	first_place : Ast.Expression -> Try(Ast.Where, [Unplaced])
+	first_place = |code| {
+		within = |inner, at| Ok(KavaTyping.first_place(inner) ?? at)
+		match code {
+			Name(_, _, at) => Ok(at)
+			Binary(_, left, _, at) => within(left, at)
+			Unary(_, _, at) => Ok(at)
+			Assign(_, _, _, at) => Ok(at)
+			Update(_, _, _, at) => Ok(at)
+			Member(object, _, at) => within(object, at)
+			Index(object, _, at) => within(object, at)
+			Call(callee, _, at) => within(callee, at)
+			Logical(_, left, _) => KavaTyping.first_place(left)
+			Conditional(test, _, _) => KavaTyping.first_place(test)
+			New(_, _, at) => Ok(at)
+			_ => Err(Unplaced)
+		}
 	}
 
 	# ---- text ------------------------------------------------------------------
@@ -1338,7 +1347,12 @@ KavaTyping :: [].{
 		if walk.mode != Judging or walk.facts.expects.is_empty() or !walk.results.is_empty() {
 			return walk
 		}
-		at = KavaTyping.place_of(code, { line: 0, column: 0 })
+		# An expression the tree doesn't place is no expect's here: the unmet
+		# expect is reported at its own span's place (`found_in`).
+		at = match KavaTyping.first_place(code) {
+			Ok(place) => place
+			Err(Unplaced) => return walk
+		}
 		match walk.facts.expects.find_first(|span| KavaState.is_place_inside(span, at)) {
 			Ok(span) => {
 				met = { ..walk, expects_met: walk.expects_met.append(span.first) }

@@ -3043,11 +3043,14 @@ KavaReader :: [].{
 			why = "an `expect` whose expression starts with ${first} follows a `;`"
 			return Err(KavaState.fault_here(reader, "${why}: end the statement before it with `;`"))
 		}
+		# The keyword's place and token, taken before the reader is handed on.
+		keyword = reader.at
+		word = KavaState.token(reader)
 		read = KavaReader.expression(KavaState.advance(reader), AtStatementEnd)?
 		# Every expect ends with its own `;`, so none ends where JavaScript
 		# would insert one, and none runs on into the line after it.
 		missing = "an `expect` ends with `;`"
-		match KavaReader.joined_line(read, reader.at + 1) {
+		match KavaReader.joined_line(read, keyword + 1) {
 			Ok(at) => {
 				first = KavaState.spelling(read, at)
 				joins = "reads as part of the `expect` above it"
@@ -3062,7 +3065,6 @@ KavaReader :: [].{
 		}
 		ended = KavaState.advance(read)
 		# The expect's span, read once here (KavaState.ExpectSpan).
-		word = KavaState.token(reader)
 		semicolon = KavaState.token(read)
 		span = {
 			start: word.start,
@@ -3071,7 +3073,7 @@ KavaReader :: [].{
 			# A `;` is one column wide.
 			past: { line: semicolon.line, column: semicolon.column + 1 },
 		}
-		expected = { keyword: reader.at, past: ended.at, span }
+		expected = { keyword, past: ended.at, span }
 		Ok({ ..ended, expects: ended.expects.append(expected) })
 	}
 

@@ -82,9 +82,24 @@ KavaProgram :: [].{
 		# never proved, so the drafts harness writes them unjudged.
 		typing = if additions == EnforcedOnly {
 			KavaRules.enforced_only(reader)?
+			# Contracts find each call's callee by its binding. A program with
+			# none lets the bindings go here, before the type rules run, so
+			# their tables aren't held through them (kava/compile_scaling.shale's
+			# methods kernel: 8% of its heap at n = 160).
+			contracted = if reader.contracted_functions.is_empty() {
+				Uncontracted
+			} else {
+				Contracted(bindings)
+			}
 			proved = KavaTyping.found_in(reader, judged.tree)?
-			# Contracts find each call's callee by its binding.
-			KavaContracts.proved_in({ reader, tree: judged.tree, bindings })?
+			match contracted {
+				Contracted(kept) => KavaContracts.proved_in({
+					reader,
+					tree: judged.tree,
+					bindings: kept,
+				})?
+				Uncontracted => {}
+			}
 			proved
 		} else {
 			KavaTyping.nothing_proved
