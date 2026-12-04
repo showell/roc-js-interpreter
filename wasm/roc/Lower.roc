@@ -385,6 +385,13 @@ Context : {
 	# its head's place and the local its mark is saved in: empty but in the
 	# last lowering's body.
 	resets : Dict(U64, U64),
+	# The literals rule O1 frees at every `return` (`owned_sites`), each by
+	# its place, the `i64` local its value is kept in: empty but in the last
+	# lowering's body.
+	owned : Dict(U64, U64),
+	# The owned literals rule O2 frees when they run again, each by its
+	# place: empty but in the last lowering's body.
+	remade : Set(U64),
 }
 
 ## A loop-invariant `i64` product (`invariant_products`): the place of its
@@ -566,6 +573,8 @@ program_module = |facts, given| {
 		classes,
 		mark_at,
 		replaceable_sites: facts.replaceable_sites,
+		owned_sites: facts.owned_sites,
+		frees: exported.is_empty(),
 		whole_locals,
 		traps: $by_place,
 		top_scope,
@@ -729,7 +738,7 @@ program_module = |facts, given| {
 		first: routines,
 		area,
 		heap,
-		frees: exported.is_empty(),
+		frees: shared.frees,
 		calls: Printing.calls_of($functions),
 	})
 	for routine in runtime.routines {
@@ -883,6 +892,12 @@ Shared : {
 	# Each code's object literals js-x86's escape facts prove `Local`, by
 	# their places: the ones a lowering may scalar replace (`Scalar`).
 	replaceable_sites : List(List(U64)),
+	# Each code's object and array literals whose values die when the call
+	# that made them returns (Kinds.roc's `is_owned`), by their places, and
+	# whether the module frees at all (no exports): rule O1's facts
+	# (`owned_sites`).
+	owned_sites : List(List(U64)),
+	frees : Bool,
 	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
 	# (`whole_locals_of`).
 	whole_locals : List(List(U64)),
@@ -1486,6 +1501,8 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		hoisted: Dict.empty(),
 		hoists: Dict.empty(),
 		resets: Dict.empty(),
+		owned: Dict.empty(),
+		remade: Set.empty(),
 	}
 	Ok({ context, parameters })
 }
@@ -2650,22 +2667,34 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	# Each loop whose passes hand the heap back, a local for its mark
 	# (wasm/roc/PassReset.roc), after the others.
 	presized = context.presized.to_list().map(|(before, made)| { before, array: made.array })
-	heads = if shared.heap {
+	reset = if shared.heap {
 		match reset_code(code, { states, slots: context.slots, presized }) {
-			Ok(made) =>
-				PassReset.proven_heads(
-					made,
-					{ clean: shared.clean_codes, allocating: shared.allocating_codes },
-				)
-			Err(_) => []
+			Ok(made) => Ok(made)
+			Err(_) => Err(Unwalked)
 		}
 	} else {
-		[]
+		Err(Unwalked)
+	}
+	heads = match reset {
+		Ok(made) =>
+			PassReset.proven_heads(
+				made,
+				{ clean: shared.clean_codes, allocating: shared.allocating_codes },
+			)
+		Err(_) => []
 	}
 	var $resets = Dict.empty()
 	for head in heads {
 		$resets = $resets.insert(head, parameters + $locals.len())
 		$locals = $locals.append(I32)
+	}
+	# Each literal rules O1 and O2 free, an `i64` local for its value, after
+	# the others.
+	owned = owned_sites(context, { shared, heads, reset })
+	var $owned = Dict.empty()
+	for site in owned.sites {
+		$owned = $owned.insert(site, parameters + $locals.len())
+		$locals = $locals.append(I64)
 	}
 	branch_free = first_by_key(tests, { key: |test| test.first, value: |test| test })
 	lowering = {
@@ -2674,10 +2703,104 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		hoisted: $hoisted,
 		hoists: $hoists,
 		resets: $resets,
+		owned: $owned,
+		remade: owned.remade,
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
 }
+
+## **RULE O1, OWNERSHIP'S FREE AT A RETURN.** The literals of a code whose
+## values die when its call returns, each freed at every `return` of the
+## code (`instruction_made`'s `Return`, by Arrays.roc's
+## `owned_freed_instructions`). The rule is an allow-list; a site is freed
+## only when
+## each of these holds:
+## - the escape facts prove its values never outlive the call that made them
+##   (Kinds.roc's `is_owned`: an object or an array literal, `Local` or
+##   `PassedDown` to callees that keep nothing);
+## - the module frees at all (no exports: a page may hold a view);
+## - the code isn't the program's own (its end is the program's, and its
+##   slots may be top-level constants' globals);
+## - the site is in no loop of the code as it is lowered (Kinds.roc's
+##   program, inlined), so it runs at most once a call, and the local that
+##   keeps its value is 0 until it runs, as wasm starts every local; or it
+##   is in loops, and rule O2 proves it;
+## - it is allocated: a scalar replaced literal makes no block.
+## A free at a return inside a pass of a caller's proved loop is above that
+## loop's floor, so the jump back drops it from the lists with the pass's
+## heap; one below the floor is no free at all (Strings.roc's `free`).
+##
+## **RULE O2, OWNERSHIP'S FREE WHEN A SITE RUNS AGAIN.** A site of rule O1's
+## facts inside a loop keeps its latest value in its local, freed at each
+## `return` as O1's are, and frees the value it made before just ahead of
+## making the next (`remade`, the code before the allocation, the local's
+## 0 skipping the first), when both hold:
+## - no loop whose passes hand the heap back (PassReset.roc's proved heads,
+##   `heads`) holds the site: the reset owns those blocks, and the next pass
+##   makes its own over them;
+## - PassReset.roc's `remade_dead` proves the earlier value dead there: no
+##   slot live at the site, and no stack place, may hold a value the site
+##   made, by that module's walk of the whole code.
+## Anything else in a loop is left, as before.
+owned_sites : Context,
+{
+	shared : Shared,
+	heads : List(U64),
+	reset : Try(PassReset.Code, [Unwalked]),
+} -> { sites : List(U64), remade : Set(U64) }
+owned_sites = |context, { shared, heads, reset }| {
+	none = { sites: [], remade: Set.empty() }
+	if !shared.frees or !shared.heap or context.is_main {
+		return none
+	}
+	ops = context.code.ops
+	loops = ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
+		|(instruction, at)|
+			match instruction {
+				Loop(back) if back >= 1 and back <= at + 1 => Ok({ head: at + 1 - back, back: at })
+				_ => Err(NoLoop)
+			},
+	)
+	inside = |site, each| site >= each.head and site <= each.back
+	made_sites = (shared.owned_sites.get(context.index) ?? []).keep_if(
+		|site| {
+			made = match ops.get(site) {
+				Ok(NewObject) | Ok(MakeArray(_)) => True
+				_ => False
+			}
+			made and !context.scalar_sites.contains(site)
+		},
+	)
+	once = made_sites.keep_if(|site| !loops.any(|each| inside(site, each)))
+	# Every jump back to a proved head bounds its loop.
+	reset_loops = loops.keep_if(|each| heads.contains(each.head))
+	looped = made_sites.keep_if(
+		|site| loops.any(|each| inside(site, each)) and !reset_loops.any(|each| inside(site, each)),
+	)
+	remade = match reset {
+		Ok(code) => PassReset.remade_dead(code, looped)
+		Err(_) => Set.empty()
+	}
+	{ sites: once.concat(looped.keep_if(|site| remade.contains(site))), remade }
+}
+
+## Rule O2's free before the owned literal at `at` makes its next value:
+## the value it made before, when `owned_sites` proved it dead there, else
+## nothing.
+remade_freed : Context, { routines : U64, at : U64 } -> List(Wasm.Instruction)
+remade_freed = |context, { routines, at }|
+	match context.owned.get(at) {
+		Ok(local) if context.remade.contains(at) => {
+			inline = match context.code.ops.get(at) {
+				Ok(NewObject) => Objects.inline_room
+				_ => Arrays.inline_room
+			}
+			free = routines + Strings.free_routine
+			Arrays.owned_freed_instructions({ free, value: local, inline })
+		}
+		_ => []
+	}
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
 ## place's stack as views, its slots of strings, arrays and objects, its
@@ -6118,7 +6241,19 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			match returned {
 				Number | Text | Boolean | Array(_) | Object(_) | Undefined =>
 					if context.gathering or returned == context.signature.result {
-						Ok({ ..taken.low, out: taken.low.out.append(Return) })
+						# Rule O1's frees (`owned_sites`), each owned literal's value
+						# whose local isn't 0, leave the result where it is.
+						free = taken.low.routines + Strings.free_routine
+						freed = context.owned.to_list().join_map(
+							|(site, local)| {
+								inline = match context.code.ops.get(site) {
+									Ok(NewObject) => Objects.inline_room
+									_ => Arrays.inline_room
+								}
+								Arrays.owned_freed_instructions({ free, value: local, inline })
+							},
+						)
+						Ok({ ..taken.low, out: taken.low.out.concat(freed).append(Return) })
 					} else {
 						both = "${kind_said(returned)} and ${kind_said(context.signature.result)}"
 						Err("a function returning ${both}")
@@ -6140,7 +6275,15 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 					scalar_made(low, at)
 				} else {
 					allocated = Call(objects_routine(low, Objects.new_routine))
-					Ok(push(low, { kind: Object(""), instructions: [allocated] }))
+					# Rule O1 keeps the value for its free (`owned_sites`).
+					kept = match context.owned.get(at) {
+						Ok(local) => [LocalTee(local)]
+						Err(_) => []
+					}
+					code = remade_freed(context, { routines: low.routines, at })
+						.append(allocated)
+						.concat(kept)
+					Ok(push(low, { kind: Object(""), instructions: code }))
 				}
 		}
 	SetField(key) =>
@@ -6638,10 +6781,17 @@ array_made = |context, { low, count, at }| {
 			chosen
 		}
 	}
-	made = ready.out.concat([
-		I32Const(count.to_i32_wrap()),
-		routine(Arrays.new_routine),
-		LocalSet(ready.texts),
+	# Rule O1 keeps the value for its free (`owned_sites`).
+	kept = match context.owned.get(at) {
+		Ok(local) => [LocalTee(local)]
+		Err(_) => []
+	}
+	made = List.join([
+		ready.out,
+		remade_freed(context, { routines: ready.routines, at }),
+		[I32Const(count.to_i32_wrap()), routine(Arrays.new_routine)],
+		kept,
+		[LocalSet(ready.texts)],
 	])
 	var $item_codes = []
 	for depth in base..<size {

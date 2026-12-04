@@ -280,6 +280,171 @@ PassReset :: [].{
 		(live.get(2) ?? Set.empty()).contains(0)
 	}
 
+	## **RULE O2's PROOF** (wasm/roc/Lower.roc's `owned_sites`): of the sites
+	## given, those whose earlier value is dead each time the site runs again,
+	## so the lowering may free that value just before the site makes its
+	## next. The walk is this module's own over the whole code (`pass_walk`
+	## from the code's start, every slot `unknown`, its callees kept), so it
+	## refuses what the pass walk refuses: an instruction it doesn't name, and
+	## a write into an object or an array the code didn't make. A site is
+	## proved when, at its place, no slot live there (`live_slots`) and no
+	## stack place may hold a value the site made (its tag names the site).
+	## That is enough only for a site whose values the escape facts prove stay
+	## in the frame's slots and stack (Kinds.roc's `is_owned`): the walk
+	## follows every move between them (a load, a store, the stack's
+	## shuffles, a jump's kept values, a join's union), and every instruction
+	## it tags `unknown` makes a new value, which can't be such a site's (an
+	## item or a field read can't give a value never stored, and a callee that
+	## returned its argument would keep it, an escape).
+	remade_dead : PassReset.Code, List(U64) -> Set(U64)
+	remade_dead = |code, sites| {
+		if sites.is_empty() {
+			return Set.empty()
+		}
+		start = { slots: List.repeat(unknown_tag, code.frame_size), stack_tags: [] }
+		walked = pass_walk(
+			code,
+			{
+				first: 0,
+				last: code.ops.len(),
+				start,
+				clean: Set.empty(),
+				own: True,
+			},
+		)
+		frames = match walked {
+			Ok(found) => found.frames
+			Err(_) => return Set.empty()
+		}
+		live = PassReset.live_slots(code)
+		Set.from_list(
+			sites.keep_if(
+				|site|
+					match frames.get(site) {
+						Ok(frame) => {
+							live_here = (live.get(site) ?? code.pointer_slots).to_list()
+							slots_clear = live_here.all(
+								|slot|
+									match frame.slots.get(slot) {
+										Ok(tag) => !tag.sites.contains(site)
+										Err(_) => False
+									},
+							)
+							stack_clear = frame.stack_tags.all(|tag| !tag.sites.contains(site))
+							slots_clear and stack_clear
+						}
+						Err(_) => False
+					},
+			),
+		)
+	}
+
+	## Rule O2's proof: a literal whose slot is set again before any read is
+	## proved where it runs again; one whose earlier value a live slot still
+	## holds there (read after the literal, before the slot is set) is not.
+	expect {
+		code_of = |ops, places| {
+			ops,
+			places,
+			pointer_slots: Set.from_list([0]),
+			global_slots: Set.empty(),
+			presized: [],
+			frame_size: 1,
+		}
+		set_first = code_of(
+			[
+				MakeArray(0),
+				SetLocal(0),
+				LoadLocal(0),
+				Pop,
+				Loop(5),
+				Finish,
+			],
+			[
+				Reached([]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([]),
+			],
+		)
+		read_first = code_of(
+			[
+				MakeArray(0),
+				LoadLocal(0),
+				Pop,
+				SetLocal(0),
+				Loop(5),
+				Finish,
+			],
+			[
+				Reached([]),
+				Reached([Pointer]),
+				Reached([Pointer, Pointer]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([]),
+			],
+		)
+		PassReset.remade_dead(set_first, [0]) == Set.from_list([0])
+			and PassReset.remade_dead(read_first, [0]) == Set.empty()
+	}
+
+	## Rule O2 through a `for ... of` (`IterNext` reads its array's slot and
+	## writes the place in the slot after): a literal remade inside the walk
+	## of an array it made before (slot 1 takes `cur`, slot 0) is not proved,
+	## since `IterNext` still reads that array; with slot 1 taking a literal of
+	## its own, the remade one is proved.
+	expect {
+		code_of = |ops| {
+			ops,
+			places: [
+				Reached([]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([Value]),
+				Reached([]),
+				Reached([Pointer]),
+				Reached([]),
+				Reached([]),
+				Reached([]),
+			],
+			pointer_slots: Set.from_list([0, 1]),
+			global_slots: Set.empty(),
+			presized: [],
+			frame_size: 3,
+		}
+		body = [
+			SetLocal(1),
+			IterNext({ slot: 1, exit: 4 }),
+			Pop,
+			MakeArray(0),
+			SetLocal(0),
+			Loop(5),
+			Loop(8),
+			Finish,
+		]
+		walked = code_of(
+			[
+				MakeArray(0),
+				SetLocal(0),
+				LoadLocal(0),
+			].concat(body),
+		)
+		own = code_of(
+			[
+				MakeArray(0),
+				SetLocal(0),
+				MakeArray(0),
+			].concat(body),
+		)
+		PassReset.remade_dead(walked, [6]) == Set.empty()
+			and PassReset.remade_dead(own, [6]) == Set.from_list([6])
+	}
+
 	## Each place's slots that hold a string, an array or an object and are
 	## live there: read on some way from the place before any write. A place
 	## the walk can't follow has every such slot live.
@@ -820,8 +985,14 @@ step = |code, { at, frame, clean, own }| {
 			write_allowed(frame, { views, down: 2 })?
 			plain(3, tag_below(frame, 0)?, frame.slots)
 		}
-		# The receiver stays under what the lookup finds.
-		MethodLookup(_, _) => plain(0, unknown_tag, frame.slots)
+		# The receiver stays under what the lookup finds, which for an array or
+		# a string is the receiver itself again (Bytecode.roc): its sites, and
+		# `unknown` for a function a property holds.
+		MethodLookup(_, _) => plain(
+			0,
+			tag_union(tag_below(frame, 0)?, unknown_tag),
+			frame.slots,
+		)
 		IterStart(_) => plain(0, unknown_tag, frame.slots)
 		Call({ count, .. }) =>
 			match view_below(views, count) {
@@ -847,7 +1018,18 @@ step = |code, { at, frame, clean, own }| {
 				Inert => plain(site.count + 2, unknown_tag, frame.slots)
 				_ => Err(Refused)
 			}
-		IterNext({ slot, .. }) => jumped(slot_set(frame.slots, slot, unknown_tag)?)
+		# It reads the array in `slot` and writes the place in the slot after
+		# (Bytecode.roc, and `slot_effect`): the array's sites stay, so rule
+		# O2 sees what it walks; `unknown` is added, as before, so rules 1 and
+		# 3 judge the slot as they did.
+		IterNext({ slot, .. }) => {
+			walked = slot_set(
+				frame.slots,
+				slot,
+				tag_union(slot_tag(slot)?, unknown_tag),
+			)?
+			jumped(slot_set(walked, slot + 1, unknown_tag)?)
+		}
 		Jump(_) | Loop(_) | JumpIfFalse(_) => jumped(frame.slots)
 		SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) => jumped(frame.slots)
 		Return | Finish => Ok({ ways: [], calls: [] })

@@ -478,8 +478,10 @@ free_calls = |text, exports| {
 }
 
 ## A module's growths free their old blocks (push's three, reserve's and
-## objects' grow); a module with exports frees none, since its page sets the
-## heap's address back without the free lists (Arrays.roc's `Frees`).
+## objects' grow), and rule O1 frees `f`'s array at its return, its items'
+## block and its record (Arrays.roc's `owned_freed_instructions`: two calls); a module with
+## exports frees none, since its page sets the heap's address back without
+## the free lists (Arrays.roc's `Frees`).
 expect {
 	text = Str.join_with(
 		[
@@ -489,7 +491,102 @@ expect {
 		],
 		"\n",
 	)
-	free_calls(text, []) == 5 and free_calls(text, ["f"]) == 0
+	free_calls(text, []) == 7 and free_calls(text, ["f"]) == 0
+}
+
+## Rule O1's frees, each beside its near miss: the frees a module holds past
+## the five growths', two a freed literal at each `return`.
+owned_frees : List(Str) -> U64
+owned_frees = |lines| free_calls(Str.join_with(lines, "\n"), []) - 5
+
+## A literal returned escapes; one read and dropped is freed.
+expect {
+	escaped = owned_frees([
+		"function f(n: number): number[] { const a: number[] = [n]; return a; }",
+		"console.log(f(1)[0], f(2)[0]);",
+	])
+	freed = owned_frees([
+		"function f(n: number): number { const a: number[] = [n]; return a[0]; }",
+		"console.log(f(1), f(2));",
+	])
+	escaped == 0 and freed == 2
+}
+
+## Returned on one branch only, a literal escapes; the other is freed at
+## both returns.
+expect {
+	freed = owned_frees([
+		"function f(n: number, c: boolean): number[] {",
+		"  const a: number[] = [n]; const s: number[] = [n, n];",
+		"  if (c) return a;",
+		"  return [s[1]]; }",
+		"console.log(f(1, true)[0], f(2, false)[0]);",
+	])
+	freed == 4
+}
+
+## Stored into a parameter's field, or pushed into an older array, a literal
+## escapes; an object passed to a reader is freed.
+expect {
+	stored = owned_frees([
+		"type Box = { items: number[] };",
+		"function f(b: Box, n: number): number {",
+		"  const a: number[] = [n]; b.items = a; return n; }",
+		"const b: Box = { items: [] }; console.log(f(b, 1), f(b, 2), b.items[0]);",
+	])
+	pushed = owned_frees([
+		"function f(s: number[][], n: number): number {",
+		"  const a: number[] = [n]; s.push(a); return n; }",
+		"const s: number[][] = []; console.log(f(s, 1), f(s, 2), toNumber(s.length));",
+	])
+	read = owned_frees([
+		"type P = { x: number, y: number };",
+		"function g(p: P): number { return p.x + p.y; }",
+		"function f(n: number): number { const p: P = { x: n, y: 1 }; return g(p) + g(p); }",
+		"console.log(f(1), f(2), g({ x: 3, y: 4 }));",
+	])
+	stored == 0 and pushed == 0 and read == 2
+}
+
+## A callee that keeps its argument makes it escape; one in a loop is left,
+## as is one in the program's own code.
+expect {
+	kept = owned_frees([
+		"const all: number[][] = [];",
+		"function k(a: number[]): number { all.push(a); return toNumber(a.length); }",
+		"function f(n: number): number { const a: number[] = [n]; return k(a) + k([n]); }",
+		"console.log(f(1), f(2), toNumber(all.length));",
+	])
+	looped = owned_frees([
+		"function f(n: number): number { let t: number = 0;",
+		"  for (let i: number = 0; i < n; i++) { const a: number[] = [i]; t = t + a[0]; }",
+		"  return t; }",
+		"const top: number[] = [1, 2]; console.log(f(3), f(4), top[1]);",
+	])
+	kept == 0 and looped == 0
+}
+
+## Rule O2: a literal in a loop PassReset.roc refuses (each pass pushes into
+## the older `sums`) frees its earlier value before its next, and its last
+## at the return (four calls), beside `sums`' own two at the return. In
+## `prev = cur`, the loop's literal and `cur`'s first meet where `prev` is
+## read, so both escape (a merge) and are left; `prev`'s own first literal,
+## never read, is freed at the return by rule O1 (two calls).
+expect {
+	freed = owned_frees([
+		"function f(n: number): number { const sums: number[] = [];",
+		"  for (let i: number = 0; i < n; i++) { const a: number[] = [i, 1]; sums.push(a[0]); }",
+		"  return toNumber(sums.length); }",
+		"console.log(f(3), f(4));",
+	])
+	chained = owned_frees([
+		"function f(n: number): number { const sums: number[] = []; let prev: number[] = [0];",
+		"  let cur: number[] = [0];",
+		"  for (let i: number = 0; i < n; i++) { prev = cur; cur = [i]; sums.push(prev[0]); }",
+		"  return toNumber(sums.length) + cur[0]; }",
+		"console.log(f(3), f(4));",
+	])
+	freed == 6 and chained == 4
 }
 
 ## A span loop lowered twice, its tested copy and the loop as it was

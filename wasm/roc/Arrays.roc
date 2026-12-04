@@ -173,6 +173,67 @@ Arrays :: [].{
 				])
 		}
 
+	## Where an array's first items sit past its record: the room inside the
+	## record's own block.
+	inline_room : I32
+	inline_room = 24
+
+	## The code that frees an array or an object a literal made, whose boxed
+	## value is in the `i64` local `value` (0 when the literal hasn't run):
+	## first its items' or entries' block, when it is one of its own (not the
+	## room `inline` bytes past the record), then the record's block. Each
+	## block's size is the bytes its header says were asked (the low word,
+	## which every maker writes: `new`, `push`, `reserve` and Objects.roc's
+	## `new` and `grow`; a kind's store changes the top bytes alone) and the
+	## header's 8, so a block that came off a larger class's list is filed one
+	## class down, never above its size. Lower.roc's rule O1 places it.
+	owned_freed_instructions : {
+		free : U64,
+		value : U64,
+		inline : I32,
+	} -> List(Wasm.Instruction)
+	owned_freed_instructions = |{ free, value, inline }| {
+		record = [LocalGet(value), I32WrapI64]
+		items = record.append(I32Load(Arrays.items_place))
+		# The block's header and its size, given the code leaving its payload.
+		freed = |payload|
+			List.join([
+				payload,
+				[I32Const(8), I32Sub],
+				payload,
+				[
+					I32Const(8),
+					I32Sub,
+					I32Load({ align: 2, offset: 0 }),
+					I32Const(8),
+					I32Add,
+					Call(free),
+				],
+			])
+		made = [
+			LocalGet(value),
+			I64Eqz,
+			I32Eqz,
+			If(Empty),
+		]
+		own_block = [
+			I32Const(inline),
+			I32Add,
+			I32Ne,
+			If(Empty),
+		]
+		List.join([
+			made,
+			items,
+			record,
+			own_block,
+			freed(items),
+			[End],
+			freed(record),
+			[End],
+		])
+	}
+
 	## How many routines `routines` gives; the objects' (wasm/roc/Objects.roc)
 	## follow them.
 	routines_count : U64
@@ -904,6 +965,41 @@ expect {
 	values = [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
 	byte_twins = [Arrays.byte_item_routine, Arrays.byte_store_routine, Arrays.byte_push_routine]
 	twins == values and bytes == byte_twins
+}
+
+## An owned literal's free (`owned_freed_instructions`): nothing unless its
+## local isn't 0; its items' block, by its header's size, only when it isn't
+## the room inside the record; then the record's block.
+expect {
+	code = Arrays.owned_freed_instructions({
+		free: 9,
+		value: 4,
+		inline: 24,
+	})
+	count = |wanted|
+		code.keep_if(
+			|each|
+				match each {
+					Call(9) => wanted == "free"
+					If(Empty) => wanted == "if"
+					I32Const(24) => wanted == "room"
+					_ => False
+				},
+		).len()
+	guarded = match code.take_first(4) {
+		[
+			LocalGet(4),
+			I64Eqz,
+			I32Eqz,
+			If(Empty),
+		] => True
+		_ => False
+	}
+	ends = match code.last() {
+		Ok(End) => True
+		_ => False
+	}
+	count("free") == 2 and count("if") == 2 and count("room") == 1 and guarded and ends
 }
 
 ## `routines_count` is the routines' count.

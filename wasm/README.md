@@ -368,9 +368,38 @@ and an object's `grow` its old entries' block, each when it is a block of
 its own (not the room inside the record's block, which a first growth
 leaves). The record's word is the one place that holds that address, and
 every reader loads it from the record and uses it at once (Arrays.roc and
-Objects.roc have the audit). **No other block is freed yet**: a string, an
-array or an object that dies stays where it is until ownership places its
-free. **A module with exports frees nothing**: its page sets `heap` back
+Objects.roc have the audit). **Ownership frees a literal at its code's
+returns** (Lower.roc's rule O1, `owned_sites`): an object or an array
+literal whose values the escape facts prove die with the call that made
+them (Kinds.roc's `is_owned`: `Local`, or `PassedDown` to callees whose
+summaries keep nothing, which its header audits), made in no loop of a
+code that isn't the program's own, and not scalar replaced, keeps its value
+in a local, and each `return` frees its items' or entries' block (when it
+has its own) and its record's, each by the size its header says was asked
+(Arrays.roc's `owned_freed_instructions`). The facts are found on the
+program wasm lowers, its calls already in line, so a site's loops are the
+lowered code's. **Ownership frees a literal in a loop when it runs again**
+(rule O2): a site of those facts inside loops, none of them a loop
+PassReset.roc proves, frees the value it made before just ahead of making
+the next, when PassReset.roc's `remade_dead` proves that value dead there
+(no slot live at the site, and no stack place, may hold a value the site
+made, by that module's walk of the whole code, which refuses a code
+writing into an object or an array it didn't make); its last value is
+freed at each return. **Not freed yet:** a literal in a loop PassReset.roc
+proves (its reset owns it) or that O2 doesn't prove, one in the program's own code, a class's instance,
+a closure, and every string (a `+`'s result is a site only with settled
+kinds, which Kinds.roc doesn't give the facts); each stays where it is.
+A number's text in `"a" + n` (rule O3) was freed once copied and
+measured: 400,000 `"k" + k` in a loop took 512 pages either way, since a
+text's block (16 bytes and its digits) is filed by `free` one class below
+what any `allocate` asks for (`free` rounds down, `allocate` up, and
+`number_text` takes `bump`'s alone), so no freed text is ever taken again.
+It was reverted; it waits on strings sized to their class.
+wasm/pages.shale holds the gain: 2,000 calls that each make and drop an
+array of 1,000 numbers took 256 pages before the rule and take 1 with it,
+and so do 2,000 passes of one function's loop that PassReset.roc refuses,
+each making and dropping such an array, under rule O2.
+**A module with exports frees nothing**: its page sets `heap` back
 between calls without the lists, and may hold a view of an array's items
 (JsToWasm.roc's `free_calls` expect holds it). A proved loop's head sets the
 lists' floor to its mark, and each jump back drops every listed block at or

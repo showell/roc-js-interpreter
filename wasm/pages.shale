@@ -4,41 +4,73 @@
 --
 --   shale wasm/pages.shale
 --
--- It builds js-to-wasm on the dev backend, compiles GROWN, which keeps
--- 2,000 arrays each grown by push to 1,000 numbers in a loop no rule proves
--- (each array is kept, so no pass hands its heap back), runs it under node
--- through wasm/host.mjs with WASM_PAGES=1, and holds what it printed and
--- the memory's pages once it returned (memory.size, deterministic) to
--- PAGES exactly. Each growth frees the block it leaves, a power of two
--- (wasm/roc/Arrays.roc), and the next array's growth of that size takes
--- it back, so the kept items and their records fit 16 MiB; with no free
--- the dropped blocks double it to 32 MiB (512 pages), and a free list a
--- growth misses (the class mismatch of 590294b) left 512 too. A change to
--- the allocator that moves the pages moves PAGES, with its reason.
+-- It builds js-to-wasm on the dev backend and compiles each of CASES, runs
+-- it under node through wasm/host.mjs with WASM_PAGES=1, and holds what it
+-- printed and the memory's pages once it returned (memory.size,
+-- deterministic) to the case's pages exactly. GROWN keeps 2,000 arrays
+-- each grown by push to 1,000 numbers in a loop no rule proves (each array
+-- is kept, so no pass hands its heap back). Each growth frees the block it
+-- leaves, a power of two (wasm/roc/Arrays.roc), and the next array's growth
+-- of that size takes it back, so the kept items and their records fit
+-- 16 MiB (GROWN_PAGES); with no free the dropped blocks double it to 32 MiB
+-- (512 pages), and a free list a growth misses (the class mismatch of
+-- 590294b) left 512 too. OWNED, below, holds ownership's free at a return.
+-- A change to the allocator that moves the pages moves a case's pages, with
+-- its reason.
 --
 -- The last line is `wasm/pages: ...`, or a stop naming what differed.
 
 const WHO = "wasm/pages.shale"
 const GROWN = "const all: number[][] = []; for (let k: number = 0; k < 2000; k++) { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); all.push(a); } let t: number = 0; for (const a of all) t = t + a[999]; console.log(t);"
 const PRINTED = "3997000\n"
-const PAGES = 256
+const GROWN_PAGES = 256
+-- OWNED makes and drops the same arrays, one a call of `work` from a loop
+-- no rule proves (each pass pushes into the older `sums`): rule O1
+-- (wasm/roc/Lower.roc's `owned_sites`) frees each call's array, its items'
+-- block and its record, at `work`'s return, so the next call's blocks are
+-- those, and the whole run fits the memory's first page. With no such free
+-- each call's last items block stays: 2,000 of them took 256 pages
+-- (16 MiB) before rule O1 (2026-12-04, measured with the rule turned off).
+const OWNED = "function work(k: number): number { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); return a[999]; } const sums: number[] = []; for (let k: number = 0; k < 2000; k++) sums.push(work(k)); let t: number = 0; for (const s of sums) t = t + s; console.log(t);"
+const OWNED_PAGES = 1
+-- AGAIN makes and drops the same arrays in one function's loop, which no
+-- rule proves (each pass pushes into the older `sums`): rule O2
+-- (wasm/roc/Lower.roc's `owned_sites`) frees each pass's array just before
+-- the next pass makes its own. With no such free each pass's last items
+-- block stays: 256 pages before rule O2 (2026-12-04, the rule turned off).
+const AGAIN = "function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); sums.push(a[999]); } let t: number = 0; for (const s of sums) t = t + s; return t; } console.log(run(2000));"
+const AGAIN_PAGES = 1
+const CASES = {
+  {name = "grown", text = GROWN, printed = PRINTED, pages = GROWN_PAGES},
+  {name = "owned", text = OWNED, printed = PRINTED, pages = OWNED_PAGES},
+  {name = "again", text = AGAIN, printed = PRINTED, pages = AGAIN_PAGES},
+}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the host the WebAssembly module runs under"
+
+-- What one program printed, the memory's pages after it its last line,
+-- given its name and its text; or a stop naming what failed.
+function pages_of(exe, dir, name, text)
+  local made = run({exe, text}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
+  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm ended " .. made.ended .. " on " .. name .. ": " .. trim(made.out)) end
+  local path = dir .. "/" .. name .. ".wasm"
+  if exists(path) then remove(path) end
+  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/" .. name .. ".wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
+  local r = run({"node", real("wasm/host.mjs"), real(path)}, {timeout_ms = 60000, whole = 100000, want = WANT_NODE, env = {WASM_PAGES = "1"}})
+  if get(r, "code", -1) ~= 0 then fail(WHO .. ": the module of " .. name .. " ended " .. get(r, "code", -1) .. ": " .. trim(r.out)) end
+  return r.out
+end
 
 function main()
   local exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local dir = "build:roc-js-interpreter/wasm/" .. basename(real(".")) .. "/pages"
   mkdir(dir)
-  local made = run({exe, GROWN}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
-  if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm ended " .. made.ended .. ": " .. trim(made.out)) end
-  local path = dir .. "/grown.wasm"
-  if exists(path) then remove(path) end
-  must(run({"xxd", "-r", "-p", "-", real(dir) .. "/grown.wasm"}, {stdin = trim(made.out), timeout_ms = 60000, whole = 4000}))
-  local r = run({"node", real("wasm/host.mjs"), real(path)}, {timeout_ms = 60000, whole = 100000, want = WANT_NODE, env = {WASM_PAGES = "1"}})
-  if get(r, "code", -1) ~= 0 then fail(WHO .. ": the module ended " .. get(r, "code", -1) .. ": " .. trim(r.out)) end
-  local expected = PRINTED .. "pages: " .. PAGES .. "\n"
-  if r.out ~= expected then fail(WHO .. ": it printed " .. json_write(r.out) .. ", not " .. json_write(expected)) end
-  print("wasm/pages: 2,000 kept arrays grown by push to 1,000 numbers each ended in " .. PAGES .. " pages, as held, and printed node's total")
+  for c in CASES do
+    local expected = c.printed .. "pages: " .. c.pages .. "\n"
+    local out = pages_of(exe, dir, c.name, c.text)
+    if out ~= expected then fail(WHO .. ": " .. c.name .. " printed " .. json_write(out) .. ", not " .. json_write(expected)) end
+  end
+  print("wasm/pages: 2,000 kept arrays grown by push to 1,000 numbers each ended in " .. GROWN_PAGES .. " pages, 2,000 calls each dropping such an array in " .. OWNED_PAGES .. ", and 2,000 passes of one loop each dropping one in " .. AGAIN_PAGES .. ", as held, and each printed node's total")
 end
 
 main()

@@ -3,7 +3,9 @@
 ## shapes it (its walks counted, its calls put in line), which codes that
 ## program never runs, and the object literals whose objects never leave
 ## their code (the escape facts, x86/roc/Escapes.roc), by which an object
-## literal is scalar replaced. Every kind it lowers by, an integer's among
+## literal is scalar replaced, with the object and array literals whose
+## values die when their call returns (`is_owned`), which ownership's rule
+## O1 frees there (Lower.roc's `owned_sites`). Every kind it lowers by, an integer's among
 ## them, is kava's types' (wasm/roc/Lower.roc's `typed_signatures`,
 ## `whole_locals_of` and `is_whole_answer`), never x86's.
 ##
@@ -52,6 +54,7 @@ Kinds :: [].{
 		program : Bytecode.Program,
 		reached : List(Bool),
 		replaceable_sites : List(List(U64)),
+		owned_sites : List(List(U64)),
 	}
 
 	## The facts of a compiled program (the header), or why it has none: a
@@ -68,10 +71,13 @@ Kinds :: [].{
 			makers,
 			statics: KnownFunctions.statics_of(program, makers),
 		}
+		sites = Escapes.sites_of({ known, states: [] })
+		local_objects = sites.keep_if(|site| site.kind == Object and site.outcome == Local)
 		Ok({
 			program,
 			reached: reached_codes(known),
-			replaceable_sites: local_objects(known),
+			replaceable_sites: sites_by_code(known, local_objects),
+			owned_sites: sites_by_code(known, sites.keep_if(is_owned)),
 		})
 	}
 
@@ -177,16 +183,44 @@ reached_codes = |known| {
 	$reached
 }
 
-## The object literals of each code, by its index, whose objects the escape
-## facts (x86/roc/Escapes.roc) prove `Local`: no value a site makes leaves
-## the code that made it, by a return, a store into the heap, a cell, a call
-## or a throw. Read there, never derived: the rule has one home.
-local_objects : LoweringBasics.Known -> List(List(U64))
-local_objects = |known| {
-	local = Escapes.sites_of({ known, states: [] }).keep_if(
-		|site| site.kind == Object and site.outcome == Local,
-	)
+## The places of the sites given, by each code's index. The object
+## literals scalar replacement may take are those the escape facts
+## (x86/roc/Escapes.roc) prove `Local`: no value a site makes leaves the code
+## that made it, by a return, a store into the heap, a cell, a call or a
+## throw. Read there, never derived: the rule has one home.
+sites_by_code : LoweringBasics.Known, List(Escapes.Allocation) -> List(List(U64))
+sites_by_code = |known, sites|
 	known.program.codes.map_with_index(
-		|_, index| local.keep_if(|site| site.code == index).map(|site| site.at),
+		|_, index| sites.keep_if(|site| site.code == index).map(|site| site.at),
 	)
+
+## Whether a site's values die when the call that made them returns, so
+## Lower.roc's ownership frees (rule O1) may hand their blocks back there:
+## an object or an array literal whose escape outcome is `Local` or
+## `PassedDown`. `PassedDown(callees)` trusts each callee's summary
+## (Escapes.roc's `summary_of`): a callee keeps its argument on any escape of
+## its parameter's value but a merge, and the walk rules every way a value
+## leaves a frame an escape, audited 2026-12-04:
+## - stored into a global, another argument or anything reachable from one:
+##   a top-level variable a function writes is a cell (`StoreBoxed`,
+##   `Captured`), and every store into the heap (`SetProperty`, `SetIndex`,
+##   `SetField`, `AppendItem`, `MakeArray`'s items) is `StoredInto`;
+## - returned, or returned inside a value that holds it: `Return` is
+##   `Returned`, and the holder got it by a store, `StoredInto`;
+## - pushed into an older array: a `push` or an `unshift`'s argument is
+##   `StoredInto` whatever the receiver;
+## - passed on to a callee that keeps it: `argument_events` makes it
+##   `PassedToUnknown`, and the summaries are a fixed point over every code;
+##   an unknown callee, a method, a constructor or a spread is
+##   `PassedToUnknown` too.
+## A merge keeps nothing itself, and a merged value later returned or stored
+## escapes every origin it may be, the parameter among them.
+is_owned : Escapes.Allocation -> Bool
+is_owned = |site| {
+	made = site.kind == Object or site.kind == Array
+	dies = match site.outcome {
+		Local | PassedDown(_) => True
+		Escapes(_) => False
+	}
+	made and dies
 }

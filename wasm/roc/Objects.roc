@@ -72,6 +72,11 @@ Objects :: [].{
 	## A field of a shape, by its key.
 	Keyed : { key : Str, field : Objects.Field }
 
+	## Where an object's first entries sit past its record: the room inside
+	## the record's own block, after its five words.
+	inline_room : I32
+	inline_room = 40
+
 	## `new()`: an object of no keys, its record allocated with room for 4
 	## entries; it answers the boxed object.
 	new_routine : U64
