@@ -3,7 +3,8 @@
 -- and text constants, held to its growth. From the repository's root:
 --
 --   shale wasm/lowering_scaling.shale                 n = 25, 50, 100, 200
---   shale wasm/lowering_scaling.shale sizes=25,50 exe=build:cache/.../js-to-wasm
+--   shale wasm/lowering_scaling.shale exe=build:cache/.../js-to-wasm
+--   shale wasm/lowering_scaling.shale sizes=12,96 exe=...    those sizes' counts alone
 --
 -- The kernel is n small functions, each of two `i32` operations kava finds
 -- a trap at (an overflow's `+` and `*`, each with its own message, so its
@@ -46,6 +47,9 @@ const BOUND = 228
 -- n, 2n, 4n and 8n. At n = 200, js-to-wasm runs out of memory under
 -- valgrind.
 const SIZES = {12, 24, 48, 96}
+-- `sizes=`: the sizes to count instead, comma-separated, each count printed
+-- and none held to a ratio (two builds' counts compared by hand).
+const GIVEN = arg("sizes", "")
 
 -- The kernel at n functions.
 function kernel(n)
@@ -100,6 +104,11 @@ end
 
 function main()
   local exe = arg("exe", "")
+  local sizes = SIZES
+  if GIVEN ~= "" then
+    sizes = {}
+    for each in split(GIVEN, ",") do push(sizes, tonumber(each)) end
+  end
   if exe == "" then exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev") else exe = real(exe) end
   local held = heavy_lock(WHO)
   local me = heavy_self()
@@ -108,7 +117,7 @@ function main()
   local counts = {}
   local ratios = {}
   local worst = 0
-  for n in SIZES do
+  for n in sizes do
     local text = kernel(n)
     local analysed = counted(exe, text, "analysed", dir .. "/analysed-" .. n .. ".log")
     local lowered = counted(exe, text, "lowered", dir .. "/lowered-" .. n .. ".log")
@@ -125,6 +134,10 @@ function main()
     print("n = " .. n .. ": the lowering " .. commas(own) .. " instructions" .. ratio)
   end
   heavy_unlock(held)
+  if GIVEN ~= "" then
+    remove_tree(dir)
+    return nil
+  end
   if worst > BOUND then fail(WHO .. ": a doubling's ratio is " .. hundredths_text(worst) .. "x, past its bound " .. hundredths_text(BOUND) .. "x; the programs and logs are in " .. dir) end
   remove_tree(dir)
   print("wasm lowering scaling: n = " .. join(SIZES, ", ") .. ", the doublings " .. join(ratios, ", ") .. ", each within " .. hundredths_text(BOUND) .. "x")
