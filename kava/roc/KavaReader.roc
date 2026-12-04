@@ -34,6 +34,7 @@
 import js.Lexer
 import Edits
 import KavaChecks
+import KavaCostSize
 import KavaState
 import KavaTokens
 import KavaTypes
@@ -2018,7 +2019,14 @@ KavaReader :: [].{
 			}
 			Sized(class) => {
 				sized = KavaReader.claim_size(after_class, word)?
-				(sized.reader, Over({ class, size: sized.parsed }))
+				size = match KavaCostSize.parse(sized.parsed) {
+					Ok(parsed) => parsed
+					Err(NotASum) => {
+						why = "cost: ${KavaCostSize.unread_text(sized.parsed)}"
+						return Err(KavaState.fault_here(reader, why))
+					}
+				}
+				(sized.reader, Over({ class, size }))
 			}
 		}
 		is_drafted_claim = match over {

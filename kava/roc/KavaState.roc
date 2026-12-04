@@ -10,6 +10,7 @@
 ## touches are copied as they were.
 import js.Lexer
 import Edits
+import KavaCostSize
 import KavaTokens
 import KavaTypes
 
@@ -248,14 +249,14 @@ KavaState :: [].{
 	## linear(size)`; its `cost` keyword's token, and that token's line and
 	## column. `constant` has no size.
 	Claim : {
-		over : [Constant, Over({ class : KavaState.SizedClass, size : Str })],
+		over : [Constant, Over({ class : KavaState.SizedClass, size : KavaCostSize.ClaimSize })],
 		token : U64,
 		line : U64,
 		column : U64,
 	}
 
 	## The class of a claim over a size, whose code, the expression the claim
-	## is over, is read at the function's entry. `Cubic`'s enforcement isn't
+	## is over, is read at the function's entry (KavaCostSize). `Cubic`'s enforcement isn't
 	## built: the reader marks it drafted and KavaRules.enforced_only refuses it.
 	SizedClass : [Logarithmic, Linear, Linearithmic, Quadratic, Cubic]
 

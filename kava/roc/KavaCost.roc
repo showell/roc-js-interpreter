@@ -541,7 +541,7 @@ KavaCost :: [].{
 			frame = "$kava_frame_${number}"
 			given = match costed.claim.over {
 				Constant => "null"
-				Over({ size, .. }) => "(${size})"
+				Over({ size, .. }) => "(${size.text})"
 			}
 			entered = "const ${frame} = $kava_enter(${number}, ${given});"
 			left = "} finally { $kava_leave(${number}, ${frame}); } "
@@ -624,7 +624,7 @@ KavaCost :: [].{
 		# them: `constant` over "".
 		(class_word, over) = match costed.claim.over {
 			Constant => ("constant", "")
-			Over({ class, size: claimed }) => (KavaCost.sized_word(class), claimed)
+			Over({ class, size: claimed }) => (KavaCost.sized_word(class), claimed.text)
 		}
 		fields = [
 			"id: ${id.to_str()}",
