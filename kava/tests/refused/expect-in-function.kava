@@ -1,0 +1,6 @@
+// refused: `expect` stands at the program's top level alone: move it out of its function or block (line 3, column 3)
+function twice(n: i32): i32 {
+  expect n >= 0;
+  return n + n;
+}
+console.log(twice(2));

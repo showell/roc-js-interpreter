@@ -24,7 +24,8 @@ import KavaTyping
 KavaProgram :: [].{
 
 	## A program read: the reader's state, the tree of its text with the
-	## additions blanked out, and what the ownership rules found on it.
+	## additions blanked out (each `expect` too: the compilers' tree), and
+	## what the ownership rules found on it.
 	Read : {
 		reader : KavaState.State,
 		tree : Ast.Program,
@@ -88,12 +89,34 @@ KavaProgram :: [].{
 		} else {
 			KavaTyping.nothing_proved
 		}
+		# The passes read each `expect` as ordinary code; the compilers' tree
+		# has none, as strip mode writes none, so no compiler meets one.
+		compiled = if reader.expects.is_empty() {
+			judged.tree
+		} else {
+			KavaOwnership.tree_of(reader, KavaState.expect_statements(reader))?
+		}
+		is_stated = |trap| reader.expects.any(
+			|expected| {
+				first = KavaState.token_at(reader, expected.keyword)
+				last = KavaState.token_at(reader, expected.past - 1)
+				KavaTyping.is_within(
+					trap.at,
+					{
+						first: { line: first.line, column: first.column },
+						last: { line: last.line, column: last.column },
+					},
+				)
+			},
+		)
 		Ok({
 			reader: reader,
-			tree: judged.tree,
+			tree: compiled,
 			found: judged.found,
 			typing: typing,
-			traps: typing.traps.map(|trap| KavaFacts.trap_messages(reader, trap)),
+			traps: typing.traps.drop_if(is_stated).map(
+				|trap| KavaFacts.trap_messages(reader, trap),
+			),
 		})
 	}
 

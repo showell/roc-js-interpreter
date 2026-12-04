@@ -48,7 +48,9 @@ KavaOutput :: [].{
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
 		strip_all = reader.strip_edits.concat(KavaTyping.strip_edits(reader, read.typing))
-		stripped_text = applied_or_fault(src, strip_all.concat(takes))?
+		# Each mode erases every `expect`, its expression's edits with it.
+		erased = |edits| KavaState.expects_erased(reader, edits)
+		stripped_text = applied_or_fault(src, erased(strip_all.concat(takes)))?
 		# Strip mode writes kava's `take` after the program, where it is
 		# hoisted, only when the program calls it.
 		stripped = if takes.is_empty() {
@@ -66,7 +68,8 @@ KavaOutput :: [].{
 		ordinary = written.concat(takes)
 		edges = edge_calls(reader)
 		trapped = KavaTyping.checked_edits(reader, read.typing)
-		checked_edits = [trapped, ordinary, edges.edits].join()
+		checked_kept = [trapped, ordinary, edges.edits].join()
+		checked_edits = erased(checked_kept)
 		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}${edges.wrappers}"
 		match request.mode {
 			Strip => Ok(stripped)
@@ -90,7 +93,7 @@ KavaOutput :: [].{
 					..reader,
 					sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
 				}
-				edits = List.concat(checked_edits, KavaCost.edits(counted_reader))
+				edits = erased(List.concat(checked_kept, KavaCost.edits(counted_reader)))
 				counted = applied_or_fault(src, edits)?
 				ended = if counted.ends_with("\n") {
 					counted
@@ -225,6 +228,43 @@ expect {
 		}
 		Err(_) => False
 	}
+}
+
+## Strip mode erases each `expect`, its line kept: a program with expects
+## comes out byte for byte as the same program with those lines empty, and
+## its checked build writes none of the expects' checks.
+expect {
+	with_expects = Str.join_with(
+		[
+			"function half(n: i32): i32 { return divTrunc(n, 2); }",
+			"expect half(8) + 1 === 5;",
+			"console.log(half(6));",
+			"  expect half(2) === 1; // a remark",
+			"",
+		],
+		"\n",
+	)
+	without = Str.join_with(
+		[
+			"function half(n: i32): i32 { return divTrunc(n, 2); }",
+			"",
+			"console.log(half(6));",
+			"  // a remark",
+			"",
+		],
+		"\n",
+	)
+	written = |text, mode| KavaOutput.output_of({
+		file: "e.kava",
+		text,
+		mode,
+		additions: EnforcedOnly,
+	})
+	stripped = written(with_expects, Strip)
+	checked = written(with_expects, Check)
+	same_strip = stripped.is_ok() and stripped == written(without, Strip)
+	same_check = checked.is_ok() and checked == written(without, Check)
+	same_strip and same_check
 }
 
 ## What the ownership rules found (KavaProgram.read's `found`), as the

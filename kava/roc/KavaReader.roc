@@ -67,8 +67,13 @@ KavaReader :: [].{
 			if KavaState.is_punct($reader, "}") {
 				return Err(KavaState.fault_here($reader, "a `}` that closes nothing"))
 			}
-			$reader = KavaReader.statement($reader)?
+			$reader = if KavaState.is_word($reader, "expect") {
+				KavaReader.expect_statement($reader)?
+			} else {
+				KavaReader.statement($reader)?
+			}
 		}
+		KavaReader.expect_kept_apart($reader)?
 		Ok($reader)
 	}
 
@@ -267,6 +272,7 @@ KavaReader :: [].{
 			Name("size") if on_line and KavaReader.is_size_start(reader) => {
 				KavaReader.size_generator(reader)
 			}
+			Name("expect") => Err(KavaReader.expect_misplaced(reader))
 			Name("type") if KavaTypingAliases.is_alias_start(reader.tokens, reader.at) => {
 				KavaReader.type_alias(reader)
 			}
@@ -2964,5 +2970,103 @@ KavaReader :: [].{
 			strip_edits: read.strip_edits.take_first(kept).append(whole),
 			sizes: read.sizes.append(name),
 		})
+	}
+	# ---- expects ---------------------------------------------------------------
+
+	## Why a program may not use `expect` as a name: it is kava's.
+	expect_named : Str
+	expect_named = Str.concat(
+		"`expect` is kava's: it states an example at the top level (`expect e;`), ",
+		"so a name can't be `expect`: rename it",
+	)
+
+	## Whether the token after `expect` starts the expression it states, as
+	## opposed to `expect` used as a name (`expect = 1`, `expect.x`).
+	is_expect_start : Lexer.TokenKind -> Bool
+	is_expect_start = |kind| match kind {
+		Name(word) => !["in", "of", "instanceof"].contains(word)
+		Number(_) => True
+		Text(_) => True
+		TemplateWhole(_) => True
+		TemplateHead(_) => True
+		Punct("!") => True
+		Punct("~") => True
+		Punct("(") => True
+		Punct("[") => True
+		Punct("-") => True
+		_ => False
+	}
+
+	## The refusal of an `expect` that isn't a statement of the top level:
+	## one inside a function, a loop or a block, `expect { ... }`, or
+	## `expect` used as a name.
+	expect_misplaced : KavaState.State -> Lexer.Fault
+	expect_misplaced = |reader| {
+		next = KavaState.next_token(reader).kind
+		if next == Punct("{") {
+			KavaState.fault_here(
+				reader,
+				Str.concat(
+					"`expect { ... }` blocks aren't supported: write `expect e;`, ",
+					"one boolean expression, at the program's top level",
+				),
+			)
+		} else if KavaReader.is_expect_start(next) {
+			KavaState.fault_here(
+				reader,
+				Str.concat(
+					"`expect` stands at the program's top level alone: ",
+					"move it out of its function or block",
+				),
+			)
+		} else {
+			KavaState.fault_here(reader, KavaReader.expect_named)
+		}
+	}
+
+	## `expect e;` at the top level: the passes read `e;` in its place, as
+	## ordinary code of the top level (KavaOwnership.found_in), and strip,
+	## checked and counted modes erase it whole. An expression that starts
+	## with `(`, `[` or `-` follows a `;`, so the statement before can't run
+	## on into it once `expect` is blanked out.
+	expect_statement : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	expect_statement = |reader| {
+		next = KavaState.next_token(reader).kind
+		if next == Punct("{") or !KavaReader.is_expect_start(next) {
+			return Err(KavaReader.expect_misplaced(reader))
+		}
+		follows_semicolon = reader.at == 0 or KavaState.previous_token(reader).kind == Punct(";")
+		is_joining = next == Punct("(") or next == Punct("[") or next == Punct("-")
+		if is_joining and !follows_semicolon {
+			first = KavaState.spelling(reader, reader.at + 1)
+			why = "an `expect` whose expression starts with ${first} follows a `;`"
+			return Err(KavaState.fault_here(reader, "${why}: end the statement before it with `;`"))
+		}
+		read = KavaReader.expression(KavaState.advance(reader), AtStatementEnd)?
+		ended = KavaReader.statement_end(read)?
+		Ok({ ..ended, expects: ended.expects.append({ keyword: reader.at, past: ended.at }) })
+	}
+
+	## Every `expect` read as a top-level `expect e;`: any other is a name,
+	## refused (one after `.`, a property's, is JavaScript's own).
+	expect_kept_apart : KavaState.State -> Try({}, Lexer.Fault)
+	expect_kept_apart = |reader| {
+		stated = Set.from_list(reader.expects.map(|expected| expected.keyword))
+		var $at = 0
+		count = reader.tokens.len()
+		while $at < count {
+			if KavaState.token_at(reader, $at).kind == Name("expect") and !stated.contains($at) {
+				before = if $at == 0 {
+					Punct(";")
+				} else {
+					KavaState.token_at(reader, $at - 1).kind
+				}
+				if before != Punct(".") and before != Punct("?.") {
+					return Err(KavaState.fault_here({ ..reader, at: $at }, KavaReader.expect_named))
+				}
+			}
+			$at = $at + 1
+		}
+		Ok({})
 	}
 }

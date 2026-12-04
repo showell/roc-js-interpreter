@@ -95,7 +95,13 @@ KavaTyping :: [].{
 		names : Dict(Ast.Where, KavaTypes.Shape),
 		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
 		classes : KavaClasses.Classes,
+		# Each top-level `expect`, by the places of its keyword and its last
+		# token: its expression is a boolean.
+		expects : List(KavaTyping.Stated),
 	}
+
+	## A top-level `expect`'s place, from its keyword to its last token.
+	Stated : { first : Ast.Where, last : Ast.Where }
 
 	## The untyped locals' types, by their variable.
 	Table : Dict(KavaTyping.Variable, KavaTyping.VariableType)
@@ -138,6 +144,8 @@ KavaTyping :: [].{
 		# being walked, in this function, whose declarations the walk hasn't
 		# met yet: a read of one runs before it, where JavaScript throws.
 		pending_declarations : Dict(KavaTyping.Variable, Ast.Where),
+		# The places of the `expect`s the judging walk met.
+		expects_met : List(Ast.Where),
 	}
 
 	Want : [Want(KavaTypes.Shape), Free]
@@ -339,6 +347,9 @@ KavaTyping :: [].{
 				),
 			),
 			classes,
+			expects: reader.expects.map(
+				|expected| { first: placed(expected.keyword), last: placed(expected.past - 1) },
+			),
 		}
 		optimistic = KavaTyping.settled_entries(
 			tree,
@@ -364,9 +375,20 @@ KavaTyping :: [].{
 				mode: Judging,
 			},
 		)
+		is_unmet = |stated| !judged.expects_met.contains(stated.first)
+		unmet = typed_facts.expects.find_first(is_unmet).map_ok(
+			|stated| {
+				why: "type: an `expect` states a comparison or a call, not a lone literal",
+				line: stated.first.line,
+				column: stated.first.column,
+			},
+		)
 		reported = match judged.faults.first() {
 			Ok(fault) => Ok(fault)
-			Err(ListWasEmpty) => judged.coercion_faults.first()
+			Err(ListWasEmpty) => match unmet {
+				Ok(fault) => Ok(fault)
+				Err(_) => judged.coercion_faults.first()
+			}
 		}
 		match reported {
 			Ok(fault) => Err(fault)
@@ -661,6 +683,7 @@ KavaTyping :: [].{
 			expressions: Dict.empty(),
 			signatures: Dict.empty(),
 			pending_declarations: Dict.empty(),
+			expects_met: [],
 		}
 		KavaTyping.block(walk, tree)
 	}
@@ -1309,6 +1332,46 @@ KavaTyping :: [].{
 		{ ..$walk, pending_declarations: outer_pending }
 	}
 
+	## A top-level expression statement that is an `expect`'s, held to be a
+	## boolean, and its `expect` met: the statement whose place lies in an
+	## `expect`'s, at the top level (not a function's statement inside it).
+	expect_held : KavaTyping.Sweep,
+	{
+		code : Ast.Expression,
+		known : KavaTyping.Known,
+	} -> KavaTyping.Sweep
+	expect_held = |walk, { code, known }| {
+		if walk.mode != Judging or walk.facts.expects.is_empty() or !walk.results.is_empty() {
+			return walk
+		}
+		at = KavaTyping.place_of(code, { line: 0, column: 0 })
+		match walk.facts.expects.find_first(|stated| KavaTyping.is_within(at, stated)) {
+			Ok(stated) => {
+				met = { ..walk, expects_met: walk.expects_met.append(stated.first) }
+				is_boolean = known == Declared(Boolean) or known == Plain(Boolean)
+				if is_boolean {
+					met
+				} else {
+					text = KavaTyping.text_of(code)
+					what = KavaTyping.description(known)
+					claim = "an `expect` states a boolean"
+					why = "${claim}, and `${text}` is ${what}: compare it (`===`)"
+					KavaTyping.with_refusal(met, { at, why })
+				}
+			}
+			Err(NotFound) => walk
+		}
+	}
+
+	## Whether a place lies in an `expect`'s, its first and last places
+	## counted.
+	is_within : Ast.Where, KavaTyping.Stated -> Bool
+	is_within = |at, { first, last }| {
+		is_after = at.line > first.line or (at.line == first.line and at.column >= first.column)
+		is_before = at.line < last.line or (at.line == last.line and at.column <= last.column)
+		is_after and is_before
+	}
+
 	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes
 	signature_at = |walk, at| match walk.facts.signatures.get(at) {
 		Ok(signature) => signature
@@ -1335,7 +1398,10 @@ KavaTyping :: [].{
 
 	statement : KavaTyping.Sweep, Ast.Statement -> KavaTyping.Sweep
 	statement = |walk, code| match code {
-		Expression(value) => KavaTyping.free_type(walk, value).0
+		Expression(value) => {
+			(typed, known) = KavaTyping.free_type(walk, value)
+			KavaTyping.expect_held(typed, { code: value, known })
+		}
 		Declare(binding, declarators) => {
 			var $walk = walk
 			for declarator in declarators {

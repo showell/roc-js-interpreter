@@ -165,7 +165,16 @@ KavaState :: [].{
 		# is read so that an alias may be named anywhere in the file.
 		aliases : List({ name : Str, shape : KavaTypes.Shape }),
 		alias_starts : List(U64),
+		# Each top-level `expect e;`, by its keyword's token and the token past
+		# its statement (KavaReader.expect_statement).
+		expects : List(KavaState.Expected),
 	}
+
+	## A top-level `expect e;`: its keyword's token, and the token past its
+	## statement (its `;`, when it has one). The passes read `e;` in its
+	## place (KavaOwnership.found_in), strip and checked modes erase it whole
+	## (`expect_statements`), and so do the compilers' trees.
+	Expected : { keyword : U64, past : U64 }
 
 	## A function's types: each parameter's, in order, and its result's.
 	TypedFunction : {
@@ -321,6 +330,7 @@ KavaState :: [].{
 		tree_cuts: [],
 		aliases: [],
 		alias_starts: [],
+		expects: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------
@@ -496,6 +506,52 @@ KavaState :: [].{
 			},
 		)
 		KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] })
+	}
+
+	## Each `expect` statement deleted whole, each line kept where it was.
+	expect_statements : KavaState.State -> List(Edits.Edit)
+	expect_statements = |reader| reader.expects.map(
+		|expected| {
+			word = KavaState.token_at(reader, expected.keyword)
+			last = KavaState.token_at(reader, expected.past - 1)
+			Edits.deletion(
+				reader.src,
+				{
+					start: word.start,
+					end: last.end,
+					side: SpacesAfter,
+				},
+			)
+		},
+	)
+
+	## The edits with each that falls inside an `expect` statement's deletion
+	## left out, and those deletions added: how strip, checked and counted
+	## modes erase an `expect` (its expression's own edits go with it).
+	expects_erased : KavaState.State, List(Edits.Edit) -> List(Edits.Edit)
+	expects_erased = |reader, edits| {
+		if reader.expects.is_empty() {
+			return edits
+		}
+		cuts = KavaState.expect_statements(reader)
+		# An expression's edits lie between its keyword and its statement's
+		# last byte, an insertion at that byte among them (a trap's `)`).
+		spans = reader.expects.map(
+			|expected| {
+				start: KavaState.token_at(reader, expected.keyword).start,
+				end: KavaState.token_at(reader, expected.past - 1).end,
+			},
+		)
+		is_inside = |edit| {
+			is_replacing = edit.end > edit.start
+			spans.any(
+				|span| {
+					is_in = edit.start > span.start and edit.start <= span.end
+					is_in or (edit.start == span.start and is_replacing)
+				},
+			)
+		}
+		edits.drop_if(is_inside).concat(cuts)
 	}
 
 	## The reader having met the name at a token, doing `role` with it.

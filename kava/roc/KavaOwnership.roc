@@ -258,6 +258,27 @@ KavaOwnership :: [].{
 	not_in_subset : Str
 	not_in_subset = "the program without its additions is not in the JavaScript subset"
 
+	## The subset's parse of the program's text with every addition blanked
+	## out, and the `cuts` too.
+	tree_of : KavaState.State, List(Edits.Edit) -> Try(Ast.Program, Lexer.Fault)
+	tree_of = |reader, cuts| {
+		blank = match Edits.blank_additions(
+			reader.src,
+			[reader.strip_edits, reader.tree_cuts, cuts].join(),
+		) {
+			Ok(text) => text
+			# Strip mode's edits only take text out, so each blanks.
+			Err(Unblankable(at)) => {
+				who = "KavaOwnership.tree_of"
+				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
+			}
+		}
+		match Parser.program_of(blank, Core) {
+			Ok(parsed) => Ok(parsed)
+			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
+		}
+	}
+
 	## The program a reader read, as the compiler reads it: the subset's
 	## parse of its text with every addition blanked out (each byte where it
 	## was, so the reader's tokens place the facts), and its ownership rules
@@ -267,23 +288,22 @@ KavaOwnership :: [].{
 		Lexer.Fault,
 	)
 	found_in = |reader| {
-		blank = match Edits.blank_additions(
-			reader.src,
-			List.concat(reader.strip_edits, reader.tree_cuts),
-		) {
-			Ok(text) => text
-			# Strip mode's edits only take text out, so each blanks.
-			Err(Unblankable(at)) => {
-				who = "KavaOwnership.found_in"
-				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
-			}
-		}
-		tree = match Parser.program_of(blank, Core) {
-			Ok(parsed) => parsed
-			Err(fault) => {
-				return Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
-			}
-		}
+		# An `expect` is read as ordinary code of the top level: its keyword
+		# alone is blanked out.
+		words = reader.expects.map(
+			|expected| {
+				word = KavaState.token_at(reader, expected.keyword)
+				Edits.deletion(
+					reader.src,
+					{
+						start: word.start,
+						end: word.end,
+						side: SpacesAfter,
+					},
+				)
+			},
+		)
+		tree = KavaOwnership.tree_of(reader, words)?
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			{ line: here.line, column: here.column }
