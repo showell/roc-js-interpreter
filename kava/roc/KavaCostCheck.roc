@@ -2713,33 +2713,46 @@ KavaCostCheck :: [].{
 			unread = "so kava can't read what its parameters are given"
 			return Err(Unbounded("handed on as a value, ${unread}"))
 		}
-		parameters = KavaCostCheck.parameters_of(reader, callee)
-		opened = point.index + 1
+		var $walks = []
+		for passed in KavaCostCheck.passed_arguments(
+			reader,
+			{ index: point.index, callee },
+		).passed {
+			for walk in walked {
+				if walk.parameter == passed.parameter {
+					$walks = $walks.append({
+						range: passed.argument,
+						is_array: walk.lengthed,
+						each: False,
+					})
+				}
+			}
+		}
+		Ok($walks)
+	}
+
+	## The arguments a call of a declared function passes, `callee(...)` at
+	## the token `index`, each with the callee's parameter it is given for,
+	## in the parameters' order (a parameter given nothing is left out), and
+	## the token past the call's `)`.
+	passed_arguments : KavaState.State,
+	{ index : U64, callee : Str } -> {
+		passed : List({ parameter : Str, argument : KavaCostCheck.Span }),
+		past : U64,
+	}
+	passed_arguments = |reader, { index, callee }| {
+		opened = index + 1
 		closed = KavaState.past_closing(reader, opened)
 		arguments = KavaCostCheck.split_spans_at(
 			reader,
 			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
 		)
-		var $walks = []
-		var $at = 0
-		for parameter in parameters {
-			match arguments.get($at) {
-				Ok(piece) => {
-					for walk in walked {
-						if walk.parameter == parameter {
-							$walks = $walks.append({
-								range: KavaCostCheck.bare(reader, piece),
-								is_array: walk.lengthed,
-								each: False,
-							})
-						}
-					}
-				}
-				Err(_) => {}
-			}
-			$at = $at + 1
-		}
-		Ok($walks)
+		passed = List.map2(
+			KavaCostCheck.parameters_of(reader, callee),
+			arguments,
+			|parameter, piece| { parameter, argument: KavaCostCheck.bare(reader, piece) },
+		)
+		{ passed, past: closed }
 	}
 
 	## The parameters a function walks: a claimed one's claim's roots, an
@@ -4993,82 +5006,70 @@ KavaCostCheck :: [].{
 			unread = "so kava can't read the arguments its claim's size is given"
 			return Ok("${handed}, ${unread}: call it by name")
 		}
-		parameters = KavaCostCheck.parameters_of(reader, found.callee)
-		opened = found.point.index + 1
-		closed = KavaState.past_closing(reader, opened)
-		arguments = KavaCostCheck.split_spans_at(
+		pairing = KavaCostCheck.passed_arguments(
 			reader,
-			{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
+			{ index: found.point.index, callee: found.callee },
 		)
+		closed = pairing.past
 		claimed_words = KavaCostSize.summed_roots(found.size)
 		callee_words = KavaCostSize.roots(callee_sized)
-		var $at = 0
-		for parameter in parameters {
-			argument = arguments.get($at)
-			$at = $at + 1
+		for { parameter, argument } in pairing.passed {
 			is_sized = parameter != "" and callee_words.contains(parameter)
-			match argument {
-				Ok(piece) if is_sized => {
-					is_length = KavaCostSize.is_length(callee_sized, parameter)
-					looked = KavaCostCheck.loose_size(
-						judging,
-						{
-							range: KavaCostCheck.bare(reader, piece),
-							lengthed: is_length,
-							claimed_words: claimed_words,
-							costed: found.costed,
-							owner: found.owner,
-						},
-					)
-					match looked {
-						Ok(loose) => {
-							return Ok(
-								KavaCostCheck.callee_text(
-									judging,
-									{
-										found: found,
-										parameter: parameter,
-										source: { name: loose.root, lengthed: loose.lengthed },
-										held: loose.held,
-										callee_sized: callee_sized,
-									},
-								),
-							)
-						}
-						Err(Unresolved(why)) => {
-							call = KavaState.one_line(
-								reader,
-								{ first: found.point.index, past: closed },
-							)
-							line = KavaState.token_at(reader, found.point.index).line.to_str()
-							passed = KavaState.one_line(reader, KavaCostCheck.bare(reader, piece))
-							claimed = found.size.text
-							traced = "kava can't trace it to a size the claim `${claimed}` names"
-							passes = "`${call}` at line ${line} passes `${passed}`"
-							head = "${passes} for `${parameter}`${why}"
-							return Ok("${head}, so ${traced}: pass a parameter or a local by name")
-						}
-						Err(Overgrown(fault)) => {
-							call = KavaState.one_line(
-								reader,
-								{ first: found.point.index, past: closed },
-							)
-							line = KavaState.token_at(reader, found.point.index).line.to_str()
-							passed = KavaState.one_line(reader, KavaCostCheck.bare(reader, piece))
-							passes = "`${call}` at line ${line} passes `${passed}`"
-							walks = "${passes} for `${parameter}`"
-							return Ok(
-								KavaCostCheck.overgrown_text({
-									walks,
-									fault,
-									sized: found.size.text,
-								}),
-							)
-						}
-						Err(Bounded) => {}
+			if is_sized {
+				is_length = KavaCostSize.is_length(callee_sized, parameter)
+				looked = KavaCostCheck.loose_size(
+					judging,
+					{
+						range: argument,
+						lengthed: is_length,
+						claimed_words: claimed_words,
+						costed: found.costed,
+						owner: found.owner,
+					},
+				)
+				match looked {
+					Ok(loose) => {
+						return Ok(
+							KavaCostCheck.callee_text(
+								judging,
+								{
+									found: found,
+									parameter: parameter,
+									source: { name: loose.root, lengthed: loose.lengthed },
+									held: loose.held,
+									callee_sized: callee_sized,
+								},
+							),
+						)
 					}
+					Err(Unresolved(why)) => {
+						call = KavaState.one_line(
+							reader,
+							{ first: found.point.index, past: closed },
+						)
+						line = KavaState.token_at(reader, found.point.index).line.to_str()
+						passed = KavaState.one_line(reader, argument)
+						claimed = found.size.text
+						traced = "kava can't trace it to a size the claim `${claimed}` names"
+						passes = "`${call}` at line ${line} passes `${passed}`"
+						head = "${passes} for `${parameter}`${why}"
+						return Ok("${head}, so ${traced}: pass a parameter or a local by name")
+					}
+					Err(Overgrown(fault)) => {
+						call = KavaState.one_line(
+							reader,
+							{ first: found.point.index, past: closed },
+						)
+						line = KavaState.token_at(reader, found.point.index).line.to_str()
+						passed = KavaState.one_line(reader, argument)
+						passes = "`${call}` at line ${line} passes `${passed}`"
+						walks = "${passes} for `${parameter}`"
+						return Ok(
+							KavaCostCheck.overgrown_text({ walks, fault, sized: found.size.text }),
+						)
+					}
+					Err(Bounded) => {}
 				}
-				_ => {}
 			}
 		}
 		Err(Named)
