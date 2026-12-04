@@ -81,6 +81,8 @@
 -- built_roc), only when its cache holds no build of these inputs; the
 -- written JavaScript goes under the build mount, and node runs niced.
 
+use("./program_lines.shale")
+
 const WHO = "kava/cost.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
@@ -102,22 +104,17 @@ const pieces = {list = {}, program = ""}
 -- A line of the whole program said where it really is: `line N` in the
 -- program's own file, `view.kava, line N` in a file put in front of it.
 function where(line)
-  for p in pieces.list do
-    if line >= p.first and line <= p.last then
-      local n = line - p.first + 1
-      if p.name == pieces.program then return "line " .. n end
-      return p.name .. ", line " .. n
-    end
-  end
-  return "line " .. line
+  local home = line_home(pieces.list, line)
+  if home == nil then return "line " .. line end
+  if home.name == pieces.program then return "line " .. home.line end
+  return home.name .. ", line " .. home.line
 end
 
 -- A head's place, `(view.kava, line 412)`, by the file the line is in.
 function head_place(line)
-  for p in pieces.list do
-    if line >= p.first and line <= p.last then return "(" .. p.name .. ", line " .. (line - p.first + 1) .. ")" end
-  end
-  return "(" .. pieces.program .. ", line " .. line .. ")"
+  local home = line_home(pieces.list, line)
+  if home == nil then return "(" .. pieces.program .. ", line " .. line .. ")" end
+  return "(" .. home.name .. ", line " .. home.line .. ")"
 end
 
 -- Every `line N` in a text kava wrote about the whole program, said where
@@ -311,15 +308,14 @@ function main()
   end
   push(files, file)
   pieces.program = basename(file)
-  local first = 1
+  local read_pieces = {}
   for f in files do
     local piece = read(f)
     if piece ~= "" and not ends_with(piece, "\n") then piece = piece .. "\n" end
-    local count = #find_all(piece, "\n")
-    push(pieces.list, {name = basename(f), first = first, last = first + count - 1})
-    first = first + count
+    push(read_pieces, {path = f, text = piece})
     text = text .. piece
   end
+  for s in line_spans(read_pieces) do push(pieces.list, s) end
   local static_fault = static_check(exe, file, text)
   local big_k = k + DOUBLINGS - 1
   print("kava cost: " .. basename(file) .. " at n = " .. base .. " to " .. (base * 8) .. ", each ratio within 1/" .. (2 * big_k) .. " of its class's")

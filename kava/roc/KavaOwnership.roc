@@ -258,6 +258,27 @@ KavaOwnership :: [].{
 	not_in_subset : Str
 	not_in_subset = "the program without its additions is not in the JavaScript subset"
 
+	## The subset's parse of the program's text with every addition blanked
+	## out, and the `cuts` too.
+	tree_of : KavaState.State, List(Edits.Edit) -> Try(Ast.Program, Lexer.Fault)
+	tree_of = |reader, cuts| {
+		blank = match Edits.blank_additions(
+			reader.src,
+			[reader.strip_edits, reader.tree_cuts, cuts].join(),
+		) {
+			Ok(text) => text
+			# Strip mode's edits only take text out, so each blanks.
+			Err(Unblankable(at)) => {
+				who = "KavaOwnership.tree_of"
+				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
+			}
+		}
+		match Parser.program_of(blank, Core) {
+			Ok(parsed) => Ok(parsed)
+			Err(fault) => Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
+		}
+	}
+
 	## The program a reader read, as the compiler reads it: the subset's
 	## parse of its text with every addition blanked out (each byte where it
 	## was, so the reader's tokens place the facts), and its ownership rules
@@ -267,23 +288,23 @@ KavaOwnership :: [].{
 		Lexer.Fault,
 	)
 	found_in = |reader| {
-		blank = match Edits.blank_additions(
-			reader.src,
-			List.concat(reader.strip_edits, reader.tree_cuts),
-		) {
-			Ok(text) => text
-			# Strip mode's edits only take text out, so each blanks.
-			Err(Unblankable(at)) => {
-				who = "KavaOwnership.found_in"
-				crash "${who}: strip mode's edit at byte ${at.to_str()} writes text"
-			}
-		}
-		tree = match Parser.program_of(blank, Core) {
-			Ok(parsed) => parsed
-			Err(fault) => {
-				return Err({ ..fault, why: "${KavaOwnership.not_in_subset}: ${fault.why}" })
-			}
-		}
+		# An `expect` is read as ordinary code of the top level: its keyword
+		# alone is blanked out.
+		words = reader.expects.map(
+			|expected| {
+				word = KavaState.token_at(reader, expected.keyword)
+				Edits.deletion(
+					reader.src,
+					{
+						start: word.start,
+						end: word.end,
+						side: SpacesAfter,
+					},
+				)
+			},
+		)
+		tree = KavaOwnership.tree_of(reader, words)?
+		KavaOwnership.expects_read_only(reader)?
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			{ line: here.line, column: here.column }
@@ -2657,7 +2678,8 @@ KavaOwnership :: [].{
 
 	## Methods that change their receiver in place, kava's `take` among them:
 	## called on a `lent` parameter, or on anything it holds, they are
-	## refused (`change_met`).
+	## refused (`change_met`), and so is any call of one in an `expect`
+	## (`expects_read_only`).
 	changing_methods : List(Str)
 	changing_methods = [
 		"push",
@@ -2675,6 +2697,63 @@ KavaOwnership :: [].{
 		"add",
 		"take",
 	]
+
+	## Each `expect` only reads, so what it states never changes the program
+	## around it: no assignment (`=`, `+=` and the rest), no `++` or `--`, no
+	## `own` or `inout`, and no call of a method that changes its receiver
+	## (`changing_methods`, kava's `take` among them). A check of the
+	## expect's tokens alone: a write anywhere inside it is refused.
+	expects_read_only : KavaState.State -> Try({}, Lexer.Fault)
+	expects_read_only = |reader| {
+		# Assignment's operators, and the steps.
+		writing_operators = [
+			"=",
+			"+=",
+			"-=",
+			"*=",
+			"/=",
+			"%=",
+			"**=",
+			"<<=",
+			">>=",
+			">>>=",
+			"&=",
+			"|=",
+			"^=",
+			"&&=",
+			"||=",
+			"??=",
+			"++",
+			"--",
+		]
+		for expected in reader.expects {
+			var $at = expected.keyword + 1
+			while $at < expected.past {
+				is_called = KavaState.token_at(reader, $at + 2).kind == Punct("(")
+				is_changing = |method| is_called and KavaOwnership.changing_methods.contains(method)
+				written = match KavaState.token_at(reader, $at).kind {
+					Punct(operator) if writing_operators.contains(operator) => Ok("`${operator}`")
+					Name(word) if word == "own" or word == "inout" => Ok("`${word}`")
+					Punct(".") | Punct("?.") => match KavaState.token_at(reader, $at + 1).kind {
+						Name(method) if is_changing(method) => {
+							Ok("`.${method}(...)`, which changes what it is called on")
+						}
+						_ => Err(Reads)
+					}
+					_ => Err(Reads)
+				}
+				match written {
+					Ok(what) => {
+						why = "an `expect` only reads, so it can't hold ${what}"
+						return Err(KavaState.fault_here({ ..reader, at: $at }, why))
+					}
+					Err(Reads) => {}
+				}
+				$at = $at + 1
+			}
+		}
+		Ok({})
+	}
 
 	## A change in place of what `object` names (`change` says which change):
 	## refused when it reaches a `lent` parameter, which is lent to be read

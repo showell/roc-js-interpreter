@@ -1,0 +1,5 @@
+// refused: an `expect` ends with `;`: the line starting with `-` reads as part of the `expect` above it (line 4, column 1)
+let n = 1;
+expect n === 1
+-1 === 0;
+console.log(n);

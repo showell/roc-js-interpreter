@@ -335,6 +335,22 @@ These are parsed so that their checked code can be tested in `kava/tests/drafts/
 | a cost claim on a loop | `refused/unenforced-loop-cost.kava` |
 | a type on a ghost, a static field or a pattern | `refused/type-in-ghost.kava`, `refused/unenforced-type.kava` |
 
+### 2.17 Expects
+
+`expect e;` states an example beside the code, as Roc's top-level `expect` does: `expect count_squares(cells_of(map), width_of(map)) === 1;`. It stands at the program's top level alone; one inside a function, a loop or a block is refused, and so is `expect { ... }`, Roc's block form, until a program needs it (`refused/expect-in-function.kava`, `refused/expect-in-block.kava`, `refused/expect-block.kava`). `expect` is kava's word: a program may not use it as a name (`refused/expect-named.kava`). An expression that starts with `(`, `[` or `-` must follow a `;`.
+
+Every expect ends with its own `;`, at the end of the file too (`refused/expect-without-semicolon.kava`, `refused/expect-ends-file-without-semicolon.kava`). An expect may take several lines, but a line of it that starts outside every bracket with `(`, `[`, `+`, `-` or a template is refused: JavaScript joins such a line to the one before, so it is the next statement a missing `;` swallowed (`refused/expect-joins-line.kava`, `refused/expect-joins-minus.kava`; `kava/tests/expects.kava` holds the near misses).
+
+**An expect only reads.** It may not assign (`=`, `+=` and the rest), step a value (`++`, `--`), hand a value over or lend it for change (`own`, `inout`), or call a method that changes what it is called on (`push`, `set`, kava's `take` and the rest of `roc/KavaOwnership.roc`'s `changing_methods`), so the program runs the same with its expects as without them. The check reads the expect's tokens alone: a write anywhere inside it is refused, an arrow function's body included (`refused/expect-assigns.kava`, `expect-adds-to.kava`, `expect-increments.kava`, `expect-hands-over.kava`, `expect-lends-for-change.kava`, `expect-pushes.kava`, `expect-takes.kava`, each beside `kava/tests/expect-reads.kava`, which reads the same values).
+
+The rules read `e` as ordinary code of the top level, where it stands: ownership, contracts and the cost check judge it as they judge any top-level statement (it may call claimed functions; it is not itself claimed). In a typed program `e` must be a boolean (`refused/expect-not-boolean.kava`); in an untyped one it is held to nothing more than the top level is.
+
+Strip, checked and counted modes erase every expect, its line kept, so a program prints exactly what it prints without them. The output is not always the same bytes as the program's without them: a helper an expect's `take` or conversion called for is still written, and counted mode's table keeps the sites inside an expect, none of which runs. The compilers' tree has none either: no backend meets an expect.
+
+**Test mode** (`mode=test`) writes the checked build with each expect kept as a check where it is written, `$kava_expect("<file>, line <n>", "<e>", () => (e))`, so the checked edits inside `e` stay with it. Each expect runs where it stands, reading the program as it is at that line, as the passes judged it. One that is not `true`, or that throws, is kept as `expect failed (<file>, line <n>): <e>` (with `(it threw: <message>)` after a throw), and the run goes on; once the top level has run, every failure is printed in the order the expects ran, and the program exits 1 if any failed (`kava/tests/expect-runs.kava` and its `.test.out`). A trap in an expect still ends the run, as a trap anywhere does. `kava/kava.shale`'s `program=` takes a `.program` manifest in place of `file=`, and names each failure by its own file and its line there (`kava/tests/expect-program.program`).
+
+**Where this differs from Roc.** `roc test` runs a program's top-level expects and never its `main`, then reports each failure and exits 1 (checked with the pinned Roc). JavaScript's top level is its `main`: its declarations and its effects are one sequence, so an expect can't see the program's functions and values without running it. Test mode therefore runs the top level, each expect in its place, and prints whatever the program prints.
+
 ## 3. Decided, not yet built
 
 Each item below is decided and refused until built. Where today's compiler accepts something the decision will refuse, the item says so, since a port written now should already follow the decision.

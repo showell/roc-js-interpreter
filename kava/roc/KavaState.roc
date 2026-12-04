@@ -165,6 +165,31 @@ KavaState :: [].{
 		# is read so that an alias may be named anywhere in the file.
 		aliases : List({ name : Str, shape : KavaTypes.Shape }),
 		alias_starts : List(U64),
+		# Each top-level `expect e;`, by its keyword's token and the token past
+		# its statement (KavaReader.expect_statement).
+		expects : List(KavaState.Expected),
+	}
+
+	## A top-level `expect e;`: its keyword's token, the token past its `;`,
+	## and its span. The passes read `e;` in its place
+	## (KavaOwnership.found_in), strip and checked modes erase it whole
+	## (`expect_statements`), and so do the compilers' trees.
+	Expected : {
+		keyword : U64,
+		past : U64,
+		span : KavaState.ExpectSpan,
+	}
+
+	## An expect's span, the one home of where it lies, read once
+	## (KavaReader.expect_statement): half-open, from its keyword's first
+	## byte up to the byte past its `;` (`start`, `end`), and those two
+	## bounds as places (`first`, `past`), for the passes that place what
+	## they find by line and column.
+	ExpectSpan : {
+		start : U64,
+		end : U64,
+		first : { line : U64, column : U64 },
+		past : { line : U64, column : U64 },
 	}
 
 	## A function's types: each parameter's, in order, and its result's.
@@ -321,6 +346,7 @@ KavaState :: [].{
 		tree_cuts: [],
 		aliases: [],
 		alias_starts: [],
+		expects: [],
 	}
 
 	# ---- tokens ----------------------------------------------------------------
@@ -497,6 +523,28 @@ KavaState :: [].{
 		)
 		KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] })
 	}
+
+	## Whether a place lies inside an expect's span.
+	is_place_inside : KavaState.ExpectSpan, { line : U64, column : U64 } -> Bool
+	is_place_inside = |span, at| {
+		{ first, past, .. } = span
+		is_after = at.line > first.line or (at.line == first.line and at.column >= first.column)
+		is_before = at.line < past.line or (at.line == past.line and at.column < past.column)
+		is_after and is_before
+	}
+
+	## Each `expect` statement deleted whole, each line kept where it was.
+	expect_statements : KavaState.State -> List(Edits.Edit)
+	expect_statements = |reader| reader.expects.map(
+		|expected| Edits.deletion(
+			reader.src,
+			{
+				start: expected.span.start,
+				end: expected.span.end,
+				side: SpacesAfter,
+			},
+		),
+	)
 
 	## The reader having met the name at a token, doing `role` with it.
 	with_use : KavaState.State,

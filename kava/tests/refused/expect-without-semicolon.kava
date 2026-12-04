@@ -1,0 +1,4 @@
+// refused: an `expect` ends with `;`, not `console` (line 4, column 1)
+let total = 1;
+expect total === 1
+console.log(total);

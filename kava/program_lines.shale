@@ -1,0 +1,63 @@
+-- kava/program_lines.shale: where each line of a program put together
+-- from files really is. kava counts lines across the whole it is handed,
+-- so a line it names is said again by the file it is in and its line
+-- there. kava/cost.shale (its `before=` files), kava/kava.shale and
+-- kava/programs.shale (a `.program` manifest's pieces) use it.
+
+-- Each piece's lines in the whole, in order: `{name, first, last}`, from
+-- pieces `{path, text}`, each text ending at a line's end (as the
+-- prelude's program_pieces gives them).
+function line_spans(pieces)
+  local spans = {}
+  local first = 1
+  for p in pieces do
+    local count = #find_all(p.text, "\n")
+    push(spans, {name = basename(p.path), first = first, last = first + count - 1})
+    first = first + count
+  end
+  return spans
+end
+
+-- A line of the whole, by the piece it is in: `{name, line}`, or nil for
+-- a line past the last piece.
+function line_home(spans, line)
+  for s in spans do
+    if line >= s.first and line <= s.last then return {name = s.name, line = line - s.first + 1} end
+  end
+  return nil
+end
+
+-- A `.program` manifest's program as kava is handed it: `{name, text,
+-- spans}`, its name the manifest's, its text its pieces in order.
+function program_of(who, manifest)
+  local pieces = program_pieces(who, manifest)
+  local text = ""
+  for p in pieces do text = text .. p.text end
+  return {name = basename(manifest), text = text, spans = line_spans(pieces)}
+end
+
+-- kava's run `r` (`{code, out}`) on a `program_of`, each line it names
+-- said by its own file: the places a build writes (`<name>, line N`), or
+-- every line a refusal names.
+function program_placed(program, r)
+  local lead = program.name .. ", "
+  if r.code ~= 0 then lead = "" end
+  return {code = r.code, out = lines_placed(program.spans, lead, r.out)}
+end
+
+-- Every `<lead>line N` in a text kava wrote about the whole, said by its
+-- own file as `<file>, line n`: `lead` is what kava writes before `line`
+-- (`two.program, ` in a test build's places, `` in a refusal's).
+function lines_placed(spans, lead, text)
+  local out = ""
+  local from = 1
+  for m in re_find_all(text, "line ([0-9]+)") do
+    local start = m.at - #lead
+    local home = line_home(spans, tonumber(m.group))
+    if home ~= nil and start >= from and sub(text, start, m.at - 1) == lead then
+      out = out .. sub(text, from, start - 1) .. home.name .. ", line " .. home.line
+      from = m.at + #m.text
+    end
+  end
+  return out .. sub(text, from)
+end

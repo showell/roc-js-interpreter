@@ -16,7 +16,7 @@ import KavaState
 import KavaTyping
 
 KavaOutput :: [].{
-	Writing : [Strip, Check, Count]
+	Writing : [Strip, Check, Count, Test]
 
 	## A program's text, the file it came from, the mode to write it in, and
 	## whether additions not yet enforced refuse it.
@@ -48,7 +48,19 @@ KavaOutput :: [].{
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
 		strip_all = reader.strip_edits.concat(KavaTyping.strip_edits(reader, read.typing))
-		stripped_text = applied_or_fault(src, strip_all.concat(takes))?
+		# Strip, checked and counted modes erase every `expect`: each edit
+		# inside one goes with it (its bytes within the expect's span; an
+		# insertion at either edge belongs to the code beside it).
+		is_inside = |edit| reader.expects.any(
+			|expected| {
+				span = expected.span
+				is_within = edit.start >= span.start and edit.end <= span.end
+				is_edge = edit.end == edit.start and [span.start, span.end].contains(edit.start)
+				is_within and !is_edge
+			},
+		)
+		erased = |edits| edits.drop_if(is_inside).concat(KavaState.expect_statements(reader))
+		stripped_text = applied_or_fault(src, erased(strip_all.concat(takes)))?
 		# Strip mode writes kava's `take` after the program, where it is
 		# hoisted, only when the program calls it.
 		stripped = if takes.is_empty() {
@@ -66,13 +78,16 @@ KavaOutput :: [].{
 		ordinary = written.concat(takes)
 		edges = edge_calls(reader)
 		trapped = KavaTyping.checked_edits(reader, read.typing)
-		checked_edits = [trapped, ordinary, edges.edits].join()
+		checked_kept = [trapped, ordinary, edges.edits].join()
+		checked_edits = erased(checked_kept)
 		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}${edges.wrappers}"
 		match request.mode {
 			Strip => Ok(stripped)
 			Check => {
-				if checked_edits.is_empty() {
-					Ok(text)
+				# A program whose only additions are expects is its own text
+				# with those erased: no helpers.
+				if checked_kept.is_empty() {
+					applied_or_fault(src, checked_edits)
 				} else {
 					checked = applied_or_fault(src, checked_edits)?
 					ended = if checked.ends_with("\n") {
@@ -90,7 +105,7 @@ KavaOutput :: [].{
 					..reader,
 					sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
 				}
-				edits = List.concat(checked_edits, KavaCost.edits(counted_reader))
+				edits = erased(List.concat(checked_kept, KavaCost.edits(counted_reader)))
 				counted = applied_or_fault(src, edits)?
 				ended = if counted.ends_with("\n") {
 					counted
@@ -99,8 +114,48 @@ KavaOutput :: [].{
 				}
 				Ok("${ended}${helpers}${KavaCost.helpers(counted_reader)}")
 			}
+			Test => {
+				# The checked build with each expect kept, written as a check
+				# that runs where it stands (`expect_edits`); the failures are
+				# reported once the top level has run.
+				tested = applied_or_fault(src, checked_kept.concat(expect_edits(reader)))?
+				ended = if tested.ends_with("\n") {
+					tested
+				} else {
+					"${tested}\n"
+				}
+				Ok("${ended}${KavaChecks.expects_reported}${helpers}${KavaChecks.expect_helpers}")
+			}
 		}
 	}
+}
+
+## Test mode's edits: each `expect e;` written in place as
+## `$kava_expect("<file>, line <n>", "<e>", () => (e));`, a check run where
+## it stands (KavaChecks.expect_helpers). The check is a closure, so the
+## checked edits inside `e` (a trap's call) stay in it, and what it throws
+## is caught as its failure.
+## Its `))` is given last, so it closes after any edit at `e`'s end.
+expect_edits : KavaState.State -> List(Edits.Edit)
+expect_edits = |reader| {
+	var $edits = []
+	for expected in reader.expects {
+		word = KavaState.token_at(reader, expected.keyword)
+		# The expression's last token, before the expect's `;`.
+		last = expected.past - 2
+		text = KavaState.one_line(reader, { first: expected.keyword + 1, past: last + 1 })
+		place = KavaChecks.string_literal("${reader.file}, line ${word.line.to_str()}")
+		said = KavaChecks.string_literal(text)
+		$edits = $edits.concat([
+			{
+				start: word.start,
+				end: word.end,
+				text: "$kava_expect(${place}, ${said}, () => (",
+			},
+			Edits.insertion(KavaState.token_at(reader, last).end, "))"),
+		])
+	}
+	$edits
 }
 
 ## Checked mode's guards at the edges (LANGUAGE.md, "Checked mode's
@@ -225,6 +280,48 @@ expect {
 		}
 		Err(_) => False
 	}
+}
+
+## Strip mode erases each `expect`, its line kept: this program, whose
+## expects call for no helper of their own (no `take`, no conversion),
+## comes out byte for byte as the same program with those lines empty, and
+## its checked build writes none of the expects' checks.
+expect {
+	with_expects = Str.join_with(
+		[
+			"function half(n: i32): i32 { return divTrunc(n, 2); }",
+			"expect half(8) + 1 === 5;",
+			"console.log(half(6));",
+			"  expect half(2) === 1; // a remark",
+			"",
+		],
+		"\n",
+	)
+	without = Str.join_with(
+		[
+			"function half(n: i32): i32 { return divTrunc(n, 2); }",
+			"",
+			"console.log(half(6));",
+			"  // a remark",
+			"",
+		],
+		"\n",
+	)
+	written = |text, mode| KavaOutput.output_of({
+		file: "e.kava",
+		text,
+		mode,
+		additions: EnforcedOnly,
+	})
+	stripped = written(with_expects, Strip)
+	checked = written(with_expects, Check)
+	same_strip = stripped.is_ok() and stripped == written(without, Strip)
+	same_check = checked.is_ok() and checked == written(without, Check)
+	# A program whose only additions are expects: its checked build is its
+	# text with their lines empty, no helpers after it.
+	untyped = written("let n = 2;\nexpect n === 2;\nconsole.log(n);\n", Check)
+	same_untyped = untyped == Ok("let n = 2;\n\nconsole.log(n);\n")
+	same_strip and same_check and same_untyped
 }
 
 ## What the ownership rules found (KavaProgram.read's `found`), as the

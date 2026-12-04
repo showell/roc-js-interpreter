@@ -1,0 +1,7 @@
+// refused: an `expect` only reads, so it can't hold `own` (line 6, column 13)
+function kept(own t) {
+  return t.length;
+}
+own let s = "a";
+expect kept(own s) === 1;
+console.log(s);

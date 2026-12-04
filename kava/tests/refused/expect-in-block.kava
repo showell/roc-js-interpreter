@@ -1,0 +1,5 @@
+// refused: `expect` stands at the program's top level alone: move it out of its function or block (line 3, column 3)
+if (true) {
+  expect 1 === 1;
+}
+console.log(1);

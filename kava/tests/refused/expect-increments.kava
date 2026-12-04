@@ -1,0 +1,4 @@
+// refused: an `expect` only reads, so it can't hold `++` (line 3, column 9)
+let n: i32 = 1;
+expect n++ === 1;
+console.log(n);

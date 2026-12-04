@@ -1,0 +1,2 @@
+kava: i32 overflow: `++` (expect-same-line.kava, line 4, column 15)
+[exit 1]
