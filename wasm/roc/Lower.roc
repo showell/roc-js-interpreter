@@ -2095,6 +2095,45 @@ expect {
 	hoisted == 1 and written == 0 and outside == 0
 }
 
+## `invariant_products`' scan finds a forward jump's landing on a loop's
+## head, for each kind of jump SlotEffects.roc names (one it doesn't name
+## stops the scan before it reads a landing): with such a jump put before
+## the code, aimed at the head, the product stays in the loop. An
+## `IterNext`'s exit lands on no forward landing, nor does a `Pop` aim
+## anywhere, so with either the product is made before the loop still.
+expect {
+	text = "function f(a,b,n){let s=0;for(let i=0;i<n;i++)s=s+a*b+i;return s}"
+	tree = Parser.program_of(text, Core) ?? crash "Lower: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower: a program that compiles"
+	all = Set.from_list([0, 1, 2, 3, 4, 5, 6, 7])
+	products_with = |first|
+		program.codes.join_map(
+			|code| {
+				heads = code.ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
+					|(instruction, at)|
+						match instruction {
+							Loop(back) if back >= 1 and back <= at => Ok(at + 1 - back)
+							_ => Err(NoLoop)
+						},
+				)
+				match heads.first() {
+					Ok(head) => invariant_products([first(head)].concat(code.ops), all)
+					Err(_) => []
+				}
+			},
+		).len()
+	landing = [
+		|head| Jump(head),
+		|head| JumpIfFalse(head),
+		|head| SkipIfFalsy(head),
+		|head| SkipIfTruthy(head),
+		|head| JumpIfSame(head),
+	]
+	landing.all(|first| products_with(first) == 0)
+		and products_with(|head| IterNext({ slot: 40, exit: head })) == 1
+		and products_with(|_| Pop) == 1
+}
+
 ## A hoisted product's operand as `i64` code: its local, or its literal.
 operand_instructions : Bytecode.Op -> List(Wasm.Instruction)
 operand_instructions = |operand| match operand {
