@@ -1,0 +1,11 @@
+// refused: type: `c ? ys : tmp` has no known type (it is one of two values that differ), and `out` is string[]: annotate where `c ? ys : tmp` comes from as `string[]` (line 8, column 25)
+// An inferred array untyped code has changed never joins a typed one, so
+// the value they meet in is no string[]: a near miss of inferred-join.kava.
+function bad(v) { v.push(5); }
+function g(ys: string[], c: boolean): string {
+  const tmp = ["x", "y"];
+  bad(tmp);
+  const out: string[] = c ? ys : tmp;
+  return out[2];
+}
+console.log(g(["a"], false));

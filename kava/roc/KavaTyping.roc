@@ -914,8 +914,10 @@ KavaTyping :: [].{
 		(Literal, Plain(scalar)) if KavaTyping.is_numeric(scalar) => other
 		(Plain(scalar), Literal) if KavaTyping.is_numeric(scalar) => one
 		(Declared(mine), Declared(theirs)) if mine == theirs => one
-		(Declared(mine), Plain(theirs)) if mine == theirs => one
-		(Plain(mine), Declared(theirs)) if mine == theirs => other
+		# An inferred array (a changeable `Plain`) may have reached untyped code,
+		# so it never joins a typed one: the two disagree.
+		(Declared(mine), Plain(theirs)) if mine == theirs and !KavaTyping.is_changeable(mine) => one
+		(Plain(mine), Declared(theirs)) if mine == theirs and !KavaTyping.is_changeable(mine) => other
 		(Plain(mine), Plain(theirs)) if mine == theirs => one
 		_ => Unknown({
 			subject: "",
