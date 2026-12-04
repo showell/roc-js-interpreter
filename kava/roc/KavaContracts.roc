@@ -448,10 +448,12 @@ KavaContracts :: [].{
 					match $in_scope.get(key) {
 						Ok(variable) if !$twice.contains(key) => {
 							$by_site = $by_site.insert(site, variable)
-							$declaring = match $declaring.get(variable) {
-								Ok(_) => $declaring.insert(variable, Twice)
-								Err(KeyNotFound) => $declaring.insert(variable, Once)
+							count = if $declaring.contains(variable) {
+								Twice
+							} else {
+								Once
 							}
+							$declaring = $declaring.insert(variable, count)
 						}
 						_ => {}
 					}
