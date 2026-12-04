@@ -44,6 +44,7 @@
 ## `br_if` that reads it. A backend lowers those; the structure is held
 ## here. A block that no path from the first reaches is left out.
 import js.Bytecode
+import js.Successors
 import js.Compile
 import js.Parser
 import Wasm
@@ -228,44 +229,24 @@ item_set : List(item), { index : U64, replacement : item } -> List(item)
 item_set = |items, { index, replacement }|
 	items.set(index, replacement) ?? crash "Structure.item_set: an index inside its list"
 
-## The place a forward jump of `count` at `at` lands on, inside the code.
-forward_target : {
-	at : U64,
-	count : U64,
-	size : U64,
-} -> Try(U64, _)
-forward_target = |{ at, count, size }| {
-	target = at + 1 + count
-	if target < size {
-		Ok(target)
-	} else {
-		Err(OutOfRange(at))
-	}
-}
-
-## How control leaves the instruction at `at`.
+## How control leaves the instruction at `at`: a forward target must lie
+## inside the code, and a `try`'s handler is refused.
 flow_of : Bytecode.Op, { at : U64, size : U64 } -> Try(Flow, _)
 flow_of = |instruction, { at, size }| {
-	forward = |count| forward_target({ at, count, size })
-	match instruction {
-		Jump(count) => Ok(JumpTo(forward(count)?))
-		Loop(count) =>
-			if count <= at + 1 {
-				Ok(JumpTo(at + 1 - count))
-			} else {
-				Err(OutOfRange(at))
-			}
-		JumpIfFalse(count) => Ok(Branch(forward(count)?))
-		SkipIfFalsy(count) => Ok(Branch(forward(count)?))
-		SkipIfTruthy(count) => Ok(Branch(forward(count)?))
-		SkipIfDefined(count) => Ok(Branch(forward(count)?))
-		SkipIfNotUndefined(count) => Ok(Branch(forward(count)?))
-		JumpIfSame(count) => Ok(Branch(forward(count)?))
-		ShortIfNullish(count) => Ok(Branch(forward(count)?))
-		IterNext({ exit, .. }) => Ok(Branch(forward(exit)?))
-		EnterTry(_) => Err(Unsupported({ at, why: "a try's handler" }))
-		Return | Throw(_) | Finish | Rethrow => Ok(Stop)
-		_ => Ok(Plain)
+	inside = |target|
+		if target < size {
+			Ok(target)
+		} else {
+			Err(OutOfRange(at))
+		}
+	match Successors.of(instruction, at) {
+		Falls | Faults => Ok(Plain)
+		Jumps(target) => Ok(JumpTo(inside(target)?))
+		Loops(At(target)) => Ok(JumpTo(target))
+		Loops(BeforeStart) => Err(OutOfRange(at))
+		Branches(target) | Steps(target) => Ok(Branch(inside(target)?))
+		Guards(_) => Err(Unsupported({ at, why: "a try's handler" }))
+		Returns | Throws => Ok(Stop)
 	}
 }
 
@@ -893,39 +874,39 @@ program_text : List(Str) -> Str
 
 program_text = |statements| Str.join_with(statements, " ")
 
-# Straight code: one run of places, no control.
+## Straight code: one run of places, no control.
 expect {
 	instructions : List(Bytecode.Op)
 	instructions = [PushBoolean(True), Pop, PushUndefined, Return]
 	Structure.refusal_or_text(Structure.structured_items(instructions)) == "0-3"
 }
 
-# A program with no jumps is one run too.
+## A program with no jumps is one run too.
 expect Structure.main_text("let a = 1; console.log(a + 2);") == "0-9"
 
-# `if` and `else`: the test's jump is taken to the `else` arm (10-12), so
-# that is the `if`'s first arm, and both arms fall to the code after.
+## `if` and `else`: the test's jump is taken to the `else` arm (10-12), so
+## that is the `if`'s first arm, and both arms fall to the code after.
 expect {
 	src = program_text(["let a = 1;", "if (a < 2) { a = 3; } else { a = 4; }", "console.log(a);"])
 	Structure.main_text(src) == "0-4 t5 if 10-12 else 6-8 end 13-18"
 }
 
-# A `while`: the head is a `loop`, the test's jump leaves it by falling off
-# its end, and the body's `Loop` is a `br` back to it.
+## A `while`: the head is a `loop`, the test's jump leaves it by falling off
+## its end, and the body's `Loop` is a `br` back to it.
 expect {
 	src = program_text(["let i = 0;", "while (i < 3) { i = i + 1; }", "console.log(i);"])
 	Structure.main_text(src) == "0-1 loop 2-4 t5 i32.eqz if 6-10 br 1 end end 12-17"
 }
 
-# A `do ... while`: the test at the bottom branches back to the `loop`.
+## A `do ... while`: the test at the bottom branches back to the `loop`.
 expect {
 	src = program_text(["let k = 0;", "do { k++; } while (k < 3);", "console.log(k);"])
 	Structure.main_text(src) == "0-1 loop 2-6 t7 i32.eqz br_if 0 end 9-14"
 }
 
-# Nested loops: the inner `continue` falls to the update (28-29), the
-# inner `break` is a `br_if` out of the `block` around the inner loop to
-# the outer update (31-32), each update a `br` back to its own `loop`.
+## Nested loops: the inner `continue` falls to the update (28-29), the
+## inner `break` is a `br_if` out of the `block` around the inner loop to
+## the outer update (31-32), each update a `br` back to its own `loop`.
 expect {
 	src = program_text([
 		"for (let i = 0; i < 3; i++) {",
@@ -944,9 +925,9 @@ expect {
 	Structure.main_text(src) == program_text(words)
 }
 
-# A labelled `continue` and `break` reach past the inner loop: `continue
-# outer` falls off it to the outer update (25-26), and `break outer` is a
-# `br_if` out of the `block` around the outer loop.
+## A labelled `continue` and `break` reach past the inner loop: `continue
+## outer` falls off it to the outer update (25-26), and `break outer` is a
+## `br_if` out of the `block` around the outer loop.
 expect {
 	src = program_text([
 		"outer: for (let i = 0; i < 3; i++) {",
@@ -965,16 +946,16 @@ expect {
 	Structure.main_text(src) == program_text(words)
 }
 
-# `&&` short-circuits: `SkipIfFalsy` jumps over the right side to the
-# `if`'s test, a merge of the two ways.
+## `&&` short-circuits: `SkipIfFalsy` jumps over the right side to the
+## `if`'s test, a merge of the two ways.
 expect {
 	src = program_text(["let a = 1;", "let b = 2;", "if (a && b) { console.log(a); }"])
 	Structure.main_text(src) == "0-4 t5 i32.eqz if 6 end t7 i32.eqz if 8-12 end 13"
 }
 
-# An early return inside a loop: the `return` (8-9) is placed after the
-# `loop`, which the test falls off to reach it, and the loop's exit (13-14)
-# after the `block` the head's test leaves by.
+## An early return inside a loop: the `return` (8-9) is placed after the
+## `loop`, which the test falls off to reach it, and the loop's exit (13-14)
+## after the `block` the head's test leaves by.
 expect {
 	src = program_text([
 		"function f(n) {",
@@ -987,15 +968,15 @@ expect {
 	Structure.code_text(src, 0) == words
 }
 
-# A `try` is refused: its handler is a way in no jump names.
+## A `try` is refused: its handler is a way in no jump names.
 expect {
 	src = "try { console.log(1); } catch (e) { console.log(2); }"
 	Structure.main_text(src) == "unsupported at 0: a try's handler"
 }
 
-# Two blocks that each jump into the other, both reached from the first:
-# the back edge's target (3) doesn't dominate the jump at 2, so the graph
-# is irreducible and refused.
+## Two blocks that each jump into the other, both reached from the first:
+## the back edge's target (3) doesn't dominate the jump at 2, so the graph
+## is irreducible and refused.
 expect {
 	instructions : List(Bytecode.Op)
 	instructions = [
@@ -1010,7 +991,7 @@ expect {
 	said == "irreducible: the jump at 2 to 3"
 }
 
-# Code that runs off its end, and a jump past it, are refused.
+## Code that runs off its end, and a jump past it, are refused.
 expect {
 	falls : List(Bytecode.Op)
 	falls = [PushUndefined]
@@ -1019,4 +1000,26 @@ expect {
 	falls_said = Structure.refusal_or_text(Structure.structured_items(falls))
 	past_said = Structure.refusal_or_text(Structure.structured_items(past))
 	falls_said == "falls off the end after 0" and past_said == "out of range: the jump at 0"
+}
+
+## How control leaves each kind of instruction, for the structure: a target
+## past the code's end, a `Loop` before its start and a `try` refused, a
+## fault falling on as laid out.
+expect {
+	at = 10
+	size = 14
+	try_refused = Err(Unsupported({ at, why: "a try's handler" }))
+	[
+		(Jump(2), Ok(JumpTo(13))),
+		(Jump(3), Err(OutOfRange(10))),
+		(Loop(4), Ok(JumpTo(7))),
+		(Loop(12), Err(OutOfRange(10))),
+		(SkipIfDefined(1), Ok(Branch(12))),
+		(IterNext({ slot: 1, exit: 3 }), Err(OutOfRange(10))),
+		(EnterTry({ handler: 1, kind: Catching }), try_refused),
+		(LeaveTry, Ok(Plain)),
+		(ThrowConstant({ line: 1, column: 1 }), Ok(Plain)),
+		(Rethrow, Ok(Stop)),
+		(Finish, Ok(Stop)),
+	].all(|(instruction, flow)| flow_of(instruction, { at, size }) == flow)
 }

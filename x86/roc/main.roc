@@ -15,5 +15,6 @@ package
 		KnownFunctions,
 		Lowering,
 		LoweringBasics,
+		SkipThreading,
 	]
 	{ js: "../../js/roc/main.roc" }

@@ -67,6 +67,7 @@
 ## `most_program_instructions`; a loop past either is left as it is.
 import js.Ast
 import js.Bytecode
+import js.Successors
 import LoweringBasics
 
 Versioning :: [].{
@@ -150,10 +151,6 @@ Versioning :: [].{
 	## ones of a nest first, as the versioning reads them (for LoopInvariants).
 	loop_ranges : Bytecode.Code -> List((U64, U64))
 	loop_ranges = |code| outer_first_loops(code)
-
-	## The place a jump at `at` goes to, or `NoJump`.
-	target_of : Bytecode.Op, U64 -> Try(U64, [NoJump])
-	target_of = |instruction, at| jump_target(instruction, at)
 
 	## The jump at `at` aimed at `target` (for CountedWalks).
 	aimed_at : Bytecode.Op, { at : U64, target : U64 } -> Bytecode.Op
@@ -330,7 +327,7 @@ loop_choice = |
 		if inside(at) and !is_copyable(instruction) {
 			return Err(NotVersioned)
 		}
-		crossing = match jump_target(instruction, at) {
+		crossing = match Successors.target_of(Successors.of(instruction, at)) {
 			Ok(target) => {
 				leaves_backwards = inside(at) and target < head
 				enters_inside = !inside(at) and inside(target) and target != head
@@ -473,7 +470,7 @@ live_masks = |instructions, tracked| {
 			{
 				reads: named.reads.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
 				sets: named.sets.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
-				next: next_places(instruction, at),
+				next: Successors.next_places(Successors.of(instruction, at), at),
 			}
 		},
 	)
@@ -557,26 +554,8 @@ slot_named = |instruction|
 		_ => { reads: [], sets: [] }
 	}
 
-## The places an instruction at `at` goes on to: where it jumps, and the
-## next place unless it never falls through (a `Jump`, a `Loop`, a return,
-## a throw or the program's end).
-next_places : Bytecode.Op, U64 -> List(U64)
-next_places = |instruction, at| {
-	jumped = match jump_target(instruction, at) {
-		Ok(target) => [target]
-		Err(NoJump) => []
-	}
-	falls = match instruction {
-		Jump(_) | Loop(_) | Return | Throw(_) | Finish | Rethrow => False
-		_ => True
-	}
-	if falls {
-		jumped.append(at + 1)
-	} else {
-		jumped
-	}
-}
-
+## Liveness over a counting loop: a slot set before each read is dead at
+## the head, one read after the loop is live.
 expect {
 	# let s0; while (s1 < 3) { s2 = s1; s1 = s2 + 1 } s3 = s1; return s0
 	# s2 is set before each read, so dead at the head and past the exit; s1 is
@@ -610,6 +589,7 @@ expect {
 	live_at_head and live_past_exit
 }
 
+## Liveness over a loop with two exits, both to a read.
 expect {
 	# while (s1) { s2 = 1; if (s0) break } return s2: the loop reads s2
 	# nowhere, but both its exits lead to the read, so s2 is live at the head
@@ -631,6 +611,7 @@ expect {
 	is_live(0) and is_live(8)
 }
 
+## An untracked slot is live, and so is each past 64 tracked.
 expect {
 	# A slot it didn't track is live, and so is each past 64 tracked.
 	many = List.repeat(0, 65).map_with_index(|_, at| at)
@@ -946,7 +927,7 @@ exit_targets = |code, loop| {
 	var $out = []
 	for old in loop.head..<(loop.back + 1) {
 		instruction = code.ops.get(old) ?? crash "Versioning.exit_targets: a loop's place"
-		match jump_target(instruction, old) {
+		match Successors.target_of(Successors.of(instruction, old)) {
 			Ok(target) if target > loop.back and !$out.contains(target) => {
 				$out = $out.append(target)
 			}
@@ -962,7 +943,7 @@ moved_outside : Bytecode.Code, { placement : Placement, old : U64 } -> Bytecode.
 moved_outside = |code, { placement, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_outside: a place"
 	at = placement.placed_at.get(old) ?? crash "Versioning.moved_outside: a placed place"
-	match jump_target(instruction, old) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) => jump_with_target(
 			instruction,
 			{ at, target: landing_place(placement, target) },
@@ -994,7 +975,7 @@ moved_generic : Bytecode.Code,
 moved_generic = |code, { placement, loop, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_generic: a place"
 	at = placement.placed_at.get(old) ?? crash "Versioning.moved_generic: a placed place"
-	match jump_target(instruction, old) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) if target >= loop.head and target <= loop.back => {
 			inner = placement.placed_at.get(target) ?? crash "Versioning.moved_generic: a target"
 			jump_with_target(instruction, { at, target: inner })
@@ -1026,7 +1007,7 @@ moved_fast = |code, { layout, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_fast: a place"
 	at = layout.fast + old - loop.head
 	renamed = slots_renamed(instruction, loop)
-	match jump_target(instruction, old) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) if target >= loop.head and target <= loop.back =>
 			jump_with_target(renamed, { at, target: layout.fast + target - loop.head })
 		Ok(target) => {
@@ -1052,20 +1033,6 @@ slots_renamed = |instruction, loop| {
 		_ => instruction
 	}
 }
-
-## The place a jump at `at` goes to (Bytecode's header: every jump is
-## relative to the instruction after it), as Inlining reads it.
-jump_target : Bytecode.Op, U64 -> Try(U64, [NoJump])
-jump_target = |instruction, at|
-	match instruction {
-		Jump(skip) | JumpIfFalse(skip) | SkipIfFalsy(skip) | SkipIfTruthy(skip) => Ok(at + 1 + skip)
-		SkipIfDefined(skip) | SkipIfNotUndefined(skip) => Ok(at + 1 + skip)
-		JumpIfSame(skip) | ShortIfNullish(skip) => Ok(at + 1 + skip)
-		IterNext({ slot: _, exit }) => Ok(at + 1 + exit)
-		EnterTry({ handler, kind: _ }) => Ok(at + 1 + handler)
-		Loop(back) => Ok(at + 1 - back)
-		_ => Err(NoJump)
-	}
 
 ## The jump at `at` aimed at `target`.
 jump_with_target : Bytecode.Op, { at : U64, target : U64 } -> Bytecode.Op

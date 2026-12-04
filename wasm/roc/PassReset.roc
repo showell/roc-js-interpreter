@@ -62,6 +62,8 @@
 ## No routine keeps a string, a cache or an interned value: there is no
 ## runtime cache for the reset to refuse around.
 import js.Bytecode
+import js.Successors
+import js.InstructionSamples
 import SlotEffects
 
 PassReset :: [].{
@@ -400,27 +402,50 @@ union_of = |one, other| other.to_list().fold(one, |so_far, slot| so_far.insert(s
 item_at : List(item), U64 -> item
 item_at = |items, index| items.get(index) ?? crash "PassReset.item_at: an index inside its list"
 
-## The places control may go to after an instruction, or `Unfollowed` for
-## one the walk doesn't follow (a `try`, a `throw`).
+## The places control may go to after an instruction, the next place
+## first, or `Unfollowed` for one the walk doesn't follow: a `try`, a throw,
+## a `Loop` before the code's start, and the jumps of `??`, `?.` and a
+## default, which the lowering refuses wherever they run.
 ways_of : Bytecode.Op, U64 -> Try(List(U64), [Unfollowed])
 ways_of = |instruction, at| match instruction {
-	Jump(count) => Ok([at + 1 + count])
-	Loop(count) =>
-		if count <= at + 1 {
-			Ok([at + 1 - count])
-		} else {
-			Err(Unfollowed)
-		}
-	JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) => Ok([
-		at + 1,
-		at + 1 + count,
-	])
-	IterNext({ exit, .. }) => Ok([at + 1, at + 1 + exit])
-	Return | Finish => Ok([])
-	EnterTry(_) | LeaveTry | Rethrow | Throw(_) => Err(Unfollowed)
-	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) => Err(Unfollowed)
+	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => Err(Unfollowed)
+	# The kinds that may go anywhere but on (`names_a_place`'s, and the
+	# returns) ask Successors; every other goes on to the next place, without a
+	# call of `Successors.of` for each pass over each instruction, which costs the
+	# dev build more than the walk it serves.
+	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) =>
+		successor_ways(Successors.of(instruction, at), at)
+	IterNext(_) | EnterTry(_) | Throw(_) | Rethrow | Return | Finish =>
+		successor_ways(Successors.of(instruction, at), at)
 	_ => Ok([at + 1])
 }
+
+## The ways a shape of successors gives the walk, the next place first.
+successor_ways : Successors.Shape, U64 -> Try(List(U64), [Unfollowed])
+successor_ways = |shape, at| match shape {
+	Falls | Faults => Ok([at + 1])
+	Jumps(target) | Loops(At(target)) => Ok([target])
+	Branches(target) | Steps(target) => Ok([at + 1, target])
+	Returns => Ok([])
+	Loops(BeforeStart) | Guards(_) | Throws => Err(Unfollowed)
+}
+
+## `ways_of`'s fast way on is exactly what Successors gives: every kind but the
+## four the walk doesn't follow has the ways its successors give, at the start of
+## a code and past it.
+expect InstructionSamples.sample_instructions.all(
+	|instruction|
+		match instruction {
+			SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => True
+			_ =>
+				[0, 3, 10].all(
+					|at| {
+						shape = Successors.of(instruction, at)
+						ways_of(instruction, at) == successor_ways(shape, at)
+					},
+				)
+		},
+)
 
 ## The stack's views at a place, if the walk reached it.
 views_at : PassReset.Code, U64 -> Try(List(PassReset.View), [Unreached])
@@ -915,4 +940,26 @@ expect {
 		],
 	}
 	met == Ok(wanted) and deeper == Err(Refused)
+}
+
+## The ways the reset's walk follows from each kind of instruction at place
+## 10, the next place first; the jumps of `??`, `?.` and a default, a `try`
+## and a throw unfollowed, a fault falling on as laid out.
+expect {
+	[
+		(Pop, Ok([11])),
+		(Jump(2), Ok([13])),
+		(Loop(4), Ok([7])),
+		(Loop(12), Err(Unfollowed)),
+		(SkipIfFalsy(2), Ok([11, 13])),
+		(IterNext({ slot: 1, exit: 3 }), Ok([11, 14])),
+		(SkipIfDefined(2), Err(Unfollowed)),
+		(SkipIfNotUndefined(2), Err(Unfollowed)),
+		(ShortIfNullish(2), Err(Unfollowed)),
+		(LeaveTry, Err(Unfollowed)),
+		(EnterTry({ handler: 2, kind: Catching }), Err(Unfollowed)),
+		(Throw({ line: 1, column: 1 }), Err(Unfollowed)),
+		(ThrowConstant({ line: 1, column: 1 }), Ok([11])),
+		(Return, Ok([])),
+	].all(|(instruction, ways)| ways_of(instruction, 10) == ways)
 }

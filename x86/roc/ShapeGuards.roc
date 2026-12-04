@@ -48,6 +48,7 @@
 ## function that adds no key anywhere (KnownFunctions' `adds_no_key`)
 ## needs no test at all.
 import js.Bytecode
+import js.Successors
 import js.Compile
 import js.Parser
 import Assembly
@@ -430,15 +431,7 @@ names_cell = |code, slot| {
 
 ## Whether an instruction may jump (anything but falling to the next).
 has_target : Bytecode.Op, U64 -> Bool
-has_target = |instruction, at|
-	match instruction {
-		IterNext(_) | EnterTry(_) => True
-		_ =>
-			match Versioning.target_of(instruction, at) {
-				Ok(_) => True
-				Err(NoJump) => False
-			}
-	}
+has_target = |instruction, at| Successors.target_of(Successors.of(instruction, at)).is_ok()
 
 ## The keys every code of a program keeps the shape of, each code's in
 ## order, for the expects: `a` and `b` expected at places 0 and 1, and a
@@ -465,8 +458,8 @@ planned_keys = |source_lines| {
 	)
 }
 
-# A parameter's key read in a loop with a call is kept, read there more
-# often than the call is made; one read only outside it is not.
+## A parameter's key read in a loop with a call is kept, read there more
+## often than the call is made; one read only outside it is not.
 expect planned_keys([
 	"function g() { return 1; }",
 	"function f(st, n) {",
@@ -477,7 +470,7 @@ expect planned_keys([
 	"console.log(f({ a: 1, b: 2 }, 3));",
 ]) == ["a"]
 
-# A loop with no call is LoopInvariants' to keep: nothing here.
+## A loop with no call is LoopInvariants' to keep: nothing here.
 expect planned_keys([
 	"function f(st, n) {",
 	"  let s = 0;",
@@ -487,7 +480,7 @@ expect planned_keys([
 	"console.log(f({ a: 1, b: 2 }, 3));",
 ]) == []
 
-# A parameter written again is not kept.
+## A parameter written again is not kept.
 expect planned_keys([
 	"function g() { return 1; }",
 	"function f(st, n) {",

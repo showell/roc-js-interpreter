@@ -75,6 +75,8 @@
 import js.Ast
 import js.Bytecode
 import js.Compile
+import js.Successors
+import js.InstructionSamples
 import js.Parser
 import Arguments
 import Arrays
@@ -2003,18 +2005,24 @@ invariant_products = |ops, integer_slots| {
 			Ok(Loop(back)) if back <= $at and back >= 1 => {
 				$ends = $ends.insert($at + 1 - back, $at)
 			}
-			Ok(Jump(skip)) | Ok(JumpIfFalse(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(SkipIfFalsy(skip)) | Ok(SkipIfTruthy(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(SkipIfDefined(skip)) | Ok(SkipIfNotUndefined(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(JumpIfSame(skip)) | Ok(ShortIfNullish(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
+			# The kinds that may jump, as `jump_targets` names them: only these ask
+			# Successors (`jump_targets`' doc says why).
+			Ok(Jump(_))
+			| Ok(Loop(_))
+			| Ok(JumpIfFalse(_))
+			| Ok(SkipIfFalsy(_))
+			| Ok(SkipIfTruthy(_))
+			| Ok(SkipIfDefined(_))
+			| Ok(SkipIfNotUndefined(_))
+			| Ok(JumpIfSame(_))
+			| Ok(ShortIfNullish(_))
+			| Ok(IterNext(_)) =>
+				match Successors.forward_landing(Successors.of(item_at(ops, $at), $at)) {
+					Ok(landing) => {
+						$landings = $landings.insert(landing)
+					}
+					Err(NoJump) => {}
+				}
 			_ => {}
 		}
 		$at = $at + 1
@@ -2085,6 +2093,45 @@ expect {
 	written = found("function f(a,b,n){let s=0;for(let i=0;i<n;i++){s=s+a*b+i;a=a+1}return s}")
 	outside = found("function f(a,b){let s=0;s=s+a*b;return s}")
 	hoisted == 1 and written == 0 and outside == 0
+}
+
+## `invariant_products`' scan finds a forward jump's landing on a loop's
+## head, for each kind of jump SlotEffects.roc names (one it doesn't name
+## stops the scan before it reads a landing): with such a jump put before
+## the code, aimed at the head, the product stays in the loop. An
+## `IterNext`'s exit lands on no forward landing, nor does a `Pop` aim
+## anywhere, so with either the product is made before the loop still.
+expect {
+	text = "function f(a,b,n){let s=0;for(let i=0;i<n;i++)s=s+a*b+i;return s}"
+	tree = Parser.program_of(text, Core) ?? crash "Lower: a program that parses"
+	program = Compile.program(tree) ?? crash "Lower: a program that compiles"
+	all = Set.from_list([0, 1, 2, 3, 4, 5, 6, 7])
+	products_with = |first|
+		program.codes.join_map(
+			|code| {
+				heads = code.ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
+					|(instruction, at)|
+						match instruction {
+							Loop(back) if back >= 1 and back <= at => Ok(at + 1 - back)
+							_ => Err(NoLoop)
+						},
+				)
+				match heads.first() {
+					Ok(head) => invariant_products([first(head)].concat(code.ops), all)
+					Err(_) => []
+				}
+			},
+		).len()
+	landing = [
+		|head| Jump(head),
+		|head| JumpIfFalse(head),
+		|head| SkipIfFalsy(head),
+		|head| SkipIfTruthy(head),
+		|head| JumpIfSame(head),
+	]
+	landing.all(|first| products_with(first) == 0)
+		and products_with(|head| IterNext({ slot: 40, exit: head })) == 1
+		and products_with(|_| Pop) == 1
 }
 
 ## A hoisted product's operand as `i64` code: its local, or its literal.
@@ -3564,26 +3611,20 @@ successors = |context, { at, state }| {
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
 	match instruction {
-		Jump(count) => Ok([{ to: at + 1 + count, state }])
-		Loop(count) =>
-			if count <= at + 1 {
-				Ok([{ to: at + 1 - count, state }])
-			} else {
-				Err("a jump before the code's start")
+		Jump(_) | Loop(_) =>
+			match Successors.of(instruction, at) {
+				Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
+				Loops(BeforeStart) => Err("a jump before the code's start")
+				Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "Lower.successors: a Jump or a Loop goes"
 			}
-		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
-			branch_successors(context, { low, instruction, at, count, state })
-		IterNext({ exit, .. }) =>
-			branch_successors(
-				context,
-				{
-					low,
-					instruction,
-					at,
-					count: exit,
-					state,
-				},
-			)
+		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
+			match Successors.of(instruction, at) {
+				Branches(target) | Steps(target) =>
+					branch_successors(context, { low, instruction, at, target, state })
+				Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "Lower.successors: a conditional jump branches"
+			}
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -3599,20 +3640,20 @@ successors = |context, { at, state }| {
 	}
 }
 
-## A conditional jump's two ways: the place `count` past it, with the
-## kinds the jump keeps, and the next place, with those that fall through.
+## A conditional jump's two ways: its target, with the kinds the jump
+## keeps, and the next place, with those that fall through.
 branch_successors : Context,
 {
 	low : Low,
 	instruction : Bytecode.Op,
 	at : U64,
-	count : U64,
+	target : U64,
 	state : State,
 } -> Try(List({ to : U64, state : State }), Str)
-branch_successors = |context, { low, instruction, at, count, state }| {
+branch_successors = |context, { low, instruction, at, target, state }| {
 	jumped = jump_lowered(context, { low, instruction })?
 	Ok([
-		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
+		{ to: target, state: { ..state, kinds: jumped.taken_kinds } },
 		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
 	])
 }
@@ -4591,21 +4632,39 @@ branch_free_lowered = |context, { low, test }| {
 	}
 }
 
-## Every place a jump of the code lands.
+## Every place a jump of the code lands. Only the kinds that may jump ask
+## Successors: a call of `Successors.of` for each instruction costs the dev build
+## more than the scan it serves, here and in `invariant_products`, which
+## asks for the same kinds.
 jump_targets : List(Bytecode.Op) -> List(U64)
 jump_targets = |ops|
 	ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
 		|(instruction, at)|
 			match instruction {
-				Jump(count) | JumpIfFalse(count) => Ok(at + 1 + count)
-				SkipIfFalsy(count) | SkipIfTruthy(count) => Ok(at + 1 + count)
-				JumpIfSame(count) | SkipIfDefined(count) => Ok(at + 1 + count)
-				SkipIfNotUndefined(count) | ShortIfNullish(count) => Ok(at + 1 + count)
-				Loop(count) if count <= at + 1 => Ok(at + 1 - count)
-				IterNext({ exit, .. }) => Ok(at + 1 + exit)
+				Jump(_)
+				| Loop(_)
+				| JumpIfFalse(_)
+				| SkipIfFalsy(_)
+				| SkipIfTruthy(_)
+				| SkipIfDefined(_)
+				| SkipIfNotUndefined(_)
+				| JumpIfSame(_)
+				| ShortIfNullish(_)
+				| IterNext(_) =>
+					Successors.jump_landing(Successors.of(instruction, at))
 				_ => Err(NoJump)
 			},
 	)
+
+## `jump_targets`' fast way past the kinds that land nowhere loses nothing:
+## it gives what Successors gives over every kind of instruction, where each kind
+## sits at a place of its own, and so does `invariant_products`' scan, which
+## asks Successors for the same kinds.
+expect {
+	ops = InstructionSamples.sample_instructions
+	slow = ops.map_with_index(|instruction, at| Successors.of(instruction, at))
+	jump_targets(ops) == slow.keep_oks(Successors.jump_landing)
+}
 
 ## The state the pass found at a place the structure reaches.
 state_at : States, U64 -> State

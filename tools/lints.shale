@@ -95,9 +95,12 @@ const HELD = {
   ["js/find_calls_nested_three_deep/nested"] = 15,
   ["js/find_names_that_disagree_with_their_types/no_value"] = 1,
   ["js/find_names_that_differ_across_lookalike_modules/twin_name"] = 12,
-  -- 30: the 28 at the move, and js/roc/JsDump.roc's IterStart and
-  -- IterNext, Bytecode.Op's own tag names, which its printer must match.
-  ["js/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 30,
+  -- 34: the 28 at the move, and js/roc/JsDump.roc's IterStart and
+  -- IterNext, Bytecode.Op's own tag names, which its printer must match;
+  -- code-shape's four more, the same names (IterNext, IterStart, PushNull
+  -- and Ast's Null) in Successors.roc and InstructionSamples.roc, which name
+  -- every kind of instruction.
+  ["js/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 34,
   ["js/roc/find_names_and_docs_that_say_too_little/module_doc"] = 1,
   -- 82: the 19 at the move, and 63 more since Shale's `single` counts
   -- helpers of up to four statements and a `##` doc no longer keeps one

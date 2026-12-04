@@ -141,6 +141,7 @@ import RuntimeBuilders
 import RuntimeCode
 import RuntimePosts
 import ShapeGuards
+import SkipThreading
 import Versioning
 import X86
 
@@ -271,7 +272,7 @@ limited_lowering : Bytecode.Program,
 	proved : LoweringBasics.Proved,
 } -> Try(Tried, [Refused(Str)])
 limited_lowering = |compiled, { flip, limits, proved }| {
-	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
+	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
 	# The walks counted first (CountedWalks), and the program as it was
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
@@ -583,46 +584,6 @@ rules_items = |program, { limits, proved }| {
 ## No loop of the program's codes placed twice.
 plain_versions_of : Bytecode.Program -> List(LoweringBasics.Versions)
 plain_versions_of = |program| program.codes.map(|_| LoweringBasics.plain_versions)
-
-## A code with each `SkipIfFalsy` that comes to a `JumpIfFalse` made that
-## jump (the header's `A && THAT AN if TESTS JUMPS ONCE`).
-threaded_skips : Bytecode.Code -> Bytecode.Code
-threaded_skips = |code| {
-	# Where a falsy value skipped from `at` past `skip` instructions ends
-	# up: the `JumpIfFalse`'s target, through any `SkipIfFalsy` between.
-	falsy_target = |at, skip| {
-		var $place = at + 1 + skip
-		var $found = Err(NoJump)
-		var $looking = True
-		while $looking {
-			match code.ops.get($place) {
-				Ok(SkipIfFalsy(next)) => {
-					$place = $place + 1 + next
-				}
-				Ok(JumpIfFalse(next)) => {
-					$found = Ok($place + 1 + next)
-					$looking = False
-				}
-				_ => {
-					$looking = False
-				}
-			}
-		}
-		$found
-	}
-	threaded = code.ops.map_with_index(
-		|instruction, at|
-			match instruction {
-				SkipIfFalsy(skip) =>
-					match falsy_target(at, skip) {
-						Ok(target) => JumpIfFalse(target - at - 1)
-						Err(NoJump) => instruction
-					}
-				_ => instruction
-			},
-	)
-	{ ..code, ops: threaded }
-}
 
 ## The program's machine code, as `items_unposted` lowers it, through the
 ## post-passes: for the expects, which compare two rules' code.
@@ -3925,7 +3886,7 @@ loop_targets = |code| {
 ## skips to the `JumpIfFalse` after `b`, which then drops it and jumps. Each
 ## code is lowered with every `SkipIfFalsy` whose skip comes to a
 ## `JumpIfFalse` (through any other `SkipIfFalsy`, as `a && b && c` does)
-## made a `JumpIfFalse` to that one's target (`threaded_skips`): the same
+## made a `JumpIfFalse` to that one's target (SkipThreading.roc): the same
 ## value dropped, the same place reached. The `JumpIfFalse` after `b` is
 ## then reached by `b` alone, so a test before each jump is fused with it.
 ## x86/tests/equal-jumps.js holds `&&`s of one, two and three tests to node.

@@ -15,7 +15,7 @@
 ## analysis's facts gave, byte for byte:
 ##
 ## - **The program** is the bytecode with each `SkipIfFalsy` that comes to a
-##   `JumpIfFalse` made that jump (Lowering.roc's `threaded_skips`), its
+##   `JumpIfFalse` made that jump (x86's SkipThreading.roc), its
 ##   walks counted (CountedWalks), its calls put in line (Inlining) and its
 ##   walks counted again: the program the analysis takes first, and keeps
 ##   whenever it types it.
@@ -48,6 +48,7 @@ import x86.Escapes
 import x86.Inlining
 import x86.KnownFunctions
 import x86.LoweringBasics
+import x86.SkipThreading
 
 Kinds :: [].{
 
@@ -140,7 +141,7 @@ Kinds :: [].{
 ## counted, its calls put in line and its walks counted again.
 lowered_program : Bytecode.Program -> Bytecode.Program
 lowered_program = |compiled| {
-	threaded = { ..compiled, codes: compiled.codes.map(threaded_skips) }
+	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
 	counted = CountedWalks.counted_program(threaded)
 	walked = if counted.walks > 0 {
 		counted.program
@@ -157,46 +158,6 @@ lowered_program = |compiled| {
 	} else {
 		inlining.program
 	}
-}
-
-## A code with each `SkipIfFalsy` that comes to a `JumpIfFalse` made that
-## jump, as js-x86's lowering makes it (Lowering.roc's `threaded_skips`).
-threaded_skips : Bytecode.Code -> Bytecode.Code
-threaded_skips = |code| {
-	# Where a falsy value skipped from `at` past `skip` instructions ends
-	# up: the `JumpIfFalse`'s target, through any `SkipIfFalsy` between.
-	falsy_target = |at, skip| {
-		var $place = at + 1 + skip
-		var $found = Err(NoJump)
-		var $looking = True
-		while $looking {
-			match code.ops.get($place) {
-				Ok(SkipIfFalsy(next)) => {
-					$place = $place + 1 + next
-				}
-				Ok(JumpIfFalse(next)) => {
-					$found = Ok($place + 1 + next)
-					$looking = False
-				}
-				_ => {
-					$looking = False
-				}
-			}
-		}
-		$found
-	}
-	threaded = code.ops.map_with_index(
-		|instruction, at|
-			match instruction {
-				SkipIfFalsy(skip) =>
-					match falsy_target(at, skip) {
-						Ok(target) => JumpIfFalse(target - at - 1)
-						Err(NoJump) => instruction
-					}
-				_ => instruction
-			},
-	)
-	{ ..code, ops: threaded }
 }
 
 ## By each code's index, whether it is reached (the header's rule).
