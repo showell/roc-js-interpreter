@@ -494,7 +494,10 @@ KavaBindings :: [].{
 		}
 		before = facts.get(variable) ?? none
 		let_go = facts.insert(variable, none)
-		{ ..emptied, bindings: { ..emptied.bindings, facts: let_go.insert(variable, change(before)) } }
+		{
+			..emptied,
+			bindings: { ..emptied.bindings, facts: let_go.insert(variable, change(before)) },
+		}
 	}
 
 	## How often a store here runs for each value of `variable`: the loops
@@ -521,7 +524,10 @@ KavaBindings :: [].{
 					}
 				}
 				Body(serial) => {
-					$crossed = !KavaBindings.is_within(walk, { inner: variable.scope, outer: serial })
+					$crossed = !KavaBindings.is_within(
+						walk,
+						{ inner: variable.scope, outer: serial },
+					)
 					$done = True
 				}
 			}
@@ -563,7 +569,7 @@ KavaBindings :: [].{
 		walk.surroundings.drop_first($first).map(
 			|around| match around {
 				Loop({ id, .. }) => id
-				Body(_) => crash "KavaBindings.loops_for: no function starts inside the loops it found"
+				Body(_) => crash "KavaBindings.loops_for: no Body inside the loops found"
 			},
 		)
 	}
@@ -773,7 +779,10 @@ KavaBindings :: [].{
 				}
 			}
 		}
-		is_inner = $body == 0 or KavaBindings.is_within(walk, { inner: variable.scope, outer: $body })
+		is_inner = $body == 0 or KavaBindings.is_within(
+			walk,
+			{ inner: variable.scope, outer: $body },
+		)
 		if !is_inner {
 			return Ok(Unsized("is stepped inside a function, as often as it is called"))
 		}
@@ -885,10 +894,7 @@ KavaBindings :: [].{
 		# a program's functions.
 		facts_before = inside.bindings.facts
 		functions_before = inside.bindings.functions
-		emptied = {
-			..inside,
-			bindings: { ..inside.bindings, facts: Dict.empty(), functions: [] },
-		}
+		emptied = { ..inside, bindings: { ..inside.bindings, facts: Dict.empty(), functions: [] } }
 		var $facts = facts_before
 		var $index = 0
 		for parameter in definition.parameters {
@@ -1408,11 +1414,7 @@ KavaBindings :: [].{
 			bound = KavaBindings.pattern(shaped, { pattern: loop.pattern, write: item })
 			# Its item is bound again each pass, so a variable lives across the
 			# passes only from the scope the loop is written in.
-			walked = Loop({
-				count: LengthOf(loop.iterable),
-				scope,
-				id,
-			})
+			walked = Loop({ count: LengthOf(loop.iterable), scope, id })
 			body = KavaBindings.statement(KavaBindings.surround(bound, walked), loop.body)
 			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
 		}
@@ -1731,7 +1733,11 @@ KavaBindings :: [].{
 	is_callee_bound = |walk, callee| {
 		named = match callee {
 			Name(_, slot, _) => Ok(slot)
-			Member(Name(_, slot, _), _, _) => Ok(slot)
+			Member(
+				Name(_, slot, _),
+				_,
+				_,
+			) => Ok(slot)
 			_ => Err(Unnamed)
 		}
 		match named {
