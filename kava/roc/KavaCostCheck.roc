@@ -5602,7 +5602,8 @@ KavaCostCheck :: [].{
 						if next.element {
 							for store in facts.stores {
 								is_item = KavaCostCheck.is_item_store(store)
-								if !is_item and !KavaCostCheck.keeping_methods.contains(store.method) {
+								is_kept = KavaCostCheck.keeping_methods.contains(store.method)
+								if !is_item and !is_kept {
 									for at in store.places {
 										$waiting = $waiting.append({
 											place: KavaBindings.place_at(
@@ -5666,8 +5667,12 @@ KavaCostCheck :: [].{
 		}
 		match $untraced.first() {
 			Ok(why) if !$outside.is_empty() => Err(Untracked(why))
-			_ if $grown_fault != Err(Bounded) => Err(Overgrown($grown_fault ?? { why: "", fix: "" }))
-			_ if $self_grown != "" => Err(Overgrown({ why: $self_grown, fix: KavaCostCheck.once_a_trip }))
+			_ if $grown_fault != Err(Bounded) => Err(
+				Overgrown($grown_fault ?? { why: "", fix: "" }),
+			)
+			_ if $self_grown != "" => Err(
+				Overgrown({ why: $self_grown, fix: KavaCostCheck.once_a_trip }),
+			)
 			_ => Ok($outside)
 		}
 	}
@@ -5708,12 +5713,21 @@ KavaCostCheck :: [].{
 						match write.assigned {
 							Given(value) => {
 								is_alias = KavaBindings.alias_places(value).any(
-									|at| KavaBindings.place_at(bindings, { at, name: "" }) == Bound(alias.variable),
+									|at| KavaBindings.place_at(
+										bindings,
+										{ at, name: "" },
+									) == Bound(alias.variable),
 								)
 								if is_alias and !$seen.contains(other) {
 									$seen = $seen.insert(other)
-									said = "`${other_facts.name}` is given `${alias.facts.name}` at line ${write.line.to_str()}"
-									$aliases = $aliases.append({ variable: other, facts: other_facts, via: said })
+									given = "is given `${alias.facts.name}`"
+									at_line = "at line ${write.line.to_str()}"
+									said = "`${other_facts.name}` ${given} ${at_line}"
+									$aliases = $aliases.append({
+										variable: other,
+										facts: other_facts,
+										via: said,
+									})
 								}
 							}
 							_ => {}
@@ -5726,13 +5740,17 @@ KavaCostCheck :: [].{
 			fault = if element {
 				KavaCostCheck.item_growth(alias.facts)
 			} else {
-				KavaCostCheck.length_growth(bindings, { variable: alias.variable, facts: alias.facts })
+				KavaCostCheck.length_growth(
+					bindings,
+					{ variable: alias.variable, facts: alias.facts },
+				)
 			}
 			match fault {
 				Ok(found) if alias.via == "" => return Ok(found)
 				Ok(found) => {
 					root = facts.name
-					fix = "never grow `${root}` through an alias; ${KavaCostCheck.allowed_growth(root)}"
+					allowed = KavaCostCheck.allowed_growth(root)
+					fix = "never grow `${root}` through an alias; ${allowed}"
 					return Ok({ why: "${alias.via}, and ${found.why}", fix })
 				}
 				Err(Bounded) => {}
@@ -5759,7 +5777,10 @@ KavaCostCheck :: [].{
 	## What to do about a walked fresh array grown in nested loops or a
 	## callback, or written from itself: the older faults' words.
 	once_a_trip : Str
-	once_a_trip = "grow it at most once a trip of one loop (`push`, `++`), or walk what it is built from instead"
+	once_a_trip = {
+		grow = "grow it at most once a trip of one loop (`push`, `++`)"
+		"${grow}, or walk what it is built from instead"
+	}
 
 	## The allow-list's fix: what a measured fresh array may do.
 	allowed_growth : Str -> Str
@@ -5775,14 +5796,16 @@ KavaCostCheck :: [].{
 	item_growth : KavaBindings.VariableFacts -> Try(KavaCostCheck.GrowthFault, [Bounded])
 	item_growth = |facts| {
 		for store in facts.stores {
-			if KavaCostCheck.is_item_store(store) and !KavaCostCheck.keeping_methods.contains(store.method) {
+			is_kept = KavaCostCheck.keeping_methods.contains(store.method)
+			if KavaCostCheck.is_item_store(store) and !is_kept {
 				stored = if store.method == "" {
 					"is written by index"
 				} else {
 					"is grown by `${store.method}`"
 				}
 				at_line = "at line ${store.line.to_str()}"
-				fix = "grow no item of `${facts.name}` once its items are walked: build each row as a local of its own"
+				walked = "grow no item of `${facts.name}` once its items are walked"
+				fix = "${walked}: build each row as a local of its own"
 				return Ok({ why: "an item of `${facts.name}` ${stored} ${at_line}", fix })
 			}
 		}
@@ -5810,7 +5833,10 @@ KavaCostCheck :: [].{
 				Method if KavaCostCheck.ungrowing_methods.contains(store.method) => Free
 				# Run once, a spread adds the size of what it spreads, which
 				# its own walk prices.
-				Method if store.method == "push" and KavaCostCheck.trips_past_reset(facts, store.loops) == 0 and store.repeated != InFunction => {
+				Method if store.method == "push" and KavaCostCheck.trips_past_reset(
+					facts,
+					store.loops,
+				) == 0 and store.repeated != InFunction => {
 					Counted("is grown by `push`")
 				}
 				Method if store.method == "push" => {
@@ -5818,7 +5844,10 @@ KavaCostCheck :: [].{
 					return Ok({ why: "`${name}` ${spread} ${at_line}", fix: allowed })
 				}
 				Method => {
-					return Ok({ why: "`${name}` is grown by `${store.method}` ${at_line}", fix: allowed })
+					return Ok({
+						why: "`${name}` is grown by `${store.method}` ${at_line}",
+						fix: allowed,
+					})
 				}
 				IndexAt(key) => {
 					if KavaCostCheck.is_at_length(bindings, { key, variable }) {
@@ -5830,7 +5859,10 @@ KavaCostCheck :: [].{
 						counter = "`for (let i = 0; i < ${name}.length; i++)`"
 						overwrite = "to overwrite `${name}`, index it by the counter of ${counter}"
 						fix = "${overwrite}; else ${allowed}"
-						return Ok({ why: "`${name}` is written by index ${at_line} ${unproved}", fix })
+						return Ok({
+							why: "`${name}` is written by index ${at_line} ${unproved}",
+							fix,
+						})
 					}
 				}
 			}
@@ -5843,7 +5875,10 @@ KavaCostCheck :: [].{
 					match store.repeated {
 						InFunction => {
 							inside = "inside a callback or a nested function ${at_line}"
-							return Ok({ why: "${grown} ${inside}, whose calls kava can't count", fix: older })
+							return Ok({
+								why: "${grown} ${inside}, whose calls kava can't count",
+								fix: older,
+							})
 						}
 						_ if trips >= 2 => {
 							nested = "inside nested loops ${at_line}, whose trips multiply"
@@ -5889,7 +5924,10 @@ KavaCostCheck :: [].{
 				if given {
 					at_line = "at line ${write.line.to_str()}"
 					fix = "never grow `${name}` through a name it shares; ${allowed}"
-					return Ok({ why: "`${name}` is grown and is given another value itself ${at_line}", fix })
+					return Ok({
+						why: "`${name}` is grown and is given another value itself ${at_line}",
+						fix,
+					})
 				}
 			}
 		}
@@ -5941,7 +5979,11 @@ KavaCostCheck :: [].{
 			match token.kind {
 				Name(word) => {
 					placed = { line: token.line, column: token.column }
-					Ok({ word, place: KavaBindings.place_at(judging.bindings, { at: placed, name: word }), at: placed })
+					Ok({
+						word,
+						place: KavaBindings.place_at(judging.bindings, { at: placed, name: word }),
+						at: placed,
+					})
 				}
 				_ => Err(Unnamed)
 			}
@@ -5965,13 +6007,17 @@ KavaCostCheck :: [].{
 		variable : KavaBindings.Variable,
 	} -> Bool
 	is_at_length = |bindings, { key, variable }| match key {
-		Member(Name(_, _, at), "length", _) => KavaBindings.place_at(bindings, { at, name: "" }) == Bound(variable)
+		Member(
+			Name(_, _, at),
+			"length",
+			_,
+		) => KavaBindings.place_at(bindings, { at, name: "" }) == Bound(variable)
 		_ => False
 	}
 
 	## Whether an index is proved below the length of the array it writes:
 	## the counter of `for (let i = start; i < b.length; i++)` (a strict
-	## test, KavaBindings.Bindings' `below`), written nowhere but its start
+	## test, KavaBindings.Bindings' `strict_bounds`), written nowhere but its start
 	## and its step.
 	is_below_length : KavaBindings.Bindings,
 	{
@@ -5983,12 +6029,18 @@ KavaCostCheck :: [].{
 			Bound(counter) => {
 				writes = KavaBindings.facts_of(bindings, counter).writes
 				is_tested = |pair| {
-					is_counter = KavaBindings.place_at(bindings, { at: pair.counter, name: "" }) == Bound(counter)
-					is_array = KavaBindings.place_at(bindings, { at: pair.bound, name: "" }) == Bound(variable)
+					is_counter = KavaBindings.place_at(
+						bindings,
+						{ at: pair.counter, name: "" },
+					) == Bound(counter)
+					is_array = KavaBindings.place_at(
+						bindings,
+						{ at: pair.bound, name: "" },
+					) == Bound(variable)
 					is_counter and is_array
 				}
 				is_bounded = |write| match write.assigned {
-					Counted(_, _, By(_)) => bindings.below.any(is_tested)
+					Counted(_, _, By(_)) => bindings.strict_bounds.any(is_tested)
 					_ => False
 				}
 				is_start = |write| match write.assigned {

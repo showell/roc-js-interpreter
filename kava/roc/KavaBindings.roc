@@ -68,7 +68,16 @@ KavaBindings :: [].{
 	## passes in (a `for`'s own, else the scope it is written in), or the
 	## start of a function's body (its scope), past which no loop is round it.
 	## Each loop has an `id` of its own.
-	Around : [Loop({ count : KavaBindings.Count, scope : U64, id : U64 }), Body(U64)]
+	Around : [
+		Loop(
+			{
+				count : KavaBindings.Count,
+				scope : U64,
+				id : U64,
+			},
+		),
+		Body(U64),
+	]
 
 	## How often a store runs for each value of the variable it stores into:
 	## once, in one loop, in nested loops (whose trips multiply), or inside a
@@ -83,7 +92,7 @@ KavaBindings :: [].{
 		origin : [Parameter, Local],
 		writes : List(KavaBindings.VariableWrite),
 		stores : List(KavaBindings.Store),
-		holds : List(KavaBindings.Hold),
+		holds : List(KavaBindings.Holding),
 	}
 
 	## A place a variable's value is held where another name may reach it:
@@ -94,12 +103,15 @@ KavaBindings :: [].{
 	## A name read inside a callback or a nested function its variable is
 	## outside of, anywhere but as a method's receiver or an item read's
 	## array (`Captured`), is held there too: the function may hand it on.
-	Hold : {
-		line : U64,
-		how : KavaBindings.HoldHow,
-	}
+	Holding : { line : U64, how : KavaBindings.HoldingHow }
 
-	HoldHow : [InLiteral, StoredBy(Str), WrittenInto, Passed(Str), Captured]
+	HoldingHow : [
+		InLiteral,
+		StoredBy(Str),
+		WrittenInto,
+		Passed(Str),
+		Captured,
+	]
 
 	## A store's form: `push` with one plain argument (`OnePush`), any other
 	## method call on it (`Method`), an index write with its index
@@ -146,7 +158,7 @@ KavaBindings :: [].{
 		shapes : List(KavaBindings.ParameterForm),
 		# Each counting `for` whose test is `i < b.length` (or `b.length >
 		# i`): the places of its `i` and its `b` there.
-		below : List({ counter : Ast.Where, bound : Ast.Where }),
+		strict_bounds : List({ counter : Ast.Where, bound : Ast.Where }),
 	}
 
 	## A parameter that is no plain name, a rest `...r` in a pattern, or a
@@ -188,7 +200,7 @@ KavaBindings :: [].{
 		# How many loops the walk has met, each loop's id.
 		looped : U64,
 		# The places of the names a loop body's first statement writes
-		# (KavaBindings.enter_loop).
+		# (KavaBindings.loop_numbered).
 		openings : List(Ast.Where),
 	}
 
@@ -203,7 +215,7 @@ KavaBindings :: [].{
 				declarations: Dict.empty(),
 				parents: Dict.empty(),
 				shapes: [],
-				below: [],
+				strict_bounds: [],
 			},
 			scopes: [0],
 			serial: 0,
@@ -356,7 +368,13 @@ KavaBindings :: [].{
 				writes = match write {
 					Given(value) => {
 						reset = walk.openings.contains(at) and KavaBindings.is_fresh_literal(value)
-						before.writes.append({ assigned: Given(value), line, repeated, loops, reset })
+						before.writes.append({
+							assigned: Given(value),
+							line,
+							repeated,
+							loops,
+							reset,
+						})
 					}
 					Mixed(places, why) => before.writes.append({
 						assigned: Mixed(places, why),
@@ -506,28 +524,35 @@ KavaBindings :: [].{
 	## The walk with a new loop's id taken, and the name a loop body's first
 	## statement writes noted (`b = []` as the body's first statement runs at
 	## the start of each pass, whatever the body does after).
-	enter_loop : KavaBindings.Gather, Ast.Statement -> (KavaBindings.Gather, U64)
-	enter_loop = |walk, body| {
+	loop_numbered : KavaBindings.Gather, Ast.Statement -> (KavaBindings.Gather, U64)
+	loop_numbered = |walk, body| {
 		id = walk.looped + 1
 		first = match body {
 			BlockStatement(tree_block) => tree_block.statements.first() ?? Empty
 			other => other
 		}
 		openings = match first {
-			Expression(Assign(ToName(_, _, at), Set, _, _)) => walk.openings.append(at)
+			Expression(
+				Assign(
+					ToName(_, _, at),
+					Set,
+					_,
+					_,
+				),
+			) => walk.openings.append(at)
 			_ => walk.openings
 		}
 		({ ..walk, looped: id, openings }, id)
 	}
 
 	## The walk with a variable's value held by another value at `line`
-	## (KavaBindings.Hold): each name the value may be, through `?:`, `&&`,
+	## (KavaBindings.Holding): each name the value may be, through `?:`, `&&`,
 	## `||`, `??` and `=`.
 	record_holds : KavaBindings.Gather,
 	{
 		value : Ast.Expression,
 		line : U64,
-		how : KavaBindings.HoldHow,
+		how : KavaBindings.HoldingHow,
 	} -> KavaBindings.Gather
 	record_holds = |walk, { value, line, how }| {
 		var $walk = walk
@@ -550,7 +575,11 @@ KavaBindings :: [].{
 	alias_slots : Ast.Expression -> List(Ast.Slot)
 	alias_slots = |value| match value {
 		Name(_, slot, _) => [slot]
-		Conditional(_, yes, no) => KavaBindings.alias_slots(yes).concat(KavaBindings.alias_slots(no))
+		Conditional(
+			_,
+			yes,
+			no,
+		) => KavaBindings.alias_slots(yes).concat(KavaBindings.alias_slots(no))
 		Logical(_, left_side, right_side) => KavaBindings.alias_slots(left_side).concat(
 			KavaBindings.alias_slots(right_side),
 		)
@@ -565,7 +594,11 @@ KavaBindings :: [].{
 	alias_places : Ast.Expression -> List(Ast.Where)
 	alias_places = |value| match value {
 		Name(_, _, at) => [at]
-		Conditional(_, yes, no) => KavaBindings.alias_places(yes).concat(KavaBindings.alias_places(no))
+		Conditional(
+			_,
+			yes,
+			no,
+		) => KavaBindings.alias_places(yes).concat(KavaBindings.alias_places(no))
 		Logical(_, left_side, right_side) => KavaBindings.alias_places(left_side).concat(
 			KavaBindings.alias_places(right_side),
 		)
@@ -579,14 +612,34 @@ KavaBindings :: [].{
 	## `h.row`, `m.get(0)`, `h[0][1]`), or none.
 	item_root : Ast.Expression -> Try({ slot : Ast.Slot, at : Ast.Where }, [Rootless])
 	item_root = |tree| match tree {
-		Index(Name(_, slot, at), _, _) => Ok({ slot, at })
-		Member(Name(_, slot, at), field, _) if field != "length" => Ok({ slot, at })
-		Call(Member(Name(_, slot, at), method, _), _, _) if KavaBindings.item_getters.contains(method) => {
+		Index(
+			Name(_, slot, at),
+			_,
+			_,
+		) => Ok({ slot, at })
+		Member(
+			Name(_, slot, at),
+			field,
+			_,
+		) if field != "length" => Ok({ slot, at })
+		Call(
+			Member(
+				Name(_, slot, at),
+				method,
+				_,
+			),
+			_,
+			_,
+		) if KavaBindings.item_getters.contains(method) => {
 			Ok({ slot, at })
 		}
 		Index(inner, _, _) => KavaBindings.item_root(inner)
 		Member(inner, field, _) if field != "length" => KavaBindings.item_root(inner)
-		Call(Member(inner, method, _), _, _) if KavaBindings.item_getters.contains(method) => {
+		Call(
+			Member(inner, method, _),
+			_,
+			_,
+		) if KavaBindings.item_getters.contains(method) => {
 			KavaBindings.item_root(inner)
 		}
 		Chain(chained) => KavaBindings.item_root(chained)
@@ -1156,7 +1209,7 @@ KavaBindings :: [].{
 			no,
 		)
 		While(loop) => {
-			(entered, id) = KavaBindings.enter_loop(walk, loop.body)
+			(entered, id) = KavaBindings.loop_numbered(walk, loop.body)
 			tested = KavaBindings.expression(entered, loop.test)
 			unread = Loop({
 				count: Unsized("is stepped in a `while`, whose trips kava can't read"),
@@ -1168,7 +1221,7 @@ KavaBindings :: [].{
 		}
 		For(loop) => {
 			outer = walk.scopes
-			(looping, id) = KavaBindings.enter_loop(walk, loop.body)
+			(looping, id) = KavaBindings.loop_numbered(walk, loop.body)
 			(inside, serial) = KavaBindings.enter_scope(looping)
 			started = KavaBindings.statement(inside, loop.init)
 			tested = match loop.test {
@@ -1177,17 +1230,42 @@ KavaBindings :: [].{
 			}
 			count = KavaBindings.for_count(loop.test)
 			strict = match loop.test {
-				Tested(Binary(Less, Name(_, _, counter), Member(Name(_, _, bound), "length", _), _)) => {
+				Tested(
+					Binary(
+						Less,
+						Name(_, _, counter),
+						Member(
+							Name(_, _, bound),
+							"length",
+							_,
+						),
+						_,
+					),
+				) => {
 					[{ counter, bound }]
 				}
-				Tested(Binary(Greater, Member(Name(_, _, bound), "length", _), Name(_, _, counter), _)) => {
+				Tested(
+					Binary(
+						Greater,
+						Member(
+							Name(_, _, bound),
+							"length",
+							_,
+						),
+						Name(_, _, counter),
+						_,
+					),
+				) => {
 					[{ counter, bound }]
 				}
 				_ => []
 			}
 			tested_below = {
 				..tested,
-				bindings: { ..tested.bindings, below: tested.bindings.below.concat(strict) },
+				bindings: {
+					..tested.bindings,
+					strict_bounds: tested.bindings.strict_bounds.concat(strict),
+				},
 			}
 			# The loop's own counter, stepped in its update, counts to its
 			# bound alone: its init starts it again each time the loop runs.
@@ -1208,7 +1286,7 @@ KavaBindings :: [].{
 		}
 		ForOf(loop) => {
 			outer = walk.scopes
-			(looping, id) = KavaBindings.enter_loop(walk, loop.body)
+			(looping, id) = KavaBindings.loop_numbered(walk, loop.body)
 			iterated = KavaBindings.expression(looping, loop.iterable)
 			(inside, _) = KavaBindings.enter_scope(iterated)
 			# An item of an array written out in the loop's head is given its
@@ -1321,7 +1399,10 @@ KavaBindings :: [].{
 	target = |walk, { target: assigned, write }| match assigned {
 		ToName(name, slot, at) => KavaBindings.record_write(walk, { name, slot, at, write })
 		ToMember(object, _) => KavaBindings.walk_receiver(walk, object)
-		ToIndex(object, key) => KavaBindings.expression(KavaBindings.walk_receiver(walk, object), key)
+		ToIndex(object, key) => KavaBindings.expression(
+			KavaBindings.walk_receiver(walk, object),
+			key,
+		)
 	}
 
 	expression : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
@@ -1336,7 +1417,14 @@ KavaBindings :: [].{
 			placed = KavaBindings.place_name(walk, { name, slot, at })
 			match KavaBindings.variable_of(walk, slot) {
 				Ok(variable) if KavaBindings.repeated_for(walk, variable) == InFunction => {
-					KavaBindings.record_holds(placed, { value: tree, line: at.line, how: Captured })
+					KavaBindings.record_holds(
+						placed,
+						{
+							value: tree,
+							line: at.line,
+							how: Captured,
+						},
+					)
 				}
 				_ => placed
 			}
@@ -1345,7 +1433,7 @@ KavaBindings :: [].{
 			var $walk = KavaBindings.elements(walk, items)
 			for item in items {
 				$walk = match item {
-					Single(held) => KavaBindings.hold_at($walk, { value: held, how: InLiteral })
+					Single(held) => KavaBindings.hold_in_literal($walk, held)
 					Spread(_, _) => $walk
 				}
 			}
@@ -1355,9 +1443,9 @@ KavaBindings :: [].{
 			var $walk = walk
 			for part in parts {
 				$walk = match part {
-					Field(property) => KavaBindings.hold_at(
+					Field(property) => KavaBindings.hold_in_literal(
 						KavaBindings.expression($walk, property.value),
-						{ value: property.value, how: InLiteral },
+						property.value,
 					)
 					Spread(spread, _) => KavaBindings.expression($walk, spread)
 				}
@@ -1429,7 +1517,10 @@ KavaBindings :: [].{
 			KavaBindings.target(walk, { target: assigned, write: Mixed([], why) })
 		}
 		Member(object, _, _) => KavaBindings.walk_receiver(walk, object)
-		Index(object, key, _) => KavaBindings.expression(KavaBindings.walk_receiver(walk, object), key)
+		Index(object, key, _) => KavaBindings.expression(
+			KavaBindings.walk_receiver(walk, object),
+			key,
+		)
 		Call(callee, arguments, _) => {
 			called = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
 			match callee {
@@ -1459,19 +1550,31 @@ KavaBindings :: [].{
 					match KavaBindings.variable_of(walk, slot) {
 						Ok(_) => KavaBindings.hold_arguments(
 							stored,
-							{ arguments, line: at.line, how: StoredBy(method) },
+							{
+								arguments,
+								line: at.line,
+								how: StoredBy(method),
+							},
 						)
 						Err(Unplaced) => stored
 					}
 				}
 				Member(object, method, at) => KavaBindings.hold_arguments(
 					KavaBindings.item_store(called, { object, method, line: at.line }),
-					{ arguments, line: at.line, how: StoredBy(method) },
+					{
+						arguments,
+						line: at.line,
+						how: StoredBy(method),
+					},
 				)
 				Name(name, slot, at) => match KavaBindings.variable_of(walk, slot) {
 					Ok(_) => KavaBindings.hold_arguments(
 						called,
-						{ arguments, line: at.line, how: Passed(name) },
+						{
+							arguments,
+							line: at.line,
+							how: Passed(name),
+						},
 					)
 					Err(Unplaced) => called
 				}
@@ -1479,7 +1582,10 @@ KavaBindings :: [].{
 			}
 		}
 		OptionalMember(object, _, _) => KavaBindings.walk_receiver(walk, object)
-		OptionalIndex(object, key, _) => KavaBindings.expression(KavaBindings.walk_receiver(walk, object), key)
+		OptionalIndex(object, key, _) => KavaBindings.expression(
+			KavaBindings.walk_receiver(walk, object),
+			key,
+		)
 		OptionalCall(callee, arguments, _) => KavaBindings.elements(
 			KavaBindings.expression(walk, callee),
 			arguments,
@@ -1500,7 +1606,11 @@ KavaBindings :: [].{
 				Name(name, slot, at) => match KavaBindings.variable_of(walk, slot) {
 					Ok(_) => KavaBindings.hold_arguments(
 						made,
-						{ arguments, line: at.line, how: Passed(name) },
+						{
+							arguments,
+							line: at.line,
+							how: Passed(name),
+						},
 					)
 					Err(Unplaced) => made
 				}
@@ -1512,7 +1622,7 @@ KavaBindings :: [].{
 	}
 
 	## The walk over a method's receiver, a member's object or an index's
-	## array: a name there is placed, never held (KavaBindings.Hold's
+	## array: a name there is placed, never held (KavaBindings.Holding's
 	## `Captured`), as what is done to it is a store or a read the cost check
 	## counts.
 	walk_receiver : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
@@ -1521,14 +1631,18 @@ KavaBindings :: [].{
 		_ => KavaBindings.expression(walk, object)
 	}
 
-	## The walk with what a value written out holds noted, at its own line.
-	hold_at : KavaBindings.Gather,
-	{
-		value : Ast.Expression,
-		how : KavaBindings.HoldHow,
-	} -> KavaBindings.Gather
-	hold_at = |walk, { value, how }| match KavaBindings.alias_places(value).first() {
-		Ok(at) => KavaBindings.record_holds(walk, { value, line: at.line, how })
+	## The walk with what an item of an array or an object written out holds
+	## noted, at the item's own line.
+	hold_in_literal : KavaBindings.Gather, Ast.Expression -> KavaBindings.Gather
+	hold_in_literal = |walk, item| match KavaBindings.alias_places(item).first() {
+		Ok(at) => KavaBindings.record_holds(
+			walk,
+			{
+				value: item,
+				line: at.line,
+				how: InLiteral,
+			},
+		)
 		Err(_) => walk
 	}
 
@@ -1538,7 +1652,7 @@ KavaBindings :: [].{
 	{
 		arguments : List(Ast.Element),
 		line : U64,
-		how : KavaBindings.HoldHow,
+		how : KavaBindings.HoldingHow,
 	} -> KavaBindings.Gather
 	hold_arguments = |walk, { arguments, line, how }| {
 		var $walk = walk
@@ -1901,7 +2015,7 @@ KavaBindings :: [].{
 				declarations: Dict.empty(),
 				parents: Dict.empty(),
 				shapes: [],
-				below: [],
+				strict_bounds: [],
 			},
 			scopes: [0],
 			serial: 0,
