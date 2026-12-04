@@ -48,7 +48,7 @@
 ## function that adds no key anywhere (KnownFunctions' `adds_no_key`)
 ## needs no test at all.
 import js.Bytecode
-import js.Exits
+import js.Successors
 import js.Compile
 import js.Parser
 import Assembly
@@ -431,7 +431,7 @@ names_cell = |code, slot| {
 
 ## Whether an instruction may jump (anything but falling to the next).
 has_target : Bytecode.Op, U64 -> Bool
-has_target = |instruction, at| Exits.target_of(Exits.of(instruction, at)).is_ok()
+has_target = |instruction, at| Successors.target_of(Successors.of(instruction, at)).is_ok()
 
 ## The keys every code of a program keeps the shape of, each code's in
 ## order, for the expects: `a` and `b` expected at places 0 and 1, and a

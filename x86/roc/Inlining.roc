@@ -83,7 +83,7 @@
 ## callee isn't known gets none: a remark names its callee. `saved` is 0:
 ## the bytecode doesn't say what a call costs.
 import js.Bytecode
-import js.Exits
+import js.Successors
 import KnownFunctions
 import LoweringBasics
 import ObjectLiterals
@@ -456,7 +456,7 @@ placed_instructions = |code, sites| {
 						}
 					}
 					Err(_) => {
-						target = match Exits.target_of(Exits.of(instruction, at)) {
+						target = match Successors.target_of(Successors.of(instruction, at)) {
 							Ok(old) => Old(old)
 							Err(NoJump) => Nowhere
 						}
@@ -568,7 +568,7 @@ site_at = |known, { code, index, call, count }| {
 	}
 	landed = code.ops.map_with_index(|instruction, at| (instruction, at)).any(
 		|(instruction, at)|
-			match Exits.target_of(Exits.of(instruction, at)) {
+			match Successors.target_of(Successors.of(instruction, at)) {
 				Ok(target) => target > load and target <= call
 				Err(NoJump) => False
 			},
@@ -684,7 +684,7 @@ leaf_body = |known, { made, count }| {
 						Err(_) => return refused(Missed(CalleeCaptures))
 					}
 				_ =>
-					match Exits.target_of(Exits.of(instruction, at)) {
+					match Successors.target_of(Successors.of(instruction, at)) {
 						Ok(target) => {
 							instruction: instruction,
 							target: Toward(placed_at(target)),

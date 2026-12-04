@@ -44,7 +44,7 @@
 ## `br_if` that reads it. A backend lowers those; the structure is held
 ## here. A block that no path from the first reaches is left out.
 import js.Bytecode
-import js.Exits
+import js.Successors
 import js.Compile
 import js.Parser
 import Wasm
@@ -239,7 +239,7 @@ flow_of = |instruction, { at, size }| {
 		} else {
 			Err(OutOfRange(at))
 		}
-	match Exits.of(instruction, at) {
+	match Successors.of(instruction, at) {
 		Falls | Faults => Ok(Plain)
 		Jumps(target) => Ok(JumpTo(inside(target)?))
 		Loops(At(target)) => Ok(JumpTo(target))

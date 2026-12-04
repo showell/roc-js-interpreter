@@ -62,7 +62,7 @@
 ## No routine keeps a string, a cache or an interned value: there is no
 ## runtime cache for the reset to refuse around.
 import js.Bytecode
-import js.Exits
+import js.Successors
 import js.InstructionSamples
 import SlotEffects
 
@@ -410,17 +410,19 @@ ways_of : Bytecode.Op, U64 -> Try(List(U64), [Unfollowed])
 ways_of = |instruction, at| match instruction {
 	SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => Err(Unfollowed)
 	# The kinds that may go anywhere but on (`names_a_place`'s, and the
-	# returns) ask Exits; every other goes on to the next place, without a
-	# call of `Exits.of` for each pass over each instruction, which costs the
+	# returns) ask Successors; every other goes on to the next place, without a
+	# call of `Successors.of` for each pass over each instruction, which costs the
 	# dev build more than the walk it serves.
-	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) => exit_ways(Exits.of(instruction, at), at)
-	IterNext(_) | EnterTry(_) | Throw(_) | Rethrow | Return | Finish => exit_ways(Exits.of(instruction, at), at)
+	Jump(_) | Loop(_) | JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) =>
+		successor_ways(Successors.of(instruction, at), at)
+	IterNext(_) | EnterTry(_) | Throw(_) | Rethrow | Return | Finish =>
+		successor_ways(Successors.of(instruction, at), at)
 	_ => Ok([at + 1])
 }
 
-## The ways an exit gives the walk, the next place first.
-exit_ways : Exits.Exit, U64 -> Try(List(U64), [Unfollowed])
-exit_ways = |exit, at| match exit {
+## The ways a shape of successors gives the walk, the next place first.
+successor_ways : Successors.Shape, U64 -> Try(List(U64), [Unfollowed])
+successor_ways = |shape, at| match shape {
 	Falls | Faults => Ok([at + 1])
 	Jumps(target) | Loops(At(target)) => Ok([target])
 	Branches(target) | Steps(target) => Ok([at + 1, target])
@@ -428,14 +430,20 @@ exit_ways = |exit, at| match exit {
 	Loops(BeforeStart) | Guards(_) | Throws => Err(Unfollowed)
 }
 
-## `ways_of`'s fast way on is exactly what Exits gives: every kind but the
-## four the walk doesn't follow has the ways its exit gives, at the start of
+## `ways_of`'s fast way on is exactly what Successors gives: every kind but the
+## four the walk doesn't follow has the ways its successors give, at the start of
 ## a code and past it.
 expect InstructionSamples.sample_instructions.all(
 	|instruction|
 		match instruction {
 			SkipIfDefined(_) | SkipIfNotUndefined(_) | ShortIfNullish(_) | LeaveTry => True
-			_ => [0, 3, 10].all(|at| ways_of(instruction, at) == exit_ways(Exits.of(instruction, at), at))
+			_ =>
+				[0, 3, 10].all(
+					|at| {
+						shape = Successors.of(instruction, at)
+						ways_of(instruction, at) == successor_ways(shape, at)
+					},
+				)
 		},
 )
 

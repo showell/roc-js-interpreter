@@ -98,7 +98,7 @@ const HELD = {
   -- 34: the 28 at the move, and js/roc/JsDump.roc's IterStart and
   -- IterNext, Bytecode.Op's own tag names, which its printer must match;
   -- code-shape's four more, the same names (IterNext, IterStart, PushNull
-  -- and Ast's Null) in Exits.roc and InstructionSamples.roc, which name
+  -- and Ast's Null) in Successors.roc and InstructionSamples.roc, which name
   -- every kind of instruction.
   ["js/roc/find_names_and_docs_that_say_too_little/abbreviation"] = 34,
   ["js/roc/find_names_and_docs_that_say_too_little/module_doc"] = 1,

@@ -1,10 +1,10 @@
 ## This module holds one instruction of every kind Bytecode.roc's `Op` has,
 ## for the expects that hold a reading of the instructions over all of
-## them (Exits.roc's views beside the walks that read them). `kind_index`
+## them (Successors.roc's views beside the walks that read them). `kind_index`
 ## names every kind with no catch-all, so a kind added to `Op` fails to
 ## compile here, and its expect then fails until `sample_instructions` holds one.
 import Bytecode
-import Exits
+import Successors
 
 InstructionSamples :: [].{
 
@@ -205,10 +205,12 @@ InstructionSamples :: [].{
 	}
 }
 
-## How control leaves every kind of instruction at place 10: Exits' reading
+## How control leaves every kind of instruction at place 10: Successors' reading
 ## of each, written out.
 expect {
-	actual = InstructionSamples.sample_instructions.map(|instruction| Exits.of(instruction, 10))
+	actual = InstructionSamples.sample_instructions.map(
+		|instruction| Successors.of(instruction, 10),
+	)
 	expected = [
 		List.repeat(Falls, 21),
 		[Faults, Faults, Faults, Faults, Falls, Falls, Falls, Faults],

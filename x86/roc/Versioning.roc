@@ -67,7 +67,7 @@
 ## `most_program_instructions`; a loop past either is left as it is.
 import js.Ast
 import js.Bytecode
-import js.Exits
+import js.Successors
 import LoweringBasics
 
 Versioning :: [].{
@@ -327,7 +327,7 @@ loop_choice = |
 		if inside(at) and !is_copyable(instruction) {
 			return Err(NotVersioned)
 		}
-		crossing = match Exits.target_of(Exits.of(instruction, at)) {
+		crossing = match Successors.target_of(Successors.of(instruction, at)) {
 			Ok(target) => {
 				leaves_backwards = inside(at) and target < head
 				enters_inside = !inside(at) and inside(target) and target != head
@@ -470,7 +470,7 @@ live_masks = |instructions, tracked| {
 			{
 				reads: named.reads.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
 				sets: named.sets.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
-				next: Exits.next_places(Exits.of(instruction, at), at),
+				next: Successors.next_places(Successors.of(instruction, at), at),
 			}
 		},
 	)
@@ -927,7 +927,7 @@ exit_targets = |code, loop| {
 	var $out = []
 	for old in loop.head..<(loop.back + 1) {
 		instruction = code.ops.get(old) ?? crash "Versioning.exit_targets: a loop's place"
-		match Exits.target_of(Exits.of(instruction, old)) {
+		match Successors.target_of(Successors.of(instruction, old)) {
 			Ok(target) if target > loop.back and !$out.contains(target) => {
 				$out = $out.append(target)
 			}
@@ -943,7 +943,7 @@ moved_outside : Bytecode.Code, { placement : Placement, old : U64 } -> Bytecode.
 moved_outside = |code, { placement, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_outside: a place"
 	at = placement.placed_at.get(old) ?? crash "Versioning.moved_outside: a placed place"
-	match Exits.target_of(Exits.of(instruction, old)) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) => jump_with_target(
 			instruction,
 			{ at, target: landing_place(placement, target) },
@@ -975,7 +975,7 @@ moved_generic : Bytecode.Code,
 moved_generic = |code, { placement, loop, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_generic: a place"
 	at = placement.placed_at.get(old) ?? crash "Versioning.moved_generic: a placed place"
-	match Exits.target_of(Exits.of(instruction, old)) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) if target >= loop.head and target <= loop.back => {
 			inner = placement.placed_at.get(target) ?? crash "Versioning.moved_generic: a target"
 			jump_with_target(instruction, { at, target: inner })
@@ -1007,7 +1007,7 @@ moved_fast = |code, { layout, old }| {
 	instruction = code.ops.get(old) ?? crash "Versioning.moved_fast: a place"
 	at = layout.fast + old - loop.head
 	renamed = slots_renamed(instruction, loop)
-	match Exits.target_of(Exits.of(instruction, old)) {
+	match Successors.target_of(Successors.of(instruction, old)) {
 		Ok(target) if target >= loop.head and target <= loop.back =>
 			jump_with_target(renamed, { at, target: layout.fast + target - loop.head })
 		Ok(target) => {

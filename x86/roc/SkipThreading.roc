@@ -5,7 +5,7 @@
 ## ONCE`). A falsy value the chain skips with is the value the `if`
 ## tests, so the threaded jump goes where the test's own jump would.
 import js.Bytecode
-import js.Exits
+import js.Successors
 
 SkipThreading :: [].{
 
@@ -38,13 +38,14 @@ falsy_target = |instructions, at| {
 	var $looking = True
 	while $looking {
 		skip = instructions.get($place) ?? crash "SkipThreading: a skip in the code"
-		landing = Exits.target_of(Exits.of(skip, $place)) ?? crash "SkipThreading: a skip's target"
+		target = Successors.target_of(Successors.of(skip, $place))
+		landing = target ?? crash "SkipThreading: a skip's target"
 		match instructions.get(landing) {
 			Ok(SkipIfFalsy(_)) => {
 				$place = landing
 			}
 			Ok(JumpIfFalse(count)) => {
-				$found = Exits.target_of(Exits.of(JumpIfFalse(count), landing))
+				$found = Successors.target_of(Successors.of(JumpIfFalse(count), landing))
 				$looking = False
 			}
 			_ => {

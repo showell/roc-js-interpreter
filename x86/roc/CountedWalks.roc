@@ -44,7 +44,7 @@
 ## holds walks that push, shorten and hold `undefined` to node.
 import js.Ast
 import js.Bytecode
-import js.Exits
+import js.Successors
 import LoopInvariants
 import Versioning
 
@@ -194,7 +194,7 @@ steps_counted = |code, { steps, where_of }| {
 				)
 			}
 			_ =>
-				match Exits.target_of(Exits.of(instruction, at)) {
+				match Successors.target_of(Successors.of(instruction, at)) {
 					Ok(target) => {
 						$instructions = $instructions.append(
 							Versioning.aimed_at(
