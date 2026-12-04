@@ -231,9 +231,7 @@ function tests(exe, out_dir)
         if FREEZE then replace(expected_path, got) end
         local want = "<no " .. expected_path .. ">"
         if exists(expected_path) then want = read(expected_path) end
-        if got == want then
-          print("PASS " .. f .. " (" .. mode .. ")")
-        else
+        if got ~= want then
           bad = bad + 1
           print("FAIL " .. f .. " (" .. mode .. "): " .. first_difference(want, got))
         end
@@ -250,9 +248,7 @@ function tests(exe, out_dir)
       replace(js, r.out)
       local got = node_transcript(js)
       local want = read(checked_path)
-      if got == want then
-        print("PASS " .. f .. " (counted)")
-      else
+      if got ~= want then
         bad = bad + 1
         print("FAIL " .. f .. " (counted): " .. first_difference(want, got))
       end
@@ -286,9 +282,7 @@ function costs()
     if FREEZE then replace(expected_path, got) end
     local want = "<no " .. expected_path .. ">"
     if exists(expected_path) then want = read(expected_path) end
-    if got == want then
-      print("PASS " .. f .. " (cost)")
-    else
+    if got ~= want then
       bad = bad + 1
       print("FAIL " .. f .. " (cost): " .. first_difference(want, got))
     end
@@ -313,9 +307,7 @@ function refused(exe, dir)
       n = n + 1
       local r = kava_run(exe, mode, f)
       local why = refusal_fault(WHO, f, "kava: ", r.out)
-      if r.code == 1 and why == nil then
-        print("PASS " .. f .. " (" .. mode .. ")")
-      else
+      if r.code ~= 1 or why ~= nil then
         bad = bad + 1
         print("FAIL " .. f .. " (" .. mode .. "): " .. (why or "the refusal's line") .. " (exit " .. r.code .. ")")
       end
@@ -346,9 +338,7 @@ function drafts(harness, out_dir)
         if FREEZE then replace(expected_path, got) end
         local want = "<no " .. expected_path .. ">"
         if exists(expected_path) then want = read(expected_path) end
-        if got == want then
-          print("PASS " .. f .. " (drafts " .. mode .. ")")
-        else
+        if got ~= want then
           bad = bad + 1
           print("FAIL " .. f .. " (drafts " .. mode .. "): " .. first_difference(want, got))
         end
