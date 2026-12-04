@@ -123,6 +123,7 @@ A function with a typed parameter is called only by its name. Taking it as a val
 |---|---|---|
 | `push`, `unshift`, `fill`, `xs[i] = v` | `v` must fit the item type | `refused/array-push-mismatch.kava`, `refused/array-item-store.kava` |
 | `splice` inserting | refused for now | `refused/array-splice.kava` |
+| `a.concat(b, ...)` | a fresh `T[]` when the items are scalars and every argument is a `T[]` of that `T`; any other is a new array with no type (a scalar argument is appended as an item) | `kava/tests/concat.kava`, `refused/concat-scalar-argument.kava`, `refused/concat-other-type.kava` |
 | a method the rules don't know | refused, naming the known ones | `refused/array-unknown-method.kava` |
 | writing `length` | refused: make a new array with `slice` | `refused/array-length-write.kava` |
 | `xs[i] += v` | refused: the old item may be `undefined` | `refused/array-item-compound.kava` |

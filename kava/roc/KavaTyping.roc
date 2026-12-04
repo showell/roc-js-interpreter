@@ -3057,38 +3057,6 @@ KavaTyping :: [].{
 			}
 		}
 
-	## The walk over a call's arguments, each held to the site's
-	## allow-list. A spread's values have no one proved type.
-	arguments_coerced : KavaTyping.Sweep,
-	{
-		site : KavaCoercions.Conversion,
-		arguments : List(Ast.Element),
-		at : Ast.Where,
-	} -> KavaTyping.Sweep
-	arguments_coerced = |walk, { site, arguments, at }| {
-		var $walk = walk
-		for argument in arguments {
-			(value, place) = match argument {
-				Single(code) => (code, KavaTyping.place_of(code, at))
-				Spread(code, spread_at) => (code, spread_at)
-			}
-			(after, known) = KavaTyping.free_type($walk, value)
-			seen = match argument {
-				Single(_) => known
-				Spread(_, _) => KavaTyping.unknown("", Spread)
-			}
-			$walk = KavaTyping.operands_coerced(
-				after,
-				{
-					site,
-					operands: [(value, seen)],
-					at: place,
-				},
-			)
-		}
-		$walk
-	}
-
 	comparator_name : Str
 	comparator_name = "the comparator"
 
@@ -3139,35 +3107,58 @@ KavaTyping :: [].{
 		at : Ast.Where,
 		skip : U64,
 	} -> KavaTyping.Sweep
-	builtin_called = |walk, { builtin, arguments, at, skip }| {
-		rest = arguments.drop_first(skip)
-		if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
-			KavaTyping.elements_walked(walk, rest)
+	builtin_called = |walk, call| KavaTyping.builtin_read(walk, call).walk
+
+	## `builtin_called`'s walk, and what it found each argument from the
+	## `skip`th to be: a spread's values have no one proved type.
+	builtin_read : KavaTyping.Sweep,
+	{
+		builtin : KavaCoercions.BuiltinCall,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+		skip : U64,
+	} -> { walk : KavaTyping.Sweep, given : List(KavaTyping.Known) }
+	builtin_read = |walk, { builtin, arguments, at, skip }| {
+		held = if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
+			Unheld
 		} else {
 			match KavaCoercions.parameters(builtin, arguments.len()) {
-				Err(why) => KavaTyping.with_coercion_refusal(
-					KavaTyping.elements_walked(walk, rest),
-					{ at, why },
-				)
-				Ok(parameters) => {
-					var $walk = walk
-					var $index = skip
-					for argument in rest {
-						parameter = parameters.get($index) ?? Passed
-						$walk = KavaTyping.arguments_coerced(
-							$walk,
-							{
-								site: Argument(parameter),
-								arguments: [argument],
-								at,
-							},
-						)
-						$index = $index + 1
-					}
-					$walk
-				}
+				Ok(parameters) => Listed(parameters)
+				Err(why) => Unlisted(why)
 			}
 		}
+		var $walk = walk
+		var $given = []
+		var $index = skip
+		for argument in arguments.drop_first(skip) {
+			(value, place) = match argument {
+				Single(code) => (code, KavaTyping.place_of(code, at))
+				Spread(code, spread_at) => (code, spread_at)
+			}
+			(after, known) = KavaTyping.free_type($walk, value)
+			seen = match argument {
+				Single(_) => known
+				Spread(_, _) => KavaTyping.unknown("", Spread)
+			}
+			$walk = match held {
+				Listed(parameters) => KavaTyping.operands_coerced(
+					after,
+					{
+						site: Argument(parameters.get($index) ?? Passed),
+						operands: [(value, seen)],
+						at: place,
+					},
+				)
+				_ => after
+			}
+			$given = $given.append(seen)
+			$index = $index + 1
+		}
+		read = match held {
+			Unlisted(why) => KavaTyping.with_coercion_refusal($walk, { at, why })
+			_ => $walk
+		}
+		{ walk: read, given: $given }
 	}
 
 	coerced_value : KavaTyping.Known -> KavaCoercions.Evidence
@@ -4303,7 +4294,7 @@ KavaTyping :: [].{
 			"`${text}` hands the items of a ${array} to ",
 			"untyped code, which could change them: ${loop}",
 		)
-		read = KavaTyping.builtin_called(
+		{ walk: read, given: arguments_known } = KavaTyping.builtin_read(
 			walk,
 			{
 				builtin: OfArray(method),
@@ -4387,7 +4378,19 @@ KavaTyping :: [].{
 			}
 			"pop" => (walked, KavaTyping.unknown(text, MayBeUndefined))
 			"shift" => (walked, KavaTyping.unknown(text, MayBeUndefined))
-			"concat" => (walked, KavaTyping.unknown(text, NewUntypedArray))
+			# A fresh copy of the same type when the items are scalars and every
+			# argument is an array of that type. Anything else is a new array with
+			# no type: a scalar argument is appended as an item, an array of
+			# another type mixes two, and an array of arrays or records would
+			# share its items.
+			"concat" => {
+				is_same_array = |known| known == Declared(Items(item))
+				if !hands_over and arguments_known.all(is_same_array) {
+					(walked, Declared(Items(item)))
+				} else {
+					(walked, KavaTyping.unknown(text, NewUntypedArray))
+				}
+			}
 			"splice" => (walked, KavaTyping.unknown(text, NewUntypedArray))
 			"map" => (walked, KavaTyping.unknown(text, CallbackAnswer))
 			"forEach" => (walked, KavaTyping.unknown(text, IsUndefined))
@@ -4408,7 +4411,6 @@ KavaTyping :: [].{
 		}
 	}
 
-	## What a `for...of` walks, as an array of its items' type: a typed
 	## What a `for...of` walks, as an array of its items' type: a typed
 	## array's items, a Set's, and a Map's keys or values walked in place
 	## (`for (const k of m.keys())`).
