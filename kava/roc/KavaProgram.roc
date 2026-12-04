@@ -227,11 +227,17 @@ KavaProgram :: [].{
 		).is_err()
 	}
 
-	## Whether a program was refused by the static cost check.
-	is_cost_fault : Try(KavaProgram.Read, Lexer.Fault) -> Bool
-	is_cost_fault = |judged| match judged {
-		Err(fault) => fault.why.starts_with("cost: ")
-		Ok(_) => False
+	## Whether the static cost check alone refuses a program: refused with
+	## its claims checked, it is read with them left to be measured.
+	is_cost_refused : Str -> Bool
+	is_cost_refused = |text| {
+		read_with = |claims| KavaProgram.read({
+			file: "c.kava",
+			text,
+			claims,
+			additions: EnforcedOnly,
+		})
+		read_with(Checked).is_err() and read_with(Measured).is_ok()
 	}
 
 	## The loop forms the cost check judges: a countdown and a bound written
@@ -244,24 +250,23 @@ KavaProgram :: [].{
 			claims: Checked,
 			additions: EnforcedOnly,
 		})
-		walked = |loop| read_of(
-			Str.join_with(
-				[
-					"function f(xs) cost linear(xs.length) {",
-					"  let s = 0;",
-					"  ${loop} s++;",
-					"  return s;",
-					"}",
-					"size f(n) {",
-					"  return [[n]];",
-					"}",
-				],
-				"\n",
-			),
+		source = |loop| Str.join_with(
+			[
+				"function f(xs) cost linear(xs.length) {",
+				"  let s = 0;",
+				"  ${loop} s++;",
+				"  return s;",
+				"}",
+				"size f(n) {",
+				"  return [[n]];",
+				"}",
+			],
+			"\n",
 		)
+		walked = |loop| read_of(source(loop))
 		down = walked("for (let i = xs.length; i > 0; i--)").is_ok()
 		reversed = walked("for (let i = 0; xs.length > i; i++)").is_ok()
-		unequal = KavaProgram.is_cost_fault(walked("for (let i = 0; i !== xs.length; i++)"))
+		unequal = KavaProgram.is_cost_refused(source("for (let i = 0; i !== xs.length; i++)"))
 		down and reversed and unequal
 	}
 
@@ -274,28 +279,29 @@ KavaProgram :: [].{
 			claims: Checked,
 			additions: EnforcedOnly,
 		})
-		counted = |head, loop| read_of(
-			Str.join_with(
-				[
-					"function f(n: i32, k: i32): i32 requires ${head} cost linear(n) {",
-					"  let t: i32 = 0;",
-					"  ${loop} t++;",
-					"  return t;",
-					"}",
-					"size f(n) {",
-					"  return [n, 1];",
-					"}",
-					"console.log(f(4, 1));",
-				],
-				"\n",
-			),
+		source = |head, loop| Str.join_with(
+			[
+				"function f(n: i32, k: i32): i32 requires ${head} cost linear(n) {",
+				"  let t: i32 = 0;",
+				"  ${loop} t++;",
+				"  return t;",
+				"}",
+				"size f(n) {",
+				"  return [n, 1];",
+				"}",
+				"console.log(f(4, 1));",
+			],
+			"\n",
 		)
+		counted = |head, loop| read_of(source(head, loop))
 		stepped = counted("0 <= n && k >= 1", "for (let i: i32 = 0; i < n; i += k)").is_ok()
-		unstepped = KavaProgram.is_cost_fault(
-			counted("0 <= n && k >= 0", "for (let i: i32 = 0; i < n; i += k)"),
+		unstepped = KavaProgram.is_cost_refused(
+			source("0 <= n && k >= 0", "for (let i: i32 = 0; i < n; i += k)"),
 		)
 		floored = counted("0 <= k && k <= n", "for (let i: i32 = k; i < n; i++)").is_ok()
-		unfloored = KavaProgram.is_cost_fault(counted("k <= n", "for (let i: i32 = k; i < n; i++)"))
+		unfloored = KavaProgram.is_cost_refused(
+			source("k <= n", "for (let i: i32 = k; i < n; i++)"),
+		)
 		stepped and unstepped and floored and unfloored
 	}
 
