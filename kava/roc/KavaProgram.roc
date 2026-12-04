@@ -76,7 +76,7 @@ KavaProgram :: [].{
 		KavaRules.block_functions_held(bindings, program_scope)?
 		KavaRules.early_calls_held(reader, { bindings, program_scope })?
 		if claims == Checked {
-			KavaCostCheck.claims_held(reader, judged.tree)?
+			KavaCostCheck.claims_held(reader, bindings)?
 		}
 		# The type rules prove scalar types alone; a draft's other types are
 		# never proved, so the drafts harness writes them unjudged.
