@@ -6,9 +6,9 @@ Squares :: [].{
 
 	## The squares in a map of `width` columns, its cells row by row, each
 	## whether it is a tree. Each square is counted once, from its top side:
-	## for each tree at row r, column c1, and each tree to its right in the
-	## row, at c2 = c1 + side, the square is there when row r + side holds
-	## trees at c1 and c2 too.
+	## for each tree at row r, column `left`, and each tree to its right in
+	## the row, at column `right`, the square of side right - left is there
+	## when row r + side holds trees at `left` and `right` too.
 	count_squares : List(Bool), U64 -> U64
 	count_squares = |cells, width| {
 		var $count = 0
@@ -16,11 +16,8 @@ Squares :: [].{
 			if tree_at(cells, i) {
 				row = i // width
 				left = i % width
-				for side in 1..<width {
-					right = left + side
-					if right >= width {
-						break
-					}
+				for right in (left + 1)..<width {
+					side = right - left
 					if tree_at(cells, row * width + right) {
 						# The bottom corners, `side` rows down; the map holds
 						# that row when its right corner is a cell.

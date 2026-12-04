@@ -82,7 +82,7 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 
 | | difference | now |
 |---|---|---|
-| 1 | Roc kept rows, a `List(List(Bool))`, read with two `List.get`s a cell; the KavaScript one flat `boolean[]` | **fixed**: Roc's map is one flat `List(Bool)` too, indexed `row * width + column`, and `count_squares` is the KavaScript's line for line: the loop over cells, `row = i // width`, `left = i % width`, the loop over `side` from 1 with its `break` at the row's end, the right corner's test, then `bottom_right < len and bottom_left and bottom_right` in the same short-circuit order |
+| 1 | Roc kept rows, a `List(List(Bool))`, read with two `List.get`s a cell; the KavaScript one flat `boolean[]` | **fixed**: Roc's map is one flat `List(Bool)` too, indexed `row * width + column`, and `count_squares` is the KavaScript's line for line: the loop over cells, `row = i // width`, `left = i % width`, the walk along the row to its end, the right corner's test, then `bottom_right < len and bottom_left and bottom_right` in the same short-circuit order |
 | 2 | a read outside the array: wasm traps, Roc's `get` gave `False` | **fixed**: Roc's `tree_at` crashes on a place off the map, as wasm's read traps |
 | 3 | the loops' bounds: the KavaScript read `cells.length` and computed `size * size` at every trip's test, Roc's ranges once | **fixed**: the KavaScript holds each in a `const` before its loop, as Roc's range does |
 | 4 | the generator | **the same**: the same Park-Miller draw, `draw * 48271 % 2147483647`, then `draw % 100 < density`, one draw a cell in row order, a map from seed + k for k from 0 |
@@ -93,6 +93,7 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 | 9 | a cell's size: Roc's `Bool` is a byte; wasm's `boolean[]` item is 8 bytes | **forced**: js-to-wasm's representation |
 | 10 | the process: wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare | **forced**: how each runs |
 | 11 | memory: wasm has no collector and frees nothing, so its peak holds every map; Roc frees each map | **forced**: js-to-wasm's runtime |
+| 12 | the walk along the row: Roc loops over `right` from `left + 1` to `width`, `side = right - left`; the KavaScript loops over `side` from 1 to `width` and breaks when `left + side` reaches `width` | **the same work** (the same trips, the same reads), spelled apart until kava's cost check can bound `i % width`; then the KavaScript loops over `right` too |
 
 The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 
