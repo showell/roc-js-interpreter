@@ -1,6 +1,6 @@
 -- x86/squares/maps.shale: the squares challenge's maps, a library that
 -- same_answers.shale and scaling.shale `use`: seeded maps, and the stripped
--- KavaScript's text with its MAPS line holding a list of them.
+-- examples program's text with its MAPS line holding a list of them.
 
 -- Park-Miller, as the races' generators: seed * 48271 mod 2^31 - 1.
 const MULTIPLIER = 48271

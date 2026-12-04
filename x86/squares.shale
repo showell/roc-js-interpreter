@@ -1,10 +1,9 @@
 -- budget: steps=100000000 arena_bytes=268435456
--- x86/squares.shale: the squares race, x86/squares/squares.kava's race mode
--- (the squares in MAPS seeded maps, each 200 by 200 at 40% trees, made in
--- the program and counted; x86/squares/README.md) two ways: compiled by
--- js-to-wasm and run by node's WebAssembly, and x86/squares/squares.roc's
--- race mode built by Roc's release build (LLVM, --opt=speed, from the
--- shared cache). Roc against wasm alone (Steve, 2026-12-03). The race is the
+-- x86/squares.shale: the squares race (the squares in MAPS seeded maps,
+-- each 200 by 200 at 40% trees, made in the program and counted;
+-- x86/squares/README.md) two ways: x86/squares/race.program compiled by
+-- js-to-wasm and run by node's WebAssembly, and x86/squares/race.roc built
+-- by Roc's release build (LLVM, --opt=speed, from the shared cache). Roc against wasm alone (Steve, 2026-12-03). The race is the
 -- wall time of each one's whole run. check.shale does not run it: its
 -- numbers are timings. From the repository's root:
 --
@@ -13,13 +12,10 @@
 --   shale x86/squares.shale maps=50         # any count of at least 1
 --   shale x86/squares.shale runs=3          # three runs of each in turn, and the medians
 --
--- The KavaScript contestant runs the race's program: a copy of
--- squares.kava under the build mount with its RACE_MAPS line set and the
--- examples' parse cut out (from its `// A map's cells` comment to its
--- `// A seeded map's cells` one, and the `else` that reads MAPS), since
--- js-to-wasm refuses `charAt` and `charCodeAt` and the race never parses.
--- Roc's sizes are its arguments (`squares-roc race MAPS SIZE DENSITY
--- SEED`), so nothing of the race is known when Roc compiles it. Each
+-- The KavaScript contestant is race.program's text with its RACE_MAPS line
+-- set, a copy under the build mount. Roc's sizes are its arguments
+-- (`squares-race MAPS SIZE DENSITY SEED`), so nothing of the race is known
+-- when Roc compiles it. Each
 -- contestant prints one line, which must name the maps asked for, and the
 -- two lines must be the same.
 --
@@ -32,9 +28,9 @@ use("./executables.shale")
 use("./heavy_lock.shale")
 
 const WHO = "x86/squares.shale"
-const KAVA = "x86/squares/squares.kava"
-const ROC_RACE = "x86/squares/squares.roc"
-const WANT_ROC_RACE = "x86: squares.roc's release executable, a contestant"
+const PROGRAM = "x86/squares/race.program"
+const ROC_RACE = "x86/squares/race.roc"
+const WANT_ROC_RACE = "x86: race.roc's release executable, a contestant"
 const WANT_WASM_DRIVER = "wasm: js-to-wasm, built here, compiles the race's KavaScript"
 const WANT_WASM = "node: wasm/host.mjs runs the race's WebAssembly module, a contestant"
 const FULL_MAPS = 400
@@ -103,22 +99,15 @@ function maps_asked()
   fail(WHO .. ": size=" .. size .. " is not small")
 end
 
--- squares.kava as the race runs it: RACE_MAPS set to `n`, the examples'
--- parse cut out.
+-- race.program's text as the race runs it: RACE_MAPS set to `n`.
 function race_text(n)
-  local text = read(KAVA)
-  local from = find(text, "// A map's cells, row by row")
-  local to = find(text, "// A seeded map's cells")
-  if from == nil or to == nil then fail(WHO .. ": " .. KAVA .. " lost the comments the race cuts between") end
-  text = sub(text, 1, from - 1) .. sub(text, to)
-  text = substitute(text, "} else {\n  for (const map of MAPS) console.log(squares(cellsOf(map), widthOf(map)));\n}", "}")
-  return substitute(text, "const RACE_MAPS: i64 = 0;", "const RACE_MAPS: i64 = " .. n .. ";")
+  return substitute(program_text(WHO, PROGRAM), "const RACE_MAPS: i64 = 0;", "const RACE_MAPS: i64 = " .. n .. ";")
 end
 
 -- The module js-to-wasm makes of `text`, written to `path` (as
 -- wasm/bench.shale's `module_written`).
 function wasm_written(exe, text, path)
-  local made = run({exe, "file=squares.kava", text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER})
+  local made = run({exe, "file=race.kava", text}, {timeout_ms = 120000, whole = 4000000, want = WANT_WASM_DRIVER})
   if made.ended ~= "exit" or made.code ~= 0 then fail(WHO .. ": js-to-wasm refused the race: " .. trim(made.out)) end
   local spaced = trim(made.out)
   if spaced == "" or #spaced % 3 ~= 2 then fail(WHO .. ": js-to-wasm printed no spaced hex") end
@@ -141,8 +130,8 @@ function main()
   replace(kava_copy, text)
   local wasm_exe = built_roc(WHO, "wasm/roc/JsToWasm.roc", "js-to-wasm", "dev")
   local wasm_bytes = wasm_written(wasm_exe, text, wasm)
-  local roc_exe = built_roc(WHO, ROC_RACE, "squares-roc", "speed")
-  local roc_argv = {roc_exe, "race", "" .. n, "" .. SIZE, "" .. DENSITY, "" .. SEED}
+  local roc_exe = built_roc(WHO, ROC_RACE, "squares-race", "speed")
+  local roc_argv = {roc_exe, "" .. n, "" .. SIZE, "" .. DENSITY, "" .. SEED}
   local contestants = {
     {who = "wasm", argv = {"node", real("wasm/host.mjs"), real(wasm)}, want = WANT_WASM},
     {who = "roc", argv = roc_argv, want = WANT_ROC_RACE},
