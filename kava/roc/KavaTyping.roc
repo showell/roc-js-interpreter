@@ -2231,11 +2231,22 @@ KavaTyping :: [].{
 		_ => { name: "", parameters: [], result: Untyped }
 	}
 
-	## Whether no way reaches the end of the statements.
+	## Whether no way reaches the end of the statements. A function declared
+	## among them is hoisted to their start, not run where it is written, so
+	## the last statement that runs decides: one declared after a final
+	## `return` leaves the `return` last.
 	ends : List(Ast.Statement) -> Bool
-	ends = |codes| match codes.last() {
+	ends = |codes| match codes.drop_if(KavaTyping.is_hoisted).last() {
 		Ok(last) => KavaTyping.statement_ends(last)
 		Err(ListWasEmpty) => False
+	}
+
+	## Whether a statement is a function's declaration, which JavaScript
+	## hoists: it runs nothing where it is written.
+	is_hoisted : Ast.Statement -> Bool
+	is_hoisted = |code| match code {
+		FunctionDeclaration(_, _) => True
+		_ => False
 	}
 
 	statement_ends : Ast.Statement -> Bool

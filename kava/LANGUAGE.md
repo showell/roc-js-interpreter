@@ -103,7 +103,7 @@ A type `: T` is written after a parameter, after the parameter list (the result)
 | Place | What is proved |
 |---|---|
 | a typed parameter | each argument at every call by name (`refused/type-untyped-parameter.kava`) |
-| a typed result | every `return`, and the end of the body if it can be reached (`refused/type-reaches-end.kava`, `refused/type-undefined-result.kava`) |
+| a typed result | every `return`, and the end of the body if it can be reached (`refused/type-reaches-end.kava`, `refused/type-undefined-result.kava`). A function declared after the last statement is hoisted, not run there, so the statement before it decides (`kava/tests/hoisted-after-return.kava`, `refused/type-reaches-end-hoisted.kava`) |
 | `: void` | the function returns nothing: a `return` with a value is refused (`refused/type-void-return.kava`); a function with a typed parameter must write a result type, `: void` when it returns nothing (`refused/type-void-unsaid.kava`), a constructor aside. Motivated by the campfire port's ten functions that return nothing (`canvas/campfire/campfire.kava`) |
 | a typed `let` or `const` | its initializer and every later assignment, `+=` and `++` included; it must have a value (`refused/type-no-value.kava`) |
 
