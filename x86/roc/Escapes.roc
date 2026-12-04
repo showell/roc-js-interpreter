@@ -1,6 +1,7 @@
 ## This module holds the escape facts of a program's allocation sites and the
-## parameter summaries they rest on. It only records: nothing in the lowering
-## reads it yet, so no byte of an executable depends on it. Facts.roc prints
+## parameter summaries they rest on. x86's lowering reads none of it, so no
+## byte of an x86 executable depends on it; js-to-wasm reads it
+## (wasm/roc/Kinds.roc) for scalar replacement and frees. Facts.roc prints
 ## it in the facts dump (`f2 alloc 31 object local`), and
 ## `x86/cost.shale counted=1 allocs=1` joins each site with its count.
 ##

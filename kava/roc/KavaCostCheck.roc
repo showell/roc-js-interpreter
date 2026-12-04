@@ -24,8 +24,9 @@
 ##   owned (`own let s`), whose append is O(1) amortized; `new Set(v)` and
 ##   `new Map(v)` cost n, and with no argument nothing;
 ## - a call of a declared function costs its summary: its claim, when it has
-##   one; else its own cost, inferred the same way from its body, to a fixed
-##   point over the calls. A function that reaches itself has no summary.
+##   one; else its own cost, inferred the same way from its body, in one pass
+##   over the functions, callees first. A function that reaches itself has no
+##   summary.
 ##
 ## A point's cost is its own degree plus the trips of the loops round it in
 ## the function, and a function's is its dearest point's. **THE RULES:**
