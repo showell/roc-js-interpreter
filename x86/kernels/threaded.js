@@ -1,4 +1,4 @@
-// threaded.js: fourteen's decr line alone, a counter that steps down and
+// threaded.js: nibble's decr line alone, a counter that steps down and
 // starts again at 3 when it reaches 0, N times. On the way where `op === 2`
 // holds and `r === 0` fails, `r - 1` can't be negative, but only a fact that
 // ties the two tests together shows it. threaded.roc is its twin.

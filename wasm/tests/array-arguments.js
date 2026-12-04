@@ -1,5 +1,5 @@
 // Arrays passed to functions and returned, and a function that answers
-// a boolean: the shapes fourteen.js calls with.
+// a boolean: the shapes nibble.js calls with.
 function sum(items) {
   let t = 0;
   for (const x of items) t = t + x;

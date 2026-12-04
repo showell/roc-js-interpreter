@@ -4,7 +4,7 @@
 -- node and against x86/textrace/textrace.roc, its Roc twin over Rocco's own
 -- Ui.roc text routines, Font.roc and TextCorpus.roc in F64, built by Roc's
 -- release build (LLVM, --opt=speed, from the shared cache), as
--- x86/fourteen.shale runs the fourteen race. Each contestant wraps, measures
+-- x86/nibble.shale runs the Nibble machine race. Each contestant wraps, measures
 -- and cuts the corpus at WIDTHS widths, ROUNDS times; the race is the wall
 -- time of each one's whole run. check.shale does not run it: its numbers
 -- are timings. From the repository's root:

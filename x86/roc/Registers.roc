@@ -31,7 +31,7 @@
 ## (`loop_carried`): between a label and a jump back to it, with no other
 ## loop inside, a place whose first plain move is a load and which is also
 ## stored there, such as a counter or a carry. (An outer loop's are left to
-## the counts: they would take the inner loop's registers, which the fourteen
+## the counts: they would take the inner loop's registers, which the nibble
 ## race's `main` showed.) Its
 ## store and the next time round's load are a chain through memory that
 ## the loop waits on and Forwarding can't take out, since it forgets at the

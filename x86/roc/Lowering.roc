@@ -6900,7 +6900,7 @@ expect conversions_in_code([
 ]) == 0
 
 ## How many calls of the runtime's routines a program's own code holds, as
-## `conversions_in_code` counts, for the expects: the op of `fourteen.js`
+## `conversions_in_code` counts, for the expects: the op of `nibble.js`
 ## walked over the places given.
 places_walked : Str -> U64
 places_walked = |places| {

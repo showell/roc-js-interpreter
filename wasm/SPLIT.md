@@ -211,6 +211,6 @@ Each lane is about 45 minutes. The first three touch only wasm/ (and one new fil
 | 3 | **wasm-fib**: a first WasmLowering for programs of numbers and direct calls, every slot an `f64`, KnownFunctions for the calls, console.log of a number through a host import; x86/fib.js prints node's lines under node; adds x86/roc/main.roc as a package | wasm/, a new x86/roc/main.roc | no (a new file only) |
 | 4 | **wasm-bench**: the one-process host for rungs 2 and 3 (the wasm and the JS timed alternately in one node), and a wasm counter for rung 1; fib's first numbers | wasm/host.mjs, a new wasm/bench.shale | no |
 | 5 | **facts-out**: the first refactor above, `Analysis` out of `Lowering.program_lowering`, the same bytes on every race | x86/roc/Lowering.roc, a new x86/roc/Facts.roc | **yes**: Lowering.roc. Merge it between compiler-speed batches. |
-| 6 | **wasm-kinds**: WasmLowering reads `Analysis`: `Integer` locals as `i64`, `Boolean` as `i32`, conversions where two states differ, fused compares, refusing every `Value` operation; the fib and fourteen races' numeric kernels run | wasm/ | no |
+| 6 | **wasm-kinds**: WasmLowering reads `Analysis`: `Integer` locals as `i64`, `Boolean` as `i32`, conversions where two states differ, fused compares, refusing every `Value` operation; the fib and Nibble machine races' numeric kernels run | wasm/ | no |
 
 After those, the heap (a bump allocator in linear memory, strings and arrays, Boxing's tags), then exceptions, then the collector over a shadow stack, each a lane or two in wasm/ alone.

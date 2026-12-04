@@ -4,7 +4,7 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 The SAT race was retired on 2026-11-28 (tag parked/sat-race; x86/LADDER.md, "Tried and parked"), so a section after that date has no SAT row. The SAT rows below are history, the record of what was measured.
 
-Each race has its own README, which says what it runs and how (x86/race for fib, x86/bank, x86/fourteen, x86/bigdaddy, x86/rocco, x86/textrace and x86/buildrace). This page keeps only the latest verdicts, side by side, with when and how each was taken, so a later run has something to be read against.
+Each race has its own README, which says what it runs and how (x86/race for fib, x86/bank, x86/nibble, x86/bigdaddy, x86/rocco, x86/textrace and x86/buildrace). This page keeps only the latest verdicts, side by side, with when and how each was taken, so a later run has something to be read against.
 
 **The method, for every row below:** the median of three runs, on a quiet box (a shared 2-core VM), each run timed from outside the program, from its start to its exit. Times are wall times. The box's load is its load average while the runs went.
 
@@ -89,28 +89,28 @@ Peak memory (RSS):
 There is no earlier Rocco row. Most of the gap is building small object literals key by key through the general property write (about 41% of the compiled program's instructions, x86/rocco/README.md); Roc's records never touch the heap. Rows above this one are pinned; rows below are not, so the two methods don't compare exactly.
 
 
-## 2026-11-28, about 23:50, master 05997f2: fourteen on wasm, the first wasm row
+## 2026-11-28, about 23:50, master 05997f2: nibble on wasm, the first wasm row
 
-`shale wasm/bench.shale programs=fourteen rounds=21000 runs=3 warmups=1`. The method differs from the x86 rows: one node process runs our wasm module and node's JIT on the same JavaScript alternately, timed by CPU, the median of 3 after 1 warm-up, with wasm tiered by V8 (Liftoff, then TurboFan). The two outputs are held equal, and the race's own PASS line is required. The box held the whole heavy lock for the run.
+`shale wasm/bench.shale programs=nibble rounds=21000 runs=3 warmups=1`. The method differs from the x86 rows: one node process runs our wasm module and node's JIT on the same JavaScript alternately, timed by CPU, the median of 3 after 1 warm-up, with wasm tiered by V8 (Liftoff, then TurboFan). The two outputs are held equal, and the race's own PASS line is required. The box held the whole heavy lock for the run.
 
 | race | our wasm on V8 | node's JIT | wasm/node |
 |---|---|---|---|
-| fourteen, 21,000 rounds | 89.36 s | 28.52 s | 3.13 |
+| nibble, 21,000 rounds | 89.36 s | 28.52 s | 3.13 |
 
 This is the first wasm build that runs a race: every number is still an `f64` and every array access is generic, and the integer kinds from the facts aren't read yet. For scale, the x86 row below has our executable at 26.63 s against node's 22.22 s, but that is wall time from outside the program, not this method's CPU time, so the two rows don't compare exactly. Node's first run here took 23.31 s and its median 28.52 s.
 
 ## 2026-11-28, 20:45 to 21:03, master 693a095, load 0.15 to 1.30
 
-The other four races, one after another right after SAT's row below (x86/ladder.shale rung=3 for each). This run follows SAT fixes 1 and 2, counted `for ... of` walks after inlining with Math calls kept pure (fourteen), and a string's hash kept with it (bank). The compiled executables came from the dev build of js-x86 at 693a095, whose compiled code is 7a3a4d7's.
+The other four races, one after another right after SAT's row below (x86/ladder.shale rung=3 for each). This run follows SAT fixes 1 and 2, counted `for ... of` walks after inlining with Math calls kept pure (nibble), and a string's hash kept with it (bank). The compiled executables came from the dev build of js-x86 at 693a095, whose compiled code is 7a3a4d7's.
 
 | race | compiled | node | Roc | compiled/node | compiled/Roc |
 |---|---|---|---|---|---|
 | fib F(740000) | 30.86 s | 75.66 s | 49.21 s | 0.41 | 0.63 |
 | bank, 110M transfers | 18.83 s | 13.40 s | 25.63 s | 1.41 | 0.73 |
-| fourteen, 21,000 rounds | 26.63 s | 22.22 s | 18.95 s | 1.20 | 1.41 |
+| nibble, 21,000 rounds | 26.63 s | 22.22 s | 18.95 s | 1.20 | 1.41 |
 | big daddy, 15,000 rounds | 34.35 s | 25.72 s | not raced | 1.34 | not raced |
 
-Against 227ba1d's rows, compiled/node moved: fib 0.44 to 0.41, bank 1.51 to 1.41, fourteen 1.42 to 1.20, big daddy 1.37 to 1.34. compiled/Roc moved: fib 0.64 to 0.63, bank 0.83 to 0.73, fourteen 1.69 to 1.41. For fib and bank, node's and Roc's own times held within 5%, so their ratios are the compiled side moving. For fourteen and big daddy, the yardsticks ran 5% to 7% slower than before (fourteen's node 21.11 s to 22.22 s and Roc 17.81 s to 18.95 s, big daddy's node 24.11 s to 25.72 s), so part of their gain is the box, and the compiled times themselves fell 11% (fourteen) and rose 4% (big daddy).
+Against 227ba1d's rows, compiled/node moved: fib 0.44 to 0.41, bank 1.51 to 1.41, nibble 1.42 to 1.20, big daddy 1.37 to 1.34. compiled/Roc moved: fib 0.64 to 0.63, bank 0.83 to 0.73, nibble 1.69 to 1.41. For fib and bank, node's and Roc's own times held within 5%, so their ratios are the compiled side moving. For nibble and big daddy, the yardsticks ran 5% to 7% slower than before (nibble's node 21.11 s to 22.22 s and Roc 17.81 s to 18.95 s, big daddy's node 24.11 s to 25.72 s), so part of their gain is the box, and the compiled times themselves fell 11% (nibble) and rose 4% (big daddy).
 
 ## 2026-11-28, 20:38 to 20:43, master 7a3a4d7, load 0.73 to 1.05
 
@@ -130,11 +130,11 @@ This run follows the lazy sweep, the map.get and push fast paths, the loop-invar
 |---|---|---|---|---|---|
 | fib F(740000) | 33.07 s | 75.84 s | 51.59 s | 0.44 | 0.64 |
 | bank, 110M transfers | 21.32 s | 14.08 s | 25.58 s | 1.51 | 0.83 |
-| fourteen, 21,000 rounds | 30.04 s | 21.11 s | 17.81 s | 1.42 | 1.69 |
+| nibble, 21,000 rounds | 30.04 s | 21.11 s | 17.81 s | 1.42 | 1.69 |
 | SAT (race workload) | 51.37 s | 31.91 s | 22.96 s (rocsat) | 1.61 | 2.24 |
 | big daddy, 15,000 rounds | 33.10 s | 24.11 s | not raced | 1.37 | not raced |
 
-Against the rows below, the compiled/node ratios moved: fib 0.63 to 0.44, bank 1.69 to 1.51, SAT 1.95 to 1.61, and big daddy 1.56 to 1.37. Fourteen held at 1.42 (1.40 on 2026-11-26). fib and bank now beat Roc's LLVM build.
+Against the rows below, the compiled/node ratios moved: fib 0.63 to 0.44, bank 1.69 to 1.51, SAT 1.95 to 1.61, and big daddy 1.56 to 1.37. Nibble held at 1.42 (1.40 on 2026-11-26). fib and bank now beat Roc's LLVM build.
 
 ## Older runs
 

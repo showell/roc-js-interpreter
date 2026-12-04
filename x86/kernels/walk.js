@@ -1,4 +1,4 @@
-// walk.js: sum_array's loop written with `for ... of`, as fourteen's `f`
+// walk.js: sum_array's loop written with `for ... of`, as nibble's `f`
 // walks its places: the same array, the same sum, the walk in place of the
 // index. walk.roc is its twin, a `for` over the list.
 const SIZE = 1000;

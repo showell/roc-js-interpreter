@@ -51,11 +51,11 @@ This is the Boehm-style shape, chosen because it's the one where a mistake in ro
 |---|---|---|---|---|
 | fib, N = 100,000 | 1,053 ms, 1,045 ms | 973 ms, 959 ms | 345,296 | 6,451 blocks, 665,616 bytes, 20 pages (1.3 MB) |
 | bank, 2,000,000 transfers | 439 ms, 420 ms | 448 ms, 442 ms | 982,880 | 2,265 blocks, 1,130,496 bytes, 24 pages (1.6 MB) |
-| fourteen, 300 rounds | 494 ms, 489 ms | 467 ms, 462 ms | 416 | 17 blocks, 720 bytes, 4 pages |
+| nibble, 300 rounds | 494 ms, 489 ms | 467 ms, 462 ms | 416 | 17 blocks, 720 bytes, 4 pages |
 | big daddy, 300 rounds | 1,819 ms, 1,807 ms | 2,048 ms, 1,909 ms | 900,584,144 | 14,707,232 blocks, 1,215,044,400 bytes, 18,546 pages (1.2 GB) |
 | big daddy again | 1,795 ms, 1,782 ms | 2,036 ms, 2,027 ms | | |
 
-fib, bank and fourteen are within the box's noise (their runs spread by 20% and more). Big daddy, which allocates 14.7 million blocks, is about 6 to 14% slower: the allocator's fast path is 25 instructions with its kind's entry where the bump was 7 (it keeps `rcx` and `rdx`, takes the class by `bsr`, writes the header), and it touches 1.35 times the memory.
+fib, bank and nibble are within the box's noise (their runs spread by 20% and more). Big daddy, which allocates 14.7 million blocks, is about 6 to 14% slower: the allocator's fast path is 25 instructions with its kind's entry where the bump was 7 (it keeps `rcx` and `rdx`, takes the class by `bsr`, writes the header), and it touches 1.35 times the memory.
 
 ## Lane 2, as built (2026-11-27)
 
@@ -83,10 +83,10 @@ fib, bank and fourteen are within the box's noise (their runs spread by 20% and 
 | fib, N = 100,000 | 5,641 ms, 1,149 ms | 6,817 ms, 1,324 ms | 6,451 blocks, 20 pages, 0 collections |
 | fib again (9 runs) | 1,088 ms, 980 ms | 1,132 ms, 1,108 ms | |
 | bank, 2,000,000 transfers | 2,825 ms, 488 ms | 4,802 ms, 531 ms | 2,265 blocks, 24 pages, 0 collections |
-| fourteen, 300 rounds | 1,241 ms, 511 ms | 1,063 ms, 505 ms | 17 blocks, 4 pages, 0 collections |
+| nibble, 300 rounds | 1,241 ms, 511 ms | 1,063 ms, 505 ms | 17 blocks, 4 pages, 0 collections |
 | big daddy, 300 rounds | 2,227 ms, 2,119 ms | 1,873 ms, 1,669 ms | 86,459 blocks taken at the exit, 135 pages at most (8.8 MB, was 18,546 pages, 1.2 GB), 149 collections |
 
-Fib, bank and fourteen never reach the threshold, so they pay only the allocator's longer path (the bytes counted, the free list tested), a few instructions on their few thousand allocations; fib's 10% of CPU is more than that can explain and is likely the box's noise. Big daddy is about 20% faster in CPU: its heap stays within 135 pages instead of touching 1.2 GB.
+Fib, bank and nibble never reach the threshold, so they pay only the allocator's longer path (the bytes counted, the free list tested), a few instructions on their few thousand allocations; fib's 10% of CPU is more than that can explain and is likely the box's noise. Big daddy is about 20% faster in CPU: its heap stays within 135 pages instead of touching 1.2 GB.
 
 **Big daddy past 300 rounds** (this lane's executables, niced, the box loaded): 1,000 rounds 7.2 s wall, 5.5 s CPU, 499 collections; 3,000 rounds 25.5 s wall, 15.9 s CPU, 1,499 collections; 10,000 rounds, the race's full size, 58.9 s wall, 47.5 s CPU, 4,999 collections, its ledgers node's (LEDGERS["10000"]). Each held at most 135 pages (8.8 MB): about 5.5 ms of CPU a round at every size, so the collector's cost doesn't grow with the run.
 
@@ -172,13 +172,13 @@ Item 3 of x86/bigdaddy/README.md's ranked next work: two general rules, neither 
 |---|---|---|---|---|---|---|
 | fib 100,000 | 9,415,873,498 | 9,415,728,206 | 245,889 | 130,983 | 3,348,651,132 | 3,348,617,166 |
 | bank 2,000,000 | 2,760,324,551 | 2,760,319,429 | 86,982 | 78,241 | 770,806,566 | 770,805,550 |
-| fourteen 300 | 1,984,730,118 | 1,984,730,119 | 798 | 747 | 895,982,651 | 895,982,652 |
+| nibble 300 | 1,984,730,118 | 1,984,730,119 | 798 | 747 | 895,982,651 | 895,982,652 |
 | big daddy 300 | 4,085,933,251 | 3,873,443,548 | 569,726,016 | 418,723,214 | 1,186,109,055 | 1,142,105,776 |
 | SAT small | 2,723,707,216 | 2,719,317,407 | 40,443,665 | 37,398,155 | 823,841,432 | 822,929,487 |
 
 Big daddy runs 5.2% fewer instructions, 26% fewer in the allocator, and the model predicts 3.7% fewer cycles. The shared path ran about 14.7 million times before and 5.8 million after (its `runtime_allocate_kind` block, 21 instructions); string blocks fell from about 5.5 million to 4.5 million. The sweep (`runtime_gc_sweep_*`) is now the runtime's biggest cost there.
 
-**The bytes:** every executable carries the table and the longer routines, 3,037 bytes more: fib 31,328 to 34,365, bank 44,956 to 47,993, fourteen 30,094 to 33,131, big daddy 91,226 to 94,263, SAT small 247,938 to 250,975.
+**The bytes:** every executable carries the table and the longer routines, 3,037 bytes more: fib 31,328 to 34,365, bank 44,956 to 47,993, nibble 30,094 to 33,131, big daddy 91,226 to 94,263, SAT small 247,938 to 250,975.
 
 ## Lazy sweep, as built (2026-11-28)
 
@@ -200,15 +200,15 @@ Item 2 of x86/bigdaddy/README.md's ranked next work. `roc/Heap.roc` holds all of
 |---|---|---|---|---|---|---|---|---|
 | fib 100,000 | 9,415,728,206 | 9,415,908,023 | 0 | 0 | 130,983 | 310,726 | 3,348,617,166 | 3,348,672,104 |
 | bank 2,000,000 | 2,760,319,429 | 2,760,723,892 | 0 | 0 | 78,241 | 482,630 | 770,805,550 | 770,940,897 |
-| fourteen 300 | 1,984,730,119 | 1,984,761,189 | 0 | 0 | 747 | 31,743 | 895,982,652 | 895,990,433 |
+| nibble 300 | 1,984,730,119 | 1,984,761,189 | 0 | 0 | 747 | 31,743 | 895,982,652 | 895,990,433 |
 | big daddy 300 | 3,873,443,548 | 3,508,060,752 | 721,287,595 | 62,347,398 | 418,723,214 | 710,658,125 | 1,142,105,776 | 1,076,359,997 |
 | SAT small | 2,719,317,407 | 2,715,687,136 | 20,507,377 | 4,886,807 | 37,398,155 | 48,532,796 | 822,929,487 | 823,183,592 |
 
 - **Big daddy** runs 9.4% fewer instructions, and the model predicts 5.8% fewer cycles. The sweep falls from 721 million instructions (18.6% of the run) to 62 million: `runtime_gc_sweep_zero` alone was 447 million. The allocator gains 292 million. 166 million of it is the shared path's zero loop (`runtime_allocate_zero`), 60 million is the in-line paths' stores (`runtime_new_array_alloc_header` 53 to 113 million), and 35 million is the page's clear. Zeroing is now proportional to the bytes asked and paid only for blocks handed out, where before it was proportional to the block size and paid for every block that died.
 - **The SAT race** runs 3.6 million fewer instructions, and the model predicts 0.03% more cycles. These are the same within the model.
-- **Fib, bank and fourteen** never collect. They pay the zeroing of what they allocate (a bump page was already 0) and the page's clear: fib 180 thousand instructions more of 9.4 billion, bank 404 thousand, and fourteen 31 thousand, most of that the clear of its 16-byte page.
+- **Fib, bank and nibble** never collect. They pay the zeroing of what they allocate (a bump page was already 0) and the page's clear: fib 180 thousand instructions more of 9.4 billion, bank 404 thousand, and nibble 31 thousand, most of that the clear of its 16-byte page.
 
-**The bytes:** every executable is 559 bytes bigger, from the new routines and the in-line zero stores. fib goes from 34,365 to 34,924 bytes, bank from 47,993 to 48,552, fourteen from 33,131 to 33,690, big daddy from 94,263 to 94,822, and SAT small from 250,975 to 251,534.
+**The bytes:** every executable is 559 bytes bigger, from the new routines and the in-line zero stores. fib goes from 34,365 to 34,924 bytes, bank from 47,993 to 48,552, nibble from 33,131 to 33,690, big daddy from 94,263 to 94,822, and SAT small from 250,975 to 251,534.
 
 **Heapstat** (`shale x86/collector.shale races=bigdaddy rounds=300,15000 runs=1`, both drivers):
 

@@ -109,7 +109,7 @@ const HELD = {
   -- default platform calls and the recipe doesn't know of (x86's below).
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 4,
   -- x86/roc/Hello.roc's, x86/race/fibonacci_race.roc's,
-  -- x86/bank/bank_race.roc's, x86/fourteen/fourteen.roc's,
+  -- x86/bank/bank_race.roc's, x86/nibble/nibble.roc's,
   -- x86/rocco/rocco.roc's, x86/textrace/textrace.roc's,
   -- x86/squares/examples.roc's and x86/squares/race.roc's `main!` (one more
   -- since squares-reshape split squares.roc into the Squares module and

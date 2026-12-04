@@ -3,7 +3,7 @@
 // within it. Every array here stays one (x86/tests/integer-arrays-missed.js
 // holds the near misses), and every line prints what node prints.
 
-// The fourteen race's op: places walked, a floored quotient and its
+// The Nibble machine race's op: places walked, a floored quotient and its
 // remainder.
 function ops(program, places) {
   let s = 0;

@@ -26,7 +26,7 @@ Everything runs niced, one program at a time. Each table prints the load average
   - **js-x86**, by each compiler's release build. The time counts the driver's run, xxd turning its hex into the file's bytes (`hex_written` in x86/executables.shale; it was Shale's `bytes_of_hex`, about 20 ms of the fib race's step, before 2026-11-27), and the `chmod`, all measured by the wall clock (`date +%s%N` before and after, about a millisecond each). The driver's own time is in brackets. Cold is the first run after the build; js-x86 keeps no cache, so cold and warm differ only by what the kernel has cached.
   - **`roc build --opt=dev`** and **`--opt=speed`** of the race's Roc port, by each compiler, from the port's folder. Each counts the compiler's whole run, including linking the platform's host. Cold means a fresh, empty folder as `XDG_CACHE_HOME` and `TMPDIR`, so Roc finds nothing from an earlier build. Warm means the same folder again, `runs` times; the table gives the median.
   - Big daddy has no Roc port, so only js-x86 builds it, and while js-x86 refuses it the row is the refusal.
-- **speed:** each Roc race's `--opt=speed` executable, run with the race scripts' small sizes (fib 100,000, bank 2,000,000 transfers, fourteen 300 rounds), and js-x86's executable of each race at the same size (big daddy at 30 rounds), compiled from a copy of the JavaScript with its `const N`, `TRANSFERS` or `ROUNDS` line set to it. The executables and the compilers take turns, `runs` times each, and the table gives each one's median wall time, and the last compiler's median over the first's. Each kind's outputs from the different compilers must be the same, and a difference is printed. Roc's dev executables aren't run: they are 10 to 25 times slower (below), and would take minutes.
+- **speed:** each Roc race's `--opt=speed` executable, run with the race scripts' small sizes (fib 100,000, bank 2,000,000 transfers, nibble 300 rounds), and js-x86's executable of each race at the same size (big daddy at 30 rounds), compiled from a copy of the JavaScript with its `const N`, `TRANSFERS` or `ROUNDS` line set to it. The executables and the compilers take turns, `runs` times each, and the table gives each one's median wall time, and the last compiler's median over the first's. Each kind's outputs from the different compilers must be the same, and a difference is printed. Roc's dev executables aren't run: they are 10 to 25 times slower (below), and would take minutes.
 - **size:** each executable built once, untimed, for the summary alone.
 
 - **The summary.** A run whose parts include `build`, `speed` or `size` ends with one table of every executable the build race makes: js-x86's of each race, and the dev and speed builds of each Roc port. An executable this run hasn't made is built first, untimed, so nothing an earlier run left behind (of older code) is measured. Its columns:
@@ -53,14 +53,14 @@ The Roc dev builds (`--opt=dev`) are about 2.3 MB each and run 10 to 25 times sl
 | bank | js-x86 | 45,069 | 45,069 | 45,069 | 0 | 0 | static, no sections |
 | bank | roc --opt=dev | 2,417,128 | 1,226,392 | 1,036,413 | 176,352 | 8,656 | static-pie |
 | bank | roc --opt=speed | 179,840 | 169,480 | 109,907 | 53,536 | 4,408 | static-pie |
-| fourteen | js-x86 | 29,687 | 29,687 | 29,687 | 0 | 0 | static, no sections |
-| fourteen | roc --opt=dev | 2,347,640 | 1,165,872 | 1,034,437 | 115,832 | 8,696 | static-pie |
-| fourteen | roc --opt=speed | 32,296 | 26,248 | 20,111 | 416 | 4,272 | static-pie |
+| nibble | js-x86 | 29,687 | 29,687 | 29,687 | 0 | 0 | static, no sections |
+| nibble | roc --opt=dev | 2,347,640 | 1,165,872 | 1,034,437 | 115,832 | 8,696 | static-pie |
+| nibble | roc --opt=speed | 32,296 | 26,248 | 20,111 | 416 | 4,272 | static-pie |
 | bigdaddy | js-x86 | 90,622 | 90,622 | 90,622 | 0 | 0 | static, no sections |
 
 Every executable here is static: js-x86's are `statically linked, no section header`, and Roc's, the program linked with the default platform's host, are `static-pie linked, with debug_info, not stripped`. None needs a dynamic loader or a shared library.
 
-Stripped, js-x86's executables are 0.80 of Roc's speed builds on fib, 0.27 on bank and 1.13 on fourteen, and 27 to 39 times smaller than the dev builds. Each carries js-x86's runtime, as each of Roc's carries the platform's host.
+Stripped, js-x86's executables are 0.80 of Roc's speed builds on fib, 0.27 on bank and 1.13 on nibble, and 27 to 39 times smaller than the dev builds. Each carries js-x86's runtime, as each of Roc's carries the platform's host.
 
 The SAT race (retired on 2026-11-28, tag parked/sat-race) was never in the build race: its Roc was rocsat, another repository on another pin. Its js-x86 executable was 163,180 bytes when its README was written.
 
