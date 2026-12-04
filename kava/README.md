@@ -10,6 +10,7 @@ KavaScript (a code name: K comes after J) is the JavaScript subset that `js/` in
     shale kava/kava.shale file=kava/tests/dedupe.kava mode=checked out=build:kava/dedupe.js
     shale kava/kava.shale file=kava/tests/cost/cliff.kava mode=counted
     shale kava/kava.shale file=kava/tests/expect-runs.kava mode=test
+    shale kava/kava.shale program=kava/tests/expect-program.program mode=test
     shale kava/cost.shale file=kava/tests/cost/cliff.kava   # its cost claims, checked
     shale kava/programs.shale          # the tier check.shale runs
 
@@ -39,7 +40,7 @@ Each stands where today's JavaScript has a syntax error, or where TypeScript wri
 | `own`, `lent`, `inout` | before a parameter, and before a call's argument: `push(own a, 4)`, `total(lent xs)`, `grow(inout xs)`; `own` also after an assignment's or a declaration's `=`: `o.k = own v` | enforced (`roc/KavaOwnership.roc`) |
 | `own let`, `own const` | a declaration of one name, an owned value: `own let s = ""` | enforced, and its appends compiled in place by js-x86 |
 | `m.take(k)`, `xs.take(i)` | a method kava reserves on a Map and an Array: the item moved out | enforced; strip and checked modes write it as `m[$kava_take()](k)` (below); js-x86 refuses it until it compiles it |
-| `expect e;` | where a statement goes, at the top level: an example, `e` a boolean | enforced; strip, checked and counted modes erase it, and `test` mode runs each after the top level (LANGUAGE.md, "Expects") |
+| `expect e;` | where a statement goes, at the top level: an example, `e` a boolean | enforced: it only reads and ends with `;`; strip, checked and counted modes erase it, and `test` mode runs each where it is written, its failures printed once the top level has run (LANGUAGE.md, "Expects") |
 
 ## The three modes
 
