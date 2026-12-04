@@ -67,6 +67,8 @@ KavaTyping :: [].{
 		Refused,
 		UntypedProperty,
 		UntypedArrayLiteral,
+		# An array written out of integer literals alone (`agreed_item`).
+		IntegerLiteralsAlone,
 		UntypedObjectLiteral,
 		Builtin,
 		DeclaredNowhere,
@@ -965,6 +967,7 @@ KavaTyping :: [].{
 		Refused => "is refused"
 		UntypedProperty => "is a property, whose type isn't known"
 		UntypedArrayLiteral => "is an array written with no type"
+		IntegerLiteralsAlone => "is an array of integer literals alone, which agree on no type"
 		UntypedObjectLiteral => "is an object written with no type"
 		Builtin => "is a builtin"
 		DeclaredNowhere => "is declared nowhere"
@@ -1216,6 +1219,10 @@ KavaTyping :: [].{
 					Builtin => Str.concat(
 						"`${named}` is a builtin kava gives no type: ",
 						"write a ${target} value in its place",
+					)
+					IntegerLiteralsAlone => Str.concat(
+						"integer literals take their type from where they go: type the array ",
+						"where it is written: `const ${named}: i64[] = [...]`, or `i32[]`",
 					)
 					LoopHeadItem => Str.concat(
 						"write the array as a typed const before the loop, and loop over it: ",
@@ -2776,7 +2783,16 @@ KavaTyping :: [].{
 			_ =>
 				match object {
 					Name("Math", Global(_), _) => (after, Plain(Number))
-					_ => (after, KavaTyping.unknown(text, UntypedProperty))
+					_ =>
+						match known {
+							# An array of integer literals alone: its own reason is its
+							# property's, the literals agreeing on no type.
+							Unknown({ why: IntegerLiteralsAlone, .. }) => (
+								after,
+								KavaTyping.unknown(KavaTyping.text_of(object), IntegerLiteralsAlone),
+							)
+							_ => (after, KavaTyping.unknown(text, UntypedProperty))
+						}
 				}
 		}
 	}
@@ -2815,6 +2831,7 @@ KavaTyping :: [].{
 			)
 			match KavaTyping.agreed_item(items, given) {
 				Agreed(item) => (reached, Plain(Items(item)))
+				LiteralsAlone => (reached, KavaTyping.unknown("", IntegerLiteralsAlone))
 				Disagreed => (reached, KavaTyping.unknown("", UntypedArrayLiteral))
 			}
 		}
@@ -2823,12 +2840,16 @@ KavaTyping :: [].{
 	## The scalar type the items of an array written out with no typed place
 	## agree on, `given` what the walk found each to be: every item a single
 	## value of that one type, an integer literal among them fitting it.
-	## Integer literals alone agree on none, since they take their type from
-	## where they go; a spread, an item of another type and an array or a
+	## Integer literals alone agree on none (`LiteralsAlone`), since they take
+	## their type from where they go; a spread, an item of another type and an array or a
 	## record disagree. Such an array is inferred (`Plain`): it fits no typed
 	## place and may reach untyped code, so only its length and, written in
 	## a loop's head, its items are known (`iterated_item`).
-	agreed_item : List(Ast.Element), List(KavaTyping.Known) -> [Agreed(KavaTypes.Shape), Disagreed]
+	agreed_item : List(Ast.Element), List(KavaTyping.Known) -> [
+		Agreed(KavaTypes.Shape),
+		LiteralsAlone,
+		Disagreed,
+	]
 	agreed_item = |items, given| {
 		var $agreed = Err(NoneYet)
 		var $literals = []
@@ -2855,6 +2876,7 @@ KavaTyping :: [].{
 		}
 		match $agreed {
 			Ok(item) if $literals.all(|value| KavaTyping.is_literal_of(value, item)) => Agreed(item)
+			Err(NoneYet) if !$literals.is_empty() => LiteralsAlone
 			_ => Disagreed
 		}
 	}
