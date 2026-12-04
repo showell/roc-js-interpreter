@@ -6322,8 +6322,8 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
 			# `process.argv`, an array of strings (Arguments.roc's `array`).
 			Ok({ kind: Process, .. }) if name == "argv" => {
-				taken = operands(low, 1)
 				made = Call(arguments_routine(low.routines, Arguments.array_routine))
+				taken = operands(low, 1)
 				Ok(push(taken.low, { kind: Array(Objects.mark_of(Text)), instructions: [made] }))
 			}
 			Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
@@ -6888,9 +6888,10 @@ number_called = |{ low, count }| {
 	if count != 1 {
 		return Err("`Number` of ${count.to_str()} arguments")
 	}
+	number_call = Call(arguments_routine(low.routines, Arguments.number_routine))
 	taken = operands(low, 1)
 	code = match taken.kinds {
-		[Text] => [Call(arguments_routine(low.routines, Arguments.number_routine))]
+		[Text] => [number_call]
 		[Number] => []
 		[other] => return Err("`Number` of ${kind_said(other)}")
 		_ => crash "Lower.number_called: one argument"
