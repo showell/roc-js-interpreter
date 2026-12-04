@@ -1,0 +1,18 @@
+kava cost: lengths.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS typed_array (lengths.kava, line 6): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1021, 2045, 4093, 8189: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS typed_string (lengths.kava, line 16): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1021, 2045, 4093, 8189: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS literal (lengths.kava, line 26): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1021, 2045, 4093, 8189: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS down_to_length (lengths.kava, line 37): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1021, 2045, 4093, 8189: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS down_plus (lengths.kava, line 47): linear(n) holds
+  n = 1024, 2048, 4096, 8192
+  counts 1023, 2047, 4095, 8191: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 5 of 5 claims hold
+[exit 0]

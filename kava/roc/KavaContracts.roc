@@ -37,6 +37,7 @@ import js.Ast
 import js.Lexer
 import js.Parser
 import KavaBindings
+import KavaLengths
 import KavaState
 import KavaTypes
 import KavaTyping
@@ -92,8 +93,16 @@ KavaContracts :: [].{
 
 	## The estimates a clause's names stand for: a callee's parameters at a
 	## call (`closed`, where any other name is unknown), or `result` at a
-	## return.
-	Subst : { values : Dict(Str, KavaContracts.Estimate), closed : Bool }
+	## return; and what is read: code, whose names the bindings place, or a
+	## clause, read apart from the program, with the parameters whose
+	## `.length` is a length (its function's typed as arrays or strings at
+	## its entry and its returns; none at a call, where they are the
+	## callee's).
+	Subst : {
+		values : Dict(Str, KavaContracts.Estimate),
+		closed : Bool,
+		reading : [Code, Clause(Set(Str))],
+	}
 
 	## How a loop's body writes a variable: only counting up, only counting
 	## down, only toward zero (`x = divTrunc(x, c)` or `x = x % c`, `c` a
@@ -123,6 +132,12 @@ KavaContracts :: [].{
 		## Each declared function's integer result range, by its variable.
 		results : Dict(KavaBindings.Variable, KavaContracts.Bounds),
 		bindings : KavaBindings.Bindings,
+
+		## Which `.length` reads in code are lengths (KavaLengths).
+		lengths : KavaLengths.Known,
+
+		## The current function's parameters typed as arrays or strings.
+		lengthed : Set(Str),
 
 		## The names of the functions that carry a contract: a call by one
 		## that no binding places is refused, never resolved by its name.
@@ -162,7 +177,11 @@ KavaContracts :: [].{
 	lengths = { low: 0, high: 9007199254740991 }
 
 	open_subst : KavaContracts.Subst
-	open_subst = { values: Dict.empty(), closed: False }
+	open_subst = {
+		values: Dict.empty(),
+		closed: False,
+		reading: Code,
+	}
 
 	## Nothing known yet, in a context.
 	knowing_nothing : KavaContracts.Context -> KavaContracts.Knowledge
@@ -357,6 +376,8 @@ KavaContracts :: [].{
 			signatures: $signatures,
 			results: $results,
 			bindings,
+			lengths: KavaLengths.of(reader, bindings),
+			lengthed: Set.empty(),
 			contracted_names: $contracted_names,
 			volatile: $volatile,
 			current: "",
@@ -927,33 +948,7 @@ KavaContracts :: [].{
 			}
 		}
 		Name(name, _, _) => KavaContracts.name_estimate(known, name)
-		Member(
-			Name(name, _, _),
-			"length",
-			_,
-		) => {
-			key = "${name}.length"
-			volatile = known.context.volatile
-			if volatile.contains(key) or volatile.contains(name) {
-				Whole({
-					low: 0,
-					high: KavaContracts.lengths.high,
-					base: NoBase,
-				})
-			} else {
-				range = KavaContracts.range_in(known, key) ?? KavaContracts.lengths
-				Whole({
-					low: range.low,
-					high: range.high,
-					base: Variable(key, 0),
-				})
-			}
-		}
-		Member(_, "length", _) => Whole({
-			low: 0,
-			high: KavaContracts.lengths.high,
-			base: NoBase,
-		})
+		Member(_, _, _) => KavaContracts.length_estimate(known, expression)
 		Unary(Negate, inner, _) => match KavaContracts.estimate_of(known, inner) {
 			Whole(interval) => {
 				Whole({
@@ -1058,6 +1053,57 @@ KavaContracts :: [].{
 		_ => Outside("`${KavaContracts.spelling_of(expression)}` ${KavaContracts.outside_why}")
 	}
 
+	## A property read's estimate: an array's or a string's length, from 0 up,
+	## its facts kept by its array's name (`b.length`) unless another function
+	## writes it; any other property is outside. A length in code is one by
+	## KavaLengths.receiver_of; in a clause, by the parameters the reading
+	## names (KavaLengths.parameter_of).
+	length_estimate : KavaContracts.Knowledge, Ast.Expression -> KavaContracts.Estimate
+	length_estimate = |known, expression| {
+		named = match known.subst.reading {
+			Code => match KavaLengths.receiver_of(known.context.lengths, expression) {
+				Ok(Name(name, _, _)) => Ok(Named(name))
+				Ok(_) => Ok(Unnamed)
+				Err(why) => Err(why)
+			}
+			Clause(lengthed) => KavaLengths.parameter_of(
+				lengthed,
+				expression,
+			).map_ok(|name| Named(name))
+		}
+		whole = Whole({
+			low: 0,
+			high: KavaContracts.lengths.high,
+			base: NoBase,
+		})
+		match named {
+			Ok(Named(name)) => {
+				key = "${name}.length"
+				volatile = known.context.volatile
+				if volatile.contains(key) or volatile.contains(name) {
+					whole
+				} else {
+					range = KavaContracts.range_in(known, key) ?? KavaContracts.lengths
+					Whole({
+						low: range.low,
+						high: range.high,
+						base: Variable(key, 0),
+					})
+				}
+			}
+			Ok(Unnamed) => whole
+			Err(NotLength) => {
+				Outside("`${KavaContracts.spelling_of(expression)}` ${KavaContracts.outside_why}")
+			}
+			Err(Unknown) => {
+				spelled = KavaContracts.spelling_of(expression)
+				known_only = "kava bounds an array's or a string's length alone"
+				unknown = "isn't known to be an array's or a string's length"
+				Outside("`${spelled}` ${unknown}: ${known_only}")
+			}
+		}
+	}
+
 	## `Math.min` or `Math.max` of two estimates.
 	extreme_of : {
 		which : Str,
@@ -1157,7 +1203,11 @@ KavaContracts :: [].{
 					)
 					scratch = {
 						..KavaContracts.with_range(known, { name: returned, range }),
-						subst: { values: with_olds, closed: True },
+						subst: {
+							values: with_olds,
+							closed: True,
+							reading: Clause(Set.empty()),
+						},
 					}
 					narrowed_knowledge = contract.ensured.fold(
 						scratch,
@@ -2060,18 +2110,25 @@ KavaContracts :: [].{
 	function_proved = |context, definition| {
 		key = KavaContracts.site_key(definition.at)
 		var $typed = Dict.empty()
+		var $lengthed = Set.empty()
 		for parameter in context.signatures.get(key) ?? [] {
 			match parameter.shape {
-				Typed(shape, _) => match KavaContracts.range_of_shape(shape) {
-					Ok(range) => {
-						$typed = $typed.insert(parameter.name, range)
+				Typed(shape, _) => {
+					match KavaContracts.range_of_shape(shape) {
+						Ok(range) => {
+							$typed = $typed.insert(parameter.name, range)
+						}
+						Err(NotWhole) => {}
 					}
-					Err(NotWhole) => {}
+					if KavaLengths.is_lengthed_shape(shape) {
+						$lengthed = $lengthed.insert(parameter.name)
+					}
 				}
 				Untyped => {}
 			}
 		}
 		typed = $typed
+		lengthed = $lengthed
 		contract = context.by_site.get(key)
 		ensured = match contract {
 			Ok(found) => found.ensured
@@ -2091,6 +2148,7 @@ KavaContracts :: [].{
 			current: name,
 			ensured,
 			typed,
+			lengthed,
 			constants,
 		}
 		known_ranges = constants.fold(
@@ -2125,9 +2183,12 @@ KavaContracts :: [].{
 						Err(KeyNotFound) => {}
 					}
 				}
+				# A `requires` is a clause, its names this function's parameters.
+				$known = { ..$known, subst: { ..$known.subst, reading: Clause(lengthed) } }
 				for clause in found.required {
 					$known = KavaContracts.assume($known, clause.expression)
 				}
+				$known = { ..$known, subst: { ..$known.subst, reading: Code } }
 			}
 			Err(KeyNotFound) => {}
 		}
@@ -2260,7 +2321,14 @@ KavaContracts :: [].{
 	} -> Try({}, Lexer.Fault)
 	requires_proved = |known, { contract, arguments, at }| {
 		given = KavaContracts.arguments_given(known, { contract, arguments })
-		calling = { ..known, subst: { values: given, closed: True } }
+		calling = {
+			..known,
+			subst: {
+				values: given,
+				closed: True,
+				reading: Clause(Set.empty()),
+			},
+		}
 		current = known.context.current
 		for clause in contract.required {
 			match KavaContracts.prove(calling, clause.expression) {
@@ -2696,7 +2764,11 @@ KavaContracts :: [].{
 		result = KavaContracts.estimate_of(known, returned)
 		returning = {
 			..known,
-			subst: { values: Dict.empty().insert("result", result), closed: False },
+			subst: {
+				values: Dict.empty().insert("result", result),
+				closed: False,
+				reading: Clause(known.context.lengthed),
+			},
 		}
 		for clause in known.context.ensured {
 			match KavaContracts.prove(returning, clause.expression) {
