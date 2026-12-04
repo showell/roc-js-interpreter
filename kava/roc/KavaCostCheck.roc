@@ -137,7 +137,7 @@ KavaCostCheck :: [].{
 
 	## A declared function's cost, as its callers take it.
 	Summary : [
-		Claimed(KavaState.CostClass),
+		Claimed(KavaState.Claim),
 		Inferred(KavaCostCheck.Degree, Str),
 		Recursive(Str),
 		Unknown(KavaCostCheck.Unpriced),
@@ -228,7 +228,7 @@ KavaCostCheck :: [].{
 		for costed in reader.cost_claims {
 			match (
 				KavaCostCheck.claimed_span(reader, costed),
-				KavaCostCheck.claimed_degree(costed.claim.class),
+				KavaCostCheck.claimed_degree(costed.claim),
 			) {
 				(Ok(span), Ok(degree)) => {
 					KavaCostCheck.body_held(
@@ -434,14 +434,14 @@ KavaCostCheck :: [].{
 	is_free = |degree| degree == KavaCostCheck.constant
 
 	## A claim's degree, for a class the check enforces.
-	claimed_degree : KavaState.CostClass -> Try(KavaCostCheck.Degree, [Drafted])
-	claimed_degree = |class| match class {
+	claimed_degree : KavaState.Claim -> Try(KavaCostCheck.Degree, [Drafted])
+	claimed_degree = |claim| match claim.over {
 		Constant => Ok(KavaCostCheck.constant)
-		Logarithmic(_) => Ok(KavaCostCheck.logarithmic)
-		Linear(_) => Ok(KavaCostCheck.linear)
-		Linearithmic(_) => Ok(KavaCostCheck.linearithmic)
-		Quadratic(_) => Ok(KavaCostCheck.quadratic)
-		Drafted(_, _) => Err(Drafted)
+		Over({ class: Logarithmic, .. }) => Ok(KavaCostCheck.logarithmic)
+		Over({ class: Linear, .. }) => Ok(KavaCostCheck.linear)
+		Over({ class: Linearithmic, .. }) => Ok(KavaCostCheck.linearithmic)
+		Over({ class: Quadratic, .. }) => Ok(KavaCostCheck.quadratic)
+		Over({ class: Cubic, .. }) => Err(Drafted)
 	}
 
 	## The cheapest class the check enforces that holds a degree, or none
@@ -462,14 +462,10 @@ KavaCostCheck :: [].{
 	}
 
 	## A class as a fault writes it: `linear(xs.length)`.
-	class_text : KavaState.CostClass -> Str
-	class_text = |class| match class {
+	class_text : KavaState.Claim -> Str
+	class_text = |claim| match claim.over {
 		Constant => "constant"
-		Logarithmic(size) => "logarithmic(${size})"
-		Linear(size) => "linear(${size})"
-		Linearithmic(size) => "linearithmic(${size})"
-		Quadratic(size) => "quadratic(${size})"
-		Drafted(word, size) => "${word}(${size})"
+		Over({ class, size }) => "${KavaCost.sized_word(class)}(${size})"
 	}
 
 	## A degree as a fault names it.
@@ -1654,7 +1650,7 @@ KavaCostCheck :: [].{
 		var $known = Dict.empty()
 		for costed in reader.cost_claims {
 			if costed.name != "" and !$known.contains(costed.name) {
-				$known = $known.insert(costed.name, Claimed(costed.claim.class))
+				$known = $known.insert(costed.name, Claimed(costed.claim))
 			}
 		}
 		for declared in reader.functions {
@@ -1855,7 +1851,7 @@ KavaCostCheck :: [].{
 	summary_degree : KavaCostCheck.Summary -> KavaCostCheck.Degree
 	summary_degree = |summary| match summary {
 		# A drafted class (`cubic`) is taken as n^3, the power that bounds it.
-		Claimed(class) => match KavaCostCheck.claimed_degree(class) {
+		Claimed(claim) => match KavaCostCheck.claimed_degree(claim) {
 			Ok(degree) => degree
 			Err(Drafted) => { power: 3, logs: 0 }
 		}
@@ -2042,15 +2038,10 @@ KavaCostCheck :: [].{
 			} else {
 				"`${judged.costed.name}`"
 			}
-			declared = KavaCostCheck.class_text(claim.class)
-			# A looser claim is never `constant`, so it has a size.
-			size = match claim.class {
-				Logarithmic(sized) => sized
-				Linear(sized) => sized
-				Linearithmic(sized) => sized
-				Quadratic(sized) => sized
-				Drafted(_, sized) => sized
-				Constant => "size"
+			declared = KavaCostCheck.class_text(claim)
+			size = match claim.over {
+				Over({ size: sized, .. }) => sized
+				Constant => crash "KavaCostCheck.body_held: `constant` is looser than no class"
 			}
 			word = KavaCostCheck.degree_word(tight)
 			(proved, fix) = if tight == KavaCostCheck.constant {
@@ -2079,9 +2070,9 @@ KavaCostCheck :: [].{
 		owner : KavaCostCheck.Owner,
 	} -> Try({}, Lexer.Fault)
 	claim_held = |judging, { costed, owner }| {
-		sized = match KavaCostCheck.class_size(costed.claim.class) {
-			Ok(size) => size
-			Err(Unsized) => return Ok({})
+		sized = match costed.claim.over {
+			Over({ size, .. }) => size
+			Constant => return Ok({})
 		}
 		at_claim = |why| Err({
 			why: "cost: ${why}",
@@ -2165,7 +2156,7 @@ KavaCostCheck :: [].{
 			Unpriced(unpriced) => "${unpriced.text} at line ${line} has no cost in kava's table"
 			Calls(name) => {
 				cost = match KavaCostCheck.summary_of(judging, name) {
-					Ok(Claimed(class)) => KavaCostCheck.class_text(class)
+					Ok(Claimed(claim)) => KavaCostCheck.class_text(claim)
 					Ok(summary) => KavaCostCheck.degree_word(KavaCostCheck.summary_degree(summary))
 					Err(NotDeclared) => "constant"
 				}
@@ -2248,9 +2239,9 @@ KavaCostCheck :: [].{
 	unnamed_size = |judging, found| {
 		reader = judging.reader
 		point = found.point
-		sized = match KavaCostCheck.class_size(found.costed.claim.class) {
-			Ok(size) => size
-			Err(Unsized) => return Err(Named)
+		sized = match found.costed.claim.over {
+			Over({ size, .. }) => size
+			Constant => return Err(Named)
 		}
 		if KavaCostCheck.is_free(point.degree) {
 			return Err(Named)
@@ -2449,7 +2440,7 @@ KavaCostCheck :: [].{
 				}
 				Ok(loose) => {
 					held = loose.held
-					claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? point.degree
+					claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? point.degree
 					word = KavaCostCheck.degree_word(claimed)
 					term = KavaCostCheck.size_term(held.name, loose.lengthed)
 					through = if held.name == loose.root {
@@ -2538,9 +2529,9 @@ KavaCostCheck :: [].{
 		costed : KavaState.Costed,
 	} -> Try({}, [Walks(Str)])
 	callee_items = |judging, { name, costed }| {
-		claimed = match KavaCostCheck.class_size(costed.claim.class) {
-			Ok(size) => "the claim `${size}`"
-			Err(Unsized) => "the claim"
+		claimed = match costed.claim.over {
+			Over({ size, .. }) => "the claim `${size}`"
+			Constant => "the claim"
 		}
 		reached = KavaCostCheck.reached_by(judging.reaches, name).to_list()
 		for callee in [name].concat(reached) {
@@ -2772,13 +2763,13 @@ KavaCostCheck :: [].{
 		[Unbounded(Str)],
 	)
 	walked_parameters = |judging, callee| match KavaCostCheck.summary_of(judging, callee) {
-		Ok(Claimed(class)) => match KavaCostCheck.class_size(class) {
-			Ok(size) => Ok(
+		Ok(Claimed(claim)) => match claim.over {
+			Over({ size, .. }) => Ok(
 				KavaCostCheck.claim_roots(size).map(
 					|root| { parameter: root, lengthed: size.contains("${root}.length") },
 				),
 			)
-			Err(Unsized) => Ok([])
+			Constant => Ok([])
 		}
 		Ok(Inferred(_, _)) => match judging.walked.get(callee) {
 			Ok(Parameters(found)) => Ok(found)
@@ -4998,9 +4989,9 @@ KavaCostCheck :: [].{
 	callee_unnamed = |judging, found| {
 		reader = judging.reader
 		callee_sized = match KavaCostCheck.summary_of(judging, found.callee) {
-			Ok(Claimed(class)) => match KavaCostCheck.class_size(class) {
-				Ok(size) => size
-				Err(Unsized) => return Err(Named)
+			Ok(Claimed(claim)) => match claim.over {
+				Over({ size, .. }) => size
+				Constant => return Err(Named)
 			}
 			Ok(Inferred(_, _)) => return KavaCostCheck.unclaimed_unnamed(judging, found)
 			_ => return Err(Named)
@@ -5146,8 +5137,7 @@ KavaCostCheck :: [].{
 					term = KavaCostCheck.size_term(held.name, loose.lengthed)
 					named = "which the claim's size `${found.sized}` doesn't name"
 					unnamed = "its size `${term}`, ${named}"
-					class = found.costed.claim.class
-					claimed = KavaCostCheck.claimed_degree(class) ?? found.point.degree
+					claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? found.point.degree
 					word = KavaCostCheck.degree_word(claimed)
 					parameters = KavaCostCheck.parameters_of(reader, found.costed.name)
 					fix = if held.is_inner_parameter {
@@ -5200,7 +5190,7 @@ KavaCostCheck :: [].{
 			" (`${source.name}` holds `${held.name}`${held_line})"
 		}
 		theirs = KavaCostCheck.size_term(parameter, is_length)
-		claimed = KavaCostCheck.claimed_degree(found.costed.claim.class) ?? found.point.degree
+		claimed = KavaCostCheck.claimed_degree(found.costed.claim) ?? found.point.degree
 		word = KavaCostCheck.degree_word(claimed)
 		called = "`${call}` at line ${line} walks `${term}`"
 		walks = "${called}, its claim's `${theirs}` at this call${through}"
@@ -5329,17 +5319,6 @@ KavaCostCheck :: [].{
 	without_spaces = |text| {
 		kept = text.to_utf8().drop_if(|byte| byte == ' ')
 		Str.from_utf8(kept) ?? crash "KavaCostCheck.without_spaces: UTF-8 less its spaces is UTF-8"
-	}
-
-	## A claim's size, or none for `constant`.
-	class_size : KavaState.CostClass -> Try(Str, [Unsized])
-	class_size = |class| match class {
-		Logarithmic(size) => Ok(size)
-		Linear(size) => Ok(size)
-		Linearithmic(size) => Ok(size)
-		Quadratic(size) => Ok(size)
-		Drafted(_, size) => Ok(size)
-		Constant => Err(Unsized)
 	}
 
 	## A size as a claim writes it: an array's length, or a bound's name.
@@ -6601,7 +6580,7 @@ KavaCostCheck :: [].{
 	excess_text = |judging, found| {
 		point = found.point
 		degree = KavaCostCheck.plus(KavaCostCheck.trips_of(found.enclosing_loops), point.degree)
-		declared = KavaCostCheck.class_text(found.costed.claim.class)
+		declared = KavaCostCheck.class_text(found.costed.claim)
 		said = KavaCostCheck.point_text(judging, point)
 		is_loop = point.kind == Trips
 		# A callback (a sort's comparator) is named as one, never as a loop.
@@ -6654,8 +6633,8 @@ KavaCostCheck :: [].{
 			Built(name) => "`new ${name}(...)`"
 			Unpriced(unpriced) => unpriced.text
 		}
-		is_logarithmic = match found.costed.claim.class {
-			Logarithmic(_) => True
+		is_logarithmic = match found.costed.claim.over {
+			Over({ class: Logarithmic, .. }) => True
 			_ => False
 		}
 		where_from = if is_loop and is_logarithmic {
@@ -6669,10 +6648,7 @@ KavaCostCheck :: [].{
 		} else {
 			"take ${moved} out of the ${noun}"
 		}
-		size = KavaCostCheck.size_text(
-			judging.reader,
-			{ point: point, class: found.costed.claim.class },
-		)
+		size = KavaCostCheck.size_text(judging.reader, { point: point, claim: found.costed.claim })
 		fix = match KavaCostCheck.class_holding(degree) {
 			Ok(class) => {
 				word = KavaCostCheck.degree_word(class)
@@ -6690,13 +6666,9 @@ KavaCostCheck :: [].{
 
 	## The size a fix's claim is over: the claim's own, or for a `constant`
 	## claim the size the point walks.
-	size_text : KavaState.State, { point : KavaCostCheck.Point, class : KavaState.CostClass } -> Str
-	size_text = |reader, found| match found.class {
-		Logarithmic(size) => size
-		Linear(size) => size
-		Linearithmic(size) => size
-		Quadratic(size) => size
-		Drafted(_, size) => size
+	size_text : KavaState.State, { point : KavaCostCheck.Point, claim : KavaState.Claim } -> Str
+	size_text = |reader, found| match found.claim.over {
+		Over({ size, .. }) => size
 		Constant => match found.point.kind {
 			Walked(method) => {
 				(_, walked) = KavaCostCheck.receiver_text(

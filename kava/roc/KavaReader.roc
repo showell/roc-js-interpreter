@@ -2000,22 +2000,19 @@ KavaReader :: [].{
 		} else {
 			KavaReader.claim_size(after_class, word)?
 		}
-		class = if word == "constant" {
-			Constant
-		} else if word == "logarithmic" {
-			Logarithmic(sized.parsed)
-		} else if word == "linear" {
-			Linear(sized.parsed)
-		} else if word == "linearithmic" {
-			Linearithmic(sized.parsed)
-		} else if word == "quadratic" {
-			Quadratic(sized.parsed)
-		} else {
-			Drafted(word, sized.parsed)
+		over = match word {
+			"constant" => Constant
+			"logarithmic" => Over({ class: Logarithmic, size: sized.parsed })
+			"linear" => Over({ class: Linear, size: sized.parsed })
+			"linearithmic" => Over({ class: Linearithmic, size: sized.parsed })
+			"quadratic" => Over({ class: Quadratic, size: sized.parsed })
+			"cubic" => Over({ class: Cubic, size: sized.parsed })
+			_ => crash "KavaReader.cost_clause: `${word}` is in neither class list"
 		}
 		cost_token = KavaState.token(reader)
 		claim = {
-			class: class,
+			over: over,
+			token: reader.at,
 			line: cost_token.line,
 			column: cost_token.column,
 		}
