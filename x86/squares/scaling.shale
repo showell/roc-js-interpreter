@@ -34,7 +34,6 @@ const WHO = "x86/squares/scaling.shale"
 const ROC_APP = "x86/squares/examples.roc"
 const PROGRAM = "x86/squares/examples.program"
 const DIR = "build:squares/scaling"
-const JOINED = "build:squares/scaling/examples.kava"
 const STRIPPED = "build:squares/scaling/examples.js"
 const DENSITY = 40
 const SETS = {{size = 10, maps = 1000}, {size = 100, maps = 10}, {size = 200, maps = 3}}
@@ -147,8 +146,7 @@ function main()
   local roc_exe = built_roc(WHO, ROC_APP, "squares-examples", "speed")
   must(run({"cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", real(DIR) .. "/roc-alloc-trace", real("repos:roc-alloc-trace/roc-alloc-trace.c")}, {timeout_ms = 120000, tail = 20}))
   local trace = real(DIR) .. "/roc-alloc-trace"
-  replace(JOINED, program_text(WHO, PROGRAM))
-  must(run({"shale", "kava/kava.shale", "file=" .. JOINED, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
+  must(run({"shale", "kava/kava.shale", "program=" .. PROGRAM, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
   local stripped = read(STRIPPED)
   local base = measured("baseline", {"."}, roc_exe, trace, stripped)
   print("baseline, the one map \".\": roc " .. shown(base.roc_ir) .. " instructions, " .. base.allocs .. " allocs, " .. base.reallocs .. " reallocs; node " .. shown(base.node_ir) .. " instructions")
