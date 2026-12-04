@@ -1931,14 +1931,29 @@ KavaReader :: [].{
 		}
 	}
 
-	## The classes a `cost` claim names: those the static check enforces
-	## (KavaCostCheck), and those read but refused until it does
-	## (KavaRules.enforced_only).
-	enforced_classes : List(Str)
-	enforced_classes = ["constant", "logarithmic", "linear", "linearithmic", "quadratic"]
+	## The class a `cost` claim's word names: `constant`, a class over a
+	## size, or none. The one home of which words name a class.
+	class_named : Str -> Try([Constant, Sized(KavaState.SizedClass)], [NoClass])
+	class_named = |word| match word {
+		"constant" => Ok(Constant)
+		"logarithmic" => Ok(Sized(Logarithmic))
+		"linear" => Ok(Sized(Linear))
+		"linearithmic" => Ok(Sized(Linearithmic))
+		"quadratic" => Ok(Sized(Quadratic))
+		"cubic" => Ok(Sized(Cubic))
+		_ => Err(NoClass)
+	}
 
-	drafted_classes : List(Str)
-	drafted_classes = ["cubic"]
+	## Whether a class is read but refused until the static check enforces
+	## it (KavaRules.enforced_only).
+	is_drafted : KavaState.SizedClass -> Bool
+	is_drafted = |class| match class {
+		Logarithmic => False
+		Linear => False
+		Linearithmic => False
+		Quadratic => False
+		Cubic => True
+	}
 
 	## Whether the `cost` here starts a claim after a loop's head or where a
 	## statement goes: a name follows it on its line, which JavaScript reads
@@ -1977,37 +1992,38 @@ KavaReader :: [].{
 		if word == "O" {
 			return Err(KavaReader.old_cost_port(reader))
 		}
-		is_enforced = KavaReader.enforced_classes.contains(word)
-		if !is_enforced and !KavaReader.drafted_classes.contains(word) {
-			return Err(
-				KavaState.fault_here(
-					at_class,
-					KavaReader.classes_named("`${word}` is no claim's class"),
-				),
-			)
-		}
-		after_class = KavaState.advance(at_class)
-		sized = if word == "constant" {
-			if KavaState.is_punct(after_class, "(") {
+		named = match KavaReader.class_named(word) {
+			Ok(class) => class
+			Err(NoClass) => {
 				return Err(
 					KavaState.fault_here(
-						after_class,
-						"`constant` takes no size: write `cost constant`",
+						at_class,
+						KavaReader.classes_named("`${word}` is no claim's class"),
 					),
 				)
 			}
-			{ reader: after_class, parsed: "" }
-		} else {
-			KavaReader.claim_size(after_class, word)?
 		}
-		over = match word {
-			"constant" => Constant
-			"logarithmic" => Over({ class: Logarithmic, size: sized.parsed })
-			"linear" => Over({ class: Linear, size: sized.parsed })
-			"linearithmic" => Over({ class: Linearithmic, size: sized.parsed })
-			"quadratic" => Over({ class: Quadratic, size: sized.parsed })
-			"cubic" => Over({ class: Cubic, size: sized.parsed })
-			_ => crash "KavaReader.cost_clause: `${word}` is in neither class list"
+		after_class = KavaState.advance(at_class)
+		(past_size, over) = match named {
+			Constant => {
+				if KavaState.is_punct(after_class, "(") {
+					return Err(
+						KavaState.fault_here(
+							after_class,
+							"`constant` takes no size: write `cost constant`",
+						),
+					)
+				}
+				(after_class, Constant)
+			}
+			Sized(class) => {
+				sized = KavaReader.claim_size(after_class, word)?
+				(sized.reader, Over({ class, size: sized.parsed }))
+			}
+		}
+		is_drafted_claim = match over {
+			Over({ class, .. }) => KavaReader.is_drafted(class)
+			Constant => False
 		}
 		cost_token = KavaState.token(reader)
 		claim = {
@@ -2017,18 +2033,18 @@ KavaReader :: [].{
 			column: cost_token.column,
 		}
 		carried = KavaReader.carry(
-			sized.reader,
+			past_size,
 			{
 				first: reader.at,
-				past: sized.reader.at,
+				past: past_size.at,
 				side: SpacesBefore,
 			},
 		)?
-		drafted = if is_enforced {
-			carried
-		} else {
+		drafted = if is_drafted_claim {
 			what = "a `cost ${word}(...)` claim"
 			{ ..carried, drafted: carried.drafted.append({ what: what, index: class_at }) }
+		} else {
+			carried
 		}
 		Ok({ reader: drafted, parsed: claim })
 	}

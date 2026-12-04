@@ -2029,34 +2029,33 @@ KavaCostCheck :: [].{
 			}
 		}
 		# A claim is exact: one looser than the cheapest class that holds the
-		# proved cost is refused at the claim, naming that class.
+		# proved cost is refused at the claim, naming that class. `constant`
+		# is looser than no class.
 		tight = KavaCostCheck.class_holding($proved) ?? judged.degree
-		if KavaCostCheck.is_past(judged.degree, tight) {
-			claim = judged.costed.claim
-			named = if judged.costed.name == "" {
-				"the function"
-			} else {
-				"`${judged.costed.name}`"
+		claim = judged.costed.claim
+		match claim.over {
+			Over({ size, .. }) if KavaCostCheck.is_past(judged.degree, tight) => {
+				named = if judged.costed.name == "" {
+					"the function"
+				} else {
+					"`${judged.costed.name}`"
+				}
+				declared = KavaCostCheck.class_text(claim)
+				word = KavaCostCheck.degree_word(tight)
+				(proved, fix) = if tight == KavaCostCheck.constant {
+					("constant time", "cost constant")
+				} else {
+					("${word}(${size})", "cost ${word}(${size})")
+				}
+				why = "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}"
+				Err({
+					why: "${why}: claim `${fix}`",
+					line: claim.line,
+					column: claim.column,
+				})
 			}
-			declared = KavaCostCheck.class_text(claim)
-			size = match claim.over {
-				Over({ size: sized, .. }) => sized
-				Constant => crash "KavaCostCheck.body_held: `constant` is looser than no class"
-			}
-			word = KavaCostCheck.degree_word(tight)
-			(proved, fix) = if tight == KavaCostCheck.constant {
-				("constant time", "cost constant")
-			} else {
-				("${word}(${size})", "cost ${word}(${size})")
-			}
-			why = "cost: ${named} claims ${declared}, but kava proves it runs in ${proved}"
-			return Err({
-				why: "${why}: claim `${fix}`",
-				line: claim.line,
-				column: claim.column,
-			})
+			_ => Ok({})
 		}
-		Ok({})
 	}
 
 	## Nothing, or the fault at a claim whose size isn't a sum of names and
