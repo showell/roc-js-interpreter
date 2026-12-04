@@ -304,6 +304,7 @@ KavaOwnership :: [].{
 			},
 		)
 		tree = KavaOwnership.tree_of(reader, words)?
+		KavaOwnership.expects_read_only(reader)?
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
 			{ line: here.line, column: here.column }
@@ -2677,7 +2678,8 @@ KavaOwnership :: [].{
 
 	## Methods that change their receiver in place, kava's `take` among them:
 	## called on a `lent` parameter, or on anything it holds, they are
-	## refused (`change_met`).
+	## refused (`change_met`), and so is any call of one in an `expect`
+	## (`expects_read_only`).
 	changing_methods : List(Str)
 	changing_methods = [
 		"push",
@@ -2695,6 +2697,42 @@ KavaOwnership :: [].{
 		"add",
 		"take",
 	]
+
+	## Each `expect` only reads, so what it states never changes the program
+	## around it: no assignment (`=`, `+=` and the rest), no `++` or `--`, no
+	## `own` or `inout`, and no call of a method that changes its receiver
+	## (`changing_methods`, kava's `take` among them). A check of the
+	## expect's tokens alone: a write anywhere inside it is refused.
+	expects_read_only : KavaState.State -> Try({}, Lexer.Fault)
+	expects_read_only = |reader| {
+		assignments = ["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="]
+		for expected in reader.expects {
+			var $at = expected.keyword + 1
+			while $at < expected.past {
+				is_called = KavaState.token_at(reader, $at + 2).kind == Punct("(")
+				written = match KavaState.token_at(reader, $at).kind {
+					Punct(op) if assignments.contains(op) or op == "++" or op == "--" => Ok("`${op}`")
+					Name(word) if word == "own" or word == "inout" => Ok("`${word}`")
+					Punct(".") | Punct("?.") => match KavaState.token_at(reader, $at + 1).kind {
+						Name(method) if is_called and KavaOwnership.changing_methods.contains(method) => {
+							Ok("`.${method}(...)`, which changes what it is called on")
+						}
+						_ => Err(Reads)
+					}
+					_ => Err(Reads)
+				}
+				match written {
+					Ok(what) => {
+						why = "an `expect` only reads, so it can't hold ${what}"
+						return Err(KavaState.fault_here({ ..reader, at: $at }, why))
+					}
+					Err(Reads) => {}
+				}
+				$at = $at + 1
+			}
+		}
+		Ok({})
+	}
 
 	## A change in place of what `object` names (`change` says which change):
 	## refused when it reaches a `lent` parameter, which is lent to be read
