@@ -75,6 +75,7 @@
 import js.Ast
 import js.Bytecode
 import js.Compile
+import js.Exits
 import js.Parser
 import Arguments
 import Arrays
@@ -2003,19 +2004,14 @@ invariant_products = |ops, integer_slots| {
 			Ok(Loop(back)) if back <= $at and back >= 1 => {
 				$ends = $ends.insert($at + 1 - back, $at)
 			}
-			Ok(Jump(skip)) | Ok(JumpIfFalse(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(SkipIfFalsy(skip)) | Ok(SkipIfTruthy(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(SkipIfDefined(skip)) | Ok(SkipIfNotUndefined(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			Ok(JumpIfSame(skip)) | Ok(ShortIfNullish(skip)) => {
-				$landings = $landings.insert($at + 1 + skip)
-			}
-			_ => {}
+			Ok(instruction) =>
+				match Exits.forward_landing(Exits.of(instruction, $at)) {
+					Ok(landing) => {
+						$landings = $landings.insert(landing)
+					}
+					Err(NoJump) => {}
+				}
+			Err(_) => {}
 		}
 		$at = $at + 1
 	}
@@ -3563,27 +3559,22 @@ successors = |context, { at, state }| {
 	}
 	low = run_start(state, { layout, out: [] })
 	instruction = item_at(context.code.ops, at)
+	exit = Exits.of(instruction, at)
 	match instruction {
-		Jump(count) => Ok([{ to: at + 1 + count, state }])
-		Loop(count) =>
-			if count <= at + 1 {
-				Ok([{ to: at + 1 - count, state }])
-			} else {
-				Err("a jump before the code's start")
+		Jump(_) | Loop(_) =>
+			match exit {
+				Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
+				Loops(BeforeStart) => Err("a jump before the code's start")
+				Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "Lower.successors: a Jump or a Loop goes"
 			}
-		JumpIfFalse(count) | SkipIfFalsy(count) | SkipIfTruthy(count) | JumpIfSame(count) =>
-			branch_successors(context, { low, instruction, at, count, state })
-		IterNext({ exit, .. }) =>
-			branch_successors(
-				context,
-				{
-					low,
-					instruction,
-					at,
-					count: exit,
-					state,
-				},
-			)
+		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
+			match exit {
+				Branches(target) | Steps(target) =>
+					branch_successors(context, { low, instruction, at, target, state })
+				Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "Lower.successors: a conditional jump branches"
+			}
 		Return | Finish => {
 			_ = instruction_lowered(context, { at, instruction, low })?
 			Ok([])
@@ -3599,20 +3590,20 @@ successors = |context, { at, state }| {
 	}
 }
 
-## A conditional jump's two ways: the place `count` past it, with the
-## kinds the jump keeps, and the next place, with those that fall through.
+## A conditional jump's two ways: its target, with the kinds the jump
+## keeps, and the next place, with those that fall through.
 branch_successors : Context,
 {
 	low : Low,
 	instruction : Bytecode.Op,
 	at : U64,
-	count : U64,
+	target : U64,
 	state : State,
 } -> Try(List({ to : U64, state : State }), Str)
-branch_successors = |context, { low, instruction, at, count, state }| {
+branch_successors = |context, { low, instruction, at, target, state }| {
 	jumped = jump_lowered(context, { low, instruction })?
 	Ok([
-		{ to: at + 1 + count, state: { ..state, kinds: jumped.taken_kinds } },
+		{ to: target, state: { ..state, kinds: jumped.taken_kinds } },
 		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
 	])
 }
@@ -4595,16 +4586,7 @@ branch_free_lowered = |context, { low, test }| {
 jump_targets : List(Bytecode.Op) -> List(U64)
 jump_targets = |ops|
 	ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
-		|(instruction, at)|
-			match instruction {
-				Jump(count) | JumpIfFalse(count) => Ok(at + 1 + count)
-				SkipIfFalsy(count) | SkipIfTruthy(count) => Ok(at + 1 + count)
-				JumpIfSame(count) | SkipIfDefined(count) => Ok(at + 1 + count)
-				SkipIfNotUndefined(count) | ShortIfNullish(count) => Ok(at + 1 + count)
-				Loop(count) if count <= at + 1 => Ok(at + 1 - count)
-				IterNext({ exit, .. }) => Ok(at + 1 + exit)
-				_ => Err(NoJump)
-			},
+		|(instruction, at)| Exits.jump_landing(Exits.of(instruction, at)),
 	)
 
 ## The state the pass found at a place the structure reaches.
