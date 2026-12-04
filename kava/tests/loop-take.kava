@@ -1,0 +1,51 @@
+// A take and a hand-over inside loops whose head changes on the first pass
+// (`s` is spent at the loop's entry and given a new value in the body), so
+// ownership walks each body more than once: each take and move is still
+// written once (two edits at one place were a crash).
+function keep(own text) {
+  return text.length;
+}
+
+function drain(own m, n) {
+  own let s = "x";
+  let got = keep(own s);
+  for (let i = 0; i < n; i++) {
+    const v = m.take(i);
+    got += v.length;
+    s = "y";
+  }
+  return got;
+}
+
+function nested(own m, n) {
+  own let s = "x";
+  let got = keep(own s);
+  for (let j = 0; j < 1; j++) {
+    for (let i = 0; i < n; i++) {
+      const v = m.take(i);
+      got += v.length;
+      own let u = "z";
+      got += keep(own u);
+      s = "y";
+    }
+  }
+  return got;
+}
+
+// The near miss: `s` live at entry, so each head settles on the first pass.
+function settled(own m, n) {
+  own let s = "x";
+  let got = 0;
+  for (let i = 0; i < n; i++) {
+    const v = m.take(i);
+    got += v.length;
+    s = "y";
+  }
+  got += keep(own s);
+  return got;
+}
+
+own const a = new Map([[0, [1]], [1, [2, 3]], [2, [4]]]);
+own const b = new Map([[0, [1]], [1, [2, 3]], [2, [4]]]);
+own const c = new Map([[0, [1]], [1, [2, 3]], [2, [4]]]);
+console.log(drain(own a, 3), nested(own b, 3), settled(own c, 3));

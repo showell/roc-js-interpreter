@@ -1041,8 +1041,22 @@ KavaOwnership :: [].{
 		var $head = entry.path
 		var $gathered = entry.gathered
 		var $rounds = 0
+		# Each pass walks the same body, so it meets the same moves and takes:
+		# a pass after the first starts from the lists as they were at entry,
+		# or each would be gathered once a pass and its edits overlap. (An
+		# append is kept once by `with_append`.)
+		moves_before = entry.gathered.moves.len()
+		takes_before = entry.gathered.takes.len()
+		take_calls_before = entry.gathered.take_calls.len()
 		while $rounds < 16 {
-			walked = pass({ ..entry, path: $head, gathered: $gathered })?
+			from = $gathered
+			fresh = {
+				..from,
+				moves: from.moves.take_first(moves_before),
+				takes: from.takes.take_first(takes_before),
+				take_calls: from.take_calls.take_first(take_calls_before),
+			}
+			walked = pass({ ..entry, path: $head, gathered: fresh })?
 			$gathered = walked.out.gathered
 			continues = KavaOwnership.continue_paths(labels, walked.out.jumps)
 			next = KavaOwnership.join_all(entry.path, List.concat(walked.back_paths, continues))
