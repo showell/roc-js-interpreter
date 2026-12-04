@@ -16,7 +16,7 @@ The two languages' files pair up one for one, with the same names, snake_case th
 |---|---|---|
 | the solution: `count_squares`, a map's cells and its width in, its count out, with two small expects | `Squares.roc`, a module (`tree_at`, its read of a cell, crashes off the map) | `squares.kava`, with its cost claim and its `size` generator |
 | the examples: `cells_of`, `width_of`, `squares_in`, their expects and the ten examples' | `examples.roc`, an app importing Squares: each argument a map, one count a line | `examples.kava`, put together after squares.kava by `examples.program`: each map of `MAPS` (empty as written), one count a line |
-| the race: `seeded_cells`, `race_line` and their expects | `race.roc`, an app importing Squares; `race_number` reads `MAPS SIZE DENSITY SEED` from its arguments | `race.kava`, put together after squares.kava by `race.program`; the four `RACE_` consts (`RACE_MAPS` is 0 as written) |
+| the race: `seeded_cells`, `race_line` and their expects | `Race.roc`, a module importing Squares, which two apps share: `race.roc`, whose `race_number` reads `MAPS SIZE DENSITY SEED` from its arguments, and `race_wasm.roc`, on `wasm_platform/`, whose host reads them from the module's WASI arguments | `race.kava`, put together after squares.kava by `race.program`; the four `RACE_` consts (`RACE_MAPS` is 0 as written) |
 
 In both, the map is one flat list of booleans, row by row, with its width, since KavaScript refuses an item read of an array of arrays (kava/LANGUAGE.md, section 2.6). A `.program` file lists the files a KavaScript program is put together from, in order (the prelude's `program_pieces`). `MAPS` is filled by same_answers.shale and scaling.shale, each in a copy of the stripped program under the build mount.
 
@@ -24,7 +24,8 @@ With the pinned Roc (`roc-version`, the prelude's `pinned_roc`), from x86/square
 
     roc test Squares.roc     # the solution's expects
     roc test examples.roc    # the ten examples, and the solution's
-    roc test race.roc        # the race's, and the solution's
+    roc test Race.roc        # the race's, and the solution's
+    roc test race.roc        # the same, through the executable's app
 
 and for the KavaScript, from the repository's root:
 
@@ -73,10 +74,23 @@ These are the flat layout's (the two programs side by side, below), measured on 
     shale x86/squares.shale size=small     # 20 maps, for tuning
     shale x86/squares.shale runs=3         # a warm-up round, three rounds, the medians
 
-Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). The contestants:
+Wasm against wasm under one node, then Roc's executable. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). The contestants:
 
-- **wasm**: `race.program`'s text, its `RACE_MAPS` set to 400, compiled by js-to-wasm, run by node's WebAssembly through wasm/host.mjs;
+- **roc-wasm**: `race_wasm.roc` built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`), run as `node wasm/host.mjs squares-race-wasm 400 200 40 20261203`;
+- **kava-wasm**: `race.program`'s text, its `RACE_MAPS` set to 400, compiled by js-to-wasm, run as `node wasm/host.mjs squares-race.wasm`;
 - **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`).
+
+The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. roc is the second line: there LLVM writes the machine code ahead of time, so it races V8 against LLVM as much as one compiler against the other.
+
+**The setup, contestant by contestant:**
+
+| contestant | front end | what it writes | who writes the machine code |
+|---|---|---|---|
+| roc-wasm | Roc 0.1.0_RC1 | LLVM IR, optimized at O3 and compiled by LLVM for wasm32, linked by wasm-ld with `wasm_platform/host.c` and Roc's wasm compiler-rt, then cleaned by Binaryen (dead code, instruction peepholes, no inlining: RC1's `wasm_speed_passes`) | V8, at run time |
+| kava-wasm | js-to-wasm (`wasm/roc/JsToWasm.roc`, its dev build) | the wasm module directly, its runtime (the allocator, printing) generated in the module | V8, at run time |
+| roc | Roc 0.1.0_RC1 | LLVM IR, optimized at O3, linked with Roc's default platform | LLVM, ahead of time |
+
+**Roc's wasm host** is `wasm_platform/host.c`, about 180 lines of C, compiled by clang (`--target=wasm32-unknown-unknown -O2 -mbulk-memory`) each run, in milliseconds, to the object the platform links (as js/build.shale compiles js/wasm's host; the object is not committed). Its key in the shared build cache (the prelude's `built_roc`) holds that object's bytes, so a change to host.c is a new build and anything else reuses the last. The module is a WASI command, as js-to-wasm's modules are: `_start` reads the four numbers from its WASI arguments, calls the Roc once and writes the line with `fd_write`. So both wasm contestants are run by wasm/host.mjs one way: node's WASI, `wasi.start`, and node's `--no-turbo-fast-api-calls`, which host.mjs sets for every module because node 22's fast `fd_write` can read memory gone stale once it has grown past about 32 MiB, and both modules' memory grows. Its allocator is a free list per power of two, a copy of js/wasm/platform/host.c's.
 
 **The two programs side by side.** The race compares the compilers, so the two programs are written to do the same work, line for line where the languages allow. Each difference found, and what became of it:
 
@@ -94,10 +108,24 @@ Roc against wasm. Each contestant counts the squares in 400 seeded maps, 200 by 
 | 10 | the process: wasm starts node and has V8 compile its module (Liftoff, then TurboFan); Roc's executable starts bare | **forced**: how each runs |
 | 11 | memory: wasm has no collector and frees nothing, so its peak holds every map; Roc frees each map | **forced**: js-to-wasm's runtime |
 | 12 | the walk along the row: Roc loops over `right` from `left + 1` to `width`, `side = right - left`; the KavaScript loops over `side` from 1 to `width` and breaks when `left + side` reaches `width` | **the same work** (the same trips, the same reads), spelled apart until kava's cost check can bound `i % width`; then the KavaScript loops over `right` too |
+| 13 | the two Roc contestants: race.roc and race_wasm.roc | **the same**: both call `Race.race_line`, so every line of the race is shared; they differ only in their entry, where the numbers come from (the command line, or WASI arguments read by host.c) and how the line is written (`echo!`, or the line's bytes handed to host.c, which writes them) |
+| 14 | the wasm hosts: kava-wasm's runtime is js-to-wasm's own, in the module; roc-wasm's is host.c, linked in | **forced**: each compiler ships its runtime its own way. Both are WASI commands run by wasm/host.mjs, both read nothing but WASI, both free what they are done with and reuse it, and each prints its one line with one `fd_write` |
+| 15 | the allocators: js-to-wasm's size-classed free lists; host.c's free list per power of two, each block's class in a 16-byte header | **forced**: an allocator is the runtime's. Each frees a map once it is counted |
+| 16 | the sizes: roc-wasm reads its four numbers from WASI arguments at run time; kava-wasm holds them as `RACE_` consts | **forced**, as row 7: js-to-wasm's modules read no arguments, and Roc folds a call whose arguments are known when it compiles |
 
 The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 
-**The verdict,** 2026-12-03, 16:30 to 16:32, with the programs alike and Roc's generated map grown from `[]` as the KavaScript's is, load 0.77 to 0.99, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
+**The fixed costs**, what a run pays whatever its maps: node's start, V8's compile of the module, the host's setup, Roc's process start. One round each at 1 and at 10 maps (`maps=1`, `maps=10`), 2026-12-04 at 18:11, unguarded, load about 1.5, so a size, not a timing:
+
+| contestant | 1 map | 10 maps | a map (the slope) | fixed (1 map less a map) | fixed at 400 maps |
+|---|---|---|---|---|---|
+| roc-wasm | 0.11 s | 0.43 s | 36 ms | 75 ms | 0.5% |
+| kava-wasm | 0.13 s | 0.31 s | 20 ms | 110 ms | 1.4% |
+| roc | 0.02 s | 0.17 s | 17 ms | 3 ms | under 0.1% |
+
+The two wasm contestants pay the same node start through the same host. Their fixed costs differ by about 35 ms, under 0.5% of either's 400-map run; the difference is V8's compile of a 7 KB module against a 21 KB one and each runtime's setup, not yet measured apart. kava-wasm's fixed cost at 400 maps is over the 1% the fair-fights rule allows, by its own module's compile and setup; the timed race on a quiet box should size it again before the headline is read.
+
+**The verdict before roc-wasm,** two contestants, 2026-12-03, 16:30 to 16:32, with the programs alike and Roc's generated map grown from `[]` as the KavaScript's is, load 0.77 to 0.99, a warm-up round discarded, the median of three, node v22.23.2, Roc 0.1.0_RC1, js-to-wasm's dev build:
 
 | contestant | wall | CPU | peak |
 |---|---|---|---|
