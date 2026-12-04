@@ -1,0 +1,13 @@
+// refused: type: `a` is given a i64[] and other values, so it would hide a typed value: type `a` as `i64[]` (line 4, column 7)
+const XS: i64[] = [];
+function u() {
+  let a = XS;
+  const f = () => {
+    a = [];
+    a[5] = 1;
+  };
+  f();
+  a.length = 9;
+}
+u();
+console.log(XS.length);

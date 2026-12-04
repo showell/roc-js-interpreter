@@ -1,0 +1,9 @@
+// refused: type: `"s"` is string, and the i64[]'s item is i64: type the i64[]'s item as `string` (line 5, column 5)
+const GRID: i64[][] = [[1], [2]];
+function u() {
+  for (const row of GRID) {
+    row[0] = "s";
+  }
+}
+u();
+console.log(GRID.length);

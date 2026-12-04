@@ -1,0 +1,11 @@
+// refused: the program without its additions is not in the JavaScript subset: unsupported: class fields (set them on `this` in the constructor) (line 4, column 3)
+const XS: i64[] = [];
+class U {
+  a = XS;
+}
+function u() {
+  const w = new U();
+  w.a.length = 9;
+}
+u();
+console.log(XS.length);

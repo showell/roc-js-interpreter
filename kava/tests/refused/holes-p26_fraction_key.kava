@@ -1,0 +1,9 @@
+// refused: type: `k` is a computed key, which converts it to a string, but it is number: key by a string or an integer (line 5, column 3)
+function g(): i64 {
+  const xs: i64[] = [];
+  const k: number = 1.5;
+  xs[k] = 1;
+  const v: i64 = xs.length;
+  return v;
+}
+console.log(g());

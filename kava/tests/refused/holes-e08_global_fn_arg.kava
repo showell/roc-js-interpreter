@@ -1,0 +1,6 @@
+// refused: type: kava doesn't know `setTimeout`'s types yet: write what it does with the built-ins it knows, or out of typed code (line 3, column 11)
+const XS: i64[] = [];
+setTimeout((a) => {
+  a.length = 9;
+  console.log(XS.length);
+}, 0, XS);

@@ -1,0 +1,13 @@
+// refused: type: `XS` is i64[], and `U` is untyped code, so untyped code could change it: type that value as the type it holds, or keep `XS` from it (line 9, column 19)
+class U {
+  constructor(a) {
+    this.a = a;
+  }
+}
+const XS: i64[] = [];
+function u() {
+  const w = new U(XS);
+  w.a[3] = 1;
+}
+u();
+console.log(XS.length);

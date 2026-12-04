@@ -1,0 +1,7 @@
+// refused: type: `GRID.find(a function)` hands the items of a i64[][] to untyped code, which could change them: loop with `for (const item of ...)`, where each item keeps its type (line 4, column 22)
+const GRID: i64[][] = [[1]];
+function u() {
+  const r = GRID.find((row) => true);
+}
+u();
+console.log(GRID.length);

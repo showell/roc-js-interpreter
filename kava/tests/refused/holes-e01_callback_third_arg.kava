@@ -1,0 +1,9 @@
+// refused: type: `arr` would be the i64[] itself, which untyped code could change: name the array (line 4, column 13)
+function g(): i64 {
+  const xs: i64[] = [1, 2];
+  xs.forEach((v, i, arr) => {
+    arr[9] = 1;
+  });
+  return xs.length;
+}
+console.log(g());

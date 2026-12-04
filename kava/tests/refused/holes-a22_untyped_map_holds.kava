@@ -1,0 +1,9 @@
+// refused: type: `XS` is i64[], and `set` is a method of a value with no known type, so untyped code could change it: type that value as the type it holds, or keep `XS` from it (line 5, column 14)
+const XS: i64[] = [];
+function u() {
+  const m = new Map();
+  m.set("a", XS);
+  m.get("a")[3] = 1;
+}
+u();
+console.log(XS.length);

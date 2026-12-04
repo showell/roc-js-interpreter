@@ -1,0 +1,10 @@
+// refused: type: `xs` is i64[], and `u`'s parameters have no type, so untyped code could change it: type that parameter as `i64[]` (line 7, column 5)
+function u(a) {
+  a[3] = 1;
+}
+function g(): i64 {
+  const xs: i64[] = [];
+  u(xs);
+  return xs.length;
+}
+console.log(g());

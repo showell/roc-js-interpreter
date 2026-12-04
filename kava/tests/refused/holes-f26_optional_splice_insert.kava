@@ -1,0 +1,8 @@
+// refused: type: `xs.splice(5, 0, 7)` stores into a i64[] by `splice`, which isn't proved yet: use `push` or `xs[i] = v` (line 4, column 13)
+function g(): i64 {
+  const xs: i64[] = [1];
+  xs?.splice(5, 0, 7);
+  xs?.copyWithin(4, 0);
+  return xs.length;
+}
+console.log(g());

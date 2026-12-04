@@ -1,0 +1,9 @@
+// refused: type: `R?.xs` is i64[], and it is a default in a pattern, whose names have no type, so untyped code could change it: type that value as the type it holds, or keep `R?.xs` from it (line 4, column 7)
+const R: { xs: i64[] } = { xs: [] };
+function w() {
+  let a;
+  [a = R?.xs] = [];
+  a.length = 9;
+}
+w();
+console.log(R.xs.length);

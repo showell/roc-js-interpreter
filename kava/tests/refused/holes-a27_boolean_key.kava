@@ -1,0 +1,7 @@
+// refused: type: `true` is a computed key, which converts it to a string, but it is boolean: key by a string or an integer (line 4, column 3)
+function g(): i64 {
+  const xs: i64[] = [];
+  xs[true] = 1;
+  return xs.length;
+}
+console.log(g());

@@ -1,0 +1,11 @@
+// refused: the program without its additions is not in the JavaScript subset: unsupported: async functions (line 3, column 1)
+const XS: i64[] = [];
+async function u() {
+  return XS;
+}
+async function w() {
+  const a = await u();
+  a.length = 9;
+  console.log(XS.length);
+}
+w();

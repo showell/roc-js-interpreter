@@ -1,0 +1,8 @@
+// refused: type: a i64[]'s `length` isn't written: its items would no longer be its type: make a new array: `xs.slice(0, n)` (line 4, column 3)
+function g(): i64 {
+  const xs: i64[] = [1];
+  xs.length = 4;
+  const v: i64 = xs[2];
+  return v;
+}
+console.log(g());

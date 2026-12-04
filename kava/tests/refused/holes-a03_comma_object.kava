@@ -1,0 +1,7 @@
+// refused: the program without its additions is not in the JavaScript subset: unsupported: the comma operator (line 4, column 5)
+function g(): i64 {
+  const xs: i64[] = [];
+  (0, xs)[3] = 1;
+  return xs.length;
+}
+console.log(g());

@@ -1,0 +1,11 @@
+// refused: type: `try` is refused in typed KavaScript, since a trap can't be caught: return a value that says what went wrong, and test it where it is called (line 6, column 5)
+function g(): i64 {
+  const xs: i64[] = [];
+  try {
+    throw xs;
+  } catch (e) {
+    e.length = 9;
+  }
+  return xs.length;
+}
+console.log(g());

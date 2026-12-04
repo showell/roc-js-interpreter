@@ -1,0 +1,13 @@
+// refused: type: `XS` is i64[], and `Box`'s parameters have no type, so untyped code could change it: type that parameter as `i64[]` (line 10, column 26)
+class Box {
+  n: i64 = 0;
+  constructor(a) {
+    a.length = 9;
+  }
+}
+const XS: i64[] = [];
+function g(): i64 {
+  const b: Box = new Box(XS);
+  return XS.length;
+}
+console.log(g());

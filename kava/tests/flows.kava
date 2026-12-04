@@ -1,0 +1,72 @@
+// The near misses of refused/holes-*.kava's flows: each place a value
+// reaches a name, written so a typed array, record or Map never reaches an
+// untyped one (LANGUAGE.md 2.6).
+const XS: i64[] = [1, 2, 3];
+
+// F6: a typed parameter's default is held to its type (a call still
+// gives every typed parameter its value); an untyped parameter's default
+// is a scalar.
+function first(xs: i64[] = XS): i64 {
+  return xs[0];
+}
+function scaled(k = 2) {
+  return k * 10;
+}
+
+// F8: a pattern's default is a scalar.
+function unpacked() {
+  const [a = 5] = [];
+  const { b = 6 } = {};
+  return a + b;
+}
+
+// F12: a callback written in place, an arrow or a `function`, names the
+// item and its index, never the array.
+function walked() {
+  let total = 0;
+  XS.forEach((v, i) => {
+    total = total + v + i;
+  });
+  XS.forEach(function (v) {
+    total = total + v;
+  });
+  XS.forEach(((v) => {
+    total = total + v;
+  }));
+  return total;
+}
+
+// F13: `reduce`'s initial value is a scalar.
+function summed() {
+  return XS.reduce((acc, v) => acc + v, 0);
+}
+
+// F15: an untyped function throws an Error, never a typed value.
+function thrown() {
+  try {
+    throw new Error("no " + XS.length);
+  } catch (e) {
+    return e.message;
+  }
+}
+
+// F25: an optional chain is its plain form: a typed array's method and
+// its length.
+function chained(xs: i64[]): i64 {
+  xs?.push(4);
+  return xs?.length;
+}
+
+// P2-N1: the logical assignments into an untyped local keep its type, so
+// the local is typed and its stores are seen.
+const YS: i64[] = [7];
+function joined(): i64 {
+  let a = XS;
+  a ||= YS;
+  a &&= XS;
+  a ??= YS;
+  return a.length;
+}
+
+console.log(first([9]), scaled(), unpacked(), walked(), summed());
+console.log(thrown(), chained([1, 2]), joined());

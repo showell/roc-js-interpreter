@@ -143,6 +143,17 @@ An item read of a scalar array is a copy, so ownership has nothing to say about 
 
 Arrays, records and class instances can change in place, so a typed one never reaches code the proof doesn't see. It may not go to an untyped parameter, an untyped function's result, a property or method of an unknown value, an untyped array or object literal, an untyped local whose values disagree, or a callback over its items (`refused/array-escape-call.kava`, `refused/array-escape-return.kava`, `refused/array-escape-property.kava`, `refused/array-escape-method.kava`, `refused/array-escape-literal.kava`, `refused/array-local-hides.kava`, `refused/array-callback.kava`). Numbers, strings, booleans and bigints never change in place, so they go anywhere, and `console.log` takes any typed value.
 
+Nor may one reach an untyped name by a path a call doesn't show (adversary passes 1 to 3; `kava/tests/flows.kava` holds the near misses, `refused/holes-*.kava` the probes):
+
+| Flow | Rule | Test |
+|---|---|---|
+| a parameter's default, `function u(a = XS)` | a typed parameter's is held to its type; an untyped one's may not be a typed array, record, instance or Map | `refused/holes-b07_default_param_typed.kava`, `-b12_default_record_param`, `-c08_arrow_default_param`, `-d06_typed_fn_default_untyped_param` |
+| a pattern's default, `const [a = XS] = []` | the same: a pattern's names have no type | `refused/holes-d02_decl_pattern_default.kava`, `-d03`, `-d04` |
+| a pattern assignment of a typed value, `[a] = grid` | taken apart as a declaration's is | `refused/pattern-takes-apart.kava` |
+| `throw XS` | refused: an untyped `catch` would receive it | `refused/holes-b10_throw_escape.kava` |
+| a callback of a typed array's method | written at the call (an arrow or a `function`, parentheses aside); a parameter at the array's own place (the third of `forEach` and the like, the fourth of `reduce`), or a rest parameter, is refused, since it would be the array itself; `reduce`'s initial value may not be a typed array or record, since it becomes the untyped accumulator. Stricter than JavaScript | `refused/holes-e01_callback_third_arg.kava`, `-e03`, `-g01_named_callback`, `-g03_rest_callback`, `-f22_reduce_acc`, `-h10_function_expr_callback` |
+| an optional chain, `u?.(XS)`, `xs?.forEach(...)`, `r?.xs` | its plain form's rules and type, every trap in it kept: a typed value is never `undefined` or `null` | `refused/holes-f01_optional_call.kava`, `-f02`, `-f25`, `-h04_chain_to_untyped_param`, `kava/tests/flows.kava` |
+
 ### 2.7 Classes
 
 A class is typed when a type names it, when it declares a field, or when a method or its constructor is typed. Every class it extends, and every class that extends it, is typed too. `kava/tests/classes.kava` shows the accepted forms.

@@ -1,0 +1,10 @@
+// refused: type: `forEach`'s callback on a i64[] must be written in place, so its parameters can be held: write `.forEach((item) => ...)` (line 7, column 13)
+function u(v, i, arr) {
+  arr.length = 9;
+}
+function g(): i64 {
+  const xs: i64[] = [1];
+  xs.forEach(u);
+  return xs.length;
+}
+console.log(g());

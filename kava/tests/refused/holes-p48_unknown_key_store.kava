@@ -1,0 +1,7 @@
+// refused: type: `k` is a computed key, which converts it to a string, but it has no proved type: annotate where it comes from with its type (line 4, column 3)
+function g(k): i64 {
+  const xs: i64[] = [];
+  xs[k] = 1;
+  return xs.length;
+}
+console.log(g("length"));

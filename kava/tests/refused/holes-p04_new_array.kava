@@ -1,0 +1,7 @@
+// refused: type: `new Array(3)` has no known type (it is an instance, whose types aren't proved yet), and `xs` is i64[]: annotate where `new Array(3)` comes from as `i64[]` (line 3, column 21)
+function g(): i64 {
+  const xs: i64[] = new Array(3);
+  const v: i64 = xs[0];
+  return v;
+}
+console.log(g());

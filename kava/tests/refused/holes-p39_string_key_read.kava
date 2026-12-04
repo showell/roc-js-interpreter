@@ -1,0 +1,7 @@
+// refused: type: `xs["0"]` has no known type (it is an item read at `"0"`, which is string, not an integer), and `v` is i64: an index is a whole number, and a read outside the array traps: type the index `i32` where it is declared, or convert it: `toI32(...)` (line 4, column 18)
+function g(): i64 {
+  const xs: i64[] = [4];
+  const v: i64 = xs["0"];
+  return v;
+}
+console.log(g());

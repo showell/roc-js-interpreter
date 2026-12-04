@@ -1,0 +1,10 @@
+// refused: expected `(`, found `*` (line 3, column 9)
+const XS: i64[] = [];
+function* gen() {
+  yield XS;
+}
+function u() {
+  for (const a of gen()) a.length = 9;
+}
+u();
+console.log(XS.length);
