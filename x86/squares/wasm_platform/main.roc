@@ -3,9 +3,9 @@
 #
 # Roc links the app with host.wasm, host.c compiled by clang
 # (x86/squares.shale), into a WASI command: host.c's `_start` reads the four
-# numbers from its arguments, calls `roc_race` and writes the bytes with
-# `fd_write`, as js-to-wasm's modules print. `exports:` makes `_start` an
-# export; nothing else of the host's is one.
+# numbers from its arguments, calls `roc_race` and writes the bytes to
+# stdout through WASI, as js-to-wasm's modules print. `exports:` makes
+# `_start` an export; nothing else of the host's is one.
 platform ""
 	requires {
 		race_bytes : U64, U64, U64, U64 -> List(U8)

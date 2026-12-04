@@ -8,4 +8,7 @@ import Race
 
 ## The race's line, and a newline, as the bytes the host writes.
 race_bytes : U64, U64, U64, U64 -> List(U8)
-race_bytes = |maps, size, density, seed| "${Race.race_line({ maps, size, density, seed })}\n".to_utf8()
+race_bytes = |maps, size, density, seed| {
+	line = Race.race_line({ maps, size, density, seed })
+	"${line}\n".to_utf8()
+}
