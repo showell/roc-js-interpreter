@@ -8,7 +8,16 @@ This is the reference for KavaScript as a language. Its main readers are agents 
 
 KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged. Its files are `.kava`.
 
-Porting starts from plain JavaScript. Write the code as ordinary JavaScript first, and add annotations where they buy something: a type, an ownership hold, a cost claim. An annotation is strict at once and along every path its value takes, so one annotation tends to call for the next. The compiler asks for each one by refusing the program, and every refusal names its fix:
+**Strict on purpose.** KavaScript's compiler exists to make bad code hard to get past, whoever wrote it, agent or person.
+
+1. **Every addition is optional, and strict once written.** Plain JavaScript compiles unchanged, so a program works from the start. Writing a type, an ownership hold or a cost claim makes it strict along every path its value takes.
+2. **Intent is stated, not guessed.** Where the programmer can say what they mean, the compiler asks for it instead of inferring it. It infers only what it can prove.
+3. **A claim is checked, never trusted.** What the compiler can't prove, it refuses, even when the claim is true. "Can't prove" refuses just as "false" does, and nothing falls back to a check at run time.
+4. **A claim is exact.** One looser than the code is refused too, since a loose claim hides what the code really does.
+5. **What isn't built is refused, by name.** A gap in the compiler is never a hole for code to slip through.
+6. **Every refusal teaches.** It says what failed, why that matters when the reason is short, and the fix, last. Writing a program costs more steps, and each refusal shows what the step buys.
+
+Porting starts from plain JavaScript. Write the code as ordinary JavaScript first, and add annotations where they buy something: a type, an ownership hold, a cost claim. One annotation tends to call for the next. The compiler asks for each one by refusing the program, and every refusal names its fix:
 
     kava: type: `n` has no known type (it is a parameter with no type), and `post`'s parameter `amount` is i32: type the parameter `n` as `i32`
 
@@ -22,7 +31,7 @@ Every addition erases to JavaScript. Strip mode takes the additions out and keep
     shale kava/kava.shale file=prog.kava mode=checked out=build:kava/prog.js
     shale kava/cost.shale file=prog.kava
 
-An addition whose proof isn't built is refused in every mode, naming it (`refused/unenforced-loop-invariant.kava`). Nothing is advisory, and nothing falls back to a guard at run time in place of a proof.
+An addition whose proof isn't built is refused in every mode, naming it (`refused/unenforced-loop-invariant.kava`).
 
 ## 2. Built
 
