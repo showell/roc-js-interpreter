@@ -2404,13 +2404,23 @@ KavaCostCheck :: [].{
 				{
 					range: range,
 					lengthed: is_array,
-					claimed_words: KavaCostSize.summed_roots(size),
+					size,
 					costed: found.costed,
 					owner: found.owner,
 				},
 			)
 			match looked {
 				Err(Bounded) => {}
+				Err(Coerced(coerced)) => {
+					return Ok(
+						KavaCostCheck.coerced_text({
+							walks: "${said} walks ${walked}",
+							coerced,
+							sized,
+							fix: Walk,
+						}),
+					)
+				}
 				Err(Unresolved(why)) => {
 					traced = "kava can't trace it to a size the claim `${sized}` names"
 					fix = "walk a parameter or a local by name"
@@ -4906,12 +4916,16 @@ KavaCostCheck :: [].{
 
 	## The first size an expression reaches that the claim doesn't bound,
 	## with the root it came through; none when every one is bounded; or,
-	## when the expression or a local on its way can't be traced, why.
+	## when the expression or a local on its way can't be traced, why. An
+	## array the claim measures by its length alone, reached as a value
+	## rather than its length (`j < ys - 0`, `const k = 1 + ys`), is read as
+	## a number made from its items, which its length doesn't bound
+	## (`Coerced`).
 	loose_size : KavaCostCheck.Judging,
 	{
 		range : KavaCostCheck.Span,
 		lengthed : Bool,
-		claimed_words : List(Str),
+		size : KavaCostSize.ClaimSize,
 		costed : KavaState.Costed,
 		owner : KavaCostCheck.Owner,
 	} -> Try(
@@ -4920,10 +4934,16 @@ KavaCostCheck :: [].{
 			held : KavaCostCheck.SizeSource,
 			lengthed : Bool,
 		},
-		[Bounded, Unresolved(Str), Overgrown(KavaCostCheck.GrowthFault)],
+		[
+			Bounded,
+			Unresolved(Str),
+			Overgrown(KavaCostCheck.GrowthFault),
+			Coerced({ root : Str, held : Str }),
+		],
 	)
 	loose_size = |judging, found| {
 		reader = judging.reader
+		claimed_words = KavaCostSize.summed_roots(found.size)
 		roots = match KavaCostCheck.size_roots(reader, found.range) {
 			Ok(traced) => traced
 			Err(Unresolved) => return Err(Unresolved(""))
@@ -4950,12 +4970,15 @@ KavaCostCheck :: [].{
 			}
 			for held in reached {
 				lengthed = found.lengthed or root.lengthed or held.lengthed
+				if !lengthed and KavaCostSize.is_length_alone(found.size, held.name) {
+					return Err(Coerced({ root: root.name, held: held.name }))
+				}
 				is_loose = KavaCostCheck.is_unbounded(
 					reader,
 					{
 						held: held,
 						lengthed: lengthed,
-						claimed_words: found.claimed_words,
+						claimed_words,
 						owner: found.owner,
 					},
 				)
@@ -5010,7 +5033,6 @@ KavaCostCheck :: [].{
 			{ index: found.point.index, callee: found.callee },
 		)
 		closed = pairing.past
-		claimed_words = KavaCostSize.summed_roots(found.size)
 		callee_words = KavaCostSize.roots(callee_sized)
 		for { parameter, argument } in pairing.passed {
 			is_sized = parameter != "" and callee_words.contains(parameter)
@@ -5021,12 +5043,29 @@ KavaCostCheck :: [].{
 					{
 						range: argument,
 						lengthed: is_length,
-						claimed_words: claimed_words,
+						size: found.size,
 						costed: found.costed,
 						owner: found.owner,
 					},
 				)
 				match looked {
+					Err(Coerced(coerced)) => {
+						call = KavaState.one_line(
+							reader,
+							{ first: found.point.index, past: closed },
+						)
+						line = KavaState.token_at(reader, found.point.index).line.to_str()
+						passed = KavaState.one_line(reader, argument)
+						passes = "`${call}` at line ${line} passes `${passed}` for `${parameter}`"
+						return Ok(
+							KavaCostCheck.coerced_text({
+								walks: passes,
+								coerced,
+								sized: found.size.text,
+								fix: Pass,
+							}),
+						)
+					}
 					Ok(loose) => {
 						return Ok(
 							KavaCostCheck.callee_text(
@@ -5107,7 +5146,7 @@ KavaCostCheck :: [].{
 				{
 					range: walk.range,
 					lengthed: walk.is_array,
-					claimed_words: KavaCostSize.summed_roots(found.size),
+					size: found.size,
 					costed: found.costed,
 					owner: found.owner,
 				},
@@ -5115,6 +5154,16 @@ KavaCostCheck :: [].{
 			head = "${reached}, walks `${passed}`"
 			match looked {
 				Err(Bounded) => {}
+				Err(Coerced(coerced)) => {
+					return Ok(
+						KavaCostCheck.coerced_text({
+							walks: head,
+							coerced,
+							sized: found.size.text,
+							fix: Pass,
+						}),
+					)
+				}
 				Err(Unresolved(why)) => {
 					traced = "kava can't trace it to a size the claim `${found.size.text}` names"
 					return Ok("${head}${why}, so ${traced}: pass a parameter or a local by name")
@@ -5202,6 +5251,32 @@ KavaCostCheck :: [].{
 			"${claim_fix}${required}"
 		}
 		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
+	}
+
+	## The fault `loose_size` finds as `Coerced`: a walk, or a call's
+	## argument, that reads an array the claim measures by its length as a
+	## number (`j < ys - 0` under `linear(ys.length)`). JavaScript reads an
+	## array in a bound or a sum as a number made from its items (`[1e9] -
+	## 0` is 1e9, `1 + [5]` is "15"), which its length doesn't bound.
+	coerced_text : {
+		walks : Str,
+		coerced : { root : Str, held : Str },
+		sized : Str,
+		fix : [Walk, Pass],
+	} -> Str
+	coerced_text = |{ walks, coerced, sized, fix }| {
+		through = if coerced.root == coerced.held {
+			""
+		} else {
+			" (`${coerced.root}` holds `${coerced.held}`)"
+		}
+		reads = "which reads the array `${coerced.held}` as a number${through}"
+		why = "a bound or a sum reads an array as a number made from its items, which the claim `${sized}` doesn't bound"
+		verb = match fix {
+			Walk => "walk"
+			Pass => "pass"
+		}
+		"${walks}, ${reads}: ${why}: ${verb} `${coerced.held}.length` by name"
 	}
 
 	## The words for a size a nested function's parameter holds (a

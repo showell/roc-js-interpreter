@@ -1,0 +1,22 @@
+// refused: cost: `scan(ys)` at line 13 passes `ys` for `k`, which reads the array `ys` as a number: a bound or a sum reads an array as a number made from its items, which the claim `ys.length` doesn't bound: pass `ys.length` by name (line 13, column 10)
+function scan(k) cost linear(k) {
+  let count = 0;
+  for (let j = 0; j < k; j++) count++;
+  return count;
+}
+
+size scan(n) {
+  return [n];
+}
+
+function spin(ys) cost linear(ys.length) {
+  return scan(ys);
+}
+
+size spin(n) {
+  const ys = [];
+  for (let i = 0; i < n; i++) ys.push(5);
+  return [ys];
+}
+
+console.log(spin([5]));

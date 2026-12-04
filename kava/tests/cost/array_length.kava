@@ -1,0 +1,53 @@
+// The near misses of an array read as a number in a loop's bound
+// (kava/tests/refused/cost-array-*): each walks `ys.length` by name, in a
+// difference, in a sum held by a local, alone, and passed to a callee.
+function difference(ys) cost linear(ys.length) {
+  let count = 0;
+  for (let j = 0; j < ys.length - 0; j++) count++;
+  return count;
+}
+
+size difference(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function sum(ys) cost linear(ys.length) {
+  let count = 0;
+  const k = 1 + ys.length;
+  for (let j = 0; j < k; j++) count++;
+  return count;
+}
+
+size sum(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function bound(ys) cost linear(ys.length) {
+  let count = 0;
+  for (let j = 0; j < ys.length; j++) count++;
+  return count;
+}
+
+size bound(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+function scan(k) cost linear(k) {
+  let count = 0;
+  for (let j = 0; j < k; j++) count++;
+  return count;
+}
+
+size scan(n) {
+  return [n];
+}
+
+function passed(ys) cost linear(ys.length) {
+  return scan(ys.length);
+}
+
+size passed(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
+}
+
+console.log(difference([5]), sum([5]), bound([5]), passed([5]));

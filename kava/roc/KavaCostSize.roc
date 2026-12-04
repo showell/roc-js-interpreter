@@ -91,6 +91,21 @@ KavaCostSize :: [].{
 		)
 	}
 
+	## Whether the size measures a root by its `.length` alone, never by its
+	## value: an array, which a bound or a sum would read as a number made
+	## from its items (`[1e9] - 0` is 1e9), never as its length.
+	is_length_alone : KavaCostSize.ClaimSize, Str -> Bool
+	is_length_alone = |size, root| {
+		is_its_value = |atom| atom.root == root and atom.measure == Value
+		is_valued = size.terms.any(
+			|term| match term {
+				Plain(atom) => is_its_value(atom)
+				Difference({ larger, smaller }) => is_its_value(larger) or smaller == root
+			},
+		)
+		KavaCostSize.is_length(size, root) and !is_valued
+	}
+
 	## Whether the size is one name or one length.
 	is_one_atom : KavaCostSize.ClaimSize -> Bool
 	is_one_atom = |size| match size.terms {
