@@ -89,7 +89,8 @@ Bytecode :: [].{
 		SkipIfTruthy(U64),
 		SkipIfDefined(U64),
 		# A default's jump: a value that isn't `undefined` is kept and the jump
-		# taken; `undefined` stays for the default's code to drop.
+		# taken; `undefined` is dropped, for the default's code to put its value
+		# in its place.
 		SkipIfNotUndefined(U64),
 		# A `switch`'s case: the two values on top compared by `===`, both
 		# dropped, and the jump taken when they are the same.
