@@ -1778,7 +1778,6 @@ KavaTyping :: [].{
 		_ => walk
 	}
 
-	## A pattern that takes a typed value apart: refused when a part could be
 	## A name a loop's pattern declares, bound to its proved type.
 	typed_name : KavaTyping.Sweep,
 	{
@@ -1795,8 +1794,13 @@ KavaTyping :: [].{
 		Err(Unplaced) => walk
 	}
 
+	## A pattern that takes a typed value apart: refused when a part could be
 	## changed in place, since its names are untyped; otherwise its names are
-	## unknown, holding numbers, strings, booleans and bigints alone.
+	## unknown, holding numbers, strings, booleans and bigints alone, but for
+	## a top-level rest of an array (`[first, ...rest]`), a fresh copy of the
+	## items left over, so of the array's own type (`rest_copied`). A single
+	## item taken apart stays unknown: past the array's end it is
+	## `undefined`.
 	take_apart : KavaTyping.Sweep,
 	{
 		pattern : Ast.Pattern,
@@ -1815,8 +1819,40 @@ KavaTyping :: [].{
 			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}: ${by_name}"
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
-			KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
+			match (shape, pattern) {
+				(
+					Items(_),
+					ArrayPattern(items, RestOf(Leaf(ToName(name, slot, name_at)))),
+				) => KavaTyping.rest_copied(
+					KavaTyping.pattern_unknown(
+						walk,
+						{ pattern: ArrayPattern(items, NoRest), why: TakenApart },
+					),
+					{ name, slot, at: name_at, shape },
+				)
+				_ => KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
+			}
 		}
+	}
+
+	## A top-level rest's name, given a fresh copy of a typed array's items
+	## left over: a local of the array's type, held as any local given a
+	## typed array is (`kept_in_local`).
+	rest_copied : KavaTyping.Sweep,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		shape : KavaTypes.Shape,
+	} -> KavaTyping.Sweep
+	rest_copied = |walk, { name, slot, at, shape }| match KavaTyping.variable_of(walk, slot) {
+		Ok(variable) => {
+			known = Declared(shape)
+			declared = KavaTyping.with_declared(walk, { at, variable })
+			kept = KavaTyping.kept_in_local(declared, { variable, name, known, at })
+			KavaTyping.bound(kept, { variable, name, binding: Local(known) })
+		}
+		Err(Unplaced) => walk
 	}
 
 	## Each name a pattern binds, untyped and unknown.
