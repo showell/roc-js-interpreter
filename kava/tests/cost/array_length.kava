@@ -1,6 +1,6 @@
-// The near misses of an array read as a number in a loop's bound
-// (kava/tests/refused/cost-array-*): each walks `ys.length` by name, in a
-// difference, in a sum held by a local, alone, and passed to a callee.
+// A claimed array's length walked by name: in a difference, in a sum held
+// by a local, alone, and passed to a callee, each traced to the claim's
+// `ys.length`.
 function difference(ys: i64[]): i64 cost linear(ys.length) {
   let count: i64 = 0;
   for (let j: i64 = 0; j < ys.length - 0; j++) count++;
