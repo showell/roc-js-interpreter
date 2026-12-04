@@ -130,6 +130,7 @@ An array written out with no typed place, whose items agree on one scalar type (
 | writing `length` | refused: make a new array with `slice` | `refused/array-length-write.kava` |
 | `xs[i] += v` | refused: the old item may be `undefined` | `refused/array-item-compound.kava` |
 | `for (const x of xs)` | `x` has the item type | `refused/for-of-item.kava` |
+| `for (const x of [a, b])`, an array written in the loop's head | `x` has the type the items agree on, as an inferred array's (above); integer literals alone agree on none | `kava/tests/loop-head-array.kava`, `refused/loop-head-array-mixed.kava`, `refused/type-loop-literal.kava` |
 | `xs[i]` of scalars (`i32[]`, `i64[]`, `number[]`, `string[]`, `boolean[]`), or of records whose fields are all scalars | the item type, at an integer index; a read outside the array traps | `kava/tests/reads.kava`, `kava/tests/trap-index.kava`, `refused/index-not-integer.kava`, `refused/type-item-write-back.kava` |
 | `xs[i]` of arrays, Maps, instances, or records holding one | refused: the item would be shared, and it can change | `refused/array-item-read.kava` |
 | a record's field | read and written by its type; a missing field is refused | `refused/record-field-read.kava`, `refused/record-field-write.kava`, `refused/record-field-step.kava` |
