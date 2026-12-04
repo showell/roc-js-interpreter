@@ -26,13 +26,14 @@ With the pinned Roc (`roc-version`, the prelude's `pinned_roc`), from x86/square
     roc test examples.roc    # the ten examples, and the solution's
     roc test race.roc        # the race's, and the solution's
 
-and for the KavaScript, from the repository's root (test mode writes a build that node runs, each expect checked after the top level):
+and for the KavaScript, from the repository's root:
 
-    shale kava/kava.shale file=x86/squares/squares.kava mode=test    # the solution's expects
-    shale kava/kava.shale program=x86/squares/examples.program mode=test
+    shale kava/kava.shale file=x86/squares/squares.kava mode=test out=build:squares/squares.test.js
+    shale kava/kava.shale program=x86/squares/examples.program mode=test out=build:squares/examples.test.js
+    shale kava/kava.shale program=x86/squares/race.program mode=test out=build:squares/race.test.js
     shale kava/cost.shale file=x86/squares/squares.kava    # its cost claim, measured
 
-`program=` waits on kava.shale learning a `.program`, with its lines mapped back to each file; until then the examples and the race run in test mode from their text put together by hand.
+Test mode writes the checked build with each expect kept in place; node runs it, and it exits 1 when an expect failed, naming the file and line the expect is on.
 
 ## The cost claim
 
