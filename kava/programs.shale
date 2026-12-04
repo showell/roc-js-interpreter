@@ -305,15 +305,35 @@ function tests(exe, out_dir)
   return nil
 end
 
--- The cost runner's report on a program: its own lines, and its exit.
+-- A cost run's report, each line ending in a newline: kava/cost.shale's
+-- lines from its first `kava cost:` line to its last, the `PASS`, `FAIL`
+-- and detail lines between. What the runner prints around the report (its
+-- budgets, a stop, and the `── time:` line, which quotes a slow program's
+-- argv, a KavaScript program's text among them) is never read, so no line
+-- of a program's text can pass for a detail line.
+function report_of(out)
+  local said = lines(out)
+  local first = nil
+  local last = nil
+  for i = 1, #said do
+    if starts_with(said[i], "kava cost:") then
+      if first == nil then first = i end
+      last = i
+    end
+  end
+  local kept = ""
+  if first == nil then return kept end
+  for i = first, last do
+    local l = said[i]
+    if starts_with(l, "kava cost:") or starts_with(l, "PASS ") or starts_with(l, "FAIL ") or re_match(l, "^  [^ ]") then kept = kept .. l .. "\n" end
+  end
+  return kept
+end
+
+-- The cost runner's report on a program, and its exit.
 function cost_report(f)
   local r = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. f}, {timeout_ms = 300000, cpu_budget_ms = 120000, stage = "kava/cost.shale " .. f, whole = 1000000})
-  local kept = {}
-  for l in lines(r.out) do
-    if starts_with(l, "kava cost:") or starts_with(l, "PASS ") or starts_with(l, "FAIL ") or re_match(l, "^  [^ ]") then push(kept, l) end
-  end
-  push(kept, "[exit " .. r.code .. "]")
-  return join(kept, "\n") .. "\n"
+  return report_of(r.out) .. "[exit " .. r.code .. "]\n"
 end
 
 function costs()
