@@ -385,6 +385,8 @@ Plain ES `import` and `export` between `.kava` files is the only module system, 
 
 An index read of an array of scalars, or of records whose fields are all scalars, is built (section 2.6). One into an array of arrays, or of records with a field that can change, stays refused, since the item would be shared, except in the proved loop-counter pattern: `for (let i = 0; i < xs.length; i++)` over that same array, with `i` not reassigned in the body. Today every such read is refused (`refused/array-item-read.kava`), and queens.kava's events and solutions, and the wasm ports, go through a walk helper instead.
 
+Decided: an item read out of an array of records, even one whose fields are all scalars, is lent, not copied, since in JavaScript `const r = held[i]` names the same object as `held[i]`. Today typing (`KavaTyping.is_read_by_index`) treats such a read as a copy, while ownership (`KavaOwnership.are_items_values`) treats the item as lent. The rule moves to one home, which both read, and typing follows ownership.
+
 
 ### Style guidance
 
