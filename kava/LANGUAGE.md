@@ -406,7 +406,7 @@ Decided: an item read out of an array of records, even one whose fields are all 
 
 ### Style guidance
 
-This is guidance, and no rule enforces it. A function should be pure from the outside: it changes nothing it didn't create. Owned values are passed in and handed back, as `push(own xs, x): own number[]` does in `refused/own-used-after.kava`.
+This is guidance, and no rule enforces it. A function should be pure from the outside: it changes nothing it didn't create. Owned values are passed in and handed back, as `push(own xs, x): own number[]` does in `refused/own-used-after.kava`. A `break` that only guards the loop's own bound is a loop with the wrong bound: put the real limit in the loop's header (`for (let right = left + 1; right < width; right++)`, not a loop over `side` that breaks when `left + side` reaches `width`).
 
 ### Targets
 
