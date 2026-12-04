@@ -119,10 +119,6 @@ const HELD = {
   -- js's three are too. They go when the recipe learns a headerless app's
   -- entry.
   ["x86/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 23,
-  -- wasm/roc/Hello.roc's and wasm/roc/FibonacciRemainder.roc's `main!`, the same
-  -- finding as x86's (wasm/roc/WasmStructure.roc has an `app` header, whose
-  -- entry the recipe knows).
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/dead"] = 2,
   -- Shale's recipes' rules of 2026-11-29, held as found, each a debt for a
   -- sweep: `single` counts helpers of up to four statements and a `##` doc
   -- no longer keeps one; `concat_chain` is a `concat` of a `concat`, which
@@ -143,7 +139,7 @@ const HELD = {
   -- 23 -> 25 with wasm-alloc: Strings.roc's taken_instructions and
   -- free_instructions, the free lists' routine bodies, each named beside the
   -- routines' others (bump_instructions, concat_instructions).
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 24, -- wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 23, -- wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
   -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
   -- sites), past what the recipe reads as a one-caller function to inline;
   -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);

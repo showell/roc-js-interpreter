@@ -1,5 +1,5 @@
-// F(n) mod m in doubles, as wasm/fibonacci_remainder.js steps it, at the
-// moduli its cases reach: a small one, a prime past 2^32 and 2^52 - 1.
+// F(n) mod m in doubles, at three moduli: a small one, a prime past 2^32
+// and 2^52 - 1.
 function fib_remainder(n, m) {
   let a = 0;
   let b = 1;
