@@ -252,8 +252,8 @@ KavaProgram :: [].{
 		})
 		source = |loop| Str.join_with(
 			[
-				"function f(xs) cost linear(xs.length) {",
-				"  let s = 0;",
+				"function f(xs: i64[]): i64 cost linear(xs.length) {",
+				"  let s: i64 = 0;",
 				"  ${loop} s++;",
 				"  return s;",
 				"}",
@@ -264,9 +264,9 @@ KavaProgram :: [].{
 			"\n",
 		)
 		walked = |loop| read_of(source(loop))
-		down = walked("for (let i = xs.length; i > 0; i--)").is_ok()
-		reversed = walked("for (let i = 0; xs.length > i; i++)").is_ok()
-		unequal = KavaProgram.is_cost_refused(source("for (let i = 0; i !== xs.length; i++)"))
+		down = walked("for (let i: i64 = xs.length; i > 0; i--)").is_ok()
+		reversed = walked("for (let i: i64 = 0; xs.length > i; i++)").is_ok()
+		unequal = KavaProgram.is_cost_refused(source("for (let i: i64 = 0; i !== xs.length; i++)"))
 		down and reversed and unequal
 	}
 

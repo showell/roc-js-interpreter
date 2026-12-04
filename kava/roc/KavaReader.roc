@@ -1401,6 +1401,10 @@ KavaReader :: [].{
 				},
 			),
 		)?
+		KavaReader.claim_measured(
+			clauses.reader,
+			{ parameters: parameters.parsed, claims: clauses.parsed.claims },
+		)?
 		invariants = match placing.contract_of {
 			Plain => []
 			_ => placing.invariants
@@ -1465,6 +1469,10 @@ KavaReader :: [].{
 					result: result.parsed,
 				},
 			),
+		)?
+		KavaReader.claim_measured(
+			clauses.reader,
+			{ parameters: arrow_head.parameters, claims: clauses.parsed.claims },
 		)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
 		contract = KavaReader.contract_of(clauses.parsed, signature)
@@ -1753,6 +1761,51 @@ KavaReader :: [].{
 		} else {
 			Ok({})
 		}
+	}
+
+	## A claim measures typed parameters alone: a name of its size that is a
+	## parameter with no type is refused at the claim, before any loop is
+	## judged, since what an untyped value is (an array, a string, a number,
+	## an object with a `length`) is a guess, and the claim's size would be
+	## one. The function's own parameters are its roots' candidates; a root
+	## that names no parameter is the cost check's to judge.
+	claim_measured : KavaState.State,
+	{
+		parameters : List(KavaChecks.Parameter),
+		claims : List(KavaState.Claim),
+	} -> Try({}, Lexer.Fault)
+	claim_measured = |reader, { parameters, claims }| {
+		is_untyped = |root| parameters.any(
+			|parameter| parameter.name == Named(root) and parameter.shape == Untyped,
+		)
+		for claim in claims {
+			match claim.over {
+				Over({ size, .. }) => {
+					match KavaCostSize.roots(size).find_first(is_untyped) {
+						Ok(root) => {
+							example = if KavaCostSize.is_length(size, root) {
+								"`${root}: i64[]` or `${root}: string`"
+							} else {
+								"`${root}: i64`"
+							}
+							why = Str.join_with(
+								[
+									"cost: the claim's size names `${root}`, ",
+									"a parameter with no type, ",
+									"and a claim measures typed parameters alone: ",
+									"type the parameter, ${example}",
+								],
+								"",
+							)
+							return Err(KavaState.fault_here({ ..reader, at: claim.token }, why))
+						}
+						Err(NotFound) => {}
+					}
+				}
+				Constant => {}
+			}
+		}
+		Ok({})
 	}
 
 	Clauses : {
