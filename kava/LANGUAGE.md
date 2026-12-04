@@ -297,6 +297,7 @@ Methods, constructors and arrow functions keep their guards at their entry for n
 | Use | Rule | Test |
 |---|---|---|
 | `new Map()`, `new Set()` | typed only where a typed place gives it its type, as an empty `[]` is | `refused/map-no-type.kava` |
+| `new Set(xs)` | a `Set<T>` at a place typed `Set<T>` when `xs` is a `T[]` (its items copied in; an array written out there is held to `T`); any other is unknown | `kava/tests/set-of-array.kava`, `refused/set-of-array-other-type.kava` |
 | `m.set(k, v)`, `s.add(x)` | each key, value and item held to its type; the answer is the Map or the Set | `refused/map-value-mismatch.kava`, `refused/set-item-mismatch.kava` |
 | `m.get(k)` | the value type; a key the Map doesn't hold traps | `kava/tests/trap-missing.kava` |
 | `m.has(k)`, `m.delete(k)`, `s.has(x)`, `s.delete(x)` | `boolean` | `kava/tests/maps.kava` |

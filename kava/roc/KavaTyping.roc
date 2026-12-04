@@ -2519,6 +2519,32 @@ KavaTyping :: [].{
 					(walk, KavaTyping.unknown(KavaTyping.text_of(code), unmade))
 				}
 			}
+		# A Set made of an array, at a place typed `Set<T>`: a fresh Set of
+		# the array's items when the array is a `T[]` (its items copied in).
+		# Any other is an instance whose types aren't proved. The callee, the
+		# builtin `Set`, is read for nothing.
+		New(
+			Name("Set", Global(_), _),
+			[Single(source)],
+			_,
+		) =>
+			match want {
+				Want(Members(item)) => {
+					(after, known) = KavaTyping.expression(
+						walk,
+						{ code: source, want: Want(Items(item)) },
+					)
+					if known == Declared(Items(item)) {
+						(after, Declared(Members(item)))
+					} else {
+						(after, KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance))
+					}
+				}
+				_ => (
+					KavaTyping.free_type(walk, source).0,
+					KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance),
+				)
+			}
 		New(callee, arguments, _) => (
 			KavaTyping.elements_walked(KavaTyping.free_type(walk, callee).0, arguments),
 			KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance),
