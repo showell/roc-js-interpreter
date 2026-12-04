@@ -29,10 +29,10 @@ size declarators(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
 
-function countdown(xs) cost linear(xs.length) {
-  let s = 0;
-  for (let i = xs.length; i > 0; i--) s += i;
-  for (let j = 0; xs.length > j; j++) s += j;
+function countdown(xs: i64[]): i64 cost linear(xs.length) {
+  let s: i64 = 0;
+  for (let i: i64 = xs.length; i > 0; i--) s += i;
+  for (let j: i64 = 0; xs.length > j; j++) s += j;
   return s;
 }
 

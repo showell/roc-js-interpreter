@@ -109,7 +109,7 @@ size literal_default(n) {
 }
 
 function tested_default(grid) cost linear(grid.length) {
-  const fallback = grid.length;
+  const fallback = 0;
   let t = 0;
   for (const [a] of grid) t += a === undefined ? fallback : a;
   return t;

@@ -1,5 +1,5 @@
 // refused: cost: `m.get("g")(...)` at line 9 calls a value kava can't resolve to a function, so it has no cost: give `f` no cost claim, or call a function the program declares, by its name (see kava/README.md's cost table) (line 9, column 40)
-function f(xs) cost linear(xs.length) {
+function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
   const m = new Map();
   m.set("g", grow);
