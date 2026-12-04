@@ -1,0 +1,15 @@
+// A nested function's own container shares a lent parameter's name: its
+// items are its own to change, since the container is found by its
+// variable, not its name. kava/tests/refused/item-lent-kept.kava is the
+// near miss, an item of the lent parameter itself changed.
+function f(lent rows) {
+  function g() {
+    own let rows = [[1], [2]];
+    for (const row of rows) row.push(3);
+    return rows[0].length + rows[1].length;
+  }
+  return g() + rows.length;
+}
+
+own const table = [[1]];
+console.log(f(lent table));
