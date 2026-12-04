@@ -58,7 +58,7 @@ const JS_X86_APP = "x86/roc/JsToX86.roc"
 const RACES = {
   {name = "fib", js = "x86/race/fib_race.js", roc = "x86/race/fibonacci_race.roc", exe = "fib-race-roc", knob = "N", arg = "100000"},
   {name = "bank", js = "x86/bank/bank_race.js", roc = "x86/bank/bank_race.roc", exe = "bank-race-roc", knob = "TRANSFERS", arg = "2000000"},
-  {name = "fourteen", js = "x86/fourteen/fourteen.js", roc = "x86/fourteen/fourteen.roc", exe = "fourteen-roc", knob = "ROUNDS", arg = "300"},
+  {name = "nibble", js = "x86/nibble/nibble.js", roc = "x86/nibble/nibble.roc", exe = "nibble-roc", knob = "ROUNDS", arg = "300"},
   {name = "bigdaddy", js = "x86/bigdaddy/bigdaddy_race.js", roc = "", exe = "", knob = "ROUNDS", arg = "30"},
 }
 

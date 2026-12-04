@@ -1,4 +1,4 @@
-// fourteen.js: the Nibble machine as one function, f : {0,1}^14 -> {0,1},
+// nibble.js: the Nibble machine as one function, f : {0,1}^14 -> {0,1},
 // written as cook-levin-riff's roc/Fourteen.roc is, and run over all 16,384
 // points ROUNDS times. The 14 bits are a number below 2^14: the top 2 bits
 // are the input, where AX starts, and the low 12 are the program, six lines
@@ -14,7 +14,7 @@
 // places are an array made once in `main` and passed down, since js-x86
 // keeps a top-level variable a function reads in a cell of unknown kind.
 
-const ROUNDS = 21000; // about a minute compiled; x86/fourteen.shale's rounds= writes a copy with another
+const ROUNDS = 21000; // about a minute compiled; x86/nibble.shale's rounds= writes a copy with another
 const ACCEPTED = 4;
 const REJECTED = 5;
 const POINTS = 16384;

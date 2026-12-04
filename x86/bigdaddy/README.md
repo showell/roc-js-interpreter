@@ -2,7 +2,7 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
-`bigdaddy_race.js` is a breadth race. The fib and fourteen races are narrowly arithmetic, and the bank race is one loop of method calls; this one asks for everything at once: strings built and taken apart, objects and destructuring, closures, Map and Set, exceptions, merge sort and `sort`, a Dijkstra walk over a street map, a sieve, word counts and the timers. The point is to find where the compiled program is weak, not to flatter it.
+`bigdaddy_race.js` is a breadth race. The fib and Nibble machine races are narrowly arithmetic, and the bank race is one loop of method calls; this one asks for everything at once: strings built and taken apart, objects and destructuring, closures, Map and Set, exceptions, merge sort and `sort`, a Dijkstra walk over a street map, a sieve, word counts and the timers. The point is to find where the compiled program is weak, not to flatter it.
 
 **It is a fork of `js/tests/54-big-daddy.js`**, "a day in a little simulated city". It started as 54 in a loop, and it is its own program from here on: it may drift from 54 where the comparison with node suggests, and it never feeds back into `js/tests/`. The rule of the races still holds: ordinary JavaScript, changed to probe where we are weak, never shaped toward our compiler.
 

@@ -3,7 +3,7 @@
 -- from Rocco, in doubles), compiled by js-x86 against node and against
 -- x86/rocco/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
 -- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
--- shared cache), as x86/fourteen.shale runs the fourteen race. Each
+-- shared cache), as x86/nibble.shale runs the Nibble machine race. Each
 -- contestant runs ROUNDS frames of NODES poses and POINTS points; the race
 -- is the wall time of each one's whole run. check.shale does not run it:
 -- its numbers are timings. From the repository's root:

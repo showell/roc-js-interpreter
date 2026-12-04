@@ -4,12 +4,12 @@
 -- repository's root:
 --
 --   shale x86/cost.shale                              # every race, this tree's js-x86: its bytes
---   shale x86/cost.shale races=fourteen --args-stdin <<'ARGS'
+--   shale x86/cost.shale races=nibble --args-stdin <<'ARGS'
 --   drivers=master:/path/master-js-x86,lane3:/path/lane3-js-x86
 --   places=master:code_1_19-29,lane3:code_1_19-29
 --   ARGS
 --   shale x86/cost.shale twice=1 ...                  # the same tier run twice, held equal
---   shale x86/cost.shale counted=1 races=fourteen     # and each race's exact dynamic count
+--   shale x86/cost.shale counted=1 races=nibble     # and each race's exact dynamic count
 --   shale x86/cost.shale proof=1                      # the counter held to a loop's counts, by hand
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 loop=1   # a kernel, and its hot loop
 --   shale x86/cost.shale races=x86/kernels/dot.js counted=1 remarks=1   # its remarks, each with its count
@@ -25,7 +25,7 @@
 --
 -- Three parts:
 --   - **The bytes.** Each race (fib at N = 100,000, bank at 2,000,000
---     transfers, fourteen and big daddy at 300 rounds: x86/collector.shale's
+--     transfers, nibble and big daddy at 300 rounds: x86/collector.shale's
 --     sizes) compiled by each driver:
 --     the executable's size, its code's static instruction count (objdump),
 --     and whether its bytes are the first driver's. Two drivers that write
@@ -120,7 +120,7 @@ function races(names)
   local fixed = {
     fib = {path = "x86/race/fib_race.js", line = "N", value = "100000"},
     bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", value = "2000000"},
-    fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", value = "300"},
+    nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", value = "300"},
     bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", value = "300"},
     rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", value = "40"},
     textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", value = "20"},
@@ -136,7 +136,7 @@ function races(names)
       local file = basename(name)
       push(out, {name = sub(file, 1, #file - 5) .. ".kava", size = "", text = kava_text(read(name))})
     else
-      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or a .js or .kava file's path") end
+      if not has_key(fixed, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, bigdaddy, rocco, textrace or a .js or .kava file's path") end
       local f = fixed[name]
       push(out, {name = name, size = f.value, text = set_const(read(f.path), f.line, f.value)})
     end
@@ -1212,7 +1212,7 @@ function main()
     value_entry_proof(d, arg("mcpu", "cascadelake"))
     return nil
   end
-  local named = arg("races", "fib,bank,fourteen,bigdaddy")
+  local named = arg("races", "fib,bank,nibble,bigdaddy")
   local list = races(named)
   local ds = drivers(arg("drivers", ""))
   local places = places_of(arg("places", ""))

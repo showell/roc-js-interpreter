@@ -226,8 +226,8 @@ supervision.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
   on the programs long enough to time, among them the race candidate
   [race/fib_remainder_race.js](race/fib_remainder_race.js), F(n) mod 2^52 - 1
-  at about a second of node's CPU, and the fourteen race,
-  x86/fourteen/fourteen.js, and the Rocco math race, x86/rocco/rocco.js,
+  at about a second of node's CPU, and the Nibble machine race,
+  x86/nibble/nibble.js, and the Rocco math race, x86/rocco/rocco.js,
   each at `rounds=` (300 unset). Timings are the orchestrator's to run.
 
 ## Values
@@ -682,7 +682,7 @@ another; for arrays,
 items of two kinds in a literal, a push or a store, and objects of two
 shapes); as plain JavaScript, most of them now come to the refusal of a
 name with no type, until they are ported typed. The races,
-x86/fourteen/fourteen.js and x86/rocco/rocco.js, are plain JavaScript,
+x86/nibble/nibble.js and x86/rocco/rocco.js, are plain JavaScript,
 which js-to-wasm refuses, so they are held nowhere until they have typed
 ports.
 

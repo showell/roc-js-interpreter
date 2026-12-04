@@ -6,7 +6,7 @@
 // may be -0), a divisor that may be 0 or is negative, and floors of
 // negative quotients, which round down, not toward 0.
 
-// The hot loop: `Math.floor(i / 16) % 4` as the fourteen race's op, `%`
+// The hot loop: `Math.floor(i / 16) % 4` as the Nibble machine race's op, `%`
 // and `Math.floor` by a divisor that isn't a literal, and the equalities
 // that test them.
 function hot() {

@@ -2,7 +2,7 @@
 // divide (x86/README.md, "An integer kind"): a dividend in [0, 2^32) and a
 // divisor in [1, 2^32) take `div r32`, and the near misses keep the 64-bit
 // `idiv` or the guarded way. Each is held to node. The divisors are an
-// array's items, passed down as the fourteen race's places are, so their
+// array's items, passed down as the Nibble machine race's places are, so their
 // range is known but is not one value; each dividend is a loop's counter,
 // whose range its bounds give; each answer is printed where it is made, so
 // no array of results holds it.
@@ -45,7 +45,7 @@ function negative_dividend(divisors) {
   }
 }
 
-// The fourteen race's shape: a program in [0, 4096) taken apart by places.
+// The Nibble machine race's shape: a program in [0, 4096) taken apart by places.
 function places(steps) {
   let sum = 0;
   for (let program = 0; program < 4096; program++) {

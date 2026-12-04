@@ -5,9 +5,9 @@
 -- run's x86.counts), so run that first, from the same tree; this script
 -- compiles nothing and runs no race.
 --
---   shale x86/cost.shale counted=1 races=fourteen
---   shale x86/study.shale race=fourteen fs=0,1,2,3
---   shale x86/study.shale race=fourteen fs=1 top=40   # one function, its 40 hottest places
+--   shale x86/cost.shale counted=1 races=nibble
+--   shale x86/study.shale race=nibble fs=0,1,2,3
+--   shale x86/study.shale race=nibble fs=1 top=40   # one function, its 40 hottest places
 --   shale x86/cost.shale counted=1 races=bank
 --   shale x86/study.shale race=bank fs=3,9,6,5
 --
@@ -21,7 +21,7 @@
 -- target with how often each ran, and its hottest places with the kinds
 -- of their instructions. Each function's listing, an instruction a line
 -- with its place and how often it ran, is written beside the executable
--- (`fourteen-1.f<n>.listing.txt`), and its file named.
+-- (`nibble-1.f<n>.listing.txt`), and its file named.
 
 use("./executables.shale")
 
@@ -121,10 +121,10 @@ end
 -- place of the function laid out before), so it counts as no region of its
 -- own.
 --
--- fourteen's, by fourteen.js's lines: f (function 1, with step inlined)
+-- nibble's, by nibble.js's lines: f (function 1, with step inlined)
 -- and main (function 2). f's prologue carries step's last place label
 -- (`code_0_43`).
-const FOURTEEN_REGIONS = {
+const NIBBLE_REGIONS = {
   f1 = {
     {name = "entry: input, program, run, the walk's start 38-41", from = 0, to = 17},
     {name = "the walk's step, for (const place of places) 41", from = 18, to = 18},
@@ -190,14 +190,14 @@ function main()
   -- The race's text as cost.shale's `races` writes it, at its size there.
   local text = ""
   local regions_of = {}
-  if race == "fourteen" then
-    text = set_const(read("x86/fourteen/fourteen.js"), "ROUNDS", "300")
-    regions_of = FOURTEEN_REGIONS
+  if race == "nibble" then
+    text = set_const(read("x86/nibble/nibble.js"), "ROUNDS", "300")
+    regions_of = NIBBLE_REGIONS
   elseif race == "bank" then
     text = set_const(read("x86/bank/bank_race.js"), "TRANSFERS", "2000000")
     regions_of = BANK_REGIONS
   else
-    fail(WHO .. ": no race named " .. race .. ": fourteen or bank")
+    fail(WHO .. ": no race named " .. race .. ": nibble or bank")
   end
   local dir = executables_dir() .. "/cost"
   local path = dir .. "/" .. race .. "-1"

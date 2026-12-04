@@ -47,7 +47,7 @@
 ## The size and growth limits are the same for every site.
 ##
 ## The numbers are V8's inlining limits (`--max-inlined-bytecode-size` and
-## its kin), scaled to our instructions: fourteen's `step` is 75 of V8's
+## its kin), scaled to our instructions: nibble's `step` is 75 of V8's
 ## bytecode bytes and 44 of ours, so one of ours is about 1.7 of V8's bytes.
 ##
 ## **WHEN IN DOUBT, NO INLINING.** A program with a `try` anywhere is left

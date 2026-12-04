@@ -2,7 +2,7 @@
 -- x86/ladder.shale: the benchmark ladder (x86/LADDER.md), each rung run
 -- over the races' own scripts and libraries. From the repository's root:
 --
---   shale x86/ladder.shale race=fourteen rung=1      # master's js-x86 against this tree's, counted
+--   shale x86/ladder.shale race=nibble rung=1      # master's js-x86 against this tree's, counted
 --   shale x86/ladder.shale race=all rung=1           # every race
 --   shale x86/ladder.shale race=bank rung=2 plan=1   # what rung 2 would run, running nothing
 --   shale x86/ladder.shale race=bank rung=2          # master, this tree and node, warm, medians of 5
@@ -46,7 +46,7 @@
 -- size. When none is, by 10%, the size is 10% and the line says so.
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
--- another (x86/race.shale, bank.shale, fourteen.shale,
+-- another (x86/race.shale, bank.shale, nibble.shale,
 -- bigdaddy.shale, rocco.shale, textrace.shale), with the load before and after each. Each script pins
 -- every contestant to core 1 and reports its wall time, CPU time and peak
 -- memory (x86/executables.shale's `pinned_run`); the rung writes the
@@ -74,7 +74,7 @@ const LADDER_DIR = "build:roc-js-interpreter/ladder"
 const RACES = {
   fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
-  fourteen = {path = "x86/fourteen/fourteen.js", line = "ROUNDS", rung1 = "300", script = "x86/fourteen.shale", grows = "line", label = "fourteen, %s rounds", compile_budget_ms = 650},
+  nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650},
   bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
@@ -83,12 +83,12 @@ const RACES = {
 -- the race at its rung-1 size, in CPU time: about 1.5 times the median of
 -- three compiles measured on 2026-11-28 under one slot of the heavy lock
 -- (x86/LADDER.md, "Compile-time budgets", has the measurements).
-const ORDER = {"fib", "bank", "fourteen", "bigdaddy", "rocco", "textrace"}
+const ORDER = {"fib", "bank", "nibble", "bigdaddy", "rocco", "textrace"}
 
 -- Each race's rung-2 size, once `calibrate=1` has measured it (and the
 -- race's README says so); "" until then. `calibrate=1 hold=1` writes the
 -- size it chose here. textrace's 300 is its calibration of 2026-11-29.
-const RUNG2 = {fib = "", bank = "", fourteen = "", bigdaddy = "", rocco = "", textrace = "300"}
+const RUNG2 = {fib = "", bank = "", nibble = "", bigdaddy = "", rocco = "", textrace = "300"}
 
 -- Runs of each contestant a timing takes, unless `runs=` says otherwise.
 const RUNG2_RUNS = 5
@@ -96,11 +96,11 @@ const RUNG3_RUNS = 3
 
 -- One run of every contestant of the race at full size, in wall seconds,
 -- for rung 3's estimate up front: the sums of x86/RACES.md's latest rows
--- (fib, bank, fourteen and big daddy 2026-11-28 20:45; rocco 2026-11-29
+-- (fib, bank, nibble and big daddy 2026-11-28 20:45; rocco 2026-11-29
 -- 00:50), and for text, none yet: its README's 19 ms a round compiled, and
 -- node's and Roc's first `size=small` run (0.42 s and 0.03 s at 20 rounds)
 -- scaled to 3,000 rounds.
-const ROUND_S = {fib = 156, bank = 58, fourteen = 68, bigdaddy = 60, rocco = 41, textrace = 120}
+const ROUND_S = {fib = 156, bank = 58, nibble = 68, bigdaddy = 60, rocco = 41, textrace = 120}
 
 -- What each race's contestants are (x86/timing_rules.shale, "The
 -- manifest"): the Roc of roc-version and which Roc builds the race's .roc
@@ -113,7 +113,7 @@ const ROUND_S = {fib = 156, bank = 58, fourteen = 68, bigdaddy = 60, rocco = 41,
 const MANIFESTS = {
   fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  fourteen = {roc = "0.1.0_RC1", roc_app = "x86/fourteen/fourteen.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   bigdaddy = {roc = "0.1.0_RC1", roc_app = "", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
@@ -187,7 +187,7 @@ function race_names(named)
   if named == "all" then return ORDER end
   local out = {}
   for name in split(named, ",") do
-    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, fourteen, bigdaddy, rocco, textrace or all") end
+    if not has_key(RACES, name) then fail(WHO .. ": no race named " .. name .. ": fib, bank, nibble, bigdaddy, rocco, textrace or all") end
     push(out, name)
   end
   return out
@@ -553,7 +553,7 @@ const COUNT_TIMEOUT_MS = 1800000
 const COUNT_ROC = {
   fib = {exe = "fib-race-roc", consts = {}},
   bank = {exe = "bank-race-roc", consts = {}},
-  fourteen = {exe = "fourteen-roc", consts = {}},
+  nibble = {exe = "nibble-roc", consts = {}},
   rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
   textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
 }

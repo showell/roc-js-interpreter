@@ -109,7 +109,7 @@ const HEAP_HELD = {
 const RACES = {
   {path = "x86/race/fib_race.js", name = "N", value = "10000"},
   {path = "x86/bank/bank_race.js", name = "TRANSFERS", value = "100000"},
-  {path = "x86/fourteen/fourteen.js", name = "ROUNDS", value = "20"},
+  {path = "x86/nibble/nibble.js", name = "ROUNDS", value = "20"},
   {path = "x86/bigdaddy/bigdaddy_race.js", name = "ROUNDS", value = "30"},
 }
 function js_files(dir)

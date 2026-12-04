@@ -35,7 +35,7 @@ llvm-mca only reads our disassembly.
 
 | part | for | what | deterministic because |
 |---|---|---|---|
-| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, fourteen and big daddy 300 rounds), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
+| the bytes | each race at its small size (collector.shale's sizes: fib N = 100,000, bank 2,000,000, nibble and big daddy 300 rounds), each driver | the executable's size, its static instruction count, and whether its bytes match the first driver's | the compiler is deterministic |
 | the places | a bytecode range of one function of one race, given per driver (`places=`) | the fast path of each bytecode instruction in the range, read by llvm-mca: instructions, micro-ops, block throughput, one pass's latency (two ways) | the same bytes give the same model |
 
 A place's **fast path** runs from its label to its first `jmp` or to the next
@@ -60,7 +60,7 @@ From the repository's root:
 
 ```
 shale x86/cost.shale                                # every race, this tree's js-x86: the bytes
-shale x86/cost.shale races=fourteen show=1 --args-stdin <<'ARGS'
+shale x86/cost.shale races=nibble show=1 --args-stdin <<'ARGS'
 drivers=master:/path/master-js-x86,lane:/path/lane-js-x86
 places=master:code_1_19-29,lane:code_1_19-29
 ARGS
@@ -116,7 +116,7 @@ the flags.
 |---|---|---|---|---|---|---|
 | fib 100,000 | 1,488 | 21 | 9,565,156,484 | 9,563,968,025 | 1,188,459 | 3,348,644,657 |
 | bank 2,000,000 | 1,943 | 37 | 2,796,465,425 | 2,071,898,105 | 724,567,320 | 782,206,512 |
-| fourteen 300 | 1,377 | 31 | 2,099,668,243 | 2,099,666,405 | 1,838 | 945,880,196 |
+| nibble 300 | 1,377 | 31 | 2,099,668,243 | 2,099,666,405 | 1,838 | 945,880,196 |
 | big daddy 300 | 4,032 | 57 | 6,917,983,458 | 689,041,464 | 6,228,941,994 | 2,008,241,218 |
 | SAT small | 8,649 | 220 | 5,185,320,472 | 3,446,531,235 | 1,738,789,237 | 1,562,486,639 |
 
@@ -130,7 +130,7 @@ the runtime: `runtime_collection_find_next` alone is 26%, and the text compare
 and the collector's sweep come next. SAT small runs a third of its instructions
 in the runtime, mostly the collections' search (`runtime_collection_find_*`,
 26%). Its watch loop in propagate (function 16, `code_16`) runs 42%. Fib and
-fourteen are their own code. `<race>-1.places.txt`, beside each executable,
+nibble are their own code. `<race>-1.places.txt`, beside each executable,
 lists every place. The predicted cycles are a model. Each block's
 `rthroughput` lets its own passes overlap and no two blocks overlap, and
 there is no cache, so the model is for comparing two builds of one race, not

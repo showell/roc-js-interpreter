@@ -19,7 +19,7 @@ This folder is the start of an ahead-of-time compiler for the JavaScript subset 
 
 **Tiny kernels against Roc:** x86/kernels/README.md: small loops, each written in JS and in Roc, read against Roc's release build, and the code-generation gaps still open.
 
-**The races' latest verdicts** (the fib, bank, fourteen, big daddy, build and collector races, each against node and Roc, and the retired SAT race's rows as history) are in x86/RACES.md, each with its date, its commit, the box's load and the method.
+**The races' latest verdicts** (the fib, bank, nibble, big daddy, build and collector races, each against node and Roc, and the retired SAT race's rows as history) are in x86/RACES.md, each with its date, its commit, the box's load and the method.
 
 ## The pieces
 
@@ -100,7 +100,7 @@ A number is a double unless it is proved to be an `Integer`, a kind whose bits a
 - an array's or a string's `.length`, between 0 and 2^32;
 - a loop's counter: a slot that is an `Integer` where the loop is entered and an `Integer` on every way back.
 
-`Math.floor` of a division by a `Number` stays a double: the divisor may be 0 or negative, so the floor may be an infinity or -0. The fourteen race's `program / place` is one of two `Integer`s since step 4: `place` is an item of an array of whole numbers, and `program` comes of a parameter that every call passes an `Integer`.
+`Math.floor` of a division by a `Number` stays a double: the divisor may be 0 or negative, so the floor may be an infinity or -0. The Nibble machine race's `program / place` is one of two `Integer`s since step 4: `place` is an item of an array of whole numbers, and `program` comes of a parameter that every call passes an `Integer`.
 
 **Where an `Integer` becomes a double.** Before any instruction that doesn't take an `Integer`, each `Integer` on the stack is converted in place (`cvtsi2sd`, then the double stored back): a call's arguments (but a direct call's, where the parameter is an `Integer`: step 4, below), a return (so a result is never an `Integer`), console.log, a store into an array or an object, a meeting with a `Value`, arithmetic with a `Number`, an ordering or an equality with a double, and every instruction not named among the `Integer`'s consumers below. The rule is one place in the walk (`values_made`, beside the one that makes a function known by its code a value), so a consumer that takes an `Integer` says so, and any other is safe by default.
 
@@ -132,7 +132,7 @@ x86/tests/bitwise-*.js and the corpus's 62-bitwise.js and 63-bitwise-kernel.js h
 
 `roc/Inlining.roc` puts a small leaf function in line at a direct call inside a loop, in the bytecode, before anything is lowered: each argument is set into a slot of its own appended to the caller's frame, and each `return` is a jump to the instruction after the call, so the lowering walks the body with that site's exact argument kinds. Its header has the budget (`most_leaf_instructions`, `most_growth_percent`, `least_growth_instructions`, `most_growth_instructions`, `always_leaf_instructions`) and what it leaves alone (a program with a `try`, a callee with captures other than constant numbers, a call whose arguments aren't a straight run). The lowering takes the inlined program first and the program as it was when that is refused, so inlining never refuses a program. `js-x86 "<program>" inlined` prints how many sites and instructions it inlined; `programs.shale` holds the total across `tests/` and the count a test's first line names. x86/tests/inline-*.js hold the sites and their near misses to node, and each rule of the budget was planted once and turned a count red (inline-too-big.js, inline-share.js, inline-small.js).
 
-**The numbers follow V8's**, scaled from its bytecode bytes to our instructions: about a quarter of its callee limit, half of its cumulative one and its small-function one. The floor lets a small caller take one leaf (fourteen's `f` taking `step`).
+**The numbers follow V8's**, scaled from its bytecode bytes to our instructions: about a quarter of its callee limit, half of its cumulative one and its small-function one. The floor lets a small caller take one leaf (nibble's `f` taking `step`).
 
 **Constructors.** A leaf may also build one object and return it, as rocco's `vec3Add`, `vec3Scale` and `vec3Cross` do: its reached code a straight run with no jump, one `NewObject` whose literal ObjectLiterals builds in line (known keys, each new and no index) and the `return` takes, and property reads among its loads and operators (Inlining.roc's header, "CONSTRUCTORS"). The literal's instructions are placed as they are, so the caller builds the same object in the same shape, a new one at each run, and ObjectLiterals still builds it in line there. A constructor is inlined at a call outside a loop too (any other callee there is still declined `call-not-in-loop`): the call goes, and the object becomes the caller's own allocation site, which Escapes.roc can find passed down or local rather than returned, the step before scalar replacement. A leaf that only reads properties (`vec3Dot`), two literals, a literal with an index key or a key twice, a branch, and a literal that isn't the result stay calls. The size and growth limits are unchanged. x86/tests/inline-constructors.js holds them to node.
 

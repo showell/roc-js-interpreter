@@ -58,7 +58,7 @@ No expression changed its operations or their order. **The checksum is the proof
 Named before any number is read:
 
 - **Process start:** each contestant is one process, timed from outside by its wall clock, start to exit, niced, one at a time, never at once. Start-up is in every time: the compiled executable's (a few milliseconds), node's (about 40 ms to start V8 and parse the file), Roc's (a few milliseconds). Not measured on its own here.
-- **Sizes:** the compiled program and node see ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time); V8 sees them too. This is the races' usual arrangement (fourteen and bank have it), chosen so that Roc can't run the race at compile time.
+- **Sizes:** the compiled program and node see ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time); V8 sees them too. This is the races' usual arrangement (nibble and bank have it), chosen so that Roc can't run the race at compile time.
 - **Printing:** two lines at the end, once. Negligible.
 - **Warm-up:** none for the compiled program or Roc, which are ahead-of-time compiled. node interprets, then optimizes as it runs; its warm-up is in its time. Rung 2's middle size is chosen so that warm-up is a small part of node's time.
 - **Float type:** doubles in all three (JS numbers; Roc F64). Rocco itself is F32; see the F32 row below.

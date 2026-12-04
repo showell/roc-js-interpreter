@@ -1,19 +1,19 @@
 -- budget: steps=50000000
--- x86/fourteen.shale: the Nibble machine's one function, x86/fourteen/
--- fourteen.js, compiled by js-x86 against node and against
--- x86/fourteen/fourteen.roc, its Roc port, built by Roc's release build
+-- x86/nibble.shale: the Nibble machine's one function, x86/nibble/
+-- nibble.js, compiled by js-x86 against node and against
+-- x86/nibble/nibble.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
 -- bank race. Each contestant runs f over all 16,384 points ROUNDS times;
 -- the race is the wall time of each one's whole run. check.shale does not
 -- run it: its numbers are timings. From the repository's root:
 --
---   shale x86/fourteen.shale                  # the file's own ROUNDS
---   shale x86/fourteen.shale rounds=50        # any count of at least 1
---   shale x86/fourteen.shale runs=5           # five runs of each in turn, and the medians
+--   shale x86/nibble.shale                  # the file's own ROUNDS
+--   shale x86/nibble.shale rounds=50        # any count of at least 1
+--   shale x86/nibble.shale runs=5           # five runs of each in turn, and the medians
 --
--- `rounds=` writes a copy of fourteen.js with its `const ROUNDS` line
+-- `rounds=` writes a copy of nibble.js with its `const ROUNDS` line
 -- changed, under the build mount, and the two JS contestants run the copy;
--- Roc's count is its argument (`fourteen-roc N`), so nothing of the race is
+-- Roc's count is its argument (`nibble-roc N`), so nothing of the race is
 -- known when Roc compiles it. The three run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each
@@ -23,10 +23,10 @@
 
 use("./executables.shale")
 
-const WHO = "x86/fourteen.shale"
-const RACE = "x86/fourteen/fourteen.js"
-const ROC_RACE = "x86/fourteen/fourteen.roc"
-const WANT_ROC_RACE = "x86: fourteen.roc's release executable, a contestant"
+const WHO = "x86/nibble.shale"
+const RACE = "x86/nibble/nibble.js"
+const ROC_RACE = "x86/nibble/nibble.roc"
+const WANT_ROC_RACE = "x86: nibble.roc's release executable, a contestant"
 const POINTS_WHERE_F_IS_1 = 5596
 const TIMEOUT_MS = 600000
 
@@ -99,11 +99,11 @@ function main()
   if race.n < 1 then fail(WHO .. ": rounds=" .. race.n .. " is under 1") end
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir()
-  local path = dir .. "/fourteen-fourteen"
-  local copy = dir .. "/fourteen-fourteen.js"
+  local path = dir .. "/nibble-nibble"
+  local copy = dir .. "/nibble-nibble.js"
   replace(copy, race.text)
   local bytes = written_executable(WHO, exe, race.text, path)
-  local roc_exe = built_roc(WHO, ROC_RACE, "fourteen-roc", "speed")
+  local roc_exe = built_roc(WHO, ROC_RACE, "nibble-roc", "speed")
   local want = wanted(race.n)
   local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)

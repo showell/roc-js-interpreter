@@ -38,12 +38,12 @@ The counts of 2026-11-29, 02:06 to 02:44, valgrind 3.22.0's cachegrind with `--c
 |---|---|---|---|---|---|---|
 | fib F(100,000) | 7,027,698,110 | 5,163,947,025 | 7,624,841,324 | 1.36 | 1.38 | 0.92 |
 | bank, 2,000,000 transfers | 2,469,842,512 | 1,142,133,754 | 3,216,987,491 | 2.16 | 2.34 | 0.77 |
-| fourteen, 300 rounds | 1,785,194,284 | 1,681,579,417 | 463,449,005 | 1.06 | 1.12 | 3.85 |
+| nibble, 300 rounds | 1,785,194,284 | 1,681,579,417 | 463,449,005 | 1.06 | 1.12 | 3.85 |
 | rocco, 40 rounds | 115,180,757 | 313,158,517 | 2,948,867 | 0.37 | 0.51 | 39.06 |
 | big daddy, 300 rounds | not counted | not counted | no Roc contestant | | | |
 | text, 20 rounds (its rung-1 size; 300 not reached) | 1,699,362,722 | 1,056,041,843 | 120,533,550 | 1.61 | 1.75 | 14.10 |
 
-D1 miss rates (cachegrind's simulated first-level data cache), compiled / node / Roc: fib 0.7% / 1.2% / 0.8%; bank 2.6% / 3.3% / 0.5%; fourteen 0.0% / 0.5% / 0.0%; rocco 3.3% / 1.7% / 3.2%. The last-level data miss rates are all 0.0% but rocco's (1.5% / 0.7% / 0.2%) and node's own 0.1% to 0.7%.
+D1 miss rates (cachegrind's simulated first-level data cache), compiled / node / Roc: fib 0.7% / 1.2% / 0.8%; bank 2.6% / 3.3% / 0.5%; nibble 0.0% / 0.5% / 0.0%; rocco 3.3% / 1.7% / 3.2%. The last-level data miss rates are all 0.0% but rocco's (1.5% / 0.7% / 0.2%) and node's own 0.1% to 0.7%.
 
 Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, and its output matched node's. It holds up: counted again on 2026-11-29 (the same `--opt=speed` build, 63 nodes and 1,000 points), Roc runs 449,690 instructions for 1 round, 2,948,873 for 40 and 26,016,768 for 400, so about 64,000 a round (64 per point turned and moved) on a start of about 386,000, exactly linear in rounds. At the race's 60,000 rounds that is about 3.85 G instructions in its 1.23 s, near one instruction a cycle, so the count fits Roc's wall time. The 39x here is above the 24.6x of wall time, most likely because our compiled program runs more instructions per cycle (its 30.21 s for 60,000 rounds would be near 5.8 G instructions a second if its 40-round rate held, which hasn't been counted); Roc's count is not short. Big daddy's node could not be counted: at 300 rounds it ran 367 s of wall time under valgrind at a load near 5 before the run was stopped from outside, and again over 9 minutes of wall at a load of 0.4 to 2.8 (03:24 to 03:34) before we stopped it; its compiled executable and text's 300 rounds were not reached. Text was counted at 20 rounds instead (03:35 to 03:42), labelled in its row; its D1 miss rates are 2.6% / 1.9% / 0.0%.
 
@@ -55,10 +55,10 @@ Rocco's Roc row is 2.9 M instructions for 40 rounds, 39 times fewer than ours, a
 |---|---|---|---|
 | fib | 7,027,533,925 | 7,027,698,110 | 164,185 (0.002%) |
 | bank | 2,469,491,086 | 2,469,842,512 | 351,426 (0.014%) |
-| fourteen | 1,778,322,820 | 1,785,194,284 | 6,871,464 (0.39%) |
+| nibble | 1,778,322,820 | 1,785,194,284 | 6,871,464 (0.39%) |
 | rocco | 115,165,163 | 115,180,757 | 15,594 (0.014%) |
 
-valgrind counts every iteration of a `rep movsb` as an instruction, and cost.shale counts the instruction once, as the counter's blocks see it. For rocco, callgrind's per-address counts (`--dump-instr=yes`) put 10,346 instructions at the executable's `rep movs` addresses for 44 executions of them (the Ir of the instruction after each); folding each back to one gives 115,165,160, three from cost.shale's count. Callgrind's own total, 115,175,462, is 5,295 under cachegrind's, which we have not traced. fourteen's larger gap was not traced either; its runtime copies more bytes with `rep movsb`, which would fit. text's cost.shale count wasn't taken: its counted compile ran past the driver's 120 s limit on the loaded box.
+valgrind counts every iteration of a `rep movsb` as an instruction, and cost.shale counts the instruction once, as the counter's blocks see it. For rocco, callgrind's per-address counts (`--dump-instr=yes`) put 10,346 instructions at the executable's `rep movs` addresses for 44 executions of them (the Ir of the instruction after each); folding each back to one gives 115,165,160, three from cost.shale's count. Callgrind's own total, 115,175,462, is 5,295 under cachegrind's, which we have not traced. nibble's larger gap was not traced either; its runtime copies more bytes with `rep movsb`, which would fit. text's cost.shale count wasn't taken: its counted compile ran past the driver's 120 s limit on the loaded box.
 
 ## Rung 2: warm
 
@@ -119,12 +119,12 @@ x86/ladder.shale's MANIFESTS names each race's contestants: the Roc of roc-versi
 |---|---|---|---|---|
 | fib | F(100,000) | to be measured | F(740,000) | the `addInto` loop's instructions a limb (`loop=1`) |
 | bank | 2,000,000 transfers | to be measured | 110,000,000 transfers | the runtime's share, where the Map's hashing is |
-| fourteen | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=fourteen`) |
+| nibble | 300 rounds | to be measured | 21,000 rounds | the per-function split (`x86/study.shale race=nibble`) |
 | big daddy | 300 rounds | to be measured | 15,000 rounds | collections, pages and allocations (`x86/collector.shale`) |
 | rocco | 40 rounds | to be measured | 60,000 rounds | the per-function split (cost.shale's `.count.json`) |
 | text | 20 rounds | 300 rounds (calibrated 2026-11-29) | 3,000 rounds | the per-function split (cost.shale's `.count.json`) |
 
-The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for fourteen, since x86/study.shale reads only the first driver's executable, with this tree's labels.
+The script reports fib's loop and big daddy's `heapstat` lines. TODO: the per-function split for nibble, since x86/study.shale reads only the first driver's executable, with this tree's labels.
 
 ## Compile-time budgets
 
@@ -136,7 +136,7 @@ Each race's budget is about 1.5 times the CPU time of the lane's dev js-x86 comp
 |---|---|---|---|
 | fib | 449, 403, 405 ms | 405 ms | 600 ms |
 | bank | 927, 999, 992 ms | 992 ms | 1,500 ms |
-| fourteen | 428, 373, 444 ms | 428 ms | 650 ms |
+| nibble | 428, 373, 444 ms | 428 ms | 650 ms |
 | big daddy | 7,555, 8,324, 7,638 ms | 7,638 ms | 11,500 ms |
 | rocco | 5,216, 5,031, 5,132 ms | 5,132 ms | 7,700 ms |
 | text | 8,555, 8,107, 7,251 ms | 8,107 ms | 12,000 ms |

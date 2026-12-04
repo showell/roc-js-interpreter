@@ -1,11 +1,11 @@
-# The fourteen race, x86/fourteen/fourteen.js, in Roc: the Nibble machine as
+# The Nibble machine race, x86/nibble/nibble.js, in Roc: the Nibble machine as
 # one function, f : {0,1}^14 -> {0,1}, run over all 16,384 points N times.
-# `step` and `f` are cook-levin-riff's roc/Fourteen.roc, which fourteen.js
+# `step` and `f` are cook-levin-riff's roc/Fourteen.roc, which nibble.js
 # was written from: the 14 bits are a number below 2^14, the top 2 bits the
 # input, where AX starts, and the low 12 the program, six lines of two bits,
 # line 1 the highest pair (nada 00, zero 01, decr 10, mod2 11). Each round
 # counts the points where f is 1, which is 5,596, and it prints the same
-# three lines as the JS, so x86/fourteen.shale holds it the same way. Built
+# three lines as the JS, so x86/nibble.shale holds it the same way. Built
 # with --opt=speed for the race.
 
 point_count : U64
@@ -58,9 +58,9 @@ main! = |arguments| {
 		Ok(word) =>
 			match U64.from_str(word) {
 				Ok(given) if given >= 1 => given
-				_ => crash "usage: fourteen N, N at least 1"
+				_ => crash "usage: nibble N, N at least 1"
 			}
-		Err(_) => crash "usage: fourteen N, N at least 1"
+		Err(_) => crash "usage: nibble N, N at least 1"
 	}
 	var $total = 0
 	var $wrong = 0
