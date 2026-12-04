@@ -34,4 +34,19 @@ Shale for every shell step. This file adds only what is particular here.
   book's app header (`../../../roc-apps/book_builder/...`).
 - **The playground and the book build into the box's dev channel,**
   `build:roc-apps/next/js` and `next/js-book`, and roc-apps publishes them.
+- **Establish each fact once, in dependency order, cheapest first.** Once
+  the tree exists, the compiler's work is establishing facts about its
+  nodes. Keep each fact on the node it describes, and have every later fact
+  read it rather than work it out again.
+  - Facts computed from a node's children go bottom-up; facts that depend on
+    context (a binding, an expected type, what is owned here) flow forward.
+    Across functions, callees go first.
+  - Cheap facts gate dear ones: a program the shape allow-list refuses never
+    pays for a claim's analysis.
+  - The smells: a fixed point over the whole program where the cycle is
+    local; a pass that guesses what a later pass proves; a fact handed on as
+    a `Str` or `Bool` and rebuilt; one fact computed in two homes, where
+    the two drift apart.
+  - The test for any fact: name the one place it is computed, and why
+    nothing it needs is computed after it.
 - The repository is public: no hosts, addresses or accounts in it.
