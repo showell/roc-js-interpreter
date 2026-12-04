@@ -108,10 +108,10 @@ size literal_default(n) {
   return [Array.from({ length: n }, () => [])];
 }
 
-function tested_default(grid) cost linear(grid.length) {
-  const fallback = 0;
-  let t = 0;
-  for (const [a] of grid) t += a === undefined ? fallback : a;
+function tested_default(grid: i64[][]): i64 cost linear(grid.length) {
+  const fallback: i64 = 0;
+  let t: i64 = 0;
+  for (const inner of grid) t += inner.length > 0 ? inner[0] : fallback;
   return t;
 }
 
