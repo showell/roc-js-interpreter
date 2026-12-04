@@ -4515,7 +4515,8 @@ KavaTyping :: [].{
 
 	## What a `for...of` walks, as an array of its items' type: a typed
 	## array's items, a Set's, a Map's keys or values walked in place
-	## (`for (const k of m.keys())`), and the items of an inferred array
+	## (`for (const k of m.keys())`), a string's characters, each a string,
+	## and the items of an inferred array
 	## written in the loop's head (`for (const k of [n, 0])`), which nothing
 	## else holds, so no untyped code changes it while the loop walks it.
 	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
@@ -4554,6 +4555,8 @@ KavaTyping :: [].{
 				match KavaTyping.free_type(walk, iterable) {
 					(after, Declared(Members(item_type))) => (after, Declared(Items(item_type)))
 					(after, Plain(Items(item_type))) if is_written_here => (after, Declared(Items(item_type)))
+					(after, Declared(Text)) => (after, Declared(Items(Text)))
+					(after, Plain(Text)) => (after, Declared(Items(Text)))
 					found => found
 				}
 		}

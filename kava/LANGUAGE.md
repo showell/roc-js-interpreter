@@ -54,7 +54,7 @@ Integer literals take their type from their context, as in Roc: the typed place 
 
 `Infinity` and `NaN` are `number`. An integer place takes them only through a conversion (`refused/type-infinity-number.kava`).
 
-String, template, boolean and bigint literals have their obvious types. `.length` of a string or an array is `i64`.
+String, template, boolean and bigint literals have their obvious types. `.length` of a string or an array is `i64`. A loop over a string, `for (const c of s)`, gives each character as a `string`; over a value of no known type, which may be any iterable, its items have none (`kava/tests/string-walk.kava`, `refused/string-walk-untyped.kava`).
 
 ### 2.2 Operators
 
