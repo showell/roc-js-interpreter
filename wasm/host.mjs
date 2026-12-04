@@ -5,7 +5,11 @@
 // imports, which the first bricks' modules (wasm/roc/Hello.roc,
 // FibonacciRemainder.roc) still print through.
 //
-//   node wasm/host.mjs <file.wasm>
+//   node wasm/host.mjs <file.wasm> [argument ...]
+//
+// The module's WASI arguments are the file's path and the arguments after
+// it: js-to-wasm's modules read none, and Roc's squares race
+// (x86/squares/race_wasm.roc) reads its four numbers there.
 //
 // A module that exports `_start`, a WASI command, is started by node's WASI,
 // which calls it; any other has its `main` called. A module that fails to
@@ -38,7 +42,7 @@ if (path === undefined) {
 // made; that line is no output of the program's, so it is left unsaid.
 process.removeAllListeners("warning");
 const { WASI } = await import("node:wasi");
-const wasi = new WASI({ version: "preview1", returnOnExit: true });
+const wasi = new WASI({ version: "preview1", args: process.argv.slice(2), returnOnExit: true });
 
 let memory = null;
 const imports = {
