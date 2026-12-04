@@ -128,7 +128,7 @@ const HELD = {
   ["js-book/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 1,
   -- kava's 12 -> 10 with kava-cost: KavaCostCheck.claims_held and
   -- KavaCost.frame_edits, each one caller's, grew past four statements.
-  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 10,
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 11, -- kava-by-binding: KavaBindings.program_scope stands alone beside the scope numbering it reads, so KavaProgram holds no scope number
   -- KavaProved.signatures and KavaProved.kinds, whose callers are the two
   -- apps outside kava/, x86/roc/JsToX86.roc and wasm/roc/JsToWasm.roc
   -- (wasm-compile: their one home, so both backends get the same facts).

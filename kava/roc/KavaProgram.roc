@@ -71,11 +71,8 @@ KavaProgram :: [].{
 		# the tree the ownership pass made.
 		bindings = KavaBindings.of(judged.tree)
 		KavaRules.handovers_held(reader, bindings)?
-		# KavaBindings numbers the scope it enters for a scoped program 1.
-		program_scope = match judged.tree.scoping {
-			Scoped(_) => 1
-			Unscoped => 0
-		}
+		program_scope = KavaBindings.program_scope(judged.tree)
+		KavaRules.block_functions_held(bindings, program_scope)?
 		KavaRules.early_calls_held(reader, { bindings, program_scope })?
 		if claims == Checked {
 			KavaCostCheck.claims_held(reader, judged.tree)?

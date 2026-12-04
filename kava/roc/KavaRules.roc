@@ -192,6 +192,45 @@ KavaRules :: [].{
 		Ok({})
 	}
 
+	## A function declared inside a block refused: JavaScript outside strict
+	## mode lets its name reach past the block (Annex B), so a later call by
+	## that name may run it, while every pass binds the name to the block. A
+	## declaration is in a block when the scope its name binds in is neither
+	## the program's nor a function's own (a function's body shares its
+	## scope, KavaBindings.function).
+	block_functions_held : KavaBindings.Bindings, U64 -> Try({}, Lexer.Fault)
+	block_functions_held = |bindings, program_scope| {
+		serials = bindings.functions.map(|function| function.serial)
+		own_scopes = Set.from_list(serials).insert(program_scope)
+		# Each declaration's scope and name, so a function expression of the
+		# same name is no declaration.
+		declared_names = Set.from_list(
+			bindings.declarations.to_list().map(
+				|
+					(variable, name),
+				| "${variable.scope.to_str()} ${name}",
+			),
+		)
+		for function in bindings.functions {
+			match bindings.parents.get(function.serial) {
+				Ok(around) if !own_scopes.contains(around) => {
+					if declared_names.contains("${around.to_str()} ${function.name}") {
+						declared = "`${function.name}` is a function declared inside a block"
+						placed = "at the top of a function or the program"
+						fix = "declare it ${placed}, or bind it with `const`"
+						return Err({
+							why: "${declared}: ${fix}",
+							line: function.at.line,
+							column: function.at.column,
+						})
+					}
+				}
+				_ => {}
+			}
+		}
+		Ok({})
+	}
+
 	## A top-level read of a function (its call, or its name handed on)
 	## refused when it comes before a top-level `const` that the function
 	## reads, directly or through the functions it calls: JavaScript throws

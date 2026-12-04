@@ -1,0 +1,24 @@
+// refused: `small` is a function declared inside a block: declare it at the top of a function or the program, or bind it with `const` (line 16, column 5)
+// JavaScript outside strict mode lets a block's function declaration reach
+// past the block, so the later `small()` would run the block's `small` (99),
+// not the top-level one whose `ensures` kava trusts there.
+// kava/tests/block-const-function.kava is the near miss.
+function digit16(d: i32): i32 requires 0 <= d && d < 16 {
+  return d;
+}
+
+function small(): i32 ensures 0 <= result && result <= 10 {
+  return 3;
+}
+
+function outer(n: i32): i32 {
+  if (n > 0) {
+    function small(): i32 {
+      return 99;
+    }
+    console.log(small());
+  }
+  return digit16(small());
+}
+
+console.log(outer(1));
