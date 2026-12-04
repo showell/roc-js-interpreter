@@ -39,6 +39,7 @@ const WHO = "x86/kava.shale"
 const CHECKED = {
   ["kava/tests/absolute.kava"] = true,
   ["kava/tests/collections.kava"] = true,
+  ["kava/tests/expect-same-line.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,
