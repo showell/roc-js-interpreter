@@ -132,6 +132,11 @@ Printing :: [].{
 		"trap",
 	]
 
+	## How many routines of this module's a module gets; wasm/roc/Arguments.roc's
+	## follow them, where a program uses them.
+	own_routines_count : U64
+	own_routines_count = 12
+
 	## Where this module's routines start, counted from the strings' first.
 	first_offset : U64
 	first_offset = Strings.routines_count + Arrays.routines_count + Objects.routines_count
@@ -587,3 +592,6 @@ expect {
 	table = made.area_bytes.drop_first(table_offset)
 	table.len() == Strings.free_lists_bytes + Strings.scratch_bytes and table.all(|byte| byte == 0)
 }
+
+## Printing's own routines are `own_routines_count`.
+expect own_routines({ own: 0, area: 0 }).len() == Printing.own_routines_count

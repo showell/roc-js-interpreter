@@ -6626,6 +6626,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		MissingName({ name: "Date", at: _ }) => BuiltinLowering.date_items(site, { state: state })
+		MissingName({ name: "process", at: _ }) => BuiltinLowering.process_items(site, { state: state })
 		# `parseInt` and `isNaN`, which the front end declares nowhere (the VM
 		# has neither), are the functions BuiltinLowering's
 		# `conversion_call_items` compiles.

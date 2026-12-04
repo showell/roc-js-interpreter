@@ -391,17 +391,27 @@ end
 -- a stop, every block's header checked (x86/roc/Heap.roc), and prints
 -- nothing more unless a header is wrong; `gcalways` also collects at every
 -- allocation and walks the heap after each collection (the torture tier).
-function executable_run(path, argument?)
+-- `given`, when given, is the program's own arguments, after that one: the
+-- runtime keeps its mode word out of `process.argv` (x86/roc/LanguageRoutines.roc).
+function executable_run(path, argument?, given?)
   local argv = {real(path)}
   if argument ~= nil then push(argv, argument) end
+  if given ~= nil then
+    for a in given do push(argv, a) end
+  end
   local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_BINARY})
   return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
 end
 
 -- node's run of the program at `path`, the oracle: `{code, out, ms, cpu_ms}`,
 -- its timers on a virtual clock (js/node_clock.cjs), so their order can't
--- move with the box's load.
-function node_run(path)
-  local r = run({"node", "--require", real("js/node_clock.cjs"), real(path)}, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
+-- move with the box's load. `given`, when given, is the program's
+-- arguments, after its path.
+function node_run(path, given?)
+  local argv = {"node", "--require", real("js/node_clock.cjs"), real(path)}
+  if given ~= nil then
+    for a in given do push(argv, a) end
+  end
+  local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
   return {code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
 end

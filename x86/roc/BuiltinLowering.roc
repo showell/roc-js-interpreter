@@ -747,6 +747,20 @@ BuiltinLowering :: [].{
 			_ => LoweringBasics.refusal(site, "`Date` is compiled only as `Date.now()`")
 		}
 
+	## `process`, which the front end declares nowhere (the VM has none), read
+	## where `.argv` follows: `process.argv` is compiled, and every other use
+	## of it refused.
+	process_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
+	process_items = |site, { state }|
+		match site.code.ops.get(site.at + 1) {
+			Ok(GetProperty("argv", _)) =>
+				Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Static("process"))))
+			_ => LoweringBasics.refusal(site, "`process` is compiled only as `process.argv`")
+		}
+
 	## The functions a builtin object holds, compiled or refused by name when
 	## called.
 	static_members : Str -> List(Str)
@@ -808,6 +822,18 @@ BuiltinLowering :: [].{
 			# The doubles nearest pi and e.
 			("Math", "PI") => constant(0x400921FB54442D18)
 			("Math", "E") => constant(0x4005BF0A8B145769)
+			# The program's arguments, an array made once (Runtime's
+			# `process_argv`).
+			("process", "argv") =>
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(
+							site,
+							|_| [Emit.call(Runtime.process_argv), Emit.store(top, Rax)],
+						),
+						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
+					),
+				)
 			_ if BuiltinLowering.analysis_member(site, { owner, name: key }) =>
 				Ok(
 					LoweringBasics.falling(

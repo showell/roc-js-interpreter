@@ -7,7 +7,9 @@
 -- It builds js-x86 on the dev backend, then:
 --   - each program in x86/tests/ is compiled to a static executable under the
 --     build mount and run, and what it printed and its exit code must be
---     node's for the same program, exactly;
+--     node's for the same program, exactly; a program whose first line
+--     (a refused one's second) is `// arguments: <words>` runs with those
+--     words as its arguments, the executable and node alike;
 --   - the call sites x86/roc/Inlining.roc puts in line across x86/tests/, and
 --     the instructions their bodies place, must be INLINED exactly, so the
 --     code's growth can't creep unseen; a program whose first line is
@@ -126,6 +128,20 @@ function executable_path(dir, js_path)
   return dir .. "/" .. re_replace(re_replace(js_path, "^x86/", ""), "[/.]", "-")
 end
 
+-- The arguments the program at `js_path` runs with, the executable and node
+-- alike: the words of its first or second line when that is `// arguments:
+-- <words>` (a refused program's first line is its verdict), else none.
+function program_arguments(js_path)
+  local ls = lines(read(js_path))
+  for i = 1, 2 do
+    if i <= #ls then
+      local m = re_find(ls[i], "^// arguments: (.+)$")
+      if m ~= nil then return words(m.group) end
+    end
+  end
+  return {}
+end
+
 -- Why the program at `js_path` failed, or nil. `copy`, when given, is the
 -- `{path, text}` of the copy to compile and to run under node in its place
 -- (a race's, at its small size).
@@ -137,18 +153,19 @@ function held_to_node(exe, dir, js_path, copy?)
     text = copy.text
     node_path = copy.path
   end
+  local given = program_arguments(js_path)
   local made = driver_run(exe, text)
   if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. trim(made.out) end
   replace(path, bytes_of_hex(WHO, made.out))
   must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
-  local r = executable_run(path, HEAP_WALK)
-  local n = node_run(node_path)
+  local r = executable_run(path, HEAP_WALK, given)
+  local n = node_run(node_path, given)
   if n.code ~= 0 then return "node exited " .. n.code .. ": " .. trim(n.out) end
   if r.ended ~= "exit" or r.code ~= 0 then return "the executable ended " .. r.ended .. " " .. r.code .. ": " .. trim(r.out) end
   if r.out ~= n.out then return "it printed " .. json_write(r.out) .. ", node " .. json_write(n.out) end
   local mode = TORTURE
   if has_item(TORTURE_SAMPLED, js_path) then mode = SAMPLED end
-  local t = executable_run(path, mode)
+  local t = executable_run(path, mode, given)
   if t.ended ~= "exit" or t.code ~= 0 then return "with " .. mode .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. trim(t.out) end
   if t.out ~= n.out then return "with " .. mode .. ", it printed " .. json_write(t.out) .. ", node " .. json_write(n.out) end
   local flip = driver_run(exe, text, FLIP)
@@ -158,7 +175,7 @@ function held_to_node(exe, dir, js_path, copy?)
     local flip_path = path .. "-" .. FLIP
     replace(flip_path, bytes_of_hex(WHO, flip.out))
     must(run({"chmod", "755", real(flip_path)}, {timeout_ms = 10000, whole = 4000}))
-    local f = executable_run(flip_path, HEAP_WALK)
+    local f = executable_run(flip_path, HEAP_WALK, given)
     if f.ended ~= "exit" or f.code ~= 0 then return "with " .. FLIP .. ", the executable ended " .. f.ended .. " " .. f.code .. ": " .. trim(f.out) end
     if f.out ~= n.out then return "with " .. FLIP .. ", it printed " .. json_write(f.out) .. ", node " .. json_write(n.out) end
   end
@@ -214,11 +231,12 @@ function held_to_refusal(exe, dir, js_path)
   local path = executable_path(dir, js_path)
   replace(path, bytes_of_hex(WHO, made.out))
   must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
-  local r = executable_run(path, HEAP_WALK)
+  local given = program_arguments(js_path)
+  local r = executable_run(path, HEAP_WALK, given)
   if r.ended ~= "exit" or r.code ~= 1 then return "the executable ended " .. r.ended .. " " .. r.code .. ", not exit 1" end
   local said = lines(trim(r.out))
   if #said == 0 or said[#said] ~= stops.group then return "the executable's last line is " .. json_write(trim(r.out)) .. ", not " .. json_write(stops.group) end
-  local t = executable_run(path, TORTURE)
+  local t = executable_run(path, TORTURE, given)
   if t.ended ~= r.ended or t.code ~= r.code or t.out ~= r.out then return "with " .. TORTURE .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. json_write(trim(t.out)) end
   return nil
 end

@@ -2572,8 +2572,9 @@ KavaTyping :: [].{
 	}
 
 	## A property read: a string's or an array's `length`, a typed class's
-	## or a record's field, `Math`'s constant, or a property of no known
-	## type.
+	## or a record's field, `Math`'s constant, `process.argv` (a `string[]`:
+	## node's, and js-x86's and js-to-wasm's, which the front end declares
+	## no `process` for), or a property of no known type.
 	member_read : KavaTyping.Sweep,
 	{
 		code : Ast.Expression,
@@ -2621,6 +2622,7 @@ KavaTyping :: [].{
 			_ =>
 				match object {
 					Name("Math", Global(_), _) => (after, Plain(Number))
+					Name("process", Undeclared, _) if key == "argv" => (after, Declared(Items(Text)))
 					_ => (after, KavaTyping.unknown(text, UntypedProperty))
 				}
 		}
