@@ -1977,14 +1977,67 @@ KavaTyping :: [].{
 							}
 						Err(Unplaced) => $walk
 					}
-				ToMember(object, _) => KavaTyping.free_type($walk, object).0
-				ToIndex(object, key) => KavaTyping.free_type(
-					KavaTyping.free_type($walk, object).0,
-					key,
-				).0
+				ToMember(object, _) => KavaTyping.pattern_place_held(
+					$walk,
+					{
+						target: leaf,
+						object,
+						key: Err(NoKey),
+					},
+				)
+				ToIndex(object, key) => KavaTyping.pattern_place_held(
+					$walk,
+					{
+						target: leaf,
+						object,
+						key: Ok(key),
+					},
+				)
 			}
 		}
 		$walk
+	}
+
+	## R3: a pattern writes no place of a typed value, an array's item or
+	## `length`, a record's field, a class's field (adversary passes 1 and 2:
+	## `[xs[3]] = [1]` left a hole, `[xs.length] = [4]` three, `[r.a] = ["s"]`
+	## put a string in an `i64` field): a pattern can't hold what it writes
+	## to a type, so it is written by its plain assignment.
+	pattern_place_held : KavaTyping.Sweep,
+	{
+		target : Ast.Target,
+		object : Ast.Expression,
+		key : Try(Ast.Expression, [NoKey]),
+	} -> KavaTyping.Sweep
+	pattern_place_held = |walk, { target, object, key }| {
+		here = walk.here
+		(after_object, known) = KavaTyping.free_type(walk, object)
+		after = match key {
+			Ok(index) => KavaTyping.free_type(after_object, index).0
+			Err(NoKey) => after_object
+		}
+		match known {
+			Declared(shape) => {
+				written = KavaTyping.target_text(target)
+				typed = KavaTyping.name_of(shape)
+				# The fix is a write kava accepts: an array's `length` isn't
+				# written at all, so its fix is a new array.
+				fix = match (shape, target) {
+					(Items(_), ToMember(_, "length")) => "make a new array: `xs.slice(0, n)`"
+					(Items(_), ToMember(_, _)) => {
+						"an array's properties aren't written: write its items by index"
+					}
+					(Keyed(_, _), _) | (Members(_), _) => "change it by its methods"
+					_ => "write it by `${written} = <a value>`"
+				}
+				why = Str.concat(
+					"`${written}` is a place of a ${typed}, and a pattern can't hold what it ",
+					"writes to a type: ${fix}",
+				)
+				KavaTyping.with_refusal(after, { at: KavaTyping.place_of(object, here), why })
+			}
+			_ => after
+		}
 	}
 
 	pattern_leaves : Ast.Pattern -> List(Ast.Target)
