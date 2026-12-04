@@ -1,7 +1,7 @@
 // refused: cost: the loop at line 6 counts down to `o.length`, which kava can't prove is at least 0, so it can run more times than its bound: count down to what kava proves is at least 0: a number at least 0, an array's or a string's length, a parameter its `requires` bounds below, the counter of a loop counting up from one of these, a `+` of these, a `%` whose left side is one, or a local given one of these once and never written again (line 6, column 3)
 // An untyped parameter may be any object, so a down-loop's floor
 // `o.length` is no length kava knows: it may be below 0.
-function spin(n, o) cost linear(n) {
+function spin(n: i64, o): i64 cost linear(n) {
   let count = 0;
   for (let i = n; i > o.length; i--) count++;
   return count;

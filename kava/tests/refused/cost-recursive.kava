@@ -1,5 +1,5 @@
 // refused: cost: `countDown` at line 4, which calls itself, has no cost the check can bound: a recursive function's cost isn't enforced yet, so write `countDown` with a loop (line 4, column 14)
-function countDown(n) cost linear(n) {
+function countDown(n: i64): i64 cost linear(n) {
   if (n === 0) return 0;
   return 1 + countDown(n - 1);
 }

@@ -3,7 +3,7 @@ function depth(n) {
   return n === 0 ? 0 : 1 + depth(n - 1);
 }
 
-function deepest(xs) cost linear(xs.length) {
+function deepest(xs: i64[]): i64 cost linear(xs.length) {
   let most = 0;
   most = depth(xs.length);
   return most;

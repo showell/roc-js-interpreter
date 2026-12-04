@@ -1,5 +1,5 @@
 // refused: cost: the loops at lines 4 and 5 run n times each, one inside the other, and `xs.includes` at line 6 costs linear(xs.length) each time, so the loops can be cubic, not the declared quadratic(xs.length): no class past quadratic is enforced, so take `xs.includes` out of the loop (line 6, column 14)
-function triples(xs) cost quadratic(xs.length) {
+function triples(xs: i64[]): i64 cost quadratic(xs.length) {
   let count = 0;
   for (const x of xs) {
     for (const y of xs) {

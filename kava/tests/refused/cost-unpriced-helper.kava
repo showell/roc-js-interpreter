@@ -3,6 +3,6 @@ function label(x) {
   return String(x);
 }
 
-function labels(xs) cost linear(xs.length) {
+function labels(xs: i64[]): i64 cost linear(xs.length) {
   return xs.map((x) => label(x));
 }

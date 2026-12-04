@@ -1,5 +1,5 @@
 // refused: cost: the loop at line 14 walks `xs.length`, and `xs` is destructured at line 13, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 14, column 5)
-function total(vs) cost linear(vs.length) {
+function total(vs: i64[]): i64 cost linear(vs.length) {
   let s = 0;
   for (const v of vs) s += v;
   return s;
@@ -7,7 +7,7 @@ function total(vs) cost linear(vs.length) {
 size total(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
-function work(xs, ys) cost linear(xs.length) {
+function work(xs: i64[], ys): i64 cost linear(xs.length) {
   let s = 0;
   if (s === 0) {
     const [xs] = [ys];

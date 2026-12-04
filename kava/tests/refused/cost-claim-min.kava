@@ -1,5 +1,5 @@
-// refused: cost: the claim's size `Math.min(xs.length, ys.length)` isn't a sum of names and `.length`s, `xs.length + k`, or a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`: write the size as one (line 2, column 20)
-function f(xs, ys) cost linear(Math.min(xs.length, ys.length)) {
+// refused: cost: the claim's size `Math.min(xs.length, ys.length)` isn't a sum of names and `.length`s, `xs.length + k`, or a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`: write the size as one (line 2, column 39)
+function f(xs: i64[], ys: i64[]): i64 cost linear(Math.min(xs.length, ys.length)) {
   let s = 0;
   for (const x of xs) s += x;
   for (const y of ys) s += y;

@@ -1,5 +1,5 @@
 // refused: cost: an array's `length` is written at line 7, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 7, column 33)
-function f(xs) cost linear(xs.length) {
+function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
   let s = 0;
   for (let i = 0; i < xs.length; i++) {

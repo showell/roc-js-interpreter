@@ -14,7 +14,7 @@ function g(n) {
   return t;
 }
 
-function main(xs) cost linear(xs.length) {
+function main(xs: i64[]): i64 cost linear(xs.length) {
   let s = 0;
   for (let i = 0; i < xs.length; i++) {
     s += g(xs.length) + helper(1);

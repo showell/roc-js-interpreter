@@ -4,7 +4,7 @@ function fill(b, xs) {
     for (const y of xs) b.push(y);
   }
 }
-function f(xs) cost quadratic(xs.length) {
+function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // A helper may grow what it is given unseen.
   const b = [];
   fill(b, xs);

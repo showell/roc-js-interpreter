@@ -4,7 +4,7 @@ function h(g) {
   for (const x of g) t++;
   return t;
 }
-function main(xs, ys) cost linear(xs.length) {
+function main(xs: i64[], ys): i64 cost linear(xs.length) {
   return h(ys);
 }
 size main(n) {

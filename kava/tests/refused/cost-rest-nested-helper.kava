@@ -6,7 +6,7 @@ function h(g) {
   return r.length;
 }
 
-function main(grid) cost linear(grid.length) {
+function main(grid: i64[]): i64 cost linear(grid.length) {
   return h(grid) + grid.length;
 }
 

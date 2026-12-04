@@ -1,5 +1,5 @@
 // refused: cost: the loop at line 4 walks `ys`, which reads the array `ys` as a number: a bound or a sum reads an array as a number made from its items, which the claim `ys.length` doesn't bound: walk `ys.length` by name (line 4, column 3)
-function spin(ys) cost linear(ys.length) {
+function spin(ys: i64[]): i64 cost linear(ys.length) {
   let count = 0;
   for (let j = 0; j < ys; j++) count++;
   return count;

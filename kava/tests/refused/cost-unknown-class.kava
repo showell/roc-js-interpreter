@@ -1,5 +1,5 @@
-// refused: `lineer` is no claim's class: write `cost constant`, `cost logarithmic(size)`, `cost linear(size)`, `cost linearithmic(size)` or `cost quadratic(size)` (line 2, column 23)
-function sum(xs) cost lineer(xs.length) {
+// refused: `lineer` is no claim's class: write `cost constant`, `cost logarithmic(size)`, `cost linear(size)`, `cost linearithmic(size)` or `cost quadratic(size)` (line 2, column 35)
+function sum(xs: i64[]): i64 cost lineer(xs.length) {
   let s = 0;
   for (const x of xs) s += x;
   return s;

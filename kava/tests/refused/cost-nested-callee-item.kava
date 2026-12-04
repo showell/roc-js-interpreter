@@ -6,7 +6,7 @@ function walk(g) {
   }
   return t;
 }
-function main(grid) cost quadratic(grid.length) {
+function main(grid: i64[]): i64 cost quadratic(grid.length) {
   return walk(grid);
 }
 size main(n) {

@@ -1,5 +1,5 @@
 // refused: cost: the loop at line 5 walks `a`, and `a` is an item of the array its loop at line 4 walks, and no claim names an item's size, so kava can't trace it to a size the claim `ps.length` names: walk a parameter or a local by name (line 5, column 5)
-function spans(ps) cost quadratic(ps.length) {
+function spans(ps: i64[]): i64 cost quadratic(ps.length) {
   let t = 0;
   for (const [a, b] of ps) {
     for (let i = 0; i < a; i++) t += b;

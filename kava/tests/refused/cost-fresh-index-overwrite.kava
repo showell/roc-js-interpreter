@@ -1,5 +1,5 @@
 // refused: cost: the loop at line 11 walks `out.length`, and `out` is written by index at line 8 at an index kava can't prove below its length, so its size may pass n, past what the claim `xs.length` bounds: to overwrite `out`, index it by the counter of `for (let i = 0; i < out.length; i++)`; else grow `out` only by `out.push(e)` with one argument, `out[out.length] = e`, an index write proved below `out.length`, or a reset to `[]` (line 11, column 3)
-function f(xs) cost linear(xs.length) {
+function f(xs: i64[]): i64 cost linear(xs.length) {
   // An honest overwrite kava can't prove below the length: fresh.kava's
   // `overwritten` loops over `out.length` instead.
   const out = [];

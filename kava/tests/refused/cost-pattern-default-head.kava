@@ -1,7 +1,7 @@
 // refused: cost: the default value at line 6 is no literal, and it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a pattern's default is a literal or nothing: read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a` (line 6, column 15)
 // Adversarial pass 14: a default in a loop's head pattern runs on every
 // trip, so `grid.indexOf(null)` there walks grid once an empty row.
-function heads(grid) cost linear(grid.length) {
+function heads(grid: i64[]): i64 cost linear(grid.length) {
   let t = 0;
   for (const [a = grid.indexOf(null)] of grid) t += a;
   return t;

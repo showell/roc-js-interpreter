@@ -1,5 +1,5 @@
 // refused: cost: the spread `...` at line 3 walks `ys.length`, which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 3, column 14)
-function main(xs, ys) cost linear(xs.length) {
+function main(xs: i64[], ys): i64 cost linear(xs.length) {
   const c = [...ys];
   return c.length + xs.length;
 }
