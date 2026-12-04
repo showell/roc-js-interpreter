@@ -207,30 +207,37 @@ KavaBindings :: [].{
 		looped : U64,
 		# The places of the names a loop body's first statement writes
 		# (KavaBindings.loop_numbered).
-		openings : List(Ast.Where),
+		openings : Set(Ast.Where),
+		# Each scope's depth, by its number: how many scopes it sits in. Every
+		# scope the walk asks about (a variable's, a loop's, a function's) is
+		# one of `scopes`, the walk's own chain, where one is inside another
+		# exactly when it is as deep or deeper (KavaBindings.is_within).
+		depths : List(U64),
+	}
+
+	## The walk before it meets a program's first statement.
+	fresh_walk : KavaBindings.Gather
+	fresh_walk = {
+		bindings: {
+			at: Dict.empty(),
+			facts: Dict.empty(),
+			functions: [],
+			declarations: Dict.empty(),
+			parents: Dict.empty(),
+			shapes: [],
+			strict_bounds: [],
+		},
+		scopes: [0],
+		serial: 0,
+		surroundings: [],
+		looped: 0,
+		openings: Set.empty(),
+		depths: [0],
 	}
 
 	## The bindings of a program's tree, Resolve's slots read once.
 	of : Ast.Program -> KavaBindings.Bindings
-	of = |tree| {
-		start = {
-			bindings: {
-				at: Dict.empty(),
-				facts: Dict.empty(),
-				functions: [],
-				declarations: Dict.empty(),
-				parents: Dict.empty(),
-				shapes: [],
-				strict_bounds: [],
-			},
-			scopes: [0],
-			serial: 0,
-			surroundings: [],
-			looped: 0,
-			openings: [],
-		}
-		KavaBindings.block(start, tree).bindings
-	}
+	of = |tree| KavaBindings.block(KavaBindings.fresh_walk, tree).bindings
 
 	## Whether a variable is a declared function's own: the binding a
 	## `function name(...)` declaration makes, never written again. A
@@ -281,13 +288,20 @@ KavaBindings :: [].{
 		# grow, so each has one owner and grows in place.
 		parents = walk.bindings.parents
 		scopes = walk.scopes
-		emptied = { ..walk, bindings: { ..walk.bindings, parents: Dict.empty() }, scopes: [] }
+		depths = walk.depths
+		emptied = {
+			..walk,
+			bindings: { ..walk.bindings, parents: Dict.empty() },
+			scopes: [],
+			depths: [],
+		}
 		(
 			{
 				..emptied,
 				bindings: { ..emptied.bindings, parents: parents.insert(serial, outer) },
 				scopes: scopes.append(serial),
 				serial,
+				depths: depths.append(scopes.len()),
 			},
 			serial,
 		)
@@ -500,20 +514,14 @@ KavaBindings :: [].{
 			around = walk.surroundings.get($at) ?? crash why
 			match around {
 				Loop({ scope, .. }) => {
-					if KavaBindings.is_inside(
-						walk.bindings,
-						{ inner: scope, outer: variable.scope },
-					) {
+					if KavaBindings.is_within(walk, { inner: scope, outer: variable.scope }) {
 						$loops = $loops + 1
 					} else {
 						$done = True
 					}
 				}
 				Body(serial) => {
-					$crossed = !KavaBindings.is_inside(
-						walk.bindings,
-						{ inner: variable.scope, outer: serial },
-					)
+					$crossed = !KavaBindings.is_within(walk, { inner: variable.scope, outer: serial })
 					$done = True
 				}
 			}
@@ -533,19 +541,16 @@ KavaBindings :: [].{
 	## (as KavaBindings.repeated_for counts them), outermost first.
 	loops_for : KavaBindings.Gather, KavaBindings.Variable -> List(U64)
 	loops_for = |walk, variable| {
-		var $ids = []
+		# The first of them is found from the innermost out; then each is read
+		# from there in.
+		var $first = walk.surroundings.len()
 		var $done = False
-		var $at = walk.surroundings.len()
-		while $at > 0 and !$done {
-			$at = $at - 1
+		while $first > 0 and !$done {
 			why = "KavaBindings.loops_for: an index below the length"
-			match walk.surroundings.get($at) ?? crash why {
-				Loop({ scope, id, .. }) => {
-					if KavaBindings.is_inside(
-						walk.bindings,
-						{ inner: scope, outer: variable.scope },
-					) {
-						$ids = $ids.prepend(id)
+			match walk.surroundings.get($first - 1) ?? crash why {
+				Loop({ scope, .. }) => {
+					if KavaBindings.is_within(walk, { inner: scope, outer: variable.scope }) {
+						$first = $first - 1
 					} else {
 						$done = True
 					}
@@ -555,7 +560,23 @@ KavaBindings :: [].{
 				}
 			}
 		}
-		$ids
+		walk.surroundings.drop_first($first).map(
+			|around| match around {
+				Loop({ id, .. }) => id
+				Body(_) => crash "KavaBindings.loops_for: no function starts inside the loops it found"
+			},
+		)
+	}
+
+	## Whether scope `inner` is `outer` or inside it, both on the walk's
+	## chain of scopes (KavaBindings.Gather's `depths`): asked of a depth
+	## each, never by climbing the parents.
+	is_within : KavaBindings.Gather, { inner : U64, outer : U64 } -> Bool
+	is_within = |walk, { inner, outer }| {
+		why = "KavaBindings.is_within: every scope the walk met has a depth"
+		inner_depth = walk.depths.get(inner) ?? crash why
+		outer_depth = walk.depths.get(outer) ?? crash why
+		inner_depth >= outer_depth
 	}
 
 	## Whether a value is an array or an object written out: a fresh value
@@ -585,7 +606,7 @@ KavaBindings :: [].{
 					_,
 					_,
 				),
-			) => walk.openings.append(at)
+			) => walk.openings.insert(at)
 			_ => walk.openings
 		}
 		({ ..walk, looped: id, openings }, id)
@@ -752,11 +773,8 @@ KavaBindings :: [].{
 				}
 			}
 		}
-		is_within = $body == 0 or KavaBindings.is_inside(
-			walk.bindings,
-			{ inner: variable.scope, outer: $body },
-		)
-		if !is_within {
+		is_inner = $body == 0 or KavaBindings.is_within(walk, { inner: variable.scope, outer: $body })
+		if !is_inner {
 			return Ok(Unsized("is stepped inside a function, as often as it is called"))
 		}
 		match $loops {
@@ -2107,25 +2125,7 @@ KavaBindings :: [].{
 	## The places of every name an expression reads, at any depth, the
 	## bodies of the functions written in it included.
 	places_in : Ast.Expression -> List(Ast.Where)
-	places_in = |tree| {
-		start = {
-			bindings: {
-				at: Dict.empty(),
-				facts: Dict.empty(),
-				functions: [],
-				declarations: Dict.empty(),
-				parents: Dict.empty(),
-				shapes: [],
-				strict_bounds: [],
-			},
-			scopes: [0],
-			serial: 0,
-			surroundings: [],
-			looped: 0,
-			openings: [],
-		}
-		KavaBindings.expression(start, tree).bindings.at.keys()
-	}
+	places_in = |tree| KavaBindings.expression(KavaBindings.fresh_walk, tree).bindings.at.keys()
 
 	## The places of the names a write reads.
 	reads_of : KavaBindings.VariableWrite -> List(Ast.Where)
