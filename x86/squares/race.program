@@ -1,0 +1,6 @@
+# x86/squares/race.program: the squares race, the solution then the program
+# that counts the squares in RACE_MAPS seeded maps.
+# One repository path a line, in the order the program is put together
+# (.shale/prelude.shale's program_pieces reads it).
+x86/squares/squares.kava
+x86/squares/race.kava
