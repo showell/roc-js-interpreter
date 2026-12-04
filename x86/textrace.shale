@@ -19,7 +19,7 @@
 -- ROUNDS` line changed, under the build mount, and the two JS contestants
 -- run the copy. Roc's sizes are its arguments (`textrace-roc ROUNDS
 -- WIDTHS`, WIDTHS read from textrace.js's own line), so nothing of the race
--- is known when Roc compiles it. The three run niced, one after the other,
+-- is known when Roc compiles it. The three run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). The three outputs must be the
 -- same four lines, the sizes and the three checksums, and the first line

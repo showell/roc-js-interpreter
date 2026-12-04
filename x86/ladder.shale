@@ -34,7 +34,7 @@
 -- race over it fails the rung once every race's line is out.
 --
 -- **Rung 2** compiles the race at its rung-2 size (RUNG2, or `size=`) with
--- both drivers and runs master's executable, this tree's and node, niced,
+-- both drivers and runs master's executable, this tree's and node, at nice 0,
 -- one at a time, in turn, a warm-up round first (one run each, discarded),
 -- then five times (`runs=`), each pinned to core 1 as
 -- rung 3's are and timed from outside, start to exit, with its CPU time,
@@ -420,7 +420,7 @@ function rung2(name, plan)
   if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
   if plan then
     manifests_checked({name})
-    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then " .. join(RUNG2_ORDER, ", ") .. " in turn, " .. runs .. " rounds, niced, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
+    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then " .. join(RUNG2_ORDER, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
     return nil
   end
   manifests_checked({name})

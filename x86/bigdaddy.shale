@@ -17,7 +17,7 @@
 -- line `compiled: not compiled yet: <js-x86's refusal>`, and node runs alone.
 -- node's last two lines (the ledgers and midnight's report) are held to
 -- LEDGERS for a count it holds; the compiled program's whole output is held
--- to node's. The contestants run niced, one after the other, each pinned to
+-- to node's. The contestants run at nice 0, one after the other, each pinned to
 -- core 1, with its CPU time and peak memory beside its wall time
 -- (x86/executables.shale's `pinned_run`).
 
