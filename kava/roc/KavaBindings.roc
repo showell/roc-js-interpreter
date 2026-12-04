@@ -277,12 +277,16 @@ KavaBindings :: [].{
 		serial = walk.serial + 1
 		why = "KavaBindings.enter_scope: the walk starts in the program's scope"
 		outer = walk.scopes.last() ?? crash why
-		bindings = { ..walk.bindings, parents: walk.bindings.parents.insert(serial, outer) }
+		# The parents and the scopes are taken out of the walk before they
+		# grow, so each has one owner and grows in place.
+		parents = walk.bindings.parents
+		scopes = walk.scopes
+		emptied = { ..walk, bindings: { ..walk.bindings, parents: Dict.empty() }, scopes: [] }
 		(
 			{
-				..walk,
-				bindings,
-				scopes: walk.scopes.append(serial),
+				..emptied,
+				bindings: { ..emptied.bindings, parents: parents.insert(serial, outer) },
+				scopes: scopes.append(serial),
 				serial,
 			},
 			serial,
@@ -319,7 +323,11 @@ KavaBindings :: [].{
 			Ok(variable) => Bound(variable)
 			Err(Unplaced) => Free(name)
 		}
-		{ ..walk, bindings: { ..walk.bindings, at: walk.bindings.at.insert(at, place) } }
+		# The places are taken out of the walk before they grow, so the Dict
+		# has one owner and grows in place.
+		places = walk.bindings.at
+		emptied = { ..walk, bindings: { ..walk.bindings, at: Dict.empty() } }
+		{ ..emptied, bindings: { ..emptied.bindings, at: places.insert(at, place) } }
 	}
 
 	## The walk with a write of the variable a name at `where` stands for.
@@ -358,23 +366,18 @@ KavaBindings :: [].{
 			ItemOf(places) => ItemOf(places)
 			Bare => Bare
 		}
-		placed = KavaBindings.place_name(walk, { name, slot, at })
 		match KavaBindings.variable_of(walk, slot) {
 			Ok(variable) => {
-				before = placed.bindings.facts.get(variable) ?? {
-					name,
-					origin: Local,
-					writes: [],
-					stores: [],
-					holds: [],
-				}
+				# What the write needs of the walk is read before the walk is
+				# handed on, so the walk's tables have one owner and grow in place.
+				line = at.line
 				repeated = KavaBindings.repeated_for(walk, variable)
 				loops = KavaBindings.loops_for(walk, variable)
-				line = at.line
-				writes = match write {
+				is_opening = walk.openings.contains(at)
+				written = |writes| match write {
 					Given(value) => {
-						reset = walk.openings.contains(at) and KavaBindings.is_fresh_literal(value)
-						before.writes.append({
+						reset = is_opening and KavaBindings.is_fresh_literal(value)
+						writes.append({
 							assigned: Given(value),
 							line,
 							repeated,
@@ -382,33 +385,40 @@ KavaBindings :: [].{
 							reset,
 						})
 					}
-					Mixed(places, why) => before.writes.append({
+					Mixed(places, why) => writes.append({
 						assigned: Mixed(places, why),
 						line,
 						repeated,
 						loops,
 						reset: False,
 					})
-					Counted(places, why, count) => before.writes.append({
+					Counted(places, why, count) => writes.append({
 						assigned: Counted(places, why, count),
 						line,
 						repeated,
 						loops,
 						reset: False,
 					})
-					ItemOf(places) => before.writes.append({
+					ItemOf(places) => writes.append({
 						assigned: ItemOf(places),
 						line,
 						repeated,
 						loops,
 						reset: False,
 					})
-					Bare => before.writes
+					Bare => writes
 				}
-				facts = placed.bindings.facts.insert(variable, { ..before, writes })
-				{ ..placed, bindings: { ..placed.bindings, facts } }
+				changed = KavaBindings.fact_changed(
+					walk,
+					{
+						variable,
+						name,
+						change: |before| { ..before, writes: written(before.writes) },
+					},
+				)
+				KavaBindings.place_name(changed, { name, slot, at })
 			}
-			Err(Unplaced) => placed
+			Err(Unplaced) => KavaBindings.place_name(walk, { name, slot, at })
 		}
 	}
 
@@ -426,21 +436,51 @@ KavaBindings :: [].{
 	} -> KavaBindings.Gather
 	record_store = |walk, { slot, store }| match KavaBindings.variable_of(walk, slot) {
 		Ok(variable) => {
-			before = KavaBindings.facts_of(walk.bindings, variable)
-			repeated = KavaBindings.repeated_for(walk, variable)
 			placed = {
 				places: store.places,
 				method: store.method,
 				line: store.line,
-				repeated,
+				repeated: KavaBindings.repeated_for(walk, variable),
 				form: store.form,
 				loops: KavaBindings.loops_for(walk, variable),
 			}
-			stored = { ..before, stores: before.stores.append(placed) }
-			facts = walk.bindings.facts.insert(variable, stored)
-			{ ..walk, bindings: { ..walk.bindings, facts } }
+			KavaBindings.fact_changed(
+				walk,
+				{
+					variable,
+					name: "",
+					change: |before| { ..before, stores: before.stores.append(placed) },
+				},
+			)
 		}
 		Err(Unplaced) => walk
+	}
+
+	## The walk with one variable's facts changed, a variable never met
+	## before starting as a local of `name` with none. The facts are taken
+	## out of the walk, and the variable's out of the facts, before they
+	## change, so each has one owner and grows in place: changed while the
+	## walk or the Dict still held them, the Dict was copied at every write,
+	## store and hold, and a variable's list at every one of its own.
+	fact_changed : KavaBindings.Gather,
+	{
+		variable : KavaBindings.Variable,
+		name : Str,
+		change : KavaBindings.VariableFacts -> KavaBindings.VariableFacts,
+	} -> KavaBindings.Gather
+	fact_changed = |walk, { variable, name, change }| {
+		facts = walk.bindings.facts
+		emptied = { ..walk, bindings: { ..walk.bindings, facts: Dict.empty() } }
+		none = {
+			name,
+			origin: Local,
+			writes: [],
+			stores: [],
+			holds: [],
+		}
+		before = facts.get(variable) ?? none
+		let_go = facts.insert(variable, none)
+		{ ..emptied, bindings: { ..emptied.bindings, facts: let_go.insert(variable, change(before)) } }
 	}
 
 	## How often a store here runs for each value of `variable`: the loops
@@ -564,12 +604,14 @@ KavaBindings :: [].{
 		var $walk = walk
 		for slot in KavaBindings.alias_slots(value) {
 			$walk = match KavaBindings.variable_of($walk, slot) {
-				Ok(variable) => {
-					before = KavaBindings.facts_of($walk.bindings, variable)
-					held = { ..before, holds: before.holds.append({ line, how }) }
-					facts = $walk.bindings.facts.insert(variable, held)
-					{ ..$walk, bindings: { ..$walk.bindings, facts } }
-				}
+				Ok(variable) => KavaBindings.fact_changed(
+					$walk,
+					{
+						variable,
+						name: "",
+						change: |before| { ..before, holds: before.holds.append({ line, how }) },
+					},
+				)
 				Err(Unplaced) => $walk
 			}
 		}
@@ -778,11 +820,13 @@ KavaBindings :: [].{
 	## The walk over an expression, and the places of the names it reads.
 	read_places : KavaBindings.Gather, Ast.Expression -> (KavaBindings.Gather, List(Ast.Where))
 	read_places = |walk, tree| {
+		# The places are taken out of the walk before the walk is handed on,
+		# so its tables have one owner and grow in place.
+		var $at = walk.bindings.at
 		inner = KavaBindings.expression(
 			{ ..walk, bindings: { ..walk.bindings, at: Dict.empty() } },
 			tree,
 		)
-		var $at = walk.bindings.at
 		for entry in inner.bindings.at.to_list() {
 			$at = $at.insert(entry.0, entry.1)
 		}
@@ -811,10 +855,23 @@ KavaBindings :: [].{
 
 	function : KavaBindings.Gather, Ast.FunctionDefinition -> KavaBindings.Gather
 	function = |walk, definition| {
+		# What is restored after the body is read before the walk is handed
+		# on, so its tables have one owner and grow in place.
 		outer = walk.scopes
+		surroundings = walk.surroundings
 		(entered, serial) = KavaBindings.enter_scope(walk)
 		inside = KavaBindings.surround(entered, Body(serial))
-		var $facts = inside.bindings.facts
+		# The facts and the functions are taken out of the walk before they
+		# grow, so each has one owner and grows in place: read while the walk
+		# still held them, they were copied at every function, quadratic in
+		# a program's functions.
+		facts_before = inside.bindings.facts
+		functions_before = inside.bindings.functions
+		emptied = {
+			..inside,
+			bindings: { ..inside.bindings, facts: Dict.empty(), functions: [] },
+		}
+		var $facts = facts_before
 		var $index = 0
 		for parameter in definition.parameters {
 			$facts = $facts.insert(
@@ -836,11 +893,11 @@ KavaBindings :: [].{
 			parameters: definition.parameters,
 		}
 		started = {
-			..inside,
+			..emptied,
 			bindings: {
-				..inside.bindings,
+				..emptied.bindings,
 				facts: $facts,
-				functions: inside.bindings.functions.append(scope),
+				functions: functions_before.append(scope),
 			},
 		}
 		bound = match definition.binding {
@@ -863,7 +920,7 @@ KavaBindings :: [].{
 			}
 		}
 		body = KavaBindings.statements(bound, definition.statements)
-		KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
+		KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
 	}
 
 	## The walk with each parameter that is no plain name recorded: a
@@ -889,7 +946,9 @@ KavaBindings :: [].{
 				kind,
 			}
 		}
-		var $shapes = walk.bindings.shapes
+		# The new shapes are gathered apart and joined to the walk's at the
+		# end, so the walk's list, still held by the walk, is never copied.
+		var $shapes = []
 		for item in parameters {
 			match item.pattern {
 				Leaf(ToName(_, _, _)) => {}
@@ -910,7 +969,7 @@ KavaBindings :: [].{
 			}
 			NoRest => {}
 		}
-		{ ..walk, bindings: { ..walk.bindings, shapes: $shapes } }
+		{ ..walk, bindings: { ..walk.bindings, shapes: walk.bindings.shapes.concat($shapes) } }
 	}
 
 	## The place of the first name a pattern binds or writes, if any.
@@ -959,7 +1018,9 @@ KavaBindings :: [].{
 	rest_shapes = |walk, { pattern: given, site }| {
 		why = "KavaBindings.rest_shapes: the walk is in a scope"
 		scope = walk.scopes.last() ?? crash why
-		var $shapes = walk.bindings.shapes
+		# The new shapes are gathered apart and joined to the walk's at the
+		# end, so the walk's list, still held by the walk, is never copied.
+		var $shapes = []
 		for found in KavaBindings.rests_in(given, Top) {
 			match KavaBindings.shape_place(walk, found.at) {
 				Ok((at, placed)) => {
@@ -975,7 +1036,7 @@ KavaBindings :: [].{
 				Err(AtTop) => {}
 			}
 		}
-		{ ..walk, bindings: { ..walk.bindings, shapes: $shapes } }
+		{ ..walk, bindings: { ..walk.bindings, shapes: walk.bindings.shapes.concat($shapes) } }
 	}
 
 	## Each rest a pattern holds, at any depth: the place of the first name
@@ -1203,11 +1264,16 @@ KavaBindings :: [].{
 			$walk
 		}
 		FunctionDeclaration(definition, slot) => {
-			declared = match KavaBindings.variable_of(walk, slot) {
-				Ok(variable) => walk.bindings.declarations.insert(variable, definition.unbox().name)
-				Err(Unplaced) => walk.bindings.declarations
+			# The declarations are taken out of the walk before they grow, so
+			# the Dict has one owner and grows in place.
+			found = KavaBindings.variable_of(walk, slot)
+			declarations = walk.bindings.declarations
+			emptied = { ..walk, bindings: { ..walk.bindings, declarations: Dict.empty() } }
+			declared = match found {
+				Ok(variable) => declarations.insert(variable, definition.unbox().name)
+				Err(Unplaced) => declarations
 			}
-			named = { ..walk, bindings: { ..walk.bindings, declarations: declared } }
+			named = { ..emptied, bindings: { ..emptied.bindings, declarations: declared } }
 			KavaBindings.function(named, definition.unbox())
 		}
 		If(test, yes, no) => KavaBindings.statement(
@@ -1215,18 +1281,23 @@ KavaBindings :: [].{
 			no,
 		)
 		While(loop) => {
+			# What the loop needs of the walk is read before the walk is handed
+			# on, so its tables have one owner and grow in place.
+			scope = KavaBindings.current_scope(walk)
+			surroundings = walk.surroundings
 			(entered, id) = KavaBindings.loop_numbered(walk, loop.body)
 			tested = KavaBindings.expression(entered, loop.test)
 			unread = Loop({
 				count: Unsized("is stepped in a `while`, whose trips kava can't read"),
-				scope: KavaBindings.current_scope(walk),
+				scope,
 				id,
 			})
 			body = KavaBindings.statement(KavaBindings.surround(tested, unread), loop.body)
-			KavaBindings.restore_surroundings(body, walk.surroundings)
+			KavaBindings.restore_surroundings(body, surroundings)
 		}
 		For(loop) => {
 			outer = walk.scopes
+			surroundings = walk.surroundings
 			(looping, id) = KavaBindings.loop_numbered(walk, loop.body)
 			(inside, serial) = KavaBindings.enter_scope(looping)
 			started = KavaBindings.statement(inside, loop.init)
@@ -1289,14 +1360,16 @@ KavaBindings :: [].{
 				NoUpdate => own
 			}
 			counting = KavaBindings.surround(
-				KavaBindings.restore_surroundings(updated, walk.surroundings),
+				KavaBindings.restore_surroundings(updated, surroundings),
 				Loop({ count, scope: serial, id }),
 			)
 			body = KavaBindings.statement(counting, loop.body)
-			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
+			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
 		}
 		ForOf(loop) => {
 			outer = walk.scopes
+			scope = KavaBindings.current_scope(walk)
+			surroundings = walk.surroundings
 			(looping, id) = KavaBindings.loop_numbered(walk, loop.body)
 			iterated = KavaBindings.expression(looping, loop.iterable)
 			(inside, _) = KavaBindings.enter_scope(iterated)
@@ -1319,11 +1392,11 @@ KavaBindings :: [].{
 			# passes only from the scope the loop is written in.
 			walked = Loop({
 				count: LengthOf(loop.iterable),
-				scope: KavaBindings.current_scope(walk),
+				scope,
 				id,
 			})
 			body = KavaBindings.statement(KavaBindings.surround(bound, walked), loop.body)
-			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), walk.surroundings)
+			KavaBindings.restore_surroundings(KavaBindings.left(body, outer), surroundings)
 		}
 		BlockStatement(tree_block) => KavaBindings.block(walk, tree_block)
 		Return(tree) => KavaBindings.expression(walk, tree)
@@ -1425,19 +1498,23 @@ KavaBindings :: [].{
 		Undefined => walk
 		Template(_, parts) => KavaBindings.expressions(walk, parts)
 		Name(name, slot, at) => {
+			# Read before the walk is handed on, so its tables have one owner.
+			is_captured = match KavaBindings.variable_of(walk, slot) {
+				Ok(variable) => KavaBindings.repeated_for(walk, variable) == InFunction
+				Err(Unplaced) => False
+			}
 			placed = KavaBindings.place_name(walk, { name, slot, at })
-			match KavaBindings.variable_of(walk, slot) {
-				Ok(variable) if KavaBindings.repeated_for(walk, variable) == InFunction => {
-					KavaBindings.record_holds(
-						placed,
-						{
-							value: tree,
-							line: at.line,
-							how: Captured,
-						},
-					)
-				}
-				_ => placed
+			if is_captured {
+				KavaBindings.record_holds(
+					placed,
+					{
+						value: tree,
+						line: at.line,
+						how: Captured,
+					},
+				)
+			} else {
+				placed
 			}
 		}
 		ArrayLit(items) => {
@@ -1533,6 +1610,7 @@ KavaBindings :: [].{
 			key,
 		)
 		Call(callee, arguments, _) => {
+			is_bound = KavaBindings.is_callee_bound(walk, callee)
 			called = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
 			match callee {
 				Member(
@@ -1558,8 +1636,8 @@ KavaBindings :: [].{
 					)
 					# A method of a builtin (`console.log(b)`, `Math.max(...)`)
 					# holds nothing; one of a variable's value may.
-					match KavaBindings.variable_of(walk, slot) {
-						Ok(_) => KavaBindings.hold_arguments(
+					if is_bound {
+						KavaBindings.hold_arguments(
 							stored,
 							{
 								arguments,
@@ -1567,7 +1645,8 @@ KavaBindings :: [].{
 								how: StoredBy(method),
 							},
 						)
-						Err(Unplaced) => stored
+					} else {
+						stored
 					}
 				}
 				Member(object, method, at) => KavaBindings.hold_arguments(
@@ -1578,17 +1657,14 @@ KavaBindings :: [].{
 						how: StoredBy(method),
 					},
 				)
-				Name(name, slot, at) => match KavaBindings.variable_of(walk, slot) {
-					Ok(_) => KavaBindings.hold_arguments(
-						called,
-						{
-							arguments,
-							line: at.line,
-							how: Passed(name),
-						},
-					)
-					Err(Unplaced) => called
-				}
+				Name(name, _, at) if is_bound => KavaBindings.hold_arguments(
+					called,
+					{
+						arguments,
+						line: at.line,
+						how: Passed(name),
+					},
+				)
 				_ => called
 			}
 		}
@@ -1612,24 +1688,38 @@ KavaBindings :: [].{
 			},
 		)
 		New(callee, arguments, _) => {
+			is_bound = KavaBindings.is_callee_bound(walk, callee)
 			made = KavaBindings.elements(KavaBindings.expression(walk, callee), arguments)
 			match callee {
-				Name(name, slot, at) => match KavaBindings.variable_of(walk, slot) {
-					Ok(_) => KavaBindings.hold_arguments(
-						made,
-						{
-							arguments,
-							line: at.line,
-							how: Passed(name),
-						},
-					)
-					Err(Unplaced) => made
-				}
+				Name(name, _, at) if is_bound => KavaBindings.hold_arguments(
+					made,
+					{
+						arguments,
+						line: at.line,
+						how: Passed(name),
+					},
+				)
 				_ => made
 			}
 		}
 		Instance(_, methods) => KavaBindings.expression(walk, methods)
 		InstanceOf(value, class, _, _) => KavaBindings.expressions(walk, [value, class])
+	}
+
+	## Whether a callee is a variable the program declares (`f(...)`), or a
+	## method of one (`h.push(...)`). The walk is read for it before it is
+	## handed on, so its tables have one owner and grow in place.
+	is_callee_bound : KavaBindings.Gather, Ast.Expression -> Bool
+	is_callee_bound = |walk, callee| {
+		named = match callee {
+			Name(_, slot, _) => Ok(slot)
+			Member(Name(_, slot, _), _, _) => Ok(slot)
+			_ => Err(Unnamed)
+		}
+		match named {
+			Ok(slot) => KavaBindings.variable_of(walk, slot).is_ok()
+			Err(Unnamed) => False
+		}
 	}
 
 	## The walk over a method's receiver, a member's object or an index's

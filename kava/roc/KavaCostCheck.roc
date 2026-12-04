@@ -177,15 +177,14 @@ KavaCostCheck :: [].{
 
 	## Nothing, or a fault at the first point of a claimed function that
 	## breaks a rule.
-	claims_held : KavaState.State, Ast.Program -> Try({}, Lexer.Fault)
-	claims_held = |reader, tree| {
+	claims_held : KavaState.State, KavaBindings.Bindings -> Try({}, Lexer.Fault)
+	claims_held = |reader, bindings| {
 		# A program with no claim has nothing to judge, and its summaries,
 		# over every function it declares, aren't made.
 		if reader.cost_claims.is_empty() {
 			return Ok({})
 		}
 		index = KavaCostCheck.index_of(reader)
-		bindings = KavaBindings.of(tree)
 		flow = KavaCostCheck.flow_of(reader, bindings)
 		calls = KavaCostCheck.calls_of(reader, { index, bindings, flow })
 		reaches = KavaCostCheck.function_reaches(reader, calls)
