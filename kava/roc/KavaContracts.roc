@@ -201,6 +201,7 @@ KavaContracts :: [].{
 		var $pending = top.functions
 		var $declared_at = Dict.empty()
 		var $volatile = Set.empty()
+		var $shadowing = Dict.empty()
 		# A worklist read by its index, so no item is moved as it is taken.
 		var $at = 0
 		while $at < $pending.len() {
@@ -217,6 +218,10 @@ KavaContracts :: [].{
 			)
 			own_names = Set.from_list(definition.names).union(Set.from_list(definition.parameters))
 			own = inner.declared.union(own_names)
+			# The names its body declares, its nested functions' among them.
+			nested = Set.from_list(inner.functions.map(|function| function.definition.name))
+			site = KavaContracts.site_key(definition.at)
+			$shadowing = $shadowing.insert(site, inner.declared.union(nested))
 			for (name, _) in inner.writes.to_list() {
 				# A length's fact is about its array: `b` for `b.length`.
 				root = match name.split_first(".") {
@@ -232,14 +237,21 @@ KavaContracts :: [].{
 			$pending = $pending.concat(inner.functions)
 		}
 		declared_at = $declared_at
+		shadowing = $shadowing
 		variables = KavaContracts.declared_variables(bindings, declared_at)
 		var $signatures = Dict.empty()
 		var $results = Dict.empty()
 		for signature in reader.signatures {
 			key = placed(signature.site)
 			$signatures = $signatures.insert(key, signature.parameters)
+			# A result is trusted only while the function's name is never
+			# written, so each call of the name reaches it.
+			is_kept = |variable| KavaBindings.is_declared_function(bindings, variable)
 			match (variables.get(key), signature.result) {
-				(Ok(variable), Typed(shape, _)) => match KavaContracts.range_of_shape(shape) {
+				(
+					Ok(variable),
+					Typed(shape, _),
+				) if is_kept(variable) => match KavaContracts.range_of_shape(shape) {
 					Ok(range) => {
 						$results = $results.insert(variable, range)
 					}
@@ -288,9 +300,41 @@ KavaContracts :: [].{
 					})
 				}
 			}
+			if !KavaBindings.is_declared_function(bindings, variable) {
+				written = "`${name}` is written elsewhere"
+				reach = "so a call of it may reach another function"
+				stands = "a contract stands on a function whose name is never written"
+				fix = "take the write out, or the clause off"
+				return Err({
+					why: "${written}, ${reach}: ${stands}: ${fix}",
+					line: first.line,
+					column: first.column,
+				})
+			}
+			parameters = contracted.parameters.map(|parameter| parameter.name)
+			# An `ensures` is proved at each `return`, its names read there, so
+			# a body that declares a parameter's name again would have the
+			# clause read the other variable.
+			declared_inside = match shadowing.get(key) {
+				Ok(names) => names
+				Err(KeyNotFound) => Set.empty()
+			}
+			shadowed = parameters.keep_if(|parameter| declared_inside.contains(parameter))
+			match shadowed.first() {
+				Ok(parameter) if !$ensured.is_empty() => {
+					again = "`${name}` declares its parameter `${parameter}` again in its body"
+					read = "so its `ensures` could read the other `${parameter}` at a `return`"
+					return Err({
+						why: "${again}, ${read}: rename the inner one",
+						line: first.line,
+						column: first.column,
+					})
+				}
+				_ => {}
+			}
 			contract = {
 				name,
-				parameters: contracted.parameters.map(|parameter| parameter.name),
+				parameters,
 				required: $required,
 				ensured: $ensured,
 			}
