@@ -74,13 +74,14 @@ These are the flat layout's (the two programs side by side, below), measured on 
     shale x86/squares.shale size=small     # 20 maps, for tuning
     shale x86/squares.shale runs=3         # a warm-up round, three rounds, the medians
 
-Wasm against wasm under one node, then Roc's executable. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). The contestants:
+Wasm against wasm under one node, then ELF against ELF: Roc's executable and js-x86's. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). The contestants:
 
 - **roc-wasm**: `race_wasm.roc` built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`), run as `node wasm/host.mjs squares-race-wasm 400 200 40 20261203`;
 - **kava-wasm**: `race.program`'s text, its `RACE_MAPS` set to 400, compiled by js-to-wasm, run as `node wasm/host.mjs squares-race.wasm`;
-- **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`).
+- **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`);
+- **js-x86**: `race.program`'s plain JavaScript (kava/kava.shale's strip mode, which takes out every type), its `RACE_MAPS` set to 400, compiled by js-x86 to an executable, run as `squares-race-js-x86`.
 
-The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. roc is the second line: there LLVM writes the machine code ahead of time, so it races V8 against LLVM as much as one compiler against the other.
+The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 races node, so it reads no type: its input is the JavaScript node would run.
 
 **The setup, contestant by contestant:**
 
@@ -89,6 +90,7 @@ The headline is roc-wasm against kava-wasm: the same node, the same host, the sa
 | roc-wasm | Roc 0.1.0_RC1 | LLVM IR, optimized at O3 and compiled by LLVM for wasm32, linked by wasm-ld with `wasm_platform/host.c` and Roc's wasm compiler-rt, then cleaned by Binaryen (dead code, instruction peepholes, no inlining: RC1's `wasm_speed_passes`) | V8, at run time |
 | kava-wasm | js-to-wasm (`wasm/roc/JsToWasm.roc`, its dev build) | the wasm module directly, its runtime (the allocator, printing) generated in the module | V8, at run time |
 | roc | Roc 0.1.0_RC1 | LLVM IR, optimized at O3, linked with Roc's default platform | LLVM, ahead of time |
+| js-x86 | js-x86 (`x86/roc/JsToX86.roc`, its dev build; its executables are its release build's, byte for byte), on kava's strip-mode JavaScript | a static ELF directly (one segment, no sections or symbols), its runtime (the start, a paged allocator with a mark-sweep collector, buffered output) generated in it; every value a NaN-boxed double unless proved an integer | js-x86, ahead of time |
 
 **Roc's wasm host** is `wasm_platform/host.c`, about 180 lines of C, compiled by clang (`--target=wasm32-unknown-unknown -O2 -mbulk-memory`) each run, in milliseconds, to the object the platform links (as js/build.shale compiles js/wasm's host; the object is not committed). Its key in the shared build cache (the prelude's `built_roc`) holds that object's bytes, so a change to host.c is a new build and anything else reuses the last. The module is a WASI command, as js-to-wasm's modules are: `_start` reads the four numbers from its WASI arguments, calls the Roc once and writes the line with `fd_write`. So both wasm contestants are run by wasm/host.mjs one way: node's WASI, `wasi.start`, and node's `--no-turbo-fast-api-calls`, which host.mjs sets for every module because node 22's fast `fd_write` can read memory gone stale once it has grown past about 32 MiB, and both modules' memory grows. Its allocator is a free list per power of two, a copy of js/wasm/platform/host.c's.
 
@@ -112,6 +114,10 @@ The headline is roc-wasm against kava-wasm: the same node, the same host, the sa
 | 14 | the wasm hosts: kava-wasm's runtime is js-to-wasm's own, in the module; roc-wasm's is host.c, linked in | **forced**: each compiler ships its runtime its own way. Both are WASI commands run by wasm/host.mjs, both read nothing but WASI, both free what they are done with and reuse it, and each prints its one line with one `fd_write` |
 | 15 | the allocators: js-to-wasm's size-classed free lists; host.c's free list per power of two, each block's class in a 16-byte header | **forced**: an allocator is the runtime's. Each frees a map once it is counted |
 | 16 | the sizes: roc-wasm reads its four numbers from WASI arguments at run time; kava-wasm holds them as `RACE_` consts | **forced**, as row 7: js-to-wasm's modules read no arguments, and Roc folds a call whose arguments are known when it compiles |
+| 17 | the sizes: roc reads its four numbers from its arguments; js-x86's executable holds them as the stripped program's `RACE_` consts | **forced**: js-x86's executables read no arguments. Nothing of them is folded: two executables built with `RACE_SIZE` 200 and 199 differ in 6 bytes, the immediates of the three doubles the top level hands to `race_line`, and `count_squares` and `seeded_cells` are the same bytes |
+| 18 | the input: roc and kava-wasm compile the typed program; js-x86 compiles its strip-mode JavaScript, every type taken out | **chosen**: js-x86 races node, so it proves what it uses from the JavaScript alone (x86/README.md, "An integer kind") |
+| 19 | a value: Roc's `U64` and a one-byte `Bool`; js-x86's NaN-boxed doubles, a `boolean[]` item 8 bytes (`true` is 0xFFF9000000000003), the array's header kind `Values` | **forced** by js-x86's representation today; a number is an integer in a register only where js-x86 proves it |
+| 20 | memory: Roc frees each map once it is counted; js-x86's collector reclaims the maps once the heap has grown past twice what was live, and at least 8 MiB | **forced**: js-x86's runtime |
 
 The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 
