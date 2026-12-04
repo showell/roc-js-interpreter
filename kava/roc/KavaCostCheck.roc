@@ -2278,14 +2278,14 @@ KavaCostCheck :: [].{
 					fix = "write the counter in the loop's update alone"
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
-				Err(Unfloored(floor)) => {
+				Err(Unfloored({ floor, is_parameter })) => {
 					judged = "counts from `${floor}`, which kava can't prove is at least 0"
 					traced = "so it can run more times than its bound"
 					required = "add `0 <= ${floor}` to the function's `requires`"
-					fix = if KavaCostSize.is_word(floor) {
+					fix = if is_parameter {
 						"${required}, `${floor}` a parameter it never writes"
 					} else {
-						"count from 0, a length, or a parameter its `requires` bounds below"
+						KavaCostCheck.floored_forms
 					}
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
@@ -2917,7 +2917,7 @@ KavaCostCheck :: [].{
 			Unsized,
 			Unjudged,
 			Unstepped(Str),
-			Unfloored(Str),
+			Unfloored({ floor : Str, is_parameter : Bool }),
 			Rewritten(Str),
 		],
 	)
@@ -2948,12 +2948,8 @@ KavaCostCheck :: [].{
 				(Ok(low), Ok(high)) => (low, high)
 				_ => return Err(Unjudged)
 			}
-			if !KavaCostCheck.is_floored(judging, { owner, range: floor }) {
-				return Err(
-					Unfloored(
-						KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor)),
-					),
-				)
+			if !KavaCostCheck.is_floored(judging, { owner, floor: Written(floor) }) {
+				return Err(Unfloored(KavaCostCheck.floor_fault(judging, { owner, range: floor })))
 			}
 			return Ok({ walks: [{ range: ceiling, is_array: False }], floors: [floor] })
 		}
@@ -2965,7 +2961,7 @@ KavaCostCheck :: [].{
 		}
 		head_past = KavaState.past_closing(reader, keyword + 1).minus_saturated(1)
 		head = { first: keyword + 2, past: head_past }
-		pieces = KavaCostCheck.split_spans_at(reader, { span: head, separators: [";"] })
+		pieces = KavaCostCheck.head_pieces(reader, keyword)
 		if pieces.len() == 1 {
 			# `for (const x of e)`: the `of` outside brackets.
 			var $at = head.first
@@ -2994,7 +2990,8 @@ KavaCostCheck :: [].{
 		}
 		match step.by {
 			ByName(at) => {
-				if KavaCostCheck.parameter_floor(judging, { owner, at }) != AtLeastOne {
+				stepped = KavaCostCheck.token_place(judging, at)
+				if KavaCostCheck.parameter_floor(judging, { owner, place: stepped }) != AtLeastOne {
 					return Err(Unstepped(KavaState.one_line(reader, { first: at, past: at + 1 })))
 				}
 			}
@@ -3009,11 +3006,11 @@ KavaCostCheck :: [].{
 			judging.bindings,
 			{ at: { line: counter_at.line, column: counter_at.column }, name: counter },
 		)
-		match counter_place {
+		counter_variable = match counter_place {
 			Bound(variable) if KavaBindings.facts_of(
 				judging.bindings,
 				variable,
-			).writes.len() <= 2 => {}
+			).writes.len() <= 2 => variable
 			_ => return Err(Rewritten(counter))
 		}
 		first_is = kind(test.first) == Name(counter)
@@ -3042,15 +3039,15 @@ KavaCostCheck :: [].{
 		if step.by == Doubled and !is_one_or_more {
 			return Err(Unjudged)
 		}
-		(ceiling, floor) = if step.up {
-			(bound, start)
+		# Counting up, the floor is the counter's start, judged from its
+		# declaration; counting down, it is the bound's tokens.
+		(ceiling, floor, judged) = if step.up {
+			(bound, start, Started(counter_variable))
 		} else {
-			(start, bound)
+			(start, bound, Written(bound))
 		}
-		if !KavaCostCheck.is_floored(judging, { owner, range: floor }) {
-			return Err(
-				Unfloored(KavaState.one_line(reader, KavaCostCheck.inside_parens(reader, floor))),
-			)
+		if !KavaCostCheck.is_floored(judging, { owner, floor: judged }) {
+			return Err(Unfloored(KavaCostCheck.floor_fault(judging, { owner, range: floor })))
 		}
 		Ok({ walks: [{ range: ceiling, is_array: False }], floors: [floor] })
 	}
@@ -4613,65 +4610,284 @@ KavaCostCheck :: [].{
 		NotPassed
 	}
 
-	## Whether a loop's floor is at least 0: a number, a length
-	## (`xs.length`), or a parameter its function never writes whose own
-	## `requires` bounds it below (`parameter_floor`).
+	## Whether a loop's floor is at least 0, so it runs no more trips than
+	## its bound: an up-counter's start, read from its declaration in the
+	## bindings (`Started`), or a down-loop's bound or a halving's `lo` as
+	## tokens of three shapes, a number, a length (`xs.length`) or a name
+	## (`Written`). Each is judged by `is_at_least_zero`, the one rule.
 	is_floored : KavaCostCheck.Judging,
 	{
 		owner : KavaCostCheck.Owner,
-		range : KavaCostCheck.Span,
+		floor : [Started(KavaBindings.Variable), Written(KavaCostCheck.Span)],
 	} -> Bool
-	is_floored = |judging, { owner, range }| {
-		inner = KavaCostCheck.inside_parens(judging.reader, range)
-		kind = |at| KavaState.token_at(judging.reader, at).kind
-		length = inner.past.minus_saturated(inner.first)
-		is_member = kind(inner.first + 1) == Punct(".")
-		is_length = length == 3 and is_member and kind(inner.first + 2) == Name("length")
-		match (length, kind(inner.first)) {
-			(1, Number(_)) => True
-			(1, Name(_)) => KavaCostCheck.parameter_floor(
+	is_floored = |judging, { owner, floor }| match floor {
+		Started(counter) => {
+			facts = KavaBindings.facts_of(judging.bindings, counter)
+			match facts.writes.first() {
+				Ok({ assigned: Given(start), .. }) => KavaCostCheck.is_at_least_zero(
+					judging,
+					{
+						owner,
+						term: start,
+						seen: Set.empty().insert(KavaBindings.key_of(counter)),
+					},
+				)
+				_ => False
+			}
+		}
+		Written(range) => {
+			inner = KavaCostCheck.inside_parens(judging.reader, range)
+			kind = |at| KavaState.token_at(judging.reader, at).kind
+			length = inner.past.minus_saturated(inner.first)
+			is_member = kind(inner.first + 1) == Punct(".")
+			is_length = length == 3 and is_member and kind(inner.first + 2) == Name("length")
+			match (length, kind(inner.first)) {
+				(1, Number(value)) => value >= 0
+				(1, Name(_)) => KavaCostCheck.is_name_at_least_zero(
+					judging,
+					{
+						owner,
+						place: KavaCostCheck.token_place(judging, inner.first),
+						seen: Set.empty(),
+					},
+				)
+				(3, Name(_)) => is_length
+				_ => False
+			}
+		}
+	}
+
+	## Whether a value is at least 0, or NaN, which runs a loop no trips:
+	## a number at least 0; a length (`e.length`); a name
+	## (`is_name_at_least_zero`); `a + b`, both at least 0; or `a % b`, `a`
+	## at least 0, whatever `b`, since JavaScript's `%` keeps the dividend's
+	## sign (`7 % -3` is 1) and `a % 0` is NaN or an integer's trap. Nothing
+	## else: not `-`, `*` or a division, whose sign is the divisor's too.
+	## `seen` holds the variables on the way, so a value that reads its own
+	## name (`const a = a + 1`) is refused. Its twins, KavaContracts.arithmetic's
+	## `Remainder` and x86's LoweringBasics.integer_remainder, read ranges
+	## after the type rules; this runs before them, on the bindings alone.
+	is_at_least_zero : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		term : Ast.Expression,
+		seen : Set(Str),
+	} -> Bool
+	is_at_least_zero = |judging, { owner, term, seen }| match term {
+		Number(number) => number >= 0
+		Member(_, "length", _) => True
+		Name(name, _, at) => KavaCostCheck.is_name_at_least_zero(
+			judging,
+			{
+				owner,
+				place: KavaBindings.place_at(judging.bindings, { at, name }),
+				seen,
+			},
+		)
+		Binary(Add, left_side, right_side, _) => {
+			is_left = KavaCostCheck.is_at_least_zero(judging, { owner, term: left_side, seen })
+			is_left and KavaCostCheck.is_at_least_zero(judging, { owner, term: right_side, seen })
+		}
+		Binary(Remainder, dividend, _, _) => KavaCostCheck.is_at_least_zero(
+			judging,
+			{ owner, term: dividend, seen },
+		)
+		_ => False
+	}
+
+	## Whether the variable a name stands for is at least 0 wherever it is
+	## read: a parameter of the claimed function its body never writes,
+	## whose own `requires` bounds it below (`parameter_floor`); a local
+	## given one value, and never written again, that is at least 0; or the
+	## counter of a `for` counting up (`is_up_counter`), from a start at
+	## least 0, since its update only adds and nothing else writes it.
+	is_name_at_least_zero : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		place : KavaBindings.NamePlace,
+		seen : Set(Str),
+	} -> Bool
+	is_name_at_least_zero = |judging, { owner, place, seen }| {
+		variable = match place {
+			Bound(bound) => bound
+			Free(_) => return False
+		}
+		key = KavaBindings.key_of(variable)
+		if seen.contains(key) {
+			return False
+		}
+		inner = seen.insert(key)
+		facts = KavaBindings.facts_of(judging.bindings, variable)
+		match (facts.origin, facts.writes) {
+			(Parameter, _) => KavaCostCheck.parameter_floor(judging, { owner, place }) != Unbounded
+			(Local, [{ assigned: Given(value), .. }]) => KavaCostCheck.is_at_least_zero(
 				judging,
-				{ owner, at: inner.first },
-			) != Unbounded
-			(3, Name(_)) => is_length
+				{ owner, term: value, seen: inner },
+			)
+			(Local, [{ assigned: Given(start), .. }, _]) => {
+				is_counter = KavaCostCheck.is_up_counter(judging, { owner, variable })
+				is_counter and KavaCostCheck.is_at_least_zero(
+					judging,
+					{ owner, term: start, seen: inner },
+				)
+			}
 			_ => False
 		}
 	}
 
-	## What the claimed function's own `requires` proves of the parameter
-	## named at token `at` from below, when it is a parameter the body never
+	## Whether a variable is the counter a `for` in the claimed function
+	## declares, `for (let i = s; ...; i++)`, stepping it up by `++`, `+= k`
+	## (`k` a number of at least 1, or a parameter its `requires` proves at
+	## least 1) or a doubling: so wherever it is read it is at least its
+	## start. Its writes, the declaration and the update alone, are the
+	## caller's to count.
+	is_up_counter : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		variable : KavaBindings.Variable,
+	} -> Bool
+	is_up_counter = |judging, { owner, variable }| {
+		reader = judging.reader
+		kind = |at| KavaState.token_at(reader, at).kind
+		name = KavaBindings.facts_of(judging.bindings, variable).name
+		for body in KavaCostCheck.items_within(
+			judging.index.bodies,
+			{ key: |body| body.first, span: owner.span },
+		) {
+			keyword = KavaCostCheck.keyword_of(judging.index, body)
+			is_for = kind(keyword) == Name("for") and kind(keyword + 1) == Punct("(")
+			pieces = if is_for {
+				KavaCostCheck.head_pieces(reader, keyword)
+			} else {
+				[]
+			}
+			match pieces {
+				[
+					init,
+					_,
+					update,
+				] if kind(init.first) == Name("let") and kind(init.first + 1) == Name(name) => {
+					if KavaCostCheck.token_place(judging, init.first + 1) == Bound(variable) {
+						return match KavaCostCheck.step_of(reader, update) {
+							Ok({ counter, up: True, by }) if counter == name => match by {
+								ByNumber => True
+								Doubled => True
+								ByName(at) => {
+									stepped = KavaCostCheck.token_place(judging, at)
+									KavaCostCheck.parameter_floor(
+										judging,
+										{ owner, place: stepped },
+									) == AtLeastOne
+								}
+							}
+							_ => False
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		False
+	}
+
+	## What a refusal says of a floor kava can't prove at least 0: its text,
+	## and whether it is one parameter its function never writes, which a
+	## `requires` can bound below.
+	floor_fault : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		range : KavaCostCheck.Span,
+	} -> { floor : Str, is_parameter : Bool }
+	floor_fault = |judging, { owner, range }| {
+		inner = KavaCostCheck.inside_parens(judging.reader, range)
+		is_word = inner.past == inner.first + 1
+		place = KavaCostCheck.token_place(judging, inner.first)
+		{
+			floor: KavaState.one_line(judging.reader, inner),
+			is_parameter: is_word and KavaCostCheck.is_unwritten_parameter(
+				judging,
+				{ owner, place },
+			),
+		}
+	}
+
+	## The fix for a floor that is no parameter: what `is_at_least_zero`
+	## takes, in its words.
+	floored_forms : Str
+	floored_forms = {
+		forms = Str.join_with(
+			[
+				"a number at least 0",
+				"a length",
+				"a parameter its `requires` bounds below",
+				"the counter of a loop counting up from one of these",
+				"a `+` of these",
+				"a `%` whose left side is one",
+				"or a local given one of these once and never written again",
+			],
+			", ",
+		)
+		"count from what kava proves is at least 0: ${forms}"
+	}
+
+	## The pieces of a `for`'s head at `keyword`, split at its `;`s outside
+	## brackets: one for a `for ... of`, three for a counting loop.
+	head_pieces : KavaState.State, U64 -> List(KavaCostCheck.Span)
+	head_pieces = |reader, keyword| {
+		head_past = KavaState.past_closing(reader, keyword + 1).minus_saturated(1)
+		head = { first: keyword + 2, past: head_past }
+		KavaCostCheck.split_spans_at(reader, { span: head, separators: [";"] })
+	}
+
+	## What the name at token `at` stands for in the bindings.
+	token_place : KavaCostCheck.Judging, U64 -> KavaBindings.NamePlace
+	token_place = |judging, at| {
+		here = KavaState.token_at(judging.reader, at)
+		name = match here.kind {
+			Name(word) => word
+			_ => ""
+		}
+		KavaBindings.place_at(
+			judging.bindings,
+			{ at: { line: here.line, column: here.column }, name },
+		)
+	}
+
+	## Whether a name stands for a parameter of the claimed function that
+	## its body never writes.
+	is_unwritten_parameter : KavaCostCheck.Judging,
+	{
+		owner : KavaCostCheck.Owner,
+		place : KavaBindings.NamePlace,
+	} -> Bool
+	is_unwritten_parameter = |judging, { owner, place }| match place {
+		Bound(variable) => {
+			is_own = variable.scope == owner.serial and variable.index < owner.parameters.len()
+			is_own and owner.serial != 0 and KavaBindings.facts_of(
+				judging.bindings,
+				variable,
+			).writes.is_empty()
+		}
+		Free(_) => False
+	}
+
+	## What the claimed function's own `requires` proves of the parameter a
+	## name stands for from below, when it is a parameter the body never
 	## writes: at least 1 (`k >= 1`, `1 <= k`, `k > 0`, `0 < k`), at least 0
 	## (`k >= 0`, `0 <= k`), or nothing.
 	parameter_floor : KavaCostCheck.Judging,
 	{
 		owner : KavaCostCheck.Owner,
-		at : U64,
+		place : KavaBindings.NamePlace,
 	} -> [AtLeastOne, AtLeastZero, Unbounded]
-	parameter_floor = |judging, { owner, at }| {
-		reader = judging.reader
-		here = KavaState.token_at(reader, at)
-		name = match here.kind {
-			Name(word) => word
+	parameter_floor = |judging, { owner, place }| {
+		name = match place {
+			Bound(variable) if KavaCostCheck.is_unwritten_parameter(judging, { owner, place }) => {
+				KavaBindings.facts_of(judging.bindings, variable).name
+			}
 			_ => return Unbounded
 		}
-		place = KavaBindings.place_at(
-			judging.bindings,
-			{ at: { line: here.line, column: here.column }, name },
-		)
-		is_unwritten_parameter = match place {
-			Bound(variable) => {
-				is_own = variable.scope == owner.serial and variable.index < owner.parameters.len()
-				is_own and owner.serial != 0 and KavaBindings.facts_of(
-					judging.bindings,
-					variable,
-				).writes.is_empty()
-			}
-			Free(_) => False
-		}
-		if !is_unwritten_parameter {
-			return Unbounded
-		}
-		conjuncts = KavaCostCheck.own_conjuncts(reader, owner)
+		conjuncts = KavaCostCheck.own_conjuncts(judging.reader, owner)
 		ones = ["${name}>=1", "1<=${name}", "${name}>0", "0<${name}"]
 		zeros = ["${name}>=0", "0<=${name}"]
 		if conjuncts.any(|conjunct| ones.contains(conjunct)) {
@@ -5271,7 +5487,8 @@ KavaCostCheck :: [].{
 			" (`${coerced.root}` holds `${coerced.held}`)"
 		}
 		reads = "which reads the array `${coerced.held}` as a number${through}"
-		why = "a bound or a sum reads an array as a number made from its items, which the claim `${sized}` doesn't bound"
+		made = "a bound or a sum reads an array as a number made from its items"
+		why = "${made}, which the claim `${sized}` doesn't bound"
 		verb = match fix {
 			Walk => "walk"
 			Pass => "pass"

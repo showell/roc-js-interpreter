@@ -1,0 +1,20 @@
+// refused: cost: the loop at line 5 writes its counter `i` in its body, so kava can't bound its trips by the claim `cells.length + width`: write the counter in the loop's update alone (line 5, column 3)
+function pairs(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
+  let count: i64 = 0;
+  const cell_count: i64 = cells.length;
+  for (let i: i64 = 0; i < cell_count; i++) {
+    const left: i64 = i % width;
+    for (let right: i64 = left + 1; right < width; right++) count++;
+    i = i - 2;
+  }
+  return count;
+}
+
+size pairs(n) {
+  const width = n / 8;
+  const cells = [];
+  for (let i = 0; i < 7 * width; i++) cells.push(true);
+  return [cells, width];
+}
+
+console.log(pairs([true, true, true, true, true, true], 3));

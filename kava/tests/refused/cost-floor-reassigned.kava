@@ -1,0 +1,20 @@
+// refused: cost: the loop at line 8 counts from `left`, which kava can't prove is at least 0, so it can run more times than its bound: count from what kava proves is at least 0: a number at least 0, a length, a parameter its `requires` bounds below, the counter of a loop counting up from one of these, a `+` of these, a `%` whose left side is one, or a local given one of these once and never written again (line 8, column 5)
+function pairs(cells: boolean[], width: i64): i64 cost quadratic(cells.length + width) {
+  let count: i64 = 0;
+  const cell_count: i64 = cells.length;
+  for (let i: i64 = 0; i < cell_count; i++) {
+    let left: i64 = i % width;
+    left = left - 5;
+    for (let right: i64 = left; right < width; right++) count++;
+  }
+  return count;
+}
+
+size pairs(n) {
+  const width = n / 8;
+  const cells = [];
+  for (let i = 0; i < 7 * width; i++) cells.push(true);
+  return [cells, width];
+}
+
+console.log(pairs([true, true, true, true, true, true], 3));
