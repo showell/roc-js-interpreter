@@ -25,7 +25,9 @@
 --     counted build to the checked one's: passing contracts, each kind of
 --     violation with the message it throws, the sketch's two `dedupe`s; and
 --     each program with a top-level `expect` written in test mode too, held
---     to `<name>.test.out` (each expect that fails, and the exit);
+--     to `<name>.test.out` (each expect that fails, and the exit), and each
+--     `<name>.program` there in test mode alone, its failures named by their
+--     own files (kava/program_lines.shale);
 --   - **kava/tests/cost/:** each program's cost claims checked by
 --     kava/cost.shale, its report (the `kava cost:`, `PASS`, `FAIL` and
 --     detail lines) and its exit held exactly to `<name>.cost.out`: the
@@ -65,6 +67,8 @@
 -- js/oracle.shale runs it, and the written JavaScript goes under the build
 -- mount.
 
+use("./program_lines.shale")
+
 const WHO = "kava/programs.shale"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_NODE = "kava: node is KavaScript's oracle"
@@ -102,8 +106,12 @@ function files_in(dir, ext)
   return out
 end
 
+function kava_text_run(exe, mode, name, text)
+  return run({exe, mode, name, text}, {timeout_ms = RUN_MS, cpu_budget_ms = RUN_CPU_MS, stage = "kava " .. mode .. " " .. name, whole = 4000000, want = WANT_KAVA})
+end
+
 function kava_run(exe, mode, path)
-  return run({exe, mode, basename(path), read(path)}, {timeout_ms = RUN_MS, cpu_budget_ms = RUN_CPU_MS, stage = "kava " .. mode .. " " .. path, whole = 4000000, want = WANT_KAVA})
+  return kava_text_run(exe, mode, basename(path), read(path))
 end
 
 -- Every corpus program, written by both modes, is its own text.
@@ -212,6 +220,28 @@ function guard_fired(transcript)
   return false
 end
 
+-- Whether kava's test build `t` of the program at `f` printed, under
+-- node, what `<name>.test.out` holds.
+function test_held(f, name, t, out_dir)
+  local test_path = "kava/tests/" .. name .. ".test.out"
+  if t.code ~= 0 then
+    print("FAIL " .. f .. " (test): " .. trim(t.out))
+    return false
+  end
+  local js = out_dir .. "/" .. name .. ".test.js"
+  replace(js, t.out)
+  local got = node_transcript(js)
+  if FREEZE then replace(test_path, got) end
+  local want = "<no " .. test_path .. ">"
+  if exists(test_path) then want = read(test_path) end
+  if got ~= want then
+    print("FAIL " .. f .. " (test): " .. first_difference(want, got))
+    return false
+  end
+  print("PASS " .. f .. " (test)")
+  return true
+end
+
 function tests(exe, out_dir)
   local n = 0
   local bad = 0
@@ -259,28 +289,19 @@ function tests(exe, out_dir)
         print("FAIL " .. f .. " (counted): " .. first_difference(want, got))
       end
     end
-    if #re_lines(read(f), "^expect ") > 0 then
+    if #re_lines(read(f), "^[ \t]*expect ") > 0 then
       n = n + 1
-      local t = kava_run(exe, "test", f)
-      local test_path = "kava/tests/" .. name .. ".test.out"
-      if t.code ~= 0 then
-        bad = bad + 1
-        print("FAIL " .. f .. " (test): " .. trim(t.out))
-      else
-        local js = out_dir .. "/" .. name .. ".test.js"
-        replace(js, t.out)
-        local got = node_transcript(js)
-        if FREEZE then replace(test_path, got) end
-        local want = "<no " .. test_path .. ">"
-        if exists(test_path) then want = read(test_path) end
-        if got == want then
-          print("PASS " .. f .. " (test)")
-        else
-          bad = bad + 1
-          print("FAIL " .. f .. " (test): " .. first_difference(want, got))
-        end
-      end
+      if not test_held(f, name, kava_run(exe, "test", f), out_dir) then bad = bad + 1 end
     end
+  end
+  -- Each `.program` here, its files put together, in test mode: each
+  -- failure named by its own file and line.
+  for f in files_in("kava/tests", ".program") do
+    n = n + 1
+    local whole = program_of(WHO, f)
+    local name = sub(whole.name, 1, #whole.name - 8)
+    local t = program_placed(whole, kava_text_run(exe, "test", whole.name, whole.text))
+    if not test_held(f, name, t, out_dir) then bad = bad + 1 end
   end
   say(bad == 0, "kava/tests: " .. (n - bad) .. " of " .. n .. " writings (strip, checked, counted and test) print what their .out files hold, under node")
   for f in fired do print("  a type's guard fired in " .. f .. "'s checked run") end

@@ -1,0 +1,6 @@
+// The second file of expect-program.program: its lines are counted from
+// its own first line, not the whole program's.
+const room: i32 = area(3, 4);
+expect room === 12;
+expect area(room, 2) === 25;
+console.log(room);

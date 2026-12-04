@@ -1,0 +1,4 @@
+# A program of two files, whose expects' failures are each named by
+# their own file and line (kava/programs.shale's `.program` tests).
+kava/tests/expect-program/shapes.kava
+kava/tests/expect-program/main.kava

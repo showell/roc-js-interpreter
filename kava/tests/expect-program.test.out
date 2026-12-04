@@ -1,0 +1,4 @@
+12
+expect failed (shapes.kava, line 6): area(2, 3) === 5
+expect failed (main.kava, line 5): area(room, 2) === 25
+[exit 1]

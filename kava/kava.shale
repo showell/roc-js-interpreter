@@ -4,11 +4,16 @@
 --
 --   shale kava/kava.shale file=kava/tests/dedupe.kava mode=strip
 --   shale kava/kava.shale file=kava/tests/dedupe.kava mode=checked out=build:kava/dedupe.js
+--   shale kava/kava.shale program=kava/tests/expect-program.program mode=test
 --
 -- `mode` is `strip` (every addition taken out), `checked` (the checks
 -- written in) or `counted` (checked, with a counter of the program's work,
 -- which kava/cost.shale reads) or `test` (checked, each top-level
--- `expect` run once the top level has). The JavaScript goes to `out` when it is given, a path under
+-- `expect` run where it is written, its failures reported once the top
+-- level has run). `program=` names a `.program` manifest in place of
+-- `file=`: its files are read in order (the prelude's program_pieces), and
+-- each line the output or a refusal names is said by its own file and its
+-- line there (kava/program_lines.shale). The JavaScript goes to `out` when it is given, a path under
 -- the root or a mount, and to the console otherwise. A `.js` file is taken
 -- as it is: every program the subset accepts is KavaScript unchanged. A
 -- program kava refuses stops the run with kava's line, `kava: <why> (line
@@ -19,24 +24,33 @@
 -- messages name the file by its last part, so they read the same wherever
 -- the file is.
 
+use("./program_lines.shale")
+
 const WHO = "kava/kava.shale"
 const WANT = "kava: the KavaScript front end, built here"
 
--- kava's output for the program at `path` in `mode`: `{code, out}`.
-function kava_output(exe, path, mode)
+-- kava's output for the program `text`, named `name`, in `mode`: `{code, out}`.
+function kava_output(exe, name, text, mode)
   -- program_argv splits a program past Linux's 128 KiB argument at its lines' ends.
-  local argv = program_argv(WHO, {exe, mode, basename(path)}, read(path))
+  local argv = program_argv(WHO, {exe, mode, name}, text)
   return run(argv, {timeout_ms = 60000, whole = 4000000, want = WANT})
 end
 
 function main()
   local file = arg("file", "")
+  local program = arg("program", "")
   local mode = arg("mode", "")
   local out = arg("out", "")
-  if file == "" then fail(WHO .. ": file= names the program") end
+  if (file == "") == (program == "") then fail(WHO .. ": file= or program= names the program, one of them") end
   if mode ~= "strip" and mode ~= "checked" and mode ~= "counted" and mode ~= "test" then fail(WHO .. ": mode= is strip, checked, counted or test, not `" .. mode .. "`") end
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
-  local r = kava_output(exe, file, mode)
+  local r = nil
+  if program == "" then
+    r = kava_output(exe, basename(file), read(file), mode)
+  else
+    local whole = program_of(WHO, program)
+    r = program_placed(whole, kava_output(exe, whole.name, whole.text, mode))
+  end
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end
   if out == "" then
     print(r.out)
