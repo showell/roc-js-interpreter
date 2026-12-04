@@ -335,6 +335,18 @@ These are parsed so that their checked code can be tested in `kava/tests/drafts/
 | a cost claim on a loop | `refused/unenforced-loop-cost.kava` |
 | a type on a ghost, a static field or a pattern | `refused/type-in-ghost.kava`, `refused/unenforced-type.kava` |
 
+### 2.17 Expects
+
+`expect e;` states an example beside the code, as Roc's top-level `expect` does: `expect count_squares(cells_of(map), width_of(map)) === 1;`. It stands at the program's top level alone; one inside a function, a loop or a block is refused, and so is `expect { ... }`, Roc's block form, until a program needs it (`refused/expect-in-function.kava`, `refused/expect-in-block.kava`, `refused/expect-block.kava`). `expect` is kava's word: a program may not use it as a name (`refused/expect-named.kava`). An expression that starts with `(`, `[` or `-` must follow a `;`.
+
+The rules read `e` as ordinary code of the top level: ownership, contracts and the cost check judge it as they judge any top-level statement (it may call claimed functions; it is not itself claimed). In a typed program `e` must be a boolean (`refused/expect-not-boolean.kava`); in an untyped one it is held to nothing more than the top level is.
+
+Strip, checked and counted modes erase every expect, its line kept, so a program prints exactly what it prints without them, and a program whose only additions are expects comes out of strip and checked modes as its text with those lines empty (`roc/KavaOutput.roc`'s expect). The compilers' tree has none either: no backend meets an expect.
+
+**Test mode** (`mode=test`) writes the checked build with each expect kept in place as a check, `$kava_expect("<file>, line <n>", "<e>", () => (e))`, so the checked edits inside `e` stay with it. The program's top level runs first, then each expect in the order written, reading the top level as it ended. Each that is not `true`, or that throws, prints `expect failed (<file>, line <n>): <e>` (with `(it threw: <message>)` after a throw), and once all have run the program exits 1 if any failed (`kava/tests/expect-runs.kava` and its `.test.out`). A trap in an expect still ends the run, as a trap anywhere does.
+
+**Where this differs from Roc.** `roc test` runs a program's top-level expects and never its `main`, then reports each failure and exits 1 (checked with the pinned Roc). JavaScript's top level is its `main`: its declarations and its effects are one sequence, so an expect can't see the program's functions and values without running it. Test mode therefore runs the top level first and prints whatever it prints.
+
 ## 3. Decided, not yet built
 
 Each item below is decided and refused until built. Where today's compiler accepts something the decision will refuse, the item says so, since a port written now should already follow the decision.
