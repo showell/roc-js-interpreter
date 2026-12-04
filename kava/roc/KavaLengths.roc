@@ -29,7 +29,7 @@ KavaLengths :: [].{
 	## What a program's names are known to hold: the bindings, and each
 	## variable an annotation types as an array or a string, by its key
 	## (KavaBindings.key_of), with its type.
-	Known : { bindings : KavaBindings.Bindings, typed : Dict(Str, KavaTypes.Shape) }
+	Lengths : { bindings : KavaBindings.Bindings, typed : Dict(Str, KavaTypes.Shape) }
 
 	## What a receiver is known to be: an array, with its items' type when
 	## an annotation gives one; a string; or nothing kava knows.
@@ -44,7 +44,7 @@ KavaLengths :: [].{
 	## parameter by its function's signature (keyed by the place its
 	## function starts at, as the bindings' function scopes are) and its
 	## name in that function's scope.
-	of : KavaState.State, KavaBindings.Bindings -> KavaLengths.Known
+	of : KavaState.State, KavaBindings.Bindings -> KavaLengths.Lengths
 	of = |reader, bindings| {
 		placed = |index| {
 			here = KavaState.token_at(reader, index)
@@ -102,17 +102,17 @@ KavaLengths :: [].{
 	}
 
 	## Whether a value is a `.length` read of an array or a string.
-	is_length : KavaLengths.Known, Ast.Expression -> Bool
+	is_length : KavaLengths.Lengths, Ast.Expression -> Bool
 	is_length = |known, value| KavaLengths.receiver_of(known, value).is_ok()
 
 	## The receiver of a value that is a `.length` read of an array or a
 	## string (`xs` of `xs.length`); or why not: it reads no `.length`
 	## (`NotLength`), or one of a value kava doesn't know is an array or a
 	## string (`Unknown`).
-	receiver_of : KavaLengths.Known, Ast.Expression -> Try(Ast.Expression, [NotLength, Unknown])
+	receiver_of : KavaLengths.Lengths, Ast.Expression -> Try(Ast.Expression, [NotLength, Unknown])
 	receiver_of = |known, value| match value {
 		Member(receiver, "length", _) => {
-			match KavaLengths.known_as(known, { value: receiver, seen: Set.empty() }) {
+			match KavaLengths.known_as(known, { expression: receiver, seen: Set.empty() }) {
 				Unknown => Err(Unknown)
 				_ => Ok(receiver)
 			}
@@ -143,15 +143,15 @@ KavaLengths :: [].{
 		_ => Unknown
 	}
 
-	## What a value is known to be. `seen` holds the variables on the way:
+	## What an expression is known to be. `seen` holds the variables on the way:
 	## one met again is unknown, so a value that reads its own name proves
 	## nothing.
-	known_as : KavaLengths.Known,
+	known_as : KavaLengths.Lengths,
 	{
-		value : Ast.Expression,
+		expression : Ast.Expression,
 		seen : Set(Str),
 	} -> KavaLengths.Receiver
-	known_as = |known, { value, seen }| match value {
+	known_as = |known, { expression, seen }| match expression {
 		ArrayLit(_) => Array(Untyped)
 		Text(_) => Text
 		Template(_, _) => Text
@@ -159,7 +159,7 @@ KavaLengths :: [].{
 			Bound(variable) => KavaLengths.variable_receiver(known, { variable, name, seen })
 			Free(_) => Unknown
 		}
-		Index(array, _, _) => match KavaLengths.known_as(known, { value: array, seen }) {
+		Index(array, _, _) => match KavaLengths.known_as(known, { expression: array, seen }) {
 			Array(Typed(item)) => KavaLengths.from_shape(item)
 			_ => Unknown
 		}
@@ -182,7 +182,7 @@ KavaLengths :: [].{
 			_,
 			_,
 		) => {
-			made = KavaLengths.known_as(known, { value: inner, seen })
+			made = KavaLengths.known_as(known, { expression: inner, seen })
 			KavaLengths.method_result(made, method)
 		}
 		_ => Unknown
@@ -191,7 +191,7 @@ KavaLengths :: [].{
 	## What a variable holds: its annotation's type, or, for a local, what
 	## each of its writes gives, when every one is a plain value and all
 	## agree.
-	variable_receiver : KavaLengths.Known,
+	variable_receiver : KavaLengths.Lengths,
 	{
 		variable : KavaBindings.Variable,
 		name : Str,
@@ -214,7 +214,7 @@ KavaLengths :: [].{
 		var $found = []
 		for write in facts.writes {
 			made = match write.assigned {
-				Given(given) => KavaLengths.known_as(known, { value: given, seen: inner })
+				Given(given) => KavaLengths.known_as(known, { expression: given, seen: inner })
 				_ => Unknown
 			}
 			$found = $found.append(made)

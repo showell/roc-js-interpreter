@@ -134,7 +134,7 @@ KavaContracts :: [].{
 		bindings : KavaBindings.Bindings,
 
 		## Which `.length` reads in code are lengths (KavaLengths).
-		lengths : KavaLengths.Known,
+		lengths : KavaLengths.Lengths,
 
 		## The current function's parameters typed as arrays or strings.
 		lengthed : Set(Str),

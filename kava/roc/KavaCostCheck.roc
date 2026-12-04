@@ -2280,9 +2280,9 @@ KavaCostCheck :: [].{
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
 				Err(Unfloored({ floor, is_parameter, way })) => {
-					counts = match way {
-						From => "counts from"
-						DownTo => "counts down to"
+					(counts, wanted_count) = match way {
+						From => ("counts from", "count from")
+						DownTo => ("counts down to", "count down to")
 					}
 					judged = "${counts} `${floor}`, which kava can't prove is at least 0"
 					traced = "so it can run more times than its bound"
@@ -2290,7 +2290,20 @@ KavaCostCheck :: [].{
 					fix = if is_parameter {
 						"${required}, `${floor}` a parameter it never writes"
 					} else {
-						KavaCostCheck.floored_forms(way)
+						# What `is_at_least_zero` takes, in its words.
+						forms = Str.join_with(
+							[
+								"a number at least 0",
+								"an array's or a string's length",
+								"a parameter its `requires` bounds below",
+								"the counter of a loop counting up from one of these",
+								"a `+` of these",
+								"a `%` whose left side is one",
+								"or a local given one of these once and never written again",
+							],
+							", ",
+						)
+						"${wanted_count} what kava proves is at least 0: ${forms}"
 					}
 					return Ok("the loop at line ${line} ${judged}, ${traced}: ${fix}")
 				}
@@ -3140,7 +3153,7 @@ KavaCostCheck :: [].{
 		numeric : Set(Str),
 		top_level : Set(Str),
 		typed : Set(Str),
-		lengths : KavaLengths.Known,
+		lengths : KavaLengths.Lengths,
 		scopes : Dict(Str, List(KavaBindings.FunctionScope)),
 		spans : Dict(Str, List(KavaCostCheck.Span)),
 		top_functions : Set(Str),
@@ -4101,7 +4114,7 @@ KavaCostCheck :: [].{
 	## (`is_number_value`, an array's or a string's length among them), a
 	## counting method's result, or an element of an array of the family
 	## (its items, the open question of nested arrays aside).
-	is_counted : KavaLengths.Known, Ast.Expression -> Bool
+	is_counted : KavaLengths.Lengths, Ast.Expression -> Bool
 	is_counted = |lengths, value| match value {
 		Index(
 			Name(_, _, _),
@@ -4119,13 +4132,13 @@ KavaCostCheck :: [].{
 	## Whether a variable holds a number: it is given a value, and each value
 	## it is given plainly is a number (`is_number_value`); never a string,
 	## whose growing costs its length.
-	holds_number : KavaLengths.Known, KavaBindings.Variable -> Bool
+	holds_number : KavaLengths.Lengths, KavaBindings.Variable -> Bool
 	holds_number = |lengths, variable| KavaCostCheck.number_variable(
 		lengths,
 		{ variable, seen: Set.empty() },
 	)
 
-	number_variable : KavaLengths.Known,
+	number_variable : KavaLengths.Lengths,
 	{
 		variable : KavaBindings.Variable,
 		seen : Set(Str),
@@ -4155,13 +4168,13 @@ KavaCostCheck :: [].{
 	## Whether a value is a number: a number written out, an array's or a
 	## string's length (KavaLengths), a sum of numbers, any other arithmetic,
 	## or a local that holds one; never a string.
-	is_number_value : KavaLengths.Known, Ast.Expression -> Bool
+	is_number_value : KavaLengths.Lengths, Ast.Expression -> Bool
 	is_number_value = |lengths, given| KavaCostCheck.number_value(
 		lengths,
 		{ given, seen: Set.empty() },
 	)
 
-	number_value : KavaLengths.Known, { given : Ast.Expression, seen : Set(Str) } -> Bool
+	number_value : KavaLengths.Lengths, { given : Ast.Expression, seen : Set(Str) } -> Bool
 	number_value = |lengths, { given, seen }| match given {
 		Number(_) => True
 		Member(_, _, _) => KavaLengths.is_length(lengths, given)
@@ -4925,29 +4938,6 @@ KavaCostCheck :: [].{
 			),
 			way,
 		}
-	}
-
-	## The fix for a floor that is no parameter: what `is_at_least_zero`
-	## takes, in its words.
-	floored_forms : [From, DownTo] -> Str
-	floored_forms = |way| {
-		forms = Str.join_with(
-			[
-				"a number at least 0",
-				"an array's or a string's length",
-				"a parameter its `requires` bounds below",
-				"the counter of a loop counting up from one of these",
-				"a `+` of these",
-				"a `%` whose left side is one",
-				"or a local given one of these once and never written again",
-			],
-			", ",
-		)
-		fix = match way {
-			From => "count from"
-			DownTo => "count down to"
-		}
-		"${fix} what kava proves is at least 0: ${forms}"
 	}
 
 	## The pieces of a `for`'s head at `keyword`, split at its `;`s outside
