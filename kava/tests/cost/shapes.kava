@@ -1,7 +1,7 @@
 // The near misses of adversarial pass 13's lies, each a shape the cost
-// check reads: a rest at the top of `const [...r] = name`, a callback and a
-// nested function taking a row by name, a helper copying its parameter by
-// a top-level rest, an object pattern without a rest, and the ports of a
+// check reads: a rest at the top of `const [...r] = name`, a callback (an
+// item) and a nested function (a row) taken by name, a helper copying its
+// parameter by a top-level rest, an object pattern without a rest, and the ports of a
 // pattern parameter (destructured in the body) and of default values
 // (passed at every call). Adversarial pass 14's: a literal default in a
 // loop's head, and the port of any other default (read, then tested in the
@@ -15,16 +15,16 @@ size rest_of(n) {
   return [Array.from({ length: n }, () => [1, 2])];
 }
 
-function rows_by_name(grid) cost linear(grid.length) {
+function rows_by_name(xs: i64[]): i64 cost linear(xs.length) {
   let t = 0;
-  grid.forEach((r) => {
-    t += r.length;
+  xs.forEach((r) => {
+    t = r;
   });
-  return t;
+  return xs.length;
 }
 
 size rows_by_name(n) {
-  return [Array.from({ length: n }, () => [1, 2])];
+  return [Array.from({ length: n }, () => 1)];
 }
 
 function copied(g) {
@@ -40,12 +40,12 @@ size copies(n) {
   return [Array.from({ length: n }, () => [1, 2])];
 }
 
-function nested_first(grid) cost linear(grid.length) {
-  function first(r) {
+function nested_first(grid: i64[][]): i64 cost linear(grid.length) {
+  function first(r: i64[]): i64 {
     return r[0];
   }
-  let t = 0;
-  for (let i = 0; i < grid.length; i++) t += first(grid[i]);
+  let t: i64 = 0;
+  for (const row of grid) t += first(row);
   return t;
 }
 
@@ -53,14 +53,14 @@ size nested_first(n) {
   return [Array.from({ length: n }, () => [1, 2])];
 }
 
-function object_named(grid) cost linear(grid.length) {
-  const { 0: a } = grid;
-  const c = grid.slice();
-  return a[0] + c.length;
+function object_named(xs: i64[]): i64 cost linear(xs.length) {
+  const { 0: a } = xs;
+  const c: i64[] = xs.slice();
+  return c.length;
 }
 
 size object_named(n) {
-  return [Array.from({ length: n }, () => [1, 2])];
+  return [Array.from({ length: n }, () => 1)];
 }
 
 function head(xs) {
@@ -76,13 +76,13 @@ size first_item(n) {
   return [Array.from({ length: n }, () => 1)];
 }
 
-function passed(a, c) {
+function passed(a: i64[], c: i64): i64 {
   return c + a.length;
 }
 
-function passes(xs) cost linear(xs.length) {
-  let t = 0;
-  for (let i = 0; i < xs.length; i++) t += passed(xs, xs.length);
+function passes(xs: i64[]): i64 cost linear(xs.length) {
+  let t: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) t += passed(xs, xs.length);
   return t;
 }
 
@@ -133,25 +133,25 @@ size unnamed_default(n) {
 
 // A rest at the top of `const [...] = name` that binds no name: the near
 // miss of refused/cost-rest-unnamed-nested.kava.
-function unnamed_rest(grid) cost linear(grid.length) {
-  const [a, ...[]] = grid;
-  return grid.length;
+function unnamed_rest(xs: i64[]): i64 cost linear(xs.length) {
+  const [a, ...[]] = xs;
+  return xs.length;
 }
 
 size unnamed_rest(n) {
-  return [Array.from({ length: n }, () => [1, 2])];
+  return [Array.from({ length: n }, () => 1)];
 }
 
 console.log(
   literal_default([[], [2]]),
-  unnamed_rest([[1, 2], [3]]),
+  unnamed_rest([1, 2, 3]),
   unnamed_default([[], []]),
   tested_default([[], [2]]),
   rest_of([[1, 2], [3]]),
-  rows_by_name([[1, 2], [3]]),
+  rows_by_name([1, 2, 3]),
   copies([[1, 2], [3]]),
   nested_first([[1, 2], [3]]),
-  object_named([[1, 2], [3]]),
+  object_named([1, 2, 3]),
   first_item([4, 5]),
   passes([1, 2]),
   given([1, 2], 3),

@@ -2,13 +2,13 @@
 // parameter, and `main` passes it the array its claim names, so the walk is
 // `xs.length`, which the claim bounds. Passing `ys` is refused
 // (refused/cost-unclaimed-helper-unnamed.kava).
-function walk(g) {
-  let t = 0;
+function walk(g: i64[]): i64 {
+  let t: i64 = 0;
   for (const x of g) t++;
   return t;
 }
 
-function main(xs, ys) cost linear(xs.length) {
+function main(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
   return walk(xs) + ys.length;
 }
 

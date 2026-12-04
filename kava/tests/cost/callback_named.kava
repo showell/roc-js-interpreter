@@ -5,11 +5,11 @@ function bump(x) {
   return x + 1;
 }
 
-function main(xs) cost linear(xs.length) {
+function main(xs: i64[]): i64 cost linear(xs.length) {
   const joined = xs.join(",");
-  const bumped = xs.map(bump);
-  let s = 0;
-  for (const x of bumped) {
+  xs.map(bump);
+  let s: i64 = 0;
+  for (const x of xs) {
     s += x;
   }
   return s + joined.length;
