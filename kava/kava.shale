@@ -7,7 +7,8 @@
 --
 -- `mode` is `strip` (every addition taken out), `checked` (the checks
 -- written in) or `counted` (checked, with a counter of the program's work,
--- which kava/cost.shale reads). The JavaScript goes to `out` when it is given, a path under
+-- which kava/cost.shale reads) or `test` (checked, each top-level
+-- `expect` run once the top level has). The JavaScript goes to `out` when it is given, a path under
 -- the root or a mount, and to the console otherwise. A `.js` file is taken
 -- as it is: every program the subset accepts is KavaScript unchanged. A
 -- program kava refuses stops the run with kava's line, `kava: <why> (line
@@ -33,7 +34,7 @@ function main()
   local mode = arg("mode", "")
   local out = arg("out", "")
   if file == "" then fail(WHO .. ": file= names the program") end
-  if mode ~= "strip" and mode ~= "checked" and mode ~= "counted" then fail(WHO .. ": mode= is strip, checked or counted, not `" .. mode .. "`") end
+  if mode ~= "strip" and mode ~= "checked" and mode ~= "counted" and mode ~= "test" then fail(WHO .. ": mode= is strip, checked, counted or test, not `" .. mode .. "`") end
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local r = kava_output(exe, file, mode)
   if r.code ~= 0 then fail(WHO .. ": " .. trim(r.out)) end

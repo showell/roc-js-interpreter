@@ -23,7 +23,9 @@
 --     counted modes and run by node, and what node printed and its exit code
 --     are held exactly to `<name>.strip.out` and `<name>.checked.out`, the
 --     counted build to the checked one's: passing contracts, each kind of
---     violation with the message it throws, the sketch's two `dedupe`s;
+--     violation with the message it throws, the sketch's two `dedupe`s; and
+--     each program with a top-level `expect` written in test mode too, held
+--     to `<name>.test.out` (each expect that fails, and the exit);
 --   - **kava/tests/cost/:** each program's cost claims checked by
 --     kava/cost.shale, its report (the `kava cost:`, `PASS`, `FAIL` and
 --     detail lines) and its exit held exactly to `<name>.cost.out`: the
@@ -257,8 +259,30 @@ function tests(exe, out_dir)
         print("FAIL " .. f .. " (counted): " .. first_difference(want, got))
       end
     end
+    if #re_lines(read(f), "^expect ") > 0 then
+      n = n + 1
+      local t = kava_run(exe, "test", f)
+      local test_path = "kava/tests/" .. name .. ".test.out"
+      if t.code ~= 0 then
+        bad = bad + 1
+        print("FAIL " .. f .. " (test): " .. trim(t.out))
+      else
+        local js = out_dir .. "/" .. name .. ".test.js"
+        replace(js, t.out)
+        local got = node_transcript(js)
+        if FREEZE then replace(test_path, got) end
+        local want = "<no " .. test_path .. ">"
+        if exists(test_path) then want = read(test_path) end
+        if got == want then
+          print("PASS " .. f .. " (test)")
+        else
+          bad = bad + 1
+          print("FAIL " .. f .. " (test): " .. first_difference(want, got))
+        end
+      end
+    end
   end
-  say(bad == 0, "kava/tests: " .. (n - bad) .. " of " .. n .. " writings (strip, checked and counted) print what their .out files hold, under node")
+  say(bad == 0, "kava/tests: " .. (n - bad) .. " of " .. n .. " writings (strip, checked, counted and test) print what their .out files hold, under node")
   for f in fired do print("  a type's guard fired in " .. f .. "'s checked run") end
   say(#fired == 0, "kava/tests: no type's guard fires in the checked run of a program the type rules accept (" .. #fired .. " fired)")
   return nil

@@ -352,6 +352,45 @@ KavaChecks :: [].{
 		"\n",
 	)
 
+	## Test mode's call after the program's top level: every expect run, in
+	## the order written.
+	expects_run : Str
+	expects_run = "$kava_expects_run();\n"
+
+	## Test mode's functions: `$kava_expect` keeps each expect's check, and
+	## `$kava_expects_run` runs them all, printing `expect failed (<file>,
+	## line <n>): <e>` for each that isn't `true` (and what one threw), then
+	## exits 1 if any failed. The checks are kept on the function, which is
+	## hoisted: a `const` after the program isn't set when the first runs.
+	expect_helpers : Str
+	expect_helpers = Str.join_with(
+		[
+			"function $kava_expect(place, text, check) {",
+			"  ($kava_expect.kept ??= []).push({ place, text, check });",
+			"}",
+			"function $kava_expects_run() {",
+			"  let failed = 0;",
+			"  for (const { place, text, check } of $kava_expect.kept ?? []) {",
+			"    let held = false;",
+			"    let threw = \"\";",
+			"    try {",
+			"      held = check() === true;",
+			"    } catch (e) {",
+			"      const said = e instanceof Error ? e.message : String(e);",
+			"      threw = \" (it threw: \" + said + \")\";",
+			"    }",
+			"    if (!held) {",
+			"      failed += 1;",
+			"      console.log(\"expect failed (\" + place + \"): \" + text + threw);",
+			"    }",
+			"  }",
+			"  if (failed > 0) process.exit(1);",
+			"}",
+			"",
+		],
+		"\n",
+	)
+
 	## A string literal escapes its quotes and backslashes.
 	expect KavaChecks.string_literal("a \"b\" \\ c") == "\"a \\\"b\\\" \\\\ c\""
 

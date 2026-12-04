@@ -1,0 +1,5 @@
+the top level ran first: 3
+expect failed (expect-runs.kava, line 18): count(seen) === 3
+expect failed (expect-runs.kava, line 19): count([]) === 1
+expect failed (expect-runs.kava, line 20): first([]) === 0 (it threw: no first item)
+[exit 1]

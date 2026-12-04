@@ -8,6 +8,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 #   kava strip <file> "<program>"
 #   kava checked <file> "<program>"
 #   kava counted <file> "<program>"
+#   kava test <file> "<program>"
 #
 # `strip` writes the program with every addition taken out, each line where
 # it was; a program with none comes out byte for byte the same. `checked`
@@ -15,8 +16,12 @@ app [main!] { js: "../../js/roc/main.roc" }
 # Error whose message names the clause, `<file>` and the line, and the
 # functions the checks call after it. `counted` writes the checked build
 # with a counter of its work (KavaCost.roc), which kava/cost.shale reads to
-# check each `cost` claim. Each writes JavaScript for node, which is the
-# oracle and gives the benchmarks.
+# check each `cost` claim. `test` writes the checked build with each
+# top-level `expect` kept as a check, run in order once the top level has
+# run: each that fails prints `expect failed (<file>, line <n>): <e>`, and
+# the run exits 1 if any did (KavaOutput.expect_edits). Strip, checked and
+# counted modes erase every `expect`. Each writes JavaScript for node, which
+# is the oracle and gives the benchmarks.
 #
 # The program is read as js-x86 reads it (KavaProgram.roc): the reader's
 # facts (KavaReader.roc), its static rules judged (KavaRules.roc, and in
@@ -48,8 +53,9 @@ main! = |arguments| {
 		(Ok("strip"), Ok(file), True) => write_output!({ file, text, mode: Strip })
 		(Ok("checked"), Ok(file), True) => write_output!({ file, text, mode: Check })
 		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
+		(Ok("test"), Ok(file), True) => write_output!({ file, text, mode: Test })
 		_ => {
-			echo!("usage: kava strip|checked|counted <file> \"<program>\"...\n")
+			echo!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
