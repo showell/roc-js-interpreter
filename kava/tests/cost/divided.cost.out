@@ -1,0 +1,9 @@
+kava cost: divided.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
+PASS halved (divided.kava, line 5): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 512, 1024, 2048, 4096: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+PASS thirds (divided.kava, line 16): linear(xs.length) holds
+  n = 1024, 2048, 4096, 8192
+  counts 341, 682, 1365, 2730: ratio 2.00, 2.00, 2.00 a doubling; linear allows at most 2.08
+kava cost: 2 of 2 claims hold
+[exit 0]

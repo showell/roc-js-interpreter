@@ -1,0 +1,8 @@
+// refused: type: `words` is an array written with no type, which untyped code may change, and `first`'s parameter `xs` is string[]: give it its type where it is written: `const words: string[] = ...` (line 8, column 19)
+// An inferred array may reach untyped code, so it fits no typed place: the
+// near miss of inferred-array.kava.
+function first(xs: string[]): string {
+  return xs.join("");
+}
+const words = ["a", "b"];
+console.log(first(words));

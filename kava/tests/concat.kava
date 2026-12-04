@@ -1,0 +1,23 @@
+// `a.concat(b, ...)` of arrays of one scalar type is a fresh array of that
+// type: `a` and every argument copied in order, none of them changed. A
+// call with no argument is a copy. The near misses, an argument that is a
+// scalar and one of another type, are refused/concat-scalar-argument.kava
+// and refused/concat-other-type.kava.
+function joined(xs: i64[], ys: i64[]): i64[] {
+  return xs.concat(ys, xs);
+}
+
+function counted(words: string[]): i64 {
+  const both: string[] = words.concat(words);
+  return both.length;
+}
+
+function grown(xs: i32[]): i32[] {
+  const copy: i32[] = xs.concat();
+  copy.push(9);
+  return copy;
+}
+
+const xs: i64[] = [1, 2];
+const ns: i32[] = [5];
+console.log(joined(xs, [3]).join(","), counted(["a", "b"]), grown(ns).join(","), ns.length);

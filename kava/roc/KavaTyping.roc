@@ -67,6 +67,8 @@ KavaTyping :: [].{
 		Refused,
 		UntypedProperty,
 		UntypedArrayLiteral,
+		# An array written out of integer literals alone (`agreed_item`).
+		IntegerLiteralsAlone,
 		UntypedObjectLiteral,
 		Builtin,
 		DeclaredNowhere,
@@ -790,7 +792,10 @@ KavaTyping :: [].{
 			proved = match walk.bindings.get(variable) {
 				Ok({ binding: Typed(shape), .. }) => Ok(shape)
 				Ok({ binding: Local(Declared(shape)), .. }) => Ok(shape)
-				Ok({ binding: Local(Plain(shape)), .. }) => Ok(shape)
+				# An inferred array is no proved type: untyped code may change it.
+				Ok({ binding: Local(Plain(shape)), .. }) if !KavaTyping.is_changeable(shape) => {
+					Ok(shape)
+				}
 				_ => Err(Unproved)
 			}
 			match proved {
@@ -911,14 +916,21 @@ KavaTyping :: [].{
 		(Literal, Plain(scalar)) if KavaTyping.is_numeric(scalar) => other
 		(Plain(scalar), Literal) if KavaTyping.is_numeric(scalar) => one
 		(Declared(mine), Declared(theirs)) if mine == theirs => one
-		(Declared(mine), Plain(theirs)) if mine == theirs => one
-		(Plain(mine), Declared(theirs)) if mine == theirs => other
+		# An inferred array (a changeable `Plain`) may have reached untyped code,
+		# so it never joins a typed one: the two disagree.
+		(Declared(mine), Plain(theirs)) if KavaTyping.is_same_scalar(mine, theirs) => one
+		(Plain(mine), Declared(theirs)) if KavaTyping.is_same_scalar(mine, theirs) => other
 		(Plain(mine), Plain(theirs)) if mine == theirs => one
 		_ => Unknown({
 			subject: "",
 			why: GivenBoth(KavaTyping.description_of(one), KavaTyping.description_of(other)),
 		})
 	}
+
+	## Whether two types are one type that never changes in place, so a
+	## literal's or a builtin's value of it joins a typed one.
+	is_same_scalar : KavaTypes.Shape, KavaTypes.Shape -> Bool
+	is_same_scalar = |one, other| one == other and !KavaTyping.is_changeable(one)
 
 	description_of : KavaTyping.Known -> KavaTyping.Described
 	description_of = |known| match known {
@@ -960,6 +972,7 @@ KavaTyping :: [].{
 		Refused => "is refused"
 		UntypedProperty => "is a property, whose type isn't known"
 		UntypedArrayLiteral => "is an array written with no type"
+		IntegerLiteralsAlone => "is an array of integer literals alone, which agree on no type"
 		UntypedObjectLiteral => "is an object written with no type"
 		Builtin => "is a builtin"
 		DeclaredNowhere => "is declared nowhere"
@@ -1106,6 +1119,13 @@ KavaTyping :: [].{
 		mismatch = |found| "`${text}` is ${KavaTyping.name_of(found)}, and ${wanted}: ${fix}"
 		match known {
 			Declared(found) => Err(mismatch(found))
+			# An inferred array (`agreed_item`) is held by no type.
+			Plain(found) if KavaTyping.is_changeable(found) => {
+				named = KavaTyping.name_of(found)
+				inferred = "an array written with no type, which untyped code may change"
+				typed = "give it its type where it is written: `const ${text}: ${named} = ...`"
+				Err("`${text}` is ${inferred}, and ${wanted}: ${typed}")
+			}
 			Plain(found) => Err(mismatch(found))
 			Literal => Err("`${text}` is a number, and ${wanted}: ${fix}")
 			Unassigned => Err("`${text}` has no known type (${unset}), and ${wanted}: ${fix}")
@@ -1204,6 +1224,10 @@ KavaTyping :: [].{
 					Builtin => Str.concat(
 						"`${named}` is a builtin kava gives no type: ",
 						"write a ${target} value in its place",
+					)
+					IntegerLiteralsAlone => Str.concat(
+						"integer literals take their type from where they go: type the array ",
+						"where it is written: `const ${named}: i64[] = [...]`, or `i32[]`",
 					)
 					LoopHeadItem => Str.concat(
 						"write the array as a typed const before the loop, and loop over it: ",
@@ -1683,7 +1707,12 @@ KavaTyping :: [].{
 				}
 				(Declared(Items(item)), pattern) => KavaTyping.take_apart(
 					inside,
-					{ pattern, shape: item, at: loop.at },
+					{
+						pattern,
+						shape: item,
+						at: loop.at,
+						head: LoopHead,
+					},
 				)
 				(_, pattern) => {
 					why = match loop.iterable {
@@ -1770,7 +1799,6 @@ KavaTyping :: [].{
 		_ => walk
 	}
 
-	## A pattern that takes a typed value apart: refused when a part could be
 	## A name a loop's pattern declares, bound to its proved type.
 	typed_name : KavaTyping.Sweep,
 	{
@@ -1787,15 +1815,24 @@ KavaTyping :: [].{
 		Err(Unplaced) => walk
 	}
 
+	## A pattern that takes a typed value apart: refused when a part could be
 	## changed in place, since its names are untyped; otherwise its names are
-	## unknown, holding numbers, strings, booleans and bigints alone.
+	## unknown, holding numbers, strings, booleans and bigints alone, but for
+	## a top-level rest of an array (`[first, ...rest]`), a fresh copy of the
+	## items left over, so of the array's own type, and, in a loop's head
+	## (`head`), an item named with a default that is a literal of the item
+	## type (`[a = 0]`): past the array's end the item is `undefined` and the
+	## default applies, so the name always holds the item type. Any other
+	## item taken apart stays unknown, since past the array's end it is
+	## `undefined`.
 	take_apart : KavaTyping.Sweep,
 	{
 		pattern : Ast.Pattern,
 		shape : KavaTypes.Shape,
 		at : Ast.Where,
+		head : [LoopHead, Declaration],
 	} -> KavaTyping.Sweep
-	take_apart = |walk, { pattern, shape, at }| {
+	take_apart = |walk, { pattern, shape, at, head }| {
 		has_changeable_part = match shape {
 			Items(item) => KavaTyping.is_changeable(item)
 			Record(fields) => fields.any(|(_, field)| KavaTyping.is_changeable(field))
@@ -1807,8 +1844,84 @@ KavaTyping :: [].{
 			why = "a pattern takes a ${KavaTyping.name_of(shape)} apart, and ${parts}: ${by_name}"
 			KavaTyping.with_refusal(walk, { at, why })
 		} else {
-			KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
+			match (shape, pattern) {
+				(Items(item), ArrayPattern(items, rest)) => {
+					var $walk = walk
+					for each in items {
+						$walk = match each {
+							Item(
+								Leaf(ToName(name, slot, name_at)),
+								Defaulted(default),
+							) if head == LoopHead and KavaTyping.is_default_of(default, item) => {
+								KavaTyping.part_named(
+									$walk,
+									{
+										name,
+										slot,
+										at: name_at,
+										known: Declared(item),
+									},
+								)
+							}
+							Item(inner, _) => KavaTyping.pattern_unknown(
+								$walk,
+								{ pattern: inner, why: TakenApart },
+							)
+							Hole => $walk
+						}
+					}
+					match rest {
+						# A fresh copy of the items left over.
+						RestOf(Leaf(ToName(name, slot, name_at))) => KavaTyping.part_named(
+							$walk,
+							{
+								name,
+								slot,
+								at: name_at,
+								known: Declared(shape),
+							},
+						)
+						RestOf(inner) => KavaTyping.pattern_unknown(
+							$walk,
+							{ pattern: inner, why: TakenApart },
+						)
+						NoRest => $walk
+					}
+				}
+				_ => KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
+			}
 		}
+	}
+
+	## A name a pattern takes a typed part into: a local of the part's type,
+	## held as any local given a typed value is (`kept_in_local`).
+	part_named : KavaTyping.Sweep,
+	{
+		name : Str,
+		slot : Ast.Slot,
+		at : Ast.Where,
+		known : KavaTyping.Known,
+	} -> KavaTyping.Sweep
+	part_named = |walk, { name, slot, at, known }| match KavaTyping.variable_of(walk, slot) {
+		Ok(variable) => {
+			declared = KavaTyping.with_declared(walk, { at, variable })
+			kept = KavaTyping.kept_in_local(declared, { variable, name, known, at })
+			KavaTyping.bound(kept, { variable, name, binding: Local(known) })
+		}
+		Err(Unplaced) => walk
+	}
+
+	## Whether a default is a literal of a scalar type: a number of a number
+	## type's (a whole one in an integer's range), a string or a boolean.
+	is_default_of : Ast.Expression, KavaTypes.Shape -> Bool
+	is_default_of = |code, shape| match code {
+		Number(_) if shape == Number => True
+		Number(value) => {
+			KavaTyping.is_whole_literal(value) and KavaTyping.is_literal_of(value, shape)
+		}
+		Text(_) => shape == Text
+		Boolean(_) => shape == Boolean
+		_ => False
 	}
 
 	## Each name a pattern binds, untyped and unknown.
@@ -1976,7 +2089,12 @@ KavaTyping :: [].{
 						match known {
 							Declared(shape) => KavaTyping.take_apart(
 								after,
-								{ pattern, shape, at: declarator.at },
+								{
+									pattern,
+									shape,
+									at: declarator.at,
+									head: Declaration,
+								},
 							)
 							_ => KavaTyping.pattern_unknown(after, { pattern, why: BoundByPattern })
 						}
@@ -2079,11 +2197,21 @@ KavaTyping :: [].{
 		values : List(Ast.Element),
 		place : KavaTyping.UntypedPlace,
 	} -> KavaTyping.Sweep
-	untyped_reached = |walk, { values, place }| {
+	untyped_reached = |walk, reached| KavaTyping.untyped_read(walk, reached).walk
+
+	## `untyped_reached`'s walk, and what it found each value to be (a
+	## spread's, the spread value's own).
+	untyped_read : KavaTyping.Sweep,
+	{
+		values : List(Ast.Element),
+		place : KavaTyping.UntypedPlace,
+	} -> { walk : KavaTyping.Sweep, given : List(KavaTyping.Known) }
+	untyped_read = |walk, { values, place }| {
 		# The place is read before the walk is handed on, so nothing keeps the
 		# walk given alive while its tables grow (QUADRATIC.md, entry 16).
 		here = walk.here
 		var $walk = walk
+		var $given = []
 		for element in values {
 			value = match element {
 				Single(single) => single
@@ -2100,8 +2228,9 @@ KavaTyping :: [].{
 					at,
 				},
 			)
+			$given = $given.append(known)
 		}
-		$walk
+		{ walk: $walk, given: $given }
 	}
 
 	## A function: its parameters bound with their types, its body walked
@@ -2231,11 +2360,22 @@ KavaTyping :: [].{
 		_ => { name: "", parameters: [], result: Untyped }
 	}
 
-	## Whether no way reaches the end of the statements.
+	## Whether no way reaches the end of the statements. A function declared
+	## among them is hoisted to their start, not run where it is written, so
+	## the last statement that runs decides: one declared after a final
+	## `return` leaves the `return` last.
 	ends : List(Ast.Statement) -> Bool
-	ends = |codes| match codes.last() {
+	ends = |codes| match codes.drop_if(KavaTyping.is_hoisted).last() {
 		Ok(last) => KavaTyping.statement_ends(last)
 		Err(ListWasEmpty) => False
+	}
+
+	## Whether a statement is a function's declaration, which JavaScript
+	## hoists: it runs nothing where it is written.
+	is_hoisted : Ast.Statement -> Bool
+	is_hoisted = |code| match code {
+		FunctionDeclaration(_, _) => True
+		_ => False
 	}
 
 	statement_ends : Ast.Statement -> Bool
@@ -2247,8 +2387,41 @@ KavaTyping :: [].{
 		Try(
 			{ block: tried, handler: Caught(clause), .. },
 		) => KavaTyping.ends(tried.statements) and KavaTyping.ends(clause.body.statements)
-		Labelled(_, body) => KavaTyping.statement_ends(body)
+		# A `break` to its label leaves it, and the code after it runs.
+		Labelled(label, body) => {
+			KavaTyping.statement_ends(body) and !KavaTyping.breaks_to(body, label)
+		}
 		_ => False
+	}
+
+	## Whether a `break` inside the statement leaves the statement labelled
+	## `label`, by its number. A function written inside is another
+	## function's code, and no `break` leaves it.
+	breaks_to : Ast.Statement, U64 -> Bool
+	breaks_to = |code, label| {
+		inside = |codes| codes.any(|each| KavaTyping.breaks_to(each, label))
+		match code {
+			Break(Named(named)) => named == label
+			If(_, yes, no) => KavaTyping.breaks_to(yes, label) or KavaTyping.breaks_to(no, label)
+			While(loop) => KavaTyping.breaks_to(loop.body, label)
+			For(loop) => KavaTyping.breaks_to(loop.body, label)
+			ForOf(loop) => KavaTyping.breaks_to(loop.body, label)
+			BlockStatement(inner) => inside(inner.statements)
+			Try({ block: tried, handler, finalizer }) => {
+				caught = match handler {
+					Caught(clause) => inside(clause.body.statements)
+					Uncaught => False
+				}
+				finally_breaks = match finalizer {
+					Finally(final_block) => inside(final_block.statements)
+					NoFinally => False
+				}
+				inside(tried.statements) or caught or finally_breaks
+			}
+			Switch(switch) => switch.cases.any(|each| inside(each.statements))
+			Labelled(_, body) => KavaTyping.breaks_to(body, label)
+			_ => False
+		}
 	}
 
 	check_return : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
@@ -2508,6 +2681,32 @@ KavaTyping :: [].{
 					(walk, KavaTyping.unknown(KavaTyping.text_of(code), unmade))
 				}
 			}
+		# A Set made of an array, at a place typed `Set<T>`: a fresh Set of
+		# the array's items when the array is a `T[]` (its items copied in).
+		# Any other is an instance whose types aren't proved. The callee, the
+		# builtin `Set`, is read for nothing.
+		New(
+			Name("Set", Global(_), _),
+			[Single(source)],
+			_,
+		) =>
+			match want {
+				Want(Members(item)) => {
+					(after, known) = KavaTyping.expression(
+						walk,
+						{ code: source, want: Want(Items(item)) },
+					)
+					if known == Declared(Items(item)) {
+						(after, Declared(Members(item)))
+					} else {
+						(after, KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance))
+					}
+				}
+				_ => (
+					KavaTyping.free_type(walk, source).0,
+					KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance),
+				)
+			}
 		New(callee, arguments, _) => (
 			KavaTyping.elements_walked(KavaTyping.free_type(walk, callee).0, arguments),
 			KavaTyping.unknown(KavaTyping.text_of(code), UnprovedInstance),
@@ -2588,6 +2787,7 @@ KavaTyping :: [].{
 			(Declared(Text), "length") => (after, Declared(Whole64))
 			(Plain(Text), "length") => (after, Plain(Whole64))
 			(Declared(Items(_)), "length") => (after, Declared(Whole64))
+			(Plain(Items(_)), "length") => (after, Plain(Whole64))
 			(Declared(Keyed(_, _)), "size") => (after, Declared(Whole64))
 			(Declared(Members(_)), "size") => (after, Declared(Whole64))
 			(Declared(Instance(class_name)), _) => KavaTyping.instance_member(
@@ -2626,7 +2826,16 @@ KavaTyping :: [].{
 						after,
 						Declared(Items(Text)),
 					)
-					_ => (after, KavaTyping.unknown(text, UntypedProperty))
+					_ =>
+						match known {
+							# An array of integer literals alone: its own reason is its
+							# property's, the literals agreeing on no type.
+							Unknown({ why: IntegerLiteralsAlone, .. }) => {
+								array = KavaTyping.text_of(object)
+								(after, KavaTyping.unknown(array, IntegerLiteralsAlone))
+							}
+							_ => (after, KavaTyping.unknown(text, UntypedProperty))
+						}
 				}
 		}
 	}
@@ -2658,10 +2867,81 @@ KavaTyping :: [].{
 			}
 			($walk, Declared(Items(item)))
 		}
-		_ => (
-			KavaTyping.untyped_reached(walk, { values: items, place: ArrayLiteral }),
-			KavaTyping.unknown("", UntypedArrayLiteral),
-		)
+		_ => {
+			{ walk: reached, given } = KavaTyping.untyped_read(
+				walk,
+				{ values: items, place: ArrayLiteral },
+			)
+			match KavaTyping.agreed_item(items, given) {
+				Agreed(item) => (reached, Plain(Items(item)))
+				LiteralsAlone => (reached, KavaTyping.unknown("", IntegerLiteralsAlone))
+				Disagreed => (reached, KavaTyping.unknown("", UntypedArrayLiteral))
+			}
+		}
+	}
+
+	## The scalar type the items of an array written out with no typed place
+	## agree on, `given` what the walk found each to be: every item a single
+	## value of that one type, an integer literal among them fitting it.
+	## Integer literals alone agree on none (`LiteralsAlone`), since they take
+	## their type from where they go; a spread, an item of another type and an array or a
+	## record disagree. Such an array is inferred (`Plain`): it fits no typed
+	## place and may reach untyped code, so only its length and, written in
+	## a loop's head, its items are known (`iterated_item`).
+	agreed_item : List(Ast.Element),
+	List(KavaTyping.Known) -> [
+		Agreed(KavaTypes.Shape),
+		LiteralsAlone,
+		Disagreed,
+	]
+	agreed_item = |items, given| {
+		var $agreed = Err(NoneYet)
+		var $literals = []
+		for (element, known) in items.map2(given, |element, known| (element, known)) {
+			scalar = match known {
+				Declared(shape) if !KavaTyping.is_changeable(shape) => Ok(shape)
+				Plain(shape) if !KavaTyping.is_changeable(shape) => Ok(shape)
+				_ => Err(NoScalar)
+			}
+			match (element, scalar) {
+				(Single(Number(value)), _) if known == Literal => {
+					$literals = $literals.append(value)
+				}
+				(Single(_), Ok(shape)) =>
+					match $agreed {
+						Err(NoneYet) => {
+							$agreed = Ok(shape)
+						}
+						Ok(agreed) if agreed == shape => {}
+						Ok(_) => return Disagreed
+					}
+				_ => return Disagreed
+			}
+		}
+		match $agreed {
+			Ok(item) if $literals.all(|value| KavaTyping.is_literal_of(value, item)) => Agreed(item)
+			Err(NoneYet) if !$literals.is_empty() => LiteralsAlone
+			_ => Disagreed
+		}
+	}
+
+	## Whether a number literal is a safe integer, which an integer type
+	## may hold; one with a fraction or past 2^53 is a `number`.
+	is_whole_literal : F64 -> Bool
+	is_whole_literal = |value| {
+		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
+		value.div_trunc_by(1.0) == value and is_safe
+	}
+
+	## Whether a whole literal's value is one of a number type's: any for
+	## `number` and `i64` (a whole literal is a safe integer), `i32`'s range
+	## for `i32`, and none for any other type.
+	is_literal_of : F64, KavaTypes.Shape -> Bool
+	is_literal_of = |value, shape| match shape {
+		Number => True
+		Whole64 => True
+		Whole32 => value >= -2147483648.0 and value <= 2147483647.0
+		_ => False
 	}
 
 	## An object written out. Under a record type it has exactly the record's
@@ -2846,15 +3126,13 @@ KavaTyping :: [].{
 		want : KavaTyping.Want,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
 	literal = |walk, { value, want }| {
-		is_safe = value <= 9007199254740991.0 and value >= -9007199254740991.0
-		is_whole = value.div_trunc_by(1.0) == value and is_safe
-		if !is_whole {
+		if !KavaTyping.is_whole_literal(value) {
 			(walk, Plain(Number))
 		} else {
 			match want {
 				Want(Number) => (walk, Declared(Number))
 				Want(Whole32) =>
-					if value >= -2147483648.0 and value <= 2147483647.0 {
+					if KavaTyping.is_literal_of(value, Whole32) {
 						(walk, Declared(Whole32))
 					} else {
 						range = "from -2147483648 to 2147483647"
@@ -3051,38 +3329,6 @@ KavaTyping :: [].{
 			}
 		}
 
-	## The walk over a call's arguments, each held to the site's
-	## allow-list. A spread's values have no one proved type.
-	arguments_coerced : KavaTyping.Sweep,
-	{
-		site : KavaCoercions.Conversion,
-		arguments : List(Ast.Element),
-		at : Ast.Where,
-	} -> KavaTyping.Sweep
-	arguments_coerced = |walk, { site, arguments, at }| {
-		var $walk = walk
-		for argument in arguments {
-			(value, place) = match argument {
-				Single(code) => (code, KavaTyping.place_of(code, at))
-				Spread(code, spread_at) => (code, spread_at)
-			}
-			(after, known) = KavaTyping.free_type($walk, value)
-			seen = match argument {
-				Single(_) => known
-				Spread(_, _) => KavaTyping.unknown("", Spread)
-			}
-			$walk = KavaTyping.operands_coerced(
-				after,
-				{
-					site,
-					operands: [(value, seen)],
-					at: place,
-				},
-			)
-		}
-		$walk
-	}
-
 	comparator_name : Str
 	comparator_name = "the comparator"
 
@@ -3133,35 +3379,58 @@ KavaTyping :: [].{
 		at : Ast.Where,
 		skip : U64,
 	} -> KavaTyping.Sweep
-	builtin_called = |walk, { builtin, arguments, at, skip }| {
-		rest = arguments.drop_first(skip)
-		if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
-			KavaTyping.elements_walked(walk, rest)
+	builtin_called = |walk, call| KavaTyping.builtin_read(walk, call).walk
+
+	## `builtin_called`'s walk, and what it found each argument from the
+	## `skip`th to be: a spread's values have no one proved type.
+	builtin_read : KavaTyping.Sweep,
+	{
+		builtin : KavaCoercions.BuiltinCall,
+		arguments : List(Ast.Element),
+		at : Ast.Where,
+		skip : U64,
+	} -> { walk : KavaTyping.Sweep, given : List(KavaTyping.Known) }
+	builtin_read = |walk, { builtin, arguments, at, skip }| {
+		held = if walk.mode != Judging or !KavaTyping.is_held_code(walk) {
+			Unheld
 		} else {
 			match KavaCoercions.parameters(builtin, arguments.len()) {
-				Err(why) => KavaTyping.with_coercion_refusal(
-					KavaTyping.elements_walked(walk, rest),
-					{ at, why },
-				)
-				Ok(parameters) => {
-					var $walk = walk
-					var $index = skip
-					for argument in rest {
-						parameter = parameters.get($index) ?? Passed
-						$walk = KavaTyping.arguments_coerced(
-							$walk,
-							{
-								site: Argument(parameter),
-								arguments: [argument],
-								at,
-							},
-						)
-						$index = $index + 1
-					}
-					$walk
-				}
+				Ok(parameters) => Listed(parameters)
+				Err(why) => Unlisted(why)
 			}
 		}
+		var $walk = walk
+		var $given = []
+		var $index = skip
+		for argument in arguments.drop_first(skip) {
+			(value, place) = match argument {
+				Single(code) => (code, KavaTyping.place_of(code, at))
+				Spread(code, spread_at) => (code, spread_at)
+			}
+			(after, known) = KavaTyping.free_type($walk, value)
+			seen = match argument {
+				Single(_) => known
+				Spread(_, _) => KavaTyping.unknown("", Spread)
+			}
+			$walk = match held {
+				Listed(parameters) => KavaTyping.operands_coerced(
+					after,
+					{
+						site: Argument(parameters.get($index) ?? Passed),
+						operands: [(value, seen)],
+						at: place,
+					},
+				)
+				_ => after
+			}
+			$given = $given.append(seen)
+			$index = $index + 1
+		}
+		read = match held {
+			Unlisted(why) => KavaTyping.with_coercion_refusal($walk, { at, why })
+			_ => $walk
+		}
+		{ walk: read, given: $given }
 	}
 
 	coerced_value : KavaTyping.Known -> KavaCoercions.Evidence
@@ -4297,7 +4566,7 @@ KavaTyping :: [].{
 			"`${text}` hands the items of a ${array} to ",
 			"untyped code, which could change them: ${loop}",
 		)
-		read = KavaTyping.builtin_called(
+		{ walk: read, given: arguments_known } = KavaTyping.builtin_read(
 			walk,
 			{
 				builtin: OfArray(method),
@@ -4381,7 +4650,19 @@ KavaTyping :: [].{
 			}
 			"pop" => (walked, KavaTyping.unknown(text, MayBeUndefined))
 			"shift" => (walked, KavaTyping.unknown(text, MayBeUndefined))
-			"concat" => (walked, KavaTyping.unknown(text, NewUntypedArray))
+			# A fresh copy of the same type when the items are scalars and every
+			# argument is an array of that type. Anything else is a new array with
+			# no type: a scalar argument is appended as an item, an array of
+			# another type mixes two, and an array of arrays or records would
+			# share its items.
+			"concat" => {
+				is_same_array = |known| known == Declared(Items(item))
+				if !hands_over and arguments_known.all(is_same_array) {
+					(walked, Declared(Items(item)))
+				} else {
+					(walked, KavaTyping.unknown(text, NewUntypedArray))
+				}
+			}
 			"splice" => (walked, KavaTyping.unknown(text, NewUntypedArray))
 			"map" => (walked, KavaTyping.unknown(text, CallbackAnswer))
 			"forEach" => (walked, KavaTyping.unknown(text, IsUndefined))
@@ -4403,11 +4684,17 @@ KavaTyping :: [].{
 	}
 
 	## What a `for...of` walks, as an array of its items' type: a typed
-	## What a `for...of` walks, as an array of its items' type: a typed
-	## array's items, a Set's, and a Map's keys or values walked in place
-	## (`for (const k of m.keys())`).
+	## array's items, a Set's, a Map's keys or values walked in place
+	## (`for (const k of m.keys())`), a string's characters, each a string,
+	## and the items of an inferred array
+	## written in the loop's head (`for (const k of [n, 0])`), which nothing
+	## else holds, so no untyped code changes it while the loop walks it.
 	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
 	iterated_item = |walk, iterable| {
+		is_written_here = match iterable {
+			ArrayLit(_) => True
+			_ => False
+		}
 		walked = match iterable {
 			# `m.entries()` walks the Map itself.
 			Call(Member(object, "entries", _), [], _) =>
@@ -4437,6 +4724,11 @@ KavaTyping :: [].{
 			Err(Plain) =>
 				match KavaTyping.free_type(walk, iterable) {
 					(after, Declared(Members(item_type))) => (after, Declared(Items(item_type)))
+					(after, Plain(Items(item_type))) if is_written_here => {
+						(after, Declared(Items(item_type)))
+					}
+					(after, Declared(Text)) => (after, Declared(Items(Text)))
+					(after, Plain(Text)) => (after, Declared(Items(Text)))
 					found => found
 				}
 		}

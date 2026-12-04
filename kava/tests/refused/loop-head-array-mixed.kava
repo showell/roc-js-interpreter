@@ -1,0 +1,10 @@
+// refused: type: `t + k` has no known type (`k` is an item of an array written in the loop's head, which has no type), and `t` is i64: write the array as a typed const before the loop, and loop over it: `const items: i64[] = [...]; for (const k of items)` (line 7, column 31)
+// An i32 and an i64 agree on no one item type (arrays don't widen), so the
+// items written in the loop's head have none: the near miss of
+// loop-head-array.kava.
+function total(a: i32, b: i64): i64 {
+  let t: i64 = 0;
+  for (const k of [a, b]) t = t + k;
+  return t;
+}
+console.log(total(1, 2));

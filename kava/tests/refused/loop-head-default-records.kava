@@ -1,0 +1,9 @@
+// refused: type: a pattern takes a { a: i64 }[] apart, and its untyped names could change the parts: read its parts by their typed name instead (line 6, column 14)
+// Rows of records hold parts that can change, so the pattern is refused:
+// a near miss of loop-head-default.kava.
+function firsts(grid: { a: i64 }[][]): i64 {
+  let t: i64 = 0;
+  for (const [r = { a: 0 }] of grid) t += r.a;
+  return t;
+}
+console.log(firsts([[{ a: 1 }]]));

@@ -1,0 +1,7 @@
+// refused: type: `xs.concat(5)` has no known type (it is a new array with no type), and `joined`'s result is i64[]: annotate where `xs.concat(5)` comes from as `i64[]` (line 5, column 10)
+// A scalar argument is appended as an item, so the answer is no typed
+// array: the near miss of concat.kava.
+function joined(xs: i64[]): i64[] {
+  return xs.concat(5);
+}
+console.log(joined([1]));

@@ -1,0 +1,16 @@
+// `new Set(xs)` at a place typed `Set<T>`, `xs` a `T[]`, is a fresh Set of
+// the array's items: the items are copied in, so the array and the Set
+// change apart. An array written out there is held to `T` item by item.
+// The near miss, an array of another type, is
+// refused/set-of-array-other-type.kava.
+function distinct(xs: i64[]): i64 {
+  const seen: Set<i64> = new Set(xs.slice());
+  seen.add(100);
+  return seen.size;
+}
+
+const words: string[] = ["a", "b", "a"];
+const kept: Set<string> = new Set(words);
+words.push("c");
+const small: Set<i32> = new Set([1, 2, 2]);
+console.log(distinct([1, 2, 2, 3]), kept.size, kept.has("c"), small.size, words.length);

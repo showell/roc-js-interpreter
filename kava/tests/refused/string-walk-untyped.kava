@@ -1,0 +1,14 @@
+// refused: type: `c` has no known type (it is an item of a value with no known type), and `isVowel`'s parameter `c` is string: type the array the loop walks where it is declared: `const items: string[] = ...` (line 10, column 17)
+// A value of no known type may be any iterable, so its items have no type:
+// the near miss of string-walk.kava.
+function isVowel(c: string): boolean {
+  return "aeiou".includes(c);
+}
+function vowels(s): i64 {
+  let count: i64 = 0;
+  for (const c of s) {
+    if (isVowel(c)) count++;
+  }
+  return count;
+}
+console.log(vowels("java"));

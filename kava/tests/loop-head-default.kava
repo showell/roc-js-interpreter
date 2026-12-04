@@ -1,0 +1,23 @@
+// In a loop's head over an array of scalar rows, an item named with a
+// default that is a literal of the row's item type (`[a = 0]`) has that
+// type: past a row's end the item is `undefined` and the default applies.
+// The near misses stay unknown: no default
+// (refused/loop-head-default-none.kava), a default of another type
+// (refused/loop-head-default-other.kava), a default that is no literal
+// (refused/loop-head-default-expression.kava), a nested pattern
+// (refused/loop-head-default-nested.kava), rows of records
+// (refused/loop-head-default-records.kava), and a declaration's item
+// (refused/loop-head-default-declared.kava).
+function firsts(grid: i64[][]): i64 {
+  let t: i64 = 0;
+  for (const [a = 0, b = 10] of grid) t += a + b;
+  return t;
+}
+
+function labels(rows: string[][]): string {
+  let out: string = "";
+  for (const [word = "-", ...more] of rows) out = out + word + more.length;
+  return out;
+}
+
+console.log(firsts([[], [1], [2, 3]]), labels([["x", "y"], []]));

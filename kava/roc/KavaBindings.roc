@@ -1943,7 +1943,8 @@ KavaBindings :: [].{
 	## them), a concatenation
 	## (`xs.concat(ys)`, `[].concat(ys)`), a plain assignment's value, a sum or
 	## difference, each branch of a choice (`c ? ys : xs` is as long as either
-	## is), a part of one by a number (`e / 2`, `e * 2`, `Math.floor(e)`), a
+	## is), a part of one by a number (`e / 2`, `divTrunc(e, 2)`,
+	## `divFloor(e, 2)`, `e * 2`, `Math.floor(e)`), a
 	## `Math.min` or `Math.max` of them (at most their sum), and numbers. Any
 	## other value that reads a name (`xs[0]`, `id(ys)`, `m * m`, `2 ** m`) is
 	## opaque: kava can't trace its size.
@@ -2066,6 +2067,15 @@ KavaBindings :: [].{
 				right_side,
 				_,
 			) if is_part(right_side) => KavaBindings.size_sources(left_side)
+			# kava's integer divisions, read where no program's binding of the
+			# name stands (Resolve leaves kava's own names undeclared).
+			Call(
+				Name(division, Undeclared, _),
+				[Single(dividend), Single(divisor)],
+				_,
+			) if (division == "divTrunc" or division == "divFloor") and is_part(divisor) => {
+				KavaBindings.size_sources(dividend)
+			}
 			Binary(Multiply, left_side, Number(_), _) => KavaBindings.size_sources(left_side)
 			Binary(Multiply, Number(_), right_side, _) => KavaBindings.size_sources(right_side)
 			Conditional(_, yes, no) => both(yes, no)
