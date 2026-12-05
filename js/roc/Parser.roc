@@ -1236,7 +1236,7 @@ Parser :: [].{
 		Name(text, slot, at) => Ok(ToName(text, slot, at))
 		Member(object, key, _) => Ok(ToMember(object, key))
 		Index(object, key, _) => Ok(ToIndex(object, key))
-		ArrayLit(_) => Err(ParserBasics.fault_at(site, "unsupported: destructuring"))
+		ArrayLit(_, _) => Err(ParserBasics.fault_at(site, "unsupported: destructuring"))
 		ObjectLit(_) => Err(ParserBasics.fault_at(site, "unsupported: destructuring"))
 		Chain(_) => Err(
 			ParserBasics.fault_at(site, "SyntaxError: Invalid left-hand side in assignment"),
@@ -1757,7 +1757,7 @@ Parser :: [].{
 			}
 			Punct("[") => {
 				items = Parser.expression_list(after, { close: "]", what: "item" })?
-				Ok({ parser: items.parser, value: ArrayLit(items.value) })
+				Ok({ parser: items.parser, value: ArrayLit(items.value, site) })
 			}
 			Punct("{") => Parser.object_rest(after)
 			Punct("/") => Err(ParserBasics.fault_here(parser, "unsupported: regular expressions"))

@@ -185,6 +185,71 @@ KavaProgram :: [].{
 		"\n",
 	)
 
+	## Arrays written out in typed places, and two in untyped ones, the
+	## places an expect below names by line and column: `?:`'s arms under a
+	## `return`, an argument, a nested literal and its empty item, an empty
+	## literal under a typed `const`; an untyped `const`'s literal of agreed
+	## items, and an untyped parameter's argument.
+	proved_literals_program : Str
+	proved_literals_program = Str.join_with(
+		[
+			"function pick(flag: boolean): boolean[] {",
+			"  return flag ? [true, false] : [];",
+			"}",
+			"function count(cells: boolean[]): i64 {",
+			"  return cells.length;",
+			"}",
+			"function rows(): boolean[][] {",
+			"  return [[true], []];",
+			"}",
+			"function show(v) {",
+			"  return v;",
+			"}",
+			"const totals: i64[] = [];",
+			"const names = [\"a\", \"b\"];",
+			"console.log(count([false, true]), pick(true), rows(), totals, names, show([1]));",
+		],
+		"\n",
+	)
+
+	## An array written out in a typed place keeps its type at its `[`,
+	## wherever the place is: a `?:` arm under a `return` (an empty one
+	## too), an argument, a nested literal and each of its items, an empty
+	## literal under a typed `const`. One with no typed place keeps none,
+	## even when its items agree on a type: an untyped `const`'s, and an
+	## untyped parameter's argument.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_literals_program)
+		literal = |line, column| proved.expressions.get({ node: ArrayLit, at: { line, column } })
+		booleans = Items(Boolean)
+		arms = literal(2, 17) == Ok(booleans) and literal(2, 33) == Ok(booleans)
+		argument = literal(15, 19) == Ok(booleans)
+		nested = literal(8, 10) == Ok(Items(booleans))
+			and literal(8, 11) == Ok(booleans)
+			and literal(8, 19) == Ok(booleans)
+		empty = literal(13, 23) == Ok(Items(Whole64))
+		untyped = literal(14, 15).is_err() and literal(15, 75).is_err()
+		arms and argument and nested and empty and untyped
+	}
+
+	## A typed place refuses a literal whose item doesn't fit it, where the
+	## same literal of fitting items is read, its type kept at its `[`.
+	expect {
+		read_of = |text| KavaProgram.read({
+			file: "l.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		})
+		fitting = "const cells: boolean[] = [true];\nconsole.log(cells);"
+		misfit = "const cells: boolean[] = [1];\nconsole.log(cells);"
+		kept = KavaProgram.proved_of(fitting).expressions.get({
+			node: ArrayLit,
+			at: { line: 1, column: 26 },
+		}) == Ok(Items(Boolean))
+		kept and read_of(fitting).is_ok() and read_of(misfit).is_err()
+	}
+
 	## A local typed where it is declared keeps its type: `total` is an i32,
 	## and so is its `+=` with `i` an i32.
 	expect {

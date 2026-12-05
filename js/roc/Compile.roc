@@ -1203,7 +1203,7 @@ expression_compiled = |state, tree|
 			compiled($state, $ops)
 		}
 		Name(name, slot, site) => name_read(state, { name: name, slot: slot, at: site })
-		ArrayLit(items) => {
+		ArrayLit(items, _) => {
 			if items.any(|item| is_spread(item)) {
 				elements_array(state, items)
 			} else {
@@ -1511,7 +1511,7 @@ is_pure = |expression| match expression {
 	Undefined => True
 	Name(_, _, _) => True
 	Template(_, parts) => parts.all(is_pure)
-	ArrayLit(items) => items.all(is_pure_element)
+	ArrayLit(items, _) => items.all(is_pure_element)
 	ObjectLit(parts) => parts.all(
 		|part| match part {
 			Field(p) => is_pure(p.value)

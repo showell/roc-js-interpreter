@@ -1893,7 +1893,7 @@ KavaContracts :: [].{
 	expression_parts : Ast.Expression -> List(Ast.Expression)
 	expression_parts = |expression| match expression {
 		Template(_, inner) => inner
-		ArrayLit(elements) => KavaContracts.elements_parts(elements)
+		ArrayLit(elements, _) => KavaContracts.elements_parts(elements)
 		ObjectLit(parts) => {
 			parts.map(
 				|part| match part {

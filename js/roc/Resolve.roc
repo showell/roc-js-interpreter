@@ -280,7 +280,7 @@ Resolve :: [].{
 			Null => Null
 			Undefined => Undefined
 			Name(name, _, site) => Name(name, Resolve.slot(scopes, name), site)
-			ArrayLit(items) => ArrayLit(items.map(|item| Resolve.element(scopes, item)))
+			ArrayLit(items, at) => ArrayLit(items.map(|item| Resolve.element(scopes, item)), at)
 			ObjectLit(parts) => ObjectLit(
 				parts.map(
 					|part| match part {
