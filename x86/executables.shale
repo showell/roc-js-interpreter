@@ -79,16 +79,55 @@ function kava_text(text, file?)
   return KAVA_MARK .. file .. "\x00" .. text
 end
 
--- What a driver run printed and how it ended, and what it took: `{code,
--- out, ms, cpu_ms}`, the code -1 when it didn't exit (x86/ladder.shale's
--- rung 1 holds `cpu_ms` to each race's compile budget). `mode`, when given, is the driver's second argument
--- (js-x86's `inlined`). Its limit is 120 s: about three times the slowest
--- compile measured, the dev js-x86 lowering the SAT race (retired since, tag
--- parked/sat-race) in 36 to 40 s of
--- wall time (28 to 34 s of CPU) at a load of 3 to 4 on the box's 2 cores
--- (2026-11-28; 25 s of wall time and 22 s of CPU at a load of 2.3 once the
--- lowering's post-passes ran only on its answer and its frame plans were
--- made once a code).
+-- ── Hang guards ────────────────────────────────────────────────────────────
+--
+-- A run's time limit is a hang guard only, never a speed check: a correct
+-- program must pass on a loaded box, and check.shale runs beside lanes at
+-- a load of 4 and more on the box's 2 cores, where a run takes two to
+-- three times its quiet time. So each kind of run's guard is about five
+-- times the slowest run of that kind on a quiet box, and never under a
+-- minute (a run of a fraction of a second gets the minute: a process's
+-- start alone can take seconds under load). A run past its guard ends
+-- "timeout", and the failure says so in words (`hung`, below).
+--
+-- A driver's compile: 120 s, about five times the slowest compile measured
+-- under it, the dev js-x86 lowering the SAT race (retired since, tag
+-- parked/sat-race) in 25 s of wall time and 22 s of CPU at a load of 2.3
+-- (2026-11-28; 36 to 40 s at a load of 3 to 4). The gate's slowest now is
+-- js/tests/54-big-daddy.js, 2.95 s quiet (2026-12-05).
+const DRIVER_GUARD_MS = 120000
+-- An executable's run: 160 s, five times the slowest quiet run, 31.8 s
+-- (js/tests/57-map-set-churn.js under gcalways, 2026-12-05); others under
+-- gcalways take about 30 s. It was 60 s, which a loaded box passed.
+const EXECUTABLE_GUARD_MS = 160000
+-- node's run of a program, the oracle: a minute, the floor; the slowest of
+-- the 240 programs of x86/tests/, js/tests/, wasm/tests/ and kava/tests/
+-- took 0.33 s quiet (x86/tests/many-lines.js, 2026-12-05).
+const NODE_GUARD_MS = 60000
+
+-- The words for a run `r` (one of this file's, which carry `ended` and
+-- `guard_ms`) that passed its hang guard: `stopped at its hang guard of
+-- 160 s (gcalways)`, `mode` naming the run; nil for a run that ended
+-- before it.
+function hung(r, mode)
+  if r.ended ~= "timeout" then return nil end
+  return "stopped at its hang guard of " .. (r.guard_ms // 1000) .. " s (" .. mode .. ")"
+end
+
+-- The last few lines of a run's output, for a failure's line: a program
+-- that printed a megabyte can't push the failure's own words out of a
+-- tier's tail (check.shale keeps a tier's last lines).
+function last_lines(out)
+  local all = lines(trim(out))
+  if #all <= 5 then return trim(out) end
+  return "(" .. (#all - 5) .. " lines before) " .. join(last(all, 5), "\n")
+end
+
+-- What a driver run printed and how it ended, and what it took: `{ended,
+-- code, out, ms, cpu_ms, guard_ms}`, the code -1 when it didn't exit
+-- (x86/ladder.shale's rung 1 holds `cpu_ms` to each race's compile
+-- budget). `mode`, when given, is the driver's second argument (js-x86's
+-- `inlined`). Its limit is DRIVER_GUARD_MS, a hang guard.
 function driver_run(exe, argument, mode?)
   local argv = {exe, argument}
   if starts_with(argument, KAVA_MARK) then
@@ -101,9 +140,8 @@ function driver_run(exe, argument, mode?)
     end
   end
   if mode ~= nil then push(argv, mode) end
-  local r = run(argv, {timeout_ms = 120000, whole = 4000000, want = WANT_DRIVER})
-  if r.ended ~= "exit" then return {code = -1, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms} end
-  return {code = r.code, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
+  local r = run(argv, {timeout_ms = DRIVER_GUARD_MS, whole = 4000000, want = WANT_DRIVER})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = DRIVER_GUARD_MS}
 end
 
 -- ── Timed runs, pinned (x86/LADDER.md, rungs 2 and 3) ─────────────────────
@@ -393,8 +431,9 @@ function written_executable(who, exe, argument, path)
   return hex_written(who, made.out, path)
 end
 
--- An executable's run: `{ended, code, out, ms, cpu_ms}`, stdout and stderr
--- together, the code -1 when it didn't exit. `argument`, when given, is the
+-- An executable's run: `{ended, code, out, ms, cpu_ms, guard_ms}`, stdout
+-- and stderr together, the code -1 when it didn't exit, its limit
+-- EXECUTABLE_GUARD_MS, a hang guard. `argument`, when given, is the
 -- executable's first argument: `heapwalk` walks the heap at its exit and at
 -- a stop, every block's header checked (x86/roc/Heap.roc), and prints
 -- nothing more unless a header is wrong; `gcalways` also collects at every
@@ -407,11 +446,12 @@ function executable_run(path, argument?, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_BINARY})
-  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
+  local r = run(argv, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 1000000, want = WANT_BINARY})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = EXECUTABLE_GUARD_MS}
 end
 
--- node's run of the program at `path`, the oracle: `{code, out, ms, cpu_ms}`,
+-- node's run of the program at `path`, the oracle: `{ended, code, out, ms,
+-- cpu_ms, guard_ms}`, its limit NODE_GUARD_MS, a hang guard,
 -- its timers on a virtual clock (js/node_clock.cjs), so their order can't
 -- move with the box's load. `given`, when given, is the program's
 -- arguments, after its path.
@@ -420,6 +460,6 @@ function node_run(path, given?)
   if given ~= nil then
     for a in given do push(argv, a) end
   end
-  local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
-  return {code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms}
+  local r = run(argv, {timeout_ms = NODE_GUARD_MS, whole = 1000000, want = WANT_NODE})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, guard_ms = NODE_GUARD_MS}
 end

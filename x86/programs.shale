@@ -160,28 +160,34 @@ function held_to_node(exe, dir, js_path, copy?)
   end
   local given = program_arguments(js_path)
   local made = driver_run(exe, text)
-  if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. trim(made.out) end
+  if hung(made, "js-x86") ~= nil then return hung(made, "js-x86") end
+  if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. last_lines(made.out) end
   replace(path, bytes_of_hex(WHO, made.out))
   must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
   local r = executable_run(path, HEAP_WALK, given)
   local n = node_run(node_path, given)
-  if n.code ~= 0 then return "node exited " .. n.code .. ": " .. trim(n.out) end
-  if r.ended ~= "exit" or r.code ~= 0 then return "the executable ended " .. r.ended .. " " .. r.code .. ": " .. trim(r.out) end
+  if hung(n, "node") ~= nil then return hung(n, "node") end
+  if n.code ~= 0 then return "node exited " .. n.code .. ": " .. last_lines(n.out) end
+  if hung(r, HEAP_WALK) ~= nil then return hung(r, HEAP_WALK) end
+  if r.ended ~= "exit" or r.code ~= 0 then return "the executable ended " .. r.ended .. " " .. r.code .. ": " .. last_lines(r.out) end
   if r.out ~= n.out then return "it printed " .. json_write(r.out) .. ", node " .. json_write(n.out) end
   local mode = TORTURE
   if has_item(TORTURE_SAMPLED, js_path) then mode = SAMPLED end
   local t = executable_run(path, mode, given)
-  if t.ended ~= "exit" or t.code ~= 0 then return "with " .. mode .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. trim(t.out) end
+  if hung(t, mode) ~= nil then return hung(t, mode) end
+  if t.ended ~= "exit" or t.code ~= 0 then return "with " .. mode .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. last_lines(t.out) end
   if t.out ~= n.out then return "with " .. mode .. ", it printed " .. json_write(t.out) .. ", node " .. json_write(n.out) end
   local flip = driver_run(exe, text, FLIP)
-  if flip.code ~= 0 then return "js-x86 " .. FLIP .. " exited " .. flip.code .. ": " .. trim(flip.out) end
+  if hung(flip, "js-x86 " .. FLIP) ~= nil then return hung(flip, "js-x86 " .. FLIP) end
+  if flip.code ~= 0 then return "js-x86 " .. FLIP .. " exited " .. flip.code .. ": " .. last_lines(flip.out) end
   if flip.out ~= made.out then
     flipped.count = flipped.count + 1
     local flip_path = path .. "-" .. FLIP
     replace(flip_path, bytes_of_hex(WHO, flip.out))
     must(run({"chmod", "755", real(flip_path)}, {timeout_ms = 10000, whole = 4000}))
     local f = executable_run(flip_path, HEAP_WALK, given)
-    if f.ended ~= "exit" or f.code ~= 0 then return "with " .. FLIP .. ", the executable ended " .. f.ended .. " " .. f.code .. ": " .. trim(f.out) end
+    if hung(f, FLIP .. " " .. HEAP_WALK) ~= nil then return hung(f, FLIP .. " " .. HEAP_WALK) end
+    if f.ended ~= "exit" or f.code ~= 0 then return "with " .. FLIP .. ", the executable ended " .. f.ended .. " " .. f.code .. ": " .. last_lines(f.out) end
     if f.out ~= n.out then return "with " .. FLIP .. ", it printed " .. json_write(f.out) .. ", node " .. json_write(n.out) end
   end
   return nil
@@ -191,7 +197,9 @@ end
 -- instructions}`, and why it differs from the count the program's first line holds,
 -- or nil.
 function inlined_count(exe, js_path)
-  local said = trim(driver_run(exe, read(js_path), "inlined").out)
+  local made = driver_run(exe, read(js_path), "inlined")
+  if hung(made, "js-x86 inlined") ~= nil then return {sites = 0, instructions = 0, why = hung(made, "js-x86 inlined")} end
+  local said = trim(made.out)
   local m = re_find(said, "^inlined: ([0-9]+) sites, ([0-9]+) instructions$")
   if m == nil then return {sites = 0, instructions = 0, why = "js-x86 inlined said " .. json_write(said)} end
   local counted = {sites = tonumber(m.groups[1]), instructions = tonumber(m.groups[2])}
@@ -204,7 +212,9 @@ end
 -- instructions}`, and why it differs from the count the program's first
 -- line holds, or nil.
 function versioned_count(exe, js_path)
-  local said = trim(driver_run(exe, read(js_path), "versioned").out)
+  local made = driver_run(exe, read(js_path), "versioned")
+  if hung(made, "js-x86 versioned") ~= nil then return {loops = 0, instructions = 0, why = hung(made, "js-x86 versioned")} end
+  local said = trim(made.out)
   local m = re_find(said, "^versioned: ([0-9]+) loops, ([0-9]+) instructions$")
   if m == nil then return {loops = 0, instructions = 0, why = "js-x86 versioned said " .. json_write(said)} end
   local counted = {loops = tonumber(m.groups[1]), instructions = tonumber(m.groups[2])}
@@ -216,7 +226,9 @@ end
 -- Why the program `text` had the whole runtime passed with it, not the
 -- runtime's post-passes done once (RuntimePosts), or nil.
 function posts_why(exe, text)
-  local said = trim(driver_run(exe, text, "posts").out)
+  local made = driver_run(exe, text, "posts")
+  if hung(made, "js-x86 posts") ~= nil then return hung(made, "js-x86 posts") end
+  local said = trim(made.out)
   if not starts_with(said, "posts: beside (") then return "js-x86 posts said " .. json_write(said) .. ", not \"posts: beside (...)\"" end
   -- One more Jumps over what the post-passes left takes nothing out, as it
   -- takes nothing from posts_of_whole's: beside left no jump to just after
@@ -237,21 +249,24 @@ function held_to_refusal(exe, dir, js_path)
   local refused = re_find(first, "^// refused: (.+)$")
   local stops = re_find(first, "^// stops: (.+)$")
   local made = driver_run(exe, read(js_path))
+  if hung(made, "js-x86") ~= nil then return hung(made, "js-x86") end
   if refused ~= nil then
     if made.code ~= 1 then return "js-x86 exited " .. made.code .. ", not 1" end
     return refusal_fault(WHO, js_path, "js-x86: refused: ", made.out)
   end
   if stops == nil then return "its first line is neither `// refused: <text>` nor `// stops: <text>`" end
-  if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. trim(made.out) end
+  if made.code ~= 0 then return "js-x86 exited " .. made.code .. ": " .. last_lines(made.out) end
   local path = executable_path(dir, js_path)
   replace(path, bytes_of_hex(WHO, made.out))
   must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
   local given = program_arguments(js_path)
   local r = executable_run(path, HEAP_WALK, given)
+  if hung(r, HEAP_WALK) ~= nil then return hung(r, HEAP_WALK) end
   if r.ended ~= "exit" or r.code ~= 1 then return "the executable ended " .. r.ended .. " " .. r.code .. ", not exit 1" end
   local said = lines(trim(r.out))
   if #said == 0 or said[#said] ~= stops.group then return "the executable's last line is " .. json_write(trim(r.out)) .. ", not " .. json_write(stops.group) end
   local t = executable_run(path, TORTURE, given)
+  if hung(t, TORTURE) ~= nil then return hung(t, TORTURE) end
   if t.ended ~= r.ended or t.code ~= r.code or t.out ~= r.out then return "with " .. TORTURE .. ", the executable ended " .. t.ended .. " " .. t.code .. ": " .. json_write(trim(t.out)) end
   return nil
 end

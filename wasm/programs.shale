@@ -65,11 +65,27 @@ function js_files(dir)
   return out
 end
 
--- What the driver printed for the program `text`, and how it ended.
+-- Each run's time limit is a hang guard only, by x86/executables.shale's
+-- rule (its "Hang guards"): about five times the slowest run of its kind
+-- on a quiet box, never under a minute. Both kinds here get the minute:
+-- js-to-wasm's slowest compile of wasm/tests/ took 0.06 s quiet, node's
+-- slowest original 0.12 s, and the slowest run of a whole pass 1.2 s
+-- (2026-12-05).
+const DRIVER_GUARD_MS = 60000
+const RUN_GUARD_MS = 60000
+
+-- The words for a run that passed its hang guard, `mode` naming the run,
+-- or nil.
+function hung(r, mode)
+  if r.ended ~= "timeout" then return nil end
+  return "stopped at its hang guard of " .. (r.guard_ms // 1000) .. " s (" .. mode .. ")"
+end
+
+-- What the driver printed for the program `text`, and how it ended:
+-- `{ended, code, out, guard_ms}`, the code -1 when it didn't exit.
 function driver_run(exe, file, text)
-  local r = run({exe, "file=" .. file, text}, {timeout_ms = 60000, whole = 4000000, want = WANT_DRIVER})
-  if r.ended ~= "exit" then return {code = -1, out = r.out} end
-  return {code = r.code, out = r.out}
+  local r = run({exe, "file=" .. file, text}, {timeout_ms = DRIVER_GUARD_MS, whole = 4000000, want = WANT_DRIVER})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, guard_ms = DRIVER_GUARD_MS}
 end
 
 -- The bytes of the hex `spaced` written to `path` by xxd, held to the
@@ -84,10 +100,11 @@ function hex_written(spaced, path)
   return nil
 end
 
--- node's run of `argv`: `{code, out}`, stdout and stderr together.
+-- A run of `argv` (node, or wasmtime running a module): `{ended, code,
+-- out, guard_ms}`, stdout and stderr together.
 function node_run(argv)
-  local r = run(argv, {timeout_ms = 60000, whole = 1000000, want = WANT_NODE})
-  return {code = get(r, "code", -1), out = r.out}
+  local r = run(argv, {timeout_ms = RUN_GUARD_MS, whole = 1000000, want = WANT_NODE})
+  return {ended = r.ended, code = get(r, "code", -1), out = r.out, guard_ms = RUN_GUARD_MS}
 end
 
 -- The arguments the program at `path` runs with, under node and as a
@@ -128,6 +145,7 @@ function held_to_node(exe, dir, js_path)
   local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
   if not exists(port) then return "it has no port " .. port end
   local made = driver_run(exe, basename(port), read(port))
+  if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
   local path = dir .. "/" .. re_replace(basename(js_path), "\\.js$", ".wasm")
   local bad = hex_written(trim(made.out), path)
@@ -135,6 +153,7 @@ function held_to_node(exe, dir, js_path)
   local given = program_arguments(js_path)
   local wanted = held_transcript(port)
   if wanted == nil then wanted = node_run(with_arguments({"node", real(js_path)}, given)) end
+  if has_key(wanted, "ended") and hung(wanted, "node") ~= nil then return hung(wanted, "node") end
   if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
   local runners = {
     {who = "node", argv = with_arguments({"node", real("wasm/host.mjs"), real(path)}, given)},
@@ -142,6 +161,7 @@ function held_to_node(exe, dir, js_path)
   }
   for runner in runners do
     local got = node_run(runner.argv)
+    if hung(got, runner.who) ~= nil then return hung(got, runner.who) end
     if got.code ~= 0 then return "under " .. runner.who .. " the module ended " .. got.code .. ": " .. trim(got.out) end
     if got.out ~= wanted.out then return "under " .. runner.who .. " it printed " .. json_write(got.out) .. ", node " .. json_write(wanted.out) end
   end
@@ -154,6 +174,7 @@ function held_to_trap(exe, dir, path)
   local trap = re_find(lines(read(path))[1], "^// trap: (.+)$")
   if trap == nil then return "its first line is not `// trap: <text>`" end
   local made = driver_run(exe, basename(path), read(path))
+  if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 0 then return "js-to-wasm exited " .. made.code .. ": " .. trim(made.out) end
   local wasm = dir .. "/" .. re_replace(basename(path), "\\.kava$", ".wasm")
   local bad = hex_written(trim(made.out), wasm)
@@ -165,6 +186,7 @@ function held_to_trap(exe, dir, path)
   }
   for runner in runners do
     local got = node_run(runner.argv)
+    if hung(got, runner.who) ~= nil then return hung(got, runner.who) end
     if got.code ~= 1 then return "under " .. runner.who .. " the module ended " .. got.code .. ", not 1: " .. trim(got.out) end
     if not contains(got.out, trap.group) then return "under " .. runner.who .. " it printed " .. json_write(got.out) .. ", not " .. json_write(trap.group) end
   end
@@ -175,6 +197,7 @@ end
 -- when given (a port waiting on one), else its first line's.
 function refused_as(exe, path, text?)
   local made = driver_run(exe, basename(path), read(path))
+  if hung(made, "js-to-wasm") ~= nil then return hung(made, "js-to-wasm") end
   if made.code ~= 1 then return "js-to-wasm exited " .. made.code .. ", not 1: " .. trim(made.out) end
   return refusal_fault(WHO, path, "js-to-wasm: ", made.out, text)
 end

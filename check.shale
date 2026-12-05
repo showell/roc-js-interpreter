@@ -213,7 +213,10 @@ function lints()
 end
 
 -- One tier script's run: its lines other than PASS ones printed, and its
--- verdict a line here. `limit_ms` is its time limit, ten minutes unless
+-- verdict a line here. It keeps a failed tier's last 200 lines, so the
+-- failure's own lines show (each program's line, as `<program>: stopped at
+-- its hang guard of 160 s (gcalways)`), above Shale's reports, which come
+-- last. `limit_ms` is its time limit, ten minutes unless
 -- given. `summary`, when given, is the prefix of the script's summary line:
 -- the last line starting with it is the one shown, wherever Shale's `──`
 -- lines fall (a `── budgets from the script's header` line comes first).
@@ -224,7 +227,7 @@ function script_check(script, what, args?, limit_ms?, summary?)
   end
   local limit = 600000
   if limit_ms ~= nil then limit = limit_ms end
-  local r = run(argv, {timeout_ms = limit, tail = 80, not_re = "^PASS "})
+  local r = run(argv, {timeout_ms = limit, tail = 200, not_re = "^PASS "})
   -- A run stopped by its timeout has no exit code: it failed, and says so,
   -- since the tier's own lines stop wherever the limit caught it.
   if not has_key(r, "code") then
