@@ -31,7 +31,7 @@
 -- script), every file under a folder its header names by a relative path (a
 -- package or a platform; a URL is in the root's text already), the pinned
 -- compiler's version (roc-version), the mode and the flags, and BUILD_FORM,
--- how this script runs the compiler. The files are hashed by `git hash-object`, one program
+-- how this script runs the compiler, and `allow` when given. The files are hashed by `git hash-object`, one program
 -- for all of them.
 --
 -- **AN APP ON A PLATFORM WITH A C HOST** (its header's platform folder holds
@@ -166,6 +166,10 @@ function key_of(paths, flags, native)
   local hs = lines(trim(r.out))
   if #hs ~= #paths then fail(WHO .. ": git gave " .. #hs .. " hashes for " .. #paths .. " inputs") end
   local text = {"roc " .. trim(read("roc-version")), "mode " .. MODE, "flags " .. join(flags, " "), "form " .. BUILD_FORM}
+  -- The warning a build may make is in the key, since a build made under
+  -- one `allow` is no proof for a caller with none; a build with none
+  -- keeps the key it had before this line.
+  if ALLOW ~= "" then push(text, "allow " .. ALLOW) end
   for i = 1, #paths do push(text, "file " .. paths[i] .. " " .. hs[i]) end
   if native then
     push(text, "native " .. NATIVE_FORM)
@@ -233,9 +237,10 @@ function main()
   for f in flags do push(argv, f) end
   push(argv, "--output=" .. real(part) .. "/" .. NAME)
   if host ~= nil then argv = native_archive_argv(roc, APP, flags, made) end
-  local r = run(argv, {cwd = dirname(APP), timeout_ms = 1800000, tail = 40, nice = 19, want = WANT_ROC})
+  -- The whole output, since a warning's ● line can come before any tail.
+  local r = run(argv, {cwd = dirname(APP), timeout_ms = 1800000, whole = 50000000, nice = 19, want = WANT_ROC})
   if went_wrong(r.out, allow) or not exists(made) then
-    print(trim(r.out))
+    print(join(last(lines(trim(r.out)), 200), "\n"))
     remove_tree(part)
     fail(WHO .. ": the " .. MODE .. " build of " .. NAME .. " (" .. APP .. ") failed")
   end
