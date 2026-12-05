@@ -35,6 +35,11 @@
 ## it, with its zero divisor's trap before and its overflow's after;
 ## `divFloor` is the same, floored; `wrapI32` is ToInt32, the low 32 bits.
 ##
+## **AN INTEGER HOLDS NO -0** (kava/LANGUAGE.md, "No -0"). An i32's or an
+## i64's answer kept as a double is stored back from its truncation where
+## doubles could make -0: `*`, unary `-`, `%`, the divisions and `toI32`
+## and `toI64` of a double (`unsigned_items`).
+##
 ## Every trap kava found must land on an instruction of the program
 ## (`unplaced`): one that doesn't is refused by name, never compiled
 ## without its trap.
@@ -176,11 +181,24 @@ TypedLowering :: [].{
 						label: ok_label(site, "zero"),
 					},
 				)
+				# `-4 % 2` is -0 in doubles; an integer's is 0.
+				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
+				unsigned = if LoweringBasics.is_integer(LoweringBasics.kind_below(after, 0)) {
+					[]
+				} else {
+					List.concat(
+						[
+							Instruction(MovsdLoad({ to: Xmm0, from: answer })),
+							Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+						],
+						unsigned_items(answer),
+					)
+				}
 				Ok({
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| List.concat(zeroed, lowered.statements),
+						|_| [zeroed, lowered.statements, unsigned].join(),
 					),
 				})
 			}
@@ -278,11 +296,24 @@ TypedLowering :: [].{
 					LoweringBasics.without_top(after, 1),
 					narrowed_kind(kind, trap.range),
 				)
+				# A double's `*` and `-` may be -0 (`0 * -1`, `-x` of 0), which an
+				# integer never is: the truncation `range_items` left in `rax`
+				# goes back as the answer. An `Integer` is never -0. `+` and `-`
+				# of two integers that aren't -0 never make one.
+				signs = match instruction {
+					Binary(Multiply, _) | Unary(Negate, _) => !LoweringBasics.is_integer(kind)
+					_ => False
+				}
+				unsigned = if signs {
+					unsigned_items(answer)
+				} else {
+					[]
+				}
 				Ok({
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| List.concat(lowered.statements, checked),
+						|_| [lowered.statements, checked, unsigned].join(),
 					),
 					falls: Falls(narrowed),
 				})
@@ -491,7 +522,7 @@ narrowed_kind = |kind, range|
 
 ## The statements that throw `message` when the value at `place`, of
 ## `kind`, lies outside `scalar`'s `range`: none for an `Integer` already
-## within it.
+## within it. A double's truncation is left in `rax` (`unsigned_items`).
 range_items : LoweringBasics.Site,
 {
 	place : X86.Mem,
@@ -672,6 +703,15 @@ bounds_items = |
 	].join()
 }
 
+## The whole number in `rax` stored at `place` as a double: a double's
+## truncation made the answer, which is the double itself but 0 for -0, as
+## an i32 or an i64 holds no -0 (kava/LANGUAGE.md, "No -0").
+unsigned_items : X86.Mem -> List(Assembly.Statement)
+unsigned_items = |place| [
+	Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+	Instruction(MovsdStore({ to: place, from: Xmm0 })),
+]
+
 ## The throw of `message`, then `label`, where the test's way on lands.
 thrown_items : LoweringBasics.Site, { message : Str, label : Str } -> List(Assembly.Statement)
 thrown_items = |site, { message, label }| [
@@ -726,11 +766,13 @@ conversion_items = |site, { state, count, name, trap }| {
 		("divTrunc", 2, Divided) | ("divFloor", 2, Divided) => {
 			left = LoweringBasics.kind_below(state, 1)
 			right = LoweringBasics.kind_below(state, 0)
-			# A zero divisor traps first, then the quotient truncated, its
-			# sign kept (Math.trunc(-1 / 2) is -0), then its range. A floor
-			# is the truncation less one when the quotient lies below it; the
-			# range's test holds for it too, since an integer quotient past
-			# the range's edge is a whole one (a divisor of 1 or -1).
+			# A zero divisor traps first, then the quotient truncated, then
+			# its range. A floor is the truncation less one when the quotient
+			# lies below it; the range's test holds for it too, since an
+			# integer quotient past the range's edge is a whole one (a divisor
+			# of 1 or -1). The answer is the truncation as a double, so a
+			# quotient of 0 is 0 whatever the signs (`Math.trunc(-1 / 2)` is
+			# -0 in doubles; an integer holds no -0).
 			zeroed = zero_items(
 				site,
 				{
@@ -780,21 +822,7 @@ conversion_items = |site, { state, count, name, trap }| {
 			} else {
 				[]
 			}
-			truncated = [
-				Instruction(Cvtsi2sd({ to: Xmm1, from: Rax })),
-				Instruction(MovqFromXmm({ to: Rcx, from: Xmm1 })),
-				Instruction(MovqFromXmm({ to: Rdx, from: Xmm0 })),
-				Emit.shr(Rdx, 63),
-				Emit.shl(Rdx, 63),
-				Instruction(
-					Alu({
-						operation: Or,
-						to: Rcx,
-						from: Rdx,
-					}),
-				),
-				Emit.store(callee, Rcx),
-			]
+			truncated = unsigned_items(callee)
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, |_|
@@ -905,10 +933,16 @@ conversion_items = |site, { state, count, name, trap }| {
 					}
 				}
 			}
+			# A double's answer is its truncation, which the test left in
+			# `rax`: `toI64(-0)` is 0, as an integer holds no -0.
+			answered = if LoweringBasics.is_integer(kind) {
+				[Emit.load(Rax, argument(0)), Emit.store(callee, Rax)]
+			} else {
+				unsigned_items(callee)
+			}
 			Ok(
 				LoweringBasics.falling(
-					LoweringBasics.site_items(site, |_|
-						tested({}).concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)])),
+					LoweringBasics.site_items(site, |_| tested({}).concat(answered)),
 					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.range)),
 				),
 			)

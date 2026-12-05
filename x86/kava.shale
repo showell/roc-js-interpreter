@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=1000000000
+-- budget: steps=300000000 arena_bytes=1000000000 programs=1500
 -- x86/kava.shale: js-x86 on KavaScript (`js-x86 kava "<program>"`), held to
 -- node, its oracle. From the repository's root:
 --
@@ -32,10 +32,12 @@ use("./executables.shale")
 use("./heavy_lock.shale")
 
 const WHO = "x86/kava.shale"
--- The programs of kava/tests/ whose typed integers trap, each held to its
--- checked build's transcript: compiled code must mean what checked mode
--- means. Each holds its traps whole (typed.kava and collections.kava
--- stopped at a fraction console.log couldn't write until 2026-11-29).
+-- The programs of kava/tests/ whose typed integers trap, or print 0 where
+-- node prints -0 (an integer holds no -0, kava/LANGUAGE.md, "No -0":
+-- integer-zero.kava), each held to its checked build's transcript:
+-- compiled code must mean what checked mode means. Each holds its traps
+-- whole (typed.kava and collections.kava stopped at a fraction console.log
+-- couldn't write until 2026-11-29).
 const CHECKED = {
   ["kava/tests/absolute.kava"] = true,
   ["kava/tests/collections.kava"] = true,
@@ -63,6 +65,7 @@ const CHECKED = {
   ["kava/tests/holes-p43_hole_no_guard.kava"] = true,
   ["kava/tests/holes-q01_chain_index_trap.kava"] = true,
   ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
+  ["kava/tests/integer-zero.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,

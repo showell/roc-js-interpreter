@@ -7,7 +7,9 @@
 // Integer here is a difference (`i - 20`).
 //
 // Typed, an integer's `/` is refused and kava has no floor division (only
-// `divTrunc`, rounded toward 0), so each floor is a number's.
+// `divTrunc`, rounded toward 0), so each floor is a number's. A typed
+// integer holds no -0 (kava/LANGUAGE.md, "No -0"), so its `%`'s -0 is 0,
+// and the port is held to its checked build (integer-floor.checked.out).
 function floor_sum(from: i32, to: i32, by: i32): number {
   let s: number = 0;
   for (let i: i32 = from; i < to; i++) s = s + Math.floor(toNumber(i - 50) / toNumber(by));

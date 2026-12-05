@@ -12,7 +12,10 @@
 --   - is written by `kava checked` and `kava strip` (so it passed every
 --     static rule, the type rules among them) and run by node, and what node
 --     printed and its exit are exactly what node prints running the
---     original `.js`;
+--     original `.js`; but a port with a `<name>.checked.out` beside it has
+--     its checked build held to that file, where kava's meaning differs from
+--     JavaScript's on purpose (an integer's -0 is 0, kava/LANGUAGE.md, "No
+--     -0"), and wasm/programs.shale holds its module to the same file;
 --   - is typed: every parameter of a function, a method, a constructor or
 --     an arrow carries a `: T` (a line-level reading of the source, not the
 --     tree's; the type rules themselves prove the rest);
@@ -108,7 +111,12 @@ function held(exe, out_dir, name)
     replace(js, r.out)
     local got = node_transcript(js)
     if mode == "checked" and guard_fired(got) then return "a type's guard fired in its checked run" end
-    if got ~= want then return mode .. ": " .. first_difference(want, got) end
+    local held = PORTS .. "/" .. name .. ".checked.out"
+    if mode == "checked" and exists(held) then
+      if got ~= read(held) then return "checked: " .. first_difference(read(held), got) .. " (held to " .. held .. ")" end
+    elseif got ~= want then
+      return mode .. ": " .. first_difference(want, got)
+    end
   end
   return nil
 end

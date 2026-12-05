@@ -16,7 +16,10 @@
 --     what each printed and its exit code must be node's running the
 --     original, exactly; an original whose first line is `// arguments:
 --     <words>` runs with those words as its arguments, under node and as
---     the module alike;
+--     the module alike; a port with a `<name>.checked.out` beside it
+--     is held to that instead, its checked build's
+--     transcript, where kava's meaning differs from JavaScript's on
+--     purpose (an integer's -0 is 0, kava/LANGUAGE.md, "No -0");
 --   - each port of PORTS_REFUSED isn't compiled yet, and must come to the
 --     refusal it names (js-to-wasm exits 1, its last line `js-to-wasm: `
 --     then the text, exactly), so the list moves when one compiles;
@@ -109,6 +112,17 @@ function with_arguments(argv, given)
   return out
 end
 
+-- The port's checked build's transcript, `<name>.checked.out` beside it,
+-- as `{code, out}`, or nil for a port held to node: kava/wasm_ports.shale
+-- holds the file to the port's checked build under node.
+function held_transcript(port)
+  local held = re_replace(port, "\\.kava$", ".checked.out")
+  if not exists(held) then return nil end
+  local m = re_find(read(held), "^([\\s\\S]*)\\[exit (\\d+)\\]\\n$")
+  if m == nil then fail(WHO .. ": " .. held .. " doesn't end in its exit, `[exit N]`") end
+  return {code = parse_int(m.groups[2]), out = m.groups[1]}
+end
+
 -- Why the port of the program at `js_path` failed, or nil.
 function held_to_node(exe, dir, js_path)
   local port = PORTS .. "/" .. re_replace(basename(js_path), "\\.js$", ".kava")
@@ -119,7 +133,8 @@ function held_to_node(exe, dir, js_path)
   local bad = hex_written(trim(made.out), path)
   if bad ~= nil then return bad end
   local given = program_arguments(js_path)
-  local wanted = node_run(with_arguments({"node", real(js_path)}, given))
+  local wanted = held_transcript(port)
+  if wanted == nil then wanted = node_run(with_arguments({"node", real(js_path)}, given)) end
   if wanted.code ~= 0 then return "node exited " .. wanted.code .. ": " .. trim(wanted.out) end
   local runners = {
     {who = "node", argv = with_arguments({"node", real("wasm/host.mjs"), real(path)}, given)},
@@ -202,7 +217,8 @@ function main()
     if why ~= nil then push(wrong, p .. ": " .. why) end
   end
   if #wrong > 0 then fail(WHO .. ": " .. #wrong .. " of " .. (#held + #traps + #refused) .. " programs failed:\n" .. join(wrong, "\n")) end
-  print("wasm/programs: " .. compiled .. " typed ports printed under node and under wasmtime what node prints running their originals, " .. waiting .. " ports came to the refusals they wait on, " .. #traps .. " trapped as checked mode traps, exit 1 and its message, under both, and " .. #refused .. " programs came to their refusals")
+  local checked = #glob(PORTS .. "/*.checked.out")
+  print("wasm/programs: " .. compiled .. " typed ports printed under node and under wasmtime what node prints running their originals (" .. checked .. " what their checked builds print, an integer's -0 being 0), " .. waiting .. " ports came to the refusals they wait on, " .. #traps .. " trapped as checked mode traps, exit 1 and its message, under both, and " .. #refused .. " programs came to their refusals")
 end
 
 main()
