@@ -189,7 +189,7 @@ Kind : [
 	Boolean,
 	# An array (wasm/roc/Arrays.roc), a NaN-boxed `i64`, by its items' field
 	# (wasm/roc/Fields.roc).
-	Array(Fields.Field),
+	Array(Fields.Item),
 	# An array's `push`, which a method lookup on it finds.
 	ArrayPush,
 	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
@@ -241,7 +241,7 @@ Holds : [
 	HoldsNumber,
 	HoldsText,
 	HoldsBoolean,
-	HoldsArray(Fields.Field),
+	HoldsArray(Fields.Item),
 	HoldsObject(Fields.Shape),
 	HoldsScalar(Replaced),
 ]
@@ -259,7 +259,7 @@ Placement : [Unplaced, Placed(List({ site : U64, first : U64 }))]
 ## An empty array literal's items, by its site (Fields.roc's `Pending`):
 ## the field of what a push or a store onto it puts in, gathered as the
 ## signatures are.
-Hint : { site : Fields.Site, mark : Fields.Field }
+Hint : Fields.Hint
 
 ## Every code's signature and the hints of the empty array literals, as
 ## `signatures_of` gathers them, and each code's walk in the pass that found
@@ -347,7 +347,7 @@ Context : {
 	# Each empty array literal's items, as far as they are known, and once
 	# gathered, each site's items (empty while gathering).
 	hints : List(Hint),
-	hint_marks : Dict(Fields.Site, Fields.Field),
+	hint_marks : Dict(Fields.Site, Fields.Item),
 	# Each string constant's address in memory, by its text.
 	constants : Dict(Str, U64),
 	routines : U64,
@@ -1072,7 +1072,7 @@ resolved_kind : Kind, List(Hint) -> Kind
 resolved_kind = |kind, hints| match kind {
 	Array(items) => Array(Fields.apply_hints(items, hints))
 	Object(shape) => Object(
-		shape.map(|keyed| { ..keyed, field: Fields.apply_hints(keyed.field, hints) }),
+		shape.map(|keyed| { ..keyed, field: Fields.apply_field_hints(keyed.field, hints) }),
 	)
 	_ => kind
 }
@@ -1090,7 +1090,7 @@ settled_hints = |program, gathered_hints| {
 				MakeArray(0) => {
 					site = { code: index, at }
 					if !$hints.any(|each| each.site == site) {
-						$hints = $hints.append({ site, mark: Number })
+						$hints = $hints.append({ site, mark: Settled(Number) })
 					}
 				}
 				_ => {}
@@ -1123,9 +1123,10 @@ found_hints = |context, { states, earlier_hints }| {
 		match put {
 			[Array(Pending(site)), _, given] =>
 				match field_of_kind(given) {
-					Ok(mark) =>
+					Ok(field) => {
+						mark = Settled(field)
 						match $found.find_first(|each| each.site == site) {
-							Ok(had) if had.mark == Number and mark != had.mark => {
+							Ok(had) if had.mark == Settled(Number) and mark != had.mark => {
 								others = $found.drop_if(|each| each.site == site)
 								$found = others.append({ site, mark })
 							}
@@ -1134,6 +1135,7 @@ found_hints = |context, { states, earlier_hints }| {
 								$found = $found.append({ site, mark })
 							}
 						}
+					}
 					Err(_) => {}
 				}
 			_ => {}
@@ -1231,7 +1233,7 @@ shape_field = |shape| match shape {
 	Number | Whole32 | Whole64 => Ok(Number)
 	Text => Ok(Text)
 	Boolean => Ok(Boolean)
-	Items(item) => Ok(Array(shape_field(item)?))
+	Items(item) => Ok(Array(Settled(shape_field(item)?)))
 	Record(fields) => {
 		var $shape = []
 		for (key, field) in fields {
@@ -1271,15 +1273,21 @@ typed_over = |signatures, code_types|
 ## put as the items `wanted` has there. A literal's type is its consumer's.
 consumer_hints : Kind, Kind -> List(Hint)
 consumer_hints = |found, wanted| match (found, wanted) {
-	(Array(had), Array(typed)) => field_hints(had, typed)
+	(Array(had), Array(typed)) => item_hints(had, typed)
 	(Object(had), Object(typed)) => shape_hints(had, typed)
+	_ => []
+}
+
+item_hints : Fields.Item, Fields.Item -> List(Hint)
+item_hints = |had, typed| match (had, typed) {
+	(Pending(site), _) => [{ site, mark: typed }]
+	(Settled(inner), Settled(typed_inner)) => field_hints(inner, typed_inner)
 	_ => []
 }
 
 field_hints : Fields.Field, Fields.Field -> List(Hint)
 field_hints = |had, typed| match (had, typed) {
-	(Pending(site), _) => [{ site, mark: typed }]
-	(Array(inner), Array(typed_inner)) => field_hints(inner, typed_inner)
+	(Array(inner), Array(typed_inner)) => item_hints(inner, typed_inner)
 	(Object(inner), Object(typed_inner)) => shape_hints(inner, typed_inner)
 	_ => []
 }
@@ -2700,7 +2708,7 @@ reads_kept = |context, { walk, settled }| {
 ## (Fields.is_pending).
 is_pending_kind : Kind -> Bool
 is_pending_kind = |kind| match kind {
-	Array(items) => Fields.is_pending(items)
+	Array(items) => Fields.is_item_pending(items)
 	Object(shape) => Fields.is_pending(Object(shape))
 	_ => False
 }
@@ -4459,7 +4467,7 @@ free_operand = |context, { states, end }| {
 			Ok(LoadLocal(index)),
 			Ok(GetIndex(site)),
 		) if plain(array) and integer(index) =>
-			if holds_at(array, end - 3) == HoldsArray(Boolean) {
+			if holds_at(array, end - 3) == HoldsArray(Settled(Boolean)) {
 				Ok({ operand: Item({ array, index, site }), start: end - 3 })
 			} else {
 				Err(NotFree)
@@ -4560,7 +4568,7 @@ branch_free_lowered = |context, { low, test }| {
 						LocalGet(inside),
 						Select,
 					],
-					Arrays.item_load_instructions(Boolean),
+					Arrays.item_load_instructions(Settled(Boolean)),
 					and_in,
 				])
 			}
@@ -6371,7 +6379,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Process, .. }) if name == "argv" => {
 				made = Call(arguments_routine(low.routines, Arguments.array_routine))
 				taken = operands(low, 1)
-				Ok(push(taken.low, { kind: Array(Text), instructions: [made] }))
+				Ok(push(taken.low, { kind: Array(Settled(Text)), instructions: [made] }))
 			}
 			Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
 			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
@@ -6693,12 +6701,12 @@ conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI
 
 ## Whether a kind is an array of numbers.
 is_numbers_array : StackEntry -> Bool
-is_numbers_array = |entry| entry.kind == Array(Number)
+is_numbers_array = |entry| entry.kind == Array(Settled(Number))
 
 ## An array of numbers is one; of strings, not.
 expect {
-	numbers = is_numbers_array({ kind: Array(Number), held: OnStack })
-	numbers and !is_numbers_array({ kind: Array(Text), held: OnStack })
+	numbers = is_numbers_array({ kind: Array(Settled(Number)), held: OnStack })
+	numbers and !is_numbers_array({ kind: Array(Settled(Text)), held: OnStack })
 }
 
 ## Whether the value on top is a literal divisor no whole dividend's
@@ -7103,7 +7111,7 @@ array_made = |context, { low, count, at }| {
 	base = size - count
 	routine = |number| Call(ready.routines + Strings.routines_count + number)
 	items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
-	field = match items.first() {
+	held = match items.first() {
 		Err(_) => {
 			site = { code: context.index, at }
 			# While the kinds are gathered the array's kind names its site, so
@@ -7113,7 +7121,7 @@ array_made = |context, { low, count, at }| {
 			} else {
 				match context.hint_marks.get(site) {
 					Ok(hinted) => hinted
-					Err(_) => Number
+					Err(_) => Settled(Number)
 				}
 			}
 		}
@@ -7137,7 +7145,7 @@ array_made = |context, { low, count, at }| {
 					return Err("an array literal of ${kind_said(kind)} and ${kind_said(other)}")
 				}
 			}
-			chosen
+			Settled(chosen)
 		}
 	}
 	# Rule O1 keeps the value for its free (`owned_sites`).
@@ -7156,31 +7164,31 @@ array_made = |context, { low, count, at }| {
 	for depth in base..<size {
 		$item_codes = $item_codes.append(read_instructions(ready, depth))
 	}
-	stored = Arrays.literal_instructions({ array: ready.texts, field, items: $item_codes })
+	stored = Arrays.literal_instructions({ array: ready.texts, held, items: $item_codes })
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
 		out: made.concat(stored),
 	}
-	Ok(push(rest, { kind: Array(field), instructions: [LocalGet(ready.texts)] }))
+	Ok(push(rest, { kind: Array(held), instructions: [LocalGet(ready.texts)] }))
 }
 
 ## The kind of an array's items, by their field, or the refusal of items no
 ## push or store has named yet.
-item_kind : Context, Fields.Field -> Try(Kind, Str)
+item_kind : Context, Fields.Item -> Try(Kind, Str)
 item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
 	Pending(_) => Err("an item of an array nothing is put in")
-	field => Ok(kind_of_field(field))
+	Settled(field) => Ok(kind_of_field(field))
 }
 
 ## Whether a value of `given` may be put in an array whose items each hold
 ## `held`: its field is theirs, or, while the kinds are gathered, one of them
 ## is still pending.
-item_fits : Context, { held : Fields.Field, given : Kind } -> Try({}, Str)
+item_fits : Context, { held : Fields.Item, given : Kind } -> Try({}, Str)
 item_fits = |context, { held: items, given }| {
 	field = field_of_kind(given).map_err(|_| "an array's item that is ${kind_said(given)}")?
-	pending = Fields.is_pending(items) or Fields.is_pending(field)
-	if field == items or (context.gathering and pending) {
+	pending = Fields.is_item_pending(items) or Fields.is_pending(field)
+	if Settled(field) == items or (context.gathering and pending) {
 		Ok({})
 	} else {
 		match item_kind(context, items) {
@@ -7204,7 +7212,7 @@ items_said = |kind| match kind {
 
 ## The call of the array routine that does what the numbers' routine
 ## `number` does, for an array of these items.
-array_routine : Low, { held : Fields.Field, number : U64 } -> Wasm.Instruction
+array_routine : Low, { held : Fields.Item, number : U64 } -> Wasm.Instruction
 array_routine = |low, chosen| {
 	first = low.routines + Strings.routines_count
 	Call(first + Arrays.routine_of(chosen))
@@ -7280,7 +7288,7 @@ item_put : Context,
 item_put = |context, { low, place, unchecked }| {
 	taken = operands(low, 3)
 	(items, given) = match (place, taken.kinds) {
-		(AtIndex, [Array(found), Integer, kind]) if found == Number => {
+		(AtIndex, [Array(found), Integer, kind]) if found == Settled(Number) => {
 			item_fits(context, { held: found, given: kind })?
 			store = array_routine(taken.low, { held: found, number: Arrays.store_routine })
 			# The index waits in its own depth local, free once it is taken,
@@ -7361,7 +7369,7 @@ item_put = |context, { low, place, unchecked }| {
 		AtIndex => {
 			item_fits(context, { held: items, given })?
 			store = array_routine(taken.low, { held: items, number: Arrays.store_routine })
-			code = if items == Number {
+			code = if items == Settled(Number) {
 				number_stored(taken.low, store)
 			} else {
 				[store]
@@ -7525,9 +7533,6 @@ kind_of_field = |field| match field {
 	Text => Text
 	Array(items) => Array(items)
 	Object(shape) => Object(shape)
-	# Only an array's items are pending (`array_made`), and `item_kind`
-	# refuses them before they reach here.
-	Pending(_) => crash "Lower.kind_of_field: no field holds a pending site"
 }
 
 ## A refusal of a field written with a value of another kind than its own.

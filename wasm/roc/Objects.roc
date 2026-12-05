@@ -377,15 +377,15 @@ expect false_bits.to_u64_wrap() == 0xFFF9000000000002
 ## object's among them, is missing.
 expect {
 	point : Fields.Field
-	point = Object([{ key: "x", field: Number }, { key: "y", field: Array(Text) }])
+	point = Object([{ key: "x", field: Number }, { key: "y", field: Array(Settled(Text)) }])
 	inner : Fields.Field
-	inner = Object([{ key: "c", field: Array(Number) }, { key: "d", field: Text }])
+	inner = Object([{ key: "c", field: Array(Settled(Number)) }, { key: "d", field: Text }])
 	shape = [
 		{ key: "a", field: Number },
 		{ key: "b", field: inner },
-		{ key: "e", field: Array(point) },
+		{ key: "e", field: Array(Settled(point)) },
 	]
-	Objects.field_of(shape, "e") == Ok({ slot: 2, field: Array(point) })
+	Objects.field_of(shape, "e") == Ok({ slot: 2, field: Array(Settled(point)) })
 		and Objects.field_of(shape, "c") == Err(Missing)
 }
 

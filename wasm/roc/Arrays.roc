@@ -28,9 +28,9 @@
 ##
 ## **An array's items' field** (wasm/roc/Fields.roc) is the lowering's
 ## knowledge of what every item holds, kept in the array's kind so kinds
-## compare by `==`: `Number` for an array of numbers, else a string's, a
-## boolean's, an array's or an object's of one shape, which reads back each
-## item as that shape. Every item of an array holds what its field says, so
+## compare by `==`: `Settled(Number)` for an array of numbers, else a
+## string's, a boolean's, an array's or an object's of one shape, which
+## reads back each item as that shape. Every item of an array holds what its field says, so
 ## a store of anything else is refused before the module is made; an array
 ## of mixed kinds is refused. While the lowering gathers the kinds, an empty
 ## literal's items are `Pending` until a push or a store onto it names them
@@ -242,9 +242,9 @@ Arrays :: [].{
 
 	## How far an item's index is shifted to its place in an array of these
 	## items: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
-	item_shift : Fields.Field -> I32
+	item_shift : Fields.Item -> I32
 	item_shift = |items| match items {
-		Boolean => 0
+		Settled(Boolean) => 0
 		_ => value_shift
 	}
 
@@ -252,19 +252,19 @@ Arrays :: [].{
 	## routine `number` does (`item_routine`, `store_routine` or
 	## `push_routine`): that one for numbers, its byte twin for booleans, its
 	## value twin for any other, by what each item holds (`held`).
-	routine_of : { held : Fields.Field, number : U64 } -> U64
+	routine_of : { held : Fields.Item, number : U64 } -> U64
 	routine_of = |{ held, number }| match held {
-		Number => number
-		Boolean => number + Arrays.byte_item_routine - Arrays.item_routine
+		Settled(Number) => number
+		Settled(Boolean) => number + Arrays.byte_item_routine - Arrays.item_routine
 		_ => number + Arrays.value_item_routine - Arrays.item_routine
 	}
 
 	## The code that loads the item at the address on the stack as its wasm
 	## value: a number's double, a boolean's byte, any other's boxed `i64`.
-	item_load_instructions : Fields.Field -> List(Wasm.Instruction)
+	item_load_instructions : Fields.Item -> List(Wasm.Instruction)
 	item_load_instructions = |items| match items {
-		Number => [F64Load(Arrays.item_place)]
-		Boolean => [I32Load8U(byte_place)]
+		Settled(Number) => [F64Load(Arrays.item_place)]
+		Settled(Boolean) => [I32Load8U(byte_place)]
 		_ => [I64Load(Arrays.item_place)]
 	}
 
@@ -274,13 +274,13 @@ Arrays :: [].{
 	## first.
 	literal_instructions : {
 		array : U64,
-		field : Fields.Field,
+		held : Fields.Item,
 		items : List(List(Wasm.Instruction)),
 	} -> List(Wasm.Instruction)
-	literal_instructions = |{ array, field, items }| {
+	literal_instructions = |{ array, held, items }| {
 		record = [LocalGet(array), I32WrapI64]
-		numbers = field == Number
-		booleans = field == Boolean
+		numbers = held == Settled(Number)
+		booleans = held == Settled(Boolean)
 		var $out = if numbers or booleans or items.is_empty() {
 			[]
 		} else {
@@ -883,12 +883,12 @@ expect Arrays.header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
 expect {
 	made = Arrays.literal_instructions({
 		array: 7,
-		field: Boolean,
+		held: Settled(Boolean),
 		items: [[I32Const(1)], [I32Const(0)]],
 	})
 	texts = Arrays.literal_instructions({
 		array: 7,
-		field: Text,
+		held: Settled(Text),
 		items: [[LocalGet(1)], [LocalGet(2)]],
 	})
 	offsets = |code|
@@ -905,8 +905,8 @@ expect {
 
 ## A `for ... of` loads a number's double and a boolean's byte.
 expect {
-	number = Arrays.item_load_instructions(Number)
-	boolean = Arrays.item_load_instructions(Boolean)
+	number = Arrays.item_load_instructions(Settled(Number))
+	boolean = Arrays.item_load_instructions(Settled(Boolean))
 	loads_double = match number {
 		[F64Load(_)] => True
 		_ => False
@@ -921,8 +921,8 @@ expect {
 ## Each numbers' routine has its value twin and its byte twin.
 expect {
 	numbers = [Arrays.item_routine, Arrays.store_routine, Arrays.push_routine]
-	twins = numbers.map(|number| Arrays.routine_of({ held: Text, number }))
-	bytes = numbers.map(|number| Arrays.routine_of({ held: Boolean, number }))
+	twins = numbers.map(|number| Arrays.routine_of({ held: Settled(Text), number }))
+	bytes = numbers.map(|number| Arrays.routine_of({ held: Settled(Boolean), number }))
 	values = [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
 	byte_twins = [Arrays.byte_item_routine, Arrays.byte_store_routine, Arrays.byte_push_routine]
 	twins == values and bytes == byte_twins
