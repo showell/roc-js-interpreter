@@ -24,7 +24,10 @@
 --   - each of them, and each race below, must have its post-passes run with
 --     the runtime's done once, when js-x86 was built (`js-x86 "<program>"
 --     posts` says `posts: beside`; x86/roc/RuntimePosts.roc), so a change
---     that sends programs back to passing the whole runtime is seen;
+--     that sends programs back to passing the whole runtime is seen; and
+--     one more Jumps over what the post-passes left must take nothing out
+--     (`stop=lower` and `stop=jumps-again` count the same statements), so
+--     beside leaves nothing the whole's Jumps would have dropped;
 --   - each program in x86/tests/refused/ names in its first line what it must
 --     come to: `// refused: <text>`, js-x86's last line after `js-x86:
 --     refused: `, exactly (the prelude's refusal_fault, the rule's one
@@ -214,8 +217,18 @@ end
 -- runtime's post-passes done once (RuntimePosts), or nil.
 function posts_why(exe, text)
   local said = trim(driver_run(exe, text, "posts").out)
-  if starts_with(said, "posts: beside (") then return nil end
-  return "js-x86 posts said " .. json_write(said) .. ", not \"posts: beside (...)\""
+  if not starts_with(said, "posts: beside (") then return "js-x86 posts said " .. json_write(said) .. ", not \"posts: beside (...)\"" end
+  -- One more Jumps over what the post-passes left takes nothing out, as it
+  -- takes nothing from posts_of_whole's: beside left no jump to just after
+  -- it, no unreached code and no unreached label that the whole's Jumps
+  -- would have taken out.
+  local lowered = trim(driver_run(exe, text, "stop=lower").out)
+  local again = trim(driver_run(exe, text, "stop=jumps-again").out)
+  local a = re_find(lowered, "^stop=lower: ([0-9]+)$")
+  local b = re_find(again, "^stop=jumps-again: ([0-9]+)$")
+  if a == nil or b == nil then return "js-x86 stop=lower said " .. json_write(lowered) .. " and stop=jumps-again " .. json_write(again) end
+  if a.group ~= b.group then return "one more Jumps takes " .. (tonumber(a.group) - tonumber(b.group)) .. " statements from what the post-passes beside left (" .. a.group .. " to " .. b.group .. ")" end
+  return nil
 end
 
 -- Why the refused program at `js_path` failed, or nil.

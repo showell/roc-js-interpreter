@@ -109,6 +109,47 @@ seam_label = "runtime_posts_seam"
 seam : Assembly.Statement
 seam = Distance(seam_label)
 
+## A gap is the seam's mechanism, kept in one home with it: a distance to a
+## label nothing marks, which no pass takes out or moves anything past. It
+## stands between two own pieces (the program's code, the units passed with
+## it) that the units done once from `from` until `until` stand between in
+## the whole, so the passes judge a jump to just after an own piece on what
+## really follows. Once every one of those units is dropped, the two pieces
+## are neighbours in the whole, and a phase takes the gap out (`phase`);
+## `own_cut` takes out what is left. Its label names the unit after it.
+Gap : { from : U64, until : U64 }
+
+gap_prefix : Str
+gap_prefix = "runtime_posts_gap_"
+
+gap_label_of : Gap -> Str
+gap_label_of = |{ from: _, until }| "${gap_prefix}${until.to_str()}"
+
+## Whether a statement is a gap between own pieces.
+is_gap : Assembly.Statement -> Bool
+is_gap = |statement|
+	match statement {
+		Distance(label) => label.starts_with(gap_prefix)
+		_ => False
+	}
+
+## Whether a gap's units done once are all dropped as `places` stands
+## (a unit of data is never dropped).
+gap_closed : Gap, List(U64) -> Bool
+gap_closed = |{ from, until }, places|
+	{
+		var $at = from
+		while $at < until {
+			unit = units.get($at) ?? crash "RuntimePosts.gap_closed: a unit"
+			place = places.get($at) ?? crash "RuntimePosts.gap_closed: a place"
+			if !unit.code or place < unit.segments.len() {
+				return False
+			}
+			$at = $at + 1
+		}
+		True
+	}
+
 ## Whether a statement is the seam.
 is_seam : Assembly.Statement -> Bool
 is_seam = |statement|
@@ -305,11 +346,7 @@ with_labels = |one, other| {
 }
 
 ## The runtime through the first Jumps, alone, every unit kept.
-first_jumps : {
-	threaded : List(Assembly.Statement),
-	rounds : U64,
-	settled : Bool,
-}
+first_jumps : { threaded : List(Assembly.Statement), rounds : U64 }
 first_jumps = Jumps.thread_jumps_beside(
 	seamed_statements(pieces),
 	{ named: first_labels, hops: Dict.empty() },
@@ -336,11 +373,7 @@ trimmed = Moves.trim_moves_beside(
 )
 
 ## The runtime through the second Jumps, alone, every unit kept.
-second_jumps : {
-	threaded : List(Assembly.Statement),
-	rounds : U64,
-	settled : Bool,
-}
+second_jumps : { threaded : List(Assembly.Statement), rounds : U64 }
 second_jumps = Jumps.thread_jumps_beside(
 	trimmed.trimmed,
 	{ named: first_labels, hops: Dict.empty() },
@@ -548,7 +581,7 @@ closed = {
 			jumps.threaded,
 			{ named: first_labels, hops: Dict.empty() },
 		)
-		jumps.settled and jumps.rounds <= 2 and same_jumps(again.threaded, jumps.threaded)
+		jumps.rounds <= 2 and same_jumps(again.threaded, jumps.threaded)
 	}
 	counts and labels_kept and settles(first_jumps) and settles(second_jumps)
 }
@@ -585,24 +618,6 @@ opening_dropped = |unit, named| {
 		$count = $count + 1
 	}
 	$count
-}
-
-## Where Jumps keeps a code unit from, given where it kept it from before
-## and the runtime's labels named, by their numbers: its first segment from
-## there whose label is named, or past its last (the unit dropped).
-kept_from : Unit, { from : U64, named : List(Bool) } -> U64
-kept_from = |unit, { from, named }| {
-	# A while loop, not a `for` over a range, whose every step cost the dev
-	# build thousands of instructions, for every unit in every phase.
-	var $place = from
-	while $place < unit.segments.len() {
-		segment = unit.segments.get($place) ?? crash "RuntimePosts.kept_from: a segment"
-		if is_named(named, segment.number) {
-			return $place
-		}
-		$place = $place + 1
-	}
-	unit.segments.len()
 }
 
 ## A unit's segments from `from` on.
@@ -728,15 +743,17 @@ marks_named = |named, marks| {
 ## A phase of Jumps over the own statements (the program's, the units
 ## passed with it, the tail's) and the runtime's units done once beside
 ## them, as `Jumps.thread_jumps` runs it over the whole: round by round, the
-## own statements' round (`Jumps.round_threaded`, then `round_dropped`,
-## their labels the units name taken as named), each code unit kept from its
-## first segment whose label is named by the own statements or by the units
-## as they stood (`names`, a segment's after the threading), and the unnamed
-## opening labels of each unit of data dropped; the rounds stop when the
-## whole's count of statements stays the same, or after 8, as the whole's
-## would. `first` is the units' count of statements before the phase, and
-## `rest` a segment's count with those after it, after its rounds. `marks`
-## are the labels of the units passed with the program.
+## own statements' threading (`Jumps.round_threaded`), one walk of what is
+## reached over the own statements and the units together
+## (`phase_reached`), then the own statements' taking out
+## (`Jumps.round_dropped`), each code unit kept from its first segment the
+## walk reached, and the opening labels of each unit of data before the
+## first it reached dropped. The rounds stop when the whole's count of
+## statements stays the same, as the whole's would; `Jumps.most_rounds`
+## unsettled is a crash. `first` is the units' count of statements before
+## the phase, `names` a segment's labels after the threading, by their
+## numbers, and `rest` a segment's count with those after it, after its
+## rounds. `marks` are the labels of the units passed with the program.
 phase : {
 	own_statements : List(Assembly.Statement),
 	hops : Dict(Str, Str),
@@ -745,6 +762,7 @@ phase : {
 	names : Segment -> List(U64),
 	rest : Segment -> U64,
 	marks : List({ label : Str, number : U64 }),
+	gaps : Dict(Str, Gap),
 } -> {
 	own_statements : List(Assembly.Statement),
 	standing : Standing,
@@ -760,42 +778,38 @@ phase = |
 		names,
 		rest,
 		marks,
+		gaps,
 	},
 | {
 	var $own = own_statements
 	var $standing = standing
 	var $length = own_length(own_statements) + first
 	for _ in 0..<Jumps.most_rounds {
-		units_named = standing_named($standing, names)
 		threaded = Jumps.round_threaded($own, hops)
-		own_named = Assembly.named_labels(threaded)
-		named = with_named(units_named, own_named)
-		beside = marks_named(units_named, marks)
-		# The tail follows the runtime's last unit: reached past it when
-		# that unit is data with a label named, as `tail_mark` stands for.
-		reached = tail_opening_numbers.any(|number| is_named(named, number))
-		after = Jumps.round_dropped(
-			threaded,
-			{
-				named: own_named,
-				beside: if reached {
-					beside.insert(tail_label)
-				} else {
-					beside
+		dropped_before = $standing.dropped
+		reached = phase_reached({ threaded, standing: $standing, names, marks })
+		# A gap whose units are all dropped goes: its two pieces are
+		# neighbours in the whole, whose Jumps judges the jump between them so.
+		ungapped = threaded.drop_if(
+			|statement|
+				match statement {
+					Distance(label) =>
+						match gaps.get(label) {
+							Ok(between) => gap_closed(between, reached.places)
+							Err(_) => False
+						}
+					_ => False
 				},
-			},
 		)
-		var $from = []
+		after = Jumps.round_dropped(ungapped, reached.own)
 		var $dropped = []
 		for at in 0..<units.len() {
 			unit = units.get(at) ?? crash "RuntimePosts.phase: a unit"
 			if unit.code {
-				$from = $from.append(kept_from(unit, { from: place_of($standing, at), named }))
 				$dropped = $dropped.append(0)
 			} else {
-				was_dropped = dropped_of($standing, at)
-				now_dropped = opening_dropped(unit, named)
-				$from = $from.append(0)
+				was_dropped = dropped_before.get(at) ?? crash "RuntimePosts.phase: a unit"
+				now_dropped = opening_dropped(unit, reached.numbers)
 				$dropped = $dropped.append(
 					if now_dropped > was_dropped {
 						now_dropped
@@ -806,7 +820,7 @@ phase = |
 			}
 		}
 		$own = after
-		$standing = { places: $from, dropped: $dropped }
+		$standing = { places: reached.places, dropped: $dropped }
 		whole = own_length($own) + standing_length($standing, rest)
 		if whole == $length {
 			return phase_left({
@@ -818,12 +832,212 @@ phase = |
 		}
 		$length = whole
 	}
-	phase_left({
-		own_statements: $own,
-		standing: $standing,
-		names,
-		marks,
-	})
+	crash "RuntimePosts.phase: unsettled after Jumps.most_rounds rounds"
+}
+
+## Where a phase's walk stands: the own statements' labels reached and
+## those waiting to be walked, the runtime's labels reached by their numbers
+## and those waiting, the own labels walked, and where each unit is kept
+## from (a code unit past its last segment while none of it is reached).
+PhaseWalk : {
+	own : Set(Str),
+	own_labels_to_walk : List(Str),
+	walked : Set(Str),
+	numbers : List(Bool),
+	numbers_to_walk : List(U64),
+	places : List(U64),
+}
+
+## The walk with a label a reached statement names: an own label, a label of
+## the runtime's, or both (a unit passed with the program).
+walk_label : PhaseWalk, Str -> PhaseWalk
+walk_label = |walk, label| {
+	with_own = if walk.own.contains(label) {
+		walk
+	} else {
+		{
+			..walk,
+			own: walk.own.insert(label),
+			own_labels_to_walk: walk.own_labels_to_walk.append(label),
+		}
+	}
+	match label_numbers.get(label) {
+		Ok(number) => walk_number(with_own, number)
+		Err(_) => with_own
+	}
+}
+
+## The walk with a label of the runtime's reached, by its number.
+walk_number : PhaseWalk, U64 -> PhaseWalk
+walk_number = |walk, number|
+	if is_named(walk.numbers, number) {
+		walk
+	} else {
+		{
+			..walk,
+			numbers: walk.numbers.set(number, True) ?? crash "RuntimePosts.walk_number: a number",
+			numbers_to_walk: walk.numbers_to_walk.append(number),
+		}
+	}
+
+## The labels a round of a phase reaches, as `Jumps.reached_labels` finds
+## them over the whole: the own statements' (`own`, with `tail_label` when
+## the tail is reached past the runtime's last unit), the runtime's by their
+## numbers, and where each code unit is kept from (`places`). Its roots, the
+## allow-list, are the whole's:
+##
+## - the start, the own statements' first;
+## - each label a distance names: the own statements' distances, and each
+##   unit of data's names (a unit holding code and data is always passed
+##   with the program, `seed`, so no unit done once holds a distance among
+##   its code).
+##
+## A code unit is entered only at its labels (it follows a `jmp` or a
+## `ret`), and runs from there to its end, so a label of it reached keeps it
+## from that label's segment on, and that segment's names, and those of the
+## segments after it, are reached. A unit is never kept from before where
+## it stood (`standing`), since what came before is gone.
+phase_reached : {
+	threaded : List(Assembly.Statement),
+	standing : Standing,
+	names : Segment -> List(U64),
+	marks : List({ label : Str, number : U64 }),
+} -> {
+	own : Set(Str),
+	numbers : List(Bool),
+	places : List(U64),
+}
+phase_reached = |{ threaded, standing, names, marks }| {
+	own_marks = Jumps.mark_places(threaded)
+	var $marked = Dict.empty()
+	for { label, number } in marks {
+		$marked = $marked.insert(number, label)
+	}
+	marked = $marked
+	start = Jumps.walked_run(threaded, { at: 0, walked: Set.empty() })
+	var $walk = {
+		own: Set.empty(),
+		own_labels_to_walk: [],
+		walked: start.walked,
+		numbers: List.repeat(False, label_count),
+		numbers_to_walk: [],
+		places: units.map(|unit| if (unit.code) unit.segments.len() else 0),
+	}
+	for label in start.names {
+		$walk = walk_label($walk, label)
+	}
+	var $at = 0
+	while $at < threaded.len() {
+		match threaded.get($at) {
+			Ok(Distance(label)) => {
+				$walk = walk_label($walk, label)
+			}
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	for unit in units {
+		if !unit.code {
+			for segment in unit.segments {
+				for number in names(segment) {
+					$walk = walk_number($walk, number)
+				}
+			}
+		}
+	}
+	var $going = True
+	while $going {
+		match $walk.own_labels_to_walk.last() {
+			Ok(label) => {
+				$walk = { ..$walk, own_labels_to_walk: $walk.own_labels_to_walk.drop_last(1) }
+				match own_marks.get(label) {
+					Ok(place) if !$walk.walked.contains(label) => {
+						run = Jumps.walked_run(threaded, { at: place, walked: $walk.walked })
+						$walk = { ..$walk, walked: run.walked }
+						for name in run.names {
+							$walk = walk_label($walk, name)
+						}
+					}
+					_ => {}
+				}
+			}
+			Err(_) =>
+				match $walk.numbers_to_walk.last() {
+					Ok(number) => {
+						$walk = { ..$walk, numbers_to_walk: $walk.numbers_to_walk.drop_last(1) }
+						match marked.get(number) {
+							Ok(label) => {
+								$walk = walk_label($walk, label)
+							}
+							Err(_) => {}
+						}
+						$walk = unit_walked($walk, { number, standing, names })
+					}
+					Err(_) => {
+						$going = False
+					}
+				}
+		}
+	}
+	walk = $walk
+	tail_reached = tail_opening_numbers.any(|number| is_named(walk.numbers, number))
+	{
+		own: if (tail_reached) walk.own.insert(tail_label) else walk.own,
+		numbers: walk.numbers,
+		places: walk.places,
+	}
+}
+
+## The walk with the runtime's label of `number` reached in its unit done
+## once: the unit kept from the label's segment, if that is before where it
+## was kept from, and the names of each segment newly kept reached.
+unit_walked : PhaseWalk,
+{
+	number : U64,
+	standing : Standing,
+	names : Segment -> List(U64),
+} -> PhaseWalk
+unit_walked = |walk, { number, standing, names }|
+	match number_places.get(number) {
+		Ok({ unit: at, place }) => {
+			unit = units.get(at) ?? crash "RuntimePosts.unit_walked: a unit"
+			was = walk.places.get(at) ?? crash "RuntimePosts.unit_walked: a place"
+			if unit.code and place >= place_of(standing, at) and place < was {
+				var $walk = {
+					..walk,
+					places: walk.places.set(at, place) ?? crash "RuntimePosts.unit_walked: a place",
+				}
+				for segment in unit.segments.sublist({ start: place, len: was - place }) {
+					for name in names(segment) {
+						$walk = walk_number($walk, name)
+					}
+				}
+				$walk
+			} else {
+				walk
+			}
+		}
+		Err(_) => crash "RuntimePosts.unit_walked: a label's number with no place"
+	}
+
+## Each of the runtime's labels, by its number: its unit and its segment's
+## place in it.
+number_places : List({ unit : U64, place : U64 })
+number_places = {
+	var $places = List.repeat({ unit: 0, place: 0 }, label_count)
+	for at in 0..<units.len() {
+		unit = units.get(at) ?? crash "RuntimePosts.number_places: a unit"
+		for place in 0..<unit.segments.len() {
+			segment = unit.segments.get(place) ?? crash "RuntimePosts.number_places: a segment"
+			if segment.number < label_count {
+				$places = $places.set(
+					segment.number,
+					{ unit: at, place },
+				) ?? crash "RuntimePosts.number_places: a label's number"
+			}
+		}
+	}
+	$places
 }
 
 ## The labels of the runtime's last unit when it is data, by their numbers,
@@ -943,6 +1157,8 @@ own_cut = |statements| {
 	for statement in statements {
 		if is_seam(statement) {
 			$at = Tail
+		} else if is_gap(statement) {
+			{}
 		} else {
 			match statement {
 				Mark(label) | SlowMark({ label, done: _ }) =>
@@ -1169,11 +1385,22 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 	order = passed_list(passed)
 	var $own = program_statements
 	var $passed_length = 0
+	# The unit after the last own piece in the whole's order.
+	var $next = 0
+	var $gaps = Dict.empty()
 	for at in order {
 		piece = pieces.get(at) ?? crash "RuntimePosts.trial_posts: a piece"
-		$own = $own.concat(piece)
+		$own = if at == $next {
+			$own.concat(piece)
+		} else {
+			between = { from: $next, until: at }
+			$gaps = $gaps.insert(gap_label_of(between), between)
+			$own.append(Distance(gap_label_of(between))).concat(piece)
+		}
+		$next = at + 1
 		$passed_length = $passed_length + piece.len()
 	}
+	gaps = $gaps
 	own = $own.append(seam).append(tail_mark).concat(tail_statements)
 	var $marks = []
 	for at in order {
@@ -1209,6 +1436,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 		names: |segment| segment.first_names,
 		rest: |segment| segment.first_rest,
 		marks,
+		gaps,
 	})
 	first_cut = own_cut(first.own_statements)
 	# Every unit the first Jumps finds that doesn't fit, found at once, so
@@ -1293,6 +1521,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 		names: |segment| segment.second_names,
 		rest: |segment| segment.trimmed_rest,
 		marks,
+		gaps,
 	})
 	second_cut = own_cut(second.own_statements)
 	ends_apart(
@@ -1312,14 +1541,23 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
 		if passed.contains(at) {
 			$out = $out.concat(second_cut.passed.get(at) ?? [])
-		} else {
-			from = if unit.code {
-				place_of(second.standing, at)
-			} else {
-				0
-			}
-			for segment in segments_from(unit, from) {
+		} else if unit.code {
+			for segment in segments_from(unit, place_of(second.standing, at)) {
 				$out = $out.concat(segment.done)
+			}
+		} else {
+			# A unit of data keeps its data; the opening labels Jumps took out
+			# (each the mark that starts a segment past the first) go.
+			dropped = dropped_of(second.standing, at)
+			for place in 0..<unit.segments.len() {
+				segment = unit.segments.get(place) ?? crash "RuntimePosts: a data segment"
+				$out = $out.concat(
+					if place >= 1 and place <= dropped {
+						segment.done.drop_first(1)
+					} else {
+						segment.done
+					},
+				)
 			}
 		}
 	}
@@ -1568,4 +1806,36 @@ inner_named = |standing, named| {
 	} else {
 		Err(Grow($grow))
 	}
+}
+
+## A jump of a unit passed with the program to the next unit passed with
+## it stays when a unit done once and kept stands between them in the
+## whole (`gap`): the allocator's text entry keeps its
+## `jmp runtime_allocate_kind`, not running into
+## `runtime_find_element_kind`, which the program also calls.
+expect {
+	main = "runtime_posts_gap_main"
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		CallTo("runtime_allocate_texts"),
+		CallTo("runtime_find_element_kind"),
+		JmpTo(Runtime.run_timers),
+	])
+	done = RuntimePosts.posts({ program_statements, tail_statements: [] })
+	entry = done.statements.find_first_index(
+		|statement|
+			match statement {
+				Mark(label) => label == "runtime_allocate_texts"
+				_ => False
+			},
+	)
+	jumps_on = match entry {
+		Ok(at) =>
+			match done.statements.get(at + 2) {
+				Ok(JmpTo(label)) => label == "runtime_allocate_kind"
+				_ => False
+			}
+		Err(_) => False
+	}
+	done.way.starts_with("beside") and jumps_on
 }

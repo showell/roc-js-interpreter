@@ -45,18 +45,25 @@ Assembly :: [].{
 		while $at < statements.len() {
 			statement = statements.get($at) ?? crash "Assembly.named_labels: a statement"
 			$at = $at + 1
-			match statement {
-				JmpTo(label) | CallTo(label) | Distance(label) => {
+			match Assembly.label_named(statement) {
+				Ok(label) => {
 					$named = $named.insert(label)
 				}
-				JccTo({ condition: _, label }) | LeaTo({ to: _, label }) => {
-					$named = $named.insert(label)
-				}
-				_ => {}
+				Err(NamesNone) => {}
 			}
 		}
 		$named
 	}
+
+	## The label a statement names, the one home of what names a label: a
+	## jump, a conditional jump, a call, a `lea` of it, or a distance to it.
+	label_named : Assembly.Statement -> Try(Str, [NamesNone])
+	label_named = |statement|
+		match statement {
+			JmpTo(label) | CallTo(label) | Distance(label) => Ok(label)
+			JccTo({ condition: _, label }) | LeaTo({ to: _, label }) => Ok(label)
+			Instruction(_) | Mark(_) | SlowMark(_) | Data(_) => Err(NamesNone)
+		}
 
 	## The code for `items`, or the first label one names that none marks,
 	## or the first label marked twice.
