@@ -1,4 +1,4 @@
-// refused: type: `c.add` has a typed parameter, so it is called only on its instance: write `c.add(...)` (line 9, column 11)
+// refused: type: `c.add` is a method of class `C`, whose `this` is typed: as a value it could be called with any other `this`: call it, `c.add(...)`, or hand on a function that does, `() => c.add()` (line 9, column 11)
 class C {
   n: number = 0;
   add(k: number): void {

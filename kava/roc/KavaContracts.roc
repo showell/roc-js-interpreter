@@ -126,7 +126,13 @@ KavaContracts :: [].{
 		by_site : Dict(Str, KavaContracts.ProvedContract),
 		signatures : Dict(
 			Str,
-			List({ name : Str, shape : [Typed(KavaTypes.Shape, Str), Untyped] }),
+			List(
+				{
+					name : Str,
+					shape : [Typed(KavaTypes.Shape, Str), Untyped],
+					rest : Bool,
+				},
+			),
 		),
 
 		## Each declared function's integer result range, by its variable.

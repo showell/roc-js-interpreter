@@ -21,12 +21,14 @@ KavaChecks :: [].{
 	}
 
 	## A parameter: its name, or a pattern, which no check names; its type;
-	## and whether it is handed over (`own`), lent (`lent`) or lent for change
-	## (`inout`).
+	## whether it is handed over (`own`), lent (`lent`) or lent for change
+	## (`inout`); and whether it is a rest, `...xs`, the array of every
+	## argument from its place on.
 	Parameter : {
 		name : [Named(Str), Patterned],
 		shape : [Typed(KavaTypes.Shape, Str), Untyped],
 		hold : [Shared, Owned, Lent, InOut],
+		rest : Bool,
 		line : U64,
 		# The token of its name (of its pattern's first, for a pattern).
 		index : U64,
@@ -157,7 +159,8 @@ KavaChecks :: [].{
 	## The guards a call from untyped code writes for a declared function's
 	## typed parameters (LANGUAGE.md, "Checked mode's guards"): none on a
 	## call from typed code, which the type rules prove whole. Each tests
-	## its argument in `$kava_a`, the call's arguments.
+	## its argument in `$kava_a`, the call's arguments; a rest parameter's
+	## test is of the arguments from its place on, the array it holds.
 	edge_guards : KavaChecks.Contract -> List(KavaChecks.EdgeGuard)
 	edge_guards = |contract| {
 		var $guards = []
@@ -165,7 +168,12 @@ KavaChecks :: [].{
 		for parameter in contract.parameters {
 			match (parameter.name, parameter.shape) {
 				(Named(name), Typed(shape, text)) => {
-					subject = "$kava_a[${$position.to_str()}]"
+					subject =
+						if parameter.rest {
+							"$kava_a.slice(${$position.to_str()})"
+						} else {
+							"$kava_a[${$position.to_str()}]"
+						}
 					$guards = $guards.append({
 						position: $position,
 						test: KavaTypes.check_of(shape, subject),
@@ -201,6 +209,7 @@ KavaChecks :: [].{
 			name: Named("n"),
 			shape: Typed(Whole32, "i32"),
 			hold: Shared,
+			rest: False,
 			line: 3,
 			index: 0,
 		}

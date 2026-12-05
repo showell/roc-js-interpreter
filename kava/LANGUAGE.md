@@ -131,6 +131,8 @@ A `let`'s, a `const`'s or a class's read before its declaration, in the straight
 
 A function with a typed parameter is called only by its name. Taking it as a value (`xs.map(f)`, `const g = f`) is refused, since its calls couldn't be proved (`refused/type-function-value.kava`).
 
+A typed rest parameter, `...xs: T[]`, is the array of every argument from its place on: each argument is held to the item type `T`, and the body reads the array (`kava/tests/rest-parameters.kava`). Passing the array itself, `g(a)`, is refused, since `xs` would be `[a]` (`refused/rest-parameter-array.kava`), and so is a rest typed as no array (`refused/rest-parameter-scalar.kava`). A signature spells its rest (`f(...xs: i32[])`), so an override can't trade a rest for an array parameter (`refused/rest-parameter-override.kava`).
+
 ### 2.6 Arrays and records
 
 `T[]` is an array of `T`, and `{ a: T, b: U }` is a record of exactly those fields. Both are invariant: an `i32[]` doesn't fit a `number[]` place (`refused/array-invariant.kava`). A fresh literal is checked item by item and field by field (`refused/array-item-mismatch.kava`, `refused/record-extra-field.kava`, `refused/record-missing-field.kava`). `kava/tests/collections.kava` shows the accepted forms. A conditional `c ? a : b` gives each side the type of its place, so a fresh `[]` or record on either side fits it as it would standing alone (`kava/tests/conditional.kava`); queens.kava's `focus >= 0 ? e.before.slice(0, focus) : []` motivated it (`canvas/queens/queens.kava`).
@@ -193,9 +195,9 @@ class Account {
 | a field the class doesn't declare is refused | `refused/class-field-undeclared.kava` |
 | `new C(...)` is held to the constructor's parameters and gives a `C` | `refused/class-constructor-arguments.kava` |
 | a subclass's instance fits a parent's place; a parent's doesn't fit a child's | `refused/class-other-class.kava` |
-| so a subclass's member keeps its parent's types: an override has exactly its parent's parameter and result types (a typed method's override is typed too), a redeclared field its parent's type, and a field never shadows a method or the other way round (KavaTyping's `overrides_checked`) | `refused/class-override-result.kava`, `refused/class-override-parameter.kava`, `refused/class-override-untyped.kava`, `refused/class-field-redeclared.kava`; the near misses in `class-override.kava` |
+| so a subclass's member keeps its parent's types: an override has exactly its parent's parameter and result types, a rest parameter kept a rest (a typed method's override is typed too), a redeclared field its parent's type, and a field never shadows a method or the other way round (KavaTyping's `overrides_checked`) | `refused/class-override-result.kava`, `refused/class-override-parameter.kava`, `refused/class-override-untyped.kava`, `refused/class-field-redeclared.kava`; the near misses in `class-override.kava` |
 | a method is called on a known receiver, held to its parameters | `refused/class-method-arguments.kava`, `refused/class-no-method.kava` |
-| a typed method is never taken as a value | `refused/class-method-value.kava` |
+| no method of a typed class is taken as a value, read (`a.h`) or taken apart (`const { h } = a`), typed or not: its `this` is typed, and a value called as `o.g()` or `h.call(o)` runs with another `this`; a call on the instance, or an arrow that makes one (`() => a.h()`), is the way | `refused/class-method-value.kava`, `refused/class-untyped-method-value.kava`, `refused/class-method-taken-apart.kava`; the near misses in `class-method-calls.kava` |
 | a type that names no class or alias is refused | `refused/class-not-a-class.kava` |
 | an instance never reaches untyped code | `refused/class-escape.kava` |
 

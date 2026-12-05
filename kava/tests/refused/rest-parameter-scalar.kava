@@ -1,0 +1,6 @@
+// refused: type: `...xs` holds an array of the arguments from its place on, and `i32` is no array's type: type it `i32[]` (line 3, column 1)
+// A rest parameter holds an array, whatever its type says.
+function g(...xs: i32): i32 {
+  return xs;
+}
+console.log(g(3));

@@ -736,6 +736,7 @@ KavaReader :: [].{
 					name: Named(word),
 					shape: Untyped,
 					hold: Shared,
+					rest: False,
 					line: current.line,
 					index: reader.at,
 				}
@@ -1617,6 +1618,7 @@ KavaReader :: [].{
 							Patterned => ""
 						},
 						shape: parameter.shape,
+						rest: parameter.rest,
 					},
 				),
 				result: match met.result {
@@ -1687,7 +1689,8 @@ KavaReader :: [].{
 					KavaState.with_edits($reader, { strip_edits: [cut], checked_edits: [cut] }),
 				)
 			}
-			if KavaState.is_punct($reader, "...") {
+			is_rest = KavaState.is_punct($reader, "...")
+			if is_rest {
 				$reader = KavaState.advance($reader)
 			}
 			name = match KavaState.token($reader).kind {
@@ -1726,6 +1729,7 @@ KavaReader :: [].{
 				name: name,
 				shape: shape,
 				hold: hold,
+				rest: is_rest,
 				line: line,
 				index: name_index,
 			})

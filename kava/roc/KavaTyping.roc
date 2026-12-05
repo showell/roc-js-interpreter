@@ -57,7 +57,6 @@ KavaTyping :: [].{
 		OptionalChain,
 		IsClass,
 		IsFunction,
-		IsMethod,
 		IsInstance,
 		UnprovedInstance,
 		Destructuring,
@@ -185,8 +184,18 @@ KavaTyping :: [].{
 
 	FunctionTypes : {
 		name : Str,
-		parameters : List({ name : Str, scalar : [Typed(KavaTypes.Shape), Untyped] }),
+		parameters : List(KavaTyping.ParameterTypes),
 		result : [Typed(KavaTypes.Shape), Void, Untyped],
+	}
+
+	## A parameter's name, its type, and whether it is a rest, `...xs: T[]`:
+	## the array of every argument from its place on, so its type is the
+	## array's inside the body and each argument there is held to its item's
+	## (`filled_parameter`).
+	ParameterTypes : {
+		name : Str,
+		scalar : [Typed(KavaTypes.Shape), Untyped],
+		rest : Bool,
 	}
 
 	Binding : [
@@ -516,6 +525,7 @@ KavaTyping :: [].{
 										Typed(shape, _) => KavaTyping.scalar_of(shape)
 										Untyped => Untyped
 									},
+									rest: parameter.rest,
 								},
 							),
 							result: match signature.result {
@@ -838,9 +848,12 @@ KavaTyping :: [].{
 	signature_text = |name, found| match found {
 		Ok(types) => {
 			parameters = types.parameters.map(
-				|parameter| match parameter.scalar {
-					Typed(shape) => "${parameter.name}: ${KavaTypes.spelling(shape)}"
-					Untyped => parameter.name
+				|parameter| {
+					named = "${KavaTyping.rest_mark(parameter)}${parameter.name}"
+					match parameter.scalar {
+						Typed(shape) => "${named}: ${KavaTypes.spelling(shape)}"
+						Untyped => named
+					}
 				},
 			)
 			result = match types.result {
@@ -854,14 +867,19 @@ KavaTyping :: [].{
 	}
 
 	## A signature's types alone, its parameters' names left out, so two
-	## methods compare by what they take and give.
+	## methods compare by what they take and give: a rest parameter is marked
+	## (`...i32[]`), so an override can't trade one for an array parameter,
+	## whose calls pass the array itself.
 	signature_types : Try(KavaTyping.FunctionTypes, [KeyNotFound]) -> Str
 	signature_types = |found| match found {
 		Ok(types) => {
 			parameters = types.parameters.map(
-				|parameter| match parameter.scalar {
-					Typed(shape) => KavaTypes.spelling(shape)
-					Untyped => "?"
+				|parameter| {
+					typed = match parameter.scalar {
+						Typed(shape) => KavaTypes.spelling(shape)
+						Untyped => "?"
+					}
+					"${KavaTyping.rest_mark(parameter)}${typed}"
 				},
 			)
 			result = match types.result {
@@ -873,6 +891,11 @@ KavaTyping :: [].{
 		}
 		Err(KeyNotFound) => "untyped"
 	}
+
+	## A rest parameter's `...`, as a signature spells it; nothing for any
+	## other parameter.
+	rest_mark : KavaTyping.ParameterTypes -> Str
+	rest_mark = |parameter| if (parameter.rest) "..." else ""
 
 	## TypeScript's type names that KavaScript has no type for, named apart
 	## so the refusal says to write the value's own type, not to declare a
@@ -1416,7 +1439,6 @@ KavaTyping :: [].{
 		OptionalChain => "is an optional chain"
 		IsClass => "is a class"
 		IsFunction => "is a function"
-		IsMethod => "is a method"
 		IsInstance => "is an instance"
 		UnprovedInstance => "is an instance, whose types aren't proved yet"
 		Destructuring => "is a destructuring"
@@ -2285,7 +2307,9 @@ KavaTyping :: [].{
 	## type (`[a = 0]`): past the array's end the item is `undefined` and the
 	## default applies, so the name always holds the item type. Any other
 	## item taken apart stays unknown, since past the array's end it is
-	## `undefined`.
+	## `undefined`. A pattern that takes a method out of a typed class's
+	## instance (`const { h } = a`) is refused, as reading `a.h` is
+	## (`instance_member`): the method's `this` is typed.
 	take_apart : KavaTyping.Sweep,
 	{
 		pattern : Ast.Pattern,
@@ -2353,6 +2377,28 @@ KavaTyping :: [].{
 							{ pattern: inner, why: TakenApart },
 						)
 						NoRest => $walk
+					}
+				}
+				(Instance(class_name), ObjectPattern(properties, _)) => {
+					classes = walk.facts.classes
+					is_method = |property| KavaClasses.method_of(
+						classes,
+						{ class_name, name: property.key },
+					).is_ok()
+					match properties.find_first(is_method) {
+						Ok(property) => {
+							method = "`${property.key}` is a method of class `${class_name}`"
+							typed_this = "${method}, whose `this` is typed"
+							taken_out = "taken out as a value"
+							any_this = "${taken_out} it could be called with any other `this`"
+							fix = "call it on its instance"
+							why = "${typed_this}: ${any_this}: ${fix}"
+							KavaTyping.with_refusal(walk, { at, why })
+						}
+						Err(NotFound) => KavaTyping.pattern_unknown(
+							walk,
+							{ pattern, why: TakenApart },
+						)
 					}
 				}
 				_ => KavaTyping.pattern_unknown(walk, { pattern, why: TakenApart })
@@ -3072,6 +3118,18 @@ KavaTyping :: [].{
 				_ => Unknown
 			}
 			$proofs = $proofs.append({ name: parameter_name, proof })
+			# A rest holds the array of its arguments, so its type is an array's.
+			$walk = match typed {
+				Ok({ scalar: Typed(Items(_)), rest: True, .. }) => $walk
+				Ok({ scalar: Typed(scalar), rest: True, .. }) => {
+					spelled = KavaTypes.spelling(scalar)
+					from_here = "the arguments from its place on"
+					held = "`...${parameter_name}` holds an array of ${from_here}"
+					why = "${held}, and `${spelled}` is no array's type: type it `${spelled}[]`"
+					KavaTyping.with_refusal($walk, { at: definition.at, why })
+				}
+				_ => $walk
+			}
 			$walk = KavaTyping.bound($walk, { variable, name: parameter_name, binding })
 			$bindings = $bindings.append({ name: parameter_name, binding })
 		}
@@ -4303,7 +4361,13 @@ KavaTyping :: [].{
 	comparator_placed = |walk, { method, arguments, item }| match (method, arguments) {
 		("sort", [Single(Function(boxed))]) => {
 			definition = boxed.unbox()
-			parameters = definition.parameters.map(|name| { name, scalar: Typed(item) })
+			parameters = definition.parameters.map(
+				|name| {
+					name,
+					scalar: Typed(item),
+					rest: False,
+				},
+			)
 			result = if KavaTyping.is_numeric(item) {
 				Typed(item)
 			} else {
@@ -6050,8 +6114,10 @@ KavaTyping :: [].{
 
 	## A member of a typed class's instance, read or called: a declared
 	## field's type; a method called with its arguments held to its
-	## parameters' types; a method read without a call is a value, refused
-	## when it has a typed parameter, since its calls couldn't be proved.
+	## parameters' types. A method read without a call is a value, and it is
+	## refused, typed or not: every method of a typed class has a typed
+	## `this`, which a value called another way (`o.g()` with `o.g = a.h`,
+	## `h.call(o)`) could run with any other object.
 	instance_member : KavaTyping.Sweep,
 	{
 		object : Ast.Expression,
@@ -6078,14 +6144,13 @@ KavaTyping :: [].{
 					{ name: "${class_name}.${key}", signature, arguments, at },
 				)
 			}
-			((_, Ok(method_at)), Read) =>
-				if KavaTyping.has_typed_parameter(KavaTyping.signature_at(walk, method_at)) {
-					called_only = "so it is called only on its instance"
-					why = "`${text}` has a typed parameter, ${called_only}: write `${text}(...)`"
-					(KavaTyping.with_refusal(walk, { at, why }), KavaTyping.unknown(text, Refused))
-				} else {
-					(walk, KavaTyping.unknown(text, IsMethod))
-				}
+			((_, Ok(_)), Read) => {
+				typed_this = "`${text}` is a method of class `${class_name}`, whose `this` is typed"
+				any_this = "as a value it could be called with any other `this`"
+				fix = "call it, `${text}(...)`, or hand on a function that does, `() => ${text}()`"
+				why = "${typed_this}: ${any_this}: ${fix}"
+				(KavaTyping.with_refusal(walk, { at, why }), KavaTyping.unknown(text, Refused))
+			}
 			((Ok(_), _), Called(arguments)) => {
 				field_not_method = "`${key}` is a field of class `${class_name}`, not a method"
 				why = "`${text}`: ${field_not_method}: call a method it declares"
@@ -6164,8 +6229,28 @@ KavaTyping :: [].{
 		_ => False
 	}
 
+	## The parameter the argument at `index` fills: its own, or, from a rest
+	## parameter's place on, the rest, whose type there is its item's (a
+	## rest `...xs: i32[]` holds each of its arguments to `i32`).
+	filled_parameter : KavaTyping.FunctionTypes,
+	U64 -> Try(
+		KavaTyping.ParameterTypes,
+		[OutOfBounds],
+	)
+	filled_parameter = |signature, index| {
+		found = match signature.parameters.last() {
+			Ok(last) if last.rest and index + 1 >= signature.parameters.len() => last
+			_ => signature.parameters.get(index)?
+		}
+		match found.scalar {
+			Typed(Items(item)) if found.rest => Ok({ ..found, scalar: Typed(item) })
+			_ => Ok(found)
+		}
+	}
+
 	## A call of a function the program declares: each argument held to its
-	## parameter's type, the answer its result's.
+	## parameter's type (each of a rest's to its item's), the answer its
+	## result's.
 	direct_call : KavaTyping.Sweep,
 	{
 		name : Str,
@@ -6177,15 +6262,26 @@ KavaTyping :: [].{
 		var $walk = walk
 		var $index = 0
 		for argument in arguments {
-			typed = signature.parameters.get($index)
+			typed = KavaTyping.filled_parameter(signature, $index)
 			$walk = match (argument, typed) {
 				(
 					Single(value),
-					Ok({ name: parameter, scalar: Typed(scalar), .. }),
-				) => KavaTyping.held_to(
-					$walk,
-					{ code: value, place: "`${name}`'s parameter `${parameter}`", scalar },
-				)
+					Ok(
+						{
+							name: parameter,
+							scalar: Typed(scalar),
+							rest,
+						},
+					),
+				) => {
+					place =
+						if rest {
+							"an item of `${name}`'s rest parameter `${parameter}`"
+						} else {
+							"`${name}`'s parameter `${parameter}`"
+						}
+					KavaTyping.held_to($walk, { code: value, place, scalar })
+				}
 				(Spread(value, spread_at), Ok({ scalar: Typed(_), .. })) => KavaTyping.with_refusal(
 					KavaTyping.free_type($walk, value).0,
 					{
@@ -6214,7 +6310,14 @@ KavaTyping :: [].{
 		var $missing = $index
 		while $missing < signature.parameters.len() {
 			match signature.parameters.get($missing) {
-				Ok({ name: parameter, scalar: Typed(scalar), .. }) => {
+				# A rest given no argument holds an empty array.
+				Ok(
+					{
+						name: parameter,
+						scalar: Typed(scalar),
+						rest: False,
+					},
+				) => {
 					$walk = KavaTyping.with_refusal(
 						$walk,
 						{

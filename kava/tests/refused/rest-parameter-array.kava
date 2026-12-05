@@ -1,0 +1,8 @@
+// refused: type: `a` is i32[], and an item of `g`'s rest parameter `xs` is i32: type an item of `g`'s rest parameter `xs` as `i32[]` (line 8, column 15)
+// A rest parameter takes each argument as an item: `g(a)` makes `xs` the
+// array `[a]`, so `xs[0]` is an array, not the i32 its type says.
+function g(...xs: i32[]): i32 {
+  return xs[0] * 2;
+}
+const a: i32[] = [3];
+console.log(g(a));
