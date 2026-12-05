@@ -1,4 +1,4 @@
-// refused: type: `k` is a computed key, which converts it to a string, but it is number: key by a string or an integer (line 5, column 3)
+// refused: type: `xs[k]` stores at `k`, which is no integer: an index is a whole number, and a store outside the array traps: type the index `i32` where it is declared, or convert it: `toI32(...)` (line 5, column 3)
 function g(): i64 {
   const xs: i64[] = [];
   const k: number = 1.5;

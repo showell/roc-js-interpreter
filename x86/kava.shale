@@ -40,6 +40,29 @@ const CHECKED = {
   ["kava/tests/absolute.kava"] = true,
   ["kava/tests/collections.kava"] = true,
   ["kava/tests/expect-same-line.kava"] = true,
+  ["kava/tests/holes-a02_alias_const.kava"] = true,
+  ["kava/tests/holes-a04_logical_object.kava"] = true,
+  ["kava/tests/holes-a11_closure_store.kava"] = true,
+  ["kava/tests/holes-a16_index_then_shrink.kava"] = true,
+  ["kava/tests/holes-a23_assign_expr_object.kava"] = true,
+  ["kava/tests/holes-e09_typed_fn_value_arg_callback.kava"] = true,
+  ["kava/tests/holes-h02_chain_reverse_store.kava"] = true,
+  ["kava/tests/holes-h03_chain_map_get_alias.kava"] = true,
+  ["kava/tests/holes-p01_store_past_end.kava"] = true,
+  ["kava/tests/holes-p18_record_field.kava"] = true,
+  ["kava/tests/holes-p22_negative_store.kava"] = true,
+  ["kava/tests/holes-p23_untyped_fn_writes.kava"] = true,
+  ["kava/tests/holes-p28_map_value_store.kava"] = true,
+  ["kava/tests/holes-p31_loop_store.kava"] = true,
+  ["kava/tests/holes-p32_param_store.kava"] = true,
+  ["kava/tests/holes-p33_top_level.kava"] = true,
+  ["kava/tests/holes-p34_string_items.kava"] = true,
+  ["kava/tests/holes-p35_record_items.kava"] = true,
+  ["kava/tests/holes-p41_row_of_grid.kava"] = true,
+  ["kava/tests/holes-p42_assign_value.kava"] = true,
+  ["kava/tests/holes-p43_hole_no_guard.kava"] = true,
+  ["kava/tests/holes-q01_chain_index_trap.kava"] = true,
+  ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,
@@ -54,6 +77,8 @@ const CHECKED = {
   ["kava/tests/trap-remainder.kava"] = true,
   ["kava/tests/trap-step.kava"] = true,
   ["kava/tests/trap-step-places.kava"] = true,
+  ["kava/tests/trap-store.kava"] = true,
+  ["kava/tests/trap-store-receiver.kava"] = true,
   ["kava/tests/trap-times.kava"] = true,
   ["kava/tests/trap-whole.kava"] = true,
   ["kava/tests/typed.kava"] = true,
@@ -63,9 +88,13 @@ const CHECKED = {
 -- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
 -- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
--- `this.balance += amount` waits behind it.
+-- `this.balance += amount` waits behind it (and the two hole probes that
+-- store through a class's field); an array's `fill` isn't compiled yet.
 const UNCOMPILED = {
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
+  ["kava/tests/holes-a12_this_field_store.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
+  ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",
+  ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
 }
 
 const board = {lines = {}, failed = 0}

@@ -1,0 +1,8 @@
+function g(): i64 {
+  const xs: i64[] = [0];
+  const k: i64 = -1;
+  xs[k] = 1;
+  const v: i64 = xs.length;
+  return v;
+}
+console.log(g());

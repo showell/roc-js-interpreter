@@ -105,7 +105,10 @@ KavaOutput :: [].{
 					..reader,
 					sites: reader.sites.drop_if(|site| owned.appended.contains(site.index)),
 				}
-				edits = erased(List.concat(checked_kept, KavaCost.edits(counted_reader)))
+				# The counter's edits come first: a loop body's tick opens its block
+			# before a trap's patch opens at the same byte (an item store at the
+			# start of a body, `for (...) xs[i] = v`, R1).
+			edits = erased(List.concat(KavaCost.edits(counted_reader), checked_kept))
 				counted = applied_or_fault(src, edits)?
 				ended = if counted.ends_with("\n") {
 					counted

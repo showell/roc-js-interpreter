@@ -1,0 +1,4 @@
+const xs: i64[] = [];
+xs[3] = 1;
+const v: i64 = xs[0];
+console.log(v);

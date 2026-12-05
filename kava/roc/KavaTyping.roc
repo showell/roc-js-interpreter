@@ -193,6 +193,7 @@ KavaTyping :: [].{
 			Wrapped,
 			Absolute,
 			Indexed,
+			Stored,
 			Missing,
 		],
 		scalar : KavaTypes.Shape,
@@ -4339,10 +4340,33 @@ KavaTyping :: [].{
 		match (known, change) {
 			(Declared(Items(item)), Assigned(Set, value)) => {
 				place = "the ${KavaTyping.name_of(Items(item))}'s item"
-				(
-					KavaTyping.held_to(after_key, { code: value, place, scalar: item }),
-					Declared(item),
-				)
+				is_index = match key_known {
+					Declared(found) => KavaTyping.is_integer(found)
+					Plain(found) => KavaTyping.is_integer(found)
+					Literal => True
+					_ => False
+				}
+				held = KavaTyping.held_to(after_key, { code: value, place, scalar: item })
+				if is_index {
+					# R1: a store outside `0..length` traps as it lands; at the
+					# length it appends (LANGUAGE.md 2.6).
+					(KavaTyping.with_trap(held, { at, kind: Stored, scalar: item }), Declared(item))
+				} else {
+					# R2: a typed array's store takes an integer index, as its read
+					# does: a string key would write a property past the type, or the
+					# array's own length.
+					key_text = KavaTyping.text_of(key)
+					why = Str.join_with(
+						[
+							"`${written}` stores at `${key_text}`, which is no integer: ",
+							"an index is a whole number, and a store outside the array traps: ",
+							"type the index `i32` where it is declared, ",
+							"or convert it: `toI32(...)`",
+						],
+						"",
+					)
+					(KavaTyping.with_refusal(held, { at, why }), Declared(item))
+				}
 			}
 			(Declared(Items(item)), _) => {
 				old = "an item of a ${KavaTyping.name_of(Items(item))}, which may be `undefined`"
@@ -6298,7 +6322,59 @@ KavaTyping :: [].{
 				method = KavaState.one_line(reader, { first: index - 1, past: index })
 				KavaTyping.held_patches(reader, { index, said: said(method, index - 1) })
 			}
+			Stored => {
+				# `xs[i] = v` as `$kava_slot(xs, (i), ...).item = v`: the slot's
+				# setter tests the index when the store lands, after `v` is
+				# walked, against the length then, as JavaScript's store does.
+				bracket = KavaTyping.store_bracket(reader, index)
+				closer = KavaState.past_closing(reader, bracket) - 1
+				opened = KavaState.token_at(reader, bracket)
+				closed = KavaState.token_at(reader, closer)
+				first = KavaState.token_at(reader, index)
+				[
+					Open(first.start, closed.end - first.start, "$kava_slot("),
+					Swap({
+						start: opened.start,
+						end: opened.end,
+						text: ", (",
+					}),
+					Swap({
+						start: closed.start,
+						end: closed.end,
+						text: "), ${said("[]", bracket)}).item",
+					}),
+				]
+			}
 		}
+	}
+
+	## The `[` of the index store whose target starts at token `index`: the
+	## opener of the `]` just before the assignment's `=`, at the target's
+	## own depth.
+	store_bracket : KavaState.State, U64 -> U64
+	store_bracket = |reader, index| {
+		var $at = index
+		var $depth = 0
+		var $found = index
+		var $done = False
+		while !$done and $at < reader.tokens.len() {
+			kind = KavaState.token_at(reader, $at).kind
+			match kind {
+				Punct("(") | Punct("[") | Punct("{") => {
+					$depth = $depth + 1
+				}
+				Punct(")") | Punct("]") | Punct("}") => {
+					$depth = $depth - 1
+				}
+				Punct("=") if $depth == 0 and $at > index => {
+					$found = KavaTyping.opener_of(reader, $at - 1)
+					$done = True
+				}
+				_ => {}
+			}
+			$at = $at + 1
+		}
+		$found
 	}
 
 	## A Map's `get`, its trap at its `(`, as `$kava_held(m.get(k), ...)`:
@@ -6547,6 +6623,12 @@ KavaTyping :: [].{
 			"  const inside = Number.isInteger(i) && i >= 0 && i < xs.length;",
 			"  if (inside) return xs[i];",
 			"  $kava_trap(\"item read outside the array: \" + what, place);",
+			"}",
+			"function $kava_slot(xs, i, what, place) {",
+			"  return { set item(v) {",
+			"    if (Number.isInteger(i) && i >= 0 && i <= xs.length) { xs[i] = v; return; }",
+			"    $kava_trap(\"item stored outside the array: \" + what, place);",
+			"  } };",
 			"}",
 			"function $kava_held(v, what, place) {",
 			"  if (v !== undefined) return v;",

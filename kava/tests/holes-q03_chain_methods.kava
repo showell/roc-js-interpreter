@@ -1,0 +1,6 @@
+function grow(xs: i64[]): i64 {
+  xs?.push(1);
+  const n: i64 = xs?.length;
+  return n + xs?.indexOf(1);
+}
+console.log(grow([0]));

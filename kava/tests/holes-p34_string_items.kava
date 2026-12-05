@@ -1,0 +1,7 @@
+function g(): string {
+  const xs: string[] = [];
+  xs[2] = "a";
+  const v: string = xs[0];
+  return v.toUpperCase();
+}
+console.log(g());

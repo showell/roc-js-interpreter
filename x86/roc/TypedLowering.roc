@@ -195,6 +195,31 @@ TypedLowering :: [].{
 						index_kind: LoweringBasics.kind_below(state, 0),
 						message: trap.overflow,
 						label: ok_label(site, "item"),
+						reach: Below,
+					},
+				)
+				Ok({
+					..lowered,
+					statements: LoweringBasics.site_items(
+						site,
+						|_| List.concat(bounded, lowered.statements),
+					),
+				})
+			}
+			# An item store's trap (R1), its message in `overflow`: the value on
+			# top, so the receiver and the index one deeper than a read's, and
+			# the index tested whole and at most the length (the length
+			# appends), unsigned, so a negative one traps too.
+			(SetIndex(_), Stored) => {
+				bounded = bounds_items(
+					site,
+					{
+						receiver: LoweringBasics.stack_place(site.code, depth - 3),
+						index: LoweringBasics.stack_place(site.code, depth - 2),
+						index_kind: LoweringBasics.kind_below(state, 1),
+						message: trap.overflow,
+						label: ok_label(site, "store"),
+						reach: AtMost,
 					},
 				)
 				Ok({
@@ -422,6 +447,8 @@ place_of = |instruction|
 		AppendLocal({ slot: _, at }) => Ok(at)
 		MissingName({ name: _, at }) => Ok(at)
 		GetIndex(at) => Ok(at)
+		# An item store, its trap (R1) placed at the assignment.
+		SetIndex(at) => Ok(at)
 		# A method call's answer: an i32's `Math.abs`, whose trap kava places
 		# at the call's `(`, and a typed Map's `get`.
 		CallMethod({ site, .. }) => Ok(site.at)
@@ -588,8 +615,23 @@ bounds_items : LoweringBasics.Site,
 	index_kind : LoweringBasics.Kind,
 	message : Str,
 	label : Str,
+	reach : [Below, AtMost],
 } -> List(Assembly.Statement)
-bounds_items = |site, { receiver, index, index_kind, message, label }| {
+bounds_items = |
+	site,
+	{
+		receiver,
+		index,
+		index_kind,
+		message,
+		label,
+		reach,
+	},
+| {
+	inside = match reach {
+		Below => B
+		AtMost => Be
+	}
 	fail = "${label}_fail"
 	loaded =
 		if LoweringBasics.is_integer(index_kind) {
@@ -611,7 +653,7 @@ bounds_items = |site, { receiver, index, index_kind, message, label }| {
 		[
 			Emit.load(Rdx, Emit.mem(Rdi, 0)),
 			Emit.cmp(Rcx, Rdx),
-			Emit.jcc(B, label),
+			Emit.jcc(inside, label),
 			Emit.mark(fail),
 		],
 		thrown_items(site, { message, label }),

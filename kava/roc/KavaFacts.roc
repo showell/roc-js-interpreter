@@ -119,6 +119,15 @@ KavaFacts :: [].{
 			Indexed => {
 				{ ..blank, overflow: "kava: item read outside the array: `[]` (${place})" }
 			}
+			# An item store's (R1), placed at its target's `[`, as checked
+			# mode's patch places it.
+			Stored => {
+				bracket = KavaTyping.store_bracket(reader, index)
+				{
+					..blank,
+					overflow: "kava: item stored outside the array: `[]` (${placed(bracket)})",
+				}
+			}
 			# A Map's `get` or `take` of a key it doesn't hold, placed at the
 			# method's name.
 			Missing => {

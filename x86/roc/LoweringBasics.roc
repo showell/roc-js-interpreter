@@ -284,7 +284,7 @@ LoweringBasics :: [].{
 	Trap : {
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
-		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Missing],
+		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
 		overflow : Str,
 		zero : Str,
 		before : Str,

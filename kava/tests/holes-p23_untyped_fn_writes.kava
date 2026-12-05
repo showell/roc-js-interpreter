@@ -1,0 +1,10 @@
+const XS: i64[] = [];
+function f() {
+  XS[3] = 1;
+}
+function g(): i64 {
+  f();
+  const v: i64 = XS[0];
+  return v;
+}
+console.log(g());
