@@ -1230,6 +1230,10 @@ expression_compiled = |state, tree|
 			}
 			compiled($state, $ops)
 		}
+		# `typeof` of a name declared nowhere is "undefined", where any other
+		# read of one throws a ReferenceError.
+		Unary(TypeOf, operand, site) if is_undeclared(state, operand) =>
+			compiled(state, ops_of([PushUndefined, Unary(TypeOf, site)]))
 		Unary(operator, operand, site) => {
 			done = expression_compiled(state, operand)?
 			compiled(done.state, done.ops.append(Do(Unary(operator, site))))
@@ -1416,6 +1420,14 @@ name_write = |reached, { name, at }| match reached {
 	Builtin(_) => ThrowConstant(at)
 	Undeclared => crash "Compile.name_write: an assignment to an undeclared name is refused before it writes"
 }
+
+# Whether the expression is a name declared nowhere.
+is_undeclared : Compile.State, Ast.Expression -> Bool
+is_undeclared = |state, tree|
+	match tree {
+		Name(_, slot, _) => reached_of(state, slot).reached == Undeclared
+		_ => False
+	}
 
 undeclared_refusal : Str, Ast.Where -> Bytecode.Op
 undeclared_refusal = |name, at| Refuse("unsupported: assigning to `${name}`, which is not declared${ValueRules.line_note(at)}")
