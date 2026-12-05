@@ -144,23 +144,24 @@ FrameValues :: [].{
 		}
 }
 
-## Whether the function's frame is made once, at its start, taken down only
-## just before its `pop rbp`, and otherwise named only as the base of plain
-## places. An allow-list: `push rbp` only as the first instruction, and
-## `mov rbp, rsp` right after it and only there, `pop rbp` only right after `mov rsp, rbp`,
-## and any other instruction only when `names_rbp` knows it doesn't name
-## `rbp`, or it is a plain move of a place.
+## Whether the function's frame is made once, taken down only just before
+## a `pop rbp`, and otherwise named only as the base of plain places. An
+## allow-list: one `push rbp`, with `mov rbp, rsp` right after it and only
+## there; before them (a function's entry through a value) nothing names
+## `rbp`; after them `mov rsp, rbp`, `pop rbp` only right after it, and any
+## other instruction only when it is a plain move of a place or `names_rbp`
+## knows it doesn't name `rbp`.
 plain_frame : List(Assembly.Statement) -> Bool
 plain_frame = |statements| {
-	var $before = NoInstruction
+	var $before = Unframed
 	for statement in statements {
 		match statement {
 			Instruction(instruction) => {
 				allowed = match (instruction, $before) {
-					(Push(Rbp), NoInstruction) => True
-					(Push(Rbp), _) => False
+					(Push(Rbp), Unframed) => True
 					(MovRegReg({ to: Rbp, from: Rsp }), PushedRbp) => True
 					(_, PushedRbp) => False
+					(_, Unframed) => names_rbp(instruction) == Ok(False)
 					(Pop(Rbp), TookDownFrame) => True
 					(MovRegReg({ to: Rsp, from: Rbp }), _) => True
 					_ => is_plain_place_move(instruction) or names_rbp(instruction) == Ok(False)
@@ -168,10 +169,11 @@ plain_frame = |statements| {
 				if !allowed {
 					return False
 				}
-				$before = match instruction {
-					Push(Rbp) => PushedRbp
-					MovRegReg({ to: Rsp, from: Rbp }) => TookDownFrame
-					_ => OtherInstruction
+				$before = match (instruction, $before) {
+					(Push(Rbp), _) => PushedRbp
+					(_, Unframed) => Unframed
+					(MovRegReg({ to: Rsp, from: Rbp }), _) => TookDownFrame
+					_ => Framed
 				}
 			}
 			_ => {}
@@ -1015,17 +1017,27 @@ items_in_running_order = |backwards| {
 slot : I32 -> X86.Mem
 slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
 
-## Whether `trim_frame_statements` makes of `statements` the code of `expected`.
+## Whether `trim_frame_statements` makes of `statements` the code of
+## `expected`, each after a frame's prologue, as every function has one.
+## Each must assemble, so an unknown label can't make two equal.
 trims_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
-trims_to = |statements, expected|
-	Assembly.assemble(
-		FrameValues.trim_frame_statements({
-			statements,
-			outside: |_| False,
-			stops: |_| False,
-		}),
-	)
-		== Assembly.assemble(expected)
+trims_to = |statements, expected| {
+	trimmed = FrameValues.trim_frame_statements({
+		statements: framed_body(statements),
+		outside: |_| False,
+		stops: |_| False,
+	})
+	made = Assembly.assemble(trimmed)
+	made.is_ok() and made == Assembly.assemble(framed_body(expected))
+}
+
+## The statements after a frame's prologue, `push rbp` and `mov rbp, rsp`.
+framed_body : List(Assembly.Statement) -> List(Assembly.Statement)
+framed_body = |statements|
+	[
+		[Assembly.Statement.Instruction(Push(Rbp)), Instruction(MovRegReg({ to: Rbp, from: Rsp }))],
+		statements,
+	].join()
 
 ## `rcx` plus `rdx` into `rcx`, for the expects.
 sum : X86.Instruction
@@ -1089,14 +1101,7 @@ expect {
 	]
 	# "elsewhere" is marked past the end so the code assembles: the jump to
 	# it is a jump this function marks, and nothing loads after it.
-	Assembly.assemble(
-		FrameValues.trim_frame_statements({
-			statements: body.append(Mark("elsewhere")),
-			outside: |_| False,
-			stops: |_| False,
-		}),
-	)
-		== Assembly.assemble(expected)
+	trims_to(body.append(Mark("elsewhere")), expected)
 }
 
 ## A store that only a jump to a stop passes before it is stored again
@@ -1120,12 +1125,13 @@ expect {
 		Instruction(Ret),
 	]
 	trimmed = FrameValues.trim_frame_statements({
-		statements: body,
+		statements: framed_body(body),
 		outside: |_| False,
 		stops: |label| label == "stop",
 	})
 	marks = [Assembly.Statement.Mark("stop"), Mark("away")]
-	Assembly.assemble(trimmed.concat(marks)) == Assembly.assemble(expected.concat(marks))
+	made = Assembly.assemble(trimmed.concat(marks))
+	made.is_ok() and made == Assembly.assemble(framed_body(expected).concat(marks))
 }
 
 ## A slot copied to a stack place, its register written before the stack
@@ -1232,4 +1238,22 @@ expect {
 		and !plain_frame(framed([Instruction(Pop(Rbp))]))
 		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp)), Instruction(Div(Rcx))])
 		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp))])
+		and plain_frame([[Assembly.Statement.Instruction(Div(Rcx))], framed([])].join())
+		and !plain_frame(
+			[
+				[
+					Assembly.Statement.Instruction(
+						MovRegMem({
+							to: Rax,
+							from: Based({
+								base: Rbp,
+								index: NoIndex,
+								displacement: -8,
+							}),
+						}),
+					),
+				],
+				framed([]),
+			].join(),
+		)
 }
