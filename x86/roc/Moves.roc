@@ -104,6 +104,31 @@ Moves :: [].{
 	## An xmm register's bit in an `Access`.
 	xmm_bit : X86.Xmm -> U32
 	xmm_bit = |xmm| xmm_unit(xmm)
+
+	## The registers some way reads after each statement, as bits, by the
+	## walks' own rule: `read_before` over each instruction, and what is read
+	## at each label as `settled_labels` finds it. A register a statement
+	## writes that isn't among them is never read (`dead_dropped` takes out
+	## such a move). Registers asks it which loads of a place matter.
+	registers_read_after : List(Assembly.Statement) -> List(U32)
+	registers_read_after = |statements| {
+		named = Assembly.named_labels(statements)
+		labels = settled_labels(statements, { named, beside: alone, walk: 0 })
+		var $after = List.repeat(every_unit, statements.len())
+		var $read = every_unit
+		var $at = statements.len()
+		while $at > 0 {
+			$at = $at - 1
+			$after = $after.set($at, $read) ?? crash "Moves.registers_read_after: a place"
+			statement = statements.get($at) ?? crash "Moves.registers_read_after: a statement"
+			$read = match statement {
+				Mark(_) | SlowMark(_) => $read
+				Instruction(instruction) => read_before(instruction, $read)
+				_ => read_before_flow(statement, { after: $read, labels })
+			}
+		}
+		$after
+	}
 }
 
 ## The registers an instruction reads and writes, as bits: a general

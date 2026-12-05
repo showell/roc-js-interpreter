@@ -1204,6 +1204,7 @@ written_function = |
 				frame_bytes,
 				worth_renaming,
 				stops,
+				outside: reached_from_outside(index),
 			}),
 		}
 	}
@@ -3150,11 +3151,11 @@ functions_trimmed = |{ functions, trying, stops }| {
 			if trying {
 				ColdPaths.slow_ways_last(statements)
 			} else {
-				# Only the function's own places' labels are named by its own
-				# statements alone; its entries are named from outside it.
-				own = "${LoweringBasics.code_label(index)}_"
-				outside = |label| !is_place_label(label, own)
-				trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
+				trimmed = FrameValues.trim_frame_statements({
+					statements,
+					outside: reached_from_outside(index),
+					stops,
+				})
 				ColdPaths.slow_ways_last(trimmed)
 			},
 	)
@@ -3179,6 +3180,15 @@ hoisted_receiver = |site, { state, down }|
 ## where its side exits go, past anything placed before its head.
 generic_places : LoweringBasics.Versions -> List(U64)
 generic_places = |versions| versions.fast.to_list().map(|(_, fast)| fast.generic)
+
+## Whether a label the function `index` marks may be reached from outside
+## its statements: only its own places' labels are named by its own
+## statements alone; its entries are named from outside it.
+reached_from_outside : U64 -> (Str -> Bool)
+reached_from_outside = |index| {
+	own = "${LoweringBasics.code_label(index)}_"
+	|label| !is_place_label(label, own)
+}
 
 ## Whether a label is one of the function's places' (`code_<f>_<n>`, or one
 ## of its own labels, `code_<f>_<n>_slow`), given `code_<f>_`.

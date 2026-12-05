@@ -27,20 +27,34 @@
 ## `try`, a throw ends the program, and so does every way out of a function
 ## but its `ret`.
 ##
-## **LOOP-CARRIED PLACES FIRST.** The places renamed are chosen by how
-## many plain moves name them, but a place an innermost loop carries from
-## one time round to the next comes before any that it doesn't
-## (`loop_carried`): between a label and a jump back to it, with no other
-## loop inside, a place whose first plain move is a load and which is also
-## stored there, such as a counter or a carry. (An outer loop's are left to
-## the counts: they would take the inner loop's registers, which the nibble
-## race's `main` showed.) Its
-## store and the next time round's load are a chain through memory that
-## the loop waits on and Forwarding can't take out, since it forgets at the
-## loop's label; a bytecode stack place, named more often, is stored before
-## it is loaded each time round, and Forwarding already makes most of its
-## loads register moves. In the fib race's addInto this keeps `i` and
-## `carry` in registers, with the two busiest stack places.
+## **THE RANKING.** The places renamed are ranked in three tiers, each read
+## from the function's innermost loops (between a label and a jump back to
+## it, with no other loop inside; an outer loop's places are left to the
+## counts, since they would take the inner loop's registers, which the
+## nibble race's `main` showed):
+##
+## 1. **Carried places** (`loop_carried`), by their plain moves: a place
+##    whose first plain move in such a loop is a load and which the loop
+##    also stores, a counter or a carry. Its store and the next time round's
+##    load are a chain through memory that the loop waits on and Forwarding
+##    can't take out, since it forgets at the loop's label.
+## 2. **Live-ins worth a register** (`loop_live_ins`), by their worth, the
+##    most first: a place such a loop loads before it stores it on its fast
+##    ways, which is worth its loads there less two moves for each call
+##    there it is live across (the store before and the load after that
+##    keep it), and only when that is above 0. In a register, each load is
+##    a move Moves joins into the instruction that reads it; across a call
+##    it costs more than it saves (the bank race's transfer loop).
+## 3. **The rest**, by their plain moves, but never a place whose every move
+##    in the innermost loops FrameValues takes out once it is in memory
+##    (`erased`): a bytecode stack place that is stored and loaded back at
+##    once, whose traffic would come back as register moves (typed squares).
+##
+## A slow way (its `SlowMark` to its `done`, LoweringBasics.slow_way) is
+## off the fast ways and counts for nothing in tier 2. The live-ins and the
+## erased places are read from the statements as FrameValues leaves them
+## (`FrameValues.trim_frame_statements`, the pass that runs after this one,
+## given the function's `outside`), since that is what stays in memory.
 ##
 ## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
 ## names slots of its own (Versioning.roc), so its places and its generic
@@ -78,6 +92,7 @@
 import Assembly
 import FrameValues
 import InstructionTable
+import Moves
 import Runtime
 import RuntimeBuilders
 import X86
@@ -93,8 +108,9 @@ Registers :: [].{
 		frame_bytes : U64,
 		worth_renaming : Bool,
 		stops : Str -> Bool,
+		outside : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
+	promote_statements = |{ statements, frame_bytes, worth_renaming, stops, outside }| {
 		if !worth_renaming or !FrameValues.frame_made_at_entries(statements) {
 			return statements
 		}
@@ -134,6 +150,9 @@ Registers :: [].{
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
 		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
 		carried = loop_carried(statements)
+		trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
+		live_ins = loop_live_ins(trimmed, stops)
+		erased = erased_places({ statements, trimmed })
 		chosen =
 			$counts
 				.to_list()
@@ -142,26 +161,29 @@ Registers :: [].{
 						(displacement, count),
 					| count >= 4 and displacement < 0 and !$barred.contains(displacement),
 				)
-				.sort_with(
-					|(one, one_count), (other, other_count)| {
-						one_carried = carried.contains(one)
-						other_carried = carried.contains(other)
-						if one_carried and !other_carried {
-							Before
-						} else if other_carried and !one_carried {
-							After
-						} else if one_count > other_count {
-							Before
-						} else if one_count < other_count {
-							After
+				.join_map(
+					|(displacement, count)|
+						if carried.contains(displacement) {
+							[{ displacement, count, tier: Carried }]
 						} else {
-							Same
-						}
-					},
+							match live_ins.get(displacement) {
+								Ok(worth) if worth > 0 => [{ displacement, count, tier: LiveIn(worth) }]
+								Ok(_) => []
+								Err(_) if erased.contains(displacement) => []
+								Err(_) => [{ displacement, count, tier: Rest }]
+							}
+						},
+				)
+				.sort_with(
+					|one, other|
+						match compare_tiers(one.tier, other.tier) {
+							Same => compare_counts(one.count, other.count)
+							order => order
+						},
 				)
 				.take_first(free.len())
 				.map_with_index(
-					|(displacement, _), at| {
+					|{ displacement, count: _, tier: _ }, at| {
 						register =
 							free.get(at)
 								?? crash "Registers.promote_statements: a spare register"
@@ -294,6 +316,18 @@ kept_around_statements = |statement, places| {
 ## and would take an inner loop's registers.
 loop_carried : List(Assembly.Statement) -> Set(I32)
 loop_carried = |statements| {
+	var $carried = Set.empty()
+	for { head, back } in innermost_loops(statements) {
+		body_statements = statements.sublist({ start: head, len: back - head })
+		$carried = $carried.union(carried_between(body_statements))
+	}
+	$carried
+}
+
+## The innermost loops: from a label to a jump back to it, with no other
+## such span inside, by the statements' positions.
+innermost_loops : List(Assembly.Statement) -> List({ head : U64, back : U64 })
+innermost_loops = |statements| {
 	var $marks = Dict.empty()
 	var $loops = []
 	var $at = 0
@@ -315,13 +349,158 @@ loop_carried = |statements| {
 		}
 	}
 	holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
-	innermost = $loops.drop_if(|outer| $loops.any(|inner| holds(outer, inner)))
-	var $carried = Set.empty()
-	for { head, back } in innermost {
-		body_statements = statements.sublist({ start: head, len: back - head })
-		$carried = $carried.union(carried_between(body_statements))
+	$loops.drop_if(|outer| $loops.any(|inner| holds(outer, inner)))
+}
+
+## A tier of the ranking (the module's header): carried, a live-in by its
+## worth, or the rest.
+Tier : [Carried, LiveIn(I64), Rest]
+
+## The order of two tiers, the place that gets a register first `Before`.
+compare_tiers : Tier, Tier -> [Before, After, Same]
+compare_tiers = |one, other|
+	match (one, other) {
+		(Carried, Carried) | (Rest, Rest) => Same
+		(LiveIn(one_worth), LiveIn(other_worth)) =>
+			if one_worth > other_worth {
+				Before
+			} else if one_worth < other_worth {
+				After
+			} else {
+				Same
+			}
+		(Carried, _) | (LiveIn(_), Rest) => Before
+		_ => After
 	}
-	$carried
+
+## The busier of two counts `Before`.
+compare_counts : U64, U64 -> [Before, After, Same]
+compare_counts = |one, other|
+	if one > other {
+		Before
+	} else if one < other {
+		After
+	} else {
+		Same
+	}
+
+## Whether each statement lies on a slow way: from its `SlowMark` up to the
+## label of its `done` (a slow way inside another ends with the outer one).
+on_slow_ways : List(Assembly.Statement) -> List(Bool)
+on_slow_ways = |statements| {
+	var $pending = []
+	var $slow = List.with_capacity(statements.len())
+	for statement in statements {
+		match statement {
+			SlowMark({ label: _, done }) => {
+				$pending = $pending.append(done)
+			}
+			Mark(label) => {
+				$pending = $pending.drop_if(|done| done == label)
+			}
+			_ => {}
+		}
+		$slow = $slow.append(!$pending.is_empty())
+	}
+	$slow
+}
+
+## The live-ins of the innermost loops' fast ways, each with its worth: a
+## place such a loop loads before it stores it, off its slow ways, worth its
+## loads there less two for each call there it is live across (a call that
+## spoils the spare registers, where `FrameValues.live_sets_after` says the
+## place may be live), summed over the loops it is a live-in of.
+loop_live_ins : List(Assembly.Statement), (Str -> Bool) -> Dict(I32, I64)
+loop_live_ins = |statements, stops| {
+	slow = on_slow_ways(statements)
+	live_after = FrameValues.live_sets_after(statements, stops)
+	read_after = Moves.registers_read_after(statements)
+	var $worths = Dict.empty()
+	for { head, back } in innermost_loops(statements) {
+		var $loaded_first = Set.empty()
+		var $stored = Set.empty()
+		var $loads = Dict.empty()
+		var $calls = []
+		for at in head..<back {
+			fast = !(slow.get(at) ?? crash "Registers.loop_live_ins: a statement")
+			match statements.get(at) {
+				Ok(Instruction(instruction)) if fast =>
+					match (plain_place(instruction), instruction) {
+						(Ok(displacement), MovMemReg(_)) | (Ok(displacement), MovsdStore(_)) => {
+							$stored = $stored.insert(displacement)
+						}
+						(Ok(displacement), _) => {
+							if !$stored.contains(displacement) {
+								$loaded_first = $loaded_first.insert(displacement)
+							}
+							read = read_after.get(at) ?? crash "Registers.loop_live_ins: reads"
+							if U32.bitwise_and(read, loaded_unit(instruction)) != 0 {
+								$loads = $loads.insert(
+									displacement,
+									match $loads.get(displacement) {
+										Ok(loads) => loads + 1
+										Err(_) => 1
+									},
+								)
+							}
+						}
+						(Err(NotPlain), _) => {}
+					}
+				Ok(CallTo(label)) if fast and !Runtime.keeps_spare_registers(label) => {
+					$calls = $calls.append(at)
+				}
+				_ => {}
+			}
+		}
+		for displacement in $loaded_first.to_list() {
+			loads = match $loads.get(displacement) {
+				Ok(counted) => counted.to_i64_wrap()
+				Err(_) => 0
+			}
+			spilled = $calls.keep_if(
+				|at|
+					match live_after.get(at) {
+						Ok(live) => FrameValues.may_be_live(live, displacement)
+						Err(_) => crash "Registers.loop_live_ins: live places"
+					},
+			)
+			worth = loads - 2 * spilled.len().to_i64_wrap()
+			$worths = $worths.insert(
+				displacement,
+				match $worths.get(displacement) {
+					Ok(before) => before + worth
+					Err(_) => worth
+				},
+			)
+		}
+	}
+	$worths
+}
+
+## The places the innermost loops name in `statements` but no longer once
+## FrameValues has run (`trimmed`): their every load there is forwarded and
+## every store dropped, so in memory they cost nothing.
+erased_places : { statements : List(Assembly.Statement), trimmed : List(Assembly.Statement) } -> Set(I32)
+erased_places = |{ statements, trimmed }| {
+	named_in_loops = |all| {
+		var $named = Set.empty()
+		for { head, back } in innermost_loops(all) {
+			for statement in all.sublist({ start: head, len: back - head }) {
+				match statement {
+					Instruction(instruction) =>
+						match plain_place(instruction) {
+							Ok(displacement) => {
+								$named = $named.insert(displacement)
+							}
+							Err(NotPlain) => {}
+						}
+					_ => {}
+				}
+			}
+		}
+		$named
+	}
+	named_in_loops(statements).difference(named_in_loops(trimmed))
 }
 
 ## The places of a loop's body, in order, that are loaded before they are
@@ -383,6 +562,7 @@ promotes_to = |statements, expected| {
 		frame_bytes: 16,
 		worth_renaming: True,
 		stops: is_declared_stop,
+		outside: |_| False,
 	})
 	made = Assembly.assemble(promoted.concat(routine))
 	made.is_ok() and made == Assembly.assemble(expected.concat(routine))
@@ -655,6 +835,7 @@ expect {
 		frame_bytes: 32,
 		worth_renaming: True,
 		stops: is_declared_stop,
+		outside: |_| False,
 	})
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
@@ -695,6 +876,7 @@ expect {
 			frame_bytes: 16,
 			worth_renaming: False,
 			stops: is_declared_stop,
+			outside: |_| False,
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
@@ -710,9 +892,11 @@ expect {
 	# carried place and its two busiest get registers, which counting the
 	# fast copy alone gave none of. The near miss: the fast copy keeps its
 	# carried place's register, though the generic copy's -32 is busier.
+	# Each run of loads is read after it, by an `add`.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
+	used = Assembly.Statement.Instruction(Alu({ operation: Add, to: Rax, from: Rcx }))
 	store = |displacement| Assembly.Statement.Instruction(
 		MovMemReg({ to: place(displacement), from: Rcx }),
 	)
@@ -725,14 +909,16 @@ expect {
 	fast = [
 		carrying("code_0_1", -48),
 		List.repeat(load(-56), 4),
-		[JmpTo("code_0_1")],
+		[used, JmpTo("code_0_1")],
 	].join()
 	generic = [
 		carrying("code_0_2", -8),
 		List.repeat(load(-16), 7),
+		[used],
 		List.repeat(load(-24), 6),
+		[used],
 		List.repeat(load(-32), 5),
-		[JmpTo("code_0_2")],
+		[used, JmpTo("code_0_2")],
 	].join()
 	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
@@ -756,6 +942,7 @@ expect {
 		frame_bytes: 64,
 		worth_renaming: True,
 		stops: is_declared_stop,
+		outside: |_| False,
 	})
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
@@ -812,6 +999,7 @@ expect {
 			frame_bytes: 16,
 			worth_renaming: True,
 			stops: is_declared_stop,
+			outside: |_| False,
 		})
 	made = |statements| Assembly.assemble(statements)
 	made(reentered).is_ok()
@@ -819,3 +1007,112 @@ expect {
 		and FrameValues.frame_made_at_entries(addressed)
 		and made(promote(addressed)) != made(addressed)
 }
+
+## The ranking's statements for the expects: a frame of 64 bytes made and
+## taken down around `body`.
+framed : List(Assembly.Statement) -> List(Assembly.Statement)
+framed = |body|
+	[
+		[
+			Assembly.Statement.Instruction(Push(Rbp)),
+			Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+			Instruction(AluImm({ operation: Sub, to: Rsp, value: 64 })),
+		],
+		body,
+		[
+			Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+			Mark("routine"),
+			Instruction(Ret),
+		],
+	].join()
+
+## How many plain moves still name each place of a 64-byte frame once
+## `body`'s registers are promoted (the registers' saves lie below the
+## frame).
+frame_moves : List(Assembly.Statement) -> Dict(I32, U64)
+frame_moves = |body| {
+	promoted = Registers.promote_statements({
+		statements: framed(body),
+		frame_bytes: 64,
+		worth_renaming: True,
+		stops: is_declared_stop,
+		outside: |_| False,
+	})
+	var $moves = Dict.empty()
+	for statement in promoted {
+		match statement {
+			Instruction(instruction) =>
+				match plain_place(instruction) {
+					Ok(displacement) if displacement > -64 => {
+						$moves = $moves.insert(
+							displacement,
+							match $moves.get(displacement) {
+								Ok(moves) => moves + 1
+								Err(_) => 1
+							},
+						)
+					}
+					_ => {}
+				}
+			_ => {}
+		}
+	}
+	$moves
+}
+
+## A load of the place at `displacement` into rcx, for the expects.
+load_of : I32 -> Assembly.Statement
+load_of = |displacement| Instruction(MovRegMem({ to: Rcx, from: place(displacement) }))
+
+## A store of rax to the place at `displacement`, for the expects.
+store_of : I32 -> Assembly.Statement
+store_of = |displacement| Instruction(MovMemReg({ to: place(displacement), from: Rax }))
+
+## A carried place, named 4 times, gets a register before four places named
+## 6 to 9 times outside the loop; the least busy of them stays in memory.
+expect {
+	busier = [(-16, 9), (-24, 8), (-32, 7), (-40, 6)].join_map(|(displacement, count)| List.repeat(load_of(displacement), count))
+	loop = [
+		[Assembly.Statement.Mark("head")],
+		List.repeat(load_of(-8), 3),
+		[store_of(-8), JccTo({ condition: L, label: "head" })],
+	].join()
+	frame_moves(busier.concat(loop)).keys() == [-40]
+}
+
+## A live-in loaded 4 times on the loop's way, one load forwarded, and live
+## across 3 calls there is worth 3 - 6, and stays in memory though a
+## register is free: its 4 loads, and no store or load around any call.
+expect {
+	elsewhere = List.repeat(load_of(-16), 4)
+	loop = [
+		[Assembly.Statement.Mark("head"), load_of(-8), load_of(-8), CallTo("routine")],
+		[load_of(-8), CallTo("routine"), load_of(-8), CallTo("routine")],
+		[JccTo({ condition: L, label: "head" })],
+	].join()
+	frame_moves(elsewhere.concat(loop)).to_list() == [(-8, 4)]
+}
+
+## A place the loop stores and loads straight back, which FrameValues takes
+## out in memory, stays in memory, though a register is free.
+expect {
+	elsewhere = List.repeat(load_of(-24), 4)
+	loop = [
+		[Assembly.Statement.Mark("head")],
+		[-16, -16, -16].join_map(|displacement| [store_of(displacement), load_of(displacement)]),
+		[JccTo({ condition: L, label: "head" })],
+	].join()
+	frame_moves(elsewhere.concat(loop)).keys() == [-16]
+}
+
+## The register a plain load of a place writes, as Moves' bit; 0 for any
+## other instruction.
+loaded_unit : X86.Instruction -> U32
+loaded_unit = |instruction|
+	match instruction {
+		MovRegMem({ to, from: _ }) => Moves.register_bit(to)
+		MovsdLoad({ to, from: _ }) => Moves.xmm_bit(to)
+		_ => 0
+	}
