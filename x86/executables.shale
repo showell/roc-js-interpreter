@@ -61,13 +61,14 @@ function executables_dir()
   return dir
 end
 
--- The number of expects `roc test` ran and passed from `root`, a file of
--- x86/roc, or a stop.
+-- The number of expects `roc test` ran from `root`, a file of x86/roc, all
+-- of them passing and at least one, or a stop.
 function expects_passed(who, root)
   local roc = pinned_roc(who)
   local r = run({roc, "test", root}, {cwd = "x86/roc", timeout_ms = 300000, tail = 40, want = WANT_ROC, nice = 19})
   local m = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
   if r.code ~= 0 or m == nil then fail(who .. ": roc test x86/roc/" .. root .. " failed:\n" .. trim(r.out)) end
+  if tonumber(m.group) == 0 then fail(who .. ": roc test x86/roc/" .. root .. " ran no expects") end
   return tonumber(m.group)
 end
 

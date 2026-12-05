@@ -306,7 +306,7 @@ function all()
     local m = re_find(root, "^(.*)/([^/]+)$")
     local r = run({roc, "test", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 300000, tail = 40, want = WANT, nice = 19})
     local passed = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
-    say(r.code == 0 and passed ~= nil, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
+    say(r.code == 0 and passed ~= nil and tonumber(passed.group) > 0, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
   end
   script_check("tools/consumed_read.shale", "no record read after a call took it, its plants caught")
   script_check("tools/unplaced_faults.shale", "no kava fault placed at line 0, its plants caught")
