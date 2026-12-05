@@ -86,10 +86,8 @@ import Kinds
 import Math
 import Objects
 import PassReset
-import RemadeDead
 import Printing
 import SlotEffects
-import StringLayout
 import Strings
 import Structure
 import Wasm
@@ -101,6 +99,10 @@ import x86.LoweringBasics
 import LowerTypes
 import LowerStack
 import LowerTraps
+import LowerOwned
+import LowerOperators
+import LowerHeap
+import LowerCalls
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 BranchFree : LowerTypes.BranchFree
@@ -126,8 +128,6 @@ Planned : LowerTypes.Planned
 Presized : LowerTypes.Presized
 
 Refusal : LowerTypes.Refusal
-
-Replaced : LowerTypes.Replaced
 
 Settled : LowerTypes.Settled
 
@@ -396,11 +396,11 @@ program_module = |facts, given| {
 			places = program.codes.map_with_index(
 				|code, index|
 					match walked_codes.get(index) {
-						Ok(Ok(states)) => string_places(code, states)
+						Ok(Ok(states)) => LowerOwned.string_places(code, states)
 						_ => []
 					},
 			)
-			if places.any(|each| !each.is_empty()) or program.codes.any(has_template) {
+			if places.any(|each| !each.is_empty()) or program.codes.any(LowerOwned.has_template) {
 				Kinds.owned_strings(facts, places)
 			} else {
 				[]
@@ -1543,7 +1543,7 @@ presize_added = |context, { at, low }| {
 			LocalGet(presized.array),
 			LocalGet(scratch),
 			I32Const(
-				Arrays.item_shift(emitted_field(context, Fields.apply_hints(items, context.hints))),
+				Arrays.item_shift(LowerHeap.emitted_field(context, Fields.apply_hints(items, context.hints))),
 			),
 			Call(reserve),
 			End,
@@ -2416,7 +2416,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	}
 	# Each literal rules O1 and O2 free, an `i64` local for its value, after
 	# the others.
-	owned = owned_sites(context, { shared, heads, reset })
+	owned = LowerOwned.owned_sites(context, { shared, heads, reset })
 	var $owned = Dict.empty()
 	for site in owned.sites {
 		$owned = $owned.insert(site, parameters + $locals.len())
@@ -2434,176 +2434,6 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	}
 	body = body_instructions(lowering, { states, items, layout }).map_err(refused)?
 	Ok({ type_index, locals: $locals, instructions: body })
-}
-
-## **RULE O1, OWNERSHIP'S FREE AT A RETURN.** The literals of a code whose
-## values die when its call returns, each freed at every `return` of the
-## code (`instruction_made`'s `Return`, by Arrays.roc's
-## `owned_freed_instructions`). The rule is an allow-list; a site is freed
-## only when
-## each of these holds:
-## - the escape facts prove its values never outlive the call that made them
-##   (Kinds.roc's `is_owned`: an object or an array literal, `Local` or
-##   `PassedDown` to callees that keep nothing);
-## - the module frees at all (no exports: a page may hold a view);
-## - the code isn't the program's own (its end is the program's, and its
-##   slots may be top-level constants' globals);
-## - the site is in no loop of the code as it is lowered (Kinds.roc's
-##   program, inlined), so it runs at most once a call, and the local that
-##   keeps its value is 0 until it runs, as wasm starts every local; or it
-##   is in loops, and rule O2 proves it;
-## - it is allocated: a scalar replaced literal makes no block.
-## A free at a return inside a pass of a caller's proved loop is above that
-## loop's floor, so the jump back drops it from the lists with the pass's
-## heap; one below the floor is no free at all (Strings.roc's `free`).
-##
-## **RULE O2, OWNERSHIP'S FREE WHEN A SITE RUNS AGAIN.** A site of rule O1's
-## facts inside a loop keeps its latest value in its local, freed at each
-## `return` as O1's are, and frees the value it made before just ahead of
-## making the next (`remade`, the code before the allocation, the local's
-## 0 skipping the first), when both hold:
-## - no loop whose passes hand the heap back (PassReset.roc's proved heads,
-##   `heads`) holds the site: the reset owns those blocks, and the next pass
-##   makes its own over them;
-## - RemadeDead.roc's `remade_dead` proves the earlier value dead there: no
-##   slot live at the site, and no stack place, may hold a value the site
-##   made, by that module's walk of the whole code.
-## Anything else in a loop is left, as before.
-owned_sites : Context,
-{
-	shared : Shared,
-	heads : List(U64),
-	reset : Try(PassReset.Code, [Unwalked]),
-} -> { sites : List(U64), remade : Set(U64) }
-owned_sites = |context, { shared, heads, reset }| {
-	none = { sites: [], remade: Set.empty() }
-	if !shared.frees or !shared.heap or context.is_main {
-		return none
-	}
-	ops = context.code.ops
-	loops = ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
-		|(instruction, at)|
-			match instruction {
-				Loop(back) if back >= 1 and back <= at + 1 => Ok({ head: at + 1 - back, back: at })
-				_ => Err(NoLoop)
-			},
-	)
-	inside = |site, each| site >= each.head and site <= each.back
-	made_sites = (shared.owned_sites.get(context.index) ?? []).keep_if(
-		|site| {
-			made = match ops.get(site) {
-				Ok(NewObject) | Ok(MakeArray(_)) => True
-				_ => False
-			}
-			made and !context.scalar_sites.contains(site)
-		},
-	)
-	# The string sites (`is_string_site`), from the strings' own facts.
-	string_sites = (shared.owned_strings.get(context.index) ?? []).keep_if(
-		|site| is_string_site(ops.get(site) ?? Finish),
-	)
-	in_loop = |site| loops.any(|each| inside(site, each))
-	once = made_sites.concat(string_sites).keep_if(|site| !in_loop(site))
-	# Every jump back to a proved head bounds its loop.
-	reset_loops = loops.keep_if(|each| heads.contains(each.head))
-	looped_of = |sites| sites.keep_if(
-		|site| in_loop(site) and !reset_loops.any(|each| inside(site, each)),
-	)
-	looped = looped_of(made_sites)
-	looped_strings = looped_of(string_sites)
-	remade = match reset {
-		Ok(code) =>
-			RemadeDead.remade_dead(code, looped)
-				.union(RemadeDead.remade_after(code, looped_strings))
-		Err(_) => Set.empty()
-	}
-	{
-		sites: once.concat(looped.concat(looped_strings).keep_if(|site| remade.contains(site))),
-		remade,
-	}
-}
-
-## Rule O2's free before the owned literal at `at` makes its next value:
-## the value it made before, when `owned_sites` proved it dead there, else
-## nothing.
-remade_freed : Context, { routines : U64, at : U64 } -> List(Wasm.Instruction)
-remade_freed = |context, { routines, at }| {
-	# A string site frees after its make (`string_kept`), never before.
-	before = context.remade.contains(at) and !is_string_site(context.code.ops.get(at) ?? Finish)
-	match context.owned.get(at) {
-		Ok(local) if before => {
-			inline = match context.code.ops.get(at) {
-				Ok(NewObject) => Objects.inline_room
-				_ => Arrays.inline_room
-			}
-			free = routines + Strings.free_routine
-			Arrays.owned_freed_instructions({ free, value: local, inline })
-		}
-		_ => []
-	}
-}
-
-## A code's places where its kinds make a string by a `+` or a `+=`
-## (Kinds.roc's `StringPlace`), for the strings' facts.
-string_places : Bytecode.Code, States -> List(Kinds.StringPlace)
-string_places = |code, states|
-	code.ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
-		|(instruction, at)|
-			match (instruction, states.get(at)) {
-				(
-					Binary(Add, _),
-					Ok(Seen(seen)),
-				) if seen.kinds.take_last(2).contains(Text) => Ok(Joined(at))
-				(AppendLocal({ slot, .. }), Ok(Seen(seen))) =>
-					match seen.holds.get(slot) {
-						Ok(HoldsText) => Ok(Appended(at, slot))
-						_ => Err(NoString)
-					}
-				_ => Err(NoString)
-			},
-	)
-
-## Whether a code has a template literal's part, a string site always.
-has_template : Bytecode.Code -> Bool
-has_template = |code|
-	code.ops.any(
-		|instruction|
-			match instruction {
-				TemplatePart(_) => True
-				_ => False
-			},
-	)
-
-## Whether an instruction is a string site rules O1 and O2 may free: a `+`,
-## a `+=` or a template's part (the strings' facts, Kinds.roc's
-## `owned_strings`, name only those of strings).
-is_string_site : Bytecode.Op -> Bool
-is_string_site = |instruction|
-	match instruction {
-		Binary(Add, _) | AppendLocal(_) | TemplatePart(_) => True
-		_ => False
-	}
-
-## A string site's new string kept for rules O1 and O2 (`owned_sites`): the
-## value it made before freed first when rule O2 proved it dead once the
-## site has made its next (RemadeDead.roc's `remade_after`), then the new
-## one kept in the site's local. A site no rule owns is as it was.
-string_kept : Context, { made : Try(Low, Str), at : U64 } -> Try(Low, Str)
-string_kept = |context, { made, at }| {
-	low = made?
-	match context.owned.get(at) {
-		Ok(local) => {
-			freed =
-				if context.remade.contains(at) {
-					free = low.routines + Strings.free_routine
-					Strings.owned_freed_instructions({ free, value: local })
-				} else {
-					[]
-				}
-			Ok({ ..low, out: low.out.concat(freed).append(LocalTee(local)) })
-		}
-		Err(_) => Ok(low)
-	}
 }
 
 ## A code as the heap's hand back reads it (wasm/roc/PassReset.roc): each
@@ -4120,560 +3950,6 @@ expect {
 	jump_targets(ops) == slow.keep_oks(Successors.jump_landing)
 }
 
-## The code that leaves 1 when the number on top is truthy (neither 0, -0
-## nor NaN), through the first scratch local.
-truthy_instructions : U64 -> List(Wasm.Instruction)
-truthy_instructions = |frame| [
-	LocalTee(frame),
-	F64Const(0.0),
-	F64Ne,
-	LocalGet(frame),
-	LocalGet(frame),
-	F64Eq,
-	I32And,
-]
-
-## The code that turns the value on top into an `i32`, 1 when it is truthy,
-## or 1 when it is falsy with `falsy`.
-test_instructions : U64, { kind : Kind, falsy : Bool } -> Try(List(Wasm.Instruction), Str)
-test_instructions = |frame, { kind, falsy }| {
-	truthy = match kind {
-		Number => truthy_instructions(frame)
-		# A string is truthy when its length word isn't 0.
-		Text => [
-			I32WrapI64,
-			I32Load({ align: 2, offset: 0 }),
-			I32Const(0),
-			I32Ne,
-		]
-		Boolean => []
-		# An array and an object are always truthy.
-		Array(_) | Object(_) => [Drop, I32Const(1)]
-		other => return Err("a test of ${LowerTypes.kind_said(other)}")
-	}
-	if falsy {
-		Ok(truthy.append(I32Eqz))
-	} else {
-		Ok(truthy)
-	}
-}
-
-## The code that leaves 1 when the double in `local` is an integer no
-## larger than 2^53 (so never NaN or infinite).
-whole_instructions : U64 -> List(Wasm.Instruction)
-whole_instructions = |local| [
-	LocalGet(local),
-	F64Trunc,
-	LocalGet(local),
-	F64Eq,
-	LocalGet(local),
-	F64Abs,
-	F64Const(LowerTypes.exact_limit),
-	F64Le,
-	I32And,
-]
-
-## JavaScript's `%` of the two numbers on top. When both are integers no
-## larger than 2^53 and the divisor isn't 0, it is i64's `rem_s`, exact; the
-## result takes the dividend's sign, so a zero is -0 after a negative one,
-## as in JavaScript. Any other pair goes to the runtime's `remainder`
-## (wasm/roc/Remainder.roc), function `remainder`.
-remainder_instructions : U64, U64 -> List(Wasm.Instruction)
-remainder_instructions = |frame, remainder| {
-	dividend = frame
-	divisor = frame + 1
-	tested = [LocalSet(divisor), LocalSet(dividend)]
-		.concat(whole_instructions(dividend))
-		.concat(whole_instructions(divisor))
-		.concat([
-			I32And,
-			LocalGet(divisor),
-			F64Const(0.0),
-			F64Ne,
-			I32And,
-			If(Value(F64)),
-		])
-	exact = [
-		LocalGet(dividend),
-		I64TruncF64S,
-		LocalGet(divisor),
-		I64TruncF64S,
-		I64RemS,
-		F64ConvertI64S,
-		LocalGet(dividend),
-		F64Copysign,
-	]
-	tested.concat(exact).concat([
-		Else,
-		LocalGet(dividend),
-		LocalGet(divisor),
-		Call(remainder),
-		End,
-	])
-}
-
-## JavaScript's `%` of two `Integer`s, each read by its code: both are whole
-## and within 2^53 already, so `remainder_instructions`' tests come to the
-## divisor's alone. A divisor that isn't 0 is i64's `rem_s` (never a trap:
-## -1 can't meet -2^63 here), its zero 0 after a negative dividend too: an
-## integer holds no -0 (kava/LANGUAGE.md, "No -0"); a 0 divisor goes to the
-## runtime's `remainder`, NaN.
-integer_remainder_instructions :
-	{
-		dividend_instructions : List(Wasm.Instruction),
-		divisor_instructions : List(Wasm.Instruction),
-		remainder : U64,
-	} -> List(Wasm.Instruction)
-integer_remainder_instructions = |remainder_operands| {
-	{ dividend_instructions, divisor_instructions, remainder } = remainder_operands
-	List.join([
-		divisor_instructions,
-		[I64Eqz, If(Value(F64))],
-		dividend_instructions,
-		[F64ConvertI64S],
-		divisor_instructions,
-		[F64ConvertI64S, Call(remainder), Else],
-		dividend_instructions,
-		divisor_instructions,
-		[I64RemS, F64ConvertI64S, End],
-	])
-}
-
-## The product of two `Integer`s within 2^53, each read by its code, as an
-## `Integer` that is exact wherever it is within 2^53, never wrapped:
-## `i64.mul` when both are at most 2^26 in size (x + 2^26 below 2^27
-## unsigned, one test for the two by their `or`), so the product is at most
-## 2^52; else the doubles' product, exact within 2^53 and past it at least
-## 2^53 in size, made an `Integer` by the saturating truncation, still past
-## 2^53, so the range trap after it (`range_guarded`) fires as the double's
-## would. kava's checked mode traps the same products.
-checked_product_instructions :
-	{
-		left_instructions : List(Wasm.Instruction),
-		right_instructions : List(Wasm.Instruction),
-	} -> List(Wasm.Instruction)
-checked_product_instructions = |{ left_instructions, right_instructions }| List.join([
-	left_instructions,
-	[I64Const(product_half_limit), I64Add],
-	right_instructions,
-	[
-		I64Const(product_half_limit),
-		I64Add,
-		I64Or,
-		I64Const(2 * product_half_limit),
-		I64LtU,
-		If(Value(I64)),
-	],
-	left_instructions,
-	right_instructions,
-	[I64Mul, Else],
-	left_instructions,
-	[F64ConvertI64S],
-	right_instructions,
-	[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
-])
-
-## The product's test reads each operand twice and keeps both ways: i64's
-## product under the test, the doubles' saturated one past it.
-expect {
-	code = checked_product_instructions(
-		{ left_instructions: [LocalGet(1)], right_instructions: [LocalGet(2)] },
-	)
-	reads = code.keep_if(
-		|each|
-			match each {
-				LocalGet(_) => True
-				_ => False
-			},
-	)
-	ways = code.keep_if(
-		|each|
-			match each {
-				I64Mul | I64TruncSatF64S | I64LtU => True
-				_ => False
-			},
-	)
-	reads.len() == 6 and ways.len() == 3
-}
-
-## A remainder by a divisor that may be 0 calls the runtime's routine on
-## that way alone, and keeps no sign of the dividend's on i64's `rem_s`.
-expect {
-	code = integer_remainder_instructions({
-		dividend_instructions: [LocalGet(1)],
-		divisor_instructions: [LocalGet(2)],
-		remainder: 9,
-	})
-	found = code.keep_if(
-		|each|
-			match each {
-				Call(9) | I64RemS => True
-				_ => False
-			},
-	)
-	signed = code.keep_if(
-		|each|
-			match each {
-				F64Copysign => True
-				_ => False
-			},
-	)
-	found.len() == 2 and signed.is_empty()
-}
-
-## 2^26: two `Integer`s no larger make a product of at most 2^52.
-product_half_limit : I64
-product_half_limit = 67108864
-
-## An operator as the program writes it, for a refusal.
-operator_said : Ast.BinaryOperator -> Str
-operator_said = |operator| match operator {
-	Add => "+"
-	Subtract => "-"
-	Multiply => "*"
-	Divide => "/"
-	Remainder => "%"
-	Power => "**"
-	StrictEqual => "==="
-	StrictNotEqual => "!=="
-	Less => "<"
-	LessOrEqual => "<="
-	Greater => ">"
-	GreaterOrEqual => ">="
-	BitAnd => "&"
-	BitOr => "|"
-	BitExclusiveOr => "^"
-	ShiftLeft => "<<"
-	ShiftRight => ">>"
-	ShiftRightUnsigned => ">>>"
-}
-
-## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
-exact_in_integers : Ast.BinaryOperator -> Bool
-exact_in_integers = |operator| match operator {
-	Add | Subtract | Multiply => True
-	Less | LessOrEqual | Greater | GreaterOrEqual => True
-	StrictEqual | StrictNotEqual => True
-	_ => False
-}
-
-## A bitwise operator's `i32` instruction and the widening of its answer
-## back to an `Integer` (`>>>`'s is unsigned).
-integer_bitwise : Ast.BinaryOperator -> Try((Wasm.Instruction, Wasm.Instruction), [NotBitwise])
-integer_bitwise = |operator| match operator {
-	BitAnd => Ok((I32And, I64ExtendI32S))
-	BitOr => Ok((I32Or, I64ExtendI32S))
-	BitExclusiveOr => Ok((I32Xor, I64ExtendI32S))
-	ShiftLeft => Ok((I32Shl, I64ExtendI32S))
-	ShiftRight => Ok((I32ShrS, I64ExtendI32S))
-	ShiftRightUnsigned => Ok((I32ShrU, I64ExtendI32U))
-	_ => Err(NotBitwise)
-}
-
-## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
-## and the comparisons are `i64`'s, exact within 2^53, the answer's range
-## trapped (`range_guarded`), and the bitwise operators `i32`'s. A `*` of
-## two `Integer`s is `i64`'s, an i64's with its range checked
-## (`checked_product_instructions`), and a `%` of two is
-## `integer_remainder_instructions`'. Any other pair is numbers.
-binary_lowered : Low, { operator : Ast.BinaryOperator, checked : Bool } -> Try(Low, Str)
-binary_lowered = |given, { operator, checked }| {
-	# Read before `operands` takes the run, so the run is its alone
-	# (QUADRATIC.md, entry 15).
-	frame = given.frame
-	texts = given.texts
-	routines = given.routines
-	size = given.stack_entries.len()
-	both = given.stack_entries.drop_first(size - 2).all(|entry| entry.kind == Integer)
-	if both and checked {
-		ready = LowerStack.spill(given)
-		code = checked_product_instructions({
-			left_instructions: LowerStack.read_instructions(ready, size - 2),
-			right_instructions: LowerStack.read_instructions(ready, size - 1),
-		})
-		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
-		return Ok(LowerStack.push(rest, { kind: Integer, instructions: code }))
-	}
-	if both and operator == Remainder {
-		ready = LowerStack.spill(given)
-		code = integer_remainder_instructions({
-			dividend_instructions: LowerStack.read_instructions(ready, size - 2),
-			divisor_instructions: LowerStack.read_instructions(ready, size - 1),
-			remainder: LowerTypes.printing_routine(routines, Printing.remainder_routine),
-		})
-		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
-		return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-	}
-	if both and exact_in_integers(operator) {
-		taken = LowerStack.operands(given, 2)
-		(kind, code) = match operator {
-			Add => (Integer, I64Add)
-			Subtract => (Integer, I64Sub)
-			Multiply => (Integer, I64Mul)
-			Less => (Boolean, I64LtS)
-			LessOrEqual => (Boolean, I64LeS)
-			Greater => (Boolean, I64GtS)
-			GreaterOrEqual => (Boolean, I64GeS)
-			StrictEqual => (Boolean, I64Eq)
-			_ => (Boolean, I64Ne)
-		}
-		return Ok(LowerStack.push(taken.low, { kind, instructions: [code] }))
-	}
-	if both {
-		match integer_bitwise(operator) {
-			Ok((code, widened)) => {
-				taken = LowerStack.operands(given, 2)
-				# kava's bitwise operators take `i32`s alone, so each `Integer`
-				# wraps to its `i32` exactly; the right one waits in the scratch
-				# `i64` while the left is wrapped.
-				wrapped = [
-					LocalSet(texts),
-					I32WrapI64,
-					LocalGet(texts),
-					I32WrapI64,
-					code,
-					widened,
-				]
-				return Ok(LowerStack.push(taken.low, { kind: Integer, instructions: wrapped }))
-			}
-			Err(NotBitwise) => {}
-		}
-	}
-	low = LowerStack.number_at(LowerStack.number_at(given, size - 2), size - 1)
-	taken = LowerStack.operands(low, 2)
-	(left, right) = match taken.kinds {
-		[first_kind, second_kind] => (first_kind, second_kind)
-		_ => crash "Lower.binary_lowered: two operands"
-	}
-	said = operator_said(operator)
-	numbers = |code, kind|
-		match (left, right) {
-			(Number, Number) => Ok(LowerStack.push(taken.low, { kind, instructions: code }))
-			(Number, other) | (other, _) => Err("`${said}` of ${LowerTypes.kind_said(other)}")
-		}
-	concat = Call(routines + Strings.concat_routine)
-	joined = Call(routines + Strings.number_joined_routine)
-	match operator {
-		Add =>
-			match (left, right) {
-				(Text, Text) => Ok(LowerStack.push(taken.low, { kind: Text, instructions: [concat] }))
-				(Text, Number) => {
-					# `number_joined(x, a, 0)`: the number waits in the scratch
-					# `f64`, the string in the scratch `i64`.
-					code = [
-						LocalSet(taken.low.frame),
-						LocalSet(texts),
-						LocalGet(taken.low.frame),
-						LocalGet(texts),
-						I64Const(0),
-						joined,
-					]
-					Ok(LowerStack.push(taken.low, { kind: Text, instructions: code }))
-				}
-				(Number, Text) => {
-					# `number_joined(x, 0, b)`: the string waits in the scratch
-					# `i64`.
-					code = [
-						LocalSet(texts),
-						I64Const(0),
-						LocalGet(texts),
-						joined,
-					]
-					Ok(LowerStack.push(taken.low, { kind: Text, instructions: code }))
-				}
-				_ => numbers([F64Add], Number)
-			}
-		Subtract => numbers([F64Sub], Number)
-		Multiply => numbers([F64Mul], Number)
-		Divide => numbers([F64Div], Number)
-		Remainder => numbers(
-			remainder_instructions(frame, LowerTypes.printing_routine(routines, Printing.remainder_routine)),
-			Number,
-		)
-		Less => ordering_lowered(
-			{ low: taken.low, left, right, said },
-			{ number: F64Lt, sign: (0, I32LtS) },
-		)
-		LessOrEqual => ordering_lowered(
-			{ low: taken.low, left, right, said },
-			{ number: F64Le, sign: (1, I32LtS) },
-		)
-		Greater => ordering_lowered(
-			{ low: taken.low, left, right, said },
-			{ number: F64Gt, sign: (0, I32GtS) },
-		)
-		GreaterOrEqual => ordering_lowered(
-			{ low: taken.low, left, right, said },
-			{ number: F64Ge, sign: (-1, I32GtS) },
-		)
-		StrictEqual | StrictNotEqual => {
-			same = operator == StrictEqual
-			equal = Call(routines + Strings.equal_routine)
-			compared = match (left, right) {
-				(Number, Number) => if same {
-					[F64Eq]
-				} else {
-					[F64Ne]
-				}
-				(Boolean, Boolean) => if same {
-					[I32Eq]
-				} else {
-					[I32Ne]
-				}
-				(Text, Text) => if same {
-					[equal]
-				} else {
-					[equal, I32Eqz]
-				}
-				# Two arrays or two objects are the same when they are one.
-				(Array(_), Array(_)) | (Object(_), Object(_)) => if same {
-					[I64Eq]
-				} else {
-					[I64Ne]
-				}
-				# Two values of different kinds are never the same.
-				_ if LowerTypes.is_value(left) and LowerTypes.is_value(right) => if same {
-					[Drop, Drop, I32Const(0)]
-				} else {
-					[Drop, Drop, I32Const(1)]
-				}
-				_ => return Err("`${said}` of ${LowerTypes.kind_said(left)} and ${LowerTypes.kind_said(right)}")
-			}
-			Ok(LowerStack.push(taken.low, { kind: Boolean, instructions: compared }))
-		}
-		Power => Err("`**`")
-		BitAnd => numbers(
-			bitwise_instructions(frame, { operator: I32And, unsigned: False }),
-			Number,
-		)
-		BitOr => numbers(bitwise_instructions(frame, { operator: I32Or, unsigned: False }), Number)
-		BitExclusiveOr => numbers(
-			bitwise_instructions(frame, { operator: I32Xor, unsigned: False }),
-			Number,
-		)
-		ShiftLeft => numbers(
-			bitwise_instructions(frame, { operator: I32Shl, unsigned: False }),
-			Number,
-		)
-		ShiftRight => numbers(
-			bitwise_instructions(frame, { operator: I32ShrS, unsigned: False }),
-			Number,
-		)
-		ShiftRightUnsigned => numbers(
-			bitwise_instructions(frame, { operator: I32ShrU, unsigned: True }),
-			Number,
-		)
-	}
-}
-
-## ToInt32 of the `f64` in the local `place`, as an `i32`: the number less
-## its whole multiples of 2^32 (each step exact in doubles: the scalings are
-## by powers of two, and what is left is below 2^32 in size), then i64's
-## saturating truncation, wrapped. A NaN, an infinity (whose remainder is
-## NaN) and -0 come to 0, a fraction is truncated toward 0, as JavaScript's
-## ToInt32 has them; ToUint32 is the same bits.
-integer_instructions : U64 -> List(Wasm.Instruction)
-integer_instructions = |place| [
-	LocalGet(place),
-	LocalGet(place),
-	F64Const(1.0 / 4294967296.0),
-	F64Mul,
-	F64Trunc,
-	F64Const(4294967296.0),
-	F64Mul,
-	F64Sub,
-	I64TruncSatF64S,
-	I32WrapI64,
-]
-
-## A bitwise operator of the two numbers on top, by the scratch `f64`s at
-## `frame`: each made ToInt32's, `operator` of the two `i32`s (a shift's
-## count is taken modulo 32 by wasm, as JavaScript takes it), and the result
-## a number again, read unsigned for `>>>`.
-bitwise_instructions :
-	U64, { operator : Wasm.Instruction, unsigned : Bool } -> List(Wasm.Instruction)
-bitwise_instructions = |frame, { operator, unsigned }| {
-	converted = if unsigned {
-		F64ConvertI32U
-	} else {
-		F64ConvertI32S
-	}
-	List.join([
-		[LocalSet(frame + 1), LocalSet(frame)],
-		integer_instructions(frame),
-		integer_instructions(frame + 1),
-		[operator, converted],
-	])
-}
-
-## An ordering, `<` and its kin, of the two values taken: two numbers by
-## the `f64` comparison, two strings by the runtime's `compare`, its -1, 0
-## or 1 held to a bound by `sign` (`<` is `compare(a, b) < 0`).
-ordering_lowered : {
-	low : Low,
-	left : Kind,
-	right : Kind,
-	said : Str,
-},
-{ number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
-ordering_lowered = |{ low, left, right, said }, { number, sign }| {
-	(bound, test) = sign
-	code = match (left, right) {
-		(Number, Number) => [number]
-		(Text, Text) => [
-			Call(low.routines + Strings.compare_routine),
-			I32Const(bound),
-			test,
-		]
-		(Number, other) | (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
-	}
-	Ok(LowerStack.push(low, { kind: Boolean, instructions: code }))
-}
-
-## A template literal's substitution and the piece after it: the value on
-## top made a string (a number by the runtime's `number_text`, a boolean
-## `true` or `false`) and added to the string under it, then the piece.
-template_part : Context, { low : Low, piece : Str } -> Try(Low, Str)
-template_part = |context, { low, piece }| {
-	routines = low.routines
-	taken = LowerStack.operands(low, 2)
-	# The piece, or 0 for none, as `concat3` and `number_joined` take it.
-	after = if piece == "" {
-		I64Const(0)
-	} else {
-		I64Const(LowerTypes.text_bits(context, piece))
-	}
-	joined = |substitution| {
-		if piece == "" {
-			substitution.append(Call(routines + Strings.concat_routine))
-		} else {
-			substitution.concat([after, Call(routines + Strings.concat3_routine)])
-		}
-	}
-	made = match taken.kinds {
-		[Text, Text] => joined([])
-		[Text, Number] => [
-			LocalSet(taken.low.frame),
-			LocalSet(taken.low.texts),
-			LocalGet(taken.low.frame),
-			LocalGet(taken.low.texts),
-			after,
-			Call(routines + Strings.number_joined_routine),
-		]
-		[Text, Boolean] =>
-			joined([
-				If(Value(I64)),
-				I64Const(LowerTypes.text_bits(context, "true")),
-				Else,
-				I64Const(LowerTypes.text_bits(context, "false")),
-				End,
-			])
-		[Text, other] => return Err("a template literal's substitution of ${LowerTypes.kind_said(other)}")
-		_ => crash "Lower.template_part: a template's string under its substitution"
-	}
-	Ok(LowerStack.push(taken.low, { kind: Text, instructions: made }))
-}
-
 ## One instruction at a place that isn't a jump, lowered onto the run, its
 ## `Integer`s as kava's types have them. An operator's operands are each
 ## made `Integer`s where kava proves its answer an `i32` or an `i64`, or
@@ -4739,7 +4015,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 			kept = divided
 				and count == 2
 				and LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
-				and is_safe_divisor(low)
+				and LowerOperators.is_safe_divisor(low)
 			# A division of two `Integer`s takes them as they are
 			# (`integer_division_instructions`).
 			whole = divided
@@ -4801,7 +4077,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 	# into its local (`invariant_products`).
 	hoisted = (context.hoists.get(at) ?? []).join_map(
 		|hoist|
-			checked_product_instructions({
+			LowerOperators.checked_product_instructions({
 				left_instructions: operand_instructions(hoist.left),
 				right_instructions: operand_instructions(hoist.right),
 			}).append(LocalSet(hoist.local)),
@@ -4890,10 +4166,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				Ok(LowerStack.push(taken.low, { kind: Array(Settled(Text)), instructions: [made] }))
 			}
 			Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
-			Ok({ kind: Object(shape), .. }) => property_read(low, { shape, key: name })
+			Ok({ kind: Object(shape), .. }) => LowerHeap.property_read(low, { shape, key: name })
 			Ok({ kind: Scalar(replaced), .. }) => {
-				found = object_entry({ shape: replaced.shape, key: name })?
-				local = field_local(low, { site: replaced.site, slot: found.slot })?
+				found = LowerHeap.object_entry({ shape: replaced.shape, key: name })?
+				local = LowerHeap.field_local(low, { site: replaced.site, slot: found.slot })?
 				taken = LowerStack.operands(low, 1)
 				Ok(
 					LowerStack.push(
@@ -4949,7 +4225,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		}
 	UpdateLocal({ slot, step }) => LowerStack.update_slot(context, { low, slot, step })
 	UpdateBoxed({ slot, step, .. }) => LowerStack.update_slot(context, { low, slot, step })
-	AppendLocal({ slot, .. }) => string_kept(
+	AppendLocal({ slot, .. }) => LowerOwned.string_kept(
 		context,
 		{ made: LowerStack.slot_sum(context, { low, slot }), at },
 	)
@@ -4999,16 +4275,16 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			_ => Err("the method `${name}`")
 		}
 	CallMethod({ name, site }) =>
-		if is_method_call(low, site.count) {
-			method_called(context, { low, count: site.count })
+		if LowerCalls.is_method_call(low, site.count) {
+			LowerCalls.method_called(context, { low, count: site.count })
 		} else if name == "push" and site.count == 1 {
-			item_put(context, { low, place: AtEnd, unchecked: False })
+			LowerHeap.item_put(context, { low, place: AtEnd, unchecked: False })
 		} else if name == "push" and site.count > 1 {
-			items_pushed(context, { low, count: site.count })
-		} else if is_math_call(low, site.count) {
-			math_lowered(low, { name, count: site.count })
+			LowerHeap.items_pushed(context, { low, count: site.count })
+		} else if LowerCalls.is_math_call(low, site.count) {
+			LowerCalls.math_lowered(low, { name, count: site.count })
 		} else {
-			log_values({ low, name, count: site.count })
+			LowerCalls.log_values({ low, name, count: site.count })
 		}
 	# An integer's `-` (kava's trap marks it) gives 0 for 0, never -0
 	# (kava/LANGUAGE.md, "No -0"): `+ 0` after the negation.
@@ -5017,25 +4293,25 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok(_) => [F64Neg, F64Const(0.0), F64Add]
 			Err(NoTrap) => [F64Neg]
 		}
-		unary_lowered(low, { said: "-", instructions: negated })
+		LowerOperators.unary_lowered(low, { said: "-", instructions: negated })
 	}
-	Unary(Plus, _) => unary_lowered(low, { said: "+", instructions: [] })
+	Unary(Plus, _) => LowerOperators.unary_lowered(low, { said: "+", instructions: [] })
 	Unary(Not, _) => {
 		frame = low.frame
 		taken = LowerStack.operands(low, 1)
 		kind = taken.kinds.first() ?? Undefined
-		code = test_instructions(frame, { kind, falsy: True })?
+		code = LowerOperators.test_instructions(frame, { kind, falsy: True })?
 		Ok(LowerStack.push(taken.low, { kind: Boolean, instructions: code }))
 	}
 	Unary(TypeOf, _) => Err("`typeof`")
 	Unary(BitNot, _) => {
 		code = List.join([
 			[LocalSet(low.frame)],
-			integer_instructions(low.frame),
+			LowerOperators.integer_instructions(low.frame),
 			[I32Const(-1), I32Xor, F64ConvertI32S],
 		])
 		top = LowerStack.number_at(low, low.stack_entries.len() - 1)
-		unary_lowered(top, { said: "~", instructions: code })
+		LowerOperators.unary_lowered(top, { said: "~", instructions: code })
 	}
 	Binary(operator, place) => {
 		# An `i64` product whose range kava traps may be past 2^63, where
@@ -5054,7 +4330,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 				Ok(LowerStack.push(rest, { kind: Integer, instructions: [LocalGet(local)] }))
 			}
-			_ => string_kept(context, { made: binary_lowered(low, { operator, checked }), at })
+			_ => LowerOwned.string_kept(context, { made: LowerOperators.binary_lowered(low, { operator, checked }), at })
 		}
 	}
 	MakeClosure({ code, captures, .. }) =>
@@ -5067,12 +4343,12 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 		}
 	Call({ count, .. }) =>
 		match low.stack_entries.get(low.stack_entries.len() - 1 - count) {
-			Ok({ kind: Conversion({ name, at: named }), .. }) => conversion_called(
+			Ok({ kind: Conversion({ name, at: named }), .. }) => LowerCalls.conversion_called(
 				context,
 				{ low, name, count, at: named },
 			)
-			Ok({ kind: NumberFunction, .. }) => number_called({ low, count })
-			_ => call_declaration(context, { low, count })
+			Ok({ kind: NumberFunction, .. }) => LowerCalls.number_called({ low, count })
+			_ => LowerCalls.call_declaration(context, { low, count })
 		}
 	Return =>
 		if context.is_main {
@@ -5093,7 +4369,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 									NewObject => Objects.inline_room
 									_ => Arrays.inline_room
 								}
-								if is_string_site(maker) {
+								if LowerOwned.is_string_site(maker) {
 									Strings.owned_freed_instructions({ free, value: local })
 								} else {
 									Arrays.owned_freed_instructions({ free, value: local, inline })
@@ -5109,9 +4385,9 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
-	TemplatePart(piece) => string_kept(
+	TemplatePart(piece) => LowerOwned.string_kept(
 		context,
-		{ made: template_part(context, { low, piece }), at },
+		{ made: LowerOperators.template_part(context, { low, piece }), at },
 	)
 	PushNull => Err("`null`")
 	# `undefined` has no wasm value: a function's end returns it, and a call
@@ -5122,15 +4398,15 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok(class) => Ok(LowerStack.push(low, { kind: ClassTable(class.name), instructions: [] }))
 			Err(_) =>
 				if context.scalar_sites.contains(at) {
-					scalar_made(low, at)
+					LowerHeap.scalar_made(low, at)
 				} else {
-					allocated = Call(objects_routine(low, Objects.new_routine))
+					allocated = Call(LowerHeap.objects_routine(low, Objects.new_routine))
 					# Rule O1 keeps the value for its free (`owned_sites`).
 					kept = match context.owned.get(at) {
 						Ok(local) => [LocalTee(local)]
 						Err(_) => []
 					}
-					code = remade_freed(context, { routines: low.routines, at })
+					code = LowerOwned.remade_freed(context, { routines: low.routines, at })
 						.append(allocated)
 						.concat(kept)
 					Ok(LowerStack.push(low, { kind: Object([]), instructions: code }))
@@ -5143,19 +4419,19 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				..low,
 				stack_entries: low.stack_entries.drop_last(1),
 			})
-			_ => field_set(context, { low, key })
+			_ => LowerHeap.field_set(context, { low, key })
 		}
-	NewInstance(_) => instance_made(context, low)
+	NewInstance(_) => LowerHeap.instance_made(context, low)
 	SpreadFields(_) => Err("an object spread `{...}`")
-	SetProperty(key, _) => property_written(low, key)
-	UpdateProperty({ key, step }) => property_updated(low, { key, step })
+	SetProperty(key, _) => LowerHeap.property_written(low, key)
+	UpdateProperty({ key, step }) => LowerHeap.property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
-	MakeArray(count) => array_made(context, { low, count, at })
+	MakeArray(count) => LowerHeap.array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
-	GetIndex(place) => item_read(context, { low, at: place })
+	GetIndex(place) => LowerHeap.item_read(context, { low, at: place })
 	SetIndex(place) => {
 		unchecked = context.unchecked.contains(place)
-		item_put(context, { low, place: AtIndex, unchecked })
+		LowerHeap.item_put(context, { low, place: AtIndex, unchecked })
 	}
 	UpdateIndex(_) => Err("`++` or `--` of an index `[...]`")
 	DestructureItems(_) | ItemOf(_) | ItemsFrom(_) => Err("an array pattern")
@@ -5193,16 +4469,6 @@ is_fixed = |slot_kind| match slot_kind {
 	_ => False
 }
 
-## A unary operator of numbers.
-unary_lowered : Low, { said : Str, instructions : List(Wasm.Instruction) } -> Try(Low, Str)
-unary_lowered = |low, { said, instructions }| {
-	taken = LowerStack.operands(low, 1)
-	match taken.kinds.first() ?? Undefined {
-		Number => Ok(LowerStack.push(taken.low, { kind: Number, instructions }))
-		other => Err("`${said}` of ${LowerTypes.kind_said(other)}")
-	}
-}
-
 ## The names kava reserves for its conversions (kava/README.md, "Numbers").
 conversion_names : List(Str)
 conversion_names = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32"]
@@ -5215,1178 +4481,6 @@ is_numbers_array = |entry| entry.kind == Array(Settled(Number))
 expect {
 	numbers = is_numbers_array({ kind: Array(Settled(Number)), held: OnStack })
 	numbers and !is_numbers_array({ kind: Array(Settled(Text)), held: OnStack })
-}
-
-## Whether the value on top is a literal divisor no whole dividend's
-## division can trap on: whole, and neither 0 nor -1 (`-2^31` over -1 is
-## past `i32`'s range), so the quotient is no larger than the dividend.
-is_safe_divisor : Low -> Bool
-is_safe_divisor = |low| match (low.stack_entries.last(), low.out.last()) {
-	(Ok({ held: OnStack, .. }), Ok(F64Const(x))) =>
-		match x.to_i64_try() {
-			Ok(whole) => whole.to_f64() == x and (whole >= 1 or whole <= -2)
-			Err(_) => False
-		}
-	_ => False
-}
-
-## `divTrunc` or `divFloor` of two `Integer`s, each read by its code, as a
-## double: the zero divisor trapped first, as the doubles' path traps it;
-## then i64's `div_s` (never a trap: -1 can't meet -2^63 here), less one for
-## `divFloor` where a remainder is left and the signs differ. Within 2^53 the
-## doubles' `Math.trunc(a / b)` is this quotient exactly: a quotient short
-## of a whole n by 1/b or more can't round to n, since n · b < 2^53. A
-## quotient of 0 is 0 whatever the signs: an integer holds no -0
-## (kava/LANGUAGE.md, "No -0"). Then the quotient's range trapped by the
-## trap's type (`-2^31 / -1` past `i32`'s), with the doubles' message.
-integer_division_instructions : Context,
-{
-	low : Low,
-	dividend_instructions : List(Wasm.Instruction),
-	divisor_instructions : List(Wasm.Instruction),
-	floored : Bool,
-	trap : LoweringBasics.Trap,
-} -> List(Wasm.Instruction)
-integer_division_instructions = |context, division| {
-	{ low, dividend_instructions, divisor_instructions, floored, trap } = division
-	value = low.frame
-	(lowest, highest) = LowerTraps.whole_range(trap.range)
-	quotient = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
-	floor_step = if floored {
-		List.join([
-			dividend_instructions,
-			divisor_instructions,
-			[I64RemS, I64Const(0), I64Ne],
-			dividend_instructions,
-			divisor_instructions,
-			[
-				I64Xor,
-				I64Const(0),
-				I64LtS,
-				I32And,
-				I64ExtendI32U,
-				I64Sub,
-			],
-		])
-	} else {
-		[]
-	}
-	List.join([
-		divisor_instructions,
-		[I64Eqz, If(Empty)],
-		LowerTraps.trap_call_instructions(context, { low, message: trap.zero }),
-		[End],
-		quotient,
-		floor_step,
-		[F64ConvertI64S, LocalSet(value)],
-		[
-			LocalGet(value),
-			F64Const(lowest),
-			F64Lt,
-			LocalGet(value),
-			F64Const(highest),
-			F64Gt,
-			I32Or,
-			If(Empty),
-		],
-		LowerTraps.trap_call_instructions(context, { low, message: trap.overflow }),
-		[End, LocalGet(value)],
-	])
-}
-
-## A call of one of kava's conversions on numbers, each a double here as
-## strip mode writes it: `toNumber` the value itself; `toI32` and `toI64`
-## the value, tested whole and in the type's range where kava found a trap
-## (`toI64` of an `i32` has none); `divTrunc(a, b)` `Math.trunc(a / b)`
-## and `divFloor(a, b)` `Math.floor(a / b)`, each zero divisor tested
-## before and the quotient's range after, by the trap's type; and
-## `wrapI32(x)` JavaScript's ToInt32 (`x | 0`), which never traps. The
-## answer of `toI32`, `toI64` and the divisions is an integer, which holds
-## no -0 (kava/LANGUAGE.md, "No -0"): `+ 0` makes -0 0 and leaves every
-## other value as it is. Each
-## failing test is checked mode's throw (the trap routine, a conversion's
-## message with its value). The conversion's name under the arguments has
-## no value, so it leaves the stack with them.
-conversion_called : Context,
-{
-	low : Low,
-	name : Str,
-	count : U64,
-	at : Ast.Where,
-} -> Try(Low, Str)
-conversion_called = |context, { low, name, count, at }| {
-	divides = name == "divTrunc" or name == "divFloor"
-	wanted = if divides {
-		2
-	} else {
-		1
-	}
-	if count != wanted {
-		return Err("`${name}` of ${count.to_str()} arguments")
-	}
-	frame = low.frame
-	routines = low.routines
-	size = low.stack_entries.len()
-	whole_pair = size >= 3
-		and LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
-		and LowerTypes.item_at(low.stack_entries, size - 1).kind == Integer
-	if divides and whole_pair {
-		divided = |each| each.kind == Converted or each.kind == Divided
-		trap = match LowerTraps.traps_at(context, at).find_first(divided) {
-			Ok(found) => found
-			Err(_) => return Err("`${name}` with no trap found")
-		}
-		ready = LowerStack.spill(low)
-		code = integer_division_instructions(
-			context,
-			{
-				low: ready,
-				dividend_instructions: LowerStack.read_instructions(ready, size - 2),
-				divisor_instructions: LowerStack.read_instructions(ready, size - 1),
-				floored: name == "divFloor",
-				trap,
-			},
-		)
-		# The conversion's name under the arguments leaves with them.
-		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 3) }
-		return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-	}
-	taken = LowerStack.operands(low, count)
-	# `instruction_lowered` leaves a whole dividend as it is over a literal
-	# that can't trap it (`is_safe_divisor`): the quotient is whole, and no
-	# larger than the dividend, so it neither divides by 0 nor leaves the
-	# type's range.
-	if divides and taken.kinds == [Integer, Number] {
-		rounded = if name == "divFloor" {
-			F64Floor
-		} else {
-			F64Trunc
-		}
-		code = [
-			LocalSet(frame + 1),
-			F64ConvertI64S,
-			LocalGet(frame + 1),
-			F64Div,
-			rounded,
-			F64Const(0.0),
-			F64Add,
-		]
-		rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-		return Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-	}
-	if !taken.kinds.all(|kind| kind == Number) {
-		return Err("`${name}` of a value that is not a number")
-	}
-	value = frame
-	divisor = frame + 1
-	found = LowerTraps.traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided)
-	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
-	outside = |range| {
-		(lowest, highest) = LowerTraps.whole_range(range)
-		[
-			LocalGet(value),
-			LocalGet(value),
-			F64Trunc,
-			F64Ne,
-			LocalGet(value),
-			F64Const(lowest),
-			F64Lt,
-			I32Or,
-			LocalGet(value),
-			F64Const(highest),
-			F64Gt,
-			I32Or,
-		]
-	}
-	code = match (name, found) {
-		("toI32", Ok(trap)) | ("toI64", Ok(trap)) => {
-			before = (LowerTypes.text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
-			after = (LowerTypes.text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
-			call = [
-				I32Const(before),
-				I32Const(trap.before.count_utf8_bytes().to_i32_wrap()),
-				LocalGet(value),
-				I32Const(1),
-				I32Const(after),
-				I32Const(trap.after.count_utf8_bytes().to_i32_wrap()),
-				Call(LowerTypes.printing_routine(routines, Printing.trap_routine)),
-			]
-			List.join([
-				[LocalSet(value)],
-				guard(outside(trap.range), call),
-				[LocalGet(value), F64Const(0.0), F64Add],
-			])
-		}
-		("wrapI32", _) =>
-			List.join([[LocalSet(value)], integer_instructions(value), [F64ConvertI32S]])
-		(_, Ok(trap)) if divides => {
-			rounding = if name == "divFloor" {
-				F64Floor
-			} else {
-				F64Trunc
-			}
-			List.join([
-				[LocalSet(divisor), LocalSet(value)],
-				guard(
-					[LocalGet(divisor), F64Const(0.0), F64Eq],
-					LowerTraps.trap_call_instructions(context, { low: taken.low, message: trap.zero }),
-				),
-				[
-					LocalGet(value),
-					LocalGet(divisor),
-					F64Div,
-					rounding,
-					F64Const(0.0),
-					F64Add,
-					LocalSet(value),
-				],
-				guard(
-					outside(trap.range),
-					LowerTraps.trap_call_instructions(context, { low: taken.low, message: trap.overflow }),
-				),
-				[LocalGet(value)],
-			])
-		}
-		(_, Err(_)) if divides => return Err("`${name}` with no trap found")
-		_ => []
-	}
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-}
-
-## `Number(x)` of one string, Arguments.roc's `number`, or of one number,
-## which is that number. The builtin under its argument has no value, so it
-## leaves the stack with it.
-number_called : { low : Low, count : U64 } -> Try(Low, Str)
-number_called = |{ low, count }| {
-	if count != 1 {
-		return Err("`Number` of ${count.to_str()} arguments")
-	}
-	number_call = Call(LowerTypes.arguments_routine(low.routines, Arguments.number_routine))
-	taken = LowerStack.operands(low, 1)
-	code = match taken.kinds {
-		[Text] => [number_call]
-		[Number] => []
-		[other] => return Err("`Number` of ${LowerTypes.kind_said(other)}")
-		_ => crash "Lower.number_called: one argument"
-	}
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-}
-
-## A call of a function declaration with `count` numbers, a wasm `call`.
-call_declaration : Context, { low : Low, count : U64 } -> Try(Low, Str)
-call_declaration = |context, { low, count }| {
-	size = low.stack_entries.len()
-	callee_entry = match low.stack_entries.get(size - 1 - count) {
-		Ok(found) => found
-		Err(_) => crash "Lower: a callee under the arguments"
-	}
-	callee = callee_entry.kind
-	callee_code = match callee {
-		Function(found) => found
-		other => return Err("a call of ${LowerTypes.kind_said(other)}")
-	}
-	match LowerTypes.item_at(context.program.codes, callee_code).arguments {
-		Each(parameters) if parameters == count => {}
-		Each(parameters) => {
-			wanted = "a function of ${parameters.to_str()} parameters"
-			counts = "${count.to_str()} arguments of ${wanted}"
-			return Err("a call with ${counts}")
-		}
-		Packed(_) => return Err("a call of a function with default, rest or patterned parameters")
-	}
-	taken = LowerStack.operands(low, count)
-	for kind in taken.kinds {
-		match kind {
-			Number | Integer | Text | Boolean | Array(_) | Object(_) => {}
-			other => return Err("an argument that is ${LowerTypes.kind_said(other)}")
-		}
-	}
-	signature = context.signatures.get(callee_code) ?? crash "Lower: a signature a code"
-	if !context.gathering and taken.kinds != signature.parameters {
-		why = "a call whose arguments' kinds are not its parameters'"
-		return Err("${why} (a parameter given two kinds)")
-	}
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	called = Call(LowerTypes.code_function(context.imported, callee_code))
-	Ok(LowerStack.push(rest, { kind: signature.result, instructions: [called] }))
-}
-
-## Whether a `CallMethod` of `count` arguments calls an instance's method
-## (`MethodOf`, under its arguments).
-is_method_call : Low, U64 -> Bool
-is_method_call = |low, count| {
-	size = low.stack_entries.len()
-	if size < count + 2 {
-		return False
-	}
-	match LowerTypes.item_at(low.stack_entries, size - 1 - count).kind {
-		MethodOf(_) => True
-		_ => False
-	}
-}
-
-## A call of an instance's method, whose class is known (wasm/roc/Classes.roc):
-## a wasm `call` of its code, the receiver first, as a `Method` takes it.
-method_called : Context, { low : Low, count : U64 } -> Try(Low, Str)
-method_called = |context, { low, count }| {
-	size = low.stack_entries.len()
-	method = match LowerTypes.item_at(low.stack_entries, size - 1 - count).kind {
-		MethodOf(found) => found
-		_ => crash "Lower.method_called: a method under its arguments"
-	}
-	match LowerTypes.item_at(context.program.codes, method).arguments {
-		Each(parameters) if parameters == count + 1 => {}
-		_ => return Err("a method call whose arguments aren't its method's parameters")
-	}
-	taken = LowerStack.operands(low, count + 2)
-	kinds = [LowerTypes.item_at(taken.kinds, 0)].concat(taken.kinds.drop_first(2))
-	for kind in kinds {
-		match kind {
-			Number | Integer | Text | Boolean | Array(_) | Object(_) => {}
-			other => return Err("an argument that is ${LowerTypes.kind_said(other)}")
-		}
-	}
-	signature = context.signatures.get(method) ?? crash "Lower: a signature a code"
-	if !context.gathering and kinds != signature.parameters {
-		why = "a method call whose arguments' kinds are not its parameters'"
-		return Err("${why} (a parameter given two kinds)")
-	}
-	called = Call(LowerTypes.code_function(context.imported, method))
-	Ok(LowerStack.push(taken.low, { kind: signature.result, instructions: [called] }))
-}
-
-## `new C(...)`'s instance, made from its class's table on top
-## (wasm/roc/Classes.roc): an object holding its class's key and each field
-## its constructor sets, all made at once, each 0 until the constructor
-## stores it, kept in the scratch `i64` while it is made.
-instance_made : Context, Low -> Try(Low, Str)
-instance_made = |context, low| {
-	name = match low.stack_entries.last() {
-		Ok({ kind: ClassTable(found), .. }) => found
-		_ => return Err("an instance made from a value that isn't a class's table")
-	}
-	shape = match context.instances.get(name) {
-		Ok(found) => found
-		Err(_) => crash "Lower.instance_made: every class has its instances' shape"
-	}
-	taken = LowerStack.operands(low, 1)
-	scratch = taken.low.texts
-	grow = objects_routine(taken.low, Objects.grow_routine)
-	var $code = [Call(objects_routine(taken.low, Objects.new_routine)), LocalSet(scratch)]
-	for slot in 0..<shape.len() {
-		keyed = LowerTypes.item_at(shape, slot)
-		# The mark holds the class's number (Classes.roc's `table_value`), and
-		# the class's key true, as js-x86's does.
-		value = match keyed.field {
-			Number if slot == 0 => [F64Const(Classes.table_value(context.classes, name))]
-			Number => [F64Const(0.0)]
-			Boolean if slot == 1 => [I32Const(1)]
-			Boolean => [I32Const(0)]
-			_ => [I64Const(0)]
-		}
-		key_at = if slot == 0 {
-			context.mark_at
-		} else {
-			LowerTypes.text_address(context, keyed.key)
-		}
-		added = Objects.added_instructions({
-			object_instructions: [LocalGet(scratch)],
-			value_instructions: value,
-			slot,
-			field: keyed.field,
-			key_at,
-			grow,
-		})
-		$code = $code.concat(added)
-	}
-	Ok(LowerStack.push(taken.low, { kind: Object(shape), instructions: $code.append(LocalGet(scratch)) }))
-}
-
-## An array literal of `count` items of one kind: the array made, each
-## item stored in its place, through the scratch `i64`. An empty literal's
-## items are its hint's, or pending while there is none.
-array_made : Context,
-{
-	low : Low,
-	count : U64,
-	at : U64,
-} -> Try(Low, Str)
-array_made = |context, { low, count, at }| {
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	base = size - count
-	items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
-	held = match items.first() {
-		Err(_) => {
-			site = { code: context.index, at }
-			# While the kinds are gathered the array's kind names its site, so
-			# it is the same from pass to pass; then it is its hint's.
-			if context.gathering {
-				Pending(site)
-			} else {
-				match context.hint_items.get(site) {
-					Ok(hinted) => hinted
-					Err(_) => Settled(Number)
-				}
-			}
-		}
-		Ok(kind) => {
-			fields = items.map_try(
-				|each|
-					match LowerTypes.field_of_kind(each) {
-						Ok(found) => Ok(found)
-						Err(_) => Err("an array of ${LowerTypes.kind_said(each)}")
-					},
-			)?
-			# While the kinds are gathered, an empty literal among the items
-			# takes the others' field.
-			known = fields.find_first(|each| !Fields.is_pending(each))
-			chosen = known ?? (fields.first() ?? Number)
-			for i in 0..<fields.len() {
-				each_field = LowerTypes.item_at(fields, i)
-				pending = Fields.is_pending(each_field) or Fields.is_pending(chosen)
-				if each_field != chosen and !(context.gathering and pending) {
-					other = LowerTypes.item_at(items, i)
-					return Err("an array literal of ${LowerTypes.kind_said(kind)} and ${LowerTypes.kind_said(other)}")
-				}
-			}
-			Settled(chosen)
-		}
-	}
-	# Rule O1 keeps the value for its free (`owned_sites`).
-	kept = match context.owned.get(at) {
-		Ok(local) => [LocalTee(local)]
-		Err(_) => []
-	}
-	field = emitted_field(context, held)
-	made = List.join([
-		ready.out,
-		remade_freed(context, { routines: ready.routines, at }),
-		Arrays.new_called_instructions({
-			count: count.to_i32_wrap(),
-			held: field,
-			new: ready.routines + Strings.routines_count + Arrays.new_routine,
-		}),
-		kept,
-		[LocalSet(ready.texts)],
-	])
-	var $item_codes = []
-	for depth in base..<size {
-		$item_codes = $item_codes.append(LowerStack.read_instructions(ready, depth))
-	}
-	stored = Arrays.literal_instructions({
-		array: ready.texts,
-		held: field,
-		items: $item_codes,
-	})
-	rest = {
-		..ready,
-		stack_entries: ready.stack_entries.take_first(base),
-		out: made.concat(stored),
-	}
-	Ok(LowerStack.push(rest, { kind: Array(held), instructions: [LocalGet(ready.texts)] }))
-}
-
-## The kind of an array's items, by their field, or the refusal of items no
-## push or store has named yet.
-item_kind : Context, Fields.ArrayItem -> Try(Kind, Str)
-item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
-	Pending(_) => Err("an item of an array nothing is put in")
-	Settled(field) => Ok(LowerTypes.kind_of_field(field))
-}
-
-## The field an array's items hold, for the code that makes, reads or writes
-## them, which takes a settled field alone. The last lowering's items are
-## every one settled (`settled_hints` names every empty literal's), so a
-## pending one there is a bug. While the kinds are gathered a pass's
-## instructions are dropped, so a string's field stands in for a pending
-## one, as `field_local`'s any local does.
-emitted_field : Context, Fields.ArrayItem -> Fields.Field
-emitted_field = |context, items| match items {
-	Settled(field) => field
-	Pending(_) if context.gathering => Text
-	Pending(_) => crash "Lower.emitted_field: the last lowering settles every array's items"
-}
-
-## Whether a value of `given` may be put in an array whose items each hold
-## `held`: its field is theirs, or, while the kinds are gathered, one of them
-## is still pending.
-item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
-item_fits = |context, { held: items, given }| {
-	field = LowerTypes.field_of_kind(given).map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
-	pending = Fields.is_item_pending(items) or Fields.is_pending(field)
-	if Settled(field) == items or (context.gathering and pending) {
-		Ok({})
-	} else {
-		match item_kind(context, items) {
-			Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
-				Err("an array of ${items_said(kind)} given one of another shape")
-			Ok(kind) => Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
-			Err(why) => Err(why)
-		}
-	}
-}
-
-## What an array of items of a kind holds, for a refusal.
-items_said : Kind -> Str
-items_said = |kind| match kind {
-	Number => "numbers"
-	Text => "strings"
-	Boolean => "booleans"
-	Array(_) => "arrays"
-	_ => "objects"
-}
-
-## The call of the array routine that does what the numbers' routine
-## `number` does, for an array of these items.
-array_routine : Low, { held : Fields.Field, number : U64 } -> Wasm.Instruction
-array_routine = |low, chosen| {
-	first = low.routines + Strings.routines_count
-	Call(first + Arrays.routine_of(chosen))
-}
-
-## `a[i]` of the array and index on top: the item as its kind's wasm value.
-## Where kava found the read's trap, `item_guarded` has already tested the
-## index against the array, so the item is loaded in line, with no routine's
-## second test.
-item_read : Context, { low : Low, at : Ast.Where } -> Try(Low, Str)
-item_read = |context, { low, at }| {
-	frame = low.frame
-	texts = low.texts
-	taken = LowerStack.operands(low, 2)
-	guarded = context.unchecked.contains(at)
-		or LowerTraps.traps_at(context, at).any(|each| each.kind == Indexed)
-	match taken.kinds {
-		[Array(items), Number] => {
-			kind = item_kind(context, items)?
-			# Every item is 8 bytes.
-			code = if guarded {
-				[
-					LocalSet(frame),
-					I32WrapI64,
-					I32Load(Arrays.items_place),
-					LocalGet(frame),
-					I32TruncF64U,
-					I32Const(Arrays.item_shift(emitted_field(context, items))),
-					I32Shl,
-					I32Add,
-				].concat(Arrays.item_load_instructions(emitted_field(context, items)))
-			} else {
-				read = array_routine(
-					taken.low,
-					{ held: emitted_field(context, items), number: Arrays.item_routine },
-				)
-				[read]
-			}
-			Ok(LowerStack.push(taken.low, { kind, instructions: code }))
-		}
-		# A whole index, through the scratch `i64`; the routine takes a double.
-		[Array(items), Integer] => {
-			kind = item_kind(context, items)?
-			code = if guarded {
-				[
-					LocalSet(texts),
-					I32WrapI64,
-					I32Load(Arrays.items_place),
-					LocalGet(texts),
-					I32WrapI64,
-					I32Const(Arrays.item_shift(emitted_field(context, items))),
-					I32Shl,
-					I32Add,
-				].concat(Arrays.item_load_instructions(emitted_field(context, items)))
-			} else {
-				read = array_routine(
-					taken.low,
-					{ held: emitted_field(context, items), number: Arrays.item_routine },
-				)
-				[F64ConvertI64S, read]
-			}
-			Ok(LowerStack.push(taken.low, { kind, instructions: code }))
-		}
-		[Array(_), other] => Err("an array's index that is ${LowerTypes.kind_said(other)}")
-		[other, _] => Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
-		_ => crash "Lower.item_read: two operands"
-	}
-}
-
-## `a[i] = x` (`AtIndex`: the array, the index and `x` on top; `x` stored
-## and left) or `a.push(x)` (`AtEnd`: the array, its `push` and `x`; the
-## new length left), `x` of the array's items' kind.
-item_put : Context,
-{
-	low : Low,
-	place : [AtIndex, AtEnd],
-	unchecked : Bool,
-} -> Try(Low, Str)
-item_put = |context, { low, place, unchecked }| {
-	taken = LowerStack.operands(low, 3)
-	(items, given) = match (place, taken.kinds) {
-		(AtIndex, [Array(found), Integer, kind]) if found == Settled(Number) => {
-			item_fits(context, { held: found, given: kind })?
-			store = array_routine(
-				taken.low,
-				{ held: emitted_field(context, found), number: Arrays.store_routine },
-			)
-			# The index waits in its own depth local, free once it is taken,
-			# and the array in the scratch `i64`: inside the array is one
-			# unsigned compare with the length, below 0 being past it, and
-			# the routine takes the index as a double.
-			index = taken.low.integers + taken.low.stack_entries.len() + 1
-			x = taken.low.frame + 1
-			array = taken.low.texts
-			record = [LocalGet(array), I32WrapI64]
-			# A store its loop's test proved inside the array (`hoisted_loop`)
-			# is the in-line store alone.
-			if unchecked {
-				stored = List.join([
-					[
-						LocalSet(x),
-						LocalSet(index),
-						LocalSet(array),
-					],
-					record,
-					[
-						I32Load(Arrays.items_place),
-						LocalGet(index),
-						I32WrapI64,
-						I32Const(3),
-						I32Shl,
-						I32Add,
-						LocalGet(x),
-						F64Store(Arrays.item_place),
-						LocalGet(x),
-					],
-				])
-				return Ok(LowerStack.push(taken.low, { kind, instructions: stored }))
-			}
-			code = List.join([
-				[
-					LocalSet(x),
-					LocalSet(index),
-					LocalSet(array),
-					LocalGet(index),
-				],
-				record,
-				[
-					I64Load(Arrays.length_place),
-					I64LtU,
-					If(Value(F64)),
-				],
-				record,
-				[
-					I32Load(Arrays.items_place),
-					LocalGet(index),
-					I32WrapI64,
-					I32Const(3),
-					I32Shl,
-					I32Add,
-					LocalGet(x),
-					F64Store(Arrays.item_place),
-					LocalGet(x),
-					Else,
-					LocalGet(array),
-					LocalGet(index),
-					F64ConvertI64S,
-					LocalGet(x),
-					store,
-					End,
-				],
-			])
-			return Ok(LowerStack.push(taken.low, { kind, instructions: code }))
-		}
-		(AtIndex, [Array(found), Number, kind]) => (found, kind)
-		(AtIndex, [Array(_), other, _]) =>
-			return Err("an array's index that is ${LowerTypes.kind_said(other)}")
-		(AtIndex, [other, _, _]) => return Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
-		(AtEnd, [Array(found), ArrayPush, kind]) => (found, kind)
-		_ => return Err("the method `push` of a value but an array")
-	}
-	match place {
-		AtIndex => {
-			item_fits(context, { held: items, given })?
-			store = array_routine(
-				taken.low,
-				{ held: emitted_field(context, items), number: Arrays.store_routine },
-			)
-			code = if items == Settled(Number) {
-				number_stored(taken.low, store)
-			} else {
-				[store]
-			}
-			Ok(LowerStack.push(taken.low, { kind: given, instructions: code }))
-		}
-		AtEnd => {
-			item_fits(context, { held: items, given }).map_err(|why| "a `push`: ${why}")?
-			appended = array_routine(
-				taken.low,
-				{ held: emitted_field(context, items), number: Arrays.push_routine },
-			)
-			Ok(LowerStack.push(taken.low, { kind: Number, instructions: [appended] }))
-		}
-	}
-}
-
-## `a[i] = x` of a number, the array, the index and `x` on top, by the
-## scratch locals: an index inside the array is stored in line, and any
-## other goes to the `store` routine, which pushes at the length and traps
-## elsewhere. `x` is left.
-number_stored : Low, Wasm.Instruction -> List(Wasm.Instruction)
-number_stored = |low, store| {
-	index = low.frame
-	x = low.frame + 1
-	array = low.texts
-	record = [LocalGet(array), I32WrapI64]
-	# The index is whole, not below 0 and below the length.
-	inside = [
-		I64Load(Arrays.length_place),
-		F64ConvertI64U,
-		F64Lt,
-		I32And,
-		LocalGet(index),
-		F64Trunc,
-		LocalGet(index),
-		F64Eq,
-		I32And,
-	]
-	stored_or_called = [
-		I32Load(Arrays.items_place),
-		LocalGet(index),
-		I32TruncF64U,
-		I32Const(3),
-		I32Shl,
-		I32Add,
-		LocalGet(x),
-		F64Store(Arrays.item_place),
-		LocalGet(x),
-		Else,
-		LocalGet(array),
-		LocalGet(index),
-		LocalGet(x),
-		store,
-		End,
-	]
-	taken = [
-		LocalSet(x),
-		LocalSet(index),
-		LocalSet(array),
-		LocalGet(index),
-		F64Const(0.0),
-		F64Ge,
-		LocalGet(index),
-	]
-	List.join([
-		taken,
-		record,
-		inside.append(If(Value(F64))),
-		record,
-		stored_or_called,
-	])
-}
-
-## `a.push(x, y, ...)` of `count` items (the array, its `push` and the items
-## on top): each pushed in order, as `push` of one does, the last new length
-## left.
-items_pushed : Context, { low : Low, count : U64 } -> Try(Low, Str)
-items_pushed = |context, { low, count }| {
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	array = size - 2 - count
-	items = match LowerTypes.item_at(ready.stack_entries, array).kind {
-		Array(found) => found
-		_ => return Err("the method `push` of a value but an array")
-	}
-	appended = array_routine(
-		ready,
-		{ held: emitted_field(context, items), number: Arrays.push_routine },
-	)
-	var $code = []
-	for j in 0..<count {
-		depth = array + 2 + j
-		given = LowerTypes.item_at(ready.stack_entries, depth).kind
-		item_fits(context, { held: items, given }).map_err(|why| "a `push`: ${why}")?
-		dropped = if j == 0 {
-			[]
-		} else {
-			[Drop]
-		}
-		$code = List.join([
-			$code,
-			dropped,
-			LowerStack.read_instructions(ready, array),
-			LowerStack.read_instructions(ready, depth),
-			[appended],
-		])
-	}
-	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(count + 2) }
-	Ok(LowerStack.push(rest, { kind: Number, instructions: $code }))
-}
-
-## Whether the method a call of `count` arguments calls is one of Math's.
-is_math_call : Low, U64 -> Bool
-is_math_call = |low, count| {
-	size = low.stack_entries.len()
-	if size < count + 1 {
-		return False
-	}
-	match low.stack_entries.get(size - 1 - count) {
-		Ok({ kind: MathMethod(_), .. }) => True
-		_ => False
-	}
-}
-
-## A call of one of Math's methods on `count` numbers, `Math` and the
-## method under them (wasm/roc/Math.roc).
-math_lowered : Low, { name : Str, count : U64 } -> Try(Low, Str)
-math_lowered = |low, { name, count }| {
-	frame = low.frame
-	taken = LowerStack.operands(low, count)
-	for kind in taken.kinds {
-		if kind != Number {
-			return Err("`Math.${name}` of ${LowerTypes.kind_said(kind)}")
-		}
-	}
-	code = Math.instructions(name, { count, scratch: frame })?
-	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(2) }
-	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-}
-
-## The function index of an object routine (wasm/roc/Objects.roc), past the
-## strings' and the arrays'.
-objects_routine : Low, U64 -> U64
-objects_routine = |
-	low,
-	number,
-| low.routines + Strings.routines_count + Arrays.routines_count + number
-
-## A refusal of a field written with a value of another kind than its own.
-field_mixed : {
-	key : Str,
-	had : Fields.Field,
-	given : Kind,
-} -> Str
-field_mixed = |{ key, had, given }|
-	"the field `${key}` holding ${LowerTypes.kind_said(LowerTypes.kind_of_field(had))} and ${LowerTypes.kind_said(given)}"
-
-## An object literal's field `key: value`, the value on top and the object
-## under it: a key new to the literal added at the next entry, and the
-## object's kind its shape with the key; a key written twice keeps its
-## first entry, as node keeps it.
-field_set : Context, { low : Low, key : Str } -> Try(Low, Str)
-field_set = |context, { low, key }| {
-	if !Objects.is_name(key) {
-		return Err("an object's key `${key}`, which isn't a name")
-	}
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	shape = match LowerTypes.item_at(ready.stack_entries, size - 2).kind {
-		Object(found) => found
-		Scalar(replaced) => return scalar_field_set(ready, { replaced, key })
-		_ => crash "Lower.field_set: a literal's object under its value"
-	}
-	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-	field = LowerTypes.field_of_kind(given)?
-	object_instructions = LowerStack.read_instructions(ready, size - 2)
-	value_instructions = LowerStack.read_instructions(ready, size - 1)
-	(code, made) = match Objects.field_of(shape, key) {
-		Ok(found) if found.field == field => {
-			stored = { object_instructions, value_instructions, slot: found.slot, field }
-			(Objects.store_instructions(stored), shape)
-		}
-		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
-		Err(Missing) => {
-			added = {
-				object_instructions,
-				value_instructions,
-				slot: shape.len(),
-				field,
-				key_at: LowerTypes.text_address(context, key),
-				grow: objects_routine(ready, Objects.grow_routine),
-			}
-			(Objects.added_instructions(added), shape.append({ key, field }))
-		}
-	}
-	object_entry_made = { kind: Object(made), held: InLocal }
-	stack = ready.stack_entries.take_first(size - 2).append(object_entry_made)
-	Ok({
-		..ready,
-		stack_entries: stack,
-		out: ready.out.concat(code),
-	})
-}
-
-## The entry of `key` in an object of `shape`, or the refusal of a key its
-## literal didn't write.
-object_entry : { shape : Fields.Shape, key : Str } -> Try({ slot : U64, field : Fields.Field }, Str)
-object_entry = |{ shape, key }| match Objects.field_of(shape, key) {
-	Ok(found) => Ok(found)
-	Err(Missing) => Err("the property `${key}`, which the object's literal doesn't write")
-}
-
-## `o.k` of the object on top: its entry's value, read where its key is.
-property_read : Low, { shape : Fields.Shape, key : Str } -> Try(Low, Str)
-property_read = |low, { shape, key }| {
-	found = object_entry({ shape, key })?
-	taken = LowerStack.operands(low, 1)
-	loaded = Objects.load_instructions(found)
-	Ok(LowerStack.push(taken.low, { kind: LowerTypes.kind_of_field(found.field), instructions: loaded }))
-}
-
-## `o.k = v`, the value on top and the object under it: the value stored in
-## the key's entry, and left. A key the object lacks would change its shape,
-## so it is refused.
-property_written : Low, Str -> Try(Low, Str)
-property_written = |low, key| {
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	shape = match LowerTypes.item_at(ready.stack_entries, size - 2).kind {
-		Object(found) => found
-		Scalar(replaced) => return scalar_written(ready, { replaced, key })
-		other => return Err("the property `${key}` set on ${LowerTypes.kind_said(other)}")
-	}
-	found = match Objects.field_of(shape, key) {
-		Ok(entry) => entry
-		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
-	}
-	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-	if LowerTypes.field_of_kind(given)? != found.field {
-		return Err(field_mixed({ key, had: found.field, given }))
-	}
-	value_instructions = LowerStack.read_instructions(ready, size - 1)
-	stored = Objects.store_instructions({
-		object_instructions: LowerStack.read_instructions(ready, size - 2),
-		value_instructions,
-		slot: found.slot,
-		field: found.field,
-	})
-	rest = {
-		..ready,
-		stack_entries: ready.stack_entries.take_first(size - 2),
-		out: ready.out.concat(stored),
-	}
-	Ok(LowerStack.push(rest, { kind: given, instructions: value_instructions }))
-}
-
-## `o.k++` and its kin of the object on top, a number's field: the number
-## read, stepped and stored, the old one left (postfix) or the new one
-## (prefix), through the first scratch `f64`.
-property_updated : Low, { key : Str, step : Bytecode.Update } -> Try(Low, Str)
-property_updated = |low, { key, step }| {
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	shape = match LowerTypes.item_at(ready.stack_entries, size - 1).kind {
-		Object(found) => found
-		Scalar(replaced) => return scalar_updated(ready, { replaced, key, step })
-		other => return Err("`++` or `--` of the property `${key}` of ${LowerTypes.kind_said(other)}")
-	}
-	found = object_entry({ shape, key })?
-	if found.field != Number {
-		return Err("`++` or `--` of the field `${key}`, which isn't a number")
-	}
-	object_instructions = LowerStack.read_instructions(ready, size - 1)
-	old = ready.frame
-	stepped = [LocalGet(old), F64Const(step.delta), F64Add]
-	value_instructions = object_instructions
-		.concat(Objects.load_instructions(found))
-		.append(LocalTee(old))
-		.concat(stepped.drop_first(1))
-	stored = Objects.store_instructions({
-		object_instructions,
-		value_instructions,
-		slot: found.slot,
-		field: Number,
-	})
-	answer = match step.fixity {
-		Postfix => [LocalGet(old)]
-		Prefix => stepped
-	}
-	rest = {
-		..ready,
-		stack_entries: ready.stack_entries.take_first(size - 1),
-		out: ready.out.concat(stored),
-	}
-	Ok(LowerStack.push(rest, { kind: Number, instructions: answer }))
-}
-
-## The local of field `slot` of a scalar replaced site's objects, or the
-## refusal of a field its literal's shape didn't place. While the pass over
-## the places finds the shapes, no local is placed yet and the instructions
-## are dropped, so any local stands in.
-field_local : Low, { site : U64, slot : U64 } -> Try(U64, Str)
-field_local = |low, { site, slot }|
-	match low.scalars {
-		Unplaced => Ok(0)
-		Placed(places) =>
-			match places.find_first(|each| each.site == site) {
-				Ok(found) => Ok(found.first + slot)
-				Err(_) => Err("an object scalar replaced with no fields placed")
-			}
-	}
-
-## A scalar replaced object literal's object (`Scalar`), allocated nowhere:
-## the one object of its site that can be reached. A site's objects share
-## their fields' locals, so a value of the site still reachable here, in a
-## slot certainly assigned or on the stack, would see this one's fields: that
-## code is refused, and lowered with its objects allocated instead
-## (`code_lowered`). A slot not certainly assigned is never read before it
-## is written (`plain_read`), so the value it may hold is out of reach.
-scalar_made : Low, U64 -> Try(Low, Str)
-scalar_made = |low, site| {
-	is_site = |replaced| replaced.site == site
-	on_stack = low.stack_entries.any(
-		|entry|
-			match entry.kind {
-				Scalar(replaced) => is_site(replaced)
-				_ => False
-			},
-	)
-	in_slot = low.holds.map_with_index(|held, slot| (held, slot)).any(
-		|(held, slot)|
-			match held {
-				HoldsScalar(replaced) => is_site(replaced) and LowerStack.is_assigned(low, slot)
-				_ => False
-			},
-	)
-	if on_stack or in_slot {
-		Err("an object literal made again while its last object is reachable")
-	} else {
-		Ok(LowerStack.push(low, { kind: Scalar({ site, shape: [] }), instructions: [] }))
-	}
-}
-
-## A scalar replaced literal's field `key: value`, the value on top (in its
-## local, `field_set` spilled the stack) and the object under it: the value
-## set in the field's local, a key new to the literal added to its shape.
-scalar_field_set : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
-scalar_field_set = |ready, { replaced, key }| {
-	size = ready.stack_entries.len()
-	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-	field = LowerTypes.field_of_kind(given)?
-	(slot, made) = match Objects.field_of(replaced.shape, key) {
-		Ok(found) if found.field == field => (found.slot, replaced.shape)
-		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
-		Err(Missing) => (replaced.shape.len(), replaced.shape.append({ key, field }))
-	}
-	local = field_local(ready, { site: replaced.site, slot })?
-	code = LowerStack.read_instructions(ready, size - 1).append(LocalSet(local))
-	entry = { kind: Scalar({ ..replaced, shape: made }), held: Virtual }
-	Ok({
-		..ready,
-		stack_entries: ready.stack_entries.take_first(size - 2).append(entry),
-		out: ready.out.concat(code),
-	})
-}
-
-## `o.k = v` of a scalar replaced object, the value on top (spilled) and the
-## object under it: the value set in the field's local, and left.
-scalar_written : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
-scalar_written = |ready, { replaced, key }| {
-	size = ready.stack_entries.len()
-	found = match Objects.field_of(replaced.shape, key) {
-		Ok(entry) => entry
-		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
-	}
-	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-	if LowerTypes.field_of_kind(given)? != found.field {
-		return Err(field_mixed({ key, had: found.field, given }))
-	}
-	local = field_local(ready, { site: replaced.site, slot: found.slot })?
-	value_instructions = LowerStack.read_instructions(ready, size - 1)
-	rest = {
-		..ready,
-		stack_entries: ready.stack_entries.take_first(size - 2),
-		out: ready.out.concat(value_instructions).append(LocalSet(local)),
-	}
-	Ok(LowerStack.push(rest, { kind: given, instructions: value_instructions }))
-}
-
-## `o.k++` and its kin of a scalar replaced object on top, a number's field:
-## its local stepped, the old number left (postfix) or the new (prefix).
-scalar_updated : Low,
-{
-	replaced : Replaced,
-	key : Str,
-	step : Bytecode.Update,
-} -> Try(Low, Str)
-scalar_updated = |ready, { replaced, key, step }| {
-	found = object_entry({ shape: replaced.shape, key })?
-	if found.field != Number {
-		return Err("`++` or `--` of the field `${key}`, which isn't a number")
-	}
-	local = field_local(ready, { site: replaced.site, slot: found.slot })?
-	code = match step.fixity {
-		Postfix => [
-			LocalGet(local),
-			LocalGet(local),
-			F64Const(step.delta),
-			F64Add,
-			LocalSet(local),
-		]
-		Prefix => [
-			LocalGet(local),
-			F64Const(step.delta),
-			F64Add,
-			LocalTee(local),
-		]
-	}
-	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(1) }
-	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
-}
-
-## `console.log` of `count` numbers, strings and booleans: each but the
-## last written with a space after it, the last with a newline, by the
-## runtime.
-log_values : {
-	low : Low,
-	name : Str,
-	count : U64,
-} -> Try(Low, Str)
-log_values = |{ low, name, count }| {
-	if name != "log" {
-		return Err("the method `${name}`")
-	}
-	if count == 0 {
-		return Err("`console.log()` with no arguments")
-	}
-	ready = LowerStack.spill(low)
-	size = ready.stack_entries.len()
-	base = size - count
-	under = ready.stack_entries.drop_first(base - 2).take_first(2).map(|entry| entry.kind)
-	if under != [Console, Log] {
-		return Err("the method `log` of a value but console")
-	}
-	var $out = ready.out
-	rest = { ..ready, out: [] }
-	for i in 0..<count {
-		entry = LowerTypes.item_at(rest.stack_entries, base + i)
-		last = i + 1 == count
-		host = match entry.kind {
-			Number => if last {
-				LowerTypes.printing_routine(rest.routines, Printing.print_number_routine)
-			} else {
-				LowerTypes.printing_routine(rest.routines, Printing.write_number_routine)
-			}
-			Text => if last {
-				rest.routines + Strings.print_routine
-			} else {
-				rest.routines + Strings.write_routine
-			}
-			Boolean => if last {
-				LowerTypes.printing_routine(rest.routines, Printing.print_boolean_routine)
-			} else {
-				LowerTypes.printing_routine(rest.routines, Printing.write_boolean_routine)
-			}
-			other => return Err("`console.log` of ${LowerTypes.kind_said(other)}")
-		}
-		$out = $out.concat(LowerStack.read_instructions(rest, base + i)).append(Call(host))
-	}
-	logged = {
-		..rest,
-		stack_entries: rest.stack_entries.take_first(base - 2),
-		out: $out,
-	}
-	Ok(LowerStack.push(logged, { kind: Undefined, instructions: [] }))
 }
 
 ## A conditional jump's test: the `i32` that is nonzero when it is taken,
@@ -6408,7 +4502,7 @@ jump_lowered = |context, { low, instruction }| {
 	# A `for ... of`'s step tests no value, and may find the stack empty.
 	top = kinds.last() ?? Undefined
 	popped = kinds.drop_last(1)
-	tested = |falsy| test_instructions(ready.frame, { kind: top, falsy })
+	tested = |falsy| LowerOperators.test_instructions(ready.frame, { kind: top, falsy })
 	(test, taken, fall) = match instruction {
 		JumpIfFalse(_) => (
 			LowerStack.read_instructions(ready, size - 1).concat(tested(True)?),
@@ -6452,7 +4546,7 @@ jump_lowered = |context, { low, instruction }| {
 				(HoldsArray(found), HoldsNumber) => found
 				_ => return Err("a `for ... of` of a value but an array")
 			}
-			kind = item_kind(context, items)?
+			kind = LowerHeap.item_kind(context, items)?
 			# The test's flag is a depth above the item, whose local a boolean
 			# item takes.
 			past = LowerStack.depth_local(ready, { depth: size + 1, kind: Boolean })
@@ -6472,11 +4566,11 @@ jump_lowered = |context, { low, instruction }| {
 				I32Load(Arrays.items_place),
 				LocalGet(place),
 				I32TruncF64U,
-				I32Const(Arrays.item_shift(emitted_field(context, items))),
+				I32Const(Arrays.item_shift(LowerHeap.emitted_field(context, items))),
 				I32Shl,
 				I32Add,
 			]
-				.concat(Arrays.item_load_instructions(emitted_field(context, items)))
+				.concat(Arrays.item_load_instructions(LowerHeap.emitted_field(context, items)))
 				.concat([
 					LocalSet(item),
 					LocalGet(place),
