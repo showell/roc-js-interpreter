@@ -122,7 +122,7 @@ KavaFacts :: [].{
 			# An item store's (R1), placed at its target's `[`, as checked
 			# mode's patch places it.
 			Stored => {
-				bracket = KavaTyping.store_bracket(reader, index)
+				bracket = KavaTyping.store_parts(reader, index).bracket
 				{
 					..blank,
 					overflow: "kava: item stored outside the array: `[]` (${placed(bracket)})",

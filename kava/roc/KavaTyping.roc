@@ -6349,10 +6349,6 @@ KavaTyping :: [].{
 		}
 	}
 
-	## The `[` of the index store whose target starts at token `index`.
-	store_bracket : KavaState.State, U64 -> U64
-	store_bracket = |reader, index| KavaTyping.store_parts(reader, index).bracket
-
 	## An index store whose target starts at token `index`: the first token
 	## of its object, past the parentheses that wrap the whole target
 	## (`((xs[2])) = 5`, the final adversary's P4-M1), and its `[`, the
