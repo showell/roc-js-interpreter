@@ -51,4 +51,12 @@ console.log(wide);
 const wide2 = { aaaaaaaaaaaaaaaa: 1, bbbbbbbbbbbbbbbb: 2, cccccccccccccccc: 3, d: 4 };
 wide2.e = wide2;
 console.log(wide2);
+// `<ref *1>` counts in the line's width, without its space: node writes
+// the first on one line and the second one key a line.
+const fits = { k: "x".repeat(36) };
+fits.e = fits;
+console.log(fits);
+const over = { k: "x".repeat(37) };
+over.e = over;
+console.log(over);
 console.log("last line");
