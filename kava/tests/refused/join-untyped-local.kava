@@ -1,0 +1,7 @@
+// refused: type: `xs` is boolean[], and it meets `u` at `?:` with no type in common, so untyped code could change it: type `u` where it is declared: `let u: boolean[] = ...` (line 6, column 19)
+// A local declared with no value has no type, so the two sides agree on
+// none. The near miss, `u` typed where it is declared, is in joins.kava.
+const xs: boolean[] = [true, false];
+let u;
+const ys = true ? xs : u;
+console.log(ys.length);

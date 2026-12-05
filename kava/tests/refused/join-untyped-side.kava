@@ -1,4 +1,4 @@
-// refused: type: `xs` is boolean[], and it meets `[...]` at `||` with no type in common, so untyped code could change it: give `[...]` the type `boolean[]` where it is written, so the two agree: `const other: boolean[] = ...` (line 6, column 12)
+// refused: type: `xs` is boolean[], and it meets `[...]` at `||` with no type in common, so untyped code could change it: give the place the value goes to the type `boolean[]`, so `[...]` takes it: `const <its name>: boolean[] = ...` (line 6, column 12)
 // A typed array meeting a side with no type at `||` would give the local
 // no type, so a store through it would go unheld: the 0 below would land in
 // a boolean[]. The near miss, both sides boolean[], is joins.kava.

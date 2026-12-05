@@ -128,6 +128,20 @@ KavaTyping :: [].{
 	## A value a local is given, as a reason names it.
 	Described : [Shape(KavaTypes.Shape), Literal, Unassigned, NoType]
 
+	## The fix a refused join names, by what its other side is: a value of
+	## another type, kept apart (`OtherType`, that type's name); a local or a
+	## parameter with no type, typed where it is declared (`TypeTheName`,
+	## `TypeTheParameter`); a literal, which
+	## takes the type of the place the value goes to (`TypeThePlace`); any
+	## other value with no type, annotated where it comes from.
+	JoinFix : [
+		OtherType(Str),
+		TypeTheName(Str),
+		TypeTheParameter(Str),
+		TypeThePlace,
+		TypeTheSource,
+	]
+
 	## An untyped place a typed array or record reaches (`kept_typed`), with
 	## the names its words give.
 	UntypedPlace : [
@@ -160,7 +174,13 @@ KavaTyping :: [].{
 		FreeName(Str),
 		# The other side of `&&`, `||`, `??` or `?:`, and the operator, where
 		# the two agree on no type.
-		JoinedWith({ other : Str, operator : Str }),
+		JoinedWith(
+			{
+				other : Str,
+				operator : Str,
+				fix : KavaTyping.JoinFix,
+			},
+		),
 	]
 
 	FunctionTypes : {
@@ -2528,10 +2548,38 @@ KavaTyping :: [].{
 					"write it with a type: ",
 					"`const written: <its type> = ...`",
 				)
-				JoinedWith({ other, operator: _ }) => Str.concat(
-					"give `${other}` the type `${named}` where it is written, ",
-					"so the two agree: `const other: ${named} = ...`",
+				JoinedWith({ other, operator: _, fix: TypeThePlace }) => Str.concat(
+					"give the place the value goes to the type `${named}`, so `${other}` ",
+					"takes it: `const <its name>: ${named} = ...`",
 				)
+				JoinedWith(
+					{
+						other: _,
+						operator: _,
+						fix: TypeTheName(name),
+					},
+				) =>
+					"type `${name}` where it is declared: `let ${name}: ${named} = ...`"
+				JoinedWith(
+					{
+						other: _,
+						operator: _,
+						fix: TypeTheParameter(name),
+					},
+				) =>
+					"type the parameter `${name}`: `${name}: ${named}`"
+				JoinedWith(
+					{
+						other,
+						operator: _,
+						fix: OtherType(theirs),
+					},
+				) => Str.concat(
+					"`${other}` is ${theirs}, another type: keep the two apart, ",
+					"each in a local of its own type",
+				)
+				JoinedWith({ other, operator: _, fix: TypeTheSource }) =>
+					"annotate where `${other}` comes from as `${named}`"
 				_ => "type that value as the type it holds, or keep `${text}` from it"
 			}
 			said = KavaTyping.untyped_place_text(place)
@@ -2691,7 +2739,7 @@ KavaTyping :: [].{
 		Thrown => "a `throw` hands it to an untyped `catch`"
 		Accumulated => "it would be `reduce`'s accumulator, an untyped parameter"
 		FreeName(name) => "it is given to `${name}`, a name with no place the type rules see"
-		JoinedWith({ other, operator }) =>
+		JoinedWith({ other, operator, fix: _ }) =>
 			"it meets `${other}` at `${operator}` with no type in common"
 	}
 
@@ -3132,8 +3180,10 @@ KavaTyping :: [].{
 			},
 		)
 		Logical(logical, left, right) => {
-			(after_left, left_known) = KavaTyping.free_type(walk, left)
-			(after_right, right_known) = KavaTyping.free_type(after_left, right)
+			# Each side may be the value, so each is given the place's type, as
+			# `?:`'s are: `const ys: boolean[] = xs || []`.
+			(after_left, left_known) = KavaTyping.expression(walk, { code: left, want })
+			(after_right, right_known) = KavaTyping.expression(after_left, { code: right, want })
 			operator = match logical {
 				And => "&&"
 				Or => "||"
@@ -3904,6 +3954,7 @@ KavaTyping :: [].{
 					side: left,
 					known: left_known,
 					other: right,
+					other_known: right_known,
 					joined,
 					operator,
 				},
@@ -3914,6 +3965,7 @@ KavaTyping :: [].{
 					side: right,
 					known: right_known,
 					other: left,
+					other_known: left_known,
 					joined,
 					operator,
 				},
@@ -3941,20 +3993,50 @@ KavaTyping :: [].{
 		side : Ast.Expression,
 		known : KavaTyping.Known,
 		other : Ast.Expression,
+		other_known : KavaTyping.Known,
 		joined : KavaTyping.Known,
 		operator : Str,
 	} -> KavaTyping.Sweep
-	joined_kept = |walk, { side, known, other, joined, operator }| match (known, joined) {
+	joined_kept = |
+		walk,
+		{
+			side,
+			known,
+			other,
+			other_known,
+			joined,
+			operator,
+		},
+	| match (known, joined) {
 		(Declared(shape), Declared(agreed)) if agreed == shape => walk
-		_ => KavaTyping.kept_typed(
-			walk,
-			{
-				known,
-				text: KavaTyping.text_of(side),
-				place: JoinedWith({ other: KavaTyping.text_of(other), operator }),
-				at: KavaTyping.place_of(side, walk.here),
-			},
-		)
+		_ => {
+			fix = match (other, other_known) {
+				(_, Declared(theirs)) => OtherType(KavaTyping.name_of(theirs))
+				(
+					_,
+					Plain(theirs),
+				) if !KavaTyping.is_changeable(theirs) => OtherType(KavaTyping.name_of(theirs))
+				(Name(name, slot, _), _) =>
+					match KavaTyping.variable_of(walk, slot) {
+						Ok(variable) if KavaTyping.binding_of(
+							walk,
+							variable,
+						) == Parameter => TypeTheParameter(name)
+						_ => TypeTheName(name)
+					}
+				(ArrayLit(_), _) | (ObjectLit(_), _) | (_, Literal) => TypeThePlace
+				_ => TypeTheSource
+			}
+			KavaTyping.kept_typed(
+				walk,
+				{
+					known,
+					text: KavaTyping.text_of(side),
+					place: JoinedWith({ other: KavaTyping.text_of(other), operator, fix }),
+					at: KavaTyping.place_of(side, walk.here),
+				},
+			)
+		}
 	}
 
 	## A side of `&&`, `||`, `??` or `?:` that is unknown, named by its text
@@ -5460,10 +5542,19 @@ KavaTyping :: [].{
 			)
 			"fill" if arguments.is_empty() => {
 				item_name = KavaTyping.name_of(item)
-				valued = "fill(<a ${item_name}>)"
+				valued = "fill(<${KavaTyping.articled_name(item)}>)"
 				why = Str.concat(
 					"`${text}` fills each item with `undefined`, and the ${array}'s item is ",
 					"${item_name}: give it the value, `${valued}`",
+				)
+				(KavaTyping.with_refusal(walked, { at, why }), KavaTyping.unknown(text, Refused))
+			}
+			# A spread may give `fill` no value, which fills with `undefined`.
+			"fill" if KavaTyping.is_spread_first(arguments) => {
+				valued = "fill(<${KavaTyping.articled_name(item)}>)"
+				why = Str.concat(
+					"a spread can't give `fill` its value, and with none it fills each item ",
+					"with `undefined`: pass the value, `${valued}`",
 				)
 				(KavaTyping.with_refusal(walked, { at, why }), KavaTyping.unknown(text, Refused))
 			}
@@ -5861,6 +5952,13 @@ KavaTyping :: [].{
 			}
 		}
 		$walk
+	}
+
+	## Whether a call's first argument is a spread.
+	is_spread_first : List(Ast.Element) -> Bool
+	is_spread_first = |arguments| match arguments.first() {
+		Ok(Spread(_, _)) => True
+		_ => False
 	}
 
 	## A call of a function the program declares: each argument held to its

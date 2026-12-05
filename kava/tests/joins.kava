@@ -1,13 +1,18 @@
 // A typed array, or an array of records, meets one of its own type at
 // `||`, `?:` and `??`, so what each gives keeps the type and its stores are
 // held: the near misses of refused/join-*.kava. A place's type is given to
-// a fresh `[]` on a side of `?:`.
+// a fresh `[]` on a side of `?:` and of `||`, and a local typed where it is
+// declared joins.
 const xs: boolean[] = [true, false];
 const none: boolean[] = [];
 const ys = xs || none;
 ys[0] = false;
 const zs: boolean[] = xs.length > 1 ? xs : [];
 zs[1] = true;
+const ws: boolean[] = xs || [];
+let u: boolean[] = [];
+const vs = xs.length > 5 ? u : xs;
+console.log(ws.length, vs.length);
 const rs: { a: i64 }[] = [{ a: 1 }];
 const others: { a: i64 }[] = [{ a: 5 }];
 const qs = rs ?? others;

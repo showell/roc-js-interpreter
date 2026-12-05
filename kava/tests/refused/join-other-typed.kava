@@ -1,4 +1,4 @@
-// refused: type: `xs` is boolean[], and it meets `ns` at `??` with no type in common, so untyped code could change it: give `ns` the type `boolean[]` where it is written, so the two agree: `const other: boolean[] = ...` (line 6, column 12)
+// refused: type: `xs` is boolean[], and it meets `ns` at `??` with no type in common, so untyped code could change it: `ns` is i64[], another type: keep the two apart, each in a local of its own type (line 6, column 12)
 // Two typed arrays of different types agree on no type either: what `??`
 // gives would be a value with none.
 const xs: boolean[] = [true];
