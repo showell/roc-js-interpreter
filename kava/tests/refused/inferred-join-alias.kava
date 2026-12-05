@@ -1,4 +1,4 @@
-// refused: type: `tmp` is an array written with no type, which untyped code may change, and `a` is string[]: give it its type where it is written: `const tmp: string[] = ...` (line 9, column 7)
+// refused: type: `tmp` is an array written with no type, which untyped code may change, and `a` is string[]: give it its type where it is written: `const tmp: string[] = ...` (line 10, column 7)
 // An inferred array untyped code has changed never fits a typed array's
 // place, and `a` is a string[] from its declaration: a near miss of
 // inferred-join.kava.

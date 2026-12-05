@@ -930,7 +930,7 @@ KavaTyping :: [].{
 		match given {
 			Ok(scalar) => {
 				named = KavaTyping.name_of(scalar)
-				article = if named.starts_with("i") {
+				article = if KavaTyping.is_integer(scalar) {
 					"an"
 				} else {
 					"a"
