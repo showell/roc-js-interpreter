@@ -58,7 +58,7 @@ Fields :: [].{
 	Site : { code : U64, at : U64 }
 
 	## A hint: the items an empty literal's site takes.
-	Hint : { site : Fields.Site, mark : Fields.Item }
+	Hint : { site : Fields.Site, held : Fields.Item }
 
 	## Whether a field has a pending item anywhere inside it.
 	is_pending : Fields.Field -> Bool
@@ -100,7 +100,7 @@ Fields :: [].{
 ## puts in is not looked into again.
 item_put : Fields.Item, Fields.Hint -> Fields.Item
 item_put = |item, hint| match item {
-	Pending(site) if site == hint.site => hint.mark
+	Pending(site) if site == hint.site => hint.held
 	Pending(_) => item
 	Settled(field) => Settled(field_put(field, hint))
 }
@@ -121,13 +121,13 @@ expect {
 	inner : Fields.Field
 	inner = Object([{ key: "x", field: Number }])
 	shape = [{ key: "p", field: Array(Pending(first)) }, { key: "q", field: Array(Pending(other)) }]
-	hints = [{ site: first, mark: Settled(inner) }]
+	hints = [{ site: first, held: Settled(inner) }]
 	made = Fields.apply_field_hints(Object(shape), hints)
 	chained = Fields.apply_hints(
 		Pending(other),
 		[
-			{ site: other, mark: Settled(Array(Pending(first))) },
-			{ site: first, mark: Settled(Boolean) },
+			{ site: other, held: Settled(Array(Pending(first))) },
+			{ site: first, held: Settled(Boolean) },
 		],
 	)
 	wanted : Fields.Field

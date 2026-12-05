@@ -183,7 +183,7 @@ Arrays :: [].{
 	## room `inline` bytes past the record), then the record's block. Each
 	## block's size is the bytes its header says were asked (the low word,
 	## which every maker writes: `new`, `push`, `reserve` and Objects.roc's
-	## `new` and `grow`; a kind's store changes the top bytes alone) and the
+	## `new` and `grow`) and the
 	## header's 8, so a block that came off a larger class's list is filed one
 	## class down, never above its size. Lower.roc's rule O1 places it.
 	owned_freed_instructions : {
@@ -240,9 +240,9 @@ Arrays :: [].{
 
 	## How far an item's index is shifted to its place in an array of these
 	## items: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
-	item_shift : Fields.Item -> I32
+	item_shift : Fields.Field -> I32
 	item_shift = |items| match items {
-		Settled(Boolean) => 0
+		Boolean => 0
 		_ => value_shift
 	}
 
@@ -250,20 +250,20 @@ Arrays :: [].{
 	## routine `number` does (`item_routine`, `store_routine` or
 	## `push_routine`): that one for numbers, its byte twin for booleans, its
 	## value twin for any other, by what each item holds (`held`).
-	routine_of : { held : Fields.Item, number : U64 } -> U64
+	routine_of : { held : Fields.Field, number : U64 } -> U64
 	routine_of = |{ held, number }| match held {
-		Settled(Number) => number
-		Settled(Boolean) => number + Arrays.byte_item_routine - Arrays.item_routine
+		Number => number
+		Boolean => number + Arrays.byte_item_routine - Arrays.item_routine
 		_ => number + Arrays.value_item_routine - Arrays.item_routine
 	}
 
 	## The kind code of the record of an array of these items: a
 	## NumbersArray's for numbers, a BooleanBytes' for booleans, an Array's
 	## for any other.
-	record_code : Fields.Item -> I32
+	record_code : Fields.Field -> I32
 	record_code = |items| match items {
-		Settled(Number) => numbers_code
-		Settled(Boolean) => booleans_code
+		Number => numbers_code
+		Boolean => booleans_code
 		_ => values_code
 	}
 
@@ -272,7 +272,7 @@ Arrays :: [].{
 	## shift and its record's kind code, then the call.
 	new_called_instructions : {
 		count : I32,
-		held : Fields.Item,
+		held : Fields.Field,
 		new : U64,
 	} -> List(Wasm.Instruction)
 	new_called_instructions = |{ count, held, new }| [
@@ -284,10 +284,10 @@ Arrays :: [].{
 
 	## The code that loads the item at the address on the stack as its wasm
 	## value: a number's double, a boolean's byte, any other's boxed `i64`.
-	item_load_instructions : Fields.Item -> List(Wasm.Instruction)
+	item_load_instructions : Fields.Field -> List(Wasm.Instruction)
 	item_load_instructions = |items| match items {
-		Settled(Number) => [F64Load(Arrays.item_place)]
-		Settled(Boolean) => [I32Load8U(byte_place)]
+		Number => [F64Load(Arrays.item_place)]
+		Boolean => [I32Load8U(byte_place)]
 		_ => [I64Load(Arrays.item_place)]
 	}
 
@@ -296,13 +296,13 @@ Arrays :: [].{
 	## a boolean's byte, a value's boxed bits.
 	literal_instructions : {
 		array : U64,
-		held : Fields.Item,
+		held : Fields.Field,
 		items : List(List(Wasm.Instruction)),
 	} -> List(Wasm.Instruction)
 	literal_instructions = |{ array, held, items }| {
 		record = [LocalGet(array), I32WrapI64]
-		numbers = held == Settled(Number)
-		booleans = held == Settled(Boolean)
+		numbers = held == Number
+		booleans = held == Boolean
 		var $out = []
 		for index in 0..<items.len() {
 			item_code = items.get(index) ?? []
@@ -914,15 +914,15 @@ expect {
 	point : Fields.Field
 	point = Object([{ key: "x", field: Number }])
 	held = [
-		Settled(Number),
-		Settled(Boolean),
-		Settled(Text),
-		Settled(Array(Settled(Boolean))),
-		Settled(point),
+		Number,
+		Boolean,
+		Text,
+		Array(Settled(Boolean)),
+		point,
 	]
 	called = Arrays.new_called_instructions({
 		count: 3,
-		held: Settled(Boolean),
+		held: Boolean,
 		new: 9,
 	})
 	held.map(Arrays.record_code) == [14, 16, 2, 2, 2]
@@ -938,7 +938,9 @@ expect {
 }
 
 ## A grown block's code: RawItems (17) for bytes, shift 0, and Items (3)
-## for 8-byte items, shift 3; each push routine writes its own.
+## for 8-byte items, shift 3; each push routine writes its own, and
+## `reserve`, which takes the shift as its argument 2, selects RawItems
+## when that shift is 0 and Items when it isn't.
 expect {
 	routines = Arrays.routines({
 		first: 0,
@@ -962,6 +964,18 @@ expect {
 		and header_codes(Arrays.byte_push_routine) == [17]
 		and header_codes(Arrays.push_routine) == [3]
 		and header_codes(Arrays.value_push_routine) == [3]
+		and header_codes(Arrays.reserve_routine) == [17, 3]
+		and match routines.get(Arrays.reserve_routine) {
+			Ok(routine) =>
+				routine.instructions.map_with_index(|each, at| (each, at)).any(
+					|(each, at)|
+						match (each, routine.instructions.drop_first(at + 1).take_first(3)) {
+							(I64Const(_), [I64Const(_), LocalGet(2), I32Eqz]) => True
+							_ => False
+						},
+				)
+			Err(_) => False
+		}
 }
 
 ## A literal of two booleans: each item's byte stored at 24 and 25 past the
@@ -970,12 +984,12 @@ expect {
 expect {
 	made = Arrays.literal_instructions({
 		array: 7,
-		held: Settled(Boolean),
+		held: Boolean,
 		items: [[I32Const(1)], [I32Const(0)]],
 	})
 	texts = Arrays.literal_instructions({
 		array: 7,
-		held: Settled(Text),
+		held: Text,
 		items: [[LocalGet(1)], [LocalGet(2)]],
 	})
 	offsets = |code|
@@ -992,8 +1006,8 @@ expect {
 
 ## A `for ... of` loads a number's double and a boolean's byte.
 expect {
-	number = Arrays.item_load_instructions(Settled(Number))
-	boolean = Arrays.item_load_instructions(Settled(Boolean))
+	number = Arrays.item_load_instructions(Number)
+	boolean = Arrays.item_load_instructions(Boolean)
 	loads_double = match number {
 		[F64Load(_)] => True
 		_ => False
@@ -1008,8 +1022,8 @@ expect {
 ## Each numbers' routine has its value twin and its byte twin.
 expect {
 	numbers = [Arrays.item_routine, Arrays.store_routine, Arrays.push_routine]
-	twins = numbers.map(|number| Arrays.routine_of({ held: Settled(Text), number }))
-	bytes = numbers.map(|number| Arrays.routine_of({ held: Settled(Boolean), number }))
+	twins = numbers.map(|number| Arrays.routine_of({ held: Text, number }))
+	bytes = numbers.map(|number| Arrays.routine_of({ held: Boolean, number }))
 	values = [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
 	byte_twins = [Arrays.byte_item_routine, Arrays.byte_store_routine, Arrays.byte_push_routine]
 	twins == values and bytes == byte_twins

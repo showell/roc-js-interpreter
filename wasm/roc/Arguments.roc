@@ -301,7 +301,7 @@ array_instructions = |places| {
 		checked,
 		Arrays.new_called_instructions({
 			count: 0,
-			held: Settled(Text),
+			held: Text,
 			new: places.new_array,
 		}),
 		[

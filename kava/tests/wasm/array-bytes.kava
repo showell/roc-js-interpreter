@@ -1,5 +1,5 @@
 // Arrays of booleans, one byte an item in wasm (wasm/roc/Arrays.roc's
-// `booleans_mark`): pushes past the first room (4) and its doublings, a
+// `item_shift`): pushes past the first room (32) and its doublings, a
 // store inside and a store at the length (a push), reads at an index and
 // at one past it, `for ... of`, `.length`, an array of them walked and
 // pushed to, one in an
@@ -54,7 +54,7 @@ const words: string[] = [];
 for (let i: i64 = 0; i < 6; i++) words.push("w" + i);
 const cut: boolean[] = [];
 for (let i: i64 = 0; i < 100; i++) {
-  if (i === 7) break;
+  if (i === 70) break;
   cut.push(true);
 }
 let sum: number = 0;
@@ -62,5 +62,21 @@ for (const h of halves) sum = sum + h;
 let said: string = "";
 for (const w of words) said = said + w;
 console.log(text(more), more.length, halves.length, sum, said, cut.length);
+// Two arrays pushed in turn, in loops that break so neither is presized:
+// each grows out of its record's 32 items at its 33rd and from one block to
+// the next at its 65th, the old block freed while the other grows.
+function turns(n: i64): string {
+  const left: boolean[] = [];
+  const right: boolean[] = [];
+  for (let i: i64 = 0; i < 1000; i++) {
+    if (i === n) break;
+    left.push(i % 2 === 0);
+    right.push(i % 5 === 0);
+  }
+  return text(left) + " " + text(right);
+}
+console.log(turns(32));
+console.log(turns(33));
+console.log(turns(65));
 const same: boolean[] = a;
 console.log(same === a, grown(3) === grown(3), text(grown(0)).length);

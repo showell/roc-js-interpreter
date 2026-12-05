@@ -347,7 +347,7 @@ Context : {
 	# Each empty array literal's items, as far as they are known, and once
 	# gathered, each site's items (empty while gathering).
 	hints : List(Hint),
-	hint_marks : Dict(Fields.Site, Fields.Item),
+	hint_items : Dict(Fields.Site, Fields.Item),
 	# Each string constant's address in memory, by its text.
 	constants : Dict(Str, U64),
 	routines : U64,
@@ -1090,7 +1090,7 @@ settled_hints = |program, gathered_hints| {
 				MakeArray(0) => {
 					site = { code: index, at }
 					if !$hints.any(|each| each.site == site) {
-						$hints = $hints.append({ site, mark: Settled(Number) })
+						$hints = $hints.append({ site, held: Settled(Number) })
 					}
 				}
 				_ => {}
@@ -1099,7 +1099,7 @@ settled_hints = |program, gathered_hints| {
 	}
 	for _ in 0..<($hints.len() + 1) {
 		now = $hints
-		$hints = now.map(|each| { ..each, mark: Fields.apply_hints(each.mark, now) })
+		$hints = now.map(|each| { ..each, held: Fields.apply_hints(each.held, now) })
 	}
 	$hints
 }
@@ -1124,15 +1124,15 @@ found_hints = |context, { states, earlier_hints }| {
 			[Array(Pending(site)), _, given] =>
 				match field_of_kind(given) {
 					Ok(field) => {
-						mark = Settled(field)
+						items = Settled(field)
 						match $found.find_first(|each| each.site == site) {
-							Ok(had) if had.mark == Settled(Number) and mark != had.mark => {
+							Ok(had) if had.held == Settled(Number) and items != had.held => {
 								others = $found.drop_if(|each| each.site == site)
-								$found = others.append({ site, mark })
+								$found = others.append({ site, held: items })
 							}
 							Ok(_) => {}
 							Err(_) => {
-								$found = $found.append({ site, mark })
+								$found = $found.append({ site, held: items })
 							}
 						}
 					}
@@ -1280,7 +1280,7 @@ consumer_hints = |found, wanted| match (found, wanted) {
 
 item_hints : Fields.Item, Fields.Item -> List(Hint)
 item_hints = |had, typed| match (had, typed) {
-	(Pending(site), _) => [{ site, mark: typed }]
+	(Pending(site), _) => [{ site, held: typed }]
 	(Settled(inner), Settled(typed_inner)) => field_hints(inner, typed_inner)
 	_ => []
 }
@@ -1595,10 +1595,10 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		index,
 		hints: shared.hints,
 		# Read only once gathered (`array_made`).
-		hint_marks: if gathering {
+		hint_items: if gathering {
 			Dict.empty()
 		} else {
-			first_by_key(shared.hints, { key: |each| each.site, value: |each| each.mark })
+			first_by_key(shared.hints, { key: |each| each.site, value: |each| each.held })
 		},
 		constants: shared.constants,
 		routines: shared.routines,
@@ -1941,7 +1941,9 @@ presize_added = |context, { at, low }| {
 		[
 			LocalGet(presized.array),
 			LocalGet(scratch),
-			I32Const(Arrays.item_shift(Fields.apply_hints(items, context.hints))),
+			I32Const(
+				Arrays.item_shift(emitted_field(context, Fields.apply_hints(items, context.hints))),
+			),
 			Call(reserve),
 			End,
 		],
@@ -2644,7 +2646,7 @@ settled_states = |context, { parameters, settled }|
 ##   it then takes off, and in the check below;
 ## - the top-level constants, the same (`constants_kept`);
 ## - no pending site anywhere: none in what it reads and no empty array
-##   literal (the one maker of one, `array_made`), so `hint_marks`, the
+##   literal (the one maker of one, `array_made`), so `hint_items`, the
 ##   hints (`item_kind`) and the pending exceptions of `array_made` and
 ##   `item_fits` are never read;
 ## - the checks a gathering walk skips (`gathering`): a `return`'s result
@@ -4568,7 +4570,7 @@ branch_free_lowered = |context, { low, test }| {
 						LocalGet(inside),
 						Select,
 					],
-					Arrays.item_load_instructions(Settled(Boolean)),
+					Arrays.item_load_instructions(Boolean),
 					and_in,
 				])
 			}
@@ -7118,7 +7120,7 @@ array_made = |context, { low, count, at }| {
 			if context.gathering {
 				Pending(site)
 			} else {
-				match context.hint_marks.get(site) {
+				match context.hint_items.get(site) {
 					Ok(hinted) => hinted
 					Err(_) => Settled(Number)
 				}
@@ -7152,12 +7154,13 @@ array_made = |context, { low, count, at }| {
 		Ok(local) => [LocalTee(local)]
 		Err(_) => []
 	}
+	field = emitted_field(context, held)
 	made = List.join([
 		ready.out,
 		remade_freed(context, { routines: ready.routines, at }),
 		Arrays.new_called_instructions({
 			count: count.to_i32_wrap(),
-			held,
+			held: field,
 			new: ready.routines + Strings.routines_count + Arrays.new_routine,
 		}),
 		kept,
@@ -7167,7 +7170,11 @@ array_made = |context, { low, count, at }| {
 	for depth in base..<size {
 		$item_codes = $item_codes.append(read_instructions(ready, depth))
 	}
-	stored = Arrays.literal_instructions({ array: ready.texts, held, items: $item_codes })
+	stored = Arrays.literal_instructions({
+		array: ready.texts,
+		held: field,
+		items: $item_codes,
+	})
 	rest = {
 		..ready,
 		stack_entries: ready.stack_entries.take_first(base),
@@ -7182,6 +7189,19 @@ item_kind : Context, Fields.Item -> Try(Kind, Str)
 item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
 	Pending(_) => Err("an item of an array nothing is put in")
 	Settled(field) => Ok(kind_of_field(field))
+}
+
+## The field an array's items hold, for the code that makes, reads or writes
+## them, which takes a settled field alone. The last lowering's items are
+## every one settled (`settled_hints` names every empty literal's), so a
+## pending one there is a bug. While the kinds are gathered a pass's
+## instructions are dropped, so a string's field stands in for a pending
+## one, as `field_local`'s any local does.
+emitted_field : Context, Fields.Item -> Fields.Field
+emitted_field = |context, items| match items {
+	Settled(field) => field
+	Pending(_) if context.gathering => Text
+	Pending(_) => crash "Lower.emitted_field: the last lowering settles every array's items"
 }
 
 ## Whether a value of `given` may be put in an array whose items each hold
@@ -7215,7 +7235,7 @@ items_said = |kind| match kind {
 
 ## The call of the array routine that does what the numbers' routine
 ## `number` does, for an array of these items.
-array_routine : Low, { held : Fields.Item, number : U64 } -> Wasm.Instruction
+array_routine : Low, { held : Fields.Field, number : U64 } -> Wasm.Instruction
 array_routine = |low, chosen| {
 	first = low.routines + Strings.routines_count
 	Call(first + Arrays.routine_of(chosen))
@@ -7243,12 +7263,15 @@ item_read = |context, { low, at }| {
 					I32Load(Arrays.items_place),
 					LocalGet(frame),
 					I32TruncF64U,
-					I32Const(Arrays.item_shift(items)),
+					I32Const(Arrays.item_shift(emitted_field(context, items))),
 					I32Shl,
 					I32Add,
-				].concat(Arrays.item_load_instructions(items))
+				].concat(Arrays.item_load_instructions(emitted_field(context, items)))
 			} else {
-				read = array_routine(taken.low, { held: items, number: Arrays.item_routine })
+				read = array_routine(
+					taken.low,
+					{ held: emitted_field(context, items), number: Arrays.item_routine },
+				)
 				[read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
@@ -7263,12 +7286,15 @@ item_read = |context, { low, at }| {
 					I32Load(Arrays.items_place),
 					LocalGet(texts),
 					I32WrapI64,
-					I32Const(Arrays.item_shift(items)),
+					I32Const(Arrays.item_shift(emitted_field(context, items))),
 					I32Shl,
 					I32Add,
-				].concat(Arrays.item_load_instructions(items))
+				].concat(Arrays.item_load_instructions(emitted_field(context, items)))
 			} else {
-				read = array_routine(taken.low, { held: items, number: Arrays.item_routine })
+				read = array_routine(
+					taken.low,
+					{ held: emitted_field(context, items), number: Arrays.item_routine },
+				)
 				[F64ConvertI64S, read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
@@ -7293,7 +7319,10 @@ item_put = |context, { low, place, unchecked }| {
 	(items, given) = match (place, taken.kinds) {
 		(AtIndex, [Array(found), Integer, kind]) if found == Settled(Number) => {
 			item_fits(context, { held: found, given: kind })?
-			store = array_routine(taken.low, { held: found, number: Arrays.store_routine })
+			store = array_routine(
+				taken.low,
+				{ held: emitted_field(context, found), number: Arrays.store_routine },
+			)
 			# The index waits in its own depth local, free once it is taken,
 			# and the array in the scratch `i64`: inside the array is one
 			# unsigned compare with the length, below 0 being past it, and
@@ -7371,7 +7400,10 @@ item_put = |context, { low, place, unchecked }| {
 	match place {
 		AtIndex => {
 			item_fits(context, { held: items, given })?
-			store = array_routine(taken.low, { held: items, number: Arrays.store_routine })
+			store = array_routine(
+				taken.low,
+				{ held: emitted_field(context, items), number: Arrays.store_routine },
+			)
 			code = if items == Settled(Number) {
 				number_stored(taken.low, store)
 			} else {
@@ -7381,7 +7413,10 @@ item_put = |context, { low, place, unchecked }| {
 		}
 		AtEnd => {
 			item_fits(context, { held: items, given }).map_err(|why| "a `push`: ${why}")?
-			appended = array_routine(taken.low, { held: items, number: Arrays.push_routine })
+			appended = array_routine(
+				taken.low,
+				{ held: emitted_field(context, items), number: Arrays.push_routine },
+			)
 			Ok(push(taken.low, { kind: Number, instructions: [appended] }))
 		}
 	}
@@ -7456,7 +7491,10 @@ items_pushed = |context, { low, count }| {
 		Array(found) => found
 		_ => return Err("the method `push` of a value but an array")
 	}
-	appended = array_routine(ready, { held: items, number: Arrays.push_routine })
+	appended = array_routine(
+		ready,
+		{ held: emitted_field(context, items), number: Arrays.push_routine },
+	)
 	var $code = []
 	for j in 0..<count {
 		depth = array + 2 + j
@@ -7950,11 +7988,11 @@ jump_lowered = |context, { low, instruction }| {
 				I32Load(Arrays.items_place),
 				LocalGet(place),
 				I32TruncF64U,
-				I32Const(Arrays.item_shift(items)),
+				I32Const(Arrays.item_shift(emitted_field(context, items))),
 				I32Shl,
 				I32Add,
 			]
-				.concat(Arrays.item_load_instructions(items))
+				.concat(Arrays.item_load_instructions(emitted_field(context, items)))
 				.concat([
 					LocalSet(item),
 					LocalGet(place),
