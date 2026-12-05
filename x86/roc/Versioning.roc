@@ -357,7 +357,7 @@ loop_choice = |
 	arrays = receiver_slots(body_instructions).keep_if(
 		|slot| {
 			kind = kind_at_head(slot)
-			!cells.contains(slot) and (kind == Ok(Value) or kind == Ok(Array))
+			!cells.contains(slot) and (kind == Ok(Value) or kind == Ok(Array(Boxed)))
 		},
 	)
 	chosen_here =

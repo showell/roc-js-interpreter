@@ -19,6 +19,7 @@ import Assembly
 import Boxing
 import Emit
 import IntegerSlots
+import ItemLayouts
 import ObjectTable
 import Remarks
 import Runtime
@@ -41,7 +42,11 @@ LoweringBasics :: [].{
 		Undefined,
 		Null,
 		String,
-		Array,
+		# An array, its items laid out as `ItemLayouts.Layout` says: the layout
+		# is part of the kind, so two arrays of different layouts are two kinds,
+		# which meet as a `Value` (`met_kind`), and no code that reads an
+		# array's items by one layout is handed an array of another.
+		Array(ItemLayouts.Layout),
 		# An array that holds only numbers for good (`Lowering`'s
 		# `NUMBER-ONLY ARRAYS`): its items read as numbers.
 		Numbers,
@@ -209,7 +214,9 @@ LoweringBasics :: [].{
 	## on top after one of those instructions becomes the proved kind, whose
 	## bits are a value's bits too, so nothing is converted and no guard is
 	## made where kava's rules proved what it would test (Lowering's
-	## `proved_after`).
+	## `proved_after`). An array the walk knows in one layout that kava's
+	## types prove is in another becomes a `Value`: neither layout is
+	## trusted, and its tag is tested (`proved_top`).
 	ProvedKinds : {
 		operations : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
 		bindings : Dict(Ast.Where, LoweringBasics.Kind),
@@ -423,7 +430,7 @@ LoweringBasics :: [].{
 		match kind {
 			Integer(_) => False
 			Number | Boolean | Undefined | Null => True
-			String | Array | Numbers | Integers(_) | Object | Value | Closure(_) => True
+			String | Array(_) | Numbers | Integers(_) | Object | Value | Closure(_) => True
 			Int32Items => True
 			Function(_) | Console | Log | Method(_) => False
 			ErrorClass(_) | CollectionClass(_) | TimerFunction(_) => False
@@ -454,6 +461,19 @@ LoweringBasics :: [].{
 			Ok(Value)
 		} else {
 			Err(Apart)
+		}
+
+	## The kind a value the walk left on top takes from the one kava's types
+	## prove of it (`ProvedKinds`): a `Value` becomes the proved kind; an
+	## array the walk knows in one layout and kava proves in another becomes
+	## a `Value`, as two layouts meet; any other kind the walk knows stands
+	## (`Kept`).
+	proved_top : LoweringBasics.Kind, LoweringBasics.Kind -> Try(LoweringBasics.Kind, [Kept])
+	proved_top = |walked, proved|
+		match (walked, proved) {
+			(Value, _) => Ok(proved)
+			(Array(walked_layout), Array(proved_layout)) if walked_layout != proved_layout => Ok(Value)
+			_ => Err(Kept)
 		}
 
 	## Whether a kind is an `Integer`.
@@ -1134,7 +1154,7 @@ LoweringBasics :: [].{
 			(String, other) | (other, String) if LoweringBasics.is_value_kind(other) => Ok(String)
 			(Value, other) | (other, Value) if LoweringBasics.is_value_kind(other) => Ok(Value)
 			# An array or an object is made a string, so `+` joins.
-			(Array, other) | (other, Array) if LoweringBasics.is_value_kind(other) => Ok(String)
+			(Array(Boxed), other) | (other, Array(Boxed)) if LoweringBasics.is_value_kind(other) => Ok(String)
 			(Object, other) | (other, Object) if LoweringBasics.is_value_kind(other) => Ok(String)
 			# `undefined`, `null` and the booleans are made numbers.
 			(one, other) if [one, other].all(LoweringBasics.is_primitive_number) => Ok(Number)
@@ -1214,7 +1234,7 @@ LoweringBasics :: [].{
 	kind_phrase = |kind| {
 		noun = LoweringBasics.kind_noun(kind)
 		match kind {
-			Array | Numbers | Integers(_) | Int32Items | Object | Undefined => "an ${noun}"
+			Array(_) | Numbers | Integers(_) | Int32Items | Object | Undefined => "an ${noun}"
 			_ => "a ${noun}"
 		}
 	}
@@ -1229,7 +1249,7 @@ LoweringBasics :: [].{
 			Undefined => "undefined"
 			Null => "null"
 			String => "string"
-			Array => "array"
+			Array(_) => "array"
 			Numbers => "array of numbers"
 			Integers(_) => "array of whole numbers"
 			Int32Items => "array of whole numbers of 32 bits"
@@ -1623,10 +1643,33 @@ kava_kind = |kind|
 		Number | Whole(_) => Number
 		String => String
 		Boolean => Boolean
-		# The item's type picks no layout yet: every array is a value's.
-		Array(_) => Array
+		# The layout its item type is stored in (ItemLayouts' `stored_layout`).
+		Array(item) => Array(ItemLayouts.stored_layout(item))
 		Object => Object
 	}
+
+## Two arrays of different layouts are two kinds: where two ways meet they
+## give a `Value`, whose tag is tested, as does a walk's array that kava's
+## types prove is in another layout; arrays of one layout meet as that
+## array, and a proved array of the walk's own layout leaves the walk's.
+expect {
+	boxed = Array(Boxed)
+	bytes = Array(Bytes)
+	LoweringBasics.met_kind(boxed, bytes) == Ok(Value)
+		and LoweringBasics.met_kind(bytes, bytes) == Ok(bytes)
+		and LoweringBasics.proved_top(boxed, bytes) == Ok(Value)
+		and LoweringBasics.proved_top(boxed, boxed) == Err(Kept)
+		and LoweringBasics.proved_top(Value, bytes) == Ok(bytes)
+		and LoweringBasics.proved_top(String, bytes) == Err(Kept)
+}
+
+## A kava array's kind takes the layout its item type is stored in: boxed
+## values for every type today, a `boolean[]`'s among them.
+expect {
+	kava_kind(Array(Boolean)) == Array(Boxed)
+		and kava_kind(Array(Number)) == Array(Boxed)
+		and kava_kind(Array(Array)) == Array(Boxed)
+}
 
 ## `slow_way`'s labels past the instruction's place label `place`.
 slow_way_at : Str, Str -> { slow : Str, done : Str }

@@ -454,8 +454,8 @@ BuiltinLowering :: [].{
 				)
 			("map", 1) | ("filter", 1) | ("forEach", 1) => {
 				(routine, kind) = match name {
-					"map" => (Runtime.map, Array)
-					"filter" => (Runtime.filter, Array)
+					"map" => (Runtime.map, Array(Boxed))
+					"filter" => (Runtime.filter, Array(Boxed))
 					_ => (Runtime.for_each, Undefined)
 				}
 				called = |_| [
@@ -475,7 +475,7 @@ BuiltinLowering :: [].{
 				(routine, kind) = match (name, LoweringBasics.kind_below(state, count + 1)) {
 					("reduce", _) => (Runtime.reduce, Value)
 					(_, String) => (Runtime.slice, String)
-					(_, Array) => (Runtime.slice, Array)
+					(_, Array(Boxed)) => (Runtime.slice, Array(Boxed))
 					_ => (Runtime.slice, Value)
 				}
 				loaded = $loaded
@@ -570,7 +570,7 @@ BuiltinLowering :: [].{
 					}
 					$made
 				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array(Boxed))))
 			}
 			("sort", 0) | ("sort", 1) | ("reverse", 0) => {
 				(routine, compared) =
@@ -585,7 +585,7 @@ BuiltinLowering :: [].{
 					[Emit.load(Rdi, receiver)]
 						.concat(compared)
 						.concat([Emit.call(routine), Emit.store(receiver, Rax)])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
 			}
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
@@ -620,7 +620,7 @@ BuiltinLowering :: [].{
 							Emit.call(Runtime.splice),
 							Emit.store(receiver, Rax),
 						])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
 			}
 			# `shift` and `unshift` as splices at the start: `splice(0, 1)`'s
 			# item, and `splice(0, 0, ...items)` then the length.
@@ -827,7 +827,7 @@ BuiltinLowering :: [].{
 							site,
 							|_| [Emit.call(Runtime.program_arguments), Emit.store(top, Rax)],
 						),
-						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
+						LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 					),
 				)
 			_ if BuiltinLowering.analysis_member(site, { owner, name: key }) =>
@@ -1031,7 +1031,7 @@ BuiltinLowering :: [].{
 						site,
 						{ base, count },
 					).append(Emit.store(receiver, Rax))
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array(Boxed))))
 			}
 			("Array", "from") if count == 1 or count == 2 => {
 				mapper =
@@ -1046,7 +1046,7 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.array_from),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
 			}
 			# The milliseconds since the epoch, whole; any argument is unread,
 			# as in node.
@@ -1091,7 +1091,7 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.object_listing),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array)))
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
 			}
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")
@@ -1362,7 +1362,7 @@ string_method_kind : Str -> LoweringBasics.Kind
 string_method_kind = |name|
 	match name {
 		"charCodeAt" => Number
-		"split" => Array
+		"split" => Array(Boxed)
 		"startsWith" | "endsWith" => Boolean
 		_ => String
 	}
@@ -1373,7 +1373,7 @@ string_method_kind = |name|
 is_pushed_in_line : LoweringBasics.Kind -> Bool
 is_pushed_in_line = |kind|
 	match kind {
-		Array | Numbers | Integers(_) | Value => True
+		Array(Boxed) | Numbers | Integers(_) | Value => True
 		_ => False
 	}
 

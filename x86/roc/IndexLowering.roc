@@ -228,9 +228,9 @@ IndexLowering :: [].{
 				index = below(0)
 				as_it_is = unproved((receiver, index))
 				match receiver {
-					Int32Items => unproved((Array, index))
-					Numbers | Integers(_) => by_proofs((Array, index))
-					Array | String | Object | Value | Null | Undefined => as_it_is
+					Int32Items => unproved((Array(Boxed), index))
+					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
+					Array(Boxed) | String | Object | Value | Null | Undefined => as_it_is
 					_ => Err(NotAccess)
 				}
 			}
@@ -240,10 +240,10 @@ IndexLowering :: [].{
 				valued = LoweringBasics.is_value_kind(below(0))
 				as_it_is = unproved((receiver, index))
 				match receiver {
-					Int32Items if valued => unproved((Array, index))
+					Int32Items if valued => unproved((Array(Boxed), index))
 					Int32Items => Err(NoFastWay)
-					Numbers | Integers(_) => by_proofs((Array, index))
-					Array | Object | Value | Null | Undefined => as_it_is
+					Numbers | Integers(_) => by_proofs((Array(Boxed), index))
+					Array(Boxed) | Object | Value | Null | Undefined => as_it_is
 					_ => Err(NotAccess)
 				}
 			}
@@ -478,7 +478,7 @@ IndexLowering :: [].{
 	## array's or string's, an `Integer` of 0 to 2^32 (Lowering's
 	## `GetProperty`), which reading changes nothing.
 	is_length_known : LoweringBasics.Kind -> Bool
-	is_length_known = |kind| kind == String or kind == Array or LoweringBasics.holds_numbers(kind)
+	is_length_known = |kind| kind == String or kind == Array(Boxed) or LoweringBasics.holds_numbers(kind)
 
 	## `length` of the value at `place`, in its place: an array's or a
 	## string's length (the first 8 bytes of either), kept as an integer
@@ -506,7 +506,7 @@ IndexLowering :: [].{
 			}
 		# A loop that keeps the array's facts hoisted holds its length.
 		match (kind, hoisted) {
-			(Array, Ok(facts)) => return [Emit.load(Rax, facts.length)].concat(stored)
+			(Array(Boxed), Ok(facts)) => return [Emit.load(Rax, facts.length)].concat(stored)
 			_ => {}
 		}
 		way = LoweringBasics.slow_way(site, "")
@@ -514,7 +514,7 @@ IndexLowering :: [].{
 		done_label = way.done
 		array_label = LoweringBasics.inner_label(site, "array")
 		tested = match kind {
-			Array | String => Ok([Emit.load(Rdi, place)])
+			Array(Boxed) | String => Ok([Emit.load(Rdi, place)])
 			Value => Ok([
 				Emit.load(Rdi, place),
 				Emit.mov(Rcx, Rdi),
@@ -707,7 +707,7 @@ IndexLowering :: [].{
 		# The kind's upkeep takes the record in `rdi`, which a loop's kept
 		# facts hold untagged.
 		record = match (kinds.0, hoisted) {
-			(Array, Ok(facts)) => [Emit.load(Rdi, facts.record)]
+			(Array(Boxed), Ok(facts)) => [Emit.load(Rdi, facts.record)]
 			_ => []
 		}
 		match item_address_items({
@@ -861,7 +861,7 @@ item_address_items = |
 	# A loop that keeps the array's facts hoisted holds its length and its
 	# items' address, so the record isn't loaded or untagged.
 	kept = match (kinds.0, hoisted) {
-		(Array, Ok(facts)) => Ok(facts)
+		(Array(Boxed), Ok(facts)) => Ok(facts)
 		_ => Err(NotHoisted)
 	}
 	length_place = match kept {
@@ -920,7 +920,7 @@ fates_of = |kinds, checks| {
 			Kept
 		}
 	array_tag = match kinds.0 {
-		Array => Ok(Dropped(ByKind))
+		Array(Boxed) => Ok(Dropped(ByKind))
 		Value => Ok(Kept)
 		_ => Err(Untested)
 	}?
@@ -1098,13 +1098,13 @@ expect {
 	# whole-number tests by their kinds, a proof the range test; two
 	# `Value`s keep all three; a string takes no fast way.
 	integer = Integer({ low: 0, high: 9 })
-	fates_of((Array, integer), { whole: False, in_range: True })
+	fates_of((Array(Boxed), integer), { whole: False, in_range: True })
 		== Ok({
 			array_tag: Dropped(ByKind),
 			whole: Dropped(ByKind),
 			in_range: Dropped(ByProof),
 		})
-		and fates_of((Array, Number), { whole: True, in_range: False })
+		and fates_of((Array(Boxed), Number), { whole: True, in_range: False })
 			== Ok({
 				array_tag: Dropped(ByKind),
 				whole: Dropped(ByProof),
