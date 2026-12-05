@@ -12,8 +12,9 @@ rule says so ("the review found"). Like every doc here it orients and
 drifts: the code and the tiers are what is true.
 
 **Status.** Slice 1 (the shared facts, §9) is built. The -0 choice (§1) is
-**an open decision, (A) or (B)**, and slice 0 depends on it. Slices 1 to 5
-are written so that either answer works.
+**decided: (B)** (Steve, 2026-12-05: "go with B"), and slice 0, which
+carries it out in all three backends, is built. The rules below marked
+"under (A)" are the fallback that wasn't taken; slices 2 to 6 follow (B).
 
 ## 0. What is there already
 
@@ -45,14 +46,28 @@ are written so that either answer works.
   - Typed locals and parameters are wasm `i64`s (IntegerSlots.roc's
     predicate, `integer_signatures`).
   - `+`, `-` and comparisons are done in `i64`, with the range trap.
-  - `*` is done in `i64` only where its -0 is unseen (`integer_product`).
+  - `*` and `%` of a whole answer are done in `i64` (slice 0 removed
+    `integer_product`, which kept a `*` a double's wherever its -0 might
+    be seen).
   - A counter's step needs no trap where its loop test bounds it
     (`bounded_steps`).
   - A sum used at once as an index moves its trap into the read's bounds
     test (`index_sum_trap`).
-  - Division and remainder keep -0 (`integer_division_instructions`).
+  - Division and remainder give 0 for -0 (slice 0;
+    `integer_division_instructions`).
 
-## 1. -0: the open decision
+## 1. -0: decided, (B)
+
+**Steve chose (B)** on 2026-12-05. Slice 0 is built: checked mode's
+helpers, an i64's unary `-` given a trap, the literal's refusal
+(`refused/type-negative-zero-*.kava`), wasm's divisions, remainders and
+products in `i64`, x86's TypedLowering storing a double answer back from
+its truncation, and the baselines that moved (integer-checked,
+integer-edges and integer-floor in wasm, held to `<name>.checked.out`;
+kava/tests/integer-zero.kava, new, in x86/kava.shale's `CHECKED`). No
+other program of the corpus printed a typed -0: every `.checked.out`
+held through it. kava/LANGUAGE.md, section 2.1, "No -0", has the rule.
+The rest of this section is the choice as it was put.
 
 Node gives -0 for an integer-typed `0 * -1`, `-4 % 2`, `-x` with `x` 0,
 `divTrunc(-1, 2)`, `divTrunc(0, -3)`, `divFloor(0, -3)`, `-2^31 % -1`,
@@ -465,7 +480,7 @@ the same bytes. `sum_i32.kava` gets its new count.
 
 ## 9. The staged plan
 
-0. **The -0 decision.** Under (B): checked helpers, wasm's division and
+0. **The -0 decision** (built, under (B)). Under (B): checked helpers, wasm's division and
    remainder, the literal's refusal, the baselines that move. Under (A):
    nothing.
 1. **Shared facts** (built). IntegerSlots.roc (`whole_locals_of`,
@@ -488,9 +503,10 @@ Each slice is one lane, run through the gate, `counts=1` and
 
 ## 10. Risks
 
-**Open:** (A) or (B) for -0 (§1). Lean (B): about twice the squares gain,
-three backends simplified together, and Roc's meaning. It costs one wasm
-baseline and one refusal.
+**Decided:** (B) for -0 (§1), built as slice 0: about twice the squares
+gain, three backends simplified together, and Roc's meaning. It cost
+three wasm baselines, a few checked helpers, an i64 negation's trap and
+one refusal.
 
 **Settled by the reviews** (leans taken, not questions):
 - refuse the `-0` literal;

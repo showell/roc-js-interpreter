@@ -2,14 +2,16 @@
 // (wasm/roc/Lower.roc): i64 products whose range kava traps, by `i64.mul`
 // when both operands are at most 2^26 in size and by doubles past it
 // (`checked_product_instructions`), at 2^26, 2^31 and 2^53's edges, and
-// one with a local pushed over it before its `+` (`integer_product`);
-// `divTrunc` and `divFloor` of two integers by `i64.div_s`
-// (`integer_division_instructions`), with their -0 kept, by 1 and -1, and
-// near 2^53; and `%` of two integers by `i64.rem_s`
-// (`integer_remainder_instructions`), its -0 after a negative dividend;
-// and loops whose counter's step has no range trap, up to 2^53 - 1
-// (`bounded_steps`).
-// Each is held to node.
+// one with a local pushed over it before its `+`; `divTrunc` and
+// `divFloor` of two integers by `i64.div_s`
+// (`integer_division_instructions`), by 1 and -1, and near 2^53; `%` of two
+// integers by `i64.rem_s` (`integer_remainder_instructions`); loops whose
+// counter's step has no range trap, up to 2^53 - 1 (`bounded_steps`); and
+// each operation whose JavaScript answer is -0, which kava's integers hold
+// as 0 (kava/LANGUAGE.md, "No -0"): `*`, `%`, the divisions, unary `-`,
+// `*=`, `%=`, `toI32` and `toI64`.
+// node prints -0 for those; the port is held to its checked build
+// (kava/tests/wasm/integer-checked.checked.out), which prints 0.
 function wide(s: i64, d: i64, k: i64): i64 {
   return s + d * k;
 }
@@ -50,3 +52,18 @@ console.log(near);
 let walked: i64 = 0;
 for (let i: i64 = -50; i < 50; i++) walked = walked + divTrunc(i, 7) * 3 + divFloor(i, 7) + i % 7;
 console.log(walked);
+function negated(a: i64): i64 {
+  return -a;
+}
+function negated32(a: i32): i32 {
+  return -a;
+}
+const n: number = -0;
+let x: i64 = 0;
+x = -x;
+let m: i64 = -5;
+m *= 0;
+let r: i64 = -6;
+r %= 3;
+console.log(negated(0), negated32(0), x, m, r, toI64(n), toI32(n), toI64(-0));
+console.log(Math.min(0, rem(-6, 3)), Math.max(rem(-4, 2), 0), divTrunc(walked - walked, -3));

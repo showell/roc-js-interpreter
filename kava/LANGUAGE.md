@@ -54,6 +54,16 @@ Integer literals take their type from their context, as in Roc: the typed place 
 
 `Infinity` and `NaN` are `number`. An integer place takes them only through a conversion (`refused/type-infinity-number.kava`).
 
+#### No -0
+
+An `i32` or an `i64` is a whole number, and holds no -0, as Roc's integers hold none. An operation whose JavaScript answer is -0 gives 0 when kava types it an integer: `0 * -1`, `-4 % 2`, `-x` with `x` 0, `divTrunc(-1, 2)`, `divFloor(0, -3)`, `toI64(n)` with `n` a `number` -0, and the compound assignments `*=` and `%=` (`kava/tests/integer-zero.kava`). So `Math.min(0, x)` and `1 / toNumber(x)` never meet a -0 either. A `-0` written where an integer type is expected is refused, with the fix to write `0`, whatever the place: a declaration, an item, an argument, a `return`, a `?:` arm, `Math.min`'s literal (`refused/type-negative-zero-*.kava`):
+
+    kava: type: an i64 has no -0: write `0` (line 3, column 14)
+
+Refusing beats rewriting: a program that wrote `-0` there meant something JavaScript keeps. A `-0` in a `number` or an untyped place is JavaScript's, and stays. An untyped -0 can't reach a typed parameter: the type rules refuse an untyped argument there. A checked build's guard refuses one too, as a second line of defense.
+
+The program that drove it is the squares race (`x86/squares/`): js-x86 keeping its typed integers in machine registers, which hold no -0, roughly doubles the gain there, against a corner no program here uses (`x86/INTEGERS.md`, section 1; Steve, 2026-12-05). Checked mode, js-to-wasm and js-x86 all give 0; strip mode is plain JavaScript, so under node it prints -0 where they print 0. That is the same kind of difference strip mode has at a trap: strip mode means what kava means only where no trap fires and no -0 arises. Node is the oracle that finds bugs, not the language's definition, so a test whose answer is such a 0 is held to its checked build (x86/kava.shale's `CHECKED`, and a wasm port's `<name>.checked.out`).
+
 String, template, boolean and bigint literals have their obvious types. `.length` of a string or an array is `i64`. A loop over a string, `for (const c of s)`, gives each character as a `string`; over a value of no known type, which may be any iterable, its items have none (`kava/tests/string-walk.kava`, `refused/string-walk-untyped.kava`).
 
 ### 2.2 Operators
@@ -92,7 +102,7 @@ An `i32` result past its range and an `i64` result past ±(2^53 - 1) stop the pr
 
 A message names the operator and its line and column, never the operation's text, whose size would grow with the expression (`kava/tests/compile/long_expression.kava`; general policy).
 
-`i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node.
+`i++` on an `i32` is an `i32` and traps past 2^31 - 1. Strip mode writes the plain operators with no trap, since it only feeds node; for the same reason it keeps JavaScript's -0 (section 2.1, "No -0").
 
 A trap can't be caught: in checked mode it writes its message to stderr and ends the program with exit 1 (`process.exit`), and js-x86's compiled trap does the same (`x86/roc/TypedLowering.roc`), so each trap test traps once, at its end. Typed code has no exceptions at all: `try` and `throw` are refused in a typed function's body and at the top level of a program that writes a type (`refused/typed-try.kava`, `refused/typed-throw.kava`); an untyped function may still catch what a checked build's guards throw. This is general policy; the campfire port (`canvas/campfire/campfire.kava`) uses no exceptions. Errors a program handles are values it returns, until tagged unions give them a Result (section 3).
 

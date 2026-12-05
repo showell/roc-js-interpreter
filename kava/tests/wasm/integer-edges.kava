@@ -6,7 +6,9 @@
 // print node's lines.
 //
 // Typed, a value that leaves i32's range is an i64, one that passes 2^53 a
-// number, and a division a number's.
+// number, and a division a number's. A typed integer holds no -0
+// (kava/LANGUAGE.md, "No -0"), so its product's and its remainder's -0 are 0,
+// and the port is held to its checked build (integer-edges.checked.out).
 let big: i64 = 2147483647;
 console.log(big + 1, -big - 1, -big - 2, big * 2);
 let edge: number = 9007199254740991;

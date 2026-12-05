@@ -266,7 +266,9 @@ KavaChecks :: [].{
 	## holds a proxy whose every use throws; a lent value is a view whose
 	## every write throws, reads lent in turn, and a Map's or a Set's reads
 	## passed through, a counted build's call by its site's key (KavaCost) as
-	## the call by its method's name.
+	## the call by its method's name. An i32 or an i64 is never -0
+	## (LANGUAGE.md, "No -0"), so `$kava_is_i32` and `$kava_is_i64` refuse
+	## it: an untyped caller's -0 fails a typed parameter's guard.
 	helpers : Str
 	helpers = Str.join_with(
 		[
@@ -274,10 +276,11 @@ KavaChecks :: [].{
 			"  throw new Error(message);",
 			"}",
 			"function $kava_is_i32(v) {",
-			"  return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647;",
+			"  return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647",
+			"    && !Object.is(v, -0);",
 			"}",
 			"function $kava_is_i64(v) {",
-			"  return Number.isSafeInteger(v);",
+			"  return Number.isSafeInteger(v) && !Object.is(v, -0);",
 			"}",
 			"function $kava_is_record(v, keys) {",
 			"  return typeof v === \"object\" && v !== null && !Array.isArray(v)",

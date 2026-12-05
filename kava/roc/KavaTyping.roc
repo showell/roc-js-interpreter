@@ -3614,6 +3614,14 @@ KavaTyping :: [].{
 		value.div_trunc_by(1.0) == value and is_safe
 	}
 
+	## Whether a literal's value is -0, the one 0 whose reciprocal is
+	## negative.
+	is_negative_zero : F64 -> Bool
+	is_negative_zero = |value| value == 0.0 and 1.0 / value < 0.0
+
+	## -0 is told from 0, which compares equal to it.
+	expect KavaTyping.is_negative_zero(-0.0) and !KavaTyping.is_negative_zero(0.0)
+
 	## Whether a whole literal's value is one of a number type's: any for
 	## `number` and `i64` (a whole literal is a safe integer), `i32`'s range
 	## for `i32`, and none for any other type.
@@ -3810,7 +3818,16 @@ KavaTyping :: [].{
 		if !KavaTyping.is_whole_literal(value) {
 			(walk, Plain(Number))
 		} else {
+			is_minus_zero = KavaTyping.is_negative_zero(value)
 			match want {
+				# `-0` where an integer is wanted: an integer holds no -0
+				# (LANGUAGE.md, "No -0"), and a program that wrote one meant
+				# something JavaScript keeps, so it is said, not rewritten.
+				Want(scalar) if is_minus_zero and KavaTyping.is_integer(scalar) => {
+					named = KavaTyping.name_of(scalar)
+					why = "an ${named} has no -0: write `0`"
+					(KavaTyping.with_refusal(walk, { at: walk.here, why }), Declared(scalar))
+				}
 				Want(Number) => (walk, Declared(Number))
 				Want(Whole32) =>
 					if KavaTyping.is_literal_of(value, Whole32) {
@@ -4574,8 +4591,10 @@ KavaTyping :: [].{
 					},
 				)
 				match known {
-					Declared(Whole32) => (
-						KavaTyping.with_trap(after, { at, kind: Negated, scalar: Whole32 }),
+					# An i64's `-` never leaves the range, but `-0` is 0's: its
+					# trap is where each backend makes that answer 0.
+					Declared(scalar) if KavaTyping.is_integer(scalar) => (
+						KavaTyping.with_trap(after, { at, kind: Negated, scalar }),
 						known,
 					)
 					Declared(scalar) if KavaTyping.is_numeric(scalar) => (after, known)
@@ -7187,7 +7206,12 @@ KavaTyping :: [].{
 
 	## The functions a checked build's traps call, after the program. A trap
 	## writes its message and ends the program, exit 1: nothing catches it
-	## (general policy; a typed program has no `try`).
+	## (general policy; a typed program has no `try`). Each helper that gives
+	## an integer gives `v + 0`, which is `v` but 0 for -0: an i32 or an i64
+	## holds no -0 (LANGUAGE.md, "No -0"), and these are the only operations
+	## that make one from integers that aren't -0 (`*`, `%`, unary `-`, the
+	## divisions and the conversions; the divisions end in `$kava_i32` or
+	## `$kava_i64`).
 	helpers : Str
 	helpers = Str.join_with(
 		[
@@ -7196,20 +7220,20 @@ KavaTyping :: [].{
 			"  process.exit(1);",
 			"}",
 			"function $kava_i32(v, what, place) {",
-			"  if (v >= -2147483648 && v <= 2147483647) return v;",
+			"  if (v >= -2147483648 && v <= 2147483647) return v + 0;",
 			"  $kava_trap(\"i32 overflow: \" + what, place);",
 			"}",
 			"function $kava_i64(v, what, place) {",
-			"  if (v >= -9007199254740991 && v <= 9007199254740991) return v;",
+			"  if (v >= -9007199254740991 && v <= 9007199254740991) return v + 0;",
 			"  $kava_trap(\"i64 overflow: \" + what, place);",
 			"}",
 			"function $kava_rem_i32(a, b, what, place) {",
 			"  if (b === 0) $kava_trap(\"i32 remainder by zero: \" + what, place);",
-			"  return a % b;",
+			"  return a % b + 0;",
 			"}",
 			"function $kava_rem_i64(a, b, what, place) {",
 			"  if (b === 0) $kava_trap(\"i64 remainder by zero: \" + what, place);",
-			"  return a % b;",
+			"  return a % b + 0;",
 			"}",
 			"function $kava_div_i32(a, b, what, place) {",
 			"  if (b === 0) $kava_trap(\"i32 division by zero: \" + what, place);",
@@ -7231,7 +7255,7 @@ KavaTyping :: [].{
 			"  return $kava_i64(Math.trunc(a / b), what, place);",
 			"}",
 			"function $kava_to_i32(v, place) {",
-			"  if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) return v;",
+			"  if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) return v + 0;",
 			"  $kava_trap(\"toI32 of \" + v + \" traps: no i32 holds it\", place);",
 			"}",
 			"function $kava_item(xs, i, what, place) {",
@@ -7250,7 +7274,7 @@ KavaTyping :: [].{
 			"  $kava_trap(what.slice(1, -1) + \" of a key the Map doesn't hold: \" + what, place);",
 			"}",
 			"function $kava_to_i64(v, place) {",
-			"  if (Number.isSafeInteger(v)) return v;",
+			"  if (Number.isSafeInteger(v)) return v + 0;",
 			"  $kava_trap(\"toI64 of \" + v + \" traps: no i64 holds it\", place);",
 			"}",
 			"",

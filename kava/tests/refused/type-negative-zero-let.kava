@@ -1,0 +1,4 @@
+// refused: type: an i64 has no -0: write `0` (line 3, column 14)
+// An integer holds no -0 (kava/LANGUAGE.md, "No -0"): a declaration's.
+let x: i64 = -0;
+console.log(x);
