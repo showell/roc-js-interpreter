@@ -13,6 +13,8 @@
 ## them, is the one place the basics can live without a cycle.
 import js.Ast
 import js.Bytecode
+import kava.KavaProved
+import kava.KavaTyping
 import Assembly
 import Boxing
 import Emit
@@ -214,9 +216,9 @@ LoweringBasics :: [].{
 		cells : Dict(Str, LoweringBasics.Kind),
 	}
 
-	## An operation's site, as kava's `KavaTyping.Site` names it: the
-	## operation's node and the place its instruction carries.
-	Operation : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit], at : Ast.Where }
+	## An operation's site: kava's `KavaTyping.Site`, the operation's node and
+	## the place its instruction carries.
+	Operation : KavaTyping.Site
 
 	## Nothing proved: JavaScript's.
 	nothing_proved : LoweringBasics.ProvedKinds
@@ -226,16 +228,9 @@ LoweringBasics :: [].{
 		cells: Dict.empty(),
 	}
 
-	## A kind a type kava proves names (kava's `KavaProved.Kind`, whose one
-	## home is kava's package; this package reads it by its tags alone).
-	KavaKind : [
-		Number,
-		Whole(IntegerSlots.TypeRange),
-		String,
-		Boolean,
-		Array([Number, Whole32, Whole64, Boolean, String, Array, Object, Unkinded]),
-		Object,
-	]
+	## A kind a type kava proves names: kava's `KavaProved.Kind`, whose one
+	## home is kava's package.
+	KavaKind : KavaProved.Kind
 
 	## The kinds kava proved of a program's values (kava's
 	## `KavaProved.kinds`), as the lowering reads them.

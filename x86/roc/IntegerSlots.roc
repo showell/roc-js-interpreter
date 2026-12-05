@@ -11,8 +11,9 @@
 ## places kava proves an integer come with their ranges on kava's facts
 ## (`LoweringBasics.Proved`'s `integers`, each range KavaTypes'), and each
 ## backend hands in its own boxed slots: js-x86 its `cells`, js-to-wasm the
-## slots its `SlotUse` doesn't call `Plain`. So JsToX86 stays the only
-## module of x86's that imports kava.
+## slots its `SlotUse` doesn't call `Plain`. (x86's package reads kava's
+## types where they are named, LoweringBasics' and ItemLayouts', so each
+## has one home; this rule needs none of them.)
 import js.Ast
 import js.Bytecode
 import js.Compile
