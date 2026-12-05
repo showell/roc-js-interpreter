@@ -457,13 +457,14 @@ TypedLowering :: [].{
 	}
 
 	## What `+`, `-`, `*` or `%` of two `Integer`s gives where kava traps its
-	## answer and `LoweringBasics.integer_arithmetic` gives no `Integer` (an
-	## answer that may pass ±2^53, or a product or a remainder that may be -0
-	## or a remainder whose divisor may be 0, the trap's zero test ruling it
-	## out; an integer type never holds -0, kava/LANGUAGE.md, "No -0"): the answer's
-	## `Integer`, its range cut to the type's, which the trap's test proves;
-	## whether a product may pass int64 (`overflows`, a `jo`); whether the
-	## answer may lie outside the type's range (`tested`); and the trap.
+	## answer and `LoweringBasics.integer_arithmetic` gives no `Integer`: an
+	## answer that may pass ±2^53, a product or a remainder that may be -0
+	## (an integer type never holds -0, kava/LANGUAGE.md, "No -0"), or a
+	## remainder whose divisor may be 0, which the trap's zero test rules out.
+	## It holds the answer's `Integer`, its range cut to the type's, which the
+	## trap's test proves; whether a product may pass int64 (`overflows`, a
+	## `jo`); whether the answer may lie outside the type's range (`tested`);
+	## and the trap.
 	TrappedInteger : {
 		kind : LoweringBasics.Kind,
 		overflows : Bool,
@@ -728,7 +729,7 @@ trapped_remainder : { low : I128, high : I128 },
 { low : I128, high : I128 },
 LoweringBasics.Trap -> Try(TypedLowering.TrappedInteger, [NotInteger])
 trapped_remainder = |dividend, divisor, trap| {
-	most = I128.max(size_of(divisor.low), size_of(divisor.high))
+	most = largest_size(divisor)
 	if most == 0 {
 		return Err(NotInteger)
 	}
@@ -753,14 +754,9 @@ trapped_remainder = |dividend, divisor, trap| {
 	})
 }
 
-## A whole number's size, its distance from 0.
-size_of : I128 -> I128
-size_of = |number|
-	if number < 0 {
-		0 - number
-	} else {
-		number
-	}
+## The largest size, distance from 0, of any whole number in a range.
+largest_size : { low : I128, high : I128 } -> I128
+largest_size = |{ low, high }| I128.max(0 - low, high)
 
 ## An `Integer`'s bounds, in 128 bits, so a product of two can't overflow.
 wide_bounds : { low : I64, high : I64 } -> { low : I128, high : I128 }
@@ -1072,8 +1068,7 @@ integer_quotient_items : LoweringBasics.Site,
 	trap : LoweringBasics.Trap,
 } -> LoweringBasics.Lowered
 integer_quotient_items = |site, { gone, zeroed, dividend, divisor, callee, range, floored, trap }| {
-	most = I128.max(size_of(range.low.to_i128()), size_of(range.high.to_i128()))
-	bound = nearest_64_bit_value(most)
+	bound = nearest_64_bit_value(largest_size(wide_bounds(range)))
 	label = ok_label(site, "range")
 	divided = [
 		Emit.load(Rax, dividend),

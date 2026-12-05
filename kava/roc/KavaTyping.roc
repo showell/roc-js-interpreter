@@ -728,7 +728,140 @@ KavaTyping :: [].{
 		for field in reader.typed_fields {
 			KavaTyping.field_value_checked(reader, field)?
 		}
+		# A subclass's member keeps its parent's types (`overrides_checked`).
+		by_place = KavaTyping.values_by_place(
+			facts.signatures.map(|fact| ({ line: fact.line, column: fact.column }, fact.signature)),
+		)
+		for field in reader.typed_fields {
+			here = KavaState.token_at(reader, field.index)
+			name = KavaState.one_line(reader, { first: field.index, past: field.index + 1 })
+			KavaTyping.overrides_checked(
+				classes,
+				{
+					class_name: field.class_name,
+					name,
+					own: Field(field.shape),
+					signatures: by_place,
+					line: here.line,
+					column: here.column,
+				},
+			)?
+		}
+		for (_, class) in classes.by_name.to_list() {
+			for method in class.methods {
+				KavaTyping.overrides_checked(
+					classes,
+					{
+						class_name: class.name,
+						name: method.name,
+						own: Method(method.at),
+						signatures: by_place,
+						line: method.at.line,
+						column: method.at.column,
+					},
+				)?
+			}
+		}
 		Ok(classes)
+	}
+
+	## **A SUBCLASS'S MEMBER KEEPS ITS PARENT'S TYPES.** A child's instance
+	## fits its parent's place, and a call or a read through that place is
+	## typed by the parent's declaration, so a method overriding its parent's
+	## has exactly its parameter and result types (no wider result, no
+	## narrower parameter, no untyped one for a typed one), a field
+	## redeclared has its parent's type, and a field never shadows a method
+	## or the other way round. Otherwise `a.get()` of an `A` that holds a
+	## `B` could give a number where `i32` was proved, which a backend that
+	## keeps an `i32` as an integer would truncate.
+	overrides_checked : KavaClasses.Classes,
+	{
+		class_name : Str,
+		name : Str,
+		own : [Field(KavaTypes.Shape), Method(Ast.Where)],
+		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
+		line : U64,
+		column : U64,
+	} -> Try({}, Lexer.Fault)
+	overrides_checked = |classes, { class_name, name, own, signatures, line, column }| {
+		parent = match KavaClasses.class_named(classes, class_name) {
+			Ok(class) if class.parent != "" => class.parent
+			_ => return Ok({})
+		}
+		inherited = (
+			KavaClasses.field_of(classes, { class_name: parent, name }),
+			KavaClasses.method_of(classes, { class_name: parent, name }),
+		)
+		refused = |why| Err({ why: "type: `${class_name}.${name}` ${why}", line, column })
+		keeps = "a subclass's member keeps its parent's types"
+		match (own, inherited) {
+			(Field(shape), (Ok(above), _)) =>
+				if shape == above {
+					Ok({})
+				} else {
+					mine = KavaTypes.spelling(shape)
+					theirs = KavaTypes.spelling(above)
+					refused("is `${mine}`, and the field it redeclares is `${theirs}`: ${keeps}")
+				}
+			(Field(_), (_, Ok(_))) =>
+				refused("is a field, and `${name}` above it a method: ${keeps}: rename one")
+			(Method(at), (_, Ok(above_at))) => {
+				mine = KavaTyping.signature_text(name, signatures.get(at))
+				theirs = KavaTyping.signature_text(name, signatures.get(above_at))
+				same = KavaTyping.signature_types(signatures.get(at))
+					== KavaTyping.signature_types(signatures.get(above_at))
+				if same {
+					Ok({})
+				} else {
+					refused("is ${mine}, and the method it overrides is ${theirs}: ${keeps}")
+				}
+			}
+			(Method(_), (Ok(_), _)) =>
+				refused("is a method, and `${name}` above it a field: ${keeps}: rename one")
+			_ => Ok({})
+		}
+	}
+
+	## A method's signature as written, in backquotes, `get(x: i32):
+	## number`, or the word untyped when no type is written.
+	signature_text : Str, Try(KavaTyping.FunctionTypes, [KeyNotFound]) -> Str
+	signature_text = |name, found| match found {
+		Ok(types) => {
+			parameters = types.parameters.map(
+				|parameter| match parameter.scalar {
+					Typed(shape) => "${parameter.name}: ${KavaTypes.spelling(shape)}"
+					Untyped => parameter.name
+				},
+			)
+			result = match types.result {
+				Typed(shape) => ": ${KavaTypes.spelling(shape)}"
+				Void => ": void"
+				Untyped => ""
+			}
+			"`${name}(${Str.join_with(parameters, ", ")})${result}`"
+		}
+		Err(KeyNotFound) => "untyped"
+	}
+
+	## A signature's types alone, its parameters' names left out, so two
+	## methods compare by what they take and give.
+	signature_types : Try(KavaTyping.FunctionTypes, [KeyNotFound]) -> Str
+	signature_types = |found| match found {
+		Ok(types) => {
+			parameters = types.parameters.map(
+				|parameter| match parameter.scalar {
+					Typed(shape) => KavaTypes.spelling(shape)
+					Untyped => "?"
+				},
+			)
+			result = match types.result {
+				Typed(shape) => KavaTypes.spelling(shape)
+				Void => "void"
+				Untyped => "?"
+			}
+			"(${Str.join_with(parameters, ", ")}):${result}"
+		}
+		Err(KeyNotFound) => "untyped"
 	}
 
 	## TypeScript's type names that KavaScript has no type for, named apart

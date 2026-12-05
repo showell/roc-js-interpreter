@@ -193,6 +193,7 @@ class Account {
 | a field the class doesn't declare is refused | `refused/class-field-undeclared.kava` |
 | `new C(...)` is held to the constructor's parameters and gives a `C` | `refused/class-constructor-arguments.kava` |
 | a subclass's instance fits a parent's place; a parent's doesn't fit a child's | `refused/class-other-class.kava` |
+| so a subclass's member keeps its parent's types: an override has exactly its parent's parameter and result types (a typed method's override is typed too), a redeclared field its parent's type, and a field never shadows a method or the other way round (KavaTyping's `overrides_checked`) | `refused/class-override-result.kava`, `refused/class-override-parameter.kava`, `refused/class-override-untyped.kava`, `refused/class-field-redeclared.kava`; the near misses in `class-override.kava` |
 | a method is called on a known receiver, held to its parameters | `refused/class-method-arguments.kava`, `refused/class-no-method.kava` |
 | a typed method is never taken as a value | `refused/class-method-value.kava` |
 | a type that names no class or alias is refused | `refused/class-not-a-class.kava` |

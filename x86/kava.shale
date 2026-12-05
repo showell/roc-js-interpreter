@@ -107,8 +107,10 @@ const CHECKED = {
 -- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
 -- isn't in the tree js-x86 compiles, and classes.kava's i64 trap on
 -- `this.balance += amount` waits behind it (and the two hole probes that
--- store through a class's field); an array's `fill` isn't compiled yet.
+-- store through a class's field, and class-override.kava, the override
+-- rule's near misses); an array's `fill` isn't compiled yet.
 const UNCOMPILED = {
+  ["kava/tests/class-override.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 7, column 3)",
   ["kava/tests/classes.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 6, column 3)",
   ["kava/tests/holes-a12_this_field_store.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
   ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",

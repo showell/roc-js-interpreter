@@ -1578,9 +1578,13 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 		Falls({ ..next, stack_kinds: kinds })
 	}
 	match (found, held) {
-		(Ok(Integer(range)), Integer(known)) if !context.trying =>
+		# A program with a `try` makes no `Integer`: a proved integer only
+		# narrows a `Value` to a `Number` there.
+		(Ok(Integer(_)), Value) if context.trying => { ..lowered, falls: topped(Number) }
+		(Ok(Integer(_)), _) if context.trying => lowered
+		(Ok(Integer(range)), Integer(known)) =>
 			{ ..lowered, falls: topped(LoweringBasics.integer_within_type(known, range)) }
-		(Ok(Integer(range)), _) if !context.trying and LoweringBasics.holds_double_bits(held) => {
+		(Ok(Integer(range)), _) if LoweringBasics.holds_double_bits(held) => {
 			place = LoweringBasics.stack_place(site.code, top)
 			converted = LoweringBasics.site_items(
 				site,
@@ -1592,7 +1596,6 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 				falls: topped(Integer(range)),
 			}
 		}
-		(Ok(Integer(_)), Value) => { ..lowered, falls: topped(Number) }
 		(Ok(Integer(_)), _) => lowered
 		(Ok(kind), _) =>
 			match LoweringBasics.proved_top(held, kind) {
@@ -4864,6 +4867,9 @@ is_integer_box = |site, slot| LoweringBasics.integer_slot_range(site.context, sl
 ## the slot an integer slot holding an `Integer`, and `right`, the kind of
 ## what is added, an `Integer` too. Anything else is done as before, the
 ## slot made a double first (`integers_made`).
+## Its four callers ask the one question: `integer_literal` (a literal
+## added is pushed an `Integer`), `integers_kept` (the top stays one),
+## `integers_made` (the slot stays one) and `plain_instruction_items` (the add).
 appended_integer : LoweringBasics.Site,
 {
 	state : LoweringBasics.State,
