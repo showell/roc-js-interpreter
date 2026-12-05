@@ -1,4 +1,4 @@
-## This module is **RULE O2's PROOF** (wasm/roc/Lower.roc's `owned_sites`): of
+## This module is **RULE O2's PROOF** (wasm/roc/LowerOwned.roc's `owned_sites`): of
 ## the sites given, those whose earlier value is dead each time the site runs
 ## again, so the lowering may free that value just before the site makes its
 ## next. The walk is PassReset.roc's over the whole code (`whole_walk`: from

@@ -31,7 +31,7 @@
 ## field says, so a store of anything else is refused before the module is
 ## made; an array of mixed kinds is refused. While the lowering gathers the kinds, an empty
 ## literal's items are `Pending` until a push or a store onto it names them
-## (Lower.roc's hints).
+## (LowerSignatures.roc's hints).
 ##
 ## **A full array grows as js-x86's does**: its items are copied to a block
 ## that holds twice its capacity (`push`, and `reserve` the room asked),
@@ -42,8 +42,9 @@
 ## items, at the record + 24), and the module frees at all (`Frees`). It is
 ## safe because the record's items word is the only place that holds the
 ## block's address: `new`, `push` and `reserve` alone write it, and every
-## reader (the routines here, and Lower.roc's in-line item reads, stores,
-## for-of steps and span tests) loads it from the record and uses it at
+## reader (the routines here, and the lowering's in-line item reads and
+## stores (LowerHeap.roc), for-of steps (LowerInstructions.roc) and span
+## tests (LowerHoisting.roc)) loads it from the record and uses it at
 ## once, with no call between, so after the new address is stored nothing
 ## can reach the old block.
 ##
@@ -114,7 +115,7 @@ Arrays :: [].{
 	## `reserve_routine(array, count, shift)`: the array's room made at least
 	## its length and `count` (an `i64`) items of 2^`shift` bytes, its items
 	## copied to a block of exactly that room when they have less; a presized
-	## loop's (Lower.roc's `presize_added`). Its length is left.
+	## loop's (LowerLoops.roc's `presize_added`). Its length is left.
 	reserve_routine : U64
 	reserve_routine = 10
 
@@ -185,7 +186,7 @@ Arrays :: [].{
 	## which every maker writes: `new`, `push`, `reserve` and Objects.roc's
 	## `new` and `grow`) and the
 	## header's 8, so a block that came off a larger class's list is filed one
-	## class down, never above its size. Lower.roc's rule O1 places it.
+	## class down, never above its size. LowerOwned.roc's rule O1 places it.
 	owned_freed_instructions : {
 		free : U64,
 		value : U64,

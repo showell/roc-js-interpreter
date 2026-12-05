@@ -1,6 +1,6 @@
 // trap: kava: i64 overflow: `*`
 // An i64's `*` past 2^53 traps even where i64.mul would wrap to a small
-// number: 2^32 · 2^32 is 2^64, 0 in i64 (wasm/roc/Lower.roc,
+// number: 2^32 · 2^32 is 2^64, 0 in i64 (wasm/roc/LowerOperators.roc,
 // `checked_product_instructions`), after a product of 2^31's that fits.
 function f(s: i64, d: i64, k: i64): i64 { return s + d * k; }
 console.log(f(1, 2147483648, 4194303));

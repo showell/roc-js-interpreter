@@ -1,5 +1,5 @@
 // Products of integers that wasm multiplies as i64 where nothing sees their
-// -0 (wasm/roc/Lower.roc, `integer_product`): a product added to or taken
+// -0 (wasm/roc/LowerOperators.roc, `integer_product`): a product added to or taken
 // from a whole number, with -0's operands either way round, i32 products
 // near 2^31 and i64 ones near 2^53; and products whose -0 is printed,
 // which keep a double's, held to node.

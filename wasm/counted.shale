@@ -22,8 +22,8 @@
 --
 -- LOOP is typed KavaScript, `i` an i32, since js-to-wasm compiles only
 -- typed KavaScript (Steve, 2026-11-29). The count, by hand. `i`'s type
--- makes its local an i64 (wasm/roc/Lower.roc's `whole_locals_of`), and its
--- `i++` traps past 2^31 - 1 as checked mode's does (Lower.roc's
+-- makes its local an i64 (x86/roc/IntegerSlots.roc's `whole_locals_of`), and its
+-- `i++` traps past 2^31 - 1 as checked mode's does (LowerTraps.roc's
 -- `range_guarded`), so js-to-wasm lowers LOOP's main to
 --
 --   i64.const 0, local.set 0, loop                                  entry, 3

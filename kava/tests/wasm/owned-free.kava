@@ -1,4 +1,4 @@
-// Ownership's free at a return (wasm/roc/Lower.roc's rule O1): an object or
+// Ownership's free at a return (wasm/roc/LowerOwned.roc's rule O1): an object or
 // an array literal whose values the escape facts prove never leave the call
 // that made it, made in no loop, is freed at each `return`, its items' or
 // entries' own block with it. Each function below pairs a value that escapes

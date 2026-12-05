@@ -1,5 +1,5 @@
 // Integer arithmetic that wasm does in i64 with its checks in i64
-// (wasm/roc/Lower.roc): i64 products whose range kava traps, by `i64.mul`
+// (wasm/roc/LowerOperators.roc): i64 products whose range kava traps, by `i64.mul`
 // when both operands are at most 2^26 in size and by doubles past it
 // (`checked_product_instructions`), at 2^26, 2^31 and 2^53's edges, and
 // one with a local pushed over it before its `+`; `divTrunc` and

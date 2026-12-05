@@ -1,5 +1,5 @@
 // trap: kava: i64 overflow: `++`
-// An i64 counter stepped past 2^53 - 1 traps (wasm/roc/Lower.roc,
+// An i64 counter stepped past 2^53 - 1 traps (wasm/roc/LowerTraps.roc,
 // `range_guarded`), after the steps that fit.
 let n: i64 = 9007199254740989;
 for (let i: i64 = 0; i < 4; i++) {

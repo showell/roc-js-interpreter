@@ -2,14 +2,15 @@
 ## reads and writes (js/roc/Bytecode.roc's `Op`), as wasm's analyses read
 ## them: the reset's walk and its liveness (PassReset.roc), the lowering's
 ## counter, presize and hoisting proofs and its top-level constants
-## (Lower.roc), and the codes a program reaches (Kinds.roc).
+## (LowerLoops.roc, LowerHoisting.roc, LowerContext.roc), and the codes a
+## program reaches (Kinds.roc).
 ##
 ## **IT IS AN ALLOW-LIST.** Every instruction wasm lowers is named here,
 ## each with its slots, and one that touches none says so. An instruction
 ## it doesn't name is `Unnamed`, which each user takes as the worst case:
 ## the walk refuses it, liveness holds every slot live there, and a proof
 ## that reads writes proves nothing. The ones left unnamed are those the
-## lowering refuses wherever they run (Lower.roc's `instruction_made`): a
+## lowering refuses wherever they run (LowerInstructions.roc's `instruction_made`): a
 ## `try` or a `throw`, `??` and `?.`, a spread, a pattern, `new` and the
 ## rest.
 import js.Bytecode

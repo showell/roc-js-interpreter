@@ -41,7 +41,7 @@ const holder = { name: "flags", flags: [false, true, false] };
 holder.flags.push(true);
 holder.flags[0] = true;
 console.log(holder.name, text(holder.flags), holder.flags.length);
-// Loops whose one push a pass is reserved before them (wasm/roc/Lower.roc,
+// Loops whose one push a pass is reserved before them (wasm/roc/LowerLoops.roc,
 // `presized_loops`): onto an array already holding items, from a counter
 // that starts past 0, of no passes, of numbers and of strings; and a loop
 // that breaks, which isn't presized and grows as before.

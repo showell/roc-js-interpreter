@@ -1,5 +1,5 @@
 // Parameters js-x86's facts settle at an Integer, which wasm passes as raw
-// i64s (wasm/roc/Lower.roc, `integer_signatures`): a counter passed down, a
+// i64s (wasm/roc/LowerSignatures.roc, `integer_signatures`): a counter passed down, a
 // literal argument (an i64 constant at the call), a negative argument (a
 // difference: a literal `-5` is a negation, a double, and makes its
 // parameter a number), a parameter rounded down by `Math.floor(n / w)`, two

@@ -115,7 +115,7 @@ Strings :: [].{
 	## A string site's value, kept in the `i64` local `value`, freed by its
 	## block's class (`block_size_instructions`, the size `concat` and
 	## `concat3` asked for), when the local isn't 0: rules O1 and O2's free of a
-	## string (wasm/roc/Lower.roc's `owned_sites`). The local only ever holds
+	## string (wasm/roc/LowerOwned.roc's `owned_sites`). The local only ever holds
 	## a string its site made, never a constant.
 	owned_freed_instructions : { free : U64, value : U64 } -> List(Wasm.Instruction)
 	owned_freed_instructions = |{ free, value }| {

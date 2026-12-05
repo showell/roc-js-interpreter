@@ -2,7 +2,7 @@
 // A loop's `i64` counter can't be bounded by a `.length` that is a number:
 // kava refuses the compare, so every `.length` a `<` of an `i64` counter
 // reads is an integer within 2^53, which `bounded_step`
-// (wasm/roc/Lower.roc) relies on to drop its step's range trap.
+// (wasm/roc/LowerLoops.roc) relies on to drop its step's range trap.
 type Sized = { length: number };
 const o: Sized = { length: 1e300 };
 for (let i: i64 = 9007199254740989; i < o.length; i++) console.log(i);

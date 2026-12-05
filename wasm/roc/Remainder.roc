@@ -3,7 +3,7 @@
 ## an infinite dividend or a NaN, and the dividend itself for an infinite
 ## divisor. It follows musl's fmod (src/math/fmod.c) line for line: both
 ## significands made whole, the divisor taken from the dividend's shifted
-## bits once a bit, then the result scaled back. wasm/roc/Lower.roc calls it
+## bits once a bit, then the result scaled back. wasm/roc/LowerOperators.roc calls it
 ## for the pairs its inline i64 remainder doesn't take, so the module needs
 ## no host of its own for `%`.
 import Wasm
@@ -278,6 +278,6 @@ remainder_instructions = {
 		])
 }
 
-# The routine's locals are its two bit patterns, two exponents, the sign
-# and a scratch word.
+## The routine's locals are its two bit patterns, two exponents, the sign
+## and a scratch word.
 expect Remainder.routine.locals.len() == 6

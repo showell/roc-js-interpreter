@@ -1,5 +1,5 @@
 // trap: kava: i64 overflow: `*`
-// A product made before its loop (wasm/roc/Lower.roc, `invariant_products`)
+// A product made before its loop (wasm/roc/LowerLoops.roc, `invariant_products`)
 // keeps its range trap at the `*`: a loop whose pass reaches it traps there,
 // after the loops that ran no pass or stayed within 2^53.
 function at(a: i64, b: i64, n: i64): i64 {

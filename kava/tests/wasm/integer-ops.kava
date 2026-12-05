@@ -1,5 +1,5 @@
 // Integers through the operators wasm lowers as i64 where js-x86's facts
-// have them (wasm/roc/Lower.roc, `binary_lowered`): counters, `+ - *`, `%`,
+// have them (wasm/roc/LowerOperators.roc, `binary_lowered`): counters, `+ - *`, `%`,
 // `Math.floor(a / b)`, the comparisons and `===`, an array's `.length`, a
 // function's whole-number parameter, and the edges around them (2^31, 2^53,
 // -0 from a product, `%` of negative dividends), held to node.

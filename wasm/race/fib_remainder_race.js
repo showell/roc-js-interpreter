@@ -4,7 +4,7 @@
 // for the ladder's wasm column (wasm/SPLIT.md, "The benchmarks"). m is 2^52 - 1, the largest modulus
 // whose sums (each below 2m) stay exact integers in a double, where an
 // inexact remainder would show; js-to-wasm's `%` takes it as i64's exact
-// `rem_s` (wasm/roc/Lower.roc). wasm/bench.shale runs it beside the tests.
+// `rem_s` (wasm/roc/LowerOperators.roc). wasm/bench.shale runs it beside the tests.
 function fib_remainder(n, m) {
   let a = 0;
   let b = 1;

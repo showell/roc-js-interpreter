@@ -1,6 +1,6 @@
 // trap: kava: i64 overflow: `*`
 // An i64's `*` just past 2^53 - 1 traps, by the doubles' product, after the
-// largest square under it (wasm/roc/Lower.roc, `checked_product_instructions`).
+// largest square under it (wasm/roc/LowerOperators.roc, `checked_product_instructions`).
 function f(s: i64, d: i64, k: i64): i64 { return s + d * k; }
 console.log(f(0, 94906265, 94906265));
 console.log(f(0, -94906266, 94906266));

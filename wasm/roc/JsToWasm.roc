@@ -565,7 +565,7 @@ expect {
 }
 
 ## A span loop lowered twice, its tested copy and the loop as it was
-## (Lower.roc's `loop_hoisting`): each copy sets the mark back at its jump
+## (LowerHoisting.roc's `loop_hoisting`): each copy sets the mark back at its jump
 ## back, so the function holds two; a function that keeps its argument
 ## leaves its caller's loop as it was.
 expect {

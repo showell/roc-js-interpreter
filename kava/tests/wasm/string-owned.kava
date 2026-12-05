@@ -1,4 +1,4 @@
-// Ownership's frees of strings (wasm/roc/Lower.roc's rules O1 and O2, the
+// Ownership's frees of strings (wasm/roc/LowerOwned.roc's rules O1 and O2, the
 // strings' facts Kinds.roc's `owned_strings`): a string a `+`, a `+=` or a
 // template makes is freed at its code's return, or in a loop once the site
 // has made its next, when no live slot and no stack place still holds it.

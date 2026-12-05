@@ -1,6 +1,6 @@
 // trap: kava: i64 overflow: `-`
 // A difference read at once as an item past -(2^53 - 1) traps with its
-// own message, not the read's (wasm/roc/Lower.roc, `index_sum_trap`).
+// own message, not the read's (wasm/roc/LowerTraps.roc, `index_sum_trap`).
 const xs: i32[] = [1, 2, 3];
 function at(a: i64, b: i64): i32 { return xs[a - b]; }
 console.log(at(2, 1));

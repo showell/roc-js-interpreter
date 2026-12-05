@@ -26,7 +26,7 @@
 ##   by `f64.copysign` so -0.5 to -0 round to -0; NaN and the infinities
 ##   stay as they are. It keeps the number and its floor in two scratch
 ##   `f64` locals.
-## - `Math.PI` is the double nearest pi (Lower.roc reads the property).
+## - `Math.PI` is the double nearest pi (LowerInstructions.roc reads the property).
 ##
 ## Every other method of `Math` is refused by name.
 import Wasm

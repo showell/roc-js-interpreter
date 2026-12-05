@@ -40,7 +40,7 @@
 ## any routine sets (each `GlobalSet` in wasm/roc/*.roc):
 ## - global 0, the heap's next free address: set by `allocate` alone
 ##   (Strings.roc's `allocate_instructions`); the reset's own word;
-## - the top-level constants' globals (Lower.roc's `slot_written`): rule 2
+## - the top-level constants' globals (LowerStack.roc's `slot_written`): rule 2
 ##   refuses a pass that writes a string, an array or an object into one;
 ## - the counted mode's `counted` (Counter.roc), an `i64` count, no address.
 ## The memory the routines store addresses into, outside heap blocks:

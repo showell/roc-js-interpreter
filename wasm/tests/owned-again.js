@@ -1,4 +1,4 @@
-// Ownership's free when a site runs again (wasm/roc/Lower.roc's rule O2): a
+// Ownership's free when a site runs again (wasm/roc/LowerOwned.roc's rule O2): a
 // literal made in a loop whose passes PassReset.roc doesn't prove frees the
 // value it made before, just ahead of making the next, when no live slot
 // and no stack place may still hold it. Each loop pushes a number into an

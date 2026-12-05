@@ -54,7 +54,8 @@ supervision.
   `roc test` runs Structure.roc's expects: straight code, `if` and `else`,
   `while`, `do ... while`, nested and labelled `break` and `continue`, a
   `&&`, an early `return` inside a loop, and the refusals.
-- **[roc/Lower.roc](roc/Lower.roc)** lowers a program's bytecode to a
+- **[roc/Lower.roc](roc/Lower.roc)**, with its parts beside it (the
+  roc/Lower*.roc modules, each header saying its one job), lowers a program's bytecode to a
   module, for programs of numbers and strings: a number an `f64` (locals,
   parameters, arguments, results), `+ - * / %`, the comparisons, `if`,
   loops with `break` and `continue`, `&&` and `||`, calls between function
@@ -78,7 +79,7 @@ supervision.
   a string's `slice`, `indexOf` and `charCodeAt`, `null`, an array of mixed kinds, a closure
   over a variable that changes, a `try` and the rest are refused at compile
   time, naming the construct, its code and its instruction. **A top-level
-  variable that functions read and nothing changes** (Lower.roc's
+  variable that functions read and nothing changes** (LowerTypes.roc's
   `TopConstant`: set once, before the program's first call or jump, and
   written nowhere else) is compiled: the program's own code keeps it in its
   local, and a function reads it as an `f64.const` when the program wrote a
@@ -99,7 +100,7 @@ supervision.
   return to it: a parameter is a number, a string, a boolean, an array or an object, a
   result any of those or `undefined` (a function with no `return`). **An
   integer** is kava's types': a local or a parameter typed `i32` or `i64`
-  is a raw `i64` (Lower.roc's `whole_locals_of`, by the slot js's compiler
+  is a raw `i64` (x86/roc/IntegerSlots.roc's `whole_locals_of`, by the slot js's compiler
   gave each declaration, and `typed_signatures`), each call passing the
   integer, and an operation whose answer kava proves an integer, or a
   comparison of one, is `i64`'s (`is_whole_answer`). A result is a double
@@ -110,7 +111,7 @@ supervision.
   **The bitwise operators** of two integers (kava's types give them `i32`s
   alone) are the `i32` instruction on the two wrapped, the answer widened
   back, `>>>`'s unsigned. Of
-  numbers: each operand is made ToInt32's in line (Lower.roc's
+  numbers: each operand is made ToInt32's in line (LowerOperators.roc's
   `integer_instructions`: the number less its multiples of 2^32, each step
   exact in doubles, then `i64.trunc_sat_f64_s` and `i32.wrap_i64`, so NaN,
   the infinities and -0 are 0), the `i32` operator, and the result a
@@ -169,7 +170,7 @@ supervision.
   language's layout. Its header says why Schubfach and what changed from
   the JDK's.
 - **[roc/Remainder.roc](roc/Remainder.roc)** is JavaScript's `%` of two
-  doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
+  doubles, musl's `fmod` ported, for the pairs LowerOperators.roc's inline `rem_s`
   doesn't take.
 - **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays, js-x86's
   layout: the heap's 8-byte header (the kind code, true from the block's
@@ -233,7 +234,7 @@ supervision.
 
 ## Values
 
-**A value's kind is known before the module is made**, from Lower.roc's
+**A value's kind is known before the module is made**, from LowerWalk.roc's
 pass over each function, so each kind has its own wasm type and no value
 carries a test of its tag: a number is an `f64`, a boolean an `i32`, and a
 string an `i64`. A variable's local has one type in all its function, so
@@ -254,7 +255,7 @@ exactly.
 **A `boolean[]` is one byte an item** (Arrays.roc's `item_shift`), its
 own routines taking the byte's `i32`; every other array's items are 8
 bytes. **A loop that pushes once a pass reserves its room first**
-(Lower.roc's `presized_loops`): a bounded loop whose body holds to an
+(LowerLoops.roc's `presized_loops`): a bounded loop whose body holds to an
 allow-list and one push onto an array local gets the routine `reserve`
 before it, for (bound - counter) items, 1 to 2^20. Keeping an array's length and
 items' address in locals across a loop that can't move them was tried and
@@ -354,7 +355,7 @@ its own (not the room inside the record's block, which a first growth
 leaves). The record's word is the one place that holds that address, and
 every reader loads it from the record and uses it at once (Arrays.roc and
 Objects.roc have the audit). **Ownership frees a literal at its code's
-returns** (Lower.roc's rule O1, `owned_sites`): an object or an array
+returns** (LowerOwned.roc's rule O1, `owned_sites`): an object or an array
 literal whose values the escape facts prove die with the call that made
 them (Kinds.roc's `is_owned`: `Local`, or `PassedDown` to callees whose
 summaries keep nothing, which its header audits), made in no loop of a
@@ -479,7 +480,7 @@ wasm.html), and a scene core adopts it as is.
   with no such trap still calls the `item` routine, which tests it again.
   A store of a number into an array is in line when its index is inside,
   and calls `store` (a push at the length, else the trap) otherwise.
-- **A span loop is tested once, before it** (Lower.roc's `loop_hoisting`):
+- **A span loop is tested once, before it** (LowerHoisting.roc's `loop_hoisting`):
   a `for (x = x0; x < t; x++)` reading or storing `a[b + x]` or `a[x]`,
   with `x`, `t` and `b` integer locals and `a` an array local that the
   loop doesn't write (`x` but by its update), is lowered twice. When
@@ -547,19 +548,19 @@ ends, each piece at most 120,000 bytes, as the canvas checks do.
 Every integer is kava's types', and js-x86's facts (Kinds.roc reads them)
 give only which codes never run and the escape facts by which an object
 literal is scalar replaced. A few kinds are wasm's own still, each gathered
-by Lower.roc's passes until none changes:
+by LowerSignatures.roc's passes until none changes:
 
 - **Each code's signature**, its parameters' and result's kinds (a number,
   a string, a boolean, an array or an object of a shape): kava's types
   where they prove one (KavaTyping.Proved's `signatures`, by the
-  definition its `MakeClosure` carries; Lower.roc's `typed_signatures`,
+  definition its `MakeClosure` carries; LowerSignatures.roc's `typed_signatures`,
   every number type a number, a record its fields in its type's order),
   else from its calls and returns (a class's instance, until its fields
   are typed). Only an `Integer` parameter is the facts'.
 - **An object's shape** (Objects.roc), from its literal's keys and values.
 - **An empty array literal's items** (Arrays.roc's hints), from its pushes
   and stores, and from the typed place it reaches, a return or a call's
-  argument (Lower.roc's `typed_hints`): a literal's type is its consumer's.
+  argument (LowerSignatures.roc's `typed_hints`): a literal's type is its consumer's.
 - **A class's fields** (Classes.roc), from the kinds the signatures give
   its constructor's parameters. The facts can't settle them: a class's
   constructor and methods are escaped codes (their closures are values in
@@ -599,7 +600,7 @@ squares race. The next attempt can start from its design:
 
 **What does move a trap:** a `+` or `-` of two `Integer`s whose answer is
 read at once as an item keeps its range trap only in the item read's test
-for an index past the length (Lower.roc's `index_sum_trap`). That test now
+for an index past the length (LowerTraps.roc's `index_sum_trap`). That test now
 checks the sum's range first, with the sum's message, then fires the read's
 trap. An index below the length is below 2^32, so the sum was in range.
 Only the last operation moves: an earlier one past 2^53 could be brought
@@ -608,7 +609,7 @@ back below the length by the next, so it keeps its trap. In squares this is
 node, 2 maps) went from 617.0M instructions and 64.6M branches to 592.4M and
 61.0M.
 
-**A product the loop never changes is made before it** (Lower.roc's
+**A product the loop never changes is made before it** (LowerLoops.roc's
 `invariant_products`). The allow-list is a `*` in the
 innermost loop around it. Each operand is either an `Integer` local the loop
 never writes or a whole literal, and no jump lands inside the expression.

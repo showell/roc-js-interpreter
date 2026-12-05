@@ -5,10 +5,10 @@
 ## their code (the escape facts, x86/roc/Escapes.roc), by which an object
 ## literal is scalar replaced, with the object and array literals whose
 ## values die when their call returns (`is_owned`), which ownership's rule
-## O1 frees there (Lower.roc's `owned_sites`). Every kind it lowers by, an integer's among
-## them, is kava's types' (wasm/roc/Lower.roc's `typed_signatures` and
-## `is_whole_answer`, x86/roc/IntegerSlots.roc's `whole_locals_of`), never
-## x86's analysis's.
+## O1 frees there (LowerOwned.roc's `owned_sites`). Every kind it lowers
+## by, an integer's among them, is kava's types' (LowerSignatures.roc's
+## `typed_signatures`, LowerInstructions.roc's `is_whole_answer`,
+## x86/roc/IntegerSlots.roc's `whole_locals_of`), never x86's analysis's.
 ##
 ## **NONE OF IT RUNS x86's ANALYSIS.** Each fact is found from the bytecode
 ## alone, by the rule js-x86's analysis (`Lowering.program_analysis_with`)
@@ -220,7 +220,7 @@ sites_by_code = |known, sites|
 	)
 
 ## Whether a site's values die when the call that made them returns, so
-## Lower.roc's ownership frees (rule O1) may hand their blocks back there:
+## LowerOwned.roc's ownership frees (rule O1) may hand their blocks back there:
 ## an object or an array literal whose escape outcome is `Local` or
 ## `PassedDown`. `PassedDown(callees)` trusts each callee's summary
 ## (Escapes.roc's `summary_of`): a callee keeps its argument on any escape of

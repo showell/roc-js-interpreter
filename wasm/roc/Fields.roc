@@ -11,7 +11,7 @@
 ## **An array's items are an `ArrayItem`**: `Settled` with the field each item
 ## holds, or `Pending` while the lowering gathers the kinds, for an empty
 ## literal, by its site (its code and place), until a push, a store or a
-## typed place it reaches names them (Lower.roc's hints; `apply_hints`).
+## typed place it reaches names them (LowerSignatures.roc's hints; `apply_hints`).
 ## Only an array's items can be pending, so a field never is, and once
 ## gathered no kind holds a pending item.
 Fields :: [].{

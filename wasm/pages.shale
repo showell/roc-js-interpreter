@@ -26,7 +26,7 @@ const PRINTED = "3997000\n"
 const GROWN_PAGES = 256
 -- OWNED makes and drops the same arrays, one a call of `work` from a loop
 -- no rule proves (each pass pushes into the older `sums`): rule O1
--- (wasm/roc/Lower.roc's `owned_sites`) frees each call's array, its items'
+-- (wasm/roc/LowerOwned.roc's `owned_sites`) frees each call's array, its items'
 -- block and its record, at `work`'s return, so the next call's blocks are
 -- those, and the whole run fits the memory's first page. With no such free
 -- each call's last items block stays: 2,000 of them took 256 pages
@@ -35,7 +35,7 @@ const OWNED = "function work(k: number): number { const a: number[] = []; for (l
 const OWNED_PAGES = 1
 -- AGAIN makes and drops the same arrays in one function's loop, which no
 -- rule proves (each pass pushes into the older `sums`): rule O2
--- (wasm/roc/Lower.roc's `owned_sites`) frees each pass's array just before
+-- (wasm/roc/LowerOwned.roc's `owned_sites`) frees each pass's array just before
 -- the next pass makes its own. With no such free each pass's last items
 -- block stays: 256 pages before rule O2 (2026-12-04, the rule turned off).
 const AGAIN = "function run(n: number): number { const sums: number[] = []; for (let k: number = 0; k < n; k++) { const a: number[] = []; for (let i: number = 0; i < 1000; i++) a.push(i + k); sums.push(a[999]); } let t: number = 0; for (const s of sums) t = t + s; return t; } console.log(run(2000));"
