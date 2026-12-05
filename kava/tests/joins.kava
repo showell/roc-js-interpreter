@@ -1,0 +1,20 @@
+// A typed array, or an array of records, meets one of its own type at
+// `||`, `?:` and `??`, so what each gives keeps the type and its stores are
+// held: the near misses of refused/join-*.kava. A place's type is given to
+// a fresh `[]` on a side of `?:`.
+const xs: boolean[] = [true, false];
+const none: boolean[] = [];
+const ys = xs || none;
+ys[0] = false;
+const zs: boolean[] = xs.length > 1 ? xs : [];
+zs[1] = true;
+const rs: { a: i64 }[] = [{ a: 1 }];
+const others: { a: i64 }[] = [{ a: 5 }];
+const qs = rs ?? others;
+qs[0] = { a: 2 };
+const n: i64 = 3;
+const k = xs[1] ? n : 4;
+for (const c of xs) {
+  if (c) console.log("yes"); else console.log("no");
+}
+console.log(rs[0].a, k);

@@ -129,7 +129,7 @@ An array written out with no typed place, whose items agree on one scalar type (
 
 | Use | Rule | Test |
 |---|---|---|
-| `push`, `unshift`, `fill`, `xs[i] = v` | `v` must fit the item type | `refused/array-push-mismatch.kava`, `refused/array-item-store.kava` |
+| `push`, `unshift`, `fill`, `xs[i] = v` | `v` must fit the item type; `fill` needs its `v`, since with none it fills each item with `undefined` | `refused/array-push-mismatch.kava`, `refused/array-item-store.kava`, `refused/fill-no-value.kava` |
 | `splice` inserting | refused for now | `refused/array-splice.kava` |
 | `a.concat(b, ...)` | a fresh `T[]` when the items are scalars and every argument is a `T[]` of that `T`; any other is a new array with no type (a scalar argument is appended as an item) | `kava/tests/concat.kava`, `refused/concat-scalar-argument.kava`, `refused/concat-other-type.kava` |
 | a method the rules don't know | refused, naming the known ones | `refused/array-unknown-method.kava` |
@@ -156,6 +156,7 @@ Nor may one reach an untyped name by a path a call doesn't show (adversary passe
 | Flow | Rule | Test |
 |---|---|---|
 | a parameter's default, `function u(a = XS)` | a typed parameter's is held to its type; an untyped one's may not be a typed array, record, instance or Map | `refused/holes-b07_default_param_typed.kava`, `-b12_default_record_param`, `-c08_arrow_default_param`, `-d06_typed_fn_default_untyped_param` |
+| `c ? XS : v`, `XS \|\| v`, `XS && v`, `XS ?? v` | refused when the sides agree on no type, `v` untyped or of another type: what the operator gives would have no type, and a store through it would go unheld. Both sides of the one type join, and keep it | `refused/join-untyped-side.kava`, `-untyped-choice`, `-other-typed`, `kava/tests/joins.kava` |
 | a pattern's default, `const [a = XS] = []` | the same: a pattern's names have no type | `refused/holes-d02_decl_pattern_default.kava`, `-d03`, `-d04` |
 | a pattern assignment of a typed value, `[a] = grid` | taken apart as a declaration's is | `refused/pattern-takes-apart.kava` |
 | `throw XS` | refused: an untyped `catch` would receive it | `refused/holes-b10_throw_escape.kava` |

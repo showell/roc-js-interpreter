@@ -158,6 +158,9 @@ KavaTyping :: [].{
 		Accumulated,
 		# F23: a name the program declares where Resolve places nothing.
 		FreeName(Str),
+		# The other side of `&&`, `||`, `??` or `?:`, and the operator, where
+		# the two agree on no type.
+		JoinedWith({ other : Str, operator : Str }),
 	]
 
 	FunctionTypes : {
@@ -2525,6 +2528,10 @@ KavaTyping :: [].{
 					"write it with a type: ",
 					"`const written: <its type> = ...`",
 				)
+				JoinedWith({ other, operator: _ }) => Str.concat(
+					"give `${other}` the type `${named}` where it is written, ",
+					"so the two agree: `const other: ${named} = ...`",
+				)
 				_ => "type that value as the type it holds, or keep `${text}` from it"
 			}
 			said = KavaTyping.untyped_place_text(place)
@@ -2684,6 +2691,8 @@ KavaTyping :: [].{
 		Thrown => "a `throw` hands it to an untyped `catch`"
 		Accumulated => "it would be `reduce`'s accumulator, an untyped parameter"
 		FreeName(name) => "it is given to `${name}`, a name with no place the type rules see"
+		JoinedWith({ other, operator }) =>
+			"it meets `${other}` at `${operator}` with no type in common"
 	}
 
 	## Each value walked as it reaches an untyped place, `place` saying which.
@@ -3122,10 +3131,25 @@ KavaTyping :: [].{
 				trap: Operator,
 			},
 		)
-		Logical(_, left, right) => {
+		Logical(logical, left, right) => {
 			(after_left, left_known) = KavaTyping.free_type(walk, left)
 			(after_right, right_known) = KavaTyping.free_type(after_left, right)
-			KavaTyping.either(after_right, { left, left_known, right, right_known, want })
+			operator = match logical {
+				And => "&&"
+				Or => "||"
+				Nullish => "??"
+			}
+			KavaTyping.either(
+				after_right,
+				{
+					left,
+					left_known,
+					right,
+					right_known,
+					want,
+					operator,
+				},
+			)
 		}
 		Conditional(test, yes, no) => {
 			tested = KavaTyping.free_type(walk, test).0
@@ -3142,6 +3166,7 @@ KavaTyping :: [].{
 					right: no,
 					right_known: no_known,
 					want,
+					operator: "?:",
 				},
 			)
 		}
@@ -3829,7 +3854,9 @@ KavaTyping :: [].{
 		_ => (walk, KavaTyping.unknown(name, StartsAsLiteral))
 	}
 
-	## The type two values agree on, of `&&`, `||`, `??` or `?:`.
+	## The type two values agree on, of `&&`, `||`, `??` or `?:` (`operator`).
+	## A typed array, record, instance, Map or Set on a side is refused when
+	## the two agree on no type of its own (`joined_kept`).
 	either : KavaTyping.Sweep,
 	{
 		left : Ast.Expression,
@@ -3837,10 +3864,18 @@ KavaTyping :: [].{
 		right : Ast.Expression,
 		right_known : KavaTyping.Known,
 		want : KavaTyping.Want,
+		operator : Str,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
 	either = |
 		walk,
-		{ left, left_known, right, right_known, want },
+		{
+			left,
+			left_known,
+			right,
+			right_known,
+			want,
+			operator,
+		},
 	| match (left_known, right_known) {
 		(Literal, Literal) =>
 			match want {
@@ -3861,18 +3896,65 @@ KavaTyping :: [].{
 			KavaTyping.expression(walk, { code: right, want: Want(scalar) }).0,
 			left_known,
 		)
-		_ =>
-			match KavaTyping.join(left_known, right_known) {
+		_ => {
+			joined = KavaTyping.join(left_known, right_known)
+			kept_left = KavaTyping.joined_kept(
+				walk,
+				{
+					side: left,
+					known: left_known,
+					other: right,
+					joined,
+					operator,
+				},
+			)
+			kept = KavaTyping.joined_kept(
+				kept_left,
+				{
+					side: right,
+					known: right_known,
+					other: left,
+					joined,
+					operator,
+				},
+			)
+			match joined {
 				# An unknown side names itself and why, so the fix is its own.
 				Unknown(_) =>
 					match (left_known, right_known) {
-						(Unknown(side), _) => (walk, KavaTyping.side_unknown(left, side))
-						(_, Unknown(side)) => (walk, KavaTyping.side_unknown(right, side))
-						_ => (walk, KavaTyping.unknown("", SidesDiffer))
+						(Unknown(side), _) => (kept, KavaTyping.side_unknown(left, side))
+						(_, Unknown(side)) => (kept, KavaTyping.side_unknown(right, side))
+						_ => (kept, KavaTyping.unknown("", SidesDiffer))
 					}
-				Literal => (walk, Literal)
-				agreed => (walk, agreed)
+				Literal => (kept, Literal)
+				agreed => (kept, agreed)
 			}
+		}
+	}
+
+	## A side of `&&`, `||`, `??` or `?:` that is a typed array, record,
+	## instance, Map or Set, held where the two sides agree on no type of
+	## its own: the value the operator gives would have no type, and code
+	## the rules don't hold could change it through that value.
+	joined_kept : KavaTyping.Sweep,
+	{
+		side : Ast.Expression,
+		known : KavaTyping.Known,
+		other : Ast.Expression,
+		joined : KavaTyping.Known,
+		operator : Str,
+	} -> KavaTyping.Sweep
+	joined_kept = |walk, { side, known, other, joined, operator }| match (known, joined) {
+		(Declared(shape), Declared(agreed)) if agreed == shape => walk
+		_ => KavaTyping.kept_typed(
+			walk,
+			{
+				known,
+				text: KavaTyping.text_of(side),
+				place: JoinedWith({ other: KavaTyping.text_of(other), operator }),
+				at: KavaTyping.place_of(side, walk.here),
+			},
+		)
 	}
 
 	## A side of `&&`, `||`, `??` or `?:` that is unknown, named by its text
@@ -5376,6 +5458,15 @@ KavaTyping :: [].{
 				KavaTyping.hold_stores(walk, { item_type: item, arguments }),
 				Declared(Whole64),
 			)
+			"fill" if arguments.is_empty() => {
+				item_name = KavaTyping.name_of(item)
+				valued = "fill(<a ${item_name}>)"
+				why = Str.concat(
+					"`${text}` fills each item with `undefined`, and the ${array}'s item is ",
+					"${item_name}: give it the value, `${valued}`",
+				)
+				(KavaTyping.with_refusal(walked, { at, why }), KavaTyping.unknown(text, Refused))
+			}
 			"fill" => {
 				# Its value is the first argument; the rest are places.
 				filled = KavaTyping.hold_stores(

@@ -1,0 +1,7 @@
+// refused: type: `xs` is boolean[], and it meets `ns` at `??` with no type in common, so untyped code could change it: give `ns` the type `boolean[]` where it is written, so the two agree: `const other: boolean[] = ...` (line 6, column 12)
+// Two typed arrays of different types agree on no type either: what `??`
+// gives would be a value with none.
+const xs: boolean[] = [true];
+const ns: i64[] = [1];
+const ys = xs ?? ns;
+console.log(ys.length);
