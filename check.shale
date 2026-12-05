@@ -17,8 +17,10 @@
 --     that stops being found fails as surely as one that stops compiling;
 --   - `roc fmt --check` over every tracked .roc file, by the Roc that
 --     roc-version pins (the prelude's `pinned_roc`);
---   - `roc check` of each root, from its own folder, with no error and no
---     warning;
+--   - a dev build of each root a tier builds (BUILT), through
+--     tools/roc_build.shale, which fails on any error or warning, and
+--     `roc check` of every other root, from its own folder, with no error
+--     and no warning;
 --   - `roc test` of each root in TESTED, from its own folder, all its
 --     expects passing: one root for each set of expects, since the other
 --     roots' are subsets of these (TESTED's comment says whose);
@@ -119,6 +121,22 @@ const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc"
 -- under JsApp.roc's, and WasmStructure.roc's under JsToWasm.roc's.
 -- JsToX86.roc's run in x86/fib.shale, and Hello.roc's are a subset of them.
 const TESTED = {"js/roc/JsApp.roc", "wasm/roc/JsToWasm.roc"}
+-- The roots the run's tiers build, each built here first, on the dev
+-- backend, through tools/roc_build.shale (the prelude's built_roc), by the
+-- name its tier gives it, so the tier reuses the build. A build fails on any
+-- error or warning, as `roc check` does, so these get no `roc check`; every
+-- other root of ROOTS does.
+const BUILT = {
+  {root = "js/roc/JsCanvas.roc", name = "js-canvas"},
+  {root = "js/roc/JsDump.roc", name = "js-dump"},
+  {root = "js/roc/JsMachineSize.roc", name = "js-machine-size"},
+  {root = "js/roc/JsVm.roc", name = "js-vm"},
+  {root = "kava/roc/Kava.roc", name = "kava"},
+  {root = "kava/roc/KavaDrafts.roc", name = "kava-drafts"},
+  {root = "wasm/roc/JsToWasm.roc", name = "js-to-wasm"},
+  {root = "x86/roc/Hello.roc", name = "x86-hello"},
+  {root = "x86/roc/JsToX86.roc", name = "js-x86"},
+}
 
 const board = {lines = {}, failed = 0}
 
@@ -152,6 +170,12 @@ function found_roots(files)
   end
   sort(found)
   return found
+end
+
+-- One root of BUILT built on the dev backend: its executable's path, or a
+-- stop that says why not.
+function dev_built(b)
+  return built_roc("check.shale", b.root, b.name, "dev")
 end
 
 -- The ✗ and ● lines of a compiler's output.
@@ -267,7 +291,14 @@ function all()
   for f in files do push(fmt, f) end
   local f = run(fmt, {timeout_ms = 600000, whole = 4000000, want = WANT})
   say(f.code == 0, "roc fmt --check: " .. #files .. " files" .. (f.code == 0 and "" or (": " .. trim(f.out))))
+  local built = {}
+  for b in BUILT do
+    built[b.root] = true
+    local r = attempt(dev_built, b)
+    say(r.ok, "built " .. b.root .. " on the dev backend, with no error and no warning" .. (r.ok and "" or (": " .. r.error)))
+  end
   for root in ROOTS do
+    if has_key(built, root) then continue end
     local m = re_find(root, "^(.*)/([^/]+)$")
     local r = run({roc, "check", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 120000, whole = 4000000, want = WANT, nice = 19})
     local n = marks(r.out)
