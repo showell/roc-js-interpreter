@@ -662,8 +662,11 @@ expect class_of(32768) == most_class + 1
 ##   every caller asks for its length and its bytes alone;
 ## - `trace`, the words a collection reads as possible pointers (`Trace`).
 ## The allocator's entries, the trace, the collector's pushes, the walk's
-## header check and its items check read this match alone, so a new kind is
-## the union's tag, its line in `Heap.kinds` and its arm here.
+## header check and its pointer checks read it. A new kind is the union's
+## tag, its line in `Heap.kinds` and its arm here; one that is an array's
+## record also joins `ElementKind` and `element_code` (which the walk's
+## items check reads) and `array_trace`'s allowed kinds, and a block its
+## record may point into joins that record's allowed kinds.
 kind_layout : Heap.BlockKind -> KindLayout
 kind_layout = |kind|
 	match kind {
@@ -777,10 +780,11 @@ KindLayout : {
 Trace : { pointers : List(Pointer), values : [NoValues, From(I64)] }
 
 ## A record's word that holds a raw address: its place in bytes past the
-## header, its name in a stop's text, the kinds of block it may point into
-## (the walk's allow-list), and whether the record's words 0 and 8 are the
-## length and the capacity of the items it points at, 8 bytes each, which
-## must fit the room from there to its block's end.
+## address the allocator answers (8 past the header), its name in a stop's
+## text, the kinds of block it may point into (the walk's allow-list), and
+## whether the record's words 0 and 8 are the length and the capacity of
+## the items it points at, 8 bytes each, which must fit the room from there
+## to the end of its block's bytes asked.
 Pointer : {
 	at : I64,
 	name : Str,
@@ -2460,7 +2464,7 @@ fixed_checks = [
 	},
 	{
 		name: "large_counted",
-		text: "the heap walk found a large block's first page with a count of marks",
+		text: "the heap walk found a large block's page whose count of marked blocks is not 0",
 		subject: Page,
 	},
 	{
