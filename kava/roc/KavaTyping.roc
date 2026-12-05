@@ -783,7 +783,17 @@ KavaTyping :: [].{
 		line : U64,
 		column : U64,
 	} -> Try({}, Lexer.Fault)
-	overrides_checked = |classes, { class_name, name, own, signatures, line, column }| {
+	overrides_checked = |
+		classes,
+		{
+			class_name,
+			name,
+			own,
+			signatures,
+			line,
+			column,
+		},
+	| {
 		parent = match KavaClasses.class_named(classes, class_name) {
 			Ok(class) if class.parent != "" => class.parent
 			_ => return Ok({})

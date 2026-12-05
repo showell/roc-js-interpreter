@@ -500,7 +500,7 @@ TypedLowering :: [].{
 			_ => return Err(NotInteger)
 		}
 		if wanted == Remainder {
-			return trapped_remainder(one, other, trap)
+			return trapped_remainder({ dividend: one, divisor: other, trap })
 		}
 		corners = match operator {
 			Add => [one.low + other.low, one.high + other.high]
@@ -552,7 +552,11 @@ TypedLowering :: [].{
 			Add => [Emit.plus(Rax, Rcx)]
 			Subtract => [Emit.minus(Rax, Rcx)]
 			# The remainder in `rdx`, the dividend sign-extended into it first.
-			Remainder => [Instruction(Cqo), Instruction(Idiv(Rcx)), Emit.mov(Rax, Rdx)]
+			Remainder => [
+				Instruction(Cqo),
+				Instruction(Idiv(Rcx)),
+				Emit.mov(Rax, Rdx),
+			]
 			_ => [Instruction(Imul({ to: Rax, from: Rcx }))]
 		}
 		trap = answer.trap
@@ -610,7 +614,11 @@ TypedLowering :: [].{
 			}
 		statements = |_|
 			[
-				[Emit.load(Rax, place), Emit.load(Rcx, top), Emit.plus(Rax, Rcx)],
+				[
+					Emit.load(Rax, place),
+					Emit.load(Rcx, top),
+					Emit.plus(Rax, Rcx),
+				],
 				tested,
 				[Emit.store(place, Rax), Emit.store(top, Rax)],
 			].join()
@@ -725,10 +733,12 @@ trap_at = |site, at|
 ## the divisor's largest size and no larger than the dividend's, so it never
 ## leaves the type and needs no range test. A divisor that can only be 0
 ## always traps, and is left to the doubles.
-trapped_remainder : { low : I128, high : I128 },
-{ low : I128, high : I128 },
-LoweringBasics.Trap -> Try(TypedLowering.TrappedInteger, [NotInteger])
-trapped_remainder = |dividend, divisor, trap| {
+trapped_remainder : {
+	dividend : { low : I128, high : I128 },
+	divisor : { low : I128, high : I128 },
+	trap : LoweringBasics.Trap,
+} -> Try(TypedLowering.TrappedInteger, [NotInteger])
+trapped_remainder = |{ dividend, divisor, trap }| {
 	most = largest_size(divisor)
 	if most == 0 {
 		return Err(NotInteger)
@@ -1067,7 +1077,19 @@ integer_quotient_items : LoweringBasics.Site,
 	floored : Bool,
 	trap : LoweringBasics.Trap,
 } -> LoweringBasics.Lowered
-integer_quotient_items = |site, { gone, zeroed, dividend, divisor, callee, range, floored, trap }| {
+integer_quotient_items = |
+	site,
+	{
+		gone,
+		zeroed,
+		dividend,
+		divisor,
+		callee,
+		range,
+		floored,
+		trap,
+	},
+| {
 	bound = nearest_64_bit_value(largest_size(wide_bounds(range)))
 	label = ok_label(site, "range")
 	divided = [
@@ -1082,7 +1104,13 @@ integer_quotient_items = |site, { gone, zeroed, dividend, divisor, callee, range
 			[
 				Emit.test(Rdx, Rdx),
 				Emit.jcc(E, done),
-				Instruction(Alu({ operation: Xor, to: Rdx, from: Rcx })),
+				Instruction(
+					Alu({
+						operation: Xor,
+						to: Rdx,
+						from: Rcx,
+					}),
+				),
 				Emit.jcc(Ns, done),
 				Emit.minus_imm(Rax, 1),
 				Emit.mark(done),
@@ -1098,8 +1126,17 @@ integer_quotient_items = |site, { gone, zeroed, dividend, divisor, callee, range
 				.concat(thrown_items(site, { message: trap.overflow, label }))
 		}
 	LoweringBasics.falling(
-		LoweringBasics.site_items(site, |_|
-			[zeroed, divided, rounded, tested, [Emit.store(callee, Rax)]].join()),
+		LoweringBasics.site_items(
+			site,
+			|_|
+				[
+					zeroed,
+					divided,
+					rounded,
+					tested,
+					[Emit.store(callee, Rax)],
+				].join(),
+		),
 		LoweringBasics.with_top(
 			gone,
 			LoweringBasics.integer_within_type({ low: 0 - bound, high: bound }, trap.range),

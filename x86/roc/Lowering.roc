@@ -4660,7 +4660,10 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 				},
 			).is_ok()
 		Ok(GetIndex(_)) => takes_integer_index(beneath)
-		Ok(AppendLocal({ slot, at })) => appended_integer(site, { state, slot, at, right: kind }).is_ok()
+		Ok(AppendLocal({ slot, at })) => appended_integer(
+			site,
+			{ state, slot, at, right: kind },
+		).is_ok()
 		Ok(LoadLocal(slot)) =>
 			integer_argument(site, state)
 				or (!jump_joined and literal_on_left(site, { literal: kind, slot, state }))
@@ -4936,7 +4939,18 @@ integers_made = |site, { instruction, state, demoted, joined }| {
 		) =>
 			Ok({ slot, steps: integers_stepped(state, { slot, step }) })
 		AppendLocal({ slot, at }) =>
-			Ok({ slot, steps: appended_integer(site, { state, slot, at, right: kind_under(state, 0) }).is_ok() })
+			Ok({
+				slot,
+				steps: appended_integer(
+					site,
+					{
+						state,
+						slot,
+						at,
+						right: kind_under(state, 0),
+					},
+				).is_ok(),
+			})
 		_ => Err(NoSlot)
 	}
 	match stepped {
@@ -5120,7 +5134,20 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 		Call({ count, written: _, at: _ }) if depth > count =>
 			keeping(count + 1, [False].concat(integer_arguments(site, { state, count })))
 		AppendLocal({ slot, at }) if depth >= 1 =>
-			keeping(1, [appended_integer(site, { state, slot, at, right: below(0) }).is_ok()])
+			keeping(
+				1,
+				[
+					appended_integer(
+						site,
+						{
+							state,
+							slot,
+							at,
+							right: below(0),
+						},
+					).is_ok(),
+				],
+			)
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
 		SetIndex(_) if depth >= 3 => keeping(3, [False, takes_integer_index(below(2)), False])
 		GetProperty(_, _) | MethodLookup(_, _) => keeping(1, [False])
@@ -6933,8 +6960,18 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					}
 			}
 		AppendLocal({ slot, at }) => {
-			match appended_integer(site, { state, slot, at, right: kind_under(state, 0) }) {
-				Ok(answer) => return Ok(TypedLowering.appended_integer_items(site, { state, slot, answer }))
+			match appended_integer(
+				site,
+				{
+					state,
+					slot,
+					at,
+					right: kind_under(state, 0),
+				},
+			) {
+				Ok(answer) => return Ok(
+					TypedLowering.appended_integer_items(site, { state, slot, answer }),
+				)
 				Err(NotInteger) => {}
 			}
 			held = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
