@@ -119,6 +119,11 @@ const PLANTS = {
   -- A record of only scalars copies no list and is skipped; one holding a
   -- List is still caught.
   {name = "given_read past a record of scalars, on one holding a List", text = "Point : { x : F64, y : F64 }\nTrail : { start : Point, steps : List(Point) }\nmoved : Trail -> Trail\nmoved = |trail| trail\nwalked = |trail| {\n\tnext = moved(trail)\n\tnext.steps.len() + trail.steps.len()\n}\nnudged : Point -> Point\nnudged = |point| point\nshifted = |point| {\n\tnext = nudged(point)\n\tnext.x + point.x\n}\n"},
+  -- A call stacked over lines, as the formatter writes a long one, is read
+  -- whole: the hand-off is caught, and the same call with no use after it
+  -- gives nothing.
+  {name = "given_read through a call stacked over lines", text = "grown : Low, U64 -> Low\ngrown = |low, n| low\nlowered = |low| {\n\tnext = grown(\n\t\tlow,\n\t\t2,\n\t)\n\tnext.size + low.size\n}\n"},
+  {name = "a call stacked over lines, its value not used after", findings = 0, text = "grown : Low, U64 -> Low\ngrown = |low, n| low\nlowered = |low| {\n\tnext = grown(\n\t\tlow,\n\t\t2,\n\t)\n\tnext.size + 1\n}\n"},
   {name = "kava/roc/KavaReader.roc's method before 940c6fa", path = "kava/roc/KavaReader.roc", text = "KavaReader :: [].{\n\tParsed(a) : { reader : KavaState.State, parsed : a }\n\n\tparameter_list : KavaState.State -> Try(\n\t\tKavaReader.Parsed(List(KavaChecks.Parameter)),\n\t\tLexer.Fault,\n\t)\n\tparameter_list = |reader| {\n\t\tOk({ reader, parsed: [] })\n\t}\n\n\tmethod : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)\n\tmethod = |reader, placing| {\n\t\tparameters = KavaReader.parameter_list(reader)?\n\t\tclauses = KavaReader.function_clauses(parameters.reader)?\n\t\tKavaReader.function_body(\n\t\t\tclauses.reader,\n\t\t\t{\n\t\t\t\tkind: placing.kind,\n\t\t\t\tbound_to: KavaReader.bound_to(reader, placing),\n\t\t\t},\n\t\t)\n\t}\n}\n"},
 }
 
@@ -839,7 +844,8 @@ function main()
   local wrong = {}
   for p in PLANTS do
     local got = findings_of(get(p, "path", "plant"), p.text, {})
-    if #got ~= 1 then push(wrong, "the plant " .. p.name .. " gave " .. #got .. " findings, not 1: " .. join(got, " | ")) end
+    local want = get(p, "findings", 1)
+    if #got ~= want then push(wrong, "the plant " .. p.name .. " gave " .. #got .. " findings, not " .. want .. ": " .. join(got, " | ")) end
   end
   local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))
   local files = 0
