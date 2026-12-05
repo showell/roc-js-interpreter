@@ -198,8 +198,12 @@ function script_check(script, what, args?, limit_ms?, summary?)
   local limit = 600000
   if limit_ms ~= nil then limit = limit_ms end
   local r = run(argv, {timeout_ms = limit, tail = 80, not_re = "^PASS "})
-  -- A run stopped by its timeout has no exit code: it failed.
-  if not has_key(r, "code") then r.code = -1 end
+  -- A run stopped by its timeout has no exit code: it failed, and says so,
+  -- since the tier's own lines stop wherever the limit caught it.
+  if not has_key(r, "code") then
+    r.code = -1
+    print(script .. ": stopped at check.shale's limit of " .. (limit // 60000) .. " minutes, a hang guard")
+  end
   if r.code ~= 0 then print(trim(r.out)) end
   -- The script's last line of its own: Shale's reports come after it, and
   -- a `── time:` line can quote an argument that holds line breaks.
@@ -302,7 +306,10 @@ function all()
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals", nil, 1800000)
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
   script_check("x86/remarks.shale", "each kernel's optimization remarks held to its golden")
-  script_check("kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals")
+  -- About four minutes alone, but 14 to 15 with lanes running, so the
+  -- default 10-minute limit failed it three times under load (2026-12-05);
+  -- 30 is a hang guard, as x86/programs' is.
+  script_check("kava/programs.shale", "KavaScript's front end: the identity on the corpus, counted mode, its tests held to node, its cost claims and its refusals", nil, 1800000)
   script_check("x86/kava.shale", "KavaScript compiled by js-x86, held to node, and the refused to their refusals")
   return nil
 end
