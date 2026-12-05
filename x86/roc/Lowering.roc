@@ -681,12 +681,16 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	program = { codes, trying }
 	# A jump to one of the runtime's stops reads none of the frame.
 	stops = |label| RuntimeCode.stop_labels.contains(label)
+	start_items = Runtime.start_items(main_label)
+	written = program.codes.map(|code| written_function(code, stops))
+	named = named_outside({ functions: written, others: start_items.concat(tail_statements) })
 	finished = RuntimePosts.posts({
-		program_statements: Runtime.start_items(main_label).concat(
+		program_statements: start_items.concat(
 			functions_trimmed({
-				functions: program.codes.map(|code| written_function(code, stops)),
+				functions: written,
 				trying: program.trying,
 				stops,
+				named,
 			}),
 		),
 		tail_statements,
@@ -3136,27 +3140,104 @@ WrittenWith : {
 ## whose handlers read the frame where no jump shows it. Run once, on the
 ## lowering that is the program's answer (`finished_code`), so the passes before
 ## it, and a lowering a versioned one replaces, pay nothing for it.
-## A jump to one of `stops` reads none of the frame. Each function's slow
-## ways then move after its end (ColdPaths).
+## A jump to one of `stops` reads none of the frame. A label of a function
+## is reached from outside it where `named` says so (`is_outside`). Each
+## function's slow ways then move after its end (ColdPaths).
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
 	stops : Str -> Bool,
+	named : NamedOutside,
 } -> List(Assembly.Statement)
-functions_trimmed = |{ functions, trying, stops }| {
+functions_trimmed = |{ functions, trying, stops, named }| {
 	functions.join_map(
 		|{ index, statements }|
 			if trying {
 				ColdPaths.slow_ways_last(statements)
 			} else {
-				# Only the function's own places' labels are named by its own
-				# statements alone; its entries are named from outside it.
-				own = "${LoweringBasics.code_label(index)}_"
-				outside = |label| !is_place_label(label, own)
+				outside = |label| is_outside(named, { index, label })
 				trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
 				ColdPaths.slow_ways_last(trimmed)
 			},
 	)
+}
+
+## Who names each label the program's statements name, before the
+## post-passes (FrameValues' `outside`): one function only (`Only`), or more
+## than one, or the start or the tail (`Shared`). Found once a compile, by
+## one walk of each function's statements and of the others' (the start's
+## and the tail's); the runtime's names are found once, when js-x86 is built
+## (`RuntimeCode.named`), and are read beside it, never joined into it.
+NamedOutside : Dict(Str, [Only(U64), Shared])
+
+## `NamedOutside` of the functions' statements and the others'.
+named_outside : {
+	functions : List({ index : U64, statements : List(Assembly.Statement) }),
+	others : List(Assembly.Statement),
+} -> NamedOutside
+named_outside = |{ functions, others }| {
+	var $named = Dict.empty()
+	for { index, statements } in functions {
+		for label in Assembly.named_labels(statements) {
+			naming = match $named.get(label) {
+				Ok(Only(owner)) if owner == index => Only(owner)
+				Ok(_) => Shared
+				Err(_) => Only(index)
+			}
+			$named = $named.insert(label, naming)
+		}
+	}
+	for label in Assembly.named_labels(others) {
+		$named = $named.insert(label, Shared)
+	}
+	$named
+}
+
+## Whether a label the function of `index` marks is named from outside it:
+## by another function, the start, the tail or the runtime. A label only the
+## function itself names (its `start`, which only its value entry's `jmp`
+## names, its value entry's `got` and `missing`) is not.
+is_outside : NamedOutside, { index : U64, label : Str } -> Bool
+is_outside = |named, { index, label }|
+	match named.get(label) {
+		Ok(Only(owner)) => owner != index
+		Ok(Shared) => True
+		Err(_) => RuntimeCode.named.contains(label)
+	}
+
+## A label named only by its own function is not named from outside it; one
+## named by another function, by the start or the tail, or by the runtime
+## is.
+expect {
+	functions = [
+		{
+			index: 0,
+			statements: [
+				Assembly.Statement.JmpTo("code_0_start"),
+				Mark("code_0_start"),
+				CallTo("code_1"),
+				Instruction(Ret),
+			],
+		},
+		{
+			index: 1,
+			statements: [
+				Assembly.Statement.Mark("code_1"),
+				JmpTo("code_1_3"),
+				Mark("code_1_3"),
+				CallTo("code_1"),
+				Instruction(Ret),
+			],
+		},
+	]
+	named = named_outside({ functions, others: [Assembly.Statement.CallTo("code_0")] })
+	runtime_label = RuntimeCode.named.to_list().first() ?? crash "the runtime names a label"
+	!is_outside(named, { index: 0, label: "code_0_start" })
+		and !is_outside(named, { index: 1, label: "code_1_3" })
+		and is_outside(named, { index: 1, label: "code_1" })
+		and is_outside(named, { index: 0, label: "code_0" })
+		and is_outside(named, { index: 0, label: runtime_label })
+		and !is_outside(named, { index: 0, label: "code_0_9" })
 }
 
 ## The facts a loop keeps hoisted (LoopInvariants) of the array `down`
@@ -3178,20 +3259,6 @@ hoisted_receiver = |site, { state, down }|
 ## where its side exits go, past anything placed before its head.
 generic_places : LoweringBasics.Versions -> List(U64)
 generic_places = |versions| versions.fast.to_list().map(|(_, fast)| fast.generic)
-
-## Whether a label is one of the function's places' (`code_<f>_<n>`, or one
-## of its own labels, `code_<f>_<n>_slow`), given `code_<f>_`.
-is_place_label : Str, Str -> Bool
-is_place_label = |label, own|
-	if label.starts_with(own) {
-		rest = label.to_utf8().drop_first(own.count_utf8_bytes())
-		match rest.first() {
-			Ok(byte) => byte >= '0' and byte <= '9'
-			Err(_) => False
-		}
-	} else {
-		False
-	}
 
 ## A versioned loop's guard or exit at the site (`Versioning`), lowered, or
 ## `Unversioned` for any other instruction.

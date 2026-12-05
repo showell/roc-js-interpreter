@@ -49,6 +49,12 @@ RuntimeCode :: [].{
 	## once, when js-x86 is built, not on every compile.
 	stop_labels : Set(Str)
 	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
+
+	## Every label the runtime names, found once, when js-x86 is built. It
+	## names no label of a program's, so a program reads it beside its own
+	## names (`Lowering.is_outside`), never joined into them.
+	named : Set(Str)
+	named = Assembly.named_labels(RuntimeCode.items)
 }
 
 ## The runtime's stops are the routines RuntimeBuilders declares, and each

@@ -29,7 +29,8 @@
 ## to a jump no longer names the hop; code taken out names nothing), so each
 ## round reads the names of the statements as that round left them. The
 ## passes after Jumps read the names as its last round left them, found
-## once (`RuntimePosts.posts_of_whole`, and `trial_posts`'s phases).
+## once (`RuntimePosts.posts_of_whole`, and RuntimePosts' phases beside
+## the runtime).
 ##
 ## **KNOWN ISSUE: THE 8 ROUNDS ARE A CAP, NOT A FIXPOINT.** Measured
 ## 2026-12-05 over the corpus (fib, the races, x86/tests, kava/tests, the

@@ -52,11 +52,13 @@
 ## a store through any other register can't reach the frame, and neither can
 ## a call. The caller (`Lowering.code_walk`) passes nothing of a program with
 ## a `try`, as for Registers: a throw lands in a handler that reads the frame
-## where no jump shows it. The labels another way may reach (a function's
-## entries, which a call or a closure record names) are given as `outside`,
-## and start with nothing known. Only the places from `rbp-8` down to
-## `rbp-1024`, 8 bytes each, are tracked for the stores: a store to any
-## other place stays. The stores' moves are left to Moves, which runs after
+## where no jump shows it. The labels another way may reach, those another
+## function, the start, the tail or the runtime names (a function's entries,
+## which a call or a closure record names), are given as `outside`
+## (`Lowering.is_outside`), and start with nothing known; a label only the
+## function's own statements name is met as any of its labels is. Only the
+## places from `rbp-8` down to `rbp-1024`, 8 bytes each, are tracked for the
+## stores: a store to any other place stays. The stores' moves are left to Moves, which runs after
 ## and takes out a move into a register nothing reads once its store is gone.
 import Assembly
 import Moves
