@@ -1,16 +1,16 @@
 // refused: cost: the rest `...` at line 5 stands where the cost check prices no copy: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a rest stands only at the top of `const [a, ...r] = name` or `for (const [a, ...r] of name)`: take the rest there, or read the items by index (line 5, column 14)
 // Adversarial pass 13: an unclaimed helper copies its parameter's first
 // item by a nested rest.
-function h(g) {
+function h(g: string[]): i64 {
   const [[...r]] = g;
-  return r.length;
+  return g.length;
 }
 
-function main(grid) cost linear(grid.length) {
-  return h(grid) + grid.length;
+function main(words: string[]): i64 cost linear(words.length) {
+  return h(words) + words.length;
 }
 
 size main(n) {
-  return [Array.from({ length: 2 }, () => Array.from({ length: n * n }, () => 1))];
+  return [Array.from({ length: 2 }, () => "w".repeat(n * n))];
 }
-console.log(main([[1, 2], [3]]));
+console.log(main(["ab", "c"]));

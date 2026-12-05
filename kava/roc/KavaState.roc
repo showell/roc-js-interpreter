@@ -10,6 +10,7 @@
 ## touches are copied as they were.
 import js.Lexer
 import Edits
+import KavaChecks
 import KavaCostSize
 import KavaTokens
 import KavaTypes
@@ -262,12 +263,24 @@ KavaState :: [].{
 
 	## A function's cost claim: its name ("" for none), and the bytes just
 	## inside its body's `{` and at its `}`; an arrow whose body is an
-	## expression has none (`Unframed`).
+	## expression has none (`Unframed`). What the function is, its
+	## parameters and whether it says its result's type go with it, for
+	## KavaRules.claims_measured.
 	Costed : {
 		name : Str,
 		claim : KavaState.Claim,
 		body : [Framed({ open : U64, close : U64 }), Unframed],
+		kind : KavaState.FunctionKind,
+		parameters : List(KavaChecks.Parameter),
+		result_said : Bool,
+		# The name a function expression is given (`const f = function`),
+		# "" for none: no claim is measured by it, but a fault names it.
+		bound_to : Str,
 	}
+
+	## What a function is: one written with `function`, a method of a class
+	## or an object, a class's constructor, or an arrow.
+	FunctionKind : [Function, Method, Constructor, Arrow]
 
 	## A program to read: its bytes, its tokens, and the file it came from,
 	## as its messages name it.

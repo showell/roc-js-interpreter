@@ -1,0 +1,12 @@
+// refused: cost: the claim subtracts `k`, but `k` is i64[]: a difference's smaller side is a number its `requires` bounds: take it as a number parameter, `k: i64` (line 4, column 38)
+// A difference's smaller side is a number the function's `requires`
+// bounds: an array subtracted is refused, naming a number parameter.
+function f(xs: i64[], k: i64[]): i64 cost linear(xs.length - k) requires k.length <= xs.length {
+  let s: i64 = 0;
+  for (let i: i64 = k.length; i < xs.length; i++) s += 1;
+  return s;
+}
+size f(n) {
+  return [Array.from({ length: n }, (_, i) => i), []];
+}
+console.log(f([1, 2, 3], [1]));

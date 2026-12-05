@@ -1,15 +1,15 @@
 // refused: cost: the loop at line 13 walks `b.length`, and `a` is given `b` at line 8, and `a` is grown and is given another value itself at line 8, so its size may pass n, past what the claim `xs.length` bounds: never grow `b` through an alias; grow `b` only by `b.push(e)` with one argument, `b[b.length] = e`, an index write proved below `b.length`, or a reset to `[]` (line 13, column 3)
-function f(xs) cost quadratic(xs.length) {
+function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // An alias made in the inner loop grows `b` n^2 times: fresh.kava's
   // `aliased` reads through one and grows nothing.
-  const b = [];
+  const b: i64[] = [];
   for (const x of xs) {
     for (const y of xs) {
       const a = b;
       a.push(y);
     }
   }
-  let t = 0;
+  let t: i64 = 0;
   for (const v of b) {
     for (const z of xs) t += v + z;
   }

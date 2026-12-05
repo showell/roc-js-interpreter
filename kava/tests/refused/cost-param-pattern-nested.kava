@@ -1,16 +1,16 @@
 // refused: cost: a parameter of `len` at line 5 is a pattern, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: take it by name and destructure it in the body, `const [a, ...r] = xs` (line 5, column 20)
 // Adversarial pass 13: a function nested in the claimed one, its parameter
-// a pattern `[...r]`, called on each row.
-function main(grid) cost linear(grid.length) {
+// a pattern `[...r]`, called on each word.
+function main(words: string[]): i64 cost linear(words.length) {
   function len([...r]) {
     return r.length;
   }
-  let t = 0;
-  for (let i = 0; i < grid.length; i++) t += len(grid[i]);
+  let t: i64 = 0;
+  for (const w of words) { len(w); t++; }
   return t;
 }
 
 size main(n) {
-  return [Array.from({ length: n }, () => Array.from({ length: n }, () => 1))];
+  return [Array.from({ length: n }, () => "a".repeat(n))];
 }
-console.log(main([[1, 2], [3]]));
+console.log(main(["ab", "c"]));

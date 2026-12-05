@@ -25,7 +25,9 @@ import js.Lexer
 import Edits
 import KavaBindings
 import KavaChecks
+import KavaCostSize
 import KavaState
+import KavaTypes
 
 KavaRules :: [].{
 	fault_at : KavaState.Use, Str -> Lexer.Fault
@@ -35,26 +37,229 @@ KavaRules :: [].{
 		column: met.column,
 	}
 
+	## Each `cost` claim, in the order the program writes them, held to what
+	## a claim may measure, before any other rule reads the program, so no
+	## loop is judged against a size that is a guess. In order, so the first
+	## refusal's fix leads to a program the next rule passes:
+	## - a claim on a method, a constructor or an arrow isn't enforced yet;
+	## - a claim needs its function's `size` generator, which measures it;
+	## - each name of its size is a parameter of its function: a body's
+	##   local, a top-level value or a name nothing declares is no size;
+	## - that parameter carries a type (a defaulted or a rest parameter is
+	##   left to the cost check's shape rule, whose fix comes first);
+	## - the type fits its use: a `.length` is an array's or a string's, and
+	##   a name by itself is a number's.
+	claims_measured : KavaState.State -> Try({}, Lexer.Fault)
+	claims_measured = |reader| {
+		# An addition whose enforcement isn't built is refused by its place,
+		# as `enforced_only` refuses: a drafted one before the claim comes
+		# first, whatever the claim's own fault.
+		drafted_first = reader.drafted.map(|drafted| drafted.index).min()
+		for costed in reader.cost_claims {
+			at = KavaState.token_at(reader, costed.claim.token)
+			refuse = |why| match drafted_first {
+				Ok(index) if index < costed.claim.token => KavaRules.enforced_only(reader)
+				_ => Err({ why, line: at.line, column: at.column })
+			}
+			named = if costed.name != "" {
+				"`${costed.name}`"
+			} else if costed.bound_to != "" {
+				"the function expression given to `${costed.bound_to}`"
+			} else {
+				"a function with no name"
+			}
+			unbuilt = match costed.kind {
+				Function => ""
+				Method => "a method"
+				Constructor => "a constructor"
+				Arrow => "an arrow function"
+			}
+			unusable = "isn't enforced yet, so a program can't use it"
+			if unbuilt != "" {
+				return refuse("a `cost` claim on ${unbuilt} ${unusable}")
+			}
+			if costed.name == "" and costed.bound_to != "" {
+				declare = "declare it, `function ${costed.bound_to}(...)`"
+				return refuse("a `cost` claim on ${named} ${unusable}: ${declare}")
+			}
+			if costed.name == "" or !reader.sizes.contains(costed.name) {
+				unmeasured = "a `cost` claim on ${named}, which has no `size` generator,"
+				return refuse("${unmeasured} ${unusable}")
+			}
+			match costed.claim.over {
+				Over({ size, .. }) => {
+					for (root, measure) in KavaRules.measured_roots(size) {
+						fault = KavaRules.root_fault(reader, { costed, named, root, measure })
+						if fault != "" {
+							return refuse("cost: ${fault}")
+						}
+					}
+				}
+				Constant => {}
+			}
+		}
+		Ok({})
+	}
+
+	## Each name a claim's size measures, and how: `xs` of `xs.length` by its
+	## length, `n` by itself, and a difference `a - b`'s `b`, which is
+	## subtracted, a number.
+	measured_roots : KavaCostSize.ClaimSize -> List((Str, KavaRules.RootUse))
+	measured_roots = |size| {
+		var $roots = []
+		for term in size.terms {
+			$roots = match term {
+				Plain(atom) => $roots.append((atom.root, KavaRules.measure_of(atom.measure)))
+				Difference({ larger, smaller }) => {
+					with_larger = $roots.append((larger.root, KavaRules.measure_of(larger.measure)))
+					with_larger.append((smaller, Subtracted))
+				}
+			}
+		}
+		$roots
+	}
+
+	## How a claim's size uses a name: by its length, by itself, or
+	## subtracted, a difference's smaller side.
+	RootUse : [Length, Value, Subtracted]
+
+	measure_of : [Value, Length] -> KavaRules.RootUse
+	measure_of = |measure| match measure {
+		Value => Value
+		Length => Length
+	}
+
+	## A sum's names by their measure, and a difference's two names.
+	expect {
+		parsed = KavaCostSize.parse("xs.length + n + to - from")
+		size = parsed ?? crash "KavaRules: the expect's size parses"
+		KavaRules.measured_roots(size) == [
+			("xs", Length),
+			("n", Value),
+			("to", Value),
+			("from", Subtracted),
+		]
+	}
+
+	## Why a name of a claim's size is no size of a typed parameter, or ""
+	## when it is one. A defaulted or a rest parameter is judged too: the
+	## cost check's shape rule, which refuses it after, runs in no counted
+	## build.
+	root_fault : KavaState.State,
+	{
+		costed : KavaState.Costed,
+		named : Str,
+		root : Str,
+		measure : KavaRules.RootUse,
+	} -> Str
+	root_fault = |reader, { costed, named, root, measure }| {
+		example = match measure {
+			Length => "`${root}: T[]` for an array of T, or `${root}: string`"
+			Value | Subtracted => "`${root}: i64`"
+		}
+		said = if costed.result_said {
+			""
+		} else {
+			"; give ${named} its result's type too"
+		}
+		match costed.parameters.find_first(|parameter| parameter.name == Named(root)) {
+			Err(NotFound) if KavaRules.is_destructured(reader, { costed, root }) => {
+				destructured = "a field of a destructured parameter of ${named}"
+				field = "the claim's size names `${root}`, ${destructured}"
+				alone = "a claim's size comes from its function's typed parameters alone"
+				own = "take `${root}` as a parameter of its own, ${example}, and claim it there"
+				"${field}: ${alone}: ${own}${said}"
+			}
+			Err(NotFound) => {
+				none = "the claim's size names `${root}`, which is no parameter of ${named}"
+				alone = "a claim's size comes from its function's typed parameters alone"
+				passed = "pass `${root}` as a typed parameter, ${example}, and claim it there"
+				"${none}: ${alone}: ${passed}${said}"
+			}
+			Ok(parameter) =>
+				match parameter.shape {
+					Untyped => {
+						parameter_of = "a parameter of ${named} with no type"
+						untyped = "the claim's size names `${root}`, ${parameter_of}"
+						alone = "a claim measures typed parameters alone"
+						"${untyped}, and ${alone}: type it by what it holds, ${example}${said}"
+					}
+					Typed(shape, text) => KavaRules.shape_fault({ shape, text, root, measure })
+				}
+		}
+	}
+
+	## Whether a name is bound by a pattern parameter of the claimed
+	## function: a name token between the pattern's first token and its
+	## close.
+	is_destructured : KavaState.State, { costed : KavaState.Costed, root : Str } -> Bool
+	is_destructured = |reader, { costed, root }| {
+		for parameter in costed.parameters {
+			if parameter.name == Patterned {
+				past = KavaState.past_closing(reader, parameter.index)
+				var $at = parameter.index
+				while $at < past {
+					if KavaState.token_at(reader, $at).kind == Name(root) {
+						return True
+					}
+					$at = $at + 1
+				}
+			}
+		}
+		False
+	}
+
+	## Why a typed parameter's type doesn't fit the claim's use of it, or "".
+	shape_fault : {
+		shape : KavaTypes.Shape,
+		text : Str,
+		root : Str,
+		measure : KavaRules.RootUse,
+	} -> Str
+	shape_fault = |{ shape, text, root, measure }| {
+		is_number = match shape {
+			Whole32 | Whole64 | Number => True
+			_ => False
+		}
+		is_lengthed = match shape {
+			Items(_) | Text => True
+			_ => False
+		}
+		measures = "a claim measures an array's or a string's length, or a number"
+		match measure {
+			Length if is_lengthed => ""
+			Length if is_number => {
+				claimed = "the claim measures `${root}.length`, but `${root}` is ${text}"
+				"${claimed}, a number, which has no length: claim the number itself, `${root}`"
+			}
+			Length => {
+				claimed = "the claim measures `${root}.length`, but `${root}` is ${text}"
+				"${claimed}, whose `length` is no size: ${measures}"
+			}
+			Value | Subtracted if is_number => ""
+			Value if is_lengthed => {
+				claimed = "the claim measures `${root}`, but `${root}` is ${text}"
+				read = "which a size would read as a number made from its items"
+				"${claimed}, ${read}: claim its length, `${root}.length`"
+			}
+			Value => {
+				claimed = "the claim measures `${root}`, but `${root}` is ${text}"
+				"${claimed}, which is no size: ${measures}"
+			}
+			Subtracted => {
+				claimed = "the claim subtracts `${root}`, but `${root}` is ${text}"
+				smaller = "a difference's smaller side is a number its `requires` bounds"
+				"${claimed}: ${smaller}: take it as a number parameter, `${root}: i64`"
+			}
+		}
+	}
+
 	## The first addition the program uses whose enforcement isn't built, by
-	## its place, refused: each the reader marked (`drafted`), and each
-	## function's `cost` claim with no `size` generator, which nothing would
-	## measure.
+	## its place, refused: each the reader marked (`drafted`). A claim with
+	## no `size` generator is refused before, by `claims_measured`.
 	enforced_only : KavaState.State -> Try({}, Lexer.Fault)
 	enforced_only = |reader| {
-		unmeasured = reader.cost_claims
-			.keep_if(|costed| costed.name == "" or !reader.sizes.contains(costed.name))
-			.map(
-				|costed| {
-					index = costed.claim.token
-					named = if costed.name == "" {
-						"a function with no name"
-					} else {
-						"`${costed.name}`"
-					}
-					{ what: "a `cost` claim on ${named}, which has no `size` generator,", index }
-				},
-			)
-		first = reader.drafted.concat(unmeasured).sort_with(
+		first = reader.drafted.sort_with(
 			|one, other|
 				if one.index < other.index {
 					Before

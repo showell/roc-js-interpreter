@@ -1,0 +1,16 @@
+// refused: cost: an array's `length` is written at line 6, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 6, column 8)
+// A nested function's own `rs`, an array it is given, hides the claimed
+// function's record `rs`: the `length` it writes is an array's.
+function f(rs: { length: i64 }, xs: i64[]): i64 cost linear(xs.length) {
+  function g(rs) {
+    rs.length = 0;
+  }
+  g([1, 2]);
+  let c: i64 = 0;
+  for (const x of xs) c++;
+  return c;
+}
+size f(n) {
+  return [{ length: n }, Array.from({ length: n }, (_, i) => i)];
+}
+console.log(f({ length: 3 }, [1, 2]));

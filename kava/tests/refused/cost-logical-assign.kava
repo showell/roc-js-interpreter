@@ -1,16 +1,16 @@
 // refused: cost: the loop at line 14 walks `zs.length`, and `zs` holds `ys` (line 12), which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 14, column 3)
-function total(vs) cost linear(vs.length) {
-  let s = 0;
+function total(vs: i64[]): i64 cost linear(vs.length) {
+  let s: i64 = 0;
   for (const v of vs) s += v;
   return s;
 }
 size total(n) {
   return [Array.from({ length: n }, (_, i) => i)];
 }
-function work(xs, ys) cost linear(xs.length) {
-  let zs = [];
+function work(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+  let zs: i64[] = [];
   zs &&= ys;
-  let s = 0;
+  let s: i64 = 0;
   for (const z of zs) s += z;
   return s + xs.length;
 }

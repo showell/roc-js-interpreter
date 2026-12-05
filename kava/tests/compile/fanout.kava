@@ -19,14 +19,14 @@
 //
 //@ n 32
 //@ bound 2.15
-function spin(n) cost linear(n) {
-  let count = 0;
-  let v_0 = [];
+function spin(n: i64): i64 cost linear(n) {
+  let count: i64 = 0;
+  let v_0: i64[] = [];
 //@ repeat
   let v_K = v_J;
   v_K = v_J;
 //@ end
-  for (let i = v_N.length; i < n; i++) count++;
+  for (let i: i64 = v_N.length; i < n; i++) count++;
   return count;
 }
 

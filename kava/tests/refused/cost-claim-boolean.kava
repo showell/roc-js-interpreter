@@ -1,0 +1,12 @@
+// refused: cost: the claim measures `b`, but `b` is boolean, which is no size: a claim measures an array's or a string's length, or a number (line 3, column 33)
+// A boolean is no size.
+function total(b: boolean): i64 cost linear(b) {
+  let t: i64 = 0;
+  return t;
+}
+
+size total(n) {
+  return [true];
+}
+
+console.log(total(true));

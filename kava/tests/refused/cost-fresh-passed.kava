@@ -1,14 +1,14 @@
 // refused: cost: the loop at line 12 walks `b.length`, and `b` is passed to `fill` at line 10, where another name may grow it unseen, so its size may pass n, past what the claim `xs.length` bounds: hold `b` by its own name alone; grow `b` only by `b.push(e)` with one argument, `b[b.length] = e`, an index write proved below `b.length`, or a reset to `[]` (line 12, column 3)
-function fill(b, xs) {
+function fill(b: i64[], xs: i64[]): void {
   for (const x of xs) {
     for (const y of xs) b.push(y);
   }
 }
-function f(xs) cost quadratic(xs.length) {
+function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // A helper may grow what it is given unseen.
-  const b = [];
+  const b: i64[] = [];
   fill(b, xs);
-  let t = 0;
+  let t: i64 = 0;
   for (const v of b) {
     for (const z of xs) t += v + z;
   }

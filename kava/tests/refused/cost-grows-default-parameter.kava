@@ -1,14 +1,13 @@
 // refused: cost: a parameter of `grow` at line 2 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 2, column 18)
-function grow(v, w = v) {
-  w.push(0);
-  return 0;
+function grow(v, w = [v]) {
+  return w;
 }
-function f(xs) cost linear(xs.length) {
+function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  let s = 0;
-  for (let i = 0; i < xs.length; i++) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
-    if (xs.length < n0 * n0) grow(xs);
+    if (xs.length < n0 * n0) grow(i);
   }
   return s;
 }

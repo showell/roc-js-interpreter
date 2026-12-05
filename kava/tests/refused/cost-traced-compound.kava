@@ -1,9 +1,9 @@
 // refused: cost: the loop at line 6 walks `m`, and `m` is written by `+=` at line 4, so kava can't trace it to a size the claim `xs.length` names: walk a parameter or a local by name (line 6, column 3)
-function work(xs, ys) cost linear(xs.length) {
-  let m = ys.length;
+function work(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+  let m: i64 = ys.length;
   m += 5;
-  let c = xs.length;
-  for (let i = 0; i < m; i++) c++;
+  let c: i64 = xs.length;
+  for (let i: i64 = 0; i < m; i++) c++;
   return c;
 }
 

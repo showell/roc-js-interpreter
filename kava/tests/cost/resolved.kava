@@ -2,25 +2,26 @@
 // called, a function called by its name, and, before the loop, a copy of the
 // walked array stored, its length set in a Map, an element written into
 // another array, a helper that stores only a length, and a plain alias.
-function weigh(v) {
+function weigh(v: i64): i64 {
   return v + 1;
 }
 
-function stashed(xs) cost linear(xs.length) {
-  const keep = [];
-  const m = new Map();
-  const firsts = [0];
+function stashed(xs: i64[]): i64 cost linear(xs.length) {
+  const keep: i64[][] = [];
+  const lengths: i64[] = [];
+  const m: Map<i64, i64> = new Map();
+  const firsts: i64[] = [0];
   const alias = xs;
   keep.push(xs.slice());
   m.set(0, xs.length);
   firsts[0] = xs[0];
   note(xs);
-  const fs = [1];
-  let s = 0;
-  for (let i = 0; i < alias.length; i++) s += weigh(fs[0]) + keep.length + m.size;
+  const fs: i64[] = [1];
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < alias.length; i++) s += weigh(fs[0]) + keep.length + m.size;
   return s + firsts[0];
-  function note(a) {
-    keep.push(a.length);
+  function note(a: i64[]): void {
+    lengths.push(a.length);
   }
 }
 

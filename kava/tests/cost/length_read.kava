@@ -1,14 +1,14 @@
 // The near misses of refused/cost-length-write-*: the walked array's length
 // read before the loop, through an alias and in a helper, never written.
-function measure(a, k) {
+function measure(a: i64[], k: i64): i64 {
   return a.length + k;
 }
 
-function main(xs, k) cost linear(xs.length) {
+function main(xs: i64[], k: i64): i64 cost linear(xs.length) {
   const zs = xs;
   const m = measure(xs, k);
-  let c = 0;
-  for (let i = 0; i < xs.length; i++) {
+  let c: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     c += 1;
   }
   for (const x of zs) {

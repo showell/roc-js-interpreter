@@ -1,0 +1,13 @@
+// The near miss of refused/cost-claim-untyped.kava: a claim measures its
+// typed parameters, and a parameter it doesn't measure may stay untyped.
+function total(xs: i64[], label): i64 cost linear(xs.length) {
+  let s: i64 = 0;
+  for (const x of xs) s += x;
+  return s;
+}
+
+size total(n) {
+  return [Array.from({ length: n }, (_, i) => i), "w"];
+}
+
+console.log(total([1, 2], "w"));

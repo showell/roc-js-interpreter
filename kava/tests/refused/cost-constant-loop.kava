@@ -1,6 +1,10 @@
 // refused: cost: the loop at line 4 runs n times, so `last` can be linear, not the declared constant: claim `cost linear(xs.length)`, or bound the loop by a literal, `for (let i = 0; i < 3; i++)` (line 4, column 3)
-function last(xs) cost constant {
-  let found = undefined;
+function last(xs: i64[]): i64 cost constant {
+  let found: i64 = 0;
   for (const x of xs) found = x;
   return found;
+}
+
+size last(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
 }

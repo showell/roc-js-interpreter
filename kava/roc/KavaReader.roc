@@ -1275,6 +1275,7 @@ KavaReader :: [].{
 					KavaState.advance($reader),
 					{
 						contract_of: Plain,
+						kind: Method,
 						invariants: [],
 						name: "",
 						site: $reader.at,
@@ -1287,6 +1288,7 @@ KavaReader :: [].{
 						keyed,
 						{
 							contract_of: Plain,
+							kind: Method,
 							invariants: [],
 							name: "",
 							site: $reader.at,
@@ -1333,6 +1335,7 @@ KavaReader :: [].{
 	## for none, which a cost claim is measured by.
 	Placing : {
 		contract_of : KavaReader.Member,
+		kind : KavaState.FunctionKind,
 		invariants : List(KavaChecks.Clause),
 		name : Str,
 		# The token the function starts at as the subset's parser places it:
@@ -1365,11 +1368,31 @@ KavaReader :: [].{
 			named,
 			{
 				contract_of: Plain,
+				kind: Function,
 				invariants: [],
 				name: name,
 				site: reader.at.minus_saturated(1),
 			},
 		)
+	}
+
+	## The name an unnamed function expression is given by its declaration
+	## (`const f = function (...)`), read from the two tokens before its
+	## `function`; "" for any other function.
+	bound_to : KavaState.State, KavaReader.Placing -> Str
+	bound_to = |reader, placing| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		is_expression = placing.kind == Function and placing.name == "" and placing.site >= 2
+		before = placing.site.minus_saturated(1)
+		is_assigned = kind(placing.site) == Name("function") and kind(before) == Punct("=")
+		if is_expression and is_assigned {
+			match kind(placing.site - 2) {
+				Name(word) => word
+				_ => ""
+			}
+		} else {
+			""
+		}
 	}
 
 	## A function from its parameters' `(` to its body's `}`.
@@ -1424,6 +1447,8 @@ KavaReader :: [].{
 			contracted,
 			{
 				contract: contract,
+				kind: placing.kind,
+				bound_to: KavaReader.bound_to(reader, placing),
 				name: placing.name,
 				claims: clauses.parsed.claims,
 				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1483,6 +1508,8 @@ KavaReader :: [].{
 				arrow,
 				{
 					contract: contract,
+					kind: Arrow,
+					bound_to: "",
 					name: "",
 					claims: clauses.parsed.claims,
 					proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1500,6 +1527,10 @@ KavaReader :: [].{
 					name: "",
 					claim: claim,
 					body: Unframed,
+					kind: Arrow,
+					parameters: contract.parameters,
+					result_said: contract.result != Untyped,
+					bound_to: "",
 				},
 			)
 			closed = {
@@ -2227,6 +2258,8 @@ KavaReader :: [].{
 	## for counted mode.
 	Costing : {
 		contract : KavaChecks.Contract,
+		kind : KavaState.FunctionKind,
+		bound_to : Str,
 		name : Str,
 		claims : List(KavaState.Claim),
 		# Whether an `ensures` KavaContracts proves names `result` here.
@@ -2284,6 +2317,10 @@ KavaReader :: [].{
 				name: costing.name,
 				claim: claim,
 				body: Framed({ open: open, close: closing.start }),
+				kind: costing.kind,
+				parameters: contract.parameters,
+				result_said: contract.result != Untyped,
+				bound_to: costing.bound_to,
 			},
 		)
 		declared = if costing.name == "" {
@@ -2759,6 +2796,7 @@ KavaReader :: [].{
 				named,
 				{
 					contract_of: placing,
+					kind: if (placing == Constructor) Constructor else Method,
 					invariants: invariants,
 					name: "",
 					site: key.at,
@@ -2973,6 +3011,7 @@ KavaReader :: [].{
 			at_parameters,
 			{
 				contract_of: Plain,
+				kind: Function,
 				invariants: [],
 				name: "",
 				site: reader.at,

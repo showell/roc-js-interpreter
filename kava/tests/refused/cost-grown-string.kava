@@ -1,6 +1,10 @@
-// refused: cost: the loop at line 4 runs n times and the string `s` grown at line 4 costs linear(s.length) each time, so the loop can be quadratic, not the declared linear(n): claim `cost quadratic(n)`, or take the growing of `s` out of the loop (line 4, column 35)
-function copied(n) cost linear(n) {
+// refused: cost: the loop at line 4 runs n times and the string `s` grown at line 4 costs linear(s.length) each time, so the loop can be quadratic, not the declared linear(n): claim `cost quadratic(n)`, or take the growing of `s` out of the loop (line 4, column 40)
+function copied(n: i64): i64 cost linear(n) {
   let s = "";
-  for (let i = 0; i < n; i++) s = s + "ab";
+  for (let i: i64 = 0; i < n; i++) s = s + "ab";
   return s.length;
+}
+
+size copied(n) {
+  return [n];
 }

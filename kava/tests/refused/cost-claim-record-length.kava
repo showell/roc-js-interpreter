@@ -1,0 +1,14 @@
+// refused: cost: the claim measures `r.length`, but `r` is { length: i64 }, whose `length` is no size: a claim measures an array's or a string's length, or a number (line 4, column 41)
+// A record's `length` field is no size: a claim measures an array's or a
+// string's length, or a number.
+function total(r: { length: i64 }): i64 cost linear(r.length) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < r.length; i++) s += i;
+  return s;
+}
+
+size total(n) {
+  return [{ length: n }];
+}
+
+console.log(total({ length: 3 }));

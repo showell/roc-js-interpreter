@@ -1,4 +1,4 @@
-// refused: cost: the loop at line 5 walks `G.length`, which the claim's size `G.length` names, but not as a parameter, so nothing bounds it by n: the claim's `G` bounds only a parameter of the function: pass `G` as a parameter and claim it there (line 5, column 3)
+// refused: cost: the claim's size names `G`, which is no parameter of `f`: a claim's size comes from its function's typed parameters alone: pass `G` as a typed parameter, `G: T[]` for an array of T, or `G: string`, and claim it there; give `f` its result's type too (line 3, column 14)
 const G = [1, 2, 3];
 function f() cost linear(G.length) {
   let s = 0;

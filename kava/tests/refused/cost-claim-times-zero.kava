@@ -1,5 +1,5 @@
-// refused: cost: the claim's size `xs.length + ys.length * 0` isn't a sum of names and `.length`s, `xs.length + k`, or a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`: write the size as one (line 2, column 20)
-function f(xs, ys) cost linear(xs.length + ys.length * 0) {
+// refused: cost: the claim's size `xs.length + ys.length * 0` isn't a sum of names and `.length`s, `xs.length + k`, or a difference `a - b` only when the function's `requires` proves `0 <= b` and `b <= a`: write the size as one (line 2, column 39)
+function f(xs: i64[], ys: i64[]): i64 cost linear(xs.length + ys.length * 0) {
   let s = 0;
   for (const y of ys) s += y;
   return s + xs.length;

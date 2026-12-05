@@ -66,6 +66,11 @@ KavaProgram :: [].{
 				Guarded
 			},
 		})?
+		# Each claim's size is held to typed parameters before any other rule
+		# reads the program; the drafts harness judges no claim.
+		if additions == EnforcedOnly {
+			KavaRules.claims_measured(reader)?
+		}
 		KavaRules.ghosts_kept_apart(reader)?
 		judged = KavaOwnership.found_in(reader)?
 		# The rules that resolve a name find its variable here, read once from
@@ -252,8 +257,8 @@ KavaProgram :: [].{
 		})
 		source = |loop| Str.join_with(
 			[
-				"function f(xs) cost linear(xs.length) {",
-				"  let s = 0;",
+				"function f(xs: i64[]): i64 cost linear(xs.length) {",
+				"  let s: i64 = 0;",
 				"  ${loop} s++;",
 				"  return s;",
 				"}",
@@ -264,9 +269,9 @@ KavaProgram :: [].{
 			"\n",
 		)
 		walked = |loop| read_of(source(loop))
-		down = walked("for (let i = xs.length; i > 0; i--)").is_ok()
-		reversed = walked("for (let i = 0; xs.length > i; i++)").is_ok()
-		unequal = KavaProgram.is_cost_refused(source("for (let i = 0; i !== xs.length; i++)"))
+		down = walked("for (let i: i64 = xs.length; i > 0; i--)").is_ok()
+		reversed = walked("for (let i: i64 = 0; xs.length > i; i++)").is_ok()
+		unequal = KavaProgram.is_cost_refused(source("for (let i: i64 = 0; i !== xs.length; i++)"))
 		down and reversed and unequal
 	}
 
@@ -303,6 +308,98 @@ KavaProgram :: [].{
 			source("k <= n", "for (let i: i32 = k; i < n; i++)"),
 		)
 		stepped and unstepped and floored and unfloored
+	}
+
+	## A local that reads itself in its initializer, `const a = a + 1`, is
+	## no proved floor: the proof meets its own variable again and ends,
+	## "not proved", rather than going round. The cost check reads it before
+	## the type rules, whose forward-read rule would refuse it, so the
+	## refusal is the floor's.
+	expect {
+		text = Str.join_with(
+			[
+				"function scan(n: i64): i64 cost linear(n) {",
+				"  let count: i64 = 0;",
+				"  const a = a + 1;",
+				"  for (let j = a; j < n; j++) count++;",
+				"  return count;",
+				"}",
+				"size scan(n) {",
+				"  return [n];",
+				"}",
+			],
+			"\n",
+		)
+		floor = Str.join_with(
+			[
+				"cost: the loop at line 4 counts from `a`, which kava can't prove is at least 0, ",
+				"so it can run more times than its bound: ",
+				"count from what kava proves is at least 0: a number at least 0, ",
+				"an array's or a string's length, a parameter its `requires` bounds below, ",
+				"the counter of a loop counting up from one of these, a `+` of these, ",
+				"a `%` whose left side is one, ",
+				"or a local given one of these once and never written again",
+			],
+			"",
+		)
+		judged = KavaProgram.read({
+			file: "floor.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		})
+		match judged {
+			Err(fault) => fault.why == floor and fault.line == 4 and fault.column == 3
+			Ok(_) => False
+		}
+	}
+
+	## The walked array's length written by a destructuring, an array's or an
+	## object's pattern, inside the loop, may grow it: the cost check refuses
+	## the loop. The type rules refuse the same write (a pattern can't hold
+	## what it writes to a typed array's length), and a program's other
+	## type faults (`const z: i64 = "s"`) after it too; the cost check reads
+	## the program first, so the refusal is the loop's.
+	expect {
+		source = |extra, write| Str.join_with(
+			[
+				"function f(xs: i64[]): i64 cost linear(xs.length) {",
+				"  const n0 = xs.length;",
+				"  let s: i64 = 0;${extra}",
+				"  for (let i: i64 = 0; i < xs.length; i++) {",
+				"    s += 1;",
+				"    if (xs.length < n0 * n0) ${write};",
+				"  }",
+				"  return s;",
+				"}",
+				"size f(n) {",
+				"  return [Array.from({ length: n }, (_, i) => i)];",
+				"}",
+			],
+			"\n",
+		)
+		grows = Str.join_with(
+			[
+				"cost: the loop at line 4 walks `xs`, ",
+				"which its body writes in a destructuring at line 6, ",
+				"so kava can't bound its trips by the claim `xs.length`: ",
+				"grow a fresh array instead, and walk it after the loop",
+			],
+			"",
+		)
+		is_grown = |text| match KavaProgram.read({
+			file: "grows.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		}) {
+			Err(fault) => fault.why == grows and fault.line == 4 and fault.column == 3
+			Ok(_) => False
+		}
+		listed = is_grown(source("", "[xs.length] = [xs.length + 1]"))
+		object = is_grown(source("", "({ v: xs.length } = { v: xs.length + 1 })"))
+		mistyped = is_grown(source(" const z: i64 = \"s\";", "[xs.length] = [xs.length + 1]"))
+		listed and object and mistyped
 	}
 
 	## Every function has a signature, an untyped one's types `Unknown`.

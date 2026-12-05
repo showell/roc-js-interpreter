@@ -1,13 +1,13 @@
 // refused: cost: the loop at line 11 walks `row.length`, and an item of `m` is grown by `push` at line 7, so its size may pass n, past what the claim `xs.length` bounds: grow no item of `m` once its items are walked: build each row as a local of its own (line 11, column 3)
-function f(xs) cost quadratic(xs.length) {
+function f(xs: i64[]): i64 cost quadratic(xs.length) {
   // A Map's row grown n^2 times through `get`, then walked.
-  const m = new Map();
+  const m: Map<i64, i64[]> = new Map();
   m.set(0, []);
   for (const x of xs) {
     for (const y of xs) m.get(0).push(y);
   }
   const row = m.get(0);
-  let t = 0;
+  let t: i64 = 0;
   for (const v of row) {
     for (const z of xs) t += z;
   }

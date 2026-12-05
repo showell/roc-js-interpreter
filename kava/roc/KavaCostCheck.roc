@@ -2430,16 +2430,6 @@ KavaCostCheck :: [].{
 			)
 			match looked {
 				Err(Bounded) => {}
-				Err(Coerced(coerced)) => {
-					return Ok(
-						KavaCostCheck.coerced_text({
-							walks: "${said} walks ${walked}",
-							coerced,
-							sized,
-							fix: Walk,
-						}),
-					)
-				}
 				Err(Unresolved(why)) => {
 					traced = "kava can't trace it to a size the claim `${sized}` names"
 					fix = "walk a parameter or a local by name"
@@ -3377,19 +3367,81 @@ KavaCostCheck :: [].{
 				is_stepped_before = stepper == Punct("++") or stepper == Punct("--")
 				if is_length and (KavaCostCheck.is_writing(kind($at + 2)) or is_stepped_before) {
 					here = KavaState.token_at(reader, $at + 1)
-					written = "an array's `length` is written at line ${here.line.to_str()}"
+					line = here.line.to_str()
 					unbounded = "so nothing bounds the size it sets by the claim"
-					fix = "make a new array instead, `xs.slice(0, k)`"
-					return Err({
-						why: "cost: ${written}, ${unbounded}: ${fix}",
-						line: here.line,
-						column: here.column,
-					})
+					why = match KavaCostCheck.record_written({ reader, own, at: $at }) {
+						Ok({ name, text }) => {
+							field = "the field `length` of `${name}`, a ${text}"
+							written = "${field}, is written at line ${line}"
+							unsure = "and kava refuses every `length` written in a claimed function"
+							fix = "keep the count in a field of another name, `count`"
+							"cost: ${written}, ${unsure}, ${unbounded}: ${fix}"
+						}
+						Err(Unwritten) => {
+							written = "an array's `length` is written at line ${line}"
+							fix = "make a new array instead, `xs.slice(0, k)`"
+							"cost: ${written}, ${unbounded}: ${fix}"
+						}
+					}
+					return Err({ why, line: here.line, column: here.column })
 				}
 				$at = $at + 1
 			}
 		}
 		Ok({})
+	}
+
+	## A record parameter written through: its name and its type as written.
+	WrittenField : { name : Str, text : Str }
+
+	## A `.length` write: the program, the claimed function it is judged
+	## under, and its `.`.
+	LengthWritten : {
+		reader : KavaState.State,
+		own : Str,
+		at : U64,
+	}
+
+	## The receiver of a `.length` write at `at` (its `.`), when it is a
+	## parameter, typed as a record, of the claimed function whose body holds
+	## the write in its own scope (no function nested in it holds it, whose
+	## names may hide the parameter): its name and its type as written, so
+	## the fault names the field it writes.
+	record_written : KavaCostCheck.LengthWritten -> Try(KavaCostCheck.WrittenField, [Unwritten])
+	record_written = |{ reader, own, at }| {
+		receiver = match KavaState.token_at(reader, at.minus_saturated(1)).kind {
+			Name(word) if at > 0 => word
+			_ => return Err(Unwritten)
+		}
+		byte = KavaState.token_at(reader, at).start
+		holds = |costed| match costed.body {
+			Framed({ open, close }) => costed.name == own and open <= byte and byte < close
+			Unframed => False
+		}
+		claimed = reader.cost_claims.find_first(holds)
+		open = match claimed {
+			Ok({ body: Framed(frame), .. }) => frame.open
+			_ => return Err(Unwritten)
+		}
+		parameters = match claimed {
+			Ok(costed) => costed.parameters
+			Err(NotFound) => return Err(Unwritten)
+		}
+		# The bodies that hold the write and start inside the claimed body:
+		# the claimed body's own alone, or a nested function's too.
+		inside = reader.bodies.count_if(
+			|stretch| {
+				starts = KavaState.token_at(reader, stretch.first).start
+				stretch.first <= at and at < stretch.past and starts >= open
+			},
+		)
+		if inside != 1 {
+			return Err(Unwritten)
+		}
+		match parameters.find_first(|parameter| parameter.name == Named(receiver)) {
+			Ok({ shape: Typed(Record(_), text), .. }) => Ok({ name: receiver, text })
+			_ => Err(Unwritten)
+		}
 	}
 
 	## The judging with each top-level function's summaries made, callees
@@ -5282,11 +5334,7 @@ KavaCostCheck :: [].{
 
 	## The first size an expression reaches that the claim doesn't bound,
 	## with the root it came through; none when every one is bounded; or,
-	## when the expression or a local on its way can't be traced, why. An
-	## array the claim measures by its length alone, reached as a value
-	## rather than its length (`j < ys - 0`, `const k = 1 + ys`), is read as
-	## a number made from its items, which its length doesn't bound
-	## (`Coerced`).
+	## when the expression or a local on its way can't be traced, why.
 	loose_size : KavaCostCheck.Judging,
 	{
 		range : KavaCostCheck.Span,
@@ -5300,12 +5348,7 @@ KavaCostCheck :: [].{
 			held : KavaCostCheck.SizeSource,
 			lengthed : Bool,
 		},
-		[
-			Bounded,
-			Unresolved(Str),
-			Overgrown(KavaCostCheck.GrowthFault),
-			Coerced({ root : Str, held : Str }),
-		],
+		[Bounded, Unresolved(Str), Overgrown(KavaCostCheck.GrowthFault)],
 	)
 	loose_size = |judging, found| {
 		reader = judging.reader
@@ -5336,9 +5379,6 @@ KavaCostCheck :: [].{
 			}
 			for held in reached {
 				lengthed = found.lengthed or root.lengthed or held.lengthed
-				if !lengthed and KavaCostSize.is_length_alone(found.size, held.name) {
-					return Err(Coerced({ root: root.name, held: held.name }))
-				}
 				is_loose = KavaCostCheck.is_unbounded(
 					reader,
 					{
@@ -5415,23 +5455,6 @@ KavaCostCheck :: [].{
 					},
 				)
 				match looked {
-					Err(Coerced(coerced)) => {
-						call = KavaState.one_line(
-							reader,
-							{ first: found.point.index, past: closed },
-						)
-						line = KavaState.token_at(reader, found.point.index).line.to_str()
-						passed = KavaState.one_line(reader, argument)
-						passes = "`${call}` at line ${line} passes `${passed}` for `${parameter}`"
-						return Ok(
-							KavaCostCheck.coerced_text({
-								walks: passes,
-								coerced,
-								sized: found.size.text,
-								fix: Pass,
-							}),
-						)
-					}
 					Ok(loose) => {
 						return Ok(
 							KavaCostCheck.callee_text(
@@ -5520,16 +5543,6 @@ KavaCostCheck :: [].{
 			head = "${reached}, walks `${passed}`"
 			match looked {
 				Err(Bounded) => {}
-				Err(Coerced(coerced)) => {
-					return Ok(
-						KavaCostCheck.coerced_text({
-							walks: head,
-							coerced,
-							sized: found.size.text,
-							fix: Pass,
-						}),
-					)
-				}
 				Err(Unresolved(why)) => {
 					traced = "kava can't trace it to a size the claim `${found.size.text}` names"
 					return Ok("${head}${why}, so ${traced}: pass a parameter or a local by name")
@@ -5619,33 +5632,6 @@ KavaCostCheck :: [].{
 		"${walks}, ${unnamed}, so nothing bounds it by n: ${fix}"
 	}
 
-	## The fault `loose_size` finds as `Coerced`: a walk, or a call's
-	## argument, that reads an array the claim measures by its length as a
-	## number (`j < ys - 0` under `linear(ys.length)`). JavaScript reads an
-	## array in a bound or a sum as a number made from its items (`[1e9] -
-	## 0` is 1e9, `1 + [5]` is "15"), which its length doesn't bound.
-	coerced_text : {
-		walks : Str,
-		coerced : { root : Str, held : Str },
-		sized : Str,
-		fix : [Walk, Pass],
-	} -> Str
-	coerced_text = |{ walks, coerced, sized, fix }| {
-		through = if coerced.root == coerced.held {
-			""
-		} else {
-			" (`${coerced.root}` holds `${coerced.held}`)"
-		}
-		reads = "which reads the array `${coerced.held}` as a number${through}"
-		made = "a bound or a sum reads an array as a number made from its items"
-		why = "${made}, which the claim `${sized}` doesn't bound"
-		verb = match fix {
-			Walk => "walk"
-			Pass => "pass"
-		}
-		"${walks}, ${reads}: ${why}: ${verb} `${coerced.held}.length` by name"
-	}
-
 	## The words for a size a nested function's parameter holds (a
 	## callback's item, `grid.forEach((row) => ...)`'s `row`): a claim names
 	## only the claimed function's parameters, so no term of one can bound
@@ -5653,16 +5639,19 @@ KavaCostCheck :: [].{
 	inner_parameter_fix : Str -> Str
 	inner_parameter_fix = |name| {
 		nested = "`${name}` is a parameter of a function nested in this one"
-		"${nested}, which no claim term can name, as no claim names an item's size"
+		"${nested}, which no claim term can name: a claim names its own function's parameters alone"
 	}
 
-	## The fix for a size the claim names by a name that is no parameter of
-	## the function (a top-level array): naming it again in the claim can't
-	## bound it, so the fix is to pass it in.
+	## The fix for a walk of a variable that shares a name of the claim's
+	## size but is no parameter of the function (one a nested function or a
+	## block declares): the claim's name bounds the parameter alone, so the
+	## fix is to pass the walked value in.
 	unparameterized_fix : Str -> Str
 	unparameterized_fix = |name| {
 		bound = "the claim's `${name}` bounds only a parameter of the function"
-		"${bound}: pass `${name}` as a parameter and claim it there"
+		array = "`${name}: T[]` for an array of T"
+		typed = "by what it holds, ${array}, `${name}: string` or `${name}: i64`"
+		"${bound}: pass `${name}` as a typed parameter, typed ${typed}, and claim it there"
 	}
 
 	## The second fix for a size a `requires` could bound

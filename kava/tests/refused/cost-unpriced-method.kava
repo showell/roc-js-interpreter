@@ -1,4 +1,9 @@
-// refused: cost: `xs.flatMap` at line 3 has no cost in kava's table: give `pairs` no cost claim, or call a method the table names (see kava/README.md's cost table) (line 3, column 13)
-function pairs(xs) cost linear(xs.length) {
-  return xs.flatMap((x) => [x, x]);
+// refused: cost: `xs.flatMap` at line 3 has no cost in kava's table: give `pairs` no cost claim, or call a method the table names (see kava/README.md's cost table) (line 3, column 6)
+function pairs(xs: i64[]): i64[] cost linear(xs.length) {
+  xs.flatMap((x) => [x, x]);
+  return xs;
+}
+
+size pairs(n) {
+  return [Array.from({ length: n }, (_, i) => i)];
 }

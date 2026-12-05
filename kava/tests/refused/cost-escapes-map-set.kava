@@ -1,10 +1,10 @@
 // refused: cost: the loop at line 7 walks `xs`, which the function stores by `set` at line 5, where anything may grow it, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 7, column 3)
 function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  const m = new Map();
+  const m: Map<i64, i64[]> = new Map();
   m.set(0, xs);
-  let s = 0;
-  for (let i = 0; i < xs.length; i++) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
     if (xs.length < n0 * n0) m.get(0).push(0);
   }

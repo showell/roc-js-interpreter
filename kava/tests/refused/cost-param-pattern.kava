@@ -5,11 +5,11 @@ function h([...r]) {
   return r.length;
 }
 
-function main(xs, ys) cost linear(ys.length) {
-  return h(xs) + ys.length;
+function main(xs: string, ys: i64[]): i64 cost linear(ys.length) {
+  h(xs); return ys.length;
 }
 
 size main(n) {
-  return [Array.from({ length: n }, () => 1), Array.from({ length: n }, () => 1)];
+  return ["a".repeat(n), Array.from({ length: n }, () => 1)];
 }
-console.log(main([1, 2], [3]));
+console.log(main("ab", [3]));

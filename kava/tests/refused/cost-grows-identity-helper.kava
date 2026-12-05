@@ -1,11 +1,11 @@
 // refused: cost: the loop at line 8 walks `xs`, which its body passes to a call at line 10 that may grow it, so kava can't bound its trips by the claim `xs.length`: grow a fresh array instead, and walk it after the loop (line 8, column 3)
-function same(v) {
+function same(v: i64[]): i64[] {
   return v;
 }
 function f(xs: i64[]): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  let s = 0;
-  for (let i = 0; i < xs.length; i++) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
     if (xs.length < n0 * n0) same(xs).push(0);
   }

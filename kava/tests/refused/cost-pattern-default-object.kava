@@ -1,9 +1,9 @@
 // refused: cost: the default value at line 6 is no literal, and it runs each time its pattern is given `undefined`, on every trip of a loop whose head holds it, where the check doesn't price it: in a function the cost check reads (a claimed one, one its calls reach, or one written inside either), a pattern's default is a literal or nothing: read the item, then test it in the body: `const [a] = r; const v = a === undefined ? d : a` (line 6, column 16)
 // Adversarial pass 14: an object pattern's default in a loop's head runs
 // on every trip whose item lacks the key.
-function keyed(objs) cost linear(objs.length) {
-  let t = 0;
-  for (const { k = objs.indexOf(null) } of objs) t += k;
+function keyed(objs: { j: i64 }[]): i64 cost linear(objs.length) {
+  let t: i64 = 0;
+  for (const { k = objs.length + objs.indexOf({ j: 0 }) } of objs) t++;
   return t;
 }
 

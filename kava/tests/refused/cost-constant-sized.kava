@@ -1,4 +1,4 @@
-// refused: `constant` takes no size: write `cost constant` (line 2, column 33)
-function first(xs) cost constant(xs.length) {
+// refused: `constant` takes no size: write `cost constant` (line 2, column 45)
+function first(xs: i64[]): i64 cost constant(xs.length) {
   return xs[0];
 }

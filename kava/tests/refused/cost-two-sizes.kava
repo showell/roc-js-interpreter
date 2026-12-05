@@ -1,4 +1,4 @@
-// refused: a claim is over one size: write several as a sum, `cost linear(xs.length + ys.length)` (line 2, column 44)
-function both(xs, ys) cost linear(xs.length, ys.length) {
+// refused: a claim is over one size: write several as a sum, `cost linear(xs.length + ys.length)` (line 2, column 63)
+function both(xs: i64[], ys: i64[]): i64 cost linear(xs.length, ys.length) {
   return xs.length + ys.length;
 }

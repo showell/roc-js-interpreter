@@ -1,7 +1,7 @@
 // refused: cost: the loop at line 4 walks `ys.length`, which the claim's size `xs.length` doesn't name, so nothing bounds it by n: claim `cost linear(xs.length + ys.length)` (line 4, column 3)
-function count(xs, ys) cost linear(xs.length) {
-  let n = xs.length;
-  for (let i = 0; i < ys.length; i++) n++;
+function count(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+  let n: i64 = xs.length;
+  for (let i: i64 = 0; i < ys.length; i++) n++;
   return n;
 }
 

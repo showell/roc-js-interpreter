@@ -1,6 +1,6 @@
-// refused: cost: the claim's size `xs.length` names `xs`, which the body writes at line 4, so the size the claim reads at entry isn't the one it walks: leave `xs` as it is given (line 2, column 20)
-function f(xs, ys) cost linear(xs.length) {
-  let s = 0;
+// refused: cost: the claim's size `xs.length` names `xs`, which the body writes at line 4, so the size the claim reads at entry isn't the one it walks: leave `xs` as it is given (line 2, column 39)
+function f(xs: i64[], ys: i64[]): i64 cost linear(xs.length) {
+  let s: i64 = 0;
   xs = ys;
   for (const x of xs) s += x;
   return s;

@@ -2084,6 +2084,30 @@ KavaBindings :: [].{
 		}
 	}
 
+	## kava's own `divTrunc` and `divFloor` trace their dividend: a part of a
+	## size by a number. A function of the program that takes either name is
+	## no division of kava's, found by its binding, never by its spelling, so
+	## its answer traces nothing. (The reserved-name rule refuses every program
+	## that declares one, so this holds the trace itself.)
+	expect {
+		value_of = |text| match Parser.program_of(text, Core) {
+			Ok(tree) => match tree.statements.last() {
+				Ok(Declare(_, [{ init: Initialized(value), .. }])) => value
+				_ => crash "KavaBindings: the expect's program ends in a declaration"
+			}
+			Err(_) => crash "KavaBindings: the expect's program parses"
+		}
+		divided = |name| Str.concat("const n = [1];\n", "const m = ${name}(n, 2);")
+		declared = |name| Str.concat("function ${name}(a, b) { return a; }\n", divided(name))
+		is_traced = |name| match KavaBindings.size_sources(value_of(divided(name))) {
+			Ok([{ name: "n", .. }]) => True
+			_ => False
+		}
+		is_opaque = |name| KavaBindings.size_sources(value_of(declared(name))) == Err(Opaque)
+		kavas = is_traced("divTrunc") and is_traced("divFloor")
+		kavas and is_opaque("divTrunc") and is_opaque("divFloor")
+	}
+
 	## A variable's key, the same for the same variable.
 	key_of : KavaBindings.Variable -> Str
 	key_of = |variable| "${variable.scope.to_str()}.${variable.index.to_str()}"

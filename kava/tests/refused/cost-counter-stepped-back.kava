@@ -1,8 +1,8 @@
 // refused: cost: the loop at line 5 writes its counter `i` in its body, so kava can't bound its trips by the claim `xs.length`: write the counter in the loop's update alone (line 5, column 3)
-function f(xs) cost linear(xs.length) {
-  let s = 0;
-  let r = 0;
-  for (let i = 0; i < xs.length; i++) {
+function f(xs: i64[]): i64 cost linear(xs.length) {
+  let s: i64 = 0;
+  let r: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
     if (r < xs.length * xs.length) { r++; i--; }
   }

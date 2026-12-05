@@ -1,4 +1,4 @@
 kava cost: owned.kava at n = 1024 to 8192, each ratio within 1/24 of its class's
-FAIL statically (owned.kava): cost: the loop at line 17 runs n times and the string `s` grown at line 17 costs linear(s.length) each time, so the loop can be quadratic, not the declared linear(n): claim `cost quadratic(n)`, or take the growing of `s` out of the loop (line 17, column 35)
+FAIL statically (owned.kava): cost: the loop at line 17 runs n times and the string `s` grown at line 17 costs linear(s.length) each time, so the loop can be quadratic, not the declared linear(n): claim `cost quadratic(n)`, or take the growing of `s` out of the loop (line 17, column 40)
 kava cost: not measured, since the static check refuses the program
 [exit 1]

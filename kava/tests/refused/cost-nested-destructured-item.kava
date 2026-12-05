@@ -1,12 +1,12 @@
-// refused: cost: the loop at line 5 walks `a`, and `a` is an item of the array its loop at line 4 walks, and no claim names an item's size, so kava can't trace it to a size the claim `ps.length` names: walk a parameter or a local by name (line 5, column 5)
-function spans(ps) cost quadratic(ps.length) {
-  let t = 0;
+// refused: cost: the loop at line 5 walks `a.length`, and `a` is an item of the array its loop at line 4 walks, and no claim names an item's size, so kava can't trace it to a size the claim `ps.length` names: walk a parameter or a local by name (line 5, column 5)
+function spans(ps: string[]): i64 cost quadratic(ps.length) {
+  let t: i64 = 0;
   for (const [a, b] of ps) {
-    for (let i = 0; i < a; i++) t += b;
+    for (const c of a) t++;
   }
   return t;
 }
 size spans(n) {
-  return [Array.from({ length: n }, () => [1, 2])];
+  return [Array.from({ length: n }, () => "ab")];
 }
-console.log(spans([[1, 2]]));
+console.log(spans(["ab"]));

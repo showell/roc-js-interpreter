@@ -1,14 +1,14 @@
-// refused: cost: an array's `length` is written at line 7, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 7, column 35)
-function f(xs) cost linear(xs.length) {
+// refused: cost: the field `length` of `rs`, a { length: i64 }, is written at line 7, and kava refuses every `length` written in a claimed function, so nothing bounds the size it sets by the claim: keep the count in a field of another name, `count` (line 7, column 35)
+function f(xs: i64[], rs: { length: i64 }): i64 cost linear(xs.length) {
   const n0 = xs.length;
-  let s = 0;
-  for (let i = 0; i < xs.length; i++) {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < xs.length; i++) {
     s += 1;
-    if (xs.length < n0 * n0) ++xs.length;
+    if (xs.length < n0 * n0) ++rs.length;
   }
   return s;
 }
 size f(n) {
-  return [Array.from({ length: n }, (_, i) => i)];
+  return [Array.from({ length: n }, (_, i) => i), { length: 0 }];
 }
-console.log(f([1, 2, 3]));
+console.log(f([1, 2, 3], { length: 0 }));
