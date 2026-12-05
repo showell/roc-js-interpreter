@@ -16,7 +16,9 @@
 ## renamed only when it has a loop, or calls no function of the program (a
 ## leaf, such as the Nibble machine's `step`, whose few loads and stores of
 ## its places outnumber the saves), so recursive fib, which has neither,
-## pays nothing for it; when nothing in it names `rbp` but as such a place's base;
+## pays nothing for it; when its frame follows FrameValues' frame rule
+## (`FrameValues.frame_made_at_entries`: made at its entries, taken down
+## before `pop rbp`, `rbp` otherwise only a memory operand's base);
 ## and a spare register the function names itself (`rbx` in a function that
 ## captures cells) is left to it, the places going to the others. The caller
 ## (`Lowering.code_walk`) renames nothing in a program with a `try`: a throw
@@ -92,7 +94,7 @@ Registers :: [].{
 		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
 	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
-		if !worth_renaming {
+		if !worth_renaming or !FrameValues.frame_made_at_entries(statements) {
 			return statements
 		}
 		var $counts = Dict.empty()
@@ -123,10 +125,6 @@ Registers :: [].{
 									_ => {}
 								}
 							}
-					}
-					names_frame = direct_registers(instruction).any(is_frame_pointer)
-					if names_frame and !is_frame_making(instruction) {
-						return statements
 					}
 				}
 				_ => {}
@@ -385,16 +383,6 @@ promotes_to = |statements, expected| {
 ## The place at `displacement` from `rbp`.
 place : I32 -> X86.Mem
 place = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
-
-## The instructions that make a frame and take it down, which name `rbp` as
-## a register and are left as they are.
-is_frame_making : X86.Instruction -> Bool
-is_frame_making = |instruction|
-	match instruction {
-		Push(Rbp) | Pop(Rbp) => True
-		MovRegReg({ to: Rbp, from: Rsp }) | MovRegReg({ to: Rsp, from: Rbp }) => True
-		_ => False
-	}
 
 ## The displacement of the place at `rbp` that one of the four plain moves
 ## loads or stores.
@@ -777,4 +765,49 @@ expect {
 		}
 	}
 	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
+}
+
+## Registers renames only a function whose frame follows FrameValues' frame
+## rule: a second `push rbp` a jump can reach (a new frame base mid-body)
+## keeps every place in the frame, while a place's address taken still
+## passes the rule and is barred here.
+expect {
+	load = |displacement| Assembly.Statement.Instruction(
+		MovRegMem({ to: Rcx, from: place(displacement) }),
+	)
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	loads = List.repeat(load(-8), 5)
+	reentered = [
+		prologue,
+		loads,
+		[JccTo({ condition: E, label: "second" }), Mark("second")],
+		prologue,
+		epilogue,
+	].join()
+	addressed = [
+		prologue,
+		loads,
+		[Instruction(Lea({ to: Rdi, from: place(-16) }))],
+		epilogue,
+	].join()
+	promote = |statements|
+		Registers.promote_statements({
+			statements,
+			frame_bytes: 16,
+			worth_renaming: True,
+			stops: |_| False,
+		})
+	made = |statements| Assembly.assemble(statements)
+	made(reentered).is_ok()
+		and made(promote(reentered)) == made(reentered)
+		and FrameValues.frame_made_at_entries(addressed)
+		and made(promote(addressed)) != made(addressed)
 }

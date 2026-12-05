@@ -131,6 +131,12 @@ FrameValues :: [].{
 		items_in_running_order($backward)
 	}
 
+	## Whether the function's frame follows FrameValues' frame rule, its
+	## places at `rbp` named as memory operands' bases (Registers bars any
+	## but the plain moves' itself): Registers renames only such a function.
+	frame_made_at_entries : List(Assembly.Statement) -> Bool
+	frame_made_at_entries = |statements| frame_follows_rule(statements, BasedPlaces)
+
 	## Whether the place at `offset` may be live in `live`: an untracked
 	## place always may.
 	may_be_live : FrameValues.Live, I32 -> Bool
@@ -143,33 +149,64 @@ FrameValues :: [].{
 
 ## Whether each frame the function makes is made at one of its entries,
 ## taken down only just before a `pop rbp`, and otherwise named only as the
-## base of plain places. An allow-list: `push rbp`, with `mov rbp, rsp`
-## right after it and only there, starts the function, or follows a `jmp`
-## or `ret` with no label between that a jump of the function names, so
-## only a call reaches it (a function a value may hold has a second entry,
-## each making the same frame, the first jumping past the second's
-## prologue). Before the first, nothing names `rbp`. After it, `mov rsp,
-## rbp`, `pop rbp` only right after that, and any other instruction only
-## when it is a plain move of a place or `names_rbp` knows it doesn't name
-## `rbp`.
+## base of plain places: the frame rule, with `PlainPlaces` (FrameValues'
+## own view).
 plain_frame : List(Assembly.Statement) -> Bool
-plain_frame = |statements| {
+plain_frame = |statements| frame_follows_rule(statements, PlainPlaces)
+
+## The frame rule, an allow-list. `push rbp`, with `mov rbp, rsp` right after
+## it and nothing between but labels no jump names, starts the function, or
+## follows a `jmp` or `ret` with no label between that a jump of the
+## function names, so only a call reaches it (a function a value may hold
+## has a second entry, each making the same frame, the first jumping past
+## the second's prologue). Before the first, nothing names `rbp`. After it,
+## `mov rsp, rbp`, `pop rbp` only right after that and then only `ret`, and
+## any other instruction only when `names_rbp` knows it doesn't name `rbp`
+## or it names `rbp` as `places` allows: `PlainPlaces`, only in a plain
+## move of a place; `BasedPlaces` (Registers' view, which bars the places
+## it can't rename itself), only as a memory operand's base.
+frame_follows_rule : List(Assembly.Statement), [PlainPlaces, BasedPlaces] -> Bool
+frame_follows_rule = |statements, places| {
 	jumped = jumped_labels(statements)
 	var $before = Unframed
 	# Whether a label a jump names lies since the last `jmp` or `ret`.
 	var $jumped_into = False
 	for statement in statements {
+		# Between `push rbp` and `mov rbp, rsp`, and after `pop rbp`, only
+		# the one instruction that must come next, and labels no jump names.
+		bound = match ($before, statement) {
+			(PushedRbp, Instruction(MovRegReg({ to: Rbp, from: Rsp }))) => Passes
+			(PoppedRbp, Instruction(Ret)) => Passes
+			(PushedRbp, Mark(label)) | (PoppedRbp, Mark(label)) =>
+				if jumped.contains(label) {
+					Refused
+				} else {
+					Passes
+				}
+			(PushedRbp, _) | (PoppedRbp, _) => Refused
+			_ => Unbound
+		}
+		if bound == Refused {
+			return False
+		}
 		match statement {
 			Instruction(instruction) => {
 				allowed = match (instruction, $before) {
+					(_, PushedRbp) | (_, PoppedRbp) => True
 					(Push(Rbp), Unframed) => True
 					(Push(Rbp), Ended) => !$jumped_into
-					(MovRegReg({ to: Rbp, from: Rsp }), PushedRbp) => True
-					(_, PushedRbp) => False
 					(_, Unframed) => names_rbp(instruction) == Ok(False)
 					(Pop(Rbp), TookDownFrame) => True
 					(MovRegReg({ to: Rsp, from: Rbp }), _) => True
-					_ => is_plain_place_move(instruction) or names_rbp(instruction) == Ok(False)
+					_ =>
+						names_rbp(instruction)
+							== Ok(False)
+							or (
+								match places {
+									PlainPlaces => is_plain_place_move(instruction)
+									BasedPlaces => names_rbp_as_base(instruction)
+								}
+							)
 				}
 				if !allowed {
 					return False
@@ -178,6 +215,7 @@ plain_frame = |statements| {
 					(Push(Rbp), _) => PushedRbp
 					(_, Unframed) => Unframed
 					(MovRegReg({ to: Rsp, from: Rbp }), _) => TookDownFrame
+					(Pop(Rbp), _) => PoppedRbp
 					(Ret, _) => Ended
 					_ => Framed
 				}
@@ -185,7 +223,6 @@ plain_frame = |statements| {
 			}
 			JmpTo(_) =>
 				match $before {
-					PushedRbp => return False
 					Unframed => {}
 					_ => {
 						$before = Ended
@@ -200,7 +237,41 @@ plain_frame = |statements| {
 			_ => {}
 		}
 	}
-	$before != PushedRbp
+	$before != PushedRbp and $before != PoppedRbp
+}
+
+## Whether an instruction names `rbp` only as its memory operand's base:
+## one of the moves through memory, with neither its register operand nor
+## its memory operand's index `rbp`.
+names_rbp_as_base : X86.Instruction -> Bool
+names_rbp_as_base = |instruction| {
+	base_only = |mem|
+		match mem {
+			Based(
+				{
+					base: _,
+					index: Scaled({ reg, scale: _ }),
+					displacement: _,
+				},
+			) => !is_rbp(reg)
+			Based(
+				{
+					base: _,
+					index: NoIndex,
+					displacement: _,
+				},
+			) => True
+			Rip(_) => True
+		}
+	match instruction {
+		MovRegMem({ to, from }) | Lea({ to, from }) | MovzxByteLoad({ to, from }) =>
+			!is_rbp(to) and base_only(from)
+		MovMemReg({ to, from }) => !is_rbp(from) and base_only(to)
+		MovByteStore({ to, from: _ }) => base_only(to)
+		MovsdLoad({ to: _, from }) => base_only(from)
+		MovsdStore({ to, from: _ }) => base_only(to)
+		_ => False
+	}
 }
 
 ## The labels the function's jumps name.
@@ -1319,4 +1390,28 @@ expect {
 	plain_frame(two_entries([Mark("direct")], []))
 		and !plain_frame(two_entries([Mark("direct")], back))
 		and !plain_frame(two_entries([Mark("direct"), Instruction(Div(Rcx))], []))
+}
+
+## Between `push rbp` and `mov rbp, rsp` no label a jump names passes, and
+## after `pop rbp` only `ret`: a place's move there reads the caller's
+## frame.
+expect {
+	slot_load = Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-8) }))
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+	]
+	function = |between, after| [
+		[Assembly.Statement.Instruction(Push(Rbp))],
+		between,
+		[Instruction(MovRegReg({ to: Rbp, from: Rsp }))],
+		[slot_load, JccTo({ condition: E, label: "inside" })],
+		epilogue,
+		after,
+		[Instruction(Ret)],
+	].join()
+	plain_frame(function([Mark("unnamed")], []))
+		and !plain_frame(function([Mark("inside")], []))
+		and !plain_frame(function([], [slot_load]))
+		and !plain_frame(function([], [Mark("inside")]))
 }
