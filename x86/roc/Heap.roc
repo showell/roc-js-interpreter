@@ -1174,7 +1174,7 @@ allocate_items = [
 	Emit.store(Heap.allocations_place, Rdx),
 	Emit.imm(Rdx, Heap.mapped_size),
 	Emit.cmp(Rdi, Rdx),
-	Emit.jcc(A, Heap.too_big),
+	Emit.jcc(Ae, Heap.too_big),
 	Emit.plus_imm(Rdi, 7),
 	Emit.bit_and_imm(Rdi, -8),
 	Emit.lea(Rcx, Emit.mem(Rdi, 7)),
