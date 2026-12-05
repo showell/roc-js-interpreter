@@ -349,6 +349,54 @@ KavaProgram :: [].{
 		}
 	}
 
+	## The walked array's length written by a destructuring, an array's or an
+	## object's pattern, inside the loop, may grow it: the cost check refuses
+	## the loop. The type rules refuse the same write (a pattern can't hold
+	## what it writes to a typed array's length), and a program's other
+	## type faults (`const z: i64 = "s"`) after it too; the cost check reads
+	## the program first, so the refusal is the loop's.
+	expect {
+		source = |extra, write| Str.join_with(
+			[
+				"function f(xs: i64[]): i64 cost linear(xs.length) {",
+				"  const n0 = xs.length;",
+				"  let s: i64 = 0;${extra}",
+				"  for (let i: i64 = 0; i < xs.length; i++) {",
+				"    s += 1;",
+				"    if (xs.length < n0 * n0) ${write};",
+				"  }",
+				"  return s;",
+				"}",
+				"size f(n) {",
+				"  return [Array.from({ length: n }, (_, i) => i)];",
+				"}",
+			],
+			"\n",
+		)
+		grows = Str.join_with(
+			[
+				"cost: the loop at line 4 walks `xs`, ",
+				"which its body writes in a destructuring at line 6, ",
+				"so kava can't bound its trips by the claim `xs.length`: ",
+				"grow a fresh array instead, and walk it after the loop",
+			],
+			"",
+		)
+		is_grown = |text| match KavaProgram.read({
+			file: "grows.kava",
+			text,
+			claims: Checked,
+			additions: EnforcedOnly,
+		}) {
+			Err(fault) => fault.why == grows and fault.line == 4 and fault.column == 3
+			Ok(_) => False
+		}
+		listed = is_grown(source("", "[xs.length] = [xs.length + 1]"))
+		object = is_grown(source("", "({ v: xs.length } = { v: xs.length + 1 })"))
+		mistyped = is_grown(source(" const z: i64 = \"s\";", "[xs.length] = [xs.length + 1]"))
+		listed and object and mistyped
+	}
+
 	## Every function has a signature, an untyped one's types `Unknown`.
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)

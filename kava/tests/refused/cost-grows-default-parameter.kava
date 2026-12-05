@@ -1,5 +1,5 @@
 // refused: cost: a parameter of `grow` at line 2 has a default value, but a function the cost check reads (a claimed one, one its calls reach, or one written inside either) takes each parameter as a plain name, with its type, and nothing else: drop the default and pass the value at every call (line 2, column 18)
-function grow(v, w = v + 1) {
+function grow(v, w = [v]) {
   return w;
 }
 function f(xs: i64[]): i64 cost linear(xs.length) {
