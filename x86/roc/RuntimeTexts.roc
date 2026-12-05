@@ -312,6 +312,26 @@ texts = [
 		"runtime_text_text_of_function",
 		"x86: a string made of a function, its source's text, is not compiled yet\n",
 	),
+	# A value whose tag a routine doesn't name stops it, never read as
+	# another kind (x86/tag_dispatch.shale).
+	(
+		"runtime_text_unknown_text_of",
+		"x86: a string made of a value of a tag `String` doesn't know\n",
+	),
+	(
+		"runtime_text_unknown_next_item",
+		"x86: a walk's next item of a value that is no array, Map or Set\n",
+	),
+	(
+		"runtime_text_unknown_to_number",
+		"x86: a number made of a value that is no number or constant\n",
+	),
+	(
+		"runtime_text_unknown_collection_next",
+		"x86: a Map's or a Set's walk of a value that is neither\n",
+	),
+	("runtime_text_unknown_concat", "x86: `concat` of a value of a tag it doesn't know\n"),
+	("runtime_text_unknown_keys", "x86: the properties of a value of a tag it doesn't know\n"),
 	(
 		"runtime_text_not_a_function",
 		Str.concat(

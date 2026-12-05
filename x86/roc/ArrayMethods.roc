@@ -745,9 +745,23 @@ search_items = {
 			.concat([
 				Emit.cmp_imm(Rcx, Boxing.array_tag),
 				Emit.jcc(E, "runtime_concat_items"),
-				Emit.jmp("runtime_push_item"),
-				Emit.mark("runtime_concat_items"),
+				# Any other value of a tag named here is one item; any other tag
+				# stops (x86/tag_dispatch.shale).
+				Emit.cmp_imm(Rcx, Boxing.first_tag),
+				Emit.jcc(B, "runtime_push_item"),
+				Emit.cmp_imm(Rcx, Boxing.first_tag),
+				Emit.jcc(E, "runtime_push_item"),
+				Emit.cmp_imm(Rcx, Boxing.string_tag),
+				Emit.jcc(E, "runtime_push_item"),
+				Emit.cmp_imm(Rcx, Boxing.object_tag),
+				Emit.jcc(E, "runtime_push_item"),
+				Emit.cmp_imm(Rcx, Boxing.function_tag),
+				Emit.jcc(E, "runtime_push_item"),
+				Emit.cmp_imm(Rcx, Boxing.collection_tag),
+				Emit.jcc(E, "runtime_push_item"),
 			])
+			.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_concat"))
+			.concat([Emit.mark("runtime_concat_items")])
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
 			.concat([
 				Emit.mov(R9, Rsi),

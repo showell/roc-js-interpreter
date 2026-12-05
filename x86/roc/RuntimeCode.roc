@@ -12,6 +12,7 @@
 ## lives one module above them all.
 import ArrayMethods
 import Assembly
+import Boxing
 import Collections
 import Inspect
 import LanguageRoutines
@@ -24,6 +25,7 @@ import RuntimeTexts
 import StringMethods
 import Timers
 import TypedLowering
+import X86
 
 RuntimeCode :: [].{
 
@@ -62,4 +64,133 @@ RuntimeCode :: [].{
 expect {
 	checked = RuntimeBuilders.stops_checked(RuntimeCode.items, { calls: Runtime.stop_calls })
 	checked == Ok({})
+}
+
+## Where a value of tag `tag` goes from the runtime's label `start`, read off
+## its statements as the processor takes them: past the tag's load and its
+## tests (`cmp rcx, tag` and a `jcc`), to the label a taken test or a `jmp`
+## sends it to (`Arm`), or on into code past the tests (`Past`), which reads
+## the value as the tag it was last tested against. It reads a dispatch
+## alone: any statement but those (and a stop's text, `stopping_items`)
+## ends the walk as `Past`.
+tag_arm : List(Assembly.Statement), { start : Str, tag : I64 } -> [Arm(Str), Past, Unstarted]
+tag_arm = |statements, { start, tag }| {
+	var $first = Err(Unstarted)
+	var $index = 0
+	while $first == Err(Unstarted) and $index < statements.len() {
+		match statements.get($index) {
+			Ok(Mark(label)) if label == start => {
+				$first = Ok($index + 1)
+			}
+			_ => {}
+		}
+		$index = $index + 1
+	}
+	match $first {
+		Err(_) => Unstarted
+		Ok(first) => {
+			var $tested = 0
+			var $answer = Err(Walking)
+			var $at = first
+			while $answer == Err(Walking) {
+				$answer = match statements.get($at) {
+					Ok(Instruction(AluImm({ operation: Cmp, to: Rcx, value }))) => {
+						$tested = value.to_i64()
+						Err(Walking)
+					}
+					Ok(Instruction(MovRegReg(_)))
+					| Ok(
+						Instruction(
+							Shift(
+								{
+									operation: Shr,
+									reg: Rcx,
+									count: _,
+								},
+							),
+						),
+					) =>
+						Err(Walking)
+					Ok(JccTo({ condition, label })) =>
+						match jcc_outcome(condition, { tag, tested: $tested }) {
+							Taken => Ok(Arm(label))
+							Passed => Err(Walking)
+							Unread => Ok(Past)
+						}
+					Ok(JmpTo(label)) => Ok(Arm(label))
+					# A stop's text, its `jmp` next (`stopping_items`).
+					Ok(LeaTo({ to: Rsi, label: _ })) => Err(Walking)
+					_ => Ok(Past)
+				}
+				$at = $at + 1
+			}
+			$answer ?? Past
+		}
+	}
+}
+
+## Whether a `jcc` after `cmp rcx, tested` is taken with `tag` in `rcx`.
+jcc_outcome : X86.Condition, { tag : I64, tested : I64 } -> [Taken, Passed, Unread]
+jcc_outcome = |condition, { tag, tested }| {
+	taken = match condition {
+		B => Ok(tag < tested)
+		Ae => Ok(tag >= tested)
+		E => Ok(tag == tested)
+		Ne => Ok(tag != tested)
+		_ => Err(Unread)
+	}
+	match taken {
+		Ok(True) => Taken
+		Ok(False) => Passed
+		Err(_) => Unread
+	}
+}
+
+## A raw tag no value has yet, the typed-array design's 0xFFFF: a routine
+## that branches on tags meets it, or any tag added later, at a stop.
+unknown_tag : I64
+unknown_tag = 0xFFFF
+
+## Whether `tag` from `start` reaches one of the runtime's stops.
+is_stopped : Str, I64 -> Bool
+is_stopped = |start, tag|
+	match tag_arm(RuntimeCode.items, { start, tag }) {
+		Arm(label) => RuntimeCode.stop_labels.contains(label)
+		_ => False
+	}
+
+## `String(x)`'s text names each tag: a string, an array and an object go
+## to their own arms, and a tag it doesn't know stops, never read as an
+## object (it was, before x86/tag_dispatch.shale held every dispatch).
+expect {
+	arm = |tag| tag_arm(RuntimeCode.items, { start: "runtime_text_of", tag })
+	arm(Boxing.string_tag) == Arm("runtime_text_of_string")
+		and arm(Boxing.array_tag) == Arm("runtime_text_of_array")
+		and arm(Boxing.object_tag) == Arm("runtime_text_of_object")
+		and is_stopped("runtime_text_of", unknown_tag)
+		and !is_stopped("runtime_text_of", Boxing.object_tag)
+}
+
+## A walk's next item reads an array's items only for an array: a Map or a
+## Set goes to its own arm, and any other tag stops, never read as an
+## array (an object was, before).
+expect {
+	arm = |tag| tag_arm(RuntimeCode.items, { start: Runtime.next_item, tag })
+	arm(Boxing.array_tag) == Past
+		and arm(Boxing.collection_tag) == Arm("runtime_next_item_collection")
+		and is_stopped(Runtime.next_item, Boxing.object_tag)
+		and is_stopped(Runtime.next_item, unknown_tag)
+		and !is_stopped(Runtime.next_item, Boxing.array_tag)
+}
+
+## The other routines the class held: a Map's or a Set's walk, a number
+## made of a value, `concat` and an object's keys each stop on a tag they
+## don't know; a number made of a constant does not.
+expect {
+	is_stopped("runtime_collection_next", unknown_tag)
+		and is_stopped(Runtime.to_number, unknown_tag)
+		and is_stopped(Runtime.to_number, Boxing.string_tag)
+		and !is_stopped(Runtime.to_number, Boxing.first_tag)
+		and is_stopped(Runtime.concat_item, unknown_tag)
+		and !is_stopped(Runtime.concat_item, Boxing.object_tag)
 }
