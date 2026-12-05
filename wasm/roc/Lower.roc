@@ -189,7 +189,7 @@ Kind : [
 	Boolean,
 	# An array (wasm/roc/Arrays.roc), a NaN-boxed `i64`, by its items' field
 	# (wasm/roc/Fields.roc).
-	Array(Fields.Item),
+	Array(Fields.ArrayItem),
 	# An array's `push`, which a method lookup on it finds.
 	ArrayPush,
 	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
@@ -241,7 +241,7 @@ Holds : [
 	HoldsNumber,
 	HoldsText,
 	HoldsBoolean,
-	HoldsArray(Fields.Item),
+	HoldsArray(Fields.ArrayItem),
 	HoldsObject(Fields.Shape),
 	HoldsScalar(Replaced),
 ]
@@ -347,7 +347,7 @@ Context : {
 	# Each empty array literal's items, as far as they are known, and once
 	# gathered, each site's items (empty while gathering).
 	hints : List(Hint),
-	hint_items : Dict(Fields.Site, Fields.Item),
+	hint_items : Dict(Fields.Site, Fields.ArrayItem),
 	# Each string constant's address in memory, by its text.
 	constants : Dict(Str, U64),
 	routines : U64,
@@ -1278,7 +1278,7 @@ consumer_hints = |found, wanted| match (found, wanted) {
 	_ => []
 }
 
-item_hints : Fields.Item, Fields.Item -> List(Hint)
+item_hints : Fields.ArrayItem, Fields.ArrayItem -> List(Hint)
 item_hints = |had, typed| match (had, typed) {
 	(Pending(site), _) => [{ site, held: typed }]
 	(Settled(inner), Settled(typed_inner)) => field_hints(inner, typed_inner)
@@ -7185,7 +7185,7 @@ array_made = |context, { low, count, at }| {
 
 ## The kind of an array's items, by their field, or the refusal of items no
 ## push or store has named yet.
-item_kind : Context, Fields.Item -> Try(Kind, Str)
+item_kind : Context, Fields.ArrayItem -> Try(Kind, Str)
 item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
 	Pending(_) => Err("an item of an array nothing is put in")
 	Settled(field) => Ok(kind_of_field(field))
@@ -7197,7 +7197,7 @@ item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
 ## pending one there is a bug. While the kinds are gathered a pass's
 ## instructions are dropped, so a string's field stands in for a pending
 ## one, as `field_local`'s any local does.
-emitted_field : Context, Fields.Item -> Fields.Field
+emitted_field : Context, Fields.ArrayItem -> Fields.Field
 emitted_field = |context, items| match items {
 	Settled(field) => field
 	Pending(_) if context.gathering => Text
@@ -7207,7 +7207,7 @@ emitted_field = |context, items| match items {
 ## Whether a value of `given` may be put in an array whose items each hold
 ## `held`: its field is theirs, or, while the kinds are gathered, one of them
 ## is still pending.
-item_fits : Context, { held : Fields.Item, given : Kind } -> Try({}, Str)
+item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
 item_fits = |context, { held: items, given }| {
 	field = field_of_kind(given).map_err(|_| "an array's item that is ${kind_said(given)}")?
 	pending = Fields.is_item_pending(items) or Fields.is_pending(field)

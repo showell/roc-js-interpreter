@@ -8,7 +8,7 @@
 ## each holds. An array of objects of one shape reads back each item as that
 ## shape.
 ##
-## **An array's items are an `Item`**: `Settled` with the field each item
+## **An array's items are an `ArrayItem`**: `Settled` with the field each item
 ## holds, or `Pending` while the lowering gathers the kinds, for an empty
 ## literal, by its site (its code and place), until a push, a store or a
 ## typed place it reaches names them (Lower.roc's hints; `apply_hints`).
@@ -19,7 +19,7 @@ Fields :: [].{
 		Number,
 		Boolean,
 		Text,
-		Array(Fields.Item),
+		Array(Fields.ArrayItem),
 		Object(Fields.Shape),
 	].{
 
@@ -37,10 +37,10 @@ Fields :: [].{
 
 	## An array's item: the field each holds, or, while the kinds are
 	## gathered, the site of the empty literal that made the array.
-	Item := [Settled(Fields.Field), Pending(Fields.Site)].{
+	ArrayItem := [Settled(Fields.Field), Pending(Fields.Site)].{
 
 		## Two items are one when their tags and payloads are.
-		is_eq : Fields.Item, Fields.Item -> Bool
+		is_eq : Fields.ArrayItem, Fields.ArrayItem -> Bool
 		is_eq = |one, other| match (one, other) {
 			(Settled(left), Settled(right)) => left == right
 			(Pending(left), Pending(right)) => left == right
@@ -58,7 +58,7 @@ Fields :: [].{
 	Site : { code : U64, at : U64 }
 
 	## A hint: the items an empty literal's site takes.
-	Hint : { site : Fields.Site, held : Fields.Item }
+	Hint : { site : Fields.Site, held : Fields.ArrayItem }
 
 	## Whether a field has a pending item anywhere inside it.
 	is_pending : Fields.Field -> Bool
@@ -69,7 +69,7 @@ Fields :: [].{
 	}
 
 	## Whether an array's items are pending, or hold a pending item inside.
-	is_item_pending : Fields.Item -> Bool
+	is_item_pending : Fields.ArrayItem -> Bool
 	is_item_pending = |item| match item {
 		Pending(_) => True
 		Settled(field) => Fields.is_pending(field)
@@ -78,7 +78,7 @@ Fields :: [].{
 	## An array's items with each pending site a hint names put as the hint's
 	## items, the hints taken in order, each over what the ones before it
 	## left.
-	apply_hints : Fields.Item, List(Fields.Hint) -> Fields.Item
+	apply_hints : Fields.ArrayItem, List(Fields.Hint) -> Fields.ArrayItem
 	apply_hints = |item, hints| {
 		if !Fields.is_item_pending(item) {
 			return item
@@ -98,7 +98,7 @@ Fields :: [].{
 
 ## Items with every `Pending(site)` in them the hint's items; what the hint
 ## puts in is not looked into again.
-item_put : Fields.Item, Fields.Hint -> Fields.Item
+item_put : Fields.ArrayItem, Fields.Hint -> Fields.ArrayItem
 item_put = |item, hint| match item {
 	Pending(site) if site == hint.site => hint.held
 	Pending(_) => item
@@ -141,9 +141,9 @@ expect {
 ## Items are pending when a site is anywhere inside them.
 expect {
 	site = { code: 0, at: 4 }
-	nested : Fields.Item
+	nested : Fields.ArrayItem
 	nested = Settled(Object([{ key: "a", field: Array(Settled(Array(Pending(site)))) }]))
-	plain : Fields.Item
+	plain : Fields.ArrayItem
 	plain = Settled(Object([{ key: "a", field: Array(Settled(Text)) }]))
 	pending = Fields.is_item_pending(Pending(site))
 	pending and Fields.is_item_pending(nested) and !Fields.is_item_pending(plain)
