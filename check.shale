@@ -284,6 +284,14 @@ function all()
   local roots = found_roots(files)
   local same = join(roots, ",") == join(ROOTS, ",")
   say(same, "roots: " .. #roots .. " found (" .. join(roots, ", ") .. "), held at " .. #ROOTS)
+  local strays = {}
+  for b in BUILT do
+    if not has_item(ROOTS, b.root) then push(strays, b.root .. " (BUILT)") end
+  end
+  for root in TESTED do
+    if not has_item(ROOTS, root) then push(strays, root .. " (TESTED)") end
+  end
+  say(#strays == 0, "each root of BUILT and TESTED is in ROOTS" .. (#strays == 0 and "" or (": not " .. join(strays, ", "))))
   local roc = pinned_roc("check")
   local fmt = {roc, "fmt", "--check"}
   for f in files do push(fmt, f) end
