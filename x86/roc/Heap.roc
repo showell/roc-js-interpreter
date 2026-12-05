@@ -490,7 +490,7 @@ Heap :: [].{
 	## The runtime's places past `r13` that the collector reads as roots:
 	## all of them before the output buffer (Runtime's `buffer_place`).
 	runtime_roots_size : I64
-	runtime_roots_size = 72
+	runtime_roots_size = 96
 
 	## The stack pointer at the program's entry, which the start keeps: the
 	## kernel's argument count is there, then the arguments' addresses, 8

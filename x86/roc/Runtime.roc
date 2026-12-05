@@ -288,6 +288,29 @@ Runtime :: [].{
 	handler_place : X86.Mem
 	handler_place = Emit.mem(R13, 16)
 
+	## **THE WALKS UNDER WAY.** A routine that walks into a value's items
+	## (`join` and console.log's writer, `runtime_inspect_list`) keeps a
+	## record of two words on the machine's stack, the record before it and
+	## the value (unboxed) it walks, and the innermost record's address in
+	## its place (0 when none), so a value met again inside its own walk is
+	## a cycle: `join` writes it as the empty text, as V8 does, and
+	## console.log as node's `[Circular *n]`. Neither routine calls the
+	## program's code, so no record is left over but by a throw (the stack's
+	## overflow), and `runtime_throw` clears both places (each throw lands in
+	## the program's code, outside every walk). `joins_place` is `join`'s.
+	joins_place : X86.Mem
+	joins_place = Emit.mem(R13, 72)
+
+	## console.log's records (above).
+	inspected_place : X86.Mem
+	inspected_place = Emit.mem(R13, 80)
+
+	## The values console.log has numbered for cycles in the argument it
+	## writes, an array (Inspect's `runtime_circular_number`), or 0; cleared
+	## at each argument's start (node's `ctx.circular` is the argument's).
+	circulars_place : X86.Mem
+	circulars_place = Emit.mem(R13, 88)
+
 	## The routine that makes an error, an object holding its `name` (the
 	## string at `rdi`) and its `message` (the string at `rsi`) and a key no
 	## program can name, which marks it an error for console.log: the object
@@ -697,8 +720,11 @@ stack_size = 6 * 1024 * 1024
 ## the buffer's fill (`[r13]`), node's inspect depth (8), the innermost
 ## `try`'s handler (16, 0 when none waits), the timers' places, 24 to
 ## 48, which `Timers` holds and describes, and whether a method was ever
-## shadowed (56, `Runtime.shadowed_place`), and `process.argv`'s array (64,
-## `Runtime.program_arguments_place`). The collector reads every
+## shadowed (56, `Runtime.shadowed_place`), `process.argv`'s array (64,
+## `Runtime.program_arguments_place`), the innermost `join` under way (72,
+## `Runtime.joins_place`), the innermost array or object console.log is
+## writing (80, `Runtime.inspected_place`) and the values it has numbered
+## for cycles (88, `Runtime.circulars_place`). The collector reads every
 ## place before it as a root (`Heap.runtime_roots_size`).
 buffer_place : I64
 buffer_place = Heap.runtime_roots_size

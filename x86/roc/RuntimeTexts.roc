@@ -189,6 +189,10 @@ texts = [
 		"x86: `slice` from a place that is not a number is not compiled yet\n",
 	),
 	("runtime_text_empty_object", "{}"),
+	("runtime_text_ref_open", "<ref *"),
+	("runtime_text_ref_close", "> "),
+	("runtime_text_circular_open", "[Circular *"),
+	("runtime_text_circular_close", "]"),
 	(
 		"runtime_text_wide_char",
 		"x86: `String.fromCharCode` of a code past ASCII is not compiled yet\n",
