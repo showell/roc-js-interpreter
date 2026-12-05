@@ -5987,8 +5987,8 @@ number_read_instructions = |low, depth| {
 ## proved inside the array (`unchecked`) has none: that proof holds because
 ## no array shrinks here (every array method but `push` is refused,
 ## `method_called`'s "the method `<name>` of an array", and kava refuses
-## every `length` write). An index that isn't an integer keeps
-## `array_store`'s own stop (R2 makes every typed store's index an integer).
+## every `length` write). An index wasm holds as a double (a literal, an
+## item read) is tested whole first, as a read's is.
 store_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
 store_guarded = |context, { low, instruction }| {
 	place = match instruction {
@@ -6008,7 +6008,29 @@ store_guarded = |context, { low, instruction }| {
 	}
 	ready = spill(low)
 	if item_at(ready.stack_entries, size - 2).kind != Integer {
-		return ready
+		# An index wasm holds as a double (a literal, an item read): the
+		# trap unless it is whole, not below 0 and not past the length, as
+		# `item_guarded`'s double path tests a read's (P4-M2).
+		index = number_read_instructions(ready, size - 2)
+		length = read_instructions(ready, size - 3).concat([
+			I32WrapI64,
+			I64Load(Arrays.length_place),
+			F64ConvertI64S,
+		])
+		test = List.join([
+			index,
+			index,
+			[F64Trunc, F64Ne],
+			index,
+			[F64Const(0.0), F64Lt, I32Or],
+			index,
+			length,
+			[F64Gt, I32Or, If(Empty)],
+		])
+		doubled = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.overflow }),
+		).append(End)
+		return { ..ready, out: ready.out.concat(doubled) }
 	}
 	code = List.join([
 		read_instructions(ready, size - 2),
