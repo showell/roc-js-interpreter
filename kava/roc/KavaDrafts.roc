@@ -1,4 +1,4 @@
-app [main!] { js: "../../js/roc/main.roc" }
+app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/main.roc" }
 
 # The drafts harness: a program of kava/tests/drafts/ written in strip or
 # checked mode, though it uses an addition kava refuses until its
@@ -11,6 +11,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 #
 #   kava-drafts strip <file> "<program>"
 #   kava-drafts checked <file> "<program>"
+import pf.Echo
 import KavaOutput
 
 main! = |arguments| {
@@ -23,12 +24,12 @@ main! = |arguments| {
 		(Ok(file), Ok(text)) =>
 			match KavaOutput.output_of({ file, text, mode, additions: Drafts }) {
 				Ok(written) => {
-					echo!(written)
+					Echo.line!(written)
 					Ok({})
 				}
 				Err(fault) => {
 					place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-					echo!("kava: ${fault.why} (${place})\n")
+					Echo.line!("kava: ${fault.why} (${place})\n")
 					Err(Exit(1))
 				}
 			}
@@ -38,6 +39,6 @@ main! = |arguments| {
 
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
-	echo!("usage: kava-drafts strip|checked <file> \"<program>\"\n")
+	Echo.line!("usage: kava-drafts strip|checked <file> \"<program>\"\n")
 	Err(Exit(2))
 }

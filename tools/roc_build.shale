@@ -34,6 +34,14 @@
 -- how this script runs the compiler. The files are hashed by `git hash-object`, one program
 -- for all of them.
 --
+-- **AN APP ON A PLATFORM WITH A C HOST** (its header's platform folder holds
+-- host.c: native/platform/) is built in two steps by tools/native_link.shale:
+-- `roc build --target=x64musl` to an archive, then clang's static link with
+-- the host, checked. Its key adds NATIVE_FORM and the link's own inputs
+-- (native_link_text: clang's and ld's versions, the flags, the hash of every
+-- file the link opens); host.c is in the platform folder, so the walk holds
+-- it. Any other app builds as before, under the same key as before.
+--
 -- The executable lives at build:cache/roc-apps-builds/<name>/<key>/<name>,
 -- the cache its twin keeps too (a key is its inputs' content, so a build the
 -- two share is the same build),
@@ -49,6 +57,7 @@
 -- budget: steps=20000000
 
 use("./roc_build_cache.shale")
+use("./native_link.shale")
 
 const WHO = "tools/roc_build.shale"
 const SELF = "tools/roc_build.shale"
@@ -59,6 +68,9 @@ const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly, and the app it b
 -- of this script (how it finds the inputs, how it prunes) makes the same
 -- executable and should rebuild nothing.
 const BUILD_FORM = 1
+-- How this script builds an app on a C host's platform (the archive, then
+-- tools/native_link.shale's link): in such an app's key alone.
+const NATIVE_FORM = 1
 
 const APP = arg("app", "")
 const NAME = arg("name", "")
@@ -145,7 +157,7 @@ function app_inputs(root)
 end
 
 -- The key: git's hash of a text naming every input and its content's hash.
-function key_of(paths, flags)
+function key_of(paths, flags, native)
   local reals = {}
   for p in paths do push(reals, real(p)) end
   local r = run({"git", "hash-object", "--no-filters", "--stdin-paths"}, {timeout_ms = 60000, whole = 4000000, stdin = join(reals, "\n") .. "\n"})
@@ -154,6 +166,10 @@ function key_of(paths, flags)
   if #hs ~= #paths then fail(WHO .. ": git gave " .. #hs .. " hashes for " .. #paths .. " inputs") end
   local text = {"roc " .. trim(read("roc-version")), "mode " .. MODE, "flags " .. join(flags, " "), "form " .. BUILD_FORM}
   for i = 1, #paths do push(text, "file " .. paths[i] .. " " .. hs[i]) end
+  if native then
+    push(text, "native " .. NATIVE_FORM)
+    for l in native_link_text() do push(text, l) end
+  end
   local k = must(run({"git", "hash-object", "--stdin"}, {timeout_ms = 30000, whole = 1000, stdin = join(text, "\n") .. "\n"}))
   return sub(trim(k.out), 1, 16)
 end
@@ -194,7 +210,8 @@ function main()
   local allow = {}
   if ALLOW ~= "" then allow = split(ALLOW, "|") end
   local roc = pinned_roc(WHO)
-  local key = key_of(app_inputs(APP), flags)
+  local host = native_host_of(APP)
+  local key = key_of(app_inputs(APP), flags, host ~= nil)
   local app_dir = CACHE .. "/" .. NAME
   local dir = app_dir .. "/" .. key
   local exe = dir .. "/" .. NAME
@@ -209,14 +226,22 @@ function main()
   end
   mkdir(app_dir)
   local part = fresh_dir(app_dir, key .. ".part")
+  local made = part .. "/" .. NAME
+  if host ~= nil then made = part .. "/app.a" end
   local argv = {roc, "build", basename(APP)}
   for f in flags do push(argv, f) end
   push(argv, "--output=" .. real(part) .. "/" .. NAME)
+  if host ~= nil then argv = native_archive_argv(roc, APP, flags, made) end
   local r = run(argv, {cwd = dirname(APP), timeout_ms = 1800000, tail = 40, nice = 19, want = WANT_ROC})
-  if went_wrong(r.out, allow) or not exists(part .. "/" .. NAME) then
+  if went_wrong(r.out, allow) or not exists(made) then
     print(trim(r.out))
     remove_tree(part)
     fail(WHO .. ": the " .. MODE .. " build of " .. NAME .. " (" .. APP .. ") failed")
+  end
+  if host ~= nil then
+    native_link(WHO, host, made, part .. "/" .. NAME)
+    remove(made)
+    remove(part .. "/host.o")
   end
   replace(part .. "/built_for", built_for(flags))
   replace(part .. "/used", tostring(now()) .. "\n")

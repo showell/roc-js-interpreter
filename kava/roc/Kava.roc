@@ -1,4 +1,4 @@
-app [main!] { js: "../../js/roc/main.roc" }
+app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/main.roc" }
 
 # KavaScript as a command: a program's text in, JavaScript out. KavaScript
 # is the subset's JavaScript with additions (contracts, ghosts, types,
@@ -39,6 +39,7 @@ app [main!] { js: "../../js/roc/main.roc" }
 # with nothing between: Linux holds one argument to 131,072 bytes
 # (MAX_ARG_STRLEN), so a program past that comes split at its lines' ends,
 # as js-to-wasm's does (the prelude's `program_argv`).
+import pf.Echo
 import KavaOutput
 
 main! = |arguments| {
@@ -55,7 +56,7 @@ main! = |arguments| {
 		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
 		(Ok("test"), Ok(file), True) => write_output!({ file, text, mode: Test })
 		_ => {
-			echo!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
+			Echo.line!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
@@ -72,12 +73,12 @@ write_output! = |{ file, text, mode }| {
 	written = KavaOutput.output_of({ file, text, mode, additions: EnforcedOnly })
 	match written {
 		Ok(output) => {
-			echo!(output)
+			Echo.line!(output)
 			Ok({})
 		}
 		Err(fault) => {
 			place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-			echo!("kava: ${fault.why} (${place})\n")
+			Echo.line!("kava: ${fault.why} (${place})\n")
 			Err(Exit(1))
 		}
 	}
