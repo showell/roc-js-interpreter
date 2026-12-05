@@ -178,6 +178,13 @@ texts = [
 		),
 	),
 	(
+		"runtime_text_map_hole",
+		Str.concat(
+			"x86: `map` over an array its function shortened, which leaves holes in node,",
+			" is not compiled yet\n",
+		),
+	),
+	(
 		"runtime_text_slice_place",
 		"x86: `slice` from a place that is not a number is not compiled yet\n",
 	),

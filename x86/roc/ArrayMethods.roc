@@ -29,8 +29,11 @@ ArrayMethods :: [].{
 ## those three, one walk (`runtime_walk`, its kind in `rdx`: 0 `map`, 1
 ## `filter`, 2 `forEach`), and `reduce`. A walk's frame holds the array
 ## (`[rbp - 8]`), the function (16), the kind (24), the place (32), the new
-## array (40) and the item (48); a function called may change every
-## register but `rbp`, `rsp` and `r12` to `r15`.
+## array (40), the item (48) and the length it started with (56); a
+## function called may change every register but `rbp`, `rsp` and `r12`
+## to `r15`. Each walk is bounded by `RuntimeBuilders.walk_bound_items`,
+## the spec's rule's one home: a `map` that would leave a hole (its array
+## shortened under it) stops, since this runtime's arrays hold none.
 callback_items : List(Assembly.Statement)
 callback_items = {
 	call_back = [
@@ -70,7 +73,7 @@ callback_items = {
 		Emit.mark("runtime_walk"),
 		Emit.save(Rbp),
 		Emit.mov(Rbp, Rsp),
-		Emit.minus_imm(Rsp, 48),
+		Emit.minus_imm(Rsp, 64),
 	]
 		.concat(RuntimeBuilders.array_check_items)
 		.concat([Emit.mov(Rax, Rsi), Emit.call(Runtime.check_function)])
@@ -80,25 +83,30 @@ callback_items = {
 			Emit.store(RuntimeBuilders.local(24), Rdx),
 			Emit.zero(Rax),
 			Emit.store(RuntimeBuilders.local(32), Rax),
-			Emit.zero(Rcx),
-			Emit.test(Rdx, Rdx),
-			Emit.jcc(Ne, "runtime_walk_sized"),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.load(Rcx, Emit.mem(Rdi, 0)),
+			Emit.store(RuntimeBuilders.local(56), Rcx),
+			Emit.test(Rdx, Rdx),
+			Emit.jcc(E, "runtime_walk_sized"),
+			Emit.zero(Rcx),
 			Emit.mark("runtime_walk_sized"),
 			Emit.mov(Rdi, Rcx),
 			Emit.call(Runtime.new_array),
 			Emit.store(RuntimeBuilders.local(40), Rax),
 		])
-	walk = [Emit.mark("runtime_walk_next"), Emit.load(Rdi, RuntimeBuilders.local(8))]
-		.concat(RuntimeBuilders.unboxed_items(Rdi))
+	walk = [Emit.mark("runtime_walk_next")]
+		.concat(
+			RuntimeBuilders.walk_bound_items({
+				place: 32,
+				start: 56,
+				array: 8,
+				ended: "runtime_walk_done",
+				missing: "runtime_walk_missing",
+			}),
+		)
 		.concat([
-			Emit.load(Rcx, Emit.mem(Rdi, 0)),
-			Emit.load(Rdx, RuntimeBuilders.local(32)),
-			Emit.cmp(Rdx, Rcx),
-			Emit.jcc(Ae, "runtime_walk_done"),
 			Emit.load(R8, Emit.mem(Rdi, 16)),
 			Emit.load(Rsi, RuntimeBuilders.listed_item(Rdx)),
 			Emit.store(RuntimeBuilders.local(48), Rsi),
@@ -134,6 +142,12 @@ callback_items = {
 			Emit.plus_imm(Rax, 1),
 			Emit.store(RuntimeBuilders.local(32), Rax),
 			Emit.jmp("runtime_walk_next"),
+			# Every place from here on is missing: `filter` and `forEach` are
+			# done, and `map` would leave holes.
+			Emit.mark("runtime_walk_missing"),
+			Emit.load(Rdx, RuntimeBuilders.local(24)),
+			Emit.test(Rdx, Rdx),
+			Emit.jcc(E, "runtime_walk_hole"),
 			Emit.mark("runtime_walk_done"),
 			Emit.load(Rax, RuntimeBuilders.local(40)),
 			Emit.load(Rdx, RuntimeBuilders.local(24)),
@@ -144,14 +158,16 @@ callback_items = {
 			Emit.mov(Rsp, Rbp),
 			Emit.restore(Rbp),
 			Emit.ret,
+			Emit.mark("runtime_walk_hole"),
 		])
+		.concat(RuntimeBuilders.stopping_items("runtime_text_map_hole"))
 	# reduce's frame: the array (8), the function (16), the value so far
-	# (24) and the place (32).
+	# (24), the place (32) and the length it started with (40).
 	reduce = [
 		Emit.mark(Runtime.reduce),
 		Emit.save(Rbp),
 		Emit.mov(Rbp, Rsp),
-		Emit.minus_imm(Rsp, 32),
+		Emit.minus_imm(Rsp, 48),
 		Emit.mov(R11, Rcx),
 	]
 		.concat(RuntimeBuilders.array_check_items)
@@ -163,12 +179,13 @@ callback_items = {
 			Emit.store(RuntimeBuilders.local(24), Rdx),
 			Emit.zero(Rax),
 			Emit.store(RuntimeBuilders.local(32), Rax),
-			Emit.cmp_imm(R11, 2),
-			Emit.jcc(E, "runtime_reduce_next"),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.load(Rcx, Emit.mem(Rdi, 0)),
+			Emit.store(RuntimeBuilders.local(40), Rcx),
+			Emit.cmp_imm(R11, 2),
+			Emit.jcc(E, "runtime_reduce_next"),
 			Emit.test(Rcx, Rcx),
 			Emit.jcc(E, "runtime_reduce_empty"),
 			Emit.load(R8, Emit.mem(Rdi, 16)),
@@ -177,14 +194,17 @@ callback_items = {
 			Emit.imm(Rax, 1),
 			Emit.store(RuntimeBuilders.local(32), Rax),
 			Emit.mark("runtime_reduce_next"),
-			Emit.load(Rdi, RuntimeBuilders.local(8)),
 		])
-		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat(
+			RuntimeBuilders.walk_bound_items({
+				place: 32,
+				start: 40,
+				array: 8,
+				ended: "runtime_reduce_done",
+				missing: "runtime_reduce_done",
+			}),
+		)
 		.concat([
-			Emit.load(Rcx, Emit.mem(Rdi, 0)),
-			Emit.load(Rdx, RuntimeBuilders.local(32)),
-			Emit.cmp(Rdx, Rcx),
-			Emit.jcc(Ae, "runtime_reduce_done"),
 			Emit.load(Rax, RuntimeBuilders.local(8)),
 			Emit.save(Rax),
 			Instruction(Cvtsi2sd({ to: Xmm0, from: Rdx })),
@@ -473,8 +493,10 @@ slice_items = {
 ## `runtime_search`, `runtime_index_of`, `runtime_concat_item` and
 ## `runtime_reverse`. A search's frame holds the array (`[rbp - 8]`), the
 ## function (16), the kind (24), the place (32), the length it started with
-## (40) and the item (48): `find` and `findIndex` go on to that length,
-## reading `undefined` past the end, while `some` and `every` stop at the end.
+## (40) and the item (48), bounded by `RuntimeBuilders.walk_bound_items`:
+## `find` and `findIndex` go on to that length, reading `undefined` past the
+## end (they visit missing places, as the spec's walk does), while `some` and
+## `every` skip them, so they stop at the end.
 search_items : List(Assembly.Statement)
 search_items = {
 	answers = |{ label, values }|
@@ -510,22 +532,22 @@ search_items = {
 			Emit.load(Rcx, Emit.mem(Rdi, 0)),
 			Emit.store(RuntimeBuilders.local(40), Rcx),
 			Emit.mark("runtime_search_next"),
-			Emit.load(Rdx, RuntimeBuilders.local(32)),
-			Emit.load(Rcx, RuntimeBuilders.local(40)),
-			Emit.cmp(Rdx, Rcx),
-			Emit.jcc(Ae, "runtime_search_ended"),
-			Emit.load(Rdi, RuntimeBuilders.local(8)),
 		])
-		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat(
+			RuntimeBuilders.walk_bound_items({
+				place: 32,
+				start: 40,
+				array: 8,
+				ended: "runtime_search_ended",
+				missing: "runtime_search_past",
+			}),
+		)
 		.concat([
 			Emit.load(R8, Emit.mem(Rdi, 16)),
-			Emit.load(Rcx, Emit.mem(Rdi, 0)),
-			Emit.imm(Rsi, Boxing.undefined_bits),
-			Emit.cmp(Rdx, Rcx),
-			Emit.jcc(Ae, "runtime_search_past"),
 			Emit.load(Rsi, RuntimeBuilders.listed_item(Rdx)),
 			Emit.jmp("runtime_search_call"),
 			Emit.mark("runtime_search_past"),
+			Emit.imm(Rsi, Boxing.undefined_bits),
 			Emit.load(Rax, RuntimeBuilders.local(24)),
 			Emit.cmp_imm(Rax, 2),
 			Emit.jcc(B, "runtime_search_ended"),

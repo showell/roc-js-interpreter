@@ -413,6 +413,35 @@ RuntimeBuilders :: [].{
 			Emit.cmp_imm(Rcx, Boxing.array_tag),
 			Emit.jcc(Ne, "runtime_not_an_array"),
 		])
+
+	## **THE CALLBACK WALK'S BOUND**, the one home of the spec's rule for
+	## every array method that calls a function per item (`map`, `filter`,
+	## `forEach`, `reduce`, `some`, `every`, `find`, `findIndex`): the length
+	## is read once, at the start, so items the callback pushes are never
+	## visited; and an index the callback left missing (the array shortened
+	## under the walk) is skipped. This runtime's arrays have no holes, so
+	## every index from the live length on is missing, and stays missing,
+	## since no callback runs for a missing one. The statements load the
+	## place (`[rbp - place]`) into `rdx` and jump to `ended` when it reaches
+	## the length kept at `[rbp - start]`, then load the array
+	## (`[rbp - array]`, boxed) unboxed into `rdi` and its live length into
+	## `rcx`, and jump to `missing` when the place is past it. They change
+	## `rcx`, `rdx` and `rdi`.
+	walk_bound_items : { place : I64, start : I64, array : I64, ended : Str, missing : Str } -> List(Assembly.Statement)
+	walk_bound_items = |{ place, start, array, ended, missing }|
+		[
+			Emit.load(Rdx, RuntimeBuilders.local(place)),
+			Emit.load(Rcx, RuntimeBuilders.local(start)),
+			Emit.cmp(Rdx, Rcx),
+			Emit.jcc(Ae, ended),
+			Emit.load(Rdi, RuntimeBuilders.local(array)),
+		]
+			.concat(RuntimeBuilders.unboxed_items(Rdi))
+			.concat([
+				Emit.load(Rcx, Emit.mem(Rdi, 0)),
+				Emit.cmp(Rdx, Rcx),
+				Emit.jcc(Ae, missing),
+			])
 }
 
 ## The general registers that may hold an address on the stack: the
