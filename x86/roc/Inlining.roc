@@ -4,7 +4,8 @@
 ## callee's own instructions: each argument set into a slot of its own,
 ## the callee's slots appended to the caller's frame, each `return` a jump
 ## to the instruction after the call, with the result on the stack where
-## the call's result would be. The lowering then walks the inlined body as
+## the call's result would be (through a slot of its own when two `return`s
+## or more meet there: `leaf_body`). The lowering then walks the inlined body as
 ## any of the caller's own code, so it sees this call's exact argument
 ## kinds (an inlined `step(run, op)` sees `op` as an `Integer` of 0 to 3),
 ## and the call's pushes, frame and saves are gone.
@@ -602,6 +603,13 @@ FoundSite : {
 ## A leaf's body, placed from its own place 0: each instruction some way
 ## reaches, each captured number read as the number, each `return` a jump
 ## to the place after the body (and the last, which falls there, left out).
+## When a `return` other than the last jumps there, two ways meet at the
+## end, and the result crosses that meeting in a slot, not on the stack:
+## each `return` sets it into the slot past the callee's frame (and jumps,
+## but the last), and the body ends with its load. The lowering carries an
+## `Integer` across a meeting in a slot (two meet as the `Integer` of both
+## ranges) but never on the stack (x86/README.md, "Where two ways meet"),
+## so an inlined `step` whose every `return` is an `Integer` gives one.
 ## Not a leaf says which rule refused it, a call of `count` arguments to a
 ## callee of another count of parameters among them.
 leaf_body : LoweringBasics.Known, { made : U64, count : U64 } -> Try(Body, [NotLeaf(Refusal)])
@@ -654,7 +662,7 @@ leaf_body = |known, { made, count }| {
 			}),
 		)
 	}
-	# Each kept place's place in the body; the last `return` falls to the end.
+	# The last `return` falls to the end; any other is a jump there.
 	last_return = match kept.last() {
 		Ok(at) =>
 			match code.ops.get(at) {
@@ -663,45 +671,84 @@ leaf_body = |known, { made, count }| {
 			}
 		Err(_) => Err(NoReturn)
 	}
+	is_return = |at|
+		match code.ops.get(at) {
+			Ok(Return) => True
+			_ => False
+		}
+	# Two ways or more meet at the end when a `return` other than the last
+	# jumps there: then each `return` sets the result into a slot of its own,
+	# past the callee's frame, and the end loads it.
+	meets = kept.any(|at| is_return(at) and last_return != Ok(at))
+	result = code.frame_size
+	# How many instructions each kept place becomes.
+	width = |at|
+		if is_return(at) {
+			match (meets, last_return == Ok(at)) {
+				(True, True) => 1
+				(True, False) => 2
+				(False, True) => 0
+				(False, False) => 1
+			}
+		} else {
+			1
+		}
+	var $starts = []
+	var $placed_count = 0
+	for at in kept {
+		$starts = $starts.append($placed_count)
+		$placed_count = $placed_count + width(at)
+	}
+	starts = $starts
+	end = $placed_count
 	placed_at = |old|
 		match kept.find_first_index(|at| at == old) {
-			Ok(place) => place
+			Ok(index) => starts.get(index) ?? crash "Inlining.leaf_body: a kept place's start"
 			Err(_) => crash "Inlining.leaf_body: a jump to a place no way reaches"
 		}
 	var $instructions = []
-	end = match last_return {
-		Ok(_) => kept.len() - 1
-		Err(NoReturn) => kept.len()
-	}
 	for at in kept {
 		instruction = code.ops.get(at) ?? crash "Inlining.leaf_body: a kept place"
-		if last_return != Ok(at) {
-			placed = match instruction {
-				Return => { instruction: Jump(0), target: Toward(end) }
-				LoadBoxed({ slot, name: _, at: _ }) =>
-					match numbers.get(slot) {
-						Ok(number) => { instruction: PushNumber(number), target: Nowhere }
-						Err(_) => return refused(Missed(CalleeCaptures))
-					}
-				_ =>
-					match Successors.target_of(Successors.of(instruction, at)) {
-						Ok(target) => {
-							instruction: instruction,
-							target: Toward(placed_at(target)),
-						}
-						Err(NoJump) => { instruction: instruction, target: Nowhere }
-					}
-			}
-			$instructions = $instructions.append(placed)
+		set = { instruction: SetLocal(result), target: Nowhere }
+		to_end = { instruction: Jump(0), target: Toward(end) }
+		placed = match instruction {
+			Return =>
+				match (meets, last_return == Ok(at)) {
+					(True, True) => [set]
+					(True, False) => [set, to_end]
+					(False, True) => []
+					(False, False) => [to_end]
+				}
+			LoadBoxed({ slot, name: _, at: _ }) =>
+				match numbers.get(slot) {
+					Ok(number) => [{ instruction: PushNumber(number), target: Nowhere }]
+					Err(_) => return refused(Missed(CalleeCaptures))
+				}
+			_ =>
+				match Successors.target_of(Successors.of(instruction, at)) {
+					Ok(target) => [{ instruction, target: Toward(placed_at(target)) }]
+					Err(NoJump) => [{ instruction: instruction, target: Nowhere }]
+				}
 		}
+		$instructions = $instructions.concat(placed)
 	}
-	Ok({
-		instructions: $instructions,
-		reached: kept.len(),
-		parameters,
-		frame_size: code.frame_size,
-		constructs,
-	})
+	if meets {
+		Ok({
+			instructions: $instructions.append({ instruction: LoadLocal(result), target: Nowhere }),
+			reached: kept.len(),
+			parameters,
+			frame_size: code.frame_size + 1,
+			constructs,
+		})
+	} else {
+		Ok({
+			instructions: $instructions,
+			reached: kept.len(),
+			parameters,
+			frame_size: code.frame_size,
+			constructs,
+		})
+	}
 }
 
 ## Whether a leaf's reached places (`kept`, in order) are a constructor's

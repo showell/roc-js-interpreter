@@ -1,4 +1,4 @@
-// inlined: 3 sites, 42 instructions
+// inlined: 3 sites, 53 instructions
 // Written for the result slot of parked/x86-intrun, and kept as a test of inlining: its near misses, a leaf with
 // one return a double among Integers (`scaled`'s half), and one whose
 // returns are an Integer and a string. Their results meet as a number and

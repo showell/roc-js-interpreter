@@ -12,19 +12,27 @@
 ## **NONE OF IT RUNS x86's ANALYSIS.** Each fact is found from the bytecode
 ## alone, by the rule js-x86's analysis (`Lowering.program_analysis_with`)
 ## comes to it by for a program kava types, so the module is the one that
-## analysis's facts gave, byte for byte:
+## analysis's facts gave, byte for byte, but for the two exceptions below:
 ##
 ## - **The program** is the bytecode with each `SkipIfFalsy` that comes to a
 ##   `JumpIfFalse` made that jump (x86's SkipThreading.roc), its
 ##   walks counted (CountedWalks), its calls put in line (Inlining) and its
 ##   walks counted again: the program the analysis takes first, and keeps
-##   whenever it types it.
-## - **THE ONE EXCEPTION: NO LOOP IS VERSIONED.** The analysis then tried
+##   whenever it types it. An inlined leaf whose `return`s meet at its end
+##   sets each result into a slot of its own past the callee's frame and
+##   loads it at the end (Inlining's `leaf_body`), so wasm's program holds
+##   that set and load, as the analysis's does.
+## - **NO EQUALITY IS THREADED.** The analysis's program also has each
+##   `JumpIfFalse` that lands on its own equality threaded past it (x86's
+##   EqualityThreading.roc); wasm's doesn't, since it reads no x86 kind that
+##   the threading narrows. Such a jump lands on the second test, which
+##   gives the same answer, so the module runs the same.
+## - **NO LOOP IS VERSIONED.** The analysis then tried
 ##   Versioning (x86/roc/Versioning.roc), which needs its loops' heads'
 ##   kinds, and wasm lowered the versioned program when it lowered. wasm
 ##   lowers the unversioned one, so a program with a versioned loop has a
-##   smaller module that runs the same (the one named exception to byte
-##   identity, 2026-11-30). In the bytecode a versioned loop's guard is a plain `Jump`
+##   smaller module that runs the same (an exception to byte identity since
+##   2026-11-30). In the bytecode a versioned loop's guard is a plain `Jump`
 ##   to the generic copy; only js-x86's lowering makes it the tests, from the
 ##   analysis's `versions`, which wasm never read. So no way reached the fast
 ##   copy or its exits (every jump into the loop lands on the guard, and the

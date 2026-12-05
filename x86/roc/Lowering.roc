@@ -128,6 +128,7 @@ import ObjectLiterals
 import ObjectTable
 import CallLowering
 import CountedWalks
+import EqualityThreading
 import Facts
 import IndexLowering
 import Inlining
@@ -272,7 +273,9 @@ limited_lowering : Bytecode.Program,
 	proved : LoweringBasics.Proved,
 } -> Try(Tried, [Refused(Str)])
 limited_lowering = |compiled, { flip, limits, proved }| {
-	threaded = { ..compiled, codes: compiled.codes.map(SkipThreading.threaded_code) }
+	# Each code's skips threaded, then its known equalities (EqualityThreading).
+	threaded_code = |code| EqualityThreading.threaded_equalities(SkipThreading.threaded_code(code))
+	threaded = { ..compiled, codes: compiled.codes.map(threaded_code) }
 	# The walks counted first (CountedWalks), and the program as it was
 	# when a counted walk's value isn't known to be an array, or the counted
 	# program is refused.
@@ -4601,11 +4604,13 @@ integers_stepped = |state, { slot, step }|
 
 ## Which of the stack's places, bottom first, an instruction keeps as
 ## `Integer`s; the rest are made doubles. An instruction that reads none of
-## the stack (a push, a load, a step of a slot) keeps them all, and `Pop`
-## drops its own. Of those that read the top, each keeps the places below
-## what it reads, and keeps what it reads only where it takes an `Integer`:
-## a store or set of a slot that may hold one, `+ - * %` of two whose result
-## stays one and the `/` of `Math.floor(a / b)` (`integer_binary`), the
+## the stack (a push, a load, a builtin's load, a step of a slot) keeps them
+## all, and `Pop` drops its own. Of those that read the top, each keeps the
+## places below what it reads (a property's read and a method's lookup
+## among them, so an argument waiting under `Math.floor(...)` stays one),
+## and keeps what it reads only where it takes an `Integer`: a store or set
+## of a slot that may hold one, `+ - * %` of two whose result stays one
+## and the `/` of `Math.floor(a / b)` (`integer_binary`), the
 ## argument of `Math.floor`, `ceil`, `round` or `trunc`, an item read's or
 ## write's index (its value written is made a double). An ordering, `===`
 ## or `!==` of two `Integer`s fused with its `JumpIfFalse` (`joined` says
@@ -4637,7 +4642,7 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 	}
 	match instruction {
 		LoadLocal(_) | PushNumber(_) | PushText(_) | PushBoolean(_) => keeping(0, [])
-		PushNull | PushUndefined | LoadBoxed(_) | UpdateLocal(_) => keeping(0, [])
+		PushNull | PushUndefined | LoadBoxed(_) | LoadBuiltin(_) | UpdateLocal(_) => keeping(0, [])
 		Pop | Duplicate => keeping(0, [])
 		StoreLocal(slot) | SetLocal(slot) => keeping(1, [integer_storable(site, { slot, demoted })])
 		# A bitwise operator takes its operands' `Integer`s as they are, and
@@ -4675,7 +4680,7 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			keeping(count + 1, [False].concat(integer_arguments(site, { state, count })))
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
 		SetIndex(_) if depth >= 3 => keeping(3, [False, takes_integer_index(below(2)), False])
-		GetProperty(_, _) => keeping(1, [False])
+		GetProperty(_, _) | MethodLookup(_, _) => keeping(1, [False])
 		_ => List.repeat(False, depth)
 	}
 }
@@ -6920,6 +6925,106 @@ counted_to = |calls|
 ## against it stays one: fewer conversions than when a call passes a fraction,
 ## which leaves `k` a double and demotes the counter.
 expect counted_to("steps(4), steps(9)") < counted_to("steps(4), steps(9.5)")
+
+## The conversions of a loop that indexes an array of doubles by the result
+## of an inlined leaf whose last return is `last`.
+leaf_indexed : Str -> U64
+leaf_indexed = |last|
+	conversions_in_code([
+		"function bucket(n) { if (n < 10) return 0; if (n < 100) return 1; return ${last}; }",
+		"function main() {",
+		"  const w = [1.5, 2.5, 3.5];",
+		"  let t = 0;",
+		"  for (let i = 0; i < 200; i++) t = t + w[bucket(i)];",
+		"  console.log(t);",
+		"}",
+		"main();",
+	])
+
+## An inlined leaf's returns meet in a slot of their own (Inlining's
+## `leaf_body`), so a leaf whose every return is an `Integer` gives one,
+## and the index needs no conversion: fewer than when one return is a
+## fraction, which makes the result a double.
+expect leaf_indexed("2") < leaf_indexed("2.5")
+
+## The conversions of a loop over `i` of 0 to 5 whose body is `line`, which
+## may index an array of doubles by `(i - 1) % 2`.
+apart_indexed : Str -> U64
+apart_indexed = |line|
+	conversions_in_code([
+		"function f(w) {",
+		"  let t = 0;",
+		"  for (let i = 0; i < 6; i++) { ${line} }",
+		"  return t;",
+		"}",
+		"function main() { console.log(f([1.5, 2.5])); }",
+		"main();",
+	])
+
+## Where `i === 0` fails, `i` of 0 to 5 is 1 to 5 (OperatorLowering's
+## `narrowed_apart`), so `(i - 1) % 2` is an `Integer` index; where
+## `i === 3` fails nothing is dropped, `i - 1` may be -1, and `%` of it
+## is a double.
+expect
+	apart_indexed("if (i === 0) t = t + 100; else t = t + w[(i - 1) % 2];")
+		< apart_indexed("if (i === 3) t = t + 100; else t = t + w[(i - 1) % 2];")
+
+## Where `i !== 0` holds, the same: `!==`'s true way narrows as `===`'s
+## false way does.
+expect
+	apart_indexed("if (i !== 0) t = t + w[(i - 1) % 2]; else t = t + 100;")
+		< apart_indexed("if (i !== 3) t = t + w[(i - 1) % 2]; else t = t + 100;")
+
+## Where `i !== 3` fails, `i` is 3, as where `i === 3` holds: `i - 3` is 0
+## and `%` of it an `Integer`, but `i - 4` is -1, whose `%` is a double.
+expect
+	apart_indexed("if (i !== 3) t = t + 1; else t = t + w[(i - 3) % 2];")
+		< apart_indexed("if (i !== 3) t = t + 1; else t = t + w[(i - 4) % 2];")
+
+## The conversions of a loop shaped as the Nibble machine's step, `op === 2
+## && i === 0` and then `second`, whose way indexes an array of doubles by
+## `(i - 1) % 2`.
+threaded_indexed : Str -> U64
+threaded_indexed = |second|
+	conversions_in_code([
+		"function f(w) {",
+		"  let t = 0;",
+		"  for (let i = 0; i < 4; i++) {",
+		"    const op = (i + 2) % 3;",
+		"    if (op === 2 && i === 0) t = t + 100;",
+		"    else if (${second}) t = t + w[(i - 1) % 2];",
+		"  }",
+		"  return t;",
+		"}",
+		"function main() { console.log(f([1.5, 2.5])); }",
+		"main();",
+	])
+
+## The first `op === 2`'s false way lands on the same test, so it is
+## threaded past it (EqualityThreading.roc), and `(i - 1) % 2` is reached
+## only from `i === 0`'s false way, where `i` is 1 to 3: an `Integer` index.
+## Another constant keeps the join, where `i` may be 0, and `%` of `i - 1`
+## is a double.
+expect threaded_indexed("op === 2") < threaded_indexed("op === 3")
+
+## The conversions of a loop that indexes an array of doubles by `i % 2`
+## plus `term`, which is made while `i % 2` waits on the stack.
+index_under : Str -> U64
+index_under = |term|
+	conversions_in_code([
+		"function main() {",
+		"  const w = [1.5, 2.5, 3.5, 4.5, 5.5];",
+		"  let t = 0;",
+		"  for (let i = 0; i < 8; i++) t = t + w[i % 2 + ${term}];",
+		"  console.log(t);",
+		"}",
+		"main();",
+	])
+
+## A load of a builtin (`Math`) and a method's lookup (`.floor`) read
+## nothing below them, so the `Integer` waiting under `Math.floor`'s call
+## stays one, as under a shift: no more conversions than `i >> 2` makes.
+expect index_under("Math.floor(i / 3)") == index_under("(i >> 2)")
 
 ## A recursion that steps its parameter settles, its range widened.
 expect conversions_in_code([

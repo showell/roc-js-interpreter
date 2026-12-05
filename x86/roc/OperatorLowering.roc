@@ -765,7 +765,12 @@ OperatorLowering :: [].{
 	## IndexLowering's) has its range narrowed by the other side's
 	## (x86/README.md, "A loop's head"): `i < n` leaves `i` at most `n`'s most
 	## less 1, and `n` at least `i`'s least and 1; `i === n` leaves each in
-	## both ranges; `!==` narrows nothing.
+	## both ranges. An equality narrows on the jump's way too, where its
+	## answer is false: there `i === n` and `!==` true say `i` isn't `n`,
+	## which takes `n` off an end of `i`'s range when `n` is one value
+	## (`narrowed_apart`: `run` of 0 to 3 is 1 to 3 where `run !== 0`), and
+	## `!==` false says what `===` true does. An ordering's jump's way
+	## narrows nothing.
 	integer_jump_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -792,6 +797,26 @@ OperatorLowering :: [].{
 			kind: LoweringBasics.kind_below(state, down),
 			origin: origins.get(depth - 1 - down) ?? Other,
 		}
+		# What `===` says on the way it holds: each side in both ranges.
+		equal = |{}| {
+			capped = narrowed_below(
+				after,
+				{
+					lower: side(1),
+					upper: side(0),
+					gap: 0,
+				},
+			)
+			narrowed_below(
+				capped,
+				{
+					lower: side(0),
+					upper: side(1),
+					gap: 0,
+				},
+			)
+		}
+		apart = |{}| narrowed_apart(after, { one: side(1), other: side(0) })
 		# What holds where the ordering is true, as `lower <= upper - gap`.
 		narrowed = match operator {
 			Less => narrowed_below(
@@ -818,25 +843,8 @@ OperatorLowering :: [].{
 					gap: 1,
 				},
 			)
-			StrictEqual => {
-				capped = narrowed_below(
-					after,
-					{
-						lower: side(1),
-						upper: side(0),
-						gap: 0,
-					},
-				)
-				narrowed_below(
-					capped,
-					{
-						lower: side(0),
-						upper: side(1),
-						gap: 0,
-					},
-				)
-			}
-			StrictNotEqual => after
+			StrictEqual => equal({})
+			StrictNotEqual => apart({})
 			_ => narrowed_below(
 				after,
 				{
@@ -845,6 +853,13 @@ OperatorLowering :: [].{
 					gap: 0,
 				},
 			)
+		}
+		# What holds where the answer is false, on the jump's way: an
+		# equality's opposite; an ordering's narrows nothing.
+		failed = match operator {
+			StrictEqual => apart({})
+			StrictNotEqual => equal({})
+			_ => after
 		}
 		{
 			statements: LoweringBasics.site_items(
@@ -857,7 +872,7 @@ OperatorLowering :: [].{
 				],
 			),
 			falls: Falls(narrowed),
-			branch: Branch({ target, state: after }),
+			branch: Branch({ target, state: failed }),
 			result: GivesNothing,
 		}
 	}
@@ -1669,6 +1684,49 @@ narrowed_below = |state, { lower, upper, gap }| {
 		}
 		_ => state
 	}
+}
+
+## `state` with what `one !== other` says, on the way it holds: when one
+## side is an `Integer` of a single value `k`, the slot the other side was
+## loaded from, an `Integer` whose range ends at `k`, holds a range with
+## that end taken off (`[k, hi]` becomes `[k + 1, hi]`, `[lo, k]` becomes
+## `[lo, k - 1]`). A value inside a range says nothing a range can hold, so
+## that one is left as it was, and so is a range that would be empty, since
+## that way is never taken.
+narrowed_apart : LoweringBasics.State,
+{
+	one : OrderedSide,
+	other : OrderedSide,
+} -> LoweringBasics.State
+narrowed_apart = |state, { one, other }| {
+	trimmed = |slots, origin, single|
+		match (origin, single) {
+			(Local(slot), Integer({ low: value, high })) if value == high =>
+				match slots.get(slot) {
+					Ok(Ready(Integer(range))) => {
+						kept =
+							if range.low == value {
+								{ ..range, low: value + 1 }
+							} else if range.high == value {
+								{ ..range, high: value - 1 }
+							} else {
+								range
+							}
+						if kept.low > kept.high {
+							slots
+						} else {
+							slots.set(
+								slot,
+								Ready(Integer(kept)),
+							) ?? crash "OperatorLowering.narrowed_apart: a slot"
+						}
+					}
+					_ => slots
+				}
+			_ => slots
+		}
+	once = trimmed(state.slots, one.origin, other.kind)
+	{ ..state, slots: trimmed(once, other.origin, one.kind) }
 }
 
 ## The load of an arm's bits into `to`.

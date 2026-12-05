@@ -1,4 +1,4 @@
-// inlined: 23 sites, 324 instructions
+// inlined: 19 sites, 330 instructions
 // Inlining's small-leaf rule and its absolute cap (x86/roc/Inlining.roc's
 // `always_leaf_instructions` and `most_growth_instructions`). In `fold`,
 // `heavy` (more than 16 instructions) takes nearly all of the caller's
