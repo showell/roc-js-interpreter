@@ -90,9 +90,16 @@
 -- step) is left out, a lambda's definition (`f = |x| ...`) starts no block,
 -- and a name nested in an inner call's arguments is not x.
 --
--- Each run first holds the plants (the two fixed lines as they were) to a
--- finding each, so a rule that stops matching fails here as surely as a new
--- finding does. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
+-- Every rule reads statements, not lines: a line whose parentheses or
+-- brackets stay open is joined with the lines up to their close (the
+-- formatter stacks a long call that way), so `y = f(` with `x,` on the line
+-- below is read as `y = f(x, ...)`. A span that opens a block (`|x| {`,
+-- `=> {`, `if c {`) is not joined, since its lines are statements of their
+-- own. A finding names the line its statement starts on.
+--
+-- Each run first holds the plants (the fixed lines as they were) to a
+-- finding each (or none, where a plant says so), so a rule that stops
+-- matching fails here as surely as a new finding does. It prints one line, PASS or FAIL, and exits nonzero on FAIL.
 
 const NAME = "\\$?[a-z][a-z0-9_]*"
 const UPDATER_RE = "^(?:with_|set_|push|add|append|insert|scan|step)"
@@ -124,6 +131,9 @@ const PLANTS = {
   -- gives nothing.
   {name = "given_read through a call stacked over lines", text = "grown : Low, U64 -> Low\ngrown = |low, n| low\nlowered = |low| {\n\tnext = grown(\n\t\tlow,\n\t\t2,\n\t)\n\tnext.size + low.size\n}\n"},
   {name = "a call stacked over lines, its value not used after", findings = 0, text = "grown : Low, U64 -> Low\ngrown = |low, n| low\nlowered = |low| {\n\tnext = grown(\n\t\tlow,\n\t\t2,\n\t)\n\tnext.size + 1\n}\n"},
+  -- A Dict bound again from its own `get` (`$d = match $d.get(k) {`) holds
+  -- no value got from it.
+  {name = "a Dict bound again from its own get", findings = 0, text = "\t$pending = match $pending.get(target) {\n\t\tOk(waiting) => {\n\t\t\t$pending.insert(\n\t\t\t\ttarget,\n\t\t\t\tmet(waiting),\n\t\t\t)\n\t\t}\n\t\tErr(_) => $pending\n\t}\n"},
   {name = "kava/roc/KavaReader.roc's method before 940c6fa", path = "kava/roc/KavaReader.roc", text = "KavaReader :: [].{\n\tParsed(a) : { reader : KavaState.State, parsed : a }\n\n\tparameter_list : KavaState.State -> Try(\n\t\tKavaReader.Parsed(List(KavaChecks.Parameter)),\n\t\tLexer.Fault,\n\t)\n\tparameter_list = |reader| {\n\t\tOk({ reader, parsed: [] })\n\t}\n\n\tmethod : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)\n\tmethod = |reader, placing| {\n\t\tparameters = KavaReader.parameter_list(reader)?\n\t\tclauses = KavaReader.function_clauses(parameters.reader)?\n\t\tKavaReader.function_body(\n\t\t\tclauses.reader,\n\t\t\t{\n\t\t\t\tkind: placing.kind,\n\t\t\t\tbound_to: KavaReader.bound_to(reader, placing),\n\t\t\t},\n\t\t)\n\t}\n}\n"},
 }
 
@@ -140,7 +150,7 @@ const HELD = {
   {path = "js/roc/Parser.roc", shape = "param_var", text = "Name(text) if parser.class_names.contains(text) => {", why = "measured: js-x86 stop=parse of 100 classes and 100 functions (300 object patterns) counted 688,426,666 instructions under callgrind as is and 688,350,090 with this read and class_body's taken first, a constant a site, so no list is copied"},
   {path = "js/roc/Parser.roc", shape = "param_var", text = "$at = { ..definition.parser, receiver: parser.receiver }", why = "measured with object_pattern's read: 688,426,666 instructions as is, 688,350,090 with the receiver read first, a constant a class, so no list is copied"},
   {path = "kava/roc/KavaContracts.roc", shape = "param_var", text = "typed = known.context.typed.get(name) ?? KavaContracts.whole64", why = "measured: a contracted function of n counting loops (n = 10 to 80) counted 499,134,535 at 80 as is and 499,090,055 with the types read first, 556 a loop at every size: linear, no growing copy"},
-  {path = "kava/roc/KavaReader.roc", shape = "param_var", text = "reader,", why = "a class `invariant` is refused (not enforced yet), so the clause that grows the reader runs at most once a program; classes.kava at 160 classes counted 1,375,643,327 as is and 1,379,696,621 with the reader read first"},
+  {path = "kava/roc/KavaReader.roc", shape = "param_var", text = "while $depth > 0 or (KavaState.token_at(reader, $at).kind != Punct(\"}\") and KavaState.token_at(reader, $at).kind != End) {", why = "a class `invariant` is refused (not enforced yet), so the clause that grows the reader runs at most once a program; classes.kava at 160 classes counted 1,375,643,327 as is and 1,379,696,621 with the reader read first"},
   {path = "x86/roc/RuntimePosts.roc", shape = "param_var", text = "Err(Apart(_)) => return passed", why = "the fallback answer is the set given, by design; seed_of runs over the runtime's two seed programs alone, at most most_tries rounds, whatever the program; not measured"},
   {path = "js/roc/ClassDesugaring.roc", shape = "given_read", text = "match parser.receiver {", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
   {path = "js/roc/Parser.roc", shape = "given_read", text = "match parser.receiver {", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
@@ -149,23 +159,28 @@ const HELD = {
   {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "size = KavaState.one_line(read, { first: first, past: read.at })", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
   {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "stretch = { first: first, past: inside.at }", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
   {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "semicolon = KavaState.token(read)", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
-  {path = "js/roc/Parser.roc", shape = "given_read", text = "parser,", why = "a fault at the property's name, in the `if`'s last arm, after a step that only moves `at`; the method's arm, which parses a body, reads its receiver first"},
-  {path = "js/roc/Parser.roc", shape = "given_read", text = "at: key_at,", why = "the constructor's arm, met at most once a class (a second constructor is refused), and class_body's parser is alive across the member anyway (its param_var entries above, measured a constant a class)"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "Err(ParserBasics.fault_here(parser, \"`${text}` is a reserved word, not a name\"))", why = "a fault at the property's name, in the `if`'s last arm, after a step that only moves `at`; the method's arm, which parses a body, reads its receiver first"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "ClassDesugaring.constructor_checked({ definition: written, made: made, at: key_at })?", why = "the constructor's arm, met at most once a class (a second constructor is refused), and class_body's parser is alive across the member anyway (its param_var entries above, measured a constant a class)"},
   {path = "js/roc/Compile.roc", shape = "given_read", text = "read = name_read(placed, { name: name, slot: slot, at: at })?", why = "by design: `name_read` can fail, so reading it before the value's compile would change which fault a program meets; a logical assignment's arm alone; not measured"},
-  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "writes = KavaContracts.writes_of(checked).keep_if(", why = "the callee builds a new value: `expression_parts` answers an expression's parts, and the expression itself is never grown"},
-  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "{ outer: known, names: loop.names },", why = "by design: `restore_scope` takes the facts from before the loop's scope whole, to put back what the scope hid"},
-  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "Falls(KavaContracts.restore_scope(after, { outer: known, names })),", why = "by design: `restore_scope` takes the facts from before the block's scope whole, to put back what the scope hid"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "KavaContracts.calls_proved(KavaContracts.forget_all(known, writes), checked)", why = "the callee builds a new value: `expression_parts` answers an expression's parts, and the expression itself is never grown"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "Ok(Falls(KavaContracts.restore_scope(after, { outer: known, names: loop.names })))", why = "by design: `restore_scope` takes the facts from before the loop's scope whole, to put back what the scope hid"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "Falls(after) => Ok(Falls(KavaContracts.restore_scope(after, { outer: known, names })))", why = "by design: `restore_scope` takes the facts from before the block's scope whole, to put back what the scope hid"},
   {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "unsure = KavaContracts.loop_head(known, footprint.writes)", why = "by design: a catch starts from the facts at the try's entry less what the try wrote, so both are needed"},
   {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "start = KavaContracts.loop_head(known, everything.writes)", why = "by design: a finally starts from the facts at the try's entry less what the statement wrote, so both are needed"},
-  {path = "kava/roc/KavaTyping.roc", shape = "given_read", text = "known: left_known,", why = "the callee builds a new value: `join` answers a Known made from two, growing neither"},
+  {path = "kava/roc/KavaTyping.roc", shape = "given_read", text = "kept_left = KavaTyping.joined_kept(walk, { side: left, known: left_known, other: right, other_known: right_known, joined, operator })", why = "the callee builds a new value: `join` answers a Known made from two, growing neither"},
   {path = "wasm/roc/Lower.roc", shape = "given_read", text = "return low", why = "by design: with nothing to read, the answer is the run given, not the spilled one"},
   {path = "wasm/roc/PassReset.roc", shape = "given_read", text = "deeper = frame_union(one, { ..other, stack_tags: [] })", why = "the callee builds a new value: `frame_union` answers a frame made from two, and both unions start from `one` by design"},
   {path = "x86/roc/IndexLowering.roc", shape = "given_read", text = "IndexLowering.fall_through_checks(after, { checked, instruction, before })", why = "by design: `fall_through_checks` compares the origins before and after the instruction"},
   {path = "x86/roc/Lowering.roc", shape = "given_read", text = "integers_only = only_integers_widened(head, again)", why = "by design: a fixed point's round compares and combines the head before and after"},
   {path = "x86/roc/OperatorLowering.roc", shape = "given_read", text = "kind: LoweringBasics.kind_below(state, down),", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
-  {path = "x86/roc/OperatorLowering.roc", shape = "given_read", text = "LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
+  {path = "x86/roc/OperatorLowering.roc", shape = "given_read", text = "Ok({ statements: LoweringBasics.site_items(site, |_| compared.statements.concat([Emit.load(Rax, LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)), Emit.imm(Rcx, Boxing.true_bits), Emit.cmp(Rax, Rcx), Emit.jcc(E, LoweringBasics.place_label(site.context, target))])), falls: Falls(dropped), branch: Branch({ target, state: dropped }), result: GivesNothing })", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
   {path = "x86/roc/TypedLowering.roc", shape = "given_read", text = "left = LoweringBasics.kind_below(state, 1)", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
   {path = "x86/roc/Versioning.roc", shape = "given_read", text = "match Successors.target_of(Successors.of(instruction, old)) {", why = "the callee builds a new value: `slots_renamed` answers a new instruction, and an instruction holds no list that grows"},
+  -- Found once the reader joined stacked statements (12-05).
+  {path = "kava/roc/KavaReader.roc", shape = "handed_on", text = "on_line = KavaState.is_next_on_line($reader)", why = "`next_token` answers a token, not a reader, and `next` is read only in the condition of the `if` that $reader is given back: no state handed on comes back"},
+  {path = "kava/roc/KavaReader.roc", shape = "one_line", text = "Ok({ ..KavaReader.with_loop_body(looped, { code: $reader.code, body: body }), loops: looped.loops.append({ first: first, past: looped.at }) })", why = "open: `with_loop_body` grows `loop_bodies` while `looped` is still read for `loops` and `at`; reading both first is more than a one-line reorder; not measured"},
+  {path = "kava/roc/KavaTyping.roc", shape = "given_read", text = "(walk, KavaTyping.unknown(text, MapIterator(Keyed(key_type, value_type), text)))", why = "open: the `keys` and fallback arms answer from walk, keeping it alive across `each_held_to`; answering from `keyed` changes an unknown method's refusals; not measured"},
+  {path = "kava/roc/KavaTyping.roc", shape = "given_read", text = "KavaTyping.unknown_method(walk, { method, arguments, text, at, owner: set, known })", why = "open: the fallback arm refuses from walk, keeping it alive across `each_held_to` for every Set call; refusing from `held` changes an unknown method's refusals; not measured"},
 }
 
 -- The modules whose functions give no state to grow (inner_walk).
@@ -305,6 +320,8 @@ function dict_regrow(path, ls, i, out)
   local d = g.groups[1]
   local k = trim(g.groups[2])
   local held = re_find(l, "^[ \t]*(" .. NAME .. ") = ")
+  -- The Dict bound again (`$d = match $d.get(k) {`) is no value got from it.
+  if held ~= nil and held.groups[1] == d then held = nil end
   -- Grown on the line itself (`(d.get(k) ?? []).append(v)`), or the name
   -- it is bound to grown later in the block.
   local grown = re_find(l, "\\)\\.(?:append|insert|concat)\\(") ~= nil
@@ -766,9 +783,117 @@ function param_var(path, ls, i, out)
   return nil
 end
 
-function findings_of(path, text, cache)
+-- A line without its comment: cut at the first `#` outside a string.
+function code_cut(t)
+  if find(t, "#") == nil then return t end
+  local quoted = false
+  for k = 1, #t do
+    local c = sub(t, k, k)
+    if c == "\"" and (k == 1 or sub(t, k - 1, k - 1) ~= "\\") then quoted = not quoted end
+    if c == "#" and not quoted then return sub(t, 1, k - 1) end
+  end
+  return t
+end
+
+-- How many parentheses and brackets a line leaves open (negative when it
+-- closes more than it opens), outside strings and its comment.
+function opened(t)
+  local u = unquoted(code_cut(t))
+  return #split(u, "(") + #split(u, "[") - #split(u, ")") - #split(u, "]")
+end
+
+-- Whether a line opens a block: it ends `{` after a lambda's head (`|x| {`),
+-- an arm (`=> {`), or a keyword's condition (`if c {`, `else {`, `match x
+-- {`, `for`, `while`). A block's lines are statements of their own.
+function opens_block(t)
+  local c = trim(unquoted(code_cut(t)))
+  if not ends_with(c, "{") then return false end
+  if re_find(c, "(?:\\||=>) *\\{$") ~= nil then return true end
+  return re_find(" " .. c, "[^A-Za-z0-9_$.](?:if|match|for|while|else) ") ~= nil
+end
+
+-- Two pieces of one statement glued: no space inside `(` or `[` or before
+-- `)` or `]`, and a trailing comma before a close dropped.
+function glued(text, next)
+  local t = trim(code_cut(next))
+  if t == "" then return text end
+  local closes = re_find(t, "^[)\\]}]") ~= nil
+  if closes and ends_with(text, ",") then text = sub(text, 1, #text - 1) end
+  if ends_with(text, "(") or ends_with(text, "[") or re_find(t, "^[)\\]]") ~= nil then return text .. t end
+  return text .. " " .. t
+end
+
+-- The file's statements, one an entry, with the line each starts on: a
+-- line whose parentheses or brackets stay open is joined with the lines up
+-- to their close (the formatter stacks a long call or list that way), so a
+-- rule reads the call's every argument. A span that opens a block (a
+-- lambda's body, a `match`'s arms) is not joined: its lines are statements
+-- of their own and are read one by one, as before.
+function statements_of(ls)
   local out = {}
-  local ls = lines(text)
+  local at = {}
+  local i = 1
+  while i <= #ls do
+    local open = opened(ls[i])
+    local joined = nil
+    local j = i
+    if open > 0 and not opens_block(ls[i]) then
+      local text = code_cut(ls[i])
+      local ok = true
+      while open > 0 and ok do
+        j = j + 1
+        if j > #ls or opens_block(ls[j]) then
+          ok = false
+        else
+          text = glued(text, ls[j])
+          open = open + opened(ls[j])
+        end
+      end
+      if ok then joined = re_replace(text, "[ \t]+$", "") end
+    end
+    if joined ~= nil then
+      push(out, joined)
+      push(at, i)
+      i = j + 1
+    else
+      push(out, ls[i])
+      push(at, i)
+      i = i + 1
+    end
+  end
+  return {lines = out, at = at}
+end
+
+-- A finding as the file numbers its lines: its `path:N:` and every `line N`
+-- outside the quoted code, N a statement's index, made the line the
+-- statement starts on.
+function renumbered(x, path, at)
+  local rest = sub(x, #path + 2)
+  local n = re_find(rest, "^([0-9]+)")
+  local res = path .. ":" .. at[parse_int(n.groups[1])]
+  rest = sub(rest, #n.text + 1)
+  local parts = split(rest, "`")
+  for k = 1, #parts do
+    local part = parts[k]
+    if k % 2 == 1 then
+      local done = ""
+      local m = re_find(part, "line ([0-9]+)")
+      while m ~= nil do
+        done = done .. sub(part, 1, m.at - 1) .. "line " .. at[parse_int(m.groups[1])]
+        part = sub(part, m.at + #m.text)
+        m = re_find(part, "line ([0-9]+)")
+      end
+      part = done .. part
+    end
+    if k > 1 then res = res .. "`" end
+    res = res .. part
+  end
+  return res
+end
+
+-- Every rule over a file's statements.
+function rules_of(path, text, ls, cache)
+  local out = {}
   local own = signatures(text)
   for i = 1, #ls do
     local l = ls[i]
@@ -840,6 +965,14 @@ function findings_of(path, text, cache)
   return out
 end
 
+-- A file's findings: every rule over its statements, numbered as its lines.
+function findings_of(path, text, cache)
+  local found = {}
+  local st = statements_of(lines(text))
+  for x in rules_of(path, text, st.lines, cache) do push(found, renumbered(x, path, st.at)) end
+  return found
+end
+
 function main()
   local wrong = {}
   for p in PLANTS do
@@ -882,7 +1015,7 @@ function main()
     print("FAIL  consumed_read on " .. files .. " files: " .. join(wrong, "; "))
     fail("consumed_read: " .. join(wrong, "; "))
   end
-  print("PASS  consumed_read on " .. files .. " files: " .. #PLANTS .. " plants caught, all at zero, " .. #HELD .. " held")
+  print("PASS  consumed_read on " .. files .. " files: " .. #PLANTS .. " plants as planted, all at zero, " .. #HELD .. " held")
   return nil
 end
 
