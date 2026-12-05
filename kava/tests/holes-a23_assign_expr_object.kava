@@ -1,6 +1,6 @@
 function g(): i64 {
   const xs: i64[] = [];
-  let ys;
+  let ys: i64[] = [];
   (ys = xs)[3] = 1;
   return xs.length;
 }

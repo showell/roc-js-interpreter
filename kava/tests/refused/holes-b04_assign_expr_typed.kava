@@ -1,7 +1,7 @@
 // refused: type: `"s"` is string, and the i64[]'s item is i64: type the i64[]'s item as `string` (line 5, column 4)
 function g(): i64 {
   const xs: i64[] = [];
-  let ys;
+  let ys: i64[] = [];
   (ys = xs)[0] = "s";
   return xs.length;
 }

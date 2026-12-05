@@ -1,4 +1,4 @@
-// refused: type: `a` is given a i64[] and other values, so it would hide a typed value: type `a` as `i64[]` (line 4, column 7)
+// refused: type: a i64[]'s `length` isn't written: its items would no longer be its type: make a new array: `xs.slice(0, n)` (line 10, column 3)
 const XS: i64[] = [];
 function u() {
   let a = XS;

@@ -1,10 +1,10 @@
-// The scalar types proved: typed parameters, results and locals; an untyped
-// local that takes the type its values agree on (`total`, an i32 from
-// `total += i`); the conversions; and a trap an integer's arithmetic makes
+// The scalar types proved: typed parameters, results and locals; an
+// integer counter typed where it is declared (`total`, an i32, since an
+// integer literal alone gives a local no type); the conversions; and a trap an integer's arithmetic makes
 // past its range, which ends a checked build and which strip mode, which
 // only feeds node, leaves to node's own answer (each kind: trap-*.kava).
 function sumTo(n: i32): i32 {
-  let total = 0;
+  let total: i32 = 0;
   for (let i: i32 = 1; i <= n; i++) total += i;
   return total;
 }
