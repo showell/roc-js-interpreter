@@ -31,9 +31,12 @@
 ## `wrapI32` as builtins
 ## (`conversion_way`). `toNumber`, and `toI64` of an `i32`, are the value
 ## itself; `toI32` and `toI64` of a wider value test it whole and in range;
-## `divTrunc(a, b)` is `Math.trunc(a / b)` on doubles, as strip mode writes
-## it, with its zero divisor's trap before and its overflow's after;
-## `divFloor` is the same, floored; `wrapI32` is ToInt32, the low 32 bits.
+## `divTrunc(a, b)` of two `Integer`s is a 64-bit `idiv`
+## (`integer_quotient_items`), and of a double `Math.trunc(a / b)` on
+## doubles, as strip mode writes it, its answer the `Integer` its test
+## truncated, each with its zero divisor's trap before and its overflow's
+## after; `divFloor` is the same, floored; `wrapI32` is ToInt32, the low 32
+## bits. An `Integer`'s `%` is an `idiv` too (`trapped_remainder`).
 ##
 ## **AN INTEGER HOLDS NO -0** (kava/LANGUAGE.md, "No -0"). An i32's or an
 ## i64's answer kept as a double is stored back from its truncation where
@@ -451,10 +454,11 @@ TypedLowering :: [].{
 		}
 	}
 
-	## What `+`, `-` or `*` of two `Integer`s gives where kava traps its
+	## What `+`, `-`, `*` or `%` of two `Integer`s gives where kava traps its
 	## answer and `LoweringBasics.integer_arithmetic` gives no `Integer` (an
-	## answer that may pass ±2^53, or a product that may be -0, which an
-	## integer type never holds; kava/LANGUAGE.md, "No -0"): the answer's
+	## answer that may pass ±2^53, or a product or a remainder that may be -0
+	## or a remainder whose divisor may be 0, the trap's zero test ruling it
+	## out; an integer type never holds -0, kava/LANGUAGE.md, "No -0"): the answer's
 	## `Integer`, its range cut to the type's, which the trap's test proves;
 	## whether a product may pass int64 (`overflows`, a `jo`); whether the
 	## answer may lie outside the type's range (`tested`); and the trap.
@@ -466,8 +470,9 @@ TypedLowering :: [].{
 	}
 
 	## The `TrappedInteger` of `operator` on `left` and `right`, kava's
-	## trap at `at` an arithmetic one: none for any other operator or kinds,
-	## or in a program with a `try`, which makes no `Integer`.
+	## trap at `at` an arithmetic one (a remainder's, for `%`,
+	## `trapped_remainder`): none for any other operator or kinds, or in a
+	## program with a `try`, which makes no `Integer`.
 	trapped_integer : LoweringBasics.Site,
 	{
 		operator : Ast.BinaryOperator,
@@ -483,9 +488,16 @@ TypedLowering :: [].{
 			(Integer(first), Integer(second)) => (wide_bounds(first), wide_bounds(second))
 			_ => return Err(NotInteger)
 		}
+		wanted = match operator {
+			Remainder => Remainder
+			_ => Arithmetic
+		}
 		trap = match trap_at(site, at) {
-			Ok(found) if found.kind == Arithmetic => found
+			Ok(found) if found.kind == wanted => found
 			_ => return Err(NotInteger)
+		}
+		if wanted == Remainder {
+			return trapped_remainder(one, other, trap)
 		}
 		corners = match operator {
 			Add => [one.low + other.low, one.high + other.high]
@@ -512,9 +524,10 @@ TypedLowering :: [].{
 		})
 	}
 
-	## `+`, `-` or `*` of the two `Integer`s on top in int64, with the trap kava
+	## `+`, `-`, `*` or `%` of the two `Integer`s on top in int64, with the trap kava
 	## found at the operator (`trapped_integer`), its answer in the first's
-	## place: `add`, `sub` or `imul`, then `jo` to the trap where a product may
+	## place: `add`, `sub`, `imul` or `idiv` (a remainder's zero test is
+	## `trap_lowering`'s, before it), then `jo` to the trap where a product may
 	## pass int64 (x86/INTEGERS.md, §3: without it, 2^32 * 2^32 would wrap to
 	## 0), then the range test. A sum or a difference of two whole numbers of
 	## at most 2^53 in size can't pass int64, and past the type's range the
@@ -533,9 +546,11 @@ TypedLowering :: [].{
 		label = ok_label(site, "range")
 		fail = "${label}_fail"
 		operated = match operator {
-			Add => Emit.plus(Rax, Rcx)
-			Subtract => Emit.minus(Rax, Rcx)
-			_ => Instruction(Imul({ to: Rax, from: Rcx }))
+			Add => [Emit.plus(Rax, Rcx)]
+			Subtract => [Emit.minus(Rax, Rcx)]
+			# The remainder in `rdx`, the dividend sign-extended into it first.
+			Remainder => [Instruction(Cqo), Instruction(Idiv(Rcx)), Emit.mov(Rax, Rdx)]
+			_ => [Instruction(Imul({ to: Rax, from: Rcx }))]
 		}
 		trap = answer.trap
 		tested =
@@ -554,11 +569,8 @@ TypedLowering :: [].{
 			}
 		statements = |_|
 			[
-				[
-					Emit.load(Rax, left),
-					Emit.load(Rcx, right),
-					operated,
-				],
+				[Emit.load(Rax, left), Emit.load(Rcx, right)],
+				operated,
 				tested,
 				[Emit.store(left, Rax)],
 			].join()
@@ -661,6 +673,52 @@ trap_at = |site, at|
 	match site.context.traps.find_first(|trap| trap.at == at) {
 		Ok(trap) => Ok(trap)
 		Err(_) => Err(NoTrap)
+	}
+
+## The `TrappedInteger` of `%` of two `Integer`s, kava's remainder trap at
+## the operator: its zero test, which `trap_lowering` puts before the
+## operation, rules out the divisor's 0, and a 64-bit `idiv` can't fault
+## on what is left, since no dividend is -2^63 (x86/INTEGERS.md, §3). The
+## remainder has the dividend's sign, or is 0, and is smaller in size than
+## the divisor's largest size and no larger than the dividend's, so it never
+## leaves the type and needs no range test. A divisor that can only be 0
+## always traps, and is left to the doubles.
+trapped_remainder : { low : I128, high : I128 },
+{ low : I128, high : I128 },
+LoweringBasics.Trap -> Try(TypedLowering.TrappedInteger, [NotInteger])
+trapped_remainder = |dividend, divisor, trap| {
+	most = I128.max(size_of(divisor.low), size_of(divisor.high))
+	if most == 0 {
+		return Err(NotInteger)
+	}
+	low =
+		if dividend.low >= 0 {
+			0
+		} else {
+			I128.max(dividend.low, 1 - most)
+		}
+	high =
+		if dividend.high <= 0 {
+			0
+		} else {
+			I128.min(dividend.high, most - 1)
+		}
+	range = { low: nearest_64_bit_value(low), high: nearest_64_bit_value(high) }
+	Ok({
+		kind: LoweringBasics.integer_within_type(range, trap.range),
+		overflows: False,
+		tested: False,
+		trap,
+	})
+}
+
+## A whole number's size, its distance from 0.
+size_of : I128 -> I128
+size_of = |number|
+	if number < 0 {
+		0 - number
+	} else {
+		number
 	}
 
 ## An `Integer`'s bounds, in 128 bits, so a product of two can't overflow.
@@ -952,6 +1010,67 @@ double_items = |{ place, kind, xmm }|
 is_number_kind : LoweringBasics.Kind -> Bool
 is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics.is_integer(kind)
 
+## `divTrunc` or `divFloor` (`floored`) of two `Integer`s, the dividend at
+## `dividend`, of `range`, and the divisor at `divisor`, in the callee's
+## place (x86/INTEGERS.md, §3): the zero test (`zeroed`), then `cqo; idiv`,
+## always 64-bit, so -2^31 by -1 can't fault, and no dividend is -2^63. A
+## floor is the truncation less 1 where the remainder isn't 0 and its sign
+## differs from the divisor's. A quotient's size is at most the dividend's,
+## the floor's too, as the divisor's is at least 1; only where that passes
+## the type's range (an i32's -2^31 by -1) is it tested. An integer's
+## quotient is never -0.
+integer_quotient_items : LoweringBasics.Site,
+{
+	gone : LoweringBasics.State,
+	zeroed : List(Assembly.Statement),
+	dividend : X86.Mem,
+	divisor : X86.Mem,
+	callee : X86.Mem,
+	range : { low : I64, high : I64 },
+	floored : Bool,
+	trap : LoweringBasics.Trap,
+} -> LoweringBasics.Lowered
+integer_quotient_items = |site, { gone, zeroed, dividend, divisor, callee, range, floored, trap }| {
+	most = I128.max(size_of(range.low.to_i128()), size_of(range.high.to_i128()))
+	bound = nearest_64_bit_value(most)
+	label = ok_label(site, "range")
+	divided = [
+		Emit.load(Rax, dividend),
+		Instruction(Cqo),
+		Emit.load(Rcx, divisor),
+		Instruction(Idiv(Rcx)),
+	]
+	rounded =
+		if floored {
+			done = ok_label(site, "floored")
+			[
+				Emit.test(Rdx, Rdx),
+				Emit.jcc(E, done),
+				Instruction(Alu({ operation: Xor, to: Rdx, from: Rcx })),
+				Emit.jcc(Ns, done),
+				Emit.minus_imm(Rax, 1),
+				Emit.mark(done),
+			]
+		} else {
+			[]
+		}
+	tested =
+		if 0 - bound >= trap.range.low and bound <= trap.range.high {
+			[]
+		} else {
+			range_tested_items({ scalar: trap.scalar, range: trap.range, label })
+				.concat(thrown_items(site, { message: trap.overflow, label }))
+		}
+	LoweringBasics.falling(
+		LoweringBasics.site_items(site, |_|
+			[zeroed, divided, rounded, tested, [Emit.store(callee, Rax)]].join()),
+		LoweringBasics.with_top(
+			gone,
+			LoweringBasics.integer_within_type({ low: 0 - bound, high: bound }, trap.range),
+		),
+	)
+}
+
 ## A conversion's call, `count` arguments over its name's place.
 conversion_items : LoweringBasics.Site,
 {
@@ -992,6 +1111,25 @@ conversion_items = |site, { state, count, name, trap }| {
 					label: ok_label(site, "zero"),
 				},
 			)
+			match (left, right) {
+				(Integer(dividend), Integer(_)) if !site.context.trying =>
+					return Ok(
+						integer_quotient_items(
+							site,
+							{
+								gone,
+								zeroed,
+								dividend: argument(1),
+								divisor: argument(0),
+								callee,
+								range: dividend,
+								floored: name == "divFloor",
+								trap,
+							},
+						),
+					)
+				_ => {}
+			}
 			divided = [
 				double_items({
 					place: argument(1),
@@ -1032,12 +1170,20 @@ conversion_items = |site, { state, count, name, trap }| {
 			} else {
 				[]
 			}
-			truncated = unsigned_items(callee)
+			# A double operand's quotient is the integer the test truncated
+			# (x86/INTEGERS.md, §3, "Mixed answers"), but in a program with a
+			# `try`, which makes no `Integer`.
+			(truncated, answered) =
+				if site.context.trying {
+					(unsigned_items(callee), Number)
+				} else {
+					([Emit.store(callee, Rax)], Integer(trap.range))
+				}
 			Ok(
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, |_|
 						[zeroed, divided, checked, floored, truncated].join()),
-					LoweringBasics.with_top(gone, Number),
+					LoweringBasics.with_top(gone, answered),
 				),
 			)
 		}

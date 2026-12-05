@@ -25,10 +25,24 @@ no integer slot: which codes escape is known only pass by pass, after the
 slots are fixed, so a store into one isn't truncated, and one the walk
 demotes is a double from its entry, as before. Its range is its type's,
 so a constant every call passes (item_kinds.kava's `3`) is no longer
-seen. `%`, `divTrunc` and `divFloor` are still done in doubles until
-slice 3, so `-2^31 % -1` never reaches a 32-bit `idiv`; so is a call's
-result, an item read and a walked item (`proved_after`'s conversion,
-slice 3), which become Integers only where an integer slot stores them.
+seen. A call's result, an item read and a walked item are still doubles
+until slice 3's second step (`proved_after`'s conversion), and become
+Integers only where an integer slot stores them.
+Slice 3's first step is built: `%` of two Integers whose answer
+`integer_arithmetic` can't bound (a dividend that may be negative, a
+divisor that may be 0) is a 64-bit `idiv` after kava's zero test
+(TypedLowering's `trapped_remainder`), and so are `divTrunc` and
+`divFloor` of two Integers (`integer_quotient_items`), the floor taking 1
+from a quotient whose remainder isn't 0 and differs in sign from the
+divisor. The range test follows a quotient only where the dividend's size
+may pass the type's (an i32's -2^31 by -1). A conversion's call keeps its
+Integer arguments (Lowering's `integers_kept`); before, it made them
+doubles, so no conversion ever saw an Integer. A quotient with a double
+operand is still done in doubles, and its answer is the Integer its test
+truncated. kava/tests/integer-divisions.kava (every sign pair, both edges)
+and trap-floor-past.kava hold it to checked mode. Typed squares went
+from 107.7 to 99.7 instructions a step (callgrind, as below; its `row`
+and `left`, by `divTrunc(i, width)` and `i % width`).
 Caller and callee agree on Integer parameters because kava refuses an
 untyped argument to a typed parameter: x86 has no guard at that edge
 (LANGUAGE.md 2.4), and `arguments_truncated` would truncate a value of any

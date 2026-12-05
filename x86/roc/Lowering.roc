@@ -4972,7 +4972,8 @@ integers_stepped = |state, { slot, step }|
 ## and keeps what it reads only where it takes an `Integer`: a store or set
 ## of a slot that may hold one, `+ - * %` of two whose result stays one
 ## and the `/` of `Math.floor(a / b)` (`integer_binary`), the
-## argument of `Math.floor`, `ceil`, `round` or `trunc`, an item read's or
+## argument of `Math.floor`, `ceil`, `round` or `trunc`, the arguments of
+## a conversion kava reserves (`divTrunc`, `toI32`, ...), an item read's or
 ## write's index (its value written is made a double). An ordering, `===`
 ## or `!==` of two `Integer`s fused with its `JumpIfFalse` (`joined` says
 ## whether another way reaches the jump, which fuses none) keeps those two,
@@ -5046,6 +5047,10 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			{ name: _, site: { count, written: _, at: _ } },
 		) if count == 1 and depth >= 3 and BuiltinLowering.keeps_integer(below(1)) =>
 			keeping(3, [False, False, True])
+		# A conversion kava reserves takes each argument's `Integer` as it is
+		# (TypedLowering's `conversion_items`).
+		Call({ count, written: _, at: _ }) if depth > count and is_conversion(below(count)) =>
+			keeping(count + 1, [False].concat(List.repeat(True, count)))
 		Call({ count, written: _, at: _ }) if depth > count =>
 			keeping(count + 1, [False].concat(integer_arguments(site, { state, count })))
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
@@ -5054,6 +5059,15 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 		_ => List.repeat(False, depth)
 	}
 }
+
+## Whether a kind is a conversion kava reserves, named and waiting for its
+## call (TypedLowering's `conversion_way`).
+is_conversion : LoweringBasics.Kind -> Bool
+is_conversion = |kind|
+	match kind {
+		Conversion(_) => True
+		_ => False
+	}
 
 ## Which of a direct call's `count` arguments, the first first, it passes as
 ## the `Integer`s they are: each where the callee's parameter settled at an
