@@ -352,9 +352,11 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
-				# `+=` of an integer slot is done in doubles, the slot made one
-				# first (Lowering's `integers_made`); the truncation the test
-				# left in `rax` goes back as its integer.
+				# `+=` of an integer slot and an `Integer` is done in int64
+				# (`appended_integer_items`), and its slot's `Integer` needs no
+				# test here; with a double it is done in doubles, the slot made
+				# one first (Lowering's `integers_made`), and the truncation the
+				# test left in `rax` goes back as its integer.
 				restored =
 					LoweringBasics.integer_slot_range(site.context, slot).is_ok()
 						and !LoweringBasics.is_integer(kind)
@@ -577,6 +579,45 @@ TypedLowering :: [].{
 		LoweringBasics.falling(
 			LoweringBasics.site_items(site, statements),
 			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), answer.kind),
+		)
+	}
+
+	## `s += x` (`AppendLocal`) of an integer slot holding an `Integer` and an
+	## `Integer` on top, in int64 (Lowering's `appended_integer` gives
+	## `answer`): `add`, the range test where the sum may pass the type's,
+	## then the sum written to the slot and left on top, as `+=`'s value. A
+	## sum of two whole numbers of at most 2^53 in size can't pass int64
+	## (`trapped_integer_items`). `trap_lowering` adds nothing after it: the
+	## slot's `Integer` lies within the type.
+	appended_integer_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		slot : U64,
+		answer : TypedLowering.TrappedInteger,
+	} -> LoweringBasics.Lowered
+	appended_integer_items = |site, { state, slot, answer }| {
+		top = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		place = LoweringBasics.slot_place(slot)
+		label = ok_label(site, "range")
+		trap = answer.trap
+		tested =
+			if answer.tested {
+				range_tested_items({ scalar: trap.scalar, range: trap.range, label })
+					.concat(thrown_items(site, { message: trap.overflow, label }))
+			} else {
+				[]
+			}
+		statements = |_|
+			[
+				[Emit.load(Rax, place), Emit.load(Rcx, top), Emit.plus(Rax, Rcx)],
+				tested,
+				[Emit.store(place, Rax), Emit.store(top, Rax)],
+			].join()
+		slots = state.slots.set(slot, Ready(answer.kind))
+			?? crash "TypedLowering.appended_integer_items: a slot"
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, statements),
+			LoweringBasics.with_top(LoweringBasics.without_top({ ..state, slots }, 1), answer.kind),
 		)
 	}
 

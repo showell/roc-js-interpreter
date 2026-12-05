@@ -23,52 +23,52 @@ kept as Integers. An integer slot is never demoted: Lowering's
 `code_items` stops the compiler if one would be. An Integer parameter is
 no integer slot: which codes escape is known only pass by pass, after the
 slots are fixed, so a store into one isn't truncated, and one the walk
-demotes is a double from its entry, as before. Its range is its type's,
-so a constant every call passes (item_kinds.kava's `3`) is no longer
-seen.
-Slice 3's first step is built: `%` of two Integers whose answer
-`integer_arithmetic` can't bound (a dividend that may be negative, a
-divisor that may be 0) is a 64-bit `idiv` after kava's zero test
-(TypedLowering's `trapped_remainder`), and so are `divTrunc` and
-`divFloor` of two Integers (`integer_quotient_items`), the floor taking 1
-from a quotient whose remainder isn't 0 and differs in sign from the
-divisor. The range test follows a quotient only where the dividend's size
-may pass the type's (an i32's -2^31 by -1). A conversion's call keeps its
-Integer arguments (Lowering's `integers_kept`); before, it made them
-doubles, so no conversion ever saw an Integer. A quotient with a double
-operand is still done in doubles, and its answer is the Integer its test
-truncated. kava/tests/integer-divisions.kava (every sign pair, both edges)
-and trap-floor-past.kava hold it to checked mode. Typed squares went
-from 107.7 to 99.7 instructions a step (callgrind, as below; its `row`
-and `left`, by `divTrunc(i, width)` and `i % width`).
-Its second step is built too: a value kava proves an i32 or an i64 that
-the walk holds as a double's bits (a call's result, an item read, a
-walked item, a captured variable's read, a typed Map's `get`) is made the
-Integer it is by one `cvttsd2si` (Lowering's `proved_after`; kava's
-`Whole` now reaches the lowering as `Integer` of its range), and one the
-walk already holds as an Integer has its range cut to the type's. A
-number literal passed to a conversion is pushed as an Integer, as a
-direct call's is (`integer_argument`). kava/tests/integer-reads.kava holds
-it to checked mode. Typed squares doesn't move (788,937,303 to 789,537,293
-instructions, 99.7 a step): its hot loop reads only booleans, and the
-600,000 more are outside it.
-Caller and callee agree on Integer parameters because kava refuses an
-untyped argument to a typed parameter: x86 has no guard at that edge
-(LANGUAGE.md 2.4), and `arguments_truncated` would truncate a value of any
-other kind's bits. A function with a typed integer parameter that some call
-passes the wrong count of arguments is counted as escaped
-(`miscounted_callee`), so it takes no Integer parameter. Typed squares
-went from 125.6 to 107.7 instructions a step (callgrind, 5 maps of 200 by
-200).
+demotes is a double from its entry, as before. Caller and callee agree on
+Integer parameters because kava refuses an untyped argument to a typed
+parameter: x86 has no guard at that edge (LANGUAGE.md 2.4), and
+`arguments_truncated` would truncate a value of any other kind's bits. A
+function with a typed integer parameter that some call passes the wrong
+count of arguments is counted as escaped (`miscounted_callee`), so it
+takes no Integer parameter. Typed squares went from 125.6 to 107.7
+instructions a step (callgrind, 5 maps of 200 by 200).
 
-**Follow-ups of slice 2:**
-- `s += x`, `-=` and `*=` on an integer slot run in doubles: the slot is
-  made a double, the step tested, and its truncation stored back
-  (TypedLowering's `restored`). Doing them in int64 saves two conversions.
-- An Integer parameter's range is its type's alone. Every call to it is
-  direct and passes an Integer, so its range could be the type's met with
-  what the calls pass, and the facts' `code` line, which prints the calls'
-  kinds, would agree with the parameter's slot.
+Slice 3 is built, in three steps (typed squares measured the same way
+after each):
+- **Division.** `%` of two Integers whose answer `integer_arithmetic`
+  can't bound (a dividend that may be negative, a divisor that may be 0)
+  is a 64-bit `idiv` after kava's zero test (TypedLowering's
+  `trapped_remainder`), and so are `divTrunc` and `divFloor` of two
+  Integers (`integer_quotient_items`), the floor taking 1 from a quotient
+  whose remainder isn't 0 and differs in sign from the divisor. The range
+  test follows a quotient only where the dividend's size may pass the
+  type's (an i32's -2^31 by -1). A conversion's call keeps its Integer
+  arguments (Lowering's `integers_kept`); before, it made them doubles, so
+  no conversion ever saw an Integer. A quotient with a double operand is
+  still done in doubles, and its answer is the Integer its test truncated.
+  kava/tests/integer-divisions.kava (every sign pair, both edges) and
+  trap-floor-past.kava hold it. Squares: 107.7 to 99.7 a step (its `row`
+  and `left`, by `divTrunc(i, width)` and `i % width`).
+- **Conversions.** A value kava proves an i32 or an i64 that the walk
+  holds as a double's bits (a call's result, an item read, a walked item,
+  a captured variable's read, a typed Map's `get`) is made the Integer it
+  is by one `cvttsd2si` (Lowering's `proved_after`; kava's `Whole` now
+  reaches the lowering as `Integer` of its range), and one the walk
+  already holds as an Integer has its range cut to the type's. A number
+  literal passed to a conversion is pushed as an Integer, as a direct
+  call's is (`integer_argument`). kava/tests/integer-reads.kava holds it.
+  Squares doesn't move (99.7): its hot loop reads only booleans.
+- **Slice 2's follow-ups.** `s += x` of an integer slot and an Integer
+  (`AppendLocal`) is done in int64 (Lowering's `appended_integer`,
+  TypedLowering's `appended_integer_items`); with a double it is still
+  done in doubles, the slot made one and its truncation stored back
+  (TypedLowering's `restored`). `-=` and `*=` compile to a load, the
+  operator and a store, so slice 2's `trapped_integer` already did them
+  in int64. An Integer parameter's range is its type's met with what its
+  calls pass (`parameter_kind`), so a constant every call passes is seen
+  again (item_kinds.kava's `3`, sum_i32.kava's 5000000).
+  kava/tests/integer-compound.kava and trap-append-long.kava hold it.
+  Squares: 789,537,293 to 787,937,263 instructions, 99.5 a step (its
+  hot loop has no `+=`; where the 1.6 million went wasn't traced).
 
 ## 0. What is there already
 

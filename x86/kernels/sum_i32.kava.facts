@@ -8,30 +8,29 @@ f0 cells -
 f0 skipped -
 f0 fused 7
 f0 demoted -
-f0 slot 0 kinds=int range=-2147483648..2147483647
-f0 slot 1 kinds=unready,int,number range=-2147483648..2147483647
+f0 slot 0 kinds=int range=5000000..5000000
+f0 slot 1 kinds=unready,int range=0..2147483647
 f0 slot 2 kinds=unready,int range=0..2147483647
-f0 head 4 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=-
-f0 at 0 slots=int[-2147483648..2147483647],unready,unready stack=-
-f0 at 1 slots=int[-2147483648..2147483647],unready,unready stack=int[0..0]
-f0 at 2 slots=int[-2147483648..2147483647],int[0..0],unready stack=-
-f0 at 3 slots=int[-2147483648..2147483647],int[0..0],unready stack=int[0..0]
-f0 at 4 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=-
-f0 at 5 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=int[0..2147483647]
-f0 at 6 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=int[0..2147483647],int[-2147483648..2147483647]
-f0 at 7 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=-
-f0 at 8 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=-
-f0 at 9 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=int[0..2147483646]
-f0 at 10 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=int[0..2147483646],int[255..255]
-f0 arrived 11 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=int[0..255]
-f0 at 11 slots=int[1..2147483647],number,int[0..2147483646] stack=number
-f0 at 12 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=number
-f0 at 13 slots=int[1..2147483647],int[-2147483648..2147483647],int[0..2147483646] stack=-
-f0 at 14 slots=int[1..2147483647],int[-2147483648..2147483647],int[1..2147483647] stack=int[0..2147483646]
-f0 at 15 slots=int[1..2147483647],int[-2147483648..2147483647],int[1..2147483647] stack=-
-f0 at 16 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=-
-f0 arrived 17 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=int[-2147483648..2147483647]
-f0 at 17 slots=int[-2147483648..2147483647],int[-2147483648..2147483647],int[0..2147483647] stack=number
+f0 head 4 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=-
+f0 at 0 slots=int[5000000..5000000],unready,unready stack=-
+f0 at 1 slots=int[5000000..5000000],unready,unready stack=int[0..0]
+f0 at 2 slots=int[5000000..5000000],int[0..0],unready stack=-
+f0 at 3 slots=int[5000000..5000000],int[0..0],unready stack=int[0..0]
+f0 at 4 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=-
+f0 at 5 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=int[0..2147483647]
+f0 at 6 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=int[0..2147483647],int[5000000..5000000]
+f0 at 7 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=-
+f0 at 8 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=-
+f0 at 9 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=int[0..4999999]
+f0 at 10 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=int[0..4999999],int[255..255]
+f0 at 11 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=int[0..255]
+f0 at 12 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=int[0..2147483647]
+f0 at 13 slots=int[5000000..5000000],int[0..2147483647],int[0..4999999] stack=-
+f0 at 14 slots=int[5000000..5000000],int[0..2147483647],int[1..5000000] stack=int[0..4999999]
+f0 at 15 slots=int[5000000..5000000],int[0..2147483647],int[1..5000000] stack=-
+f0 at 16 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=-
+f0 arrived 17 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=int[0..2147483647]
+f0 at 17 slots=int[5000000..5000000],int[0..2147483647],int[0..2147483647] stack=number
 f1 code name=<main> returns=number parameters=-
 f1 cells -
 f1 skipped 0,1

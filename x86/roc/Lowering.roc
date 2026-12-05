@@ -1447,11 +1447,17 @@ parameter_kind = |context, slot| {
 			}
 		}
 	# An integer type fixes its parameter where the function takes Integer
-	# parameters; any other proved kind narrows a `Value` and meets an array
-	# of another layout (LoweringBasics.proved_parameter).
+	# parameters, its range the type's met with what the calls pass (every
+	# call is direct and passes an `Integer`, `integer_arguments`); any other
+	# proved kind narrows a `Value` and meets an array of another layout
+	# (LoweringBasics.proved_parameter).
 	typed = (context.typed_codes.get(context.index) ?? []).get(slot)
 	match integer_parameter(context, { code: context.index, slot }) {
-		Ok(range) => Integer(range)
+		Ok(range) =>
+			match found {
+				Integer(passed) => LoweringBasics.integer_within_type(passed, range)
+				_ => Integer(range)
+			}
 		Err(NotInteger) =>
 			match (found, typed) {
 				(Value, Ok(Integer(_))) => Number
@@ -4651,6 +4657,7 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 				},
 			).is_ok()
 		Ok(GetIndex(_)) => takes_integer_index(beneath)
+		Ok(AppendLocal({ slot, at })) => appended_integer(site, { state, slot, at, right: kind }).is_ok()
 		Ok(LoadLocal(slot)) =>
 			integer_argument(site, state)
 				or (!jump_joined and literal_on_left(site, { literal: kind, slot, state }))
@@ -4852,6 +4859,29 @@ integer_storable = |site, { slot, demoted }|
 is_integer_box : LoweringBasics.Site, U64 -> Bool
 is_integer_box = |site, slot| LoweringBasics.integer_slot_range(site.context, slot).is_ok()
 
+## What `s += x` (`AppendLocal`) of an integer slot `slot` gives where it
+## runs in int64 (TypedLowering's `trapped_integer`, kava's trap at `at`):
+## the slot an integer slot holding an `Integer`, and `right`, the kind of
+## what is added, an `Integer` too. Anything else is done as before, the
+## slot made a double first (`integers_made`).
+appended_integer : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	slot : U64,
+	at : Ast.Where,
+	right : LoweringBasics.Kind,
+} -> Try(TypedLowering.TrappedInteger, [NotInteger])
+appended_integer = |site, { state, slot, at, right }| {
+	if LoweringBasics.integer_slot_range(site.context, slot).is_err() {
+		return Err(NotInteger)
+	}
+	left = match state.slots.get(slot) {
+		Ok(Ready(Integer(range))) => Integer(range)
+		_ => return Err(NotInteger)
+	}
+	TypedLowering.trapped_integer(site, { operator: Add, at, left, right })
+}
+
 ## Whether an item read or write of a receiver of this kind takes an
 ## `Integer` index as it is: the in-line way of an array's, whose slow way
 ## makes it a double first.
@@ -4899,7 +4929,8 @@ integers_made = |site, { instruction, state, demoted, joined }| {
 			},
 		) =>
 			Ok({ slot, steps: integers_stepped(state, { slot, step }) })
-		AppendLocal({ slot, at: _ }) => Ok({ slot, steps: False })
+		AppendLocal({ slot, at }) =>
+			Ok({ slot, steps: appended_integer(site, { state, slot, at, right: kind_under(state, 0) }).is_ok() })
 		_ => Err(NoSlot)
 	}
 	match stepped {
@@ -5082,6 +5113,8 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			keeping(count + 1, [False].concat(List.repeat(True, count)))
 		Call({ count, written: _, at: _ }) if depth > count =>
 			keeping(count + 1, [False].concat(integer_arguments(site, { state, count })))
+		AppendLocal({ slot, at }) if depth >= 1 =>
+			keeping(1, [appended_integer(site, { state, slot, at, right: below(0) }).is_ok()])
 		GetIndex(_) if depth >= 2 => keeping(2, [False, takes_integer_index(below(1))])
 		SetIndex(_) if depth >= 3 => keeping(3, [False, takes_integer_index(below(2)), False])
 		GetProperty(_, _) | MethodLookup(_, _) => keeping(1, [False])
@@ -6893,7 +6926,11 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 						}
 					}
 			}
-		AppendLocal({ slot, at: _ }) => {
+		AppendLocal({ slot, at }) => {
+			match appended_integer(site, { state, slot, at, right: kind_under(state, 0) }) {
+				Ok(answer) => return Ok(TypedLowering.appended_integer_items(site, { state, slot, answer }))
+				Err(NotInteger) => {}
+			}
 			held = LoweringBasics.slot_kind(site, { state, slot, name: "a variable" })?
 			if held != Number or LoweringBasics.kind_below(state, 0) != Number {
 				return BuiltinLowering.appended_items(site, { state, slot, held })
