@@ -391,9 +391,7 @@ program_module = |facts, given| {
 	)
 	gathered_shared = {
 		..unknown,
-		top_constants: top_constants.map(
-			|each| { ..each, kind: resolved_kind(each.kind, hints) },
-		),
+		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
 		hints,
 		slot_uses,
 	}
@@ -500,10 +498,7 @@ program_module = |facts, given| {
 					} else {
 						[value_type(signature.result)]
 					}
-					wanted = {
-						parameters: signature.parameters.map(value_type),
-						results,
-					}
+					wanted = { parameters: signature.parameters.map(value_type), results }
 					made_index = $types.len()
 					$types = $types.append(wanted)
 					$made = $made.append({ key, type_index: made_index })

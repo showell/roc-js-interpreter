@@ -491,10 +491,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				)
 			}
 			Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
-			Ok({ kind: Object(shape), .. }) => LowerHeap.property_read(
-				low,
-				{ shape, key: name },
-			)
+			Ok({ kind: Object(shape), .. }) => LowerHeap.property_read(low, { shape, key: name })
 			Ok({ kind: Scalar(replaced), .. }) => {
 				found = LowerHeap.object_entry({ shape: replaced.shape, key: name })?
 				local = LowerHeap.field_local(low, { site: replaced.site, slot: found.slot })?
@@ -715,11 +712,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 								if LowerOwned.is_string_site(maker) {
 									Strings.owned_freed_instructions({ free, value: local })
 								} else {
-									Arrays.owned_freed_instructions({
-										free,
-										value: local,
-										inline,
-									})
+									Arrays.owned_freed_instructions({ free, value: local, inline })
 								}
 							},
 						)

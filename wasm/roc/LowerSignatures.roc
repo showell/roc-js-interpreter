@@ -296,10 +296,7 @@ found_hints = |context, { states, earlier_hints }| {
 	# cost the dev build thousands of instructions, every code on every pass.
 	var $at = 0
 	while $at < states.len() {
-		put = match (
-			LowerTypes.item_at(states, $at),
-			LowerTypes.item_at(context.code.ops, $at),
-		) {
+		put = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
 				state.kinds.take_last(3)
 			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
@@ -410,10 +407,7 @@ typed_hints = |context, { states, earlier_hints }| {
 	# cost the dev build thousands of instructions, every code on every pass.
 	var $at = 0
 	while $at < states.len() {
-		given = match (
-			LowerTypes.item_at(states, $at),
-			LowerTypes.item_at(context.code.ops, $at),
-		) {
+		given = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), Return) if !context.is_main =>
 				match state.kinds.last() {
 					Ok(kind) => consumer_hints(kind, context.signature.result)
@@ -506,10 +500,7 @@ found_signatures = |context, { index, states, earlier_finds }| {
 							}
 							$found = LowerTypes.item_set(
 								$found,
-								{
-									index: callee,
-									replacement: { ..had, parameters: $parameters },
-								},
+								{ index: callee, replacement: { ..had, parameters: $parameters } },
 							)
 						}
 					}
@@ -546,10 +537,7 @@ found_signatures = |context, { index, states, earlier_finds }| {
 							}
 							$found = LowerTypes.item_set(
 								$found,
-								{
-									index: callee,
-									replacement: { ..had, parameters: $parameters },
-								},
+								{ index: callee, replacement: { ..had, parameters: $parameters } },
 							)
 						}
 					}

@@ -533,10 +533,7 @@ kind_converted = |low, { depth, from, to }| {
 							$out.drop_last(1).append(I64Const(whole))
 						_ => $out.append(conversion)
 					}
-				(
-					Ok(I64Const(whole)),
-					Number,
-				) => $out.drop_last(1).append(F64Const(whole.to_f64()))
+				(Ok(I64Const(whole)), Number) => $out.drop_last(1).append(F64Const(whole.to_f64()))
 				_ => $out.append(conversion)
 			}
 			stack = LowerTypes.item_set(

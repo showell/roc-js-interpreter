@@ -425,10 +425,7 @@ slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
 		if each.slot < code.frame_size {
-			$uses = LowerTypes.item_set(
-				$uses,
-				{ index: each.slot, replacement: Known(each.made) },
-			)
+			$uses = LowerTypes.item_set($uses, { index: each.slot, replacement: Known(each.made) })
 		}
 	}
 	if index == program.main {
