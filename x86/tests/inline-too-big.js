@@ -1,4 +1,4 @@
-// inlined: 2 sites, 32 instructions
+// inlined: 2 sites, 37 instructions
 // Inlining's budget, at its edges: a leaf called in a loop that is over
 // the size limit (`most_leaf_instructions`, `big`) is called as ever; so
 // is a small function that is no leaf, since it calls the function it is
