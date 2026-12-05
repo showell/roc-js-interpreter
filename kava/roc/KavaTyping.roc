@@ -6326,11 +6326,12 @@ KavaTyping :: [].{
 				# `xs[i] = v` as `$kava_slot(xs, (i), ...).item = v`: the slot's
 				# setter tests the index when the store lands, after `v` is
 				# walked, against the length then, as JavaScript's store does.
-				bracket = KavaTyping.store_bracket(reader, index)
+				parts = KavaTyping.store_parts(reader, index)
+				bracket = parts.bracket
 				closer = KavaState.past_closing(reader, bracket) - 1
 				opened = KavaState.token_at(reader, bracket)
 				closed = KavaState.token_at(reader, closer)
-				first = KavaState.token_at(reader, index)
+				first = KavaState.token_at(reader, parts.first)
 				[
 					Open(first.start, closed.end - first.start, "$kava_slot("),
 					Swap({
@@ -6348,14 +6349,21 @@ KavaTyping :: [].{
 		}
 	}
 
-	## The `[` of the index store whose target starts at token `index`: the
-	## opener of the `]` just before the assignment's `=`, at the target's
-	## own depth.
+	## The `[` of the index store whose target starts at token `index`.
 	store_bracket : KavaState.State, U64 -> U64
-	store_bracket = |reader, index| {
+	store_bracket = |reader, index| KavaTyping.store_parts(reader, index).bracket
+
+	## An index store whose target starts at token `index`: the first token
+	## of its object, past the parentheses that wrap the whole target
+	## (`((xs[2])) = 5`, the final adversary's P4-M1), and its `[`, the
+	## opener of the `]` those parentheses close over, before the
+	## assignment's `=` at the target's own depth. A parenthesis that opens
+	## the object alone, `(xs)[1]`, is the object's.
+	store_parts : KavaState.State, U64 -> { first : U64, bracket : U64 }
+	store_parts = |reader, index| {
 		var $at = index
 		var $depth = 0
-		var $found = index
+		var $closing = index
 		var $done = False
 		while !$done and $at < reader.tokens.len() {
 			kind = KavaState.token_at(reader, $at).kind
@@ -6367,14 +6375,25 @@ KavaTyping :: [].{
 					$depth = $depth - 1
 				}
 				Punct("=") if $depth == 0 and $at > index => {
-					$found = KavaTyping.opener_of(reader, $at - 1)
+					$closing = $at - 1
 					$done = True
 				}
 				_ => {}
 			}
 			$at = $at + 1
 		}
-		$found
+		var $wrapped = 0
+		var $unwrapping = True
+		while $unwrapping {
+			is_paren = KavaState.token_at(reader, $closing).kind == Punct(")")
+			if is_paren and KavaTyping.opener_of(reader, $closing) == index + $wrapped {
+				$wrapped = $wrapped + 1
+				$closing = $closing - 1
+			} else {
+				$unwrapping = False
+			}
+		}
+		{ first: index + $wrapped, bracket: KavaTyping.opener_of(reader, $closing) }
 	}
 
 	## A Map's `get`, its trap at its `(`, as `$kava_held(m.get(k), ...)`:

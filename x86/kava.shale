@@ -79,6 +79,7 @@ const CHECKED = {
   ["kava/tests/trap-step-places.kava"] = true,
   ["kava/tests/trap-store.kava"] = true,
   ["kava/tests/trap-store-receiver.kava"] = true,
+  ["kava/tests/trap-store-parens.kava"] = true,
   ["kava/tests/trap-times.kava"] = true,
   ["kava/tests/trap-whole.kava"] = true,
   ["kava/tests/typed.kava"] = true,
