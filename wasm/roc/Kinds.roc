@@ -6,8 +6,9 @@
 ## literal is scalar replaced, with the object and array literals whose
 ## values die when their call returns (`is_owned`), which ownership's rule
 ## O1 frees there (Lower.roc's `owned_sites`). Every kind it lowers by, an integer's among
-## them, is kava's types' (wasm/roc/Lower.roc's `typed_signatures`,
-## `whole_locals_of` and `is_whole_answer`), never x86's.
+## them, is kava's types' (wasm/roc/Lower.roc's `typed_signatures` and
+## `is_whole_answer`, x86/roc/IntegerSlots.roc's `whole_locals_of`), never
+## x86's analysis's.
 ##
 ## **NONE OF IT RUNS x86's ANALYSIS.** Each fact is found from the bytecode
 ## alone, by the rule js-x86's analysis (`Lowering.program_analysis_with`)

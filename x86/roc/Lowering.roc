@@ -132,6 +132,7 @@ import EqualityThreading
 import Facts
 import IndexLowering
 import Inlining
+import IntegerSlots
 import OperatorLowering
 import OwnedLowering
 import TypedLowering
@@ -785,37 +786,52 @@ items_setup = |program, { versions, limits, proved }| {
 					},
 			),
 	)
+	# The slots each code's declarations kava proves integers hold
+	# (IntegerSlots.roc), each with its type's range.
+	wholes = IntegerSlots.whole_locals_of(program, proved.integers)
 	# Each code's context, all but the passes' kinds and the rule, which
 	# each pass puts in (`items_passes`): its cells, captured numbers, held
 	# and declared functions, owned appends and the rest are the same in
 	# every pass, so they are found once.
 	contexts = program.codes.map_with_index(
 		|code, index| {
-			program,
-			makers,
-			statics,
-			escaped_codes: [],
-			cells: KnownFunctions.celled_slots(known, index),
-			numbers: KnownFunctions.constant_numbers(known, index),
-			held: held_slots(known, index),
-			declared: declared_statics(statics, code),
-			skipped: skipped_places(statics, code),
-			trying,
-			arrays: AnyItems,
-			returns: Dict.empty(),
-			parameters: Dict.empty(),
-			literals,
-			field_slots,
-			methods,
-			versions: versions.get(index) ?? LoweringBasics.plain_versions,
-			index,
-			limits,
-			owned: OwnedLowering.owned_of(code, proved.appends),
-			traps: proved.traps,
-			typed_parameters: typed_by_code.get(index) ?? [],
-			proved_kinds: proved.kinds,
-			takes: proved.takes,
-			emitting: False,
+			cells = KnownFunctions.celled_slots(known, index)
+			integer_slots = IntegerSlots.integer_locals(
+				code,
+				{
+					wholes: wholes.get(index) ?? [],
+					boxed: Set.from_list(cells),
+					parameters: parameter_count(code),
+				},
+			)
+			{
+				program,
+				makers,
+				statics,
+				escaped_codes: [],
+				cells,
+				numbers: KnownFunctions.constant_numbers(known, index),
+				held: held_slots(known, index),
+				declared: declared_statics(statics, code),
+				skipped: skipped_places(statics, code),
+				trying,
+				arrays: AnyItems,
+				returns: Dict.empty(),
+				parameters: Dict.empty(),
+				literals,
+				field_slots,
+				methods,
+				versions: versions.get(index) ?? LoweringBasics.plain_versions,
+				index,
+				limits,
+				owned: OwnedLowering.owned_of(code, proved.appends),
+				traps: proved.traps,
+				integer_slots,
+				typed_parameters: typed_by_code.get(index) ?? [],
+				proved_kinds: proved.kinds,
+				takes: proved.takes,
+				emitting: False,
+			}
 		},
 	)
 	# Each code's kept shapes, its loops' hoisted facts and its loops' heads

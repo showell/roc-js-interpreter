@@ -94,6 +94,7 @@ import Structure
 import Wasm
 import kava.KavaTypes
 import kava.KavaTyping
+import x86.IntegerSlots
 import x86.Intermediate
 import x86.LoweringBasics
 
@@ -117,7 +118,6 @@ Lower :: [].{
 			{
 				proved: LoweringBasics.unannotated,
 				signatures: Dict.empty(),
-				bindings: Dict.empty(),
 				operations: Dict.empty(),
 				exports: [],
 			},
@@ -132,11 +132,10 @@ Lower :: [].{
 	{
 		proved : LoweringBasics.Proved,
 		signatures : Dict(Ast.Where, KavaTyping.Signature),
-		bindings : Dict(Ast.Where, KavaTypes.Shape),
 		operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 		exports : List(Str),
 	} -> Try(Wasm.Module, Str)
-	tree_module = |tree, { proved, signatures, bindings, operations, exports }| {
+	tree_module = |tree, { proved, signatures, operations, exports }| {
 		program = match Compile.program(tree) {
 			Ok(compiled) => compiled
 			Err(Unsupported(why)) => return Err(why)
@@ -148,7 +147,7 @@ Lower :: [].{
 		match Kinds.facts_of(program) {
 			Ok(facts) => {
 				code_types = typed_signatures(facts.program, signatures)
-				whole_locals = whole_locals_of(facts.program, bindings)
+				whole_locals = IntegerSlots.whole_locals_of(facts.program, proved.integers)
 				top_scope = scope_size(tree)
 				program_module(
 					facts,
@@ -572,7 +571,7 @@ item_set = |items, { index, replacement }|
 program_module : Kinds.Facts,
 {
 	code_types : List(Typed),
-	whole_locals : List(List(U64)),
+	whole_locals : List(List(IntegerSlots.Whole)),
 	traps : List(LoweringBasics.Trap),
 	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
 	exports : List(Str),
@@ -1051,8 +1050,8 @@ Shared : {
 	owned_strings : List(List(U64)),
 	frees : Bool,
 	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
-	# (`whole_locals_of`).
-	whole_locals : List(List(U64)),
+	# (IntegerSlots.roc's `whole_locals_of`).
+	whole_locals : List(List(IntegerSlots.Whole)),
 	# The traps kava found, by place.
 	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
 	# How many slots the program's own scope has (its top-level names).
@@ -1202,34 +1201,6 @@ is_whole : KavaTyping.Proof -> Bool
 is_whole = |proof| match proof {
 	Proved(Whole32) | Proved(Whole64) => True
 	_ => False
-}
-
-## Each code's locals kava's types prove an `i32` or an `i64`
-## (KavaTyping.Proved's `bindings`), by the slot js's compiler put each
-## declaration in (Bytecode.Code's `declarations`): the slots an `i64`
-## local holds.
-whole_locals_of : Bytecode.Program, Dict(Ast.Where, KavaTypes.Shape) -> List(List(U64))
-whole_locals_of = |program, bindings| {
-	is_whole_at = |at| is_whole(bindings.get(at).map_ok(|shape| Proved(shape)) ?? Unknown)
-	program.codes.map(
-		|code| code.declarations.keep_if(|{ at, .. }| is_whole_at(at)).map(|{ slot, .. }| slot),
-	)
-}
-
-## A `let` kava proves an i32 holds an `i64` local, by the slot js's
-## compiler gave it; one it proves a number holds none.
-expect {
-	tree = Parser.program_of(
-		"let i = 0; let x = 1.5;",
-		Core,
-	) ?? crash "Lower: a program that parses"
-	program = Compile.program(tree) ?? crash "Lower: a program that compiles"
-	bindings : Dict(Ast.Where, KavaTypes.Shape)
-	bindings = Dict.empty().insert(
-		{ line: 1, column: 5 },
-		Whole32,
-	).insert({ line: 1, column: 16 }, Number)
-	whole_locals_of(program, bindings) == [[0]]
 }
 
 ## How many slots the program's own scope has: its top-level names, which
@@ -1606,9 +1577,15 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	} else {
 		[]
 	}
-	integer_slots = integer_parameters.concat(
-		integer_locals(code, { wholes: shared.whole_locals.get(index) ?? [], slots, parameters }),
+	integer_locals = IntegerSlots.integer_locals(
+		code,
+		{
+			wholes: shared.whole_locals.get(index) ?? [],
+			boxed: boxed_slots(slots),
+			parameters,
+		},
 	)
+	integer_slots = integer_parameters.concat(integer_locals.map(|whole| whole.slot))
 	context = {
 		program,
 		code,
@@ -2226,32 +2203,19 @@ first_by_key = |items, { key, value }| {
 	$found
 }
 
-## The slots of a code an `i64` local holds: those kava's types prove an
-## `i32` or an `i64` (`whole_locals_of`), of the plain variables that are no
-## parameter (a parameter's type is its signature's) and no `for ... of`'s
-## array or place (its step's code is a double's).
-integer_locals : Bytecode.Code,
-{
-	wholes : List(U64),
-	slots : List(SlotUse),
-	parameters : U64,
-} -> List(U64)
-integer_locals = |code, { wholes, slots, parameters }|
-	wholes.keep_if(|slot| slot >= parameters and is_plain_integer(code, { slots, slot }))
-
-## Whether an `i64` local may hold a slot the facts keep an `Integer` in: a
-## plain variable of the frame, no `for ... of`'s array or place (its step's
-## code is a double's).
-is_plain_integer : Bytecode.Code, { slots : List(SlotUse), slot : U64 } -> Bool
-is_plain_integer = |code, { slots, slot }| {
-	walked = code.ops.any(
-		|instruction|
-			match instruction {
-				IterNext({ slot: walk, .. }) => slot == walk or slot == walk + 1
-				_ => False
-			},
-	)
-	slot < code.frame_size and slots.get(slot) == Ok(Plain) and !walked
+## The slots of a code that hold no plain variable (each one `SlotUse`
+## doesn't call `Plain`): the boxed slots IntegerSlots.roc keeps no integer
+## in. The uses cover the frame (`slot_uses`), so a slot of the frame that
+## isn't here is a `Plain` one.
+boxed_slots : List(SlotUse) -> Set(U64)
+boxed_slots = |slots| {
+	var $boxed = Set.empty()
+	for slot in 0..<slots.len() {
+		if item_at(slots, slot) != Plain {
+			$boxed = $boxed.insert(slot)
+		}
+	}
+	$boxed
 }
 
 ## The signatures gathered (`signatures_of`), each parameter kava's types
@@ -2275,10 +2239,10 @@ integer_signatures = |program, { gathered, code_types, shared }|
 				Ok(types) => types.wholes
 				Err(_) => []
 			}
-			slots = item_at(shared.slot_uses, index)
+			boxed = boxed_slots(item_at(shared.slot_uses, index))
 			parameters = signature.parameters.map_with_index(
 				|kind, slot| {
-					plain = is_plain_integer(code, { slots, slot })
+					plain = IntegerSlots.is_plain_integer(code, { boxed, slot })
 					if kind == Number and integers.contains(slot) and plain {
 						Integer
 					} else {
@@ -6151,15 +6115,14 @@ item_guarded = |context, { low, step, instruction }| {
 		} else {
 			index_sum_trap(context, { at: step - 1, low: ready })
 		}
-		(lowest, highest) = whole_integer_range(Whole64)
 		sum_test = match summed {
 			Ok(sum) =>
 				List.join([
 					read_instructions(ready, size - 1),
 					[
-						I64Const(lowest),
+						I64Const(sum.range.low),
 						I64Sub,
-						I64Const(highest - lowest),
+						I64Const(sum.range.high - sum.range.low),
 						I64GtU,
 						If(Empty),
 					],
@@ -6242,11 +6205,10 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 				}
 		}
 		if !integer_read.is_empty() {
-			(lowest, highest) = whole_integer_range(found.scalar)
 			test = integer_read.concat([
-				I64Const(lowest),
+				I64Const(found.range.low),
 				I64Sub,
-				I64Const(highest - lowest),
+				I64Const(found.range.high - found.range.low),
 				I64GtU,
 				If(Empty),
 			])
@@ -6267,7 +6229,7 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 		if read.is_empty() {
 			return low
 		}
-		(lowest, highest) = whole_range(found.scalar)
+		(lowest, highest) = whole_range(found.range)
 		test = List.join([
 			read,
 			[F64Const(lowest), F64Lt],
@@ -6287,22 +6249,9 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 	_ => low
 }
 
-## An integer type's range, as doubles.
-whole_range : [Whole32, Whole64] -> (F64, F64)
-whole_range = |scalar| {
-	(lowest, highest) = whole_integer_range(scalar)
-	(lowest.to_f64(), highest.to_f64())
-}
-
-## An integer type's range, as `i64`s: the ranges' one home, which
-## `whole_range` gives as doubles.
-whole_integer_range : [Whole32, Whole64] -> (I64, I64)
-whole_integer_range = |scalar|
-	if scalar == Whole32 {
-		(-2147483648, 2147483647)
-	} else {
-		(-9007199254740991, 9007199254740991)
-	}
+## An integer type's range (a trap's, kava's facts carry it), as doubles.
+whole_range : { low : I64, high : I64 } -> (F64, F64)
+whole_range = |range| (range.low.to_f64(), range.high.to_f64())
 
 ## The program's texts with each trap's messages after them, once.
 with_trap_texts : List(Str), List(LoweringBasics.Trap) -> List(Str)
@@ -6323,6 +6272,7 @@ expect {
 	trap = {
 		at: { line: 1, column: 1 },
 		scalar: Whole32,
+		range: { low: -2147483648, high: 2147483647 },
 		kind: Divided,
 		overflow: "o",
 		zero: "z",
@@ -6818,7 +6768,7 @@ integer_division_instructions : Context,
 integer_division_instructions = |context, division| {
 	{ low, dividend_instructions, divisor_instructions, floored, trap } = division
 	value = low.frame
-	(lowest, highest) = whole_range(trap.scalar)
+	(lowest, highest) = whole_range(trap.range)
 	quotient = List.join([dividend_instructions, divisor_instructions, [I64DivS]])
 	floor_step = if floored {
 		List.join([
@@ -6947,8 +6897,8 @@ conversion_called = |context, { low, name, count, at }| {
 	divisor = frame + 1
 	found = traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided)
 	guard = |test, call| List.join([test, [If(Empty)], call, [End]])
-	outside = |scalar| {
-		(lowest, highest) = whole_range(scalar)
+	outside = |range| {
+		(lowest, highest) = whole_range(range)
 		[
 			LocalGet(value),
 			LocalGet(value),
@@ -6979,7 +6929,7 @@ conversion_called = |context, { low, name, count, at }| {
 			]
 			List.join([
 				[LocalSet(value)],
-				guard(outside(trap.scalar), call),
+				guard(outside(trap.range), call),
 				[LocalGet(value)],
 			])
 		}
@@ -7005,7 +6955,7 @@ conversion_called = |context, { low, name, count, at }| {
 					LocalSet(value),
 				],
 				guard(
-					outside(trap.scalar),
+					outside(trap.range),
 					trap_call_instructions(context, { low, message: trap.overflow }),
 				),
 				[LocalGet(value)],

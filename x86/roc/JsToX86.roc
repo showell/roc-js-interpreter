@@ -119,14 +119,16 @@ write_usage! = || {
 Source : { text : Str, dialect : [Plain, Annotated(Str)] }
 
 ## A program's tree, what kava's ownership rules found in it, the traps
-## its type rules found, its functions' signatures and the kinds its types
-## prove (nothing for JavaScript), or why it has none.
+## its type rules found, its functions' signatures, the kinds its types
+## prove and the declaration places they prove integers (nothing for
+## JavaScript), or why it has none.
 Read : {
 	tree : Ast.Program,
 	found : KavaOwnership.Found,
 	traps : List(KavaFacts.Trapped),
 	signatures : List(LoweringBasics.Signature),
 	kinds : LoweringBasics.ProvedKinds,
+	integers : Dict(Ast.Where, { low : I64, high : I64 }),
 }
 
 ## The program read: JavaScript by the subset's parser, KavaScript by
@@ -146,6 +148,7 @@ read_of = |{ text, dialect }| {
 						traps: [],
 						signatures: [],
 						kinds: LoweringBasics.nothing_proved,
+						integers: Dict.empty(),
 					})
 				}
 				Err(fault) => Err(placed(fault))
@@ -162,20 +165,22 @@ read_of = |{ text, dialect }| {
 				Ok(read) =>
 					match KavaTyping.compile_refusal(read.typing) {
 						Err(fault) => Err("kava: ${placed(fault)}")
-						Ok({}) => Ok({
-							tree: read.tree,
-							found: read.found,
-							traps: read.traps,
-							signatures: LoweringBasics.kava_signatures(
-								KavaProved.signatures(read.typing),
-							),
-							kinds: LoweringBasics.kava_kinds(
-								KavaProved.kinds(
-									read.tree,
-									{ typing: read.typing, tokens: read.reader.tokens },
+						Ok({}) => {
+							kinds = KavaProved.kinds(
+								read.tree,
+								{ typing: read.typing, tokens: read.reader.tokens },
+							)
+							Ok({
+								tree: read.tree,
+								found: read.found,
+								traps: read.traps,
+								signatures: LoweringBasics.kava_signatures(
+									KavaProved.signatures(read.typing),
 								),
-							),
-						})
+								kinds: LoweringBasics.kava_kinds(kinds),
+								integers: LoweringBasics.kava_integers(kinds.bindings),
+							})
+						}
 					}
 				Err(fault) => Err("kava: ${placed(fault)}")
 			}
@@ -466,9 +471,10 @@ proved_of : Read -> LoweringBasics.Proved
 proved_of = |read| {
 	appends: read.found.appends.map(|append| append.operator),
 	takes: read.found.take_calls,
-	traps: read.traps.map(lowered_trap),
+	traps: KavaProved.traps(read.traps),
 	signatures: read.signatures,
 	kinds: read.kinds,
+	integers: read.integers,
 }
 
 ## A typed program's conversion is known to the analysis a backend reads
@@ -484,35 +490,4 @@ expect {
 		Err(_) => False
 	}
 	analysed
-}
-
-## A trap kava found, as the lowering reads it (LoweringBasics.Trap).
-lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
-lowered_trap = |{ trap, overflow, zero, before, after }| {
-	kind = match trap.kind {
-		Remainder | Compound("%=") => Remainder
-		Divided | Floored => Divided
-		Converted(_) => Converted
-		Kept | Wrapped => Kept
-		Indexed => Indexed
-		Stored => Stored
-		Missing => Missing
-		# Each kind named: a new one of kava's is a compile error here, never
-		# lowered as another.
-		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
-	}
-	scalar = if trap.scalar == Whole32 {
-		Whole32
-	} else {
-		Whole64
-	}
-	{
-		at: trap.at,
-		scalar,
-		kind,
-		overflow,
-		zero,
-		before,
-		after,
-	}
 }

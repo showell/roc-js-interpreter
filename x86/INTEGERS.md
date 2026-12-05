@@ -11,7 +11,7 @@ The design had two adversarial reviews; where a finding shaped a rule, the
 rule says so ("the review found"). Like every doc here it orients and
 drifts: the code and the tiers are what is true.
 
-**Status.** Slice 1 (the shared facts, §9) is next. The -0 choice (§1) is
+**Status.** Slice 1 (the shared facts, §9) is built. The -0 choice (§1) is
 **an open decision, (A) or (B)**, and slice 0 depends on it. Slices 1 to 5
 are written so that either answer works.
 
@@ -140,9 +140,12 @@ else changes:
 **The ranges have one home** (slice 1). `KavaTypes.integer_range :
 [Whole32, Whole64] -> { low : I64, high : I64 }` gives an `i32`'s range
 and an `i64`'s (a safe integer's, ±(2^53 - 1)). kava's facts carry it:
-`KavaProved.Kind`'s `Whole({ low, high })` and `KavaProved.Trap`'s
+`KavaProved.Kind`'s `Whole({ low, high })` and `KavaProved.LoweredTrap`'s
 `range` are filled from it, and the backends read the range there
 (`LoweringBasics.Trap`'s `range`, `LoweringBasics.Proved`'s `integers`).
+`KavaProved.traps` is also the one home of turning kava's traps into the
+backends' (JsToX86 and JsToWasm each had a copy), and TypedLowering's
+`range_of` and wasm's `whole_integer_range` are gone.
 x86's lowering modules don't import kava; JsToX86 alone does, so the
 ranges come in on the facts, as every other kava fact does.
 
@@ -164,15 +167,28 @@ ranges come in on the facts, as every other kava fact does.
    review's finding: moving the predicate whole would have made a
    lowering module import kava).
 
-   Each backend hands in its own set of boxed slots: x86 its `cells` (the
-   slots that hold a cell's address, which includes every variable of a
-   scope a closure captures, whether or not that one is captured), wasm
+   Each backend hands in its own set of boxed slots: x86 its `cells`, wasm
    the slots its `SlotUse` doesn't call `Plain`. The rule itself is
    written once. The review found why the boxes matter:
    `Bytecode.Declaration` records `SetBoxed` slots too, and a typed `let`
-   in a captured scope is a frame slot holding a cell's address, so
+   that a closure captures is a frame slot holding a cell's address, so
    truncating a store there would write raw int64 bits into a cell (5
    would read back as 2.5e-323).
+
+   The two sets, as slice 1 read them (from the code, not a probe):
+   - x86's `cells` (KnownFunctions' `celled_slots`) are the slots a closure
+     made in the code captures and the code's own captured boxes, less
+     those holding a function known before the program runs. A variable
+     the compiler boxes because its scope holds a closure, but that no
+     closure captures, is no cell: its `SetBoxed` stores to the frame
+     (CallLowering's `boxed_store_items`), so it may be an integer slot.
+   - wasm's non-`Plain` slots are a function declaration's box (`Known`),
+     the program's top-level constants that functions read (`Constant`),
+     a class's boxes and a code's captured boxes. wasm refuses a closure
+     over a variable that changes, and keeps an uncaptured box as a local.
+   - They agree on every slot an integer type can name: a captured one is
+     boxed in both, an uncaptured one plain in both. The rest of wasm's
+     set (function, class and table boxes) never holds an integer.
 
    An integer slot has these rules (slice 2):
    - **Stores.** The store of a double into it truncates first
@@ -452,7 +468,7 @@ the same bytes. `sum_i32.kava` gets its new count.
 0. **The -0 decision.** Under (B): checked helpers, wasm's division and
    remainder, the literal's refusal, the baselines that move. Under (A):
    nothing.
-1. **Shared facts.** IntegerSlots.roc (`whole_locals_of`,
+1. **Shared facts** (built). IntegerSlots.roc (`whole_locals_of`,
    `integer_locals`, `is_plain_integer`) and the ranges in KavaTypes on
    the facts, with wasm's modules byte identical and x86's output
    unchanged. No behaviour changes.
@@ -488,7 +504,7 @@ node) belongs to the squares plan, not to this design.
 **Risks:**
 - Eager conversion in `proved_after` costs an extra `cvttsd2si` and
   `cvtsi2sd` pair on an item copied straight back into an array.
-- x86's `cells` and wasm's non-Plain slots disagree on some boxed
-  slots; §2 names how, and each backend hands in its own.
+- x86's `cells` and wasm's non-Plain slots differ on boxes that hold no
+  integer (§2); a new kind of box would need its own reading of both.
 - The scaling tier's walk counts may move: typed parameters settle
   sooner, but integer slots meet Integers at every head.

@@ -1,22 +1,50 @@
 ## This module holds what kava's types prove of a program in the kinds a
 ## backend lowers by, for js-x86 and js-to-wasm alike (each reads it through
-## x86's LoweringBasics, `kava_signatures` and `kava_kinds`): each
-## function's parameters, each operation's result, each binding's value and
-## each captured name's, as a value's kind. It is its one home: both
-## backends hand the analysis the same facts.
+## x86's LoweringBasics, `kava_signatures`, `kava_kinds` and
+## `kava_integers`): each function's parameters, each operation's result,
+## each binding's value and each captured name's, as a value's kind, and
+## each trap (`traps`). It is their one home: both backends hand the
+## analysis the same facts, an integer's range among them (KavaTypes'
+## `integer_range`).
 import js.Ast
 import js.Lexer
+import KavaFacts
 import KavaTypes
 import KavaTyping
 
 KavaProved :: [].{
 
-	## The kind of a value a type kava proves names: every number type's a
-	## double's bits as a value holds them (an `i32` too: a call may pass it
-	## from anywhere, as a value), and a string's, a boolean's, an array's and
-	## a record's their kinds. Any other type (`bigint`, a class's instance)
-	## names none.
-	Kind : [Number, String, Boolean, Array, Object]
+	## The kind of a value a type kava proves names: a `number`'s, an
+	## integer type's (`Whole`, with the type's range), and a string's, a
+	## boolean's, an array's and a record's their kinds. Any other type
+	## (`bigint`, a class's instance) names none.
+	Kind : [
+		Number,
+		Whole({ low : I64, high : I64 }),
+		String,
+		Boolean,
+		Array,
+		Object,
+	]
+
+	## A trap kava found, as a backend lowers it (x86's LoweringBasics.Trap):
+	## its place, its type and that type's range, what it checks, and checked
+	## mode's messages (`KavaFacts.Trapped`).
+	LoweredTrap : {
+		at : Ast.Where,
+		scalar : [Whole32, Whole64],
+		range : { low : I64, high : I64 },
+		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
+		overflow : Str,
+		zero : Str,
+		before : Str,
+		after : Str,
+	}
+
+	## Each trap kava found (KavaProgram.Read's `traps`), as `LoweredTrap` has
+	## it.
+	traps : List(KavaFacts.Trapped) -> List(KavaProved.LoweredTrap)
+	traps = |found_traps| found_traps.map(lowered_trap)
 
 	## A function's parameters as kava's type rules proved them
 	## (`KavaTyping.Signature`), placed by its definition's `at`: each
@@ -121,13 +149,47 @@ KavaProved :: [].{
 kind_of_type : KavaTypes.Shape -> Try(KavaProved.Kind, [NoKind])
 kind_of_type = |proved|
 	match proved {
-		Number | Whole32 | Whole64 => Ok(Number)
+		Number => Ok(Number)
+		Whole32 => Ok(Whole(KavaTypes.integer_range(Whole32)))
+		Whole64 => Ok(Whole(KavaTypes.integer_range(Whole64)))
 		Text => Ok(String)
 		Boolean => Ok(Boolean)
 		Items(_) => Ok(Array)
 		Record(_) => Ok(Object)
 		Big | Instance(_) | Keyed(_, _) | Members(_) => Err(NoKind)
 	}
+
+## A trap kava found, with its messages, as `LoweredTrap` has it.
+lowered_trap : KavaFacts.Trapped -> KavaProved.LoweredTrap
+lowered_trap = |{ trap, overflow, zero, before, after }| {
+	kind = match trap.kind {
+		Remainder | Compound("%=") => Remainder
+		Divided | Floored => Divided
+		Converted(_) => Converted
+		Kept | Wrapped => Kept
+		Indexed => Indexed
+		Stored => Stored
+		Missing => Missing
+		# Each kind named: a new one of kava's is a compile error here, never
+		# lowered as another.
+		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
+	}
+	scalar = if trap.scalar == Whole32 {
+		Whole32
+	} else {
+		Whole64
+	}
+	{
+		at: trap.at,
+		scalar,
+		range: KavaTypes.integer_range(scalar),
+		kind,
+		overflow,
+		zero,
+		before,
+		after,
+	}
+}
 
 ## Every name each scope of a block holds (the program's, for the whole
 ## program), a name once for each scope that holds it: the block's own,
