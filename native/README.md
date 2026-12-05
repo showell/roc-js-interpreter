@@ -83,9 +83,14 @@ A valgrind count depends on the environment, on either platform:
   `MALLOC_*`, and picks its string functions' variants by the CPU's
   features.
 
-So every counted run goes through the prelude's `counted_argv`: `env -i`
-with a constant `TMPDIR` (the same path from every checkout, which valgrind
-needs) and `GLIBC_TUNABLES` pinned to the SSE2 baseline, and nothing else.
+- **Its working folder.** valgrind keeps the folder's path where it moves
+  the program's start: a folder 12 bytes longer moved kava's empty run by
+  17 to 68 instructions, on both platforms.
+
+So every counted run goes through the prelude's `counted_argv`: `env -i -C`
+with one constant folder as both the working folder and `TMPDIR` (the same
+path from every checkout, which valgrind needs), `GLIBC_TUNABLES` pinned to
+the SSE2 baseline, and nothing else.
 `tools/scaling_counted.shale` holds the scaling scripts to it. Measured on
 kava's checked mode of `kava/tests/appends.kava`:
 
@@ -98,8 +103,11 @@ kava's checked mode of `kava/tests/appends.kava`:
   instructions off. A per-function diff puts every CPU-dependent function in
   glibc's start-up (tunables, string functions), which every scaling script
   subtracts. After start-up, nothing glibc runs picks a variant by the CPU.
-- **Two checkouts,** whose paths differ in length, give the same count for
-  the same executable (the TMPDIR is constant).
+- **Two checkouts,** whose paths differ in length (40 and 52 bytes), gave
+  the same counts for the same kava on the `calls` kernel: start-up 866,082
+  and 66,080,614, 117,831,934, 222,056,615 and 430,195,447 less start-up.
+  Before the working folder was pinned, they differed by 89 to 391
+  instructions a count.
 
 valgrind's own synthetic CPUID on another machine is an input only a second
 machine can test. memcheck and massif can't see a static glibc's `malloc`;
