@@ -677,7 +677,7 @@ kind_layout = |kind|
 			code: 2,
 			word: "array",
 			kept: 0,
-			trace: values_from(16),
+			trace: array_trace,
 		}
 		Items => {
 			code: 3,
@@ -749,13 +749,13 @@ kind_layout = |kind|
 			code: 14,
 			word: "numbers_array",
 			kept: 0,
-			trace: values_from(16),
+			trace: array_trace,
 		}
 		Int32Array => {
 			code: 15,
 			word: "int32_array",
 			kept: 0,
-			trace: values_from(16),
+			trace: array_trace,
 		}
 	}
 
@@ -773,8 +773,38 @@ KindLayout : {
 ## word from that offset to the end of its bytes asked. A record's counts
 ## and distances hold none; a string's bytes and a table's places are
 ## never read as pointers. A kind with neither is never pushed on the mark
-## stack.
-Trace : { pointers : List(I64), values : [NoValues, From(I64)] }
+## stack. The walk holds each of `pointers` to its `Pointer`.
+Trace : { pointers : List(Pointer), values : [NoValues, From(I64)] }
+
+## A record's word that holds a raw address: its place in bytes past the
+## header, its name in a stop's text, the kinds of block it may point into
+## (the walk's allow-list), and whether the record's words 0 and 8 are the
+## length and the capacity of the items it points at, 8 bytes each, which
+## must fit the room from there to its block's end.
+Pointer : {
+	at : I64,
+	name : Str,
+	allowed_kinds : List(Heap.BlockKind),
+	counted : [Uncounted, LengthAndCapacity],
+}
+
+## An array record's trace: its items' address, then its inline room's
+## values. The items lie in an `Items` block once they outgrow the record,
+## else in the record's own room past 24; after a splice whose result fits
+## that room, in the room of the result's record, an array record of any
+## element kind (ArrayMethods' splice).
+array_trace : Trace
+array_trace = {
+	pointers: [
+		{
+			at: 16,
+			name: "items address",
+			allowed_kinds: [Items, Array, NumbersArray, Int32Array],
+			counted: LengthAndCapacity,
+		},
+	],
+	values: From(24),
+}
 
 ## A trace of no word.
 untraced : Trace
@@ -1562,10 +1592,14 @@ trace_chosen_items = |{ pointers, values }| {
 	considered =
 		pointers
 			.map(
-				|offset| [
-					Emit.load(Rdi, Emit.mem(Rbx, 8 + offset)),
-					Emit.call("runtime_gc_consider"),
-				],
+				|
+					{
+						at,
+						name: _,
+						allowed_kinds: _,
+						counted: _,
+					},
+				| [Emit.load(Rdi, Emit.mem(Rbx, 8 + at)), Emit.call("runtime_gc_consider")],
 			)
 			.join()
 	scanned =
@@ -1581,8 +1615,14 @@ trace_chosen_items = |{ pointers, values }| {
 ## items' address at 16) considers that word alone, and reads no run.
 expect {
 	ends = [Emit.mark("runtime_gc_consider"), Emit.mark("runtime_gc_trace")]
+	pointer = {
+		at: 16,
+		name: "items address",
+		allowed_kinds: [Items],
+		counted: Uncounted,
+	}
 	chosen = Assembly.assemble(
-		trace_chosen_items({ pointers: [16], values: NoValues }).concat(ends),
+		trace_chosen_items({ pointers: [pointer], values: NoValues }).concat(ends),
 	)
 	written = Assembly.assemble(
 		[
@@ -2250,13 +2290,15 @@ page_mark_items = [
 ## `rdi` bytes with its header and at most the block size. The block's
 ## first byte past the header and its last byte must each find the block
 ## by `Heap.block_start`. It counts the block, its bytes asked and its
-## block size. An Int32 or a Numbers array's items, from its items' address
+## block size. Each of its kind's pointer words is held to its `Pointer`
+## (`pointers_check_items`). An Int32 or a Numbers array's items, from its items' address
 ## to its length, must each be a number, and an Int32 array's a whole
 ## number of 32 bits that isn't -0. It changes `rax`, `rcx`, `rdx`, `rsi`,
 ## `rdi`, `xmm0` and `xmm1`.
 block_check_items : List(Assembly.Statement)
 block_check_items = [
 	block_header_check_items,
+	pointers_check_items,
 	[Emit.load(Rax, Emit.mem(R9, 0)), Emit.shr(Rax, 48)],
 	items_checked_kinds_items,
 	[
@@ -2373,14 +2415,19 @@ block_header_check_items = [
 ## `r9`, the page that starts at `r8`, or neither (a count over the whole
 ## heap). The collector's trace jumps to `unknown_kind`; the walk and its
 ## lists' and header's checks to the rest.
-heap_checks : List(
-	{
-		name : Str,
-		text : Str,
-		subject : [Block, Page, Whole],
-	},
-)
-heap_checks = [
+heap_checks : List(HeapCheck)
+heap_checks = fixed_checks.concat(pointer_checks)
+
+## A heap check, as `heap_checks` lists them.
+HeapCheck : {
+	name : Str,
+	text : Str,
+	subject : [Block, Page, Whole],
+}
+
+## The checks every heap has, whatever its kinds.
+fixed_checks : List(HeapCheck)
+fixed_checks = [
 	{
 		name: "unknown_kind",
 		text: "the collector traced a block of no known kind",
@@ -2522,6 +2569,173 @@ heap_checks = [
 		subject: Block,
 	},
 ]
+
+## The checks of each kind's pointer words (`Pointer`), for the record at
+## `r9`: the word points into a block taken, of a kind it may hold, that
+## the last collection marked if its page is not swept yet, and the length
+## and capacity it is counted by fit the room it points at.
+pointer_checks : List(HeapCheck)
+pointer_checks = {
+	var $out = []
+	for kind in Heap.kinds {
+		word = kind_word(kind)
+		for { at, name, allowed_kinds: _, counted } in kind_layout(kind).trace.pointers {
+			found = "the heap walk found a block of kind ${word}"
+			whose = "${found} whose ${name} (its word ${at.to_str()})"
+			passed = "${found} whose length (its word 0) passes its capacity (its word 8)"
+			$out = $out.concat([
+				{
+					name: pointer_check({ kind, at, what: "none" }),
+					text: "${whose} points into no block taken",
+					subject: Block,
+				},
+				{
+					name: pointer_check({ kind, at, what: "kind" }),
+					text: "${whose} points into a block of a kind it can't hold",
+					subject: Block,
+				},
+				{
+					name: pointer_check({ kind, at, what: "dead" }),
+					text: "${whose} points into a block the last collection didn't mark",
+					subject: Block,
+				},
+			])
+			$out = match counted {
+				Uncounted => $out
+				LengthAndCapacity =>
+					$out.concat([
+						{
+							name: pointer_check({ kind, at, what: "room" }),
+							text: "${whose} leaves less room than its capacity (its word 8)",
+							subject: Block,
+						},
+						{
+							name: pointer_check({ kind, at, what: "length" }),
+							text: passed,
+							subject: Block,
+						},
+					])
+			}
+		}
+	}
+	$out
+}
+
+## The name of a check of a kind's pointer word at `at`.
+pointer_check : {
+	kind : Heap.BlockKind,
+	at : I64,
+	what : Str,
+} -> Str
+pointer_check = |{ kind, at, what }| "pointer_${what}_${kind_word(kind)}_${at.to_str()}"
+
+## The walk's check of the pointer words of the record at `r9` (the
+## header's checks passed): each kind with pointer words goes to its own
+## checks, as `pointer_checks` lists them, and every other kind past. It
+## changes `rax`, `rcx`, `rdx`, `rsi` and `rdi`, and keeps `r9` and `r10`.
+pointers_check_items : List(Assembly.Statement)
+pointers_check_items = {
+	pointed = Heap.kinds.keep_if(|kind| !kind_layout(kind).trace.pointers.is_empty())
+	dispatch =
+		pointed
+			.map(
+				|kind| [
+					Emit.cmp_imm(Rax, Heap.kind_code(kind)),
+					Emit.jcc(E, "runtime_heap_pointers_${kind_word(kind)}"),
+				],
+			)
+			.join()
+	checks =
+		pointed
+			.map(
+				|kind| {
+					words =
+						kind_layout(kind).trace.pointers
+							.map(|pointer| pointer_check_items(kind, pointer))
+							.join()
+					[
+						[Emit.mark("runtime_heap_pointers_${kind_word(kind)}")],
+						words,
+						[Emit.jmp("runtime_heap_pointers_checked")],
+					].join()
+				},
+			)
+			.join()
+	[
+		[Emit.load(Rax, Emit.mem(R9, 0)), Emit.shr(Rax, 48)],
+		dispatch,
+		[Emit.jmp("runtime_heap_pointers_checked")],
+		checks,
+		[Emit.mark("runtime_heap_pointers_checked")],
+	].join()
+}
+
+## The checks of one pointer word of the record at `r9`, of kind `kind`.
+pointer_check_items : Heap.BlockKind, Pointer -> List(Assembly.Statement)
+pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
+	label = "runtime_heap_pointer_${kind_word(kind)}_${at.to_str()}"
+	failed = |what| bad(pointer_check({ kind, at, what }))
+	allowed =
+		allowed_kinds
+			.map(|target| [Emit.cmp_imm(Rdx, Heap.kind_code(target)), Emit.jcc(E, "${label}_kind")])
+			.join()
+	counts =
+		match counted {
+			Uncounted => []
+			# The room from the items' address to the end of the bytes asked
+			# of their block, in `rdx`, holds the capacity's items; the length
+			# is at most the capacity.
+			LengthAndCapacity => [
+				Emit.load(Rdx, Emit.mem(Rsi, 0)),
+				Emit.shl(Rdx, asked_shift),
+				Emit.shr(Rdx, asked_shift),
+				Emit.lea(
+					Rdx,
+					Emit.mem_index({
+						base: Rsi,
+						index: Rdx,
+						displacement: 8,
+					}),
+				),
+				Emit.minus(Rdx, Rdi),
+				Emit.load(Rax, Emit.mem(R9, 16)),
+				Emit.shl(Rax, 3),
+				Emit.cmp(Rax, Rdx),
+				Emit.jcc(A, failed("room")),
+				Emit.load(Rax, Emit.mem(R9, 8)),
+				Emit.load(Rcx, Emit.mem(R9, 16)),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(A, failed("length")),
+			]
+		}
+	[
+		[
+			Emit.load(Rdi, Emit.mem(R9, 8 + at)),
+			Emit.call(Heap.block_start),
+			Emit.test(Rax, Rax),
+			Emit.jcc(E, failed("none")),
+			Emit.mov(Rsi, Rax),
+			Emit.load(Rdx, Emit.mem(Rsi, 0)),
+			Emit.shr(Rdx, 48),
+		],
+		allowed,
+		[
+			Emit.jmp(failed("kind")),
+			# In a page not swept yet (its count not 0), a block the last
+			# collection didn't mark is dead.
+			Emit.mark("${label}_kind"),
+			Emit.load(Rdx, count_entry(Rcx)),
+			Emit.test(Rdx, Rdx),
+			Emit.jcc(E, "${label}_live"),
+			Emit.load(Rdx, Emit.mem(Rsi, 0)),
+			Emit.imm(Rax, mark_bit),
+			Emit.test(Rdx, Rax),
+			Emit.jcc(E, failed("dead")),
+			Emit.mark("${label}_live"),
+		],
+		counts,
+	].join()
+}
 
 ## The label a heap check jumps to when it fails.
 bad : Str -> Str
