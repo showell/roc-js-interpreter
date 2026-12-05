@@ -60,6 +60,8 @@ The Roc dev builds (`--opt=dev`) are about 2.3 MB each and run 10 to 25 times sl
 
 Every executable here is static: js-x86's are `statically linked, no section header`, and Roc's, the program linked with the default platform's host, are `static-pie linked, with debug_info, not stripped`. None needs a dynamic loader or a shared library.
 
+js-x86 itself is not on Roc's default platform: it runs on native/platform/, a C host on static glibc (native/README.md), whose memory comes from malloc rather than brk alone. So its build is two steps, roc's archive and then clang's static link, and the `self` table times both, the link in a column of its own (about 0.3 s). In the build race, each contestant is a compiler on its own allocator: roc on its Zig one, js-x86 on glibc's malloc. Before each run, every compiler `rocs=` names is held to the C host's seam by tools/native_glue.shale, and refused if its glue differs.
+
 Stripped, js-x86's executables are 0.80 of Roc's speed builds on fib, 0.27 on bank and 1.13 on nibble, and 27 to 39 times smaller than the dev builds. Each carries js-x86's runtime, as each of Roc's carries the platform's host.
 
 The SAT race (retired on 2026-11-28, tag parked/sat-race) was never in the build race: its Roc was rocsat, another repository on another pin. Its js-x86 executable was 163,180 bytes when its README was written.

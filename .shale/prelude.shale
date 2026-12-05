@@ -205,10 +205,11 @@ function program_source_json(who, manifest)
   return json_write(out)
 end
 
--- NATIVE LINKS: how an app on a platform with a C host
--- (native/platform/: main.roc beside host.c) becomes an executable, in two
--- steps: `roc build --target=x64musl` makes the app an archive, then clang
--- compiles host.c and links it with the archive, statically, against glibc.
+-- **NATIVE LINKS:** how an app on a platform with a C host (its platform
+-- folder holds host.c beside main.roc, as native/platform/ does)
+-- becomes an executable, in two steps: `roc build --target=x64musl` makes
+-- the app an archive, then clang compiles host.c and links it with the
+-- archive, statically, against glibc.
 -- tools/roc_build.shale (the cache), x86/buildrace.shale (which times the
 -- build) and the native tests all build through these functions, so the
 -- link line has one home; they are in the prelude because those scripts
@@ -227,9 +228,9 @@ end
 --   doesn't. No -lm is ever linked, so the archive's math stays its own,
 --   as on Roc's default platform: libm's would change what a program
 --   computes;
--- - host.o's own undefined symbols are an allow-list (native_host_needs()): a host
---   that calls calloc or glibc's realloc (both pick a copy by the CPU), or
---   anything else not listed, fails. The check reads host.o, not the
+-- - host.o's own undefined symbols are an allow-list (native_host_needs()):
+--   a host that calls calloc or glibc's realloc (both pick a copy by the
+--   CPU), or anything else not listed, fails. The check reads host.o, not the
 --   executable, since glibc's malloc.o defines calloc and realloc whether
 --   anyone calls them or not.
 --
@@ -237,31 +238,37 @@ end
 -- reads besides the host and the archive: clang's and ld's versions, the
 -- flags, and the hash of every file the link opens (the C start-up files,
 -- libc.a, libgcc.a, libgcc_eh.a), so an apt upgrade of glibc, gcc or
--- binutils is a new key. native/link.shale holds native_linked_files() to what a
--- real link opens (`-Wl,--trace`), so the list can't go stale.
+-- binutils is a new key. linked_files_fault holds native_linked_files() to
+-- what a real link opens (`-Wl,--trace`; tools/native_parity.shale runs
+-- it), so the list can't go stale.
 
 -- The want of every program a native build runs.
 function native_want()
   return "native: clang compiles and links the native platform's C host"
 end
+
 -- host.c's compile flags.
 function native_cflags()
   return {"-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror"}
 end
+
 -- The link's flags: static, a stack never executable, a warning fatal.
 function native_link_flags()
   return {"-static", "-Wl,-z,noexecstack", "-Wl,--fatal-warnings"}
 end
+
 -- Every file a static link opens besides host.o and the archive, by the
 -- name clang's -print-file-name resolves.
 function native_linked_files()
   return {"crt1.o", "crti.o", "crtbeginT.o", "crtend.o", "crtn.o", "libc.a", "libgcc.a", "libgcc_eh.a"}
 end
+
 -- What host.c may call: the allocator (no calloc, no realloc), the archive's
 -- memcpy and strlen, the signal set-up, write and _exit, and the app.
 function native_host_needs()
   return {"_exit", "free", "malloc", "malloc_usable_size", "memcpy", "memset", "mmap", "roc_main", "sigaction", "sigaltstack", "sigemptyset", "strlen", "write"}
 end
+
 -- Symbols the executable must take from the archive (weak, `W`), not glibc.
 function native_archive_own()
   return {"memcpy", "memmove", "memset", "strlen"}

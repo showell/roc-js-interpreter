@@ -31,9 +31,9 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # tree (KavaOwnership.roc), and last, any addition whose enforcement isn't
 # built refused (KavaRules.enforced_only). A program refused at any of these ends with a
 # line `kava: <why> (line <n>, column <n>)` and exit 1.
-# It runs on Roc's default platform, whose one effect writes text to
-# stdout, so the program comes as an argument (kava/kava.shale reads the
-# file and writes the output).
+# It runs on the native platform (native/README.md), whose one effect,
+# Echo.line!, writes text to stdout, so the program comes as an argument
+# (kava/kava.shale reads the file and writes the output).
 #
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes

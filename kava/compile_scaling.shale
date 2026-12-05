@@ -39,16 +39,15 @@
 -- ratio is the passes' own. Each program must be ACCEPTED (exit 0), so the
 -- whole pipeline runs; a refusal fails the kernel, naming its size and why.
 --
--- **UNDER VALGRIND KAVA HAS 8 MiB OF HEAP.** kava runs on Roc's default
--- platform, whose Linux host allocates by brk alone (no mmap) and crashes
--- `out of memory` when brk can't grow, and valgrind gives a program a brk
--- segment of at most 8 MiB (its data limit clamped to 1 to 8 MiB, which no
--- option raises; `valgrind -d -d -d` shows it reserved). So a kernel's
--- largest program must stay under 8 MiB of heap, or kava crashes here though
--- it runs natively. The heap is measured outside valgrind by its brk calls
--- (`strace -e trace=brk`, the last top less the first): methods.kava at
--- n = 160 takes 7.8 MB (2026-12-04), 8.5 MB while the bindings were held
--- through the type rules (KavaProgram.read).
+-- **UNDER VALGRIND** a program gets a brk segment of at most 8 MiB (its
+-- data limit clamped to 1 to 8 MiB, which no option raises; `valgrind -d -d
+-- -d` shows it reserved). kava runs on the native platform
+-- (native/README.md), whose host takes memory from glibc's malloc, which
+-- maps memory when brk can't grow, so a kernel's heap may pass 8 MiB here as
+-- natively: methods at n = 160 takes about 8 MB. The stress check (STRESS)
+-- holds that, with a program whose heap is well past the limit. Each count
+-- runs under the prelude's `counted_argv`, one pinned environment, so a
+-- count is the same from every checkout and on every CPU.
 --
 -- **THE CHECK.** Each doubling's ratio, (count at 2m - startup) over (count
 -- at m - startup), must stay at or under the kernel's bound. A linear pass
@@ -75,6 +74,10 @@ const KERNELS = "kava/tests/compile"
 const WANT_KAVA = "kava: the KavaScript front end, built here"
 const WANT_VALGRIND = "kava: valgrind's cachegrind counts the compiler's instructions"
 const DOUBLINGS = 3
+-- The heap's stress: methods at twice its largest size, whose heap is well
+-- past valgrind's 8 MiB of brk (methods at 160 already takes 7.8 MB), must
+-- be accepted under valgrind ("UNDER VALGRIND", above).
+const STRESS = {kernel = "methods", n = 320}
 -- A program reaches kava as one argument, which Linux holds to 128 KiB.
 const MOST_BYTES = 120000
 
@@ -285,10 +288,24 @@ function main()
   if #names == 0 then fail(WHO .. ": no kernel " .. (only == "" and ("in " .. KERNELS) or ("named " .. only))) end
   print("kava compile scaling: kava checked under valgrind, each kernel at n, 2n, 4n, 8n; startup (an empty program) " .. commas(startup) .. " instructions, taken off each count")
   for name in names do judge(exe, dir, name, startup) end
+  local checks = #names
+  if only == "" or only == STRESS.kernel then
+    checks = checks + 1
+    local src = program_of(kernel_of(KERNELS .. "/" .. STRESS.kernel .. ".kava", STRESS.kernel), STRESS.n)
+    if #src > MOST_BYTES then fail(WHO .. ": the stress program is " .. #src .. " bytes, past " .. MOST_BYTES) end
+    replace(dir .. "/stress-" .. STRESS.n .. ".kava", src)
+    local c = counted(exe, STRESS.kernel, src, dir .. "/stress-" .. STRESS.n .. ".log")
+    local head = "the heap's stress: " .. STRESS.kernel .. " at n = " .. STRESS.n .. " (" .. #src .. " bytes), its heap well past valgrind's 8 MiB of brk"
+    if has_key(c, "refused") then
+      say(false, head .. ": kava fails under valgrind (" .. c.refused .. ")", {})
+    else
+      say(true, head .. ": accepted", {commas(c.ir - startup) .. " instructions less startup"})
+    end
+  end
   heavy_unlock(held)
   local known = board.known > 0 and (", " .. board.known .. " of them KNOWN failures held") or ""
-  print("kava compile scaling: " .. board.held .. " of " .. #names .. " kernels hold" .. known)
-  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. #names .. " kernels fail; its programs and logs are in " .. dir) end
+  print("kava compile scaling: " .. board.held .. " of " .. checks .. " checks hold (" .. #names .. " kernels" .. (checks > #names and ", and the heap's stress" or "") .. ")" .. known)
+  if board.failed > 0 then fail(WHO .. ": " .. board.failed .. " of " .. checks .. " checks fail; its programs and logs are in " .. dir) end
   remove_tree(dir)
 end
 

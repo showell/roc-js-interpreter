@@ -19,13 +19,13 @@ app [main!] {
 #
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes
-# (MAX_ARG_STRLEN), and Roc's default platform reads no file and no stdin,
+# (MAX_ARG_STRLEN), and the native platform reads no file and no stdin,
 # so a program past that comes split at its lines' ends
 # (the prelude's `program_argv`). A last argument that is `counted` or
 # `stop=<phase>` is the mode, never the program's.
 #
-# It runs on Roc's default platform, whose one effect writes text to
-# stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
+# It runs on the native platform (native/README.md), whose one effect,
+# Echo.line!, writes text to stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
 # else; wasm/programs.shale turns the hex back into the .wasm file, as
 # x86/'s scripts do for js-x86. A program kava refuses ends with a line
 # `js-to-wasm: kava: <why> (line <l>, column <c>)` and exit 1; one with a

@@ -35,12 +35,13 @@
 -- for all of them.
 --
 -- **AN APP ON A PLATFORM WITH A C HOST** (its header's platform folder holds
--- host.c: native/platform/) is built in two steps by the prelude's native_link:
--- `roc build --target=x64musl` to an archive, then clang's static link with
--- the host, checked. Its key adds NATIVE_FORM and the link's own inputs
--- (native_link_text: clang's and ld's versions, the flags, the hash of every
--- file the link opens); host.c is in the platform folder, so the walk holds
--- it. Any other app builds as before, under the same key as before.
+-- host.c, as native/platform/ does) is built in two steps by the prelude's
+-- native_link: `roc build --target=x64musl` to an archive, then clang's
+-- static link with the host, checked. Its key adds NATIVE_FORM and the
+-- link's own inputs (native_link_text: clang's and ld's versions, the
+-- flags, the hash of every file the link opens); host.c is in the platform
+-- folder, so the walk holds it. Any other app builds as before, under the
+-- same key as before.
 --
 -- The executable lives at build:cache/roc-apps-builds/<name>/<key>/<name>,
 -- the cache its twin keeps too (a key is its inputs' content, so a build the
@@ -237,8 +238,9 @@ function main()
     remove_tree(part)
     fail(WHO .. ": the " .. MODE .. " build of " .. NAME .. " (" .. APP .. ") failed")
   end
+  local link_ms = 0
   if host ~= nil then
-    native_link(WHO, host, made, part .. "/" .. NAME)
+    link_ms = native_link(WHO, host, made, part .. "/" .. NAME)
     remove(made)
     remove(part .. "/host.o")
   end
@@ -251,7 +253,7 @@ function main()
     remove_tree(part)
   end
   local pruned_now = cache_prune(app_dir, now())
-  local tenths = r.ms // 100
+  local tenths = (r.ms + link_ms) // 100
   local pruned = ""
   if pruned_now.gone > 0 then pruned = "; pruned " .. pruned_now.gone .. " older" end
   if pruned_now.held > 0 then pruned = pruned .. "; held " .. pruned_now.held .. " past the " .. CACHE_KEEP .. " newest, used within " .. (CACHE_IN_USE_S // 3600) .. " h" end

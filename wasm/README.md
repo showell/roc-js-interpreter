@@ -194,7 +194,7 @@ supervision.
   grows them). Below, "Values", says why no key is looked up as it runs.
 - **[roc/JsToWasm.roc](roc/JsToWasm.roc)** is the app `js-to-wasm
   [file=<name>] "<program>"`: the program's module as hex, as js-x86 prints
-  its executable (Roc's default platform writes only stdout), or a line
+  its executable (the native platform writes only stdout), or a line
   `js-to-wasm: ...` and exit 1. **It compiles only strictly typed
   KavaScript** (Steve, 2026-11-29): the program is read by kava's front end
   (`KavaProgram.read`), a program kava refuses is refused in kava's words
@@ -531,7 +531,7 @@ wasm.html), and a scene core adopts it as is.
 ## A program past one argument
 
 js-to-wasm and kava take their program as command-line arguments, since
-Roc's default platform, which they run on, reads no file and no stdin. Linux holds one
+the native platform (native/README.md), which they run on, reads no file and no stdin. Linux holds one
 argument to 131,072 bytes (MAX_ARG_STRLEN), and the campfire's program is
 about 125 KB, so a program may come in several arguments, which each
 joins in order with nothing between: js-to-wasm's after `file=` and

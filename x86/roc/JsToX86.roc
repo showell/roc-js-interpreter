@@ -16,8 +16,8 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc", pf: 
 #   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
 #   js-x86 "<program>" facts      # what the lowering proved, place by place (Facts)
 #
-# It runs on Roc's default platform, whose one effect writes text to
-# stdout, so it prints the executable's bytes as hex (X86.hex_text: two
+# It runs on the native platform (native/README.md), whose one effect,
+# Echo.line!, writes text to stdout, so it prints the executable's bytes as hex (X86.hex_text: two
 # lowercase digits a byte, a space between) and nothing else; x86/fib.shale
 # turns the hex back into the file. A program the parser refuses, one the
 # bytecode compiler refuses, and one that uses what the lowering doesn't
