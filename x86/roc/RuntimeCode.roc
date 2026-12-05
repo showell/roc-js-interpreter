@@ -67,8 +67,9 @@ expect {
 }
 
 ## Where a value of tag `tag` goes from the runtime's label `start`, read off
-## its statements as the processor takes them: past the tag's load and its
-## tests (`cmp rcx, tag` and a `jcc`), to the label a taken test or a `jmp`
+## its statements as the processor takes them: past the routine's work up
+## to its first tag load, then past its tests (`cmp rcx, tag` and a
+## `jcc`), to the label a taken test or a `jmp`
 ## sends it to (`Arm`), or on into code past the tests (`Past`), which reads
 ## the value as the tag it was last tested against. It reads a dispatch
 ## alone: any statement but those (and a stop's text, `stopping_items`)
@@ -88,7 +89,23 @@ tag_arm = |statements, { start, tag }| {
 	}
 	match $first {
 		Err(_) => Unstarted
-		Ok(first) => {
+		Ok(marked) => {
+			# The routine's own work before its first tag load (a frame, a
+			# store, a call) is passed over; a jump before it ends the walk.
+			var $loaded = Err(Unloaded)
+			var $before = marked
+			while $loaded == Err(Unloaded) and $before < statements.len() {
+				$loaded = match statements.get($before) {
+					Ok(
+						Instruction(Shift({ operation: Shr, reg: Rcx, count })),
+					) if count == Boxing.tag_shift =>
+						Ok($before + 1)
+					Ok(JmpTo(_)) | Ok(JccTo(_)) => Err(Jumped)
+					_ => Err(Unloaded)
+				}
+				$before = $before + 1
+			}
+			first = $loaded ?? statements.len()
 			var $tested = 0
 			var $answer = Err(Walking)
 			var $at = first
@@ -193,4 +210,14 @@ expect {
 		and !is_stopped(Runtime.to_number, Boxing.first_tag)
 		and is_stopped(Runtime.concat_item, unknown_tag)
 		and !is_stopped(Runtime.concat_item, Boxing.object_tag)
+}
+
+## An object's keys, read by a spread of its fields and by an object
+## rest's (LanguageRoutines' `keyed`), stop on a tag they don't know: such
+## a value was taken to have no properties, silently, before. A Map's or
+## a Set's, which has none, does not stop.
+expect {
+	is_stopped("runtime_spread_fields", unknown_tag)
+		and is_stopped("runtime_properties_left", unknown_tag)
+		and !is_stopped("runtime_spread_fields", Boxing.collection_tag)
 }

@@ -192,8 +192,12 @@ and an `i64`'s (a safe integer's, ±(2^53 - 1)). kava's facts carry it:
 `KavaProved.traps` is also the one home of turning kava's traps into the
 backends' (JsToX86 and JsToWasm each had a copy), and TypedLowering's
 `range_of` and wasm's `whole_integer_range` are gone.
-x86's lowering modules don't import kava; JsToX86 alone does, so the
-ranges come in on the facts, as every other kava fact does.
+The ranges come in on the facts, as every other kava fact does. Since
+slice B0 of the typed-array design, x86's package names kava's: the
+lowering reads kava's types where kava defines them (LoweringBasics'
+`KavaKind` is `KavaProved.Kind` and its `Operation` is `KavaTyping.Site`;
+ItemLayouts reads `KavaProved.Item`), so no copy of them drifts. The
+facts themselves still come in through JsToX86.
 
 **Where an Integer comes from in typed code**, each fact made once:
 
@@ -208,10 +212,11 @@ ranges come in on the facts, as every other kava fact does.
 
    IntegerSlots takes its inputs as plain sets: the declaration places
    kava proves an integer, with their ranges (`LoweringBasics.Proved`'s
-   `integers`), and the boxed slots. It imports no kava module, so
-   JsToX86 is still the only x86 module that imports kava (the second
-   review's finding: moving the predicate whole would have made a
-   lowering module import kava).
+   `integers`), and the boxed slots. It imports no kava module (the
+   second review's finding: the predicate needs none of kava's types).
+   Other x86 modules now read kava's types for one home (slice B0 of the
+   typed-array design), which reverses that review's wider call that no
+   lowering module import kava.
 
    Each backend hands in its own set of boxed slots: x86 its `cells`, wasm
    the slots its `SlotUse` doesn't call `Plain`. The rule itself is

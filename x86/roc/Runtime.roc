@@ -187,6 +187,11 @@ Runtime :: [].{
 	next_item : Str
 	next_item = "runtime_next_item"
 
+	## The stop for a value whose tag no routine knows (above
+	## `Boxing.last_tag`), where inline code tests a tag.
+	unknown_tag_stop : Str
+	unknown_tag_stop = "runtime_unknown_tag_stop"
+
 	## The routine that stops the program unless the value in `rax` is a
 	## function. It changes `rcx` alone.
 	check_function : Str
@@ -1378,6 +1383,8 @@ operator_items = {
 			Emit.mark("runtime_to_number_unknown"),
 		])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_to_number"))
+		.append(Emit.mark(Runtime.unknown_tag_stop))
+		.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_tag"))
 	[
 		add,
 		check,

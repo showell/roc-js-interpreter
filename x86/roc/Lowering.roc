@@ -1447,15 +1447,15 @@ parameter_kind = |context, slot| {
 			}
 		}
 	# An integer type fixes its parameter where the function takes Integer
-	# parameters; any other proved kind only narrows a `Value`
-	# (LoweringBasics.Signature's rule).
+	# parameters; any other proved kind narrows a `Value` and meets an array
+	# of another layout (LoweringBasics.proved_parameter).
 	typed = (context.typed_codes.get(context.index) ?? []).get(slot)
 	match integer_parameter(context, { code: context.index, slot }) {
 		Ok(range) => Integer(range)
 		Err(NotInteger) =>
 			match (found, typed) {
 				(Value, Ok(Integer(_))) => Number
-				(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
+				(_, Ok(kind)) => LoweringBasics.proved_parameter(found, Ok(kind))
 				_ => found
 			}
 	}

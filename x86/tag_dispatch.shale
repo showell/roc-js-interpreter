@@ -1,260 +1,443 @@
--- budget: steps=200000000
--- x86/tag_dispatch.shale: every place x86/roc's Roc writes code that loads a
--- value's tag (RuntimeBuilders.tag_load_items) and branches on it is held to
--- one rule: where the tags its tests don't name go (its "else") is a stop,
--- or a place ALLOWED names with the reason it is safe for any tag. A test
--- chain that names every tag needs no else. From the repository's root:
+-- budget: steps=400000000 arena_bytes=3000000000
+-- x86/tag_dispatch.shale: every place x86/roc's Roc writes code that tests
+-- a value's tag is held to one rule: where a tag its tests don't name goes
+-- (its "else") is a stop, or a place ALLOWED names, by itself, with the
+-- reason it is safe for any tag. Naming every tag known today is not
+-- enough: a tag added later (the typed-array design's raw 0xFFFF) is
+-- named by no chain, so it must meet a stop too. From the repository's
+-- root:
 --
 --   shale x86/tag_dispatch.shale
 --
--- It prints PASS or FAIL, one line, and each finding above it. A raw
--- array's tag (the typed-array design's 0xFFFF) or any tag added later must
--- meet an arm or a stop, never a path that reads it as another kind: the
--- holes it was written for were runtime_text_of, whose non-array default
--- was the object path, and runtime_next_item, which read any value that
--- wasn't a collection as an array.
+-- It prints PASS or FAIL, one line, with each finding above it.
 --
--- How a chain is read: the tests that follow the load, each a
--- `cmp_imm(Rcx, Boxing.<tag>)` and its `jcc`. `first_tag` under `B` names
--- the numbers, under `E` the constants (`undefined`, `null`, the
--- booleans); under `Ae` it names the numbers and under `Ne` the constants,
--- and sends the rest away. A
--- test under `Ne` or `Ae` ends the chain: its target is the else. A chain
--- that ends with `E` or `B` falls through: the next statement is the else
--- (a `jmp`'s target, when it is one). Each finding is keyed
--- `<file> <place> -> <else>`, its place the label marked within the 12
--- lines above the load, or else the nearest name bound above it. The plants below must each be right, every run.
+-- **WHAT IT READS, BY WHAT THE CODE DOES**, not by one helper's name. Each
+-- file's Roc is read as a stream of events, in order:
+--   - a load: `tag_load_items(`, or a shift by `Boxing.tag_shift` or by a
+--     bare 48, in any register;
+--   - a test: `cmp_imm(<any register>, Boxing.<x>_tag)`, or
+--     `Boxing.tag_bits(Boxing.<x>_tag)` xor-ed into a value (FieldSlots'
+--     object test);
+--   - a jump on a test (`jcc`), a `setcc`, a `jmp`, a mark, a stop
+--     (`stopping_items(`, a `jmp` to RuntimeBuilders.stop), a `ret`;
+--   - a guard helper, `unless_string_items` or `unless_number_items`: one
+--     test, whose else is the `label:` its caller hands it;
+--   - anything else, which ends a chain.
+-- A chain starts at a load or a test and runs through the tests and their
+-- jumps (and the constants' own compares, which test no tag). Its else is
+-- the target of a test under `Ne` or `Ae` (`first_tag` under `Ne` names
+-- the constants and sends the rest away), or, when its tests end under `E`
+-- or `B`, what follows the chain: a stop, a `jmp`'s target, a mark it
+-- falls into, or code that reads the value. A `setcc` answers for every
+-- tag, so its chain's else is the `setcc` itself: it must be guarded
+-- (`Boxing.last_tag` under `A`, to a stop) or allowed. A guard
+-- (`cmp_imm(r, Boxing.last_tag)` and a `jcc` under `A`) sends every tag
+-- above the known ones away: its target is the else for an unknown tag.
+--
+-- **A STOP** is a label marked right before `stopping_items(` (found in
+-- every file's text, so a new stop needs no entry here), or one of the
+-- declared stop routines.
+--
+-- **AN ALLOWED PLACE** is keyed `<file> <place> [<first tag>] -> <else>`,
+-- its place the label marked within the 12 lines above the chain, or else
+-- the nearest name bound above it. A key must meet exactly one chain: one
+-- that meets none is stale, and one that meets two is too wide, and both
+-- fail. HELD names the places another lane rewrites, each held until this
+-- lane rebases onto it.
+--
+-- The plants below must each be right, every run.
 
 const WHO = "x86/tag_dispatch.shale"
-const CLASSES = {"number", "constant", "string_tag", "array_tag", "object_tag", "function_tag", "collection_tag"}
 
--- The elses that are stops: each writes its message and ends the program.
-const STOPS = {
-  "\"runtime_not_an_array\"", "\"runtime_not_iterable\"", "\"runtime_index_not_compiled\"",
-  "\"runtime_not_a_function_stop\"", "Runtime.not_a_number_stop", "\"runtime_object_listing_stop\"",
-  "\"runtime_not_an_object\"", "\"runtime_add_stop\"", "\"runtime_text_of_unknown\"",
-  "\"runtime_next_item_unknown\"", "\"runtime_to_number_unknown\"", "\"runtime_collection_next_unknown\"",
-  "a stop",
-}
+-- The declared stop routines (RuntimeBuilders.stop_routines).
+const STOP_ROUTINES = {"RuntimeBuilders.stop", "RuntimeBuilders.kava_trap", "\"runtime_stop\""}
 
--- The elses that are safe for any tag, by the place that branches, each
--- with its reason. Nothing else is allowed.
+-- The elses that are safe for any tag, each at one place, with its reason.
 const ALLOWED = {
-  -- Runtime routines whose else meets a check, a full dispatch or a stop.
-  ["ArrayMethods.roc Runtime.slice -> \"runtime_slice_array\""] = "the else is array_check_items, which stops on any tag but an array's",
-  ["ArrayMethods.roc Runtime.last_index_of -> falls to .concat(RuntimeBuilders.array_check_items)"] = "array_check_items stops on any tag but an array's",
-  ["ArrayMethods.roc Runtime.array_from -> falls to Emit.call(Runtime.items_of),"] = "items_of names an array, a collection and a string, and stops on any other tag (not iterable)",
-  ["LanguageRoutines.roc \"runtime_spread_fields_listed\" -> falls to Emit.mov(Rdi, Rsi),"] = "a non-array goes to items_of, which names an array, a collection and a string, and stops on any other tag",
-  ["Collections.roc hash -> \"runtime_new_collection_not_entry\""] = "a non-array entry throws node's TypeError, its text made by runtime_text_of, which stops on a tag it doesn't know",
-  ["Collections.roc answer -> \"runtime_collection_method_property\""] = "the else calls the value's own property through the general property routines",
-  ["Inspect.roc \"runtime_inspect\" -> \"runtime_text_of\""] = "the constants go to runtime_text_of, which names every tag and stops on any other (held here)",
-  ["LanguageRoutines.roc Runtime.type_of -> \"runtime_type_of_object\""] = "every tag the chain doesn't name is `object` to typeof, an array of any layout among them",
-  ["LanguageRoutines.roc Runtime.instance_of -> \"runtime_instance_of_false\""] = "a value that is no object is an instance of no class, whatever its tag",
-  ["Timers.roc Runtime.clear_timer -> \"runtime_clear_timer_done\""] = "clearing a value that is no timer does nothing, whatever its tag",
-  ["Runtime.roc Runtime.get_property -> falls to .concat(RuntimeBuilders.nullish_jump_items(\"runtime_get_property_nullish\"))"] = "undefined and null throw node's TypeError, and any other tag stops (stopping_items, the next statement)",
-  -- `+`'s chains, one after another: strings, then arrays and objects
+  -- Runtime routines whose else reaches a check, a full dispatch or a stop.
+  ["ArrayMethods.roc Runtime.for_each [collection_tag] -> falls to Emit.imm(Rdx, 2),"] = "a non-collection goes on to runtime_walk, whose array_check_items stops on any tag but an array's",
+  ["ArrayMethods.roc Runtime.slice [string_tag] -> \"runtime_slice_array\""] = "runtime_slice_array is array_check_items, which stops on any tag but an array's",
+  ["ArrayMethods.roc Runtime.last_index_of [string_tag] -> falls to .concat(RuntimeBuilders.array_check_items)"] = "array_check_items stops on any tag but an array's",
+  ["ArrayMethods.roc Runtime.array_from [object_tag] -> falls to Emit.call(Runtime.items_of),"] = "items_of names an array, a collection and a string, and stops on any other tag (not iterable)",
+  ["LanguageRoutines.roc \"runtime_spread_fields_listed\" [array_tag] -> falls to Emit.mov(Rdi, Rsi),"] = "a non-array goes to items_of, which names an array, a collection and a string, and stops on any other tag",
+  ["Collections.roc hash [array_tag] -> \"runtime_new_collection_not_entry\""] = "a non-array entry throws node's TypeError, its text made by runtime_text_of, which stops on a tag it doesn't know",
+  ["Collections.roc answer [collection_tag] -> \"runtime_collection_method_property\""] = "a value that is neither a collection nor an array has its own property called, through the general property routines",
+  ["Inspect.roc \"runtime_inspect\" [first_tag] -> \"runtime_text_of\""] = "the constants and every other tag go to runtime_text_of, which names each tag and stops on the rest",
+  ["Runtime.roc Runtime.get_property [string_tag] -> falls to .concat(RuntimeBuilders.nullish_jump_items(\"runtime_get_property_nullish\"))"] = "undefined and null throw node's TypeError, and any other tag stops (stopping_items, the next statement)",
+  ["NumberReading.roc start [number in Rdi] -> \"${start}_other\""] = "the label starts a chain that names a string and the constants and ends in a stop",
+  ["StringMethods.roc StringMethods.method_dispatch [string_tag in Rdi] -> \"runtime_string_method_property\""] = "a receiver that is no string has its own property called, through the general property routines",
+  ["Timers.roc Runtime.set_timer [number in Rdi] -> \"runtime_set_timer_coerced\""] = "a delay that is no number goes to runtime_to_number, which stops on any tag but a constant's",
+  ["OwnedLowering.roc OwnedLowering.append_routine [string_tag in Rdi] -> label(\"other\")"] = "an append to a value that is no string is the general `+` (runtime_add), whose chains end in runtime_to_number's stop",
+  ["OwnedLowering.roc OwnedLowering.take_routine [string_tag in Rdi] -> take_label(\"done\")"] = "a value that is no string is given back as it is: nothing is read from it",
+  -- `+`'s chains, one after another: numbers, strings, arrays and objects
   -- (made strings by runtime_text_of), then functions (a stop); what is
   -- left goes to runtime_to_number, which stops on any tag but a number's
   -- or a constant's.
-  ["Runtime.roc object_added_items -> falls to operator_items : List(Assembly.Statement)"] = "`+`'s second chain: see the note above",
-  ["Runtime.roc \"runtime_add_other\" -> falls to .concat(RuntimeBuilders.tag_load_items(Rsi))"] = "`+`'s first and third chains: see the note above",
-  ["Runtime.roc \"runtime_add_other\" -> falls to .concat(object_added_items(Rdi))"] = "`+`'s first chain: see the note above",
-  ["Runtime.roc add -> falls to Emit.call(Runtime.to_number),"] = "`+`'s last chain: runtime_to_number stops on any tag but a number's or a constant's",
-  -- One-tag guards in RuntimeBuilders: the code after reads that tag
-  -- alone, and every other goes to the caller's label (a stop, a false, or
-  -- the routine's own other dispatch).
-  ["RuntimeBuilders.roc label -> label"] = "unless_string_items: a one-tag guard, its else its caller's",
-  ["RuntimeBuilders.roc unless_number_items -> label"] = "unless_number_items: a one-tag guard, its else its caller's",
-  -- The lowering's fast paths: the else is the instruction's slow way,
-  -- the general routine (each held here itself).
-  ["BuiltinLowering.roc tag -> falls to dispatch = [loaded, tag, tested].join()"] = "`take`'s tests, `tested` above: an array, a Map or Set, else take_other, which stops",
-  ["BuiltinLowering.roc done_label -> slow_label"] = "a fast path; the slow way is the general routine",
-  ["BuiltinLowering.roc known_array -> slow_label"] = "a fast path; the slow way is the general routine",
-  ["BuiltinLowering.roc number -> falls to [Emit.mark(object_label)]"] = "push's object test, then tag_tested's array test, whose else is the slow way",
-  ["BuiltinLowering.roc answered -> slow_label"] = "a fast path; the slow way is the general routine",
-  ["CallLowering.roc pushed_items -> slow_label"] = "a fast path; the slow way is the general call routine",
-  ["FieldSlots.roc slow_label -> falls to RuntimeBuilders.unboxed_items(Rdi)"] = "the object test is an xor of the tag's bits, then `jne slow_label`: a fast path whose slow way is the general routine",
-  ["LoopInvariants.roc next -> missed"] = "a kept field's fast path; a miss takes the general property read",
-  ["MethodTables.roc done_label -> slow_label"] = "a fast path; the slow way is the general call routine",
-  ["ObjectTable.roc ObjectTable.get_property_hashed -> Runtime.get_property"] = "the general property read",
-  ["ObjectTable.roc ObjectTable.set_property_hashed -> Runtime.set_property"] = "the general property write",
-  ["ObjectTable.roc ObjectTable.get_method_hashed -> Runtime.get_property"] = "the general property read",
-  ["ShapeGuards.roc found -> missed"] = "a shape guard's fast path; a miss takes the general routine",
+  ["Runtime.roc both_numbers [number in Rdi] -> other"] = "`+`'s and `===`'s first test: what isn't a number goes to the routine's other chains (see `+`'s note; `===` compares bits, then strings)",
+  ["Runtime.roc both_numbers [number in Rsi] -> other"] = "the second operand's test, as the first's",
+  ["Runtime.roc object_added_items [array_tag] -> falls to operator_items : List(Assembly.Statement)"] = "`+`'s array and object chain: see `+`'s note",
+  ["Runtime.roc \"runtime_add_other\" [string_tag] -> falls to .concat(object_added_items(Rdi))"] = "`+`'s string chains: see `+`'s note",
+  ["Runtime.roc \"runtime_add_other\" [function_tag] -> falls to Emit.call(Runtime.to_number),"] = "`+`'s last chain: runtime_to_number stops on any tag but a number's or a constant's",
+  -- Answers that hold for any tag.
+  ["LanguageRoutines.roc Runtime.type_of [first_tag] -> \"runtime_type_of_object\""] = "typeof of every tag the chain doesn't name is `object`, an array of any layout among them",
+  ["LanguageRoutines.roc Runtime.instance_of [object_tag] -> \"runtime_instance_of_false\""] = "a value that is no object is an instance of no class, whatever its tag",
+  ["Timers.roc Runtime.clear_timer [collection_tag] -> \"runtime_clear_timer_done\""] = "clearing a value that is no timer does nothing, whatever its tag",
+  ["Runtime.roc \"runtime_strict_equal_other\" [string_tag in Rdi] -> \"runtime_strict_equal_false\""] = "the bits were compared first: two values that differ and aren't both strings are not `===`, whatever their tags",
+  ["Runtime.roc \"runtime_strict_equal_other\" [string_tag in Rsi] -> \"runtime_strict_equal_false\""] = "as the first operand's: differing bits and no two strings are not `===`",
+  ["Runtime.roc Runtime.truthy [number in Rdi] -> \"runtime_truthy_other\""] = "a value that is no number goes to the next chain, which names the constants and the strings",
+  ["Runtime.roc \"runtime_truthy_other\" [first_tag] -> \"runtime_truthy_yes\""] = "every tag but a constant's or a string's is an object, which is truthy, an array of any layout among them",
+  ["ArrayMethods.roc items [number in Rsi] -> \"runtime_index_of_next\""] = "a sought value that is no number is not a NaN: the search goes on by bits, whatever its tag",
+  ["ArrayMethods.roc items [number in Rax] -> \"runtime_index_of_next\""] = "an item that is no number is not a NaN: the search goes on, whatever its tag",
+  ["ArrayMethods.roc \"runtime_array_from_object\" [number in Rax] -> \"runtime_array_from_sized\""] = "a `length` that is no number makes an empty array, as node's does",
+  ["Collections.roc canonical_key [first_tag] -> \"${label}_done\""] = "a key that is no number is kept as its bits, whatever its tag",
+  ["Collections.roc \"${label}_done\" [string_tag in Rdi] -> label"] = "keys whose bits differ and that aren't both strings are different keys, whatever their tags",
+  ["Collections.roc \"runtime_collection_hash\" [string_tag] -> \"runtime_collection_hash_bits\""] = "a key that is no string is hashed by its bits, whatever its tag",
+  ["Inspect.roc \"runtime_columns_kinds\" [no test] -> falls to Emit.plus_imm(R11, 1),"] = "the load of the item's tag for the test that follows (the next entry)",
+  ["Inspect.roc \"runtime_columns_kinds\" [first_tag] -> falls to Emit.zero(Rax),"] = "an item that is no number makes the array not numbers-only, whatever its tag; nothing is read from it",
+  -- The guards' own bodies: each caller's label is held at its call.
+  ["RuntimeBuilders.roc label [no test] -> falls to unless_string_items : { reg : X86.Register, label : Str } -> List(Assembly.Statement)"] = "tag_load_items' own definition: each use is read where it is",
+  ["RuntimeBuilders.roc label [string_tag] -> label"] = "unless_string_items' body: its else is each caller's label, read at each call",
+  ["RuntimeBuilders.roc unless_number_items [first_tag] -> label"] = "unless_number_items' body: its else is each caller's label, read at each call",
+  -- The lowering's fast paths: the else is the instruction's slow way, the
+  -- general routine (each held here itself).
+  ["BuiltinLowering.roc tested [array_tag] -> other_label"] = "`take` of a value that is neither an array nor a Map throws kava's error (runtime_text_take_other)",
+  ["BuiltinLowering.roc done_label [collection_tag] -> slow_label"] = "a Map's or a Set's fast path; the slow way is runtime_collection_method",
+  ["BuiltinLowering.roc known_array [array_tag] -> slow_label"] = "push's fast path; the slow way is the general push",
+  ["BuiltinLowering.roc number [object_tag] -> object_label"] = "push on an object calls its own `push`; any other tag goes on to the array test, whose else is the slow way",
+  ["BuiltinLowering.roc answered [collection_tag] -> slow_label"] = "a collection method's fast path; the slow way is runtime_collection_method",
+  ["CallLowering.roc pushed_items [function_tag] -> slow_label"] = "a call's fast path; the slow way is the general call, which stops on a value that is no function",
+  ["FieldSlots.roc slow_label [object_tag] -> slow_label"] = "the object test is an xor of the tag's bits; any other value takes the slow way, the general property routines",
+  ["IndexLowering.roc tested [array_tag] -> slow_label"] = "a length's fast path for an array or a string; the slow way is runtime_get_property",
+  ["IndexLowering.roc fates [number] -> label"] = "an index that is no number takes the item read's slow way, the general routine",
+  ["IndexLowering.roc receiver_test_items [array_tag] -> label"] = "an item read's receiver test; the slow way is the general item read",
+  ["IndexLowering.roc number [number] -> \"\""] = "only counted (its instructions' number), never written",
+  ["LoopInvariants.roc next [object_tag] -> missed"] = "a kept field's fast path; a miss takes the general property read",
+  ["Lowering.roc int32_array_tested_items [array_tag] -> failed"] = "a versioned loop's entry test; a value that is no array takes the loop's general copy",
+  ["MethodTables.roc done_label [object_tag] -> slow_label"] = "a method call's fast path; the slow way is the general call",
+  ["ObjectTable.roc ObjectTable.get_property_hashed [object_tag] -> Runtime.get_property"] = "the general property read",
+  ["ObjectTable.roc ObjectTable.set_property_hashed [object_tag] -> Runtime.set_property"] = "the general property write",
+  ["ObjectTable.roc ObjectTable.get_method_hashed [object_tag] -> Runtime.get_property"] = "the general property read",
+  ["OperatorLowering.roc whole [number] -> slow_label"] = "a remainder's fast path; the slow way is runtime_remainder, which stops on a value that is no number",
+  ["ShapeGuards.roc found [object_tag] -> missed"] = "a shape guard's fast path; a miss takes the general routine",
+  -- No value is tested: the encoder's own checks of `shr` by 48.
+  ["InstructionTable.roc names [no test] -> falls to expect agrees("] = "the instruction table's expect of `shr`'s encoding; no value",
+  -- The heap's own tests (Heap.roc). A shift by 48 of a block's header
+  -- reads its kind code, not a value's tag: each is compared with Heap's
+  -- kind codes after, and no value is tested.
+  ["Heap.roc \"runtime_gc_trace\" [no test] -> falls to Emit.shl(Rax, asked_shift),"] = "the traced block's header: its kind code picks its trace, no value's tag",
+  ["Heap.roc pointer_free [no test] -> falls to pointer_free"] = "a considered block's header: its kind code is held to the pointer-free kinds, no value's tag",
+  ["Heap.roc block_check_items [no test] -> falls to items_checked_kinds_items,"] = "the walked block's header: its kind code picks the items' checks, no value's tag",
+  ["Heap.roc \"runtime_heap_block\" [no test] -> falls to Emit.cmp_imm(Rcx, lowest_code),"] = "the walked block's header: its kind code is held between the lowest and highest codes, no value's tag",
+  ["Heap.roc pointed [no test] -> falls to dispatch,"] = "the walked record's header: its kind code picks its pointer words' checks, no value's tag",
+  ["Heap.roc failed [no test] -> falls to allowed,"] = "a pointer word's block header: its kind code is held to the kinds the word allows, no value's tag",
+  ["Heap.roc \"runtime_heap_detail_block\" [no test] -> falls to named,"] = "a failed check's block header, its kind code named in the message, no value's tag",
+  -- The heap's tests of values.
+  ["Heap.roc int32_tested [first_tag] -> to_values"] = "a stored value that is no number lowers the array's element kind to Values, whatever its tag",
+  ["Heap.roc \"runtime_gc_consider\" [string_tag] -> falls to RuntimeBuilders.unboxed_items(Rdi),"] = "the conservative scan: a value of a pointer's tag (a string's and up, any later tag among them) is unboxed and considered as a pointer; below that it is considered as raw bits",
+  ["Heap.roc \"runtime_heap_block_item\" [first_tag] -> bad(\"item_kind\")"] = "an Int32 or a Numbers array's item that is no number fails the heap check, which stops",
+  ["X86.roc append_little_endian [no test] -> falls to ) == \"48 c1 e9 30\""] = "the encoder's expect of `shr rcx, 48`; no value",
 }
 
-function is_structural(s)
-  return s == "" or s == ".concat([" or s == "])" or s == "[" or s == "]" or s == "{" or s == "}" or s == "])," or s == "]," or s == "} else {" or starts_with(s, "#")
+-- Places another lane rewrites, held here until this lane rebases onto it:
+-- none.
+const HELD = {
+}
+
+const NEUTRAL = {
+  "", ".concat([", "])", "[", "]", "{", "}", "]),", "],", "} else {", "(", ")", "),", "}),",
+  "Instruction(", "Alu({", ".concat(", "])]", "]),"
+}
+
+function is_neutral(s)
+  if has_item(NEUTRAL, s) then return true end
+  if re_find(s, "^(operation: \\w+,|to: \\w+,|from: \\w+,|\\}\\),?|\\),?)$") ~= nil then return true end
+  return false
 end
 
-function definition_above(t, at)
-  for i = at, at - 12, -1 do
-    if i < 1 then break end
-    local mark = re_find(t[i], "Emit\\.mark\\(([^)]*)\\)")
-    if mark ~= nil then return mark.groups[1] end
+-- A label's text as the caller wrote it, the call's own closing marks
+-- taken off its end.
+function balanced_label(text)
+  local label = re_replace(text, "[ ,}\\]]+$", "")
+  while ends_with(label, ")") do
+    local opens = #split(label, "(") - 1
+    local closes = #split(label, ")") - 1
+    if closes <= opens then break end
+    label = re_replace(sub(label, 1, -2), "[ ,}\\]]+$", "")
   end
-  for i = at, 1, -1 do
+  return label
+end
+
+-- One file's events, in order: each {kind, text, line, ...}.
+function events_of(text)
+  local t = lines(text)
+  local out = {}
+  local i = 1
+  while i <= #t do
+    local s = trim(t[i])
+    if starts_with(s, "#") or starts_with(s, "##") then
+      i = i + 1
+      continue
+    end
+    -- A guard helper's call, its arguments perhaps on the lines below.
+    local helper = re_find(s, "unless_(string|number)_items\\(")
+    if helper ~= nil and not contains(s, "unless_string_items =") and not contains(s, "unless_number_items =") and not contains(s, "_items :") then
+      local call = s
+      local j = i
+      while not contains(call, "label:") and j < i + 4 do
+        j = j + 1
+        call = call .. " " .. trim(t[j])
+      end
+      local at = find(call, "label: ")
+      local label = "?"
+      if at ~= nil then
+        label = sub(call, at + 7)
+      elseif re_find(call, ",\\s*label\\s*\\}") ~= nil then
+        label = "label"
+      end
+      label = balanced_label(label)
+      local reg = re_find(call, "reg: (\\w+)")
+      local named = helper.groups[1] == "string" and "string_tag" or "number"
+      if reg ~= nil then named = named .. " in " .. reg.groups[1] end
+      push(out, {kind = "helper", tag = named, target = label, line = i, text = s})
+      i = j + 1
+      continue
+    end
+    if contains(s, "operation: Xor") then
+      push(out, {kind = "xor", line = i, text = s})
+      i = i + 1
+      continue
+    end
+    if is_neutral(s) then
+      i = i + 1
+      continue
+    end
+    local rest = s
+    local found = false
+    while true do
+      local best = nil
+      local kinds = {
+        {kind = "load", re = "tag_load_items\\(|shr\\(\\w+, Boxing\\.tag_shift\\)|shr\\(\\w+, 48\\)|count: 48|count: Boxing\\.tag_shift"},
+        {kind = "test", re = "cmp_imm\\((\\w+), Boxing\\.(\\w+_tag)\\)"},
+        {kind = "tagbits", re = "Boxing\\.tag_bits\\(Boxing\\.(\\w+_tag)\\)"},
+        {kind = "xor", re = "operation: Xor"},
+        {kind = "jump", re = "jcc\\((\\w+), ([^()]*(\\([^()]*\\))?)\\)"},
+        {kind = "setcc", re = "Setcc\\(\\{ condition: (\\w+)"},
+        {kind = "stop", re = "stopping_items\\(|jmp\\(RuntimeBuilders\\.stop\\)"},
+        {kind = "jmp", re = "Emit\\.jmp\\(([^()]*(\\([^()]*\\))?)\\)"},
+        {kind = "mark", re = "Emit\\.mark\\(([^()]*(\\([^()]*\\))?)\\)"},
+        {kind = "constant", re = "constant\\(\\{|imm\\(\\w+, Boxing\\.\\w+_bits\\)|Emit\\.cmp\\(\\w+, \\w+\\)"},
+        {kind = "ret", re = "Emit\\.ret\\b"},
+      }
+      for k in kinds do
+        local m = re_find(rest, k.re)
+        if m ~= nil and (best == nil or m.at < best.m.at) then best = {kind = k.kind, m = m} end
+      end
+      if best == nil then break end
+      found = true
+      local m = best.m
+      local e = {kind = best.kind, line = i, text = s}
+      if best.kind == "test" then
+        e.tag = m.groups[2]
+      elseif best.kind == "tagbits" then
+        e.tag = m.groups[1]
+      elseif best.kind == "jump" then
+        e.cond = m.groups[1]
+        e.target = m.groups[2]
+      elseif best.kind == "setcc" then
+        e.cond = m.groups[1]
+      elseif best.kind == "jmp" or best.kind == "mark" then
+        e.target = m.groups[1]
+      end
+      push(out, e)
+      rest = sub(rest, m.at + #m.text)
+    end
+    if not found then push(out, {kind = "other", line = i, text = s}) end
+    i = i + 1
+  end
+  return out
+end
+
+-- The labels marked right before a stop, in one file's events: past other
+-- marks, and past compares of constants whose jumps under `E` are arms (a
+-- value that is none of them goes on to the stop).
+function stops_in(events, into)
+  for n = 1, #events do
+    local e = events[n]
+    if e.kind == "mark" then
+      local k = n + 1
+      while k <= #events and (events[k].kind == "mark" or events[k].kind == "constant" or (events[k].kind == "jump" and events[k].cond == "E")) do
+        k = k + 1
+      end
+      if k <= #events and events[k].kind == "stop" then push(into, e.target) end
+    end
+  end
+  return into
+end
+
+-- Each label a module names by a constant (`not_a_number_stop =
+-- "runtime_not_a_number_stop"`), by `<Module>.<name>`, so a label written
+-- either way is one label.
+function aliases_of(files)
+  local out = {}
+  for f in files do
+    local module = re_replace(f.name, "\\.roc$", "")
+    for hit in re_lines(f.text, "^\\s*([a-z_]+) = \"([A-Za-z0-9_]+)\"\\s*$") do
+      local m = re_find(hit.text, "^\\s*([a-z_]+) = \"([A-Za-z0-9_]+)\"\\s*$")
+      out[module .. "." .. m.groups[1]] = "\"" .. m.groups[2] .. "\""
+    end
+  end
+  return out
+end
+
+function aliased(aliases, label)
+  return get(aliases, label, label)
+end
+
+function place_of(t, events, n)
+  local line = events[n].line
+  for k = n, 1, -1 do
+    if events[k].line < line - 12 then break end
+    if events[k].kind == "mark" then return events[k].target end
+  end
+  for i = line, 1, -1 do
     local m = re_find(t[i], "^\\s*([a-z_][a-z0-9_]*)\\s*=\\s")
     if m ~= nil and not contains(t[i], "==") then return m.groups[1] end
   end
   return "?"
 end
 
--- The chain after the load at line `at`: {named, else_text, tests}.
-function chain_at(t, at)
-  local named = {}
-  local tests = 0
-  local pending = ""
-  local i = at
-  local first = true
-  while i <= #t do
-    local s = trim(t[i])
-    local rest = s
-    if first then
-      local p = find(s, "tag_load_items(")
-      rest = sub(s, p + 15)
-      first = false
-    end
-    local found = false
-    local at_char = 1
-    while true do
-      local tail_text = sub(rest, at_char)
-      local c = re_find(tail_text, "cmp_imm\\(Rcx, Boxing\\.([a-z_]+)\\)")
-      local j = re_find(tail_text, "jcc\\(([A-Za-z]+), ([^)]*)\\)")
-      if c == nil and j == nil then break end
-      found = true
-      if c ~= nil and (j == nil or c.at < j.at) then
-        pending = c.groups[1]
-        at_char = at_char + c.at + #c.text - 1
-      else
-        at_char = at_char + j.at + #j.text - 1
-        if pending ~= "" then
-          tests = tests + 1
-          local cond = j.groups[1]
-          local target = j.groups[2]
-          local tag = pending
-          pending = ""
-          if tag == "first_tag" then
-            if cond == "B" then
-              named["number"] = true
-            elseif cond == "E" then
-              named["constant"] = true
-            elseif cond == "Ae" then
-              named["number"] = true
-              return {named = named, else_text = target, tests = tests}
-            elseif cond == "Ne" then
-              named["constant"] = true
-              return {named = named, else_text = target, tests = tests}
-            else
-              return {named = named, else_text = "first_tag under " .. cond, tests = tests}
-            end
-          else
-            named[tag] = true
-            if cond == "Ne" then return {named = named, else_text = target, tests = tests} end
-            if cond ~= "E" then return {named = named, else_text = tag .. " under " .. cond, tests = tests} end
-          end
-        end
-      end
-    end
-    if not found and not is_structural(s) and i > at then
-      local m = re_find(s, "^Emit\\.jmp\\((.*)\\),?$")
-      if m ~= nil then return {named = named, else_text = m.groups[1], tests = tests} end
-      if contains(s, "RuntimeBuilders.stopping_items(") then return {named = named, else_text = "a stop", tests = tests} end
-      return {named = named, else_text = "falls to " .. s, tests = tests}
-    end
-    i = i + 1
-  end
-  return {named = named, else_text = "the file's end", tests = tests}
-end
-
-function covers_all(named)
-  for c in CLASSES do
-    if not has_key(named, c) then return false end
-  end
-  return true
-end
-
--- The findings in one file's text: each `<file> <place> -> <else>` not
--- allowed; `seen` gains each allowed one met.
-function findings_of(name, text, seen)
-  local t = lines(text)
+-- Each chain of one file: {at (event index), first (its first tag), else_text, line}.
+function chains_of(events)
   local out = {}
-  for i = 1, #t do
-    local s = t[i]
-    if contains(s, "tag_load_items(") and not starts_with(trim(s), "#") and not contains(s, "tag_load_items :") and not contains(s, "tag_load_items = ") then
-      local c = chain_at(t, i)
-      if not covers_all(c.named) and not has_item(STOPS, c.else_text) then
-        local key = name .. " " .. definition_above(t, i) .. " -> " .. c.else_text
-        if has_key(ALLOWED, key) then
-          push(seen, key)
+  local n = 1
+  while n <= #events do
+    local e = events[n]
+    if e.kind == "helper" then
+      push(out, {at = n, first = e.tag, else_text = e.target, line = e.line})
+      n = n + 1
+    elseif e.kind == "load" or e.kind == "test" or (e.kind == "tagbits" and n < #events and events[n + 1].kind == "xor") then
+      local first = ""
+      local pending = ""
+      local last_cond = ""
+      local else_text = nil
+      local guarded = nil
+      local k = n
+      while k <= #events and else_text == nil do
+        local c = events[k]
+        if c.kind == "load" or c.kind == "xor" or c.kind == "constant" then
+          k = k + 1
+        elseif c.kind == "test" or c.kind == "tagbits" then
+          pending = c.tag
+          if first == "" then first = c.tag end
+          k = k + 1
+        elseif c.kind == "jump" then
+          if pending == "last_tag" and c.cond == "A" then
+            guarded = c.target
+          elseif pending ~= "" and (c.cond == "Ne" or c.cond == "Ae") then
+            else_text = c.target
+          elseif pending == "" and c.cond ~= "E" and c.cond ~= "Ne" then
+            else_text = "a jump under " .. c.cond .. " the reader can't place"
+          elseif pending == "" and c.cond == "Ne" then
+            else_text = c.target
+          end
+          pending = ""
+          last_cond = c.cond
+          k = k + 1
+        elseif c.kind == "setcc" then
+          else_text = "a setcc, which answers for every tag"
+        elseif c.kind == "stop" then
+          else_text = "a stop"
+        elseif c.kind == "jmp" then
+          else_text = c.target
+        elseif c.kind == "mark" then
+          else_text = c.target
+        elseif c.kind == "ret" then
+          else_text = "a return"
         else
-          push(out, key .. " (line " .. i .. ")")
+          else_text = "falls to " .. c.text
         end
       end
+      if else_text == nil then else_text = "the file's end" end
+      if first == "" then first = "no test" end
+      if guarded ~= nil then else_text = guarded end
+      push(out, {at = n, first = first, else_text = else_text, line = e.line})
+      n = k + 1
+    else
+      n = n + 1
     end
   end
   return out
 end
 
--- Plants: a chain that names a tag too few, with its else no stop, must be
--- caught; the same chain ending in a stop, or naming every tag, must not.
-const PLANTED = [=[
-text_of = [Emit.mark("runtime_text_of")]
-	.concat(RuntimeBuilders.tag_load_items(Rdi))
-	.concat([
-		Emit.cmp_imm(Rcx, Boxing.array_tag),
-		Emit.jcc(Ne, "runtime_text_of_object"),
-	])
-]=]
-const STOPPED = [=[
-text_of = [Emit.mark("runtime_text_of")]
-	.concat(RuntimeBuilders.tag_load_items(Rdi))
-	.concat([
-		Emit.cmp_imm(Rcx, Boxing.object_tag),
-		Emit.jcc(Ne, "runtime_text_of_unknown"),
-	])
-]=]
-const FALLS = [=[
-next_item = [Emit.mark(Runtime.next_item)]
-	.concat(RuntimeBuilders.tag_load_items(Rdi))
-	.concat([
-		Emit.cmp_imm(Rcx, Boxing.collection_tag),
-		Emit.jcc(E, "runtime_next_item_collection"),
-	])
-	.concat(RuntimeBuilders.unboxed_items(Rdi))
-]=]
-const EVERY_TAG = [=[
-		Emit.cmp_imm(Rcx, Boxing.first_tag),
-		Emit.jcc(B, "n"),
-		Emit.cmp_imm(Rcx, Boxing.first_tag),
-		Emit.jcc(E, "c"),
-		Emit.cmp_imm(Rcx, Boxing.string_tag),
-		Emit.jcc(E, "s"),
-		Emit.cmp_imm(Rcx, Boxing.array_tag),
-		Emit.jcc(E, "a"),
-		Emit.cmp_imm(Rcx, Boxing.object_tag),
-		Emit.jcc(E, "o"),
-		Emit.cmp_imm(Rcx, Boxing.function_tag),
-		Emit.jcc(E, "f"),
-]=]
-const LAST_TAG = [=[
-		Emit.cmp_imm(Rcx, Boxing.collection_tag),
-		Emit.jcc(E, "m"),
-]=]
+-- The keys of one file's chains whose else is no stop.
+function open_chains(name, text, stops, aliases)
+  local t = lines(text)
+  local events = events_of(text)
+  local out = {}
+  for c in chains_of(events) do
+    local target = aliased(aliases, c.else_text)
+    local is_stop = c.else_text == "a stop" or has_item(stops, target) or has_item(STOP_ROUTINES, c.else_text)
+    if not is_stop then
+      push(out, {key = name .. " " .. place_of(t, events, c.at) .. " [" .. c.first .. "] -> " .. c.else_text, line = c.line})
+    end
+  end
+  return out
+end
 
+-- The findings over a set of files ({name, text} each): {found, held}.
+function findings_of(files)
+  local aliases = aliases_of(files)
+  local marked = {}
+  for f in files do stops_in(events_of(f.text), marked) end
+  local stops = {}
+  for s in marked do push(stops, aliased(aliases, s)) end
+  local met = {}
+  local found = {}
+  local held = {}
+  for f in files do
+    for c in open_chains(f.name, f.text, stops, aliases) do
+      met[c.key] = get(met, c.key, 0) + 1
+      if has_key(HELD, c.key) then
+        push(held, c.key .. " (line " .. c.line .. ")")
+      elseif not has_key(ALLOWED, c.key) then
+        push(found, c.key .. " (line " .. c.line .. ")")
+      end
+    end
+  end
+  return {found = found, held = held, met = met}
+end
+
+-- Plants: each shape the reader must read, and must catch when its else
+-- is no stop; and the same shapes ending in a stop, which it must not.
+const STOPPED = "\t\tEmit.mark(\"plant_stop\"),\n\t])\n\t.concat(RuntimeBuilders.stopping_items(\"plant_text\"))\n"
+function plant(body)
+  return "plant = [\n\tEmit.mark(\"plant\"),\n" .. body
+end
 function plants()
-  local head = "inspect = [Emit.mark(\"runtime_inspect\")]\n\t.concat(RuntimeBuilders.tag_load_items(Rdi))\n\t.concat([\n"
-  local foot = "\t])\n\t.concat(RuntimeBuilders.unboxed_items(Rdi))\n"
   local cases = {
-    {name = "a non-array sent to the object path", text = PLANTED, red = true},
-    {name = "the same chain ending in a stop", text = STOPPED, red = false},
-    {name = "a non-collection read as an array", text = FALLS, red = true},
-    {name = "every tag named", text = head .. EVERY_TAG .. LAST_TAG .. foot, red = false},
-    {name = "every tag but the collections' named", text = head .. EVERY_TAG .. foot, red = true},
+    {name = "the old text_of: an array's test sends the rest down the object path", red = true,
+     text = plant("\t]\n\t.concat(RuntimeBuilders.tag_load_items(Rdi))\n\t.concat([\n\t\tEmit.cmp_imm(Rcx, Boxing.array_tag),\n\t\tEmit.jcc(Ne, \"plant_object\"),\n\t])\n")},
+    {name = "the old next_item: a non-collection read as an array", red = true,
+     text = plant("\t]\n\t.concat(RuntimeBuilders.tag_load_items(Rdi))\n\t.concat([\n\t\tEmit.cmp_imm(Rcx, Boxing.collection_tag),\n\t\tEmit.jcc(E, \"plant_collection\"),\n\t])\n\t.concat(RuntimeBuilders.unboxed_items(Rdi))\n")},
+    {name = "an inline shift naming every tag, then a read", red = true,
+     text = plant("\t\tEmit.mov(Rcx, Rdi),\n\t\tEmit.shr(Rcx, Boxing.tag_shift),\n\t\tEmit.cmp_imm(Rcx, Boxing.first_tag),\n\t\tEmit.jcc(B, \"n\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.first_tag),\n\t\tEmit.jcc(E, \"c\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.string_tag),\n\t\tEmit.jcc(E, \"s\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.array_tag),\n\t\tEmit.jcc(E, \"a\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.object_tag),\n\t\tEmit.jcc(E, \"o\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.function_tag),\n\t\tEmit.jcc(E, \"f\"),\n\t\tEmit.cmp_imm(Rcx, Boxing.collection_tag),\n\t\tEmit.jcc(E, \"m\"),\n\t\tEmit.load(Rax, Emit.mem(Rdi, 0)),\n\t]\n")},
+    {name = "the same chain, then a stop", red = false,
+     text = plant("\t\tEmit.mov(Rcx, Rdi),\n\t\tEmit.shr(Rcx, Boxing.tag_shift),\n\t\tEmit.cmp_imm(Rcx, Boxing.string_tag),\n\t\tEmit.jcc(E, \"s\"),\n" .. STOPPED)},
+    {name = "a test in another register, with a bare 48", red = true,
+     text = plant("\t\tEmit.shr(Rax, 48),\n\t\tEmit.cmp_imm(Rax, Boxing.string_tag),\n\t\tEmit.jcc(Ne, \"plant_other\"),\n\t]\n")},
+    {name = "a setcc on a tag", red = true,
+     text = plant("\t\tEmit.shr(Rax, Boxing.tag_shift),\n\t\tEmit.cmp_imm(Rax, Boxing.array_tag),\n\t\tInstruction(Setcc({ condition: E, to: Al })),\n\t]\n")},
+    {name = "a setcc behind a guard to a stop", red = false,
+     text = plant("\t\tEmit.shr(Rax, Boxing.tag_shift),\n\t\tEmit.cmp_imm(Rax, Boxing.last_tag),\n\t\tEmit.jcc(A, \"plant_stop\"),\n\t\tEmit.cmp_imm(Rax, Boxing.array_tag),\n\t\tInstruction(Setcc({ condition: E, to: Al })),\n" .. STOPPED)},
+    {name = "a guard helper handed a label that is no stop", red = true,
+     text = plant("\t]\n\t.concat(RuntimeBuilders.unless_number_items({ reg: Rdi, label: \"plant_other\" }))\n")},
+    {name = "a guard helper handed a stop", red = false,
+     text = plant("\t]\n\t.concat(RuntimeBuilders.unless_number_items({ reg: Rdi, label: \"plant_stop\" }))\n\t.concat([\n" .. STOPPED)},
   }
   local caught = 0
   local wrong = {}
   for p in cases do
-    local red = #findings_of("Plant.roc", p.text, {}) > 0
+    local red = #findings_of({{name = "Plant.roc", text = p.text}}).found > 0
     if red == p.red then
       caught = caught + 1
     else
@@ -266,17 +449,20 @@ end
 
 local p = plants()
 for w in p.wrong do print("PLANT " .. w) end
-local all = {}
-local seen = {}
-local files = glob("x86/roc/*.roc")
-for f in files do
-  for k in findings_of(basename(f), read(f), seen) do push(all, k) end
-end
--- An allowed place no dispatch meets any more is stale: it comes out.
+local files = {}
+for f in glob("x86/roc/*.roc") do push(files, {name = basename(f), text = read(f)}) end
+local r = findings_of(files)
+local all = r.found
 for k in keys(ALLOWED) do
-  if not has_item(seen, k) then push(all, "ALLOWED but met nowhere: " .. k) end
+  local n = get(r.met, k, 0)
+  if n == 0 then push(all, "ALLOWED but met nowhere: " .. k) end
+  if n > 1 then push(all, "ALLOWED but met at " .. n .. " places, so too wide: " .. k) end
 end
+for k in keys(HELD) do
+  if get(r.met, k, 0) == 0 then push(all, "HELD but met nowhere: " .. k) end
+end
+for k in r.held do print("HELD " .. k) end
 for k in all do print("FOUND " .. k) end
 local ok = #all == 0 and #p.wrong == 0
-print((ok and "PASS" or "FAIL") .. "  tag_dispatch on " .. #files .. " files: " .. p.caught .. " of " .. p.count .. " plants right, " .. #all .. " dispatches whose else is no stop and not allowed")
+print((ok and "PASS" or "FAIL") .. "  tag_dispatch on " .. #files .. " files: " .. p.caught .. " of " .. p.count .. " plants right, " .. #all .. " findings, " .. #r.held .. " held for another lane's rewrite")
 if not ok then fail(WHO .. ": " .. #all .. " findings, " .. #p.wrong .. " plants wrong") end
