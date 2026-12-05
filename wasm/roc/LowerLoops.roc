@@ -17,6 +17,7 @@ import Wasm
 import LowerTypes
 import LowerStack
 import LowerHeap
+import js.InstructionSamples
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
 Context : LowerTypes.Context
@@ -509,6 +510,30 @@ LowerLoops :: [].{
 		Ok(whole) => whole.to_f64() == x and whole <= 9007199254740991 and whole >= -9007199254740991
 		Err(_) => False
 	}
+
+	## Every place a jump of the code lands. Only the kinds that may jump ask
+	## Successors: a call of `Successors.of` for each instruction costs the dev build
+	## more than the scan it serves, here and in `invariant_products`, which
+	## asks for the same kinds.
+	jump_targets : List(Bytecode.Op) -> List(U64)
+	jump_targets = |ops|
+		ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
+			|(instruction, at)|
+				match instruction {
+					Jump(_)
+					| Loop(_)
+					| JumpIfFalse(_)
+					| SkipIfFalsy(_)
+					| SkipIfTruthy(_)
+					| SkipIfDefined(_)
+					| SkipIfNotUndefined(_)
+					| JumpIfSame(_)
+					| ShortIfNullish(_)
+					| IterNext(_) =>
+						Successors.jump_landing(Successors.of(instruction, at))
+					_ => Err(NoJump)
+				},
+		)
 }
 
 ## A product of two locals the inner loop never writes is made before it;
@@ -577,4 +602,14 @@ expect {
 expect {
 	largest = LowerLoops.is_safe_whole(9007199254740991.0)
 	largest and !LowerLoops.is_safe_whole(9007199254740992.0) and !LowerLoops.is_safe_whole(0.5)
+}
+
+## `jump_targets`' fast way past the kinds that land nowhere loses nothing:
+## it gives what Successors gives over every kind of instruction, where each kind
+## sits at a place of its own, and so does `invariant_products`' scan, which
+## asks Successors for the same kinds.
+expect {
+	ops = InstructionSamples.sample_instructions
+	slow = ops.map_with_index(|instruction, at| Successors.of(instruction, at))
+	LowerLoops.jump_targets(ops) == slow.keep_oks(Successors.jump_landing)
 }

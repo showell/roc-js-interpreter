@@ -75,8 +75,6 @@
 import js.Ast
 import js.Bytecode
 import js.Compile
-import js.Successors
-import js.InstructionSamples
 import js.Parser
 import Arguments
 import Arrays
@@ -101,13 +99,13 @@ import LowerTraps
 import LowerOwned
 import LowerLoops
 import LowerInstructions
+import LowerHoisting
+import LowerBranchFree
+import LowerWalk
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
-BranchFree : LowerTypes.BranchFree
 
 Context : LowerTypes.Context
-
-FreeOperand : LowerTypes.FreeOperand
 
 Gathered : LowerTypes.Gathered
 
@@ -116,8 +114,6 @@ Hint : LowerTypes.Hint
 Kind : LowerTypes.Kind
 
 Layout : LowerTypes.Layout
-
-Low : LowerTypes.Low
 
 Planned : LowerTypes.Planned
 
@@ -131,11 +127,7 @@ Signature : LowerTypes.Signature
 
 SlotUse : LowerTypes.SlotUse
 
-State : LowerTypes.State
-
 States : LowerTypes.States
-
-StatesWalk : LowerTypes.StatesWalk
 
 TopConstant : LowerTypes.TopConstant
 
@@ -1012,7 +1004,7 @@ top_constants_of = |program, { unknown, code_types }| {
 	)
 	states = match made {
 		Ok({ context, parameters }) =>
-			match states_of(context, parameters) {
+			match LowerWalk.states_of(context, parameters) {
 				Ok(found) => found
 				Err(_) => return []
 			}
@@ -1346,7 +1338,7 @@ signatures_of = |program, { shared, code_types }| {
 					own = had == context.signature.parameters
 					walked = match LowerTypes.item_at($last.states, index) {
 						Walked(earlier) if unchanged and own => {
-							callees = called_codes(context.code, earlier.states)
+							callees = LowerWalk.called_codes(context.code, earlier.states)
 							same = callees.all(
 								|callee| {
 									was = LowerTypes.item_at(last_signatures, callee)
@@ -1356,10 +1348,10 @@ signatures_of = |program, { shared, code_types }| {
 							if same {
 								Ok(earlier)
 							} else {
-								walked_states(context, parameters)
+								LowerWalk.walked_states(context, parameters)
 							}
 						}
-						_ => walked_states(context, parameters)
+						_ => LowerWalk.walked_states(context, parameters)
 					}
 					$walks = match walked {
 						Ok(walk) => $walks.append(Walked(walk))
@@ -1417,41 +1409,6 @@ signatures_of = |program, { shared, code_types }| {
 		hints: $hints,
 		walks: List.repeat(Unwalked, program.codes.len()),
 	})
-}
-
-## The codes whose signatures a walk that found `states` read: a lowering
-## reads another code's signature only at a `Call` of a `Function` and a
-## `CallMethod` of a `MethodOf` (`call_declaration`, `method_called` and
-## `instruction_lowered`'s `Call`), that kind under the arguments, and a
-## place's kinds are the same at every visit (`merged_state` keeps them), so
-## its state's are those the lowering met there.
-called_codes : Bytecode.Code, States -> List(U64)
-called_codes = |code, states| {
-	var $callees = []
-	var $at = 0
-	while $at < states.len() {
-		callee = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(code.ops, $at)) {
-			(Seen(state), Call({ count, .. })) if state.kinds.len() > count =>
-				match state.kinds.get(state.kinds.len() - 1 - count) {
-					Ok(Function(found)) => Ok(found)
-					_ => Err(NoCallee)
-				}
-			(Seen(state), CallMethod({ site, .. })) if state.kinds.len() >= site.count + 2 =>
-				match state.kinds.get(state.kinds.len() - 1 - site.count) {
-					Ok(MethodOf(found)) => Ok(found)
-					_ => Err(NoCallee)
-				}
-			_ => Err(NoCallee)
-		}
-		match callee {
-			Ok(found) => {
-				$callees = $callees.append(found)
-			}
-			Err(NoCallee) => {}
-		}
-		$at = $at + 1
-	}
-	$callees
 }
 
 ## A kind found, or a number where none was.
@@ -1591,7 +1548,7 @@ code_lowered = |program, { index, shared, signatures, type_index, settled }| {
 ## refuses them, and each slot holds one kind.
 replaceable_alone : Context, U64 -> Bool
 replaceable_alone = |context, parameters|
-	match states_of(context, parameters) {
+	match LowerWalk.states_of(context, parameters) {
 		Ok(states) => LowerStack.slot_holds(states, context.code.frame_size).is_ok()
 		Err(_) => False
 	}
@@ -1635,95 +1592,6 @@ replaced_shape = |states, site| {
 ## `backend`): for now its whole function, lowered from the bytecode.
 WrittenWith : { function : Wasm.Function }
 
-## The states of a code's last lowering, as `states_of` finds them: its
-## walk in the pass that settled the signatures where that walk is the same
-## computation (`reads_kept`), and a walk of its own otherwise.
-settled_states : Context, { parameters : U64, settled : Settled } -> Try(States, Refusal)
-settled_states = |context, { parameters, settled }|
-	match settled.walks.get(context.index) {
-		Ok(Walked(walk)) if walk.clean and reads_kept(context, { walk, settled }) => Ok(walk.states)
-		_ => states_of(context, parameters)
-	}
-
-## Whether the last lowering's walk of a code would take every step its
-## gathering walk took (`walk`, which passed by no refusal), and so find
-## its states. The two contexts differ in the signatures (resolved and made
-## `Integer`s, `integer_signatures`), the hints, the top-level constants'
-## kinds and `gathering`; each read of those is the same here:
-## - its own parameters, rested (`resting_kind`): a walk reads them as the
-##   first state's holds (`holds_of`, a number's for an `Integer` too) and
-##   as `integer_slots`, which makes a read, a write, a `++` or a `+=` of
-##   the slot (`plain_read`, `variable_written`, `update_slot`, `slot_sum`)
-##   answer an `Integer` where it answered a number, with the same holds and
-##   no refusal either way; a state's kinds are rested, and each place a run
-##   of its own, so no other instruction meets that `Integer`;
-## - the class constructors' parameters, rested (`instances` takes an
-##   `Integer` as a number);
-## - the results of the codes it calls (`called_codes`); a call reads their
-##   parameters only to make its arguments `Integer`s or numbers, which
-##   it then takes off, and in the check below;
-## - the top-level constants, the same (`constants_kept`);
-## - no pending site anywhere: none in what it reads and no empty array
-##   literal (the one maker of one, `array_made`), so `hint_items`, the
-##   hints (`item_kind`) and the pending exceptions of `array_made` and
-##   `item_fits` are never read;
-## - the checks a gathering walk skips (`gathering`): a `return`'s result
-##   and a call's arguments against the signature, each reading the kinds
-##   at its place alone, which a walk without a clash sets once, so each is
-##   tried once, at its state.
-## The bound and the rest of the context are the same in both.
-reads_kept : Context, { walk : StatesWalk, settled : Settled } -> Bool
-reads_kept = |context, { walk, settled }| {
-	plain = context.scalar_sites.is_empty() and context.unchecked.is_empty()
-	if !plain or !settled.constants_kept {
-		return False
-	}
-	rested = |kinds| kinds.map(LowerStack.resting_kind)
-	clear = |kinds| !kinds.any(LowerTypes.is_pending_kind)
-	gathered_own = LowerTypes.item_at(settled.signatures, context.index).parameters
-	own_kept = rested(gathered_own) == rested(context.signature.parameters) and clear(gathered_own)
-	constructors_kept = context.classes.all(
-		|class| {
-			was = LowerTypes.item_at(settled.signatures, class.construct).parameters
-			clear(was) and rested(was) == rested(
-				LowerTypes.item_at(context.signatures, class.construct).parameters,
-			)
-		},
-	)
-	results_kept = called_codes(context.code, walk.states).all(
-		|callee| {
-			was = LowerTypes.item_at(settled.signatures, callee).result
-			!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(context.signatures, callee).result
-		},
-	)
-	empty_literal = context.code.ops.any(
-		|instruction|
-			match instruction {
-				MakeArray(0) => True
-				_ => False
-			},
-	)
-	if !own_kept or !constructors_kept or !results_kept or empty_literal {
-		return False
-	}
-	# Each `return` and call passes the last lowering's checks at its place's
-	# state.
-	states = walk.states
-	var $at = 0
-	while $at < states.len() {
-		checked = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
-			(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
-				successors(context, { at: $at, state }).is_ok()
-			_ => True
-		}
-		if !checked {
-			return False
-		}
-		$at = $at + 1
-	}
-	True
-}
-
 ## The function of one code, as its context says to lower it.
 function_lowered : {
 	context : Context,
@@ -1737,7 +1605,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	index = context.index
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
 	refused = |{ at, why }| "refused: ${why} (${placed(at)})"
-	states = settled_states(context, { parameters, settled }).map_err(refused)?
+	states = LowerWalk.settled_states(context, { parameters, settled }).map_err(refused)?
 	structured_items = match Structure.structured_items(code.ops) {
 		Ok(structured) => structured
 		Err(fault) => {
@@ -1748,7 +1616,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	# Each branch-free `if`'s jumps are straight code to the structure, its
 	# places lowered as one (`branch_free_lowered`); the structure of the
 	# code as it was decides any refusal first.
-	tests = branch_free_tests(context, states)
+	tests = LowerBranchFree.branch_free_tests(context, states)
 	items = if tests.is_empty() {
 		structured_items
 	} else {
@@ -1936,7 +1804,7 @@ reset_states : Bytecode.Program,
 reset_states = |program, { index, shared, signatures, settled }|
 	match context_of(program, { index, shared, signatures, gathering: False }) {
 		Ok({ context, parameters }) =>
-			match settled_states(context, { parameters, settled }) {
+			match LowerWalk.settled_states(context, { parameters, settled }) {
 				Ok(states) => Ok(states)
 				Err(_) => Err(NoStates)
 			}
@@ -2228,202 +2096,6 @@ captured_use = |
 	}
 }
 
-## The state at each place of the code, or the first refusal: a worklist
-## over the places until no state changes.
-states_of : Context, U64 -> Try(States, Refusal)
-states_of = |context, parameters| walked_states(context, parameters).map_ok(|walk| walk.states)
-
-## `states_of`'s walk, and whether it passed by no refusal: while the
-## signatures are gathered a refused instruction or a clash ends its way
-## and the walk goes on (`clean` false); otherwise either ends the walk.
-walked_states : Context, U64 -> Try(StatesWalk, Refusal)
-walked_states = |context, parameters| {
-	size = context.code.ops.len()
-	frame = context.code.frame_size
-	var $assigned = List.repeat(False, frame)
-	var $holds = List.repeat(Unset, frame)
-	for slot in 0..<parameters {
-		if slot < frame {
-			$assigned = LowerTypes.item_set($assigned, { index: slot, replacement: True })
-			held = match context.signature.parameters.get(slot) {
-				Ok(kind) =>
-					match LowerTypes.holds_of(kind) {
-						Holding(found) => found
-						NotHeld => HoldsNumber
-					}
-				Err(_) => HoldsNumber
-			}
-			$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
-		}
-	}
-	var $states = List.repeat(Unseen, size)
-	if size == 0 {
-		return Ok({ states: $states, clean: True })
-	}
-	var $clean = True
-	first = Seen({ kinds: [], assigned: $assigned, holds: $holds })
-	$states = LowerTypes.item_set($states, { index: 0, replacement: first })
-	var $work = [0]
-	# Each pass of a place can only take slots out of its assigned ones and
-	# give a slot that held nothing a kind, so the work ends; the bound is
-	# that many passes over every place. A while loop counts them, not a
-	# `for` over a range, whose every step cost the dev build thousands of
-	# instructions, one a place visited.
-	bound = size * (2 * frame + 2) + 1
-	var $passes = 0
-	while $passes < bound {
-		$passes = $passes + 1
-		match $work.last() {
-			Err(_) => return Ok({ states: $states, clean: $clean })
-			Ok(at) => {
-				$work = $work.drop_last(1)
-				state = LowerStack.state_at($states, at)
-				# While signatures are gathered, a refused instruction ends its
-				# way and the rest of the code is still walked, so a kind the
-				# next pass corrects never hides the calls past it.
-				nexts = match successors(context, { at, state }) {
-					Ok(found) => found
-					Err(_) if context.gathering => {
-						$clean = False
-						[]
-					}
-					Err(why) => return Err({ at, why })
-				}
-				for next in nexts {
-					if next.to >= size {
-						return Err({ at, why: "code that runs past its end" })
-					}
-					merged = merged_state(LowerTypes.item_at($states, next.to), next.state)
-					match merged {
-						Same => {}
-						Changed(made) => {
-							$states = LowerTypes.item_set($states, { index: next.to, replacement: Seen(made) })
-							$work = $work.append(next.to)
-						}
-						Clash(_) if context.gathering => {
-							$clean = False
-						}
-						Clash(why) => return Err({ at: next.to, why })
-					}
-				}
-			}
-		}
-	}
-	Ok({ states: $states, clean: $clean })
-}
-
-## A state arriving at a place merged with what the place had: the slots
-## assigned on both ways, each slot's kind from either, and the same kinds
-## on the stack, or a clash and why.
-merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash(Str)]
-merged_state = |old, arriving_integers| match old {
-	Unseen => Changed(arriving_integers)
-	Seen(seen) =>
-		if seen.kinds != arriving_integers.kinds {
-			Clash("values of different kinds meeting at one place")
-		} else {
-			# A read first, so a meeting that changes nothing (most of them, a
-			# loop's head met again) copies neither of a large frame's lists.
-			var $changes = False
-			for slot in 0..<seen.assigned.len() {
-				had = LowerTypes.item_at(seen.holds, slot)
-				held = LowerTypes.item_at(arriving_integers.holds, slot)
-				if had != Unset and held != Unset and held != had {
-					return Clash(LowerTypes.mixed_said(had, held))
-				}
-				dropped = LowerTypes.item_at(seen.assigned, slot) and !LowerTypes.item_at(
-					arriving_integers.assigned,
-					slot,
-				)
-				if dropped or (had == Unset and held != Unset) {
-					$changes = True
-				}
-			}
-			if !$changes {
-				Same
-			} else {
-				var $merged = seen.assigned
-				var $holds = seen.holds
-				for slot in 0..<seen.assigned.len() {
-					both = LowerTypes.item_at(seen.assigned, slot) and LowerTypes.item_at(
-						arriving_integers.assigned,
-						slot,
-					)
-					$merged = LowerTypes.item_set($merged, { index: slot, replacement: both })
-					if LowerTypes.item_at(seen.holds, slot) == Unset {
-						held = LowerTypes.item_at(arriving_integers.holds, slot)
-						$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
-					}
-				}
-				Changed({
-					kinds: seen.kinds,
-					assigned: $merged,
-					holds: $holds,
-				})
-			}
-		}
-}
-
-## The places an instruction goes on to, each with the state there.
-successors : Context, { at : U64, state : State } -> Try(List({ to : U64, state : State }), Str)
-successors = |context, { at, state }| {
-	layout = {
-		frame: context.code.frame_size,
-		texts: 0,
-		routines: context.routines,
-		integers: 0,
-		scalars: Unplaced,
-	}
-	low = LowerStack.run_start(state, { layout, out: [] })
-	instruction = LowerTypes.item_at(context.code.ops, at)
-	match instruction {
-		Jump(_) | Loop(_) =>
-			match Successors.of(instruction, at) {
-				Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
-				Loops(BeforeStart) => Err("a jump before the code's start")
-				Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
-					crash "Lower.successors: a Jump or a Loop goes"
-			}
-		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
-			match Successors.of(instruction, at) {
-				Branches(target) | Steps(target) =>
-					branch_successors(context, { low, instruction, at, target, state })
-				Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
-					crash "Lower.successors: a conditional jump branches"
-			}
-		Return | Finish => {
-			_ = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
-			Ok([])
-		}
-		_ => {
-			after = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
-			# A place's kinds are those its run starts with, where every
-			# `Integer` rests as a number (`settled_run`), so two ways that meet
-			# there hold the same kinds.
-			kinds = after.stack_entries.map(|entry| LowerStack.resting_kind(entry.kind))
-			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
-		}
-	}
-}
-
-## A conditional jump's two ways: its target, with the kinds the jump
-## keeps, and the next place, with those that fall through.
-branch_successors : Context,
-{
-	low : Low,
-	instruction : Bytecode.Op,
-	at : U64,
-	target : U64,
-	state : State,
-} -> Try(List({ to : U64, state : State }), Str)
-branch_successors = |context, { low, instruction, at, target, state }| {
-	jumped = LowerInstructions.jump_lowered(context, { low, instruction })?
-	Ok([
-		{ to: target, state: { ..state, kinds: jumped.taken_kinds } },
-		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
-	])
-}
-
 ## The function's body: the structure's items, each `Code` lowered, each
 ## `Taken` its test, the values left set into locals before each control.
 ## A function with a result ends in `unreachable`, since every way out of
@@ -2458,7 +2130,7 @@ body_instructions = |context, { states, items, layout }| {
 	# The places of the branch-free `if` last lowered, past its first.
 	var $free_first = 0
 	var $free_last = 0
-	planned = items_hoisted(context, { states, items })
+	planned = LowerHoisting.items_hoisted(context, { states, items })
 	fast = { ..context, unchecked: Set.from_list(planned.sites) }
 	actions = reset_actions(planned.items, context.resets)
 	for (entry, index) in planned.items.map_with_index(|entry, index| (entry, index)) {
@@ -2497,7 +2169,7 @@ body_instructions = |context, { states, items, layout }| {
 					Ok(test) => {
 						$free_first = at
 						$free_last = test.last
-						Ok(branch_free_lowered(context_here, { low, test }))
+						Ok(LowerBranchFree.branch_free_lowered(context_here, { low, test }))
 					}
 					Err(_) => LowerInstructions.instruction_lowered(context_here, { at, instruction, low })
 				}
@@ -2558,839 +2230,6 @@ body_instructions = |context, { states, items, layout }| {
 	} else {
 		Ok(body.append(Unreachable))
 	}
-}
-
-## A loop whose reads and stores `a[b + x]` (or `a[x]`) are tested once,
-## before it: its head's place, the test, nonzero when every such index the
-## loop makes is inside its array, and the sites it proves.
-Hoisted : {
-	head : U64,
-	test_instructions : List(Wasm.Instruction),
-	sites : List(Ast.Where),
-}
-
-## The structure's items with each hoisted loop made two (`loop_hoisting`):
-## `if` the test passes, a copy whose sites are lowered with no test of their
-## own (`fast`), `else` the loop as it was, so a span that leaves its array
-## traps as checked mode does, at the same item. Each copy is inside one
-## `if` more, so a branch out of the loop goes one label further.
-items_hoisted : Context,
-{
-	states : States,
-	items : List(Structure.Item),
-} -> { items : List(Planned), sites : List(Ast.Where) }
-items_hoisted = |context, { states, items }| {
-	ops = context.code.ops
-	loops = ops.map_with_index(|_, back| back).keep_oks(
-		|back| loop_hoisting(context, { states, back }),
-	)
-	plain = items.map(|structured| { structured, fast: False })
-	if loops.is_empty() {
-		return { items: plain, sites: [] }
-	}
-	var $out = []
-	var $region_items = []
-	var $open = 0
-	var $test_instructions = []
-	for structured in items {
-		if $open > 0 {
-			$region_items = $region_items.append(structured)
-			match structured {
-				Wasm(Block(_)) | Wasm(Loop(_)) | Wasm(If(_)) => {
-					$open = $open + 1
-				}
-				Wasm(End) => {
-					$open = $open - 1
-				}
-				_ => {}
-			}
-			if $open == 0 {
-				versioned = region_versioned({
-					region_items: $region_items,
-					test_instructions: $test_instructions,
-				})
-				$out = $out.concat(versioned)
-				$region_items = []
-			}
-		} else {
-			# A loop's head is the first code inside its `loop`, after the
-			# `block`s of the merges it dominates. Only a hoisted head's item
-			# looks back, so the walk stays linear.
-			headed = match structured {
-				Code(at) => loops.find_first(|each| each.head == at)
-				_ => Err(NotFound)
-			}
-			blocks = match headed {
-				Ok(_) => trailing_blocks($out)
-				Err(_) => 0
-			}
-			before = if $out.len() > blocks {
-				$out.get($out.len() - 1 - blocks)
-			} else {
-				Err(OutOfBounds)
-			}
-			began = match (before, headed) {
-				(Ok({ structured: Wasm(Loop(_)), .. }), Ok(found)) => Ok(found)
-				_ => Err(NotFound)
-			}
-			match began {
-				Ok(found) => {
-					opened = $out.take_last(blocks + 1).map(|each| each.structured)
-					$out = $out.drop_last(blocks + 1)
-					$region_items = opened.append(structured)
-					$open = blocks + 1
-					$test_instructions = found.test_instructions
-				}
-				Err(_) => {
-					$out = $out.append({ structured, fast: False })
-				}
-			}
-		}
-	}
-	if $open > 0 {
-		crash "Lower.items_hoisted: a loop's `loop` is closed"
-	}
-	{ items: $out, sites: loops.join_map(|each| each.sites) }
-}
-
-## How many `block`s end the items so far.
-trailing_blocks : List(Planned) -> U64
-trailing_blocks = |planned_items| {
-	var $count = 0
-	for entry in planned_items {
-		match entry.structured {
-			Wasm(Block(_)) => {
-				$count = $count + 1
-			}
-			_ => {
-				$count = 0
-			}
-		}
-	}
-	$count
-}
-
-## Only the `block`s after the last other item count.
-expect {
-	planned = [
-		Wasm(Loop(Empty)),
-		Wasm(Block(Empty)),
-		Wasm(Block(Empty)),
-	]
-	trailing_blocks(planned.map(|structured| { structured, fast: False })) == 2
-}
-
-## A loop's items as the test, `if`, the fast copy, `else`, the loop as it
-## was, and `end`; or as they were, when a branch table in it can't be
-## moved a label further.
-region_versioned : {
-	region_items : List(Structure.Item),
-	test_instructions : List(Wasm.Instruction),
-} -> List(Planned)
-region_versioned = |{ region_items, test_instructions }| {
-	as_was = region_items.map(|structured| { structured, fast: False })
-	match region_deepened(region_items) {
-		Ok(deeper) => {
-			tested = test_instructions.append(If(Empty)).map(
-				|instruction| { structured: Wasm(instruction), fast: False },
-			)
-			List.join([
-				tested,
-				deeper.map(|structured| { structured, fast: True }),
-				[{ structured: Wasm(Else), fast: False }],
-				deeper.map(|structured| { structured, fast: False }),
-				[{ structured: Wasm(End), fast: False }],
-			])
-		}
-		Err(_) => as_was
-	}
-}
-
-## A loop's back branch stays; its exit, past the loop, goes one label
-## further, in both copies.
-expect {
-	versioned = region_versioned({
-		region_items: [
-			Wasm(Loop(Empty)),
-			Wasm(BrIf(1)),
-			Wasm(Br(0)),
-			Wasm(End),
-		],
-		test_instructions: [I32Const(1)],
-	})
-	fast = versioned.keep_if(|each| each.fast).len()
-	branched = versioned.keep_if(
-		|each|
-			match each.structured {
-				Wasm(BrIf(2)) => True
-				_ => False
-			},
-	).len()
-	versioned.len() == 12 and fast == 4 and branched == 2
-}
-
-## A loop's items with each branch past the loop one label further, for the
-## `if` around it.
-region_deepened : List(Structure.Item) -> Try(List(Structure.Item), [BranchTable])
-region_deepened = |region_items| {
-	var $open = 0
-	var $out = []
-	for structured in region_items {
-		made = match structured {
-			Wasm(Block(_)) | Wasm(Loop(_)) | Wasm(If(_)) => {
-				$open = $open + 1
-				structured
-			}
-			Wasm(End) => {
-				$open = $open - 1
-				structured
-			}
-			Wasm(Br(label)) if label >= $open => Wasm(Br(label + 1))
-			Wasm(BrIf(label)) if label >= $open => Wasm(BrIf(label + 1))
-			Wasm(BrTable(_)) => return Err(BranchTable)
-			_ => structured
-		}
-		$out = $out.append(made)
-	}
-	Ok($out)
-}
-
-## The loop whose back jump is at `back`, if its reads and stores of `a[b +
-## x]` and `a[x]` can be tested once before it. The loop is a C-form `for`
-## whose head tests `x < t` and whose update alone writes `x`, a step up;
-## `x`, `t` and `b` are integer locals and `a` an array local, none captured
-## and none but `x` written in the loop, which holds no loop of its own.
-## Then inside the loop `x0 <= x < t`, with `x0` its value at the loop's
-## entry, so with `0 <= x0`, `0 <= b` and `t <= a.length - b`, each index
-## `b + x` lies in `0..<a.length`. No array shrinks (an array's length only
-## grows, by a push), so the length at the entry bounds every pass's: every
-## array method but `push` is refused (`the method `<name>` of an array`),
-## and kava refuses every `length` write. wasm/tests/refused/
-## array-pop-proved-loop.js pins the refusal this rests on, and the
-## array-span port holds a proved store to node; `store_guarded` (R1) leans on
-## the same proof.
-loop_hoisting : Context, { states : States, back : U64 } -> Try(Hoisted, [NotHoisted])
-loop_hoisting = |context, { states, back }| {
-	ops = context.code.ops
-	count = match ops.get(back) {
-		Ok(Loop(jump)) if jump >= 6 and jump <= back + 1 => jump
-		_ => return Err(NotHoisted)
-	}
-	head = back + 1 - count
-	tested = (
-		ops.get(head),
-		ops.get(head + 1),
-		ops.get(head + 2),
-		ops.get(head + 3),
-	)
-	(x, bound) = match tested {
-		(
-			Ok(LoadLocal(walked)),
-			Ok(LoadLocal(limit)),
-			Ok(Binary(Less, _)),
-			Ok(JumpIfFalse(_)),
-		) if walked != limit => (walked, limit)
-		_ => return Err(NotHoisted)
-	}
-	stepped = match (ops.get(back - 2), ops.get(back - 1)) {
-		(Ok(UpdateLocal({ slot, step })), Ok(Pop)) => slot == x and step.delta > 0.0
-		_ => False
-	}
-	if !stepped {
-		return Err(NotHoisted)
-	}
-	var $written = []
-	var $inner = False
-	for at in head..<back {
-		instruction = LowerTypes.item_at(ops, at)
-		# An instruction SlotEffects.roc doesn't name: nothing hoisted.
-		match SlotEffects.of(instruction) {
-			Ok(effect) if at != back - 2 => {
-				$written = $written.concat(effect.writes)
-			}
-			Ok(_) => {}
-			Err(Unnamed) => return Err(NotHoisted)
-		}
-		match instruction {
-			Loop(_) => {
-				$inner = True
-			}
-			_ => {}
-		}
-	}
-	written = $written
-	if $inner or written.contains(x) {
-		return Err(NotHoisted)
-	}
-	state = match states.get(head) {
-		Ok(Seen(seen)) => seen
-		_ => return Err(NotHoisted)
-	}
-	steady = |slot|
-		LowerStack.slot_use(context, slot) == Plain
-			and !written.contains(slot)
-			and (state.assigned.get(slot) ?? False)
-	integer = |slot| steady(slot) and context.integer_slots.contains(slot)
-	walked_integer = LowerStack.slot_use(context, x) == Plain and context.integer_slots.contains(x)
-	if !(integer(bound) and walked_integer) {
-		return Err(NotHoisted)
-	}
-	landings = jump_targets(ops)
-	var $sites = []
-	var $spans = []
-	for at in (head + 4)..<back {
-		loaded = (
-			ops.get(at),
-			ops.get(at + 1),
-			ops.get(at + 2),
-			ops.get(at + 3),
-		)
-		pattern = match loaded {
-			(
-				Ok(LoadLocal(array_slot)),
-				Ok(LoadLocal(base_slot)),
-				Ok(LoadLocal(walked)),
-				Ok(Binary(Add, _)),
-			) if walked == x and base_slot != x =>
-				Ok({
-					array: array_slot,
-					base: Based(base_slot),
-					last: at + 3,
-				})
-			(
-				Ok(LoadLocal(array_slot)),
-				Ok(LoadLocal(walked)),
-				_,
-				_,
-			) if walked == x =>
-				Ok({
-					array: array_slot,
-					base: Unbased,
-					last: at + 1,
-				})
-			_ => Err(NoSite)
-		}
-		match pattern {
-			Ok({ array, base, last }) => {
-				based_ok = match base {
-					Based(base_slot) => integer(base_slot)
-					Unbased => True
-				}
-				holds_array = match state.holds.get(array) {
-					Ok(HoldsArray(_)) => True
-					_ => False
-				}
-				depth = match states.get(last + 1) {
-					Ok(Seen(seen)) => seen.kinds.len()
-					_ => 0
-				}
-				if based_ok and holds_array and steady(array) and depth >= 2 {
-					walk = {
-						states,
-						landings,
-						at: last + 1,
-						depth,
-						back,
-						begun: at,
-					}
-					match site_consumer(ops, walk) {
-						Ok(site) => {
-							$sites = $sites.append(site)
-							if !$spans.contains({ array, base }) {
-								$spans = $spans.append({ array, base })
-							}
-						}
-						Err(_) => {}
-					}
-				}
-			}
-			Err(_) => {}
-		}
-	}
-	if $sites.is_empty() {
-		return Err(NotHoisted)
-	}
-	tests = $spans.map(|{ array, base }| span_test_instructions({ x, bound, array, base }))
-	first = tests.first() ?? crash "Lower.loop_hoisting: a site's test"
-	rest = tests.drop_first(1).join_map(|next| next.append(I32And))
-	Ok({
-		head,
-		test_instructions: first.concat(rest),
-		sites: $sites,
-	})
-}
-
-## The test before a loop that a site `a[b + x]` (or `a[x]`) is inside its
-## array on every pass: `0 <= x`, `0 <= b` and `t <= a.length - b`, an
-## `i32` that is nonzero when all three hold. None overflows: `b` and the
-## length are at least 0.
-span_test_instructions : {
-	x : U64,
-	bound : U64,
-	array : U64,
-	base : [Based(U64), Unbased],
-} -> List(Wasm.Instruction)
-span_test_instructions = |{ x, bound, array, base }| {
-	length = [LocalGet(array), I32WrapI64, I64Load(Arrays.length_place)]
-	lowest = [LocalGet(x), I64Const(0), I64GeS]
-	match base {
-		Based(base_slot) =>
-			List.join([
-				lowest,
-				[
-					LocalGet(base_slot),
-					I64Const(0),
-					I64GeS,
-					I32And,
-					LocalGet(bound),
-				],
-				length,
-				[LocalGet(base_slot), I64Sub, I64LeS, I32And],
-			])
-		Unbased =>
-			List.join([
-				lowest,
-				[LocalGet(bound)],
-				length,
-				[I64LeS, I32And],
-			])
-	}
-}
-
-## A span's test with a base tests three things, and without one two.
-expect {
-	based = span_test_instructions({
-		x: 1,
-		bound: 2,
-		array: 3,
-		base: Based(4),
-	})
-	unbased = span_test_instructions({
-		x: 1,
-		bound: 2,
-		array: 3,
-		base: Unbased,
-	})
-	based.len() == 15 and unbased.len() == 9
-}
-
-## Where the index made by the instructions ending before `at` is taken: an
-## item read or store at `at` or after, in straight code (no jump from
-## anywhere lands between `begun` and it, and none leaves), that takes the
-## array and the index at `depth`'s top two, with nothing between reaching
-## below them.
-site_consumer : List(Bytecode.Op),
-{
-	states : States,
-	landings : List(U64),
-	at : U64,
-	depth : U64,
-	back : U64,
-	begun : U64,
-} -> Try(Ast.Where, [NoSite])
-site_consumer = |
-	ops,
-	{
-		states,
-		landings,
-		at,
-		depth,
-		back,
-		begun,
-	},
-| {
-	if at >= back or landings.any(|target| target > begun and target <= at) {
-		return Err(NoSite)
-	}
-	size = match states.get(at) {
-		Ok(Seen(seen)) => seen.kinds.len()
-		_ => return Err(NoSite)
-	}
-	match LowerTypes.item_at(ops, at) {
-		GetIndex(site) if size == depth => Ok(site)
-		SetIndex(site) if size == depth + 1 => Ok(site)
-		Return => Err(NoSite)
-		instruction =>
-			match LowerInstructions.operand_count(instruction) {
-				Takes(taken) if size >= taken and size - taken >= depth => {
-					next = {
-						states,
-						landings,
-						at: at + 1,
-						depth,
-						back,
-						begun,
-					}
-					site_consumer(ops, next)
-				}
-				_ => Err(NoSite)
-			}
-	}
-}
-
-## The `if`s of a code whose test is a value `a` and then `&&` of reads on
-## the allow-list (`free_operand`), and whose one statement steps an
-## `Integer` local by 1: `a`, then before each read a `SkipIfFalsy` to the
-## next jump or a `JumpIfFalse` past the step, the last `JumpIfFalse`, the
-## `UpdateLocal` and its `Pop`. `a` is a boolean alone on the stack, made by
-## reads with no effect (loads, literals, operators, items, `.length`), and
-## no jump from elsewhere lands inside. Any other `if` keeps its branches.
-## Each `JumpIfFalse(2)` reads back over its statement once.
-branch_free_tests : Context, States -> List(BranchFree)
-branch_free_tests = |context, states| {
-	ops = context.code.ops
-	var $landed = Dict.empty()
-	for target in jump_targets(ops) {
-		# Taken out before it grows (QUADRATIC.md's class B).
-		earlier = $landed.get(target) ?? []
-		$landed = $landed.insert(target, [])
-		$landed = $landed.insert(target, earlier.append(target))
-	}
-	landed = $landed
-	var $found = []
-	var $at = 0
-	count = ops.len()
-	while $at + 2 < count {
-		match (
-			LowerTypes.item_at(ops, $at),
-			LowerTypes.item_at(ops, $at + 1),
-			LowerTypes.item_at(ops, $at + 2),
-		) {
-			(
-				JumpIfFalse(2),
-				UpdateLocal({ slot, step }),
-				Pop,
-			) if step.delta == 1.0 or step.delta == -1.0 =>
-				if LowerStack.slot_use(context, slot) == Plain and context.integer_slots.contains(slot) {
-					made = branch_free_test(
-						context,
-						{
-							states,
-							landed,
-							jump: $at,
-							counter: slot,
-						},
-					)
-					match made {
-						Ok(test) => {
-							$found = $found.append(test)
-						}
-						Err(NotFree) => {}
-					}
-				}
-			_ => {}
-		}
-		$at = $at + 1
-	}
-	$found
-}
-
-## The branch-free `if` whose `JumpIfFalse(2)` is at `jump`, read back from
-## it, or `NotFree`.
-branch_free_test : Context,
-{
-	states : States,
-	landed : Dict(U64, List(U64)),
-	jump : U64,
-	counter : U64,
-} -> Try(BranchFree, [NotFree])
-branch_free_test = |context, { states, landed, jump, counter }| {
-	ops = context.code.ops
-	var $operands = []
-	var $jumps = [jump]
-	# Where the test's `SkipIfFalsy`s land: each on the next jump.
-	var $own = []
-	var $next = jump
-	var $more = True
-	while $more {
-		match free_operand(context, { states, end: $next }) {
-			Ok({ operand, start }) if start >= 1 =>
-				match ops.get(start - 1) {
-					# Read back, so each goes before those found.
-					Ok(SkipIfFalsy(skip)) if start + skip == $next => {
-						$operands = [operand].concat($operands)
-						$jumps = $jumps.append(start - 1)
-						$own = $own.append($next)
-						$next = start - 1
-					}
-					# Or a test's own jump past the step.
-					Ok(JumpIfFalse(skip)) if start + skip == jump + 3 => {
-						$operands = [operand].concat($operands)
-						$jumps = $jumps.append(start - 1)
-						$next = start - 1
-					}
-					_ => {
-						$more = False
-					}
-				}
-			_ => {
-				$more = False
-			}
-		}
-	}
-	first = $next
-	last = jump + 2
-	# `a` reads alone too: back from the first jump to the statement's start,
-	# where the stack is empty, each instruction a read with no effect, and
-	# no jump landing between.
-	var $start = first
-	var $reading = True
-	while $reading and $start > 0 {
-		empty = match states.get($start) {
-			Ok(Seen(seen)) => seen.kinds.is_empty()
-			_ => False
-		}
-		if empty {
-			$reading = False
-		} else {
-			$start = $start - 1
-			read_alone = match LowerTypes.item_at(ops, $start) {
-				LoadLocal(_) | PushNumber(_) | PushBoolean(_) | GetIndex(_) => True
-				Binary(_, _) | Unary(_, _) | GetProperty("length", _) => True
-				_ => False
-			}
-			landed_inside = $start + 1 < first and landed.get($start + 1).is_ok()
-			if !read_alone or landed_inside {
-				return Err(NotFree)
-			}
-		}
-	}
-	alone = match states.get(first) {
-		Ok(Seen(seen)) => seen.kinds == [Boolean]
-		_ => False
-	}
-	# Past the first, a place is landed on by the test's own jumps alone.
-	own = Set.from_list($own)
-	var $foreign = False
-	for at in (first + 1)..<(last + 1) {
-		expected = if own.contains(at) {
-			1
-		} else {
-			0
-		}
-		if (landed.get(at) ?? []).len() != expected {
-			$foreign = True
-		}
-	}
-	if !alone or $foreign {
-		return Err(NotFree)
-	}
-	Ok({
-		first,
-		last,
-		jumps: $jumps,
-		operands: $operands,
-		counter,
-		step_at: jump + 1,
-		step: LowerTypes.item_at(ops, jump + 1),
-	})
-}
-
-## The read on the allow-list whose instructions end just before `end`, and
-## the place it starts, or `NotFree`.
-free_operand : Context,
-{
-	states : States,
-	end : U64,
-} -> Try({ operand : FreeOperand, start : U64 }, [NotFree])
-free_operand = |context, { states, end }| {
-	ops = context.code.ops
-	at = |back| if end >= back {
-		ops.get(end - back)
-	} else {
-		Err(OutOfBounds)
-	}
-	holds_at = |slot, place|
-		match states.get(place) {
-			Ok(Seen(seen)) => seen.holds.get(slot) ?? Unset
-			_ => Unset
-		}
-	plain = |slot| LowerStack.slot_use(context, slot) == Plain
-	integer = |slot| plain(slot) and context.integer_slots.contains(slot)
-	leaf = |instruction|
-		match instruction {
-			Ok(LoadLocal(slot)) if integer(slot) => Ok(Slot(slot))
-			Ok(PushNumber(x)) if LowerLoops.is_safe_whole(x) =>
-				match x.to_i64_try() {
-					Ok(whole) => Ok(Whole(whole))
-					Err(_) => Err(NotFree)
-				}
-			_ => Err(NotFree)
-		}
-	match (
-		at(3),
-		at(2),
-		at(1),
-	) {
-		(
-			Ok(LoadLocal(array)),
-			Ok(LoadLocal(index)),
-			Ok(GetIndex(site)),
-		) if plain(array) and integer(index) =>
-			if holds_at(array, end - 3) == HoldsArray(Settled(Boolean)) {
-				Ok({ operand: Item({ array, index, site }), start: end - 3 })
-			} else {
-				Err(NotFree)
-			}
-		(
-			left,
-			right,
-			Ok(Binary(operator, _)),
-		) if LowerInstructions.is_comparison(operator) =>
-			match (leaf(left), leaf(right)) {
-				(Ok(one), Ok(other)) =>
-					Ok({ operand: Compared({ left: one, right: other, operator }), start: end - 3 })
-				_ => Err(NotFree)
-			}
-		(_, _, Ok(LoadLocal(slot))) if plain(slot) and holds_at(slot, end - 1) == HoldsBoolean =>
-			Ok({ operand: Flag(slot), start: end - 1 })
-		_ => Err(NotFree)
-	}
-}
-
-## Where a branch-free test's item read outside its array loads from: byte
-## 0, in the memory's first page, which every module has, and before the
-## constants, which start at 8 (README.md, "Memory"). Nothing is written
-## there, and what is read is and-ed with a test of 0.
-free_scratch_address : I32
-free_scratch_address = 0
-
-## A branch-free `if`'s code, from its first jump, `a` on the stack, to its
-## step's end: the test made an `i32` in `a`'s local, each read after `a`
-## and-ed into it, and the counter stepped by it. An item's read outside its
-## array still traps, with checked mode's message, where the test would have
-## read it: when every read before it was true. An index outside the array
-## loads from `free_scratch_address` instead, whatever room the array has,
-## and the test is 0 then. The step's range trap is the step's, after it:
-## the counter passes its range only where the step would have run.
-branch_free_lowered : Context, { low : Low, test : BranchFree } -> Low
-branch_free_lowered = |context, { low, test }| {
-	ready = LowerStack.spill(low)
-	tested = LowerStack.depth_local(ready, { depth: 0, kind: Boolean })
-	inside = LowerStack.depth_local(ready, { depth: 1, kind: Boolean })
-	and_in = [LocalGet(tested), I32And, LocalSet(tested)]
-	leaf_code = |side|
-		match side {
-			Slot(slot) => LocalGet(slot)
-			Whole(whole) => I64Const(whole)
-		}
-	var $out = ready.out
-	rest = { ..ready, out: [] }
-	for operand in test.operands {
-		code = match operand {
-			Flag(slot) => [LocalGet(slot)].concat(and_in)
-			Compared({ left, right, operator }) => {
-				compared = match operator {
-					Less => I64LtS
-					LessOrEqual => I64LeS
-					Greater => I64GtS
-					GreaterOrEqual => I64GeS
-					StrictEqual => I64Eq
-					_ => I64Ne
-				}
-				[leaf_code(left), leaf_code(right), compared].concat(and_in)
-			}
-			Item({ array, index, site }) => {
-				bounds = [
-					LocalGet(index),
-					LocalGet(array),
-					I32WrapI64,
-					I64Load(Arrays.length_place),
-					I64LtU,
-					LocalSet(inside),
-				]
-				trapped = match LowerTraps.traps_at(context, site).find_first(|each| each.kind == Indexed) {
-					Ok(found) =>
-						List.join([
-							[
-								LocalGet(tested),
-								LocalGet(inside),
-								I32Eqz,
-								I32And,
-								If(Empty),
-							],
-							LowerTraps.trap_call_instructions(context, { low: rest, message: found.overflow }),
-							[End],
-						])
-					Err(_) => []
-				}
-				List.join([
-					bounds,
-					trapped,
-					[
-						LocalGet(array),
-						I32WrapI64,
-						I32Load(Arrays.items_place),
-						LocalGet(index),
-						I32WrapI64,
-						I32Add,
-						I32Const(free_scratch_address),
-						LocalGet(inside),
-						Select,
-					],
-					Arrays.item_load_instructions(Boolean),
-					and_in,
-				])
-			}
-		}
-		$out = $out.concat(code)
-	}
-	stepped = match test.step {
-		UpdateLocal({ step, .. }) if step.delta < 0.0 => I64Sub
-		_ => I64Add
-	}
-	$out = $out.concat([
-		LocalGet(test.counter),
-		LocalGet(tested),
-		I64ExtendI32U,
-		stepped,
-		LocalSet(test.counter),
-	])
-	done = { ..rest, stack_entries: [], out: $out }
-	trap = LowerTraps.trap_of(context, test.step)
-	bounded = match trap {
-		Ok(found) => found.scalar == Whole64 and context.bounded_steps.contains(test.step_at)
-		Err(_) => False
-	}
-	if bounded {
-		done
-	} else {
-		LowerTraps.range_guarded(context, { low: done, trap, instruction: test.step })
-	}
-}
-
-## Every place a jump of the code lands. Only the kinds that may jump ask
-## Successors: a call of `Successors.of` for each instruction costs the dev build
-## more than the scan it serves, here and in `invariant_products`, which
-## asks for the same kinds.
-jump_targets : List(Bytecode.Op) -> List(U64)
-jump_targets = |ops|
-	ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
-		|(instruction, at)|
-			match instruction {
-				Jump(_)
-				| Loop(_)
-				| JumpIfFalse(_)
-				| SkipIfFalsy(_)
-				| SkipIfTruthy(_)
-				| SkipIfDefined(_)
-				| SkipIfNotUndefined(_)
-				| JumpIfSame(_)
-				| ShortIfNullish(_)
-				| IterNext(_) =>
-					Successors.jump_landing(Successors.of(instruction, at))
-				_ => Err(NoJump)
-			},
-	)
-
-## `jump_targets`' fast way past the kinds that land nowhere loses nothing:
-## it gives what Successors gives over every kind of instruction, where each kind
-## sits at a place of its own, and so does `invariant_products`' scan, which
-## asks Successors for the same kinds.
-expect {
-	ops = InstructionSamples.sample_instructions
-	slow = ops.map_with_index(|instruction, at| Successors.of(instruction, at))
-	jump_targets(ops) == slow.keep_oks(Successors.jump_landing)
 }
 
 ## A program of numbers compiles.
