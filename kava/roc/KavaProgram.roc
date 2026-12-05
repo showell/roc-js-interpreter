@@ -144,7 +144,7 @@ KavaProgram :: [].{
 	proved_program = Str.join_with(
 		[
 			"function sum(n: i32): i32 {",
-			"  let total = 0;",
+			"  let total: i32 = 0;",
 			"  for (let i: i32 = 0; i < n; i++) {",
 			"    total += i;",
 			"  }",
@@ -161,8 +161,8 @@ KavaProgram :: [].{
 		"\n",
 	)
 
-	## An untyped local has the type its values agree on: `total`, given 0
-	## and `total += i` with `i` an i32, is an i32, as is its `+=`.
+	## A local typed where it is declared keeps its type: `total` is an i32,
+	## and so is its `+=` with `i` an i32.
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)
 		agreed = proved.bindings.get({ line: 2, column: 7 }) == Ok(Whole32)

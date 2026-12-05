@@ -1,4 +1,4 @@
-// refused: type: `"a"` is string, and `count` is number: type `count` as `string` (line 3, column 1)
+// refused: type: `"a"` is string, and `count` is number, the type its declaration at line 2 gave it: write the value to a local of its own (line 3, column 1)
 let count = 1.5;
 count = "a";
 const limit: i32 = count;
