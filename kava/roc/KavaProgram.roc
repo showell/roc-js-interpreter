@@ -260,7 +260,10 @@ KavaProgram :: [].{
 		literal = |line, column| proved.expressions.get({ node: ArrayLit, at: { line, column } })
 		booleans = Items(Boolean)
 		rest = proved.expressions.get({ node: Rest, at: { line: 2, column: 18 } }) == Ok(booleans)
-		kept = literal(1, 26) == Ok(booleans) and literal(4, 25) == Ok(booleans) and literal(6, 25) == Ok(booleans)
+		kept = literal(
+			1,
+			26,
+		) == Ok(booleans) and literal(4, 25) == Ok(booleans) and literal(6, 25) == Ok(booleans)
 		consumed = literal(3, 32).is_err() and literal(4, 29).is_err() and literal(5, 14).is_err()
 		rest and kept and consumed
 	}

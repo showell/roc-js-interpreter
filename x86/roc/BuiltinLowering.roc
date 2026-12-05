@@ -220,16 +220,16 @@ BuiltinLowering :: [].{
 			}
 			# What `get` gave, held while `delete` runs: the lookup's place.
 			held = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 2)
-			tested = [
-				Emit.cmp_imm(Rcx, Boxing.array_tag),
-				Emit.jcc(E, array_label),
-				Emit.cmp_imm(Rcx, Boxing.collection_tag),
-				Emit.jcc(E, map_label),
-				Emit.jmp(other_label),
-			]
 			loaded = [Emit.load(Rdi, receiver)]
-			tag = RuntimeBuilders.tag_load_items(Rdi)
-			dispatch = [loaded, tag, tested].join()
+			tested = RuntimeBuilders.tag_load_items(Rdi)
+				.concat([
+					Emit.cmp_imm(Rcx, Boxing.array_tag),
+					Emit.jcc(E, array_label),
+					Emit.cmp_imm(Rcx, Boxing.collection_tag),
+					Emit.jcc(E, map_label),
+					Emit.jmp(other_label),
+				])
+			dispatch = [loaded, tested].join()
 			array_items = [
 				Emit.mark(array_label),
 				Emit.imm(Rdi, 2),
@@ -590,12 +590,11 @@ BuiltinLowering :: [].{
 					[Emit.load(Rdi, receiver)]
 						.concat(compared)
 						.concat([Emit.call(routine), Emit.store(receiver, Rax)])
-				Ok(
-					LoweringBasics.falling(
-						LoweringBasics.site_items(site, called),
-						after(Array(Boxed)),
-					),
+				# The receiver itself comes back (LoweringBasics.kept_receiver_kind).
+				sorted = LoweringBasics.kept_receiver_kind(
+					LoweringBasics.kind_below(state, count + 1),
 				)
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(sorted)))
 			}
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
@@ -1026,6 +1025,9 @@ BuiltinLowering :: [].{
 						[
 							Emit.load(Rax, LoweringBasics.stack_place(site.code, base)),
 							Emit.shr(Rax, Boxing.tag_shift),
+							# A tag no routine knows stops, never answers false.
+							Emit.cmp_imm(Rax, Boxing.last_tag),
+							Emit.jcc(A, Runtime.unknown_tag_stop),
 							Emit.cmp_imm(Rax, Boxing.array_tag),
 							Instruction(Setcc({ condition: E, to: Al })),
 						].concat(LoweringBasics.boolean_items)

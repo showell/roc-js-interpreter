@@ -332,6 +332,7 @@ texts = [
 	),
 	("runtime_text_unknown_concat", "x86: `concat` of a value of a tag it doesn't know\n"),
 	("runtime_text_unknown_keys", "x86: the properties of a value of a tag it doesn't know\n"),
+	("runtime_text_unknown_tag", "x86: a value of a tag no routine knows\n"),
 	(
 		"runtime_text_not_a_function",
 		Str.concat(

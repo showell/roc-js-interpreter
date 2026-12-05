@@ -494,8 +494,8 @@ LoweringBasics :: [].{
 	## widen to `Array(Boxed)` (a sort may store any item), and a receiver
 	## that isn't known to be an array gives a `Value`, never an array of a
 	## layout it doesn't know.
-	in_place_kind : LoweringBasics.Kind -> LoweringBasics.Kind
-	in_place_kind = |receiver|
+	kept_receiver_kind : LoweringBasics.Kind -> LoweringBasics.Kind
+	kept_receiver_kind = |receiver|
 		match LoweringBasics.array_layout(receiver) {
 			Ok(layout) => Array(layout)
 			Err(NotAnArray) => Value
@@ -503,10 +503,17 @@ LoweringBasics :: [].{
 
 	## A typed parameter's kind: what its calls pass (`found`), met with the
 	## kind kava proves of it, as `proved_top` meets them.
-	proved_parameter : LoweringBasics.Kind, Try(LoweringBasics.Kind, [NoKind]) -> LoweringBasics.Kind
+	proved_parameter : LoweringBasics.Kind,
+	Try(
+		LoweringBasics.Kind,
+		[NoKind],
+	) -> LoweringBasics.Kind
 	proved_parameter = |found, proved|
 		match proved {
-			Ok(kind) if LoweringBasics.is_value_kind(kind) => LoweringBasics.proved_top(found, kind) ?? found
+			Ok(kind) if LoweringBasics.is_value_kind(kind) => LoweringBasics.proved_top(
+				found,
+				kind,
+			) ?? found
 			_ => found
 		}
 
@@ -1716,9 +1723,9 @@ expect {
 ## `sort` and `reverse` give their receiver: an array in its layout, the
 ## walk's refinements as `Array(Boxed)`, and a `Value` as a `Value`.
 expect {
-	LoweringBasics.in_place_kind(Array(Bytes)) == Array(Bytes)
-		and LoweringBasics.in_place_kind(Numbers) == Array(Boxed)
-		and LoweringBasics.in_place_kind(Value) == Value
+	LoweringBasics.kept_receiver_kind(Array(Bytes)) == Array(Bytes)
+		and LoweringBasics.kept_receiver_kind(Numbers) == Array(Boxed)
+		and LoweringBasics.kept_receiver_kind(Value) == Value
 }
 
 ## A kava array's kind takes the layout its item type is stored in: boxed

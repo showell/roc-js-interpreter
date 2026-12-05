@@ -373,7 +373,7 @@ KavaTyping :: [].{
 	## read's `GetIndex(at)`, at its `[`; `ArrayLit` an array written out
 	## in a typed place that keeps it, at its `[` (`array_type`): a
 	## declaration, an argument, a `return`, a `?:` arm, an item, a field,
-	## but not a place that only reads its items (`consumed`: a Set's
+	## but not a place that only reads its items (`without_consumed_site`: a Set's
 	## source, a spread's); `Rest` a destructuring's rest copy of a typed
 	## array, at the rest's name (`take_apart`).
 	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit, Rest], at : Ast.Where }
@@ -3392,7 +3392,7 @@ KavaTyping :: [].{
 						{ code: source, want: Want(Items(item)) },
 					)
 					# The Set reads the source's items and keeps no array.
-					after = KavaTyping.consumed(walked, source)
+					after = KavaTyping.without_consumed_site(walked, source)
 					if known == Declared(Items(item)) {
 						(after, Declared(Members(item)))
 					} else {
@@ -3557,7 +3557,7 @@ KavaTyping :: [].{
 			for element in items {
 				$walk = match element {
 					Single(value) => KavaTyping.held_to($walk, { code: value, place, scalar: item })
-					Spread(value, _) => KavaTyping.consumed(
+					Spread(value, _) => KavaTyping.without_consumed_site(
 						KavaTyping.held_to(
 							$walk,
 							{
@@ -5975,10 +5975,13 @@ KavaTyping :: [].{
 	## The walk with no `ArrayLit` site for `code` when it is an array written
 	## out: a place that only reads its items (a Set's source, a spread's)
 	## keeps no array, so the literal is made as an untyped one is.
-	consumed : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
-	consumed = |walk, code|
+	without_consumed_site : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
+	without_consumed_site = |walk, code|
 		match code {
-			ArrayLit(_, at) => { ..walk, expressions: walk.expressions.remove({ node: ArrayLit, at }) }
+			ArrayLit(_, at) => {
+				..walk,
+				expressions: walk.expressions.remove({ node: ArrayLit, at }),
+			}
 			_ => walk
 		}
 
@@ -5995,7 +5998,7 @@ KavaTyping :: [].{
 		for argument in arguments {
 			$walk = match argument {
 				Single(value) => KavaTyping.held_to($walk, { code: value, place, scalar: item })
-				Spread(value, _) => KavaTyping.consumed(
+				Spread(value, _) => KavaTyping.without_consumed_site(
 					KavaTyping.held_to(
 						$walk,
 						{

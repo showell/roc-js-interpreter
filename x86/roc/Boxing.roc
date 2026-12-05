@@ -56,6 +56,13 @@ Boxing :: [].{
 	collection_tag : I64
 	collection_tag = 0xFFFE
 
+	## The highest tag a value has today: a tag above it is one no routine
+	## knows (the typed-array design's raw 0xFFFF), which a test that answers
+	## for every tag (a `setcc`) sends to a stop first
+	## (x86/tag_dispatch.shale).
+	last_tag : I64
+	last_tag = Boxing.collection_tag
+
 	## The key of a Map's or a Set's deleted entry: a constant no program
 	## makes, so a walk under way passes it and keeps its place.
 	gone_bits : I64
@@ -81,8 +88,13 @@ Boxing :: [].{
 	tag_bits : I64 -> I64
 	tag_bits = |tag| (tag.to_u64_wrap() * 0x1000000000000).to_i64_wrap()
 
+	## `true` is the constants' tag with payload 3, read as a signed word.
 	expect Boxing.true_bits == -1970324836974589
+
+	## A string's tag sits in the top 16 bits.
 	expect Boxing.tag_bits(Boxing.string_tag).to_u64_wrap() == 0xFFFA000000000000
+
+	## `false` is the constants' tag with payload 2.
 	expect Boxing.false_bits.to_u64_wrap() == 0xFFF9000000000002
 }
 
