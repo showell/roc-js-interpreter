@@ -19,6 +19,7 @@ import NumberReading
 import ObjectTable
 import OwnedLowering
 import Runtime
+import RuntimeBuilders
 import RuntimeTexts
 import StringMethods
 import Timers
@@ -43,4 +44,11 @@ RuntimeCode :: [].{
 			.concat(OwnedLowering.routine_items)
 			.concat(TypedLowering.routine_items)
 			.concat(RuntimeTexts.text_statements)
+}
+
+## The runtime's stops are the routines RuntimeBuilders declares, and each
+## declared one ends the program reading no frame (`stops_checked`).
+expect {
+	checked = RuntimeBuilders.stops_checked(RuntimeCode.items, { calls: Runtime.stop_calls })
+	checked == Ok({})
 }
