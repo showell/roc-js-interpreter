@@ -427,7 +427,7 @@ Heap :: [].{
 	texts : List((Str, Str))
 	texts = {
 		checked = heap_checks.map(|{ name, text, subject: _ }| (check_text(name), "x86: ${text}"))
-		named = Heap.kinds.map(|kind| (kind_text(kind), kind_word(kind)))
+		named = Heap.kinds.map(|kind| (kind_text(kind), "kind ${kind_word(kind)}"))
 		[checked, named, detail_texts].join()
 	}
 
@@ -2422,7 +2422,7 @@ heap_checks = fixed_checks.concat(pointer_checks)
 HeapCheck : {
 	name : Str,
 	text : Str,
-	subject : [Block, Page, Whole],
+	subject : [Block, Page, Address, Whole],
 }
 
 ## The checks every heap has, whatever its kinds.
@@ -2475,33 +2475,33 @@ fixed_checks = [
 	},
 	{
 		name: "list_long",
-		text: "the heap walk found a free list longer than the free blocks it counted",
-		subject: Block,
+		text: "the heap walk found free lists longer than the free blocks it counted",
+		subject: Address,
 	},
 	{
 		name: "list_outside",
 		text: "the heap walk found a free list's block outside the heap",
-		subject: Block,
+		subject: Address,
 	},
 	{
 		name: "list_header",
 		text: "the heap walk found a free list's block whose header is not 0",
-		subject: Block,
+		subject: Address,
 	},
 	{
 		name: "list_class",
 		text: "the heap walk found a free list's block in a page of another size class",
-		subject: Block,
+		subject: Address,
 	},
 	{
 		name: "list_unswept",
 		text: "the heap walk found a free list's block in a page not swept yet",
-		subject: Block,
+		subject: Address,
 	},
 	{
 		name: "list_aligned",
 		text: "the heap walk found a free list's block not at a multiple of its size",
-		subject: Block,
+		subject: Address,
 	},
 	{
 		name: "list_count",
@@ -2756,6 +2756,7 @@ checks_items =
 					match subject {
 						Block => RuntimeBuilders.heap_block_stop
 						Page => RuntimeBuilders.heap_page_stop
+						Address => RuntimeBuilders.heap_address_stop
 						Whole => RuntimeBuilders.heap_stop
 					}
 				[
@@ -2768,16 +2769,20 @@ checks_items =
 		.join()
 
 ## What a check's subject is, in `subject_kind_place`: none (0, as the
-## state starts), a block or a page.
-subject_code : [Block, Page] -> I64
+## state starts), a block, a page, or a free list's block, whose address
+## alone the detail writes (a link may point anywhere, so nothing is read
+## there).
+subject_code : [Block, Page, Address] -> I64
 subject_code = |subject|
 	match subject {
 		Block => 1
 		Page => 2
+		Address => 3
 	}
 
-## The two stops that keep a check's subject, a block at `r9` or a page at
-## `r8`, then go to the heap's stop, `rsi` kept.
+## The three stops that keep a check's subject, a block at `r9`, a page at
+## `r8` or a free list's block at `r9`, then go to the heap's stop, `rsi`
+## kept.
 subject_stops_items : List(Assembly.Statement)
 subject_stops_items = [
 	Emit.mark(RuntimeBuilders.heap_block_stop),
@@ -2788,6 +2793,11 @@ subject_stops_items = [
 	Emit.mark(RuntimeBuilders.heap_page_stop),
 	Emit.store(subject_place, R8),
 	Emit.imm(Rax, subject_code(Page)),
+	Emit.store(subject_kind_place, Rax),
+	Emit.jmp(RuntimeBuilders.heap_stop),
+	Emit.mark(RuntimeBuilders.heap_address_stop),
+	Emit.store(subject_place, R9),
+	Emit.imm(Rax, subject_code(Address)),
 	Emit.store(subject_kind_place, Rax),
 	Emit.jmp(RuntimeBuilders.heap_stop),
 ]
@@ -2801,7 +2811,8 @@ detail_texts : List((Str, Str))
 detail_texts = [
 	("runtime_text_heap_block", " (the block at 0x"),
 	("runtime_text_heap_page", " (the page at 0x"),
-	("runtime_text_heap_of_kind", ", of kind "),
+	("runtime_text_heap_free_block", " (the free list's block at 0x"),
+	("runtime_text_heap_of_kind", ", of "),
 	("runtime_text_heap_no_kind", "no known kind"),
 	("runtime_text_heap_header", ", its header 0x"),
 	("runtime_text_heap_closed", ")\n"),
@@ -2848,8 +2859,14 @@ detail_items = {
 			Emit.jcc(E, "runtime_heap_detail_block"),
 			Emit.cmp_imm(Rax, subject_code(Page)),
 			Emit.jcc(E, "runtime_heap_detail_page"),
+			Emit.cmp_imm(Rax, subject_code(Address)),
+			Emit.jcc(E, "runtime_heap_detail_address"),
 		],
 		written("runtime_text_heap_line"),
+		[Emit.ret, Emit.mark("runtime_heap_detail_address")],
+		written("runtime_text_heap_free_block"),
+		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		written("runtime_text_heap_closed"),
 		[Emit.ret, Emit.mark("runtime_heap_detail_page")],
 		written("runtime_text_heap_page"),
 		[Emit.load(R8, subject_place), Emit.call(detail_hex)],

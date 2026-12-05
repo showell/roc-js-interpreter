@@ -56,14 +56,18 @@ RuntimeBuilders :: [].{
 	heap_stop : Str
 	heap_stop = "runtime_heap_stop"
 
-	## The heap's stops for a block whose header is at `r9`, and for a page
-	## that starts at `r8`: each keeps its subject for the detail, then goes
-	## to `heap_stop` (Heap's `subject_stops_items`).
+	## The heap's stops for a block whose header is at `r9`, for a page that
+	## starts at `r8`, and for a free list's block at `r9`, whose address
+	## alone is written: each keeps its subject for the detail, then goes to
+	## `heap_stop` (Heap's `subject_stops_items`).
 	heap_block_stop : Str
 	heap_block_stop = "runtime_heap_block_stop"
 
 	heap_page_stop : Str
 	heap_page_stop = "runtime_heap_page_stop"
+
+	heap_address_stop : Str
+	heap_address_stop = "runtime_heap_address_stop"
 
 	## **THE STOPS, DECLARED.** The routines that end the program and read
 	## none of a frame's places: no `ret`, nothing that comes back to the
@@ -82,6 +86,7 @@ RuntimeBuilders :: [].{
 		RuntimeBuilders.heap_stop,
 		RuntimeBuilders.heap_block_stop,
 		RuntimeBuilders.heap_page_stop,
+		RuntimeBuilders.heap_address_stop,
 	]
 
 	## The labels of `statements` that stop the program: each of
@@ -618,6 +623,7 @@ expect {
 				Emit.mark(RuntimeBuilders.heap_stop),
 				Emit.mark(RuntimeBuilders.heap_block_stop),
 				Emit.mark(RuntimeBuilders.heap_page_stop),
+				Emit.mark(RuntimeBuilders.heap_address_stop),
 				Emit.jmp(RuntimeBuilders.stop),
 			],
 			[Emit.mark(RuntimeBuilders.write_failed)],
