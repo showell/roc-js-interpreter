@@ -219,8 +219,14 @@ KavaTyping :: [].{
 	## What the walk found, in the order it would have found it had each
 	## function body been walked where it is written: a fault or a trap
 	## (`Met`), or the place of a body walked later (`Body`, by its number in
-	## `bodies`), whose own findings stand there.
-	Finding(a) : [Met(a), Body(U64)]
+	## `bodies`), whose own findings stand there; or the refusal of the typed
+	## numbers given to a local that starts as an integer literal (`Given`),
+	## written once the walk has met them all (`literal_fault`).
+	Finding(a) : [
+		Met(a),
+		Body(U64),
+		Given(KavaTyping.Variable),
+	]
 
 	## A function body met and walked later, at the end of the function body
 	## (or the program) it is written in, with what the walk held where it
@@ -238,6 +244,17 @@ KavaTyping :: [].{
 		),
 		here : Ast.Where,
 		in_class : Str,
+	}
+
+	## The typed numbers given to a local that starts as an integer literal:
+	## the first, where it is refused, and the type they all meet in, or two
+	## that meet in none.
+	LiteralGiven : {
+		name : Str,
+		text : Str,
+		at : Ast.Where,
+		first : KavaTypes.Shape,
+		widest : [Meets(KavaTypes.Shape), Apart(KavaTypes.Shape, KavaTypes.Shape)],
 	}
 
 	## A body's own findings, by its number.
@@ -290,6 +307,8 @@ KavaTyping :: [].{
 		# The bodies walked so far, by number, each with its findings.
 		bodies : Dict(U64, KavaTyping.BodyFound),
 		bodies_met : U64,
+		# The typed numbers given to each local that starts as an integer literal.
+		literal_given : Dict(KavaTyping.Variable, KavaTyping.LiteralGiven),
 		# The local a write's value is being typed for, when it starts as an
 		# integer literal: a read of it there is the literal it holds.
 		literal_target : [Target(KavaTyping.Variable), NoTarget],
@@ -497,11 +516,21 @@ KavaTyping :: [].{
 			expects: reader.expects.map(|expected| expected.span),
 		}
 		judged = KavaTyping.sweep_through(tree, typed_facts)
-		in_order = |findings, body_findings| {
-			KavaTyping.findings_in_order(findings, { bodies: judged.bodies, body_findings })
+		in_order = |findings, { body_findings, given }| {
+			KavaTyping.findings_in_order(findings, { bodies: judged.bodies, body_findings, given })
 		}
-		faults = in_order(judged.faults, |body| body.faults)
-		coercion_faults = in_order(judged.coercion_faults, |body| body.coercion_faults)
+		literal_faults = |variable| match judged.literal_given.get(variable) {
+			Ok(numbers) => [KavaTyping.literal_fault(numbers)]
+			Err(KeyNotFound) => []
+		}
+		faults = in_order(
+			judged.faults,
+			{ body_findings: |body| body.faults, given: literal_faults },
+		)
+		coercion_faults = in_order(
+			judged.coercion_faults,
+			{ body_findings: |body| body.coercion_faults, given: |_| [] },
+		)
 		is_unmet = |span| !judged.expects_met.contains(span.first)
 		unmet = typed_facts.expects.find_first(is_unmet).map_ok(
 			|span| {
@@ -531,7 +560,10 @@ KavaTyping :: [].{
 					}
 				}
 				Ok({
-					traps: in_order(judged.traps, |body| body.traps),
+					traps: in_order(
+						judged.traps,
+						{ body_findings: |body| body.traps, given: |_| [] },
+					),
 					declared_fields,
 					bindings: $bindings,
 					expressions: judged.expressions,
@@ -773,6 +805,7 @@ KavaTyping :: [].{
 			deferred_bodies: [],
 			bodies: Dict.empty(),
 			bodies_met: 0,
+			literal_given: Dict.empty(),
 			literal_target: NoTarget,
 		}
 		KavaTyping.deferred_walked(KavaTyping.block(walk, tree))
@@ -784,8 +817,9 @@ KavaTyping :: [].{
 	{
 		bodies : Dict(U64, KavaTyping.BodyFound),
 		body_findings : KavaTyping.BodyFound -> List(KavaTyping.Finding(a)),
+		given : KavaTyping.Variable -> List(a),
 	} -> List(a)
-	findings_in_order = |findings, { bodies, body_findings }| {
+	findings_in_order = |findings, { bodies, body_findings, given }| {
 		var $all = []
 		for each in findings {
 			match each {
@@ -796,8 +830,11 @@ KavaTyping :: [].{
 					why = "KavaTyping.findings_in_order: each body met is walked"
 					body = bodies.get(number) ?? crash why
 					found = body_findings(body)
-					inner = KavaTyping.findings_in_order(found, { bodies, body_findings })
+					inner = KavaTyping.findings_in_order(found, { bodies, body_findings, given })
 					$all = List.concat($all, inner)
+				}
+				Given(variable) => {
+					$all = List.concat($all, given(variable))
 				}
 			}
 		}
@@ -933,21 +970,81 @@ KavaTyping :: [].{
 			Plain(scalar) if KavaTyping.is_numeric(scalar) => Ok(scalar)
 			_ => Err(NoNumber)
 		}
-		match given {
-			Ok(scalar) => {
-				named = KavaTyping.name_of(scalar)
-				article = if KavaTyping.is_integer(scalar) {
-					"an"
-				} else {
-					"a"
+		match (given, written.literal_given.get(variable)) {
+			(Ok(scalar), Err(KeyNotFound)) => {
+				first = {
+					name,
+					text,
+					at,
+					first: scalar,
+					widest: Meets(scalar),
 				}
-				starts = "`${name}` starts as an integer literal, which gives it no type"
-				fix = "type `${name}` where it is declared: `let ${name}: ${named} = ...`"
-				why = "${starts}, and `${text}` gives it ${article} ${named}: ${fix}"
-				(KavaTyping.with_refusal(written, { at, why }), known)
+				(
+					{
+						..written,
+						literal_given: written.literal_given.insert(variable, first),
+						faults: written.faults.append(Given(variable)),
+					},
+					known,
+				)
 			}
-			Err(NoNumber) => (written, known)
+			(Ok(scalar), Ok(before)) => {
+				widest = match before.widest {
+					Meets(wide) =>
+						match KavaTyping.meeting_type(wide, scalar) {
+							Ok(met) => Meets(met)
+							Err(Apart) => Apart(wide, scalar)
+						}
+					Apart(one, other) => Apart(one, other)
+				}
+				more = { ..before, widest }
+				({ ..written, literal_given: written.literal_given.insert(variable, more) }, known)
+			}
+			(Err(NoNumber), _) => (written, known)
 		}
+	}
+
+	## The refusal of the typed numbers given to a local that starts as an
+	## integer literal, placed at the first: the fix names the type they all
+	## meet in, or, when two meet in none, a local of its own for one.
+	literal_fault : KavaTyping.LiteralGiven -> Lexer.Fault
+	literal_fault = |given| {
+		name = given.name
+		starts = "`${name}` starts as an integer literal, which gives it no type"
+		first = KavaTyping.articled_name(given.first)
+		fix = match given.widest {
+			Meets(met) => {
+				named = KavaTyping.name_of(met)
+				"type `${name}` where it is declared: `let ${name}: ${named} = ...`"
+			}
+			Apart(one, other) => {
+				both = "${KavaTyping.articled_name(one)} and ${KavaTyping.articled_name(other)}"
+				"no one type holds both ${both}: write one to a typed local of its own"
+			}
+		}
+		{
+			why: "type: ${starts}, and `${given.text}` gives it ${first}: ${fix}",
+			line: given.at.line,
+			column: given.at.column,
+		}
+	}
+
+	## A type's name after its article: `an i32`, `an i64[]`, `a number`.
+	articled_name : KavaTypes.Shape -> Str
+	articled_name = |shape| {
+		named = KavaTyping.name_of(shape)
+		if KavaTyping.is_integer(KavaTyping.innermost(shape)) {
+			"an ${named}"
+		} else {
+			"a ${named}"
+		}
+	}
+
+	## The type an array's items come to, arrays inside arrays unwrapped.
+	innermost : KavaTypes.Shape -> KavaTypes.Shape
+	innermost = |shape| match shape {
+		Items(inner) => KavaTyping.innermost(inner)
+		_ => shape
 	}
 
 	## A value written to a local held to its type, refused when it doesn't
@@ -963,6 +1060,9 @@ KavaTyping :: [].{
 		scalar : KavaTypes.Shape,
 		known : KavaTyping.Known,
 		text : Str,
+		# A compound write's value, `t + j` of `t += j`, which a conversion
+		# wraps: `t = toI32(t + j)`.
+		written_as : [Writes(Str), Itself],
 		is_division : Bool,
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
@@ -988,13 +1088,33 @@ KavaTyping :: [].{
 		}
 		name = written.name
 		refusal = if at_source {
+			# A number's conversion wraps the value a compound write writes;
+			# a value of no known type is named as written.
+			is_converted = match known {
+				Declared(_) | Plain(_) => True
+				_ => False
+			}
+			converted = match written.written_as {
+				Writes(value) if is_converted => Writes(value)
+				_ => Itself
+			}
+			fit_text = match converted {
+				Writes(value) => value
+				Itself => written.text
+			}
 			fitting = {
-				text: written.text,
+				text: fit_text,
 				is_division: written.is_division,
 				place: "`${name}`",
 				scalar,
 			}
-			KavaTyping.fit_why(known, fitting)
+			match (KavaTyping.fit_why(known, fitting), converted) {
+				(Err(why), Writes(value)) => {
+					writes = "`${written.text}` writes `${value}` to `${name}`"
+					Err("${writes}: ${why}")
+				}
+				(fitted, _) => fitted
+			}
 		} else {
 			typed = "is ${KavaTyping.name_of(scalar)}"
 			owned = {
@@ -2114,9 +2234,7 @@ KavaTyping :: [].{
 								Ok(entry) =>
 									match KavaTyping.write_rule(entry.binding) {
 										Held(scalar) | Inferred(scalar) => {
-											typed = "`${name}` is ${KavaTyping.name_of(scalar)}"
-											given = "a pattern gives it a value with no known type"
-											refused = "${typed}, and ${given}"
+											refused = KavaTyping.pattern_write_why(name, scalar)
 											KavaTyping.with_refusal($walk, { at, why: refused })
 										}
 										_ => $walk
@@ -2185,6 +2303,17 @@ KavaTyping :: [].{
 			}
 			_ => after
 		}
+	}
+
+	## Why a pattern may not write a local held to its type, and the fixes
+	## that pass: the local written by itself, or new names.
+	pattern_write_why : Str, KavaTypes.Shape -> Str
+	pattern_write_why = |name, scalar| {
+		typed = "`${name}` is ${KavaTyping.name_of(scalar)}"
+		given = "a pattern gives it a value with no known type"
+		held = "where its value is held to its type"
+		by_itself = "write `${name}` by itself, `${name} = ...`, ${held}"
+		"${typed}, and ${given}: ${by_itself}, or bind the pattern's values to new names"
 	}
 
 	pattern_leaves : Ast.Pattern -> List(Ast.Target)
@@ -2360,10 +2489,12 @@ KavaTyping :: [].{
 						_ => "has no type of its own"
 					}
 					named = KavaTyping.name_of(shape)
-					hides = "so a ${named} written to it would hide a typed value from the rules"
+					typed_value = KavaTyping.articled_name(shape)
+					hidden = "would hide a typed value from the rules"
+					hides = "so ${typed_value} written to it ${hidden}"
 					annotated = "`let ${name}: ${named} = ...`"
 					typed = "type `${name}` where it is declared"
-					every = "if every value it holds is a ${named}"
+					every = "if every value it holds is ${typed_value}"
 					own = "write the value to a typed local of its own"
 					fix = "${typed}, ${every} (${annotated}), or ${own}"
 					why = "`${name}` ${untyped}, ${hides}: ${fix}"
@@ -4387,7 +4518,9 @@ KavaTyping :: [].{
 							_ => match KavaTyping.write_rule(binding) {
 								Held(scalar) =>
 									match whole {
-										Combined(Binary(combined, left, right, _), _) => {
+										Combined(Binary(combined, left, right, binary_at), _) => {
+											compound = Binary(combined, left, right, binary_at)
+											compound_written = KavaTyping.text_of(compound)
 											(after, known) = KavaTyping.binary(
 												here,
 												{
@@ -4410,7 +4543,8 @@ KavaTyping :: [].{
 													scalar,
 													known,
 													text: written_text,
-													is_division: KavaTyping.is_quotient(value),
+													written_as: Writes(compound_written),
+													is_division: KavaTyping.is_quotient(compound),
 													at,
 												},
 											)
@@ -4429,6 +4563,7 @@ KavaTyping :: [].{
 													scalar,
 													known,
 													text: KavaTyping.text_of(value),
+													written_as: Itself,
 													is_division: KavaTyping.is_quotient(value),
 													at: KavaTyping.place_of(value, at),
 												},

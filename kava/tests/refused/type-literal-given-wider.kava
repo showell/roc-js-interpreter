@@ -1,0 +1,11 @@
+// refused: type: `t` starts as an integer literal, which gives it no type, and `t += i` gives it an i32: type `t` where it is declared: `let t: i64 = ...` (line 7, column 3)
+// A local that starts as an integer literal and is given an i32 and then an
+// i64 is refused at the first, and the fix names the type both meet in,
+// i64, since the i32 widens: `let t: i64 = 0` passes.
+function run(i: i32, j: i64): i64 {
+  let t = 0;
+  t += i;
+  t += j;
+  return t;
+}
+console.log(run(1, 2));
