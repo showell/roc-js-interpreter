@@ -1,0 +1,35 @@
+-- tools/roc_imports.shale: how a Roc module's imports are read, the one
+-- home of it for tools/roc_build.shale (the files a build's key hashes) and
+-- tools/expects_reached.shale (the modules a `roc test` reaches). A library:
+-- `use("./roc_imports.shale")`.
+
+-- The modules a file imports bare: `import Machine`, `import Machine as M`,
+-- `import Machine exposing [...]`. A dotted import names a package of the
+-- header by its first part, and any other stops the run: its file could not
+-- be placed.
+function bare_imports(path, text, shorthands)
+  local out = {}
+  for l in lines(text) do
+    local m = re_find(l, "^import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)")
+    if m ~= nil then
+      local dot = find(m.group, ".")
+      if dot == nil then
+        push(out, m.group)
+      elseif not has_key(shorthands, sub(m.group, 1, dot - 1)) then
+        fail("tools/roc_imports.shale: " .. path .. " imports " .. m.group .. ", which is neither a module beside it nor one of its header's packages")
+      end
+    end
+  end
+  return out
+end
+
+-- The modules a file imports from a package: `import kava.KavaOutput` is
+-- `{shorthand = "kava", module = "KavaOutput"}`.
+function package_imports(text)
+  local out = {}
+  for l in lines(text) do
+    local m = re_find(l, "^import[ \t]+([a-z_][a-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)")
+    if m ~= nil then push(out, {shorthand = m.groups[1], module = m.groups[2]}) end
+  end
+  return out
+end

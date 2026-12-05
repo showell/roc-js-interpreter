@@ -59,6 +59,7 @@
 -- budget: steps=20000000
 
 use("./roc_build_cache.shale")
+use("./roc_imports.shale")
 
 const WHO = "tools/roc_build.shale"
 const SELF = "tools/roc_build.shale"
@@ -85,26 +86,6 @@ const MODE_FLAGS = {
   speed = {"--opt=speed"},
   boxy = {"--opt=speed", "--specialize=no"},
 }
-
--- The modules a file imports bare: `import Machine`, `import Machine as M`,
--- `import Machine exposing [...]`. A dotted import names a package of the
--- header by its first part, and any other stops the run: its file could not
--- be placed, so no key could hold it.
-function bare_imports(path, text, shorthands)
-  local out = {}
-  for l in lines(text) do
-    local m = re_find(l, "^import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)")
-    if m ~= nil then
-      local dot = find(m.group, ".")
-      if dot == nil then
-        push(out, m.group)
-      elseif not has_key(shorthands, sub(m.group, 1, dot - 1)) then
-        fail(WHO .. ": " .. path .. " imports " .. m.group .. ", which is neither a module beside it nor one of its header's packages")
-      end
-    end
-  end
-  return out
-end
 
 -- Module `name` of folder `dir`, and each module it imports in turn, put in
 -- `paths` once.
