@@ -338,9 +338,21 @@ function report_of(out)
   return kept
 end
 
--- The cost runner's report on a program, and its exit.
+-- The cost runner's wall limit, a guard only for a run stuck off the CPU.
+-- A cost report is counts, the same on any box, so no wall time can judge
+-- it: kava/cost.shale holds its measured run to node's CPU (its hang
+-- guard), and its node runs at nice 19, which a loaded box stretches many
+-- times over (allowed.kava: 6.2 s alone, 87-90 s loaded). So this sits past
+-- the sum of cost.shale's own wall limits (60 s, 60 s and its 1800 s for
+-- node), and fires only when one of those failed to.
+const COST_WALL_MS = 2000000
+
+-- The cost runner's report on a program, and its exit. Its CPU budget,
+-- judged when it ends, is the stage's cost, which load doesn't move.
 function cost_report(f)
-  local r = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. f}, {timeout_ms = 300000, cpu_budget_ms = 120000, stage = "kava/cost.shale " .. f, whole = 1000000})
+  local r = run({"shale", "--root", ".", "kava/cost.shale", "file=" .. f}, {timeout_ms = COST_WALL_MS, cpu_budget_ms = 120000, stage = "kava/cost.shale " .. f, whole = 1000000})
+  if r.ended == "timeout" then fail(WHO .. ": kava/cost.shale on " .. f .. " passed " .. (COST_WALL_MS // 1000) .. " s of wall time, a stuck-run guard: " .. trim(r.out)) end
+  if r.ended ~= "exit" then fail(WHO .. ": kava/cost.shale on " .. f .. " ended by a signal after " .. (r.ms // 1000) .. " s: " .. trim(r.out)) end
   return report_of(r.out) .. "[exit " .. r.code .. "]\n"
 end
 

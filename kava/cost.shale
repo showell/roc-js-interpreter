@@ -58,11 +58,10 @@
 --
 -- **THE HANG GUARD CAN FIRE:** a planted claim whose size generator never
 -- ends (beside one that holds) printed the PASS, then `FAIL claim spins
--- (plant.kava, line 11): the measured run passed 60 s of CPU, a hang
--- guard`, exit 1 (2026-12-05; shown with the guard set to 5 s for the
--- run, 45 s of wall on a busy box; at 60 s the first try ended by a
--- signal, after 7 min of wall, yet failed the check's then exact
--- 60 000 ms of CPU, hence the second's slack below). It costs the whole guard, so it is not
+-- (plant.kava, line 11): ...` naming the guard, exit 1 (2026-12-05, with
+-- the guard set to 5 s for the run). At 60 s, node was killed after 620 s
+-- of wall on a busy box, `run` counting 59130 ms of its CPU (see the
+-- guard's comment in `main`). It costs the whole guard, so it is not
 -- kept as a test.
 --
 -- Each claim prints PASS or FAIL with its counts and ratios, and a failing
@@ -350,16 +349,18 @@ function main()
   replace(js, r.out)
   -- The kernel's CPU limit is the guard that fires (SIGXCPU at the soft
   -- limit, SIGKILL a second later), so a run that never ends is this
-  -- script's loud failure, naming the claim. node's CPU near the limit
-  -- tells it from another signal: a run killed at the limit was once read
-  -- under it by `run`'s count (cost.shale's header), so a second's slack (no claim today comes
-  -- near it).
+  -- script's loud failure, naming the claim. Any signal that ends node
+  -- is reported with the CPU `run` counted and the limit, and no CPU
+  -- figure is taken as proof the guard fired: `run`'s count of a run the
+  -- limit killed is not the limit (2 s probes, `prlimit --cpu=2:3 node`
+  -- spinning: 2000, 2000, 2001, 2026 ms; the 60 s plant: 59130 ms, and a 5 s
+  -- plant's 4970 ms, each below its own limit, by a cause not yet found; 2026-12-05).
   local limit = "--cpu=" .. NODE_CPU_LIMIT_S .. ":" .. (NODE_CPU_LIMIT_S + 1)
   local n = run({"prlimit", limit, "node", "--require", real(NODE_CLOCK), real(js), "--kava-cost", "" .. base}, {timeout_ms = NODE_WALL_LIMIT_S * 1000, whole = 4000000, want = WANT_NODE .. "; " .. WANT_LIMIT, nice = 19})
   local hung = ""
-  if n.ended == "signal" and n.cpu_ms >= (NODE_CPU_LIMIT_S - 1) * 1000 then hung = NODE_CPU_LIMIT_S .. " s of CPU" end
-  if n.ended == "timeout" then hung = NODE_WALL_LIMIT_S .. " s of wall time" end
-  if hung == "" and get(n, "code", -1) ~= 0 then fail(WHO .. ": node ended (" .. n.ended .. ", " .. n.cpu_ms .. " ms of CPU) on " .. file .. ": " .. trim(n.out)) end
+  if n.ended == "signal" then hung = "was killed by a signal after " .. hundredths(n.cpu_ms, 1000) .. " s of CPU (its hang guard is " .. NODE_CPU_LIMIT_S .. " s of CPU)" end
+  if n.ended == "timeout" then hung = "passed " .. NODE_WALL_LIMIT_S .. " s of wall time, a stuck-run guard" end
+  if hung == "" and get(n, "code", -1) ~= 0 then fail(WHO .. ": node exited " .. n.code .. " on " .. file .. ": " .. trim(n.out)) end
   local claims = 0
   for l in lines(n.out) do
     if starts_with(l, "kava-cost ") then
@@ -377,11 +378,11 @@ function main()
       who = (row.groups[1] == "" and "a function" or row.groups[1]) .. " " .. head_place(tonumber(row.groups[2]))
       if claims == 0 then who = who .. " (or the program's top level, which runs before it)" end
     end
-    verdict(false, "claim " .. who .. ": the measured run passed " .. hung .. ", a hang guard", {})
+    verdict(false, "claim " .. who .. ": the measured run " .. hung, {})
     -- A closing report line, so kava/programs.shale's report (its first
     -- `kava cost:` line to its last) keeps the FAIL above it.
-    print("kava cost: the hang guard stopped the run; claims measured before it: " .. claims)
-    fail(WHO .. ": node passed its hang guard, " .. hung .. ", on " .. file)
+    print("kava cost: the measured run stopped early; claims measured before it: " .. claims)
+    fail(WHO .. ": the measured run " .. hung .. ", on " .. file)
   end
   if claims == 0 then fail(WHO .. ": " .. file .. " makes no cost claim") end
   print("kava cost: " .. board.held .. " of " .. claims .. " claims hold")
