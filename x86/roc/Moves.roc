@@ -378,10 +378,10 @@ dead_dropped = |statements, { named, beside, walk }| {
 		$at = $at - 1
 		statement = statements.get($at) ?? crash "Moves.dead_dropped: a statement"
 		match statement {
-			Mark(label) if !named.contains(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) if !named.contains(label) => {
 				$kept = $kept.append(statement)
 			}
-			Mark(_) => {
+			Mark(_) | SlowMark(_) => {
 				$kept = $kept.append(statement)
 				$next = NoNext
 				$second = NoNext
@@ -516,7 +516,7 @@ marked_labels = |statements| {
 	var $marked = Set.empty()
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marked = $marked.insert(label)
 			}
 			_ => {}
@@ -595,7 +595,7 @@ settled_labels = |statements, { named, beside, walk }| {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.settled_labels: a statement"
 			match statement {
-				Mark(label) =>
+				Mark(label) | SlowMark({ label, done: _ }) =>
 					if named.contains(label) and !is_addressed($labels, label) {
 						known = label_reads($labels, label)
 						now = both(known, $read)
@@ -752,7 +752,7 @@ copies_dropped = |statements, named| {
 	var $truncations = []
 	for statement in statements {
 		match statement {
-			Mark(label) if !named.contains(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) if !named.contains(label) => {
 				$kept = $kept.append(statement)
 			}
 			JccTo(_) => {

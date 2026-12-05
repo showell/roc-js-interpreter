@@ -88,8 +88,9 @@ MethodTables :: [].{
 			slow_items,
 		},
 	| {
-		slow_label = LoweringBasics.inner_label(site, "method_slow")
-		done_label = LoweringBasics.inner_label(site, "method_done")
+		way = LoweringBasics.slow_way(site, "method")
+		slow_label = way.slow
+		done_label = way.done
 		tag_test =
 			if receiver_kind == Value {
 				RuntimeBuilders.tag_load_items(Rdi).concat([
@@ -133,7 +134,7 @@ MethodTables :: [].{
 		]
 		opened
 			.concat(FieldSlots.entry_tests_items(site, { slots: places, hit_items }))
-			.append(Emit.mark(slow_label))
+			.append(Emit.slow_mark(way))
 			.concat(slow_items)
 			.append(Emit.mark(done_label))
 	}

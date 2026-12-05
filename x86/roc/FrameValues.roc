@@ -103,7 +103,7 @@ FrameValues :: [].{
 			statement = statements.get($at) ?? crash "FrameValues.live_sets_after: a statement"
 			$at = $at + 1
 			match statement {
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					$marked = $marked.insert(label)
 				}
 				_ => {}
@@ -177,7 +177,10 @@ frame_follows_rule = |statements, places| {
 		bound = match ($before, statement) {
 			(PushedRbp, Instruction(MovRegReg({ to: Rbp, from: Rsp }))) => Passes
 			(PoppedRbp, Instruction(Ret)) => Passes
-			(PushedRbp, Mark(label)) | (PoppedRbp, Mark(label)) =>
+			(PushedRbp, Mark(label))
+			| (PoppedRbp, Mark(label))
+			| (PushedRbp, SlowMark({ label, done: _ }))
+			| (PoppedRbp, SlowMark({ label, done: _ })) =>
 				if jumped.contains(label) {
 					Refused
 				} else {
@@ -229,7 +232,7 @@ frame_follows_rule = |statements, places| {
 						$jumped_into = False
 					}
 				}
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				if jumped.contains(label) {
 					$jumped_into = True
 				}
@@ -512,7 +515,7 @@ forward_only = |statements, outside| {
 	var $marks = Dict.empty()
 	for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.insert(label, at)
 			}
 			_ => {}
@@ -806,7 +809,7 @@ forward_frame_loads = |statements, outside| {
 	var $waiting = Dict.empty()
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$out = $out.append(statement)
 				$numbering = numbering_at_label(
 					$numbering,
@@ -1050,7 +1053,7 @@ settle_labels = |statements, { marked, jumped, stops }| {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "FrameValues.settle_labels: a statement"
 			match statement {
-				Mark(label) if jumped.contains(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) if jumped.contains(label) => {
 					known = $labels.get(label) ?? all_dead
 					now = join_live(known, $live)
 					if now != known {

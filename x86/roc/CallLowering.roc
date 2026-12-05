@@ -270,8 +270,9 @@ CallLowering :: [].{
 		depth = state.stack_kinds.len()
 		callee_place = LoweringBasics.stack_place(site.code, depth - count - 1)
 		receiver_place = LoweringBasics.stack_place(site.code, depth - count - 2)
-		slow_label = LoweringBasics.inner_label(site, "method_call_slow")
-		done_label = LoweringBasics.inner_label(site, "method_call_done")
+		way = LoweringBasics.slow_way(site, "method_call")
+		slow_label = way.slow
+		done_label = way.done
 		direct_label = |made| LoweringBasics.inner_label(site, "method_call_${made.to_str()}")
 		pushed = arguments_pushed(site, { state, count })?
 		# The guesses' tests and direct calls, then the call through a value.
@@ -325,7 +326,7 @@ CallLowering :: [].{
 			opened
 				.concat(tests)
 				.concat(directs)
-				.append(Emit.mark(slow_label))
+				.append(Emit.slow_mark(way))
 				.concat(slow.statements)
 				.append(Emit.mark(done_label))
 		}

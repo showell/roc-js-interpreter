@@ -78,7 +78,7 @@ RuntimeBuilders :: [].{
 		var $leaned = False
 		for statement in statements {
 			match statement {
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					$marks = if $leaned {
 						[label]
 					} else {
@@ -133,7 +133,7 @@ RuntimeBuilders :: [].{
 		var $places = Dict.empty()
 		for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
 			match statement {
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					$places = $places.insert(label, at)
 				}
 				_ => {}
@@ -171,7 +171,7 @@ RuntimeBuilders :: [].{
 		var $after_end = False
 		for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
 			match statement {
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					# A routine that ends the program by its own straight code,
 					# calling only `calls`, is a stop (the callees' own code is
 					# held for the declared stops alone).
@@ -492,7 +492,7 @@ ways_kept = |statements, { entry, role, places }| {
 						}
 					}
 				step = match statement {
-					Mark(_) => Ok(On)
+					Mark(_) | SlowMark(_) => Ok(On)
 					LeaTo({ to, label: _ }) =>
 						if is_stack_register(to) {
 							Err(Broken)

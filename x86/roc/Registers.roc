@@ -301,7 +301,7 @@ loop_carried = |statements| {
 		at = $at
 		$at = $at + 1
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.insert(label, at)
 			}
 			JmpTo(label) | JccTo({ condition: _, label }) =>

@@ -1188,6 +1188,15 @@ LoweringBasics :: [].{
 	inner_label : LoweringBasics.Site, Str -> Str
 	inner_label = |site, piece| "${LoweringBasics.place_label(site.context, site.at)}_${piece}"
 
+	## A slow way's two labels: `slow`, where a fast way's failed test goes,
+	## marked by `Emit.slow_mark`, and `done`, where the two ways meet
+	## (`<kind>_slow` and `<kind>_done`, or `slow` and `done` for an empty
+	## kind). Every slow way the lowering makes is named here, so ColdPaths
+	## and Registers read it from its `SlowMark` and never from a name.
+	slow_way : LoweringBasics.Site, Str -> { slow : Str, done : Str }
+	slow_way = |site, kind|
+		slow_way_at(LoweringBasics.place_label(site.context, site.at), kind)
+
 	## The flag in `al` (0 or 1) made a boolean's bits in `rax`.
 	boolean_items : List(Assembly.Statement)
 	boolean_items = [
@@ -1622,3 +1631,24 @@ kava_kind = |kind|
 		Array => Array
 		Object => Object
 	}
+
+## `slow_way`'s labels past the instruction's place label `place`.
+slow_way_at : Str, Str -> { slow : Str, done : Str }
+slow_way_at = |place, kind| {
+	named = |piece| if (kind == "") "${place}_${piece}" else "${place}_${kind}_${piece}"
+	{ slow: named("slow"), done: named("done") }
+}
+
+## A slow way's labels, and the `SlowMark` that starts it naming its `done`.
+expect {
+	field = slow_way_at("code_0_7", "field")
+	plain = slow_way_at("code_0_7", "")
+	field == { slow: "code_0_7_field_slow", done: "code_0_7_field_done" }
+		and plain == { slow: "code_0_7_slow", done: "code_0_7_done" }
+		and (
+			match Emit.slow_mark(field) {
+				SlowMark({ label, done }) => label == field.slow and done == field.done
+				_ => False
+			}
+		)
+}

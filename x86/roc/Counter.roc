@@ -102,7 +102,7 @@ Counter :: [].{
 		for at in 0..<statements.len() {
 			statement = statements.get(at) ?? crash "Counter.plan: a statement"
 			match statement {
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					$run = $run.append(label)
 				}
 				Data(_) | Distance(_) => {
@@ -224,7 +224,7 @@ mark_places = |statements| {
 	var $places = Dict.empty()
 	for at in 0..<statements.len() {
 		match statements.get(at) {
-			Ok(Mark(label)) => {
+			Ok(Mark(label)) | Ok(SlowMark({ label, done: _ })) => {
 				$places = $places.insert(label, at)
 			}
 			_ => {}
@@ -321,7 +321,7 @@ flags_at = |{ statements, places }, start| {
 		$steps = $steps + 1
 		match statements.get($at) {
 			Err(_) => return Dead
-			Ok(Mark(_)) | Ok(LeaTo(_)) => {
+			Ok(Mark(_)) | Ok(SlowMark(_)) | Ok(LeaTo(_)) => {
 				$at = $at + 1
 			}
 			Ok(JccTo(_)) => return Live
@@ -441,16 +441,16 @@ text_items = [
 	Data(failure_text.to_utf8()),
 ]
 
-# The counter's bytes, as objdump reads them back:
-# `inc QWORD PTR ds:0x20000018`.
+## The counter's bytes, as objdump reads them back:
+## `inc QWORD PTR ds:0x20000018`.
 expect {
 	bytes = Assembly.assemble([Counter.increment(3)]).map_ok(X86.hex_text)
 	bytes == Ok("48 ff 04 25 18 00 00 20")
 }
 
-# A label a jump reaches gets a counter; a label nobody names between a
-# compare and its jump is passed by; the fall through after a jump gets
-# its own.
+## A label a jump reaches gets a counter; a label nobody names between a
+## compare and its jump is passed by; the fall through after a jump gets
+## its own.
 expect {
 	counters = Counter.plan([
 		Mark("top"),
@@ -478,8 +478,8 @@ expect {
 		and counters.points.map(|point| point.flags) == ["set", "set", "set"]
 }
 
-# A label a jump reaches where the flags are live, and a fall through to a
-# jump on the same flags, keep the flags around their counters.
+## A label a jump reaches where the flags are live, and a fall through to a
+## jump on the same flags, keep the flags around their counters.
 expect {
 	counters = Counter.plan([
 		Instruction(

@@ -509,8 +509,9 @@ IndexLowering :: [].{
 			(Array, Ok(facts)) => return [Emit.load(Rax, facts.length)].concat(stored)
 			_ => {}
 		}
-		slow_label = LoweringBasics.inner_label(site, "slow")
-		done_label = LoweringBasics.inner_label(site, "done")
+		way = LoweringBasics.slow_way(site, "")
+		slow_label = way.slow
+		done_label = way.done
 		array_label = LoweringBasics.inner_label(site, "array")
 		tested = match kind {
 			Array | String => Ok([Emit.load(Rdi, place)])
@@ -532,7 +533,7 @@ IndexLowering :: [].{
 					.concat(RuntimeBuilders.unboxed_items(Rdi))
 					.concat([Emit.load(Rax, Emit.mem(Rdi, 0))])
 					.concat(stored)
-					.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
+					.concat([Emit.jmp(done_label), Emit.slow_mark(way)])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
 			Err(Untested) => slow_items
@@ -562,8 +563,9 @@ IndexLowering :: [].{
 			slow_items,
 		},
 	| {
-		slow_label = LoweringBasics.inner_label(site, "slow")
-		done_label = LoweringBasics.inner_label(site, "done")
+		way = LoweringBasics.slow_way(site, "")
+		slow_label = way.slow
+		done_label = way.done
 		match item_address_items({
 			kinds,
 			receiver,
@@ -578,7 +580,7 @@ IndexLowering :: [].{
 						Emit.load(Rax, item_place),
 						Emit.store(receiver, Rax),
 						Emit.jmp(done_label),
-						Emit.mark(slow_label),
+						Emit.slow_mark(way),
 					])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
@@ -699,8 +701,9 @@ IndexLowering :: [].{
 			slow_items,
 		},
 	| {
-		slow_label = LoweringBasics.inner_label(site, "slow")
-		done_label = LoweringBasics.inner_label(site, "done")
+		way = LoweringBasics.slow_way(site, "")
+		slow_label = way.slow
+		done_label = way.done
 		# The kind's upkeep takes the record in `rdi`, which a loop's kept
 		# facts hold untagged.
 		record = match (kinds.0, hoisted) {
@@ -726,7 +729,7 @@ IndexLowering :: [].{
 							label: LoweringBasics.inner_label(site, "item"),
 						}),
 					)
-					.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
+					.concat([Emit.jmp(done_label), Emit.slow_mark(way)])
 					.concat(slow_items)
 					.append(Emit.mark(done_label))
 			Err(Untested) => slow_items
@@ -1033,6 +1036,7 @@ walked_checks = |instructions| {
 	$checked
 }
 
+## A read's proof carries to a later write and read of the same item.
 expect {
 	# `a[i]` read, then `a[i] = a[i]` after it: the write's index is
 	# proved whole and in range, and so is the second read's.
@@ -1049,6 +1053,7 @@ expect {
 	IndexLowering.checks_for(checked, SetIndex(at)) == { whole: True, in_range: True }
 }
 
+## A store to the index, a call or another array between proves less.
 expect {
 	# The same with `i` stored between (from a fraction, or from a whole
 	# number), or a call, or with another array: the write proves nothing it
@@ -1087,6 +1092,7 @@ expect {
 		and checks(read.concat(write_of(2))) == { whole: True, in_range: False }
 }
 
+## The item tests each pair of kinds and proofs takes out.
 expect {
 	# The tests' fates: an `Array` and an `Integer` take out the tag and the
 	# whole-number tests by their kinds, a proof the range test; two
@@ -1113,6 +1119,7 @@ expect {
 		and fates_of((String, Number), IndexLowering.all_checks) == Err(Untested)
 }
 
+## Why a proof's range test stays.
 expect {
 	# Why a proof's test stays: no proof asked, a receiver or an index from
 	# no slot, or both from slots and nothing proved.
@@ -1170,6 +1177,7 @@ tested_by = |{ operator, kind, swapped }| {
 	IndexLowering.fall_through_checks(after, { checked, instruction, before })
 }
 
+## A loop's own bound test proves its item reads in range.
 expect {
 	# The loop's own `i < a.length` proves `a[i]` in range on the way that
 	# falls, with `i` an `Integer` of no negative value; so does

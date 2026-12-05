@@ -112,6 +112,10 @@ Emit :: [].{
 	mark : Str -> Assembly.Statement
 	mark = |label| Mark(label)
 
+	## The label that starts a slow way (LoweringBasics.slow_way).
+	slow_mark : { slow : Str, done : Str } -> Assembly.Statement
+	slow_mark = |{ slow, done }| SlowMark({ label: slow, done })
+
 	ret : Assembly.Statement
 	ret = Instruction(Ret)
 

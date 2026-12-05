@@ -46,7 +46,7 @@ Forwarding :: [].{
 		var $holdings = []
 		for statement in statements {
 			match statement {
-				Mark(label) if !named.contains(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) if !named.contains(label) => {
 					$out = $out.append(statement)
 				}
 				Instruction(MovRegMem({ to, from: _ })) if is_frame_base(to) => {
@@ -283,11 +283,13 @@ forwards_to = |
 	expected,
 | Assembly.assemble(Forwarding.forward_loads(statements)) == Assembly.assemble(expected)
 
+## A load back into the register that was stored goes.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	forwards_to([stored, Instruction(MovRegMem({ to: Rax, from: slot(-8) }))], [stored])
 }
 
+## A load into another general register becomes a move from the stored one.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	forwards_to(
@@ -296,6 +298,7 @@ expect {
 	)
 }
 
+## A load into an xmm register becomes a `movq` from the stored general one.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	forwards_to(
@@ -304,7 +307,7 @@ expect {
 	)
 }
 
-# A label a jump names forgets: another way may reach it.
+## A label a jump names forgets: another way may reach it.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	loaded = Instruction(MovRegMem({ to: Rax, from: slot(-8) }))
@@ -324,15 +327,15 @@ expect {
 	)
 }
 
-# A label nothing names is passed by.
+## A label nothing names is passed by.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	loaded = Instruction(MovRegMem({ to: Rax, from: slot(-8) }))
 	forwards_to([stored, Mark("here"), loaded], [stored, Mark("here")])
 }
 
-# A store of a double to the place forgets the register that held it: the
-# xmm register it came from holds the place now.
+## A store of a double to the place forgets the register that held it: the
+## xmm register it came from holds the place now.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	written = Instruction(MovsdStore({ to: slot(-8), from: Xmm0 }))
@@ -347,7 +350,7 @@ expect {
 	)
 }
 
-# A register loaded again from elsewhere no longer holds the place.
+## A register loaded again from elsewhere no longer holds the place.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	other = Instruction(MovRegMem({ to: Rax, from: slot(-16) }))
@@ -355,9 +358,9 @@ expect {
 	forwards_to([stored, other, loaded], [stored, other, loaded])
 }
 
-# An instruction that writes neither the place nor its register keeps what
-# is known: a `movabs` into another register, a compare of doubles, a
-# conditional move into another register, a conditional jump.
+## An instruction that writes neither the place nor its register keeps what
+## is known: a `movabs` into another register, a compare of doubles, a
+## conditional move into another register, a conditional jump.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	between = [
@@ -384,7 +387,7 @@ expect {
 	)
 }
 
-# An instruction that writes the holding register forgets it.
+## An instruction that writes the holding register forgets it.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	added = Instruction(
@@ -398,7 +401,7 @@ expect {
 	forwards_to([stored, added, loaded], [stored, added, loaded])
 }
 
-# So does a conditional move into it.
+## So does a conditional move into it.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	moved = Instruction(
@@ -412,7 +415,7 @@ expect {
 	forwards_to([stored, moved, loaded], [stored, moved, loaded])
 }
 
-# A store through another base register may write the place: it forgets.
+## A store through another base register may write the place: it forgets.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	elsewhere = Instruction(
@@ -429,7 +432,7 @@ expect {
 	forwards_to([stored, elsewhere, loaded], [stored, elsewhere, loaded])
 }
 
-# A call forgets, by a label or by an instruction.
+## A call forgets, by a label or by an instruction.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	loaded = Instruction(MovRegMem({ to: Rdi, from: slot(-8) }))
@@ -443,7 +446,7 @@ expect {
 	forwards_to(called, called) and forwards_to(direct, direct)
 }
 
-# A `push` writes memory: it forgets.
+## A `push` writes memory: it forgets.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rax }))
 	pushed = Instruction(Push(Rcx))
@@ -451,8 +454,8 @@ expect {
 	forwards_to([stored, pushed, loaded], [stored, pushed, loaded])
 }
 
-# A double stored from an xmm register feeds a load of it into another, and
-# a general load of it.
+## A double stored from an xmm register feeds a load of it into another, and
+## a general load of it.
 expect {
 	stored = Instruction(MovsdStore({ to: slot(-8), from: Xmm1 }))
 	forwards_to(
@@ -469,8 +472,8 @@ expect {
 	)
 }
 
-# A load into the xmm register that holds the place is taken out, and a
-# general register that holds it is preferred for a general load.
+## A load into the xmm register that holds the place is taken out, and a
+## general register that holds it is preferred for a general load.
 expect {
 	stored = Instruction(MovMemReg({ to: slot(-8), from: Rcx }))
 	loaded = Instruction(MovsdLoad({ to: Xmm2, from: slot(-8) }))
@@ -489,7 +492,7 @@ expect {
 	)
 }
 
-# An operation on doubles into the holding xmm register forgets it.
+## An operation on doubles into the holding xmm register forgets it.
 expect {
 	stored = Instruction(MovsdStore({ to: slot(-8), from: Xmm1 }))
 	added = Instruction(
@@ -503,7 +506,7 @@ expect {
 	forwards_to([stored, added, loaded], [stored, added, loaded])
 }
 
-# So does a double loaded into it from elsewhere.
+## So does a double loaded into it from elsewhere.
 expect {
 	stored = Instruction(MovsdStore({ to: slot(-8), from: Xmm1 }))
 	other = Instruction(
@@ -520,7 +523,7 @@ expect {
 	forwards_to([stored, other, loaded], [stored, other, loaded])
 }
 
-# A store of a double through another base register forgets.
+## A store of a double through another base register forgets.
 expect {
 	stored = Instruction(MovsdStore({ to: slot(-8), from: Xmm1 }))
 	elsewhere = Instruction(

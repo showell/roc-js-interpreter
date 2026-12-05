@@ -1692,7 +1692,7 @@ field_read_items = |site, { kind, key, receiver, slow_items }|
 						{
 							value_address,
 							receiver,
-							done: LoweringBasics.inner_label(site, "field_done"),
+							done: LoweringBasics.slow_way(site, "field").done,
 							guarded,
 						},
 					)
@@ -1734,7 +1734,7 @@ field_write_items = |site, { kind, key, receiver, value_place, slow_items }|
 						{
 							value_address,
 							value_place,
-							done: LoweringBasics.inner_label(site, "field_done"),
+							done: LoweringBasics.slow_way(site, "field").done,
 							guarded,
 						},
 					)
@@ -6841,7 +6841,7 @@ conversions_in_code = |source_lines| {
 	var $count = 0
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$in_code = label.starts_with("code_")
 			}
 			Instruction(Cvttsd2si(_)) | Instruction(Cvtsi2sd(_)) if $in_code => {
@@ -6893,7 +6893,7 @@ places_walked = |places| {
 	var $count = 0
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$in_code = label.starts_with("code_")
 			}
 			CallTo(label) if $in_code and label.starts_with("runtime_") => {

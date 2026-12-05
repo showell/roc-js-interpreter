@@ -6,11 +6,12 @@
 ## `done:`, and the slow way ends with its own `jmp done` at the function's
 ## end.
 ##
-## **What is moved.** A slow way is the statements from a label whose name
-## ends in `slow` (an inner label, as `LoweringBasics.inner_label` makes a
-## field read's) up to its `done`, when the last statement before that
-## label that isn't a label is a `jmp done` and `done` is marked later in the
-## function. The labels between go with it (a field read's last miss, its
+## **What is moved.** A slow way is the statements from its `SlowMark` (the
+## lowering's `LoweringBasics.slow_way` and `Emit.slow_mark`, the one place a
+## slow way is known) up to its `done`. Its layout is asserted, not tested:
+## the last statement before the mark that isn't a label is the fast way's
+## `jmp done`, and `done` is marked later in the function; a slow way laid
+## out otherwise stops the compiler. The labels between go with it (a field read's last miss, its
 ## `entry_miss_<n>`, is marked with its slow label). Nothing falls into it
 ## (the jump before it is unconditional), and only its end falls
 ## out, into `done`, which the moved copy reaches by a jump instead. A slow way
@@ -32,7 +33,7 @@ ColdPaths :: [].{
 		var $marks = Dict.empty()
 		for at in 0..<statements.len() {
 			match statements.get(at) {
-				Ok(Mark(label)) => {
+				Ok(Mark(label)) | Ok(SlowMark({ label, done: _ })) => {
 					$marks = $marks.insert(label, at)
 				}
 				_ => {}
@@ -46,11 +47,14 @@ ColdPaths :: [].{
 			labels_before = trailing_marks($kept)
 			jump_at = $kept.len() - labels_before
 			before = if (jump_at == 0) Err(OutOfBounds) else $kept.get(jump_at - 1)
-			way = match (statement, before) {
-				(Mark(label), Ok(JmpTo(done))) if label.ends_with("slow") =>
-					match $marks.get(done) {
-						Ok(end) if end > $at => Ok({ done, end })
-						_ => Err(NotSlow)
+			way = match statement {
+				SlowMark({ label, done }) =>
+					match (before, $marks.get(done)) {
+						(
+							Ok(JmpTo(jumped)),
+							Ok(end),
+						) if jumped == done and end > $at => Ok({ done, end })
+						_ => crash "ColdPaths: ${label} follows `jmp ${done}`, marked later"
 					}
 				_ => Err(NotSlow)
 			}
@@ -91,7 +95,7 @@ trailing_marks = |statements| {
 	var $at = statements.len()
 	while $at > 0 {
 		match statements.get($at - 1) {
-			Ok(Mark(_)) => {
+			Ok(Mark(_)) | Ok(SlowMark(_)) => {
 				$count = $count + 1
 				$at = $at - 1
 			}
@@ -117,7 +121,7 @@ expect
 			JccTo({ condition: Ae, label: "p_slow" }),
 			Instruction(Syscall),
 			JmpTo("p_done"),
-			Mark("p_slow"),
+			SlowMark({ label: "p_slow", done: "p_done" }),
 			Instruction(Push(Rax)),
 			Mark("p_done"),
 			Instruction(Ret),
@@ -142,7 +146,7 @@ expect
 			Instruction(Syscall),
 			JmpTo("p_done"),
 			Mark("p_miss"),
-			Mark("p_field_slow"),
+			SlowMark({ label: "p_field_slow", done: "p_done" }),
 			Instruction(Push(Rax)),
 			Mark("p_done"),
 			Instruction(Ret),
@@ -163,7 +167,7 @@ expect
 expect {
 	statements = [
 		JmpTo("p_done"),
-		Mark("p_slow"),
+		SlowMark({ label: "p_slow", done: "p_done" }),
 		Instruction(Push(Rax)),
 		Mark("p_done"),
 	]

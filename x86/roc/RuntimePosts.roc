@@ -171,7 +171,7 @@ leading_marks = |statements| {
 	var $marks = []
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.append(label)
 			}
 			_ => return $marks
@@ -187,7 +187,7 @@ opening_marks = |statements| {
 	var $marks = []
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.append(label)
 			}
 			Data(_) | Distance(_) => {}
@@ -203,7 +203,7 @@ marks_of = |statements| {
 	var $marks = []
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.append(label)
 			}
 			_ => {}
@@ -253,7 +253,7 @@ holds_code = |statements|
 	statements.any(
 		|statement|
 			match statement {
-				Mark(_) | Data(_) | Distance(_) => False
+				Mark(_) | SlowMark(_) | Data(_) | Distance(_) => False
 				_ => True
 			},
 	)
@@ -417,7 +417,7 @@ segments_of = |statements| {
 	var $now = []
 	for statement in statements {
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$out = $out.append({ label: $label, statements: $now })
 				$label = label
 				$now = [statement]
@@ -847,7 +847,7 @@ tail_mark = Mark(tail_label)
 is_tail_mark : Assembly.Statement -> Bool
 is_tail_mark = |statement|
 	match statement {
-		Mark(label) => label == tail_label
+		Mark(label) | SlowMark({ label, done: _ }) => label == tail_label
 		_ => False
 	}
 
@@ -941,7 +941,7 @@ own_cut = |statements| {
 			$at = Tail
 		} else {
 			match statement {
-				Mark(label) =>
+				Mark(label) | SlowMark({ label, done: _ }) =>
 					match ($at, unit_of.get(label)) {
 						(Tail, _) => {}
 						(_, Ok(unit)) => {
@@ -1000,7 +1000,7 @@ posts_beside = |{ program_statements, tail_statements }| {
 	tail_ok = tail_statements.all(
 		|statement|
 			match statement {
-				Mark(_) | Data(_) | Distance(_) => True
+				Mark(_) | SlowMark(_) | Data(_) | Distance(_) => True
 				_ => False
 			},
 	)

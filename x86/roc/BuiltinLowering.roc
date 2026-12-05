@@ -1334,8 +1334,9 @@ BuiltinLowering :: [].{
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
 	collection_size_items = |site, { place, slow_items }| {
-		slow_label = LoweringBasics.inner_label(site, "size_slow")
-		done_label = LoweringBasics.inner_label(site, "size_done")
+		way = LoweringBasics.slow_way(site, "size")
+		slow_label = way.slow
+		done_label = way.done
 		[Emit.load(Rdi, place)]
 			.concat(RuntimeBuilders.tag_load_items(Rdi))
 			.concat([Emit.cmp_imm(Rcx, Boxing.collection_tag), Emit.jcc(Ne, slow_label)])
@@ -1349,7 +1350,7 @@ BuiltinLowering :: [].{
 				Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 				Emit.store(place, Rax),
 				Emit.jmp(done_label),
-				Emit.mark(slow_label),
+				Emit.slow_mark(way),
 			])
 			.concat(slow_items)
 			.append(Emit.mark(done_label))
@@ -1396,9 +1397,10 @@ fast_push_items : LoweringBasics.Site,
 	base : U64,
 } -> List(Assembly.Statement)
 fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
-	slow_label = LoweringBasics.inner_label(site, "push_slow")
+	way = LoweringBasics.slow_way(site, "push")
+	slow_label = way.slow
 	object_label = LoweringBasics.inner_label(site, "push_object")
-	done_label = LoweringBasics.inner_label(site, "push_done")
+	done_label = way.done
 	item = LoweringBasics.stack_place(site.code, base)
 	known_array = receiver_kind != Value
 	stored = if item_kind == Number {
@@ -1464,7 +1466,7 @@ fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
 			Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 			Emit.store(receiver, Rax),
 			Emit.jmp(done_label),
-			Emit.mark(slow_label),
+			Emit.slow_mark(way),
 		])
 		.concat(object_tested)
 		.concat([
@@ -1537,8 +1539,9 @@ collection_fast_items : LoweringBasics.Site,
 	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
 collection_fast_items = |site, { fast, receiver, base, slow_items }| {
-	slow_label = LoweringBasics.inner_label(site, "collection_slow")
-	done_label = LoweringBasics.inner_label(site, "collection_done")
+	way = LoweringBasics.slow_way(site, "collection")
+	slow_label = way.slow
+	done_label = way.done
 	held = match fast.holds {
 		MapOnly => [Emit.test(Rcx, Rcx), Emit.jcc(Ne, slow_label)]
 		SetOnly => [Emit.cmp_imm(Rcx, 1), Emit.jcc(Ne, slow_label)]
@@ -1565,7 +1568,7 @@ collection_fast_items = |site, { fast, receiver, base, slow_items }| {
 		.append(Emit.call(fast.routine))
 		.concat(answered)
 		.append(Emit.jmp(done_label))
-		.append(Emit.mark(slow_label))
+		.append(Emit.slow_mark(way))
 		.concat(slow_items)
 		.append(Emit.mark(done_label))
 }

@@ -127,7 +127,7 @@ jump_labels = |statements| {
 		statement = statements.get($at) ?? crash "Jumps.jump_labels: a statement"
 		$at = $at + 1
 		match statement {
-			Mark(label) => {
+			Mark(label) | SlowMark({ label, done: _ }) => {
 				$marks = $marks.append(label)
 			}
 			JmpTo(target) => {
@@ -202,7 +202,8 @@ unreached_dropped = |statements, { named, beside }| {
 		statement = statements.get($at) ?? crash "Jumps.unreached_dropped: a statement"
 		$at = $at + 1
 		match statement {
-			Mark(label) if named.contains(label) or beside.contains(label) => {
+			Mark(label)
+			| SlowMark({ label, done: _ }) if named.contains(label) or beside.contains(label) => {
 				$reached = True
 				$kept = $kept.append(statement)
 			}
@@ -251,7 +252,7 @@ marks_after = |statements, at| {
 	var $marks = []
 	for next in (at + 1)..<statements.len() {
 		match statements.get(next) {
-			Ok(Mark(label)) => {
+			Ok(Mark(label)) | Ok(SlowMark({ label, done: _ })) => {
 				$marks = $marks.append(label)
 			}
 			_ => return $marks

@@ -1597,11 +1597,12 @@ numbers_first_items : LoweringBasics.Site,
 	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
 numbers_first_items = |site, { kinds, left, right, fast_items, slow_items }| {
-	slow_label = LoweringBasics.inner_label(site, "slow")
-	done_label = LoweringBasics.inner_label(site, "done")
+	way = LoweringBasics.slow_way(site, "")
+	slow_label = way.slow
+	done_label = way.done
 	numbers_tested_items([(kinds.0, left), (kinds.1, right)], slow_label)
 		.concat(fast_items)
-		.concat([Emit.jmp(done_label), Emit.mark(slow_label)])
+		.concat([Emit.jmp(done_label), Emit.slow_mark(way)])
 		.concat(slow_items)
 		.append(Emit.mark(done_label))
 }
@@ -1790,8 +1791,9 @@ constant_remainder_items : LoweringBasics.Site,
 	slow_items : List(Assembly.Statement),
 } -> List(Assembly.Statement)
 constant_remainder_items = |site, { kind, left, divisor, slow_items }| {
-	slow_label = LoweringBasics.inner_label(site, "slow")
-	done_label = LoweringBasics.inner_label(site, "done")
+	way = LoweringBasics.slow_way(site, "")
+	slow_label = way.slow
+	done_label = way.done
 	# The dividend in `rcx`: a double with no fraction, of less than 2^63 in
 	# size, survives the round trip through an integer; a fraction, an
 	# infinity, a NaN or a number past 2^63 doesn't.
@@ -1832,7 +1834,7 @@ constant_remainder_items = |site, { kind, left, divisor, slow_items }| {
 		),
 		Emit.store(left, Rax),
 		Emit.jmp(done_label),
-		Emit.mark(slow_label),
+		Emit.slow_mark(way),
 	]
 	whole
 		.concat(remainder)

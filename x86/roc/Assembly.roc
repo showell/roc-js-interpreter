@@ -14,6 +14,12 @@ Assembly :: [].{
 
 		## A label for the next byte.
 		Mark(Str),
+
+		## A label for the next byte that starts a slow way: where a fast
+		## way's failed test goes, after the fast way's `jmp done`, up to
+		## `done`, where the two meet (LoweringBasics.slow_way). ColdPaths
+		## moves it out of line, and Registers leaves it out of its counts.
+		SlowMark({ label : Str, done : Str }),
 		JmpTo(Str),
 		JccTo({ condition : X86.Condition, label : Str }),
 		CallTo(Str),
@@ -73,7 +79,7 @@ Assembly :: [].{
 				Instruction(instruction) => {
 					$bytes = X86.append_instruction($bytes, instruction)
 				}
-				Mark(label) => {
+				Mark(label) | SlowMark({ label, done: _ }) => {
 					if $marks.contains(label) {
 						return Err(DuplicateLabel(label))
 					}

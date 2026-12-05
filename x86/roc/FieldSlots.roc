@@ -111,7 +111,7 @@ FieldSlots :: [].{
 		slow_items : List(Assembly.Statement),
 	} -> List(Assembly.Statement)
 	slot_read_items = |site, { slots, receiver, receiver_kind, key, slow_items }| {
-		done_label = LoweringBasics.inner_label(site, "field_done")
+		done_label = LoweringBasics.slow_way(site, "field").done
 		hit_items = |slot| [
 			Emit.load(Rax, entry_value_place(slot)),
 			Emit.store(receiver, Rax),
@@ -145,7 +145,7 @@ FieldSlots :: [].{
 			slow_items,
 		},
 	| {
-		done_label = LoweringBasics.inner_label(site, "field_done")
+		done_label = LoweringBasics.slow_way(site, "field").done
 		hit_items = |slot| [
 			Emit.load(Rax, value_place),
 			Emit.store(entry_value_place(slot), Rax),
@@ -277,7 +277,8 @@ guarded_items : LoweringBasics.Site,
 	hit_items : U64 -> List(Assembly.Statement),
 } -> List(Assembly.Statement)
 guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
-	slow_label = LoweringBasics.inner_label(site, "field_slow")
+	way = LoweringBasics.slow_way(site, "field")
+	slow_label = way.slow
 	# A value that may be no object has the object's tag taken off its top
 	# bits by an `xor`, which leaves them 0 exactly when it was an object, and
 	# its address with them: one instruction fewer than the tag shifted down,
@@ -309,7 +310,7 @@ guarded_items = |site, { slots, receiver, receiver_kind, key, hit_items }| {
 				Emit.address_of(Rdx, LoweringBasics.text_label(site, key)),
 			])
 	tests = FieldSlots.entry_tests_items(site, { slots, hit_items })
-	opened.concat(tests).append(Emit.mark(slow_label))
+	opened.concat(tests).append(Emit.slow_mark(way))
 }
 
 ## The classes an instance of a class-making code is marked with, its own
