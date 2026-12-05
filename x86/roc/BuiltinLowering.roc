@@ -570,7 +570,12 @@ BuiltinLowering :: [].{
 					}
 					$made
 				}
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, made),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			("sort", 0) | ("sort", 1) | ("reverse", 0) => {
 				(routine, compared) =
@@ -585,7 +590,12 @@ BuiltinLowering :: [].{
 					[Emit.load(Rdi, receiver)]
 						.concat(compared)
 						.concat([Emit.call(routine), Emit.store(receiver, Rax)])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, called),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			(_, _) if collection_methods.contains(name) => {
 				numbered = collection_methods.find_first_index(|known| known == name)
@@ -620,7 +630,12 @@ BuiltinLowering :: [].{
 							Emit.call(Runtime.splice),
 							Emit.store(receiver, Rax),
 						])
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, called),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			# `shift` and `unshift` as splices at the start: `splice(0, 1)`'s
 			# item, and `splice(0, 0, ...items)` then the length.
@@ -1031,7 +1046,12 @@ BuiltinLowering :: [].{
 						site,
 						{ base, count },
 					).append(Emit.store(receiver, Rax))
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, made), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, made),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			("Array", "from") if count == 1 or count == 2 => {
 				mapper =
@@ -1046,7 +1066,12 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.array_from),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, called),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			# The milliseconds since the epoch, whole; any argument is unread,
 			# as in node.
@@ -1091,7 +1116,12 @@ BuiltinLowering :: [].{
 					Emit.call(Runtime.object_listing),
 					Emit.store(receiver, Rax),
 				]
-				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(Array(Boxed))))
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(site, called),
+						after(Array(Boxed)),
+					),
+				)
 			}
 			_ => {
 				given = LoweringBasics.count_text(count, "argument")

@@ -1510,7 +1510,10 @@ proved_after = |context, { instruction, lowered, walked_items }| {
 					match LoweringBasics.proved_top(walked, proved_kind) {
 						Ok(kind) => {
 							top = next.stack_kinds.len() - 1
-							kinds = next.stack_kinds.set(top, kind) ?? crash "Lowering.proved_after: a top"
+							kinds = next.stack_kinds.set(
+								top,
+								kind,
+							) ?? crash "Lowering.proved_after: a top"
 							{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
 						}
 						Err(Kept) => lowered
@@ -1814,7 +1817,10 @@ start_state = |context, { code, entered }| {
 	}
 	match code.arguments {
 		Packed(slot) => {
-			$slots = $slots.set(slot, Ready(Array(Boxed))) ?? crash "Lowering.start_state: a packed slot"
+			$slots = $slots.set(
+				slot,
+				Ready(Array(Boxed)),
+			) ?? crash "Lowering.start_state: a packed slot"
 		}
 		Each(_) => {}
 	}
@@ -5985,7 +5991,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										Emit.store(top_place(0), Rax),
 									],
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
+							LoweringBasics.with_top(
+								LoweringBasics.without_top(state, 1),
+								Array(Boxed),
+							),
 						),
 					)
 				Value =>
@@ -6023,7 +6032,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										Emit.store(top_place(0), Rax),
 									],
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
+							LoweringBasics.with_top(
+								LoweringBasics.without_top(state, 1),
+								Array(Boxed),
+							),
 						),
 					)
 				kind => {
@@ -6069,7 +6081,9 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			)
 		CheckDestructurable(_) =>
 			match LoweringBasics.kind_below(state, 0) {
-				Object | Array(Boxed) | String | Number | Boolean => Ok(LoweringBasics.falling([], state))
+				Object | Array(Boxed) | String | Number | Boolean => Ok(
+					LoweringBasics.falling([], state),
+				)
 				Value =>
 					Ok(
 						LoweringBasics.falling(

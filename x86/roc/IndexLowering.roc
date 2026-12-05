@@ -478,7 +478,8 @@ IndexLowering :: [].{
 	## array's or string's, an `Integer` of 0 to 2^32 (Lowering's
 	## `GetProperty`), which reading changes nothing.
 	is_length_known : LoweringBasics.Kind -> Bool
-	is_length_known = |kind| kind == String or kind == Array(Boxed) or LoweringBasics.holds_numbers(kind)
+	is_length_known = |kind|
+		kind == String or kind == Array(Boxed) or LoweringBasics.holds_numbers(kind)
 
 	## `length` of the value at `place`, in its place: an array's or a
 	## string's length (the first 8 bytes of either), kept as an integer

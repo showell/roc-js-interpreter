@@ -42,11 +42,11 @@ LoweringBasics :: [].{
 		Undefined,
 		Null,
 		String,
-		# An array, its items laid out as `ItemLayouts.Layout` says: the layout
+		# An array, its items laid out as `ItemLayouts.ItemLayout` says: the layout
 		# is part of the kind, so two arrays of different layouts are two kinds,
 		# which meet as a `Value` (`met_kind`), and no code that reads an
 		# array's items by one layout is handed an array of another.
-		Array(ItemLayouts.Layout),
+		Array(ItemLayouts.ItemLayout),
 		# An array that holds only numbers for good (`Lowering`'s
 		# `NUMBER-ONLY ARRAYS`): its items read as numbers.
 		Numbers,
@@ -472,7 +472,10 @@ LoweringBasics :: [].{
 	proved_top = |walked, proved|
 		match (walked, proved) {
 			(Value, _) => Ok(proved)
-			(Array(walked_layout), Array(proved_layout)) if walked_layout != proved_layout => Ok(Value)
+			(
+				Array(walked_layout),
+				Array(proved_layout),
+			) if walked_layout != proved_layout => Ok(Value)
 			_ => Err(Kept)
 		}
 
@@ -1154,7 +1157,8 @@ LoweringBasics :: [].{
 			(String, other) | (other, String) if LoweringBasics.is_value_kind(other) => Ok(String)
 			(Value, other) | (other, Value) if LoweringBasics.is_value_kind(other) => Ok(Value)
 			# An array or an object is made a string, so `+` joins.
-			(Array(Boxed), other) | (other, Array(Boxed)) if LoweringBasics.is_value_kind(other) => Ok(String)
+			(Array(Boxed), other)
+			| (other, Array(Boxed)) if LoweringBasics.is_value_kind(other) => Ok(String)
 			(Object, other) | (other, Object) if LoweringBasics.is_value_kind(other) => Ok(String)
 			# `undefined`, `null` and the booleans are made numbers.
 			(one, other) if [one, other].all(LoweringBasics.is_primitive_number) => Ok(Number)

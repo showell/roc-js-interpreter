@@ -5,7 +5,7 @@
 ##
 ## An item type is kava's own word for it (`KavaProved.Item`), never a
 ## backend's. Each type has the layout it is meant to take (`layout_of`),
-## and a type is stored in that layout only once it is on `laid_out`, the
+## and a type is stored in that layout only once it is on `laid_out_items`, the
 ## allow-list of types whose every maker, reader, writer and walker knows
 ## the layout; any other type is stored as boxed values (`stored_layout`).
 ## The list is empty until slice B1 lays `boolean[]` out as bytes, so every
@@ -18,10 +18,10 @@ ItemLayouts :: [].{
 	## (`Bytes`); a 32-bit or a 64-bit integer each (`Words32`, `Words64`);
 	## a double each, whose bits are its own (`Doubles`); or a boxed value
 	## each (`Boxed`), as every array is today.
-	Layout : [Bytes, Words32, Words64, Doubles, Boxed]
+	ItemLayout : [Bytes, Words32, Words64, Doubles, Boxed]
 
 	## The layout an item type is meant to take.
-	layout_of : KavaProved.Item -> ItemLayouts.Layout
+	layout_of : KavaProved.Item -> ItemLayouts.ItemLayout
 	layout_of = |item|
 		match item {
 			Boolean => Bytes
@@ -32,21 +32,21 @@ ItemLayouts :: [].{
 		}
 
 	## The item types stored in their own layout (`layout_of`): none yet.
-	laid_out : List(KavaProved.Item)
-	laid_out = []
+	laid_out_items : List(KavaProved.Item)
+	laid_out_items = []
 
 	## The layout an item type is stored in: its own when the type is on
-	## `laid_out`, else boxed values.
-	stored_layout : KavaProved.Item -> ItemLayouts.Layout
+	## `laid_out_items`, else boxed values.
+	stored_layout : KavaProved.Item -> ItemLayouts.ItemLayout
 	stored_layout = |item|
-		if ItemLayouts.laid_out.contains(item) {
+		if ItemLayouts.laid_out_items.contains(item) {
 			ItemLayouts.layout_of(item)
 		} else {
 			Boxed
 		}
 
 	## The bytes one item takes.
-	stride : ItemLayouts.Layout -> U64
+	stride : ItemLayouts.ItemLayout -> U64
 	stride = |layout|
 		match layout {
 			Bytes => 1
@@ -56,7 +56,7 @@ ItemLayouts :: [].{
 
 	## The shift that scales an index to its item's offset: the stride's
 	## base-2 logarithm.
-	shift : ItemLayouts.Layout -> U8
+	shift : ItemLayouts.ItemLayout -> U8
 	shift = |layout|
 		match layout {
 			Bytes => 0
@@ -82,7 +82,7 @@ expect {
 ## `boolean` among them, whose own layout is bytes.
 expect {
 	items = [Number, Whole32, Whole64, Boolean, String, Array, Object, Unkinded]
-	ItemLayouts.laid_out.is_empty()
+	ItemLayouts.laid_out_items.is_empty()
 		and items.all(|item| ItemLayouts.stored_layout(item) == Boxed)
 		and ItemLayouts.layout_of(Boolean) != ItemLayouts.stored_layout(Boolean)
 }
