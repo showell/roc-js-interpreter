@@ -21,7 +21,7 @@ RuntimeTexts :: [].{
 	text_statements : List(Assembly.Statement)
 	text_statements = {
 		var $out = []
-		for (label, text) in texts.concat(NumberReading.texts) {
+		for (label, text) in [texts, NumberReading.texts, Heap.texts].join() {
 			$out = $out.concat([Mark(label), Data(Runtime.string_data(text))])
 		}
 		# The error's key: one byte, 0xFF, which no string a program writes
@@ -146,11 +146,6 @@ texts = [
 	("runtime_text_no_heap", "x86: the heap could not be mapped\n"),
 	("runtime_text_wrap_past", "x86: `wrapI32` of a number past 2^63 is not compiled yet\n"),
 	("runtime_text_take_other", "kava: `take` moves an item out of a Map or an Array"),
-	(Heap.bad_header_text, "x86: the heap walk found a block whose header is wrong\n"),
-	(
-		Heap.bad_element_text,
-		"x86: the heap walk found an array's item that its element kind doesn't hold\n",
-	),
 	("runtime_text_heap_counts", "heap: "),
 	("runtime_text_heap_allocations", " allocations, "),
 	("runtime_text_heap_collections", " collections, "),

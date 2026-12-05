@@ -50,6 +50,21 @@ RuntimeBuilders :: [].{
 	write_failed : Str
 	write_failed = "runtime_write_failed"
 
+	## The heap's stop (`Runtime`'s `stop_items`): a stop's text at `rsi`,
+	## then Heap's `runtime_heap_detail` names the block or the page the
+	## check found wrong, then the exit is 1.
+	heap_stop : Str
+	heap_stop = "runtime_heap_stop"
+
+	## The heap's stops for a block whose header is at `r9`, and for a page
+	## that starts at `r8`: each keeps its subject for the detail, then goes
+	## to `heap_stop` (Heap's `subject_stops_items`).
+	heap_block_stop : Str
+	heap_block_stop = "runtime_heap_block_stop"
+
+	heap_page_stop : Str
+	heap_page_stop = "runtime_heap_page_stop"
+
 	## **THE STOPS, DECLARED.** The routines that end the program and read
 	## none of a frame's places: no `ret`, nothing that comes back to the
 	## code that jumped there, no load or store at `rbp`, and no call but
@@ -64,6 +79,9 @@ RuntimeBuilders :: [].{
 		RuntimeBuilders.kava_trap,
 		RuntimeBuilders.no_heap,
 		RuntimeBuilders.write_failed,
+		RuntimeBuilders.heap_stop,
+		RuntimeBuilders.heap_block_stop,
+		RuntimeBuilders.heap_page_stop,
 	]
 
 	## The labels of `statements` that stop the program: each of
@@ -596,6 +614,12 @@ expect {
 			rest,
 			[Emit.mark(RuntimeBuilders.kava_trap), Emit.jmp(RuntimeBuilders.stop)],
 			[Emit.mark(RuntimeBuilders.no_heap), Emit.jmp(RuntimeBuilders.stop)],
+			[
+				Emit.mark(RuntimeBuilders.heap_stop),
+				Emit.mark(RuntimeBuilders.heap_block_stop),
+				Emit.mark(RuntimeBuilders.heap_page_stop),
+				Emit.jmp(RuntimeBuilders.stop),
+			],
 			[Emit.mark(RuntimeBuilders.write_failed)],
 			exit,
 			[Emit.mark("write")],

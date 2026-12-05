@@ -36,7 +36,8 @@
 ## mapped with the rest), laid out as these places say: the next free page,
 ## the first page, the walk's mode, the walk's counts, the collector's
 ## counts and its threshold, the free pages' runs, the walk's two places
-## for a page not swept yet, then each size class's next block, block size,
+## for a page not swept yet, the subject of a check that failed (its
+## address and what it is), then each size class's next block, block size,
 ## free list and sweep's cursor, 32 bytes a class, then the page table, one
 ## byte a page: 0 a page not taken, 3 to 14 a page of blocks of 2 << that
 ## many bytes, `large_first` a large block's first page and `large_rest`
@@ -412,14 +413,23 @@ Heap :: [].{
 	too_big : Str
 	too_big = "runtime_too_big"
 
-	## The text the walk stops with.
-	bad_header_text : Str
-	bad_header_text = "runtime_text_bad_header"
+	## The routine that writes, after a heap check's text, the block or the
+	## page it found wrong (`detail_items`).
+	detail : Str
+	detail = "runtime_heap_detail"
 
-	## The text the walk stops with at an array's item that its element kind
-	## doesn't hold.
-	bad_element_text : Str
-	bad_element_text = "runtime_text_bad_element"
+	## The routines the detail calls, which a stop's callees must name.
+	detail_calls : List(Str)
+	detail_calls = [Heap.detail, detail_text, detail_hex]
+
+	## The texts the heap's checks and their detail write, each its label
+	## and its text, which RuntimeTexts lays down.
+	texts : List((Str, Str))
+	texts = {
+		checked = heap_checks.map(|{ name, text, subject: _ }| (check_text(name), "x86: ${text}"))
+		named = Heap.kinds.map(|kind| (kind_text(kind), kind_word(kind)))
+		[checked, named, detail_texts].join()
+	}
 
 	## The walk's mode, which the start sets from the program's first
 	## argument: 0 none, 1 a walk at the exit and at a stop (`heapwalk`), 2
@@ -895,12 +905,20 @@ walk_unswept_place = Emit.mem(R15, 152)
 walk_marks_left_place : X86.Mem
 walk_marks_left_place = Emit.mem(R15, 160)
 
+## The subject of a heap check that failed, for the stop's detail: its
+## address, and what it is (`subject_code`: 0 none, a block or a page).
+subject_place : X86.Mem
+subject_place = Emit.mem(R15, 168)
+
+subject_kind_place : X86.Mem
+subject_kind_place = Emit.mem(R15, 176)
+
 ## Each class's 32 bytes: its next block (0), its block size (8), its free
 ## list's first block (16) and its sweep's cursor (24), the number of the
 ## page the lazy sweep looks at next for a page of the class not swept yet,
 ## or `swept_all` once it has found none left.
 classes_place : I64
-classes_place = 168
+classes_place = 184
 
 ## The sweep's cursor of a class that has no page left to sweep: past every
 ## page the heap could hold.
@@ -1501,7 +1519,8 @@ collect_items = {
 		],
 		trace_dispatch_items,
 		[
-			Emit.jmp("runtime_heap_bad"),
+			Emit.mov(R9, Rbx),
+			Emit.jmp(bad("unknown_kind")),
 			Emit.mark("runtime_gc_trace_words"),
 			Emit.call("runtime_gc_scan"),
 			Emit.jmp("runtime_gc_trace"),
@@ -1967,7 +1986,7 @@ walk_items = [
 		Emit.jcc(Ne, "runtime_heap_walk_taken"),
 		Emit.load(Rax, count_entry(Rcx)),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("free_page_counted")),
 		Emit.load(Rax, free_pages_place),
 		Emit.plus_imm(Rax, 1),
 		Emit.store(free_pages_place, Rax),
@@ -1980,9 +1999,9 @@ walk_items = [
 		Emit.cmp_imm(Rdx, large_first),
 		Emit.jcc(E, "runtime_heap_walk_large"),
 		Emit.cmp_imm(Rdx, least_class),
-		Emit.jcc(B, "runtime_heap_bad"),
+		Emit.jcc(B, bad("page_class")),
 		Emit.cmp_imm(Rdx, most_class),
-		Emit.jcc(A, "runtime_heap_bad"),
+		Emit.jcc(A, bad("page_class")),
 		Emit.load(Rax, count_entry(Rcx)),
 		Emit.store(walk_unswept_place, Rax),
 		Emit.store(walk_marks_left_place, Rax),
@@ -2004,7 +2023,7 @@ walk_items = [
 		Emit.jcc(E, "runtime_heap_walk_unmarked"),
 		Emit.load(Rsi, walk_marks_left_place),
 		Emit.test(Rsi, Rsi),
-		Emit.jcc(E, "runtime_heap_bad"),
+		Emit.jcc(E, bad("marked_past_count")),
 		Emit.minus_imm(Rsi, 1),
 		Emit.store(walk_marks_left_place, Rsi),
 		Instruction(
@@ -2041,7 +2060,7 @@ walk_items = [
 		Emit.lea(Rdi, Emit.mem(R9, 8)),
 		Emit.call(Heap.block_start),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("free_in_block")),
 	],
 	page_mark_items,
 	[
@@ -2062,7 +2081,7 @@ walk_items = [
 		Emit.mark("runtime_heap_walk_paged"),
 		Emit.load(Rax, walk_marks_left_place),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("page_marks_left")),
 		Emit.mov(R8, R11),
 		Emit.jmp("runtime_heap_walk_page"),
 		# A large block: its pages, which must lie below the next free one,
@@ -2071,7 +2090,7 @@ walk_items = [
 		Emit.mark("runtime_heap_walk_large"),
 		Emit.load(Rax, count_entry(Rcx)),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("large_counted")),
 		Emit.load(Rax, Emit.mem(R8, 0)),
 		Emit.mov(R10, Rax),
 		Emit.shl(R10, 16),
@@ -2088,7 +2107,7 @@ walk_items = [
 		),
 		Emit.load(Rcx, next_page_place),
 		Emit.cmp(R11, Rcx),
-		Emit.jcc(A, "runtime_heap_bad"),
+		Emit.jcc(A, bad("large_past_end")),
 		Emit.lea(Rdi, Emit.mem(R10, 0 - page_size)),
 		Emit.cmp_imm(Rdi, most_block),
 		Emit.jcc(Ae, "runtime_heap_walk_most"),
@@ -2104,7 +2123,7 @@ walk_items = [
 	page_mark_items,
 	[
 		Emit.cmp_imm(Rdx, large_rest),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("large_rest")),
 		Emit.load(Rax, Heap.pages_place),
 		Emit.plus_imm(Rax, 1),
 		Emit.store(Heap.pages_place, Rax),
@@ -2112,58 +2131,58 @@ walk_items = [
 	],
 	lists_check_items,
 	block_check_items,
-	[Emit.mark("runtime_heap_bad")],
-	RuntimeBuilders.stopping_items(Heap.bad_header_text),
-	[Emit.mark("runtime_heap_bad_element")],
-	RuntimeBuilders.stopping_items(Heap.bad_element_text),
+	checks_items,
+	subject_stops_items,
+	detail_items,
 ].join()
 
 ## `runtime_heap_lists`: each class's free list (its offset in `r10`), every
 ## block on it below the next free page, its header 0, in a page of its
 ## class that is swept (its count 0), at a multiple of its size, and the
-## lists' blocks, counted in `r9`,
-## as many as the free blocks the walk saw (never more, so a list that
-## loops stops); then each run of free pages, at a page's start, of at least
-## a page, each page marked 0 in the table, and their pages as many as the
-## free pages the walk saw.
+## lists' blocks, counted in `r11` (each listed block in `r9`, each run in
+## `r8`, for a stop's detail), as many as the free blocks the walk saw
+## (never more, so a list that loops stops); then each run of free pages,
+## at a page's start, of at least a page, each page marked 0 in the table,
+## and their pages as many as the free pages the walk saw.
 lists_check_items : List(Assembly.Statement)
 lists_check_items = [
 	[
 		Emit.mark("runtime_heap_lists"),
-		Emit.zero(R9),
+		Emit.zero(R11),
 		Emit.imm(R10, least_class * class_bytes),
 		Emit.mark("runtime_heap_lists_class"),
 		Emit.load(Rsi, class_place({ offset: R10, past: 16 })),
 		Emit.mark("runtime_heap_lists_block"),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(E, "runtime_heap_lists_classed"),
-		Emit.plus_imm(R9, 1),
+		Emit.mov(R9, Rsi),
+		Emit.plus_imm(R11, 1),
 		Emit.load(Rax, free_blocks_place),
-		Emit.cmp(R9, Rax),
-		Emit.jcc(A, "runtime_heap_bad"),
+		Emit.cmp(R11, Rax),
+		Emit.jcc(A, bad("list_long")),
 		Emit.load(Rax, first_page_place),
 		Emit.cmp(Rsi, Rax),
-		Emit.jcc(B, "runtime_heap_bad"),
+		Emit.jcc(B, bad("list_outside")),
 		Emit.load(Rax, next_page_place),
 		Emit.cmp(Rsi, Rax),
-		Emit.jcc(Ae, "runtime_heap_bad"),
+		Emit.jcc(Ae, bad("list_outside")),
 		Emit.load(Rax, Emit.mem(Rsi, 0)),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("list_header")),
 	],
 	page_number_items(Rcx),
 	[
 		Emit.byte_load(Rdx, table_entry(Rcx)),
 		Emit.shl(Rdx, class_shift),
 		Emit.cmp(Rdx, R10),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("list_class")),
 		Emit.load(Rax, count_entry(Rcx)),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("list_unswept")),
 		Emit.load(Rax, class_place({ offset: R10, past: 8 })),
 		Emit.minus_imm(Rax, 1),
 		Emit.test(Rax, Rsi),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("list_aligned")),
 		Emit.load(Rsi, Emit.mem(Rsi, 8)),
 		Emit.jmp("runtime_heap_lists_block"),
 		Emit.mark("runtime_heap_lists_classed"),
@@ -2171,36 +2190,37 @@ lists_check_items = [
 		Emit.cmp_imm(R10, most_class * class_bytes),
 		Emit.jcc(Be, "runtime_heap_lists_class"),
 		Emit.load(Rax, free_blocks_place),
-		Emit.cmp(R9, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
-		Emit.zero(R9),
+		Emit.cmp(R11, Rax),
+		Emit.jcc(Ne, bad("list_count")),
+		Emit.zero(R11),
 		Emit.load(Rsi, runs_place),
 		Emit.mark("runtime_heap_lists_run"),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(E, "runtime_heap_lists_ran"),
+		Emit.mov(R8, Rsi),
 		Emit.load(Rax, first_page_place),
 		Emit.cmp(Rsi, Rax),
-		Emit.jcc(B, "runtime_heap_bad"),
+		Emit.jcc(B, bad("run_outside")),
 		Emit.load(Rax, next_page_place),
 		Emit.cmp(Rsi, Rax),
-		Emit.jcc(Ae, "runtime_heap_bad"),
+		Emit.jcc(Ae, bad("run_outside")),
 		Emit.mov(Rax, Rsi),
 		Emit.bit_and_imm(Rax, page_size - 1),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("run_aligned")),
 		Emit.load(R10, Emit.mem(Rsi, 8)),
 		Emit.test(R10, R10),
-		Emit.jcc(E, "runtime_heap_bad"),
-		Emit.plus(R9, R10),
+		Emit.jcc(E, bad("run_empty")),
+		Emit.plus(R11, R10),
 		Emit.load(Rax, free_pages_place),
-		Emit.cmp(R9, Rax),
-		Emit.jcc(A, "runtime_heap_bad"),
+		Emit.cmp(R11, Rax),
+		Emit.jcc(A, bad("runs_long")),
 	],
 	page_number_items(Rdx),
 	[
 		Emit.mark("runtime_heap_lists_page"),
 		Emit.byte_load(Rax, table_entry(Rdx)),
 		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.jcc(Ne, bad("run_page_taken")),
 		Emit.plus_imm(Rdx, 1),
 		Emit.minus_imm(R10, 1),
 		Emit.jcc(Ne, "runtime_heap_lists_page"),
@@ -2208,8 +2228,8 @@ lists_check_items = [
 		Emit.jmp("runtime_heap_lists_run"),
 		Emit.mark("runtime_heap_lists_ran"),
 		Emit.load(Rax, free_pages_place),
-		Emit.cmp(R9, Rax),
-		Emit.jcc(Ne, "runtime_heap_bad"),
+		Emit.cmp(R11, Rax),
+		Emit.jcc(Ne, bad("runs_count")),
 		Emit.ret,
 	],
 ].join()
@@ -2249,7 +2269,7 @@ block_check_items = [
 		Emit.mov(Rsi, Rdx),
 		Emit.shr(Rsi, Boxing.tag_shift),
 		Emit.cmp_imm(Rsi, Boxing.first_tag),
-		Emit.jcc(Ae, "runtime_heap_bad_element"),
+		Emit.jcc(Ae, bad("item_kind")),
 		Emit.cmp_imm(Rax, Heap.element_code(Int32)),
 		Emit.jcc(Ne, "runtime_heap_block_next"),
 		Emit.to_xmm(Xmm0, Rdx),
@@ -2257,7 +2277,7 @@ block_check_items = [
 		Instruction(Cvtsi2sd32({ to: Xmm1, from: Rsi })),
 		Instruction(MovqFromXmm({ to: Rsi, from: Xmm1 })),
 		Emit.cmp(Rsi, Rdx),
-		Emit.jcc(Ne, "runtime_heap_bad_element"),
+		Emit.jcc(Ne, bad("item_kind")),
 		Emit.mark("runtime_heap_block_next"),
 		Emit.plus_imm(Rdi, 8),
 		Emit.minus_imm(Rcx, 1),
@@ -2308,19 +2328,19 @@ block_header_check_items = [
 	Emit.mov(Rcx, Rax),
 	Emit.shr(Rcx, 48),
 	Emit.cmp_imm(Rcx, lowest_code),
-	Emit.jcc(B, "runtime_heap_bad"),
+	Emit.jcc(B, bad("header_kind")),
 	Emit.cmp_imm(Rcx, highest_code),
-	Emit.jcc(A, "runtime_heap_bad"),
+	Emit.jcc(A, bad("header_kind")),
 	Emit.shl(Rax, 16),
 	Emit.shr(Rax, 16),
 	Emit.mov(Rdx, Rax),
 	Emit.bit_and_imm(Rdx, 7),
-	Emit.jcc(Ne, "runtime_heap_bad"),
+	Emit.jcc(Ne, bad("header_odd")),
 	Emit.lea(Rdx, Emit.mem(Rax, 8)),
 	Emit.cmp(Rdx, Rdi),
-	Emit.jcc(Be, "runtime_heap_bad"),
+	Emit.jcc(Be, bad("header_small")),
 	Emit.cmp(Rdx, R10),
-	Emit.jcc(A, "runtime_heap_bad"),
+	Emit.jcc(A, bad("header_big")),
 	Emit.load(Rdx, Heap.asked_place),
 	Emit.plus(Rdx, Rax),
 	Emit.store(Heap.asked_place, Rdx),
@@ -2333,7 +2353,7 @@ block_header_check_items = [
 	Emit.lea(Rdi, Emit.mem(R9, 8)),
 	Emit.call(Heap.block_start),
 	Emit.cmp(Rax, R9),
-	Emit.jcc(Ne, "runtime_heap_bad"),
+	Emit.jcc(Ne, bad("header_start")),
 	Emit.lea(
 		Rdi,
 		Emit.mem_index({
@@ -2344,8 +2364,338 @@ block_header_check_items = [
 	),
 	Emit.call(Heap.block_start),
 	Emit.cmp(Rax, R9),
-	Emit.jcc(Ne, "runtime_heap_bad"),
+	Emit.jcc(Ne, bad("header_start")),
 ]
+
+## **THE HEAP'S CHECKS, EACH WITH ITS OWN TEXT.** Each check that can stop
+## the program: its name (its label, `bad(name)`), what it found, and its
+## subject, which the stop's detail names: the block whose header is at
+## `r9`, the page that starts at `r8`, or neither (a count over the whole
+## heap). The collector's trace jumps to `unknown_kind`; the walk and its
+## lists' and header's checks to the rest.
+heap_checks : List(
+	{
+		name : Str,
+		text : Str,
+		subject : [Block, Page, Whole],
+	},
+)
+heap_checks = [
+	{
+		name: "unknown_kind",
+		text: "the collector traced a block of no known kind",
+		subject: Block,
+	},
+	{
+		name: "free_page_counted",
+		text: "the heap walk found a free page whose count of marked blocks is not 0",
+		subject: Page,
+	},
+	{
+		name: "page_class",
+		text: "the heap walk found a page whose table byte names no size class",
+		subject: Page,
+	},
+	{
+		name: "marked_past_count",
+		text: "the heap walk found a marked block past its page's count of marked blocks",
+		subject: Block,
+	},
+	{
+		name: "free_in_block",
+		text: "the heap walk found a block not taken that lies inside a block taken",
+		subject: Block,
+	},
+	{
+		name: "page_marks_left",
+		text: "the heap walk found a page with fewer marked blocks than its count",
+		subject: Page,
+	},
+	{
+		name: "large_counted",
+		text: "the heap walk found a large block's first page with a count of marks",
+		subject: Page,
+	},
+	{
+		name: "large_past_end",
+		text: "the heap walk found a large block reaching past the heap's last page",
+		subject: Page,
+	},
+	{
+		name: "large_rest",
+		text: "the heap walk found a large block's later page not marked as one",
+		subject: Page,
+	},
+	{
+		name: "list_long",
+		text: "the heap walk found a free list longer than the free blocks it counted",
+		subject: Block,
+	},
+	{
+		name: "list_outside",
+		text: "the heap walk found a free list's block outside the heap",
+		subject: Block,
+	},
+	{
+		name: "list_header",
+		text: "the heap walk found a free list's block whose header is not 0",
+		subject: Block,
+	},
+	{
+		name: "list_class",
+		text: "the heap walk found a free list's block in a page of another size class",
+		subject: Block,
+	},
+	{
+		name: "list_unswept",
+		text: "the heap walk found a free list's block in a page not swept yet",
+		subject: Block,
+	},
+	{
+		name: "list_aligned",
+		text: "the heap walk found a free list's block not at a multiple of its size",
+		subject: Block,
+	},
+	{
+		name: "list_count",
+		text: "the heap walk found free lists holding fewer blocks than it counted free",
+		subject: Whole,
+	},
+	{
+		name: "run_outside",
+		text: "the heap walk found a run of free pages outside the heap",
+		subject: Page,
+	},
+	{
+		name: "run_aligned",
+		text: "the heap walk found a run of free pages not at a page's start",
+		subject: Page,
+	},
+	{
+		name: "run_empty",
+		text: "the heap walk found a run of no free pages",
+		subject: Page,
+	},
+	{
+		name: "runs_long",
+		text: "the heap walk found runs holding more pages than it counted free",
+		subject: Page,
+	},
+	{
+		name: "run_page_taken",
+		text: "the heap walk found a run of free pages holding a page taken",
+		subject: Page,
+	},
+	{
+		name: "runs_count",
+		text: "the heap walk found runs holding fewer pages than it counted free",
+		subject: Whole,
+	},
+	{
+		name: "item_kind",
+		text: "the heap walk found an array's item that its element kind doesn't hold",
+		subject: Block,
+	},
+	{
+		name: "header_kind",
+		text: "the heap walk found a block whose header holds no kind's code",
+		subject: Block,
+	},
+	{
+		name: "header_odd",
+		text: "the heap walk found a block whose bytes asked are not a multiple of 8",
+		subject: Block,
+	},
+	{
+		name: "header_small",
+		text: "the heap walk found a block whose bytes asked fit a smaller size class",
+		subject: Block,
+	},
+	{
+		name: "header_big",
+		text: "the heap walk found a block whose bytes asked pass its block's size",
+		subject: Block,
+	},
+	{
+		name: "header_start",
+		text: "the heap walk found a block the interior pointer search doesn't find",
+		subject: Block,
+	},
+]
+
+## The label a heap check jumps to when it fails.
+bad : Str -> Str
+bad = |name| "runtime_heap_bad_${name}"
+
+## The label of a heap check's text.
+check_text : Str -> Str
+check_text = |name| "runtime_text_heap_bad_${name}"
+
+## Each check's stop: its text in `rsi`, then the stop that keeps its
+## subject.
+checks_items : List(Assembly.Statement)
+checks_items =
+	heap_checks
+		.map(
+			|{ name, text: _, subject }| {
+				stop =
+					match subject {
+						Block => RuntimeBuilders.heap_block_stop
+						Page => RuntimeBuilders.heap_page_stop
+						Whole => RuntimeBuilders.heap_stop
+					}
+				[
+					Emit.mark(bad(name)),
+					Emit.address_of(Rsi, check_text(name)),
+					Emit.jmp(stop),
+				]
+			},
+		)
+		.join()
+
+## What a check's subject is, in `subject_kind_place`: none (0, as the
+## state starts), a block or a page.
+subject_code : [Block, Page] -> I64
+subject_code = |subject|
+	match subject {
+		Block => 1
+		Page => 2
+	}
+
+## The two stops that keep a check's subject, a block at `r9` or a page at
+## `r8`, then go to the heap's stop, `rsi` kept.
+subject_stops_items : List(Assembly.Statement)
+subject_stops_items = [
+	Emit.mark(RuntimeBuilders.heap_block_stop),
+	Emit.store(subject_place, R9),
+	Emit.imm(Rax, subject_code(Block)),
+	Emit.store(subject_kind_place, Rax),
+	Emit.jmp(RuntimeBuilders.heap_stop),
+	Emit.mark(RuntimeBuilders.heap_page_stop),
+	Emit.store(subject_place, R8),
+	Emit.imm(Rax, subject_code(Page)),
+	Emit.store(subject_kind_place, Rax),
+	Emit.jmp(RuntimeBuilders.heap_stop),
+]
+
+## The label of a kind's word, as a stop's detail writes it.
+kind_text : Heap.BlockKind -> Str
+kind_text = |kind| "runtime_text_heap_kind_${kind_word(kind)}"
+
+## The detail's own texts.
+detail_texts : List((Str, Str))
+detail_texts = [
+	("runtime_text_heap_block", " (the block at 0x"),
+	("runtime_text_heap_page", " (the page at 0x"),
+	("runtime_text_heap_of_kind", ", of kind "),
+	("runtime_text_heap_no_kind", "no known kind"),
+	("runtime_text_heap_header", ", its header 0x"),
+	("runtime_text_heap_closed", ")\n"),
+	("runtime_text_heap_line", "\n"),
+]
+
+## The detail's routines: the text whose address is in `rsi` written to
+## stderr, and the 16 hex digits of `r8`.
+detail_text : Str
+detail_text = "runtime_heap_detail_text"
+
+detail_hex : Str
+detail_hex = "runtime_heap_detail_hex"
+
+## `runtime_heap_detail`, which a stop calls after a check's text: the
+## subject the check kept, a block as its address, its kind's name and its
+## header, a page as its address, and the line ended. It reads only the
+## state and the subject's header, and writes to stderr: it allocates
+## nothing, so a stop may call it (RuntimeBuilders' `stops_checked`). It
+## changes `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9` and `r11`.
+detail_items : List(Assembly.Statement)
+detail_items = {
+	written = |label| [Emit.address_of(Rsi, label), Emit.call(detail_text)]
+	named =
+		Heap.kinds
+			.map(
+				|kind| {
+					past = "runtime_heap_detail_past_${kind_word(kind)}"
+					[
+						Emit.cmp_imm(Rax, Heap.kind_code(kind)),
+						Emit.jcc(Ne, past),
+						Emit.address_of(Rsi, kind_text(kind)),
+						Emit.jmp("runtime_heap_detail_named"),
+						Emit.mark(past),
+					]
+				},
+			)
+			.join()
+	[
+		[
+			Emit.mark(Heap.detail),
+			Emit.load(Rax, subject_kind_place),
+			Emit.cmp_imm(Rax, subject_code(Block)),
+			Emit.jcc(E, "runtime_heap_detail_block"),
+			Emit.cmp_imm(Rax, subject_code(Page)),
+			Emit.jcc(E, "runtime_heap_detail_page"),
+		],
+		written("runtime_text_heap_line"),
+		[Emit.ret, Emit.mark("runtime_heap_detail_page")],
+		written("runtime_text_heap_page"),
+		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		written("runtime_text_heap_closed"),
+		[Emit.ret, Emit.mark("runtime_heap_detail_block")],
+		written("runtime_text_heap_block"),
+		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		written("runtime_text_heap_of_kind"),
+		[
+			Emit.load(Rax, subject_place),
+			Emit.load(Rax, Emit.mem(Rax, 0)),
+			Emit.shr(Rax, 48),
+		],
+		named,
+		[
+			Emit.address_of(Rsi, "runtime_text_heap_no_kind"),
+			Emit.mark("runtime_heap_detail_named"),
+			Emit.call(detail_text),
+		],
+		written("runtime_text_heap_header"),
+		[
+			Emit.load(R8, subject_place),
+			Emit.load(R8, Emit.mem(R8, 0)),
+			Emit.call(detail_hex),
+		],
+		written("runtime_text_heap_closed"),
+		[
+			Emit.ret,
+			Emit.mark(detail_text),
+			Emit.load(Rdx, Emit.mem(Rsi, 0)),
+			Emit.plus_imm(Rsi, 8),
+			Emit.imm(Rdi, 2),
+			Emit.call("runtime_write_all"),
+			Emit.ret,
+			# Each digit from the highest: its character's one-byte string
+			# written.
+			Emit.mark(detail_hex),
+			Emit.imm(R9, 16),
+			Emit.mark("runtime_heap_detail_digit"),
+			Emit.mov(Rax, R8),
+			Emit.shr(Rax, 60),
+			Emit.cmp_imm(Rax, 10),
+			Emit.jcc(B, "runtime_heap_detail_decimal"),
+			Emit.plus_imm(Rax, 0x61 - 0x30 - 10),
+			Emit.mark("runtime_heap_detail_decimal"),
+			Emit.plus_imm(Rax, 0x30),
+		],
+		RuntimeBuilders.one_byte_text_items,
+		[
+			Emit.lea(Rsi, Emit.mem(Rax, 8)),
+			Emit.imm(Rdx, 1),
+			Emit.imm(Rdi, 2),
+			Emit.call("runtime_write_all"),
+			Emit.shl(R8, 4),
+			Emit.minus_imm(R9, 1),
+			Emit.jcc(Ne, "runtime_heap_detail_digit"),
+			Emit.ret,
+		],
+	].join()
+}
 
 ## The lowest and highest kinds' codes: the codes from the one to the other
 ## are exactly the kinds' (the expect below), so the header check's two
@@ -2380,7 +2730,7 @@ expect word_bits("heapwalk") == 0x6b6c617770616568
 
 ## The state's places fit before the first page's room, and every
 ## displacement past `r15` fits 32 bits.
-expect state_size == 168 + 32 * 12 + 32768 + 32768 * 8
+expect state_size == 184 + 32 * 12 + 32768 + 32768 * 8
 
 ## A header's bytes asked lie below its mark: the heap holds no block of
 ## 2^47 bytes.

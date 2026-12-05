@@ -652,6 +652,7 @@ Runtime :: [].{
 		"runtime_flush",
 		"runtime_write_all",
 	]
+		.concat(Heap.detail_calls)
 
 	## Every routine of this module's, which `RuntimeCode` lays down before
 	## `LanguageRoutines.items`, `ArrayMethods.items`, `Inspect.items`,
@@ -663,6 +664,7 @@ Runtime :: [].{
 		output_items,
 		heap_exit_items,
 		stop_items,
+		heap_stop_items,
 		write_value_items,
 		number_items,
 		NumberShortest.items,
@@ -850,6 +852,21 @@ stop_items =
 		.append(Emit.mark(RuntimeBuilders.no_heap))
 		.append(Emit.address_of(Rsi, "runtime_text_no_heap"))
 		.concat(message_exit_items)
+
+## A heap check's stop: what was buffered written, its text at `rsi`, then
+## the block or the page it found wrong (Heap's `runtime_heap_detail`), and
+## the exit is 1.
+heap_stop_items : List(Assembly.Statement)
+heap_stop_items = [
+	Runtime.stop_start_items(RuntimeBuilders.heap_stop),
+	Runtime.message_written_items,
+	[
+		Emit.call(Heap.detail),
+		Emit.imm(Rdi, 1),
+		Emit.imm(Rax, 231),
+		Emit.syscall,
+	],
+].join()
 
 ## The string at `rsi` (its length, then its bytes) written to stderr,
 ## then the exit, 1. A stop with no heap has no buffer to write first.
