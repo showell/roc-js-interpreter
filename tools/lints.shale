@@ -154,12 +154,12 @@ const HELD = {
   -- 112 -> 111 with race-argv: BuiltinLowering.date_items went into
   -- undeclared_items, the one home of the names the front end declares
   -- nowhere (`Date`, `process`), Lowering's one caller.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 111,
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 109, -- generic-registers: two single-use helpers went with Registers' cold set
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.
   ["wasm/find_calls_nested_three_deep/concat_chain"] = 72, -- wasm-anyarrays: one routine reads both kinds of items, and a literal's items are stored in a loop; wasm-page: kind_kept's chain went with it
-  ["x86/find_calls_nested_three_deep/concat_chain"] = 186, -- kava-step3b: OwnedLowering's two routines, built as the runtime's are
+  ["x86/find_calls_nested_three_deep/concat_chain"] = 185, -- generic-registers: the hot-copy expect's chain went with it; kava-step3b: OwnedLowering's two routines, built as the runtime's are
 }
 
 -- The number a summary gives for a check: "check N", or "N check" for

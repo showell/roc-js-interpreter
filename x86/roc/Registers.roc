@@ -355,11 +355,7 @@ is_frame_pointer = |register| X86.register_index(register) == X86.register_index
 promotes_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
 promotes_to = |statements, expected|
 	Assembly.assemble(
-		Registers.promote_statements({
-			statements,
-			frame_bytes: 16,
-			worth_renaming: True,
-		}),
+		Registers.promote_statements({ statements, frame_bytes: 16, worth_renaming: True }),
 	)
 		== Assembly.assemble(expected)
 
@@ -576,11 +572,7 @@ expect {
 			Instruction(Pop(Rbp)),
 			Instruction(Ret),
 		])
-	promoted = Registers.promote_statements({
-		statements,
-		frame_bytes: 32,
-		worth_renaming: True,
-	})
+	promoted = Registers.promote_statements({ statements, frame_bytes: 32, worth_renaming: True })
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
 	for statement in promoted {
@@ -641,19 +633,23 @@ expect {
 		MovMemReg({ to: place(displacement), from: Rcx }),
 	)
 	carrying = |head, displacement|
-		[Assembly.Statement.Mark(head)]
-			.concat(List.repeat(load(displacement), 3))
-			.append(store(displacement))
-	fast =
-		carrying("code_0_1", -48)
-			.concat(List.repeat(load(-56), 4))
-			.append(JmpTo("code_0_1"))
-	generic =
-		carrying("code_0_2", -8)
-			.concat(List.repeat(load(-16), 7))
-			.concat(List.repeat(load(-24), 6))
-			.concat(List.repeat(load(-32), 5))
-			.append(JmpTo("code_0_2"))
+		[
+			[Assembly.Statement.Mark(head)],
+			List.repeat(load(displacement), 3),
+			[store(displacement)],
+		].join()
+	fast = [
+		carrying("code_0_1", -48),
+		List.repeat(load(-56), 4),
+		[JmpTo("code_0_1")],
+	].join()
+	generic = [
+		carrying("code_0_2", -8),
+		List.repeat(load(-16), 7),
+		List.repeat(load(-24), 6),
+		List.repeat(load(-32), 5),
+		[JmpTo("code_0_2")],
+	].join()
 	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
 		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
@@ -670,12 +666,8 @@ expect {
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
 	]
-	statements = entry.concat(fast).concat(generic).concat(exit)
-	promoted = Registers.promote_statements({
-		statements,
-		frame_bytes: 64,
-		worth_renaming: True,
-	})
+	statements = [entry, fast, generic, exit].join()
+	promoted = Registers.promote_statements({ statements, frame_bytes: 64, worth_renaming: True })
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
 	var $in_frame = []
