@@ -51,9 +51,17 @@ KavaRules :: [].{
 	##   a name by itself is a number's.
 	claims_measured : KavaState.State -> Try({}, Lexer.Fault)
 	claims_measured = |reader| {
+		# An addition whose enforcement isn't built is refused by its place,
+		# as `enforced_only` refuses: a drafted one before the claim comes
+		# first.
+		drafted_first = reader.drafted.map(|drafted| drafted.index).min()
 		for costed in reader.cost_claims {
 			at = KavaState.token_at(reader, costed.claim.token)
 			refuse = |why| Err({ why, line: at.line, column: at.column })
+			unenforced = |what| match drafted_first {
+				Ok(index) if index < costed.claim.token => KavaRules.enforced_only(reader)
+				_ => refuse(what)
+			}
 			named = if costed.name == "" {
 				"a function with no name"
 			} else {
@@ -67,11 +75,11 @@ KavaRules :: [].{
 			}
 			unusable = "isn't enforced yet, so a program can't use it"
 			if unbuilt != "" {
-				return refuse("a `cost` claim on ${unbuilt} ${unusable}")
+				return unenforced("a `cost` claim on ${unbuilt} ${unusable}")
 			}
 			if costed.name == "" or !reader.sizes.contains(costed.name) {
 				unmeasured = "a `cost` claim on ${named}, which has no `size` generator,"
-				return refuse("${unmeasured} ${unusable}")
+				return unenforced("${unmeasured} ${unusable}")
 			}
 			match costed.claim.over {
 				Over({ size, .. }) => {
