@@ -2599,6 +2599,11 @@ pointer_checks = {
 					text: "${whose} points into a block the last collection didn't mark",
 					subject: Block,
 				},
+				{
+					name: pointer_check({ kind, at, what: "outside" }),
+					text: "${whose} points outside the bytes its block was asked for",
+					subject: Block,
+				},
 			])
 			$out = match counted {
 				Uncounted => $out
@@ -2682,24 +2687,13 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 	counts =
 		match counted {
 			Uncounted => []
-			# The room from the items' address to the end of the bytes asked
-			# of their block, in `rdx`, holds the capacity's items; the length
-			# is at most the capacity.
+			# The room from the address to the end of the bytes asked, in
+			# 8-byte items (the address lies within them, so it never wraps),
+			# holds the capacity's items; the length is at most the capacity.
 			LengthAndCapacity => [
-				Emit.load(Rdx, Emit.mem(Rsi, 0)),
-				Emit.shl(Rdx, asked_shift),
-				Emit.shr(Rdx, asked_shift),
-				Emit.lea(
-					Rdx,
-					Emit.mem_index({
-						base: Rsi,
-						index: Rdx,
-						displacement: 8,
-					}),
-				),
 				Emit.minus(Rdx, Rdi),
+				Emit.shr(Rdx, 3),
 				Emit.load(Rax, Emit.mem(R9, 16)),
-				Emit.shl(Rax, 3),
 				Emit.cmp(Rax, Rdx),
 				Emit.jcc(A, failed("room")),
 				Emit.load(Rax, Emit.mem(R9, 8)),
@@ -2731,7 +2725,25 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 			Emit.imm(Rax, mark_bit),
 			Emit.test(Rdx, Rax),
 			Emit.jcc(E, failed("dead")),
+			# The address lies within the block's bytes asked, from the first
+			# past its header to their end (an empty room's address), in `rdx`.
 			Emit.mark("${label}_live"),
+			Emit.lea(Rax, Emit.mem(Rsi, 8)),
+			Emit.cmp(Rdi, Rax),
+			Emit.jcc(B, failed("outside")),
+			Emit.load(Rdx, Emit.mem(Rsi, 0)),
+			Emit.shl(Rdx, asked_shift),
+			Emit.shr(Rdx, asked_shift),
+			Emit.lea(
+				Rdx,
+				Emit.mem_index({
+					base: Rsi,
+					index: Rdx,
+					displacement: 8,
+				}),
+			),
+			Emit.cmp(Rdi, Rdx),
+			Emit.jcc(A, failed("outside")),
 		],
 		counts,
 	].join()
