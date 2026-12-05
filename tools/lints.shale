@@ -1,5 +1,5 @@
 -- **SHALE'S ROC RECIPES OVER EVERY .roc FILE GIT TRACKS, EACH COUNT HELD
--- EXACT**: the parse recipes roc-apps' tools/quality.shale ran over js/ and
+-- AT ZERO OR UNDER ITS CEILING**: the parse recipes roc-apps' tools/quality.shale ran over js/ and
 -- js-book/ while they were roc-apps' folders, with the same arguments and in
 -- the same shape, so the counts line up with what roc-apps reported: each
 -- recipe runs over each project (a top-level folder holding .roc files) on
@@ -15,13 +15,14 @@
 -- git tracks there, so a build's output never enters a count and a file the
 -- glob missed never leaves one.
 --
--- A count is held exactly, never "at most": HELD names each that isn't zero.
+-- A count HELD doesn't name is held at zero, exactly. HELD names each that
+-- isn't, as a ceiling: the count may be that or less, never more.
 -- **THE COUNTS ARE A DEBT ON THE WAY TO ZERO**, taken when js/ and js-book/
 -- moved here from roc-apps (its master 6a5dc06c, 2026-11-24): roc-apps'
 -- baseline held js/ at an older, smaller tree, so these are the findings the
--- code had at the move, not counts anyone chose. One that falls is a fix,
--- and moves HELD down in the same commit; one that rises is a new finding,
--- to fix rather than hold. The typed counts roc-apps kept (roc-types'
+-- code had at the move, not counts anyone chose. One that falls passes, and
+-- its line says so, so a sweep can lower the ceiling; one that rises is a
+-- new finding, to fix rather than hold. The typed counts roc-apps kept (roc-types'
 -- `unreached` 2) are not here: they need roc-types, which this gate doesn't
 -- run.
 --
@@ -291,8 +292,8 @@ function judge(lint, place, result, judged)
     judged[key] = true
     local want = get(HELD, key, 0)
     local got = get(result.counts, c[1], 0)
-    if got ~= want then push(wrong, c[1] .. " is " .. got .. ", held at " .. want) end
-    if want ~= 0 then push(said, c[1] .. " " .. want) end
+    if got > want then push(wrong, c[1] .. " is " .. got .. ", held at " .. (want == 0 and "0" or ("at most " .. want))) end
+    if want ~= 0 then push(said, c[1] .. " " .. got .. (got < want and (" (under its ceiling of " .. want .. ")") or "")) end
   end
   if #wrong == 0 then
     print("PASS  roc recipe " .. lint.recipe .. " on " .. place .. ": " .. (#said == 0 and "all at zero" or ("zero but " .. join(said, ", "))))

@@ -1,10 +1,7 @@
 -- budget: steps=20000000
 -- x86/hello.shale: milestone 1 of the x86-64 backend, checked end to end.
--- It runs the backend's expects (`roc test x86/roc/Hello.roc`, which runs those
--- of every module the driver imports: each instruction's bytes, the
--- assembler's patches, the ELF headers), holding their number to EXPECTS
--- exactly. Then it builds x86/roc/Hello.roc on the dev backend (tools/roc_build.shale, through
--- the prelude's built_roc), asks it for the executable that prints
+-- It builds x86/roc/Hello.roc on the dev backend (tools/roc_build.shale,
+-- through the prelude's built_roc), asks it for the executable that prints
 -- "Hello, world!" and a newline, writes that executable under the build
 -- mount, makes it executable, runs it, and holds what it printed and its exit
 -- code exactly. From the repository's root:
@@ -14,20 +11,21 @@
 -- x86-hello prints the executable's bytes as hex, which x86/executables.shale
 -- carries to the file.
 --
--- The last line is `x86/hello: ...` with the expects' count and the file's
--- size, or a stop that says what differed.
+-- The backend's expects (each instruction's bytes, the assembler's patches,
+-- the ELF headers) are reached by x86/roc/JsToX86.roc's too, so
+-- x86/fib.shale runs them, with the compiler's.
+--
+-- The last line is `x86/hello: ...` with the file's size, or a stop that
+-- says what differed.
 
 use("./executables.shale")
 
 const WHO = "x86/hello.shale"
-const EXPECTS = 139 -- held: additive
 const TEXT = "Hello, world!\n"
 const EXPECTED_OUTPUT = "Hello, world!\n"
 const EXPECTED_CODE = 0
 
 function main()
-  local expects = expects_passed(WHO, "Hello.roc")
-  if expects ~= EXPECTS then fail(WHO .. ": roc test x86/roc/Hello.roc ran " .. expects .. " expects, held at " .. EXPECTS) end
   local exe = built_roc(WHO, "x86/roc/Hello.roc", "x86-hello", "dev")
   local path = executables_dir() .. "/hello"
   local size = written_executable(WHO, exe, TEXT, path)
@@ -37,7 +35,7 @@ function main()
   if r.code ~= EXPECTED_CODE then push(wrong, "it exited " .. r.code .. ", not " .. EXPECTED_CODE) end
   if r.out ~= EXPECTED_OUTPUT then push(wrong, "it printed " .. json_write(r.out) .. ", not " .. json_write(EXPECTED_OUTPUT)) end
   if #wrong > 0 then fail(WHO .. ": the " .. size .. "-byte executable at " .. path .. " was wrong: " .. join(wrong, "; ")) end
-  print("x86/hello: " .. expects .. " expects passed; a " .. size .. "-byte static executable, every byte the Roc's, printed " .. json_write(EXPECTED_OUTPUT) .. " and exited " .. EXPECTED_CODE)
+  print("x86/hello: a " .. size .. "-byte static executable, every byte the Roc's, printed " .. json_write(EXPECTED_OUTPUT) .. " and exited " .. EXPECTED_CODE)
 end
 
 main()
