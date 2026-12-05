@@ -23,6 +23,7 @@
 ## Printing.roc's trap routine, with `number_text`: without the grammar's
 ## recognizer, text that is no number (NaN in node) can't be told from a
 ## valid form not compiled here, so neither is guessed.
+import Arrays
 import StringLayout
 import Strings
 import Wasm
@@ -298,9 +299,12 @@ array_instructions = |places| {
 			Call(places.values_import),
 		],
 		checked,
+		Arrays.new_called_instructions({
+			count: 0,
+			held: Settled(Text),
+			new: places.new_array,
+		}),
 		[
-			I32Const(0),
-			Call(places.new_array),
 			LocalSet(array),
 			LocalGet(buffer),
 			LocalGet(bytes),

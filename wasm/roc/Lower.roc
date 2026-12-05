@@ -7109,7 +7109,6 @@ array_made = |context, { low, count, at }| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
 	base = size - count
-	routine = |number| Call(ready.routines + Strings.routines_count + number)
 	items = ready.stack_entries.drop_first(base).map(|entry| entry.kind)
 	held = match items.first() {
 		Err(_) => {
@@ -7156,7 +7155,11 @@ array_made = |context, { low, count, at }| {
 	made = List.join([
 		ready.out,
 		remade_freed(context, { routines: ready.routines, at }),
-		[I32Const(count.to_i32_wrap()), routine(Arrays.new_routine)],
+		Arrays.new_called_instructions({
+			count: count.to_i32_wrap(),
+			held,
+			new: ready.routines + Strings.routines_count + Arrays.new_routine,
+		}),
 		kept,
 		[LocalSet(ready.texts)],
 	])

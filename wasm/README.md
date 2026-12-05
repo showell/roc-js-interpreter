@@ -172,13 +172,14 @@ supervision.
   doubles, musl's `fmod` ported, for the pairs Lower.roc's inline `rem_s`
   doesn't take.
 - **[roc/Arrays.roc](roc/Arrays.roc)** is the runtime's arrays, js-x86's
-  layout: the heap's 8-byte header (the kind code, 15 Int32Array for an
-  array of numbers, never lowered to js-x86's 14 NumbersArray since nothing
-  here reads it, or 2 Array, an array of values, from its first store of
-  one; and the bytes asked),
+  layout: the heap's 8-byte header (the kind code, true from the block's
+  birth: 14 NumbersArray for an array of numbers, 2 Array for one of
+  values, 16 BooleanBytes for one of booleans, and for items grown out of
+  the record 3 Items, or 17 RawItems for bytes; and the bytes asked),
   then the record (length, capacity, items' address) with room for at least
-  4 items, each 8 bytes, a number's double or a value NaN-boxed as Boxing
-  boxes it; the array itself is boxed with the tag 0xFFFB. Its routines are
+  32 bytes of items, each 8 bytes (a number's double or a value NaN-boxed as
+  Boxing boxes it) or one byte (a boolean), the capacity counting items of
+  that stride; the array itself is boxed with the tag 0xFFFB. Its routines are
   `new`, `item`, `store` and `push` (a full array copied to
   twice its room), and the values' `value_item`, `value_store` and
   `value_push`. An index outside the array traps: node's `undefined` and
@@ -671,8 +672,7 @@ reading each other's fields), and objects kept allocated because their
 identity is asked or because they escape on one branch;
 arrays of objects of one shape, of strings and of booleans (a sieve),
 arrays of arrays (a grid) and of objects holding arrays of objects,
-walked two deep, and an array's header kind from Int32 to Numbers and to
-Values. Each
+walked two deep, and arrays of numbers that are and aren't whole. Each
 program in [tests/refused/](tests/refused/) names in its first line,
 `// refused: <text>`, the refusal it must come to (a variable holding a
 number and a string, or a number and a boolean, a closure over a variable that changes, a constant a

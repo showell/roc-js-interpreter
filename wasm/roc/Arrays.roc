@@ -1,38 +1,35 @@
 ## This module is the WebAssembly runtime's arrays: their layout in linear
 ## memory and the routines the lowering (wasm/roc/Lower.roc) calls, each
-## plain Roc data, `List(Wasm.Instruction)`, as Strings.roc's are, and the
-## mark of an array's items, which the lowering keeps in the array's kind.
+## plain Roc data, `List(Wasm.Instruction)`, as Strings.roc's are.
 ##
 ## **An array is js-x86's array** (x86/roc/Heap.roc, x86/roc/Runtime.roc's
 ## `container_items`). Its block starts with the heap's 8-byte header: the
-## block's kind code in the top 16 bits (15 an Int32Array, every item a whole
-## number of 32 bits and never -0; 14 a NumbersArray, every item a double;
-## 3 the items' own block once they outgrow the record) and the bytes asked
-## in the low 47. Past the header is the record, which the array's value
-## points at: its length, its capacity and its items' address, 8 bytes each,
-## then room for its first items, at least 4. An item is 8 bytes, a number
-## its double's bits. A value that is an array is NaN-boxed with Boxing's tag
-## 0xFFFB and the record's address, an `i64`.
+## block's kind code in the top 16 bits and the bytes asked in the low 47.
+## Past the header is the record, which the array's value points at: its
+## length, its capacity and its items' address, 8 bytes each, then room for
+## its first items, 32 bytes or more. A value that is an array is NaN-boxed
+## with Boxing's tag 0xFFFB and the record's address, an `i64`.
 ##
-## **An array of numbers' element kind is not kept**: `new` writes Int32
-## and no store changes it, though js-x86 lowers it to Numbers at the first
-## item that isn't a whole number of 32 bits. Nothing in a module reads it
-## (each item is read as its field says), and keeping it cost a call at
-## every store. An array
-## of values (Heap.roc's kind 2, Array) is one whose items are strings,
-## booleans, arrays or objects, NaN-boxed as Boxing boxes every value; its
-## routines are `value_item_routine`, `value_store_routine` and
-## `value_push_routine`, and every store
-## of an item sets its kind to Values, as js-x86's first store of a value
-## that isn't a number does. An empty literal starts as Int32, as js-x86's.
+## **Every header says what its block holds**, from the block's birth, by
+## the layout of its items (`record_code`): an array of numbers is a
+## NumbersArray (14), each item a double's bits, 8 bytes; an array of
+## strings, arrays or objects an Array (2), each item a value boxed as
+## Boxing boxes it, 8 bytes; an array of booleans a BooleanBytes (16), each
+## item one byte, 0 or 1. Items that outgrow the record move to a block of
+## their own, Items (3) for 8-byte items, each a value as Boxing reads a
+## double, and RawItems (17) for bytes. No store changes a header, since
+## every item of an array holds what its field says. Codes 16 and 17 are the
+## typed-array design's, which x86's Heap.kinds doesn't hold yet. The record's
+## capacity counts items of its stride, so an array of booleans holds 32 in
+## its record.
 ##
 ## **An array's items' field** (wasm/roc/Fields.roc) is the lowering's
 ## knowledge of what every item holds, kept in the array's kind so kinds
 ## compare by `==`: `Settled(Number)` for an array of numbers, else a
 ## string's, a boolean's, an array's or an object's of one shape, which
-## reads back each item as that shape. Every item of an array holds what its field says, so
-## a store of anything else is refused before the module is made; an array
-## of mixed kinds is refused. While the lowering gathers the kinds, an empty
+## reads back each item as that shape. Every item of an array holds what its
+## field says, so a store of anything else is refused before the module is
+## made; an array of mixed kinds is refused. While the lowering gathers the kinds, an empty
 ## literal's items are `Pending` until a push or a store onto it names them
 ## (Lower.roc's hints).
 ##
@@ -62,9 +59,11 @@ import Wasm
 
 Arrays :: [].{
 
-	## `new(count)`: an array of `count` items (`i32`), its record allocated
-	## with room for at least 4, its length set and its kind Int32; the
-	## caller stores the items. It answers the boxed array.
+	## `new(count, shift, code)`: an array of `count` items (`i32`) of 2^`shift`
+	## bytes each, its record allocated with room for them and at least 32
+	## bytes, its length set and its header's kind `code`
+	## (`new_called_instructions`); the caller stores the items. It answers the
+	## boxed array.
 	new_routine : U64
 	new_routine = 0
 
@@ -89,12 +88,11 @@ Arrays :: [].{
 	value_item_routine = 4
 
 	## `value_store_routine(array, index, x)`: `store_routine`'s, `x` a boxed
-	## `i64`, the kind set to Values.
+	## `i64`.
 	value_store_routine : U64
 	value_store_routine = 5
 
-	## `value_push_routine(array, x)`: `push_routine`'s, `x` a boxed `i64`,
-	## the kind set to Values.
+	## `value_push_routine(array, x)`: `push_routine`'s, `x` a boxed `i64`.
 	value_push_routine : U64
 	value_push_routine = 6
 
@@ -259,6 +257,31 @@ Arrays :: [].{
 		_ => number + Arrays.value_item_routine - Arrays.item_routine
 	}
 
+	## The kind code of the record of an array of these items: a
+	## NumbersArray's for numbers, a BooleanBytes' for booleans, an Array's
+	## for any other.
+	record_code : Fields.Item -> I32
+	record_code = |items| match items {
+		Settled(Number) => numbers_code
+		Settled(Boolean) => booleans_code
+		_ => values_code
+	}
+
+	## The code that makes an array of `count` items held as `held` says,
+	## calling `new` (the routine's function index): its count, its items'
+	## shift and its record's kind code, then the call.
+	new_called_instructions : {
+		count : I32,
+		held : Fields.Item,
+		new : U64,
+	} -> List(Wasm.Instruction)
+	new_called_instructions = |{ count, held, new }| [
+		I32Const(count),
+		I32Const(Arrays.item_shift(held)),
+		I32Const(Arrays.record_code(held)),
+		Call(new),
+	]
+
 	## The code that loads the item at the address on the stack as its wasm
 	## value: a number's double, a boolean's byte, any other's boxed `i64`.
 	item_load_instructions : Fields.Item -> List(Wasm.Instruction)
@@ -270,8 +293,7 @@ Arrays :: [].{
 
 	## The code that stores a literal's items, each's wasm value made by its
 	## code in `items`, in the new array in local `array`: a number's double,
-	## a value's boxed bits, the kind of an array of values set to Values
-	## first.
+	## a boolean's byte, a value's boxed bits.
 	literal_instructions : {
 		array : U64,
 		held : Fields.Item,
@@ -281,11 +303,7 @@ Arrays :: [].{
 		record = [LocalGet(array), I32WrapI64]
 		numbers = held == Settled(Number)
 		booleans = held == Settled(Boolean)
-		var $out = if numbers or booleans or items.is_empty() {
-			[]
-		} else {
-			record.concat(values_kind_instructions)
-		}
+		var $out = []
 		for index in 0..<items.len() {
 			item_code = items.get(index) ?? []
 			value = record.concat(item_code)
@@ -340,14 +358,12 @@ Arrays :: [].{
 		push = first + Arrays.push_routine
 		value_push = first + Arrays.value_push_routine
 		byte_push = first + Arrays.byte_push_routine
-		numbers_kept = |_, _| []
 		numbers_stored = F64Store(Arrays.item_place)
 		bytes_stored = I32Store8(byte_place)
 		values_stored = I64Store(Arrays.item_place)
-		values_kept = |record, _| [LocalGet(record)].concat(values_kind_instructions)
 		[
 			{
-				signature: { parameters: [I32], results: [I64] },
+				signature: { parameters: [I32, I32, I32], results: [I64] },
 				locals: [I32, I32, I32, I32],
 				instructions: new_instructions(allocate),
 			},
@@ -360,7 +376,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, F64, F64], results: [F64] },
 				locals: [I32],
 				instructions: storing_instructions({
-					kept: numbers_kept,
 					store: numbers_stored,
 					push,
 					shift: value_shift,
@@ -370,7 +385,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, F64], results: [F64] },
 				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
-					kept: numbers_kept,
 					store: numbers_stored,
 					allocate,
 					free,
@@ -389,7 +403,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, F64, I64], results: [I64] },
 				locals: [I32],
 				instructions: storing_instructions({
-					kept: values_kept,
 					store: values_stored,
 					push: value_push,
 					shift: value_shift,
@@ -399,7 +412,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, I64], results: [F64] },
 				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
-					kept: values_kept,
 					store: values_stored,
 					allocate,
 					free,
@@ -415,7 +427,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, F64, I32], results: [I32] },
 				locals: [I32],
 				instructions: storing_instructions({
-					kept: numbers_kept,
 					store: bytes_stored,
 					push: byte_push,
 					shift: 0,
@@ -425,7 +436,6 @@ Arrays :: [].{
 				signature: { parameters: [I64, I32], results: [F64] },
 				locals: [I32, I32, I32, I32, I32, I32],
 				instructions: appending_instructions({
-					kept: numbers_kept,
 					store: bytes_stored,
 					allocate,
 					free,
@@ -486,7 +496,11 @@ reserving_instructions = |{ allocate, free }| {
 			I32Add,
 			Call(allocate),
 			LocalTee(items),
+			I64Const(Arrays.header_bits(raw_items_code)),
 			I64Const(Arrays.header_bits(items_code)),
+			LocalGet(shift),
+			I32Eqz,
+			Select,
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -561,30 +575,38 @@ byte_place = { align: 0, offset: 0 }
 array_tag : I64
 array_tag = 0xFFFB
 
-## The kind codes of Heap.roc's `BlockKind`s, in a header's top 16 bits.
-whole_kind_code : I64
-whole_kind_code = 15
+## The kind codes of Heap.roc's `BlockKind`s, in a header's top 16 bits:
+## Array, a record whose items are values; Items, 8-byte items' own block;
+## NumbersArray, a record whose items are doubles. BooleanBytes, a record
+## whose items are bytes, and RawItems, its items' own block, are the
+## typed-array design's codes 16 and 17, not yet in Heap.kinds.
+values_code : I32
+values_code = 2
 
 items_code : I64
 items_code = 3
 
-## Heap.roc's Array: an array whose items are values.
-values_code : I32
-values_code = 2
+numbers_code : I32
+numbers_code = 14
+
+booleans_code : I32
+booleans_code = 16
+
+raw_items_code : I64
+raw_items_code = 17
+
+## The kind code of an items block of 2^`shift` bytes an item: RawItems for
+## bytes, else Items.
+items_block_code : I32 -> I64
+items_block_code = |shift| if shift == 0 {
+	raw_items_code
+} else {
+	items_code
+}
 
 ## How far a value item's index is shifted to its place: 8 bytes an item.
 value_shift : I32
 value_shift = 3
-
-## The code that sets the kind of the record whose address is on the stack
-## to Values, its header's byte 6.
-values_kind_instructions : List(Wasm.Instruction)
-values_kind_instructions = [
-	I32Const(2),
-	I32Sub,
-	I32Const(values_code),
-	I32Store8({ align: 0, offset: 0 }),
-]
 
 ## A word of a record, whole.
 record_word : U64 -> Wasm.MemoryArgument
@@ -628,27 +650,35 @@ inside_instructions = |{ record, index }| [
 	I32And,
 ]
 
-## `new(count)`: the record's room `max(count, 4)` items, its block the
-## header and 24 + 8 room bytes asked.
+## `new(count, shift, code)`: the record's room the `count` items' bytes,
+## at least 32, rounded up to 8; its block the header and 24 and the room's
+## bytes asked, its header's kind `code`; its capacity the room's items.
 new_instructions : U64 -> List(Wasm.Instruction)
 new_instructions = |allocate| {
 	count = 0
-	room = 1
-	asked = 2
-	block = 3
-	record = 4
+	shift = 1
+	code = 2
+	room = 3
+	asked = 4
+	block = 5
+	record = 6
 	[
 		LocalGet(count),
-		I32Const(4),
-		LocalGet(count),
-		I32Const(4),
+		LocalGet(shift),
+		I32Shl,
+		LocalTee(room),
+		I32Const(32),
+		LocalGet(room),
+		I32Const(32),
 		I32GtU,
 		Select,
+		I32Const(7),
+		I32Add,
+		I32Const(-8),
+		I32And,
 		LocalTee(room),
 	]
 		.concat([
-			I32Const(3),
-			I32Shl,
 			I32Const(24),
 			I32Add,
 			LocalTee(asked),
@@ -658,7 +688,10 @@ new_instructions = |allocate| {
 			LocalTee(block),
 		])
 		.concat([
-			I64Const(Arrays.header_bits(whole_kind_code)),
+			LocalGet(code),
+			I64ExtendI32U,
+			I64Const(48),
+			I64Shl,
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -676,6 +709,8 @@ new_instructions = |allocate| {
 		.concat([
 			LocalGet(record),
 			LocalGet(room),
+			LocalGet(shift),
+			I32ShrU,
 			I64ExtendI32U,
 			I64Store(record_word(8)),
 		])
@@ -710,16 +745,14 @@ reading_instructions = |{ shift, load }| {
 		.append(load)
 }
 
-## `store(array, index, x)`: inside, the kind kept (`kept`, given the
-## record's local and `x`'s) and `x` stored by `store`; at the length,
+## `store(array, index, x)`: inside, `x` stored by `store`; at the length,
 ## `push`; anywhere else, the trap.
 storing_instructions : {
-	kept : U64, U64 -> List(Wasm.Instruction),
 	store : Wasm.Instruction,
 	push : U64,
 	shift : I32,
 } -> List(Wasm.Instruction)
-storing_instructions = |{ kept, store, push, shift }| {
+storing_instructions = |{ store, push, shift }| {
 	array = 0
 	index = 1
 	x = 2
@@ -727,7 +760,6 @@ storing_instructions = |{ kept, store, push, shift }| {
 	[LocalGet(array), I32WrapI64, LocalSet(record)]
 		.concat(inside_instructions({ record, index }))
 		.append(If(Empty))
-		.concat(kept(record, x))
 		.concat(item_address_instructions({ record, index, shift }))
 		.concat([
 			LocalGet(x),
@@ -755,19 +787,18 @@ storing_instructions = |{ kept, store, push, shift }| {
 		])
 }
 
-## `push(array, x)`: the kind kept; a full record's items copied to an
-## Items block of the least power of two that holds twice the room and its
-## header (`class_payload_instructions`), its address and whole room
-## stored; then `x`
-## stored past the last item by `store` and the length moved on.
+## `push(array, x)`: a full record's items copied to an Items block (a
+## RawItems block for bytes) of the least power of two that holds twice the
+## room and its header (`class_payload_instructions`), its address and whole
+## room stored; then `x` stored past the last item by `store` and the length
+## moved on.
 appending_instructions : {
-	kept : U64, U64 -> List(Wasm.Instruction),
 	store : Wasm.Instruction,
 	allocate : U64,
 	free : Arrays.Frees,
 	shift : I32,
 } -> List(Wasm.Instruction)
-appending_instructions = |{ kept, store, allocate, free, shift }| {
+appending_instructions = |{ store, allocate, free, shift }| {
 	array = 0
 	x = 1
 	record = 2
@@ -777,7 +808,6 @@ appending_instructions = |{ kept, store, allocate, free, shift }| {
 	items = 6
 	old = 7
 	[LocalGet(array), I32WrapI64, LocalSet(record)]
-		.concat(kept(record, x))
 		.concat([
 			LocalGet(record),
 			I32Load({ align: 2, offset: 0 }),
@@ -807,7 +837,7 @@ appending_instructions = |{ kept, store, allocate, free, shift }| {
 			LocalTee(items),
 		])
 		.concat([
-			I64Const(Arrays.header_bits(items_code)),
+			I64Const(Arrays.header_bits(items_block_code(shift))),
 			LocalGet(asked),
 			I64ExtendI32U,
 			I64Or,
@@ -874,12 +904,69 @@ appending_instructions = |{ kept, store, allocate, free, shift }| {
 ## The tag is Boxing's, 0xFFFB in the top 16 bits.
 expect Arrays.tag_bits.to_u64_wrap() == 0xFFFB000000000000
 
-## An Int32Array's header bits: code 15 in the top 16.
-expect Arrays.header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
+## A NumbersArray's header bits: code 14 in the top 16.
+expect Arrays.header_bits(numbers_code.to_i64()).to_u64_wrap() == 0x000E000000000000
+
+## Each array's record says its items' layout: numbers a NumbersArray (14),
+## booleans a BooleanBytes (16), strings, arrays and objects an Array (2);
+## and `new` is called with the items' shift and that code.
+expect {
+	point : Fields.Field
+	point = Object([{ key: "x", field: Number }])
+	held = [
+		Settled(Number),
+		Settled(Boolean),
+		Settled(Text),
+		Settled(Array(Settled(Boolean))),
+		Settled(point),
+	]
+	called = Arrays.new_called_instructions({
+		count: 3,
+		held: Settled(Boolean),
+		new: 9,
+	})
+	held.map(Arrays.record_code) == [14, 16, 2, 2, 2]
+		and match called {
+			[
+				I32Const(3),
+				I32Const(0),
+				I32Const(16),
+				Call(9),
+			] => True
+			_ => False
+		}
+}
+
+## A grown block's code: RawItems (17) for bytes, shift 0, and Items (3)
+## for 8-byte items, shift 3; each push routine writes its own.
+expect {
+	routines = Arrays.routines({
+		first: 0,
+		allocate: 0,
+		free: Kept,
+	})
+	header_codes = |number|
+		match routines.get(number) {
+			Ok(routine) =>
+				routine.instructions.keep_oks(
+					|each|
+						match each {
+							I64Const(bits) => Ok(bits.to_u64_wrap() // 0x1000000000000)
+							_ => Err(Other)
+						},
+				)
+			Err(_) => []
+		}
+	items_block_code(0) == 17
+		and items_block_code(3) == 3
+		and header_codes(Arrays.byte_push_routine) == [17]
+		and header_codes(Arrays.push_routine) == [3]
+		and header_codes(Arrays.value_push_routine) == [3]
+}
 
 ## A literal of two booleans: each item's byte stored at 24 and 25 past the
-## record, the kind left; a literal of two strings sets the kind to Values
-## and stores each 8 bytes apart.
+## record; a literal of two strings stores each 8 bytes apart. Neither
+## writes its header, which `new` made true.
 expect {
 	made = Arrays.literal_instructions({
 		array: 7,
@@ -900,7 +987,7 @@ expect {
 					_ => Err(NoStore)
 				},
 		)
-	offsets(made) == [24, 25] and offsets(texts) == [0, 24, 32]
+	offsets(made) == [24, 25] and offsets(texts) == [24, 32]
 }
 
 ## A `for ... of` loads a number's double and a boolean's byte.
