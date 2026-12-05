@@ -11,15 +11,20 @@ Shale for every shell step. This file adds only what is particular here.
 
 - **The gate** is `shale check.shale`, from the root. A change is done when
   it prints `check: N of N passed`. `shale check.shale counts=1` is the
-  tier run after every merge: the held counts, wasm's programs and every
-  canvas demo's check (canvas/*/, each named in its README). `shale check.shale js=1` is the
-  allocation tier, `shale check.shale scaling=1` is the compile-scaling
-  tier, run before any merge that touches kava/, and `js/build.shale` and `js-book/book.shale` are the
-  page's and the book's own gates. Every count is held exact: the corpus's,
-  the controls' (`js/controls/expected*.txt`), the book's expects, and the
-  Roc recipes' in `tools/lints.shale`'s `HELD`, which came from roc-apps'
-  quality baseline. Move one only with the change that moves it, and say why
-  in the commit.
+  tier run after every merge, beside the default run on the merged tree:
+  every canvas demo's check (canvas/*/, each named in its README), which
+  only it runs. `shale check.shale js=1` is the allocation tier,
+  `shale check.shale scaling=1` is the compile-scaling tier, run before any
+  merge that touches kava/, and `js/build.shale` and `js-book/book.shale`
+  are the page's and the book's own gates. The benchmark ladder's rung 1
+  (x86/LADDER.md) holds the kernels' optimization remarks to their goldens.
+- **Hold a count exactly only where it is a fact.** Each `roc test` holds
+  all its expects passing, never their number. A count held at zero is
+  exact (the static scripts' classes, the Roc recipes' zeros), and so are
+  the corpus's outputs to node, the refusal texts, the controls'
+  (`js/controls/expected*.txt`) and ROOTS. The Roc recipes' non-zero counts
+  in `tools/lints.shale`'s `HELD` are ceilings, a debt from roc-apps'
+  quality baseline: lower one when a sweep pays some of it.
 - **The Roc is the pin** in `roc-version`, at `tools:roc-<pin>/roc`. It
   moves with roc-apps' pin, in step, since the book is built by roc-apps'
   book builder, which holds its Roc to roc-apps' `roc-version`.

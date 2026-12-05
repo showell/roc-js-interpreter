@@ -32,7 +32,8 @@ The first two moved here from [roc-apps](https://github.com/showell/roc-apps) wi
 
 ## Checking it
 
-    shale check.shale          # the full gate: lints, roc fmt, roc check, every tier's expects and programs
+    shale check.shale          # the full gate: lints, roc fmt, the roots built or checked, their expects and every tier's programs
+    shale check.shale counts=1 # the canvas demos' checks, after every merge
     shale check.shale js=1     # the controls' allocations, in the release and the dev build
     shale check.shale scaling=1   # kava's compile-scaling tier
     shale js/build.shale       # the playground, built and checked, into the dev channel's /js/

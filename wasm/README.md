@@ -694,8 +694,9 @@ itself, so its printing's instructions count too; they are measured from
 `console.log(n);` and held beside the loop's hand count.
 
 `check.shale` runs wasm/programs.shale, wasm/counted.shale and
-wasm/pages.shale, and runs `roc check` and `roc test` of JsToWasm.roc and
-WasmStructure.roc as roots. wasm/lints.shale gives the Roc lints
+wasm/pages.shale, builds JsToWasm.roc and runs its `roc test` (whose
+expects include all of WasmStructure.roc's), and runs `roc check` of
+WasmStructure.roc. wasm/lints.shale gives the Roc lints
 the specification's short words (wasm/accepted_terms.txt: `eqz`, `tee`,
 `rotl`), which they would otherwise read as abbreviations.
 
