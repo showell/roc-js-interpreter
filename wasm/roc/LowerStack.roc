@@ -57,7 +57,10 @@ LowerStack :: [].{
 							if held != Unset {
 								had = LowerTypes.item_at($holds, $slot)
 								if had == Unset {
-									$holds = LowerTypes.item_set($holds, { index: $slot, replacement: held })
+									$holds = LowerTypes.item_set(
+										$holds,
+										{ index: $slot, replacement: held },
+									)
 								} else if held != had {
 									return Err({ at, why: LowerTypes.mixed_said(had, held) })
 								}
@@ -251,10 +254,16 @@ LowerStack :: [].{
 								$out.drop_last(1).append(I64Const(whole))
 							_ => $out.append(conversion)
 						}
-					(Ok(I64Const(whole)), Number) => $out.drop_last(1).append(F64Const(whole.to_f64()))
+					(
+						Ok(I64Const(whole)),
+						Number,
+					) => $out.drop_last(1).append(F64Const(whole.to_f64()))
 					_ => $out.append(conversion)
 				}
-				stack = LowerTypes.item_set($stack, { index: depth, replacement: { kind: to, held: OnStack } })
+				stack = LowerTypes.item_set(
+					$stack,
+					{ index: depth, replacement: { kind: to, held: OnStack } },
+				)
 				{ ..rest, stack_entries: stack, out: converted }
 			}
 			Virtual => low
@@ -366,7 +375,10 @@ LowerStack :: [].{
 	with_assigned : Low, { slot : U64, assigned : Bool } -> Low
 	with_assigned = |low, { slot, assigned }|
 		if slot < low.assigned.len() {
-			{ ..low, assigned: LowerTypes.item_set(low.assigned, { index: slot, replacement: assigned }) }
+			{
+				..low,
+				assigned: LowerTypes.item_set(low.assigned, { index: slot, replacement: assigned }),
+			}
 		} else {
 			low
 		}
@@ -567,7 +579,9 @@ LowerStack :: [].{
 		}
 		if context.integer_slots.contains(changed) {
 			# The facts keep an `Integer` in the slot, stepped or not.
-			delta = I64Const(step.delta.to_i64_try() ?? crash "LowerStack.update_slot: a step of 1 or -1")
+			delta = I64Const(
+				step.delta.to_i64_try() ?? crash "LowerStack.update_slot: a step of 1 or -1",
+			)
 			stepped = match step.fixity {
 				Postfix => [
 					LocalGet(changed),

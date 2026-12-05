@@ -74,7 +74,12 @@ LowerHeap :: [].{
 			})
 			$code = $code.concat(added)
 		}
-		Ok(LowerStack.push(taken.low, { kind: Object(shape), instructions: $code.append(LocalGet(scratch)) }))
+		Ok(
+			LowerStack.push(
+				taken.low,
+				{ kind: Object(shape), instructions: $code.append(LocalGet(scratch)) },
+			),
+		)
 	}
 
 	## An array literal of `count` items of one kind: the array made, each
@@ -122,7 +127,8 @@ LowerHeap :: [].{
 					pending = Fields.is_pending(each_field) or Fields.is_pending(chosen)
 					if each_field != chosen and !(context.gathering and pending) {
 						other = LowerTypes.item_at(items, i)
-						return Err("an array literal of ${LowerTypes.kind_said(kind)} and ${LowerTypes.kind_said(other)}")
+						said = "${LowerTypes.kind_said(kind)} and ${LowerTypes.kind_said(other)}"
+						return Err("an array literal of ${said}")
 					}
 				}
 				Settled(chosen)
@@ -188,7 +194,8 @@ LowerHeap :: [].{
 	## is still pending.
 	item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
 	item_fits = |context, { held: items, given }| {
-		field = LowerTypes.field_of_kind(given).map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
+		field = LowerTypes.field_of_kind(given)
+			.map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
 		pending = Fields.is_item_pending(items) or Fields.is_pending(field)
 		if Settled(field) == items or (context.gathering and pending) {
 			Ok({})
@@ -196,7 +203,8 @@ LowerHeap :: [].{
 			match item_kind(context, items) {
 				Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
 					Err("an array of ${items_said(kind)} given one of another shape")
-				Ok(kind) => Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
+				Ok(kind) =>
+					Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
 				Err(why) => Err(why)
 			}
 		}
@@ -372,7 +380,10 @@ LowerHeap :: [].{
 			(AtIndex, [Array(found), Number, kind]) => (found, kind)
 			(AtIndex, [Array(_), other, _]) =>
 				return Err("an array's index that is ${LowerTypes.kind_said(other)}")
-			(AtIndex, [other, _, _]) => return Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
+			(
+				AtIndex,
+				[other, _, _],
+			) => return Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
 			(AtEnd, [Array(found), ArrayPush, kind]) => (found, kind)
 			_ => return Err("the method `push` of a value but an array")
 		}
@@ -510,8 +521,10 @@ LowerHeap :: [].{
 		had : Fields.Field,
 		given : Kind,
 	} -> Str
-	field_mixed = |{ key, had, given }|
-		"the field `${key}` holding ${LowerTypes.kind_said(LowerTypes.kind_of_field(had))} and ${LowerTypes.kind_said(given)}"
+	field_mixed = |{ key, had, given }| {
+		held = LowerTypes.kind_said(LowerTypes.kind_of_field(had))
+		"the field `${key}` holding ${held} and ${LowerTypes.kind_said(given)}"
+	}
 
 	## An object literal's field `key: value`, the value on top and the object
 	## under it: a key new to the literal added at the next entry, and the
@@ -562,7 +575,10 @@ LowerHeap :: [].{
 
 	## The entry of `key` in an object of `shape`, or the refusal of a key its
 	## literal didn't write.
-	object_entry : { shape : Fields.Shape, key : Str } -> Try({ slot : U64, field : Fields.Field }, Str)
+	object_entry : { shape : Fields.Shape, key : Str } -> Try(
+		{ slot : U64, field : Fields.Field },
+		Str,
+	)
 	object_entry = |{ shape, key }| match Objects.field_of(shape, key) {
 		Ok(found) => Ok(found)
 		Err(Missing) => Err("the property `${key}`, which the object's literal doesn't write")
@@ -574,7 +590,12 @@ LowerHeap :: [].{
 		found = object_entry({ shape, key })?
 		taken = LowerStack.operands(low, 1)
 		loaded = Objects.load_instructions(found)
-		Ok(LowerStack.push(taken.low, { kind: LowerTypes.kind_of_field(found.field), instructions: loaded }))
+		Ok(
+			LowerStack.push(
+				taken.low,
+				{ kind: LowerTypes.kind_of_field(found.field), instructions: loaded },
+			),
+		)
 	}
 
 	## `o.k = v`, the value on top and the object under it: the value stored in
@@ -622,7 +643,10 @@ LowerHeap :: [].{
 		shape = match LowerTypes.item_at(ready.stack_entries, size - 1).kind {
 			Object(found) => found
 			Scalar(replaced) => return scalar_updated(ready, { replaced, key, step })
-			other => return Err("`++` or `--` of the property `${key}` of ${LowerTypes.kind_said(other)}")
+			other => {
+				said = LowerTypes.kind_said(other)
+				return Err("`++` or `--` of the property `${key}` of ${said}")
+			}
 		}
 		found = object_entry({ shape, key })?
 		if found.field != Number {

@@ -169,7 +169,8 @@ LowerTypes :: [].{
 	## and never written again, there or in any function. kava refuses a
 	## top-level call made before a `const` its callee reads (kava/LANGUAGE.md;
 	## the kava-faults lane's rule), so a program it accepts sets each one
-	## before any read of it can run, whatever calls come first. The program's own code keeps it in its
+	## before any read of it can run, whatever calls come first. The program's
+	## own code keeps it in its
 	## local as a plain variable; a function reads it as a constant, a number
 	## the program wrote as a literal, or else from its wasm global, which the
 	## program's own code sets beside its local.
@@ -377,7 +378,10 @@ LowerTypes :: [].{
 
 	## The item at an index every caller knows is inside the list.
 	item_at : List(item), U64 -> item
-	item_at = |items, index| items.get(index) ?? crash "LowerTypes.item_at: an index inside its list"
+	item_at = |
+		items,
+		index,
+	| items.get(index) ?? crash "LowerTypes.item_at: an index inside its list"
 
 	## The list with the item at an index every caller knows is inside it set.
 	item_set : List(item), { index : U64, replacement : item } -> List(item)
@@ -583,9 +587,10 @@ LowerTypes :: [].{
 
 	## A string constant's address.
 	text_address : Context, Str -> U64
-	text_address = |context, text|
-		context.constants.get(text)
-			?? crash "LowerTypes.text_address: every text pushed and every key written is a constant"
+	text_address = |context, text| {
+		missing = "LowerTypes.text_address: every text pushed and every key written is a constant"
+		context.constants.get(text) ?? crash missing
+	}
 
 	## What an object's field holds for a value of a kind, or the refusal of a
 	## kind no field holds.

@@ -127,7 +127,9 @@ LowerInstructions :: [].{
 			# store's into an array of numbers (`item_put`): its test against the
 			# length is one unsigned compare, with no double.
 			GetIndex(_) if size >= 2 => {}
-			SetIndex(_) if size >= 3 and is_numbers_array(LowerTypes.item_at(low.stack_entries, size - 3)) => {
+			SetIndex(_) if size >= 3 and is_numbers_array(
+				LowerTypes.item_at(low.stack_entries, size - 3),
+			) => {
 				$low = LowerStack.number_at($low, size - 1)
 			}
 			_ => {
@@ -225,14 +227,22 @@ LowerInstructions :: [].{
 	instruction_made = |context, { at, instruction, low }| match instruction {
 		PushNumber(x) => Ok(LowerStack.push(low, { kind: Number, instructions: [F64Const(x)] }))
 		PushText(text) => Ok(
-			LowerStack.push(low, { kind: Text, instructions: [I64Const(LowerTypes.text_bits(context, text))] }),
+			LowerStack.push(
+				low,
+				{ kind: Text, instructions: [I64Const(LowerTypes.text_bits(context, text))] },
+			),
 		)
 		GetProperty(name, _) =>
 			match low.stack_entries.last() {
 				# `Math.PI`, the double nearest pi; `Math` itself has no value.
 				Ok({ kind: MathObject, .. }) if name == "PI" => {
 					taken = LowerStack.operands(low, 1)
-					Ok(LowerStack.push(taken.low, { kind: Number, instructions: [F64Const(3.141592653589793)] }))
+					Ok(
+						LowerStack.push(
+							taken.low,
+							{ kind: Number, instructions: [F64Const(3.141592653589793)] },
+						),
+					)
 				}
 				Ok({ kind: Text, .. }) if name == "length" => {
 					length = Call(low.routines + Strings.length_routine)
@@ -251,10 +261,18 @@ LowerInstructions :: [].{
 				Ok({ kind: Process, .. }) if name == "argv" => {
 					made = Call(LowerTypes.arguments_routine(low.routines, Arguments.array_routine))
 					taken = LowerStack.operands(low, 1)
-					Ok(LowerStack.push(taken.low, { kind: Array(Settled(Text)), instructions: [made] }))
+					Ok(
+						LowerStack.push(
+							taken.low,
+							{ kind: Array(Settled(Text)), instructions: [made] },
+						),
+					)
 				}
 				Ok({ kind: Process, .. }) => Err("the property `${name}` of `process`")
-				Ok({ kind: Object(shape), .. }) => LowerHeap.property_read(low, { shape, key: name })
+				Ok({ kind: Object(shape), .. }) => LowerHeap.property_read(
+					low,
+					{ shape, key: name },
+				)
 				Ok({ kind: Scalar(replaced), .. }) => {
 					found = LowerHeap.object_entry({ shape: replaced.shape, key: name })?
 					local = LowerHeap.field_local(low, { site: replaced.site, slot: found.slot })?
@@ -262,7 +280,10 @@ LowerInstructions :: [].{
 					Ok(
 						LowerStack.push(
 							taken.low,
-							{ kind: LowerTypes.kind_of_field(found.field), instructions: [LocalGet(local)] },
+							{
+								kind: LowerTypes.kind_of_field(found.field),
+								instructions: [LocalGet(local)],
+							},
 						),
 					)
 				}
@@ -277,7 +298,8 @@ LowerInstructions :: [].{
 			Ok(LowerStack.push(low, { kind: Boolean, instructions: [I32Const(bit)] }))
 		}
 		Pop => {
-			top = low.stack_entries.last() ?? crash "LowerInstructions.instruction_lowered: a value to pop"
+			top = low.stack_entries.last()
+				?? crash "LowerInstructions.instruction_lowered: a value to pop"
 			dropped = if top.held == OnStack {
 				[Drop]
 			} else {
@@ -320,8 +342,12 @@ LowerInstructions :: [].{
 		LoadBuiltin(0) => Ok(LowerStack.push(low, { kind: Console, instructions: [] }))
 		LoadBuiltin(1) => Ok(LowerStack.push(low, { kind: MathObject, instructions: [] }))
 		LoadBuiltin(5) => Ok(LowerStack.push(low, { kind: NumberFunction, instructions: [] }))
-		LoadBuiltin(6) => Ok(LowerStack.push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }))
-		LoadBuiltin(7) => Ok(LowerStack.push(low, { kind: Number, instructions: [F64Const(1.0 / 0.0)] }))
+		LoadBuiltin(6) => Ok(
+			LowerStack.push(low, { kind: Number, instructions: [F64Const(0.0 / 0.0)] }),
+		)
+		LoadBuiltin(7) => Ok(
+			LowerStack.push(low, { kind: Number, instructions: [F64Const(1.0 / 0.0)] }),
+		)
 		LoadBuiltin(place) => {
 			match Ast.global_names_of(Core).get(place) {
 				Ok(name) => Err("the builtin `${name}`")
@@ -345,7 +371,10 @@ LowerInstructions :: [].{
 						Ok(class) =>
 							match class.methods.find_first(|method| method.name == name) {
 								Ok(method) => Ok(
-									LowerStack.push(low, { kind: MethodOf(method.code), instructions: [] }),
+									LowerStack.push(
+										low,
+										{ kind: MethodOf(method.code), instructions: [] },
+									),
 								)
 								Err(_) => {
 									lacking = "the class `${class.name}`"
@@ -405,7 +434,8 @@ LowerInstructions :: [].{
 			# An `i64` product whose range kava traps may be past 2^63, where
 			# `i64.mul` wraps (`checked_product_instructions`).
 			checked = match LowerTraps.trap_of(context, Binary(Multiply, place)) {
-				Ok(found) => operator == Multiply and found.scalar == Whole64 and found.overflow != ""
+				Ok(found) =>
+					operator == Multiply and found.scalar == Whole64 and found.overflow != ""
 				Err(_) => False
 			}
 			size = low.stack_entries.len()
@@ -418,7 +448,10 @@ LowerInstructions :: [].{
 					rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 					Ok(LowerStack.push(rest, { kind: Integer, instructions: [LocalGet(local)] }))
 				}
-				_ => LowerOwned.string_kept(context, { made: LowerOperators.binary_lowered(low, { operator, checked }), at })
+				_ => LowerOwned.string_kept(
+					context,
+					{ made: LowerOperators.binary_lowered(low, { operator, checked }), at },
+				)
 			}
 		}
 		MakeClosure({ code, captures, .. }) =>
@@ -460,13 +493,19 @@ LowerInstructions :: [].{
 									if LowerOwned.is_string_site(maker) {
 										Strings.owned_freed_instructions({ free, value: local })
 									} else {
-										Arrays.owned_freed_instructions({ free, value: local, inline })
+										Arrays.owned_freed_instructions({
+											free,
+											value: local,
+											inline,
+										})
 									}
 								},
 							)
 							Ok({ ..taken.low, out: taken.low.out.concat(freed).append(Return) })
 						} else {
-							both = "${LowerTypes.kind_said(returned)} and ${LowerTypes.kind_said(context.signature.result)}"
+							one = LowerTypes.kind_said(returned)
+							other = LowerTypes.kind_said(context.signature.result)
+							both = "${one} and ${other}"
 							Err("a function returning ${both}")
 						}
 					other => Err("a function returning ${LowerTypes.kind_said(other)}")
@@ -483,7 +522,9 @@ LowerInstructions :: [].{
 		PushUndefined => Ok(LowerStack.push(low, { kind: Undefined, instructions: [] }))
 		NewObject =>
 			match context.classes.find_first(|class| context.is_main and class.table_place == at) {
-				Ok(class) => Ok(LowerStack.push(low, { kind: ClassTable(class.name), instructions: [] }))
+				Ok(class) => Ok(
+					LowerStack.push(low, { kind: ClassTable(class.name), instructions: [] }),
+				)
 				Err(_) =>
 					if context.scalar_sites.contains(at) {
 						LowerHeap.scalar_made(low, at)
@@ -530,7 +571,8 @@ LowerInstructions :: [].{
 				Ok({ kind, .. }) => Err("a `for ... of` of ${LowerTypes.kind_said(kind)}")
 				Err(_) => crash "LowerInstructions.instruction_lowered: a value to walk"
 			}
-		IterNext(_) => crash "LowerInstructions.instruction_lowered: a `for ... of`'s step is a jump"
+		IterNext(_) =>
+			crash "LowerInstructions.instruction_lowered: a `for ... of`'s step is a jump"
 		InstanceOf(_) | Construct(_) => Err("a class or `new`")
 		CallSpread(_) | CallMethodSpread(_) => Err("a call with a spread")
 		CallIndexed(_) => Err("a method call by a computed key")
@@ -539,7 +581,9 @@ LowerInstructions :: [].{
 		MissingName({ name, at: named }) if conversion_names.contains(name) => Ok(
 			LowerStack.push(low, { kind: Conversion({ name, at: named }), instructions: [] }),
 		)
-		MissingName({ name: "process", .. }) => Ok(LowerStack.push(low, { kind: Process, instructions: [] }))
+		MissingName({ name: "process", .. }) => Ok(
+			LowerStack.push(low, { kind: Process, instructions: [] }),
+		)
 		MissingName({ name, .. }) => Err("the name `${name}`, declared nowhere")
 		ThrowUnready({ name, .. }) => Err("the variable `${name}` read before its declaration")
 		ThrowConstant(_) | UpdateFixed(_) => Err("a constant assigned")
@@ -607,7 +651,11 @@ LowerInstructions :: [].{
 					(Number, Number) => F64Eq
 					(Boolean, Boolean) => I32Eq
 					(Text, Text) => Call(ready.routines + Strings.equal_routine)
-					_ => return Err("a `switch` case of ${LowerTypes.kind_said(under)} and ${LowerTypes.kind_said(top)}")
+					_ => {
+						under_said = LowerTypes.kind_said(under)
+						top_said = LowerTypes.kind_said(top)
+						return Err("a `switch` case of ${under_said} and ${top_said}")
+					}
 				}
 				both = kinds.drop_last(2)
 				(

@@ -285,7 +285,10 @@ program_module = |facts, given| {
 		$by_place = $by_place.insert(trap.at, earlier.append(trap))
 	}
 	unknown = {
-		constants: LowerTypes.first_by_key(constants.places, { key: |each| each.text, value: |each| each.at }),
+		constants: LowerTypes.first_by_key(
+			constants.places,
+			{ key: |each| each.text, value: |each| each.at },
+		),
 		routines,
 		imported,
 		heap,
@@ -306,7 +309,10 @@ program_module = |facts, given| {
 		allocating_codes: Set.empty(),
 	}
 	top_constants = LowerContext.top_constants_of(program, { unknown, code_types })
-	slot_uses = LowerContext.slot_uses_of(program, { top_slots: top_constants.map(|each| each.slot), classes })
+	slot_uses = LowerContext.slot_uses_of(
+		program,
+		{ top_slots: top_constants.map(|each| each.slot), classes },
+	)
 	gathered = LowerSignatures.signatures_of(
 		program,
 		{ shared: { ..unknown, top_constants, slot_uses }, code_types },
@@ -320,7 +326,9 @@ program_module = |facts, given| {
 	)
 	gathered_shared = {
 		..unknown,
-		top_constants: top_constants.map(|each| { ..each, kind: LowerTypes.resolved_kind(each.kind, hints) }),
+		top_constants: top_constants.map(
+			|each| { ..each, kind: LowerTypes.resolved_kind(each.kind, hints) },
+		),
 		hints,
 		slot_uses,
 	}
@@ -427,7 +435,10 @@ program_module = |facts, given| {
 					} else {
 						[LowerTypes.value_type(signature.result)]
 					}
-					wanted = { parameters: signature.parameters.map(LowerTypes.value_type), results }
+					wanted = {
+						parameters: signature.parameters.map(LowerTypes.value_type),
+						results,
+					}
 					made_index = $types.len()
 					$types = $types.append(wanted)
 					$made = $made.append({ key, type_index: made_index })
@@ -570,7 +581,12 @@ program_module = |facts, given| {
 		[]
 	} else {
 		exported
-			.map(|{ name, code }| { name, target: Function(LowerTypes.code_function(imported, code)) })
+			.map(
+				|{ name, code }| {
+					name,
+					target: Function(LowerTypes.code_function(imported, code)),
+				},
+			)
 			.append({ name: "heap", target: Global(0) })
 	}
 	Ok({
@@ -705,7 +721,10 @@ code_lowered : Bytecode.Program,
 	settled : Settled,
 } -> Try(Wasm.Function, Str)
 code_lowered = |program, { index, shared, signatures, type_index, settled }| {
-	{ context, parameters } = LowerContext.context_of(program, { index, shared, signatures, gathering: False })?
+	{ context, parameters } = LowerContext.context_of(
+		program,
+		{ index, shared, signatures, gathering: False },
+	)?
 	candidates = shared.replaceable_sites.get(index) ?? []
 	accepted = candidates.keep_if(
 		|site| replaceable_alone({ ..context, scalar_sites: [site] }, parameters),
@@ -851,7 +870,9 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		first = parameters + $locals.len()
 		$places = $places.append({ site, first })
 		fields = replaced_shape(states, site)
-		$locals = $locals.concat(fields.map(|keyed| LowerTypes.value_type(LowerTypes.kind_of_field(keyed.field))))
+		$locals = $locals.concat(
+			fields.map(|keyed| LowerTypes.value_type(LowerTypes.kind_of_field(keyed.field))),
+		)
 	}
 	layout = {
 		frame: code.frame_size,
@@ -1171,7 +1192,10 @@ body_instructions = |context, { states, items, layout }| {
 						$free_last = test.last
 						Ok(LowerBranchFree.branch_free_lowered(context_here, { low, test }))
 					}
-					Err(_) => LowerInstructions.instruction_lowered(context_here, { at, instruction, low })
+					Err(_) => LowerInstructions.instruction_lowered(
+						context_here,
+						{ at, instruction, low },
+					)
 				}
 				$low = lowered.map_err(|why| { at, why })?
 				$running = True

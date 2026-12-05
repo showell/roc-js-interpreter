@@ -309,7 +309,9 @@ LowerOperators :: [].{
 		match operator {
 			Add =>
 				match (left, right) {
-					(Text, Text) => Ok(LowerStack.push(taken.low, { kind: Text, instructions: [concat] }))
+					(Text, Text) => Ok(
+						LowerStack.push(taken.low, { kind: Text, instructions: [concat] }),
+					)
 					(Text, Number) => {
 						# `number_joined(x, a, 0)`: the number waits in the scratch
 						# `f64`, the string in the scratch `i64`.
@@ -340,7 +342,10 @@ LowerOperators :: [].{
 			Multiply => numbers([F64Mul], Number)
 			Divide => numbers([F64Div], Number)
 			Remainder => numbers(
-				remainder_instructions(frame, LowerTypes.printing_routine(routines, Printing.remainder_routine)),
+				remainder_instructions(
+					frame,
+					LowerTypes.printing_routine(routines, Printing.remainder_routine),
+				),
 				Number,
 			)
 			Less => ordering_lowered(
@@ -390,7 +395,11 @@ LowerOperators :: [].{
 					} else {
 						[Drop, Drop, I32Const(1)]
 					}
-					_ => return Err("`${said}` of ${LowerTypes.kind_said(left)} and ${LowerTypes.kind_said(right)}")
+					_ => {
+						left_said = LowerTypes.kind_said(left)
+						right_said = LowerTypes.kind_said(right)
+						return Err("`${said}` of ${left_said} and ${right_said}")
+					}
 				}
 				Ok(LowerStack.push(taken.low, { kind: Boolean, instructions: compared }))
 			}
@@ -399,7 +408,10 @@ LowerOperators :: [].{
 				bitwise_instructions(frame, { operator: I32And, unsigned: False }),
 				Number,
 			)
-			BitOr => numbers(bitwise_instructions(frame, { operator: I32Or, unsigned: False }), Number)
+			BitOr => numbers(
+				bitwise_instructions(frame, { operator: I32Or, unsigned: False }),
+				Number,
+			)
 			BitExclusiveOr => numbers(
 				bitwise_instructions(frame, { operator: I32Xor, unsigned: False }),
 				Number,
@@ -478,7 +490,8 @@ LowerOperators :: [].{
 				I32Const(bound),
 				test,
 			]
-			(Number, other) | (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
+			(Number, other)
+			| (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
 		}
 		Ok(LowerStack.push(low, { kind: Boolean, instructions: code }))
 	}
@@ -521,7 +534,10 @@ LowerOperators :: [].{
 					I64Const(LowerTypes.text_bits(context, "false")),
 					End,
 				])
-			[Text, other] => return Err("a template literal's substitution of ${LowerTypes.kind_said(other)}")
+			[
+				Text,
+				other,
+			] => return Err("a template literal's substitution of ${LowerTypes.kind_said(other)}")
 			_ => crash "LowerOperators.template_part: a template's string under its substitution"
 		}
 		Ok(LowerStack.push(taken.low, { kind: Text, instructions: made }))

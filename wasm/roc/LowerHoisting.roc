@@ -263,7 +263,10 @@ LowerHoisting :: [].{
 				and !written.contains(slot)
 				and (state.assigned.get(slot) ?? False)
 		integer = |slot| steady(slot) and context.integer_slots.contains(slot)
-		walked_integer = LowerStack.slot_use(context, x) == Plain and context.integer_slots.contains(x)
+		walked_integer = LowerStack.slot_use(
+			context,
+			x,
+		) == Plain and context.integer_slots.contains(x)
 		if !(integer(bound) and walked_integer) {
 			return Err(NotHoisted)
 		}

@@ -70,7 +70,10 @@ LowerWalk :: [].{
 	settled_states : Context, { parameters : U64, settled : Settled } -> Try(States, Refusal)
 	settled_states = |context, { parameters, settled }|
 		match settled.walks.get(context.index) {
-			Ok(Walked(walk)) if walk.clean and reads_kept(context, { walk, settled }) => Ok(walk.states)
+			Ok(Walked(walk)) if walk.clean and reads_kept(
+				context,
+				{ walk, settled },
+			) => Ok(walk.states)
 			_ => states_of(context, parameters)
 		}
 
@@ -110,7 +113,8 @@ LowerWalk :: [].{
 		rested = |kinds| kinds.map(LowerStack.resting_kind)
 		clear = |kinds| !kinds.any(LowerTypes.is_pending_kind)
 		gathered_own = LowerTypes.item_at(settled.signatures, context.index).parameters
-		own_kept = rested(gathered_own) == rested(context.signature.parameters) and clear(gathered_own)
+		own_kept = rested(gathered_own) == rested(context.signature.parameters)
+			and clear(gathered_own)
 		constructors_kept = context.classes.all(
 			|class| {
 				was = LowerTypes.item_at(settled.signatures, class.construct).parameters
@@ -122,7 +126,10 @@ LowerWalk :: [].{
 		results_kept = called_codes(context.code, walk.states).all(
 			|callee| {
 				was = LowerTypes.item_at(settled.signatures, callee).result
-				!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(context.signatures, callee).result
+				!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(
+					context.signatures,
+					callee,
+				).result
 			},
 		)
 		empty_literal = context.code.ops.any(
@@ -140,7 +147,10 @@ LowerWalk :: [].{
 		states = walk.states
 		var $at = 0
 		while $at < states.len() {
-			checked = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
+			checked = match (
+				LowerTypes.item_at(states, $at),
+				LowerTypes.item_at(context.code.ops, $at),
+			) {
 				(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
 					successors(context, { at: $at, state }).is_ok()
 				_ => True
@@ -222,7 +232,10 @@ LowerWalk :: [].{
 						match merged {
 							Same => {}
 							Changed(made) => {
-								$states = LowerTypes.item_set($states, { index: next.to, replacement: Seen(made) })
+								$states = LowerTypes.item_set(
+									$states,
+									{ index: next.to, replacement: Seen(made) },
+								)
 								$work = $work.append(next.to)
 							}
 							Clash(_) if context.gathering => {

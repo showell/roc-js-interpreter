@@ -73,7 +73,10 @@ LowerOwned :: [].{
 		loops = ops.map_with_index(|instruction, at| (instruction, at)).keep_oks(
 			|(instruction, at)|
 				match instruction {
-					Loop(back) if back >= 1 and back <= at + 1 => Ok({ head: at + 1 - back, back: at })
+					Loop(back) if back >= 1 and back <= at + 1 => Ok({
+						head: at + 1 - back,
+						back: at,
+					})
 					_ => Err(NoLoop)
 				},
 		)

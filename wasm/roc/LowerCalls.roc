@@ -106,7 +106,10 @@ LowerCalls :: [].{
 		}
 		value = frame
 		divisor = frame + 1
-		found = LowerTraps.traps_at(context, at).find_first(|each| each.kind == Converted or each.kind == Divided)
+		found = LowerTraps.traps_at(
+			context,
+			at,
+		).find_first(|each| each.kind == Converted or each.kind == Divided)
 		guard = |test, call| List.join([test, [If(Empty)], call, [End]])
 		outside = |range| {
 			(lowest, highest) = LowerTraps.whole_range(range)
@@ -127,8 +130,18 @@ LowerCalls :: [].{
 		}
 		code = match (name, found) {
 			("toI32", Ok(trap)) | ("toI64", Ok(trap)) => {
-				before = (LowerTypes.text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
-				after = (LowerTypes.text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
+				before = (
+					LowerTypes.text_address(
+						context,
+						trap.before,
+					) + StringLayout.text_offset
+				).to_i32_wrap()
+				after = (
+					LowerTypes.text_address(
+						context,
+						trap.after,
+					) + StringLayout.text_offset
+				).to_i32_wrap()
 				call = [
 					I32Const(before),
 					I32Const(trap.before.count_utf8_bytes().to_i32_wrap()),
@@ -145,7 +158,11 @@ LowerCalls :: [].{
 				])
 			}
 			("wrapI32", _) =>
-				List.join([[LocalSet(value)], LowerOperators.integer_instructions(value), [F64ConvertI32S]])
+				List.join([
+					[LocalSet(value)],
+					LowerOperators.integer_instructions(value),
+					[F64ConvertI32S],
+				])
 			(_, Ok(trap)) if divides => {
 				rounding = if name == "divFloor" {
 					F64Floor
@@ -156,7 +173,10 @@ LowerCalls :: [].{
 					[LocalSet(divisor), LocalSet(value)],
 					guard(
 						[LocalGet(divisor), F64Const(0.0), F64Eq],
-						LowerTraps.trap_call_instructions(context, { low: taken.low, message: trap.zero }),
+						LowerTraps.trap_call_instructions(
+							context,
+							{ low: taken.low, message: trap.zero },
+						),
 					),
 					[
 						LocalGet(value),
@@ -169,7 +189,10 @@ LowerCalls :: [].{
 					],
 					guard(
 						outside(trap.range),
-						LowerTraps.trap_call_instructions(context, { low: taken.low, message: trap.overflow }),
+						LowerTraps.trap_call_instructions(
+							context,
+							{ low: taken.low, message: trap.overflow },
+						),
 					),
 					[LocalGet(value)],
 				])
@@ -221,7 +244,8 @@ LowerCalls :: [].{
 				counts = "${count.to_str()} arguments of ${wanted}"
 				return Err("a call with ${counts}")
 			}
-			Packed(_) => return Err("a call of a function with default, rest or patterned parameters")
+			Packed(_) =>
+				return Err("a call of a function with default, rest or patterned parameters")
 		}
 		taken = LowerStack.operands(low, count)
 		for kind in taken.kinds {

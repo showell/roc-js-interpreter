@@ -58,7 +58,10 @@ LowerBranchFree :: [].{
 					UpdateLocal({ slot, step }),
 					Pop,
 				) if step.delta == 1.0 or step.delta == -1.0 =>
-					if LowerStack.slot_use(context, slot) == Plain and context.integer_slots.contains(slot) {
+					if LowerStack.slot_use(
+						context,
+						slot,
+					) == Plain and context.integer_slots.contains(slot) {
 						made = branch_free_test(
 							context,
 							{
@@ -236,10 +239,17 @@ LowerBranchFree :: [].{
 			) if LowerInstructions.is_comparison(operator) =>
 				match (leaf(left), leaf(right)) {
 					(Ok(one), Ok(other)) =>
-						Ok({ operand: Compared({ left: one, right: other, operator }), start: end - 3 })
+						Ok({
+							operand: Compared({ left: one, right: other, operator }),
+							start: end - 3,
+						})
 					_ => Err(NotFree)
 				}
-			(_, _, Ok(LoadLocal(slot))) if plain(slot) and holds_at(slot, end - 1) == HoldsBoolean =>
+			(
+				_,
+				_,
+				Ok(LoadLocal(slot)),
+			) if plain(slot) and holds_at(slot, end - 1) == HoldsBoolean =>
 				Ok({ operand: Flag(slot), start: end - 1 })
 			_ => Err(NotFree)
 		}
@@ -296,7 +306,10 @@ LowerBranchFree :: [].{
 						I64LtU,
 						LocalSet(inside),
 					]
-					trapped = match LowerTraps.traps_at(context, site).find_first(|each| each.kind == Indexed) {
+					trapped = match LowerTraps.traps_at(
+						context,
+						site,
+					).find_first(|each| each.kind == Indexed) {
 						Ok(found) =>
 							List.join([
 								[
@@ -306,7 +319,10 @@ LowerBranchFree :: [].{
 									I32And,
 									If(Empty),
 								],
-								LowerTraps.trap_call_instructions(context, { low: rest, message: found.overflow }),
+								LowerTraps.trap_call_instructions(
+									context,
+									{ low: rest, message: found.overflow },
+								),
 								[End],
 							])
 						Err(_) => []

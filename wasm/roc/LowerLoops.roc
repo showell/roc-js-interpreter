@@ -335,7 +335,9 @@ LowerLoops :: [].{
 				LocalGet(presized.array),
 				LocalGet(scratch),
 				I32Const(
-					Arrays.item_shift(LowerHeap.emitted_field(context, Fields.apply_hints(items, context.hints))),
+					Arrays.item_shift(
+						LowerHeap.emitted_field(context, Fields.apply_hints(items, context.hints)),
+					),
 				),
 				Call(reserve),
 				End,
@@ -386,7 +388,9 @@ LowerLoops :: [].{
 				| Ok(JumpIfSame(_))
 				| Ok(ShortIfNullish(_))
 				| Ok(IterNext(_)) =>
-					match Successors.forward_landing(Successors.of(LowerTypes.item_at(ops, $at), $at)) {
+					match Successors.forward_landing(
+						Successors.of(LowerTypes.item_at(ops, $at), $at),
+					) {
 						Ok(landing) => {
 							$landings = $landings.insert(landing)
 						}
@@ -507,7 +511,8 @@ LowerLoops :: [].{
 	## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
 	is_safe_whole : F64 -> Bool
 	is_safe_whole = |x| match x.to_i64_try() {
-		Ok(whole) => whole.to_f64() == x and whole <= 9007199254740991 and whole >= -9007199254740991
+		Ok(whole) =>
+			whole.to_f64() == x and whole <= 9007199254740991 and whole >= -9007199254740991
 		Err(_) => False
 	}
 

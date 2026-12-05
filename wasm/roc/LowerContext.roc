@@ -277,9 +277,14 @@ LowerContext :: [].{
 			program,
 			code,
 			slots,
-			declared: Set.from_list(declarations(code.ops).map(|each| each.place).concat(class_places)),
+			declared: Set.from_list(
+				declarations(code.ops).map(|each| each.place).concat(class_places),
+			),
 			classes: shared.classes,
-			instances: LowerTypes.first_by_key(instances, { key: |each| each.name, value: |each| each.shape }),
+			instances: LowerTypes.first_by_key(
+				instances,
+				{ key: |each| each.name, value: |each| each.shape },
+			),
 			mark_at: shared.mark_at,
 			is_main,
 			index,
@@ -288,7 +293,10 @@ LowerContext :: [].{
 			hint_items: if gathering {
 				Dict.empty()
 			} else {
-				LowerTypes.first_by_key(shared.hints, { key: |each| each.site, value: |each| each.held })
+				LowerTypes.first_by_key(
+					shared.hints,
+					{ key: |each| each.site, value: |each| each.held },
+				)
 			},
 			constants: shared.constants,
 			routines: shared.routines,
@@ -416,7 +424,10 @@ LowerContext :: [].{
 		var $uses = List.repeat(Plain, code.frame_size)
 		for each in declarations(code.ops) {
 			if each.slot < code.frame_size {
-				$uses = LowerTypes.item_set($uses, { index: each.slot, replacement: Known(each.made) })
+				$uses = LowerTypes.item_set(
+					$uses,
+					{ index: each.slot, replacement: Known(each.made) },
+				)
 			}
 		}
 		if index == program.main {

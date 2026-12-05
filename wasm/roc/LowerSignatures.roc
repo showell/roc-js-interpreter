@@ -73,7 +73,10 @@ LowerSignatures :: [].{
 		# cost the dev build thousands of instructions, every code on every pass.
 		var $at = 0
 		while $at < states.len() {
-			put = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
+			put = match (
+				LowerTypes.item_at(states, $at),
+				LowerTypes.item_at(context.code.ops, $at),
+			) {
 				(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
 					state.kinds.take_last(3)
 				(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
@@ -229,7 +232,10 @@ LowerSignatures :: [].{
 		# cost the dev build thousands of instructions, every code on every pass.
 		var $at = 0
 		while $at < states.len() {
-			given = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
+			given = match (
+				LowerTypes.item_at(states, $at),
+				LowerTypes.item_at(context.code.ops, $at),
+			) {
 				(Seen(state), Return) if !context.is_main =>
 					match state.kinds.last() {
 						Ok(kind) => consumer_hints(kind, context.signature.result)
@@ -324,7 +330,10 @@ LowerSignatures :: [].{
 	signatures_of = |program, { shared, code_types }| {
 		first = LowerContext.typed_over(
 			program.codes.map(
-				|code| { parameters: List.repeat(Number, LowerContext.parameter_count(code)), result: Number },
+				|code| {
+					parameters: List.repeat(Number, LowerContext.parameter_count(code)),
+					result: Number,
+				},
 			),
 			code_types,
 		)
@@ -489,11 +498,17 @@ LowerSignatures :: [].{
 								for j in 0..<count {
 									kind = LowerTypes.item_at(state.kinds, size - count + j)
 									seen = seen_with(LowerTypes.item_at($parameters, j), kind)
-									$parameters = LowerTypes.item_set($parameters, { index: j, replacement: seen })
+									$parameters = LowerTypes.item_set(
+										$parameters,
+										{ index: j, replacement: seen },
+									)
 								}
 								$found = LowerTypes.item_set(
 									$found,
-									{ index: callee, replacement: { ..had, parameters: $parameters } },
+									{
+										index: callee,
+										replacement: { ..had, parameters: $parameters },
+									},
 								)
 							}
 						}
@@ -519,12 +534,21 @@ LowerSignatures :: [].{
 								].concat(state.kinds.drop_first(size - count))
 								var $parameters = had.parameters
 								for j in 0..<(count + 1) {
-									seen = seen_with(LowerTypes.item_at($parameters, j), LowerTypes.item_at(given, j))
-									$parameters = LowerTypes.item_set($parameters, { index: j, replacement: seen })
+									seen = seen_with(
+										LowerTypes.item_at($parameters, j),
+										LowerTypes.item_at(given, j),
+									)
+									$parameters = LowerTypes.item_set(
+										$parameters,
+										{ index: j, replacement: seen },
+									)
 								}
 								$found = LowerTypes.item_set(
 									$found,
-									{ index: callee, replacement: { ..had, parameters: $parameters } },
+									{
+										index: callee,
+										replacement: { ..had, parameters: $parameters },
+									},
 								)
 							}
 						}
@@ -536,7 +560,10 @@ LowerSignatures :: [].{
 						Ok(kind) if !context.is_main => {
 							had = LowerTypes.item_at($found, index)
 							result = seen_with(had.result, kind)
-							$found = LowerTypes.item_set($found, { index, replacement: { ..had, result } })
+							$found = LowerTypes.item_set(
+								$found,
+								{ index, replacement: { ..had, result } },
+							)
 						}
 						_ => {}
 					}

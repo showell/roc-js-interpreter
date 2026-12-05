@@ -231,7 +231,9 @@ LowerTraps :: [].{
 	## A `%`'s zero divisor trapped before it, with checked mode's message.
 	zero_guarded : Context, { low : Low, trap : Try(LoweringBasics.Trap, [NoTrap]) } -> Low
 	zero_guarded = |context, { low, trap }| match trap {
-		Ok(found) if found.kind == Remainder and found.zero != "" and !low.stack_entries.is_empty() => {
+		Ok(found) if found.kind == Remainder
+			and found.zero != ""
+			and !low.stack_entries.is_empty() => {
 			ready = LowerStack.spill(low)
 			top = ready.stack_entries.len() - 1
 			test = number_read_instructions(ready, top).concat([F64Const(0.0), F64Eq, If(Empty)])
@@ -261,11 +263,15 @@ LowerTraps :: [].{
 			# (`checked_product_instructions`) wraps to 2^63 or more unsigned,
 			# still past the width.
 			integer_read = match instruction {
-				UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) => [LocalGet(slot)]
+				UpdateLocal({ slot, .. }) if context.integer_slots.contains(slot) =>
+					[LocalGet(slot)]
 				UpdateLocal(_) => []
 				_ if ready.stack_entries.is_empty() => []
 				_ =>
-					if LowerTypes.item_at(ready.stack_entries, ready.stack_entries.len() - 1).kind == Integer {
+					if LowerTypes.item_at(
+						ready.stack_entries,
+						ready.stack_entries.len() - 1,
+					).kind == Integer {
 						LowerStack.read_instructions(ready, ready.stack_entries.len() - 1)
 					} else {
 						[]
