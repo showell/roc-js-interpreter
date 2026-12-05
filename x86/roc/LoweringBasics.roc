@@ -139,14 +139,16 @@ LoweringBasics :: [].{
 		# KavaScript's traps, by their places in the program (TypedLowering.roc);
 		# none for JavaScript.
 		traps : List(LoweringBasics.Trap),
-		# The slots of this code that may keep a typed integer as an integer,
-		# each with its type's range (IntegerSlots.roc); none for JavaScript.
-		# No rule reads them yet (x86/INTEGERS.md, slice 2).
+		# The slots of this code that keep a typed integer as an `Integer`,
+		# each with its type's range (IntegerSlots.roc, `integer_slot_range`):
+		# a versioned loop's twins of them among them (Versioning's `twins`);
+		# none for JavaScript or in a program with a `try`. The walk never
+		# demotes one (Lowering's `code_items` stops if it would).
 		integer_slots : List(IntegerSlots.Whole),
-		# The kind kava's types prove each of this code's parameters holds
-		# (`Signature`), `Value` for one they leave untyped; none for
+		# The kinds kava's types prove each code's parameters hold, by the
+		# code (`Signature`), `Value` for one they leave untyped; none for
 		# JavaScript, or a code with no signature.
-		typed_parameters : List(LoweringBasics.Kind),
+		typed_codes : List(List(LoweringBasics.Kind)),
 		# The kinds kava's types prove of the values operations, cells and
 		# `for ... of` items give (`ProvedKinds`); none for JavaScript.
 		proved_kinds : LoweringBasics.ProvedKinds,
@@ -287,6 +289,7 @@ LoweringBasics :: [].{
 					|{ name, kind }| {
 						name,
 						kind: match kind {
+							Ok(Whole(range)) => Integer(range)
 							Ok(named) => kava_kind(named)
 							Err(NoKind) => Value
 						},
@@ -298,11 +301,17 @@ LoweringBasics :: [].{
 	## A function's parameters as kava's types prove them (kava's
 	## `KavaState.TypedFunction`), by the place its definition starts
 	## (`Ast.FunctionDefinition`'s `at`): each parameter's name and the kind
-	## its type proves, a value's kind (`Number` for every number type, whose
-	## value is a double's bits, `String`, `Boolean`, `Array`, `Object`), or
-	## `Value` for one untyped.
+	## its type proves: an `i32`'s or an `i64`'s `Integer` of its type's range,
+	## a value's kind (`Number` for a `number`, `String`, `Boolean`, `Array`,
+	## `Object`), or `Value` for one untyped.
 	##
-	## **A PROVED KIND ONLY NARROWS A VALUE.** Where the walk already knows a
+	## **AN INTEGER TYPE FIXES ITS PARAMETER** where the function takes
+	## Integer parameters (Lowering's `integer_parameter`, x86/INTEGERS.md,
+	## §4): it holds its type's `Integer`, and every direct call passes one.
+	## Where it doesn't, the `Integer` narrows a `Value` to a `Number`, as
+	## any other proved kind does.
+	##
+	## **ANY OTHER PROVED KIND ONLY NARROWS A VALUE.** Where the walk already knows a
 	## parameter's kind (what its calls pass), that kind stands, its
 	## representation with it (an `Integer` is kept as an integer); only a
 	## parameter the walk knows as a `Value` (a function a value may hold, or
@@ -349,13 +358,17 @@ LoweringBasics :: [].{
 	## The loops `Versioning` placed twice in one code: at each guard's place,
 	## what the guard tests and copies; at each exit's place, the fast copy's
 	## slots copied back to their own and those left (`Exit`); at each place
-	## of a fast copy, where its side exits go (`Fast`). `flip` is js-x86's
-	## `guardsflip` mode: every side exit's test is also taken at every eighth
-	## test the program makes.
+	## of a fast copy, where its side exits go (`Fast`); and each slot a fast
+	## copy renames, with the slot of its own it names in its place
+	## (`twins`, the loop's slot first), so a twin keeps its slot's facts (an
+	## integer slot's twin is one, x86/INTEGERS.md, §4). `flip` is js-x86's
+	## `guardsflip` mode: every side exit's test is also taken at every
+	## eighth test the program makes.
 	Versions : {
 		guards : Dict(U64, LoweringBasics.Guard),
 		exits : Dict(U64, LoweringBasics.Exit),
 		fast : Dict(U64, LoweringBasics.Fast),
+		twins : List(LoweringBasics.SlotCopy),
 		flip : Bool,
 	}
 
@@ -397,6 +410,7 @@ LoweringBasics :: [].{
 		guards: Dict.empty(),
 		exits: Dict.empty(),
 		fast: Dict.empty(),
+		twins: [],
 		flip: False,
 	}
 
@@ -927,12 +941,16 @@ LoweringBasics :: [].{
 			crash "LoweringBasics.written_slot: an Integer reaches no cell"
 		}
 		# A cell is shared with the closures that capture it, whose writes no
-		# walk of this code sees.
+		# walk of this code sees. An integer slot holds its type's integer
+		# (`integer_stored`).
 		kind =
 			if site.context.cells.contains(slot) {
 				Value
 			} else {
-				given
+				match LoweringBasics.integer_slot_range(site.context, slot) {
+					Ok(range) => LoweringBasics.integer_stored(given, range)
+					Err(Plain) => given
+				}
 			}
 		slots = state.slots.set(
 			slot,
@@ -941,16 +959,83 @@ LoweringBasics :: [].{
 		Ok({ ..state, slots })
 	}
 
-	## The value on top of the stack stored in its slot.
+	## The value on top of the stack stored in its slot: a number stored in
+	## an integer slot made the integer it is (`cvttsd2si`, exact, since
+	## kava's types prove it whole and in its type's range; a -0 becomes 0,
+	## as an integer holds no -0), anything else copied.
 	store_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
 		slot : U64,
 	} -> List(Assembly.Statement)
-	store_items = |site, { state, slot }| LoweringBasics.copy_items({
-		from: LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1),
-		to: LoweringBasics.slot_place(slot),
-	})
+	store_items = |site, { state, slot }| {
+		from = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+		to = LoweringBasics.slot_place(slot)
+		truncated =
+			LoweringBasics.integer_slot_range(site.context, slot).is_ok()
+				and LoweringBasics.holds_double_bits(LoweringBasics.kind_below(state, 0))
+		if truncated {
+			LoweringBasics.truncated_items({ from, to })
+		} else {
+			LoweringBasics.copy_items({ from, to })
+		}
+	}
+
+	## The kind an integer slot of the type's `range` holds once `given` is
+	## written to it (x86/INTEGERS.md, §2): an `Integer` stays one, its range
+	## cut to the type's; a number, a double's bits, is made the integer it is
+	## (`store_items`); any other kind is held as it is, and the walk demotes the
+	## slot where it meets an `Integer`.
+	integer_stored : LoweringBasics.Kind, IntegerSlots.TypeRange -> LoweringBasics.Kind
+	integer_stored = |given, range|
+		match given {
+			Integer(held) => LoweringBasics.integer_within_type(held, range)
+			_ if LoweringBasics.holds_double_bits(given) => Integer(range)
+			_ => given
+		}
+
+	## The `Integer` of what lies both within `held` and within the type's
+	## `range`. Where nothing does, the way is never taken (a trap's test or
+	## kava's types rule every value out), and the type's range is as true
+	## there as any: the one rule for an empty cut.
+	integer_within_type : { low : I64, high : I64 }, IntegerSlots.TypeRange -> LoweringBasics.Kind
+	integer_within_type = |held, range| {
+		cut = { low: I64.max(held.low, range.low), high: I64.min(held.high, range.high) }
+		if cut.low > cut.high {
+			Integer(range)
+		} else {
+			Integer(cut)
+		}
+	}
+
+	## Whether a kind's bits are a double's where kava's types prove it a
+	## number: a double's, or a value's, whose bits are the double itself.
+	## The one home of the question every truncation to an integer asks
+	## (`truncated_items`).
+	holds_double_bits : LoweringBasics.Kind -> Bool
+	holds_double_bits = |kind|
+		match kind {
+			Number | Value => True
+			_ => False
+		}
+
+	## The double at `from`, a whole number, made the integer it is at `to`
+	## (`cvttsd2si`, exact below 2^63; a -0 becomes 0).
+	truncated_items : { from : X86.Mem, to : X86.Mem } -> List(Assembly.Statement)
+	truncated_items = |{ from, to }| [
+		Instruction(MovsdLoad({ to: Xmm0, from })),
+		Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		Emit.store(to, Rax),
+	]
+
+	## The range of the type of a slot that keeps a typed integer as an
+	## `Integer` (the context's `integer_slots`), or `Plain` for any other.
+	integer_slot_range : LoweringBasics.Context, U64 -> Try(IntegerSlots.TypeRange, [Plain])
+	integer_slot_range = |context, slot|
+		match context.integer_slots.find_first(|whole| whole.slot == slot) {
+			Ok(whole) => Ok(whole.range)
+			Err(_) => Err(Plain)
+		}
 
 	## A slot's value pushed.
 	load_items : LoweringBasics.Site,
@@ -1223,6 +1308,16 @@ LoweringBasics :: [].{
 			_ => "a ${noun}"
 		}
 	}
+
+	## What a slot holds, in words: a kind's (`kind_phrase`), or that its
+	## declaration hasn't run on every way here.
+	slot_phrase : LoweringBasics.Slot -> Str
+	slot_phrase = |slot|
+		match slot {
+			Ready(kind) => LoweringBasics.kind_phrase(kind)
+			Unready => "nothing, its declaration not yet run"
+			Unsure => "nothing on some ways, its declaration not run on all"
+		}
 
 	## A kind's words with no article: `number`, `array`.
 	kind_noun : LoweringBasics.Kind -> Str
@@ -1624,7 +1719,8 @@ kava_kind : LoweringBasics.KavaKind -> LoweringBasics.Kind
 kava_kind = |kind|
 	match kind {
 		# An integer type's value is a double's bits, as a value holds it,
-		# until slice 2 of x86/INTEGERS.md.
+		# until slice 3 of x86/INTEGERS.md (an integer slot makes it its
+		# integer where it is stored, `store_items`).
 		Number | Whole(_) => Number
 		String => String
 		Boolean => Boolean

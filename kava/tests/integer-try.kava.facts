@@ -1,0 +1,89 @@
+rule number-items
+main 2
+statics 0,1
+escaped -
+called 0,1
+f0 code name=squared returns=number parameters=number
+f0 cells -
+f0 skipped -
+f0 fused -
+f0 demoted -
+f0 slot 0 kinds=number range=-
+f0 slot 1 kinds=unready,number range=-
+f0 at 0 slots=number,unready stack=-
+f0 at 1 slots=number,unready stack=number
+f0 at 2 slots=number,unready stack=number,number
+f0 at 3 slots=number,unready stack=number
+f0 at 4 slots=number,number stack=-
+f0 at 5 slots=number,number stack=number
+f0 at 6 slots=number,number stack=number,number
+f0 at 7 slots=number,number stack=number
+f0 at 8 slots=number,number stack=number
+f0 at 9 slots=number,number stack=-
+f0 at 10 slots=number,number stack=number
+f1 code name=guarded returns=string parameters=string
+f1 cells -
+f1 skipped -
+f1 fused -
+f1 demoted -
+f1 slot 0 kinds=string,value range=-
+f1 slot 1 kinds=unready,unsure,value range=-
+f1 at 0 slots=string,unready stack=-
+f1 at 1 slots=string,unready stack=-
+f1 at 2 slots=string,unready stack=string
+f1 at 3 slots=string,unready stack=string,string
+f1 at 4 slots=string,unready stack=boolean
+f1 at 5 slots=string,unready stack=-
+f1 at 6 slots=string,unready stack=error-class:Error
+f1 at 7 slots=string,unready stack=error-class:Error,string
+f1 at 8 slots=string,unready stack=object
+f1 at 9 slots=string,unready stack=-
+f1 at 10 slots=string,unready stack=string
+f1 at 11 slots=string,unready stack=string
+f1 at 14 slots=value,unsure stack=value
+f1 at 15 slots=value,value stack=-
+f1 at 16 slots=value,value stack=string
+f2 code name=<main> returns=number parameters=-
+f2 cells -
+f2 skipped 0,1,2,3
+f2 fused 11
+f2 demoted -
+f2 slot 0 kinds=function:0 range=-
+f2 slot 1 kinds=function:1 range=-
+f2 slot 2 kinds=unready,number range=-
+f2 slot 3 kinds=unready,number range=-
+f2 head 8 slots=function:0,function:1,number,number stack=-
+f2 at 0 slots=function:0,function:1,unready,unready stack=-
+f2 at 1 slots=function:0,function:1,unready,unready stack=-
+f2 at 2 slots=function:0,function:1,unready,unready stack=-
+f2 at 3 slots=function:0,function:1,unready,unready stack=-
+f2 at 4 slots=function:0,function:1,unready,unready stack=-
+f2 at 5 slots=function:0,function:1,unready,unready stack=number
+f2 at 6 slots=function:0,function:1,number,unready stack=-
+f2 at 7 slots=function:0,function:1,number,unready stack=number
+f2 at 8 slots=function:0,function:1,number,number stack=-
+f2 at 9 slots=function:0,function:1,number,number stack=number
+f2 at 10 slots=function:0,function:1,number,number stack=number,number
+f2 at 11 slots=function:0,function:1,number,number stack=-
+f2 at 12 slots=function:0,function:1,number,number stack=-
+f2 at 13 slots=function:0,function:1,number,number stack=number
+f2 at 14 slots=function:0,function:1,number,number stack=number,function:0
+f2 at 15 slots=function:0,function:1,number,number stack=number,function:0,number
+f2 at 16 slots=function:0,function:1,number,number stack=number,number
+f2 at 17 slots=function:0,function:1,number,number stack=number
+f2 at 18 slots=function:0,function:1,number,number stack=number
+f2 at 19 slots=function:0,function:1,number,number stack=-
+f2 at 20 slots=function:0,function:1,number,number stack=number
+f2 at 21 slots=function:0,function:1,number,number stack=-
+f2 at 22 slots=function:0,function:1,number,number stack=-
+f2 at 23 slots=function:0,function:1,number,number stack=console
+f2 at 24 slots=function:0,function:1,number,number stack=console,log
+f2 at 25 slots=function:0,function:1,number,number stack=console,log,number
+f2 at 26 slots=function:0,function:1,number,number stack=console,log,number,function:1
+f2 at 27 slots=function:0,function:1,number,number stack=console,log,number,function:1,string
+f2 at 28 slots=function:0,function:1,number,number stack=console,log,number,string
+f2 at 29 slots=function:0,function:1,number,number stack=console,log,number,string,function:1
+f2 at 30 slots=function:0,function:1,number,number stack=console,log,number,string,function:1,string
+f2 at 31 slots=function:0,function:1,number,number stack=console,log,number,string,string
+f2 at 32 slots=function:0,function:1,number,number stack=undefined
+f2 at 33 slots=function:0,function:1,number,number stack=-

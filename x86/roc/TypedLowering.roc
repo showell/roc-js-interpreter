@@ -181,25 +181,36 @@ TypedLowering :: [].{
 						label: ok_label(site, "zero"),
 					},
 				)
-				# `-4 % 2` is -0 in doubles; an integer's is 0.
+				# `-4 % 2` is -0 in doubles; an integer's is 0. A double's answer
+				# is its truncation, the integer it is (`trapped_answer`).
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
-				unsigned = if LoweringBasics.is_integer(LoweringBasics.kind_below(after, 0)) {
-					[]
-				} else {
-					List.concat(
+				kind = LoweringBasics.kind_below(after, 0)
+				truncated =
+					if LoweringBasics.is_integer(kind) {
+						[]
+					} else {
 						[
 							Instruction(MovsdLoad({ to: Xmm0, from: answer })),
 							Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
-						],
-						unsigned_items(answer),
-					)
-				}
+						]
+					}
+				made = trapped_answer(
+					site,
+					{
+						after,
+						answer,
+						kind,
+						range: trap.range,
+						signed: True,
+					},
+				)
 				Ok({
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| [zeroed, lowered.statements, unsigned].join(),
+						|_| [zeroed, lowered.statements, truncated, made.statements].join(),
 					),
+					falls: Falls(made.state),
 				})
 			}
 			# An item read's trap, its message in `overflow`: the index tested
@@ -292,30 +303,30 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
-				narrowed = LoweringBasics.with_top(
-					LoweringBasics.without_top(after, 1),
-					narrowed_kind(kind, trap.range),
-				)
-				# A double's `*` and `-` may be -0 (`0 * -1`, `-x` of 0), which an
-				# integer never is: the truncation `range_items` left in `rax`
-				# goes back as the answer. An `Integer` is never -0. `+` and `-`
-				# of two integers that aren't -0 never make one.
-				signs = match instruction {
-					Binary(Multiply, _) | Unary(Negate, _) => !LoweringBasics.is_integer(kind)
+				# The truncation `range_items` left in `rax` is the answer
+				# (`trapped_answer`): a double's `*` and `-` may be -0 (`0 * -1`, `-x`
+				# of 0), which an integer never is.
+				signed = match instruction {
+					Binary(Multiply, _) | Unary(Negate, _) => True
 					_ => False
 				}
-				unsigned = if signs {
-					unsigned_items(answer)
-				} else {
-					[]
-				}
+				made = trapped_answer(
+					site,
+					{
+						after,
+						answer,
+						kind,
+						range: trap.range,
+						signed,
+					},
+				)
 				Ok({
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| [lowered.statements, checked, unsigned].join(),
+						|_| [lowered.statements, checked, made.statements].join(),
 					),
-					falls: Falls(narrowed),
+					falls: Falls(made.state),
 				})
 			}
 			(UpdateLocal({ slot, step: _ }), Arithmetic)
@@ -338,7 +349,24 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
-				slot_narrowed = Ready(narrowed_kind(kind, trap.range))
+				# `+=` of an integer slot is done in doubles, the slot made one
+				# first (Lowering's `integers_made`); the truncation the test
+				# left in `rax` goes back as its integer.
+				restored =
+					LoweringBasics.integer_slot_range(site.context, slot).is_ok()
+						and !LoweringBasics.is_integer(kind)
+				slot_narrowed =
+					if restored {
+						Ready(Integer(trap.range))
+					} else {
+						Ready(narrowed_kind(kind, trap.range))
+					}
+				integer_stored =
+					if restored {
+						[Emit.store(LoweringBasics.slot_place(slot), Rax)]
+					} else {
+						[]
+					}
 				slots = after.slots.set(
 					slot,
 					slot_narrowed,
@@ -355,7 +383,7 @@ TypedLowering :: [].{
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
-						|_| List.concat(lowered.statements, checked),
+						|_| [lowered.statements, checked, integer_stored].join(),
 					),
 					falls: Falls(narrowed),
 				})
@@ -387,12 +415,25 @@ TypedLowering :: [].{
 						label: ok_label(site, "range"),
 					},
 				)
+				# A box no closure captures is its frame slot: an integer slot's
+				# `Integer`, whose new value the test proved in the range.
+				slots = match instruction {
+					UpdateBoxed({ slot, .. }) =>
+						match after.slots.get(slot) {
+							Ok(Ready(Integer(held))) =>
+								after.slots.set(slot, Ready(narrowed_kind(Integer(held), range)))
+									?? crash "TypedLowering.trap_lowering: a box's slot"
+							_ => after.slots
+						}
+					_ => after.slots
+				}
 				Ok({
 					..lowered,
 					statements: LoweringBasics.site_items(
 						site,
 						|_| List.concat(lowered.statements, checked),
 					),
+					falls: Falls({ ..after, slots }),
 				})
 			}
 			_ => {
@@ -408,6 +449,123 @@ TypedLowering :: [].{
 				)
 			}
 		}
+	}
+
+	## What `+`, `-` or `*` of two `Integer`s gives where kava traps its
+	## answer and `LoweringBasics.integer_arithmetic` gives no `Integer` (an
+	## answer that may pass ±2^53, or a product that may be -0, which an
+	## integer type never holds; kava/LANGUAGE.md, "No -0"): the answer's
+	## `Integer`, its range cut to the type's, which the trap's test proves;
+	## whether a product may pass int64 (`overflows`, a `jo`); whether the
+	## answer may lie outside the type's range (`tested`); and the trap.
+	TrappedInteger : {
+		kind : LoweringBasics.Kind,
+		overflows : Bool,
+		tested : Bool,
+		trap : LoweringBasics.Trap,
+	}
+
+	## The `TrappedInteger` of `operator` on `left` and `right`, kava's
+	## trap at `at` an arithmetic one: none for any other operator or kinds,
+	## or in a program with a `try`, which makes no `Integer`.
+	trapped_integer : LoweringBasics.Site,
+	{
+		operator : Ast.BinaryOperator,
+		at : Ast.Where,
+		left : LoweringBasics.Kind,
+		right : LoweringBasics.Kind,
+	} -> Try(TypedLowering.TrappedInteger, [NotInteger])
+	trapped_integer = |site, { operator, at, left, right }| {
+		if site.context.trying {
+			return Err(NotInteger)
+		}
+		(one, other) = match (left, right) {
+			(Integer(first), Integer(second)) => (wide_bounds(first), wide_bounds(second))
+			_ => return Err(NotInteger)
+		}
+		trap = match trap_at(site, at) {
+			Ok(found) if found.kind == Arithmetic => found
+			_ => return Err(NotInteger)
+		}
+		corners = match operator {
+			Add => [one.low + other.low, one.high + other.high]
+			Subtract => [one.low - other.high, one.high - other.low]
+			Multiply => [
+				one.low * other.low,
+				one.low * other.high,
+				one.high * other.low,
+				one.high * other.high,
+			]
+			_ => return Err(NotInteger)
+		}
+		start = corners.first() ?? crash "TypedLowering.trapped_integer: an operator's corners"
+		low = corners.fold(start, I128.min)
+		high = corners.fold(start, I128.max)
+		range = trap.range
+		# Held to 64 bits, which changes nothing within the type's range.
+		held = { low: nearest_64_bit_value(low), high: nearest_64_bit_value(high) }
+		Ok({
+			kind: LoweringBasics.integer_within_type(held, range),
+			overflows: low < 0 - most_in_64_bits - 1 or high > most_in_64_bits,
+			tested: low < range.low.to_i128() or high > range.high.to_i128(),
+			trap,
+		})
+	}
+
+	## `+`, `-` or `*` of the two `Integer`s on top in int64, with the trap kava
+	## found at the operator (`trapped_integer`), its answer in the first's
+	## place: `add`, `sub` or `imul`, then `jo` to the trap where a product may
+	## pass int64 (x86/INTEGERS.md, §3: without it, 2^32 * 2^32 would wrap to
+	## 0), then the range test. A sum or a difference of two whole numbers of
+	## at most 2^53 in size can't pass int64, and past the type's range the
+	## range test traps exactly where the double test would: rounding is
+	## monotone and 2^53 is a double.
+	trapped_integer_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		operator : Ast.BinaryOperator,
+		answer : TypedLowering.TrappedInteger,
+	} -> LoweringBasics.Lowered
+	trapped_integer_items = |site, { state, operator, answer }| {
+		depth = state.stack_kinds.len()
+		left = LoweringBasics.stack_place(site.code, depth - 2)
+		right = LoweringBasics.stack_place(site.code, depth - 1)
+		label = ok_label(site, "range")
+		fail = "${label}_fail"
+		operated = match operator {
+			Add => Emit.plus(Rax, Rcx)
+			Subtract => Emit.minus(Rax, Rcx)
+			_ => Instruction(Imul({ to: Rax, from: Rcx }))
+		}
+		trap = answer.trap
+		tested =
+			if answer.overflows {
+				[
+					[Emit.jcc(O, fail)],
+					range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
+					[Emit.mark(fail)],
+					thrown_items(site, { message: trap.overflow, label }),
+				].join()
+			} else if answer.tested {
+				range_tested_items({ scalar: trap.scalar, range: trap.range, label })
+					.concat(thrown_items(site, { message: trap.overflow, label }))
+			} else {
+				[]
+			}
+		statements = |_|
+			[
+				[
+					Emit.load(Rax, left),
+					Emit.load(Rcx, right),
+					operated,
+				],
+				tested,
+				[Emit.store(left, Rax)],
+			].join()
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, statements),
+			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), answer.kind),
+		)
 	}
 
 	## A trap's messages are numbered among the program's texts, each once.
@@ -505,6 +663,19 @@ trap_at = |site, at|
 		Err(_) => Err(NoTrap)
 	}
 
+## An `Integer`'s bounds, in 128 bits, so a product of two can't overflow.
+wide_bounds : { low : I64, high : I64 } -> { low : I128, high : I128 }
+wide_bounds = |{ low, high }| { low: low.to_i128(), high: high.to_i128() }
+
+## A 128-bit whole number held to the signed 64-bit range.
+nearest_64_bit_value : I128 -> I64
+nearest_64_bit_value = |number|
+	I128.min(I128.max(number, 0 - most_in_64_bits - 1), most_in_64_bits).to_i64_wrap()
+
+## The most a signed 64-bit integer holds, 2^63 - 1.
+most_in_64_bits : I128
+most_in_64_bits = 9223372036854775807
+
 ## A label of this instruction's own, past a test that holds.
 ok_label : LoweringBasics.Site, Str -> Str
 ok_label = |site, what| "${LoweringBasics.place_label(site.context, site.at)}_kava_${what}"
@@ -555,7 +726,24 @@ range_items = |
 			Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
 		]
 	}
-	tested = match scalar {
+	[
+		loaded,
+		range_tested_items({ scalar, range, label }),
+		thrown_items(site, { message, label }),
+	].join()
+}
+
+## The test of the whole number in `rax` against `scalar`'s `range`, a jump
+## to `label` when it is in: an `i32` by `movsxd` and a compare (its low 32
+## bits sign-extended give it back exactly when it is one), an `i64` by its
+## distance from -(2^53 - 1), unsigned. `rax` is left as it was.
+range_tested_items : {
+	scalar : [Whole32, Whole64],
+	range : { low : I64, high : I64 },
+	label : Str,
+} -> List(Assembly.Statement)
+range_tested_items = |{ scalar, range, label }|
+	match scalar {
 		Whole32 => [
 			Instruction(Movsxd({ to: Rcx, from: Rax })),
 			Emit.cmp(Rcx, Rax),
@@ -570,12 +758,6 @@ range_items = |
 			Emit.jcc(Be, label),
 		]
 	}
-	[
-		loaded,
-		tested,
-		thrown_items(site, { message, label }),
-	].join()
-}
 
 ## The statements that stop with `message` when the value at `place`, of
 ## `kind`, a whole number, lies outside `low` to `high`: none for an
@@ -703,6 +885,38 @@ bounds_items = |
 	].join()
 }
 
+## A trapped operation's answer at `answer`, of `kind`, once its test has
+## passed (x86/INTEGERS.md, §2, "A trapped operation's answer"): an
+## `Integer` as it is, narrowed to the type's `range`; a double's
+## truncation, which the test left in `rax`, stored as the integer it is,
+## an `Integer` of the range. In a program with a `try`, which makes no
+## `Integer`, the double stays, made its truncation where doubles could
+## make -0 (`signed`), as an integer type holds no -0.
+trapped_answer : LoweringBasics.Site,
+{
+	after : LoweringBasics.State,
+	answer : X86.Mem,
+	kind : LoweringBasics.Kind,
+	range : { low : I64, high : I64 },
+	signed : Bool,
+} -> { statements : List(Assembly.Statement), state : LoweringBasics.State }
+trapped_answer = |site, { after, answer, kind, range, signed }| {
+	if LoweringBasics.is_integer(kind) {
+		below = LoweringBasics.without_top(after, 1)
+		{ statements: [], state: LoweringBasics.with_top(below, narrowed_kind(kind, range)) }
+	} else if !site.context.trying {
+		below = LoweringBasics.without_top(after, 1)
+		{
+			statements: [Emit.store(answer, Rax)],
+			state: LoweringBasics.with_top(below, Integer(range)),
+		}
+	} else if signed {
+		{ statements: unsigned_items(answer), state: after }
+	} else {
+		{ statements: [], state: after }
+	}
+}
+
 ## The whole number in `rax` stored at `place` as a double: a double's
 ## truncation made the answer, which is the double itself but 0 for -0, as
 ## an i32 or an i64 holds no -0 (kava/LANGUAGE.md, "No -0").
@@ -736,11 +950,7 @@ double_items = |{ place, kind, xmm }|
 ## Whether a kind is a number's, as kava's types prove the operands are: a
 ## double, an `Integer`, or a value whose bits are a double's.
 is_number_kind : LoweringBasics.Kind -> Bool
-is_number_kind = |kind|
-	match kind {
-		Number | Value => True
-		_ => LoweringBasics.is_integer(kind)
-	}
+is_number_kind = |kind| LoweringBasics.holds_double_bits(kind) or LoweringBasics.is_integer(kind)
 
 ## A conversion's call, `count` arguments over its name's place.
 conversion_items : LoweringBasics.Site,

@@ -15,6 +15,37 @@ drifts: the code and the tiers are what is true.
 **decided: (B)** (Steve, 2026-12-05: "go with B"), and slice 0, which
 carries it out in all three backends, is built. The rules below marked
 "under (A)" are the fallback that wasn't taken; slices 2 to 6 follow (B).
+Slice 2 is built: integer slots, their twins in a versioned loop's fast
+copy (Versioning's `twins`), typed copies into them, Integer parameters
+(Lowering's `integer_parameter`, read by callee and caller), `+ - *` in
+int64 with `jo` (TypedLowering's `trapped_integer`), and trapped answers
+kept as Integers. An integer slot is never demoted: Lowering's
+`code_items` stops the compiler if one would be. An Integer parameter is
+no integer slot: which codes escape is known only pass by pass, after the
+slots are fixed, so a store into one isn't truncated, and one the walk
+demotes is a double from its entry, as before. Its range is its type's,
+so a constant every call passes (item_kinds.kava's `3`) is no longer
+seen. `%`, `divTrunc` and `divFloor` are still done in doubles until
+slice 3, so `-2^31 % -1` never reaches a 32-bit `idiv`; so is a call's
+result, an item read and a walked item (`proved_after`'s conversion,
+slice 3), which become Integers only where an integer slot stores them.
+Caller and callee agree on Integer parameters because kava refuses an
+untyped argument to a typed parameter: x86 has no guard at that edge
+(LANGUAGE.md 2.4), and `arguments_truncated` would truncate a value of any
+other kind's bits. A function with a typed integer parameter that some call
+passes the wrong count of arguments is counted as escaped
+(`miscounted_callee`), so it takes no Integer parameter. Typed squares
+went from 125.6 to 107.7 instructions a step (callgrind, 5 maps of 200 by
+200).
+
+**Follow-ups of slice 2:**
+- `s += x`, `-=` and `*=` on an integer slot run in doubles: the slot is
+  made a double, the step tested, and its truncation stored back
+  (TypedLowering's `restored`). Doing them in int64 saves two conversions.
+- An Integer parameter's range is its type's alone. Every call to it is
+  direct and passes an Integer, so its range could be the type's met with
+  what the calls pass, and the facts' `code` line, which prints the calls'
+  kinds, would agree with the parameter's slot.
 
 ## 0. What is there already
 
@@ -220,7 +251,7 @@ ranges come in on the facts, as every other kava fact does.
    -0 can't arise (§1); otherwise the answer stays a double.
 4. **A value with no trap that kava proves an integer.** This covers a
    call's result, an item read of `i64[]`, a walked item and a cell read.
-   `proved_after` makes it an Integer with one `cvttsd2si` (slice 2). This
+   `proved_after` makes it an Integer with one `cvttsd2si` (slice 3). This
    is the one place where a proved kind changes a value's representation;
    LoweringBasics' "only narrows a value" rule gets that exception
    written in. Under (A), it happens only where the value can't be -0, so
@@ -310,7 +341,7 @@ would say `Value` and both sides would agree.
   a double into a parameter that is then no Integer, settled as
   parameters settle today). Callee and caller both read `parameter_kind`.
 - **Exits.** A return converts to a double, as today. A typed caller
-  makes the result an Integer again (slice 2). Slice 6 settles Integer
+  makes the result an Integer again (slice 3). Slice 6 settles Integer
   results the way parameters are settled.
 - **Captured parameters.** A captured typed parameter is in `cells`, so
   it is boxed, and `entry_doubles` makes it a double at the entry, as
@@ -381,7 +412,7 @@ ranges show that an index in range means the product was in range. The
 - **Versioning:** twins and copies, as in §4.
 - **CountedWalks:** no change. The hidden slots are excluded by
   `is_plain_integer`; the walked item is made an Integer by its
-  binding's proved kind (slice 2).
+  binding's proved kind (slice 3).
 - **Remarks:** each kava trap gets one of `Applied(Removed)`,
   `Applied(Integers)`, `Missed(OperandDouble)`, `Missed(Trying)`, and,
   under (A), `Missed(NegativeZero)`. Slice 5 adds `Applied(Moved)`.

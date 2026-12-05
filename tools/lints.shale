@@ -162,7 +162,7 @@ const HELD = {
   -- kava_kinds, one caller's in x86/ and one more's in wasm/roc/JsToWasm.roc.
   -- 110 -> 109 with named-labels: Lowering.is_place_label went with the
   -- name-shape test of FrameValues' `outside` it was.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 108, -- jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 107, -- jumps-reachability: RuntimePosts.posts gained a caller, the gap's expect; generic-registers: two single-use helpers went with Registers' cold set; integer-registers: integers_stepped gained a caller (UpdateBoxed), kava_signatures left the list (its new `Whole` arm takes it past the recipe's limit of 2 ways), and integers_truncated_items joined it
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.

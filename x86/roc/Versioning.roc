@@ -838,6 +838,7 @@ placed_code = |code, chosen_loops| {
 	var $guards = Dict.empty()
 	var $exits = Dict.empty()
 	var $fast = Dict.empty()
+	var $twins = []
 	var $old_at = 0
 	for layout in $layouts {
 		loop = layout.loop
@@ -845,6 +846,7 @@ placed_code = |code, chosen_loops| {
 			$out = $out.append(moved_outside(code, { placement, old: $old_at }))
 			$old_at = $old_at + 1
 		}
+		$twins = $twins.concat(loop.renamed.map(|(slot, to)| { from: slot, to }))
 		masks = live_masks(code.ops, loop.written)
 		is_live = |slot, place| slot_live(masks, { tracked: loop.written, slot, place })
 		guard_place = $out.len()
@@ -907,6 +909,7 @@ placed_code = |code, chosen_loops| {
 			guards: $guards,
 			exits: $exits,
 			fast: $fast,
+			twins: $twins,
 			flip: False,
 		},
 		placed_at: placement.placed_at,

@@ -15,6 +15,8 @@
 --     appends.kava is the owned strings' own test (x86/roc/OwnedLowering.roc).
 --     Each runs with `heapwalk`, every block's header checked at its exit,
 --     so an append past its buffer's room is caught where it lands;
+--   - **guardsflip:** each of FLIPPED compiled again in js-x86's
+--     `guardsflip` mode, every side exit taken, held to its checked build;
 --   - **kava/tests/refused/ and kava/tests/drafts/:** js-x86 refuses each as
 --     kava does, with kava's words (`js-x86: kava: <why>`): it reads `.kava`
 --     through kava's own front end;
@@ -65,11 +67,18 @@ const CHECKED = {
   ["kava/tests/holes-p43_hole_no_guard.kava"] = true,
   ["kava/tests/holes-q01_chain_index_trap.kava"] = true,
   ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
+  ["kava/tests/integer-kinds.kava"] = true,
   ["kava/tests/integer-zero.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,
   ["kava/tests/trap-index.kava"] = true,
+  ["kava/tests/trap-integer-chain.kava"] = true,
+  ["kava/tests/trap-integer-difference.kava"] = true,
+  ["kava/tests/trap-integer-i32.kava"] = true,
+  ["kava/tests/trap-integer-product.kava"] = true,
+  ["kava/tests/trap-integer-sum.kava"] = true,
+  ["kava/tests/trap-integer-wrap.kava"] = true,
   ["kava/tests/trap-missing.kava"] = true,
   ["kava/tests/trap-take-missing.kava"] = true,
   ["kava/tests/trap-less.kava"] = true,
@@ -100,6 +109,13 @@ const UNCOMPILED = {
   ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",
   ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
 }
+
+-- The programs of kava/tests/ whose loops js-x86 versions over typed
+-- integers, run again in `guardsflip` mode, where every side exit's test is
+-- also taken (x86/SPECIALIZATION.md): each fast copy's twins are copied back
+-- to their integer slots on every way out (x86/INTEGERS.md, §4). Each is
+-- held to its CHECKED transcript, as in the plain run.
+const FLIPPED = {"kava/tests/integer-kinds.kava"}
 
 const board = {lines = {}, failed = 0}
 
@@ -160,6 +176,29 @@ function compiled_tests(exe, dir)
   return nil
 end
 
+-- Each of FLIPPED compiled in `guardsflip` mode and held to its checked
+-- build's transcript.
+function flipped_tests(exe, dir)
+  local bad = 0
+  for f in FLIPPED do
+    local made = driver_run(exe, kava_text(read(f), basename(f)), "guardsflip")
+    local got = "js-x86 refused: " .. trim(made.out) .. "\n"
+    if made.code == 0 then
+      local file = dir .. "/" .. basename(f) .. ".flipped.exe"
+      hex_written(WHO, made.out, file)
+      local r = executable_run(file, "heapwalk")
+      got = r.out .. "[exit " .. get(r, "code", -1) .. "]\n"
+    end
+    local want = read(sub(f, 1, #f - 5) .. ".checked.out")
+    if got ~= want then
+      bad = bad + 1
+      print("FAIL " .. f .. " (guardsflip): it printed\n" .. got .. "checked mode printed\n" .. want)
+    end
+  end
+  say(bad == 0, "kava/tests in guardsflip mode: " .. (#FLIPPED - bad) .. " of " .. #FLIPPED .. " print what their checked builds print")
+  return nil
+end
+
 -- Each program of `dir` refused with its first line's words, after `lead`.
 function refusals(exe, dir, lead, out_dir)
   local wrong = 0
@@ -182,6 +221,7 @@ function main()
   mkdir(dir)
   local held = heavy_lock(WHO)
   compiled_tests(exe, dir)
+  flipped_tests(exe, dir)
   refusals(exe, "kava/tests/refused", "js-x86: kava: ", dir)
   refusals(exe, "kava/tests/drafts", "js-x86: kava: ", dir)
   refusals(exe, "x86/tests/kava", "js-x86: refused: ", dir)

@@ -1,0 +1,14 @@
+// refused: the function `twice`, instruction 3: a call with 2 arguments to 1 parameter
+// The same call from an arrow, of a typed function declared in the
+// function around it: refused as the plain one is (it prints 18 in checked
+// mode).
+function outer(x: i32): i32 {
+  function sq(n: i32): i32 {
+    return n * n;
+  }
+  const twice = (): i32 => {
+    return sq(x, 4) + sq(x);
+  };
+  return twice();
+}
+console.log(outer(3));

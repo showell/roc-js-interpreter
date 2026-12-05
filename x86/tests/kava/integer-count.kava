@@ -1,0 +1,9 @@
+// refused: the program, instruction 7: a call with 2 arguments to 1 parameter
+// A typed function called with more arguments than it takes: kava accepts
+// it and checked mode drops the extra one, as JavaScript does (it prints
+// 9). js-x86 refuses the call, as it refuses any such call of a function
+// known by its code, and doesn't stop on it (x86/INTEGERS.md, §4).
+function sq(n: i32): i32 {
+  return n * n;
+}
+console.log(sq(3, 4));

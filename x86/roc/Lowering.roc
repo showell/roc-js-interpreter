@@ -799,14 +799,32 @@ items_setup = |program, { versions, limits, proved }| {
 	contexts = program.codes.map_with_index(
 		|code, index| {
 			cells = KnownFunctions.celled_slots(known, index)
-			integer_slots = IntegerSlots.integer_locals(
-				code,
-				{
-					wholes: wholes.get(index) ?? [],
-					boxed: Set.from_list(cells),
-					parameters: parameter_count(code),
-				},
-			)
+			# A program with a `try` makes no `Integer` (`trying`), so it has no
+			# integer slot. A versioned loop's fast copy names a twin in place of
+			# each slot it renames (Versioning's `twins`), which keeps that
+			# slot's type (x86/INTEGERS.md, §4).
+			integer_slots =
+				if trying {
+					[]
+				} else {
+					typed = IntegerSlots.integer_locals(
+						code,
+						{
+							wholes: wholes.get(index) ?? [],
+							boxed: Set.from_list(cells),
+							parameters: parameter_count(code),
+						},
+					)
+					twins = (versions.get(index) ?? LoweringBasics.plain_versions).twins
+					typed.concat(
+						twins.keep_oks(
+							|{ from, to }|
+								typed
+									.find_first(|whole| whole.slot == from)
+									.map_ok(|whole| { slot: to, range: whole.range }),
+						),
+					)
+				}
 			{
 				program,
 				makers,
@@ -830,7 +848,7 @@ items_setup = |program, { versions, limits, proved }| {
 				owned: OwnedLowering.owned_of(code, proved.appends),
 				traps: proved.traps,
 				integer_slots,
-				typed_parameters: typed_by_code.get(index) ?? [],
+				typed_codes: typed_by_code,
 				proved_kinds: proved.kinds,
 				takes: proved.takes,
 				emitting: False,
@@ -871,7 +889,7 @@ items_setup = |program, { versions, limits, proved }| {
 				context.held.to_list().map(|(_, function)| function),
 				context.declared.map(|(_, function)| function),
 				made,
-				context.typed_parameters.join_map(kind_codes),
+				(typed_by_code.get(index) ?? []).join_map(kind_codes),
 				proved_codes,
 			].join_map(|codes| codes)
 		},
@@ -1428,10 +1446,40 @@ parameter_kind = |context, slot| {
 				Err(_) => Value
 			}
 		}
-	# A proved kind only narrows a `Value` (LoweringBasics.Signature's rule).
-	match (found, context.typed_parameters.get(slot)) {
-		(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
-		_ => found
+	# An integer type fixes its parameter where the function takes Integer
+	# parameters; any other proved kind only narrows a `Value`
+	# (LoweringBasics.Signature's rule).
+	typed = (context.typed_codes.get(context.index) ?? []).get(slot)
+	match integer_parameter(context, { code: context.index, slot }) {
+		Ok(range) => Integer(range)
+		Err(NotInteger) =>
+			match (found, typed) {
+				(Value, Ok(Integer(_))) => Number
+				(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
+				_ => found
+			}
+	}
+}
+
+## The type's range of a parameter of `code` that holds an `Integer`
+## (x86/INTEGERS.md, §4): kava's types prove it an `i32` or an `i64`
+## (LoweringBasics.Signature, which `typed_parameters_of` gives an ordinary
+## function alone), no value may hold the function (`escaped_codes`), so
+## every call is direct and passes the `Integer` (`integer_arguments`), and
+## the program has no `try`, which makes no `Integer`. Callers and callee
+## both ask here.
+integer_parameter : LoweringBasics.Context,
+{ code : U64, slot : U64 } -> Try(
+	IntegerSlots.TypeRange,
+	[NotInteger],
+)
+integer_parameter = |context, { code, slot }| {
+	if context.trying or context.escaped_codes.contains(code) {
+		return Err(NotInteger)
+	}
+	match (context.typed_codes.get(code) ?? []).get(slot) {
+		Ok(Integer(range)) => Ok(range)
+		_ => Err(NotInteger)
 	}
 }
 
@@ -2093,9 +2141,29 @@ code_items = |context, frames| {
 				facts: lowered.facts,
 				reads: $reads,
 			})
-			Ok(Demoted(slots)) => {
+			Ok(Demoted({ slots, at, one, other })) => {
 				if slots.all(|slot| $demoted.contains(slot)) {
 					crash "Lowering.code_items: a demoted slot holds no Integer"
+				}
+				# Every write to an integer slot, its twin's included, is its
+				# type's integer (x86/INTEGERS.md, §2), so it never meets another
+				# kind.
+				match context.integer_slots.find_first(|whole| slots.contains(whole.slot)) {
+					Ok(whole) => {
+						named = LoweringBasics.function_name(context)
+						slot = whole.slot.to_str()
+						held = |state|
+							match state.slots.get(whole.slot) {
+								Ok(kind) => LoweringBasics.slot_phrase(kind)
+								Err(_) => crash "Lowering.code_items: a slot of the frame"
+							}
+						kinds = "${held(one)} on one way and ${held(other)} on the other"
+						place = at.to_str()
+						meeting = "where they meet at instruction ${place}"
+						why = "slot ${slot} of ${named} holds ${kinds}, ${meeting}"
+						crash "Lowering.code_items: an integer slot is demoted: ${why}"
+					}
+					Err(_) => {}
 				}
 				# A demotion is no widening: each slot is demoted at most once,
 				# so those walks end too.
@@ -2331,7 +2399,16 @@ code_walk : LoweringBasics.Context,
 				},
 			),
 			Doubted({ at : U64, slots : List(U64) }),
-			Demoted(List(U64)),
+			# The slots that hold an `Integer` on one of two ways meeting at
+			# `at` and another kind on the other, and the two ways' states.
+			Demoted(
+				{
+					slots : List(U64),
+					at : U64,
+					one : LoweringBasics.State,
+					other : LoweringBasics.State,
+				},
+			),
 			Halted({ refused : [Refused(Str)], calls : List(LoweringBasics.CallKinds) }),
 		],
 		reads : List(U64),
@@ -2493,7 +2570,12 @@ code_walk = |
 				clashing = integer_clashes(made.state, waiting)
 				if !clashing.is_empty() {
 					return Ok({
-						step: Demoted(clashing),
+						step: Demoted({
+							slots: clashing,
+							at,
+							one: made.state,
+							other: waiting,
+						}),
 						reads: $reads,
 						marks: $marks,
 					})
@@ -2577,7 +2659,12 @@ code_walk = |
 						clashing = integer_clashes(reached, head)
 						if !clashing.is_empty() {
 							return Ok({
-								step: Demoted(clashing),
+								step: Demoted({
+									slots: clashing,
+									at,
+									one: reached,
+									other: head,
+								}),
 								reads: $reads,
 								marks: $marks,
 							})
@@ -2671,6 +2758,7 @@ code_walk = |
 							before: { test: Untested, state },
 							state,
 							converted: [],
+							truncated: [],
 							exit: NoExit,
 						}
 					} else {
@@ -2688,6 +2776,7 @@ code_walk = |
 							before,
 							state: before.state,
 							converted: converted.converted,
+							truncated: converted.truncated,
 							exit: match before.test {
 								Tested({ top: _, tagged: _, exit }) => Exits(exit)
 								Untested => NoExit
@@ -2695,6 +2784,12 @@ code_walk = |
 						}
 					}
 				$escaped = $escaped.concat(valued.values.map(|value| value.code))
+				match miscounted_callee(context, { state: valued.state, instruction }) {
+					Ok(made) => {
+						$escaped = $escaped.append(made)
+					}
+					Err(Counted) => {}
+				}
 				$states = $states.insert(at, valued.state)
 				# Whether code runs before the instruction's own that changes
 				# what it is lowered from: a function made a value, or a fast
@@ -2708,7 +2803,7 @@ code_walk = |
 								NoExit => False
 							}
 						)
-				converts = rewrites or !valued.converted.is_empty()
+				converts = rewrites or !valued.converted.is_empty() or !valued.truncated.is_empty()
 				if converts {
 					$arrived = $arrived.insert(at, state)
 				}
@@ -2882,6 +2977,7 @@ code_walk = |
 				}
 				if emit {
 					$body = $body.concat(integers_converted_items(valued.converted))
+					$body = $body.concat(integers_truncated_items(valued.truncated))
 					$body = $body
 						.concat(values_made_items(valued.values))
 						.concat(
@@ -2967,7 +3063,12 @@ code_walk = |
 									clashing = integer_clashes(waiting, sent)
 									if !clashing.is_empty() {
 										return Ok({
-											step: Demoted(clashing),
+											step: Demoted({
+												slots: clashing,
+												at: target,
+												one: waiting,
+												other: sent,
+											}),
 											reads: $reads,
 											marks: $marks,
 										})
@@ -3006,7 +3107,12 @@ code_walk = |
 							clashing = integer_clashes(head, sent)
 							if !clashing.is_empty() {
 								return Ok({
-									step: Demoted(clashing),
+									step: Demoted({
+										slots: clashing,
+										at: target,
+										one: head,
+										other: sent,
+									}),
 									reads: $reads,
 									marks: $marks,
 								})
@@ -3031,7 +3137,8 @@ code_walk = |
 							} else {
 								thresholds
 							}
-							again = integers_widened(head, { met, thresholds: open })
+							widening = { met, thresholds: open, ceilings: context.integer_slots }
+							again = integers_widened(head, widening)
 							if again != head {
 								integers_only = only_integers_widened(head, again)
 								return Ok({
@@ -3311,6 +3418,7 @@ guard_items : LoweringBasics.Site,
 guard_items = |site, { state, guard, demoted }| {
 	failed = LoweringBasics.place_label(site.context, guard.generic)
 	held = |slot| state.slots.get(slot) ?? crash "Lowering.guard_items: a slot of the frame"
+	typed_at = |slot| LoweringBasics.integer_slot_range(site.context, slot)
 	var $items = []
 	var $slots = state.slots
 	for { from, to } in guard.checked {
@@ -3335,7 +3443,13 @@ guard_items = |site, { state, guard, demoted }| {
 				Ready(int32_integer),
 			) ?? crash "Lowering.guard_items: a fast slot"
 		} else {
-			copy = { from, to, kind, demoted }
+			copy = {
+				from,
+				to,
+				kind,
+				demoted,
+				typed: typed_at(to),
+			}
 			$items = $items.concat(LoweringBasics.site_items(site, |_| guard_copy_items(copy)))
 			$slots = $slots.set(
 				to,
@@ -3368,7 +3482,13 @@ guard_items = |site, { state, guard, demoted }| {
 				) ?? crash "Lowering.guard_items: a fast slot"
 			}
 			Err(Untested) => {
-				copy = { from, to, kind, demoted }
+				copy = {
+					from,
+					to,
+					kind,
+					demoted,
+					typed: typed_at(to),
+				}
 				$items = $items.concat(LoweringBasics.site_items(site, |_| guard_copy_items(copy)))
 				$slots = $slots.set(
 					to,
@@ -3383,6 +3503,7 @@ guard_items = |site, { state, guard, demoted }| {
 			to,
 			kind: held(from),
 			demoted,
+			typed: typed_at(to),
 		}
 		$items = $items.concat(LoweringBasics.site_items(site, |_| guard_copy_items(copy)))
 		$slots = $slots.set(to, guard_copy_kind(copy)) ?? crash "Lowering.guard_items: a fast slot"
@@ -3395,51 +3516,47 @@ guard_items = |site, { state, guard, demoted }| {
 	}
 }
 
-## A slot's value copied by a guard into its fast slot (`GuardCopy`) as it
-## is, but an `Integer` into a fast slot the walk demoted, which is made a
-## double.
+## A slot's value copied by a guard into its fast slot (`GuardCopy`), made
+## as `slot_copy_made` says: as it is, but an `Integer` into a fast slot the
+## walk demoted made a double, and into an integer slot's twin made what
+## that slot holds.
 guard_copy_items : GuardCopy -> List(Assembly.Statement)
 guard_copy_items = |copy| {
-	from_place = LoweringBasics.slot_place(copy.from)
-	to_place = LoweringBasics.slot_place(copy.to)
-	if guard_converts(copy) {
-		[
-			Emit.load(Rax, from_place),
-			Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-			Instruction(MovsdStore({ to: to_place, from: Xmm0 })),
-		]
-	} else {
-		LoweringBasics.copy_items({ from: from_place, to: to_place })
-	}
+	(made, _) = guard_copy_made(copy)
+	slot_copy_items({
+		from: LoweringBasics.slot_place(copy.from),
+		to: LoweringBasics.slot_place(copy.to),
+		made,
+	})
 }
 
-## A slot copied by a guard into its fast slot: the slots, the slot's kind
-## and the slots the walk demoted.
+## A slot copied by a guard into its fast slot: the slots, the slot's kind,
+## the slots the walk demoted, and the type's range when the fast slot is
+## an integer slot's twin.
 GuardCopy : {
 	from : U64,
 	to : U64,
 	kind : LoweringBasics.Slot,
 	demoted : List(U64),
+	typed : Try(IntegerSlots.TypeRange, [Plain]),
 }
 
-## The fast slot's kind after a guard's copy (`guard_copy_items`): a
-## double where an `Integer` goes to a demoted fast slot.
+## The fast slot's kind after a guard's copy (`guard_copy_items`).
 guard_copy_kind : GuardCopy -> LoweringBasics.Slot
-guard_copy_kind = |copy|
-	if guard_converts(copy) {
-		Ready(Number)
-	} else {
-		copy.kind
-	}
+guard_copy_kind = |copy| guard_copy_made(copy).1
 
-## Whether a guard's copy makes an `Integer` a double: one copied into a
-## fast slot the walk demoted.
-guard_converts : GuardCopy -> Bool
-guard_converts = |{ from: _, to, kind, demoted }|
-	match kind {
-		Ready(Integer(_)) => demoted.contains(to)
-		_ => False
-	}
+## How a guard copies a slot into its fast slot, and the kind there.
+guard_copy_made : GuardCopy -> ([Moved, Doubled, Truncated], LoweringBasics.Slot)
+guard_copy_made = |
+	{
+		from: _,
+		to,
+		kind,
+		demoted,
+		typed,
+	},
+|
+	slot_copy_made({ typed, kind, doubled: demoted.contains(to) })
 
 ## The value at `from` tested for an array whose header says Int32, its
 ## bits left in `rax`; a jump to `failed` when it isn't one. `tagged` says
@@ -3492,12 +3609,13 @@ SideExit : {
 	sent : LoweringBasics.State,
 }
 
-## A fast slot's place copied back to its own: as it is, or its `Integer`
-## made a double (`converted`).
+## A fast slot's place copied back to its own (`made`): as it is
+## (`Moved`), its `Integer` made a double (`Doubled`), or a number made the
+## integer an integer slot holds (`Truncated`).
 ExitCopy : {
 	from : X86.Mem,
 	to : X86.Mem,
-	converted : Bool,
+	made : [Moved, Doubled, Truncated],
 }
 
 ## The side exit from the instruction at the site to the generic copy's
@@ -3512,7 +3630,7 @@ side_exit : LoweringBasics.Site,
 side_exit = |site, { state, fast, target, piece }| {
 	label = LoweringBasics.inner_label(site, piece)
 	stacked = integers_met_state(site.code, { state, kept: [] })
-	copied = exit_copies({ state: stacked.state, copies: fast.copies, generic_integers: [] })
+	copied = exit_copies(site, { state: stacked.state, copies: fast.copies, generic_integers: [] })
 	{
 		label,
 		converted: stacked.converted,
@@ -3535,52 +3653,85 @@ side_exit_statements = |site, exit|
 ## The fast slots copied back to their own (`copies`), each `Integer` made a
 ## double unless its own slot is among `generic_integers`, and each
 ## `Int32Items` an array: the copies' places (`exit_copies_items` writes
-## their code) and the state after.
-exit_copies : {
+## their code) and the state after. A copy into an integer slot (the
+## context's `integer_slots`) is made the kind that slot holds, as a store
+## into it is (`LoweringBasics.integer_stored`): an `Integer` moved, a number
+## made its integer (x86/INTEGERS.md, §4). Its twin is an integer slot too,
+## so it holds an `Integer` already; the truncation is written all the same,
+## so no copy depends on that.
+exit_copies : LoweringBasics.Site,
+{
 	state : LoweringBasics.State,
 	copies : List(LoweringBasics.SlotCopy),
 	generic_integers : List(U64),
 } -> { copies : List(ExitCopy), state : LoweringBasics.State }
-exit_copies = |{ state, copies, generic_integers }| {
+exit_copies = |site, { state, copies, generic_integers }| {
 	var $made = []
 	var $slots = state.slots
 	for { from, to } in copies {
 		kind = state.slots.get(from) ?? crash "Lowering.exit_copies: a fast slot"
-		converted = match kind {
-			Ready(Integer(_)) => !generic_integers.contains(to)
-			_ => False
-		}
+		(made, held) = slot_copy_made({
+			typed: LoweringBasics.integer_slot_range(site.context, to),
+			kind,
+			doubled: !generic_integers.contains(to),
+		})
 		$made = $made.append({
 			from: LoweringBasics.slot_place(from),
 			to: LoweringBasics.slot_place(to),
-			converted,
+			made,
 		})
-		held = if converted {
-			Ready(Number)
-		} else {
-			kind
-		}
 		$slots = $slots.set(to, held) ?? crash "Lowering.exit_copies: a slot"
 	}
 	{ copies: $made, state: arrays_retyped({ ..state, slots: $slots }) }
 }
 
+## How a slot's value of `kind` is copied into another slot, and the kind
+## that slot holds after: into an integer slot of the type's range
+## (`typed`), made what a store into it makes (`LoweringBasics.integer_stored`):
+## an `Integer` moved, a number made its integer (`Truncated`); into any
+## other, an `Integer` made a double where `doubled` says, the rest moved.
+slot_copy_made : {
+	typed : Try(IntegerSlots.TypeRange, [Plain]),
+	kind : LoweringBasics.Slot,
+	doubled : Bool,
+} -> ([Moved, Doubled, Truncated], LoweringBasics.Slot)
+slot_copy_made = |{ typed, kind, doubled }|
+	match (typed, kind) {
+		(Ok(range), Ready(given)) =>
+			if LoweringBasics.is_integer(given) {
+				(Moved, Ready(LoweringBasics.integer_stored(given, range)))
+			} else if LoweringBasics.holds_double_bits(given) {
+				(Truncated, Ready(Integer(range)))
+			} else {
+				(Moved, kind)
+			}
+		(_, Ready(Integer(_))) if doubled => (Doubled, Ready(Number))
+		_ => (Moved, kind)
+	}
+
+## The code of one slot's copy into another, made as `slot_copy_made` says.
+slot_copy_items : {
+	from : X86.Mem,
+	to : X86.Mem,
+	made : [Moved, Doubled, Truncated],
+} -> List(Assembly.Statement)
+slot_copy_items = |{ from, to, made }|
+	match made {
+		Doubled => [
+			Emit.load(Rax, from),
+			Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
+			Instruction(MovsdStore({ to, from: Xmm0 })),
+		]
+		Truncated => LoweringBasics.truncated_items({ from, to })
+		Moved => LoweringBasics.copy_items({ from, to })
+	}
+
 ## The code of a side exit's or a loop exit's copies (`exit_copies`).
 exit_copies_items : List(ExitCopy) -> List(Assembly.Statement)
 exit_copies_items = |copies| {
 	var $items = []
-	for { from, to, converted } in copies {
-		$items = $items.concat(
-			if converted {
-				[
-					Emit.load(Rax, from),
-					Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
-					Instruction(MovsdStore({ to, from: Xmm0 })),
-				]
-			} else {
-				LoweringBasics.copy_items({ from, to })
-			},
-		)
+	for copy in copies {
+		$items = $items.concat(slot_copy_items(copy))
 	}
 	$items
 }
@@ -3893,7 +4044,7 @@ exit_items = |site, { state, exit, demoted, target, waiting }| {
 				)
 		Err(_) => []
 	}
-	copied = exit_copies({ state, copies, generic_integers })
+	copied = exit_copies(site, { state, copies, generic_integers })
 	var $slots = copied.state.slots
 	for slot in exit.dead_slots {
 		$slots = $slots.set(slot, Unsure) ?? crash "Lowering.exit_items: a slot"
@@ -4426,6 +4577,18 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 	following = |step| site.code.ops.get(site.at + step)
 	taken = match following(1) {
 		Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) => integer_storable(site, { slot, demoted })
+		Ok(SetBoxed(slot)) => is_integer_box(site, slot)
+		Ok(
+			StoreBoxed(
+				{
+					slot,
+					name: _,
+					kind: boxed,
+					at: _,
+				},
+			),
+		) =>
+			boxed == Mutable and is_integer_box(site, slot)
 		Ok(Binary(operator, _)) if is_integer_test(operator) =>
 			LoweringBasics.is_integer(beneath)
 				and !jump_joined
@@ -4594,7 +4757,22 @@ integer_binary = |
 			} else {
 				Err(NotInteger)
 			}
-		_ => LoweringBasics.integer_arithmetic({ operator, left, right })
+		_ =>
+			match LoweringBasics.integer_arithmetic({ operator, left, right }) {
+				Ok(kind) => Ok(kind)
+				# `+ - *` past ±2^53 is done in int64 where kava traps its answer
+				# (`TypedLowering.trapped_integer`): the operator is the
+				# instruction before `step`.
+				Err(NotInteger) =>
+					match site.code.ops.get(site.at + step - 1) {
+						Ok(Binary(_, at)) =>
+							TypedLowering.trapped_integer(
+								site,
+								{ operator, at, left, right },
+							).map_ok(|answer| answer.kind)
+						_ => Err(NotInteger)
+					}
+			}
 	}
 
 ## Whether the instruction `step` past the site is a call of one argument
@@ -4623,6 +4801,13 @@ integer_storable : LoweringBasics.Site, { slot : U64, demoted : List(U64) } -> B
 integer_storable = |site, { slot, demoted }|
 	!demoted.contains(slot) and !site.context.cells.contains(slot)
 
+## Whether a boxed variable's slot holds an `Integer`: an integer slot (the
+## context's `integer_slots`, which hold no cell), whose box no closure
+## captures, so its value is in the frame
+## (CallLowering's `boxed_store_items`). Any other box takes values alone.
+is_integer_box : LoweringBasics.Site, U64 -> Bool
+is_integer_box = |site, slot| LoweringBasics.integer_slot_range(site.context, slot).is_ok()
+
 ## Whether an item read or write of a receiver of this kind takes an
 ## `Integer` index as it is: the in-line way of an array's, whose slow way
 ## makes it a double first.
@@ -4643,19 +4828,33 @@ integers_made : LoweringBasics.Site,
 	state : LoweringBasics.State,
 	demoted : List(U64),
 	joined : Bool,
-} -> { converted : List(X86.Mem), state : LoweringBasics.State }
+} -> {
+	converted : List(X86.Mem),
+	truncated : List(X86.Mem),
+	state : LoweringBasics.State,
+}
 integers_made = |site, { instruction, state, demoted, joined }| {
 	# With no `Integer` on the stack there is none to make a double, and
 	# `integers_kept` need not be asked.
-	stacked =
+	met =
 		if state.stack_kinds.any(LoweringBasics.is_integer) {
 			kept = integers_kept(site, { instruction, state, demoted, joined })
 			integers_met_state(site.code, { state, kept })
 		} else {
 			{ converted: [], state }
 		}
+	stacked = arguments_truncated(site, { instruction, met })
 	stepped = match instruction {
 		UpdateLocal({ slot, step }) => Ok({ slot, steps: integers_stepped(state, { slot, step }) })
+		UpdateBoxed(
+			{
+				slot,
+				name: _,
+				kind: _,
+				step,
+			},
+		) =>
+			Ok({ slot, steps: integers_stepped(state, { slot, step }) })
 		AppendLocal({ slot, at: _ }) => Ok({ slot, steps: False })
 		_ => Err(NoSlot)
 	}
@@ -4667,6 +4866,7 @@ integers_made = |site, { instruction, state, demoted, joined }| {
 						?? crash "Lowering.integers_made: a slot"
 					{
 						converted: stacked.converted.append(LoweringBasics.slot_place(slot)),
+						truncated: stacked.truncated,
 						state: { ..stacked.state, slots },
 					}
 				}
@@ -4674,6 +4874,69 @@ integers_made = |site, { instruction, state, demoted, joined }| {
 			}
 		Err(NoSlot) => stacked
 	}
+}
+
+## A direct call's arguments made `Integer`s where the callee's parameter
+## holds one (`typed_arguments`): each number, a double's bits, made the
+## integer it is (`cvttsd2si`, exact, since kava's types prove it whole and
+## in range), in its place (`truncated`, which `integers_truncated_items`
+## writes the code of). Any other instruction makes none.
+arguments_truncated : LoweringBasics.Site,
+{
+	instruction : Bytecode.Op,
+	met : { converted : List(X86.Mem), state : LoweringBasics.State },
+} -> {
+	converted : List(X86.Mem),
+	truncated : List(X86.Mem),
+	state : LoweringBasics.State,
+}
+arguments_truncated = |site, { instruction, met }| {
+	count = match instruction {
+		Call(
+			{
+				count: called,
+				written: _,
+				at: _,
+			},
+		) => called
+		_ => return { converted: met.converted, truncated: [], state: met.state }
+	}
+	depth = met.state.stack_kinds.len()
+	var $truncated = []
+	var $kinds = met.state.stack_kinds
+	for (range, at) in typed_arguments(
+		site,
+		{ state: met.state, count },
+	).map_with_index(|range, at| (range, at)) {
+		place = depth - count + at
+		kind = $kinds.get(place) ?? crash "Lowering.arguments_truncated: an argument"
+		match range {
+			Ok(typed) if LoweringBasics.holds_double_bits(kind) => {
+				$truncated = $truncated.append(LoweringBasics.stack_place(site.code, place))
+				$kinds = $kinds.set(
+					place,
+					Integer(typed),
+				) ?? crash "Lowering.arguments_truncated: a place"
+			}
+			_ => {}
+		}
+	}
+	{
+		converted: met.converted,
+		truncated: $truncated,
+		state: { ..met.state, stack_kinds: $kinds },
+	}
+}
+
+## The emitter of `arguments_truncated`: each number at the places
+## `truncated` made the integer it is, in order.
+integers_truncated_items : List(X86.Mem) -> List(Assembly.Statement)
+integers_truncated_items = |truncated| {
+	var $items = []
+	for place in truncated {
+		$items = $items.concat(LoweringBasics.truncated_items({ from: place, to: place }))
+	}
+	$items
 }
 
 ## Whether `++` or `--` of a slot keeps its `Integer` one: its range stepped
@@ -4728,6 +4991,15 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 		PushNull | PushUndefined | LoadBoxed(_) | LoadBuiltin(_) | UpdateLocal(_) => keeping(0, [])
 		Pop | Duplicate => keeping(0, [])
 		StoreLocal(slot) | SetLocal(slot) => keeping(1, [integer_storable(site, { slot, demoted })])
+		SetBoxed(slot) => keeping(1, [is_integer_box(site, slot)])
+		StoreBoxed(
+			{
+				slot,
+				name: _,
+				kind,
+				at: _,
+			},
+		) => keeping(1, [kind == Mutable and is_integer_box(site, slot)])
 		# A bitwise operator takes its operands' `Integer`s as they are, and
 		# fuses with no jump.
 		Binary(operator, _) if LoweringBasics.is_bitwise(operator) and depth >= 2 => {
@@ -4785,13 +5057,100 @@ integer_arguments = |site, { state, count }| {
 			}
 		_ => []
 	}
+	typed = typed_arguments(site, { state, count })
 	state.stack_kinds.take_last(count).map_with_index(
 		|kind, at|
-			match (kind, taken.get(at)) {
-				(Integer(given), Ok(Integer(range))) => covers(range, given)
+			match (kind, taken.get(at), typed.get(at)) {
+				(
+					Integer(_),
+					_,
+					Ok(Ok(_)),
+				) => True
+				(
+					Integer(given),
+					Ok(Integer(range)),
+					_,
+				) => covers(range, given)
 				_ => False
 			},
 	)
+}
+
+## For each of a call's `count` arguments, the first first, the type's range
+## of the callee's parameter where it holds an `Integer`
+## (`integer_parameter`): every such argument is passed as an `Integer`, a
+## number made its integer at the call (`integers_made`).
+typed_arguments : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	count : U64,
+} -> List(Try(IntegerSlots.TypeRange, [NotInteger]))
+typed_arguments = |site, { state, count }| {
+	none = List.repeat(Err(NotInteger), count)
+	if state.stack_kinds.len() <= count {
+		return none
+	}
+	made = match LoweringBasics.kind_below(state, count) {
+		Function(code) | Closure(code) => code
+		_ => return none
+	}
+	ranges = List.repeat({}, count).map_with_index(
+		|_, slot| integer_parameter(site.context, { code: made, slot }),
+	)
+	direct = match site.context.program.codes.get(made) {
+		Ok(callee) => callee.arguments == Each(count)
+		Err(_) => False
+	}
+	# A call with a count the callee doesn't take goes through a value, or is
+	# refused, and makes the callee escape (`miscounted_callee`), so its
+	# parameters take no `Integer`.
+	if direct {
+		ranges
+	} else {
+		none
+	}
+}
+
+## The function with a parameter kava types an integer that a call passes
+## a count of arguments it doesn't take (its `Each`), by its code. Such a
+## call goes through the function as a value (CallLowering's
+## `value_call_items`), or is refused, so the walk counts the function as
+## escaped and its parameters, as every value's, take no `Integer`
+## (`integer_parameter`): the caller and the callee agree. A function with
+## no typed integer parameter is left as it was.
+miscounted_callee : LoweringBasics.Context,
+{
+	state : LoweringBasics.State,
+	instruction : Bytecode.Op,
+} -> Try(U64, [Counted])
+miscounted_callee = |context, { state, instruction }| {
+	program = context.program
+	count = match instruction {
+		Call(
+			{
+				count: called,
+				written: _,
+				at: _,
+			},
+		) => called
+		_ => return Err(Counted)
+	}
+	if state.stack_kinds.len() <= count {
+		return Err(Counted)
+	}
+	made = match LoweringBasics.kind_below(state, count) {
+		Function(code) | Closure(code) => code
+		_ => return Err(Counted)
+	}
+	is_typed = (context.typed_codes.get(made) ?? []).any(LoweringBasics.is_integer)
+	match program.codes.get(made) {
+		Ok(callee) =>
+			match callee.arguments {
+				Each(parameters) if parameters != count and is_typed => Ok(made)
+				_ => Err(Counted)
+			}
+		Err(_) => Err(Counted)
+	}
 }
 
 ## Each `Integer` on the stack made a double, in its place, but those
@@ -4866,29 +5225,50 @@ integer_clashes = |one, other| {
 ## is past it or `thresholds` is empty. So a counter that only climbs keeps its
 ## least (`i = 0`, `i++` stays at least 0), and `b = (a + b) % M` settles at
 ## 0 to M - 1, not at ±2^53, where `a + b` would no longer be an `Integer`.
+## An integer slot (`ceilings`, the context's `integer_slots`) widens no
+## further than its type's range (x86/INTEGERS.md, §2, "The ceiling"):
+## every write to it is its type's (`LoweringBasics.written_slot`) or
+## trapped, so it never leaves the range, and an `i32`'s product of two
+## stays exact in 64 bits.
 integers_widened : LoweringBasics.State,
 {
 	met : LoweringBasics.State,
 	thresholds : List(I64),
+	ceilings : List(IntegerSlots.Whole),
 } -> LoweringBasics.State
-integers_widened = |head, { met, thresholds }| {
+integers_widened = |head, { met, thresholds, ceilings }| {
 	limit = LoweringBasics.integer_limit
+	whole = { low: 0 - limit, high: limit }
 	slots = List.map2(
 		head.slots,
 		met.slots,
-		|before, after|
+		|before, after| (before, after),
+	).map_with_index(
+		|(before, after), slot|
 			match (before, after) {
 				(Ready(Integer(was)), Ready(Integer(grown))) if before != after => {
-					low = if grown.low < was.low {
-						thresholds.keep_if(|bound| bound <= grown.low).last() ?? (0 - limit)
-					} else {
-						grown.low
-					}
-					high = if grown.high > was.high {
-						thresholds.keep_if(|bound| bound >= grown.high).first() ?? limit
-					} else {
-						grown.high
-					}
+					ceiling =
+						ceilings.find_first(|typed| typed.slot == slot).map_ok(|typed| typed.range)
+							?? whole
+					# A side past its ceiling widens to ±2^53, as it would with none.
+					low =
+						if grown.low >= was.low {
+							grown.low
+						} else if grown.low < ceiling.low {
+							0 - limit
+						} else {
+							bound = thresholds.keep_if(|threshold| threshold <= grown.low).last()
+							I64.max(bound ?? ceiling.low, ceiling.low)
+						}
+					high =
+						if grown.high <= was.high {
+							grown.high
+						} else if grown.high > ceiling.high {
+							limit
+						} else {
+							bound = thresholds.keep_if(|threshold| threshold >= grown.high).first()
+							I64.min(bound ?? ceiling.high, ceiling.high)
+						}
 					Ready(Integer({ low, high }))
 				}
 				_ => after
@@ -5182,11 +5562,7 @@ X86.Mem -> {
 item_integer = |array, place|
 	match array {
 		Integers(range) => {
-			statements: [
-				Instruction(MovsdLoad({ to: Xmm0, from: place })),
-				Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
-				Emit.store(place, Rax),
-			],
+			statements: LoweringBasics.truncated_items({ from: place, to: place }),
 			kind: Integer(range),
 		}
 		_ => { statements: [], kind: Number }
@@ -6433,7 +6809,21 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					if site.context.cells.contains(slot) {
 						CallLowering.cell_update_items(site, { state, slot, step })
 					} else {
-						LoweringBasics.update_items(site, { state, slot, step })
+						# A box no closure captures is its frame slot, an integer
+						# slot's `Integer` among them (`is_integer_box`).
+						match state.slots.get(slot) {
+							Ok(Ready(Integer(range))) => {
+								stepped = LoweringBasics.integer_stepped(Integer(range), step.delta)
+									?? crash "Lowering.instruction_items: a box's Integer stays one"
+								Ok(
+									OperatorLowering.integer_update_items(
+										site,
+										{ state, slot, step, stepped },
+									),
+								)
+							}
+							_ => LoweringBasics.update_items(site, { state, slot, step })
+						}
 					}
 			}
 		AppendLocal({ slot, at: _ }) => {
@@ -6460,20 +6850,28 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		Unary(operator, _) => OperatorLowering.unary_items(site, { state, operator })
 		Binary(operator, _) if LoweringBasics.is_bitwise(operator) =>
 			OperatorLowering.bitwise_items(site, { state, operator, checked })
-		Binary(operator, _) =>
-			match LoweringBasics.integer_arithmetic({
-				operator,
-				left: LoweringBasics.kind_below(state, 1),
-				right: LoweringBasics.kind_below(state, 0),
-			}) {
+		Binary(operator, at) => {
+			left = LoweringBasics.kind_below(state, 1)
+			right = LoweringBasics.kind_below(state, 0)
+			match LoweringBasics.integer_arithmetic({ operator, left, right }) {
 				Ok(kind) => Ok(
 					OperatorLowering.integer_arithmetic_items(
 						site,
 						{ state, operator, kind, checked },
 					),
 				)
-				Err(NotInteger) => OperatorLowering.binary_items(site, { state, operator, checked })
+				Err(NotInteger) =>
+					match TypedLowering.trapped_integer(site, { operator, at, left, right }) {
+						Ok(answer) => Ok(
+							TypedLowering.trapped_integer_items(site, { state, operator, answer }),
+						)
+						Err(NotInteger) => OperatorLowering.binary_items(
+							site,
+							{ state, operator, checked },
+						)
+					}
 			}
+		}
 		Jump(skip) => {
 			target = LoweringBasics.forward(site, skip)
 			Ok({
