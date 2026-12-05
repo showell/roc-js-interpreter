@@ -1,0 +1,10 @@
+// refused: type: `xs` is i64[], and it is the default of `f`'s parameter `a`, which is untyped, so untyped code could change it: type that parameter as `i64[]` (line 4, column 18)
+function g(): i64 {
+  const xs: i64[] = [];
+  const f = (a = xs) => {
+    a.length = 9;
+  };
+  f();
+  return xs.length;
+}
+console.log(g());

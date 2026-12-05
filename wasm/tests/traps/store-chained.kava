@@ -1,0 +1,5 @@
+// trap: kava: item stored outside the array: `[]` (store-chained.kava, line 4, column 11)
+const xs: i64[] = [1];
+const ys: i64[] = [2];
+xs[0] = ys[5] = 3;
+console.log(xs.length);

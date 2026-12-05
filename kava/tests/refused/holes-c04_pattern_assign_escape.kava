@@ -1,0 +1,9 @@
+// refused: type: `XS` is i64[], and the array it goes in has no type, so untyped code could change it: write it with a type: `const written: <its type> = ...` (line 5, column 10)
+const XS: i64[] = [];
+function u() {
+  let a;
+  [a] = [XS];
+  a[3] = 1;
+}
+u();
+console.log(XS.length);

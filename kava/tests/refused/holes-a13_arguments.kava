@@ -1,0 +1,10 @@
+// refused: the program without its additions is not in the JavaScript subset: unsupported: `arguments` (line 3, column 3)
+function f(xs: i64[]): void {
+  arguments[0][3] = 1;
+}
+function g(): i64 {
+  const xs: i64[] = [];
+  f(xs);
+  return xs.length;
+}
+console.log(g());

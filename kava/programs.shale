@@ -1,4 +1,4 @@
--- budget: steps=300000000 arena_bytes=1000000000 programs=3000
+-- budget: steps=300000000 arena_bytes=1000000000 programs=4000
 -- kava/programs.shale: KavaScript's front end held to node, its oracle. From
 -- the repository's root:
 --

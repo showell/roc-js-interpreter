@@ -144,6 +144,16 @@ KavaTyping :: [].{
 		# The function.
 		ParametersOf(Str),
 		NoParameterThere(Str),
+		# F6: the function and the untyped parameter a default is given to.
+		DefaultOf(Str, Str),
+		# F8: a default in a pattern, whose names have no type.
+		PatternDefault,
+		# F15: a thrown value, which an untyped `catch` receives.
+		Thrown,
+		# F13: `reduce`'s initial value, its untyped accumulator.
+		Accumulated,
+		# F23: a name the program declares where Resolve places nothing.
+		FreeName(Str),
 	]
 
 	FunctionTypes : {
@@ -183,6 +193,7 @@ KavaTyping :: [].{
 			Wrapped,
 			Absolute,
 			Indexed,
+			Stored,
 			Missing,
 		],
 		scalar : KavaTypes.Shape,
@@ -1468,6 +1479,10 @@ KavaTyping :: [].{
 			Index(object, key, _) => "${inner(object)}[${KavaTyping.text_of(key)}]"
 			Call(callee, arguments, _) => "${inner(callee)}(${listed(arguments)})"
 			New(callee, arguments, _) => "new ${inner(callee)}(${listed(arguments)})"
+			OptionalMember(object, key, _) => "${inner(object)}?.${key}"
+			OptionalIndex(object, key, _) => "${inner(object)}?.[${KavaTyping.text_of(key)}]"
+			OptionalCall(callee, arguments, _) => "${inner(callee)}?.(${listed(arguments)})"
+			Chain(chain) => KavaTyping.text_of(chain)
 			Function(_) => "a function"
 			_ => "an expression"
 		}
@@ -1722,7 +1737,8 @@ KavaTyping :: [].{
 					KavaTyping.pattern_unknown(inside, { pattern, why })
 				}
 			}
-			KavaTyping.scope_left(KavaTyping.statement(named, loop.body), walk.scopes)
+			defaulted = KavaTyping.pattern_defaults_held(named, loop.pattern)
+			KavaTyping.scope_left(KavaTyping.statement(defaulted, loop.body), walk.scopes)
 		}
 		BlockStatement(inner) => KavaTyping.block(walk, inner)
 		Return(value) => KavaTyping.check_return(walk, value)
@@ -1740,7 +1756,7 @@ KavaTyping :: [].{
 				),
 			},
 		)
-		Throw(value, _) => KavaTyping.free_type(walk, value).0
+		Throw(value, at) => KavaTyping.thrown_held(walk, { thrown: value, at })
 		Try({ handler, .. }) if KavaTyping.is_typed_code(walk) => KavaTyping.with_refusal(
 			walk,
 			{
@@ -1761,9 +1777,12 @@ KavaTyping :: [].{
 					match clause.parameter {
 						Bound(pattern) => {
 							inside = KavaTyping.scope_entered(after_try)
-							named = KavaTyping.pattern_unknown(
-								inside,
-								{ pattern: pattern, why: Caught },
+							named = KavaTyping.pattern_defaults_held(
+								KavaTyping.pattern_unknown(
+									inside,
+									{ pattern: pattern, why: Caught },
+								),
+								pattern,
 							)
 							KavaTyping.scope_left(
 								KavaTyping.block(named, clause.body),
@@ -1959,14 +1978,67 @@ KavaTyping :: [].{
 							}
 						Err(Unplaced) => $walk
 					}
-				ToMember(object, _) => KavaTyping.free_type($walk, object).0
-				ToIndex(object, key) => KavaTyping.free_type(
-					KavaTyping.free_type($walk, object).0,
-					key,
-				).0
+				ToMember(object, _) => KavaTyping.pattern_place_held(
+					$walk,
+					{
+						target: leaf,
+						object,
+						key: Err(NoKey),
+					},
+				)
+				ToIndex(object, key) => KavaTyping.pattern_place_held(
+					$walk,
+					{
+						target: leaf,
+						object,
+						key: Ok(key),
+					},
+				)
 			}
 		}
 		$walk
+	}
+
+	## R3: a pattern writes no place of a typed value, an array's item or
+	## `length`, a record's field, a class's field (adversary passes 1 and 2:
+	## `[xs[3]] = [1]` left a hole, `[xs.length] = [4]` three, `[r.a] = ["s"]`
+	## put a string in an `i64` field): a pattern can't hold what it writes
+	## to a type, so it is written by its plain assignment.
+	pattern_place_held : KavaTyping.Sweep,
+	{
+		target : Ast.Target,
+		object : Ast.Expression,
+		key : Try(Ast.Expression, [NoKey]),
+	} -> KavaTyping.Sweep
+	pattern_place_held = |walk, { target, object, key }| {
+		here = walk.here
+		(after_object, known) = KavaTyping.free_type(walk, object)
+		after = match key {
+			Ok(index) => KavaTyping.free_type(after_object, index).0
+			Err(NoKey) => after_object
+		}
+		match known {
+			Declared(shape) => {
+				written = KavaTyping.target_text(target)
+				typed = KavaTyping.name_of(shape)
+				# The fix is a write kava accepts: an array's `length` isn't
+				# written at all, so its fix is a new array.
+				fix = match (shape, target) {
+					(Items(_), ToMember(_, "length")) => "make a new array: `xs.slice(0, n)`"
+					(Items(_), ToMember(_, _)) => {
+						"an array's properties aren't written: write its items by index"
+					}
+					(Keyed(_, _), _) | (Members(_), _) => "change it by its methods"
+					_ => "write it by `${written} = <a value>`"
+				}
+				why = Str.concat(
+					"`${written}` is a place of a ${typed}, and a pattern can't hold what it ",
+					"writes to a type: ${fix}",
+				)
+				KavaTyping.with_refusal(after, { at: KavaTyping.place_of(object, here), why })
+			}
+			_ => after
+		}
 	}
 
 	pattern_leaves : Ast.Pattern -> List(Ast.Target)
@@ -2013,7 +2085,11 @@ KavaTyping :: [].{
 					Ok(found) => found
 					Err(Unplaced) => {
 						return match declarator.init {
-							Initialized(value) => KavaTyping.free_type(here, value).0
+							# F23: a name Resolve doesn't place has no type.
+							Initialized(value) => KavaTyping.default_kept(
+								here,
+								{ defaulted: value, place: FreeName(name) },
+							)
 							Uninitialized => here
 						}
 					}
@@ -2082,8 +2158,8 @@ KavaTyping :: [].{
 						}
 				}
 			}
-			pattern =>
-				match declarator.init {
+			pattern => {
+				named = match declarator.init {
 					Initialized(value) => {
 						(after, known) = KavaTyping.free_type(here, value)
 						match known {
@@ -2104,6 +2180,8 @@ KavaTyping :: [].{
 						{ pattern: pattern, why: BoundByPattern },
 					)
 				}
+				KavaTyping.pattern_defaults_held(named, pattern)
+			}
 		}
 	}
 
@@ -2160,7 +2238,7 @@ KavaTyping :: [].{
 			named = KavaTyping.name_of(shape)
 			fix = match place {
 				ResultOf(_) => "give it the result type `${named}`"
-				ParameterOf(_, _) | ParametersOf(_) | NoParameterThere(_) =>
+				ParameterOf(_, _) | ParametersOf(_) | NoParameterThere(_) | DefaultOf(_, _) =>
 					"type that parameter as `${named}`"
 				ArrayLiteral | ObjectLiteral => Str.concat(
 					"write it with a type: ",
@@ -2173,6 +2251,134 @@ KavaTyping :: [].{
 			KavaTyping.with_refusal(walk, { at, why })
 		}
 		_ => walk
+	}
+
+	## F15: a thrown value reaches whatever `catch` receives it, an untyped
+	## name, so a changeable typed value is never thrown (adversary pass 1,
+	## b10: `throw XS`, then `e[3] = 1` in the `catch`).
+	thrown_held : KavaTyping.Sweep, { thrown : Ast.Expression, at : Ast.Where } -> KavaTyping.Sweep
+	thrown_held = |walk, { thrown, at }| {
+		(after, known) = KavaTyping.free_type(walk, thrown)
+		KavaTyping.kept_typed(
+			after,
+			{
+				known,
+				text: KavaTyping.text_of(thrown),
+				place: Thrown,
+				at: KavaTyping.place_of(thrown, at),
+			},
+		)
+	}
+
+	## A default's value walked and held as it reaches an untyped name.
+	default_kept : KavaTyping.Sweep,
+	{
+		defaulted : Ast.Expression,
+		place : KavaTyping.UntypedPlace,
+	} -> KavaTyping.Sweep
+	default_kept = |walk, { defaulted, place }| {
+		at = KavaTyping.place_of(defaulted, walk.here)
+		(after, known) = KavaTyping.free_type(walk, defaulted)
+		KavaTyping.kept_typed(
+			after,
+			{
+				known,
+				text: KavaTyping.text_of(defaulted),
+				place,
+				at,
+			},
+		)
+	}
+
+	## F8: each default in a pattern, walked and held: the names a pattern
+	## binds have no type, so a default that is a changeable typed value
+	## would hand it to untyped code (adversary pass 1, d02 to d04:
+	## `const [a = XS] = []`). A literal default of a loop's typed item
+	## (`take_apart`) is a scalar, so it passes.
+	pattern_defaults_held : KavaTyping.Sweep, Ast.Pattern -> KavaTyping.Sweep
+	pattern_defaults_held = |walk, pattern| {
+		defaulted = |given, default| match default {
+			Defaulted(value) => KavaTyping.default_kept(
+				given,
+				{ defaulted: value, place: PatternDefault },
+			)
+			NoDefault => given
+		}
+		rested = |given, rest| match rest {
+			RestOf(inner) => KavaTyping.pattern_defaults_held(given, inner)
+			NoRest => given
+		}
+		match pattern {
+			Leaf(_) => walk
+			ArrayPattern(items, rest) => {
+				var $walk = walk
+				for item in items {
+					$walk = match item {
+						Item(inner, default) => KavaTyping.pattern_defaults_held(
+							defaulted($walk, default),
+							inner,
+						)
+						Hole => $walk
+					}
+				}
+				rested($walk, rest)
+			}
+			ObjectPattern(properties, rest) => {
+				var $walk = walk
+				for property in properties {
+					$walk = KavaTyping.pattern_defaults_held(
+						defaulted($walk, property.default),
+						property.pattern,
+					)
+				}
+				rested($walk, rest)
+			}
+		}
+	}
+
+	## F6: each parameter's default, walked and held. A typed parameter's is
+	## held to its type; an untyped one's may not be a changeable typed
+	## value, which the parameter would hand to untyped code (adversary pass
+	## 1, b07: `function u(a = XS) { a.length = 9 }`). The defaults inside a
+	## parameter's pattern are F8's.
+	parameter_defaults_held : KavaTyping.Sweep,
+	{
+		binding : Ast.ParameterBinding,
+		function_name : Str,
+		typed : List({ name : Str, binding : KavaTyping.Binding }),
+	} -> KavaTyping.Sweep
+	parameter_defaults_held = |walk, { binding, function_name, typed }| match binding {
+		Plain => walk
+		Patterned({ items, rest }) => {
+			var $walk = walk
+			for item in items {
+				$walk = match (item.default, item.pattern) {
+					(Defaulted(value), Leaf(ToName(parameter, _, _))) => {
+						found = typed.find_first(|each| each.name == parameter)
+						match found {
+							Ok({ binding: Typed(scalar), .. }) => KavaTyping.held_to(
+								$walk,
+								{ code: value, place: "`${parameter}`", scalar },
+							)
+							_ => KavaTyping.default_kept(
+								$walk,
+								{ defaulted: value, place: DefaultOf(function_name, parameter) },
+							)
+						}
+					}
+					(Defaulted(value), _) => KavaTyping.default_kept(
+						$walk,
+						{ defaulted: value, place: PatternDefault },
+					)
+					(NoDefault, _) => $walk
+				}
+				$walk = KavaTyping.pattern_defaults_held($walk, item.pattern)
+			}
+			match rest {
+				RestOf(inner) => KavaTyping.pattern_defaults_held($walk, inner)
+				NoRest => $walk
+			}
+		}
 	}
 
 	## An untyped place, as a refusal says it.
@@ -2189,6 +2395,14 @@ KavaTyping :: [].{
 		ParameterOf(name, parameter) => "`${name}`'s parameter `${parameter}` is untyped"
 		ParametersOf(name) => "`${name}`'s parameters have no type"
 		NoParameterThere(name) => "`${name}` has no parameter there"
+		DefaultOf(
+			name,
+			parameter,
+		) => "it is the default of ${name}'s parameter `${parameter}`, which is untyped"
+		PatternDefault => "it is a default in a pattern, whose names have no type"
+		Thrown => "a `throw` hands it to an untyped `catch`"
+		Accumulated => "it would be `reduce`'s accumulator, an untyped parameter"
+		FreeName(name) => "it is given to `${name}`, a name with no place the type rules see"
 	}
 
 	## Each value walked as it reaches an untyped place, `place` saying which.
@@ -2273,6 +2487,7 @@ KavaTyping :: [].{
 		serial = inside.serial
 		var $walk = inside
 		var $proofs = []
+		var $bindings = []
 		for parameter_name in definition.parameters {
 			index = definition.names.find_first_index(|each| each == parameter_name) ?? 0
 			variable = { scope: serial, index: index }
@@ -2289,7 +2504,16 @@ KavaTyping :: [].{
 			}
 			$proofs = $proofs.append({ name: parameter_name, proof })
 			$walk = KavaTyping.bound($walk, { variable, name: parameter_name, binding })
+			$bindings = $bindings.append({ name: parameter_name, binding })
 		}
+		$walk = KavaTyping.parameter_defaults_held(
+			$walk,
+			{
+				binding: definition.binding,
+				function_name: name,
+				typed: $bindings,
+			},
+		)
 		if $walk.mode == Judging {
 			judged = {
 				name: definition.name,
@@ -2479,6 +2703,19 @@ KavaTyping :: [].{
 	# ---- expressions -----------------------------------------------------------
 
 	## An expression's type where nothing gives a literal a type.
+	## F25: an optional chain's tree with each `?.` step made its plain
+	## step, at the same places, down the chain's object and callee.
+	plain_of : Ast.Expression -> Ast.Expression
+	plain_of = |code| match code {
+		OptionalMember(object, key, at) => Member(KavaTyping.plain_of(object), key, at)
+		OptionalIndex(object, key, at) => Index(KavaTyping.plain_of(object), key, at)
+		OptionalCall(callee, arguments, at) => Call(KavaTyping.plain_of(callee), arguments, at)
+		Member(object, key, at) => Member(KavaTyping.plain_of(object), key, at)
+		Index(object, key, at) => Index(KavaTyping.plain_of(object), key, at)
+		Call(callee, arguments, at) => Call(KavaTyping.plain_of(callee), arguments, at)
+		_ => code
+	}
+
 	free_type : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
 	free_type = |walk, code| KavaTyping.expression(walk, { code, want: Free })
 
@@ -2594,27 +2831,23 @@ KavaTyping :: [].{
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
 			(KavaTyping.with_expression(after, { site: { node: Call, at }, known }), known)
 		}
-		OptionalMember(object, _, _) => (
-			KavaTyping.free_type(walk, object).0,
-			KavaTyping.unknown("", OptionalChain),
+		# F25: an optional chain is judged as its plain form, by the same
+		# path, and answers its plain form's type: a typed value is never
+		# `undefined` or `null`, so `?.` on one is `.` (adversary passes 2
+		# and 3, P2-B1, P3-B1).
+		OptionalMember(_, _, _) => KavaTyping.expression(
+			walk,
+			{ code: KavaTyping.plain_of(code), want },
 		)
-		OptionalIndex(object, key, at) => {
-			(after_key, key_known) = KavaTyping.free_type(KavaTyping.free_type(walk, object).0, key)
-			keyed = KavaTyping.operands_coerced(
-				after_key,
-				{
-					site: Key,
-					operands: [(key, key_known)],
-					at,
-				},
-			)
-			(keyed, KavaTyping.unknown("", OptionalChain))
-		}
-		OptionalCall(callee, arguments, _) => (
-			KavaTyping.elements_walked(KavaTyping.free_type(walk, callee).0, arguments),
-			KavaTyping.unknown("", OptionalChain),
+		OptionalIndex(_, _, _) => KavaTyping.expression(
+			walk,
+			{ code: KavaTyping.plain_of(code), want },
 		)
-		Chain(inner) => (KavaTyping.free_type(walk, inner).0, KavaTyping.unknown("", OptionalChain))
+		OptionalCall(_, _, _) => KavaTyping.expression(
+			walk,
+			{ code: KavaTyping.plain_of(code), want },
+		)
+		Chain(inner) => KavaTyping.expression(walk, { code: KavaTyping.plain_of(inner), want })
 		# A class's maker makes the instance and hands its arguments to the
 		# constructor, which the rules judge itself.
 		Function(boxed) if boxed.unbox().form == MakesInstances => (
@@ -2640,10 +2873,20 @@ KavaTyping :: [].{
 			}
 			(KavaTyping.function(taken, definition), KavaTyping.unknown("", IsFunction))
 		}
-		Destructure(pattern, value, _) => {
-			after = KavaTyping.free_type(walk, value).0
+		Destructure(pattern, value, at) => {
+			# F7: a typed value is taken apart as a declaration's is, so a
+			# changeable part never reaches the pattern's untyped names; F8:
+			# its defaults are held.
+			(after, known) = KavaTyping.free_type(walk, value)
+			named = match known {
+				Declared(shape) => KavaTyping.take_apart(
+					after,
+					{ pattern, shape, at, head: Declaration },
+				)
+				_ => KavaTyping.pattern_unknown(after, { pattern, why: GivenByPattern })
+			}
 			(
-				KavaTyping.pattern_unknown(after, { pattern, why: GivenByPattern }),
+				KavaTyping.pattern_defaults_held(named, pattern),
 				KavaTyping.unknown("", Destructuring),
 			)
 		}
@@ -4097,10 +4340,33 @@ KavaTyping :: [].{
 		match (known, change) {
 			(Declared(Items(item)), Assigned(Set, value)) => {
 				place = "the ${KavaTyping.name_of(Items(item))}'s item"
-				(
-					KavaTyping.held_to(after_key, { code: value, place, scalar: item }),
-					Declared(item),
-				)
+				is_index = match key_known {
+					Declared(found) => KavaTyping.is_integer(found)
+					Plain(found) => KavaTyping.is_integer(found)
+					Literal => True
+					_ => False
+				}
+				held = KavaTyping.held_to(after_key, { code: value, place, scalar: item })
+				if is_index {
+					# R1: a store outside `0..length` traps as it lands; at the
+					# length it appends (LANGUAGE.md 2.6).
+					(KavaTyping.with_trap(held, { at, kind: Stored, scalar: item }), Declared(item))
+				} else {
+					# R2: a typed array's store takes an integer index, as its read
+					# does: a string key would write a property past the type, or the
+					# array's own length.
+					key_text = KavaTyping.text_of(key)
+					why = Str.join_with(
+						[
+							"`${written}` stores at `${key_text}`, which is no integer: ",
+							"an index is a whole number, and a store outside the array traps: ",
+							"type the index `i32` where it is declared, ",
+							"or convert it: `toI32(...)`",
+						],
+						"",
+					)
+					(KavaTyping.with_refusal(held, { at, why }), Declared(item))
+				}
 			}
 			(Declared(Items(item)), _) => {
 				old = "an item of a ${KavaTyping.name_of(Items(item))}, which may be `undefined`"
@@ -4537,6 +4803,90 @@ KavaTyping :: [].{
 		}
 	}
 
+	## A typed array's callback, held (adversary passes 1 to 3). It is a
+	## function written at the call (an arrow or a `function` expression), so
+	## its parameters are seen: a named function, a local, a bound function
+	## or a call's answer is refused (P2-M1). Its parameter at the array's
+	## slot (the third of `forEach` and the rest, the fourth of `reduce`)
+	## would be the array itself, so it is refused, and a rest parameter
+	## takes every slot (F12). `reduce`'s initial value becomes its untyped
+	## accumulator (F13).
+	callbacks_held : KavaTyping.Sweep,
+	{
+		method : Str,
+		arguments : List(Ast.Element),
+		given : List(KavaTyping.Known),
+		array : Str,
+		at : Ast.Where,
+	} -> KavaTyping.Sweep
+	callbacks_held = |walk, { method, arguments, given, array, at }| {
+		walking = ["forEach", "map", "filter", "some", "every", "find", "findIndex", "flatMap"]
+		array_slot = if walking.contains(method) {
+			Ok(2)
+		} else if method == "reduce" {
+			Ok(3)
+		} else {
+			Err(NoSlot)
+		}
+		takes_callback = walking.contains(method) or method == "reduce" or method == "sort"
+		placed = match arguments.first() {
+			Ok(Single(Function(boxed))) => {
+				definition = boxed.unbox()
+				count = match definition.binding {
+					Plain => Ok(definition.parameters.len())
+					Patterned({ rest: RestOf(_), .. }) => Err(Rest)
+					Patterned({ items, rest: NoRest }) => Ok(items.len())
+				}
+				match (array_slot, count) {
+					(Ok(slot), Ok(taken)) if taken > slot => {
+						# A pattern binds no one name there.
+						named = match definition.parameters.get(slot) {
+							Ok(parameter) => "`${parameter}`"
+							Err(OutOfBounds) => "the parameter there"
+						}
+						why = Str.concat(
+							"${named} would be the ${array} itself, which untyped code ",
+							"could change: name the array",
+						)
+						KavaTyping.with_refusal(walk, { at, why })
+					}
+					(Ok(_), Err(Rest)) => {
+						why = Str.concat(
+							"a rest parameter would take the ${array} itself, which untyped code ",
+							"could change: name each parameter, and the array by its own name",
+						)
+						KavaTyping.with_refusal(walk, { at, why })
+					}
+					_ => walk
+				}
+			}
+			Ok(_) if takes_callback => {
+				written = "write `.${method}((item) => ...)`"
+				held = "so its parameters can be held"
+				placed_why = "must be written in place, ${held}"
+				why = "`${method}`'s callback on a ${array} ${placed_why}: ${written}"
+				KavaTyping.with_refusal(walk, { at, why })
+			}
+			_ => walk
+		}
+		match (method, arguments.get(1), given.get(1)) {
+			(
+				"reduce",
+				Ok(Single(initial)),
+				Ok(known),
+			) => KavaTyping.kept_typed(
+				placed,
+				{
+					known,
+					text: KavaTyping.text_of(initial),
+					place: Accumulated,
+					at: KavaTyping.place_of(initial, at),
+				},
+			)
+			_ => placed
+		}
+	}
+
 	## A method of a typed array: a store's values held to its item type,
 	## the answers the type rules know, and a refusal wherever the items
 	## would reach untyped code that could change them.
@@ -4575,7 +4925,7 @@ KavaTyping :: [].{
 				skip: 0,
 			},
 		)
-		walked = if hands_over and [
+		items_held = if hands_over and [
 			"pop",
 			"shift",
 			"concat",
@@ -4596,6 +4946,16 @@ KavaTyping :: [].{
 		} else {
 			read
 		}
+		walked = KavaTyping.callbacks_held(
+			items_held,
+			{
+				method,
+				arguments,
+				given: arguments_known,
+				array,
+				at,
+			},
+		)
 		match method {
 			"push" => (
 				KavaTyping.hold_stores(walk, { item_type: item, arguments }),
@@ -5932,16 +6292,23 @@ KavaTyping :: [].{
 				]
 			}
 			Indexed => {
-				# `xs[i]`, its trap at its `[`, as `$kava_item(xs, (i), ...)`.
+				# `xs[i]`, its trap at its `[`, as `$kava_item(xs, (i), ...)`; an
+				# optional chain's `xs?.[i]`, its trap at its `?.`, the same, since
+				# a typed array is never `undefined` (F25).
+				bracket = match KavaState.token_at(reader, index).kind {
+					Punct("?.") => index + 1
+					_ => index
+				}
+				opened = KavaState.token_at(reader, bracket)
 				first = KavaTyping.object_start(reader, index)
-				close_index = KavaState.past_closing(reader, index) - 1
+				close_index = KavaState.past_closing(reader, bracket) - 1
 				closed = KavaState.token_at(reader, close_index)
 				whole = span(first, close_index)
 				[
 					Open(whole.start, whole.size, "$kava_item("),
 					Swap({
 						start: here.start,
-						end: here.end,
+						end: opened.end,
 						text: ", (",
 					}),
 					Swap({
@@ -5955,7 +6322,74 @@ KavaTyping :: [].{
 				method = KavaState.one_line(reader, { first: index - 1, past: index })
 				KavaTyping.held_patches(reader, { index, said: said(method, index - 1) })
 			}
+			Stored => {
+				# `xs[i] = v` as `$kava_slot(xs, (i), ...).item = v`: the slot's
+				# setter tests the index when the store lands, after `v` is
+				# walked, against the length then, as JavaScript's store does.
+				parts = KavaTyping.store_parts(reader, index)
+				bracket = parts.bracket
+				closer = KavaState.past_closing(reader, bracket) - 1
+				opened = KavaState.token_at(reader, bracket)
+				closed = KavaState.token_at(reader, closer)
+				first = KavaState.token_at(reader, parts.first)
+				[
+					Open(first.start, closed.end - first.start, "$kava_slot("),
+					Swap({
+						start: opened.start,
+						end: opened.end,
+						text: ", (",
+					}),
+					Swap({
+						start: closed.start,
+						end: closed.end,
+						text: "), ${said("[]", bracket)}).item",
+					}),
+				]
+			}
 		}
+	}
+
+	## An index store whose target starts at token `index`: the first token
+	## of its object, past the parentheses that wrap the whole target
+	## (`((xs[2])) = 5`, the final adversary's P4-M1), and its `[`, the
+	## opener of the `]` those parentheses close over, before the
+	## assignment's `=` at the target's own depth. A parenthesis that opens
+	## the object alone, `(xs)[1]`, is the object's.
+	store_parts : KavaState.State, U64 -> { first : U64, bracket : U64 }
+	store_parts = |reader, index| {
+		var $at = index
+		var $depth = 0
+		var $closing = index
+		var $done = False
+		while !$done and $at < reader.tokens.len() {
+			kind = KavaState.token_at(reader, $at).kind
+			match kind {
+				Punct("(") | Punct("[") | Punct("{") => {
+					$depth = $depth + 1
+				}
+				Punct(")") | Punct("]") | Punct("}") => {
+					$depth = $depth - 1
+				}
+				Punct("=") if $depth == 0 and $at > index => {
+					$closing = $at - 1
+					$done = True
+				}
+				_ => {}
+			}
+			$at = $at + 1
+		}
+		var $wrapped = 0
+		var $unwrapping = True
+		while $unwrapping {
+			is_paren = KavaState.token_at(reader, $closing).kind == Punct(")")
+			if is_paren and KavaTyping.opener_of(reader, $closing) == index + $wrapped {
+				$wrapped = $wrapped + 1
+				$closing = $closing - 1
+			} else {
+				$unwrapping = False
+			}
+		}
+		{ first: index + $wrapped, bracket: KavaTyping.opener_of(reader, $closing) }
 	}
 
 	## A Map's `get`, its trap at its `(`, as `$kava_held(m.get(k), ...)`:
@@ -6204,6 +6638,12 @@ KavaTyping :: [].{
 			"  const inside = Number.isInteger(i) && i >= 0 && i < xs.length;",
 			"  if (inside) return xs[i];",
 			"  $kava_trap(\"item read outside the array: \" + what, place);",
+			"}",
+			"function $kava_slot(xs, i, what, place) {",
+			"  return { set item(v) {",
+			"    if (Number.isInteger(i) && i >= 0 && i <= xs.length) { xs[i] = v; return; }",
+			"    $kava_trap(\"item stored outside the array: \" + what, place);",
+			"  } };",
 			"}",
 			"function $kava_held(v, what, place) {",
 			"  if (v !== undefined) return v;",

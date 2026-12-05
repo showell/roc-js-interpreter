@@ -1,0 +1,7 @@
+// refused: type: `Array.from({ ... })` has no known type (it has no known type: `from` isn't a builtin with a known answer), and `xs` is i64[]: annotate where `Array.from({ ... })` comes from as `i64[]` (line 3, column 21)
+function g(): i64 {
+  const xs: i64[] = Array.from({ length: 3 });
+  const v: i64 = xs[0];
+  return v;
+}
+console.log(g());

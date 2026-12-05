@@ -1,0 +1,7 @@
+// refused: type: `grid[3]` is a place of a i64[][], and a pattern can't hold what it writes to a type: write it by `grid[3] = <a value>` (line 4, column 7)
+function g(): i64 {
+  const grid: i64[][] = [[1]];
+  [...grid[3]] = [1];
+  return grid.length;
+}
+console.log(g());

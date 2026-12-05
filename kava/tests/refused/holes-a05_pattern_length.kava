@@ -1,0 +1,8 @@
+// refused: type: `xs.length` is a place of a i64[], and a pattern can't hold what it writes to a type: make a new array: `xs.slice(0, n)` (line 4, column 4)
+function g(): i64 {
+  const xs: i64[] = [7];
+  [xs.length] = [4];
+  const v: i64 = xs[3];
+  return v + xs.length;
+}
+console.log(g());

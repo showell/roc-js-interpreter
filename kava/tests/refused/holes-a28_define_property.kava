@@ -1,0 +1,7 @@
+// refused: type: `xs` is i64[], and `defineProperty` is a method of a value with no known type, so untyped code could change it: type that value as the type it holds, or keep `xs` from it (line 4, column 25)
+function g(): i64 {
+  const xs: i64[] = [];
+  Object.defineProperty(xs, "length", { value: 4 });
+  return xs.length;
+}
+console.log(g());

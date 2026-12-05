@@ -1,0 +1,11 @@
+// refused: type: `XS` is i64[], and the object it goes in has no type, so untyped code could change it: write it with a type: `const written: <its type> = ...` (line 5, column 16)
+const XS: i64[] = [];
+function u() {
+  try {
+    throw { a: XS };
+  } catch ({ a }) {
+    a.length = 9;
+  }
+}
+u();
+console.log(XS.length);

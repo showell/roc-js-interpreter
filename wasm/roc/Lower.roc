@@ -4001,7 +4001,12 @@ region_deepened = |region_items| {
 ## Then inside the loop `x0 <= x < t`, with `x0` its value at the loop's
 ## entry, so with `0 <= x0`, `0 <= b` and `t <= a.length - b`, each index
 ## `b + x` lies in `0..<a.length`. No array shrinks (an array's length only
-## grows, by a push), so the length at the entry bounds every pass's.
+## grows, by a push), so the length at the entry bounds every pass's: every
+## array method but `push` is refused (`the method `<name>` of an array`),
+## and kava refuses every `length` write. wasm/tests/refused/
+## array-pop-proved-loop.js pins the refusal this rests on, and the
+## array-span port holds a proved store to node; `store_guarded` (R1) leans on
+## the same proof.
 loop_hoisting : Context, { states : States, back : U64 } -> Try(Hoisted, [NotHoisted])
 loop_hoisting = |context, { states, back }| {
 	ops = context.code.ops
@@ -5951,11 +5956,17 @@ instruction_lowered = |context, { at, instruction, low }| {
 		}
 	}
 	trap = trap_of(context, instruction)
-	guarded = item_guarded(
+	guarded = store_guarded(
 		context,
 		{
-			low: zero_guarded(context, { low: $low, trap }),
-			step: at,
+			low: item_guarded(
+				context,
+				{
+					low: zero_guarded(context, { low: $low, trap }),
+					step: at,
+					instruction,
+				},
+			),
 			instruction,
 		},
 	)
@@ -6025,6 +6036,74 @@ number_read_instructions = |low, depth| {
 		Integer => read.append(F64ConvertI64S)
 		_ => read
 	}
+}
+
+## An item store outside its array trapped as it lands, with checked mode's
+## message, where kava found the trap (`Stored`, R1): a whole index past the
+## array's length, or below 0, which is past it unsigned; at the length it is
+## a push. The value is on the stack already, so the test sees the length
+## the value's walk left, as JavaScript's store does. A store `loop_hoisting`
+## proved inside the array (`unchecked`) has none: that proof holds because
+## no array shrinks here (every array method but `push` is refused,
+## `method_called`'s "the method `<name>` of an array", and kava refuses
+## every `length` write). An index wasm holds as a double (a literal, an
+## item read) is tested whole first, as a read's is.
+store_guarded : Context, { low : Low, instruction : Bytecode.Op } -> Low
+store_guarded = |context, { low, instruction }| {
+	place = match instruction {
+		SetIndex(at) => at
+		_ => return low
+	}
+	if context.unchecked.contains(place) {
+		return low
+	}
+	found = match traps_at(context, place).find_first(|each| each.kind == Stored) {
+		Ok(trap) => trap
+		Err(_) => return low
+	}
+	size = low.stack_entries.len()
+	if size < 3 {
+		return low
+	}
+	ready = spill(low)
+	if item_at(ready.stack_entries, size - 2).kind != Integer {
+		# An index wasm holds as a double (a literal, an item read): the
+		# trap unless it is whole, not below 0 and not past the length, as
+		# `item_guarded`'s double path tests a read's (P4-M2).
+		index = number_read_instructions(ready, size - 2)
+		length = read_instructions(ready, size - 3).concat([
+			I32WrapI64,
+			I64Load(Arrays.length_place),
+			F64ConvertI64S,
+		])
+		test = List.join([
+			index,
+			index,
+			[F64Trunc, F64Ne],
+			index,
+			[F64Const(0.0), F64Lt, I32Or],
+			index,
+			length,
+			[F64Gt, I32Or, If(Empty)],
+		])
+		doubled = test.concat(
+			trap_call_instructions(context, { low: ready, message: found.overflow }),
+		).append(End)
+		return { ..ready, out: ready.out.concat(doubled) }
+	}
+	code = List.join([
+		read_instructions(ready, size - 2),
+		read_instructions(ready, size - 3),
+		[
+			I32WrapI64,
+			I64Load(Arrays.length_place),
+			I64GtU,
+			If(Empty),
+		],
+		trap_call_instructions(context, { low: ready, message: found.overflow }),
+		[End],
+	])
+	{ ..ready, out: ready.out.concat(code) }
 }
 
 ## An item read outside its array trapped before it lands, with checked

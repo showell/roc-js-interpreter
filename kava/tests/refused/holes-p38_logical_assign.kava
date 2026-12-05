@@ -1,0 +1,8 @@
+// refused: type: `xs[3]` is changed from its old value, an item of a i64[], which may be `undefined`: write it a new value: `xs[3] = <a value>` (line 4, column 3)
+function g(): i64 {
+  const xs: i64[] = [];
+  xs[3] ??= 1;
+  const v: i64 = xs[0];
+  return v;
+}
+console.log(g());

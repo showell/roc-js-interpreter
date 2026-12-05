@@ -1,0 +1,8 @@
+// refused: type: `XS` is i64[], and it is the default of `t`'s parameter `a`, which is untyped, so untyped code could change it: type that parameter as `i64[]` (line 3, column 24)
+const XS: i64[] = [];
+function t(k: i64, a = XS): i64 {
+  a.length = 9;
+  return k;
+}
+console.log(t(1));
+console.log(XS.length);

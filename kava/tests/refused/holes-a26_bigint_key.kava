@@ -1,0 +1,7 @@
+// refused: unsupported: a numeric separator or a BigInt (line 4, column 6)
+function g(): i64 {
+  const xs: i64[] = [];
+  xs[3n] = 1;
+  return xs.length;
+}
+console.log(g());

@@ -1,0 +1,7 @@
+// refused: type: `XS` is i64[], and it is the default of `f`'s parameter `a`, which is untyped, so untyped code could change it: type that parameter as `i64[]` (line 3, column 16)
+const XS: i64[] = [];
+const f = (a = XS) => {
+  a.length = 9;
+};
+f();
+console.log(XS.length);

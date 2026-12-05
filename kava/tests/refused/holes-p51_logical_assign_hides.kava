@@ -1,0 +1,9 @@
+// refused: type: `b` is given a i64[] and other values, so it would hide a typed value: type `b` as `i64[]` (line 5, column 3)
+const XS: i64[] = [1];
+function g() {
+  let b = null;
+  b ||= XS;
+  b.length = 9;
+  return XS.length;
+}
+console.log(g());

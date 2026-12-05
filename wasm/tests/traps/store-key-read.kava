@@ -1,0 +1,5 @@
+// trap: kava: item stored outside the array: `[]` (store-key-read.kava, line 4, column 3)
+const xs: i64[] = [1];
+const ys: i64[] = [4];
+xs[ys[0]] = 5;
+console.log(xs.length);

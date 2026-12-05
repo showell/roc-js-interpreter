@@ -1,0 +1,8 @@
+// refused: type: `R` is { xs: i64[] }, and it is the default of `u`'s parameter `r`, which is untyped, so untyped code could change it: type that parameter as `{ xs: i64[] }` (line 3, column 16)
+const R: { xs: i64[] } = { xs: [] };
+function u(r = R) {
+  r.xs[3] = 1;
+  r.xs = [];
+}
+u();
+console.log(R.xs.length);

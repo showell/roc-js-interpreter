@@ -1,0 +1,14 @@
+// refused: type: `XS` is i64[], and `Box.put`'s parameters have no type, so untyped code could change it: type that parameter as `i64[]` (line 11, column 10)
+class Box {
+  n: i64 = 0;
+  put(a) {
+    a.length = 9;
+  }
+}
+const XS: i64[] = [];
+function g(): i64 {
+  const b: Box = new Box();
+  b?.put(XS);
+  return XS.length;
+}
+console.log(g());
