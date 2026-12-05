@@ -64,9 +64,9 @@
 --     x86/programs.shale, which holds each program in x86/tests/ to node and
 --     each in x86/tests/refused/ to its refusal;
 --   - x86/cost.shale proof=1, which holds js-x86's `counted` mode to a
---     loop's counts worked out by hand, and x86/remarks.shale, which holds
---     each tiny kernel's optimization remarks (js-x86's `remarks` mode) to
---     its golden, x86/kernels/<kernel>.remarks;
+--     loop's counts worked out by hand (the kernels' remarks goldens,
+--     x86/remarks.shale, are the benchmark ladder's rung 1, not this gate's:
+--     a lost optimization is a race's finding, not a bug);
 --   - kava/programs.shale, which holds KavaScript's front end: its strip and
 --     checked modes the identity on every program of js/tests/ and
 --     x86/tests/, its counted mode printing what each of them prints, each
@@ -332,7 +332,6 @@ function all()
   -- default 10-minute limit twice (2026-11-29), so it gets 30.
   script_check("x86/programs.shale", "the compiled programs held to node, and the refused to their refusals", nil, 1800000)
   script_check("x86/cost.shale", "the counter held to a loop's counts, worked out by hand", {"proof=1"})
-  script_check("x86/remarks.shale", "each kernel's optimization remarks held to its golden")
   -- About four minutes alone, but 14 to 15 with lanes running, so the
   -- default 10-minute limit failed it three times under load (2026-12-05);
   -- 30 is a hang guard, as x86/programs' is.

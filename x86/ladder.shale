@@ -31,7 +31,11 @@
 -- the box's load moves none of it. Each line ends with the executables'
 -- sizes in bytes (reported, not held) and this tree's compile of the race,
 -- timed once: its CPU time is held to the race's `compile_budget_ms`, and a
--- race over it fails the rung once every race's line is out.
+-- race over it fails the rung once every race's line is out. Then
+-- x86/remarks.shale, once for the rung: each kernel's optimization remarks
+-- and facts held to their goldens, so an optimization a change lost shows
+-- at rung 1 even where no race's count moved; a golden that differs fails
+-- the rung, after the races' lines.
 --
 -- **Rung 2** compiles the race at its rung-2 size (RUNG2, or `size=`) with
 -- both drivers and runs master's executable, this tree's and node, at nice 0,
@@ -868,6 +872,7 @@ function main()
   elseif rung == 1 then
     if plan then
       for name in names do print(name .. " " .. re_replace(RACES[name].rung1, "\"", "") .. ": x86/cost.shale counted=1 skip_same=1 with master's js-x86 (" .. sub(master_rev(), 1, 12) .. ") and this tree's; this tree's compile timed, held to " .. secs(RACES[name].compile_budget_ms) .. " of CPU; the executables' sizes") end
+      print("then x86/remarks.shale: each kernel's optimization remarks and facts held to their goldens")
       return nil
     end
     local d = both_drivers()
@@ -877,9 +882,15 @@ function main()
       if rung1(name, d) then push(over, name) end
       yield()
     end
-    if #over > 0 then
+    local remarks = run({"shale", "--root", ".", "x86/remarks.shale"}, {timeout_ms = 1200000, tail = 60, not_re = "^PASS "})
+    print(trim(remarks.out))
+    local remarks_held = has_key(remarks, "code") and remarks.code == 0
+    if #over > 0 or not remarks_held then
       heavy_unlock(held)
-      fail(WHO .. ": over its compile budget: " .. join(over, ", ") .. ". A compile-time jump is a finding: find the phase that grew, or, once the growth is understood, move the budget in RACES and x86/LADDER.md with the measurement")
+      local why = {}
+      if #over > 0 then push(why, "over its compile budget: " .. join(over, ", ") .. ". A compile-time jump is a finding: find the phase that grew, or, once the growth is understood, move the budget in RACES and x86/LADDER.md with the measurement") end
+      if not remarks_held then push(why, "x86/remarks.shale: a kernel's remarks or facts are not their golden's. A lost optimization is a finding: find the change that lost it, or refreeze with `freeze=1` in a commit that says why") end
+      fail(WHO .. ": " .. join(why, "; "))
     end
   elseif rung == 2 then
     for name in names do

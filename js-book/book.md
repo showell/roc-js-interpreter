@@ -672,7 +672,7 @@ A check is trusted once it has been seen to fail: each check here was planted wi
 | `gcsample` | collects each time 64 KiB more are taken, for a program too big for `gcalways` |
 | `guardsflip` | takes a versioned loop's side exits often, so the general copies run too |
 
-`x86/hello.shale` runs the backend's expects and `x86/fib.shale` the compiler's, each count held by its script's `EXPECTS`. `x86/remarks.shale` checks the optimization remarks against goldens.
+`x86/fib.shale` runs the compiler's expects, the backend's among them, and holds all of them passing. `x86/remarks.shale` checks the optimization remarks against goldens, at the benchmark ladder's rung 1.
 
 ### The interpreter's checks
 
