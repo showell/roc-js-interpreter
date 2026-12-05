@@ -750,8 +750,10 @@ BuiltinLowering :: [].{
 	## The builtins the front end declares nowhere (the VM has neither),
 	## read where their property follows: `Date`, for `Date.now()`, and
 	## `process`, for `process.argv`. Every other use of either is refused, so
-	## a program that runs here runs alike in node; any other name is
-	## refused as declared nowhere, which throws in node.
+	## a program that runs here runs alike in node. `typeof` of any other
+	## name is `undefined`, as in node, which throws for no `typeof` of an
+	## undeclared name; any other read of one is refused as declared
+	## nowhere, which throws in node.
 	undeclared_items : LoweringBasics.Site,
 	{
 		state : LoweringBasics.State,
@@ -766,6 +768,22 @@ BuiltinLowering :: [].{
 			("process", _) => {
 				why = "`process` is compiled only as `process.argv`"
 				LoweringBasics.refusal(site, why)
+			}
+			(_, Ok(Unary(TypeOf, _))) => {
+				next_place = LoweringBasics.stack_place(site.code, state.stack_kinds.len())
+				Ok(
+					LoweringBasics.falling(
+						LoweringBasics.site_items(
+							site,
+							|_|
+								LoweringBasics.constant_items({
+									bits: Boxing.undefined_bits.to_u64_wrap(),
+									to: next_place,
+								}),
+						),
+						LoweringBasics.with_top(state, Undefined),
+					),
+				)
 			}
 			_ => LoweringBasics.refusal(site, "`${name}` is declared nowhere, which throws in node")
 		}
