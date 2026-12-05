@@ -1,0 +1,24 @@
+// item_kinds.kava: what kava's types prove of an item read `xs[i]`
+// narrows the value it gives (x86/roc/Lowering.roc's `proved_after`): a
+// boolean[]'s item is a boolean, so its truth test is inline; an i64[]'s
+// is a number and an array of records' an object. An untyped parameter's
+// item read, the near miss, stays a value. x86/remarks.shale holds its
+// facts.
+function trees(cells: boolean[], width: i64): i64 {
+  let count: i64 = 0;
+  for (let i: i64 = 0; i < width; i++) {
+    if (cells[i]) count++;
+  }
+  return count;
+}
+
+function first(totals: i64[], rows: { a: i64 }[]): i64 {
+  const row = rows[0];
+  return totals[0] + row.a;
+}
+
+function plain(cells) {
+  return cells[0] ? 1 : 0;
+}
+
+console.log(trees([true, false, true], 3), first([4], [{ a: 5 }]), plain([true]));

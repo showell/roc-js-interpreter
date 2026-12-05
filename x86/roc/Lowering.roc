@@ -1478,6 +1478,7 @@ proved_after = |context, { instruction, lowered, walked_items }| {
 		Call(call) => operation(Call, call.at)
 		CallMethod({ name: _, site: call }) => operation(Call, call.at)
 		GetProperty(_, at) => operation(Member, at)
+		GetIndex(at) => operation(Index, at)
 		LoadBoxed({ slot: _, name, at: _ }) => proved.cells.get(name)
 		IterNext({ slot, exit: _ }) => walked_items.get(slot)
 		_ => Err(KeyNotFound)
