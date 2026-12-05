@@ -1428,11 +1428,13 @@ parameter_kind = |context, slot| {
 				Err(_) => Value
 			}
 		}
-	# A proved kind only narrows a `Value` (LoweringBasics.Signature's rule).
-	match (found, context.typed_parameters.get(slot)) {
-		(Value, Ok(kind)) if LoweringBasics.is_value_kind(kind) => kind
-		_ => found
+	# A proved kind narrows a `Value` and meets an array of another layout
+	# (LoweringBasics.proved_parameter).
+	proved = match context.typed_parameters.get(slot) {
+		Ok(kind) => Ok(kind)
+		Err(_) => Err(NoKind)
 	}
+	LoweringBasics.proved_parameter(found, proved)
 }
 
 ## Each code's parameters' proved kinds (LoweringBasics.Signature), by the

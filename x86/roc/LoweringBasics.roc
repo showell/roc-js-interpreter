@@ -463,20 +463,51 @@ LoweringBasics :: [].{
 			Err(Apart)
 		}
 
-	## The kind a value the walk left on top takes from the one kava's types
-	## prove of it (`ProvedKinds`): a `Value` becomes the proved kind; an
-	## array the walk knows in one layout and kava proves in another becomes
-	## a `Value`, as two layouts meet; any other kind the walk knows stands
-	## (`Kept`).
+	## The kind a value the walk knows takes from the one kava's types prove
+	## of it (`ProvedKinds`, a typed parameter's signature): a `Value`
+	## becomes the proved kind; an array the walk knows in one layout and
+	## kava proves in another becomes a `Value`, as two layouts meet; any
+	## other kind the walk knows stands (`Kept`). Every place a proved kind
+	## is applied asks this (Lowering's `proved_after` and
+	## `parameter_kind`).
 	proved_top : LoweringBasics.Kind, LoweringBasics.Kind -> Try(LoweringBasics.Kind, [Kept])
 	proved_top = |walked, proved|
-		match (walked, proved) {
-			(Value, _) => Ok(proved)
-			(
-				Array(walked_layout),
-				Array(proved_layout),
-			) if walked_layout != proved_layout => Ok(Value)
+		match (walked, LoweringBasics.array_layout(walked), LoweringBasics.array_layout(proved)) {
+			(Value, _, _) => Ok(proved)
+			(_, Ok(walked_layout), Ok(proved_layout)) if walked_layout != proved_layout => Ok(Value)
 			_ => Err(Kept)
+		}
+
+	## The layout an array kind's items are in: an `Array`'s own, and boxed
+	## values for the untyped walk's refinements (`Numbers`, `Integers`,
+	## `Int32Items`), whose items are values' bits; none for any other kind.
+	array_layout : LoweringBasics.Kind -> Try(ItemLayouts.ItemLayout, [NotAnArray])
+	array_layout = |kind|
+		match kind {
+			Array(layout) => Ok(layout)
+			Numbers | Integers(_) | Int32Items => Ok(Boxed)
+			_ => Err(NotAnArray)
+		}
+
+	## The kind of what an in-place array method (`sort`, `reverse`) gives:
+	## its receiver, so an array keeps its layout, the walk's refinements
+	## widen to `Array(Boxed)` (a sort may store any item), and a receiver
+	## that isn't known to be an array gives a `Value`, never an array of a
+	## layout it doesn't know.
+	in_place_kind : LoweringBasics.Kind -> LoweringBasics.Kind
+	in_place_kind = |receiver|
+		match LoweringBasics.array_layout(receiver) {
+			Ok(layout) => Array(layout)
+			Err(NotAnArray) => Value
+		}
+
+	## A typed parameter's kind: what its calls pass (`found`), met with the
+	## kind kava proves of it, as `proved_top` meets them.
+	proved_parameter : LoweringBasics.Kind, Try(LoweringBasics.Kind, [NoKind]) -> LoweringBasics.Kind
+	proved_parameter = |found, proved|
+		match proved {
+			Ok(kind) if LoweringBasics.is_value_kind(kind) => LoweringBasics.proved_top(found, kind) ?? found
+			_ => found
 		}
 
 	## Whether a kind is an `Integer`.
@@ -1665,6 +1696,29 @@ expect {
 		and LoweringBasics.proved_top(boxed, boxed) == Err(Kept)
 		and LoweringBasics.proved_top(Value, bytes) == Ok(bytes)
 		and LoweringBasics.proved_top(String, bytes) == Err(Kept)
+		and LoweringBasics.proved_top(Numbers, Array(Words32)) == Ok(Value)
+		and LoweringBasics.proved_top(Integers({ low: 0, high: 9 }), bytes) == Ok(Value)
+		and LoweringBasics.proved_top(Int32Items, bytes) == Ok(Value)
+		and LoweringBasics.proved_top(Numbers, boxed) == Err(Kept)
+}
+
+## A typed parameter meets its proved kind as a value on top does: a
+## `Value` takes it, an array of another layout becomes a `Value`, and an
+## array of the same layout, or a kind proved of nothing, stands.
+expect {
+	parameter = LoweringBasics.proved_parameter
+	parameter(Value, Ok(Array(Bytes))) == Array(Bytes)
+		and parameter(Array(Boxed), Ok(Array(Bytes))) == Value
+		and parameter(Array(Boxed), Ok(Array(Boxed))) == Array(Boxed)
+		and parameter(Array(Boxed), Err(NoKind)) == Array(Boxed)
+}
+
+## `sort` and `reverse` give their receiver: an array in its layout, the
+## walk's refinements as `Array(Boxed)`, and a `Value` as a `Value`.
+expect {
+	LoweringBasics.in_place_kind(Array(Bytes)) == Array(Bytes)
+		and LoweringBasics.in_place_kind(Numbers) == Array(Boxed)
+		and LoweringBasics.in_place_kind(Value) == Value
 }
 
 ## A kava array's kind takes the layout its item type is stored in: boxed
