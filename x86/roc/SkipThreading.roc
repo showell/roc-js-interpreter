@@ -77,23 +77,15 @@ expect {
 		form: Ordinary,
 		declarations: [],
 	}
-	threaded = SkipThreading.threaded_code(code).ops.map(
-		|instruction|
-			match instruction {
-				JumpIfFalse(count) => "JumpIfFalse(${count.to_str()})"
-				SkipIfFalsy(count) => "SkipIfFalsy(${count.to_str()})"
-				_ => "-"
-			},
-	)
-	threaded == [
-		"JumpIfFalse(6)",
-		"-",
-		"JumpIfFalse(4)",
-		"-",
-		"JumpIfFalse(2)",
-		"-",
-		"-",
-		"SkipIfFalsy(0)",
-		"-",
+	SkipThreading.threaded_code(code).ops == [
+		JumpIfFalse(6),
+		Pop,
+		JumpIfFalse(4),
+		Pop,
+		JumpIfFalse(2),
+		PushNumber(1),
+		Pop,
+		SkipIfFalsy(0),
+		Return,
 	]
 }

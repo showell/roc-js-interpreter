@@ -64,7 +64,78 @@ Ast :: [].{
 		# class not yet declared throws as in node), then whether the value is
 		# an instance marked with that name.
 		InstanceOf(Ast.Expression, Ast.Expression, Str, Ast.Where),
-	]
+	].{
+
+		## Two expressions are one when every part is equal, their places in
+		## the source included: a place is part of what the compiler reports
+		## (an error's line and column), so two trees written in different
+		## places are different trees, even when they would run alike. A
+		## `Number` compares by `==`, so a tree holding NaN never equals itself.
+		##
+		## It exists because Roc gives a nominal type `==` only through an
+		## `is_eq` of its own. There is no catch-all arm: after the arms for
+		## matching pairs, each variant has its own arm for a pair that
+		## doesn't match, so a new variant is a compile error here until it
+		## has both. A catch-all would make the new variant unequal to itself.
+		is_eq : Ast.Expression, Ast.Expression -> Bool
+		is_eq = |one, other| match (one, other) {
+			(Number(x), Number(y)) => x == y
+			(Text(x), Text(y)) => x == y
+			(Template(x1, x2), Template(y1, y2)) => (x1, x2) == (y1, y2)
+			(Boolean(x), Boolean(y)) => x == y
+			(Null, Null) => True
+			(Undefined, Undefined) => True
+			(Name(x1, x2, x3), Name(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(ArrayLit(x), ArrayLit(y)) => x == y
+			(ObjectLit(x), ObjectLit(y)) => x == y
+			(Unary(x1, x2, x3), Unary(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Binary(x1, x2, x3, x4), Binary(y1, y2, y3, y4)) => (x1, x2, x3, x4) == (y1, y2, y3, y4)
+			(Logical(x1, x2, x3), Logical(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Conditional(x1, x2, x3), Conditional(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Assign(x1, x2, x3, x4), Assign(y1, y2, y3, y4)) => (x1, x2, x3, x4) == (y1, y2, y3, y4)
+			(Update(x1, x2, x3, x4), Update(y1, y2, y3, y4)) => (x1, x2, x3, x4) == (y1, y2, y3, y4)
+			(Member(x1, x2, x3), Member(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Index(x1, x2, x3), Index(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Call(x1, x2, x3), Call(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(OptionalMember(x1, x2, x3), OptionalMember(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(OptionalIndex(x1, x2, x3), OptionalIndex(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(OptionalCall(x1, x2, x3), OptionalCall(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Chain(x), Chain(y)) => x == y
+			(Function(x), Function(y)) => Box.unbox(x) == Box.unbox(y)
+			(Destructure(x1, x2, x3), Destructure(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(New(x1, x2, x3), New(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(Instance(x1, x2), Instance(y1, y2)) => (x1, x2) == (y1, y2)
+			(InstanceOf(x1, x2, x3, x4), InstanceOf(y1, y2, y3, y4)) =>
+				(x1, x2, x3, x4) == (y1, y2, y3, y4)
+			(Number(_), _) => False
+			(Text(_), _) => False
+			(Template(_, _), _) => False
+			(Boolean(_), _) => False
+			(Null, _) => False
+			(Undefined, _) => False
+			(Name(_, _, _), _) => False
+			(ArrayLit(_), _) => False
+			(ObjectLit(_), _) => False
+			(Unary(_, _, _), _) => False
+			(Binary(_, _, _, _), _) => False
+			(Logical(_, _, _), _) => False
+			(Conditional(_, _, _), _) => False
+			(Assign(_, _, _, _), _) => False
+			(Update(_, _, _, _), _) => False
+			(Member(_, _, _), _) => False
+			(Index(_, _, _), _) => False
+			(Call(_, _, _), _) => False
+			(OptionalMember(_, _, _), _) => False
+			(OptionalIndex(_, _, _), _) => False
+			(OptionalCall(_, _, _), _) => False
+			(Chain(_), _) => False
+			(Function(_), _) => False
+			(Destructure(_, _, _), _) => False
+			(New(_, _, _), _) => False
+			(Instance(_, _), _) => False
+			(InstanceOf(_, _, _, _), _) => False
+		}
+	}
 
 	## What a destructuring binds: a name or another target (`Leaf`), or the
 	## items of an iterable, or the properties of an object, each bound to a
@@ -74,7 +145,21 @@ Ast :: [].{
 		Leaf(Ast.Target),
 		ArrayPattern(List(Ast.ArrayItem), Ast.Rest),
 		ObjectPattern(List(Ast.PropertyPattern), Ast.Rest),
-	]
+	].{
+
+		## Two patterns are one when every part is equal, the places of the
+		## names they bind included (Expression's `is_eq` says why places
+		## count, and why there is no catch-all arm).
+		is_eq : Ast.Pattern, Ast.Pattern -> Bool
+		is_eq = |one, other| match (one, other) {
+			(Leaf(x), Leaf(y)) => x == y
+			(ArrayPattern(x1, x2), ArrayPattern(y1, y2)) => (x1, x2) == (y1, y2)
+			(ObjectPattern(x1, x2), ObjectPattern(y1, y2)) => (x1, x2) == (y1, y2)
+			(Leaf(_), _) => False
+			(ArrayPattern(_, _), _) => False
+			(ObjectPattern(_, _), _) => False
+		}
+	}
 
 	# An array pattern's place: skipped (`[a, , b]`), or bound.
 	ArrayItem : [Hole, Item(Ast.Pattern, Ast.Default)]
@@ -128,7 +213,21 @@ Ast :: [].{
 		ToName(Str, Ast.Slot, Ast.Where),
 		ToMember(Ast.Expression, Str),
 		ToIndex(Ast.Expression, Ast.Expression),
-	]
+	].{
+
+		## Two targets are one when every part is equal, a name's place
+		## included (Expression's `is_eq` says why places count, and why
+		## there is no catch-all arm).
+		is_eq : Ast.Target, Ast.Target -> Bool
+		is_eq = |one, other| match (one, other) {
+			(ToName(x1, x2, x3), ToName(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(ToMember(x1, x2), ToMember(y1, y2)) => (x1, x2) == (y1, y2)
+			(ToIndex(x1, x2), ToIndex(y1, y2)) => (x1, x2) == (y1, y2)
+			(ToName(_, _, _), _) => False
+			(ToMember(_, _), _) => False
+			(ToIndex(_, _), _) => False
+		}
+	}
 
 	## An object literal's property: the property's key, and the expression of
 	## the property's value.
@@ -361,7 +460,48 @@ Ast :: [].{
 		# inside it leaves.
 		Labelled(U64, Ast.Statement),
 		Empty,
-	]
+	].{
+
+		## Two statements are one when every part is equal, places included
+		## (Expression's `is_eq` says why places count, and why there is no
+		## catch-all arm).
+		is_eq : Ast.Statement, Ast.Statement -> Bool
+		is_eq = |one, other| match (one, other) {
+			(Expression(x), Expression(y)) => x == y
+			(Declare(x1, x2), Declare(y1, y2)) => (x1, x2) == (y1, y2)
+			(FunctionDeclaration(x1, x2), FunctionDeclaration(y1, y2)) =>
+				Box.unbox(x1) == Box.unbox(y1) and x2 == y2
+			(If(x1, x2, x3), If(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
+			(While(x), While(y)) => x == y
+			(For(x), For(y)) => x == y
+			(ForOf(x), ForOf(y)) => x == y
+			(BlockStatement(x), BlockStatement(y)) => x == y
+			(Return(x), Return(y)) => x == y
+			(Throw(x1, x2), Throw(y1, y2)) => (x1, x2) == (y1, y2)
+			(Try(x), Try(y)) => x == y
+			(Switch(x), Switch(y)) => x == y
+			(Break(x), Break(y)) => x == y
+			(Continue(x), Continue(y)) => x == y
+			(Labelled(x1, x2), Labelled(y1, y2)) => (x1, x2) == (y1, y2)
+			(Empty, Empty) => True
+			(Expression(_), _) => False
+			(Declare(_, _), _) => False
+			(FunctionDeclaration(_, _), _) => False
+			(If(_, _, _), _) => False
+			(While(_), _) => False
+			(For(_), _) => False
+			(ForOf(_), _) => False
+			(BlockStatement(_), _) => False
+			(Return(_), _) => False
+			(Throw(_, _), _) => False
+			(Try(_), _) => False
+			(Switch(_), _) => False
+			(Break(_), _) => False
+			(Continue(_), _) => False
+			(Labelled(_, _), _) => False
+			(Empty, _) => False
+		}
+	}
 
 	TryStatement : {
 		block : Ast.Block,
@@ -391,4 +531,77 @@ Ast :: [].{
 	Case : { test : [Matches(Ast.Expression), Otherwise], statements : List(Ast.Statement) }
 
 	Program : Ast.Block
+}
+
+## Two expressions are one when every part is equal, places included: a
+## different operand, a different place or a different variant makes two.
+expect {
+	here = { line: 1, column: 1 }
+	elsewhere = { line: 2, column: 1 }
+	sum : Ast.Where, F64 -> Ast.Expression
+	sum = |at, right| {
+		slot = Local({ hops: 0, index: 0 })
+		left = Name("a", slot, at)
+		Binary(Add, left, Number(right), at)
+	}
+	same = sum(here, 1.0) == sum(here, 1.0)
+	other_operand = sum(here, 1.0) != sum(here, 2.0)
+	other_place = sum(here, 1.0) != sum(elsewhere, 1.0)
+	same and other_operand and other_place and sum(here, 1.0) != Number(1.0)
+}
+
+## A function literal compares by its definition, its statements included.
+expect {
+	function_of : List(Ast.Statement) -> Ast.Expression
+	function_of = |statements| {
+		definition = {
+			name: "f",
+			parameters: [],
+			binding: Plain,
+			names: [],
+			statements,
+			capture: CapturesNothing,
+			form: Ordinary,
+			at: { line: 1, column: 1 },
+		}
+		Function(Box.box(definition))
+	}
+	one = function_of([Return(Number(1.0))])
+	one == function_of([Return(Number(1.0))]) and one != function_of([Return(Number(2.0))])
+}
+
+## Two patterns are one when their names, places and defaults are equal.
+expect {
+	here = { line: 1, column: 1 }
+	object_of : Ast.Default -> Ast.Pattern
+	object_of = |default| {
+		property = {
+			key: "x",
+			pattern: Leaf(ToName("x", Unresolved, here)),
+			default,
+		}
+		ObjectPattern([property], NoRest)
+	}
+	same = object_of(NoDefault) == object_of(NoDefault)
+	same and object_of(NoDefault) != object_of(Defaulted(Number(1.0)))
+}
+
+## Two targets are one when their names, slots and places are equal.
+expect {
+	here = { line: 1, column: 1 }
+	named : Ast.Slot -> Ast.Target
+	named = |slot| ToName("a", slot, here)
+	same = named(Unresolved) == named(Unresolved)
+	same and named(Unresolved) != named(Global(0)) and named(Unresolved) != ToMember(Null, "a")
+}
+
+## Two statements are one when every part is equal.
+expect {
+	test : Ast.Expression
+	test = Boolean(True)
+	choice : Ast.Statement -> Ast.Statement
+	choice = |otherwise| If(test, Return(Number(1.0)), otherwise)
+	same = choice(Empty) == choice(Empty)
+	breaks = Break(Unlabelled) != Break(Named(0))
+	same and breaks and choice(Empty) != choice(Break(Unlabelled))
 }

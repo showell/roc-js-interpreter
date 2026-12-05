@@ -171,7 +171,185 @@ Bytecode :: [].{
 		Return,
 		Throw(Ast.Where),
 		Finish,
-	]
+	].{
+
+		## Two instructions are one when they are the same variant with equal
+		## payloads. It exists because Roc gives a nominal type `==` only
+		## through an `is_eq` of its own; with it, `==` works on an
+		## instruction and on a list of them, and a test compares code
+		## directly rather than through a text form.
+		##
+		## A payload holding a syntax tree is compared whole, by Ast's own
+		## `is_eq`, places included. A boxed function definition is unboxed
+		## first, since `Box` has no `is_eq`. An `F64` payload is compared by
+		## `==`, so an instruction holding NaN is never equal to itself.
+		##
+		## There is no catch-all arm: after the arms for matching pairs, each
+		## variant has its own arm for a pair that doesn't match, so a new
+		## variant is a compile error here until it has both. A catch-all
+		## would make the new variant compare unequal to itself.
+		is_eq : Bytecode.Op, Bytecode.Op -> Bool
+		is_eq = |one, other| match (one, other) {
+			(PushNumber(x), PushNumber(y)) => x == y
+			(PushText(x), PushText(y)) => x == y
+			(PushBoolean(x), PushBoolean(y)) => x == y
+			(PushNull, PushNull) => True
+			(PushUndefined, PushUndefined) => True
+			(Pop, Pop) => True
+			(Duplicate, Duplicate) => True
+			(DuplicatePair, DuplicatePair) => True
+			(Nip, Nip) => True
+			(Swap, Swap) => True
+			(Rotate, Rotate) => True
+			(LoadLocal(x), LoadLocal(y)) => x == y
+			(StoreLocal(x), StoreLocal(y)) => x == y
+			(SetLocal(x), SetLocal(y)) => x == y
+			(LoadBoxed(x), LoadBoxed(y)) => x == y
+			(PeekBoxed(x), PeekBoxed(y)) => x == y
+			(StoreBoxed(x), StoreBoxed(y)) => x == y
+			(SetBoxed(x), SetBoxed(y)) => x == y
+			(NewBox(x), NewBox(y)) => x == y
+			(CopyBox(x), CopyBox(y)) => x == y
+			(LoadBuiltin(x), LoadBuiltin(y)) => x == y
+			(MissingName(x), MissingName(y)) => x == y
+			(ThrowUnready(x), ThrowUnready(y)) => x == y
+			(ThrowConstant(x), ThrowConstant(y)) => x == y
+			(Refuse(x), Refuse(y)) => x == y
+			(AppendLocal(x), AppendLocal(y)) => x == y
+			(UpdateLocal(x), UpdateLocal(y)) => x == y
+			(UpdateBoxed(x), UpdateBoxed(y)) => x == y
+			(UpdateFixed(x), UpdateFixed(y)) => x == y
+			(UpdateProperty(x), UpdateProperty(y)) => x == y
+			(UpdateIndex(x), UpdateIndex(y)) => x == y
+			(Unary(x, x_at), Unary(y, y_at)) => x == y and x_at == y_at
+			(Binary(x, x_at), Binary(y, y_at)) => x == y and x_at == y_at
+			(TemplatePart(x), TemplatePart(y)) => x == y
+			(Jump(x), Jump(y)) => x == y
+			(Loop(x), Loop(y)) => x == y
+			(JumpIfFalse(x), JumpIfFalse(y)) => x == y
+			(SkipIfFalsy(x), SkipIfFalsy(y)) => x == y
+			(SkipIfTruthy(x), SkipIfTruthy(y)) => x == y
+			(SkipIfDefined(x), SkipIfDefined(y)) => x == y
+			(SkipIfNotUndefined(x), SkipIfNotUndefined(y)) => x == y
+			(JumpIfSame(x), JumpIfSame(y)) => x == y
+			(ShortIfNullish(x), ShortIfNullish(y)) => x == y
+			(MakeArray(x), MakeArray(y)) => x == y
+			(NewArray, NewArray) => True
+			(AppendItem, AppendItem) => True
+			(AppendSpread(x), AppendSpread(y)) => x == y
+			(NewObject, NewObject) => True
+			(NewInstance(x), NewInstance(y)) => x == y
+			(InstanceOf(x), InstanceOf(y)) => x == y
+			(SetField(x), SetField(y)) => x == y
+			(SpreadFields(x), SpreadFields(y)) => x == y
+			(GetProperty(x, x_at), GetProperty(y, y_at)) => x == y and x_at == y_at
+			(GetIndex(x), GetIndex(y)) => x == y
+			(SetProperty(x, x_at), SetProperty(y, y_at)) => x == y and x_at == y_at
+			(SetIndex(x), SetIndex(y)) => x == y
+			(MakeClosure(x), MakeClosure(y)) =>
+				x.code == y.code
+					and x.captures == y.captures
+					and Box.unbox(x.definition) == Box.unbox(y.definition)
+			(Call(x), Call(y)) => x == y
+			(CallSpread(x), CallSpread(y)) => x == y
+			(MethodLookup(x, x_at), MethodLookup(y, y_at)) => x == y and x_at == y_at
+			(CallMethod(x), CallMethod(y)) => x == y
+			(CallMethodSpread(x), CallMethodSpread(y)) => x == y
+			(CallIndexed(x), CallIndexed(y)) => x == y
+			(Construct(x), Construct(y)) => x == y
+			(IterStart(x), IterStart(y)) => x == y
+			(IterNext(x), IterNext(y)) => x == y
+			(DestructureItems(x), DestructureItems(y)) => x == y
+			(ItemOf(x), ItemOf(y)) => x == y
+			(ItemsFrom(x), ItemsFrom(y)) => x == y
+			(CheckDestructurable(x), CheckDestructurable(y)) =>
+				x == y
+			(PropertiesLeft(x), PropertiesLeft(y)) => x == y
+			(EnterTry(x), EnterTry(y)) => x == y
+			(LeaveTry, LeaveTry) => True
+			(Rethrow, Rethrow) => True
+			(Return, Return) => True
+			(Throw(x), Throw(y)) => x == y
+			(Finish, Finish) => True
+			(PushNumber(_), _) => False
+			(PushText(_), _) => False
+			(PushBoolean(_), _) => False
+			(PushNull, _) => False
+			(PushUndefined, _) => False
+			(Pop, _) => False
+			(Duplicate, _) => False
+			(DuplicatePair, _) => False
+			(Nip, _) => False
+			(Swap, _) => False
+			(Rotate, _) => False
+			(LoadLocal(_), _) => False
+			(StoreLocal(_), _) => False
+			(SetLocal(_), _) => False
+			(LoadBoxed(_), _) => False
+			(PeekBoxed(_), _) => False
+			(StoreBoxed(_), _) => False
+			(SetBoxed(_), _) => False
+			(NewBox(_), _) => False
+			(CopyBox(_), _) => False
+			(LoadBuiltin(_), _) => False
+			(MissingName(_), _) => False
+			(ThrowUnready(_), _) => False
+			(ThrowConstant(_), _) => False
+			(Refuse(_), _) => False
+			(AppendLocal(_), _) => False
+			(UpdateLocal(_), _) => False
+			(UpdateBoxed(_), _) => False
+			(UpdateFixed(_), _) => False
+			(UpdateProperty(_), _) => False
+			(UpdateIndex(_), _) => False
+			(Unary(_, _), _) => False
+			(Binary(_, _), _) => False
+			(TemplatePart(_), _) => False
+			(Jump(_), _) => False
+			(Loop(_), _) => False
+			(JumpIfFalse(_), _) => False
+			(SkipIfFalsy(_), _) => False
+			(SkipIfTruthy(_), _) => False
+			(SkipIfDefined(_), _) => False
+			(SkipIfNotUndefined(_), _) => False
+			(JumpIfSame(_), _) => False
+			(ShortIfNullish(_), _) => False
+			(MakeArray(_), _) => False
+			(NewArray, _) => False
+			(AppendItem, _) => False
+			(AppendSpread(_), _) => False
+			(NewObject, _) => False
+			(NewInstance(_), _) => False
+			(InstanceOf(_), _) => False
+			(SetField(_), _) => False
+			(SpreadFields(_), _) => False
+			(GetProperty(_, _), _) => False
+			(GetIndex(_), _) => False
+			(SetProperty(_, _), _) => False
+			(SetIndex(_), _) => False
+			(MakeClosure(_), _) => False
+			(Call(_), _) => False
+			(CallSpread(_), _) => False
+			(MethodLookup(_, _), _) => False
+			(CallMethod(_), _) => False
+			(CallMethodSpread(_), _) => False
+			(CallIndexed(_), _) => False
+			(Construct(_), _) => False
+			(IterStart(_), _) => False
+			(IterNext(_), _) => False
+			(DestructureItems(_), _) => False
+			(ItemOf(_), _) => False
+			(ItemsFrom(_), _) => False
+			(CheckDestructurable(_), _) => False
+			(PropertiesLeft(_), _) => False
+			(EnterTry(_), _) => False
+			(LeaveTry, _) => False
+			(Rethrow, _) => False
+			(Return, _) => False
+			(Throw(_), _) => False
+			(Finish, _) => False
+		}
+	}
 
 	## A box's slot, and its variable's name and the read's place, for the
 	## error a read before the declaration throws.
@@ -226,4 +404,108 @@ Bytecode :: [].{
 	## one: on the canvas library, the function the page calls each frame,
 	## read once the program has run.
 	Program : { codes : List(Bytecode.Code), main : U64, frame : [Declared([Slot(U64), Boxed(U64)]), Undeclared] }
+}
+
+## An instruction equals itself and not another variant; payloads of each
+## kind (a number, a text, a flag, a slot, a record, an operator, a list)
+## must match.
+expect {
+	here = { line: 1, column: 2 }
+	there = { line: 3, column: 4 }
+	step = {
+		delta: 1.0,
+		fixity: Prefix,
+		at: here,
+	}
+	named = {
+		slot: 1,
+		name: "x",
+		at: here,
+	}
+	assigned = {
+		slot: 1,
+		name: "x",
+		kind: Fixed,
+		at: here,
+	}
+	site = {
+		count: 2,
+		written: "o.f",
+		at: here,
+	}
+	same : List(Bytecode.Op)
+	same = [
+		PushNumber(1.5),
+		PushText("a"),
+		PushBoolean(True),
+		Pop,
+		LoadLocal(2),
+		LoadBoxed(named),
+		StoreBoxed(assigned),
+		UpdateLocal({ slot: 0, step }),
+		Binary(Add, here),
+		NewInstance(["A", "B"]),
+		CallMethod({ name: "f", site }),
+		EnterTry({ handler: 3, kind: Catching }),
+		Finish,
+	]
+	differing : List(Bytecode.Op)
+	differing = [
+		PushNumber(2.5),
+		PushText("b"),
+		PushBoolean(False),
+		Duplicate,
+		LoadLocal(3),
+		LoadBoxed({ ..named, name: "y" }),
+		StoreBoxed({ ..assigned, kind: Mutable }),
+		UpdateLocal({ slot: 0, step: { ..step, delta: -1.0 } }),
+		Binary(Add, there),
+		NewInstance(["A"]),
+		CallMethod({ name: "f", site: { ..site, count: 1 } }),
+		EnterTry({ handler: 3, kind: Finishing }),
+		Return,
+	]
+	unequal = same.map_with_index(|instruction, at| differing.get(at) != Ok(instruction))
+	same == same and unequal.all(|differs| differs)
+}
+
+## A tree in a payload is compared whole, its place included, and NaN never
+## equals itself.
+expect {
+	here = { line: 1, column: 2 }
+	elsewhere = { line: 5, column: 6 }
+	spread : Ast.Expression, Ast.Where -> Bytecode.Op
+	spread = |expression, at| AppendSpread({ source: expression, at })
+	same_tree = spread(Number(1.0), here) == spread(Number(1.0), here)
+	other_tree = spread(Number(1.0), here) != spread(Number(2.0), here)
+	other_place = spread(Number(1.0), here) != spread(Number(1.0), elsewhere)
+	zero : F64
+	zero = 0.0
+	not_a_number = PushNumber(zero / zero)
+	same_tree and other_tree and other_place and not_a_number != not_a_number
+}
+
+## Lists of instructions compare item by item.
+expect {
+	at = { line: 1, column: 1 }
+	code : List(Bytecode.Op)
+	code = [
+		LoadLocal(0),
+		PushNumber(1.0),
+		Binary(Add, at),
+		Return,
+	]
+	same = code == [
+		LoadLocal(0),
+		PushNumber(1.0),
+		Binary(Add, at),
+		Return,
+	]
+	changed = code != [
+		LoadLocal(0),
+		PushNumber(1.0),
+		Binary(Subtract, at),
+		Return,
+	]
+	same and changed and code != [LoadLocal(0), PushNumber(1.0)]
 }
