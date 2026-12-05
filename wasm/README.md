@@ -206,7 +206,8 @@ supervision.
   (`toNumber`, `toI32`, `toI64`, `divTrunc`) are lowered on doubles, the
   narrowing ones trapping (`unreachable`) off their range, and kava's traps
   reach js-x86's analysis (`Lowering.program_analysis_with`). Its `roc
-  test` runs Lower.roc's expects with Structure.roc's and Wasm.roc's.
+  test` runs the expects of Lower.roc and its Lower*.roc parts with
+  Structure.roc's and Wasm.roc's.
 - **[roc/Counter.roc](roc/Counter.roc)** is js-to-wasm's counted mode,
   `js-to-wasm "<program>" counted`, wasm's rung 1: an exported `i64` global,
   `counted`, which each block adds its static instruction count to at its

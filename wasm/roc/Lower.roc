@@ -55,7 +55,8 @@
 ## with its objects allocated (`code_lowered`), so the facts' `Local` is
 ## the escape proof and this lowering adds only which uses it can take. One
 ## site's objects share its locals, so a literal made again while its last
-## object is still reachable is refused the same way (`scalar_made`).
+## object is still reachable is refused the same way (LowerHeap's
+## `scalar_made`).
 ##
 ## **A call names its function statically.** A function declaration is
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),
@@ -67,11 +68,30 @@
 ##
 ## **Each trap kava found is checked mode's** (KavaProgram.Read's `traps`):
 ## an integer's answer past its type's range after its operation
-## (`range_guarded`), a zero divisor before `%` (`zero_guarded`), an item
-## read outside its array before it lands (`item_guarded`), and a
-## conversion's and `divTrunc`'s in their calls (`conversion_called`), each a
-## call of Printing.roc's `kava_trap` with checked mode's message, which
-## ends the run with exit 1.
+## (LowerTraps' `range_guarded`), a zero divisor before `%` (LowerTraps'
+## `zero_guarded`), an item read outside its array before it lands
+## (LowerTraps' `item_guarded`), and a conversion's and `divTrunc`'s in
+## their calls (LowerCalls' `conversion_called`), each a call of
+## Printing.roc's `kava_trap` with checked mode's message, which ends the
+## run with exit 1.
+##
+## **The parts** (wasm/roc/Lower*.roc), each a job of this lowering; this
+## module makes the program's module and each function from them:
+## - LowerTypes: the types every part shares, each in its one home.
+## - LowerContext: what is known of a code before it is lowered.
+## - LowerSignatures: each code's parameters' and result's kinds.
+## - LowerLoops: the loop facts (bounded counters, presized loops,
+##   invariant products).
+## - LowerWalk: the pass over a code's places, its kinds and refusals.
+## - LowerInstructions: one instruction's lowering, and a jump's test.
+## - LowerStack: the bytecode's stack and slots in wasm's locals.
+## - LowerOperators: the operators, arithmetic, bitwise and orderings.
+## - LowerHeap: arrays, objects, instances and scalar replaced fields.
+## - LowerCalls: calls, kava's conversions, `Math` and `console.log`.
+## - LowerTraps: checked mode's traps.
+## - LowerOwned: freeing what a code made (rules O1 and O2).
+## - LowerHoisting: a loop's index tests hoisted before it.
+## - LowerBranchFree: an `if` lowered as a `select`.
 import js.Ast
 import js.Bytecode
 import js.Compile

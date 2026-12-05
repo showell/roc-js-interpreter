@@ -375,7 +375,7 @@ Bytecode :: [].{
 
 	## A name a `let`, a `const` or a `for ... of` declares, by the slot it
 	## sits in and its name's place in the tree: what a backend that reads
-	## kava's types by place (wasm/roc/Lower.roc) reads a slot's type by.
+	## kava's types by place (wasm/roc/LowerSignatures.roc) reads a slot's type by.
 	Declaration : { slot : U64, at : Ast.Where }
 
 	## What a `try`'s handler is for: a `catch`, given the value thrown, or a
