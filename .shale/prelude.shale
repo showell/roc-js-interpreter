@@ -121,6 +121,29 @@ function program_argv(who, head, text)
   return argv
 end
 
+-- A counted run's argv: `argv` (valgrind's, then the program's) run under
+-- one pinned environment, `env -i` with exactly two variables. A count
+-- depends on the environment: its size moves the stack, so the alignment of
+-- argv's strings and the cost of every scan over them (thousands of
+-- instructions, on Roc's default platform too), and a C host's static glibc
+-- reads GLIBC_TUNABLES, MALLOC_* and the CPU's features at start-up. So:
+-- - TMPDIR, which valgrind needs (it writes its own temporary files there,
+--   and /tmp isn't writable under Shale), is one constant path, the same
+--   string from every checkout and lane, so two checkouts count alike;
+-- - GLIBC_TUNABLES turns glibc's string functions down to their SSE2
+--   variants on any x86-64, so which variant runs doesn't follow the CPU;
+-- - nothing else: HOME and VALGRIND_OPTS go too, so no ~/.valgrindrc or
+--   stray option applies.
+-- native/README.md, "Counted runs", has the measurements behind it.
+function counted_argv(argv)
+  local tmp = "build:tmp/counted"
+  mkdir(tmp)
+  local tunables = "glibc.cpu.hwcaps=-AVX2_Usable,-AVX_Fast_Unaligned_Load,-ERMS,-SSE4_2,-SSSE3,-AVX_Usable,-AVX512F_Usable,-AVX512BW_Usable,-AVX512VL_Usable,-EVEX"
+  local out = {"env", "-i", "TMPDIR=" .. real(tmp), "GLIBC_TUNABLES=" .. tunables}
+  for a in argv do push(out, a) end
+  return out
+end
+
 -- A KavaScript program's files, read from its manifest: one file per
 -- program (`canvas/corner/page.program` and the like), the one home of which
 -- files the program is built from and in what order, read by every script
