@@ -1129,7 +1129,6 @@ Promotion : [
 		{
 			frame_bytes : U64,
 			worth_renaming : Bool,
-			cold : Set(Str),
 		},
 	),
 ]
@@ -1181,13 +1180,12 @@ written_function = |
 	}
 	match promotion {
 		Kept => { index, statements }
-		Promote({ frame_bytes, worth_renaming, cold }) => {
+		Promote({ frame_bytes, worth_renaming }) => {
 			index,
 			statements: Registers.promote_statements({
 				statements,
 				frame_bytes,
 				worth_renaming,
-				cold,
 			}),
 		}
 	}
@@ -3051,7 +3049,6 @@ code_walk = |
 			Promote({
 				frame_bytes,
 				worth_renaming: !looped_to.is_empty() or !code.ops.any(calls_code),
-				cold: generic_labels(context),
 			})
 		}
 	var $heads = Dict.empty()
@@ -3164,17 +3161,6 @@ hoisted_receiver = |site, { state, down }|
 ## where its side exits go, past anything placed before its head.
 generic_places : LoweringBasics.Versions -> List(U64)
 generic_places = |versions| versions.fast.to_list().map(|(_, fast)| fast.generic)
-
-## The labels of a versioned loop's generic copy's places: each fast place's
-## twin, where its side exits go. Registers counts only the rest.
-generic_labels : LoweringBasics.Context -> Set(Str)
-generic_labels = |context| {
-	var $labels = Set.empty()
-	for (_, fast) in context.versions.fast.to_list() {
-		$labels = $labels.insert(LoweringBasics.place_label(context, fast.generic))
-	}
-	$labels
-}
 
 ## Whether a label is one of the function's places' (`code_<f>_<n>`, or one
 ## of its own labels, `code_<f>_<n>_slow`), given `code_<f>_`.

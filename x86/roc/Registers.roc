@@ -40,6 +40,18 @@
 ## loads register moves. In the fib race's addInto this keeps `i` and
 ## `carry` in registers, with the two busiest stack places.
 ##
+## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
+## names slots of its own (Versioning.roc), so its places and its generic
+## copy's compete for the four registers. Which copy runs is the guard's to
+## say, at run time, and the lowering doesn't know it: in the squares race
+## the guard fails every time and only the generic copy runs; in another
+## program the fast copy may run every time. So every statement is counted,
+## and the innermost loops of both copies carry places: each copy's
+## loop-carried places come before either copy's busier ones, so whichever
+## copy runs has its loop-carried places in registers. Only code known
+## never to run could be left out of the counts, and the lowering marks
+## none.
+##
 ## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
 ## register holding a place, as InstructionTable.roc's form of it says
 ## (`implicit`'s writes, `InstructionTable.form_of`), that register is
@@ -71,31 +83,10 @@ Registers :: [].{
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
 		worth_renaming : Bool,
-		cold : Set(Str),
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming, cold }| {
+	promote_statements = |{ statements, frame_bytes, worth_renaming }| {
 		if !worth_renaming {
 			return statements
-		}
-		hot = hot_statements(statements, cold)
-		var $counted = Dict.empty()
-		for statement in hot {
-			match statement {
-				Instruction(instruction) =>
-					match plain_place(instruction) {
-						Ok(displacement) => {
-							$counted = $counted.insert(
-								displacement,
-								match $counted.get(displacement) {
-									Ok(count) => count + 1
-									Err(_) => 1
-								},
-							)
-						}
-						Err(NotPlain) => {}
-					}
-				_ => {}
-			}
 		}
 		var $counts = Dict.empty()
 		var $barred = []
@@ -136,11 +127,10 @@ Registers :: [].{
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
 		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
-		carried = loop_carried(hot)
+		carried = loop_carried(statements)
 		chosen =
 			$counts
 				.to_list()
-				.map(|(displacement, _)| (displacement, hot_count($counted, displacement)))
 				.keep_if(
 					|
 						(displacement, count),
@@ -279,54 +269,6 @@ kept_around_statements = |statement, places| {
 	spills.append(statement).concat(reloads)
 }
 
-## The statements but those of the places in `cold` (a versioned loop's
-## generic copy, which runs only once a guard or a side exit sends it there),
-## each place's statements running from its label to the next place's.
-## Only these are counted, and only their loops' places are carried, so a
-## versioned loop's fast copy takes the registers its generic copy would
-## otherwise share. The renaming itself covers every statement.
-hot_statements : List(Assembly.Statement), Set(Str) -> List(Assembly.Statement)
-hot_statements = |statements, cold| {
-	if cold.is_empty() {
-		return statements
-	}
-	var $out = List.with_capacity(statements.len())
-	var $cold = False
-	for statement in statements {
-		match statement {
-			Mark(label) if is_place_mark(label) => {
-				$cold = cold.contains(label)
-			}
-			_ => {}
-		}
-		if !$cold {
-			$out = $out.append(statement)
-		}
-	}
-	$out
-}
-
-## How many plain moves name a place in the hot statements: none for a
-## place only cold code names.
-hot_count : Dict(I32, U64), I32 -> U64
-hot_count = |counted, displacement|
-	match counted.get(displacement) {
-		Ok(count) => count
-		Err(_) => 0
-	}
-
-## Whether a label is a bytecode instruction's own place, `code_<f>_<n>`,
-## with no piece after it.
-is_place_mark : Str -> Bool
-is_place_mark = |label| {
-	parts = label.split_on("_")
-	match parts {
-		["code", code_text, place_text] =>
-			U64.from_str(code_text).is_ok() and U64.from_str(place_text).is_ok()
-		_ => False
-	}
-}
-
 ## The places an innermost loop carries from one time round to the next:
 ## between a label and a jump back to it, with no other loop inside, a place
 ## whose first plain move there is a load, and which is also stored there.
@@ -417,7 +359,6 @@ promotes_to = |statements, expected|
 			statements,
 			frame_bytes: 16,
 			worth_renaming: True,
-			cold: Set.empty(),
 		}),
 	)
 		== Assembly.assemble(expected)
@@ -639,7 +580,6 @@ expect {
 		statements,
 		frame_bytes: 32,
 		worth_renaming: True,
-		cold: Set.empty(),
 	})
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
@@ -679,25 +619,41 @@ expect {
 			statements: unlooped,
 			frame_bytes: 16,
 			worth_renaming: False,
-			cold: Set.empty(),
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
 }
 
-## Only a versioned loop's hot copy is counted for the spare registers.
+## Both copies of a versioned loop count, each copy's loop-carried place first.
 expect {
-	# Only a versioned loop's hot copy is counted when the four spare
-	# registers are given out. Its generic copy (the place `code_0_2`, which
-	# is cold) loads its one place more often than the hot copy loads any of
-	# its four, yet the hot copy's four places get the registers, and every
-	# load of the cold place stays in the frame. Counting the cold copy too
-	# would give its place a register and leave one of the hot ones out.
+	# A versioned loop's fast copy (from `code_0_1`) and its generic copy
+	# (from `code_0_2`), each an innermost loop that carries one place of its
+	# own (-48 and -8: loaded, then stored, then jumped back to). The generic
+	# copy also loads three busier places (-16, -24 and -32, 7, 6 and 5
+	# times), and the fast copy one (-56, 4 times). The generic copy's
+	# carried place and its two busiest get registers, which counting the
+	# fast copy alone gave none of. The near miss: the fast copy keeps its
+	# carried place's register, though the generic copy's -32 is busier.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
-	hot = [-8, -16, -24, -32].join_map(|displacement| List.repeat(load(displacement), 4))
-	generic = List.repeat(load(-40), 6)
+	store = |displacement| Assembly.Statement.Instruction(
+		MovMemReg({ to: place(displacement), from: Rcx }),
+	)
+	carrying = |head, displacement|
+		[Assembly.Statement.Mark(head)]
+			.concat(List.repeat(load(displacement), 3))
+			.append(store(displacement))
+	fast =
+		carrying("code_0_1", -48)
+			.concat(List.repeat(load(-56), 4))
+			.append(JmpTo("code_0_1"))
+	generic =
+		carrying("code_0_2", -8)
+			.concat(List.repeat(load(-16), 7))
+			.concat(List.repeat(load(-24), 6))
+			.concat(List.repeat(load(-32), 5))
+			.append(JmpTo("code_0_2"))
 	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
 		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
@@ -708,19 +664,17 @@ expect {
 				value: 64,
 			}),
 		),
-		Mark("code_0_1"),
 	]
 	exit = [
 		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
 	]
-	statements = entry.concat(hot).append(Mark("code_0_2")).concat(generic).concat(exit)
+	statements = entry.concat(fast).concat(generic).concat(exit)
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 64,
 		worth_renaming: True,
-		cold: Set.empty().insert("code_0_2"),
 	})
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
@@ -737,5 +691,5 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == List.repeat(-40, 6)
+	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
 }
