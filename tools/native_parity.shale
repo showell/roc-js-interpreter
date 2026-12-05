@@ -67,6 +67,10 @@ const CASES = {
 }
 
 -- The seam's modes, each run fifty times on the counting host.
+-- What the grow mode prints each time: 0..4999 appended one at a time
+-- (each growth a roc_realloc), its length and its sum (a Dec, Roc's
+-- default number).
+const GROWN = "5000 12497500.0\n"
 const SEAM_MODES = {"literal", "small", "big", "shared", "slice", "split", "unique", "empty", "grow", "lossy"}
 
 -- The default platform's copy of the parity app's text.
@@ -95,9 +99,11 @@ function ran(c, exe, gen)
     for a in c.args do push(argv, a) end
     r = run(argv, opts)
   elseif c.via == "timeout" or c.via == "valgrind timeout" then
-    local argv = {"timeout", "-s", c.signal, "2"}
+    -- Natively the program spins at once, so a short wait does; under
+    -- valgrind it must start first.
+    local argv = {"timeout", "-s", c.signal, "0.3"}
     if c.via == "valgrind timeout" then
-      argv = {"timeout", "-s", c.signal, "8", "valgrind", "--tool=none", "-q"}
+      argv = {"timeout", "-s", c.signal, "4", "valgrind", "--tool=none", "-q"}
     end
     push(argv, exe)
     for a in c.args do push(argv, a) end
@@ -127,10 +133,10 @@ end
 -- The counting host's counts for one seam mode run fifty times:
 -- `{allocs, frees}`, or `{fault}`.
 function seam_count(exe, mode)
-  local r = run({exe, mode, "50"}, {timeout_ms = 60000, tail = 3, want = WANT_PARITY})
+  local r = run({exe, mode, "50"}, {timeout_ms = 60000, whole = 2000000, want = WANT_PARITY})
   local m = re_find(r.out, "roc host: allocs ([0-9]+) frees ([0-9]+) reallocs ([0-9]+)")
   if r.code ~= 0 or m == nil then return {fault = "exit " .. r.code .. ", no count: " .. shown(r.out)} end
-  return {allocs = tonumber(m.groups[1]), frees = tonumber(m.groups[2])}
+  return {allocs = tonumber(m.groups[1]), frees = tonumber(m.groups[2]), out = r.out}
 end
 
 function main()
@@ -173,6 +179,8 @@ function main()
       push(failed, "seam " .. mode .. ": " .. m.fault)
     elseif m.allocs ~= m.frees then
       push(failed, "seam " .. mode .. ": " .. m.allocs .. " allocations but " .. m.frees .. " frees")
+    elseif mode == "grow" and not contains(m.out, GROWN) then
+      push(failed, "seam grow: the grown list isn't `" .. trim(GROWN) .. "` (length and sum): realloc dropped or mangled bytes")
     else
       push(seam_line, mode .. " " .. m.allocs)
     end

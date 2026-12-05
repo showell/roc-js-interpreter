@@ -92,10 +92,9 @@ end
 -- js-to-wasm's instructions through one phase under cachegrind.
 function counted(exe, text, phase, log)
   if exists(log) then remove(log) end
-  local vg = {"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log)}
-  for a in program_argv(WHO, {exe, "file=lowering_scaling.kava"}, text) do push(vg, a) end
-  push(vg, "stop=" .. phase)
-  local argv = counted_argv(vg)
+  local argv = counted_argv({"valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--log-file=" .. real(dirname(log)) .. "/" .. basename(log)})
+  for a in program_argv(WHO, {exe, "file=lowering_scaling.kava"}, text) do push(argv, a) end
+  push(argv, "stop=" .. phase)
   local r = run(argv, {timeout_ms = 900000, cpu_budget_ms = 600000, stage = "valgrind js-to-wasm stop=" .. phase, whole = 100000, want = WANT_VALGRIND .. "; " .. WANT_DRIVER, nice = 19})
   if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": stop=" .. phase .. ": " .. sub(trim(r.out), 1, 400)) end
   local m = re_find(read(log), "I refs: +([0-9,]+)")

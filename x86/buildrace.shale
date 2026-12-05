@@ -172,11 +172,14 @@ function roc_build(c, app, mode, out, cache)
     if contains(l, "●") then warned = warned + 1 end
   end
   local link_ms = 0
+  local link_cpu_ms = 0
   if host ~= nil then
-    link_ms = native_link(WHO, host, made, out)
+    local linked = native_link(WHO, host, made, out)
+    link_ms = linked.ms
+    link_cpu_ms = linked.cpu_ms
     remove(made)
   end
-  return {ms = r.ms + link_ms, cpu_ms = r.cpu_ms, warned = warned, link_ms = link_ms}
+  return {ms = r.ms + link_ms, cpu_ms = r.cpu_ms + link_cpu_ms, warned = warned, link_ms = link_ms}
 end
 
 -- A cold build of `app` (a fresh cache), then `runs` warm ones (that cache
@@ -645,8 +648,10 @@ function main()
   if rocs == "" then push(given, pinned_roc(WHO)) else given = split(rocs, ",") end
   local compilers = {}
   for g in given do push(compilers, compiler_of(g, scratch)) end
-  -- js-x86's host mirrors the pinned Roc's layouts: a compiler whose glue
-  -- differs is refused before it builds anything (tools/native_glue.shale).
+  -- js-x86's host mirrors Roc's layouts and runtime functions by hand: each
+  -- compiler is held to them by its own commit's glue before it builds
+  -- anything, and one whose glue differs, or whose commit's source isn't
+  -- checked out at tools:roc-<commit>, is refused (tools/native_glue.shale).
   for c in compilers do
     local glue = run({"shale", "--root", ".", "tools/native_glue.shale", "roc=" .. c.path}, {timeout_ms = 600000, tail = 30})
     if glue.code ~= 0 then fail(WHO .. ": " .. c.label .. "'s glue differs from what js-x86's C host mirrors, so its builds can't be raced:\n" .. trim(glue.out)) end

@@ -158,7 +158,12 @@ echo_kind! = |kind, times| {
 				$grown = $grown.append($k)
 				$k = $k + 1
 			}
-			Echo.write!("${$grown.len().to_str()}\n")
+			# The sum, so a realloc that drops or mangles bytes shows.
+			var $checksum = 0
+			for item in $grown {
+				$checksum = $checksum + item
+			}
+			Echo.write!("${$grown.len().to_str()} ${$checksum.to_str()}\n")
 		} else if kind == "lossy" {
 			Echo.write!(Str.from_utf8_lossy([255, 104, 105]))
 		} else {

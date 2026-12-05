@@ -110,13 +110,24 @@ static void check_alignment(size_t alignment) {
     }
 }
 
-/* Never NULL: a failed malloc crashes, as the default's roc_alloc does. */
-void *roc_alloc(size_t length, size_t alignment) {
+/* Every block the host takes and gives back goes through these two, so
+ * the counting host counts each malloc and each free where it happens. */
+static void *host_malloc(size_t length) {
     COUNT(counted_allocs);
-    check_alignment(alignment);
     void *p = malloc(length);
     if (p == NULL) crash_text("out of memory");
     return p;
+}
+
+static void host_free(void *p) {
+    COUNT(counted_frees);
+    free(p);
+}
+
+/* Never NULL: a failed malloc crashes, as the default's roc_alloc does. */
+void *roc_alloc(size_t length, size_t alignment) {
+    check_alignment(alignment);
+    return host_malloc(length);
 }
 
 /* A new block, the old one's bytes copied by the archive's own memcpy, the
@@ -126,18 +137,16 @@ void *roc_alloc(size_t length, size_t alignment) {
 void *roc_realloc(void *old, size_t length, size_t alignment) {
     COUNT(counted_reallocs);
     check_alignment(alignment);
-    void *p = malloc(length);
-    if (p == NULL) crash_text("out of memory");
+    void *p = host_malloc(length);
     size_t usable = malloc_usable_size(old);
     memcpy(p, old, usable < length ? usable : length);
-    free(old);
+    host_free(old);
     return p;
 }
 
 void roc_dealloc(void *p, size_t alignment) {
     (void)alignment;
-    COUNT(counted_frees);
-    free(p);
+    host_free(p);
 }
 
 void roc_crashed(const uint8_t *bytes, size_t length) { crash_with(bytes, length); }

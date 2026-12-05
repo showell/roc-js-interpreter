@@ -41,7 +41,8 @@
 -- link's own inputs (native_link_text: clang's and ld's versions, the
 -- flags, the hash of every file the link opens); host.c is in the platform
 -- folder, so the walk holds it. Any other app builds as before, under the
--- same key as before.
+-- same key as before. The twin has no such path, since no roc-apps app
+-- needs one yet.
 --
 -- The executable lives at build:cache/roc-apps-builds/<name>/<key>/<name>,
 -- the cache its twin keeps too (a key is its inputs' content, so a build the
@@ -240,7 +241,7 @@ function main()
   end
   local link_ms = 0
   if host ~= nil then
-    link_ms = native_link(WHO, host, made, part .. "/" .. NAME)
+    link_ms = native_link(WHO, host, made, part .. "/" .. NAME).ms
     remove(made)
     remove(part .. "/host.o")
   end

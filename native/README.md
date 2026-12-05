@@ -65,11 +65,21 @@ glibc maps memory, and it maps big blocks anyway.
 
 ## Where the two differ
 
-Only under an address-space limit, when memory runs out. There the native
-host prints the crash text "out of memory" and exits 1. RC1's default
-platform dies of a bare SIGSEGV with no message (exit 139), so there is
-nothing to match. `tools/native_parity.shale` holds those two cases on the
-native platform alone.
+- **Out of memory under an address-space limit.** The native host prints
+  the crash text "out of memory" and exits 1. RC1's default platform dies of
+  a bare SIGSEGV with no message (exit 139), so there is nothing to match.
+  `tools/native_parity.shale` holds those two cases on the native platform
+  alone.
+- **A release build's crash.** The default platform prints a Backtrace of
+  Roc procedures after a crash's text when the build emits the table it
+  reads; the dev backend emits none, so a dev build prints none on either
+  platform. A release build on the native platform prints no Backtrace (the
+  scripts build these apps dev, but for x86/buildrace.shale's release build
+  of js-x86).
+- **Memory.** glibc's malloc keeps less than RC1's power-of-two classes:
+  kava's checked mode of methods, natively, peaked at 11,580 kB at n = 160
+  (14,080 kB on the default platform) and 16,088 kB at n = 320 (20,736 kB),
+  its output byte for byte the same.
 
 ## Counted runs
 

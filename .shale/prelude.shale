@@ -218,9 +218,9 @@ end
 -- tools/roc_build.shale (the cache), x86/buildrace.shale (which times the
 -- build) and the native tests all build through these functions, so the
 -- link line has one home; they are in the prelude because those scripts
--- live in three folders. roc-apps' prelude has the same functions, on
--- purpose, as roc_build.shale has its twin; a fix to one is a fix to look
--- at in the other.
+-- live in three folders. roc-apps has no such path: when an app there
+-- needs one, these become one Shale library both repositories use, not a
+-- copy.
 --
 -- **THE LINK IS HELD, NOT TRUSTED.** Each link is checked:
 -- - any linker warning fails it (`--fatal-warnings`, and a `warning` in the
@@ -228,9 +228,9 @@ end
 --   an archive member without a .note.GNU-stack section otherwise makes it
 --   executable, depending on which members the link pulls in);
 -- - the result is static (no PT_INTERP);
--- - memcpy, memmove, memset and strlen are the archive's own (weak, `W`),
---   never glibc's, whose variants follow the CPU (IFUNC), so a count
---   doesn't. No -lm is ever linked, so the archive's math stays its own,
+-- - memcpy, memmove, memset, memcmp, bcmp and strlen are the archive's own
+--   (weak, `W`), never glibc's, whose variants follow the CPU (IFUNC), so a
+--   count doesn't. No -lm is ever linked, so the archive's math stays its own,
 --   as on Roc's default platform: libm's would change what a program
 --   computes;
 -- - host.o's own undefined symbols are an allow-list (native_host_needs()):
@@ -276,20 +276,29 @@ end
 
 -- Symbols the executable must take from the archive (weak, `W`), not glibc.
 function native_archive_own()
-  return {"memcpy", "memmove", "memset", "strlen"}
+  return {"bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"}
 end
 
--- The C host of `app`'s platform, or nil: a `platform "<path>"` entry of its
--- header whose folder holds host.c.
+-- The C host of `app`'s platform, or nil: the platform its header names
+-- (`platform "<path>"`) is native when its x64musl target makes an archive
+-- (`x64musl: { ... output: Archive ... }`), and then the host is host.c
+-- beside its main.roc. A native platform with no host.c stops the run,
+-- named: nothing here could link it, and `roc build` would leave an archive
+-- where an executable was asked for. Any other platform (none, or a wasm
+-- one, whose host.c is the page's) gives nil.
 function native_host_of(app)
   local header = re_find(read(app), "\\bapp[ \t\n]*\\[[^\\]]*\\][ \t\n]*\\{([^}]*)\\}")
   if header == nil then return nil end
   local m = re_find(header.group, "platform[ \t\n]+\"([^\"]*)\"")
   if m == nil then return nil end
-  local folder = path_normal(dirname(app) .. "/" .. dirname(m.group))
-  if folder == nil then return nil end
-  if exists(folder .. "/host.c") then return folder .. "/host.c" end
-  return nil
+  local main = path_normal(dirname(app) .. "/" .. m.group)
+  if main == nil or not exists(main) then return nil end
+  if re_find(read(main), "x64musl:[ \t\n]*\\{[^}]*output:[ \t]*Archive") == nil then return nil end
+  local host = dirname(main) .. "/host.c"
+  if not exists(host) then
+    fail("native link: " .. app .. "'s platform " .. main .. " makes an archive for x64musl (`output: Archive`), and its folder holds no host.c to link it with")
+  end
+  return host
 end
 
 -- The first line of a program's `--version`.
@@ -400,7 +409,7 @@ end
 -- `exe`, then checks the result; `defines` (a list) are the host's test
 -- builds' macros, ROC_HOST_COUNT (the counting host) and
 -- ROC_HOST_PLANT_ECHO_LEAK (its plant). A fault stops the run, named for
--- `who`. Gives the compile's and the link's milliseconds.
+-- `who`. Gives the compile's and the link's time, `{ms, cpu_ms}`.
 function native_link(who, host, archive, exe, defines?)
   local host_o = dirname(exe) .. "/host.o"
   local cc = {"clang", "-c", real(host), "-o", real(dirname(host_o)) .. "/host.o"}
@@ -422,5 +431,5 @@ function native_link(who, host, archive, exe, defines?)
   if l.code ~= 0 or contains(lower(l.out), "warning") or not exists(exe) then fail(who .. ": the link of " .. exe .. " failed or warned:\n" .. trim(l.out)) end
   local fault = linked_fault(exe)
   if fault ~= nil then fail(who .. ": " .. exe .. ": " .. fault) end
-  return c.ms + l.ms
+  return {ms = c.ms + l.ms, cpu_ms = c.cpu_ms + l.cpu_ms}
 end
