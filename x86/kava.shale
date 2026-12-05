@@ -69,6 +69,7 @@ const CHECKED = {
   ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
   ["kava/tests/integer-divisions.kava"] = true,
   ["kava/tests/integer-kinds.kava"] = true,
+  ["kava/tests/integer-reads.kava"] = true,
   ["kava/tests/integer-zero.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,

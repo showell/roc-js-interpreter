@@ -1527,13 +1527,23 @@ typed_parameters_of = |program, signatures| {
 ## the kind kava's types prove it (`LoweringBasics.ProvedKinds`), as
 ## `LoweringBasics.proved_top` says, and only when the instruction falls
 ## with its value on top.
-proved_after : LoweringBasics.Context,
+##
+## **AN INTEGER TYPE CONVERTS** (x86/INTEGERS.md, §2, the one exception
+## to "only narrows"): a value kava proves an `i32` or an `i64` (a call's
+## result, an item read, a walked item, a cell's read) that the walk holds
+## as a double's bits is made the `Integer` it is, by one `cvttsd2si`,
+## exact, since kava proved it whole and within its type (and 0 for -0,
+## which an integer never holds); one the walk holds as an `Integer` has
+## its range cut to the type's. A program with a `try` makes no `Integer`,
+## so there it narrows a `Value` to a `Number`, as before.
+proved_after : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
 	lowered : LoweringBasics.Lowered,
 	walked_items : Dict(U64, LoweringBasics.Kind),
 } -> LoweringBasics.Lowered
-proved_after = |context, { instruction, lowered, walked_items }| {
+proved_after = |site, { instruction, lowered, walked_items }| {
+	context = site.context
 	proved = context.proved_kinds
 	operation = |node, at| proved.operations.get({ node, at })
 	found = match instruction {
@@ -1551,22 +1561,37 @@ proved_after = |context, { instruction, lowered, walked_items }| {
 		IterNext({ slot, exit: _ }) => walked_items.get(slot)
 		_ => Err(KeyNotFound)
 	}
-	match (found, lowered.falls) {
-		(Ok(proved_kind), Falls(next)) =>
-			match next.stack_kinds.last() {
-				Ok(walked) =>
-					match LoweringBasics.proved_top(walked, proved_kind) {
-						Ok(kind) => {
-							top = next.stack_kinds.len() - 1
-							kinds = next.stack_kinds.set(
-								top,
-								kind,
-							) ?? crash "Lowering.proved_after: a top"
-							{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
-						}
-						Err(Kept) => lowered
-					}
-				Err(_) => lowered
+	next = match lowered.falls {
+		Falls(after) if !after.stack_kinds.is_empty() => after
+		_ => return lowered
+	}
+	top = next.stack_kinds.len() - 1
+	held = LoweringBasics.kind_below(next, 0)
+	topped = |kind| {
+		kinds = next.stack_kinds.set(top, kind) ?? crash "Lowering.proved_after: a top"
+		Falls({ ..next, stack_kinds: kinds })
+	}
+	match (found, held) {
+		(Ok(Integer(range)), Integer(known)) if !context.trying =>
+			{ ..lowered, falls: topped(LoweringBasics.integer_within_type(known, range)) }
+		(Ok(Integer(range)), _) if !context.trying and LoweringBasics.holds_double_bits(held) => {
+			place = LoweringBasics.stack_place(site.code, top)
+			converted = LoweringBasics.site_items(
+				site,
+				|_| LoweringBasics.truncated_items({ from: place, to: place }),
+			)
+			{
+				..lowered,
+				statements: lowered.statements.concat(converted),
+				falls: topped(Integer(range)),
+			}
+		}
+		(Ok(Integer(_)), Value) => { ..lowered, falls: topped(Number) }
+		(Ok(Integer(_)), _) => lowered
+		(Ok(kind), _) =>
+			match LoweringBasics.proved_top(held, kind) {
+				Ok(met) => { ..lowered, falls: topped(met) }
+				Err(Kept) => lowered
 			}
 		_ => lowered
 	}
@@ -2932,7 +2957,7 @@ code_walk = |
 										) {
 											Ok(done) if skipped.contains(at) => done
 											Ok(done) => proved_after(
-												context,
+												site,
 												{ instruction, lowered: done, walked_items },
 											)
 											Err(refused) => return Ok({
@@ -4678,7 +4703,8 @@ literal_on_left = |site, { literal, slot, state }| {
 }
 
 ## Whether a literal pushed at the site, on `state`, is an argument of a
-## direct call whose parameters may take `Integer`s (`integer_arguments`):
+## direct call whose parameters may take `Integer`s (`integer_arguments`), or
+## of a conversion kava reserves, which takes them all (`integers_kept`):
 ## each instruction after it up to the call pushes one more argument, a
 ## literal or a slot's value, and below the arguments is a function known
 ## by its code that no value may hold, with a parameter for each. Whether
@@ -4701,6 +4727,9 @@ integer_argument = |site, state| {
 	match site.code.ops.get(site.at + $step) {
 		Ok(Call({ count, written: _, at: _ })) if after < count =>
 			match kind_under(state, count - 1 - after) {
+				# A conversion kava reserves takes every argument's `Integer`
+				# (`integers_kept`).
+				Conversion(_) => True
 				Function(made) | Closure(made) if !context.escaped_codes.contains(made) =>
 					match context.program.codes.get(made) {
 						Ok(callee) => callee.arguments == Each(count)

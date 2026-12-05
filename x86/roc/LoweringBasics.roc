@@ -218,7 +218,9 @@ LoweringBasics :: [].{
 	## made where kava's rules proved what it would test (Lowering's
 	## `proved_after`). An array the walk knows in one layout that kava's
 	## types prove is in another becomes a `Value`: neither layout is
-	## trusted, and its tag is tested (`proved_top`).
+	## trusted, and its tag is tested (`proved_top`). The one exception is
+	## an integer type's `Integer`: a double's bits the walk leaves are made
+	## that integer, by one `cvttsd2si` (x86/INTEGERS.md, §2).
 	ProvedKinds : {
 		operations : Dict(LoweringBasics.Operation, LoweringBasics.Kind),
 		bindings : Dict(Ast.Where, LoweringBasics.Kind),
@@ -483,7 +485,8 @@ LoweringBasics :: [].{
 	## kava proves in another becomes a `Value`, as two layouts meet; any
 	## other kind the walk knows stands (`Kept`). Every place a proved kind
 	## is applied asks this (Lowering's `proved_after` and
-	## `parameter_kind`).
+	## `parameter_kind`), except an integer type's `Integer`, whose bits
+	## aren't a value's: those two convert or fix it before they ask.
 	proved_top : LoweringBasics.Kind, LoweringBasics.Kind -> Try(LoweringBasics.Kind, [Kept])
 	proved_top = |walked, proved|
 		match (walked, LoweringBasics.array_layout(walked), LoweringBasics.array_layout(proved)) {
@@ -1775,10 +1778,10 @@ expect {
 kava_kind : LoweringBasics.KavaKind -> LoweringBasics.Kind
 kava_kind = |kind|
 	match kind {
-		# An integer type's value is a double's bits, as a value holds it,
-		# until slice 3 of x86/INTEGERS.md (an integer slot makes it its
-		# integer where it is stored, `store_items`).
-		Number | Whole(_) => Number
+		# An integer type's value is an `Integer` of its type's range, which
+		# Lowering's `proved_after` makes of a double's bits.
+		Whole(range) => Integer(range)
+		Number => Number
 		String => String
 		Boolean => Boolean
 		# The layout its item type is stored in (ItemLayouts' `stored_layout`).
