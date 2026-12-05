@@ -1,0 +1,6 @@
+// refused: type: `xs.fill()` fills each item with `undefined`, and the boolean[]'s item is boolean: give it the value, `fill(<a boolean>)` (line 5, column 8)
+// `fill` with no value writes `undefined` into every item. The near miss,
+// a `fill` with its value, is holes-p21_fill_range.kava.
+const xs: boolean[] = [true, false];
+xs.fill();
+console.log(xs[0]);

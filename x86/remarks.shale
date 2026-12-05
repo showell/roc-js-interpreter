@@ -35,7 +35,9 @@
 -- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's kinds,
 -- today sum_i32.js's own, since a parameter's type doesn't seed its kind
 -- yet; what its types add is its traps (x86/roc/TypedLowering.roc), which
--- x86/cost.shale's counts show.
+-- x86/cost.shale's counts show. item_kinds.kava's item reads take the kinds
+-- kava proves of them (Lowering.roc's `proved_after`), a boolean[]'s a
+-- boolean, beside an untyped parameter's read, which stays a value.
 
 use("./executables.shale")
 
@@ -50,7 +52,7 @@ const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
 const KAVA = {"kava/tests/appends.kava"}
 
 -- The KavaScript kernels whose facts are held, each beside its golden.
-const KAVA_FACTS = {"x86/kernels/sum_i32.kava"}
+const KAVA_FACTS = {"x86/kernels/item_kinds.kava", "x86/kernels/sum_i32.kava"}
 
 -- `made`'s text held to `golden` (or written to it, with `freeze`): a line
 -- of how it went, or a stop naming the first line that differs.

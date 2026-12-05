@@ -166,6 +166,25 @@ KavaProgram :: [].{
 		"\n",
 	)
 
+	## Item reads of typed arrays, of an untyped parameter and of an array
+	## written with no type, the places an expect below names by line and
+	## column.
+	proved_items_program : Str
+	proved_items_program = Str.join_with(
+		[
+			"function first(cells: boolean[], i: i64): boolean {",
+			"  return cells[i];",
+			"}",
+			"function head(xs) {",
+			"  return xs[0];",
+			"}",
+			"const totals: i64[] = [3, 4];",
+			"const names = [\"a\", \"b\"];",
+			"console.log(first([true], 0), head([1]), totals[1], names[0]);",
+		],
+		"\n",
+	)
+
 	## A local typed where it is declared keeps its type: `total` is an i32,
 	## and so is its `+=` with `i` an i32.
 	expect {
@@ -197,6 +216,19 @@ KavaProgram :: [].{
 	expect {
 		proved = KavaProgram.proved_of(KavaProgram.proved_program)
 		proved.expressions.get({ node: Member, at: { line: 9, column: 11 } }) == Ok(Whole64)
+	}
+
+	## An item read of a typed array has its item type, kept at its `[`: a
+	## `boolean[]`'s a boolean, an `i64[]`'s an i64. One of an untyped
+	## parameter, or of an array written with no type, has none.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_items_program)
+		item = |line, column| proved.expressions.get({ node: Index, at: { line, column } })
+		booleans = item(2, 15) == Ok(Boolean)
+		wholes = item(9, 48) == Ok(Whole64)
+		untyped = item(5, 12).is_err()
+		inferred = item(9, 58).is_err()
+		booleans and wholes and untyped and inferred
 	}
 
 	## A comparison of two i32s is a boolean; a call of a typed function has

@@ -182,8 +182,9 @@ LoweringBasics :: [].{
 	##   - `operations`: what an operation gives, by its node and the place
 	##     its instruction carries (kava's `KavaTyping.Site`): a `Binary`'s, a
 	##     `Unary`'s, a step's (`UpdateLocal` and its kin, at `step.at`), a
-	##     call's (`Call`, `CallMethod`, at the call's `(`) and a property
-	##     read's (`GetProperty`, at its `.`);
+	##     call's (`Call`, `CallMethod`, at the call's `(`), a property
+	##     read's (`GetProperty`, at its `.`) and an item read's (`GetIndex`,
+	##     at its `[`);
 	##   - `bindings`: what a `let`, a `const` or a `for ... of`'s item
 	##     holds, by its name's place, which is a walk's `IterStart`'s `at`
 	##     too when its item is a plain name (the parser places the loop at
@@ -206,7 +207,7 @@ LoweringBasics :: [].{
 
 	## An operation's site, as kava's `KavaTyping.Site` names it: the
 	## operation's node and the place its instruction carries.
-	Operation : { node : [Binary, Unary, Step, Call, Member], at : Ast.Where }
+	Operation : { node : [Binary, Unary, Step, Call, Member, Index], at : Ast.Where }
 
 	## Nothing proved: JavaScript's.
 	nothing_proved : LoweringBasics.ProvedKinds

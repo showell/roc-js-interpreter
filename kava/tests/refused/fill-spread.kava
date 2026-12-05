@@ -1,0 +1,6 @@
+// refused: type: a spread can't give `fill` its value, and with none it fills each item with `undefined`: pass the value, `fill(<an i64>)` (line 5, column 8)
+// `ns.fill(...[])` fills every item with `undefined`. The near miss, a
+// `fill` with its value, is holes-p21_fill_range.kava.
+const ns: i64[] = [1, 2];
+ns.fill(...[]);
+console.log(ns[0]);
