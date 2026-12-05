@@ -48,6 +48,7 @@ f1 at 5 slots=int[5000000..5000000],function:0 stack=console
 f1 at 6 slots=int[5000000..5000000],function:0 stack=console,log
 f1 at 7 slots=int[5000000..5000000],function:0 stack=console,log,function:0
 f1 at 8 slots=int[5000000..5000000],function:0 stack=console,log,function:0,int[5000000..5000000]
+f1 arrived 9 slots=int[5000000..5000000],function:0 stack=console,log,int[-2147483648..2147483647]
 f1 at 9 slots=int[5000000..5000000],function:0 stack=console,log,number
 f1 at 10 slots=int[5000000..5000000],function:0 stack=undefined
 f1 at 11 slots=int[5000000..5000000],function:0 stack=-
