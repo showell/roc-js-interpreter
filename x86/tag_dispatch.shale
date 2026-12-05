@@ -49,8 +49,10 @@
 
 const WHO = "x86/tag_dispatch.shale"
 
--- The declared stop routines (RuntimeBuilders.stop_routines).
-const STOP_ROUTINES = {"RuntimeBuilders.stop", "RuntimeBuilders.kava_trap", "\"runtime_stop\""}
+-- The declared stop routines (RuntimeBuilders.stop_routines), and the two
+-- stops that name what they met (Runtime's `not_compiled_items`), which
+-- make their message before they end in RuntimeBuilders.stop.
+const STOP_ROUTINES = {"RuntimeBuilders.stop", "RuntimeBuilders.kava_trap", "\"runtime_stop\"", "\"runtime_index_not_compiled\"", "Runtime.property_not_compiled"}
 
 -- The elses that are safe for any tag, each at one place, with its reason.
 const ALLOWED = {

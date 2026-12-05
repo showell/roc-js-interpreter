@@ -284,6 +284,12 @@ Runtime :: [].{
 	throw : Str
 	throw = "runtime_throw"
 
+	## The stop of a property read the runtime doesn't compile, the
+	## receiver in `rdi` and the key (a string's address) in `rsi`: its
+	## message names both (`not_compiled_items`).
+	property_not_compiled : Str
+	property_not_compiled = "runtime_property_not_compiled"
+
 	## The innermost `try`'s handler record, or 0.
 	handler_place : X86.Mem
 	handler_place = Emit.mem(R13, 16)
@@ -1439,20 +1445,25 @@ property_items =
 			Emit.jcc(E, "runtime_get_size"),
 		])
 		.concat(RuntimeBuilders.nullish_jump_items("runtime_get_property_nullish"))
-		.concat(RuntimeBuilders.stopping_items("runtime_text_property_not_compiled"))
 		.concat([
+			Emit.jmp(Runtime.property_not_compiled),
 			Emit.mark("runtime_get_property_nullish"),
 			Emit.zero(Rdx),
 			Emit.jmp("runtime_property_error"),
-			# A Map's or a Set's `size`; any other property is undefined.
+			# A Map's or a Set's `size` (an iterator's or a timer's is
+			# undefined, as in node); any other property stops, by name, since
+			# node's are methods (`m.get`, `it.next`) and their values are
+			# not compiled.
 			Emit.mark("runtime_get_size"),
 			Emit.save(Rdi),
+			Emit.save(Rsi),
 			Emit.mov(Rdi, Rsi),
 			Emit.address_of(Rsi, "runtime_text_size"),
 			Emit.call("runtime_text_equal"),
+			Emit.restore(Rsi),
 			Emit.restore(Rdi),
 			Emit.test(Rax, Rax),
-			Emit.jcc(E, "runtime_get_undefined"),
+			Emit.jcc(E, Runtime.property_not_compiled),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
@@ -1483,12 +1494,14 @@ property_items =
 		.concat([
 			Emit.mark("runtime_get_length"),
 			Emit.save(Rdi),
+			Emit.save(Rsi),
 			Emit.mov(Rdi, Rsi),
 			Emit.address_of(Rsi, "runtime_text_length"),
 			Emit.call("runtime_text_equal"),
+			Emit.restore(Rsi),
 			Emit.restore(Rdi),
 			Emit.test(Rax, Rax),
-			Emit.jcc(E, "runtime_get_length_other"),
+			Emit.jcc(E, Runtime.property_not_compiled),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
@@ -1496,9 +1509,133 @@ property_items =
 			Instruction(Cvtsi2sd({ to: Xmm0, from: Rax })),
 			Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 			Emit.ret,
-			Emit.mark("runtime_get_length_other"),
 		])
-		.concat(RuntimeBuilders.stopping_items("runtime_text_property_not_compiled"))
+		.concat(not_compiled_items)
+
+## **THE STOPS THAT NAME WHAT THEY MET.** A read the runtime doesn't
+## compile stops with the facts it had: `runtime_property_not_compiled`
+## names the property (the string at `rsi`) and the receiver's kind (the
+## value `rdi`), and `runtime_index_not_compiled` the receiver's kind and
+## the index's (the values `rdi` and `rsi`), each kind by
+## `runtime_kind_text`'s words. Their message is made as they run, so they
+## allocate and are no declared stop; each ends in `RuntimeBuilders.stop`.
+not_compiled_items : List(Assembly.Statement)
+not_compiled_items = {
+	# The kind of the value at `rdi`, as a text's address in `rax`: one
+	# chain of the tags, each to its word, a tag it doesn't name stopped.
+	kinds = [
+		("number", "runtime_text_kind_number"),
+		("string", "runtime_text_kind_string"),
+		("array", "runtime_text_kind_array"),
+		("object", "runtime_text_kind_object"),
+		("function", "runtime_text_kind_function"),
+		("undefined", "runtime_text_undefined"),
+		("null", "runtime_text_null"),
+		("boolean", "runtime_text_kind_boolean"),
+		("map", "runtime_text_kind_map"),
+		("set", "runtime_text_kind_set"),
+		("iterator", "runtime_text_kind_iterator"),
+		("timer", "runtime_text_kind_timer"),
+	]
+	word = |kind| "runtime_kind_text_${kind}"
+	kind_text = [
+		[Emit.mark("runtime_kind_text")],
+		RuntimeBuilders.tag_load_items(Rdi),
+		[
+			Emit.cmp_imm(Rcx, Boxing.first_tag),
+			Emit.jcc(B, word("number")),
+			Emit.cmp_imm(Rcx, Boxing.string_tag),
+			Emit.jcc(E, word("string")),
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(E, word("array")),
+			Emit.cmp_imm(Rcx, Boxing.object_tag),
+			Emit.jcc(E, word("object")),
+			Emit.cmp_imm(Rcx, Boxing.function_tag),
+			Emit.jcc(E, word("function")),
+			Emit.cmp_imm(Rcx, Boxing.collection_tag),
+			Emit.jcc(E, "runtime_kind_text_collection"),
+			Emit.cmp_imm(Rcx, Boxing.first_tag),
+			Emit.jcc(Ne, Runtime.unknown_tag_stop),
+			Emit.imm(Rcx, Boxing.undefined_bits),
+			Emit.cmp(Rdi, Rcx),
+			Emit.jcc(E, word("undefined")),
+			Emit.imm(Rcx, Boxing.null_bits),
+			Emit.cmp(Rdi, Rcx),
+			Emit.jcc(E, word("null")),
+			Emit.jmp(word("boolean")),
+			# A Map, a Set, an iterator or a timer, by its record's first word.
+			Emit.mark("runtime_kind_text_collection"),
+			Emit.mov(Rcx, Rdi),
+		],
+		RuntimeBuilders.unboxed_items(Rcx),
+		[
+			Emit.load(Rcx, Emit.mem(Rcx, 0)),
+			Emit.cmp_imm(Rcx, 0),
+			Emit.jcc(E, word("map")),
+			Emit.cmp_imm(Rcx, 1),
+			Emit.jcc(E, word("set")),
+			Emit.cmp_imm(Rcx, 2),
+			Emit.jcc(E, word("iterator")),
+			Emit.jmp(word("timer")),
+		],
+		kinds
+			.map(
+				|(kind, text)| [
+					Emit.mark(word(kind)),
+					Emit.address_of(Rax, text),
+					Emit.ret,
+				],
+			)
+			.join(),
+	]
+	# The text at `rdi` and the text at `rsi`, one string at `rax`.
+	joined = |{ text }| [
+		Emit.mov(Rdi, Rax),
+		Emit.address_of(Rsi, text),
+		Emit.call("runtime_concat"),
+	]
+	property = [
+		[
+			Emit.mark(Runtime.property_not_compiled),
+			Emit.save(Rdi),
+			Emit.address_of(Rdi, "runtime_text_property_named"),
+			Emit.call("runtime_concat"),
+		],
+		joined({ text: "runtime_text_property_of" }),
+		[
+			Emit.restore(Rdi),
+			Emit.save(Rax),
+			Emit.call("runtime_kind_text"),
+			Emit.mov(Rsi, Rax),
+			Emit.restore(Rdi),
+			Emit.call("runtime_concat"),
+		],
+		joined({ text: "runtime_text_not_compiled_end" }),
+		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
+	]
+	index = [
+		[
+			Emit.mark("runtime_index_not_compiled"),
+			Emit.save(Rsi),
+			Emit.call("runtime_kind_text"),
+			Emit.mov(Rsi, Rax),
+			Emit.address_of(Rdi, "runtime_text_index_named"),
+			Emit.call("runtime_concat"),
+		],
+		joined({ text: "runtime_text_index_by" }),
+		[
+			Emit.restore(Rdi),
+			Emit.save(Rax),
+			Emit.call("runtime_kind_text"),
+			Emit.mov(Rsi, Rax),
+			Emit.restore(Rdi),
+			Emit.call("runtime_concat"),
+		],
+		joined({ text: "runtime_text_not_compiled_end" }),
+		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
+	]
+	[kind_text, property, index].join().join()
+}
 
 ## At `label`, node's TypeError for an index of `undefined` or `null` in
 ## `rdi` read (`setting` 0) or written (1), the index `rsi` made its text.
@@ -2113,13 +2250,17 @@ container_items = {
 		.concat(RuntimeBuilders.one_byte_text_items)
 		.concat(RuntimeBuilders.boxed_string_items)
 		.concat([Emit.ret, Emit.mark("runtime_get_index_object")])
-		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat(RuntimeBuilders.tag_load_items(Rsi))
 		.concat([
-			Emit.cmp_imm(Rcx, Boxing.string_tag),
-			Emit.jcc(E, "runtime_get_index_text"),
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
-			Emit.jcc(Ae, "runtime_index_not_compiled"),
+			Emit.jcc(B, "runtime_get_index_number"),
+			Emit.cmp_imm(Rcx, Boxing.string_tag),
+			Emit.jcc(Ne, "runtime_index_not_compiled"),
+		])
+		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat([Emit.jmp("runtime_get_index_text"), Emit.mark("runtime_get_index_number")])
+		.concat(RuntimeBuilders.unboxed_items(Rdi))
+		.concat([
 			Emit.save(Rdi),
 			Emit.mov(Rax, Rsi),
 			Emit.call(Runtime.number_text),
@@ -2129,8 +2270,7 @@ container_items = {
 			Emit.mark("runtime_get_index_text"),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rsi))
-		.concat([Emit.jmp("runtime_get_entry"), Emit.mark("runtime_index_not_compiled")])
-		.concat(RuntimeBuilders.stopping_items("runtime_text_index_not_compiled"))
+		.concat([Emit.jmp("runtime_get_entry")])
 		# An item read of an array of numbers that finds no item
 		# (`Lowering`'s `NUMBER-ONLY ARRAYS`): its code goes on with a number.
 		.concat([Emit.mark(Runtime.numbers_read_not_compiled)])
