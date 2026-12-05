@@ -23,6 +23,23 @@
 ## way to it. A jump is followed only to an unconditional jump to a label
 ## (`JmpTo`), never into a cycle of them, and nothing else changes: no
 ## instruction other than a jump is taken out or moved.
+##
+## **WHICH LABELS ARE NAMED IS JUMPS' OWN FACT, FOUND AGAIN EACH ROUND.** A
+## round's threading and taking out change which labels are named (a jump
+## to a jump no longer names the hop; code taken out names nothing), so each
+## round reads the names of the statements as that round left them. The
+## passes after Jumps read the names as its last round left them, found
+## once (`RuntimePosts.posts_of_whole`, and `trial_posts`'s phases).
+##
+## **KNOWN ISSUE: THE 8 ROUNDS ARE A CAP, NOT A FIXPOINT.** Measured
+## 2026-12-05 over the corpus (fib, the races, x86/tests, kava/tests, the
+## kernels): the first Jumps over the whole stops at 8 rounds unsettled in
+## 232 of 243 compiles (big daddy and textrace among those that settle).
+## Past the cap it needs 3 to 4 more rounds, and they take out only dead
+## runtime statements (9 to 26 in the races; the program's own code is the
+## same), one level of routines a round: a fixpoint over the whole program
+## where one reachability walk would do. The second Jumps settles in 1 to 3
+## rounds.
 import Assembly
 
 Jumps :: [].{

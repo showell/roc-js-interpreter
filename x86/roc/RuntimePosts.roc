@@ -87,11 +87,15 @@ RuntimePosts :: [].{
 	## The post-passes over a whole program's statements: Jumps first, so
 	## that the labels its threading leaves unnamed (an item read's `done`) no
 	## longer end Forwarding's and Moves' straight runs; then again, for the
-	## jumps Moves leaves next to their labels.
+	## jumps Moves leaves next to their labels. The labels named after the
+	## first Jumps are found once and read by Forwarding and Moves both, as
+	## `trial_posts` hands them its phase's (Forwarding changes no label's
+	## naming, so Moves sees the same).
 	posts_of_whole : List(Assembly.Statement) -> List(Assembly.Statement)
 	posts_of_whole = |statements| {
 		jumped = Jumps.thread_jumps(statements)
-		moved = Moves.trim_moves(Forwarding.forward_loads(jumped))
+		named = Assembly.named_labels(jumped)
+		moved = Moves.trim_moves_named(Forwarding.forward_loads_named(jumped, named), named)
 		Jumps.thread_jumps(moved)
 	}
 

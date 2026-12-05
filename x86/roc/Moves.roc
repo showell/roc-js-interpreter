@@ -65,10 +65,14 @@ Moves :: [].{
 	## The statements with the moves the rule above finds unneeded taken out
 	## or joined.
 	trim_moves : List(Assembly.Statement) -> List(Assembly.Statement)
-	trim_moves = |statements| {
-		named = Assembly.named_labels(statements)
+	trim_moves = |statements| Moves.trim_moves_named(statements, Assembly.named_labels(statements))
+
+	## `trim_moves` with the labels that end a straight run given: every label
+	## the statements name, found once by the caller for the passes it runs
+	## after the same Jumps (`RuntimePosts.posts_of_whole`).
+	trim_moves_named : List(Assembly.Statement), Set(Str) -> List(Assembly.Statement)
+	trim_moves_named = |statements, named|
 		Moves.trim_moves_beside(statements, { named, beside: alone }).trimmed
-	}
 
 	## `trim_moves` of statements that run beside others the walks don't
 	## see (RuntimePosts): `named` is every label the whole names (or more),

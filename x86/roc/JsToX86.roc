@@ -70,6 +70,7 @@ import LoweringBasics
 import Moves
 import Remarks
 import RuntimeCode
+import RuntimePosts
 import X86
 
 main! = |arguments| {
@@ -233,7 +234,7 @@ stopped_at = |src, phase| {
 		)
 		"stop=hex" => Ok(X86.hex_text(executable_of(src)?).count_utf8_bytes())
 		"stop=runtime-assemble" => Ok(code_of(RuntimeCode.items)?.len())
-		"stop=runtime-posts" => Ok(posts(RuntimeCode.items).len())
+		"stop=runtime-posts" => Ok(RuntimePosts.posts_of_whole(RuntimeCode.items).len())
 		"stop=jumps-again" => Ok(
 			Jumps.thread_jumps(lowering_of(src, { flip: False })?.statements).len(),
 		)
@@ -243,16 +244,11 @@ stopped_at = |src, phase| {
 		"stop=moves-again" => Ok(
 			Moves.trim_moves(lowering_of(src, { flip: False })?.statements).len(),
 		)
-		"stop=posts-again" => Ok(posts(lowering_of(src, { flip: False })?.statements).len())
+		"stop=posts-again" => Ok(
+			RuntimePosts.posts_of_whole(lowering_of(src, { flip: False })?.statements).len(),
+		)
 		_ => Err("no phase ${phase}")
 	}
-}
-
-## Lowering's post-passes, in its order.
-posts : List(Assembly.Statement) -> List(Assembly.Statement)
-posts = |statements| {
-	forwarded = Forwarding.forward_loads(Jumps.thread_jumps(statements))
-	Jumps.thread_jumps(Moves.trim_moves(forwarded))
 }
 
 ## The code for `statements`, or why it has none.

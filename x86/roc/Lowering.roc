@@ -680,8 +680,7 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	program : Intermediate.Program(WrittenWith)
 	program = { codes, trying }
 	# A jump to one of the runtime's stops reads none of the frame.
-	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
-	stops = |label| stop_labels.contains(label)
+	stops = |label| RuntimeCode.stop_labels.contains(label)
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
 			functions_trimmed({

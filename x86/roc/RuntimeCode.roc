@@ -44,6 +44,11 @@ RuntimeCode :: [].{
 			.concat(OwnedLowering.routine_items)
 			.concat(TypedLowering.routine_items)
 			.concat(RuntimeTexts.text_statements)
+
+	## The labels of the runtime's stops (RuntimeBuilders.stop_labels), found
+	## once, when js-x86 is built, not on every compile.
+	stop_labels : Set(Str)
+	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
 }
 
 ## The runtime's stops are the routines RuntimeBuilders declares, and each
