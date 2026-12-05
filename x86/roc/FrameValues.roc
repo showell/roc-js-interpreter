@@ -44,8 +44,9 @@
 ##
 ## **THE RULE, KEPT CONSERVATIVE.** A function is left as it is when any
 ## instruction names `rbp` but as the base of a plain place (a `lea` of a
-## place, a byte of one, an index at `rbp`) or as a register (but the four
-## instructions that make the frame and take it down), so no place's address
+## place, a byte of one, an index at `rbp`) or as a register (but the
+## frame made at its start and taken down before each `pop rbp`), or names
+## it in a way Moves can't describe (`plain_frame`), so no place's address
 ## is taken and only the four plain moves of `Registers.plain_place` read or
 ## write the frame. Then nothing but those moves reads or writes a place:
 ## a store through any other register can't reach the frame, and neither can
@@ -120,33 +121,15 @@ FrameValues :: [].{
 			$back = $back - 1
 			statement = statements.get($back) ?? crash "FrameValues.live_sets_after: a statement"
 			$backward = $backward.append($live)
-			$live = match statement {
-				Instruction(instruction) =>
-					match place_move(instruction) {
-						Ok(move) => live_before_move($live, move)
-						Err(NotPlain) =>
-							live_before_flow(
-								statement,
-								{
-									after: $live,
-									labels,
-									marked: $marked,
-									stops,
-								},
-							)
-					}
-				Mark(_) => $live
-				_ =>
-					live_before_flow(
-						statement,
-						{
-							after: $live,
-							labels,
-							marked: $marked,
-							stops,
-						},
-					)
-			}
+			$live = places_live_before(
+				statement,
+				{
+					after: $live,
+					labels,
+					marked: $marked,
+					stops,
+				},
+			)
 		}
 		items_in_running_order($backward)
 	}
@@ -161,27 +144,60 @@ FrameValues :: [].{
 		}
 }
 
-## Whether every instruction that names `rbp` names it as the base of a
-## plain place, or makes or takes down the frame.
+## Whether the function's frame is made once, at its start, taken down only
+## just before its `pop rbp`, and otherwise named only as the base of plain
+## places. An allow-list: `push rbp` only as the first instruction, and
+## `mov rbp, rsp` right after it and only there, `pop rbp` only right after `mov rsp, rbp`,
+## and any other instruction only when `names_rbp` knows it doesn't name
+## `rbp`, or it is a plain move of a place.
 plain_frame : List(Assembly.Statement) -> Bool
-plain_frame = |statements|
-	statements.all(
-		|statement|
-			match statement {
-				Instruction(instruction) =>
-					if is_frame_making(instruction) {
-						True
-					} else {
-						names_rbp = match Moves.accesses(instruction) {
-							Ok({ reads, writes }) =>
-								U32.bitwise_and(U32.bitwise_or(reads, writes), rbp_unit) != 0
-							Err(Opaque) => False
-						}
-						!names_rbp or is_plain_place_move(instruction)
-					}
-				_ => True
-			},
-	)
+plain_frame = |statements| {
+	var $before = NoInstruction
+	for statement in statements {
+		match statement {
+			Instruction(instruction) => {
+				allowed = match (instruction, $before) {
+					(Push(Rbp), NoInstruction) => True
+					(Push(Rbp), _) => False
+					(MovRegReg({ to: Rbp, from: Rsp }), PushedRbp) => True
+					(_, PushedRbp) => False
+					(Pop(Rbp), TookDownFrame) => True
+					(MovRegReg({ to: Rsp, from: Rbp }), _) => True
+					_ => is_plain_place_move(instruction) or names_rbp(instruction) == Ok(False)
+				}
+				if !allowed {
+					return False
+				}
+				$before = match instruction {
+					Push(Rbp) => PushedRbp
+					MovRegReg({ to: Rsp, from: Rbp }) => TookDownFrame
+					_ => OtherInstruction
+				}
+			}
+			_ => {}
+		}
+	}
+	$before != PushedRbp
+}
+
+## Whether an instruction names `rbp`, as an operand or a memory operand's
+## base or index: by `Moves.accesses` where it can say, else by the
+## instructions it can't describe, listed here with their operands. Any
+## other is `Unknown`, and a function holding one is not plain.
+names_rbp : X86.Instruction -> Try(Bool, [Unknown])
+names_rbp = |instruction|
+	match Moves.accesses(instruction) {
+		Ok({ reads, writes }) => Ok(U32.bitwise_and(U32.bitwise_or(reads, writes), rbp_unit) != 0)
+		Err(Opaque) =>
+			match instruction {
+				ImulWide(register) | Div(register) | Idiv(register) | CallReg(register) =>
+					Ok(is_rbp(register))
+				# Each names its registers by its nature, none of them `rbp`
+				# (InstructionTable's forms, held by Registers' expects).
+				Cqo | RepMovsb | Jmp(_) | Jcc(_) | Call(_) | Ret | Syscall => Ok(False)
+				_ => Err(Unknown)
+			}
+	}
 
 ## `rbp`'s bit in `Moves.accesses`' sets.
 rbp_unit : U32
@@ -854,19 +870,20 @@ place_move = |instruction|
 		_ => Err(NotPlain)
 	}
 
-## The places live before a statement that is no plain move, given those
-## live after it and at each label: a jump's are its label's (every place,
-## for a label this function doesn't mark, but none for a stop), a
-## conditional jump's both, none before a `ret`, and every one before a jump
-## by offset or data.
-live_before_flow : Assembly.Statement,
+## The places live before a statement, given those `after` it and at each
+## label: a plain move's place loaded or stored (`live_before_move`), a
+## jump's are its label's (every place, for a label this function doesn't
+## mark, but none for a stop), a conditional jump's both, none before a
+## `ret`, and every one before a jump by offset or data. Any other
+## statement (a label, a call) leaves them as they are.
+places_live_before : Assembly.Statement,
 {
 	after : FrameValues.Live,
 	labels : Dict(Str, FrameValues.Live),
 	marked : Set(Str),
 	stops : Str -> Bool,
 } -> FrameValues.Live
-live_before_flow = |statement, { after, labels, marked, stops }| {
+places_live_before = |statement, { after, labels, marked, stops }| {
 	at_label = |label|
 		if marked.contains(label) {
 			labels.get(label) ?? all_dead
@@ -880,6 +897,11 @@ live_before_flow = |statement, { after, labels, marked, stops }| {
 		JccTo({ condition: _, label }) => join_live(after, at_label(label))
 		Instruction(Ret) => all_dead
 		Instruction(Jmp(_)) | Instruction(Jcc(_)) => all_live
+		Instruction(instruction) =>
+			match place_move(instruction) {
+				Ok(move) => live_before_move(after, move)
+				Err(NotPlain) => after
+			}
 		Data(_) | Distance(_) => all_live
 		_ => after
 	}
@@ -927,26 +949,8 @@ settle_labels = |statements, { marked, jumped, stops }| {
 						$grown = True
 					}
 				}
-				Mark(_) => {}
-				Instruction(instruction) =>
-					match place_move(instruction) {
-						Ok(move) => {
-							$live = live_before_move($live, move)
-						}
-						Err(NotPlain) => {
-							$live = live_before_flow(
-								statement,
-								{
-									after: $live,
-									labels: $labels,
-									marked,
-									stops,
-								},
-							)
-						}
-					}
 				_ => {
-					$live = live_before_flow(
+					$live = places_live_before(
 						statement,
 						{
 							after: $live,
@@ -1190,4 +1194,42 @@ expect {
 		Instruction(Ret),
 	]
 	trims_to(body, body)
+}
+
+## The frame's allow-list: a prologue only at the start, a `pop rbp` only
+## after `mov rsp, rbp`, and an instruction Moves can't describe only when
+## it doesn't name `rbp`.
+expect {
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	framed = |middle| [prologue, middle, epilogue].join()
+	plain = [
+		Div(Rcx),
+		Idiv(Rcx),
+		ImulWide(Rcx),
+		CallReg(Rax),
+		Cqo,
+		RepMovsb,
+		Syscall,
+	]
+	naming = [
+		Div(Rbp),
+		Idiv(Rbp),
+		ImulWide(Rbp),
+		CallReg(Rbp),
+	]
+	plain.all(|instruction| plain_frame(framed([Instruction(instruction)])))
+		and naming.all(|instruction| !plain_frame(framed([Instruction(instruction)])))
+		and !plain_frame(framed([Instruction(Push(Rbp))]))
+		and !plain_frame(framed([Instruction(MovRegReg({ to: Rbp, from: Rsp }))]))
+		and !plain_frame(framed([Instruction(Pop(Rbp))]))
+		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp)), Instruction(Div(Rcx))])
+		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp))])
 }
