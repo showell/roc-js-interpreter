@@ -371,9 +371,12 @@ KavaTyping :: [].{
 	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
 	## property read's `GetProperty(key, at)`, at its `.`; `Index` an item
 	## read's `GetIndex(at)`, at its `[`; `ArrayLit` an array written out
-	## in a typed place, at its `[` (`array_type`), whatever the place: a
-	## declaration, an argument, a `return`, a `?:` arm, an item, a field.
-	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit], at : Ast.Where }
+	## in a typed place that keeps it, at its `[` (`array_type`): a
+	## declaration, an argument, a `return`, a `?:` arm, an item, a field,
+	## but not a place that only reads its items (`consumed`: a Set's
+	## source, a spread's); `Rest` a destructuring's rest copy of a typed
+	## array, at the rest's name (`take_apart`).
+	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit, Rest], at : Ast.Where }
 
 	## A type the pass proved, or none.
 	Proof : [Proved(KavaTypes.Shape), Unknown]
@@ -2186,16 +2189,22 @@ KavaTyping :: [].{
 						}
 					}
 					match rest {
-						# A fresh copy of the items left over.
-						RestOf(Leaf(ToName(name, slot, name_at))) => KavaTyping.part_named(
-							$walk,
-							{
-								name,
-								slot,
-								at: name_at,
-								known: Declared(shape),
-							},
-						)
+						# A fresh copy of the items left over, a typed array made
+						# here: its type is kept as a `Rest` site at its name.
+						RestOf(Leaf(ToName(name, slot, name_at))) => {
+							copied = Declared(shape)
+							named = KavaTyping.part_named(
+								$walk,
+								{
+									name,
+									slot,
+									at: name_at,
+									known: copied,
+								},
+							)
+							site = { node: Rest, at: name_at }
+							KavaTyping.with_expression(named, { site, known: copied })
+						}
 						RestOf(inner) => KavaTyping.pattern_unknown(
 							$walk,
 							{ pattern: inner, why: TakenApart },
@@ -3378,10 +3387,12 @@ KavaTyping :: [].{
 		) =>
 			match want {
 				Want(Members(item)) => {
-					(after, known) = KavaTyping.expression(
+					(walked, known) = KavaTyping.expression(
 						walk,
 						{ code: source, want: Want(Items(item)) },
 					)
+					# The Set reads the source's items and keeps no array.
+					after = KavaTyping.consumed(walked, source)
 					if known == Declared(Items(item)) {
 						(after, Declared(Members(item)))
 					} else {
@@ -3546,13 +3557,16 @@ KavaTyping :: [].{
 			for element in items {
 				$walk = match element {
 					Single(value) => KavaTyping.held_to($walk, { code: value, place, scalar: item })
-					Spread(value, _) => KavaTyping.held_to(
-						$walk,
-						{
-							code: value,
-							place: "this spread",
-							scalar: Items(item),
-						},
+					Spread(value, _) => KavaTyping.consumed(
+						KavaTyping.held_to(
+							$walk,
+							{
+								code: value,
+								place: "this spread",
+								scalar: Items(item),
+							},
+						),
+						value,
 					)
 				}
 			}
@@ -5958,6 +5972,16 @@ KavaTyping :: [].{
 		}
 	}
 
+	## The walk with no `ArrayLit` site for `code` when it is an array written
+	## out: a place that only reads its items (a Set's source, a spread's)
+	## keeps no array, so the literal is made as an untyped one is.
+	consumed : KavaTyping.Sweep, Ast.Expression -> KavaTyping.Sweep
+	consumed = |walk, code|
+		match code {
+			ArrayLit(_, at) => { ..walk, expressions: walk.expressions.remove({ node: ArrayLit, at }) }
+			_ => walk
+		}
+
 	## A typed array's store: each value held to its item type, a spread to
 	## its own type.
 	hold_stores : KavaTyping.Sweep,
@@ -5971,13 +5995,16 @@ KavaTyping :: [].{
 		for argument in arguments {
 			$walk = match argument {
 				Single(value) => KavaTyping.held_to($walk, { code: value, place, scalar: item })
-				Spread(value, _) => KavaTyping.held_to(
-					$walk,
-					{
-						code: value,
-						place: "this spread",
-						scalar: Items(item),
-					},
+				Spread(value, _) => KavaTyping.consumed(
+					KavaTyping.held_to(
+						$walk,
+						{
+							code: value,
+							place: "this spread",
+							scalar: Items(item),
+						},
+					),
+					value,
 				)
 			}
 		}

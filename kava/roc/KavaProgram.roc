@@ -232,6 +232,39 @@ KavaProgram :: [].{
 		arms and argument and nested and empty and untyped
 	}
 
+	## A typed array's copies and a typed literal's readers, the places an
+	## expect below names by line and column: a destructuring's rest, a
+	## Set's source, a spread literal's source (in a literal and in a
+	## `push`), and two literals kept beside them.
+	proved_copies_program : Str
+	proved_copies_program = Str.join_with(
+		[
+			"const cells: boolean[] = [true, false, true];",
+			"const [first, ...rest] = cells;",
+			"const seen: Set<i32> = new Set([1, 2]);",
+			"const more: boolean[] = [...[false], true];",
+			"more.push(...[true]);",
+			"const kept: boolean[] = [false];",
+			"console.log(first, rest, seen.size, more, kept);",
+		],
+		"\n",
+	)
+
+	## A destructuring's rest is a typed array made there, so its type is
+	## kept at the rest's name (`Rest`). A literal whose place only reads
+	## its items (a Set's source, a spread's source) keeps no site, so it is
+	## made as an untyped literal is; the literals that are kept beside them
+	## (a declaration's, the spread's own outer literal) keep theirs.
+	expect {
+		proved = KavaProgram.proved_of(KavaProgram.proved_copies_program)
+		literal = |line, column| proved.expressions.get({ node: ArrayLit, at: { line, column } })
+		booleans = Items(Boolean)
+		rest = proved.expressions.get({ node: Rest, at: { line: 2, column: 18 } }) == Ok(booleans)
+		kept = literal(1, 26) == Ok(booleans) and literal(4, 25) == Ok(booleans) and literal(6, 25) == Ok(booleans)
+		consumed = literal(3, 32).is_err() and literal(4, 29).is_err() and literal(5, 14).is_err()
+		rest and kept and consumed
+	}
+
 	## A typed place refuses a literal whose item doesn't fit it, where the
 	## same literal of fitting items is read, its type kept at its `[`.
 	expect {
