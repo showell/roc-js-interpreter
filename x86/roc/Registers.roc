@@ -55,11 +55,16 @@
 ## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
 ## register holding a place, as InstructionTable.roc's form of it says
 ## (`implicit`'s writes, `InstructionTable.form_of`), that register is
-## stored to its place before and loaded back after. A call (a routine of
+## stored to its place before and loaded back after, when the place is live
+## after it (`FrameValues.live_after_each`: some way from there loads the
+## place before storing it; a call loads none of the frame, and a jump to a
+## stop loads nothing). A place that isn't live there holds nothing anyone
+## reads, so its register is neither stored nor loaded: in a versioned
+## loop's generic copy, the fast copy's places are dead around every call.
+## A call (a routine of
 ## the runtime, a function of the program, through a value too) spoils all
 ## four, by the calling convention (`calling`), so the callee may use them
-## freely and a routine that reads the frame through a call (none does)
-## would still see it, but a routine of the runtime that keeps them
+## freely, but a routine of the runtime that keeps them
 ## (`Runtime.keeps_spare_registers`: `runtime_new_object`, which every
 ## object literal calls) spoils none; `syscall` spoils `r11` alone, so only its place is
 ## stored and loaded around one. (Every `syscall` today is in a routine of
@@ -69,6 +74,7 @@
 ## that holds one across a call of the program's code (a callback) gets it
 ## back as it was.
 import Assembly
+import FrameValues
 import InstructionTable
 import Runtime
 import X86
@@ -83,8 +89,9 @@ Registers :: [].{
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
 		worth_renaming : Bool,
+		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming }| {
+	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
 		if !worth_renaming {
 			return statements
 		}
@@ -171,9 +178,16 @@ Registers :: [].{
 				{ register, save }
 			},
 		)
+		live_after = FrameValues.live_after_each(statements, stops)
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
+		var $at = 0
 		for statement in statements {
+			live = live_after.get($at) ?? crash "Registers.promote_statements: live places"
+			$at = $at + 1
+			kept_live = |places| places.keep_if(
+				|pick| FrameValues.may_be_live(live, pick.displacement),
+			)
 			made_frame = $after_frame_pointer
 			$after_frame_pointer = match statement {
 				Instruction(MovRegReg({ to: Rbp, from: Rsp })) => True
@@ -217,13 +231,15 @@ Registers :: [].{
 						if Runtime.keeps_spare_registers(label) {
 							[]
 						} else {
-							spoiled_places(InstructionTable.form_of(Call(0)), chosen)
+							kept_live(spoiled_places(InstructionTable.form_of(Call(0)), chosen))
 						}
 					$out = $out.concat(kept_around_statements(statement, places))
 				}
 				Instruction(instruction) => {
 					renamed = Instruction(rename_place(instruction, chosen))
-					places = spoiled_places(InstructionTable.form_of(instruction), chosen)
+					places = kept_live(
+						spoiled_places(InstructionTable.form_of(instruction), chosen),
+					)
 					$out = $out.concat(kept_around_statements(renamed, places))
 				}
 				_ => {
@@ -351,13 +367,20 @@ is_frame_pointer : X86.Register -> Bool
 is_frame_pointer = |register| X86.register_index(register) == X86.register_index(Rbp)
 
 ## Whether `promoted` makes of `statements` the code of `expected`, for the
-## expects.
+## expects. Both are assembled beside a `routine` their calls name, so
+## neither stops at an unknown label, which would make any two equal.
 promotes_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
-promotes_to = |statements, expected|
-	Assembly.assemble(
-		Registers.promote_statements({ statements, frame_bytes: 16, worth_renaming: True }),
-	)
-		== Assembly.assemble(expected)
+promotes_to = |statements, expected| {
+	routine = [Assembly.Statement.Mark("routine"), Instruction(Ret)]
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 16,
+		worth_renaming: True,
+		stops: |_| False,
+	})
+	made = Assembly.assemble(promoted.concat(routine))
+	made.is_ok() and made == Assembly.assemble(expected.concat(routine))
+}
 
 ## The place at `displacement` from `rbp`.
 place : I32 -> X86.Mem
@@ -497,6 +520,7 @@ expect {
 		Instruction(MovsdLoad({ to: Xmm0, from: slot })),
 		Instruction(MovsdStore({ to: slot, from: Xmm0 })),
 		CallTo("routine"),
+		Instruction(MovRegMem({ to: Rcx, from: slot })),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
@@ -520,6 +544,57 @@ expect {
 		Instruction(MovMemReg({ to: slot, from: R9 })),
 		CallTo("routine"),
 		Instruction(MovRegMem({ to: R9, from: slot })),
+		Instruction(MovRegReg({ to: Rcx, from: R9 })),
+		Instruction(MovRegMem({ to: R9, from: save })),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	promotes_to(body, expected)
+}
+
+## A place not live after a call: its register is neither stored nor loaded
+## around it.
+expect {
+	# The place is stored before the call and never loaded after it (the
+	# function returns), so nothing reads what the call spoils.
+	slot = place(-8)
+	body = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 16,
+			}),
+		),
+		Instruction(MovMemReg({ to: slot, from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: slot })),
+		Instruction(MovRegMem({ to: Rdx, from: slot })),
+		Instruction(MovMemReg({ to: slot, from: Rcx })),
+		CallTo("routine"),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	save = place(-24)
+	expected = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 24,
+			}),
+		),
+		Instruction(MovMemReg({ to: save, from: R9 })),
+		Instruction(MovRegReg({ to: R9, from: Rax })),
+		Instruction(MovRegReg({ to: Rcx, from: R9 })),
+		Instruction(MovRegReg({ to: Rdx, from: R9 })),
+		Instruction(MovRegReg({ to: R9, from: Rcx })),
+		CallTo("routine"),
 		Instruction(MovRegMem({ to: R9, from: save })),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
@@ -567,12 +642,18 @@ expect {
 	]
 		.concat(body)
 		.append(Instruction(Syscall))
+		.concat([-8, -16, -24].map(load))
 		.concat([
 			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 			Instruction(Pop(Rbp)),
 			Instruction(Ret),
 		])
-	promoted = Registers.promote_statements({ statements, frame_bytes: 32, worth_renaming: True })
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 32,
+		worth_renaming: True,
+		stops: |_| False,
+	})
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
 	for statement in promoted {
@@ -611,6 +692,7 @@ expect {
 			statements: unlooped,
 			frame_bytes: 16,
 			worth_renaming: False,
+			stops: |_| False,
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
@@ -667,7 +749,12 @@ expect {
 		Instruction(Ret),
 	]
 	statements = [entry, fast, generic, exit].join()
-	promoted = Registers.promote_statements({ statements, frame_bytes: 64, worth_renaming: True })
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 64,
+		worth_renaming: True,
+		stops: |_| False,
+	})
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
 	var $in_frame = []

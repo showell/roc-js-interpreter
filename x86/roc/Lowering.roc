@@ -675,11 +675,15 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	)
 	program : Intermediate.Program(WrittenWith)
 	program = { codes, trying }
+	# A jump to one of the runtime's stops reads none of the frame.
+	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
+	stops = |label| stop_labels.contains(label)
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
 			functions_trimmed({
-				functions: program.codes.map(written_function),
+				functions: program.codes.map(|code| written_function(code, stops)),
 				trying: program.trying,
+				stops,
 			}),
 		),
 		tail_statements,
@@ -1132,8 +1136,9 @@ Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 ## walks settled at by place, so it goes as its last walk went
 ## (`code_items`: a walk restarted at a head goes as one from the start),
 ## writing each instruction's statements as it goes. The analysis's walks
-## write none.
-written_function : Intermediate.Code(WrittenWith) -> {
+## write none. `stops` are the runtime's stops, which read no frame.
+written_function : Intermediate.Code(WrittenWith),
+(Str -> Bool) -> {
 	index : U64,
 	statements : List(Assembly.Statement),
 }
@@ -1146,6 +1151,7 @@ written_function = |
 		thresholds,
 		backend,
 	},
+	stops,
 | {
 	{ context, frames, setup, promotion } = backend
 	walked = code_walk(
@@ -1174,7 +1180,12 @@ written_function = |
 		Kept => { index, statements }
 		Promote({ frame_bytes, worth_renaming }) => {
 			index,
-			statements: Registers.promote_statements({ statements, frame_bytes, worth_renaming }),
+			statements: Registers.promote_statements({
+				statements,
+				frame_bytes,
+				worth_renaming,
+				stops,
+			}),
 		}
 	}
 }
@@ -3106,15 +3117,14 @@ WrittenWith : {
 ## whose handlers read the frame where no jump shows it. Run once, on the
 ## lowering that is the program's answer (`finished_code`), so the passes before
 ## it, and a lowering a versioned one replaces, pay nothing for it.
-## A jump to one of the runtime's stops reads none of the frame. Each
-## function's slow ways then move after its end (ColdPaths).
+## A jump to one of `stops` reads none of the frame. Each function's slow
+## ways then move after its end (ColdPaths).
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
+	stops : Str -> Bool,
 } -> List(Assembly.Statement)
-functions_trimmed = |{ functions, trying }| {
-	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
-	stops = |label| stop_labels.contains(label)
+functions_trimmed = |{ functions, trying, stops }| {
 	functions.join_map(
 		|{ index, statements }|
 			if trying {

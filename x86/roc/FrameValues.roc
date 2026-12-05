@@ -79,6 +79,86 @@ FrameValues :: [].{
 		}
 		drop_dead_stores(forward_frame_loads(statements, outside), stops)
 	}
+
+	## The tracked places live at a point, a bit each: the place at
+	## `rbp - 8 * (k + 1)` is bit `k`, `low` the first 64 and `high` the next.
+	Live : { low : U64, high : U64 }
+
+	## The tracked places live after each statement of a function, in order,
+	## by the rule above: a place is live where some way from there loads it
+	## before it is stored again, a call loads none, and a jump to one of
+	## `stops` loads none. Statements the rule refuses (a place's address
+	## taken, `rbp` named otherwise) have every place live after each.
+	live_after_each : List(Assembly.Statement), (Str -> Bool) -> List(FrameValues.Live)
+	live_after_each = |statements, stops| {
+		if !plain_frame(statements) {
+			return List.repeat(all_live, statements.len())
+		}
+		var $marked = Set.empty()
+		var $jumped = Set.empty()
+		# While loops, not `for`s, whose every step cost the dev build a
+		# thousand instructions and more on these hot walks.
+		var $at = 0
+		while $at < statements.len() {
+			statement = statements.get($at) ?? crash "FrameValues.live_after_each: a statement"
+			$at = $at + 1
+			match statement {
+				Mark(label) => {
+					$marked = $marked.insert(label)
+				}
+				JmpTo(label) | JccTo({ condition: _, label }) => {
+					$jumped = $jumped.insert(label)
+				}
+				_ => {}
+			}
+		}
+		labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
+		var $backward = List.with_capacity(statements.len())
+		var $live = all_live
+		var $back = statements.len()
+		while $back > 0 {
+			$back = $back - 1
+			statement = statements.get($back) ?? crash "FrameValues.live_after_each: a statement"
+			$backward = $backward.append($live)
+			$live = match statement {
+				Instruction(instruction) =>
+					match place_move(instruction) {
+						Ok(move) => live_before_move($live, move)
+						Err(NotPlain) =>
+							live_before_flow(
+								statement,
+								{
+									after: $live,
+									labels,
+									marked: $marked,
+									stops,
+								},
+							)
+					}
+				Mark(_) => $live
+				_ =>
+					live_before_flow(
+						statement,
+						{
+							after: $live,
+							labels,
+							marked: $marked,
+							stops,
+						},
+					)
+			}
+		}
+		reversed($backward)
+	}
+
+	## Whether the place at `offset` may be live in `live`: an untracked
+	## place always may.
+	may_be_live : FrameValues.Live, I32 -> Bool
+	may_be_live = |live, offset|
+		match place_bit(offset) {
+			Ok(bit) => holds_any(live, bit)
+			Err(Untracked) => True
+		}
 }
 
 ## Whether every instruction that names `rbp` names it as the base of a
@@ -721,20 +801,16 @@ copied_number = |numbering, { from, next }| {
 
 # Backward: the stores nothing loads.
 
-## The tracked places live at a point, a bit each: the place at
-## `rbp - 8 * (k + 1)` is bit `k`, `low` the first 64 and `high` the next.
-Live : { low : U64, high : U64 }
-
 ## No tracked place live.
-all_dead : Live
+all_dead : FrameValues.Live
 all_dead = { low: 0, high: 0 }
 
 ## Every tracked place live.
-all_live : Live
+all_live : FrameValues.Live
 all_live = { low: 0xFFFF_FFFF_FFFF_FFFF, high: 0xFFFF_FFFF_FFFF_FFFF }
 
 ## The bit of a tracked place: from `rbp-8` to `rbp-1024`, 8 bytes each.
-place_bit : I32 -> Try(Live, [Untracked])
+place_bit : I32 -> Try(FrameValues.Live, [Untracked])
 place_bit = |offset| {
 	depth = 0 - offset
 	if offset >= 0 or depth > 1024 or (depth // 8) * 8 != depth {
@@ -749,21 +825,21 @@ place_bit = |offset| {
 }
 
 ## The places live in either.
-join_live : Live, Live -> Live
+join_live : FrameValues.Live, FrameValues.Live -> FrameValues.Live
 join_live = |one, other| {
 	low: U64.bitwise_or(one.low, other.low),
 	high: U64.bitwise_or(one.high, other.high),
 }
 
 ## The places live but those of `bit`.
-live_without : Live, Live -> Live
+live_without : FrameValues.Live, FrameValues.Live -> FrameValues.Live
 live_without = |live, bit| {
 	low: U64.bitwise_and(live.low, U64.bitwise_xor(bit.low, 0xFFFF_FFFF_FFFF_FFFF)),
 	high: U64.bitwise_and(live.high, U64.bitwise_xor(bit.high, 0xFFFF_FFFF_FFFF_FFFF)),
 }
 
 ## Whether any place of `bit` is live.
-holds_any : Live, Live -> Bool
+holds_any : FrameValues.Live, FrameValues.Live -> Bool
 holds_any = |live, bit|
 	U64.bitwise_and(live.low, bit.low) != 0 or U64.bitwise_and(live.high, bit.high) != 0
 
@@ -785,11 +861,11 @@ place_move = |instruction|
 ## by offset or data.
 live_before_flow : Assembly.Statement,
 {
-	after : Live,
-	labels : Dict(Str, Live),
+	after : FrameValues.Live,
+	labels : Dict(Str, FrameValues.Live),
 	marked : Set(Str),
 	stops : Str -> Bool,
-} -> Live
+} -> FrameValues.Live
 live_before_flow = |statement, { after, labels, marked, stops }| {
 	at_label = |label|
 		if marked.contains(label) {
@@ -810,7 +886,7 @@ live_before_flow = |statement, { after, labels, marked, stops }| {
 }
 
 ## The places live before a plain move, given those live after it.
-live_before_move : Live, { offset : I32, stores : Bool } -> Live
+live_before_move : FrameValues.Live, { offset : I32, stores : Bool } -> FrameValues.Live
 live_before_move = |after, { offset, stores }|
 	match place_bit(offset) {
 		Ok(bit) =>
@@ -829,7 +905,7 @@ settle_labels : List(Assembly.Statement),
 	marked : Set(Str),
 	jumped : Set(Str),
 	stops : Str -> Bool,
-} -> Dict(Str, Live)
+} -> Dict(Str, FrameValues.Live)
 settle_labels = |statements, { marked, jumped, stops }| {
 	var $labels = Dict.empty()
 	for _ in 0..<statements.len() {
@@ -893,87 +969,40 @@ settle_labels = |statements, { marked, jumped, stops }| {
 ## it taken out.
 drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
 drop_dead_stores = |statements, stops| {
-	var $marked = Set.empty()
-	var $jumped = Set.empty()
-	# While loops, not `for`s, whose every step cost the dev build a thousand
-	# instructions and more on these hot walks.
+	live_after = FrameValues.live_after_each(statements, stops)
+	var $kept = List.with_capacity(statements.len())
+	# A while loop, not a `for`, whose every step cost the dev build a
+	# thousand instructions and more on this hot walk.
 	var $at = 0
 	while $at < statements.len() {
 		statement = statements.get($at) ?? crash "FrameValues.drop_dead_stores: a statement"
+		live = live_after.get($at) ?? crash "FrameValues.drop_dead_stores: live places"
 		$at = $at + 1
-		match statement {
-			Mark(label) => {
-				$marked = $marked.insert(label)
-			}
-			JmpTo(label) | JccTo({ condition: _, label }) => {
-				$jumped = $jumped.insert(label)
-			}
-			_ => {}
-		}
-	}
-	labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
-	var $kept = List.with_capacity(statements.len())
-	var $live = all_live
-	var $back = statements.len()
-	while $back > 0 {
-		$back = $back - 1
-		statement = statements.get($back) ?? crash "FrameValues.drop_dead_stores: a statement"
-		match statement {
+		dead = match statement {
 			Instruction(instruction) =>
 				match place_move(instruction) {
-					Ok(move) => {
-						dead = match place_bit(move.offset) {
-							Ok(bit) => move.stores and !holds_any($live, bit)
-							Err(Untracked) => False
-						}
-						if !dead {
-							$kept = $kept.append(statement)
-						}
-						$live = live_before_move($live, move)
-					}
-					Err(NotPlain) => {
-						$kept = $kept.append(statement)
-						$live = live_before_flow(
-							statement,
-							{
-								after: $live,
-								labels,
-								marked: $marked,
-								stops,
-							},
-						)
-					}
+					Ok({ offset, stores }) => stores and !FrameValues.may_be_live(live, offset)
+					Err(NotPlain) => False
 				}
-			Mark(_) => {
-				$kept = $kept.append(statement)
-			}
-			_ => {
-				$kept = $kept.append(statement)
-				$live = live_before_flow(
-					statement,
-					{
-						after: $live,
-						labels,
-						marked: $marked,
-						stops,
-					},
-				)
-			}
+			_ => False
+		}
+		if !dead {
+			$kept = $kept.append(statement)
 		}
 	}
-	reverse_kept($kept)
+	$kept
 }
 
-## The backward walk's kept statements in the order they run.
-reverse_kept : List(Assembly.Statement) -> List(Assembly.Statement)
-reverse_kept = |statements| {
-	var $out = List.with_capacity(statements.len())
+## A backward walk's list in the order the statements run.
+reversed : List(a) -> List(a)
+reversed = |backward| {
+	var $out = List.with_capacity(backward.len())
 	# A while loop from the last, not a `for` over a range, whose every step
 	# cost the dev build thousands of instructions.
-	var $at = statements.len()
+	var $at = backward.len()
 	while $at > 0 {
 		$at = $at - 1
-		$out = $out.append(statements.get($at) ?? crash "FrameValues.reverse_kept: a statement")
+		$out = $out.append(backward.get($at) ?? crash "FrameValues.reversed: an item")
 	}
 	$out
 }
