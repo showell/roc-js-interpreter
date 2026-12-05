@@ -21,19 +21,6 @@ Low : LowerTypes.Low
 
 LowerOperators :: [].{
 
-	## The code that leaves 1 when the number on top is truthy (neither 0, -0
-	## nor NaN), through the first scratch local.
-	truthy_instructions : U64 -> List(Wasm.Instruction)
-	truthy_instructions = |frame| [
-		LocalTee(frame),
-		F64Const(0.0),
-		F64Ne,
-		LocalGet(frame),
-		LocalGet(frame),
-		F64Eq,
-		I32And,
-	]
-
 	## The code that turns the value on top into an `i32`, 1 when it is truthy,
 	## or 1 when it is falsy with `falsy`.
 	test_instructions : U64, { kind : Kind, falsy : Bool } -> Try(List(Wasm.Instruction), Str)
@@ -57,87 +44,6 @@ LowerOperators :: [].{
 		} else {
 			Ok(truthy)
 		}
-	}
-
-	## The code that leaves 1 when the double in `local` is an integer no
-	## larger than 2^53 (so never NaN or infinite).
-	whole_instructions : U64 -> List(Wasm.Instruction)
-	whole_instructions = |local| [
-		LocalGet(local),
-		F64Trunc,
-		LocalGet(local),
-		F64Eq,
-		LocalGet(local),
-		F64Abs,
-		F64Const(LowerTypes.exact_limit),
-		F64Le,
-		I32And,
-	]
-
-	## JavaScript's `%` of the two numbers on top. When both are integers no
-	## larger than 2^53 and the divisor isn't 0, it is i64's `rem_s`, exact; the
-	## result takes the dividend's sign, so a zero is -0 after a negative one,
-	## as in JavaScript. Any other pair goes to the runtime's `remainder`
-	## (wasm/roc/Remainder.roc), function `remainder`.
-	remainder_instructions : U64, U64 -> List(Wasm.Instruction)
-	remainder_instructions = |frame, remainder| {
-		dividend = frame
-		divisor = frame + 1
-		tested = [LocalSet(divisor), LocalSet(dividend)]
-			.concat(whole_instructions(dividend))
-			.concat(whole_instructions(divisor))
-			.concat([
-				I32And,
-				LocalGet(divisor),
-				F64Const(0.0),
-				F64Ne,
-				I32And,
-				If(Value(F64)),
-			])
-		exact = [
-			LocalGet(dividend),
-			I64TruncF64S,
-			LocalGet(divisor),
-			I64TruncF64S,
-			I64RemS,
-			F64ConvertI64S,
-			LocalGet(dividend),
-			F64Copysign,
-		]
-		tested.concat(exact).concat([
-			Else,
-			LocalGet(dividend),
-			LocalGet(divisor),
-			Call(remainder),
-			End,
-		])
-	}
-
-	## JavaScript's `%` of two `Integer`s, each read by its code: both are whole
-	## and within 2^53 already, so `remainder_instructions`' tests come to the
-	## divisor's alone. A divisor that isn't 0 is i64's `rem_s` (never a trap:
-	## -1 can't meet -2^63 here), its zero 0 after a negative dividend too: an
-	## integer holds no -0 (kava/LANGUAGE.md, "No -0"); a 0 divisor goes to the
-	## runtime's `remainder`, NaN.
-	integer_remainder_instructions :
-		{
-			dividend_instructions : List(Wasm.Instruction),
-			divisor_instructions : List(Wasm.Instruction),
-			remainder : U64,
-		} -> List(Wasm.Instruction)
-	integer_remainder_instructions = |remainder_operands| {
-		{ dividend_instructions, divisor_instructions, remainder } = remainder_operands
-		List.join([
-			divisor_instructions,
-			[I64Eqz, If(Value(F64))],
-			dividend_instructions,
-			[F64ConvertI64S],
-			divisor_instructions,
-			[F64ConvertI64S, Call(remainder), Else],
-			dividend_instructions,
-			divisor_instructions,
-			[I64RemS, F64ConvertI64S, End],
-		])
 	}
 
 	## The product of two `Integer`s within 2^53, each read by its code, as an
@@ -173,55 +79,6 @@ LowerOperators :: [].{
 		right_instructions,
 		[F64ConvertI64S, F64Mul, I64TruncSatF64S, End],
 	])
-
-	## 2^26: two `Integer`s no larger make a product of at most 2^52.
-	product_half_limit : I64
-	product_half_limit = 67108864
-
-	## An operator as the program writes it, for a refusal.
-	operator_said : Ast.BinaryOperator -> Str
-	operator_said = |operator| match operator {
-		Add => "+"
-		Subtract => "-"
-		Multiply => "*"
-		Divide => "/"
-		Remainder => "%"
-		Power => "**"
-		StrictEqual => "==="
-		StrictNotEqual => "!=="
-		Less => "<"
-		LessOrEqual => "<="
-		Greater => ">"
-		GreaterOrEqual => ">="
-		BitAnd => "&"
-		BitOr => "|"
-		BitExclusiveOr => "^"
-		ShiftLeft => "<<"
-		ShiftRight => ">>"
-		ShiftRightUnsigned => ">>>"
-	}
-
-	## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
-	exact_in_integers : Ast.BinaryOperator -> Bool
-	exact_in_integers = |operator| match operator {
-		Add | Subtract | Multiply => True
-		Less | LessOrEqual | Greater | GreaterOrEqual => True
-		StrictEqual | StrictNotEqual => True
-		_ => False
-	}
-
-	## A bitwise operator's `i32` instruction and the widening of its answer
-	## back to an `Integer` (`>>>`'s is unsigned).
-	integer_bitwise : Ast.BinaryOperator -> Try((Wasm.Instruction, Wasm.Instruction), [NotBitwise])
-	integer_bitwise = |operator| match operator {
-		BitAnd => Ok((I32And, I64ExtendI32S))
-		BitOr => Ok((I32Or, I64ExtendI32S))
-		BitExclusiveOr => Ok((I32Xor, I64ExtendI32S))
-		ShiftLeft => Ok((I32Shl, I64ExtendI32S))
-		ShiftRight => Ok((I32ShrS, I64ExtendI32S))
-		ShiftRightUnsigned => Ok((I32ShrU, I64ExtendI32U))
-		_ => Err(NotBitwise)
-	}
 
 	## A binary operator of the two values on top. Of two `Integer`s, `+`, `-`
 	## and the comparisons are `i64`'s, exact within 2^53, the answer's range
@@ -451,51 +308,6 @@ LowerOperators :: [].{
 		I32WrapI64,
 	]
 
-	## A bitwise operator of the two numbers on top, by the scratch `f64`s at
-	## `frame`: each made ToInt32's, `operator` of the two `i32`s (a shift's
-	## count is taken modulo 32 by wasm, as JavaScript takes it), and the result
-	## a number again, read unsigned for `>>>`.
-	bitwise_instructions :
-		U64, { operator : Wasm.Instruction, unsigned : Bool } -> List(Wasm.Instruction)
-	bitwise_instructions = |frame, { operator, unsigned }| {
-		converted = if unsigned {
-			F64ConvertI32U
-		} else {
-			F64ConvertI32S
-		}
-		List.join([
-			[LocalSet(frame + 1), LocalSet(frame)],
-			integer_instructions(frame),
-			integer_instructions(frame + 1),
-			[operator, converted],
-		])
-	}
-
-	## An ordering, `<` and its kin, of the two values taken: two numbers by
-	## the `f64` comparison, two strings by the runtime's `compare`, its -1, 0
-	## or 1 held to a bound by `sign` (`<` is `compare(a, b) < 0`).
-	ordering_lowered : {
-		low : Low,
-		left : Kind,
-		right : Kind,
-		said : Str,
-	},
-	{ number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
-	ordering_lowered = |{ low, left, right, said }, { number, sign }| {
-		(bound, test) = sign
-		code = match (left, right) {
-			(Number, Number) => [number]
-			(Text, Text) => [
-				Call(low.routines + Strings.compare_routine),
-				I32Const(bound),
-				test,
-			]
-			(Number, other)
-			| (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
-		}
-		Ok(LowerStack.push(low, { kind: Boolean, instructions: code }))
-	}
-
 	## A template literal's substitution and the piece after it: the value on
 	## top made a string (a number by the runtime's `number_text`, a boolean
 	## `true` or `false`) and added to the string under it, then the piece.
@@ -631,6 +443,194 @@ LowerOperators :: [].{
 	}
 }
 
+## The code that leaves 1 when the number on top is truthy (neither 0, -0
+## nor NaN), through the first scratch local.
+truthy_instructions : U64 -> List(Wasm.Instruction)
+truthy_instructions = |frame| [
+	LocalTee(frame),
+	F64Const(0.0),
+	F64Ne,
+	LocalGet(frame),
+	LocalGet(frame),
+	F64Eq,
+	I32And,
+]
+
+## The code that leaves 1 when the double in `local` is an integer no
+## larger than 2^53 (so never NaN or infinite).
+whole_instructions : U64 -> List(Wasm.Instruction)
+whole_instructions = |local| [
+	LocalGet(local),
+	F64Trunc,
+	LocalGet(local),
+	F64Eq,
+	LocalGet(local),
+	F64Abs,
+	F64Const(LowerTypes.exact_limit),
+	F64Le,
+	I32And,
+]
+
+## JavaScript's `%` of the two numbers on top. When both are integers no
+## larger than 2^53 and the divisor isn't 0, it is i64's `rem_s`, exact; the
+## result takes the dividend's sign, so a zero is -0 after a negative one,
+## as in JavaScript. Any other pair goes to the runtime's `remainder`
+## (wasm/roc/Remainder.roc), function `remainder`.
+remainder_instructions : U64, U64 -> List(Wasm.Instruction)
+remainder_instructions = |frame, remainder| {
+	dividend = frame
+	divisor = frame + 1
+	tested = [LocalSet(divisor), LocalSet(dividend)]
+		.concat(whole_instructions(dividend))
+		.concat(whole_instructions(divisor))
+		.concat([
+			I32And,
+			LocalGet(divisor),
+			F64Const(0.0),
+			F64Ne,
+			I32And,
+			If(Value(F64)),
+		])
+	exact = [
+		LocalGet(dividend),
+		I64TruncF64S,
+		LocalGet(divisor),
+		I64TruncF64S,
+		I64RemS,
+		F64ConvertI64S,
+		LocalGet(dividend),
+		F64Copysign,
+	]
+	tested.concat(exact).concat([
+		Else,
+		LocalGet(dividend),
+		LocalGet(divisor),
+		Call(remainder),
+		End,
+	])
+}
+
+## JavaScript's `%` of two `Integer`s, each read by its code: both are whole
+## and within 2^53 already, so `remainder_instructions`' tests come to the
+## divisor's alone. A divisor that isn't 0 is i64's `rem_s` (never a trap:
+## -1 can't meet -2^63 here), its zero 0 after a negative dividend too: an
+## integer holds no -0 (kava/LANGUAGE.md, "No -0"); a 0 divisor goes to the
+## runtime's `remainder`, NaN.
+integer_remainder_instructions :
+	{
+		dividend_instructions : List(Wasm.Instruction),
+		divisor_instructions : List(Wasm.Instruction),
+		remainder : U64,
+	} -> List(Wasm.Instruction)
+integer_remainder_instructions = |remainder_operands| {
+	{ dividend_instructions, divisor_instructions, remainder } = remainder_operands
+	List.join([
+		divisor_instructions,
+		[I64Eqz, If(Value(F64))],
+		dividend_instructions,
+		[F64ConvertI64S],
+		divisor_instructions,
+		[F64ConvertI64S, Call(remainder), Else],
+		dividend_instructions,
+		divisor_instructions,
+		[I64RemS, F64ConvertI64S, End],
+	])
+}
+
+## 2^26: two `Integer`s no larger make a product of at most 2^52.
+product_half_limit : I64
+product_half_limit = 67108864
+
+## An operator as the program writes it, for a refusal.
+operator_said : Ast.BinaryOperator -> Str
+operator_said = |operator| match operator {
+	Add => "+"
+	Subtract => "-"
+	Multiply => "*"
+	Divide => "/"
+	Remainder => "%"
+	Power => "**"
+	StrictEqual => "==="
+	StrictNotEqual => "!=="
+	Less => "<"
+	LessOrEqual => "<="
+	Greater => ">"
+	GreaterOrEqual => ">="
+	BitAnd => "&"
+	BitOr => "|"
+	BitExclusiveOr => "^"
+	ShiftLeft => "<<"
+	ShiftRight => ">>"
+	ShiftRightUnsigned => ">>>"
+}
+
+## Whether an operator of two `Integer`s is `i64`'s (`binary_lowered`).
+exact_in_integers : Ast.BinaryOperator -> Bool
+exact_in_integers = |operator| match operator {
+	Add | Subtract | Multiply => True
+	Less | LessOrEqual | Greater | GreaterOrEqual => True
+	StrictEqual | StrictNotEqual => True
+	_ => False
+}
+
+## A bitwise operator's `i32` instruction and the widening of its answer
+## back to an `Integer` (`>>>`'s is unsigned).
+integer_bitwise : Ast.BinaryOperator -> Try((Wasm.Instruction, Wasm.Instruction), [NotBitwise])
+integer_bitwise = |operator| match operator {
+	BitAnd => Ok((I32And, I64ExtendI32S))
+	BitOr => Ok((I32Or, I64ExtendI32S))
+	BitExclusiveOr => Ok((I32Xor, I64ExtendI32S))
+	ShiftLeft => Ok((I32Shl, I64ExtendI32S))
+	ShiftRight => Ok((I32ShrS, I64ExtendI32S))
+	ShiftRightUnsigned => Ok((I32ShrU, I64ExtendI32U))
+	_ => Err(NotBitwise)
+}
+
+## A bitwise operator of the two numbers on top, by the scratch `f64`s at
+## `frame`: each made ToInt32's, `operator` of the two `i32`s (a shift's
+## count is taken modulo 32 by wasm, as JavaScript takes it), and the result
+## a number again, read unsigned for `>>>`.
+bitwise_instructions :
+	U64, { operator : Wasm.Instruction, unsigned : Bool } -> List(Wasm.Instruction)
+bitwise_instructions = |frame, { operator, unsigned }| {
+	converted = if unsigned {
+		F64ConvertI32U
+	} else {
+		F64ConvertI32S
+	}
+	List.join([
+		[LocalSet(frame + 1), LocalSet(frame)],
+		LowerOperators.integer_instructions(frame),
+		LowerOperators.integer_instructions(frame + 1),
+		[operator, converted],
+	])
+}
+
+## An ordering, `<` and its kin, of the two values taken: two numbers by
+## the `f64` comparison, two strings by the runtime's `compare`, its -1, 0
+## or 1 held to a bound by `sign` (`<` is `compare(a, b) < 0`).
+ordering_lowered : {
+	low : Low,
+	left : Kind,
+	right : Kind,
+	said : Str,
+},
+{ number : Wasm.Instruction, sign : (I32, Wasm.Instruction) } -> Try(Low, Str)
+ordering_lowered = |{ low, left, right, said }, { number, sign }| {
+	(bound, test) = sign
+	code = match (left, right) {
+		(Number, Number) => [number]
+		(Text, Text) => [
+			Call(low.routines + Strings.compare_routine),
+			I32Const(bound),
+			test,
+		]
+		(Number, other)
+		| (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
+	}
+	Ok(LowerStack.push(low, { kind: Boolean, instructions: code }))
+}
+
 ## The product's test reads each operand twice and keeps both ways: i64's
 ## product under the test, the doubles' saturated one past it.
 expect {
@@ -657,7 +657,7 @@ expect {
 ## A remainder by a divisor that may be 0 calls the runtime's routine on
 ## that way alone, and keeps no sign of the dividend's on i64's `rem_s`.
 expect {
-	code = LowerOperators.integer_remainder_instructions({
+	code = integer_remainder_instructions({
 		dividend_instructions: [LocalGet(1)],
 		divisor_instructions: [LocalGet(2)],
 		remainder: 9,

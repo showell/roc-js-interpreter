@@ -59,16 +59,6 @@ LowerTraps :: [].{
 		]
 	}
 
-	## The value at a depth of the stack, read from its local, as a double.
-	number_read_instructions : Low, U64 -> List(Wasm.Instruction)
-	number_read_instructions = |low, depth| {
-		read = LowerStack.read_instructions(low, depth)
-		match LowerTypes.item_at(low.stack_entries, depth).kind {
-			Integer => read.append(F64ConvertI64S)
-			_ => read
-		}
-	}
-
 	## An item store outside its array trapped as it lands, with checked mode's
 	## message, where kava found the trap (`Stored`, R1): a whole index past the
 	## array's length, or below 0, which is past it unsigned; at the length it is
@@ -369,6 +359,16 @@ LowerTraps :: [].{
 			Ok(found) if found.scalar == Whole64 and found.overflow != "" => Ok(found)
 			_ => Err(NotIndex)
 		}
+	}
+}
+
+## The value at a depth of the stack, read from its local, as a double.
+number_read_instructions : Low, U64 -> List(Wasm.Instruction)
+number_read_instructions = |low, depth| {
+	read = LowerStack.read_instructions(low, depth)
+	match LowerTypes.item_at(low.stack_entries, depth).kind {
+		Integer => read.append(F64ConvertI64S)
+		_ => read
 	}
 }
 

@@ -71,84 +71,6 @@ LowerLoops :: [].{
 		$found
 	}
 
-	## The place of the bounded step of the loop from `head` to its `Loop` at
-	## `back_edge`, held to an allow-list of shapes: at the head the counter
-	## (an `Integer` local), then the bound, one value made of `Integer`
-	## locals, whole literals within 2^53, an array's `.length`, and `+`, `-`
-	## and `*` of them (each with its own range trap); then `<` and the
-	## `JumpIfFalse` out past the loop; the last instruction before the `Loop`
-	## (or before its `Pop`) the counter's `UpdateLocal` of 1; and no write of
-	## the counter in between. Any other shape is `NotBounded`. A `.length` here
-	## is an integer within 2^53 whatever holds it: kava refuses a `<` of an
-	## `i64` and a number (wasm/tests/refused/loop-bound-number-length.js).
-	bounded_step :
-		List(Bytecode.Op),
-		{
-			head : U64,
-			back_edge : U64,
-			integer_slots : Set(U64),
-			writes : Dict(U64, List(U64)),
-		} -> Try(BoundedLoop, [NotBounded])
-	bounded_step = |ops, { head, back_edge, integer_slots, writes }| {
-		counter = match ops.get(head) {
-			Ok(LoadLocal(slot)) if integer_slots.contains(slot) => slot
-			_ => return Err(NotBounded)
-		}
-		arithmetic = [Add, Subtract, Multiply]
-		var $i = head + 1
-		var $depth = 0
-		var $compared = 0
-		while $compared == 0 {
-			match ops.get($i) {
-				Ok(LoadLocal(slot)) if integer_slots.contains(slot) => {
-					$depth = $depth + 1
-					$i = $i + 1
-				}
-				Ok(LoadLocal(_)) =>
-					match ops.get($i + 1) {
-						Ok(GetProperty("length", _)) => {
-							$depth = $depth + 1
-							$i = $i + 2
-						}
-						_ => return Err(NotBounded)
-					}
-				Ok(PushNumber(x)) if is_safe_whole(x) => {
-					$depth = $depth + 1
-					$i = $i + 1
-				}
-				Ok(Binary(operator, _)) if $depth >= 2 and arithmetic.contains(operator) => {
-					$depth = $depth - 1
-					$i = $i + 1
-				}
-				Ok(Binary(Less, _)) if $depth == 1 => {
-					$compared = $i
-				}
-				_ => return Err(NotBounded)
-			}
-		}
-		exits = match ops.get($compared + 1) {
-			Ok(JumpIfFalse(skip)) => $compared + 2 + skip > back_edge
-			_ => False
-		}
-		step = match ops.get(back_edge - 1) {
-			Ok(Pop) => back_edge - 2
-			_ => back_edge - 1
-		}
-		steps_counter = match ops.get(step) {
-			Ok(UpdateLocal({ slot, step: update })) => slot == counter and update.delta == 1.0
-			_ => False
-		}
-		if !steps_counter {
-			return Err(NotBounded)
-		}
-		written = is_written_between(writes.get(counter) ?? [], { from: head, to: step })
-		if exits and !written {
-			Ok({ step, counter, compared: $compared })
-		} else {
-			Err(NotBounded)
-		}
-	}
-
 	## A loop `bounded_step` proved: its step's place, its counter's slot, and
 	## the place of its test's `<`, after the bound's instructions.
 	BoundedLoop : {
@@ -192,107 +114,6 @@ LowerLoops :: [].{
 			$at = $at + 1
 		}
 		$found
-	}
-
-	## The presize of one bounded loop, or `NotPresized`. The instruction before
-	## the loop is a set or a `Pop`, which falls into the loop. The body, from
-	## the test's `JumpIfFalse` to the step, is held to an allow-list
-	## (`is_presize_safe`) and one `push` of one item whose receiver is an
-	## array local the loop writes nowhere: no jump, return or other call, so
-	## every pass runs the push once and the loop leaves only at its test.
-	presized_of :
-		List(Bytecode.Op),
-		{
-			head : U64,
-			loop : BoundedLoop,
-			writes : Dict(U64, List(U64)),
-		} -> Try(Presized, [NotPresized])
-	presized_of = |ops, { head, loop, writes }| {
-		falls_in = match ops.get(head - 1) {
-			Ok(SetLocal(_)) | Ok(StoreLocal(_)) | Ok(Pop) => True
-			_ => False
-		}
-		if !falls_in {
-			return Err(NotPresized)
-		}
-		start = loop.compared + 2
-		var $receivers = []
-		var $i = start
-		while $i < loop.step {
-			match ops.get($i) {
-				Ok(MethodLookup("push", _)) =>
-					match ops.get($i - 1) {
-						Ok(LoadLocal(slot)) if $i > start => {
-							$receivers = $receivers.append(slot)
-						}
-						_ => return Err(NotPresized)
-					}
-				Ok(CallMethod({ name: "push", site })) if site.count == 1 => {}
-				Ok(instruction) if is_presize_safe(instruction) => {}
-				_ => return Err(NotPresized)
-			}
-			$i = $i + 1
-		}
-		array = match $receivers {
-			[slot] => slot
-			_ => return Err(NotPresized)
-		}
-		if is_written_between(writes.get(array) ?? [], { from: head, to: loop.step + 1 }) {
-			return Err(NotPresized)
-		}
-		bound_ops = ops.sublist({ start: head + 1, len: loop.compared - head - 1 })
-		Ok({ array, counter: loop.counter, bound_ops })
-	}
-
-	## Whether an instruction may be in a presized loop's body, an allow-list:
-	## loads and sets of locals, literals, operators, `.length`, item reads and
-	## a local's step. None jumps, returns or calls.
-	is_presize_safe : Bytecode.Op -> Bool
-	is_presize_safe = |instruction| match instruction {
-		PushNumber(_) | PushBoolean(_) | LoadLocal(_) | StoreLocal(_) | SetLocal(_) | Pop => True
-		Binary(_, _) | Unary(_, _) | GetProperty("length", _) | GetIndex(_) | UpdateLocal(_) => True
-		_ => False
-	}
-
-	## The bound's instructions remade as `i64` code on `Integer` locals,
-	## literals and an array local's `.length` (`bounded_step` allows no other),
-	## or `NotPresized`.
-	bound_instructions : List(Bytecode.Op) -> Try(List(Wasm.Instruction), [NotPresized])
-	bound_instructions = |bound_ops| {
-		var $code = []
-		var $i = 0
-		while $i < bound_ops.len() {
-			match (bound_ops.get($i), bound_ops.get($i + 1)) {
-				(Ok(LoadLocal(slot)), Ok(GetProperty("length", _))) => {
-					$code = $code.concat([LocalGet(slot), I32WrapI64, I64Load(Arrays.length_place)])
-					$i = $i + 2
-				}
-				(Ok(LoadLocal(slot)), _) => {
-					$code = $code.append(LocalGet(slot))
-					$i = $i + 1
-				}
-				(Ok(PushNumber(x)), _) =>
-					match x.to_i64_try() {
-						Ok(whole) => {
-							$code = $code.append(I64Const(whole))
-							$i = $i + 1
-						}
-						Err(_) => return Err(NotPresized)
-					}
-				(Ok(Binary(operator, _)), _) => {
-					code = match operator {
-						Add => I64Add
-						Subtract => I64Sub
-						Multiply => I64Mul
-						_ => return Err(NotPresized)
-					}
-					$code = $code.append(code)
-					$i = $i + 1
-				}
-				_ => return Err(NotPresized)
-			}
-		}
-		Ok($code)
 	}
 
 	## The run with a presized loop's room reserved after the instruction at
@@ -464,50 +285,6 @@ LowerLoops :: [].{
 		_ => crash "LowerLoops.operand_instructions: a local or a literal"
 	}
 
-	## Each slot's writes, the places of the instructions that write it, in
-	## order: one pass, so each loop's test of its counter is a search, and the
-	## loops' spans are never read again for each loop around them.
-	slot_writes : List(Bytecode.Op) -> Try(Dict(U64, List(U64)), [Unnamed])
-	slot_writes = |ops| {
-		var $writes = Dict.empty()
-		var $at = 0
-		count = ops.len()
-		while $at < count {
-			effect = SlotEffects.of(LowerTypes.item_at(ops, $at))?
-			for slot in effect.writes {
-				# Taken out before it grows (QUADRATIC.md's class B).
-				earlier = $writes.get(slot) ?? []
-				$writes = $writes.insert(slot, [])
-				$writes = $writes.insert(slot, earlier.append($at))
-			}
-			$at = $at + 1
-		}
-		Ok($writes)
-	}
-
-	## Whether a slot's writes, in order, hold one at a place from `from` up to
-	## but not at `to`: a binary search for the first at `from` or later.
-	is_written_between : List(U64), { from : U64, to : U64 } -> Bool
-	is_written_between = |places, { from, to }| {
-		var $low = 0
-		var $high = places.len()
-		while $low < $high {
-			middle = ($low + $high) // 2
-			match places.get(middle) {
-				Ok(place) if place < from => {
-					$low = middle + 1
-				}
-				_ => {
-					$high = middle
-				}
-			}
-		}
-		match places.get($low) {
-			Ok(place) => place < to
-			Err(_) => False
-		}
-	}
-
 	## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
 	is_safe_whole : F64 -> Bool
 	is_safe_whole = |x| match x.to_i64_try() {
@@ -539,6 +316,229 @@ LowerLoops :: [].{
 					_ => Err(NoJump)
 				},
 		)
+}
+
+## The place of the bounded step of the loop from `head` to its `Loop` at
+## `back_edge`, held to an allow-list of shapes: at the head the counter
+## (an `Integer` local), then the bound, one value made of `Integer`
+## locals, whole literals within 2^53, an array's `.length`, and `+`, `-`
+## and `*` of them (each with its own range trap); then `<` and the
+## `JumpIfFalse` out past the loop; the last instruction before the `Loop`
+## (or before its `Pop`) the counter's `UpdateLocal` of 1; and no write of
+## the counter in between. Any other shape is `NotBounded`. A `.length` here
+## is an integer within 2^53 whatever holds it: kava refuses a `<` of an
+## `i64` and a number (wasm/tests/refused/loop-bound-number-length.js).
+bounded_step :
+	List(Bytecode.Op),
+	{
+		head : U64,
+		back_edge : U64,
+		integer_slots : Set(U64),
+		writes : Dict(U64, List(U64)),
+	} -> Try(LowerLoops.BoundedLoop, [NotBounded])
+bounded_step = |ops, { head, back_edge, integer_slots, writes }| {
+	counter = match ops.get(head) {
+		Ok(LoadLocal(slot)) if integer_slots.contains(slot) => slot
+		_ => return Err(NotBounded)
+	}
+	arithmetic = [Add, Subtract, Multiply]
+	var $i = head + 1
+	var $depth = 0
+	var $compared = 0
+	while $compared == 0 {
+		match ops.get($i) {
+			Ok(LoadLocal(slot)) if integer_slots.contains(slot) => {
+				$depth = $depth + 1
+				$i = $i + 1
+			}
+			Ok(LoadLocal(_)) =>
+				match ops.get($i + 1) {
+					Ok(GetProperty("length", _)) => {
+						$depth = $depth + 1
+						$i = $i + 2
+					}
+					_ => return Err(NotBounded)
+				}
+			Ok(PushNumber(x)) if LowerLoops.is_safe_whole(x) => {
+				$depth = $depth + 1
+				$i = $i + 1
+			}
+			Ok(Binary(operator, _)) if $depth >= 2 and arithmetic.contains(operator) => {
+				$depth = $depth - 1
+				$i = $i + 1
+			}
+			Ok(Binary(Less, _)) if $depth == 1 => {
+				$compared = $i
+			}
+			_ => return Err(NotBounded)
+		}
+	}
+	exits = match ops.get($compared + 1) {
+		Ok(JumpIfFalse(skip)) => $compared + 2 + skip > back_edge
+		_ => False
+	}
+	step = match ops.get(back_edge - 1) {
+		Ok(Pop) => back_edge - 2
+		_ => back_edge - 1
+	}
+	steps_counter = match ops.get(step) {
+		Ok(UpdateLocal({ slot, step: update })) => slot == counter and update.delta == 1.0
+		_ => False
+	}
+	if !steps_counter {
+		return Err(NotBounded)
+	}
+	written = is_written_between(writes.get(counter) ?? [], { from: head, to: step })
+	if exits and !written {
+		Ok({ step, counter, compared: $compared })
+	} else {
+		Err(NotBounded)
+	}
+}
+
+## The presize of one bounded loop, or `NotPresized`. The instruction before
+## the loop is a set or a `Pop`, which falls into the loop. The body, from
+## the test's `JumpIfFalse` to the step, is held to an allow-list
+## (`is_presize_safe`) and one `push` of one item whose receiver is an
+## array local the loop writes nowhere: no jump, return or other call, so
+## every pass runs the push once and the loop leaves only at its test.
+presized_of :
+	List(Bytecode.Op),
+	{
+		head : U64,
+		loop : LowerLoops.BoundedLoop,
+		writes : Dict(U64, List(U64)),
+	} -> Try(Presized, [NotPresized])
+presized_of = |ops, { head, loop, writes }| {
+	falls_in = match ops.get(head - 1) {
+		Ok(SetLocal(_)) | Ok(StoreLocal(_)) | Ok(Pop) => True
+		_ => False
+	}
+	if !falls_in {
+		return Err(NotPresized)
+	}
+	start = loop.compared + 2
+	var $receivers = []
+	var $i = start
+	while $i < loop.step {
+		match ops.get($i) {
+			Ok(MethodLookup("push", _)) =>
+				match ops.get($i - 1) {
+					Ok(LoadLocal(slot)) if $i > start => {
+						$receivers = $receivers.append(slot)
+					}
+					_ => return Err(NotPresized)
+				}
+			Ok(CallMethod({ name: "push", site })) if site.count == 1 => {}
+			Ok(instruction) if is_presize_safe(instruction) => {}
+			_ => return Err(NotPresized)
+		}
+		$i = $i + 1
+	}
+	array = match $receivers {
+		[slot] => slot
+		_ => return Err(NotPresized)
+	}
+	if is_written_between(writes.get(array) ?? [], { from: head, to: loop.step + 1 }) {
+		return Err(NotPresized)
+	}
+	bound_ops = ops.sublist({ start: head + 1, len: loop.compared - head - 1 })
+	Ok({ array, counter: loop.counter, bound_ops })
+}
+
+## Whether an instruction may be in a presized loop's body, an allow-list:
+## loads and sets of locals, literals, operators, `.length`, item reads and
+## a local's step. None jumps, returns or calls.
+is_presize_safe : Bytecode.Op -> Bool
+is_presize_safe = |instruction| match instruction {
+	PushNumber(_) | PushBoolean(_) | LoadLocal(_) | StoreLocal(_) | SetLocal(_) | Pop => True
+	Binary(_, _) | Unary(_, _) | GetProperty("length", _) | GetIndex(_) | UpdateLocal(_) => True
+	_ => False
+}
+
+## The bound's instructions remade as `i64` code on `Integer` locals,
+## literals and an array local's `.length` (`bounded_step` allows no other),
+## or `NotPresized`.
+bound_instructions : List(Bytecode.Op) -> Try(List(Wasm.Instruction), [NotPresized])
+bound_instructions = |bound_ops| {
+	var $code = []
+	var $i = 0
+	while $i < bound_ops.len() {
+		match (bound_ops.get($i), bound_ops.get($i + 1)) {
+			(Ok(LoadLocal(slot)), Ok(GetProperty("length", _))) => {
+				$code = $code.concat([LocalGet(slot), I32WrapI64, I64Load(Arrays.length_place)])
+				$i = $i + 2
+			}
+			(Ok(LoadLocal(slot)), _) => {
+				$code = $code.append(LocalGet(slot))
+				$i = $i + 1
+			}
+			(Ok(PushNumber(x)), _) =>
+				match x.to_i64_try() {
+					Ok(whole) => {
+						$code = $code.append(I64Const(whole))
+						$i = $i + 1
+					}
+					Err(_) => return Err(NotPresized)
+				}
+			(Ok(Binary(operator, _)), _) => {
+				code = match operator {
+					Add => I64Add
+					Subtract => I64Sub
+					Multiply => I64Mul
+					_ => return Err(NotPresized)
+				}
+				$code = $code.append(code)
+				$i = $i + 1
+			}
+			_ => return Err(NotPresized)
+		}
+	}
+	Ok($code)
+}
+
+## Each slot's writes, the places of the instructions that write it, in
+## order: one pass, so each loop's test of its counter is a search, and the
+## loops' spans are never read again for each loop around them.
+slot_writes : List(Bytecode.Op) -> Try(Dict(U64, List(U64)), [Unnamed])
+slot_writes = |ops| {
+	var $writes = Dict.empty()
+	var $at = 0
+	count = ops.len()
+	while $at < count {
+		effect = SlotEffects.of(LowerTypes.item_at(ops, $at))?
+		for slot in effect.writes {
+			# Taken out before it grows (QUADRATIC.md's class B).
+			earlier = $writes.get(slot) ?? []
+			$writes = $writes.insert(slot, [])
+			$writes = $writes.insert(slot, earlier.append($at))
+		}
+		$at = $at + 1
+	}
+	Ok($writes)
+}
+
+## Whether a slot's writes, in order, hold one at a place from `from` up to
+## but not at `to`: a binary search for the first at `from` or later.
+is_written_between : List(U64), { from : U64, to : U64 } -> Bool
+is_written_between = |places, { from, to }| {
+	var $low = 0
+	var $high = places.len()
+	while $low < $high {
+		middle = ($low + $high) // 2
+		match places.get(middle) {
+			Ok(place) if place < from => {
+				$low = middle + 1
+			}
+			_ => {
+				$high = middle
+			}
+		}
+	}
+	match places.get($low) {
+		Ok(place) => place < to
+		Err(_) => False
+	}
 }
 
 ## A product of two locals the inner loop never writes is made before it;
@@ -598,9 +598,9 @@ expect {
 ## A write before the span, one in it and one at its end: only the one in
 ## it counts.
 expect {
-	inside = LowerLoops.is_written_between([2, 7, 12], { from: 5, to: 12 })
-	at_end = LowerLoops.is_written_between([2, 12], { from: 5, to: 12 })
-	inside and !at_end and !LowerLoops.is_written_between([], { from: 0, to: 9 })
+	inside = is_written_between([2, 7, 12], { from: 5, to: 12 })
+	at_end = is_written_between([2, 12], { from: 5, to: 12 })
+	inside and !at_end and !is_written_between([], { from: 0, to: 9 })
 }
 
 ## 2^53 - 1 is a safe whole literal; 2^53 and a fraction aren't.

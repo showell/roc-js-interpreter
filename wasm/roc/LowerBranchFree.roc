@@ -85,183 +85,6 @@ LowerBranchFree :: [].{
 		$found
 	}
 
-	## The branch-free `if` whose `JumpIfFalse(2)` is at `jump`, read back from
-	## it, or `NotFree`.
-	branch_free_test : Context,
-	{
-		states : States,
-		landed : Dict(U64, List(U64)),
-		jump : U64,
-		counter : U64,
-	} -> Try(BranchFree, [NotFree])
-	branch_free_test = |context, { states, landed, jump, counter }| {
-		ops = context.code.ops
-		var $operands = []
-		var $jumps = [jump]
-		# Where the test's `SkipIfFalsy`s land: each on the next jump.
-		var $own = []
-		var $next = jump
-		var $more = True
-		while $more {
-			match free_operand(context, { states, end: $next }) {
-				Ok({ operand, start }) if start >= 1 =>
-					match ops.get(start - 1) {
-						# Read back, so each goes before those found.
-						Ok(SkipIfFalsy(skip)) if start + skip == $next => {
-							$operands = [operand].concat($operands)
-							$jumps = $jumps.append(start - 1)
-							$own = $own.append($next)
-							$next = start - 1
-						}
-						# Or a test's own jump past the step.
-						Ok(JumpIfFalse(skip)) if start + skip == jump + 3 => {
-							$operands = [operand].concat($operands)
-							$jumps = $jumps.append(start - 1)
-							$next = start - 1
-						}
-						_ => {
-							$more = False
-						}
-					}
-				_ => {
-					$more = False
-				}
-			}
-		}
-		first = $next
-		last = jump + 2
-		# `a` reads alone too: back from the first jump to the statement's start,
-		# where the stack is empty, each instruction a read with no effect, and
-		# no jump landing between.
-		var $start = first
-		var $reading = True
-		while $reading and $start > 0 {
-			empty = match states.get($start) {
-				Ok(Seen(seen)) => seen.kinds.is_empty()
-				_ => False
-			}
-			if empty {
-				$reading = False
-			} else {
-				$start = $start - 1
-				read_alone = match LowerTypes.item_at(ops, $start) {
-					LoadLocal(_) | PushNumber(_) | PushBoolean(_) | GetIndex(_) => True
-					Binary(_, _) | Unary(_, _) | GetProperty("length", _) => True
-					_ => False
-				}
-				landed_inside = $start + 1 < first and landed.get($start + 1).is_ok()
-				if !read_alone or landed_inside {
-					return Err(NotFree)
-				}
-			}
-		}
-		alone = match states.get(first) {
-			Ok(Seen(seen)) => seen.kinds == [Boolean]
-			_ => False
-		}
-		# Past the first, a place is landed on by the test's own jumps alone.
-		own = Set.from_list($own)
-		var $foreign = False
-		for at in (first + 1)..<(last + 1) {
-			expected = if own.contains(at) {
-				1
-			} else {
-				0
-			}
-			if (landed.get(at) ?? []).len() != expected {
-				$foreign = True
-			}
-		}
-		if !alone or $foreign {
-			return Err(NotFree)
-		}
-		Ok({
-			first,
-			last,
-			jumps: $jumps,
-			operands: $operands,
-			counter,
-			step_at: jump + 1,
-			step: LowerTypes.item_at(ops, jump + 1),
-		})
-	}
-
-	## The read on the allow-list whose instructions end just before `end`, and
-	## the place it starts, or `NotFree`.
-	free_operand : Context,
-	{
-		states : States,
-		end : U64,
-	} -> Try({ operand : FreeOperand, start : U64 }, [NotFree])
-	free_operand = |context, { states, end }| {
-		ops = context.code.ops
-		at = |back| if end >= back {
-			ops.get(end - back)
-		} else {
-			Err(OutOfBounds)
-		}
-		holds_at = |slot, place|
-			match states.get(place) {
-				Ok(Seen(seen)) => seen.holds.get(slot) ?? Unset
-				_ => Unset
-			}
-		plain = |slot| LowerStack.slot_use(context, slot) == Plain
-		integer = |slot| plain(slot) and context.integer_slots.contains(slot)
-		leaf = |instruction|
-			match instruction {
-				Ok(LoadLocal(slot)) if integer(slot) => Ok(Slot(slot))
-				Ok(PushNumber(x)) if LowerLoops.is_safe_whole(x) =>
-					match x.to_i64_try() {
-						Ok(whole) => Ok(Whole(whole))
-						Err(_) => Err(NotFree)
-					}
-				_ => Err(NotFree)
-			}
-		match (
-			at(3),
-			at(2),
-			at(1),
-		) {
-			(
-				Ok(LoadLocal(array)),
-				Ok(LoadLocal(index)),
-				Ok(GetIndex(site)),
-			) if plain(array) and integer(index) =>
-				if holds_at(array, end - 3) == HoldsArray(Settled(Boolean)) {
-					Ok({ operand: Item({ array, index, site }), start: end - 3 })
-				} else {
-					Err(NotFree)
-				}
-			(
-				left,
-				right,
-				Ok(Binary(operator, _)),
-			) if LowerInstructions.is_comparison(operator) =>
-				match (leaf(left), leaf(right)) {
-					(Ok(one), Ok(other)) =>
-						Ok({
-							operand: Compared({ left: one, right: other, operator }),
-							start: end - 3,
-						})
-					_ => Err(NotFree)
-				}
-			(
-				_,
-				_,
-				Ok(LoadLocal(slot)),
-			) if plain(slot) and holds_at(slot, end - 1) == HoldsBoolean =>
-				Ok({ operand: Flag(slot), start: end - 1 })
-			_ => Err(NotFree)
-		}
-	}
-
-	## Where a branch-free test's item read outside its array loads from: byte
-	## 0, in the memory's first page, which every module has, and before the
-	## constants, which start at 8 (README.md, "Memory"). Nothing is written
-	## there, and what is read is and-ed with a test of 0.
-	free_scratch_address : I32
-	free_scratch_address = 0
-
 	## A branch-free `if`'s code, from its first jump, `a` on the stack, to its
 	## step's end: the test made an `i32` in `a`'s local, each read after `a`
 	## and-ed into it, and the counter stepped by it. An item's read outside its
@@ -372,3 +195,180 @@ LowerBranchFree :: [].{
 		}
 	}
 }
+
+## The branch-free `if` whose `JumpIfFalse(2)` is at `jump`, read back from
+## it, or `NotFree`.
+branch_free_test : Context,
+{
+	states : States,
+	landed : Dict(U64, List(U64)),
+	jump : U64,
+	counter : U64,
+} -> Try(BranchFree, [NotFree])
+branch_free_test = |context, { states, landed, jump, counter }| {
+	ops = context.code.ops
+	var $operands = []
+	var $jumps = [jump]
+	# Where the test's `SkipIfFalsy`s land: each on the next jump.
+	var $own = []
+	var $next = jump
+	var $more = True
+	while $more {
+		match free_operand(context, { states, end: $next }) {
+			Ok({ operand, start }) if start >= 1 =>
+				match ops.get(start - 1) {
+					# Read back, so each goes before those found.
+					Ok(SkipIfFalsy(skip)) if start + skip == $next => {
+						$operands = [operand].concat($operands)
+						$jumps = $jumps.append(start - 1)
+						$own = $own.append($next)
+						$next = start - 1
+					}
+					# Or a test's own jump past the step.
+					Ok(JumpIfFalse(skip)) if start + skip == jump + 3 => {
+						$operands = [operand].concat($operands)
+						$jumps = $jumps.append(start - 1)
+						$next = start - 1
+					}
+					_ => {
+						$more = False
+					}
+				}
+			_ => {
+				$more = False
+			}
+		}
+	}
+	first = $next
+	last = jump + 2
+	# `a` reads alone too: back from the first jump to the statement's start,
+	# where the stack is empty, each instruction a read with no effect, and
+	# no jump landing between.
+	var $start = first
+	var $reading = True
+	while $reading and $start > 0 {
+		empty = match states.get($start) {
+			Ok(Seen(seen)) => seen.kinds.is_empty()
+			_ => False
+		}
+		if empty {
+			$reading = False
+		} else {
+			$start = $start - 1
+			read_alone = match LowerTypes.item_at(ops, $start) {
+				LoadLocal(_) | PushNumber(_) | PushBoolean(_) | GetIndex(_) => True
+				Binary(_, _) | Unary(_, _) | GetProperty("length", _) => True
+				_ => False
+			}
+			landed_inside = $start + 1 < first and landed.get($start + 1).is_ok()
+			if !read_alone or landed_inside {
+				return Err(NotFree)
+			}
+		}
+	}
+	alone = match states.get(first) {
+		Ok(Seen(seen)) => seen.kinds == [Boolean]
+		_ => False
+	}
+	# Past the first, a place is landed on by the test's own jumps alone.
+	own = Set.from_list($own)
+	var $foreign = False
+	for at in (first + 1)..<(last + 1) {
+		expected = if own.contains(at) {
+			1
+		} else {
+			0
+		}
+		if (landed.get(at) ?? []).len() != expected {
+			$foreign = True
+		}
+	}
+	if !alone or $foreign {
+		return Err(NotFree)
+	}
+	Ok({
+		first,
+		last,
+		jumps: $jumps,
+		operands: $operands,
+		counter,
+		step_at: jump + 1,
+		step: LowerTypes.item_at(ops, jump + 1),
+	})
+}
+
+## The read on the allow-list whose instructions end just before `end`, and
+## the place it starts, or `NotFree`.
+free_operand : Context,
+{
+	states : States,
+	end : U64,
+} -> Try({ operand : FreeOperand, start : U64 }, [NotFree])
+free_operand = |context, { states, end }| {
+	ops = context.code.ops
+	at = |back| if end >= back {
+		ops.get(end - back)
+	} else {
+		Err(OutOfBounds)
+	}
+	holds_at = |slot, place|
+		match states.get(place) {
+			Ok(Seen(seen)) => seen.holds.get(slot) ?? Unset
+			_ => Unset
+		}
+	plain = |slot| LowerStack.slot_use(context, slot) == Plain
+	integer = |slot| plain(slot) and context.integer_slots.contains(slot)
+	leaf = |instruction|
+		match instruction {
+			Ok(LoadLocal(slot)) if integer(slot) => Ok(Slot(slot))
+			Ok(PushNumber(x)) if LowerLoops.is_safe_whole(x) =>
+				match x.to_i64_try() {
+					Ok(whole) => Ok(Whole(whole))
+					Err(_) => Err(NotFree)
+				}
+			_ => Err(NotFree)
+		}
+	match (
+		at(3),
+		at(2),
+		at(1),
+	) {
+		(
+			Ok(LoadLocal(array)),
+			Ok(LoadLocal(index)),
+			Ok(GetIndex(site)),
+		) if plain(array) and integer(index) =>
+			if holds_at(array, end - 3) == HoldsArray(Settled(Boolean)) {
+				Ok({ operand: Item({ array, index, site }), start: end - 3 })
+			} else {
+				Err(NotFree)
+			}
+		(
+			left,
+			right,
+			Ok(Binary(operator, _)),
+		) if LowerInstructions.is_comparison(operator) =>
+			match (leaf(left), leaf(right)) {
+				(Ok(one), Ok(other)) =>
+					Ok({
+						operand: Compared({ left: one, right: other, operator }),
+						start: end - 3,
+					})
+				_ => Err(NotFree)
+			}
+		(
+			_,
+			_,
+			Ok(LoadLocal(slot)),
+		) if plain(slot) and holds_at(slot, end - 1) == HoldsBoolean =>
+			Ok({ operand: Flag(slot), start: end - 1 })
+		_ => Err(NotFree)
+	}
+}
+
+## Where a branch-free test's item read outside its array loads from: byte
+## 0, in the memory's first page, which every module has, and before the
+## constants, which start at 8 (README.md, "Memory"). Nothing is written
+## there, and what is read is and-ed with a test of 0.
+free_scratch_address : I32
+free_scratch_address = 0

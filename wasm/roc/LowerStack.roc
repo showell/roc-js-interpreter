@@ -181,94 +181,11 @@ LowerStack :: [].{
 	number_at : Low, U64 -> Low
 	number_at = |low, depth| kind_converted(low, { depth, from: Integer, to: Number })
 
-	## The run with the number on top made an `Integer` (`integer_at`).
-	integer_top : Low -> Low
-	integer_top = |low| integer_at(low, low.stack_entries.len() - 1)
-
 	## The run with the number at a depth made an `Integer`, where js-x86's
 	## facts prove it one, so `i64.trunc_f64_s` is exact and never traps
 	## (`kind_converted`). Any other kind is left.
 	integer_at : Low, U64 -> Low
 	integer_at = |low, depth| kind_converted(low, { depth, from: Number, to: Integer })
-
-	## The run with the value at a depth, of kind `from`, made one of `to`, a
-	## number and an `Integer` either way. In its local, it goes from its depth's
-	## local of the one kind to the other's. On wasm's stack, the values over it
-	## are set into their locals first, so it is the top, and it is converted
-	## there; a literal is made the other kind's literal.
-	kind_converted : Low,
-	{
-		depth : U64,
-		from : Kind,
-		to : Kind,
-	} -> Low
-	kind_converted = |low, { depth, from, to }| {
-		entry = LowerTypes.item_at(low.stack_entries, depth)
-		if entry.kind != from {
-			return low
-		}
-		conversion = if to == Integer {
-			I64TruncF64S
-		} else {
-			F64ConvertI64S
-		}
-		match entry.held {
-			InLocal => {
-				code = [
-					LocalGet(depth_local(low, { depth, kind: from })),
-					conversion,
-					LocalSet(depth_local(low, { depth, kind: to })),
-				]
-				stack = LowerTypes.item_set(
-					low.stack_entries,
-					{ index: depth, replacement: { kind: to, held: InLocal } },
-				)
-				{
-					..low,
-					stack_entries: stack,
-					out: low.out.concat(code),
-				}
-			}
-			OnStack => {
-				var $stack = low.stack_entries
-				var $out = low.out
-				rest = { ..low, stack_entries: [], out: [] }
-				count = $stack.len()
-				for back in 0..<(count - 1 - depth) {
-					above = count - 1 - back
-					over = LowerTypes.item_at($stack, above)
-					if over.held == OnStack {
-						$out = $out.append(
-							LocalSet(depth_local(rest, { depth: above, kind: over.kind })),
-						)
-						$stack = LowerTypes.item_set(
-							$stack,
-							{ index: above, replacement: { ..over, held: InLocal } },
-						)
-					}
-				}
-				converted = match ($out.last(), to) {
-					(Ok(F64Const(x)), Integer) =>
-						match x.to_i64_try() {
-							Ok(whole) if whole.to_f64() == x =>
-								$out.drop_last(1).append(I64Const(whole))
-							_ => $out.append(conversion)
-						}
-					(
-						Ok(I64Const(whole)),
-						Number,
-					) => $out.drop_last(1).append(F64Const(whole.to_f64()))
-					_ => $out.append(conversion)
-				}
-				stack = LowerTypes.item_set(
-					$stack,
-					{ index: depth, replacement: { kind: to, held: OnStack } },
-				)
-				{ ..rest, stack_entries: stack, out: converted }
-			}
-			Virtual => low
-		}
-	}
 
 	## The top `count` values' kinds, bottom first, taken off the stack with
 	## their values on wasm's stack in that picks.
@@ -383,15 +300,6 @@ LowerStack :: [].{
 			low
 		}
 
-	## The run with what a slot holds set.
-	with_held : Low, { slot : U64, held : Holds } -> Low
-	with_held = |low, { slot, held }|
-		if slot < low.holds.len() {
-			{ ..low, holds: LowerTypes.item_set(low.holds, { index: slot, replacement: held }) }
-		} else {
-			low
-		}
-
 	## What a slot of the run holds.
 	held_by : Low, U64 -> Holds
 	held_by = |low, slot| low.holds.get(slot) ?? Unset
@@ -423,43 +331,6 @@ LowerStack :: [].{
 		Captured => Err("a variable a closure captures")
 	}
 
-	## A plain variable's value, where it is certainly assigned: an `Integer`
-	## from an integer local (`integer_locals`).
-	plain_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
-	plain_read = |context, { low, slot }|
-		if is_assigned(low, slot) {
-			kind = match held_by(low, slot) {
-				HoldsText => Text
-				HoldsBoolean => Boolean
-				HoldsArray(items) => Array(items)
-				HoldsObject(shape) => Object(shape)
-				HoldsScalar(replaced) => {
-					return Ok(push(low, { kind: Scalar(replaced), instructions: [] }))
-				}
-				_ if context.integer_slots.contains(slot) => Integer
-				_ => Number
-			}
-			Ok(push(low, { kind, instructions: [LocalGet(slot)] }))
-		} else {
-			Err("a variable read where it may not be assigned yet")
-		}
-
-	## The top-level constant the program's own code keeps in `slot`.
-	top_constant : Context, U64 -> TopConstant
-	top_constant = |context, slot|
-		context.top_constants.get(slot)
-			?? crash "LowerStack.top_constant: a constant's slot is one of top_constants"
-
-	## How a code uses a slot it writes: a top-level constant is a plain
-	## variable in the program's own code, which sets it, and refused as a
-	## closure's in a function, which may not.
-	written_use : Context, U64 -> SlotUse
-	written_use = |context, slot| match slot_use(context, slot) {
-		Constant(_) if context.is_main => Plain
-		Constant(_) => Captured
-		other => other
-	}
-
 	## A write of the top value to a slot, kept on the stack when `keep`; a
 	## top-level constant's value is set in its global too.
 	slot_written : Context,
@@ -481,84 +352,6 @@ LowerStack :: [].{
 				}
 			_ => Ok(written)
 		}
-	}
-
-	## A write of the top value to a variable's slot, kept on the stack when
-	## `keep`.
-	variable_written : Context,
-	{
-		low : Low,
-		slot : U64,
-		keep : Bool,
-	} -> Try(Low, Str)
-	variable_written = |context, { low, slot, keep }| {
-		# An integer local takes an `Integer` (a number the facts prove one there
-		# made one); any other local a number.
-		given = if low.stack_entries.is_empty() {
-			low
-		} else if context.integer_slots.contains(slot) {
-			integer_top(low)
-		} else {
-			number_at(low, low.stack_entries.len() - 1)
-		}
-		taken = operands(given, 1)
-		kind = taken.kinds.first() ?? Undefined
-		match (written_use(context, slot), kind) {
-			# A scalar replaced object has no wasm value: the slot only names it.
-			(Plain, Scalar(replaced)) => {
-				had = held_by(taken.low, slot)
-				if had != Unset and had != HoldsScalar(replaced) {
-					return Err(LowerTypes.mixed_said(had, HoldsScalar(replaced)))
-				}
-				written = if keep {
-					push(taken.low, { kind, instructions: [] })
-				} else {
-					taken.low
-				}
-				assigned = with_assigned(written, { slot, assigned: True })
-				Ok(with_held(assigned, { slot, held: HoldsScalar(replaced) }))
-			}
-			(Plain, value) if LowerTypes.is_value(value) => {
-				held = match LowerTypes.holds_of(kind) {
-					Holding(found) => found
-					NotHeld => crash "LowerStack.slot_written: a value of these kinds is held"
-				}
-				had = held_by(taken.low, slot)
-				if had != Unset and had != held {
-					return Err(LowerTypes.mixed_said(had, held))
-				}
-				written = if keep {
-					push(taken.low, { kind, instructions: [LocalTee(slot)] })
-				} else {
-					{ ..taken.low, out: taken.low.out.append(LocalSet(slot)) }
-				}
-				assigned = with_assigned(written, { slot, assigned: True })
-				Ok(with_held(assigned, { slot, held }))
-			}
-			(Plain, Function(_)) => Err("a function used as a value")
-			(Plain, other) => Err("a variable holding ${LowerTypes.kind_said(other)}")
-			(Known(made), Function(written)) if made == written and !keep =>
-				Ok(with_assigned(taken.low, { slot, assigned: True }))
-			(Known(_), _) => Err("a function declaration's name assigned")
-			(Table(name), ClassTable(made)) if name == made and !keep =>
-				Ok(with_assigned(taken.low, { slot, assigned: True }))
-			(Table(_), _) => Err("a class's table assigned")
-			(Constant(_), _) | (Captured, _) => Err("a variable a closure captures")
-		}
-	}
-
-	## A plain variable a `++`, `--` or `+=` changes, or why it can't be.
-	changed_slot : Context, { low : Low, slot : U64 } -> Try(U64, Str)
-	changed_slot = |context, { low, slot }| match written_use(context, slot) {
-		Plain =>
-			if is_assigned(low, slot) {
-				Ok(slot)
-			} else {
-				Err("a variable updated where it may not be assigned yet")
-			}
-		Known(_) => Err("a function declaration's name updated")
-		Table(_) => Err("a class's table updated")
-		Constant(_) | Captured => Err("a variable a closure captures")
 	}
 
 	## `++` or `--` of a plain variable, the value it answers left.
@@ -667,4 +460,211 @@ LowerStack :: [].{
 			(_, other) => Err("`+=` of ${LowerTypes.kind_said(other)}")
 		}
 	}
+}
+
+## The run with the number on top made an `Integer` (`integer_at`).
+integer_top : Low -> Low
+integer_top = |low| LowerStack.integer_at(low, low.stack_entries.len() - 1)
+
+## The run with the value at a depth, of kind `from`, made one of `to`, a
+## number and an `Integer` either way. In its local, it goes from its depth's
+## local of the one kind to the other's. On wasm's stack, the values over it
+## are set into their locals first, so it is the top, and it is converted
+## there; a literal is made the other kind's literal.
+kind_converted : Low,
+{
+	depth : U64,
+	from : Kind,
+	to : Kind,
+} -> Low
+kind_converted = |low, { depth, from, to }| {
+	entry = LowerTypes.item_at(low.stack_entries, depth)
+	if entry.kind != from {
+		return low
+	}
+	conversion = if to == Integer {
+		I64TruncF64S
+	} else {
+		F64ConvertI64S
+	}
+	match entry.held {
+		InLocal => {
+			code = [
+				LocalGet(LowerStack.depth_local(low, { depth, kind: from })),
+				conversion,
+				LocalSet(LowerStack.depth_local(low, { depth, kind: to })),
+			]
+			stack = LowerTypes.item_set(
+				low.stack_entries,
+				{ index: depth, replacement: { kind: to, held: InLocal } },
+			)
+			{
+				..low,
+				stack_entries: stack,
+				out: low.out.concat(code),
+			}
+		}
+		OnStack => {
+			var $stack = low.stack_entries
+			var $out = low.out
+			rest = { ..low, stack_entries: [], out: [] }
+			count = $stack.len()
+			for back in 0..<(count - 1 - depth) {
+				above = count - 1 - back
+				over = LowerTypes.item_at($stack, above)
+				if over.held == OnStack {
+					$out = $out.append(
+						LocalSet(LowerStack.depth_local(rest, { depth: above, kind: over.kind })),
+					)
+					$stack = LowerTypes.item_set(
+						$stack,
+						{ index: above, replacement: { ..over, held: InLocal } },
+					)
+				}
+			}
+			converted = match ($out.last(), to) {
+				(Ok(F64Const(x)), Integer) =>
+					match x.to_i64_try() {
+						Ok(whole) if whole.to_f64() == x =>
+							$out.drop_last(1).append(I64Const(whole))
+						_ => $out.append(conversion)
+					}
+				(
+					Ok(I64Const(whole)),
+					Number,
+				) => $out.drop_last(1).append(F64Const(whole.to_f64()))
+				_ => $out.append(conversion)
+			}
+			stack = LowerTypes.item_set(
+				$stack,
+				{ index: depth, replacement: { kind: to, held: OnStack } },
+			)
+			{ ..rest, stack_entries: stack, out: converted }
+		}
+		Virtual => low
+	}
+}
+
+## The run with what a slot holds set.
+with_held : Low, { slot : U64, held : Holds } -> Low
+with_held = |low, { slot, held }|
+	if slot < low.holds.len() {
+		{ ..low, holds: LowerTypes.item_set(low.holds, { index: slot, replacement: held }) }
+	} else {
+		low
+	}
+
+## A plain variable's value, where it is certainly assigned: an `Integer`
+## from an integer local (`integer_locals`).
+plain_read : Context, { low : Low, slot : U64 } -> Try(Low, Str)
+plain_read = |context, { low, slot }|
+	if LowerStack.is_assigned(low, slot) {
+		kind = match LowerStack.held_by(low, slot) {
+			HoldsText => Text
+			HoldsBoolean => Boolean
+			HoldsArray(items) => Array(items)
+			HoldsObject(shape) => Object(shape)
+			HoldsScalar(replaced) => {
+				return Ok(LowerStack.push(low, { kind: Scalar(replaced), instructions: [] }))
+			}
+			_ if context.integer_slots.contains(slot) => Integer
+			_ => Number
+		}
+		Ok(LowerStack.push(low, { kind, instructions: [LocalGet(slot)] }))
+	} else {
+		Err("a variable read where it may not be assigned yet")
+	}
+
+## The top-level constant the program's own code keeps in `slot`.
+top_constant : Context, U64 -> TopConstant
+top_constant = |context, slot|
+	context.top_constants.get(slot)
+		?? crash "top_constant: a constant's slot is one of top_constants"
+
+## How a code uses a slot it writes: a top-level constant is a plain
+## variable in the program's own code, which sets it, and refused as a
+## closure's in a function, which may not.
+written_use : Context, U64 -> SlotUse
+written_use = |context, slot| match LowerStack.slot_use(context, slot) {
+	Constant(_) if context.is_main => Plain
+	Constant(_) => Captured
+	other => other
+}
+
+## A write of the top value to a variable's slot, kept on the stack when
+## `keep`.
+variable_written : Context,
+{
+	low : Low,
+	slot : U64,
+	keep : Bool,
+} -> Try(Low, Str)
+variable_written = |context, { low, slot, keep }| {
+	# An integer local takes an `Integer` (a number the facts prove one there
+	# made one); any other local a number.
+	given = if low.stack_entries.is_empty() {
+		low
+	} else if context.integer_slots.contains(slot) {
+		integer_top(low)
+	} else {
+		LowerStack.number_at(low, low.stack_entries.len() - 1)
+	}
+	taken = LowerStack.operands(given, 1)
+	kind = taken.kinds.first() ?? Undefined
+	match (written_use(context, slot), kind) {
+		# A scalar replaced object has no wasm value: the slot only names it.
+		(Plain, Scalar(replaced)) => {
+			had = LowerStack.held_by(taken.low, slot)
+			if had != Unset and had != HoldsScalar(replaced) {
+				return Err(LowerTypes.mixed_said(had, HoldsScalar(replaced)))
+			}
+			written = if keep {
+				LowerStack.push(taken.low, { kind, instructions: [] })
+			} else {
+				taken.low
+			}
+			assigned = LowerStack.with_assigned(written, { slot, assigned: True })
+			Ok(with_held(assigned, { slot, held: HoldsScalar(replaced) }))
+		}
+		(Plain, value) if LowerTypes.is_value(value) => {
+			held = match LowerTypes.holds_of(kind) {
+				Holding(found) => found
+				NotHeld => crash "LowerStack.slot_written: a value of these kinds is held"
+			}
+			had = LowerStack.held_by(taken.low, slot)
+			if had != Unset and had != held {
+				return Err(LowerTypes.mixed_said(had, held))
+			}
+			written = if keep {
+				LowerStack.push(taken.low, { kind, instructions: [LocalTee(slot)] })
+			} else {
+				{ ..taken.low, out: taken.low.out.append(LocalSet(slot)) }
+			}
+			assigned = LowerStack.with_assigned(written, { slot, assigned: True })
+			Ok(with_held(assigned, { slot, held }))
+		}
+		(Plain, Function(_)) => Err("a function used as a value")
+		(Plain, other) => Err("a variable holding ${LowerTypes.kind_said(other)}")
+		(Known(made), Function(written)) if made == written and !keep =>
+			Ok(LowerStack.with_assigned(taken.low, { slot, assigned: True }))
+		(Known(_), _) => Err("a function declaration's name assigned")
+		(Table(name), ClassTable(made)) if name == made and !keep =>
+			Ok(LowerStack.with_assigned(taken.low, { slot, assigned: True }))
+		(Table(_), _) => Err("a class's table assigned")
+		(Constant(_), _) | (Captured, _) => Err("a variable a closure captures")
+	}
+}
+
+## A plain variable a `++`, `--` or `+=` changes, or why it can't be.
+changed_slot : Context, { low : Low, slot : U64 } -> Try(U64, Str)
+changed_slot = |context, { low, slot }| match written_use(context, slot) {
+	Plain =>
+		if LowerStack.is_assigned(low, slot) {
+			Ok(slot)
+		} else {
+			Err("a variable updated where it may not be assigned yet")
+		}
+	Known(_) => Err("a function declaration's name updated")
+	Table(_) => Err("a class's table updated")
+	Constant(_) | Captured => Err("a variable a closure captures")
 }

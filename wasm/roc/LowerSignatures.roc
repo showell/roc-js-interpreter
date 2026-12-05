@@ -63,50 +63,6 @@ LowerSignatures :: [].{
 		$hints
 	}
 
-	## The hints a code's pushes and stores onto an empty literal's array give,
-	## added to those found: the mark of what is put in, the first that isn't
-	## a number's winning, as a signature's kind does.
-	found_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
-	found_hints = |context, { states, earlier_hints }| {
-		var $found = earlier_hints
-		# A while loop over the places, not a `for` over a range, whose every step
-		# cost the dev build thousands of instructions, every code on every pass.
-		var $at = 0
-		while $at < states.len() {
-			put = match (
-				LowerTypes.item_at(states, $at),
-				LowerTypes.item_at(context.code.ops, $at),
-			) {
-				(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
-					state.kinds.take_last(3)
-				(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
-				_ => []
-			}
-			match put {
-				[Array(Pending(site)), _, given] =>
-					match LowerTypes.field_of_kind(given) {
-						Ok(field) => {
-							items = Settled(field)
-							match $found.find_first(|each| each.site == site) {
-								Ok(had) if had.held == Settled(Number) and items != had.held => {
-									others = $found.drop_if(|each| each.site == site)
-									$found = others.append({ site, held: items })
-								}
-								Ok(_) => {}
-								Err(_) => {
-									$found = $found.append({ site, held: items })
-								}
-							}
-						}
-						Err(_) => {}
-					}
-				_ => {}
-			}
-			$at = $at + 1
-		}
-		$found
-	}
-
 	## Each code's kinds from kava's signatures (KavaTyping.Proved's
 	## `signatures`, by each function's definition, which the `MakeClosure`
 	## that makes its code carries).
@@ -150,130 +106,6 @@ LowerSignatures :: [].{
 				}
 			},
 		)
-	}
-
-	## Whether a proof is of an integer type, `i32` or `i64`.
-	is_whole : KavaTyping.Proof -> Bool
-	is_whole = |proof| match proof {
-		Proved(Whole32) | Proved(Whole64) => True
-		_ => False
-	}
-
-	## The kind of a value of a proved type.
-	proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
-	proof_kind = |proof| match proof {
-		Proved(shape) =>
-			match shape_field(shape) {
-				Ok(field) => Typed(LowerTypes.kind_of_field(field))
-				Err(Untyped) => Untyped
-			}
-		Unknown => Untyped
-	}
-
-	## A type as an object's field holds it (Objects.roc): every number type a
-	## number, a record its fields in its type's order.
-	shape_field : KavaTypes.Shape -> Try(Fields.Field, [Untyped])
-	shape_field = |shape| match shape {
-		Number | Whole32 | Whole64 => Ok(Number)
-		Text => Ok(Text)
-		Boolean => Ok(Boolean)
-		Items(item) => Ok(Array(Settled(shape_field(item)?)))
-		Record(fields) => {
-			var $shape = []
-			for (key, field) in fields {
-				$shape = $shape.append({ key, field: shape_field(field)? })
-			}
-			Ok(Object($shape))
-		}
-		_ => Err(Untyped)
-	}
-
-	## The hints an empty literal's site takes from the typed place its value
-	## reaches (a return or a call's argument): each pending site in `found`
-	## put as the items `wanted` has there. A literal's type is its consumer's.
-	consumer_hints : Kind, Kind -> List(Hint)
-	consumer_hints = |found, wanted| match (found, wanted) {
-		(Array(had), Array(typed)) => item_hints(had, typed)
-		(Object(had), Object(typed)) => shape_hints(had, typed)
-		_ => []
-	}
-
-	item_hints : Fields.ArrayItem, Fields.ArrayItem -> List(Hint)
-	item_hints = |had, typed| match (had, typed) {
-		(Pending(site), _) => [{ site, held: typed }]
-		(Settled(inner), Settled(typed_inner)) => field_hints(inner, typed_inner)
-		_ => []
-	}
-
-	field_hints : Fields.Field, Fields.Field -> List(Hint)
-	field_hints = |had, typed| match (had, typed) {
-		(Array(inner), Array(typed_inner)) => item_hints(inner, typed_inner)
-		(Object(inner), Object(typed_inner)) => shape_hints(inner, typed_inner)
-		_ => []
-	}
-
-	shape_hints : Fields.Shape, Fields.Shape -> List(Hint)
-	shape_hints = |had, wanted|
-		had.join_map(
-			|{ key, field }|
-				match wanted.find_first(|each| each.key == key) {
-					Ok(typed_field) => field_hints(field, typed_field.field)
-					Err(_) => []
-				},
-		)
-
-	## The hints a code's returns and calls give its empty literals, from the
-	## typed signatures (`consumer_hints`), added to those found where their
-	## sites have none.
-	typed_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
-	typed_hints = |context, { states, earlier_hints }| {
-		var $found = earlier_hints
-		# A while loop over the places, not a `for` over a range, whose every step
-		# cost the dev build thousands of instructions, every code on every pass.
-		var $at = 0
-		while $at < states.len() {
-			given = match (
-				LowerTypes.item_at(states, $at),
-				LowerTypes.item_at(context.code.ops, $at),
-			) {
-				(Seen(state), Return) if !context.is_main =>
-					match state.kinds.last() {
-						Ok(kind) => consumer_hints(kind, context.signature.result)
-						Err(_) => []
-					}
-				(Seen(state), Call({ count, .. })) => {
-					size = state.kinds.len()
-					match state.kinds.get(size - 1 - count) {
-						Ok(Function(callee)) =>
-							match context.signatures.get(callee) {
-								Ok(signature) =>
-									state.kinds.drop_first(size - count).map_with_index(
-										|
-											kind,
-											place,
-										| (kind, place),
-									).join_map(
-										|(kind, place)|
-											match signature.parameters.get(place) {
-												Ok(wanted) => consumer_hints(kind, wanted)
-												Err(_) => []
-											},
-									)
-								Err(_) => []
-							}
-						_ => []
-					}
-				}
-				_ => []
-			}
-			for hint in given {
-				if !$found.any(|each| each.site == hint.site) {
-					$found = $found.append(hint)
-				}
-			}
-			$at = $at + 1
-		}
-		$found
 	}
 
 	## The signatures gathered (`signatures_of`), each parameter kava's types
@@ -452,125 +284,293 @@ LowerSignatures :: [].{
 			walks: List.repeat(Unwalked, program.codes.len()),
 		})
 	}
+}
 
-	## A kind found, or a number where none was.
-	seen_or_number : [Unseen, Seen(Kind)] -> Kind
-	seen_or_number = |seen| match seen {
-		Seen(kind) => kind
-		Unseen => Number
-	}
-
-	## A kind met at one more place. A number is every kind's first guess, so
-	## a pass may find one where a later pass finds another kind: any other
-	## kind wins over it, and of two others the first stays. The last lowering
-	## refuses a call or a return that still differs from its signature.
-	seen_with : [Unseen, Seen(Kind)], Kind -> [Unseen, Seen(Kind)]
-	seen_with = |seen, kind| match seen {
-		Unseen => Seen(kind)
-		Seen(Number) => Seen(kind)
-		Seen(_) => seen
-	}
-
-	## The kinds a code's calls pass to each function and its returns answer,
-	## added to those found.
-	found_signatures : Context,
-	{
-		index : U64,
-		states : States,
-		earlier_finds : List(
-			{ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] },
-		),
-	} -> Try(List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }), Str)
-	found_signatures = |context, { index, states, earlier_finds }| {
-		var $found = earlier_finds
-		# A while loop over the places, not a `for` over a range, whose every step
-		# cost the dev build thousands of instructions, every code on every pass.
-		var $at = 0
-		while $at < states.len() {
-			match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
-				(Seen(state), Call({ count, .. })) => {
-					size = state.kinds.len()
-					match state.kinds.get(size - 1 - count) {
-						Ok(Function(callee)) => {
-							had = LowerTypes.item_at($found, callee)
-							if had.parameters.len() == count {
-								var $parameters = had.parameters
-								for j in 0..<count {
-									kind = LowerTypes.item_at(state.kinds, size - count + j)
-									seen = seen_with(LowerTypes.item_at($parameters, j), kind)
-									$parameters = LowerTypes.item_set(
-										$parameters,
-										{ index: j, replacement: seen },
-									)
-								}
-								$found = LowerTypes.item_set(
-									$found,
-									{
-										index: callee,
-										replacement: { ..had, parameters: $parameters },
-									},
-								)
+## The hints a code's pushes and stores onto an empty literal's array give,
+## added to those found: the mark of what is put in, the first that isn't
+## a number's winning, as a signature's kind does.
+found_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
+found_hints = |context, { states, earlier_hints }| {
+	var $found = earlier_hints
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		put = match (
+			LowerTypes.item_at(states, $at),
+			LowerTypes.item_at(context.code.ops, $at),
+		) {
+			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
+				state.kinds.take_last(3)
+			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
+			_ => []
+		}
+		match put {
+			[Array(Pending(site)), _, given] =>
+				match LowerTypes.field_of_kind(given) {
+					Ok(field) => {
+						items = Settled(field)
+						match $found.find_first(|each| each.site == site) {
+							Ok(had) if had.held == Settled(Number) and items != had.held => {
+								others = $found.drop_if(|each| each.site == site)
+								$found = others.append({ site, held: items })
+							}
+							Ok(_) => {}
+							Err(_) => {
+								$found = $found.append({ site, held: items })
 							}
 						}
-						_ => {}
 					}
+					Err(_) => {}
 				}
-				# A method's call: the receiver its first parameter, then the arguments.
-				(Seen(state), CallMethod({ site, .. })) => {
-					count = site.count
-					size = state.kinds.len()
-					# A floored quotient's `Math.floor` has left the stack already.
-					callee_kind = if size >= count + 2 {
-						state.kinds.get(size - 1 - count)
-					} else {
-						Err(OutOfBounds)
-					}
-					match callee_kind {
-						Ok(MethodOf(callee)) => {
-							had = LowerTypes.item_at($found, callee)
-							if had.parameters.len() == count + 1 {
-								given = [
-									LowerTypes.item_at(state.kinds, size - 2 - count),
-								].concat(state.kinds.drop_first(size - count))
-								var $parameters = had.parameters
-								for j in 0..<(count + 1) {
-									seen = seen_with(
-										LowerTypes.item_at($parameters, j),
-										LowerTypes.item_at(given, j),
-									)
-									$parameters = LowerTypes.item_set(
-										$parameters,
-										{ index: j, replacement: seen },
-									)
-								}
-								$found = LowerTypes.item_set(
-									$found,
-									{
-										index: callee,
-										replacement: { ..had, parameters: $parameters },
-									},
+			_ => {}
+		}
+		$at = $at + 1
+	}
+	$found
+}
+
+## Whether a proof is of an integer type, `i32` or `i64`.
+is_whole : KavaTyping.Proof -> Bool
+is_whole = |proof| match proof {
+	Proved(Whole32) | Proved(Whole64) => True
+	_ => False
+}
+
+## The kind of a value of a proved type.
+proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
+proof_kind = |proof| match proof {
+	Proved(shape) =>
+		match shape_field(shape) {
+			Ok(field) => Typed(LowerTypes.kind_of_field(field))
+			Err(Untyped) => Untyped
+		}
+	Unknown => Untyped
+}
+
+## A type as an object's field holds it (Objects.roc): every number type a
+## number, a record its fields in its type's order.
+shape_field : KavaTypes.Shape -> Try(Fields.Field, [Untyped])
+shape_field = |shape| match shape {
+	Number | Whole32 | Whole64 => Ok(Number)
+	Text => Ok(Text)
+	Boolean => Ok(Boolean)
+	Items(item) => Ok(Array(Settled(shape_field(item)?)))
+	Record(fields) => {
+		var $shape = []
+		for (key, field) in fields {
+			$shape = $shape.append({ key, field: shape_field(field)? })
+		}
+		Ok(Object($shape))
+	}
+	_ => Err(Untyped)
+}
+
+## The hints an empty literal's site takes from the typed place its value
+## reaches (a return or a call's argument): each pending site in `found`
+## put as the items `wanted` has there. A literal's type is its consumer's.
+consumer_hints : Kind, Kind -> List(Hint)
+consumer_hints = |found, wanted| match (found, wanted) {
+	(Array(had), Array(typed)) => item_hints(had, typed)
+	(Object(had), Object(typed)) => shape_hints(had, typed)
+	_ => []
+}
+
+item_hints : Fields.ArrayItem, Fields.ArrayItem -> List(Hint)
+item_hints = |had, typed| match (had, typed) {
+	(Pending(site), _) => [{ site, held: typed }]
+	(Settled(inner), Settled(typed_inner)) => field_hints(inner, typed_inner)
+	_ => []
+}
+
+field_hints : Fields.Field, Fields.Field -> List(Hint)
+field_hints = |had, typed| match (had, typed) {
+	(Array(inner), Array(typed_inner)) => item_hints(inner, typed_inner)
+	(Object(inner), Object(typed_inner)) => shape_hints(inner, typed_inner)
+	_ => []
+}
+
+shape_hints : Fields.Shape, Fields.Shape -> List(Hint)
+shape_hints = |had, wanted|
+	had.join_map(
+		|{ key, field }|
+			match wanted.find_first(|each| each.key == key) {
+				Ok(typed_field) => field_hints(field, typed_field.field)
+				Err(_) => []
+			},
+	)
+
+## The hints a code's returns and calls give its empty literals, from the
+## typed signatures (`consumer_hints`), added to those found where their
+## sites have none.
+typed_hints : Context, { states : States, earlier_hints : List(Hint) } -> List(Hint)
+typed_hints = |context, { states, earlier_hints }| {
+	var $found = earlier_hints
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		given = match (
+			LowerTypes.item_at(states, $at),
+			LowerTypes.item_at(context.code.ops, $at),
+		) {
+			(Seen(state), Return) if !context.is_main =>
+				match state.kinds.last() {
+					Ok(kind) => consumer_hints(kind, context.signature.result)
+					Err(_) => []
+				}
+			(Seen(state), Call({ count, .. })) => {
+				size = state.kinds.len()
+				match state.kinds.get(size - 1 - count) {
+					Ok(Function(callee)) =>
+						match context.signatures.get(callee) {
+							Ok(signature) =>
+								state.kinds.drop_first(size - count).map_with_index(
+									|
+										kind,
+										place,
+									| (kind, place),
+								).join_map(
+									|(kind, place)|
+										match signature.parameters.get(place) {
+											Ok(wanted) => consumer_hints(kind, wanted)
+											Err(_) => []
+										},
+								)
+							Err(_) => []
+						}
+					_ => []
+				}
+			}
+			_ => []
+		}
+		for hint in given {
+			if !$found.any(|each| each.site == hint.site) {
+				$found = $found.append(hint)
+			}
+		}
+		$at = $at + 1
+	}
+	$found
+}
+
+## A kind found, or a number where none was.
+seen_or_number : [Unseen, Seen(Kind)] -> Kind
+seen_or_number = |seen| match seen {
+	Seen(kind) => kind
+	Unseen => Number
+}
+
+## A kind met at one more place. A number is every kind's first guess, so
+## a pass may find one where a later pass finds another kind: any other
+## kind wins over it, and of two others the first stays. The last lowering
+## refuses a call or a return that still differs from its signature.
+seen_with : [Unseen, Seen(Kind)], Kind -> [Unseen, Seen(Kind)]
+seen_with = |seen, kind| match seen {
+	Unseen => Seen(kind)
+	Seen(Number) => Seen(kind)
+	Seen(_) => seen
+}
+
+## The kinds a code's calls pass to each function and its returns answer,
+## added to those found.
+found_signatures : Context,
+{
+	index : U64,
+	states : States,
+	earlier_finds : List(
+		{ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] },
+	),
+} -> Try(List({ parameters : List([Unseen, Seen(Kind)]), result : [Unseen, Seen(Kind)] }), Str)
+found_signatures = |context, { index, states, earlier_finds }| {
+	var $found = earlier_finds
+	# A while loop over the places, not a `for` over a range, whose every step
+	# cost the dev build thousands of instructions, every code on every pass.
+	var $at = 0
+	while $at < states.len() {
+		match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
+			(Seen(state), Call({ count, .. })) => {
+				size = state.kinds.len()
+				match state.kinds.get(size - 1 - count) {
+					Ok(Function(callee)) => {
+						had = LowerTypes.item_at($found, callee)
+						if had.parameters.len() == count {
+							var $parameters = had.parameters
+							for j in 0..<count {
+								kind = LowerTypes.item_at(state.kinds, size - count + j)
+								seen = seen_with(LowerTypes.item_at($parameters, j), kind)
+								$parameters = LowerTypes.item_set(
+									$parameters,
+									{ index: j, replacement: seen },
 								)
 							}
-						}
-						_ => {}
-					}
-				}
-				(Seen(state), Return) =>
-					match state.kinds.last() {
-						Ok(kind) if !context.is_main => {
-							had = LowerTypes.item_at($found, index)
-							result = seen_with(had.result, kind)
 							$found = LowerTypes.item_set(
 								$found,
-								{ index, replacement: { ..had, result } },
+								{
+									index: callee,
+									replacement: { ..had, parameters: $parameters },
+								},
 							)
 						}
-						_ => {}
 					}
-				_ => {}
+					_ => {}
+				}
 			}
-			$at = $at + 1
+			# A method's call: the receiver its first parameter, then the arguments.
+			(Seen(state), CallMethod({ site, .. })) => {
+				count = site.count
+				size = state.kinds.len()
+				# A floored quotient's `Math.floor` has left the stack already.
+				callee_kind = if size >= count + 2 {
+					state.kinds.get(size - 1 - count)
+				} else {
+					Err(OutOfBounds)
+				}
+				match callee_kind {
+					Ok(MethodOf(callee)) => {
+						had = LowerTypes.item_at($found, callee)
+						if had.parameters.len() == count + 1 {
+							given = [
+								LowerTypes.item_at(state.kinds, size - 2 - count),
+							].concat(state.kinds.drop_first(size - count))
+							var $parameters = had.parameters
+							for j in 0..<(count + 1) {
+								seen = seen_with(
+									LowerTypes.item_at($parameters, j),
+									LowerTypes.item_at(given, j),
+								)
+								$parameters = LowerTypes.item_set(
+									$parameters,
+									{ index: j, replacement: seen },
+								)
+							}
+							$found = LowerTypes.item_set(
+								$found,
+								{
+									index: callee,
+									replacement: { ..had, parameters: $parameters },
+								},
+							)
+						}
+					}
+					_ => {}
+				}
+			}
+			(Seen(state), Return) =>
+				match state.kinds.last() {
+					Ok(kind) if !context.is_main => {
+						had = LowerTypes.item_at($found, index)
+						result = seen_with(had.result, kind)
+						$found = LowerTypes.item_set(
+							$found,
+							{ index, replacement: { ..had, result } },
+						)
+					}
+					_ => {}
+				}
+			_ => {}
 		}
-		Ok($found)
+		$at = $at + 1
 	}
+	Ok($found)
 }

@@ -77,92 +77,6 @@ LowerWalk :: [].{
 			_ => states_of(context, parameters)
 		}
 
-	## Whether the last lowering's walk of a code would take every step its
-	## gathering walk took (`walk`, which passed by no refusal), and so find
-	## its states. The two contexts differ in the signatures (resolved and made
-	## `Integer`s, `integer_signatures`), the hints, the top-level constants'
-	## kinds and `gathering`; each read of those is the same here:
-	## - its own parameters, rested (`resting_kind`): a walk reads them as the
-	##   first state's holds (`holds_of`, a number's for an `Integer` too) and
-	##   as `integer_slots`, which makes a read, a write, a `++` or a `+=` of
-	##   the slot (`plain_read`, `variable_written`, `update_slot`, `slot_sum`)
-	##   answer an `Integer` where it answered a number, with the same holds and
-	##   no refusal either way; a state's kinds are rested, and each place a run
-	##   of its own, so no other instruction meets that `Integer`;
-	## - the class constructors' parameters, rested (`instances` takes an
-	##   `Integer` as a number);
-	## - the results of the codes it calls (`called_codes`); a call reads their
-	##   parameters only to make its arguments `Integer`s or numbers, which
-	##   it then takes off, and in the check below;
-	## - the top-level constants, the same (`constants_kept`);
-	## - no pending site anywhere: none in what it reads and no empty array
-	##   literal (the one maker of one, `array_made`), so `hint_items`, the
-	##   hints (`item_kind`) and the pending exceptions of `array_made` and
-	##   `item_fits` are never read;
-	## - the checks a gathering walk skips (`gathering`): a `return`'s result
-	##   and a call's arguments against the signature, each reading the kinds
-	##   at its place alone, which a walk without a clash sets once, so each is
-	##   tried once, at its state.
-	## The bound and the rest of the context are the same in both.
-	reads_kept : Context, { walk : StatesWalk, settled : Settled } -> Bool
-	reads_kept = |context, { walk, settled }| {
-		plain = context.scalar_sites.is_empty() and context.unchecked.is_empty()
-		if !plain or !settled.constants_kept {
-			return False
-		}
-		rested = |kinds| kinds.map(LowerStack.resting_kind)
-		clear = |kinds| !kinds.any(LowerTypes.is_pending_kind)
-		gathered_own = LowerTypes.item_at(settled.signatures, context.index).parameters
-		own_kept = rested(gathered_own) == rested(context.signature.parameters)
-			and clear(gathered_own)
-		constructors_kept = context.classes.all(
-			|class| {
-				was = LowerTypes.item_at(settled.signatures, class.construct).parameters
-				clear(was) and rested(was) == rested(
-					LowerTypes.item_at(context.signatures, class.construct).parameters,
-				)
-			},
-		)
-		results_kept = called_codes(context.code, walk.states).all(
-			|callee| {
-				was = LowerTypes.item_at(settled.signatures, callee).result
-				!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(
-					context.signatures,
-					callee,
-				).result
-			},
-		)
-		empty_literal = context.code.ops.any(
-			|instruction|
-				match instruction {
-					MakeArray(0) => True
-					_ => False
-				},
-		)
-		if !own_kept or !constructors_kept or !results_kept or empty_literal {
-			return False
-		}
-		# Each `return` and call passes the last lowering's checks at its place's
-		# state.
-		states = walk.states
-		var $at = 0
-		while $at < states.len() {
-			checked = match (
-				LowerTypes.item_at(states, $at),
-				LowerTypes.item_at(context.code.ops, $at),
-			) {
-				(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
-					successors(context, { at: $at, state }).is_ok()
-				_ => True
-			}
-			if !checked {
-				return False
-			}
-			$at = $at + 1
-		}
-		True
-	}
-
 	## The state at each place of the code, or the first refusal: a worklist
 	## over the places until no state changes.
 	states_of : Context, U64 -> Try(States, Refusal)
@@ -249,116 +163,202 @@ LowerWalk :: [].{
 		}
 		Ok({ states: $states, clean: $clean })
 	}
+}
 
-	## A state arriving at a place merged with what the place had: the slots
-	## assigned on both ways, each slot's kind from either, and the same kinds
-	## on the stack, or a clash and why.
-	merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash(Str)]
-	merged_state = |old, arriving_integers| match old {
-		Unseen => Changed(arriving_integers)
-		Seen(seen) =>
-			if seen.kinds != arriving_integers.kinds {
-				Clash("values of different kinds meeting at one place")
+## Whether the last lowering's walk of a code would take every step its
+## gathering walk took (`walk`, which passed by no refusal), and so find
+## its states. The two contexts differ in the signatures (resolved and made
+## `Integer`s, `integer_signatures`), the hints, the top-level constants'
+## kinds and `gathering`; each read of those is the same here:
+## - its own parameters, rested (`resting_kind`): a walk reads them as the
+##   first state's holds (`holds_of`, a number's for an `Integer` too) and
+##   as `integer_slots`, which makes a read, a write, a `++` or a `+=` of
+##   the slot (`plain_read`, `variable_written`, `update_slot`, `slot_sum`)
+##   answer an `Integer` where it answered a number, with the same holds and
+##   no refusal either way; a state's kinds are rested, and each place a run
+##   of its own, so no other instruction meets that `Integer`;
+## - the class constructors' parameters, rested (`instances` takes an
+##   `Integer` as a number);
+## - the results of the codes it calls (`called_codes`); a call reads their
+##   parameters only to make its arguments `Integer`s or numbers, which
+##   it then takes off, and in the check below;
+## - the top-level constants, the same (`constants_kept`);
+## - no pending site anywhere: none in what it reads and no empty array
+##   literal (the one maker of one, `array_made`), so `hint_items`, the
+##   hints (`item_kind`) and the pending exceptions of `array_made` and
+##   `item_fits` are never read;
+## - the checks a gathering walk skips (`gathering`): a `return`'s result
+##   and a call's arguments against the signature, each reading the kinds
+##   at its place alone, which a walk without a clash sets once, so each is
+##   tried once, at its state.
+## The bound and the rest of the context are the same in both.
+reads_kept : Context, { walk : StatesWalk, settled : Settled } -> Bool
+reads_kept = |context, { walk, settled }| {
+	plain = context.scalar_sites.is_empty() and context.unchecked.is_empty()
+	if !plain or !settled.constants_kept {
+		return False
+	}
+	rested = |kinds| kinds.map(LowerStack.resting_kind)
+	clear = |kinds| !kinds.any(LowerTypes.is_pending_kind)
+	gathered_own = LowerTypes.item_at(settled.signatures, context.index).parameters
+	own_kept = rested(gathered_own) == rested(context.signature.parameters)
+		and clear(gathered_own)
+	constructors_kept = context.classes.all(
+		|class| {
+			was = LowerTypes.item_at(settled.signatures, class.construct).parameters
+			clear(was) and rested(was) == rested(
+				LowerTypes.item_at(context.signatures, class.construct).parameters,
+			)
+		},
+	)
+	results_kept = LowerWalk.called_codes(context.code, walk.states).all(
+		|callee| {
+			was = LowerTypes.item_at(settled.signatures, callee).result
+			!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(
+				context.signatures,
+				callee,
+			).result
+		},
+	)
+	empty_literal = context.code.ops.any(
+		|instruction|
+			match instruction {
+				MakeArray(0) => True
+				_ => False
+			},
+	)
+	if !own_kept or !constructors_kept or !results_kept or empty_literal {
+		return False
+	}
+	# Each `return` and call passes the last lowering's checks at its place's
+	# state.
+	states = walk.states
+	var $at = 0
+	while $at < states.len() {
+		checked = match (
+			LowerTypes.item_at(states, $at),
+			LowerTypes.item_at(context.code.ops, $at),
+		) {
+			(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
+				successors(context, { at: $at, state }).is_ok()
+			_ => True
+		}
+		if !checked {
+			return False
+		}
+		$at = $at + 1
+	}
+	True
+}
+
+## A state arriving at a place merged with what the place had: the slots
+## assigned on both ways, each slot's kind from either, and the same kinds
+## on the stack, or a clash and why.
+merged_state : [Unseen, Seen(State)], State -> [Same, Changed(State), Clash(Str)]
+merged_state = |old, arriving_integers| match old {
+	Unseen => Changed(arriving_integers)
+	Seen(seen) =>
+		if seen.kinds != arriving_integers.kinds {
+			Clash("values of different kinds meeting at one place")
+		} else {
+			# A read first, so a meeting that changes nothing (most of them, a
+			# loop's head met again) copies neither of a large frame's lists.
+			var $changes = False
+			for slot in 0..<seen.assigned.len() {
+				had = LowerTypes.item_at(seen.holds, slot)
+				held = LowerTypes.item_at(arriving_integers.holds, slot)
+				if had != Unset and held != Unset and held != had {
+					return Clash(LowerTypes.mixed_said(had, held))
+				}
+				dropped = LowerTypes.item_at(seen.assigned, slot) and !LowerTypes.item_at(
+					arriving_integers.assigned,
+					slot,
+				)
+				if dropped or (had == Unset and held != Unset) {
+					$changes = True
+				}
+			}
+			if !$changes {
+				Same
 			} else {
-				# A read first, so a meeting that changes nothing (most of them, a
-				# loop's head met again) copies neither of a large frame's lists.
-				var $changes = False
+				var $merged = seen.assigned
+				var $holds = seen.holds
 				for slot in 0..<seen.assigned.len() {
-					had = LowerTypes.item_at(seen.holds, slot)
-					held = LowerTypes.item_at(arriving_integers.holds, slot)
-					if had != Unset and held != Unset and held != had {
-						return Clash(LowerTypes.mixed_said(had, held))
-					}
-					dropped = LowerTypes.item_at(seen.assigned, slot) and !LowerTypes.item_at(
+					both = LowerTypes.item_at(seen.assigned, slot) and LowerTypes.item_at(
 						arriving_integers.assigned,
 						slot,
 					)
-					if dropped or (had == Unset and held != Unset) {
-						$changes = True
+					$merged = LowerTypes.item_set($merged, { index: slot, replacement: both })
+					if LowerTypes.item_at(seen.holds, slot) == Unset {
+						held = LowerTypes.item_at(arriving_integers.holds, slot)
+						$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
 					}
 				}
-				if !$changes {
-					Same
-				} else {
-					var $merged = seen.assigned
-					var $holds = seen.holds
-					for slot in 0..<seen.assigned.len() {
-						both = LowerTypes.item_at(seen.assigned, slot) and LowerTypes.item_at(
-							arriving_integers.assigned,
-							slot,
-						)
-						$merged = LowerTypes.item_set($merged, { index: slot, replacement: both })
-						if LowerTypes.item_at(seen.holds, slot) == Unset {
-							held = LowerTypes.item_at(arriving_integers.holds, slot)
-							$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
-						}
-					}
-					Changed({
-						kinds: seen.kinds,
-						assigned: $merged,
-						holds: $holds,
-					})
-				}
-			}
-	}
-
-	## The places an instruction goes on to, each with the state there.
-	successors : Context, { at : U64, state : State } -> Try(List({ to : U64, state : State }), Str)
-	successors = |context, { at, state }| {
-		layout = {
-			frame: context.code.frame_size,
-			texts: 0,
-			routines: context.routines,
-			integers: 0,
-			scalars: Unplaced,
-		}
-		low = LowerStack.run_start(state, { layout, out: [] })
-		instruction = LowerTypes.item_at(context.code.ops, at)
-		match instruction {
-			Jump(_) | Loop(_) =>
-				match Successors.of(instruction, at) {
-					Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
-					Loops(BeforeStart) => Err("a jump before the code's start")
-					Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
-						crash "LowerWalk.successors: a Jump or a Loop goes"
-				}
-			JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
-				match Successors.of(instruction, at) {
-					Branches(target) | Steps(target) =>
-						branch_successors(context, { low, instruction, at, target, state })
-					Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
-						crash "LowerWalk.successors: a conditional jump branches"
-				}
-			Return | Finish => {
-				_ = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
-				Ok([])
-			}
-			_ => {
-				after = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
-				# A place's kinds are those its run starts with, where every
-				# `Integer` rests as a number (`settled_run`), so two ways that meet
-				# there hold the same kinds.
-				kinds = after.stack_entries.map(|entry| LowerStack.resting_kind(entry.kind))
-				Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
+				Changed({
+					kinds: seen.kinds,
+					assigned: $merged,
+					holds: $holds,
+				})
 			}
 		}
-	}
+}
 
-	## A conditional jump's two ways: its target, with the kinds the jump
-	## keeps, and the next place, with those that fall through.
-	branch_successors : Context,
-	{
-		low : Low,
-		instruction : Bytecode.Op,
-		at : U64,
-		target : U64,
-		state : State,
-	} -> Try(List({ to : U64, state : State }), Str)
-	branch_successors = |context, { low, instruction, at, target, state }| {
-		jumped = LowerInstructions.jump_lowered(context, { low, instruction })?
-		Ok([
-			{ to: target, state: { ..state, kinds: jumped.taken_kinds } },
-			{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
-		])
+## The places an instruction goes on to, each with the state there.
+successors : Context, { at : U64, state : State } -> Try(List({ to : U64, state : State }), Str)
+successors = |context, { at, state }| {
+	layout = {
+		frame: context.code.frame_size,
+		texts: 0,
+		routines: context.routines,
+		integers: 0,
+		scalars: Unplaced,
 	}
+	low = LowerStack.run_start(state, { layout, out: [] })
+	instruction = LowerTypes.item_at(context.code.ops, at)
+	match instruction {
+		Jump(_) | Loop(_) =>
+			match Successors.of(instruction, at) {
+				Jumps(to) | Loops(At(to)) => Ok([{ to, state }])
+				Loops(BeforeStart) => Err("a jump before the code's start")
+				Falls | Branches(_) | Steps(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "successors: a Jump or a Loop goes"
+			}
+		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) | JumpIfSame(_) | IterNext(_) =>
+			match Successors.of(instruction, at) {
+				Branches(target) | Steps(target) =>
+					branch_successors(context, { low, instruction, at, target, state })
+				Falls | Jumps(_) | Loops(_) | Guards(_) | Returns | Throws | Faults =>
+					crash "successors: a conditional jump branches"
+			}
+		Return | Finish => {
+			_ = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
+			Ok([])
+		}
+		_ => {
+			after = LowerInstructions.instruction_lowered(context, { at, instruction, low })?
+			# A place's kinds are those its run starts with, where every
+			# `Integer` rests as a number (`settled_run`), so two ways that meet
+			# there hold the same kinds.
+			kinds = after.stack_entries.map(|entry| LowerStack.resting_kind(entry.kind))
+			Ok([{ to: at + 1, state: { kinds, assigned: after.assigned, holds: after.holds } }])
+		}
+	}
+}
+
+## A conditional jump's two ways: its target, with the kinds the jump
+## keeps, and the next place, with those that fall through.
+branch_successors : Context,
+{
+	low : Low,
+	instruction : Bytecode.Op,
+	at : U64,
+	target : U64,
+	state : State,
+} -> Try(List({ to : U64, state : State }), Str)
+branch_successors = |context, { low, instruction, at, target, state }| {
+	jumped = LowerInstructions.jump_lowered(context, { low, instruction })?
+	Ok([
+		{ to: target, state: { ..state, kinds: jumped.taken_kinds } },
+		{ to: at + 1, state: { ..state, kinds: jumped.fall_kinds } },
+	])
 }

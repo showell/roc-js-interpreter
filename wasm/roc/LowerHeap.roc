@@ -189,45 +189,6 @@ LowerHeap :: [].{
 		Pending(_) => crash "LowerHeap.emitted_field: the last lowering settles every array's items"
 	}
 
-	## Whether a value of `given` may be put in an array whose items each hold
-	## `held`: its field is theirs, or, while the kinds are gathered, one of them
-	## is still pending.
-	item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
-	item_fits = |context, { held: items, given }| {
-		field = LowerTypes.field_of_kind(given)
-			.map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
-		pending = Fields.is_item_pending(items) or Fields.is_pending(field)
-		if Settled(field) == items or (context.gathering and pending) {
-			Ok({})
-		} else {
-			match item_kind(context, items) {
-				Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
-					Err("an array of ${items_said(kind)} given one of another shape")
-				Ok(kind) =>
-					Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
-				Err(why) => Err(why)
-			}
-		}
-	}
-
-	## What an array of items of a kind holds, for a refusal.
-	items_said : Kind -> Str
-	items_said = |kind| match kind {
-		Number => "numbers"
-		Text => "strings"
-		Boolean => "booleans"
-		Array(_) => "arrays"
-		_ => "objects"
-	}
-
-	## The call of the array routine that does what the numbers' routine
-	## `number` does, for an array of these items.
-	array_routine : Low, { held : Fields.Field, number : U64 } -> Wasm.Instruction
-	array_routine = |low, chosen| {
-		first = low.routines + Strings.routines_count
-		Call(first + Arrays.routine_of(chosen))
-	}
-
 	## `a[i]` of the array and index on top: the item as its kind's wasm value.
 	## Where kava found the read's trap, `item_guarded` has already tested the
 	## index against the array, so the item is loaded in line, with no routine's
@@ -412,63 +373,6 @@ LowerHeap :: [].{
 		}
 	}
 
-	## `a[i] = x` of a number, the array, the index and `x` on top, by the
-	## scratch locals: an index inside the array is stored in line, and any
-	## other goes to the `store` routine, which pushes at the length and traps
-	## elsewhere. `x` is left.
-	number_stored : Low, Wasm.Instruction -> List(Wasm.Instruction)
-	number_stored = |low, store| {
-		index = low.frame
-		x = low.frame + 1
-		array = low.texts
-		record = [LocalGet(array), I32WrapI64]
-		# The index is whole, not below 0 and below the length.
-		inside = [
-			I64Load(Arrays.length_place),
-			F64ConvertI64U,
-			F64Lt,
-			I32And,
-			LocalGet(index),
-			F64Trunc,
-			LocalGet(index),
-			F64Eq,
-			I32And,
-		]
-		stored_or_called = [
-			I32Load(Arrays.items_place),
-			LocalGet(index),
-			I32TruncF64U,
-			I32Const(3),
-			I32Shl,
-			I32Add,
-			LocalGet(x),
-			F64Store(Arrays.item_place),
-			LocalGet(x),
-			Else,
-			LocalGet(array),
-			LocalGet(index),
-			LocalGet(x),
-			store,
-			End,
-		]
-		taken = [
-			LocalSet(x),
-			LocalSet(index),
-			LocalSet(array),
-			LocalGet(index),
-			F64Const(0.0),
-			F64Ge,
-			LocalGet(index),
-		]
-		List.join([
-			taken,
-			record,
-			inside.append(If(Value(F64))),
-			record,
-			stored_or_called,
-		])
-	}
-
 	## `a.push(x, y, ...)` of `count` items (the array, its `push` and the items
 	## on top): each pushed in order, as `push` of one does, the last new length
 	## left.
@@ -514,17 +418,6 @@ LowerHeap :: [].{
 		low,
 		number,
 	| low.routines + Strings.routines_count + Arrays.routines_count + number
-
-	## A refusal of a field written with a value of another kind than its own.
-	field_mixed : {
-		key : Str,
-		had : Fields.Field,
-		given : Kind,
-	} -> Str
-	field_mixed = |{ key, had, given }| {
-		held = LowerTypes.kind_said(LowerTypes.kind_of_field(had))
-		"the field `${key}` holding ${held} and ${LowerTypes.kind_said(given)}"
-	}
 
 	## An object literal's field `key: value`, the value on top and the object
 	## under it: a key new to the literal added at the next entry, and the
@@ -722,83 +615,190 @@ LowerHeap :: [].{
 			Ok(LowerStack.push(low, { kind: Scalar({ site, shape: [] }), instructions: [] }))
 		}
 	}
+}
 
-	## A scalar replaced literal's field `key: value`, the value on top (in its
-	## local, `field_set` spilled the stack) and the object under it: the value
-	## set in the field's local, a key new to the literal added to its shape.
-	scalar_field_set : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
-	scalar_field_set = |ready, { replaced, key }| {
-		size = ready.stack_entries.len()
-		given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-		field = LowerTypes.field_of_kind(given)?
-		(slot, made) = match Objects.field_of(replaced.shape, key) {
-			Ok(found) if found.field == field => (found.slot, replaced.shape)
-			Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
-			Err(Missing) => (replaced.shape.len(), replaced.shape.append({ key, field }))
+## Whether a value of `given` may be put in an array whose items each hold
+## `held`: its field is theirs, or, while the kinds are gathered, one of them
+## is still pending.
+item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
+item_fits = |context, { held: items, given }| {
+	field = LowerTypes.field_of_kind(given)
+		.map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
+	pending = Fields.is_item_pending(items) or Fields.is_pending(field)
+	if Settled(field) == items or (context.gathering and pending) {
+		Ok({})
+	} else {
+		match LowerHeap.item_kind(context, items) {
+			Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
+				Err("an array of ${items_said(kind)} given one of another shape")
+			Ok(kind) =>
+				Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
+			Err(why) => Err(why)
 		}
-		local = field_local(ready, { site: replaced.site, slot })?
-		code = LowerStack.read_instructions(ready, size - 1).append(LocalSet(local))
-		entry = { kind: Scalar({ ..replaced, shape: made }), held: Virtual }
-		Ok({
-			..ready,
-			stack_entries: ready.stack_entries.take_first(size - 2).append(entry),
-			out: ready.out.concat(code),
-		})
 	}
+}
 
-	## `o.k = v` of a scalar replaced object, the value on top (spilled) and the
-	## object under it: the value set in the field's local, and left.
-	scalar_written : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
-	scalar_written = |ready, { replaced, key }| {
-		size = ready.stack_entries.len()
-		found = match Objects.field_of(replaced.shape, key) {
-			Ok(entry) => entry
-			Err(Missing) => return Err("the key `${key}` added to an object after its literal")
-		}
-		given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
-		if LowerTypes.field_of_kind(given)? != found.field {
-			return Err(field_mixed({ key, had: found.field, given }))
-		}
-		local = field_local(ready, { site: replaced.site, slot: found.slot })?
-		value_instructions = LowerStack.read_instructions(ready, size - 1)
-		rest = {
-			..ready,
-			stack_entries: ready.stack_entries.take_first(size - 2),
-			out: ready.out.concat(value_instructions).append(LocalSet(local)),
-		}
-		Ok(LowerStack.push(rest, { kind: given, instructions: value_instructions }))
-	}
+## What an array of items of a kind holds, for a refusal.
+items_said : Kind -> Str
+items_said = |kind| match kind {
+	Number => "numbers"
+	Text => "strings"
+	Boolean => "booleans"
+	Array(_) => "arrays"
+	_ => "objects"
+}
 
-	## `o.k++` and its kin of a scalar replaced object on top, a number's field:
-	## its local stepped, the old number left (postfix) or the new (prefix).
-	scalar_updated : Low,
-	{
-		replaced : Replaced,
-		key : Str,
-		step : Bytecode.Update,
-	} -> Try(Low, Str)
-	scalar_updated = |ready, { replaced, key, step }| {
-		found = object_entry({ shape: replaced.shape, key })?
-		if found.field != Number {
-			return Err("`++` or `--` of the field `${key}`, which isn't a number")
-		}
-		local = field_local(ready, { site: replaced.site, slot: found.slot })?
-		code = match step.fixity {
-			Postfix => [
-				LocalGet(local),
-				LocalGet(local),
-				F64Const(step.delta),
-				F64Add,
-				LocalSet(local),
-			]
-			Prefix => [
-				LocalGet(local),
-				F64Const(step.delta),
-				F64Add,
-				LocalTee(local),
-			]
-		}
-		rest = { ..ready, stack_entries: ready.stack_entries.drop_last(1) }
-		Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
+## The call of the array routine that does what the numbers' routine
+## `number` does, for an array of these items.
+array_routine : Low, { held : Fields.Field, number : U64 } -> Wasm.Instruction
+array_routine = |low, chosen| {
+	first = low.routines + Strings.routines_count
+	Call(first + Arrays.routine_of(chosen))
+}
+
+## `a[i] = x` of a number, the array, the index and `x` on top, by the
+## scratch locals: an index inside the array is stored in line, and any
+## other goes to the `store` routine, which pushes at the length and traps
+## elsewhere. `x` is left.
+number_stored : Low, Wasm.Instruction -> List(Wasm.Instruction)
+number_stored = |low, store| {
+	index = low.frame
+	x = low.frame + 1
+	array = low.texts
+	record = [LocalGet(array), I32WrapI64]
+	# The index is whole, not below 0 and below the length.
+	inside = [
+		I64Load(Arrays.length_place),
+		F64ConvertI64U,
+		F64Lt,
+		I32And,
+		LocalGet(index),
+		F64Trunc,
+		LocalGet(index),
+		F64Eq,
+		I32And,
+	]
+	stored_or_called = [
+		I32Load(Arrays.items_place),
+		LocalGet(index),
+		I32TruncF64U,
+		I32Const(3),
+		I32Shl,
+		I32Add,
+		LocalGet(x),
+		F64Store(Arrays.item_place),
+		LocalGet(x),
+		Else,
+		LocalGet(array),
+		LocalGet(index),
+		LocalGet(x),
+		store,
+		End,
+	]
+	taken = [
+		LocalSet(x),
+		LocalSet(index),
+		LocalSet(array),
+		LocalGet(index),
+		F64Const(0.0),
+		F64Ge,
+		LocalGet(index),
+	]
+	List.join([
+		taken,
+		record,
+		inside.append(If(Value(F64))),
+		record,
+		stored_or_called,
+	])
+}
+
+## A refusal of a field written with a value of another kind than its own.
+field_mixed : {
+	key : Str,
+	had : Fields.Field,
+	given : Kind,
+} -> Str
+field_mixed = |{ key, had, given }| {
+	held = LowerTypes.kind_said(LowerTypes.kind_of_field(had))
+	"the field `${key}` holding ${held} and ${LowerTypes.kind_said(given)}"
+}
+
+## A scalar replaced literal's field `key: value`, the value on top (in its
+## local, `field_set` spilled the stack) and the object under it: the value
+## set in the field's local, a key new to the literal added to its shape.
+scalar_field_set : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
+scalar_field_set = |ready, { replaced, key }| {
+	size = ready.stack_entries.len()
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	field = LowerTypes.field_of_kind(given)?
+	(slot, made) = match Objects.field_of(replaced.shape, key) {
+		Ok(found) if found.field == field => (found.slot, replaced.shape)
+		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
+		Err(Missing) => (replaced.shape.len(), replaced.shape.append({ key, field }))
 	}
+	local = LowerHeap.field_local(ready, { site: replaced.site, slot })?
+	code = LowerStack.read_instructions(ready, size - 1).append(LocalSet(local))
+	entry = { kind: Scalar({ ..replaced, shape: made }), held: Virtual }
+	Ok({
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2).append(entry),
+		out: ready.out.concat(code),
+	})
+}
+
+## `o.k = v` of a scalar replaced object, the value on top (spilled) and the
+## object under it: the value set in the field's local, and left.
+scalar_written : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
+scalar_written = |ready, { replaced, key }| {
+	size = ready.stack_entries.len()
+	found = match Objects.field_of(replaced.shape, key) {
+		Ok(entry) => entry
+		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
+	}
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	if LowerTypes.field_of_kind(given)? != found.field {
+		return Err(field_mixed({ key, had: found.field, given }))
+	}
+	local = LowerHeap.field_local(ready, { site: replaced.site, slot: found.slot })?
+	value_instructions = LowerStack.read_instructions(ready, size - 1)
+	rest = {
+		..ready,
+		stack_entries: ready.stack_entries.take_first(size - 2),
+		out: ready.out.concat(value_instructions).append(LocalSet(local)),
+	}
+	Ok(LowerStack.push(rest, { kind: given, instructions: value_instructions }))
+}
+
+## `o.k++` and its kin of a scalar replaced object on top, a number's field:
+## its local stepped, the old number left (postfix) or the new (prefix).
+scalar_updated : Low,
+{
+	replaced : Replaced,
+	key : Str,
+	step : Bytecode.Update,
+} -> Try(Low, Str)
+scalar_updated = |ready, { replaced, key, step }| {
+	found = LowerHeap.object_entry({ shape: replaced.shape, key })?
+	if found.field != Number {
+		return Err("`++` or `--` of the field `${key}`, which isn't a number")
+	}
+	local = LowerHeap.field_local(ready, { site: replaced.site, slot: found.slot })?
+	code = match step.fixity {
+		Postfix => [
+			LocalGet(local),
+			LocalGet(local),
+			F64Const(step.delta),
+			F64Add,
+			LocalSet(local),
+		]
+		Prefix => [
+			LocalGet(local),
+			F64Const(step.delta),
+			F64Add,
+			LocalTee(local),
+		]
+	}
+	rest = { ..ready, stack_entries: ready.stack_entries.drop_last(1) }
+	Ok(LowerStack.push(rest, { kind: Number, instructions: code }))
 }

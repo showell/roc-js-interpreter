@@ -138,75 +138,6 @@ LowerContext :: [].{
 		$found
 	}
 
-	## The slots of the program's own code that may be top-level constants:
-	## each of the program's own scope (its first `scope` slots, as js's
-	## compiler lays them out), set by one `SetBoxed`, written nowhere else in
-	## that code, captured by a function, and not a function declaration's.
-	## Each with its set's place, and the number it sets when the instruction
-	## before is a literal.
-	top_candidates : Bytecode.Program,
-	U64 -> List(
-		{
-			slot : U64,
-			at : U64,
-			literal : [Literal(F64), Computed],
-		},
-	)
-	top_candidates = |program, scope| {
-		code = LowerTypes.item_at(program.codes, program.main)
-		class_slots = (Classes.classes_of(program) ?? []).join_map(
-			|class| [class.table_slot, class.construct_slot, class.class_slot],
-		)
-		declared = declarations(code.ops).map(|each| each.slot).concat(class_slots)
-		var $captured = []
-		var $writes = List.repeat(0, code.frame_size)
-		var $sets = []
-		for at in 0..<code.ops.len() {
-			instruction = LowerTypes.item_at(code.ops, at)
-			match instruction {
-				MakeClosure({ captures, .. }) => {
-					$captured = $captured.concat(captures)
-				}
-				_ => {}
-			}
-			# An instruction SlotEffects.roc doesn't name: no constants.
-			written = match SlotEffects.of(instruction) {
-				Ok(effect) => effect.writes
-				Err(Unnamed) => return []
-			}
-			for slot in written {
-				if slot < code.frame_size {
-					$writes = LowerTypes.item_set(
-						$writes,
-						{ index: slot, replacement: LowerTypes.item_at($writes, slot) + 1 },
-					)
-				}
-			}
-			match instruction {
-				SetBoxed(slot) if slot < scope => {
-					literal = if at == 0 {
-						Computed
-					} else {
-						match LowerTypes.item_at(code.ops, at - 1) {
-							PushNumber(x) => Literal(x)
-							_ => Computed
-						}
-					}
-					$sets = $sets.append({ slot, at, literal })
-				}
-				_ => {}
-			}
-		}
-		captured = $captured
-		writes = $writes
-		$sets.keep_if(
-			|each|
-				!declared.contains(each.slot)
-					and captured.contains(each.slot)
-					and LowerTypes.item_at(writes, each.slot) == 1,
-		)
-	}
-
 	## The count of a code's parameters, or none for packed ones.
 	parameter_count : Bytecode.Code -> U64
 	parameter_count = |code| match code.arguments {
@@ -341,37 +272,6 @@ LowerContext :: [].{
 		$boxed
 	}
 
-	## The function declarations at the start of a code: each `MakeClosure`
-	## followed by the `SetBoxed` of its box, their place, the box's slot and
-	## the code made.
-	declarations : List(Bytecode.Op) -> List(
-		{
-			place : U64,
-			slot : U64,
-			made : U64,
-		},
-	)
-	declarations = |instructions| {
-		var $found = []
-		var $at = 0
-		# A while loop, not a `for` over a range, whose every step cost the dev
-		# build thousands of instructions, at every code's context: each pair
-		# read moves on two, so it ends by the code's end.
-		var $more = True
-		while $more {
-			match (instructions.get($at), instructions.get($at + 1)) {
-				(Ok(MakeClosure({ code, .. })), Ok(SetBoxed(slot))) => {
-					$found = $found.append({ place: $at, slot, made: code })
-					$at = $at + 2
-				}
-				_ => {
-					$more = False
-				}
-			}
-		}
-		$found
-	}
-
 	## How each code uses each slot (`slot_uses`), by the code's index, worked
 	## out once for the program. Each code's `Maker` is found first, the
 	## program's codes and their instructions read in order once.
@@ -406,119 +306,219 @@ LowerContext :: [].{
 	## The closure that first makes a code: the code whose instruction makes
 	## it and the boxes it captures.
 	Maker : Try({ maker : U64, captures : List(U64) }, [NoMaker])
+}
 
-	## How the code at `index` uses each slot, `top_slots` the slots of the
-	## program's own code that hold top-level constants. A captured box is
-	## followed to the code that made the closure (`makers`), `fuel` codes deep
-	## at most.
-	slot_uses : Bytecode.Program,
+## The slots of the program's own code that may be top-level constants:
+## each of the program's own scope (its first `scope` slots, as js's
+## compiler lays them out), set by one `SetBoxed`, written nowhere else in
+## that code, captured by a function, and not a function declaration's.
+## Each with its set's place, and the number it sets when the instruction
+## before is a literal.
+top_candidates : Bytecode.Program,
+U64 -> List(
 	{
-		index : U64,
-		fuel : U64,
-		top_slots : List(U64),
-		classes : List(Classes.Class),
-		makers : List(Maker),
-	} -> List(SlotUse)
-	slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
-		code = LowerTypes.item_at(program.codes, index)
-		var $uses = List.repeat(Plain, code.frame_size)
-		for each in declarations(code.ops) {
-			if each.slot < code.frame_size {
-				$uses = LowerTypes.item_set(
-					$uses,
-					{ index: each.slot, replacement: Known(each.made) },
+		slot : U64,
+		at : U64,
+		literal : [Literal(F64), Computed],
+	},
+)
+top_candidates = |program, scope| {
+	code = LowerTypes.item_at(program.codes, program.main)
+	class_slots = (Classes.classes_of(program) ?? []).join_map(
+		|class| [class.table_slot, class.construct_slot, class.class_slot],
+	)
+	declared = declarations(code.ops).map(|each| each.slot).concat(class_slots)
+	var $captured = []
+	var $writes = List.repeat(0, code.frame_size)
+	var $sets = []
+	for at in 0..<code.ops.len() {
+		instruction = LowerTypes.item_at(code.ops, at)
+		match instruction {
+			MakeClosure({ captures, .. }) => {
+				$captured = $captured.concat(captures)
+			}
+			_ => {}
+		}
+		# An instruction SlotEffects.roc doesn't name: no constants.
+		written = match SlotEffects.of(instruction) {
+			Ok(effect) => effect.writes
+			Err(Unnamed) => return []
+		}
+		for slot in written {
+			if slot < code.frame_size {
+				$writes = LowerTypes.item_set(
+					$writes,
+					{ index: slot, replacement: LowerTypes.item_at($writes, slot) + 1 },
 				)
 			}
 		}
-		if index == program.main {
-			for slot in top_slots {
-				if slot < code.frame_size {
-					$uses = LowerTypes.item_set($uses, { index: slot, replacement: Constant(slot) })
-				}
-			}
-			# A class's boxes, each set once before the first call (Classes.roc).
-			for class in classes {
-				for (slot, held) in [
-					(class.table_slot, Table(class.name)),
-					(class.construct_slot, Known(class.construct)),
-					(class.class_slot, Known(class.maker)),
-				] {
-					if slot < code.frame_size {
-						$uses = LowerTypes.item_set($uses, { index: slot, replacement: held })
+		match instruction {
+			SetBoxed(slot) if slot < scope => {
+				literal = if at == 0 {
+					Computed
+				} else {
+					match LowerTypes.item_at(code.ops, at - 1) {
+						PushNumber(x) => Literal(x)
+						_ => Computed
 					}
 				}
+				$sets = $sets.append({ slot, at, literal })
 			}
+			_ => {}
 		}
-		for entry in code.entry {
-			match entry {
-				CapturedBox({ slot, capture }) =>
-					if slot < code.frame_size {
-						found = captured_use(
-							program,
-							{
-								index,
-								capture,
-								fuel,
-								top_slots,
-								classes,
-								makers,
-							},
-						)
-						$uses = LowerTypes.item_set($uses, { index: slot, replacement: found })
-					}
-				_ => {}
-			}
-		}
-		$uses
 	}
+	captured = $captured
+	writes = $writes
+	$sets.keep_if(
+		|each|
+			!declared.contains(each.slot)
+				and captured.contains(each.slot)
+				and LowerTypes.item_at(writes, each.slot) == 1,
+	)
+}
 
-	## What a closure's captured box holds: the function its maker's box holds
-	## for good, the top-level constant it holds, or `Captured`.
-	captured_use : Bytecode.Program,
+## The function declarations at the start of a code: each `MakeClosure`
+## followed by the `SetBoxed` of its box, their place, the box's slot and
+## the code made.
+declarations : List(Bytecode.Op) -> List(
 	{
-		index : U64,
-		capture : U64,
-		fuel : U64,
-		top_slots : List(U64),
-		classes : List(Classes.Class),
-		makers : List(Maker),
-	} -> SlotUse
-	captured_use = |
-		program,
-		{
-			index,
-			capture,
-			fuel,
-			top_slots,
-			classes,
-			makers,
-		},
-	| {
-		if fuel == 0 {
-			return Captured
+		place : U64,
+		slot : U64,
+		made : U64,
+	},
+)
+declarations = |instructions| {
+	var $found = []
+	var $at = 0
+	# A while loop, not a `for` over a range, whose every step cost the dev
+	# build thousands of instructions, at every code's context: each pair
+	# read moves on two, so it ends by the code's end.
+	var $more = True
+	while $more {
+		match (instructions.get($at), instructions.get($at + 1)) {
+			(Ok(MakeClosure({ code, .. })), Ok(SetBoxed(slot))) => {
+				$found = $found.append({ place: $at, slot, made: code })
+				$at = $at + 2
+			}
+			_ => {
+				$more = False
+			}
 		}
-		match makers.get(index) {
-			Ok(Ok({ maker, captures })) =>
-				match captures.get(capture) {
-					Ok(slot) =>
-						match slot_uses(
-							program,
-							{
-								index: maker,
-								fuel: fuel - 1,
-								top_slots,
-								classes,
-								makers,
-							},
-						).get(slot) {
-							Ok(Known(made)) => Known(made)
-							Ok(Constant(held)) => Constant(held)
-							Ok(Table(name)) => Table(name)
-							_ => Captured
-						}
-					Err(_) => Captured
+	}
+	$found
+}
+
+## How the code at `index` uses each slot, `top_slots` the slots of the
+## program's own code that hold top-level constants. A captured box is
+## followed to the code that made the closure (`makers`), `fuel` codes deep
+## at most.
+slot_uses : Bytecode.Program,
+{
+	index : U64,
+	fuel : U64,
+	top_slots : List(U64),
+	classes : List(Classes.Class),
+	makers : List(LowerContext.Maker),
+} -> List(SlotUse)
+slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
+	code = LowerTypes.item_at(program.codes, index)
+	var $uses = List.repeat(Plain, code.frame_size)
+	for each in declarations(code.ops) {
+		if each.slot < code.frame_size {
+			$uses = LowerTypes.item_set(
+				$uses,
+				{ index: each.slot, replacement: Known(each.made) },
+			)
+		}
+	}
+	if index == program.main {
+		for slot in top_slots {
+			if slot < code.frame_size {
+				$uses = LowerTypes.item_set($uses, { index: slot, replacement: Constant(slot) })
+			}
+		}
+		# A class's boxes, each set once before the first call (Classes.roc).
+		for class in classes {
+			for (slot, held) in [
+				(class.table_slot, Table(class.name)),
+				(class.construct_slot, Known(class.construct)),
+				(class.class_slot, Known(class.maker)),
+			] {
+				if slot < code.frame_size {
+					$uses = LowerTypes.item_set($uses, { index: slot, replacement: held })
 				}
-			_ => Captured
+			}
 		}
+	}
+	for entry in code.entry {
+		match entry {
+			CapturedBox({ slot, capture }) =>
+				if slot < code.frame_size {
+					found = captured_use(
+						program,
+						{
+							index,
+							capture,
+							fuel,
+							top_slots,
+							classes,
+							makers,
+						},
+					)
+					$uses = LowerTypes.item_set($uses, { index: slot, replacement: found })
+				}
+			_ => {}
+		}
+	}
+	$uses
+}
+
+## What a closure's captured box holds: the function its maker's box holds
+## for good, the top-level constant it holds, or `Captured`.
+captured_use : Bytecode.Program,
+{
+	index : U64,
+	capture : U64,
+	fuel : U64,
+	top_slots : List(U64),
+	classes : List(Classes.Class),
+	makers : List(LowerContext.Maker),
+} -> SlotUse
+captured_use = |
+	program,
+	{
+		index,
+		capture,
+		fuel,
+		top_slots,
+		classes,
+		makers,
+	},
+| {
+	if fuel == 0 {
+		return Captured
+	}
+	match makers.get(index) {
+		Ok(Ok({ maker, captures })) =>
+			match captures.get(capture) {
+				Ok(slot) =>
+					match slot_uses(
+						program,
+						{
+							index: maker,
+							fuel: fuel - 1,
+							top_slots,
+							classes,
+							makers,
+						},
+					).get(slot) {
+						Ok(Known(made)) => Known(made)
+						Ok(Constant(held)) => Constant(held)
+						Ok(Table(name)) => Table(name)
+						_ => Captured
+					}
+				Err(_) => Captured
+			}
+		_ => Captured
 	}
 }
