@@ -1,6 +1,7 @@
-// refused: type: `a` is given a string[] and other values, so it would hide a typed value: type `a` as `string[]` (line 8, column 7)
-// An inferred array untyped code has changed never joins a typed one, so
-// the value they meet in is no string[]: a near miss of inferred-join.kava.
+// refused: type: `tmp` is an array written with no type, which untyped code may change, and `a` is string[]: give it its type where it is written: `const tmp: string[] = ...` (line 9, column 7)
+// An inferred array untyped code has changed never fits a typed array's
+// place, and `a` is a string[] from its declaration: a near miss of
+// inferred-join.kava.
 function bad(v) { v.push(5); }
 function g(ys: string[]): string {
   const tmp = ["x", "y"];
