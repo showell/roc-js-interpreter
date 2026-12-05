@@ -135,6 +135,11 @@ const PLANTS = {
   -- fixed point's test); one of x alone is a use.
   {name = "given_read through a comparison of x alone", text = "grown : Low -> Low\ngrown = |low| low\nlowered = |low| {\n\tnext = grown(low)\n\tif low.size == 0 {\n\t\tnext\n\t} else {\n\t\tnext\n\t}\n}\n"},
   {name = "a fixed point's test of the answer against x", findings = 0, text = "grown : Low -> Low\ngrown = |low| low\nlowered = |low| {\n\tnext = grown(low)\n\tif next != low {\n\t\tnext\n\t} else {\n\t\tnext\n\t}\n}\n"},
+  -- A bracket in a char literal opens nothing: `'('` doesn't join the
+  -- next line into the call, and a stacked call with `')'` among its
+  -- arguments is still read whole.
+  {name = "given_read past a char literal's parenthesis", text = "grown : Low, U8 -> Low\ngrown = |low, c| low\nlowered = |low| {\n\tnext = grown(low, '(')\n\tlow.size + count(next, ')')\n}\n"},
+  {name = "a call with char literals, its value not used after", findings = 0, text = "grown : Low, U8 -> Low\ngrown = |low, c| low\nlowered = |low| {\n\tnext = grown(\n\t\tlow,\n\t\t')',\n\t)\n\tcount(next, '[')\n}\n"},
   -- A Dict bound again from its own `get` (`$d = match $d.get(k) {`) holds
   -- no value got from it.
   {name = "a Dict bound again from its own get", findings = 0, text = "\t$pending = match $pending.get(target) {\n\t\tOk(waiting) => {\n\t\t\t$pending.insert(\n\t\t\t\ttarget,\n\t\t\t\tmet(waiting),\n\t\t\t)\n\t\t}\n\t\tErr(_) => $pending\n\t}\n"},
@@ -616,9 +621,12 @@ function scalar_record(path, ls, t, texts, depth)
   return seen > 0
 end
 
--- A line with its string literals emptied, so a word in a message is no use.
+-- A line with its char literals (`'('`, `'\n'`) and string literals
+-- emptied, so a bracket in one opens nothing and a word in a message is no
+-- use. Chars go first, so `'"'` opens no string.
 function unquoted(t)
-  return re_replace(t, "\"[^\"]*\"", "\"\"")
+  local u = re_replace(t, "'(?:\\\\[^']*|[^'\\\\])'", "''")
+  return re_replace(u, "\"[^\"]*\"", "\"\"")
 end
 
 -- The first line after `i` in its block (indented at least `depth`) that
