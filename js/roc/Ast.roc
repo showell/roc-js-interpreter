@@ -28,7 +28,8 @@ Ast :: [].{
 		Null,
 		Undefined,
 		Name(Str, Ast.Slot, Ast.Where),
-		ArrayLit(List(Ast.Element)),
+		# An array written out, at its `[`.
+		ArrayLit(List(Ast.Element), Ast.Where),
 		ObjectLit(List(Ast.ObjectPart)),
 		Unary(Ast.UnaryOperator, Ast.Expression, Ast.Where),
 		Binary(Ast.BinaryOperator, Ast.Expression, Ast.Expression, Ast.Where),
@@ -86,7 +87,7 @@ Ast :: [].{
 			(Null, Null) => True
 			(Undefined, Undefined) => True
 			(Name(x1, x2, x3), Name(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
-			(ArrayLit(x), ArrayLit(y)) => x == y
+			(ArrayLit(x1, x2), ArrayLit(y1, y2)) => (x1, x2) == (y1, y2)
 			(ObjectLit(x), ObjectLit(y)) => x == y
 			(Unary(x1, x2, x3), Unary(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
 			(Binary(x1, x2, x3, x4), Binary(y1, y2, y3, y4)) => (x1, x2, x3, x4) == (y1, y2, y3, y4)
@@ -114,7 +115,7 @@ Ast :: [].{
 			(Null, _) => False
 			(Undefined, _) => False
 			(Name(_, _, _), _) => False
-			(ArrayLit(_), _) => False
+			(ArrayLit(_, _), _) => False
 			(ObjectLit(_), _) => False
 			(Unary(_, _, _), _) => False
 			(Binary(_, _, _, _), _) => False

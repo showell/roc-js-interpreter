@@ -924,7 +924,7 @@ KavaCostCheck :: [].{
 	## Whether a value is an array, a string, a Set or a Map, by its shape.
 	is_array_like : KavaCostCheck.Judging, { given : Ast.Expression, seen : Set(Str) } -> Bool
 	is_array_like = |judging, { given, seen }| match given {
-		ArrayLit(_) => True
+		ArrayLit(_, _) => True
 		Text(_) => True
 		Template(_, _) => True
 		New(
@@ -6426,7 +6426,7 @@ KavaCostCheck :: [].{
 		numeric = |tree| KavaCostCheck.is_numeric(bindings, { tree, variable })
 		given = facts.writes.all(
 			|write| match write.assigned {
-				Given(ArrayLit(items)) => items.all(
+				Given(ArrayLit(items, _)) => items.all(
 					|item| match item {
 						Single(tree) => numeric(tree)
 						Spread(_, _) => False

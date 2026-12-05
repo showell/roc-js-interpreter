@@ -169,7 +169,7 @@ KavaLengths :: [].{
 	known_as = |known, { expression, visiting }| {
 		found = |receiver| { receiver, lengths: known }
 		match expression {
-			ArrayLit(_) => found(Array(Untyped))
+			ArrayLit(_, _) => found(Array(Untyped))
 			Text(_) => found(Text)
 			Template(_, _) => found(Text)
 			Name(name, _, at) => match KavaBindings.place_at(known.bindings, { at, name }) {

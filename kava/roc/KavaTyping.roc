@@ -370,8 +370,10 @@ KavaTyping :: [].{
 	## a `++` or `--` (`UpdateLocal`'s and the others' `step.at`); `Call` a
 	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
 	## property read's `GetProperty(key, at)`, at its `.`; `Index` an item
-	## read's `GetIndex(at)`, at its `[`.
-	Site : { node : [Binary, Unary, Step, Call, Member, Index], at : Ast.Where }
+	## read's `GetIndex(at)`, at its `[`; `ArrayLit` an array written out
+	## in a typed place, at its `[` (`array_type`), whatever the place: a
+	## declaration, an argument, a `return`, a `?:` arm, an item, a field.
+	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit], at : Ast.Where }
 
 	## A type the pass proved, or none.
 	Proof : [Proved(KavaTypes.Shape), Unknown]
@@ -1739,7 +1741,7 @@ KavaTyping :: [].{
 			Null => "null"
 			Undefined => "undefined"
 			Name(name, _, _) => name
-			ArrayLit(_) => "[...]"
+			ArrayLit(_, _) => "[...]"
 			ObjectLit(_) => "{ ... }"
 			Unary(Not, value, _) => "!${inner(value)}"
 			Unary(Negate, value, _) => "-${inner(value)}"
@@ -2024,7 +2026,7 @@ KavaTyping :: [].{
 				)
 				(_, pattern) => {
 					why = match loop.iterable {
-						ArrayLit(_) => LoopHeadItem
+						ArrayLit(_, _) => LoopHeadItem
 						_ => UnknownItem
 					}
 					KavaTyping.pattern_unknown(inside, { pattern, why })
@@ -3165,7 +3167,7 @@ KavaTyping :: [].{
 		Null => (walk, KavaTyping.unknown("null", FitsNoType))
 		Undefined => (walk, KavaTyping.unknown("undefined", FitsNoType))
 		Name(name, slot, at) => KavaTyping.name_read(walk, { name, slot, at, want })
-		ArrayLit(items) => KavaTyping.array_type(walk, { items, want })
+		ArrayLit(items, at) => KavaTyping.array_type(walk, { items, at, want })
 		ObjectLit(parts) => KavaTyping.object_type(walk, { parts, want })
 		Unary(operator, operand, at) => {
 			(after, known) = KavaTyping.unary(walk, { operator, operand, at, want })
@@ -3524,15 +3526,20 @@ KavaTyping :: [].{
 		}
 	}
 
-	## An array written out. Under a typed place each item is held to the
-	## place's item type, so a fresh literal fits whatever its items fit;
-	## elsewhere the new array is untyped, and a typed value can't go in it.
+	## An array written out, at its `[`. Under a typed place each item is
+	## held to the place's item type, so a fresh literal fits whatever its
+	## items fit, and the literal's type is kept at its `[` (an `ArrayLit`
+	## site): a backend makes the array in that type's layout. Elsewhere the
+	## new array is untyped, a typed value can't go in it, and no site is
+	## kept, even for items that agree on a type (`agreed_item`): such an
+	## array may reach untyped code, so it keeps the untyped layout.
 	array_type : KavaTyping.Sweep,
 	{
 		items : List(Ast.Element),
+		at : Ast.Where,
 		want : KavaTyping.Want,
 	} -> (KavaTyping.Sweep, KavaTyping.Known)
-	array_type = |walk, { items, want }| match want {
+	array_type = |walk, { items, at, want }| match want {
 		Want(Items(item)) => {
 			place = "this ${KavaTyping.name_of(Items(item))}'s item"
 			var $walk = walk
@@ -3549,7 +3556,8 @@ KavaTyping :: [].{
 					)
 				}
 			}
-			($walk, Declared(Items(item)))
+			known = Declared(Items(item))
+			(KavaTyping.with_expression($walk, { site: { node: ArrayLit, at }, known }), known)
 		}
 		_ => {
 			{ walk: reached, given } = KavaTyping.untyped_read(
@@ -4044,7 +4052,7 @@ KavaTyping :: [].{
 						) == Parameter => TypeTheParameter(name)
 						_ => TypeTheName(name)
 					}
-				(ArrayLit(_), _) | (ObjectLit(_), _) | (_, Literal) => TypeThePlace
+				(ArrayLit(_, _), _) | (ObjectLit(_), _) | (_, Literal) => TypeThePlace
 				_ => TypeTheSource
 			}
 			KavaTyping.kept_typed(
@@ -5667,7 +5675,7 @@ KavaTyping :: [].{
 	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
 	iterated_item = |walk, iterable| {
 		is_written_here = match iterable {
-			ArrayLit(_) => True
+			ArrayLit(_, _) => True
 			_ => False
 		}
 		walked = match iterable {

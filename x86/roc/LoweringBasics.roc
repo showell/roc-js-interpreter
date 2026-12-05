@@ -216,7 +216,7 @@ LoweringBasics :: [].{
 
 	## An operation's site, as kava's `KavaTyping.Site` names it: the
 	## operation's node and the place its instruction carries.
-	Operation : { node : [Binary, Unary, Step, Call, Member, Index], at : Ast.Where }
+	Operation : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit], at : Ast.Where }
 
 	## Nothing proved: JavaScript's.
 	nothing_proved : LoweringBasics.ProvedKinds
@@ -233,7 +233,7 @@ LoweringBasics :: [].{
 		Whole(IntegerSlots.TypeRange),
 		String,
 		Boolean,
-		Array,
+		Array([Number, Whole32, Whole64, Boolean, String, Array, Object, Unkinded]),
 		Object,
 	]
 
@@ -1628,7 +1628,8 @@ kava_kind = |kind|
 		Number | Whole(_) => Number
 		String => String
 		Boolean => Boolean
-		Array => Array
+		# The item's type picks no layout yet: every array is a value's.
+		Array(_) => Array
 		Object => Object
 	}
 

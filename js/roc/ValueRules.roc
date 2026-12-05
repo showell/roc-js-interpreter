@@ -164,7 +164,7 @@ ValueRules :: [].{
 		Undefined => "undefined"
 		ObjectLit([]) => "{}"
 		ObjectLit(_) => "{(intermediate value)}"
-		ArrayLit(items) => {
+		ArrayLit(items, _) => {
 			shown = items.map(
 				|item| match item {
 					Single(single) => ValueRules.source_text(single)

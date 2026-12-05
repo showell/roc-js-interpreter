@@ -593,7 +593,7 @@ KavaBindings :: [].{
 	## whose size is its own items'.
 	is_fresh_literal : Ast.Expression -> Bool
 	is_fresh_literal = |value| match value {
-		ArrayLit(_) => True
+		ArrayLit(_, _) => True
 		ObjectLit(_) => True
 		_ => False
 	}
@@ -1414,7 +1414,7 @@ KavaBindings :: [].{
 			# number of a list) is bounded by no size a claim names, so a walk
 			# of it is refused when that array reaches outside the function.
 			item = match (loop.pattern, loop.iterable) {
-				(Leaf(_), ArrayLit(_)) => Given(loop.iterable)
+				(Leaf(_), ArrayLit(_, _)) => Given(loop.iterable)
 				_ => ItemOf(KavaBindings.places_in(loop.iterable))
 			}
 			site = match (loop.binding, loop.iterable) {
@@ -1548,7 +1548,7 @@ KavaBindings :: [].{
 				placed
 			}
 		}
-		ArrayLit(items) => {
+		ArrayLit(items, _) => {
 			var $walk = KavaBindings.elements(walk, items)
 			for item in items {
 				$walk = match item {
@@ -1999,7 +1999,7 @@ KavaBindings :: [].{
 			) if ["slice", "map", "filter"].contains(method) => {
 				Ok([{ at, name, lengthed: False }])
 			}
-			ArrayLit(items) => {
+			ArrayLit(items, _) => {
 				# Its items' sizes, each one's own, so an element read
 				# of it (`box[0]`) is never smaller than what it holds:
 				# at least as long as it is, a spread's length added.

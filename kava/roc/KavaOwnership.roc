@@ -2068,7 +2068,7 @@ KavaOwnership :: [].{
 			}
 			KavaOwnership.expressions({ codes: parts, handling: part_handling, flow })
 		}
-		ArrayLit(items) => KavaOwnership.elements({ codes: items, handling: Moved, flow })
+		ArrayLit(items, _) => KavaOwnership.elements({ codes: items, handling: Moved, flow })
 		ObjectLit(parts) => {
 			var $flow = flow
 			for part in parts {
@@ -2257,7 +2257,7 @@ KavaOwnership :: [].{
 		match code {
 			Name(_, slot, _) => KavaOwnership.variable_of(walk, slot) == Ok(variable)
 			Template(_, parts) => parts.any(inside)
-			ArrayLit(items) => element_names(items)
+			ArrayLit(items, _) => element_names(items)
 			Unary(_, operand, _) => inside(operand)
 			Binary(_, left, right, _) => inside(left) or inside(right)
 			Logical(_, left, right) => inside(left) or inside(right)

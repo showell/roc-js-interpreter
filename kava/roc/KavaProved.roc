@@ -16,16 +16,23 @@ KavaProved :: [].{
 
 	## The kind of a value a type kava proves names: a `number`'s, an
 	## integer type's (`Whole`, with the type's range), and a string's, a
-	## boolean's, an array's and a record's their kinds. Any other type
-	## (`bigint`, a class's instance) names none.
+	## boolean's, an array's (`Array`, with its item's type) and a record's
+	## their kinds. Any other type (`bigint`, a class's instance) names none.
 	Kind : [
 		Number,
 		Whole({ low : I64, high : I64 }),
 		String,
 		Boolean,
-		Array,
+		Array(KavaProved.Item),
 		Object,
 	]
+
+	## An array's item type, in kava's words (no backend's): a `number`, an
+	## `i32`, an `i64`, a `boolean`, a `string`, an array of any item type
+	## (`Array`), a record (`Object`), or a type that names no kind
+	## (`Unkinded`: a `bigint`, a class's instance, a `Map`, a `Set`). A
+	## backend picks the array's layout from it.
+	Item : [Number, Whole32, Whole64, Boolean, String, Array, Object, Unkinded]
 
 	## A trap kava found, as a backend lowers it (x86's LoweringBasics.Trap):
 	## its place, its type and that type's range, what it checks, and checked
@@ -154,10 +161,41 @@ kind_of_type = |proved|
 		Whole64 => Ok(Whole(KavaTypes.integer_range(Whole64)))
 		Text => Ok(String)
 		Boolean => Ok(Boolean)
-		Items(_) => Ok(Array)
+		Items(item) => Ok(Array(item_of_type(item)))
 		Record(_) => Ok(Object)
 		Big | Instance(_) | Keyed(_, _) | Members(_) => Err(NoKind)
 	}
+
+## An array's item type, as `KavaProved.Item` names it.
+item_of_type : KavaTypes.Shape -> KavaProved.Item
+item_of_type = |item|
+	match item {
+		Number => Number
+		Whole32 => Whole32
+		Whole64 => Whole64
+		Text => String
+		Boolean => Boolean
+		Items(_) => Array
+		Record(_) => Object
+		Big | Instance(_) | Keyed(_, _) | Members(_) => Unkinded
+	}
+
+## An array's kind keeps its item's type, in kava's words: each scalar
+## its own, a nested array `Array`, a record `Object`, and a type naming
+## no kind `Unkinded`.
+expect {
+	array_of = |item| kind_of_type(Items(item))
+	array_of(Boolean) == Ok(Array(Boolean))
+		and array_of(Whole32) == Ok(Array(Whole32))
+		and array_of(Whole64) == Ok(Array(Whole64))
+		and array_of(Number) == Ok(Array(Number))
+		and array_of(Text) == Ok(Array(String))
+		and array_of(Items(Boolean)) == Ok(Array(Array))
+		and array_of(Record([("x", Number)])) == Ok(Array(Object))
+		and array_of(Big) == Ok(Array(Unkinded))
+		and array_of(Instance("Point")) == Ok(Array(Unkinded))
+		and kind_of_type(Big) == Err(NoKind)
+}
 
 ## A trap kava found, with its messages, as `LoweredTrap` has it.
 lowered_trap : KavaFacts.Trapped -> KavaProved.LoweredTrap
@@ -395,7 +433,7 @@ expression_names = |expression|
 	match expression {
 		Number(_) | Text(_) | Boolean(_) | Null | Undefined | Name(_, _, _) => []
 		Template(_, parts) => elements_names(parts.map(|part| Single(part)))
-		ArrayLit(elements) => elements_names(elements)
+		ArrayLit(elements, _) => elements_names(elements)
 		ObjectLit(parts) =>
 			elements_names(
 				parts.map(
