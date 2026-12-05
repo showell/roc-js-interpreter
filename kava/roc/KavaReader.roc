@@ -739,6 +739,7 @@ KavaReader :: [].{
 					line: current.line,
 					index: reader.at,
 				}
+				site = reader.at
 				bound = KavaState.with_use(
 					reader,
 					{
@@ -748,11 +749,11 @@ KavaReader :: [].{
 					},
 				)
 				KavaReader.arrow_rest(
-					{ ..bound, at: reader.at + 1 },
+					{ ..bound, at: site + 1 },
 					{
 						parameters: [parameter],
 						stop: stop,
-						site: reader.at,
+						site,
 					},
 				)
 			}
