@@ -2,8 +2,8 @@
 ## Lower* parts): the types every part shares (a value's `Kind`, what a slot
 ## `Holds`, a place's `State`, a run's `Low`, a code's `Context`, the
 ## program's `Shared` facts, and the loop and branch facts a context carries),
-## each in its one home here, and the small facts of them every part reads
-## (a kind's wasm type, a routine's function index, a list's item).
+## each in its one home here, and the small facts of them several parts read
+## (a routine's function index, a list's item, a kind's field and name).
 
 import js.Ast
 import js.Bytecode
@@ -279,13 +279,6 @@ LowerTypes :: [].{
 	## refusal.
 	StatesWalk : { states : States, clean : Bool }
 
-	## The two imports every module has, WASI's `fd_write` (function 0) and
-	## `proc_exit` (function 1, a trap's exit); a module whose program reads
-	## `process.argv` has Arguments.roc's two after them (`program_module`'s
-	## `imported`).
-	imports_count : U64
-	imports_count = 2
-
 	## The function index of Arguments.roc's routine `number`, given the
 	## strings' first: after Printing.roc's own routines.
 	arguments_routine : U64, U64 -> U64
@@ -303,10 +296,6 @@ LowerTypes :: [].{
 	## functions.
 	code_function : U64, U64 -> U64
 	code_function = |imported, index| index + imported
-
-	## A refusal of a variable that holds both kinds.
-	mixed_slot : Str
-	mixed_slot = "a variable holding a number and a string"
 
 	## A refusal of a variable that holds two kinds, a number first, then a
 	## string, a boolean, an array.
@@ -352,29 +341,6 @@ LowerTypes :: [].{
 		Scalar(replaced) => Holding(HoldsScalar(replaced))
 		_ => NotHeld
 	}
-
-	## A value kind's wasm type: a number's `f64`, a boolean's `i32`, a string's
-	## or an array's NaN-boxed `i64`.
-	value_type : Kind -> Wasm.ValueType
-	value_type = |kind| match kind {
-		Boolean => I32
-		Text | Array(_) | Object(_) | Integer => I64
-		_ => F64
-	}
-
-	## A number for each of `value_type`'s types, to compare them by.
-	value_code : Kind -> U8
-	value_code = |kind| match kind {
-		Boolean => 1
-		Text | Array(_) | Object(_) => 2
-		Undefined => 3
-		Integer => 4
-		_ => 0
-	}
-
-	## The largest double up to which every integer is exact, 2^53.
-	exact_limit : F64
-	exact_limit = 9007199254740992.0
 
 	## The item at an index every caller knows is inside the list.
 	item_at : List(item), U64 -> item
@@ -435,16 +401,6 @@ LowerTypes :: [].{
 		allocating_codes : Set(U64),
 	}
 
-	## A kind with every pending site in it put as its hint's items.
-	resolved_kind : Kind, List(Hint) -> Kind
-	resolved_kind = |kind, hints| match kind {
-		Array(items) => Array(Fields.apply_hints(items, hints))
-		Object(shape) => Object(
-			shape.map(|keyed| { ..keyed, field: Fields.apply_field_hints(keyed.field, hints) }),
-		)
-		_ => kind
-	}
-
 	## A code's parameters' and result's kinds as kava's types prove them, by
 	## its code's index: `Untyped` where a type has no kind here (a class's
 	## instance) or the code has no signature.
@@ -453,15 +409,6 @@ LowerTypes :: [].{
 		result : [Typed(Kind), Untyped],
 		# The parameters typed an `i32` or an `i64`, by slot.
 		wholes : List(U64),
-	}
-
-	## A wasm global's first value, for a kind's type, before the program's own
-	## code sets it.
-	zero_of : Kind -> Wasm.Instruction
-	zero_of = |kind| match value_type(kind) {
-		F64 => F64Const(0.0)
-		I32 => I32Const(0)
-		_ => I64Const(0)
 	}
 
 	## A loop whose every pass pushes one item onto an array local: the array's

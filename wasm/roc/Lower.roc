@@ -203,6 +203,51 @@ Lower :: [].{
 	}
 }
 
+## The two imports every module has, WASI's `fd_write` (function 0) and
+## `proc_exit` (function 1, a trap's exit); a module whose program reads
+## `process.argv` has Arguments.roc's two after them (`program_module`'s
+## `imported`).
+imports_count : U64
+imports_count = 2
+
+## A value kind's wasm type: a number's `f64`, a boolean's `i32`, a string's
+## or an array's NaN-boxed `i64`.
+value_type : Kind -> Wasm.ValueType
+value_type = |kind| match kind {
+	Boolean => I32
+	Text | Array(_) | Object(_) | Integer => I64
+	_ => F64
+}
+
+## A number for each of `value_type`'s types, to compare them by.
+value_code : Kind -> U8
+value_code = |kind| match kind {
+	Boolean => 1
+	Text | Array(_) | Object(_) => 2
+	Undefined => 3
+	Integer => 4
+	_ => 0
+}
+
+## A kind with every pending site in it put as its hint's items.
+resolved_kind : Kind, List(LowerTypes.Hint) -> Kind
+resolved_kind = |kind, hints| match kind {
+	Array(items) => Array(Fields.apply_hints(items, hints))
+	Object(shape) => Object(
+		shape.map(|keyed| { ..keyed, field: Fields.apply_field_hints(keyed.field, hints) }),
+	)
+	_ => kind
+}
+
+## A wasm global's first value, for a kind's type, before the program's own
+## code sets it.
+zero_of : Kind -> Wasm.Instruction
+zero_of = |kind| match value_type(kind) {
+	F64 => F64Const(0.0)
+	I32 => I32Const(0)
+	_ => I64Const(0)
+}
+
 ## What of Arguments.roc a program uses: `process.argv` where a code names
 ## `process`, `Number` where a code loads it.
 arguments_uses : Bytecode.Program -> Arguments.Uses
@@ -257,7 +302,7 @@ program_module = |facts, given| {
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	uses = arguments_uses(program)
 	# The imports' count: the two every module has, then Arguments.roc's.
-	imported = LowerTypes.imports_count + Arguments.argument_imports(uses).len()
+	imported = imports_count + Arguments.argument_imports(uses).len()
 	# `Number` of a string stops with a text of its own (Arguments.roc).
 	texts = if uses.numbers {
 		LowerTraps.with_trap_texts(program_texts(program), traps).append(Arguments.number_text)
@@ -320,14 +365,14 @@ program_module = |facts, given| {
 	hints = LowerSignatures.settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
 		|each| {
-			parameters: each.parameters.map(|kind| LowerTypes.resolved_kind(kind, hints)),
-			result: LowerTypes.resolved_kind(each.result, hints),
+			parameters: each.parameters.map(|kind| resolved_kind(kind, hints)),
+			result: resolved_kind(each.result, hints),
 		},
 	)
 	gathered_shared = {
 		..unknown,
 		top_constants: top_constants.map(
-			|each| { ..each, kind: LowerTypes.resolved_kind(each.kind, hints) },
+			|each| { ..each, kind: resolved_kind(each.kind, hints) },
 		),
 		hints,
 		slot_uses,
@@ -404,9 +449,9 @@ program_module = |facts, given| {
 		|each|
 			match each.read_as {
 				Global(_) => Ok({
-					value_type: LowerTypes.value_type(each.kind),
+					value_type: value_type(each.kind),
 					mutability: Mutable,
-					init: LowerTypes.zero_of(each.kind),
+					init: zero_of(each.kind),
 				})
 				Literal(_) => Err(NoGlobal)
 			},
@@ -426,17 +471,17 @@ program_module = |facts, given| {
 		type_index = if index == program.main {
 			2
 		} else {
-			key = signature.parameters.append(signature.result).map(LowerTypes.value_code)
+			key = signature.parameters.append(signature.result).map(value_code)
 			match $made.find_first(|each| each.key == key) {
 				Ok(found) => found.type_index
 				Err(_) => {
 					results = if signature.result == Undefined {
 						[]
 					} else {
-						[LowerTypes.value_type(signature.result)]
+						[value_type(signature.result)]
 					}
 					wanted = {
-						parameters: signature.parameters.map(LowerTypes.value_type),
+						parameters: signature.parameters.map(value_type),
 						results,
 					}
 					made_index = $types.len()
@@ -509,7 +554,7 @@ program_module = |facts, given| {
 			|each, index| {
 				module_name: each.module_name,
 				name: each.name,
-				type_index: $types.len() + LowerTypes.imports_count + index,
+				type_index: $types.len() + imports_count + index,
 			},
 		),
 	)
@@ -534,8 +579,8 @@ program_module = |facts, given| {
 		allocate: routines + Strings.allocate_routine,
 		new_array: routines + Strings.routines_count + Arrays.new_routine,
 		value_push: routines + Strings.routines_count + Arrays.value_push_routine,
-		sizes_import: LowerTypes.imports_count,
-		values_import: LowerTypes.imports_count + 1,
+		sizes_import: imports_count,
+		values_import: imports_count + 1,
 		global: 1 + constant_globals.len(),
 		trap: LowerTypes.printing_routine(routines, Printing.trap_routine),
 		constants: shared.constants,
@@ -871,7 +916,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		$places = $places.append({ site, first })
 		fields = replaced_shape(states, site)
 		$locals = $locals.concat(
-			fields.map(|keyed| LowerTypes.value_type(LowerTypes.kind_of_field(keyed.field))),
+			fields.map(|keyed| value_type(LowerTypes.kind_of_field(keyed.field))),
 		)
 	}
 	layout = {
@@ -1500,7 +1545,7 @@ allocating_codes = |src| {
 		},
 	) ?? crash "Lower.allocating_codes: a module"
 	count = facts.program.codes.len()
-	routines = LowerTypes.imports_count + count
+	routines = imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine
 	calls_new = |function|
 		function.instructions.any(

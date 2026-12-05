@@ -443,6 +443,10 @@ LowerOperators :: [].{
 	}
 }
 
+## The largest double up to which every integer is exact, 2^53.
+exact_limit : F64
+exact_limit = 9007199254740992.0
+
 ## The code that leaves 1 when the number on top is truthy (neither 0, -0
 ## nor NaN), through the first scratch local.
 truthy_instructions : U64 -> List(Wasm.Instruction)
@@ -466,7 +470,7 @@ whole_instructions = |local| [
 	F64Eq,
 	LocalGet(local),
 	F64Abs,
-	F64Const(LowerTypes.exact_limit),
+	F64Const(exact_limit),
 	F64Le,
 	I32And,
 ]

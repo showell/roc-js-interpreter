@@ -450,7 +450,7 @@ LowerStack :: [].{
 			(HoldsBoolean, _) => Err("`+=` to a boolean")
 			(HoldsArray(_), _) => Err("`+=` to an array")
 			(HoldsObject(_), _) | (HoldsScalar(_), _) => Err("`+=` to an object")
-			(_, Text) => Err(LowerTypes.mixed_slot)
+			(_, Text) => Err(mixed_slot)
 			(_, Number) => Ok(
 				push(
 					taken.low,
@@ -461,6 +461,10 @@ LowerStack :: [].{
 		}
 	}
 }
+
+## A refusal of a variable that holds both kinds.
+mixed_slot : Str
+mixed_slot = "a variable holding a number and a string"
 
 ## The run with the number on top made an `Integer` (`integer_at`).
 integer_top : Low -> Low
