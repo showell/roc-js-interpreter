@@ -1816,6 +1816,36 @@ KavaTyping :: [].{
 		}
 	}
 
+	## An argument held to its parameter's place, as `held_to` holds it; at a
+	## rest's place (`rest`), an array passed whole is refused with the fix
+	## that fits a rest, its items passed one by one (kava refuses a spread
+	## into typed parameters).
+	rest_held_to : KavaTyping.Sweep,
+	{
+		code : Ast.Expression,
+		place : Str,
+		scalar : KavaTypes.Shape,
+		rest : Bool,
+	} -> KavaTyping.Sweep
+	rest_held_to = |walk, { code, place, scalar, rest }| {
+		if !rest {
+			return KavaTyping.held_to(walk, { code, place, scalar })
+		}
+		(after, known) = KavaTyping.expression(walk, { code: code, want: Want(scalar) })
+		match known {
+			Declared(Items(item)) => {
+				text = KavaTyping.text_of(code)
+				named = KavaTyping.name_of(Items(item))
+				one_each = "each argument there is one item"
+				fix = "pass its items one by one"
+				fits_not = "`${text}` is ${named}, and ${place} is ${KavaTyping.name_of(scalar)}"
+				why = "${fits_not}: ${one_each}: ${fix}"
+				KavaTyping.with_refusal(after, { at: KavaTyping.place_of(code, walk.here), why })
+			}
+			_ => KavaTyping.held_to(walk, { code, place, scalar })
+		}
+	}
+
 	## Where an expression starts, or `fallback` for one the tree doesn't
 	## place.
 	place_of : Ast.Expression, Ast.Where -> Ast.Where
@@ -6280,7 +6310,7 @@ KavaTyping :: [].{
 						} else {
 							"`${name}`'s parameter `${parameter}`"
 						}
-					KavaTyping.held_to($walk, { code: value, place, scalar })
+					KavaTyping.rest_held_to($walk, { code: value, place, scalar, rest })
 				}
 				(Spread(value, spread_at), Ok({ scalar: Typed(_), .. })) => KavaTyping.with_refusal(
 					KavaTyping.free_type($walk, value).0,
