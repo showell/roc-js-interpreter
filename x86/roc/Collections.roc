@@ -498,6 +498,9 @@ Collections :: [].{
 				.concat([
 					Emit.cmp_imm(Rcx, Boxing.array_tag),
 					Emit.jcc(E, "runtime_collection_next_array"),
+					# Any tag but a Map's or a Set's stops (x86/tag_dispatch.shale).
+					Emit.cmp_imm(Rcx, Boxing.collection_tag),
+					Emit.jcc(Ne, "runtime_collection_next_unknown"),
 				])
 				.concat(RuntimeBuilders.unboxed_items(Rdi))
 				.concat([
@@ -550,7 +553,9 @@ Collections :: [].{
 					Emit.zero(Rdx),
 					Emit.mov(Rcx, R9),
 					Emit.ret,
+					Emit.mark("runtime_collection_next_unknown"),
 				])
+				.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_collection_next"))
 		# A walk's start: an array, a Map, a Set or an iterator is walked as it
 		# is, live; a string by its characters.
 		iter_start =

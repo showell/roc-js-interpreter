@@ -979,17 +979,24 @@ string_items = {
 			Emit.jcc(E, "runtime_text_of_function"),
 			Emit.cmp_imm(Rcx, Boxing.collection_tag),
 			Emit.jcc(E, "runtime_text_of_collection"),
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(E, "runtime_text_of_array"),
+			Emit.cmp_imm(Rcx, Boxing.object_tag),
+			Emit.jcc(E, "runtime_text_of_object"),
+			# Every tag is named: any other stops (x86/tag_dispatch.shale).
+			Emit.cmp_imm(Rcx, Boxing.first_tag),
+			Emit.jcc(Ne, "runtime_text_of_unknown"),
 		])
 		.concat(constant({ bits: Boxing.undefined_bits, label: "runtime_text_undefined" }))
 		.concat(constant({ bits: Boxing.null_bits, label: "runtime_text_null" }))
 		.concat(constant({ bits: Boxing.false_bits, label: "runtime_text_false" }))
 		.concat(constant({ bits: Boxing.true_bits, label: "runtime_text_true" }))
-		# An array is its items' texts joined with `,`; a plain object is
-		# `[object Object]`; an error is its name and its message.
-		.concat(RuntimeBuilders.tag_load_items(Rdi))
+		# A constant none of those four (a deleted entry's key) stops too.
 		.concat([
-			Emit.cmp_imm(Rcx, Boxing.array_tag),
-			Emit.jcc(Ne, "runtime_text_of_object"),
+			Emit.jmp("runtime_text_of_unknown"),
+			# An array is its items' texts joined with `,`; a plain object is
+			# `[object Object]`; an error is its name and its message.
+			Emit.mark("runtime_text_of_array"),
 			Emit.address_of(Rsi, Runtime.comma_text),
 			Emit.call(Runtime.join),
 		])
@@ -1015,6 +1022,8 @@ string_items = {
 		])
 		.append(Emit.mark("runtime_text_of_function"))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_text_of_function"))
+		.append(Emit.mark("runtime_text_of_unknown"))
+		.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_text_of"))
 		.append(Emit.mark("runtime_text_of_collection"))
 		.concat(RuntimeBuilders.unboxed_items(Rax))
 		.concat([
@@ -1349,6 +1358,10 @@ operator_items = {
 		.concat([
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
 			Emit.jcc(B, "runtime_to_number_done"),
+			# A constant's number is its payload's; any other tag stops
+			# (x86/tag_dispatch.shale).
+			Emit.cmp_imm(Rcx, Boxing.first_tag),
+			Emit.jcc(Ne, "runtime_to_number_unknown"),
 			Emit.mov(Rcx, Rdi),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rcx))
@@ -1362,7 +1375,9 @@ operator_items = {
 			Emit.zero(Rax),
 			Emit.mark("runtime_to_number_done"),
 			Emit.ret,
+			Emit.mark("runtime_to_number_unknown"),
 		])
+		.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_to_number"))
 	[
 		add,
 		check,
@@ -2262,6 +2277,9 @@ loop_items = {
 		.concat([
 			Emit.cmp_imm(Rcx, Boxing.collection_tag),
 			Emit.jcc(E, "runtime_next_item_collection"),
+			# Any tag but an array's stops (x86/tag_dispatch.shale).
+			Emit.cmp_imm(Rcx, Boxing.array_tag),
+			Emit.jcc(Ne, "runtime_next_item_unknown"),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
@@ -2283,6 +2301,10 @@ loop_items = {
 			Emit.mark("runtime_next_item_none"),
 			Emit.zero(Rdx),
 			Emit.ret,
+			Emit.mark("runtime_next_item_unknown"),
+		])
+		.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_next_item"))
+		.concat([
 			# A Map gives its entries and a Set its values, from the place; an
 			# iterator keeps its own place, which moves.
 			Emit.mark("runtime_next_item_collection"),

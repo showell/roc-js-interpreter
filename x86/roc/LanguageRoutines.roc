@@ -1024,7 +1024,8 @@ spread_items = {
 			])
 			.concat(leave)
 	# An object's entries are copied below; an array or a string goes to
-	# `${label}_listed`, boxed; anything else has no properties.
+	# `${label}_listed`, boxed; a number, a constant, a function or a Map or
+	# a Set has no properties; any other tag stops (x86/tag_dispatch.shale).
 	keyed = |label|
 		RuntimeBuilders.tag_load_items(Rsi)
 			.concat([
@@ -1034,9 +1035,17 @@ spread_items = {
 				Emit.jcc(E, "${label}_listed"),
 				Emit.cmp_imm(Rcx, Boxing.string_tag),
 				Emit.jcc(E, "${label}_listed"),
-				Emit.jmp("${label}_done"),
-				Emit.mark("${label}_object"),
+				Emit.cmp_imm(Rcx, Boxing.first_tag),
+				Emit.jcc(B, "${label}_done"),
+				Emit.cmp_imm(Rcx, Boxing.first_tag),
+				Emit.jcc(E, "${label}_done"),
+				Emit.cmp_imm(Rcx, Boxing.function_tag),
+				Emit.jcc(E, "${label}_done"),
+				Emit.cmp_imm(Rcx, Boxing.collection_tag),
+				Emit.jcc(E, "${label}_done"),
 			])
+			.concat(RuntimeBuilders.stopping_items("runtime_text_unknown_keys"))
+			.concat([Emit.mark("${label}_object")])
 			.concat(RuntimeBuilders.unboxed_items(Rsi))
 			.concat(RuntimeBuilders.not_an_error_items("${label}_plain"))
 	# An array's items, or a string's characters, set on the object at
