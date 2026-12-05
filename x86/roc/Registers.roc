@@ -56,7 +56,7 @@
 ## register holding a place, as InstructionTable.roc's form of it says
 ## (`implicit`'s writes, `InstructionTable.form_of`), that register is
 ## stored to its place before and loaded back after, when the place is live
-## after it (`FrameValues.live_after_each`: some way from there loads the
+## after it (`FrameValues.live_sets_after`: some way from there loads the
 ## place before storing it; a call loads none of the frame, and a jump to a
 ## stop loads nothing). A place that isn't live there holds nothing anyone
 ## reads, so its register is neither stored nor loaded: in a versioned
@@ -178,7 +178,7 @@ Registers :: [].{
 				{ register, save }
 			},
 		)
-		live_after = FrameValues.live_after_each(statements, stops)
+		live_after = FrameValues.live_sets_after(statements, stops)
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
 		var $at = 0
@@ -629,7 +629,7 @@ expect {
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
 	body = [-8, -16, -24].join_map(|displacement| List.repeat(load(displacement), 4))
-	statements = [
+	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
 		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
 		Instruction(
@@ -640,14 +640,20 @@ expect {
 			}),
 		),
 	]
-		.concat(body)
-		.append(Instruction(Syscall))
-		.concat([-8, -16, -24].map(load))
-		.concat([
-			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
-			Instruction(Pop(Rbp)),
-			Instruction(Ret),
-		])
+	# Each place loaded once more after it, so each is live there.
+	after = [-8, -16, -24].map(load)
+	exit = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	statements = [
+		entry,
+		body,
+		[Instruction(Syscall)],
+		after,
+		exit,
+	].join()
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 32,

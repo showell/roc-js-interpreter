@@ -89,8 +89,8 @@ FrameValues :: [].{
 	## before it is stored again, a call loads none, and a jump to one of
 	## `stops` loads none. Statements the rule refuses (a place's address
 	## taken, `rbp` named otherwise) have every place live after each.
-	live_after_each : List(Assembly.Statement), (Str -> Bool) -> List(FrameValues.Live)
-	live_after_each = |statements, stops| {
+	live_sets_after : List(Assembly.Statement), (Str -> Bool) -> List(FrameValues.Live)
+	live_sets_after = |statements, stops| {
 		if !plain_frame(statements) {
 			return List.repeat(all_live, statements.len())
 		}
@@ -100,7 +100,7 @@ FrameValues :: [].{
 		# thousand instructions and more on these hot walks.
 		var $at = 0
 		while $at < statements.len() {
-			statement = statements.get($at) ?? crash "FrameValues.live_after_each: a statement"
+			statement = statements.get($at) ?? crash "FrameValues.live_sets_after: a statement"
 			$at = $at + 1
 			match statement {
 				Mark(label) => {
@@ -118,7 +118,7 @@ FrameValues :: [].{
 		var $back = statements.len()
 		while $back > 0 {
 			$back = $back - 1
-			statement = statements.get($back) ?? crash "FrameValues.live_after_each: a statement"
+			statement = statements.get($back) ?? crash "FrameValues.live_sets_after: a statement"
 			$backward = $backward.append($live)
 			$live = match statement {
 				Instruction(instruction) =>
@@ -148,7 +148,7 @@ FrameValues :: [].{
 					)
 			}
 		}
-		reversed($backward)
+		items_in_running_order($backward)
 	}
 
 	## Whether the place at `offset` may be live in `live`: an untracked
@@ -969,7 +969,7 @@ settle_labels = |statements, { marked, jumped, stops }| {
 ## it taken out.
 drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
 drop_dead_stores = |statements, stops| {
-	live_after = FrameValues.live_after_each(statements, stops)
+	live_after = FrameValues.live_sets_after(statements, stops)
 	var $kept = List.with_capacity(statements.len())
 	# A while loop, not a `for`, whose every step cost the dev build a
 	# thousand instructions and more on this hot walk.
@@ -994,15 +994,15 @@ drop_dead_stores = |statements, stops| {
 }
 
 ## A backward walk's list in the order the statements run.
-reversed : List(a) -> List(a)
-reversed = |backward| {
-	var $out = List.with_capacity(backward.len())
+items_in_running_order : List(a) -> List(a)
+items_in_running_order = |backwards| {
+	var $out = List.with_capacity(backwards.len())
 	# A while loop from the last, not a `for` over a range, whose every step
 	# cost the dev build thousands of instructions.
-	var $at = backward.len()
+	var $at = backwards.len()
 	while $at > 0 {
 		$at = $at - 1
-		$out = $out.append(backward.get($at) ?? crash "FrameValues.reversed: an item")
+		$out = $out.append(backwards.get($at) ?? crash "FrameValues.items_in_running_order")
 	}
 	$out
 }
