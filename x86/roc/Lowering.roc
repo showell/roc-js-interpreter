@@ -675,11 +675,15 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	)
 	program : Intermediate.Program(WrittenWith)
 	program = { codes, trying }
+	# A jump to one of the runtime's stops reads none of the frame.
+	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
+	stops = |label| stop_labels.contains(label)
 	finished = RuntimePosts.posts({
 		program_statements: Runtime.start_items(main_label).concat(
 			functions_trimmed({
-				functions: program.codes.map(written_function),
+				functions: program.codes.map(|code| written_function(code, stops)),
 				trying: program.trying,
+				stops,
 			}),
 		),
 		tail_statements,
@@ -1123,16 +1127,7 @@ items_passes = |setup, { arrays, seed, trail }| {
 
 ## How a code's statements get their registers (`Registers.promote_statements`),
 ## or none, in a program with a `try`.
-Promotion : [
-	Kept,
-	Promote(
-		{
-			frame_bytes : U64,
-			worth_renaming : Bool,
-			cold : Set(Str),
-		},
-	),
-]
+Promotion : [Kept, Promote({ frame_bytes : U64, worth_renaming : Bool })]
 
 ## A settled code's statements, written once and with their registers
 ## promoted, on the lowering a program keeps (`finished_code`), never in a
@@ -1141,8 +1136,9 @@ Promotion : [
 ## walks settled at by place, so it goes as its last walk went
 ## (`code_items`: a walk restarted at a head goes as one from the start),
 ## writing each instruction's statements as it goes. The analysis's walks
-## write none.
-written_function : Intermediate.Code(WrittenWith) -> {
+## write none. `stops` are the runtime's stops, which read no frame.
+written_function : Intermediate.Code(WrittenWith),
+(Str -> Bool) -> {
 	index : U64,
 	statements : List(Assembly.Statement),
 }
@@ -1155,6 +1151,7 @@ written_function = |
 		thresholds,
 		backend,
 	},
+	stops,
 | {
 	{ context, frames, setup, promotion } = backend
 	walked = code_walk(
@@ -1181,13 +1178,13 @@ written_function = |
 	}
 	match promotion {
 		Kept => { index, statements }
-		Promote({ frame_bytes, worth_renaming, cold }) => {
+		Promote({ frame_bytes, worth_renaming }) => {
 			index,
 			statements: Registers.promote_statements({
 				statements,
 				frame_bytes,
 				worth_renaming,
-				cold,
+				stops,
 			}),
 		}
 	}
@@ -3051,7 +3048,6 @@ code_walk = |
 			Promote({
 				frame_bytes,
 				worth_renaming: !looped_to.is_empty() or !code.ops.any(calls_code),
-				cold: generic_labels(context),
 			})
 		}
 	var $heads = Dict.empty()
@@ -3121,15 +3117,14 @@ WrittenWith : {
 ## whose handlers read the frame where no jump shows it. Run once, on the
 ## lowering that is the program's answer (`finished_code`), so the passes before
 ## it, and a lowering a versioned one replaces, pay nothing for it.
-## A jump to one of the runtime's stops reads none of the frame. Each
-## function's slow ways then move after its end (ColdPaths).
+## A jump to one of `stops` reads none of the frame. Each function's slow
+## ways then move after its end (ColdPaths).
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
+	stops : Str -> Bool,
 } -> List(Assembly.Statement)
-functions_trimmed = |{ functions, trying }| {
-	stop_labels = RuntimeBuilders.stop_labels(RuntimeCode.items)
-	stops = |label| stop_labels.contains(label)
+functions_trimmed = |{ functions, trying, stops }| {
 	functions.join_map(
 		|{ index, statements }|
 			if trying {
@@ -3164,17 +3159,6 @@ hoisted_receiver = |site, { state, down }|
 ## where its side exits go, past anything placed before its head.
 generic_places : LoweringBasics.Versions -> List(U64)
 generic_places = |versions| versions.fast.to_list().map(|(_, fast)| fast.generic)
-
-## The labels of a versioned loop's generic copy's places: each fast place's
-## twin, where its side exits go. Registers counts only the rest.
-generic_labels : LoweringBasics.Context -> Set(Str)
-generic_labels = |context| {
-	var $labels = Set.empty()
-	for (_, fast) in context.versions.fast.to_list() {
-		$labels = $labels.insert(LoweringBasics.place_label(context, fast.generic))
-	}
-	$labels
-}
 
 ## Whether a label is one of the function's places' (`code_<f>_<n>`, or one
 ## of its own labels, `code_<f>_<n>_slow`), given `code_<f>_`.

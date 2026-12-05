@@ -44,8 +44,9 @@
 ##
 ## **THE RULE, KEPT CONSERVATIVE.** A function is left as it is when any
 ## instruction names `rbp` but as the base of a plain place (a `lea` of a
-## place, a byte of one, an index at `rbp`) or as a register (but the four
-## instructions that make the frame and take it down), so no place's address
+## place, a byte of one, an index at `rbp`) or as a register (but the
+## frame made at its start and taken down before each `pop rbp`), or names
+## it in a way Moves can't describe (`plain_frame`), so no place's address
 ## is taken and only the four plain moves of `Registers.plain_place` read or
 ## write the frame. Then nothing but those moves reads or writes a place:
 ## a store through any other register can't reach the frame, and neither can
@@ -79,29 +80,233 @@ FrameValues :: [].{
 		}
 		drop_dead_stores(forward_frame_loads(statements, outside), stops)
 	}
+
+	## The tracked places live at a point, a bit each: the place at
+	## `rbp - 8 * (k + 1)` is bit `k`, `low` the first 64 and `high` the next.
+	Live : { low : U64, high : U64 }
+
+	## The tracked places live after each statement of a function, in order,
+	## by the rule above: a place is live where some way from there loads it
+	## before it is stored again, a call loads none, and a jump to one of
+	## `stops` loads none. Statements the rule refuses (a place's address
+	## taken, `rbp` named otherwise) have every place live after each.
+	live_sets_after : List(Assembly.Statement), (Str -> Bool) -> List(FrameValues.Live)
+	live_sets_after = |statements, stops| {
+		if !plain_frame(statements) {
+			return List.repeat(all_live, statements.len())
+		}
+		var $marked = Set.empty()
+		# While loops, not `for`s, whose every step cost the dev build a
+		# thousand instructions and more on these hot walks.
+		var $at = 0
+		while $at < statements.len() {
+			statement = statements.get($at) ?? crash "FrameValues.live_sets_after: a statement"
+			$at = $at + 1
+			match statement {
+				Mark(label) => {
+					$marked = $marked.insert(label)
+				}
+				_ => {}
+			}
+		}
+		jumped = jumped_labels(statements)
+		labels = settle_labels(statements, { marked: $marked, jumped, stops })
+		var $backward = List.with_capacity(statements.len())
+		var $live = all_live
+		var $back = statements.len()
+		while $back > 0 {
+			$back = $back - 1
+			statement = statements.get($back) ?? crash "FrameValues.live_sets_after: a statement"
+			$backward = $backward.append($live)
+			$live = places_live_before(
+				statement,
+				{
+					after: $live,
+					labels,
+					marked: $marked,
+					stops,
+				},
+			)
+		}
+		items_in_running_order($backward)
+	}
+
+	## Whether the function's frame follows FrameValues' frame rule, its
+	## places at `rbp` named as memory operands' bases (Registers bars any
+	## but the plain moves' itself): Registers renames only such a function.
+	frame_made_at_entries : List(Assembly.Statement) -> Bool
+	frame_made_at_entries = |statements| frame_follows_rule(statements, BasedPlaces)
+
+	## Whether the place at `offset` may be live in `live`: an untracked
+	## place always may.
+	may_be_live : FrameValues.Live, I32 -> Bool
+	may_be_live = |live, offset|
+		match place_bit(offset) {
+			Ok(bit) => holds_any(live, bit)
+			Err(Untracked) => True
+		}
 }
 
-## Whether every instruction that names `rbp` names it as the base of a
-## plain place, or makes or takes down the frame.
+## Whether each frame the function makes is made at one of its entries,
+## taken down only just before a `pop rbp`, and otherwise named only as the
+## base of plain places: the frame rule, with `PlainPlaces` (FrameValues'
+## own view).
 plain_frame : List(Assembly.Statement) -> Bool
-plain_frame = |statements|
-	statements.all(
-		|statement|
-			match statement {
-				Instruction(instruction) =>
-					if is_frame_making(instruction) {
-						True
-					} else {
-						names_rbp = match Moves.accesses(instruction) {
-							Ok({ reads, writes }) =>
-								U32.bitwise_and(U32.bitwise_or(reads, writes), rbp_unit) != 0
-							Err(Opaque) => False
-						}
-						!names_rbp or is_plain_place_move(instruction)
+plain_frame = |statements| frame_follows_rule(statements, PlainPlaces)
+
+## The frame rule, an allow-list. `push rbp`, with `mov rbp, rsp` right after
+## it and nothing between but labels no jump names, starts the function, or
+## follows a `jmp` or `ret` with no label between that a jump of the
+## function names, so only a call reaches it (a function a value may hold
+## has a second entry, each making the same frame, the first jumping past
+## the second's prologue). Before the first, nothing names `rbp`. After it,
+## `mov rsp, rbp`, `pop rbp` only right after that and then only `ret`, and
+## any other instruction only when `names_rbp` knows it doesn't name `rbp`
+## or it names `rbp` as `places` allows: `PlainPlaces`, only in a plain
+## move of a place; `BasedPlaces` (Registers' view, which bars the places
+## it can't rename itself), only as a memory operand's base.
+frame_follows_rule : List(Assembly.Statement), [PlainPlaces, BasedPlaces] -> Bool
+frame_follows_rule = |statements, places| {
+	jumped = jumped_labels(statements)
+	var $before = Unframed
+	# Whether a label a jump names lies since the last `jmp` or `ret`.
+	var $jumped_into = False
+	for statement in statements {
+		# Between `push rbp` and `mov rbp, rsp`, and after `pop rbp`, only
+		# the one instruction that must come next, and labels no jump names.
+		bound = match ($before, statement) {
+			(PushedRbp, Instruction(MovRegReg({ to: Rbp, from: Rsp }))) => Passes
+			(PoppedRbp, Instruction(Ret)) => Passes
+			(PushedRbp, Mark(label)) | (PoppedRbp, Mark(label)) =>
+				if jumped.contains(label) {
+					Refused
+				} else {
+					Passes
+				}
+			(PushedRbp, _) | (PoppedRbp, _) => Refused
+			_ => Unbound
+		}
+		if bound == Refused {
+			return False
+		}
+		match statement {
+			Instruction(instruction) => {
+				allowed = match (instruction, $before) {
+					(_, PushedRbp) | (_, PoppedRbp) => True
+					(Push(Rbp), Unframed) => True
+					(Push(Rbp), Ended) => !$jumped_into
+					(_, Unframed) => names_rbp(instruction) == Ok(False)
+					(Pop(Rbp), TookDownFrame) => True
+					(MovRegReg({ to: Rsp, from: Rbp }), _) => True
+					_ =>
+						names_rbp(instruction)
+							== Ok(False)
+							or (
+								match places {
+									PlainPlaces => is_plain_place_move(instruction)
+									BasedPlaces => names_rbp_as_base(instruction)
+								}
+							)
+				}
+				if !allowed {
+					return False
+				}
+				$before = match (instruction, $before) {
+					(Push(Rbp), _) => PushedRbp
+					(_, Unframed) => Unframed
+					(MovRegReg({ to: Rsp, from: Rbp }), _) => TookDownFrame
+					(Pop(Rbp), _) => PoppedRbp
+					(Ret, _) => Ended
+					_ => Framed
+				}
+				$jumped_into = False
+			}
+			JmpTo(_) =>
+				match $before {
+					Unframed => {}
+					_ => {
+						$before = Ended
+						$jumped_into = False
 					}
-				_ => True
-			},
-	)
+				}
+			Mark(label) => {
+				if jumped.contains(label) {
+					$jumped_into = True
+				}
+			}
+			_ => {}
+		}
+	}
+	$before != PushedRbp and $before != PoppedRbp
+}
+
+## Whether an instruction names `rbp` only as its memory operand's base:
+## one of the moves through memory, with neither its register operand nor
+## its memory operand's index `rbp`.
+names_rbp_as_base : X86.Instruction -> Bool
+names_rbp_as_base = |instruction| {
+	base_only = |mem|
+		match mem {
+			Based(
+				{
+					base: _,
+					index: Scaled({ reg, scale: _ }),
+					displacement: _,
+				},
+			) => !is_rbp(reg)
+			Based(
+				{
+					base: _,
+					index: NoIndex,
+					displacement: _,
+				},
+			) => True
+			Rip(_) => True
+		}
+	match instruction {
+		MovRegMem({ to, from }) | Lea({ to, from }) | MovzxByteLoad({ to, from }) =>
+			!is_rbp(to) and base_only(from)
+		MovMemReg({ to, from }) => !is_rbp(from) and base_only(to)
+		MovByteStore({ to, from: _ }) => base_only(to)
+		MovsdLoad({ to: _, from }) => base_only(from)
+		MovsdStore({ to, from: _ }) => base_only(to)
+		_ => False
+	}
+}
+
+## The labels the function's jumps name.
+jumped_labels : List(Assembly.Statement) -> Set(Str)
+jumped_labels = |statements| {
+	var $jumped = Set.empty()
+	for statement in statements {
+		match statement {
+			JmpTo(label) | JccTo({ condition: _, label }) => {
+				$jumped = $jumped.insert(label)
+			}
+			_ => {}
+		}
+	}
+	$jumped
+}
+
+## Whether an instruction names `rbp`, as an operand or a memory operand's
+## base or index: by `Moves.accesses` where it can say, else by the
+## instructions it can't describe, listed here with their operands. Any
+## other is `Unknown`, and a function holding one is not plain.
+names_rbp : X86.Instruction -> Try(Bool, [Unknown])
+names_rbp = |instruction|
+	match Moves.accesses(instruction) {
+		Ok({ reads, writes }) => Ok(U32.bitwise_and(U32.bitwise_or(reads, writes), rbp_unit) != 0)
+		Err(Opaque) =>
+			match instruction {
+				ImulWide(register) | Div(register) | Idiv(register) | CallReg(register) =>
+					Ok(is_rbp(register))
+				# Each names its registers by its nature, none of them `rbp`
+				# (InstructionTable's forms, held by Registers' expects).
+				Cqo | RepMovsb | Jmp(_) | Jcc(_) | Call(_) | Ret | Syscall => Ok(False)
+				_ => Err(Unknown)
+			}
+	}
 
 ## `rbp`'s bit in `Moves.accesses`' sets.
 rbp_unit : U32
@@ -721,20 +926,16 @@ copied_number = |numbering, { from, next }| {
 
 # Backward: the stores nothing loads.
 
-## The tracked places live at a point, a bit each: the place at
-## `rbp - 8 * (k + 1)` is bit `k`, `low` the first 64 and `high` the next.
-Live : { low : U64, high : U64 }
-
 ## No tracked place live.
-all_dead : Live
+all_dead : FrameValues.Live
 all_dead = { low: 0, high: 0 }
 
 ## Every tracked place live.
-all_live : Live
+all_live : FrameValues.Live
 all_live = { low: 0xFFFF_FFFF_FFFF_FFFF, high: 0xFFFF_FFFF_FFFF_FFFF }
 
 ## The bit of a tracked place: from `rbp-8` to `rbp-1024`, 8 bytes each.
-place_bit : I32 -> Try(Live, [Untracked])
+place_bit : I32 -> Try(FrameValues.Live, [Untracked])
 place_bit = |offset| {
 	depth = 0 - offset
 	if offset >= 0 or depth > 1024 or (depth // 8) * 8 != depth {
@@ -749,21 +950,21 @@ place_bit = |offset| {
 }
 
 ## The places live in either.
-join_live : Live, Live -> Live
+join_live : FrameValues.Live, FrameValues.Live -> FrameValues.Live
 join_live = |one, other| {
 	low: U64.bitwise_or(one.low, other.low),
 	high: U64.bitwise_or(one.high, other.high),
 }
 
 ## The places live but those of `bit`.
-live_without : Live, Live -> Live
+live_without : FrameValues.Live, FrameValues.Live -> FrameValues.Live
 live_without = |live, bit| {
 	low: U64.bitwise_and(live.low, U64.bitwise_xor(bit.low, 0xFFFF_FFFF_FFFF_FFFF)),
 	high: U64.bitwise_and(live.high, U64.bitwise_xor(bit.high, 0xFFFF_FFFF_FFFF_FFFF)),
 }
 
 ## Whether any place of `bit` is live.
-holds_any : Live, Live -> Bool
+holds_any : FrameValues.Live, FrameValues.Live -> Bool
 holds_any = |live, bit|
 	U64.bitwise_and(live.low, bit.low) != 0 or U64.bitwise_and(live.high, bit.high) != 0
 
@@ -778,19 +979,20 @@ place_move = |instruction|
 		_ => Err(NotPlain)
 	}
 
-## The places live before a statement that is no plain move, given those
-## live after it and at each label: a jump's are its label's (every place,
-## for a label this function doesn't mark, but none for a stop), a
-## conditional jump's both, none before a `ret`, and every one before a jump
-## by offset or data.
-live_before_flow : Assembly.Statement,
+## The places live before a statement, given those `after` it and at each
+## label: a plain move's place loaded or stored (`live_before_move`), a
+## jump's are its label's (every place, for a label this function doesn't
+## mark, but none for a stop), a conditional jump's both, none before a
+## `ret`, and every one before a jump by offset or data. Any other
+## statement (a label, a call) leaves them as they are.
+places_live_before : Assembly.Statement,
 {
-	after : Live,
-	labels : Dict(Str, Live),
+	after : FrameValues.Live,
+	labels : Dict(Str, FrameValues.Live),
 	marked : Set(Str),
 	stops : Str -> Bool,
-} -> Live
-live_before_flow = |statement, { after, labels, marked, stops }| {
+} -> FrameValues.Live
+places_live_before = |statement, { after, labels, marked, stops }| {
 	at_label = |label|
 		if marked.contains(label) {
 			labels.get(label) ?? all_dead
@@ -804,13 +1006,18 @@ live_before_flow = |statement, { after, labels, marked, stops }| {
 		JccTo({ condition: _, label }) => join_live(after, at_label(label))
 		Instruction(Ret) => all_dead
 		Instruction(Jmp(_)) | Instruction(Jcc(_)) => all_live
+		Instruction(instruction) =>
+			match place_move(instruction) {
+				Ok(move) => live_before_move(after, move)
+				Err(NotPlain) => after
+			}
 		Data(_) | Distance(_) => all_live
 		_ => after
 	}
 }
 
 ## The places live before a plain move, given those live after it.
-live_before_move : Live, { offset : I32, stores : Bool } -> Live
+live_before_move : FrameValues.Live, { offset : I32, stores : Bool } -> FrameValues.Live
 live_before_move = |after, { offset, stores }|
 	match place_bit(offset) {
 		Ok(bit) =>
@@ -829,7 +1036,7 @@ settle_labels : List(Assembly.Statement),
 	marked : Set(Str),
 	jumped : Set(Str),
 	stops : Str -> Bool,
-} -> Dict(Str, Live)
+} -> Dict(Str, FrameValues.Live)
 settle_labels = |statements, { marked, jumped, stops }| {
 	var $labels = Dict.empty()
 	for _ in 0..<statements.len() {
@@ -851,26 +1058,8 @@ settle_labels = |statements, { marked, jumped, stops }| {
 						$grown = True
 					}
 				}
-				Mark(_) => {}
-				Instruction(instruction) =>
-					match place_move(instruction) {
-						Ok(move) => {
-							$live = live_before_move($live, move)
-						}
-						Err(NotPlain) => {
-							$live = live_before_flow(
-								statement,
-								{
-									after: $live,
-									labels: $labels,
-									marked,
-									stops,
-								},
-							)
-						}
-					}
 				_ => {
-					$live = live_before_flow(
+					$live = places_live_before(
 						statement,
 						{
 							after: $live,
@@ -893,87 +1082,40 @@ settle_labels = |statements, { marked, jumped, stops }| {
 ## it taken out.
 drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
 drop_dead_stores = |statements, stops| {
-	var $marked = Set.empty()
-	var $jumped = Set.empty()
-	# While loops, not `for`s, whose every step cost the dev build a thousand
-	# instructions and more on these hot walks.
+	live_after = FrameValues.live_sets_after(statements, stops)
+	var $kept = List.with_capacity(statements.len())
+	# A while loop, not a `for`, whose every step cost the dev build a
+	# thousand instructions and more on this hot walk.
 	var $at = 0
 	while $at < statements.len() {
 		statement = statements.get($at) ?? crash "FrameValues.drop_dead_stores: a statement"
+		live = live_after.get($at) ?? crash "FrameValues.drop_dead_stores: live places"
 		$at = $at + 1
-		match statement {
-			Mark(label) => {
-				$marked = $marked.insert(label)
-			}
-			JmpTo(label) | JccTo({ condition: _, label }) => {
-				$jumped = $jumped.insert(label)
-			}
-			_ => {}
-		}
-	}
-	labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
-	var $kept = List.with_capacity(statements.len())
-	var $live = all_live
-	var $back = statements.len()
-	while $back > 0 {
-		$back = $back - 1
-		statement = statements.get($back) ?? crash "FrameValues.drop_dead_stores: a statement"
-		match statement {
+		dead = match statement {
 			Instruction(instruction) =>
 				match place_move(instruction) {
-					Ok(move) => {
-						dead = match place_bit(move.offset) {
-							Ok(bit) => move.stores and !holds_any($live, bit)
-							Err(Untracked) => False
-						}
-						if !dead {
-							$kept = $kept.append(statement)
-						}
-						$live = live_before_move($live, move)
-					}
-					Err(NotPlain) => {
-						$kept = $kept.append(statement)
-						$live = live_before_flow(
-							statement,
-							{
-								after: $live,
-								labels,
-								marked: $marked,
-								stops,
-							},
-						)
-					}
+					Ok({ offset, stores }) => stores and !FrameValues.may_be_live(live, offset)
+					Err(NotPlain) => False
 				}
-			Mark(_) => {
-				$kept = $kept.append(statement)
-			}
-			_ => {
-				$kept = $kept.append(statement)
-				$live = live_before_flow(
-					statement,
-					{
-						after: $live,
-						labels,
-						marked: $marked,
-						stops,
-					},
-				)
-			}
+			_ => False
+		}
+		if !dead {
+			$kept = $kept.append(statement)
 		}
 	}
-	reverse_kept($kept)
+	$kept
 }
 
-## The backward walk's kept statements in the order they run.
-reverse_kept : List(Assembly.Statement) -> List(Assembly.Statement)
-reverse_kept = |statements| {
-	var $out = List.with_capacity(statements.len())
+## A backward walk's list in the order the statements run.
+items_in_running_order : List(a) -> List(a)
+items_in_running_order = |backwards| {
+	var $out = List.with_capacity(backwards.len())
 	# A while loop from the last, not a `for` over a range, whose every step
 	# cost the dev build thousands of instructions.
-	var $at = statements.len()
+	var $at = backwards.len()
 	while $at > 0 {
 		$at = $at - 1
-		$out = $out.append(statements.get($at) ?? crash "FrameValues.reverse_kept: a statement")
+		$out = $out.append(backwards.get($at) ?? crash "FrameValues.items_in_running_order")
 	}
 	$out
 }
@@ -982,17 +1124,27 @@ reverse_kept = |statements| {
 slot : I32 -> X86.Mem
 slot = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
 
-## Whether `trim_frame_statements` makes of `statements` the code of `expected`.
+## Whether `trim_frame_statements` makes of `statements` the code of
+## `expected`, each after a frame's prologue, as every function has one.
+## Each must assemble, so an unknown label can't make two equal.
 trims_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
-trims_to = |statements, expected|
-	Assembly.assemble(
-		FrameValues.trim_frame_statements({
-			statements,
-			outside: |_| False,
-			stops: |_| False,
-		}),
-	)
-		== Assembly.assemble(expected)
+trims_to = |statements, expected| {
+	trimmed = FrameValues.trim_frame_statements({
+		statements: framed_body(statements),
+		outside: |_| False,
+		stops: |_| False,
+	})
+	made = Assembly.assemble(trimmed)
+	made.is_ok() and made == Assembly.assemble(framed_body(expected))
+}
+
+## The statements after a frame's prologue, `push rbp` and `mov rbp, rsp`.
+framed_body : List(Assembly.Statement) -> List(Assembly.Statement)
+framed_body = |statements|
+	[
+		[Assembly.Statement.Instruction(Push(Rbp)), Instruction(MovRegReg({ to: Rbp, from: Rsp }))],
+		statements,
+	].join()
 
 ## `rcx` plus `rdx` into `rcx`, for the expects.
 sum : X86.Instruction
@@ -1056,14 +1208,7 @@ expect {
 	]
 	# "elsewhere" is marked past the end so the code assembles: the jump to
 	# it is a jump this function marks, and nothing loads after it.
-	Assembly.assemble(
-		FrameValues.trim_frame_statements({
-			statements: body.append(Mark("elsewhere")),
-			outside: |_| False,
-			stops: |_| False,
-		}),
-	)
-		== Assembly.assemble(expected)
+	trims_to(body.append(Mark("elsewhere")), expected)
 }
 
 ## A store that only a jump to a stop passes before it is stored again
@@ -1087,12 +1232,13 @@ expect {
 		Instruction(Ret),
 	]
 	trimmed = FrameValues.trim_frame_statements({
-		statements: body,
+		statements: framed_body(body),
 		outside: |_| False,
 		stops: |label| label == "stop",
 	})
 	marks = [Assembly.Statement.Mark("stop"), Mark("away")]
-	Assembly.assemble(trimmed.concat(marks)) == Assembly.assemble(expected.concat(marks))
+	made = Assembly.assemble(trimmed.concat(marks))
+	made.is_ok() and made == Assembly.assemble(framed_body(expected).concat(marks))
 }
 
 ## A slot copied to a stack place, its register written before the stack
@@ -1161,4 +1307,111 @@ expect {
 		Instruction(Ret),
 	]
 	trims_to(body, body)
+}
+
+## The frame's allow-list: a prologue only at the start, a `pop rbp` only
+## after `mov rsp, rbp`, and an instruction Moves can't describe only when
+## it doesn't name `rbp`.
+expect {
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	framed = |middle| [prologue, middle, epilogue].join()
+	plain = [
+		Div(Rcx),
+		Idiv(Rcx),
+		ImulWide(Rcx),
+		CallReg(Rax),
+		Cqo,
+		RepMovsb,
+		Syscall,
+	]
+	naming = [
+		Div(Rbp),
+		Idiv(Rbp),
+		ImulWide(Rbp),
+		CallReg(Rbp),
+	]
+	plain.all(|instruction| plain_frame(framed([Instruction(instruction)])))
+		and naming.all(|instruction| !plain_frame(framed([Instruction(instruction)])))
+		and !plain_frame(framed([Instruction(Push(Rbp))]))
+		and !plain_frame(framed([Instruction(MovRegReg({ to: Rbp, from: Rsp }))]))
+		and !plain_frame(framed([Instruction(Pop(Rbp))]))
+		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp)), Instruction(Div(Rcx))])
+		and !plain_frame([Assembly.Statement.Instruction(Push(Rbp))])
+		and plain_frame([[Assembly.Statement.Instruction(Div(Rcx))], framed([])].join())
+		and !plain_frame(
+			[
+				[
+					Assembly.Statement.Instruction(
+						MovRegMem({
+							to: Rax,
+							from: Based({
+								base: Rbp,
+								index: NoIndex,
+								displacement: -8,
+							}),
+						}),
+					),
+				],
+				framed([]),
+			].join(),
+		)
+}
+
+## A second entry's prologue passes after a `jmp`, when no jump of the
+## function names a label between, as a function a value may hold has one.
+expect {
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	two_entries = |between, inside| [
+		[Assembly.Statement.Mark("value")],
+		prologue,
+		[JmpTo("body")],
+		between,
+		prologue,
+		[Mark("body")],
+		inside,
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		],
+	].join()
+	back = [Assembly.Statement.JccTo({ condition: E, label: "direct" })]
+	plain_frame(two_entries([Mark("direct")], []))
+		and !plain_frame(two_entries([Mark("direct")], back))
+		and !plain_frame(two_entries([Mark("direct"), Instruction(Div(Rcx))], []))
+}
+
+## Between `push rbp` and `mov rbp, rsp` no label a jump names passes, and
+## after `pop rbp` only `ret`: a place's move there reads the caller's
+## frame.
+expect {
+	slot_load = Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-8) }))
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+	]
+	function = |between, after| [
+		[Assembly.Statement.Instruction(Push(Rbp))],
+		between,
+		[Instruction(MovRegReg({ to: Rbp, from: Rsp }))],
+		[slot_load, JccTo({ condition: E, label: "inside" })],
+		epilogue,
+		after,
+		[Instruction(Ret)],
+	].join()
+	plain_frame(function([Mark("unnamed")], []))
+		and !plain_frame(function([Mark("inside")], []))
+		and !plain_frame(function([], [slot_load]))
+		and !plain_frame(function([], [Mark("inside")]))
 }

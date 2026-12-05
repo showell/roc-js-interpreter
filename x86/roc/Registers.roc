@@ -16,7 +16,9 @@
 ## renamed only when it has a loop, or calls no function of the program (a
 ## leaf, such as the Nibble machine's `step`, whose few loads and stores of
 ## its places outnumber the saves), so recursive fib, which has neither,
-## pays nothing for it; when nothing in it names `rbp` but as such a place's base;
+## pays nothing for it; when its frame follows FrameValues' frame rule
+## (`FrameValues.frame_made_at_entries`: made at its entries, taken down
+## before `pop rbp`, `rbp` otherwise only a memory operand's base);
 ## and a spare register the function names itself (`rbx` in a function that
 ## captures cells) is left to it, the places going to the others. The caller
 ## (`Lowering.code_walk`) renames nothing in a program with a `try`: a throw
@@ -40,14 +42,31 @@
 ## loads register moves. In the fib race's addInto this keeps `i` and
 ## `carry` in registers, with the two busiest stack places.
 ##
+## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
+## names slots of its own (Versioning.roc), so its places and its generic
+## copy's compete for the four registers. Which copy runs is the guard's to
+## say, at run time, and the lowering doesn't know it: in the squares race
+## the guard fails every time and only the generic copy runs; in another
+## program the fast copy may run every time. So every statement is counted,
+## and the innermost loops of both copies carry places: each copy's
+## loop-carried places come before either copy's busier ones, so whichever
+## copy runs has its loop-carried places in registers. Only code known
+## never to run could be left out of the counts, and the lowering marks
+## none.
+##
 ## **WHAT THE FRAME STILL HOLDS.** Around an instruction that spoils a
 ## register holding a place, as InstructionTable.roc's form of it says
 ## (`implicit`'s writes, `InstructionTable.form_of`), that register is
-## stored to its place before and loaded back after. A call (a routine of
+## stored to its place before and loaded back after, when the place is live
+## after it (`FrameValues.live_sets_after`: some way from there loads the
+## place before storing it; a call loads none of the frame, and a jump to a
+## stop loads nothing). A place that isn't live there holds nothing anyone
+## reads, so its register is neither stored nor loaded: in a versioned
+## loop's generic copy, the fast copy's places are dead around every call.
+## A call (a routine of
 ## the runtime, a function of the program, through a value too) spoils all
 ## four, by the calling convention (`calling`), so the callee may use them
-## freely and a routine that reads the frame through a call (none does)
-## would still see it, but a routine of the runtime that keeps them
+## freely, but a routine of the runtime that keeps them
 ## (`Runtime.keeps_spare_registers`: `runtime_new_object`, which every
 ## object literal calls) spoils none; `syscall` spoils `r11` alone, so only its place is
 ## stored and loaded around one. (Every `syscall` today is in a routine of
@@ -57,6 +76,7 @@
 ## that holds one across a call of the program's code (a callback) gets it
 ## back as it was.
 import Assembly
+import FrameValues
 import InstructionTable
 import Runtime
 import X86
@@ -71,31 +91,11 @@ Registers :: [].{
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
 		worth_renaming : Bool,
-		cold : Set(Str),
+		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming, cold }| {
-		if !worth_renaming {
+	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
+		if !worth_renaming or !FrameValues.frame_made_at_entries(statements) {
 			return statements
-		}
-		hot = hot_statements(statements, cold)
-		var $counted = Dict.empty()
-		for statement in hot {
-			match statement {
-				Instruction(instruction) =>
-					match plain_place(instruction) {
-						Ok(displacement) => {
-							$counted = $counted.insert(
-								displacement,
-								match $counted.get(displacement) {
-									Ok(count) => count + 1
-									Err(_) => 1
-								},
-							)
-						}
-						Err(NotPlain) => {}
-					}
-				_ => {}
-			}
 		}
 		var $counts = Dict.empty()
 		var $barred = []
@@ -126,21 +126,16 @@ Registers :: [].{
 								}
 							}
 					}
-					names_frame = direct_registers(instruction).any(is_frame_pointer)
-					if names_frame and !is_frame_making(instruction) {
-						return statements
-					}
 				}
 				_ => {}
 			}
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
 		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
-		carried = loop_carried(hot)
+		carried = loop_carried(statements)
 		chosen =
 			$counts
 				.to_list()
-				.map(|(displacement, _)| (displacement, hot_count($counted, displacement)))
 				.keep_if(
 					|
 						(displacement, count),
@@ -181,9 +176,16 @@ Registers :: [].{
 				{ register, save }
 			},
 		)
+		live_after = FrameValues.live_sets_after(statements, stops)
 		var $out = List.with_capacity(statements.len())
 		var $after_frame_pointer = False
+		var $at = 0
 		for statement in statements {
+			live = live_after.get($at) ?? crash "Registers.promote_statements: live places"
+			$at = $at + 1
+			kept_live = |places| places.keep_if(
+				|pick| FrameValues.may_be_live(live, pick.displacement),
+			)
 			made_frame = $after_frame_pointer
 			$after_frame_pointer = match statement {
 				Instruction(MovRegReg({ to: Rbp, from: Rsp })) => True
@@ -227,13 +229,15 @@ Registers :: [].{
 						if Runtime.keeps_spare_registers(label) {
 							[]
 						} else {
-							spoiled_places(InstructionTable.form_of(Call(0)), chosen)
+							kept_live(spoiled_places(InstructionTable.form_of(Call(0)), chosen))
 						}
 					$out = $out.concat(kept_around_statements(statement, places))
 				}
 				Instruction(instruction) => {
 					renamed = Instruction(rename_place(instruction, chosen))
-					places = spoiled_places(InstructionTable.form_of(instruction), chosen)
+					places = kept_live(
+						spoiled_places(InstructionTable.form_of(instruction), chosen),
+					)
 					$out = $out.concat(kept_around_statements(renamed, places))
 				}
 				_ => {
@@ -277,54 +281,6 @@ kept_around_statements = |statement, places| {
 		),
 	)
 	spills.append(statement).concat(reloads)
-}
-
-## The statements but those of the places in `cold` (a versioned loop's
-## generic copy, which runs only once a guard or a side exit sends it there),
-## each place's statements running from its label to the next place's.
-## Only these are counted, and only their loops' places are carried, so a
-## versioned loop's fast copy takes the registers its generic copy would
-## otherwise share. The renaming itself covers every statement.
-hot_statements : List(Assembly.Statement), Set(Str) -> List(Assembly.Statement)
-hot_statements = |statements, cold| {
-	if cold.is_empty() {
-		return statements
-	}
-	var $out = List.with_capacity(statements.len())
-	var $cold = False
-	for statement in statements {
-		match statement {
-			Mark(label) if is_place_mark(label) => {
-				$cold = cold.contains(label)
-			}
-			_ => {}
-		}
-		if !$cold {
-			$out = $out.append(statement)
-		}
-	}
-	$out
-}
-
-## How many plain moves name a place in the hot statements: none for a
-## place only cold code names.
-hot_count : Dict(I32, U64), I32 -> U64
-hot_count = |counted, displacement|
-	match counted.get(displacement) {
-		Ok(count) => count
-		Err(_) => 0
-	}
-
-## Whether a label is a bytecode instruction's own place, `code_<f>_<n>`,
-## with no piece after it.
-is_place_mark : Str -> Bool
-is_place_mark = |label| {
-	parts = label.split_on("_")
-	match parts {
-		["code", code_text, place_text] =>
-			U64.from_str(code_text).is_ok() and U64.from_str(place_text).is_ok()
-		_ => False
-	}
 }
 
 ## The places an innermost loop carries from one time round to the next:
@@ -409,32 +365,24 @@ is_frame_pointer : X86.Register -> Bool
 is_frame_pointer = |register| X86.register_index(register) == X86.register_index(Rbp)
 
 ## Whether `promoted` makes of `statements` the code of `expected`, for the
-## expects.
+## expects. Both are assembled beside a `routine` their calls name, so
+## neither stops at an unknown label, which would make any two equal.
 promotes_to : List(Assembly.Statement), List(Assembly.Statement) -> Bool
-promotes_to = |statements, expected|
-	Assembly.assemble(
-		Registers.promote_statements({
-			statements,
-			frame_bytes: 16,
-			worth_renaming: True,
-			cold: Set.empty(),
-		}),
-	)
-		== Assembly.assemble(expected)
+promotes_to = |statements, expected| {
+	routine = [Assembly.Statement.Mark("routine"), Instruction(Ret)]
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 16,
+		worth_renaming: True,
+		stops: |_| False,
+	})
+	made = Assembly.assemble(promoted.concat(routine))
+	made.is_ok() and made == Assembly.assemble(expected.concat(routine))
+}
 
 ## The place at `displacement` from `rbp`.
 place : I32 -> X86.Mem
 place = |displacement| Based({ base: Rbp, index: NoIndex, displacement })
-
-## The instructions that make a frame and take it down, which name `rbp` as
-## a register and are left as they are.
-is_frame_making : X86.Instruction -> Bool
-is_frame_making = |instruction|
-	match instruction {
-		Push(Rbp) | Pop(Rbp) => True
-		MovRegReg({ to: Rbp, from: Rsp }) | MovRegReg({ to: Rsp, from: Rbp }) => True
-		_ => False
-	}
 
 ## The displacement of the place at `rbp` that one of the four plain moves
 ## loads or stores.
@@ -560,6 +508,7 @@ expect {
 		Instruction(MovsdLoad({ to: Xmm0, from: slot })),
 		Instruction(MovsdStore({ to: slot, from: Xmm0 })),
 		CallTo("routine"),
+		Instruction(MovRegMem({ to: Rcx, from: slot })),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
@@ -583,6 +532,57 @@ expect {
 		Instruction(MovMemReg({ to: slot, from: R9 })),
 		CallTo("routine"),
 		Instruction(MovRegMem({ to: R9, from: slot })),
+		Instruction(MovRegReg({ to: Rcx, from: R9 })),
+		Instruction(MovRegMem({ to: R9, from: save })),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	promotes_to(body, expected)
+}
+
+## A place not live after a call: its register is neither stored nor loaded
+## around it.
+expect {
+	# The place is stored before the call and never loaded after it (the
+	# function returns), so nothing reads what the call spoils.
+	slot = place(-8)
+	body = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 16,
+			}),
+		),
+		Instruction(MovMemReg({ to: slot, from: Rax })),
+		Instruction(MovRegMem({ to: Rcx, from: slot })),
+		Instruction(MovRegMem({ to: Rdx, from: slot })),
+		Instruction(MovMemReg({ to: slot, from: Rcx })),
+		CallTo("routine"),
+		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	save = place(-24)
+	expected = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 24,
+			}),
+		),
+		Instruction(MovMemReg({ to: save, from: R9 })),
+		Instruction(MovRegReg({ to: R9, from: Rax })),
+		Instruction(MovRegReg({ to: Rcx, from: R9 })),
+		Instruction(MovRegReg({ to: Rdx, from: R9 })),
+		Instruction(MovRegReg({ to: R9, from: Rcx })),
+		CallTo("routine"),
 		Instruction(MovRegMem({ to: R9, from: save })),
 		Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
@@ -617,7 +617,7 @@ expect {
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
 	body = [-8, -16, -24].join_map(|displacement| List.repeat(load(displacement), 4))
-	statements = [
+	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
 		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
 		Instruction(
@@ -628,18 +628,25 @@ expect {
 			}),
 		),
 	]
-		.concat(body)
-		.append(Instruction(Syscall))
-		.concat([
-			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
-			Instruction(Pop(Rbp)),
-			Instruction(Ret),
-		])
+	# Each place loaded once more after it, so each is live there.
+	after = [-8, -16, -24].map(load)
+	exit = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	statements = [
+		entry,
+		body,
+		[Instruction(Syscall)],
+		after,
+		exit,
+	].join()
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 32,
 		worth_renaming: True,
-		cold: Set.empty(),
+		stops: |_| False,
 	})
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
@@ -679,25 +686,46 @@ expect {
 			statements: unlooped,
 			frame_bytes: 16,
 			worth_renaming: False,
-			cold: Set.empty(),
+			stops: |_| False,
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
 }
 
-## Only a versioned loop's hot copy is counted for the spare registers.
+## Both copies of a versioned loop count, each copy's loop-carried place first.
 expect {
-	# Only a versioned loop's hot copy is counted when the four spare
-	# registers are given out. Its generic copy (the place `code_0_2`, which
-	# is cold) loads its one place more often than the hot copy loads any of
-	# its four, yet the hot copy's four places get the registers, and every
-	# load of the cold place stays in the frame. Counting the cold copy too
-	# would give its place a register and leave one of the hot ones out.
+	# A versioned loop's fast copy (from `code_0_1`) and its generic copy
+	# (from `code_0_2`), each an innermost loop that carries one place of its
+	# own (-48 and -8: loaded, then stored, then jumped back to). The generic
+	# copy also loads three busier places (-16, -24 and -32, 7, 6 and 5
+	# times), and the fast copy one (-56, 4 times). The generic copy's
+	# carried place and its two busiest get registers, which counting the
+	# fast copy alone gave none of. The near miss: the fast copy keeps its
+	# carried place's register, though the generic copy's -32 is busier.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
-	hot = [-8, -16, -24, -32].join_map(|displacement| List.repeat(load(displacement), 4))
-	generic = List.repeat(load(-40), 6)
+	store = |displacement| Assembly.Statement.Instruction(
+		MovMemReg({ to: place(displacement), from: Rcx }),
+	)
+	carrying = |head, displacement|
+		[
+			[Assembly.Statement.Mark(head)],
+			List.repeat(load(displacement), 3),
+			[store(displacement)],
+		].join()
+	fast = [
+		carrying("code_0_1", -48),
+		List.repeat(load(-56), 4),
+		[JmpTo("code_0_1")],
+	].join()
+	generic = [
+		carrying("code_0_2", -8),
+		List.repeat(load(-16), 7),
+		List.repeat(load(-24), 6),
+		List.repeat(load(-32), 5),
+		[JmpTo("code_0_2")],
+	].join()
 	entry = [
 		Assembly.Statement.Instruction(Push(Rbp)),
 		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
@@ -708,19 +736,18 @@ expect {
 				value: 64,
 			}),
 		),
-		Mark("code_0_1"),
 	]
 	exit = [
 		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
 		Instruction(Pop(Rbp)),
 		Instruction(Ret),
 	]
-	statements = entry.concat(hot).append(Mark("code_0_2")).concat(generic).concat(exit)
+	statements = [entry, fast, generic, exit].join()
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 64,
 		worth_renaming: True,
-		cold: Set.empty().insert("code_0_2"),
+		stops: |_| False,
 	})
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
@@ -737,5 +764,50 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == List.repeat(-40, 6)
+	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
+}
+
+## Registers renames only a function whose frame follows FrameValues' frame
+## rule: a second `push rbp` a jump can reach (a new frame base mid-body)
+## keeps every place in the frame, while a place's address taken still
+## passes the rule and is barred here.
+expect {
+	load = |displacement| Assembly.Statement.Instruction(
+		MovRegMem({ to: Rcx, from: place(displacement) }),
+	)
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	epilogue = [
+		Assembly.Statement.Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+		Instruction(Pop(Rbp)),
+		Instruction(Ret),
+	]
+	loads = List.repeat(load(-8), 5)
+	reentered = [
+		prologue,
+		loads,
+		[JccTo({ condition: E, label: "second" }), Mark("second")],
+		prologue,
+		epilogue,
+	].join()
+	addressed = [
+		prologue,
+		loads,
+		[Instruction(Lea({ to: Rdi, from: place(-16) }))],
+		epilogue,
+	].join()
+	promote = |statements|
+		Registers.promote_statements({
+			statements,
+			frame_bytes: 16,
+			worth_renaming: True,
+			stops: |_| False,
+		})
+	made = |statements| Assembly.assemble(statements)
+	made(reentered).is_ok()
+		and made(promote(reentered)) == made(reentered)
+		and FrameValues.frame_made_at_entries(addressed)
+		and made(promote(addressed)) != made(addressed)
 }
