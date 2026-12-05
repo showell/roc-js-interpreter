@@ -5,7 +5,7 @@
 --
 --   shale check.shale            the default run
 --   shale check.shale js=1       the allocation tier instead
---   shale check.shale counts=1   the held counts, wasm's programs and the canvas demos' checks, after every merge
+--   shale check.shale counts=1   the canvas demos' checks, after every merge
 --   shale check.shale scaling=1  the compile-scaling tier, before any merge that touches kava/
 --
 -- The default run fails unless every line passed:
@@ -96,11 +96,10 @@
 -- to each doubling's bound. tools/scaling_counted.shale, first, holds each
 -- of the tier's scripts to counting with valgrind, never timing CPU.
 --
--- `counts=1` is run after every merge: each root's expects held, js/canvas.shale,
--- x86/hello.shale, x86/fib.shale and wasm/programs.shale, then every canvas
--- demo's check under canvas/*/ (canvas_checks: the cores under node, the
--- KavaScript ports, their wasm modules and their pages in headless
--- Chromium), which only this tier runs.
+-- `counts=1` is run after every merge, beside the default run on the merged
+-- tree: every canvas demo's check under canvas/*/ (canvas_checks: the cores
+-- under node, the KavaScript ports, their wasm modules and their pages in
+-- headless Chromium), which only this tier runs.
 --
 -- Each of these runs but counts=1 takes the box's heavy lock (x86/heavy_lock.shale) once, for
 -- the whole run: a heavy tier it runs goes on under it, and another heavy
@@ -367,31 +366,14 @@ function js_tier()
   return nil
 end
 
--- The counts tier (`counts=1`), run after every merge: only the checks that
--- hold a count a lane can move without seeing the others' (each root's
--- expects, x86/hello.shale's and x86/fib.shale's, the canvas logs' cells),
--- so a sum two lanes' additions drifted shows at the merge that made it,
--- not hours later in the full run; and wasm's programs held to node
--- (wasm/programs.shale, under a minute), since a lane on js-x86 can break
--- wasm's lowering through the facts (x86-inline-ctors broke wasm's arrays of
--- objects, and only wasm/programs.shale showed it). x86/programs.shale
--- takes over ten minutes, so it stays in the default run. Then the canvas
--- demos' checks (canvas_checks), which no other tier runs, so a lane that
--- breaks a demo through kava, js-to-wasm or the raster shows at its merge.
--- A few minutes in all, the canvas checks about two of CPU (seven of wall
--- on a busy box); it takes no lock.
+-- The canvas tier (`counts=1`), run after every merge: the canvas demos'
+-- checks (canvas_checks), which no other tier runs, so a lane that breaks a
+-- demo through kava, js-to-wasm or the raster shows at its merge. Everything
+-- else it ran (the roc tests, js/canvas.shale, x86/hello.shale,
+-- x86/fib.shale, wasm/programs.shale) is the default run's, which runs on
+-- the merged tree too. The canvas checks are about two minutes of CPU
+-- (seven of wall on a busy box); it takes no lock.
 function counts_tier()
-  local roc = pinned_roc("check")
-  for root in TESTED do
-    local m = re_find(root, "^(.*)/([^/]+)$")
-    local r = run({roc, "test", m.groups[2]}, {cwd = m.groups[1], timeout_ms = 300000, tail = 40, want = WANT, nice = 19})
-    local passed = re_find(r.out, "All \\(([0-9]+)\\) tests passed")
-    say(r.code == 0 and passed ~= nil, "roc test " .. root .. ": " .. (passed == nil and ("exit " .. r.code .. ": " .. trim(r.out)) or ("all " .. passed.group .. " expects passed")))
-  end
-  script_check("js/canvas.shale", "the canvas samples against their logs")
-  script_check("x86/hello.shale", "the x86-64 backend's hello-world executable")
-  script_check("x86/fib.shale", "the compiler's expects and fib, compiled and held to node", {"timing=0"})
-  script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")
   canvas_checks()
   return nil
 end
