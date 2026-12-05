@@ -2,13 +2,14 @@
 -- tools/native_parity.shale: the native platform held to Roc's default platform,
 -- byte for byte. It builds native/parity/Parity.roc twice, on the default
 -- platform (a copy with the header and the import taken out and
--- `Echo.line!` written `echo!`) and on the native platform (tools/
--- native_link.shale's link), then runs every case below on both and holds
--- each case's output (stdout and stderr, as written) and exit status equal,
--- and to a fragment the default's must hold, so two empty outputs can't
--- pass. Then the seam: the native build on the counting host
--- (-DROC_HOST_COUNT), each Str kind echoed fifty times, its allocations
--- held to its frees. From the repository's root:
+-- `Echo.line!` written `echo!`) and on the native platform (the prelude's
+-- native_link), then runs every case below on both and holds each case's
+-- output (stdout and stderr, as written) and exit status equal, and to a
+-- fragment the default's must hold, so two empty outputs can't pass. It
+-- also holds the prelude's native_linked_files(), the files the build key
+-- hashes, to the files a traced link opens. Then the seam: the native build
+-- on the counting host (-DROC_HOST_COUNT), each Str kind echoed fifty
+-- times, its allocations held to its frees. From the repository's root:
 --
 --   shale tools/native_parity.shale
 --
@@ -20,7 +21,6 @@
 -- full device, out of memory through roc_alloc and through roc_realloc
 -- (natively, under a small address-space limit), and exit codes.
 
-use("./native_link.shale")
 
 const WHO = "tools/native_parity.shale"
 const WANT_PARITY = "native: the parity app, run on both platforms to compare them"
@@ -146,11 +146,13 @@ function main()
   mkdir(gen .. "/counting")
   roc_built(native_archive_argv(roc, "native/parity/Parity.roc", {"--opt=dev"}, gen .. "/native/app.a"), "native/parity", gen .. "/native/app.a")
   native_link(WHO, HOST, gen .. "/native/app.a", gen .. "/native/parity")
+  local traced = linked_files_fault(gen .. "/native/host.o", gen .. "/native/app.a", gen .. "/native/traced")
+  if traced ~= nil then fail(WHO .. ": the prelude's native_linked_files(): " .. traced) end
   native_link(WHO, HOST, gen .. "/native/app.a", gen .. "/counting/parity", {"ROC_HOST_COUNT"})
   mkdir(gen .. "/plant")
   native_link(WHO, HOST, gen .. "/native/app.a", gen .. "/plant/parity", {"ROC_HOST_COUNT", "ROC_HOST_PLANT_ECHO_LEAK"})
   -- argc 0: a program that runs another with an empty argv.
-  must(run({"clang", "-O2", "-Wall", "-Werror", real("native/parity/argc0.c"), "-o", real(gen) .. "/argc0"}, {timeout_ms = 60000, tail = 20, want = WANT_CLANG}))
+  must(run({"clang", "-O2", "-Wall", "-Werror", real("native/parity/argc0.c"), "-o", real(gen) .. "/argc0"}, {timeout_ms = 60000, tail = 20, want = native_want()}))
   local default_exe = real(gen) .. "/default/parity"
   local native_exe = real(gen) .. "/native/parity"
   local failed = {}

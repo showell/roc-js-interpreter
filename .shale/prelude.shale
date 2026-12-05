@@ -204,3 +204,211 @@ function program_source_json(who, manifest)
   for p in program_pieces(who, manifest) do push(out, {name = basename(p.path), repo = p.path, text = p.text}) end
   return json_write(out)
 end
+
+-- NATIVE LINKS: how an app on a platform with a C host
+-- (native/platform/: main.roc beside host.c) becomes an executable, in two
+-- steps: `roc build --target=x64musl` makes the app an archive, then clang
+-- compiles host.c and links it with the archive, statically, against glibc.
+-- tools/roc_build.shale (the cache), x86/buildrace.shale (which times the
+-- build) and the native tests all build through these functions, so the
+-- link line has one home; they are in the prelude because those scripts
+-- live in three folders. roc-apps' prelude has the same functions, on
+-- purpose, as roc_build.shale has its twin; a fix to one is a fix to look
+-- at in the other.
+--
+-- **THE LINK IS HELD, NOT TRUSTED.** Each link is checked:
+-- - any linker warning fails it (`--fatal-warnings`, and a `warning` in the
+--   output), and the stack must come out RW, never RWE (`-z noexecstack`:
+--   an archive member without a .note.GNU-stack section otherwise makes it
+--   executable, depending on which members the link pulls in);
+-- - the result is static (no PT_INTERP);
+-- - memcpy, memmove, memset and strlen are the archive's own (weak, `W`),
+--   never glibc's, whose variants follow the CPU (IFUNC), so a count
+--   doesn't. No -lm is ever linked, so the archive's math stays its own,
+--   as on Roc's default platform: libm's would change what a program
+--   computes;
+-- - host.o's own undefined symbols are an allow-list (native_host_needs()): a host
+--   that calls calloc or glibc's realloc (both pick a copy by the CPU), or
+--   anything else not listed, fails. The check reads host.o, not the
+--   executable, since glibc's malloc.o defines calloc and realloc whether
+--   anyone calls them or not.
+--
+-- **THE KEY HOLDS THE LINK.** `native_link_text` names everything the link
+-- reads besides the host and the archive: clang's and ld's versions, the
+-- flags, and the hash of every file the link opens (the C start-up files,
+-- libc.a, libgcc.a, libgcc_eh.a), so an apt upgrade of glibc, gcc or
+-- binutils is a new key. native/link.shale holds native_linked_files() to what a
+-- real link opens (`-Wl,--trace`), so the list can't go stale.
+
+-- The want of every program a native build runs.
+function native_want()
+  return "native: clang compiles and links the native platform's C host"
+end
+-- host.c's compile flags.
+function native_cflags()
+  return {"-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror"}
+end
+-- The link's flags: static, a stack never executable, a warning fatal.
+function native_link_flags()
+  return {"-static", "-Wl,-z,noexecstack", "-Wl,--fatal-warnings"}
+end
+-- Every file a static link opens besides host.o and the archive, by the
+-- name clang's -print-file-name resolves.
+function native_linked_files()
+  return {"crt1.o", "crti.o", "crtbeginT.o", "crtend.o", "crtn.o", "libc.a", "libgcc.a", "libgcc_eh.a"}
+end
+-- What host.c may call: the allocator (no calloc, no realloc), the archive's
+-- memcpy and strlen, the signal set-up, write and _exit, and the app.
+function native_host_needs()
+  return {"_exit", "free", "malloc", "malloc_usable_size", "memcpy", "memset", "mmap", "roc_main", "sigaction", "sigaltstack", "sigemptyset", "strlen", "write"}
+end
+-- Symbols the executable must take from the archive (weak, `W`), not glibc.
+function native_archive_own()
+  return {"memcpy", "memmove", "memset", "strlen"}
+end
+
+-- The C host of `app`'s platform, or nil: a `platform "<path>"` entry of its
+-- header whose folder holds host.c.
+function native_host_of(app)
+  local header = re_find(read(app), "\\bapp[ \t\n]*\\[[^\\]]*\\][ \t\n]*\\{([^}]*)\\}")
+  if header == nil then return nil end
+  local m = re_find(header.group, "platform[ \t\n]+\"([^\"]*)\"")
+  if m == nil then return nil end
+  local folder = path_normal(dirname(app) .. "/" .. dirname(m.group))
+  if folder == nil then return nil end
+  if exists(folder .. "/host.c") then return folder .. "/host.c" end
+  return nil
+end
+
+-- The first line of a program's `--version`.
+function version_line(argv)
+  local r = must(run(argv, {timeout_ms = 30000, head = 1, want = native_want()}))
+  return trim(r.out)
+end
+
+-- The real path of a file the link opens, by clang's -print-file-name.
+function linked_file(name)
+  local p = trim(must(run({"clang", "-print-file-name=" .. name}, {timeout_ms = 30000, whole = 4000, want = native_want()})).out)
+  if not starts_with(p, "/") then fail("native link: clang can't place " .. name .. " (said `" .. p .. "`)") end
+  return p
+end
+
+-- The key's lines for the link: versions, flags, and each linked file's hash.
+function native_link_text()
+  local text = {"clang " .. version_line({"clang", "--version"}), "ld " .. version_line({"ld", "--version"}), "cflags " .. join(native_cflags(), " "), "link " .. join(native_link_flags(), " ")}
+  local paths = {}
+  for name in native_linked_files() do push(paths, linked_file(name)) end
+  local r = must(run({"git", "hash-object", "--no-filters", "--stdin-paths"}, {timeout_ms = 60000, whole = 100000, stdin = join(paths, "\n") .. "\n"}))
+  local hs = lines(trim(r.out))
+  for i = 1, #paths do push(text, "linked " .. native_linked_files()[i] .. " " .. hs[i]) end
+  return text
+end
+
+-- `roc build`'s argv for `app`'s archive at `archive`, `flags` the mode's.
+function native_archive_argv(roc, app, flags, archive)
+  local argv = {roc, "build", basename(app), "--target=x64musl"}
+  for f in flags do push(argv, f) end
+  push(argv, "--output=" .. real(dirname(archive)) .. "/" .. basename(archive))
+  return argv
+end
+
+-- The symbols `nm` lists of `file` with type `kind` (`U`, `W`, ...).
+function symbols_of(file, kind)
+  local r = must(run({"nm", real(file)}, {timeout_ms = 30000, whole = 20000000, want = native_want()}))
+  local out = {}
+  for l in lines(r.out) do
+    local m = re_find(l, "^(?:[0-9a-f]+)? *([A-Za-z]) ([^ ]+)$")
+    if m ~= nil and m.groups[1] == kind then out[m.groups[2]] = true end
+  end
+  return out
+end
+
+-- What's wrong with host.o's undefined symbols, or nil.
+function host_needs_fault(host_o)
+  local allowed = {}
+  for n in native_host_needs() do allowed[n] = true end
+  local extra = {}
+  for n in keys(symbols_of(host_o, "U")) do
+    if not has_key(allowed, n) then push(extra, n) end
+  end
+  if #extra > 0 then return "host.c calls " .. join(sort(extra), ", ") .. ", which native_host_needs() doesn't allow" end
+  return nil
+end
+
+-- What's wrong with a linked executable, or nil.
+function linked_fault(exe)
+  local r = must(run({"readelf", "-lW", real(exe)}, {timeout_ms = 30000, whole = 200000, want = native_want()}))
+  local stack = re_find(r.out, "GNU_STACK[^\n]* (RWE|RW) ")
+  if stack == nil then return "readelf shows no GNU_STACK" end
+  if stack.group ~= "RW" then return "its stack is " .. stack.group .. ", not RW" end
+  if contains(r.out, "INTERP") then return "it isn't static: it names an interpreter" end
+  local own = must(run({"nm", real(exe)}, {timeout_ms = 30000, head = 100, re = " [A-Za-z] (" .. join(native_archive_own(), "|") .. ")$", want = native_want()}))
+  local weak = {}
+  for l in lines(own.out) do
+    local m = re_find(l, " W ([a-z]+)$")
+    if m ~= nil then weak[m.group] = true end
+  end
+  for n in native_archive_own() do
+    if not has_key(weak, n) then return n .. " isn't the archive's own (W): glibc's would follow the CPU" end
+  end
+  return nil
+end
+
+-- What's wrong with native_linked_files(), or nil: the link of `host_o` and
+-- `archive` is made again with `-Wl,--trace` (into `scratch`), and every
+-- file the linker opens besides those two must be one native_linked_files() names,
+-- and each it names must be opened, so the key's list can't go stale.
+function linked_files_fault(host_o, archive, scratch)
+  local link = {"clang"}
+  for f in native_link_flags() do push(link, f) end
+  push(link, "-Wl,--trace")
+  push(link, real(host_o))
+  push(link, real(archive))
+  push(link, "-o")
+  push(link, real(dirname(scratch)) .. "/" .. basename(scratch))
+  local r = must(run(link, {timeout_ms = 300000, whole = 200000, want = native_want()}))
+  local named = {}
+  for n in native_linked_files() do named[n] = false end
+  local extra = {}
+  for l in lines(trim(r.out)) do
+    local path = re_replace(trim(l), "\\(.*$", "")
+    if path ~= real(host_o) and path ~= real(archive) then
+      local n = basename(path)
+      if has_key(named, n) then named[n] = true else push(extra, path) end
+    end
+  end
+  if #extra > 0 then return "the link opens " .. join(unique(extra), ", ") .. ", which native_linked_files() doesn't name" end
+  for n in native_linked_files() do
+    if not named[n] then return "native_linked_files() names " .. n .. ", which the link doesn't open" end
+  end
+  return nil
+end
+
+-- Compiles `host` to host.o beside `exe` and links it with `archive` into
+-- `exe`, then checks the result; `defines` (a list) are the host's test
+-- builds' macros, ROC_HOST_COUNT (the counting host) and
+-- ROC_HOST_PLANT_ECHO_LEAK (its plant). A fault stops the run, named for
+-- `who`. Gives the compile's and the link's milliseconds.
+function native_link(who, host, archive, exe, defines?)
+  local host_o = dirname(exe) .. "/host.o"
+  local cc = {"clang", "-c", real(host), "-o", real(dirname(host_o)) .. "/host.o"}
+  for f in native_cflags() do push(cc, f) end
+  if defines ~= nil then
+    for d in defines do push(cc, "-D" .. d) end
+  end
+  local c = run(cc, {timeout_ms = 120000, tail = 40, want = native_want()})
+  if c.code ~= 0 or trim(c.out) ~= "" then fail(who .. ": clang could not compile " .. host .. " cleanly:\n" .. trim(c.out)) end
+  local needs = host_needs_fault(host_o)
+  if needs ~= nil then fail(who .. ": " .. needs) end
+  local link = {"clang"}
+  for f in native_link_flags() do push(link, f) end
+  push(link, real(dirname(host_o)) .. "/host.o")
+  push(link, real(dirname(archive)) .. "/" .. basename(archive))
+  push(link, "-o")
+  push(link, real(dirname(exe)) .. "/" .. basename(exe))
+  local l = run(link, {timeout_ms = 300000, tail = 40, want = native_want()})
+  if l.code ~= 0 or contains(lower(l.out), "warning") or not exists(exe) then fail(who .. ": the link of " .. exe .. " failed or warned:\n" .. trim(l.out)) end
+  local fault = linked_fault(exe)
+  if fault ~= nil then fail(who .. ": " .. exe .. ": " .. fault) end
+  return c.ms + l.ms
+end
