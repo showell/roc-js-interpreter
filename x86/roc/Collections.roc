@@ -44,7 +44,7 @@
 ##   used (32 at least), so a Map whose keys come and go keeps a small
 ##   index and still makes a new one only after many more entries; the old
 ##   one is left for the collector, which traces the record whole and the
-##   index not at all (`Heap.trace_from`).
+##   index not at all (Heap's `kind_layout`).
 import Assembly
 import Boxing
 import Emit
