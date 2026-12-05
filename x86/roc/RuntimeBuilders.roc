@@ -34,13 +34,46 @@ RuntimeBuilders :: [].{
 	stop : Str
 	stop = "runtime_stop"
 
-	## The labels of `statements` that stop the program: `stop` itself, and
-	## each label whose code is `stopping_items`' (with other labels marked
-	## between it and that code). None reads a frame's places, so a jump to
-	## one reads none (FrameValues).
+	## The routine kava's traps end in (TypedLowering's "THE TRAP ENDS THE
+	## PROGRAM"): what was buffered is written, then the message at `rsi` and
+	## a newline to stderr, and the exit is 1. It allocates nothing.
+	kava_trap : Str
+	kava_trap = "runtime_kava_trap"
+
+	## The exit when the heap can't be mapped (`Runtime`'s `start_items`):
+	## its text to stderr, and the exit is 1.
+	no_heap : Str
+	no_heap = "runtime_no_heap"
+
+	## The exit when a write fails (`Runtime`'s `output_items`): the exit is
+	## 1, with nothing written.
+	write_failed : Str
+	write_failed = "runtime_write_failed"
+
+	## **THE STOPS, DECLARED.** The routines that end the program and read
+	## none of a frame's places: no `ret`, nothing that comes back to the
+	## code that jumped there, no load or store at `rbp`, and no call but
+	## the few that read only the heap and write the output (no allocation,
+	## so no collection reads a frame's places as roots). A jump to one reads
+	## none of the frame, so FrameValues drops the stores before it that
+	## nothing else loads. This list is their one declaration;
+	## `stops_checked` holds it to the runtime's code, both ways.
+	stop_routines : List(Str)
+	stop_routines = [
+		RuntimeBuilders.stop,
+		RuntimeBuilders.kava_trap,
+		RuntimeBuilders.no_heap,
+		RuntimeBuilders.write_failed,
+	]
+
+	## The labels of `statements` that stop the program: each of
+	## `stop_routines`, and each label whose code is `stopping_items`' (the
+	## text's address in `rsi`, then the jump to a declared stop, with other
+	## labels marked between it and that code). None reads a frame's places,
+	## so a jump to one reads none (FrameValues).
 	stop_labels : List(Assembly.Statement) -> Set(Str)
 	stop_labels = |statements| {
-		var $stops = Set.empty().insert(RuntimeBuilders.stop)
+		var $stops = Set.from_list(RuntimeBuilders.stop_routines)
 		var $marks = []
 		var $leaned = False
 		for statement in statements {
@@ -56,7 +89,7 @@ RuntimeBuilders :: [].{
 				LeaTo({ to: Rsi, label: _ }) if !$leaned and !$marks.is_empty() => {
 					$leaned = True
 				}
-				JmpTo(label) if $leaned and label == RuntimeBuilders.stop => {
+				JmpTo(label) if $leaned and RuntimeBuilders.stop_routines.contains(label) => {
 					for mark in $marks {
 						$stops = $stops.insert(mark)
 					}
@@ -70,6 +103,54 @@ RuntimeBuilders :: [].{
 			}
 		}
 		$stops
+	}
+
+	## The declaration held to the code, both ways: each of `stop_routines`
+	## marked in `statements` ends the program as its header says
+	## (`NotAStop` names one that doesn't), and each routine of `statements`
+	## that ends the program so is among `stop_labels` (`Undeclared` names
+	## one that isn't). A routine begins at a label after a `jmp`, a `ret` or
+	## an exit. One ends the program when its code, straight on from its
+	## label, reaches `exit(1)` (`rdi` 1, `rax` 231, `syscall`) or a jump to a
+	## declared stop, with no `ret`, no other `syscall`, no place at `rbp`
+	## named, no call but `calls`, no data, and every conditional jump landing
+	## further on in that code.
+	stops_checked : List(Assembly.Statement),
+	{ calls : List(Str) } -> Try(
+		{},
+		[NotAStop(Str), Undeclared(Str)],
+	)
+	stops_checked = |statements, { calls }| {
+		stops = RuntimeBuilders.stop_labels(statements)
+		for routine in RuntimeBuilders.stop_routines {
+			marked = |statement|
+				match statement {
+					Mark(label) => label == routine
+					_ => False
+				}
+			match statements.find_first_index(marked) {
+				Ok(at) if ends_program(statements, { at, calls }) => {}
+				_ => return Err(NotAStop(routine))
+			}
+		}
+		var $after_end = False
+		for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
+			match statement {
+				Mark(label) => {
+					unlisted = $after_end and !stops.contains(label)
+					if unlisted and ends_program(statements, { at, calls }) {
+						return Err(Undeclared(label))
+					}
+				}
+				JmpTo(_) | Instruction(Ret) | Instruction(Syscall) => {
+					$after_end = True
+				}
+				_ => {
+					$after_end = False
+				}
+			}
+		}
+		Ok({})
 	}
 
 	## The label of an error's key, the one-byte string every error object
@@ -268,8 +349,94 @@ RuntimeBuilders :: [].{
 		])
 }
 
+## Whether the code from the label at `at` on ends the program as
+## `RuntimeBuilders.stops_checked` says.
+ends_program : List(Assembly.Statement), { at : U64, calls : List(Str) } -> Bool
+ends_program = |statements, { at, calls }| {
+	var $marked = []
+	var $landing = []
+	var $before = []
+	var $place = at + 1
+	while $place < statements.len() {
+		statement = statements.get($place) ?? crash "RuntimeBuilders.ends_program: a statement"
+		$place = $place + 1
+		ended = match statement {
+			Mark(label) => {
+				$marked = $marked.append(label)
+				Ok(False)
+			}
+			JmpTo(label) =>
+				if RuntimeBuilders.stop_routines.contains(label) {
+					Ok(True)
+				} else {
+					Err(NotAStop)
+				}
+			JccTo({ condition: _, label }) => {
+				$landing = $landing.append(label)
+				Ok(False)
+			}
+			CallTo(label) =>
+				if calls.contains(label) {
+					Ok(False)
+				} else {
+					Err(NotAStop)
+				}
+			LeaTo(_) => Ok(False)
+			Data(_) | Distance(_) => Err(NotAStop)
+			Instruction(Syscall) =>
+				if $before == [ExitCode, ExitCall] {
+					Ok(True)
+				} else {
+					Err(NotAStop)
+				}
+			Instruction(instruction) =>
+				if names_frame(instruction) {
+					Err(NotAStop)
+				} else {
+					match instruction {
+						Ret | Jmp(_) | Jcc(_) | Call(_) | CallReg(_) => Err(NotAStop)
+						_ => Ok(False)
+					}
+				}
+		}
+		match ended {
+			Ok(True) => return $landing.all(|label| $marked.contains(label))
+			Ok(False) => {}
+			Err(NotAStop) => return False
+		}
+		exit_part = match statement {
+			Instruction(MovRegImm({ to, value: 1 })) if same_register(to, Rdi) => ExitCode
+			Instruction(MovRegImm({ to, value: 231 })) if same_register(to, Rax) => ExitCall
+			_ => Other
+		}
+		$before = $before.append(exit_part).take_last(2)
+	}
+	False
+}
+
+## Whether two names are one register.
+same_register : X86.Register, X86.Register -> Bool
+same_register = |one, other| X86.register_index(one) == X86.register_index(other)
+
+## Whether an instruction names a place at `rbp`.
+names_frame : X86.Instruction -> Bool
+names_frame = |instruction| {
+	at_frame = |mem|
+		match mem {
+			Based({ base, index: _, displacement: _ }) => same_register(base, Rbp)
+			Rip(_) => False
+		}
+	match instruction {
+		MovRegMem({ to: _, from }) | Lea({ to: _, from }) => at_frame(from)
+		MovzxByteLoad({ to: _, from }) | MovsdLoad({ to: _, from }) => at_frame(from)
+		MovMemReg({ to, from: _ }) | MovByteStore({ to, from: _ }) => at_frame(to)
+		MovsdStore({ to, from: _ }) => at_frame(to)
+		_ => False
+	}
+}
+
+## Both labels over a stop's code are stops; one over other code isn't.
 expect {
-	# Both labels over a stop's code are stops; one over other code isn't.
 	stops = RuntimeBuilders.stop_labels(
 		[Emit.mark("a"), Emit.mark("b")]
 			.concat(RuntimeBuilders.stopping_items("text"))
@@ -277,4 +444,38 @@ expect {
 	)
 	over_stop = stops.contains("a") and stops.contains("b")
 	over_stop and !stops.contains("c") and stops.contains(RuntimeBuilders.stop)
+}
+
+## The declared stops, each ending the program, pass; a routine that ends
+## it undeclared, a declared one that returns, one that names a place of the
+## frame and one that calls a routine not allowed are each refused.
+expect {
+	exit = [
+		Emit.imm(Rdi, 1),
+		Emit.imm(Rax, 231),
+		Emit.syscall,
+	]
+	declared = |rest|
+		[
+			[Emit.mark(RuntimeBuilders.stop), Emit.call("write")],
+			rest,
+			[Emit.mark(RuntimeBuilders.kava_trap), Emit.jmp(RuntimeBuilders.stop)],
+			[Emit.mark(RuntimeBuilders.no_heap), Emit.jmp(RuntimeBuilders.stop)],
+			[Emit.mark(RuntimeBuilders.write_failed)],
+			exit,
+		].join()
+	check = |statements| RuntimeBuilders.stops_checked(statements, { calls: ["write"] })
+	good = check(declared(exit))
+	quit = [[Emit.mark("quit")], exit].join()
+	undeclared = check([declared(exit), quit].join())
+	returns = check(declared([Emit.ret]))
+	frame_load = [[Emit.load(Rax, RuntimeBuilders.local(8))], exit].join()
+	framed = check(declared(frame_load))
+	concat_call = [[Emit.call("runtime_concat")], exit].join()
+	called = check(declared(concat_call))
+	good == Ok({})
+		and undeclared == Err(Undeclared("quit"))
+		and returns == Err(NotAStop(RuntimeBuilders.stop))
+		and framed == Err(NotAStop(RuntimeBuilders.stop))
+		and called == Err(NotAStop(RuntimeBuilders.stop))
 }

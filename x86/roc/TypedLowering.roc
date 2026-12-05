@@ -51,9 +51,9 @@ import X86
 TypedLowering :: [].{
 
 	## `runtime_kava_trap`: the message at `rsi` and a newline written to
-	## stderr, and the exit 1.
+	## stderr, and the exit 1 (RuntimeBuilders' `kava_trap`, a declared stop).
 	trap_routine : Str
-	trap_routine = "runtime_kava_trap"
+	trap_routine = RuntimeBuilders.kava_trap
 
 	## `runtime_kava_conversion_trap`: the trap of the text at `rsi`, the
 	## value `rdi` made a string, and the text at `rdx`.
@@ -415,27 +415,34 @@ TypedLowering :: [].{
 	## The two routines the traps end the program by (the header's "THE TRAP
 	## ENDS THE PROGRAM").
 	## A program with no trap names neither, and the post-passes drop them.
+	## The trap is a stop (RuntimeBuilders' `stop_routines`): it allocates
+	## nothing, so no collection runs in it and it reads no frame. It walks
+	## the heap when asked and writes what was buffered, as every stop does,
+	## then the message straight to stderr, then ends in `runtime_stop` with
+	## the newline (whose walk is done and whose buffer is empty by then):
+	## ending in a `jmp`, it is a unit of its own, which the post-passes drop
+	## from a program with no trap (RuntimePosts). The conversion's trap makes
+	## its message a string first, so it is no stop.
 	routine_items : List(Assembly.Statement)
 	routine_items = [
-		Emit.mark(TypedLowering.trap_routine),
-		Emit.mov(Rdi, Rsi),
-		Emit.address_of(Rsi, Runtime.text_label(Newline)),
-		Emit.call("runtime_concat"),
-		Emit.mov(Rsi, Rax),
-		Emit.jmp(RuntimeBuilders.stop),
-		Emit.mark(TypedLowering.conversion_routine),
-		Emit.save(Rdx),
-		Emit.save(Rsi),
-		Emit.call("runtime_text_of"),
-		Emit.restore(Rdi),
-		Emit.mov(Rsi, Rax),
-		Emit.call("runtime_concat"),
-		Emit.restore(Rsi),
-		Emit.mov(Rdi, Rax),
-		Emit.call("runtime_concat"),
-		Emit.mov(Rsi, Rax),
-		Emit.jmp(TypedLowering.trap_routine),
-	]
+		Runtime.stop_start_items(TypedLowering.trap_routine),
+		Runtime.message_written_items,
+		[Emit.address_of(Rsi, Runtime.text_label(Newline)), Emit.jmp(RuntimeBuilders.stop)],
+		[
+			Emit.mark(TypedLowering.conversion_routine),
+			Emit.save(Rdx),
+			Emit.save(Rsi),
+			Emit.call("runtime_text_of"),
+			Emit.restore(Rdi),
+			Emit.mov(Rsi, Rax),
+			Emit.call("runtime_concat"),
+			Emit.restore(Rsi),
+			Emit.mov(Rdi, Rax),
+			Emit.call("runtime_concat"),
+			Emit.mov(Rsi, Rax),
+			Emit.jmp(TypedLowering.trap_routine),
+		],
+	].join()
 }
 
 ## The place an instruction that may trap carries, the one kava's trap names.

@@ -79,6 +79,7 @@ import Assembly
 import FrameValues
 import InstructionTable
 import Runtime
+import RuntimeBuilders
 import X86
 
 Registers :: [].{
@@ -364,6 +365,11 @@ is_spare = |register|
 is_frame_pointer : X86.Register -> Bool
 is_frame_pointer = |register| X86.register_index(register) == X86.register_index(Rbp)
 
+## Whether a label is one of the runtime's declared stops, for the expects:
+## their statements jump to none, so it says what the lowering's `stops` would.
+is_declared_stop : Str -> Bool
+is_declared_stop = |label| RuntimeBuilders.stop_routines.contains(label)
+
 ## Whether `promoted` makes of `statements` the code of `expected`, for the
 ## expects. Both are assembled beside a `routine` their calls name, so
 ## neither stops at an unknown label, which would make any two equal.
@@ -374,7 +380,7 @@ promotes_to = |statements, expected| {
 		statements,
 		frame_bytes: 16,
 		worth_renaming: True,
-		stops: |_| False,
+		stops: is_declared_stop,
 	})
 	made = Assembly.assemble(promoted.concat(routine))
 	made.is_ok() and made == Assembly.assemble(expected.concat(routine))
@@ -646,7 +652,7 @@ expect {
 		statements,
 		frame_bytes: 32,
 		worth_renaming: True,
-		stops: |_| False,
+		stops: is_declared_stop,
 	})
 	# The plain moves of the frame's places left (the saves lie below it).
 	var $kept = []
@@ -686,7 +692,7 @@ expect {
 			statements: unlooped,
 			frame_bytes: 16,
 			worth_renaming: False,
-			stops: |_| False,
+			stops: is_declared_stop,
 		}),
 	)
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
@@ -747,7 +753,7 @@ expect {
 		statements,
 		frame_bytes: 64,
 		worth_renaming: True,
-		stops: |_| False,
+		stops: is_declared_stop,
 	})
 	# The places of the frame that plain moves still name (the registers'
 	# saves lie below the frame's 64 bytes).
@@ -803,7 +809,7 @@ expect {
 			statements,
 			frame_bytes: 16,
 			worth_renaming: True,
-			stops: |_| False,
+			stops: is_declared_stop,
 		})
 	made = |statements| Assembly.assemble(statements)
 	made(reentered).is_ok()

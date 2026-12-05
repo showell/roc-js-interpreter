@@ -596,7 +596,7 @@ Runtime :: [].{
 		Emit.zero(R9),
 		Emit.syscall,
 		Emit.test(Rax, Rax),
-		Emit.jcc(S, "runtime_no_heap"),
+		Emit.jcc(S, RuntimeBuilders.no_heap),
 		Emit.mov(R13, Rax),
 		Emit.lea(R15, Emit.mem(Rax, buffer_place + buffer_size)),
 		# 2 GiB is past an immediate of 32 bits, so the end is a sum.
@@ -610,6 +610,40 @@ Runtime :: [].{
 			Emit.minus_imm(R12, stack_size),
 			Emit.call(main),
 		])
+
+	## A stop's start, at its label (one of RuntimeBuilders' `stop_routines`):
+	## the heap walked when the program's first argument asked for it, the
+	## mode cleared first so the walk's own stop doesn't walk again, then
+	## what was buffered written, `rsi` kept.
+	stop_start_items : Str -> List(Assembly.Statement)
+	stop_start_items = |label| [
+		Emit.mark(label),
+		Emit.save(Rsi),
+		Emit.load(Rax, Heap.mode_place),
+		Emit.test(Rax, Rax),
+		Emit.jcc(E, "${label}_walked"),
+		Emit.zero(Rcx),
+		Emit.store(Heap.mode_place, Rcx),
+		Emit.call(Heap.walk),
+		Emit.mark("${label}_walked"),
+		Emit.call("runtime_flush"),
+		Emit.restore(Rsi),
+	]
+
+	## The string at `rsi` (its length, then its bytes) written to stderr.
+	message_written_items : List(Assembly.Statement)
+	message_written_items = [
+		Emit.load(Rdx, Emit.mem(Rsi, 0)),
+		Emit.plus_imm(Rsi, 8),
+		Emit.imm(Rdi, 2),
+		Emit.call("runtime_write_all"),
+	]
+
+	## The routines a stop may call (RuntimeBuilders' `stops_checked`): the
+	## heap's walk, which reads only the heap, and the two that write the
+	## output. None allocates, so none collects.
+	stop_calls : List(Str)
+	stop_calls = [Heap.walk, "runtime_flush", "runtime_write_all"]
 
 	## Every routine of this module's, which `RuntimeCode` lays down before
 	## `LanguageRoutines.items`, `ArrayMethods.items`, `Inspect.items`,
@@ -706,14 +740,14 @@ output_items = [
 	Emit.imm(Rax, 1),
 	Emit.syscall,
 	Emit.test(Rax, Rax),
-	Emit.jcc(Le, "runtime_write_failed"),
+	Emit.jcc(Le, RuntimeBuilders.write_failed),
 	Emit.plus(Rsi, Rax),
 	Emit.minus(Rdx, Rax),
 	Emit.jmp("runtime_write_all"),
 	Emit.mark("runtime_written"),
 	Emit.ret,
 	# A write that fails (a closed pipe) leaves nothing to report it on.
-	Emit.mark("runtime_write_failed"),
+	Emit.mark(RuntimeBuilders.write_failed),
 	Emit.imm(Rdi, 1),
 	Emit.imm(Rax, 231),
 	Emit.syscall,
@@ -786,21 +820,7 @@ heap_exit_items = {
 ## string as the heap holds one) to stderr, and the exit is 1.
 stop_items : List(Assembly.Statement)
 stop_items =
-	[
-		Emit.mark(RuntimeBuilders.stop),
-		Emit.save(Rsi),
-		# The heap walked when the program's first argument asked for it,
-		# the mode cleared first so the walk's own stop doesn't walk again.
-		Emit.load(Rax, Heap.mode_place),
-		Emit.test(Rax, Rax),
-		Emit.jcc(E, "runtime_stop_walked"),
-		Emit.zero(Rcx),
-		Emit.store(Heap.mode_place, Rcx),
-		Emit.call(Heap.walk),
-		Emit.mark("runtime_stop_walked"),
-		Emit.call("runtime_flush"),
-		Emit.restore(Rsi),
-	]
+	Runtime.stop_start_items(RuntimeBuilders.stop)
 		.concat(message_exit_items)
 		.concat([
 			# Node's RangeError, thrown where a `try` waits, else its line.
@@ -817,22 +837,18 @@ stop_items =
 		.concat(RuntimeBuilders.stopping_items("runtime_text_stack_overflow"))
 		.append(Emit.mark(Heap.out_of_memory))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_out_of_memory"))
-		.append(Emit.mark("runtime_no_heap"))
+		.append(Emit.mark(RuntimeBuilders.no_heap))
 		.append(Emit.address_of(Rsi, "runtime_text_no_heap"))
 		.concat(message_exit_items)
 
 ## The string at `rsi` (its length, then its bytes) written to stderr,
 ## then the exit, 1. A stop with no heap has no buffer to write first.
 message_exit_items : List(Assembly.Statement)
-message_exit_items = [
-	Emit.load(Rdx, Emit.mem(Rsi, 0)),
-	Emit.plus_imm(Rsi, 8),
-	Emit.imm(Rdi, 2),
-	Emit.call("runtime_write_all"),
+message_exit_items = Runtime.message_written_items.concat([
 	Emit.imm(Rdi, 1),
 	Emit.imm(Rax, 231),
 	Emit.syscall,
-]
+])
 
 ## `runtime_write_value`: a number as `runtime_print_number` writes it, and
 ## `undefined`, `null` and the booleans by their words.
