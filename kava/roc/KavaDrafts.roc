@@ -24,12 +24,12 @@ main! = |arguments| {
 		(Ok(file), Ok(text)) =>
 			match KavaOutput.output_of({ file, text, mode, additions: Drafts }) {
 				Ok(written) => {
-					Echo.line!(written)
+					Echo.write!(written)
 					Ok({})
 				}
 				Err(fault) => {
 					place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-					Echo.line!("kava: ${fault.why} (${place})\n")
+					Echo.write!("kava: ${fault.why} (${place})\n")
 					Err(Exit(1))
 				}
 			}
@@ -39,6 +39,6 @@ main! = |arguments| {
 
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
-	Echo.line!("usage: kava-drafts strip|checked <file> \"<program>\"\n")
+	Echo.write!("usage: kava-drafts strip|checked <file> \"<program>\"\n")
 	Err(Exit(2))
 }

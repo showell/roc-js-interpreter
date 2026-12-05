@@ -51,13 +51,13 @@ glibc maps memory, and it maps big blocks anyway.
 
 - **Three layouts cross it, and no record does:**
   - the arguments, as `List(List(U8))`, from the host to Roc;
-  - `Echo.line!`'s `Str`, from Roc to the host;
+  - `Echo.write!`'s `Str`, from Roc to the host;
   - the exit status, an `I8`.
 - **The structs are held to glue, not by hand.** host.c mirrors Str and List
   in `platform/roc_abi.h`, as two structs: their field orders differ.
   `tools/native_glue.shale` holds both to what `roc glue` (RC1's Zig spec)
   makes of `platform/main.roc`: each size and field offset, the two
-  functions' declarations, and that `Echo.line!` owns its Str.
+  functions' declarations, and that `Echo.write!` owns its Str.
 - **The hosted function releases its argument.** A small Str has no
   allocation. A literal's refcount is 0 and is never touched. A seamless
   slice names its allocation's data pointer. Otherwise the Str is freed when

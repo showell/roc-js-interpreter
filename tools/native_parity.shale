@@ -2,7 +2,7 @@
 -- tools/native_parity.shale: the native platform held to Roc's default platform,
 -- byte for byte. It builds native/parity/Parity.roc twice, on the default
 -- platform (a copy with the header and the import taken out and
--- `Echo.line!` written `echo!`) and on the native platform (the prelude's
+-- `Echo.write!` written `echo!`) and on the native platform (the prelude's
 -- native_link), then runs every case below on both and holds each case's
 -- output (stdout and stderr, as written) and exit status equal, and to a
 -- fragment the default's must hold, so two empty outputs can't pass. It
@@ -60,7 +60,7 @@ const CASES = {
   {name = "a full device", args = {}, via = "shell", line = [=["$0" big 10 > /dev/full; echo "status $?"]=], holds = "status 0"},
   {name = "out of memory, roc_alloc", args = {}, via = "shell", line = [=[ulimit -v 400000; "$0" alloc_huge 2000000000; echo "status $?"]=], holds = "Roc application crashed with this message:\n\n\tout of memory\n\nstatus 1\n", native_only = true},
   {name = "out of memory, roc_realloc", args = {}, via = "shell", line = [=[ulimit -v 400000; "$0" grow_huge 2000000000; echo "status $?"]=], holds = "Roc application crashed with this message:\n\n\tout of memory\n\nstatus 1\n", native_only = true},
-  {name = "argc 0", args = {}, via = "argc0", holds = "\n"},
+  {name = "argc 0", args = {}, via = "argc0", holds = "no mode\n"},
   {name = "exit 3", args = {"exit", "3"}, via = "plain", holds = ""},
   {name = "exit -1", args = {"exit", "-1"}, via = "plain", holds = ""},
   {name = "big output", args = {"big", "8"}, via = "plain", holds = "xxxxxxxxxx"},
@@ -75,7 +75,7 @@ function default_text(text)
   t = re_replace(t, "^app \\[main!\\] \\{[^}]*\\}\n", "")
   if find(t, "import pf.Echo\n") == nil then fail(WHO .. ": Parity.roc has no `import pf.Echo` to take out") end
   t = re_replace(t, "import pf\\.Echo\n", "")
-  t = re_replace(t, "Echo\\.line!\\(", "echo!(")
+  t = re_replace(t, "Echo\\.write!\\(", "echo!(")
   return t
 end
 

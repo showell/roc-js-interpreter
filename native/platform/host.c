@@ -155,7 +155,7 @@ void roc_expect_failed(const uint8_t *bytes, size_t length) {
     write_text(2, "\n");
 }
 
-/* Echo.line!: the Str's bytes to stdout, then the Str released, since a
+/* Echo.write!: the Str's bytes to stdout, then the Str released, since a
  * hosted function owns its refcounted arguments (roc glue's rule). A small
  * Str has no allocation; a literal's refcount is REFCOUNT_STATIC_DATA and is
  * never touched; a seamless slice names its allocation's data pointer. */

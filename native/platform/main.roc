@@ -6,7 +6,7 @@
 ##
 ## An app is one effectful function, `main!`, given the command line's
 ## arguments after the program's own name, as the default platform gives
-## them; its one effect is `Echo.line!`, the default's `echo!`: text to
+## them; its one effect is `Echo.write!`, the default's `echo!`: text to
 ## stdout, as it is, with no newline added. `Err(Exit(code))` exits with
 ## that code.
 ##
@@ -22,7 +22,7 @@ platform ""
 	exposes [Echo]
 	packages {}
 	provides { "roc_main": main_for_host! }
-	hosted { "roc_echo_line": Echo.line! }
+	hosted { "roc_echo_line": Echo.write! }
 	targets: {
 		x64musl: {
 			inputs: [app],

@@ -32,7 +32,7 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # built refused (KavaRules.enforced_only). A program refused at any of these ends with a
 # line `kava: <why> (line <n>, column <n>)` and exit 1.
 # It runs on the native platform (native/README.md), whose one effect,
-# Echo.line!, writes text to stdout, so the program comes as an argument
+# Echo.write!, writes text to stdout, so the program comes as an argument
 # (kava/kava.shale reads the file and writes the output).
 #
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
@@ -56,7 +56,7 @@ main! = |arguments| {
 		(Ok("counted"), Ok(file), True) => write_output!({ file, text, mode: Count })
 		(Ok("test"), Ok(file), True) => write_output!({ file, text, mode: Test })
 		_ => {
-			Echo.line!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
+			Echo.write!("usage: kava strip|checked|counted|test <file> \"<program>\"...\n")
 			Err(Exit(2))
 		}
 	}
@@ -73,12 +73,12 @@ write_output! = |{ file, text, mode }| {
 	written = KavaOutput.output_of({ file, text, mode, additions: EnforcedOnly })
 	match written {
 		Ok(output) => {
-			Echo.line!(output)
+			Echo.write!(output)
 			Ok({})
 		}
 		Err(fault) => {
 			place = "line ${fault.line.to_str()}, column ${fault.column.to_str()}"
-			Echo.line!("kava: ${fault.why} (${place})\n")
+			Echo.write!("kava: ${fault.why} (${place})\n")
 			Err(Exit(1))
 		}
 	}
