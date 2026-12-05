@@ -122,14 +122,19 @@ function program_argv(who, head, text)
 end
 
 -- A counted run's argv: `argv` (valgrind's, then the program's) run under
--- one pinned environment, `env -i` with exactly two variables. A count
--- depends on the environment: its size moves the stack, so the alignment of
--- argv's strings and the cost of every scan over them (thousands of
--- instructions, on Roc's default platform too), and a C host's static glibc
--- reads GLIBC_TUNABLES, MALLOC_* and the CPU's features at start-up. So:
--- - TMPDIR, which valgrind needs (it writes its own temporary files there,
---   and /tmp isn't writable under Shale), is one constant path, the same
---   string from every checkout and lane, so two checkouts count alike;
+-- one pinned environment and folder: `env -i -C <folder>` with exactly two
+-- variables. A count depends on the environment: its size moves the stack,
+-- so the alignment of argv's strings and the cost of every scan over them
+-- (thousands of instructions, on Roc's default platform too), and a C host's
+-- static glibc reads GLIBC_TUNABLES, MALLOC_* and the CPU's features at
+-- start-up. It depends on the working folder too: valgrind keeps the
+-- folder's path where it moves the program's start (a path 12 bytes longer
+-- moved kava's empty run by 17 to 68 instructions, on both platforms). So
+-- the argv's paths must be absolute, and:
+-- - the working folder and TMPDIR, which valgrind needs (it writes its own
+--   temporary files there, and /tmp isn't writable under Shale), are one
+--   constant path, the same string from every checkout and lane, so two
+--   checkouts count alike;
 -- - GLIBC_TUNABLES turns glibc's string functions down to their SSE2
 --   variants on any x86-64, so which variant runs doesn't follow the CPU;
 -- - nothing else: HOME and VALGRIND_OPTS go too, so no ~/.valgrindrc or
@@ -139,7 +144,7 @@ function counted_argv(argv)
   local tmp = "build:tmp/counted"
   mkdir(tmp)
   local tunables = "glibc.cpu.hwcaps=-AVX2_Usable,-AVX_Fast_Unaligned_Load,-ERMS,-SSE4_2,-SSSE3,-AVX_Usable,-AVX512F_Usable,-AVX512BW_Usable,-AVX512VL_Usable,-EVEX"
-  local out = {"env", "-i", "TMPDIR=" .. real(tmp), "GLIBC_TUNABLES=" .. tunables}
+  local out = {"env", "-i", "-C", real(tmp), "TMPDIR=" .. real(tmp), "GLIBC_TUNABLES=" .. tunables}
   for a in argv do push(out, a) end
   return out
 end
