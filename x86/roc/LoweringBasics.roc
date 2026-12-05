@@ -16,6 +16,7 @@ import js.Bytecode
 import Assembly
 import Boxing
 import Emit
+import IntegerSlots
 import ObjectTable
 import Remarks
 import Runtime
@@ -138,6 +139,10 @@ LoweringBasics :: [].{
 		# KavaScript's traps, by their places in the program (TypedLowering.roc);
 		# none for JavaScript.
 		traps : List(LoweringBasics.Trap),
+		# The slots of this code that may keep a typed integer as an integer,
+		# each with its type's range (IntegerSlots.roc); none for JavaScript.
+		# No rule reads them yet (x86/INTEGERS.md, slice 2).
+		integer_slots : List(IntegerSlots.Whole),
 		# The kind kava's types prove each of this code's parameters holds
 		# (`Signature`), `Value` for one they leave untyped; none for
 		# JavaScript, or a code with no signature.
@@ -156,14 +161,17 @@ LoweringBasics :: [].{
 
 	## What KavaScript's rules proved, for the lowering: each owned append's
 	## `+` (OwnedLowering.roc), each trap (TypedLowering.roc), each typed
-	## function's parameters (`Signature`) and the kinds of the values its
-	## operations, cells and items give (`ProvedKinds`).
+	## function's parameters (`Signature`), the kinds of the values its
+	## operations, cells and items give (`ProvedKinds`), and the declaration
+	## places kava proves an integer, each with its type's range
+	## (`kava_integers`; IntegerSlots.roc reads them).
 	Proved : {
 		appends : List(Ast.Where),
 		takes : List(Ast.Where),
 		traps : List(LoweringBasics.Trap),
 		signatures : List(LoweringBasics.Signature),
 		kinds : LoweringBasics.ProvedKinds,
+		integers : Dict(Ast.Where, IntegerSlots.TypeRange),
 	}
 
 	## A program's facts when it is JavaScript.
@@ -174,6 +182,7 @@ LoweringBasics :: [].{
 		traps: [],
 		signatures: [],
 		kinds: LoweringBasics.nothing_proved,
+		integers: Dict.empty(),
 	}
 
 	## The kinds of values kava's types prove (kava/README.md's "What the
@@ -219,7 +228,14 @@ LoweringBasics :: [].{
 
 	## A kind a type kava proves names (kava's `KavaProved.Kind`, whose one
 	## home is kava's package; this package reads it by its tags alone).
-	KavaKind : [Number, String, Boolean, Array, Object]
+	KavaKind : [
+		Number,
+		Whole(IntegerSlots.TypeRange),
+		String,
+		Boolean,
+		Array,
+		Object,
+	]
 
 	## The kinds kava proved of a program's values (kava's
 	## `KavaProved.kinds`), as the lowering reads them.
@@ -232,6 +248,26 @@ LoweringBasics :: [].{
 		operations: operations.map(|_, kind| kava_kind(kind)),
 		bindings: bindings.map(|_, kind| kava_kind(kind)),
 		cells: cells.map(|_, kind| kava_kind(kind)),
+	}
+
+	## The declaration places kava proves an integer, each with its type's
+	## range (`Whole`), from the bindings' kinds kava proved (kava's
+	## `KavaProved.kinds`).
+	kava_integers : Dict(
+		Ast.Where,
+		LoweringBasics.KavaKind,
+	) -> Dict(Ast.Where, IntegerSlots.TypeRange)
+	kava_integers = |bindings| {
+		var $integers = Dict.empty()
+		for (at, kind) in bindings.to_list() {
+			match kind {
+				Whole(range) => {
+					$integers = $integers.insert(at, range)
+				}
+				_ => {}
+			}
+		}
+		$integers
 	}
 
 	## The functions' signatures kava proved (kava's
@@ -277,14 +313,16 @@ LoweringBasics :: [].{
 	Signature : { at : Ast.Where, parameters : List({ name : Str, kind : LoweringBasics.Kind }) }
 
 	## A place where an integer's operation traps, as kava's type rules found
-	## it (kava's `KavaFacts.Trapped`): the operation's place (a `Binary`'s, a
-	## `Unary`'s, a step's, a call's or an item read's `at`), its type, what
-	## it checks, and the message checked mode throws when it fails
+	## it (kava's `KavaProved.LoweredTrap`): the operation's place (a `Binary`'s, a
+	## `Unary`'s, a step's, a call's or an item read's `at`), its type and the
+	## type's range, what it checks, and the message checked mode throws when
+	## it fails
 	## (`overflow` past the range, or an item read's outside its array;
 	## `zero` a divisor's; `before` and `after` a conversion's value).
 	Trap : {
 		at : Ast.Where,
 		scalar : [Whole32, Whole64],
+		range : IntegerSlots.TypeRange,
 		kind : [Arithmetic, Remainder, Divided, Converted, Kept, Indexed, Stored, Missing],
 		overflow : Str,
 		zero : Str,
@@ -1576,7 +1614,9 @@ expect {
 kava_kind : LoweringBasics.KavaKind -> LoweringBasics.Kind
 kava_kind = |kind|
 	match kind {
-		Number => Number
+		# An integer type's value is a double's bits, as a value holds it,
+		# until slice 2 of x86/INTEGERS.md.
+		Number | Whole(_) => Number
 		String => String
 		Boolean => Boolean
 		Array => Array

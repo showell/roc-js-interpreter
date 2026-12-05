@@ -220,6 +220,15 @@ KavaTypes :: [].{
 		)
 	}
 
+	## An integer type's range: an `i32`'s, or an `i64`'s, a safe integer's
+	## (±(2^53 - 1)). It is the ranges' one home: kava's facts carry it to
+	## the backends (KavaProved's `Whole` kind and its traps' `range`).
+	integer_range : [Whole32, Whole64] -> { low : I64, high : I64 }
+	integer_range = |scalar| match scalar {
+		Whole32 => { low: -2147483648, high: 2147483647 }
+		Whole64 => { low: -9007199254740991, high: 9007199254740991 }
+	}
+
 	named_shape : Str -> KavaTypes.Shape
 	named_shape = |word| match word {
 		"number" => Number

@@ -40,7 +40,6 @@ app [main!] {
 import pf.Echo
 import js.Ast
 import js.Compile
-import kava.KavaFacts
 import kava.KavaProgram
 import kava.KavaProved
 import kava.KavaTyping
@@ -122,7 +121,6 @@ write_module! = |given, finish| {
 				{
 					proved: typed.proved,
 					signatures: typed.typing.signatures,
-					bindings: typed.typing.bindings,
 					operations: typed.typing.expressions,
 					exports: given.exports,
 				},
@@ -187,7 +185,6 @@ phase_line = |given, phase| {
 		{
 			proved: typed.proved,
 			signatures: typed.typing.signatures,
-			bindings: typed.typing.bindings,
 			operations: typed.typing.expressions,
 			exports: given.exports,
 		},
@@ -252,19 +249,15 @@ typed_tree = |{ file, text }| {
 	match first_unknown(read.tree, read.typing) {
 		Ok(unknown) => Err("refused: ${placed(unknown)}")
 		Err(NoneUnknown) => {
-			traps = read.traps.map(lowered_trap)
+			kinds = KavaProved.kinds(read.tree, { typing: read.typing, tokens: read.reader.tokens })
 			Ok({
 				tree: read.tree,
 				proved: {
 					..LoweringBasics.unannotated,
-					traps,
+					traps: KavaProved.traps(read.traps),
 					signatures: LoweringBasics.kava_signatures(KavaProved.signatures(read.typing)),
-					kinds: LoweringBasics.kava_kinds(
-						KavaProved.kinds(
-							read.tree,
-							{ typing: read.typing, tokens: read.reader.tokens },
-						),
-					),
+					kinds: LoweringBasics.kava_kinds(kinds),
+					integers: LoweringBasics.kava_integers(kinds.bindings),
 				},
 				typing: read.typing,
 			})
@@ -396,38 +389,6 @@ function_names = |definition| {
 	}
 }
 
-## A trap kava found, as js-x86's lowering reads it (LoweringBasics.Trap),
-## as x86/roc/JsToX86.roc's `lowered_trap` reads it.
-lowered_trap : KavaFacts.Trapped -> LoweringBasics.Trap
-lowered_trap = |{ trap, overflow, zero, before, after }| {
-	kind = match trap.kind {
-		Remainder | Compound("%=") => Remainder
-		Divided | Floored => Divided
-		Converted(_) => Converted
-		Kept | Wrapped => Kept
-		Indexed => Indexed
-		Stored => Stored
-		Missing => Missing
-		# Each kind named: a new one of kava's is a compile error here, never
-		# lowered as another.
-		Overflow | Negated | Compound(_) | Stepped(_, _) | Absolute => Arithmetic
-	}
-	scalar = if trap.scalar == Whole32 {
-		Whole32
-	} else {
-		Whole64
-	}
-	{
-		at: trap.at,
-		scalar,
-		kind,
-		overflow,
-		zero,
-		before,
-		after,
-	}
-}
-
 ## How many times each code's function of a typed program sets the heap's
 ## mark back (wasm/roc/PassReset.roc): its `global.set 0`s.
 typed_reset_counts : Str -> List(U64)
@@ -441,7 +402,6 @@ typed_reset_counts = |text| {
 		{
 			proved: typed.proved,
 			signatures: typed.typing.signatures,
-			bindings: typed.typing.bindings,
 			operations: typed.typing.expressions,
 			exports: [],
 		},
@@ -469,7 +429,6 @@ free_calls = |text, exports| {
 		{
 			proved: typed.proved,
 			signatures: typed.typing.signatures,
-			bindings: typed.typing.bindings,
 			operations: typed.typing.expressions,
 			exports,
 		},

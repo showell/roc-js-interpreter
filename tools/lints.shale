@@ -132,8 +132,10 @@ const HELD = {
   ["kava/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 11, -- kava-by-binding: KavaBindings.program_scope stands alone beside the scope numbering it reads, so KavaProgram holds no scope number
   -- KavaProved.signatures and KavaProved.kinds, whose callers are the two
   -- apps outside kava/, x86/roc/JsToX86.roc and wasm/roc/JsToWasm.roc
-  -- (wasm-compile: their one home, so both backends get the same facts).
-  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/unused_api"] = 2,
+  -- (wasm-compile: their one home, so both backends get the same facts);
+  -- 2 -> 3 with integer-slots: KavaProved.traps, the same two callers, the
+  -- one home of the traps both backends lower (each app had a copy).
+  ["kava/find_functions_and_parameters_that_dont_earn_their_keep/unused_api"] = 3,
   -- wasm's 27 -> 25 with wasm-bank: Lower.roc's `classless` went with the
   -- classes it refused, and Objects.added_instructions gained a second caller,
   -- Lower.roc's instance_made.
@@ -142,7 +144,9 @@ const HELD = {
   -- 23 -> 25 with wasm-alloc: Strings.roc's taken_instructions and
   -- free_instructions, the free lists' routine bodies, each named beside the
   -- routines' others (bump_instructions, concat_instructions).
-  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 23, -- wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
+  -- 23 -> 22 with integer-slots: Lower.roc's integer_locals moved to
+  -- x86/roc/IntegerSlots.roc, the slot rule's one home, with an expect.
+  ["wasm/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 22, -- wasm-scaffold: FibonacciRemainder.fibonacci_instructions went with its app; wasm-strings: Strings.boxed_bits gained a second caller, number_joined_instructions (the scratch string boxed), which took number_text_instructions' place
   -- x86's 111 -> 110 with escape-facts: Facts.text_of grew a statement (its
   -- sites), past what the recipe reads as a one-caller function to inline;
   -- 110 -> 109 with x86-inline-ctors (ObjectLiterals.plan_at's second caller);
@@ -154,7 +158,9 @@ const HELD = {
   -- 112 -> 111 with race-argv: BuiltinLowering.date_items went into
   -- undeclared_items, the one home of the names the front end declares
   -- nowhere (`Date`, `process`), Lowering's one caller.
-  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 109, -- generic-registers: two single-use helpers went with Registers' cold set
+  -- 109 -> 110 with integer-slots: LoweringBasics.kava_integers, as
+  -- kava_kinds, one caller's in x86/ and one more's in wasm/roc/JsToWasm.roc.
+  ["x86/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 110, -- generic-registers: two single-use helpers went with Registers' cold set
   ["js/find_calls_nested_three_deep/concat_chain"] = 26,
   -- kava's 1 went to 0 with kava-typing: KavaOutput's checked edits are named
   -- steps now, each one concat, the counted build's built on them.

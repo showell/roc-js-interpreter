@@ -269,13 +269,14 @@ TypedLowering :: [].{
 						place: answer,
 						kind,
 						scalar: trap.scalar,
+						range: trap.range,
 						message: trap.overflow,
 						label: ok_label(site, "range"),
 					},
 				)
 				narrowed = LoweringBasics.with_top(
 					LoweringBasics.without_top(after, 1),
-					narrowed_kind(kind, trap.scalar),
+					narrowed_kind(kind, trap.range),
 				)
 				Ok({
 					..lowered,
@@ -301,11 +302,12 @@ TypedLowering :: [].{
 						place: LoweringBasics.slot_place(slot),
 						kind,
 						scalar: trap.scalar,
+						range: trap.range,
 						message: trap.overflow,
 						label: ok_label(site, "range"),
 					},
 				)
-				slot_narrowed = Ready(narrowed_kind(kind, trap.scalar))
+				slot_narrowed = Ready(narrowed_kind(kind, trap.range))
 				slots = after.slots.set(
 					slot,
 					slot_narrowed,
@@ -314,7 +316,7 @@ TypedLowering :: [].{
 					AppendLocal(_) =>
 						LoweringBasics.with_top(
 							LoweringBasics.without_top({ ..after, slots }, 1),
-							narrowed_kind(LoweringBasics.kind_below(after, 0), trap.scalar),
+							narrowed_kind(LoweringBasics.kind_below(after, 0), trap.range),
 						)
 					_ => { ..after, slots }
 				}
@@ -333,7 +335,7 @@ TypedLowering :: [].{
 				# The step has written its target; its answer, on top, is the
 				# new value (prefix) or the old (postfix), whose new value is in
 				# range exactly when the old lies in the range moved back a step.
-				range = range_of(trap.scalar)
+				range = trap.range
 				shift = match step.fixity {
 					Prefix => 0
 					Postfix =>
@@ -382,6 +384,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole32,
+			range: { low: -2147483648, high: 2147483647 },
 			kind: Divided,
 			overflow: "kava: i32 overflow: divTrunc(a, b) (f.kava, line 3)",
 			zero: "kava: i32 division by zero: divTrunc(a, b) (f.kava, line 3)",
@@ -397,6 +400,7 @@ TypedLowering :: [].{
 		trap = {
 			at: { line: 3, column: 7 },
 			scalar: Whole64,
+			range: { low: -9007199254740991, high: 9007199254740991 },
 			kind: Arithmetic,
 			overflow: "kava: i64 overflow: a + b (f.kava, line 3)",
 			zero: "",
@@ -467,39 +471,40 @@ trap_at = |site, at|
 ok_label : LoweringBasics.Site, Str -> Str
 ok_label = |site, what| "${LoweringBasics.place_label(site.context, site.at)}_kava_${what}"
 
-## A type's range: an `i32`'s, or an `i64`'s, a safe integer's.
-range_of : [Whole32, Whole64] -> { low : I64, high : I64 }
-range_of = |scalar|
-	match scalar {
-		Whole32 => { low: -2147483648, high: 2147483647 }
-		Whole64 => { low: -9007199254740991, high: 9007199254740991 }
-	}
-
-## A kind narrowed to the type's range, which a trap's test has proved: an
-## `Integer`'s range cut to it, any other kind as it is.
-narrowed_kind : LoweringBasics.Kind, [Whole32, Whole64] -> LoweringBasics.Kind
-narrowed_kind = |kind, scalar|
+## A kind narrowed to the type's range (the trap's, kava's facts carry
+## it), which a trap's test has proved: an `Integer`'s range cut to it, any
+## other kind as it is.
+narrowed_kind : LoweringBasics.Kind, { low : I64, high : I64 } -> LoweringBasics.Kind
+narrowed_kind = |kind, range|
 	match kind {
-		Integer({ low, high }) => {
-			range = range_of(scalar)
+		Integer({ low, high }) =>
 			Integer({ low: I64.max(low, range.low), high: I64.min(high, range.high) })
-		}
 		_ => kind
 	}
 
 ## The statements that throw `message` when the value at `place`, of
-## `kind`, lies outside `scalar`'s range: none for an `Integer` already
+## `kind`, lies outside `scalar`'s `range`: none for an `Integer` already
 ## within it.
 range_items : LoweringBasics.Site,
 {
 	place : X86.Mem,
 	kind : LoweringBasics.Kind,
 	scalar : [Whole32, Whole64],
+	range : { low : I64, high : I64 },
 	message : Str,
 	label : Str,
 } -> List(Assembly.Statement)
-range_items = |site, { place, kind, scalar, message, label }| {
-	range = range_of(scalar)
+range_items = |
+	site,
+	{
+		place,
+		kind,
+		scalar,
+		range,
+		message,
+		label,
+	},
+| {
 	loaded = match kind {
 		Integer({ low, high }) =>
 			if low >= range.low and high <= range.high {
@@ -750,6 +755,7 @@ conversion_items = |site, { state, count, name, trap }| {
 					place: callee,
 					kind: Number,
 					scalar: trap.scalar,
+					range: trap.range,
 					message: trap.overflow,
 					label: ok_label(site, "range"),
 				},
@@ -827,7 +833,7 @@ conversion_items = |site, { state, count, name, trap }| {
 								Emit.store(callee, Rax),
 							]),
 					),
-					LoweringBasics.with_top(gone, Integer(range_of(Whole32))),
+					LoweringBasics.with_top(gone, Integer(trap.range)),
 				),
 			)
 		}
@@ -843,7 +849,7 @@ conversion_items = |site, { state, count, name, trap }| {
 		}
 		(_, 1, Converted) => {
 			kind = LoweringBasics.kind_below(state, 0)
-			range = range_of(trap.scalar)
+			range = trap.range
 			label = ok_label(site, "converted")
 			tested = |_| {
 				# The value made a string by the routine is a double's bits.
@@ -896,7 +902,7 @@ conversion_items = |site, { state, count, name, trap }| {
 				LoweringBasics.falling(
 					LoweringBasics.site_items(site, |_|
 						tested({}).concat([Emit.load(Rax, argument(0)), Emit.store(callee, Rax)])),
-					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.scalar)),
+					LoweringBasics.with_top(gone, narrowed_kind(kind, trap.range)),
 				),
 			)
 		}
