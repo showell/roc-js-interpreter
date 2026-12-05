@@ -750,11 +750,7 @@ KavaReader :: [].{
 				)
 				KavaReader.arrow_rest(
 					{ ..bound, at: site + 1 },
-					{
-						parameters: [parameter],
-						stop: stop,
-						site,
-					},
+					{ parameters: [parameter], stop: stop, site },
 				)
 			}
 			Name("own") if is_held and KavaState.previous_token(reader).kind == Punct("=") => {

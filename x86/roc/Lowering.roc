@@ -6498,9 +6498,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			walked = LoweringBasics.slot_kind(site, { state, slot, name: "a walk" })?
 			{ stepped, item } = match walked {
 				Array(Boxed) | Numbers | Integers(_) => {
+					boxed = walked == Array(Boxed)
 					read = item_integer(walked, next_place)
 					item_kind =
-						if walked == Array(Boxed) {
+						if boxed {
 							Value
 						} else {
 							read.kind
