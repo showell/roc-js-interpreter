@@ -639,11 +639,19 @@ Runtime :: [].{
 		Emit.call("runtime_write_all"),
 	]
 
-	## The routines a stop may call (RuntimeBuilders' `stops_checked`): the
-	## heap's walk, which reads only the heap, and the two that write the
-	## output. None allocates, so none collects.
+	## The routines a stop may call, and those they call in turn
+	## (RuntimeBuilders' `stops_checked` holds each one's code to its rule):
+	## the heap's walk, which reads only the heap, with the two it calls for
+	## a block, and the two that write the output. None allocates, so none
+	## collects.
 	stop_calls : List(Str)
-	stop_calls = [Heap.walk, "runtime_flush", "runtime_write_all"]
+	stop_calls = [
+		Heap.walk,
+		"runtime_heap_block",
+		Heap.block_start,
+		"runtime_flush",
+		"runtime_write_all",
+	]
 
 	## Every routine of this module's, which `RuntimeCode` lays down before
 	## `LanguageRoutines.items`, `ArrayMethods.items`, `Inspect.items`,

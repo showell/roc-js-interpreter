@@ -365,8 +365,10 @@ is_spare = |register|
 is_frame_pointer : X86.Register -> Bool
 is_frame_pointer = |register| X86.register_index(register) == X86.register_index(Rbp)
 
-## Whether a label is one of the runtime's declared stops, for the expects:
-## their statements jump to none, so it says what the lowering's `stops` would.
+## Whether a label is one of the runtime's declared stops, for the expects.
+## The lowering's `stops` also holds each label over a `stopping_items`
+## (RuntimeBuilders' `stop_labels`); these expects' statements jump to no
+## stop of either kind, so the two answer alike for them.
 is_declared_stop : Str -> Bool
 is_declared_stop = |label| RuntimeBuilders.stop_routines.contains(label)
 

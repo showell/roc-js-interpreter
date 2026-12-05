@@ -110,35 +110,78 @@ RuntimeBuilders :: [].{
 	## (`NotAStop` names one that doesn't), and each routine of `statements`
 	## that ends the program so is among `stop_labels` (`Undeclared` names
 	## one that isn't). A routine begins at a label after a `jmp`, a `ret` or
-	## an exit. One ends the program when its code, straight on from its
-	## label, reaches `exit(1)` (`rdi` 1, `rax` 231, `syscall`) or a jump to a
-	## declared stop, with no `ret`, no other `syscall`, no place at `rbp`
-	## named, no call but `calls`, no data, and every conditional jump landing
-	## further on in that code.
+	## an exit. One ends the program when every way from its label, its
+	## jumps followed, reaches `exit(1)` (`rdi` 1, `rax` 231, `syscall`) or a
+	## jump to a declared stop, with no `ret`, no other `syscall`, no data,
+	## each instruction one the allow-list names (`registers_of`) naming no
+	## register that may hold a stack address (`stack_registers`), and no
+	## call but `calls`. Each routine called, and each it calls in turn, is
+	## one of `calls` and keeps the same rule, except that its ways may also
+	## `ret` and write (`rax` 1, `syscall`): nothing in the call graph under
+	## a stop can reach a frame's place or allocate.
 	stops_checked : List(Assembly.Statement),
 	{ calls : List(Str) } -> Try(
 		{},
-		[NotAStop(Str), Undeclared(Str)],
+		[
+			NotAStop(Str),
+			CalleeBroken(Str),
+			Undeclared(Str),
+		],
 	)
 	stops_checked = |statements, { calls }| {
 		stops = RuntimeBuilders.stop_labels(statements)
-		for routine in RuntimeBuilders.stop_routines {
-			marked = |statement|
-				match statement {
-					Mark(label) => label == routine
-					_ => False
+		var $places = Dict.empty()
+		for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
+			match statement {
+				Mark(label) => {
+					$places = $places.insert(label, at)
 				}
-			match statements.find_first_index(marked) {
-				Ok(at) if ends_program(statements, { at, calls }) => {}
-				_ => return Err(NotAStop(routine))
+				_ => {}
+			}
+		}
+		places = $places
+		walked = |label, role|
+			match places.get(label) {
+				Ok(entry) => ways_kept(statements, { entry, role, places })
+				Err(_) => Err(Broken)
+			}
+		for routine in RuntimeBuilders.stop_routines {
+			var $callees = match walked(routine, Stop) {
+				Ok(called) => called
+				Err(Broken) => return Err(NotAStop(routine))
+			}
+			var $checked = []
+			while !$callees.is_empty() {
+				callee = $callees.last() ?? crash "RuntimeBuilders.stops_checked: a callee"
+				$callees = $callees.drop_last(1)
+				if !calls.contains(callee) {
+					return Err(CalleeBroken(callee))
+				}
+				if !$checked.contains(callee) {
+					$checked = $checked.append(callee)
+					match walked(callee, Callee) {
+						Ok(called) => {
+							$callees = $callees.concat(called)
+						}
+						Err(Broken) => return Err(CalleeBroken(callee))
+					}
+				}
 			}
 		}
 		var $after_end = False
 		for (statement, at) in statements.map_with_index(|statement, at| (statement, at)) {
 			match statement {
 				Mark(label) => {
+					# A routine that ends the program by its own straight code,
+					# calling only `calls`, is a stop (the callees' own code is
+					# held for the declared stops alone).
 					unlisted = $after_end and !stops.contains(label)
-					if unlisted and ends_program(statements, { at, calls }) {
+					straight = ways_kept(statements, { entry: at, role: Straight, places })
+					ends = match straight {
+						Ok(called) => called.all(|callee| calls.contains(callee))
+						Err(Broken) => False
+					}
+					if unlisted and ends {
 						return Err(Undeclared(label))
 					}
 				}
@@ -349,91 +392,181 @@ RuntimeBuilders :: [].{
 		])
 }
 
-## Whether the code from the label at `at` on ends the program as
-## `RuntimeBuilders.stops_checked` says.
-ends_program : List(Assembly.Statement), { at : U64, calls : List(Str) } -> Bool
-ends_program = |statements, { at, calls }| {
-	var $marked = []
-	var $landing = []
-	var $before = []
-	var $place = at + 1
-	while $place < statements.len() {
-		statement = statements.get($place) ?? crash "RuntimeBuilders.ends_program: a statement"
-		$place = $place + 1
-		ended = match statement {
-			Mark(label) => {
-				$marked = $marked.append(label)
-				Ok(False)
-			}
-			JmpTo(label) =>
-				if RuntimeBuilders.stop_routines.contains(label) {
-					Ok(True)
-				} else {
-					Err(NotAStop)
+## The general registers that may hold an address on the stack: the
+## stack's top, the frame's base, and the stack's limit (`r12`, Runtime's
+## `start_items`). A stop and every routine it calls name none of them, as
+## an operand, a base or an index, so nothing they do can reach a frame's
+## places; `push`, `pop`, `call` and `ret` move `rsp` by their nature.
+stack_registers : List(X86.Register)
+stack_registers = [Rsp, Rbp, R12]
+
+## The general registers an instruction names, for the instructions a stop
+## or its callees may hold (the allow-list); `Unlisted` for any other.
+registers_of : X86.Instruction -> Try(List(X86.Register), [Unlisted])
+registers_of = |instruction| {
+	of_mem = |mem|
+		match mem {
+			Based({ base, index: NoIndex, displacement: _ }) => [base]
+			Based(
+				{
+					base,
+					index: Scaled({ reg, scale: _ }),
+					displacement: _,
+				},
+			) => [base, reg]
+			Rip(_) => []
+		}
+	match instruction {
+		MovRegReg({ to, from }) | Alu({ operation: _, to, from }) => Ok([to, from])
+		Imul({ to, from }) | Bsr({ to, from }) => Ok([to, from])
+		Movsxd({ to, from }) | Mov32({ to, from }) => Ok([to, from])
+		Cmov({ condition: _, to, from }) => Ok([to, from])
+		Test({ left, right }) => Ok([left, right])
+		MovRegImm({ to, value: _ }) | AluImm({ operation: _, to, value: _ }) => Ok([to])
+		Shift({ operation: _, reg, count: _ }) | ShiftCl({ operation: _, reg }) => Ok([reg])
+		Not(reg) | Neg(reg) | Push(reg) | Pop(reg) => Ok([reg])
+		MovzxByte({ to, from: _ }) => Ok([to])
+		Setcc(_) | Cqo | RepMovsb => Ok([])
+		Div(reg) | Idiv(reg) | Div32(reg) | ImulWide(reg) => Ok([reg])
+		MovRegMem({ to, from }) | Lea({ to, from }) => Ok([to].concat(of_mem(from)))
+		MovzxByteLoad({ to, from }) => Ok([to].concat(of_mem(from)))
+		MovMemReg({ to, from }) => Ok([from].concat(of_mem(to)))
+		MovByteStore({ to, from: _ }) | MovsdStore({ to, from: _ }) => Ok(of_mem(to))
+		MovsdLoad({ to: _, from }) => Ok(of_mem(from))
+		MovsdRegReg(_) | Sse(_) | Ucomisd(_) => Ok([])
+		Cvtsi2sd({ to: _, from }) | Cvtsi2sd32({ to: _, from }) => Ok([from])
+		MovqToXmm({ to: _, from }) => Ok([from])
+		Cvttsd2si({ to, from: _ }) | Cvttsd2si32({ to, from: _ }) => Ok([to])
+		MovqFromXmm({ to, from: _ }) => Ok([to])
+		_ => Err(Unlisted)
+	}
+}
+
+## Whether an instruction is on the allow-list and names no stack register.
+is_stop_safe : X86.Instruction -> Bool
+is_stop_safe = |instruction|
+	match registers_of(instruction) {
+		Ok(named) => !named.any(is_stack_register)
+		Err(Unlisted) => False
+	}
+
+## Whether every way from the label at `entry` keeps
+## `RuntimeBuilders.stops_checked`'s rule for its `role`, and the routines its
+## ways call, or `Broken`. Every way of a `Stop` ends in `exit(1)` or a
+## jump to a declared stop; a `Callee`'s may also end in a `ret`, and may
+## write (`rax` 1, then `syscall`). A jump goes on at its label; a way that
+## comes back to a place it passed is done (a loop never returns). A
+## `Straight` way is a `Stop`'s held to its own code, as the scan for
+## undeclared stops reads one: no `jmp` but to a declared stop, and no
+## conditional jump backwards.
+ways_kept : List(Assembly.Statement),
+{
+	entry : U64,
+	role : [Stop, Straight, Callee],
+	places : Dict(Str, U64),
+} -> Try(List(Str), [Broken])
+ways_kept = |statements, { entry, role, places }| {
+	var $waiting = [entry]
+	var $passed = Set.empty()
+	var $called = []
+	while !$waiting.is_empty() {
+		start = $waiting.last() ?? crash "RuntimeBuilders.ways_kept: a way"
+		$waiting = $waiting.drop_last(1)
+		var $place = start
+		var $before = []
+		var $going = True
+		while $going {
+			if $passed.contains($place) {
+				$going = False
+			} else {
+				$passed = $passed.insert($place)
+				statement = statements.get($place) ?? return Err(Broken)
+				$place = $place + 1
+				goes = |label|
+					if RuntimeBuilders.stop_routines.contains(label) {
+						Ok(Ended)
+					} else {
+						match places.get(label) {
+							Ok(at) => Ok(Jumps(at))
+							Err(_) => Err(Broken)
+						}
+					}
+				step = match statement {
+					Mark(_) => Ok(On)
+					LeaTo({ to, label: _ }) =>
+						if is_stack_register(to) {
+							Err(Broken)
+						} else {
+							Ok(On)
+						}
+					JmpTo(label) =>
+						match goes(label)? {
+							Jumps(_) if role == Straight => Err(Broken)
+							Jumps(at) => Ok(Branches({ at, ends: True }))
+							_ => Ok(Ended)
+						}
+					JccTo({ condition: _, label }) =>
+						match goes(label)? {
+							Jumps(at) if role == Straight and at < $place => Err(Broken)
+							Jumps(at) => Ok(Branches({ at, ends: False }))
+							_ => Ok(On)
+						}
+					CallTo(label) => {
+						$called = $called.append(label)
+						Ok(On)
+					}
+					Data(_) | Distance(_) => Err(Broken)
+					Instruction(Syscall) =>
+						if $before == [ExitCode, ExitCall] {
+							Ok(Ended)
+						} else if role == Callee and $before.last() == Ok(WriteCall) {
+							Ok(On)
+						} else {
+							Err(Broken)
+						}
+					Instruction(Ret) =>
+						if role == Callee {
+							Ok(Ended)
+						} else {
+							Err(Broken)
+						}
+					Instruction(instruction) =>
+						if is_stop_safe(instruction) {
+							Ok(On)
+						} else {
+							Err(Broken)
+						}
 				}
-			JccTo({ condition: _, label }) => {
-				$landing = $landing.append(label)
-				Ok(False)
-			}
-			CallTo(label) =>
-				if calls.contains(label) {
-					Ok(False)
-				} else {
-					Err(NotAStop)
-				}
-			LeaTo(_) => Ok(False)
-			Data(_) | Distance(_) => Err(NotAStop)
-			Instruction(Syscall) =>
-				if $before == [ExitCode, ExitCall] {
-					Ok(True)
-				} else {
-					Err(NotAStop)
-				}
-			Instruction(instruction) =>
-				if names_frame(instruction) {
-					Err(NotAStop)
-				} else {
-					match instruction {
-						Ret | Jmp(_) | Jcc(_) | Call(_) | CallReg(_) => Err(NotAStop)
-						_ => Ok(False)
+				match step? {
+					On => {}
+					Ended => {
+						$going = False
+					}
+					Branches({ at, ends }) => {
+						$waiting = $waiting.append(at)
+						$going = !ends
 					}
 				}
+				exit_part = match statement {
+					Instruction(MovRegImm({ to, value: 1 })) if same_register(to, Rdi) => ExitCode
+					Instruction(MovRegImm({ to, value: 231 })) if same_register(to, Rax) => ExitCall
+					Instruction(MovRegImm({ to, value: 1 })) if same_register(to, Rax) => WriteCall
+					_ => Other
+				}
+				$before = $before.append(exit_part).take_last(2)
+			}
 		}
-		match ended {
-			Ok(True) => return $landing.all(|label| $marked.contains(label))
-			Ok(False) => {}
-			Err(NotAStop) => return False
-		}
-		exit_part = match statement {
-			Instruction(MovRegImm({ to, value: 1 })) if same_register(to, Rdi) => ExitCode
-			Instruction(MovRegImm({ to, value: 231 })) if same_register(to, Rax) => ExitCall
-			_ => Other
-		}
-		$before = $before.append(exit_part).take_last(2)
 	}
-	False
+	Ok($called)
 }
+
+## Whether a register is one of `stack_registers`.
+is_stack_register : X86.Register -> Bool
+is_stack_register = |reg| stack_registers.any(|stack| same_register(reg, stack))
 
 ## Whether two names are one register.
 same_register : X86.Register, X86.Register -> Bool
 same_register = |one, other| X86.register_index(one) == X86.register_index(other)
-
-## Whether an instruction names a place at `rbp`.
-names_frame : X86.Instruction -> Bool
-names_frame = |instruction| {
-	at_frame = |mem|
-		match mem {
-			Based({ base, index: _, displacement: _ }) => same_register(base, Rbp)
-			Rip(_) => False
-		}
-	match instruction {
-		MovRegMem({ to: _, from }) | Lea({ to: _, from }) => at_frame(from)
-		MovzxByteLoad({ to: _, from }) | MovsdLoad({ to: _, from }) => at_frame(from)
-		MovMemReg({ to, from: _ }) | MovByteStore({ to, from: _ }) => at_frame(to)
-		MovsdStore({ to, from: _ }) => at_frame(to)
-		_ => False
-	}
-}
 
 ## Both labels over a stop's code are stops; one over other code isn't.
 expect {
@@ -448,14 +581,16 @@ expect {
 
 ## The declared stops, each ending the program, pass; a routine that ends
 ## it undeclared, a declared one that returns, one that names a place of the
-## frame and one that calls a routine not allowed are each refused.
+## frame, one that copies `rbp` and reads through the copy (the review's
+## plant), one that calls a routine not allowed, and one whose allowed
+## callee names the frame or calls a routine not allowed are each refused.
 expect {
 	exit = [
 		Emit.imm(Rdi, 1),
 		Emit.imm(Rax, 231),
 		Emit.syscall,
 	]
-	declared = |rest|
+	program = |{ rest, written }|
 		[
 			[Emit.mark(RuntimeBuilders.stop), Emit.call("write")],
 			rest,
@@ -463,19 +598,32 @@ expect {
 			[Emit.mark(RuntimeBuilders.no_heap), Emit.jmp(RuntimeBuilders.stop)],
 			[Emit.mark(RuntimeBuilders.write_failed)],
 			exit,
+			[Emit.mark("write")],
+			written,
+			[Emit.ret],
 		].join()
+	declared = |rest| program({ rest, written: [] })
 	check = |statements| RuntimeBuilders.stops_checked(statements, { calls: ["write"] })
+	refused = Err(NotAStop(RuntimeBuilders.stop))
 	good = check(declared(exit))
 	quit = [[Emit.mark("quit")], exit].join()
 	undeclared = check([declared(exit), quit].join())
 	returns = check(declared([Emit.ret]))
 	frame_load = [[Emit.load(Rax, RuntimeBuilders.local(8))], exit].join()
 	framed = check(declared(frame_load))
+	copied_base = [[Emit.mov(Rax, Rbp), Emit.load(Rcx, Emit.mem(Rax, -8))], exit].join()
+	copied = check(declared(copied_base))
 	concat_call = [[Emit.call("runtime_concat")], exit].join()
 	called = check(declared(concat_call))
+	frame_read = Emit.load(Rax, RuntimeBuilders.local(8))
+	callee_framed = check(program({ rest: exit, written: [frame_read] }))
+	callee_called = check(program({ rest: exit, written: [Emit.call("runtime_concat")] }))
 	good == Ok({})
 		and undeclared == Err(Undeclared("quit"))
-		and returns == Err(NotAStop(RuntimeBuilders.stop))
-		and framed == Err(NotAStop(RuntimeBuilders.stop))
-		and called == Err(NotAStop(RuntimeBuilders.stop))
+		and returns == refused
+		and framed == refused
+		and copied == refused
+		and called == Err(CalleeBroken("runtime_concat"))
+		and callee_framed == Err(CalleeBroken("write"))
+		and callee_called == Err(CalleeBroken("runtime_concat"))
 }

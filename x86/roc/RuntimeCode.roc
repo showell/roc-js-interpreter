@@ -48,4 +48,7 @@ RuntimeCode :: [].{
 
 ## The runtime's stops are the routines RuntimeBuilders declares, and each
 ## declared one ends the program reading no frame (`stops_checked`).
-expect RuntimeBuilders.stops_checked(RuntimeCode.items, { calls: Runtime.stop_calls }) == Ok({})
+expect {
+	checked = RuntimeBuilders.stops_checked(RuntimeCode.items, { calls: Runtime.stop_calls })
+	checked == Ok({})
+}
