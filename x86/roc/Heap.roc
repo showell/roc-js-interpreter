@@ -422,6 +422,11 @@ Heap :: [].{
 	out_of_memory : Str
 	out_of_memory = "runtime_out_of_memory"
 
+	## Where the allocator goes when it is asked for more bytes than the heap
+	## holds, before the size can reach the header's kind (`kind_place`).
+	too_big : Str
+	too_big = "runtime_too_big"
+
 	## The text the walk stops with.
 	bad_header_text : Str
 	bad_header_text = "runtime_text_bad_header"
@@ -1043,6 +1048,8 @@ kept_bytes = |kind|
 ## is full or it has none: then a page is taken first, and each of its
 ## blocks' headers cleared. A block past the most a page of blocks holds
 ## takes pages of its own. The header is written and the bytes asked zeroed.
+## An ask of more than the heap's bytes stops the program (`Heap.too_big`)
+## before it is rounded, so its high bits never reach the mark or the kind.
 ## It keeps every register but `rax` and `rdi`.
 allocate_items : List(Assembly.Statement)
 allocate_items = [
@@ -1052,6 +1059,9 @@ allocate_items = [
 	Emit.load(Rdx, Heap.allocations_place),
 	Emit.plus_imm(Rdx, 1),
 	Emit.store(Heap.allocations_place, Rdx),
+	Emit.imm(Rdx, Heap.mapped_size),
+	Emit.cmp(Rdi, Rdx),
+	Emit.jcc(A, Heap.too_big),
 	Emit.plus_imm(Rdi, 7),
 	Emit.bit_and_imm(Rdi, -8),
 	Emit.lea(Rcx, Emit.mem(Rdi, 7)),

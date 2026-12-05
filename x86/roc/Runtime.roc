@@ -845,6 +845,8 @@ stop_items =
 		.concat(RuntimeBuilders.stopping_items("runtime_text_stack_overflow"))
 		.append(Emit.mark(Heap.out_of_memory))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_out_of_memory"))
+		.append(Emit.mark(Heap.too_big))
+		.concat(RuntimeBuilders.stopping_items("runtime_text_too_big"))
 		.append(Emit.mark(RuntimeBuilders.no_heap))
 		.append(Emit.address_of(Rsi, "runtime_text_no_heap"))
 		.concat(message_exit_items)
@@ -1598,6 +1600,11 @@ container_items = {
 			.concat([
 				Emit.jmp("${label}_made"),
 				Emit.mark("${label}_sized"),
+				# A count of 2^28 or more asks for more than the heap's 2 GiB,
+				# and one of 2^61 or more would wrap the `shl` to a small ask.
+				Emit.mov(Rcx, Rdi),
+				Emit.shr(Rcx, 28),
+				Emit.jcc(Ne, Heap.too_big),
 				Emit.mov(Rcx, Rdi),
 				Emit.shl(Rdi, 3),
 				Emit.plus_imm(Rdi, 24),

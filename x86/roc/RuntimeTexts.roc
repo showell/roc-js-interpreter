@@ -139,6 +139,10 @@ texts = [
 		"runtime_text_out_of_memory",
 		"x86: out of memory: the heap of 2 GiB is full of what is still reachable\n",
 	),
+	(
+		"runtime_text_too_big",
+		"x86: out of memory: a block of more than the heap's 2 GiB was asked for\n",
+	),
 	("runtime_text_no_heap", "x86: the heap could not be mapped\n"),
 	("runtime_text_wrap_past", "x86: `wrapI32` of a number past 2^63 is not compiled yet\n"),
 	("runtime_text_take_other", "kava: `take` moves an item out of a Map or an Array"),
