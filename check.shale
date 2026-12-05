@@ -10,8 +10,7 @@
 --
 -- The default run fails unless every line passed:
 --   - Shale's Roc recipes over every .roc file git tracks, each count held
---     at zero or, where tools/lints.shale's HELD names a debt, at most its
---     ceiling (tools/lints.shale, whose lines this takes);
+--     exact (tools/lints.shale, whose lines this takes);
 --   - the roots, each a Roc file that is an app (an `app [` header, or a
 --     `main! =` on the default platform), held exactly to ROOTS, so a root
 --     that stops being found fails as surely as one that stops compiling;
