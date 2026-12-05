@@ -289,7 +289,7 @@ Runtime :: [].{
 	handler_place = Emit.mem(R13, 16)
 
 	## **THE WALKS UNDER WAY.** A routine that walks into a value's items
-	## (`join` and console.log's writer, `runtime_inspect_list`) keeps a
+	## (`join` and console.log's writer, console.log's list writer) keeps a
 	## record of two words on the machine's stack, the record before it and
 	## the value (unboxed) it walks, and the innermost record's address in
 	## its place (0 when none), so a value met again inside its own walk is

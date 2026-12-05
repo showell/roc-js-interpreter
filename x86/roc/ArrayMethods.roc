@@ -99,9 +99,7 @@ callback_items = {
 	walk = [Emit.mark("runtime_walk_next")]
 		.concat(
 			RuntimeBuilders.walk_bound_items({
-				place: 32,
 				start: 56,
-				array: 8,
 				ended: "runtime_walk_done",
 				missing: "runtime_walk_missing",
 			}),
@@ -197,9 +195,7 @@ callback_items = {
 		])
 		.concat(
 			RuntimeBuilders.walk_bound_items({
-				place: 32,
 				start: 40,
-				array: 8,
 				ended: "runtime_reduce_done",
 				missing: "runtime_reduce_done",
 			}),
@@ -575,9 +571,7 @@ search_items = {
 		])
 		.concat(
 			RuntimeBuilders.walk_bound_items({
-				place: 32,
 				start: 40,
-				array: 8,
 				ended: "runtime_search_ended",
 				missing: "runtime_search_past",
 			}),

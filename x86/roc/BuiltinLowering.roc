@@ -760,11 +760,11 @@ BuiltinLowering :: [].{
 		name : Str,
 	} -> Try(LoweringBasics.Lowered, [Refused(Str)])
 	undeclared_items = |site, { state, name }| {
-		named = LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name)))
+		named = |{}| Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Static(name))))
 		match (name, site.code.ops.get(site.at + 1)) {
-			("Date", Ok(MethodLookup(_, _))) | ("Date", Ok(GetProperty(_, _))) => Ok(named)
+			("Date", Ok(MethodLookup(_, _))) | ("Date", Ok(GetProperty(_, _))) => named({})
 			("Date", _) => LoweringBasics.refusal(site, "`Date` is compiled only as `Date.now()`")
-			("process", Ok(GetProperty("argv", _))) => Ok(named)
+			("process", Ok(GetProperty("argv", _))) => named({})
 			("process", _) => {
 				why = "`process` is compiled only as `process.argv`"
 				LoweringBasics.refusal(site, why)

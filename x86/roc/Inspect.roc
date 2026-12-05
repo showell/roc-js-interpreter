@@ -440,7 +440,15 @@ Inspect :: [].{
 				Emit.store(RuntimeBuilders.local(48), Rax),
 				Emit.ret,
 			])
-		[dispatch, quoted, text, key_text, list_items, circular_number_items].join()
+		[
+			dispatch,
+			quoted,
+			text,
+			key_text,
+			list_items,
+			circular_number_items,
+		]
+			.join()
 	}
 }
 
@@ -720,25 +728,20 @@ list_items = {
 	]
 	# rcx: the count; r10: the indentation, two spaces a level.
 	measured = [
-		Emit.mark("runtime_inspect_measured"),
-		# A value a cycle named, here or earlier in the argument, is written
-		# after `<ref *n> `, before a Map's or a Set's name.
-		Emit.load(Rdi, RuntimeBuilders.local(360)),
-		Emit.zero(Rsi),
-		Emit.call("runtime_circular_number"),
-		Emit.mov(Rcx, Rax),
-		Emit.store(RuntimeBuilders.local(352), Rcx),
-		Emit.test(Rcx, Rcx),
-		Emit.jcc(E, "runtime_inspect_unreferenced"),
-	]
-		.concat(number_text_items)
-		.concat([
-			Emit.mov(Rsi, Rax),
-			Emit.address_of(Rdi, "runtime_text_ref_open"),
-			Emit.call("runtime_concat"),
-			Emit.mov(Rdi, Rax),
-			Emit.address_of(Rsi, "runtime_text_ref_close"),
-			Emit.call("runtime_concat"),
+		[
+			Emit.mark("runtime_inspect_measured"),
+			# A value a cycle named, here or earlier in the argument, is
+			# written after `<ref *n> `, before a Map's or a Set's name.
+			Emit.load(Rdi, RuntimeBuilders.local(360)),
+			Emit.zero(Rsi),
+			Emit.call("runtime_circular_number"),
+			Emit.mov(Rcx, Rax),
+			Emit.store(RuntimeBuilders.local(352), Rcx),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, "runtime_inspect_unreferenced"),
+		],
+		numbered_text_items({ open: "runtime_text_ref_open", close: "runtime_text_ref_close" }),
+		[
 			Emit.load(Rsi, RuntimeBuilders.local(328)),
 			Emit.test(Rsi, Rsi),
 			Emit.jcc(E, "runtime_inspect_ref_named"),
@@ -748,62 +751,64 @@ list_items = {
 			Emit.store(RuntimeBuilders.local(328), Rax),
 			Emit.mark("runtime_inspect_unreferenced"),
 			Emit.load(Rcx, RuntimeBuilders.local(32)),
-		Emit.load(R10, RuntimeBuilders.local(16)),
-		Emit.plus(R10, R10),
-		Emit.load(Rax, RuntimeBuilders.local(24)),
-		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_inspect_ungrouped"),
-		Emit.cmp_imm(Rcx, 6),
-		Emit.jcc(Be, "runtime_inspect_ungrouped"),
-		# Node groups an array of more than 6 items into columns when three
-		# of its longest fit a line and its items are alike in length.
-		Emit.load(R11, RuntimeBuilders.local(56)),
-		Emit.plus(R11, Rcx),
-		Emit.plus(R11, Rcx),
-		Emit.load(R9, RuntimeBuilders.local(64)),
-		Emit.plus_imm(R9, 2),
-		Emit.mov(Rax, R9),
-		Emit.plus(Rax, R9),
-		Emit.plus(Rax, R9),
-		Emit.plus(Rax, R10),
-		Emit.cmp_imm(Rax, 80),
-		Emit.jcc(Ae, "runtime_inspect_ungrouped"),
-		Emit.load(Rax, RuntimeBuilders.local(64)),
-		Emit.cmp_imm(Rax, 6),
-		Emit.jcc(Be, "runtime_columns"),
-		Emit.mov(Rax, R9),
-		Emit.shl(Rax, 2),
-		Emit.plus(Rax, R9),
-		Emit.cmp(R11, Rax),
-		Emit.jcc(A, "runtime_columns"),
-		Emit.mark("runtime_inspect_ungrouped"),
-		Emit.load(Rax, Emit.mem(R13, 8)),
-		Emit.load(R8, RuntimeBuilders.local(16)),
-		Emit.plus_imm(R8, 4),
-		Emit.cmp(Rax, R8),
-		Emit.jcc(Ae, "runtime_inspect_lines"),
-		Emit.load(Rax, RuntimeBuilders.local(72)),
-		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_inspect_lines"),
-		Emit.load(Rax, RuntimeBuilders.local(56)),
-		Emit.plus(Rax, Rcx),
-		Emit.plus(Rax, Rcx),
-		Emit.plus(Rax, R10),
-		Emit.plus_imm(Rax, 11),
-		Emit.load(R8, RuntimeBuilders.local(328)),
-		Emit.test(R8, R8),
-		Emit.jcc(E, "runtime_inspect_unnamed"),
-		Emit.load(R8, Emit.mem(R8, 0)),
-		Emit.plus(Rax, R8),
-		Emit.mark("runtime_inspect_unnamed"),
-		Emit.load(R8, RuntimeBuilders.local(352)),
-		Emit.test(R8, R8),
-		Emit.jcc(E, "runtime_inspect_unreferenced_width"),
-		Emit.minus_imm(Rax, 1),
-		Emit.mark("runtime_inspect_unreferenced_width"),
-		Emit.cmp_imm(Rax, 80),
-		Emit.jcc(A, "runtime_inspect_lines"),
-	])
+			Emit.load(R10, RuntimeBuilders.local(16)),
+			Emit.plus(R10, R10),
+			Emit.load(Rax, RuntimeBuilders.local(24)),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, "runtime_inspect_ungrouped"),
+			Emit.cmp_imm(Rcx, 6),
+			Emit.jcc(Be, "runtime_inspect_ungrouped"),
+			# Node groups an array of more than 6 items into columns when three
+			# of its longest fit a line and its items are alike in length.
+			Emit.load(R11, RuntimeBuilders.local(56)),
+			Emit.plus(R11, Rcx),
+			Emit.plus(R11, Rcx),
+			Emit.load(R9, RuntimeBuilders.local(64)),
+			Emit.plus_imm(R9, 2),
+			Emit.mov(Rax, R9),
+			Emit.plus(Rax, R9),
+			Emit.plus(Rax, R9),
+			Emit.plus(Rax, R10),
+			Emit.cmp_imm(Rax, 80),
+			Emit.jcc(Ae, "runtime_inspect_ungrouped"),
+			Emit.load(Rax, RuntimeBuilders.local(64)),
+			Emit.cmp_imm(Rax, 6),
+			Emit.jcc(Be, "runtime_columns"),
+			Emit.mov(Rax, R9),
+			Emit.shl(Rax, 2),
+			Emit.plus(Rax, R9),
+			Emit.cmp(R11, Rax),
+			Emit.jcc(A, "runtime_columns"),
+			Emit.mark("runtime_inspect_ungrouped"),
+			Emit.load(Rax, Emit.mem(R13, 8)),
+			Emit.load(R8, RuntimeBuilders.local(16)),
+			Emit.plus_imm(R8, 4),
+			Emit.cmp(Rax, R8),
+			Emit.jcc(Ae, "runtime_inspect_lines"),
+			Emit.load(Rax, RuntimeBuilders.local(72)),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, "runtime_inspect_lines"),
+			Emit.load(Rax, RuntimeBuilders.local(56)),
+			Emit.plus(Rax, Rcx),
+			Emit.plus(Rax, Rcx),
+			Emit.plus(Rax, R10),
+			Emit.plus_imm(Rax, 11),
+			Emit.load(R8, RuntimeBuilders.local(328)),
+			Emit.test(R8, R8),
+			Emit.jcc(E, "runtime_inspect_unnamed"),
+			Emit.load(R8, Emit.mem(R8, 0)),
+			Emit.plus(Rax, R8),
+			Emit.mark("runtime_inspect_unnamed"),
+			Emit.load(R8, RuntimeBuilders.local(352)),
+			Emit.test(R8, R8),
+			Emit.jcc(E, "runtime_inspect_unreferenced_width"),
+			Emit.minus_imm(Rax, 1),
+			Emit.mark("runtime_inspect_unreferenced_width"),
+			Emit.cmp_imm(Rax, 80),
+			Emit.jcc(A, "runtime_inspect_lines"),
+		],
+	]
+		.join()
 	# The result's room: the texts, and for each a separator, a line break
 	# and the indentation, and the braces.
 	room = |label| [
@@ -900,37 +905,35 @@ list_items = {
 				}),
 			)
 	finish = [
-		Emit.mark("runtime_inspect_finish"),
-		Emit.load(Rax, RuntimeBuilders.local(80)),
-		Emit.mov(Rcx, Rdi),
-		Emit.minus(Rcx, Rax),
-		Emit.minus_imm(Rcx, 8),
-		Emit.store(Emit.mem(Rax, 0), Rcx),
-		Emit.mark("runtime_inspect_leave"),
-		Emit.load(Rdx, RuntimeBuilders.local(368)),
-		Emit.store(Runtime.inspected_place, Rdx),
-		Emit.mark("runtime_inspect_return"),
-		Emit.mov(Rsp, Rbp),
-		Emit.restore(Rbp),
-		Emit.ret,
-		# The value `r8` met inside its own walk: its number, given at its
-		# first meeting, in `[Circular *n]`.
-		Emit.mark("runtime_inspect_circular"),
-		Emit.mov(Rdi, R8),
-		Emit.imm(Rsi, 1),
-		Emit.call("runtime_circular_number"),
-		Emit.mov(Rcx, Rax),
+		[
+			Emit.mark("runtime_inspect_finish"),
+			Emit.load(Rax, RuntimeBuilders.local(80)),
+			Emit.mov(Rcx, Rdi),
+			Emit.minus(Rcx, Rax),
+			Emit.minus_imm(Rcx, 8),
+			Emit.store(Emit.mem(Rax, 0), Rcx),
+			Emit.mark("runtime_inspect_leave"),
+			Emit.load(Rdx, RuntimeBuilders.local(368)),
+			Emit.store(Runtime.inspected_place, Rdx),
+			Emit.mark("runtime_inspect_return"),
+			Emit.mov(Rsp, Rbp),
+			Emit.restore(Rbp),
+			Emit.ret,
+			# The value `r8` met inside its own walk: its number, given at its
+			# first meeting, in `[Circular *n]`.
+			Emit.mark("runtime_inspect_circular"),
+			Emit.mov(Rdi, R8),
+			Emit.imm(Rsi, 1),
+			Emit.call("runtime_circular_number"),
+			Emit.mov(Rcx, Rax),
+		],
+		numbered_text_items({
+			open: "runtime_text_circular_open",
+			close: "runtime_text_circular_close",
+		}),
+		[Emit.jmp("runtime_inspect_return")],
 	]
-		.concat(number_text_items)
-		.concat([
-			Emit.mov(Rsi, Rax),
-			Emit.address_of(Rdi, "runtime_text_circular_open"),
-			Emit.call("runtime_concat"),
-			Emit.mov(Rdi, Rax),
-			Emit.address_of(Rsi, "runtime_text_circular_close"),
-			Emit.call("runtime_concat"),
-			Emit.jmp("runtime_inspect_return"),
-		])
+		.join()
 	fixed = |{ label, kinds_texts }| {
 		var $out = [Emit.mark(label), Emit.load(Rcx, RuntimeBuilders.local(24))]
 		for (kind, text) in kinds_texts.map_with_index(|text, kind| (kind, text)) {
@@ -982,13 +985,14 @@ list_items = {
 circular_number_items : List(Assembly.Statement)
 circular_number_items =
 	[
-		Emit.mark("runtime_circular_number"),
-		Emit.load(Rax, Runtime.circulars_place),
-		Emit.test(Rax, Rax),
-		Emit.jcc(E, "runtime_circular_missing"),
-	]
-		.concat(RuntimeBuilders.unboxed_items(Rax))
-		.concat([
+		[
+			Emit.mark("runtime_circular_number"),
+			Emit.load(Rax, Runtime.circulars_place),
+			Emit.test(Rax, Rax),
+			Emit.jcc(E, "runtime_circular_missing"),
+		],
+		RuntimeBuilders.unboxed_items(Rax),
+		[
 			Emit.load(Rcx, Emit.mem(Rax, 0)),
 			Emit.load(R8, Emit.mem(Rax, 16)),
 			Emit.zero(Rdx),
@@ -1018,26 +1022,31 @@ circular_number_items =
 			Emit.mark("runtime_circular_listed"),
 			Emit.mov(Rsi, Rdi),
 			Emit.mov(Rdi, Rax),
-		])
-		.concat(RuntimeBuilders.unboxed_items(Rdi))
-		.concat([
-			Emit.call("runtime_push_item"),
-			Emit.load(Rax, Runtime.circulars_place),
-		])
-		.concat(RuntimeBuilders.unboxed_items(Rax))
-		.concat([
+		],
+		RuntimeBuilders.unboxed_items(Rdi),
+		[Emit.call("runtime_push_item"), Emit.load(Rax, Runtime.circulars_place)],
+		RuntimeBuilders.unboxed_items(Rax),
+		[
 			Emit.load(Rax, Emit.mem(Rax, 0)),
 			Emit.mark("runtime_circular_none"),
 			Emit.ret,
-		])
+		],
+	]
+		.join()
 
-## The whole number in `rcx` as node writes it, a string's address in
-## `rax`.
-number_text_items : List(Assembly.Statement)
-number_text_items = [
+## The text at `open`, the whole number in `rcx` as node writes it, and
+## the text at `close`, made one string, its address in `rax`.
+numbered_text_items : { open : Str, close : Str } -> List(Assembly.Statement)
+numbered_text_items = |{ open, close }| [
 	Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
 	Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
 	Emit.call(Runtime.number_text),
+	Emit.mov(Rsi, Rax),
+	Emit.address_of(Rdi, open),
+	Emit.call("runtime_concat"),
+	Emit.mov(Rdi, Rax),
+	Emit.address_of(Rsi, close),
+	Emit.call("runtime_concat"),
 ]
 
 ## The bytes of `runtime_inspect_list`'s frame: its own places, then
