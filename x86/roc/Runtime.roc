@@ -853,12 +853,21 @@ stop_items =
 		.append(Emit.address_of(Rsi, "runtime_text_no_heap"))
 		.concat(message_exit_items)
 
-## A heap check's stop: what was buffered written, its text at `rsi`, then
-## the block or the page it found wrong (Heap's `runtime_heap_detail`), and
-## the exit is 1.
+## A heap check's stop: the walk's mode cleared and what was buffered
+## written, its text at `rsi`, then the block or the page it found wrong
+## (Heap's `runtime_heap_detail`), and the exit is 1. A check has already
+## failed, so the heap isn't walked again: a walk now, in the middle of a
+## collection, would meet a half-marked heap and report another check.
 heap_stop_items : List(Assembly.Statement)
 heap_stop_items = [
-	Runtime.stop_start_items(RuntimeBuilders.heap_stop),
+	[
+		Emit.mark(RuntimeBuilders.heap_stop),
+		Emit.save(Rsi),
+		Emit.zero(Rcx),
+		Emit.store(Heap.mode_place, Rcx),
+		Emit.call("runtime_flush"),
+		Emit.restore(Rsi),
+	],
 	Runtime.message_written_items,
 	[
 		Emit.call(Heap.detail),
