@@ -115,7 +115,7 @@ Arrays :: [].{
 	## `reserve_routine(array, count, shift)`: the array's room made at least
 	## its length and `count` (an `i64`) items of 2^`shift` bytes, its items
 	## copied to a block of exactly that room when they have less; a presized
-	## loop's (LowerLoops.roc's `presize_added`). Its length is left.
+	## loop's (LowerInstructions.roc's `presize_added`). Its length is left.
 	reserve_routine : U64
 	reserve_routine = 10
 

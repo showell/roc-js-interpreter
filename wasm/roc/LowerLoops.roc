@@ -1,22 +1,19 @@
 ## This module is the loop facts the wasm lowering (wasm/roc/Lower.roc)
 ## finds in a code's bytecode before it lowers it: the `i64` counters whose
 ## `++` can't pass 2^53 - 1 (`bounded_steps`), the loops whose one push a
-## pass is reserved for before them (`presized_loops`, and the reserve's
-## instructions), and the loop-invariant products made before their loop
-## (`invariant_products`).
+## pass is reserved for before them (`presized_loops`), and the
+## loop-invariant products made before their loop (`invariant_products`).
+## LowerInstructions emits what these facts ask for (its `presize_added`
+## and `operand_instructions`). Two small bytecode helpers live here and
+## other parts borrow them: `jump_targets` (LowerBranchFree, LowerHoisting)
+## and `is_safe_whole` (LowerBranchFree).
 
 import js.Bytecode
 import js.Compile
 import js.Successors
 import js.Parser
-import Arrays
-import Fields
 import SlotEffects
-import Strings
-import Wasm
 import LowerTypes
-import LowerStack
-import LowerHeap
 import js.InstructionSamples
 
 ## The lowering's types, each in its one home, LowerTypes.roc.
@@ -114,57 +111,6 @@ LowerLoops :: [].{
 			$at = $at + 1
 		}
 		$found
-	}
-
-	## The run with a presized loop's room reserved after the instruction at
-	## `at`, the one before the loop (`presized_loops`): the bound less the
-	## counter, as an `i64` count, and when it is 1 to 2^20 items, the routine
-	## `reserve` makes the array's room at least its length and that many, by
-	## its items' size. A larger count reserves nothing, so a loop that a trap
-	## would end early never asks for more than a few MiB first; the pushes
-	## grow the array as before. Any array the run doesn't hold in its local,
-	## or a bound it can't remake, is left alone.
-	presize_added : Context, { at : U64, low : Low } -> Low
-	presize_added = |context, { at, low }| {
-		presized = match context.presized.get(at) {
-			Ok(found) => found
-			Err(_) => return low
-		}
-		items = match LowerStack.held_by(low, presized.array) {
-			HoldsArray(found) => found
-			_ => return low
-		}
-		bound = match bound_instructions(presized.bound_ops) {
-			Ok(code) => code
-			Err(NotPresized) => return low
-		}
-		scratch = low.texts
-		reserve = low.routines + Strings.routines_count + Arrays.reserve_routine
-		code = List.join([
-			bound,
-			[
-				LocalGet(presized.counter),
-				I64Sub,
-				LocalTee(scratch),
-				I64Const(1),
-				I64Sub,
-				I64Const(1048576),
-				I64LtU,
-				If(Empty),
-			],
-			[
-				LocalGet(presized.array),
-				LocalGet(scratch),
-				I32Const(
-					Arrays.item_shift(
-						LowerHeap.emitted_field(context, Fields.apply_hints(items, context.hints)),
-					),
-				),
-				Call(reserve),
-				End,
-			],
-		])
-		{ ..low, out: low.out.concat(code) }
 	}
 
 	## The products of a loop's body worth making once before the loop, held
@@ -272,17 +218,6 @@ LowerLoops :: [].{
 			$at = $at + 1
 		}
 		$found
-	}
-
-	## A hoisted product's operand as `i64` code: its local, or its literal.
-	operand_instructions : Bytecode.Op -> List(Wasm.Instruction)
-	operand_instructions = |operand| match operand {
-		LoadLocal(slot) => [LocalGet(slot)]
-		PushNumber(x) => {
-			whole = x.to_i64_try() ?? crash "LowerLoops.operand_instructions: a whole literal"
-			[I64Const(whole)]
-		}
-		_ => crash "LowerLoops.operand_instructions: a local or a literal"
 	}
 
 	## Whether a literal is whole and within 2^53 - 1, an `i64`'s.
@@ -454,47 +389,6 @@ is_presize_safe = |instruction| match instruction {
 	PushNumber(_) | PushBoolean(_) | LoadLocal(_) | StoreLocal(_) | SetLocal(_) | Pop => True
 	Binary(_, _) | Unary(_, _) | GetProperty("length", _) | GetIndex(_) | UpdateLocal(_) => True
 	_ => False
-}
-
-## The bound's instructions remade as `i64` code on `Integer` locals,
-## literals and an array local's `.length` (`bounded_step` allows no other),
-## or `NotPresized`.
-bound_instructions : List(Bytecode.Op) -> Try(List(Wasm.Instruction), [NotPresized])
-bound_instructions = |bound_ops| {
-	var $code = []
-	var $i = 0
-	while $i < bound_ops.len() {
-		match (bound_ops.get($i), bound_ops.get($i + 1)) {
-			(Ok(LoadLocal(slot)), Ok(GetProperty("length", _))) => {
-				$code = $code.concat([LocalGet(slot), I32WrapI64, I64Load(Arrays.length_place)])
-				$i = $i + 2
-			}
-			(Ok(LoadLocal(slot)), _) => {
-				$code = $code.append(LocalGet(slot))
-				$i = $i + 1
-			}
-			(Ok(PushNumber(x)), _) =>
-				match x.to_i64_try() {
-					Ok(whole) => {
-						$code = $code.append(I64Const(whole))
-						$i = $i + 1
-					}
-					Err(_) => return Err(NotPresized)
-				}
-			(Ok(Binary(operator, _)), _) => {
-				code = match operator {
-					Add => I64Add
-					Subtract => I64Sub
-					Multiply => I64Mul
-					_ => return Err(NotPresized)
-				}
-				$code = $code.append(code)
-				$i = $i + 1
-			}
-			_ => return Err(NotPresized)
-		}
-	}
-	Ok($code)
 }
 
 ## Each slot's writes, the places of the instructions that write it, in
