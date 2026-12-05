@@ -10,7 +10,7 @@
 // (tools/consumed_read.shale's field_taken shape), so a build that copied
 // the list at its first growth would cost the typed parameters so far a
 // method: quadratic in the program's typed methods. It counts linear
-// (2026-12-01; 1.98, 2.00, 2.02 a doubling): the build copies nothing there.
+// (2026-12-05; 1.97, 1.99, 1.99 a doubling): the build copies nothing there.
 //
 // Such a copy is cheap beside a method's own cost (each costs the passes
 // over a million instructions), so its slope shows only past a few hundred
