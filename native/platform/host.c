@@ -37,24 +37,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-/* A Roc Str: its bytes, then its capacity shifted left once (or, for a
- * seamless slice, the allocation's data pointer with bit 0 set), then its
- * length. A small Str holds its bytes in the struct itself: bit 7 of the
- * last byte set, the length in that byte's low 7 bits. */
-typedef struct {
-    uint8_t *bytes;
-    size_t capacity_or_alloc_ptr;
-    size_t length;
-} RocStr;
-
-/* A Roc List: its elements, its length, then its capacity shifted left once
- * (or, for a seamless slice, the allocation's data pointer with bit 0 set).
- * The field order differs from RocStr's, so they are two structs. */
-typedef struct {
-    uint8_t *elements;
-    size_t length;
-    size_t capacity_or_alloc_ptr;
-} RocList;
+#include "roc_abi.h"
 
 /* Roc's refcount of a static literal: never decremented, never freed. */
 #define REFCOUNT_STATIC_DATA 0
