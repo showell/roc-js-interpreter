@@ -17,7 +17,7 @@
 ## **An array of numbers' element kind is not kept**: `new` writes Int32
 ## and no store changes it, though js-x86 lowers it to Numbers at the first
 ## item that isn't a whole number of 32 bits. Nothing in a module reads it
-## (each item is read as its mark says), and keeping it cost a call at
+## (each item is read as its field says), and keeping it cost a call at
 ## every store. An array
 ## of values (Heap.roc's kind 2, Array) is one whose items are strings,
 ## booleans, arrays or objects, NaN-boxed as Boxing boxes every value; its
@@ -26,15 +26,15 @@
 ## of an item sets its kind to Values, as js-x86's first store of a value
 ## that isn't a number does. An empty literal starts as Int32, as js-x86's.
 ##
-## **An array's items' mark** is the lowering's knowledge of what every item
-## holds, kept in the array's kind so kinds compare by `==`: `n` for numbers
-## (an array of numbers), else an object's field's mark
-## (wasm/roc/Objects.roc: `t`, `b`, `[items]`, `{shape}`), so an array of
-## objects of one shape reads back each item as that shape. Every item of an
-## array holds what its mark says, so a store of anything else is refused
-## before the module is made; an array of mixed kinds is refused. While the
-## lowering gathers the kinds, an empty literal's items are `pending_mark`'s
-## until a push or a store onto it names them (Lower.roc's hints).
+## **An array's items' field** (wasm/roc/Fields.roc) is the lowering's
+## knowledge of what every item holds, kept in the array's kind so kinds
+## compare by `==`: `Number` for an array of numbers, else a string's, a
+## boolean's, an array's or an object's of one shape, which reads back each
+## item as that shape. Every item of an array holds what its field says, so
+## a store of anything else is refused before the module is made; an array
+## of mixed kinds is refused. While the lowering gathers the kinds, an empty
+## literal's items are `Pending` until a push or a store onto it names them
+## (Lower.roc's hints).
 ##
 ## **A full array grows as js-x86's does**: its items are copied to a block
 ## that holds twice its capacity (`push`, and `reserve` the room asked),
@@ -56,6 +56,7 @@
 ## length, and `store` for one that isn't below it or at it (at the length
 ## it is a `push`). A trap ends the run with node's RuntimeError, never a
 ## wrong value.
+import Fields
 import Strings
 import Wasm
 
@@ -239,65 +240,32 @@ Arrays :: [].{
 	routines_count : U64
 	routines_count = 11
 
-	## The mark of an array of booleans' items, whose items are one byte each.
-	booleans_mark : Str
-	booleans_mark = "b"
-
-	## How far an item's index is shifted to its place in an array of this
-	## mark: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
-	item_shift : Str -> I32
-	item_shift = |mark| if mark == Arrays.booleans_mark {
-		0
-	} else {
-		value_shift
-	}
-
-	## The mark of an array of numbers' items.
-	numbers_mark : Str
-	numbers_mark = "n"
-
-	## The mark an empty literal's items have while the lowering gathers
-	## kinds, by the literal's code and place: `?<code>.<place>;`, which no
-	## other mark holds.
-	pending_mark : { code : U64, at : U64 } -> Str
-	pending_mark = |{ code, at }| "?${code.to_str()}.${at.to_str()};"
-
-	## Whether a mark, or a mark inside it, is still pending.
-	is_pending : Str -> Bool
-	is_pending = |mark| mark.contains("?")
-
-	## A text (a mark or a shape) with each pending mark a hint names put
-	## as the hint's mark.
-	marks_resolved : Str, List({ site : Str, mark : Str }) -> Str
-	marks_resolved = |text, hints| {
-		if !Arrays.is_pending(text) {
-			return text
-		}
-		hints.fold(text, |made, hint| Str.join_with(made.split_on(hint.site), hint.mark))
+	## How far an item's index is shifted to its place in an array of these
+	## items: 0 for booleans, one byte an item; 3 for any other, 8 bytes.
+	item_shift : Fields.Field -> I32
+	item_shift = |items| match items {
+		Boolean => 0
+		_ => value_shift
 	}
 
 	## The routine for an array of these items that does what the numbers'
 	## routine `number` does (`item_routine`, `store_routine` or
-	## `push_routine`): that one for numbers, its value twin for any other.
-	routine_of : { mark : Str, number : U64 } -> U64
-	routine_of = |{ mark, number }|
-		if mark == Arrays.numbers_mark {
-			number
-		} else if mark == Arrays.booleans_mark {
-			number + Arrays.byte_item_routine - Arrays.item_routine
-		} else {
-			number + Arrays.value_item_routine - Arrays.item_routine
-		}
+	## `push_routine`): that one for numbers, its byte twin for booleans, its
+	## value twin for any other, by what each item holds (`held`).
+	routine_of : { held : Fields.Field, number : U64 } -> U64
+	routine_of = |{ held, number }| match held {
+		Number => number
+		Boolean => number + Arrays.byte_item_routine - Arrays.item_routine
+		_ => number + Arrays.value_item_routine - Arrays.item_routine
+	}
 
 	## The code that loads the item at the address on the stack as its wasm
 	## value: a number's double, a boolean's byte, any other's boxed `i64`.
-	item_load_instructions : Str -> List(Wasm.Instruction)
-	item_load_instructions = |mark| if mark == Arrays.numbers_mark {
-		[F64Load(Arrays.item_place)]
-	} else if mark == Arrays.booleans_mark {
-		[I32Load8U(byte_place)]
-	} else {
-		[I64Load(Arrays.item_place)]
+	item_load_instructions : Fields.Field -> List(Wasm.Instruction)
+	item_load_instructions = |items| match items {
+		Number => [F64Load(Arrays.item_place)]
+		Boolean => [I32Load8U(byte_place)]
+		_ => [I64Load(Arrays.item_place)]
 	}
 
 	## The code that stores a literal's items, each's wasm value made by its
@@ -306,13 +274,13 @@ Arrays :: [].{
 	## first.
 	literal_instructions : {
 		array : U64,
-		mark : Str,
+		field : Fields.Field,
 		items : List(List(Wasm.Instruction)),
 	} -> List(Wasm.Instruction)
-	literal_instructions = |{ array, mark, items }| {
+	literal_instructions = |{ array, field, items }| {
 		record = [LocalGet(array), I32WrapI64]
-		numbers = mark == Arrays.numbers_mark
-		booleans = mark == Arrays.booleans_mark
+		numbers = field == Number
+		booleans = field == Boolean
 		var $out = if numbers or booleans or items.is_empty() {
 			[]
 		} else {
@@ -909,25 +877,18 @@ expect Arrays.tag_bits.to_u64_wrap() == 0xFFFB000000000000
 ## An Int32Array's header bits: code 15 in the top 16.
 expect Arrays.header_bits(whole_kind_code).to_u64_wrap() == 0x000F000000000000
 
-## A pending mark is resolved by its hint, inside a shape too, and a mark
-## that starts as another's prefix is left.
-expect {
-	hints = [{ site: Arrays.pending_mark({ code: 1, at: 2 }), mark: "{x:n}" }]
-	Arrays.marks_resolved("p:[?1.2;],q:[?1.23;]", hints) == "p:[{x:n}],q:[?1.23;]"
-}
-
 ## A literal of two booleans: each item's byte stored at 24 and 25 past the
 ## record, the kind left; a literal of two strings sets the kind to Values
 ## and stores each 8 bytes apart.
 expect {
 	made = Arrays.literal_instructions({
 		array: 7,
-		mark: "b",
+		field: Boolean,
 		items: [[I32Const(1)], [I32Const(0)]],
 	})
 	texts = Arrays.literal_instructions({
 		array: 7,
-		mark: "t",
+		field: Text,
 		items: [[LocalGet(1)], [LocalGet(2)]],
 	})
 	offsets = |code|
@@ -944,8 +905,8 @@ expect {
 
 ## A `for ... of` loads a number's double and a boolean's byte.
 expect {
-	number = Arrays.item_load_instructions(Arrays.numbers_mark)
-	boolean = Arrays.item_load_instructions("b")
+	number = Arrays.item_load_instructions(Number)
+	boolean = Arrays.item_load_instructions(Boolean)
 	loads_double = match number {
 		[F64Load(_)] => True
 		_ => False
@@ -960,8 +921,8 @@ expect {
 ## Each numbers' routine has its value twin and its byte twin.
 expect {
 	numbers = [Arrays.item_routine, Arrays.store_routine, Arrays.push_routine]
-	twins = numbers.map(|number| Arrays.routine_of({ mark: "t", number }))
-	bytes = numbers.map(|number| Arrays.routine_of({ mark: Arrays.booleans_mark, number }))
+	twins = numbers.map(|number| Arrays.routine_of({ held: Text, number }))
+	bytes = numbers.map(|number| Arrays.routine_of({ held: Boolean, number }))
 	values = [Arrays.value_item_routine, Arrays.value_store_routine, Arrays.value_push_routine]
 	byte_twins = [Arrays.byte_item_routine, Arrays.byte_store_routine, Arrays.byte_push_routine]
 	twins == values and bytes == byte_twins

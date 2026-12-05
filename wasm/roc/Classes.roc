@@ -16,7 +16,7 @@
 ##
 ## **An instance is an object of a known shape** (wasm/roc/Objects.roc's
 ## layout, js-x86's entries exactly): its mark (the one byte 0xFE, keyed
-## `þ` in the shape's text, holding the class's number, `table_value`), its
+## `þ` in the shape, holding the class's number, `table_value`), its
 ## class's key (`þC`, holding true, js-x86's `class_key`) and then the
 ## fields its constructor sets, in that order, each made when the instance
 ## is, so the constructor's writes are stores into keys the shape already
@@ -30,6 +30,7 @@
 ## parameters and literals, and a field of a kind the lowering's objects
 ## don't hold.
 import js.Bytecode
+import Fields
 import Objects
 import StringLayout
 
@@ -78,9 +79,9 @@ Classes :: [].{
 
 	## The class whose instances an object of `shape` is, by its mark and its
 	## class's key.
-	class_of_shape : List(Classes.Class), Str -> Try(Classes.Class, [NoClass])
+	class_of_shape : List(Classes.Class), Fields.Shape -> Try(Classes.Class, [NoClass])
 	class_of_shape = |classes, shape|
-		match Objects.fields_of(shape) {
+		match shape {
 			[{ key: marked, .. }, { key, .. }, ..] if marked == mark_key =>
 				match classes.find_first(|class| class_key(class.name) == key) {
 					Ok(found) => Ok(found)
@@ -124,16 +125,18 @@ Classes :: [].{
 	instance_shape : Bytecode.Program,
 	{
 		class : Classes.Class,
-		parameters : List(Try(Objects.Field, Str)),
-	} -> Try(Str, Str)
+		parameters : List(Try(Fields.Field, Str)),
+	} -> Try(Fields.Shape, Str)
 	instance_shape = |program, { class, parameters }| {
 		why = "Classes.instance_shape: the constructor's code"
 		code = program.codes.get(class.construct) ?? crash why
 		ops = code.ops
 		more = "set `this`'s fields from its parameters and literals"
 		refused = Err("a constructor that does more than ${more}")
-		marked = Objects.shape_with("", { key: mark_key, field: Number })
-		var $shape = Objects.shape_with(marked, { key: class_key(class.name), field: Boolean })
+		var $shape = [
+			{ key: mark_key, field: Number },
+			{ key: class_key(class.name), field: Boolean },
+		]
 		var $at = 0
 		for _ in 0..<ops.len() {
 			match (
@@ -163,7 +166,7 @@ Classes :: [].{
 						return Err("a field `${key}`, which isn't a name")
 					}
 					if Objects.field_of($shape, key).is_err() {
-						$shape = Objects.shape_with($shape, { key, field })
+						$shape = $shape.append({ key, field })
 					}
 					$at = $at + 4
 				}
@@ -308,7 +311,7 @@ class_made = |program, { main_ops, maker, names }| {
 	})
 }
 
-## An instance's mark's key in a shape's text: no program's key, since a
+## An instance's mark's key in a shape: no program's key, since a
 ## key the lowering takes is a name.
 mark_key : Str
 mark_key = "þ"

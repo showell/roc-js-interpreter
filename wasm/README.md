@@ -239,17 +239,18 @@ string an `i64`. A variable's local has one type in all its function, so
 a variable holds one kind: numbers, strings, booleans, arrays of one kind
 of item or objects of one shape.
 
-**An array's kind is its items' mark** (Arrays.roc): `n` for numbers, else
-an object field's mark, `t`, `b`, `[items]` or `{shape}`, so an array of
-objects of one shape reads back each item as that shape, and an object's
-shape names what its arrays hold (`points:[{x:n,y:n}]`). An empty literal
+**An array's kind is its items' field** (Fields.roc), a tag union: a
+number, a boolean, a string, an array by its items' field, or an object by
+its shape, so an array of objects of one shape reads back each item as that
+shape, and an object's shape names what its arrays hold. An empty literal
 (`const a = []`) has no items to say, so while the signatures are gathered
-its kind names its site (`?<code>.<place>;`), and each push or store onto
-it, in any function, gives the site its hint, the mark of what was put in;
-the last lowering makes the literal with its hint's mark (numbers when no
-push names it) and holds every push and store to it exactly.
+its items are `Pending` at its site (its code and place), and each push or
+store onto it, in any function, gives the site its hint, the field of what
+was put in; the last lowering makes the literal with its hint's field
+(numbers when no push names it) and holds every push and store to it
+exactly.
 
-**A `boolean[]` is one byte an item** (Arrays.roc's `booleans_mark`), its
+**A `boolean[]` is one byte an item** (Arrays.roc's `item_shift`), its
 own routines taking the byte's `i32`; every other array's items are 8
 bytes. **A loop that pushes once a pass reserves its room first**
 (Lower.roc's `presized_loops`): a bounded loop whose body holds to an

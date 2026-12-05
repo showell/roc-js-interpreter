@@ -1,5 +1,5 @@
 // Arrays of booleans, one byte an item in wasm (wasm/roc/Arrays.roc's
-// `booleans_mark`): pushes past the first room (4) and its doublings, a
+// `item_shift`): pushes past the first room (4) and its doublings, a
 // store inside and a store at the length (a push), reads at an index and
 // at one past it, `for ... of`, `.length`, an array of them walked and
 // pushed to, one in an

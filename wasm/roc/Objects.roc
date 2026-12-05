@@ -37,40 +37,14 @@
 ## object of 8 keys or more. The table's two words stay 0, as a js-x86
 ## object's are before that lookup.
 ##
-## **A shape is a text** (`shape_with`, `fields_of`), so a kind holding one
-## compares by `==` as every kind does: `pool:a,n:n,ok:b,name:t,at:{x:n}`,
-## each key then what it holds (`n` a number, `b` a boolean, `t` a string,
-## an array's items' mark in brackets, `[n]` for numbers, an object's own
-## shape in braces). A mark of a field is Arrays.roc's mark of an item too.
-## Only this module writes and reads it; a key is a name, so it holds none
-## of `:`, `,`, the brackets and the braces.
+## **A shape** is wasm/roc/Fields.roc's: the keys in the order of their
+## entries and what each holds.
 import Arrays
+import Fields
 import Strings
 import Wasm
 
 Objects :: [].{
-
-	## What a field of an object holds.
-	Field : [
-		Number,
-		Boolean,
-		Text,
-		# An array, by its items' mark (wasm/roc/Arrays.roc).
-		Array(Str),
-		Object(Str),
-	]
-
-	## A field's mark in a shape's text: `n`, `b`, `t`, `[items]` or
-	## `{shape}`.
-	mark_of : Objects.Field -> Str
-	mark_of = |field| field_text(field)
-
-	## The field a mark spells, `mark_of`'s inverse.
-	field_of_mark : Str -> Objects.Field
-	field_of_mark = |mark| mark_field(mark.to_utf8())
-
-	## A field of a shape, by its key.
-	Keyed : { key : Str, field : Objects.Field }
 
 	## Where an object's first entries sit past its record: the room inside
 	## the record's own block, after its five words.
@@ -120,47 +94,11 @@ Objects :: [].{
 		}
 	}
 
-	## The shape with one more key, at the end.
-	shape_with : Str, Objects.Keyed -> Str
-	shape_with = |shape, { key, field }| {
-		part = "${key}:${field_text(field)}"
-		if shape == "" {
-			part
-		} else {
-			"${shape},${part}"
-		}
-	}
-
-	## A shape's fields, in the order of their entries.
-	fields_of : Str -> List(Objects.Keyed)
-	fields_of = |shape| {
-		bytes = shape.to_utf8()
-		if bytes.is_empty() {
-			return []
-		}
-		var $fields = []
-		var $start = 0
-		var $at = 0
-		var $depth = 0
-		for byte in bytes {
-			if byte == ',' and $depth == 0 {
-				$fields = $fields.append(
-					keyed_of(bytes.sublist({ start: $start, len: $at - $start })),
-				)
-				$start = $at + 1
-			}
-			$depth = $depth + depth_change(byte)
-			$at = $at + 1
-		}
-		$fields.append(keyed_of(bytes.drop_first($start)))
-	}
-
 	## The entry a key has in a shape and what it holds, or `Missing`.
-	field_of : Str, Str -> Try({ slot : U64, field : Objects.Field }, [Missing])
+	field_of : Fields.Shape, Str -> Try({ slot : U64, field : Fields.Field }, [Missing])
 	field_of = |shape, key| {
-		fields = Objects.fields_of(shape)
-		for slot in 0..<fields.len() {
-			match fields.get(slot) {
+		for slot in 0..<shape.len() {
+			match shape.get(slot) {
 				Ok(found) if found.key == key => return Ok({ slot, field: found.field })
 				_ => {}
 			}
@@ -171,7 +109,7 @@ Objects :: [].{
 	## The code that, from the boxed object on the stack, leaves the value of
 	## the entry at `slot` as its kind's wasm value: a number's `f64`, a
 	## boolean's `i32`, any other's boxed `i64`.
-	load_instructions : { slot : U64, field : Objects.Field } -> List(Wasm.Instruction)
+	load_instructions : { slot : U64, field : Fields.Field } -> List(Wasm.Instruction)
 	load_instructions = |{ slot, field }| {
 		entries = [I32WrapI64, I32Load(entries_place)]
 		match field {
@@ -192,7 +130,7 @@ Objects :: [].{
 		object_instructions : List(Wasm.Instruction),
 		value_instructions : List(Wasm.Instruction),
 		slot : U64,
-		field : Objects.Field,
+		field : Fields.Field,
 	} -> List(Wasm.Instruction)
 	store_instructions = |{ object_instructions, value_instructions, slot, field }| {
 		place = value_place(slot)
@@ -219,7 +157,7 @@ Objects :: [].{
 		object_instructions : List(Wasm.Instruction),
 		value_instructions : List(Wasm.Instruction),
 		slot : U64,
-		field : Objects.Field,
+		field : Fields.Field,
 		key_at : U64,
 		grow : U64,
 	} -> List(Wasm.Instruction)
@@ -278,51 +216,6 @@ is_name_start = |byte| {
 ## A byte of a name past its first: those or a digit.
 is_name_byte : U8 -> Bool
 is_name_byte = |byte| is_name_start(byte) or (byte >= '0' and byte <= '9')
-
-## How a byte of a shape's text moves the depth of the braces.
-depth_change : U8 -> I64
-depth_change = |byte| match byte {
-	'{' | '[' => 1
-	'}' | ']' => -1
-	_ => 0
-}
-
-## A field's mark in a shape's text.
-field_text : Objects.Field -> Str
-field_text = |field| match field {
-	Number => "n"
-	Boolean => "b"
-	Text => "t"
-	Array(items) => "[${items}]"
-	Object(inner) => "{${inner}}"
-}
-
-## One field of a shape's text, its key, `:` and its mark.
-keyed_of : List(U8) -> Objects.Keyed
-keyed_of = |bytes| {
-	var $colon = 0
-	for at in 0..<bytes.len() {
-		if bytes.get(at) == Ok(':') and $colon == 0 {
-			$colon = at
-		}
-	}
-	key = Str.from_utf8(bytes.take_first($colon)) ?? crash "Objects.keyed_of: a key is a name"
-	{ key, field: mark_field(bytes.drop_first($colon + 1)) }
-}
-
-## The field a mark's bytes spell.
-mark_field : List(U8) -> Objects.Field
-mark_field = |mark| {
-	inside = mark.drop_first(1).drop_last(1)
-	inner = Str.from_utf8(inside) ?? crash "Objects.mark_field: names and marks"
-	match mark.first() {
-		Ok('n') => Number
-		Ok('b') => Boolean
-		Ok('t') => Text
-		Ok('[') => Array(inner)
-		_ => Object(inner)
-	}
-}
 
 ## Whether an object of `count` keys has its entries full, so the next key
 ## grows them: its capacity is 4, doubled at each growth.
@@ -480,40 +373,20 @@ expect Objects.tag_bits.to_u64_wrap() == 0xFFFC000000000000
 ## `false_bits` is Boxing's `false`: the tag 0xFFF9 and the payload 2.
 expect false_bits.to_u64_wrap() == 0xFFF9000000000002
 
-## A shape's text and its fields, a nested object's shape among them.
+## A key's entry is its place in the shape; a key not there, a nested
+## object's among them, is missing.
 expect {
-	inner = Objects.shape_with("", { key: "x", field: Number })
-	shape = Objects.shape_with(
-		Objects.shape_with("", { key: "ok", field: Boolean }),
-		{ key: "at", field: Object(inner) },
-	)
-	fields = Objects.fields_of(shape)
-	shape == "ok:b,at:{x:n}" and fields == [
-		{ key: "ok", field: Boolean },
-		{ key: "at", field: Object("x:n") },
+	point : Fields.Field
+	point = Object([{ key: "x", field: Number }, { key: "y", field: Array(Text) }])
+	inner : Fields.Field
+	inner = Object([{ key: "c", field: Array(Number) }, { key: "d", field: Text }])
+	shape = [
+		{ key: "a", field: Number },
+		{ key: "b", field: inner },
+		{ key: "e", field: Array(point) },
 	]
-}
-
-## A key's entry is its place in the shape; a key not there is missing.
-expect {
-	shape = "a:n,b:{c:[n],d:t},e:[{x:n,y:[t]}]"
-	Objects.field_of(shape, "e") == Ok({
-		slot: 2,
-		field: Array("{x:n,y:[t]}"),
-	}) and Objects.field_of(shape, "c") == Err(Missing)
-}
-
-## A field's mark reads back as the field.
-expect {
-	fields = [
-		Number,
-		Boolean,
-		Text,
-		Array("n"),
-		Array("[{a:t}]"),
-		Object("p:[b]"),
-	]
-	fields.map(|field| Objects.field_of_mark(Objects.mark_of(field))) == fields
+	Objects.field_of(shape, "e") == Ok({ slot: 2, field: Array(point) })
+		and Objects.field_of(shape, "c") == Err(Missing)
 }
 
 ## The entries are full at 4 keys, then 8, 16 and so on.
