@@ -1876,6 +1876,8 @@ Parser :: [].{
 				),
 			)
 		}?
+		# Read before the method's body is parsed from the parser handed on.
+		receiver = parser.receiver
 		after = ParserBasics.advance(parser)
 		if ParserBasics.is_punct(after, ":") {
 			parsed_value = Parser.assignment(ParserBasics.advance(after))?
@@ -1896,7 +1898,7 @@ Parser :: [].{
 				},
 			)?
 			Ok({
-				parser: { ..definition.parser, receiver: parser.receiver },
+				parser: { ..definition.parser, receiver: receiver },
 				value: { key: key, value: Function(Box.box(definition.value)) },
 			})
 		} else {

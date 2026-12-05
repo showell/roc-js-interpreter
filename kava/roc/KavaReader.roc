@@ -572,11 +572,14 @@ KavaReader :: [].{
 		written = KavaTypes.shape_at(reader.tokens, reader.at + 1)?
 		read = { ..written, shape: KavaTypingAliases.resolved_in(written.shape, reader.aliases) }
 		text = KavaState.one_line(reader, { first: reader.at + 1, past: read.next })
-		cut = KavaState.deleted_in_both(reader, { first: reader.at, past: read.next })
-		drafted = if proved and reader.code == Ordinary {
+		# Read before the deletion hands the reader on (QUADRATIC.md, entry 5).
+		at = reader.at
+		ordinary = reader.code == Ordinary
+		cut = KavaState.deleted_in_both(reader, { first: at, past: read.next })
+		drafted = if proved and ordinary {
 			cut.drafted
 		} else {
-			cut.drafted.append({ what: "a type (`: ${text}`)", index: reader.at })
+			cut.drafted.append({ what: "a type (`: ${text}`)", index: at })
 		}
 		Ok({ reader: { ..cut, at: read.next, drafted }, parsed: { shape: read.shape, text: text } })
 	}
@@ -988,13 +991,14 @@ KavaReader :: [].{
 			_ => False
 		}
 		if KavaReader.is_arrow(reader) {
+			site = reader.at
 			parameters = KavaReader.parameter_list(reader)?
 			KavaReader.arrow_rest(
 				parameters.reader,
 				{
 					parameters: parameters.parsed,
 					stop: stop,
-					site: reader.at,
+					site: site,
 				},
 			)
 		} else if is_callee {
@@ -1736,8 +1740,9 @@ KavaReader :: [].{
 	result_type : KavaState.State -> Try(KavaReader.Parsed(KavaReader.ResultType), Lexer.Fault)
 	result_type = |reader|
 		if KavaState.is_punct(reader, ":") and KavaState.next_token(reader).kind == Name("void") {
-			cut = KavaState.deleted_in_both(reader, { first: reader.at, past: reader.at + 2 })
-			Ok({ reader: { ..cut, at: reader.at + 2 }, parsed: Void })
+			past = reader.at + 2
+			cut = KavaState.deleted_in_both(reader, { first: reader.at, past: past })
+			Ok({ reader: { ..cut, at: past }, parsed: Void })
 		} else if KavaState.is_punct(reader, ":") {
 			line = KavaState.token(reader).line
 			typed = KavaReader.annotation(reader, True)?
@@ -2829,6 +2834,7 @@ KavaReader :: [].{
 		name_index : U64,
 	} -> Try(KavaState.State, Lexer.Fault)
 	declared_field = |reader, { class_name, name_index }| {
+		name_token = KavaState.token_at(reader, name_index)
 		typed = KavaReader.annotation(reader, True)?
 		after_type = typed.reader
 		valued = if KavaState.is_punct(after_type, "=") {
@@ -2842,8 +2848,7 @@ KavaReader :: [].{
 			{ first: valued.at, past: valued.at }
 		}
 		ended = KavaReader.statement_end(valued)?
-		name_token = KavaState.token_at(reader, name_index)
-		rest_start = KavaState.token_at(reader, after_type.at).start
+		rest_start = KavaState.token(after_type).start
 		rest_end = KavaState.previous_token(ended).end
 		cuts = [
 			{

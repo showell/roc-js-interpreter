@@ -6923,7 +6923,7 @@ conversion_called = |context, { low, name, count, at }| {
 				[LocalSet(divisor), LocalSet(value)],
 				guard(
 					[LocalGet(divisor), F64Const(0.0), F64Eq],
-					trap_call_instructions(context, { low, message: trap.zero }),
+					trap_call_instructions(context, { low: taken.low, message: trap.zero }),
 				),
 				[
 					LocalGet(value),
@@ -6936,7 +6936,7 @@ conversion_called = |context, { low, name, count, at }| {
 				],
 				guard(
 					outside(trap.range),
-					trap_call_instructions(context, { low, message: trap.overflow }),
+					trap_call_instructions(context, { low: taken.low, message: trap.overflow }),
 				),
 				[LocalGet(value)],
 			])
@@ -7252,7 +7252,7 @@ item_read = |context, { low, at }| {
 					I32Add,
 				].concat(Arrays.item_load_instructions(items))
 			} else {
-				read = array_routine(low, { mark: items, number: Arrays.item_routine })
+				read = array_routine(taken.low, { mark: items, number: Arrays.item_routine })
 				[read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
@@ -7272,7 +7272,7 @@ item_read = |context, { low, at }| {
 					I32Add,
 				].concat(Arrays.item_load_instructions(items))
 			} else {
-				read = array_routine(low, { mark: items, number: Arrays.item_routine })
+				read = array_routine(taken.low, { mark: items, number: Arrays.item_routine })
 				[F64ConvertI64S, read]
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
@@ -7297,7 +7297,7 @@ item_put = |context, { low, place, unchecked }| {
 	(items, given) = match (place, taken.kinds) {
 		(AtIndex, [Array(found), Integer, kind]) if found == Arrays.numbers_mark => {
 			item_fits(context, { items: found, given: kind })?
-			store = array_routine(low, { mark: found, number: Arrays.store_routine })
+			store = array_routine(taken.low, { mark: found, number: Arrays.store_routine })
 			# The index waits in its own depth local, free once it is taken,
 			# and the array in the scratch `i64`: inside the array is one
 			# unsigned compare with the length, below 0 being past it, and
@@ -7375,9 +7375,9 @@ item_put = |context, { low, place, unchecked }| {
 	match place {
 		AtIndex => {
 			item_fits(context, { items, given })?
-			store = array_routine(low, { mark: items, number: Arrays.store_routine })
+			store = array_routine(taken.low, { mark: items, number: Arrays.store_routine })
 			code = if items == Arrays.numbers_mark {
-				number_stored(low, store)
+				number_stored(taken.low, store)
 			} else {
 				[store]
 			}
@@ -7385,7 +7385,7 @@ item_put = |context, { low, place, unchecked }| {
 		}
 		AtEnd => {
 			item_fits(context, { items, given }).map_err(|why| "a `push`: ${why}")?
-			appended = array_routine(low, { mark: items, number: Arrays.push_routine })
+			appended = array_routine(taken.low, { mark: items, number: Arrays.push_routine })
 			Ok(push(taken.low, { kind: Number, instructions: [appended] }))
 		}
 	}

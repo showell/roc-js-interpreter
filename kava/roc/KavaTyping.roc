@@ -1957,6 +1957,8 @@ KavaTyping :: [].{
 		}
 		While(loop) => KavaTyping.statement(KavaTyping.free_type(walk, loop.test).0, loop.body)
 		For(loop) => {
+			# Read before the walk goes in (QUADRATIC.md, entry 11).
+			outer_scopes = walk.scopes
 			inside = KavaTyping.scope_entered(walk)
 			started = KavaTyping.statement(inside, loop.init)
 			tested = match loop.test {
@@ -1967,7 +1969,7 @@ KavaTyping :: [].{
 				Updated(each_update) => KavaTyping.free_type(tested, each_update).0
 				NoUpdate => tested
 			}
-			KavaTyping.scope_left(KavaTyping.statement(stepped_on, loop.body), walk.scopes)
+			KavaTyping.scope_left(KavaTyping.statement(stepped_on, loop.body), outer_scopes)
 		}
 		ForOf(loop) => {
 			(iterated, known) = KavaTyping.iterated_item(walk, loop.iterable)
@@ -2067,6 +2069,7 @@ KavaTyping :: [].{
 				Caught(clause) =>
 					match clause.parameter {
 						Bound(pattern) => {
+							outer_scopes = after_try.scopes
 							inside = KavaTyping.scope_entered(after_try)
 							named = KavaTyping.pattern_defaults_held(
 								KavaTyping.pattern_unknown(
@@ -2077,7 +2080,7 @@ KavaTyping :: [].{
 							)
 							KavaTyping.scope_left(
 								KavaTyping.block(named, clause.body),
-								after_try.scopes,
+								outer_scopes,
 							)
 						}
 						Unbound => KavaTyping.block(after_try, clause.body)

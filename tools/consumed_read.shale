@@ -1,4 +1,4 @@
--- budget: steps=400000000 arena_bytes=1500000000
+-- budget: steps=600000000 arena_bytes=1500000000
 -- **A RECORD READ AFTER A CALL TOOK IT, HELD AT ZERO** over every .roc file
 -- git tracks. From the repository's root:
 --
@@ -44,12 +44,18 @@
 --             Found in wasm/roc/Lower.roc's `spill`, `kind_converted` and
 --             `operands` (97f5e73, QUADRATIC.md entry 14); the cure takes
 --             the list out first, `rest = { ..r, f: [] }`, and reads rest.
---   given_read `y = f(x, ...)`, f's signature (the file's own, or `M.f` in
---             M.roc beside it) taking a T first and answering one (a T, or
---             a record or Try holding one), then a read `x.` later in the
---             block: x still holds what f grows. Found in Lower.roc's
---             `binary_lowered` (`operands(given, 2)`, then `given.texts`;
---             entry 15). A callee two_line judges is left to it.
+--   given_read `y = f(x, ...)`, f's signature (the file's own, at the top
+--             level or in a type module's block, or `M.f` in M.roc beside
+--             it) taking a T first (`State` or `KavaState.State`) and
+--             answering one (a T, or a record or Try holding one, the
+--             file's own types looked through), then x used later in the
+--             block (a read `x.`, a spread `..x`, or x handed whole to
+--             another call): x still holds what f grows. Found in
+--             Lower.roc's `binary_lowered` (`operands(given, 2)`, then
+--             `given.texts`; entry 15), and in KavaReader.roc's `method`
+--             (940c6fa), whose `KavaReader.bound_to(reader, placing)` came
+--             after five calls had threaded new readers on. A callee
+--             two_line judges is left to it; a comment is no use.
 --   param_var `var $v = p`, p a parameter, $v threaded through calls and
 --             handed on or grown, then p used on that line or after, or
 --             anywhere in a loop around the handing: p still holds what
@@ -105,6 +111,15 @@ const PLANTS = {
   {name = "wasm/roc/Lower.roc's binary_lowered before entry 15", text = "operands : Low, U64 -> { low : Low, kinds : List(Kind) }\noperands = |low, count| {\n\tlow\n}\nbinary_lowered = |given, operator| {\n\tif both {\n\t\ttaken = operands(given, 2)\n\t\twrapped = [\n\t\t\tLocalSet(given.texts),\n\t\t\tI32WrapI64,\n\t\t]\n\t\treturn Ok(push(taken.low, { kind: Integer, instructions: wrapped }))\n\t}\n}\n"},
   {name = "kava/roc/KavaTyping.roc's object_type before 10ada86", text = "object_type = |walk, { parts, want }| match want {\n\t_ => {\n\t\tvar $walk = walk\n\t\tfor part in parts {\n\t\t\tvalue = part.value\n\t\t\t(after, known) = KavaTyping.free_type($walk, value)\n\t\t\tat = KavaTyping.place_of(value, walk.here)\n\t\t\t$walk = KavaTyping.kept_typed(after, { known, at })\n\t\t}\n\t\t($walk, known)\n\t}\n}\n"},
   {name = "kava/roc/KavaTyping.roc's object_type record arm before 10ada86", text = "object_type = |walk, { parts, want }| match want {\n\tWant(Record(fields)) => {\n\t\tvar $walk = walk\n\t\tfor part in parts {\n\t\t\t$walk = KavaTyping.held_to(\n\t\t\t\t$walk,\n\t\t\t\t{ code: part.value },\n\t\t\t)\n\t\t}\n\t\tfor (field_name, _) in fields {\n\t\t\t$walk = KavaTyping.with_refusal($walk, { at: walk.here, why })\n\t\t}\n\t\t($walk, Declared(Record(fields)))\n\t}\n}\n"},
+  -- given_read's three shapes the first form missed, each alone, then all
+  -- three as KavaReader.roc's `method` had them before 940c6fa.
+  {name = "given_read on a signature in a type module's block", text = "Walk :: [].{\n\tentered : State -> State\n\tentered = |walk| walk\n\touter = |walk| {\n\t\tinner = entered(walk)\n\t\tinner.count + walk.count\n\t}\n}\n"},
+  {name = "given_read on a dotted first type", text = "grown : Low.State -> Low.State\ngrown = |low| low\nlowered = |low| {\n\tnext = grown(low)\n\tnext.size + low.size\n}\n"},
+  {name = "given_read on a record handed whole to another call", text = "grown : Low -> Low\ngrown = |low| low\nlowered = |low| {\n\tnext = grown(low)\n\tmeasured(next, low)\n}\n"},
+  -- A record of only scalars copies no list and is skipped; one holding a
+  -- List is still caught.
+  {name = "given_read past a record of scalars, on one holding a List", text = "Point : { x : F64, y : F64 }\nTrail : { start : Point, steps : List(Point) }\nmoved : Trail -> Trail\nmoved = |trail| trail\nwalked = |trail| {\n\tnext = moved(trail)\n\tnext.steps.len() + trail.steps.len()\n}\nnudged : Point -> Point\nnudged = |point| point\nshifted = |point| {\n\tnext = nudged(point)\n\tnext.x + point.x\n}\n"},
+  {name = "kava/roc/KavaReader.roc's method before 940c6fa", path = "kava/roc/KavaReader.roc", text = "KavaReader :: [].{\n\tParsed(a) : { reader : KavaState.State, parsed : a }\n\n\tparameter_list : KavaState.State -> Try(\n\t\tKavaReader.Parsed(List(KavaChecks.Parameter)),\n\t\tLexer.Fault,\n\t)\n\tparameter_list = |reader| {\n\t\tOk({ reader, parsed: [] })\n\t}\n\n\tmethod : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)\n\tmethod = |reader, placing| {\n\t\tparameters = KavaReader.parameter_list(reader)?\n\t\tclauses = KavaReader.function_clauses(parameters.reader)?\n\t\tKavaReader.function_body(\n\t\t\tclauses.reader,\n\t\t\t{\n\t\t\t\tkind: placing.kind,\n\t\t\t\tbound_to: KavaReader.bound_to(reader, placing),\n\t\t\t},\n\t\t)\n\t}\n}\n"},
 }
 
 -- The findings held, each with its reason: a finding is held when its
@@ -122,6 +137,30 @@ const HELD = {
   {path = "kava/roc/KavaContracts.roc", shape = "param_var", text = "typed = known.context.typed.get(name) ?? KavaContracts.whole64", why = "measured: a contracted function of n counting loops (n = 10 to 80) counted 499,134,535 at 80 as is and 499,090,055 with the types read first, 556 a loop at every size: linear, no growing copy"},
   {path = "kava/roc/KavaReader.roc", shape = "param_var", text = "reader,", why = "a class `invariant` is refused (not enforced yet), so the clause that grows the reader runs at most once a program; classes.kava at 160 classes counted 1,375,643,327 as is and 1,379,696,621 with the reader read first"},
   {path = "x86/roc/RuntimePosts.roc", shape = "param_var", text = "Err(Apart(_)) => return passed", why = "the fallback answer is the set given, by design; seed_of runs over the runtime's two seed programs alone, at most most_tries rounds, whatever the program; not measured"},
+  {path = "js/roc/ClassDesugaring.roc", shape = "given_read", text = "match parser.receiver {", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "match parser.receiver {", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "enclosing = parser.enclosing", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "Name(\"this\") => ClassDesugaring.this_expression(parser)", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "size = KavaState.one_line(read, { first: first, past: read.at })", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "stretch = { first: first, past: inside.at }", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "kava/roc/KavaReader.roc", shape = "given_read", text = "semicolon = KavaState.token(read)", why = "the step only moves `at` (`{ ..s, at: s.at + 1 }`), growing no list, and nothing grows before the read"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "parser,", why = "a fault at the property's name, in the `if`'s last arm, after a step that only moves `at`; the method's arm, which parses a body, reads its receiver first"},
+  {path = "js/roc/Parser.roc", shape = "given_read", text = "at: key_at,", why = "the constructor's arm, met at most once a class (a second constructor is refused), and class_body's parser is alive across the member anyway (its param_var entries above, measured a constant a class)"},
+  {path = "js/roc/Compile.roc", shape = "given_read", text = "read = name_read(placed, { name: name, slot: slot, at: at })?", why = "by design: `name_read` can fail, so reading it before the value's compile would change which fault a program meets; a logical assignment's arm alone; not measured"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "writes = KavaContracts.writes_of(checked).keep_if(", why = "the callee builds a new value: `expression_parts` answers an expression's parts, and the expression itself is never grown"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "{ outer: known, names: loop.names },", why = "by design: `restore_scope` takes the facts from before the loop's scope whole, to put back what the scope hid"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "Falls(KavaContracts.restore_scope(after, { outer: known, names })),", why = "by design: `restore_scope` takes the facts from before the block's scope whole, to put back what the scope hid"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "unsure = KavaContracts.loop_head(known, footprint.writes)", why = "by design: a catch starts from the facts at the try's entry less what the try wrote, so both are needed"},
+  {path = "kava/roc/KavaContracts.roc", shape = "given_read", text = "start = KavaContracts.loop_head(known, everything.writes)", why = "by design: a finally starts from the facts at the try's entry less what the statement wrote, so both are needed"},
+  {path = "kava/roc/KavaTyping.roc", shape = "given_read", text = "known: left_known,", why = "the callee builds a new value: `join` answers a Known made from two, growing neither"},
+  {path = "wasm/roc/Lower.roc", shape = "given_read", text = "return low", why = "by design: with nothing to read, the answer is the run given, not the spilled one"},
+  {path = "wasm/roc/PassReset.roc", shape = "given_read", text = "deeper = frame_union(one, { ..other, stack_tags: [] })", why = "the callee builds a new value: `frame_union` answers a frame made from two, and both unions start from `one` by design"},
+  {path = "x86/roc/IndexLowering.roc", shape = "given_read", text = "IndexLowering.fall_through_checks(after, { checked, instruction, before })", why = "by design: `fall_through_checks` compares the origins before and after the instruction"},
+  {path = "x86/roc/Lowering.roc", shape = "given_read", text = "integers_only = only_integers_widened(head, again)", why = "by design: a fixed point's round compares and combines the head before and after"},
+  {path = "x86/roc/OperatorLowering.roc", shape = "given_read", text = "kind: LoweringBasics.kind_below(state, down),", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
+  {path = "x86/roc/OperatorLowering.roc", shape = "given_read", text = "LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1),", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
+  {path = "x86/roc/TypedLowering.roc", shape = "given_read", text = "left = LoweringBasics.kind_below(state, 1)", why = "`without_top` copies at most the operand stack, as deep as one expression, never a list that grows with the program"},
+  {path = "x86/roc/Versioning.roc", shape = "given_read", text = "match Successors.target_of(Successors.of(instruction, old)) {", why = "the callee builds a new value: `slots_renamed` answers a new instruction, and an instruction holds no list that grows"},
 }
 
 -- The modules whose functions give no state to grow (inner_walk).
@@ -129,6 +168,8 @@ const BUILTIN_RE = "^(?:List|Str|Dict|Set|Num|Bool|U8|U16|U32|U64|I8|I16|I32|I64
 -- The nested calls that step a state (inner_walk): an updater's names, an
 -- `advance`, or a scope `..._entered`.
 const STEP_RE = "^(?:with_|set_|push|add|append|insert|scan|step|advance)"
+-- The builtin types that hold no list (given_read).
+const SCALAR_RE = "^(?:Str|Bool|Num|U8|U16|U32|U64|U128|I8|I16|I32|I64|I128|F32|F64|Dec)$"
 const EMPTY_RE = "^(?:\\[\\]|Set\\.empty\\(\\)|Dict\\.empty\\(\\)|\"\")$"
 
 function indent_of(l)
@@ -416,18 +457,36 @@ function field_grown(path, ls, i, out)
   return nil
 end
 
+-- The file's one-line type definitions (`Parsed(a) : { reader : State,
+-- parsed : a }`), by name: what each holds, as written.
+function type_bodies(ls)
+  local types = {}
+  for l in ls do
+    local t = re_find(l, "^[ \t]*([A-Z][A-Za-z0-9]*)(?:\\([^)]*\\))? :(.+)$")
+    if t ~= nil then types[t.groups[1]] = t.groups[2] end
+  end
+  return types
+end
+
 -- Each function's signature in a file, by name: its first argument's type
--- and its answer's type, both as written.
+-- and its answer's type, both as written, the answer followed by what each
+-- of the file's own types it names holds (`Try(M.Parsed(R), F)` answers a
+-- State when Parsed holds one). A signature is a function's at the top
+-- level or in a type module's block (`M :: [].{`, indented), found only
+-- with its definition (`name =`, as deep) below it, so a record's field
+-- (`name : Str,`) is none.
 function signatures(text)
   local sigs = {}
   local ls = lines(text)
+  local types = type_bodies(ls)
   for i = 1, #ls do
-    local h = re_find(ls[i], "^([a-z][a-z0-9_]*) :(.*)$")
+    local h = re_find(ls[i], "^([ \t]*)([a-z][a-z0-9_]*) :(.*)$")
     if h ~= nil then
-      local name = h.groups[1]
-      local body = h.groups[2]
+      local name = h.groups[2]
+      local defined = h.groups[1] .. name .. " ="
+      local body = h.groups[3]
       local j = i + 1
-      while j <= #ls and j < i + 30 and not starts_with(ls[j], name .. " =") do
+      while j <= #ls and j < i + 30 and not starts_with(ls[j], defined) do
         body = body .. " " .. trim(ls[j])
         j = j + 1
       end
@@ -437,9 +496,16 @@ function signatures(text)
         arrow = at
         at = find(body, "->", at + 2)
       end
-      if arrow > 0 then
-        local first = re_find(trim(body), "^([A-Z][A-Za-z0-9]*) *(?:,|->)")
-        if first ~= nil then sigs[name] = {first = first.groups[1], answer = sub(body, arrow + 2)} end
+      if arrow > 0 and j <= #ls and starts_with(ls[j], defined) then
+        local first = re_find(trim(body), "^([A-Z][A-Za-z0-9]*(?:\\.[A-Z][A-Za-z0-9]*)*) *(?:,|->)")
+        if first ~= nil then
+          local answer = sub(body, arrow + 2)
+          local held = ""
+          for t in keys(types) do
+            if re_find(" " .. answer, "[^A-Za-z0-9_]" .. t .. "[^A-Za-z0-9_]") ~= nil then held = held .. " " .. types[t] end
+          end
+          sigs[name] = {first = first.groups[1], answer = answer .. held}
+        end
       end
     end
   end
@@ -452,19 +518,102 @@ end
 function callee_signature(path, own, callee, cache)
   local parts = split(callee, ".")
   if #parts == 1 then return get(own, callee, nil) end
-  if #parts ~= 2 or not re_match(parts[1], "^[A-Z][A-Za-z0-9]*$") or path == "plant" then return nil end
+  if #parts ~= 2 or not re_match(parts[1], "^[A-Z][A-Za-z0-9]*$") then return nil end
   local file = parts[1] .. ".roc"
   if find(path, "/") ~= nil then file = dirname(path) .. "/" .. file end
+  -- The file's own module (`KavaReader.method` in KavaReader.roc).
+  if file == path then return get(own, parts[2], nil) end
+  if path == "plant" then return nil end
   if not has_key(cache, file) then
     if exists(file) then cache[file] = signatures(read(file)) else cache[file] = {} end
   end
   return get(cache[file], parts[2], nil)
 end
 
+-- The body of the type `name` defined in `ls` (`Name : { ... }`, over
+-- several lines until its braces close), or nil.
+function type_body(ls, name)
+  for i = 1, #ls do
+    local h = re_find(ls[i], "^[ \t]*" .. name .. " : (.*)$")
+    if h ~= nil then
+      local body = h.groups[1]
+      local j = i
+      while #split(body, "{") > #split(body, "}") and j < #ls and j < i + 40 do
+        j = j + 1
+        body = body .. " " .. trim(ls[j])
+      end
+      return trim(body)
+    end
+  end
+  return nil
+end
+
+-- Whether the type `t`, as a signature in `path` names it, is a record the
+-- lint can see holds only scalars (SCALAR_RE) and such records, so a copy
+-- of it copies no list (given_read's allow-list). `T` is looked up in the
+-- file, `M.T` in M.roc beside it; anything unseen is no such record.
+function scalar_record(path, ls, t, texts, depth)
+  if depth > 3 then return false end
+  local parts = split(t, ".")
+  local here = ls
+  local file = path
+  if #parts == 2 then
+    file = parts[1] .. ".roc"
+    if find(path, "/") ~= nil then file = dirname(path) .. "/" .. file end
+    if file ~= path then
+      if path == "plant" then return false end
+      local key = "lines " .. file
+      if not has_key(texts, key) then
+        if exists(file) then texts[key] = lines(read(file)) else texts[key] = {} end
+      end
+      here = texts[key]
+    end
+  elseif #parts ~= 1 then
+    return false
+  end
+  local body = type_body(here, parts[#parts])
+  if body == nil or not starts_with(body, "{") or not ends_with(body, "}") then return false end
+  local fields = split(sub(body, 2, #body - 1), ",")
+  local seen = 0
+  for f in fields do
+    if trim(f) ~= "" then
+      local m = re_find(trim(f), "^[a-z][a-z0-9_]* : ([A-Z][A-Za-z0-9.]*)$")
+      if m == nil then return false end
+      local ft = m.groups[1]
+      if re_find(ft, SCALAR_RE) == nil and not scalar_record(file, here, ft, texts, depth + 1) then return false end
+      seen = seen + 1
+    end
+  end
+  return seen > 0
+end
+
+-- A line with its string literals emptied, so a word in a message is no use.
+function unquoted(t)
+  return re_replace(t, "\"[^\"]*\"", "\"\"")
+end
+
+-- The first line after `i` in its block (indented at least `depth`) that
+-- uses x (a read `x.`, a spread `..x`, or x handed on whole), outside a
+-- string or a comment, before x is bound again, or 0.
+function used_later(ls, i, depth, x)
+  for j = i + 1, #ls do
+    local t = ls[j]
+    if trim(t) ~= "" then
+      if indent_of(t) < depth then return 0 end
+      if re_find(t, "^[ \t]*" .. name_re(x) .. " = ") ~= nil then return 0 end
+      -- A test of the answer against x (a fixed point's `if now != known`)
+      -- needs both by design, as handed_on leaves it.
+      local code = re_replace(unquoted(t), "#.*$", "")
+      if uses(code, x) and re_find(code, "[=!]=") == nil then return j end
+    end
+  end
+  return 0
+end
+
 -- given_read at line i, `y = f(x, ...)`: f's signature takes a T first and
 -- answers a T (or a record or Try holding one), so it hands back x grown,
--- and x is read `x.` later in the block: x still holds what f grows. A
--- callee two_line judges (an updater's name) is left to it, and a var to
+-- and x is used later in the block: x still holds what f grows. A callee
+-- two_line judges (an updater's name) is left to it, and a var to
 -- handed_on.
 function given_read(path, ls, i, own, cache, out)
   local b = re_find(ls[i], "^([ \t]*)(" .. NAME .. ") = ([A-Za-z][A-Za-z0-9_.]*)\\(")
@@ -474,13 +623,17 @@ function given_read(path, ls, i, own, cache, out)
   if re_find(parts[#parts], UPDATER_RE) ~= nil then return nil end
   local sig = callee_signature(path, own, callee, cache)
   if sig == nil then return nil end
-  if re_find(" " .. sig.answer .. " ", "[^A-Za-z0-9_]" .. sig.first .. "[^A-Za-z0-9_]") == nil then return nil end
+  -- A number, a string or a flag holds no list to grow, nor does a record
+  -- of only those (rocco's `Pose`, `Vector`).
+  if re_find(sig.first, SCALAR_RE) ~= nil then return nil end
+  if scalar_record(path, ls, sig.first, cache, 0) then return nil end
+  if re_find(" " .. sig.answer .. " ", "[^A-Za-z0-9_.]" .. re_replace(sig.first, "\\.", "\\.") .. "[^A-Za-z0-9_.]") == nil then return nil end
   local args = top_args(ls[i], #b.text)
   if #args == 0 or not re_match(args[1], "^[a-z][a-z0-9_]*$") then return nil end
   local x = args[1]
   if x == b.groups[2] then return nil end
-  local j = read_later(ls, i, #b.groups[1], x)
-  if j > 0 then push(out, path .. ":" .. j .. ": given_read: `" .. trim(ls[j]) .. "` reads " .. x .. " after line " .. i .. ", `" .. trim(ls[i]) .. "`, handed it to " .. callee .. ", which answers a " .. sig.first) end
+  local j = used_later(ls, i, #b.groups[1], x)
+  if j > 0 then push(out, path .. ":" .. j .. ": given_read: `" .. trim(ls[j]) .. "` uses " .. x .. " after line " .. i .. ", `" .. trim(ls[i]) .. "`, handed it to " .. callee .. ", which answers a " .. sig.first) end
   return nil
 end
 
@@ -505,11 +658,6 @@ function params_around(ls, i)
     end
   end
   return names
-end
-
--- A line with its string literals emptied, so a word in a message is no use.
-function unquoted(t)
-  return re_replace(t, "\"[^\"]*\"", "\"\"")
 end
 
 -- Whether line `t` hands the var v on: an argument of a call (`f($v, ...)`,
@@ -690,7 +838,7 @@ end
 function main()
   local wrong = {}
   for p in PLANTS do
-    local got = findings_of("plant", p.text, {})
+    local got = findings_of(get(p, "path", "plant"), p.text, {})
     if #got ~= 1 then push(wrong, "the plant " .. p.name .. " gave " .. #got .. " findings, not 1: " .. join(got, " | ")) end
   end
   local r = must(run({"git", "ls-files", "*.roc"}, {timeout_ms = 30000, whole = 1000000}))

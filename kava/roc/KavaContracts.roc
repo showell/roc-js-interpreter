@@ -2401,8 +2401,11 @@ KavaContracts :: [].{
 		estimate : KavaContracts.Estimate,
 	} -> KavaContracts.Knowledge
 	assign = |known, { name, estimate }| {
+		# Read before `forget` hands the facts on, so they are not kept alive.
+		volatile = known.context.volatile.contains(name)
+		types = known.context.typed
 		length_forgotten = KavaContracts.forget(known, "${name}.length")
-		if known.context.volatile.contains(name) {
+		if volatile {
 			return KavaContracts.forget(length_forgotten, name)
 		}
 		match estimate {
@@ -2417,7 +2420,7 @@ KavaContracts :: [].{
 			}
 			Whole(interval) => {
 				cleared = KavaContracts.forget(length_forgotten, name)
-				typed = known.context.typed.get(name) ?? KavaContracts.whole64
+				typed = types.get(name) ?? KavaContracts.whole64
 				range = {
 					low: KavaContracts.larger(interval.low, typed.low),
 					high: KavaContracts.smaller(interval.high, typed.high),
