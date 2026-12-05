@@ -1524,8 +1524,9 @@ typed_parameters_of = |program, signatures| {
 }
 
 ## An instruction's lowering with the value it leaves on top narrowed to
-## the kind kava's types prove it (`LoweringBasics.ProvedKinds`): only a
-## `Value`, and only when the instruction falls with its value on top.
+## the kind kava's types prove it (`LoweringBasics.ProvedKinds`), as
+## `LoweringBasics.proved_top` says, and only when the instruction falls
+## with its value on top.
 proved_after : LoweringBasics.Context,
 {
 	instruction : Bytecode.Op,
@@ -1551,11 +1552,22 @@ proved_after = |context, { instruction, lowered, walked_items }| {
 		_ => Err(KeyNotFound)
 	}
 	match (found, lowered.falls) {
-		(Ok(kind), Falls(next)) if next.stack_kinds.last() == Ok(Value) => {
-			top = next.stack_kinds.len() - 1
-			kinds = next.stack_kinds.set(top, kind) ?? crash "Lowering.proved_after: a top"
-			{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
-		}
+		(Ok(proved_kind), Falls(next)) =>
+			match next.stack_kinds.last() {
+				Ok(walked) =>
+					match LoweringBasics.proved_top(walked, proved_kind) {
+						Ok(kind) => {
+							top = next.stack_kinds.len() - 1
+							kinds = next.stack_kinds.set(
+								top,
+								kind,
+							) ?? crash "Lowering.proved_after: a top"
+							{ ..lowered, falls: Falls({ ..next, stack_kinds: kinds }) }
+						}
+						Err(Kept) => lowered
+					}
+				Err(_) => lowered
+			}
 		_ => lowered
 	}
 }
@@ -1853,7 +1865,10 @@ start_state = |context, { code, entered }| {
 	}
 	match code.arguments {
 		Packed(slot) => {
-			$slots = $slots.set(slot, Ready(Array)) ?? crash "Lowering.start_state: a packed slot"
+			$slots = $slots.set(
+				slot,
+				Ready(Array(Boxed)),
+			) ?? crash "Lowering.start_state: a packed slot"
 		}
 		Each(_) => {}
 	}
@@ -3461,7 +3476,7 @@ guard_items = |site, { state, guard, demoted }| {
 		kind = held(from)
 		tagged = match kind {
 			Ready(Value) => Ok(True)
-			Ready(Array) => Ok(False)
+			Ready(Array(Boxed)) => Ok(False)
 			_ => Err(Untested)
 		}
 		match tagged {
@@ -3742,7 +3757,7 @@ arrays_retyped : LoweringBasics.State -> LoweringBasics.State
 arrays_retyped = |state| {
 	retyped = |kind|
 		if kind == Int32Items {
-			Array
+			Array(Boxed)
 		} else {
 			kind
 		}
@@ -3750,7 +3765,7 @@ arrays_retyped = |state| {
 		slots: state.slots.map(
 			|held|
 				match held {
-					Ready(Int32Items) => Ready(Array)
+					Ready(Int32Items) => Ready(Array(Boxed))
 					_ => held
 				},
 		),
@@ -3768,7 +3783,7 @@ top_arrays_retyped = |state, count| {
 		stack_kinds: state.stack_kinds.map_with_index(
 			|kind, place|
 				if place >= kept and kind == Int32Items {
-					Array
+					Array(Boxed)
 				} else {
 					kind
 				},
@@ -3822,7 +3837,7 @@ fast_before = |site, { instruction, state, fast }| {
 		}
 	tagged = match (stored, top_kind) {
 		(Ok(_), Value) => Ok(True)
-		(Ok(_), Array) => Ok(False)
+		(Ok(_), Array(Boxed)) => Ok(False)
 		_ => Err(Untested)
 	}
 	match tagged {
@@ -4814,7 +4829,7 @@ is_integer_box = |site, slot| LoweringBasics.integer_slot_range(site.context, sl
 takes_integer_index : LoweringBasics.Kind -> Bool
 takes_integer_index = |receiver|
 	match receiver {
-		Array | Numbers | Integers(_) | Int32Items | Value => True
+		Array(Boxed) | Numbers | Integers(_) | Int32Items | Value => True
 		_ => False
 	}
 
@@ -5450,7 +5465,7 @@ numbers_escaping = |site, { instruction, state }| {
 is_walked_array : LoweringBasics.State -> Bool
 is_walked_array = |state|
 	match LoweringBasics.kind_below(state, 0) {
-		Array | Numbers | Integers(_) | String => True
+		Array(Boxed) | Numbers | Integers(_) | String => True
 		_ => False
 	}
 
@@ -5511,7 +5526,7 @@ literal_array_kind = |site, { item_kinds, unconverted }| {
 			if rule != AnyItems and item_kinds.all(|kind| kind == Number) {
 				Numbers
 			} else {
-				Array
+				Array(Boxed)
 			}
 	}
 }
@@ -5599,7 +5614,7 @@ is_whole_literal = |number| LoweringBasics.integer_of_literal(number).is_ok()
 array_kind : LoweringBasics.Kind -> LoweringBasics.Kind
 array_kind = |kind|
 	if LoweringBasics.holds_numbers(kind) {
-		Array
+		Array(Boxed)
 	} else {
 		kind
 	}
@@ -5884,7 +5899,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			]
 			# Of `undefined` or `null`, the runtime throws node's TypeError.
 			match kind {
-				String | Array | Numbers | Integers(_) | Object | Value | Null | Undefined =>
+				String | Array(Boxed) | Numbers | Integers(_) | Object | Value | Null | Undefined =>
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
@@ -6059,7 +6074,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 							Emit.store(next_place, Rax),
 						],
 				),
-				LoweringBasics.with_top(state, Array),
+				LoweringBasics.with_top(state, Array(Boxed)),
 			),
 		)
 		AppendItem | AppendSpread(_) => CallLowering.spread_items(site, { state, instruction })
@@ -6244,7 +6259,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		}
 		GetIndex(_) =>
 			match LoweringBasics.kind_below(state, 1) {
-				Array | String | Object | Value | Null | Undefined => {
+				Array(Boxed) | String | Object | Value | Null | Undefined => {
 					called = |_|
 						index_double_items(site, { state, down: 0 }).concat([
 							Emit.load(Rdi, top_place(1)),
@@ -6281,7 +6296,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 		SetIndex(_) =>
 			match LoweringBasics.kind_below(state, 2) {
-				Array | Numbers | Integers(_) | Object | Value | Null | Undefined => {
+				Array(Boxed) | Numbers | Integers(_) | Object | Value | Null | Undefined => {
 					value = LoweringBasics.kind_below(state, 0)
 					written = LoweringBasics.kind_below(state, 2)
 					# The runtime's write may append or add a key, so a loop's kept
@@ -6339,7 +6354,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			LoweringBasics.refusal(site, uncounted_walk_text)
 		IterStart(_) =>
 			match LoweringBasics.kind_below(state, 0) {
-				Array | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
+				Array(Boxed) | Numbers | Integers(_) => Ok(LoweringBasics.falling([], state))
 				String =>
 					Ok(
 						LoweringBasics.falling(
@@ -6352,7 +6367,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										Emit.store(top_place(0), Rax),
 									],
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
+							LoweringBasics.with_top(
+								LoweringBasics.without_top(state, 1),
+								Array(Boxed),
+							),
 						),
 					)
 				Value =>
@@ -6377,7 +6395,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			}
 		DestructureItems(_) =>
 			match LoweringBasics.kind_below(state, 0) {
-				Array => Ok(LoweringBasics.falling([], state))
+				Array(Boxed) => Ok(LoweringBasics.falling([], state))
 				String | Value =>
 					Ok(
 						LoweringBasics.falling(
@@ -6390,7 +6408,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 										Emit.store(top_place(0), Rax),
 									],
 							),
-							LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
+							LoweringBasics.with_top(
+								LoweringBasics.without_top(state, 1),
+								Array(Boxed),
+							),
 						),
 					)
 				kind => {
@@ -6431,12 +6452,14 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 								Emit.store(top_place(0), Rax),
 							],
 					),
-					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array),
+					LoweringBasics.with_top(LoweringBasics.without_top(state, 1), Array(Boxed)),
 				),
 			)
 		CheckDestructurable(_) =>
 			match LoweringBasics.kind_below(state, 0) {
-				Object | Array | String | Number | Boolean => Ok(LoweringBasics.falling([], state))
+				Object | Array(Boxed) | String | Number | Boolean => Ok(
+					LoweringBasics.falling([], state),
+				)
 				Value =>
 					Ok(
 						LoweringBasics.falling(
@@ -6474,10 +6497,10 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			exit_label = LoweringBasics.place_label(site.context, target)
 			walked = LoweringBasics.slot_kind(site, { state, slot, name: "a walk" })?
 			{ stepped, item } = match walked {
-				Array | Numbers | Integers(_) => {
+				Array(Boxed) | Numbers | Integers(_) => {
 					read = item_integer(walked, next_place)
 					item_kind =
-						if walked == Array {
+						if walked == Array(Boxed) {
 							Value
 						} else {
 							read.kind
@@ -6776,7 +6799,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		# of numbers never reaches here (`numbers_escaping`).
 		UpdateIndex(step) =>
 			match LoweringBasics.kind_below(state, 1) {
-				Array | Object | Value | Null | Undefined => {
+				Array(Boxed) | Object | Value | Null | Undefined => {
 					fixity = match step.fixity {
 						Postfix => 0
 						Prefix => 1
@@ -6934,9 +6957,9 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 				(Numbers, "push") | (Integers(_), "push") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(Array, _) | (Value, _) if BuiltinLowering.array_methods.contains(name) =>
+				(Array(Boxed), _) | (Value, _) if BuiltinLowering.array_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(Array, _) if BuiltinLowering.iterator_methods.contains(name) =>
+				(Array(Boxed), _) if BuiltinLowering.iterator_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Value, _) if BuiltinLowering.collection_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))

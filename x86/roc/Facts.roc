@@ -145,7 +145,7 @@ Facts :: [].{
 			Undefined => "undefined"
 			Null => "null"
 			String => "string"
-			Array => "array"
+			Array(_) => "array"
 			Numbers => "numbers"
 			Integers({ low, high }) => "ints[${low.to_str()}..${high.to_str()}]"
 			Int32Items => "int32-items"
