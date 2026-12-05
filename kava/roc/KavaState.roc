@@ -273,6 +273,9 @@ KavaState :: [].{
 		kind : KavaState.FunctionKind,
 		parameters : List(KavaChecks.Parameter),
 		result_said : Bool,
+		# The name a function expression is given (`const f = function`),
+		# "" for none: no claim is measured by it, but a fault names it.
+		bound_to : Str,
 	}
 
 	## What a function is: one written with `function`, a method of a class

@@ -1376,6 +1376,25 @@ KavaReader :: [].{
 		)
 	}
 
+	## The name an unnamed function expression is given by its declaration
+	## (`const f = function (...)`), read from the two tokens before its
+	## `function`; "" for any other function.
+	bound_to : KavaState.State, KavaReader.Placing -> Str
+	bound_to = |reader, placing| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		is_expression = placing.kind == Function and placing.name == "" and placing.site >= 2
+		before = placing.site.minus_saturated(1)
+		is_assigned = kind(placing.site) == Name("function") and kind(before) == Punct("=")
+		if is_expression and is_assigned {
+			match kind(placing.site - 2) {
+				Name(word) => word
+				_ => ""
+			}
+		} else {
+			""
+		}
+	}
+
 	## A function from its parameters' `(` to its body's `}`.
 	method : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)
 	method = |reader, placing| {
@@ -1429,6 +1448,7 @@ KavaReader :: [].{
 			{
 				contract: contract,
 				kind: placing.kind,
+				bound_to: KavaReader.bound_to(reader, placing),
 				name: placing.name,
 				claims: clauses.parsed.claims,
 				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1489,6 +1509,7 @@ KavaReader :: [].{
 				{
 					contract: contract,
 					kind: Arrow,
+					bound_to: "",
 					name: "",
 					claims: clauses.parsed.claims,
 					proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1509,6 +1530,7 @@ KavaReader :: [].{
 					kind: Arrow,
 					parameters: contract.parameters,
 					result_said: contract.result != Untyped,
+					bound_to: "",
 				},
 			)
 			closed = {
@@ -2237,6 +2259,7 @@ KavaReader :: [].{
 	Costing : {
 		contract : KavaChecks.Contract,
 		kind : KavaState.FunctionKind,
+		bound_to : Str,
 		name : Str,
 		claims : List(KavaState.Claim),
 		# Whether an `ensures` KavaContracts proves names `result` here.
@@ -2297,6 +2320,7 @@ KavaReader :: [].{
 				kind: costing.kind,
 				parameters: contract.parameters,
 				result_said: contract.result != Untyped,
+				bound_to: costing.bound_to,
 			},
 		)
 		declared = if costing.name == "" {

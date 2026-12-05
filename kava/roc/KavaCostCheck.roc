@@ -3373,7 +3373,7 @@ KavaCostCheck :: [].{
 						Ok({ name, text }) => {
 							field = "the field `length` of `${name}`, a ${text}"
 							written = "${field}, is written at line ${line}"
-							unsure = "and kava holds every `length` written in a claimed function"
+							unsure = "and kava refuses every `length` written in a claimed function"
 							fix = "keep the count in a field of another name, `count`"
 							"cost: ${written}, ${unsure}, ${unbounded}: ${fix}"
 						}
@@ -3403,18 +3403,40 @@ KavaCostCheck :: [].{
 	}
 
 	## The receiver of a `.length` write at `at` (its `.`), when it is a
-	## parameter of the claimed function `own` typed as a record: its name and
-	## its type as written, so the fault names the field it writes.
+	## parameter, typed as a record, of the claimed function whose body holds
+	## the write in its own scope (no function nested in it holds it, whose
+	## names may hide the parameter): its name and its type as written, so
+	## the fault names the field it writes.
 	record_written : KavaCostCheck.LengthWritten -> Try(KavaCostCheck.WrittenField, [Unwritten])
 	record_written = |{ reader, own, at }| {
 		receiver = match KavaState.token_at(reader, at.minus_saturated(1)).kind {
 			Name(word) if at > 0 => word
 			_ => return Err(Unwritten)
 		}
-		claimed = reader.cost_claims.find_first(|costed| costed.name == own and own != "")
+		byte = KavaState.token_at(reader, at).start
+		holds = |costed| match costed.body {
+			Framed({ open, close }) => costed.name == own and open <= byte and byte < close
+			Unframed => False
+		}
+		claimed = reader.cost_claims.find_first(holds)
+		open = match claimed {
+			Ok({ body: Framed(frame), .. }) => frame.open
+			_ => return Err(Unwritten)
+		}
 		parameters = match claimed {
 			Ok(costed) => costed.parameters
 			Err(NotFound) => return Err(Unwritten)
+		}
+		# The bodies that hold the write and start inside the claimed body:
+		# the claimed body's own alone, or a nested function's too.
+		inside = reader.bodies.count_if(
+			|stretch| {
+				starts = KavaState.token_at(reader, stretch.first).start
+				stretch.first <= at and at < stretch.past and starts >= open
+			},
+		)
+		if inside != 1 {
+			return Err(Unwritten)
 		}
 		match parameters.find_first(|parameter| parameter.name == Named(receiver)) {
 			Ok({ shape: Typed(Record(_), text), .. }) => Ok({ name: receiver, text })
@@ -5617,7 +5639,7 @@ KavaCostCheck :: [].{
 	inner_parameter_fix : Str -> Str
 	inner_parameter_fix = |name| {
 		nested = "`${name}` is a parameter of a function nested in this one"
-		"${nested}, which no claim term can name, as no claim names an item's size"
+		"${nested}, which no claim term can name: a claim names its own function's parameters alone"
 	}
 
 	## The fix for a walk of a variable that shares a name of the claim's
