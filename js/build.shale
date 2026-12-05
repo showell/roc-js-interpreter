@@ -34,7 +34,12 @@
 -- so a failed build leaves the page as it was: the page is replaced only
 -- after the check, by a copy. Nothing is published.
 --
--- budget: steps=20000000
+-- budget: steps=60000000 arena_bytes=256000000 change_bytes=256000000
+-- (The page is about 16 MB, written into staging and then copied to its
+-- place: the arena holds each file `copy` carries, the file-system change
+-- budget counts both writes, and `copy` spends about a step a byte, 17.9M
+-- of a run's 18.3M. The old limits stopped the build once js.wasm and its
+-- samples outgrew them.)
 
 const WANT_ROC = "roc-pin: roc-js-interpreter's pinned nightly"
 -- Where the platform's `inputs_dir` finds host.wasm (ignored by git).
