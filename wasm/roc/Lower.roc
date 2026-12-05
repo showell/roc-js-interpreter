@@ -98,6 +98,58 @@ import kava.KavaTyping
 import x86.IntegerSlots
 import x86.Intermediate
 import x86.LoweringBasics
+import LowerTypes
+
+## The lowering's types, each in its one home, LowerTypes.roc.
+BranchFree : LowerTypes.BranchFree
+
+Context : LowerTypes.Context
+
+FreeOperand : LowerTypes.FreeOperand
+
+Gathered : LowerTypes.Gathered
+
+Held : LowerTypes.Held
+
+Hint : LowerTypes.Hint
+
+Holds : LowerTypes.Holds
+
+Invariant : LowerTypes.Invariant
+
+Kind : LowerTypes.Kind
+
+Layout : LowerTypes.Layout
+
+Low : LowerTypes.Low
+
+Planned : LowerTypes.Planned
+
+Presized : LowerTypes.Presized
+
+Refusal : LowerTypes.Refusal
+
+Replaced : LowerTypes.Replaced
+
+Settled : LowerTypes.Settled
+
+Shared : LowerTypes.Shared
+
+Signature : LowerTypes.Signature
+
+SlotUse : LowerTypes.SlotUse
+
+StackEntry : LowerTypes.StackEntry
+
+State : LowerTypes.State
+
+States : LowerTypes.States
+
+StatesWalk : LowerTypes.StatesWalk
+
+TopConstant : LowerTypes.TopConstant
+
+Typed : LowerTypes.Typed
 
 Lower :: [].{
 
@@ -175,271 +227,6 @@ Lower :: [].{
 	}
 }
 
-## What a value on the stack is: a number, a string, a boolean, a function
-## by its code, `console`, its `log`, or the `undefined` a call of it
-## answers. Only numbers, strings and booleans are wasm values; the rest are
-## known at compile time and have no code.
-Kind : [
-	Number,
-	# A number kava's types prove an `i32` or an `i64`, held as an `i64`: a
-	# typed local or parameter, and an operation whose answer kava proves an
-	# integer (`is_whole_answer`), its range trapped (`range_guarded`).
-	Integer,
-	Text,
-	Boolean,
-	# An array (wasm/roc/Arrays.roc), a NaN-boxed `i64`, by its items' field
-	# (wasm/roc/Fields.roc).
-	Array(Fields.ArrayItem),
-	# An array's `push`, which a method lookup on it finds.
-	ArrayPush,
-	# A plain object (wasm/roc/Objects.roc), a NaN-boxed `i64`, by its shape:
-	# the keys its literal writes and what each holds.
-	Object(Fields.Shape),
-	# An object scalar replaced (`Placement`): the one value of its site, by
-	# its literal's place, never allocated; its fields are wasm locals, so it
-	# has no wasm value of its own.
-	Scalar(Replaced),
-	Function(U64),
-	Console,
-	Log,
-	Undefined,
-	# `Math`, and one of its methods that a method lookup on it finds.
-	MathObject,
-	MathMethod(Str),
-	# A class's table (wasm/roc/Classes.roc), by the class's name, and a
-	# method a lookup on an instance finds, by its code: neither has a value
-	# at run time, since a method call on an instance is a direct call.
-	ClassTable(Str),
-	MethodOf(U64),
-	# One of kava's conversions (`toI32`, `toI64`, `toNumber`, `divTrunc`),
-	# by its name and the name's place (where kava places its trap), for its
-	# call: it has no value at run time.
-	Conversion({ name : Str, at : Ast.Where }),
-	# `process`, which the front end declares nowhere, for its `.argv`
-	# (wasm/roc/Arguments.roc): it has no value at run time.
-	Process,
-	# The builtin `Number`, for its call of a string or a number: it has no
-	# value at run time.
-	NumberFunction,
-]
-
-## A code's parameters' kinds and its result's, from its calls and its
-## returns (`signatures_of`).
-Signature : { parameters : List(Kind), result : Kind }
-
-## Where a value on the stack is now: on wasm's stack, in its depth's
-## local, or nowhere, for a kind with no wasm value.
-Held : [OnStack, InLocal, Virtual]
-
-StackEntry : { kind : Kind, held : Held }
-
-## What a slot holds once it is assigned: nothing yet, numbers, strings,
-## booleans, arrays or objects of one shape. A slot's local has one type in
-## all its function.
-Holds : [
-	Unset,
-	HoldsNumber,
-	HoldsText,
-	HoldsBoolean,
-	HoldsArray(Fields.ArrayItem),
-	HoldsObject(Fields.Shape),
-	HoldsScalar(Replaced),
-]
-
-## A scalar replaced object's site, by its `NewObject`'s place, and its
-## shape so far.
-Replaced : { site : U64, shape : Fields.Shape }
-
-## Where the fields of the scalar replaced objects of a code are: unplaced
-## while the pass over its places finds their shapes (`states_of`, whose
-## instructions are dropped), then the first local of each site's, its fields
-## after it in their shape's order.
-Placement : [Unplaced, Placed(List({ site : U64, first : U64 }))]
-
-## An empty array literal's items, by its site (Fields.roc's `Pending`):
-## the field of what a push or a store onto it puts in, gathered as the
-## signatures are.
-Hint : Fields.Hint
-
-## Every code's signature and the hints of the empty array literals, as
-## `signatures_of` gathers them, and each code's walk in the pass that found
-## them settled, over these signatures and hints (`Unwalked` for a code
-## refused there, and for every code when the passes' bound ends them).
-Gathered : {
-	signatures : List(Signature),
-	hints : List(Hint),
-	walks : List([Unwalked, Walked(StatesWalk)]),
-}
-
-## What a code's pass knows at a place: the kinds on the stack, bottom
-## first, which slots are certainly assigned, and what each holds.
-State : {
-	kinds : List(Kind),
-	assigned : List(Bool),
-	holds : List(Holds),
-}
-
-## Where a code's locals are: its frame size, where the scratch `f64`s and
-## the number and boolean depth locals start; `texts`, the scratch `i64`,
-## with a string's depth locals after it; and `routines`, the first string
-## routine's function index.
-Layout : {
-	frame : U64,
-	texts : U64,
-	routines : U64,
-	# The first `Integer` depth local, an `i64` a depth.
-	integers : U64,
-	scalars : Placement,
-}
-
-## The lowering of a run so far: the code's layout, the stack, the slots
-## assigned and what they hold, and the instructions made.
-Low : {
-	frame : U64,
-	texts : U64,
-	routines : U64,
-	integers : U64,
-	scalars : Placement,
-	stack_entries : List(StackEntry),
-	assigned : List(Bool),
-	holds : List(Holds),
-	out : List(Wasm.Instruction),
-}
-
-## How a code uses a slot: a plain variable (an `f64` local), a box that
-## holds a function declaration for good, a box of the program's own code
-## holding a top-level constant (`TopConstant`, by its slot there), or a box
-## a closure captures, which isn't compiled.
-SlotUse : [
-	Plain,
-	Known(U64),
-	Constant(U64),
-	# A box of the program's own code holding a class's table for good.
-	Table(Str),
-	Captured,
-]
-
-## A top-level variable of the program's own code that functions read and
-## nothing changes: set once, by a `SetBoxed` in the program's own scope,
-## and never written again, there or in any function. kava refuses a
-## top-level call made before a `const` its callee reads (kava/LANGUAGE.md;
-## the kava-faults lane's rule), so a program it accepts sets each one
-## before any read of it can run, whatever calls come first. The program's own code keeps it in its
-## local as a plain variable; a function reads it as a constant, a number
-## the program wrote as a literal, or else from its wasm global, which the
-## program's own code sets beside its local.
-TopConstant : {
-	slot : U64,
-	kind : Kind,
-	read_as : [Literal(F64), Global(U64)],
-}
-
-## What lowering a code needs to know of it.
-Context : {
-	program : Bytecode.Program,
-	code : Bytecode.Code,
-	slots : List(SlotUse),
-	# The places of the declarations' `MakeClosure`s at the code's start.
-	declared : Set(U64),
-	is_main : Bool,
-	# The code's index in the program.
-	index : U64,
-	# Each empty array literal's items, as far as they are known, and once
-	# gathered, each site's items (empty while gathering).
-	hints : List(Hint),
-	hint_items : Dict(Fields.Site, Fields.ArrayItem),
-	# Each string constant's address in memory, by its text.
-	constants : Dict(Str, U64),
-	routines : U64,
-	imported : U64,
-	# The top-level constants, by slot.
-	top_constants : Dict(U64, TopConstant),
-	# The program's classes, their instances' shapes by the class's name, and
-	# the address of an instance's mark.
-	classes : List(Classes.Class),
-	instances : Dict(Str, Fields.Shape),
-	mark_at : U64,
-	# Every code's signature, this one's among them.
-	signatures : List(Signature),
-	signature : Signature,
-	# While the signatures are gathered, a call's arguments and a return's
-	# value aren't held to them.
-	gathering : Bool,
-	# What kava's types prove each operation answers (KavaTyping.Proved's
-	# `expressions`), and the plain variables they prove integers, each an
-	# `i64` local.
-	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
-	integer_slots : Set(U64),
-	# The places of the code's object literals scalar replaced (`Scalar`).
-	scalar_sites : List(U64),
-	# The traps kava found (KavaProgram.Read's `traps`), by place.
-	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
-	# The `++` of an `i64` counter that can't pass 2^53 - 1, by the place of
-	# its `UpdateLocal` (`bounded_steps`), lowered with no range trap.
-	bounded_steps : Set(U64),
-	# The loops whose one push a pass is reserved for before them
-	# (`presized_loops`), by the place of the instruction before the loop.
-	presized : Dict(U64, Presized),
-	# The item reads and stores whose index a test before their loop proved
-	# inside the array (`hoisted_loop`), lowered with no test of their own:
-	# empty but in a loop's tested copy.
-	unchecked : Set(Ast.Where),
-	# The `if`s lowered branch-free (`branch_free_tests`), by the place of
-	# their first jump: empty but in the last lowering's body.
-	branch_free : Dict(U64, BranchFree),
-	# The products made before their loop (`invariant_products`), and once
-	# their locals are placed, each one's local by the place of its `*`, and
-	# each loop's products by the place of the instruction before it: empty
-	# but in the last lowering's body.
-	invariants : List(Invariant),
-	hoisted : Dict(U64, U64),
-	hoists : Dict(U64, List(Hoist)),
-	# The loops whose passes hand the heap back (wasm/roc/PassReset.roc), each
-	# its head's place and the local its mark is saved in: empty but in the
-	# last lowering's body.
-	resets : Dict(U64, U64),
-	# The literals rule O1 frees at every `return` (`owned_sites`), each by
-	# its place, the `i64` local its value is kept in: empty but in the last
-	# lowering's body.
-	owned : Dict(U64, U64),
-	# The owned literals rule O2 frees when they run again, each by its
-	# place: empty but in the last lowering's body.
-	remade : Set(U64),
-}
-
-## A loop-invariant `i64` product (`invariant_products`): the place of its
-## `*`, the place of the instruction before its loop, and its two operands.
-Invariant : {
-	at : U64,
-	before : U64,
-	left : Bytecode.Op,
-	right : Bytecode.Op,
-}
-
-## An invariant product made before its loop, into its own local.
-Hoist : {
-	local : U64,
-	left : Bytecode.Op,
-	right : Bytecode.Op,
-}
-
-## A refusal, at a place.
-Refusal : { at : U64, why : Str }
-
-## Each place's state, `Unseen` where no path reaches.
-States : List([Unseen, Seen(State)])
-
-## A code's walk (`walked_states`): its states, and whether it passed by no
-## refusal.
-StatesWalk : { states : States, clean : Bool }
-
-## The two imports every module has, WASI's `fd_write` (function 0) and
-## `proc_exit` (function 1, a trap's exit); a module whose program reads
-## `process.argv` has Arguments.roc's two after them (`program_module`'s
-## `imported`).
-imports_count : U64
-imports_count = 2
-
 ## What of Arguments.roc a program uses: `process.argv` where a code names
 ## `process`, `Number` where a code loads it.
 arguments_uses : Bytecode.Program -> Arguments.Uses
@@ -463,105 +250,6 @@ arguments_uses = |program| {
 	}
 	$uses
 }
-
-## The function index of Arguments.roc's routine `number`, given the
-## strings' first: after Printing.roc's own routines.
-arguments_routine : U64, U64 -> U64
-arguments_routine = |routines, number| {
-	first = routines + Printing.first_offset + Printing.own_routines_count
-	first + number
-}
-
-## The function index of Printing.roc's routine `number`, given the
-## strings' first.
-printing_routine : U64, U64 -> U64
-printing_routine = |routines, number| routines + Printing.first_offset + number
-
-## The function index of code `index`, after the module's `imported`
-## functions.
-code_function : U64, U64 -> U64
-code_function = |imported, index| index + imported
-
-## A refusal of a variable that holds both kinds.
-mixed_slot : Str
-mixed_slot = "a variable holding a number and a string"
-
-## A refusal of a variable that holds two kinds, a number first, then a
-## string, a boolean, an array.
-mixed_said : Holds, Holds -> Str
-mixed_said = |one, other| {
-	rank = |held| match held {
-		HoldsNumber => 0
-		HoldsText => 1
-		HoldsBoolean => 2
-		HoldsArray(_) => 3
-		_ => 4
-	}
-	said = |held| match held {
-		HoldsNumber => "a number"
-		HoldsText => "a string"
-		HoldsBoolean => "a boolean"
-		HoldsArray(_) => "an array"
-		_ => "an object"
-	}
-	if rank(one) == 4 and rank(other) == 4 {
-		return "a variable holding objects of two shapes"
-	}
-	if rank(one) == 3 and rank(other) == 3 {
-		return "a variable holding arrays of two kinds of items"
-	}
-	(first, second) = if rank(one) <= rank(other) {
-		(one, other)
-	} else {
-		(other, one)
-	}
-	"a variable holding ${said(first)} and ${said(second)}"
-}
-
-## What a variable holds once a value of a kind is set in it, for a kind a
-## variable may hold.
-holds_of : Kind -> [Holding(Holds), NotHeld]
-holds_of = |kind| match kind {
-	Number | Integer => Holding(HoldsNumber)
-	Text => Holding(HoldsText)
-	Boolean => Holding(HoldsBoolean)
-	Array(items) => Holding(HoldsArray(items))
-	Object(shape) => Holding(HoldsObject(shape))
-	Scalar(replaced) => Holding(HoldsScalar(replaced))
-	_ => NotHeld
-}
-
-## A value kind's wasm type: a number's `f64`, a boolean's `i32`, a string's
-## or an array's NaN-boxed `i64`.
-value_type : Kind -> Wasm.ValueType
-value_type = |kind| match kind {
-	Boolean => I32
-	Text | Array(_) | Object(_) | Integer => I64
-	_ => F64
-}
-
-## A number for each of `value_type`'s types, to compare them by.
-value_code : Kind -> U8
-value_code = |kind| match kind {
-	Boolean => 1
-	Text | Array(_) | Object(_) => 2
-	Undefined => 3
-	Integer => 4
-	_ => 0
-}
-
-## The largest double up to which every integer is exact, 2^53.
-exact_limit : F64
-exact_limit = 9007199254740992.0
-
-## The item at an index every caller knows is inside the list.
-item_at : List(item), U64 -> item
-item_at = |items, index| items.get(index) ?? crash "Lower.item_at: an index inside its list"
-
-## The list with the item at an index every caller knows is inside it set.
-item_set : List(item), { index : U64, replacement : item } -> List(item)
-item_set = |items, { index, replacement }|
-	items.set(index, replacement) ?? crash "Lower.item_set: an index inside its list"
 
 ## The module of a compiled program: the import, a type for `main`, one for
 ## each arity, and every code a function, then the runtime's routines, a
@@ -593,7 +281,7 @@ program_module = |facts, given| {
 	classes = Classes.classes_of(program).map_err(|why| "refused: ${why}")?
 	uses = arguments_uses(program)
 	# The imports' count: the two every module has, then Arguments.roc's.
-	imported = imports_count + Arguments.argument_imports(uses).len()
+	imported = LowerTypes.imports_count + Arguments.argument_imports(uses).len()
 	# `Number` of a string stops with a text of its own (Arguments.roc).
 	texts = if uses.numbers {
 		with_trap_texts(program_texts(program), traps).append(Arguments.number_text)
@@ -621,7 +309,7 @@ program_module = |facts, given| {
 		$by_place = $by_place.insert(trap.at, earlier.append(trap))
 	}
 	unknown = {
-		constants: first_by_key(constants.places, { key: |each| each.text, value: |each| each.at }),
+		constants: LowerTypes.first_by_key(constants.places, { key: |each| each.text, value: |each| each.at }),
 		routines,
 		imported,
 		heap,
@@ -650,13 +338,13 @@ program_module = |facts, given| {
 	hints = settled_hints(program, gathered.hints)
 	resolved = gathered.signatures.map(
 		|each| {
-			parameters: each.parameters.map(|kind| resolved_kind(kind, hints)),
-			result: resolved_kind(each.result, hints),
+			parameters: each.parameters.map(|kind| LowerTypes.resolved_kind(kind, hints)),
+			result: LowerTypes.resolved_kind(each.result, hints),
 		},
 	)
 	gathered_shared = {
 		..unknown,
-		top_constants: top_constants.map(|each| { ..each, kind: resolved_kind(each.kind, hints) }),
+		top_constants: top_constants.map(|each| { ..each, kind: LowerTypes.resolved_kind(each.kind, hints) }),
 		hints,
 		slot_uses,
 	}
@@ -670,7 +358,7 @@ program_module = |facts, given| {
 		signatures: gathered.signatures,
 		walks: gathered.walks,
 		constants_kept: top_constants == gathered_shared.top_constants
-			and !top_constants.any(|each| is_pending_kind(each.kind)),
+			and !top_constants.any(|each| LowerTypes.is_pending_kind(each.kind)),
 	}
 	# The codes as the heap's hand back reads them (wasm/roc/PassReset.roc),
 	# from the states their last lowering finds (`reset_states`); a code with
@@ -694,7 +382,7 @@ program_module = |facts, given| {
 						code,
 						{
 							states,
-							slots: item_at(slot_uses, index),
+							slots: LowerTypes.item_at(slot_uses, index),
 							presized: [],
 						},
 					) {
@@ -732,9 +420,9 @@ program_module = |facts, given| {
 		|each|
 			match each.read_as {
 				Global(_) => Ok({
-					value_type: value_type(each.kind),
+					value_type: LowerTypes.value_type(each.kind),
 					mutability: Mutable,
-					init: zero_of(each.kind),
+					init: LowerTypes.zero_of(each.kind),
 				})
 				Literal(_) => Err(NoGlobal)
 			},
@@ -750,20 +438,20 @@ program_module = |facts, given| {
 	# names them, its result's last.
 	var $made = []
 	for index in 0..<program.codes.len() {
-		signature = item_at(signatures, index)
+		signature = LowerTypes.item_at(signatures, index)
 		type_index = if index == program.main {
 			2
 		} else {
-			key = signature.parameters.append(signature.result).map(value_code)
+			key = signature.parameters.append(signature.result).map(LowerTypes.value_code)
 			match $made.find_first(|each| each.key == key) {
 				Ok(found) => found.type_index
 				Err(_) => {
 					results = if signature.result == Undefined {
 						[]
 					} else {
-						[value_type(signature.result)]
+						[LowerTypes.value_type(signature.result)]
 					}
-					wanted = { parameters: signature.parameters.map(value_type), results }
+					wanted = { parameters: signature.parameters.map(LowerTypes.value_type), results }
 					made_index = $types.len()
 					$types = $types.append(wanted)
 					$made = $made.append({ key, type_index: made_index })
@@ -780,7 +468,7 @@ program_module = |facts, given| {
 			}
 		# Its IR: every op `Legacy`, at the bytecode's own place, with none of
 		# x86's facts (no widening, doubt, demotion or thresholds).
-		lines = item_at(program.codes, index).ops.map_with_index(
+		lines = LowerTypes.item_at(program.codes, index).ops.map_with_index(
 			|instruction, at| {
 				at,
 				command: Legacy(instruction),
@@ -804,7 +492,7 @@ program_module = |facts, given| {
 	lowered_functions = written.codes.map(|each| each.backend.function)
 	# The program's own code makes `process.argv` before anything else
 	# (Arguments.roc), so no loop's heap handed back holds it.
-	made_first = [Call(arguments_routine(routines, Arguments.array_routine)), Drop]
+	made_first = [Call(LowerTypes.arguments_routine(routines, Arguments.array_routine)), Drop]
 	var $functions = if uses.arguments {
 		lowered_functions.map_with_index(
 			|function, index|
@@ -834,7 +522,7 @@ program_module = |facts, given| {
 			|each, index| {
 				module_name: each.module_name,
 				name: each.name,
-				type_index: $types.len() + imports_count + index,
+				type_index: $types.len() + LowerTypes.imports_count + index,
 			},
 		),
 	)
@@ -859,10 +547,10 @@ program_module = |facts, given| {
 		allocate: routines + Strings.allocate_routine,
 		new_array: routines + Strings.routines_count + Arrays.new_routine,
 		value_push: routines + Strings.routines_count + Arrays.value_push_routine,
-		sizes_import: imports_count,
-		values_import: imports_count + 1,
+		sizes_import: LowerTypes.imports_count,
+		values_import: LowerTypes.imports_count + 1,
 		global: 1 + constant_globals.len(),
-		trap: printing_routine(routines, Printing.trap_routine),
+		trap: LowerTypes.printing_routine(routines, Printing.trap_routine),
 		constants: shared.constants,
 	})
 	area = Strings.data_start + constant_bytes.len()
@@ -899,14 +587,14 @@ program_module = |facts, given| {
 	} else {
 		[{ offset: Strings.data_start.to_i32_wrap(), bytes: constant_bytes }, area_segment]
 	}
-	main = Function(code_function(imported, program.main))
+	main = Function(LowerTypes.code_function(imported, program.main))
 	# With any function exported, the heap's next address too: the page sets
 	# it back before each frame (wasm/README.md).
 	host_exports = if exported.is_empty() {
 		[]
 	} else {
 		exported
-			.map(|{ name, code }| { name, target: Function(code_function(imported, code)) })
+			.map(|{ name, code }| { name, target: Function(LowerTypes.code_function(imported, code)) })
 			.append({ name: "heap", target: Global(0) })
 	}
 	Ok({
@@ -940,7 +628,7 @@ program_module = |facts, given| {
 ## the refusal of a name no top-level function declaration has.
 exported_codes : Bytecode.Program, List(Str) -> Try(List({ name : Str, code : U64 }), Str)
 exported_codes = |program, names| {
-	declared = item_at(program.codes, program.main).ops.keep_oks(
+	declared = LowerTypes.item_at(program.codes, program.main).ops.keep_oks(
 		|instruction|
 			match instruction {
 				MakeClosure({ code, definition, .. }) => Ok({ name: definition.unbox().name, code })
@@ -1020,63 +708,6 @@ makes_blocks = |program|
 			),
 	)
 
-## What every code's lowering shares: the string constants, the first
-## routine's function index, whether the module has a heap, and the
-## program's top-level constants.
-Shared : {
-	# Each string constant's address, by its text.
-	constants : Dict(Str, U64),
-	routines : U64,
-	# The module's imports' count (`program_module`'s): code k is function
-	# `imported` + k.
-	imported : U64,
-	heap : Bool,
-	top_constants : List(TopConstant),
-	# What kava's types prove each operation answers.
-	operations : Dict(KavaTyping.Site, KavaTypes.Shape),
-	hints : List(Hint),
-	classes : List(Classes.Class),
-	# The address of an instance's mark, the key of its first entry.
-	mark_at : U64,
-	# Each code's object literals js-x86's escape facts prove `Local`, by
-	# their places: the ones a lowering may scalar replace (`Scalar`).
-	replaceable_sites : List(List(U64)),
-	# Each code's object and array literals whose values die when the call
-	# that made them returns (Kinds.roc's `is_owned`), by their places, and
-	# whether the module frees at all (no exports): rule O1's facts
-	# (`owned_sites`).
-	owned_sites : List(List(U64)),
-	# Each code's string sites whose values die when the call that made them
-	# returns (Kinds.roc's `owned_strings`), by their places: rules O1 and
-	# O2's strings, found once each code's kinds are known; empty before.
-	owned_strings : List(List(U64)),
-	frees : Bool,
-	# Each code's locals kava's types prove an `i32` or an `i64`, by slot
-	# (IntegerSlots.roc's `whole_locals_of`).
-	whole_locals : List(List(IntegerSlots.Whole)),
-	# The traps kava found, by place.
-	traps : Dict(Ast.Where, List(LoweringBasics.Trap)),
-	# How many slots the program's own scope has (its top-level names).
-	top_scope : U64,
-	# Each code's slots' uses, by its index (`slot_uses_of`), worked out once
-	# for these top-level constants rather than at each pass over a code.
-	slot_uses : List(List(SlotUse)),
-	# The codes a pass whose heap is handed back may call, and those that may
-	# allocate (wasm/roc/PassReset.roc), each by its index.
-	clean_codes : Set(U64),
-	allocating_codes : Set(U64),
-}
-
-## A kind with every pending site in it put as its hint's items.
-resolved_kind : Kind, List(Hint) -> Kind
-resolved_kind = |kind, hints| match kind {
-	Array(items) => Array(Fields.apply_hints(items, hints))
-	Object(shape) => Object(
-		shape.map(|keyed| { ..keyed, field: Fields.apply_field_hints(keyed.field, hints) }),
-	)
-	_ => kind
-}
-
 ## The hints gathered, with an array of numbers for every empty literal no
 ## push or store names, each mark resolved by the others: an array of
 ## arrays' mark names its inner literal's site until then.
@@ -1084,9 +715,9 @@ settled_hints : Bytecode.Program, List(Hint) -> List(Hint)
 settled_hints = |program, gathered_hints| {
 	var $hints = gathered_hints
 	for index in 0..<program.codes.len() {
-		ops = item_at(program.codes, index).ops
+		ops = LowerTypes.item_at(program.codes, index).ops
 		for at in 0..<ops.len() {
-			match item_at(ops, at) {
+			match LowerTypes.item_at(ops, at) {
 				MakeArray(0) => {
 					site = { code: index, at }
 					if !$hints.any(|each| each.site == site) {
@@ -1114,7 +745,7 @@ found_hints = |context, { states, earlier_hints }| {
 	# cost the dev build thousands of instructions, every code on every pass.
 	var $at = 0
 	while $at < states.len() {
-		put = match (item_at(states, $at), item_at(context.code.ops, $at)) {
+		put = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), CallMethod({ name, site })) if name == "push" and site.count == 1 =>
 				state.kinds.take_last(3)
 			(Seen(state), SetIndex(_)) => state.kinds.take_last(3)
@@ -1122,7 +753,7 @@ found_hints = |context, { states, earlier_hints }| {
 		}
 		match put {
 			[Array(Pending(site)), _, given] =>
-				match field_of_kind(given) {
+				match LowerTypes.field_of_kind(given) {
 					Ok(field) => {
 						items = Settled(field)
 						match $found.find_first(|each| each.site == site) {
@@ -1143,16 +774,6 @@ found_hints = |context, { states, earlier_hints }| {
 		$at = $at + 1
 	}
 	$found
-}
-
-## A code's parameters' and result's kinds as kava's types prove them, by
-## its code's index: `Untyped` where a type has no kind here (a class's
-## instance) or the code has no signature.
-Typed : {
-	parameters : List([Typed(Kind), Untyped]),
-	result : [Typed(Kind), Untyped],
-	# The parameters typed an `i32` or an `i64`, by slot.
-	wholes : List(U64),
 }
 
 ## Each code's kinds from kava's signatures (KavaTyping.Proved's
@@ -1220,7 +841,7 @@ proof_kind : KavaTyping.Proof -> [Typed(Kind), Untyped]
 proof_kind = |proof| match proof {
 	Proved(shape) =>
 		match shape_field(shape) {
-			Ok(field) => Typed(kind_of_field(field))
+			Ok(field) => Typed(LowerTypes.kind_of_field(field))
 			Err(Untyped) => Untyped
 		}
 	Unknown => Untyped
@@ -1312,7 +933,7 @@ typed_hints = |context, { states, earlier_hints }| {
 	# cost the dev build thousands of instructions, every code on every pass.
 	var $at = 0
 	while $at < states.len() {
-		given = match (item_at(states, $at), item_at(context.code.ops, $at)) {
+		given = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), Return) if !context.is_main =>
 				match state.kinds.last() {
 					Ok(kind) => consumer_hints(kind, context.signature.result)
@@ -1351,15 +972,6 @@ typed_hints = |context, { states, earlier_hints }| {
 		$at = $at + 1
 	}
 	$found
-}
-
-## A wasm global's first value, for a kind's type, before the program's own
-## code sets it.
-zero_of : Kind -> Wasm.Instruction
-zero_of = |kind| match value_type(kind) {
-	F64 => F64Const(0.0)
-	I32 => I32Const(0)
-	_ => I64Const(0)
 }
 
 ## The top-level constants of a program (`TopConstant`), each with the kind
@@ -1425,7 +1037,7 @@ top_constants_of = |program, { unknown, code_types }| {
 			Ok(Seen(state)) => state.kinds.last() ?? Undefined
 			_ => Undefined
 		}
-		if is_value(kind) {
+		if LowerTypes.is_value(kind) {
 			match each.literal {
 				Literal(x) => {
 					$found = $found.append({
@@ -1463,7 +1075,7 @@ U64 -> List(
 	},
 )
 top_candidates = |program, scope| {
-	code = item_at(program.codes, program.main)
+	code = LowerTypes.item_at(program.codes, program.main)
 	class_slots = (Classes.classes_of(program) ?? []).join_map(
 		|class| [class.table_slot, class.construct_slot, class.class_slot],
 	)
@@ -1472,7 +1084,7 @@ top_candidates = |program, scope| {
 	var $writes = List.repeat(0, code.frame_size)
 	var $sets = []
 	for at in 0..<code.ops.len() {
-		instruction = item_at(code.ops, at)
+		instruction = LowerTypes.item_at(code.ops, at)
 		match instruction {
 			MakeClosure({ captures, .. }) => {
 				$captured = $captured.concat(captures)
@@ -1486,9 +1098,9 @@ top_candidates = |program, scope| {
 		}
 		for slot in written {
 			if slot < code.frame_size {
-				$writes = item_set(
+				$writes = LowerTypes.item_set(
 					$writes,
-					{ index: slot, replacement: item_at($writes, slot) + 1 },
+					{ index: slot, replacement: LowerTypes.item_at($writes, slot) + 1 },
 				)
 			}
 		}
@@ -1497,7 +1109,7 @@ top_candidates = |program, scope| {
 				literal = if at == 0 {
 					Computed
 				} else {
-					match item_at(code.ops, at - 1) {
+					match LowerTypes.item_at(code.ops, at - 1) {
 						PushNumber(x) => Literal(x)
 						_ => Computed
 					}
@@ -1513,7 +1125,7 @@ top_candidates = |program, scope| {
 		|each|
 			!declared.contains(each.slot)
 				and captured.contains(each.slot)
-				and item_at(writes, each.slot) == 1,
+				and LowerTypes.item_at(writes, each.slot) == 1,
 	)
 }
 
@@ -1534,7 +1146,7 @@ context_of : Bytecode.Program,
 	gathering : Bool,
 } -> Try({ context : Context, parameters : U64 }, Str)
 context_of = |program, { index, shared, signatures, gathering }| {
-	code = item_at(program.codes, index)
+	code = LowerTypes.item_at(program.codes, index)
 	is_main = index == program.main
 	placed = |at| "code ${index.to_str()}, instruction ${at.to_str()}"
 	parameters = match code.arguments {
@@ -1544,8 +1156,8 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	if is_main and parameters > 0 {
 		return Err("refused: a program with parameters (${placed(0)})")
 	}
-	slots = item_at(shared.slot_uses, index)
-	signature = item_at(signatures, index)
+	slots = LowerTypes.item_at(shared.slot_uses, index)
+	signature = LowerTypes.item_at(signatures, index)
 	# A parameter whose signature is an `Integer` is an `i64` parameter, read
 	# and written as the integer locals are.
 	integer_parameters = signature.parameters
@@ -1556,12 +1168,12 @@ context_of = |program, { index, shared, signatures, gathering }| {
 	# signatures have them so far.
 	instances = shared.classes.map_try(
 		|class| {
-			kinds = item_at(signatures, class.construct).parameters
+			kinds = LowerTypes.item_at(signatures, class.construct).parameters
 			fields = kinds.map(
 				|kind| if kind == Integer {
 					Ok(Number)
 				} else {
-					field_of_kind(kind)
+					LowerTypes.field_of_kind(kind)
 				},
 			)
 			made = Classes.instance_shape(program, { class, parameters: fields })
@@ -1589,7 +1201,7 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		slots,
 		declared: Set.from_list(declarations(code.ops).map(|each| each.place).concat(class_places)),
 		classes: shared.classes,
-		instances: first_by_key(instances, { key: |each| each.name, value: |each| each.shape }),
+		instances: LowerTypes.first_by_key(instances, { key: |each| each.name, value: |each| each.shape }),
 		mark_at: shared.mark_at,
 		is_main,
 		index,
@@ -1598,12 +1210,12 @@ context_of = |program, { index, shared, signatures, gathering }| {
 		hint_items: if gathering {
 			Dict.empty()
 		} else {
-			first_by_key(shared.hints, { key: |each| each.site, value: |each| each.held })
+			LowerTypes.first_by_key(shared.hints, { key: |each| each.site, value: |each| each.held })
 		},
 		constants: shared.constants,
 		routines: shared.routines,
 		imported: shared.imported,
-		top_constants: first_by_key(
+		top_constants: LowerTypes.first_by_key(
 			shared.top_constants,
 			{ key: |each| each.slot, value: |each| each },
 		),
@@ -1753,15 +1365,6 @@ BoundedLoop : {
 	step : U64,
 	counter : U64,
 	compared : U64,
-}
-
-## A loop whose every pass pushes one item onto an array local: the array's
-## slot, the counter's, and the bound's instructions, between the head's
-## counter and its `<`.
-Presized : {
-	array : U64,
-	counter : U64,
-	bound_ops : List(Bytecode.Op),
 }
 
 ## The bounded loops (`bounded_step`) whose every pass pushes exactly one
@@ -1993,7 +1596,7 @@ invariant_products = |ops, integer_slots| {
 			| Ok(JumpIfSame(_))
 			| Ok(ShortIfNullish(_))
 			| Ok(IterNext(_)) =>
-				match Successors.forward_landing(Successors.of(item_at(ops, $at), $at)) {
+				match Successors.forward_landing(Successors.of(LowerTypes.item_at(ops, $at), $at)) {
 					Ok(landing) => {
 						$landings = $landings.insert(landing)
 					}
@@ -2130,7 +1733,7 @@ slot_writes = |ops| {
 	var $at = 0
 	count = ops.len()
 	while $at < count {
-		effect = SlotEffects.of(item_at(ops, $at))?
+		effect = SlotEffects.of(LowerTypes.item_at(ops, $at))?
 		for slot in effect.writes {
 			# Taken out before it grows (QUADRATIC.md's class B).
 			earlier = $writes.get(slot) ?? []
@@ -2186,22 +1789,6 @@ expect {
 	largest and !is_safe_whole(9007199254740992.0) and !is_safe_whole(0.5)
 }
 
-## A list's items by a key of each, built once (a program's or a code's),
-## so a lookup is no scan of the list at each instruction (QUADRATIC.md,
-## entry 14). The first item of a key wins, as a scan's first match did.
-first_by_key = |items, { key, value }| {
-	var $found = Dict.empty()
-	for each in items {
-		match $found.get(key(each)) {
-			Ok(_) => {}
-			Err(_) => {
-				$found = $found.insert(key(each), value(each))
-			}
-		}
-	}
-	$found
-}
-
 ## The slots of a code that hold no plain variable (each one `SlotUse`
 ## doesn't call `Plain`): the boxed slots IntegerSlots.roc keeps no integer
 ## in. The uses cover the frame (`slot_uses`), so a slot of the frame that
@@ -2210,7 +1797,7 @@ boxed_slots : List(SlotUse) -> Set(U64)
 boxed_slots = |slots| {
 	var $boxed = Set.empty()
 	for slot in 0..<slots.len() {
-		if item_at(slots, slot) != Plain {
+		if LowerTypes.item_at(slots, slot) != Plain {
 			$boxed = $boxed.insert(slot)
 		}
 	}
@@ -2233,12 +1820,12 @@ integer_signatures = |program, { gathered, code_types, shared }|
 			if index == program.main {
 				return signature
 			}
-			code = item_at(program.codes, index)
+			code = LowerTypes.item_at(program.codes, index)
 			integers = match code_types.get(index) {
 				Ok(types) => types.wholes
 				Err(_) => []
 			}
-			boxed = boxed_slots(item_at(shared.slot_uses, index))
+			boxed = boxed_slots(LowerTypes.item_at(shared.slot_uses, index))
 			parameters = signature.parameters.map_with_index(
 				|kind, slot| {
 					plain = IntegerSlots.is_plain_integer(code, { boxed, slot })
@@ -2291,8 +1878,8 @@ signatures_of = |program, { shared, code_types }| {
 	for _ in 0..<(2 * program.codes.len() + 4) {
 		constructors_kept = shared.classes.all(
 			|class| {
-				was = item_at($last.signatures, class.construct).parameters
-				was == item_at($signatures, class.construct).parameters
+				was = LowerTypes.item_at($last.signatures, class.construct).parameters
+				was == LowerTypes.item_at($signatures, class.construct).parameters
 			},
 		)
 		unchanged = constructors_kept and $last.hints == $hints
@@ -2314,15 +1901,15 @@ signatures_of = |program, { shared, code_types }| {
 			)
 			match made {
 				Ok({ context, parameters }) => {
-					had = item_at(last_signatures, index).parameters
+					had = LowerTypes.item_at(last_signatures, index).parameters
 					own = had == context.signature.parameters
-					walked = match item_at($last.states, index) {
+					walked = match LowerTypes.item_at($last.states, index) {
 						Walked(earlier) if unchanged and own => {
 							callees = called_codes(context.code, earlier.states)
 							same = callees.all(
 								|callee| {
-									was = item_at(last_signatures, callee)
-									was == item_at(context.signatures, callee)
+									was = LowerTypes.item_at(last_signatures, callee)
+									was == LowerTypes.item_at(context.signatures, callee)
 								},
 							)
 							if same {
@@ -2402,7 +1989,7 @@ called_codes = |code, states| {
 	var $callees = []
 	var $at = 0
 	while $at < states.len() {
-		callee = match (item_at(states, $at), item_at(code.ops, $at)) {
+		callee = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(code.ops, $at)) {
 			(Seen(state), Call({ count, .. })) if state.kinds.len() > count =>
 				match state.kinds.get(state.kinds.len() - 1 - count) {
 					Ok(Function(found)) => Ok(found)
@@ -2460,20 +2047,20 @@ found_signatures = |context, { index, states, earlier_finds }| {
 	# cost the dev build thousands of instructions, every code on every pass.
 	var $at = 0
 	while $at < states.len() {
-		match (item_at(states, $at), item_at(context.code.ops, $at)) {
+		match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), Call({ count, .. })) => {
 				size = state.kinds.len()
 				match state.kinds.get(size - 1 - count) {
 					Ok(Function(callee)) => {
-						had = item_at($found, callee)
+						had = LowerTypes.item_at($found, callee)
 						if had.parameters.len() == count {
 							var $parameters = had.parameters
 							for j in 0..<count {
-								kind = item_at(state.kinds, size - count + j)
-								seen = seen_with(item_at($parameters, j), kind)
-								$parameters = item_set($parameters, { index: j, replacement: seen })
+								kind = LowerTypes.item_at(state.kinds, size - count + j)
+								seen = seen_with(LowerTypes.item_at($parameters, j), kind)
+								$parameters = LowerTypes.item_set($parameters, { index: j, replacement: seen })
 							}
-							$found = item_set(
+							$found = LowerTypes.item_set(
 								$found,
 								{ index: callee, replacement: { ..had, parameters: $parameters } },
 							)
@@ -2494,17 +2081,17 @@ found_signatures = |context, { index, states, earlier_finds }| {
 				}
 				match callee_kind {
 					Ok(MethodOf(callee)) => {
-						had = item_at($found, callee)
+						had = LowerTypes.item_at($found, callee)
 						if had.parameters.len() == count + 1 {
 							given = [
-								item_at(state.kinds, size - 2 - count),
+								LowerTypes.item_at(state.kinds, size - 2 - count),
 							].concat(state.kinds.drop_first(size - count))
 							var $parameters = had.parameters
 							for j in 0..<(count + 1) {
-								seen = seen_with(item_at($parameters, j), item_at(given, j))
-								$parameters = item_set($parameters, { index: j, replacement: seen })
+								seen = seen_with(LowerTypes.item_at($parameters, j), LowerTypes.item_at(given, j))
+								$parameters = LowerTypes.item_set($parameters, { index: j, replacement: seen })
 							}
-							$found = item_set(
+							$found = LowerTypes.item_set(
 								$found,
 								{ index: callee, replacement: { ..had, parameters: $parameters } },
 							)
@@ -2516,9 +2103,9 @@ found_signatures = |context, { index, states, earlier_finds }| {
 			(Seen(state), Return) =>
 				match state.kinds.last() {
 					Ok(kind) if !context.is_main => {
-						had = item_at($found, index)
+						had = LowerTypes.item_at($found, index)
 						result = seen_with(had.result, kind)
-						$found = item_set($found, { index, replacement: { ..had, result } })
+						$found = LowerTypes.item_set($found, { index, replacement: { ..had, result } })
 					}
 					_ => {}
 				}
@@ -2607,16 +2194,6 @@ replaced_shape = |states, site| {
 ## `backend`): for now its whole function, lowered from the bytecode.
 WrittenWith : { function : Wasm.Function }
 
-## What the gathering's walks settled, for the last lowering: the
-## signatures they read (`signatures_of`'s), each code's walk in the pass
-## that settled them, and whether the top-level constants are those the
-## walks read, with no pending site.
-Settled : {
-	signatures : List(Signature),
-	walks : List([Unwalked, Walked(StatesWalk)]),
-	constants_kept : Bool,
-}
-
 ## The states of a code's last lowering, as `states_of` finds them: its
 ## walk in the pass that settled the signatures where that walk is the same
 ## computation (`reads_kept`), and a walk of its own otherwise.
@@ -2661,21 +2238,21 @@ reads_kept = |context, { walk, settled }| {
 		return False
 	}
 	rested = |kinds| kinds.map(resting_kind)
-	clear = |kinds| !kinds.any(is_pending_kind)
-	gathered_own = item_at(settled.signatures, context.index).parameters
+	clear = |kinds| !kinds.any(LowerTypes.is_pending_kind)
+	gathered_own = LowerTypes.item_at(settled.signatures, context.index).parameters
 	own_kept = rested(gathered_own) == rested(context.signature.parameters) and clear(gathered_own)
 	constructors_kept = context.classes.all(
 		|class| {
-			was = item_at(settled.signatures, class.construct).parameters
+			was = LowerTypes.item_at(settled.signatures, class.construct).parameters
 			clear(was) and rested(was) == rested(
-				item_at(context.signatures, class.construct).parameters,
+				LowerTypes.item_at(context.signatures, class.construct).parameters,
 			)
 		},
 	)
 	results_kept = called_codes(context.code, walk.states).all(
 		|callee| {
-			was = item_at(settled.signatures, callee).result
-			!is_pending_kind(was) and was == item_at(context.signatures, callee).result
+			was = LowerTypes.item_at(settled.signatures, callee).result
+			!LowerTypes.is_pending_kind(was) and was == LowerTypes.item_at(context.signatures, callee).result
 		},
 	)
 	empty_literal = context.code.ops.any(
@@ -2693,7 +2270,7 @@ reads_kept = |context, { walk, settled }| {
 	states = walk.states
 	var $at = 0
 	while $at < states.len() {
-		checked = match (item_at(states, $at), item_at(context.code.ops, $at)) {
+		checked = match (LowerTypes.item_at(states, $at), LowerTypes.item_at(context.code.ops, $at)) {
 			(Seen(state), Return) | (Seen(state), Call(_)) | (Seen(state), CallMethod(_)) =>
 				successors(context, { at: $at, state }).is_ok()
 			_ => True
@@ -2704,15 +2281,6 @@ reads_kept = |context, { walk, settled }| {
 		$at = $at + 1
 	}
 	True
-}
-
-## Whether a kind names an array or an object with a pending site in it
-## (Fields.is_pending).
-is_pending_kind : Kind -> Bool
-is_pending_kind = |kind| match kind {
-	Array(items) => Fields.is_item_pending(items)
-	Object(shape) => Fields.is_pending(Object(shape))
-	_ => False
 }
 
 ## The function of one code, as its context says to lower it.
@@ -2774,7 +2342,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 	}
 	var $locals = []
 	for slot in parameters..<code.frame_size {
-		local = match item_at(holds, slot) {
+		local = match LowerTypes.item_at(holds, slot) {
 			HoldsText | HoldsArray(_) | HoldsObject(_) => I64
 			HoldsBoolean => I32
 			_ if context.integer_slots.contains(slot) => I64
@@ -2796,7 +2364,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		first = parameters + $locals.len()
 		$places = $places.append({ site, first })
 		fields = replaced_shape(states, site)
-		$locals = $locals.concat(fields.map(|keyed| value_type(kind_of_field(keyed.field))))
+		$locals = $locals.concat(fields.map(|keyed| LowerTypes.value_type(LowerTypes.kind_of_field(keyed.field))))
 	}
 	layout = {
 		frame: code.frame_size,
@@ -2856,7 +2424,7 @@ function_lowered = |{ context, parameters, shared, type_index, settled }| {
 		$owned = $owned.insert(site, parameters + $locals.len())
 		$locals = $locals.append(I64)
 	}
-	branch_free = first_by_key(tests, { key: |test| test.first, value: |test| test })
+	branch_free = LowerTypes.first_by_key(tests, { key: |test| test.first, value: |test| test })
 	lowering = {
 		..context,
 		branch_free,
@@ -3253,11 +2821,11 @@ slot_uses_of : Bytecode.Program,
 slot_uses_of = |program, { top_slots, classes }| {
 	var $makers = List.repeat(Err(NoMaker), program.codes.len())
 	for maker in 0..<program.codes.len() {
-		for instruction in item_at(program.codes, maker).ops {
+		for instruction in LowerTypes.item_at(program.codes, maker).ops {
 			match instruction {
 				MakeClosure({ code, captures, .. }) =>
 					if $makers.get(code) == Ok(Err(NoMaker)) {
-						$makers = item_set(
+						$makers = LowerTypes.item_set(
 							$makers,
 							{ index: code, replacement: Ok({ maker, captures }) },
 						)
@@ -3290,17 +2858,17 @@ slot_uses : Bytecode.Program,
 	makers : List(Maker),
 } -> List(SlotUse)
 slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
-	code = item_at(program.codes, index)
+	code = LowerTypes.item_at(program.codes, index)
 	var $uses = List.repeat(Plain, code.frame_size)
 	for each in declarations(code.ops) {
 		if each.slot < code.frame_size {
-			$uses = item_set($uses, { index: each.slot, replacement: Known(each.made) })
+			$uses = LowerTypes.item_set($uses, { index: each.slot, replacement: Known(each.made) })
 		}
 	}
 	if index == program.main {
 		for slot in top_slots {
 			if slot < code.frame_size {
-				$uses = item_set($uses, { index: slot, replacement: Constant(slot) })
+				$uses = LowerTypes.item_set($uses, { index: slot, replacement: Constant(slot) })
 			}
 		}
 		# A class's boxes, each set once before the first call (Classes.roc).
@@ -3311,7 +2879,7 @@ slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
 				(class.class_slot, Known(class.maker)),
 			] {
 				if slot < code.frame_size {
-					$uses = item_set($uses, { index: slot, replacement: held })
+					$uses = LowerTypes.item_set($uses, { index: slot, replacement: held })
 				}
 			}
 		}
@@ -3331,7 +2899,7 @@ slot_uses = |program, { index, fuel, top_slots, classes, makers }| {
 							makers,
 						},
 					)
-					$uses = item_set($uses, { index: slot, replacement: found })
+					$uses = LowerTypes.item_set($uses, { index: slot, replacement: found })
 				}
 			_ => {}
 		}
@@ -3403,17 +2971,17 @@ slot_holds = |states, frame| {
 	var $holds = List.repeat(Unset, frame)
 	var $last = []
 	for at in 0..<states.len() {
-		match item_at(states, at) {
+		match LowerTypes.item_at(states, at) {
 			Seen(seen) =>
 				if seen.holds != $last {
 					var $slot = 0
 					for held in seen.holds {
 						if held != Unset {
-							had = item_at($holds, $slot)
+							had = LowerTypes.item_at($holds, $slot)
 							if had == Unset {
-								$holds = item_set($holds, { index: $slot, replacement: held })
+								$holds = LowerTypes.item_set($holds, { index: $slot, replacement: held })
 							} else if held != had {
-								return Err({ at, why: mixed_said(had, held) })
+								return Err({ at, why: LowerTypes.mixed_said(had, held) })
 							}
 						}
 						$slot = $slot + 1
@@ -3442,16 +3010,16 @@ walked_states = |context, parameters| {
 	var $holds = List.repeat(Unset, frame)
 	for slot in 0..<parameters {
 		if slot < frame {
-			$assigned = item_set($assigned, { index: slot, replacement: True })
+			$assigned = LowerTypes.item_set($assigned, { index: slot, replacement: True })
 			held = match context.signature.parameters.get(slot) {
 				Ok(kind) =>
-					match holds_of(kind) {
+					match LowerTypes.holds_of(kind) {
 						Holding(found) => found
 						NotHeld => HoldsNumber
 					}
 				Err(_) => HoldsNumber
 			}
-			$holds = item_set($holds, { index: slot, replacement: held })
+			$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
 		}
 	}
 	var $states = List.repeat(Unseen, size)
@@ -3460,7 +3028,7 @@ walked_states = |context, parameters| {
 	}
 	var $clean = True
 	first = Seen({ kinds: [], assigned: $assigned, holds: $holds })
-	$states = item_set($states, { index: 0, replacement: first })
+	$states = LowerTypes.item_set($states, { index: 0, replacement: first })
 	var $work = [0]
 	# Each pass of a place can only take slots out of its assigned ones and
 	# give a slot that held nothing a kind, so the work ends; the bound is
@@ -3491,11 +3059,11 @@ walked_states = |context, parameters| {
 					if next.to >= size {
 						return Err({ at, why: "code that runs past its end" })
 					}
-					merged = merged_state(item_at($states, next.to), next.state)
+					merged = merged_state(LowerTypes.item_at($states, next.to), next.state)
 					match merged {
 						Same => {}
 						Changed(made) => {
-							$states = item_set($states, { index: next.to, replacement: Seen(made) })
+							$states = LowerTypes.item_set($states, { index: next.to, replacement: Seen(made) })
 							$work = $work.append(next.to)
 						}
 						Clash(_) if context.gathering => {
@@ -3524,12 +3092,12 @@ merged_state = |old, arriving_integers| match old {
 			# loop's head met again) copies neither of a large frame's lists.
 			var $changes = False
 			for slot in 0..<seen.assigned.len() {
-				had = item_at(seen.holds, slot)
-				held = item_at(arriving_integers.holds, slot)
+				had = LowerTypes.item_at(seen.holds, slot)
+				held = LowerTypes.item_at(arriving_integers.holds, slot)
 				if had != Unset and held != Unset and held != had {
-					return Clash(mixed_said(had, held))
+					return Clash(LowerTypes.mixed_said(had, held))
 				}
-				dropped = item_at(seen.assigned, slot) and !item_at(
+				dropped = LowerTypes.item_at(seen.assigned, slot) and !LowerTypes.item_at(
 					arriving_integers.assigned,
 					slot,
 				)
@@ -3543,14 +3111,14 @@ merged_state = |old, arriving_integers| match old {
 				var $merged = seen.assigned
 				var $holds = seen.holds
 				for slot in 0..<seen.assigned.len() {
-					both = item_at(seen.assigned, slot) and item_at(
+					both = LowerTypes.item_at(seen.assigned, slot) and LowerTypes.item_at(
 						arriving_integers.assigned,
 						slot,
 					)
-					$merged = item_set($merged, { index: slot, replacement: both })
-					if item_at(seen.holds, slot) == Unset {
-						held = item_at(arriving_integers.holds, slot)
-						$holds = item_set($holds, { index: slot, replacement: held })
+					$merged = LowerTypes.item_set($merged, { index: slot, replacement: both })
+					if LowerTypes.item_at(seen.holds, slot) == Unset {
+						held = LowerTypes.item_at(arriving_integers.holds, slot)
+						$holds = LowerTypes.item_set($holds, { index: slot, replacement: held })
 					}
 				}
 				Changed({
@@ -3573,7 +3141,7 @@ successors = |context, { at, state }| {
 		scalars: Unplaced,
 	}
 	low = run_start(state, { layout, out: [] })
-	instruction = item_at(context.code.ops, at)
+	instruction = LowerTypes.item_at(context.code.ops, at)
 	match instruction {
 		Jump(_) | Loop(_) =>
 			match Successors.of(instruction, at) {
@@ -3690,7 +3258,7 @@ body_instructions = |context, { states, items, layout }| {
 				} else {
 					run_start(state_at(states, at), { layout, out: $low.out })
 				}
-				instruction = item_at(context.code.ops, at)
+				instruction = LowerTypes.item_at(context.code.ops, at)
 				lowered = match context.branch_free.get(at) {
 					Ok(test) => {
 						$free_first = at
@@ -3710,7 +3278,7 @@ body_instructions = |context, { states, items, layout }| {
 				}
 				jumped = jump_lowered(
 					context,
-					{ low, instruction: item_at(context.code.ops, at) },
+					{ low, instruction: LowerTypes.item_at(context.code.ops, at) },
 				).map_err(|why| { at, why })?
 				$low = jumped.low
 				$running = False
@@ -3766,10 +3334,6 @@ Hoisted : {
 	test_instructions : List(Wasm.Instruction),
 	sites : List(Ast.Where),
 }
-
-## A structure's item to lower, and whether it is in a hoisted loop's
-## tested copy, whose sites have no test of their own.
-Planned : { structured : Structure.Item, fast : Bool }
 
 ## The structure's items with each hoisted loop made two (`loop_hoisting`):
 ## `if` the test passes, a copy whose sites are lowered with no test of their
@@ -4004,7 +3568,7 @@ loop_hoisting = |context, { states, back }| {
 	var $written = []
 	var $inner = False
 	for at in head..<back {
-		instruction = item_at(ops, at)
+		instruction = LowerTypes.item_at(ops, at)
 		# An instruction SlotEffects.roc doesn't name: nothing hoisted.
 		match SlotEffects.of(instruction) {
 			Ok(effect) if at != back - 2 => {
@@ -4208,7 +3772,7 @@ site_consumer = |
 		Ok(Seen(seen)) => seen.kinds.len()
 		_ => return Err(NoSite)
 	}
-	match item_at(ops, at) {
+	match LowerTypes.item_at(ops, at) {
 		GetIndex(site) if size == depth => Ok(site)
 		SetIndex(site) if size == depth + 1 => Ok(site)
 		Return => Err(NoSite)
@@ -4229,46 +3793,6 @@ site_consumer = |
 			}
 	}
 }
-
-## An `if (a && b && ...) n++` (or `n--`) lowered with no branch
-## (`branch_free_tests`): `n` steps by the test's `i32`, 0 or 1. `first` is
-## the place of the first jump after `a`, which is lowered as it was;
-## `jumps` are the test's jumps, straight code to the structure; `last` is
-## the step's `Pop`; `operands` are the reads after `a`.
-BranchFree : {
-	first : U64,
-	last : U64,
-	jumps : List(U64),
-	operands : List(FreeOperand),
-	counter : U64,
-	step_at : U64,
-	step : Bytecode.Op,
-}
-
-## A read `&&` may take with no branch: a boolean local, an item of a
-## `boolean[]` local at an `Integer` local, or a comparison of two `Integer`
-## locals or whole literals. None has an effect, and none traps but the
-## item's read outside its array, which stays checked mode's (below).
-FreeOperand : [
-	Flag(U64),
-	Item(
-		{
-			array : U64,
-			index : U64,
-			site : Ast.Where,
-		},
-	),
-	Compared(
-		{
-			left : Leaf,
-			right : Leaf,
-			operator : Ast.BinaryOperator,
-		},
-	),
-]
-
-## A comparison's side: an `Integer` local or a whole literal.
-Leaf : [Slot(U64), Whole(I64)]
 
 ## The `if`s of a code whose test is a value `a` and then `&&` of reads on
 ## the allow-list (`free_operand`), and whose one statement steps an
@@ -4294,9 +3818,9 @@ branch_free_tests = |context, states| {
 	count = ops.len()
 	while $at + 2 < count {
 		match (
-			item_at(ops, $at),
-			item_at(ops, $at + 1),
-			item_at(ops, $at + 2),
+			LowerTypes.item_at(ops, $at),
+			LowerTypes.item_at(ops, $at + 1),
+			LowerTypes.item_at(ops, $at + 2),
 		) {
 			(
 				JumpIfFalse(2),
@@ -4386,7 +3910,7 @@ branch_free_test = |context, { states, landed, jump, counter }| {
 			$reading = False
 		} else {
 			$start = $start - 1
-			read_alone = match item_at(ops, $start) {
+			read_alone = match LowerTypes.item_at(ops, $start) {
 				LoadLocal(_) | PushNumber(_) | PushBoolean(_) | GetIndex(_) => True
 				Binary(_, _) | Unary(_, _) | GetProperty("length", _) => True
 				_ => False
@@ -4424,7 +3948,7 @@ branch_free_test = |context, { states, landed, jump, counter }| {
 		operands: $operands,
 		counter,
 		step_at: jump + 1,
-		step: item_at(ops, jump + 1),
+		step: LowerTypes.item_at(ops, jump + 1),
 	})
 }
 
@@ -4637,7 +4161,7 @@ expect {
 
 ## The state the pass found at a place the structure reaches.
 state_at : States, U64 -> State
-state_at = |states, at| match item_at(states, at) {
+state_at = |states, at| match LowerTypes.item_at(states, at) {
 	Seen(seen) => seen
 	Unseen => crash "Lower.state_at: the structure reaches only places the pass reached"
 }
@@ -4674,28 +4198,6 @@ resting_kind = |kind| match kind {
 	other => other
 }
 
-## A kind's name, for a refusal.
-kind_said : Kind -> Str
-kind_said = |kind| match kind {
-	Number | Integer => "a number"
-	Text => "a string"
-	Boolean => "a boolean"
-	Array(_) => "an array"
-	ArrayPush => "an array's `push`"
-	Object(_) | Scalar(_) => "an object"
-	Function(_) => "a function"
-	Console => "console"
-	Log => "console.log"
-	Undefined => "undefined"
-	MathObject => "Math"
-	MathMethod(name) => "`Math.${name}`"
-	ClassTable(name) => "the class `${name}`'s table"
-	MethodOf(_) => "a method"
-	Conversion({ name, .. }) => "`${name}`"
-	Process => "`process`"
-	NumberFunction => "`Number`"
-}
-
 ## The local holding the value of a kind at a depth of the stack: past the
 ## frame's slots and the two scratch `f64`s, an `f64` and an `i32` a depth;
 ## a string's past the scratch `i64`, an `i64` a depth.
@@ -4711,7 +4213,7 @@ depth_local = |low, { depth, kind }| match kind {
 ## for a kind with no wasm value.
 read_instructions : Low, U64 -> List(Wasm.Instruction)
 read_instructions = |low, depth| {
-	entry = item_at(low.stack_entries, depth)
+	entry = LowerTypes.item_at(low.stack_entries, depth)
 	match entry.held {
 		Virtual => []
 		_ => [LocalGet(depth_local(low, { depth, kind: entry.kind }))]
@@ -4731,11 +4233,11 @@ spill = |given| {
 	count = $stack.len()
 	for back in 0..<count {
 		depth = count - 1 - back
-		entry = item_at($stack, depth)
+		entry = LowerTypes.item_at($stack, depth)
 		match entry.held {
 			OnStack => {
 				$out = $out.append(LocalSet(depth_local(low, { depth, kind: entry.kind })))
-				$stack = item_set(
+				$stack = LowerTypes.item_set(
 					$stack,
 					{ index: depth, replacement: { kind: entry.kind, held: InLocal } },
 				)
@@ -4785,7 +4287,7 @@ kind_converted : Low,
 	to : Kind,
 } -> Low
 kind_converted = |low, { depth, from, to }| {
-	entry = item_at(low.stack_entries, depth)
+	entry = LowerTypes.item_at(low.stack_entries, depth)
 	if entry.kind != from {
 		return low
 	}
@@ -4801,7 +4303,7 @@ kind_converted = |low, { depth, from, to }| {
 				conversion,
 				LocalSet(depth_local(low, { depth, kind: to })),
 			]
-			stack = item_set(
+			stack = LowerTypes.item_set(
 				low.stack_entries,
 				{ index: depth, replacement: { kind: to, held: InLocal } },
 			)
@@ -4818,12 +4320,12 @@ kind_converted = |low, { depth, from, to }| {
 			count = $stack.len()
 			for back in 0..<(count - 1 - depth) {
 				above = count - 1 - back
-				over = item_at($stack, above)
+				over = LowerTypes.item_at($stack, above)
 				if over.held == OnStack {
 					$out = $out.append(
 						LocalSet(depth_local(rest, { depth: above, kind: over.kind })),
 					)
-					$stack = item_set(
+					$stack = LowerTypes.item_set(
 						$stack,
 						{ index: above, replacement: { ..over, held: InLocal } },
 					)
@@ -4839,7 +4341,7 @@ kind_converted = |low, { depth, from, to }| {
 				(Ok(I64Const(whole)), Number) => $out.drop_last(1).append(F64Const(whole.to_f64()))
 				_ => $out.append(conversion)
 			}
-			stack = item_set($stack, { index: depth, replacement: { kind: to, held: OnStack } })
+			stack = LowerTypes.item_set($stack, { index: depth, replacement: { kind: to, held: OnStack } })
 			{ ..rest, stack_entries: stack, out: converted }
 		}
 		Virtual => low
@@ -4864,7 +4366,7 @@ operands = |low, count| {
 	var $ordered = True
 	var $at = base
 	while $at < size {
-		match item_at(low.stack_entries, $at).held {
+		match LowerTypes.item_at(low.stack_entries, $at).held {
 			InLocal => {
 				$local = True
 			}
@@ -4884,7 +4386,7 @@ operands = |low, count| {
 	rest = { ..ready, out: [] }
 	var $i = 0
 	while $i < count {
-		if item_at(rest.stack_entries, base + $i).held == InLocal {
+		if LowerTypes.item_at(rest.stack_entries, base + $i).held == InLocal {
 			$out = $out.concat(read_instructions(rest, base + $i))
 		}
 		$i = $i + 1
@@ -4930,10 +4432,10 @@ shuffle = |low, { count, picks }| {
 	for i in picks {
 		$out = $out.concat(read_instructions(rest, base + i))
 	}
-	made = picks.map(|i| item_at(top, i))
+	made = picks.map(|i| LowerTypes.item_at(top, i))
 	for back in 0..<made.len() {
 		place = made.len() - 1 - back
-		entry = item_at(made, place)
+		entry = LowerTypes.item_at(made, place)
 		if entry.held != Virtual {
 			$out = $out.append(
 				LocalSet(depth_local(rest, { depth: base + place, kind: entry.kind })),
@@ -4951,7 +4453,7 @@ shuffle = |low, { count, picks }| {
 with_assigned : Low, { slot : U64, assigned : Bool } -> Low
 with_assigned = |low, { slot, assigned }|
 	if slot < low.assigned.len() {
-		{ ..low, assigned: item_set(low.assigned, { index: slot, replacement: assigned }) }
+		{ ..low, assigned: LowerTypes.item_set(low.assigned, { index: slot, replacement: assigned }) }
 	} else {
 		low
 	}
@@ -4960,7 +4462,7 @@ with_assigned = |low, { slot, assigned }|
 with_held : Low, { slot : U64, held : Holds } -> Low
 with_held = |low, { slot, held }|
 	if slot < low.holds.len() {
-		{ ..low, holds: item_set(low.holds, { index: slot, replacement: held }) }
+		{ ..low, holds: LowerTypes.item_set(low.holds, { index: slot, replacement: held }) }
 	} else {
 		low
 	}
@@ -5081,7 +4583,7 @@ variable_written = |context, { low, slot, keep }| {
 		(Plain, Scalar(replaced)) => {
 			had = held_by(taken.low, slot)
 			if had != Unset and had != HoldsScalar(replaced) {
-				return Err(mixed_said(had, HoldsScalar(replaced)))
+				return Err(LowerTypes.mixed_said(had, HoldsScalar(replaced)))
 			}
 			written = if keep {
 				push(taken.low, { kind, instructions: [] })
@@ -5091,14 +4593,14 @@ variable_written = |context, { low, slot, keep }| {
 			assigned = with_assigned(written, { slot, assigned: True })
 			Ok(with_held(assigned, { slot, held: HoldsScalar(replaced) }))
 		}
-		(Plain, value) if is_value(value) => {
-			held = match holds_of(kind) {
+		(Plain, value) if LowerTypes.is_value(value) => {
+			held = match LowerTypes.holds_of(kind) {
 				Holding(found) => found
 				NotHeld => crash "Lower.slot_written: a value of these kinds is held"
 			}
 			had = held_by(taken.low, slot)
 			if had != Unset and had != held {
-				return Err(mixed_said(had, held))
+				return Err(LowerTypes.mixed_said(had, held))
 			}
 			written = if keep {
 				push(taken.low, { kind, instructions: [LocalTee(slot)] })
@@ -5109,7 +4611,7 @@ variable_written = |context, { low, slot, keep }| {
 			Ok(with_held(assigned, { slot, held }))
 		}
 		(Plain, Function(_)) => Err("a function used as a value")
-		(Plain, other) => Err("a variable holding ${kind_said(other)}")
+		(Plain, other) => Err("a variable holding ${LowerTypes.kind_said(other)}")
 		(Known(made), Function(written)) if made == written and !keep =>
 			Ok(with_assigned(taken.low, { slot, assigned: True }))
 		(Known(_), _) => Err("a function declaration's name assigned")
@@ -5224,18 +4726,18 @@ slot_sum = |context, { low, slot }| {
 			]
 			Ok(push(taken.low, { kind: Text, instructions: code }))
 		}
-		(HoldsText, other) => Err("`+=` of ${kind_said(other)} to a string")
+		(HoldsText, other) => Err("`+=` of ${LowerTypes.kind_said(other)} to a string")
 		(HoldsBoolean, _) => Err("`+=` to a boolean")
 		(HoldsArray(_), _) => Err("`+=` to an array")
 		(HoldsObject(_), _) | (HoldsScalar(_), _) => Err("`+=` to an object")
-		(_, Text) => Err(mixed_slot)
+		(_, Text) => Err(LowerTypes.mixed_slot)
 		(_, Number) => Ok(
 			push(
 				taken.low,
 				{ kind: Number, instructions: [LocalGet(changed), F64Add, LocalTee(changed)] },
 			),
 		)
-		(_, other) => Err("`+=` of ${kind_said(other)}")
+		(_, other) => Err("`+=` of ${LowerTypes.kind_said(other)}")
 	}
 }
 
@@ -5268,7 +4770,7 @@ test_instructions = |frame, { kind, falsy }| {
 		Boolean => []
 		# An array and an object are always truthy.
 		Array(_) | Object(_) => [Drop, I32Const(1)]
-		other => return Err("a test of ${kind_said(other)}")
+		other => return Err("a test of ${LowerTypes.kind_said(other)}")
 	}
 	if falsy {
 		Ok(truthy.append(I32Eqz))
@@ -5287,7 +4789,7 @@ whole_instructions = |local| [
 	F64Eq,
 	LocalGet(local),
 	F64Abs,
-	F64Const(exact_limit),
+	F64Const(LowerTypes.exact_limit),
 	F64Le,
 	I32And,
 ]
@@ -5518,7 +5020,7 @@ binary_lowered = |given, { operator, checked }| {
 		code = integer_remainder_instructions({
 			dividend_instructions: read_instructions(ready, size - 2),
 			divisor_instructions: read_instructions(ready, size - 1),
-			remainder: printing_routine(routines, Printing.remainder_routine),
+			remainder: LowerTypes.printing_routine(routines, Printing.remainder_routine),
 		})
 		rest = { ..ready, stack_entries: ready.stack_entries.take_first(size - 2) }
 		return Ok(push(rest, { kind: Number, instructions: code }))
@@ -5568,7 +5070,7 @@ binary_lowered = |given, { operator, checked }| {
 	numbers = |code, kind|
 		match (left, right) {
 			(Number, Number) => Ok(push(taken.low, { kind, instructions: code }))
-			(Number, other) | (other, _) => Err("`${said}` of ${kind_said(other)}")
+			(Number, other) | (other, _) => Err("`${said}` of ${LowerTypes.kind_said(other)}")
 		}
 	concat = Call(routines + Strings.concat_routine)
 	joined = Call(routines + Strings.number_joined_routine)
@@ -5606,7 +5108,7 @@ binary_lowered = |given, { operator, checked }| {
 		Multiply => numbers([F64Mul], Number)
 		Divide => numbers([F64Div], Number)
 		Remainder => numbers(
-			remainder_instructions(frame, printing_routine(routines, Printing.remainder_routine)),
+			remainder_instructions(frame, LowerTypes.printing_routine(routines, Printing.remainder_routine)),
 			Number,
 		)
 		Less => ordering_lowered(
@@ -5651,12 +5153,12 @@ binary_lowered = |given, { operator, checked }| {
 					[I64Ne]
 				}
 				# Two values of different kinds are never the same.
-				_ if is_value(left) and is_value(right) => if same {
+				_ if LowerTypes.is_value(left) and LowerTypes.is_value(right) => if same {
 					[Drop, Drop, I32Const(0)]
 				} else {
 					[Drop, Drop, I32Const(1)]
 				}
-				_ => return Err("`${said}` of ${kind_said(left)} and ${kind_said(right)}")
+				_ => return Err("`${said}` of ${LowerTypes.kind_said(left)} and ${LowerTypes.kind_said(right)}")
 			}
 			Ok(push(taken.low, { kind: Boolean, instructions: compared }))
 		}
@@ -5744,7 +5246,7 @@ ordering_lowered = |{ low, left, right, said }, { number, sign }| {
 			I32Const(bound),
 			test,
 		]
-		(Number, other) | (other, _) => return Err("`${said}` of ${kind_said(other)}")
+		(Number, other) | (other, _) => return Err("`${said}` of ${LowerTypes.kind_said(other)}")
 	}
 	Ok(push(low, { kind: Boolean, instructions: code }))
 }
@@ -5760,7 +5262,7 @@ template_part = |context, { low, piece }| {
 	after = if piece == "" {
 		I64Const(0)
 	} else {
-		I64Const(text_bits(context, piece))
+		I64Const(LowerTypes.text_bits(context, piece))
 	}
 	joined = |substitution| {
 		if piece == "" {
@@ -5782,33 +5284,16 @@ template_part = |context, { low, piece }| {
 		[Text, Boolean] =>
 			joined([
 				If(Value(I64)),
-				I64Const(text_bits(context, "true")),
+				I64Const(LowerTypes.text_bits(context, "true")),
 				Else,
-				I64Const(text_bits(context, "false")),
+				I64Const(LowerTypes.text_bits(context, "false")),
 				End,
 			])
-		[Text, other] => return Err("a template literal's substitution of ${kind_said(other)}")
+		[Text, other] => return Err("a template literal's substitution of ${LowerTypes.kind_said(other)}")
 		_ => crash "Lower.template_part: a template's string under its substitution"
 	}
 	Ok(push(taken.low, { kind: Text, instructions: made }))
 }
-
-## Whether a kind is a value wasm holds: a number, a string or a boolean.
-is_value : Kind -> Bool
-is_value = |kind| match kind {
-	Number | Integer | Text | Boolean | Array(_) | Object(_) => True
-	_ => False
-}
-
-## A string constant's boxed bits.
-text_bits : Context, Str -> I64
-text_bits = |context, text| Strings.boxed_bits(text_address(context, text))
-
-## A string constant's address.
-text_address : Context, Str -> U64
-text_address = |context, text|
-	context.constants.get(text)
-		?? crash "Lower.text_address: every text pushed and every key written is a constant"
 
 ## The traps kava found at a place, in kava's order.
 traps_at : Context, Ast.Where -> List(LoweringBasics.Trap)
@@ -5878,14 +5363,14 @@ instruction_lowered = |context, { at, instruction, low }| {
 			}
 			kept = divided
 				and count == 2
-				and item_at(low.stack_entries, size - 2).kind == Integer
+				and LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
 				and is_safe_divisor(low)
 			# A division of two `Integer`s takes them as they are
 			# (`integer_division_instructions`).
 			whole = divided
 				and count == 2
-				and item_at(low.stack_entries, size - 2).kind == Integer
-				and item_at(low.stack_entries, size - 1).kind == Integer
+				and LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
+				and LowerTypes.item_at(low.stack_entries, size - 1).kind == Integer
 			var $j = 0
 			while $j < count {
 				depth = size - count + $j
@@ -5903,7 +5388,7 @@ instruction_lowered = |context, { at, instruction, low }| {
 		# store's into an array of numbers (`item_put`): its test against the
 		# length is one unsigned compare, with no double.
 		GetIndex(_) if size >= 2 => {}
-		SetIndex(_) if size >= 3 and is_numbers_array(item_at(low.stack_entries, size - 3)) => {
+		SetIndex(_) if size >= 3 and is_numbers_array(LowerTypes.item_at(low.stack_entries, size - 3)) => {
 			$low = number_at($low, size - 1)
 		}
 		_ => {
@@ -5978,7 +5463,7 @@ trap_of = |context, instruction| {
 ## count, and no value.
 trap_call_instructions : Context, { low : Low, message : Str } -> List(Wasm.Instruction)
 trap_call_instructions = |context, { low, message }| {
-	bytes = (text_address(context, message) + StringLayout.text_offset).to_i32_wrap()
+	bytes = (LowerTypes.text_address(context, message) + StringLayout.text_offset).to_i32_wrap()
 	count = message.count_utf8_bytes().to_i32_wrap()
 	[
 		I32Const(bytes),
@@ -5987,7 +5472,7 @@ trap_call_instructions = |context, { low, message }| {
 		I32Const(0),
 		I32Const(0),
 		I32Const(0),
-		Call(printing_routine(low.routines, Printing.trap_routine)),
+		Call(LowerTypes.printing_routine(low.routines, Printing.trap_routine)),
 	]
 }
 
@@ -5995,7 +5480,7 @@ trap_call_instructions = |context, { low, message }| {
 number_read_instructions : Low, U64 -> List(Wasm.Instruction)
 number_read_instructions = |low, depth| {
 	read = read_instructions(low, depth)
-	match item_at(low.stack_entries, depth).kind {
+	match LowerTypes.item_at(low.stack_entries, depth).kind {
 		Integer => read.append(F64ConvertI64S)
 		_ => read
 	}
@@ -6029,7 +5514,7 @@ store_guarded = |context, { low, instruction }| {
 		return low
 	}
 	ready = spill(low)
-	if item_at(ready.stack_entries, size - 2).kind != Integer {
+	if LowerTypes.item_at(ready.stack_entries, size - 2).kind != Integer {
 		# An index wasm holds as a double (a literal, an item read): the
 		# trap unless it is whole, not below 0 and not past the length, as
 		# `item_guarded`'s double path tests a read's (P4-M2).
@@ -6095,7 +5580,7 @@ item_guarded = |context, { low, step, instruction }| {
 		return low
 	}
 	ready = spill(low)
-	if item_at(ready.stack_entries, size - 1).kind == Integer {
+	if LowerTypes.item_at(ready.stack_entries, size - 1).kind == Integer {
 		# A whole index: below 0 is past the length unsigned.
 		whole_test = List.join([
 			read_instructions(ready, size - 1),
@@ -6197,7 +5682,7 @@ range_guarded = |context, { low, trap, instruction }| match trap {
 			UpdateLocal(_) => []
 			_ if ready.stack_entries.is_empty() => []
 			_ =>
-				if item_at(ready.stack_entries, ready.stack_entries.len() - 1).kind == Integer {
+				if LowerTypes.item_at(ready.stack_entries, ready.stack_entries.len() - 1).kind == Integer {
 					read_instructions(ready, ready.stack_entries.len() - 1)
 				} else {
 					[]
@@ -6301,7 +5786,7 @@ index_sum_trap = |context, { at, low }| {
 	}
 	checked = traps_at(context, read_at).any(|each| each.kind == Indexed)
 	size = low.stack_entries.len()
-	whole = size >= 2 and item_at(low.stack_entries, size - 1).kind == Integer
+	whole = size >= 2 and LowerTypes.item_at(low.stack_entries, size - 1).kind == Integer
 	if !checked or !whole or context.unchecked.contains(read_at) {
 		return Err(NotIndex)
 	}
@@ -6355,7 +5840,7 @@ instruction_made : Context,
 instruction_made = |context, { at, instruction, low }| match instruction {
 	PushNumber(x) => Ok(push(low, { kind: Number, instructions: [F64Const(x)] }))
 	PushText(text) => Ok(
-		push(low, { kind: Text, instructions: [I64Const(text_bits(context, text))] }),
+		push(low, { kind: Text, instructions: [I64Const(LowerTypes.text_bits(context, text))] }),
 	)
 	GetProperty(name, _) =>
 		match low.stack_entries.last() {
@@ -6379,7 +5864,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			Ok({ kind: Array(_), .. }) => Err("the property `${name}` of an array")
 			# `process.argv`, an array of strings (Arguments.roc's `array`).
 			Ok({ kind: Process, .. }) if name == "argv" => {
-				made = Call(arguments_routine(low.routines, Arguments.array_routine))
+				made = Call(LowerTypes.arguments_routine(low.routines, Arguments.array_routine))
 				taken = operands(low, 1)
 				Ok(push(taken.low, { kind: Array(Settled(Text)), instructions: [made] }))
 			}
@@ -6392,7 +5877,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 				Ok(
 					push(
 						taken.low,
-						{ kind: kind_of_field(found.field), instructions: [LocalGet(local)] },
+						{ kind: LowerTypes.kind_of_field(found.field), instructions: [LocalGet(local)] },
 					),
 				)
 			}
@@ -6596,10 +6081,10 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 						)
 						Ok({ ..taken.low, out: taken.low.out.concat(freed).append(Return) })
 					} else {
-						both = "${kind_said(returned)} and ${kind_said(context.signature.result)}"
+						both = "${LowerTypes.kind_said(returned)} and ${LowerTypes.kind_said(context.signature.result)}"
 						Err("a function returning ${both}")
 					}
-				other => Err("a function returning ${kind_said(other)}")
+				other => Err("a function returning ${LowerTypes.kind_said(other)}")
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
@@ -6657,7 +6142,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	IterStart(_) =>
 		match low.stack_entries.last() {
 			Ok({ kind: Array(_), .. }) => Ok(low)
-			Ok({ kind, .. }) => Err("a `for ... of` of ${kind_said(kind)}")
+			Ok({ kind, .. }) => Err("a `for ... of` of ${LowerTypes.kind_said(kind)}")
 			Err(_) => crash "Lower.instruction_lowered: a value to walk"
 		}
 	IterNext(_) => crash "Lower.instruction_lowered: a `for ... of`'s step is a jump"
@@ -6693,7 +6178,7 @@ unary_lowered = |low, { said, instructions }| {
 	taken = operands(low, 1)
 	match taken.kinds.first() ?? Undefined {
 		Number => Ok(push(taken.low, { kind: Number, instructions }))
-		other => Err("`${said}` of ${kind_said(other)}")
+		other => Err("`${said}` of ${LowerTypes.kind_said(other)}")
 	}
 }
 
@@ -6822,8 +6307,8 @@ conversion_called = |context, { low, name, count, at }| {
 	routines = low.routines
 	size = low.stack_entries.len()
 	whole_pair = size >= 3
-		and item_at(low.stack_entries, size - 2).kind == Integer
-		and item_at(low.stack_entries, size - 1).kind == Integer
+		and LowerTypes.item_at(low.stack_entries, size - 2).kind == Integer
+		and LowerTypes.item_at(low.stack_entries, size - 1).kind == Integer
 	if divides and whole_pair {
 		divided = |each| each.kind == Converted or each.kind == Divided
 		trap = match traps_at(context, at).find_first(divided) {
@@ -6894,8 +6379,8 @@ conversion_called = |context, { low, name, count, at }| {
 	}
 	code = match (name, found) {
 		("toI32", Ok(trap)) | ("toI64", Ok(trap)) => {
-			before = (text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
-			after = (text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
+			before = (LowerTypes.text_address(context, trap.before) + StringLayout.text_offset).to_i32_wrap()
+			after = (LowerTypes.text_address(context, trap.after) + StringLayout.text_offset).to_i32_wrap()
 			call = [
 				I32Const(before),
 				I32Const(trap.before.count_utf8_bytes().to_i32_wrap()),
@@ -6903,7 +6388,7 @@ conversion_called = |context, { low, name, count, at }| {
 				I32Const(1),
 				I32Const(after),
 				I32Const(trap.after.count_utf8_bytes().to_i32_wrap()),
-				Call(printing_routine(routines, Printing.trap_routine)),
+				Call(LowerTypes.printing_routine(routines, Printing.trap_routine)),
 			]
 			List.join([
 				[LocalSet(value)],
@@ -6956,12 +6441,12 @@ number_called = |{ low, count }| {
 	if count != 1 {
 		return Err("`Number` of ${count.to_str()} arguments")
 	}
-	number_call = Call(arguments_routine(low.routines, Arguments.number_routine))
+	number_call = Call(LowerTypes.arguments_routine(low.routines, Arguments.number_routine))
 	taken = operands(low, 1)
 	code = match taken.kinds {
 		[Text] => [number_call]
 		[Number] => []
-		[other] => return Err("`Number` of ${kind_said(other)}")
+		[other] => return Err("`Number` of ${LowerTypes.kind_said(other)}")
 		_ => crash "Lower.number_called: one argument"
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
@@ -6979,9 +6464,9 @@ call_declaration = |context, { low, count }| {
 	callee = callee_entry.kind
 	callee_code = match callee {
 		Function(found) => found
-		other => return Err("a call of ${kind_said(other)}")
+		other => return Err("a call of ${LowerTypes.kind_said(other)}")
 	}
-	match item_at(context.program.codes, callee_code).arguments {
+	match LowerTypes.item_at(context.program.codes, callee_code).arguments {
 		Each(parameters) if parameters == count => {}
 		Each(parameters) => {
 			wanted = "a function of ${parameters.to_str()} parameters"
@@ -6994,7 +6479,7 @@ call_declaration = |context, { low, count }| {
 	for kind in taken.kinds {
 		match kind {
 			Number | Integer | Text | Boolean | Array(_) | Object(_) => {}
-			other => return Err("an argument that is ${kind_said(other)}")
+			other => return Err("an argument that is ${LowerTypes.kind_said(other)}")
 		}
 	}
 	signature = context.signatures.get(callee_code) ?? crash "Lower: a signature a code"
@@ -7003,7 +6488,7 @@ call_declaration = |context, { low, count }| {
 		return Err("${why} (a parameter given two kinds)")
 	}
 	rest = { ..taken.low, stack_entries: taken.low.stack_entries.drop_last(1) }
-	called = Call(code_function(context.imported, callee_code))
+	called = Call(LowerTypes.code_function(context.imported, callee_code))
 	Ok(push(rest, { kind: signature.result, instructions: [called] }))
 }
 
@@ -7015,7 +6500,7 @@ is_method_call = |low, count| {
 	if size < count + 2 {
 		return False
 	}
-	match item_at(low.stack_entries, size - 1 - count).kind {
+	match LowerTypes.item_at(low.stack_entries, size - 1 - count).kind {
 		MethodOf(_) => True
 		_ => False
 	}
@@ -7026,20 +6511,20 @@ is_method_call = |low, count| {
 method_called : Context, { low : Low, count : U64 } -> Try(Low, Str)
 method_called = |context, { low, count }| {
 	size = low.stack_entries.len()
-	method = match item_at(low.stack_entries, size - 1 - count).kind {
+	method = match LowerTypes.item_at(low.stack_entries, size - 1 - count).kind {
 		MethodOf(found) => found
 		_ => crash "Lower.method_called: a method under its arguments"
 	}
-	match item_at(context.program.codes, method).arguments {
+	match LowerTypes.item_at(context.program.codes, method).arguments {
 		Each(parameters) if parameters == count + 1 => {}
 		_ => return Err("a method call whose arguments aren't its method's parameters")
 	}
 	taken = operands(low, count + 2)
-	kinds = [item_at(taken.kinds, 0)].concat(taken.kinds.drop_first(2))
+	kinds = [LowerTypes.item_at(taken.kinds, 0)].concat(taken.kinds.drop_first(2))
 	for kind in kinds {
 		match kind {
 			Number | Integer | Text | Boolean | Array(_) | Object(_) => {}
-			other => return Err("an argument that is ${kind_said(other)}")
+			other => return Err("an argument that is ${LowerTypes.kind_said(other)}")
 		}
 	}
 	signature = context.signatures.get(method) ?? crash "Lower: a signature a code"
@@ -7047,7 +6532,7 @@ method_called = |context, { low, count }| {
 		why = "a method call whose arguments' kinds are not its parameters'"
 		return Err("${why} (a parameter given two kinds)")
 	}
-	called = Call(code_function(context.imported, method))
+	called = Call(LowerTypes.code_function(context.imported, method))
 	Ok(push(taken.low, { kind: signature.result, instructions: [called] }))
 }
 
@@ -7070,7 +6555,7 @@ instance_made = |context, low| {
 	grow = objects_routine(taken.low, Objects.grow_routine)
 	var $code = [Call(objects_routine(taken.low, Objects.new_routine)), LocalSet(scratch)]
 	for slot in 0..<shape.len() {
-		keyed = item_at(shape, slot)
+		keyed = LowerTypes.item_at(shape, slot)
 		# The mark holds the class's number (Classes.roc's `table_value`), and
 		# the class's key true, as js-x86's does.
 		value = match keyed.field {
@@ -7083,7 +6568,7 @@ instance_made = |context, low| {
 		key_at = if slot == 0 {
 			context.mark_at
 		} else {
-			text_address(context, keyed.key)
+			LowerTypes.text_address(context, keyed.key)
 		}
 		added = Objects.added_instructions({
 			object_instructions: [LocalGet(scratch)],
@@ -7129,9 +6614,9 @@ array_made = |context, { low, count, at }| {
 		Ok(kind) => {
 			fields = items.map_try(
 				|each|
-					match field_of_kind(each) {
+					match LowerTypes.field_of_kind(each) {
 						Ok(found) => Ok(found)
-						Err(_) => Err("an array of ${kind_said(each)}")
+						Err(_) => Err("an array of ${LowerTypes.kind_said(each)}")
 					},
 			)?
 			# While the kinds are gathered, an empty literal among the items
@@ -7139,11 +6624,11 @@ array_made = |context, { low, count, at }| {
 			known = fields.find_first(|each| !Fields.is_pending(each))
 			chosen = known ?? (fields.first() ?? Number)
 			for i in 0..<fields.len() {
-				each_field = item_at(fields, i)
+				each_field = LowerTypes.item_at(fields, i)
 				pending = Fields.is_pending(each_field) or Fields.is_pending(chosen)
 				if each_field != chosen and !(context.gathering and pending) {
-					other = item_at(items, i)
-					return Err("an array literal of ${kind_said(kind)} and ${kind_said(other)}")
+					other = LowerTypes.item_at(items, i)
+					return Err("an array literal of ${LowerTypes.kind_said(kind)} and ${LowerTypes.kind_said(other)}")
 				}
 			}
 			Settled(chosen)
@@ -7188,7 +6673,7 @@ array_made = |context, { low, count, at }| {
 item_kind : Context, Fields.ArrayItem -> Try(Kind, Str)
 item_kind = |context, items| match Fields.apply_hints(items, context.hints) {
 	Pending(_) => Err("an item of an array nothing is put in")
-	Settled(field) => Ok(kind_of_field(field))
+	Settled(field) => Ok(LowerTypes.kind_of_field(field))
 }
 
 ## The field an array's items hold, for the code that makes, reads or writes
@@ -7209,15 +6694,15 @@ emitted_field = |context, items| match items {
 ## is still pending.
 item_fits : Context, { held : Fields.ArrayItem, given : Kind } -> Try({}, Str)
 item_fits = |context, { held: items, given }| {
-	field = field_of_kind(given).map_err(|_| "an array's item that is ${kind_said(given)}")?
+	field = LowerTypes.field_of_kind(given).map_err(|_| "an array's item that is ${LowerTypes.kind_said(given)}")?
 	pending = Fields.is_item_pending(items) or Fields.is_pending(field)
 	if Settled(field) == items or (context.gathering and pending) {
 		Ok({})
 	} else {
 		match item_kind(context, items) {
-			Ok(kind) if kind_said(kind) == kind_said(given) =>
+			Ok(kind) if LowerTypes.kind_said(kind) == LowerTypes.kind_said(given) =>
 				Err("an array of ${items_said(kind)} given one of another shape")
-			Ok(kind) => Err("an array of ${items_said(kind)} given ${kind_said(given)}")
+			Ok(kind) => Err("an array of ${items_said(kind)} given ${LowerTypes.kind_said(given)}")
 			Err(why) => Err(why)
 		}
 	}
@@ -7299,8 +6784,8 @@ item_read = |context, { low, at }| {
 			}
 			Ok(push(taken.low, { kind, instructions: code }))
 		}
-		[Array(_), other] => Err("an array's index that is ${kind_said(other)}")
-		[other, _] => Err("an index `[...]` of ${kind_said(other)}")
+		[Array(_), other] => Err("an array's index that is ${LowerTypes.kind_said(other)}")
+		[other, _] => Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
 		_ => crash "Lower.item_read: two operands"
 	}
 }
@@ -7392,8 +6877,8 @@ item_put = |context, { low, place, unchecked }| {
 		}
 		(AtIndex, [Array(found), Number, kind]) => (found, kind)
 		(AtIndex, [Array(_), other, _]) =>
-			return Err("an array's index that is ${kind_said(other)}")
-		(AtIndex, [other, _, _]) => return Err("an index `[...]` of ${kind_said(other)}")
+			return Err("an array's index that is ${LowerTypes.kind_said(other)}")
+		(AtIndex, [other, _, _]) => return Err("an index `[...]` of ${LowerTypes.kind_said(other)}")
 		(AtEnd, [Array(found), ArrayPush, kind]) => (found, kind)
 		_ => return Err("the method `push` of a value but an array")
 	}
@@ -7487,7 +6972,7 @@ items_pushed = |context, { low, count }| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
 	array = size - 2 - count
-	items = match item_at(ready.stack_entries, array).kind {
+	items = match LowerTypes.item_at(ready.stack_entries, array).kind {
 		Array(found) => found
 		_ => return Err("the method `push` of a value but an array")
 	}
@@ -7498,7 +6983,7 @@ items_pushed = |context, { low, count }| {
 	var $code = []
 	for j in 0..<count {
 		depth = array + 2 + j
-		given = item_at(ready.stack_entries, depth).kind
+		given = LowerTypes.item_at(ready.stack_entries, depth).kind
 		item_fits(context, { held: items, given }).map_err(|why| "a `push`: ${why}")?
 		dropped = if j == 0 {
 			[]
@@ -7538,7 +7023,7 @@ math_lowered = |low, { name, count }| {
 	taken = operands(low, count)
 	for kind in taken.kinds {
 		if kind != Number {
-			return Err("`Math.${name}` of ${kind_said(kind)}")
+			return Err("`Math.${name}` of ${LowerTypes.kind_said(kind)}")
 		}
 	}
 	code = Math.instructions(name, { count, scratch: frame })?
@@ -7554,28 +7039,6 @@ objects_routine = |
 	number,
 | low.routines + Strings.routines_count + Arrays.routines_count + number
 
-## What an object's field holds for a value of a kind, or the refusal of a
-## kind no field holds.
-field_of_kind : Kind -> Try(Fields.Field, Str)
-field_of_kind = |kind| match kind {
-	Number => Ok(Number)
-	Boolean => Ok(Boolean)
-	Text => Ok(Text)
-	Array(items) => Ok(Array(items))
-	Object(shape) => Ok(Object(shape))
-	other => Err("an object's field holding ${kind_said(other)}")
-}
-
-## The kind of the value a field holds.
-kind_of_field : Fields.Field -> Kind
-kind_of_field = |field| match field {
-	Number => Number
-	Boolean => Boolean
-	Text => Text
-	Array(items) => Array(items)
-	Object(shape) => Object(shape)
-}
-
 ## A refusal of a field written with a value of another kind than its own.
 field_mixed : {
 	key : Str,
@@ -7583,7 +7046,7 @@ field_mixed : {
 	given : Kind,
 } -> Str
 field_mixed = |{ key, had, given }|
-	"the field `${key}` holding ${kind_said(kind_of_field(had))} and ${kind_said(given)}"
+	"the field `${key}` holding ${LowerTypes.kind_said(LowerTypes.kind_of_field(had))} and ${LowerTypes.kind_said(given)}"
 
 ## An object literal's field `key: value`, the value on top and the object
 ## under it: a key new to the literal added at the next entry, and the
@@ -7596,13 +7059,13 @@ field_set = |context, { low, key }| {
 	}
 	ready = spill(low)
 	size = ready.stack_entries.len()
-	shape = match item_at(ready.stack_entries, size - 2).kind {
+	shape = match LowerTypes.item_at(ready.stack_entries, size - 2).kind {
 		Object(found) => found
 		Scalar(replaced) => return scalar_field_set(ready, { replaced, key })
 		_ => crash "Lower.field_set: a literal's object under its value"
 	}
-	given = item_at(ready.stack_entries, size - 1).kind
-	field = field_of_kind(given)?
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	field = LowerTypes.field_of_kind(given)?
 	object_instructions = read_instructions(ready, size - 2)
 	value_instructions = read_instructions(ready, size - 1)
 	(code, made) = match Objects.field_of(shape, key) {
@@ -7617,7 +7080,7 @@ field_set = |context, { low, key }| {
 				value_instructions,
 				slot: shape.len(),
 				field,
-				key_at: text_address(context, key),
+				key_at: LowerTypes.text_address(context, key),
 				grow: objects_routine(ready, Objects.grow_routine),
 			}
 			(Objects.added_instructions(added), shape.append({ key, field }))
@@ -7646,7 +7109,7 @@ property_read = |low, { shape, key }| {
 	found = object_entry({ shape, key })?
 	taken = operands(low, 1)
 	loaded = Objects.load_instructions(found)
-	Ok(push(taken.low, { kind: kind_of_field(found.field), instructions: loaded }))
+	Ok(push(taken.low, { kind: LowerTypes.kind_of_field(found.field), instructions: loaded }))
 }
 
 ## `o.k = v`, the value on top and the object under it: the value stored in
@@ -7656,17 +7119,17 @@ property_written : Low, Str -> Try(Low, Str)
 property_written = |low, key| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
-	shape = match item_at(ready.stack_entries, size - 2).kind {
+	shape = match LowerTypes.item_at(ready.stack_entries, size - 2).kind {
 		Object(found) => found
 		Scalar(replaced) => return scalar_written(ready, { replaced, key })
-		other => return Err("the property `${key}` set on ${kind_said(other)}")
+		other => return Err("the property `${key}` set on ${LowerTypes.kind_said(other)}")
 	}
 	found = match Objects.field_of(shape, key) {
 		Ok(entry) => entry
 		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
 	}
-	given = item_at(ready.stack_entries, size - 1).kind
-	if field_of_kind(given)? != found.field {
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	if LowerTypes.field_of_kind(given)? != found.field {
 		return Err(field_mixed({ key, had: found.field, given }))
 	}
 	value_instructions = read_instructions(ready, size - 1)
@@ -7691,10 +7154,10 @@ property_updated : Low, { key : Str, step : Bytecode.Update } -> Try(Low, Str)
 property_updated = |low, { key, step }| {
 	ready = spill(low)
 	size = ready.stack_entries.len()
-	shape = match item_at(ready.stack_entries, size - 1).kind {
+	shape = match LowerTypes.item_at(ready.stack_entries, size - 1).kind {
 		Object(found) => found
 		Scalar(replaced) => return scalar_updated(ready, { replaced, key, step })
-		other => return Err("`++` or `--` of the property `${key}` of ${kind_said(other)}")
+		other => return Err("`++` or `--` of the property `${key}` of ${LowerTypes.kind_said(other)}")
 	}
 	found = object_entry({ shape, key })?
 	if found.field != Number {
@@ -7777,8 +7240,8 @@ scalar_made = |low, site| {
 scalar_field_set : Low, { replaced : Replaced, key : Str } -> Try(Low, Str)
 scalar_field_set = |ready, { replaced, key }| {
 	size = ready.stack_entries.len()
-	given = item_at(ready.stack_entries, size - 1).kind
-	field = field_of_kind(given)?
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	field = LowerTypes.field_of_kind(given)?
 	(slot, made) = match Objects.field_of(replaced.shape, key) {
 		Ok(found) if found.field == field => (found.slot, replaced.shape)
 		Ok(found) => return Err(field_mixed({ key, had: found.field, given }))
@@ -7803,8 +7266,8 @@ scalar_written = |ready, { replaced, key }| {
 		Ok(entry) => entry
 		Err(Missing) => return Err("the key `${key}` added to an object after its literal")
 	}
-	given = item_at(ready.stack_entries, size - 1).kind
-	if field_of_kind(given)? != found.field {
+	given = LowerTypes.item_at(ready.stack_entries, size - 1).kind
+	if LowerTypes.field_of_kind(given)? != found.field {
 		return Err(field_mixed({ key, had: found.field, given }))
 	}
 	local = field_local(ready, { site: replaced.site, slot: found.slot })?
@@ -7875,13 +7338,13 @@ log_values = |{ low, name, count }| {
 	var $out = ready.out
 	rest = { ..ready, out: [] }
 	for i in 0..<count {
-		entry = item_at(rest.stack_entries, base + i)
+		entry = LowerTypes.item_at(rest.stack_entries, base + i)
 		last = i + 1 == count
 		host = match entry.kind {
 			Number => if last {
-				printing_routine(rest.routines, Printing.print_number_routine)
+				LowerTypes.printing_routine(rest.routines, Printing.print_number_routine)
 			} else {
-				printing_routine(rest.routines, Printing.write_number_routine)
+				LowerTypes.printing_routine(rest.routines, Printing.write_number_routine)
 			}
 			Text => if last {
 				rest.routines + Strings.print_routine
@@ -7889,11 +7352,11 @@ log_values = |{ low, name, count }| {
 				rest.routines + Strings.write_routine
 			}
 			Boolean => if last {
-				printing_routine(rest.routines, Printing.print_boolean_routine)
+				LowerTypes.printing_routine(rest.routines, Printing.print_boolean_routine)
 			} else {
-				printing_routine(rest.routines, Printing.write_boolean_routine)
+				LowerTypes.printing_routine(rest.routines, Printing.write_boolean_routine)
 			}
-			other => return Err("`console.log` of ${kind_said(other)}")
+			other => return Err("`console.log` of ${LowerTypes.kind_said(other)}")
 		}
 		$out = $out.concat(read_instructions(rest, base + i)).append(Call(host))
 	}
@@ -7942,12 +7405,12 @@ jump_lowered = |context, { low, instruction }| {
 			popped,
 		)
 		JumpIfSame(_) => {
-			under = item_at(kinds, size - 2)
+			under = LowerTypes.item_at(kinds, size - 2)
 			same = match (under, top) {
 				(Number, Number) => F64Eq
 				(Boolean, Boolean) => I32Eq
 				(Text, Text) => Call(ready.routines + Strings.equal_routine)
-				_ => return Err("a `switch` case of ${kind_said(under)} and ${kind_said(top)}")
+				_ => return Err("a `switch` case of ${LowerTypes.kind_said(under)} and ${LowerTypes.kind_said(top)}")
 			}
 			both = kinds.drop_last(2)
 			(
@@ -8262,7 +7725,7 @@ allocating_codes = |src| {
 		},
 	) ?? crash "Lower.allocating_codes: a module"
 	count = facts.program.codes.len()
-	routines = imports_count + count
+	routines = LowerTypes.imports_count + count
 	new = routines + Strings.routines_count + Arrays.routines_count + Objects.new_routine
 	calls_new = |function|
 		function.instructions.any(
