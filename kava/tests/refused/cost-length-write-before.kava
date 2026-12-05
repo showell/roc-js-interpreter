@@ -1,4 +1,4 @@
-// refused: cost: an array's `length` is written at line 3, so nothing bounds the size it sets by the claim: make a new array instead, `xs.slice(0, k)` (line 3, column 6)
+// refused: cost: the field `length` of `rs`, a { length: i64 }, is written at line 3, and kava holds every `length` written in a claimed function, so nothing bounds the size it sets by the claim: keep the count in a field of another name, `count` (line 3, column 6)
 function main(xs: i64[], k: i64, rs: { length: i64 }): i64 cost linear(xs.length) {
   rs.length = k;
   let c: i64 = 0;

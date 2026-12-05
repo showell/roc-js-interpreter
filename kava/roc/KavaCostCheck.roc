@@ -3367,19 +3367,59 @@ KavaCostCheck :: [].{
 				is_stepped_before = stepper == Punct("++") or stepper == Punct("--")
 				if is_length and (KavaCostCheck.is_writing(kind($at + 2)) or is_stepped_before) {
 					here = KavaState.token_at(reader, $at + 1)
-					written = "an array's `length` is written at line ${here.line.to_str()}"
+					line = here.line.to_str()
 					unbounded = "so nothing bounds the size it sets by the claim"
-					fix = "make a new array instead, `xs.slice(0, k)`"
-					return Err({
-						why: "cost: ${written}, ${unbounded}: ${fix}",
-						line: here.line,
-						column: here.column,
-					})
+					why = match KavaCostCheck.record_written({ reader, own, at: $at }) {
+						Ok({ name, text }) => {
+							field = "the field `length` of `${name}`, a ${text}"
+							written = "${field}, is written at line ${line}"
+							unsure = "and kava holds every `length` written in a claimed function"
+							fix = "keep the count in a field of another name, `count`"
+							"cost: ${written}, ${unsure}, ${unbounded}: ${fix}"
+						}
+						Err(Unwritten) => {
+							written = "an array's `length` is written at line ${line}"
+							fix = "make a new array instead, `xs.slice(0, k)`"
+							"cost: ${written}, ${unbounded}: ${fix}"
+						}
+					}
+					return Err({ why, line: here.line, column: here.column })
 				}
 				$at = $at + 1
 			}
 		}
 		Ok({})
+	}
+
+	## A record parameter written through: its name and its type as written.
+	WrittenField : { name : Str, text : Str }
+
+	## A `.length` write: the program, the claimed function it is judged
+	## under, and its `.`.
+	LengthWritten : {
+		reader : KavaState.State,
+		own : Str,
+		at : U64,
+	}
+
+	## The receiver of a `.length` write at `at` (its `.`), when it is a
+	## parameter of the claimed function `own` typed as a record: its name and
+	## its type as written, so the fault names the field it writes.
+	record_written : KavaCostCheck.LengthWritten -> Try(KavaCostCheck.WrittenField, [Unwritten])
+	record_written = |{ reader, own, at }| {
+		receiver = match KavaState.token_at(reader, at.minus_saturated(1)).kind {
+			Name(word) if at > 0 => word
+			_ => return Err(Unwritten)
+		}
+		claimed = reader.cost_claims.find_first(|costed| costed.name == own and own != "")
+		parameters = match claimed {
+			Ok(costed) => costed.parameters
+			Err(NotFound) => return Err(Unwritten)
+		}
+		match parameters.find_first(|parameter| parameter.name == Named(receiver)) {
+			Ok({ shape: Typed(Record(_), text), .. }) => Ok({ name: receiver, text })
+			_ => Err(Unwritten)
+		}
 	}
 
 	## The judging with each top-level function's summaries made, callees
@@ -5580,13 +5620,16 @@ KavaCostCheck :: [].{
 		"${nested}, which no claim term can name, as no claim names an item's size"
 	}
 
-	## The fix for a size the claim names by a name that is no parameter of
-	## the function (a top-level array): naming it again in the claim can't
-	## bound it, so the fix is to pass it in.
+	## The fix for a walk of a variable that shares a name of the claim's
+	## size but is no parameter of the function (one a nested function or a
+	## block declares): the claim's name bounds the parameter alone, so the
+	## fix is to pass the walked value in.
 	unparameterized_fix : Str -> Str
 	unparameterized_fix = |name| {
 		bound = "the claim's `${name}` bounds only a parameter of the function"
-		"${bound}: pass `${name}` as a parameter and claim it there"
+		array = "`${name}: T[]` for an array of T"
+		typed = "by what it holds, ${array}, `${name}: string` or `${name}: i64`"
+		"${bound}: pass `${name}` as a typed parameter, typed ${typed}, and claim it there"
 	}
 
 	## The second fix for a size a `requires` could bound

@@ -41,10 +41,13 @@
 --     exit 1, in each of strip, checked and counted modes (a static cost
 --     check's refusal in the first two: counted mode skips that check);
 --   - **a cost refusal hides no other fault:** the static cost check runs
---     before the type rules, so each refused program whose refusal is a
---     cost one is written in counted mode too, which runs every rule but
---     that check, and passes there (or is refused there with its own line,
---     by a rule that runs first): its types are right, not merely unread;
+--     before the type rules, so each refused program whose first line
+--     starts `// refused: cost: ` (the static cost check's refusals, and
+--     the claim rules', which also begin `cost: `) is written in counted
+--     mode too, which runs every rule but the static cost check, and
+--     passes there (or is refused there with its own line, by a rule that
+--     runs first): its types are right, not merely unread. A refusal of
+--     any other first line is held in every mode already;
 --   - **kava/tests/drafts/:** each program uses an addition kava refuses
 --     until its enforcement is built, and is refused as a refused test is,
 --     in every mode; and the drafts harness (kava-drafts, KavaDrafts.roc)

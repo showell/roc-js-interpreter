@@ -66,6 +66,11 @@ KavaProgram :: [].{
 				Guarded
 			},
 		})?
+		# Each claim's size is held to typed parameters before any other rule
+		# reads the program; the drafts harness judges no claim.
+		if additions == EnforcedOnly {
+			KavaRules.claims_measured(reader)?
+		}
 		KavaRules.ghosts_kept_apart(reader)?
 		judged = KavaOwnership.found_in(reader)?
 		# The rules that resolve a name find its variable here, read once from

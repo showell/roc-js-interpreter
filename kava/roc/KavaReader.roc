@@ -1275,6 +1275,7 @@ KavaReader :: [].{
 					KavaState.advance($reader),
 					{
 						contract_of: Plain,
+						kind: Method,
 						invariants: [],
 						name: "",
 						site: $reader.at,
@@ -1287,6 +1288,7 @@ KavaReader :: [].{
 						keyed,
 						{
 							contract_of: Plain,
+							kind: Method,
 							invariants: [],
 							name: "",
 							site: $reader.at,
@@ -1333,6 +1335,7 @@ KavaReader :: [].{
 	## for none, which a cost claim is measured by.
 	Placing : {
 		contract_of : KavaReader.Member,
+		kind : KavaState.FunctionKind,
 		invariants : List(KavaChecks.Clause),
 		name : Str,
 		# The token the function starts at as the subset's parser places it:
@@ -1365,6 +1368,7 @@ KavaReader :: [].{
 			named,
 			{
 				contract_of: Plain,
+				kind: Function,
 				invariants: [],
 				name: name,
 				site: reader.at.minus_saturated(1),
@@ -1401,10 +1405,6 @@ KavaReader :: [].{
 				},
 			),
 		)?
-		KavaReader.claim_measured(
-			clauses.reader,
-			{ parameters: parameters.parsed, claims: clauses.parsed.claims },
-		)?
 		invariants = match placing.contract_of {
 			Plain => []
 			_ => placing.invariants
@@ -1428,6 +1428,7 @@ KavaReader :: [].{
 			contracted,
 			{
 				contract: contract,
+				kind: placing.kind,
 				name: placing.name,
 				claims: clauses.parsed.claims,
 				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1470,10 +1471,6 @@ KavaReader :: [].{
 				},
 			),
 		)?
-		KavaReader.claim_measured(
-			clauses.reader,
-			{ parameters: arrow_head.parameters, claims: clauses.parsed.claims },
-		)?
 		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
 		contract = KavaReader.contract_of(clauses.parsed, signature)
 		contracted = KavaReader.with_contracted(
@@ -1491,6 +1488,7 @@ KavaReader :: [].{
 				arrow,
 				{
 					contract: contract,
+					kind: Arrow,
 					name: "",
 					claims: clauses.parsed.claims,
 					proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
@@ -1508,6 +1506,9 @@ KavaReader :: [].{
 					name: "",
 					claim: claim,
 					body: Unframed,
+					kind: Arrow,
+					parameters: contract.parameters,
+					result_said: contract.result != Untyped,
 				},
 			)
 			closed = {
@@ -1761,51 +1762,6 @@ KavaReader :: [].{
 		} else {
 			Ok({})
 		}
-	}
-
-	## A claim measures typed parameters alone: a name of its size that is a
-	## parameter with no type is refused at the claim, before any loop is
-	## judged, since what an untyped value is (an array, a string, a number,
-	## an object with a `length`) is a guess, and the claim's size would be
-	## one. The function's own parameters are its roots' candidates; a root
-	## that names no parameter is the cost check's to judge.
-	claim_measured : KavaState.State,
-	{
-		parameters : List(KavaChecks.Parameter),
-		claims : List(KavaState.Claim),
-	} -> Try({}, Lexer.Fault)
-	claim_measured = |reader, { parameters, claims }| {
-		is_untyped = |root| parameters.any(
-			|parameter| parameter.name == Named(root) and parameter.shape == Untyped,
-		)
-		for claim in claims {
-			match claim.over {
-				Over({ size, .. }) => {
-					match KavaCostSize.roots(size).find_first(is_untyped) {
-						Ok(root) => {
-							example = if KavaCostSize.is_length(size, root) {
-								"`${root}: i64[]` or `${root}: string`"
-							} else {
-								"`${root}: i64`"
-							}
-							why = Str.join_with(
-								[
-									"cost: the claim's size names `${root}`, ",
-									"a parameter with no type, ",
-									"and a claim measures typed parameters alone: ",
-									"type the parameter, ${example}",
-								],
-								"",
-							)
-							return Err(KavaState.fault_here({ ..reader, at: claim.token }, why))
-						}
-						Err(NotFound) => {}
-					}
-				}
-				Constant => {}
-			}
-		}
-		Ok({})
 	}
 
 	Clauses : {
@@ -2280,6 +2236,7 @@ KavaReader :: [].{
 	## for counted mode.
 	Costing : {
 		contract : KavaChecks.Contract,
+		kind : KavaState.FunctionKind,
 		name : Str,
 		claims : List(KavaState.Claim),
 		# Whether an `ensures` KavaContracts proves names `result` here.
@@ -2337,6 +2294,9 @@ KavaReader :: [].{
 				name: costing.name,
 				claim: claim,
 				body: Framed({ open: open, close: closing.start }),
+				kind: costing.kind,
+				parameters: contract.parameters,
+				result_said: contract.result != Untyped,
 			},
 		)
 		declared = if costing.name == "" {
@@ -2812,6 +2772,7 @@ KavaReader :: [].{
 				named,
 				{
 					contract_of: placing,
+					kind: if (placing == Constructor) Constructor else Method,
 					invariants: invariants,
 					name: "",
 					site: key.at,
@@ -3026,6 +2987,7 @@ KavaReader :: [].{
 			at_parameters,
 			{
 				contract_of: Plain,
+				kind: Function,
 				invariants: [],
 				name: "",
 				site: reader.at,

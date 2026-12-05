@@ -1,4 +1,4 @@
-// refused: cost: the claim's size names `xs`, a parameter with no type, and a claim measures typed parameters alone: type the parameter, `xs: i64[]` or `xs: string` (line 5, column 33)
+// refused: cost: the claim's size names `xs`, a parameter of `total` with no type, and a claim measures typed parameters alone: type it by what it holds, `xs: T[]` for an array of T, or `xs: string` (line 5, column 33)
 // A claim's size names `xs`, a parameter with no type: what an untyped
 // value is (an array, a string, an object with a `length`) is a guess, so
 // the claim is refused before any loop is judged.
