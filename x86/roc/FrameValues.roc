@@ -96,7 +96,6 @@ FrameValues :: [].{
 			return List.repeat(all_live, statements.len())
 		}
 		var $marked = Set.empty()
-		var $jumped = Set.empty()
 		# While loops, not `for`s, whose every step cost the dev build a
 		# thousand instructions and more on these hot walks.
 		var $at = 0
@@ -107,13 +106,11 @@ FrameValues :: [].{
 				Mark(label) => {
 					$marked = $marked.insert(label)
 				}
-				JmpTo(label) | JccTo({ condition: _, label }) => {
-					$jumped = $jumped.insert(label)
-				}
 				_ => {}
 			}
 		}
-		labels = settle_labels(statements, { marked: $marked, jumped: $jumped, stops })
+		jumped = jumped_labels(statements)
+		labels = settle_labels(statements, { marked: $marked, jumped, stops })
 		var $backward = List.with_capacity(statements.len())
 		var $live = all_live
 		var $back = statements.len()
@@ -144,21 +141,29 @@ FrameValues :: [].{
 		}
 }
 
-## Whether the function's frame is made once, taken down only just before
-## a `pop rbp`, and otherwise named only as the base of plain places. An
-## allow-list: one `push rbp`, with `mov rbp, rsp` right after it and only
-## there; before them (a function's entry through a value) nothing names
-## `rbp`; after them `mov rsp, rbp`, `pop rbp` only right after it, and any
-## other instruction only when it is a plain move of a place or `names_rbp`
-## knows it doesn't name `rbp`.
+## Whether each frame the function makes is made at one of its entries,
+## taken down only just before a `pop rbp`, and otherwise named only as the
+## base of plain places. An allow-list: `push rbp`, with `mov rbp, rsp`
+## right after it and only there, starts the function, or follows a `jmp`
+## or `ret` with no label between that a jump of the function names, so
+## only a call reaches it (a function a value may hold has a second entry,
+## each making the same frame, the first jumping past the second's
+## prologue). Before the first, nothing names `rbp`. After it, `mov rsp,
+## rbp`, `pop rbp` only right after that, and any other instruction only
+## when it is a plain move of a place or `names_rbp` knows it doesn't name
+## `rbp`.
 plain_frame : List(Assembly.Statement) -> Bool
 plain_frame = |statements| {
+	jumped = jumped_labels(statements)
 	var $before = Unframed
+	# Whether a label a jump names lies since the last `jmp` or `ret`.
+	var $jumped_into = False
 	for statement in statements {
 		match statement {
 			Instruction(instruction) => {
 				allowed = match (instruction, $before) {
 					(Push(Rbp), Unframed) => True
+					(Push(Rbp), Ended) => !$jumped_into
 					(MovRegReg({ to: Rbp, from: Rsp }), PushedRbp) => True
 					(_, PushedRbp) => False
 					(_, Unframed) => names_rbp(instruction) == Ok(False)
@@ -173,13 +178,44 @@ plain_frame = |statements| {
 					(Push(Rbp), _) => PushedRbp
 					(_, Unframed) => Unframed
 					(MovRegReg({ to: Rsp, from: Rbp }), _) => TookDownFrame
+					(Ret, _) => Ended
 					_ => Framed
+				}
+				$jumped_into = False
+			}
+			JmpTo(_) =>
+				match $before {
+					PushedRbp => return False
+					Unframed => {}
+					_ => {
+						$before = Ended
+						$jumped_into = False
+					}
+				}
+			Mark(label) => {
+				if jumped.contains(label) {
+					$jumped_into = True
 				}
 			}
 			_ => {}
 		}
 	}
 	$before != PushedRbp
+}
+
+## The labels the function's jumps name.
+jumped_labels : List(Assembly.Statement) -> Set(Str)
+jumped_labels = |statements| {
+	var $jumped = Set.empty()
+	for statement in statements {
+		match statement {
+			JmpTo(label) | JccTo({ condition: _, label }) => {
+				$jumped = $jumped.insert(label)
+			}
+			_ => {}
+		}
+	}
+	$jumped
 }
 
 ## Whether an instruction names `rbp`, as an operand or a memory operand's
@@ -1256,4 +1292,31 @@ expect {
 				framed([]),
 			].join(),
 		)
+}
+
+## A second entry's prologue passes after a `jmp`, when no jump of the
+## function names a label between, as a function a value may hold has one.
+expect {
+	prologue = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+	]
+	two_entries = |between, inside| [
+		[Assembly.Statement.Mark("value")],
+		prologue,
+		[JmpTo("body")],
+		between,
+		prologue,
+		[Mark("body")],
+		inside,
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		],
+	].join()
+	back = [Assembly.Statement.JccTo({ condition: E, label: "direct" })]
+	plain_frame(two_entries([Mark("direct")], []))
+		and !plain_frame(two_entries([Mark("direct")], back))
+		and !plain_frame(two_entries([Mark("direct"), Instruction(Div(Rcx))], []))
 }
