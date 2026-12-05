@@ -346,8 +346,9 @@ KavaTyping :: [].{
 	## too (`x += e`, at the assignment); `Unary` a `Unary(op, at)`; `Step`
 	## a `++` or `--` (`UpdateLocal`'s and the others' `step.at`); `Call` a
 	## call's `Call`, `CallMethod` or conversion, at its `(`; `Member` a
-	## property read's `GetProperty(key, at)`, at its `.`.
-	Site : { node : [Binary, Unary, Step, Call, Member], at : Ast.Where }
+	## property read's `GetProperty(key, at)`, at its `.`; `Index` an item
+	## read's `GetIndex(at)`, at its `[`.
+	Site : { node : [Binary, Unary, Step, Call, Member, Index], at : Ast.Where }
 
 	## A type the pass proved, or none.
 	Proof : [Proved(KavaTypes.Shape), Unknown]
@@ -3177,7 +3178,17 @@ KavaTyping :: [].{
 					at,
 				},
 			)
-			KavaTyping.item_read(keyed, { code, object_known, key, key_known, at })
+			(item_walk, item_known) = KavaTyping.item_read(
+				keyed,
+				{ code, object_known, key, key_known, at },
+			)
+			(
+				KavaTyping.with_expression(
+					item_walk,
+					{ site: { node: Index, at }, known: item_known },
+				),
+				item_known,
+			)
 		}
 		Call(callee, arguments, at) => {
 			(after, known) = KavaTyping.call_type(walk, { code, callee, arguments, at })
