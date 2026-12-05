@@ -106,7 +106,7 @@
 use("./x86/heavy_lock.shale")
 
 const WANT = "roc-pin: the repository's pinned nightly"
-const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/sum_i32.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/nibble/nibble.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc", "x86/rocco/rocco.roc", "x86/squares/examples.roc", "x86/squares/race.roc", "x86/squares/race_wasm.roc", "x86/textrace/textrace.roc"}
+const ROOTS = {"js-book/app/main.roc", "js/roc/JsApp.roc", "js/roc/JsCanvas.roc", "js/roc/JsDump.roc", "js/roc/JsMachineSize.roc", "js/roc/JsVm.roc", "kava/roc/Kava.roc", "kava/roc/KavaDrafts.roc", "native/parity/Parity.roc", "wasm/roc/JsToWasm.roc", "wasm/roc/WasmStructure.roc", "x86/bank/bank_race.roc", "x86/kernels/append_read.roc", "x86/kernels/call.roc", "x86/kernels/call_loop.roc", "x86/kernels/concat.roc", "x86/kernels/dot.roc", "x86/kernels/fibonacci_remainder.roc", "x86/kernels/fields.roc", "x86/kernels/map_get.roc", "x86/kernels/method.roc", "x86/kernels/push.roc", "x86/kernels/sum_array.roc", "x86/kernels/sum_i32.roc", "x86/kernels/text_keys.roc", "x86/kernels/threaded.roc", "x86/kernels/walk.roc", "x86/nibble/nibble.roc", "x86/race/fibonacci_race.roc", "x86/roc/Hello.roc", "x86/roc/JsToX86.roc", "x86/rocco/rocco.roc", "x86/squares/examples.roc", "x86/squares/race.roc", "x86/squares/race_wasm.roc", "x86/textrace/textrace.roc"}
 -- The expects `roc test` runs from each of js/'s roots: Canvas.roc's 8,
 -- NumberText.roc's 11, Bytecode.roc's 3 and Ast.roc's 5, and all but
 -- Canvas.roc's from JsDump.roc, which imports no Canvas; and kava's, its own
@@ -288,6 +288,8 @@ function all()
   script_check("js/dump.shale", "the bytecode dumper's output for one program")
   script_check("tools/machine_size.shale", "the VM's machine held to its size inline")
   script_check("tools/roc_build_cache_test.shale", "the shared build cache's prune never removing a build in use")
+  script_check("tools/native_glue.shale", "the native host's Roc layouts and seam held to roc glue's, field by field")
+  script_check("tools/native_parity.shale", "the native platform held to Roc's default platform byte for byte, its seam's allocations to its frees")
   script_check("x86/heavy_lock_test.shale", "the heavy tiers' lock: a wait, a stale lock, a nested run and a wait's limit")
   script_check("x86/timing_rules_test.shale", "a timing's rules: the box's health bounds, the interleaved order, the spread and the contestants' manifest")
   script_check("wasm/programs.shale", "the WebAssembly target's programs held to node, and the refused to their refusals")

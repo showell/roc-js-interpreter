@@ -149,19 +149,37 @@ end
 
 -- One `roc build` of `app` into `out`, with `cache` as the compiler's cache
 -- and temporary folder: its wall and CPU time and its count of warnings. An
--- error, or no executable, stops the run.
+-- error, or no executable, stops the run. An app on a C host's platform
+-- (js-x86, on native/platform/) is built as tools/roc_build.shale builds it:
+-- the archive, then the prelude's native_link, whose milliseconds are
+-- in the times and given apart as `link_ms` (0 for any other app).
 function roc_build(c, app, mode, out, cache)
   mkdir(cache .. "/tmp")
   if exists(out) then remove(out) end
   local env = {XDG_CACHE_HOME = real(cache), TMPDIR = real(cache .. "/tmp")}
+  local host = native_host_of(app)
+  local made = out
   local argv = {c.path, "build", basename(app), "--opt=" .. mode, "--output=" .. os_path(out)}
+  if host ~= nil then
+    made = out .. ".a"
+    if exists(made) then remove(made) end
+    argv = native_archive_argv(c.path, app, {"--opt=" .. mode}, made)
+  end
   local r = run(argv, {cwd = dirname(app), env = env, timeout_ms = TIMEOUT_MS, tail = 40, nice = 19, want = WANT_UNDER_TEST})
-  if contains(r.out, "✗") or not exists(out) then fail(WHO .. ": " .. c.label .. "'s roc build --opt=" .. mode .. " of " .. app .. " failed:\n" .. trim(r.out)) end
+  if contains(r.out, "✗") or not exists(made) then fail(WHO .. ": " .. c.label .. "'s roc build --opt=" .. mode .. " of " .. app .. " failed:\n" .. trim(r.out)) end
   local warned = 0
   for l in lines(r.out) do
     if contains(l, "●") then warned = warned + 1 end
   end
-  return {ms = r.ms, cpu_ms = r.cpu_ms, warned = warned}
+  local link_ms = 0
+  local link_cpu_ms = 0
+  if host ~= nil then
+    local linked = native_link(WHO, host, made, out)
+    link_ms = linked.ms
+    link_cpu_ms = linked.cpu_ms
+    remove(made)
+  end
+  return {ms = r.ms + link_ms, cpu_ms = r.cpu_ms + link_cpu_ms, warned = warned, link_ms = link_ms}
 end
 
 -- A cold build of `app` (a fresh cache), then `runs` warm ones (that cache
@@ -183,7 +201,7 @@ function cold_and_warm(c, app, mode, out, runs)
     w_ms = median(warm)
     w_cpu = median(warm_cpu)
   end
-  return {cold = cold.ms, cold_cpu = cold.cpu_ms, warm = w_ms, warm_cpu = w_cpu, warned = cold.warned}
+  return {cold = cold.ms, cold_cpu = cold.cpu_ms, warm = w_ms, warm_cpu = w_cpu, warned = cold.warned, link = cold.link_ms}
 end
 
 function sha256(text)
@@ -239,12 +257,14 @@ function part_self(compilers, runs)
   print("")
   print("## js-x86's own release build (--opt=speed), load " .. load_average())
   print("")
-  print("| compiler | cold | warm (median of " .. runs .. ") | cold CPU | warm CPU | warnings |")
-  print("|---|---|---|---|---|---|")
+  print("js-x86 runs on native/platform/, a C host on static glibc: its build is roc's archive, then clang's link, and both are in each time; the link's own time is its column.")
+  print("")
+  print("| compiler | cold | warm (median of " .. runs .. ") | cold CPU | warm CPU | link | warnings |")
+  print("|---|---|---|---|---|---|---|")
   for c in compilers do
     local t = cold_and_warm(c, JS_X86_APP, "speed", c.js_x86, runs)
     note_js_x86_source(c)
-    print("| " .. c.label .. " | " .. secs(t.cold) .. " | " .. secs(t.warm) .. " | " .. secs(t.cold_cpu) .. " | " .. secs(t.warm_cpu) .. " | " .. t.warned .. " |")
+    print("| " .. c.label .. " | " .. secs(t.cold) .. " | " .. secs(t.warm) .. " | " .. secs(t.cold_cpu) .. " | " .. secs(t.warm_cpu) .. " | " .. secs(t.link) .. " | " .. t.warned .. " |")
   end
   print("load after: " .. load_average())
   return nil
@@ -628,6 +648,14 @@ function main()
   if rocs == "" then push(given, pinned_roc(WHO)) else given = split(rocs, ",") end
   local compilers = {}
   for g in given do push(compilers, compiler_of(g, scratch)) end
+  -- js-x86's host mirrors Roc's layouts and runtime functions by hand: each
+  -- compiler is held to them by its own commit's glue before it builds
+  -- anything, and one whose glue differs, or whose commit's source isn't
+  -- checked out at tools:roc-<commit>, is refused (tools/native_glue.shale).
+  for c in compilers do
+    local glue = run({"shale", "--root", ".", "tools/native_glue.shale", "roc=" .. c.path}, {timeout_ms = 600000, tail = 30})
+    if glue.code ~= 0 then fail(WHO .. ": " .. c.label .. "'s glue differs from what js-x86's C host mirrors, so its builds can't be raced:\n" .. trim(glue.out)) end
+  end
   local names = {}
   for c in compilers do push(names, c.label) end
   print("# Build race: " .. join(names, ", ") .. "; load " .. load_average())

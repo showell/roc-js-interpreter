@@ -30,7 +30,7 @@ This folder is the start of an ahead-of-time compiler for the JavaScript subset 
 
 - `roc/JsToX86.roc` is the compiler: `js-x86 "<program>"` parses and compiles the program with js/roc's own front end, by import (`js/roc/main.roc` makes `Ast`, `Bytecode`, `Compile` and `Parser` a package), lowers the bytecode (`roc/Lowering.roc`), and writes the executable. `roc/Runtime.roc` is the machine code every executable carries beside its own (tens of KB): the start, the allocator, buffered output, the stops, and the routines below. `roc/Boxing.roc` holds a value's layout, and `roc/Emit.roc` short builders for the statements the runtime is written in, one instruction a line.
 
-Roc's default platform writes only text to stdout, so each driver prints the executable as hex, and `executables.shale` turns each pair of digits back into its byte. The scripts decide no byte; they only carry them to the file.
+js-x86's platform (native/README.md) writes only text to stdout, so each driver prints the executable as hex, and `executables.shale` turns each pair of digits back into its byte. The scripts decide no byte; they only carry them to the file.
 
 **How the encodings were checked:** each `expect`'s bytes were disassembled with binutils' `objdump -D -b binary -mi386:x86-64 -M intel` during development and read back as the instruction it names. The product and its checks never run binutils.
 

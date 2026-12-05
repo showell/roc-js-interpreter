@@ -11,6 +11,7 @@ Its parts, each with its own README or manuscript:
 - [x86/](x86/README.md): js-x86, a compiler from the subset (and from KavaScript) to static Linux x86-64 executables, every byte written by Roc, with its own mark-sweep collector; how much of the corpus it compiles is held in `x86/corpus.txt`.
 - [kava/](kava/README.md): KavaScript, the subset with optional types, ownership and cost claims, and its front end; the language itself is [kava/LANGUAGE.md](kava/LANGUAGE.md).
 - [wasm/](wasm/README.md): a WebAssembly target, for typed KavaScript.
+- [native/](native/README.md): the platform kava, js-x86 and js-to-wasm are built on, Roc's default platform redone with a C host whose memory comes from glibc's malloc rather than brk alone, held to the default byte for byte.
 - [canvas/](canvas/campfire/README.md): scenes in plain JavaScript drawn on a canvas (the robot campfire), headed for typed KavaScript on wasm.
 - [QUADRATIC.md](QUADRATIC.md): the ledger of the compiler's own slowdowns that grew faster than they should.
 - [GBA.md](GBA.md): a future backend to the Game Boy Advance, and what it must respect before it's built.

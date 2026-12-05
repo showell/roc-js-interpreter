@@ -1,0 +1,93 @@
+-- tools/native_glue.shale: the native platform's seam held to `roc glue`.
+-- host.c mirrors two Roc layouts by hand (native/platform/roc_abi.h), and a
+-- mirror that swaps two same-sized fields still compiles and reads the
+-- wrong one. So this runs `roc glue` with Roc's Zig glue spec on
+-- native/platform/main.roc and holds, from the repository's root:
+--
+--   shale tools/native_glue.shale                 the pinned Roc
+--   shale tools/native_glue.shale roc=<path>      another compiler (buildrace)
+--
+-- - the layouts: native/glue/layout.zig, beside glue's
+--   roc_platform_abi.zig, prints the size and every field's offset of
+--   glue's Str and List; native/glue/layout.c prints roc_abi.h's; the two
+--   outputs must be the same, line for line;
+-- - the seam's two functions: glue's declarations of roc_main and
+--   roc_echo_line, held to SEAM exactly as host.c implements them;
+-- - the hosted function's ownership: glue's doc says echo's Str is owned
+--   and released (`arg0.decref`), which is what host.c's roc_echo_line does.
+--
+-- Zig compiles the reference program only: no Zig is part of any build.
+-- The spec is the one in the Roc source at the compiler's own commit, at
+-- tools:roc-<commit>/src/glue/src/ZigGlue.roc: the commit is the one
+-- `roc version` names (a nightly's name ends in it; a release's is in
+-- RELEASE_COMMITS). The spec writes RocStr, RocList and the runtime
+-- functions' declarations as fixed text, so another commit's spec would
+-- say nothing about this compiler: a compiler whose commit can't be found,
+-- whose source isn't checked out there, or whose glue fails or differs is
+-- refused, named.
+
+const WHO = "tools/native_glue.shale"
+const WANT_GLUE = "native: roc glue and the layout programs, the seam held to glue"
+-- A release's pin names no commit; the commit its binaries were built from.
+const RELEASE_COMMITS = {["0.1.0_RC1"] = "15177e9"}
+const ROC = arg("roc", "")
+-- glue's declarations of the seam's functions, as host.c implements them:
+-- the six runtime functions the archive calls, echo, and the app's entry.
+const SEAM = {
+  "pub extern fn roc_alloc(length: usize, alignment: usize) callconv(.c) *anyopaque;",
+  "pub extern fn roc_dealloc(ptr: *anyopaque, alignment: usize) callconv(.c) void;",
+  "pub extern fn roc_realloc(ptr: *anyopaque, new_length: usize, alignment: usize) callconv(.c) *anyopaque;",
+  "pub extern fn roc_dbg(bytes: [*]const u8, len: usize) callconv(.c) void;",
+  "pub extern fn roc_expect_failed(bytes: [*]const u8, len: usize) callconv(.c) void;",
+  "pub extern fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void;",
+  "pub extern fn roc_echo_line(arg0: RocStr) callconv(.c) void;",
+  "pub extern fn roc_main(arg0: RocList(RocListWith(u8, false))) callconv(.c) i8;",
+}
+const OWNED = "///     arg0.decref(roc_host);\npub extern fn roc_echo_line"
+
+function main()
+  if not exists("native/platform/main.roc") then fail(WHO .. ": run from the roc-js-interpreter root") end
+  local roc = ROC
+  if roc == "" then roc = pinned_roc(WHO) elseif not starts_with(roc, "/") then roc = real(roc) end
+  local said = trim(must(run({roc, "version"}, {timeout_ms = 30000, whole = 4000, want = WANT_GLUE})).out)
+  local v = re_find(said, "^Roc compiler version (.+)$")
+  if v == nil then fail(WHO .. ": " .. roc .. " says no version (`" .. said .. "`), so its glue spec can't be found; it is refused") end
+  local version = v.group
+  local commit = get(RELEASE_COMMITS, version, "")
+  if commit == "" then
+    local tail = re_find(version, "-([0-9a-f]{7,40})$")
+    if tail == nil then fail(WHO .. ": " .. roc .. " is " .. version .. ", whose commit RELEASE_COMMITS doesn't name and its name doesn't end in; it is refused") end
+    commit = tail.group
+  end
+  local spec = "tools:roc-" .. commit .. "/src/glue/src/ZigGlue.roc"
+  if not exists(spec) then fail(WHO .. ": " .. roc .. " is " .. version .. " (commit " .. commit .. "), and no glue spec of that commit is at " .. spec .. ": check out roc-lang/roc at " .. commit .. " as ~/tools/roc-" .. commit .. "; it is refused") end
+  local gen = fresh_dir("build:roc-js-interpreter/gen/native/" .. basename(real(".")), "glue")
+  local g = run({roc, "glue", real(spec), real(gen), "main.roc"}, {cwd = "native/platform", timeout_ms = 120000, tail = 30, want = WANT_GLUE})
+  local abi = gen .. "/roc_platform_abi.zig"
+  if g.code ~= 0 or not exists(abi) then fail(WHO .. ": " .. roc .. "'s roc glue failed on native/platform/main.roc; its builds can't be held to host.c's seam:\n" .. trim(g.out)) end
+  local text = read(abi)
+  local faults = {}
+  for line in SEAM do
+    if find(text, line) == nil then push(faults, "glue declares no `" .. line .. "`") end
+  end
+  if find(text, OWNED) == nil then push(faults, "glue no longer says roc_echo_line owns its Str and releases it (`arg0.decref`)") end
+  copy("native/glue/layout.zig", gen .. "/layout.zig")
+  local z = run({"zig", "run", real(gen) .. "/layout.zig"}, {timeout_ms = 300000, tail = 40, want = WANT_GLUE})
+  local c_exe = real(gen) .. "/layout"
+  local cc = run({"clang", "-O2", "-Wall", "-Wextra", "-Werror", real("native/glue/layout.c"), "-o", c_exe}, {timeout_ms = 60000, tail = 20, want = WANT_GLUE})
+  if z.code ~= 0 then push(faults, "glue's layout program failed:\n" .. trim(z.out)) end
+  if cc.code ~= 0 then push(faults, "layout.c didn't compile:\n" .. trim(cc.out)) end
+  if #faults == 0 then
+    local c = must(run({c_exe}, {timeout_ms = 30000, tail = 40, want = WANT_GLUE}))
+    if trim(z.out) ~= trim(c.out) then push(faults, "host.c's layouts differ from glue's:\nglue:\n" .. trim(z.out) .. "\nhost.c:\n" .. trim(c.out)) end
+  end
+  if #faults > 0 then
+    for f in faults do print("FAIL " .. f) end
+    fail(WHO .. ": the seam differs from " .. roc .. "'s glue; glue's output is in " .. gen)
+  end
+  local n = #lines(trim(z.out))
+  remove_tree(gen)
+  print("PASS  native glue: " .. version .. "'s glue (its own commit's spec, " .. commit .. "): " .. n .. " sizes and offsets of host.c's layouts the same, the seam's " .. #SEAM .. " functions as glue declares them, echo's Str owned")
+end
+
+main()

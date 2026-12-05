@@ -1,6 +1,7 @@
 app [main!] {
 	js: "../../js/roc/main.roc",
 	kava: "../../kava/roc/main.roc",
+	pf: platform "../../native/platform/main.roc",
 	x86: "../../x86/roc/main.roc",
 }
 
@@ -18,14 +19,15 @@ app [main!] {
 #
 # **THE PROGRAM MAY COME IN SEVERAL ARGUMENTS (SPLIT),** joined in order
 # with nothing between: Linux holds one argument to 131,072 bytes
-# (MAX_ARG_STRLEN), and Roc's default platform reads no file and no stdin,
+# (MAX_ARG_STRLEN), and the native platform reads no file and no stdin,
 # so a program past that comes split at its lines' ends
 # (the prelude's `program_argv`). A last argument that is `counted` or
 # `stop=<phase>` is the mode, never the program's.
 #
-# It runs on Roc's default platform, whose one effect writes text to
-# stdout, so it prints the module's bytes as hex (Wasm.hex_text) and nothing
-# else; wasm/programs.shale turns the hex back into the .wasm file, as
+# It runs on the native platform (native/README.md), whose one effect,
+# Echo.write!, writes text to stdout, so it prints the module's bytes as hex
+# (Wasm.hex_text) and nothing else; wasm/programs.shale turns the hex back
+# into the .wasm file, as
 # x86/'s scripts do for js-x86. A program kava refuses ends with a line
 # `js-to-wasm: kava: <why> (line <l>, column <c>)` and exit 1; one with a
 # place kava's types leave unknown (an untyped parameter, a local whose
@@ -35,6 +37,7 @@ app [main!] {
 # (`program.kava` unless named). `exports=` names the top-level functions a
 # browser's page calls, each exported by its name, with the heap's next
 # address as `heap` (wasm/README.md, "The browser's calling convention").
+import pf.Echo
 import js.Ast
 import js.Compile
 import kava.KavaFacts
@@ -83,18 +86,18 @@ main! = |arguments| {
 		(False, Stop(phase)) =>
 			match phase_line({ file, text, exports }, phase) {
 				Ok(line) => {
-					echo!(line)
+					Echo.write!(line)
 					Ok({})
 				}
 				Err(why) => {
-					echo!("js-to-wasm: ${why}")
+					Echo.write!("js-to-wasm: ${why}")
 					Err(Exit(1))
 				}
 			}
 		_ => {
 			options = "[file=<name>] [exports=<f>,<g>]"
 			modes = "[counted | stop=<phase>]"
-			echo!("usage: js-to-wasm ${options} \"<program>\"... ${modes}")
+			Echo.write!("usage: js-to-wasm ${options} \"<program>\"... ${modes}")
 			Err(Exit(2))
 		}
 	}
@@ -154,11 +157,11 @@ write_module! = |given, finish| {
 				Err(Unsupported(_)) => crash "JsToWasm: a program the lowering compiled"
 			}
 			bytes = Wasm.module_bytes(finished).concat(names)
-			echo!(Wasm.hex_text(bytes))
+			Echo.write!(Wasm.hex_text(bytes))
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-to-wasm: ${why}")
+			Echo.write!("js-to-wasm: ${why}")
 			Err(Exit(1))
 		}
 	}

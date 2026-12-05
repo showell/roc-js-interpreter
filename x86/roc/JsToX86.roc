@@ -1,4 +1,8 @@
-app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
+app [main!] {
+	js: "../../js/roc/main.roc",
+	kava: "../../kava/roc/main.roc",
+	pf: platform "../../native/platform/main.roc",
+}
 
 # The JavaScript subset compiled to a static Linux x86-64 executable: the
 # program is parsed and compiled to bytecode by js/roc's own front end, as
@@ -16,12 +20,13 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
 #   js-x86 "<program>" remarks    # what the passes did and didn't do (Remarks)
 #   js-x86 "<program>" facts      # what the lowering proved, place by place (Facts)
 #
-# It runs on Roc's default platform, whose one effect writes text to
-# stdout, so it prints the executable's bytes as hex (X86.hex_text: two
-# lowercase digits a byte, a space between) and nothing else; x86/fib.shale
-# turns the hex back into the file. A program the parser refuses, one the
-# bytecode compiler refuses, and one that uses what the lowering doesn't
-# compile yet each end with a line `js-x86: <why>` and exit 1.
+# It runs on the native platform (native/README.md), whose one effect,
+# Echo.write!, writes text to stdout, so it prints the executable's bytes
+# as hex (X86.hex_text: two lowercase digits a byte, a space between) and
+# nothing else; x86/fib.shale turns the hex back into the file. A program
+# the parser refuses, one the bytecode compiler refuses, and one that uses
+# what the lowering doesn't compile yet each end with a line
+# `js-x86: <why>` and exit 1.
 #
 #   js-x86 "<program>" stop=<phase>
 #
@@ -45,6 +50,7 @@ app [main!] { js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }
 # <n>, column <n>)` and exit 1. The proved types' traps are compiled
 # (TypedLowering.roc): each throws the Error checked mode throws. A `.js`
 # program, given without `kava`, compiles as it always has.
+import pf.Echo
 import js.Ast
 import js.Compile
 import js.Parser
@@ -103,7 +109,7 @@ write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
 	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
 	modes = "${lowerings} | counted | countmap | stop=<phase>"
-	echo!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
+	Echo.write!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
 }
 
@@ -181,11 +187,11 @@ write_stopped! : Source, Str => Try({}, [Exit(I8)])
 write_stopped! = |src, phase| {
 	match stopped_at(src, phase) {
 		Ok(number) => {
-			echo!("${phase}: ${number.to_str()}\n")
+			Echo.write!("${phase}: ${number.to_str()}\n")
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -265,11 +271,11 @@ write_program! = |src, { flip }| {
 	}
 	match executable {
 		Ok(file) => {
-			echo!(X86.hex_text(file))
+			Echo.write!(X86.hex_text(file))
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -285,11 +291,11 @@ write_inlined! = |src| {
 		Ok(lowered) => {
 			sites = lowered.inlined.sites.to_str()
 			instructions = lowered.inlined.instructions.to_str()
-			echo!("inlined: ${sites} sites, ${instructions} instructions\n")
+			Echo.write!("inlined: ${sites} sites, ${instructions} instructions\n")
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -304,11 +310,11 @@ write_versioned! = |src| {
 		Ok(lowered) => {
 			loops = lowered.versioned.loops.to_str()
 			instructions = lowered.versioned.instructions.to_str()
-			echo!("versioned: ${loops} loops, ${instructions} instructions\n")
+			Echo.write!("versioned: ${loops} loops, ${instructions} instructions\n")
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -321,11 +327,11 @@ write_posts! : Source => Try({}, [Exit(I8)])
 write_posts! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
-			echo!("posts: ${lowered.posts}\n")
+			Echo.write!("posts: ${lowered.posts}\n")
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -338,11 +344,11 @@ write_remarks! : Source => Try({}, [Exit(I8)])
 write_remarks! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
-			echo!(Remarks.text_of(lowered.remarks))
+			Echo.write!(Remarks.text_of(lowered.remarks))
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -355,11 +361,11 @@ write_facts! : Source => Try({}, [Exit(I8)])
 write_facts! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
-			echo!(Facts.text_of(lowered.analysis))
+			Echo.write!(Facts.text_of(lowered.analysis))
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -375,12 +381,12 @@ write_labels! = |src| {
 			match Assembly.laid_out(lowered.statements) {
 				Ok(it) => it
 				Err(_) => {
-					echo!("js-x86: the code does not assemble\n")
+					Echo.write!("js-x86: the code does not assemble\n")
 					return Err(Exit(1))
 				}
 			}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			return Err(Exit(1))
 		}
 	}
@@ -388,7 +394,7 @@ write_labels! = |src| {
 	for (label, at) in laid.marks.to_list() {
 		$text = $text.concat("${at.to_str()} ${label}\n")
 	}
-	echo!($text)
+	Echo.write!($text)
 	Ok({})
 }
 
@@ -403,11 +409,11 @@ write_counted! = |src| {
 	}
 	match made {
 		Ok(file) => {
-			echo!(X86.hex_text(file))
+			Echo.write!(X86.hex_text(file))
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
@@ -422,11 +428,11 @@ write_count_map! = |src| {
 	}
 	match made {
 		Ok(text) => {
-			echo!(text)
+			Echo.write!(text)
 			Ok({})
 		}
 		Err(why) => {
-			echo!("js-x86: ${why}\n")
+			Echo.write!("js-x86: ${why}\n")
 			Err(Exit(1))
 		}
 	}
