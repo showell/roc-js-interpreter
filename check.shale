@@ -405,7 +405,10 @@ else
   if SCALING then
     script_check("tools/scaling_counted.shale", "each scaling script counts with valgrind, not CPU time, its plant caught")
     script_check("kava/compile_scaling.shale", "the compiler's own cost on each kernel of kava/tests/compile/, held to its growth", nil, 2700000, "kava compile scaling: ")
-    script_check("wasm/lowering_scaling.shale", "js-to-wasm's lowering against a program's traps and text constants, held to its growth", nil, 600000, "wasm lowering scaling: ")
+    -- Over 11 minutes at a load of about 1 (2026-12-05, still running
+    -- then), so the 10 minutes it had failed it under load; 60 is a hang
+    -- guard, about five times a quiet run, as kava/programs' 30 is.
+    script_check("wasm/lowering_scaling.shale", "js-to-wasm's lowering against a program's traps and text constants, held to its growth", nil, 3600000, "wasm lowering scaling: ")
   elseif JS then
     js_tier()
   else
