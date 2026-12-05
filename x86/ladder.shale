@@ -884,12 +884,16 @@ function main()
     end
     local remarks = run({"shale", "--root", ".", "x86/remarks.shale"}, {timeout_ms = 1200000, tail = 60, not_re = "^PASS "})
     print(trim(remarks.out))
-    local remarks_held = has_key(remarks, "code") and remarks.code == 0
+    local remarks_held = remarks.ended == "exit" and remarks.code == 0
     if #over > 0 or not remarks_held then
       heavy_unlock(held)
       local why = {}
       if #over > 0 then push(why, "over its compile budget: " .. join(over, ", ") .. ". A compile-time jump is a finding: find the phase that grew, or, once the growth is understood, move the budget in RACES and x86/LADDER.md with the measurement") end
-      if not remarks_held then push(why, "x86/remarks.shale: a kernel's remarks or facts are not their golden's. A lost optimization is a finding: find the change that lost it, or refreeze with `freeze=1` in a commit that says why") end
+      if remarks.ended == "timeout" then
+        push(why, "x86/remarks.shale timed out at the rung's limit of 20 minutes, a hang guard")
+      elseif not remarks_held then
+        push(why, "x86/remarks.shale: a kernel's remarks or facts are not their golden's. A lost optimization is a finding: find the change that lost it, or refreeze with `freeze=1` in a commit that says why")
+      end
       fail(WHO .. ": " .. join(why, "; "))
     end
   elseif rung == 2 then
