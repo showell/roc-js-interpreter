@@ -2352,13 +2352,21 @@ KavaTyping :: [].{
 		Declared(shape) if KavaTyping.is_changeable(shape) =>
 			match KavaTyping.binding_of(walk, variable) {
 				Local(Declared(agreed)) if agreed == shape => walk
-				_ => {
-					hides = Str.concat(
-						"so it would hide a typed value: type ",
-						"`${name}` as `${KavaTyping.name_of(shape)}`",
-					)
-					given = "a ${KavaTyping.name_of(shape)} and other values"
-					why = "`${name}` is given ${given}, ${hides}"
+				binding => {
+					untyped = match binding {
+						Local(Plain(_)) => "is an array written with no type"
+						Local(Literal) => "starts as an integer literal, which gives it no type"
+						Local(Unassigned) => "is declared with no value"
+						_ => "has no type of its own"
+					}
+					named = KavaTyping.name_of(shape)
+					hides = "so a ${named} written to it would hide a typed value from the rules"
+					annotated = "`let ${name}: ${named} = ...`"
+					typed = "type `${name}` where it is declared"
+					every = "if every value it holds is a ${named}"
+					own = "write the value to a typed local of its own"
+					fix = "${typed}, ${every} (${annotated}), or ${own}"
+					why = "`${name}` ${untyped}, ${hides}: ${fix}"
 					KavaTyping.with_refusal(walk, { at, why })
 				}
 			}

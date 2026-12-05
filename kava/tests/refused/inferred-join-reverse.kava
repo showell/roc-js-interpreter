@@ -1,4 +1,4 @@
-// refused: type: `a` is given a string[] and other values, so it would hide a typed value: type `a` as `string[]` (line 9, column 3)
+// refused: type: `a` is an array written with no type, so a string[] written to it would hide a typed value from the rules: type `a` where it is declared, if every value it holds is a string[] (`let a: string[] = ...`), or write the value to a typed local of its own (line 9, column 3)
 // An inferred array untyped code has changed never joins a typed one, so
 // the value they meet in is no string[]: a near miss of inferred-join.kava.
 function bad(v) { v.push(5); }

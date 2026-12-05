@@ -1,4 +1,4 @@
-// refused: type: `a` is given a i64[] and other values, so it would hide a typed value: type `a` as `i64[]` (line 5, column 10)
+// refused: type: `a` is declared with no value, so a i64[] written to it would hide a typed value from the rules: type `a` where it is declared, if every value it holds is a i64[] (`let a: i64[] = ...`), or write the value to a typed local of its own (line 5, column 10)
 const XS: i64[] = [];
 function u(c) {
   let a;
