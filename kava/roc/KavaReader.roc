@@ -1398,6 +1398,7 @@ KavaReader :: [].{
 	## A function from its parameters' `(` to its body's `}`.
 	method : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)
 	method = |reader, placing| {
+		bound = KavaReader.bound_to(reader, placing)
 		parameters = KavaReader.parameter_list(reader)?
 		held = KavaReader.with_holds(
 			parameters.reader,
@@ -1448,7 +1449,7 @@ KavaReader :: [].{
 			{
 				contract: contract,
 				kind: placing.kind,
-				bound_to: KavaReader.bound_to(reader, placing),
+				bound_to: bound,
 				name: placing.name,
 				claims: clauses.parsed.claims,
 				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),

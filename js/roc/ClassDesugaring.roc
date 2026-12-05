@@ -482,9 +482,11 @@ ClassDesugaring :: [].{
 			Base => []
 		}
 		var $methods = inherited.methods
+		var $named = Set.from_list(inherited.methods)
 		for method in body.methods {
-			if !$methods.contains(method.name) {
+			if !$named.contains(method.name) {
 				$methods = $methods.append(method.name)
+				$named = $named.insert(method.name)
 			}
 		}
 		functions = [
