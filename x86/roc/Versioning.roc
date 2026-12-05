@@ -8,7 +8,11 @@
 ## `pool`, `value`, `arena`). The guard tests each such number, and each
 ## variable the loop writes and reads as a number from before (its counters),
 ## for a whole number of 32 bits, and each such array for a header that says
-## Int32 (Heap.roc's element kinds); when every test holds, the fast copy
+## Int32 (Heap.roc's element kinds), except an array whose items kava's
+## types prove are no numbers (an item read of it proved a boolean, a string,
+## an array or an object: `LoweringBasics.ProvedKinds`' item reads), whose
+## header never says Int32 while it holds an item, so a guard on it never
+## holds and only the generic copy would run; when every test holds, the fast copy
 ## runs with the numbers as `Integer`s and the arrays as `Int32Items`, whose
 ## items read as `Integer`s. When one fails, the generic copy runs.
 ##
@@ -88,14 +92,16 @@ Versioning :: [].{
 	## The program with each loop the rules and the budget allow versioned,
 	## given each code's kinds at its loops' heads (`heads`, by the head's
 	## place) and the slots of its frame that hold a cell (`cells`), from the
-	## program's lowering as it is.
+	## program's lowering as it is, and the kinds kava's types prove
+	## (`proved`; JavaScript's prove none).
 	versioned_program : {
 		program : Bytecode.Program,
 		heads : List(Dict(U64, LoweringBasics.State)),
 		cells : List(List(U64)),
 		flip : Bool,
+		proved : LoweringBasics.ProvedKinds,
 	} -> Versioning.Versioned
-	versioned_program = |{ program, heads, cells, flip }| {
+	versioned_program = |{ program, heads, cells, flip, proved }| {
 		unversioned = {
 			program,
 			versions: program.codes.map(|_| LoweringBasics.plain_versions),
@@ -118,6 +124,7 @@ Versioning :: [].{
 					heads: heads.get(index) ?? Dict.empty(),
 					cells: cells.get(index) ?? [],
 					left: Versioning.most_program_instructions - $instructions,
+					proved,
 				},
 			)
 			$codes = $codes.append(done.code)
@@ -196,6 +203,7 @@ code_versioned : Bytecode.Code,
 	heads : Dict(U64, LoweringBasics.State),
 	cells : List(U64),
 	left : U64,
+	proved : LoweringBasics.ProvedKinds,
 } -> {
 	code : Bytecode.Code,
 	versions : LoweringBasics.Versions,
@@ -203,7 +211,7 @@ code_versioned : Bytecode.Code,
 	instructions : U64,
 	placed : List(U64),
 }
-code_versioned = |code, { heads, cells, left }| {
+code_versioned = |code, { heads, cells, left, proved }| {
 	budget = U64.min(Versioning.most_function_instructions, left)
 	var $chosen = []
 	var $used = 0
@@ -229,6 +237,7 @@ code_versioned = |code, { heads, cells, left }| {
 						cells,
 						frame: $frame,
 						scalars,
+						proved,
 					},
 				) {
 					Ok(chosen) => {
@@ -306,6 +315,7 @@ loop_choice : Bytecode.Code,
 	cells : List(U64),
 	frame : U64,
 	scalars : Bool,
+	proved : LoweringBasics.ProvedKinds,
 } -> Try(Chosen, [NotVersioned])
 loop_choice = |
 	code,
@@ -316,6 +326,7 @@ loop_choice = |
 		cells,
 		frame,
 		scalars,
+		proved,
 	},
 | {
 	if back < head + 2 {
@@ -357,7 +368,8 @@ loop_choice = |
 	arrays = receiver_slots(body_instructions).keep_if(
 		|slot| {
 			kind = kind_at_head(slot)
-			!cells.contains(slot) and (kind == Ok(Value) or kind == Ok(Array))
+			guardable = kind == Ok(Value) or kind == Ok(Array)
+			guardable and !cells.contains(slot) and !holds_no_numbers(body_instructions, { slot, proved })
 		},
 	)
 	chosen_here =
@@ -661,37 +673,69 @@ receiver_slots = |body_instructions| {
 	$out
 }
 
+## Whether kava's types prove that the array in `slot` holds no numbers:
+## some item read of it in the instructions is proved a kind that is no
+## number. Its type is the slot's one type, so every item it holds is that
+## kind.
+holds_no_numbers : List(Bytecode.Op), { slot : U64, proved : LoweringBasics.ProvedKinds } -> Bool
+holds_no_numbers = |body_instructions, { slot, proved }| {
+	for (instruction, at) in body_instructions.map_with_index(|instruction, at| (instruction, at)) {
+		read_at = match (instruction, receiver_taker(body_instructions, at)) {
+			(LoadLocal(loaded), Ok(GetIndex(read_place))) if loaded == slot => Ok(read_place)
+			_ => Err(NotRead)
+		}
+		match read_at {
+			Ok(read_place) =>
+				match proved.operations.get({ node: Index, at: read_place }) {
+					Ok(Number) | Ok(Integer(_)) | Err(_) => {}
+					Ok(_) => return True
+				}
+			Err(NotRead) => {}
+		}
+	}
+	False
+}
+
 ## Whether the value the instruction at `at` pushes is next taken as the
 ## receiver of an item read or write, in the straight run after it, as
 ## `is_numeric_use` follows it.
 is_receiver_use : List(Bytecode.Op), U64 -> Bool
-is_receiver_use = |body_instructions, at| {
+is_receiver_use = |body_instructions, at| receiver_taker(body_instructions, at).is_ok()
+
+## The item read or write that next takes the value the instruction at `at`
+## pushes as its receiver (`is_receiver_use`).
+receiver_taker : List(Bytecode.Op), U64 -> Try(Bytecode.Op, [NotReceiver])
+receiver_taker = |body_instructions, at| {
 	var $above = 0
 	var $place = at + 1
 	while $place < body_instructions.len() {
-		instruction = body_instructions.get($place) ?? crash "Versioning.is_receiver_use: a place"
+		instruction = body_instructions.get($place) ?? crash "Versioning.receiver_taker: a place"
 		match instruction {
 			Binary(_, _) =>
 				if $above <= 1 {
-					return False
+					return Err(NotReceiver)
 				} else {
 					$above = $above - 1
 				}
 			GetIndex(_) =>
-				if $above <= 1 {
-					return $above == 1
+				if $above == 1 {
+					return Ok(instruction)
+				} else if $above == 0 {
+					return Err(NotReceiver)
 				} else {
 					$above = $above - 1
 				}
 			SetIndex(_) =>
-				if $above <= 2 {
-					return $above == 2
+				if $above == 2 {
+					return Ok(instruction)
+				} else if $above < 2 {
+					return Err(NotReceiver)
 				} else {
 					$above = $above - 2
 				}
 			Unary(_, _) | GetProperty(_, _) =>
 				if $above == 0 {
-					return False
+					return Err(NotReceiver)
 				}
 			PushNumber(_) | PushText(_) | PushBoolean(_) | PushNull | PushUndefined => {
 				$above = $above + 1
@@ -699,11 +743,11 @@ is_receiver_use = |body_instructions, at| {
 			LoadLocal(_) | LoadBoxed(_) | LoadBuiltin(_) => {
 				$above = $above + 1
 			}
-			_ => return False
+			_ => return Err(NotReceiver)
 		}
 		$place = $place + 1
 	}
-	False
+	Err(NotReceiver)
 }
 
 ## Whether the value the instruction at `at` pushes is next taken as a
