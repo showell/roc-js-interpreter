@@ -68,6 +68,7 @@ import Jumps
 import Lowering
 import LoweringBasics
 import Moves
+import Registers
 import Remarks
 import RuntimeCode
 import RuntimePosts
@@ -100,6 +101,7 @@ main! = |arguments| {
 		(Ok("counted"), Err(_)) => write_counted!(src)
 		(Ok("countmap"), Err(_)) => write_count_map!(src)
 		(Ok("remarks"), Err(_)) => write_remarks!(src)
+		(Ok("registers"), Err(_)) => write_registers!(src)
 		(Ok("facts"), Err(_)) => write_facts!(src)
 		(Ok(phase), Err(_)) => write_stopped!(src, phase)
 		_ => write_usage!()
@@ -108,7 +110,7 @@ main! = |arguments| {
 
 write_usage! : () => Try({}, [Exit(I8)])
 write_usage! = || {
-	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | facts"
+	lowerings = "inlined | versioned | guardsflip | labels | posts | remarks | registers | facts"
 	modes = "${lowerings} | counted | countmap | stop=<phase>"
 	Echo.write!("usage: js-x86 [kava [file=<name>]] \"<program>\" [${modes}]\n")
 	Err(Exit(2))
@@ -346,6 +348,32 @@ write_remarks! = |src| {
 	match lowering_of(src, { flip: False }) {
 		Ok(lowered) => {
 			Echo.write!(Remarks.text_of(lowered.remarks))
+			Ok({})
+		}
+		Err(why) => {
+			Echo.write!("js-x86: ${why}\n")
+			Err(Exit(1))
+		}
+	}
+}
+
+## What Registers weighed and chose in each function of the program's
+## lowering (Registers.text_of), a function's lines after another's.
+write_registers! : Source => Try({}, [Exit(I8)])
+write_registers! = |src| {
+	match lowering_of(src, { flip: False }) {
+		Ok(lowered) => {
+			var $text = ""
+			for { index, choice } in lowered.registers {
+				label = LoweringBasics.code_label(index)
+				$text = $text.concat(
+					match choice {
+						Trying => "registers ${label}: trying\n"
+						Chosen(chosen) => Registers.text_of(label, chosen)
+					},
+				)
+			}
+			Echo.write!($text)
 			Ok({})
 		}
 		Err(why) => {

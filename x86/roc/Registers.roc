@@ -100,20 +100,61 @@ Registers :: [].{
 		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
 	promote_statements = |{ statements, frame_bytes, slot_bytes, worth_renaming, stops }| {
-		if !worth_renaming or !FrameValues.frame_made_at_entries(statements) {
-			return statements
+		choice = Registers.choice_of({ statements, slot_bytes, worth_renaming })
+		Registers.promoted_with(statements, { frame_bytes, stops, chosen: choice.chosen })
+	}
+
+	## What Registers weighed of one function's places and what it chose
+	## (`choice_of`), for js-x86's `registers` mode (`text_of`).
+	Choice : {
+		## Why nothing was renamed, or `Weighed`.
+		outcome : [Weighed, NotWorth, FrameRule],
+
+		## Each place at `rbp` a plain move names, with what weighed it.
+		considered : List(Registers.Considered),
+
+		## The spare registers the function names itself, which it keeps.
+		named_spares : List(X86.Register),
+		chosen : List({ displacement : I32, register : X86.Register }),
+	}
+
+	## A place at `rbp` that plain moves name: how many (`count`), the loop
+	## depth of each, its weight by those depths, its carried bonus, whether
+	## it is a slot (not a bytecode stack place) and whether some other
+	## access bars it.
+	Considered : {
+		displacement : I32,
+		count : U64,
+		depths : List(U64),
+		weight : U64,
+		bonus : U64,
+		slot : Bool,
+		barred : Bool,
+	}
+
+	## The places the rule above weighs in one function and the four it
+	## chooses (fewer when the function names a spare register itself).
+	choice_of : {
+		statements : List(Assembly.Statement),
+		slot_bytes : U64,
+		worth_renaming : Bool,
+	} -> Registers.Choice
+	choice_of = |{ statements, slot_bytes, worth_renaming }| {
+		if !worth_renaming {
+			return { outcome: NotWorth, considered: [], named_spares: [], chosen: [] }
 		}
-		var $counts = Dict.empty()
-		var $weights = Dict.empty()
+		if !FrameValues.frame_made_at_entries(statements) {
+			return { outcome: FrameRule, considered: [], named_spares: [], chosen: [] }
+		}
+		var $depths_of = Dict.empty()
 		var $barred = []
-		# The spare registers the function names itself, which it keeps.
 		var $named_spares = []
 		depths = loop_depths(statements)
 		var $counted_at = 0
 		for statement in statements {
 			depth =
 				depths.get($counted_at)
-					?? crash "Registers.promote_statements: a statement's depth"
+					?? crash "Registers.choice_of: a statement's depth"
 			$counted_at = $counted_at + 1
 			match statement {
 				Instruction(instruction) => {
@@ -121,18 +162,11 @@ Registers :: [].{
 					$named_spares = $named_spares.concat(named_here)
 					match plain_place(instruction) {
 						Ok(displacement) => {
-							$counts = $counts.insert(
+							$depths_of = $depths_of.insert(
 								displacement,
-								match $counts.get(displacement) {
-									Ok(count) => count + 1
-									Err(_) => 1
-								},
-							)
-							$weights = $weights.insert(
-								displacement,
-								match $weights.get(displacement) {
-									Ok(weight) => weight + depth_weight(depth)
-									Err(_) => depth_weight(depth)
+								match $depths_of.get(displacement) {
+									Ok(before) => before.append(depth)
+									Err(_) => [depth]
 								},
 							)
 						}
@@ -151,51 +185,92 @@ Registers :: [].{
 			}
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
-		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
+		named_spares = spare_registers.keep_if(|spare| $named_spares.any(|named| same(named, spare)))
+		free = spare_registers.drop_if(|spare| named_spares.any(|named| same(named, spare)))
 		carried = loop_carried(statements, depths)
-		counts = $counts
 		lowest = 0 - slot_bytes.to_i32_wrap()
-		weighed = |(displacement, weight)|
-			match carried.get(displacement) {
-				Ok(bonus) => (displacement, weight + bonus)
-				Err(_) => (displacement, weight)
-			}
-		chosen =
-			$weights
+		barred = $barred
+		considered =
+			$depths_of
 				.to_list()
-				.keep_if(
-					|
-						(displacement, _),
-					| {
-						count = counts.get(displacement) ?? crash "Registers: a place's count"
-						in_slots = displacement < 0 and displacement >= lowest
-						count >= 4 and in_slots and !$barred.contains(displacement)
+				.map(
+					|(displacement, place_depths)| {
+						displacement,
+						count: place_depths.len(),
+						depths: place_depths,
+						weight: place_depths.fold(0, |sum, depth| sum + depth_weight(depth)),
+						bonus: match carried.get(displacement) {
+							Ok(bonus) => bonus
+							Err(_) => 0
+						},
+						slot: displacement < 0 and displacement >= lowest,
+						barred: barred.contains(displacement),
 					},
 				)
-				.map(weighed)
-				.sort_with(
-					|(one, one_weight), (other, other_weight)|
-						if one_weight > other_weight {
-							Before
-						} else if one_weight < other_weight {
-							After
-						} else if one > other {
-							Before
-						} else if one < other {
-							After
-						} else {
-							Same
-						},
-				)
+				.sort_with(by_weight)
+		chosen =
+			considered
+				.keep_if(|place| place.count >= 4 and place.slot and !place.barred)
 				.take_first(free.len())
 				.map_with_index(
-					|(displacement, _), at| {
+					|place, at| {
 						register =
 							free.get(at)
-								?? crash "Registers.promote_statements: a spare register"
-						{ displacement, register }
+								?? crash "Registers.choice_of: a spare register"
+						{ displacement: place.displacement, register }
 					},
 				)
+		{ outcome: Weighed, considered, named_spares, chosen }
+	}
+
+	## A function's choice as text, for js-x86's `registers` mode: a line for
+	## the function (`registers <label>: <outcome>`, the four chosen and the
+	## spare registers it names itself), then a line a place, heaviest
+	## first: its displacement, `count=`, `depths=` (how many of its moves
+	## at each loop depth, `d<depth>x<moves>`), `weight=`, `bonus=`, and
+	## `slot`, `stack` or `barred`, with its register when chosen.
+	text_of : Str, Registers.Choice -> Str
+	text_of = |label, { outcome, considered, named_spares, chosen }| {
+		outcome_word = match outcome {
+			Weighed => "weighed"
+			NotWorth => "not-worth-renaming"
+			FrameRule => "frame-rule"
+		}
+		chosen_words = chosen.map(|{ displacement, register }| "${register_word(register)}=${displacement.to_str()}")
+		kept_words = named_spares.map(register_word)
+		chosen_text = Str.join_with(chosen_words, ",")
+		kept_text = Str.join_with(kept_words, ",")
+		var $text = "registers ${label}: ${outcome_word} chosen=[${chosen_text}] named-by-the-function=[${kept_text}]\n"
+		for place in considered {
+			kind =
+				if place.barred {
+					"barred"
+				} else if place.slot {
+					"slot"
+				} else {
+					"stack"
+				}
+			held = match chosen.find_first(|pick| pick.displacement == place.displacement) {
+				Ok(pick) => " ${register_word(pick.register)}"
+				Err(_) => ""
+			}
+			depths = depths_text(place.depths)
+			counted = "count=${place.count.to_str()} depths=${depths}"
+			weighed = "weight=${place.weight.to_str()} bonus=${place.bonus.to_str()}"
+			$text = $text.concat("  ${place.displacement.to_str()} ${counted} ${weighed} ${kind}${held}\n")
+		}
+		$text
+	}
+
+	## The statements with each chosen place renamed to its register, as the
+	## header says.
+	promoted_with : List(Assembly.Statement),
+	{
+		frame_bytes : U64,
+		stops : Str -> Bool,
+		chosen : List({ displacement : I32, register : X86.Register }),
+	} -> List(Assembly.Statement)
+	promoted_with = |statements, { frame_bytes, stops, chosen }| {
 		if chosen.is_empty() {
 			return statements
 		}
@@ -984,4 +1059,47 @@ expect {
 		}
 	}
 	$in_frame == Set.from_list([-40, -48, -56])
+}
+
+## Heaviest first, weight and bonus together; between equals, the place
+## nearer `rbp` first.
+by_weight : Registers.Considered, Registers.Considered -> [Before, Same, After]
+by_weight = |one, other| {
+	one_weight = one.weight + one.bonus
+	other_weight = other.weight + other.bonus
+	if one_weight > other_weight {
+		Before
+	} else if one_weight < other_weight {
+		After
+	} else if one.displacement > other.displacement {
+		Before
+	} else if one.displacement < other.displacement {
+		After
+	} else {
+		Same
+	}
+}
+
+## A general register's name, for `text_of`.
+register_word : X86.Register -> Str
+register_word = |register| {
+	words = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+	words.get(X86.register_index(register).to_u64()) ?? crash "Registers.register_word: a register's number"
+}
+
+## How many moves at each loop depth, `d<depth>x<moves>`, deepest first.
+depths_text : List(U64) -> Str
+depths_text = |depths| {
+	deepest = depths.fold(0, |most, depth| U64.max(most, depth))
+	var $words = []
+	var $depth = deepest + 1
+	while $depth > 0 {
+		$depth = $depth - 1
+		at = $depth
+		moves = depths.count_if(|one| one == at)
+		if moves > 0 {
+			$words = $words.append("d${at.to_str()}x${moves.to_str()}")
+		}
+	}
+	Str.join_with($words, ",")
 }

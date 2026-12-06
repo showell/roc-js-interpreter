@@ -174,6 +174,10 @@ Lowering :: [].{
 		{ flip: False, proved: LoweringBasics.unannotated },
 	)
 
+	## A function's registers: `Trying` in a program with a `try`, where
+	## Registers renames nothing, else what it weighed and chose.
+	RegistersChosen : [Trying, Chosen(Registers.Choice)]
+
 	## A program lowered: its machine code, what Inlining and Versioning
 	## did, how the post-passes ran, and the remarks of the lowering whose
 	## code it is (Remarks.roc), which change no byte of it.
@@ -182,6 +186,9 @@ Lowering :: [].{
 		inlined : { sites : U64, instructions : U64 },
 		versioned : { loops : U64, instructions : U64 },
 		posts : Str,
+		# What Registers weighed and chose in each function, for js-x86's
+		# `registers` mode; it changes no byte of the code.
+		registers : List({ index : U64, choice : Lowering.RegistersChosen }),
 		remarks : List(Remarks.Remark),
 		# What the lowering whose code it is proved of the program, whatever
 		# the target (Facts.roc), which changes no byte of it either.
@@ -262,6 +269,7 @@ finished_lowering = |tried| {
 		inlined: tried.inlined,
 		versioned: tried.versioned,
 		posts: finished.posts,
+		registers: finished.registers,
 		remarks: tried.remarks,
 		analysis: tried.analysis,
 	}
@@ -647,7 +655,11 @@ Unposted : {
 ## each code's commands, every one `Legacy` for now, at their bytecode places,
 ## with what its last walk settled at attached by place, and what x86 writes
 ## the code with beside them (`WrittenWith`).
-finished_code : Unposted -> { statements : List(Assembly.Statement), posts : Str }
+finished_code : Unposted -> {
+	statements : List(Assembly.Statement),
+	posts : Str,
+	registers : List({ index : U64, choice : Lowering.RegistersChosen }),
+}
 finished_code = |{ functions, trying, main_label, tail_statements }| {
 	codes = functions.map(
 		|{ index, emission, promotion }| {
@@ -689,7 +701,8 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	# A jump to one of the runtime's stops reads none of the frame.
 	stops = |label| RuntimeCode.stop_labels.contains(label)
 	start_items = Runtime.start_items(main_label)
-	written = program.codes.map(|code| written_function(code, stops))
+	written_with = program.codes.map(|code| written_function(code, stops))
+	written = written_with.map(|{ index, statements, choice: _ }| { index, statements })
 	named = named_outside({ functions: written, others: start_items.concat(tail_statements) })
 	finished = RuntimePosts.posts({
 		program_statements: start_items.concat(
@@ -702,7 +715,8 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 		),
 		tail_statements,
 	})
-	{ statements: finished.statements, posts: finished.way }
+	registers = written_with.map(|{ index, statements: _, choice }| { index, choice })
+	{ statements: finished.statements, posts: finished.way, registers }
 }
 
 ## The program's machine code before the post-passes, with array literals
@@ -1213,6 +1227,7 @@ written_function : Intermediate.Code(WrittenWith),
 (Str -> Bool) -> {
 	index : U64,
 	statements : List(Assembly.Statement),
+	choice : Lowering.RegistersChosen,
 }
 written_function = |
 	{
@@ -1249,16 +1264,17 @@ written_function = |
 		_ => crash "Lowering.written_function: a settled code walks as its last walk did"
 	}
 	match promotion {
-		Kept => { index, statements }
+		Kept => { index, statements, choice: Trying }
 		Promote({ frame_bytes, slot_bytes, worth_renaming }) => {
-			index,
-			statements: Registers.promote_statements({
-				statements,
-				frame_bytes,
-				slot_bytes,
-				worth_renaming,
-				stops,
-			}),
+			choice = Registers.choice_of({ statements, slot_bytes, worth_renaming })
+			{
+				index,
+				statements: Registers.promoted_with(
+					statements,
+					{ frame_bytes, stops, chosen: choice.chosen },
+				),
+				choice: Chosen(choice),
+			}
 		}
 	}
 }
