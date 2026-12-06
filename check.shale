@@ -251,6 +251,10 @@ function script_check(script, what, args?, limit_ms?, summary?)
     if summary ~= nil and starts_with(l, summary) then said = ": " .. l end
   end
   say(r.code == 0, script .. ", " .. what .. said)
+  -- The run's output and its lines are garbage once its line is said.
+  -- Uncollected, they piled up run after run until one more check ran the
+  -- default 16 MiB arena out; a yield keeps only what is still reached.
+  yield()
   return nil
 end
 
@@ -266,6 +270,10 @@ function node_check(script, what)
     if contains(l, "check: ") then said = ": " .. trim(l) end
   end
   say(r.code == 0, script .. ", " .. what .. said)
+  -- The run's output and its lines are garbage once its line is said.
+  -- Uncollected, they piled up run after run until one more check ran the
+  -- default 16 MiB arena out; a yield keeps only what is still reached.
+  yield()
   return nil
 end
 
