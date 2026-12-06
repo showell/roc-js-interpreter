@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapPages
 import HeapDetail
 import HeapElementKinds
 import HeapState
@@ -687,7 +688,7 @@ Runtime :: [].{
 	stop_calls = [
 		Heap.walk,
 		"runtime_heap_block",
-		Heap.block_start,
+		HeapPages.block_start,
 		"runtime_flush",
 		"runtime_write_all",
 	]
@@ -887,7 +888,7 @@ stop_items =
 			Emit.mark("runtime_stack_overflow_stop"),
 		])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_stack_overflow"))
-		.append(Emit.mark(Heap.out_of_memory))
+		.append(Emit.mark(HeapPages.out_of_memory))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_out_of_memory"))
 		.append(Emit.mark(Heap.too_big))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_too_big"))

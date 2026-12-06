@@ -282,7 +282,7 @@ RuntimeBuilders :: [].{
 	## program runs (an index or `charAt` of a string, a walk of its
 	## characters, a split piece, a slice) is one of them, so it takes no
 	## block; the collector never marks one, as it never marks a literal,
-	## since `Heap.block_start` finds no block outside the heap.
+	## since `HeapPages.block_start` finds no block outside the heap.
 	one_byte_texts : Str
 	one_byte_texts = "runtime_text_one_byte"
 
