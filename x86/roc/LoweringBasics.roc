@@ -162,6 +162,12 @@ LoweringBasics :: [].{
 		# KavaScript's `take` calls, by their call's place; none for
 		# JavaScript, whose `o.take(...)` is an ordinary method call.
 		takes : List(Ast.Where),
+		# The index sums whose range test moves into their item read's cold
+		# way, each by its operator's place, and the hoisted products whose
+		# range test moves there too, each by its `*`'s place
+		# (TypedLowering's `index_sums_of`); none for JavaScript.
+		index_sums : Set(U64),
+		product_sums : Set(U64),
 		# Whether this walk writes code (Lowering's `Emitting`): an analysis
 		# walk runs the state transfers alone, and asks no emitter
 		# (`site_items`).
@@ -762,6 +768,17 @@ LoweringBasics :: [].{
 		arrays : List(LoweringBasics.KeptArray),
 		fields : List(LoweringBasics.KeptField),
 		shapes : List(LoweringBasics.KeptShape),
+		products : List(LoweringBasics.KeptProduct),
+	}
+
+	## A product a loop makes once, before its head (LoopInvariants): the
+	## place of its `*`, the slots of its two factors, and the slot past the
+	## frame that holds their int64 product.
+	KeptProduct : {
+		at : U64,
+		left : U64,
+		right : U64,
+		slot : U64,
 	}
 
 	## An object whose shape a function keeps (ShapeGuards): its slot, the

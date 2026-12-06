@@ -84,6 +84,30 @@ kava/tests/trap-index-edges, -negative, -shrunk and -called hold the
 edges (0, the last, a push, a pop, a call's index, -1, the length).
 Squares: 787,937,383 to 487,564,462 instructions, 99.5 to 61.6 a step.
 
+Slice 5's second step moves two range tests out of the hot path, each an
+allow-list of one shape (TypedLowering's `index_sums_of`; js-to-wasm's
+`index_sum_trap` and `invariant_products` are the same rules):
+- **The index sum.** A `+` or `-` of two `Integer`s read at once as an
+  item of an array known (`Array(Boxed)`), kava trapping both, no jump
+  landing on the read, has no range test of its own: the read's unsigned
+  test against the length passes only an index below 2^32, so the exact
+  int64 sum was in range. The read's cold way tests the sum's range first,
+  with its message, then throws its own (`moved_tests_items`).
+- **The hoisted product.** `a * b` of two slots a loop LoopInvariants
+  plans never writes, an i64 product that can't pass int64, is made once
+  before the loop's head by one `imul` with no test (LoopInvariants'
+  `products`), so a loop with no pass, or a pass that skips the `*`,
+  traps nowhere. Its test stays at the `*` on the loaded product, unless
+  the product is next `+ c` into such an index sum with c at least
+  2^32 + 1 - 2^53 (`is_moved`): a product past 2^53 then makes an index
+  outside every length, and the read's cold way tests the product first,
+  then the sum. Tests: kava/tests/index-sums, hoisted-products and the
+  trap-index-sum-*, trap-index-difference-below and trap-hoisted-product*
+  programs. The kept product is a raw int64 in a frame slot past the
+  frame's, which the collector's conservative scan may take for a pointer
+  (keeping a block alive, never changing one): as an integer slot is.
+Squares: 487,564,446 to 353,320,691 instructions, 61.6 to 44.6 a step.
+
 ## 0. What is there already
 
 - **js-x86 already has the representation.** `LoweringBasics.Kind`'s

@@ -90,14 +90,12 @@ LoopInvariants :: [].{
 		excluded : List(U64),
 		field_slots : Dict(Str, List(U64)),
 		held : List(LoweringBasics.KeptField),
-	} -> {
-		plans : List(LoopInvariants.LoopPlan),
-		frame_size : U64,
-	}
-	plans = |code, { excluded, field_slots, held }| {
+		products : Set(U64),
+	} -> { plans : List(LoopInvariants.LoopPlan), frame_size : U64 }
+	plans = |code, { excluded, field_slots, held, products }| {
 		var $plans = []
 		var $frame = code.frame_size
-		landed = landings(code.ops)
+		landed = LoopInvariants.landings(code.ops)
 		for (head, back) in Versioning.loop_ranges(code) {
 			if is_planned(code, { head, back, excluded, landed }) {
 				body = code.ops.sublist({ start: head, len: back - head + 1 })
@@ -105,7 +103,39 @@ LoopInvariants :: [].{
 				around = $plans.keep_if(|plan| plan.head <= head and plan.back >= back)
 				var $arrays = []
 				var $fields = []
+				var $products = []
 				for (instruction, at) in body.map_with_index(|instruction, at| (instruction, at)) {
+					# A product whose factors the loop never writes (`products`, the
+					# allow-list TypedLowering's `hoistable_products` names): made
+					# once before the head, into a slot of its own.
+					place = head + at
+					product_kept = |kept| kept.products.any(|product| product.at == place)
+					back_by = |count|
+						if at >= count {
+							body.get(at - count)
+						} else {
+							Err(OutOfBounds)
+						}
+					match (instruction, back_by(2), back_by(1)) {
+						(
+							Binary(Multiply, _),
+							Ok(LoadLocal(left)),
+							Ok(LoadLocal(right)),
+						)
+						if products.contains(place)
+							and !written.contains(left)
+							and !written.contains(right)
+							and !around.any(|plan| product_kept(plan.kept)) => {
+							$products = $products.append({
+								at: place,
+								left,
+								right,
+								slot: $frame,
+							})
+							$frame = $frame + 1
+						}
+						_ => {}
+					}
 					match instruction {
 						LoadLocal(slot) if !written.contains(slot) => {
 							array_kept = |kept| kept.arrays.any(|array| array.slot == slot)
@@ -149,11 +179,16 @@ LoopInvariants :: [].{
 						_ => {}
 					}
 				}
-				if !$arrays.is_empty() or !$fields.is_empty() {
+				if !$arrays.is_empty() or !$fields.is_empty() or !$products.is_empty() {
 					$plans = $plans.append({
 						head,
 						back,
-						kept: { arrays: $arrays, fields: $fields, shapes: [] },
+						kept: {
+							arrays: $arrays,
+							fields: $fields,
+							shapes: [],
+							products: $products,
+						},
 					})
 				}
 			}
@@ -171,13 +206,13 @@ LoopInvariants :: [].{
 				head,
 				back,
 				excluded: [],
-				landed: landings(code.ops),
+				landed: LoopInvariants.landings(code.ops),
 			},
 		)
 
 	## What of a plan the way into its loop keeps, given the kinds there: its
-	## arrays whose slot holds an array, and its fields whose slot may hold
-	## an object.
+	## arrays whose slot holds an array, its fields whose slot may hold an
+	## object, and its products whose factors both hold `Integer`s.
 	kept_at_entry : LoweringBasics.Kept, LoweringBasics.State -> LoweringBasics.Kept
 	kept_at_entry = |kept, state| {
 		kind_of = |slot|
@@ -201,15 +236,25 @@ LoopInvariants :: [].{
 					},
 			),
 			shapes: kept.shapes,
+			products: kept.products.keep_if(
+				|product|
+					match (kind_of(product.left), kind_of(product.right)) {
+						(Ok(Integer(_)), Ok(Integer(_))) => True
+						_ => False
+					},
+			),
 		}
 	}
 
 	## The loads of the facts kept, before a loop's head (`piece` "in") or
 	## after a slow way that may have changed them (`piece` "again"): each
 	## array's record untagged, its length and its items' address, and each
-	## field's guard. Their labels are the site's. They change `rax`, `rcx`,
-	## `rdx` and `rdi`, which hold nothing between two instructions or after
-	## the runtime's call of a slow way.
+	## field's guard, and on the way in, each product's `imul` (no test: its
+	## `*` tests it, or the item read its sum indexes, TypedLowering's
+	## `index_sums_of`; a slow way changes no factor, so it isn't made
+	## again). Their labels are the site's. They change `rax`, `rcx`, `rdx`
+	## and `rdi`, which hold nothing between two instructions or after the
+	## runtime's call of a slow way.
 	preheader_items : LoweringBasics.Site,
 	{
 		kept : LoweringBasics.Kept,
@@ -239,7 +284,20 @@ LoopInvariants :: [].{
 						{ field, label: "kept_${piece}_${at.to_str()}" },
 					),
 				)
-		arrays.concat(fields)
+		products =
+			if piece == "in" {
+				kept.products.join_map(
+					|product| [
+						Emit.load(Rax, LoweringBasics.slot_place(product.left)),
+						Emit.load(Rcx, LoweringBasics.slot_place(product.right)),
+						Instruction(Imul({ to: Rax, from: Rcx })),
+						Emit.store(LoweringBasics.slot_place(product.slot), Rax),
+					],
+				)
+			} else {
+				[]
+			}
+		[arrays, fields, products].join()
 	}
 
 	## The loads again of every fact the loops around a site keep, for a slow
@@ -274,12 +332,33 @@ LoopInvariants :: [].{
 			arrays: holding.join_map(|plan| plan.kept.arrays),
 			fields: holding.join_map(|plan| plan.kept.fields),
 			shapes: [],
+			products: holding.join_map(|plan| plan.kept.products),
 		}
 	}
 
 	## Whether anything is kept.
 	is_kept : LoweringBasics.Kept -> Bool
-	is_kept = |kept| !kept.arrays.is_empty() or !kept.fields.is_empty()
+	is_kept = |kept| !kept.arrays.is_empty() or !kept.fields.is_empty() or !kept.products.is_empty()
+
+	## For each place of the code, and the place past its end, whether a jump
+	## lands there: found once for the code, so each call's test of its run
+	## looks at those places alone.
+	landings : List(Bytecode.Op) -> List(Bool)
+	landings = |instructions| {
+		var $landed = List.repeat(False, instructions.len() + 1)
+		for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
+			match Successors.target_of(Successors.of(instruction, at)) {
+				Ok(target) => {
+					$landed = $landed.set(
+						target,
+						True,
+					) ?? crash "LoopInvariants.landings: a jump past the code"
+				}
+				Err(NoJump) => {}
+			}
+		}
+		$landed
+	}
 
 	## A field read in line through its kept address (`value`), into
 	## `receiver`, when it isn't 0; else `guarded`, FieldSlots' read as it
@@ -594,22 +673,3 @@ straight_effect = |instruction| {
 	}
 }
 
-## For each place of the code, and the place past its end, whether a jump
-## lands there: found once for the code, so each call's test of its run
-## looks at those places alone.
-landings : List(Bytecode.Op) -> List(Bool)
-landings = |instructions| {
-	var $landed = List.repeat(False, instructions.len() + 1)
-	for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
-		match Successors.target_of(Successors.of(instruction, at)) {
-			Ok(target) => {
-				$landed = $landed.set(
-					target,
-					True,
-				) ?? crash "LoopInvariants.landings: a jump past the code"
-			}
-			Err(NoJump) => {}
-		}
-	}
-	$landed
-}

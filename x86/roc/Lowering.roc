@@ -804,9 +804,20 @@ items_setup = |program, { versions, limits, proved }| {
 	# each pass puts in (`items_passes`): its cells, captured numbers, held
 	# and declared functions, owned appends and the rest are the same in
 	# every pass, so they are found once.
+	# Each code's index sums and hoistable products (TypedLowering's
+	# `index_sums_of`), found once from its instructions.
+	sums_by_code = program.codes.map(
+		|code|
+			TypedLowering.index_sums_of(
+				code,
+				{ traps: proved.traps, landed: LoopInvariants.landings(code.ops) },
+			),
+	)
+	sums_of = |index| sums_by_code.get(index) ?? crash "Lowering.items_setup: a code's sums"
 	contexts = program.codes.map_with_index(
 		|code, index| {
 			cells = KnownFunctions.celled_slots(known, index)
+			sums = sums_of(index)
 			# A program with a `try` makes no `Integer` (`trying`), so it has no
 			# integer slot. A versioned loop's fast copy names a twin in place of
 			# each slot it renames (Versioning's `twins`), which keeps that
@@ -859,6 +870,8 @@ items_setup = |program, { versions, limits, proved }| {
 				typed_codes: typed_by_code,
 				proved_kinds: proved.kinds,
 				takes: proved.takes,
+				index_sums: sums.sums,
+				product_sums: sums.products,
 				emitting: False,
 			}
 		},
@@ -873,6 +886,7 @@ items_setup = |program, { versions, limits, proved }| {
 					trying,
 					field_slots,
 					versions: versions.get(index) ?? LoweringBasics.plain_versions,
+					products: sums_of(index).hoistable,
 				},
 			),
 	)
@@ -1721,6 +1735,7 @@ with_function_kept = |function_kept, loops_kept|
 			arrays: loops_kept.arrays,
 			fields: function_kept.fields.concat(loops_kept.fields),
 			shapes: function_kept.shapes,
+			products: loops_kept.products,
 		}
 	}
 
@@ -2337,8 +2352,9 @@ frame_plans_of : Bytecode.Code,
 	trying : Bool,
 	field_slots : Dict(Str, List(U64)),
 	versions : LoweringBasics.Versions,
+	products : Set(U64),
 } -> FramePlans
-frame_plans_of = |original, { trying, field_slots, versions }| {
+frame_plans_of = |original, { trying, field_slots, versions, products }| {
 	shaped =
 		if trying {
 			{ shapes: [], written_once_slots: [], frame_size: original.frame_size }
@@ -2355,6 +2371,7 @@ frame_plans_of = |original, { trying, field_slots, versions }| {
 					excluded: generic_places(versions),
 					field_slots,
 					held: ShapeGuards.kept_of(shaped).fields,
+					products,
 				},
 			)
 		}
@@ -2652,7 +2669,7 @@ code_walk = |
 					at,
 					skipped,
 					origins: [],
-					kept: { arrays: [], fields: [], shapes: [] },
+					kept: { arrays: [], fields: [], shapes: [], products: [] },
 				}
 				kind_of = |slot|
 					match reached.slots.get(slot) {
@@ -2678,7 +2695,7 @@ code_walk = |
 						at,
 						skipped,
 						origins: [],
-						kept: { arrays: [], fields: [], shapes: [] },
+						kept: { arrays: [], fields: [], shapes: [], products: [] },
 					}
 					if emit {
 						$body = $body.concat(

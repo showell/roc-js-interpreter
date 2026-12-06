@@ -1,0 +1,3 @@
+0
+kava: item read outside the array: `[]` (trap-index-sum-at.kava, line 6, column 12)
+[exit 1]

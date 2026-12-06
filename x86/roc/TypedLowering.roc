@@ -298,17 +298,29 @@ TypedLowering :: [].{
 			| (CallMethod(_), Arithmetic) => {
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
 				kind = LoweringBasics.kind_below(after, 0)
-				checked = range_items(
-					site,
-					{
-						place: answer,
-						kind,
-						scalar: trap.scalar,
-						range: trap.range,
-						message: trap.overflow,
-						label: ok_label(site, "range"),
-					},
-				)
+				# An index sum of two `Integer`s is tested on its read's cold way
+				# (`is_sum_moved`).
+				moved = match instruction {
+					Binary(Add, _) | Binary(Subtract, _) =>
+						LoweringBasics.is_integer(kind) and is_sum_moved(site, { state, trap })
+					_ => False
+				}
+				checked =
+					if moved {
+						[]
+					} else {
+						range_items(
+							site,
+							{
+								place: answer,
+								kind,
+								scalar: trap.scalar,
+								range: trap.range,
+								message: trap.overflow,
+								label: ok_label(site, "range"),
+							},
+						)
+					}
 				# The truncation `range_items` left in `rax` is the answer
 				# (`trapped_answer`): a double's `*` and `-` may be -0 (`0 * -1`, `-x`
 				# of 0), which an integer never is.
@@ -491,12 +503,99 @@ TypedLowering :: [].{
 			return Err(NoTrap)
 		}
 		match trap_at(site, at) {
-			Ok(trap) if trap.kind == Indexed => Ok([
-				Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.overflow)),
-				Emit.jmp(TypedLowering.trap_routine),
-			])
+			Ok(trap) if trap.kind == Indexed => Ok(
+				moved_tests_items(site, state).concat([
+					Emit.address_of(Rsi, LoweringBasics.text_label(site, trap.overflow)),
+					Emit.jmp(TypedLowering.trap_routine),
+				]),
+			)
 			_ => Err(NoTrap)
 		}
+	}
+
+	## The index sums and products whose range tests move into an item
+	## read's cold way (x86/INTEGERS.md, §5; js-to-wasm's `index_sum_trap`
+	## is the same rule), and the products a loop may make before its head
+	## (LoopInvariants' `products`), found once for a code from its
+	## instructions, kava's traps and where its jumps land (`landed`). Each is
+	## an allow-list of one shape; every other keeps its tests where they are.
+	## - **`sums`**, by the operator's place: `+` or `-` (kava's i64 trap
+	##   there), and next the item read (kava's bounds trap there), no jump
+	##   landing on the read. Its operands are `Integer`s within ±2^53, so the
+	##   int64 sum is exact; a sum the read finds below its length is below
+	##   2^32, so the range test could not have fired. Where the read leaves
+	##   for its cold way, the sum's range is tested there first, with its own
+	##   message (`moved_tests_items`): the order checked mode traps in.
+	## - **`hoistable`**, by the `*`'s place: two `LoadLocal`s, then `*` (kava's
+	##   i64 trap there), no jump landing past the first load.
+	## - **`products`**, by the `*`'s place: a hoistable product, then a
+	##   `LoadLocal` and a `+` among `sums`, no jump landing on either. Where
+	##   the loop made the product and the added value's range says a product
+	##   past 2^53 makes an index outside every length (`trapped_integer_items`),
+	##   its range test moves to the read's cold way too, before the sum's.
+	index_sums_of : Bytecode.Code,
+	{ traps : List(LoweringBasics.Trap), landed : List(Bool) } -> {
+		sums : Set(U64),
+		products : Set(U64),
+		hoistable : Set(U64),
+	}
+	index_sums_of = |code, { traps, landed }| {
+		instructions = code.ops
+		is_i64_arithmetic = |trap|
+			trap.kind == Arithmetic and trap.scalar == Whole64 and trap.overflow != ""
+		trap_kind = |place| match traps.find_first(|trap| trap.at == place) {
+			Ok(trap) if is_i64_arithmetic(trap) => Ok(Arithmetic)
+			Ok(trap) if trap.kind == Indexed => Ok(Indexed)
+			_ => Err(NoTrap)
+		}
+		lands = |at| landed.get(at) ?? True
+		var $sums = Set.empty()
+		var $hoistable = Set.empty()
+		var $products = Set.empty()
+		for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
+			match (instruction, instructions.get(at + 1)) {
+				(Binary(Add, sum), Ok(GetIndex(read)))
+				| (Binary(Subtract, sum), Ok(GetIndex(read))) => {
+					traps_both = trap_kind(sum) == Ok(Arithmetic) and trap_kind(read) == Ok(Indexed)
+					if traps_both and !lands(at + 1) {
+						$sums = $sums.insert(at)
+					}
+				}
+				_ => {}
+			}
+		}
+		for (instruction, at) in instructions.map_with_index(|instruction, at| (instruction, at)) {
+			if at >= 2 {
+				match (
+					instructions.get(at - 2),
+					instructions.get(at - 1),
+					instruction,
+				) {
+					(
+						Ok(LoadLocal(_)),
+						Ok(LoadLocal(_)),
+						Binary(Multiply, product),
+					) =>
+						if trap_kind(product) == Ok(Arithmetic) and !lands(at - 1) and !lands(at) {
+							$hoistable = $hoistable.insert(at)
+							match (instructions.get(at + 1), instructions.get(at + 2)) {
+								(Ok(LoadLocal(_)), Ok(Binary(Add, _))) => {
+									straight = !lands(at + 1) and !lands(at + 2)
+									if $sums.contains(at + 2) and straight {
+										$products = $products.insert(at)
+									}
+								}
+								_ => {}
+							}
+						}
+					_ => {}
+				}
+			}
+		}
+		sums = $sums
+		products = $products
+		hoistable = $hoistable
+		{ sums, products, hoistable }
 	}
 
 	## What `+`, `-`, `*` or `%` of two `Integer`s gives where kava traps its
@@ -591,11 +690,18 @@ TypedLowering :: [].{
 		right = LoweringBasics.stack_place(site.code, depth - 1)
 		label = ok_label(site, "range")
 		fail = "${label}_fail"
-		operated = match operator {
-			Add => [Emit.plus(Rax, Rcx)]
-			Subtract => [Emit.minus(Rax, Rcx)]
+		# A product its loop made before its head (LoopInvariants), loaded.
+		kept = kept_product(site, { state, operator, answer })
+		loaded = match kept {
+			Ok(product) => [Emit.load(Rax, LoweringBasics.slot_place(product.slot))]
+			Err(NotKept) => [Emit.load(Rax, left), Emit.load(Rcx, right)]
+		}
+		operated = match (kept, operator) {
+			(Ok(_), _) => []
+			(_, Add) => [Emit.plus(Rax, Rcx)]
+			(_, Subtract) => [Emit.minus(Rax, Rcx)]
 			# The remainder in `rdx`, the dividend sign-extended into it first.
-			Remainder => [
+			(_, Remainder) => [
 				Instruction(Cqo),
 				Instruction(Idiv(Rcx)),
 				Emit.mov(Rax, Rdx),
@@ -604,7 +710,9 @@ TypedLowering :: [].{
 		}
 		trap = answer.trap
 		tested =
-			if answer.overflows {
+			if is_moved(site, { state, operator, answer, kept }) {
+				[]
+			} else if answer.overflows {
 				[
 					[Emit.jcc(O, fail)],
 					range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
@@ -619,7 +727,7 @@ TypedLowering :: [].{
 			}
 		statements = |_|
 			[
-				[Emit.load(Rax, left), Emit.load(Rcx, right)],
+				loaded,
 				operated,
 				tested,
 				[Emit.store(left, Rax)],
@@ -759,6 +867,161 @@ place_of = |instruction|
 		CallMethod({ site, .. }) => Ok(site.at)
 		_ => Err(NoPlace)
 	}
+
+## The product at the site's `*` its loop made before its head
+## (LoopInvariants' `products`): an i64 product of two `Integer`s that can't
+## pass int64 (no `jo` to keep), whose loop kept it. Any other is made here.
+kept_product : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	operator : Ast.BinaryOperator,
+	answer : TypedLowering.TrappedInteger,
+} -> Try(LoweringBasics.KeptProduct, [NotKept])
+kept_product = |site, { state, operator, answer }| {
+	integers = match (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0)) {
+		(Integer(_), Integer(_)) => True
+		_ => False
+	}
+	if operator != Multiply or answer.overflows or answer.trap.scalar != Whole64 or !integers {
+		return Err(NotKept)
+	}
+	match site.kept.products.find_first(|product| product.at == site.at) {
+		Ok(product) => Ok(product)
+		Err(_) => Err(NotKept)
+	}
+}
+
+## Whether the range test of the operation at the site moves to the item
+## read its answer indexes (`index_sums_of`), whose cold way tests it
+## (`moved_tests_items`):
+## - a sum among `sums`, the array known (`Array(Boxed)`, so the read's
+##   cold way is the trap's throw, `indexed_throw_items`);
+## - a kept product among `products`, the array known, and the value added
+##   to it an `Integer` no less than 2^32 + 1 - 2^53: a product past 2^53
+##   makes the sum at least 2^32 + 1, or (the other way, the value below
+##   2^53) below 0, outside every length (at most 2^32), so the read leaves
+##   for its cold way whenever the product's test would fire; and the
+##   product and that value in range of int64 together, so the sum is exact.
+is_moved : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	operator : Ast.BinaryOperator,
+	answer : TypedLowering.TrappedInteger,
+	kept : Try(LoweringBasics.KeptProduct, [NotKept]),
+} -> Bool
+is_moved = |site, { state, operator, answer, kept }| {
+	known_array = state.stack_kinds.len() >= 3 and LoweringBasics.kind_below(
+		state,
+		2,
+	) == Array(Boxed)
+	whole = answer.trap.scalar == Whole64 and !answer.overflows
+	if !known_array or !whole {
+		return False
+	}
+	match (operator, kept) {
+		(Add, _) | (Subtract, _) => is_sum_moved(site, { state, trap: answer.trap })
+		(Multiply, Ok(_)) if site.context.product_sums.contains(site.at) => {
+			added = match site.code.ops.get(site.at + 1) {
+				Ok(LoadLocal(slot)) =>
+					match state.slots.get(slot) {
+						Ok(Ready(Integer(range))) => wide_bounds(range)
+						_ => return False
+					}
+				_ => return False
+			}
+			(one, other) = match (
+				LoweringBasics.kind_below(state, 1),
+				LoweringBasics.kind_below(state, 0),
+			) {
+				(Integer(first), Integer(second)) => (wide_bounds(first), wide_bounds(second))
+				_ => return False
+			}
+			corners = [
+				one.low * other.low,
+				one.low * other.high,
+				one.high * other.low,
+				one.high * other.high,
+			]
+			low = corners.fold(one.low * other.low, I128.min)
+			high = corners.fold(one.low * other.low, I128.max)
+			safe = 9007199254740992
+			added.low >= 4294967297 - safe
+				and added.high < safe
+				and low + added.low >= 0 - most_in_64_bits - 1
+				and high + added.high <= most_in_64_bits
+		}
+		_ => False
+	}
+}
+
+## Whether the range test of the `+` or `-` at the site, of two `Integer`s
+## (`state` before it), moves to the item read its answer indexes: a sum
+## among `sums`, of an i64, the array known (`Array(Boxed)`, so the read's
+## cold way is the trap's throw, `indexed_throw_items`).
+is_sum_moved : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	trap : LoweringBasics.Trap,
+} -> Bool
+is_sum_moved = |site, { state, trap }|
+	state.stack_kinds.len() >= 3
+		and LoweringBasics.kind_below(state, 2) == Array(Boxed)
+		and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 1))
+		and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0))
+		and trap.scalar == Whole64
+		and site.context.index_sums.contains(site.at)
+
+## The range tests an item read's cold way takes over (`index_sums_of`), in
+## the order checked mode traps in: the kept product's (`is_moved`), then
+## the sum's, each throwing its own message. A test whose operation tested
+## itself where it ran passes here, so each is made wherever its shape is;
+## none for any other read.
+moved_tests_items : LoweringBasics.Site, LoweringBasics.State -> List(Assembly.Statement)
+moved_tests_items = |site, state| {
+	at = site.at
+	depth = state.stack_kinds.len()
+	summed = at >= 1 and site.context.index_sums.contains(at - 1)
+	if !summed or depth < 2 or !LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0)) {
+		return []
+	}
+	tested = |{ place, trap, what }| {
+		label = ok_label(site, what)
+		[
+			[Emit.load(Rax, place)],
+			range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
+			thrown_items(site, { message: trap.overflow, label }),
+		].join()
+	}
+	trap_of = |back_by|
+		match site.code.ops.get(at - back_by) {
+			Ok(Binary(_, place)) => trap_at(site, place)
+			_ => Err(NoTrap)
+		}
+	product =
+		if at >= 3 and site.context.product_sums.contains(at - 3) {
+			match (site.kept.products.find_first(|kept| kept.at == at - 3), trap_of(3)) {
+				(Ok(kept), Ok(trap)) =>
+					tested({
+						place: LoweringBasics.slot_place(kept.slot),
+						trap,
+						what: "product",
+					})
+				_ => []
+			}
+		} else {
+			[]
+		}
+	sum = match trap_of(1) {
+		Ok(trap) =>
+			tested({
+				place: LoweringBasics.stack_place(site.code, depth - 1),
+				trap,
+				what: "sum",
+			})
+		Err(_) => []
+	}
+	product.concat(sum)
+}
 
 ## The trap kava found at `at`, if any.
 trap_at : LoweringBasics.Site, Ast.Where -> Try(LoweringBasics.Trap, [NoTrap])

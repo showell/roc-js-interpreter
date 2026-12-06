@@ -155,6 +155,7 @@ ShapeGuards :: [].{
 		arrays: [],
 		fields: planned.shapes.join_map(|shape| shape.fields),
 		shapes: planned.shapes,
+		products: [],
 	}
 
 	## The function's entry: each shape of a slot no instruction writes

@@ -44,6 +44,7 @@ const CHECKED = {
   ["kava/tests/absolute.kava"] = true,
   ["kava/tests/collections.kava"] = true,
   ["kava/tests/expect-same-line.kava"] = true,
+  ["kava/tests/hoisted-products.kava"] = true,
   ["kava/tests/holes-a02_alias_const.kava"] = true,
   ["kava/tests/holes-a04_logical_object.kava"] = true,
   ["kava/tests/holes-a11_closure_store.kava"] = true,
@@ -67,6 +68,7 @@ const CHECKED = {
   ["kava/tests/holes-p43_hole_no_guard.kava"] = true,
   ["kava/tests/holes-q01_chain_index_trap.kava"] = true,
   ["kava/tests/holes-q02_chain_get_trap.kava"] = true,
+  ["kava/tests/index-sums.kava"] = true,
   ["kava/tests/integer-compound.kava"] = true,
   ["kava/tests/integer-divisions.kava"] = true,
   ["kava/tests/integer-kinds.kava"] = true,
@@ -77,11 +79,17 @@ const CHECKED = {
   ["kava/tests/trap-compound.kava"] = true,
   ["kava/tests/trap-field.kava"] = true,
   ["kava/tests/trap-floor-past.kava"] = true,
+  ["kava/tests/trap-hoisted-product.kava"] = true,
+  ["kava/tests/trap-hoisted-product-alone.kava"] = true,
   ["kava/tests/trap-index.kava"] = true,
   ["kava/tests/trap-index-called.kava"] = true,
+  ["kava/tests/trap-index-difference-below.kava"] = true,
   ["kava/tests/trap-index-edges.kava"] = true,
   ["kava/tests/trap-index-negative.kava"] = true,
   ["kava/tests/trap-index-shrunk.kava"] = true,
+  ["kava/tests/trap-index-sum-at.kava"] = true,
+  ["kava/tests/trap-index-sum-negative.kava"] = true,
+  ["kava/tests/trap-index-sum-past.kava"] = true,
   ["kava/tests/trap-integer-chain.kava"] = true,
   ["kava/tests/trap-integer-difference.kava"] = true,
   ["kava/tests/trap-integer-i32.kava"] = true,
@@ -126,7 +134,7 @@ const UNCOMPILED = {
 -- also taken (x86/SPECIALIZATION.md): each fast copy's twins are copied back
 -- to their integer slots on every way out (x86/INTEGERS.md, §4). Each is
 -- held to its CHECKED transcript, as in the plain run.
-const FLIPPED = {"kava/tests/integer-kinds.kava"}
+const FLIPPED = {"kava/tests/integer-kinds.kava", "kava/tests/hoisted-products.kava"}
 
 const board = {lines = {}, failed = 0}
 
