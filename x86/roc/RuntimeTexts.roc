@@ -10,6 +10,7 @@
 import Assembly
 import Heap
 import NumberReading
+import ObjectTable
 import Runtime
 import RuntimeBuilders
 
@@ -21,7 +22,7 @@ RuntimeTexts :: [].{
 	text_statements : List(Assembly.Statement)
 	text_statements = {
 		var $out = []
-		for (label, text) in [texts, NumberReading.texts, Heap.texts].join() {
+		for (label, text) in [texts, NumberReading.texts, Heap.texts, ObjectTable.texts].join() {
 			$out = $out.concat([Mark(label), Data(Runtime.string_data(text))])
 		}
 		# The error's key: one byte, 0xFF, which no string a program writes
@@ -248,8 +249,6 @@ texts = [
 	("runtime_text_property_of", "` of "),
 	("runtime_text_not_compiled_end", " is not compiled yet\n"),
 	("runtime_text_conversion_end", ", which node would call here, is not compiled yet\n"),
-	("runtime_text_key_to_string", "toString"),
-	("runtime_text_key_value_of", "valueOf"),
 	("runtime_text_kind_number", "a number"),
 	("runtime_text_kind_string", "a string"),
 	("runtime_text_kind_array", "an array"),

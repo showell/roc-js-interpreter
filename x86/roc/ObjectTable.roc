@@ -103,13 +103,24 @@ ObjectTable :: [].{
 	key_hash : Str -> I64
 	key_hash = |text| Runtime.bytes_hash(text.to_utf8())
 
+	## The empty string's hash is FNV-1a's offset basis.
 	expect ObjectTable.key_hash("") == (14695981038468906945).to_i64_wrap()
+
+	## A word key's hash, held so a change to the hash is seen.
 	expect ObjectTable.key_hash("balance") == -4466950015451263573
+
+	## A key with digits and a dash, held the same way.
 	expect ObjectTable.key_hash("acct-217") == -7056291925067875328
 
 	## The count of keys from which an object's keys are found by its table.
 	threshold : I64
 	threshold = 8
+
+	## The texts of `prototype_names`, under their labels, for RuntimeTexts
+	## to lay down; Runtime's conversions read `toString`'s and `valueOf`'s
+	## too.
+	texts : List((Str, Str))
+	texts = prototype_names.map(|{ label, name }| (label, name))
 }
 
 ## The place in the object's header of its table's address.
@@ -391,6 +402,7 @@ hashed_property_items =
 				entry: "runtime_object_entry_hashed",
 			}),
 		)
+		.concat(missing_items)
 		.concat([Emit.mark(ObjectTable.set_property_hashed)])
 		.concat(RuntimeBuilders.tag_load_items(Rdi))
 		.concat([Emit.cmp_imm(Rcx, Boxing.object_tag), Emit.jcc(Ne, Runtime.set_property)])
@@ -411,24 +423,104 @@ hashed_property_items =
 ## unless the object is a class's instance, whose first entry, its mark,
 ## holds its class's table; then the key is looked up there by `entry`
 ## (`r8` the key's hash for the hashed one), the table's own keys alone.
+## A key still missing goes to `runtime_get_missing`.
 inherited_items : { label : Str, entry : Str } -> List(Assembly.Statement)
 inherited_items = |{ label, entry }|
 	[Emit.mark(label)]
 		.concat(RuntimeBuilders.instance_jump_items("${label}_table"))
 		.concat([
-			Emit.jmp("runtime_get_undefined"),
+			Emit.jmp("runtime_get_missing"),
 			Emit.mark("${label}_table"),
 			Emit.load(Rdi, Emit.mem(Rdi, 16)),
 			Emit.load(Rdi, Emit.mem(Rdi, 8)),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
+			# `entry` keeps `rsi`, the key `runtime_get_missing` reads.
 			Emit.call(entry),
 			Emit.test(Rax, Rax),
-			Emit.jcc(E, "runtime_get_undefined"),
+			Emit.jcc(E, "runtime_get_missing"),
 			Emit.load(Rax, Emit.mem(Rax, 0)),
 			Emit.ret,
 		])
+
+## The names an object without them inherits from Object.prototype, each
+## with its text's label (RuntimeTexts). node reads each as a function or
+## an object (`typeof ({}).__proto__` is "object"), which isn't compiled,
+## so a read of one an object lacks stops by name, never `undefined`; the
+## VM's `ValueRules.is_prototype_name` holds the same names.
+prototype_names : List({ label : Str, name : Str })
+prototype_names = [
+	{ label: "runtime_text_key_to_string", name: "toString" },
+	{ label: "runtime_text_key_value_of", name: "valueOf" },
+	{ label: "runtime_text_key_has_own_property", name: "hasOwnProperty" },
+	{ label: "runtime_text_key_constructor", name: "constructor" },
+	{ label: "runtime_text_key_is_prototype_of", name: "isPrototypeOf" },
+	{ label: "runtime_text_key_property_is_enumerable", name: "propertyIsEnumerable" },
+	{ label: "runtime_text_key_to_locale_string", name: "toLocaleString" },
+	{ label: "runtime_text_key_proto", name: "__proto__" },
+]
+
+## `runtime_get_missing`: the key `rsi` an object lacks, its own keys and
+## its class's alike: `undefined`, or, for one of `prototype_names`, the
+## stop "the property `<key>` of an object is not compiled yet". A key's
+## length (its string's first word) is compared first, with the names'
+## shortest and longest and then each name's, so a miss of any other
+## length takes no comparison of bytes.
+missing_items : List(Assembly.Statement)
+missing_items = {
+	var $tested = []
+	var $place = 0
+	for { label, name } in prototype_names {
+		next = "runtime_get_missing_${$place.to_str()}"
+		$tested = $tested.concat([
+			Emit.load(Rcx, Emit.mem(Rsi, 0)),
+			Emit.cmp_imm(Rcx, name.to_utf8().len().to_i64_wrap()),
+			Emit.jcc(Ne, next),
+			Emit.save(Rsi),
+			Emit.mov(Rdi, Rsi),
+			Emit.address_of(Rsi, label),
+			Emit.call("runtime_text_equal"),
+			Emit.restore(Rsi),
+			Emit.test(Rax, Rax),
+			Emit.jcc(Ne, "runtime_get_missing_named"),
+			Emit.mark(next),
+		])
+		$place = $place + 1
+	}
+	tested = $tested
+	lengths = prototype_names.map(|known| known.name.to_utf8().len().to_i64_wrap())
+	shortest = List.min(lengths) ?? 0
+	longest = List.max(lengths) ?? 0
+	joined = |text| [
+		Emit.mov(Rdi, Rax),
+		Emit.address_of(Rsi, text),
+		Emit.call("runtime_concat"),
+	]
+	[
+		[
+			Emit.mark("runtime_get_missing"),
+			Emit.load(Rcx, Emit.mem(Rsi, 0)),
+			Emit.cmp_imm(Rcx, shortest),
+			Emit.jcc(B, "runtime_get_missing_none"),
+			Emit.cmp_imm(Rcx, longest),
+			Emit.jcc(A, "runtime_get_missing_none"),
+		],
+		tested,
+		[
+			Emit.mark("runtime_get_missing_none"),
+			Emit.imm(Rax, Boxing.undefined_bits),
+			Emit.ret,
+			Emit.mark("runtime_get_missing_named"),
+			Emit.address_of(Rdi, "runtime_text_property_named"),
+			Emit.call("runtime_concat"),
+		],
+		joined("runtime_text_property_of"),
+		joined("runtime_text_kind_object"),
+		joined("runtime_text_not_compiled_end"),
+		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
+	].join()
+}
 
 ## `runtime_get_method_hashed`: the key `rsi`, hashed in `r8`, of `rdi`.
 ## Of an instance, while no method was ever shadowed, its class's table
