@@ -1,17 +1,19 @@
 ## This module holds KavaScript's ownership rules, judged on the program's
 ## tree: the subset's own parse of the program with every addition blanked
 ## out (`found_in`), each byte where it was, so a name's line and column are
-## the ones the reader saw. The reader's facts (`Facts`) say where the
-## annotations stood; the rules follow every value they touch.
+## the ones the reader saw. The reader's facts (KavaOwnershipTypes.Facts)
+## say where the annotations stood; the rules follow every value they touch.
 ##
 ## **THE MODEL IS MUTABLE VALUE SEMANTICS, WITH NO LIFETIMES.** A variable
-## is held one of four ways (`Mode`): plainly, as today's JavaScript holds
-## it; owned (`own let s`, `own const s`, an `own` parameter), a value with
-## one owner; lent for change (an `inout` parameter), an exclusive loan the
-## callee changes in place; or lent (a `lent` parameter), a read-only loan.
+## is held one of four ways (KavaOwnershipTypes.Mode): plainly, as today's
+## JavaScript holds it; owned (`own let s`, `own const s`, an `own`
+## parameter), a value with one owner; lent for change (an `inout`
+## parameter), an exclusive loan the callee changes in place; or lent (a
+## `lent` parameter), a read-only loan.
 ## A loan never escapes, so no lifetime is needed.
 ##
-## **A USE OF AN OWNED VARIABLE IS ONE OF THREE THINGS** (`Handling`):
+## **A USE OF AN OWNED VARIABLE IS ONE OF THREE THINGS**
+## (KavaOwnershipTypes.Handling):
 ##
 ## - a lend, which reads the value in place and keeps nothing of it: a
 ##   property or an item read (`s.length`, `s[i]`), a method called on it
@@ -26,12 +28,12 @@
 ##
 ## A spent variable is used again only after a plain assignment gives it a
 ## new value. **The rule holds on every path:** each statement is walked
-## with the state of every variable it can reach (`Flow`), the states joined
-## where two ways meet (an `if`'s, a loop's head, a `switch`, a `catch`), so
-## a use after a hand-over on some way there is refused (`MaybeSpent`). A
-## plain variable handed over with `own a` is held to the same rule in its
-## own function; a closure's use of one is the checked build's poison's to
-## catch.
+## with the state of every variable it can reach (KavaOwnershipTypes.Flow),
+## the states joined where two ways meet (an `if`'s, a loop's head, a
+## `switch`, a `catch`), so a use after a hand-over on some way there is
+## refused (`MaybeSpent`). A plain variable handed over with `own a` is held
+## to the same rule in its own function; a closure's use of one is the
+## checked build's poison's to catch.
 ##
 ## An `inout` parameter is read and changed in place, never given a new
 ## value (code would not carry it back), handed over, shared or captured;
@@ -42,12 +44,13 @@
 ##
 ## **OWNERSHIP IS DEEP.** A held variable (owned, lent or lent for change)
 ## holds its items: what `xs[i]`, `o.k` (but `length` and `size`) and the
-## methods that give an item back (`part_methods`: `m.get(k)`, `xs.find(f)`)
-## reach is lent by it (`part_of`), read or changed in place and never kept,
-## handed over or spread into a copy; it leaves only by `take`, kava's method
-## on a Map and an Array (`m.take(k)`, which changes its receiver and so is
-## refused on a lent one). A loop's item over a held container, and a
-## callback's over its items (`visited_parameters`, the callback written in
+## methods that give an item back (KavaOwnershipHolds.part_methods:
+## `m.get(k)`, `xs.find(f)`) reach is lent by it (KavaOwnershipHolds.part_of),
+## read or changed in place and never kept, handed over or spread into a
+## copy; it leaves only by `take`, kava's method on a Map and an Array
+## (`m.take(k)`, which changes its receiver and so is refused on a lent
+## one). A loop's item over a held container, and a callback's over its
+## items (KavaOwnershipHolds.visited_parameters, the callback written in
 ## place), is held as an item it lends (`Part`), kept or captured nowhere.
 ## An item whose declared type is a value (a number, a string, a boolean, a
 ## bigint) is shared freely, since nothing changes it in place. `own` after
@@ -58,6 +61,18 @@
 ## each owned append (`appends`), which costs O(1) amortized and which
 ## js-x86 is to make in place, and each `take` (`takes`), which the modes
 ## write as kava's method (KavaChecks.take_method).
+##
+## **THE PARTS.** This module reads the program and judges it
+## (`found_in`, `findings`); its parts, lowest first:
+## - KavaOwnershipTypes.roc: the shared types, and a place's small facts;
+## - KavaOwnershipPaths.roc: a path's variables, ways joined, a loop's head;
+## - KavaOwnershipNames.roc: a name's variable, and its uses judged;
+## - KavaOwnershipHolds.roc: what a held container lends, what changes it;
+## - KavaOwnershipHandlings.roc: how an operator or a call handles a value;
+## - KavaOwnershipScopes.roc: what a scope or a function declares first;
+## - KavaOwnershipExpects.roc: an `expect` only reads;
+## - KavaOwnershipWalk.roc: the walk over the tree, whose functions call
+##   each other, so it is one module.
 import js.Ast
 import js.Lexer
 import js.Parser

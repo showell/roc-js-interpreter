@@ -197,7 +197,7 @@ KavaOwnershipHolds :: [].{
 	## Methods that change their receiver in place, kava's `take` among them:
 	## called on a `lent` parameter, or on anything it holds, they are
 	## refused (`change_met`), and so is any call of one in an `expect`
-	## (`expects_read_only`).
+	## (KavaOwnershipExpects.expects_read_only).
 	changing_methods : List(Str)
 	changing_methods = [
 		"push",

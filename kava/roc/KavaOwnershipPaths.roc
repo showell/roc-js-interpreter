@@ -181,7 +181,7 @@ KavaOwnershipPaths :: [].{
 		# Each pass walks the same body, so it meets the same moves and takes:
 		# a pass after the first starts from the lists as they were at entry,
 		# or each would be gathered once a pass and its edits overlap. (An
-		# append is kept once by `with_append`.)
+		# append is kept once by KavaOwnershipNames.with_append.)
 		moves_before = entry.gathered.moves.len()
 		takes_before = entry.gathered.takes.len()
 		take_calls_before = entry.gathered.take_calls.len()

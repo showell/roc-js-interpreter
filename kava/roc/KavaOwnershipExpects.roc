@@ -9,8 +9,9 @@ KavaOwnershipExpects :: [].{
 	## Each `expect` only reads, so what it states never changes the program
 	## around it: no assignment (`=`, `+=` and the rest), no `++` or `--`, no
 	## `own` or `inout`, and no call of a method that changes its receiver
-	## (`changing_methods`, kava's `take` among them). A check of the
-	## expect's tokens alone: a write anywhere inside it is refused.
+	## (KavaOwnershipHolds.changing_methods, kava's `take` among them). A
+	## check of the expect's tokens alone: a write anywhere inside it is
+	## refused.
 	expects_read_only : KavaState.State -> Try({}, Lexer.Fault)
 	expects_read_only = |reader| {
 		# Assignment's operators, and the steps.
