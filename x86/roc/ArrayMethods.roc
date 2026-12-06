@@ -1105,7 +1105,8 @@ sort_items = {
 			Emit.ret,
 		])
 	# 1 in `rax` when `rdi` goes after `rsi`: the function's answer above
-	# 0 (a number, or `true`), or the first's text after the second's.
+	# 0 as node's ToNumber makes it (a number, or `true`; `false`, `null`,
+	# `undefined` and NaN are 0), or the first's text after the second's.
 	greater = [
 		Emit.mark("runtime_sort_greater"),
 		Emit.load(Rax, RuntimeBuilders.local(16)),
@@ -1149,6 +1150,9 @@ sort_items = {
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(E, "runtime_sort_no"),
 			Emit.imm(Rcx, Boxing.undefined_bits),
+			Emit.cmp(Rax, Rcx),
+			Emit.jcc(E, "runtime_sort_no"),
+			Emit.imm(Rcx, Boxing.null_bits),
 			Emit.cmp(Rax, Rcx),
 			Emit.jcc(E, "runtime_sort_no"),
 		])

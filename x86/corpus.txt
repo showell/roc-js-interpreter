@@ -59,3 +59,4 @@
 65-named-function-expressions.js
 66-typeof-globals.js
 67-conversions.js
+68-sort-answers.js

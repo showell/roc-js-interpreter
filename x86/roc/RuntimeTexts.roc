@@ -295,8 +295,8 @@ texts = [
 	(
 		"runtime_text_sort_answer",
 		Str.concat(
-			"x86: a `sort` whose function gives a value that is not a number, a boolean",
-			" or undefined is not compiled yet\n",
+			"x86: a `sort` whose function gives a value that is not a number, a boolean,",
+			" null or undefined is not compiled yet\n",
 		),
 	),
 	(

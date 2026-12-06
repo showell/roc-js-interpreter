@@ -1139,6 +1139,13 @@ merge_sorted! = |host, program, machine, { items, compare, at }| {
 	}
 }
 
+# A comparator's answer `ordering_of!` can't make a number.
+sort_answer_unsupported : Str
+sort_answer_unsupported = Str.concat(
+	"unsupported: a `sort` whose function gives a value that is not a number,",
+	" a boolean, null or undefined",
+)
+
 ordering_of! : Canvas.Host, Bytecode.Program, Machine.Machine, { compare : Heap.Value, left : Heap.Value, right : Heap.Value, at : Ast.Where } => { machine : Machine.Machine, order : [Before, Same, After] }
 ordering_of! = |host, program, machine, { compare, left, right, at }|
 	match compare {
@@ -1171,17 +1178,28 @@ ordering_of! = |host, program, machine, { compare, left, right, at }|
 				{ machine: machine, order: Same }
 			} else {
 				{ machine: after, value } = answered(call_function!(host, program, machine, { callee: compare, arguments: [left, right], at: at }))
-				order = match value {
+				# The answer as node's ToNumber makes it: `true` is 1, and `false`,
+				# `null`, `undefined` and NaN are 0, the same; any other stops.
+				match value {
 					Number(x) => if x > 0.0 {
-						After
+						{ machine: after, order: After }
 					} else if x < 0.0 {
-						Before
+						{ machine: after, order: Before }
 					} else {
-						Same
+						{ machine: after, order: Same }
 					}
-					_ => Same
+					Boolean(True) => { machine: after, order: After }
+					Boolean(False) | Null | Undefined => { machine: after, order: Same }
+					_ => {
+						machine: if Machine.is_running(after) {
+							note = ValueRules.line_note(at)
+							Machine.with_fault(after, "${sort_answer_unsupported}${note}")
+						} else {
+							after
+						},
+						order: Same,
+					}
 				}
-				{ machine: after, order: order }
 			}
 		}
 	}
