@@ -36,7 +36,7 @@
 ## read hands it to nothing, so it is no escape and never moves the outcome:
 ## `s += "x"` in a loop reads `s`, the first string or the site's last, and
 ## the site stays `Local`. A reader that needs each read to see the site's
-## value alone (wasm's scalar replacement, Kinds.roc's `is_replaceable`)
+## value alone (scalar replacement, ScalarSites.roc's `is_replaceable`)
 ## reads both facts; one that asks whether a value outlives its code (wasm's
 ## frees, Kinds.roc's `is_owned`) reads the outcome. The facts dump prints a
 ## merged site that doesn't escape as it did before the split, `escapes

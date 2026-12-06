@@ -42,21 +42,14 @@
 ## instruction outside the subset. The control's shape is Structure.roc's.
 ##
 ## **An object that never leaves its function is never allocated.** Each
-## object literal js-x86's escape facts prove `Local` (x86/roc/Escapes.roc:
-## no value it makes is returned, stored into the heap or a cell, passed to
-## a call or thrown) is scalar replaced: its object is a `Scalar`, a kind
-## with no wasm value, and each of its fields a wasm local of the field's
-## type. The lowering takes such an object only where a heap object's place
-## would make no difference: a literal's field, a get, a set, `+=`, `++` and
-## `--` of a key its literal wrote (each a `local.get` or `local.set`), a
-## plain variable naming it, and the stack's moves (`Duplicate`, `Swap`,
-## `Pop` and their kin). Any other use (`===`, which asks which object it
-## is; a test; a call; printing) is refused for it, and the code is lowered
-## with its objects allocated (`code_lowered`), so the facts' `Local` is
-## the escape proof and this lowering adds only which uses it can take. One
-## site's objects share its locals, so a literal made again while its last
-## object is still reachable is refused the same way (LowerHeap's
-## `scalar_made`).
+## object literal x86/roc/ScalarSites.roc decides (the rules' one home: the
+## escape facts' `Local`, not merged, the uses a replaced object may have,
+## and a literal made again) is scalar replaced: its object is a `Scalar`, a
+## kind with no wasm value, and each of its fields a wasm local of the
+## field's type (a literal's field, a get, a set, `+=`, `++` and `--` each a
+## `local.get` or `local.set`). A decided site this lowering still can't
+## take (a field given two types, a key that isn't a name) is refused for
+## it, and the code is lowered with its objects allocated (`code_lowered`).
 ##
 ## **A call names its function statically.** A function declaration is
 ## made at the start of its code (`MakeClosure` then `SetBoxed`, hoisted),

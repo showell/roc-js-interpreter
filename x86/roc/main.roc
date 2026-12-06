@@ -3,8 +3,9 @@
 # `analysis` (Facts.roc), with the kinds and states they are written in
 # (LoweringBasics), the closure analysis (KnownFunctions), the NaN-boxed
 # layout (Boxing), the typed IR both backends write from (Intermediate), the
-# rule for which slots keep a typed integer (IntegerSlots), and how an
-# array's items are laid out by their type (ItemLayouts). It reads kava's
+# rule for which slots keep a typed integer (IntegerSlots), how an
+# array's items are laid out by their type (ItemLayouts), and which object
+# literals are scalar replaced (ScalarSites). It reads kava's
 # package for the facts kava proves (KavaProved's kinds and item types,
 # KavaTypingProved's sites), so each has one home.
 # The modules these import are the package's too, unexposed.
@@ -21,6 +22,7 @@ package
 		KnownFunctions,
 		Lowering,
 		LoweringBasics,
+		ScalarSites,
 		SkipThreading,
 	]
 	{ js: "../../js/roc/main.roc", kava: "../../kava/roc/main.roc" }

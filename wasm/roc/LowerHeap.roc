@@ -586,35 +586,12 @@ LowerHeap :: [].{
 		}
 
 	## A scalar replaced object literal's object (`Scalar`), allocated nowhere:
-	## the one object of its site that can be reached. A site's objects share
-	## their fields' locals, so a value of the site still reachable here, in a
-	## slot certainly assigned or on the stack, would see this one's fields: that
-	## code is refused, and lowered with its objects allocated instead
-	## (`code_lowered`). A slot not certainly assigned is never read before it
-	## is written (`plain_read`), so the value it may hold is out of reach.
+	## the one object of its site that can be reached, since ScalarSites
+	## (x86/roc/ScalarSites.roc, "MADE AGAIN") decides no site whose last
+	## object may still be reached where it is made again.
 	scalar_made : Low, U64 -> Try(Low, Str)
-	scalar_made = |low, site| {
-		is_site = |replaced| replaced.site == site
-		on_stack = low.stack_entries.any(
-			|entry|
-				match entry.kind {
-					Scalar(replaced) => is_site(replaced)
-					_ => False
-				},
-		)
-		in_slot = low.holds.map_with_index(|held, slot| (held, slot)).any(
-			|(held, slot)|
-				match held {
-					HoldsScalar(replaced) => is_site(replaced) and LowerStack.is_assigned(low, slot)
-					_ => False
-				},
-		)
-		if on_stack or in_slot {
-			Err("an object literal made again while its last object is reachable")
-		} else {
-			Ok(LowerStack.push(low, { kind: Scalar({ site, shape: [] }), instructions: [] }))
-		}
-	}
+	scalar_made = |low, site|
+		Ok(LowerStack.push(low, { kind: Scalar({ site, shape: [] }), instructions: [] }))
 }
 
 ## Whether a value of `given` may be put in an array whose items each hold

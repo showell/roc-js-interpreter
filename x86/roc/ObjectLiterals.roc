@@ -51,6 +51,16 @@ ObjectLiterals :: [].{
 			_ => General
 		}
 
+	## A key the general write appends as it is: not starting with a digit (an
+	## index key's test reads it, and `{ 0: a }` is one) and not `__proto__`,
+	## which sets an object's prototype. ScalarSites replaces only a literal
+	## whose keys are each plain.
+	is_plain_key : Str -> Bool
+	is_plain_key = |key| {
+		first = key.to_utf8().first() ?? 0
+		key != "__proto__" and (first < '0' or first > '9')
+	}
+
 	## The entry the `SetField` at `at` writes, its place and its literal's
 	## count of keys, when its literal is built in line; `General` when it is
 	## not.
@@ -177,16 +187,8 @@ is_in_line : List(Str) -> Bool
 is_in_line = |keys|
 	!keys.is_empty()
 		and keys.map_with_index(|key, place| (key, place)).all(
-			|(key, place)| !keys.drop_first(place + 1).contains(key) and is_plain_key(key),
+			|(key, place)| !keys.drop_first(place + 1).contains(key) and ObjectLiterals.is_plain_key(key),
 		)
-
-## A key the general write appends as it is: not starting with a digit (an
-## index key's test reads it, and `{ 0: a }` is one) and not `__proto__`.
-is_plain_key : Str -> Bool
-is_plain_key = |key| {
-	first = key.to_utf8().first() ?? 0
-	key != "__proto__" and (first < '0' or first > '9')
-}
 
 ## A literal is written in line when it has keys, each new to it, none an
 ## index and none `__proto__`.

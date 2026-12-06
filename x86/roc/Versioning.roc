@@ -170,6 +170,24 @@ Versioning :: [].{
 	## receiver of an item read or write.
 	receiver_use : List(Bytecode.Op), U64 -> Bool
 	receiver_use = |body_instructions, at| is_receiver_use(body_instructions, at)
+
+	## Of the slots `tracked`, those live at each place of the instructions,
+	## as masks (`live_masks`, for ScalarSites' rule of a literal made again).
+	slot_masks : List(Bytecode.Op), List(U64) -> List(U64)
+	slot_masks = |instructions, tracked| live_masks(instructions, tracked)
+
+	## Whether `slot` is live at `place` by `slot_masks`' masks (`slot_live`).
+	is_slot_live : List(U64),
+	{
+		tracked : List(U64),
+		slot : U64,
+		place : U64,
+	} -> Bool
+	is_slot_live = |masks, asked| slot_live(masks, asked)
+
+	## The slots an instruction reads and those it sets (`slot_named`).
+	slots_named : Bytecode.Op -> { reads : List(U64), sets : List(U64) }
+	slots_named = |instruction| slot_named(instruction)
 }
 
 ## A loop chosen to be versioned: its head and its `Loop`'s places, the

@@ -1,12 +1,12 @@
 ## This module holds what wasm reads of the program besides kava's types
 ## (wasm/SPLIT.md, "The seam"): the program it lowers, as js-x86's lowering
 ## shapes it (its walks counted, its calls put in line), which codes that
-## program never runs, and the object literals whose objects never leave
-## their code (the escape facts, x86/roc/Escapes.roc), by which an object
-## literal is scalar replaced, with the object and array literals whose
-## values die when their call returns (`is_owned`), which ownership's rule
-## O1 frees there (LowerOwned.roc's `owned_sites`). Every kind it lowers
-## by, an integer's among them, is kava's types' (LowerSignatures.roc's
+## program never runs, and the object literals scalar replaced (the sites
+## x86/roc/ScalarSites.roc decides, the rules' one home), with the object
+## and array literals whose values die when their call returns
+## (`is_owned`), which ownership's rule O1 frees there (LowerOwned.roc's
+## `owned_sites`). Every kind it lowers by, an integer's among them, is
+## kava's types' (LowerSignatures.roc's
 ## `typed_signatures`, LowerInstructions.roc's `is_whole_answer`,
 ## x86/roc/IntegerSlots.roc's `whole_locals_of`), never x86's analysis's.
 ##
@@ -57,13 +57,14 @@ import x86.Escapes
 import x86.Inlining
 import x86.KnownFunctions
 import x86.LoweringBasics
+import x86.ScalarSites
 import x86.SkipThreading
 
 Kinds :: [].{
 
 	## What wasm reads of a compiled program (the header): the program it
 	## lowers, by each code's index whether that code is reached, and the
-	## places of each code's object literals whose objects stay in it.
+	## places of each code's object literals ScalarSites decides.
 	Facts : {
 		program : Bytecode.Program,
 		reached : List(Bool),
@@ -86,11 +87,11 @@ Kinds :: [].{
 			statics: KnownFunctions.statics_of(program, makers),
 		}
 		sites = Escapes.sites_of({ known, states: [] })
-		local_objects = sites.keep_if(is_replaceable)
+		plans = ScalarSites.plans_of(known, sites)
 		Ok({
 			program,
 			reached: reached_codes(known),
-			replaceable_sites: sites_by_code(known, local_objects),
+			replaceable_sites: plans.map(|plan| plan.sites.map(|decided| decided.site)),
 			owned_sites: sites_by_code(known, sites.keep_if(is_owned)),
 		})
 	}
@@ -202,15 +203,6 @@ reached_codes = |known| {
 	}
 	$reached
 }
-
-## Whether scalar replacement may take an object literal: the escape facts
-## (x86/roc/Escapes.roc) prove it `Local`, so no value it makes leaves the
-## code that made it, by a return, a store into the heap, a cell, a call or a
-## throw, and no read of its value is `merged`, so every place that reads it
-## reads it alone and its fields can become locals. Read there, never
-## derived: the rule has one home.
-is_replaceable : Escapes.Allocation -> Bool
-is_replaceable = |site| site.kind == Object and site.outcome == Local and !site.merged
 
 ## The places of the sites given, by each code's index.
 sites_by_code : LoweringBasics.Known, List(Escapes.Allocation) -> List(List(U64))
