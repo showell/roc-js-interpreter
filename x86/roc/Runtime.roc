@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapElementKinds
 import HeapState
 import NumberShortest
 import Profiler
@@ -104,7 +105,7 @@ Runtime :: [].{
 	get_property = "runtime_get_property"
 
 	## The routine that makes an array of `rdi` items, of the element kind
-	## Values (`Heap.ElementKind`), since its caller fills them with any
+	## Values (`HeapElementKinds.ElementKind`), since its caller fills them with any
 	## values: the array in `rax`, the address of its items, for the caller
 	## to fill, in `rdx`.
 	new_array : Str
@@ -2139,7 +2140,7 @@ container_items = {
 	# true.
 	push_item = [Emit.mark("runtime_push_item")]
 		.concat(
-			Heap.kind_kept_items({
+			HeapElementKinds.kind_kept_items({
 				bits: Rsi,
 				stored: Value,
 				label: "runtime_push_item",
@@ -2320,7 +2321,7 @@ container_items = {
 		.concat(item_address_items)
 		.concat([
 			Emit.mov(Rsi, Rdx),
-			Emit.call(Heap.keep_item_kind),
+			Emit.call(HeapElementKinds.keep_item_kind),
 			Emit.store(Emit.mem(R8, 0), Rdx),
 			Emit.ret,
 			Emit.mark("runtime_set_index_append"),

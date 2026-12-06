@@ -17,7 +17,7 @@ import js.ValueRules
 import Assembly
 import Boxing
 import Emit
-import Heap
+import HeapElementKinds
 import LoweringBasics
 import NumberReading
 import Runtime
@@ -1419,7 +1419,7 @@ is_pushed_in_line = |kind|
 ## `a.push(x)` of one argument, its store in line when the guard holds: the
 ## receiver's tag is an array's (known already for an array's kinds) and its length
 ## is below its capacity. The element kind is kept true of the item first, as
-## `runtime_push_item` keeps it (`Heap.kind_kept_items`, which lowers it where
+## `runtime_push_item` keeps it (`HeapElementKinds.kind_kept_items`, which lowers it where
 ## the item doesn't fit), then the item is stored, the length stepped, and the
 ## answer is the new length as a double. Nothing is allocated, so no
 ## collection can come between; the store needs no more upkeep than an item
@@ -1489,7 +1489,7 @@ fast_push_items = |site, { receiver_kind, item_kind, receiver, base }| {
 			Emit.load(Rsi, item),
 		])
 		.concat(
-			Heap.kind_kept_items({
+			HeapElementKinds.kind_kept_items({
 				bits: Rsi,
 				stored,
 				label: LoweringBasics.inner_label(site, "push_item"),

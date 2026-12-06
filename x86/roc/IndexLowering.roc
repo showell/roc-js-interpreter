@@ -77,7 +77,7 @@ import js.Bytecode
 import Assembly
 import Boxing
 import Emit
-import Heap
+import HeapElementKinds
 import LoweringBasics
 import Remarks
 import RuntimeBuilders
@@ -642,7 +642,7 @@ IndexLowering :: [].{
 		},
 	| {
 		# A whole number of 32 bits, not -0: the round trip through a 32-bit
-		# integer gives back its bits (`Heap.kind_kept_items`).
+		# integer gives back its bits (`HeapElementKinds.kind_kept_items`).
 		value_tested =
 			if int32 {
 				[]
@@ -677,14 +677,14 @@ IndexLowering :: [].{
 	## receiver is an array and the index a whole number below its length,
 	## else `slow_items`, the routine's call (an append among what it does).
 	## The array's element kind is kept true of the item by what it is known
-	## to be (`stored`, `Heap.kind_kept_items`).
+	## to be (`stored`, `HeapElementKinds.kind_kept_items`).
 	item_write_items : LoweringBasics.Site,
 	{
 		kinds : (LoweringBasics.Kind, LoweringBasics.Kind),
 		receiver : X86.Mem,
 		index : X86.Mem,
 		value_place : X86.Mem,
-		stored : Heap.ItemStored,
+		stored : HeapElementKinds.ItemStored,
 		checks : IndexLowering.Checks,
 		hoisted : Try(LoweringBasics.HoistedArray, [NotHoisted]),
 		slow_items : List(Assembly.Statement),
@@ -724,7 +724,7 @@ IndexLowering :: [].{
 					.concat(record)
 					.concat([Emit.load(Rax, value_place), Emit.store(item_place, Rax)])
 					.concat(
-						Heap.kind_kept_items({
+						HeapElementKinds.kind_kept_items({
 							bits: Rax,
 							stored,
 							label: LoweringBasics.inner_label(site, "item"),

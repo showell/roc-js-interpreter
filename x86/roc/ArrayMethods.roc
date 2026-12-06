@@ -12,6 +12,7 @@ import Assembly
 import Boxing
 import Emit
 import Heap
+import HeapElementKinds
 import Runtime
 import RuntimeBuilders
 
@@ -1070,8 +1071,8 @@ sort_items = {
 			# element kind Values.
 			Emit.cmp(R9, R11),
 			Emit.jcc(E, "runtime_sort_kinded"),
-			Emit.imm(Rax, Heap.element_code(Values)),
-			Emit.byte_store(Heap.element_kind_place, Al),
+			Emit.imm(Rax, HeapElementKinds.element_code(Values)),
+			Emit.byte_store(HeapElementKinds.element_kind_place, Al),
 			Emit.mark("runtime_sort_kinded"),
 			Emit.zero(Rcx),
 			Emit.mark("runtime_sort_copied"),
@@ -1309,7 +1310,7 @@ edit_items = {
 				Emit.test(Rcx, Rcx),
 				Emit.jcc(E, "runtime_splice_kinded"),
 				Emit.load(Rsi, Emit.mem(R11, 0)),
-				Emit.call(Heap.keep_item_kind),
+				Emit.call(HeapElementKinds.keep_item_kind),
 				Emit.plus_imm(R11, 8),
 				Emit.minus_imm(Rcx, 1),
 				Emit.jmp("runtime_splice_kind"),

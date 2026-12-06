@@ -122,7 +122,7 @@ import LoopInvariants
 import LoweringBasics
 import FieldSlots
 import Intermediate
-import Heap
+import HeapElementKinds
 import HeapState
 import MethodTables
 import ObjectLiterals
@@ -3664,8 +3664,8 @@ int32_kind_tested_items = |failed|
 	[Emit.mov(Rdi, Rax)]
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
-			Emit.byte_load(Rcx, Heap.element_kind_place),
-			Emit.cmp_imm(Rcx, Heap.element_code(Int32)),
+			Emit.byte_load(Rcx, HeapElementKinds.element_kind_place),
+			Emit.cmp_imm(Rcx, HeapElementKinds.element_code(Int32)),
 			Emit.jcc(Ne, failed),
 		])
 
@@ -5664,7 +5664,7 @@ literal_array_kind = |site, { item_kinds, unconverted }| {
 	}
 }
 
-## The element kind an array literal starts at (`Heap.ElementKind`): Numbers
+## The element kind an array literal starts at (`HeapElementKinds.ElementKind`): Numbers
 ## for an array of numbers the lowering knows (`made_kind`, `Numbers` or
 ## `Integers`), so every store into one, of a number, keeps it with no code
 ## (`item_stored`); else as far as its items' kinds say, Int32 when each was
@@ -5767,12 +5767,12 @@ item_access = |state, { checked, instruction }|
 
 ## What an item of the kind `stored`, written into an array of the kind
 ## `array`, is known to be, for the code that keeps the array's element kind
-## true (`Heap.ItemStored`). An array of numbers the lowering knows
+## true (`HeapElementKinds.ItemStored`). An array of numbers the lowering knows
 ## (`Numbers` or `Integers`) starts at Numbers (`literal_element`), and only
 ## numbers are written into one (the walk widens the program's kinds before
 ## it would store another, `numbers_escape` and `integer_items_widened`), so
 ## its kind, Numbers or lower, holds each of them.
-item_stored : { array : LoweringBasics.Kind, stored : LoweringBasics.Kind } -> Heap.ItemStored
+item_stored : { array : LoweringBasics.Kind, stored : LoweringBasics.Kind } -> HeapElementKinds.ItemStored
 item_stored = |{ array, stored }|
 	match (array, stored) {
 		(Numbers, _) | (Integers(_), _) => InKind
@@ -6098,7 +6098,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					)
 					Values => LoweringBasics.arguments_array_items(site, { base, count })
 					Found => LoweringBasics.arguments_array_items(site, { base, count }).append(
-						Emit.call(Heap.find_element_kind),
+						Emit.call(HeapElementKinds.find_element_kind),
 					)
 				}
 			made = |_| kinded({}).append(
