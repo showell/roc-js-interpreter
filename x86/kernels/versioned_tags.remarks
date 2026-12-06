@@ -1,0 +1,12 @@
+bounds code_0_25 14:31 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_25 14:31 direct whole applied:by-kind saved=4 budget=- count=-
+bounds code_0_25 14:31 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+bounds code_0_31 15:12 direct array-tag applied:by-kind saved=5 budget=- count=-
+bounds code_0_31 15:12 direct whole applied:by-kind saved=4 budget=- count=-
+bounds code_0_31 15:12 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+bounds code_0_63 14:31 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
+bounds code_0_63 14:31 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
+bounds code_0_63 14:31 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+bounds code_0_69 15:12 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
+bounds code_0_69 15:12 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
+bounds code_0_69 15:12 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-

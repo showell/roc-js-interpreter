@@ -55,7 +55,7 @@ const SIZES = {
 -- and heap_reset stand in for the retired SAT race's four kernels as tests
 -- of the compiler's features, and wait for better Roc to race against
 -- (x86/kernels/README.md, "Three kernels with no Roc twin").
-const NODE_ONLY = {"list_moves", "stack_walk", "heap_reset"}
+const NODE_ONLY = {"list_moves", "stack_walk", "heap_reset", "versioned_tags"}
 
 -- The kernel's sizes, read from its JS text in SIZES' order.
 function sizes_of(name, text)

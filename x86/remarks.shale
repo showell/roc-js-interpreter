@@ -49,8 +49,10 @@ const WHO = "x86/remarks.shale"
 
 -- The kernels whose facts are held: the three that stand in for the SAT
 -- race's kernels (their versioned loops, side exits and shape guards), a
--- counted walk and a loop over an array of numbers.
-const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
+-- counted walk, a loop over an array of numbers, and a versioned loop
+-- making object literals (its fast copy's sites take their generic twins'
+-- escape facts, Facts.roc's `allocations`).
+const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk", "versioned_tags"}
 
 -- The KavaScript programs whose remarks are held, each beside its golden,
 -- each with the text one of its remarks must hold.
