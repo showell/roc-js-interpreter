@@ -1,0 +1,4 @@
+true 30 30 20 40 5
+10
+kava: item read outside the array: `[]` (arrow-results.kava, line 6, column 33)
+[exit 1]

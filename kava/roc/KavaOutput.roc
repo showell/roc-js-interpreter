@@ -78,7 +78,14 @@ KavaOutput :: [].{
 		ordinary = written.concat(takes)
 		edges = edge_calls(reader)
 		trapped = KavaTypingEdits.checked_edits(reader, read.typing)
-		checked_kept = [trapped, ordinary, edges.edits].join()
+		# A typed arrow's expression body is wrapped around everything in it,
+		# so its wrap opens first at its byte and ends last at its own. Two
+		# wraps never open at one byte (an inner body starts after its `=>`),
+		# and at one end the inner, recorded first, ends first.
+		wraps = reader.body_wraps
+		wraps_opened = wraps.map(|wrap| wrap.opened)
+		wraps_ended = wraps.map(|wrap| wrap.ended)
+		checked_kept = [wraps_opened, trapped, ordinary, edges.edits, wraps_ended].join()
 		checked_edits = erased(checked_kept)
 		helpers = "${KavaChecks.helpers}${KavaTypingEdits.helpers}${edges.wrappers}"
 		match request.mode {

@@ -1576,12 +1576,13 @@ KavaReader :: [].{
 				KavaReader.result_kept_apart(closed, stretch)?
 				opened = Edits.insertion(start, "{ ${entry} const result = (")
 				ended = Edits.insertion(end, "); ${exits} return result; }")
-				Ok(
-					KavaState.with_edits(
-						closed,
-						{ strip_edits: [], checked_edits: [opened, ended] },
-					),
-				)
+				# Recorded as `KavaState.with_edits` records a checked edit: none
+				# inside a clause, whose text is written again whole.
+				wrapped = { ..closed, body_wraps: closed.body_wraps.append({ opened, ended }) }
+				match closed.code {
+					Clausal => Ok(closed)
+					Ordinary | Ghostly => Ok(wrapped)
+				}
 			}
 		}
 	}

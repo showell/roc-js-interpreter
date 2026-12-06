@@ -72,6 +72,12 @@ KavaState :: [].{
 		code : KavaState.Code,
 		strip_edits : List(Edits.Edit),
 		checked_edits : List(Edits.Edit),
+		# Each typed arrow's expression body wrapped in a block for its checks
+		# (`{ const result = (` and `); ... return result; }`), in the order
+		# read, innermost first: checked mode writes each wrap's opening before every other
+		# edit at its byte and its end after every other, since the wrap holds
+		# the whole body, a trap's call that starts or ends it included.
+		body_wraps : List({ opened : Edits.Edit, ended : Edits.Edit }),
 		uses : List(KavaState.Use),
 		# Each use of the name `result`, apart, so the rule that keeps it for
 		# a function's checks reads these alone (KavaReader.result_kept_apart),
@@ -330,6 +336,7 @@ KavaState :: [].{
 		code: Ordinary,
 		strip_edits: [],
 		checked_edits: [],
+		body_wraps: [],
 		uses: [],
 		results_named: [],
 		constants: [],
