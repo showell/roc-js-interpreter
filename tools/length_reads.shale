@@ -29,9 +29,10 @@ const PATTERN = "(\"length\"|Name\\(\"length\"\\))"
 -- it. KavaBindings: an item's root and a field's place skip a length (2);
 -- the strict bound `i < b.length` of a counter, read only for an index
 -- write into the fresh array `b` itself (2); a size's sources, `ys.length`
--- traced to the claim that names it (2). KavaCostCheck: a write of a
--- `length` refused (2); a size's source traced to a claim (1); `b[b.length]`,
--- the end of the fresh array `b` written (1). KavaOwnership: a length is no
+-- traced to the claim that names it (2). KavaCostCheck and KavaCostGrowth:
+-- a write of a `length` refused (1 each). KavaCostSyntax: a size's source
+-- traced to a claim (1). KavaCostReachedArrays: `b[b.length]`, the end of
+-- the fresh array `b` written (1). KavaOwnership: a length is no
 -- field holding items, read or optionally read (2). KavaTyping: the type rules' own `length`, typed
 -- on a string or an array alone, a typed one's or an inferred one's (4); a
 -- pattern's write of a typed array's `length`, refused, whose fix names
@@ -39,7 +40,10 @@ const PATTERN = "(\"length\"|Name\\(\"length\"\\))"
 -- `xs.length` (2).
 const HELD = {
   ["KavaBindings.roc"] = 6,
-  ["KavaCostCheck.roc"] = 4,
+  ["KavaCostCheck.roc"] = 1,
+  ["KavaCostGrowth.roc"] = 1,
+  ["KavaCostReachedArrays.roc"] = 1,
+  ["KavaCostSyntax.roc"] = 1,
   ["KavaCostSize.roc"] = 2,
   ["KavaOwnership.roc"] = 2,
   ["KavaTyping.roc"] = 5,

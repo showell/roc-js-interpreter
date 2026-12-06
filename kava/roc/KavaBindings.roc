@@ -130,7 +130,7 @@ KavaBindings :: [].{
 	## `m.set(0, row)`, by `method`) or the value an index write gives
 	## (`h[0] = row`, `method` empty), with the places of the names it reads,
 	## and how often it runs for each value of the variable (`repeated`).
-	## The cost check reads which methods store (KavaCostCheck.reached_arrays).
+	## The cost check reads which methods store (KavaCostReachedArrays.reached_arrays).
 	Store : {
 		places : List(Ast.Where),
 		method : Str,

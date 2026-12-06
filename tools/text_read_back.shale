@@ -48,15 +48,16 @@ const ALLOWED = {
 }
 
 -- `file receiver` = count: the sites outside this check's lane. KavaBindings'
--- walk and KavaCostCheck read a write's or a fault's why; KavaCostCheck reads
--- its claims' text; KavaCostSize splits a claim's written size, once, when
+-- walk and KavaCostUnnamedSizes read a write's or a fault's why;
+-- KavaCostFloors and KavaCostUnnamedSizes read its claims' text; KavaCostSize splits a claim's written size, once, when
 -- the claim is read (source text, to move onto the lexer's tokens);
 -- KavaReader a comment's source text.
 const HELD = {
   ["KavaBindings.roc why"] = 2,
-  ["KavaCostCheck.roc why"] = 1,
-  ["KavaCostCheck.roc conjunct"] = 4,
-  ["KavaCostCheck.roc text"] = 3,
+  ["KavaCostFloors.roc text"] = 2,
+  ["KavaCostUnnamedSizes.roc conjunct"] = 4,
+  ["KavaCostUnnamedSizes.roc text"] = 1,
+  ["KavaCostUnnamedSizes.roc why"] = 1,
   ["KavaCostSize.roc KavaCostSize.without_spaces"] = 1,
   ["KavaCostSize.roc piece"] = 1,
   ["KavaCostSize.roc text"] = 1,
