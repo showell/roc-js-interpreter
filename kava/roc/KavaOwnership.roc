@@ -64,6 +64,7 @@ import js.Parser
 import Edits
 import KavaState
 import KavaOwnershipTypes
+import KavaOwnershipPaths
 
 KavaOwnership :: [].{
 
@@ -236,135 +237,6 @@ KavaOwnership :: [].{
 		})
 	}
 
-	status_join : KavaOwnershipTypes.Status, KavaOwnershipTypes.Status -> KavaOwnershipTypes.Status
-	status_join = |one, other| match (one, other) {
-		(Live, Live) => Live
-		(Spent(line), Spent(_)) => Spent(line)
-		(MaybeSpent(line), _) => MaybeSpent(line)
-		(_, MaybeSpent(line)) => MaybeSpent(line)
-		(Spent(line), Live) => MaybeSpent(line)
-		(Live, Spent(line)) => MaybeSpent(line)
-	}
-
-	## Two ways met: each variable spent on both is spent, and one spent on
-	## one of them only is maybe spent.
-	join : KavaOwnershipTypes.Path, KavaOwnershipTypes.Path -> KavaOwnershipTypes.Path
-	join = |one, other| {
-		var $variables = []
-		for mine in one {
-			status = match other.find_first(|theirs| theirs.variable == mine.variable) {
-				Ok(theirs) => KavaOwnership.status_join(mine.status, theirs.status)
-				Err(NotFound) => KavaOwnership.status_join(mine.status, Live)
-			}
-			$variables = $variables.append({ ..mine, status: status })
-		}
-		for theirs in other {
-			if !one.any(|mine| mine.variable == theirs.variable) {
-				status = KavaOwnership.status_join(Live, theirs.status)
-				$variables = $variables.append({ ..theirs, status: status })
-			}
-		}
-		$variables
-	}
-
-	join_all : KavaOwnershipTypes.Path, List(KavaOwnershipTypes.Path) -> KavaOwnershipTypes.Path
-	join_all = |first, others| {
-		var $path = first
-		for other in others {
-			$path = KavaOwnership.join($path, other)
-		}
-		$path
-	}
-
-	## The paths joined, or `Ends` when there are none.
-	join_falls : List(KavaOwnershipTypes.Path) -> [Falls(KavaOwnershipTypes.Path), Ends]
-	join_falls = |paths| match paths.first() {
-		Ok(first) => Falls(KavaOwnership.join_all(first, paths.drop_first(1)))
-		Err(ListWasEmpty) => Ends
-	}
-
-	is_same : KavaOwnershipTypes.Path, KavaOwnershipTypes.Path -> Bool
-	is_same = |one, other| {
-		is_in_other = |mine| other.any(
-			|theirs| theirs.variable == mine.variable and theirs.status == mine.status,
-		)
-		one.len() == other.len() and one.all(is_in_other)
-	}
-
-	## The path without the variables of the scope numbered `serial`, which
-	## it has left.
-	prune : KavaOwnershipTypes.Path, U64 -> KavaOwnershipTypes.Path
-	prune = |path, serial| path.drop_if(|tracked| tracked.variable.scope == serial)
-
-	prune_out : KavaOwnershipTypes.Out, U64 -> KavaOwnershipTypes.Out
-	prune_out = |out, serial| {
-		falls: match out.falls {
-			Falls(path) => Falls(KavaOwnership.prune(path, serial))
-			Ends => Ends
-		},
-		jumps: out.jumps.map(|jump| { ..jump, path: KavaOwnership.prune(jump.path, serial) }),
-		gathered: out.gathered,
-	}
-
-	falling : KavaOwnershipTypes.Flow -> KavaOwnershipTypes.Out
-	falling = |flow| {
-		falls: Falls(flow.path),
-		jumps: [],
-		gathered: flow.gathered,
-	}
-
-	## The flow a statement after `out` starts from, when one falls there,
-	## standing where `walk` stands.
-	next_flow : KavaOwnershipTypes.Out, KavaOwnershipTypes.Walk -> [Reached(KavaOwnershipTypes.Flow), Unreached]
-	next_flow = |out, walk| match out.falls {
-		Falls(path) => Reached({
-			path: path,
-			gathered: out.gathered,
-			walk: walk,
-		})
-		Ends => Unreached
-	}
-
-	tracked_of : KavaOwnershipTypes.Path,
-	KavaOwnershipTypes.Variable -> Try(
-		KavaOwnershipTypes.Tracked,
-		[NotFound],
-	)
-	tracked_of = |path, variable| path.find_first(|tracked| tracked.variable == variable)
-
-	with_tracked : KavaOwnershipTypes.Path, KavaOwnershipTypes.Tracked -> KavaOwnershipTypes.Path
-	with_tracked = |
-		path,
-		tracked,
-	| path.drop_if(|other| other.variable == tracked.variable).append(tracked)
-
-	## The flow with the variable spent at `line`, on its path and among
-	## those spent anywhere.
-	spend : KavaOwnershipTypes.Flow,
-	{
-		tracked : KavaOwnershipTypes.Tracked,
-		line : U64,
-	} -> KavaOwnershipTypes.Flow
-	spend = |flow, { tracked, line }| {
-		spent = { ..tracked, status: Spent(line) }
-		gathered = flow.gathered
-		{
-			..flow,
-			path: KavaOwnership.with_tracked(flow.path, spent),
-			gathered: { ..gathered, spent: gathered.spent.append(spent) },
-		}
-	}
-
-	## The path with the variable live again: given a new value.
-	renew : KavaOwnershipTypes.Path, KavaOwnershipTypes.Variable -> KavaOwnershipTypes.Path
-	renew = |path, variable| match KavaOwnership.tracked_of(path, variable) {
-		Ok(tracked) => KavaOwnership.with_tracked(path, { ..tracked, status: Live })
-		Err(NotFound) => path
-	}
-
-	with_path : KavaOwnershipTypes.Flow, KavaOwnershipTypes.Path -> KavaOwnershipTypes.Flow
-	with_path = |flow, path| { ..flow, path: path }
-
 	variable_of : KavaOwnershipTypes.Walk, Ast.Slot -> Try(KavaOwnershipTypes.Variable, [Unplaced])
 	variable_of = |walk, slot| match slot {
 		Local({ hops, index }) => {
@@ -418,7 +290,7 @@ KavaOwnership :: [].{
 			Ok(found) => found
 			Err(Unplaced) => return Ok(flow)
 		}
-		match KavaOwnership.tracked_of(flow.path, variable) {
+		match KavaOwnershipPaths.tracked_of(flow.path, variable) {
 			Err(NotFound) =>
 				if handling == Handed {
 					tracked = {
@@ -429,7 +301,7 @@ KavaOwnership :: [].{
 						owner: walk.function,
 						shape: Untyped,
 					}
-					Ok(KavaOwnership.spend(flow, { tracked, line: at.line }))
+					Ok(KavaOwnershipPaths.spend(flow, { tracked, line: at.line }))
 				} else {
 					Ok(flow)
 				}
@@ -451,7 +323,7 @@ KavaOwnership :: [].{
 				closure_hands = "${belongs}: it can't be handed over there"
 				match (tracked.mode, handling) {
 					(Plain, Handed) if !is_outer => Ok(
-						KavaOwnership.spend(flow, { tracked, line: at.line }),
+						KavaOwnershipPaths.spend(flow, { tracked, line: at.line }),
 					)
 					(Plain, _) => Ok(flow)
 					(InOut, _) if is_outer => refused("${lent_change}, and ${no_loan}")
@@ -497,12 +369,12 @@ KavaOwnership :: [].{
 						Ok({ ..flow, gathered: { ..gathered, captured: captured } })
 					}
 					(_, Moved) => {
-						spent = KavaOwnership.spend(flow, { tracked, line: at.line })
+						spent = KavaOwnershipPaths.spend(flow, { tracked, line: at.line })
 						gathered = spent.gathered
 						moves = gathered.moves.append(KavaOwnershipTypes.place_of(at))
 						Ok({ ..spent, gathered: { ..gathered, moves: moves } })
 					}
-					(_, Handed) => Ok(KavaOwnership.spend(flow, { tracked, line: at.line }))
+					(_, Handed) => Ok(KavaOwnershipPaths.spend(flow, { tracked, line: at.line }))
 					(_, _) => Ok(flow)
 				}
 			}
@@ -523,7 +395,7 @@ KavaOwnership :: [].{
 			Err(Unplaced) => return Ok(flow)
 		}
 		named = "`${assigned.name}`"
-		match KavaOwnership.tracked_of(flow.path, variable) {
+		match KavaOwnershipPaths.tracked_of(flow.path, variable) {
 			Ok(tracked) =>
 				match tracked.mode {
 					OwnedConst => {
@@ -535,7 +407,7 @@ KavaOwnership :: [].{
 						why = "${named} is lent for change (`inout`): ${lost}"
 						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
 					}
-					_ => Ok(KavaOwnership.with_path(flow, KavaOwnership.renew(flow.path, variable)))
+					_ => Ok(KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)))
 				}
 			Err(NotFound) => Ok(flow)
 		}
@@ -560,7 +432,7 @@ KavaOwnership :: [].{
 				owner: flow.walk.function,
 				shape: declaring.shape,
 			}
-			KavaOwnership.with_path(flow, KavaOwnership.with_tracked(flow.path, tracked))
+			KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.with_tracked(flow.path, tracked))
 		}
 		Err(Unplaced) => flow
 	}
@@ -585,7 +457,7 @@ KavaOwnership :: [].{
 		Scoped(_) => {
 			entered = KavaOwnership.scope_entered(flow)
 			out = KavaOwnership.statements({ codes: code.statements, flow: entered.flow })?
-			Ok(KavaOwnership.prune_out(out, entered.serial))
+			Ok(KavaOwnershipPaths.prune_out(out, entered.serial))
 		}
 		Unscoped => KavaOwnership.statements({ codes: code.statements, flow })
 	}
@@ -607,7 +479,7 @@ KavaOwnership :: [].{
 		for each in codes {
 			out = KavaOwnership.statement({ code: each, flow: $flow })?
 			$jumps = List.concat($jumps, out.jumps)
-			match KavaOwnership.next_flow(out, outer_walk) {
+			match KavaOwnershipPaths.next_flow(out, outer_walk) {
 				Reached(next) => {
 					$flow = next
 				}
@@ -758,7 +630,7 @@ KavaOwnership :: [].{
 	statement = |{ code, flow }| match code {
 		Expression(tree) => {
 			read = KavaOwnership.expression({ code: tree, handling: Lent, flow })?
-			Ok(KavaOwnership.falling(read))
+			Ok(KavaOwnershipPaths.falling(read))
 		}
 		Declare(_, declarators) => {
 			var $flow = flow
@@ -773,7 +645,7 @@ KavaOwnership :: [].{
 				}
 				$flow = KavaOwnership.pattern_declared({ code: declarator.pattern, flow: $flow })?
 			}
-			Ok(KavaOwnership.falling($flow))
+			Ok(KavaOwnershipPaths.falling($flow))
 		}
 		FunctionDeclaration(definition, _) => {
 			made = KavaOwnership.function_made({
@@ -781,7 +653,7 @@ KavaOwnership :: [].{
 				flow,
 				lent_items: NoItems,
 			})?
-			Ok(KavaOwnership.falling(made))
+			Ok(KavaOwnershipPaths.falling(made))
 		}
 		If(test, yes, no) => {
 			tested = KavaOwnership.expression({ code: test, handling: Test, flow })?
@@ -789,11 +661,11 @@ KavaOwnership :: [].{
 			no_flow = { ..tested, gathered: yes_out.gathered }
 			no_out = KavaOwnership.statement({ code: no, flow: no_flow })?
 			paths = List.concat(
-				KavaOwnership.falls_paths(yes_out),
-				KavaOwnership.falls_paths(no_out),
+				KavaOwnershipPaths.falls_paths(yes_out),
+				KavaOwnershipPaths.falls_paths(no_out),
 			)
 			Ok({
-				falls: KavaOwnership.join_falls(paths),
+				falls: KavaOwnershipPaths.join_falls(paths),
 				jumps: List.concat(yes_out.jumps, no_out.jumps),
 				gathered: no_out.gathered,
 			})
@@ -841,88 +713,12 @@ KavaOwnership :: [].{
 			is_mine = |jump| jump.kind == Breaks and jump.label == Named(label)
 			mine = out.jumps.keep_if(is_mine).map(|jump| jump.path)
 			Ok({
-				falls: KavaOwnership.join_falls(List.concat(KavaOwnership.falls_paths(out), mine)),
+				falls: KavaOwnershipPaths.join_falls(List.concat(KavaOwnershipPaths.falls_paths(out), mine)),
 				jumps: out.jumps.drop_if(is_mine),
 				gathered: out.gathered,
 			})
 		}
-		Empty => Ok(KavaOwnership.falling(flow))
-	}
-
-	## Whether a jump is a loop's own: unlabelled, or to one of its labels.
-	is_loop_jump : List(U64), KavaOwnershipTypes.Jump -> Bool
-	is_loop_jump = |labels, jump| match jump.label {
-		Unlabelled => True
-		Named(label) => labels.contains(label)
-	}
-
-	## The paths of a loop's own continues among `jumps`.
-	continue_paths : List(U64), List(KavaOwnershipTypes.Jump) -> List(KavaOwnershipTypes.Path)
-	continue_paths = |labels, jumps| {
-		is_mine = |jump| jump.kind == Continues and KavaOwnership.is_loop_jump(labels, jump)
-		jumps.keep_if(is_mine).map(|jump| jump.path)
-	}
-
-	## The jumps but a loop's own continues.
-	jumps_kept : List(U64), List(KavaOwnershipTypes.Jump) -> List(KavaOwnershipTypes.Jump)
-	jumps_kept = |labels, jumps| {
-		is_mine = |jump| jump.kind == Continues and KavaOwnership.is_loop_jump(labels, jump)
-		jumps.drop_if(is_mine)
-	}
-
-	## A loop, its head's path settled: `pass` walks one pass from the head to
-	## the head again, from `entry`.
-	loop_out : {
-		entry_flow : KavaOwnershipTypes.Flow,
-		labels : List(U64),
-		pass : KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Pass, Lexer.Fault),
-	} -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
-	loop_out = |{ entry_flow, labels, pass }| {
-		entry = entry_flow
-		var $head = entry.path
-		var $gathered = entry.gathered
-		var $rounds = 0
-		# Each pass walks the same body, so it meets the same moves and takes:
-		# a pass after the first starts from the lists as they were at entry,
-		# or each would be gathered once a pass and its edits overlap. (An
-		# append is kept once by `with_append`.)
-		moves_before = entry.gathered.moves.len()
-		takes_before = entry.gathered.takes.len()
-		take_calls_before = entry.gathered.take_calls.len()
-		while $rounds < 16 {
-			from = $gathered
-			restarted = {
-				..from,
-				moves: from.moves.take_first(moves_before),
-				takes: from.takes.take_first(takes_before),
-				take_calls: from.take_calls.take_first(take_calls_before),
-			}
-			walked = pass({ ..entry, path: $head, gathered: restarted })?
-			$gathered = walked.out.gathered
-			continues = KavaOwnership.continue_paths(labels, walked.out.jumps)
-			next = KavaOwnership.join_all(entry.path, List.concat(walked.back_paths, continues))
-			if KavaOwnership.is_same(next, $head) {
-				is_break = |jump| jump.kind == Breaks and KavaOwnership.is_loop_jump(labels, jump)
-				breaks = walked.out.jumps.keep_if(is_break).map(|jump| jump.path)
-				outer = walked.out.jumps.drop_if(|jump| KavaOwnership.is_loop_jump(labels, jump))
-				leaving = List.concat(walked.leaving_paths, breaks)
-				return Ok({
-					falls: KavaOwnership.join_falls(leaving),
-					jumps: outer,
-					gathered: $gathered,
-				})
-			}
-			$head = next
-			$rounds = $rounds + 1
-		}
-		rises = "KavaOwnership.loop_out: a head settles, as a state only rises"
-		crash rises
-	}
-
-	falls_paths : KavaOwnershipTypes.Out -> List(KavaOwnershipTypes.Path)
-	falls_paths = |out| match out.falls {
-		Falls(path) => [path]
-		Ends => []
+		Empty => Ok(KavaOwnershipPaths.falling(flow))
 	}
 
 	while_statement : {
@@ -941,16 +737,16 @@ KavaOwnership :: [].{
 				out = KavaOwnership.statement({ code: code.body, flow: tested })?
 				Ok({
 					leaving_paths: [tested.path],
-					back_paths: KavaOwnership.falls_paths(out),
+					back_paths: KavaOwnershipPaths.falls_paths(out),
 					out: out,
 				})
 			}
 			TestAfter => {
 				out = KavaOwnership.statement({ code: code.body, flow: head })?
-				reached = KavaOwnership.falls_paths(out).concat(
-					KavaOwnership.continue_paths(labels, out.jumps),
+				reached = KavaOwnershipPaths.falls_paths(out).concat(
+					KavaOwnershipPaths.continue_paths(labels, out.jumps),
 				)
-				match KavaOwnership.join_falls(reached) {
+				match KavaOwnershipPaths.join_falls(reached) {
 					Falls(path) => {
 						before_test = { ..head, path: path, gathered: out.gathered }
 						tested = KavaOwnership.expression({
@@ -960,7 +756,7 @@ KavaOwnership :: [].{
 						})?
 						kept = {
 							..out,
-							jumps: KavaOwnership.jumps_kept(labels, out.jumps),
+							jumps: KavaOwnershipPaths.jumps_kept(labels, out.jumps),
 							gathered: tested.gathered,
 						}
 						Ok({
@@ -973,7 +769,7 @@ KavaOwnership :: [].{
 				}
 			}
 		}
-		KavaOwnership.loop_out({ entry_flow: flow, labels, pass })
+		KavaOwnershipPaths.loop_out({ entry_flow: flow, labels, pass })
 	}
 
 	for_statement : {
@@ -984,9 +780,9 @@ KavaOwnership :: [].{
 		entered = KavaOwnership.scope_entered(flow)
 		labels = code.labels
 		started = KavaOwnership.statement({ code: code.init, flow: entered.flow })?
-		begun = match KavaOwnership.next_flow(started, entered.flow.walk) {
+		begun = match KavaOwnershipPaths.next_flow(started, entered.flow.walk) {
 			Reached(next) => next
-			Unreached => return Ok(KavaOwnership.prune_out(started, entered.serial))
+			Unreached => return Ok(KavaOwnershipPaths.prune_out(started, entered.serial))
 		}
 		pass = |head| {
 			tested = match code.test {
@@ -998,15 +794,15 @@ KavaOwnership :: [].{
 				Always => head
 			}
 			body = KavaOwnership.statement({ code: code.body, flow: tested })?
-			reached = KavaOwnership.falls_paths(body).concat(
-				KavaOwnership.continue_paths(labels, body.jumps),
+			reached = KavaOwnershipPaths.falls_paths(body).concat(
+				KavaOwnershipPaths.continue_paths(labels, body.jumps),
 			)
 			leaving = match code.test {
 				Tested(_) => [tested.path]
 				Always => []
 			}
-			kept_jumps = KavaOwnership.jumps_kept(labels, body.jumps)
-			match KavaOwnership.join_falls(reached) {
+			kept_jumps = KavaOwnershipPaths.jumps_kept(labels, body.jumps)
+			match KavaOwnershipPaths.join_falls(reached) {
 				Falls(path) => {
 					before_step = { ..head, path: path, gathered: body.gathered }
 					stepped = match code.update {
@@ -1031,8 +827,8 @@ KavaOwnership :: [].{
 				})
 			}
 		}
-		out = KavaOwnership.loop_out({ entry_flow: begun, labels, pass })?
-		Ok(KavaOwnership.prune_out(out, entered.serial))
+		out = KavaOwnershipPaths.loop_out({ entry_flow: begun, labels, pass })?
+		Ok(KavaOwnershipPaths.prune_out(out, entered.serial))
 	}
 
 	for_of_statement : {
@@ -1067,31 +863,12 @@ KavaOwnership :: [].{
 			body = KavaOwnership.statement({ code: code.body, flow: bound })?
 			Ok({
 				leaving_paths: [head.path],
-				back_paths: KavaOwnership.falls_paths(body),
+				back_paths: KavaOwnershipPaths.falls_paths(body),
 				out: body,
 			})
 		}
-		out = KavaOwnership.loop_out({ entry_flow: entered.flow, labels: code.labels, pass })?
-		Ok(KavaOwnership.prune_out(out, entered.serial))
-	}
-
-	## Where a `catch` starts: any way out of its block, and anything spent in
-	## the block maybe spent, since a throw may come from anywhere in it.
-	caught_path : { tried : KavaOwnershipTypes.Out, flow : KavaOwnershipTypes.Flow } -> KavaOwnershipTypes.Path
-	caught_path = |{ tried, flow }| {
-		ways_out = KavaOwnership.falls_paths(tried).concat(tried.jumps.map(|jump| jump.path))
-		var $path = KavaOwnership.join_all(flow.path, ways_out)
-		for spent in tried.gathered.spent.drop_first(flow.gathered.spent.len()) {
-			line = match spent.status {
-				Spent(at) => at
-				MaybeSpent(at) => at
-				Live => crash "KavaOwnership.caught_path: a variable spent is spent"
-			}
-			if flow.walk.scopes.contains(spent.variable.scope) {
-				$path = KavaOwnership.with_tracked($path, { ..spent, status: MaybeSpent(line) })
-			}
-		}
-		$path
+		out = KavaOwnershipPaths.loop_out({ entry_flow: entered.flow, labels: code.labels, pass })?
+		Ok(KavaOwnershipPaths.prune_out(out, entered.serial))
 	}
 
 	try_statement : {
@@ -1100,7 +877,7 @@ KavaOwnership :: [].{
 	} -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
 	try_statement = |{ code, flow }| {
 		tried = KavaOwnership.block({ code: code.block, flow })?
-		caught = KavaOwnership.caught_path({ tried, flow })
+		caught = KavaOwnershipPaths.caught_path({ tried, flow })
 		handled = match code.handler {
 			Caught(clause) => {
 				caught_flow = { ..flow, path: caught, gathered: tried.gathered }
@@ -1109,16 +886,16 @@ KavaOwnership :: [].{
 						entered = KavaOwnership.scope_entered(caught_flow)
 						given = KavaOwnership.pattern_declared({ code: bound, flow: entered.flow })?
 						inside = KavaOwnership.block({ code: clause.body, flow: given })?
-						KavaOwnership.prune_out(inside, entered.serial)
+						KavaOwnershipPaths.prune_out(inside, entered.serial)
 					}
 					Unbound => KavaOwnership.block({ code: clause.body, flow: caught_flow })?
 				}
 				paths = List.concat(
-					KavaOwnership.falls_paths(tried),
-					KavaOwnership.falls_paths(out),
+					KavaOwnershipPaths.falls_paths(tried),
+					KavaOwnershipPaths.falls_paths(out),
 				)
 				{
-					falls: KavaOwnership.join_falls(paths),
+					falls: KavaOwnershipPaths.join_falls(paths),
 					jumps: List.concat(tried.jumps, out.jumps),
 					gathered: out.gathered,
 				}
@@ -1128,10 +905,10 @@ KavaOwnership :: [].{
 		match code.finalizer {
 			Finally(final_block) => {
 				jumped = handled.jumps.map(|jump| jump.path)
-				every = KavaOwnership.falls_paths(handled).concat(jumped)
+				every = KavaOwnershipPaths.falls_paths(handled).concat(jumped)
 				start = {
 					..flow,
-					path: KavaOwnership.join_all(caught, every),
+					path: KavaOwnershipPaths.join_all(caught, every),
 					gathered: handled.gathered,
 				}
 				final_out = KavaOwnership.block({ code: final_block, flow: start })?
@@ -1180,12 +957,12 @@ KavaOwnership :: [].{
 		var $jumps = []
 		var $gathered = $tests.gathered
 		for each in code.cases {
-			entry = KavaOwnership.join_all($tests.path, $falling)
+			entry = KavaOwnershipPaths.join_all($tests.path, $falling)
 			out = KavaOwnership.statements({
 				codes: each.statements,
 				flow: { ..$tests, path: entry, gathered: $gathered },
 			})?
-			$falling = KavaOwnership.falls_paths(out)
+			$falling = KavaOwnershipPaths.falls_paths(out)
 			$jumps = List.concat($jumps, out.jumps)
 			$gathered = out.gathered
 		}
@@ -1201,12 +978,12 @@ KavaOwnership :: [].{
 			leaving.append($tests.path)
 		}
 		out = {
-			falls: KavaOwnership.join_falls(all_leaving),
+			falls: KavaOwnershipPaths.join_falls(all_leaving),
 			jumps: $jumps.drop_if(is_mine),
 			gathered: $gathered,
 		}
 		match serial {
-			Ok(number) => Ok(KavaOwnership.prune_out(out, number))
+			Ok(number) => Ok(KavaOwnershipPaths.prune_out(out, number))
 			Err(Unscoped) => Ok(out)
 		}
 	}
@@ -1236,7 +1013,7 @@ KavaOwnership :: [].{
 			if flow.walk.declaring {
 				match KavaOwnership.variable_of(flow.walk, slot) {
 					Ok(variable) => Ok(
-						KavaOwnership.with_path(flow, KavaOwnership.renew(flow.path, variable)),
+						KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)),
 					)
 					Err(Unplaced) => Ok(flow)
 				}
@@ -1402,7 +1179,7 @@ KavaOwnership :: [].{
 						owner: function.serial,
 						shape: shape,
 					}
-					$path = KavaOwnership.with_tracked($path, tracked)
+					$path = KavaOwnershipPaths.with_tracked($path, tracked)
 				}
 				(_, Err(NoName)) => {}
 			}
@@ -1477,7 +1254,7 @@ KavaOwnership :: [].{
 		}
 		var $still = outer_captured
 		for variable in out.gathered.captured {
-			match KavaOwnership.tracked_of(outer_path, variable) {
+			match KavaOwnershipPaths.tracked_of(outer_path, variable) {
 				Ok(tracked) if tracked.owner == outer_walk.function => {
 					match KavaOwnership.spent_why(tracked.name, tracked.status) {
 						Ok({}) => {}
@@ -1490,7 +1267,7 @@ KavaOwnership :: [].{
 							)
 						}
 					}
-					$after = KavaOwnership.spend($after, { tracked, line: code.at.line })
+					$after = KavaOwnershipPaths.spend($after, { tracked, line: code.at.line })
 				}
 				_ => if !$still.contains(variable) {
 					$still = $still.append(variable)
@@ -1616,10 +1393,6 @@ KavaOwnership :: [].{
 		Ok($flow)
 	}
 
-	## Two ways an expression may take, joined.
-	either : KavaOwnershipTypes.Flow, KavaOwnershipTypes.Flow -> KavaOwnershipTypes.Flow
-	either = |one, other| { ..other, path: KavaOwnership.join(one.path, other.path) }
-
 	## Two operands read in turn, each in its handling.
 	operands : {
 		code : (Ast.Expression, Ast.Expression),
@@ -1720,7 +1493,7 @@ KavaOwnership :: [].{
 		Name(_, slot, _) =>
 			match KavaOwnership.variable_of(flow.walk, slot) {
 				Ok(variable) =>
-					match KavaOwnership.tracked_of(flow.path, variable) {
+					match KavaOwnershipPaths.tracked_of(flow.path, variable) {
 						Ok(tracked) if tracked.mode != Plain => Ok({
 							root: tracked,
 							shape: tracked.shape,
@@ -1929,14 +1702,14 @@ KavaOwnership :: [].{
 				handling: side,
 				flow: read,
 			})?
-			Ok(KavaOwnership.either(read, taken))
+			Ok(KavaOwnershipPaths.either(read, taken))
 		}
 		Conditional(test, yes, no) => {
 			tested = KavaOwnership.expression({ code: test, handling: Test, flow })?
 			yes_flow = KavaOwnership.expression({ code: yes, handling, flow: tested })?
 			no_start = { ..tested, gathered: yes_flow.gathered }
 			no_flow = KavaOwnership.expression({ code: no, handling, flow: no_start })?
-			Ok(KavaOwnership.either(yes_flow, no_flow))
+			Ok(KavaOwnershipPaths.either(yes_flow, no_flow))
 		}
 		Assign(target, operator, given, at) => KavaOwnership.assignment({
 			code: { target, operator, given, at },
@@ -2075,7 +1848,7 @@ KavaOwnership :: [].{
 	owned_variable : Ast.Slot, KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Variable, [NotOwned])
 	owned_variable = |slot, flow| match KavaOwnership.variable_of(flow.walk, slot) {
 		Ok(variable) =>
-			match KavaOwnership.tracked_of(flow.path, variable) {
+			match KavaOwnershipPaths.tracked_of(flow.path, variable) {
 				Ok(tracked) => {
 					is_owned = tracked.mode == Owned or tracked.mode == OwnedConst
 					if is_owned and tracked.owner == flow.walk.function {
@@ -2228,7 +2001,7 @@ KavaOwnership :: [].{
 							flow: read,
 						})?
 						assigned = KavaOwnership.name_assigned(named, given_flow)?
-						Ok(KavaOwnership.either(read, assigned))
+						Ok(KavaOwnershipPaths.either(read, assigned))
 					}
 				}
 			}
