@@ -1657,12 +1657,11 @@ edit_items = {
 				Emit.mark("runtime_array_from_object"),
 				Emit.address_of(Rsi, "runtime_text_length"),
 				Emit.call(Runtime.get_property),
-				Emit.zero(Rdi),
 			])
 			.concat(
 				RuntimeBuilders.unless_number_items({
 					reg: Rax,
-					label: "runtime_array_from_sized",
+					label: "runtime_array_from_unnumbered",
 				}),
 			)
 			# A length past node's last, 2^32 - 1, infinity among them, throws
@@ -1725,6 +1724,25 @@ edit_items = {
 				Emit.address_of(Rsi, "runtime_text_invalid_array_length"),
 				Emit.call(Runtime.new_error),
 				Emit.jmp(Runtime.throw),
+				# A length that is no number, as node's ToNumber reads it:
+				# `undefined`, `null` and `false` are 0 and `true` 1; any other
+				# (a string, an object) stops by name, never read as 0.
+				Emit.mark("runtime_array_from_unnumbered"),
+				Emit.imm(Rdi, 1),
+				Emit.imm(Rcx, Boxing.true_bits),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(E, "runtime_array_from_sized"),
+				Emit.zero(Rdi),
+				Emit.imm(Rcx, Boxing.false_bits),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(E, "runtime_array_from_sized"),
+				Emit.imm(Rcx, Boxing.undefined_bits),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(E, "runtime_array_from_sized"),
+				Emit.imm(Rcx, Boxing.null_bits),
+				Emit.cmp(Rax, Rcx),
+				Emit.jcc(E, "runtime_array_from_sized"),
 			])
+			.concat(RuntimeBuilders.stopping_items("runtime_text_array_from_length"))
 	[splice, last_index_of, from_char_codes, array_from].join()
 }
