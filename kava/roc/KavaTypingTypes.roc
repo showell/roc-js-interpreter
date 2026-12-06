@@ -160,7 +160,7 @@ KavaTypingTypes :: [].{
 	## A parameter's name, its type, and whether it is a rest, `...xs: T[]`:
 	## the array of every argument from its place on, so its type is the
 	## array's inside the body and each argument there is held to its item's
-	## (`KavaTyping.filled_parameter`).
+	## (`KavaTypingShapes.filled_parameter`).
 	ParameterTypes : {
 		name : Str,
 		scalar : [Typed(KavaTypes.Shape), Untyped],

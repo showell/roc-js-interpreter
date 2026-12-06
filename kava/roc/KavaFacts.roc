@@ -16,6 +16,7 @@
 import KavaState
 import KavaTyping
 import KavaTypingProved
+import KavaTypingShapes
 
 KavaFacts :: [].{
 
@@ -34,7 +35,7 @@ KavaFacts :: [].{
 	trap_messages : KavaState.State, KavaTypingProved.Trap -> KavaFacts.Trapped
 	trap_messages = |reader, trap| {
 		index = KavaTyping.index_at(reader, trap.at)
-		named = KavaTyping.name_of(trap.scalar)
+		named = KavaTypingShapes.name_of(trap.scalar)
 		placed = |at| {
 			token = KavaState.token_at(reader, at)
 			"${reader.file}, line ${token.line.to_str()}, column ${token.column.to_str()}"
@@ -98,7 +99,7 @@ KavaFacts :: [].{
 			}
 			Wrapped => blank
 			Converted(target) => {
-				converted = KavaTyping.name_of(target)
+				converted = KavaTypingShapes.name_of(target)
 				function_name = if target == Whole32 {
 					"toI32"
 				} else {
