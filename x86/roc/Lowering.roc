@@ -884,7 +884,7 @@ items_setup = |program, { versions, limits, proved }| {
 				statics,
 				escaped_codes: [],
 				cells,
-				numbers: KnownFunctions.constant_numbers(known, index),
+				numbers: KnownFunctions.held_numbers(known, index),
 				held: held_slots(known, index),
 				declared: declared_statics(statics, code),
 				skipped: skipped_places(statics, code),
@@ -4702,8 +4702,8 @@ integers_on_top = |state|
 ## that its `JumpIfFalse` follows, no other way reaching that jump or that
 ## call (`joined_at` says whether one does), an index of an array, or a
 ## unary `-` whose answer is taken so as a literal pushed in its place
-## would be (`-1`, `negated_integer`). A literal is `PushNumber`, or a captured number held for good
-## (`KnownFunctions.constant_numbers`). Lowering asks only where no other
+## would be (`-1`, `negated_integer`). A literal is `PushNumber`, or a number held for good
+## (`KnownFunctions.held_numbers`). Lowering asks only where no other
 ## way reaches the place after it, and a program with a `try` makes none (a
 ## throw lands with every variable a value).
 integer_literal : LoweringBasics.Site,
@@ -4790,7 +4790,7 @@ integer_literal = |site, { instruction, state, demoted, joined_at }| {
 		Ok(LoadLocal(slot)) =>
 			integer_argument(site, state)
 				or (!jump_joined and literal_on_left(site, { literal: kind, slot, state }))
-		Ok(Call(_)) => integer_argument(site, state)
+		Ok(LoadBoxed(_)) | Ok(Call(_)) => integer_argument(site, state)
 		Ok(PushNumber(_)) | Ok(MakeArray(_)) => {
 			# An item of an array literal, as `IntegerItems` makes them
 			# (`INTEGER ARRAYS` in the header): the instructions after it up to
@@ -4854,7 +4854,7 @@ literal_on_left = |site, { literal, slot, state }| {
 ## direct call whose parameters may take `Integer`s (`integer_arguments`), or
 ## of a conversion kava reserves, which takes them all (`integers_kept`):
 ## each instruction after it up to the call pushes one more argument, a
-## literal or a slot's value, and below the arguments is a function known
+## literal or a slot's or a box's value, and below the arguments is a function known
 ## by its code that no value may hold, with a parameter for each. Whether
 ## the call passes it as one is the parameter's settled kind's to say; the
 ## arguments after it may be negated (`pushed_after`); the
@@ -4882,7 +4882,7 @@ integer_argument = |site, state| {
 }
 
 ## The instructions after a literal pushed at the site that each push one
-## more value, a number literal or, with `loads`, a slot's value, each
+## more value, a number literal or, with `loads`, a slot's or a box's value, each
 ## perhaps negated (`-1`, a literal and its `Unary(Negate)`): how many
 ## values they push, and the step past them, the instruction that takes
 ## them all (`integer_argument`, an array literal's in `integer_literal`).
@@ -4897,7 +4897,7 @@ pushed_after = |site, { loads }| {
 				$pushed = $pushed + 1
 				$step = $step + 1
 			}
-			Ok(LoadLocal(_)) if loads => {
+			Ok(LoadLocal(_)) | Ok(LoadBoxed(_)) if loads => {
 				$pushed = $pushed + 1
 				$step = $step + 1
 			}
@@ -5568,7 +5568,7 @@ integers_widened = |head, { met, thresholds, ceilings }| {
 ## counter climbs through costs a walk. A function with neither operator has
 ## 0 alone, so its heads widen as before but that a side falling to 0 or
 ## more stops at 0. A constant is the literal or the number held for good
-## (`KnownFunctions.constant_numbers`) just before the operator, its right
+## (`KnownFunctions.held_numbers`) just before the operator, its right
 ## side. At most `most_thresholds` of them are kept, the smallest in size,
 ## so a head widens a side at most that many times more than it did
 ## (x86/README.md, "A loop's head").

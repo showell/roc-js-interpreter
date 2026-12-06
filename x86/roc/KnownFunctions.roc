@@ -160,6 +160,33 @@ KnownFunctions :: [].{
 		$statics
 	}
 
+	## The slots of code `index`'s frame whose cell holds one number for as
+	## long as the code reads it, with the number: each captured one
+	## (`constant_numbers`), and each of its own boxes the code sets so
+	## (`held_number`: fresh at entry, set once from a number literal in the
+	## declarations it starts with), such as a top-level `const low = 7;` that
+	## the program's own code reads. Every read of its own comes after the set,
+	## since nothing in the declarations reads, and an unready read is
+	## lowered as one before this is asked (`Lowering`'s `LoadBoxed`).
+	held_numbers : LoweringBasics.Known, U64 -> Dict(U64, F64)
+	held_numbers = |known, index| {
+		code = known.program.codes.get(index) ?? crash "KnownFunctions.held_numbers: a code"
+		var $found = KnownFunctions.constant_numbers(known, index)
+		for step in code.entry {
+			match step {
+				FreshBox(slot) =>
+					match held_number(known, { parent: index, slot }) {
+						Ok(number) => {
+							$found = $found.insert(slot, number)
+						}
+						Err(Unset) => {}
+					}
+				_ => {}
+			}
+		}
+		$found
+	}
+
 	## The slots of code `index`'s frame that hold a cell: each a closure made
 	## there captures, and each it captures itself, that holds no function
 	## known before the program runs.
@@ -488,7 +515,7 @@ first_function_numbers = |source_lines| {
 	)
 }
 
-# A top-level `const` set from a number literal, before any call: its number.
+## A top-level `const` set from a number literal, before any call: its number.
 expect {
 	found = first_function_numbers(
 		["const BASE = 7;", "function f() { return BASE; }", "console.log(f());"],
@@ -498,28 +525,28 @@ expect {
 	found.map(|(_, bits)| bits) == [seven.to_bits()]
 }
 
-# A `let` assigned again later holds no number for good.
+## A `let` assigned again later holds no number for good.
 expect first_function_numbers(
 	["let BASE = 7;", "function f() { return BASE; }", "BASE = 8;", "console.log(f());"],
 ) == []
 
-# Nor one the function itself assigns.
+## Nor one the function itself assigns.
 expect first_function_numbers(
 	["let BASE = 7;", "function f() { BASE = 2; return BASE; }", "console.log(f());"],
 ) == []
 
-# Nor one declared after a call, which may read it before it is set (node's
-# ReferenceError).
+## Nor one declared after a call, which may read it before it is set (node's
+## ReferenceError).
 expect first_function_numbers(
 	["console.log(f());", "const BASE = 7;", "function f() { return BASE; }"],
 ) == []
 
-# Nor one set from anything but a number literal.
+## Nor one set from anything but a number literal.
 expect first_function_numbers(
 	["const BASE = 7 / 2;", "function f() { return BASE; }", "console.log(f());"],
 ) == []
 
-# Nor one the function passes on to a closure of its own.
+## Nor one the function passes on to a closure of its own.
 expect first_function_numbers(
 	["const BASE = 7;", "function f() { return () => BASE; }", "console.log(f()());"],
 ) == []

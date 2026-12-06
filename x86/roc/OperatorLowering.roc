@@ -1765,7 +1765,7 @@ arm_load = |arm, to|
 
 ## The size of the divisor on top of the stack, when the straight run says
 ## it is a number known before the program runs (a literal, or a boxed
-## variable `KnownFunctions.constant_numbers` holds), and that number is a
+## variable `KnownFunctions.held_numbers` holds), and that number is a
 ## whole one, not 0, of at most 2^53 in size (the header's rule).
 known_divisor : LoweringBasics.Site,
 {

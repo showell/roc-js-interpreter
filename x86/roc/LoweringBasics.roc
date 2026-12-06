@@ -111,8 +111,8 @@ LoweringBasics :: [].{
 		escaped_codes : List(U64),
 		# The slots of this code's frame that hold a cell's address.
 		cells : List(U64),
-		# The captured cells that hold one number for good, with the number
-		# (`KnownFunctions.constant_numbers`).
+		# The cells that hold one number for good, captured or the code's own,
+		# with the number (`KnownFunctions.held_numbers`).
 		numbers : Dict(U64, F64),
 		# The function known before the program runs that each captured slot
 		# holds, the functions this code declares at its start (each with its
