@@ -19,8 +19,8 @@ KavaTypingTypes :: [].{
 	]
 
 	## Why a value's type isn't known, a tag with its data:
-	## `KavaTyping.reason_text` writes its words and `KavaTyping.fix_for` its fix,
-	## each from the tag alone.
+	## `KavaTypingReasons.reason_text` writes its words and
+	## `KavaTypingReasons.fix_for` its fix, each from the tag alone.
 	Unknowing : [
 		FitsNoType,
 		OptionalChain,
