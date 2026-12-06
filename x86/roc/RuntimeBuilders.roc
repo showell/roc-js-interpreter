@@ -26,37 +26,43 @@ RuntimeBuilders :: [].{
 	## that may meet its own value again keeps in its frame (console.log's,
 	## `Runtime.inspected_place`, and join's, `Runtime.joins_place`, the
 	## list's head naming the innermost, 0 none). A record holds the record
-	## before it at its address and the value walked 8 bytes above:
-	## `walk_record_previous` and `walk_record_value` of the record at
-	## `record`, and a frame's record at `[rbp - at]` is pushed by
-	## `walk_record_pushed_items` and popped by `walk_record_popped_items`.
-	walk_record_previous : X86.Register -> X86.Mem
-	walk_record_previous = |record| Emit.mem(record, 0)
+	## before it at its address and the value walked 8 bytes above. A walk's
+	## search of the list holds a record's address in `rax`:
+	## `walk_record_previous` and `walk_record_walked` are its places, and a
+	## frame's record at `[rbp - at]` is pushed by `walk_record_pushed_items`
+	## and popped by `walk_record_popped_items`.
+	walk_record_previous : X86.Mem
+	walk_record_previous = Emit.mem(Rax, 0)
 
-	walk_record_value : X86.Register -> X86.Mem
-	walk_record_value = |record| Emit.mem(record, 8)
+	## The value walked, of the record at `rax`.
+	walk_record_walked : X86.Mem
+	walk_record_walked = Emit.mem(Rax, 8)
 
 	## The value walked, of the frame's record at `[rbp - at]`.
-	walk_record_value_local : I64 -> X86.Mem
-	walk_record_value_local = |at| RuntimeBuilders.local(at - 8)
+	walk_record_walked_local : I64 -> X86.Mem
+	walk_record_walked_local = |at| RuntimeBuilders.local(at - 8)
 
 	## The frame's record at `[rbp - at]` made the head of the list at
-	## `head`, its value `value`, where `previous` holds the head before it
-	## (and holds the record's address after).
-	walk_record_pushed_items : { head : X86.Mem, at : I64, value : X86.Register, previous : X86.Register } -> List(Assembly.Statement)
-	walk_record_pushed_items = |{ head, at, value, previous }| [
-		Emit.store(RuntimeBuilders.local(at), previous),
-		Emit.store(RuntimeBuilders.walk_record_value_local(at), value),
-		Emit.lea(previous, RuntimeBuilders.local(at)),
-		Emit.store(head, previous),
+	## `head`, the value it walks `walked`, where `rax` holds the head before
+	## it (and holds the record's address after).
+	walk_record_pushed_items : {
+		head : X86.Mem,
+		at : I64,
+		walked : X86.Register,
+	} -> List(Assembly.Statement)
+	walk_record_pushed_items = |{ head, at, walked }| [
+		Emit.store(RuntimeBuilders.local(at), Rax),
+		Emit.store(RuntimeBuilders.walk_record_walked_local(at), walked),
+		Emit.lea(Rax, RuntimeBuilders.local(at)),
+		Emit.store(head, Rax),
 	]
 
 	## The frame's record at `[rbp - at]` taken off the list at `head`: the
-	## record before it the head again, in `scratch` too.
-	walk_record_popped_items : { head : X86.Mem, at : I64, scratch : X86.Register } -> List(Assembly.Statement)
-	walk_record_popped_items = |{ head, at, scratch }| [
-		Emit.load(scratch, RuntimeBuilders.local(at)),
-		Emit.store(head, scratch),
+	## record before it the head again, in `rdx` too.
+	walk_record_popped_items : { head : X86.Mem, at : I64 } -> List(Assembly.Statement)
+	walk_record_popped_items = |{ head, at }| [
+		Emit.load(Rdx, RuntimeBuilders.local(at)),
+		Emit.store(head, Rdx),
 	]
 
 	## The statements that stop the program with the text at `label`.

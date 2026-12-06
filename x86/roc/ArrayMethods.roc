@@ -291,10 +291,10 @@ slice_items = {
 			Emit.plus_imm(Rdx, 1),
 			Emit.cmp_imm(Rdx, most_joins_nested),
 			Emit.jcc(Ae, Runtime.stack_overflow),
-			Emit.load(Rcx, RuntimeBuilders.walk_record_value(Rax)),
+			Emit.load(Rcx, RuntimeBuilders.walk_record_walked),
 			Emit.cmp(Rcx, Rdi),
 			Emit.jcc(E, "runtime_join_cycle"),
-			Emit.load(Rax, RuntimeBuilders.walk_record_previous(Rax)),
+			Emit.load(Rax, RuntimeBuilders.walk_record_previous),
 			Emit.jmp("runtime_join_seen_next"),
 			Emit.mark("runtime_join_fresh"),
 			Emit.load(Rax, Runtime.joins_place),
@@ -303,8 +303,7 @@ slice_items = {
 			RuntimeBuilders.walk_record_pushed_items({
 				head: Runtime.joins_place,
 				at: join_record_at,
-				value: Rdi,
-				previous: Rax,
+				walked: Rdi,
 			}),
 		)
 		.concat([
@@ -392,7 +391,6 @@ slice_items = {
 			RuntimeBuilders.walk_record_popped_items({
 				head: Runtime.joins_place,
 				at: join_record_at,
-				scratch: Rdx,
 			}),
 		)
 		.concat([

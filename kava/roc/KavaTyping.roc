@@ -2603,6 +2603,15 @@ KavaTyping :: [].{
 		}
 	}
 
+	## The name a named function expression gives itself, when `definition`
+	## is the call Parser's `function_expression` makes of one: its first
+	## statement declares that name (`SelfName`).
+	self_name_of : Ast.FunctionDefinition -> Try(Str, [NotSelfNamed])
+	self_name_of = |definition| match definition.statements.first() {
+		Ok(Declare(SelfName, [{ pattern: Leaf(ToName(name, _, _)), .. }])) => Ok(name)
+		_ => Err(NotSelfNamed)
+	}
+
 	## A `let`'s or a `const`'s declarator.
 	declaration : KavaTyping.Sweep,
 	{
@@ -3537,6 +3546,20 @@ KavaTyping :: [].{
 			walk,
 			KavaTyping.unknown("", IsClass),
 		)
+		# A named function expression, made a call that declares its own
+		# name and returns it (Parser's `function_expression`): a shape the
+		# program never wrote, at the place of the function it holds, whose
+		# every fault would be the shape's, so it is refused in the program's
+		# own words.
+		Function(boxed) if KavaTyping.self_name_of(boxed.unbox()).is_ok() => {
+			definition = boxed.unbox()
+			why_none = "KavaTyping.expression: the guard found the name"
+			name = KavaTyping.self_name_of(definition) ?? crash why_none
+			untyped = "the named function expression `${name}` isn't typed by kava yet"
+			why = "${untyped}: declare `function ${name}(...)` by name and call it"
+			refused = KavaTyping.with_refusal(walk, { at: definition.at, why })
+			(refused, KavaTyping.unknown("", IsFunction))
+		}
 		Function(boxed) => {
 			definition = boxed.unbox()
 			signature = KavaTyping.signature_at(walk, definition.at)

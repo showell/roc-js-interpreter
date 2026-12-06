@@ -1428,7 +1428,10 @@ name_write = |reached, { name, at }| match reached {
 is_undeclared_outside_node : Compile.State, Ast.Expression -> Bool
 is_undeclared_outside_node = |state, tree|
 	match tree {
-		Name(name, slot, _) => reached_of(state, slot).reached == Undeclared and !Ast.is_node_global(name)
+		Name(name, slot, _) => {
+			undeclared = reached_of(state, slot).reached == Undeclared
+			undeclared and !Ast.is_node_global(name)
+		}
 		_ => False
 	}
 

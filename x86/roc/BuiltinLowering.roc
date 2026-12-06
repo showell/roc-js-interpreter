@@ -770,7 +770,10 @@ BuiltinLowering :: [].{
 				why = "`process` is compiled only as `process.argv`"
 				LoweringBasics.refusal(site, why)
 			}
-			_ if Ast.is_node_global(name) => LoweringBasics.refusal(site, "the builtin `${name}` is not compiled yet")
+			_ if Ast.is_node_global(name) => {
+				why = "the builtin `${name}` is not compiled yet"
+				LoweringBasics.refusal(site, why)
+			}
 			_ => LoweringBasics.refusal(site, "`${name}` is declared nowhere, which throws in node")
 		}
 	}

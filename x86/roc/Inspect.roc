@@ -566,10 +566,10 @@ list_items = {
 			Emit.mark("runtime_inspect_seen_next"),
 			Emit.test(Rax, Rax),
 			Emit.jcc(E, "runtime_inspect_fresh"),
-			Emit.load(Rcx, RuntimeBuilders.walk_record_value(Rax)),
+			Emit.load(Rcx, RuntimeBuilders.walk_record_walked),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(E, "runtime_inspect_circular"),
-			Emit.load(Rax, RuntimeBuilders.walk_record_previous(Rax)),
+			Emit.load(Rax, RuntimeBuilders.walk_record_previous),
 			Emit.jmp("runtime_inspect_seen_next"),
 			Emit.mark("runtime_inspect_fresh"),
 			Emit.load(Rax, Runtime.inspected_place),
@@ -582,8 +582,7 @@ list_items = {
 			RuntimeBuilders.walk_record_pushed_items({
 				head: Runtime.inspected_place,
 				at: list_record_at,
-				value: R8,
-				previous: Rax,
+				walked: R8,
 			}),
 		)
 		.concat([
@@ -740,7 +739,7 @@ list_items = {
 			Emit.mark("runtime_inspect_measured"),
 			# A value a cycle named, here or earlier in the argument, is
 			# written after `<ref *n> `, before a Map's or a Set's name.
-			Emit.load(Rdi, RuntimeBuilders.walk_record_value_local(list_record_at)),
+			Emit.load(Rdi, RuntimeBuilders.walk_record_walked_local(list_record_at)),
 			Emit.zero(Rsi),
 			Emit.call("runtime_circular_number"),
 			Emit.mov(Rcx, Rax),
@@ -925,7 +924,6 @@ list_items = {
 		RuntimeBuilders.walk_record_popped_items({
 			head: Runtime.inspected_place,
 			at: list_record_at,
-			scratch: Rdx,
 		}),
 		[
 			# The outermost walk's end, the argument's: its numbers are done
@@ -1082,9 +1080,9 @@ list_number_at = list_frame_size + 16
 list_record_at : I64
 list_record_at = list_frame_size + 32
 
-# The places past the frame's own overlap neither it nor each other (a
-# place at `[rbp - at]` is the 8 bytes from there up): the number below the
-# frame's last place, the record's value below the number.
+## The places past the frame's own overlap neither it nor each other (a
+## place at `[rbp - at]` is the 8 bytes from there up): the number below the
+## frame's last place, the record's value below the number.
 expect list_number_at - 8 >= list_frame_size and list_record_at - 16 >= list_number_at
 
 ## `runtime_columns`: node's `groupArrayElements`, for an array of more than
