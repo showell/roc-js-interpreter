@@ -143,21 +143,35 @@ parse_number = |text| {
 }
 
 ## `a < b` of two ASCII strings, as the JS compares them: byte by byte, and
-## a prefix first.
+## a prefix first. The two walks allocate nothing, as the JS's compare.
 is_before : { left : Str, right : Str } -> Bool
 is_before = |{ left, right }| {
-	left_bytes = left.to_utf8()
-	right_bytes = right.to_utf8()
-	shorter = U64.min(left_bytes.len(), right_bytes.len())
-	for place in 0..<shorter {
-		left_byte = item_at(left_bytes, place)
-		right_byte = item_at(right_bytes, place)
-		if left_byte != right_byte {
-			return left_byte < right_byte
+	var $lefts = left.iter_utf8()
+	var $rights = right.iter_utf8()
+	while True {
+		match ($lefts.next(), $rights.next()) {
+			(One(left_byte), One(right_byte)) => {
+				if left_byte.item != right_byte.item {
+					return left_byte.item < right_byte.item
+				}
+				$lefts = left_byte.rest
+				$rights = right_byte.rest
+			}
+			(Done, One(_)) => return True
+			(One(_), Done) | (Done, Done) => return False
+			(Skip(_), _) | (_, Skip(_)) => crash "bigdaddy: a string's bytes skipped one"
 		}
 	}
-	left_bytes.len() < right_bytes.len()
 }
+
+## Two strings sort by their first byte that differs.
+expect is_before({ left: "old town", right: "uplands" })
+
+## A string sorts before a longer one it begins.
+expect is_before({ left: "in", right: "inn" })
+
+## No string sorts before itself.
+expect !is_before({ left: "the", right: "the" })
 
 ## The JS's `byDistrictThenAge`: by district, the eldest first, then by id.
 district_then_age_order : Resident, Resident -> [Before, Same, After]

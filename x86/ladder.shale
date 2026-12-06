@@ -80,17 +80,22 @@ const LADDER_DIR = "build:roc-js-interpreter/ladder"
 -- Each race: its program, the const that sizes it, its rung-1 size (as
 -- x86/cost.shale's `races` sets it), the script that runs its verdict, and
 -- how its work grows with the size (`square` for fib's limbs). A race
--- with `args` reads its sizes from process.argv: its program is never
--- rewritten, and every program, node's, master's, this tree's and Roc's,
--- is given the same arguments, the size and then its ROC_RUN consts.
+-- with `args` reads its sizes from process.argv: `args` lists its consts
+-- in the order of its arguments, the sizing const among them, and is the
+-- one home of that order. Its program is never rewritten, and every
+-- program, node's, master's, this tree's and Roc's, is given the same
+-- arguments: the size for the sizing const, each other const's full value.
+-- Each race's keys are held to RACE_KEYS (x86/timing_rules.shale) here, so
+-- a misspelled key stops the ladder before it runs.
 const RACES = {
   fib = {path = "x86/race/fib_race.js", line = "N", rung1 = "100000", script = "x86/race.shale", grows = "square", label = "fib F(%s)", compile_budget_ms = 600},
   bank = {path = "x86/bank/bank_race.js", line = "TRANSFERS", rung1 = "2000000", script = "x86/bank.shale", grows = "line", label = "bank, %s transfers", compile_budget_ms = 1500},
   nibble = {path = "x86/nibble/nibble.js", line = "ROUNDS", rung1 = "300", script = "x86/nibble.shale", grows = "line", label = "nibble, %s rounds", compile_budget_ms = 650},
-  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500, args = true},
+  bigdaddy = {path = "x86/bigdaddy/bigdaddy_race.js", line = "ROUNDS", rung1 = "300", script = "x86/bigdaddy.shale", grows = "line", label = "big daddy, %s rounds", compile_budget_ms = 11500, args = {"ROUNDS", "SIZE"}},
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
+for k in keys(RACES) do local bad = race_spec_problems(k, RACES[k]) if #bad > 0 then fail(WHO .. ": RACES: " .. join(bad, "; ")) end end
 local race_paths = {} for k in keys(RACES) do push(race_paths, RACES[k].path) push(race_paths, RACES[k].script) end named_files(WHO, "RACES", race_paths)
 -- `compile_budget_ms` is rung 1's hold on this tree's dev js-x86 compiling
 -- the race at its rung-1 size, in CPU time: about 1.5 times the median of
@@ -214,6 +219,13 @@ function sized(spec, value)
   return re_replace(text, pattern, "\nconst " .. spec.line .. " = " .. value .. ";")
 end
 
+-- The race's program to compile at `size`: as written for a race with
+-- `args`, whose size is an argument, else with its sizing const set.
+function race_source(spec, size)
+  if has_key(spec, "args") then return read(spec.path) end
+  return sized(spec, size)
+end
+
 -- The size the race's file holds: its full size, the verdict's.
 function full_size(spec)
   local m = re_find(read(spec.path), "\nconst " .. spec.line .. " = ([^;\n]+);")
@@ -294,7 +306,7 @@ end
 function lane_compile(name, d)
   local spec = RACES[name]
   if not has_key(spec, "compile_budget_ms") then fail(WHO .. ": " .. name .. " has no compile_budget_ms in RACES: measure its dev compile's CPU time under one lock slot and give it about 1.5 times that (x86/LADDER.md, \"Compile-time budgets\")") end
-  local made = driver_run(d.lane, sized(spec, spec.rung1))
+  local made = driver_run(d.lane, race_source(spec, spec.rung1))
   if made.code ~= 0 then fail(WHO .. ": this tree's js-x86 did not compile " .. name .. ": " .. sub(trim(made.out), 1, 2000)) end
   return {bytes = (#made.out + 1) // 3, ms = made.ms, cpu_ms = made.cpu_ms}
 end
@@ -407,16 +419,12 @@ function manifests_checked(names)
 end
 
 -- The race's text at `size` written beside its executables: the copy's
--- path. A race with `args` is copied as it is: its size is an argument.
+-- path.
 function written_copy(name, spec, size)
   local dir = executables_dir() .. "/ladder"
   mkdir(dir)
   local copy = dir .. "/" .. name .. "-" .. size .. ".js"
-  if get(spec, "args", false) then
-    replace(copy, read(spec.path))
-  else
-    replace(copy, sized(spec, size))
-  end
+  replace(copy, race_source(spec, size))
   return copy
 end
 
@@ -429,22 +437,26 @@ end
 
 -- How each race's Roc contestant runs: its `built_roc` name (the race
 -- script's, so the build cache is shared) and the race file's consts it
--- takes after the size, in order, as the race script hands them.
+-- takes after the size, in order, as the race script hands them. A race
+-- with `args` in RACES has no consts here: its arguments are `args`'.
 const ROC_RUN = {
   fib = {exe = "fib-race-roc", consts = {}},
   bank = {exe = "bank-race-roc", consts = {}},
   nibble = {exe = "nibble-roc", consts = {}},
-  bigdaddy = {exe = "bigdaddy-roc", consts = {"SIZE"}},
+  bigdaddy = {exe = "bigdaddy-roc"},
   rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
   textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
 }
 
--- The arguments that size the race: `size`, then its ROC_RUN consts' full
--- values, as the race script hands them.
+-- The arguments that size the race, in its `args` order: `size` for its
+-- sizing const, each other const's full value.
 function size_args(name, size)
-  local args = {size}
-  for k in ROC_RUN[name].consts do push(args, full_size({path = RACES[name].path, line = k})) end
-  return args
+  local spec = RACES[name]
+  local out = {}
+  for k in spec.args do
+    if k == spec.line then push(out, size) else push(out, full_size({path = spec.path, line = k})) end
+  end
+  return out
 end
 
 -- The race's Roc contestant's argv at `size`, built, or nil for a race
@@ -453,7 +465,12 @@ function roc_argv(name, size)
   if MANIFESTS[name].roc_app == "" then return nil end
   local how = ROC_RUN[name]
   local argv = {built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed")}
-  for a in size_args(name, size) do push(argv, a) end
+  if has_key(RACES[name], "args") then
+    for a in size_args(name, size) do push(argv, a) end
+    return argv
+  end
+  push(argv, size)
+  for k in how.consts do push(argv, full_size({path = RACES[name].path, line = k})) end
   return argv
 end
 
@@ -461,7 +478,7 @@ end
 -- (`args` in RACES), else `argv` as it is: the JS programs' argv, node's
 -- and the compiled executables'.
 function js_argv(name, size, argv)
-  if not get(RACES[name], "args", false) then return argv end
+  if not has_key(RACES[name], "args") then return argv end
   local out = {}
   for a in argv do push(out, a) end
   for a in size_args(name, size) do push(out, a) end
@@ -492,7 +509,7 @@ function rung2(name, plan)
   if plan then
     manifests_checked({name})
     local how = spec.path .. " at " .. spec.line .. " = " .. size
-    if get(spec, "args", false) then how = spec.path .. " as written, every program given `" .. join(size_args(name, size), " ") .. "`" end
+    if has_key(spec, "args") then how = spec.path .. " as written, every program given `" .. join(size_args(name, size), " ") .. "`" end
     print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. how .. "; node runs it once, untimed, the oracle; then " .. join(order, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
     return nil
   end

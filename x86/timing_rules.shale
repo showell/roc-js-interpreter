@@ -261,3 +261,21 @@ function box_lines_health(out)
   end
   return got
 end
+
+-- ── The races' entries ────────────────────────────────────────────────────
+
+-- The keys a race in x86/ladder.shale's RACES may hold, an allow-list:
+-- a key outside it, a misspelling among them, stops the ladder at load.
+const RACE_KEYS = {"path", "line", "rung1", "script", "grows", "label", "compile_budget_ms", "args"}
+
+-- What is wrong with race `name`'s entry `spec`: each key not in
+-- RACE_KEYS, and an `args` list that doesn't name its sizing const
+-- (`line`). Empty when the entry is right.
+function race_spec_problems(name, spec)
+  local bad = {}
+  for k in keys(spec) do
+    if not has_item(RACE_KEYS, k) then push(bad, name .. "'s key `" .. k .. "` is not one of RACE_KEYS (" .. join(RACE_KEYS, ", ") .. ")") end
+  end
+  if has_key(spec, "args") and not has_item(spec.args, spec.line) then push(bad, name .. "'s `args` (" .. join(spec.args, ", ") .. ") don't name its sizing const, " .. spec.line) end
+  return bad
+end

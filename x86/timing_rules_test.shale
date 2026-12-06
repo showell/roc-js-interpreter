@@ -5,7 +5,7 @@
 --
 --   shale x86/timing_rules_test.shale
 --
--- Seven cases:
+-- Eight cases:
 --   - a planted run past each bound (steal, others on core 1, the load) is
 --     refused, naming the bound and its number; a quiet one, and a few
 --     ticks of noise inside the grace, pass;
@@ -19,7 +19,9 @@
 --     many were refused, a third refusal a stop, and a refused try's line
 --     never read back as a run's health;
 --   - a warm-up round of each contestant before the interleaved runs, its
---     line saying it was discarded and never read back as a run.
+--     line saying it was discarded and never read back as a run;
+--   - a race's entry with a misspelled key, or `args` without its sizing
+--     const, is refused, naming the key; a right one passes.
 -- It runs no program and takes well under a second.
 
 use("./executables.shale")
@@ -212,6 +214,20 @@ function the_warm_up(t)
   return nil
 end
 
+-- RACES' entries held to RACE_KEYS: a misspelled key and `args` without
+-- the sizing const are refused, each named; a right entry passes.
+function the_race_keys(t)
+  local right = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", compile_budget_ms = 100, args = {"ROUNDS", "SIZE"}}
+  check(t, #race_spec_problems("a", right) == 0, "a right entry, `args` among its keys, passes")
+  local misspelled = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", compile_budegt_ms = 100}
+  local bad = race_spec_problems("a", misspelled)
+  check(t, #bad == 1 and contains(bad[1], "`compile_budegt_ms`"), "a misspelled key is refused, named: " .. join(bad, "; "))
+  local unsized = {path = "x86/a.js", line = "ROUNDS", rung1 = "30", script = "x86/a.shale", grows = "line", label = "a, %s rounds", args = {"SIZE"}}
+  local no_line = race_spec_problems("a", unsized)
+  check(t, #no_line == 1 and contains(no_line[1], "ROUNDS"), "`args` without the sizing const is refused: " .. join(no_line, "; "))
+  return nil
+end
+
 function main()
   local t = {failed = 0}
   the_bounds(t)
@@ -221,6 +237,7 @@ function main()
   the_read_backs(t)
   the_retries(t)
   the_warm_up(t)
+  the_race_keys(t)
   if t.failed > 0 then fail(WHO .. ": " .. t.failed .. " checks failed") end
   print("timing_rules_test: every check passed")
   return nil
