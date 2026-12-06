@@ -1,0 +1,4 @@
+11
+2
+kava: item read outside the array: `[]` (trap-index-edges.kava, line 21, column 14)
+[exit 1]
