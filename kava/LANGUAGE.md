@@ -395,11 +395,11 @@ Strip, checked and counted modes erase every expect, its line kept, so a program
 
 ### 2.18 Constructs refused by name
 
-A construct of the subset that is costly for the compilers and has a cheap rewrite is refused by kava in every program, its fix named, plain JavaScript in a `.js` file included. The interpreter and js-x86 still run it in a `.js` file, which kava doesn't read; `kava/programs.shale` holds each corpus program kava refuses to its refusal (`CORPUS_REFUSED`).
+A construct of the subset that is costly for the compilers and has a cheap rewrite is refused by kava in every program, its fix named, plain JavaScript in a `.js` file included. The interpreter and js-x86 still run it in a `.js` file given to them directly, which doesn't pass through kava; `kava/programs.shale` holds each corpus program kava refuses to its refusal (`CORPUS_REFUSED`).
 
 | Construct | Why, and the fix | Test |
 |---|---|---|
-| a labelled `continue`, `continue outer` | it jumps back across loops, so every loop's optimizations (a value's register, a hoisted computation) would have to allow for one more way back in. `break` out of the inner loop instead; if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue`. A labelled `break` is a plain forward exit, and stays | `refused/continue-labelled-for.kava`, `refused/continue-labelled-for-of.kava`; `kava/tests/jumps.kava` holds the near misses and the fix |
+| a labelled `continue`, `continue outer` | it jumps back across loops, so every loop's optimizations (a value's register, a hoisted computation) would have to allow for one more way back in. `break` out of the inner loop instead; if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue`. A labelled `break` is a plain forward exit, and stays | `kava/tests/refused/continue-labelled-for.kava`, `kava/tests/refused/continue-labelled-for-of.kava`; `kava/tests/jumps.kava` holds the near misses and the fix |
 
 ## 3. Decided, not yet built
 

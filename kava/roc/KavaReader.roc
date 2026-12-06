@@ -362,29 +362,31 @@ KavaReader :: [].{
 	jump : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	jump = |reader| {
 		next = KavaState.next_token(reader)
-		if KavaState.is_word(reader, "continue") and next.before == SameLine {
-			match next.kind {
-				Name(label) => {
-					why = "a labelled `continue` (`continue ${label}`) jumps back across loops"
-					cost = "which costs every loop's optimizations"
-					fix = Str.join_with(
-						[
-							"`break` out of the inner loop instead,",
-							"and if the outer loop's body goes on after it,",
-							"set a flag before the `break`",
-							"and test it there with a plain `continue`",
-						],
-						" ",
-					)
-					return Err(KavaState.fault_here(reader, "${why}, ${cost}: ${fix}"))
-				}
-				_ => {}
+		label = match next.kind {
+			Name(word) if next.before == SameLine => Named(word)
+			_ => Unlabelled
+		}
+		match label {
+			Named(word) if KavaState.is_word(reader, "continue") => {
+				why = "a labelled `continue` (`continue ${word}`) jumps back across loops"
+				cost = "which costs every loop's optimizations"
+				fix = Str.join_with(
+					[
+						"`break` out of the inner loop instead,",
+						"and if the outer loop's body goes on after it,",
+						"set a flag before the `break`",
+						"and test it there with a plain `continue`",
+					],
+					" ",
+				)
+				return Err(KavaState.fault_here(reader, "${why}, ${cost}: ${fix}"))
 			}
+			_ => {}
 		}
 		past = KavaState.advance(reader)
-		labelled = match KavaState.token(past).kind {
-			Name(_) if KavaState.token(past).before == SameLine => KavaState.advance(past)
-			_ => past
+		labelled = match label {
+			Named(_) => KavaState.advance(past)
+			Unlabelled => past
 		}
 		KavaReader.statement_end(labelled)
 	}

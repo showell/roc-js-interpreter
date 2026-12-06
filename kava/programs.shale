@@ -135,17 +135,25 @@ function corpus_refusal(path)
   return nil
 end
 
--- Whether kava's run was refused with exactly `refusal`, exit 1.
-function refused_as_named(r, refusal)
-  local said = lines(trim(r.out))
-  return r.code == 1 and said[#said] == "kava: " .. refusal
+-- Why kava's run of `f` isn't the refusal CORPUS_REFUSED names, with exit
+-- 1, or nil when it is.
+function corpus_refusal_fault(f, r, refusal)
+  local why = refusal_fault(WHO, f, "kava: ", r.out, refusal)
+  if why ~= nil then return why end
+  if r.code ~= 1 then return "refused, but with exit " .. r.code end
+  return nil
 end
 
--- Every entry of CORPUS_REFUSED names a corpus program.
+-- Every entry of CORPUS_REFUSED names a corpus program: a `.js` file the
+-- identity check reads.
 function corpus_refused_found()
+  local corpus = {}
+  for dir in IDENTITY_DIRS do
+    for f in files_in(dir, ".js") do corpus[f] = true end
+  end
   local stale = {}
   for c in CORPUS_REFUSED do
-    if not exists(c.path) then push(stale, c.path) end
+    if not has_key(corpus, c.path) then push(stale, c.path) end
   end
   say(#stale == 0, "corpus refusals: " .. #CORPUS_REFUSED .. " named, each a corpus program" .. (#stale == 0 and "" or (": not " .. join(stale, ", "))))
   return nil
@@ -167,7 +175,8 @@ function identity(exe)
         local r = kava_run(exe, mode, f)
         local refusal = corpus_refusal(f)
         if refusal ~= nil then
-          if not refused_as_named(r, refusal) then push(wrong, f .. " (" .. mode .. "): not refused as CORPUS_REFUSED names: " .. trim(r.out)) end
+          local why = corpus_refusal_fault(f, r, refusal)
+          if why ~= nil then push(wrong, f .. " (" .. mode .. "): not refused as CORPUS_REFUSED names: " .. why) end
         elseif r.code ~= 0 then
           push(wrong, f .. " (" .. mode .. "): " .. trim(r.out))
         elseif r.out ~= text then
@@ -234,7 +243,8 @@ function counted_corpus(exe, out_dir)
       local r = kava_run(exe, "counted", f)
       local refusal = corpus_refusal(f)
       if refusal ~= nil then
-        if not refused_as_named(r, refusal) then push(wrong, f .. " (counted): not refused as CORPUS_REFUSED names: " .. trim(r.out)) end
+        local why = corpus_refusal_fault(f, r, refusal)
+        if why ~= nil then push(wrong, f .. " (counted): not refused as CORPUS_REFUSED names: " .. why) end
       elseif r.code ~= 0 then
         push(wrong, f .. ": " .. trim(r.out))
       else
