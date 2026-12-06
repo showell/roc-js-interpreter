@@ -475,7 +475,8 @@ shortest_walks = |streets, start| {
 					Err(KeyNotFound) => []
 				}
 				for { to, length } in ways {
-					through = value_at($distance, near) + length
+					near_blocks = value_at($distance, near)
+					through = near_blocks + length
 					if !$distance.contains(to) or through < value_at($distance, to) {
 						$distance = $distance.insert(to, through)
 						$previous = $previous.insert(to, near)
