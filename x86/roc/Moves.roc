@@ -6,7 +6,7 @@
 ## `trim_moves` walks the whole program twice, the runtime's routines too
 ## (RuntimePosts walks the runtime once, when js-x86 is built, and hands a
 ## program's walks what it found read at the runtime's labels), and does
-## five things, each of which leaves what every register the code reads
+## six things, each of which leaves what every register the code reads
 ## holds as it was:
 ##
 ## - **A copy between two registers that already hold one value is
@@ -26,6 +26,12 @@
 ##   `add rax, rcx` is `add rax, rbx`; an immediate moved in is the
 ##   operation's immediate) or into a compare's first, which it doesn't
 ##   write.
+## - **A load of the frame read once is its user's memory operand**
+##   (`frame_load_folded`, in `dead_dropped`): `mov rax, [rbp-16]` then
+##   `cmp r11, rax` is `cmp r11, [rbp-16]`, when nothing reads `rax` after
+##   and the compare reads it once. The memory forms are `add`, `or`, `and`,
+##   `sub`, `xor` and `cmp` from memory, `cmp` and `test` with the memory
+##   first, and `imul` from memory.
 ## - **A register stepped through another is stepped in place**
 ##   (`stepped_in_place`): `mov rax, r9`, `add rax, 1`, `mov r9, rax` is
 ##   `add r9, 1`, when nothing reads `rax` after, as an integer counter's
@@ -155,6 +161,23 @@ Moves :: [].{
 		Ok({})
 	}
 
+	## Whether an instruction is known to write no memory: the instructions
+	## `accesses` names, but its stores and `push`. Any other may. The one
+	## home of the rule, which Forwarding and the folds read.
+	stores_nothing : X86.Instruction -> Bool
+	stores_nothing = |instruction|
+		match instruction {
+			MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
+			Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
+			AluMem(_) | ImulMem(_) | CmpMemReg(_) | CmpMemImm(_) | TestMem(_) => True
+			ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
+			Setcc(_) | MovzxByte(_) | Pop(_) | Cmov(_) => True
+			MovsdRegReg(_) | MovsdLoad(_) | Sse(_) | Ucomisd(_) => True
+			Cvtsi2sd(_) | Cvttsd2si(_) | MovqToXmm(_) | MovqFromXmm(_) => True
+			Cvtsi2sd32(_) | Cvttsd2si32(_) => True
+			_ => False
+		}
+
 	## A general register's bit in an `Access`.
 	register_bit : X86.Register -> U32
 	register_bit = |register| general_unit(register)
@@ -254,6 +277,19 @@ register_accesses = |instruction|
 			reads: both(general_unit(to), general_unit(from)),
 			writes: general_unit(to),
 		})
+		AluMem({ operation, to, from }) => Ok({
+			reads: both(general_unit(to), mem_units(from)),
+			writes: written_unless_compare(operation, to),
+		})
+		ImulMem({ to, from }) => Ok({
+			reads: both(general_unit(to), mem_units(from)),
+			writes: general_unit(to),
+		})
+		CmpMemReg({ left, right }) | TestMem({ left, right }) => Ok({
+			reads: both(mem_units(left), general_unit(right)),
+			writes: 0,
+		})
+		CmpMemImm({ left, value: _ }) => Ok({ reads: mem_units(left), writes: 0 })
 		# `bsr` leaves its destination as it was when the source is 0.
 		Bsr({ to, from }) => Ok({
 			reads: both(general_unit(to), general_unit(from)),
@@ -404,6 +440,43 @@ one_move_of = |first, { next, after }| {
 		(MovRegReg({ to: _, from: source }), Alu({ operation: Cmp, to, from }))
 		if reads_through(to) and !reads_through(from) =>
 			Ok(Alu({ operation: Cmp, to: source, from }))
+		# A load of the frame read once, as the memory operand of its user.
+		(MovRegMem({ to: _, from: place }), _) if in_frame(place) =>
+			frame_load_folded(place, { user: next, through })
+		_ => Err(Apart)
+	}
+}
+
+## **A LOAD OF THE FRAME FOLDED INTO ITS USER.** `mov t, [rbp+d]` then a
+## user that reads `t` once, as the operand a memory form takes, is that
+## memory form (`add rax, [rbp+d]`, `cmp [rbp+d], rdx`); the caller holds
+## that nothing reads `t` after the user and that nothing between them
+## touches `t`, stores, faults or is a place another way reaches. A load of
+## the frame never faults, so no trap moves. Each memory form writes the
+## flags its register form writes (InstructionTable's expect), and `t`'s
+## move out of the frame is the only thing that goes.
+frame_load_folded : X86.Mem,
+{
+	user : X86.Instruction,
+	through : X86.Register,
+} -> Try(X86.Instruction, [Apart])
+frame_load_folded = |place, { user, through }| {
+	is_through = |register| X86.register_index(register) == X86.register_index(through)
+	match user {
+		Alu({ operation, to, from }) if is_through(from) and !is_through(to) =>
+			Ok(AluMem({ operation, to, from: place }))
+		Alu({ operation: Cmp, to, from }) if is_through(to) and !is_through(from) =>
+			Ok(CmpMemReg({ left: place, right: from }))
+		AluImm(
+			{ operation: Cmp, to, value },
+		) if is_through(to) => Ok(CmpMemImm({ left: place, value }))
+		Imul({ to, from }) if is_through(from) and !is_through(to) => Ok(
+			ImulMem({ to, from: place }),
+		)
+		Test({ left, right }) if is_through(left) and !is_through(right) =>
+			Ok(TestMem({ left: place, right }))
+		Test({ left, right }) if is_through(right) and !is_through(left) =>
+			Ok(TestMem({ left: place, right: left }))
 		_ => Err(Apart)
 	}
 }
@@ -992,6 +1065,145 @@ expect {
 			JmpTo("top"),
 		],
 	)
+}
+
+## A load of the frame read once, by the next instruction, is that
+## instruction's memory operand: `add`, `cmp` either way, `cmp` with an
+## immediate, `imul` and `test`, `rax` written after each.
+expect {
+	folded = |user, made|
+		trims_to(
+			[
+				Instruction(MovRegMem({ to: Rax, from: slot(-16) })),
+				Instruction(user),
+				Instruction(MovRegImm({ to: Rax, value: 0 })),
+				Instruction(Ret),
+			],
+			[
+				Instruction(made),
+				Instruction(MovRegImm({ to: Rax, value: 0 })),
+				Instruction(Ret),
+			],
+		)
+	folded(
+		Alu({
+			operation: Add,
+			to: R9,
+			from: Rax,
+		}),
+		AluMem({
+			operation: Add,
+			to: R9,
+			from: slot(-16),
+		}),
+	)
+		and folded(
+			Alu({
+				operation: Cmp,
+				to: R11,
+				from: Rax,
+			}),
+			AluMem({
+				operation: Cmp,
+				to: R11,
+				from: slot(-16),
+			}),
+		)
+		and folded(
+			Alu({
+				operation: Cmp,
+				to: Rax,
+				from: Rdx,
+			}),
+			CmpMemReg({ left: slot(-16), right: Rdx }),
+		)
+		and folded(
+			AluImm({
+				operation: Cmp,
+				to: Rax,
+				value: 7,
+			}),
+			CmpMemImm({ left: slot(-16), value: 7 }),
+		)
+		and folded(Imul({ to: Rcx, from: Rax }), ImulMem({ to: Rcx, from: slot(-16) }))
+		and folded(Test({ left: Rax, right: R9 }), TestMem({ left: slot(-16), right: R9 }))
+		and folded(Test({ left: R9, right: Rax }), TestMem({ left: slot(-16), right: R9 }))
+}
+
+## The plants: no fold when the register is read after its user, when the
+## user reads it twice or writes it, when the load is not of the frame, or
+## when a label a jump names stands between the load and its user.
+expect {
+	kept = |body| trims_to(body, body)
+	load = Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-16) }))
+	elsewhere = Assembly.Statement.Instruction(
+		MovRegMem({
+			to: Rax,
+			from: Based({
+				base: Rdi,
+				index: NoIndex,
+				displacement: 0,
+			}),
+		}),
+	)
+	add_into = Assembly.Statement.Instruction(
+		Alu({
+			operation: Add,
+			to: R9,
+			from: Rax,
+		}),
+	)
+	reset = Assembly.Statement.Instruction(MovRegImm({ to: Rax, value: 0 }))
+	stored_r9 = Assembly.Statement.Instruction(MovMemReg({ to: slot(-8), from: R9 }))
+	read_after = [
+		load,
+		add_into,
+		Instruction(MovMemReg({ to: slot(-8), from: Rax })),
+		Instruction(Ret),
+	]
+	twice = [
+		load,
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: Rax,
+			}),
+		),
+		stored_r9,
+		Instruction(MovMemReg({ to: slot(-24), from: Rax })),
+		reset,
+		Instruction(Ret),
+	]
+	written = [
+		load,
+		Instruction(
+			Alu({
+				operation: Add,
+				to: Rax,
+				from: R9,
+			}),
+		),
+		Instruction(MovMemReg({ to: slot(-24), from: Rax })),
+		reset,
+		Instruction(Ret),
+	]
+	not_frame = [
+		elsewhere,
+		add_into,
+		stored_r9,
+		reset,
+		Instruction(Ret),
+	]
+	labelled = [
+		load,
+		Mark("again"),
+		add_into,
+		stored_r9,
+		reset,
+		JmpTo("again"),
+	]
+	kept(read_after) and kept(twice) and kept(written) and kept(not_frame) and kept(labelled)
 }
 
 ## A call and a `ret` read every register: nothing before them goes.

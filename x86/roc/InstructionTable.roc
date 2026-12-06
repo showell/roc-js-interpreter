@@ -433,6 +433,7 @@ InstructionTable :: [].{
 				encoding: sse2([0xF3], [0x0F, 0x5A]),
 			}),
 		])
+		.concat(memory_source_forms)
 
 	## A form's name as the manual writes it, `add r64, imm8`: its mnemonic,
 	## then its operands. No two forms share one.
@@ -505,304 +506,66 @@ InstructionTable :: [].{
 		}
 	}
 
+	## The table holds 84 forms, no two of one name.
 	expect {
 		names = InstructionTable.forms.map(InstructionTable.name)
-		names.len() == 73 and names.all(|one| names.count_if(|other| other == one) == 1)
+		names.len() == 84 and names.all(|one| names.count_if(|other| other == one) == 1)
 	}
 
-	# Each form held to the bytes X86.roc makes for one sample of it.
-	expect agrees("mov r64, r64", MovRegReg({ to: R8, from: Rax }))
-	expect agrees("mov r64, imm32", MovRegImm({ to: R15, value: -1 }))
-	expect agrees("movabs r64, imm64", MovRegImm({ to: R10, value: 0x123456789 }))
-	expect agrees("mov r64, m64", MovRegMem({ to: Rax, from: memory_at_base(R12, 8) }))
-	expect agrees("mov m64, r64", MovMemReg({ to: memory_at_base(Rdi, -8), from: Rsi }))
-	expect agrees("lea r64, m", Lea({ to: Rsi, from: Rip(16) }))
-	expect agrees(
-		"add r64, r64",
-		Alu({
-			operation: Add,
-			to: Rax,
-			from: Rbx,
-		}),
-	)
-	expect agrees(
-		"or r64, r64",
-		Alu({
-			operation: Or,
-			to: Rax,
-			from: Rcx,
-		}),
-	)
-	expect agrees(
-		"and r64, r64",
-		Alu({
-			operation: And,
-			to: Rax,
-			from: Rcx,
-		}),
-	)
-	expect agrees(
-		"sub r64, r64",
-		Alu({
-			operation: Sub,
-			to: Rcx,
-			from: Rdx,
-		}),
-	)
-	expect agrees(
-		"xor r64, r64",
-		Alu({
-			operation: Xor,
-			to: Rdi,
-			from: Rdi,
-		}),
-	)
-	expect agrees(
-		"cmp r64, r64",
-		Alu({
-			operation: Cmp,
-			to: R8,
-			from: R9,
-		}),
-	)
-	expect agrees(
-		"add r64, imm8",
-		AluImm({
-			operation: Add,
-			to: Rsp,
-			value: 8,
-		}),
-	)
-	expect agrees(
-		"or r64, imm8",
-		AluImm({
-			operation: Or,
-			to: Rdx,
-			value: 1,
-		}),
-	)
-	expect agrees(
-		"and r64, imm8",
-		AluImm({
-			operation: And,
-			to: R9,
-			value: 127,
-		}),
-	)
-	expect agrees(
-		"sub r64, imm8",
-		AluImm({
-			operation: Sub,
-			to: Rsp,
-			value: -128,
-		}),
-	)
-	expect agrees(
-		"xor r64, imm8",
-		AluImm({
-			operation: Xor,
-			to: Rbx,
-			value: -1,
-		}),
-	)
-	expect agrees(
-		"cmp r64, imm8",
-		AluImm({
-			operation: Cmp,
-			to: Rax,
-			value: -1,
-		}),
-	)
-	expect agrees(
-		"add r64, imm32",
-		AluImm({
-			operation: Add,
-			to: Rax,
-			value: 128,
-		}),
-	)
-	expect agrees(
-		"or r64, imm32",
-		AluImm({
-			operation: Or,
-			to: Rdx,
-			value: 128,
-		}),
-	)
-	expect agrees(
-		"and r64, imm32",
-		AluImm({
-			operation: And,
-			to: R11,
-			value: 0x7FFFFFFF,
-		}),
-	)
-	expect agrees(
-		"sub r64, imm32",
-		AluImm({
-			operation: Sub,
-			to: Rsp,
-			value: 4096,
-		}),
-	)
-	expect agrees(
-		"xor r64, imm32",
-		AluImm({
-			operation: Xor,
-			to: Rbx,
-			value: -129,
-		}),
-	)
-	expect agrees(
-		"cmp r64, imm32",
-		AluImm({
-			operation: Cmp,
-			to: R14,
-			value: 1000,
-		}),
-	)
-	expect agrees("imul r64, r64", Imul({ to: R8, from: R15 }))
-	expect agrees("bsr r64, r64", Bsr({ to: R9, from: Rax }))
-	expect agrees("imul r64", ImulWide(R8))
-	expect agrees("div r64", Div(Rcx))
-	expect agrees("idiv r64", Idiv(R9))
-	expect agrees("div r32", Div32(R9))
-	expect agrees("cqo", Cqo)
-	expect agrees("neg r64", Neg(R11))
-	expect agrees("setcc r8", Setcc({ condition: Np, to: Cl }))
-	expect agrees("movzx r64, r8", MovzxByte({ to: R8, from: Dl }))
-	expect agrees("mov m8, r8", MovByteStore({ to: memory_at_base(Rsp, 8), from: Al }))
-	expect agrees(
-		"movzx r64, m8",
-		MovzxByteLoad({
-			to: Rdx,
-			from: memory_at_index({
-				base: Rsi,
-				index: R8,
-				displacement: 8,
-			}),
-		}),
-	)
-	expect agrees("rep movsb", RepMovsb)
-	expect agrees("test r64, r64", Test({ left: R12, right: Rcx }))
-	expect agrees(
-		"shl r64, imm8",
-		Shift({
-			operation: Shl,
-			reg: Rax,
-			count: 3,
-		}),
-	)
-	expect agrees(
-		"shr r64, imm8",
-		Shift({
-			operation: Shr,
-			reg: Rcx,
-			count: 48,
-		}),
-	)
-	expect agrees(
-		"sar r64, imm8",
-		Shift({
-			operation: Sar,
-			reg: R11,
-			count: 63,
-		}),
-	)
-	expect agrees("shl r64, cl", ShiftCl({ operation: Shl, reg: Rax }))
-	expect agrees("shr r64, cl", ShiftCl({ operation: Shr, reg: R10 }))
-	expect agrees("sar r64, cl", ShiftCl({ operation: Sar, reg: Rax }))
-	expect agrees("movsxd r64, r32", Movsxd({ to: Rdx, from: R11 }))
-	expect agrees("mov r32, r32", Mov32({ to: R9, from: R10 }))
-	expect agrees("not r64", Not(R11))
-	expect agrees("push r64", Push(R12))
-	expect agrees("pop r64", Pop(Rbp))
-	expect agrees("jmp rel32", Jmp(-5))
-	expect agrees("jcc rel32", Jcc({ condition: G, offset: -6 }))
-	expect agrees("call rel32", Call(0))
-	expect agrees("call r64", CallReg(R11))
-	expect agrees("ret", Ret)
-	expect agrees("syscall", Syscall)
-	expect agrees("movsd xmm, xmm", MovsdRegReg({ to: Xmm8, from: Xmm1 }))
-	expect agrees(
-		"cmovcc r64, r64",
-		Cmov({
-			condition: A,
-			to: R9,
-			from: R10,
-		}),
-	)
-	expect agrees("movsd xmm, m64", MovsdLoad({ to: Xmm0, from: memory_at_base(Rbp, 0) }))
-	expect agrees("movsd m64, xmm", MovsdStore({ to: memory_at_base(Rbx, 200), from: Xmm9 }))
-	expect agrees(
-		"addsd xmm, xmm",
-		Sse({
-			operation: Addsd,
-			to: Xmm0,
-			from: Xmm1,
-		}),
-	)
-	expect agrees(
-		"subsd xmm, xmm",
-		Sse({
-			operation: Subsd,
-			to: Xmm0,
-			from: Xmm1,
-		}),
-	)
-	expect agrees(
-		"mulsd xmm, xmm",
-		Sse({
-			operation: Mulsd,
-			to: Xmm3,
-			from: Xmm4,
-		}),
-	)
-	expect agrees(
-		"divsd xmm, xmm",
-		Sse({
-			operation: Divsd,
-			to: Xmm2,
-			from: Xmm15,
-		}),
-	)
-	expect agrees(
-		"sqrtsd xmm, xmm",
-		Sse({
-			operation: Sqrtsd,
-			to: Xmm1,
-			from: Xmm8,
-		}),
-	)
-	expect agrees(
-		"cvtsd2ss xmm, xmm",
-		Sse({
-			operation: Cvtsd2ss,
-			to: Xmm0,
-			from: Xmm0,
-		}),
-	)
-	expect agrees(
-		"cvtss2sd xmm, xmm",
-		Sse({
-			operation: Cvtss2sd,
-			to: Xmm9,
-			from: Xmm1,
-		}),
-	)
-	expect agrees("ucomisd xmm, xmm", Ucomisd({ left: Xmm0, right: Xmm1 }))
-	expect agrees("cvtsi2sd xmm, r64", Cvtsi2sd({ to: Xmm9, from: R10 }))
-	expect agrees("cvttsd2si r64, xmm", Cvttsd2si({ to: Rax, from: Xmm0 }))
-	expect agrees("cvtsi2sd xmm, r32", Cvtsi2sd32({ to: Xmm1, from: Rcx }))
-	expect agrees("cvttsd2si r32, xmm", Cvttsd2si32({ to: Rcx, from: Xmm0 }))
-	expect agrees("movq xmm, r64", MovqToXmm({ to: Xmm0, from: Rax }))
-	expect agrees("movq r64, xmm", MovqFromXmm({ to: R9, from: Xmm10 }))
+	## Each form's sample is of that form (`form_of`) and its bytes have the
+	## form's shape (`fits`): the forms whose sample disagrees, none.
+	expect {
+		disagreeing = form_samples.keep_if(
+			|
+				(form_name, instruction),
+			| !agrees(form_name, instruction),
+		)
+		disagreeing.map(|(form_name, _)| form_name) == []
+	}
 
-	# The check refuses bytes of another shape: a missing REX.W, another
-	# /digit, a register where memory belongs, a short immediate.
+	## Every form has a sample.
+	expect {
+		sampled = form_samples.map(|(form_name, _)| form_name)
+		InstructionTable.forms.all(|form| sampled.contains(InstructionTable.name(form)))
+	}
+
+	## Each memory form writes and reads the flags its form between registers
+	## does, and neither uses a register but its operands.
+	expect {
+		pairs = [
+			("add r64, m64", "add r64, r64"),
+			("or r64, m64", "or r64, r64"),
+			("and r64, m64", "and r64, r64"),
+			("sub r64, m64", "sub r64, r64"),
+			("xor r64, m64", "xor r64, r64"),
+			("cmp r64, m64", "cmp r64, r64"),
+			("cmp m64, r64", "cmp r64, r64"),
+			("cmp m64, imm8", "cmp r64, imm8"),
+			("cmp m64, imm32", "cmp r64, imm32"),
+			("imul r64, m64", "imul r64, r64"),
+			("test m64, r64", "test r64, r64"),
+		]
+		no_implicit = |form| form.implicit.reads.is_empty() and form.implicit.writes.is_empty()
+		pairs.all(
+			|(memory, registers)| {
+				one = form_named(memory)
+				other = form_named(registers)
+				same_flags = one.writes == other.writes and one.reads == other.reads
+				same_flags and no_implicit(one) and no_implicit(other)
+			},
+		)
+	}
+
+	## The check refuses a missing REX.W.
 	expect !agrees("div r64", Div32(Rcx))
+
+	## The check refuses another /digit.
 	expect !agrees("neg r64", Not(Rax))
+
+	## The check refuses a register where memory belongs.
 	expect !agrees("mov r64, m64", MovRegReg({ to: Rax, from: Rbx }))
+
+	## The check refuses a short immediate.
 	expect !agrees(
 		"add r64, imm32",
 		AluImm({
@@ -812,12 +575,16 @@ InstructionTable :: [].{
 		}),
 	)
 
-	# Each form's flag effects name only status flags, each at most once.
+	## Each form's flag effects name only status flags, each at most once.
 	expect InstructionTable.forms.all(|form| honest_flags(form.writes))
+
+	## `ucomisd` writes all six status flags.
 	expect form_named("ucomisd xmm, xmm").writes == arithmetic
+
+	## A shift by `cl` may keep CF, PF, ZF and SF.
 	expect form_named("shl r64, cl").writes.may_keep_flags == [Carry, Parity, Zero, Sign]
 
-	# The byte registers need no REX byte.
+	## The byte registers need no REX byte.
 	expect byte_registers.all(
 		|byte| {
 			set = X86.instruction_bytes(Setcc({ condition: Np, to: byte }))
@@ -826,6 +593,350 @@ InstructionTable :: [].{
 		},
 	)
 }
+
+## One sample instruction of each form, by the form's name.
+form_samples : List((Str, X86.Instruction))
+form_samples = [
+	("mov r64, r64", MovRegReg({ to: R8, from: Rax })),
+	("mov r64, imm32", MovRegImm({ to: R15, value: -1 })),
+	("movabs r64, imm64", MovRegImm({ to: R10, value: 0x123456789 })),
+	("mov r64, m64", MovRegMem({ to: Rax, from: memory_at_base(R12, 8) })),
+	("mov m64, r64", MovMemReg({ to: memory_at_base(Rdi, -8), from: Rsi })),
+	("lea r64, m", Lea({ to: Rsi, from: Rip(16) })),
+	(
+		"add r64, r64",
+		Alu({
+			operation: Add,
+			to: Rax,
+			from: Rbx,
+		}),
+	),
+	(
+		"or r64, r64",
+		Alu({
+			operation: Or,
+			to: Rax,
+			from: Rcx,
+		}),
+	),
+	(
+		"and r64, r64",
+		Alu({
+			operation: And,
+			to: Rax,
+			from: Rcx,
+		}),
+	),
+	(
+		"sub r64, r64",
+		Alu({
+			operation: Sub,
+			to: Rcx,
+			from: Rdx,
+		}),
+	),
+	(
+		"xor r64, r64",
+		Alu({
+			operation: Xor,
+			to: Rdi,
+			from: Rdi,
+		}),
+	),
+	(
+		"cmp r64, r64",
+		Alu({
+			operation: Cmp,
+			to: R8,
+			from: R9,
+		}),
+	),
+	(
+		"add r64, imm8",
+		AluImm({
+			operation: Add,
+			to: Rsp,
+			value: 8,
+		}),
+	),
+	(
+		"or r64, imm8",
+		AluImm({
+			operation: Or,
+			to: Rdx,
+			value: 1,
+		}),
+	),
+	(
+		"and r64, imm8",
+		AluImm({
+			operation: And,
+			to: R9,
+			value: 127,
+		}),
+	),
+	(
+		"sub r64, imm8",
+		AluImm({
+			operation: Sub,
+			to: Rsp,
+			value: -128,
+		}),
+	),
+	(
+		"xor r64, imm8",
+		AluImm({
+			operation: Xor,
+			to: Rbx,
+			value: -1,
+		}),
+	),
+	(
+		"cmp r64, imm8",
+		AluImm({
+			operation: Cmp,
+			to: Rax,
+			value: -1,
+		}),
+	),
+	(
+		"add r64, imm32",
+		AluImm({
+			operation: Add,
+			to: Rax,
+			value: 128,
+		}),
+	),
+	(
+		"or r64, imm32",
+		AluImm({
+			operation: Or,
+			to: Rdx,
+			value: 128,
+		}),
+	),
+	(
+		"and r64, imm32",
+		AluImm({
+			operation: And,
+			to: R11,
+			value: 0x7FFFFFFF,
+		}),
+	),
+	(
+		"sub r64, imm32",
+		AluImm({
+			operation: Sub,
+			to: Rsp,
+			value: 4096,
+		}),
+	),
+	(
+		"xor r64, imm32",
+		AluImm({
+			operation: Xor,
+			to: Rbx,
+			value: -129,
+		}),
+	),
+	(
+		"cmp r64, imm32",
+		AluImm({
+			operation: Cmp,
+			to: R14,
+			value: 1000,
+		}),
+	),
+	("imul r64, r64", Imul({ to: R8, from: R15 })),
+	("bsr r64, r64", Bsr({ to: R9, from: Rax })),
+	("imul r64", ImulWide(R8)),
+	("div r64", Div(Rcx)),
+	("idiv r64", Idiv(R9)),
+	("div r32", Div32(R9)),
+	("cqo", Cqo),
+	("neg r64", Neg(R11)),
+	("setcc r8", Setcc({ condition: Np, to: Cl })),
+	("movzx r64, r8", MovzxByte({ to: R8, from: Dl })),
+	("mov m8, r8", MovByteStore({ to: memory_at_base(Rsp, 8), from: Al })),
+	(
+		"movzx r64, m8",
+		MovzxByteLoad({
+			to: Rdx,
+			from: Based({
+				base: Rsi,
+				index: Scaled({ reg: R8, scale: Times1 }),
+				displacement: 8,
+			}),
+		}),
+	),
+	("rep movsb", RepMovsb),
+	("test r64, r64", Test({ left: R12, right: Rcx })),
+	(
+		"shl r64, imm8",
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 3,
+		}),
+	),
+	(
+		"shr r64, imm8",
+		Shift({
+			operation: Shr,
+			reg: Rcx,
+			count: 48,
+		}),
+	),
+	(
+		"sar r64, imm8",
+		Shift({
+			operation: Sar,
+			reg: R11,
+			count: 63,
+		}),
+	),
+	("shl r64, cl", ShiftCl({ operation: Shl, reg: Rax })),
+	("shr r64, cl", ShiftCl({ operation: Shr, reg: R10 })),
+	("sar r64, cl", ShiftCl({ operation: Sar, reg: Rax })),
+	("movsxd r64, r32", Movsxd({ to: Rdx, from: R11 })),
+	("mov r32, r32", Mov32({ to: R9, from: R10 })),
+	("not r64", Not(R11)),
+	("push r64", Push(R12)),
+	("pop r64", Pop(Rbp)),
+	("jmp rel32", Jmp(-5)),
+	("jcc rel32", Jcc({ condition: G, offset: -6 })),
+	("call rel32", Call(0)),
+	("call r64", CallReg(R11)),
+	("ret", Ret),
+	("syscall", Syscall),
+	("movsd xmm, xmm", MovsdRegReg({ to: Xmm8, from: Xmm1 })),
+	(
+		"cmovcc r64, r64",
+		Cmov({
+			condition: A,
+			to: R9,
+			from: R10,
+		}),
+	),
+	("movsd xmm, m64", MovsdLoad({ to: Xmm0, from: memory_at_base(Rbp, 0) })),
+	("movsd m64, xmm", MovsdStore({ to: memory_at_base(Rbx, 200), from: Xmm9 })),
+	(
+		"addsd xmm, xmm",
+		Sse({
+			operation: Addsd,
+			to: Xmm0,
+			from: Xmm1,
+		}),
+	),
+	(
+		"subsd xmm, xmm",
+		Sse({
+			operation: Subsd,
+			to: Xmm0,
+			from: Xmm1,
+		}),
+	),
+	(
+		"mulsd xmm, xmm",
+		Sse({
+			operation: Mulsd,
+			to: Xmm3,
+			from: Xmm4,
+		}),
+	),
+	(
+		"divsd xmm, xmm",
+		Sse({
+			operation: Divsd,
+			to: Xmm2,
+			from: Xmm15,
+		}),
+	),
+	(
+		"sqrtsd xmm, xmm",
+		Sse({
+			operation: Sqrtsd,
+			to: Xmm1,
+			from: Xmm8,
+		}),
+	),
+	(
+		"cvtsd2ss xmm, xmm",
+		Sse({
+			operation: Cvtsd2ss,
+			to: Xmm0,
+			from: Xmm0,
+		}),
+	),
+	(
+		"cvtss2sd xmm, xmm",
+		Sse({
+			operation: Cvtss2sd,
+			to: Xmm9,
+			from: Xmm1,
+		}),
+	),
+	("ucomisd xmm, xmm", Ucomisd({ left: Xmm0, right: Xmm1 })),
+	("cvtsi2sd xmm, r64", Cvtsi2sd({ to: Xmm9, from: R10 })),
+	("cvttsd2si r64, xmm", Cvttsd2si({ to: Rax, from: Xmm0 })),
+	("cvtsi2sd xmm, r32", Cvtsi2sd32({ to: Xmm1, from: Rcx })),
+	("cvttsd2si r32, xmm", Cvttsd2si32({ to: Rcx, from: Xmm0 })),
+	("movq xmm, r64", MovqToXmm({ to: Xmm0, from: Rax })),
+	("movq r64, xmm", MovqFromXmm({ to: R9, from: Xmm10 })),
+	(
+		"add r64, m64",
+		AluMem({
+			operation: Add,
+			to: Rax,
+			from: memory_at_base(Rbp, -56),
+		}),
+	),
+	(
+		"or r64, m64",
+		AluMem({
+			operation: Or,
+			to: Rcx,
+			from: memory_at_base(Rbp, -8),
+		}),
+	),
+	(
+		"and r64, m64",
+		AluMem({
+			operation: And,
+			to: R9,
+			from: memory_at_base(Rbp, -16),
+		}),
+	),
+	(
+		"sub r64, m64",
+		AluMem({
+			operation: Sub,
+			to: Rcx,
+			from: memory_at_base(Rbp, -256),
+		}),
+	),
+	(
+		"xor r64, m64",
+		AluMem({
+			operation: Xor,
+			to: Rdx,
+			from: memory_at_base(Rbp, -128),
+		}),
+	),
+	(
+		"cmp r64, m64",
+		AluMem({
+			operation: Cmp,
+			to: R11,
+			from: memory_at_base(Rbp, -16),
+		}),
+	),
+	("cmp m64, r64", CmpMemReg({ left: memory_at_base(Rbp, -88), right: Rdx })),
+	("cmp m64, imm8", CmpMemImm({ left: memory_at_base(Rbp, -16), value: 1 })),
+	("cmp m64, imm32", CmpMemImm({ left: memory_at_base(Rbp, -16), value: 1000 })),
+	("imul r64, m64", ImulMem({ to: R11, from: memory_at_base(Rbp, -1024) })),
+	("test m64, r64", TestMem({ left: memory_at_base(Rbp, -16), right: R9 })),
+]
 
 ## Whether a form's flag effects name only status flags, each in one list
 ## once.
@@ -1018,6 +1129,63 @@ alu_forms = {
 		}),
 	)
 	registers.concat(bytes).concat(words)
+}
+
+## The forms whose source is a memory operand, which Moves folds a load of
+## the frame into (`Moves.frame_load_folded`): the ALU's six as `r64, m64`
+## (`/r`, its opcode its /digit times eight plus three), `cmp` and `test`
+## with the memory first (they write no memory), and `imul r64, m64`. Each
+## writes the flags its form between registers writes (an expect holds it).
+memory_source_forms : List(InstructionTable.Form)
+memory_source_forms = {
+	operations = [
+		("add", 0, arithmetic),
+		("or", 1, logical),
+		("and", 4, logical),
+		("sub", 5, arithmetic),
+		("xor", 6, logical),
+		("cmp", 7, arithmetic),
+	]
+	sources = operations.map(
+		|(mnemonic, digit, flags)| flagging({
+			mnemonic,
+			operands: [Register64, Memory64],
+			flags,
+			encoding: by_register([digit * 8 + 3]),
+		}),
+	)
+	sources.concat([
+		flagging({
+			mnemonic: "cmp",
+			operands: [Memory64, Register64],
+			flags: arithmetic,
+			encoding: by_register([0x39]),
+		}),
+		flagging({
+			mnemonic: "cmp",
+			operands: [Memory64, Immediate8],
+			flags: arithmetic,
+			encoding: { ..by_digit([0x83], 7), immediate: Imm8 },
+		}),
+		flagging({
+			mnemonic: "cmp",
+			operands: [Memory64, Immediate32],
+			flags: arithmetic,
+			encoding: { ..by_digit([0x81], 7), immediate: Imm32 },
+		}),
+		flagging({
+			mnemonic: "imul",
+			operands: [Register64, Memory64],
+			flags: multiplying,
+			encoding: by_register([0x0F, 0xAF]),
+		}),
+		flagging({
+			mnemonic: "test",
+			operands: [Memory64, Register64],
+			flags: logical,
+			encoding: by_register([0x85]),
+		}),
+	])
 }
 
 ## The three shifts, by an immediate (`c1 /digit ib`) and by `cl` (`d3
@@ -1244,6 +1412,18 @@ form_index = |instruction|
 		Cvttsd2si32(_) => 68
 		MovqToXmm(_) => 69
 		MovqFromXmm(_) => 70
+		AluMem({ operation, to: _, from: _ }) => 73 + alu_offset(operation)
+		CmpMemReg(_) => 79
+		CmpMemImm({ left: _, value }) => {
+			wide = value.to_i64()
+			if wide >= -128 and wide <= 127 {
+				80
+			} else {
+				81
+			}
+		}
+		ImulMem(_) => 82
+		TestMem(_) => 83
 	}
 
 ## An ALU operation's place among `alu_forms`' six of a kind.
@@ -1270,13 +1450,3 @@ shift_offset = |operation|
 memory_at_base : X86.Register, I32 -> X86.Mem
 memory_at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
 
-memory_at_index : {
-	base : X86.Register,
-	index : X86.Register,
-	displacement : I32,
-} -> X86.Mem
-memory_at_index = |{ base, index, displacement }| Based({
-	base,
-	index: Scaled({ reg: index, scale: Times1 }),
-	displacement,
-})

@@ -126,7 +126,7 @@ const ALLOWED = {
   ["OperatorLowering.roc whole [number] -> slow_label"] = "a remainder's fast path; the slow way is runtime_remainder, which stops on a value that is no number",
   ["ShapeGuards.roc found [object_tag] -> missed"] = "a shape guard's fast path; a miss takes the general routine",
   -- No value is tested: the encoder's own checks of `shr` by 48.
-  ["InstructionTable.roc names [no test] -> falls to expect agrees("] = "the instruction table's expect of `shr`'s encoding; no value",
+  ["InstructionTable.roc form_samples [no test] -> falls to \"sar r64, imm8\","] = "the instruction table's sample of `shr`'s encoding; no value",
   -- The heap's own tests (HeapCollector, HeapBlockCheck and HeapDetail). A
   -- shift by 48 of a block's header reads its kind code, not a value's tag:
   -- each is compared with HeapKinds' kind codes after, and no value is tested.
@@ -141,7 +141,7 @@ const ALLOWED = {
   ["HeapElementKinds.roc int32_tested [first_tag] -> to_values"] = "a stored value that is no number lowers the array's element kind to Values, whatever its tag",
   ["HeapCollector.roc \"runtime_gc_consider\" [string_tag] -> falls to RuntimeBuilders.unboxed_items(Rdi),"] = "the conservative scan: a value of a pointer's tag (a string's and up, any later tag among them) is unboxed and considered as a pointer; below that it is considered as raw bits",
   ["HeapBlockCheck.roc \"runtime_heap_block_item\" [first_tag] -> HeapChecks.bad(\"item_kind\")"] = "an Int32 or a Numbers array's item that is no number fails the heap check, which stops",
-  ["X86.roc append_little_endian [no test] -> falls to ) == \"48 c1 e9 30\""] = "the encoder's expect of `shr rcx, 48`; no value",
+  ["X86.roc encoding_samples [no test] -> falls to \"48 c1 e9 30\","] = "the encoder's sample of `shr rcx, 48`; no value",
 }
 
 -- Places another lane rewrites, held here until this lane rebases onto it:

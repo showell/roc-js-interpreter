@@ -217,7 +217,7 @@ holdings_after : List(Held), X86.Instruction -> List(Held)
 holdings_after = |holdings, instruction|
 	match Moves.accesses(instruction) {
 		Ok({ reads: _, writes }) =>
-			if stores_nothing(instruction) and U32.bitwise_and(
+			if Moves.stores_nothing(instruction) and U32.bitwise_and(
 				writes,
 				Moves.register_bit(Rbp),
 			) == 0 {
@@ -226,21 +226,6 @@ holdings_after = |holdings, instruction|
 				[]
 			}
 		Err(Opaque) => []
-	}
-
-## Whether an instruction is known to write no memory: the instructions
-## `Moves.accesses` names, but its stores and `push`. Any other may.
-stores_nothing : X86.Instruction -> Bool
-stores_nothing = |instruction|
-	match instruction {
-		MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
-		Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
-		ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
-		Setcc(_) | MovzxByte(_) | Pop(_) | Cmov(_) => True
-		MovsdRegReg(_) | MovsdLoad(_) | Sse(_) | Ucomisd(_) => True
-		Cvtsi2sd(_) | Cvttsd2si(_) | MovqToXmm(_) | MovqFromXmm(_) => True
-		Cvtsi2sd32(_) | Cvttsd2si32(_) => True
-		_ => False
 	}
 
 ## Whether a holding is the register whose bit is `unit` holding the place at

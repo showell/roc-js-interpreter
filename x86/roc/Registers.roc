@@ -637,6 +637,10 @@ mems_named = |instruction|
 	match instruction {
 		MovRegMem({ to: _, from }) | Lea({ to: _, from }) | MovzxByteLoad({ to: _, from }) => [from]
 		MovsdLoad({ to: _, from }) => [from]
+		AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => [from]
+		CmpMemReg({ left, right: _ })
+		| CmpMemImm({ left, value: _ })
+		| TestMem({ left, right: _ }) => [left]
 		MovMemReg({ to, from: _ })
 		| MovByteStore({ to, from: _ })
 		| MovsdStore({ to, from: _ }) => [to]
@@ -687,6 +691,8 @@ direct_registers = |instruction|
 		Neg(register) | Not(register) => [register]
 		Push(register) | Pop(register) | CallReg(register) => [register]
 		Test({ left, right }) => [left, right]
+		AluMem({ operation: _, to, from: _ }) | ImulMem({ to, from: _ }) => [to]
+		CmpMemReg({ left: _, right }) | TestMem({ left: _, right }) => [right]
 		Shift({ operation: _, reg, count: _ }) | ShiftCl({ operation: _, reg }) => [reg]
 		_ => []
 	}
