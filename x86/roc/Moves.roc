@@ -687,9 +687,7 @@ dead_dropped = |statements, { named, beside, walk }| {
 					}
 					_ => {
 						unread = match register_accesses(instruction) {
-							Ok(
-								{ reads: _, writes },
-							) =>
+							Ok({ reads: _, writes }) =>
 								(is_plain_move(instruction) or is_conversion(instruction))
 									and U32.bitwise_and(writes, $read) == 0
 							Err(Opaque) => False

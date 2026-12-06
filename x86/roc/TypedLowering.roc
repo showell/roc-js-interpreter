@@ -36,7 +36,10 @@
 ## doubles, as strip mode writes it, its answer the `Integer` its test
 ## truncated, each with its zero divisor's trap before and its overflow's
 ## after; `divFloor` is the same, floored; `wrapI32` is ToInt32, the low 32
-## bits. An `Integer`'s `%` is an `idiv` too (`trapped_remainder`).
+## bits. An `Integer`'s `%` is an `idiv` too (`trapped_remainder`). By a
+## constant divisor, `divTrunc` and `%` are a multiply by a magic number
+## instead (MagicDivision.roc), and a `divTrunc` and a `%` of the same two
+## slots share one `idiv` (`shared_remainder`).
 ##
 ## **AN INTEGER HOLDS NO -0** (kava/LANGUAGE.md, "No -0"). An i32's or an
 ## i64's answer kept as a double is stored back from its truncation where
@@ -53,6 +56,7 @@ import Assembly
 import Boxing
 import Emit
 import LoweringBasics
+import MagicDivision
 import Runtime
 import RuntimeBuilders
 import X86
@@ -180,7 +184,11 @@ TypedLowering :: [].{
 				right = LoweringBasics.kind_below(state, 0)
 				shares = TypedLowering.shared_remainder(
 					site,
-					{ at: site.at, left: LoweringBasics.kind_below(state, 1), right },
+					{
+						at: site.at,
+						left: LoweringBasics.kind_below(state, 1),
+						right,
+					},
 				)
 				# A `%` sharing its `divTrunc`'s `idiv` has that call's zero test
 				# before it, of the same divisor (`shared_remainder`).
@@ -977,10 +985,31 @@ TypedLowering :: [].{
 			Ok(product) => [Emit.load(Rax, LoweringBasics.slot_place(product.slot))]
 			Err(NotKept) => [Emit.load(Rax, left), Emit.load(Rcx, right)]
 		}
+		# A dividend that may be negative adds 1 to its magic quotient.
+		dividend_signed = match LoweringBasics.kind_below(state, 1) {
+			Integer({ low, high: _ }) => low < 0
+			_ => True
+		}
 		operated = match (kept, operator) {
 			(Ok(_), _) => []
 			(_, Add) => [Emit.plus(Rax, Rcx)]
 			(_, Subtract) => [Emit.minus(Rax, Rcx)]
+			# A constant divisor's remainder by the magic multiply
+			# (MagicDivision), the dividend's sign kept; 0 by a divisor of size 1.
+			(_, Remainder) if constant_by(LoweringBasics.kind_below(state, 0)).is_ok() =>
+				match constant_by(LoweringBasics.kind_below(state, 0)) {
+					Ok({ size: 1, negative: _ }) => [Emit.zero(Rax)]
+					Ok({ size, negative: _ }) =>
+						[Emit.mov(Rcx, Rax)]
+							.concat(
+								MagicDivision.magic_remainder_items({
+									divisor: size,
+									signed: dividend_signed,
+								}),
+							)
+							.append(Emit.mov(Rax, Rcx))
+					Err(NotConstant) => []
+				}
 			# The remainder in `rdx`, the dividend sign-extended into it first.
 			(_, Remainder) => [
 				Instruction(Cqo),
@@ -1135,6 +1164,7 @@ TypedLowering :: [].{
 			Emit.jmp(TypedLowering.trap_routine),
 		],
 	].join()
+
 	## **A `divTrunc` AND A `%` OF THE SAME TWO SLOTS SHARE ONE `idiv`.**
 	## `const q = divTrunc(a, b); const r = a % b;` divides the same way twice.
 	## The `%` at `at` shares the call's `idiv` when, from seven places before
@@ -1146,7 +1176,7 @@ TypedLowering :: [].{
 	## what it held at the call. The call's `idiv` then keeps its remainder in
 	## the divisor's place, which nothing between writes (the set reads the
 	## quotient's place below it, and the two loads write the two places below
-	## it), and the `%` takes it from there (`shared_remainder_items`).
+	## it), and the `%` takes it from there (Lowering's `Binary`).
 	##
 	## The traps keep checked mode's order and messages: the call's zero test
 	## runs first and traps with `divTrunc`'s message, so the `%`'s own, of the
@@ -1162,58 +1192,67 @@ TypedLowering :: [].{
 		right : LoweringBasics.Kind,
 	} -> Try(TypedLowering.TrappedInteger, [NotShared])
 	shared_remainder = |site, { at, left, right }| {
-		ops = site.code.ops
+		instructions = site.code.ops
 		if at < 7 {
 			return Err(NotShared)
 		}
-		op = |back| ops.get(at - back) ?? Pop
-		operator_at = match (op(7), op(6), op(5), op(4), op(3), op(2), op(1), op(0)) {
+		back_by = |back| instructions.get(at - back) ?? Pop
+		operator_at = match (
+			back_by(7),
+			back_by(6),
+			back_by(5),
+			back_by(4),
+			back_by(3),
+			back_by(2),
+			back_by(1),
+			back_by(0),
+		) {
 			(
 				MissingName({ name, at: _ }),
 				LoadLocal(dividend),
 				LoadLocal(divisor),
-				Call({ count: 2, written: _, at: _ }),
+				Call(
+					{
+						count: 2,
+						written: _,
+						at: _,
+					},
+				),
 				SetLocal(quotient),
 				LoadLocal(again),
 				LoadLocal(by),
 				Binary(Remainder, written),
 			) if
-				name == "divTrunc"
-					and again == dividend
-					and by == divisor
-					and quotient != dividend
-					and quotient != divisor => written
+			name == "divTrunc"
+				and again == dividend
+				and by == divisor
+				and quotient != dividend
+				and quotient != divisor => written
 			_ => return Err(NotShared)
 		}
-		for (instruction, from) in ops.map_with_index(|instruction, from| (instruction, from)) {
+		for (
+			instruction,
+			from,
+		) in instructions.map_with_index(|instruction, from| (instruction, from)) {
 			match Successors.jump_landing(Successors.of(instruction, from)) {
 				Ok(landing) if landing >= at - 3 and landing <= at => return Err(NotShared)
 				_ => {}
 			}
 		}
-		match TypedLowering.trapped_integer(site, { operator: Remainder, at: operator_at, left, right }) {
+		match TypedLowering.trapped_integer(
+			site,
+			{
+				operator: Remainder,
+				at: operator_at,
+				left,
+				right,
+			},
+		) {
 			Ok(answer) => Ok(answer)
 			Err(NotInteger) => Err(NotShared)
 		}
 	}
 
-	## The `%` that shares its `divTrunc`'s `idiv` (`shared_remainder`), of the
-	## two `Integer`s on top: the remainder the call left one place above them,
-	## in the first's place.
-	shared_remainder_items : LoweringBasics.Site,
-	{
-		state : LoweringBasics.State,
-		answer : TypedLowering.TrappedInteger,
-	} -> LoweringBasics.Lowered
-	shared_remainder_items = |site, { state, answer }| {
-		depth = state.stack_kinds.len()
-		left = LoweringBasics.stack_place(site.code, depth - 2)
-		kept = LoweringBasics.stack_place(site.code, depth)
-		LoweringBasics.falling(
-			LoweringBasics.site_items(site, |_| [Emit.load(Rax, kept), Emit.store(left, Rax)]),
-			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), answer.kind),
-		)
-	}
 
 }
 
@@ -1438,6 +1477,15 @@ trapped_remainder = |{ dividend, divisor, trap }| {
 		trap,
 	})
 }
+
+## An `Integer` divisor that is a constant, not 0 (MagicDivision's
+## `constant_size`): its size and whether it is negative.
+constant_by : LoweringBasics.Kind -> Try({ size : U64, negative : Bool }, [NotConstant])
+constant_by = |divisor|
+	match (MagicDivision.constant_size(divisor), divisor) {
+		(Ok(size), Integer({ low, high: _ })) => Ok({ size, negative: low < 0 })
+		_ => Err(NotConstant)
+	}
 
 ## The largest size, distance from 0, of any whole number in a range.
 largest_size : { low : I128, high : I128 } -> I128
@@ -1757,6 +1805,7 @@ integer_quotient_items : LoweringBasics.Site,
 	floored : Bool,
 	trap : LoweringBasics.Trap,
 	shared : Bool,
+	divisor_kind : LoweringBasics.Kind,
 } -> LoweringBasics.Lowered
 integer_quotient_items = |
 	site,
@@ -1770,16 +1819,48 @@ integer_quotient_items = |
 		floored,
 		trap,
 		shared,
+		divisor_kind,
 	},
 | {
 	bound = nearest_64_bit_value(largest_size(wide_bounds(range)))
 	label = ok_label(site, "range")
-	divided = [
-		Emit.load(Rax, dividend),
-		Instruction(Cqo),
-		Emit.load(Rcx, divisor),
-		Instruction(Idiv(Rcx)),
-	]
+	# A constant divisor's truncated quotient by the magic multiply
+	# (MagicDivision), negated for a negative divisor; the dividend itself
+	# for a divisor of size 1. A floor or a shared remainder takes the `idiv`.
+	magic = match constant_by(divisor_kind) {
+		Ok({ size, negative }) if !floored and !shared => {
+			made =
+				if size == 1 {
+					[Emit.mov(Rdx, Rcx)]
+				} else {
+					MagicDivision.magic_quotient_items({ divisor: size, signed: range.low < 0 })
+				}
+			negated =
+				if negative {
+					[Instruction(Neg(Rdx))]
+				} else {
+					[]
+				}
+			Ok(
+				[
+					[Emit.load(Rcx, dividend)],
+					made,
+					negated,
+					[Emit.mov(Rax, Rdx)],
+				].join(),
+			)
+		}
+		_ => Err(NotConstant)
+	}
+	divided = match magic {
+		Ok(made) => made
+		Err(NotConstant) => [
+			Emit.load(Rax, dividend),
+			Instruction(Cqo),
+			Emit.load(Rcx, divisor),
+			Instruction(Idiv(Rcx)),
+		]
+	}
 	# The remainder kept in the divisor's place for the `%` that shares this
 	# `idiv` (`shared_remainder`).
 	kept =
@@ -1890,7 +1971,11 @@ conversion_items = |site, { state, count, name, trap }| {
 								floored: name == "divFloor",
 								trap,
 								shared: name == "divTrunc"
-								and TypedLowering.shared_remainder(site, { at: site.at + 4, left, right }).is_ok(),
+									and TypedLowering.shared_remainder(
+										site,
+										{ at: site.at + 4, left, right },
+									).is_ok(),
+								divisor_kind: right,
 							},
 						),
 					)

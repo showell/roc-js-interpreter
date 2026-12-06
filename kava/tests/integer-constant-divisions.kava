@@ -1,0 +1,26 @@
+// `divTrunc` and `%` of a typed integer by a constant divisor, which
+// js-x86 makes a multiply by a magic number, no `idiv`
+// (x86/roc/MagicDivision.roc): divisors of both signs (1, 2, 3, 7, 10,
+// 100, powers of two and large ones), each over dividends at 0, ±1, either
+// side of the divisor's multiples and i64's edge, ±(2^53 - 1). The
+// remainders that are -0 in doubles are 0 here, as an integer holds no -0.
+function by1(n: i64): string { return divTrunc(n, 1) + "," + n % 1; }
+function byMinus1(n: i64): string { return divTrunc(n, -1) + "," + n % -1; }
+function by2(n: i64): string { return divTrunc(n, 2) + "," + n % 2; }
+function by3(n: i64): string { return divTrunc(n, 3) + "," + n % 3; }
+function by7(n: i64): string { return divTrunc(n, 7) + "," + n % 7; }
+function byMinus7(n: i64): string { return divTrunc(n, -7) + "," + n % -7; }
+function by10(n: i64): string { return divTrunc(n, 10) + "," + n % 10; }
+function by100(n: i64): string { return divTrunc(n, 100) + "," + n % 100; }
+function by1024(n: i64): string { return divTrunc(n, 1024) + "," + n % 1024; }
+function byMinus1024(n: i64): string { return divTrunc(n, -1024) + "," + n % -1024; }
+function byPrime(n: i64): string { return divTrunc(n, 2147483647) + "," + n % 2147483647; }
+function byMost(n: i64): string { return divTrunc(n, 9007199254740991) + "," + n % 9007199254740991; }
+
+const dividends: i64[] = [0, 1, -1, 2, -2, 6, -6, 7, -7, 8, -8, 13, -13, 99, 100, 101, -99, -100, -101,
+  1023, 1024, 1025, -1023, -1024, -1025, 2147483646, 2147483647, 2147483648, -2147483647, -2147483648,
+  9007199254740990, 9007199254740991, -9007199254740990, -9007199254740991];
+for (const n of dividends) {
+  console.log(n, by1(n), byMinus1(n), by2(n), by3(n), by7(n), byMinus7(n), by10(n), by100(n),
+    by1024(n), byMinus1024(n), byPrime(n), byMost(n));
+}
