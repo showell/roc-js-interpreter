@@ -1615,9 +1615,11 @@ property_items =
 ## `Runtime.conversion_not_compiled`; else it returns, `rdi` and `rsi` kept.
 ## A class's table holds the methods of the classes it extends too. node
 ## passes over a conversion method that is no function: a `valueOf` so is
-## passed over here too (the `toString` checked next decides), and a
-## `toString` so stops by name, since node tries `valueOf` then and throws
-## a TypeError when that gives no primitive.
+## passed over here too (`+` checks it before the `toString` that decides).
+## A `toString` so sends node on to `valueOf`, as a template and String()
+## convert, so this checks `valueOf` then: a function there stops by name,
+## and else the stop says node throws a TypeError (`+` reaches it only
+## once its `valueOf` was passed over, so node throws there too).
 conversion_items : List(Assembly.Statement)
 conversion_items = [
 	[Emit.mark(Runtime.conversion_check), Emit.save(Rdi)],
@@ -1661,6 +1663,8 @@ conversion_items = [
 		Emit.jcc(Ne, "runtime_conversion_not_function"),
 		Emit.ret,
 		Emit.mark("runtime_conversion_not_function"),
+		Emit.address_of(Rsi, "runtime_text_key_value_of"),
+		Emit.call(Runtime.conversion_check),
 	],
 	RuntimeBuilders.stopping_items("runtime_text_to_string_not_function"),
 ].join()

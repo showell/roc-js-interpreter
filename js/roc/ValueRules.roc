@@ -344,12 +344,13 @@ ValueRules :: [].{
 	conversion_unsupported = |key|
 		"unsupported: the property `${key}` of an object, which node would call here"
 
-	# An object whose `toString` is no function, and whose `valueOf` gives no
-	# primitive either: node throws there.
+	# An object whose `toString` is no function, and whose `valueOf` is
+	# Object.prototype's (it gives the object) or no function either: neither
+	# gives a primitive, and node throws there.
 	primitive_unsupported : Str
 	primitive_unsupported = Str.concat(
-		"unsupported: an object whose `toString` is not a function, where node throws",
-		" \"TypeError: Cannot convert object to primitive value\"",
+		"unsupported: an object whose `toString` and `valueOf` give no primitive,",
+		" where node throws \"TypeError: Cannot convert object to primitive value\"",
 	)
 
 	# The text `+` makes of a value. node calls an object's `valueOf` before
