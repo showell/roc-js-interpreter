@@ -76,11 +76,26 @@ FrameValues :: [].{
 		outside : Str -> Bool,
 		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	trim_frame_statements = |{ statements, outside, stops }| {
+	trim_frame_statements = |given| FrameValues.trimmed_with_live(given).statements
+
+	## `trim_frame_statements`, with the places live after each statement it
+	## keeps (`live_sets_after` of what it gives: a store taken out was dead
+	## after it, so what is live before it is what is live after), or
+	## `NotPlain` when the rule above keeps it from both (Sinking reads them).
+	trimmed_with_live : {
+		statements : List(Assembly.Statement),
+		outside : Str -> Bool,
+		stops : Str -> Bool,
+	} -> {
+		statements : List(Assembly.Statement),
+		live_sets : Try(List(FrameValues.Live), [NotPlain]),
+	}
+	trimmed_with_live = |{ statements, outside, stops }| {
 		if !plain_frame(statements) {
-			return statements
+			return { statements, live_sets: Err(NotPlain) }
 		}
-		drop_dead_stores(forward_frame_loads(statements, outside), stops)
+		dropped = drop_dead_stores(forward_frame_loads(statements, outside), stops)
+		{ statements: dropped.kept, live_sets: Ok(dropped.live_sets) }
 	}
 
 	## The tracked places live at a point, a bit each: the place at
@@ -138,6 +153,11 @@ FrameValues :: [].{
 	## but the plain moves' itself): Registers renames only such a function.
 	frame_made_at_entries : List(Assembly.Statement) -> Bool
 	frame_made_at_entries = |statements| frame_follows_rule(statements, BasedPlaces)
+
+	## A plain move's place, its offset from `rbp`, and whether it stores
+	## to it; `NotPlain` for any other instruction (Sinking reads it).
+	place_of : X86.Instruction -> Try({ offset : I32, stores : Bool }, [NotPlain])
+	place_of = |instruction| place_move(instruction)
 
 	## Whether the place at `offset` may be live in `live`: an untracked
 	## place always may.
@@ -1084,11 +1104,16 @@ settle_labels = |statements, { marked, jumped, stops }| {
 }
 
 ## The statements with each store to a tracked place that isn't live after
-## it taken out.
-drop_dead_stores : List(Assembly.Statement), (Str -> Bool) -> List(Assembly.Statement)
+## it taken out, and the places live after each statement kept.
+drop_dead_stores : List(Assembly.Statement),
+(Str -> Bool) -> {
+	kept : List(Assembly.Statement),
+	live_sets : List(FrameValues.Live),
+}
 drop_dead_stores = |statements, stops| {
 	live_after = FrameValues.live_sets_after(statements, stops)
 	var $kept = List.with_capacity(statements.len())
+	var $kept_live = List.with_capacity(statements.len())
 	# A while loop, not a `for`, whose every step cost the dev build a
 	# thousand instructions and more on this hot walk.
 	var $at = 0
@@ -1106,9 +1131,10 @@ drop_dead_stores = |statements, stops| {
 		}
 		if !dead {
 			$kept = $kept.append(statement)
+			$kept_live = $kept_live.append(live)
 		}
 	}
-	$kept
+	{ kept: $kept, live_sets: $kept_live }
 }
 
 ## A backward walk's list in the order the statements run.

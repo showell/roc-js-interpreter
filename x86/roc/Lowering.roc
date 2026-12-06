@@ -146,6 +146,7 @@ import RuntimeBuilders
 import RuntimeCode
 import RuntimePosts
 import ShapeGuards
+import Sinking
 import SkipThreading
 import Versioning
 import X86
@@ -3367,7 +3368,8 @@ WrittenWith : {
 ## it, and a lowering a versioned one replaces, pay nothing for it.
 ## A jump to one of `stops` reads none of the frame. A label of a function
 ## is reached from outside it where `named` says so (`is_outside`). Each
-## function's slow ways then move after its end (ColdPaths).
+## function's stores then sink onto the ways that read them (Sinking, by
+## FrameValues' live sets), and its slow ways move after its end (ColdPaths).
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
@@ -3381,8 +3383,18 @@ functions_trimmed = |{ functions, trying, stops, named }| {
 				ColdPaths.slow_ways_last(statements)
 			} else {
 				outside = |label| is_outside(named, { index, label })
-				trimmed = FrameValues.trim_frame_statements({ statements, outside, stops })
-				ColdPaths.slow_ways_last(trimmed)
+				trimmed = FrameValues.trimmed_with_live({ statements, outside, stops })
+				sunk = match trimmed.live_sets {
+					Ok(live_sets) =>
+						Sinking.stores_sunk({
+							statements: trimmed.statements,
+							live_sets,
+							outside,
+							stops,
+						})
+					Err(NotPlain) => trimmed.statements
+				}
+				ColdPaths.slow_ways_last(sunk)
 			},
 	)
 }

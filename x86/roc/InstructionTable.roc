@@ -461,6 +461,45 @@ InstructionTable :: [].{
 			Err(_) => crash "InstructionTable.form_of: no form at its index"
 		}
 
+	## What an instruction does with the flags, as its form here says (the
+	## one home of each form's flags; Counter and Sinking read it): it reads
+	## them when it reads a status flag or its condition's; it sets them when
+	## every status flag is written or left undefined after it (`div`'s and
+	## `imul`'s undefined ones no code reads), a shift's `may_keep_flags`
+	## counted as written when its count (mod 64) is not 0, as an immediate's
+	## shows; else it keeps them (a shift by `cl` among them). Three are taken
+	## by their nature: a call sets them (no routine reads the flags it is
+	## called with), a `ret` returns, and a `jmp` by an offset reads them, its
+	## target unknown.
+	flags_use : X86.Instruction -> [Reads, Sets, Returns, Keeps]
+	flags_use = |instruction|
+		match instruction {
+			Call(_) | CallReg(_) => Sets
+			Ret => Returns
+			Jmp(_) => Reads
+			_ => {
+				form = InstructionTable.form_of(instruction)
+				reads = match form.reads {
+					ByCondition => True
+					Reads(flags) => flags.any(|flag| InstructionTable.status_flags.contains(flag))
+				}
+				kept_unless_zero = match instruction {
+					Shift({ operation: _, reg: _, count }) if count.bitwise_and(63) != 0 =>
+						form.writes.may_keep_flags
+					_ => []
+				}
+				{ written, undefined, may_keep_flags: _ } = form.writes
+				after = [written, undefined, kept_unless_zero].join()
+				if reads {
+					Reads
+				} else if InstructionTable.status_flags.all(|flag| after.contains(flag)) {
+					Sets
+				} else {
+					Keeps
+				}
+			}
+		}
+
 	## Whether `bytes` are exactly one instruction of `form`'s shape: its
 	## prefix, a REX byte whose W bit is `rex_w`'s, its opcode (the last byte
 	## plus what `opcode_adds` says), a ModRM byte with its /digit, its SIB
@@ -1475,3 +1514,59 @@ shift_offset = |operation|
 
 memory_at_base : X86.Register, I32 -> X86.Mem
 memory_at_base = |base, displacement| Based({ base, index: NoIndex, displacement })
+
+## Each form's use of the flags, from the table: the memory forms set them
+## as their register forms do, a shift by an immediate 0 keeps them, a shift
+## by `cl` may keep them, and the jumps on a condition read them.
+expect {
+	frame = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -16,
+	})
+	sets = [
+		AluMem({
+			operation: Cmp,
+			to: Rax,
+			from: frame,
+		}),
+		CmpMemReg({ left: frame, right: Rax }),
+		CmpMemImm({ left: frame, value: 1 }),
+		TestMem({ left: frame, right: Rax }),
+		ImulMem({ to: Rax, from: frame }),
+		CmpByteMemImm({ left: frame, value: 0 }),
+		Alu({
+			operation: Add,
+			to: Rax,
+			from: Rcx,
+		}),
+		Test({ left: Rax, right: Rax }),
+		Idiv(Rcx),
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 3,
+		}),
+	]
+	keeps = [
+		MovRegMem({ to: Rax, from: frame }),
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 64,
+		}),
+		ShiftCl({ operation: Shl, reg: Rax }),
+		RepMovsb,
+	]
+	reads = [
+		Setcc({ condition: E, to: Al }),
+		Cmov({
+			condition: L,
+			to: Rax,
+			from: Rcx,
+		}),
+	]
+	sets.all(|one| InstructionTable.flags_use(one) == Sets)
+		and keeps.all(|one| InstructionTable.flags_use(one) == Keeps)
+		and reads.all(|one| InstructionTable.flags_use(one) == Reads)
+}
