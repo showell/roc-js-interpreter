@@ -437,15 +437,13 @@ versions_tried = |
 		$cells = $cells.append(KnownFunctions.celled_slots(known, index))
 	}
 	cells = $cells
-	versioning = Versioning.versioned_program(
-		{
-			program,
-			heads: lowered.heads,
-			cells,
-			proved: proved.kinds.operations,
-			flip,
-		},
-	)
+	versioning = Versioning.versioned_program({
+		program,
+		heads: lowered.heads,
+		cells,
+		proved: proved.kinds.operations,
+		flip,
+	})
 	if versioning.loops == 0 {
 		return unversioned({})
 	}

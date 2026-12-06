@@ -681,4 +681,3 @@ straight_effect = |instruction| {
 		_ => Err(NotFound)
 	}
 }
-
