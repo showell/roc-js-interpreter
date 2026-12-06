@@ -75,14 +75,15 @@ These are the flat layout's (the two programs side by side, below), measured on 
     shale x86/squares.shale runs=3         # a warm-up round, three rounds, the medians
     shale x86/squares.shale contestants=roc,js-x86 maps=3000 runs=3   # the ELF race alone
 
-`contestants=` names those that race, a comma list of `roc-wasm`, `kava-wasm`, `roc` and `js-x86` (all four unless given), and only theirs are built. Wasm against wasm under one node, then ELF against ELF: Roc's executable and js-x86's. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 at nice 0 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). Every contestant reads the same four arguments, `400 200 40 20261203` (MAPS SIZE DENSITY SEED), after its program, so nothing of the race is known when any compiler compiles it. The contestants:
+`contestants=` names those that race, a comma list of `roc-wasm`, `kava-wasm`, `roc`, `kava-x86` and `js-x86` (all five unless given), and only theirs are built. Wasm against wasm under one node, then ELF against ELF: Roc's executable and js-x86's two, of the KavaScript and of its stripped JavaScript. Each contestant counts the squares in 400 seeded maps, 200 by 200 at 40% trees, made in the program, and prints their total, which must be the same; the race is each one's wall time, start to exit, pinned to core 1 at nice 0 (x86/executables.shale's `pinned_run`), under the box's heavy lock, as the other races run (x86/RACES.md, x86/LADDER.md). Every contestant reads the same four arguments, `400 200 40 20261203` (MAPS SIZE DENSITY SEED), after its program, so nothing of the race is known when any compiler compiles it. The contestants:
 
 - **roc-wasm**: `race_wasm.roc` built by Roc's release build for wasm32 (`--opt=speed --target=wasm32`), run as `node wasm/host.mjs squares-race-wasm 400 200 40 20261203`;
 - **kava-wasm**: `race.program`'s text compiled by js-to-wasm, run as `node wasm/host.mjs squares-race.wasm 400 200 40 20261203`;
 - **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`);
+- **kava-x86**: `race.program`'s KavaScript compiled by js-x86's kava mode (`js-x86 kava file=race.kava`, as x86/INTEGERS.md measures typed squares), which reads its types, to an executable, run as `squares-race-kava-x86 400 200 40 20261203`; the row each typed-array slice moves;
 - **js-x86**: `race.program`'s plain JavaScript (kava/kava.shale's strip mode, which takes out every type) compiled by js-x86 to an executable, run as `squares-race-js-x86 400 200 40 20261203`; node runs the same JavaScript as `node squares-race.js 400 200 40 20261203`.
 
-The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 races node, so it reads no type: its input is the JavaScript node would run.
+The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 races node, so it reads no type: its input is the JavaScript node would run. kava-x86 is the same compiler on the typed program, so kava-x86 against js-x86 is what reading the types buys (or costs) today.
 
 **The setup, contestant by contestant:**
 
@@ -91,6 +92,7 @@ The headline is roc-wasm against kava-wasm: the same node, the same host, the sa
 | roc-wasm | Roc 0.1.0_RC1 | LLVM IR, optimized at O3 and compiled by LLVM for wasm32, linked by wasm-ld with `wasm_platform/host.c` and Roc's wasm compiler-rt, then cleaned by Binaryen (dead code, instruction peepholes, no inlining: RC1's `wasm_speed_passes`) | V8, at run time |
 | kava-wasm | js-to-wasm (`wasm/roc/JsToWasm.roc`, its dev build) | the wasm module directly, its runtime (the allocator, printing, `process.argv` from WASI's `args_get`, `Number` of a string) generated in the module | V8, at run time |
 | roc | Roc 0.1.0_RC1 | LLVM IR, optimized at O3, linked with Roc's default platform | LLVM, ahead of time |
+| kava-x86 | js-x86's kava mode (`x86/roc/JsToX86.roc`, its dev build), on race.program's KavaScript, every kava check kept (as kava-wasm's) | as js-x86's, below, with kava's facts read: `i64`s are integers in int64, each `+ - *` followed by the ±2^53 range test | js-x86, ahead of time |
 | js-x86 | js-x86 (`x86/roc/JsToX86.roc`, its dev build; its executables are its release build's, byte for byte), on kava's strip-mode JavaScript | a static ELF directly (one segment, no sections or symbols), its runtime (the start, a paged allocator with a mark-sweep collector, buffered output, `process.argv` from the arguments the kernel hands the start, `Number` of a string) generated in it; every value a NaN-boxed double unless proved an integer | js-x86, ahead of time |
 
 **Roc's wasm host** is `wasm_platform/host.c`, about 180 lines of C, compiled by clang (`--target=wasm32-unknown-unknown -O2 -mbulk-memory`) each run, in milliseconds, to the object the platform links (as js/build.shale compiles js/wasm's host; the object is not committed). Its key in the shared build cache (the prelude's `built_roc`) holds that object's bytes, so a change to host.c is a new build and anything else reuses the last. The module is a WASI command, as js-to-wasm's modules are: `_start` reads the four numbers from its WASI arguments, calls the Roc once and writes the line with `fd_write`. So both wasm contestants are run by wasm/host.mjs one way: node's WASI, `wasi.start`, and node's `--no-turbo-fast-api-calls`, which host.mjs sets for every module because node 22's fast `fd_write` can read memory gone stale once it has grown past about 32 MiB, and both modules' memory grows. Its allocator is a free list per power of two, a copy of js/wasm/platform/host.c's.
@@ -120,6 +122,15 @@ The headline is roc-wasm against kava-wasm: the same node, the same host, the sa
 | 19 | memory: Roc frees each map once it is counted; js-x86's collector reclaims the maps once the heap has grown past twice what was live, and at least 8 MiB | **a gap, js-x86's to close**: its runtime's choice, which shows in peak memory and collection time |
 | 20 | reading a number: Roc's `U64.from_str` of each argument; the KavaScript's `toI32(Number(process.argv[k])) \| 0` | **the same**: both read a whole number from its text. `toI32` traps on a fraction, NaN or a number past an i32 where kava checks (the checked build, kava-wasm), as Roc's read crashes on what isn't a number, and a missing argument's read traps as Roc's crashes; `\| 0` is plain JavaScript's ToInt32, from which js-x86 proves the four numbers integers with nothing but the JavaScript, as Roc's type says they are. The JavaScript node and js-x86 run has no `toI32` (strip mode writes it as its argument), so a wrong argument there reads 0, and the race's check that each line names the maps asked for fails it |
 
+kava-x86, against each other contestant (it is the same text as kava-wasm's and roc's, so rows 1 to 9 hold for it as for them):
+
+| | difference | now |
+|---|---|---|
+| 21 | against js-x86: the same compiler, build, runtime and arguments; kava-x86 reads the typed program, js-x86 the stripped one | **chosen**: the pair measures the types. kava-x86 keeps kava's checks, as kava-wasm does: `toI32`'s trap on each argument, the ±2^53 range test after each `i64` `+ - *` (Roc's `U64` traps with one `jo`), and kava's in-range test before each item read, beside the lowering's own |
+| 22 | against kava-wasm: the same text and file name (`race.kava`, its traps' messages); an ELF ahead of time against a module V8 compiles | **forced**: the backends. Its `boolean[]` items are 8-byte NaN-boxed values (kava-wasm's are bytes), and its collector reclaims maps where kava-wasm's pass reset reuses them, rows 18 and 19's gaps, js-x86's to close (the typed-array plan's slice B1) |
+| 23 | against roc: as js-x86's, rows 18 and 19 | **a gap, js-x86's to close** |
+| 24 | against node: node runs the stripped JavaScript, with no check | **chosen**: node is js-x86's yardstick, not kava-x86's |
+
 The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 
 **The fixed costs**, what a run pays whatever its maps: node's start, V8's compile of the module, the host's setup, Roc's process start. One round each at 1 and at 10 maps (`maps=1`, `maps=10`), 2026-12-04 at 18:11, unguarded, load about 1.5, so a size, not a timing:
@@ -140,5 +151,17 @@ The two wasm contestants pay the same node start through the same host. Their fi
 | roc | 5.96 s | 5.96 s | 0.3 MiB |
 
 On wall time, Roc is 1.83x faster than wasm. Every run printed `400 maps of 200 by 200 at 40% trees: 27103218 squares`. Before the programs were made alike, at master 4adc73e, it was wasm 11.37 s and Roc 3.93 s, Roc 2.89x faster; the flat layout (a division and a remainder a tree, every read checked) and the grown list took Roc's time up 52%.
+
+**kava-x86's first row**, 2026-12-06 at 00:36, at its small size (`size=small runs=3`: 20 maps), master 558574e's js-x86 dev build, a warm-up round discarded, the median of three, every run within the health bounds (some retried), load 1.39 to 1.62:
+
+| contestant | wall | CPU | peak | wall / roc |
+|---|---|---|---|---|
+| roc-wasm | 0.55 s | 0.53 s | 51.4 MiB | 2.14x slower |
+| kava-wasm | 0.34 s | 0.34 s | 50.4 MiB | 31% slower |
+| roc | 0.26 s | 0.25 s | 0.3 MiB | (itself) |
+| kava-x86 | 0.72 s | 0.68 s | 8.6 MiB | 2.81x slower |
+| js-x86 | 0.65 s | 0.63 s | 8.6 MiB | 2.54x slower |
+
+Every run printed `20 maps of 200 by 200 at 40% trees: 1357485 squares`. At 20 maps each run's fixed cost is a larger share than at 400 (the fixed costs above), so this row is for reading slices against one another, not for the headline. By callgrind on 5 maps (7,915,443 steps, as x86/INTEGERS.md counts them), kava-x86 runs 787,937,603 instructions, 99.5 a step, and js-x86 714,057,467, 90.2 a step: today the types cost about 9 a step, since each typed read makes its integer index a double, tests it whole twice and reloads the array twice, and each `i64` `+ *` pays the range test, while the untyped loop pays a call per truthiness test instead.
 
 It has no rung sizes or compile-time budget in x86/ladder.shale yet, and no row in x86/RACES.md.

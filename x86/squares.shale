@@ -1,7 +1,7 @@
 -- budget: steps=100000000 arena_bytes=268435456
 -- x86/squares.shale: the squares race (the squares in MAPS seeded maps,
 -- each 200 by 200 at 40% trees, made in the program and counted;
--- x86/squares/README.md) four ways. The headline is wasm against wasm
+-- x86/squares/README.md) five ways. The headline is wasm against wasm
 -- under one node: `roc-wasm`, x86/squares/race_wasm.roc built by Roc's
 -- release build (LLVM, --opt=speed --target=wasm32, from the shared cache),
 -- against `kava-wasm`, x86/squares/race.program compiled by js-to-wasm;
@@ -9,7 +9,10 @@
 -- machine code. Then ELF against ELF: `roc`, x86/squares/race.roc's release
 -- executable, whose machine code LLVM writes, against `js-x86`,
 -- race.program's plain JavaScript (kava/kava.shale's strip mode, which takes
--- out every type) compiled by js-x86 to an executable. The race is the wall
+-- out every type) compiled by js-x86 to an executable, and `kava-x86`,
+-- race.program's KavaScript itself compiled by js-x86 (`js-x86 kava`, as
+-- x86/INTEGERS.md measures typed squares), which reads its types: the row
+-- the typed-array slices move. The race is the wall
 -- time of each one's whole run. check.shale does not run it: its numbers
 -- are timings. From the repository's root:
 --
@@ -20,19 +23,20 @@
 --   shale x86/squares.shale contestants=roc,js-x86 maps=3000 runs=3   # the ELF race alone
 --
 -- `contestants=` names those that race, a comma list of CONTESTANTS' names
--- (all four unless given); only theirs are built.
+-- (all five unless given); only theirs are built.
 --
 -- Every contestant reads the same four arguments, `MAPS SIZE DENSITY SEED`:
 -- the executables after their path, the modules after theirs, as WASI
 -- arguments (race.program reads them from `process.argv`, race.roc from
 -- its arguments), so nothing of the race is known when any compiler
 -- compiles it. The KavaScript contestant is race.program's text, compiled
--- by js-to-wasm; the js-x86 contestant is its stripped JavaScript, compiled
--- by js-x86, which node runs unchanged with the same arguments. Roc's
+-- by js-to-wasm and by js-x86's kava mode; the js-x86 contestant is its
+-- stripped JavaScript, compiled by js-x86, which node runs unchanged with
+-- the same arguments. Roc's
 -- module is linked with x86/squares/wasm_platform/host.c,
 -- which clang compiles first, in milliseconds, so the build's key holds the
 -- host's bytes. Each contestant prints one line, which must name the maps
--- asked for, and the four lines must be the same.
+-- asked for, and the five lines must be the same.
 --
 -- They run one after another, each pinned to core 1 at nice 0, with its
 -- CPU time and peak memory beside its wall time (x86/executables.shale's
@@ -49,6 +53,7 @@ const WANT_ROC_RACE = "x86: race.roc's release executable, a contestant"
 const WANT_WASM_DRIVER = "wasm: js-to-wasm, built here, compiles the race's KavaScript"
 const WANT_WASM = "node: wasm/host.mjs runs the race's WebAssembly module, a contestant"
 const WANT_JS_X86 = "x86: the race's JavaScript compiled by js-x86, a contestant"
+const WANT_KAVA_X86 = "x86: the race's KavaScript compiled by js-x86's kava mode, a contestant"
 const ROC_WASM_RACE = "x86/squares/race_wasm.roc"
 const HOST_C = "x86/squares/wasm_platform/host.c"
 const HOST_DIR = "x86/squares/wasm_platform/targets/wasm32"
@@ -58,9 +63,10 @@ const SIZE = 200
 const DENSITY = 40
 const SEED = 20261203
 const TIMEOUT_MS = 600000
--- The contestants, in the order they race: the headline pair, then the two
--- executables.
-const CONTESTANTS = {"roc-wasm", "kava-wasm", "roc", "js-x86"}
+-- The contestants, in the order they race: the headline pair, then the
+-- three executables (Roc's, then js-x86's of the KavaScript and of its
+-- stripped JavaScript).
+const CONTESTANTS = {"roc-wasm", "kava-wasm", "roc", "kava-x86", "js-x86"}
 
 -- A contestant's run, pinned to core 1 (`warm`: a warm-up run, discarded,
 -- so unguarded): its wall time, CPU time, peak memory and output.
@@ -122,7 +128,7 @@ function maps_asked()
 end
 
 -- The contestants asked for: `contestants=`'s names, each one of
--- CONTESTANTS and none twice, in CONTESTANTS' order; all four unless given.
+-- CONTESTANTS and none twice, in CONTESTANTS' order; all five unless given.
 function contestants_asked()
   local said = arg("contestants", "")
   if said == "" then return CONTESTANTS end
@@ -147,6 +153,15 @@ function js_x86_written(dir)
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local path = dir .. "/squares-race-js-x86"
   return {path = path, bytes = written_executable(WHO, exe, read(stripped), path)}
+end
+
+-- The executable js-x86's kava mode makes of race.program's KavaScript,
+-- its types read (`js-x86 kava file=race.kava`, as kava-wasm's module is
+-- named), written to `dir`: `{path, bytes}`.
+function kava_x86_written(dir)
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local path = dir .. "/squares-race-kava-x86"
+  return {path = path, bytes = written_executable(WHO, exe, kava_text(program_text(WHO, PROGRAM), "race.kava"), path)}
 end
 
 -- The module js-to-wasm makes of `text`, written to `path` (as
@@ -201,6 +216,7 @@ end
 const RATIOS = {
   {on = "kava-wasm", a = "kava-wasm", b = "roc-wasm"},
   {on = "roc", a = "roc-wasm", b = "roc"},
+  {on = "kava-x86", a = "kava-x86", b = "roc"},
   {on = "js-x86", a = "js-x86", b = "roc"},
 }
 
@@ -223,6 +239,10 @@ function contestants_built(racing, given, sizes)
     elseif who == "roc" then
       local exe = built_roc(WHO, ROC_RACE, "squares-race", "speed")
       push(out, {who = who, argv = with_given({exe}, given), want = WANT_ROC_RACE})
+    elseif who == "kava-x86" then
+      local kava_x86 = kava_x86_written(dir)
+      push(sizes, "kava-x86's executable " .. kava_x86.bytes .. " bytes")
+      push(out, {who = who, argv = with_given({real(kava_x86.path)}, given), want = WANT_KAVA_X86})
     else
       local js_x86 = js_x86_written(dir)
       push(sizes, "js-x86's executable " .. js_x86.bytes .. " bytes")
