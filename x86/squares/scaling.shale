@@ -1,5 +1,5 @@
 -- budget: steps=400000000 arena_bytes=536870912
--- x86/squares/scaling.shale: does either solution grow faster than its
+-- x86/squares/scaling.shale: does Roc's solution grow faster than its
 -- algorithm? The work is rows × width²: each tree scans the rest of its row,
 -- so a 10x as wide and tall map costs about 1000x. A hidden copy or rescan
 -- (a cliff) shows as a cost per scan step that rises with the map. From the
@@ -8,17 +8,16 @@
 --   shale x86/squares/scaling.shale
 --
 -- Three sets of seeded maps at 40% trees: 1000 maps of 10 by 10, 10 of 100
--- by 100 and 3 of 200 by 200, each set one run of each examples program
--- (examples.roc with each map an argument, node on the stripped
--- examples.program with its MAPS line holding them), and a baseline run on the one map "." whose cost is taken
--- out, so a run's start and its exit aren't counted as work. For each set
--- it reports, a map:
+-- by 100 and 3 of 200 by 200, each set measured on examples.roc with each
+-- map an argument, and a baseline run on the one map "." whose cost is
+-- taken out, so a run's start and its exit aren't counted as work. node runs
+-- the stripped examples.program once a set, its MAPS line holding the maps,
+-- untimed and uncounted: the oracle Roc's counts are held to. node is no
+-- contestant (x86/RACES.md, 2026-12-06). For each set it reports, a map:
 --
 -- - **steps**: the scans both inner loops make, one a cell to a tree's right
 --   in its row (counted here from the maps, not by the programs);
--- - **instructions**, by valgrind's cachegrind (`--cache-sim=no`), exact for
---   Roc; node's include its JIT and collector threads, which move a little
---   from run to run;
+-- - **instructions**, by valgrind's cachegrind (`--cache-sim=no`), exact;
 -- - **allocations and reallocations** of the Roc program, by roc-alloc-trace
 --   (`count` mode, its breakpoints on roc_alloc and roc_realloc in the very
 --   executable), built here from the `repos:roc-alloc-trace` checkout;
@@ -38,7 +37,7 @@ const STRIPPED = "build:squares/scaling/examples.js"
 const DENSITY = 40
 const SETS = {{size = 10, maps = 1000}, {size = 100, maps = 10}, {size = 200, maps = 3}}
 const WANT_ROC = "x86: examples.roc's release executable, measured"
-const WANT_NODE = "node: the stripped examples.program, measured"
+const WANT_NODE = "node: the stripped examples.program, the oracle Roc's counts are held to, untimed"
 const WANT_VALGRIND = "valgrind: cachegrind counts each program's instructions"
 const WANT_TRACE = "alloc-trace: roc-alloc-trace, built here from its checkout, counts the Roc program's allocations"
 
@@ -98,16 +97,14 @@ function measured(label, maps, roc_exe, trace, stripped)
   replace(js, with_maps(WHO, stripped, maps))
   local roc_argv = {roc_exe}
   for m in maps do push(roc_argv, m) end
-  local node_argv = {"node", real(js)}
   local roc_plain = cpu_of("roc", roc_argv, WANT_ROC, #maps)
-  local node_plain = cpu_of("node", node_argv, WANT_NODE, #maps)
-  if roc_plain.out ~= node_plain.out then fail(WHO .. ": " .. label .. ": roc's and node's counts differ") end
+  local oracle = cpu_of("node", {"node", real(js)}, WANT_NODE, #maps)
+  if roc_plain.out ~= oracle.out then fail(WHO .. ": " .. label .. ": roc's counts are not node's, the oracle's") end
   local a = allocations(trace, roc_exe, maps)
   return {
     roc_ir = instructions(label .. "-roc", roc_argv, WANT_VALGRIND),
-    node_ir = instructions(label .. "-node", node_argv, WANT_VALGRIND),
     allocs = a.allocs, reallocs = a.reallocs,
-    roc_cpu = roc_plain.cpu_ms, node_cpu = node_plain.cpu_ms,
+    roc_cpu = roc_plain.cpu_ms,
   }
 end
 
@@ -149,7 +146,7 @@ function main()
   must(run({"shale", "kava/kava.shale", "program=" .. PROGRAM, "mode=strip", "out=" .. STRIPPED}, {timeout_ms = 600000, tail = 20, nice = 19}))
   local stripped = read(STRIPPED)
   local base = measured("baseline", {"."}, roc_exe, trace, stripped)
-  print("baseline, the one map \".\": roc " .. shown(base.roc_ir) .. " instructions, " .. base.allocs .. " allocs, " .. base.reallocs .. " reallocs; node " .. shown(base.node_ir) .. " instructions")
+  print("baseline, the one map \".\": roc " .. shown(base.roc_ir) .. " instructions, " .. base.allocs .. " allocs, " .. base.reallocs .. " reallocs")
   local rows = {}
   for set in SETS do
     local maps = {}
@@ -162,17 +159,17 @@ function main()
     local m = measured(set.size .. "x" .. set.size, maps, roc_exe, trace, stripped)
     local row = {
       size = set.size, n = set.maps, steps = steps,
-      roc_ir = m.roc_ir - base.roc_ir, node_ir = m.node_ir - base.node_ir,
+      roc_ir = m.roc_ir - base.roc_ir,
       allocs = m.allocs - base.allocs, reallocs = m.reallocs - base.reallocs,
-      roc_cpu = m.roc_cpu, node_cpu = m.node_cpu,
+      roc_cpu = m.roc_cpu,
     }
     push(rows, row)
-    print(set.size .. " by " .. set.size .. ", " .. set.maps .. " maps, a map: " .. a_map(row, row.steps) .. " steps; roc " .. a_map(row, row.roc_ir) .. " instructions (" .. ratio(row.roc_ir, row.steps) .. " a step), " .. a_map(row, row.allocs) .. " allocs, " .. a_map(row, row.reallocs) .. " reallocs, " .. a_map(row, row.roc_cpu) .. " ms CPU; node " .. a_map(row, row.node_ir) .. " instructions (" .. ratio(row.node_ir, row.steps) .. " a step), " .. a_map(row, row.node_cpu) .. " ms CPU")
+    print(set.size .. " by " .. set.size .. ", " .. set.maps .. " maps, a map: " .. a_map(row, row.steps) .. " steps; roc " .. a_map(row, row.roc_ir) .. " instructions (" .. ratio(row.roc_ir, row.steps) .. " a step), " .. a_map(row, row.allocs) .. " allocs, " .. a_map(row, row.reallocs) .. " reallocs, " .. a_map(row, row.roc_cpu) .. " ms CPU")
   end
   local first = rows[1]
   for k = 2, #rows do
     local r = rows[k]
-    print(r.size .. " against 10, a map: steps " .. against(r, r.steps, first, first.steps) .. "x; roc instructions " .. against(r, r.roc_ir, first, first.roc_ir) .. "x, allocs " .. against(r, r.allocs, first, first.allocs) .. "x, reallocs " .. against(r, r.reallocs, first, first.reallocs) .. "x, CPU " .. against(r, r.roc_cpu, first, first.roc_cpu) .. "x; node instructions " .. against(r, r.node_ir, first, first.node_ir) .. "x, CPU " .. against(r, r.node_cpu, first, first.node_cpu) .. "x")
+    print(r.size .. " against 10, a map: steps " .. against(r, r.steps, first, first.steps) .. "x; roc instructions " .. against(r, r.roc_ir, first, first.roc_ir) .. "x, allocs " .. against(r, r.allocs, first, first.allocs) .. "x, reallocs " .. against(r, r.reallocs, first, first.reallocs) .. "x, CPU " .. against(r, r.roc_cpu, first, first.roc_cpu) .. "x")
   end
 end
 

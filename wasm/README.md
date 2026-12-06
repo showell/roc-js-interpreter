@@ -219,12 +219,14 @@ supervision.
   error. A counted module's total goes to stderr, `counted: N`,
   when it returns.
 - **[bench.mjs](bench.mjs)** is the one-process bench for rungs 2 and 3: a
-  module and its program's JavaScript run alternately in one node (the
-  module's `fd_write` is [host_imports.mjs](host_imports.mjs)'s `wasi_kept`, which keeps the
-  bytes as the JavaScript's console.log is kept, so neither side's timing
-  holds a write to a file), the
-  warm-up runs left out, the first run reported apart, and the medians of
-  wall and CPU time; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
+  module timed warm in node, its output held to its program's JavaScript,
+  run once, untimed, as the oracle (node's JavaScript is no contestant since
+  2026-12-06, x86/RACES.md). The module's imports are
+  [host_imports.mjs](host_imports.mjs)'s `wasi_kept`: `fd_write` keeps
+  file 1's bytes, so the timing holds no write to a file, and writes a
+  trap's message on file 2 to stderr; `proc_exit`, a trap's exit, throws.
+  The warm-up runs are left out, the first run reported apart, and the
+  medians of wall and CPU time given; `node --no-liftoff` or `--liftoff-only` pins V8's wasm
   tier, and the report says which tier was asked for.
   [bench.shale](bench.shale) runs it, niced and under the box's heavy lock,
   on the programs long enough to time, among them the race candidate

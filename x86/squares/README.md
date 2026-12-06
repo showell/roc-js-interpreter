@@ -58,15 +58,15 @@ It builds `examples.roc`'s release executable (the prelude's `built_roc`) and st
 
     shale x86/squares/scaling.shale
 
-It asks whether either examples program grows faster than its algorithm. A step is one scan of a cell to a tree's right in its row, the inner loops' work, counted from the maps. The script counts each program's instructions with valgrind's cachegrind and the Roc program's allocations with roc-alloc-trace, with a run on the one map "." taken out. On 2026-12-03, at 40% trees, with Roc's release build:
+It asks whether the Roc examples program grows faster than its algorithm. A step is one scan of a cell to a tree's right in its row, the inner loops' work, counted from the maps. The script counts the Roc program's instructions with valgrind's cachegrind and its allocations with roc-alloc-trace, with a run on the one map "." taken out. node runs the stripped examples.program once a set, untimed and uncounted, as the oracle Roc's counts are held to; it is no contestant (it left the benchmarks on 2026-12-06, x86/RACES.md, and the node column measured before then is gone). On 2026-12-03, at 40% trees, with Roc's release build:
 
-| a map | steps | Roc instructions (a step) | Roc allocs, reallocs | node instructions (a step) |
-|---|---|---|---|---|
-| 10 by 10 (1000 maps) | 180 | 21,380 (118.7) | 3, 1 | 88,048 (489.0) |
-| 100 by 100 (10 maps) | 197,930 | 5,956,761 (30.1) | 9, 9 | 12,732,334 (64.3) |
-| 200 by 200 (3 maps) | 1,599,551 | 41,901,340 (26.2) | 10, 12 | 70,918,325 (44.3) |
+| a map | steps | Roc instructions (a step) | Roc allocs, reallocs |
+|---|---|---|---|
+| 10 by 10 (1000 maps) | 180 | 21,380 (118.7) | 3, 1 |
+| 100 by 100 (10 maps) | 197,930 | 5,956,761 (30.1) | 9, 9 |
+| 200 by 200 (3 maps) | 1,599,551 | 41,901,340 (26.2) | 10, 12 |
 
-These are the flat layout's (the two programs side by side, below), measured on 2026-12-03 at 16:30, before the files were split as they are now; the split moved no work. From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 279x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Roc's allocations are a map's few lists, each grown by doubling (a reallocation a doubling), so they grow with the log of the cells, never a copy. node's instructions include its JIT and collector, so they show direction only; its cost a step falls too. (The earlier list of rows cost 103 allocations a 100 by 100 map, one a row, and 207 before its rows started at their size.)
+These are the flat layout's (the two programs side by side, below), measured on 2026-12-03 at 16:30, before the files were split as they are now; the split moved no work. From 10 by 10 to 100 by 100 the steps grow 1099x and Roc's instructions 279x. The cost a step falls as the map grows, because the parse and the per-map work spread over more steps; a cliff would make it rise. Roc's allocations are a map's few lists, each grown by doubling (a reallocation a doubling), so they grow with the log of the cells, never a copy. (The earlier list of rows cost 103 allocations a 100 by 100 map, one a row, and 207 before its rows started at their size.)
 
 ## The race
 
