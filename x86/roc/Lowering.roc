@@ -1792,6 +1792,44 @@ property_reader = |site, key|
 		ObjectTable.get_property_hashed
 	}
 
+## A builtin method's lookup on a `Value`, put off to the call, which
+## finds the method by the receiver's kind as it runs (`runtime_string_method`
+## and its kin). Only `undefined` and `null` are read here, by the property
+## reader, which throws node's TypeError (`Cannot read properties of
+## undefined`) before the arguments are evaluated, as node throws.
+deferred_lookup_items : LoweringBasics.Site,
+{
+	state : LoweringBasics.State,
+	name : Str,
+} -> LoweringBasics.Lowered
+deferred_lookup_items = |site, { state, name }| {
+	receiver = LoweringBasics.stack_place(site.code, state.stack_kinds.len() - 1)
+	held = LoweringBasics.inner_label(site, "lookup_held")
+	# `undefined` and `null` differ in their last bit alone.
+	items = |_| [
+		Emit.load(Rax, receiver),
+		Instruction(
+			AluImm({
+				operation: Or,
+				to: Rax,
+				value: 1,
+			}),
+		),
+		Emit.imm(Rcx, Boxing.null_bits),
+		Emit.cmp(Rax, Rcx),
+		Emit.jcc(Ne, held),
+		Emit.load(Rdi, receiver),
+		Emit.address_of(Rsi, LoweringBasics.text_label(site, name)),
+		Emit.imm(R8, ObjectTable.key_hash(name)),
+		Emit.call(property_reader(site, name)),
+		Emit.mark(held),
+	]
+	LoweringBasics.falling(
+		LoweringBasics.site_items(site, items),
+		LoweringBasics.with_top(state, Method(name)),
+	)
+}
+
 ## What the function keeps (ShapeGuards) beside what the loops around a site
 ## keep.
 with_function_kept : LoweringBasics.Kept, LoweringBasics.Kept -> LoweringBasics.Kept
@@ -7442,14 +7480,18 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Array(Bytes), "push") | (Array(Bytes), "join") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(Array(Boxed), _) | (Value, _) if BuiltinLowering.array_methods.contains(name) =>
+				(Array(Boxed), _) if BuiltinLowering.array_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
+				(Value, _) if BuiltinLowering.array_methods.contains(name) =>
+					Ok(deferred_lookup_items(site, { state, name }))
 				(Array(Boxed), _) if BuiltinLowering.iterator_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Value, _) if BuiltinLowering.collection_methods.contains(name) =>
+					Ok(deferred_lookup_items(site, { state, name }))
+				(String, _) if BuiltinLowering.string_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
-				(String, _) | (Value, _) if BuiltinLowering.string_methods.contains(name) =>
-					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
+				(Value, _) if BuiltinLowering.string_methods.contains(name) =>
+					Ok(deferred_lookup_items(site, { state, name }))
 				(Static(owner), _) if BuiltinLowering.is_looked_up(site, { owner, name }) =>
 					Ok(
 						LoweringBasics.falling(

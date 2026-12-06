@@ -105,6 +105,10 @@ Boxing :: [].{
 
 	## `false` is the constants' tag with payload 2.
 	expect Boxing.false_bits.to_u64_wrap() == 0xFFF9000000000002
+
+	## `undefined` and `null` differ in their last bit alone, so one test of
+	## a value or-ed with 1 finds both (Lowering's `deferred_lookup_items`).
+	expect I64.bitwise_or(Boxing.undefined_bits, 1) == Boxing.null_bits
 }
 
 constant_bits : I64 -> I64
