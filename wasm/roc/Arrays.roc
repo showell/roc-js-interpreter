@@ -19,7 +19,7 @@
 ## their own, Items (3) for 8-byte items, each a value as Boxing reads a
 ## double, and RawItems (17) for bytes. No store changes a header, since
 ## every item of an array holds what its field says. Codes 16 and 17 are the
-## typed-array design's, which x86's Heap.kinds doesn't hold yet. The record's
+## typed-array design's, which x86's HeapKinds.kinds doesn't hold yet. The record's
 ## capacity counts items of its stride, so an array of booleans holds 32 in
 ## its record.
 ##
@@ -580,7 +580,7 @@ array_tag = 0xFFFB
 ## Array, a record whose items are values; Items, 8-byte items' own block;
 ## NumbersArray, a record whose items are doubles. BooleanBytes, a record
 ## whose items are bytes, and RawItems, its items' own block, are the
-## typed-array design's codes 16 and 17, not yet in Heap.kinds.
+## typed-array design's codes 16 and 17, not yet in HeapKinds.kinds.
 values_code : I32
 values_code = 2
 
