@@ -1,0 +1,5 @@
+// refused: `requires` has no expression after it: write its condition (line 2, column 15)
+function f(a) requires {
+  return a;
+}
+console.log(f(1));
