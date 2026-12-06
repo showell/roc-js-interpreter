@@ -27,20 +27,24 @@
 ## `try`, a throw ends the program, and so does every way out of a function
 ## but its `ret`.
 ##
-## **LOOP-CARRIED PLACES FIRST.** The places renamed are chosen by how
-## many plain moves name them, but a place an innermost loop carries from
-## one time round to the next comes before any that it doesn't
-## (`loop_carried`): between a label and a jump back to it, with no other
-## loop inside, a place whose first plain move is a load and which is also
-## stored there, such as a counter or a carry. (An outer loop's are left to
-## the counts: they would take the inner loop's registers, which the nibble
-## race's `main` showed.) Its
-## store and the next time round's load are a chain through memory that
-## the loop waits on and Forwarding can't take out, since it forgets at the
-## loop's label; a bytecode stack place, named more often, is stored before
-## it is loaded each time round, and Forwarding already makes most of its
-## loads register moves. In the fib race's addInto this keeps `i` and
-## `carry` in registers, with the two busiest stack places.
+## **SLOTS ONLY, WEIGHED BY LOOP DEPTH.** Only the frame's slots are
+## candidates (the variables' and the kept places', the top `slot_bytes`):
+## a bytecode stack place is stored before it is loaded each time it is
+## pushed, and FrameValues and Forwarding already take most of its traffic
+## out, so a register spent on one buys little (in the squares race two of
+## the four went to stack places). Each plain move of a place weighs 8 times
+## more for each loop that holds it (`loop_depths`, `depth_weight`), so an
+## innermost loop's places come before those named often outside it.
+## **A LOOP-CARRIED PLACE GETS A BONUS** of half a move at its loop's
+## depth (`loop_carried`): between a label and a jump back to it, with no
+## other loop inside, a place whose first plain move is a load and which is
+## also stored there, such as a counter or a carry. Its store and the next
+## time round's load are a chain through memory that the loop waits on and
+## Forwarding can't take out, since it forgets at the loop's label. A bonus,
+## not a rank: a counter bumped once in a rare branch (the squares race's
+## `count`, a load and a store) loses to a place loaded three times a
+## time round, as the race's `width` is. In the fib race's
+## addInto this keeps `i` and `carry` in registers.
 ##
 ## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
 ## names slots of its own (Versioning.roc), so its places and its generic
@@ -48,9 +52,9 @@
 ## say, at run time, and the lowering doesn't know it: in the squares race
 ## the guard fails every time and only the generic copy runs; in another
 ## program the fast copy may run every time. So every statement is counted,
-## and the innermost loops of both copies carry places: each copy's
-## loop-carried places come before either copy's busier ones, so whichever
-## copy runs has its loop-carried places in registers. Only code known
+## and the innermost loops of both copies carry places, each with its
+## bonus, so a copy's loop-carried place can come before the other copy's
+## busier one. Only code known
 ## never to run could be left out of the counts, and the lowering marks
 ## none.
 ##
@@ -91,18 +95,26 @@ Registers :: [].{
 	promote_statements : {
 		statements : List(Assembly.Statement),
 		frame_bytes : U64,
+		slot_bytes : U64,
 		worth_renaming : Bool,
 		stops : Str -> Bool,
 	} -> List(Assembly.Statement)
-	promote_statements = |{ statements, frame_bytes, worth_renaming, stops }| {
+	promote_statements = |{ statements, frame_bytes, slot_bytes, worth_renaming, stops }| {
 		if !worth_renaming or !FrameValues.frame_made_at_entries(statements) {
 			return statements
 		}
 		var $counts = Dict.empty()
+		var $weights = Dict.empty()
 		var $barred = []
 		# The spare registers the function names itself, which it keeps.
 		var $named_spares = []
+		depths = loop_depths(statements)
+		var $counted_at = 0
 		for statement in statements {
+			depth =
+				depths.get($counted_at)
+					?? crash "Registers.promote_statements: a statement's depth"
+			$counted_at = $counted_at + 1
 			match statement {
 				Instruction(instruction) => {
 					named_here = registers_named(instruction).keep_if(is_spare)
@@ -114,6 +126,13 @@ Registers :: [].{
 								match $counts.get(displacement) {
 									Ok(count) => count + 1
 									Err(_) => 1
+								},
+							)
+							$weights = $weights.insert(
+								displacement,
+								match $weights.get(displacement) {
+									Ok(weight) => weight + depth_weight(depth)
+									Err(_) => depth_weight(depth)
 								},
 							)
 						}
@@ -133,31 +152,40 @@ Registers :: [].{
 		}
 		same = |one, other| X86.register_index(one) == X86.register_index(other)
 		free = spare_registers.drop_if(|spare| $named_spares.any(|named| same(named, spare)))
-		carried = loop_carried(statements)
+		carried = loop_carried(statements, depths)
+		counts = $counts
+		lowest = 0 - slot_bytes.to_i32_wrap()
+		weighed = |(displacement, weight)|
+			match carried.get(displacement) {
+				Ok(bonus) => (displacement, weight + bonus)
+				Err(_) => (displacement, weight)
+			}
 		chosen =
-			$counts
+			$weights
 				.to_list()
 				.keep_if(
 					|
-						(displacement, count),
-					| count >= 4 and displacement < 0 and !$barred.contains(displacement),
+						(displacement, _),
+					| {
+						count = counts.get(displacement) ?? crash "Registers: a place's count"
+						in_slots = displacement < 0 and displacement >= lowest
+						count >= 4 and in_slots and !$barred.contains(displacement)
+					},
 				)
+				.map(weighed)
 				.sort_with(
-					|(one, one_count), (other, other_count)| {
-						one_carried = carried.contains(one)
-						other_carried = carried.contains(other)
-						if one_carried and !other_carried {
+					|(one, one_weight), (other, other_weight)|
+						if one_weight > other_weight {
 							Before
-						} else if other_carried and !one_carried {
+						} else if one_weight < other_weight {
 							After
-						} else if one_count > other_count {
+						} else if one > other {
 							Before
-						} else if one_count < other_count {
+						} else if one < other {
 							After
 						} else {
 							Same
-						}
-					},
+						},
 				)
 				.take_first(free.len())
 				.map_with_index(
@@ -292,8 +320,33 @@ kept_around_statements = |statement, places| {
 ## register before any busier place. An outer loop's are left to the
 ## counts: what it carries round moves once a time round of its inner loop,
 ## and would take an inner loop's registers.
-loop_carried : List(Assembly.Statement) -> Set(I32)
-loop_carried = |statements| {
+loop_carried : List(Assembly.Statement), List(U64) -> Dict(I32, U64)
+loop_carried = |statements, depths| {
+	loops = backward_jumps(statements)
+	holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
+	innermost = loops.drop_if(|outer| loops.any(|inner| holds(outer, inner)))
+	var $carried = Dict.empty()
+	for { head, back } in innermost {
+		body_statements = statements.sublist({ start: head, len: back - head })
+		head_depth = depths.get(head) ?? crash "Registers.loop_carried: a loop head's depth"
+		bonus = depth_weight(head_depth) // 2
+		for displacement in carried_between(body_statements) {
+			$carried = $carried.insert(
+				displacement,
+				match $carried.get(displacement) {
+					Ok(before) => U64.max(before, bonus)
+					Err(_) => bonus
+				},
+			)
+		}
+	}
+	$carried
+}
+
+## Each jump back to a label behind it, as the label's place (`head`) and
+## the jump's (`back`).
+backward_jumps : List(Assembly.Statement) -> List({ head : U64, back : U64 })
+backward_jumps = |statements| {
 	var $marks = Dict.empty()
 	var $loops = []
 	var $at = 0
@@ -314,14 +367,54 @@ loop_carried = |statements| {
 			_ => {}
 		}
 	}
-	holds = |outer, inner| outer.head < inner.head and inner.back < outer.back
-	innermost = $loops.drop_if(|outer| $loops.any(|inner| holds(outer, inner)))
-	var $carried = Set.empty()
-	for { head, back } in innermost {
-		body_statements = statements.sublist({ start: head, len: back - head })
-		$carried = $carried.union(carried_between(body_statements))
+	$loops
+}
+
+## **ACCESSES WEIGHED BY LOOP DEPTH.** Each statement's depth: how many
+## loops hold it, a loop being a label and the furthest jump back to it (a
+## `continue`'s shorter jump to the same label is the same loop).
+loop_depths : List(Assembly.Statement) -> List(U64)
+loop_depths = |statements| {
+	var $furthest = Dict.empty()
+	for { head, back } in backward_jumps(statements) {
+		$furthest = $furthest.insert(
+			head,
+			match $furthest.get(head) {
+				Ok(before) => U64.max(before, back)
+				Err(_) => back
+			},
+		)
 	}
-	$carried
+	# How many loops start at each place, and how many end just before it.
+	var $starts = List.repeat(0, statements.len() + 1)
+	var $ends = List.repeat(0, statements.len() + 1)
+	for (head, back) in $furthest.to_list() {
+		starting = $starts.get(head) ?? crash "Registers.loop_depths: a head"
+		$starts = $starts.set(head, starting + 1) ?? crash "Registers.loop_depths: a head"
+		ending = $ends.get(back + 1) ?? crash "Registers.loop_depths: past a back"
+		$ends = $ends.set(back + 1, ending + 1) ?? crash "Registers.loop_depths: past a back"
+	}
+	var $depths = List.with_capacity(statements.len())
+	var $depth = 0
+	for at in 0..<statements.len() {
+		starting = $starts.get(at) ?? crash "Registers.loop_depths: a place's starts"
+		ending = $ends.get(at) ?? crash "Registers.loop_depths: a place's ends"
+		$depth = $depth + starting - ending
+		$depths = $depths.append($depth)
+	}
+	$depths
+}
+
+## What one plain move of a place weighs at a loop depth: 8 times what it
+## weighs one loop out, so an innermost loop's places come before those its
+## loops hold outside it, to four loops deep.
+depth_weight : U64 -> U64
+depth_weight = |depth| {
+	var $weight = 1
+	for _ in 0..<U64.min(depth, 4) {
+		$weight = $weight * 8
+	}
+	$weight
 }
 
 ## The places of a loop's body, in order, that are loaded before they are
@@ -381,6 +474,7 @@ promotes_to = |statements, expected| {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 16,
+		slot_bytes: 16,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -653,6 +747,7 @@ expect {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 32,
+		slot_bytes: 32,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -693,6 +788,7 @@ expect {
 		Registers.promote_statements({
 			statements: unlooped,
 			frame_bytes: 16,
+			slot_bytes: 16,
 			worth_renaming: False,
 			stops: is_declared_stop,
 		}),
@@ -700,16 +796,17 @@ expect {
 	promotes_to(body, body) and kept == Assembly.assemble(unlooped)
 }
 
-## Both copies of a versioned loop count, each copy's loop-carried place first.
+## Both copies of a versioned loop count, each copy's loop-carried place with its bonus.
 expect {
 	# A versioned loop's fast copy (from `code_0_1`) and its generic copy
 	# (from `code_0_2`), each an innermost loop that carries one place of its
 	# own (-48 and -8: loaded, then stored, then jumped back to). The generic
-	# copy also loads three busier places (-16, -24 and -32, 7, 6 and 5
+	# copy also loads three more places (-16, -24 and -32, 7, 6 and 4
 	# times), and the fast copy one (-56, 4 times). The generic copy's
 	# carried place and its two busiest get registers, which counting the
 	# fast copy alone gave none of. The near miss: the fast copy keeps its
-	# carried place's register, though the generic copy's -32 is busier.
+	# carried place's register, though the generic copy's -32 is named as
+	# often (4 times): the carried bonus decides.
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
 	)
@@ -731,7 +828,7 @@ expect {
 		carrying("code_0_2", -8),
 		List.repeat(load(-16), 7),
 		List.repeat(load(-24), 6),
-		List.repeat(load(-32), 5),
+		List.repeat(load(-32), 4),
 		[JmpTo("code_0_2")],
 	].join()
 	entry = [
@@ -754,6 +851,7 @@ expect {
 	promoted = Registers.promote_statements({
 		statements,
 		frame_bytes: 64,
+		slot_bytes: 64,
 		worth_renaming: True,
 		stops: is_declared_stop,
 	})
@@ -772,7 +870,7 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 5))
+	$in_frame == List.repeat(-56, 4).concat(List.repeat(-32, 4))
 }
 
 ## Registers renames only a function whose frame follows FrameValues' frame
@@ -810,6 +908,7 @@ expect {
 		Registers.promote_statements({
 			statements,
 			frame_bytes: 16,
+			slot_bytes: 16,
 			worth_renaming: True,
 			stops: is_declared_stop,
 		})
@@ -818,4 +917,71 @@ expect {
 		and made(promote(reentered)) == made(reentered)
 		and FrameValues.frame_made_at_entries(addressed)
 		and made(promote(addressed)) != made(addressed)
+}
+
+## The innermost loop's places win: of five places it loads, the four it
+## loads most get the registers, ahead of a bytecode stack place it loads
+## far more (left to FrameValues), and of a place it carries in a load and
+## a store, which its bonus and two loads outside every loop don't lift
+## past a place loaded four times a time round.
+expect {
+	load = |displacement| Assembly.Statement.Instruction(
+		MovRegMem({ to: Rcx, from: place(displacement) }),
+	)
+	store = |displacement| Assembly.Statement.Instruction(
+		MovMemReg({ to: place(displacement), from: Rcx }),
+	)
+	framed = [
+		Assembly.Statement.Instruction(Push(Rbp)),
+		Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+		Instruction(
+			AluImm({
+				operation: Sub,
+				to: Rsp,
+				value: 64,
+			}),
+		),
+	]
+	inner = [
+		[Assembly.Statement.Mark("inner")],
+		[-8, -16, -24, -32].join_map(|displacement| List.repeat(load(displacement), 4)),
+		[load(-40)],
+		List.repeat(load(-56), 20),
+		[load(-48), store(-48)],
+		[JccTo({ condition: E, label: "inner" })],
+	].join()
+	statements = [
+		framed,
+		List.repeat(load(-48), 2),
+		[Mark("outer")],
+		List.repeat(load(-40), 3),
+		inner,
+		[JmpTo("outer")],
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		],
+	].join()
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 64,
+		slot_bytes: 48,
+		worth_renaming: True,
+		stops: is_declared_stop,
+	})
+	var $in_frame = Set.empty()
+	for statement in promoted {
+		match statement {
+			Instruction(instruction) =>
+				match plain_place(instruction) {
+					Ok(displacement) if displacement > -72 => {
+						$in_frame = $in_frame.insert(displacement)
+					}
+					_ => {}
+				}
+			_ => {}
+		}
+	}
+	$in_frame == Set.from_list([-40, -48, -56])
 }
