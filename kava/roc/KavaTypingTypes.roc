@@ -110,8 +110,8 @@ KavaTypingTypes :: [].{
 		TypeTheSource,
 	]
 
-	## An untyped place a typed array or record reaches (`KavaTyping.kept_typed`),
-	## with the names its words give.
+	## An untyped place a typed array or record reaches
+	## (`KavaTypingLocals.kept_typed`), with the names its words give.
 	UntypedPlace : [
 		# The function's name, as the result's place names it.
 		ResultOf(Str),
@@ -200,7 +200,7 @@ KavaTypingTypes :: [].{
 	## (`Met`), or the place of a body walked later (`Body`, by its number in
 	## `bodies`), whose own findings stand there; or the refusal of the typed
 	## numbers given to a local that starts as an integer literal (`Given`),
-	## written once the walk has met them all (`KavaTyping.literal_fault`).
+	## written once the walk has met them all (`KavaTypingLocals.literal_fault`).
 	Finding(a) : [
 		Met(a),
 		Body(U64),
