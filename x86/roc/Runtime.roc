@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapCollector
 import HeapWalk
 import HeapPages
 import HeapDetail
@@ -845,7 +846,7 @@ heap_exit_items = {
 			Emit.save(Rax),
 			Emit.cmp_imm(Rax, 2),
 			Emit.jcc(Ne, "runtime_heap_exit_walk"),
-			Emit.call(Heap.collect),
+			Emit.call(HeapCollector.collect),
 			Emit.load(Rax, HeapState.collections_place),
 			Emit.minus_imm(Rax, 1),
 			Emit.store(HeapState.collections_place, Rax),

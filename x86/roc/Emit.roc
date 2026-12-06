@@ -81,6 +81,10 @@ Emit :: [].{
 	bit_and_imm : X86.Register, I64 -> Assembly.Statement
 	bit_and_imm = |to, value| immediate_item({ operation: And, to, value })
 
+	## A register or-ed with another.
+	bit_or : X86.Register, X86.Register -> Assembly.Statement
+	bit_or = |to, from| Instruction(Alu({ operation: Or, to, from }))
+
 	test : X86.Register, X86.Register -> Assembly.Statement
 	test = |left, right| Instruction(Test({ left, right }))
 
