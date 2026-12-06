@@ -538,8 +538,10 @@ escapes = [
 ## array, 1 for an object, 2 a Map's entries, 3 a Set's values), the value
 ## itself at `r8` (the Map or the Set whose entries `rdi` holds), at the
 ## depth `rsi`, by `runtime_inspect`'s rule. Its record of the walks under
-## way (`Runtime.inspected_place`) is past the frame's own places: the
-## record before it (368) and the value (360); 352 holds the value's
+## way (`Runtime.inspected_place`), a walk record
+## (`RuntimeBuilders.walk_record_pushed_items`) at `list_record_at`, its
+## value the value itself, is past the frame's own places
+## (`list_frame_size`), and `list_number_at` below it holds the value's
 ## number, once its items are written. A value met inside its own walk is
 ## node's `[Circular *n]`, before any depth's rule, numbered for the whole
 ## argument (`runtime_circular_number`), and a value so numbered is written
@@ -555,7 +557,7 @@ list_items = {
 		Emit.mark("runtime_inspect_list"),
 		Emit.save(Rbp),
 		Emit.mov(Rbp, Rsp),
-		Emit.minus_imm(Rsp, list_frame_size + 32),
+		Emit.minus_imm(Rsp, list_record_at),
 	]
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat(RuntimeBuilders.unboxed_items(R8))
@@ -564,10 +566,10 @@ list_items = {
 			Emit.mark("runtime_inspect_seen_next"),
 			Emit.test(Rax, Rax),
 			Emit.jcc(E, "runtime_inspect_fresh"),
-			Emit.load(Rcx, Emit.mem(Rax, 8)),
+			Emit.load(Rcx, RuntimeBuilders.walk_record_value(Rax)),
 			Emit.cmp(Rcx, R8),
 			Emit.jcc(E, "runtime_inspect_circular"),
-			Emit.load(Rax, Emit.mem(Rax, 0)),
+			Emit.load(Rax, RuntimeBuilders.walk_record_previous(Rax)),
 			Emit.jmp("runtime_inspect_seen_next"),
 			Emit.mark("runtime_inspect_fresh"),
 			Emit.load(Rax, Runtime.inspected_place),
@@ -575,12 +577,18 @@ list_items = {
 			Emit.jcc(Ne, "runtime_inspect_counted"),
 			Emit.store(Runtime.circulars_place, Rax),
 			Emit.mark("runtime_inspect_counted"),
-			Emit.store(RuntimeBuilders.local(368), Rax),
-			Emit.store(RuntimeBuilders.local(360), R8),
+		])
+		.concat(
+			RuntimeBuilders.walk_record_pushed_items({
+				head: Runtime.inspected_place,
+				at: list_record_at,
+				value: R8,
+				previous: Rax,
+			}),
+		)
+		.concat([
 			Emit.zero(Rax),
-			Emit.store(RuntimeBuilders.local(352), Rax),
-			Emit.lea(Rax, RuntimeBuilders.local(368)),
-			Emit.store(Runtime.inspected_place, Rax),
+			Emit.store(RuntimeBuilders.local(list_number_at), Rax),
 			Emit.store(RuntimeBuilders.local(8), Rdi),
 			Emit.store(RuntimeBuilders.local(16), Rsi),
 			Emit.store(RuntimeBuilders.local(24), Rdx),
@@ -732,11 +740,11 @@ list_items = {
 			Emit.mark("runtime_inspect_measured"),
 			# A value a cycle named, here or earlier in the argument, is
 			# written after `<ref *n> `, before a Map's or a Set's name.
-			Emit.load(Rdi, RuntimeBuilders.local(360)),
+			Emit.load(Rdi, RuntimeBuilders.walk_record_value_local(list_record_at)),
 			Emit.zero(Rsi),
 			Emit.call("runtime_circular_number"),
 			Emit.mov(Rcx, Rax),
-			Emit.store(RuntimeBuilders.local(352), Rcx),
+			Emit.store(RuntimeBuilders.local(list_number_at), Rcx),
 			Emit.test(Rcx, Rcx),
 			Emit.jcc(E, "runtime_inspect_unreferenced"),
 		],
@@ -799,7 +807,7 @@ list_items = {
 			Emit.load(R8, Emit.mem(R8, 0)),
 			Emit.plus(Rax, R8),
 			Emit.mark("runtime_inspect_unnamed"),
-			Emit.load(R8, RuntimeBuilders.local(352)),
+			Emit.load(R8, RuntimeBuilders.local(list_number_at)),
 			Emit.test(R8, R8),
 			Emit.jcc(E, "runtime_inspect_unreferenced_width"),
 			Emit.minus_imm(Rax, 1),
@@ -913,8 +921,19 @@ list_items = {
 			Emit.minus_imm(Rcx, 8),
 			Emit.store(Emit.mem(Rax, 0), Rcx),
 			Emit.mark("runtime_inspect_leave"),
-			Emit.load(Rdx, RuntimeBuilders.local(368)),
-			Emit.store(Runtime.inspected_place, Rdx),
+		],
+		RuntimeBuilders.walk_record_popped_items({
+			head: Runtime.inspected_place,
+			at: list_record_at,
+			scratch: Rdx,
+		}),
+		[
+			# The outermost walk's end, the argument's: its numbers are done
+			# with, and the array's raw addresses must not keep its values
+			# alive past the print.
+			Emit.test(Rdx, Rdx),
+			Emit.jcc(Ne, "runtime_inspect_return"),
+			Emit.store(Runtime.circulars_place, Rdx),
 			Emit.mark("runtime_inspect_return"),
 			Emit.mov(Rsp, Rbp),
 			Emit.restore(Rbp),
@@ -1053,6 +1072,20 @@ numbered_text_items = |{ open, close }| [
 ## `runtime_columns`', with the widest columns' 12 places last.
 list_frame_size : I64
 list_frame_size = 336
+
+## Past the frame's own places: the value's number (`<ref *n>`), at
+## `[rbp - list_number_at]`, then the walk record, at
+## `[rbp - list_record_at]`, its value 8 bytes above it.
+list_number_at : I64
+list_number_at = list_frame_size + 16
+
+list_record_at : I64
+list_record_at = list_frame_size + 32
+
+# The places past the frame's own overlap neither it nor each other (a
+# place at `[rbp - at]` is the 8 bytes from there up): the number below the
+# frame's last place, the record's value below the number.
+expect list_number_at - 8 >= list_frame_size and list_record_at - 16 >= list_number_at
 
 ## `runtime_columns`: node's `groupArrayElements`, for an array of more than
 ## 6 items whose texts `runtime_inspect_list` has made and measured, and

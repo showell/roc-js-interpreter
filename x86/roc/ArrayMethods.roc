@@ -243,9 +243,10 @@ callback_items = {
 ## in a list of its own and sums their lengths with the separators'; the
 ## second copies them into the one string it allocates. Its frame holds the
 ## array, unboxed (`[rbp - 8]`), the separator (16), the texts (24), the
-## place (32), the length so far (40), the string made (48), and its record
-## of the walks under way (`Runtime.joins_place`): the record before it
-## (64) and the array (56). An array met inside its own join is the empty
+## place (32), the length so far (40), the string made (48), and its walk
+## record (`RuntimeBuilders.walk_record_pushed_items`) on the list of the
+## joins under way (`Runtime.joins_place`), at `join_record_at` (64), its
+## value the array. An array met inside its own join is the empty
 ## text, as V8 joins a cycle. It recurses (an item's text may be an
 ## array's join), so it checks the stack as a function's entry does, and
 ## throws node's RangeError past `most_joins_nested` joins under way.
@@ -256,6 +257,11 @@ callback_items = {
 ## so the searches would take a time of the square of the depth.
 most_joins_nested : I64
 most_joins_nested = 4096
+
+## Where join's frame keeps its walk record, `[rbp - 64]`, its value at
+## 56, below the frame's other places.
+join_record_at : I64
+join_record_at = 64
 
 slice_items : List(Assembly.Statement)
 slice_items = {
@@ -270,7 +276,7 @@ slice_items = {
 		Emit.mark(Runtime.join),
 		Emit.save(Rbp),
 		Emit.mov(Rbp, Rsp),
-		Emit.minus_imm(Rsp, 64),
+		Emit.minus_imm(Rsp, join_record_at),
 		Emit.cmp(Rsp, R12),
 		Emit.jcc(B, Runtime.stack_overflow),
 	]
@@ -285,17 +291,23 @@ slice_items = {
 			Emit.plus_imm(Rdx, 1),
 			Emit.cmp_imm(Rdx, most_joins_nested),
 			Emit.jcc(Ae, Runtime.stack_overflow),
-			Emit.load(Rcx, Emit.mem(Rax, 8)),
+			Emit.load(Rcx, RuntimeBuilders.walk_record_value(Rax)),
 			Emit.cmp(Rcx, Rdi),
 			Emit.jcc(E, "runtime_join_cycle"),
-			Emit.load(Rax, Emit.mem(Rax, 0)),
+			Emit.load(Rax, RuntimeBuilders.walk_record_previous(Rax)),
 			Emit.jmp("runtime_join_seen_next"),
 			Emit.mark("runtime_join_fresh"),
 			Emit.load(Rax, Runtime.joins_place),
-			Emit.store(RuntimeBuilders.local(64), Rax),
-			Emit.store(RuntimeBuilders.local(56), Rdi),
-			Emit.lea(Rax, RuntimeBuilders.local(64)),
-			Emit.store(Runtime.joins_place, Rax),
+		])
+		.concat(
+			RuntimeBuilders.walk_record_pushed_items({
+				head: Runtime.joins_place,
+				at: join_record_at,
+				value: Rdi,
+				previous: Rax,
+			}),
+		)
+		.concat([
 			Emit.store(RuntimeBuilders.local(8), Rdi),
 			Emit.store(RuntimeBuilders.local(16), Rsi),
 			Emit.load(Rdi, Emit.mem(Rdi, 0)),
@@ -375,8 +387,15 @@ slice_items = {
 			Emit.mark("runtime_join_empty"),
 			Emit.address_of(Rax, "runtime_text_empty"),
 			Emit.mark("runtime_join_done"),
-			Emit.load(Rdx, RuntimeBuilders.local(64)),
-			Emit.store(Runtime.joins_place, Rdx),
+		])
+		.concat(
+			RuntimeBuilders.walk_record_popped_items({
+				head: Runtime.joins_place,
+				at: join_record_at,
+				scratch: Rdx,
+			}),
+		)
+		.concat([
 			Emit.jmp("runtime_join_left"),
 			Emit.mark("runtime_join_cycle"),
 			Emit.address_of(Rax, "runtime_text_empty"),

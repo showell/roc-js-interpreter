@@ -1199,6 +1199,7 @@ exception_items = {
 		Emit.zero(Rcx),
 		Emit.store(Runtime.joins_place, Rcx),
 		Emit.store(Runtime.inspected_place, Rcx),
+		Emit.store(Runtime.circulars_place, Rcx),
 		Emit.load(Rcx, Runtime.handler_place),
 		Emit.test(Rcx, Rcx),
 		Emit.jcc(E, "runtime_uncaught"),

@@ -313,7 +313,9 @@ Runtime :: [].{
 
 	## The values console.log has numbered for cycles in the argument it
 	## writes, an array (Inspect's `runtime_circular_number`), or 0; cleared
-	## at each argument's start (node's `ctx.circular` is the argument's).
+	## at each argument's start and end (node's `ctx.circular` is the
+	## argument's), and by `runtime_throw`, so the values it lists, a root's
+	## raw addresses, live no longer than their print.
 	circulars_place : X86.Mem
 	circulars_place = Emit.mem(R13, 88)
 
