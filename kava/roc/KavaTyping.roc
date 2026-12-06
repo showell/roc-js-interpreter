@@ -6,14 +6,14 @@
 ## the tree by line and column. kava/README.md's "The type rules" is the
 ## design; this is its core.
 ##
-## **EACH EXPRESSION IS KNOWN OR UNKNOWN** (`Known`). A typed name, a
-## conversion, a call of a declared function with a result type, and an
-## operator on such values are `Declared`; a literal and a builtin's answer
-## are `Plain`: they fit a place of their type, but plain arithmetic on them
-## alone is JavaScript's own and held to nothing, so untyped code compiles
-## as it does today. An integer literal (`Literal`) takes its type from its
-## context: a typed place, or the other side of an operator. Anything else is
-## `Unknown`, and an unknown value fits no typed place.
+## **EACH EXPRESSION IS KNOWN OR UNKNOWN** (`KavaTypingTypes.Known`). A typed
+## name, a conversion, a call of a declared function with a result type, and an
+## operator on such values are `Declared`; a literal and a builtin's answer are
+## `Plain`: they fit a place of their type, but plain arithmetic on them alone
+## is JavaScript's own and held to nothing, so untyped code compiles as it does
+## today. An integer literal (`Literal`) takes its type from its context: a
+## typed place, or the other side of an operator. Anything else is `Unknown`,
+## and an unknown value fits no typed place.
 ##
 ## **AN UNTYPED LOCAL HAS ITS INITIALIZER'S TYPE**, fixed where it is declared,
 ## and every later write is held to it (`write_rule`). A local that starts as an
@@ -23,7 +23,7 @@
 ## program is walked once: each function body at the end of the body (or the
 ## program) it is written in (`KavaTypingSweep.function`), where every
 ## declaration it can see has been met, its findings reported where it is
-## written (`Finding`).
+## written (`KavaTypingTypes.Finding`).
 ##
 ## **AN INTEGER'S ARITHMETIC TRAPS** past its type's range, as Roc's does: each
 ## place found (`KavaTypingProved.Trap`) is written as a checked call in checked
@@ -39,245 +39,14 @@ import KavaCoercions
 import KavaState
 import KavaTypes
 import KavaTypingProved
+import KavaTypingTypes
 import js.Ast
 import js.Lexer
 
 KavaTyping :: [].{
-	Known : [
-		Declared(KavaTypes.Shape),
-		Plain(KavaTypes.Shape),
-		Literal,
-		Unassigned,
-		Unknown({ subject : Str, why : KavaTyping.Unknowing }),
-	]
-
-	## Why a value's type isn't known, a tag with its data: `reason_text`
-	## writes its words and `fix_for` its fix, each from the tag alone.
-	Unknowing : [
-		FitsNoType,
-		OptionalChain,
-		IsClass,
-		IsFunction,
-		IsInstance,
-		UnprovedInstance,
-		Destructuring,
-		GivenByPattern,
-		BoundByPattern,
-		TakenApart,
-		Caught,
-		ClassPart,
-		Spread,
-		Refused,
-		UntypedProperty,
-		UntypedArrayLiteral,
-		# An array written out of integer literals alone (`agreed_item`).
-		IntegerLiteralsAlone,
-		UntypedObjectLiteral,
-		Builtin,
-		DeclaredNowhere,
-		ReadEarly,
-		UntypedParameter,
-		StartsAsLiteral,
-		DeclaredNoValue,
-		SidesDiffer,
-		LooseArithmetic,
-		MixesTypes,
-		OwnBitwise,
-		OwnArithmetic,
-		BuiltinArithmetic,
-		OwnNumberConversion,
-		NoKnownType,
-		PropertyWritten,
-		ItemWritten,
-		ConstructorCall,
-		BuiltinAnswer,
-		MayBeUndefined,
-		IsUndefined,
-		NewUntypedArray,
-		CallbackAnswer,
-		MathOnNonNumber,
-		MathOnSpread,
-		MathMixedI64,
-		# The `Math` method called on an i64.
-		MathOnI64(Str),
-		LoopHeadItem,
-		UnknownItem,
-		# The two values a local is given.
-		GivenBoth(KavaTyping.Described, KavaTyping.Described),
-		MadeUntyped([Map, Set]),
-		# The array an item is read of, as its root is written.
-		ItemOfUntypedArray(Str),
-		# The key's text, and its type.
-		IndexNotInteger(Str, KavaTypes.Shape),
-		# The key's text.
-		IndexUnknown(Str),
-		# The Map's type, and the iterator's text.
-		MapIterator(KavaTypes.Shape, Str),
-		# The callee's name.
-		CallVoid(Str),
-		CallUntyped(Str),
-		# A call whose callee is a value of no function type: by its name, or
-		# none.
-		NamedUntyped(Str),
-		UntypedCallee,
-		# The global or the method called.
-		NoKnownAnswer(Str),
-		UnlistedMethod(Str),
-	]
-
-	## A value a local is given, as a reason names it.
-	Described : [Shape(KavaTypes.Shape), Literal, Unassigned, NoType]
-
-	## The fix a refused join names, by what its other side is: a value of
-	## another type, kept apart (`OtherType`, that type's name); a local or a
-	## parameter with no type, typed where it is declared (`TypeTheName`,
-	## `TypeTheParameter`); a literal, which
-	## takes the type of the place the value goes to (`TypeThePlace`); any
-	## other value with no type, annotated where it comes from.
-	JoinFix : [
-		OtherType(Str),
-		TypeTheName(Str),
-		TypeTheParameter(Str),
-		TypeThePlace,
-		TypeTheSource,
-	]
-
-	## An untyped place a typed array or record reaches (`kept_typed`), with
-	## the names its words give.
-	UntypedPlace : [
-		# The function's name, as the result's place names it.
-		ResultOf(Str),
-		ArrayLiteral,
-		ObjectLiteral,
-		# The property or item written.
-		PropertyOf(Str),
-		ItemOf(Str),
-		# The method called.
-		MethodOf(Str),
-		# The untyped function called.
-		UntypedCode(Str),
-		GivenToUntyped,
-		# The function and its untyped parameter.
-		ParameterOf(Str, Str),
-		# The function.
-		ParametersOf(Str),
-		NoParameterThere(Str),
-		# F6: the function and the untyped parameter a default is given to.
-		DefaultOf(Str, Str),
-		# F8: a default in a pattern, whose names have no type.
-		PatternDefault,
-		# F15: a thrown value, which an untyped `catch` receives.
-		Thrown,
-		# F13: `reduce`'s initial value, its untyped accumulator.
-		Accumulated,
-		# F23: a name the program declares where Resolve places nothing.
-		FreeName(Str),
-		# The other side of `&&`, `||`, `??` or `?:`, and the operator, where
-		# the two agree on no type.
-		JoinedWith(
-			{
-				other : Str,
-				operator : Str,
-				fix : KavaTyping.JoinFix,
-			},
-		),
-	]
-
-	FunctionTypes : {
-		name : Str,
-		parameters : List(KavaTyping.ParameterTypes),
-		result : [Typed(KavaTypes.Shape), Void, Untyped],
-	}
-
-	## A parameter's name, its type, and whether it is a rest, `...xs: T[]`:
-	## the array of every argument from its place on, so its type is the
-	## array's inside the body and each argument there is held to its item's
-	## (`filled_parameter`).
-	ParameterTypes : {
-		name : Str,
-		scalar : [Typed(KavaTypes.Shape), Untyped],
-		rest : Bool,
-	}
-
-	Binding : [
-		Typed(KavaTypes.Shape),
-		Local(KavaTyping.Known),
-		Parameter,
-		Callable(KavaTyping.FunctionTypes),
-	]
-
-	Variable : { scope : U64, index : U64 }
-
-	VariableType : {
-		variable : KavaTyping.Variable,
-		name : Str,
-		binding : KavaTyping.Binding,
-	}
-
-	## The typed names and the signatures by their place, each found in one
-	## lookup.
-	TypedPlaces : {
-		names : Dict(Ast.Where, KavaTypes.Shape),
-		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
-		classes : KavaClasses.Classes,
-		# Each top-level `expect`'s span: its expression is a boolean.
-		expects : List(KavaState.ExpectSpan),
-	}
-
-	## Each variable's binding, set where the walk meets its declaration.
-	Table : Dict(KavaTyping.Variable, KavaTyping.VariableType)
-
-	## What the walk found, in the order it would have found it had each
-	## function body been walked where it is written: a fault or a trap
-	## (`Met`), or the place of a body walked later (`Body`, by its number in
-	## `bodies`), whose own findings stand there; or the refusal of the typed
-	## numbers given to a local that starts as an integer literal (`Given`),
-	## written once the walk has met them all (`literal_fault`).
-	Finding(a) : [
-		Met(a),
-		Body(U64),
-		Given(KavaTyping.Variable),
-	]
-
-	## A function body met and walked later, at the end of the function body
-	## (or the program) it is written in, with what the walk held where it
-	## was written.
-	Deferred : {
-		number : U64,
-		definition : Ast.FunctionDefinition,
-		scopes : List(U64),
-		results : List(
-			{
-				name : Str,
-				role : [Comparator, Written],
-				result : [Typed(KavaTypes.Shape), Void, Untyped],
-			},
-		),
-		here : Ast.Where,
-		in_class : Str,
-	}
-
-	## The typed numbers given to a local that starts as an integer literal:
-	## the first, where it is refused, and the type they all meet in, or two
-	## that meet in none.
-	LiteralGiven : {
-		name : Str,
-		text : Str,
-		at : Ast.Where,
-		first : KavaTypes.Shape,
-		widest : [Meets(KavaTypes.Shape), Apart(KavaTypes.Shape, KavaTypes.Shape)],
-	}
-
-	## A body's own findings, by its number.
-	BodyFound : {
-		faults : List(KavaTyping.Finding(Lexer.Fault)),
-		coercion_faults : List(KavaTyping.Finding(Lexer.Fault)),
-		traps : List(KavaTyping.Finding(KavaTypingProved.Trap)),
-	}
-
 	Sweep : {
-		facts : KavaTyping.TypedPlaces,
-		bindings : KavaTyping.Table,
+		facts : KavaTypingTypes.TypedPlaces,
+		bindings : KavaTypingTypes.Table,
 		scopes : List(U64),
 		serial : U64,
 		results : List(
@@ -287,14 +56,14 @@ KavaTyping :: [].{
 				result : [Typed(KavaTypes.Shape), Void, Untyped],
 			},
 		),
-		faults : List(KavaTyping.Finding(Lexer.Fault)),
+		faults : List(KavaTypingTypes.Finding(Lexer.Fault)),
 		# The coercion check's faults (KavaCoercions.roc), reported only when
 		# no other rule refuses: an older rule names the fix more precisely.
-		coercion_faults : List(KavaTyping.Finding(Lexer.Fault)),
+		coercion_faults : List(KavaTypingTypes.Finding(Lexer.Fault)),
 		# The types a callback takes from its place: a sort's comparator's two
 		# items and its number, by the comparator's place.
-		placed : Dict(Ast.Where, KavaTyping.FunctionTypes),
-		traps : List(KavaTyping.Finding(KavaTypingProved.Trap)),
+		placed : Dict(Ast.Where, KavaTypingTypes.FunctionTypes),
+		traps : List(KavaTypingTypes.Finding(KavaTypingProved.Trap)),
 		here : Ast.Where,
 		# The class whose table or constructor is being walked, whose
 		# functions are its methods, not values; "" outside one.
@@ -302,30 +71,28 @@ KavaTyping :: [].{
 		# What the walk hands on (`KavaTypingProved.Proved`): each named local's
 		# declaring place and variable, whose type the table holds at the walk's
 		# end; each operation's type; each function's.
-		declared : List((Ast.Where, KavaTyping.Variable)),
+		declared : List((Ast.Where, KavaTypingTypes.Variable)),
 		# Each named local's declaring place, by its variable.
-		declared_places : Dict(KavaTyping.Variable, Ast.Where),
+		declared_places : Dict(KavaTypingTypes.Variable, Ast.Where),
 		expressions : Dict(KavaTypingProved.Site, KavaTypes.Shape),
 		signatures : Dict(Ast.Where, KavaTypingProved.Signature),
 		# The `let`s and `const`s (a class's among them) of the statements
 		# being walked, in this function, whose declarations the walk hasn't
 		# met yet: a read of one runs before it, where JavaScript throws.
-		pending_declarations : Dict(KavaTyping.Variable, Ast.Where),
+		pending_declarations : Dict(KavaTypingTypes.Variable, Ast.Where),
 		# The places of the `expect`s the walk met.
 		expects_met : List(Ast.Where),
 		# The function bodies met in the body being walked, to walk at its end.
-		deferred_bodies : List(KavaTyping.Deferred),
+		deferred_bodies : List(KavaTypingTypes.Deferred),
 		# The bodies walked so far, by number, each with its findings.
-		bodies : Dict(U64, KavaTyping.BodyFound),
+		bodies : Dict(U64, KavaTypingTypes.BodyFound),
 		bodies_met : U64,
 		# The typed numbers given to each local that starts as an integer literal.
-		literal_given : Dict(KavaTyping.Variable, KavaTyping.LiteralGiven),
+		literal_given : Dict(KavaTypingTypes.Variable, KavaTypingTypes.LiteralGiven),
 		# The local a write's value is being typed for, when it starts as an
 		# integer literal: a read of it there is the literal it holds.
-		literal_target : [Target(KavaTyping.Variable), NoTarget],
+		literal_target : [Target(KavaTypingTypes.Variable), NoTarget],
 	}
-
-	Want : [Want(KavaTypes.Shape), Free]
 
 	reserved : List(Str)
 	reserved = ["toI32", "toI64", "toNumber", "divTrunc", "divFloor", "wrapI32", "wrapI64"]
@@ -569,7 +336,7 @@ KavaTyping :: [].{
 				{
 					line : U64,
 					column : U64,
-					signature : KavaTyping.FunctionTypes,
+					signature : KavaTypingTypes.FunctionTypes,
 				},
 			),
 		},
@@ -716,7 +483,7 @@ KavaTyping :: [].{
 		class_name : Str,
 		name : Str,
 		own : [Field(KavaTypes.Shape), Method(Ast.Where)],
-		signatures : Dict(Ast.Where, KavaTyping.FunctionTypes),
+		signatures : Dict(Ast.Where, KavaTypingTypes.FunctionTypes),
 		line : U64,
 		column : U64,
 	} -> Try({}, Lexer.Fault)
@@ -771,7 +538,7 @@ KavaTyping :: [].{
 
 	## A method's signature as written, in backquotes, `get(x: i32):
 	## number`, or the word untyped when no type is written.
-	signature_text : Str, Try(KavaTyping.FunctionTypes, [KeyNotFound]) -> Str
+	signature_text : Str, Try(KavaTypingTypes.FunctionTypes, [KeyNotFound]) -> Str
 	signature_text = |name, found| match found {
 		Ok(types) => {
 			parameters = types.parameters.map(
@@ -797,7 +564,7 @@ KavaTyping :: [].{
 	## methods compare by what they take and give: a rest parameter is marked
 	## (`...i32[]`), so an override can't trade one for an array parameter,
 	## whose calls pass the array itself.
-	signature_types : Try(KavaTyping.FunctionTypes, [KeyNotFound]) -> Str
+	signature_types : Try(KavaTypingTypes.FunctionTypes, [KeyNotFound]) -> Str
 	signature_types = |found| match found {
 		Ok(types) => {
 			parameters = types.parameters.map(
@@ -821,7 +588,7 @@ KavaTyping :: [].{
 
 	## A rest parameter's `...`, as a signature spells it; nothing for any
 	## other parameter.
-	rest_mark : KavaTyping.ParameterTypes -> Str
+	rest_mark : KavaTypingTypes.ParameterTypes -> Str
 	rest_mark = |parameter| if (parameter.rest) "..." else ""
 
 	## TypeScript's type names that KavaScript has no type for, named apart
@@ -904,7 +671,7 @@ KavaTyping :: [].{
 	## The program walked once, each function body at the end of the body
 	## (or the program) it is written in, where every declaration it can
 	## see has been met.
-	sweep_through : Ast.Program, KavaTyping.TypedPlaces -> KavaTyping.Sweep
+	sweep_through : Ast.Program, KavaTypingTypes.TypedPlaces -> KavaTyping.Sweep
 	sweep_through = |tree, facts| {
 		walk = {
 			facts,
@@ -935,11 +702,11 @@ KavaTyping :: [].{
 
 	## What the walk found, in the order a walk that met each function body
 	## where it is written would have found it.
-	findings_in_order : List(KavaTyping.Finding(a)),
+	findings_in_order : List(KavaTypingTypes.Finding(a)),
 	{
-		bodies : Dict(U64, KavaTyping.BodyFound),
-		body_findings : KavaTyping.BodyFound -> List(KavaTyping.Finding(a)),
-		given : KavaTyping.Variable -> List(a),
+		bodies : Dict(U64, KavaTypingTypes.BodyFound),
+		body_findings : KavaTypingTypes.BodyFound -> List(KavaTypingTypes.Finding(a)),
+		given : KavaTypingTypes.Variable -> List(a),
 	} -> List(a)
 	findings_in_order = |findings, { bodies, body_findings, given }| {
 		var $all = []
@@ -992,7 +759,7 @@ KavaTyping :: [].{
 	with_declared : KavaTyping.Sweep,
 	{
 		at : Ast.Where,
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 	} -> KavaTyping.Sweep
 	with_declared = |walk, { at, variable }| {
 		..walk,
@@ -1004,7 +771,7 @@ KavaTyping :: [].{
 	with_expression : KavaTyping.Sweep,
 	{
 		site : KavaTypingProved.Site,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 	} -> KavaTyping.Sweep
 	with_expression = |walk, { site, known }| {
 		proved = match known {
@@ -1018,7 +785,7 @@ KavaTyping :: [].{
 		}
 	}
 
-	variable_of : KavaTyping.Sweep, Ast.Slot -> Try(KavaTyping.Variable, [Unplaced])
+	variable_of : KavaTyping.Sweep, Ast.Slot -> Try(KavaTypingTypes.Variable, [Unplaced])
 	variable_of = |walk, slot| match slot {
 		Local({ hops, index }) => {
 			count = walk.scopes.len()
@@ -1033,7 +800,7 @@ KavaTyping :: [].{
 		_ => Err(Unplaced)
 	}
 
-	binding_of : KavaTyping.Sweep, KavaTyping.Variable -> KavaTyping.Binding
+	binding_of : KavaTyping.Sweep, KavaTypingTypes.Variable -> KavaTypingTypes.Binding
 	binding_of = |walk, variable| match walk.bindings.get(variable) {
 		Ok(entry) => entry.binding
 		Err(KeyNotFound) => Local(Unassigned)
@@ -1041,24 +808,10 @@ KavaTyping :: [].{
 
 	## The walk with a variable's binding set, as its declaration sets it,
 	## once: an untyped local's type is its initializer's, for its whole life.
-	bound : KavaTyping.Sweep, KavaTyping.VariableType -> KavaTyping.Sweep
+	bound : KavaTyping.Sweep, KavaTypingTypes.VariableType -> KavaTyping.Sweep
 	bound = |walk, entry| { ..walk, bindings: walk.bindings.insert(entry.variable, entry) }
 
-	## How a write to a variable is judged, by the binding its declaration
-	## fixed: held to its type (a typed name's, or an untyped local's whose
-	## initializer has one); an inferred array's, which takes only another
-	## of its type; a local that starts as an integer literal, which takes
-	## no typed number; a free one (declared with no value, or given one of
-	## no known type); or none of these.
-	WriteRule : [
-		Held(KavaTypes.Shape),
-		Inferred(KavaTypes.Shape),
-		StartsAsLiteral,
-		Free,
-		NotLocal,
-	]
-
-	write_rule : KavaTyping.Binding -> KavaTyping.WriteRule
+	write_rule : KavaTypingTypes.Binding -> KavaTypingTypes.WriteRule
 	write_rule = |binding| match binding {
 		Typed(scalar) => Held(scalar)
 		Local(Declared(scalar)) => Held(scalar)
@@ -1074,12 +827,12 @@ KavaTyping :: [].{
 	## given to it is refused, since the local has no type to hold it to.
 	literal_written : KavaTyping.Sweep,
 	{
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 		name : Str,
 		text : Str,
 		at : Ast.Where,
-		typed : KavaTyping.Sweep -> (KavaTyping.Sweep, KavaTyping.Known),
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		typed : KavaTyping.Sweep -> (KavaTyping.Sweep, KavaTypingTypes.Known),
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	literal_written = |walk, { variable, name, text, at, typed }| {
 		(after, known) = typed({ ..walk, literal_target: Target(variable) })
 		written = { ..after, literal_target: walk.literal_target }
@@ -1125,7 +878,7 @@ KavaTyping :: [].{
 	## The refusal of the typed numbers given to a local that starts as an
 	## integer literal, placed at the first: the fix names the type they all
 	## meet in, or, when two meet in none, a local of its own for one.
-	literal_fault : KavaTyping.LiteralGiven -> Lexer.Fault
+	literal_fault : KavaTypingTypes.LiteralGiven -> Lexer.Fault
 	literal_fault = |given| {
 		name = given.name
 		starts = "`${name}` starts as an integer literal, which gives it no type"
@@ -1174,9 +927,9 @@ KavaTyping :: [].{
 	local_held : KavaTyping.Sweep,
 	{
 		name : Str,
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 		scalar : KavaTypes.Shape,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		text : Str,
 		# A compound write's value, `t + j` of `t += j`, which a conversion
 		# wraps: `t = toI32(t + j)`.
@@ -1256,9 +1009,9 @@ KavaTyping :: [].{
 	own_local_why : KavaTyping.Sweep,
 	{
 		name : Str,
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 		typed : Str,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		text : Str,
 	} -> Str
 	own_local_why = |walk, { name, variable, typed, known, text }| {
@@ -1281,9 +1034,9 @@ KavaTyping :: [].{
 	inferred_written : KavaTyping.Sweep,
 	{
 		name : Str,
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 		shape : KavaTypes.Shape,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		text : Str,
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
@@ -1307,7 +1060,7 @@ KavaTyping :: [].{
 	}
 
 	## The type two values of one local agree on.
-	join : KavaTyping.Known, KavaTyping.Known -> KavaTyping.Known
+	join : KavaTypingTypes.Known, KavaTypingTypes.Known -> KavaTypingTypes.Known
 	join = |one, other| match (one, other) {
 		(Unassigned, _) => other
 		(_, Unassigned) => one
@@ -1335,7 +1088,7 @@ KavaTyping :: [].{
 	is_same_scalar : KavaTypes.Shape, KavaTypes.Shape -> Bool
 	is_same_scalar = |one, other| one == other and !KavaTyping.is_changeable(one)
 
-	description_of : KavaTyping.Known -> KavaTyping.Described
+	description_of : KavaTypingTypes.Known -> KavaTypingTypes.Described
 	description_of = |known| match known {
 		Declared(scalar) => Shape(scalar)
 		Plain(scalar) => Shape(scalar)
@@ -1344,7 +1097,7 @@ KavaTyping :: [].{
 		Unknown(_) => NoType
 	}
 
-	description_text : KavaTyping.Described -> Str
+	description_text : KavaTypingTypes.Described -> Str
 	description_text = |given| match given {
 		Shape(scalar) => KavaTyping.name_of(scalar)
 		Literal => "an integer literal"
@@ -1352,11 +1105,11 @@ KavaTyping :: [].{
 		NoType => "a value with no known type"
 	}
 
-	description : KavaTyping.Known -> Str
+	description : KavaTypingTypes.Known -> Str
 	description = |known| KavaTyping.description_text(KavaTyping.description_of(known))
 
 	## An unknown value's reason, as a message says it after the value.
-	reason_text : KavaTyping.Unknowing -> Str
+	reason_text : KavaTypingTypes.Unknowing -> Str
 	reason_text = |why| match why {
 		FitsNoType => "fits no type"
 		OptionalChain => "is an optional chain"
@@ -1467,7 +1220,7 @@ KavaTyping :: [].{
 
 	## Whether a value fits a typed place: its own type's, or a place its
 	## type widens to exactly (`meeting_type`).
-	is_fit : KavaTyping.Known, KavaTypes.Shape -> Bool
+	is_fit : KavaTypingTypes.Known, KavaTypes.Shape -> Bool
 	is_fit = |known, scalar| match known {
 		Declared(found) => found == scalar or KavaTyping.meeting_type(found, scalar) == Ok(scalar)
 		Plain(found) => {
@@ -1495,7 +1248,7 @@ KavaTyping :: [].{
 
 	## Whether a value fits a typed place, and the refusal's words when not:
 	## `text` the value's, `is_division` whether it is a division.
-	fit_why : KavaTyping.Known,
+	fit_why : KavaTypingTypes.Known,
 	{
 		text : Str,
 		is_division : Bool,
@@ -1538,7 +1291,7 @@ KavaTyping :: [].{
 	## porting the program would make it: a conversion between number types,
 	## the annotation that gives an unknown value its type at its source, or
 	## the place typed as what reaches it.
-	fix_for : KavaTyping.Known,
+	fix_for : KavaTypingTypes.Known,
 	{
 		text : Str,
 		is_division : Bool,
@@ -1989,7 +1742,7 @@ KavaTyping :: [].{
 	expect_held : KavaTyping.Sweep,
 	{
 		code : Ast.Expression,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 	} -> KavaTyping.Sweep
 	expect_held = |walk, { code, known }| {
 		if walk.facts.expects.is_empty() or !walk.results.is_empty() {
@@ -2019,7 +1772,7 @@ KavaTyping :: [].{
 		}
 	}
 
-	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTyping.FunctionTypes
+	signature_at : KavaTyping.Sweep, Ast.Where -> KavaTypingTypes.FunctionTypes
 	signature_at = |walk, at| match walk.facts.signatures.get(at) {
 		Ok(signature) => signature
 		Err(KeyNotFound) => { name: "", parameters: [], result: Untyped }
@@ -2037,7 +1790,7 @@ KavaTyping :: [].{
 		Err(ListWasEmpty) => walk.facts.names.len() > 0 or walk.facts.signatures.len() > 0
 	}
 
-	has_typed_parameter : KavaTyping.FunctionTypes -> Bool
+	has_typed_parameter : KavaTypingTypes.FunctionTypes -> Bool
 	has_typed_parameter = |signature| {
 		is_typed = |parameter| parameter.scalar != Untyped
 		signature.parameters.any(is_typed)
@@ -2359,7 +2112,7 @@ KavaTyping :: [].{
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 	} -> KavaTyping.Sweep
 	part_named = |walk, { name, slot, at, known }| match KavaTyping.variable_of(walk, slot) {
 		Ok(variable) => {
@@ -2386,7 +2139,7 @@ KavaTyping :: [].{
 	pattern_unknown : KavaTyping.Sweep,
 	{
 		pattern : Ast.Pattern,
-		why : KavaTyping.Unknowing,
+		why : KavaTypingTypes.Unknowing,
 	} -> KavaTyping.Sweep
 	pattern_unknown = |walk, { pattern, why }| {
 		var $walk = walk
@@ -2655,9 +2408,9 @@ KavaTyping :: [].{
 	## no such type is refused: the local would hide it from the rules.
 	kept_in_local : KavaTyping.Sweep,
 	{
-		variable : KavaTyping.Variable,
+		variable : KavaTypingTypes.Variable,
 		name : Str,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
 	kept_in_local = |walk, { variable, name, known, at }| match known {
@@ -2691,9 +2444,9 @@ KavaTyping :: [].{
 	## code could change it in place, behind the rules' back.
 	kept_typed : KavaTyping.Sweep,
 	{
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		text : Str,
-		place : KavaTyping.UntypedPlace,
+		place : KavaTypingTypes.UntypedPlace,
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
 	kept_typed = |walk, { known, text, place, at }| match known {
@@ -2769,7 +2522,7 @@ KavaTyping :: [].{
 	default_kept : KavaTyping.Sweep,
 	{
 		defaulted : Ast.Expression,
-		place : KavaTyping.UntypedPlace,
+		place : KavaTypingTypes.UntypedPlace,
 	} -> KavaTyping.Sweep
 	default_kept = |walk, { defaulted, place }| {
 		at = KavaTyping.place_of(defaulted, walk.here)
@@ -2840,7 +2593,7 @@ KavaTyping :: [].{
 	{
 		binding : Ast.ParameterBinding,
 		function_name : Str,
-		typed : List({ name : Str, binding : KavaTyping.Binding }),
+		typed : List({ name : Str, binding : KavaTypingTypes.Binding }),
 	} -> KavaTyping.Sweep
 	parameter_defaults_held = |walk, { binding, function_name, typed }| match binding {
 		Plain => walk
@@ -2877,7 +2630,7 @@ KavaTyping :: [].{
 	}
 
 	## An untyped place, as a refusal says it.
-	untyped_place_text : KavaTyping.UntypedPlace -> Str
+	untyped_place_text : KavaTypingTypes.UntypedPlace -> Str
 	untyped_place_text = |place| match place {
 		ResultOf(name) => "${name} has no result type"
 		ArrayLiteral => "the array it goes in has no type"
@@ -2906,7 +2659,7 @@ KavaTyping :: [].{
 	untyped_reached : KavaTyping.Sweep,
 	{
 		values : List(Ast.Element),
-		place : KavaTyping.UntypedPlace,
+		place : KavaTypingTypes.UntypedPlace,
 	} -> KavaTyping.Sweep
 	untyped_reached = |walk, reached| KavaTyping.untyped_read(walk, reached).walk
 
@@ -2915,8 +2668,8 @@ KavaTyping :: [].{
 	untyped_read : KavaTyping.Sweep,
 	{
 		values : List(Ast.Element),
-		place : KavaTyping.UntypedPlace,
-	} -> { walk : KavaTyping.Sweep, given : List(KavaTyping.Known) }
+		place : KavaTypingTypes.UntypedPlace,
+	} -> { walk : KavaTyping.Sweep, given : List(KavaTypingTypes.Known) }
 	untyped_read = |walk, { values, place }| {
 		# The place is read before the walk is handed on, so nothing keeps the
 		# walk given alive while its tables grow (QUADRATIC.md, entry 16).
@@ -3155,7 +2908,7 @@ KavaTyping :: [].{
 
 	## A typed class's constructor's types: none for a class that writes
 	## none, whose instance its parent's constructor makes.
-	constructor_of : KavaTyping.Sweep, Str -> KavaTyping.FunctionTypes
+	constructor_of : KavaTyping.Sweep, Str -> KavaTypingTypes.FunctionTypes
 	constructor_of = |walk, class_name| match KavaClasses.class_named(
 		walk.facts.classes,
 		class_name,
@@ -3295,18 +3048,18 @@ KavaTyping :: [].{
 	}
 
 	## An expression's type where nothing gives a literal a type.
-	free_type : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
+	free_type : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	free_type = |walk, code| KavaTyping.expression(walk, { code, want: Free })
 
-	unknown : Str, KavaTyping.Unknowing -> KavaTyping.Known
+	unknown : Str, KavaTypingTypes.Unknowing -> KavaTypingTypes.Known
 	unknown = |subject, why| Unknown({ subject, why })
 
 	## An expression's type, `want` the type its place gives an integer
 	## literal.
 	expression : KavaTyping.Sweep,
-	{ code : Ast.Expression, want : KavaTyping.Want } -> (
+	{ code : Ast.Expression, want : KavaTypingTypes.Want } -> (
 		KavaTyping.Sweep,
-		KavaTyping.Known,
+		KavaTypingTypes.Known,
 	)
 	expression = |walk, { code, want }| match code {
 		Number(value) => KavaTyping.literal(walk, { value, want })
@@ -3603,11 +3356,11 @@ KavaTyping :: [].{
 	item_read : KavaTyping.Sweep,
 	{
 		code : Ast.Expression,
-		object_known : KavaTyping.Known,
+		object_known : KavaTypingTypes.Known,
 		key : Ast.Expression,
-		key_known : KavaTyping.Known,
+		key_known : KavaTypingTypes.Known,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	item_read = |walk, { code, object_known, key, key_known, at }| {
 		text = KavaTyping.text_of(code)
 		key_text = KavaTyping.text_of(key)
@@ -3645,7 +3398,7 @@ KavaTyping :: [].{
 		code : Ast.Expression,
 		object : Ast.Expression,
 		key : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	member_read = |walk, { code, object, key }| {
 		(after, known) = KavaTyping.free_type(walk, object)
 		text = KavaTyping.text_of(code)
@@ -3717,8 +3470,8 @@ KavaTyping :: [].{
 	{
 		items : List(Ast.Element),
 		at : Ast.Where,
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	array_type = |walk, { items, at, want }| match want {
 		Want(Items(item)) => {
 			place = "this ${KavaTyping.name_of(Items(item))}'s item"
@@ -3764,7 +3517,7 @@ KavaTyping :: [].{
 	## place and may reach untyped code, so only its length and, written in
 	## a loop's head, its items are known (`iterated_item`).
 	agreed_item : List(Ast.Element),
-	List(KavaTyping.Known) -> [
+	List(KavaTypingTypes.Known) -> [
 		Agreed(KavaTypes.Shape),
 		LiteralsAlone,
 		Disagreed,
@@ -3833,8 +3586,8 @@ KavaTyping :: [].{
 	object_type : KavaTyping.Sweep,
 	{
 		parts : List(Ast.ObjectPart),
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	object_type = |walk, { parts, want }| match want {
 		Want(Record(fields)) => {
 			record = KavaTyping.name_of(Record(fields))
@@ -4006,8 +3759,8 @@ KavaTyping :: [].{
 	literal : KavaTyping.Sweep,
 	{
 		value : F64,
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	literal = |walk, { value, want }| {
 		if !KavaTyping.is_whole_literal(value) {
 			(walk, Plain(Number))
@@ -4045,8 +3798,8 @@ KavaTyping :: [].{
 		name : Str,
 		slot : Ast.Slot,
 		at : Ast.Where,
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	name_read = |walk, { name, slot, at, want }| match KavaTyping.variable_of(walk, slot) {
 		Err(Unplaced) =>
 			match slot {
@@ -4104,9 +3857,9 @@ KavaTyping :: [].{
 	literal_local : KavaTyping.Sweep,
 	{
 		name : Str,
-		variable : KavaTyping.Variable,
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		variable : KavaTypingTypes.Variable,
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	literal_local = |walk, { name, variable, want }| match (walk.literal_target, want) {
 		(Target(target), Want(scalar)) if target == variable and KavaTyping.is_numeric(scalar) => {
 			(walk, Declared(scalar))
@@ -4121,12 +3874,12 @@ KavaTyping :: [].{
 	either : KavaTyping.Sweep,
 	{
 		left : Ast.Expression,
-		left_known : KavaTyping.Known,
+		left_known : KavaTypingTypes.Known,
 		right : Ast.Expression,
-		right_known : KavaTyping.Known,
-		want : KavaTyping.Want,
+		right_known : KavaTypingTypes.Known,
+		want : KavaTypingTypes.Want,
 		operator : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	either = |
 		walk,
 		{
@@ -4202,10 +3955,10 @@ KavaTyping :: [].{
 	joined_kept : KavaTyping.Sweep,
 	{
 		side : Ast.Expression,
-		known : KavaTyping.Known,
+		known : KavaTypingTypes.Known,
 		other : Ast.Expression,
-		other_known : KavaTyping.Known,
-		joined : KavaTyping.Known,
+		other_known : KavaTypingTypes.Known,
+		joined : KavaTypingTypes.Known,
 		operator : Str,
 	} -> KavaTyping.Sweep
 	joined_kept = |
@@ -4252,7 +4005,7 @@ KavaTyping :: [].{
 
 	## A side of `&&`, `||`, `??` or `?:` that is unknown, named by its text
 	## when its reason names none.
-	side_unknown : Ast.Expression, { subject : Str, why : KavaTyping.Unknowing } -> KavaTyping.Known
+	side_unknown : Ast.Expression, { subject : Str, why : KavaTypingTypes.Unknowing } -> KavaTypingTypes.Known
 	side_unknown = |code, { subject, why }|
 		if subject == "" {
 			KavaTyping.unknown(KavaTyping.text_of(code), why)
@@ -4261,7 +4014,7 @@ KavaTyping :: [].{
 		}
 
 	# The type an operand's value is, when it is one: whether it was declared.
-	shape_of : KavaTyping.Known -> [Shaped(KavaTypes.Shape, Bool), Literally, Shapeless]
+	shape_of : KavaTypingTypes.Known -> [Shaped(KavaTypes.Shape, Bool), Literally, Shapeless]
 	shape_of = |known| match known {
 		Declared(scalar) => Shaped(scalar, True)
 		Plain(scalar) => Shaped(scalar, False)
@@ -4275,7 +4028,7 @@ KavaTyping :: [].{
 	operands_coerced : KavaTyping.Sweep,
 	{
 		site : KavaCoercions.Conversion,
-		operands : List((Ast.Expression, KavaTyping.Known)),
+		operands : List((Ast.Expression, KavaTypingTypes.Known)),
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
 	operands_coerced = |walk, { site, operands, at }|
@@ -4380,7 +4133,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		skip : U64,
-	} -> { walk : KavaTyping.Sweep, given : List(KavaTyping.Known) }
+	} -> { walk : KavaTyping.Sweep, given : List(KavaTypingTypes.Known) }
 	builtin_read = |walk, { builtin, arguments, at, skip }| {
 		held = if !KavaTyping.is_held_code(walk) {
 			Unheld
@@ -4424,7 +4177,7 @@ KavaTyping :: [].{
 		{ walk: read, given: $given }
 	}
 
-	coerced_value : KavaTyping.Known -> KavaCoercions.Evidence
+	coerced_value : KavaTypingTypes.Known -> KavaCoercions.Evidence
 	coerced_value = |known| match known {
 		Declared(shape) => Shaped(shape)
 		Plain(shape) => Shaped(shape)
@@ -4469,15 +4222,6 @@ KavaTyping :: [].{
 		ShiftRightUnsigned,
 	].contains(operator)
 
-	## How a binary operation's trap is written: at its operator, or as the
-	## compound assignment or the step it stands for.
-	TrapAs : [
-		Operator,
-		AsCompound(Str, Ast.Where),
-		AsStep(Ast.Step, Ast.Fixity, Ast.Where),
-		NoTrap,
-	]
-
 	## A binary operation's type, kept by its bytecode's place: an
 	## operator's and a compound assignment's at its `Binary`, a step's at
 	## its update. (`divTrunc`'s operands, judged as a subtraction, are the
@@ -4488,9 +4232,9 @@ KavaTyping :: [].{
 		left : Ast.Expression,
 		right : Ast.Expression,
 		at : Ast.Where,
-		want : KavaTyping.Want,
-		trap : KavaTyping.TrapAs,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+		trap : KavaTypingTypes.TrapAs,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	binary = |walk, given| {
 		(after, known) = KavaTyping.operation(walk, given)
 		kept = match given.trap {
@@ -4517,9 +4261,9 @@ KavaTyping :: [].{
 		left : Ast.Expression,
 		right : Ast.Expression,
 		at : Ast.Where,
-		want : KavaTyping.Want,
-		trap : KavaTyping.TrapAs,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+		trap : KavaTypingTypes.TrapAs,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	operation = |
 		walk,
 		{
@@ -4774,8 +4518,8 @@ KavaTyping :: [].{
 		operator : Ast.UnaryOperator,
 		operand : Ast.Expression,
 		at : Ast.Where,
-		want : KavaTyping.Want,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+		want : KavaTypingTypes.Want,
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	unary = |walk, { operator, operand: value, at, want }| {
 		here = { ..walk, here: at }
 		match (operator, value) {
@@ -4848,7 +4592,7 @@ KavaTyping :: [].{
 		operator : Ast.AssignmentOperator,
 		source : Ast.Expression,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	assignment_type = |walk, { target, operator, source: value, at }| {
 		here = { ..walk, here: at }
 		match target {
@@ -5017,10 +4761,6 @@ KavaTyping :: [].{
 		}
 	}
 
-	## How a property or an item is written: assigned, or stepped by `++` or
-	## `--`.
-	Change : [Assigned(Ast.AssignmentOperator, Ast.Expression), StepChange(Ast.Step, Ast.Fixity)]
-
 	## A property written: a typed record's field held to its type, through
 	## the same arithmetic and traps as a typed name; a property of a value
 	## with no known type takes no typed value.
@@ -5028,9 +4768,9 @@ KavaTyping :: [].{
 	{
 		object : Ast.Expression,
 		key : Str,
-		change : KavaTyping.Change,
+		change : KavaTypingTypes.Change,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	member_written = |walk, { object, key, change, at }| {
 		(after_object, known) = KavaTyping.free_type(walk, object)
 		written = "${KavaTyping.text_of(object)}.${key}"
@@ -5111,9 +4851,9 @@ KavaTyping :: [].{
 	{
 		object : Ast.Expression,
 		key : Ast.Expression,
-		change : KavaTyping.Change,
+		change : KavaTypingTypes.Change,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	item_written = |walk, { object, key, change, at }| {
 		(after_object, known) = KavaTyping.free_type(walk, object)
 		(walked_key, key_known) = KavaTyping.free_type(after_object, key)
@@ -5186,9 +4926,9 @@ KavaTyping :: [].{
 		read : Ast.Expression,
 		written : Str,
 		field : KavaTypes.Shape,
-		change : KavaTyping.Change,
+		change : KavaTypingTypes.Change,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	typed_change = |walk, { read, written, field, change, at }| {
 		place = "`${written}`"
 		match change {
@@ -5259,7 +4999,7 @@ KavaTyping :: [].{
 		step : Ast.Step,
 		fixity : Ast.Fixity,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	update = |walk, { target, step, fixity, at }| {
 		here = { ..walk, here: at }
 		match target {
@@ -5358,7 +5098,7 @@ KavaTyping :: [].{
 		callee : Ast.Expression,
 		arguments : List(Ast.Element),
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	call_type = |walk, { code, callee, arguments, at }| {
 		here = { ..walk, here: at }
 		text = KavaTyping.text_of(code)
@@ -5609,7 +5349,7 @@ KavaTyping :: [].{
 	{
 		method : Str,
 		arguments : List(Ast.Element),
-		given : List(KavaTyping.Known),
+		given : List(KavaTypingTypes.Known),
 		array : Str,
 		at : Ast.Where,
 	} -> KavaTyping.Sweep
@@ -5691,7 +5431,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		text : Str,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	array_method = |
 		given,
 		{
@@ -5861,7 +5601,7 @@ KavaTyping :: [].{
 	## and the items of an inferred array
 	## written in the loop's head (`for (const k of [n, 0])`), which nothing
 	## else holds, so no untyped code changes it while the loop walks it.
-	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTyping.Known)
+	iterated_item : KavaTyping.Sweep, Ast.Expression -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	iterated_item = |walk, iterable| {
 		is_written_here = match iterable {
 			ArrayLit(_, _) => True
@@ -5920,7 +5660,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		text : Str,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	typed_map_call = |
 		walk,
 		{
@@ -5997,7 +5737,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		text : Str,
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	typed_set_call = |walk, { item_type, method, arguments, text, at }| {
 		set = KavaTyping.name_of(Members(item_type))
 		held = KavaTyping.each_held_to(
@@ -6036,7 +5776,7 @@ KavaTyping :: [].{
 		at : Ast.Where,
 		owner : Str,
 		known : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	unknown_method = |
 		walk,
 		{
@@ -6093,7 +5833,7 @@ KavaTyping :: [].{
 		key : Str,
 		use : [Read, Called(List(Ast.Element))],
 		text : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	instance_member = |walk, { object, class_name, key, use, text }| {
 		classes = walk.facts.classes
 		at = KavaTyping.place_of(object, walk.here)
@@ -6200,9 +5940,9 @@ KavaTyping :: [].{
 	## The parameter the argument at `index` fills: its own, or, from a rest
 	## parameter's place on, the rest, whose type there is its item's (a
 	## rest `...xs: i32[]` holds each of its arguments to `i32`).
-	filled_parameter : KavaTyping.FunctionTypes,
+	filled_parameter : KavaTypingTypes.FunctionTypes,
 	U64 -> Try(
-		KavaTyping.ParameterTypes,
+		KavaTypingTypes.ParameterTypes,
 		[OutOfBounds],
 	)
 	filled_parameter = |signature, index| {
@@ -6222,10 +5962,10 @@ KavaTyping :: [].{
 	direct_call : KavaTyping.Sweep,
 	{
 		name : Str,
-		signature : KavaTyping.FunctionTypes,
+		signature : KavaTypingTypes.FunctionTypes,
 		arguments : List(Ast.Element),
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	direct_call = |walk, { name, signature, arguments, at }| {
 		var $walk = walk
 		var $index = 0
@@ -6320,7 +6060,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		text : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	math_call = |here, { method, arguments, at, text }| {
 		var $walk = here
 		var $met = Err(NoOperand)
@@ -6422,7 +6162,7 @@ KavaTyping :: [].{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
 		text : Str,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	conversion_type = |walk, { name, arguments, at, text }| {
 		if name == "wrapI64" {
 			refused = Str.concat(
@@ -6552,7 +6292,7 @@ KavaTyping :: [].{
 	{
 		arguments : List(Ast.Element),
 		at : Ast.Where,
-	} -> (KavaTyping.Sweep, KavaTyping.Known)
+	} -> (KavaTyping.Sweep, KavaTypingTypes.Known)
 	wrap_type = |walk, { arguments, at }| match arguments {
 		[Single(value)] => {
 			(after, known) = KavaTyping.free_type(walk, value)
