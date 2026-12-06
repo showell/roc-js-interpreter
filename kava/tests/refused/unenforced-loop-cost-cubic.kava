@@ -1,0 +1,8 @@
+// refused: a loop's `cost` isn't enforced yet, so a program can't use it (line 4, column 17)
+function f(n: i32): void {
+  let i = 0;
+  while (i < n) cost cubic(n) {
+    i = i + 1;
+  }
+}
+f(3);

@@ -1229,10 +1229,18 @@ KavaReaderGrammar :: [].{
 				$invariants = $invariants.append(read.parsed.clause)
 			} else if KavaReaderClaims.is_cost_start($reader) {
 				read = KavaReaderGrammar.cost_clause($reader)?
+				# A loop's `cost` is drafted whatever its class, so a drafted
+				# class's own mark is no second entry.
+				kept = match read.parsed.over {
+					Over({ class, .. }) if KavaReaderClaims.is_drafted(class) => {
+						read.reader.drafted.drop_last(1)
+					}
+					_ => read.reader.drafted
+				}
 				$reader = {
 					..read.reader,
 					loop_claims: read.reader.loop_claims.append(read.parsed.line),
-					drafted: read.reader.drafted.append({
+					drafted: kept.append({
 						what: "a loop's `cost`",
 						index: $reader.at,
 					}),
