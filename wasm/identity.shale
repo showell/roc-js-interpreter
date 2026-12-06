@@ -33,7 +33,7 @@ const CANVAS = {
   {"corner_digest", "canvas/corner/digest_wasm.program", "corner.kava", ""},
   {"campfire_raster", "canvas/campfire/raster_wasm.program", "raster_wasm.kava", "input,buffer,render"},
 }
-local canvas_paths = {} for c in CANVAS do push(canvas_paths, c[2]) end named_files(WHO, "CANVAS", canvas_paths)
+local canvas_paths = {} for c in CANVAS do push(canvas_paths, c[2]) push(canvas_paths, dirname(c[2]) .. "/" .. c[3]) end named_files(WHO, "CANVAS", canvas_paths)
 
 function sha256(text)
   local r = must(run({"sha256sum"}, {stdin = text, timeout_ms = 60000, tail = 2}))

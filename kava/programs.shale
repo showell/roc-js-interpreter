@@ -85,6 +85,7 @@ const NODE_CLOCK = "js/node_clock.cjs"
 const RUN_CPU_MS = 20000
 const RUN_MS = 120000
 const IDENTITY_DIRS = {"js/tests", "x86/tests"}
+local identity_folders = {} for d in IDENTITY_DIRS do push(identity_folders, d .. "/") end named_files(WHO, "IDENTITY_DIRS", identity_folders)
 const MODES = {"strip", "checked"}
 const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- The lines a counted build prints differently from its program, each an

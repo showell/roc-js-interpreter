@@ -55,6 +55,7 @@ const FEATURED = {
   {title = "garbage collection", file = "js/tests/55-garbage.js"},
   {title = "classes", file = "js/tests/61-classes-tour.js"},
 }
+local featured_paths = {} for f in FEATURED do push(featured_paths, f.file) end named_files("js/build.shale", "FEATURED", featured_paths)
 
 -- The samples of one folder as the items of a list, in their files' order,
 -- each titled by its first line, `// <title>`.

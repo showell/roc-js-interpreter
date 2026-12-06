@@ -437,17 +437,22 @@ end
 -- **A FILE A TABLE NAMES EXISTS.** A script whose `const` table names files
 -- (an allow-list, a held list, a race's sources) hands this the paths, each
 -- as the script itself reads it (a base name joined to its folder, the
--- first word of a key), right below the table: a path that names no file
--- stops the run there, named for `who` and the table. Without it a module
+-- first word of a key; a folder ends in `/`), right below the table: a
+-- path that names no file (or no folder) stops the run there, named for
+-- `who` and the table. Without it a module
 -- split leaves an entry that allows nothing, or fails as a count that no
 -- longer matches. tools/named_files.shale holds every such table to a call.
 function named_files(who, table_name, paths)
   local missing = {}
   for p in paths do
-    if not exists(p) then push(missing, p) end
+    if ends_with(p, "/") then
+      if not is_dir(sub(p, 1, -2)) then push(missing, p .. ", which is no folder") end
+    elseif not exists(p) or is_dir(p) then
+      push(missing, p .. ", which is no file")
+    end
   end
   if #missing > 0 then
-    fail(who .. ": " .. table_name .. " names " .. join(missing, ", ") .. ", which " .. (#missing == 1 and "is" or "are") .. " no file: a file moved or went; fix the entry")
+    fail(who .. ": " .. table_name .. " names " .. join(missing, "; ") .. ": a file moved or went; fix the entry")
   end
   return nil
 end

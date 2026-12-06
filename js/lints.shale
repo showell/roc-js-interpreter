@@ -18,6 +18,7 @@ const HERE = "js/roc"
 const SETTINGS = {
   {recipe = "find_names_and_docs_that_say_too_little", arg = "accepted=js/accepted_terms.txt"},
 }
+local settings_paths = {} for s in SETTINGS do push(settings_paths, split(s.arg, "=")[2]) end named_files("js/lints.shale", "SETTINGS", settings_paths)
 
 const READS = arg("reads", "")
 if READS ~= "settings" then fail("js lints: reads=settings is the one reading") end
