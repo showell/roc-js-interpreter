@@ -1752,8 +1752,8 @@ Parser :: [].{
 			Name("super") => Parser.super_expression(parser)
 			Number(number) => Ok({ parser: after, value: Number(number) })
 			Text(text) => Ok({ parser: after, value: Text(text) })
-			TemplateWhole(text) => Ok({ parser: after, value: Template([text], []) })
-			TemplateHead(text) => Parser.template_rest(after, text)
+			TemplateWhole(text) => Ok({ parser: after, value: Template([text], [], site) })
+			TemplateHead(text) => Parser.template_rest(after, { head: text, site })
 			Name("true") => Ok({ parser: after, value: Boolean(True) })
 			Name("false") => Ok({ parser: after, value: Boolean(False) })
 			Name("null") => Ok({ parser: after, value: Null })
@@ -1845,8 +1845,9 @@ Parser :: [].{
 		Ok({ parser: $onward, value: $built })
 	}
 
-	template_rest : ParserBasics.State, Str -> ParserBasics.ParsedExpression
-	template_rest = |parser, head| {
+	template_rest :
+		ParserBasics.State, { head : Str, site : Ast.Where } -> ParserBasics.ParsedExpression
+	template_rest = |parser, { head, site }| {
 		var $onward = parser
 		var $texts = [head]
 		var $parts = []
@@ -1872,7 +1873,7 @@ Parser :: [].{
 				)
 			}
 		}
-		Ok({ parser: $onward, value: Template($texts, $parts) })
+		Ok({ parser: $onward, value: Template($texts, $parts, site) })
 	}
 
 	# An object literal after its `{`.

@@ -1528,7 +1528,7 @@ KavaBindings :: [].{
 		Boolean(_) => walk
 		Null => walk
 		Undefined => walk
-		Template(_, parts) => KavaBindings.expressions(walk, parts)
+		Template(_, parts, _) => KavaBindings.expressions(walk, parts)
 		Name(name, slot, at) => {
 			# Read before the walk is handed on, so its tables have one owner.
 			is_captured = match KavaBindings.variable_of(walk, slot) {

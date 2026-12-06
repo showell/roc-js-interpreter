@@ -161,7 +161,7 @@ LowerOwned :: [].{
 		code.ops.any(
 			|instruction|
 				match instruction {
-					TemplatePart(_) => True
+					TemplatePart(_, _) => True
 					_ => False
 				},
 		)
@@ -172,7 +172,7 @@ LowerOwned :: [].{
 	is_string_site : Bytecode.Op -> Bool
 	is_string_site = |instruction|
 		match instruction {
-			Binary(Add, _) | AppendLocal(_) | TemplatePart(_) => True
+			Binary(Add, _) | AppendLocal(_) | TemplatePart(_, _) => True
 			_ => False
 		}
 

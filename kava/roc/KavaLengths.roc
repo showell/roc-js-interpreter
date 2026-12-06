@@ -171,7 +171,7 @@ KavaLengths :: [].{
 		match expression {
 			ArrayLit(_, _) => found(Array(Untyped))
 			Text(_) => found(Text)
-			Template(_, _) => found(Text)
+			Template(_, _, _) => found(Text)
 			Name(name, _, at) => match KavaBindings.place_at(known.bindings, { at, name }) {
 				Bound(variable) if KavaBindings.facts_of(known.bindings, variable).name == name => {
 					KavaLengths.variable_kind(known, { variable, visiting })

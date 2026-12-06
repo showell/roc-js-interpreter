@@ -1186,7 +1186,7 @@ expression_compiled = |state, tree|
 		Boolean(truth) => compiled(state, [Do(PushBoolean(truth))])
 		Null => compiled(state, [Do(PushNull)])
 		Undefined => compiled(state, [Do(PushUndefined)])
-		Template(texts, parts) => {
+		Template(texts, parts, at) => {
 			first = texts.first() ?? crash "Compile.expression_compiled: a template has a text piece before its first substitution"
 			var $state = state
 			var $ops = [Do(PushText(first))]
@@ -1195,7 +1195,7 @@ expression_compiled = |state, tree|
 				done = expression_compiled($state, part)?
 				$state = done.state
 				piece = texts.get($i) ?? crash "Compile.expression_compiled: a template has a text piece after each substitution"
-				$ops = List.concat($ops, done.ops).append(Do(TemplatePart(piece)))
+				$ops = List.concat($ops, done.ops).append(Do(TemplatePart(piece, at)))
 				$i = $i + 1
 			}
 			compiled($state, $ops)
@@ -1548,7 +1548,7 @@ is_pure = |expression| match expression {
 	Null => True
 	Undefined => True
 	Name(_, _, _) => True
-	Template(_, parts) => parts.all(is_pure)
+	Template(_, parts, _) => parts.all(is_pure)
 	ArrayLit(items, _) => items.all(is_pure_element)
 	ObjectLit(parts) => parts.all(
 		|part| match part {

@@ -1714,7 +1714,7 @@ literals_of = |program, limits| {
 		for instruction in code.ops {
 			named = match instruction {
 				PushText(text) => [text]
-				TemplatePart(text) => [text]
+				TemplatePart(text, _) => [text]
 				GetProperty(key, _) => [key]
 				MethodLookup(key, _) => [key]
 				SetProperty(key, _) => [key]
@@ -5923,7 +5923,7 @@ item_stored = |{ array, stored }|
 taken_count : Bytecode.Op -> U64
 taken_count = |instruction|
 	match instruction {
-		StoreLocal(_) | SetLocal(_) | SetBoxed(_) | Return | SetField(_) | TemplatePart(_) => 1
+		StoreLocal(_) | SetLocal(_) | SetBoxed(_) | Return | SetField(_) | TemplatePart(_, _) => 1
 		StoreBoxed(_) | SetProperty(_, _) | SetIndex(_) | Unary(_, _) | Throw(_) => 1
 		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => 1
 		AppendItem | AppendSpread(_) | SpreadFields(_) | CallMethodSpread(_) => 1
@@ -6119,7 +6119,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				LoweringBasics.with_top(state, Null),
 			),
 		)
-		TemplatePart(piece) =>
+		TemplatePart(piece, _) =>
 			if LoweringBasics.kind_below(
 				state,
 				1,

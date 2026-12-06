@@ -53,7 +53,7 @@ Successors :: [].{
 		StoreBoxed(_) | SetBoxed(_) | NewBox(_) | CopyBox(_) | LoadBuiltin(_) => Falls
 		AppendLocal(_) | UpdateLocal(_) | UpdateBoxed(_) => Falls
 		UpdateProperty(_) | UpdateIndex(_) => Falls
-		Unary(_, _) | Binary(_, _) | TemplatePart(_) => Falls
+		Unary(_, _) | Binary(_, _) | TemplatePart(_, _) => Falls
 		MakeArray(_) | NewArray | AppendItem | AppendSpread(_) | NewObject | NewInstance(_) => Falls
 		InstanceOf(_) | SetField(_) | SpreadFields(_) => Falls
 		GetProperty(_, _) | GetIndex(_) | SetProperty(_, _) | SetIndex(_) => Falls

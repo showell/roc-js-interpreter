@@ -223,7 +223,7 @@ RemadeDead :: [].{
 taken_places : Bytecode.Op -> Try(U64, [NotAString])
 taken_places = |instruction|
 	match instruction {
-		Binary(Add, _) | TemplatePart(_) => Ok(2)
+		Binary(Add, _) | TemplatePart(_, _) => Ok(2)
 		AppendLocal(_) => Ok(1)
 		_ => Err(NotAString)
 	}

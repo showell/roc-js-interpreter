@@ -432,7 +432,7 @@ expression_names : Ast.Expression -> List(Str)
 expression_names = |expression|
 	match expression {
 		Number(_) | Text(_) | Boolean(_) | Null | Undefined | Name(_, _, _) => []
-		Template(_, parts) => elements_names(parts.map(|part| Single(part)))
+		Template(_, parts, _) => elements_names(parts.map(|part| Single(part)))
 		ArrayLit(elements, _) => elements_names(elements)
 		ObjectLit(parts) =>
 			elements_names(

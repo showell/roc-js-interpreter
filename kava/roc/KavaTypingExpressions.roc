@@ -434,7 +434,7 @@ KavaTypingExpressions :: [].{
 	expression = |walk, { code, want }| match code {
 		Number(value) => KavaTypingReads.literal(walk, { value, want })
 		Text(_) => (walk, Plain(Text))
-		Template(_, parts) => {
+		Template(_, parts, _) => {
 			here = walk.here
 			var $walk = walk
 			for part in parts {

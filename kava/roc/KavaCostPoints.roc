@@ -441,7 +441,7 @@ is_array_like : KavaCostTypes.Judging, { given : Ast.Expression, seen : Set(Str)
 is_array_like = |judging, { given, seen }| match given {
 	ArrayLit(_, _) => True
 	Text(_) => True
-	Template(_, _) => True
+	Template(_, _, _) => True
 	New(
 		Name(name, _, _),
 		_,

@@ -79,7 +79,7 @@ Bytecode :: [].{
 		Binary(Ast.BinaryOperator, Ast.Where),
 		# A template's substitution, on the stack above the text so far, made
 		# text and joined to it and to the template's next piece.
-		TemplatePart(Str),
+		TemplatePart(Str, Ast.Where),
 		Jump(U64),
 		Loop(U64),
 		JumpIfFalse(U64),
@@ -225,7 +225,7 @@ Bytecode :: [].{
 			(UpdateIndex(x), UpdateIndex(y)) => x == y
 			(Unary(x, x_at), Unary(y, y_at)) => x == y and x_at == y_at
 			(Binary(x, x_at), Binary(y, y_at)) => x == y and x_at == y_at
-			(TemplatePart(x), TemplatePart(y)) => x == y
+			(TemplatePart(x, x_at), TemplatePart(y, y_at)) => x == y and x_at == y_at
 			(Jump(x), Jump(y)) => x == y
 			(Loop(x), Loop(y)) => x == y
 			(JumpIfFalse(x), JumpIfFalse(y)) => x == y
@@ -306,7 +306,7 @@ Bytecode :: [].{
 			(UpdateIndex(_), _) => False
 			(Unary(_, _), _) => False
 			(Binary(_, _), _) => False
-			(TemplatePart(_), _) => False
+			(TemplatePart(_, _), _) => False
 			(Jump(_), _) => False
 			(Loop(_), _) => False
 			(JumpIfFalse(_), _) => False

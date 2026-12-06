@@ -469,7 +469,7 @@ site_kind = |known, { instruction, state }|
 			} else {
 				Ok(Closure)
 			}
-		TemplatePart(_) => Ok(String)
+		TemplatePart(_, _) => Ok(String)
 		Binary(Add, _) =>
 			match state {
 				Ok(settled) if settled.stack_kinds.take_last(2).contains(String) => Ok(String)
@@ -1088,7 +1088,7 @@ step_of = |context, { at, instruction, walk }| {
 				events: reads_of(value),
 			})
 		}
-		Binary(_, _) | TemplatePart(_) => {
+		Binary(_, _) | TemplatePart(_, _) => {
 			left = seen(2)?
 			right = seen(1)?
 			events = [reads_of(left), reads_of(right)].join()

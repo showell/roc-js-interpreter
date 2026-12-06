@@ -721,7 +721,7 @@ program_texts = |program| {
 				PushText(text) | SetField(text) => [text]
 				NewInstance(names) => names.map(Classes.class_key)
 				SetProperty(key, _) if instancing => [key]
-				TemplatePart(piece) => {
+				TemplatePart(piece, _) => {
 					$templates = True
 					[piece]
 				}

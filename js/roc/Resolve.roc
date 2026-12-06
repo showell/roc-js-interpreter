@@ -275,7 +275,7 @@ Resolve :: [].{
 		match tree {
 			Number(number) => Number(number)
 			Text(text) => Text(text)
-			Template(texts, parts) => Template(texts, each(parts))
+			Template(texts, parts, at) => Template(texts, each(parts), at)
 			Boolean(truth) => Boolean(truth)
 			Null => Null
 			Undefined => Undefined

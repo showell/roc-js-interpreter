@@ -1898,7 +1898,7 @@ KavaContracts :: [].{
 	## An expression's own parts, not entering a function written in it.
 	expression_parts : Ast.Expression -> List(Ast.Expression)
 	expression_parts = |expression| match expression {
-		Template(_, inner) => inner
+		Template(_, inner, _) => inner
 		ArrayLit(elements, _) => KavaContracts.elements_parts(elements)
 		ObjectLit(parts) => {
 			parts.map(

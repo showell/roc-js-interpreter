@@ -657,7 +657,7 @@ is_scalar = |facts| facts.writes.all(
 		Given(Boolean(_)) => True
 		Given(Binary(_, _, _, _)) => True
 		Given(Unary(_, _, _)) => True
-		Given(Template(_, _)) => True
+		Given(Template(_, _, _)) => True
 		Counted(_, _, _) => True
 		_ => False
 	},

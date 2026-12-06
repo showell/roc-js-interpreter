@@ -22,8 +22,9 @@ Ast :: [].{
 	Expression := [
 		Number(F64),
 		Text(Str),
-		# A template's text pieces, one more than its substitutions.
-		Template(List(Str), List(Ast.Expression)),
+		# A template's text pieces, one more than its substitutions, at its
+		# opening backtick.
+		Template(List(Str), List(Ast.Expression), Ast.Where),
 		Boolean(Bool),
 		Null,
 		Undefined,
@@ -82,7 +83,7 @@ Ast :: [].{
 		is_eq = |one, other| match (one, other) {
 			(Number(x), Number(y)) => x == y
 			(Text(x), Text(y)) => x == y
-			(Template(x1, x2), Template(y1, y2)) => (x1, x2) == (y1, y2)
+			(Template(x1, x2, x3), Template(y1, y2, y3)) => (x1, x2, x3) == (y1, y2, y3)
 			(Boolean(x), Boolean(y)) => x == y
 			(Null, Null) => True
 			(Undefined, Undefined) => True
@@ -110,7 +111,7 @@ Ast :: [].{
 				(x1, x2, x3, x4) == (y1, y2, y3, y4)
 			(Number(_), _) => False
 			(Text(_), _) => False
-			(Template(_, _), _) => False
+			(Template(_, _, _), _) => False
 			(Boolean(_), _) => False
 			(Null, _) => False
 			(Undefined, _) => False

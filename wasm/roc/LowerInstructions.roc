@@ -727,7 +727,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			}
 		}
 	Finish => Ok({ ..low, out: low.out.append(Return) })
-	TemplatePart(piece) => LowerOwned.string_kept(
+	TemplatePart(piece, _) => LowerOwned.string_kept(
 		context,
 		{ made: LowerOperators.template_part(context, { low, piece }), at },
 	)

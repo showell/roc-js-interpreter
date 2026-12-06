@@ -152,8 +152,10 @@ Instructions :: [].{
 			}
 		}
 
-	template_joined : Machine.Machine, Str -> Machine.Machine
-	template_joined = |machine, piece| {
+	# The template's next piece joined to the text so far, the substitution
+	# between them made text; `at` is the template's place, for a stop.
+	template_joined : Machine.Machine, { piece : Str, at : Ast.Where } -> Machine.Machine
+	template_joined = |machine, { piece, at }| {
 		part = Machine.value_at(machine, 1)
 		match ValueRules.text_of(machine.cells, part) {
 			Ok(phrase) => {
@@ -165,8 +167,10 @@ Instructions :: [].{
 				grown = { ..machine, stack: taken.list }
 				Machine.replaced(grown, 2, Text(Str.concat(Str.concat(so_far, phrase), piece)))
 			}
-			# The value rules' message, which names no line here.
-			Err(Unsupported(why)) => Machine.with_fault(machine, why)
+			Err(Unsupported(why)) => Machine.with_fault(
+				machine,
+				"${why}${ValueRules.line_note(at)}",
+			)
 		}
 	}
 

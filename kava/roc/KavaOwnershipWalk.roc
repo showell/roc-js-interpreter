@@ -712,7 +712,7 @@ KavaOwnershipWalk :: [].{
 			}
 			KavaOwnershipNames.name_used({ name, slot, at, handling: given }, flow)
 		}
-		Template(texts, parts) => {
+		Template(texts, parts, _) => {
 			part_handling = if texts.any(|text| !text.is_empty()) {
 				Lent
 			} else {

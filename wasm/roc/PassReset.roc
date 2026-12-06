@@ -478,7 +478,7 @@ range_allocates = |code, { first, last, allocating }| {
 		views = views_at(code, $at) ?? []
 		allocates = match instruction {
 			MakeArray(_) | NewArray | NewObject | NewInstance(_) => True
-			AppendLocal(_) | TemplatePart(_) => True
+			AppendLocal(_) | TemplatePart(_, _) => True
 			Binary(_, _) =>
 				match views_at(code, $at + 1) {
 					Ok(after) => after.last() == Ok(Pointer)
@@ -833,7 +833,7 @@ step = |code, { at, frame, clean, own }| {
 		AppendLocal(_) => plain(1, site_tag(at), slots)
 		Unary(_, _) => plain(1, unknown_tag, slots)
 		Binary(_, _) => plain(2, site_tag(at), slots)
-		TemplatePart(_) => plain(2, site_tag(at), slots)
+		TemplatePart(_, _) => plain(2, site_tag(at), slots)
 		MakeArray({ count, at: _ }) => plain(count, site_tag(at), slots)
 		NewObject => plain(0, site_tag(at), slots)
 		GetProperty(_, _) => plain(1, unknown_tag, slots)

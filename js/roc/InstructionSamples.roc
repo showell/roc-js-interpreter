@@ -71,7 +71,7 @@ InstructionSamples :: [].{
 			UpdateIndex(step),
 			Unary(Not, at),
 			Binary(Add, at),
-			TemplatePart("t"),
+			TemplatePart("t", at),
 			Jump(2),
 			Loop(3),
 			JumpIfFalse(2),
@@ -158,7 +158,7 @@ InstructionSamples :: [].{
 		UpdateIndex(_) => 30
 		Unary(_, _) => 31
 		Binary(_, _) => 32
-		TemplatePart(_) => 33
+		TemplatePart(_, _) => 33
 		Jump(_) => 34
 		Loop(_) => 35
 		JumpIfFalse(_) => 36

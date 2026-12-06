@@ -104,7 +104,7 @@ KavaOwnershipScopes :: [].{
 				shape = match (fact.shape, init) {
 					(Typed(declared), _) => Typed(declared)
 					(Untyped, Initialized(Text(_))) => Typed(Text)
-					(Untyped, Initialized(Template(_, _))) => Typed(Text)
+					(Untyped, Initialized(Template(_, _, _))) => Typed(Text)
 					(Untyped, Initialized(Number(_))) => Typed(Number)
 					(Untyped, _) => Untyped
 				}
