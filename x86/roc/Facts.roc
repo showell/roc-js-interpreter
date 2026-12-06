@@ -111,10 +111,15 @@ Facts :: [].{
 	}
 
 	## Each allocation site of the program lowered, with what may become of
-	## its values (Escapes.roc): a fact recorded, which nothing lowers by yet.
+	## its values (Escapes.roc). **A versioned loop's fast copy takes its
+	## generic twin's facts:** in the bytecode the loop's guard is a plain
+	## `Jump` to the generic copy (Versioning.roc's "THE LAYOUT"), so the walk
+	## never reaches a fast copy, whose sites would read `local` for want of
+	## any event; the fast copy runs the same instructions on the same
+	## values, so its site's twin's outcome is its own.
 	allocations : Facts.Analysis -> List(Escapes.Allocation)
-	allocations = |analysis|
-		Escapes.sites_of({
+	allocations = |analysis| {
+		sites = Escapes.sites_of({
 			known: {
 				program: analysis.program,
 				makers: analysis.makers,
@@ -122,6 +127,20 @@ Facts :: [].{
 			},
 			states: analysis.codes.map(|facts| facts.states),
 		})
+		sites.map(
+			|site| {
+				fast = analysis.codes.get(site.code).map_ok(|facts| facts.versions.fast) ?? Dict.empty()
+				match fast.get(site.at) {
+					Ok(place) =>
+						match sites.find_first(|twin| twin.code == site.code and twin.at == place.generic) {
+							Ok(twin) => { ..site, outcome: twin.outcome, merged: twin.merged }
+							Err(_) => crash "Facts.allocations: a fast copy's site with no generic twin"
+						}
+					Err(_) => site
+				}
+			},
+		)
+	}
 
 	## The codes of a pass's calls, each once, ascending: `called`.
 	called_of : List(U64) -> List(U64)
