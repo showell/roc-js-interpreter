@@ -1203,7 +1203,8 @@ items_passes = |setup, { arrays, seed, trail }| {
 ## How a code's statements get their registers (`Registers.promote_statements`),
 ## or none, in a program with a `try`. `slot_bytes` are the frame's slots,
 ## the variables' and the kept places' (`code.frame_size`), above the
-## bytecode's stack places, which Registers leaves to FrameValues.
+## bytecode's stack places, which Registers weighs alike and tells apart in
+## its `registers` text.
 Promotion : [
 	Kept,
 	Promote(

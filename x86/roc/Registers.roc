@@ -27,14 +27,13 @@
 ## `try`, a throw ends the program, and so does every way out of a function
 ## but its `ret`.
 ##
-## **SLOTS ONLY, WEIGHED BY LOOP DEPTH.** Only the frame's slots are
-## candidates (the variables' and the kept places', the top `slot_bytes`):
-## a bytecode stack place is stored before it is loaded each time it is
-## pushed, and FrameValues and Forwarding already take most of its traffic
-## out, so a register spent on one buys little (in the squares race two of
-## the four went to stack places). Each plain move of a place weighs 8 times
+## **WEIGHED BY LOOP DEPTH.** Each plain move of a place weighs 8 times
 ## more for each loop that holds it (`loop_depths`, `depth_weight`), so an
-## innermost loop's places come before those named often outside it.
+## innermost loop's places come before those named often outside it. A
+## bytecode stack place competes with the slots: FrameValues and Forwarding
+## leave much of its traffic in an inner loop (the squares race measured
+## 59.6 instructions a step with slots alone, 55.9 with stack places too).
+## `slot_bytes` tells the two apart for `text_of` alone.
 ## **A LOOP-CARRIED PLACE GETS A BONUS** of half a move at its loop's
 ## depth (`loop_carried`): between a label and a jump back to it, with no
 ## other loop inside, a place whose first plain move is a load and which is
@@ -211,7 +210,7 @@ Registers :: [].{
 				.sort_with(weight_order)
 		chosen =
 			considered
-				.keep_if(|place| place.count >= 4 and place.slot and !place.barred)
+				.keep_if(|place| place.count >= 4 and place.displacement < 0 and !place.barred)
 				.take_first(free.len())
 				.map_with_index(
 					|place, at| {
@@ -1004,11 +1003,11 @@ expect {
 		and made(promote(addressed)) != made(addressed)
 }
 
-## The innermost loop's places win: of five places it loads, the four it
-## loads most get the registers, ahead of a bytecode stack place it loads
-## far more (left to FrameValues), and of a place it carries in a load and
-## a store, which its bonus and two loads outside every loop don't lift
-## past a place loaded four times a time round.
+## The innermost loop's places win: a bytecode stack place it loads 20
+## times and three of five slots it loads (four times each, the nearest
+## `rbp` first among equals) get the registers, ahead of a slot it loads
+## once and of a place it carries in a load and a store, which its bonus
+## and two loads outside every loop don't lift past four loads a time round.
 expect {
 	load = |displacement| Assembly.Statement.Instruction(
 		MovRegMem({ to: Rcx, from: place(displacement) }),
@@ -1068,7 +1067,7 @@ expect {
 			_ => {}
 		}
 	}
-	$in_frame == Set.from_list([-40, -48, -56])
+	$in_frame == Set.from_list([-32, -40, -48])
 }
 
 ## Heaviest first, weight and bonus together; between equals, the place
