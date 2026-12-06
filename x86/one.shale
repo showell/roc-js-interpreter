@@ -16,7 +16,8 @@
 --     proves nothing), and each run must match its output and exit code;
 --   - a program whose first line is `// stops: <text>` must end in that
 --     line, exit 1, and print before it exactly what node printed first
---     (`stopped_why`, programs.shale's rule too), both trimmed alike; node
+--     (`stopped_why`, programs.shale's rule too), line for line, neither
+--     side trimmed (`lines` drops only a final newline, on both); node
 --     runs only when a check needs its lines, so a stop with nothing
 --     printed before it costs no node run (interval-forever.js's runs on);
 --   - `// refused: <text>` is held to js-x86's refusal when js-x86 refuses
@@ -66,18 +67,19 @@ end
 
 -- Why the run `r` didn't stop as `// stops: <stops>` holds, or nil: its
 -- last line that, exit 1, and the lines before it the first node printed,
--- both trimmed alike. A `stops` of "js: " takes any line the VM stops with
+-- exactly: neither side is trimmed, so a blank line or an indent counts.
+-- A `stops` of "js: " takes any line the VM stops with
 -- by name; `held` is the program's own `// stops:` line, or nil.
 function stopped_why(r, stops, held)
   if r.ended ~= "exit" or r.code ~= 1 then return "it ended " .. r.ended .. " " .. get(r, "code", -1) .. ", not exit 1" end
-  local said = lines(trim(r.out))
+  local said = lines(r.out)
   if #said == 0 then return "it printed nothing" end
   if stops == "js: " then
     if not starts_with(said[#said], "js: ") then return "its last line is no stop of the VM's" end
   elseif said[#said] ~= stops then return "its last line is not the held stop" end
   local before = take(said, #said - 1)
   if #before == 0 then return nil end
-  local first = take(lines(trim(node_of(held).out)), #before)
+  local first = take(lines(node_of(held).out), #before)
   if join(before, "\n") ~= join(first, "\n") then return "what it printed before the stop is not what node printed first" end
   return nil
 end

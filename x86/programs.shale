@@ -279,18 +279,19 @@ function held_to_refusal(exe, dir, js_path)
   local r = executable_run(path, HEAP_WALK, given)
   if hung(r, HEAP_WALK) ~= nil then return hung(r, HEAP_WALK) end
   if r.ended ~= "exit" or r.code ~= 1 then return "the executable ended " .. r.ended .. " " .. r.code .. ", not exit 1" end
-  local said = lines(trim(r.out))
+  local said = lines(r.out)
   if #said == 0 or said[#said] ~= stops.group then return "the executable's last line is " .. json_write(trim(r.out)) .. ", not " .. json_write(stops.group) end
   -- What it printed before the stop must be what node printed first: a
-  -- stop that comes after a wrong line hides that line otherwise. Both
-  -- outputs are trimmed alike. node may run on past where the executable
+  -- stop that comes after a wrong line hides that line otherwise. Neither
+  -- output is trimmed (`lines` drops only a final newline, on both), so a
+  -- blank line or an indent counts. node may run on past where the executable
   -- stops, even forever (interval-forever.js), so its hang guard is no
   -- failure here; and when nothing came before the stop there is nothing
   -- to hold, so node isn't run.
   if #said > 1 then
     local n = node_run(js_path, given)
     local before = join(take(said, #said - 1), "\n")
-    local node_first = join(take(lines(trim(n.out)), #said - 1), "\n")
+    local node_first = join(take(lines(n.out), #said - 1), "\n")
     if before ~= node_first then return "before its stop it printed " .. json_write(before) .. ", and node first " .. json_write(node_first) end
   end
   local t = executable_run(path, TORTURE, given)
