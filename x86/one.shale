@@ -1,0 +1,90 @@
+-- budget: steps=400000000 arena_bytes=200000000
+-- x86/one.shale: one program held to node, the way x86/programs.shale holds
+-- each, for a lane's new test without the whole tier. From the
+-- repository's root:
+--
+--   shale x86/one.shale program=x86/tests/cycles.js
+--   shale x86/one.shale program=js/tests/26-sort.js vm=false
+--
+-- It builds js-x86 (and js-vm, unless `vm=false`) on the dev backend, runs
+-- node, then js-vm, then the executable with `heapwalk` (plain), with
+-- `gcalways`, and compiled in `guardsflip` mode (run only when its bytes
+-- differ), and prints each one's verdict: SAME, or both outputs. A program
+-- whose first line is `// stops: <text>` is held to that last line, exit 1,
+-- in every x86 run; `// refused: <text>` to js-x86's refusal when js-x86
+-- refuses it (js/tests/refused/'s lines are the VM's). It prints
+-- the program's `inlined` and `versioned` counts, which programs.shale
+-- sums across x86/tests/. It holds nothing: the verdicts are for reading,
+-- and programs.shale is the gate. A program's `// arguments:` line is not
+-- read: such a program runs with none.
+
+use("./executables.shale")
+
+const WHO = "x86/one.shale"
+const PROGRAM = arg("program", "")
+const VM = arg("vm", true)
+const WANT_VM = "js-vm: the interpreter under test, built here"
+
+function show(label, r)
+  print("---- " .. label .. " (" .. r.ended .. " " .. r.code .. ")")
+  print(r.out)
+end
+
+-- Whether an x86 run `r` came to what the program is held to: node's run
+-- `n`, or the `// stops:` line `stops`.
+function x86_verdict(label, r, n, stops)
+  if stops ~= nil then
+    local said = lines(trim(r.out))
+    if r.ended == "exit" and r.code == 1 and #said > 0 and said[#said] == stops then
+      print(label .. ": stops as held")
+    else
+      show(label .. ", held to stop `" .. stops .. "`", r)
+    end
+  elseif r.out == n.out and r.code == n.code then
+    print(label .. ": SAME as node")
+  else
+    show("node", n)
+    show(label, r)
+  end
+end
+
+function main()
+  if PROGRAM == "" then fail(WHO .. ": name the program, program=<path>") end
+  local text = read(PROGRAM)
+  local first = lines(text)[1]
+  local stops = nil
+  local m = re_find(first, "^// stops: (.+)$")
+  if m ~= nil then stops = m.group end
+  local refused = re_find(first, "^// refused: (.+)$")
+  local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local n = node_run(PROGRAM)
+  if VM then
+    local vm = built_roc(WHO, "js/roc/JsVm.roc", "js-vm", "dev")
+    local v = run({vm, text}, {timeout_ms = EXECUTABLE_GUARD_MS, whole = 4000000, want = WANT_VM})
+    if v.out == n.out and v.code == n.code then print("vm: SAME as node") else
+      show("node", n)
+      show("vm", v)
+    end
+  end
+  local made = driver_run(exe, text)
+  if made.code ~= 0 then
+    local said = lines(trim(made.out))
+    if refused ~= nil and said[#said] == "js-x86: refused: " .. refused.group then print("js-x86: refused as held") return nil end
+    print("js-x86 exited " .. made.code .. ": " .. last_lines(made.out))
+    return nil
+  end
+  local path = executables_dir() .. "/one-" .. re_replace(PROGRAM, "[/.:]", "-")
+  replace(path, bytes_of_hex(WHO, made.out))
+  must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
+  x86_verdict("x86 plain", executable_run(path, "heapwalk"), n, stops)
+  x86_verdict("x86 gcalways", executable_run(path, "gcalways"), n, stops)
+  local flip = driver_run(exe, text, "guardsflip")
+  if flip.out == made.out then print("x86 guardsflip: the same bytes, not run again") else
+    replace(path .. "-flip", bytes_of_hex(WHO, flip.out))
+    must(run({"chmod", "755", real(path .. "-flip")}, {timeout_ms = 10000, whole = 4000}))
+    x86_verdict("x86 guardsflip", executable_run(path .. "-flip", "heapwalk"), n, stops)
+  end
+  print(trim(driver_run(exe, text, "inlined").out) .. "; " .. trim(driver_run(exe, text, "versioned").out))
+end
+
+main()

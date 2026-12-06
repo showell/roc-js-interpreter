@@ -168,6 +168,7 @@ From the repository's root:
     shale x86/hello.shale            # the encoder's expects, then the hello-world executable
     shale x86/programs.shale         # each program in x86/tests/ held to node, each in tests/refused/ to its refusal, the corpus to x86/corpus.txt
     shale x86/programs.shale corpus=report   # the same, with each corpus program's reason, grouped
+    shale x86/one.shale program=x86/tests/cycles.js   # one program against node, js-vm and the x86 tiers, for a lane's new test; holds nothing
     shale x86/fib.shale              # the compiler's expects, fib held to node, then the times
     shale x86/fib.shale timing=0     # the same without the times
 
