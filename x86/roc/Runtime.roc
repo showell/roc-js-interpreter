@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapDetail
 import HeapElementKinds
 import HeapState
 import NumberShortest
@@ -690,7 +691,7 @@ Runtime :: [].{
 		"runtime_flush",
 		"runtime_write_all",
 	]
-		.concat(Heap.detail_calls)
+		.concat(HeapDetail.detail_calls)
 
 	## Every routine of this module's, which `RuntimeCode` lays down before
 	## `LanguageRoutines.items`, `ArrayMethods.items`, `Inspect.items`,
@@ -911,7 +912,7 @@ heap_stop_items = [
 	],
 	Runtime.message_written_items,
 	[
-		Emit.call(Heap.detail),
+		Emit.call(HeapDetail.detail),
 		Emit.imm(Rdi, 1),
 		Emit.imm(Rax, 231),
 		Emit.syscall,
