@@ -51,7 +51,8 @@ const ALLOWED = {
 -- walk and KavaCostUnnamedSizes read a write's or a fault's why;
 -- KavaCostFloors and KavaCostUnnamedSizes read its claims' text; KavaCostSize splits a claim's written size, once, when
 -- the claim is read (source text, to move onto the lexer's tokens);
--- KavaReader a comment's source text.
+-- KavaReaderClaims a comment's source text (`carry`, out of KavaReader.roc
+-- in the reader's split, unchanged).
 const HELD = {
   ["KavaBindings.roc why"] = 2,
   ["KavaCostFloors.roc text"] = 2,
@@ -61,7 +62,7 @@ const HELD = {
   ["KavaCostSize.roc KavaCostSize.without_spaces"] = 1,
   ["KavaCostSize.roc piece"] = 1,
   ["KavaCostSize.roc text"] = 1,
-  ["KavaReader.roc text"] = 1,
+  ["KavaReaderClaims.roc text"] = 1,
 }
 local held_paths = {} for k in keys(HELD) do push(held_paths, DIR .. "/" .. words(k)[1]) end named_files(WHO, "HELD", held_paths)
 

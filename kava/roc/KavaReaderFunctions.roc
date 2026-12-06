@@ -1,0 +1,223 @@
+## This module holds the records a function's reading carries (where it
+## stands, its clauses, its contract's parts, its costing) and the facts the
+## reader hands on from it: its parameters' holds, the clauses KavaContracts
+## proves, the `old(x)` locals its checks save, and the refusal of a
+## variable named `result` where checks name the value returned so.
+import js.Lexer
+import KavaChecks
+import KavaReaderAnnotations
+import KavaState
+
+KavaReaderFunctions :: [].{
+
+	## What a function is, for its checks: a plain function, a class's
+	## constructor, or a method its class's invariants hold after.
+	Member : [Plain, Constructor, Method]
+
+	## Where a function stands: what its checks hold it to, and its name, ""
+	## for none, which a cost claim is measured by.
+	Placing : {
+		contract_of : KavaReaderFunctions.Member,
+		kind : KavaState.FunctionKind,
+		invariants : List(KavaChecks.Clause),
+		name : Str,
+		# The token the function starts at as the subset's parser places it:
+		# `function`, a method's key, an arrow's first token.
+		site : U64,
+	}
+
+	## The name an unnamed function expression is given by its declaration
+	## (`const f = function (...)`), read from the two tokens before its
+	## `function`; "" for any other function.
+	bound_to : KavaState.State, KavaReaderFunctions.Placing -> Str
+	bound_to = |reader, placing| {
+		kind = |at| KavaState.token_at(reader, at).kind
+		is_expression = placing.kind == Function and placing.name == "" and placing.site >= 2
+		before = placing.site.minus_saturated(1)
+		is_assigned = kind(placing.site) == Name("function") and kind(before) == Punct("=")
+		if is_expression and is_assigned {
+			match kind(placing.site - 2) {
+				Name(word) => word
+				_ => ""
+			}
+		} else {
+			""
+		}
+	}
+
+	## The reader having met a function's parameters, their holds recorded
+	## for the ownership rules when any is held.
+	with_holds : KavaState.State,
+	{
+		site : U64,
+		parameters : List(KavaChecks.Parameter),
+	} -> KavaState.State
+	with_holds = |reader, met| {
+		if met.parameters.all(|parameter| parameter.hold == Shared) {
+			reader
+		} else {
+			holds = met.parameters.map(
+				|parameter| {
+					name: match parameter.name {
+						Named(word) => word
+						Patterned => ""
+					},
+					hold: parameter.hold,
+				},
+			)
+			{
+				..reader,
+				parameter_holds: reader.parameter_holds.append({ site: met.site, holds: holds }),
+			}
+		}
+	}
+
+	Clauses : {
+		required : List(KavaChecks.Clause),
+		ensured : List(KavaChecks.Clause),
+		olds : List(KavaChecks.Old),
+		claims : List(KavaState.Claim),
+		# In `Proved` mode, each `requires` and `ensures`, which KavaContracts
+		# proves; `required`, `ensured` and `olds` are then empty, so no guard
+		# is written.
+		proved : List(KavaState.ProvedClause),
+	}
+
+	## A function's parts that make its contract, read apart.
+	ContractParts : {
+		parameters : List(KavaChecks.Parameter),
+		result : KavaReaderAnnotations.ResultType,
+		invariants : List(KavaChecks.Clause),
+	}
+
+	contract_of : KavaReaderFunctions.Clauses, KavaReaderFunctions.ContractParts -> KavaChecks.Contract
+	contract_of = |clauses, signature| {
+		parameters: signature.parameters,
+		result: signature.result,
+		required: clauses.required,
+		ensured: clauses.ensured,
+		invariants: signature.invariants,
+		olds: clauses.olds,
+	}
+
+	## The tokens `first` up to `past` as a check runs them: each `old(x)`
+	## the local that saves `x` at entry, numbered from the reader's count.
+	olds_in : KavaState.State,
+	KavaState.Stretch -> {
+		code : Str,
+		olds : List(KavaChecks.Old),
+		count : U64,
+	}
+	olds_in = |reader, stretch| {
+		first = stretch.first
+		past = stretch.past
+		var $pieces = []
+		var $olds = []
+		var $count = reader.olds
+		var $at = first
+		var $last_end = KavaState.token_at(reader, first).start
+		while $at < past {
+			here = KavaState.token_at(reader, $at)
+			space = if here.start > $last_end and $at > first {
+				" "
+			} else {
+				""
+			}
+			is_called = KavaState.token_at(reader, $at + 1).kind == Punct("(")
+			is_field = KavaState.token_at(reader, $at.minus_saturated(1)).kind == Punct(".")
+			is_old = here.kind == Name("old") and is_called and !is_field
+			if is_old {
+				closing = KavaState.past_closing(reader, $at + 1)
+				$count = $count + 1
+				local = "$kava_old_${$count.to_str()}"
+				$olds = $olds.append({
+					local: local,
+					code: KavaState.one_line(reader, { first: $at + 2, past: closing - 1 }),
+				})
+				$pieces = $pieces.append("${space}${local}")
+				$last_end = KavaState.token_at(reader, closing - 1).end
+				$at = closing
+			} else {
+				piece = KavaState.one_line(reader, { first: $at, past: $at + 1 })
+				$pieces = $pieces.append("${space}${piece}")
+				$last_end = here.end
+				$at = $at + 1
+			}
+		}
+		{
+			code: Str.join_with($pieces, ""),
+			olds: $olds,
+			count: $count,
+		}
+	}
+
+	## A function's contract, and its name, "" for none, and its cost claims,
+	## for counted mode.
+	Costing : {
+		contract : KavaChecks.Contract,
+		kind : KavaState.FunctionKind,
+		bound_to : Str,
+		name : Str,
+		claims : List(KavaState.Claim),
+		# Whether an `ensures` KavaContracts proves names `result` here.
+		proves_result : Bool,
+	}
+
+	## The reader having met a function's `requires` and `ensures` in
+	## `Proved` mode, recorded for KavaContracts.
+	with_contracted : KavaState.State,
+	{
+		site : U64,
+		name : Str,
+		parameters : List(KavaChecks.Parameter),
+		clauses : List(KavaState.ProvedClause),
+	} -> KavaState.State
+	with_contracted = |reader, met| {
+		if met.clauses.is_empty() {
+			reader
+		} else {
+			parameters = met.parameters.map(
+				|parameter| {
+					name: match parameter.name {
+						Named(word) => word
+						Patterned => ""
+					},
+					shape: parameter.shape,
+				},
+			)
+			contracted = {
+				site: met.site,
+				name: met.name,
+				parameters,
+				clauses: met.clauses,
+			}
+			{ ..reader, contracted_functions: reader.contracted_functions.append(contracted) }
+		}
+	}
+
+	## Nothing, or a fault when ordinary code in a body whose ways out are
+	## checked names `result`, which the checks name the value returned.
+	result_kept_apart : KavaState.State, KavaState.Stretch -> Try({}, Lexer.Fault)
+	result_kept_apart = |reader, stretch| {
+		is_inside = |met| met.index >= stretch.first and met.index < stretch.past
+		is_variable = |met| met.code != Clausal and met.role != Field and met.role != FieldWritten
+		is_result = |met| is_inside(met) and is_variable(met)
+		named = reader.results_named.find_first(is_result)
+		match named {
+			Ok(met) => Err({
+				why: KavaReaderFunctions.result_named,
+				line: met.line,
+				column: met.column,
+			})
+			Err(NotFound) => Ok({})
+		}
+	}
+
+	## The refusal of a variable named `result` where checks name the value
+	## returned so.
+	result_named : Str
+	result_named = Str.concat(
+		"`result` names the value an `ensures` or a result's type checks:",
+		" rename this variable",
+	)
+}
