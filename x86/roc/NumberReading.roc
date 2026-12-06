@@ -43,19 +43,30 @@ NumberReading :: [].{
 	number_of_value : Str
 	number_of_value = "runtime_number_of_value"
 
+	## The registers every routine here may change (the header), the one
+	## home of that list: a caller keeps each it reads after the call.
+	changed_registers : List(X86.Register)
+	changed_registers = [Rax, Rcx, Rdx, Rsi, Rdi, R8, R9, R10, R11]
+
 	## The statements that make the value in `reg`, given for a place, a
 	## number as node makes one (`number_of_value`: a number as it is, a
 	## string by its digits, `undefined`, `null` and a boolean), keeping the
-	## registers `kept` across the call. They change what a runtime routine
-	## may.
+	## registers `kept` across the call. Every other register of
+	## `changed_registers` but `reg` holds no value after them, and nor do
+	## `xmm0` and `xmm1`: a caller keeps each it reads later, or writes it
+	## again (`runtime_index_of`'s r9).
 	place_number_items : X86.Register, List(X86.Register) -> List(Assembly.Statement)
-	place_number_items = |reg, kept|
+	place_number_items = |reg, kept| {
+		# Only a register the reader may change needs saving.
+		changed = NumberReading.changed_registers.map(X86.register_index)
+		saved = kept.keep_if(|held| changed.contains(X86.register_index(held)))
 		[
-			kept.map(|held| Emit.save(held)),
+			saved.map(|held| Emit.save(held)),
 			[Emit.mov(Rdi, reg), Emit.call(NumberReading.number_of_value)],
-			kept.fold([], |restores, held| [Emit.restore(held)].concat(restores)),
+			saved.fold([], |restores, held| [Emit.restore(held)].concat(restores)),
 			[Emit.mov(reg, Rax)],
 		].join()
+	}
 
 	## `parseInt` of the value `rdi` with the radix `rsi` (`undefined` when
 	## none is given), in `rax` (the header).

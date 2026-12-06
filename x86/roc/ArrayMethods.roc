@@ -427,11 +427,11 @@ slice_items = {
 			Emit.restore(Rbp),
 			Emit.ret,
 		])
-	# A place given as a number, made a whole one counted from the start:
-	# from the end when negative, then held between 0 and the length (r9).
+	# A place made a number (`slice_places`), made a whole one counted from
+	# the start: from the end when negative, then held between 0 and the
+	# length (r9).
 	place = |{ reg, label }|
 		[
-			RuntimeBuilders.unless_number_items({ reg, label: "runtime_slice_not_a_number" }),
 			RuntimeBuilders.integer_place_items({ reg, label: "${label}_whole" }),
 			[
 				Emit.cmp_imm(reg, 0),
@@ -562,8 +562,7 @@ slice_items = {
 			Emit.mark("runtime_slice_string_boxed"),
 		])
 		.concat(RuntimeBuilders.boxed_string_items)
-		.concat([Emit.ret, Emit.mark("runtime_slice_not_a_number")])
-		.concat(RuntimeBuilders.stopping_items("runtime_text_slice_place"))
+		.concat([Emit.ret])
 	# The place is made a number, then whole (`charAt(2.7)` reads place 2,
 	# `charAt(NaN)` place 0, `charAt("1")` place 1) before the index read.
 	char_at = [
@@ -712,7 +711,10 @@ search_items = {
 		Emit.jcc(B, "runtime_index_of_started"),
 	]
 		.concat(NumberReading.place_number_items(Rdx, [Rdi, Rsi, R11]))
+		# The reader may change r9 (NumberReading.changed_registers): zeroed
+		# again for a NaN place.
 		.concat([
+			Emit.zero(R9),
 			Emit.to_xmm(Xmm0, Rdx),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
 			Emit.jcc(P, "runtime_index_of_started"),

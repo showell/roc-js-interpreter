@@ -197,10 +197,6 @@ texts = [
 			" is not compiled yet\n",
 		),
 	),
-	(
-		"runtime_text_slice_place",
-		"x86: `slice` from a place that is not a number is not compiled yet\n",
-	),
 	("runtime_text_empty_object", "{}"),
 	("runtime_text_ref_open", "<ref *"),
 	("runtime_text_ref_close", "> "),
