@@ -1262,7 +1262,6 @@ TypedLowering :: [].{
 		$pairs
 	}
 
-
 }
 
 ## The place an instruction that may trap carries, the one kava's trap names.
