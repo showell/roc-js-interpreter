@@ -69,7 +69,7 @@
 ## - **The roots are conservative.** Every general register and every xmm
 ##   register is pushed, and the machine stack is read word by word, from
 ##   `rsp` to the stack's base (the program's entry's `rsp`), and so are the
-##   runtime's places past `r13` (`Heap.runtime_roots_size` bytes: the
+##   runtime's places past `r13` (`HeapState.runtime_roots_size` bytes: the
 ##   timers' list is the one that holds a block). A word is a possible
 ##   pointer as it is, or with its tag cleared when its top 16 bits are a
 ##   pointer's tag (0xFFFA and up); `Heap.block_start` finds its block, or
@@ -98,6 +98,7 @@ import Assembly
 import Boxing
 import Emit
 import HeapKinds
+import HeapState
 import RuntimeBuilders
 import X86
 
@@ -255,29 +256,29 @@ Heap :: [].{
 	} -> List(Assembly.Statement)
 	allocate_known_written_items = |{ kind, size, label, written }| {
 		asked = (size + HeapKinds.kind_layout(kind).kept + 7) // 8 * 8
-		class = class_of(asked)
-		block = class_block(class)
+		class = HeapState.class_of(asked)
+		block = HeapState.class_block(class)
 		slow = "${label}_alloc_shared"
 		bump = "${label}_alloc_bump"
 		header = "${label}_alloc_header"
 		done = "${label}_alloc_done"
 		called = [Emit.imm(Rdi, size), Emit.call(Heap.allocate(kind))]
-		if class > most_class {
+		if class > HeapState.most_class {
 			called
 		} else {
-			next_place = known_class_place({ class, past: 0 })
-			free_place = known_class_place({ class, past: 16 })
+			next_place = HeapState.known_class_place({ class, past: 0 })
+			free_place = HeapState.known_class_place({ class, past: 16 })
 			[
 				Emit.mark("${label}_alloc"),
-				Emit.load(Rax, in_use_place),
+				Emit.load(Rax, HeapState.in_use_place),
 				Emit.plus_imm(Rax, block),
-				Emit.load(Rdi, threshold_place),
+				Emit.load(Rdi, HeapState.threshold_place),
 				Emit.cmp(Rax, Rdi),
 				Emit.jcc(A, slow),
 				Emit.load(Rdi, free_place),
 				Emit.test(Rdi, Rdi),
 				Emit.jcc(E, bump),
-				Emit.store(in_use_place, Rax),
+				Emit.store(HeapState.in_use_place, Rax),
 				Emit.load(Rax, Emit.mem(Rdi, 8)),
 				Emit.store(free_place, Rax),
 				Emit.jmp(header),
@@ -285,9 +286,9 @@ Heap :: [].{
 				# lies at a page's start: its low 16 bits are 0.
 				Emit.mark(bump),
 				Emit.load(Rdi, next_place),
-				Emit.shl(Rdi, 64 - page_bits),
+				Emit.shl(Rdi, 64 - HeapState.page_bits),
 				Emit.jcc(E, slow),
-				Emit.store(in_use_place, Rax),
+				Emit.store(HeapState.in_use_place, Rax),
 				Emit.load(Rdi, next_place),
 				Emit.lea(Rax, Emit.mem(Rdi, block)),
 				Emit.store(next_place, Rax),
@@ -298,9 +299,9 @@ Heap :: [].{
 			]
 				.concat(zeroed_words_items({ from: written, words: asked // 8 }))
 				.concat([
-					Emit.load(Rax, Heap.allocations_place),
+					Emit.load(Rax, HeapState.allocations_place),
 					Emit.plus_imm(Rax, 1),
-					Emit.store(Heap.allocations_place, Rax),
+					Emit.store(HeapState.allocations_place, Rax),
 					Emit.imm(Rax, HeapKinds.kind_code(kind) * HeapKinds.kind_place + asked),
 					Emit.store(Emit.mem(Rdi, 0), Rax),
 					Emit.lea(Rax, Emit.mem(Rdi, 8)),
@@ -360,140 +361,7 @@ Heap :: [].{
 		[checked, named, detail_texts].join()
 	}
 
-	## The walk's mode, which the start sets from the program's first
-	## argument: 0 none, 1 a walk at the exit and at a stop (`heapwalk`), 2
-	## a walk and its counts written at the exit (`heapstat`), 3 a collection
-	## at every allocation, each followed by a walk, and a walk at the exit
-	## and at a stop (`gcalways`, the torture tier's), 4 the same but with a
-	## collection each time `sample_bytes` more are taken (`gcsample`, the
-	## torture tier's for a program too big for a collection at every
-	## allocation).
-	mode_place : X86.Mem
-	mode_place = Emit.mem(R15, 16)
-
-	## The walk's counts, which `Heap.walk` sets: the blocks, the bytes asked,
-	## the bytes their blocks hold, and the pages taken.
-	blocks_place : X86.Mem
-	blocks_place = Emit.mem(R15, 24)
-
-	asked_place : X86.Mem
-	asked_place = Emit.mem(R15, 32)
-
-	held_place : X86.Mem
-	held_place = Emit.mem(R15, 40)
-
-	pages_place : X86.Mem
-	pages_place = Emit.mem(R15, 48)
-
-	## The most pages the heap has reached, free pages among them, and the
-	## collections run.
-	peak_place : X86.Mem
-	peak_place = Emit.mem(R15, 112)
-
-	collections_place : X86.Mem
-	collections_place = Emit.mem(R15, 104)
-
-	## The blocks allocated in the whole run, large ones among them.
-	allocations_place : X86.Mem
-	allocations_place = Emit.mem(R15, 144)
-
-	## The bytes of the heap: the program stops, out of memory, past them.
-	## The mapping reserves nothing (`MAP_NORESERVE`), so only the pages a
-	## program touches are memory.
-	mapped_size : I64
-	mapped_size = 0x80000000
-
-	## The bytes mapped: the state and the heap, then the mark stack, 8 bytes
-	## for each 16 of the heap, room for a mark of every block.
-	mapping_size : I64
-	mapping_size = Heap.mapped_size + Heap.mapped_size // 2
-
-	## The mapping's last 8 bytes, which the mark stack never reaches (a heap
-	## of fewer than `mapped_size` bytes holds fewer than `mapped_size // 16`
-	## blocks): js-x86's `guardsflip` mode counts there the side exits'
-	## tests its programs make (Lowering's `flip_items`). No other program
-	## touches it.
-	spare_place : X86.Mem
-	spare_place = Emit.mem(R14, Heap.mapped_size // 2 - 8)
-
-	## The runtime's places past `r13` that the collector reads as roots:
-	## all of them before the output buffer (Runtime's `buffer_place`).
-	runtime_roots_size : I64
-	runtime_roots_size = 96
-
-	## The stack pointer at the program's entry, which the start keeps: the
-	## kernel's argument count is there, then the arguments' addresses, 8
-	## bytes each.
-	entry_stack_place : X86.Mem
-	entry_stack_place = stack_base_place
-
-	## The heap's start: with `r15` at the state and `r14` at the heap's end,
-	## the stack's base kept, the first page placed, each class's block size
-	## set, the walk's mode taken from the first argument (`[rsp + 16]`, at
-	## the program's entry) and the threshold set. It changes `rax` and
 	## `rcx`.
-	start_items : List(Assembly.Statement)
-	start_items = [
-		Emit.store(stack_base_place, Rsp),
-		Emit.lea(Rax, Emit.mem(R15, state_size + page_size - 1)),
-		Emit.bit_and_imm(Rax, 0 - page_size),
-		Emit.store(next_page_place, Rax),
-		Emit.store(first_page_place, Rax),
-		Emit.imm(Rax, least_block),
-		Emit.lea(Rcx, Emit.mem(R15, classes_place + 8)),
-		Emit.mark("runtime_heap_class_sized"),
-		Emit.store(Emit.mem(Rcx, 0), Rax),
-		Emit.plus_imm(Rcx, class_bytes),
-		Emit.plus(Rax, Rax),
-		Emit.cmp_imm(Rax, most_block),
-		Emit.jcc(Be, "runtime_heap_class_sized"),
-		# No page is left to sweep before the first collection.
-		Emit.imm(Rax, swept_all),
-		Emit.lea(Rcx, Emit.mem(R15, classes_place + 24)),
-		Emit.mark("runtime_heap_class_swept"),
-		Emit.store(Emit.mem(Rcx, 0), Rax),
-		Emit.plus_imm(Rcx, class_bytes),
-		Emit.lea(Rax, Emit.mem(R15, table_place + 24)),
-		Emit.cmp(Rcx, Rax),
-		Emit.imm(Rax, swept_all),
-		Emit.jcc(B, "runtime_heap_class_swept"),
-		Emit.load(Rcx, Emit.mem(Rsp, 0)),
-		Emit.cmp_imm(Rcx, 2),
-		Emit.jcc(B, "runtime_heap_moded"),
-		Emit.load(Rcx, Emit.mem(Rsp, 16)),
-		Emit.byte_load(Rax, Emit.mem(Rcx, 8)),
-		Emit.test(Rax, Rax),
-		Emit.jcc(Ne, "runtime_heap_moded"),
-		Emit.load(Rcx, Emit.mem(Rcx, 0)),
-		Emit.imm(Rax, word_bits("heapwalk")),
-		Emit.cmp(Rcx, Rax),
-		Emit.jcc(Ne, "runtime_heap_mode_stat"),
-		Emit.imm(Rax, 1),
-		Emit.store(Heap.mode_place, Rax),
-		Emit.jmp("runtime_heap_moded"),
-		Emit.mark("runtime_heap_mode_stat"),
-		Emit.imm(Rax, word_bits("heapstat")),
-		Emit.cmp(Rcx, Rax),
-		Emit.jcc(Ne, "runtime_heap_mode_always"),
-		Emit.imm(Rax, 2),
-		Emit.store(Heap.mode_place, Rax),
-		Emit.jmp("runtime_heap_moded"),
-		Emit.mark("runtime_heap_mode_always"),
-		Emit.imm(Rax, word_bits("gcalways")),
-		Emit.cmp(Rcx, Rax),
-		Emit.jcc(Ne, "runtime_heap_mode_sample"),
-		Emit.imm(Rax, torture_mode),
-		Emit.store(Heap.mode_place, Rax),
-		Emit.jmp("runtime_heap_moded"),
-		Emit.mark("runtime_heap_mode_sample"),
-		Emit.imm(Rax, word_bits("gcsample")),
-		Emit.cmp(Rcx, Rax),
-		Emit.jcc(Ne, "runtime_heap_moded"),
-		Emit.imm(Rax, sampled_mode),
-		Emit.store(Heap.mode_place, Rax),
-		Emit.mark("runtime_heap_moded"),
-		Emit.call("runtime_gc_threshold"),
-	]
 
 	## Every routine of the heap's: the kinds' entries, the allocator, the
 	## block start, the collector and the walk.
@@ -515,24 +383,6 @@ Heap :: [].{
 	].join()
 }
 
-## The class of a block of `asked` bytes, rounded to 8, as the shared path
-## takes it: the highest bit of `asked + 7`, or-ed with 8 so it is at least
-## `least_class`.
-class_of : I64 -> I64
-class_of = |asked| {
-	var $class = 0
-	var $power = 1
-	while $power * 2 <= asked + 7 {
-		$power = $power * 2
-		$class = $class + 1
-	}
-	if $class < least_class {
-		least_class
-	} else {
-		$class
-	}
-}
-
 ## The stores of `rax`, which holds 0, to the words from `from` up to
 ## `words` past the header of the block whose header is at `rdi`.
 zeroed_words_items : { from : I64, words : I64 } -> List(Assembly.Statement)
@@ -544,56 +394,10 @@ zeroed_words_items = |{ from, words }| {
 	$out
 }
 
-## The block size of a class: 2 times 2 to its power.
-class_block : I64 -> I64
-class_block = |class| {
-	var $block = 2
-	for _ in 0..<class {
-		$block = $block * 2
-	}
-	$block
-}
-
-## The place `past` bytes into `class`'s places in the heap's state.
-known_class_place : { class : I64, past : I64 } -> X86.Mem
-known_class_place = |{ class, past }| Emit.mem(
-	R15,
-	classes_place + class_bytes * (class - least_class) + past,
-)
-
-## An empty block takes the least class's 16 bytes.
-expect class_block(class_of(0)) == 16
-
-## A block of 8 bytes and its header fit the least class.
-expect class_block(class_of(8)) == 16
-
-## 16 bytes and a header need the next class, 32.
-expect class_block(class_of(16)) == 32
-
-## 56 bytes and a header fill a class of 64 exactly.
-expect class_block(class_of(56)) == 64
-
-## A new object's 104 bytes and its header take a class of 128.
-expect class_block(class_of(104)) == 128
-
-## The biggest block a page of blocks holds is in the most class.
-expect class_of(32760) == most_class
-
-## A block past it is in no class of a page: the shared path takes it.
-expect class_of(32768) == most_class + 1
-
-## The modes of the torture tier: a collection at every allocation, and one
-## each time `sample_bytes` more are taken.
-torture_mode : I64
-torture_mode = 3
-
-sampled_mode : I64
-sampled_mode = 4
-
 ## The bytes taken between two collections in the sampled mode: a page's
 ## worth of blocks.
 sample_bytes : I64
-sample_bytes = page_size
+sample_bytes = HeapState.page_size
 
 ## The threshold's floor: a program that keeps little collects once this
 ## many bytes are taken since the last collection.
@@ -604,167 +408,6 @@ least_threshold = 8 * 1024 * 1024
 ## when that passes `least_threshold`.
 growth : I64
 growth = 2
-
-## A page's size, and the bits an address within one takes.
-page_size : I64
-page_size = 0x10000
-
-page_bits : U8
-page_bits = 16
-
-## The least block and the most a page of blocks holds; past it a block
-## takes pages of its own. A class is named by its block size's highest
-## bit, `least_class` to `most_class`.
-least_block : I64
-least_block = 16
-
-most_block : I64
-most_block = 32768
-
-least_class : I64
-least_class = 3
-
-most_class : I64
-most_class = 14
-
-## The page table's marks of a large block's pages.
-large_first : I64
-large_first = 0x80
-
-large_rest : I64
-large_rest = 0x81
-
-## The state's places past `r15`, as the module's header lays them out,
-## past the walk's (`Heap.mode_place` to `Heap.pages_place`): the bytes taken
-## since the last collection with those it found live, the threshold, the
-## live bytes the last collection found, the first free pages' run, the
-## sweep's run being made and its pages, the collections run, the most
-## pages reached, the walk's free blocks and free pages, the stack's base
-## and the blocks allocated.
-next_page_place : X86.Mem
-next_page_place = Emit.mem(R15, 0)
-
-first_page_place : X86.Mem
-first_page_place = Emit.mem(R15, 8)
-
-in_use_place : X86.Mem
-in_use_place = Emit.mem(R15, 56)
-
-threshold_place : X86.Mem
-threshold_place = Emit.mem(R15, 64)
-
-live_place : X86.Mem
-live_place = Emit.mem(R15, 72)
-
-runs_offset : I64
-runs_offset = 80
-
-runs_place : X86.Mem
-runs_place = Emit.mem(R15, runs_offset)
-
-run_start_place : X86.Mem
-run_start_place = Emit.mem(R15, 88)
-
-run_pages_place : X86.Mem
-run_pages_place = Emit.mem(R15, 96)
-
-free_blocks_place : X86.Mem
-free_blocks_place = Emit.mem(R15, 120)
-
-free_pages_place : X86.Mem
-free_pages_place = Emit.mem(R15, 128)
-
-stack_base_place : X86.Mem
-stack_base_place = Emit.mem(R15, 136)
-
-## The walk's two places for a page of blocks not swept yet: its count of
-## marked blocks, and how many of them the walk has still to meet.
-walk_unswept_place : X86.Mem
-walk_unswept_place = Emit.mem(R15, 152)
-
-walk_marks_left_place : X86.Mem
-walk_marks_left_place = Emit.mem(R15, 160)
-
-## The subject of a heap check that failed, for the stop's detail: its
-## address, and what it is (`subject_code`: 0 none, a block or a page).
-subject_place : X86.Mem
-subject_place = Emit.mem(R15, 168)
-
-subject_kind_place : X86.Mem
-subject_kind_place = Emit.mem(R15, 176)
-
-## Each class's 32 bytes: its next block (0), its block size (8), its free
-## list's first block (16) and its sweep's cursor (24), the number of the
-## page the lazy sweep looks at next for a page of the class not swept yet,
-## or `swept_all` once it has found none left.
-classes_place : I64
-classes_place = 184
-
-## The sweep's cursor of a class that has no page left to sweep: past every
-## page the heap could hold.
-swept_all : I64
-swept_all = table_size
-
-class_bytes : I64
-class_bytes = 32
-
-class_shift : U8
-class_shift = 5
-
-class_count : I64
-class_count = most_class - least_class + 1
-
-table_place : I64
-table_place = classes_place + class_bytes * class_count
-
-## The page table's room: one byte for each page the heap could hold.
-table_size : I64
-table_size = Heap.mapped_size // page_size
-
-## The page counts' room: 8 bytes for each page the heap could hold, the
-## marked blocks the last collection found in the page and the lazy sweep
-## has yet to sweep (0 once the page is swept, and for any page but a page
-## of blocks).
-counts_place : I64
-counts_place = table_place + table_size
-
-state_size : I64
-state_size = counts_place + table_size * 8
-
-## The count of the page whose number is in `index`.
-count_entry : X86.Register -> X86.Mem
-count_entry = |index| Based({
-	base: R15,
-	index: Scaled({ reg: index, scale: Times8 }),
-	displacement: counts_place.to_i32_wrap(),
-})
-
-## The place of a class's next block, the class's offset (its highest bit
-## times 32) in `offset`; its block size is 8 bytes on, its free list 16.
-class_place : { offset : X86.Register, past : I64 } -> X86.Mem
-class_place = |{ offset, past }| Emit.mem_index({
-	base: R15,
-	index: offset,
-	displacement: classes_place - class_bytes * least_class + past,
-})
-
-## The page table's byte of the page whose number is in `index`.
-table_entry : X86.Register -> X86.Mem
-table_entry = |index| Emit.mem_index({ base: R15, index, displacement: table_place })
-
-## The eight bytes of a word of 8 letters as a little-endian integer.
-word_bits : Str -> I64
-word_bits = |word| {
-	var $last_first = []
-	for byte in word.to_utf8() {
-		$last_first = [byte].concat($last_first)
-	}
-	var $bits = 0
-	for byte in $last_first {
-		$bits = $bits * 256 + byte.to_i64()
-	}
-	$bits
-}
 
 ## A register or-ed with another.
 or_item : X86.Register, X86.Register -> Assembly.Statement
@@ -786,9 +429,9 @@ unmark_item = Instruction(
 page_number_items : X86.Register -> List(Assembly.Statement)
 page_number_items = |to| [
 	Emit.mov(to, Rsi),
-	Emit.load(Rax, first_page_place),
+	Emit.load(Rax, HeapState.first_page_place),
 	Emit.minus(to, Rax),
-	Emit.shr(to, page_bits),
+	Emit.shr(to, HeapState.page_bits),
 ]
 
 ## The threshold the bytes taken must pass for a collection: `growth` times
@@ -799,7 +442,7 @@ page_number_items = |to| [
 threshold_items : List(Assembly.Statement)
 threshold_items = [
 	Emit.mark("runtime_gc_threshold"),
-	Emit.load(Rax, live_place),
+	Emit.load(Rax, HeapState.live_place),
 	Emit.imm(Rcx, growth),
 	Instruction(Imul({ to: Rax, from: Rcx })),
 	Emit.imm(Rcx, least_threshold),
@@ -807,17 +450,17 @@ threshold_items = [
 	Emit.jcc(Ae, "runtime_gc_threshold_floored"),
 	Emit.mov(Rax, Rcx),
 	Emit.mark("runtime_gc_threshold_floored"),
-	Emit.load(Rcx, Heap.mode_place),
-	Emit.cmp_imm(Rcx, torture_mode),
+	Emit.load(Rcx, HeapState.mode_place),
+	Emit.cmp_imm(Rcx, HeapState.torture_mode),
 	Emit.jcc(B, "runtime_gc_threshold_set"),
 	Emit.jcc(Ne, "runtime_gc_threshold_sampled"),
 	Emit.zero(Rax),
 	Emit.jmp("runtime_gc_threshold_set"),
 	Emit.mark("runtime_gc_threshold_sampled"),
-	Emit.load(Rax, live_place),
+	Emit.load(Rax, HeapState.live_place),
 	Emit.plus_imm(Rax, sample_bytes),
 	Emit.mark("runtime_gc_threshold_set"),
-	Emit.store(threshold_place, Rax),
+	Emit.store(HeapState.threshold_place, Rax),
 	Emit.ret,
 ]
 
@@ -919,10 +562,10 @@ allocate_items = [
 	Emit.mark("runtime_allocate_kind"),
 	Emit.save(Rcx),
 	Emit.save(Rdx),
-	Emit.load(Rdx, Heap.allocations_place),
+	Emit.load(Rdx, HeapState.allocations_place),
 	Emit.plus_imm(Rdx, 1),
-	Emit.store(Heap.allocations_place, Rdx),
-	Emit.imm(Rdx, Heap.mapped_size),
+	Emit.store(HeapState.allocations_place, Rdx),
+	Emit.imm(Rdx, HeapState.mapped_size),
 	Emit.cmp(Rdi, Rdx),
 	Emit.jcc(Ae, Heap.too_big),
 	Emit.plus_imm(Rdi, 7),
@@ -937,42 +580,42 @@ allocate_items = [
 	),
 	Instruction(Bsr({ to: Rcx, from: Rcx })),
 	or_item(Rdi, Rax),
-	Emit.cmp_imm(Rcx, most_class),
+	Emit.cmp_imm(Rcx, HeapState.most_class),
 	Emit.jcc(A, "runtime_allocate_large"),
-	Emit.shl(Rcx, class_shift),
-	Emit.load(Rax, in_use_place),
-	Emit.load(Rdx, class_place({ offset: Rcx, past: 8 })),
+	Emit.shl(Rcx, HeapState.class_shift),
+	Emit.load(Rax, HeapState.in_use_place),
+	Emit.load(Rdx, HeapState.class_place({ offset: Rcx, past: 8 })),
 	Emit.plus(Rax, Rdx),
-	Emit.store(in_use_place, Rax),
-	Emit.load(Rdx, threshold_place),
+	Emit.store(HeapState.in_use_place, Rax),
+	Emit.load(Rdx, HeapState.threshold_place),
 	Emit.cmp(Rax, Rdx),
 	Emit.jcc(A, "runtime_allocate_collect"),
 	Emit.mark("runtime_allocate_small"),
-	Emit.load(Rax, class_place({ offset: Rcx, past: 16 })),
+	Emit.load(Rax, HeapState.class_place({ offset: Rcx, past: 16 })),
 	Emit.test(Rax, Rax),
 	Emit.jcc(E, "runtime_allocate_sweep"),
 	Emit.mark("runtime_allocate_pop"),
 	Emit.load(Rdx, Emit.mem(Rax, 8)),
-	Emit.store(class_place({ offset: Rcx, past: 16 }), Rdx),
+	Emit.store(HeapState.class_place({ offset: Rcx, past: 16 }), Rdx),
 	Emit.jmp("runtime_allocate_header"),
 	# The free list is empty: the class's next page not swept yet, if it
 	# has one, is swept for it.
 	Emit.mark("runtime_allocate_sweep"),
-	Emit.load(Rdx, class_place({ offset: Rcx, past: 24 })),
-	Emit.cmp_imm(Rdx, swept_all),
+	Emit.load(Rdx, HeapState.class_place({ offset: Rcx, past: 24 })),
+	Emit.cmp_imm(Rdx, HeapState.swept_all),
 	Emit.jcc(E, "runtime_allocate_bump"),
 	Emit.call(lazy_sweep),
 	Emit.test(Rax, Rax),
 	Emit.jcc(Ne, "runtime_allocate_pop"),
 	Emit.mark("runtime_allocate_bump"),
-	Emit.load(Rax, class_place({ offset: Rcx, past: 0 })),
+	Emit.load(Rax, HeapState.class_place({ offset: Rcx, past: 0 })),
 	Emit.mov(Rdx, Rax),
-	Emit.bit_and_imm(Rdx, page_size - 1),
+	Emit.bit_and_imm(Rdx, HeapState.page_size - 1),
 	Emit.jcc(E, "runtime_allocate_page"),
 	Emit.mark("runtime_allocate_block"),
-	Emit.load(Rdx, class_place({ offset: Rcx, past: 8 })),
+	Emit.load(Rdx, HeapState.class_place({ offset: Rcx, past: 8 })),
 	Emit.plus(Rdx, Rax),
-	Emit.store(class_place({ offset: Rcx, past: 0 }), Rdx),
+	Emit.store(HeapState.class_place({ offset: Rcx, past: 0 }), Rdx),
 	# The header written, then the bytes asked zeroed, last first: a block
 	# swept lazily still holds what it held when it died.
 	Emit.mark("runtime_allocate_header"),
@@ -1008,17 +651,17 @@ allocate_items = [
 	Emit.call("runtime_take_pages"),
 	Emit.save(Rsi),
 	Emit.mov(Rsi, Rax),
-	Emit.load(Rdx, first_page_place),
+	Emit.load(Rdx, HeapState.first_page_place),
 	Emit.minus(Rsi, Rdx),
-	Emit.shr(Rsi, page_bits),
+	Emit.shr(Rsi, HeapState.page_bits),
 	Emit.mov(Rdx, Rcx),
-	Emit.shr(Rdx, class_shift),
-	Emit.byte_store(table_entry(Rsi), Dl),
+	Emit.shr(Rdx, HeapState.class_shift),
+	Emit.byte_store(HeapState.table_entry(Rsi), Dl),
 	# A page taken may hold what it held before it was freed, so the header
 	# of each of its blocks, at the class's stride, is cleared, last first:
 	# a block not taken yet must read as none to `Heap.block_start`.
-	Emit.load(Rdx, class_place({ offset: Rcx, past: 8 })),
-	Emit.lea(Rsi, Emit.mem(Rax, page_size)),
+	Emit.load(Rdx, HeapState.class_place({ offset: Rcx, past: 8 })),
+	Emit.lea(Rsi, Emit.mem(Rax, HeapState.page_size)),
 	Emit.save(Rdi),
 	Emit.zero(Rdi),
 	Emit.mark("runtime_allocate_page_clear"),
@@ -1037,34 +680,34 @@ allocate_items = [
 	Emit.mov(Rsi, Rdi),
 	Emit.shl(Rsi, 16),
 	Emit.shr(Rsi, 16),
-	Emit.plus_imm(Rsi, 8 + page_size - 1),
-	Emit.bit_and_imm(Rsi, 0 - page_size),
-	Emit.load(Rax, in_use_place),
+	Emit.plus_imm(Rsi, 8 + HeapState.page_size - 1),
+	Emit.bit_and_imm(Rsi, 0 - HeapState.page_size),
+	Emit.load(Rax, HeapState.in_use_place),
 	Emit.plus(Rax, Rsi),
-	Emit.store(in_use_place, Rax),
-	Emit.load(Rdx, threshold_place),
+	Emit.store(HeapState.in_use_place, Rax),
+	Emit.load(Rdx, HeapState.threshold_place),
 	Emit.cmp(Rax, Rdx),
 	Emit.jcc(Be, "runtime_allocate_large_go"),
 	Emit.call(Heap.collect),
 	Emit.mark("runtime_allocate_large_go"),
 	Emit.mov(Rax, Rsi),
-	Emit.shr(Rax, page_bits),
+	Emit.shr(Rax, HeapState.page_bits),
 	Emit.call("runtime_take_pages"),
 	Emit.store(Emit.mem(Rax, 0), Rdi),
 	Emit.mov(Rcx, Rsi),
-	Emit.shr(Rcx, page_bits),
+	Emit.shr(Rcx, HeapState.page_bits),
 	Emit.mov(Rsi, Rax),
-	Emit.load(Rdx, first_page_place),
+	Emit.load(Rdx, HeapState.first_page_place),
 	Emit.minus(Rax, Rdx),
-	Emit.shr(Rax, page_bits),
-	Emit.imm(Rdx, large_first),
-	Emit.byte_store(table_entry(Rax), Dl),
-	Emit.imm(Rdx, large_rest),
+	Emit.shr(Rax, HeapState.page_bits),
+	Emit.imm(Rdx, HeapState.large_first),
+	Emit.byte_store(HeapState.table_entry(Rax), Dl),
+	Emit.imm(Rdx, HeapState.large_rest),
 	Emit.mark("runtime_allocate_large_page"),
 	Emit.minus_imm(Rcx, 1),
 	Emit.jcc(E, "runtime_allocate_large_done"),
 	Emit.plus_imm(Rax, 1),
-	Emit.byte_store(table_entry(Rax), Dl),
+	Emit.byte_store(HeapState.table_entry(Rax), Dl),
 	Emit.jmp("runtime_allocate_large_page"),
 	# Its bytes asked zeroed, last first: its pages may hold what they held
 	# before they were freed.
@@ -1105,7 +748,7 @@ take_pages_items = [
 	Emit.save(Rdx),
 	Emit.save(Rsi),
 	# `rsi` is the address of the link to the run being looked at.
-	Emit.lea(Rsi, runs_place),
+	Emit.lea(Rsi, HeapState.runs_place),
 	Emit.mark("runtime_take_pages_next"),
 	Emit.load(Rcx, Emit.mem(Rsi, 0)),
 	Emit.test(Rcx, Rcx),
@@ -1119,7 +762,7 @@ take_pages_items = [
 	Emit.jcc(E, "runtime_take_pages_whole"),
 	Emit.minus(Rdx, Rax),
 	Emit.store(Emit.mem(Rcx, 8), Rdx),
-	Emit.shl(Rdx, page_bits),
+	Emit.shl(Rdx, HeapState.page_bits),
 	Emit.lea(
 		Rax,
 		Emit.mem_index({
@@ -1138,20 +781,20 @@ take_pages_items = [
 	Emit.mov(Rax, Rcx),
 	Emit.jmp("runtime_take_pages_taken"),
 	Emit.mark("runtime_take_pages_bump"),
-	Emit.shl(Rax, page_bits),
-	Emit.load(Rdx, next_page_place),
+	Emit.shl(Rax, HeapState.page_bits),
+	Emit.load(Rdx, HeapState.next_page_place),
 	Emit.plus(Rax, Rdx),
 	Emit.cmp(Rax, R14),
 	Emit.jcc(A, Heap.out_of_memory),
-	Emit.store(next_page_place, Rax),
+	Emit.store(HeapState.next_page_place, Rax),
 	Emit.mov(Rcx, Rax),
-	Emit.load(Rsi, first_page_place),
+	Emit.load(Rsi, HeapState.first_page_place),
 	Emit.minus(Rcx, Rsi),
-	Emit.shr(Rcx, page_bits),
-	Emit.load(Rsi, Heap.peak_place),
+	Emit.shr(Rcx, HeapState.page_bits),
+	Emit.load(Rsi, HeapState.peak_place),
 	Emit.cmp(Rcx, Rsi),
 	Emit.jcc(Be, "runtime_take_pages_peaked"),
-	Emit.store(Heap.peak_place, Rcx),
+	Emit.store(HeapState.peak_place, Rcx),
 	Emit.mark("runtime_take_pages_peaked"),
 	Emit.mov(Rax, Rdx),
 	Emit.mark("runtime_take_pages_taken"),
@@ -1168,22 +811,22 @@ take_pages_items = [
 block_start_items : List(Assembly.Statement)
 block_start_items = [
 	Emit.mark(Heap.block_start),
-	Emit.load(Rax, first_page_place),
+	Emit.load(Rax, HeapState.first_page_place),
 	Emit.cmp(Rdi, Rax),
 	Emit.jcc(B, "runtime_block_start_none"),
-	Emit.load(Rcx, next_page_place),
+	Emit.load(Rcx, HeapState.next_page_place),
 	Emit.cmp(Rdi, Rcx),
 	Emit.jcc(Ae, "runtime_block_start_none"),
 	Emit.mov(Rcx, Rdi),
 	Emit.minus(Rcx, Rax),
-	Emit.shr(Rcx, page_bits),
-	Emit.byte_load(Rdx, table_entry(Rcx)),
-	Emit.cmp_imm(Rdx, large_first),
+	Emit.shr(Rcx, HeapState.page_bits),
+	Emit.byte_load(Rdx, HeapState.table_entry(Rcx)),
+	Emit.cmp_imm(Rdx, HeapState.large_first),
 	Emit.jcc(Ae, "runtime_block_start_large"),
-	Emit.cmp_imm(Rdx, least_class),
+	Emit.cmp_imm(Rdx, HeapState.least_class),
 	Emit.jcc(B, "runtime_block_start_none"),
-	Emit.shl(Rdx, class_shift),
-	Emit.load(Rdx, class_place({ offset: Rdx, past: 8 })),
+	Emit.shl(Rdx, HeapState.class_shift),
+	Emit.load(Rdx, HeapState.class_place({ offset: Rdx, past: 8 })),
 	Instruction(Neg(Rdx)),
 	Instruction(
 		Alu({
@@ -1200,12 +843,12 @@ block_start_items = [
 	Emit.mark("runtime_block_start_large"),
 	Emit.jcc(E, "runtime_block_start_first"),
 	Emit.minus_imm(Rcx, 1),
-	Emit.byte_load(Rdx, table_entry(Rcx)),
-	Emit.cmp_imm(Rdx, large_first),
+	Emit.byte_load(Rdx, HeapState.table_entry(Rcx)),
+	Emit.cmp_imm(Rdx, HeapState.large_first),
 	Emit.jmp("runtime_block_start_large"),
 	Emit.mark("runtime_block_start_first"),
 	Emit.mov(Rdx, Rcx),
-	Emit.shl(Rdx, page_bits),
+	Emit.shl(Rdx, HeapState.page_bits),
 	Emit.plus(Rax, Rdx),
 	Emit.ret,
 	Emit.mark("runtime_block_start_none"),
@@ -1239,16 +882,6 @@ xmm_registers = [
 	Xmm15,
 ]
 
-## A list's items, last first.
-backwards : List(a) -> List(a)
-backwards = |list| {
-	var $out = []
-	for item in list {
-		$out = [item].concat($out)
-	}
-	$out
-}
-
 ## `runtime_gc_collect`: every register pushed, the last collection's sweep
 ## finished, the roots read, the mark stack traced to its bottom, the pages
 ## read by their counts, the threshold set again, and in
@@ -1258,11 +891,11 @@ backwards = |list| {
 collect_items : List(Assembly.Statement)
 collect_items = {
 	pushes = pushed_registers.map(Emit.save)
-	pops = backwards(pushed_registers.map(Emit.restore))
+	pops = HeapState.backwards(pushed_registers.map(Emit.restore))
 	xmm_pushes = xmm_registers.map(
 		|xmm| [Instruction(MovqFromXmm({ to: Rax, from: xmm })), Emit.save(Rax)],
 	)
-	xmm_pops = backwards(xmm_registers.map(|xmm| [Emit.restore(Rax), Emit.to_xmm(xmm, Rax)]))
+	xmm_pops = HeapState.backwards(xmm_registers.map(|xmm| [Emit.restore(Rax), Emit.to_xmm(xmm, Rax)]))
 	[
 		[Emit.mark(Heap.collect)],
 		pushes,
@@ -1272,10 +905,10 @@ collect_items = {
 			Emit.call("runtime_gc_finish"),
 			Emit.mov(R8, R14),
 			Emit.mov(R9, Rsp),
-			Emit.load(R10, stack_base_place),
+			Emit.load(R10, HeapState.stack_base_place),
 			Emit.call("runtime_gc_scan"),
 			Emit.mov(R9, R13),
-			Emit.lea(R10, Emit.mem(R13, Heap.runtime_roots_size)),
+			Emit.lea(R10, Emit.mem(R13, HeapState.runtime_roots_size)),
 			Emit.call("runtime_gc_scan"),
 			Emit.mark("runtime_gc_trace"),
 			Emit.cmp(R8, R14),
@@ -1306,8 +939,8 @@ collect_items = {
 			Emit.jmp("runtime_gc_trace"),
 			Emit.mark("runtime_gc_traced"),
 			Emit.call("runtime_gc_sweep"),
-			Emit.load(Rax, Heap.mode_place),
-			Emit.cmp_imm(Rax, torture_mode),
+			Emit.load(Rax, HeapState.mode_place),
+			Emit.cmp_imm(Rax, HeapState.torture_mode),
 			Emit.jcc(B, "runtime_gc_walked"),
 			Emit.call(Heap.walk),
 			Emit.mark("runtime_gc_walked"),
@@ -1431,9 +1064,9 @@ consider_items = {
 			or_item(Rdx, Rbp),
 			Emit.store(Emit.mem(Rax, 0), Rdx),
 			# Counted in its page's count, which the sweep reads.
-			Emit.load(Rdi, count_entry(Rcx)),
+			Emit.load(Rdi, HeapState.count_entry(Rcx)),
 			Emit.plus_imm(Rdi, 1),
-			Emit.store(count_entry(Rcx), Rdi),
+			Emit.store(HeapState.count_entry(Rcx), Rdi),
 			Emit.shr(Rdx, 48),
 		],
 		pointer_free
@@ -1465,26 +1098,26 @@ finish_items : List(Assembly.Statement)
 finish_items = [
 	Emit.mark("runtime_gc_finish"),
 	Emit.zero(Rsi),
-	Emit.load(Rdi, next_page_place),
-	Emit.load(Rax, first_page_place),
+	Emit.load(Rdi, HeapState.next_page_place),
+	Emit.load(Rax, HeapState.first_page_place),
 	Emit.minus(Rdi, Rax),
-	Emit.shr(Rdi, page_bits),
+	Emit.shr(Rdi, HeapState.page_bits),
 	Emit.zero(Rcx),
 	Emit.mark("runtime_gc_finish_page"),
 	Emit.cmp(Rsi, Rdi),
 	Emit.jcc(Ae, "runtime_gc_finished"),
-	Emit.load(Rax, count_entry(Rsi)),
+	Emit.load(Rax, HeapState.count_entry(Rsi)),
 	Emit.test(Rax, Rax),
 	Emit.jcc(E, "runtime_gc_finish_next"),
-	Emit.store(count_entry(Rsi), Rcx),
+	Emit.store(HeapState.count_entry(Rsi), Rcx),
 	Emit.mov(R9, Rsi),
-	Emit.shl(R9, page_bits),
-	Emit.load(Rax, first_page_place),
+	Emit.shl(R9, HeapState.page_bits),
+	Emit.load(Rax, HeapState.first_page_place),
 	Emit.plus(R9, Rax),
-	Emit.lea(R11, Emit.mem(R9, page_size)),
-	Emit.byte_load(Rdx, table_entry(Rsi)),
-	Emit.shl(Rdx, class_shift),
-	Emit.load(R10, class_place({ offset: Rdx, past: 8 })),
+	Emit.lea(R11, Emit.mem(R9, HeapState.page_size)),
+	Emit.byte_load(Rdx, HeapState.table_entry(Rsi)),
+	Emit.shl(Rdx, HeapState.class_shift),
+	Emit.load(R10, HeapState.class_place({ offset: Rdx, past: 8 })),
 	Emit.mark("runtime_gc_finish_block"),
 	Emit.load(Rax, Emit.mem(R9, 0)),
 	Emit.test(Rax, Rbp),
@@ -1527,30 +1160,30 @@ lazy_sweep_items = {
 		saved.map(Emit.save),
 		[
 			Emit.zero(Rax),
-			Emit.load(Rsi, class_place({ offset: Rcx, past: 24 })),
-			Emit.load(Rdi, next_page_place),
-			Emit.load(Rdx, first_page_place),
+			Emit.load(Rsi, HeapState.class_place({ offset: Rcx, past: 24 })),
+			Emit.load(Rdi, HeapState.next_page_place),
+			Emit.load(Rdx, HeapState.first_page_place),
 			Emit.minus(Rdi, Rdx),
-			Emit.shr(Rdi, page_bits),
+			Emit.shr(Rdi, HeapState.page_bits),
 			Emit.imm(Rdx, HeapKinds.mark_bit),
-			Emit.load(R10, class_place({ offset: Rcx, past: 8 })),
+			Emit.load(R10, HeapState.class_place({ offset: Rcx, past: 8 })),
 			Emit.mark("runtime_gc_lazy_page"),
 			Emit.cmp(Rsi, Rdi),
 			Emit.jcc(Ae, "runtime_gc_lazy_none"),
-			Emit.load(R11, count_entry(Rsi)),
+			Emit.load(R11, HeapState.count_entry(Rsi)),
 			Emit.test(R11, R11),
 			Emit.jcc(E, "runtime_gc_lazy_next"),
-			Emit.byte_load(R11, table_entry(Rsi)),
-			Emit.shl(R11, class_shift),
+			Emit.byte_load(R11, HeapState.table_entry(Rsi)),
+			Emit.shl(R11, HeapState.class_shift),
 			Emit.cmp(R11, Rcx),
 			Emit.jcc(Ne, "runtime_gc_lazy_next"),
 			Emit.zero(R11),
-			Emit.store(count_entry(Rsi), R11),
+			Emit.store(HeapState.count_entry(Rsi), R11),
 			Emit.mov(R8, Rsi),
-			Emit.shl(R8, page_bits),
-			Emit.load(R11, first_page_place),
+			Emit.shl(R8, HeapState.page_bits),
+			Emit.load(R11, HeapState.first_page_place),
 			Emit.plus(R8, R11),
-			Emit.lea(R9, Emit.mem(R8, page_size)),
+			Emit.lea(R9, Emit.mem(R8, HeapState.page_size)),
 			Emit.mark("runtime_gc_lazy_block"),
 			Emit.load(R11, Emit.mem(R8, 0)),
 			Emit.test(R11, Rdx),
@@ -1582,12 +1215,12 @@ lazy_sweep_items = {
 			Emit.plus_imm(Rsi, 1),
 			Emit.jmp("runtime_gc_lazy_page"),
 			Emit.mark("runtime_gc_lazy_none"),
-			Emit.imm(Rsi, swept_all),
+			Emit.imm(Rsi, HeapState.swept_all),
 			Emit.mark("runtime_gc_lazy_found"),
-			Emit.store(class_place({ offset: Rcx, past: 24 }), Rsi),
-			Emit.store(class_place({ offset: Rcx, past: 16 }), Rax),
+			Emit.store(HeapState.class_place({ offset: Rcx, past: 24 }), Rsi),
+			Emit.store(HeapState.class_place({ offset: Rcx, past: 16 }), Rax),
 		],
-		backwards(saved.map(Emit.restore)),
+		HeapState.backwards(saved.map(Emit.restore)),
 		[Emit.ret],
 	].join()
 }
@@ -1609,132 +1242,132 @@ sweep_items =
 		[
 			Emit.mark("runtime_gc_sweep"),
 			Emit.zero(Rax),
-			Emit.store(live_place, Rax),
-			Emit.store(runs_place, Rax),
-			Emit.store(run_start_place, Rax),
-			Emit.store(run_pages_place, Rax),
-			Emit.lea(Rcx, Emit.mem(R15, classes_place)),
-			Emit.imm(Rdx, class_count),
+			Emit.store(HeapState.live_place, Rax),
+			Emit.store(HeapState.runs_place, Rax),
+			Emit.store(HeapState.run_start_place, Rax),
+			Emit.store(HeapState.run_pages_place, Rax),
+			Emit.lea(Rcx, Emit.mem(R15, HeapState.classes_place)),
+			Emit.imm(Rdx, HeapState.class_count),
 			Emit.mark("runtime_gc_sweep_class"),
 			Emit.store(Emit.mem(Rcx, 0), Rax),
 			Emit.store(Emit.mem(Rcx, 16), Rax),
 			Emit.store(Emit.mem(Rcx, 24), Rax),
-			Emit.plus_imm(Rcx, class_bytes),
+			Emit.plus_imm(Rcx, HeapState.class_bytes),
 			Emit.minus_imm(Rdx, 1),
 			Emit.jcc(Ne, "runtime_gc_sweep_class"),
-			Emit.load(R8, first_page_place),
+			Emit.load(R8, HeapState.first_page_place),
 			Emit.mark("runtime_gc_sweep_page"),
-			Emit.load(Rax, next_page_place),
+			Emit.load(Rax, HeapState.next_page_place),
 			Emit.cmp(R8, Rax),
 			Emit.jcc(Ae, "runtime_gc_swept"),
 		],
-		page_mark_items,
+		HeapState.page_mark_items,
 		[
 			Emit.test(Rdx, Rdx),
 			Emit.jcc(E, "runtime_gc_sweep_free_page"),
-			Emit.cmp_imm(Rdx, large_first),
+			Emit.cmp_imm(Rdx, HeapState.large_first),
 			Emit.jcc(E, "runtime_gc_sweep_large"),
-			Emit.load(Rax, count_entry(Rcx)),
+			Emit.load(Rax, HeapState.count_entry(Rcx)),
 			Emit.test(Rax, Rax),
 			Emit.jcc(E, "runtime_gc_sweep_emptied"),
-			Emit.shl(Rdx, class_shift),
-			Emit.load(Rdx, class_place({ offset: Rdx, past: 8 })),
+			Emit.shl(Rdx, HeapState.class_shift),
+			Emit.load(Rdx, HeapState.class_place({ offset: Rdx, past: 8 })),
 			Instruction(Imul({ to: Rax, from: Rdx })),
-			Emit.load(Rdx, live_place),
+			Emit.load(Rdx, HeapState.live_place),
 			Emit.plus(Rdx, Rax),
-			Emit.store(live_place, Rdx),
+			Emit.store(HeapState.live_place, Rdx),
 			Emit.call("runtime_gc_run_close"),
-			Emit.plus_imm(R8, page_size),
+			Emit.plus_imm(R8, HeapState.page_size),
 			Emit.jmp("runtime_gc_sweep_page"),
 			# No block marked: the page is free.
 			Emit.mark("runtime_gc_sweep_emptied"),
 			Emit.zero(Rax),
-			Emit.byte_store(table_entry(Rcx), Al),
+			Emit.byte_store(HeapState.table_entry(Rcx), Al),
 			Emit.mark("runtime_gc_sweep_free_page"),
 			Emit.imm(Rax, 1),
 			Emit.call("runtime_gc_run_extend"),
-			Emit.plus_imm(R8, page_size),
+			Emit.plus_imm(R8, HeapState.page_size),
 			Emit.jmp("runtime_gc_sweep_page"),
 			# A large block, its pages' bytes in `r10`; the count the mark
 			# gave its first page cleared.
 			Emit.mark("runtime_gc_sweep_large"),
 			Emit.zero(Rax),
-			Emit.store(count_entry(Rcx), Rax),
+			Emit.store(HeapState.count_entry(Rcx), Rax),
 			Emit.load(Rax, Emit.mem(R8, 0)),
 			Emit.mov(R10, Rax),
 			Emit.shl(R10, HeapKinds.asked_shift),
 			Emit.shr(R10, HeapKinds.asked_shift),
-			Emit.plus_imm(R10, 8 + page_size - 1),
-			Emit.bit_and_imm(R10, 0 - page_size),
+			Emit.plus_imm(R10, 8 + HeapState.page_size - 1),
+			Emit.bit_and_imm(R10, 0 - HeapState.page_size),
 			Emit.test(Rax, Rbp),
 			Emit.jcc(E, "runtime_gc_sweep_large_dead"),
 			unmark_item,
 			Emit.store(Emit.mem(R8, 0), Rax),
 			Emit.call("runtime_gc_run_close"),
-			Emit.load(Rax, live_place),
+			Emit.load(Rax, HeapState.live_place),
 			Emit.plus(Rax, R10),
-			Emit.store(live_place, Rax),
+			Emit.store(HeapState.live_place, Rax),
 			Emit.plus(R8, R10),
 			Emit.jmp("runtime_gc_sweep_page"),
 			# Its pages free, as they are: a page is cleared when it is taken.
 			Emit.mark("runtime_gc_sweep_large_dead"),
 			Emit.mov(Rdx, R10),
-			Emit.shr(Rdx, page_bits),
+			Emit.shr(Rdx, HeapState.page_bits),
 			Emit.zero(Rax),
 			Emit.mark("runtime_gc_sweep_large_unmark"),
-			Emit.byte_store(table_entry(Rcx), Al),
+			Emit.byte_store(HeapState.table_entry(Rcx), Al),
 			Emit.plus_imm(Rcx, 1),
 			Emit.minus_imm(Rdx, 1),
 			Emit.jcc(Ne, "runtime_gc_sweep_large_unmark"),
 			Emit.mov(Rax, R10),
-			Emit.shr(Rax, page_bits),
+			Emit.shr(Rax, HeapState.page_bits),
 			Emit.call("runtime_gc_run_extend"),
 			Emit.plus(R8, R10),
 			Emit.jmp("runtime_gc_sweep_page"),
 			# A run open at the end gives its pages back to the bump.
 			Emit.mark("runtime_gc_swept"),
-			Emit.load(Rax, run_start_place),
+			Emit.load(Rax, HeapState.run_start_place),
 			Emit.test(Rax, Rax),
 			Emit.jcc(E, "runtime_gc_sweep_ended"),
-			Emit.store(next_page_place, Rax),
+			Emit.store(HeapState.next_page_place, Rax),
 			Emit.zero(Rax),
-			Emit.store(run_start_place, Rax),
+			Emit.store(HeapState.run_start_place, Rax),
 			Emit.mark("runtime_gc_sweep_ended"),
-			Emit.load(Rax, live_place),
-			Emit.store(in_use_place, Rax),
+			Emit.load(Rax, HeapState.live_place),
+			Emit.store(HeapState.in_use_place, Rax),
 			Emit.call("runtime_gc_threshold"),
-			Emit.load(Rax, Heap.collections_place),
+			Emit.load(Rax, HeapState.collections_place),
 			Emit.plus_imm(Rax, 1),
-			Emit.store(Heap.collections_place, Rax),
+			Emit.store(HeapState.collections_place, Rax),
 			Emit.ret,
 			# The free page at `r8` and the `rax` pages after it join the run
 			# being made, or start one. It changes `rcx`.
 			Emit.mark("runtime_gc_run_extend"),
-			Emit.load(Rcx, run_start_place),
+			Emit.load(Rcx, HeapState.run_start_place),
 			Emit.test(Rcx, Rcx),
 			Emit.jcc(Ne, "runtime_gc_run_extended"),
-			Emit.store(run_start_place, R8),
+			Emit.store(HeapState.run_start_place, R8),
 			Emit.zero(Rcx),
-			Emit.store(run_pages_place, Rcx),
+			Emit.store(HeapState.run_pages_place, Rcx),
 			Emit.mark("runtime_gc_run_extended"),
-			Emit.load(Rcx, run_pages_place),
+			Emit.load(Rcx, HeapState.run_pages_place),
 			Emit.plus(Rcx, Rax),
-			Emit.store(run_pages_place, Rcx),
+			Emit.store(HeapState.run_pages_place, Rcx),
 			Emit.ret,
 			# The run being made, if any, put first in the runs: its first
 			# page holds the next run's address and its count of pages. It
 			# changes `rax` and `rcx`.
 			Emit.mark("runtime_gc_run_close"),
-			Emit.load(Rcx, run_start_place),
+			Emit.load(Rcx, HeapState.run_start_place),
 			Emit.test(Rcx, Rcx),
 			Emit.jcc(E, "runtime_gc_run_closed"),
-			Emit.load(Rax, runs_place),
+			Emit.load(Rax, HeapState.runs_place),
 			Emit.store(Emit.mem(Rcx, 0), Rax),
-			Emit.load(Rax, run_pages_place),
+			Emit.load(Rax, HeapState.run_pages_place),
 			Emit.store(Emit.mem(Rcx, 8), Rax),
-			Emit.store(runs_place, Rcx),
+			Emit.store(HeapState.runs_place, Rcx),
 			Emit.zero(Rax),
-			Emit.store(run_start_place, Rax),
+			Emit.store(HeapState.run_start_place, Rax),
 			Emit.mark("runtime_gc_run_closed"),
 			Emit.ret,
 		],
@@ -1758,47 +1391,47 @@ walk_items = [
 	[
 		Emit.mark(Heap.walk),
 		Emit.zero(Rax),
-		Emit.store(Heap.blocks_place, Rax),
-		Emit.store(Heap.asked_place, Rax),
-		Emit.store(Heap.held_place, Rax),
-		Emit.store(Heap.pages_place, Rax),
-		Emit.store(free_blocks_place, Rax),
-		Emit.store(free_pages_place, Rax),
-		Emit.load(R8, first_page_place),
+		Emit.store(HeapState.blocks_place, Rax),
+		Emit.store(HeapState.asked_place, Rax),
+		Emit.store(HeapState.held_place, Rax),
+		Emit.store(HeapState.pages_place, Rax),
+		Emit.store(HeapState.free_blocks_place, Rax),
+		Emit.store(HeapState.free_pages_place, Rax),
+		Emit.load(R8, HeapState.first_page_place),
 		Emit.mark("runtime_heap_walk_page"),
-		Emit.load(Rax, next_page_place),
+		Emit.load(Rax, HeapState.next_page_place),
 		Emit.cmp(R8, Rax),
 		Emit.jcc(Ae, "runtime_heap_lists"),
 	],
-	page_mark_items,
+	HeapState.page_mark_items,
 	[
 		Emit.test(Rdx, Rdx),
 		Emit.jcc(Ne, "runtime_heap_walk_taken"),
-		Emit.load(Rax, count_entry(Rcx)),
+		Emit.load(Rax, HeapState.count_entry(Rcx)),
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("free_page_counted")),
-		Emit.load(Rax, free_pages_place),
+		Emit.load(Rax, HeapState.free_pages_place),
 		Emit.plus_imm(Rax, 1),
-		Emit.store(free_pages_place, Rax),
-		Emit.plus_imm(R8, page_size),
+		Emit.store(HeapState.free_pages_place, Rax),
+		Emit.plus_imm(R8, HeapState.page_size),
 		Emit.jmp("runtime_heap_walk_page"),
 		Emit.mark("runtime_heap_walk_taken"),
-		Emit.load(Rax, Heap.pages_place),
+		Emit.load(Rax, HeapState.pages_place),
 		Emit.plus_imm(Rax, 1),
-		Emit.store(Heap.pages_place, Rax),
-		Emit.cmp_imm(Rdx, large_first),
+		Emit.store(HeapState.pages_place, Rax),
+		Emit.cmp_imm(Rdx, HeapState.large_first),
 		Emit.jcc(E, "runtime_heap_walk_large"),
-		Emit.cmp_imm(Rdx, least_class),
+		Emit.cmp_imm(Rdx, HeapState.least_class),
 		Emit.jcc(B, bad("page_class")),
-		Emit.cmp_imm(Rdx, most_class),
+		Emit.cmp_imm(Rdx, HeapState.most_class),
 		Emit.jcc(A, bad("page_class")),
-		Emit.load(Rax, count_entry(Rcx)),
-		Emit.store(walk_unswept_place, Rax),
-		Emit.store(walk_marks_left_place, Rax),
-		Emit.shl(Rdx, class_shift),
-		Emit.load(R10, class_place({ offset: Rdx, past: 8 })),
+		Emit.load(Rax, HeapState.count_entry(Rcx)),
+		Emit.store(HeapState.walk_unswept_place, Rax),
+		Emit.store(HeapState.walk_marks_left_place, Rax),
+		Emit.shl(Rdx, HeapState.class_shift),
+		Emit.load(R10, HeapState.class_place({ offset: Rdx, past: 8 })),
 		Emit.mov(R9, R8),
-		Emit.lea(R11, Emit.mem(R8, page_size)),
+		Emit.lea(R11, Emit.mem(R8, HeapState.page_size)),
 		Emit.mark("runtime_heap_walk_block"),
 		Emit.cmp(R9, R11),
 		Emit.jcc(Ae, "runtime_heap_walk_paged"),
@@ -1811,11 +1444,11 @@ walk_items = [
 		Emit.imm(Rdi, HeapKinds.mark_bit),
 		Emit.test(Rax, Rdi),
 		Emit.jcc(E, "runtime_heap_walk_unmarked"),
-		Emit.load(Rsi, walk_marks_left_place),
+		Emit.load(Rsi, HeapState.walk_marks_left_place),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(E, bad("marked_past_count")),
 		Emit.minus_imm(Rsi, 1),
-		Emit.store(walk_marks_left_place, Rsi),
+		Emit.store(HeapState.walk_marks_left_place, Rsi),
 		Instruction(
 			Alu({
 				operation: Xor,
@@ -1825,14 +1458,14 @@ walk_items = [
 		),
 		Emit.jmp("runtime_heap_walk_check"),
 		Emit.mark("runtime_heap_walk_unmarked"),
-		Emit.load(Rsi, walk_unswept_place),
+		Emit.load(Rsi, HeapState.walk_unswept_place),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(Ne, "runtime_heap_walk_passed"),
 		# Asked for more than half the block, but in the least class.
 		Emit.mark("runtime_heap_walk_check"),
 		Emit.mov(Rdi, R10),
 		Emit.shr(Rdi, 1),
-		Emit.cmp_imm(R10, least_block),
+		Emit.cmp_imm(R10, HeapState.least_block),
 		Emit.jcc(Ne, "runtime_heap_walk_least"),
 		Emit.zero(Rdi),
 		Emit.mark("runtime_heap_walk_least"),
@@ -1844,7 +1477,7 @@ walk_items = [
 		# its bytes past its header are whatever it held when it died. In a
 		# page not swept yet it is on no list, and passed by.
 		Emit.mark("runtime_heap_walk_free"),
-		Emit.load(Rsi, walk_unswept_place),
+		Emit.load(Rsi, HeapState.walk_unswept_place),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(Ne, "runtime_heap_walk_passed"),
 		Emit.lea(Rdi, Emit.mem(R9, 8)),
@@ -1852,24 +1485,24 @@ walk_items = [
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("free_in_block")),
 	],
-	page_mark_items,
+	HeapState.page_mark_items,
 	[
-		Emit.shl(Rdx, class_shift),
-		Emit.load(Rax, class_place({ offset: Rdx, past: 0 })),
+		Emit.shl(Rdx, HeapState.class_shift),
+		Emit.load(Rax, HeapState.class_place({ offset: Rdx, past: 0 })),
 		Emit.cmp(Rax, R8),
 		Emit.jcc(B, "runtime_heap_walk_listed"),
 		Emit.cmp(Rax, R9),
 		Emit.jcc(A, "runtime_heap_walk_listed"),
 		Emit.jmp("runtime_heap_walk_freed"),
 		Emit.mark("runtime_heap_walk_listed"),
-		Emit.load(Rax, free_blocks_place),
+		Emit.load(Rax, HeapState.free_blocks_place),
 		Emit.plus_imm(Rax, 1),
-		Emit.store(free_blocks_place, Rax),
+		Emit.store(HeapState.free_blocks_place, Rax),
 		Emit.mark("runtime_heap_walk_freed"),
 		Emit.plus(R9, R10),
 		Emit.jmp("runtime_heap_walk_block"),
 		Emit.mark("runtime_heap_walk_paged"),
-		Emit.load(Rax, walk_marks_left_place),
+		Emit.load(Rax, HeapState.walk_marks_left_place),
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("page_marks_left")),
 		Emit.mov(R8, R11),
@@ -1878,15 +1511,15 @@ walk_items = [
 		# and asked for more than a page of blocks holds and more than the
 		# pages but its last.
 		Emit.mark("runtime_heap_walk_large"),
-		Emit.load(Rax, count_entry(Rcx)),
+		Emit.load(Rax, HeapState.count_entry(Rcx)),
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("large_counted")),
 		Emit.load(Rax, Emit.mem(R8, 0)),
 		Emit.mov(R10, Rax),
 		Emit.shl(R10, 16),
 		Emit.shr(R10, 16),
-		Emit.plus_imm(R10, 8 + page_size - 1),
-		Emit.bit_and_imm(R10, 0 - page_size),
+		Emit.plus_imm(R10, 8 + HeapState.page_size - 1),
+		Emit.bit_and_imm(R10, 0 - HeapState.page_size),
 		Emit.lea(
 			R11,
 			Emit.mem_index({
@@ -1895,28 +1528,28 @@ walk_items = [
 				displacement: 0,
 			}),
 		),
-		Emit.load(Rcx, next_page_place),
+		Emit.load(Rcx, HeapState.next_page_place),
 		Emit.cmp(R11, Rcx),
 		Emit.jcc(A, bad("large_past_end")),
-		Emit.lea(Rdi, Emit.mem(R10, 0 - page_size)),
-		Emit.cmp_imm(Rdi, most_block),
+		Emit.lea(Rdi, Emit.mem(R10, 0 - HeapState.page_size)),
+		Emit.cmp_imm(Rdi, HeapState.most_block),
 		Emit.jcc(Ae, "runtime_heap_walk_most"),
-		Emit.imm(Rdi, most_block),
+		Emit.imm(Rdi, HeapState.most_block),
 		Emit.mark("runtime_heap_walk_most"),
 		Emit.mov(R9, R8),
 		Emit.call("runtime_heap_block"),
 		Emit.mark("runtime_heap_walk_later"),
-		Emit.plus_imm(R8, page_size),
+		Emit.plus_imm(R8, HeapState.page_size),
 		Emit.cmp(R8, R11),
 		Emit.jcc(Ae, "runtime_heap_walk_page"),
 	],
-	page_mark_items,
+	HeapState.page_mark_items,
 	[
-		Emit.cmp_imm(Rdx, large_rest),
+		Emit.cmp_imm(Rdx, HeapState.large_rest),
 		Emit.jcc(Ne, bad("large_rest")),
-		Emit.load(Rax, Heap.pages_place),
+		Emit.load(Rax, HeapState.pages_place),
 		Emit.plus_imm(Rax, 1),
-		Emit.store(Heap.pages_place, Rax),
+		Emit.store(HeapState.pages_place, Rax),
 		Emit.jmp("runtime_heap_walk_later"),
 	],
 	lists_check_items,
@@ -1939,21 +1572,21 @@ lists_check_items = [
 	[
 		Emit.mark("runtime_heap_lists"),
 		Emit.zero(R11),
-		Emit.imm(R10, least_class * class_bytes),
+		Emit.imm(R10, HeapState.least_class * HeapState.class_bytes),
 		Emit.mark("runtime_heap_lists_class"),
-		Emit.load(Rsi, class_place({ offset: R10, past: 16 })),
+		Emit.load(Rsi, HeapState.class_place({ offset: R10, past: 16 })),
 		Emit.mark("runtime_heap_lists_block"),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(E, "runtime_heap_lists_classed"),
 		Emit.mov(R9, Rsi),
 		Emit.plus_imm(R11, 1),
-		Emit.load(Rax, free_blocks_place),
+		Emit.load(Rax, HeapState.free_blocks_place),
 		Emit.cmp(R11, Rax),
 		Emit.jcc(A, bad("list_long")),
-		Emit.load(Rax, first_page_place),
+		Emit.load(Rax, HeapState.first_page_place),
 		Emit.cmp(Rsi, Rax),
 		Emit.jcc(B, bad("list_outside")),
-		Emit.load(Rax, next_page_place),
+		Emit.load(Rax, HeapState.next_page_place),
 		Emit.cmp(Rsi, Rax),
 		Emit.jcc(Ae, bad("list_outside")),
 		Emit.load(Rax, Emit.mem(Rsi, 0)),
@@ -1962,53 +1595,53 @@ lists_check_items = [
 	],
 	page_number_items(Rcx),
 	[
-		Emit.byte_load(Rdx, table_entry(Rcx)),
-		Emit.shl(Rdx, class_shift),
+		Emit.byte_load(Rdx, HeapState.table_entry(Rcx)),
+		Emit.shl(Rdx, HeapState.class_shift),
 		Emit.cmp(Rdx, R10),
 		Emit.jcc(Ne, bad("list_class")),
-		Emit.load(Rax, count_entry(Rcx)),
+		Emit.load(Rax, HeapState.count_entry(Rcx)),
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("list_unswept")),
-		Emit.load(Rax, class_place({ offset: R10, past: 8 })),
+		Emit.load(Rax, HeapState.class_place({ offset: R10, past: 8 })),
 		Emit.minus_imm(Rax, 1),
 		Emit.test(Rax, Rsi),
 		Emit.jcc(Ne, bad("list_aligned")),
 		Emit.load(Rsi, Emit.mem(Rsi, 8)),
 		Emit.jmp("runtime_heap_lists_block"),
 		Emit.mark("runtime_heap_lists_classed"),
-		Emit.plus_imm(R10, class_bytes),
-		Emit.cmp_imm(R10, most_class * class_bytes),
+		Emit.plus_imm(R10, HeapState.class_bytes),
+		Emit.cmp_imm(R10, HeapState.most_class * HeapState.class_bytes),
 		Emit.jcc(Be, "runtime_heap_lists_class"),
-		Emit.load(Rax, free_blocks_place),
+		Emit.load(Rax, HeapState.free_blocks_place),
 		Emit.cmp(R11, Rax),
 		Emit.jcc(Ne, bad("list_count")),
 		Emit.zero(R11),
-		Emit.load(Rsi, runs_place),
+		Emit.load(Rsi, HeapState.runs_place),
 		Emit.mark("runtime_heap_lists_run"),
 		Emit.test(Rsi, Rsi),
 		Emit.jcc(E, "runtime_heap_lists_ran"),
 		Emit.mov(R8, Rsi),
-		Emit.load(Rax, first_page_place),
+		Emit.load(Rax, HeapState.first_page_place),
 		Emit.cmp(Rsi, Rax),
 		Emit.jcc(B, bad("run_outside")),
-		Emit.load(Rax, next_page_place),
+		Emit.load(Rax, HeapState.next_page_place),
 		Emit.cmp(Rsi, Rax),
 		Emit.jcc(Ae, bad("run_outside")),
 		Emit.mov(Rax, Rsi),
-		Emit.bit_and_imm(Rax, page_size - 1),
+		Emit.bit_and_imm(Rax, HeapState.page_size - 1),
 		Emit.jcc(Ne, bad("run_aligned")),
 		Emit.load(R10, Emit.mem(Rsi, 8)),
 		Emit.test(R10, R10),
 		Emit.jcc(E, bad("run_empty")),
 		Emit.plus(R11, R10),
-		Emit.load(Rax, free_pages_place),
+		Emit.load(Rax, HeapState.free_pages_place),
 		Emit.cmp(R11, Rax),
 		Emit.jcc(A, bad("runs_long")),
 	],
 	page_number_items(Rdx),
 	[
 		Emit.mark("runtime_heap_lists_page"),
-		Emit.byte_load(Rax, table_entry(Rdx)),
+		Emit.byte_load(Rax, HeapState.table_entry(Rdx)),
 		Emit.test(Rax, Rax),
 		Emit.jcc(Ne, bad("run_page_taken")),
 		Emit.plus_imm(Rdx, 1),
@@ -2017,23 +1650,12 @@ lists_check_items = [
 		Emit.load(Rsi, Emit.mem(Rsi, 0)),
 		Emit.jmp("runtime_heap_lists_run"),
 		Emit.mark("runtime_heap_lists_ran"),
-		Emit.load(Rax, free_pages_place),
+		Emit.load(Rax, HeapState.free_pages_place),
 		Emit.cmp(R11, Rax),
 		Emit.jcc(Ne, bad("runs_count")),
 		Emit.ret,
 	],
 ].join()
-
-## The page table's mark of the page at `r8`, in `rdx`. It changes `rax`
-## and `rcx`.
-page_mark_items : List(Assembly.Statement)
-page_mark_items = [
-	Emit.mov(Rcx, R8),
-	Emit.load(Rax, first_page_place),
-	Emit.minus(Rcx, Rax),
-	Emit.shr(Rcx, page_bits),
-	Emit.byte_load(Rdx, table_entry(Rcx)),
-]
 
 ## `runtime_heap_block`: the header `rax` of the block at `r9`, whose block
 ## size is `r10`, checked: a kind's code, no mark, and asked for more than
@@ -2133,15 +1755,15 @@ block_header_check_items = [
 	Emit.jcc(Be, bad("header_small")),
 	Emit.cmp(Rdx, R10),
 	Emit.jcc(A, bad("header_big")),
-	Emit.load(Rdx, Heap.asked_place),
+	Emit.load(Rdx, HeapState.asked_place),
 	Emit.plus(Rdx, Rax),
-	Emit.store(Heap.asked_place, Rdx),
-	Emit.load(Rdx, Heap.held_place),
+	Emit.store(HeapState.asked_place, Rdx),
+	Emit.load(Rdx, HeapState.held_place),
 	Emit.plus(Rdx, R10),
-	Emit.store(Heap.held_place, Rdx),
-	Emit.load(Rdx, Heap.blocks_place),
+	Emit.store(HeapState.held_place, Rdx),
+	Emit.load(Rdx, HeapState.blocks_place),
 	Emit.plus_imm(Rdx, 1),
-	Emit.store(Heap.blocks_place, Rdx),
+	Emit.store(HeapState.blocks_place, Rdx),
 	Emit.lea(Rdi, Emit.mem(R9, 8)),
 	Emit.call(Heap.block_start),
 	Emit.cmp(Rax, R9),
@@ -2468,7 +2090,7 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 			# In a page not swept yet (its count not 0), a block the last
 			# collection didn't mark is dead.
 			Emit.mark("${label}_kind"),
-			Emit.load(Rdx, count_entry(Rcx)),
+			Emit.load(Rdx, HeapState.count_entry(Rcx)),
 			Emit.test(Rdx, Rdx),
 			Emit.jcc(E, "${label}_live"),
 			Emit.load(Rdx, Emit.mem(Rsi, 0)),
@@ -2548,19 +2170,19 @@ subject_code = |subject|
 subject_stops_items : List(Assembly.Statement)
 subject_stops_items = [
 	Emit.mark(RuntimeBuilders.heap_block_stop),
-	Emit.store(subject_place, R9),
+	Emit.store(HeapState.subject_place, R9),
 	Emit.imm(Rax, subject_code(Block)),
-	Emit.store(subject_kind_place, Rax),
+	Emit.store(HeapState.subject_kind_place, Rax),
 	Emit.jmp(RuntimeBuilders.heap_stop),
 	Emit.mark(RuntimeBuilders.heap_page_stop),
-	Emit.store(subject_place, R8),
+	Emit.store(HeapState.subject_place, R8),
 	Emit.imm(Rax, subject_code(Page)),
-	Emit.store(subject_kind_place, Rax),
+	Emit.store(HeapState.subject_kind_place, Rax),
 	Emit.jmp(RuntimeBuilders.heap_stop),
 	Emit.mark(RuntimeBuilders.heap_address_stop),
-	Emit.store(subject_place, R9),
+	Emit.store(HeapState.subject_place, R9),
 	Emit.imm(Rax, subject_code(Address)),
-	Emit.store(subject_kind_place, Rax),
+	Emit.store(HeapState.subject_kind_place, Rax),
 	Emit.jmp(RuntimeBuilders.heap_stop),
 ]
 
@@ -2616,7 +2238,7 @@ detail_items = {
 	[
 		[
 			Emit.mark(Heap.detail),
-			Emit.load(Rax, subject_kind_place),
+			Emit.load(Rax, HeapState.subject_kind_place),
 			Emit.cmp_imm(Rax, subject_code(Block)),
 			Emit.jcc(E, "runtime_heap_detail_block"),
 			Emit.cmp_imm(Rax, subject_code(Page)),
@@ -2627,18 +2249,18 @@ detail_items = {
 		written("runtime_text_heap_line"),
 		[Emit.ret, Emit.mark("runtime_heap_detail_address")],
 		written("runtime_text_heap_free_block"),
-		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		[Emit.load(R8, HeapState.subject_place), Emit.call(detail_hex)],
 		written("runtime_text_heap_closed"),
 		[Emit.ret, Emit.mark("runtime_heap_detail_page")],
 		written("runtime_text_heap_page"),
-		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		[Emit.load(R8, HeapState.subject_place), Emit.call(detail_hex)],
 		written("runtime_text_heap_closed"),
 		[Emit.ret, Emit.mark("runtime_heap_detail_block")],
 		written("runtime_text_heap_block"),
-		[Emit.load(R8, subject_place), Emit.call(detail_hex)],
+		[Emit.load(R8, HeapState.subject_place), Emit.call(detail_hex)],
 		written("runtime_text_heap_of_kind"),
 		[
-			Emit.load(Rax, subject_place),
+			Emit.load(Rax, HeapState.subject_place),
 			Emit.load(Rax, Emit.mem(Rax, 0)),
 			Emit.shr(Rax, 48),
 		],
@@ -2650,7 +2272,7 @@ detail_items = {
 		],
 		written("runtime_text_heap_header"),
 		[
-			Emit.load(R8, subject_place),
+			Emit.load(R8, HeapState.subject_place),
 			Emit.load(R8, Emit.mem(R8, 0)),
 			Emit.call(detail_hex),
 		],
@@ -2696,14 +2318,3 @@ expect {
 	codes = element_kinds.map(Heap.element_code)
 	codes == [15, 14, 2] and codes.all(|code| code < 256)
 }
-
-## A mode's word is its text's 8 bytes, the first the lowest.
-expect word_bits("heapwalk") == 0x6b6c617770616568
-
-## The state's places fit before the first page's room, and every
-## displacement past `r15` fits 32 bits.
-expect state_size == 184 + 32 * 12 + 32768 + 32768 * 8
-
-## A header's bytes asked lie below its mark: the heap holds no block of
-## 2^47 bytes.
-expect Heap.mapped_size < HeapKinds.mark_bit

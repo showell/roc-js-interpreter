@@ -123,6 +123,7 @@ import LoweringBasics
 import FieldSlots
 import Intermediate
 import Heap
+import HeapState
 import MethodTables
 import ObjectLiterals
 import ObjectTable
@@ -3855,9 +3856,9 @@ flip_items : LoweringBasics.Site, Str -> List(Assembly.Statement)
 flip_items = |site, exit|
 	if site.context.versions.flip {
 		[
-			Emit.load(Rax, Heap.spare_place),
+			Emit.load(Rax, HeapState.spare_place),
 			Emit.plus_imm(Rax, 1),
-			Emit.store(Heap.spare_place, Rax),
+			Emit.store(HeapState.spare_place, Rax),
 			Emit.bit_and_imm(Rax, 7),
 			Emit.jcc(E, exit),
 		]

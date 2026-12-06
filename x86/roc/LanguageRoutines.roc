@@ -14,6 +14,7 @@ import Assembly
 import Boxing
 import Emit
 import Heap
+import HeapState
 import Profiler
 import Runtime
 import RuntimeBuilders
@@ -35,7 +36,7 @@ LanguageRoutines :: [].{
 }
 
 ## `runtime_program_arguments`: `process.argv`, made at its first read from the
-## kernel's arguments (`Heap.entry_stack_place`) and kept at
+## kernel's arguments (`HeapState.entry_stack_place`) and kept at
 ## `Runtime.program_arguments_place`. Its items 0 and 1 are both the
 ## executable's own path, its first argument, since the runtime and the
 ## script are one file; the program's arguments follow from item 2, as in
@@ -59,12 +60,12 @@ program_arguments_items = {
 			Emit.load(Rax, Runtime.program_arguments_place),
 			Emit.test(Rax, Rax),
 			Emit.jcc(Ne, "runtime_program_arguments_done"),
-			Emit.load(R8, Heap.entry_stack_place),
+			Emit.load(R8, HeapState.entry_stack_place),
 			Emit.load(Rcx, Emit.mem(R8, 0)),
 			Emit.imm(Rdx, 1),
 			Emit.cmp_imm(Rcx, 2),
 			Emit.jcc(B, "runtime_program_arguments_first"),
-			Emit.load(Rax, Heap.mode_place),
+			Emit.load(Rax, HeapState.mode_place),
 			Emit.test(Rax, Rax),
 			Emit.jcc(Ne, "runtime_program_arguments_moded"),
 			Emit.load(Rsi, Emit.mem(R8, 16)),
@@ -88,7 +89,7 @@ program_arguments_items = {
 			Emit.call(Runtime.new_array),
 			Emit.store(Runtime.program_arguments_place, Rax),
 			# The path: none when the kernel gave no arguments at all.
-			Emit.load(R8, Heap.entry_stack_place),
+			Emit.load(R8, HeapState.entry_stack_place),
 			Emit.zero(Rdi),
 			Emit.load(Rcx, Emit.mem(R8, 0)),
 			Emit.test(Rcx, Rcx),
@@ -106,7 +107,7 @@ program_arguments_items = {
 			Emit.imm(Rax, 2),
 			Emit.save(Rax),
 			Emit.mark("runtime_program_arguments_next"),
-			Emit.load(R8, Heap.entry_stack_place),
+			Emit.load(R8, HeapState.entry_stack_place),
 			Emit.load(Rcx, Emit.mem(R8, 0)),
 			Emit.load(Rax, Emit.mem(Rsp, 0)),
 			Emit.load(Rsi, Emit.mem(Rsp, 8)),

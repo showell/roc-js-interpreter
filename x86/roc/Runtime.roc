@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapState
 import NumberShortest
 import Profiler
 import RuntimeBuilders
@@ -619,13 +620,13 @@ Runtime :: [].{
 	expect Runtime.string_data("abc").len() == 24
 
 	## The program's first statements: the heap mapped, the four registers
-	## set, the heap's state laid out (`Heap.start_items`), then a call of the
+	## set, the heap's state laid out (`HeapState.start_items`), then a call of the
 	## program's own code at `main`.
 	start_items : Str -> List(Assembly.Statement)
 	start_items = |main| [
 		Emit.imm(Rax, 9),
 		Emit.zero(Rdi),
-		Emit.imm(Rsi, Heap.mapping_size),
+		Emit.imm(Rsi, HeapState.mapping_size),
 		Emit.imm(Rdx, 3),
 		Emit.imm(R10, 0x4022),
 		Emit.imm(R8, -1),
@@ -636,10 +637,10 @@ Runtime :: [].{
 		Emit.mov(R13, Rax),
 		Emit.lea(R15, Emit.mem(Rax, buffer_place + buffer_size)),
 		# 2 GiB is past an immediate of 32 bits, so the end is a sum.
-		Emit.imm(R14, Heap.mapped_size),
+		Emit.imm(R14, HeapState.mapped_size),
 		Emit.plus(R14, Rax),
 	]
-		.concat(Heap.start_items)
+		.concat(HeapState.start_items)
 		.concat(Profiler.start_items)
 		.concat([
 			Emit.mov(R12, Rsp),
@@ -655,11 +656,11 @@ Runtime :: [].{
 	stop_start_items = |label| [
 		Emit.mark(label),
 		Emit.save(Rsi),
-		Emit.load(Rax, Heap.mode_place),
+		Emit.load(Rax, HeapState.mode_place),
 		Emit.test(Rax, Rax),
 		Emit.jcc(E, "${label}_walked"),
 		Emit.zero(Rcx),
-		Emit.store(Heap.mode_place, Rcx),
+		Emit.store(HeapState.mode_place, Rcx),
 		Emit.call(Heap.walk),
 		Emit.mark("${label}_walked"),
 		Emit.call("runtime_flush"),
@@ -733,9 +734,9 @@ stack_size = 6 * 1024 * 1024
 ## `Runtime.joins_place`), the innermost array or object console.log is
 ## writing (80, `Runtime.inspected_place`) and the values it has numbered
 ## for cycles (88, `Runtime.circulars_place`). The collector reads every
-## place before it as a root (`Heap.runtime_roots_size`).
+## place before it as a root (`HeapState.runtime_roots_size`).
 buffer_place : I64
-buffer_place = Heap.runtime_roots_size
+buffer_place = HeapState.runtime_roots_size
 
 buffer_size : I64
 buffer_size = 65536
@@ -810,7 +811,7 @@ output_items = [
 ]
 
 ## `runtime_heap_exit`: the heap walked at the exit when the program's first
-## argument asked for it (`Heap.mode_place`), the mode cleared first so a
+## argument asked for it (`HeapState.mode_place`), the mode cleared first so a
 ## stop the walk makes doesn't walk again. With `heapstat`, a last
 ## collection comes first, left out of the count, so the walk's blocks are
 ## those still reached at the exit, and the counts are written after the
@@ -832,18 +833,18 @@ heap_exit_items = {
 	[
 		[
 			Emit.mark("runtime_heap_exit"),
-			Emit.load(Rax, Heap.mode_place),
+			Emit.load(Rax, HeapState.mode_place),
 			Emit.test(Rax, Rax),
 			Emit.jcc(E, "runtime_heap_exit_done"),
 			Emit.zero(Rcx),
-			Emit.store(Heap.mode_place, Rcx),
+			Emit.store(HeapState.mode_place, Rcx),
 			Emit.save(Rax),
 			Emit.cmp_imm(Rax, 2),
 			Emit.jcc(Ne, "runtime_heap_exit_walk"),
 			Emit.call(Heap.collect),
-			Emit.load(Rax, Heap.collections_place),
+			Emit.load(Rax, HeapState.collections_place),
 			Emit.minus_imm(Rax, 1),
-			Emit.store(Heap.collections_place, Rax),
+			Emit.store(HeapState.collections_place, Rax),
 			Emit.mark("runtime_heap_exit_walk"),
 			Emit.call(Heap.walk),
 			Emit.restore(Rax),
@@ -854,13 +855,13 @@ heap_exit_items = {
 			Emit.plus_imm(Rsi, 8),
 			Emit.call(write),
 		],
-		counted({ place: Heap.allocations_place, text: "runtime_text_heap_allocations" }),
-		counted({ place: Heap.collections_place, text: "runtime_text_heap_collections" }),
-		counted({ place: Heap.peak_place, text: "runtime_text_heap_peak" }),
-		counted({ place: Heap.blocks_place, text: "runtime_text_heap_blocks" }),
-		counted({ place: Heap.asked_place, text: "runtime_text_heap_asked" }),
-		counted({ place: Heap.held_place, text: "runtime_text_heap_held" }),
-		counted({ place: Heap.pages_place, text: "runtime_text_heap_pages" }),
+		counted({ place: HeapState.allocations_place, text: "runtime_text_heap_allocations" }),
+		counted({ place: HeapState.collections_place, text: "runtime_text_heap_collections" }),
+		counted({ place: HeapState.peak_place, text: "runtime_text_heap_peak" }),
+		counted({ place: HeapState.blocks_place, text: "runtime_text_heap_blocks" }),
+		counted({ place: HeapState.asked_place, text: "runtime_text_heap_asked" }),
+		counted({ place: HeapState.held_place, text: "runtime_text_heap_held" }),
+		counted({ place: HeapState.pages_place, text: "runtime_text_heap_pages" }),
 		[Emit.mark("runtime_heap_exit_done"), Emit.ret],
 	].join()
 }
@@ -903,7 +904,7 @@ heap_stop_items = [
 		Emit.mark(RuntimeBuilders.heap_stop),
 		Emit.save(Rsi),
 		Emit.zero(Rcx),
-		Emit.store(Heap.mode_place, Rcx),
+		Emit.store(HeapState.mode_place, Rcx),
 		Emit.call("runtime_flush"),
 		Emit.restore(Rsi),
 	],
