@@ -810,9 +810,41 @@ KavaReaderGrammar :: [].{
 		var $reader = KavaState.expect_punct(reader, "(")?
 		var $parameters = []
 		while !KavaState.is_punct($reader, ")") and KavaState.token($reader).kind != End {
-			held = KavaReaderHolds.parameter_held($reader)
-			hold = held.hold
-			$reader = held.reader
+			first = KavaState.token($reader)
+			is_hold_word = KavaState.is_word($reader, "own") or KavaState.is_word(
+				$reader,
+				"lent",
+			) or KavaState.is_word($reader, "inout")
+			held_kind = KavaState.next_token($reader).kind
+			is_pattern = [
+				Punct("{"),
+				Punct("["),
+				Punct("..."),
+			].contains(held_kind)
+			is_binding = KavaReaderSyntax.is_clause_start(held_kind) or is_pattern
+			is_held = is_hold_word and KavaState.is_next_on_line($reader) and is_binding
+			hold = if !is_held {
+				Shared
+			} else if KavaState.is_word($reader, "own") {
+				Owned
+			} else if KavaState.is_word($reader, "inout") {
+				InOut
+			} else {
+				Lent
+			}
+			if is_held {
+				cut = Edits.deletion(
+					$reader.src,
+					{
+						start: first.start,
+						end: first.end,
+						side: SpacesAfter,
+					},
+				)
+				$reader = KavaState.advance(
+					KavaState.with_edits($reader, { strip_edits: [cut], checked_edits: [cut] }),
+				)
+			}
 			is_rest = KavaState.is_punct($reader, "...")
 			if is_rest {
 				$reader = KavaState.advance($reader)

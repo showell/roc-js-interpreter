@@ -256,53 +256,6 @@ KavaReaderHolds :: [].{
 		}
 	}
 
-	## A parameter's hold, read from its word (`own`, `lent` or `inout`
-	## before a name or a pattern on its line), deleted in both modes, and the
-	## reader past it; `Shared` and the reader as it was for none.
-	parameter_held : KavaState.State -> { reader : KavaState.State, hold : KavaState.Hold }
-	parameter_held = |reader| {
-		first = KavaState.token(reader)
-		is_hold_word = KavaState.is_word(reader, "own") or KavaState.is_word(
-			reader,
-			"lent",
-		) or KavaState.is_word(reader, "inout")
-		held_kind = KavaState.next_token(reader).kind
-		is_pattern = [
-			Punct("{"),
-			Punct("["),
-			Punct("..."),
-		].contains(held_kind)
-		is_binding = KavaReaderSyntax.is_clause_start(held_kind) or is_pattern
-		is_held = is_hold_word and KavaState.is_next_on_line(reader) and is_binding
-		hold = if !is_held {
-			Shared
-		} else if KavaState.is_word(reader, "own") {
-			Owned
-		} else if KavaState.is_word(reader, "inout") {
-			InOut
-		} else {
-			Lent
-		}
-		if is_held {
-			cut = Edits.deletion(
-				reader.src,
-				{
-					start: first.start,
-					end: first.end,
-					side: SpacesAfter,
-				},
-			)
-			{
-				reader: KavaState.advance(
-					KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] }),
-				),
-				hold,
-			}
-		} else {
-			{ reader, hold }
-		}
-	}
-
 	## The reader past `lent e`, from `keyword`, `e` its tokens from `first`
 	## up to the reader's place: strip mode deletes `lent`; a checked build
 	## passes a view of `e` that throws at any write, its fault naming `place`.
