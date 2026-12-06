@@ -31,7 +31,9 @@
 ##   `cmp r11, rax` is `cmp r11, [rbp-16]`, when nothing reads `rax` after
 ##   and the compare reads it once. The memory forms are `add`, `or`, `and`,
 ##   `sub`, `xor` and `cmp` from memory, `cmp` and `test` with the memory
-##   first, and `imul` from memory.
+##   first, and `imul` from memory. A load sinks to a user up to
+##   `fold_window` kept instructions on, past instructions that don't name
+##   its register, store nothing and can't fault (`frame_load_sunk`).
 ## - **A register stepped through another is stepped in place**
 ##   (`stepped_in_place`): `mov rax, r9`, `add rax, 1`, `mov r9, rax` is
 ##   `add r9, 1`, when nothing reads `rax` after, as an integer counter's
@@ -432,6 +434,9 @@ one_move_of = |first, { next, after }| {
 		(MovRegReg({ to: _, from: source }), Alu({ operation, to, from }))
 		if reads_through(from) and !reads_through(to) =>
 			Ok(Alu({ operation, to, from: source }))
+		(MovRegReg({ to: _, from: source }), Imul({ to, from }))
+		if reads_through(from) and !reads_through(to) =>
+			Ok(Imul({ to, from: source }))
 		(MovRegImm({ to: _, value }), Alu({ operation, to, from }))
 		if reads_through(from) and !reads_through(to) and fits_i32(value) =>
 			Ok(AluImm({ operation, to, value: value.to_i32_wrap() }))
@@ -473,6 +478,8 @@ frame_load_folded = |place, { user, through }| {
 		Imul({ to, from }) if is_through(from) and !is_through(to) => Ok(
 			ImulMem({ to, from: place }),
 		)
+		MovRegReg({ to, from }) if is_through(from) and !is_through(to) =>
+			Ok(MovRegMem({ to, from: place }))
 		Test({ left, right }) if is_through(left) and !is_through(right) =>
 			Ok(TestMem({ left: place, right }))
 		Test({ left, right }) if is_through(right) and !is_through(left) =>
@@ -480,6 +487,80 @@ frame_load_folded = |place, { user, through }| {
 		_ => Err(Apart)
 	}
 }
+
+## The most kept instructions after a load of the frame that its user may
+## be among: squares' farthest user is the second, and the bound keeps each
+## load's look ahead short.
+fold_window : U64
+fold_window = 4
+
+## A load of the frame sunk to its user among the instructions kept after it
+## (`followers`, nearest first), and folded there (`frame_load_folded`): the
+## user's place in the window and what it becomes. The rule: the user is the
+## first that names the load's register and nothing reads that register
+## after it; each one before it names neither that register nor `rsp` or
+## `rbp` as written, writes no memory (`Moves.stores_nothing`) and can't
+## fault (`never_faults`), so no store to the place, no trap and no other
+## way comes between. The window holds a straight run only: a label a
+## statement names, a jump or a call ends it.
+frame_load_sunk : X86.Instruction,
+List(
+	{
+		next : X86.Instruction,
+		after : U32,
+		at : U64,
+	},
+) -> Try({ place : U64, made : X86.Instruction }, [Apart])
+frame_load_sunk = |load, followers| {
+	(through, from) = match load {
+		MovRegMem({ to, from: mem }) if in_frame(mem) => (to, mem)
+		_ => return Err(Apart)
+	}
+	unit = general_unit(through)
+	if U32.bitwise_and(unit, frame_units) != 0 {
+		return Err(Apart)
+	}
+	var $place = 0
+	for entry in followers {
+		{ reads, writes } = match register_accesses(entry.next) {
+			Ok(access) => access
+			Err(Opaque) => return Err(Apart)
+		}
+		if U32.bitwise_and(both(reads, writes), unit) != 0 {
+			if U32.bitwise_and(entry.after, unit) != 0 {
+				return Err(Apart)
+			}
+			made = frame_load_folded(from, { user: entry.next, through })?
+			return Ok({ place: $place, made })
+		}
+		passes = Moves.stores_nothing(entry.next) and never_faults(entry.next)
+		if !passes or U32.bitwise_and(writes, frame_units) != 0 {
+			return Err(Apart)
+		}
+		$place = $place + 1
+	}
+	Err(Apart)
+}
+
+## Whether an instruction can't fault, as an allow-list: those on registers
+## alone, and loads of the frame. A load elsewhere may fault, and so may a
+## divide (by 0), `pop` and anything not named.
+never_faults : X86.Instruction -> Bool
+never_faults = |instruction|
+	match instruction {
+		MovRegMem({ to: _, from })
+		| MovsdLoad({ to: _, from })
+		| MovzxByteLoad({ to: _, from }) => in_frame(from)
+		AluMem({ operation: _, to: _, from }) | ImulMem({ to: _, from }) => in_frame(from)
+		CmpMemReg({ left, right: _ }) | TestMem({ left, right: _ }) => in_frame(left)
+		CmpMemImm({ left, value: _ }) => in_frame(left)
+		MovRegReg(_) | MovRegImm(_) | Lea(_) | Alu(_) | AluImm(_) | Imul(_) | Bsr(_) => True
+		Neg(_) | Not(_) | Shift(_) | ShiftCl(_) | Test(_) | Movsxd(_) | Mov32(_) => True
+		Setcc(_) | MovzxByte(_) | Cmov(_) | MovsdRegReg(_) | Sse(_) | Ucomisd(_) => True
+		Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => True
+		MovqToXmm(_) | MovqFromXmm(_) => True
+		_ => False
+	}
 
 ## Whether an immediate fits an instruction's sign-extended 32 bits.
 fits_i32 : I64 -> Bool
@@ -497,10 +578,10 @@ dead_dropped = |statements, { named, beside, walk }| {
 	labels = settled_labels(statements, { named, beside, walk })
 	var $kept = List.with_capacity(statements.len())
 	var $read = every_unit
-	# The instruction kept just after this one, and what is read after it;
-	# and the one kept after that, in a straight run.
-	var $next = NoNext
-	var $second = NoNext
+	# The instructions kept just after this one in a straight run, nearest
+	# first, at most `fold_window`, each with what is read after it and its
+	# place in `$kept`.
+	var $window = []
 	# A while loop, last statement first, not a `for` over a range, whose
 	# every step cost the dev build thousands of instructions on this hot
 	# walk.
@@ -514,37 +595,65 @@ dead_dropped = |statements, { named, beside, walk }| {
 			}
 			Mark(_) | SlowMark(_) => {
 				$kept = $kept.append(statement)
-				$next = NoNext
-				$second = NoNext
+				$window = []
 			}
 			Instruction(instruction) => {
-				stepped = match ($next, $second) {
-					(Next(following), Next(last)) => stepped_in_place(
+				nearest = $window.get(0)
+				stepped = match (nearest, $window.get(1)) {
+					(Ok(following), Ok(last)) => stepped_in_place(
 						instruction,
-						{ following, last },
+						{
+							following: { next: following.next, after: following.after },
+							last: { next: last.next, after: last.after },
+						},
 					)
 					_ => Err(Apart)
 				}
-				joining = match ($next, stepped) {
+				joining = match (nearest, stepped) {
 					(_, Ok(_)) => Err(Apart)
-					(Next(following), _) => one_move_of(instruction, following).map_ok(
-						|made| { made, after: following.after },
-					)
-					(NoNext, _) => Err(Apart)
+					(Ok(following), _) => one_move_of(
+						instruction,
+						{ next: following.next, after: following.after },
+					).map_ok(|made| { made, after: following.after })
+					(Err(_), _) => Err(Apart)
 				}
-				match (stepped, joining) {
-					(Ok({ made, after }), _) => {
+				folding = match (stepped, joining) {
+					(Err(_), Err(_)) => frame_load_sunk(instruction, $window)
+					_ => Err(Apart)
+				}
+				match (stepped, joining, folding) {
+					(Ok({ made, after }), _, _) => {
 						# The operation and the move back, kept already, go.
 						$kept = drop_last_instruction(drop_last_instruction($kept))
 						$kept = $kept.append(Instruction(made))
-						$next = Next({ next: made, after })
-						$second = NoNext
+						$window = [
+							{
+								next: made,
+								after,
+								at: $kept.len() - 1,
+							},
+						]
 						$read = read_before(made, after)
 					}
-					(_, Ok({ made, after })) => {
+					(_, Ok({ made, after }), _) => {
 						$kept = drop_last_instruction($kept).append(Instruction(made))
-						$next = Next({ next: made, after })
+						$window = [
+							{
+								next: made,
+								after,
+								at: $kept.len() - 1,
+							},
+						].concat($window.drop_first(1))
 						$read = read_before(made, after)
+					}
+					(_, _, Ok({ place, made })) => {
+						# The load goes; its user, kept already, takes its place.
+						user = $window.get(place) ?? crash "Moves.dead_dropped: a user"
+						folded = $kept.set(user.at, Instruction(made))
+						$kept = folded ?? crash "Moves.dead_dropped: a place"
+						window_folded = $window.set(place, { ..user, next: made })
+						$window = window_folded ?? crash "Moves.dead_dropped: a user"
+						$read = read_before(instruction, $read)
 					}
 					_ => {
 						unread = match register_accesses(instruction) {
@@ -555,8 +664,15 @@ dead_dropped = |statements, { named, beside, walk }| {
 						}
 						if !unread {
 							$kept = $kept.append(statement)
-							$second = $next
-							$next = Next({ next: instruction, after: $read })
+							$window = [
+								{
+									next: instruction,
+									after: $read,
+									at: $kept.len() - 1,
+								},
+							]
+								.concat($window)
+								.take_first(fold_window)
 							$read = read_before(instruction, $read)
 						}
 					}
@@ -564,8 +680,7 @@ dead_dropped = |statements, { named, beside, walk }| {
 			}
 			_ => {
 				$kept = $kept.append(statement)
-				$next = NoNext
-				$second = NoNext
+				$window = []
 				$read = read_before_flow(statement, { after: $read, labels })
 			}
 		}
@@ -1204,6 +1319,102 @@ expect {
 		JmpTo("again"),
 	]
 	kept(read_after) and kept(twice) and kept(written) and kept(not_frame) and kept(labelled)
+}
+
+## A load of the frame sinks past instructions that don't name its register
+## to its user, up to `fold_window` instructions on: with three between it
+## folds, with four (a use past the window) it stays.
+expect {
+	load = Assembly.Statement.Instruction(MovRegMem({ to: Rax, from: slot(-16) }))
+	user = Assembly.Statement.Instruction(
+		Alu({
+			operation: Add,
+			to: R9,
+			from: Rax,
+		}),
+	)
+	made = Assembly.Statement.Instruction(
+		AluMem({
+			operation: Add,
+			to: R9,
+			from: slot(-16),
+		}),
+	)
+	ending = [Instruction(MovRegImm({ to: Rax, value: 0 })), Instruction(Ret)]
+	between = |count| List.repeat(
+		Assembly.Statement.Instruction(
+			AluImm({
+				operation: Add,
+				to: R10,
+				value: 1,
+			}),
+		),
+		count,
+	)
+	three = [[load], between(3), [user], ending].join()
+	four = [[load], between(4), [user], ending].join()
+	trims_to(three, [between(3), [made], ending].join()) and trims_to(four, four)
+}
+
+## A `mov rcx, rbx` into `imul`'s source is `imul` of `rbx`, and the load
+## of `rbx` from the frame then sinks past `mov rax, r11` into it, as
+## squares' `(left + side) * width` lowers.
+expect {
+	trims_to(
+		[
+			Instruction(MovRegMem({ to: Rbx, from: slot(-16) })),
+			Instruction(MovRegReg({ to: Rax, from: R11 })),
+			Instruction(MovRegReg({ to: Rcx, from: Rbx })),
+			Instruction(Imul({ to: Rax, from: Rcx })),
+			Instruction(MovRegImm({ to: Rcx, value: 1 })),
+			Instruction(MovRegImm({ to: Rbx, value: 2 })),
+			Instruction(Ret),
+		],
+		[
+			Instruction(MovRegReg({ to: Rax, from: R11 })),
+			Instruction(ImulMem({ to: Rax, from: slot(-16) })),
+			Instruction(MovRegImm({ to: Rcx, value: 1 })),
+			Instruction(MovRegImm({ to: Rbx, value: 2 })),
+			Instruction(Ret),
+		],
+	)
+}
+
+## The plants for the window: no load sinks past a store to its place or to
+## anywhere else, a conditional jump, a label a jump names, a call, a 64-bit
+## divide (which Moves can't describe), or a 32-bit divide, which writes no
+## memory but may fault (`never_faults`).
+expect {
+	load = Assembly.Statement.Instruction(MovRegMem({ to: R11, from: slot(-16) }))
+	user = Assembly.Statement.Instruction(
+		Alu({
+			operation: Add,
+			to: R9,
+			from: R11,
+		}),
+	)
+	ending = [
+		Instruction(MovRegImm({ to: R11, value: 0 })),
+		Instruction(Ret),
+		Mark("out"),
+		Instruction(Ret),
+	]
+	kept = |between| {
+		body = [[load], between, [user], ending].join()
+		trims_to(body, body)
+	}
+	elsewhere = Based({
+		base: Rdi,
+		index: NoIndex,
+		displacement: 0,
+	})
+	kept([Instruction(MovMemReg({ to: slot(-16), from: R10 }))])
+		and kept([Instruction(MovMemReg({ to: elsewhere, from: R10 }))])
+		and kept([JccTo({ condition: E, label: "out" })])
+		and kept([Mark("again"), JccTo({ condition: E, label: "again" })])
+		and kept([CallTo("out")])
+		and kept([Instruction(Idiv(Rcx))])
+		and kept([Instruction(Div32(Rcx))])
 }
 
 ## A call and a `ret` read every register: nothing before them goes.
