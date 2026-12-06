@@ -6,11 +6,11 @@ This is the reference for KavaScript as a language. Its main readers are agents 
 
 ## 1. What KavaScript is
 
-KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged, but for the few constructs refused by name (section 2.18). Its files are `.kava`.
+KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged, except the constructs refused by name in section 2.18. Its files are `.kava`.
 
 **Strict on purpose.** KavaScript's compiler exists to make bad code hard to get past, whoever wrote it, agent or person.
 
-1. **Every addition is optional, and strict once written.** Plain JavaScript compiles unchanged, so a program works from the start. Writing a type, an ownership hold or a cost claim makes it strict along every path its value takes.
+1. **Every addition is optional, and strict once written.** Plain JavaScript compiles unchanged, except the constructs refused by name in section 2.18, so a program works from the start. Writing a type, an ownership hold or a cost claim makes it strict along every path its value takes.
 2. **Intent is stated, not guessed.** Where the programmer can say what they mean, the compiler asks for it instead of inferring it. It infers only what it can prove.
 3. **A claim is checked, never trusted.** What the compiler can't prove, it refuses, even when the claim is true. "Can't prove" refuses just as "false" does, and nothing falls back to a check at run time.
 4. **A claim is exact.** One looser than the code is refused too, since a loose claim hides what the code really does.
@@ -395,7 +395,7 @@ Strip, checked and counted modes erase every expect, its line kept, so a program
 
 ### 2.18 Constructs refused by name
 
-A construct of the subset that is costly for the compilers and has a cheap rewrite is refused in KavaScript, its fix named. A `.js` file written through kava keeps it, as the interpreter, js-x86 and wasm do.
+A construct of the subset that is costly for the compilers and has a cheap rewrite is refused by kava in every program, its fix named, plain JavaScript in a `.js` file included. The interpreter and js-x86 still run it in a `.js` file, which kava doesn't read; `kava/programs.shale` holds each corpus program kava refuses to its refusal (`CORPUS_REFUSED`).
 
 | Construct | Why, and the fix | Test |
 |---|---|---|

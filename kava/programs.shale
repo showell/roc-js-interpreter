@@ -11,7 +11,8 @@
 --     compiler's programs) comes out of `kava strip` and `kava checked` byte
 --     for byte as it went in, so node prints for each exactly what it
 --     printed before (the same bytes run the same, so node isn't run on
---     them again);
+--     them again), but for CORPUS_REFUSED's programs, each held to its
+--     refusal by name (kava/LANGUAGE.md, 2.18);
 --   - **counted mode keeps what the corpus does:** every program in js/tests/
 --     and x86/tests/, written by `kava counted` (the checked build with a
 --     counter of its work), prints under node what the program prints, with
@@ -92,6 +93,14 @@ const WANT_DRAFTS = "kava: the drafts harness, built here"
 const COUNTED_WORDING = {
   {path = "js/tests/42-runtime-errors.js", node = "TypeError | 5 is not iterable", counted = "TypeError | $kava_spread[6] is not iterable"},
 }
+-- The corpus programs kava refuses, each by its whole last line after
+-- `kava: `: a construct of the subset refused by name (kava/LANGUAGE.md,
+-- 2.18), which the interpreter and js-x86 still run. Identity and counted
+-- hold each to its refusal, exit 1, in every mode; an entry naming no
+-- corpus program fails.
+const CORPUS_REFUSED = {
+  {path = "js/tests/49-loops-labels.js", refusal = "a labelled `continue` (`continue rows`) jumps back across loops, which costs every loop's optimizations: `break` out of the inner loop instead, and if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue` (line 40, column 18)"},
+}
 const FREEZE = arg("freeze", false)
 
 const board = {lines = {}, failed = 0}
@@ -118,6 +127,30 @@ function kava_text_run(exe, mode, name, text)
   return run({exe, mode, name, text}, {timeout_ms = RUN_MS, cpu_budget_ms = RUN_CPU_MS, stage = "kava " .. mode .. " " .. name, whole = 4000000, want = WANT_KAVA})
 end
 
+-- The refusal CORPUS_REFUSED names for `path`, or nil.
+function corpus_refusal(path)
+  for c in CORPUS_REFUSED do
+    if c.path == path then return c.refusal end
+  end
+  return nil
+end
+
+-- Whether kava's run was refused with exactly `refusal`, exit 1.
+function refused_as_named(r, refusal)
+  local said = lines(trim(r.out))
+  return r.code == 1 and said[#said] == "kava: " .. refusal
+end
+
+-- Every entry of CORPUS_REFUSED names a corpus program.
+function corpus_refused_found()
+  local stale = {}
+  for c in CORPUS_REFUSED do
+    if not exists(c.path) then push(stale, c.path) end
+  end
+  say(#stale == 0, "corpus refusals: " .. #CORPUS_REFUSED .. " named, each a corpus program" .. (#stale == 0 and "" or (": not " .. join(stale, ", "))))
+  return nil
+end
+
 function kava_run(exe, mode, path)
   return kava_text_run(exe, mode, basename(path), read(path))
 end
@@ -132,7 +165,10 @@ function identity(exe)
       for mode in MODES do
         n = n + 1
         local r = kava_run(exe, mode, f)
-        if r.code ~= 0 then
+        local refusal = corpus_refusal(f)
+        if refusal ~= nil then
+          if not refused_as_named(r, refusal) then push(wrong, f .. " (" .. mode .. "): not refused as CORPUS_REFUSED names: " .. trim(r.out)) end
+        elseif r.code ~= 0 then
           push(wrong, f .. " (" .. mode .. "): " .. trim(r.out))
         elseif r.out ~= text then
           push(wrong, f .. " (" .. mode .. "): its text changed")
@@ -142,7 +178,7 @@ function identity(exe)
     yield()
   end
   for w in wrong do print("  " .. w) end
-  say(#wrong == 0, "identity: " .. (n - #wrong) .. " of " .. n .. " writings of js/tests/ and x86/tests/ (strip and checked) are their programs' own bytes")
+  say(#wrong == 0, "identity: " .. (n - #wrong) .. " of " .. n .. " writings of js/tests/ and x86/tests/ (strip and checked) are their programs' own bytes, or the refusal CORPUS_REFUSED names")
   return nil
 end
 
@@ -196,7 +232,10 @@ function counted_corpus(exe, out_dir)
     for f in files_in(dir, ".js") do
       n = n + 1
       local r = kava_run(exe, "counted", f)
-      if r.code ~= 0 then
+      local refusal = corpus_refusal(f)
+      if refusal ~= nil then
+        if not refused_as_named(r, refusal) then push(wrong, f .. " (counted): not refused as CORPUS_REFUSED names: " .. trim(r.out)) end
+      elseif r.code ~= 0 then
         push(wrong, f .. ": " .. trim(r.out))
       else
         local js = out_dir .. "/counted.js"
@@ -214,7 +253,7 @@ function counted_corpus(exe, out_dir)
     yield()
   end
   for w in wrong do print("  " .. w) end
-  say(#wrong == 0, "counted: " .. (n - #wrong) .. " of " .. n .. " programs of js/tests/ and x86/tests/ print under node, written by counted mode, what they print")
+  say(#wrong == 0, "counted: " .. (n - #wrong) .. " of " .. n .. " programs of js/tests/ and x86/tests/ print under node, written by counted mode, what they print, or are refused as CORPUS_REFUSED names")
   return nil
 end
 
@@ -483,6 +522,7 @@ function main()
   local exe = built_roc(WHO, "kava/roc/Kava.roc", "kava", "dev")
   local out_dir = "build:roc-js-interpreter/gen/kava/" .. basename(real("."))
   mkdir(out_dir)
+  corpus_refused_found()
   identity(exe)
   counted_corpus(exe, out_dir)
   tests(exe, out_dir)

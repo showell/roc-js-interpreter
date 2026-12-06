@@ -3,7 +3,8 @@ app [main!] { js: "../../js/roc/main.roc", pf: platform "../../native/platform/m
 # KavaScript as a command: a program's text in, JavaScript out. KavaScript
 # is the subset's JavaScript with additions (contracts, ghosts, types,
 # ownership and costs: KavaReader.roc's header), and every JavaScript
-# program the subset accepts is a KavaScript program, unchanged.
+# program the subset accepts is a KavaScript program, unchanged, except the
+# constructs refused by name (kava/LANGUAGE.md, section 2.18).
 #
 #   kava strip <file> "<program>"
 #   kava checked <file> "<program>"

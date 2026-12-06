@@ -15,7 +15,8 @@
 -- each line the output or a refusal names is said by its own file and its
 -- line there (kava/program_lines.shale). The JavaScript goes to `out` when it is given, a path under
 -- the root or a mount, and to the console otherwise. A `.js` file is taken
--- as it is: every program the subset accepts is KavaScript unchanged. A
+-- as it is: every program the subset accepts is KavaScript unchanged,
+-- except the constructs refused by name (kava/LANGUAGE.md, section 2.18). A
 -- program kava refuses stops the run with kava's line, `kava: <why> (line
 -- <n>, column <n>)`.
 --
