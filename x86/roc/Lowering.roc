@@ -4267,7 +4267,8 @@ loop_targets = |code| {
 ## x86/tests/equal-jumps.js holds `&&`s of one, two and three tests to node.
 ##
 ## An ordering, a `===` or a `!==` of two `Integer`s and its `JumpIfFalse`
-## are a `cmp` and a jump (`OperatorLowering.integer_jump_items`).
+## are a `cmp` and a jump (`OperatorLowering.integer_jump_items`); with no
+## such jump, a `cmp` and a `setcc` (`OperatorLowering.integer_compared_items`).
 ##
 ## **AN EQUALITY OF TWO KNOWN NUMBERS AND ITS `JumpIfFalse` ARE ONE.** A
 ## `===` or `!==` of two known numbers that a `JumpIfFalse` follows, with no
@@ -4734,9 +4735,9 @@ integers_on_top = |state|
 ## instruction after it takes one as it is (x86/README.md, "Where an
 ## `Integer` comes from"): a store or set of a slot that may hold one,
 ## `+ - * %` or a floored `/` with an `Integer` below that stays one
-## (`integer_binary`), an ordering, `===` or `!==` with an `Integer` below
-## that its `JumpIfFalse` follows, no other way reaching that jump or that
-## call (`joined_at` says whether one does), an index of an array, or a
+## (`integer_binary`), no other way reaching that call (`joined_at` says
+## whether one does), an ordering, `===` or `!==` with an `Integer` below
+## (a `cmp`, fused with its `JumpIfFalse` or not), an index of an array, or a
 ## unary `-` whose answer is taken so as a literal pushed in its place
 ## would be (`-1`, `negated_integer`). A literal is `PushNumber`, or a number held for good
 ## (`KnownFunctions.held_numbers`). Lowering asks only where no other
@@ -4783,15 +4784,7 @@ integer_literal = |site, { instruction, state, demoted, joined_at }| {
 			),
 		) =>
 			boxed == Mutable and is_integer_box(site, slot)
-		Ok(Binary(operator, _)) if is_integer_test(operator) =>
-			LoweringBasics.is_integer(beneath)
-				and !jump_joined
-				and (
-					match following(2) {
-						Ok(JumpIfFalse(_)) => True
-						_ => False
-					}
-				)
+		Ok(Binary(operator, _)) if is_integer_test(operator) => LoweringBasics.is_integer(beneath)
 		Ok(Binary(operator, _)) =>
 			integer_binary(
 				site,
@@ -5250,8 +5243,10 @@ integers_stepped = |state, { slot, step }|
 ## or `!==` of two `Integer`s fused with its `JumpIfFalse` (`joined` says
 ## whether another way reaches the jump, which fuses none) keeps those two,
 ## and any ordering or equality a `JumpIfFalse` follows
-## keeps nothing below them, since a jump carries no `Integer`. Any other
-## instruction keeps none.
+## keeps nothing below them, since a jump carries no `Integer`. One whose
+## answer is a value keeps both, and the places below
+## (`OperatorLowering.integer_compared_items`). Any other instruction keeps
+## none.
 integers_kept : LoweringBasics.Site,
 {
 	instruction : Bytecode.Op,
@@ -5303,6 +5298,8 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			} else {
 				List.repeat(False, depth)
 			}
+		Binary(operator, _) if is_integer_test(operator) and integers_on_top(state) =>
+			keeping(2, [True, True])
 		Binary(operator, _) if depth >= 2 => {
 			takes = integer_binary(
 				site,
@@ -7331,6 +7328,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 		Unary(operator, _) => OperatorLowering.unary_items(site, { state, operator })
 		Binary(operator, _) if LoweringBasics.is_bitwise(operator) =>
 			OperatorLowering.bitwise_items(site, { state, operator, checked })
+		Binary(operator, _) if is_integer_test(operator) and integers_on_top(state) =>
+			Ok(OperatorLowering.integer_compared_items(site, { state, operator }))
 		Binary(operator, at) => {
 			left = LoweringBasics.kind_below(state, 1)
 			right = LoweringBasics.kind_below(state, 0)

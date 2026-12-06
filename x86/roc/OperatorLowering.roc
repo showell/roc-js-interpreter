@@ -759,6 +759,43 @@ OperatorLowering :: [].{
 		)
 	}
 
+	## An ordering, a `===` or a `!==` of the two `Integer`s on top whose
+	## answer is a value (no `JumpIfFalse` fused with it, `integer_jump_items`):
+	## a `cmp`, a signed `setcc` and the boolean's bits in the first's place.
+	## Each `Integer` is a whole number its double holds exactly, never NaN or
+	## -0, so the signed compare answers as the doubles' `ucomisd` would.
+	integer_compared_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		operator : Ast.BinaryOperator,
+	} -> LoweringBasics.Lowered
+	integer_compared_items = |site, { state, operator }| {
+		depth = state.stack_kinds.len()
+		left = LoweringBasics.stack_place(site.code, depth - 2)
+		right = LoweringBasics.stack_place(site.code, depth - 1)
+		condition = match operator {
+			Less => L
+			LessOrEqual => Le
+			Greater => G
+			GreaterOrEqual => Ge
+			StrictEqual => E
+			_ => Ne
+		}
+		statements = |_|
+			[
+				Emit.load(Rax, left),
+				Emit.load(Rcx, right),
+				Emit.cmp(Rax, Rcx),
+				Instruction(Setcc({ condition, to: Al })),
+			]
+				.concat(LoweringBasics.boolean_items)
+				.append(Emit.store(left, Rax))
+		LoweringBasics.falling(
+			LoweringBasics.site_items(site, statements),
+			LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
+		)
+	}
+
 	## An ordering, a `===` or a `!==` of the two `Integer`s on top and the
 	## `JumpIfFalse` after it, as one: a `cmp` and a signed jump to the target
 	## when the operator's answer is false. On the way that falls through the
