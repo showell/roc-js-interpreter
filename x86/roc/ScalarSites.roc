@@ -2,7 +2,7 @@
 ## backends: each site's fields kept as locals of the code that makes it,
 ## no object allocated. js-to-wasm lowers its decided sites with a kind of
 ## their own (wasm/roc/Lower.roc's `Scalar`); js-x86 rewrites the bytecode
-## by its plan (`Plan`'s actions). Every rule of which site may be replaced
+## by its decisions (`Decided`'s actions). Every rule of which site may be replaced
 ## lives here, once:
 ##
 ## **THE CANDIDATES** (`is_replaceable`): an object literal the escape facts
@@ -71,19 +71,15 @@ ScalarSites :: [].{
 	## A code's decided sites, by place, each with its literal's keys in the
 	## order it first writes them, and every instruction that acts for one,
 	## by its place.
-	Plan : {
+	Decided : {
 		sites : List({ site : U64, keys : List(Str) }),
 		actions : Dict(U64, ScalarSites.Action),
 	}
 
-	## No site decided.
-	no_plan : ScalarSites.Plan
-	no_plan = { sites: [], actions: Dict.empty() }
-
 	## Each code's plan, by its index, from the program's escape facts
 	## (`allocations`, every site of every code, as `Escapes.sites_of`
 	## gives them).
-	plans_of : LoweringBasics.Known, List(Escapes.Allocation) -> List(ScalarSites.Plan)
+	plans_of : LoweringBasics.Known, List(Escapes.Allocation) -> List(ScalarSites.Decided)
 	plans_of = |known, allocations|
 		known.program.codes.map_with_index(
 			|code, index| {
@@ -93,21 +89,6 @@ ScalarSites :: [].{
 				code_plan(known, { code, index, candidates })
 			},
 		)
-
-	## Each code's plan, or none anywhere when no code makes an object
-	## literal: the escape facts, a fixed point over the whole program, are
-	## found only when some code may use them.
-	program_plans : LoweringBasics.Known -> List(ScalarSites.Plan)
-	program_plans = |known| {
-		makes_objects = known.program.codes.any(
-			|code| code.ops.any(|instruction| instruction == NewObject),
-		)
-		if makes_objects {
-			ScalarSites.plans_of(known, Escapes.sites_of({ known, states: [] }))
-		} else {
-			known.program.codes.map(|_| ScalarSites.no_plan)
-		}
-	}
 
 	## Whether a site is a candidate (the header's "THE CANDIDATES"): an
 	## object literal, `Local`, not merged. Read here, never derived: the
@@ -124,8 +105,9 @@ code_plan : LoweringBasics.Known,
 	code : Bytecode.Code,
 	index : U64,
 	candidates : List(U64),
-} -> ScalarSites.Plan
+} -> ScalarSites.Decided
 code_plan = |known, { code, index, candidates }| {
+	kept_whole = { sites: [], actions: Dict.empty() }
 	trying = code.ops.any(
 		|instruction|
 			match instruction {
@@ -134,11 +116,11 @@ code_plan = |known, { code, index, candidates }| {
 			},
 	)
 	if candidates.is_empty() or trying {
-		return ScalarSites.no_plan
+		return kept_whole
 	}
 	stacks = match Escapes.sources_of(known, { index, sites: candidates }) {
 		Ok(found) => found
-		Err(Unknown) => return ScalarSites.no_plan
+		Err(Unknown) => return kept_whole
 	}
 	var $sites = []
 	var $actions = Dict.empty()
@@ -221,7 +203,7 @@ site_decided = |code, { stacks, site }| {
 	}
 	keys = $keys
 	held = $held
-	live = Versioning.slot_masks(code.ops, held)
+	live = Versioning.live_masks(code.ops, held)
 	field = |key| { site, key }
 	written = |key| keys.contains(key)
 	var $actions = Dict.empty()
@@ -229,7 +211,7 @@ site_decided = |code, { stacks, site }| {
 		instruction = code.ops.get(at) ?? crash "ScalarSites.site_decided: a reached place"
 		# Any slot the site is stored into, named by anything but a load or
 		# a store, is read as something else.
-		named = Versioning.slots_named(instruction)
+		named = Versioning.slot_named(instruction)
 		plain_slot = match instruction {
 			LoadLocal(_) | StoreLocal(_) | SetLocal(_) => True
 			_ => False
@@ -250,9 +232,11 @@ site_decided = |code, { stacks, site }| {
 			)
 		action = match instruction {
 			NewObject if at == site => {
-				on_stack = (stacks.get(at) ?? []).any(|source| source_of_site(source, site) != NotSite)
+				on_stack = (stacks.get(at) ?? []).any(
+					|source| source_of_site(source, site) != NotSite,
+				)
 				reachable = held.any(
-					|slot| Versioning.is_slot_live(live, { tracked: held, slot, place: at }),
+					|slot| Versioning.slot_live(live, { tracked: held, slot, place: at }),
 				)
 				if on_stack or reachable {
 					return Err(Refused)
@@ -260,12 +244,16 @@ site_decided = |code, { stacks, site }| {
 				Ok(Made(site))
 			}
 			SetField(key) if taken(2) == Certainly and others_clear(2) => Ok(FieldSet(field(key)))
-			GetProperty(key, _) if taken(1) == Certainly and written(key) => Ok(FieldGet(field(key)))
+			GetProperty(
+				key,
+				_,
+			) if taken(1) == Certainly and written(key) => Ok(FieldGet(field(key)))
 			SetProperty(key, _) if taken(2) == Certainly and others_clear(2) and written(key) =>
 				Ok(FieldStore(field(key)))
 			UpdateProperty({ key, step: _ }) if taken(1) == Certainly and written(key) =>
 				Ok(FieldUpdate(field(key)))
-			Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate | StoreLocal(_) | SetLocal(_) => Err(Moved)
+			Pop | Duplicate | DuplicatePair | Nip | Swap | Rotate => Err(Moved)
+			StoreLocal(_) | SetLocal(_) => Err(Moved)
 			_ if sees.all(|each| each == NotSite) => Err(Moved)
 			_ => return Err(Refused)
 		}
@@ -318,9 +306,18 @@ decided_of = |source_lines| {
 		Err(_) => crash "ScalarSites.decided_of: a program that compiles"
 	}
 	makers = KnownFunctions.makers_of(program) ?? crash "ScalarSites.decided_of: its makers"
-	known = { program, makers, statics: KnownFunctions.statics_of(program, makers) }
-	ScalarSites.program_plans(known).map(|plan| plan.sites.map(|decided| decided.keys))
+	known = {
+		program,
+		makers,
+		statics: KnownFunctions.statics_of(program, makers),
+	}
+	known_plans(known).map(|plan| plan.sites.map(|decided| decided.keys))
 }
+
+## Each code's decided sites, from the program's escape facts, for the
+## expects.
+known_plans : LoweringBasics.Known -> List(ScalarSites.Decided)
+known_plans = |known| ScalarSites.plans_of(known, Escapes.sites_of({ known, states: [] }))
 
 ## The sites decided anywhere in a program's text, by their keys.
 decided_keys : List(Str) -> List(List(Str))
@@ -328,7 +325,8 @@ decided_keys = |source_lines| decided_of(source_lines).join()
 
 ## Read, set, stepped and moved through a plain variable: replaced.
 expect decided_keys([
-	"function f(n) { const o = { x: n, y: 2 }; const q = o; q.x = q.x + 1; o.y++; o.x += 3; return o.x + q.y; }",
+	"function f(n) { const o = { x: n, y: 2 }; const q = o;",
+	"q.x = q.x + 1; o.y++; o.x += 3; return o.x + q.y; }",
 	"console.log(f(1));",
 ]) == [["x", "y"]]
 
@@ -386,7 +384,8 @@ expect decided_keys([
 
 ## Made again in a loop, its last object dead by then: replaced.
 expect decided_keys([
-	"function f(n) { let s = 0; for (let i = 0; i < n; i++) { const p = { x: i }; s += p.x; } return s; }",
+	"function f(n) { let s = 0;",
+	"for (let i = 0; i < n; i++) { const p = { x: i }; s += p.x; } return s; }",
 	"console.log(f(4));",
 ]) == [["x"]]
 
@@ -426,8 +425,12 @@ expect {
 		)
 		changed = { ..program, codes }
 		makers = KnownFunctions.makers_of(changed) ?? crash "its makers"
-		known = { program: changed, makers, statics: KnownFunctions.statics_of(changed, makers) }
-		ScalarSites.program_plans(known).join_map(|plan| plan.sites.map(|decided| decided.keys))
+		known = {
+			program: changed,
+			makers,
+			statics: KnownFunctions.statics_of(changed, makers),
+		}
+		known_plans(known).join_map(|plan| plan.sites.map(|decided| decided.keys))
 	}
 	keyed("__proto__") == [] and keyed("y") == [["y"]]
 }

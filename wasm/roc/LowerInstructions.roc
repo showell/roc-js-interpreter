@@ -742,7 +742,16 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 			)
 			Err(_) =>
 				if context.scalar_sites.contains(at) {
-					LowerHeap.scalar_made(low, at)
+					# A scalar replaced literal's object, allocated nowhere: the one
+					# object of its site that can be reached, since ScalarSites
+					# (x86/roc/ScalarSites.roc, "MADE AGAIN") decides no site whose
+					# last object may still be reached where it is made again.
+					Ok(
+						LowerStack.push(
+							low,
+							{ kind: Scalar({ site: at, shape: [] }), instructions: [] },
+						),
+					)
 				} else {
 					allocated = Call(LowerHeap.objects_routine(low, Objects.new_routine))
 					# Rule O1 keeps the value for its free (`owned_sites`).

@@ -171,23 +171,114 @@ Versioning :: [].{
 	receiver_use : List(Bytecode.Op), U64 -> Bool
 	receiver_use = |body_instructions, at| is_receiver_use(body_instructions, at)
 
-	## Of the slots `tracked`, those live at each place of the instructions,
-	## as masks (`live_masks`, for ScalarSites' rule of a literal made again).
-	slot_masks : List(Bytecode.Op), List(U64) -> List(U64)
-	slot_masks = |instructions, tracked| live_masks(instructions, tracked)
+	## Of the slots `tracked`, those live at each place of the code's
+	## instructions, and at the place past the last (the code's end, where none
+	## is): a mask whose bit `n` is `tracked`'s `n`th slot. A slot is live at a
+	## place when some way from there reads it before it is set. A `StoreLocal`
+	## or a `SetLocal` sets it; every other instruction that names it reads it
+	## (`slot_named`). The ways are the code's jumps and falls; a `try` is never
+	## versioned, so none goes to a handler. With more than 64 slots tracked,
+	## each is live everywhere.
+	live_masks : List(Bytecode.Op), List(U64) -> List(U64)
+	live_masks = |instructions, tracked| {
+		count = instructions.len()
+		if tracked.len() > 64 {
+			return List.repeat(all_slots, count + 1)
+		}
+		bit = |slot|
+			match tracked.find_first_index(|one| one == slot) {
+				Ok(index) => U64.shl_wrap(1, index.to_u8_wrap())
+				Err(_) => 0
+			}
+		# Each instruction's reads and sets, as masks, then the places it goes on to.
+		steps = instructions.map_with_index(
+			|instruction, at| {
+				named = Versioning.slot_named(instruction)
+				{
+					reads: named.reads.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
+					sets: named.sets.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
+					next: Successors.next_places(Successors.of(instruction, at), at),
+				}
+			},
+		)
+		var $live = List.repeat(0, count + 1)
+		var $changed = True
+		while $changed {
+			$changed = False
+			var $at = count
+			while $at > 0 {
+				$at = $at - 1
+				step = steps.get($at) ?? crash "Versioning.live_masks: a step"
+				var $after = 0
+				for next in step.next {
+					mask = $live.get(next) ?? crash "Versioning.live_masks: past the code's end"
+					$after = U64.bitwise_or($after, mask)
+				}
+				before = U64.bitwise_or(
+					step.reads,
+					U64.bitwise_and($after, U64.bitwise_xor(step.sets, all_slots)),
+				)
+				if before != ($live.get($at) ?? crash "Versioning.live_masks: a place's mask") {
+					$live = $live.set($at, before) ?? crash "Versioning.live_masks: a place"
+					$changed = True
+				}
+			}
+		}
+		$live
+	}
 
-	## Whether `slot` is live at `place` by `slot_masks`' masks (`slot_live`).
-	is_slot_live : List(U64),
+	## Whether `slot` is live at `place` by the masks `live_masks` made for
+	## `tracked`: a slot it didn't track is taken to be.
+	slot_live : List(U64),
 	{
 		tracked : List(U64),
 		slot : U64,
 		place : U64,
 	} -> Bool
-	is_slot_live = |masks, asked| slot_live(masks, asked)
+	slot_live = |masks, { tracked, slot, place }|
+		match tracked.find_first_index(|one| one == slot) {
+			Ok(index) if index < 64 => {
+				mask = masks.get(place) ?? crash "Versioning.slot_live: a place past the code's end"
+				U64.bitwise_and(mask, U64.shl_wrap(1, index.to_u8_wrap())) != 0
+			}
+			_ => True
+		}
 
-	## The slots an instruction reads and those it sets (`slot_named`).
-	slots_named : Bytecode.Op -> { reads : List(U64), sets : List(U64) }
-	slots_named = |instruction| slot_named(instruction)
+	## The slots an instruction reads and those it sets, for `live_masks`: a
+	## step, an append, a walk's next item and each instruction on a cell's
+	## slot read their slot (and a step and a walk set it after), so only a
+	## store or a set sets one outright.
+	slot_named : Bytecode.Op -> { reads : List(U64), sets : List(U64) }
+	slot_named = |instruction|
+		match instruction {
+			StoreLocal(slot) | SetLocal(slot) => { reads: [], sets: [slot] }
+			LoadLocal(slot) | PeekBoxed(slot) | SetBoxed(slot) | NewBox(slot) | CopyBox(slot) =>
+				{ reads: [slot], sets: [] }
+			LoadBoxed({ slot, name: _, at: _ }) => { reads: [slot], sets: [] }
+			StoreBoxed(
+				{
+					slot,
+					name: _,
+					kind: _,
+					at: _,
+				},
+			) => { reads: [slot], sets: [] }
+			UpdateBoxed(
+				{
+					slot,
+					name: _,
+					kind: _,
+					step: _,
+				},
+			) => { reads: [slot], sets: [] }
+			AppendLocal({ slot, at: _ }) | UpdateLocal({ slot, step: _ }) => {
+				reads: [slot],
+				sets: [],
+			}
+			IterNext({ slot, exit: _ }) => { reads: [slot], sets: [] }
+			MakeClosure({ code: _, captures, definition: _ }) => { reads: captures, sets: [] }
+			_ => { reads: [], sets: [] }
+		}
 }
 
 ## A loop chosen to be versioned: its head and its `Loop`'s places, the
@@ -475,115 +566,9 @@ read_first = |body_instructions, slot| {
 	False
 }
 
-## Of the slots `tracked`, those live at each place of the code's
-## instructions, and at the place past the last (the code's end, where none
-## is): a mask whose bit `n` is `tracked`'s `n`th slot. A slot is live at a
-## place when some way from there reads it before it is set. A `StoreLocal`
-## or a `SetLocal` sets it; every other instruction that names it reads it
-## (`slot_named`). The ways are the code's jumps and falls; a `try` is never
-## versioned, so none goes to a handler. With more than 64 slots tracked,
-## each is live everywhere.
-live_masks : List(Bytecode.Op), List(U64) -> List(U64)
-live_masks = |instructions, tracked| {
-	count = instructions.len()
-	if tracked.len() > 64 {
-		return List.repeat(all_slots, count + 1)
-	}
-	bit = |slot|
-		match tracked.find_first_index(|one| one == slot) {
-			Ok(index) => U64.shl_wrap(1, index.to_u8_wrap())
-			Err(_) => 0
-		}
-	# Each instruction's reads and sets, as masks, then the places it goes on to.
-	steps = instructions.map_with_index(
-		|instruction, at| {
-			named = slot_named(instruction)
-			{
-				reads: named.reads.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
-				sets: named.sets.fold(0, |mask, slot| U64.bitwise_or(mask, bit(slot))),
-				next: Successors.next_places(Successors.of(instruction, at), at),
-			}
-		},
-	)
-	var $live = List.repeat(0, count + 1)
-	var $changed = True
-	while $changed {
-		$changed = False
-		var $at = count
-		while $at > 0 {
-			$at = $at - 1
-			step = steps.get($at) ?? crash "Versioning.live_masks: a step"
-			var $after = 0
-			for next in step.next {
-				mask = $live.get(next) ?? crash "Versioning.live_masks: a jump past the code's end"
-				$after = U64.bitwise_or($after, mask)
-			}
-			before = U64.bitwise_or(
-				step.reads,
-				U64.bitwise_and($after, U64.bitwise_xor(step.sets, all_slots)),
-			)
-			if before != ($live.get($at) ?? crash "Versioning.live_masks: a place's mask") {
-				$live = $live.set($at, before) ?? crash "Versioning.live_masks: a place"
-				$changed = True
-			}
-		}
-	}
-	$live
-}
-
 ## Every tracked slot's bit.
 all_slots : U64
 all_slots = 0xFFFF_FFFF_FFFF_FFFF
-
-## Whether `slot` is live at `place` by the masks `live_masks` made for
-## `tracked`: a slot it didn't track is taken to be.
-slot_live : List(U64),
-{
-	tracked : List(U64),
-	slot : U64,
-	place : U64,
-} -> Bool
-slot_live = |masks, { tracked, slot, place }|
-	match tracked.find_first_index(|one| one == slot) {
-		Ok(index) if index < 64 => {
-			mask = masks.get(place) ?? crash "Versioning.slot_live: a place past the code's end"
-			U64.bitwise_and(mask, U64.shl_wrap(1, index.to_u8_wrap())) != 0
-		}
-		_ => True
-	}
-
-## The slots an instruction reads and those it sets, for `live_masks`: a
-## step, an append, a walk's next item and each instruction on a cell's
-## slot read their slot (and a step and a walk set it after), so only a
-## store or a set sets one outright.
-slot_named : Bytecode.Op -> { reads : List(U64), sets : List(U64) }
-slot_named = |instruction|
-	match instruction {
-		StoreLocal(slot) | SetLocal(slot) => { reads: [], sets: [slot] }
-		LoadLocal(slot) | PeekBoxed(slot) | SetBoxed(slot) | NewBox(slot) | CopyBox(slot) =>
-			{ reads: [slot], sets: [] }
-		LoadBoxed({ slot, name: _, at: _ }) => { reads: [slot], sets: [] }
-		StoreBoxed(
-			{
-				slot,
-				name: _,
-				kind: _,
-				at: _,
-			},
-		) => { reads: [slot], sets: [] }
-		UpdateBoxed(
-			{
-				slot,
-				name: _,
-				kind: _,
-				step: _,
-			},
-		) => { reads: [slot], sets: [] }
-		AppendLocal({ slot, at: _ }) | UpdateLocal({ slot, step: _ }) => { reads: [slot], sets: [] }
-		IterNext({ slot, exit: _ }) => { reads: [slot], sets: [] }
-		MakeClosure({ code: _, captures, definition: _ }) => { reads: captures, sets: [] }
-		_ => { reads: [], sets: [] }
-	}
 
 ## Liveness over a counting loop: a slot set before each read is dead at
 ## the head, one read after the loop is live.
@@ -606,8 +591,8 @@ expect {
 		LoadLocal(0),
 		Return,
 	]
-	masks = live_masks(code, [0, 1, 2, 3])
-	is_live = |slot, place| slot_live(
+	masks = Versioning.live_masks(code, [0, 1, 2, 3])
+	is_live = |slot, place| Versioning.slot_live(
 		masks,
 		{
 			tracked: [0, 1, 2, 3],
@@ -637,8 +622,8 @@ expect {
 		LoadLocal(2),
 		Return,
 	]
-	masks = live_masks(code, [2])
-	is_live = |place| slot_live(masks, { tracked: [2], slot: 2, place })
+	masks = Versioning.live_masks(code, [2])
+	is_live = |place| Versioning.slot_live(masks, { tracked: [2], slot: 2, place })
 	is_live(0) and is_live(8)
 }
 
@@ -646,9 +631,9 @@ expect {
 expect {
 	# A slot it didn't track is live, and so is each past 64 tracked.
 	many = List.repeat(0, 65).map_with_index(|_, at| at)
-	masks = live_masks([PushNumber(1), SetLocal(64), Return], many)
-	untracked = slot_live(masks, { tracked: [], slot: 5, place: 0 })
-	untracked and slot_live(
+	masks = Versioning.live_masks([PushNumber(1), SetLocal(64), Return], many)
+	untracked = Versioning.slot_live(masks, { tracked: [], slot: 5, place: 0 })
+	untracked and Versioning.slot_live(
 		masks,
 		{
 			tracked: many,
@@ -921,8 +906,8 @@ placed_code = |code, chosen_loops| {
 			$old_at = $old_at + 1
 		}
 		$twins = $twins.concat(loop.renamed.map(|(slot, to)| { from: slot, to }))
-		masks = live_masks(code.ops, loop.written)
-		is_live = |slot, place| slot_live(masks, { tracked: loop.written, slot, place })
+		masks = Versioning.live_masks(code.ops, loop.written)
+		is_live = |slot, place| Versioning.slot_live(masks, { tracked: loop.written, slot, place })
 		guard_place = $out.len()
 		$out = $out.append(Jump(layout.generic - guard_place - 1))
 		$guards = $guards.insert(

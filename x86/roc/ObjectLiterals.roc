@@ -187,7 +187,9 @@ is_in_line : List(Str) -> Bool
 is_in_line = |keys|
 	!keys.is_empty()
 		and keys.map_with_index(|key, place| (key, place)).all(
-			|(key, place)| !keys.drop_first(place + 1).contains(key) and ObjectLiterals.is_plain_key(key),
+			|
+				(key, place),
+			| !keys.drop_first(place + 1).contains(key) and ObjectLiterals.is_plain_key(key),
 		)
 
 ## A literal is written in line when it has keys, each new to it, none an

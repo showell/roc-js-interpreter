@@ -129,13 +129,16 @@ Facts :: [].{
 		})
 		sites.map(
 			|site| {
-				fast = analysis.codes.get(site.code).map_ok(|facts| facts.versions.fast) ?? Dict.empty()
+				code_facts = analysis.codes.get(site.code)
+				fast = code_facts.map_ok(|facts| facts.versions.fast) ?? Dict.empty()
 				match fast.get(site.at) {
-					Ok(place) =>
-						match sites.find_first(|twin| twin.code == site.code and twin.at == place.generic) {
+					Ok(place) => {
+						is_twin = |twin| twin.code == site.code and twin.at == place.generic
+						match sites.find_first(is_twin) {
 							Ok(twin) => { ..site, outcome: twin.outcome, merged: twin.merged }
-							Err(_) => crash "Facts.allocations: a fast copy's site with no generic twin"
+							Err(_) => crash "Facts.allocations: a fast site, no twin"
 						}
+					}
 					Err(_) => site
 				}
 			},

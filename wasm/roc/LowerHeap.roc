@@ -585,13 +585,6 @@ LowerHeap :: [].{
 				}
 		}
 
-	## A scalar replaced object literal's object (`Scalar`), allocated nowhere:
-	## the one object of its site that can be reached, since ScalarSites
-	## (x86/roc/ScalarSites.roc, "MADE AGAIN") decides no site whose last
-	## object may still be reached where it is made again.
-	scalar_made : Low, U64 -> Try(Low, Str)
-	scalar_made = |low, site|
-		Ok(LowerStack.push(low, { kind: Scalar({ site, shape: [] }), instructions: [] }))
 }
 
 ## Whether a value of `given` may be put in an array whose items each hold
