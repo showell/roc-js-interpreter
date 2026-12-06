@@ -108,6 +108,27 @@ allow-list of one shape (TypedLowering's `index_sums_of`; js-to-wasm's
   (keeping a block alive, never changing one): as an integer slot is.
 Squares: 487,564,446 to 353,320,691 instructions, 61.6 to 44.6 a step.
 
+Slice 5's third step moves a chain's range tests to the length compare
+that ends it (TypedLowering's `compared_chain` and `chain_moved`, found by
+`index_sums_of` as `compared`), one shape: a `*`, `+` or `-`, then one or
+more `+ a` of a slot, each `const` set and read back at most once between,
+then `r.length` and `<` into a `JumpIfFalse`, kava's i64 trap at each
+operator, no jump landing inside, no set slot one the chain adds or takes
+the length of. It moves where every added slot is an `Integer`, their
+largest sizes A summed with 2^32 at most 2^53 - 1, `r` a known array,
+every set slot an integer slot, no `try`, and no versioned loop's place in
+the chain. The compare's in-line jump is unsigned: a sum below the length
+lies in [0, 2^32), so the exact sum is that sum (another is 2^64 away, past
+int64 and A), every partial sum lies within ±(2^32 + A), and no test could
+have fired. Any other sum (a wrap, or a negative) takes the slow way: each
+partial sum rebuilt from the sum by taking off the slots added after it
+(exact mod 2^64, as the chain writes none of them), tested in checked
+mode's order, each with its message, then the signed compare. A product
+that may pass int64 keeps its `jo` in line. Its decision reads only facts
+the same at every instruction of the chain, so either every test moves
+or none does. Tests: kava/tests/corner-chain, corner-kept (the shapes and
+facts it refuses) and the trap-corner-* programs.
+
 ## 0. What is there already
 
 - **js-x86 already has the representation.** `LoweringBasics.Kind`'s

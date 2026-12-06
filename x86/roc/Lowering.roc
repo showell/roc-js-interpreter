@@ -885,6 +885,7 @@ items_setup = |program, { versions, limits, proved }| {
 				takes: proved.takes,
 				index_sums: sums.sums,
 				product_sums: sums.products,
+				compared: sums.compared,
 				emitting: False,
 			}
 		},

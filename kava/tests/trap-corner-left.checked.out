@@ -1,0 +1,3 @@
+2
+kava: i64 overflow: `+` (trap-corner-left.kava, line 4, column 24)
+[exit 1]

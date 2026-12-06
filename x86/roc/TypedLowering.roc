@@ -299,10 +299,14 @@ TypedLowering :: [].{
 				answer = LoweringBasics.stack_place(site.code, after.stack_kinds.len() - 1)
 				kind = LoweringBasics.kind_below(after, 0)
 				# An index sum of two `Integer`s is tested on its read's cold way
-				# (`is_sum_moved`).
+				# (`is_sum_moved`), and a chain's `Integer` answer on its length
+				# compare's (`is_compared`).
+				integer = LoweringBasics.is_integer(kind)
+				chained = is_compared(site, state)
 				moved = match instruction {
 					Binary(Add, _) | Binary(Subtract, _) =>
-						LoweringBasics.is_integer(kind) and is_sum_moved(site, { state, trap })
+						integer and (is_sum_moved(site, { state, trap }) or chained)
+					Binary(Multiply, _) => integer and chained
 					_ => False
 				}
 				checked =
@@ -533,11 +537,17 @@ TypedLowering :: [].{
 	##   the loop made the product and the added value's range says a product
 	##   past 2^53 makes an index outside every length (`trapped_integer_items`),
 	##   its range test moves to the read's cold way too, before the sum's.
+	## - **`compared`**, each operator's place to its compare's: a chain
+	##   (`compared_chain`) whose head and every `+`, kava's i64 trap at each,
+	##   no jump landing past the head up to the `JumpIfFalse`, and no slot it
+	##   sets one it adds or takes the length of. Where `chain_moved` holds,
+	##   each range test moves to the compare's cold way (`compared_items`).
 	index_sums_of : Bytecode.Code,
 	{ traps : List(LoweringBasics.Trap), landed : List(Bool) } -> {
 		sums : Set(U64),
 		products : Set(U64),
 		hoistable : Set(U64),
+		compared : Dict(U64, U64),
 	}
 	index_sums_of = |code, { traps, landed }| {
 		instructions = code.ops
@@ -592,10 +602,245 @@ TypedLowering :: [].{
 				}
 			}
 		}
+		var $compared = Dict.empty()
+		for at in 0..<instructions.len() {
+			match compared_chain(instructions, at) {
+				Ok(chain) => {
+					operators = chain.links.map(|link| link.add).prepend(chain.head)
+					trapped = operators.all(
+						|place|
+							match instructions.get(place) {
+								Ok(Binary(_, placed)) => trap_kind(placed) == Ok(Arithmetic)
+								_ => False
+							},
+					)
+					var $straight = True
+					for place in (chain.head + 1)..<(at + 2) {
+						$straight = $straight and !lands(place)
+					}
+					straight = $straight
+					read = chain.links.map(|link| link.slot).append(chain.receiver)
+					apart = !chain.written.any(|slot| read.contains(slot))
+					if trapped and straight and apart {
+						for place in operators {
+							$compared = $compared.insert(place, at)
+						}
+					}
+				}
+				Err(NoChain) => {}
+			}
+		}
 		sums = $sums
 		products = $products
 		hoistable = $hoistable
-		{ sums, products, hoistable }
+		compared = $compared
+		{ sums, products, hoistable, compared }
+	}
+
+	## A chain of sums a length compare ends (`index_sums_of`'s `compared`), by
+	## the compare's place: a head, `*`, `+` or `-`; then one or more links,
+	## each `LoadLocal(a), +`, with at most one `SetLocal(b), LoadLocal(b)`
+	## (a `const` declared and read back) after each; then
+	## `LoadLocal(r), .length, <, JumpIfFalse`. The places of the head and the
+	## links' `+`s, the added slots and the set ones, and `r`.
+	compared_chain : List(Bytecode.Op), U64 -> Try(TypedLowering.CompareChain, [NoChain])
+	compared_chain = |instructions, less_at| {
+		instruction_at = |place| instructions.get(place)
+		receiver = match (instruction_at(less_at), instruction_at(less_at + 1)) {
+			(Ok(Binary(Less, _)), Ok(JumpIfFalse(_))) if less_at >= 5 =>
+				match (instruction_at(less_at - 2), instruction_at(less_at - 1)) {
+					(Ok(LoadLocal(slot)), Ok(GetProperty("length", _))) => slot
+					_ => return Err(NoChain)
+				}
+			_ => return Err(NoChain)
+		}
+		# Back from the value the compare tests, the last instruction first.
+		var $at = less_at - 3
+		var $links = []
+		var $written = []
+		var $more = True
+		while $more {
+			if $at >= 3 {
+				match (instruction_at($at - 1), instruction_at($at)) {
+					(Ok(SetLocal(set)), Ok(LoadLocal(read))) if set == read => {
+						$written = $written.append(set)
+						$at = $at - 2
+					}
+					_ => {}
+				}
+			}
+			linked =
+				if $at >= 3 {
+					match (instruction_at($at - 1), instruction_at($at)) {
+						(Ok(LoadLocal(slot)), Ok(Binary(Add, _))) => Ok(slot)
+						_ => Err(NoLink)
+					}
+				} else {
+					Err(NoLink)
+				}
+			match linked {
+				Ok(slot) => {
+					$links = $links.prepend({ add: $at, slot })
+					$at = $at - 2
+				}
+				Err(NoLink) => {
+					$more = False
+				}
+			}
+		}
+		headed = match instruction_at($at) {
+			Ok(Binary(Multiply, _)) | Ok(Binary(Add, _)) | Ok(Binary(Subtract, _)) => True
+			_ => False
+		}
+		if !headed or $links.is_empty() {
+			return Err(NoChain)
+		}
+		Ok({
+			head: $at,
+			links: $links,
+			written: $written,
+			receiver,
+		})
+	}
+
+	## A chain `compared_chain` found: its head's place, each link's `+` and
+	## the slot it adds, in order, the slots it sets, and the slot whose
+	## `.length` the compare reads.
+	CompareChain : {
+		head : U64,
+		links : List({ add : U64, slot : U64 }),
+		written : List(U64),
+		receiver : U64,
+	}
+
+	## The chain the compare at `less_at` ends and its `A`, where its range tests move
+	## to its cold way (x86/INTEGERS.md, slice 5's third step), from facts the
+	## same at every instruction of the chain, none of whose slots it writes:
+	## every added slot an `Integer`, their largest sizes summed (`A`) with
+	## 2^32 at most 2^53 - 1; the length's array known (`Array(Boxed)`, read
+	## in line, at most 2^32); every set slot an integer slot, so its store
+	## converts nothing; no `try`; and no place of the chain in a versioned
+	## loop's fast copy, a guard, an exit or a side exit's landing. Then a sum
+	## the compare finds in [0, length) is exact, and so is every partial sum,
+	## each within ±(2^32 + A): no test could have fired. `NotMoved` where
+	## they stay.
+	chain_moved : LoweringBasics.Site,
+	{ state : LoweringBasics.State, less_at : U64 } -> Try(
+		{ chain : TypedLowering.CompareChain, sizes : I128 },
+		[NotMoved],
+	)
+	chain_moved = |site, { state, less_at }| {
+		chain = match compared_chain(site.code.ops, less_at) {
+			Ok(found) => found
+			Err(NoChain) => return Err(NotMoved)
+		}
+		context = site.context
+		if context.trying or state.slots.get(chain.receiver) != Ok(Ready(Array(Boxed))) {
+			return Err(NotMoved)
+		}
+		var $sizes = 0
+		for link in chain.links {
+			match state.slots.get(link.slot) {
+				Ok(Ready(Integer(range))) => {
+					$sizes = $sizes + largest_size(wide_bounds(range))
+				}
+				_ => return Err(NotMoved)
+			}
+		}
+		set = chain.written.all(|slot| LoweringBasics.integer_slot_range(context, slot).is_ok())
+		versions = context.versions
+		landings = versions.fast.to_list().map(|(_, fast)| fast.generic)
+		versioned = |place|
+			versions.fast.contains(place)
+				or versions.guards.contains(place)
+				or versions.exits.contains(place)
+				or landings.contains(place)
+		var $plain = True
+		for place in chain.head..<(less_at + 2) {
+			$plain = $plain and !versioned(place)
+		}
+		plain = $plain
+		sizes = $sizes
+		if set and plain and sizes + 4294967296 <= most_in_range {
+			Ok({ chain, sizes })
+		} else {
+			Err(NotMoved)
+		}
+	}
+
+	## Whether the range test of the operation at the site moves to its
+	## chain's compare (`chain_moved`): an i64 `+`, `-` or `*` of two
+	## `Integer`s among `compared`.
+	is_compared : LoweringBasics.Site, LoweringBasics.State -> Bool
+	is_compared = |site, state|
+		match site.context.compared.get(site.at) {
+			Ok(less_at) => chain_moved(site, { state, less_at }).is_ok()
+			Err(_) => False
+		}
+
+	## The cold way of a compare whose chain's range tests moved to it
+	## (`chain_moved`), `left` the sum, `right` the length, both `Integer`s,
+	## the length's within [0, 2^32]: each partial sum rebuilt from the sum by
+	## taking off the slots added after it (exact mod 2^64, as none is written
+	## in the chain), then tested in checked mode's order, the head's first,
+	## each throwing its own message. A test that ran in line passes again.
+	## First, a sum of at most 2^53 - 1 - A (unsigned), so at least 0, is past
+	## the length and in range with every partial sum (the same proof as the
+	## length's): it jumps at once to `target`, where the compare is false.
+	## `NotCompared` for any other compare.
+	compared_items : LoweringBasics.Site,
+	{
+		state : LoweringBasics.State,
+		left : X86.Mem,
+		target : Str,
+	} -> Try(List(Assembly.Statement), [NotCompared])
+	compared_items = |site, { state, left, target }| {
+		if state.stack_kinds.len() < 2 {
+			return Err(NotCompared)
+		}
+		# The length's `Integer`, in [0, 2^32], beside the sum's.
+		kinds = (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0))
+		kinds_held = match kinds {
+			(Integer(_), Integer({ low, high })) => low >= 0 and high <= 4294967296
+			_ => False
+		}
+		{ chain, sizes } = match chain_moved(site, { state, less_at: site.at }) {
+			Ok(moved) if kinds_held => moved
+			_ => return Err(NotCompared)
+		}
+		operators = chain.links.map(|link| link.add).prepend(chain.head)
+		var $items = [
+			Emit.load(Rax, left),
+			Emit.imm(Rcx, (most_in_range - sizes).to_i64_wrap()),
+			Emit.cmp(Rax, Rcx),
+			Emit.jcc(Be, target),
+		]
+		for (place, index) in operators.map_with_index(|place, index| (place, index)) {
+			trap = match site.code.ops.get(place) {
+				Ok(Binary(_, placed)) =>
+					match trap_at(site, placed) {
+						Ok(found) => found
+						Err(NoTrap) => crash "TypedLowering.compared_items: a chain's trap"
+					}
+				_ => crash "TypedLowering.compared_items: a chain's operator"
+			}
+			label = ok_label(site, "chain_${index.to_str()}")
+			later = chain.links.drop_first(index)
+			taken = later.join_map(
+				|link| {
+					added = LoweringBasics.slot_place(link.slot)
+					[Emit.load(Rcx, added), Emit.minus(Rax, Rcx)]
+				},
+			)
+			$items = [
+				$items,
+				[Emit.load(Rax, left)],
+				taken,
+				range_tested_items({ scalar: trap.scalar, range: trap.range, label }),
+				thrown_items(site, { message: trap.overflow, label }),
+			].join()
+		}
+		Ok($items)
 	}
 
 	## What `+`, `-`, `*` or `%` of two `Integer`s gives where kava traps its
@@ -712,6 +957,15 @@ TypedLowering :: [].{
 		tested =
 			if is_moved(site, { state, operator, answer, kept }) {
 				[]
+			} else if is_compared(site, state) {
+				# The range test moved to the chain's compare (`chain_moved`); a
+				# product that may pass int64 keeps its `jo`, the same message.
+				if answer.overflows {
+					thrown = thrown_items(site, { message: trap.overflow, label })
+					[Emit.jcc(No, label)].concat(thrown)
+				} else {
+					[]
+				}
 			} else if answer.overflows {
 				[
 					[Emit.jcc(O, fail)],
@@ -1082,6 +1336,10 @@ wide_bounds = |{ low, high }| { low: low.to_i128(), high: high.to_i128() }
 nearest_64_bit_value : I128 -> I64
 nearest_64_bit_value = |number|
 	I128.min(I128.max(number, 0 - most_in_64_bits - 1), most_in_64_bits).to_i64_wrap()
+
+## The most an i64 holds, 2^53 - 1.
+most_in_range : I128
+most_in_range = 9007199254740991
 
 ## The most a signed 64-bit integer holds, 2^63 - 1.
 most_in_64_bits : I128

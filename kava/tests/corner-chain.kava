@@ -1,0 +1,43 @@
+// A chain of sums a length compare ends, squares' corner block, whose
+// range tests move to the compare's cold way (x86/roc/TypedLowering.roc,
+// `chain_moved`): the sums that pass and both ways of the compare
+// (trap-corner-negative.kava holds a negative sum).
+function corner(cells: boolean[], width: i64, row: i64, left: i64, side: i64): i64 {
+  const bottom_left: i64 = (row + side) * width + left;
+  const bottom_right: i64 = bottom_left + side;
+  if (bottom_right < cells.length && cells[bottom_left] && cells[bottom_right]) return 1;
+  return 0;
+}
+function below(xs: boolean[], n: i64, w: i64, a: i64, b: i64): i64 {
+  const s: i64 = n * w + a;
+  const t: i64 = s + b;
+  if (t < xs.length) return t;
+  return -1;
+}
+function squares(cells: boolean[], width: i64): i64 {
+  let count: i64 = 0;
+  for (let i: i64 = 0; i < cells.length; i++) {
+    if (cells[i]) {
+      const row: i64 = divTrunc(i, width);
+      const left: i64 = i % width;
+      for (let right: i64 = left + 1; right < width; right++) {
+        const side: i64 = right - left;
+        if (cells[row * width + right]) {
+          const bottom_left: i64 = (row + side) * width + left;
+          const bottom_right: i64 = bottom_left + side;
+          if (bottom_right < cells.length && cells[bottom_left] && cells[bottom_right]) count++;
+        }
+      }
+    }
+  }
+  return count;
+}
+const map: boolean[] = [true, true, true, true, true, true, true, true, true];
+console.log(corner(map, 3, 0, 0, 1));
+console.log(corner(map, 3, 1, 1, 1));
+console.log(corner(map, 3, 1, 0, 2));
+console.log(below(map, 2, 3, 2, 1));
+console.log(below(map, 0, 3, 0, 0));
+console.log(below(map, 3, 3, 0, 0));
+console.log(squares(map, 3));
+console.log(squares([true, true, true, true, true, true], 3));

@@ -53,6 +53,7 @@ import Emit
 import IndexLowering
 import LoweringBasics
 import Runtime
+import TypedLowering
 import X86
 
 OperatorLowering :: [].{
@@ -861,16 +862,40 @@ OperatorLowering :: [].{
 			StrictNotEqual => equal({})
 			_ => after
 		}
+		compared = [
+			Emit.load(Rax, left),
+			Emit.load(Rcx, right),
+			Emit.cmp(Rax, Rcx),
+		]
+		# A chain's range tests moved here (TypedLowering's `chain_moved`): a
+		# sum below the length unsigned, so in [0, length), falls through, and
+		# any other takes the slow way, which tests the chain in order, then
+		# compares signed.
+		statements = |_| {
+			chained = match operator {
+				Less => TypedLowering.compared_items(site, { state, left, target: label })
+				_ => Err(NotCompared)
+			}
+			match chained {
+				Ok(tested) => {
+					{ slow, done } = LoweringBasics.slow_way(site, "chain")
+					[
+						compared,
+						[
+							Emit.jcc(Ae, slow),
+							Emit.jmp(done),
+							Emit.slow_mark({ slow, done }),
+						],
+						tested,
+						compared,
+						[Emit.jcc(falsy, label), Emit.mark(done)],
+					].join()
+				}
+				Err(NotCompared) => compared.append(Emit.jcc(falsy, label))
+			}
+		}
 		{
-			statements: LoweringBasics.site_items(
-				site,
-				|_| [
-					Emit.load(Rax, left),
-					Emit.load(Rcx, right),
-					Emit.cmp(Rax, Rcx),
-					Emit.jcc(falsy, label),
-				],
-			),
+			statements: LoweringBasics.site_items(site, statements),
 			falls: Falls(narrowed),
 			branch: Branch({ target, state: failed }),
 			result: GivesNothing,

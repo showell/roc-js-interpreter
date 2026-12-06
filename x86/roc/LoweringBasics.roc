@@ -168,6 +168,9 @@ LoweringBasics :: [].{
 		# (TypedLowering's `index_sums_of`); none for JavaScript.
 		index_sums : Set(U64),
 		product_sums : Set(U64),
+		# The chains of sums whose range tests move to the length compare that
+		# ends them, each operator's place to the compare's (the same).
+		compared : Dict(U64, U64),
 		# Whether this walk writes code (Lowering's `Emitting`): an analysis
 		# walk runs the state transfers alone, and asks no emitter
 		# (`site_items`).
