@@ -13,7 +13,7 @@ import KavaOwnership
 import KavaProgram
 import KavaRules
 import KavaState
-import KavaTyping
+import KavaTypingEdits
 
 KavaOutput :: [].{
 	Writing : [Strip, Check, Count, Test]
@@ -47,7 +47,7 @@ KavaOutput :: [].{
 		})?
 		reader = read.reader
 		takes = taken_edits(reader, read.found)?
-		strip_all = reader.strip_edits.concat(KavaTyping.strip_edits(reader, read.typing))
+		strip_all = reader.strip_edits.concat(KavaTypingEdits.strip_edits(reader, read.typing))
 		# Strip, checked and counted modes erase every `expect`: each edit
 		# inside one goes with it (its bytes within the expect's span; an
 		# insertion at either edge belongs to the code beside it).
@@ -77,10 +77,10 @@ KavaOutput :: [].{
 		written = reader.checked_edits.concat(live)
 		ordinary = written.concat(takes)
 		edges = edge_calls(reader)
-		trapped = KavaTyping.checked_edits(reader, read.typing)
+		trapped = KavaTypingEdits.checked_edits(reader, read.typing)
 		checked_kept = [trapped, ordinary, edges.edits].join()
 		checked_edits = erased(checked_kept)
-		helpers = "${KavaChecks.helpers}${KavaTyping.helpers}${edges.wrappers}"
+		helpers = "${KavaChecks.helpers}${KavaTypingEdits.helpers}${edges.wrappers}"
 		match request.mode {
 			Strip => Ok(stripped)
 			Check => {

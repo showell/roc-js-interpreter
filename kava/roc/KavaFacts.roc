@@ -4,7 +4,7 @@
 ## checked mode throws there, word for word, so compiled code throws the
 ## same Error a checked build does.
 ##
-## A message's text is checked mode's (`KavaTyping.helpers`): `kava: i32
+## A message's text is checked mode's (`KavaTypingEdits.helpers`): `kava: i32
 ## overflow: `+` (<file>, line <n>, column <n>)`, `kava: i32 remainder by
 ## zero: ...`, `kava: i64 division by zero: ...`, an item read's `kava: item
 ## read outside the array: `[]` (<file>, line <n>, column <n>)`, and a
