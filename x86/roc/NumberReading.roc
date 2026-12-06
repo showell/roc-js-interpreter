@@ -43,6 +43,20 @@ NumberReading :: [].{
 	number_of_value : Str
 	number_of_value = "runtime_number_of_value"
 
+	## The statements that make the value in `reg`, given for a place, a
+	## number as node makes one (`number_of_value`: a number as it is, a
+	## string by its digits, `undefined`, `null` and a boolean), keeping the
+	## registers `kept` across the call. They change what a runtime routine
+	## may.
+	place_number_items : X86.Register, List(X86.Register) -> List(Assembly.Statement)
+	place_number_items = |reg, kept|
+		[
+			kept.map(|held| Emit.save(held)),
+			[Emit.mov(Rdi, reg), Emit.call(NumberReading.number_of_value)],
+			kept.fold([], |restores, held| [Emit.restore(held)].concat(restores)),
+			[Emit.mov(reg, Rax)],
+		].join()
+
 	## `parseInt` of the value `rdi` with the radix `rsi` (`undefined` when
 	## none is given), in `rax` (the header).
 	parse_integer : Str

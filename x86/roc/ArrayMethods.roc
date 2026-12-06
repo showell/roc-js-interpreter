@@ -13,6 +13,7 @@ import Boxing
 import Emit
 import Heap
 import HeapElementKinds
+import NumberReading
 import Runtime
 import RuntimeBuilders
 import X86
@@ -446,14 +447,29 @@ slice_items = {
 				Emit.mark("${label}_held"),
 			],
 		].join()
+	# The places, made numbers first; an end given as `undefined` is no end.
+	slice_places = [
+		[Emit.cmp_imm(R11, 1), Emit.jcc(B, "runtime_slice_placed")],
+		NumberReading.place_number_items(Rsi, [Rdi, Rdx, R11]),
+		[
+			Emit.cmp_imm(R11, 2),
+			Emit.jcc(B, "runtime_slice_placed"),
+			Emit.imm(Rcx, Boxing.undefined_bits),
+			Emit.cmp(Rdx, Rcx),
+			Emit.jcc(Ne, "runtime_slice_end_given"),
+			Emit.imm(R11, 1),
+			Emit.jmp("runtime_slice_placed"),
+			Emit.mark("runtime_slice_end_given"),
+		],
+		NumberReading.place_number_items(Rdx, [Rdi, Rsi, R11]),
+		[Emit.mark("runtime_slice_placed")],
+	].join()
 	# r11: how many places were given; r10: the array; r9: its length;
 	# rsi: the start; rdx: the end.
 	# r8: 1 for a string, whose bytes are sliced, 0 for an array.
-	slice = [
-		Emit.mark(Runtime.slice),
-		Emit.mov(R11, Rcx),
-		Emit.zero(R8),
-	]
+	slice = [Emit.mark(Runtime.slice), Emit.mov(R11, Rcx)]
+		.concat(slice_places)
+		.concat([Emit.zero(R8)])
 		.concat(RuntimeBuilders.tag_load_items(Rdi))
 		.concat([
 			Emit.cmp_imm(Rcx, Boxing.string_tag),
@@ -548,13 +564,13 @@ slice_items = {
 		.concat(RuntimeBuilders.boxed_string_items)
 		.concat([Emit.ret, Emit.mark("runtime_slice_not_a_number")])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_slice_place"))
-	# A place given as a number is made whole (`charAt(2.7)` reads place 2,
-	# `charAt(NaN)` place 0) before the index read.
+	# The place is made a number, then whole (`charAt(2.7)` reads place 2,
+	# `charAt(NaN)` place 0, `charAt("1")` place 1) before the index read.
 	char_at = [
 		[Emit.mark(Runtime.char_at)],
 		RuntimeBuilders.unset_place_items("runtime_char_at_placed"),
 		RuntimeBuilders.unless_string_items({ reg: Rdi, label: "runtime_index_not_compiled" }),
-		RuntimeBuilders.unless_number_items({ reg: Rsi, label: "runtime_char_at_unnumbered" }),
+		NumberReading.place_number_items(Rsi, [Rdi]),
 		RuntimeBuilders.integer_place_items({ reg: Rsi, label: "runtime_char_at_whole" }),
 		[
 			Instruction(Cvtsi2sd({ to: Xmm0, from: Rsi })),
@@ -566,8 +582,7 @@ slice_items = {
 			Emit.address_of(Rax, "runtime_text_empty"),
 		],
 		RuntimeBuilders.boxed_string_items,
-		[Emit.mark("runtime_char_at_found"), Emit.ret, Emit.mark("runtime_char_at_unnumbered")],
-		RuntimeBuilders.stopping_items("runtime_text_char_at_place"),
+		[Emit.mark("runtime_char_at_found"), Emit.ret],
 	].join()
 	[join, slice, char_at].join()
 }
@@ -1618,8 +1633,10 @@ edit_items = {
 				}),
 			)
 			.concat([
-				Emit.to_xmm(Xmm0, Rdx),
-				Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+				# ToUint16: the low bits of ToInt32, which `runtime_word_of`
+				# takes exactly past 2^63 too, where `cvttsd2si` gives -2^63.
+				Emit.mov(Rdi, Rdx),
+				Emit.call(Runtime.word_of),
 				Emit.bit_and_imm(Rax, 0xFFFF),
 				Emit.cmp_imm(Rax, 0x80),
 				Emit.jcc(Ae, "runtime_from_char_codes_wide"),
@@ -1650,8 +1667,15 @@ edit_items = {
 				}),
 			)
 			.concat([
-				Emit.to_xmm(Xmm0, Rdx),
-				Instruction(Cvttsd2si({ to: Rdx, from: Xmm0 })),
+				# ToUint16 as above; `runtime_word_of` changes `rax`, `rcx`,
+				# `rdx` and `r8`.
+				Emit.save(Rax),
+				Emit.save(R8),
+				Emit.mov(Rdi, Rdx),
+				Emit.call(Runtime.word_of),
+				Emit.mov(Rdx, Rax),
+				Emit.restore(R8),
+				Emit.restore(Rax),
 				Emit.bit_and_imm(Rdx, 0xFFFF),
 				Emit.cmp_imm(Rdx, 0x80),
 				Emit.jcc(Ae, "runtime_from_char_codes_wide"),

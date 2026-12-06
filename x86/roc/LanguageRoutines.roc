@@ -15,6 +15,7 @@ import Boxing
 import Emit
 import Heap
 import HeapState
+import NumberReading
 import Profiler
 import Runtime
 import RuntimeBuilders
@@ -720,12 +721,7 @@ string_method_items = {
 					label: "runtime_index_not_compiled",
 				}),
 			)
-			.concat(
-				RuntimeBuilders.unless_number_items({
-					reg: Rsi,
-					label: "runtime_index_not_compiled",
-				}),
-			)
+			.concat(NumberReading.place_number_items(Rsi, [Rdi]))
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.zero(R8),
