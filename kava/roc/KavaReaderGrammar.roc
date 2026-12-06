@@ -16,7 +16,6 @@ import KavaReaderHolds
 import KavaReaderSyntax
 import KavaReaderUses
 import KavaState
-import KavaTokens
 import KavaTypes
 import KavaTypingAliases
 
@@ -86,47 +85,25 @@ KavaReaderGrammar :: [].{
 			}
 			Name("break") => KavaReaderGrammar.jump(reader)
 			Name("continue") => KavaReaderGrammar.jump(reader)
-			Name("ghost") if on_line and KavaReaderGrammar.is_ghost_start(next_kind) => {
+			Name("ghost") if on_line and KavaReaderSyntax.is_ghost_start(next_kind) => {
 				KavaReaderGrammar.ghost_statement(reader)
 			}
-			Name("size") if on_line and KavaReaderGrammar.is_size_start(reader) => {
+			Name("size") if on_line and KavaReaderSyntax.is_size_start(reader) => {
 				KavaReaderGrammar.size_generator(reader)
 			}
 			Name("expect") => Err(KavaReaderExpects.expect_misplaced(reader))
 			Name("type") if KavaTypingAliases.is_alias_start(reader.tokens, reader.at) => {
-				KavaReaderGrammar.type_alias(reader)
+				KavaTypingAliases.type_alias(reader)
 			}
-			Name("requires") if on_line and KavaReaderSyntax.is_clause_start(next_kind) => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`requires` goes between a function's parameters and its body",
-					),
-				)
-			}
-			Name("ensures") if on_line and KavaReaderSyntax.is_clause_start(next_kind) => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`ensures` goes between a function's parameters and its body",
-					),
-				)
-			}
-			Name("invariant") if on_line and KavaReaderSyntax.is_clause_start(next_kind) => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`invariant` goes after a loop's head, or among a class's members",
-					),
-				)
+			Name(word) if on_line and KavaReaderSyntax.is_clause_start(next_kind) and [
+				"requires",
+				"ensures",
+				"invariant",
+			].contains(word) => {
+				Err(KavaState.fault_here(reader, KavaReaderSyntax.misplaced_clause(word)))
 			}
 			Name("cost") if KavaReaderClaims.is_cost_start(reader) => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`cost` goes after a function's parameters or a loop's head",
-					),
-				)
+				Err(KavaState.fault_here(reader, KavaReaderSyntax.misplaced_clause("cost")))
 			}
 			Name(word) if next_kind == Punct(":") and !KavaReaderSyntax.is_keyword(word) => {
 				KavaReaderGrammar.statement(KavaState.advance(KavaState.advance(reader)))
@@ -538,14 +515,7 @@ KavaReaderGrammar :: [].{
 	parenthesis : KavaState.State, KavaReaderSyntax.Stop -> Try(KavaState.State, Lexer.Fault)
 	parenthesis = |reader, stop| {
 		before = KavaState.previous_token(reader).kind
-		is_callee = reader.at > 0 and match before {
-			Name(word) => !KavaReaderSyntax.is_keyword(word) or word == "this" or word == "super"
-			Punct(")") => True
-			Punct("]") => True
-			TemplateWhole(_) => True
-			TemplateTail(_) => True
-			_ => False
-		}
+		is_callee = reader.at > 0 and KavaReaderSyntax.is_callee_end(before)
 		if KavaReaderSyntax.is_arrow(reader) {
 			site = reader.at
 			parameters = KavaReaderGrammar.parameter_list(reader)?
@@ -752,31 +722,16 @@ KavaReaderGrammar :: [].{
 	## rest as every function has it.
 	function_rest : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	function_rest = |reader| {
-		name = match KavaState.token(reader).kind {
-			Name(word) if !KavaReaderSyntax.is_keyword(word) => word
-			_ => ""
-		}
-		named = match KavaState.token(reader).kind {
-			Name(word) if !KavaReaderSyntax.is_keyword(word) => KavaState.advance(
-				KavaState.with_use(
-					reader,
-					{
-						index: reader.at,
-						name: word,
-						role: Bound,
-					},
-				),
-			)
-			_ => reader
-		}
+		site = reader.at.minus_saturated(1)
+		named = KavaReaderUses.bound_name(reader)
 		KavaReaderGrammar.method(
-			named,
+			named.reader,
 			{
 				contract_of: Plain,
 				kind: Function,
 				invariants: [],
-				name: name,
-				site: reader.at.minus_saturated(1),
+				name: named.name,
+				site,
 			},
 		)
 	}
@@ -1274,22 +1229,7 @@ KavaReaderGrammar :: [].{
 		past_claim = KavaState.past_closing(reader, reader.at + 2)
 		claim = KavaState.one_line(reader, { first: reader.at + 3, past: past_claim - 1 })
 		size = KavaReaderGrammar.old_size(reader, past_claim)
-		sized = |word| "`cost ${word}(${size})`"
-		if claim == "1" {
-			port("`cost constant`")
-		} else if claim == "n" {
-			port(sized("linear"))
-		} else if claim == "n^2" or claim == "n²" or claim == "n * n" {
-			port(sized("quadratic"))
-		} else if claim == "log n" {
-			port(sized("logarithmic"))
-		} else if claim == "n log n" {
-			port(sized("linearithmic"))
-		} else if claim == "n^3" or claim == "n³" {
-			port(sized("cubic"))
-		} else {
-			port(KavaReaderClaims.enforced_spellings)
-		}
+		port(KavaReaderClaims.ported(claim, size))
 	}
 
 	## The code of an old claim's `where n = e`, read from `at`, or `size`
@@ -1571,21 +1511,9 @@ KavaReaderGrammar :: [].{
 			past: looped.at,
 		}
 		Ok({
-			..KavaReaderGrammar.with_loop_body(looped, { code: $reader.code, body: body }),
+			..KavaState.with_loop_body(looped, { code: $reader.code, body: body }),
 			loops: looped.loops.append({ first: first, past: looped.at }),
 		})
-	}
-
-	## The reader having read a loop's body in `code`'s code: counted mode
-	## counts the trips of ordinary code's loops alone.
-	with_loop_body : KavaState.State,
-	{
-		code : KavaState.Code,
-		body : KavaState.LoopBody,
-	} -> KavaState.State
-	with_loop_body = |reader, read| match read.code {
-		Ordinary => { ..reader, loop_bodies: reader.loop_bodies.append(read.body) }
-		_ => reader
 	}
 
 	do_while : KavaState.State -> Try(KavaState.State, Lexer.Fault)
@@ -1613,7 +1541,7 @@ KavaReaderGrammar :: [].{
 			past: body_past,
 		}
 		past = ended.at
-		looped = KavaReaderGrammar.with_loop_body(ended, { code: code, body: do_body })
+		looped = KavaState.with_loop_body(ended, { code: code, body: do_body })
 		Ok({ ..looped, loops: looped.loops.append({ first: at, past: past }) })
 	}
 
@@ -1623,24 +1551,9 @@ KavaReaderGrammar :: [].{
 	## members, its invariants read first so each method's checks hold them.
 	class_rest : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	class_rest = |reader| {
-		class_name = match KavaState.token(reader).kind {
-			Name(word) if !KavaReaderSyntax.is_keyword(word) => word
-			_ => ""
-		}
-		named = match KavaState.token(reader).kind {
-			Name(word) if !KavaReaderSyntax.is_keyword(word) => KavaState.advance(
-				KavaState.with_use(
-					reader,
-					{
-						index: reader.at,
-						name: word,
-						role: Bound,
-					},
-				),
-			)
-			_ => reader
-		}
-		var $reader = named
+		named = KavaReaderUses.bound_name(reader)
+		class_name = named.name
+		var $reader = named.reader
 		if KavaState.is_word($reader, "extends") {
 			$reader = KavaState.advance($reader)
 			while !KavaState.is_punct($reader, "{") and KavaState.token($reader).kind != End {
@@ -1870,14 +1783,6 @@ KavaReaderGrammar :: [].{
 
 	# ---- ghosts ----------------------------------------------------------------
 
-	## Whether a `ghost` followed on its line by this token starts a ghost.
-	is_ghost_start : Lexer.TokenKind -> Bool
-	is_ghost_start = |kind| match kind {
-		Name(word) => !["in", "of", "instanceof"].contains(word)
-		Punct("{") => True
-		_ => False
-	}
-
 	## `ghost let x = e;`, `ghost { ... }` or `ghost <statement>`: strip mode
 	## deletes it whole, and a checked build deletes `ghost` alone.
 	ghost_statement : KavaState.State -> Try(KavaState.State, Lexer.Fault)
@@ -1899,30 +1804,7 @@ KavaReaderGrammar :: [].{
 		} else {
 			ended
 		}
-		KavaReaderGrammar.ghost_deleted(KavaState.with_code(named, code), keyword)
-	}
-
-	## The reader with the ghost from `keyword` to the reader's place deleted
-	## whole in strip mode, and its `ghost` alone in a checked build.
-	ghost_deleted : KavaState.State, KavaTokens.Spanned -> Try(KavaState.State, Lexer.Fault)
-	ghost_deleted = |reader, keyword| {
-		whole = Edits.deletion(
-			reader.src,
-			{
-				start: keyword.start,
-				end: KavaState.previous_token(reader).end,
-				side: SpacesAfter,
-			},
-		)
-		word = Edits.deletion(
-			reader.src,
-			{
-				start: keyword.start,
-				end: keyword.end,
-				side: SpacesAfter,
-			},
-		)
-		Ok(KavaState.with_edits(reader, { strip_edits: [whole], checked_edits: [word] }))
+		KavaState.ghost_deleted(KavaState.with_code(named, code), keyword)
 	}
 
 	## A class's `ghost f = e;`: a field only checks read.
@@ -1947,37 +1829,7 @@ KavaReaderGrammar :: [].{
 			typed
 		}
 		ended = KavaReaderSyntax.statement_end(valued)?
-		KavaReaderGrammar.ghost_deleted(KavaState.with_code(ended, code), keyword)
-	}
-
-	## `type Name = <type>;`, an alias, which KavaTypingAliases scanned and
-	## resolved before any statement was read: deleted whole in both modes.
-	## It stands at the top level alone.
-	type_alias : KavaState.State -> Try(KavaState.State, Lexer.Fault)
-	type_alias = |reader| {
-		name = KavaState.one_line(reader, { first: reader.at + 1, past: reader.at + 2 })
-		if reader.code != Ordinary or !reader.alias_starts.contains(reader.at) {
-			return Err(
-				KavaState.fault_here(
-					reader,
-					"type: an alias stands at the top level: move `type ${name}` out of its block",
-				),
-			)
-		}
-		read = KavaTypes.shape_at(reader.tokens, reader.at + 3)?
-		past = read.next + 1
-		cut = KavaState.deleted_in_both(reader, { first: reader.at, past })
-		Ok({ ..cut, at: past })
-	}
-
-	## Whether the `size` here starts a size generator, `size name(`.
-	is_size_start : KavaState.State -> Bool
-	is_size_start = |reader| {
-		is_named = match KavaState.next_token(reader).kind {
-			Name(word) => !KavaReaderSyntax.is_keyword(word)
-			_ => False
-		}
-		is_named and KavaState.token_at(reader, reader.at + 2).kind == Punct("(")
+		KavaState.ghost_deleted(KavaState.with_code(ended, code), keyword)
 	}
 
 	## `size name(n) { ... }`, the generator of `name`'s arguments at size

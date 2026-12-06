@@ -152,4 +152,24 @@ KavaReaderUses :: [].{
 		reader,
 		from,
 	| reader.uses.drop_first(from).keep_if(|met| met.role == Bound).map(|met| met.name)
+
+	## A function's or a class's optional name, bound here: the reader past
+	## it and the name, or the reader as it was and "" when none stands here.
+	bound_name : KavaState.State -> { reader : KavaState.State, name : Str }
+	bound_name = |reader| match KavaState.token(reader).kind {
+		Name(word) if !KavaReaderSyntax.is_keyword(word) => {
+			reader: KavaState.advance(
+				KavaState.with_use(
+					reader,
+					{
+						index: reader.at,
+						name: word,
+						role: Bound,
+					},
+				),
+			),
+			name: word,
+		}
+		_ => { reader, name: "" }
+	}
 }

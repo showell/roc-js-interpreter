@@ -105,4 +105,26 @@ KavaReaderClaims :: [].{
 			),
 		)
 	}
+
+	## The new spelling of a claim written the old way, `cost O(claim) where
+	## n = size`: its class by `claim`, over `size`.
+	ported : Str, Str -> Str
+	ported = |claim, size| {
+		sized = |word| "`cost ${word}(${size})`"
+		if claim == "1" {
+			"`cost constant`"
+		} else if claim == "n" {
+			sized("linear")
+		} else if claim == "n^2" or claim == "n²" or claim == "n * n" {
+			sized("quadratic")
+		} else if claim == "log n" {
+			sized("logarithmic")
+		} else if claim == "n log n" {
+			sized("linearithmic")
+		} else if claim == "n^3" or claim == "n³" {
+			sized("cubic")
+		} else {
+			KavaReaderClaims.enforced_spellings
+		}
+	}
 }

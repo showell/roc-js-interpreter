@@ -238,4 +238,44 @@ KavaReaderSyntax :: [].{
 			False
 		}
 	}
+
+	## Whether a `ghost` followed on its line by this token starts a ghost.
+	is_ghost_start : Lexer.TokenKind -> Bool
+	is_ghost_start = |kind| match kind {
+		Name(word) => !["in", "of", "instanceof"].contains(word)
+		Punct("{") => True
+		_ => False
+	}
+
+	## Whether the `size` here starts a size generator, `size name(`.
+	is_size_start : KavaState.State -> Bool
+	is_size_start = |reader| {
+		is_named = match KavaState.next_token(reader).kind {
+			Name(word) => !KavaReaderSyntax.is_keyword(word)
+			_ => False
+		}
+		is_named and KavaState.token_at(reader, reader.at + 2).kind == Punct("(")
+	}
+
+	## Whether a `(` after this token opens a call's arguments: the token
+	## ends a callee, a name (`this` and `super` among the keywords), a `)`,
+	## a `]` or a template.
+	is_callee_end : Lexer.TokenKind -> Bool
+	is_callee_end = |before| match before {
+		Name(word) => !KavaReaderSyntax.is_keyword(word) or word == "this" or word == "super"
+		Punct(")") => True
+		Punct("]") => True
+		TemplateWhole(_) => True
+		TemplateTail(_) => True
+		_ => False
+	}
+
+	## The refusal of a clause's word, `requires`, `ensures`, `invariant` or
+	## `cost`, where a statement goes: where it goes instead.
+	misplaced_clause : Str -> Str
+	misplaced_clause = |word| match word {
+		"invariant" => "`invariant` goes after a loop's head, or among a class's members"
+		"cost" => "`cost` goes after a function's parameters or a loop's head"
+		_ => "`${word}` goes between a function's parameters and its body"
+	}
 }

@@ -17,6 +17,7 @@
 ## class, one that names itself (directly or through others), and one with
 ## no `;` after its type. The reader refuses one that isn't at the top level.
 import js.Lexer
+import KavaState
 import KavaTokens
 import KavaTypes
 
@@ -266,4 +267,24 @@ KavaTypingAliases :: [].{
 				_ => shape
 			}
 		}
+
+	## `type Name = <type>;`, an alias, which KavaTypingAliases scanned and
+	## resolved before any statement was read: deleted whole in both modes.
+	## It stands at the top level alone.
+	type_alias : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	type_alias = |reader| {
+		name = KavaState.one_line(reader, { first: reader.at + 1, past: reader.at + 2 })
+		if reader.code != Ordinary or !reader.alias_starts.contains(reader.at) {
+			return Err(
+				KavaState.fault_here(
+					reader,
+					"type: an alias stands at the top level: move `type ${name}` out of its block",
+				),
+			)
+		}
+		read = KavaTypes.shape_at(reader.tokens, reader.at + 3)?
+		past = read.next + 1
+		cut = KavaState.deleted_in_both(reader, { first: reader.at, past })
+		Ok({ ..cut, at: past })
+	}
 }
