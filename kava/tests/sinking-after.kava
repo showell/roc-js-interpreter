@@ -1,0 +1,29 @@
+// A frame store sunk from a variable declared before its loop
+// (x86/roc/Sinking.roc): `side` is assigned on every step of the inner loop
+// but read only where the cell at `right` is a tree, and never after the
+// loop, so its store and chain sink onto the tree's way as a `const` does.
+// x86/remarks.shale holds its `sinking` remark, the sink's proof.
+function count_squares(cells: boolean[], width: i64): i64 {
+  let count: i64 = 0;
+  const cell_count: i64 = cells.length;
+  for (let i: i64 = 0; i < cell_count; i++) {
+    if (cells[i]) {
+      const row: i64 = divTrunc(i, width);
+      const left: i64 = i % width;
+      let side: i64 = 0;
+      for (let right: i64 = left + 1; right < width; right++) {
+        side = right - left;
+        if (cells[row * width + right]) {
+          const bottom_left: i64 = (row + side) * width + left;
+          const bottom_right: i64 = bottom_left + side;
+          if (bottom_right < cells.length && cells[bottom_left] && cells[bottom_right]) count++;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+console.log(count_squares([true, true, true, true, true, true, true, true, true], 3));
+console.log(count_squares([true, false, true, true, true, true, true, true, true], 3));
+console.log(count_squares([true, true, true, true, true, true], 3));

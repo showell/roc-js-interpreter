@@ -127,6 +127,14 @@
 ## remark, missed, at the instruction (or the function) its rule missed at,
 ## the reason its tag (`boolean-bytes`, `saved` 0). A program that lays them
 ## out as bytes gets none.
+##
+## **SINKING.** Each frame store Sinking.roc sinks, with its chain, past the
+## conditional jumps whose ways never read it, gets one remark, applied
+## `Sunk`, at its function's whole (the pass runs on the function's
+## statements, after the bytecode's places are gone), its subject the place
+## (`sink:<offset>`, the store's `rbp - offset`), `saved` the instructions
+## moved, the store's included, which the ways that skip it no longer run.
+## A function Sinking leaves as it is gets none.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -162,7 +170,7 @@ Remarks :: [].{
 		Missed(missed),
 	]
 
-	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout]
+	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout, Sinking]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
@@ -258,6 +266,19 @@ Remarks :: [].{
 					Remarks.LayoutApplied,
 					Remarks.LayoutDeclined,
 					Remarks.LayoutMissed,
+				),
+			},
+		),
+
+		## The store to the frame place at `rbp - offset`, with its chain,
+		## sunk onto the way that reads it.
+		Sinking(
+			{
+				offset : U64,
+				outcome : Remarks.Outcome(
+					Remarks.SinkingApplied,
+					Remarks.SinkingDeclined,
+					Remarks.SinkingMissed,
 				),
 			},
 		),
@@ -466,6 +487,13 @@ Remarks :: [].{
 		FunctionsUnknown,
 	]
 
+	## Sinking.roc's rule makes a remark only where it sinks a store.
+	SinkingApplied : [Sunk]
+
+	SinkingDeclined : []
+
+	SinkingMissed : []
+
 	## The pass a remark is of.
 	pass : Remarks.Remark -> Remarks.Pass
 	pass = |remark|
@@ -478,6 +506,7 @@ Remarks :: [].{
 			Widening(_) => Widening
 			Owned(_) => Owned
 			Layout(_) => Layout
+			Sinking(_) => Sinking
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -622,10 +651,21 @@ pass_word = |pass|
 		Widening => "widening"
 		Owned => "owned"
 		Layout => "layout"
+		Sinking => "sinking"
 	}
 
 all_passes : List(Remarks.Pass)
-all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout]
+all_passes = [
+	Bounds,
+	Inlining,
+	Invariants,
+	FrameValues,
+	Registers,
+	Widening,
+	Owned,
+	Layout,
+	Sinking,
+]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
 Words(a, d, m) : {
@@ -713,6 +753,10 @@ act_words = |act|
 			outcome_word(outcome, owned_words),
 		)
 		Layout({ outcome }) => ("boolean-bytes", outcome_word(outcome, layout_words))
+		Sinking({ offset, outcome }) => (
+			"sink:${offset.to_str()}",
+			outcome_word(outcome, sinking_words),
+		)
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -778,6 +822,11 @@ act_of = |{ pass_text, subject, outcome_text }| {
 		(Layout, ["boolean-bytes"]) => {
 			missed = outcome_of(outcome_text, layout_words)?
 			Ok(Layout({ outcome: missed }))
+		}
+		(Sinking, ["sink", offset_text]) => {
+			offset = U64.from_str(offset_text).map_err(|_| NoWord)?
+			outcome = outcome_of(outcome_text, sinking_words)?
+			Ok(Sinking({ offset, outcome }))
 		}
 		_ => Err(NoWord)
 	}
@@ -1113,6 +1162,19 @@ layout_words = {
 		},
 }
 
+sinking_words : Words(Remarks.SinkingApplied, Remarks.SinkingDeclined, Remarks.SinkingMissed)
+sinking_words = {
+	applied: [Sunk],
+	applied_word: |how|
+		match how {
+			Sunk => "sunk"
+		},
+	declined: [],
+	declined_word: never_word,
+	missed: [],
+	missed_word: never_word,
+}
+
 # Whether each word of `tags` reads back as its own tag, and no two are one.
 words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |tags, word_of| {
@@ -1293,6 +1355,7 @@ expect {
 		and outcome_words_round_trip(widening_words)
 		and outcome_words_round_trip(owned_words)
 		and outcome_words_round_trip(layout_words)
+		and outcome_words_round_trip(sinking_words)
 }
 
 ## An owned key's copy at an index write round trips.
@@ -1329,6 +1392,24 @@ expect {
 		count: Uncounted,
 	}
 	line = "layout code_2_5 - direct boolean-bytes missed:read-off-list saved=0 budget=- count=-"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+## A store sunk in function 4, three instructions moved, round trips.
+expect {
+	remark = {
+		place: {
+			function: 4,
+			at: Function,
+			source: Unknown,
+			inlined: Direct,
+		},
+		act: Sinking({ offset: 72, outcome: Applied(Sunk) }),
+		saved: 3,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	line = "sinking code_4 - direct sink:72 applied:sunk saved=3 budget=- count=-"
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 

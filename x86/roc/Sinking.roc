@@ -94,13 +94,14 @@ import X86
 Sinking :: [].{
 
 	## The function's statements with each store the rule above allows
-	## sunk, with its chain, past its region's conditional jumps.
+	## sunk, with its chain, past its region's conditional jumps, and the
+	## sinks made, in the order of their stores (Remarks.roc's `Sinking`).
 	stores_sunk : {
 		statements : List(Assembly.Statement),
 		live_sets : List(FrameValues.Live),
 		outside : Str -> Bool,
 		stops : Str -> Bool,
-	} -> List(Assembly.Statement)
+	} -> { statements : List(Assembly.Statement), sinks : List(Sinking.Sink) }
 	stores_sunk = |{ statements, live_sets, outside, stops }| {
 		var $marks = Dict.empty()
 		var $at = 0
@@ -127,13 +128,18 @@ Sinking :: [].{
 		var $store = 0
 		var $seen = Set.empty()
 		var $moved = []
+		var $sinks = []
 		while $store < statements.len() {
 			match sink_of(context, { store: $store, floor: $floor }) {
-				Ok({ start, to, end, seen }) if apart(
+				Ok({ start, to, end, seen, offset }) if apart(
 					{ start, to, seen: $seen },
 					{ moved: $moved, seen },
 				) => {
 					chain = statements.sublist({ start, len: $store + 1 - start })
+					$sinks = $sinks.append({
+						offset: (0 - offset).to_u64_wrap(),
+						moved: chain.keep_if(|statement| !is_label(statement)).len(),
+					})
 					$out = [
 						$out,
 						statements.sublist({ start: $copied, len: start - $copied }),
@@ -153,11 +159,15 @@ Sinking :: [].{
 			}
 		}
 		if $copied == 0 {
-			statements
+			{ statements, sinks: [] }
 		} else {
-			$out.concat(statements.drop_first($copied))
+			{ statements: $out.concat(statements.drop_first($copied)), sinks: $sinks }
 		}
 	}
+
+	## A sink made: the store's place, `rbp - offset`, and the instructions
+	## moved with it, the store's included.
+	Sink : { offset : U64, moved : U64 }
 }
 
 ## Whether a sink's statements, from its chain's start up to where it lands
@@ -233,8 +243,8 @@ without = |units, taken| U32.bitwise_and(units, U32.bitwise_xor(taken, every_uni
 ## The sink of the statement at `store`, by the rule above: the chain's
 ## first statement, the statement the chain goes before (`to`, just after
 ## J), the first statement past the region's walk (`end`), and the
-## statements the landing walk read (`seen`). The chain starts at `floor` or
-## later.
+## statements the landing walk read (`seen`), and the place's offset from
+## `rbp`. The chain starts at `floor` or later.
 sink_of : FunctionCode,
 { store : U64, floor : U64 } -> Try(
 	{
@@ -242,6 +252,7 @@ sink_of : FunctionCode,
 		to : U64,
 		end : U64,
 		seen : Set(U64),
+		offset : I32,
 	},
 	[NoSink],
 )
@@ -267,6 +278,7 @@ sink_of = |context, { store, floor }| {
 		to,
 		end: walked,
 		seen: Set.from_list(landed.keys()),
+		offset: stored.offset,
 	})
 }
 
@@ -746,7 +758,7 @@ sunk_code = |body_statements| {
 		live_sets: FrameValues.live_sets_after(statements, stops),
 		outside: |_| False,
 		stops,
-	})
+	}).statements
 	Assembly.assemble(sunk.concat(closing_statements))
 }
 
@@ -797,6 +809,27 @@ expect {
 			latch_statements,
 		].join(),
 	)
+}
+
+## The squares shape's one sink is told: its place, `rbp-16`, and the four
+## instructions moved, the store's included (Remarks.roc's `Sinking`).
+expect {
+	statements = function_statements(
+		loop_statements_of({
+			chain_statements,
+			region_statements,
+			reader_statements,
+			latch_statements,
+		}),
+	)
+	stops = |label| label == "stop"
+	sunk = Sinking.stores_sunk({
+		statements,
+		live_sets: FrameValues.live_sets_after(statements, stops),
+		outside: |_| False,
+		stops,
+	})
+	sunk.sinks == [{ offset: 16, moved: 4 }]
 }
 
 ## The bytecode's labels nothing names stay where they were; the chain's

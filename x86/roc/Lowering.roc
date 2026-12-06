@@ -273,7 +273,7 @@ finished_lowering = |tried| {
 		versioned: tried.versioned,
 		posts: finished.posts,
 		registers: finished.registers,
-		remarks: tried.remarks,
+		remarks: tried.remarks.concat(finished.remarks),
 		analysis: tried.analysis,
 	}
 }
@@ -672,7 +672,8 @@ Unposted : {
 
 ## The program's code, the runtime's, then the texts and the closure
 ## records, through the post-passes, the runtime's done once when js-x86 is
-## built where they may be (RuntimePosts), and how they ran.
+## built where they may be (RuntimePosts), how they ran, and the remarks
+## of the post-passes that make them (Sinking's).
 ## The codes are written from the IR of the settled lowering (Intermediate.roc):
 ## each code's commands, every one `Legacy` for now, at their bytecode places,
 ## with what its last walk settled at attached by place, and what x86 writes
@@ -681,6 +682,7 @@ finished_code : Unposted -> {
 	statements : List(Assembly.Statement),
 	posts : Str,
 	registers : List({ index : U64, choice : Lowering.RegistersChosen }),
+	remarks : List(Remarks.Remark),
 }
 finished_code = |{ functions, trying, main_label, tail_statements }| {
 	codes = functions.map(
@@ -726,19 +728,23 @@ finished_code = |{ functions, trying, main_label, tail_statements }| {
 	written_with = program.codes.map(|code| written_function(code, stops))
 	written = written_with.map(|{ index, statements, choice: _ }| { index, statements })
 	named = named_outside({ functions: written, others: start_items.concat(tail_statements) })
+	trimmed = functions_trimmed({
+		functions: written,
+		trying: program.trying,
+		stops,
+		named,
+	})
 	finished = RuntimePosts.posts({
-		program_statements: start_items.concat(
-			functions_trimmed({
-				functions: written,
-				trying: program.trying,
-				stops,
-				named,
-			}),
-		),
+		program_statements: start_items.concat(trimmed.statements),
 		tail_statements,
 	})
 	registers = written_with.map(|{ index, statements: _, choice }| { index, choice })
-	{ statements: finished.statements, posts: finished.way, registers }
+	{
+		statements: finished.statements,
+		posts: finished.way,
+		registers,
+		remarks: trimmed.remarks,
+	}
 }
 
 ## The program's machine code before the post-passes, with array literals
@@ -3370,33 +3376,51 @@ WrittenWith : {
 ## is reached from outside it where `named` says so (`is_outside`). Each
 ## function's stores then sink onto the ways that read them (Sinking, by
 ## FrameValues' live sets), and its slow ways move after its end (ColdPaths).
+## Each sink is a remark at its function's whole (Remarks.roc, "SINKING").
 functions_trimmed : {
 	functions : List({ index : U64, statements : List(Assembly.Statement) }),
 	trying : Bool,
 	stops : Str -> Bool,
 	named : NamedOutside,
-} -> List(Assembly.Statement)
+} -> { statements : List(Assembly.Statement), remarks : List(Remarks.Remark) }
 functions_trimmed = |{ functions, trying, stops, named }| {
-	functions.join_map(
-		|{ index, statements }|
-			if trying {
-				ColdPaths.slow_ways_last(statements)
-			} else {
-				outside = |label| is_outside(named, { index, label })
-				trimmed = FrameValues.trimmed_with_live({ statements, outside, stops })
-				sunk = match trimmed.live_sets {
-					Ok(live_sets) =>
-						Sinking.stores_sunk({
-							statements: trimmed.statements,
-							live_sets,
-							outside,
-							stops,
-						})
-					Err(NotPlain) => trimmed.statements
-				}
-				ColdPaths.slow_ways_last(sunk)
-			},
-	)
+	var $statements = []
+	var $remarks = []
+	for { index, statements } in functions {
+		if trying {
+			$statements = $statements.concat(ColdPaths.slow_ways_last(statements))
+		} else {
+			outside = |label| is_outside(named, { index, label })
+			trimmed = FrameValues.trimmed_with_live({ statements, outside, stops })
+			sunk = match trimmed.live_sets {
+				Ok(live_sets) =>
+					Sinking.stores_sunk({
+						statements: trimmed.statements,
+						live_sets,
+						outside,
+						stops,
+					})
+				Err(NotPlain) => { statements: trimmed.statements, sinks: [] }
+			}
+			$statements = $statements.concat(ColdPaths.slow_ways_last(sunk.statements))
+			sink_remarks = sunk.sinks.map(
+				|{ offset, moved }| {
+					place: {
+						function: index,
+						at: Function,
+						source: Unknown,
+						inlined: Direct,
+					},
+					act: Sinking({ offset, outcome: Applied(Sunk) }),
+					saved: moved,
+					budget: NoBudget,
+					count: Uncounted,
+				},
+			)
+			$remarks = $remarks.concat(sink_remarks)
+		}
+	}
+	{ statements: $statements, remarks: $remarks }
 }
 
 ## Who names each label the program's statements name, before the

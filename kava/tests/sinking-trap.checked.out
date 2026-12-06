@@ -1,0 +1,4 @@
+5
+2
+kava: i64 overflow: `+` (sinking-trap.kava, line 21, column 32)
+[exit 1]

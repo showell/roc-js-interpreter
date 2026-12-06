@@ -80,6 +80,7 @@ const CHECKED = {
   ["kava/tests/integer-zero.kava"] = true,
   ["kava/tests/shared-head-array.kava"] = true,
   ["kava/tests/shared-head-product.kava"] = true,
+  ["kava/tests/sinking-trap.kava"] = true,
   ["kava/tests/trap-add.kava"] = true,
   ["kava/tests/trap-append-long.kava"] = true,
   ["kava/tests/trap-compound.kava"] = true,

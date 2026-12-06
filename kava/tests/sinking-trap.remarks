@@ -1,0 +1,4 @@
+sinking code_0 - direct sink:80 applied:sunk saved=10 budget=- count=-
+inlining code_1_19 29:26 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
+inlining code_1_34 30:26 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-
+inlining code_1_55 31:26 direct inline-call:0 declined:call-not-in-loop saved=0 budget=- count=-

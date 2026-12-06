@@ -28,10 +28,12 @@
 -- the compiler knew, and neither changes a byte of the executable.
 --
 -- **KavaScript's remarks.** For each program of KAVA it prints `js-x86 kava
--- "<program>" remarks`, held to the golden beside it (`<name>.remarks`):
+-- "<program>" remarks`, held to the golden beside it (`<name>.remarks`),
+-- and each must show the remark KAVA names, so a freeze can't hold its loss:
 -- appends.kava holds the owned-key copy at `seen[s] = i`
 -- (x86/roc/OwnedLowering.roc), so the copy kava's model doesn't show is
--- seen. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
+-- seen; the three sinking-*.kava hold a store sunk
+-- (x86/roc/Sinking.roc), which no program's output can show. For each program of KAVA_FACTS it prints `js-x86 kava "<program>"
 -- facts`, held to `<name>.kava.facts` beside it: sum_i32.kava's typed
 -- slots and parameter are Integers of the i32 range (x86/INTEGERS.md,
 -- slice 2), and its traps are x86/roc/TypedLowering.roc's, which
@@ -50,9 +52,15 @@ const WHO = "x86/remarks.shale"
 -- counted walk and a loop over an array of numbers.
 const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
 
--- The KavaScript programs whose remarks are held, each beside its golden.
-const KAVA = {"kava/tests/appends.kava"}
-named_files(WHO, "KAVA", KAVA)
+-- The KavaScript programs whose remarks are held, each beside its golden,
+-- each with the text one of its remarks must hold.
+const KAVA = {
+  ["kava/tests/appends.kava"] = " owned-key:",
+  ["kava/tests/sinking-after.kava"] = " applied:sunk ",
+  ["kava/tests/sinking-squares.kava"] = " applied:sunk ",
+  ["kava/tests/sinking-trap.kava"] = " applied:sunk ",
+}
+named_files(WHO, "KAVA", keys(KAVA))
 
 -- The KavaScript kernels whose facts are held, each beside its golden.
 const KAVA_FACTS = {"x86/kernels/item_kinds.kava", "x86/kernels/sum_i32.kava", "kava/tests/integer-try.kava"}
@@ -103,11 +111,13 @@ function main()
     end
     yield()
   end
-  for p in KAVA do
+  local kava = keys(KAVA)
+  sort(kava)
+  for p in kava do
     local golden = sub(p, 1, #p - 5) .. ".remarks"
     local made = driver_run(exe, kava_text(read(p)), "remarks")
     if made.code ~= 0 then fail(WHO .. ": js-x86 kava " .. p .. " remarks exited " .. made.code .. ": " .. trim(made.out)) end
-    if not freeze and not contains(made.out, " owned-key:") then fail(WHO .. ": " .. p .. "'s remarks show no owned key's copy") end
+    if not contains(made.out, KAVA[p]) then fail(WHO .. ": " .. p .. "'s remarks hold no `" .. trim(KAVA[p]) .. "`") end
     held_text(golden, made.out, freeze, "remarks", p)
   end
   for p in KAVA_FACTS do
@@ -127,9 +137,9 @@ function main()
     if not has_item(held, g) then fail(WHO .. ": " .. g .. " is a facts golden of no kernel in FACTS") end
   end
   if freeze then
-    print("remarks: " .. (#kernels + #KAVA + #KAVA_FACTS) .. " goldens written")
+    print("remarks: " .. (#kernels + #kava + #KAVA_FACTS) .. " goldens written")
   else
-    print("remarks: " .. #kernels .. " kernels and " .. (#KAVA + #KAVA_FACTS) .. " KavaScript programs held to their goldens")
+    print("remarks: " .. #kernels .. " kernels and " .. (#kava + #KAVA_FACTS) .. " KavaScript programs held to their goldens")
   end
 end
 

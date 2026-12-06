@@ -6,7 +6,7 @@ called 0,1,2
 f0 code name=trees returns=number parameters=array,int[3..3]
 f0 cells -
 f0 skipped -
-f0 fused 7
+f0 fused 7,11
 f0 demoted -
 f0 slot 0 kinds=array range=-
 f0 slot 1 kinds=int range=3..3
@@ -28,7 +28,7 @@ f0 at 7 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready
 f0 at 8 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=-
 f0 at 9 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=array
 f0 at 10 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=array,int[0..2]
-f0 at 11 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=boolean
+f0 at 11 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=-
 f0 at 12 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=-
 f0 at 13 slots=array,int[3..3],int[1..9007199254740991],int[0..2],unready,unready,unready stack=int[0..9007199254740991]
 f0 at 14 slots=array,int[3..3],int[0..9007199254740991],int[0..2],unready,unready,unready stack=-

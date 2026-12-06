@@ -43,6 +43,8 @@ bounds code_1_189 41:3 direct in-range missed:receiver-not-numbers saved=3 budge
 bounds code_1_197 42:3 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_1_197 42:3 direct whole missed:receiver-not-numbers saved=4 budget=- count=-
 bounds code_1_197 42:3 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
+sinking code_2 - direct sink:320 applied:sunk saved=2 budget=- count=-
+sinking code_2 - direct sink:320 applied:sunk saved=2 budget=- count=-
 bounds code_2_14 54:26 direct array-tag missed:receiver-not-array saved=5 budget=- count=-
 bounds code_2_14 54:26 direct whole applied:by-kind saved=4 budget=- count=-
 bounds code_2_14 54:26 direct in-range missed:receiver-not-numbers saved=3 budget=- count=-
