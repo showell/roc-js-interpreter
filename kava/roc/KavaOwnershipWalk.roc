@@ -38,7 +38,7 @@ KavaOwnershipWalk :: [].{
 		# flow given alive while its gathered lists grow (QUADRATIC.md,
 		# entry 11).
 		outer_walk = flow.walk
-		var $flow = KavaOwnershipScopes.with_hoisted({ codes, flow })?
+		var $flow = KavaOwnershipScopes.hoisted_flow({ codes, flow })?
 		var $jumps = []
 		for each in codes {
 			out = KavaOwnershipWalk.statement({ code: each, flow: $flow })?
@@ -114,8 +114,8 @@ KavaOwnershipWalk :: [].{
 			})
 		}
 		While(loop) => KavaOwnershipWalk.while_statement({ code: loop, flow })
-		For(loop) => KavaOwnershipWalk.for_statement({ code: loop, flow })
-		ForOf(loop) => KavaOwnershipWalk.for_of_statement({ code: loop, flow })
+		For(loop) => KavaOwnershipWalk.stepped_loop_out({ code: loop, flow })
+		ForOf(loop) => KavaOwnershipWalk.item_loop_out({ code: loop, flow })
 		BlockStatement(tree_block) => KavaOwnershipWalk.block({ code: tree_block, flow })
 		Return(tree) => {
 			given = KavaOwnershipWalk.expression({ code: tree, handling: Moved, flow })?
@@ -217,11 +217,11 @@ KavaOwnershipWalk :: [].{
 		KavaOwnershipPaths.loop_out({ entry_flow: flow, labels, pass })
 	}
 
-	for_statement : {
+	stepped_loop_out : {
 		code : Ast.ForLoop,
 		flow : KavaOwnershipTypes.Flow,
 	} -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
-	for_statement = |{ code, flow }| {
+	stepped_loop_out = |{ code, flow }| {
 		entered = KavaOwnershipScopes.scope_entered(flow)
 		labels = code.labels
 		started = KavaOwnershipWalk.statement({ code: code.init, flow: entered.flow })?
@@ -276,11 +276,11 @@ KavaOwnershipWalk :: [].{
 		Ok(KavaOwnershipPaths.prune_out(out, entered.serial))
 	}
 
-	for_of_statement : {
+	item_loop_out : {
 		code : Ast.ForOfLoop,
 		flow : KavaOwnershipTypes.Flow,
 	} -> Try(KavaOwnershipTypes.Out, Lexer.Fault)
-	for_of_statement = |{ code, flow }| {
+	item_loop_out = |{ code, flow }| {
 		walked = KavaOwnershipWalk.expression({ code: code.iterable, handling: Lent, flow })?
 		entered = KavaOwnershipScopes.scope_entered(walked)
 		# A held container's items are lent to the loop, each name bound.

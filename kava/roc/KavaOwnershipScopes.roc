@@ -28,11 +28,11 @@ KavaOwnershipScopes :: [].{
 
 	## The flow with a scope's owned declarations tracked and its declared
 	## functions' holds known, before its first statement.
-	with_hoisted : {
+	hoisted_flow : {
 		codes : List(Ast.Statement),
 		flow : KavaOwnershipTypes.Flow,
 	} -> Try(KavaOwnershipTypes.Flow, Lexer.Fault)
-	with_hoisted = |{ codes, flow }| {
+	hoisted_flow = |{ codes, flow }| {
 		var $flow = flow
 		for each in codes {
 			match each {
