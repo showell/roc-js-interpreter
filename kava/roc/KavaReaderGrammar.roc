@@ -233,50 +233,7 @@ KavaReaderGrammar :: [].{
 	## new value for it).
 	owned_declaration : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	owned_declaration = |reader| {
-		keyword = KavaState.token(reader)
-		declaring = KavaState.next_token(reader)
-		is_const = declaring.kind == Name("const")
-		if reader.code != Ordinary {
-			return Err(
-				KavaState.fault_here(reader, "a ghost or a clause can't declare an owned value"),
-			)
-		}
-		is_named = match KavaState.token_at(reader, reader.at + 2).kind {
-			Name(word) => !KavaReaderSyntax.is_keyword(word)
-			_ => False
-		}
-		if !is_named {
-			return Err(
-				KavaState.fault_here(
-					reader,
-					"`own let` and `own const` declare a name: write `own let <name> = ...`",
-				),
-			)
-		}
-		cut = Edits.deletion(
-			reader.src,
-			{
-				start: keyword.start,
-				end: keyword.end,
-				side: SpacesAfter,
-			},
-		)
-		as_let = {
-			start: declaring.start,
-			end: declaring.end,
-			text: "let",
-		}
-		checked = if is_const {
-			[cut, as_let]
-		} else {
-			[cut]
-		}
-		from = reader.at
-		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: checked })
-		marked = {
-			..edited,
-			owned_declared: edited.owned_declared.append({ index: from + 2, fixed: is_const }),
-		}
+		marked = KavaReaderHolds.owned_marked(reader)?
 		KavaReaderGrammar.declaration_statement(KavaState.advance(marked), Let)
 	}
 
@@ -472,27 +429,11 @@ KavaReaderGrammar :: [].{
 			Name("own") if is_held and KavaState.previous_token(reader).kind == Punct("=") => {
 				KavaReaderHolds.assigned_handover(reader)
 			}
-			Name("own") if is_held => {
+			Name(word) if is_held and ["own", "lent", "inout"].contains(word) => {
 				Err(
 					KavaState.fault_here(
 						reader,
-						"`own` goes before a parameter or a call's argument",
-					),
-				)
-			}
-			Name("lent") if is_held => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`lent` goes before a parameter or a call's argument",
-					),
-				)
-			}
-			Name("inout") if is_held => {
-				Err(
-					KavaState.fault_here(
-						reader,
-						"`inout` goes before a parameter or a call's argument",
+						"`${word}` goes before a parameter or a call's argument",
 					),
 				)
 			}
@@ -540,27 +481,14 @@ KavaReaderGrammar :: [].{
 	arguments = |reader| {
 		var $reader = KavaState.advance(reader)
 		while !KavaState.is_punct($reader, ")") and KavaState.token($reader).kind != End {
-			next = KavaState.next_token($reader)
-			on_line = KavaState.is_next_on_line($reader)
-			$reader = if KavaState.is_word(
-				$reader,
-				"own",
-			) and on_line and KavaReaderSyntax.is_clause_start(next.kind) {
-				KavaReaderHolds.handover($reader)?
-			} else if KavaState.is_word(
-				$reader,
-				"lent",
-			) and on_line and KavaReaderSyntax.is_clause_start(next.kind) {
-				KavaReaderGrammar.lending($reader)?
-			} else if KavaState.is_word(
-				$reader,
-				"inout",
-			) and on_line and KavaReaderSyntax.is_clause_start(next.kind) {
-				KavaReaderHolds.lending_for_change($reader)?
-			} else if KavaState.is_punct($reader, "...") {
-				KavaReaderGrammar.expression(KavaReaderUses.spread_met($reader), AtElementEnd)?
-			} else {
-				KavaReaderGrammar.expression($reader, AtElementEnd)?
+			$reader = match KavaReaderHolds.held_word($reader) {
+				Own => KavaReaderHolds.handover($reader)?
+				Lent => KavaReaderGrammar.lending($reader)?
+				InOut => KavaReaderHolds.lending_for_change($reader)?
+				Unheld if KavaState.is_punct($reader, "...") => {
+					KavaReaderGrammar.expression(KavaReaderUses.spread_met($reader), AtElementEnd)?
+				}
+				Unheld => KavaReaderGrammar.expression($reader, AtElementEnd)?
 			}
 			$reader = KavaReaderSyntax.skip_comma($reader, ")")?
 		}
@@ -909,41 +837,9 @@ KavaReaderGrammar :: [].{
 		var $reader = KavaState.expect_punct(reader, "(")?
 		var $parameters = []
 		while !KavaState.is_punct($reader, ")") and KavaState.token($reader).kind != End {
-			first = KavaState.token($reader)
-			is_hold_word = KavaState.is_word($reader, "own") or KavaState.is_word(
-				$reader,
-				"lent",
-			) or KavaState.is_word($reader, "inout")
-			held_kind = KavaState.next_token($reader).kind
-			is_pattern = [
-				Punct("{"),
-				Punct("["),
-				Punct("..."),
-			].contains(held_kind)
-			is_binding = KavaReaderSyntax.is_clause_start(held_kind) or is_pattern
-			is_held = is_hold_word and KavaState.is_next_on_line($reader) and is_binding
-			hold = if !is_held {
-				Shared
-			} else if KavaState.is_word($reader, "own") {
-				Owned
-			} else if KavaState.is_word($reader, "inout") {
-				InOut
-			} else {
-				Lent
-			}
-			if is_held {
-				cut = Edits.deletion(
-					$reader.src,
-					{
-						start: first.start,
-						end: first.end,
-						side: SpacesAfter,
-					},
-				)
-				$reader = KavaState.advance(
-					KavaState.with_edits($reader, { strip_edits: [cut], checked_edits: [cut] }),
-				)
-			}
+			held = KavaReaderHolds.parameter_held($reader)
+			hold = held.hold
+			$reader = held.reader
 			is_rest = KavaState.is_punct($reader, "...")
 			if is_rest {
 				$reader = KavaState.advance($reader)
@@ -952,20 +848,10 @@ KavaReaderGrammar :: [].{
 				Name(word) => Named(word)
 				_ => Patterned
 			}
-			if hold == InOut and name == Patterned {
+			if name == Patterned and (hold == InOut or hold == Lent) {
+				word = if (hold == InOut) "inout" else "lent"
 				return Err(
-					KavaState.fault_here(
-						$reader,
-						"`inout` goes before a parameter's name, not a pattern",
-					),
-				)
-			}
-			if hold == Lent and name == Patterned {
-				return Err(
-					KavaState.fault_here(
-						$reader,
-						"`lent` goes before a parameter's name, not a pattern",
-					),
+					KavaState.fault_here($reader, "`${word}` goes before a parameter's name, not a pattern"),
 				)
 			}
 			line = KavaState.token($reader).line

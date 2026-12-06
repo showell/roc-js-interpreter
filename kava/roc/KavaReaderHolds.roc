@@ -6,6 +6,7 @@
 import js.Lexer
 import Edits
 import KavaChecks
+import KavaReaderSyntax
 import KavaState
 
 KavaReaderHolds :: [].{
@@ -182,5 +183,122 @@ KavaReaderHolds :: [].{
 			at: from + 2,
 			argument_holds: held,
 		})
+	}
+
+	## `own let` or `own const` at the reader's place, of one name: `own`
+	## deleted in both modes, a `const` declared as a `let` in a checked build,
+	## and the declaration marked owned; the reader stays at `own`.
+	owned_marked : KavaState.State -> Try(KavaState.State, Lexer.Fault)
+	owned_marked = |reader| {
+		keyword = KavaState.token(reader)
+		declaring = KavaState.next_token(reader)
+		is_const = declaring.kind == Name("const")
+		if reader.code != Ordinary {
+			return Err(
+				KavaState.fault_here(reader, "a ghost or a clause can't declare an owned value"),
+			)
+		}
+		is_named = match KavaState.token_at(reader, reader.at + 2).kind {
+			Name(word) => !KavaReaderSyntax.is_keyword(word)
+			_ => False
+		}
+		if !is_named {
+			return Err(
+				KavaState.fault_here(
+					reader,
+					"`own let` and `own const` declare a name: write `own let <name> = ...`",
+				),
+			)
+		}
+		cut = Edits.deletion(
+			reader.src,
+			{
+				start: keyword.start,
+				end: keyword.end,
+				side: SpacesAfter,
+			},
+		)
+		as_let = {
+			start: declaring.start,
+			end: declaring.end,
+			text: "let",
+		}
+		checked = if is_const {
+			[cut, as_let]
+		} else {
+			[cut]
+		}
+		from = reader.at
+		edited = KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: checked })
+		Ok({
+			..edited,
+			owned_declared: edited.owned_declared.append({ index: from + 2, fixed: is_const }),
+		})
+	}
+
+	## The hold word, `own`, `lent` or `inout`, at a call's argument here: the
+	## word, with a name or a literal after it on its line.
+	held_word : KavaState.State -> [Own, Lent, InOut, Unheld]
+	held_word = |reader| {
+		next = KavaState.next_token(reader)
+		is_held = KavaState.is_next_on_line(reader) and KavaReaderSyntax.is_clause_start(next.kind)
+		if !is_held {
+			Unheld
+		} else if KavaState.is_word(reader, "own") {
+			Own
+		} else if KavaState.is_word(reader, "lent") {
+			Lent
+		} else if KavaState.is_word(reader, "inout") {
+			InOut
+		} else {
+			Unheld
+		}
+	}
+
+	## A parameter's hold, read from its word (`own`, `lent` or `inout`
+	## before a name or a pattern on its line), deleted in both modes, and the
+	## reader past it; `Shared` and the reader as it was for none.
+	parameter_held : KavaState.State -> { reader : KavaState.State, hold : KavaState.Hold }
+	parameter_held = |reader| {
+		first = KavaState.token(reader)
+		is_hold_word = KavaState.is_word(reader, "own") or KavaState.is_word(
+			reader,
+			"lent",
+		) or KavaState.is_word(reader, "inout")
+		held_kind = KavaState.next_token(reader).kind
+		is_pattern = [
+			Punct("{"),
+			Punct("["),
+			Punct("..."),
+		].contains(held_kind)
+		is_binding = KavaReaderSyntax.is_clause_start(held_kind) or is_pattern
+		is_held = is_hold_word and KavaState.is_next_on_line(reader) and is_binding
+		hold = if !is_held {
+			Shared
+		} else if KavaState.is_word(reader, "own") {
+			Owned
+		} else if KavaState.is_word(reader, "inout") {
+			InOut
+		} else {
+			Lent
+		}
+		if is_held {
+			cut = Edits.deletion(
+				reader.src,
+				{
+					start: first.start,
+					end: first.end,
+					side: SpacesAfter,
+				},
+			)
+			{
+				reader: KavaState.advance(
+					KavaState.with_edits(reader, { strip_edits: [cut], checked_edits: [cut] }),
+				),
+				hold,
+			}
+		} else {
+			{ reader, hold }
+		}
 	}
 }
