@@ -34,23 +34,27 @@
 ## leave much of its traffic in an inner loop (the squares race measured
 ## 59.6 instructions a step with slots alone, 55.9 with stack places too).
 ## `slot_bytes` tells the two apart for `text_of` alone.
-## **THE RULE: places an innermost loop carries come first, and the rest
-## rank by their moves weighed by loop depth.** A carried place
+## **THE RULE: places an innermost loop carries come first, against places
+## no deeper than its loop, and the rest rank by their moves weighed by loop
+## depth.** A carried place
 ## (`loop_carried`): between a label and a jump back to it, with no other
 ## loop inside, a place whose first plain move is a load and which is also
 ## stored there, such as a counter or a carry. Its store and the next time
 ## round's load are a chain through memory that the loop waits on and
 ## Forwarding can't take out, since it forgets at the loop's label; a bonus
 ## of half a move lost nibble's step its two counters (6.6% more
-## instructions), so it is a rank. Among carried places, and among the
-## rest, the heavier comes first (the bonus, half a move at the loop's
-## depth, counted in). In the fib race's addInto this keeps `i` and `carry`
-## in registers. **THE KNOWN LIMIT:** depth is static and can't see how
-## often a function is called: nibble's code_2 runs its depth-0 code on
-## every call, so a stack place with 31 moves there beats one with moves in
-## its loops at run time, but the weights pick the loop's (0.62% more
-## instructions than raw counts). Call frequency from counted runs is the
-## next step.
+## instructions), so it is a rank (`places_ranked`): a carried place comes
+## before every place whose moves are all at its loop's depth or
+## shallower, but a place with moves in a deeper loop keeps its rank by
+## weight, so a cold counter a depth-1 loop carries can't take a depth-2
+## loop's busy place's register. Between equal ranks the heavier comes
+## first (the bonus, half a move at the loop's depth, counted in). In the
+## fib race's addInto this keeps `i` and `carry` in registers. **THE KNOWN
+## LIMIT:** depth is static and can't see how often a function is called:
+## nibble's code_2 runs its depth-0 code on every call, so a stack place
+## with 31 moves there beats one with moves in its loops at run time, but
+## the weights pick the loop's (0.62% more instructions than raw counts).
+## Call frequency from counted runs is the next step.
 ##
 ## **EVERY COPY OF A VERSIONED LOOP COUNTS.** A versioned loop's fast copy
 ## names slots of its own (Versioning.roc), so its places and its generic
@@ -136,6 +140,10 @@ Registers :: [].{
 		bonus : U64,
 		slot : Bool,
 		barred : Bool,
+
+		## Where it ranks (`places_ranked`): its weight and bonus, raised for a
+		## carried place just past every place it outranks.
+		rank : U64,
 	}
 
 	## The places the rule above weighs in one function and the four it
@@ -197,7 +205,7 @@ Registers :: [].{
 		carried = loop_carried(statements, depths)
 		lowest = 0 - slot_bytes.to_i32_wrap()
 		barred = $barred
-		considered =
+		weighed =
 			$depths_of
 				.to_list()
 				.map(
@@ -207,17 +215,18 @@ Registers :: [].{
 						depths: place_depths,
 						weight: place_depths.fold(0, |sum, depth| sum + depth_weight(depth)),
 						bonus: match carried.get(displacement) {
-							Ok(bonus) => bonus
+							Ok(depth) => depth_weight(depth) // 2
 							Err(_) => 0
 						},
 						slot: displacement < 0 and displacement >= lowest,
 						barred: barred.contains(displacement),
+						rank: 0,
 					},
 				)
-				.sort_with(weight_order)
+		considered = places_ranked(weighed, carried).sort_with(weight_order)
 		chosen =
 			considered
-				.keep_if(|place| place.count >= 4 and place.displacement < 0 and !place.barred)
+				.keep_if(may_be_chosen)
 				.take_first(free.len())
 				.map_with_index(
 					|place, at| {
@@ -271,7 +280,8 @@ Registers :: [].{
 			}
 			depths = depths_text(place.depths)
 			counted = "count=${place.count.to_str()} depths=${depths}"
-			weighed = "weight=${place.weight.to_str()} bonus=${place.bonus.to_str()}"
+			weight = "weight=${place.weight.to_str()}"
+			weighed = "${weight} bonus=${place.bonus.to_str()} rank=${place.rank.to_str()}"
 			at = place.displacement.to_str()
 			$text = $text.concat("  ${at} ${counted} ${weighed} ${kind}${held}\n")
 		}
@@ -408,9 +418,10 @@ kept_around_statements = |statement, places| {
 ## whose first plain move there is a load, and which is also stored there.
 ## Its store and its load the next time round are a chain through memory
 ## that no forwarding inside one time round removes, so it is kept in a
-## register before any busier place. An outer loop's are left to the
-## counts: what it carries round moves once a time round of its inner loop,
-## and would take an inner loop's registers.
+## register before any busier place no deeper (`places_ranked`). An outer
+## loop's are left to the counts: what it carries round moves once a time round of
+## its inner loop, and would take an inner loop's registers. Each carried
+## place with the depth of the deepest loop that carries it.
 loop_carried : List(Assembly.Statement), List(U64) -> Dict(I32, U64)
 loop_carried = |statements, depths| {
 	loops = backward_jumps(statements)
@@ -420,13 +431,12 @@ loop_carried = |statements, depths| {
 	for { head, back } in innermost {
 		body_statements = statements.sublist({ start: head, len: back - head })
 		head_depth = depths.get(head) ?? crash "Registers.loop_carried: a loop head's depth"
-		bonus = depth_weight(head_depth) // 2
 		for displacement in carried_between(body_statements) {
 			$carried = $carried.insert(
 				displacement,
 				match $carried.get(displacement) {
-					Ok(before) => U64.max(before, bonus)
-					Err(_) => bonus
+					Ok(before) => U64.max(before, head_depth)
+					Err(_) => head_depth
 				},
 			)
 		}
@@ -1077,17 +1087,106 @@ expect {
 	$in_frame == Set.from_list([-24, -32, -40])
 }
 
-## Carried places first, then heaviest first, weight and bonus together;
-## between equals, the place nearer `rbp` first.
+## Whether a place may get a register: four moves or more, below `rbp`
+## (not an argument) and named by plain moves alone.
+may_be_chosen : Registers.Considered -> Bool
+may_be_chosen = |one| one.count >= 4 and one.displacement < 0 and !one.barred
+
+## **CARRIED FIRST, BUT ONLY AGAINST PLACES NO DEEPER.** The places, each
+## with its rank: its weight and bonus; for a place a loop carries
+## (`carried`, its loop's depth), at least one more than the weight of
+## every place that may be chosen, isn't carried, and has no move deeper
+## than that loop. So a counter carried by a depth-1 loop comes before
+## every busier place of depth 1 or less, and a busier place with moves at
+## depth 2 stays ahead of it, by weight. The rank is one number a place, so
+## the order is a total one.
+places_ranked : List(Registers.Considered), Dict(I32, U64) -> List(Registers.Considered)
+places_ranked = |places, carried| {
+	others = places.keep_if(|one| may_be_chosen(one) and !carried.contains(one.displacement))
+	places.map(
+		|one| {
+			own = one.weight + one.bonus
+			rank = match carried.get(one.displacement) {
+				Ok(depth) => {
+					shallower = others.keep_if(|other| other.depths.all(|moved| moved <= depth))
+					U64.max(own, shallower.fold(0, |most, other| U64.max(most, other.weight + 1)))
+				}
+				Err(_) => own
+			}
+			{ ..one, rank }
+		},
+	)
+}
+
+## A counter a depth-1 loop carries ranks before places no deeper, but not
+## before a depth-2 loop's busier places: four of those, loaded four times
+## each, take the four registers, and the counter stays in the frame.
+expect {
+	load = |displacement| Assembly.Statement.Instruction(
+		MovRegMem({ to: Rcx, from: place(displacement) }),
+	)
+	store = |displacement| Assembly.Statement.Instruction(
+		MovMemReg({ to: place(displacement), from: Rcx }),
+	)
+	statements = [
+		[
+			Assembly.Statement.Instruction(Push(Rbp)),
+			Instruction(MovRegReg({ to: Rbp, from: Rsp })),
+			Instruction(
+				AluImm({
+					operation: Sub,
+					to: Rsp,
+					value: 48,
+				}),
+			),
+		],
+		[
+			Mark("counted"),
+			load(-8),
+			store(-8),
+			JccTo({ condition: E, label: "counted" }),
+		],
+		[Mark("outer"), Mark("inner")],
+		[-16, -24, -32, -40].join_map(|displacement| List.repeat(load(displacement), 4)),
+		[JccTo({ condition: E, label: "inner" }), JmpTo("outer")],
+		[
+			Instruction(MovRegReg({ to: Rsp, from: Rbp })),
+			Instruction(Pop(Rbp)),
+			Instruction(Ret),
+		],
+	].join()
+	promoted = Registers.promote_statements({
+		statements,
+		frame_bytes: 48,
+		slot_bytes: 48,
+		worth_renaming: True,
+		stops: is_declared_stop,
+	})
+	var $in_frame = Set.empty()
+	for statement in promoted {
+		match statement {
+			Instruction(instruction) =>
+				match plain_place(instruction) {
+					Ok(displacement) if displacement > -48 => {
+						$in_frame = $in_frame.insert(displacement)
+					}
+					_ => {}
+				}
+			_ => {}
+		}
+	}
+	$in_frame == Set.from_list([-8])
+}
+
+## Highest rank first; between equals, heaviest first, weight and bonus
+## together; then the place nearer `rbp` first.
 weight_order : Registers.Considered, Registers.Considered -> [Before, Same, After]
 weight_order = |one, other| {
 	one_weight = one.weight + one.bonus
 	other_weight = other.weight + other.bonus
-	one_carried = one.bonus > 0
-	other_carried = other.bonus > 0
-	if one_carried and !other_carried {
+	if one.rank > other.rank {
 		Before
-	} else if other_carried and !one_carried {
+	} else if one.rank < other.rank {
 		After
 	} else if one_weight > other_weight {
 		Before
