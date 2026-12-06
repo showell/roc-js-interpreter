@@ -923,7 +923,8 @@ KavaReaderGrammar :: [].{
 		# so nothing keeps it alive while the expression grows its lists
 		# (QUADRATIC.md, entry 12).
 		word = KavaState.one_line(reader, { first: reader.at, past: reader.at + 1 })
-		empty = KavaState.fault_here(reader, "`${word}` has no expression after it: write its condition")
+		no_expression = "`${word}` has no expression after it: write its condition"
+		empty = KavaState.fault_here(reader, no_expression)
 		read = KavaReaderGrammar.expression(
 			KavaState.with_code(KavaState.advance(reader), Clausal),
 			stop,
