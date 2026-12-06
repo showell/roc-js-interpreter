@@ -46,9 +46,10 @@ BuiltinLowering :: [].{
 			}
 		}
 		# A first argument of two or more may be a format string: one that
-		# holds a directive stops (`Runtime.format_check`).
-		first_kind = LoweringBasics.kind_below(state, count - 1)
-		format_checked = if count >= 2 and first_kind != Number {
+		# holds a directive stops (`Runtime.format_check`). The first
+		# argument's kind is read only when there is one: `console.log()`
+		# has none, and `count - 1` would be below zero.
+		format_checked = if count >= 2 and LoweringBasics.kind_below(state, count - 1) != Number {
 			first_place = LoweringBasics.stack_place(site.code, base)
 			[Instruction(MovRegMem({ to: Rdi, from: first_place })), CallTo(Runtime.format_check)]
 		} else {
