@@ -310,6 +310,12 @@ Runtime :: [].{
 	conversion_check : Str
 	conversion_check = "runtime_conversion_check"
 
+	## The routine that stops when the value `rdi`, the first of a
+	## console.log's two arguments or more, is a string holding a format
+	## directive node would read (`format_items`); else it returns.
+	format_check : Str
+	format_check = "runtime_format_check"
+
 	## The innermost `try`'s handler record, or 0.
 	handler_place : X86.Mem
 	handler_place = Emit.mem(R13, 16)
@@ -722,6 +728,7 @@ Runtime :: [].{
 		stop_items,
 		heap_stop_items,
 		write_value_items,
+		format_items,
 		number_items,
 		NumberShortest.items,
 		string_items,
@@ -731,6 +738,45 @@ Runtime :: [].{
 		loop_items,
 	]
 		.join()
+}
+
+## `Runtime.format_check`: a string `rdi` holding `%` and then one of the
+## letters node's console.log reads as a directive (`s`, `d`, `i`, `f`,
+## `j`, `o`, `O`, `c`, or `%` itself) stops, as js/roc/Inspect.roc's
+## `has_format_directive` refuses it: node would format the arguments by
+## it, not write them a space apart. Any other value returns at once. It
+## changes `rax`, `rcx`, `rdx`, `rdi` and `r8`.
+format_items : List(Assembly.Statement)
+format_items = {
+	letters = ['s', 'd', 'i', 'f', 'j', 'o', 'O', 'c', '%']
+	[
+		[Emit.mark(Runtime.format_check)],
+		RuntimeBuilders.unless_string_items({ reg: Rdi, label: "runtime_format_none" }),
+		RuntimeBuilders.unboxed_items(Rdi),
+		[
+			Emit.load(Rdx, Emit.mem(Rdi, 0)),
+			Emit.zero(R8),
+			Emit.mark("runtime_format_next"),
+			Emit.lea(Rcx, Emit.mem(R8, 1)),
+			Emit.cmp(Rcx, Rdx),
+			Emit.jcc(Ae, "runtime_format_none"),
+			RuntimeBuilders.text_byte_item({ reg: Rax, base: Rdi }),
+			Emit.plus_imm(R8, 1),
+			Emit.cmp_imm(Rax, '%'),
+			Emit.jcc(Ne, "runtime_format_next"),
+			RuntimeBuilders.text_byte_item({ reg: Rax, base: Rdi }),
+		],
+		letters
+			.map(|letter| [Emit.cmp_imm(Rax, letter), Emit.jcc(E, "runtime_format_found")])
+			.join(),
+		[
+			Emit.jmp("runtime_format_next"),
+			Emit.mark("runtime_format_none"),
+			Emit.ret,
+			Emit.mark("runtime_format_found"),
+		],
+		RuntimeBuilders.stopping_items("runtime_text_format_directive"),
+	].join()
 }
 
 ## The routine that writes `rdx` bytes at `rsi` to stdout, through the

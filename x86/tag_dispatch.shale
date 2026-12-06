@@ -80,6 +80,7 @@ const ALLOWED = {
   ["Runtime.roc object_added_items [array_tag] -> falls to operator_items : List(Assembly.Statement)"] = "`+`'s array and object chain: see `+`'s note",
   ["Runtime.roc \"runtime_add_other\" [string_tag] -> falls to .concat(object_added_items(Rdi))"] = "`+`'s string chains: see `+`'s note",
   ["Runtime.roc whole_index_items [number in Rsi] -> \"${start}_key\""] = "an item read's key that is no number goes to keyed_index_items, which reads a string and stops on any other tag",
+  ["Runtime.roc Runtime.format_check [string_tag in Rdi] -> \"runtime_format_none\""] = "console.log's format check: only a string holds a directive, and any other value is written by runtime_write_value, which stops on a tag it doesn't know",
   ["Runtime.roc valued_items [object_tag] -> label"] = "`+`'s check of each operand for a `valueOf`: only an object holds one, and any other value goes on to runtime_text_of, which stops on a tag it doesn't know",
   ["Runtime.roc \"runtime_add_other\" [function_tag] -> falls to Emit.call(Runtime.to_number),"] = "`+`'s last chain: runtime_to_number stops on any tag but a number's or a constant's",
   -- Answers that hold for any tag.

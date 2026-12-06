@@ -45,8 +45,17 @@ BuiltinLowering :: [].{
 				)
 			}
 		}
+		# A first argument of two or more may be a format string: one that
+		# holds a directive stops (`Runtime.format_check`).
+		first_kind = LoweringBasics.kind_below(state, count - 1)
+		format_checked = if count >= 2 and first_kind != Number {
+			first_place = LoweringBasics.stack_place(site.code, base)
+			[Instruction(MovRegMem({ to: Rdi, from: first_place })), CallTo(Runtime.format_check)]
+		} else {
+			[]
+		}
 		logged = |_| {
-			var $items = []
+			var $items = format_checked
 			for argument in 0..<count {
 				if argument > 0 {
 					$items = $items.concat(Runtime.text_items(Space))

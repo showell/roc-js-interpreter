@@ -968,6 +968,15 @@ spread_items = {
 			.concat(RuntimeBuilders.unboxed_items(Rdi))
 			.concat([
 				Emit.store(RuntimeBuilders.local(8), Rdi),
+				# A first item of two or more may be a format string
+				# (`Runtime.format_check`), as console.log's own arguments.
+				Emit.load(Rcx, Emit.mem(Rdi, 0)),
+				Emit.cmp_imm(Rcx, 2),
+				Emit.jcc(B, "runtime_log_spread_unformatted"),
+				Emit.load(R8, Emit.mem(Rdi, 16)),
+				Emit.load(Rdi, Emit.mem(R8, 0)),
+				Emit.call(Runtime.format_check),
+				Emit.mark("runtime_log_spread_unformatted"),
 				Emit.zero(Rax),
 				Emit.store(RuntimeBuilders.local(24), Rax),
 				Emit.mark("runtime_log_spread_next"),
