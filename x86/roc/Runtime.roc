@@ -1030,6 +1030,10 @@ write_value_items = {
 		Emit.jcc(E, "runtime_write_inspected"),
 		Emit.cmp_imm(Rcx, Boxing.collection_tag),
 		Emit.jcc(E, "runtime_write_inspected"),
+		# A `boolean[]` laid out as bytes: written as its boxed copy is
+		# (Inspect's `runtime_inspect_bytes`).
+		Emit.cmp_imm(Rcx, Boxing.raw_array_tag),
+		Emit.jcc(E, "runtime_write_inspected"),
 	]
 		.concat(constant({ bits: Boxing.undefined_bits, label: "runtime_text_undefined" }))
 		.concat(constant({ bits: Boxing.null_bits, label: "runtime_text_null" }))

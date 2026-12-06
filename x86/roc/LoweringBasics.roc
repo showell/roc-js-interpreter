@@ -1847,10 +1847,11 @@ expect {
 		and LoweringBasics.kept_receiver_kind(Value) == Value
 }
 
-## A kava array's kind takes the layout its item type is stored in: boxed
-## values for every type today, a `boolean[]`'s among them.
+## A kava array's kind takes the layout its item type is stored in: bytes
+## for a `boolean[]` (LaidOut.roc may keep a program's boxed), boxed values
+## for every other type today.
 expect {
-	kava_kind(Array(Boolean)) == Array(Boxed)
+	kava_kind(Array(Boolean)) == Array(Bytes)
 		and kava_kind(Array(Number)) == Array(Boxed)
 		and kava_kind(Array(Array)) == Array(Boxed)
 }

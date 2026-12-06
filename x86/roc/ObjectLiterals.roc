@@ -162,11 +162,14 @@ capacity_for = |count| {
 	$room
 }
 
-expect capacity_for(1) == 4
-expect capacity_for(4) == 4
-expect capacity_for(5) == 8
-expect capacity_for(9) == 16
-expect capacity_for(20) == 32
+## The capacity starts at 4 and doubles until it holds every key.
+expect {
+	capacity_for(1) == 4
+		and capacity_for(4) == 4
+		and capacity_for(5) == 8
+		and capacity_for(9) == 16
+		and capacity_for(20) == 32
+}
 
 ## Whether a literal's keys are each new to it and no index, so the general
 ## writes would append each in order.
@@ -185,13 +188,17 @@ is_plain_key = |key| {
 	key != "__proto__" and (first < '0' or first > '9')
 }
 
-expect is_in_line(["x", "y", "z"])
-expect !is_in_line(["x", "y", "x"])
-expect !is_in_line(["0", "y"])
-expect !is_in_line(["a", "12"])
-expect !is_in_line(["__proto__"])
-expect !is_in_line([])
-expect is_in_line(["", "a b", "x0"])
+## A literal is written in line when it has keys, each new to it, none an
+## index and none `__proto__`.
+expect {
+	is_in_line(["x", "y", "z"])
+		and !is_in_line(["x", "y", "x"])
+		and !is_in_line(["0", "y"])
+		and !is_in_line(["a", "12"])
+		and !is_in_line(["__proto__"])
+		and !is_in_line([])
+		and is_in_line(["", "a b", "x0"])
+}
 
 ## A literal, read from its `NewObject`: each key its `SetField`s write, the
 ## places of those `SetField`s, and the place of the instruction that takes
@@ -261,7 +268,7 @@ effect_of = |instruction|
 			{ name: _, site: { count, written: _, at: _ } },
 		) => Ok({ taken: count + 2, given: 1 })
 		Call({ count, written: _, at: _ }) => Ok({ taken: count + 1, given: 1 })
-		MakeArray(count) => Ok({ taken: count, given: 1 })
+		MakeArray({ count, at: _ }) => Ok({ taken: count, given: 1 })
 		_ => Err(Unknown)
 	}
 
@@ -294,14 +301,14 @@ first_literal = |source_lines| {
 	Err(NoLiteral)
 }
 
-# The outer literal's keys skip the inner one's, whose object is its value.
+## The outer literal's keys skip the inner one's, whose object is its value.
 expect
 	match first_literal(["const a = { p: 1, q: { r: 2, s: [3] }, t: 4 };", "console.log(a);"]) {
 		Ok(found) => found.keys == ["p", "q", "t"]
 		Err(_) => False
 	}
 
-# A value with a jump in it isn't read: the literal takes the general writes.
+## A value with a jump in it isn't read: the literal takes the general writes.
 expect
 	match first_literal(["const c = 1;", "const a = { p: c ? 1 : 2 };", "console.log(a);"]) {
 		Err(Unknown) => True

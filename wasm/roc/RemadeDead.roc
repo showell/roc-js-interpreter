@@ -124,7 +124,7 @@ RemadeDead :: [].{
 		}
 		set_first = code_of(
 			[
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 				SetLocal(0),
 				LoadLocal(0),
 				Pop,
@@ -142,7 +142,7 @@ RemadeDead :: [].{
 		)
 		read_first = code_of(
 			[
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 				LoadLocal(0),
 				Pop,
 				SetLocal(0),
@@ -192,7 +192,7 @@ RemadeDead :: [].{
 			SetLocal(1),
 			IterNext({ slot: 1, exit: 4 }),
 			Pop,
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			Loop(5),
 			Loop(8),
@@ -200,16 +200,16 @@ RemadeDead :: [].{
 		]
 		walked = code_of(
 			[
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 				SetLocal(0),
 				LoadLocal(0),
 			].concat(body),
 		)
 		own = code_of(
 			[
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 				SetLocal(0),
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			].concat(body),
 		)
 		RemadeDead.remade_dead(walked, [6]) == Set.empty()

@@ -321,7 +321,7 @@ LoopInvariants :: [].{
 	is_array_kind : LoweringBasics.Kind -> Bool
 	is_array_kind = |kind|
 		match kind {
-			Array(Boxed) | Numbers | Integers(_) | Int32Items => True
+			Array(Boxed) | Array(Bytes) | Numbers | Integers(_) | Int32Items => True
 			_ => False
 		}
 

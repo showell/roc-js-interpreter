@@ -17,6 +17,7 @@
 ## | 0xFFFC | a plain object | its address |
 ## | 0xFFFD | a function | its closure record's address |
 ## | 0xFFFE | a Map, a Set or an iterator | its record's address |
+## | 0xFFFF | a `boolean[]` laid out as bytes | its record's address |
 ##
 ## Every value has these bits wherever it is held, so a kind known before
 ## the program runs costs no conversion where two ways meet and the kind
@@ -62,6 +63,14 @@ Boxing :: [].{
 	## (x86/tag_dispatch.shale).
 	last_tag : I64
 	last_tag = Boxing.collection_tag
+
+	## A `boolean[]` laid out as bytes (ItemLayouts' `Bytes`, HeapKinds'
+	## `BooleanBytes`): the typed-array design's raw tag. Only code that knows
+	## the layout reads its items; every other routine that tests tags stops
+	## on it by name (x86/tag_dispatch.shale), but for `console.log`'s and
+	## `join`'s, which read a boxed copy (ByteArrays.roc).
+	raw_array_tag : I64
+	raw_array_tag = 0xFFFF
 
 	## The key of a Map's or a Set's deleted entry: a constant no program
 	## makes, so a walk under way passes it and keeps its place.

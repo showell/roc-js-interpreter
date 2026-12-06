@@ -204,7 +204,7 @@ LowerInstructions :: [].{
 		UpdateProperty(_) | Return => Takes(1)
 		SetProperty(_, _) | SetField(_) | GetIndex(_) => Takes(2)
 		SetIndex(_) => Takes(3)
-		MakeArray(count) => Takes(count)
+		MakeArray({ count, at: _ }) => Takes(count)
 		Call({ count, .. }) => Takes(count + 1)
 		CallMethod({ site, .. }) => Takes(site.count + 2)
 		_ => All
@@ -770,7 +770,7 @@ instruction_made = |context, { at, instruction, low }| match instruction {
 	SetProperty(key, _) => LowerHeap.property_written(low, key)
 	UpdateProperty({ key, step }) => LowerHeap.property_updated(low, { key, step })
 	CheckDestructurable(_) | PropertiesLeft(_) => Err("an object pattern")
-	MakeArray(count) => LowerHeap.array_made(context, { low, count, at })
+	MakeArray({ count, at: _ }) => LowerHeap.array_made(context, { low, count, at })
 	NewArray | AppendItem | AppendSpread(_) => Err("an array literal with a spread")
 	GetIndex(place) => LowerHeap.item_read(context, { low, at: place })
 	SetIndex(place) => {

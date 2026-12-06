@@ -159,7 +159,7 @@ PassReset :: [].{
 	expect {
 		code = {
 			ops: [
-				MakeArray(0),
+				MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 				Throw({ line: 1, column: 1 }),
 				Finish,
 			],
@@ -237,11 +237,11 @@ PassReset :: [].{
 	## set again, 6 the jump back, 7 slot 0 read past the loop.
 	expect {
 		ops = [
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			LoadLocal(1),
 			JumpIfFalse(3),
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			Loop(5),
 			LoadLocal(0),
@@ -264,11 +264,11 @@ PassReset :: [].{
 	## With no read past the loop, the slot is dead at the head too.
 	expect {
 		ops = [
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			LoadLocal(1),
 			JumpIfFalse(3),
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			Loop(5),
 			PushNumber(0.0),
@@ -289,11 +289,11 @@ PassReset :: [].{
 	## A slot read in the pass before it is set again is live at the head.
 	expect {
 		ops = [
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			LoadLocal(0),
 			JumpIfFalse(3),
-			MakeArray(0),
+			MakeArray({ count: 0, at: { line: 0, column: 0 } }),
 			SetLocal(0),
 			Loop(5),
 			PushNumber(0.0),
@@ -834,7 +834,7 @@ step = |code, { at, frame, clean, own }| {
 		Unary(_, _) => plain(1, unknown_tag, slots)
 		Binary(_, _) => plain(2, site_tag(at), slots)
 		TemplatePart(_) => plain(2, site_tag(at), slots)
-		MakeArray(count) => plain(count, site_tag(at), slots)
+		MakeArray({ count, at: _ }) => plain(count, site_tag(at), slots)
 		NewObject => plain(0, site_tag(at), slots)
 		GetProperty(_, _) => plain(1, unknown_tag, slots)
 		GetIndex(_) => plain(2, unknown_tag, slots)
@@ -916,7 +916,8 @@ expect {
 		presized: [],
 		frame_size: 0,
 	}
-	making = code_of([MakeArray(0), Pop, Finish], [Reached([]), Reached([Pointer]), Reached([])])
+	made = MakeArray({ count: 0, at: { line: 0, column: 0 } })
+	making = code_of([made, Pop, Finish], [Reached([]), Reached([Pointer]), Reached([])])
 	counting = code_of([PushNumber(1.0), Pop, Finish], [Reached([]), Reached([Value]), Reached([])])
 	found = PassReset.allocating_codes([Walked(making), Walked(counting), Unwalked])
 	found == Set.from_list([0, 2])

@@ -247,7 +247,7 @@ pointer_checks = {
 			])
 			$out = match counted {
 				Uncounted => $out
-				LengthAndCapacity =>
+				LengthAndCapacity | LengthAndCapacityBytes =>
 					$out.concat([
 						{
 							name: HeapChecks.pointer_check({ kind, at, what: "room" }),

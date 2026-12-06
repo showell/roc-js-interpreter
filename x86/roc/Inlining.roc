@@ -908,7 +908,7 @@ window_effect = |instruction|
 		Call({ count, written: _, at: _ }) => Ok({ taken: count + 1, given: 1 })
 		GetProperty(_, _) => Ok({ taken: 1, given: 1 })
 		GetIndex(_) => Ok({ taken: 2, given: 1 })
-		MakeArray(count) => Ok({ taken: count, given: 1 })
+		MakeArray({ count, at: _ }) => Ok({ taken: count, given: 1 })
 		_ =>
 			match leaf_effect(instruction) {
 				Ok(effect) => Ok(effect)

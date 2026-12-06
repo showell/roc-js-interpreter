@@ -223,7 +223,7 @@ reads_kept = |context, { walk, settled }| {
 	empty_literal = context.code.ops.any(
 		|instruction|
 			match instruction {
-				MakeArray(0) => True
+				MakeArray({ count: 0, at: _ }) => True
 				_ => False
 			},
 	)

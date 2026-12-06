@@ -13,6 +13,7 @@
 ## each other's labels.
 import Assembly
 import Boxing
+import ByteArrays
 import Emit
 import Heap
 import Runtime
@@ -53,7 +54,17 @@ Inspect :: [].{
 				Emit.jcc(E, "runtime_inspect_function"),
 				Emit.cmp_imm(Rcx, Boxing.collection_tag),
 				Emit.jcc(E, "runtime_inspect_collection"),
+				Emit.cmp_imm(Rcx, Boxing.raw_array_tag),
+				Emit.jcc(E, "runtime_inspect_bytes"),
 				Emit.jmp("runtime_text_of"),
+				# A `boolean[]` laid out as bytes is written as its boxed copy
+				# (ByteArrays' header), the depth in `rsi` kept.
+				Emit.mark("runtime_inspect_bytes"),
+				Emit.save(Rsi),
+				Emit.call(ByteArrays.boxed),
+				Emit.restore(Rsi),
+				Emit.mov(Rdi, Rax),
+				Emit.jmp("runtime_inspect_array"),
 				Emit.mark("runtime_inspect_number"),
 				Emit.mov(Rax, Rdi),
 				Emit.jmp(Runtime.number_text),

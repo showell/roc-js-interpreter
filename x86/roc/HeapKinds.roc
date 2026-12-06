@@ -53,6 +53,13 @@ HeapKinds :: [].{
 		# An array's record, as `Array`'s, whose items are all whole numbers
 		# of 32 bits.
 		Int32Array,
+		# A `boolean[]`'s record (ItemLayouts' `Bytes`), as `Array`'s, but each
+		# item one byte, 0 or 1, and its capacity counted in bytes: no pointer
+		# but its items' address. Its value's tag is `Boxing.raw_array_tag`.
+		BooleanBytes,
+		# A `boolean[]`'s items, one byte each, once they outgrow the record;
+		# no pointer.
+		RawItems,
 	]
 
 	## Every kind, in the order of their codes.
@@ -73,6 +80,8 @@ HeapKinds :: [].{
 		Texts,
 		NumbersArray,
 		Int32Array,
+		BooleanBytes,
+		RawItems,
 	]
 
 	## A kind's code in a header's top 16 bits (`kind_layout`'s).
@@ -186,6 +195,28 @@ HeapKinds :: [].{
 				kept: 0,
 				trace: array_trace,
 			}
+			BooleanBytes => {
+				code: 16,
+				word: "boolean_bytes",
+				kept: 0,
+				trace: {
+					pointers: [
+						{
+							at: 16,
+							name: "items address",
+							allowed_kinds: [RawItems, BooleanBytes],
+							counted: LengthAndCapacityBytes,
+						},
+					],
+					values: NoValues,
+				},
+			}
+			RawItems => {
+				code: 17,
+				word: "raw_items",
+				kept: 0,
+				trace: untraced,
+			}
 		}
 
 	## A block kind's facts, as `kind_layout` gives them.
@@ -209,13 +240,14 @@ HeapKinds :: [].{
 	## address the allocator answers (8 past the header), its name in a stop's
 	## text, the kinds of block it may point into (the walk's allow-list), and
 	## whether the record's words 0 and 8 are the length and the capacity of
-	## the items it points at, 8 bytes each, which must fit the room from there
-	## to the end of its block's bytes asked.
+	## the items it points at, 8 bytes each (`LengthAndCapacity`) or one byte
+	## each (`LengthAndCapacityBytes`), which must fit the room from there to
+	## the end of its block's bytes asked.
 	Pointer : {
 		at : I64,
 		name : Str,
 		allowed_kinds : List(HeapKinds.BlockKind),
-		counted : [Uncounted, LengthAndCapacity],
+		counted : [Uncounted, LengthAndCapacity, LengthAndCapacityBytes],
 	}
 
 	## A kind's word in its entry's label.

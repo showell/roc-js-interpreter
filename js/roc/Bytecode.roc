@@ -98,7 +98,9 @@ Bytecode :: [].{
 		# An optional link: `null` or `undefined` on top ends its chain, which
 		# answers `undefined`, by a jump to the chain's end.
 		ShortIfNullish(U64),
-		MakeArray(U64),
+		# An array literal of `count` items, on the stack, made at its `[`
+		# (`at`), where kava keeps a typed literal's type.
+		MakeArray({ count : U64, at : Ast.Where }),
 		# An array literal with a spread in it, built an element at a time.
 		NewArray,
 		AppendItem,

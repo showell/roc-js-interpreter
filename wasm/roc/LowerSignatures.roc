@@ -46,7 +46,7 @@ LowerSignatures :: [].{
 			ops = LowerTypes.item_at(program.codes, index).ops
 			for at in 0..<ops.len() {
 				match LowerTypes.item_at(ops, at) {
-					MakeArray(0) => {
+					MakeArray({ count: 0, at: _ }) => {
 						site = { code: index, at }
 						if !$hints.any(|each| each.site == site) {
 							$hints = $hints.append({ site, held: Settled(Number) })

@@ -65,6 +65,7 @@ import Elf
 import Facts
 import Forwarding
 import Jumps
+import LaidOut
 import Lowering
 import LoweringBasics
 import Moves
@@ -514,4 +515,67 @@ expect {
 		Err(_) => False
 	}
 	analysed
+}
+
+## Why a KavaScript program's `boolean[]`s stay boxed (LaidOut.roc's remark),
+## or `LaidOut` when they are bytes, for the expects.
+layout_miss : Str -> Try(Remarks.LayoutMissed, [LaidOut, Unread])
+layout_miss = |text| {
+	read = read_of({ text, dialect: Annotated("layout.kava") }).map_err(|_| Unread)?
+	program = Compile.program(read.tree).map_err(|_| Unread)?
+	match LaidOut.decision_of(program, proved_of(read)).boxed_by {
+		Ok(remark) =>
+			match remark.act {
+				Layout({ outcome: Missed(why) }) => Ok(why)
+				_ => Err(Unread)
+			}
+		Err(LaidOut) => Err(LaidOut)
+	}
+}
+
+## A layout expect's program: a `boolean[]` made, pushed and returned by
+## `grown`, then `used` in `main`.
+layout_program : Str -> Str
+layout_program = |used|
+	Str.join_with(
+		[
+			"function grown(n: i64): boolean[] {",
+			"  const flags: boolean[] = [true];",
+			"  for (let i: i64 = 0; i < n; i++) flags.push(i % 2 === 0);",
+			"  return flags;",
+			"}",
+			"function main(): void {",
+			"  const a: boolean[] = grown(3);",
+			used,
+			"}",
+			"main();",
+		],
+		"\n",
+	)
+
+## A `boolean[]` read, written, its length, joined, printed, and made and
+## pushed in a function that returns it, is laid out as bytes; each use off
+## the allow-list keeps the program's `boolean[]`s boxed, at the miss its
+## remark names: a `for ... of`, a `pop` and a `===` read one off the list,
+## and a field read gives one no maker made. (Plants: an allow-list entry
+## dropped fails the first; a field read let through fails the last.)
+expect {
+	laid = layout_program("  a[1] = a[0];\n  console.log(a.length, a.join(), a);")
+	stored = Str.concat("  const o: { f: boolean[] } = { f: a };\n", "  console.log(o.f.length);")
+	layout_miss(laid) == Err(LaidOut)
+		and layout_miss(layout_program("  for (const f of a) console.log(f);")) == Ok(ReadOffList)
+		and layout_miss(layout_program("  a.pop();")) == Ok(ReadOffList)
+		and layout_miss(layout_program("  console.log(a === a);")) == Ok(ReadOffList)
+		and layout_miss(layout_program(stored)) == Ok(MadeElsewhere)
+}
+
+## A top-level `boolean[]` only the top level reads is laid out; one a
+## function captures is a cell's, which no maker made, and stays boxed.
+expect {
+	alone = "const t: boolean[] = [true, false];\nconsole.log(t[1]);"
+	captured = Str.concat(
+		"const t: boolean[] = [true];\n",
+		"function f(): boolean {\n  return t[0];\n}\nconsole.log(f());",
+	)
+	layout_miss(alone) == Err(LaidOut) and layout_miss(captured) == Ok(MadeElsewhere)
 }

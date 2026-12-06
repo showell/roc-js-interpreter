@@ -501,6 +501,7 @@ TypedLowering :: [].{
 		}
 		in_line = match (LoweringBasics.kind_below(state, 1), LoweringBasics.kind_below(state, 0)) {
 			(Array(Boxed), Integer(_)) | (Array(Boxed), Number) => True
+			(Array(Bytes), Integer(_)) | (Array(Bytes), Number) => True
 			_ => False
 		}
 		if !in_line {
@@ -735,7 +736,12 @@ TypedLowering :: [].{
 			Err(NoChain) => return Err(NotMoved)
 		}
 		context = site.context
-		if context.trying or state.slots.get(chain.receiver) != Ok(Ready(Array(Boxed))) {
+		known =
+			match state.slots.get(chain.receiver) {
+				Ok(Ready(kind)) => is_known_array(kind)
+				_ => False
+			}
+		if context.trying or !known {
 			return Err(NotMoved)
 		}
 		var $sizes = 0
@@ -1171,10 +1177,9 @@ is_moved : LoweringBasics.Site,
 	kept : Try(LoweringBasics.KeptProduct, [NotKept]),
 } -> Bool
 is_moved = |site, { state, operator, answer, kept }| {
-	known_array = state.stack_kinds.len() >= 3 and LoweringBasics.kind_below(
-		state,
-		2,
-	) == Array(Boxed)
+	known_array =
+		state.stack_kinds.len() >= 3
+			and is_known_array(LoweringBasics.kind_below(state, 2))
 	whole = answer.trap.scalar == Whole64 and !answer.overflows
 	if !known_array or !whole {
 		return False
@@ -1226,7 +1231,7 @@ is_sum_moved : LoweringBasics.Site,
 } -> Bool
 is_sum_moved = |site, { state, trap }|
 	state.stack_kinds.len() >= 3
-		and LoweringBasics.kind_below(state, 2) == Array(Boxed)
+		and is_known_array(LoweringBasics.kind_below(state, 2))
 		and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 1))
 		and LoweringBasics.is_integer(LoweringBasics.kind_below(state, 0))
 		and trap.scalar == Whole64
@@ -1953,3 +1958,8 @@ conversion_items = |site, { state, count, name, trap }| {
 		}
 	}
 }
+
+## Whether a receiver is an array whose kind says so (no tag test): boxed
+## items, or a `boolean[]`'s bytes.
+is_known_array : LoweringBasics.Kind -> Bool
+is_known_array = |kind| kind == Array(Boxed) or kind == Array(Bytes)

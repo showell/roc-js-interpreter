@@ -16,6 +16,7 @@ import js.Ast
 import js.ValueRules
 import Assembly
 import Boxing
+import ByteArrays
 import Emit
 import HeapElementKinds
 import LoweringBasics
@@ -406,7 +407,31 @@ BuiltinLowering :: [].{
 		base = state.stack_kinds.len() - count
 		argument = |at| LoweringBasics.stack_place(site.code, base + at)
 		after = |kind| LoweringBasics.with_top(LoweringBasics.without_top(state, count + 2), kind)
+		receiver_kind = LoweringBasics.kind_below(state, count + 1)
+		# A join of a `boolean[]` laid out as bytes reads its boxed copy, put
+		# in the receiver's place (ByteArrays' header).
+		copied =
+			if receiver_kind == Array(Bytes) {
+				[
+					Emit.load(Rdi, receiver),
+					Emit.call(ByteArrays.boxed),
+					Emit.store(receiver, Rax),
+				]
+			} else {
+				[]
+			}
 		match (name, count) {
+			# A `boolean[]` laid out as bytes (LaidOut.roc lets only these
+			# reach it): a push of one item, and a join, of its boxed copy.
+			("push", 1) if receiver_kind == Array(Bytes) => {
+				items = |_| byte_push_items(site, { receiver, pushed: argument(0) })
+				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after(Number)))
+			}
+			(_, _) if receiver_kind == Array(Bytes) and name != "join" =>
+				LoweringBasics.refusal(
+					site,
+					"the method `${name}` of a boolean[] laid out as bytes",
+				)
 			("take", 1) => {
 				taking = { state, receiver, argument: argument(0) }
 				BuiltinLowering.take_items(site, taking)
@@ -515,10 +540,14 @@ BuiltinLowering :: [].{
 							"`join` with a separator that is not a string",
 						)
 					}
+				joined = [Emit.call(Runtime.join), Emit.store(receiver, Rax)]
 				called = |_|
-					[Emit.load(Rdi, receiver)]
-						.concat(separator)
-						.concat([Emit.call(Runtime.join), Emit.store(receiver, Rax)])
+					[
+						copied,
+						[Emit.load(Rdi, receiver)],
+						separator,
+						joined,
+					].join()
 				Ok(LoweringBasics.falling(LoweringBasics.site_items(site, called), after(String)))
 			}
 			("some", 1) | ("every", 1) | ("find", 1) | ("findIndex", 1) => {
@@ -1415,6 +1444,57 @@ string_method_kind = |name|
 		"startsWith" | "endsWith" => Boolean
 		_ => String
 	}
+
+## `a.push(x)` of a `boolean[]` laid out as bytes: the item's byte stored
+## in line when the length is below the capacity, else `runtime_push_byte`,
+## which grows the items first; the answer is the new length as a double.
+## A loop that pushes keeps no array's facts (LoopInvariants'
+## `keeps_facts_of`), so none is loaded again after the call.
+byte_push_items :
+	LoweringBasics.Site, { receiver : X86.Mem, pushed : X86.Mem } -> List(Assembly.Statement)
+byte_push_items = |site, { receiver, pushed }| {
+	way = LoweringBasics.slow_way(site, "push")
+	answered = [
+		Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+		Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+		Emit.store(receiver, Rax),
+	]
+	length_place = Emit.mem(Rdi, 0)
+	byte_place = Emit.mem_index({
+		base: R8,
+		index: Rcx,
+		displacement: 0,
+	})
+	in_line = [
+		Emit.load(Rcx, length_place),
+		Emit.load(R8, Emit.mem(Rdi, 8)),
+		Emit.cmp(Rcx, R8),
+		Emit.jcc(Ae, way.slow),
+		Emit.load(Rax, pushed),
+		Emit.bit_and_imm(Rax, 1),
+		Emit.load(R8, Emit.mem(Rdi, 16)),
+		Emit.byte_store(byte_place, Al),
+		Emit.plus_imm(Rcx, 1),
+		Emit.store(length_place, Rcx),
+	]
+	grown = [
+		Emit.jmp(way.done),
+		Emit.slow_mark(way),
+		Emit.load(Rsi, pushed),
+		Emit.bit_and_imm(Rsi, 1),
+		Emit.call(ByteArrays.pushed),
+		Emit.mov(Rcx, Rax),
+	]
+	[
+		[Emit.load(Rdi, receiver)],
+		RuntimeBuilders.unboxed_items(Rdi),
+		in_line,
+		answered,
+		grown,
+		answered,
+		[Emit.mark(way.done)],
+	].join()
+}
 
 ## Whether `a.push(x)` on a receiver of this kind takes `fast_push_items`:
 ## an array (of any items, of numbers or of whole numbers), or a value that

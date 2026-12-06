@@ -81,7 +81,7 @@ InstructionSamples :: [].{
 			SkipIfNotUndefined(2),
 			JumpIfSame(2),
 			ShortIfNullish(2),
-			MakeArray(2),
+			MakeArray({ count: 2, at: { line: 1, column: 1 } }),
 			NewArray,
 			AppendItem,
 			AppendSpread({ source: Null, at }),

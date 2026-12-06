@@ -200,6 +200,40 @@ Escapes :: [].{
 		).join()
 	}
 
+	## Each code's walk (the header's "THE WALK"), with `sites` its places
+	## whose values the walk follows (any instruction's, here, not only an
+	## allocation's: LaidOut.roc follows the values kava's types prove a
+	## `boolean[]`): at each reached place, every stack place's sources, the
+	## top last, each the places of `sites` it may be, the parameters (by
+	## index) it may be, whether it may be any other value, and the code it
+	## is when it is a function the walk knows. `Unknown` for a code the
+	## walk can't follow.
+	sources_of : LoweringBasics.Known,
+	{
+		index : U64,
+		sites : List(U64),
+	} -> Try(Dict(U64, List(Escapes.StackSource)), [Unknown])
+	sources_of = |known, { index, sites }| {
+		code = known.program.codes.get(index).map_err(|_| Unknown)?
+		context = {
+			known,
+			summaries: Dict.empty(),
+			sites: Dict.from_list(sites.map(|at| (at, Array))),
+			code,
+			index,
+		}
+		{ states, entry_events: _ } = settled_walk(context)?
+		Ok(states.map(|_, walk| walk.stack_values.map(source_of)))
+	}
+
+	## A stack place's sources, as `sources_of` gives them.
+	StackSource : {
+		sites : List(U64),
+		parameters : List(U64),
+		unknown : Bool,
+		function : Try(U64, [NoCode]),
+	}
+
 	## Each code's summary (the header's "THE SUMMARIES"), by its index;
 	## `kinds` are the codes' sites, by index, a code past its end having none.
 	summaries_of : LoweringBasics.Known,
@@ -586,7 +620,14 @@ entry_walk = |code| {
 		return Err(Unknown)
 	}
 	for parameter in 0..<count {
-		given = { ..plain, origins: [Parameter(parameter)] }
+		# Its argument, which no read here can tell from another value: a
+		# parameter alone, as a site is (`reads_of` reads `unknown` only with
+		# a site among the origins).
+		given = {
+			..plain,
+			origins: [Parameter(parameter)],
+			unknown: False,
+		}
 		$slots = $slots.set(parameter, given) ?? crash "Escapes.entry_walk: a parameter's slot"
 	}
 	var $events = []
@@ -681,6 +722,30 @@ top_values = |walk, count| {
 	} else {
 		Ok(walk.stack_values.drop_first(depth - count))
 	}
+}
+
+## A provenance as `Escapes.sources_of` gives it.
+source_of : Provenance -> Escapes.StackSource
+source_of = |value| {
+	sites: value.origins.keep_oks(
+		|origin|
+			match origin {
+				Site(at) => Ok(at)
+				Parameter(_) => Err(NotSite)
+			},
+	),
+	parameters: value.origins.keep_oks(
+		|origin|
+			match origin {
+				Parameter(index) => Ok(index)
+				Site(_) => Err(NotParameter)
+			},
+	),
+	unknown: value.unknown,
+	function: match value.function {
+		Code(code) => Ok(code)
+		NoCode => Err(NoCode)
+	},
 }
 
 ## Each origin of the value escaped, for `reason`.
@@ -892,7 +957,7 @@ step_of = |context, { at, instruction, walk }| {
 			}
 			onward({
 				taken: 0,
-				given: [{ ..plain, function }],
+				given: [{ ..made, function }],
 				events: [],
 			})
 		}
@@ -1119,7 +1184,7 @@ step_of = |context, { at, instruction, walk }| {
 			]
 			branching({ ways, events: reads_of(test) })
 		}
-		MakeArray(count) => {
+		MakeArray({ count, at: _ }) => {
 			items = top_values(walk, count)?
 			events = items.join_map(|value| escapes_of(value, StoredInto))
 			onward({ taken: count, given: [made], events })
@@ -1142,13 +1207,13 @@ step_of = |context, { at, instruction, walk }| {
 			left = seen(2)?
 			right = seen(1)?
 			events = [reads_of(left), reads_of(right)].join()
-			onward({ taken: 2, given: [plain], events })
+			onward({ taken: 2, given: [made], events })
 		}
 		GetProperty(_, _) => {
 			holder = seen(1)?
 			onward({
 				taken: 1,
-				given: [plain],
+				given: [made],
 				events: reads_of(holder),
 			})
 		}
@@ -1191,7 +1256,7 @@ step_of = |context, { at, instruction, walk }| {
 			events = [handed, reads_of(callee)].join()
 			onward({
 				taken: count + 1,
-				given: [plain],
+				given: [made],
 				events,
 			})
 		}
@@ -1201,7 +1266,7 @@ step_of = |context, { at, instruction, walk }| {
 			events = method_events(context, { name, receiver, arguments })
 			onward({
 				taken: count + 2,
-				given: [plain],
+				given: [made],
 				events,
 			})
 		}
@@ -1525,4 +1590,27 @@ expect {
 	walks = settled_walks(known, [])
 	after = summary_round({ known, kinds: [], walks, summaries: start })
 	after.to_list().any(|(_, summary)| summary.kept == [True])
+}
+
+## A place followed as a site reaches the `return` that gives it, through a
+## slot, and nothing else is that site (`Escapes.sources_of`).
+expect {
+	known = known_of(["function f() {", "  const a = [];", "  return a;", "}", "console.log(f());"])
+	found = known.program.codes.map_with_index(|code, index| (code, index)).keep_oks(
+		|(code, index)| {
+			made = code.ops.find_first_index(
+				|instruction|
+					match instruction {
+						MakeArray(_) => True
+						_ => False
+					},
+			)?
+			returned = code.ops.find_first_index(|instruction| instruction == Return)?
+			states = Escapes.sources_of(known, { index, sites: [made] }).map_err(|_| Unknown)?
+			stack = states.get(returned).map_err(|_| Unknown)?
+			top = stack.last().map_err(|_| Unknown)?
+			Ok(top.sites == [made] and !top.unknown)
+		},
+	)
+	found == [True]
 }

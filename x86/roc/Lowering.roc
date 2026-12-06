@@ -114,10 +114,12 @@ import js.ValueRules
 import Assembly
 import Boxing
 import BuiltinLowering
+import ByteArrays
 import ColdPaths
 import Emit
 import FrameValues
 import KnownFunctions
+import LaidOut
 import LoopInvariants
 import LoweringBasics
 import FieldSlots
@@ -283,6 +285,25 @@ limited_lowering : Bytecode.Program,
 	proved : LoweringBasics.Proved,
 } -> Try(Tried, [Refused(Str)])
 limited_lowering = |compiled, { flip, limits, proved }| {
+	# Whether the program's `boolean[]`s are laid out as bytes, decided once,
+	# before any lowering (LaidOut.roc), its remark joining the lowering's.
+	decision = LaidOut.decision_of(compiled, proved)
+	laid = |tried|
+		match decision.boxed_by {
+			Ok(remark) => { ..tried, remarks: tried.remarks.append(remark) }
+			Err(LaidOut) => tried
+		}
+	laid_lowering(compiled, { flip, limits, proved: decision.proved }).map_ok(laid)
+}
+
+## A program lowered under `limits`, its layouts decided (`limited_lowering`).
+laid_lowering : Bytecode.Program,
+{
+	flip : Bool,
+	limits : LoweringBasics.Limits,
+	proved : LoweringBasics.Proved,
+} -> Try(Tried, [Refused(Str)])
+laid_lowering = |compiled, { flip, limits, proved }| {
 	# Each code's skips threaded, then its known equalities (EqualityThreading).
 	threaded_code = |code| EqualityThreading.threaded_equalities(SkipThreading.threaded_code(code))
 	threaded = { ..compiled, codes: compiled.codes.map(threaded_code) }
@@ -2943,7 +2964,7 @@ code_walk = |
 						joined,
 						ahead,
 						state: valued.state,
-						origins: checked.origins,
+						checked,
 					},
 				)
 				literal =
@@ -4242,11 +4263,49 @@ fused_jump : LoweringBasics.Site,
 	joined : Bool,
 	ahead : Bool,
 	state : LoweringBasics.State,
-	origins : List(IndexLowering.Origin),
+	checked : IndexLowering.Checked,
 } -> [Fused({ done : LoweringBasics.Lowered, through : U64 }), Unfused]
-fused_jump = |site, { instruction, joined, ahead, state, origins }| {
+fused_jump = |site, { instruction, joined, ahead, state, checked }| {
+	origins = checked.origins
 	following = |step| site.code.ops.get(site.at + step)
+	# An item read of a `boolean[]` laid out as bytes.
+	reads_bytes =
+		state.stack_kinds.len() >= 2 and LoweringBasics.kind_below(state, 1) == Array(Bytes)
 	match (instruction, following(1)) {
+		# A `boolean[]`'s byte tested where it lies (IndexLowering's
+		# `byte_test_items`); its slow way is the read's own, kava's trap.
+		(GetIndex(_), Ok(JumpIfFalse(skip))) if !joined and reads_bytes => {
+			target = site.at + 2 + skip
+			depth = state.stack_kinds.len()
+			access = item_access(state, { checked, instruction })
+			slow_items = |_|
+				match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+					Ok(thrown) => thrown
+					Err(NoTrap) => [Emit.jmp(ByteArrays.outside_stop)]
+				}
+			statements = |_|
+				IndexLowering.byte_read_items(
+					site,
+					{
+						kinds: access.kinds,
+						receiver: LoweringBasics.stack_place(site.code, depth - 2),
+						index: LoweringBasics.stack_place(site.code, depth - 1),
+						checks: access.checks,
+						hoisted: hoisted_receiver(site, { state, down: 1 }),
+						slow_items: slow_items({}),
+						used: JumpIfZero(LoweringBasics.place_label(site.context, target)),
+					},
+				)
+			# The read and the test take both places, on either way.
+			after = LoweringBasics.without_top(state, 2)
+			done = {
+				statements: LoweringBasics.site_items(site, statements),
+				falls: Falls(after),
+				branch: Branch({ target, state: after }),
+				result: GivesNothing,
+			}
+			Fused({ done, through: 1 })
+		}
 		(
 			Binary(operator, _),
 			Ok(JumpIfFalse(skip)),
@@ -4828,7 +4887,7 @@ integer_item = |site| {
 		$step = $step + 1
 	}
 	match site.code.ops.get(site.at + $step) {
-		Ok(MakeArray(count)) => $step <= count
+		Ok(MakeArray({ count, at: _ })) => $step <= count
 		_ => False
 	}
 }
@@ -4952,7 +5011,7 @@ appended_integer = |site, { state, slot, at, right }| {
 takes_integer_index : LoweringBasics.Kind -> Bool
 takes_integer_index = |receiver|
 	match receiver {
-		Array(Boxed) | Numbers | Integers(_) | Int32Items | Value => True
+		Array(Boxed) | Array(Bytes) | Numbers | Integers(_) | Int32Items | Value => True
 		_ => False
 	}
 
@@ -5756,7 +5815,7 @@ has_integer_items = |program|
 			code.ops.map_with_index(|instruction, at| (instruction, at)).any(
 				|(instruction, at)|
 					match instruction {
-						MakeArray(count) if count > 0 and at >= count =>
+						MakeArray({ count, at: _ }) if count > 0 and at >= count =>
 							code.ops.sublist({ start: at - count, len: count }).all(
 								|pushed|
 									match pushed {
@@ -5825,7 +5884,7 @@ taken_count = |instruction|
 		JumpIfFalse(_) | SkipIfFalsy(_) | SkipIfTruthy(_) => 1
 		AppendItem | AppendSpread(_) | SpreadFields(_) | CallMethodSpread(_) => 1
 		Binary(_, _) | CallSpread(_) => 2
-		MakeArray(count) => count
+		MakeArray({ count, at: _ }) => count
 		Call({ count, written: _, at: _ }) => count
 		CallMethod({ name: _, site: { count, written: _, at: _ } }) => count
 		CallIndexed({ count, written: _, at: _ }) => count
@@ -5949,6 +6008,13 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 	depth = state.stack_kinds.len()
 	top_place = |down| LoweringBasics.stack_place(site.code, depth - 1 - down)
 	next_place = LoweringBasics.stack_place(site.code, depth)
+	# A literal kava types `boolean[]`, laid out as bytes (LaidOut.roc).
+	makes_bytes =
+		match instruction {
+			MakeArray({ count: _, at }) =>
+				site.context.proved_kinds.operations.get({ node: ArrayLit, at }) == Ok(Array(Bytes))
+			_ => False
+		}
 	if site.skipped.contains(site.at) {
 		return Ok(LoweringBasics.falling([], state))
 	}
@@ -6066,7 +6132,7 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			]
 			# Of `undefined` or `null`, the runtime throws node's TypeError.
 			match kind {
-				String | Array(Boxed) | Numbers | Integers(_) | Object | Value | Null | Undefined =>
+				String | Array(_) | Numbers | Integers(_) | Object | Value | Null | Undefined =>
 					Ok(
 						LoweringBasics.falling(
 							LoweringBasics.site_items(
@@ -6113,7 +6179,38 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 				)
 			}
 		}
-		MakeArray(count) => {
+		# A literal kava types `boolean[]`, laid out as bytes (LaidOut.roc):
+		# made with room for its items, each item's bits made its byte (`false`
+		# is ..02 and `true` ..03, so the low bit). Its items lie on the stack,
+		# so the allocation's collection finds them.
+		MakeArray({ count, at: _ }) if makes_bytes => {
+			base = depth - count
+			made = |_| {
+				var $made = [
+					Emit.imm(Rdi, count.to_i64_wrap()),
+					Emit.call(ByteArrays.made),
+					Emit.mov(Rdi, Rax),
+					Emit.mov(Rdx, Rax),
+				]
+				items_address = Emit.load(R8, Emit.mem(Rdx, 16))
+				$made = $made.concat(RuntimeBuilders.unboxed_items(Rdx)).append(items_address)
+				for item in 0..<count {
+					$made = $made.concat([
+						Emit.load(Rax, LoweringBasics.stack_place(site.code, base + item)),
+						Emit.bit_and_imm(Rax, 1),
+						Emit.byte_store(Emit.mem(R8, item.to_i64_wrap()), Al),
+					])
+				}
+				$made.append(Emit.store(LoweringBasics.stack_place(site.code, base), Rdi))
+			}
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(site, made),
+					LoweringBasics.with_top(LoweringBasics.without_top(state, count), Array(Bytes)),
+				),
+			)
+		}
+		MakeArray({ count, at: _ }) => {
 			base = depth - count
 			item_kinds = state.stack_kinds.drop_first(base)
 			made_of = { item_kinds, unconverted: unconverted.drop_first(base) }
@@ -6421,6 +6518,82 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.site_items(site, |_|
 						read({}).concat(item.statements)),
 					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), item.kind),
+				),
+			)
+		}
+		# A `boolean[]` laid out as bytes (ItemLayouts' `Bytes`): its byte read
+		# in line, made `false` or `true`. Where kava traps the read, its slow
+		# way is the trap's throw; anywhere else it stops by name, since only a
+		# checked program lays a `boolean[]` out (LaidOut.roc).
+		GetIndex(_) if LoweringBasics.kind_below(state, 1) == Array(Bytes) => {
+			called = |_|
+				match TypedLowering.indexed_throw_items(site, { instruction, state }) {
+					Ok(thrown) => thrown
+					Err(NoTrap) => [Emit.jmp(ByteArrays.outside_stop)]
+				}
+			access = item_access(state, { checked, instruction })
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(
+						site,
+						|_|
+							IndexLowering.byte_read_items(
+								site,
+								{
+									kinds: access.kinds,
+									receiver: top_place(1),
+									index: top_place(0),
+									checks: access.checks,
+									hoisted: hoisted_receiver(site, { state, down: 1 }),
+									slow_items: called({}),
+									used: Valued,
+								},
+							),
+					),
+					LoweringBasics.with_top(LoweringBasics.without_top(state, 2), Boolean),
+				),
+			)
+		}
+		# A byte written in line; at the length, an append (ByteArrays'
+		# `stored_at_end`), after which a loop's kept facts are loaded again.
+		SetIndex(_) if LoweringBasics.kind_below(state, 2) == Array(Bytes) => {
+			value = LoweringBasics.kind_below(state, 0)
+			stored_at_end = [
+				Emit.load(Rdi, top_place(2)),
+				Emit.load(Rsi, top_place(0)),
+				Emit.bit_and_imm(Rsi, 1),
+				Emit.load(Rdx, top_place(1)),
+				Emit.call(ByteArrays.stored_at_end),
+			]
+			called = |_|
+				[
+					index_double_items(site, { state, down: 1 }),
+					stored_at_end,
+					LoopInvariants.refresh_items(site),
+				].join()
+			access = item_access(state, { checked, instruction })
+			Ok(
+				LoweringBasics.falling(
+					LoweringBasics.site_items(
+						site,
+						|_|
+							IndexLowering.item_write_items(
+								site,
+								{
+									kinds: access.kinds,
+									receiver: top_place(2),
+									index: top_place(1),
+									value_place: top_place(0),
+									stored: NotNumber,
+									hoisted: hoisted_receiver(site, { state, down: 2 }),
+									checks: access.checks,
+									slow_items: called({}),
+								},
+							).concat(
+								LoweringBasics.copy_items({ from: top_place(0), to: top_place(2) }),
+							),
+					),
+					LoweringBasics.with_top(LoweringBasics.without_top(state, 3), value),
 				),
 			)
 		}
@@ -7146,6 +7319,8 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 					LoweringBasics.falling([], LoweringBasics.with_top(state, Log)),
 				)
 				(Numbers, "push") | (Integers(_), "push") =>
+					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
+				(Array(Bytes), "push") | (Array(Bytes), "join") =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))
 				(Array(Boxed), _) | (Value, _) if BuiltinLowering.array_methods.contains(name) =>
 					Ok(LoweringBasics.falling([], LoweringBasics.with_top(state, Method(name))))

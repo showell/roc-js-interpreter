@@ -122,6 +122,11 @@
 ## and the owned buffer changes in place. The copy is a cost kava's model
 ## doesn't show, so each gets a remark: applied `Copied`, its subject the
 ## owned slot the key came from (`owned-key:<slot>`), `saved` 0.
+##
+## **LAYOUT.** A program whose `boolean[]`s LaidOut.roc keeps boxed gets one
+## remark, missed, at the instruction (or the function) its rule missed at,
+## the reason its tag (`boolean-bytes`, `saved` 0). A program that lays them
+## out as bytes gets none.
 Remarks :: [].{
 	Remark : {
 		place : Remarks.Place,
@@ -157,7 +162,7 @@ Remarks :: [].{
 		Missed(missed),
 	]
 
-	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned]
+	Pass : [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout]
 
 	## What a pass would change at the place, and how it came out.
 	Act : [
@@ -241,6 +246,18 @@ Remarks :: [].{
 					Remarks.OwnedApplied,
 					Remarks.OwnedDeclined,
 					Remarks.OwnedMissed,
+				),
+			},
+		),
+
+		## The program's `boolean[]`s kept boxed, by the instruction (or the
+		## function) LaidOut.roc's rule missed at.
+		Layout(
+			{
+				outcome : Remarks.Outcome(
+					Remarks.LayoutApplied,
+					Remarks.LayoutDeclined,
+					Remarks.LayoutMissed,
 				),
 			},
 		),
@@ -416,6 +433,39 @@ Remarks :: [].{
 
 	OwnedMissed : []
 
+	## LaidOut.roc's rule makes a remark only where it keeps a program's
+	## `boolean[]`s boxed.
+	LayoutApplied : []
+
+	LayoutDeclined : []
+
+	LayoutMissed : [
+		## A `boolean[]` is made by no literal and no direct call: an item, a
+		## field, a captured variable or a method gives it.
+		MadeElsewhere,
+
+		## An instruction off the allow-list reads one.
+		ReadOffList,
+
+		## A place that may hold one may hold another value too.
+		MayBeOtherValue,
+
+		## A function that takes or gives one is used as a value.
+		FunctionAsValue,
+
+		## A call passes a `boolean[]` parameter a value that may be another.
+		ArgumentUnproved,
+
+		## A call of a function that gives one isn't proved to give one.
+		AnswerUnproved,
+
+		## The walk can't follow the function (a `try`).
+		WalkUnfollowed,
+
+		## The program's functions aren't all known.
+		FunctionsUnknown,
+	]
+
 	## The pass a remark is of.
 	pass : Remarks.Remark -> Remarks.Pass
 	pass = |remark|
@@ -427,6 +477,7 @@ Remarks :: [].{
 			Registers(_) => Registers
 			Widening(_) => Widening
 			Owned(_) => Owned
+			Layout(_) => Layout
 		}
 
 	## The label of function `function`'s code, as the code marks it and
@@ -570,10 +621,11 @@ pass_word = |pass|
 		Registers => "registers"
 		Widening => "widening"
 		Owned => "owned"
+		Layout => "layout"
 	}
 
 all_passes : List(Remarks.Pass)
-all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned]
+all_passes = [Bounds, Inlining, Invariants, FrameValues, Registers, Widening, Owned, Layout]
 
 # A pass's words for its outcome's tags, and the tags they read back as.
 Words(a, d, m) : {
@@ -660,6 +712,7 @@ act_words = |act|
 			"owned-key:${slot.to_str()}",
 			outcome_word(outcome, owned_words),
 		)
+		Layout({ outcome }) => ("boolean-bytes", outcome_word(outcome, layout_words))
 	}
 
 # The act a pass's word, a subject and an outcome name.
@@ -721,6 +774,10 @@ act_of = |{ pass_text, subject, outcome_text }| {
 			slot = U64.from_str(slot_text).map_err(|_| NoWord)?
 			outcome = outcome_of(outcome_text, owned_words)?
 			Ok(Owned({ slot, outcome }))
+		}
+		(Layout, ["boolean-bytes"]) => {
+			missed = outcome_of(outcome_text, layout_words)?
+			Ok(Layout({ outcome: missed }))
 		}
 		_ => Err(NoWord)
 	}
@@ -1027,6 +1084,35 @@ owned_words = {
 	missed_word: never_word,
 }
 
+layout_words : Words(Remarks.LayoutApplied, Remarks.LayoutDeclined, Remarks.LayoutMissed)
+layout_words = {
+	applied: [],
+	applied_word: never_word,
+	declined: [],
+	declined_word: never_word,
+	missed: [
+		MadeElsewhere,
+		ReadOffList,
+		MayBeOtherValue,
+		FunctionAsValue,
+		ArgumentUnproved,
+		AnswerUnproved,
+		WalkUnfollowed,
+		FunctionsUnknown,
+	],
+	missed_word: |why|
+		match why {
+			MadeElsewhere => "made-elsewhere"
+			ReadOffList => "read-off-list"
+			MayBeOtherValue => "may-be-other-value"
+			FunctionAsValue => "function-as-value"
+			ArgumentUnproved => "argument-unproved"
+			AnswerUnproved => "answer-unproved"
+			WalkUnfollowed => "walk-unfollowed"
+			FunctionsUnknown => "functions-unknown"
+		},
+}
+
 # Whether each word of `tags` reads back as its own tag, and no two are one.
 words_round_trip : List(a), (a -> Str) -> Bool
 words_round_trip = |tags, word_of| {
@@ -1206,6 +1292,7 @@ expect {
 		and outcome_words_round_trip(registers_words)
 		and outcome_words_round_trip(widening_words)
 		and outcome_words_round_trip(owned_words)
+		and outcome_words_round_trip(layout_words)
 }
 
 ## An owned key's copy at an index write round trips.
@@ -1223,6 +1310,25 @@ expect {
 		count: Uncounted,
 	}
 	line = "owned code_1_12 27:7 direct owned-key:0 applied:copied saved=0 budget=- count=-"
+	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
+}
+
+## A program's `boolean[]`s kept boxed, at the instruction that kept them,
+## round trips.
+expect {
+	remark = {
+		place: {
+			function: 2,
+			at: Instruction(5),
+			source: Unknown,
+			inlined: Direct,
+		},
+		act: Layout({ outcome: Missed(ReadOffList) }),
+		saved: 0,
+		budget: NoBudget,
+		count: Uncounted,
+	}
+	line = "layout code_2_5 - direct boolean-bytes missed:read-off-list saved=0 budget=- count=-"
 	Remarks.line_of(remark) == line and Remarks.remark_of(line) == Ok(remark)
 }
 

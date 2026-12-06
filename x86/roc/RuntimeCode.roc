@@ -11,6 +11,7 @@
 ## Runtime would make by listing them itself: so the list of every part
 ## lives one module above them all.
 import ArrayMethods
+import ByteArrays
 import Assembly
 import Boxing
 import Collections
@@ -46,6 +47,7 @@ RuntimeCode :: [].{
 			.concat(Timers.items)
 			.concat(OwnedLowering.routine_items)
 			.concat(TypedLowering.routine_items)
+			.concat(ByteArrays.items)
 			.concat(RuntimeTexts.text_statements)
 
 	## The labels of the runtime's stops (RuntimeBuilders.stop_labels), found

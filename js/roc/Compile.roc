@@ -1201,12 +1201,12 @@ expression_compiled = |state, tree|
 			compiled($state, $ops)
 		}
 		Name(name, slot, site) => name_read(state, { name: name, slot: slot, at: site })
-		ArrayLit(items, _) => {
+		ArrayLit(items, at) => {
 			if items.any(|item| is_spread(item)) {
 				elements_array(state, items)
 			} else {
 				done = singles(state, items)?
-				compiled(done.state, done.ops.append(Do(MakeArray(items.len()))))
+				compiled(done.state, done.ops.append(Do(MakeArray({ count: items.len(), at }))))
 			}
 		}
 		ObjectLit(parts) => {

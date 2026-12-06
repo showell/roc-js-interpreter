@@ -1,5 +1,6 @@
 ## This module holds the heap walk's check of one block: its header, each
-## of its kind's pointer words, and an Int32 or a Numbers array's items.
+## of its kind's pointer words, an Int32 or a Numbers array's items, and a
+## `boolean[]`'s bytes (BooleanBytes), each 0 or 1.
 import Assembly
 import Boxing
 import Emit
@@ -52,6 +53,19 @@ HeapBlockCheck :: [].{
 			Emit.jmp("runtime_heap_block_item"),
 			Emit.mark("runtime_heap_block_checked"),
 			Emit.ret,
+			# A `boolean[]`'s items, each one byte, 0 or 1.
+			Emit.mark("runtime_heap_block_bytes"),
+			Emit.load(Rcx, Emit.mem(R9, 8)),
+			Emit.load(Rdi, Emit.mem(R9, 24)),
+			Emit.mark("runtime_heap_block_byte"),
+			Emit.test(Rcx, Rcx),
+			Emit.jcc(E, "runtime_heap_block_checked"),
+			Emit.byte_load(Rdx, Emit.mem(Rdi, 0)),
+			Emit.cmp_imm(Rdx, 1),
+			Emit.jcc(A, HeapChecks.bad("item_kind")),
+			Emit.plus_imm(Rdi, 1),
+			Emit.minus_imm(Rcx, 1),
+			Emit.jmp("runtime_heap_block_byte"),
 		],
 	].join()
 }
@@ -71,7 +85,11 @@ items_checked = |element|
 items_checked_kinds_items : List(Assembly.Statement)
 items_checked_kinds_items = {
 	codes = HeapElementKinds.element_kinds.keep_if(items_checked).map(HeapElementKinds.element_code)
-	var $out = []
+	# A `boolean[]`'s record has its bytes checked (`runtime_heap_block_bytes`).
+	var $out = [
+		Emit.cmp_imm(Rax, HeapKinds.kind_code(BooleanBytes)),
+		Emit.jcc(E, "runtime_heap_block_bytes"),
+	]
 	for code in codes.drop_last(1) {
 		$out = $out.concat([Emit.cmp_imm(Rax, code), Emit.jcc(E, "runtime_heap_block_items")])
 	}
@@ -187,23 +205,11 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 				],
 			)
 			.join()
-	counts =
+	counted_items =
 		match counted {
 			Uncounted => []
-			# The room from the address to the end of the bytes asked, in
-			# 8-byte items (the address lies within them, so it never wraps),
-			# holds the capacity's items; the length is at most the capacity.
-			LengthAndCapacity => [
-				Emit.minus(Rdx, Rdi),
-				Emit.shr(Rdx, 3),
-				Emit.load(Rax, Emit.mem(R9, 16)),
-				Emit.cmp(Rax, Rdx),
-				Emit.jcc(A, failed("room")),
-				Emit.load(Rax, Emit.mem(R9, 8)),
-				Emit.load(Rcx, Emit.mem(R9, 16)),
-				Emit.cmp(Rax, Rcx),
-				Emit.jcc(A, failed("length")),
-			]
+			LengthAndCapacity => counted_check_items(kind, { at, item_shift: 3 })
+			LengthAndCapacityBytes => counted_check_items(kind, { at, item_shift: 0 })
 		}
 	[
 		[
@@ -248,6 +254,27 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 			Emit.cmp(Rdi, Rdx),
 			Emit.jcc(A, failed("outside")),
 		],
-		counts,
+		counted_items,
 	].join()
+}
+
+## The counts' checks of the pointer word at `at` of the record at `r9`, of
+## kind `kind`, its items `1 << item_shift` bytes each: the room from the
+## address to the end of the bytes asked (the address lies within them, so it
+## never wraps) holds the capacity's items; the length is at most the
+## capacity.
+counted_check_items : HeapKinds.BlockKind, { at : I64, item_shift : U8 } -> List(Assembly.Statement)
+counted_check_items = |kind, { at, item_shift }| {
+	failed = |what| HeapChecks.bad(HeapChecks.pointer_check({ kind, at, what }))
+	[
+		Emit.minus(Rdx, Rdi),
+		Emit.shr(Rdx, item_shift),
+		Emit.load(Rax, Emit.mem(R9, 16)),
+		Emit.cmp(Rax, Rdx),
+		Emit.jcc(A, failed("room")),
+		Emit.load(Rax, Emit.mem(R9, 8)),
+		Emit.load(Rcx, Emit.mem(R9, 16)),
+		Emit.cmp(Rax, Rcx),
+		Emit.jcc(A, failed("length")),
+	]
 }
