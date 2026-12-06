@@ -12,6 +12,17 @@
 ## - **A copy between two registers that already hold one value is
 ##   dropped** (`copies_dropped`, forward): after `mov r9, rax`, a
 ##   `mov rax, r9` or a second `mov r9, rax` copies nothing.
+## - **A read of a copy reads its source** (`reads_forwarded`, in
+##   `copies_dropped`): after `mov r11, r9`, with neither written since,
+##   `cmp r11, [rbp-16]` is `cmp r9, [rbp-16]` and `mov rax, r11` is
+##   `mov rax, r9`, so the copy, read no more, is dropped as dead (below).
+##   A read so made reads the value it read before, so the rewrite holds
+##   along a straight run and past a conditional jump to the way that falls
+##   through, as what is known of copies does; whether the copy itself may
+##   go is the dead-move rule's, which reads what every jump's label reads,
+##   a declared stop's declared registers included. Only reads are
+##   rewritten: an operand an instruction also writes (`add r11, 1`) keeps
+##   its register, and so does every copy of `rsp` or `rbp`.
 ## - **A WHOLE NUMBER MADE ONCE: a `cvttsd2si` into a register that already
 ##   holds what it would make is dropped** (`copies_dropped` too): after
 ##   `cvttsd2si rcx, xmm0`, with neither written since, a second one of
@@ -172,7 +183,7 @@ Moves :: [].{
 			MovRegReg(_) | MovRegImm(_) | MovRegMem(_) | Lea(_) | MovzxByteLoad(_) => True
 			Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | Neg(_) | Div32(_) | Shift(_) | Test(_) => True
 			AluMem(_) | ImulMem(_) | CmpMemReg(_) | CmpMemImm(_) | TestMem(_) => True
-		CmpByteMemImm(_) => True
+			CmpByteMemImm(_) => True
 			ShiftCl(_) | Movsxd(_) | Mov32(_) | Not(_) => True
 			Setcc(_) | MovzxByte(_) | Pop(_) | Cmov(_) => True
 			MovsdRegReg(_) | MovsdLoad(_) | Sse(_) | Ucomisd(_) => True
@@ -1020,6 +1031,7 @@ copies_dropped = |statements, named| {
 	var $kept = List.with_capacity(statements.len())
 	var $sames = []
 	var $truncations = []
+	var $copies = []
 	for statement in statements {
 		match statement {
 			Mark(label) | SlowMark({ label, done: _ }) if !named.contains(label) => {
@@ -1028,7 +1040,9 @@ copies_dropped = |statements, named| {
 			JccTo(_) => {
 				$kept = $kept.append(statement)
 			}
-			Instruction(instruction) =>
+			Instruction(given) => {
+				instruction = reads_forwarded(given, $copies)
+				$copies = copies_after($copies, instruction)
 				match (copy_of(instruction), register_accesses(instruction)) {
 					(Ok({ to, from }), _) =>
 						if to == from or is_known_same($sames, { one: to, other: from }) {
@@ -1051,7 +1065,7 @@ copies_dropped = |statements, named| {
 									)
 									.concat(kept_sames)
 									.append({ one: to, other: from })
-							$kept = $kept.append(statement)
+							$kept = $kept.append(Instruction(instruction))
 						}
 					(Err(NotCopy), Ok({ reads: _, writes })) => {
 						known = { truncations: $truncations, sames: $sames }
@@ -1059,23 +1073,135 @@ copies_dropped = |statements, named| {
 							$sames = without_written($sames, writes)
 							made = truncation_made(instruction)
 							$truncations = truncations_without($truncations, writes).concat(made)
-							$kept = $kept.append(statement)
+							$kept = $kept.append(Instruction(instruction))
 						}
 					}
 					(Err(NotCopy), Err(Opaque)) => {
 						$sames = []
 						$truncations = []
-						$kept = $kept.append(statement)
+						$kept = $kept.append(Instruction(instruction))
 					}
 				}
+			}
 			_ => {
 				$sames = []
 				$truncations = []
+				$copies = []
 				$kept = $kept.append(statement)
 			}
 		}
 	}
 	$kept
+}
+
+## A general register a copy made (`mov copy, source`), known to hold its
+## source's value while neither is written.
+Copied : { copy : X86.Register, source : X86.Register }
+
+## The copies known after an instruction: those of a register it writes, or
+## from one, forgotten (all of them after one `accesses` can't describe),
+## and the copy it makes, of one general register into another, neither
+## `rsp` nor `rbp`, known.
+copies_after : List(Copied), X86.Instruction -> List(Copied)
+copies_after = |copies, instruction| {
+	written = match register_accesses(instruction) {
+		Ok({ reads: _, writes }) => writes
+		Err(Opaque) => every_unit
+	}
+	touched = |copied| both(general_unit(copied.copy), general_unit(copied.source))
+	kept = copies.drop_if(|copied| U32.bitwise_and(touched(copied), written) != 0)
+	match instruction {
+		MovRegReg({ to, from }) => {
+			plain = U32.bitwise_and(both(general_unit(to), general_unit(from)), frame_units) == 0
+			if plain and X86.register_index(to) != X86.register_index(from) {
+				kept.append({ copy: to, source: from })
+			} else {
+				kept
+			}
+		}
+		_ => kept
+	}
+}
+
+## The register a read of `register` reads instead: the source of the copy
+## that made it, when one is known, else itself.
+forwarded_register : List(Copied), X86.Register -> X86.Register
+forwarded_register = |copies, register| {
+	index = X86.register_index(register)
+	match copies.find_first(|copied| X86.register_index(copied.copy) == index) {
+		Ok(copied) => copied.source
+		Err(_) => register
+	}
+}
+
+## A memory operand with its base and index read through `forwarded_register`.
+forwarded_mem : List(Copied), X86.Mem -> X86.Mem
+forwarded_mem = |copies, mem|
+	match mem {
+		Based({ base, index: NoIndex, displacement }) => Based({
+			base: forwarded_register(copies, base),
+			index: NoIndex,
+			displacement,
+		})
+		Based(
+			{
+				base,
+				index: Scaled({ reg, scale }),
+				displacement,
+			},
+		) => Based({
+			base: forwarded_register(copies, base),
+			index: Scaled({ reg: forwarded_register(copies, reg), scale }),
+			displacement,
+		})
+		Rip(_) => mem
+	}
+
+## **AN INSTRUCTION'S READS OF COPIES MADE READS OF THEIR SOURCES**, as an
+## allow-list of operands only read: a move's source, a memory operand's base
+## and index, an operation's source (not when it is the destination too,
+## which it also writes), a compare's and a test's both. Any other operand,
+## and any instruction not listed, is left as it was.
+reads_forwarded : X86.Instruction, List(Copied) -> X86.Instruction
+reads_forwarded = |instruction, copies| {
+	if copies.is_empty() {
+		return instruction
+	}
+	reg = |register| forwarded_register(copies, register)
+	mem = |place| forwarded_mem(copies, place)
+	apart = |one, other| X86.register_index(one) != X86.register_index(other)
+	match instruction {
+		MovRegReg({ to, from }) => MovRegReg({ to, from: reg(from) })
+		MovMemReg({ to, from }) => MovMemReg({ to: mem(to), from: reg(from) })
+		MovRegMem({ to, from }) => MovRegMem({ to, from: mem(from) })
+		MovzxByteLoad({ to, from }) => MovzxByteLoad({ to, from: mem(from) })
+		Lea({ to, from }) => Lea({ to, from: mem(from) })
+		Alu({ operation: Cmp, to, from }) => Alu({
+			operation: Cmp,
+			to: reg(to),
+			from: reg(from),
+		})
+		Alu({ operation, to, from }) if apart(to, from) => Alu({ operation, to, from: reg(from) })
+		AluImm({ operation: Cmp, to, value }) => AluImm({
+			operation: Cmp,
+			to: reg(to),
+			value,
+		})
+		AluMem({ operation: Cmp, to, from }) => AluMem({
+			operation: Cmp,
+			to: reg(to),
+			from: mem(from),
+		})
+		AluMem({ operation, to, from }) => AluMem({ operation, to, from: mem(from) })
+		Imul({ to, from }) if apart(to, from) => Imul({ to, from: reg(from) })
+		ImulMem({ to, from }) => ImulMem({ to, from: mem(from) })
+		CmpMemReg({ left, right }) => CmpMemReg({ left: mem(left), right: reg(right) })
+		CmpMemImm({ left, value }) => CmpMemImm({ left: mem(left), value })
+		CmpByteMemImm({ left, value }) => CmpByteMemImm({ left: mem(left), value })
+		TestMem({ left, right }) => TestMem({ left: mem(left), right: reg(right) })
+		Test({ left, right }) => Test({ left: reg(left), right: reg(right) })
+		_ => instruction
+	}
 }
 
 ## Whether `trim_moves` makes of `statements` the code of `expected`, for
@@ -1817,4 +1943,158 @@ expect {
 	planted = Moves.declared_reads_checked(exiting([Mark("reached")]))
 	planted == Err(Undeclared({ stop: trap, register: rdx }))
 		and Moves.declared_reads_checked(exiting([])) == Ok({})
+}
+
+## A read of a copy reads its source, past a conditional jump to the way
+## that falls through, and the copy, read no more, goes: `mov r11, r9`,
+## `cmp r11, [rbp-16]`, `jge`, `mov rax, r11` (a loop's head and its first
+## use, as squares lowers them); the store after reads `r9` too, `rax`
+## being its copy.
+expect {
+	trims_to(
+		[
+			Instruction(MovRegReg({ to: R11, from: R9 })),
+			Instruction(
+				AluMem({
+					operation: Cmp,
+					to: R11,
+					from: slot(-16),
+				}),
+			),
+			JccTo({ condition: Ge, label: "out" }),
+			Instruction(MovRegReg({ to: Rax, from: R11 })),
+			Instruction(MovMemReg({ to: slot(-24), from: Rax })),
+			Instruction(MovRegImm({ to: R11, value: 0 })),
+			Instruction(Ret),
+			Mark("out"),
+			Instruction(MovRegImm({ to: R11, value: 1 })),
+			Instruction(Ret),
+		],
+		[
+			Instruction(
+				AluMem({
+					operation: Cmp,
+					to: R9,
+					from: slot(-16),
+				}),
+			),
+			JccTo({ condition: Ge, label: "out" }),
+			Instruction(MovRegReg({ to: Rax, from: R9 })),
+			Instruction(MovMemReg({ to: slot(-24), from: R9 })),
+			Instruction(MovRegImm({ to: R11, value: 0 })),
+			Instruction(Ret),
+			Mark("out"),
+			Instruction(MovRegImm({ to: R11, value: 1 })),
+			Instruction(Ret),
+		],
+	)
+}
+
+## The plants: a copy that a jump's way reads stays, its reads on the way
+## that falls through rewritten; a copy whose source is written before the
+## read, an operand also written, and a read past a label a jump names keep
+## their registers.
+expect {
+	read_at_label = trims_to(
+		[
+			Instruction(MovRegReg({ to: R11, from: R9 })),
+			Instruction(
+				AluMem({
+					operation: Cmp,
+					to: R11,
+					from: slot(-16),
+				}),
+			),
+			JccTo({ condition: Ge, label: "out" }),
+			Instruction(MovRegReg({ to: Rax, from: R11 })),
+			Instruction(MovMemReg({ to: slot(-24), from: Rax })),
+			Instruction(MovRegImm({ to: R11, value: 0 })),
+			Instruction(Ret),
+			Mark("out"),
+			Instruction(MovMemReg({ to: slot(-32), from: R11 })),
+			Instruction(Ret),
+		],
+		[
+			Instruction(MovRegReg({ to: R11, from: R9 })),
+			Instruction(
+				AluMem({
+					operation: Cmp,
+					to: R9,
+					from: slot(-16),
+				}),
+			),
+			JccTo({ condition: Ge, label: "out" }),
+			Instruction(MovRegReg({ to: Rax, from: R9 })),
+			Instruction(MovMemReg({ to: slot(-24), from: R9 })),
+			Instruction(MovRegImm({ to: R11, value: 0 })),
+			Instruction(Ret),
+			Mark("out"),
+			Instruction(MovMemReg({ to: slot(-32), from: R11 })),
+			Instruction(Ret),
+		],
+	)
+	source_written = [
+		Assembly.Statement.Instruction(MovRegReg({ to: R11, from: R9 })),
+		Instruction(
+			AluImm({
+				operation: Add,
+				to: R9,
+				value: 1,
+			}),
+		),
+		Instruction(
+			AluMem({
+				operation: Cmp,
+				to: R11,
+				from: slot(-16),
+			}),
+		),
+		Instruction(MovMemReg({ to: slot(-24), from: R9 })),
+		Instruction(Ret),
+	]
+	both_ways = [
+		Assembly.Statement.Instruction(MovRegReg({ to: R11, from: R9 })),
+		Instruction(
+			AluImm({
+				operation: Add,
+				to: R11,
+				value: 1,
+			}),
+		),
+		Instruction(MovMemReg({ to: slot(-24), from: R11 })),
+		Instruction(MovMemReg({ to: slot(-32), from: R9 })),
+		Instruction(Ret),
+	]
+	call_between = [
+		Assembly.Statement.Instruction(MovRegReg({ to: R11, from: R9 })),
+		CallTo("routine"),
+		Instruction(
+			AluMem({
+				operation: Cmp,
+				to: R11,
+				from: slot(-16),
+			}),
+		),
+		Instruction(MovMemReg({ to: slot(-24), from: R9 })),
+		Instruction(Ret),
+	]
+	past_named = [
+		Assembly.Statement.Instruction(MovRegReg({ to: R11, from: R9 })),
+		Mark("again"),
+		Instruction(
+			AluMem({
+				operation: Cmp,
+				to: R11,
+				from: slot(-16),
+			}),
+		),
+		JccTo({ condition: Ge, label: "again" }),
+		Instruction(MovMemReg({ to: slot(-24), from: R9 })),
+		Instruction(Ret),
+	]
+	read_at_label
+		and trims_to(source_written, source_written)
+		and trims_to(both_ways, both_ways)
+		and trims_to(past_named, past_named)
+		and trims_to(call_between, call_between)
 }
