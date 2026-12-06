@@ -9,7 +9,7 @@
 ## block bigger than 32768 bytes takes whole pages of its own, as many as
 ## it needs, its block starting at its first page. Every block starts with
 ## its **header**, 8 bytes: its kind's code (`kind_layout`'s, 1 to the
-## number of kinds `Heap.kinds` lists) in the top 16 bits, the collector's
+## number of kinds `HeapKinds.kinds` lists) in the top 16 bits, the collector's
 ## mark in bit 47 (set from a collection's mark until its page is swept),
 ## and the bytes asked for, rounded up to 8, in the low 47. What the
 ## allocator answers is the address past the header, so a string's length
@@ -97,82 +97,11 @@
 import Assembly
 import Boxing
 import Emit
+import HeapKinds
 import RuntimeBuilders
 import X86
 
 Heap :: [].{
-
-	## What a block holds, so a collector can trace it and the heap walk can
-	## check it. Every allocation names one.
-	BlockKind := [
-		# Its length in 8 bytes, then its bytes, then its hash's word
-		# (`Runtime.text_hash_place`), which its entry adds to the bytes
-		# asked; no pointer.
-		String,
-		# An array's record: its length, its capacity and its items' address,
-		# then room for its first items, the address pointing past the record.
-		Array,
-		# An array's items, each a value, once they outgrow the record.
-		Items,
-		# A plain object's record: its count, its capacity, its entries'
-		# address, its table's address and the count the table covers, then
-		# room for its first entries, the address pointing past the record.
-		Object,
-		# An object's entries, 16 bytes each: a key's address and a value.
-		Entries,
-		# An object's or a Map's or a Set's hash table: its mask, then places;
-		# no pointer.
-		Table,
-		# A closure record: two distances, the count of captures, then each
-		# capture's cell's address.
-		Closure,
-		# A captured variable's cell: one value.
-		Cell,
-		# A Map's or a Set's record: what it is, its size, the entries used,
-		# their room and their address, its table's address and the count the
-		# table covers, then room for its first entries.
-		Collection,
-		# A Map's or a Set's entries, 16 bytes each: a key and a value.
-		CollectionEntries,
-		# An iterator: what it says it is, what it walks, its place and what
-		# it gives.
-		Iterator,
-		# A timer: what it says it is, its time, its callback and the rest
-		# `Timers` lays out.
-		Timer,
-		# A routine's list of strings' addresses, raw, as `join` and
-		# console.log keep the texts they put together.
-		Texts,
-		# An array's record, as `Array`'s, whose items are all numbers.
-		NumbersArray,
-		# An array's record, as `Array`'s, whose items are all whole numbers
-		# of 32 bits.
-		Int32Array,
-	]
-
-	## Every kind, in the order of their codes.
-	kinds : List(Heap.BlockKind)
-	kinds = [
-		String,
-		Array,
-		Items,
-		Object,
-		Entries,
-		Table,
-		Closure,
-		Cell,
-		Collection,
-		CollectionEntries,
-		Iterator,
-		Timer,
-		Texts,
-		NumbersArray,
-		Int32Array,
-	]
-
-	## A kind's code in a header's top 16 bits (`kind_layout`'s).
-	kind_code : Heap.BlockKind -> I64
-	kind_code = |kind| kind_layout(kind).code
 
 	## What every item of an array holds, as its record's header says (the
 	## module's header): its codes fall as the kind does, Int32 the highest.
@@ -182,9 +111,9 @@ Heap :: [].{
 	element_code : Heap.ElementKind -> I64
 	element_code = |element|
 		match element {
-			Int32 => Heap.kind_code(Int32Array)
-			Numbers => Heap.kind_code(NumbersArray)
-			Values => Heap.kind_code(Array)
+			Int32 => HeapKinds.kind_code(Int32Array)
+			Numbers => HeapKinds.kind_code(NumbersArray)
+			Values => HeapKinds.kind_code(Array)
 		}
 
 	## The header's byte that holds the element kind's code, of the array
@@ -290,8 +219,8 @@ Heap :: [].{
 	## The routine that takes `rdi` bytes of the heap for a block of `kind`,
 	## the address past its header in `rax`, the bytes asked all 0. It
 	## changes `rax` and `rdi` alone, and may collect.
-	allocate : Heap.BlockKind -> Str
-	allocate = |kind| "runtime_allocate_${kind_word(kind)}"
+	allocate : HeapKinds.BlockKind -> Str
+	allocate = |kind| "runtime_allocate_${HeapKinds.kind_word(kind)}"
 
 	## The statements that take `size` bytes of the heap for a block of
 	## `kind`, as a call of `Heap.allocate(kind)` with `rdi` holding `size`
@@ -307,7 +236,7 @@ Heap :: [].{
 	## starts their labels' names. They change `rax` and `rdi` alone, as the
 	## call does, and may collect.
 	allocate_known_items : {
-		kind : Heap.BlockKind,
+		kind : HeapKinds.BlockKind,
 		size : I64,
 		label : Str,
 	} -> List(Assembly.Statement)
@@ -319,13 +248,13 @@ Heap :: [].{
 	## zeroed. A new object's record writes its five words of counts and
 	## addresses (Runtime's new object routine).
 	allocate_known_written_items : {
-		kind : Heap.BlockKind,
+		kind : HeapKinds.BlockKind,
 		size : I64,
 		label : Str,
 		written : I64,
 	} -> List(Assembly.Statement)
 	allocate_known_written_items = |{ kind, size, label, written }| {
-		asked = (size + kind_layout(kind).kept + 7) // 8 * 8
+		asked = (size + HeapKinds.kind_layout(kind).kept + 7) // 8 * 8
 		class = class_of(asked)
 		block = class_block(class)
 		slow = "${label}_alloc_shared"
@@ -372,7 +301,7 @@ Heap :: [].{
 					Emit.load(Rax, Heap.allocations_place),
 					Emit.plus_imm(Rax, 1),
 					Emit.store(Heap.allocations_place, Rax),
-					Emit.imm(Rax, Heap.kind_code(kind) * kind_place + asked),
+					Emit.imm(Rax, HeapKinds.kind_code(kind) * HeapKinds.kind_place + asked),
 					Emit.store(Emit.mem(Rdi, 0), Rax),
 					Emit.lea(Rax, Emit.mem(Rdi, 8)),
 					Emit.jmp(done),
@@ -427,7 +356,7 @@ Heap :: [].{
 	texts : List((Str, Str))
 	texts = {
 		checked = heap_checks.map(|{ name, text, subject: _ }| (check_text(name), "x86: ${text}"))
-		named = Heap.kinds.map(|kind| (kind_text(kind), "kind ${kind_word(kind)}"))
+		named = HeapKinds.kinds.map(|kind| (kind_text(kind), "kind ${HeapKinds.kind_word(kind)}"))
 		[checked, named, detail_texts].join()
 	}
 
@@ -652,189 +581,6 @@ expect class_of(32760) == most_class
 
 ## A block past it is in no class of a page: the shared path takes it.
 expect class_of(32768) == most_class + 1
-
-## **A BLOCK KIND'S FACTS, THEIR ONE HOME.** Each kind's:
-## - `code`, in a header's top 16 bits: 1 and on, so no header is 0, in the
-##   order `Heap.kinds` lists them (an expect holds the two together);
-## - `word`, in its entry's label;
-## - `kept`, the bytes its block keeps past those its caller asks for: a
-##   string's hash's word, past its bytes (`Runtime.text_hash_place`), so
-##   every caller asks for its length and its bytes alone;
-## - `trace`, the words a collection reads as possible pointers (`Trace`).
-## The allocator's entries, the trace, the collector's pushes, the walk's
-## header check and its pointer checks read it. A new kind is the union's
-## tag, its line in `Heap.kinds` and its arm here; one that is an array's
-## record also joins `ElementKind` and `element_code` (which the walk's
-## items check reads) and `array_trace`'s allowed kinds, and a block its
-## record may point into joins that record's allowed kinds.
-kind_layout : Heap.BlockKind -> KindLayout
-kind_layout = |kind|
-	match kind {
-		String => {
-			code: 1,
-			word: "string",
-			kept: 8,
-			trace: untraced,
-		}
-		Array => {
-			code: 2,
-			word: "array",
-			kept: 0,
-			trace: array_trace,
-		}
-		Items => {
-			code: 3,
-			word: "items",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Object => {
-			code: 4,
-			word: "object",
-			kept: 0,
-			trace: values_from(16),
-		}
-		Entries => {
-			code: 5,
-			word: "entries",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Table => {
-			code: 6,
-			word: "table",
-			kept: 0,
-			trace: untraced,
-		}
-		Closure => {
-			code: 7,
-			word: "closure",
-			kept: 0,
-			trace: values_from(24),
-		}
-		Cell => {
-			code: 8,
-			word: "cell",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Collection => {
-			code: 9,
-			word: "collection",
-			kept: 0,
-			trace: values_from(0),
-		}
-		CollectionEntries => {
-			code: 10,
-			word: "collection_entries",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Iterator => {
-			code: 11,
-			word: "iterator",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Timer => {
-			code: 12,
-			word: "timer",
-			kept: 0,
-			trace: values_from(0),
-		}
-		Texts => {
-			code: 13,
-			word: "texts",
-			kept: 0,
-			trace: values_from(0),
-		}
-		NumbersArray => {
-			code: 14,
-			word: "numbers_array",
-			kept: 0,
-			trace: array_trace,
-		}
-		Int32Array => {
-			code: 15,
-			word: "int32_array",
-			kept: 0,
-			trace: array_trace,
-		}
-	}
-
-## A block kind's facts, as `kind_layout` gives them.
-KindLayout : {
-	code : I64,
-	word : Str,
-	kept : I64,
-	trace : Trace,
-}
-
-## The words of a block a collection reads as possible pointers, each as a
-## root is read (a value, or a raw address of a block), in bytes past its
-## header: each of `pointers`, then, when `values` is `From(offset)`, every
-## word from that offset to the end of its bytes asked. A record's counts
-## and distances hold none; a string's bytes and a table's places are
-## never read as pointers. A kind with neither is never pushed on the mark
-## stack. The walk holds each of `pointers` to its `Pointer`.
-Trace : { pointers : List(Pointer), values : [NoValues, From(I64)] }
-
-## A record's word that holds a raw address: its place in bytes past the
-## address the allocator answers (8 past the header), its name in a stop's
-## text, the kinds of block it may point into (the walk's allow-list), and
-## whether the record's words 0 and 8 are the length and the capacity of
-## the items it points at, 8 bytes each, which must fit the room from there
-## to the end of its block's bytes asked.
-Pointer : {
-	at : I64,
-	name : Str,
-	allowed_kinds : List(Heap.BlockKind),
-	counted : [Uncounted, LengthAndCapacity],
-}
-
-## An array record's trace: its items' address, then its inline room's
-## values. The items lie in an `Items` block once they outgrow the record,
-## else in the record's own room past 24; after a splice whose result fits
-## that room, in the room of the result's record, an array record of any
-## element kind (ArrayMethods' splice).
-array_trace : Trace
-array_trace = {
-	pointers: [
-		{
-			at: 16,
-			name: "items address",
-			allowed_kinds: [Items, Array, NumbersArray, Int32Array],
-			counted: LengthAndCapacity,
-		},
-	],
-	values: From(24),
-}
-
-## A trace of no word.
-untraced : Trace
-untraced = { pointers: [], values: NoValues }
-
-## A trace of every word from `offset` on.
-values_from : I64 -> Trace
-values_from = |offset| { pointers: [], values: From(offset) }
-
-## A kind's word in its entry's label.
-kind_word : Heap.BlockKind -> Str
-kind_word = |kind| kind_layout(kind).word
-
-## What a kind's code is multiplied by in a header: its place, the top 16
-## bits.
-kind_place : I64
-kind_place = 0x1000000000000
-
-## The collector's mark in a header.
-mark_bit : I64
-mark_bit = 0x800000000000
-
-## The shift that clears a header's kind and mark, left then right, leaving
-## its bytes asked.
-asked_shift : U8
-asked_shift = 17
 
 ## The modes of the torture tier: a collection at every allocation, and one
 ## each time `sample_bytes` more are taken.
@@ -1141,14 +887,14 @@ find_element_kind_items =
 entry_items : List(Assembly.Statement)
 entry_items = {
 	var $out = []
-	for kind in Heap.kinds {
-		kept = kind_layout(kind).kept
+	for kind in HeapKinds.kinds {
+		kept = HeapKinds.kind_layout(kind).kept
 		$out = $out.concat([Emit.mark(Heap.allocate(kind))])
 		if kept > 0 {
 			$out = $out.append(Emit.plus_imm(Rdi, kept))
 		}
 		$out = $out.concat([
-			Emit.imm(Rax, Heap.kind_code(kind) * kind_place),
+			Emit.imm(Rax, HeapKinds.kind_code(kind) * HeapKinds.kind_place),
 			Emit.jmp("runtime_allocate_kind"),
 		])
 	}
@@ -1522,7 +1268,7 @@ collect_items = {
 		pushes,
 		xmm_pushes.join(),
 		[
-			Emit.imm(Rbp, mark_bit),
+			Emit.imm(Rbp, HeapKinds.mark_bit),
 			Emit.call("runtime_gc_finish"),
 			Emit.mov(R8, R14),
 			Emit.mov(R9, Rsp),
@@ -1539,8 +1285,8 @@ collect_items = {
 			Emit.load(Rax, Emit.mem(Rbx, 0)),
 			Emit.mov(Rcx, Rax),
 			Emit.shr(Rcx, 48),
-			Emit.shl(Rax, asked_shift),
-			Emit.shr(Rax, asked_shift),
+			Emit.shl(Rax, HeapKinds.asked_shift),
+			Emit.shr(Rax, HeapKinds.asked_shift),
 			Emit.lea(
 				R10,
 				Emit.mem_index({
@@ -1577,11 +1323,11 @@ collect_items = {
 trace_dispatch_items : List(Assembly.Statement)
 trace_dispatch_items = {
 	var $out = []
-	for kind in Heap.kinds {
-		past = "runtime_gc_trace_past_${kind_word(kind)}"
+	for kind in HeapKinds.kinds {
+		past = "runtime_gc_trace_past_${HeapKinds.kind_word(kind)}"
 		$out = $out
-			.concat([Emit.cmp_imm(Rcx, Heap.kind_code(kind)), Emit.jcc(Ne, past)])
-			.concat(trace_chosen_items(kind_layout(kind).trace))
+			.concat([Emit.cmp_imm(Rcx, HeapKinds.kind_code(kind)), Emit.jcc(Ne, past)])
+			.concat(trace_chosen_items(HeapKinds.kind_layout(kind).trace))
 			.append(Emit.mark(past))
 	}
 	$out
@@ -1591,7 +1337,7 @@ trace_dispatch_items = {
 ## address in `r9` and its end in `r10`: each of its pointer words
 ## considered, then its values' words read from `r9` moved past the words
 ## before them, or none.
-trace_chosen_items : Trace -> List(Assembly.Statement)
+trace_chosen_items : HeapKinds.Trace -> List(Assembly.Statement)
 trace_chosen_items = |{ pointers, values }| {
 	considered =
 		pointers
@@ -1647,9 +1393,9 @@ expect {
 consider_items : List(Assembly.Statement)
 consider_items = {
 	# A kind whose trace reads no word is never pushed on the mark stack.
-	pointer_free = Heap.kinds.keep_if(
+	pointer_free = HeapKinds.kinds.keep_if(
 		|kind| {
-			{ pointers, values } = kind_layout(kind).trace
+			{ pointers, values } = HeapKinds.kind_layout(kind).trace
 			match values {
 				NoValues => pointers.is_empty()
 				From(_) => False
@@ -1693,7 +1439,7 @@ consider_items = {
 		pointer_free
 			.map(
 				|kind| [
-					Emit.cmp_imm(Rdx, Heap.kind_code(kind)),
+					Emit.cmp_imm(Rdx, HeapKinds.kind_code(kind)),
 					Emit.jcc(E, "runtime_gc_considered"),
 				],
 			)
@@ -1786,7 +1532,7 @@ lazy_sweep_items = {
 			Emit.load(Rdx, first_page_place),
 			Emit.minus(Rdi, Rdx),
 			Emit.shr(Rdi, page_bits),
-			Emit.imm(Rdx, mark_bit),
+			Emit.imm(Rdx, HeapKinds.mark_bit),
 			Emit.load(R10, class_place({ offset: Rcx, past: 8 })),
 			Emit.mark("runtime_gc_lazy_page"),
 			Emit.cmp(Rsi, Rdi),
@@ -1916,8 +1662,8 @@ sweep_items =
 			Emit.store(count_entry(Rcx), Rax),
 			Emit.load(Rax, Emit.mem(R8, 0)),
 			Emit.mov(R10, Rax),
-			Emit.shl(R10, asked_shift),
-			Emit.shr(R10, asked_shift),
+			Emit.shl(R10, HeapKinds.asked_shift),
+			Emit.shr(R10, HeapKinds.asked_shift),
 			Emit.plus_imm(R10, 8 + page_size - 1),
 			Emit.bit_and_imm(R10, 0 - page_size),
 			Emit.test(Rax, Rbp),
@@ -2062,7 +1808,7 @@ walk_items = [
 		# A marked block lies only in a page not swept yet, as many as its
 		# count; it is checked with its mark cleared. An unmarked block there
 		# is dead, and passed by.
-		Emit.imm(Rdi, mark_bit),
+		Emit.imm(Rdi, HeapKinds.mark_bit),
 		Emit.test(Rax, Rdi),
 		Emit.jcc(E, "runtime_heap_walk_unmarked"),
 		Emit.load(Rsi, walk_marks_left_place),
@@ -2373,9 +2119,9 @@ block_header_check_items = [
 	Emit.mark("runtime_heap_block"),
 	Emit.mov(Rcx, Rax),
 	Emit.shr(Rcx, 48),
-	Emit.cmp_imm(Rcx, lowest_code),
+	Emit.cmp_imm(Rcx, HeapKinds.lowest_code),
 	Emit.jcc(B, bad("header_kind")),
-	Emit.cmp_imm(Rcx, highest_code),
+	Emit.cmp_imm(Rcx, HeapKinds.highest_code),
 	Emit.jcc(A, bad("header_kind")),
 	Emit.shl(Rax, 16),
 	Emit.shr(Rax, 16),
@@ -2581,9 +2327,9 @@ fixed_checks = [
 pointer_checks : List(HeapCheck)
 pointer_checks = {
 	var $out = []
-	for kind in Heap.kinds {
-		word = kind_word(kind)
-		for { at, name, allowed_kinds: _, counted } in kind_layout(kind).trace.pointers {
+	for kind in HeapKinds.kinds {
+		word = HeapKinds.kind_word(kind)
+		for { at, name, allowed_kinds: _, counted } in HeapKinds.kind_layout(kind).trace.pointers {
 			found = "the heap walk found a block of kind ${word}"
 			whose = "${found} whose ${name} (its word ${at.to_str()})"
 			passed = "${found} whose length (its word 0) passes its capacity (its word 8)"
@@ -2632,11 +2378,11 @@ pointer_checks = {
 
 ## The name of a check of a kind's pointer word at `at`.
 pointer_check : {
-	kind : Heap.BlockKind,
+	kind : HeapKinds.BlockKind,
 	at : I64,
 	what : Str,
 } -> Str
-pointer_check = |{ kind, at, what }| "pointer_${what}_${kind_word(kind)}_${at.to_str()}"
+pointer_check = |{ kind, at, what }| "pointer_${what}_${HeapKinds.kind_word(kind)}_${at.to_str()}"
 
 ## The walk's check of the pointer words of the record at `r9` (the
 ## header's checks passed): each kind with pointer words goes to its own
@@ -2644,13 +2390,13 @@ pointer_check = |{ kind, at, what }| "pointer_${what}_${kind_word(kind)}_${at.to
 ## changes `rax`, `rcx`, `rdx`, `rsi` and `rdi`, and keeps `r9` and `r10`.
 pointers_check_items : List(Assembly.Statement)
 pointers_check_items = {
-	pointed = Heap.kinds.keep_if(|kind| !kind_layout(kind).trace.pointers.is_empty())
+	pointed = HeapKinds.kinds.keep_if(|kind| !HeapKinds.kind_layout(kind).trace.pointers.is_empty())
 	dispatch =
 		pointed
 			.map(
 				|kind| [
-					Emit.cmp_imm(Rax, Heap.kind_code(kind)),
-					Emit.jcc(E, "runtime_heap_pointers_${kind_word(kind)}"),
+					Emit.cmp_imm(Rax, HeapKinds.kind_code(kind)),
+					Emit.jcc(E, "runtime_heap_pointers_${HeapKinds.kind_word(kind)}"),
 				],
 			)
 			.join()
@@ -2659,11 +2405,11 @@ pointers_check_items = {
 			.map(
 				|kind| {
 					words =
-						kind_layout(kind).trace.pointers
+						HeapKinds.kind_layout(kind).trace.pointers
 							.map(|pointer| pointer_check_items(kind, pointer))
 							.join()
 					[
-						[Emit.mark("runtime_heap_pointers_${kind_word(kind)}")],
+						[Emit.mark("runtime_heap_pointers_${HeapKinds.kind_word(kind)}")],
 						words,
 						[Emit.jmp("runtime_heap_pointers_checked")],
 					].join()
@@ -2680,13 +2426,13 @@ pointers_check_items = {
 }
 
 ## The checks of one pointer word of the record at `r9`, of kind `kind`.
-pointer_check_items : Heap.BlockKind, Pointer -> List(Assembly.Statement)
+pointer_check_items : HeapKinds.BlockKind, HeapKinds.Pointer -> List(Assembly.Statement)
 pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
-	label = "runtime_heap_pointer_${kind_word(kind)}_${at.to_str()}"
+	label = "runtime_heap_pointer_${HeapKinds.kind_word(kind)}_${at.to_str()}"
 	failed = |what| bad(pointer_check({ kind, at, what }))
 	allowed =
 		allowed_kinds
-			.map(|target| [Emit.cmp_imm(Rdx, Heap.kind_code(target)), Emit.jcc(E, "${label}_kind")])
+			.map(|target| [Emit.cmp_imm(Rdx, HeapKinds.kind_code(target)), Emit.jcc(E, "${label}_kind")])
 			.join()
 	counts =
 		match counted {
@@ -2726,7 +2472,7 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 			Emit.test(Rdx, Rdx),
 			Emit.jcc(E, "${label}_live"),
 			Emit.load(Rdx, Emit.mem(Rsi, 0)),
-			Emit.imm(Rax, mark_bit),
+			Emit.imm(Rax, HeapKinds.mark_bit),
 			Emit.test(Rdx, Rax),
 			Emit.jcc(E, failed("dead")),
 			# The address lies within the block's bytes asked, from the first
@@ -2736,8 +2482,8 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 			Emit.cmp(Rdi, Rax),
 			Emit.jcc(B, failed("outside")),
 			Emit.load(Rdx, Emit.mem(Rsi, 0)),
-			Emit.shl(Rdx, asked_shift),
-			Emit.shr(Rdx, asked_shift),
+			Emit.shl(Rdx, HeapKinds.asked_shift),
+			Emit.shr(Rdx, HeapKinds.asked_shift),
 			Emit.lea(
 				Rdx,
 				Emit.mem_index({
@@ -2819,8 +2565,8 @@ subject_stops_items = [
 ]
 
 ## The label of a kind's word, as a stop's detail writes it.
-kind_text : Heap.BlockKind -> Str
-kind_text = |kind| "runtime_text_heap_kind_${kind_word(kind)}"
+kind_text : HeapKinds.BlockKind -> Str
+kind_text = |kind| "runtime_text_heap_kind_${HeapKinds.kind_word(kind)}"
 
 ## The detail's own texts.
 detail_texts : List((Str, Str))
@@ -2853,12 +2599,12 @@ detail_items : List(Assembly.Statement)
 detail_items = {
 	written = |label| [Emit.address_of(Rsi, label), Emit.call(detail_text)]
 	named =
-		Heap.kinds
+		HeapKinds.kinds
 			.map(
 				|kind| {
-					past = "runtime_heap_detail_past_${kind_word(kind)}"
+					past = "runtime_heap_detail_past_${HeapKinds.kind_word(kind)}"
 					[
-						Emit.cmp_imm(Rax, Heap.kind_code(kind)),
+						Emit.cmp_imm(Rax, HeapKinds.kind_code(kind)),
 						Emit.jcc(Ne, past),
 						Emit.address_of(Rsi, kind_text(kind)),
 						Emit.jmp("runtime_heap_detail_named"),
@@ -2944,27 +2690,6 @@ detail_items = {
 	].join()
 }
 
-## The lowest and highest kinds' codes: the codes from the one to the other
-## are exactly the kinds' (the expect below), so the header check's two
-## compares are an exact test of a kind.
-lowest_code : I64
-lowest_code = 1
-
-highest_code : I64
-highest_code = Heap.kinds.len().to_i64_wrap()
-
-## The kinds' codes are 1 to their number, in the order `Heap.kinds` lists
-## them, so no two share a code; and no two kinds share a word.
-expect {
-	codes = Heap.kinds.map(Heap.kind_code)
-	var $counted = []
-	for at in 0..<codes.len().to_i64_wrap() {
-		$counted = $counted.append(at + 1)
-	}
-	words = Heap.kinds.map(kind_word)
-	codes == $counted and Set.from_list(words).len() == words.len()
-}
-
 ## A kind only falls, so its codes fall with it, and each fits the header's
 ## byte that `Heap.element_kind_place` names.
 expect {
@@ -2981,4 +2706,4 @@ expect state_size == 184 + 32 * 12 + 32768 + 32768 * 8
 
 ## A header's bytes asked lie below its mark: the heap holds no block of
 ## 2^47 bytes.
-expect Heap.mapped_size < mark_bit
+expect Heap.mapped_size < HeapKinds.mark_bit
