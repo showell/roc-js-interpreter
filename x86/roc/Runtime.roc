@@ -1768,6 +1768,8 @@ not_compiled_items = {
 		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
 	]
 	read = property(Runtime.property_not_compiled, "runtime_text_not_compiled_end")
+	# A write of a property to a value that holds none (`a.length = 0`).
+	written = property("runtime_property_write_not_compiled", "runtime_text_written_end")
 	conversion = property(Runtime.conversion_not_compiled, "runtime_text_conversion_end")
 	index = [
 		[
@@ -1790,7 +1792,7 @@ not_compiled_items = {
 		joined({ text: "runtime_text_not_compiled_end" }),
 		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
 	]
-	[kind_text, read, conversion, index].join().join()
+	[kind_text, read, written, conversion, index].join().join()
 }
 
 ## At `label`, node's TypeError for an index of `undefined` or `null` in
@@ -2250,8 +2252,8 @@ container_items = {
 			Emit.store(Emit.mem(Rdi, 0), Rcx),
 			Emit.ret,
 			Emit.mark("runtime_not_an_object"),
+			Emit.jmp("runtime_property_write_not_compiled"),
 		])
-		.concat(RuntimeBuilders.stopping_items("runtime_text_not_an_object"))
 		.append(Emit.mark("runtime_integer_key"))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_integer_key"))
 		.concat([

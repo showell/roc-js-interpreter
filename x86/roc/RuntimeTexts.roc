@@ -235,10 +235,6 @@ texts = [
 	("runtime_text_deep_object", "[Object]"),
 	("runtime_text_colon", ": "),
 	(
-		"runtime_text_not_an_object",
-		"x86: a property written on a value that is not an object is not compiled yet\n",
-	),
-	(
 		"runtime_text_integer_key",
 		"x86: an object with an integer key of ten digits or more is not compiled yet\n",
 	),
@@ -248,6 +244,7 @@ texts = [
 	("runtime_text_property_named", "x86: the property `"),
 	("runtime_text_property_of", "` of "),
 	("runtime_text_not_compiled_end", " is not compiled yet\n"),
+	("runtime_text_written_end", ", written, is not compiled yet\n"),
 	("runtime_text_conversion_end", ", which node would call here, is not compiled yet\n"),
 	("runtime_text_kind_number", "a number"),
 	("runtime_text_kind_string", "a string"),
