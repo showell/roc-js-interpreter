@@ -66,7 +66,7 @@
 ## (`found_in`, `findings`); its parts, lowest first:
 ## - KavaOwnershipTypes.roc: the shared types, and a place's small facts;
 ## - KavaOwnershipPaths.roc: a path's variables, ways joined, a loop's head;
-## - KavaOwnershipNames.roc: a name's variable, and its uses judged;
+## - KavaOwnershipNames.roc: a name's variable, its uses judged, a fault;
 ## - KavaOwnershipHolds.roc: what a held container lends, what changes it;
 ## - KavaOwnershipHandlings.roc: how an operator or a call handles a value;
 ## - KavaOwnershipScopes.roc: what a scope or a function declares first;

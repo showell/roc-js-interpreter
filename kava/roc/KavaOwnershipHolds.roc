@@ -236,7 +236,7 @@ KavaOwnershipHolds :: [].{
 		match root.mode {
 			LentParameter => {
 				lent = "`${name}` is lent, and ${change} would change it"
-				Err(KavaOwnershipTypes.fault_at(place, "${lent}: ${fix(name)}"))
+				Err(KavaOwnershipNames.fault_at(place, "${lent}: ${fix(name)}"))
 			}
 			Part(container) => {
 				# A loop's or a callback's item over a lent parameter's items, the
@@ -251,7 +251,7 @@ KavaOwnershipHolds :: [].{
 					item = "`${name}` is an item lent by `${held_by}`, which is lent"
 					lend = "lend `${held_by}` for change instead (`inout ${held_by}`)"
 					why = "${item}, and ${change} would change it: ${lend}"
-					Err(KavaOwnershipTypes.fault_at(place, why))
+					Err(KavaOwnershipNames.fault_at(place, why))
 				} else {
 					Ok({})
 				}

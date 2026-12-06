@@ -603,7 +603,7 @@ KavaOwnershipWalk :: [].{
 						Ok({}) => {}
 						Err(why) => {
 							return Err(
-								KavaOwnershipTypes.fault_at(
+								KavaOwnershipNames.fault_at(
 									code.at,
 									"${why}, and the closure here would take it",
 								),
@@ -664,7 +664,7 @@ KavaOwnershipWalk :: [].{
 				copies = "`...${name}` copies `${name}`'s items into another value"
 				shares = "${copies}, which would share them"
 				fix = "hand `${name}` over whole, or take each item out (`${name}.take(...)`)"
-				return Err(KavaOwnershipTypes.fault_at(at, "${shares}: ${fix}"))
+				return Err(KavaOwnershipNames.fault_at(at, "${shares}: ${fix}"))
 			}
 			_ => {}
 		}
@@ -685,7 +685,7 @@ KavaOwnershipWalk :: [].{
 				Ok(part) => {
 					at = KavaOwnershipHolds.reach_start(code)
 					why = KavaOwnershipHolds.part_kept(part.reached.root, part.reach)
-					return Err(KavaOwnershipTypes.fault_at(at, why))
+					return Err(KavaOwnershipNames.fault_at(at, why))
 				}
 				Err(NotPart) => {}
 			}
@@ -728,7 +728,7 @@ KavaOwnershipWalk :: [].{
 					Field({ key: "take", value: Function(definition) }) => {
 						reserved = "`take` is kava's: it moves an item out of a Map or an Array"
 						why = "${reserved}, so a method can't be named `take`: name it otherwise"
-						return Err(KavaOwnershipTypes.fault_at(definition.unbox().at, why))
+						return Err(KavaOwnershipNames.fault_at(definition.unbox().at, why))
 					}
 					_ => {}
 				}
@@ -852,7 +852,7 @@ KavaOwnershipWalk :: [].{
 			_,
 		) => {
 			why = "a `take` is called with its arguments at once: write `m.take(k)`"
-			Err(KavaOwnershipTypes.fault_at(at, why))
+			Err(KavaOwnershipNames.fault_at(at, why))
 		}
 		OptionalCall(callee, arguments, at) => KavaOwnershipWalk.call({
 			code: { callee, arguments, at },
@@ -1133,7 +1133,7 @@ KavaOwnershipWalk :: [].{
 						Err(Unplaced) => KavaOwnershipHolds.first_place(callee) ?? call_at
 					}
 					fix = "write `${container}.${method}((item) => ...)`"
-					return Err(KavaOwnershipTypes.fault_at(at, "${written}: ${fix}"))
+					return Err(KavaOwnershipNames.fault_at(at, "${written}: ${fix}"))
 				}
 				(Single(tree), _) => {
 					place = match KavaOwnershipHolds.first_place(tree) {
@@ -1155,7 +1155,7 @@ KavaOwnershipWalk :: [].{
 							Ok(at) => at
 							Err(Unplaced) => KavaOwnershipHolds.first_place(callee) ?? crash nowhere
 						}
-						Err(KavaOwnershipTypes.fault_at(refused_at, why))
+						Err(KavaOwnershipNames.fault_at(refused_at, why))
 					}
 					handling = match KavaOwnershipHandlings.argument_handling(
 						{ tree, hold, parameter },

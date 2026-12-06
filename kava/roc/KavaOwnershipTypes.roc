@@ -2,7 +2,6 @@
 ## are KavaOwnership.roc's header), and the small facts of a place in the
 ## program's text that every part reads.
 import js.Ast
-import js.Lexer
 import KavaTypes
 
 KavaOwnershipTypes :: [].{
@@ -179,13 +178,6 @@ KavaOwnershipTypes :: [].{
 	Reached : { root : KavaOwnershipTypes.Tracked, shape : KavaOwnershipTypes.Typing }
 
 	Reach : [Item, Field(Str), Got(Str)]
-
-	fault_at : Ast.Where, Str -> Lexer.Fault
-	fault_at = |at, why| {
-		why: why,
-		line: at.line,
-		column: at.column,
-	}
 
 	is_place : Ast.Where, KavaOwnershipTypes.Place -> Bool
 	is_place = |at, place| at.line == place.line and at.column == place.column

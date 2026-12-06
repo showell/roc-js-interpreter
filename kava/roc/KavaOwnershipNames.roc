@@ -1,12 +1,21 @@
 ## This module holds the ownership rules (KavaOwnership.roc) on a name: the
 ## variable it stands for, and a use of it, a new value given it, or its
-## declaration, each judged by how the variable is held.
+## declaration, each judged by how the variable is held; and the fault the
+## rules give at a place (`fault_at`), which every part refuses with.
 import js.Ast
 import js.Lexer
 import KavaOwnershipTypes
 import KavaOwnershipPaths
 
 KavaOwnershipNames :: [].{
+
+	## A refusal at a place in the program's text.
+	fault_at : Ast.Where, Str -> Lexer.Fault
+	fault_at = |at, why| {
+		why: why,
+		line: at.line,
+		column: at.column,
+	}
 
 	variable_of : KavaOwnershipTypes.Walk, Ast.Slot -> Try(KavaOwnershipTypes.Variable, [Unplaced])
 	variable_of = |walk, slot| match slot {
@@ -56,7 +65,7 @@ KavaOwnershipNames :: [].{
 		{ name, slot, at, handling } = used
 		walk = flow.walk
 		named = "`${name}`"
-		refused = |why| Err(KavaOwnershipTypes.fault_at(at, why))
+		refused = |why| Err(KavaOwnershipNames.fault_at(at, why))
 		variable = match KavaOwnershipNames.variable_of(walk, slot) {
 			Ok(found) => found
 			Err(Unplaced) => return Ok(flow)
@@ -179,12 +188,12 @@ KavaOwnershipNames :: [].{
 				match tracked.mode {
 					OwnedConst => {
 						why = "${named} is an owned `const`: it can't be given a new value"
-						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
+						Err(KavaOwnershipNames.fault_at(assigned.at, why))
 					}
 					InOut => {
 						lost = "a new value wouldn't reach the caller, so change it in place"
 						why = "${named} is lent for change (`inout`): ${lost}"
-						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
+						Err(KavaOwnershipNames.fault_at(assigned.at, why))
 					}
 					_ => Ok(
 						KavaOwnershipPaths.with_path(
