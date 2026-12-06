@@ -499,24 +499,7 @@ KavaReaderGrammar :: [].{
 		first_start = KavaState.token_at(reader, first).start
 		src = reader.src
 		lent = KavaReaderGrammar.expression(KavaState.advance(reader), AtElementEnd)?
-		text = KavaState.one_line(lent, { first: first, past: lent.at })
-		said = KavaChecks.string_literal("kava: lent ${text} failed: it was written (${place})")
-		opened = {
-			start: keyword.start,
-			end: first_start,
-			text: "$kava_lend(",
-		}
-		closed = Edits.insertion(KavaState.previous_token(lent).end, ", ${said})")
-		cut = Edits.deletion(
-			src,
-			{
-				start: keyword.start,
-				end: keyword.end,
-				side: SpacesAfter,
-			},
-		)
-		marked = KavaState.with_edits(lent, { strip_edits: [cut], checked_edits: [opened, closed] })
-		Ok({ ..marked, argument_holds: marked.argument_holds.append({ index: first, hold: Lent }) })
+		Ok(KavaReaderHolds.lent_marked(lent, { keyword, first, place, first_start, src }))
 	}
 
 	skip_brackets : KavaState.State -> Try(KavaState.State, Lexer.Fault)
@@ -573,6 +556,14 @@ KavaReaderGrammar :: [].{
 		while !KavaState.is_punct($reader, "}") and KavaState.token($reader).kind != End {
 			current = KavaState.token($reader)
 			after = KavaState.next_token($reader).kind
+			# A method's placing, its site at its key.
+			placing = {
+				contract_of: Plain,
+				kind: Method,
+				invariants: [],
+				name: "",
+				site: $reader.at,
+			}
 			$reader = if KavaState.is_punct($reader, "...") {
 				KavaReaderGrammar.expression(KavaReaderUses.spread_met($reader), AtElementEnd)?
 			} else if after == Punct(":") {
@@ -581,29 +572,11 @@ KavaReaderGrammar :: [].{
 					AtElementEnd,
 				)?
 			} else if after == Punct("(") {
-				KavaReaderGrammar.method(
-					KavaState.advance($reader),
-					{
-						contract_of: Plain,
-						kind: Method,
-						invariants: [],
-						name: "",
-						site: $reader.at,
-					},
-				)?
+				KavaReaderGrammar.method(KavaState.advance($reader), placing)?
 			} else if KavaState.is_punct($reader, "[") {
 				keyed = KavaReaderGrammar.skip_brackets($reader)?
 				if KavaState.is_punct(keyed, "(") {
-					KavaReaderGrammar.method(
-						keyed,
-						{
-							contract_of: Plain,
-							kind: Method,
-							invariants: [],
-							name: "",
-							site: $reader.at,
-						},
-					)?
+					KavaReaderGrammar.method(keyed, placing)?
 				} else {
 					KavaReaderGrammar.expression(KavaState.expect_punct(keyed, ":")?, AtElementEnd)?
 				}

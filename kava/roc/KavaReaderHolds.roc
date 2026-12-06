@@ -8,6 +8,7 @@ import Edits
 import KavaChecks
 import KavaReaderSyntax
 import KavaState
+import KavaTokens
 
 KavaReaderHolds :: [].{
 
@@ -300,5 +301,37 @@ KavaReaderHolds :: [].{
 		} else {
 			{ reader, hold }
 		}
+	}
+
+	## The reader past `lent e`, from `keyword`, `e` its tokens from `first`
+	## up to the reader's place: strip mode deletes `lent`; a checked build
+	## passes a view of `e` that throws at any write, its fault naming `place`.
+	lent_marked : KavaState.State,
+	{
+		keyword : KavaTokens.Spanned,
+		first : U64,
+		place : Str,
+		first_start : U64,
+		src : List(U8),
+	} -> KavaState.State
+	lent_marked = |lent, { keyword, first, place, first_start, src }| {
+		text = KavaState.one_line(lent, { first: first, past: lent.at })
+		said = KavaChecks.string_literal("kava: lent ${text} failed: it was written (${place})")
+		opened = {
+			start: keyword.start,
+			end: first_start,
+			text: "$kava_lend(",
+		}
+		closed = Edits.insertion(KavaState.previous_token(lent).end, ", ${said})")
+		cut = Edits.deletion(
+			src,
+			{
+				start: keyword.start,
+				end: keyword.end,
+				side: SpacesAfter,
+			},
+		)
+		marked = KavaState.with_edits(lent, { strip_edits: [cut], checked_edits: [opened, closed] })
+		{ ..marked, argument_holds: marked.argument_holds.append({ index: first, hold: Lent }) }
 	}
 }
