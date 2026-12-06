@@ -296,6 +296,20 @@ Runtime :: [].{
 	property_not_compiled : Str
 	property_not_compiled = "runtime_property_not_compiled"
 
+	## The stop of a conversion that would call the program's code: an
+	## object (`rdi`) with a `toString` or `valueOf` (the string at `rsi`),
+	## its own or its class's, met where node calls it to make the object a
+	## string or a number (`not_compiled_items`).
+	conversion_not_compiled : Str
+	conversion_not_compiled = "runtime_conversion_not_compiled"
+
+	## The routine that stops at `conversion_not_compiled` when the value
+	## `rdi` is an object with the property named by the string at `rsi`,
+	## its own or its class's (`conversion_items`); it keeps `rdi` and
+	## `rsi`, and changes `rax`, `rcx`, `rdx` and `r8` to `r11`.
+	conversion_check : Str
+	conversion_check = "runtime_conversion_check"
+
 	## The innermost `try`'s handler record, or 0.
 	handler_place : X86.Mem
 	handler_place = Emit.mem(R13, 16)
@@ -1040,7 +1054,9 @@ string_items = {
 		.concat([
 			Emit.jmp("runtime_text_of_unknown"),
 			# An array is its items' texts joined with `,`; a plain object is
-			# `[object Object]`; an error is its name and its message.
+			# `[object Object]`; an error is its name and its message. An
+			# object with a `toString`, its own or its class's, stops: node
+			# calls it, and the runtime calls no code of the program here.
 			Emit.mark("runtime_text_of_array"),
 			Emit.address_of(Rsi, Runtime.comma_text),
 			Emit.call(Runtime.join),
@@ -1049,6 +1065,8 @@ string_items = {
 		.concat([
 			Emit.ret,
 			Emit.mark("runtime_text_of_object"),
+			Emit.address_of(Rsi, "runtime_text_key_to_string"),
+			Emit.call(Runtime.conversion_check),
 			Emit.mov(Rax, Rdi),
 		])
 		.concat(RuntimeBuilders.unboxed_items(Rax))
@@ -1260,8 +1278,19 @@ operator_items = {
 			Emit.mark("runtime_add_stop"),
 		])
 		.concat(RuntimeBuilders.stopping_items("runtime_text_add_not_compiled"))
+		# node calls an object's `valueOf` before its `toString` here: an
+		# object with one stops as `runtime_text_of` stops at `toString`.
 		.concat([
 			Emit.mark("runtime_add_texts"),
+			Emit.save(Rdi),
+			Emit.save(Rsi),
+		])
+		.concat(valued_items("runtime_add_left_valued"))
+		.concat([Emit.load(Rdi, Emit.mem(Rsp, 0))])
+		.concat(valued_items("runtime_add_right_valued"))
+		.concat([
+			Emit.restore(Rsi),
+			Emit.restore(Rdi),
 			Emit.save(Rsi),
 			Emit.call("runtime_text_of"),
 			Emit.restore(Rsi),
@@ -1437,6 +1466,19 @@ operator_items = {
 	].join()
 }
 
+## The statements that check the value in `rdi`, when it is an object, for
+## a `valueOf` (`Runtime.conversion_check`); `label` names their way past.
+## They change `rsi` and what the check changes.
+valued_items : Str -> List(Assembly.Statement)
+valued_items = |label|
+	RuntimeBuilders.tag_load_items(Rdi).concat([
+		Emit.cmp_imm(Rcx, Boxing.object_tag),
+		Emit.jcc(Ne, label),
+		Emit.address_of(Rsi, "runtime_text_key_value_of"),
+		Emit.call(Runtime.conversion_check),
+		Emit.mark(label),
+	])
+
 ## `runtime_get_property`: a string's or an array's `length`.
 property_items : List(Assembly.Statement)
 property_items =
@@ -1519,6 +1561,48 @@ property_items =
 			Emit.ret,
 		])
 		.concat(not_compiled_items)
+		.concat(conversion_items)
+
+## `Runtime.conversion_check`: the object `rdi` (boxed) holding the key at
+## `rsi`, its own (`runtime_object_entry`) or its class's table's (as
+## ObjectTable's `inherited_items` reads it), stops at
+## `Runtime.conversion_not_compiled`; else it returns, `rdi` and `rsi` kept.
+## A class's table holds the methods of the classes it extends too.
+conversion_items : List(Assembly.Statement)
+conversion_items = [
+	[Emit.mark(Runtime.conversion_check), Emit.save(Rdi)],
+	RuntimeBuilders.unboxed_items(Rdi),
+	[
+		Emit.save(Rdi),
+		Emit.save(Rsi),
+		Emit.call("runtime_object_entry"),
+		Emit.restore(Rsi),
+		Emit.restore(Rdi),
+		Emit.test(Rax, Rax),
+		Emit.jcc(Ne, "runtime_conversion_found"),
+	],
+	RuntimeBuilders.instance_jump_items("runtime_conversion_table"),
+	[
+		Emit.restore(Rdi),
+		Emit.ret,
+		Emit.mark("runtime_conversion_table"),
+		Emit.load(Rdi, Emit.mem(Rdi, 16)),
+		Emit.load(Rdi, Emit.mem(Rdi, 8)),
+	],
+	RuntimeBuilders.unboxed_items(Rdi),
+	[
+		Emit.save(Rsi),
+		Emit.call("runtime_object_entry"),
+		Emit.restore(Rsi),
+		Emit.restore(Rdi),
+		Emit.test(Rax, Rax),
+		Emit.jcc(Ne, Runtime.conversion_not_compiled),
+		Emit.ret,
+		Emit.mark("runtime_conversion_found"),
+		Emit.restore(Rdi),
+		Emit.jmp(Runtime.conversion_not_compiled),
+	],
+].join()
 
 ## **THE STOPS THAT NAME WHAT THEY MET.** A read the runtime doesn't
 ## compile stops with the facts it had: `runtime_property_not_compiled`
@@ -1602,9 +1686,10 @@ not_compiled_items = {
 		Emit.address_of(Rsi, text),
 		Emit.call("runtime_concat"),
 	]
-	property = [
+	# The property's stop, `end` the text after the receiver's kind.
+	property = |label, end| [
 		[
-			Emit.mark(Runtime.property_not_compiled),
+			Emit.mark(label),
 			Emit.save(Rdi),
 			Emit.address_of(Rdi, "runtime_text_property_named"),
 			Emit.call("runtime_concat"),
@@ -1618,9 +1703,11 @@ not_compiled_items = {
 			Emit.restore(Rdi),
 			Emit.call("runtime_concat"),
 		],
-		joined({ text: "runtime_text_not_compiled_end" }),
+		joined({ text: end }),
 		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
 	]
+	read = property(Runtime.property_not_compiled, "runtime_text_not_compiled_end")
+	conversion = property(Runtime.conversion_not_compiled, "runtime_text_conversion_end")
 	index = [
 		[
 			Emit.mark("runtime_index_not_compiled"),
@@ -1642,7 +1729,7 @@ not_compiled_items = {
 		joined({ text: "runtime_text_not_compiled_end" }),
 		[Emit.mov(Rsi, Rax), Emit.jmp(RuntimeBuilders.stop)],
 	]
-	[kind_text, property, index].join().join()
+	[kind_text, read, conversion, index].join().join()
 }
 
 ## At `label`, node's TypeError for an index of `undefined` or `null` in

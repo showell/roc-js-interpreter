@@ -285,8 +285,13 @@ ValueRules :: [].{
 					Ok(Str.join_with($parts, ","))
 				}
 			}
-			Object(_) => Ok("[object Object]")
-			Instance(_, _) => Ok("[object Object]")
+			Object(_) | Instance(_, _) => {
+				if ValueRules.has_conversion(cells, { subject, key: "toString" }) {
+					Err(Unsupported(ValueRules.conversion_unsupported("toString")))
+				} else {
+					Ok("[object Object]")
+				}
+			}
 			MapOf(_) => Ok("[object Map]")
 			SetOf(_) => Ok("[object Set]")
 			Failure(name, "") => Ok(Heap.error_name_text(name))
@@ -294,6 +299,42 @@ ValueRules :: [].{
 			_ => Err(Unsupported("unsupported: turning a function or a builtin object into text"))
 		}
 	}
+
+	# Whether `subject` is an object or a class's instance with a property
+	# `key`, its own or its class's: `toString` or `valueOf`, a method node
+	# calls to make the object a string or a number. The rules run no
+	# function of the program, so a conversion that would call one is
+	# refused by name (`conversion_unsupported`), never `[object Object]`.
+	has_conversion : List(Heap.Cell), { subject : Heap.Value, key : Str } -> Bool
+	has_conversion = |cells, { subject, key }| match subject {
+		Reference(id) => match Heap.cell_at(cells, id) {
+			Object(properties) => Heap.has_property(properties, key)
+			Instance(class, properties) => {
+				read = Heap.instance_property(cells, { class, properties, key })
+				match read {
+					Ok(_) => True
+					Err(Missing) => False
+				}
+			}
+			_ => False
+		}
+		_ => False
+	}
+
+	conversion_unsupported : Str -> Str
+	conversion_unsupported = |key|
+		"unsupported: the property `${key}` of an object, which node would call here"
+
+	# The text `+` makes of a value. node calls an object's `valueOf` before
+	# its `toString` there, so an object with one is refused as `text_of`
+	# refuses an object with its own `toString`.
+	added_text : List(Heap.Cell), Heap.Value -> Try(Str, [Unsupported(Str)])
+	added_text = |cells, subject|
+		if ValueRules.has_conversion(cells, { subject, key: "valueOf" }) {
+			Err(Unsupported(ValueRules.conversion_unsupported("valueOf")))
+		} else {
+			ValueRules.text_of(cells, subject)
+		}
 
 	# The property key a value names, as `o[k]` reads it.
 	key_of : Heap.Value -> Try(Str, [Unsupported(Str)])
@@ -653,8 +694,8 @@ ValueRules :: [].{
 				}
 				if is_texty(left) or is_texty(right) {
 					match (
-						ValueRules.text_of(machine.cells, left),
-						ValueRules.text_of(machine.cells, right),
+						ValueRules.added_text(machine.cells, left),
+						ValueRules.added_text(machine.cells, right),
 					) {
 						(Ok(x), Ok(y)) => { machine: machine, value: Text(Str.concat(x, y)) }
 						(Err(Unsupported(why)), _) => ValueRules.fault_got(

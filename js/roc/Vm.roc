@@ -1143,16 +1143,28 @@ ordering_of! : Canvas.Host, Bytecode.Program, Machine.Machine, { compare : Heap.
 ordering_of! = |host, program, machine, { compare, left, right, at }|
 	match compare {
 		Undefined => {
-			order = match (left, right) {
-				(Undefined, Undefined) => Same
-				(Undefined, _) => After
-				(_, Undefined) => Before
+			texts = match (left, right) {
+				(Undefined, Undefined) => Ok(Same)
+				(Undefined, _) => Ok(After)
+				(_, Undefined) => Ok(Before)
 				_ => match (ValueRules.text_of(machine.cells, left), ValueRules.text_of(machine.cells, right)) {
-					(Ok(x), Ok(y)) => ValueRules.ordering_of_text(x, y)
-					_ => Same
+					(Ok(x), Ok(y)) => Ok(ValueRules.ordering_of_text(x, y))
+					(Err(Unsupported(why)), _) => Err(why)
+					(_, Err(Unsupported(why))) => Err(why)
 				}
 			}
-			{ machine: machine, order: order }
+			# A text the rules refuse stops the sort by name, never a guess.
+			match texts {
+				Ok(order) => { machine: machine, order: order }
+				Err(why) => {
+					machine: if Machine.is_running(machine) {
+						Machine.with_fault(machine, "${why}${ValueRules.line_note(at)}")
+					} else {
+						machine
+					},
+					order: Same,
+				}
+			}
 		}
 		_ => {
 			if !Machine.is_running(machine) {

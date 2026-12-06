@@ -79,6 +79,7 @@ const ALLOWED = {
   ["Runtime.roc both_numbers [number in Rsi] -> other"] = "the second operand's test, as the first's",
   ["Runtime.roc object_added_items [array_tag] -> falls to operator_items : List(Assembly.Statement)"] = "`+`'s array and object chain: see `+`'s note",
   ["Runtime.roc \"runtime_add_other\" [string_tag] -> falls to .concat(object_added_items(Rdi))"] = "`+`'s string chains: see `+`'s note",
+  ["Runtime.roc valued_items [object_tag] -> label"] = "`+`'s check of each operand for a `valueOf`: only an object holds one, and any other value goes on to runtime_text_of, which stops on a tag it doesn't know",
   ["Runtime.roc \"runtime_add_other\" [function_tag] -> falls to Emit.call(Runtime.to_number),"] = "`+`'s last chain: runtime_to_number stops on any tag but a number's or a constant's",
   -- Answers that hold for any tag.
   ["LanguageRoutines.roc Runtime.type_of [first_tag] -> \"runtime_type_of_object\""] = "typeof of every tag the chain doesn't name is `object`, an array of any layout among them",

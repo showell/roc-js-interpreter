@@ -360,7 +360,7 @@ Instructions :: [].{
 	local_appended = |machine, slot, at| {
 		piece = Machine.value_at(machine, 1)
 		match Machine.slot_value(machine, slot) {
-			Text(_) => match ValueRules.text_of(machine.cells, piece) {
+			Text(_) => match ValueRules.added_text(machine.cells, piece) {
 				Ok(tail) => {
 					taken = machine.stack.replace(machine.base + slot, Null) ?? crash "Instructions.local_appended: a slot of the frame"
 					grown = match taken.prev {
