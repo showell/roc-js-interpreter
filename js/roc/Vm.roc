@@ -1163,8 +1163,13 @@ most_short_sorted = 64
 # comparisons, one fewer than its count; when the run ends short of the
 # end, `merge_sorted!` sorts the items, the run's included, and the
 # comparisons from there on are its own, not V8's (V8 makes runs of its
-# least length by insertion and merges them, galloping). A comparison that
-# stops the machine (a throw) ends the sort.
+# least length by insertion and merges them, galloping). What differs from
+# node is only which pairs the comparator is given, in what order and how
+# many times: a comparator that counts, logs or changes something sees it,
+# and one whose answers are no consistent order may sort otherwise. A
+# consistent comparator's sorted order is node's, both sorts being stable
+# (x86/tests/sort-sizes.js holds 63, 64, 65 and 130 items). A comparison
+# that stops the machine (a throw) ends the sort.
 sort_as_v8! : Canvas.Host, V8Sort => { machine : Machine.Machine, values : List(Heap.Value) }
 sort_as_v8! = |host, { program, machine, unsorted, compare, at }| {
 	count = unsorted.len()

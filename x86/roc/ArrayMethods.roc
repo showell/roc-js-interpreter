@@ -943,7 +943,13 @@ search_items = {
 ## and on, each comparison made as V8 makes its own, the later item first,
 ## and the right run's item taken when it comes before the left's. That
 ## comparison order is this sort's, not V8's (V8 makes runs of its least
-## length by insertion and merges them, galloping). Its frame holds the array (`[rbp - 8]`), the
+## length by insertion and merges them, galloping). What differs from node
+## is only which pairs the comparator is given, in what order and how many
+## times: a comparator that counts, logs or changes something sees it, and
+## one whose answers are no consistent order may sort otherwise. A
+## consistent comparator's sorted order is node's, both sorts being stable
+## (x86/tests/sort-sizes.js holds 63, 64, 65 and 130 items). Its frame
+## holds the array (`[rbp - 8]`), the
 ## function or `undefined` (16), the count sorted (24), the list read
 ## (32), the list written (40), the run's width (48), its start (56), its
 ## middle (64) and its end (72), the left place (80), the right one (88)
