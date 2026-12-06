@@ -225,6 +225,10 @@ ValueRules :: [].{
 		Reference(id) => match Heap.cell_at(cells, id) {
 			Fun(_) => "function"
 			Builtin(_, _) => "function"
+			# `Object`, `Array` and `Number` are node's constructors, where
+			# `Math` and `console` are plain objects.
+			Namespace("Math", _) | Namespace("console", _) => "object"
+			Namespace(_, _) => "function"
 			_ => "object"
 		}
 	}
@@ -460,26 +464,11 @@ ValueRules :: [].{
 	unready_message : Str -> Str
 	unready_message = |name| "Cannot access '${name}' before initialization"
 
-	# A name declared nowhere: a builtin JavaScript has and the subset
-	# doesn't, refused, or else node's ReferenceError.
+	# A name declared nowhere: a builtin node has and the subset doesn't,
+	# refused, or else node's ReferenceError.
 	missing_name_got : ValueRules.Machine, Str, Ast.Where -> ValueRules.Got
 	missing_name_got = |machine, name, site|
-		if [
-			"globalThis",
-			"window",
-			"require",
-			"process",
-			"JSON",
-			"Symbol",
-			"Promise",
-			"Date",
-			"RegExp",
-			"parseInt",
-			"parseFloat",
-			"BigInt",
-			"Reflect",
-			"Proxy",
-		].contains(name) {
+		if Ast.is_node_global(name) {
 			ValueRules.fault_got(machine, "unsupported: the builtin `${name}`${ValueRules.line_note(site)}")
 		} else {
 			ValueRules.error_got(machine, ReferenceError, "${name} is not defined", site)

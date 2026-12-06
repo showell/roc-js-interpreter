@@ -1228,9 +1228,11 @@ expression_compiled = |state, tree|
 			}
 			compiled($state, $ops)
 		}
-		# `typeof` of a name declared nowhere is "undefined", where any other
-		# read of one throws a ReferenceError.
-		Unary(TypeOf, operand, site) if is_undeclared(state, operand) =>
+		# `typeof` of a name declared nowhere, and not one node gives
+		# (`Ast.node_global_names`), is "undefined", where any other read of
+		# one throws a ReferenceError. Of a node global the subset doesn't
+		# hold, the read below refuses it by name.
+		Unary(TypeOf, operand, site) if is_undeclared_outside_node(state, operand) =>
 			compiled(state, ops_of([PushUndefined, Unary(TypeOf, site)]))
 		Unary(operator, operand, site) => {
 			done = expression_compiled(state, operand)?
@@ -1421,11 +1423,12 @@ name_write = |reached, { name, at }| match reached {
 	Undeclared => crash "Compile.name_write: an assignment to an undeclared name is refused before it writes"
 }
 
-# Whether the expression is a name declared nowhere.
-is_undeclared : Compile.State, Ast.Expression -> Bool
-is_undeclared = |state, tree|
+# Whether the expression is a name declared nowhere, neither by the
+# program nor by node.
+is_undeclared_outside_node : Compile.State, Ast.Expression -> Bool
+is_undeclared_outside_node = |state, tree|
 	match tree {
-		Name(_, slot, _) => reached_of(state, slot).reached == Undeclared
+		Name(name, slot, _) => reached_of(state, slot).reached == Undeclared and !Ast.is_node_global(name)
 		_ => False
 	}
 
