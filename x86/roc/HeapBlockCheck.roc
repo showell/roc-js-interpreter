@@ -180,7 +180,12 @@ pointer_check_items = |kind, { at, name: _, allowed_kinds, counted }| {
 	failed = |what| HeapChecks.bad(HeapChecks.pointer_check({ kind, at, what }))
 	allowed =
 		allowed_kinds
-			.map(|target| [Emit.cmp_imm(Rdx, HeapKinds.kind_code(target)), Emit.jcc(E, "${label}_kind")])
+			.map(
+				|target| [
+					Emit.cmp_imm(Rdx, HeapKinds.kind_code(target)),
+					Emit.jcc(E, "${label}_kind"),
+				],
+			)
 			.join()
 	counts =
 		match counted {

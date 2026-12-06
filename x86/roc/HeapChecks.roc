@@ -29,7 +29,9 @@ HeapChecks :: [].{
 		at : I64,
 		what : Str,
 	} -> Str
-	pointer_check = |{ kind, at, what }| "pointer_${what}_${HeapKinds.kind_word(kind)}_${at.to_str()}"
+	pointer_check = |
+		{ kind, at, what },
+	| "pointer_${what}_${HeapKinds.kind_word(kind)}_${at.to_str()}"
 
 	## The label a heap check jumps to when it fails.
 	bad : Str -> Str

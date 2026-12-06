@@ -5772,7 +5772,10 @@ item_access = |state, { checked, instruction }|
 ## numbers are written into one (the walk widens the program's kinds before
 ## it would store another, `numbers_escape` and `integer_items_widened`), so
 ## its kind, Numbers or lower, holds each of them.
-item_stored : { array : LoweringBasics.Kind, stored : LoweringBasics.Kind } -> HeapElementKinds.ItemStored
+item_stored : {
+	array : LoweringBasics.Kind,
+	stored : LoweringBasics.Kind,
+} -> HeapElementKinds.ItemStored
 item_stored = |{ array, stored }|
 	match (array, stored) {
 		(Numbers, _) | (Integers(_), _) => InKind

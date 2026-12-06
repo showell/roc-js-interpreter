@@ -86,7 +86,9 @@ HeapCollector :: [].{
 		xmm_pushes = xmm_registers.map(
 			|xmm| [Instruction(MovqFromXmm({ to: Rax, from: xmm })), Emit.save(Rax)],
 		)
-		xmm_pops = HeapState.backwards(xmm_registers.map(|xmm| [Emit.restore(Rax), Emit.to_xmm(xmm, Rax)]))
+		xmm_pops = HeapState.backwards(
+			xmm_registers.map(|xmm| [Emit.restore(Rax), Emit.to_xmm(xmm, Rax)]),
+		)
 		[
 			[Emit.mark(HeapCollector.collect)],
 			pushes,

@@ -79,7 +79,10 @@ HeapElementKinds :: [].{
 		]
 		match stored {
 			InKind => []
-			NotNumber => [Emit.imm(Rdx, HeapElementKinds.element_code(Values)), Emit.byte_store(place, Dl)]
+			NotNumber => [
+				Emit.imm(Rdx, HeapElementKinds.element_code(Values)),
+				Emit.byte_store(place, Dl),
+			]
 			Number =>
 				[
 					Emit.byte_load(Rdx, place),

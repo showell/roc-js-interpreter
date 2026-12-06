@@ -159,8 +159,12 @@ Heap :: [].{
 	## and its text, which RuntimeTexts lays down.
 	texts : List((Str, Str))
 	texts = {
-		checked = HeapChecks.heap_checks.map(|{ name, text, subject: _ }| (HeapChecks.check_text(name), "x86: ${text}"))
-		named = HeapKinds.kinds.map(|kind| (HeapDetail.kind_text(kind), "kind ${HeapKinds.kind_word(kind)}"))
+		checked = HeapChecks.heap_checks.map(
+			|{ name, text, subject: _ }| (HeapChecks.check_text(name), "x86: ${text}"),
+		)
+		named = HeapKinds.kinds.map(
+			|kind| (HeapDetail.kind_text(kind), "kind ${HeapKinds.kind_word(kind)}"),
+		)
 		[checked, named, HeapDetail.detail_texts].join()
 	}
 

@@ -323,7 +323,9 @@ HeapState :: [].{
 	class_place = |{ offset, past }| Emit.mem_index({
 		base: R15,
 		index: offset,
-		displacement: HeapState.classes_place - HeapState.class_bytes * HeapState.least_class + past,
+		displacement: HeapState.classes_place
+			- HeapState.class_bytes * HeapState.least_class
+			+ past,
 	})
 
 	## The page table's byte of the page whose number is in `index`.
