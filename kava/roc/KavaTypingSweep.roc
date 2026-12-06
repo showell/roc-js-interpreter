@@ -193,10 +193,10 @@ KavaTypingSweep :: [].{
 	}
 
 	## A function met: its body is walked at the end of the function body (or the
-	## program) it is written in (`KavaTyping.deferred_walked`), since it runs
-	## when it is called, not where it is written; by then the walk has met every
-	## declaration it can see. Its findings stand here, in the order they report
-	## in.
+	## program) it is written in (`KavaTypingFunctions.deferred_walked`), since it
+	## runs when it is called, not where it is written; by then the walk has met
+	## every declaration it can see. Its findings stand here, in the order they
+	## report in.
 	function : KavaTypingSweep.Sweep, Ast.FunctionDefinition -> KavaTypingSweep.Sweep
 	function = |walk, definition| {
 		number = walk.bodies_met
