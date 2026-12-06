@@ -63,9 +63,9 @@ KavaTypingProved :: [].{
 	## at its `[`; `ArrayLit` an array written out in a typed place that keeps it,
 	## at its `[` (`KavaTyping.array_type`): a declaration, an argument, a
 	## `return`, a `?:` arm, an item, a field, but not a place that only reads its
-	## items (`KavaTyping.without_consumed_site`: a Set's source, a spread's);
-	## `Rest` a destructuring's rest copy of a typed array, at the rest's name
-	## (`KavaTyping.take_apart`).
+	## items (`KavaTypingSweep.without_consumed_site`: a Set's source, a
+	## spread's); `Rest` a destructuring's rest copy of a typed array, at the
+	## rest's name (`KavaTyping.take_apart`).
 	Site : { node : [Binary, Unary, Step, Call, Member, Index, ArrayLit, Rest], at : Ast.Where }
 
 	## A type the pass proved, or none.
