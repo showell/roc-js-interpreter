@@ -289,10 +289,6 @@ texts = [
 		"x86: an error's properties spread or taken by a pattern's rest are not compiled yet\n",
 	),
 	(
-		"runtime_text_index_of_place",
-		"x86: `indexOf` or `includes` from a place that is not a number is not compiled yet\n",
-	),
-	(
 		"runtime_text_index_of_sought",
 		Str.concat(
 			"x86: a string's `indexOf` or `includes` of a value that is not a string",
@@ -318,10 +314,6 @@ texts = [
 		"x86: `split` at a value that is not a string is not compiled yet\n",
 	),
 	("runtime_text_split_limit", "x86: `split` to a limit is not compiled yet\n"),
-	(
-		"runtime_text_substring_place",
-		"x86: `substring` from a place that is not a number is not compiled yet\n",
-	),
 	(
 		"runtime_text_repeat_count",
 		"x86: `repeat` of a count that is not a whole number of at least 0 is not compiled yet\n",

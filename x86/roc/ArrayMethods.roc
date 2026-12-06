@@ -701,8 +701,9 @@ search_items = {
 			Emit.restore(Rbp),
 			Emit.ret,
 		])
-	# r9: the place to start from, made whole, NaN 0, held to 2^53 in size;
-	# r11: the kind; r10: the length.
+	# r9: the place to start from, made a number as node makes it
+	# (`charAt`'s way), then whole, NaN 0, held to 2^53 in size; r11: the
+	# kind; r10: the length.
 	start = [
 		Emit.mark(Runtime.index_of),
 		Emit.mov(R11, R8),
@@ -710,9 +711,7 @@ search_items = {
 		Emit.cmp_imm(Rcx, 2),
 		Emit.jcc(B, "runtime_index_of_started"),
 	]
-		.concat(
-			RuntimeBuilders.unless_number_items({ reg: Rdx, label: "runtime_index_of_place_stop" }),
-		)
+		.concat(NumberReading.place_number_items(Rdx, [Rdi, Rsi, R11]))
 		.concat([
 			Emit.to_xmm(Xmm0, Rdx),
 			Instruction(Ucomisd({ left: Xmm0, right: Xmm0 })),
@@ -850,10 +849,8 @@ search_items = {
 		Emit.imm(Rax, RuntimeBuilders.double_bits(-1.0)),
 		Emit.mark("runtime_index_of_done"),
 		Emit.ret,
-		Emit.mark("runtime_index_of_place_stop"),
+		Emit.mark("runtime_index_of_sought_stop"),
 	]
-		.concat(RuntimeBuilders.stopping_items("runtime_text_index_of_place"))
-		.append(Emit.mark("runtime_index_of_sought_stop"))
 		.concat(RuntimeBuilders.stopping_items("runtime_text_index_of_sought"))
 	# r9: the items appended, r10 their count, r11 the place.
 	concat_item =
@@ -1398,14 +1395,9 @@ edit_items = {
 				Emit.jcc(E, "runtime_splice_counted"),
 			])
 			.concat(argument({ at: 0, reg: Rsi }))
-			# The start, as `slice` takes one: from the end when negative,
-			# held between 0 and the length.
-			.concat(
-				RuntimeBuilders.unless_number_items({
-					reg: Rsi,
-					label: "runtime_slice_not_a_number",
-				}),
-			)
+			# The start, as `slice` takes one: made a number as node makes it,
+			# from the end when negative, held between 0 and the length.
+			.concat(NumberReading.place_number_items(Rsi, [R9, R11]))
 			.concat(
 				RuntimeBuilders.integer_place_items({
 					reg: Rsi,
@@ -1433,12 +1425,10 @@ edit_items = {
 				Emit.jcc(E, "runtime_splice_counted"),
 			])
 			.concat(argument({ at: 1, reg: Rdx }))
-			.concat(
-				RuntimeBuilders.unless_number_items({
-					reg: Rdx,
-					label: "runtime_slice_not_a_number",
-				}),
-			)
+			# The count made a number the same way; what follows the start is
+			# worked out again after the call, which changes `rax`.
+			.concat(NumberReading.place_number_items(Rdx, [Rsi, R9, R11]))
+			.concat([Emit.mov(Rax, R9), Emit.minus(Rax, Rsi)])
 			.concat(
 				RuntimeBuilders.integer_place_items({
 					reg: Rdx,

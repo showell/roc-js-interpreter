@@ -27,6 +27,7 @@ import Assembly
 import Boxing
 import Emit
 import Heap
+import NumberReading
 import ObjectTable
 import Runtime
 import RuntimeBuilders
@@ -97,10 +98,13 @@ StringMethods :: [].{
 		replace_items,
 	].join()
 
+	## A string method is found by its name, with its number in the table.
 	expect StringMethods.numbered_method("charAt") == Ok({
 		method: { name: "charAt", routine: Runtime.char_at },
 		number: 0,
 	})
+
+	## An array's method shared by name is no string method here.
 	expect StringMethods.numbered_method("indexOf") == Err(NotAStringMethod)
 }
 
@@ -321,11 +325,12 @@ case_items = [
 ].join()
 
 ## `substring`: each place `undefined` takes its default (0, the length
-## `r9`), a NaN or a negative one 0 and one past the length the length; the
-## two are put in order and the string cut between them.
+## `r9`); any other is made a number as node makes it (`charAt`'s way), a
+## NaN or a negative one 0 and one past the length the length; the two are
+## put in order and the string cut between them.
 substring_items : List(Assembly.Statement)
 substring_items = {
-	held = |{ reg, label, unset }|
+	held = |{ reg, label, unset, kept }|
 		[
 			Emit.imm(Rax, Boxing.undefined_bits),
 			Emit.cmp(reg, Rax),
@@ -334,12 +339,7 @@ substring_items = {
 			Emit.jmp("${label}_held"),
 			Emit.mark("${label}_given"),
 		]
-			.concat(
-				RuntimeBuilders.unless_number_items({
-					reg,
-					label: "runtime_string_substring_stop",
-				}),
-			)
+			.concat(NumberReading.place_number_items(reg, kept))
 			.concat([
 				Emit.to_xmm(Xmm0, reg),
 				Instruction(Cvtsi2sd({ to: Xmm1, from: R9 })),
@@ -364,11 +364,13 @@ substring_items = {
 			reg: Rsi,
 			label: "runtime_string_substring_start",
 			unset: Emit.zero(Rsi),
+			kept: [R9, R10, Rdx],
 		}),
 		held({
 			reg: Rdx,
 			label: "runtime_string_substring_end",
 			unset: Emit.mov(Rdx, R9),
+			kept: [R9, R10, Rsi],
 		}),
 		[
 			Emit.cmp(Rsi, Rdx),
@@ -379,9 +381,7 @@ substring_items = {
 			Emit.mark("runtime_string_substring_ordered"),
 			Emit.minus(Rdx, Rsi),
 			Emit.jmp(cut_label),
-			Emit.mark("runtime_string_substring_stop"),
 		],
-		RuntimeBuilders.stopping_items("runtime_text_substring_place"),
 	].join()
 }
 
