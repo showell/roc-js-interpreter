@@ -1548,18 +1548,20 @@ KavaReaderGrammar :: [].{
 		code = reader.code
 		inside = KavaState.with_code(KavaState.advance(reader), Ghostly)
 		uses_before = inside.uses.len()
-		ended = if KavaState.is_word(inside, "let") {
-			KavaReaderGrammar.declaration_statement(inside, Let)?
+		declared = if KavaState.is_word(inside, "let") {
+			Declared(Let)
 		} else if KavaState.is_word(inside, "const") {
-			KavaReaderGrammar.declaration_statement(inside, Const)?
+			Declared(Const)
 		} else {
-			KavaReaderGrammar.statement(inside)?
+			Undeclared
 		}
-		named = if KavaState.is_word(inside, "let") or KavaState.is_word(inside, "const") {
-			bound = KavaReaderUses.bound_names(ended, uses_before)
-			{ ..ended, ghost_names: List.concat(ended.ghost_names, bound) }
-		} else {
-			ended
+		named = match declared {
+			Declared(kind) => {
+				ended = KavaReaderGrammar.declaration_statement(inside, kind)?
+				bound = KavaReaderUses.bound_names(ended, uses_before)
+				{ ..ended, ghost_names: List.concat(ended.ghost_names, bound) }
+			}
+			Undeclared => KavaReaderGrammar.statement(inside)?
 		}
 		Ok(KavaState.ghost_deleted(KavaState.with_code(named, code), keyword))
 	}
