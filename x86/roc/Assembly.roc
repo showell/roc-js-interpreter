@@ -65,6 +65,12 @@ Assembly :: [].{
 			Instruction(_) | Mark(_) | SlowMark(_) | Data(_) => Err(NamesNone)
 		}
 
+	## The instruction a `LeaTo` is, its distance to the label aside (0 until
+	## `laid_out` patches it): a `lea` relative to the next instruction, so
+	## what it reads and writes is that instruction's (it reads no register).
+	lea_of_label : X86.Register -> X86.Instruction
+	lea_of_label = |to| Lea({ to, from: Rip(0) })
+
 	## The code for `items`, or the first label one names that none marks,
 	## or the first label marked twice.
 	assemble : List(Assembly.Statement) -> Try(List(U8), [UnknownLabel(Str), DuplicateLabel(Str)])
@@ -105,7 +111,7 @@ Assembly :: [].{
 					$fixups = $fixups.append({ end: $bytes.len(), label })
 				}
 				LeaTo({ to, label }) => {
-					$bytes = X86.append_instruction($bytes, Lea({ to, from: Rip(0) }))
+					$bytes = X86.append_instruction($bytes, Assembly.lea_of_label(to))
 					$fixups = $fixups.append({ end: $bytes.len(), label })
 				}
 				Distance(label) => {

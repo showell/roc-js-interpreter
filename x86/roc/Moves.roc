@@ -37,10 +37,16 @@
 ## index), and over jumps: a jump reads what its label reads, and a
 ## conditional jump that and what the way it falls to reads.
 ## `settled_labels` finds what each label reads by walking the program
-## backward again until no label's set grows. Any other instruction (a call,
+## backward again until no label's set grows. A declared stop
+## (`RuntimeBuilders.stop_declarations`) reads only what it declares, its
+## argument and the runtime's registers, though its code calls: it never
+## comes back, so nothing after it reads a register. A `lea` of a label is
+## the `lea` it assembles to (`Assembly.lea_of_label`): it writes its
+## register and reads none. Any other instruction (a call,
 ## a `ret`, a `syscall`, a 64-bit divide, `rep movsb`) and any other statement (a
-## call of a label, a `lea` of one, data) reads every register, and so does
-## a label whose address is taken (by a call, a `lea` or a distance), so
+## call of a label, data) reads every register, and so does
+## a label whose address is taken (by a call, a `lea` or a distance), even
+## a stop's, so
 ## nothing is taken out that a way the walk can't follow may read. Two moves
 ## are joined only with no label a statement names between them (the
 ## lowering marks every instruction's place, and a label nothing names is
@@ -58,6 +64,7 @@
 ## operation on doubles is scalar), so a `movq` into one counts as a copy
 ## of the whole.
 import Assembly
+import RuntimeBuilders
 import X86
 
 Moves :: [].{
@@ -529,23 +536,45 @@ marked_labels = |statements| {
 	$marked
 }
 
-## The registers read at a label: every one at a label whose address is taken, else what the walk
-## has found so far (none, before it has passed the label).
+## The registers read at a label: every one at a label whose address is
+## taken, else what a declared stop declares (`stop_units`), else what the
+## walk has found so far (none, before it has passed the label).
 label_reads : Labels, Str -> U32
 label_reads = |labels, label|
 	if is_addressed(labels, label) {
 		every_unit
 	} else {
-		match labels.reads.get(label) {
-			Ok(reads) => reads
-			Err(_) if labels.marked.contains(label) => 0
+		match stop_units.get(label) {
+			Ok(units) => units
 			Err(_) =>
-				match labels.outside.get(label) {
+				match labels.reads.get(label) {
 					Ok(reads) => reads
-					Err(_) => 0
+					Err(_) if labels.marked.contains(label) => 0
+					Err(_) =>
+						match labels.outside.get(label) {
+							Ok(reads) => reads
+							Err(_) => 0
+						}
 				}
 		}
 	}
+
+## What a jump to each declared stop reads, as bits: what it declares
+## (`RuntimeBuilders.stop_declarations`), the runtime's registers, and `rsp`
+## and `rbp`, which are always read. A label not declared there isn't in it,
+## so a walk finds its reads.
+stop_units : Dict(Str, U32)
+stop_units = {
+	var $units = Dict.empty()
+	for { label, reads } in RuntimeBuilders.stop_declarations {
+		var $bits = frame_units
+		for register in reads.concat(RuntimeBuilders.runtime_registers) {
+			$bits = both($bits, general_unit(register))
+		}
+		$units = $units.insert(label, $bits)
+	}
+	$units
+}
 
 ## Whether a label's address is taken, here or beside.
 is_addressed : Labels, Str -> Bool
@@ -556,13 +585,14 @@ is_addressed = |
 
 ## The registers read before a statement that is neither an instruction nor
 ## a label, given those read after it: a jump's are its label's, a
-## conditional jump's both, and every one before anything else (a call, a
-## `lea` of a label, data).
+## conditional jump's both, a `lea` of a label its instruction's, and every
+## one before anything else (a call, data, a distance).
 read_before_flow : Assembly.Statement, { after : U32, labels : Labels } -> U32
 read_before_flow = |statement, { after, labels }|
 	match statement {
 		JmpTo(label) => label_reads(labels, label)
 		JccTo({ condition: _, label }) => both(after, label_reads(labels, label))
+		LeaTo({ to, label: _ }) => read_before(Assembly.lea_of_label(to), after)
 		_ => every_unit
 	}
 
@@ -599,8 +629,9 @@ settled_labels = |statements, { named, beside, walk }| {
 			$at = $at - 1
 			statement = statements.get($at) ?? crash "Moves.settled_labels: a statement"
 			match statement {
-				Mark(label) | SlowMark({ label, done: _ }) =>
-					if named.contains(label) and !is_addressed($labels, label) {
+				Mark(label) | SlowMark({ label, done: _ }) => {
+					walked = !is_addressed($labels, label) and !stop_units.contains(label)
+					if named.contains(label) and walked {
 						known = label_reads($labels, label)
 						now = both(known, $read)
 						if now != known {
@@ -608,6 +639,7 @@ settled_labels = |statements, { named, beside, walk }| {
 							$grown = True
 						}
 					}
+				}
 				Instruction(instruction) => {
 					$read = read_before(instruction, $read)
 				}
@@ -948,4 +980,36 @@ expect {
 		Instruction(Ret),
 	]
 	trims_to(body, body)
+}
+
+## A jump to a declared stop reads only what the stop declares: before
+## `lea rsi, text; jmp runtime_kava_trap` a move into `r11` or `r9` goes;
+## before the heap's block stop, which reads `r9`, the move into `r9` stays.
+## The same code at a label not declared keeps both, and so does a declared
+## stop whose address is taken.
+expect {
+	moved = [
+		Assembly.Statement.Instruction(MovRegReg({ to: R11, from: Rax })),
+		Instruction(MovRegReg({ to: R9, from: Rax })),
+	]
+	stopping = |label, kept|
+		[
+			kept,
+			[
+				LeaTo({ to: Rsi, label: "text" }),
+				JmpTo(label),
+				Mark(label),
+				Instruction(Syscall),
+				Mark("text"),
+				Data([0]),
+			],
+		].join()
+	trap = RuntimeBuilders.kava_trap
+	block = RuntimeBuilders.heap_block_stop
+	r9_kept = moved.drop_first(1)
+	addressed = stopping(trap, moved).concat([LeaTo({ to: Rax, label: trap })])
+	trims_to(stopping(trap, moved), stopping(trap, []))
+		and trims_to(stopping(block, moved), stopping(block, r9_kept))
+		and trims_to(stopping("quit", moved), stopping("quit", moved))
+		and trims_to(addressed, addressed)
 }

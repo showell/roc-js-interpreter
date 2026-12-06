@@ -120,17 +120,33 @@ RuntimeBuilders :: [].{
 	## none of the frame, so FrameValues drops the stores before it that
 	## nothing else loads. This list is their one declaration;
 	## `stops_checked` holds it to the runtime's code, both ways.
-	stop_routines : List(Str)
-	stop_routines = [
-		RuntimeBuilders.stop,
-		RuntimeBuilders.kava_trap,
-		RuntimeBuilders.no_heap,
-		RuntimeBuilders.write_failed,
-		RuntimeBuilders.heap_stop,
-		RuntimeBuilders.heap_block_stop,
-		RuntimeBuilders.heap_page_stop,
-		RuntimeBuilders.heap_address_stop,
+	##
+	## **WHAT EACH STOP READS** of the registers a jump to it hands over: its
+	## argument (the text at `rsi`, a heap check's subject at `r8` or `r9`),
+	## or none. Besides these, every stop reads the runtime's own registers
+	## (`runtime_registers`), which hold the heap's state. So a jump to one
+	## reads only these (Moves), and a move into any other register just
+	## before it is dead.
+	stop_declarations : List({ label : Str, reads : List(X86.Register) })
+	stop_declarations = [
+		{ label: RuntimeBuilders.stop, reads: [Rsi] },
+		{ label: RuntimeBuilders.kava_trap, reads: [Rsi] },
+		{ label: RuntimeBuilders.no_heap, reads: [] },
+		{ label: RuntimeBuilders.write_failed, reads: [] },
+		{ label: RuntimeBuilders.heap_stop, reads: [Rsi] },
+		{ label: RuntimeBuilders.heap_block_stop, reads: [Rsi, R9] },
+		{ label: RuntimeBuilders.heap_page_stop, reads: [Rsi, R8] },
+		{ label: RuntimeBuilders.heap_address_stop, reads: [Rsi, R9] },
 	]
+
+	stop_routines : List(Str)
+	stop_routines = RuntimeBuilders.stop_declarations.map(|declared| declared.label)
+
+	## The registers the runtime keeps for itself from the start (`r12` the
+	## stack's limit, `r13` its own places and the output buffer, `r14` the
+	## heap's end, `r15` the heap's state), which every stop reads.
+	runtime_registers : List(X86.Register)
+	runtime_registers = [R12, R13, R14, R15]
 
 	## The labels of `statements` that stop the program: each of
 	## `stop_routines`, and each label whose code is `stopping_items`' (the
