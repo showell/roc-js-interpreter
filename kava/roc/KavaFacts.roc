@@ -11,11 +11,11 @@
 ## conversion's `kava: toI32 of <value> traps: no i32 holds it (<file>, line
 ## <n>, column <n>)`, whose value is only known as the program runs, so it
 ## comes as the text before it and the text after. The operator and its
-## place are the ones `KavaTyping.patches_of` names for the same trap (its
+## place are the ones `KavaTypingPatches.patches_of` names for the same trap (its
 ## twin: a change to one is a change to look at in the other).
 import KavaState
-import KavaTyping
 import KavaTypingOperands
+import KavaTypingPatches
 import KavaTypingProved
 import KavaTypingShapes
 
@@ -125,7 +125,7 @@ KavaFacts :: [].{
 			# An item store's (R1), placed at its target's `[`, as checked
 			# mode's patch places it.
 			Stored => {
-				bracket = KavaTyping.store_parts(reader, index).bracket
+				bracket = KavaTypingPatches.store_parts(reader, index).bracket
 				{
 					..blank,
 					overflow: "kava: item stored outside the array: `[]` (${placed(bracket)})",
