@@ -48,6 +48,20 @@ function tests(n, c) {
 }
 console.log(tests(5, null));
 
+// Tested by a skip whose answer is dropped: the object is truthy, so
+// `bump` is never called (a placeholder `undefined` would call it).
+let calls = 0;
+function bump() {
+  calls = calls + 1;
+  return 0;
+}
+function skipped(n) {
+  const p = { x: n };
+  p || bump();
+  return [p.x, calls];
+}
+console.log(skipped(12));
+
 // A spread of it.
 function spread(n) {
   const p = { x: n };

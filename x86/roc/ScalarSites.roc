@@ -356,6 +356,16 @@ expect decided_keys([
 	"console.log(f(1, 2));",
 ]) == []
 
+## Tested by a skip whose answer is dropped (`p || f()` as a statement):
+## no read is merged, so only the skip's sight of it refuses it; a
+## placeholder there would call `f`.
+expect decided_keys([
+	"let calls = 0;",
+	"function bump() { calls = calls + 1; return 0; }",
+	"function f(n) { const p = { x: n }; p || bump(); return p.x; }",
+	"console.log(f(1), calls);",
+]) == []
+
 ## Tested as a condition: refused.
 expect decided_keys([
 	"function f(n) { const p = { x: n }; if (p) { return p.x; } return 0; }",
