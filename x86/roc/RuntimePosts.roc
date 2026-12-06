@@ -1,11 +1,12 @@
 ## This module runs Lowering's post-passes (Jumps, Forwarding, Moves, then
-## Jumps again) over a program with the runtime's statements done once,
-## when js-x86 is built, rather than on every compile. The runtime is most
-## of what a small program's passes walk (7,447 statements, about 20 ms of
-## the fib race's 45).
+## Jumps again, then LoopRotation over the program's own code) over a
+## program with the runtime's statements done once, when js-x86 is built,
+## rather than on every compile. The runtime is most of what a small
+## program's passes walk (7,447 statements, about 20 ms of the fib race's
+## 45).
 ##
 ## **WHAT IS COMPILED IS THE SAME, BYTE FOR BYTE**, as the passes make of
-## the whole (`posts_of_whole`): the program's own statements
+## the whole (`posts_of_program`): the program's own statements
 ## (`program_statements`: the start and the functions), then the runtime's
 ## (`RuntimeCode.items`), then `tail_statements` (the texts and the closure records).
 ##
@@ -54,6 +55,7 @@
 import Assembly
 import Forwarding
 import Jumps
+import LoopRotation
 import Moves
 import ObjectTable
 import Runtime
@@ -79,10 +81,37 @@ RuntimePosts :: [].{
 				{ statements, way: "beside (${tries_text}, ${passed_text}, ${seed_text})" }
 			}
 			Err(Apart(why)) => {
-				whole = program_statements.concat(RuntimeCode.items).concat(tail_statements)
-				{ statements: RuntimePosts.posts_of_whole(whole), way: why }
+				rest_statements = RuntimeCode.items.concat(tail_statements)
+				{
+					statements: RuntimePosts.posts_of_program({
+						program_statements,
+						rest_statements,
+					}),
+					way: why,
+				}
 			}
 		}
+
+	## The post-passes over the program's statements and the rest (the
+	## runtime's and the tail's), as `posts` makes them: `posts_of_whole`
+	## over the two with the seam between them, then LoopRotation over the
+	## program's code alone, the part before the seam, and the seam taken
+	## out. The seam changes nothing the passes make: the program's code ends
+	## with a `ret` or a `jmp`, after which Forwarding and Moves know nothing
+	## already, and a `jmp` to just after it, which the seam would keep, is a
+	## program `posts` passes this way, never beside (`ends_apart`). Only the
+	## program's code is rotated, the runtime's being done once, so a compile
+	## walks no more than its own code (LoopRotation's walk over the whole
+	## cost the dev build 3% to 12% of a race's compile).
+	posts_of_program : {
+		program_statements : List(Assembly.Statement),
+		rest_statements : List(Assembly.Statement),
+	} -> List(Assembly.Statement)
+	posts_of_program = |{ program_statements, rest_statements }| {
+		done = RuntimePosts.posts_of_whole(program_statements.append(seam).concat(rest_statements))
+		at = done.find_first_index(is_seam) ?? crash "RuntimePosts.posts_of_program: the seam"
+		LoopRotation.loops_rotated(done.take_first(at)).concat(done.drop_first(at + 1))
+	}
 
 	## The post-passes over a whole program's statements: Jumps first, so
 	## that the labels its threading leaves unnamed (an item read's `done`) no
@@ -1536,7 +1565,7 @@ trial_posts = |{ program_statements, tail_statements, passed }| {
 
 	# The program's code, the units as they stand or as they were passed
 	# with it, then the tail.
-	var $out = second_cut.code_statements
+	var $out = LoopRotation.loops_rotated(second_cut.code_statements)
 	for at in 0..<units.len() {
 		unit = units.get(at) ?? crash "RuntimePosts.trial_posts: a unit"
 		if passed.contains(at) {
@@ -1944,7 +1973,7 @@ expect {
 }
 
 ## A program posted both ways: `posts`' answer, and whether it assembles to
-## the bytes `posts_of_whole` makes of the whole.
+## the bytes `posts_of_program` makes of the whole.
 posted_both_ways : List(Assembly.Statement),
 List(Assembly.Statement) -> {
 	done : { statements : List(Assembly.Statement), way : Str },
@@ -1952,7 +1981,59 @@ List(Assembly.Statement) -> {
 }
 posted_both_ways = |program_statements, tail_statements| {
 	done = RuntimePosts.posts({ program_statements, tail_statements })
-	with_runtime = program_statements.concat(RuntimeCode.items)
-	whole = RuntimePosts.posts_of_whole(with_runtime.concat(tail_statements))
+	rest_statements = RuntimeCode.items.concat(tail_statements)
+	whole = RuntimePosts.posts_of_program({ program_statements, rest_statements })
 	{ done, same: Assembly.assemble(done.statements) == Assembly.assemble(whole) }
+}
+
+## A program with a loop is rotated beside the runtime as over the whole.
+expect {
+	main = "runtime_posts_loop_main"
+	frame = Assembly.Statement.Instruction(MovRegImm({ to: R9, value: 0 }))
+	program_statements = Runtime.start_items(main).concat([
+		Mark(main),
+		frame,
+		Mark("loop_head"),
+		Instruction(
+			AluMem({
+				operation: Cmp,
+				to: R9,
+				from: Based({
+					base: Rbp,
+					index: NoIndex,
+					displacement: -16,
+				}),
+			}),
+		),
+		JccTo({ condition: Ge, label: "loop_exit" }),
+		Instruction(
+			AluImm({
+				operation: Add,
+				to: R9,
+				value: 1,
+			}),
+		),
+		JmpTo("loop_head"),
+		Mark("loop_exit"),
+		Instruction(
+			MovMemReg({
+				to: Based({
+					base: Rbp,
+					index: NoIndex,
+					displacement: -24,
+				}),
+				from: R9,
+			}),
+		),
+		JmpTo(Runtime.run_timers),
+	])
+	{ done, same } = posted_both_ways(program_statements, [])
+	rotated = done.statements.any(
+		|statement|
+			match statement {
+				Mark(label) => label == "loop_rotation_body_loop_head"
+				_ => False
+			},
+	)
+	same and rotated and done.way.starts_with("beside")
 }

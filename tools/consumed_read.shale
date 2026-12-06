@@ -153,7 +153,6 @@ local plant_paths = {} for p in PLANTS do if has_key(p, "path") then push(plant_
 const HELD = {
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(slot))", why = "the list is capped at most_guesses, so a copy is bounded"},
   {path = "x86/roc/FieldSlots.roc", shape = "dict_regrow", text = "$slots = $slots.insert(key, guesses.append(place))", why = "the list is capped at most_guesses, so a copy is bounded"},
-  {path = "x86/roc/RuntimePosts.roc", shape = "field_taken", text = "$out = $out.concat(second_cut.passed.get(at) ?? [])", why = "one copy of the code a trial, never one a statement: linear"},
   {path = "x86/roc/FrameValues.roc", shape = "field_taken", text = "$immediates = $immediates.insert(number, value)", why = "one copy of a frame's immediates a join; not measured"},
   {path = "kava/roc/KavaContracts.roc", shape = "field_taken", text = "$differences = $differences.insert(key, moved)", why = "one copy of the differences a shift; not measured"},
   {path = "kava/roc/KavaReader.roc", shape = "field_taken", text = "$typed = $typed.append({ index: parameter.index, shape })", why = "measured linear: kava/tests/compile/methods.kava counts 1.97, 1.99, 1.99 a doubling, and taking the list out first changed no count, so the build copies nothing here"},
