@@ -1447,18 +1447,24 @@ string_method_kind = |name|
 
 ## `a.push(x)` of a `boolean[]` laid out as bytes: the item's byte stored
 ## in line when the length is below the capacity, else `runtime_push_byte`,
-## which grows the items first; the answer is the new length as a double.
+## which grows the items first; the answer is the new length as a double,
+## made only when it is read (`LoweringBasics.is_answer_dropped`).
 ## A loop that pushes keeps no array's facts (LoopInvariants'
 ## `keeps_facts_of`), so none is loaded again after the call.
 byte_push_items :
 	LoweringBasics.Site, { receiver : X86.Mem, pushed : X86.Mem } -> List(Assembly.Statement)
 byte_push_items = |site, { receiver, pushed }| {
 	way = LoweringBasics.slow_way(site, "push")
-	answered = [
-		Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
-		Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
-		Emit.store(receiver, Rax),
-	]
+	answered =
+		if LoweringBasics.is_answer_dropped(site) {
+			[]
+		} else {
+			[
+				Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+				Instruction(MovqFromXmm({ to: Rax, from: Xmm0 })),
+				Emit.store(receiver, Rax),
+			]
+		}
 	length_place = Emit.mem(Rdi, 0)
 	byte_place = Emit.mem_index({
 		base: R8,

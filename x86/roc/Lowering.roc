@@ -1665,10 +1665,16 @@ proved_after = |site, { instruction, lowered, walked_items }| {
 			{ ..lowered, falls: topped(LoweringBasics.integer_within_type(known, range)) }
 		(Ok(Integer(range)), _) if LoweringBasics.holds_double_bits(held) => {
 			place = LoweringBasics.stack_place(site.code, top)
-			converted = LoweringBasics.site_items(
-				site,
-				|_| LoweringBasics.truncated_items({ from: place, to: place }),
-			)
+			# An answer the next `Pop` drops is never read, so it is left as it is.
+			converted =
+				if LoweringBasics.is_answer_dropped(site) {
+					[]
+				} else {
+					LoweringBasics.site_items(
+						site,
+						|_| LoweringBasics.truncated_items({ from: place, to: place }),
+					)
+				}
 			{
 				..lowered,
 				statements: lowered.statements.concat(converted),

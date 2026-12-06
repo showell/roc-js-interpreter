@@ -30,6 +30,9 @@
 ##   new. So `x[i] + y[i]` makes `i` an integer once.
 ## - **A move into a register nothing reads before it is written again is
 ##   dropped** (`dead_dropped`, backward): `mov r9, rax` then `mov r9, rcx`.
+##   So is a conversion between a general and an xmm register
+##   (`is_conversion`): a push's answer, its length made a double, that the
+##   program drops goes with the moves that carried it.
 ## - **A move through a register nothing reads after is joined into
 ##   one** (`dead_dropped` too): `mov rax, [rbp-48]` then `mov r9, rax`
 ##   becomes `mov r9, [rbp-48]`, when `rax` is written before it is read
@@ -76,7 +79,8 @@
 ## it). Lowering runs Jumps before this, so the labels Jumps leaves unnamed
 ## (an item read's `done`, once its `jmp done` is gone) end no straight
 ## run. `rsp` and `rbp` are always read. Only plain moves are
-## taken out or joined: into a general or an xmm register, from a
+## joined, and only they and the conversions are taken out: into a general
+## or an xmm register, from a
 ## register, an immediate, an address (`lea`) or a place at `rbp`; a load
 ## from anywhere else stays, so no load that could fault is lost. No store
 ## to memory is taken out, so the frame holds what it held before. The
@@ -414,6 +418,18 @@ is_plain_move = |instruction|
 		_ => False
 	}
 
+## Whether an instruction is a conversion between a general and an xmm
+## register, which may be taken out when nothing reads what it writes, as a
+## plain move is: it writes its one register and no flag, and never faults
+## (a conversion's inexact or invalid answer is a masked exception, the
+## answer as it is).
+is_conversion : X86.Instruction -> Bool
+is_conversion = |instruction|
+	match instruction {
+		Cvtsi2sd(_) | Cvttsd2si(_) | Cvtsi2sd32(_) | Cvttsd2si32(_) => True
+		_ => False
+	}
+
 ## The registers read before an instruction, given those read after it.
 read_before : X86.Instruction, U32 -> U32
 read_before = |instruction, after|
@@ -673,7 +689,9 @@ dead_dropped = |statements, { named, beside, walk }| {
 						unread = match register_accesses(instruction) {
 							Ok(
 								{ reads: _, writes },
-							) => is_plain_move(instruction) and U32.bitwise_and(writes, $read) == 0
+							) =>
+								(is_plain_move(instruction) or is_conversion(instruction))
+									and U32.bitwise_and(writes, $read) == 0
 							Err(Opaque) => False
 						}
 						if !unread {
@@ -1255,6 +1273,31 @@ expect {
 			Instruction(Ret),
 		],
 	)
+}
+
+## A length made a double and back that nothing reads goes, each conversion
+## and move of it; a conversion whose answer is read stays.
+expect {
+	dropped = [
+		Assembly.Statement.Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+		Instruction(MovqFromXmm({ to: R11, from: Xmm0 })),
+		Instruction(MovqToXmm({ to: Xmm0, from: R11 })),
+		Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		Instruction(MovRegImm({ to: Rax, value: 0 })),
+		Instruction(MovRegImm({ to: R11, value: 0 })),
+		Instruction(MovqToXmm({ to: Xmm0, from: Rcx })),
+		Instruction(Ret),
+	]
+	read = [
+		Assembly.Statement.Instruction(Cvtsi2sd({ to: Xmm0, from: Rcx })),
+		Instruction(Cvttsd2si({ to: Rax, from: Xmm0 })),
+		Instruction(MovMemReg({ to: slot(-8), from: Rax })),
+		Instruction(MovRegImm({ to: Rax, value: 0 })),
+		Instruction(MovqToXmm({ to: Xmm0, from: Rcx })),
+		Instruction(Ret),
+	]
+	trims_to(dropped, dropped.drop_first(4))
+		and trims_to(read, read)
 }
 
 ## A second `cvttsd2si` of the same value into the same register goes, past

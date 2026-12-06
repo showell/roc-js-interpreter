@@ -1384,6 +1384,18 @@ LoweringBasics :: [].{
 	slow_way = |site, kind|
 		slow_way_at(LoweringBasics.place_label(site.context, site.at), kind)
 
+	## Whether the answer the instruction at the site leaves on top is
+	## dropped unread: the next instruction is a `Pop`, which reads nothing,
+	## so on the way from this instruction no instruction sees the answer,
+	## whatever other ways reach the `Pop`. Such an answer need not be made
+	## (BuiltinLowering's `byte_push_items`, Lowering's `proved_after`).
+	is_answer_dropped : LoweringBasics.Site -> Bool
+	is_answer_dropped = |site|
+		match site.code.ops.get(site.at + 1) {
+			Ok(Pop) => True
+			_ => False
+		}
+
 	## The flag in `al` (0 or 1) made a boolean's bits in `rax`.
 	boolean_items : List(Assembly.Statement)
 	boolean_items = [
