@@ -16,7 +16,9 @@
 --     proves nothing), and each run must match its output and exit code;
 --   - a program whose first line is `// stops: <text>` must end in that
 --     line, exit 1, and print before it exactly what node printed first
---     (`stopped_why`, programs.shale's rule too);
+--     (`stopped_why`, programs.shale's rule too), both trimmed alike; node
+--     runs only when a check needs its lines, so a stop with nothing
+--     printed before it costs no node run (interval-forever.js's runs on);
 --   - `// refused: <text>` is held to js-x86's refusal when js-x86 refuses
 --     it (js/tests/refused/'s lines are the VM's, which it holds instead);
 --   - the gcalways run must print what the plain run printed, byte for byte;
@@ -33,6 +35,8 @@ const WANT_VM = "js-vm: the interpreter under test, built here"
 -- The VM's run: a hang guard, not a speed check.
 const VM_GUARD_MS = 120000
 const diffs = {count = 0}
+-- node's run of PROGRAM, made the first time a check needs it.
+const node_held = {}
 
 function show(label, r)
   print("---- " .. label .. " (" .. r.ended .. " " .. get(r, "code", -1) .. ")")
@@ -45,10 +49,26 @@ function diff(label, why, r)
   if r ~= nil then show(label, r) end
 end
 
+-- node's run of PROGRAM, run and shown the first time it is asked for;
+-- `stops` is the program's held stop, or nil.
+function node_of(stops)
+  if not has_key(node_held, "run") then
+    local n = node_run(PROGRAM)
+    if trim(n.out) == "" or (stops == nil and n.ended ~= "exit") then
+      diff("node", "node must run to its end and print something", n)
+    else
+      show("node", n)
+    end
+    node_held.run = n
+  end
+  return node_held.run
+end
+
 -- Why the run `r` didn't stop as `// stops: <stops>` holds, or nil: its
--- last line that, exit 1, and the lines before it the first node printed.
--- A `stops` of "js: " takes any line the VM stops with by name.
-function stopped_why(r, n, stops)
+-- last line that, exit 1, and the lines before it the first node printed,
+-- both trimmed alike. A `stops` of "js: " takes any line the VM stops with
+-- by name; `held` is the program's own `// stops:` line, or nil.
+function stopped_why(r, stops, held)
   if r.ended ~= "exit" or r.code ~= 1 then return "it ended " .. r.ended .. " " .. get(r, "code", -1) .. ", not exit 1" end
   local said = lines(trim(r.out))
   if #said == 0 then return "it printed nothing" end
@@ -56,16 +76,20 @@ function stopped_why(r, n, stops)
     if not starts_with(said[#said], "js: ") then return "its last line is no stop of the VM's" end
   elseif said[#said] ~= stops then return "its last line is not the held stop" end
   local before = take(said, #said - 1)
-  local first = take(lines(n.out), #before)
+  if #before == 0 then return nil end
+  local first = take(lines(trim(node_of(held).out)), #before)
   if join(before, "\n") ~= join(first, "\n") then return "what it printed before the stop is not what node printed first" end
   return nil
 end
 
-function held_to(label, r, n, stops)
+function held_to(label, r, stops)
   if stops ~= nil then
-    local why = stopped_why(r, n, stops)
+    local why = stopped_why(r, stops, stops)
     if why == nil then print(label .. ": stops as held") else diff(label, why, r) end
-  elseif r.ended == "exit" and r.out == n.out and r.code == n.code then
+    return
+  end
+  local n = node_of(nil)
+  if r.ended == "exit" and r.out == n.out and r.code == n.code then
     print(label .. ": SAME as node")
   else
     diff(label, "not node's output and exit code", r)
@@ -81,26 +105,20 @@ function main()
   if m ~= nil then stops = m.group end
   local refused = re_find(first, "^// refused: (.+)$")
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
-  local n = node_run(PROGRAM)
-  if trim(n.out) == "" or (stops == nil and n.ended ~= "exit") then
-    diff("node", "node must run to its end and print something", n)
-  else
-    show("node", n)
-  end
+  if stops == nil then node_of(nil) end
   if VM then
     local vm = built_roc(WHO, "js/roc/JsVm.roc", "js-vm", "dev")
     local v = run({vm, text}, {timeout_ms = VM_GUARD_MS, whole = 4000000, want = WANT_VM})
     local said = lines(trim(v.out))
     if refused ~= nil then
       if v.ended == "exit" and v.code == 1 and #said > 0 and said[#said] == "js: " .. refused.group then print("vm: refused as held") else diff("vm", "not the held refusal", v) end
-    elseif v.ended == "exit" and v.out == n.out and v.code == n.code then
-      print("vm: SAME as node")
-    elseif stopped_why(v, n, "js: ") == nil then
+    elseif stopped_why(v, "js: ", stops) == nil then
       -- A stop by name after node's first lines is no wrong answer: the
       -- VM's subset is its own (js/oracle.shale holds js/tests/ to node).
       print("vm: stops by name after node's first lines: " .. said[#said])
     else
-      diff("vm", "not node's output and exit code", v)
+      local n = node_of(stops)
+      if v.ended == "exit" and v.out == n.out and v.code == n.code then print("vm: SAME as node") else diff("vm", "not node's output and exit code", v) end
     end
   end
   local made = driver_run(exe, text)
@@ -114,7 +132,7 @@ function main()
     replace(path, bytes_of_hex(WHO, made.out))
     must(run({"chmod", "755", real(path)}, {timeout_ms = 10000, whole = 4000}))
     local plain = executable_run(path, "heapwalk")
-    if refused ~= nil then print("x86 plain (js-x86 compiles it; the refusal is the VM's): " .. plain.ended .. " " .. get(plain, "code", -1)) else held_to("x86 plain", plain, n, stops) end
+    if refused ~= nil then print("x86 plain (js-x86 compiles it; the refusal is the VM's): " .. plain.ended .. " " .. get(plain, "code", -1)) else held_to("x86 plain", plain, stops) end
     local g = executable_run(path, "gcalways")
     if g.ended == plain.ended and g.out == plain.out and get(g, "code", -1) == get(plain, "code", -1) then print("x86 gcalways: the same as plain") else diff("x86 gcalways", "not the plain run's output", g) end
     local flip = driver_run(exe, text, "guardsflip")
@@ -126,6 +144,7 @@ function main()
     end
     print(trim(driver_run(exe, text, "inlined").out) .. "; " .. trim(driver_run(exe, text, "versioned").out))
   end
+  if not has_key(node_held, "run") then print("node: not run, since nothing was printed before a stop") end
   if diffs.count > 0 then fail(WHO .. ": " .. PROGRAM .. ": " .. diffs.count .. " DIFF") end
   print("one: " .. PROGRAM .. ": every run as held")
 end
