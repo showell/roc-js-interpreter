@@ -13,11 +13,11 @@ Named before any number is read:
 - **String building (`line_text`, `fit`), where js-x86 is weakest.** Roc's text is a `List(U8)` of UTF-8 bytes; `bytes.sublist(...)` is a view of the same bytes with no copy, and `Str.from_utf8` of it checks the bytes and then shares them. In JS the text is a string read by `charCodeAt`, and `sublist` is `slice`, which in js-x86 copies the bytes into a new string (V8 may make a sliced string pointing into the old one). `pen_width(bytes.sublist(...))` in `split_pieces` is therefore a copy of each word in js-x86 and none in Roc. `fit`'s `"${prefix}..."` is a template in JS and an interpolation in Roc, a new string in all three.
 - **Only ASCII.** js-x86 refuses a string that isn't ASCII (its lengths count bytes, JavaScript's count UTF-16 units). So the corpus's one text that isn't ASCII, `"naïve café über"`, is left out of all three contestants (textrace.roc keeps the corpus's other 18, in order). It is still in the Roc copy of TextCorpus.roc and its expects, and in the F32 comparison below. The code for continuation bytes (`byte & 0xC0 === 0x80`) is kept, and never runs.
 - **The font's tables** (`Font.advances`, 95 numbers, and `Font.kerns`, 95 rows of `{ second, advance }`) are module values in Roc. In JS they are made once in `main` (`fontTables()`) and passed to every routine as its first argument, `font`, since js-x86 keeps a top-level variable a function reads in a cell of unknown kind (the nibble and rocco races do the same). Font's four numbers (`first`, `last`, `bake_size`, `line_height`) stay top-level `const`s, which js-x86 knows.
-- **Sizes as constants or arguments:** the compiled program and node see ROUNDS and WIDTHS as `const`s in the source; Roc gets them as its arguments (`textrace-roc ROUNDS WIDTHS`), so Roc can't run the race at compile time. The corpus and the font are known to all three when they compile.
-- **Process start:** each contestant is one process, timed from outside, start to exit, niced, pinned to core 1, one at a time. Start-up is in every time: node's about 40 ms, the others' a few. Not measured on its own here.
-- **node's warm-up** is in its time; rung 2's size is chosen so that it is a small part. Not yet calibrated.
+- **Sizes as constants or arguments:** the compiled program sees ROUNDS and WIDTHS as `const`s in the source; Roc gets them as its arguments (`textrace-roc ROUNDS WIDTHS`), so Roc can't run the race at compile time. The corpus and the font are known to both when they compile.
+- **Process start:** each contestant is one process, timed from outside, start to exit, niced, pinned to core 1, one at a time. Start-up is in every time, a few milliseconds each. Not measured on its own here.
+- **node** is no contestant: it left the benchmarks on 2026-12-06 (x86/RACES.md), and node rows and ratios below that date are history. It runs textrace.js once, untimed, as the oracle the outputs are held to.
 - **Float type:** doubles in all three (JS numbers, Roc F64). Rocco is F32; see "F32 and F64" below.
-- **The compilers and their flags:** js-x86's dev build, with its defaults (it has none); node with none; Roc RC1 (`roc-version`, the same release Rocco pins), `roc build --opt=speed` (LLVM) through the prelude's `built_roc`. A fused multiply-add would change a width; the checksums are held equal, so none happens.
+- **The compilers and their flags:** js-x86's dev build, with its defaults (it has none); Roc RC1 (`roc-version`, the same release Rocco pins), `roc build --opt=speed` (LLVM) through the prelude's `built_roc`. A fused multiply-add would change a width; the checksums are held equal, so none happens.
 - **Index checks:** JS array reads are checked by the language; Roc's `List.get` is checked, and a miss crashes (`advance`, `kerning`).
 
 ## The workload
@@ -75,7 +75,6 @@ Rocco's widths are F32, ours F64, and a rounding can move a line break. Measured
 ## The three contestants
 
 - **compiled:** textrace.js, compiled by js-x86 (this tree's, its dev build) into an x86-64 executable of 169,828 bytes.
-- **node:** the same textrace.js (the same copy, when `rounds=` or `size=` writes one) under node.
 - **roc:** x86/textrace/textrace.roc, which imports the restyled copies, built by Roc's release build. Its loops are `var` and `while`, as the JS's are.
 
 ## What the counts say (2026-11-29, not a verdict)
@@ -112,4 +111,4 @@ From the repository's root:
     shale x86/textrace.shale runs=3              # full size, rung 3's run, the medians
     shale x86/ladder.shale race=textrace rung=1  # counted against master's js-x86
 
-x86/textrace.shale builds js-x86 and textrace.roc, writes the executable, runs the compiled executable, node and Roc in turn through `pinned_run`, and holds the three outputs equal: the sizes' line and the three checksums. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.
+x86/textrace.shale builds js-x86 and textrace.roc, writes the executable, runs node once, untimed, as the oracle, then the compiled executable and Roc in turn through `pinned_run`, and holds both outputs to node's: the sizes' line and the three checksums. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.

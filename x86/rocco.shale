@@ -1,6 +1,6 @@
 -- budget: steps=500000000 arena_bytes=1000000000
 -- x86/rocco.shale: the rocco race, x86/rocco/rocco.js (a frame's 3D math
--- from Rocco, in doubles), compiled by js-x86 against node and against
+-- from Rocco, in doubles), compiled by js-x86 against
 -- x86/rocco/rocco.roc, its Roc twin over Rocco's own Vec3.roc, Quat.roc and
 -- Pose.roc in F64, built by Roc's release build (LLVM, --opt=speed, from the
 -- shared cache), as x86/nibble.shale runs the Nibble machine race. Each
@@ -15,14 +15,16 @@
 --   shale x86/rocco.shale runs=5              # five runs of each in turn, and the medians
 --
 -- `rounds=` (or `size=`) writes a copy of rocco.js with its `const ROUNDS`
--- line changed, under the build mount, and the two JS contestants run the
--- copy. Roc's sizes are its arguments (`rocco-roc ROUNDS NODES POINTS`, the
+-- line changed, under the build mount, and js-x86 compiles the copy. Roc's
+-- sizes are its arguments (`rocco-roc ROUNDS NODES POINTS`, the
 -- last two read from rocco.js's own lines), so nothing of the race is known
--- when Roc compiles it. The three run at nice 0, one after the other, each
+-- when Roc compiles it. The two run at nice 0, one after the other, each
 -- pinned to core 1, with its CPU time and peak memory beside its wall time
--- (x86/executables.shale's `pinned_run`). The
--- three outputs must be the same two lines, the sizes and the checksum, and
--- the first line must name the sizes asked for.
+-- (x86/executables.shale's `pinned_run`). node is no contestant
+-- (x86/RACES.md, 2026-12-06): it runs the copy once, untimed, before the
+-- races, as the oracle. Its output must be two lines, the sizes and the
+-- checksum, the first naming the sizes asked for, and each contestant's
+-- output must be node's.
 --
 -- It takes the box's heavy lock (x86/heavy_lock.shale): one slot for a
 -- single run, which checks the checksums, and the whole box for `runs=`
@@ -118,6 +120,17 @@ function first_line_wanted(race)
   return race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points"
 end
 
+-- node's output for the copy, the oracle: one run, untimed and niced, its
+-- two lines held to the sizes asked for; the checksum line printed.
+function oracle(copy, race)
+  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
+  local ls = lines(trim(r.out))
+  if #ls ~= 2 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "checksum ") then fail(WHO .. ": node printed not the two lines wanted:\n" .. r.out) end
+  print(ls[2])
+  return r.out
+end
+
 function main()
   local runs = arg("runs", 1)
   if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
@@ -131,39 +144,26 @@ function main()
   replace(copy, race.text)
   local bytes = written_executable(WHO, exe, race.text, path)
   local roc_exe = built_roc(WHO, ROC_RACE, "rocco-roc", "speed")
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-  print(race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points; the executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
-  local times = {compiled = {}, node = {}, roc = {}}
-  local want = nil
+  print(race.n .. " rounds of " .. race.nodes .. " nodes and " .. race.points .. " points; the executable: " .. bytes .. " bytes; " .. uptime)
+  local want = oracle(copy, race)
+  local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
     local wr = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE, true)
-    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
     local roc = raced("roc", {roc_exe, "" .. race.n, "" .. race.nodes, "" .. race.points}, WANT_ROC_RACE)
-    if want == nil then
-      want = js.out
-      local ls = lines(trim(want))
-      if #ls ~= 2 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "checksum ") then fail(WHO .. ": node printed not the two lines wanted:\n" .. want) end
-      print(ls[2])
-    end
     push(times.compiled, compiled)
-    push(times.node, js)
     push(times.roc, roc)
     local c_ok = "WRONG"
     if compiled.out == want then c_ok = "matched" end
-    local j_ok = "WRONG"
-    if js.out == want then j_ok = "matched" end
     local r_ok = "WRONG"
     if roc.out == want then r_ok = "matched" end
     print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. c_ok)
-    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. j_ok .. "; compiled/node " .. ratio(compiled.ms, js.ms))
     print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. r_ok .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
     if c_ok ~= "matched" then fail(WHO .. ": the compiled executable printed\n" .. compiled.out .. "where node printed\n" .. want) end
     if r_ok ~= "matched" then fail(WHO .. ": Roc printed\n" .. roc.out .. "where node printed\n" .. want) end
@@ -171,9 +171,8 @@ function main()
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
     local c = medians(times.compiled)
-    local j = medians(times.node)
     local k = medians(times.roc)
-    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", roc " .. k.text .. "; compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
   heavy_unlock(held)
 end

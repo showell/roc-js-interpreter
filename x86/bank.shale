@@ -1,6 +1,6 @@
 -- budget: steps=50000000
 -- x86/bank.shale: the bank race, x86/bank/bank_race.js, compiled by js-x86
--- against node and against x86/bank/bank_race.roc, its Roc port, built by
+-- against x86/bank/bank_race.roc, its Roc port, built by
 -- Roc's release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/race.shale runs the fib race. Each contestant makes
 -- the same TRANSFERS transfers; the race is the wall time of each one's
@@ -13,22 +13,22 @@
 --   shale x86/bank.shale size=small runs=5      # five runs of each in turn, and the medians
 --
 -- `transfers=` (or `size=small`) writes a copy of bank_race.js with its
--- `const TRANSFERS` line changed, under the build mount, and the two JS
--- contestants run the copy; unset, the copy is the file as written. Roc's
+-- `const TRANSFERS` line changed, under the build mount, and js-x86
+-- compiles the copy; unset, the copy is the file as written. Roc's
 -- count is its argument, so nothing of the race is known when Roc compiles
 -- it.
 --
 -- It builds js-x86 on the dev backend, writes the race's executable under
 -- the build mount, builds bank_race.roc's release executable, then runs the
--- compiled executable, node and `bank-race-roc N`, at nice 0, one after the
+-- compiled executable and `bank-race-roc N`, at nice 0, one after the
 -- other, never at once (the box has 2 cores), each pinned to core 1 and
 -- timed from outside by its wall clock, start to exit, with its CPU time and
 -- peak memory beside (x86/executables.shale's `pinned_run`). Each contestant's output is checked by
 -- x86/bank/verify.js, a second implementation of the ledger, run in node to
 -- the same count: its three lines must be verify.js's exactly. Each
 -- contestant's line says its wall time and whether its output matched;
--- node's line adds the ratio of the compiled time to node's, and Roc's the
--- ratio of the compiled time to Roc's.
+-- Roc's adds the ratio of the compiled time to Roc's. node is no contestant
+-- (x86/RACES.md, 2026-12-06): it runs only verify.js, untimed, the oracle.
 
 use("./executables.shale")
 
@@ -136,39 +136,31 @@ function main()
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir()
   local path = dir .. "/bank-bank_race"
-  local copy = dir .. "/bank-bank_race.js"
-  replace(copy, race.text)
   local bytes = written_executable(WHO, exe, race.text, path)
   local roc_exe = built_roc(WHO, ROC_RACE, "bank-race-roc", "speed")
   local want = wanted(race.n)
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-  print(race.n .. " transfers; the race's executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
-  local times = {compiled = {}, node = {}, roc = {}}
+  print(race.n .. " transfers; the race's executable: " .. bytes .. " bytes; " .. uptime)
+  local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
-    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
     push(times.compiled, compiled)
-    push(times.node, js)
     push(times.roc, roc)
     print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. checked(compiled, want))
-    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. checked(js, want) .. "; compiled/node " .. ratio(compiled.ms, js.ms))
     print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. checked(roc, want) .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
     local c = medians(times.compiled)
-    local j = medians(times.node)
     local k = medians(times.roc)
-    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", roc " .. k.text .. "; compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
 end
 

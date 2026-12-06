@@ -1,7 +1,7 @@
 -- budget: steps=500000000 arena_bytes=1000000000
 -- x86/textrace.shale: the text race, x86/textrace/textrace.js (Rocco's text
 -- layout over Rocco's text corpus, in doubles), compiled by js-x86 against
--- node and against x86/textrace/textrace.roc, its Roc twin over Rocco's own
+-- x86/textrace/textrace.roc, its Roc twin over Rocco's own
 -- Ui.roc text routines, Font.roc and TextCorpus.roc in F64, built by Roc's
 -- release build (LLVM, --opt=speed, from the shared cache), as
 -- x86/nibble.shale runs the Nibble machine race. Each contestant wraps, measures
@@ -16,14 +16,16 @@
 --   shale x86/textrace.shale runs=5           # five runs of each in turn, and the medians
 --
 -- `rounds=` (or `size=`) writes a copy of textrace.js with its `const
--- ROUNDS` line changed, under the build mount, and the two JS contestants
--- run the copy. Roc's sizes are its arguments (`textrace-roc ROUNDS
+-- ROUNDS` line changed, under the build mount, and js-x86 compiles the
+-- copy. Roc's sizes are its arguments (`textrace-roc ROUNDS
 -- WIDTHS`, WIDTHS read from textrace.js's own line), so nothing of the race
--- is known when Roc compiles it. The three run at nice 0, one after the other,
+-- is known when Roc compiles it. The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
--- time (x86/executables.shale's `pinned_run`). The three outputs must be the
--- same four lines, the sizes and the three checksums, and the first line
--- must name the sizes asked for.
+-- time (x86/executables.shale's `pinned_run`). node is no contestant
+-- (x86/RACES.md, 2026-12-06): it runs the copy once, untimed, before the
+-- races, as the oracle. Its output must be four lines, the sizes and the
+-- three checksums, the first naming the sizes asked for, and each
+-- contestant's output must be node's.
 --
 -- It takes the box's heavy lock (x86/heavy_lock.shale): one slot for a
 -- single run, which checks the checksums, and the whole box for `runs=`
@@ -120,6 +122,17 @@ function first_line_wanted(race)
   return race.n .. " rounds of " .. CASES .. " texts at " .. race.widths .. " widths"
 end
 
+-- node's output for the copy, the oracle: one run, untimed and niced, its
+-- four lines held to the sizes asked for; the checksums printed.
+function oracle(copy, race)
+  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
+  local ls = lines(trim(r.out))
+  if #ls ~= 4 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "lines ") or not starts_with(ls[3], "widths ") or not starts_with(ls[4], "bytes ") then fail(WHO .. ": node printed not the four lines wanted:\n" .. r.out) end
+  print(ls[2] .. ", " .. ls[3] .. ", " .. ls[4])
+  return r.out
+end
+
 function main()
   local runs = arg("runs", 1)
   if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
@@ -133,39 +146,26 @@ function main()
   replace(copy, race.text)
   local bytes = written_executable(WHO, exe, race.text, path)
   local roc_exe = built_roc(WHO, ROC_RACE, "textrace-roc", "speed")
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-  print(first_line_wanted(race) .. "; the executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
-  local times = {compiled = {}, node = {}, roc = {}}
-  local want = nil
+  print(first_line_wanted(race) .. "; the executable: " .. bytes .. " bytes; " .. uptime)
+  local want = oracle(copy, race)
+  local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
     local wr = raced("roc", {roc_exe, "" .. race.n, "" .. race.widths}, WANT_ROC_RACE, true)
-    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local roc = raced("roc", {roc_exe, "" .. race.n, "" .. race.widths}, WANT_ROC_RACE)
-    if want == nil then
-      want = js.out
-      local ls = lines(trim(want))
-      if #ls ~= 4 or ls[1] ~= first_line_wanted(race) or not starts_with(ls[2], "lines ") or not starts_with(ls[3], "widths ") or not starts_with(ls[4], "bytes ") then fail(WHO .. ": node printed not the four lines wanted:\n" .. want) end
-      print(ls[2] .. ", " .. ls[3] .. ", " .. ls[4])
-    end
     push(times.compiled, compiled)
-    push(times.node, js)
     push(times.roc, roc)
     local c_ok = "WRONG"
     if compiled.out == want then c_ok = "matched" end
-    local j_ok = "WRONG"
-    if js.out == want then j_ok = "matched" end
     local r_ok = "WRONG"
     if roc.out == want then r_ok = "matched" end
     print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. c_ok)
-    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. j_ok .. "; compiled/node " .. ratio(compiled.ms, js.ms))
     print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. r_ok .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
     if c_ok ~= "matched" then fail(WHO .. ": the compiled executable printed\n" .. compiled.out .. "where node printed\n" .. want) end
     if r_ok ~= "matched" then fail(WHO .. ": Roc printed\n" .. roc.out .. "where node printed\n" .. want) end
@@ -173,9 +173,8 @@ function main()
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
     local c = medians(times.compiled)
-    local j = medians(times.node)
     local k = medians(times.roc)
-    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", roc " .. k.text .. "; compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
   heavy_unlock(held)
 end

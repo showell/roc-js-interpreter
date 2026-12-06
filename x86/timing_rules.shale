@@ -10,8 +10,8 @@
 --     on their medians, and a gap between them no wider than the wider of
 --     their spreads is said in the row, never left to look like a result;
 --   - **the manifest**: what each race's contestants are (the Roc and its
---     pin, node, a wasm engine where one races, process starts a run, the
---     layer timed), checked against the box's tools before a timing, and a
+--     pin, a wasm engine where one races, process starts a run, the
+--     layer timed; node is no contestant, x86/RACES.md, 2026-12-06), checked against the box's tools before a timing, and a
 --     mismatch refused, naming both.
 --
 -- x86/ladder.shale names it as `use("./timing_rules.shale")`.
@@ -121,7 +121,7 @@ end
 -- The contestants a manifest names, in the order a row gives them.
 function manifest_contestants(m)
   local out = {}
-  for who in {"compiled", "node", "roc", "wasm"} do
+  for who in {"compiled", "roc", "wasm"} do
     if has_key(m.starts, who) then push(out, who) end
   end
   return out
@@ -135,16 +135,15 @@ function manifest_text(m)
   if m.roc_app == "" then roc = roc .. ", no Roc contestant" else roc = roc .. ", which builds " .. m.roc_app .. " (release, the prelude's built_roc)" end
   local wasm = "no wasm engine"
   if m.wasm ~= "" then wasm = "wasm on " .. m.wasm end
-  return roc .. "; node " .. m.node .. "; " .. wasm .. "; process starts a run: " .. join(starts, ", ") .. "; timed: " .. m.layer
+  return roc .. "; " .. wasm .. "; process starts a run: " .. join(starts, ", ") .. "; timed: " .. m.layer
 end
 
 -- What the box has that the manifest says otherwise, one line each, given
--- `installed`: `{roc, node, wasm}`, as the box's tools say them ("" for a
+-- `installed`: `{roc, wasm}`, as the box's tools say them ("" for a
 -- wasm engine when none is asked). An empty list is a match.
 function manifest_mismatches(race, m, installed)
   local out = {}
   if installed.roc ~= m.roc then push(out, race .. ": the manifest's Roc is " .. m.roc .. ", the box's pinned Roc is " .. installed.roc) end
-  if installed.node ~= m.node then push(out, race .. ": the manifest's node is " .. m.node .. ", the box's node is " .. installed.node) end
   if installed.wasm ~= m.wasm then push(out, race .. ": the manifest's wasm engine is " .. json_write(m.wasm) .. ", the box's is " .. json_write(installed.wasm)) end
   return out
 end

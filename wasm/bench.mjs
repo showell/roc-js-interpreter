@@ -1,28 +1,27 @@
 // The one-process bench of wasm's rungs 2 and 3 (wasm/SPLIT.md, "The
 // benchmarks"; x86/LADDER.md): a program's WebAssembly module, from
-// js-to-wasm, and the program's own JavaScript, run in one node, so one
-// engine runs both and the gap between them is our code against V8's.
+// js-to-wasm, timed warm in node, with the program's own JavaScript run
+// once, untimed, as the oracle its output is held to. node's JavaScript is
+// no contestant (x86/RACES.md, 2026-12-06): node is the module's host here,
+// not an opponent.
 //
 //   node [--liftoff-only | --no-liftoff] wasm/bench.mjs <file.wasm> <file.js> [runs] [warmups]
 //
 // The module is compiled and instantiated once, with wasm/host_imports.mjs's
 // `wasi_kept`, a WASI `fd_write` that keeps what the module prints, and its
 // `main` called once a run; the JavaScript is made a
-// function once (`new Function("console", text)`) and called once a run,
-// with a `console` whose `log` keeps the line. So a run is the program's
-// work alone, and what V8 learned in one run (its tier-up, its feedback)
-// serves the next, as it would in a longer program.
+// function once (`new Function("console", text)`) and called once, before
+// the module's runs, with a `console` whose `log` keeps the line. So a run
+// is the module's work alone, and what V8 learned in one run (its tier-up,
+// its feedback) serves the next, as it would in a longer program.
 //
-// The two are run alternately, the module first: `warmups` runs each
-// (default 2), then `runs` each (default 5). Each run is timed by
-// process.hrtime (wall) and process.cpuUsage (user and system, this
-// process's). The first run of each is reported apart, since it pays for
-// compiling: V8 compiles the module with Liftoff, its baseline compiler,
-// at once, and tiers a hot function up to TurboFan as it runs; the
-// JavaScript starts in Ignition and goes up through Sparkplug and Maglev to
-// TurboFan. The warm-up runs are left out of the medians. Every run's output
-// must be the first's, and the module's must be the JavaScript's, or the
-// bench stops with exit 1 before it reports.
+// The module runs `warmups` times (default 2), then `runs` times (default
+// 5). Each run is timed by process.hrtime (wall) and process.cpuUsage (user
+// and system, this process's). The first run is reported apart, since it
+// pays for compiling: V8 compiles the module with Liftoff, its baseline
+// compiler, at once, and tiers a hot function up to TurboFan as it runs.
+// The warm-up runs are left out of the medians. Every run's output must be
+// the JavaScript's, or the bench stops with exit 1 before it reports.
 //
 // The tier the module's medians measured is said from node's own flags:
 // with none, Liftoff then TurboFan on tier-up (after the warm-ups, its hot
@@ -32,10 +31,8 @@
 // what it asked for, not what it saw.
 //
 // The report is a line a field, `name<TAB>value`, for wasm/bench.shale:
-// `tier`, `runs`, then for `wasm` and `js` each `<who>_first_wall_ms`,
-// `<who>_first_cpu_ms`, `<who>_wall_ms`, `<who>_cpu_ms` (the medians),
-// then `ratio_cpu`, wasm's median CPU over the JavaScript's, and `output`,
-// the lines the program printed.
+// `tier`, `runs`, `wasm_first_wall_ms`, `wasm_first_cpu_ms`, `wasm_wall_ms`,
+// `wasm_cpu_ms` (the medians), and `output`, the lines the program printed.
 import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { wasi_kept } from "./host_imports.mjs";
@@ -75,17 +72,18 @@ memory = instance.exports.memory;
 const program = new Function("console", readFileSync(js_path, "utf8"));
 const console_kept = { log: (...items) => printed.push(`${format(...items)}\n`) };
 
-const contestants = {
-  wasm: () => instance.exports.main(),
-  js: () => program(console_kept),
-};
+// The oracle: the JavaScript's output, from one run, untimed.
+printed = [];
+program(console_kept);
+const wanted = printed.join("");
 
-// One run of `who`: its wall and CPU time in milliseconds, and its output.
-function timed(who) {
+// One run of the module: its wall and CPU time in milliseconds, and its
+// output.
+function timed() {
   printed = [];
   const cpu = process.cpuUsage();
   const start = process.hrtime.bigint();
-  contestants[who]();
+  instance.exports.main();
   const wall = Number(process.hrtime.bigint() - start) / 1e6;
   const used = process.cpuUsage(cpu);
   return { wall, cpu: (used.user + used.system) / 1000, out: printed.join("") };
@@ -97,32 +95,22 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-const seen = { wasm: [], js: [] };
-for (let i = 0; i < warmups + runs; i++) {
-  for (const who of ["wasm", "js"]) seen[who].push(timed(who));
-}
+const seen = [];
+for (let i = 0; i < warmups + runs; i++) seen.push(timed());
 
-const wanted = seen.js[0].out;
-for (const who of ["wasm", "js"]) {
-  for (const [i, run] of seen[who].entries()) {
-    if (run.out !== wanted) {
-      process.stderr.write(`bench: ${who}'s run ${i + 1} printed ${JSON.stringify(run.out)}, the JavaScript's first ${JSON.stringify(wanted)}\n`);
-      process.exit(1);
-    }
+for (const [i, run] of seen.entries()) {
+  if (run.out !== wanted) {
+    process.stderr.write(`bench: the module's run ${i + 1} printed ${JSON.stringify(run.out)}, the JavaScript's ${JSON.stringify(wanted)}\n`);
+    process.exit(1);
   }
 }
 
 const fixed = (x) => x.toFixed(3);
 const lines = [["tier", tier()], ["runs", `${runs} after ${warmups} warm-up`]];
-const medians = {};
-for (const who of ["wasm", "js"]) {
-  const kept = seen[who].slice(warmups);
-  medians[who] = median(kept.map((run) => run.cpu));
-  lines.push([`${who}_first_wall_ms`, fixed(seen[who][0].wall)]);
-  lines.push([`${who}_first_cpu_ms`, fixed(seen[who][0].cpu)]);
-  lines.push([`${who}_wall_ms`, fixed(median(kept.map((run) => run.wall)))]);
-  lines.push([`${who}_cpu_ms`, fixed(medians[who])]);
-}
-lines.push(["ratio_cpu", fixed(medians.wasm / medians.js)]);
+const kept = seen.slice(warmups);
+lines.push(["wasm_first_wall_ms", fixed(seen[0].wall)]);
+lines.push(["wasm_first_cpu_ms", fixed(seen[0].cpu)]);
+lines.push(["wasm_wall_ms", fixed(median(kept.map((run) => run.wall)))]);
+lines.push(["wasm_cpu_ms", fixed(median(kept.map((run) => run.cpu)))]);
 lines.push(["output", JSON.stringify(wanted)]);
 process.stdout.write(lines.map(([name, value]) => `${name}\t${value}\n`).join(""));

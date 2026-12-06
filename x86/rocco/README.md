@@ -48,7 +48,6 @@ No expression changed its operations or their order. **The checksum is the proof
 ## The three contestants
 
 - **compiled:** rocco.js, compiled by js-x86 (this tree's, its dev build) into an x86-64 executable. Its sizes are `const`s of the source, so js-x86 knows them when it compiles.
-- **node:** the same rocco.js (the same copy, when `rounds=` or `size=` writes one) under node, its JIT warming up as it runs.
 - **roc:** x86/rocco/rocco.roc, which imports the three restyled copies of Rocco's files, built by Roc's release build (LLVM, `--opt=speed`, through the prelude's `built_roc`, from the shared cache). Its sizes are its three arguments (`rocco-roc ROUNDS NODES POINTS`, NODES and POINTS read from rocco.js's lines by x86/rocco.shale), so nothing of the race is known when Roc compiles it: Roc runs at compile time any call whose arguments are all known then. rocco.roc's scene and frame are written as rocco.js's are, its loops as `var` and `while`, so their shapes match.
 
 **The Roc is RC1 for every Roc contestant,** this repo's pin (`roc-version`, `0.1.0_RC1`). Rocco pins the same release: its `scripts/linux/Dockerfile` names `ROC_RELEASE=0.1.0_RC1` (commit 15177e91), so Rocco's Roc needed no syntax changes for it. Rocco's Tour builds with patches of its own on that Roc (`tour/roc-patches/`); this race uses none of them.
@@ -57,16 +56,17 @@ No expression changed its operations or their order. **The checksum is the proof
 
 Named before any number is read:
 
-- **Process start:** each contestant is one process, timed from outside by its wall clock, start to exit, niced, one at a time, never at once. Start-up is in every time: the compiled executable's (a few milliseconds), node's (about 40 ms to start V8 and parse the file), Roc's (a few milliseconds). Not measured on its own here.
-- **Sizes:** the compiled program and node see ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time); V8 sees them too. This is the races' usual arrangement (nibble and bank have it), chosen so that Roc can't run the race at compile time.
+- **Process start:** each contestant is one process, timed from outside by its wall clock, start to exit, niced, one at a time, never at once. Start-up is in every time: the compiled executable's and Roc's, a few milliseconds each. Not measured on its own here.
+- **Sizes:** the compiled program sees ROUNDS, NODES and POINTS as `const`s in the source; Roc gets them as arguments. js-x86 may use the constants (a loop bound known at compile time). This is the races' usual arrangement (nibble and bank have it), chosen so that Roc can't run the race at compile time.
 - **Printing:** two lines at the end, once. Negligible.
-- **Warm-up:** none for the compiled program or Roc, which are ahead-of-time compiled. node interprets, then optimizes as it runs; its warm-up is in its time. Rung 2's middle size is chosen so that warm-up is a small part of node's time.
+- **Warm-up:** none for the compiled program or Roc, which are ahead-of-time compiled.
+- **node** is no contestant: it left the benchmarks on 2026-12-06 (x86/RACES.md), and node rows and ratios below that date are history. It runs rocco.js once, untimed, as the oracle the outputs are held to.
 - **Float type:** doubles in all three (JS numbers; Roc F64). Rocco itself is F32; see the F32 row below.
 - **Records:** a Rocco record is an unboxed value in Roc (on the stack or in registers, and in a list's own memory). In JS each `{x, y, z}` is an object on the heap: js-x86 allocates every one and its collector frees them; V8 may take a short-lived one out by escape analysis. That is each language's own way with the same code, and so part of the race, not removable without writing the JS other than as Rocco's code is.
 - **Lists:** the JS overwrites the `locals` and `worlds` arrays in place. The Roc writes its lists with `List.set`, in place when the list has one reference. Its first frame copies the locals and the worlds once (each starts out shared with the scene), and no frame after does.
 - **Index checks:** every JS array read is checked by the language; Roc's `List.get` is checked and crashes on a miss (`item_at`). Both check.
 - **Parent index:** JS `Math.floor((i - 1) / 2)`, Roc `(i - 1) // 2` of a U64. The same numbers.
-- **The compilers and their flags:** js-x86's dev build compiles rocco.js with its defaults (it has no flags). node runs with none. Roc is `roc build --opt=speed` (LLVM). Whether LLVM fuses a multiply and an add (FMA) would change the checksum, and the checksums are held equal, so it doesn't.
+- **The compilers and their flags:** js-x86's dev build compiles rocco.js with its defaults (it has no flags). Roc is `roc build --opt=speed` (LLVM). Whether LLVM fuses a multiply and an add (FMA) would change the checksum, and the checksums are held equal, so it doesn't.
 - **The quaternion normalise** is ours in all three, the same expression in each.
 
 ## The first run (2026-11-28, not a verdict)
@@ -130,4 +130,4 @@ From the repository's root:
     shale x86/rocco.shale runs=3              # full size, rung 3's run, the medians
     shale x86/ladder.shale race=rocco rung=1  # counted against master's js-x86
 
-x86/rocco.shale builds js-x86 and rocco.roc, writes the executable, runs node, the compiled executable and Roc in turn, and holds the three outputs equal: the sizes' line and the checksum. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.
+x86/rocco.shale builds js-x86 and rocco.roc, writes the executable, runs node once, untimed, as the oracle, then the compiled executable and Roc in turn, and holds both outputs to node's: the sizes' line and the checksum. It takes the box's heavy lock, one slot for a single run and the whole box for `runs=` above 1.

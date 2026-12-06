@@ -1,6 +1,6 @@
 -- budget: steps=50000000
 -- x86/nibble.shale: the Nibble machine's one function, x86/nibble/
--- nibble.js, compiled by js-x86 against node and against
+-- nibble.js, compiled by js-x86 against
 -- x86/nibble/nibble.roc, its Roc port, built by Roc's release build
 -- (LLVM, --opt=speed, from the shared cache), as x86/bank.shale runs the
 -- bank race. Each contestant runs f over all 16,384 points ROUNDS times;
@@ -12,9 +12,10 @@
 --   shale x86/nibble.shale runs=5           # five runs of each in turn, and the medians
 --
 -- `rounds=` writes a copy of nibble.js with its `const ROUNDS` line
--- changed, under the build mount, and the two JS contestants run the copy;
--- Roc's count is its argument (`nibble-roc N`), so nothing of the race is
--- known when Roc compiles it. The three run at nice 0, one after the other,
+-- changed, under the build mount, and js-x86 compiles the copy; Roc's
+-- count is its argument (`nibble-roc N`), so nothing of the race is known
+-- when Roc compiles it. node is no contestant (x86/RACES.md, 2026-12-06).
+-- The two run at nice 0, one after the other,
 -- each pinned to core 1, with its CPU time and peak memory beside its wall
 -- time (x86/executables.shale's `pinned_run`). Each
 -- contestant's output must be the three lines the count fixes: f is 1 at
@@ -38,7 +39,7 @@ function raced(who, argv, want, warm?)
   return {who = who, out = r.out, ms = r.ms, cpu_ms = r.cpu_ms, rss_kb = r.rss_kb}
 end
 
--- The output both contestants must print for `n` rounds.
+-- The output each contestant must print for `n` rounds.
 function wanted(n)
   return "f is 1 at " .. POINTS_WHERE_F_IS_1 .. " of 16384 points\n" .. n .. " rounds, " .. (n * POINTS_WHERE_F_IS_1) .. " points where f is 1 in all\nPASS\n"
 end
@@ -100,45 +101,35 @@ function main()
   local exe = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir()
   local path = dir .. "/nibble-nibble"
-  local copy = dir .. "/nibble-nibble.js"
-  replace(copy, race.text)
   local bytes = written_executable(WHO, exe, race.text, path)
   local roc_exe = built_roc(WHO, ROC_RACE, "nibble-roc", "speed")
   local want = wanted(race.n)
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-  print(race.n .. " rounds of 16384 points; the executable: " .. bytes .. " bytes; node " .. trim(node.out) .. "; " .. uptime)
-  local times = {compiled = {}, node = {}, roc = {}}
+  print(race.n .. " rounds of 16384 points; the executable: " .. bytes .. " bytes; " .. uptime)
+  local times = {compiled = {}, roc = {}}
   if runs > 1 then
     -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
     local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
     local wr = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE, true)
-    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb) .. "; " .. warm_up_text("roc", wr.ms, wr.cpu_ms, wr.rss_kb))
   end
   for i = 1, runs do
     local compiled = raced("compiled", {real(path)}, WANT_BINARY)
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
     local roc = raced("roc", {roc_exe, "" .. race.n}, WANT_ROC_RACE)
     push(times.compiled, compiled)
-    push(times.node, js)
     push(times.roc, roc)
     local c_ok = "WRONG"
     if compiled.out == want then c_ok = "matched" end
-    local j_ok = "WRONG"
-    if js.out == want then j_ok = "matched" end
     local r_ok = "WRONG"
     if roc.out == want then r_ok = "matched" end
     print("compiled: " .. secs(compiled.ms) .. " " .. usage_text(compiled.cpu_ms, compiled.rss_kb) .. ", " .. c_ok)
-    print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. j_ok .. "; compiled/node " .. ratio(compiled.ms, js.ms))
     print("roc: " .. secs(roc.ms) .. " " .. usage_text(roc.cpu_ms, roc.rss_kb) .. ", " .. r_ok .. "; compiled/roc " .. ratio(compiled.ms, roc.ms))
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
     local c = medians(times.compiled)
-    local j = medians(times.node)
     local k = medians(times.roc)
-    print("medians of " .. runs .. ": compiled " .. c.text .. ", node " .. j.text .. ", roc " .. k.text .. "; compiled/node " .. ratio(c.ms, j.ms) .. ", compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
+    print("medians of " .. runs .. ": compiled " .. c.text .. ", roc " .. k.text .. "; compiled/roc " .. ratio(c.ms, k.ms) .. "; " .. after)
   end
 end
 

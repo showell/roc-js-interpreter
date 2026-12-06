@@ -81,9 +81,9 @@ These are the flat layout's (the two programs side by side, below), measured on 
 - **kava-wasm**: `race.program`'s text compiled by js-to-wasm, run as `node wasm/host.mjs squares-race.wasm 400 200 40 20261203`;
 - **roc**: `race.roc`'s executable run as `squares-race 400 200 40 20261203`, Roc's release build (`--opt=speed`);
 - **kava-x86**: `race.program`'s KavaScript compiled by js-x86's kava mode (`js-x86 kava file=race.kava`, as x86/INTEGERS.md measures typed squares), which reads its types, to an executable, run as `squares-race-kava-x86 400 200 40 20261203`; the row each typed-array slice moves;
-- **js-x86**: `race.program`'s plain JavaScript (kava/kava.shale's strip mode, which takes out every type) compiled by js-x86 to an executable, run as `squares-race-js-x86 400 200 40 20261203`; node runs the same JavaScript as `node squares-race.js 400 200 40 20261203`.
+- **js-x86**: `race.program`'s plain JavaScript (kava/kava.shale's strip mode, which takes out every type) compiled by js-x86 to an executable, run as `squares-race-js-x86 400 200 40 20261203`.
 
-The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 races node, so it reads no type: its input is the JavaScript node would run. kava-x86 is the same compiler on the typed program, so kava-x86 against js-x86 is what reading the types buys (or costs) today.
+The headline is roc-wasm against kava-wasm: the same node, the same host, the same flags, so the back end that turns each module into machine code is the same, V8's (Liftoff, then TurboFan), and the race measures the wasm each compiler writes. The second pair is roc against js-x86: both compilers write a static x86-64 executable ahead of time, with no V8 between, so the race measures the machine code each writes. js-x86 reads no type: its input is plain JavaScript. node hosts both wasm contestants and is no contestant itself (it left the benchmarks on 2026-12-06, x86/RACES.md). kava-x86 is the same compiler on the typed program, so kava-x86 against js-x86 is what reading the types buys (or costs) today.
 
 **The setup, contestant by contestant:**
 
@@ -129,7 +129,7 @@ kava-x86, against each other contestant (it is the same text as kava-wasm's and 
 | 21 | against js-x86: the same compiler, build, runtime and arguments; kava-x86 reads the typed program, js-x86 the stripped one | **chosen**: the pair measures the types. kava-x86 keeps kava's checks, as kava-wasm does: `toI32`'s trap on each argument, the ±2^53 range test after each `i64` `+ - *` (Roc's `U64` traps with one `jo`), and kava's in-range test before each item read, beside the lowering's own |
 | 22 | against kava-wasm: the same text and file name (`race.kava`, its traps' messages); an ELF ahead of time against a module V8 compiles | **forced**: the backends. Its `boolean[]` items are 8-byte NaN-boxed values (kava-wasm's are bytes), and its collector reclaims maps where kava-wasm's pass reset reuses them, rows 18 and 19's gaps, js-x86's to close (the typed-array plan's slice B1) |
 | 23 | against roc: as js-x86's, rows 18 and 19 | **a gap, js-x86's to close** |
-| 24 | against node: node runs the stripped JavaScript, with no check | **chosen**: node is js-x86's yardstick, not kava-x86's |
+| 24 | against node: node ran the stripped JavaScript, with no check | **gone**: node left the benchmarks on 2026-12-06 (x86/RACES.md) |
 
 The examples' path differs too (examples.roc reads a map from an argument, examples.kava from its `MAPS` line), but the race never takes it: the race is race.roc and race.program, which hold none of the examples' code, so js-to-wasm, which refuses `charAt` and `charCodeAt`, never meets it.
 

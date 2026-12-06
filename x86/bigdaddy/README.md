@@ -14,12 +14,12 @@ The code here was written by AI coding agents (Claude), with human supervision.
 
 From the repository's root:
 
-    shale x86/bigdaddy.shale                  # 15,000 rounds, the full size, about 25 s under node
-    shale x86/bigdaddy.shale size=small       # 30 rounds, about 0.3 s under node, for tuning
+    shale x86/bigdaddy.shale                  # 15,000 rounds, the full size
+    shale x86/bigdaddy.shale size=small       # 30 rounds, for tuning
     shale x86/bigdaddy.shale rounds=300       # any count of at least 1
     shale x86/bigdaddy.shale size=small runs=5   # five runs of each in turn, and the medians
 
-The contestants are the program compiled by js-x86 and the same program under node. Should js-x86 refuse it, the script prints `compiled: not compiled yet:` and the refusal, and times node alone. node's last two lines are held to the ledgers stored in the script for 15,000, 10,000, 300 and 30 rounds, and the compiled program's whole output is held to node's.
+The program compiled by js-x86 is timed alone: big daddy has no Roc port yet, and node is no contestant (it left the benchmarks on 2026-12-06, x86/RACES.md; node rows and ratios below that date are history). node runs the program once, untimed, as the oracle: its last two lines are held to the ledgers stored in the script for 15,000, 10,000, 300 and 30 rounds, and the compiled program's whole output is held to node's. Should js-x86 refuse it, the script prints `compiled: not compiled yet:` and the refusal, and times nothing.
 
 **The full size is 15,000 rounds** (2026-11-27), the file's own `ROUNDS`. It was 300 until the collector landed (Steve, 2026-11-26: race at 300 now, design the collector next), with 10,000 the goal. Every race should run at least 20 s (Steve), and 10,000 doesn't reach it on this box: node ran it in 17.7 s of wall time and 16.6 s of CPU at a load of 3 to 8 (one run, niced), and earlier in 19.95 s wall at a load of 2.0 and 21.6 s of CPU at 1.9 to 3.0. node's CPU at 15,000 rounds was 28.3 s at a load of 3 to 4, so about 25 s on a quiet box, with room under it. The work a round does is the same at every count (each day is its own city), so the size only lengthens the race.
 

@@ -11,7 +11,7 @@
 --     ticks of noise inside the grace, pass;
 --   - the order is interleaved, A B C A B C;
 --   - the spread, the gap and the "inside the spread" mark, worked by hand;
---   - a manifest whose node, Roc or wasm engine isn't the box's is refused
+--   - a manifest whose Roc or wasm engine isn't the box's is refused
 --     naming both, and a script that builds its Roc contestant some other
 --     way than `built_roc` is refused;
 --   - a race script's per-run lines and `box:` lines read back;
@@ -77,10 +77,10 @@ function the_bounds(t)
 end
 
 function the_order(t)
-  local order = interleaved({"node", "master", "lane"}, 3)
+  local order = interleaved({"master", "lane", "roc"}, 3)
   local got = {}
   for s in order do push(got, s.who .. s.i) end
-  check(t, join(got, " ") == "node1 master1 lane1 node2 master2 lane2 node3 master3 lane3", "the order is interleaved: " .. join(got, " "))
+  check(t, join(got, " ") == "master1 lane1 roc1 master2 lane2 roc2 master3 lane3 roc3", "the order is interleaved: " .. join(got, " "))
   check(t, #interleaved({"a"}, 5) == 5, "one contestant's five runs are five")
   return nil
 end
@@ -97,7 +97,7 @@ function the_spread(t)
   local b = spread_of({1000, 1010, 1020})
   local c = spread_of({1500, 1510, 1520})
   check(t, not inside_spread(b, c), "a 49% gap between two 2% spreads is a result")
-  check(t, claim_text("lane", b, "node", c) == "lane/node 0.67", "and its claim says only its ratio: " .. claim_text("lane", b, "node", c))
+  check(t, claim_text("lane", b, "roc", c) == "lane/roc 0.67", "and its claim says only its ratio: " .. claim_text("lane", b, "roc", c))
   local d = spread_of({1000, 1030, 1060})
   local e = spread_of({1020, 1040, 1080})
   check(t, inside_spread(d, e), "a 1.0% gap inside a 5.8% spread is not")
@@ -106,39 +106,37 @@ function the_spread(t)
 end
 
 function the_manifest(t)
-  local m = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"}
-  local same = {roc = "0.1.0_RC1", node = "v22.23.2", wasm = ""}
+  local m = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"}
+  local same = {roc = "0.1.0_RC1", wasm = ""}
   check(t, #manifest_mismatches("fib", m, same) == 0, "a box with the manifest's tools matches")
-  local old_roc = manifest_mismatches("fib", m, {roc = "nightly-2026-08-18", node = "v22.23.2", wasm = ""})
+  local old_roc = manifest_mismatches("fib", m, {roc = "nightly-2026-08-18", wasm = ""})
   check(t, #old_roc == 1 and old_roc[1] == "fib: the manifest's Roc is 0.1.0_RC1, the box's pinned Roc is nightly-2026-08-18", "a Roc from 8/18 against the RC1 manifest is refused, naming both")
-  local node = manifest_mismatches("fib", m, {roc = "0.1.0_RC1", node = "v24.1.0", wasm = ""})
-  check(t, #node == 1 and node[1] == "fib: the manifest's node is v22.23.2, the box's node is v24.1.0", "a node of another version is refused, naming both")
-  local wasm = manifest_mismatches("fib", m, {roc = "0.1.0_RC1", node = "v22.23.2", wasm = "wasmtime 27.0.0"})
+  local wasm = manifest_mismatches("fib", m, {roc = "0.1.0_RC1", wasm = "wasmtime 27.0.0"})
   check(t, #wasm == 1 and find(wasm[1], "\"wasmtime 27.0.0\"") ~= nil, "a wasm engine the manifest doesn't name is refused")
-  check(t, #manifest_mismatches("fib", m, {roc = "x", node = "y", wasm = "z"}) == 3, "every mismatch is a line")
+  check(t, #manifest_mismatches("fib", m, {roc = "x", wasm = "z"}) == 2, "every mismatch is a line")
   local good = "const ROC_RACE = \"x86/race/fibonacci_race.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"fib-race-roc\", \"speed\")\n"
   check(t, roc_build_mismatch("fib", m, "x86/race.shale", good) == "", "a script that builds its Roc contestant through built_roc matches")
   local twin = "const ROC_RACE = \"x86/race/fibonacci_race.roc\"\n  local roc_exe = vendored_build(ROC_RACE)\n"
   check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", twin), "does not build x86/race/fibonacci_race.roc through built_roc") ~= nil, "a Roc contestant built some other way is refused")
   local moved = "const ROC_RACE = \"x86/race/other.roc\"\n  local roc_exe = built_roc(WHO, ROC_RACE, \"x\", \"speed\")\n"
   check(t, find(roc_build_mismatch("fib", m, "x86/race.shale", moved), "has no `const ROC_RACE = \"x86/race/fibonacci_race.roc\"`") ~= nil, "a script racing another .roc is refused")
-  local none = {roc = "0.1.0_RC1", roc_app = "", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1}, layer = "x"}
+  local none = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "x"}
   check(t, roc_build_mismatch("bigdaddy", none, "x86/bigdaddy.shale", "no roc here\n") == "", "a race with no Roc contestant and no ROC_RACE matches")
   check(t, roc_build_mismatch("bigdaddy", none, "x86/bigdaddy.shale", good) ~= "", "a race with no Roc in its manifest but a ROC_RACE is refused")
-  check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds x86/race/fibonacci_race.roc (release, the prelude's built_roc); node v22.23.2; no wasm engine; process starts a run: compiled 1, node 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
+  check(t, manifest_text(m) == "Roc 0.1.0_RC1 (roc-version), which builds x86/race/fibonacci_race.roc (release, the prelude's built_roc); no wasm engine; process starts a run: compiled 1, roc 1; timed: the compiled program at run time, not js-x86 at compile time", "the manifest's text: " .. manifest_text(m))
   return nil
 end
 
 function the_read_backs(t)
   local out = "box: race-fib_race: steal 0.0%, others on core 1 1.2% (12 of 1000 ticks), load 1.50 to 1.60\n"
-    .. "box: node: steal 0.4%, others on core 1 0.0% (1 of 3000 ticks), load 1.62 to 1.41\n"
+    .. "box: fib-race-roc: steal 0.4%, others on core 1 0.0% (1 of 3000 ticks), load 1.62 to 1.41\n"
     .. "compiled: 30.21 s (cpu 27.85 s, peak 8.5 MiB), matched (sha256)\n"
-    .. "node: 9.44 s (cpu 8.69 s, peak 81.8 MiB), matched (sha256); compiled/node 3.20\n"
+    .. "roc: 9.44 s (cpu 8.69 s, peak 81.8 MiB), matched (sha256); compiled/roc 3.20\n"
     .. "compiled: 30.50 s (cpu 28.01 s, peak 8.5 MiB), matched (sha256)\n"
     .. "medians of 2: compiled 30.21 s (cpu 27.85 s, peak 8.5 MiB)\n"
   local c = per_run_cpu_ms(out, "compiled")
   check(t, #c == 2 and c[1] == 27850 and c[2] == 28010, "the compiled runs' CPU times, in order")
-  check(t, #per_run_cpu_ms(out, "node") == 1 and #per_run_cpu_ms(out, "roc") == 0, "node's one run, Roc's none; the medians line is not a run")
+  check(t, #per_run_cpu_ms(out, "roc") == 1 and #per_run_cpu_ms(out, "master") == 0, "Roc's one run, master's none; the medians line is not a run")
   local hs = box_lines_health(out)
   check(t, #hs == 2, "two `box:` lines")
   local w = worst_health(hs)
@@ -190,19 +188,19 @@ function the_retries(t)
   check(t, refused_tries(out) == 2, "and the refused tries are counted: " .. refused_tries(out))
   check(t, retries_text({}) == "no run retried", "a timing with no retries says so")
   check(t, retries_text({{who = "lane", i = 3, retries = 1}}) == "1 retry (lane round 3 1)", "one retry, named: " .. retries_text({{who = "lane", i = 3, retries = 1}}))
-  check(t, retries_text({{who = "node", i = 1, retries = 2}, {who = "lane", i = 4, retries = 1}}) == "3 retries (node round 1 2, lane round 4 1)", "three retries over two runs")
+  check(t, retries_text({{who = "roc", i = 1, retries = 2}, {who = "lane", i = 4, retries = 1}}) == "3 retries (roc round 1 2, lane round 4 1)", "three retries over two runs")
   return nil
 end
 
 function the_warm_up(t)
-  local order = warmed_up({"node", "master", "lane"}, 2)
+  local order = warmed_up({"master", "lane", "roc"}, 2)
   local got = {}
   for s in order do
     local mark = ""
     if s.warm then mark = "w" end
     push(got, s.who .. s.i .. mark)
   end
-  check(t, join(got, " ") == "node0w master0w lane0w node1 master1 lane1 node2 master2 lane2", "a warm-up round of each, then the interleaved runs: " .. join(got, " "))
+  check(t, join(got, " ") == "master0w lane0w roc0w master1 lane1 roc1 master2 lane2 roc2", "a warm-up round of each, then the interleaved runs: " .. join(got, " "))
   local measured = 0
   for s in order do if not s.warm then measured = measured + 1 end end
   check(t, measured == 6, "the warm-up adds no measured run")

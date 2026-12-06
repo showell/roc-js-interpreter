@@ -324,9 +324,9 @@ end
 
 -- A contestant's timed run, pinned to core 1: `{ended, code, out, ms,
 -- cpu_ms, rss_kb, health, retries}`. `run`'s `cpus = {1}` sets the affinity before the program
--- starts, and every thread it starts inherits it, so node's compiler and
--- collector threads share the program's one core, as everything in our
--- executable already does. `ms` is the wall time from outside, start to
+-- starts, and every thread it starts inherits it, so a host engine's compiler and
+-- collector threads (V8's, where node hosts a wasm contestant) share the
+-- program's one core, as everything in our executable already does. `ms` is the wall time from outside, start to
 -- exit; `cpu_ms` is the kernel's user and system time for the whole run
 -- (run's own `cpu_ms`, from the child's rusage: `run` starts
 -- /usr/bin/time, which waits for the program, so the program and every

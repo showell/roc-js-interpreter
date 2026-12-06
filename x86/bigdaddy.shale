@@ -1,25 +1,27 @@
 -- budget: steps=200000000
 -- x86/bigdaddy.shale: the big-daddy race, x86/bigdaddy/bigdaddy_race.js,
--- compiled by js-x86 against node. Each contestant runs ROUNDS days of the
--- little city (x86/bigdaddy/README.md); the race is the wall time of each
--- one's whole run. check.shale does not run it: its numbers are timings.
+-- compiled by js-x86, timed alone: it has no Roc twin yet, and node is no
+-- contestant (x86/RACES.md, 2026-12-06). The compiled program runs ROUNDS
+-- days of the little city (x86/bigdaddy/README.md); the timing is the wall
+-- time of its whole run. check.shale does not run it: its numbers are
+-- timings.
 -- From the repository's root:
 --
---   shale x86/bigdaddy.shale                  # the file's own ROUNDS, 15,000, about 25 s under node
---   shale x86/bigdaddy.shale size=small       # 30 rounds, about 0.3 s under node, for tuning
+--   shale x86/bigdaddy.shale                  # the file's own ROUNDS, 15,000
+--   shale x86/bigdaddy.shale size=small       # 30 rounds, for tuning
 --   shale x86/bigdaddy.shale rounds=300       # any count of at least 1
---   shale x86/bigdaddy.shale size=small runs=5   # five runs of each in turn, and the medians
+--   shale x86/bigdaddy.shale size=small runs=5   # five runs, and the medians
 --
 -- `rounds=` (or `size=small`) writes a copy of bigdaddy_race.js with its
--- `const ROUNDS` line changed, under the build mount, and both contestants
--- run the copy. It builds js-x86 on the dev backend and asks it for the
--- executable. Until js-x86 compiles the race, the compiled contestant is the
--- line `compiled: not compiled yet: <js-x86's refusal>`, and node runs alone.
--- node's last two lines (the ledgers and midnight's report) are held to
--- LEDGERS for a count it holds; the compiled program's whole output is held
--- to node's. The contestants run at nice 0, one after the other, each pinned to
--- core 1, with its CPU time and peak memory beside its wall time
--- (x86/executables.shale's `pinned_run`).
+-- `const ROUNDS` line changed, under the build mount, and js-x86 compiles
+-- the copy. It builds js-x86 on the dev backend and asks it for the
+-- executable; until js-x86 compiles the race, the script prints the line
+-- `compiled: not compiled yet: <js-x86's refusal>` and times nothing. node
+-- runs the copy once, untimed, as the oracle: its last two lines (the
+-- ledgers and midnight's report) are held to LEDGERS for a count it holds,
+-- and the compiled program's whole output is held to node's. The compiled
+-- runs are at nice 0, pinned to core 1, with CPU time and peak memory beside
+-- wall time (x86/executables.shale's `pinned_run`).
 
 use("./executables.shale")
 
@@ -51,14 +53,6 @@ function secs(ms)
   local frac = "" .. hundredths % 100
   if #frac < 2 then frac = "0" .. frac end
   return (hundredths // 100) .. "." .. frac .. " s"
-end
-
--- a / b to the hundredth.
-function ratio(a, b)
-  local hundredths = (a * 100 + b // 2) // b
-  local frac = "" .. hundredths % 100
-  if #frac < 2 then frac = "0" .. frac end
-  return (hundredths // 100) .. "." .. frac
 end
 
 function median(list)
@@ -102,6 +96,13 @@ function node_verdict(out, n)
   return "WRONG"
 end
 
+-- node's run of the copy, the oracle: once, untimed and niced.
+function oracle(copy)
+  local r = run({"node", real(copy)}, {timeout_ms = TIMEOUT_MS, whole = 100000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. ": " .. sub(r.out, 1, 2000)) end
+  return r
+end
+
 function main()
   local n = arg("rounds", -1)
   if arg("size", "") == "small" then n = SMALL_ROUNDS end
@@ -120,48 +121,35 @@ function main()
   if compiled then
     bytes = hex_written(WHO, made.out, path)
   end
-  local node = run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})
   local uptime = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
   local what = "not compiled"
   if compiled then what = bytes .. " bytes" end
-  print(race.n .. " rounds of the city; the executable: " .. what .. "; node " .. trim(node.out) .. "; " .. uptime)
-  if not compiled then print("compiled: not compiled yet: " .. trim(made.out)) end
-  local times = {compiled = {}, node = {}}
+  print(race.n .. " rounds of the city; the executable: " .. what .. "; " .. uptime)
+  local js = oracle(copy)
+  local verdict = node_verdict(js.out, race.n)
+  print("node, the oracle, untimed: ledgers " .. verdict)
+  if verdict == "WRONG" then fail(WHO .. ": node's ledgers are not the ones held for " .. race.n .. " rounds: " .. sub(js.out, #js.out - 400)) end
+  if not compiled then
+    print("compiled: not compiled yet: " .. trim(made.out))
+    return nil
+  end
+  local times = {}
   if runs > 1 then
-    -- A warm-up round first, discarded (x86/executables.shale's `warm_up_text`).
-    local wj = raced("node", {"node", real(copy)}, WANT_NODE, true)
-    local line = warm_up_text("node", wj.ms, wj.cpu_ms, wj.rss_kb)
-    if compiled then
-      local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
-      line = line .. "; " .. warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb)
-    end
-    print(line)
+    -- A warm-up run first, discarded (x86/executables.shale's `warm_up_text`).
+    local wc = raced("compiled", {real(path)}, WANT_BINARY, true)
+    print(warm_up_text("compiled", wc.ms, wc.cpu_ms, wc.rss_kb))
   end
   for i = 1, runs do
-    local js = raced("node", {"node", real(copy)}, WANT_NODE)
-    push(times.node, js)
-    local verdict = node_verdict(js.out, race.n)
-    if compiled then
-      local own = raced("compiled", {real(path)}, WANT_BINARY)
-      push(times.compiled, own)
-      local c_ok = "WRONG"
-      if own.out == js.out then c_ok = "matched node" end
-      print("compiled: " .. secs(own.ms) .. " " .. usage_text(own.cpu_ms, own.rss_kb) .. ", " .. c_ok)
-      print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. verdict .. "; compiled/node " .. ratio(own.ms, js.ms))
-    else
-      print("node: " .. secs(js.ms) .. " " .. usage_text(js.cpu_ms, js.rss_kb) .. ", " .. verdict)
-    end
-    if verdict == "WRONG" then fail(WHO .. ": node's ledgers are not the ones held for " .. race.n .. " rounds: " .. sub(js.out, #js.out - 400)) end
+    local own = raced("compiled", {real(path)}, WANT_BINARY)
+    push(times, own)
+    local c_ok = "WRONG"
+    if own.out == js.out then c_ok = "matched node" end
+    print("compiled: " .. secs(own.ms) .. " " .. usage_text(own.cpu_ms, own.rss_kb) .. ", " .. c_ok)
+    if c_ok ~= "matched node" then fail(WHO .. ": the compiled executable's output is not node's: " .. sub(own.out, 1, 400)) end
   end
   if runs > 1 then
     local after = trim(must(run({"uptime"}, {timeout_ms = 10000, whole = 1000})).out)
-    local j = medians(times.node)
-    local line = "medians of " .. runs .. ": node " .. j.text
-    if compiled then
-      local c = medians(times.compiled)
-      line = line .. ", compiled " .. c.text .. "; compiled/node " .. ratio(c.ms, j.ms)
-    end
-    print(line .. "; " .. after)
+    print("medians of " .. runs .. ": compiled " .. medians(times).text .. "; " .. after)
   end
 end
 

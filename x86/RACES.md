@@ -2,6 +2,8 @@
 
 The code here was written by AI coding agents (Claude), with human supervision.
 
+**node left the benchmarks on 2026-12-06** (Steve's call): Roc is the opponent, so a section after that date has no node column, ratio or timing. node stays in the gates as the oracle, and a race whose outputs are held to node's runs it once, untimed. The node columns below are history.
+
 The SAT race was retired on 2026-11-28 (tag parked/sat-race; x86/LADDER.md, "Tried and parked"), so a section after that date has no SAT row. The SAT rows below are history, the record of what was measured.
 
 Each race has its own README, which says what it runs and how (x86/race for fib, x86/bank, x86/nibble, x86/bigdaddy, x86/rocco, x86/textrace and x86/buildrace). This page keeps only the latest verdicts, side by side, with when and how each was taken, so a later run has something to be read against.

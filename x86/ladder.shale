@@ -5,7 +5,7 @@
 --   shale x86/ladder.shale race=nibble rung=1      # master's js-x86 against this tree's, counted
 --   shale x86/ladder.shale race=all rung=1           # every race
 --   shale x86/ladder.shale race=bank rung=2 plan=1   # what rung 2 would run, running nothing
---   shale x86/ladder.shale race=bank rung=2          # master, this tree and node, warm, medians of 5
+--   shale x86/ladder.shale race=bank rung=2          # master, this tree and Roc, warm, medians of 5
 --   shale x86/ladder.shale race=bank rung=2 size=8000000   # at a size not yet in RUNG2
 --   shale x86/ladder.shale race=bank rung=2 calibrate=1    # the rung-2 size, measured
 --   shale x86/ladder.shale race=all rung=3           # the verdict, and RACES.md's section as a draft
@@ -37,17 +37,22 @@
 -- at rung 1 even where no race's count moved; a golden that differs fails
 -- the rung, after the races' lines.
 --
--- **Rung 2** compiles the race at its rung-2 size (RUNG2, or `size=`) with
--- both drivers and runs master's executable, this tree's and node, at nice 0,
--- one at a time, in turn, a warm-up round first (one run each, discarded),
--- then five times (`runs=`), each pinned to core 1 as
--- rung 3's are and timed from outside, start to exit, with its CPU time,
--- and each compiled output held to node's. It prints the medians, this tree
--- against master and against node, and the load before and after. `calibrate=1` measures the size instead: node at full size
--- (`runs=` times, 3 unset), then at 0.5%, 1%, 2%, 5% and 10% of it, and
--- the first whose time per unit of work (a limb for fib, whose work grows
--- as N squared; a transfer; a round) is within 5% of full size's is the
--- size. When none is, by 10%, the size is 10% and the line says so.
+-- **Rung 2** asks whether this tree moved against master, warm, at a middle
+-- size, and where each stands against Roc there. It compiles the race at
+-- its rung-2 size (RUNG2, or `size=`) with both drivers and runs master's
+-- executable, this tree's and the race's Roc contestant (where it has one),
+-- at nice 0, one at a time, in turn, a warm-up round first (one run each,
+-- discarded), then five times (`runs=`), each pinned to core 1 as rung 3's
+-- are and timed from outside, start to exit, with its CPU time. node runs
+-- the race once first, untimed, the oracle every output is held to; it is
+-- no contestant (x86/RACES.md, 2026-12-06). It prints the medians, this
+-- tree against master and against Roc, master against Roc, and the box's
+-- health. `calibrate=1` measures the size instead: this tree's compiled
+-- executable at full size (`runs=` times, 3 unset), then at 0.5%, 1%, 2%,
+-- 5% and 10% of it, and the first whose time per unit of work (a limb for
+-- fib, whose work grows as N squared; a transfer; a round) is within 5% of
+-- full size's is the size. When none is, by 10%, the size is 10% and the
+-- line says so.
 --
 -- **Rung 3** runs each race's own script at full size, `runs=3`, one after
 -- another (x86/race.shale, bank.shale, nibble.shale,
@@ -100,28 +105,27 @@ const RUNG2_RUNS = 5
 const RUNG3_RUNS = 3
 
 -- One run of every contestant of the race at full size, in wall seconds,
--- for rung 3's estimate up front: the sums of x86/RACES.md's latest rows
--- (fib, bank, nibble and big daddy 2026-11-28 20:45; rocco 2026-11-29
--- 00:50), and for text, none yet: its README's 19 ms a round compiled, and
--- node's and Roc's first `size=small` run (0.42 s and 0.03 s at 20 rounds)
--- scaled to 3,000 rounds.
-const ROUND_S = {fib = 156, bank = 58, nibble = 68, bigdaddy = 60, rocco = 41, textrace = 120}
+-- for rung 3's estimate up front: the compiled and Roc times of
+-- x86/RACES.md's latest rows (fib, bank, nibble and big daddy 2026-11-28
+-- 20:45; rocco 2026-11-29 00:50; text 2026-11-29 01:35), node's left out
+-- since it left the races (2026-12-06).
+const ROUND_S = {fib = 80, bank = 44, nibble = 46, bigdaddy = 34, rocco = 31, textrace = 46}
 
 -- What each race's contestants are (x86/timing_rules.shale, "The
 -- manifest"): the Roc of roc-version and which Roc builds the race's .roc
--- contestant, node's version, the wasm engine where one races ("" for
--- none), the process starts of one run of each contestant (each is one
+-- contestant, the wasm engine where one races ("" for none), the
+-- process starts of one run of each contestant (each is one
 -- process; `run` starts `/usr/bin/time` on core 1 (`cpus = {1}`), which starts it,
 -- the same for every contestant), and the layer the race times. A timing
 -- checks the box's tools against it first and refuses on a mismatch; a
 -- tool that moves moves here, in the commit that says so.
 const MANIFESTS = {
-  fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  bigdaddy = {roc = "0.1.0_RC1", roc_app = "", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
-  textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  fib = {roc = "0.1.0_RC1", roc_app = "x86/race/fibonacci_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bank = {roc = "0.1.0_RC1", roc_app = "x86/bank/bank_race.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  nibble = {roc = "0.1.0_RC1", roc_app = "x86/nibble/nibble.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  bigdaddy = {roc = "0.1.0_RC1", roc_app = "", wasm = "", starts = {compiled = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
+  textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", wasm = "", starts = {compiled = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
 local manifest_paths = {} for k in keys(MANIFESTS) do if MANIFESTS[k].roc_app ~= "" then push(manifest_paths, MANIFESTS[k].roc_app) end end named_files(WHO, "MANIFESTS", manifest_paths)
 
@@ -370,17 +374,16 @@ end
 
 -- ── The contestants' manifest ─────────────────────────────────────────────
 
--- The box's tools as a manifest names them: `{roc, node, wasm}`. The Roc is
--- the pinned one's own `roc version` (the prelude's `pinned_roc` holds it to
--- roc-version first); node is `node --version`; no race here runs wasm, so
--- a manifest that named an engine would find none ("").
+-- The box's tools as a manifest names them: `{roc, wasm}`. The Roc is the
+-- pinned one's own `roc version` (the prelude's `pinned_roc` holds it to
+-- roc-version first); no race here runs wasm, so a manifest that named an
+-- engine would find none ("").
 function installed_tools()
   local roc = pinned_roc(WHO)
   local said = trim(must(run({roc, "version"}, {timeout_ms = 30000, whole = 4000, want = WANT_ROC})).out)
   local m = re_find(said, "^Roc compiler version (.+)$")
   if m == nil then fail(WHO .. ": " .. roc .. " version said " .. json_write(said)) end
-  local node = trim(must(run({"node", "--version"}, {timeout_ms = 10000, whole = 1000, want = WANT_NODE})).out)
-  return {roc = m.group, node = node, wasm = ""}
+  return {roc = m.group, wasm = ""}
 end
 
 -- Each race's manifest held to the box's tools and its script, before a
@@ -416,17 +419,51 @@ function rung2_size(name)
   return size
 end
 
--- The rung-2 contestants, in the order each round runs them.
-const RUNG2_ORDER = {"node", "master", "lane"}
+-- How each race's Roc contestant runs: its `built_roc` name (the race
+-- script's, so the build cache is shared) and the race file's consts it
+-- takes after the size, in order, as the race script hands them.
+const ROC_RUN = {
+  fib = {exe = "fib-race-roc", consts = {}},
+  bank = {exe = "bank-race-roc", consts = {}},
+  nibble = {exe = "nibble-roc", consts = {}},
+  rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
+  textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
+}
+
+-- The race's Roc contestant's argv at `size`, built, or nil for a race
+-- with none.
+function roc_argv(name, size)
+  if MANIFESTS[name].roc_app == "" then return nil end
+  local how = ROC_RUN[name]
+  local argv = {built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed"), size}
+  for k in how.consts do push(argv, full_size({path = RACES[name].path, line = k})) end
+  return argv
+end
+
+-- node's output for the race's copy, the oracle every contestant's output
+-- is held to: one run, untimed and niced. node is no contestant.
+function oracle_out(copy)
+  local r = run({"node", real(copy)}, {timeout_ms = 3600000, whole = 200000000, want = WANT_NODE, nice = 19})
+  if r.ended ~= "exit" or r.code ~= 0 then fail(WHO .. ": node, the oracle, ended " .. r.ended .. " " .. get(r, "code", -1) .. " on " .. copy .. ": " .. sub(r.out, 1, 400)) end
+  return r.out
+end
+
+-- The rung-2 contestants, in the order each round runs them: master's
+-- executable, this tree's, and the race's Roc contestant where it has one.
+function rung2_order(name)
+  if MANIFESTS[name].roc_app == "" then return {"master", "lane"} end
+  return {"master", "lane", "roc"}
+end
 
 function rung2(name, plan)
   local spec = RACES[name]
   local size = rung2_size(name)
   local runs = arg("runs", RUNG2_RUNS)
   if runs < 1 then fail(WHO .. ": runs=" .. runs .. " is under 1") end
+  local order = rung2_order(name)
   if plan then
     manifests_checked({name})
-    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; then " .. join(RUNG2_ORDER, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
+    print(name .. " " .. size .. ": the manifest checked (" .. manifest_text(MANIFESTS[name]) .. "); master's js-x86 and this tree's compile " .. spec.path .. " at " .. spec.line .. " = " .. size .. "; node runs it once, untimed, the oracle; then " .. join(order, ", ") .. " in turn, " .. runs .. " rounds, at nice 0, each pinned to core 1 and its box's health held; min, median and spread of CPU time, ratios on medians")
     return nil
   end
   manifests_checked({name})
@@ -434,24 +471,25 @@ function rung2(name, plan)
   local copy = written_copy(name, spec, size)
   local text = read(copy)
   local dir = executables_dir() .. "/ladder"
-  local exes = {master = dir .. "/" .. name .. "-" .. size .. "-master", lane = dir .. "/" .. name .. "-" .. size .. "-lane"}
-  written_executable(WHO, d.master, text, exes.master)
-  written_executable(WHO, d.lane, text, exes.lane)
-  local times = {master = {}, lane = {}, node = {}}
-  local cpus = {master = {}, lane = {}, node = {}}
+  local argvs = {master = {real(dir .. "/" .. name .. "-" .. size .. "-master")}, lane = {real(dir .. "/" .. name .. "-" .. size .. "-lane")}}
+  written_executable(WHO, d.master, text, dir .. "/" .. name .. "-" .. size .. "-master")
+  written_executable(WHO, d.lane, text, dir .. "/" .. name .. "-" .. size .. "-lane")
+  local wants = {master = WANT_BINARY, lane = WANT_BINARY, roc = WANT_BINARY}
+  if has_item(order, "roc") then argvs.roc = roc_argv(name, size) end
+  local want = oracle_out(copy)
+  local times = {}
+  local cpus = {}
+  for who in order do
+    times[who] = {}
+    cpus[who] = {}
+  end
   local healths = {}
   local warm = {}
   local retried = {}
-  local want = nil
-  for step in warmed_up(RUNG2_ORDER, runs) do
+  for step in warmed_up(order, runs) do
     local who = step.who
-    local r = nil
-    if who == "node" then r = timed({"node", real(copy)}, WANT_NODE, step.warm) else r = timed({real(exes[who])}, WANT_BINARY, step.warm) end
-    if want == nil then
-      if who ~= "node" then fail(WHO .. ": RUNG2_ORDER must start with node, the oracle") end
-      want = r.out
-    end
-    if r.out ~= want then fail(WHO .. ": " .. who .. "'s output in round " .. step.i .. " is not node's first") end
+    local r = timed(argvs[who], wants[who], step.warm)
+    if r.out ~= want then fail(WHO .. ": " .. who .. "'s output in round " .. step.i .. " is not node's, the oracle's") end
     if step.warm then
       push(warm, warm_up_text(who, r.ms, r.cpu_ms, r.rss_kb))
     else
@@ -464,24 +502,41 @@ function rung2(name, plan)
   end
   local s = {}
   local w = {}
-  for who in RUNG2_ORDER do
+  local cpu_parts = {}
+  local wall_parts = {}
+  for who in order do
     s[who] = spread_of(cpus[who])
     w[who] = spread_of(times[who])
+    push(cpu_parts, who .. " " .. spread_text(s[who]))
+    push(wall_parts, who .. " " .. secs(w[who].median))
   end
-  print(name .. " " .. size .. ", " .. runs .. " rounds of " .. join(RUNG2_ORDER, ", ") .. ", interleaved, each pinned to core 1, after a warm-up round")
+  local claims = {claim_text("lane", s.lane, "master", s.master)}
+  if has_key(s, "roc") then
+    push(claims, claim_text("lane", s.lane, "roc", s.roc))
+    push(claims, claim_text("master", s.master, "roc", s.roc))
+  end
+  print(name .. " " .. size .. ", " .. runs .. " rounds of " .. join(order, ", ") .. ", interleaved, each pinned to core 1, after a warm-up round; every output node's, the oracle's, run once untimed")
   print("  " .. join(warm, "; "))
-  print("  CPU, median (min, spread): master " .. spread_text(s.master) .. ", lane " .. spread_text(s.lane) .. ", node " .. spread_text(s.node))
-  print("  on CPU medians: " .. claim_text("lane", s.lane, "master", s.master) .. ", " .. claim_text("lane", s.lane, "node", s.node) .. ", " .. claim_text("master", s.master, "node", s.node))
-  print("  wall, median: master " .. secs(w.master.median) .. ", lane " .. secs(w.lane.median) .. ", node " .. secs(w.node.median))
+  print("  CPU, median (min, spread): " .. join(cpu_parts, ", "))
+  print("  on CPU medians: " .. join(claims, ", "))
+  print("  wall, median: " .. join(wall_parts, ", "))
   print("  box: " .. worst_health_text(worst_health(healths)) .. "; " .. retries_text(retried))
   print("  contestants: " .. manifest_text(MANIFESTS[name]))
 end
 
--- node's median time at `size` (`runs` runs).
-function node_ms(name, spec, size, runs)
+-- This tree's compiled executable's median time at `size` (`runs` runs),
+-- its output held to node's, the oracle's, run once untimed.
+function compiled_ms(name, spec, size, lane, runs)
   local copy = written_copy(name, spec, size)
+  local exe = executables_dir() .. "/ladder/" .. name .. "-" .. size .. "-calibrate"
+  written_executable(WHO, lane, read(copy), exe)
+  local want = oracle_out(copy)
   local times = {}
-  for i = 1, runs do push(times, timed({"node", real(copy)}, WANT_NODE).ms) end
+  for i = 1, runs do
+    local r = timed({real(exe)}, WANT_BINARY)
+    if r.out ~= want then fail(WHO .. ": the compiled " .. name .. " at " .. size .. " printed not node's output, the oracle's") end
+    push(times, r.ms)
+  end
   return median(times)
 end
 
@@ -509,23 +564,24 @@ function calibrate(name, plan)
   local sizes = {}
   for p in PERMILLE do push(sizes, full * p // 1000) end
   if plan then
-    print(name .. ": node at " .. spec.line .. " = " .. full .. " (full), then at " .. join(sizes, ", ") .. ", " .. runs .. " runs each, until one's time per unit is within 5% of full size's")
+    print(name .. ": this tree's compiled executable at " .. spec.line .. " = " .. full .. " (full), then at " .. join(sizes, ", ") .. ", " .. runs .. " runs each, until one's time per unit is within 5% of full size's")
     return nil
   end
   manifests_checked({name})
   local before = load_now()
-  local at_full = node_ms(name, spec, "" .. full, runs)
-  print(name .. " " .. full .. " (full): node " .. secs(at_full))
+  local lane = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
+  local at_full = compiled_ms(name, spec, "" .. full, lane, runs)
+  print(name .. " " .. full .. " (full): compiled " .. secs(at_full))
   local chosen = ""
   for i = 1, #PERMILLE do
     local size = sizes[i]
-    local ms = node_ms(name, spec, "" .. size, runs)
+    local ms = compiled_ms(name, spec, "" .. size, lane, runs)
     -- The per-unit time against full size's, in thousandths: the work at
     -- full size is `scale` times the work at this size.
     local scale = 1000 // PERMILLE[i]
     if spec.grows == "square" then scale = scale * scale end
     local per = (ms * scale * 1000 + at_full // 2) // at_full
-    print(name .. " " .. size .. ": node " .. secs(ms) .. ", a unit's time " .. ratio(per, 1000) .. " of full size's")
+    print(name .. " " .. size .. ": compiled " .. secs(ms) .. ", a unit's time " .. ratio(per, 1000) .. " of full size's")
     if chosen == "" and magnitude(per - 1000) <= 50 then chosen = "" .. size end
     yield()
     if chosen ~= "" then break end
@@ -552,17 +608,6 @@ const WANT_VALGRIND = "x86: valgrind's cachegrind counts a contestant's instruct
 -- 5.6, where fib's ran 7.0 G in 31 s).
 const COUNT_CPU_MS = 300000
 const COUNT_TIMEOUT_MS = 1800000
-
--- How each race's Roc contestant runs: its `built_roc` name (the race
--- script's, so the build cache is shared) and the race file's consts it
--- takes after the size, in order, as the race script hands them.
-const COUNT_ROC = {
-  fib = {exe = "fib-race-roc", consts = {}},
-  bank = {exe = "bank-race-roc", consts = {}},
-  nibble = {exe = "nibble-roc", consts = {}},
-  rocco = {exe = "rocco-roc", consts = {"NODES", "POINTS"}},
-  textrace = {exe = "textrace-roc", consts = {"WIDTHS"}},
-}
 
 -- The size a race is counted at, and why that one: `size=`, else its
 -- rung-2 size, else its rung-1 size, said so (no rung-2 size measured).
@@ -627,29 +672,26 @@ function cache_note(text)
 end
 
 -- Each race's contestants counted by cachegrind at `counts_size`: this
--- tree's compiled executable, node and the Roc contestant, each its whole
--- run, startup included. node is counted once more on an empty program, so
--- its own start's share is said beside it. Each output is held to node's.
+-- tree's compiled executable and the Roc contestant, each its whole run,
+-- startup included. Each output is held to node's, the oracle's, run once,
+-- untimed and uncounted: node is no contestant (x86/RACES.md, 2026-12-06).
 function counts(names, plan)
   local cache = arg("cache", true)
   if plan then
     manifests_checked(names)
     for name in names do
       local c = counts_size(name)
-      print(name .. " " .. c.size .. " (" .. c.said .. "): this tree's executable, node and " .. (MANIFESTS[name].roc_app == "" and "no Roc contestant" or MANIFESTS[name].roc_app) .. ", each its whole run under valgrind --tool=cachegrind --cache-sim=" .. (cache and "yes" or "no") .. ", niced, unpinned")
+      print(name .. " " .. c.size .. " (" .. c.said .. "): node once, untimed, the oracle; this tree's executable and " .. (MANIFESTS[name].roc_app == "" and "no Roc contestant" or MANIFESTS[name].roc_app) .. ", each its whole run under valgrind --tool=cachegrind --cache-sim=" .. (cache and "yes" or "no") .. ", niced, unpinned")
     end
     return nil
   end
-  local tools = manifests_checked(names)
+  manifests_checked(names)
   local version = trim(must(run({"valgrind", "--version"}, {timeout_ms = 10000, whole = 1000})).out)
   local lane = built_roc(WHO, "x86/roc/JsToX86.roc", "js-x86", "dev")
   local dir = executables_dir() .. "/counts"
   mkdir(dir)
-  replace(dir .. "/empty.js", "")
-  local empty = valgrind_counted({"node", real(dir .. "/empty.js")}, WANT_NODE, cache, dir .. "/node-empty.log")
-  print("valgrind " .. version .. ", cachegrind, --cache-sim=" .. (cache and "yes" or "no") .. "; node " .. tools.node .. " starting and exiting on an empty program: " .. count_text(empty))
-  local note = cache_note(empty.log)
-  if note ~= "" then print("  valgrind: " .. note) end
+  print("valgrind " .. version .. ", cachegrind, --cache-sim=" .. (cache and "yes" or "no"))
+  local noted = false
   for name in names do
     local spec = RACES[name]
     local c = counts_size(name)
@@ -658,23 +700,24 @@ function counts(names, plan)
     local exe = dir .. "/" .. name .. "-" .. c.size
     written_executable(WHO, lane, text, exe)
     print(name .. " " .. c.size .. " (" .. c.said .. "), each contestant's whole run counted")
-    local js = valgrind_counted({"node", real(copy)}, WANT_NODE, cache, dir .. "/" .. name .. "-node.log")
-    print("  node: " .. count_text(js) .. "; less its empty start, " .. commas(js.ir - empty.ir))
+    local want = oracle_out(copy)
     local own = valgrind_counted({real(exe)}, WANT_BINARY, cache, dir .. "/" .. name .. "-compiled.log")
-    if own.out ~= js.out then fail(WHO .. ": " .. name .. "'s compiled output under valgrind is not node's:\n" .. sub(own.out, 1, 400) .. "\nnode's:\n" .. sub(js.out, 1, 400)) end
-    print("  compiled: " .. count_text(own))
-    local ratios = "compiled/node " .. ratio(own.ir, js.ir) .. " (" .. ratio(own.ir, js.ir - empty.ir) .. " of node less its empty start)"
-    if MANIFESTS[name].roc_app ~= "" then
-      local how = COUNT_ROC[name]
-      local roc_exe = built_roc(WHO, MANIFESTS[name].roc_app, how.exe, "speed")
-      local argv = {roc_exe, c.size}
-      for k in how.consts do push(argv, full_size({path = spec.path, line = k})) end
-      local roc = valgrind_counted(argv, WANT_BINARY, cache, dir .. "/" .. name .. "-roc.log")
-      if roc.out ~= js.out then fail(WHO .. ": " .. name .. "'s Roc output under valgrind is not node's:\n" .. sub(roc.out, 1, 400)) end
-      print("  roc: " .. count_text(roc))
-      ratios = ratios .. ", compiled/roc " .. ratio(own.ir, roc.ir)
+    if own.out ~= want then fail(WHO .. ": " .. name .. "'s compiled output under valgrind is not node's, the oracle's:\n" .. sub(own.out, 1, 400) .. "\nnode's:\n" .. sub(want, 1, 400)) end
+    if not noted then
+      local note = cache_note(own.log)
+      if note ~= "" then print("  valgrind: " .. note) end
+      noted = true
     end
-    print("  on instructions: " .. ratios)
+    print("  compiled: " .. count_text(own))
+    local argv = roc_argv(name, c.size)
+    if argv ~= nil then
+      local roc = valgrind_counted(argv, WANT_BINARY, cache, dir .. "/" .. name .. "-roc.log")
+      if roc.out ~= want then fail(WHO .. ": " .. name .. "'s Roc output under valgrind is not node's, the oracle's:\n" .. sub(roc.out, 1, 400)) end
+      print("  roc: " .. count_text(roc))
+      print("  on instructions: compiled/roc " .. ratio(own.ir, roc.ir))
+    else
+      print("  on instructions: no Roc contestant")
+    end
     print("  contestants: " .. manifest_text(MANIFESTS[name]))
     yield()
   end
@@ -806,21 +849,18 @@ function rung3(names, plan)
     local size = full_size(spec)
     if name ~= "fib" then size = commas(tonumber(size)) end
     local c = contestant(spec.script, line, "compiled")
-    local j = contestant(spec.script, line, "node")
     local k = contestant(spec.script, line, "roc")
     local cs = cpu_spread(spec.script, r.out, "compiled", runs, c.cpu)
-    local js = cpu_spread(spec.script, r.out, "node", runs, j.cpu)
     local ks = cpu_spread(spec.script, r.out, "roc", runs, k.cpu)
     local hs = box_lines_health(r.out)
     local each = 0
     if cs ~= nil then each = each + 1 end
-    if js ~= nil then each = each + 1 end
     if ks ~= nil then each = each + 1 end
     if #hs ~= runs * each then fail(WHO .. ": " .. spec.script .. " printed " .. #hs .. " `box:` lines, not one for each of its " .. runs * each .. " guarded runs: does its `raced` pass `guard`?") end
     local label = replace_first(spec.label, "%s", size)
-    push(rows, "| " .. label .. " | " .. cell(c.wall, "s", "not compiled") .. " | " .. j.wall .. " s | " .. cell(k.wall, "s", "not raced") .. " | " .. quotient(c.wall, j.wall) .. " | " .. quotient(c.wall, k.wall) .. " |")
-    push(cpu_rows, "| " .. label .. " | " .. spread_cell(cs, "not compiled") .. " | " .. spread_cell(js, "not raced") .. " | " .. spread_cell(ks, "not raced") .. " | " .. ratio_cell(cs, js) .. " | " .. ratio_cell(cs, ks) .. " |")
-    push(peak_rows, "| " .. label .. " | " .. cell(c.peak, "MiB", "not compiled") .. " | " .. j.peak .. " MiB | " .. cell(k.peak, "MiB", "not raced") .. " |")
+    push(rows, "| " .. label .. " | " .. cell(c.wall, "s", "not compiled") .. " | " .. cell(k.wall, "s", "not raced") .. " | " .. quotient(c.wall, k.wall) .. " |")
+    push(cpu_rows, "| " .. label .. " | " .. spread_cell(cs, "not compiled") .. " | " .. spread_cell(ks, "not raced") .. " | " .. ratio_cell(cs, ks) .. " |")
+    push(peak_rows, "| " .. label .. " | " .. cell(c.peak, "MiB", "not compiled") .. " | " .. cell(k.peak, "MiB", "not raced") .. " |")
     local refused = refused_tries(r.out)
     local tried = "no run retried"
     if refused == 1 then tried = "1 refused try, run again" end
@@ -839,15 +879,15 @@ function rung3(names, plan)
   end
   local text = "## " .. start .. " to " .. stop .. ", " .. branch .. " " .. head .. ", load " .. low .. " to " .. high .. "\n\n"
     .. "(What this run follows, in a sentence or two.) The compiled executables came from the dev build of js-x86 at " .. head .. ".\n\n"
-    .. "Every run was pinned to core 1 (Shale's `run` with `cpus = {1}`), so node's compiler and collector threads shared the program's one core, as everything in our executable does. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
+    .. "Every run was pinned to core 1 (Shale's `run` with `cpus = {1}`). node is no contestant (since 2026-12-06); where a race holds its outputs to node's, node ran once, untimed, as the oracle. Each race ran a warm-up round, discarded, then " .. runs .. " rounds, its contestants in turn within each, and every run's box was held quiet (steal, the other processes' share of core 1 and the load, within x86/executables.shale's bounds; a refused run was tried again, at most twice). Wall time is from outside, start to exit, CPU time is the kernel's user plus system time for the run, and peak is the run's maximum resident memory (`/usr/bin/time`'s `%M`), each the median of " .. runs .. ". The CPU table gives each contestant's min and spread, (max - min) / median; its ratios are on the medians, marked where the gap is inside the spread.\n\n"
     .. "Wall time:\n\n"
-    .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
+    .. "| race | compiled | Roc | compiled/Roc |\n|---|---|---|---|\n"
     .. join(rows, "\n") .. "\n\n"
     .. "CPU time (user + sys), median (min, spread):\n\n"
-    .. "| race | compiled | node | Roc | compiled/node | compiled/Roc |\n|---|---|---|---|---|---|\n"
+    .. "| race | compiled | Roc | compiled/Roc |\n|---|---|---|---|\n"
     .. join(cpu_rows, "\n") .. "\n\n"
     .. "Peak memory (RSS):\n\n"
-    .. "| race | compiled | node | Roc |\n|---|---|---|---|\n"
+    .. "| race | compiled | Roc |\n|---|---|---|\n"
     .. join(peak_rows, "\n") .. "\n\n"
     .. "The contestants and the box:\n\n"
     .. "| race | contestants (x86/ladder.shale's MANIFESTS) | the box over its runs |\n|---|---|---|\n"
