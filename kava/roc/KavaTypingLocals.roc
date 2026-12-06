@@ -80,7 +80,9 @@ KavaTypingLocals :: [].{
 				"type `${name}` where it is declared: `let ${name}: ${named} = ...`"
 			}
 			Apart(one, other) => {
-				both = "${KavaTypingShapes.articled_name(one)} and ${KavaTypingShapes.articled_name(other)}"
+				one_named = KavaTypingShapes.articled_name(one)
+				other_named = KavaTypingShapes.articled_name(other)
+				both = "${one_named} and ${other_named}"
 				"no one type holds both ${both}: write one to a typed local of its own"
 			}
 		}
@@ -123,7 +125,8 @@ KavaTypingLocals :: [].{
 		if is_subclass or KavaTypingReasons.is_fit(known, scalar) {
 			return walk
 		}
-		is_number = |given| KavaTypingShapes.is_numeric(given) and KavaTypingShapes.is_numeric(scalar)
+		is_number = |given|
+			KavaTypingShapes.is_numeric(given) and KavaTypingShapes.is_numeric(scalar)
 		at_source = match known {
 			Declared(given) => is_number(given)
 			Plain(given) => is_number(given)
@@ -252,7 +255,10 @@ KavaTypingLocals :: [].{
 		(Plain(mine), Plain(theirs)) if mine == theirs => one
 		_ => Unknown({
 			subject: "",
-			why: GivenBoth(KavaTypingReasons.description_of(one), KavaTypingReasons.description_of(other)),
+			why: GivenBoth(
+				KavaTypingReasons.description_of(one),
+				KavaTypingReasons.description_of(other),
+			),
 		})
 	}
 
@@ -381,10 +387,8 @@ KavaTypingLocals :: [].{
 		_ => {
 			fix = match (other, other_known) {
 				(_, Declared(theirs)) => OtherType(KavaTypingShapes.name_of(theirs))
-				(
-					_,
-					Plain(theirs),
-				) if !KavaTypingShapes.is_changeable(theirs) => OtherType(KavaTypingShapes.name_of(theirs))
+				(_, Plain(theirs)) if !KavaTypingShapes.is_changeable(theirs) =>
+					OtherType(KavaTypingShapes.name_of(theirs))
 				(Name(name, slot, _), _) =>
 					match KavaTypingSweep.variable_of(walk, slot) {
 						Ok(variable) if KavaTypingSweep.binding_of(

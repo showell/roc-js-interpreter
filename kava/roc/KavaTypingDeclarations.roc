@@ -73,7 +73,10 @@ KavaTypingDeclarations :: [].{
 		declarator : Ast.Declarator,
 	} -> KavaTypingSweep.Sweep
 	declaration = |walk, { binding, declarator }| {
-		here = KavaTypingDeclarations.name_declared({ ..walk, here: declarator.at }, declarator.pattern)
+		here = KavaTypingDeclarations.name_declared(
+			{ ..walk, here: declarator.at },
+			declarator.pattern,
+		)
 		match declarator.pattern {
 			Leaf(ToName(name, slot, at)) => {
 				variable = match KavaTypingSweep.variable_of(here, slot) {
@@ -91,7 +94,10 @@ KavaTypingDeclarations :: [].{
 				}
 				match here.facts.names.get(at) {
 					Ok(scalar) => {
-						typed = KavaTypingSweep.bound(here, { variable, name, binding: Typed(scalar) })
+						typed = KavaTypingSweep.bound(
+							here,
+							{ variable, name, binding: Typed(scalar) },
+						)
 						match declarator.init {
 							Initialized(value) => KavaTypingExpressions.held_to(
 								typed,
@@ -140,7 +146,10 @@ KavaTypingDeclarations :: [].{
 							}
 							Initialized(value) => {
 								(after, known) = KavaTypingExpressions.free_type(here, value)
-								KavaTypingSweep.bound(after, { variable, name, binding: Local(known) })
+								KavaTypingSweep.bound(
+									after,
+									{ variable, name, binding: Local(known) },
+								)
 							}
 							Uninitialized => KavaTypingSweep.bound(
 								here,
@@ -163,7 +172,10 @@ KavaTypingDeclarations :: [].{
 									head: Declaration,
 								},
 							)
-							_ => KavaTypingExpressions.pattern_unknown(after, { pattern, why: BoundByPattern })
+							_ => KavaTypingExpressions.pattern_unknown(
+								after,
+								{ pattern, why: BoundByPattern },
+							)
 						}
 					}
 					Uninitialized => KavaTypingExpressions.pattern_unknown(
@@ -191,7 +203,11 @@ KavaTypingDeclarations :: [].{
 	## F15: a thrown value reaches whatever `catch` receives it, an untyped
 	## name, so a changeable typed value is never thrown (adversary pass 1,
 	## b10: `throw XS`, then `e[3] = 1` in the `catch`).
-	thrown_held : KavaTypingSweep.Sweep, { thrown : Ast.Expression, at : Ast.Where } -> KavaTypingSweep.Sweep
+	thrown_held : KavaTypingSweep.Sweep,
+	{
+		thrown : Ast.Expression,
+		at : Ast.Where,
+	} -> KavaTypingSweep.Sweep
 	thrown_held = |walk, { thrown, at }| {
 		(after, known) = KavaTypingExpressions.free_type(walk, thrown)
 		KavaTypingLocals.kept_typed(
@@ -261,7 +277,10 @@ KavaTypingDeclarations :: [].{
 				orders = "a comparator answers a number, which `sort` orders by,"
 				not_one = "${orders} and `${text}` isn't one"
 				why = "${not_one}: write `(a, b) => a - b`, or `a < b ? -1 : 1`"
-				KavaTypingSweep.with_refusal(after, { at: KavaTypingSyntax.place_of(value, walk.here), why })
+				KavaTypingSweep.with_refusal(
+					after,
+					{ at: KavaTypingSyntax.place_of(value, walk.here), why },
+				)
 			}
 		}
 		Ok({ name, result: Typed(scalar), .. }) => {
@@ -308,7 +327,11 @@ KavaTypingDeclarations :: [].{
 	## and the items of an inferred array
 	## written in the loop's head (`for (const k of [n, 0])`), which nothing
 	## else holds, so no untyped code changes it while the loop walks it.
-	iterated_item : KavaTypingSweep.Sweep, Ast.Expression -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
+	iterated_item : KavaTypingSweep.Sweep,
+	Ast.Expression -> (
+		KavaTypingSweep.Sweep,
+		KavaTypingTypes.Known,
+	)
 	iterated_item = |walk, iterable| {
 		is_written_here = match iterable {
 			ArrayLit(_, _) => True

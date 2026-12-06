@@ -128,12 +128,22 @@ KavaTypingSyntax :: [].{
 			Logical(Or, left, right) => "${inner(left)} || ${inner(right)}"
 			Logical(Nullish, left, right) => "${inner(left)} ?? ${inner(right)}"
 			Conditional(test, yes, no) => "${inner(test)} ? ${inner(yes)} : ${inner(no)}"
-			Assign(target, Set, value, _) => "${KavaTypingSyntax.target_text(target)} = ${inner(value)}"
+			Assign(
+				target,
+				Set,
+				value,
+				_,
+			) => "${KavaTypingSyntax.target_text(target)} = ${inner(value)}"
 			Assign(target, Combine(operator), value, _) => {
 				spelled = KavaTypingSyntax.operator_spelling(operator)
 				"${KavaTypingSyntax.target_text(target)} ${spelled}= ${inner(value)}"
 			}
-			Assign(target, _, value, _) => "${KavaTypingSyntax.target_text(target)} ??= ${inner(value)}"
+			Assign(
+				target,
+				_,
+				value,
+				_,
+			) => "${KavaTypingSyntax.target_text(target)} ??= ${inner(value)}"
 			Update(target, Increment, Prefix, _) => "++${KavaTypingSyntax.target_text(target)}"
 			Update(target, Decrement, Prefix, _) => "--${KavaTypingSyntax.target_text(target)}"
 			Update(target, Increment, Postfix, _) => "${KavaTypingSyntax.target_text(target)}++"
@@ -155,7 +165,10 @@ KavaTypingSyntax :: [].{
 	target_text = |target| match target {
 		ToName(name, _, _) => name
 		ToMember(object, key) => "${KavaTypingSyntax.text_of(object)}.${key}"
-		ToIndex(object, key) => "${KavaTypingSyntax.text_of(object)}[${KavaTypingSyntax.text_of(key)}]"
+		ToIndex(
+			object,
+			key,
+		) => "${KavaTypingSyntax.text_of(object)}[${KavaTypingSyntax.text_of(key)}]"
 	}
 
 	pattern_leaves : Ast.Pattern -> List(Ast.Target)
@@ -181,7 +194,10 @@ KavaTypingSyntax :: [].{
 			ObjectPattern(properties, rest) => {
 				var $leaves = []
 				for property in properties {
-					$leaves = List.concat($leaves, KavaTypingSyntax.pattern_leaves(property.pattern))
+					$leaves = List.concat(
+						$leaves,
+						KavaTypingSyntax.pattern_leaves(property.pattern),
+					)
 				}
 				List.concat($leaves, rest_leaves(rest))
 			}
@@ -224,11 +240,16 @@ KavaTypingSyntax :: [].{
 	statement_ends = |code| match code {
 		Return(_) => True
 		Throw(_, _) => True
-		If(_, yes, no) => KavaTypingSyntax.statement_ends(yes) and KavaTypingSyntax.statement_ends(no)
+		If(
+			_,
+			yes,
+			no,
+		) => KavaTypingSyntax.statement_ends(yes) and KavaTypingSyntax.statement_ends(no)
 		BlockStatement(inner) => KavaTypingSyntax.ends(inner.statements)
-		Try(
-			{ block: tried, handler: Caught(clause), .. },
-		) => KavaTypingSyntax.ends(tried.statements) and KavaTypingSyntax.ends(clause.body.statements)
+		Try({ block: tried, handler: Caught(clause), .. }) => {
+			tried_ends = KavaTypingSyntax.ends(tried.statements)
+			tried_ends and KavaTypingSyntax.ends(clause.body.statements)
+		}
 		# A `break` to its label leaves it, and the code after it runs.
 		Labelled(label, body) => {
 			KavaTypingSyntax.statement_ends(body) and !KavaTypingSyntax.breaks_to(body, label)
@@ -244,7 +265,11 @@ KavaTypingSyntax :: [].{
 		inside = |codes| codes.any(|each| KavaTypingSyntax.breaks_to(each, label))
 		match code {
 			Break(Named(named)) => named == label
-			If(_, yes, no) => KavaTypingSyntax.breaks_to(yes, label) or KavaTypingSyntax.breaks_to(no, label)
+			If(
+				_,
+				yes,
+				no,
+			) => KavaTypingSyntax.breaks_to(yes, label) or KavaTypingSyntax.breaks_to(no, label)
 			While(loop) => KavaTypingSyntax.breaks_to(loop.body, label)
 			For(loop) => KavaTypingSyntax.breaks_to(loop.body, label)
 			ForOf(loop) => KavaTypingSyntax.breaks_to(loop.body, label)
@@ -272,7 +297,11 @@ KavaTypingSyntax :: [].{
 	plain_of = |code| match code {
 		OptionalMember(object, key, at) => Member(KavaTypingSyntax.plain_of(object), key, at)
 		OptionalIndex(object, key, at) => Index(KavaTypingSyntax.plain_of(object), key, at)
-		OptionalCall(callee, arguments, at) => Call(KavaTypingSyntax.plain_of(callee), arguments, at)
+		OptionalCall(callee, arguments, at) => Call(
+			KavaTypingSyntax.plain_of(callee),
+			arguments,
+			at,
+		)
 		Member(object, key, at) => Member(KavaTypingSyntax.plain_of(object), key, at)
 		Index(object, key, at) => Index(KavaTypingSyntax.plain_of(object), key, at)
 		Call(callee, arguments, at) => Call(KavaTypingSyntax.plain_of(callee), arguments, at)

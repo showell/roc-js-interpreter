@@ -70,7 +70,9 @@ KavaTypingFunctions :: [].{
 				coercion_faults: [],
 				traps: [],
 			}
-			walked = KavaTypingFunctions.deferred_walked(KavaTypingFunctions.function_walked(inside, met.definition))
+			walked = KavaTypingFunctions.deferred_walked(
+				KavaTypingFunctions.function_walked(inside, met.definition),
+			)
 			found = {
 				faults: walked.faults,
 				coercion_faults: walked.coercion_faults,
@@ -188,9 +190,10 @@ KavaTypingFunctions :: [].{
 				result: signature.result,
 			}),
 		}
-		$walk = KavaTypingStatements.statements($walk, definition.statements)
+		statements = definition.statements
+		$walk = KavaTypingStatements.statements($walk, statements)
 		$walk = match signature.result {
-			Typed(scalar) if !KavaTypingSyntax.ends(definition.statements) => KavaTypingSweep.with_refusal(
+			Typed(scalar) if !KavaTypingSyntax.ends(statements) => KavaTypingSweep.with_refusal(
 				$walk,
 				{
 					at: definition.at,

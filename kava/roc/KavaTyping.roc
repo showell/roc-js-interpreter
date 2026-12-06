@@ -247,8 +247,12 @@ KavaTyping :: [].{
 				Ok({ binding: Typed(shape), .. }) => Ok(shape)
 				Ok({ binding: Local(Declared(shape)), .. }) => Ok(shape)
 				# An inferred array is no proved type: untyped code may change it.
-				Ok({ binding: Local(Plain(shape)), .. }) if !KavaTypingShapes.is_changeable(shape) => {
-					Ok(shape)
+				Ok({ binding: Local(Plain(shape)), .. }) => {
+					if KavaTypingShapes.is_changeable(shape) {
+						Err(Unproved)
+					} else {
+						Ok(shape)
+					}
 				}
 				_ => Err(Unproved)
 			}

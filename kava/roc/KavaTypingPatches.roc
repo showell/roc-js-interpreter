@@ -93,7 +93,10 @@ KavaTypingPatches :: [].{
 				)
 				operator_token = KavaState.token_at(reader, operator_index)
 				name = KavaState.one_line(reader, { first: index, past: operator_index })
-				last = KavaTypingOperands.right_end(reader, { index: operator_index, precedence: 2 })
+				last = KavaTypingOperands.right_end(
+					reader,
+					{ index: operator_index, precedence: 2 },
+				)
 				whole = span(index, last)
 				opened = if operator_text == "%=" {
 					"= $kava_rem_${named}(${name}, ("

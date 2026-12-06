@@ -142,7 +142,11 @@ KavaTypingSweep :: [].{
 
 	## The walk with the coercion check's refusal, kept apart from the
 	## other rules' so that theirs is reported first.
-	with_coercion_refusal : KavaTypingSweep.Sweep, { at : Ast.Where, why : Str } -> KavaTypingSweep.Sweep
+	with_coercion_refusal : KavaTypingSweep.Sweep,
+	{
+		at : Ast.Where,
+		why : Str,
+	} -> KavaTypingSweep.Sweep
 	with_coercion_refusal = |walk, { at, why }| {
 		fault = {
 			why: "type: ${why}",

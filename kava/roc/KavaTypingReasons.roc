@@ -24,7 +24,8 @@ KavaTypingReasons :: [].{
 	}
 
 	description : KavaTypingTypes.Known -> Str
-	description = |known| KavaTypingReasons.description_text(KavaTypingReasons.description_of(known))
+	description = |known|
+		KavaTypingReasons.description_text(KavaTypingReasons.description_of(known))
 
 	## An unknown value's reason, as a message says it after the value.
 	reason_text : KavaTypingTypes.Unknowing -> Str
@@ -113,7 +114,10 @@ KavaTypingReasons :: [].{
 	## type widens to exactly (`KavaTypingShapes.meeting_type`).
 	is_fit : KavaTypingTypes.Known, KavaTypes.Shape -> Bool
 	is_fit = |known, scalar| match known {
-		Declared(found) => found == scalar or KavaTypingShapes.meeting_type(found, scalar) == Ok(scalar)
+		Declared(found) => found == scalar or KavaTypingShapes.meeting_type(
+			found,
+			scalar,
+		) == Ok(scalar)
 		Plain(found) => {
 			is_own = found == scalar and !KavaTypingShapes.is_changeable(found)
 			is_own or KavaTypingShapes.meeting_type(found, scalar) == Ok(scalar)
@@ -181,7 +185,13 @@ KavaTypingReasons :: [].{
 			Whole64 => "toI64"
 			_ => ""
 		}
-		converted = |found| KavaTypingReasons.conversion_fix({ found, scalar, text, is_division, convert })
+		converted = |found| KavaTypingReasons.conversion_fix({
+			found,
+			scalar,
+			text,
+			is_division,
+			convert,
+		})
 		is_array_place = match scalar {
 			Items(_) => True
 			_ => False
@@ -192,8 +202,10 @@ KavaTypingReasons :: [].{
 				named = KavaTypingShapes.name_of(Items(item))
 				"${exact}: type ${place} as `${named}`"
 			}
-			Declared(found) if convert != "" and KavaTypingShapes.is_numeric(found) => converted(found)
-			Plain(found) if convert != "" and KavaTypingShapes.is_numeric(found) => converted(found)
+			Declared(found) if convert != "" and KavaTypingShapes.is_numeric(found) =>
+				converted(found)
+			Plain(found) if convert != "" and KavaTypingShapes.is_numeric(found) =>
+				converted(found)
 			Declared(found) => "type ${place} as `${KavaTypingShapes.name_of(found)}`"
 			Plain(found) => "type ${place} as `${KavaTypingShapes.name_of(found)}`"
 			Literal => "type ${place} as `number`"

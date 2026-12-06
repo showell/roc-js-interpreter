@@ -60,7 +60,10 @@ KavaTypingReads :: [].{
 				walk,
 				KavaTypingShapes.unknown(text, IndexNotInteger(key_text, found)),
 			)
-			(Declared(Items(_)), _) => (walk, KavaTypingShapes.unknown(text, IndexUnknown(key_text)))
+			(Declared(Items(_)), _) => (
+				walk,
+				KavaTypingShapes.unknown(text, IndexUnknown(key_text)),
+			)
 			_ => {
 				array = KavaTypingSyntax.text_of(KavaTypingSyntax.indexed_root(code))
 				(walk, KavaTypingShapes.unknown(text, ItemOfUntypedArray(array)))
@@ -107,7 +110,9 @@ KavaTypingReads :: [].{
 			}
 		}
 		match $agreed {
-			Ok(item) if $literals.all(|value| KavaTypingShapes.is_literal_of(value, item)) => Agreed(item)
+			Ok(item) if $literals.all(
+				|value| KavaTypingShapes.is_literal_of(value, item),
+			) => Agreed(item)
 			Err(NoneYet) if !$literals.is_empty() => LiteralsAlone
 			_ => Disagreed
 		}
@@ -143,7 +148,10 @@ KavaTypingReads :: [].{
 							"`${KavaTypingSyntax.number_text(value)}` is ",
 							"out of i32's range, ${range}: type it `i64`",
 						)
-						(KavaTypingSweep.with_refusal(walk, { at: walk.here, why }), Declared(Whole32))
+						(
+							KavaTypingSweep.with_refusal(walk, { at: walk.here, why }),
+							Declared(Whole32),
+						)
 					}
 				Want(Whole64) => (walk, Declared(Whole64))
 				_ => (walk, Literal)
@@ -195,7 +203,10 @@ KavaTypingReads :: [].{
 							} else {
 								(walk, KavaTypingShapes.unknown(name, IsFunction))
 							}
-						Local(Literal) => KavaTypingReads.literal_local(walk, { name, variable, want })
+						Local(Literal) => KavaTypingReads.literal_local(
+							walk,
+							{ name, variable, want },
+						)
 						Local(Unassigned) => (walk, KavaTypingShapes.unknown(name, DeclaredNoValue))
 						Local(Unknown({ subject, why })) =>
 							if subject == "" {
@@ -219,7 +230,10 @@ KavaTypingReads :: [].{
 		want : KavaTypingTypes.Want,
 	} -> (KavaTypingSweep.Sweep, KavaTypingTypes.Known)
 	literal_local = |walk, { name, variable, want }| match (walk.literal_target, want) {
-		(Target(target), Want(scalar)) if target == variable and KavaTypingShapes.is_numeric(scalar) => {
+		(
+			Target(target),
+			Want(scalar),
+		) if target == variable and KavaTypingShapes.is_numeric(scalar) => {
 			(walk, Declared(scalar))
 		}
 		(Target(target), _) if target == variable => (walk, Literal)
@@ -228,7 +242,11 @@ KavaTypingReads :: [].{
 
 	## A side of `&&`, `||`, `??` or `?:` that is unknown, named by its text
 	## when its reason names none.
-	side_unknown : Ast.Expression, { subject : Str, why : KavaTypingTypes.Unknowing } -> KavaTypingTypes.Known
+	side_unknown : Ast.Expression,
+	{
+		subject : Str,
+		why : KavaTypingTypes.Unknowing,
+	} -> KavaTypingTypes.Known
 	side_unknown = |code, { subject, why }|
 		if subject == "" {
 			KavaTypingShapes.unknown(KavaTypingSyntax.text_of(code), why)

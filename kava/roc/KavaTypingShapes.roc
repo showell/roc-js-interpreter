@@ -51,11 +51,18 @@ KavaTypingShapes :: [].{
 		Big => "bigint"
 		Items(inner) => "${KavaTypingShapes.name_of(inner)}[]"
 		Record(fields) => {
-			named = fields.map(|(field_name, field)| "${field_name}: ${KavaTypingShapes.name_of(field)}")
+			named = fields.map(
+				|
+					(field_name, field),
+				| "${field_name}: ${KavaTypingShapes.name_of(field)}",
+			)
 			"{ ${Str.join_with(named, ", ")} }"
 		}
 		Instance(class_name) => class_name
-		Keyed(key, value) => "Map<${KavaTypingShapes.name_of(key)}, ${KavaTypingShapes.name_of(value)}>"
+		Keyed(
+			key,
+			value,
+		) => "Map<${KavaTypingShapes.name_of(key)}, ${KavaTypingShapes.name_of(value)}>"
 		Members(item) => "Set<${KavaTypingShapes.name_of(item)}>"
 	}
 
@@ -123,7 +130,10 @@ KavaTypingShapes :: [].{
 	is_default_of = |code, shape| match code {
 		Number(_) if shape == Number => True
 		Number(value) => {
-			KavaTypingShapes.is_whole_literal(value) and KavaTypingShapes.is_literal_of(value, shape)
+			KavaTypingShapes.is_whole_literal(value) and KavaTypingShapes.is_literal_of(
+				value,
+				shape,
+			)
 		}
 		Text(_) => shape == Text
 		Boolean(_) => shape == Boolean

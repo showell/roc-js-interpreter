@@ -13,7 +13,10 @@ KavaTypingStatements :: [].{
 			# the outer walk alive while the inner one grows its tables
 			# (QUADRATIC.md, entry 11).
 			outer_scopes = walk.scopes
-			inside = KavaTypingStatements.statements(KavaTypingSweep.scope_entered(walk), code.statements)
+			inside = KavaTypingStatements.statements(
+				KavaTypingSweep.scope_entered(walk),
+				code.statements,
+			)
 			KavaTypingSweep.scope_left(inside, outer_scopes)
 		}
 		Unscoped => KavaTypingStatements.statements(walk, code.statements)
@@ -100,7 +103,10 @@ KavaTypingStatements :: [].{
 			tested = KavaTypingExpressions.free_type(walk, test).0
 			KavaTypingStatements.statement(KavaTypingStatements.statement(tested, yes), no)
 		}
-		While(loop) => KavaTypingStatements.statement(KavaTypingExpressions.free_type(walk, loop.test).0, loop.body)
+		While(loop) => KavaTypingStatements.statement(
+			KavaTypingExpressions.free_type(walk, loop.test).0,
+			loop.body,
+		)
 		For(loop) => {
 			# Read before the walk goes in (QUADRATIC.md, entry 11).
 			outer_scopes = walk.scopes
@@ -114,7 +120,10 @@ KavaTypingStatements :: [].{
 				Updated(each_update) => KavaTypingExpressions.free_type(tested, each_update).0
 				NoUpdate => tested
 			}
-			KavaTypingSweep.scope_left(KavaTypingStatements.statement(stepped_on, loop.body), outer_scopes)
+			KavaTypingSweep.scope_left(
+				KavaTypingStatements.statement(stepped_on, loop.body),
+				outer_scopes,
+			)
 		}
 		ForOf(loop) => {
 			(iterated, known) = KavaTypingDeclarations.iterated_item(walk, loop.iterable)
@@ -176,7 +185,10 @@ KavaTypingStatements :: [].{
 				}
 			}
 			defaulted = KavaTypingExpressions.pattern_defaults_held(named, loop.pattern)
-			KavaTypingSweep.scope_left(KavaTypingStatements.statement(defaulted, loop.body), walk.scopes)
+			KavaTypingSweep.scope_left(
+				KavaTypingStatements.statement(defaulted, loop.body),
+				walk.scopes,
+			)
 		}
 		BlockStatement(inner) => KavaTypingStatements.block(walk, inner)
 		Return(value) => KavaTypingDeclarations.check_return(walk, value)
