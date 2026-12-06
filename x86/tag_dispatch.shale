@@ -123,20 +123,20 @@ const ALLOWED = {
   ["ShapeGuards.roc found [object_tag] -> missed"] = "a shape guard's fast path; a miss takes the general routine",
   -- No value is tested: the encoder's own checks of `shr` by 48.
   ["InstructionTable.roc names [no test] -> falls to expect agrees("] = "the instruction table's expect of `shr`'s encoding; no value",
-  -- The heap's own tests (Heap.roc). A shift by 48 of a block's header
-  -- reads its kind code, not a value's tag: each is compared with Heap's
-  -- kind codes after, and no value is tested.
-  ["Heap.roc \"runtime_gc_trace\" [no test] -> falls to Emit.shl(Rax, asked_shift),"] = "the traced block's header: its kind code picks its trace, no value's tag",
-  ["Heap.roc pointer_free [no test] -> falls to pointer_free"] = "a considered block's header: its kind code is held to the pointer-free kinds, no value's tag",
-  ["Heap.roc block_check_items [no test] -> falls to items_checked_kinds_items,"] = "the walked block's header: its kind code picks the items' checks, no value's tag",
-  ["Heap.roc \"runtime_heap_block\" [no test] -> falls to Emit.cmp_imm(Rcx, lowest_code),"] = "the walked block's header: its kind code is held between the lowest and highest codes, no value's tag",
-  ["Heap.roc pointed [no test] -> falls to dispatch,"] = "the walked record's header: its kind code picks its pointer words' checks, no value's tag",
-  ["Heap.roc failed [no test] -> falls to allowed,"] = "a pointer word's block header: its kind code is held to the kinds the word allows, no value's tag",
-  ["Heap.roc \"runtime_heap_detail_block\" [no test] -> falls to named,"] = "a failed check's block header, its kind code named in the message, no value's tag",
+  -- The heap's own tests (HeapCollector, HeapBlockCheck and HeapDetail). A
+  -- shift by 48 of a block's header reads its kind code, not a value's tag:
+  -- each is compared with HeapKinds' kind codes after, and no value is tested.
+  ["HeapCollector.roc \"runtime_gc_trace\" [no test] -> falls to Emit.shl(Rax, HeapKinds.asked_shift),"] = "the traced block's header: its kind code picks its trace, no value's tag",
+  ["HeapCollector.roc pointer_free [no test] -> falls to pointer_free"] = "a considered block's header: its kind code is held to the pointer-free kinds, no value's tag",
+  ["HeapBlockCheck.roc block_check_items [no test] -> falls to items_checked_kinds_items,"] = "the walked block's header: its kind code picks the items' checks, no value's tag",
+  ["HeapBlockCheck.roc \"runtime_heap_block\" [no test] -> falls to Emit.cmp_imm(Rcx, HeapKinds.lowest_code),"] = "the walked block's header: its kind code is held between the lowest and highest codes, no value's tag",
+  ["HeapBlockCheck.roc pointed [no test] -> falls to dispatch,"] = "the walked record's header: its kind code picks its pointer words' checks, no value's tag",
+  ["HeapBlockCheck.roc failed [no test] -> falls to allowed,"] = "a pointer word's block header: its kind code is held to the kinds the word allows, no value's tag",
+  ["HeapDetail.roc \"runtime_heap_detail_block\" [no test] -> falls to named,"] = "a failed check's block header, its kind code named in the message, no value's tag",
   -- The heap's tests of values.
-  ["Heap.roc int32_tested [first_tag] -> to_values"] = "a stored value that is no number lowers the array's element kind to Values, whatever its tag",
-  ["Heap.roc \"runtime_gc_consider\" [string_tag] -> falls to RuntimeBuilders.unboxed_items(Rdi),"] = "the conservative scan: a value of a pointer's tag (a string's and up, any later tag among them) is unboxed and considered as a pointer; below that it is considered as raw bits",
-  ["Heap.roc \"runtime_heap_block_item\" [first_tag] -> bad(\"item_kind\")"] = "an Int32 or a Numbers array's item that is no number fails the heap check, which stops",
+  ["HeapElementKinds.roc int32_tested [first_tag] -> to_values"] = "a stored value that is no number lowers the array's element kind to Values, whatever its tag",
+  ["HeapCollector.roc \"runtime_gc_consider\" [string_tag] -> falls to RuntimeBuilders.unboxed_items(Rdi),"] = "the conservative scan: a value of a pointer's tag (a string's and up, any later tag among them) is unboxed and considered as a pointer; below that it is considered as raw bits",
+  ["HeapBlockCheck.roc \"runtime_heap_block_item\" [first_tag] -> HeapChecks.bad(\"item_kind\")"] = "an Int32 or a Numbers array's item that is no number fails the heap check, which stops",
   ["X86.roc append_little_endian [no test] -> falls to ) == \"48 c1 e9 30\""] = "the encoder's expect of `shr rcx, 48`; no value",
 }
 

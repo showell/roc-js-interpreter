@@ -50,7 +50,7 @@ HeapWalk :: [].{
 			Emit.cmp(R8, Rax),
 			Emit.jcc(Ae, "runtime_heap_lists"),
 		],
-		HeapState.page_mark_items,
+		HeapPages.page_mark_items,
 		[
 			Emit.test(Rdx, Rdx),
 			Emit.jcc(Ne, "runtime_heap_walk_taken"),
@@ -132,7 +132,7 @@ HeapWalk :: [].{
 			Emit.test(Rax, Rax),
 			Emit.jcc(Ne, HeapChecks.bad("free_in_block")),
 		],
-		HeapState.page_mark_items,
+		HeapPages.page_mark_items,
 		[
 			Emit.shl(Rdx, HeapState.class_shift),
 			Emit.load(Rax, HeapState.class_place({ offset: Rdx, past: 0 })),
@@ -190,7 +190,7 @@ HeapWalk :: [].{
 			Emit.cmp(R8, R11),
 			Emit.jcc(Ae, "runtime_heap_walk_page"),
 		],
-		HeapState.page_mark_items,
+		HeapPages.page_mark_items,
 		[
 			Emit.cmp_imm(Rdx, HeapState.large_rest),
 			Emit.jcc(Ne, HeapChecks.bad("large_rest")),

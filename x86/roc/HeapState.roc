@@ -332,17 +332,6 @@ HeapState :: [].{
 	table_entry : X86.Register -> X86.Mem
 	table_entry = |index| Emit.mem_index({ base: R15, index, displacement: table_place })
 
-	## The page table's mark of the page at `r8`, in `rdx`. It changes `rax`
-	## and `rcx`.
-	page_mark_items : List(Assembly.Statement)
-	page_mark_items = [
-		Emit.mov(Rcx, R8),
-		Emit.load(Rax, HeapState.first_page_place),
-		Emit.minus(Rcx, Rax),
-		Emit.shr(Rcx, HeapState.page_bits),
-		Emit.byte_load(Rdx, HeapState.table_entry(Rcx)),
-	]
-
 	## A list's items, last first.
 	backwards : List(a) -> List(a)
 	backwards = |list| {

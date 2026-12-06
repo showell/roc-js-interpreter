@@ -435,7 +435,7 @@ end
 -- and stderr together, the code -1 when it didn't exit, its limit
 -- EXECUTABLE_GUARD_MS, a hang guard. `argument`, when given, is the
 -- executable's first argument: `heapwalk` walks the heap at its exit and at
--- a stop, every block's header checked (x86/roc/Heap.roc), and prints
+-- a stop, every block's header checked (x86/roc/HeapBlockCheck.roc), and prints
 -- nothing more unless a header is wrong; `gcalways` also collects at every
 -- allocation and walks the heap after each collection (the torture tier).
 -- `given`, when given, is the program's own arguments, after that one: the

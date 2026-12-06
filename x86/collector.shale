@@ -19,7 +19,8 @@
 -- The drivers are this tree's js-x86 (dev) unless `drivers=` names others,
 -- on stdin with `--args-stdin`, as `label:path` items with commas between
 -- (a js-x86 executable each, as tools/roc_build.shale's cache holds them),
--- so two trees, or two settings of x86/roc/Heap.roc, are compared run for
+-- so two trees, or two settings of the collector (x86/roc/HeapCollector.roc
+-- and x86/roc/HeapState.roc), are compared run for
 -- run. Long runs (big daddy at 10,000 rounds takes about a minute a run)
 -- are for a background launch.
 --

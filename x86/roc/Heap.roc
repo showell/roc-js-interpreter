@@ -20,7 +20,7 @@
 ## them and a block starts at an address that is a multiple of its size. A
 ## block bigger than 32768 bytes takes whole pages of its own, as many as
 ## it needs, its block starting at its first page. Every block starts with
-## its **header**, 8 bytes: its kind's code (`kind_layout`'s, 1 to the
+## its **header**, 8 bytes: its kind's code (`HeapKinds.kind_layout`'s, 1 to the
 ## number of kinds `HeapKinds.kinds` lists) in the top 16 bits, the collector's
 ## mark in bit 47 (set from a collection's mark until its page is swept),
 ## and the bytes asked for, rounded up to 8, in the low 47. What the
@@ -207,7 +207,7 @@ zeroed_words_items = |{ from, words }| {
 }
 
 ## Each kind's entry: the bytes it keeps past those asked
-## (`kind_layout`'s `kept`) added, its header bits in `rax`, then the shared path.
+## (`HeapKinds.kind_layout`'s `kept`) added, its header bits in `rax`, then the shared path.
 entry_items : List(Assembly.Statement)
 entry_items = {
 	var $out = []

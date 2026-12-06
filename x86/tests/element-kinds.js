@@ -1,5 +1,5 @@
 // Arrays whose items change kind every way: each store lowers the array's
-// element kind (Int32, then Numbers, then Values; x86/roc/Heap.roc) when the
+// element kind (Int32, then Numbers, then Values; x86/roc/HeapElementKinds.roc) when the
 // item doesn't fit it, and the heap walk, at the exit and after every
 // collection under the torture tier, holds each array's items to its kind.
 // A fraction is printed four times over, since console.log of one isn't

@@ -38,7 +38,7 @@ A loop that reads items of arrays held in `Value` slots is **lowered twice**: a 
 
 ## Lane 1, as built (2026-11-27)
 
-`roc/Heap.roc`'s header is the element kinds' home; nothing reads them for code generation yet, and every program's output is as it was.
+`roc/HeapElementKinds.roc`'s header is the element kinds' home; nothing reads them for code generation yet, and every program's output is as it was.
 
 **The header.** An array's record block is one of three block kinds: `Int32Array` (code 15), `NumbersArray` (14) or `Array` (2, Values). The codes fall as the kind does, and each fits the header's byte 6 (`HeapElementKinds.element_kind_place`, the record's address minus 2), so a lowering is one byte stored. The collector traces all three as an array's record.
 

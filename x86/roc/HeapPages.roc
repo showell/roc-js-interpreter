@@ -1,5 +1,6 @@
 ## This module holds the heap's pages: taking them, from the free pages'
-## runs or the heap's end, and finding the block an address falls in.
+## runs or the heap's end, reading a page's mark in the page table, and
+## finding the block an address falls in.
 ##
 ## **AN INTERIOR POINTER FINDS ITS BLOCK BY ARITHMETIC** (`HeapPages.block_start`,
 ## for the collector's conservative scan): its page is its offset from the
@@ -22,6 +23,17 @@ HeapPages :: [].{
 	## Where the allocator goes past the end of the heap.
 	out_of_memory : Str
 	out_of_memory = "runtime_out_of_memory"
+
+	## The page table's mark of the page at `r8`, in `rdx`. It changes `rax`
+	## and `rcx`.
+	page_mark_items : List(Assembly.Statement)
+	page_mark_items = [
+		Emit.mov(Rcx, R8),
+		Emit.load(Rax, HeapState.first_page_place),
+		Emit.minus(Rcx, Rax),
+		Emit.shr(Rcx, HeapState.page_bits),
+		Emit.byte_load(Rdx, HeapState.table_entry(Rcx)),
+	]
 
 	## `runtime_take_pages`: `rax` pages, their first's address in `rax`. The
 	## free pages' runs are searched first, in order, each run's first page

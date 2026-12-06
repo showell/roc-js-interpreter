@@ -15,6 +15,7 @@
 import Assembly
 import Emit
 import HeapKinds
+import HeapPages
 import HeapState
 
 HeapSweep :: [].{
@@ -194,7 +195,7 @@ HeapSweep :: [].{
 				Emit.cmp(R8, Rax),
 				Emit.jcc(Ae, "runtime_gc_swept"),
 			],
-			HeapState.page_mark_items,
+			HeapPages.page_mark_items,
 			[
 				Emit.test(Rdx, Rdx),
 				Emit.jcc(E, "runtime_gc_sweep_free_page"),
