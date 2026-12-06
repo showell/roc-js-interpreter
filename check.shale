@@ -200,9 +200,11 @@ end
 
 -- Shale's Roc recipes: tools/lints.shale prints a `PASS` or `FAIL` line a
 -- recipe, each a line here. A run that printed none, or failed with every
--- line passing, is a line of its own.
+-- line passing, is a line of its own, and so is a run its limit stopped
+-- (ten minutes, a hang guard: about 90 s alone, past 300 s on a busy box).
 function lints()
-  local r = run({"shale", "--root", ".", "tools/lints.shale"}, {timeout_ms = 300000, tail = 60})
+  local r = run({"shale", "--root", ".", "tools/lints.shale"}, {timeout_ms = 600000, tail = 60})
+  if not has_key(r, "code") then r.code = -1 end
   local count = 0
   local any_failed = false
   for l in lines(r.out) do
