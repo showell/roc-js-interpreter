@@ -20,8 +20,11 @@
 ##   global `Math` (`is_pure_math`: `Math.floor(a / b)` runs no code of the
 ##   program), no `++` of an item or a property, no `for ... of`, no spread,
 ##   no closure, no `try`;
-## - no jump enters it but at its head, and none leaves it backwards
-##   (Versioning's rule);
+## - no jump from outside it lands in it, its head included: the head is
+##   reached by the fall from before, where the facts are loaded, and by
+##   jumps from inside it alone (an outer `for (;;)` whose back jump lands
+##   on an inner loop's head would skip the loads); none leaves it
+##   backwards (Versioning's rule);
 ## - no place of it is a versioned loop's generic copy (`excluded`), which a
 ##   side exit enters mid-loop, past anything placed before its head.
 ##
@@ -516,8 +519,10 @@ holds_field : List(LoweringBasics.KeptField), { slot : U64, key : Str } -> Bool
 holds_field = |fields, { slot, key }| fields.any(|field| field.slot == slot and field.key == key)
 
 ## Whether a loop may be planned: at least one instruction besides its
-## `Loop`, each one `keeps_facts` names, no jump into it but at its head and
-## none out backwards, and no place excluded. `landed` is the code's
+## `Loop`, each one `keeps_facts` names, no jump from outside it to any of
+## its places, its head included (so the head is reached by the fall from
+## before and by jumps from inside it alone), none out backwards, and no
+## place excluded. `landed` is the code's
 ## `landings`.
 is_planned : Bytecode.Code,
 {
@@ -541,8 +546,12 @@ is_planned = |code, { head, back, excluded, landed }| {
 		crossing = match Successors.target_of(Successors.of(instruction, at)) {
 			Ok(target) => {
 				leaves_backwards = inside(at) and target < head
-				enters_inside = !inside(at) and inside(target) and target != head
-				leaves_backwards or enters_inside
+				# The head too: its way in is the fall from before alone, the one
+				# way the kept facts are loaded on (Lowering's `code_walk`), so a
+				# jump from outside to the head (an outer `for (;;)`'s back
+				# jump, a forward jump past what comes before) refuses the plan.
+				enters = !inside(at) and inside(target)
+				leaves_backwards or enters
 			}
 			Err(NoJump) => False
 		}

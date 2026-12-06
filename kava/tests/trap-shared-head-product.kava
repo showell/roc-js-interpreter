@@ -1,0 +1,25 @@
+// x86/roc/LoopInvariants.roc's plan: an outer `for (;;)`'s back jump lands on
+// the inner loop's head, so the inner loop keeps nothing.
+// As s7; checked mode traps at the product on the second outer pass.
+function f(xs: boolean[], n: i64): i64 {
+  let cells: boolean[] = xs;
+  let a: i64 = 1;
+  const b: i64 = 1000;
+  let count: i64 = 0;
+  let j: i64 = 0;
+  for (;;) {
+    while (j < n) {
+      if (cells[a * b - j]) count = count + 1;
+      j++;
+    }
+    a = 1125899906842624;
+    cells = xs;
+    j = 0;
+    count = count + 1000;
+    if (count > 100000) break;
+  }
+  return count;
+}
+const cells: boolean[] = [];
+for (let i: i64 = 0; i < 1001; i++) cells.push(true);
+console.log(f(cells, 1));
