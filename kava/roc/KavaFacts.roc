@@ -15,6 +15,7 @@
 ## twin: a change to one is a change to look at in the other).
 import KavaState
 import KavaTyping
+import KavaTypingOperands
 import KavaTypingProved
 import KavaTypingShapes
 
@@ -34,7 +35,7 @@ KavaFacts :: [].{
 	## A trap with its messages.
 	trap_messages : KavaState.State, KavaTypingProved.Trap -> KavaFacts.Trapped
 	trap_messages = |reader, trap| {
-		index = KavaTyping.index_at(reader, trap.at)
+		index = KavaTypingOperands.index_at(reader, trap.at)
 		named = KavaTypingShapes.name_of(trap.scalar)
 		placed = |at| {
 			token = KavaState.token_at(reader, at)
@@ -63,7 +64,7 @@ KavaFacts :: [].{
 			Remainder => { ..blank, zero: message("remainder by zero", "%") }
 			Negated => { ..blank, overflow: message("overflow", "-") }
 			Compound(operator_text) => {
-				operator_index = KavaTyping.first_punct(reader, { index, puncts: [operator_text] })
+				operator_index = KavaTypingOperands.first_punct(reader, { index, puncts: [operator_text] })
 				spoken = { operator: operator_text, at: operator_index }
 				if operator_text == "%=" {
 					{ ..blank, zero: message_at("remainder by zero", spoken) }
@@ -73,7 +74,7 @@ KavaFacts :: [].{
 			}
 			Stepped(step, fixity) => {
 				operator_index = match fixity {
-					Postfix => KavaTyping.first_punct(reader, { index, puncts: ["++", "--"] })
+					Postfix => KavaTypingOperands.first_punct(reader, { index, puncts: ["++", "--"] })
 					Prefix => index
 				}
 				operator = if step == Increment {
