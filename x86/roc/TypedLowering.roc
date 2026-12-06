@@ -927,6 +927,16 @@ TypedLowering :: [].{
 		})
 	}
 
+	## Whether kava found an arithmetic trap at `at`, so the operation's answer
+	## is its integer type's, 0 where doubles would give -0, as checked mode's
+	## is (`trapped_answer`; kava/LANGUAGE.md, "No -0").
+	is_arithmetic_trap : LoweringBasics.Site, Ast.Where -> Bool
+	is_arithmetic_trap = |site, at|
+		match trap_at(site, at) {
+			Ok(trap) => trap.kind == Arithmetic
+			Err(NoTrap) => False
+		}
+
 	## `+`, `-`, `*` or `%` of the two `Integer`s on top in int64, with the trap kava
 	## found at the operator (`trapped_integer`), its answer in the first's
 	## place: `add`, `sub`, `imul` or `idiv` (a remainder's zero test is

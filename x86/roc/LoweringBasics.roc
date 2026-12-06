@@ -631,6 +631,28 @@ LoweringBasics :: [].{
 			_ => Err(NotInteger)
 		}
 
+	## The `Integer` that unary `-` of a kind gives: an `Integer` within
+	## ±2^53, its range turned over, exact. One whose range holds 0 may be -0
+	## in doubles, which no `Integer` is, so it is one only where the answer
+	## can't be -0 by its meaning (`zero`: Lowering's `negated_integer`).
+	integer_negation : {
+		operand : LoweringBasics.Kind,
+		zero : Bool,
+	} -> Try(LoweringBasics.Kind, [NotInteger])
+	integer_negation = |{ operand, zero }|
+		match operand {
+			Integer({ low, high }) => {
+				limit = LoweringBasics.integer_limit
+				within = low >= 0 - limit and high <= limit
+				if within and (zero or low > 0 or high < 0) {
+					Ok(Integer({ low: 0 - high, high: 0 - low }))
+				} else {
+					Err(NotInteger)
+				}
+			}
+			_ => Err(NotInteger)
+		}
+
 	## The `Integer` that `Math.floor(a / b)` of two kinds gives: both
 	## `Integer`s and the divisor at least 1, so the quotient is never NaN, an
 	## infinity or -0 (a dividend of 0 over a positive divisor is 0). Its
@@ -1792,6 +1814,23 @@ expect {
 		and literal(-0.0) == Err(NotInteger)
 		and literal(2.5) == Err(NotInteger)
 		and LoweringBasics.integer_stepped(Integer({ low: 0, high: limit }), 1.0) == Err(NotInteger)
+}
+
+## `-` of an `Integer` turns its range over; one that may be 0 is an
+## `Integer` only where its answer can't be -0, and none past ±2^53 is one.
+expect {
+	limit = LoweringBasics.integer_limit
+	negated = |low, high, zero|
+		LoweringBasics.integer_negation({ operand: Integer({ low, high }), zero })
+	negated(1, 1, False) == between(-1, -1)
+		and negated(-5, -2, False) == between(2, 5)
+		and negated(0, 3, False) == Err(NotInteger)
+		and negated(-3, 0, False) == Err(NotInteger)
+		and negated(0, 3, True) == between(-3, 0)
+		and negated(-2147483648, 2147483647, True) == between(-2147483647, 2147483648)
+		and negated(0 - limit, limit, True) == between(0 - limit, limit)
+		and negated(0 - limit - 1, 5, True) == Err(NotInteger)
+		and LoweringBasics.integer_negation({ operand: Number, zero: True }) == Err(NotInteger)
 }
 
 ## A kind kava's types name, as a lowering's kind.

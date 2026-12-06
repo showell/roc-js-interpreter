@@ -74,6 +74,7 @@ const CHECKED = {
   ["kava/tests/integer-compound.kava"] = true,
   ["kava/tests/integer-divisions.kava"] = true,
   ["kava/tests/integer-kinds.kava"] = true,
+  ["kava/tests/integer-negate.kava"] = true,
   ["kava/tests/integer-reads.kava"] = true,
   ["kava/tests/integer-zero.kava"] = true,
   ["kava/tests/shared-head-array.kava"] = true,
@@ -146,8 +147,14 @@ named_files(WHO, "UNCOMPILED", keys(UNCOMPILED))
 -- also taken (x86/SPECIALIZATION.md): each fast copy's twins are copied back
 -- to their integer slots on every way out (x86/INTEGERS.md, §4). Each is
 -- held to its CHECKED transcript, as in the plain run. bytes-booleans.kava's
--- loops read and push `boolean[]`s laid out as bytes (x86/roc/LaidOut.roc).
-const FLIPPED = {"kava/tests/integer-kinds.kava", "kava/tests/hoisted-products.kava", "kava/tests/bytes-booleans.kava"}
+-- loops read and push `boolean[]`s laid out as bytes (x86/roc/LaidOut.roc);
+-- integer-negate.kava's loop negates its typed counter.
+const FLIPPED = {
+  "kava/tests/integer-kinds.kava",
+  "kava/tests/hoisted-products.kava",
+  "kava/tests/bytes-booleans.kava",
+  "kava/tests/integer-negate.kava",
+}
 named_files(WHO, "FLIPPED", FLIPPED)
 
 const board = {lines = {}, failed = 0}

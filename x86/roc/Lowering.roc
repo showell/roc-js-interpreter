@@ -93,7 +93,7 @@
 ## decides.
 ##
 ## **INTEGER ARRAYS.** An array literal whose items are all whole number
-## literals, each pushed as an `Integer` (`integer_item`), is made
+## literals, each pushed as an `Integer` (`integer_literal`), is made
 ## `Integers` of their hull: an array of numbers whose items are, for good,
 ## whole numbers in that range, kept as doubles as `Numbers`' are, so the
 ## runtime and console.log read them as ever. An item read or walked is
@@ -797,7 +797,7 @@ Walked : Try(CodeItems, { refused : [Refused(Str)], calls : List(LoweringBasics.
 ## rule `rules_items` tried before. **A CODE WITH NO ARRAY LITERAL READS NO
 ## RULE:** a walk reads the rule for arrays of numbers only at a `MakeArray`
 ## of its own code (`literal_array_kind`) and at a number literal that such
-## a `MakeArray` takes (`integer_item`), and all else it reads but the
+## a `MakeArray` takes (`integer_literal`), and all else it reads but the
 ## passes' kinds is the program's (`Setup`), the same under every rule. So
 ## such a code's walk at a pass of the next rule is its walk at the same pass
 ## of this one whenever the kinds it reads are the same (`reads_unchanged`):
@@ -2967,19 +2967,12 @@ code_walk = |
 						checked,
 					},
 				)
+				pushing = { instruction, state: valued.state, demoted, joined_at }
 				literal =
 					if joined {
 						Err(NotInteger)
 					} else {
-						integer_literal(
-							site,
-							{
-								instruction,
-								state: valued.state,
-								demoted,
-								jump_joined: joined_at(at + 2),
-							},
-						)
+						integer_literal(site, pushing)
 					}
 				lowered_base =
 					if $fused_at.contains(at) {
@@ -4707,8 +4700,9 @@ integers_on_top = |state|
 ## `+ - * %` or a floored `/` with an `Integer` below that stays one
 ## (`integer_binary`), an ordering, `===` or `!==` with an `Integer` below
 ## that its `JumpIfFalse` follows, no other way reaching that jump or that
-## call (`jump_joined` says whether one does), or an index of an array. A
-## literal is `PushNumber`, or a captured number held for good
+## call (`joined_at` says whether one does), an index of an array, or a
+## unary `-` whose answer is taken so as a literal pushed in its place
+## would be (`-1`, `negated_integer`). A literal is `PushNumber`, or a captured number held for good
 ## (`KnownFunctions.constant_numbers`). Lowering asks only where no other
 ## way reaches the place after it, and a program with a `try` makes none (a
 ## throw lands with every variable a value).
@@ -4717,9 +4711,9 @@ integer_literal : LoweringBasics.Site,
 	instruction : Bytecode.Op,
 	state : LoweringBasics.State,
 	demoted : List(U64),
-	jump_joined : Bool,
+	joined_at : U64 -> Bool,
 } -> Try({ whole : I64, kind : LoweringBasics.Kind }, [NotInteger])
-integer_literal = |site, { instruction, state, demoted, jump_joined }| {
+integer_literal = |site, { instruction, state, demoted, joined_at }| {
 	if site.context.trying {
 		return Err(NotInteger)
 	}
@@ -4738,6 +4732,7 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 			LoweringBasics.kind_below(state, 0)
 		}
 	following = |step| site.code.ops.get(site.at + step)
+	jump_joined = joined_at(site.at + 2)
 	taken = match following(1) {
 		Ok(StoreLocal(slot)) | Ok(SetLocal(slot)) => integer_storable(site, { slot, demoted })
 		Ok(SetBoxed(slot)) => is_integer_box(site, slot)
@@ -4774,6 +4769,20 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 				},
 			).is_ok()
 		Ok(GetIndex(_)) => takes_integer_index(beneath)
+		# The literal negated, taken where a literal pushed at the `-` would be,
+		# no other way reaching the place after the `-`.
+		Ok(Unary(Negate, at)) =>
+			!jump_joined
+				and negated_integer(site, { operand: kind, at }).is_ok()
+				and integer_literal(
+					{ ..site, at: site.at + 1 },
+					{
+						instruction: PushNumber(0.0 - number),
+						state,
+						demoted,
+						joined_at,
+					},
+				).is_ok()
 		Ok(AppendLocal({ slot, at })) => appended_integer(
 			site,
 			{ state, slot, at, right: kind },
@@ -4782,7 +4791,19 @@ integer_literal = |site, { instruction, state, demoted, jump_joined }| {
 			integer_argument(site, state)
 				or (!jump_joined and literal_on_left(site, { literal: kind, slot, state }))
 		Ok(Call(_)) => integer_argument(site, state)
-		Ok(PushNumber(_)) | Ok(MakeArray(_)) => integer_argument(site, state) or integer_item(site)
+		Ok(PushNumber(_)) | Ok(MakeArray(_)) => {
+			# An item of an array literal, as `IntegerItems` makes them
+			# (`INTEGER ARRAYS` in the header): the instructions after it up to
+			# the `MakeArray` push the other items (`pushed_after`), and the
+			# `MakeArray` makes the array's kind from what the items were.
+			{ step, pushed } = pushed_after(site, { loads: False })
+			item = match site.code.ops.get(site.at + step) {
+				Ok(MakeArray({ count, at: _ })) =>
+					site.context.arrays == IntegerItems and pushed < count
+				_ => False
+			}
+			integer_argument(site, state) or item
+		}
 		Ok(SetIndex(_)) =>
 			match kind_under(state, 1) {
 				Integers(_) | Int32Items => True
@@ -4836,22 +4857,14 @@ literal_on_left = |site, { literal, slot, state }| {
 ## literal or a slot's value, and below the arguments is a function known
 ## by its code that no value may hold, with a parameter for each. Whether
 ## the call passes it as one is the parameter's settled kind's to say; the
+## arguments after it may be negated (`pushed_after`); the
 ## call's kinds name it an `Integer` either way, so the parameter can become
 ## one.
 integer_argument : LoweringBasics.Site, LoweringBasics.State -> Bool
 integer_argument = |site, state| {
 	context = site.context
-	pushes_one = |step|
-		match site.code.ops.get(site.at + step) {
-			Ok(PushNumber(_)) | Ok(LoadLocal(_)) => True
-			_ => False
-		}
-	var $step = 1
-	while pushes_one($step) {
-		$step = $step + 1
-	}
-	after = $step - 1
-	match site.code.ops.get(site.at + $step) {
+	{ step, pushed: after } = pushed_after(site, { loads: True })
+	match site.code.ops.get(site.at + step) {
 		Ok(Call({ count, written: _, at: _ })) if after < count =>
 			match kind_under(state, count - 1 - after) {
 				# A conversion kava reserves takes every argument's `Integer`
@@ -4868,28 +4881,35 @@ integer_argument = |site, state| {
 	}
 }
 
-## Whether a literal pushed at the site is an item of an array literal, as
-## `IntegerItems` makes them (`INTEGER ARRAYS` in the header): each
-## instruction after it up to the `MakeArray` pushes one more number literal.
-## The `MakeArray` makes the array's kind from what the items were.
-integer_item : LoweringBasics.Site -> Bool
-integer_item = |site| {
-	if site.context.arrays != IntegerItems {
-		return False
-	}
+## The instructions after a literal pushed at the site that each push one
+## more value, a number literal or, with `loads`, a slot's value, each
+## perhaps negated (`-1`, a literal and its `Unary(Negate)`): how many
+## values they push, and the step past them, the instruction that takes
+## them all (`integer_argument`, an array literal's in `integer_literal`).
+pushed_after : LoweringBasics.Site, { loads : Bool } -> { step : U64, pushed : U64 }
+pushed_after = |site, { loads }| {
 	var $step = 1
-	while (
+	var $pushed = 0
+	var $walking = True
+	while $walking {
 		match site.code.ops.get(site.at + $step) {
-			Ok(PushNumber(_)) => True
-			_ => False
+			Ok(PushNumber(_)) => {
+				$pushed = $pushed + 1
+				$step = $step + 1
+			}
+			Ok(LoadLocal(_)) if loads => {
+				$pushed = $pushed + 1
+				$step = $step + 1
+			}
+			Ok(Unary(Negate, _)) if $pushed > 0 => {
+				$step = $step + 1
+			}
+			_ => {
+				$walking = False
+			}
 		}
-	) {
-		$step = $step + 1
 	}
-	match site.code.ops.get(site.at + $step) {
-		Ok(MakeArray({ count, at: _ })) => $step <= count
-		_ => False
-	}
+	{ step: $step, pushed: $pushed }
 }
 
 ## The `Integer` a binary operator of two kinds gives where the walk lowers
@@ -4945,6 +4965,28 @@ integer_binary = |
 					}
 			}
 	}
+
+## The `Integer` unary `-` at `at` gives of `operand`
+## (`LoweringBasics.integer_negation`), lowered as `neg`
+## (OperatorLowering's `negated_items`): every negation the walk lowers as
+## integers asks here, a literal's (`integer_literal`) and a held
+## `Integer`'s (`integers_kept`). An operand that may be 0 may be negated
+## only where kava traps the negation (`TypedLowering.is_arithmetic_trap`):
+## its answer is then its type's, 0 for -0, as checked mode's is; anywhere
+## else the -0 is JavaScript's, and only a double holds it. A program with
+## a `try` makes no `Integer`.
+negated_integer : LoweringBasics.Site,
+{
+	operand : LoweringBasics.Kind,
+	at : Ast.Where,
+} -> Try(LoweringBasics.Kind, [NotInteger])
+negated_integer = |site, { operand, at }| {
+	if site.context.trying {
+		return Err(NotInteger)
+	}
+	zero = TypedLowering.is_arithmetic_trap(site, at)
+	LoweringBasics.integer_negation({ operand, zero })
+}
 
 ## Whether the instruction `step` past the site is a call of one argument
 ## of `Math.floor`, `callee` the kind of what it calls.
@@ -5217,6 +5259,8 @@ integers_kept = |site, { instruction, state, demoted, joined }| {
 			keeping(2, [takes, takes])
 		}
 		Unary(BitNot, _) if depth >= 1 => keeping(1, [True])
+		Unary(Negate, at) if depth >= 1 =>
+			keeping(1, [negated_integer(site, { operand: below(0), at }).is_ok()])
 		Binary(operator, _) if jumps_next and !joined =>
 			if is_integer_test(operator) and integers_on_top(state) {
 				List.repeat(False, depth - 2).concat([True, True])
@@ -7233,6 +7277,21 @@ plain_instruction_items = |site, { instruction, state, unconverted, checked }| {
 			Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), state))
 		}
 		Unary(BitNot, _) => OperatorLowering.bitwise_not_items(site, state)
+		# `-` of an `Integer` is `neg` in its place, exact within ±2^53; a trap
+		# kava found at it is TypedLowering's `trap_lowering`'s, after.
+		Unary(Negate, at) =>
+			match negated_integer(site, { operand: LoweringBasics.kind_below(state, 0), at }) {
+				Ok(kind) => {
+					items = |_| [
+						Emit.load(Rax, top_place(0)),
+						Instruction(Neg(Rax)),
+						Emit.store(top_place(0), Rax),
+					]
+					after = LoweringBasics.with_top(LoweringBasics.without_top(state, 1), kind)
+					Ok(LoweringBasics.falling(LoweringBasics.site_items(site, items), after))
+				}
+				Err(NotInteger) => OperatorLowering.unary_items(site, { state, operator: Negate })
+			}
 		Unary(operator, _) => OperatorLowering.unary_items(site, { state, operator })
 		Binary(operator, _) if LoweringBasics.is_bitwise(operator) =>
 			OperatorLowering.bitwise_items(site, { state, operator, checked })

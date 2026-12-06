@@ -382,7 +382,9 @@ TypedLowering emits it, the one home of trap code.
   i64, and the i32 is already within the range.
 - **Unary `-`.** For i64 there is no test (the range is symmetric); for
   i32, `-(-2^31)` traps. Under (A), `-x` is an Integer only where `x`
-  can't be 0.
+  can't be 0. Under (B), it is one wherever kava traps it too, its answer
+  0 where doubles give -0 (Lowering's `negated_integer`); an untrapped
+  `-x` that may be 0, JavaScript's, stays a double.
 - **`divTrunc` and `divFloor`.** The zero test comes first, with its own
   message. Then `cqo; idiv r64`, always 64-bit, for i32 too: never
   `div r32` or `fits_div32`. The review found that in 32 bits
