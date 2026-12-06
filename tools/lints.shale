@@ -105,8 +105,9 @@ const HELD = {
   ["js/roc/find_names_and_docs_that_say_too_little/module_doc"] = 1,
   -- 82: the 19 at the move, and 63 more since Shale's `single` counts
   -- helpers of up to four statements and a `##` doc no longer keeps one
-  -- (2026-11-29).
-  ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 82,
+  -- (2026-11-29); 81 since ClassDesugaring.super_method, its key now named
+  -- by the parent too, grew past four statements.
+  ["js/find_functions_and_parameters_that_dont_earn_their_keep/single"] = 81,
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/fixed"] = 2,
   ["js/find_functions_and_parameters_that_dont_earn_their_keep/constant"] = 1,
   -- JsVm.roc's, JsCanvas.roc's and JsDump.roc's `main!`, which Roc's

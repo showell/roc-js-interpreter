@@ -64,3 +64,4 @@
 70-sort-order.js
 71-sort-write-back.js
 72-sort-runs.js
+75-class-super-chain.js

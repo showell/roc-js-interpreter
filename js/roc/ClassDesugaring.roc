@@ -13,7 +13,7 @@
 ## - `#extends C`, P read, so P not yet declared throws as node throws;
 ## - `#methods C`, the class's table: a plain object holding P's table's
 ##   methods (a spread of `#methods P`), then each of C's own, which
-##   replace P's of the same name, then, under `super_key(m)`, each method
+##   replace P's of the same name, then, under `super_key(P, m)`, each method
 ##   of P's that C's methods call through `super`;
 ## - `#construct C`, the constructor as a function of the instance and
 ##   the constructor's parameters, its `super(...)` a call of `#construct
@@ -33,7 +33,7 @@
 ## call, `o.m(...)`, passes `o` before the arguments when what it calls is a
 ## `Method`; any other call of a method (`const f = o.m; f()`, a callback)
 ## passes `undefined` there, as node's `this` is then. `super.m` reads
-## `this`'s property `super_key(m)`, the parent's method, from the table,
+## `this`'s property `super_key(P, m)`, the parent's method, from the table,
 ## and a call of it is a method call on `this`.
 ##
 ## This was chosen over closures made per instance (each over its own
@@ -278,9 +278,12 @@ ClassDesugaring :: [].{
 
 	# The key under which a class's table holds its parent's method `method`,
 	# for `super.method`: `þ` (bytes 0xC3 0xBE, as the compiler's class keys
-	# start) and `super `, which no ASCII text is.
-	super_key : Str -> Str
-	super_key = |method| "þsuper ${method}"
+	# start) and `super `, which no ASCII text is, then the parent's name.
+	# The parent's name is in it because a table holds its parent's table's
+	# keys too: in `C extends B extends A`, B's `super.m` is A's m and C's is
+	# B's, and one key for both would give B's methods B's own m, forever.
+	super_key : Str, Str -> Str
+	super_key = |parent, method| "þsuper ${parent} ${method}"
 
 	# `super.m` at `super`: the receiver's property under `super_key`, which
 	# its class's table holds, the parent's method.
@@ -290,10 +293,11 @@ ClassDesugaring :: [].{
 		method = ParserBasics.name_after_dot(ParserBasics.advance(ParserBasics.advance(parser)))?
 		if parent.methods.contains(method.value) {
 			named = { ..code, supers: code.supers.append(method.value) }
+			key = ClassDesugaring.super_key(parent.name, method.value)
 			receiver = Name("this", Unresolved, site)
 			Ok({
 				parser: { ..method.parser, receiver: InMethod(named) },
-				value: Member(receiver, ClassDesugaring.super_key(method.value), site),
+				value: Member(receiver, key, site),
 			})
 		} else {
 			ClassDesugaring.class_refused(parser, NoSuchSuper(method.value))
@@ -412,7 +416,8 @@ ClassDesugaring :: [].{
 					super_parts: $supers.map(
 						|method| {
 							parent_method = Member(parents, method, at)
-							Field({ key: ClassDesugaring.super_key(method), value: parent_method })
+							key = ClassDesugaring.super_key(parent_class.name, method)
+							Field({ key, value: parent_method })
 						},
 					),
 				}
