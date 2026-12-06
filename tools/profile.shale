@@ -84,6 +84,7 @@ const APPS = {
   {name = "js-to-wasm", app = "wasm/roc/JsToWasm.roc"},
   {name = "js-x86", app = "x86/roc/JsToX86.roc"},
 }
+local app_paths = {} for a in APPS do push(app_paths, a.app) end named_files(WHO, "APPS", app_paths)
 
 -- The executable's Shale path: this tree's build of a named driver, or the
 -- path given.

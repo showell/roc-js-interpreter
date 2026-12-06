@@ -1,0 +1,114 @@
+-- budget: steps=100000000
+-- **EVERY TABLE THAT NAMES FILES HANDS THEM TO `named_files`, HELD AT ZERO**
+-- over the scripts of tools/, x86/, kava/ and wasm/. From the repository's
+-- root:
+--
+--   shale tools/named_files.shale
+--
+-- A script's `const` table that names files (an allow-list, a held list, a
+-- race's sources) goes stale when a module split moves one: an entry for a
+-- file that no longer exists allows nothing, or fails as a count that no
+-- longer matches. The rule's one home is the prelude's `named_files(who,
+-- table, paths)`, which each such script calls right below the table with
+-- the paths as it reads them (a base name joined to its folder, the first
+-- word of a key), so a missing file stops it at load, named. This holds
+-- every such table to that call: a table names files when one of its
+-- strings is a path or a file name with a source extension, alone or as a
+-- key's first word.
+--
+-- Each run first holds the plants to a finding each and the clean texts to
+-- none, and holds `named_files` itself to stopping on a missing file and
+-- passing a present one. It prints one line, PASS or FAIL, and exits
+-- nonzero on FAIL.
+
+const WHO = "tools/named_files.shale"
+const SCRIPTS = {"tools/*.shale", "x86/*.shale", "kava/*.shale", "wasm/*.shale"}
+
+-- A string that names a file: a path or a file name with a source
+-- extension, closed by its quote or a space (a key's first word).
+const FILE_RE = "\"[A-Za-z0-9_./-]+\\.(roc|js|mjs|c|h|kava|shale|program|wat|json)[\" ]"
+
+-- Tables that name a file and hand none to the call, each one finding.
+const PLANTS = {
+  "const HELD = {\n  [\"Gone.roc\"] = 1,\n}\n",
+  "const KAVA = {\"kava/tests/appends.kava\"}\n",
+  -- (split so this table doesn't name the file itself)
+  "const ALLOWED = {\n  [\"Runtime" .. ".roc both_numbers [number in Rdi] -> other\"] = \"why\",\n}\nnamed_files(WHO, \"HELD\", {})\n",
+  "const RACES = {\n  {name = \"fib\", js = \"x86/race/fib_race.js\"},\n}\n",
+}
+
+-- Tables that must not count: handed to the call, or naming no file.
+const CLEAN = {
+  "const HELD = {\n  [\"Gone.roc\"] = 1,\n}\nlocal held_paths = {} for f in keys(HELD) do push(held_paths, DIR .. \"/\" .. f) end named_files(WHO, \"HELD\", held_paths)\n",
+  "const KAVA = {\"kava/tests/appends.kava\"}\nnamed_files(WHO, \"KAVA\", KAVA)\n",
+  "const SIZES = {12, 24, 48, 96}\nconst PHASES = {\n  \"typed\", \"compiled\",\n}\n",
+}
+
+-- The tables of `text` that name a file and are handed to no
+-- `named_files(_, "NAME", ...)` call: their names.
+function unchecked(text)
+  local ls = lines(text)
+  local found = {}
+  local name = nil
+  local names_file = false
+  for l in ls do
+    if name == nil then
+      local m = re_find(l, "^const ([A-Z_]+) = \\{")
+      if m ~= nil then
+        name = m.groups[1]
+        names_file = re_find(l, FILE_RE) ~= nil
+        if ends_with(trim(l), "}") then
+          if names_file then push(found, name) end
+          name = nil
+        end
+      end
+    elseif l == "}" then
+      if names_file then push(found, name) end
+      name = nil
+    elseif re_find(l, FILE_RE) ~= nil then
+      names_file = true
+    end
+  end
+  local open = {}
+  for n in found do
+    if re_find(text, "named_files\\([^,\n]+, \"" .. n .. "\", ") == nil then push(open, n) end
+  end
+  return {named = #found, open = open}
+end
+
+function main()
+  local wrong = {}
+  for p in PLANTS do
+    if #unchecked(p).open ~= 1 then push(wrong, "plant not caught: " .. trim(p)) end
+  end
+  for c in CLEAN do
+    if #unchecked(c).open ~= 0 then push(wrong, "clean text caught: " .. trim(c)) end
+  end
+  local gone = attempt(named_files, WHO, "PLANT", {"x86/roc/NoSuchModule.roc"})
+  if gone.ok or not contains(gone.error, "PLANT names x86/roc/NoSuchModule.roc") then push(wrong, "named_files passed a missing file") end
+  local here = attempt(named_files, WHO, "PLANT", {"x86/roc/JsToX86.roc"})
+  if not here.ok then push(wrong, "named_files stopped on a present file: " .. here.error) end
+  local scripts = 0
+  local tables = 0
+  local findings = 0
+  for g in SCRIPTS do
+    for p in glob(g) do
+      scripts = scripts + 1
+      local u = unchecked(read(p))
+      tables = tables + u.named
+      for n in u.open do
+        print(p .. ": " .. n .. " names files but hands them to no named_files call")
+        findings = findings + 1
+      end
+    end
+  end
+  if findings > 0 then push(wrong, findings .. " findings, held at 0") end
+  if #wrong > 0 then
+    print("FAIL  named_files on " .. scripts .. " scripts: " .. join(wrong, "; "))
+    fail(WHO .. ": " .. join(wrong, "; "))
+  end
+  print("PASS  named_files on " .. scripts .. " scripts: " .. #PLANTS .. " plants caught, a missing file stopped, " .. tables .. " tables that name files, each checked at load")
+  return nil
+end
+
+main()

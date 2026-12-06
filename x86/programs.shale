@@ -97,6 +97,7 @@ const SAMPLED = "gcsample"
 const FLIP = "guardsflip"
 const flipped = {count = 0}
 const TORTURE_SAMPLED = {"x86/tests/join.js", "x86/tests/lazy-sweep-churn.js", "x86/bigdaddy/bigdaddy_race.js"}
+named_files(WHO, "TORTURE_SAMPLED", TORTURE_SAMPLED)
 -- The heapstat lines of four corpus programs that make garbage, and of one
 -- of x86/tests/ (by its name in its folder), held
 -- exactly: what each allocates, collects and keeps live to its exit
@@ -111,6 +112,7 @@ const HEAP_HELD = {
   -- numbered values must not keep them alive past the print.
   ["printed-cycle-dropped.js"] = "heap: 32 allocations, 0 collections, 12 pages at most; live at the exit: 3 blocks, 112 bytes asked, 160 bytes in blocks, 2 pages", -- held: measured
 }
+local heap_paths = {} for n in keys(HEAP_HELD) do push(heap_paths, exists("js/tests/" .. n) and "js/tests/" .. n or "x86/tests/" .. n) end named_files(WHO, "HEAP_HELD", heap_paths)
 -- The races held here, each at a small size: its file, and the `const` line
 -- the copy sets. Each runs in well under a second compiled, all four tiers
 -- together, so they cost programs.shale little but their compiles (big
@@ -122,6 +124,7 @@ const RACES = {
   {path = "x86/nibble/nibble.js", name = "ROUNDS", value = "20"},
   {path = "x86/bigdaddy/bigdaddy_race.js", name = "ROUNDS", value = "30"},
 }
+local race_paths = {} for r in RACES do push(race_paths, r.path) end named_files(WHO, "RACES", race_paths)
 function js_files(dir)
   local out = {}
   for name in ls(dir) do

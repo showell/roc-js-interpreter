@@ -45,7 +45,10 @@
 --     home of whether one is a length, its plants caught each run,
 --     x86/tag_dispatch.shale, which reads every tag test x86/roc writes, by
 --     what the code does, and holds where an unnamed tag goes to a stop or
---     to one allowed place, its plants caught each run, and
+--     to one allowed place, its plants caught each run,
+--     tools/named_files.shale, which holds every script's table that names
+--     files to the prelude's `named_files`, so a file a module split moved
+--     stops its script at load, its plants caught each run, and
 --     tools/expects_reached.shale, which holds at zero a tracked .roc file
 --     whose top-level expects no tested root reaches, its plant caught each
 --     run;
@@ -331,6 +334,7 @@ function all()
   script_check("tools/text_read_back.shale", "no kava fact read back out of a message's words, its plants caught")
   script_check("tools/length_reads.shale", "no kava `.length` trusted outside KavaLengths.roc, its plants caught")
   script_check("x86/tag_dispatch.shale", "every tag dispatch in x86/roc names each tag or stops, its plants caught")
+  script_check("tools/named_files.shale", "every table that names files checks them at load, its plants caught")
   script_check("tools/expects_reached.shale", "every expect reached by a root a gate tests, its plant caught")
   script_check("js/oracle.shale", "the JavaScript subset against node")
   script_check("js/canvas.shale", "the canvas samples against their logs")

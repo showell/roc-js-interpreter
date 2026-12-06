@@ -93,6 +93,7 @@ const WANT_DRAFTS = "kava: the drafts harness, built here"
 const COUNTED_WORDING = {
   {path = "js/tests/42-runtime-errors.js", node = "TypeError | 5 is not iterable", counted = "TypeError | $kava_spread[6] is not iterable"},
 }
+local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path) end named_files(WHO, "COUNTED_WORDING", wording_paths)
 -- The corpus programs kava refuses, each by its whole last line after
 -- `kava: `: a construct of the subset refused by name (kava/LANGUAGE.md,
 -- 2.18), which the interpreter and js-x86 still run. Identity and counted
@@ -101,6 +102,7 @@ const COUNTED_WORDING = {
 const CORPUS_REFUSED = {
   {path = "js/tests/49-loops-labels.js", refusal = "a labelled `continue` (`continue rows`) jumps back across loops, which costs every loop's optimizations: `break` out of the inner loop instead, and if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue` (line 40, column 18)"},
 }
+local refused_paths = {} for c in CORPUS_REFUSED do push(refused_paths, c.path) end named_files(WHO, "CORPUS_REFUSED", refused_paths)
 const FREEZE = arg("freeze", false)
 
 const board = {lines = {}, failed = 0}

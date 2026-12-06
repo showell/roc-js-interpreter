@@ -143,11 +143,13 @@ const ALLOWED = {
   ["HeapBlockCheck.roc \"runtime_heap_block_item\" [first_tag] -> HeapChecks.bad(\"item_kind\")"] = "an Int32 or a Numbers array's item that is no number fails the heap check, which stops",
   ["X86.roc encoding_samples [no test] -> falls to \"48 c1 e9 30\","] = "the encoder's sample of `shr rcx, 48`; no value",
 }
+local allowed_paths = {} for k in keys(ALLOWED) do push(allowed_paths, "x86/roc/" .. words(k)[1]) end named_files(WHO, "ALLOWED", allowed_paths)
 
 -- Places another lane rewrites, held here until this lane rebases onto it:
 -- none.
 const HELD = {
 }
+local held_paths = {} for k in keys(HELD) do push(held_paths, "x86/roc/" .. words(k)[1]) end named_files(WHO, "HELD", held_paths)
 
 const NEUTRAL = {
   "", ".concat([", "])", "[", "]", "{", "}", "]),", "],", "} else {", "(", ")", "),", "}),",

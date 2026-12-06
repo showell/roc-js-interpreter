@@ -61,6 +61,7 @@ const RACES = {
   {name = "nibble", js = "x86/nibble/nibble.js", roc = "x86/nibble/nibble.roc", exe = "nibble-roc", knob = "ROUNDS", arg = "300"},
   {name = "bigdaddy", js = "x86/bigdaddy/bigdaddy_race.js", roc = "", exe = "", knob = "ROUNDS", arg = "30"},
 }
+local race_paths = {} for r in RACES do push(race_paths, r.js) if r.roc ~= "" then push(race_paths, r.roc) end end named_files(WHO, "RACES", race_paths)
 
 -- What this run measured and made: `build` and `run` hold a time by the
 -- executable's key (`exe_key`), `made` each executable written in this run

@@ -41,6 +41,7 @@ const TIMEOUT_MS = 600000
 -- The programs counted both ways: big daddy at 30 rounds, then four of the
 -- corpus that make garbage.
 const COUNTED = {"bigdaddy-30", "js/tests/33-string-append.js", "js/tests/55-garbage.js", "js/tests/57-map-set-churn.js", "js/tests/60-many-instances.js"}
+local counted_paths = {} for c in COUNTED do if c ~= "bigdaddy-30" then push(counted_paths, c) end end named_files(WHO, "COUNTED", counted_paths)
 const WANT_VM = "js-vm: the interpreter's own collector's counts, beside the compiled program's"
 
 function set_const(text, name, n)

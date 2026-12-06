@@ -52,6 +52,7 @@ const RACES = {
   {name = "rocco", js = "x86/rocco/rocco.js"},
   {name = "text", js = "x86/textrace/textrace.js"},
 }
+local race_paths = {} for r in RACES do push(race_paths, r.js) end named_files(WHO, "RACES", race_paths)
 
 -- The phases, in order: each runs the ones before it.
 const PHASES = {"start", "parse", "compile", "lower", "assemble", "elf", "hex"}

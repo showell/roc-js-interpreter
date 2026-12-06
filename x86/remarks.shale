@@ -52,9 +52,11 @@ const FACTS = {"heap_reset", "list_moves", "stack_walk", "sum_array", "walk"}
 
 -- The KavaScript programs whose remarks are held, each beside its golden.
 const KAVA = {"kava/tests/appends.kava"}
+named_files(WHO, "KAVA", KAVA)
 
 -- The KavaScript kernels whose facts are held, each beside its golden.
 const KAVA_FACTS = {"x86/kernels/item_kinds.kava", "x86/kernels/sum_i32.kava", "kava/tests/integer-try.kava"}
+named_files(WHO, "KAVA_FACTS", KAVA_FACTS)
 
 -- `made`'s text held to `golden` (or written to it, with `freeze`): a line
 -- of how it went, or a stop naming the first line that differs.

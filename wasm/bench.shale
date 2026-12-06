@@ -44,6 +44,7 @@ const PROGRAMS = {
   {name = "fib-recursive", path = "wasm/tests/fib-recursive.js", port = "kava/tests/wasm/fib-recursive.kava"},
   {name = "fib-remainder", path = "wasm/tests/fib-remainder.js", port = "kava/tests/wasm/fib-remainder.kava"},
 }
+local program_paths = {} for p in PROGRAMS do push(program_paths, p.path) push(program_paths, p.port) end named_files(WHO, "PROGRAMS", program_paths)
 const TIERS = {default = {}, turbofan = {"--no-liftoff"}, liftoff = {"--liftoff-only"}}
 const WANT_DRIVER = "wasm: the lowering's driver, built here"
 const WANT_NODE = "node: the one-process bench, wasm/bench.mjs, the module and the program in one engine"

@@ -48,6 +48,7 @@ const HELD = {
   ["KavaOwnershipHolds.roc"] = 2,
   ["KavaTypingExpressions.roc"] = 5,
 }
+local held_paths = {} for f in keys(HELD) do push(held_paths, DIR .. "/" .. f) end named_files(WHO, "HELD", held_paths)
 
 -- The shapes the fix took out, each one a finding.
 const PLANTS = {

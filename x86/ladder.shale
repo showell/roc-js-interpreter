@@ -83,6 +83,7 @@ const RACES = {
   rocco = {path = "x86/rocco/rocco.js", line = "ROUNDS", rung1 = "40", script = "x86/rocco.shale", grows = "line", label = "rocco, %s rounds", compile_budget_ms = 7700},
   textrace = {path = "x86/textrace/textrace.js", line = "ROUNDS", rung1 = "20", script = "x86/textrace.shale", grows = "line", label = "text, %s rounds", compile_budget_ms = 12000},
 }
+local race_paths = {} for k in keys(RACES) do push(race_paths, RACES[k].path) push(race_paths, RACES[k].script) end named_files(WHO, "RACES", race_paths)
 -- `compile_budget_ms` is rung 1's hold on this tree's dev js-x86 compiling
 -- the race at its rung-1 size, in CPU time: about 1.5 times the median of
 -- three compiles measured on 2026-11-28 under one slot of the heavy lock
@@ -122,6 +123,7 @@ const MANIFESTS = {
   rocco = {roc = "0.1.0_RC1", roc_app = "x86/rocco/rocco.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
   textrace = {roc = "0.1.0_RC1", roc_app = "x86/textrace/textrace.roc", node = "v22.23.2", wasm = "", starts = {compiled = 1, node = 1, roc = 1}, layer = "the compiled program at run time, not js-x86 at compile time"},
 }
+local manifest_paths = {} for k in keys(MANIFESTS) do if MANIFESTS[k].roc_app ~= "" then push(manifest_paths, MANIFESTS[k].roc_app) end end named_files(WHO, "MANIFESTS", manifest_paths)
 
 -- The calibration's sizes, in thousandths of full size.
 const PERMILLE = {5, 10, 20, 50, 100}

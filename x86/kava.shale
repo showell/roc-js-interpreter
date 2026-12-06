@@ -124,6 +124,7 @@ const CHECKED = {
   ["kava/tests/typed.kava"] = true,
   ["kava/tests/wraps.kava"] = true,
 }
+named_files(WHO, "CHECKED", keys(CHECKED))
 
 -- The programs of kava/tests/ js-x86 refuses, by why: a class's declared
 -- field isn't compiled yet (kava's KavaTyping.compile_refusal), whose value
@@ -138,6 +139,7 @@ const UNCOMPILED = {
   ["kava/tests/holes-p21_fill_range.kava"] = "js-x86: refused: the function `g`, instruction 4: the method `fill` of an array is not compiled yet",
   ["kava/tests/holes-p25_class_field.kava"] = "js-x86: kava: a class's declared field isn't compiled yet: its value isn't in the tree js-x86 compiles (line 2, column 3)",
 }
+named_files(WHO, "UNCOMPILED", keys(UNCOMPILED))
 
 -- The programs of kava/tests/ whose loops js-x86 versions over typed
 -- integers, run again in `guardsflip` mode, where every side exit's test is
@@ -145,6 +147,7 @@ const UNCOMPILED = {
 -- to their integer slots on every way out (x86/INTEGERS.md, §4). Each is
 -- held to its CHECKED transcript, as in the plain run.
 const FLIPPED = {"kava/tests/integer-kinds.kava", "kava/tests/hoisted-products.kava"}
+named_files(WHO, "FLIPPED", FLIPPED)
 
 const board = {lines = {}, failed = 0}
 

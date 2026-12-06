@@ -19,6 +19,7 @@
 const WHO = "tools/scaling_counted.shale"
 -- The scaling tier's scripts (check.shale's `scaling=1`).
 const SCRIPTS = {"kava/compile_scaling.shale", "wasm/lowering_scaling.shale"}
+named_files(WHO, "SCRIPTS", SCRIPTS)
 
 const PLANT_CPU = [==[
 -- counts with valgrind, says this comment, which doesn't count

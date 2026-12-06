@@ -145,6 +145,7 @@ const PLANTS = {
   {name = "a Dict bound again from its own get", findings = 0, text = "\t$pending = match $pending.get(target) {\n\t\tOk(waiting) => {\n\t\t\t$pending.insert(\n\t\t\t\ttarget,\n\t\t\t\tmet(waiting),\n\t\t\t)\n\t\t}\n\t\tErr(_) => $pending\n\t}\n"},
   {name = "kava/roc/KavaReader.roc's method before 940c6fa", path = "kava/roc/KavaReader.roc", text = "KavaReader :: [].{\n\tParsed(a) : { reader : KavaState.State, parsed : a }\n\n\tparameter_list : KavaState.State -> Try(\n\t\tKavaReader.Parsed(List(KavaChecks.Parameter)),\n\t\tLexer.Fault,\n\t)\n\tparameter_list = |reader| {\n\t\tOk({ reader, parsed: [] })\n\t}\n\n\tmethod : KavaState.State, KavaReader.Placing -> Try(KavaState.State, Lexer.Fault)\n\tmethod = |reader, placing| {\n\t\tparameters = KavaReader.parameter_list(reader)?\n\t\tclauses = KavaReader.function_clauses(parameters.reader)?\n\t\tKavaReader.function_body(\n\t\t\tclauses.reader,\n\t\t\t{\n\t\t\t\tkind: placing.kind,\n\t\t\t\tbound_to: KavaReader.bound_to(reader, placing),\n\t\t\t},\n\t\t)\n\t}\n}\n"},
 }
+local plant_paths = {} for p in PLANTS do if has_key(p, "path") then push(plant_paths, p.path) end end named_files("tools/consumed_read.shale", "PLANTS", plant_paths)
 
 -- The findings held, each with its reason: a finding is held when its
 -- file, shape and line's text are one of these. A held entry that matches
@@ -193,6 +194,7 @@ const HELD = {
   {path = "kava/roc/KavaTypingExpressions.roc", shape = "given_read", text = "(walk, KavaTypingShapes.unknown(text, MapIterator(Keyed(key_type, value_type), text)))", why = "open: the `keys` and fallback arms answer from walk, keeping it alive across `each_held_to`; answering from `keyed` changes an unknown method's refusals; not measured"},
   {path = "kava/roc/KavaTypingExpressions.roc", shape = "given_read", text = "KavaTypingExpressions.unknown_method(walk, { method, arguments, text, at, owner: set, known })", why = "open: the fallback arm refuses from walk, keeping it alive across `each_held_to` for every Set call; refusing from `held` changes an unknown method's refusals; not measured"},
 }
+local held_paths = {} for h in HELD do push(held_paths, h.path) end named_files("tools/consumed_read.shale", "HELD", held_paths)
 
 -- The modules whose functions give no state to grow (inner_walk).
 const BUILTIN_RE = "^(?:List|Str|Dict|Set|Num|Bool|U8|U16|U32|U64|I8|I16|I32|I64|F32|F64)\\."

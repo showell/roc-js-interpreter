@@ -63,6 +63,7 @@ const HELD = {
   ["KavaCostSize.roc text"] = 1,
   ["KavaReader.roc text"] = 1,
 }
+local held_paths = {} for k in keys(HELD) do push(held_paths, DIR .. "/" .. words(k)[1]) end named_files(WHO, "HELD", held_paths)
 
 -- The shapes the fix took out, each one a finding.
 const PLANTS = {
