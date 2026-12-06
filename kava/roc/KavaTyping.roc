@@ -32,6 +32,26 @@
 ## `divTrunc(a, b)` are kava's names, written as plain JavaScript by strip mode
 ## (`KavaTypingEdits.strip_edits`). js-x86 compiles each trap to throw what
 ## checked mode throws (kava/roc/KavaFacts.roc, x86/roc/TypedLowering.roc).
+##
+## **THE PARTS**, each module naming only those above it in this list:
+## - KavaTypingProved: what the walk proved, which the compilers read.
+## - KavaTypingTypes: the types the parts share.
+## - KavaTypingShapes: the facts of a type and a number.
+## - KavaTypingSyntax: what the tree is written as, read from it alone.
+## - KavaTypingReasons: why a value fits no place, and its fix.
+## - KavaTypingSweep: the walk's state and its operations.
+## - KavaTypingLocals: an untyped local and the writes held to it.
+## - KavaTypingReads: the expression walk's leaves.
+## - KavaTypingArguments: operands and callbacks held at a call.
+## - KavaTypingExpressions: the expression walk, one recursive group.
+## - KavaTypingDeclarations: declarations, and the statements that hold a
+##   value to a type.
+## - KavaTypingStatements: statements and blocks.
+## - KavaTypingFunctions: the whole program's walk and each function body's.
+## - KavaTypingClasses: the checks of classes.
+## - KavaTypingOperands, KavaTypingPatches, KavaTypingEdits: what the builds
+##   write.
+## - KavaTyping, here: the walk run and its findings reported in order.
 import KavaState
 import KavaTypes
 import KavaTypingClasses
