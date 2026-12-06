@@ -223,7 +223,11 @@ KavaReaderFunctions :: [].{
 	)
 
 	## A function's cost claims, for counted mode, its body `body`.
-	costed : KavaReaderFunctions.Costing, [Framed({ open : U64, close : U64 }), Unframed] -> List(KavaState.Costed)
+	costed : KavaReaderFunctions.Costing,
+	[
+		Framed({ open : U64, close : U64 }),
+		Unframed,
+	] -> List(KavaState.Costed)
 	costed = |costing, body| {
 		contract = costing.contract
 		costing.claims.map(
@@ -353,12 +357,8 @@ KavaReaderFunctions :: [].{
 				text: "{ const result =${value}",
 			})
 			$edits = match site.ending {
-				Semicolon(at) => $edits.append(
-					Edits.insertion(at, " ${exits} return result; }"),
-				)
-				NoSemicolon(at) => $edits.append(
-					Edits.insertion(at, "; ${exits} return result; }"),
-				)
+				Semicolon(at) => $edits.append(Edits.insertion(at, " ${exits} return result; }"))
+				NoSemicolon(at) => $edits.append(Edits.insertion(at, "; ${exits} return result; }"))
 			}
 		}
 		ends_in_return = match returns.last() {

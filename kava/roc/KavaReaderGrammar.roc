@@ -807,7 +807,10 @@ KavaReaderGrammar :: [].{
 			start = KavaState.token_at(body, first).start
 			end = KavaState.previous_token(body).end
 			unframed = KavaReaderFunctions.costed(costing, Unframed)
-			closed = KavaReaderFunctions.with_body_closed(body, { stretch, contract, costed: unframed })
+			closed = KavaReaderFunctions.with_body_closed(
+				body,
+				{ stretch, contract, costed: unframed },
+			)
 			entry = KavaChecks.entry_checks(closed.file, contract)
 			exits = KavaChecks.exit_checks(closed.file, contract)
 			if entry == "" and exits == "" {
@@ -851,7 +854,10 @@ KavaReaderGrammar :: [].{
 			if name == Patterned and (hold == InOut or hold == Lent) {
 				word = if (hold == InOut) "inout" else "lent"
 				return Err(
-					KavaState.fault_here($reader, "`${word}` goes before a parameter's name, not a pattern"),
+					KavaState.fault_here(
+						$reader,
+						"`${word}` goes before a parameter's name, not a pattern",
+					),
 				)
 			}
 			line = KavaState.token($reader).line
@@ -1159,15 +1165,7 @@ KavaReaderGrammar :: [].{
 		closing = KavaState.token(inside)
 		closed = KavaState.expect_punct(inside, "}")?
 		stretch = { first: first, past: inside.at }
-		KavaReaderFunctions.closed_body(
-			closed,
-			{
-				costing,
-				open,
-				closing: closing.start,
-				stretch,
-			},
-		)
+		KavaReaderFunctions.closed_body(closed, { costing, open, closing: closing.start, stretch })
 	}
 
 	## A `return` and its value, recorded for the function it is in.
