@@ -1090,12 +1090,22 @@ end
 
 const LOOP = "let s = 0;\nfor (let i = 0; i < TRIPS; i++) { s = s + i; }\nconsole.log(s);\n"
 
--- The loop of `trips` trips, counted: `{trips, head, body, once, per_trip,
--- program}`. The top level's code (`code_0`) holds one jump back, the loop's
--- `jmp` to its head, and one jump out of the loop, the head's `j..` past
--- that `jmp`; by hand, the head's block runs `trips + 1` times, the block
--- after the jump out `trips` times, and a trip is the instructions from the
--- head through the `jmp`.
+-- The loop of `trips` trips, counted: `{trips, head, body, per_trip,
+-- program, total}`. The top level's code (`code_0`) holds one jump back, a
+-- `jmp` or a `j..` whose target lies at or before it, in one of two forms:
+--
+--   - Plain: the back edge is a `jmp` to the head, and the head's `j..` past
+--     that `jmp` is the one jump out. By hand, the head's test runs
+--     `trips + 1` times, the block after the jump out `trips` times, and a
+--     trip is the instructions from the head through the `jmp`.
+--   - Rotated (x86/roc/LoopRotation.roc): the back edge is the head's test,
+--     copied to the loop's end, whose `j..` jumps back to the body, and the
+--     head before the loop is a guard whose `j..` jumps just past the back
+--     edge. By hand, the guard runs once and the copy once a trip, so the
+--     test runs `trips + 1` times again; the body, the back edge's target,
+--     runs `trips` times; and a trip is the instructions from the body
+--     through the back edge, the copied test in place of the head and the
+--     `jmp`.
 function loop_counted(d, dir, trips, cpu)
   local race = {name = "loop", size = "" .. trips, text = re_replace(LOOP, "TRIPS", "" .. trips)}
   local path = dir .. "/loop-" .. trips
@@ -1112,12 +1122,26 @@ function loop_counted(d, dir, trips, cpu)
   local back = {}
   for n = 1, #instructions do
     local i = instructions[n]
-    local m = re_find(i.text, "^jmp +0x([0-9a-f]+)")
-    if i.at >= from and i.at < to and m ~= nil and unhex(m.groups[1]) - CODE_START < i.at then push(back, {n = n, target = unhex(m.groups[1]) - CODE_START}) end
+    local m = re_find(i.text, "^(j[a-z]+) +0x([0-9a-f]+)")
+    if i.at >= from and i.at < to and m ~= nil and unhex(m.groups[2]) - CODE_START <= i.at then push(back, {n = n, target = unhex(m.groups[2]) - CODE_START, plain = m.groups[1] == "jmp"}) end
   end
   if #back ~= 1 then fail(WHO .. ": proof: code_0 holds " .. #back .. " jumps back, not the loop's one") end
   local head = 0
   for n = 1, #instructions do if instructions[n].at == back[1].target then head = n end end
+  if head == 0 then fail(WHO .. ": proof: the jump back's target is no instruction's") end
+  if not back[1].plain then
+    local past = instructions[back[1].n + 1].at
+    local guard = 0
+    for n = 1, head - 1 do
+      local m = re_find(instructions[n].text, "^j[a-z]+ +0x([0-9a-f]+)")
+      if instructions[n].at >= from and m ~= nil and unhex(m.groups[1]) - CODE_START == past then
+        if guard ~= 0 then fail(WHO .. ": proof: the rotated loop has two guards") end
+        guard = n
+      end
+    end
+    if guard == 0 then fail(WHO .. ": proof: the rotated loop has no guard") end
+    return {trips = trips, head = c.counts[c.blocks[guard]] + c.counts[c.blocks[back[1].n]], body = c.counts[c.blocks[head]], per_trip = back[1].n - head + 1, program = c.program, total = c.total}
+  end
   local out = 0
   for n = head, back[1].n do
     local m = re_find(instructions[n].text, "^j[a-z]+ +0x([0-9a-f]+)")
