@@ -140,7 +140,7 @@ KavaTypingReasons :: [].{
 		mismatch = |found| "`${text}` is ${KavaTypingShapes.name_of(found)}, and ${wanted}: ${fix}"
 		match known {
 			Declared(found) => Err(mismatch(found))
-			# An inferred array (`KavaTyping.agreed_item`) is held by no type.
+			# An inferred array (`KavaTypingReads.agreed_item`) is held by no type.
 			Plain(found) if KavaTypingShapes.is_changeable(found) => {
 				named = KavaTypingShapes.name_of(found)
 				inferred = "an array written with no type, which untyped code may change"

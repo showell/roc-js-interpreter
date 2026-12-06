@@ -38,7 +38,8 @@ KavaTypingTypes :: [].{
 		Refused,
 		UntypedProperty,
 		UntypedArrayLiteral,
-		# An array written out of integer literals alone (`KavaTyping.agreed_item`).
+		# An array written out of integer literals alone
+		# (`KavaTypingReads.agreed_item`).
 		IntegerLiteralsAlone,
 		UntypedObjectLiteral,
 		Builtin,
