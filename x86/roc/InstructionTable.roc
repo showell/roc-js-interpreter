@@ -60,6 +60,10 @@ InstructionTable :: [].{
 	## direction flag, which `rep movsb` reads.
 	Flag : [Carry, Parity, Adjust, Zero, Sign, Overflow, Direction]
 
+	## The six status flags (Counter's flags rule reads them too).
+	status_flags : List(InstructionTable.Flag)
+	status_flags = [Carry, Parity, Adjust, Zero, Sign, Overflow]
+
 	## The flags a form reads: a fixed list, or those its condition names
 	## (`jcc`, `setcc`, `cmovcc`).
 	FlagReads : [Reads(List(InstructionTable.Flag)), ByCondition]
@@ -955,7 +959,8 @@ form_samples = [
 honest_flags : InstructionTable.FlagWrites -> Bool
 honest_flags = |{ written, undefined, may_keep_flags }| {
 	named = written.concat(undefined).concat(may_keep_flags)
-	named.all(|flag| status_flags.contains(flag) and named.count_if(|other| other == flag) == 1)
+	status = InstructionTable.status_flags
+	named.all(|flag| status.contains(flag) and named.count_if(|other| other == flag) == 1)
 }
 
 ## Whether the bytes start with a REX byte.
@@ -967,14 +972,10 @@ starts_with_rex = |bytes| {
 	}
 }
 
-## The six status flags.
-status_flags : List(InstructionTable.Flag)
-status_flags = [Carry, Parity, Adjust, Zero, Sign, Overflow]
-
 ## `add`, `sub`, `cmp`, `neg` and `ucomisd` (which clears OF, SF and AF):
 ## all six written.
 arithmetic : InstructionTable.FlagWrites
-arithmetic = { written: status_flags, undefined: [], may_keep_flags: [] }
+arithmetic = { written: InstructionTable.status_flags, undefined: [], may_keep_flags: [] }
 
 ## `and`, `or`, `xor` and `test`: OF and CF cleared, SF, ZF and PF from the
 ## result, AF undefined.
@@ -1004,7 +1005,7 @@ bit_scanning = {
 
 ## `div` and `idiv`: all six undefined.
 dividing : InstructionTable.FlagWrites
-dividing = { written: [], undefined: status_flags, may_keep_flags: [] }
+dividing = { written: [], undefined: InstructionTable.status_flags, may_keep_flags: [] }
 
 ## `shl`, `shr` and `sar`, by an immediate or by `cl`: CF, PF, ZF and SF
 ## written unless the count (masked to six bits) is 0, which leaves every

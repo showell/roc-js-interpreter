@@ -52,6 +52,7 @@
 ## reading by an expect).
 import Assembly
 import Emit
+import InstructionTable
 import X86
 
 Counter :: [].{
@@ -349,26 +350,99 @@ flags_at = |{ statements, places }, start| {
 	Live
 }
 
-## What an instruction does with the flags. A shift by a count of 0 (mod
-## 64) leaves them, and so may one by `cl`; `div` and `idiv` leave them
-## undefined, which no code reads; a call is taken as setting them (above).
+## What an instruction does with the flags, as its form in InstructionTable
+## says (the one home of each form's flags): it reads them when it reads a
+## status flag or its condition's; it sets them when every status flag is
+## written or left undefined after it (`div`'s and `imul`'s undefined ones
+## no code reads), a shift's `may_keep_flags` counted as written when its
+## count (mod 64) is not 0, as an immediate's shows; else it keeps them (a
+## shift by `cl` among them). Three are taken by their nature: a call sets
+## them (above), a `ret` returns, and a `jmp` by an offset reads them, its
+## target unknown.
 flags_use : X86.Instruction -> [Reads, Sets, Returns, Keeps]
 flags_use = |instruction|
 	match instruction {
-		Jcc(_) | Setcc(_) | Cmov(_) | Jmp(_) => Reads
-		Alu(_) | AluImm(_) | Imul(_) | Bsr(_) | ImulWide(_) => Sets
-		Div(_) | Idiv(_) | Div32(_) | Neg(_) | Test(_) | Ucomisd(_) => Sets
-		CmpByteMemImm(_) => Sets
 		Call(_) | CallReg(_) => Sets
-		Shift({ operation: _, reg: _, count }) =>
-			if count.bitwise_and(63) == 0 {
-				Keeps
-			} else {
-				Sets
-			}
 		Ret => Returns
-		_ => Keeps
+		Jmp(_) => Reads
+		_ => {
+			form = InstructionTable.form_of(instruction)
+			reads = match form.reads {
+				ByCondition => True
+				Reads(flags) => flags.any(|flag| InstructionTable.status_flags.contains(flag))
+			}
+			kept_unless_zero = match instruction {
+				Shift({ operation: _, reg: _, count }) if count.bitwise_and(63) != 0 =>
+					form.writes.may_keep_flags
+				_ => []
+			}
+			{ written, undefined, may_keep_flags: _ } = form.writes
+			after = [written, undefined, kept_unless_zero].join()
+			if reads {
+				Reads
+			} else if InstructionTable.status_flags.all(|flag| after.contains(flag)) {
+				Sets
+			} else {
+				Keeps
+			}
+		}
 	}
+
+## Each form's use of the flags, from the table: the memory forms set them
+## as their register forms do, a shift by an immediate 0 keeps them, a shift
+## by `cl` may keep them, and the jumps on a condition read them.
+expect {
+	frame = Based({
+		base: Rbp,
+		index: NoIndex,
+		displacement: -16,
+	})
+	sets = [
+		AluMem({
+			operation: Cmp,
+			to: Rax,
+			from: frame,
+		}),
+		CmpMemReg({ left: frame, right: Rax }),
+		CmpMemImm({ left: frame, value: 1 }),
+		TestMem({ left: frame, right: Rax }),
+		ImulMem({ to: Rax, from: frame }),
+		CmpByteMemImm({ left: frame, value: 0 }),
+		Alu({
+			operation: Add,
+			to: Rax,
+			from: Rcx,
+		}),
+		Test({ left: Rax, right: Rax }),
+		Idiv(Rcx),
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 3,
+		}),
+	]
+	keeps = [
+		MovRegMem({ to: Rax, from: frame }),
+		Shift({
+			operation: Shl,
+			reg: Rax,
+			count: 64,
+		}),
+		ShiftCl({ operation: Shl, reg: Rax }),
+		RepMovsb,
+	]
+	reads = [
+		Setcc({ condition: E, to: Al }),
+		Cmov({
+			condition: L,
+			to: Rax,
+			from: Rcx,
+		}),
+	]
+	sets.all(|one| flags_use(one) == Sets)
+		and keeps.all(|one| flags_use(one) == Keeps)
+		and reads.all(|one| flags_use(one) == Reads)
+}
 
 ## The start's part: `x86.counts` opened in the working folder, sized at 8
 ## bytes a counter and mapped shared at `counts_address`; a line on stderr
