@@ -25,6 +25,7 @@ import Boxing
 import X86
 import Emit
 import Heap
+import HeapWalk
 import HeapPages
 import HeapDetail
 import HeapElementKinds
@@ -664,7 +665,7 @@ Runtime :: [].{
 		Emit.jcc(E, "${label}_walked"),
 		Emit.zero(Rcx),
 		Emit.store(HeapState.mode_place, Rcx),
-		Emit.call(Heap.walk),
+		Emit.call(HeapWalk.walk),
 		Emit.mark("${label}_walked"),
 		Emit.call("runtime_flush"),
 		Emit.restore(Rsi),
@@ -686,7 +687,7 @@ Runtime :: [].{
 	## collects.
 	stop_calls : List(Str)
 	stop_calls = [
-		Heap.walk,
+		HeapWalk.walk,
 		"runtime_heap_block",
 		HeapPages.block_start,
 		"runtime_flush",
@@ -849,7 +850,7 @@ heap_exit_items = {
 			Emit.minus_imm(Rax, 1),
 			Emit.store(HeapState.collections_place, Rax),
 			Emit.mark("runtime_heap_exit_walk"),
-			Emit.call(Heap.walk),
+			Emit.call(HeapWalk.walk),
 			Emit.restore(Rax),
 			Emit.cmp_imm(Rax, 2),
 			Emit.jcc(Ne, "runtime_heap_exit_done"),

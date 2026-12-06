@@ -33,7 +33,7 @@ HeapState :: [].{
 	mode_place : X86.Mem
 	mode_place = Emit.mem(R15, 16)
 
-	## The walk's counts, which `Heap.walk` sets: the blocks, the bytes asked,
+	## The walk's counts, which `HeapWalk.walk` sets: the blocks, the bytes asked,
 	## the bytes their blocks hold, and the pages taken.
 	blocks_place : X86.Mem
 	blocks_place = Emit.mem(R15, 24)
