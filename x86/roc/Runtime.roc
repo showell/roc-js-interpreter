@@ -1849,6 +1849,59 @@ number_items = {
 		.concat(special("runtime_text_negative_zero"))
 }
 
+## At `{start}_key`, an array's or a string's (`rdi`) item read by a key
+## `rsi` that is not a number: a string that is an index, as node's
+## canonical numeric string is one ("1", never "01", "-1" or "1.5"), reads
+## that item at `{start}_whole` (its number in `rcx`), and one of ten digits
+## or more reads `undefined`, since no array here holds a billion items
+## (and past 2^32 - 2 such a key is a property no array has); any other
+## string is a property, read by `Runtime.get_property`, which reads
+## `length` and stops naming any other; any other value stops.
+keyed_index_items : Str -> List(Assembly.Statement)
+keyed_index_items = |start| [
+	[Emit.mark("${start}_key")],
+	RuntimeBuilders.unless_string_items({ reg: Rsi, label: "runtime_index_not_compiled" }),
+	RuntimeBuilders.unboxed_items(Rsi),
+	[
+		Emit.save(Rdi),
+		Emit.mov(Rdi, Rsi),
+		Emit.call("runtime_is_index_key"),
+		Emit.restore(Rdi),
+		Emit.test(Rax, Rax),
+		Emit.jcc(E, Runtime.get_property),
+		Emit.cmp_imm(Rax, 2),
+		Emit.jcc(E, "runtime_get_undefined"),
+		# Fewer than ten digits: their number, made in `rcx`.
+		Emit.load(Rdx, Emit.mem(Rsi, 0)),
+		Emit.zero(Rcx),
+		Emit.zero(R8),
+		Emit.mark("${start}_digit"),
+		Emit.cmp(R8, Rdx),
+		Emit.jcc(Ae, "${start}_whole"),
+		RuntimeBuilders.text_byte_item({ reg: Rax, base: Rsi }),
+		Emit.minus_imm(Rax, '0'),
+		Emit.plus(Rcx, Rcx),
+		Emit.mov(R9, Rcx),
+		Emit.plus(Rcx, Rcx),
+		Emit.plus(Rcx, Rcx),
+		Emit.plus(Rcx, R9),
+		Emit.plus(Rcx, Rax),
+		Emit.plus_imm(R8, 1),
+		Emit.jmp("${start}_digit"),
+	],
+].join()
+
+## At `start`, an array's or a string's item read by `rsi`: a whole number
+## reads on at `{start}_whole`, its number in `rcx`; a number that is not
+## whole reads `undefined`; any other key goes to `{start}_key`
+## (`keyed_index_items`).
+whole_index_items : Str -> List(Assembly.Statement)
+whole_index_items = |start| [
+	RuntimeBuilders.unless_number_items({ reg: Rsi, label: "${start}_key" }),
+	key_index_items("runtime_get_undefined"),
+	[Emit.mark("${start}_whole")],
+].join()
+
 ## The statements that jump to `label` unless `rsi`, a number, is a whole
 ## number, which they leave in `rcx` (a negative one as a huge unsigned).
 key_index_items : Str -> List(Assembly.Statement)
@@ -2314,10 +2367,7 @@ container_items = {
 			Emit.jmp("runtime_index_not_compiled"),
 			Emit.mark("runtime_get_index_array"),
 		])
-		.concat(
-			RuntimeBuilders.unless_number_items({ reg: Rsi, label: "runtime_index_not_compiled" }),
-		)
-		.concat(key_index_items("runtime_get_undefined"))
+		.concat(whole_index_items("runtime_get_index_array"))
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.load(Rdx, Emit.mem(Rdi, 0)),
@@ -2325,15 +2375,10 @@ container_items = {
 			Emit.jcc(Ae, "runtime_get_undefined"),
 		])
 		.concat(item_address_items)
-		.concat([
-			Emit.load(Rax, Emit.mem(R8, 0)),
-			Emit.ret,
-			Emit.mark("runtime_get_index_string"),
-		])
-		.concat(
-			RuntimeBuilders.unless_number_items({ reg: Rsi, label: "runtime_index_not_compiled" }),
-		)
-		.concat(key_index_items("runtime_get_undefined"))
+		.concat([Emit.load(Rax, Emit.mem(R8, 0)), Emit.ret])
+		.concat(keyed_index_items("runtime_get_index_array"))
+		.concat([Emit.mark("runtime_get_index_string")])
+		.concat(whole_index_items("runtime_get_index_string"))
 		.concat(RuntimeBuilders.unboxed_items(Rdi))
 		.concat([
 			Emit.load(Rdx, Emit.mem(Rdi, 0)),
@@ -2344,7 +2389,9 @@ container_items = {
 		])
 		.concat(RuntimeBuilders.one_byte_text_items)
 		.concat(RuntimeBuilders.boxed_string_items)
-		.concat([Emit.ret, Emit.mark("runtime_get_index_object")])
+		.concat([Emit.ret])
+		.concat(keyed_index_items("runtime_get_index_string"))
+		.concat([Emit.mark("runtime_get_index_object")])
 		.concat(RuntimeBuilders.tag_load_items(Rsi))
 		.concat([
 			Emit.cmp_imm(Rcx, Boxing.first_tag),
