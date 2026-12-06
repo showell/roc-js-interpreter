@@ -90,7 +90,7 @@ HeapKinds :: [].{
 	## The allocator's entries, the trace, the collector's pushes, the walk's
 	## header check and its pointer checks read it. A new kind is the union's
 	## tag, its line in `HeapKinds.kinds` and its arm here; one that is an array's
-	## record also joins `ElementKind` and `element_code` (which the walk's
+	## record also joins HeapElementKinds' ElementKind and element_code (which the walk's
 	## items check reads) and `array_trace`'s allowed kinds, and a block its
 	## record may point into joins that record's allowed kinds.
 	kind_layout : HeapKinds.BlockKind -> HeapKinds.KindLayout

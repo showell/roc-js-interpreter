@@ -27,7 +27,7 @@ HeapState :: [].{
 	## a walk and its counts written at the exit (`heapstat`), 3 a collection
 	## at every allocation, each followed by a walk, and a walk at the exit
 	## and at a stop (`gcalways`, the torture tier's), 4 the same but with a
-	## collection each time `sample_bytes` more are taken (`gcsample`, the
+	## collection each time HeapCollector's sample_bytes more are taken (`gcsample`, the
 	## torture tier's for a program too big for a collection at every
 	## allocation).
 	mode_place : X86.Mem
@@ -193,7 +193,7 @@ HeapState :: [].{
 	)
 
 	## The modes of the torture tier: a collection at every allocation, and one
-	## each time `sample_bytes` more are taken.
+	## each time HeapCollector's sample_bytes more are taken.
 	torture_mode : I64
 	torture_mode = 3
 
@@ -281,7 +281,7 @@ HeapState :: [].{
 	walk_marks_left_place = Emit.mem(R15, 160)
 
 	## The subject of a heap check that failed, for the stop's detail: its
-	## address, and what it is (`subject_code`: 0 none, a block or a page).
+	## address, and what it is (HeapDetail's subject_code: 0 none, a block or a page).
 	subject_place : X86.Mem
 	subject_place = Emit.mem(R15, 168)
 
