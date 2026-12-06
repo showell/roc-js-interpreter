@@ -65,6 +65,7 @@ import Edits
 import KavaState
 import KavaOwnershipTypes
 import KavaOwnershipPaths
+import KavaOwnershipNames
 
 KavaOwnership :: [].{
 
@@ -237,206 +238,6 @@ KavaOwnership :: [].{
 		})
 	}
 
-	variable_of : KavaOwnershipTypes.Walk, Ast.Slot -> Try(KavaOwnershipTypes.Variable, [Unplaced])
-	variable_of = |walk, slot| match slot {
-		Local({ hops, index }) => {
-			count = walk.scopes.len()
-			if hops < count {
-				why = "KavaOwnership.variable_of: a local's scope is among the walk's"
-				serial = walk.scopes.get(count - 1 - hops) ?? crash why
-				Ok({ scope: serial, index: index })
-			} else {
-				Err(Unplaced)
-			}
-		}
-		_ => Err(Unplaced)
-	}
-
-	## The hold an argument at `at` was written with.
-	argument_hold : KavaOwnershipTypes.Walk, Ast.Where -> KavaOwnershipTypes.Hold
-	argument_hold = |walk, at| {
-		is_here = |fact| KavaOwnershipTypes.is_place(at, { line: fact.line, column: fact.column })
-		match walk.facts.arguments.find_first(is_here) {
-			Ok(fact) => fact.hold
-			Err(NotFound) => Shared
-		}
-	}
-
-	spent_why : Str, KavaOwnershipTypes.Status -> Try({}, Str)
-	spent_why = |name, status| match status {
-		Live => Ok({})
-		Spent(line) => Err("`${name}` is spent: it was handed over at line ${line.to_str()}")
-		MaybeSpent(line) => {
-			handed = "it was handed over at line ${line.to_str()}"
-			Err("`${name}` may be spent here: ${handed} on a way that reaches here")
-		}
-	}
-
-	## A name read in its handling: the flow after, or why the rules refuse
-	## it.
-	name_used : {
-		name : Str,
-		slot : Ast.Slot,
-		at : Ast.Where,
-		handling : KavaOwnershipTypes.Handling,
-	},
-	KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Flow, Lexer.Fault)
-	name_used = |used, flow| {
-		{ name, slot, at, handling } = used
-		walk = flow.walk
-		named = "`${name}`"
-		refused = |why| Err(KavaOwnershipTypes.fault_at(at, why))
-		variable = match KavaOwnership.variable_of(walk, slot) {
-			Ok(found) => found
-			Err(Unplaced) => return Ok(flow)
-		}
-		match KavaOwnershipPaths.tracked_of(flow.path, variable) {
-			Err(NotFound) =>
-				if handling == Handed {
-					tracked = {
-						variable: variable,
-						name: name,
-						mode: Plain,
-						status: Live,
-						owner: walk.function,
-						shape: Untyped,
-					}
-					Ok(KavaOwnershipPaths.spend(flow, { tracked, line: at.line }))
-				} else {
-					Ok(flow)
-				}
-			Ok(tracked) => {
-				is_outer = tracked.owner != walk.function
-				if !is_outer {
-					match KavaOwnership.spent_why(name, tracked.status) {
-						Ok({}) => {}
-						Err(why) => {
-							return refused(why)
-						}
-					}
-				}
-				hand_or_lend = "hand it over (`own ${name}`) or lend it (`lent ${name}`)"
-				shares = "${named} is owned, and this use would share it: ${hand_or_lend}"
-				lent_change = "${named} is lent for change (`inout`)"
-				no_loan = "a closure can't take a loan"
-				belongs = "${named} belongs to the closure that took it, which may run again"
-				closure_hands = "${belongs}: it can't be handed over there"
-				match (tracked.mode, handling) {
-					(Plain, Handed) if !is_outer => Ok(
-						KavaOwnershipPaths.spend(flow, { tracked, line: at.line }),
-					)
-					(Plain, _) => Ok(flow)
-					(InOut, _) if is_outer => refused("${lent_change}, and ${no_loan}")
-					(LentParameter, _) if is_outer => refused("${named} is lent, and ${no_loan}")
-					(InOut, Moved) => refused("${lent_change}: it can't be handed over")
-					(InOut, Handed) => refused("${lent_change}: it can't be handed over")
-					(InOut, Kept) => refused("${lent_change}, and this use would share it")
-					(InOut, _) => Ok(flow)
-					(LentParameter, Moved) => refused("${named} is lent: it can't be handed over")
-					(LentParameter, Handed) => refused("${named} is lent: it can't be handed over")
-					(
-						LentParameter,
-						LentForChange,
-					) => refused("${named} is lent: it can't be lent for change")
-					(LentParameter, Kept) => refused("${named} is lent, and this use would keep it")
-					(LentParameter, _) => Ok(flow)
-					(Part(container), _) if is_outer => {
-						refused("${named} is an item lent by `${container.name}`, and ${no_loan}")
-					}
-					(
-						Part(container),
-						Kept,
-					) => refused(KavaOwnership.item_kept(name, container.name))
-					(
-						Part(container),
-						Moved,
-					) => refused(KavaOwnership.item_kept(name, container.name))
-					(
-						Part(container),
-						Handed,
-					) => refused(KavaOwnership.item_kept(name, container.name))
-					(Part(_), _) => Ok(flow)
-					(_, Kept) => refused(shares)
-					(_, Moved) if is_outer => refused(closure_hands)
-					(_, Handed) if is_outer => refused(closure_hands)
-					(_, _) if is_outer => {
-						gathered = flow.gathered
-						captured = if gathered.captured.contains(variable) {
-							gathered.captured
-						} else {
-							gathered.captured.append(variable)
-						}
-						Ok({ ..flow, gathered: { ..gathered, captured: captured } })
-					}
-					(_, Moved) => {
-						spent = KavaOwnershipPaths.spend(flow, { tracked, line: at.line })
-						gathered = spent.gathered
-						moves = gathered.moves.append(KavaOwnershipTypes.place_of(at))
-						Ok({ ..spent, gathered: { ..gathered, moves: moves } })
-					}
-					(_, Handed) => Ok(KavaOwnershipPaths.spend(flow, { tracked, line: at.line }))
-					(_, _) => Ok(flow)
-				}
-			}
-		}
-	}
-
-	## A name given a new value: refused for an owned `const` and an `inout`
-	## parameter, and otherwise live again.
-	name_assigned : {
-		name : Str,
-		slot : Ast.Slot,
-		at : Ast.Where,
-	},
-	KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Flow, Lexer.Fault)
-	name_assigned = |assigned, flow| {
-		variable = match KavaOwnership.variable_of(flow.walk, assigned.slot) {
-			Ok(found) => found
-			Err(Unplaced) => return Ok(flow)
-		}
-		named = "`${assigned.name}`"
-		match KavaOwnershipPaths.tracked_of(flow.path, variable) {
-			Ok(tracked) =>
-				match tracked.mode {
-					OwnedConst => {
-						why = "${named} is an owned `const`: it can't be given a new value"
-						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
-					}
-					InOut => {
-						lost = "a new value wouldn't reach the caller, so change it in place"
-						why = "${named} is lent for change (`inout`): ${lost}"
-						Err(KavaOwnershipTypes.fault_at(assigned.at, why))
-					}
-					_ => Ok(KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)))
-				}
-			Err(NotFound) => Ok(flow)
-		}
-	}
-
-	## The flow with the variable of a name tracked from here with `mode`,
-	## live.
-	declared_in : {
-		name : Str,
-		slot : Ast.Slot,
-		mode : KavaOwnershipTypes.Mode,
-		shape : KavaOwnershipTypes.Typing,
-	},
-	KavaOwnershipTypes.Flow -> KavaOwnershipTypes.Flow
-	declared_in = |declaring, flow| match KavaOwnership.variable_of(flow.walk, declaring.slot) {
-		Ok(variable) => {
-			tracked = {
-				variable: variable,
-				name: declaring.name,
-				mode: declaring.mode,
-				status: Live,
-				owner: flow.walk.function,
-				shape: declaring.shape,
-			}
-			KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.with_tracked(flow.path, tracked))
-		}
-		Err(Unplaced) => flow
-	}
-
 	## The flow inside a new scope, and the scope's number.
 	scope_entered : KavaOwnershipTypes.Flow -> { flow : KavaOwnershipTypes.Flow, serial : U64 }
 	scope_entered = |flow| {
@@ -578,7 +379,7 @@ KavaOwnership :: [].{
 					(Untyped, Initialized(Number(_))) => Typed(Number)
 					(Untyped, _) => Untyped
 				}
-				Ok(KavaOwnership.declared_in({ name, slot, mode, shape }, flow))
+				Ok(KavaOwnershipNames.declared_in({ name, slot, mode, shape }, flow))
 			}
 			Err(NotFound) => Ok(flow)
 		}
@@ -599,7 +400,7 @@ KavaOwnership :: [].{
 			Ok(fact) => fact.holds
 			Err(NotFound) => known.definition.parameters.map(|name| { name: name, hold: Shared })
 		}
-		match KavaOwnership.variable_of(flow.walk, known.slot) {
+		match KavaOwnershipNames.variable_of(flow.walk, known.slot) {
 			Ok(variable) => {
 				callee = {
 					variable: variable,
@@ -1011,14 +812,14 @@ KavaOwnership :: [].{
 	pattern_bound = |{ code, flow }| match code {
 		Leaf(ToName(name, slot, at)) =>
 			if flow.walk.declaring {
-				match KavaOwnership.variable_of(flow.walk, slot) {
+				match KavaOwnershipNames.variable_of(flow.walk, slot) {
 					Ok(variable) => Ok(
 						KavaOwnershipPaths.with_path(flow, KavaOwnershipPaths.renew(flow.path, variable)),
 					)
 					Err(Unplaced) => Ok(flow)
 				}
 			} else {
-				KavaOwnership.name_assigned({ name, slot, at }, flow)
+				KavaOwnershipNames.name_assigned({ name, slot, at }, flow)
 			}
 		Leaf(ToMember(object, _)) => KavaOwnership.expression({
 			code: object,
@@ -1069,7 +870,7 @@ KavaOwnership :: [].{
 			if KavaOwnership.is_value(shape) {
 				flow
 			} else {
-				KavaOwnership.declared_in(
+				KavaOwnershipNames.declared_in(
 					{
 						name,
 						slot,
@@ -1256,7 +1057,7 @@ KavaOwnership :: [].{
 		for variable in out.gathered.captured {
 			match KavaOwnershipPaths.tracked_of(outer_path, variable) {
 				Ok(tracked) if tracked.owner == outer_walk.function => {
-					match KavaOwnership.spent_why(tracked.name, tracked.status) {
+					match KavaOwnershipNames.spent_why(tracked.name, tracked.status) {
 						Ok({}) => {}
 						Err(why) => {
 							return Err(
@@ -1491,7 +1292,7 @@ KavaOwnership :: [].{
 	held_of : Ast.Expression, KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Reached, [NotHeld])
 	held_of = |tree, flow| match tree {
 		Name(_, slot, _) =>
-			match KavaOwnership.variable_of(flow.walk, slot) {
+			match KavaOwnershipNames.variable_of(flow.walk, slot) {
 				Ok(variable) =>
 					match KavaOwnershipPaths.tracked_of(flow.path, variable) {
 						Ok(tracked) if tracked.mode != Plain => Ok({
@@ -1566,14 +1367,6 @@ KavaOwnership :: [].{
 		}
 	}
 
-	## Why a use that would keep a loop's or a callback's item is refused,
-	## with the fix.
-	item_kept : Str, Str -> Str
-	item_kept = |name, container| {
-		kept = "`${name}` is an item lent by `${container}`, and this use would keep it"
-		"${kept}: use it in place, or take it out of `${container}` (`${container}.take(...)`)"
-	}
-
 	## A spread walked: refused when it would copy a held container's items
 	## that aren't values.
 	spread_walked : {
@@ -1625,13 +1418,13 @@ KavaOwnership :: [].{
 	expression_walked = |{ code, handling, flow }| match code {
 		Name(name, slot, at) => {
 			# `o.k = own v` and `let t = own v` hand `v` over.
-			is_handed = handling == Moved and KavaOwnership.argument_hold(flow.walk, at) == Owned
+			is_handed = handling == Moved and KavaOwnershipNames.argument_hold(flow.walk, at) == Owned
 			given = if is_handed {
 				Handed
 			} else {
 				handling
 			}
-			KavaOwnership.name_used({ name, slot, at, handling: given }, flow)
+			KavaOwnershipNames.name_used({ name, slot, at, handling: given }, flow)
 		}
 		Template(texts, parts) => {
 			part_handling = if texts.any(|text| !text.is_empty()) {
@@ -1718,8 +1511,8 @@ KavaOwnership :: [].{
 		Update(target, _, _, updated_at) =>
 			match target {
 				ToName(name, slot, at) => {
-					read = KavaOwnership.name_used({ name, slot, at, handling: Lent }, flow)?
-					KavaOwnership.name_assigned({ name, slot, at }, read)
+					read = KavaOwnershipNames.name_used({ name, slot, at, handling: Lent }, flow)?
+					KavaOwnershipNames.name_assigned({ name, slot, at }, read)
 				}
 				ToMember(object, _) => {
 					KavaOwnership.change_met(
@@ -1828,7 +1621,7 @@ KavaOwnership :: [].{
 			},
 		)
 		match code {
-			Name(_, slot, _) => KavaOwnership.variable_of(walk, slot) == Ok(variable)
+			Name(_, slot, _) => KavaOwnershipNames.variable_of(walk, slot) == Ok(variable)
 			Template(_, parts) => parts.any(inside)
 			ArrayLit(items, _) => element_names(items)
 			Unary(_, operand, _) => inside(operand)
@@ -1841,25 +1634,6 @@ KavaOwnership :: [].{
 			Chain(chain) => inside(chain)
 			_ => False
 		}
-	}
-
-	## The owned variable an assignment's name stands for, when it is one of
-	## the walk's own function.
-	owned_variable : Ast.Slot, KavaOwnershipTypes.Flow -> Try(KavaOwnershipTypes.Variable, [NotOwned])
-	owned_variable = |slot, flow| match KavaOwnership.variable_of(flow.walk, slot) {
-		Ok(variable) =>
-			match KavaOwnershipPaths.tracked_of(flow.path, variable) {
-				Ok(tracked) => {
-					is_owned = tracked.mode == Owned or tracked.mode == OwnedConst
-					if is_owned and tracked.owner == flow.walk.function {
-						Ok(variable)
-					} else {
-						Err(NotOwned)
-					}
-				}
-				Err(NotFound) => Err(NotOwned)
-			}
-		Err(Unplaced) => Err(NotOwned)
 	}
 
 	## An owned append (`s = s + piece`, or `s += piece` with `piece` the
@@ -1884,14 +1658,14 @@ KavaOwnership :: [].{
 			at: appended_at,
 			handling: Lent,
 		}
-		read = KavaOwnership.name_used(used, flow)?
+		read = KavaOwnershipNames.name_used(used, flow)?
 		pieced = KavaOwnership.expression({
 			code: piece,
 			handling: Lent,
 			flow: read,
 		})?
-		assigned = KavaOwnership.name_assigned(name, pieced)?
-		Ok(KavaOwnership.with_append(assigned, append))
+		assigned = KavaOwnershipNames.name_assigned(name, pieced)?
+		Ok(KavaOwnershipNames.with_append(assigned, append))
 	}
 
 	assignment : {
@@ -1912,7 +1686,7 @@ KavaOwnership :: [].{
 		match target {
 			ToName(name, slot, name_at) => {
 				named = { name, slot, at: name_at }
-				owned = KavaOwnership.owned_variable(slot, flow)
+				owned = KavaOwnershipNames.owned_variable(slot, flow)
 				is_owned = match owned {
 					Ok(_) => True
 					Err(NotOwned) => False
@@ -1966,10 +1740,10 @@ KavaOwnership :: [].{
 							handling: Moved,
 							flow,
 						})?
-						KavaOwnership.name_assigned(named, given_flow)
+						KavaOwnershipNames.name_assigned(named, given_flow)
 					}
 					(Combine(_), _) => {
-						read = KavaOwnership.name_used(
+						read = KavaOwnershipNames.name_used(
 							{
 								name,
 								slot,
@@ -1983,10 +1757,10 @@ KavaOwnership :: [].{
 							handling: Lent,
 							flow: read,
 						})?
-						KavaOwnership.name_assigned(named, given_flow)
+						KavaOwnershipNames.name_assigned(named, given_flow)
 					}
 					(Logically(_), _) => {
-						read = KavaOwnership.name_used(
+						read = KavaOwnershipNames.name_used(
 							{
 								name,
 								slot,
@@ -2000,7 +1774,7 @@ KavaOwnership :: [].{
 							handling: Moved,
 							flow: read,
 						})?
-						assigned = KavaOwnership.name_assigned(named, given_flow)?
+						assigned = KavaOwnershipNames.name_assigned(named, given_flow)?
 						Ok(KavaOwnershipPaths.either(read, assigned))
 					}
 				}
@@ -2030,16 +1804,6 @@ KavaOwnership :: [].{
 		}
 	}
 
-	with_append : KavaOwnershipTypes.Flow, KavaOwnershipTypes.Append -> KavaOwnershipTypes.Flow
-	with_append = |flow, made| {
-		gathered = flow.gathered
-		if gathered.appends.contains(made) {
-			flow
-		} else {
-			{ ..flow, gathered: { ..gathered, appends: gathered.appends.append(made) } }
-		}
-	}
-
 	## The callee's parameter numbered `number`, when the program declares
 	## the callee.
 	parameter_of : { callee : Ast.Expression, number : U64 },
@@ -2053,7 +1817,7 @@ KavaOwnership :: [].{
 	)
 	parameter_of = |{ callee, number }, flow| match callee {
 		Name(_, slot, _) =>
-			match KavaOwnership.variable_of(flow.walk, slot) {
+			match KavaOwnershipNames.variable_of(flow.walk, slot) {
 				Ok(variable) =>
 					match flow.gathered.callees.get(variable) {
 						Ok(found) =>
@@ -2203,7 +1967,7 @@ KavaOwnership :: [].{
 						Err(Unplaced) => Err(Unplaced)
 					}
 					hold = match place {
-						Ok(at) => KavaOwnership.argument_hold(flow.walk, at)
+						Ok(at) => KavaOwnershipNames.argument_hold(flow.walk, at)
 						Err(Unplaced) => Shared
 					}
 					parameter = KavaOwnership.parameter_of({ callee, number: $number }, flow)
@@ -2224,7 +1988,7 @@ KavaOwnership :: [].{
 						Err(why) => return refused(why)
 					}
 					lent_variable = match (hold, tree) {
-						(InOut, Name(_, slot, _)) => KavaOwnership.variable_of(flow.walk, slot)
+						(InOut, Name(_, slot, _)) => KavaOwnershipNames.variable_of(flow.walk, slot)
 						_ => Err(Unplaced)
 					}
 					match lent_variable {
