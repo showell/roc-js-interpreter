@@ -1,6 +1,9 @@
--- budget: steps=800000000 arena_bytes=200000000 programs=3500 read_bytes=268435456
+-- budget: steps=800000000 arena_bytes=200000000 programs=3500 read_bytes=268435456 change_bytes=1000000000
 -- (programs: a whole run launched 2921 on 2026-12-05, over the 2000 it
--- had, so a plain run stopped partway; 3500 leaves room to grow.)
+-- had, so a plain run stopped partway; 3500 leaves room to grow. And
+-- change_bytes: each executable written counts its bytes, and the corpus
+-- after lane B's and lane C's tests, 2026-12-06, ran past the default near
+-- its end; 1 GB leaves room to grow.)
 -- x86/programs.shale: the x86-64 backend's programs, each held to node or to
 -- its refusal. From the repository's root:
 --
