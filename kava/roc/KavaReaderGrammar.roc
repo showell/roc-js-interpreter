@@ -741,61 +741,102 @@ KavaReaderGrammar :: [].{
 	method = |reader, placing| {
 		bound = KavaReaderFunctions.bound_to(reader, placing)
 		parameters = KavaReaderGrammar.parameter_list(reader)?
-		held = KavaReaderFunctions.with_holds(
+		invariants = match placing.contract_of {
+			Plain => []
+			_ => placing.invariants
+		}
+		head = KavaReaderGrammar.contract_head(
 			parameters.reader,
-			{ site: placing.site, parameters: parameters.parsed },
+			{
+				site: placing.site,
+				name: placing.name,
+				parameters: parameters.parsed,
+				invariants,
+				is_constructor: placing.contract_of == Constructor,
+			},
+		)?
+		KavaReaderGrammar.function_body(
+			head.reader,
+			{
+				contract: head.parsed.contract,
+				kind: placing.kind,
+				bound_to: bound,
+				name: placing.name,
+				claims: head.parsed.claims,
+				proves_result: head.parsed.proves_result,
+			},
+		)
+	}
+
+	## A function's head after its parameters: their holds recorded, its
+	## result's type read and said, its clauses read, and the contract they
+	## make.
+	contract_head : KavaState.State,
+	{
+		site : U64,
+		name : Str,
+		parameters : List(KavaChecks.Parameter),
+		invariants : List(KavaChecks.Clause),
+		is_constructor : Bool,
+	} -> Try(
+		KavaReaderSyntax.Parsed(
+			{
+				contract : KavaChecks.Contract,
+				claims : List(KavaState.Claim),
+				proves_result : Bool,
+			},
+		),
+		Lexer.Fault,
+	)
+	contract_head = |unheld, head| {
+		held = KavaReaderFunctions.with_holds(
+			unheld,
+			{ site: head.site, parameters: head.parameters },
 		)
 		result = KavaReaderAnnotations.result_type(held)?
 		KavaReaderAnnotations.result_said(
 			result.reader,
 			{
-				site: placing.site,
-				name: placing.name,
-				parameters: parameters.parsed,
+				site: head.site,
+				name: head.name,
+				parameters: head.parameters,
 				result: result.parsed,
-				is_constructor: placing.contract_of == Constructor,
+				is_constructor: head.is_constructor,
 			},
 		)?
 		clauses = KavaReaderGrammar.function_clauses(
 			KavaReaderAnnotations.with_signature(
 				result.reader,
 				{
-					site: placing.site,
-					parameters: parameters.parsed,
+					site: head.site,
+					parameters: head.parameters,
 					result: result.parsed,
 				},
 			),
 		)?
-		invariants = match placing.contract_of {
-			Plain => []
-			_ => placing.invariants
-		}
 		signature = {
-			parameters: parameters.parsed,
+			parameters: head.parameters,
 			result: result.parsed,
-			invariants: invariants,
+			invariants: head.invariants,
 		}
 		contract = KavaReaderFunctions.contract_of(clauses.parsed, signature)
 		contracted = KavaReaderFunctions.with_contracted(
 			clauses.reader,
 			{
-				site: placing.site,
-				name: placing.name,
-				parameters: parameters.parsed,
+				site: head.site,
+				name: head.name,
+				parameters: head.parameters,
 				clauses: clauses.parsed.proved,
 			},
 		)
-		KavaReaderGrammar.function_body(
-			contracted,
-			{
-				contract: contract,
-				kind: placing.kind,
-				bound_to: bound,
-				name: placing.name,
+		Ok({
+			reader: contracted,
+			parsed: {
+				contract,
 				claims: clauses.parsed.claims,
 				proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
 			},
-		)
+		})
 	}
 
 	## The rest of an arrow function, after its parameters: its result's
@@ -808,55 +849,28 @@ KavaReaderGrammar :: [].{
 	} -> Try(KavaState.State, Lexer.Fault)
 	arrow_rest = |unheld, arrow_head| {
 		stop = arrow_head.stop
-		reader = KavaReaderFunctions.with_holds(
+		head = KavaReaderGrammar.contract_head(
 			unheld,
-			{ site: arrow_head.site, parameters: arrow_head.parameters },
-		)
-		result = KavaReaderAnnotations.result_type(reader)?
-		KavaReaderAnnotations.result_said(
-			result.reader,
 			{
 				site: arrow_head.site,
 				name: "",
 				parameters: arrow_head.parameters,
-				result: result.parsed,
+				invariants: [],
 				is_constructor: False,
 			},
 		)?
-		clauses = KavaReaderGrammar.function_clauses(
-			KavaReaderAnnotations.with_signature(
-				result.reader,
-				{
-					site: arrow_head.site,
-					parameters: arrow_head.parameters,
-					result: result.parsed,
-				},
-			),
-		)?
-		signature = { parameters: arrow_head.parameters, result: result.parsed, invariants: [] }
-		contract = KavaReaderFunctions.contract_of(clauses.parsed, signature)
-		contracted = KavaReaderFunctions.with_contracted(
-			clauses.reader,
-			{
-				site: arrow_head.site,
-				name: "",
-				parameters: arrow_head.parameters,
-				clauses: clauses.parsed.proved,
-			},
-		)
-		arrow = KavaState.expect_punct(contracted, "=>")?
+		contract = head.parsed.contract
+		costing = {
+			contract,
+			kind: Arrow,
+			bound_to: "",
+			name: "",
+			claims: head.parsed.claims,
+			proves_result: head.parsed.proves_result,
+		}
+		arrow = KavaState.expect_punct(head.reader, "=>")?
 		if KavaState.is_punct(arrow, "{") {
-			KavaReaderGrammar.function_body(
-				arrow,
-				{
-					contract: contract,
-					kind: Arrow,
-					bound_to: "",
-					name: "",
-					claims: clauses.parsed.claims,
-					proves_result: clauses.parsed.proved.any(|c| c.word == Ensures),
-				},
-			)
+			KavaReaderGrammar.function_body(arrow, costing)
 		} else {
 			first = arrow.at
 			framed = { ..arrow, frames: arrow.frames.append([]) }
@@ -864,26 +878,8 @@ KavaReaderGrammar :: [].{
 			stretch = { first: first, past: body.at }
 			start = KavaState.token_at(body, first).start
 			end = KavaState.previous_token(body).end
-			unframed = clauses.parsed.claims.map(
-				|claim| {
-					name: "",
-					claim: claim,
-					body: Unframed,
-					kind: Arrow,
-					parameters: contract.parameters,
-					result_said: contract.result != Untyped,
-					bound_to: "",
-				},
-			)
-			closed = {
-				..body,
-				frames: body.frames.drop_last(1),
-				bodies: body.bodies.append(stretch),
-				bodies_typed: body.bodies_typed.append(
-					KavaReaderAnnotations.typed_body(stretch, contract),
-				),
-				cost_claims: List.concat(body.cost_claims, unframed),
-			}
+			unframed = KavaReaderFunctions.costed(costing, Unframed)
+			closed = KavaReaderFunctions.with_body_closed(body, { stretch, contract, costed: unframed })
 			entry = KavaChecks.entry_checks(closed.file, contract)
 			exits = KavaChecks.exit_checks(closed.file, contract)
 			if entry == "" and exits == "" {
@@ -1270,111 +1266,21 @@ KavaReaderGrammar :: [].{
 		Lexer.Fault,
 	)
 	function_body = |reader, costing| {
-		contract = costing.contract
 		opened = KavaState.expect_punct({ ..reader, frames: reader.frames.append([]) }, "{")?
 		open = KavaState.previous_token(opened).end
 		first = opened.at
 		inside = KavaReaderGrammar.statements(opened)?
 		closing = KavaState.token(inside)
 		closed = KavaState.expect_punct(inside, "}")?
-		returns = closed.frames.last() ?? []
-		stretch = { first: first, past: inside.at }
-		claimed = costing.claims.map(
-			|claim| {
-				name: costing.name,
-				claim: claim,
-				body: Framed({ open: open, close: closing.start }),
-				kind: costing.kind,
-				parameters: contract.parameters,
-				result_said: contract.result != Untyped,
-				bound_to: costing.bound_to,
+		KavaReaderFunctions.closed_body(
+			closed,
+			{
+				costing,
+				open,
+				closing: closing.start,
+				stretch: { first: first, past: inside.at },
 			},
 		)
-		declared = if costing.name == "" {
-			closed.functions
-		} else {
-			closed.functions.append({
-				name: costing.name,
-				first: first,
-				past: inside.at,
-			})
-		}
-		# A declared function's parameters are guarded at each call from
-		# untyped code, never at its entry (KavaChecks.edge_guards).
-		guards = if costing.name == "" {
-			[]
-		} else {
-			KavaChecks.edge_guards(contract)
-		}
-		edge_guards = if guards.is_empty() {
-			closed.edge_guards
-		} else {
-			closed.edge_guards.append({ name: costing.name, guards })
-		}
-		entered_contract = if costing.name == "" {
-			contract
-		} else {
-			untyped = |parameter| { ..parameter, shape: Untyped }
-			{ ..contract, parameters: contract.parameters.map(untyped) }
-		}
-		framed = {
-			..closed,
-			frames: closed.frames.drop_last(1),
-			bodies: closed.bodies.append(stretch),
-			bodies_typed: closed.bodies_typed.append(
-				KavaReaderAnnotations.typed_body(stretch, contract),
-			),
-			cost_claims: List.concat(closed.cost_claims, claimed),
-			functions: declared,
-			edge_guards,
-		}
-		entry = KavaChecks.entry_checks(framed.file, entered_contract)
-		exits = KavaChecks.exit_checks(framed.file, contract)
-		entered = if entry == "" {
-			[]
-		} else {
-			[Edits.insertion(open, " ${entry}")]
-		}
-		if exits == "" {
-			# A proved `ensures` names `result` too (exits that check it already
-			# hold it apart).
-			if costing.proves_result {
-				KavaReaderFunctions.result_kept_apart(framed, stretch)?
-			}
-			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: entered }))
-		} else {
-			KavaReaderFunctions.result_kept_apart(framed, stretch)?
-			var $edits = entered
-			for site in returns {
-				value = match site.returned {
-					Valued => ""
-					Bare => " undefined"
-				}
-				$edits = $edits.append({
-					start: site.keyword_start,
-					end: site.keyword_end,
-					text: "{ const result =${value}",
-				})
-				$edits = match site.ending {
-					Semicolon(at) => $edits.append(
-						Edits.insertion(at, " ${exits} return result; }"),
-					)
-					NoSemicolon(at) => $edits.append(
-						Edits.insertion(at, "; ${exits} return result; }"),
-					)
-				}
-			}
-			ends_in_return = match returns.last() {
-				Ok(site) => site.next_token == inside.at
-				Err(ListWasEmpty) => False
-			}
-			if !ends_in_return {
-				$edits = $edits.append(
-					Edits.insertion(closing.start, "{ const result = undefined; ${exits} } "),
-				)
-			}
-			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: $edits }))
-		}
 	}
 
 	## A `return` and its value, recorded for the function it is in.

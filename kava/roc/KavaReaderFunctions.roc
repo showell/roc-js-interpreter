@@ -4,6 +4,7 @@
 ## proves, the `old(x)` locals its checks save, and the refusal of a
 ## variable named `result` where checks name the value returned so.
 import js.Lexer
+import Edits
 import KavaChecks
 import KavaReaderAnnotations
 import KavaState
@@ -220,4 +221,154 @@ KavaReaderFunctions :: [].{
 		"`result` names the value an `ensures` or a result's type checks:",
 		" rename this variable",
 	)
+
+	## A function's cost claims, for counted mode, its body `body`.
+	costed : KavaReaderFunctions.Costing, [Framed({ open : U64, close : U64 }), Unframed] -> List(KavaState.Costed)
+	costed = |costing, body| {
+		contract = costing.contract
+		costing.claims.map(
+			|claim| {
+				name: costing.name,
+				claim: claim,
+				body: body,
+				kind: costing.kind,
+				parameters: contract.parameters,
+				result_said: contract.result != Untyped,
+				bound_to: costing.bound_to,
+			},
+		)
+	}
+
+	## The reader past a function's body, its tokens `stretch`: its frame
+	## dropped, the body recorded with whether it is typed, and its cost
+	## claims.
+	with_body_closed : KavaState.State,
+	{
+		stretch : KavaState.Stretch,
+		contract : KavaChecks.Contract,
+		costed : List(KavaState.Costed),
+	} -> KavaState.State
+	with_body_closed = |reader, closing| {
+		..reader,
+		frames: reader.frames.drop_last(1),
+		bodies: reader.bodies.append(closing.stretch),
+		bodies_typed: reader.bodies_typed.append(
+			KavaReaderAnnotations.typed_body(closing.stretch, closing.contract),
+		),
+		cost_claims: List.concat(reader.cost_claims, closing.costed),
+	}
+
+	## The reader past a block body's `}`, its frame still open: the body
+	## closed (`open` the byte after its `{`, `closing` its `}`'s start, its
+	## tokens `stretch`), a declared function's name and edge guards recorded,
+	## then its checks: those at its entry after the `{`, and those at its
+	## ways out at each `return` and before the `}`.
+	closed_body : KavaState.State,
+	{
+		costing : KavaReaderFunctions.Costing,
+		open : U64,
+		closing : U64,
+		stretch : KavaState.Stretch,
+	} -> Try(KavaState.State, Lexer.Fault)
+	closed_body = |closed, { costing, open, closing, stretch }| {
+		contract = costing.contract
+		returns = closed.frames.last() ?? []
+		claimed = KavaReaderFunctions.costed(costing, Framed({ open: open, close: closing }))
+		declared = if costing.name == "" {
+			closed.functions
+		} else {
+			closed.functions.append({
+				name: costing.name,
+				first: stretch.first,
+				past: stretch.past,
+			})
+		}
+		# A declared function's parameters are guarded at each call from
+		# untyped code, never at its entry (KavaChecks.edge_guards).
+		guards = if costing.name == "" {
+			[]
+		} else {
+			KavaChecks.edge_guards(contract)
+		}
+		edge_guards = if guards.is_empty() {
+			closed.edge_guards
+		} else {
+			closed.edge_guards.append({ name: costing.name, guards })
+		}
+		entered_contract = if costing.name == "" {
+			contract
+		} else {
+			untyped = |parameter| { ..parameter, shape: Untyped }
+			{ ..contract, parameters: contract.parameters.map(untyped) }
+		}
+		framed = {
+			..KavaReaderFunctions.with_body_closed(closed, { stretch, contract, costed: claimed }),
+			functions: declared,
+			edge_guards,
+		}
+		entry = KavaChecks.entry_checks(framed.file, entered_contract)
+		exits = KavaChecks.exit_checks(framed.file, contract)
+		entered = if entry == "" {
+			[]
+		} else {
+			[Edits.insertion(open, " ${entry}")]
+		}
+		if exits == "" {
+			# A proved `ensures` names `result` too (exits that check it already
+			# hold it apart).
+			if costing.proves_result {
+				KavaReaderFunctions.result_kept_apart(framed, stretch)?
+			}
+			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: entered }))
+		} else {
+			KavaReaderFunctions.result_kept_apart(framed, stretch)?
+			edits = List.concat(
+				entered,
+				KavaReaderFunctions.exit_edits(returns, { exits, closing, past: stretch.past }),
+			)
+			Ok(KavaState.with_edits(framed, { strip_edits: [], checked_edits: edits }))
+		}
+	}
+
+	## A checked body's ways out: each `return`'s value held as `result` and
+	## the `exits` checks run on it, and, when the body doesn't end in a
+	## `return` (its token before `past`), the checks before its `}` at
+	## `closing`.
+	exit_edits : List(KavaState.ReturnSite),
+	{
+		exits : Str,
+		closing : U64,
+		past : U64,
+	} -> List(Edits.Edit)
+	exit_edits = |returns, { exits, closing, past }| {
+		var $edits = []
+		for site in returns {
+			value = match site.returned {
+				Valued => ""
+				Bare => " undefined"
+			}
+			$edits = $edits.append({
+				start: site.keyword_start,
+				end: site.keyword_end,
+				text: "{ const result =${value}",
+			})
+			$edits = match site.ending {
+				Semicolon(at) => $edits.append(
+					Edits.insertion(at, " ${exits} return result; }"),
+				)
+				NoSemicolon(at) => $edits.append(
+					Edits.insertion(at, "; ${exits} return result; }"),
+				)
+			}
+		}
+		ends_in_return = match returns.last() {
+			Ok(site) => site.next_token == past
+			Err(ListWasEmpty) => False
+		}
+		if ends_in_return {
+			$edits
+		} else {
+			$edits.append(Edits.insertion(closing, "{ const result = undefined; ${exits} } "))
+		}
+	}
 }
