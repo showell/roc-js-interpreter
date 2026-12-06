@@ -23,7 +23,7 @@ const PATTERN = "\\b(?:line|column):\\s*0\\b"
 -- The shapes the fix took out, each one a finding.
 const PLANTS = {
   "\t\tline: 0,",
-  "\t\t\tat = KavaOwnership.first_place(code) ?? { line: 0, column: 0 }",
+  "\t\t\tat = KavaOwnershipHolds.first_place(code) ?? { line: 0, column: 0 }",
   "\t\t\t\tcolumn: 0,",
 }
 

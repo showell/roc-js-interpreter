@@ -193,7 +193,7 @@ Lowering :: [].{
 	## so (js-x86's `guardsflip`, LoweringBasics.Versions' `flip`), and each
 	## KavaScript's facts lowered (`LoweringBasics.Kava`): each `+` at a
 	## place of its `appends` an owned append (kava's
-	## `KavaOwnership.Append`'s `operator`, OwnedLowering.roc), and each
+	## `KavaOwnershipTypes.Append`'s `operator`, OwnedLowering.roc), and each
 	## operation at a place of its `traps` trapping as checked mode throws
 	## (TypedLowering.roc): none for JavaScript.
 	program_lowering_with : Bytecode.Program,

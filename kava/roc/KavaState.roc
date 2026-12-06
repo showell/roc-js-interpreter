@@ -117,11 +117,11 @@ KavaState :: [].{
 		# (KavaChecks.edge_wrapper), each a test of `subject` and the words
 		# its failure says.
 		edge_guards : List(KavaState.EdgeGuarded),
-		# The ownership rules' facts (KavaOwnership): each name `own let` or
-		# `own const` declares, by its token; each function's parameters'
-		# holds, by the token its function starts at as the subset's parser
-		# places it; and each argument written `own`, `lent` or `inout`, by its
-		# first token after the word.
+		# The ownership rules' facts (KavaOwnershipTypes.Facts): each name
+		# `own let` or `own const` declares, by its token; each function's
+		# parameters' holds, by the token its function starts at as the
+		# subset's parser places it; and each argument written `own`, `lent` or
+		# `inout`, by its first token after the word.
 		owned_declared : List({ index : U64, fixed : Bool }),
 		parameter_holds : List({ site : U64, holds : List({ name : Str, hold : KavaState.Hold }) }),
 		argument_holds : List({ index : U64, hold : KavaState.Hold }),
