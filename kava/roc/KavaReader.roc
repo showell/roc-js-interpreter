@@ -356,8 +356,32 @@ KavaReader :: [].{
 		KavaState.expect_punct(inside, ")")
 	}
 
+	## A `break` or a `continue`, and the label it may name. A labelled
+	## `continue` is refused in KavaScript (LANGUAGE.md, "Constructs refused
+	## by name"); a `.js` file, plain JavaScript written through, keeps it.
 	jump : KavaState.State -> Try(KavaState.State, Lexer.Fault)
 	jump = |reader| {
+		next = KavaState.next_token(reader)
+		is_kava = !reader.file.ends_with(".js")
+		if KavaState.is_word(reader, "continue") and next.before == SameLine and is_kava {
+			match next.kind {
+				Name(label) => {
+					why = "a labelled `continue` (`continue ${label}`) jumps back across loops"
+					cost = "which costs every loop's optimizations"
+					fix = Str.join_with(
+						[
+							"`break` out of the inner loop instead,",
+							"and if the outer loop's body goes on after it,",
+							"set a flag before the `break`",
+							"and test it there with a plain `continue`",
+						],
+						" ",
+					)
+					return Err(KavaState.fault_here(reader, "${why}, ${cost}: ${fix}"))
+				}
+				_ => {}
+			}
+		}
 		past = KavaState.advance(reader)
 		labelled = match KavaState.token(past).kind {
 			Name(_) if KavaState.token(past).before == SameLine => KavaState.advance(past)

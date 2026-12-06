@@ -6,7 +6,7 @@ This is the reference for KavaScript as a language. Its main readers are agents 
 
 ## 1. What KavaScript is
 
-KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged. Its files are `.kava`.
+KavaScript is a strict, typed dialect of JavaScript. It is the JavaScript subset that `js/` interprets, plus additions that are all optional. A program of the subset with no additions is already a KavaScript program and compiles unchanged, but for the few constructs refused by name (section 2.18). Its files are `.kava`.
 
 **Strict on purpose.** KavaScript's compiler exists to make bad code hard to get past, whoever wrote it, agent or person.
 
@@ -392,6 +392,14 @@ Strip, checked and counted modes erase every expect, its line kept, so a program
 **Test mode** (`mode=test`) writes the checked build with each expect kept as a check where it is written, `$kava_expect("<file>, line <n>", "<e>", () => (e))`, so the checked edits inside `e` stay with it. Each expect runs where it stands, reading the program as it is at that line, as the passes judged it. One that is not `true`, or that throws, is kept as `expect failed (<file>, line <n>): <e>` (with `(it threw: <message>)` after a throw), and the run goes on; once the top level has run, every failure is printed in the order the expects ran, and the program exits 1 if any failed (`kava/tests/expect-runs.kava` and its `.test.out`). A trap in an expect still ends the run, as a trap anywhere does. `kava/kava.shale`'s `program=` takes a `.program` manifest in place of `file=`, and names each failure by its own file and its line there (`kava/tests/expect-program.program`).
 
 **Where this differs from Roc.** `roc test` runs a program's top-level expects and never its `main`, then reports each failure and exits 1 (checked with the pinned Roc). JavaScript's top level is its `main`: its declarations and its effects are one sequence, so an expect can't see the program's functions and values without running it. Test mode therefore runs the top level, each expect in its place, and prints whatever the program prints.
+
+### 2.18 Constructs refused by name
+
+A construct of the subset that is costly for the compilers and has a cheap rewrite is refused in KavaScript, its fix named. A `.js` file written through kava keeps it, as the interpreter, js-x86 and wasm do.
+
+| Construct | Why, and the fix | Test |
+|---|---|---|
+| a labelled `continue`, `continue outer` | it jumps back across loops, so every loop's optimizations (a value's register, a hoisted computation) would have to allow for one more way back in. `break` out of the inner loop instead; if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue`. A labelled `break` is a plain forward exit, and stays | `refused/continue-labelled-for.kava`, `refused/continue-labelled-for-of.kava`; `kava/tests/jumps.kava` holds the near misses and the fix |
 
 ## 3. Decided, not yet built
 

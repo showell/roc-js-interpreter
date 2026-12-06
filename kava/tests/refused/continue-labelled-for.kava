@@ -1,0 +1,9 @@
+// refused: a labelled `continue` (`continue outer`) jumps back across loops, which costs every loop's optimizations: `break` out of the inner loop instead, and if the outer loop's body goes on after it, set a flag before the `break` and test it there with a plain `continue` (line 5, column 16)
+let total: i32 = 0;
+outer: for (let i: i32 = 0; i < 4; i++) {
+  for (let j: i32 = 0; j < 4; j++) {
+    if (j > i) continue outer;
+    total += j;
+  }
+}
+console.log(total);
