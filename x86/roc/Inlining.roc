@@ -187,13 +187,16 @@ Effect : { taken : U64, given : U64 }
 
 ## A leaf's body, ready to be placed: its instructions, each jump's target a
 ## place in the body (its length the place after its last), how many of the
-## leaf's own instructions some way reaches, and its frame.
+## leaf's own instructions some way reaches, its frame, and where its
+## result crosses the meeting at its end: the slot of its frame its
+## `return`s set and its end loads (`Slot`), or the stack (`OnStack`).
 Body : {
 	instructions : List(Placed),
 	reached : U64,
 	parameters : U64,
 	frame_size : U64,
 	constructs : Bool,
+	result : [Slot(U64), OnStack],
 }
 
 ## An instruction and, for a jump, the place it goes to, in the coordinates
@@ -447,8 +450,15 @@ placed_instructions = |code, sites| {
 							})
 						}
 						first = $out.len()
+						# A result that crosses the end's meeting in a slot, when the
+						# caller's next instruction stores it to a slot of its own,
+						# crosses in that slot instead (`result_slot`).
+						into = result_slot(site.body.result, code.ops.get(at + 1))
 						for placed in site.body.instructions {
-							moved = slots_moved(placed.instruction, site.base)
+							moved = slot_renamed(
+								slots_moved(placed.instruction, site.base),
+								{ from: into.from + site.base, to: into.to, renamed: into.renamed },
+							)
 							target = match placed.target {
 								Toward(place) => New(first + place)
 								Nowhere => Nowhere
@@ -483,6 +493,31 @@ placed_instructions = |code, sites| {
 	)
 	{ instructions, starts }
 }
+
+## Where an inlined body's result crosses its end's meeting: the caller's
+## slot `to` in place of the body's own slot `from` (`renamed`), when the
+## body's result crosses in a slot and the instruction after the call (`next`)
+## stores the result to the caller's slot `to`. The body sets its result
+## slot only at a `return`, just before it jumps to the end or falls there,
+## and loads it only at the end, and the callee's code names none of the
+## caller's slots, so the caller's slot, which that store sets to the same
+## value next anyway, changes only where nothing of the body reads it.
+result_slot : [Slot(U64), OnStack], Try(Bytecode.Op, _) -> { from : U64, to : U64, renamed : Bool }
+result_slot = |result, next|
+	match (result, next) {
+		(Slot(from), Ok(StoreLocal(to))) | (Slot(from), Ok(SetLocal(to))) => { from, to, renamed: True }
+		_ => { from: 0, to: 0, renamed: False }
+	}
+
+## The instruction with its load or set of the slot `from` made one of `to`,
+## when `renamed`.
+slot_renamed : Bytecode.Op, { from : U64, to : U64, renamed : Bool } -> Bytecode.Op
+slot_renamed = |instruction, { from, to, renamed }|
+	match instruction {
+		LoadLocal(slot) if renamed and slot == from => LoadLocal(to)
+		SetLocal(slot) if renamed and slot == from => SetLocal(to)
+		_ => instruction
+	}
 
 ## The instruction with each slot it names moved up by `base`.
 slots_moved : Bytecode.Op, U64 -> Bytecode.Op
@@ -739,6 +774,7 @@ leaf_body = |known, { made, count }| {
 			parameters,
 			frame_size: code.frame_size + 1,
 			constructs,
+			result: Slot(result),
 		})
 	} else {
 		Ok({
@@ -747,6 +783,7 @@ leaf_body = |known, { made, count }| {
 			parameters,
 			frame_size: code.frame_size,
 			constructs,
+			result: OnStack,
 		})
 	}
 }
@@ -941,3 +978,38 @@ forward_jump_with_skip = |instruction, ahead|
 		EnterTry({ handler: _, kind }) => EnterTry({ handler: ahead, kind })
 		_ => crash "Inlining.forward_jump_with_skip: an instruction that is no forward jump"
 	}
+
+## An inlined body's ops placed at `base` with its result slot renamed as
+## `result_slot` says for the caller's `next` instruction, for the expects.
+renamed_body : List(Bytecode.Op), { result : [Slot(U64), OnStack], base : U64, next : Bytecode.Op } -> List(Bytecode.Op)
+renamed_body = |ops, { result, base, next }| {
+	into = result_slot(result, Ok(next))
+	ops.map(
+		|op| slot_renamed(
+			slots_moved(op, base),
+			{ from: into.from + base, to: into.to, renamed: into.renamed },
+		),
+	)
+}
+
+## A body whose two `return`s meet at its end in its slot 2, placed at slot
+## 10, followed by the caller's store to its slot 4: each `return` sets slot
+## 4 and the end loads slot 4; the parameter's slot (10) is left alone.
+expect {
+	body = [Bytecode.Op.LoadLocal(0), SetLocal(2), Jump(2), LoadLocal(1), SetLocal(2), LoadLocal(2)]
+	renamed_body(body, { result: Slot(2), base: 10, next: StoreLocal(4) })
+		== [LoadLocal(10), SetLocal(4), Jump(2), LoadLocal(11), SetLocal(4), LoadLocal(4)]
+		and renamed_body(body, { result: Slot(2), base: 10, next: SetLocal(4) })
+			== [LoadLocal(10), SetLocal(4), Jump(2), LoadLocal(11), SetLocal(4), LoadLocal(4)]
+}
+
+## The near misses: the caller's next instruction takes the result some
+## other way (a `Pop`, a `Return`), or the result crosses on the stack: the
+## body's slots are only moved by the base.
+expect {
+	body = [Bytecode.Op.LoadLocal(0), SetLocal(2), Jump(2), LoadLocal(1), SetLocal(2), LoadLocal(2)]
+	moved = [Bytecode.Op.LoadLocal(10), SetLocal(12), Jump(2), LoadLocal(11), SetLocal(12), LoadLocal(12)]
+	renamed_body(body, { result: Slot(2), base: 10, next: Pop }) == moved
+		and renamed_body(body, { result: Slot(2), base: 10, next: Return }) == moved
+		and renamed_body(body, { result: OnStack, base: 10, next: StoreLocal(4) }) == moved
+}
