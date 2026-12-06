@@ -57,11 +57,15 @@
 ## - KavaCostFlow.roc: the program's flow, read once;
 ## - KavaCostFloors.roc: a loop counter proved at least 0;
 ## - KavaCostReachedArrays.roc: the outside arrays a size reaches, and their growth;
+## - KavaCostPoints.roc: a span's points and repeats;
+## - KavaCostTexts.roc: the words of the faults;
+## - KavaCostFamily.roc: a value's family;
+## - KavaCostEscape.roc: whether a value escapes a span;
+## - KavaCostGrowth.roc: whether a span grows an array;
+## - KavaCostSummaries.roc: each declared function's summary;
 
-import js.Ast
 import js.Lexer
 import KavaBindings
-import KavaCost
 import KavaCostSize
 import KavaState
 import KavaCostTypes
@@ -70,6 +74,12 @@ import KavaCostLoopTrips
 import KavaCostFlow
 import KavaCostFloors
 import KavaCostReachedArrays
+import KavaCostPoints
+import KavaCostTexts
+import KavaCostFamily
+import KavaCostEscape
+import KavaCostGrowth
+import KavaCostSummaries
 
 KavaCostCheck :: [].{
 
@@ -84,11 +94,11 @@ KavaCostCheck :: [].{
 		}
 		index = KavaCostSyntax.index_of(reader)
 		flow = KavaCostFlow.flow_of(reader, bindings)
-		calls = calls_of(reader, { index, bindings, flow })
-		reaches = function_reaches(reader, calls)
+		calls = KavaCostSummaries.calls_of(reader, { index, bindings, flow })
+		reaches = KavaCostSummaries.function_reaches(reader, calls)
 		unsummed = {
 			reader: reader,
-			summaries: summaries(
+			summaries: KavaCostSummaries.summaries(
 				reader,
 				{
 					index: index,
@@ -104,11 +114,11 @@ KavaCostCheck :: [].{
 			flow: flow,
 			walked: Dict.empty(),
 		}
-		summed = with_summaries(unsummed, calls)
+		summed = KavaCostSummaries.with_summaries(unsummed, calls)
 		# Each unclaimed function's walks (ParameterWalks), read once a
 		# program, callees first, so a caller's read finds its callees'.
 		var $walked = Dict.empty()
-		for declared in callee_first_functions(reader, calls) {
+		for declared in KavaCostSummaries.callee_first_functions(reader, calls) {
 			is_unclaimed = match KavaCostTypes.summary_of(summed, declared.name) {
 				Ok(Inferred(_, _)) => True
 				_ => False
@@ -191,7 +201,7 @@ shapes_held = |judging| {
 			}
 			Err(Unframed) => {}
 		}
-		for name in reached_by(judging.reaches, costed.name).to_list() {
+		for name in KavaCostSummaries.reached_by(judging.reaches, costed.name).to_list() {
 			for scope in judging.flow.scopes.get(name) ?? [] {
 				$read = $read.insert(scope.serial)
 			}
@@ -294,761 +304,6 @@ shape_fault = |shape| {
 	}
 }
 
-## The spans a function's tokens run again and again.
-repeats_in : KavaCostTypes.Judging, KavaCostTypes.Span -> List(KavaCostTypes.Repeat)
-repeats_in = |judging, span| {
-	reader = judging.reader
-	var $found = []
-	for body in KavaCostSyntax.items_within(
-		judging.index.bodies,
-		{ key: |body| body.first, span },
-	) {
-		if body.past <= span.past {
-			trips = KavaCostLoopTrips.loop_trips(judging, body)
-			$found = $found.append({
-				first: body.first,
-				past: body.past,
-				trips: trips,
-				line: body.line,
-				kind: Loop,
-			})
-		}
-	}
-	for site in KavaCostSyntax.items_within(judging.index.sites, { key: |site| site.index, span }) {
-		match site.kind {
-			Called(method) if KavaCost.callback_methods.contains(method) => {
-				opened = site.index + 1
-				past = KavaState.past_closing(reader, opened)
-				$found = $found.append({
-					first: opened + 1,
-					past: past.minus_saturated(1),
-					trips: walk_degree(reader, site.index),
-					line: KavaState.token_at(reader, site.index).line,
-					kind: Callback(method),
-				})
-			}
-			_ => {}
-		}
-	}
-	$found
-}
-
-## Every place in a function's tokens that costs more than a constant,
-## and each call of a declared function, in the order they are written.
-points : KavaCostTypes.Judging, KavaCostTypes.Span -> List(KavaCostTypes.Point)
-points = |judging, span| {
-	reader = judging.reader
-	var $found = []
-	for body in KavaCostSyntax.items_within(
-		judging.index.bodies,
-		{ key: |body| body.first, span },
-	) {
-		if body.past <= span.past {
-			trips = KavaCostLoopTrips.loop_trips(judging, body)
-			if trips != KavaCostTypes.constant {
-				$found = $found.append({
-					index: KavaCostSyntax.keyword_of(judging.index, body),
-					degree: trips,
-					kind: Trips,
-				})
-			}
-		}
-	}
-	for site in KavaCostSyntax.items_within(judging.index.sites, { key: |site| site.index, span }) {
-		if KavaCostTypes.is_within(span, site.index) {
-			is_unknown = match site.kind {
-				Called(method) => {
-					called = { index: site.index, method }
-					is_unknown_receiver(judging, called)
-				}
-				_ => False
-			}
-			point = match site.kind {
-				Called(method) if is_unknown => {
-					(named, _) = KavaCostSyntax.receiver_text(
-						reader,
-						{ index: site.index, method: method },
-					)
-					Ok({
-						index: site.index,
-						degree: KavaCostTypes.constant,
-						kind: Unpriced({
-							text: named,
-							line: KavaState.token_at(reader, site.index).line,
-							what: Receiver,
-						}),
-					})
-				}
-				Called("join") if !KavaCostSyntax.is_literal_separator(reader, site.index) => {
-					Ok({
-						index: site.index,
-						degree: KavaCostTypes.constant,
-						kind: Unpriced({
-							text: "`join` with a separator that isn't a string literal",
-							line: KavaState.token_at(reader, site.index).line,
-							what: Method,
-						}),
-					})
-				}
-				Called(method) if walks_receiver(method) => {
-					Ok({
-						index: site.index,
-						degree: walk_degree(reader, site.index),
-						kind: Walked(method),
-					})
-				}
-				Called(method) if KavaCost.is_costed_method(method) => Err(Free)
-				Called(method) => {
-					(named, _) = KavaCostSyntax.receiver_text(
-						reader,
-						{ index: site.index, method: method },
-					)
-					Ok({
-						index: site.index,
-						degree: KavaCostTypes.constant,
-						kind: Unpriced({
-							text: named,
-							line: KavaState.token_at(reader, site.index).line,
-							what: Method,
-						}),
-					})
-				}
-				Spread => Ok({
-					index: site.index,
-					degree: KavaCostTypes.linear,
-					kind: Spread,
-				})
-				Grown(name) => grown_point(
-					judging,
-					{
-						index: site.index,
-						name: name,
-						span: span,
-					},
-				)
-				GrownBy(name) => grown_point(
-					judging,
-					{
-						index: site.index,
-						name: name,
-						span: span,
-					},
-				)
-			}
-			match point {
-				Ok(found) if is_costly(found) => {
-					$found = $found.append(found)
-				}
-				_ => {}
-			}
-		}
-	}
-	# A call of a value, an element's or a call's result (`fs[0]()`,
-	# `m.get("g")()`), which kava can't resolve to a function.
-	var $at = span.first
-	while $at < span.past {
-		match value_call_at(reader, $at) {
-			Ok(text) => {
-				$found = $found.append({
-					index: $at,
-					degree: KavaCostTypes.constant,
-					kind: Unpriced({
-						text,
-						line: KavaState.token_at(reader, $at).line,
-						what: Value,
-					}),
-				})
-			}
-			Err(NotValueCall) => {}
-		}
-		# A rest in a destructuring copies its source, as a spread does.
-		match KavaCostSyntax.rest_source(reader, $at) {
-			Ok(_) => {
-				$found = $found.append({
-					index: $at,
-					degree: KavaCostTypes.linear,
-					kind: Spread,
-				})
-			}
-			Err(NotRest) => {}
-		}
-		$at = $at + 1
-	}
-	for met in KavaCostSyntax.uses_in(judging.index, span) {
-		callee = KavaCostSyntax.callee_at(judging, met.index)
-		is_value = callee == Value
-		is_function = callee == Function
-		if KavaCostSyntax.is_call(reader, met) and is_value {
-			before = KavaState.token_at(reader, met.index.minus_saturated(1))
-			text = if before.kind == Name("new") {
-				"`new ${met.name}(...)`"
-			} else {
-				"`${met.name}(...)`"
-			}
-			$found = $found.append({
-				index: met.index,
-				degree: KavaCostTypes.constant,
-				kind: Unpriced({
-					text,
-					line: KavaState.token_at(reader, met.index).line,
-					what: Value,
-				}),
-			})
-		} else if KavaCostSyntax.is_value_use(reader, met) and is_function {
-			# A declared function handed on as a value (a callback) may be
-			# called wherever it goes: it costs as a call of it.
-			match KavaCostTypes.summary_of(judging, met.name) {
-				Ok(summary) => {
-					$found = $found.append({
-						index: met.index,
-						degree: KavaCostTypes.summary_degree(summary),
-						kind: Calls(met.name),
-					})
-				}
-				Err(NotDeclared) => {}
-			}
-		} else if KavaCostSyntax.is_call(reader, met) {
-			match KavaCostTypes.summary_of(judging, met.name) {
-				Ok(summary) => {
-					$found = $found.append({
-						index: met.index,
-						degree: KavaCostTypes.summary_degree(summary),
-						kind: Calls(met.name),
-					})
-				}
-				Err(NotDeclared) => match undeclared_point(reader, met) {
-					Ok(found) => {
-						$found = $found.append(found)
-					}
-					Err(Free) => {}
-				}
-			}
-		}
-	}
-	$found.sort_with(
-		|one, other|
-			if one.index < other.index {
-				Before
-			} else if one.index > other.index {
-				After
-			} else {
-				Same
-			},
-	)
-}
-
-## Whether a method the table prices is called on a receiver kava can't
-## trace to an array, a string, a Set or a Map (`is_known_receiver`).
-is_unknown_receiver : KavaCostTypes.Judging, { index : U64, method : Str } -> Bool
-is_unknown_receiver = |judging, { index, method }| {
-	is_priced = KavaCost.is_costed_method(method)
-	is_priced and !is_known_receiver(judging, index)
-}
-
-## Whether a priced method's receiver, the method named at `index`, is
-## known to be an array, a string, a Set or a Map, so the table's price
-## holds: a literal; a parameter (each claimed one is measured on its
-## size generator's arrays); a free name (a builtin, `Math`); a local
-## typed as one; a local whose every plain value is one
-## (`array_like`); or an element of one, or a keeping method's result
-## on one, written after it. A field (`o.a.push`), a call of a declared
-## function (`same(xs).push`), `?.`, or a local given an object or a
-## function's result is unknown: the call is unpriced.
-is_known_receiver : KavaCostTypes.Judging, U64 -> Bool
-is_known_receiver = |judging, index| {
-	reader = judging.reader
-	kind = |at| KavaState.token_at(reader, at).kind
-	span = KavaCostSyntax.receiver_range(reader, index)
-	if kind(index.minus_saturated(1)) == Punct("?.") {
-		return False
-	}
-	is_wrapped = KavaState.past_closing(reader, span.first) == span.past
-	match kind(span.first) {
-		Text(_) => True
-		TemplateWhole(_) => True
-		Punct("[") => True
-		Punct("(") if is_wrapped and span.past == span.first + 3 => is_known_name(
-			judging,
-			span.first + 1,
-		)
-		Name(_) => {
-			# The chain after the name: indexes and keeping methods' calls.
-			var $at = span.first + 1
-			var $is_known = True
-			while $at < span.past and $is_known {
-				here = kind($at)
-				if here == Punct("[") {
-					$at = KavaState.past_closing(reader, $at)
-				} else if here == Punct(".") {
-					match (kind($at + 1), kind($at + 2)) {
-						(Name(method), Punct("(")) if KavaCost.is_costed_method(method) => {
-							$at = KavaState.past_closing(reader, $at + 2)
-						}
-						_ => {
-							$is_known = False
-						}
-					}
-				} else {
-					$is_known = False
-				}
-			}
-			$is_known and is_known_name(judging, span.first)
-		}
-		_ => False
-	}
-}
-
-## Whether the name at `at` holds an array, a string, a Set or a Map, by
-## `is_known_receiver`'s rule.
-is_known_name : KavaCostTypes.Judging, U64 -> Bool
-is_known_name = |judging, at| {
-	reader = judging.reader
-	here = KavaState.token_at(reader, at)
-	placed = { line: here.line, column: here.column }
-	word = match here.kind {
-		Name(name) => name
-		_ => return False
-	}
-	match KavaBindings.place_at(judging.bindings, { at: placed, name: word }) {
-		Free(_) => True
-		Bound(variable) => is_known_variable(judging, { variable, seen: Set.empty() })
-	}
-}
-
-is_known_variable : KavaCostTypes.Judging,
-{
-	variable : KavaBindings.Variable,
-	seen : Set(Str),
-} -> Bool
-is_known_variable = |judging, { variable, seen }| {
-	key = KavaBindings.key_of(variable)
-	facts = KavaBindings.facts_of(judging.bindings, variable)
-	if seen.contains(key) or facts.origin == Parameter {
-		return True
-	}
-	is_typed = judging.flow.typed.contains(key)
-	if is_typed {
-		return True
-	}
-	inner = seen.insert(key)
-	var $values = []
-	for write in facts.writes {
-		match write.assigned {
-			Given(value) => {
-				$values = $values.append(value)
-			}
-			Mixed(_, _) => {}
-			Counted(_, _, _) => {}
-			ItemOf(_) => {}
-		}
-	}
-	!$values.is_empty() and $values.all(
-		|value| is_array_like(judging, { given: value, seen: inner }),
-	)
-}
-
-## Whether a value is an array, a string, a Set or a Map, by its shape.
-is_array_like : KavaCostTypes.Judging, { given : Ast.Expression, seen : Set(Str) } -> Bool
-is_array_like = |judging, { given, seen }| match given {
-	ArrayLit(_, _) => True
-	Text(_) => True
-	Template(_, _) => True
-	New(
-		Name(name, _, _),
-		_,
-		_,
-	) => KavaCost.constructors.contains(name)
-	Name(name, _, at) => match KavaBindings.place_at(judging.bindings, { at, name }) {
-		Bound(variable) => is_known_variable(judging, { variable, seen })
-		Free(_) => True
-	}
-	Call(
-		Member(receiver, method, _),
-		_,
-		_,
-	) if KavaCost.is_costed_method(method) => {
-		is_array_like(judging, { given: receiver, seen })
-	}
-	Call(
-		Name(name, _, _),
-		_,
-		_,
-	) => KavaCost.constant_functions.contains(name)
-	Index(receiver, _, _) => is_array_like(judging, { given: receiver, seen })
-	Conditional(_, yes, no) => {
-		is_yes = is_array_like(judging, { given: yes, seen })
-		is_yes and is_array_like(judging, { given: no, seen })
-	}
-	Logical(_, left_side, right_side) => {
-		is_left = is_array_like(judging, { given: left_side, seen })
-		is_left and is_array_like(judging, { given: right_side, seen })
-	}
-	_ => False
-}
-
-## A string grown by name: a point unless the function declares it owned
-## (`own let s`), whose append is O(1) amortized, or the name holds a
-## number (the flow's `numeric`), whose `+=` or `n = n + 1` adds.
-grown_point : KavaCostTypes.Judging,
-{
-	index : U64,
-	name : Str,
-	span : KavaCostTypes.Span,
-} -> Try(KavaCostTypes.Point, [Free])
-grown_point = |judging, grown| {
-	reader = judging.reader
-	is_owned = reader.owned_declared.any(
-		|declared| {
-			spelled = KavaState.one_line(
-				reader,
-				{ first: declared.index, past: declared.index + 1 },
-			)
-			KavaCostTypes.is_within(grown.span, declared.index) and spelled == grown.name
-		},
-	)
-	here = KavaState.token_at(reader, grown.index)
-	is_number = match KavaBindings.place_at(
-		judging.bindings,
-		{ at: { line: here.line, column: here.column }, name: grown.name },
-	) {
-		Bound(variable) => judging.flow.numeric.contains(KavaBindings.key_of(variable))
-		Free(_) => False
-	}
-	if is_owned or is_number {
-		Err(Free)
-	} else {
-		Ok({
-			index: grown.index,
-			degree: KavaCostTypes.linear,
-			kind: Grown(grown.name),
-		})
-	}
-}
-
-## The callee as a fault names it, when the `(` at `at` calls the value
-## an element or a call gives (`fs[0](...)`, `m.get("g")(...)`): no
-## name kava resolves to a function, so its cost is unknown.
-value_call_at : KavaState.State, U64 -> Try(Str, [NotValueCall])
-value_call_at = |reader, at| {
-	kind = |index| KavaState.token_at(reader, index).kind
-	before = kind(at.minus_saturated(1))
-	if kind(at) != Punct("(") or (before != Punct("]") and before != Punct(")")) {
-		return Err(NotValueCall)
-	}
-	# A `)` that closes a statement's head (`if (c) (f)(x)`) calls nothing.
-	head_open = KavaCostSyntax.opening_of(reader, at.minus_saturated(1))
-	is_head = match kind(head_open.minus_saturated(1)) {
-		Name(word) => ["if", "while", "for", "switch", "catch", "function"].contains(word)
-		_ => False
-	}
-	if before == Punct(")") and is_head {
-		return Err(NotValueCall)
-	}
-	callee = KavaCostSyntax.receiver_range(reader, at + 1)
-	Ok("`${KavaState.one_line(reader, callee)}(...)`")
-}
-
-## The point at a call of a name the program doesn't declare: none for
-## kava's conversions and a `new Set()` or `new Map()` with no arguments,
-## linear for one that copies its argument (`new Set(xs)`), and unpriced
-## for any other, a builtin the cost table doesn't name or a function
-## value's call (`f(x)`), whose cost the check can't see.
-undeclared_point : KavaState.State, KavaState.Use -> Try(KavaCostTypes.Point, [Free])
-undeclared_point = |reader, met| {
-	is_new = KavaState.token_at(reader, met.index.minus_saturated(1)).kind == Name("new")
-	if !is_new and KavaCost.constant_functions.contains(met.name) {
-		Err(Free)
-	} else if is_new and KavaCost.constructors.contains(met.name) {
-		if KavaState.token_at(reader, met.index + 2).kind == Punct(")") {
-			Err(Free)
-		} else {
-			Ok({
-				index: met.index,
-				degree: KavaCostTypes.linear,
-				kind: Built(met.name),
-			})
-		}
-	} else {
-		text = if is_new {
-			"`new ${met.name}`"
-		} else {
-			"`${met.name}`"
-		}
-		Ok({
-			index: met.index,
-			degree: KavaCostTypes.constant,
-			kind: Unpriced({
-				text: text,
-				line: KavaState.token_at(reader, met.index).line,
-				what: Function,
-			}),
-		})
-	}
-}
-
-## Whether a point is one to judge: it costs more than a constant, or the
-## cost table doesn't price it.
-is_costly : KavaCostTypes.Point -> Bool
-is_costly = |point| {
-	is_dear = point.degree != KavaCostTypes.constant
-	is_dear or is_unpriced(point.kind)
-}
-
-is_unpriced : KavaCostTypes.PointKind -> Bool
-is_unpriced = |kind| match kind {
-	Unpriced(_) => True
-	_ => False
-}
-
-## The degree of a callback builtin's or a walking builtin's call at
-## `index`: none on a receiver of a constant size, else linear, and a
-## `sort`'s linearithmic.
-walk_degree : KavaState.State, U64 -> KavaCostTypes.Degree
-walk_degree = |reader, index|
-	if is_constant_size(reader, index) and has_constant_arguments(reader, index) {
-		KavaCostTypes.constant
-	} else if KavaState.token_at(reader, index).kind == Name("sort") {
-		KavaCostTypes.linearithmic
-	} else {
-		KavaCostTypes.linear
-	}
-
-## Whether a builtin that walks its arguments too (`concat`) is given
-## only strings and arrays written out in place; any other is.
-has_constant_arguments : KavaState.State, U64 -> Bool
-has_constant_arguments = |reader, index| match KavaState.token_at(reader, index).kind {
-	Name(method) if walks_arguments(method) => arguments_at(reader, index + 1).is_empty()
-	_ => True
-}
-
-## Whether the cost table charges a method its receiver's length (or its
-## result's, a copy of part of it).
-walks_receiver : Str -> Bool
-walks_receiver = |method| KavaCost.builtins.any(
-	|builtin| builtin.method == method and measures_receiver(builtin.measure),
-)
-
-measures_receiver : KavaCost.Measure -> Bool
-measures_receiver = |measure| match measure {
-	ReceiverLength => True
-	ReceiverAndArgumentLengths => True
-	ReceiverAndArgumentCount => True
-	ReceiverSorted => True
-	ResultLength => True
-	One => False
-}
-
-## Whether the receiver of the method named at `index` (after its `.`)
-## is a string or an array written out in place, with no spread.
-is_constant_size : KavaState.State, U64 -> Bool
-is_constant_size = |reader, index| {
-	receiver_end = index.minus_saturated(2)
-	match KavaState.token_at(reader, receiver_end).kind {
-		Text(_) => True
-		TemplateWhole(_) => True
-		Punct("]") => KavaCostSyntax.is_array_literal(reader, receiver_end)
-		_ => False
-	}
-}
-
-## Each declared function's summary: its claim, or its cost inferred from
-## its body once its callees' are known; a function that reaches itself,
-## or reaches one that does, has none.
-summaries : KavaState.State,
-{
-	index : KavaCostTypes.Index,
-	calls : Dict(Str, List(Str)),
-	reaches : Dict(Str, Set(Str)),
-	bindings : KavaBindings.Bindings,
-	flow : KavaCostTypes.ProgramFlow,
-} -> Dict(Str, KavaCostTypes.Summary)
-summaries = |reader, found| {
-	# A name's first summary is its summary.
-	var $known = Dict.empty()
-	for costed in reader.cost_claims {
-		if costed.name != "" and !$known.contains(costed.name) {
-			$known = $known.insert(costed.name, Claimed(costed.claim))
-		}
-	}
-	for declared in reader.functions {
-		reached = reached_by(found.reaches, declared.name)
-		if !$known.contains(declared.name) and reached.contains(declared.name) {
-			$known = $known.insert(declared.name, Recursive(declared.name))
-		}
-	}
-	# Each function is summed after its callees: a function in a cycle
-	# was summed above, and every other one's callees come before it.
-	for declared in callee_first_functions(reader, found.calls) {
-		if !$known.contains(declared.name) {
-			judging = {
-				reader: reader,
-				summaries: $known,
-				reaches: found.reaches,
-				index: found.index,
-				bindings: found.bindings,
-				flow: found.flow,
-				walked: Dict.empty(),
-			}
-			summary = inferred_summary(judging, { first: declared.first, past: declared.past })
-			$known = $known.insert(declared.name, summary)
-		}
-	}
-	$known
-}
-
-## The declared functions, each after the functions it calls (but in a
-## cycle): the order a walk over the calls from each one finishes them.
-callee_first_functions : KavaState.State, Dict(Str, List(Str)) -> List(KavaCostTypes.FunctionSpan)
-callee_first_functions = |reader, calls| {
-	var $by_name = Dict.empty()
-	for declared in reader.functions {
-		if !$by_name.contains(declared.name) {
-			$by_name = $by_name.insert(
-				declared.name,
-				{
-					name: declared.name,
-					first: declared.first,
-					past: declared.past,
-				},
-			)
-		}
-	}
-	by_name = $by_name
-	var $seen = Set.empty()
-	var $order = []
-	for declared in reader.functions {
-		var $waiting = [{ name: declared.name, is_finished: False }]
-		while !$waiting.is_empty() {
-			next = $waiting.last() ?? crash "KavaCostCheck.callee_first_functions: one waiting"
-			$waiting = $waiting.drop_last(1)
-			if next.is_finished {
-				match by_name.get(next.name) {
-					Ok(finished) => {
-						$order = $order.append(finished)
-					}
-					Err(_) => {}
-				}
-			} else if !$seen.contains(next.name) {
-				$seen = $seen.insert(next.name)
-				$waiting = $waiting.append({ name: next.name, is_finished: True })
-				for callee in calls.get(next.name) ?? [] {
-					if !$seen.contains(callee) {
-						$waiting = $waiting.append({ name: callee, is_finished: False })
-					}
-				}
-			}
-		}
-	}
-	$order
-}
-
-## The names of the declared functions a body calls.
-callees_of : KavaState.State,
-{
-	index : KavaCostTypes.Index,
-	bindings : KavaBindings.Bindings,
-	flow : KavaCostTypes.ProgramFlow,
-	declared : KavaCostTypes.FunctionSpan,
-} -> List(Str)
-callees_of = |reader, { index, bindings, flow, declared }| {
-	span = { first: declared.first, past: declared.past }
-	var $names = []
-	var $met = Set.empty()
-	for met in KavaCostSyntax.uses_in(index, span) {
-		is_called = KavaCostSyntax.is_call(reader, met)
-		is_reached = is_called or KavaCostSyntax.is_value_use(reader, met)
-		is_named = is_reached and index.declared.contains(met.name)
-		key = KavaCostSyntax.name_key(reader, { bindings, at: met.index })
-		is_callee = is_named and flow.functions.contains(key)
-		if is_callee and !$met.contains(met.name) {
-			$names = $names.append(met.name)
-			$met = $met.insert(met.name)
-		}
-	}
-	$names
-}
-
-## Each declared function's callees, found once a program.
-calls_of : KavaState.State,
-{
-	index : KavaCostTypes.Index,
-	bindings : KavaBindings.Bindings,
-	flow : KavaCostTypes.ProgramFlow,
-} -> Dict(Str, List(Str))
-calls_of = |reader, { index, bindings, flow }| {
-	var $callees = Dict.empty()
-	for declared in reader.functions {
-		$callees = $callees.insert(
-			declared.name,
-			callees_of(reader, { index, bindings, flow, declared }),
-		)
-	}
-	$callees
-}
-
-## Each declared function and every function its calls reach.
-## Made once a program, by a walk from each function over the calls, each
-## function's callees found once.
-function_reaches : KavaState.State, Dict(Str, List(Str)) -> Dict(Str, Set(Str))
-function_reaches = |reader, calls| {
-	var $reaches = Dict.empty()
-	for declared in reader.functions {
-		var $seen = Set.empty()
-		var $waiting = calls.get(declared.name) ?? []
-		while !$waiting.is_empty() {
-			next = $waiting.last() ?? crash "KavaCostCheck.function_reaches: a waiting callee"
-			$waiting = $waiting.drop_last(1)
-			if !$seen.contains(next) {
-				$seen = $seen.insert(next)
-				$waiting = $waiting.concat(calls.get(next) ?? [])
-			}
-		}
-		$reaches = $reaches.insert(declared.name, $seen)
-	}
-	$reaches
-}
-
-reached_by : Dict(Str, Set(Str)), Str -> Set(Str)
-reached_by = |reaches, name| reaches.get(name) ?? Set.empty()
-
-## A function's cost inferred from its body: its dearest point, and that
-## point described; or none, when it calls one with none.
-inferred_summary : KavaCostTypes.Judging, KavaCostTypes.Span -> KavaCostTypes.Summary
-inferred_summary = |judging, span| {
-	repeats = repeats_in(judging, span)
-	var $degree = KavaCostTypes.constant
-	var $why = ""
-	for point in points(judging, span) {
-		match point.kind {
-			Calls(name) => match KavaCostTypes.summary_of(judging, name) {
-				Ok(Recursive(reached)) => {
-					return Recursive(reached)
-				}
-				Ok(Unknown(unpriced)) => {
-					return Unknown(unpriced)
-				}
-				_ => {}
-			}
-			Unpriced(unpriced) => {
-				return Unknown(unpriced)
-			}
-			_ => {}
-		}
-		var $trips = KavaCostTypes.constant
-		for repeat in repeats {
-			if KavaCostTypes.is_within({ first: repeat.first, past: repeat.past }, point.index) {
-				$trips = KavaCostTypes.plus($trips, repeat.trips)
-			}
-		}
-		cost = KavaCostTypes.plus($trips, point.degree)
-		if KavaCostTypes.is_past(cost, $degree) {
-			$degree = cost
-			$why = point_text(judging, point)
-		}
-	}
-	Inferred($degree, $why)
-}
-
 ## Nothing, or a fault at the first point of a claimed body that breaks
 ## a rule.
 body_held : KavaCostTypes.Judging,
@@ -1059,12 +314,12 @@ body_held : KavaCostTypes.Judging,
 } -> Try({}, Lexer.Fault)
 body_held = |judging, judged| {
 	reader = judging.reader
-	repeats = repeats_in(judging, judged.span)
+	repeats = KavaCostPoints.repeats_in(judging, judged.span)
 	reaches = judging.reaches
 	owner = KavaCostSyntax.owner_named(judging, { span: judged.span, name: judged.costed.name })
 	claim_held(judging, { costed: judged.costed, owner })?
 	length_held(judging, { span: judged.span, own: judged.costed.name })?
-	found_points = points(judging, judged.span)
+	found_points = KavaCostPoints.points(judging, judged.span)
 	# A function or constructor the table doesn't price (`new Array(k)`)
 	# is refused before any loop around it is judged, so the fault names
 	# the call, not the array it makes.
@@ -1078,7 +333,7 @@ body_held = |judging, judged| {
 					call: "",
 				}
 				return Err({
-					why: "cost: ${unpriced_text(unpriced, none)}",
+					why: "cost: ${KavaCostTexts.unpriced_text(unpriced, none)}",
 					line: here.line,
 					column: here.column,
 				})
@@ -1101,7 +356,7 @@ body_held = |judging, judged| {
 					Same
 				},
 			)
-		trips = trips_of(enclosing_loops)
+		trips = KavaCostTexts.trips_of(enclosing_loops)
 		is_looped = !KavaCostTypes.is_free(trips)
 		faulted = |why| {
 			here = KavaState.token_at(reader, point.index)
@@ -1115,19 +370,21 @@ body_held = |judging, judged| {
 			Calls(name) => {
 				own = judged.costed.name
 				is_self = own != "" and (
-					name == own or reached_by(
+					name == own or KavaCostSummaries.reached_by(
 						reaches,
 						name,
 					).contains(own)
 				)
 				match KavaCostTypes.summary_of(judging, name) {
 					Ok(Recursive(reaching)) => {
-						return faulted(recursive_text(judging, { point: point, name: reaching }))
+						return faulted(
+							KavaCostTexts.recursive_text(judging, { point: point, name: reaching }),
+						)
 					}
 					Ok(Unknown(unpriced)) => {
 						line = KavaState.token_at(reader, point.index).line.to_str()
 						return faulted(
-							unpriced_text(
+							KavaCostTexts.unpriced_text(
 								unpriced,
 								{
 									costed: judged.costed,
@@ -1141,7 +398,7 @@ body_held = |judging, judged| {
 						# A call, inside a loop, of a function with no claim
 						# that isn't constant.
 						line = KavaState.token_at(reader, point.index).line.to_str()
-						loops = loops_text(enclosing_loops)
+						loops = KavaCostTexts.loops_text(enclosing_loops)
 						called = "${loops} and calls `${name}` at line ${line}"
 						unclaimed = "which has no cost claim and isn't constant (${why})"
 						return faulted("${called}, ${unclaimed}: give `${name}` a cost claim")
@@ -1157,14 +414,16 @@ body_held = |judging, judged| {
 						}
 					}
 					_ if is_self => {
-						return faulted(recursive_text(judging, { point: point, name: own }))
+						return faulted(
+							KavaCostTexts.recursive_text(judging, { point: point, name: own }),
+						)
 					}
 					_ => {}
 				}
 			}
 			Unpriced(unpriced) => {
 				return faulted(
-					unpriced_text(
+					KavaCostTexts.unpriced_text(
 						unpriced,
 						{
 							costed: judged.costed,
@@ -1191,7 +450,7 @@ body_held = |judging, judged| {
 		}
 		if is_past_claim {
 			return faulted(
-				excess_text(
+				KavaCostTexts.excess_text(
 					judging,
 					{
 						point: point,
@@ -1296,36 +555,6 @@ claim_held = |judging, { costed, owner }| {
 	Ok({})
 }
 
-## A point as a fault names it, with its line and what it costs.
-point_text : KavaCostTypes.Judging, KavaCostTypes.Point -> Str
-point_text = |judging, point| {
-	reader = judging.reader
-	line = KavaState.token_at(reader, point.index).line.to_str()
-	match point.kind {
-		Walked(method) => {
-			(named, walked) = KavaCostSyntax.receiver_text(
-				reader,
-				{ index: point.index, method: method },
-			)
-			cost = KavaCostTypes.degree_word(walk_degree(reader, point.index))
-			"${named} at line ${line} costs ${cost}(${walked})"
-		}
-		Spread => "a spread `...` at line ${line} costs linear(its value's length)"
-		Grown(name) => "the string `${name}` grown at line ${line} costs linear(${name}.length)"
-		Trips => "the loop at line ${line} runs n times"
-		Built(name) => "`new ${name}(...)` at line ${line} costs linear(its argument's length)"
-		Unpriced(unpriced) => "${unpriced.text} at line ${line} has no cost in kava's table"
-		Calls(name) => {
-			cost = match KavaCostTypes.summary_of(judging, name) {
-				Ok(Claimed(claim)) => KavaCostTypes.class_text(claim)
-				Ok(summary) => KavaCostTypes.degree_word(KavaCostTypes.summary_degree(summary))
-				Err(NotDeclared) => "constant"
-			}
-			"`${name}` at line ${line} costs ${cost}"
-		}
-	}
-}
-
 ## The fault at a loop or a walk over a size the claim doesn't name: a
 ## claim's n is its own size, and `for (const y of ys)` under
 ## `linear(xs.length)` runs `ys.length` times, which nothing bounds by it.
@@ -1426,18 +655,18 @@ unnamed_size = |judging, found| {
 				reader,
 				{ index: point.index, method: method },
 			)
-			receiver = if is_constant_size(reader, point.index) {
+			receiver = if KavaCostPoints.is_constant_size(reader, point.index) {
 				[]
 			} else {
 				[{ range: KavaCostSyntax.receiver_range(reader, point.index), is_array: True }]
 			}
-			arguments = if walks_arguments(method) {
-				arguments_at(reader, point.index + 1)
+			arguments = if KavaCostPoints.walks_arguments(method) {
+				KavaCostPoints.arguments_at(reader, point.index + 1)
 			} else {
 				[]
 			}
 			# `xs.slice(b, a)` copies `a - b` items, which a term of the claim names.
-			$spanned = match arguments_at(reader, point.index + 1) {
+			$spanned = match KavaCostPoints.arguments_at(reader, point.index + 1) {
 				[smaller, larger] if method == "slice" => is_claimed_difference(
 					judging,
 					{
@@ -1451,7 +680,10 @@ unnamed_size = |judging, found| {
 			}
 			(receiver.concat(arguments), "${named} at line ${line}")
 		}
-		Built(name) => (arguments_at(reader, point.index + 1), "`new ${name}(...)` at line ${line}")
+		Built(name) => (
+			KavaCostPoints.arguments_at(reader, point.index + 1),
+			"`new ${name}(...)` at line ${line}",
+		)
 		Spread => {
 			# What a `...` walks: a rest's source (`ys` in `const [a,
 			# ...rest] = ys`), or the spread's own operand.
@@ -1648,7 +880,7 @@ callee_items = |judging, { name, costed }| {
 		Over({ size, .. }) => "the claim `${size.text}`"
 		Constant => "the claim"
 	}
-	reached = reached_by(judging.reaches, name).to_list()
+	reached = KavaCostSummaries.reached_by(judging.reaches, name).to_list()
 	for callee in [name].concat(reached) {
 		is_unclaimed = match KavaCostTypes.summary_of(judging, callee) {
 			Ok(Inferred(_, _)) => True
@@ -1682,7 +914,7 @@ items_walked : KavaCostTypes.Judging,
 items_walked = |judging, { span, name }| {
 	reader = judging.reader
 	owner = KavaCostSyntax.owner_named(judging, { span, name })
-	for point in points(judging, span) {
+	for point in KavaCostPoints.points(judging, span) {
 		line = KavaState.token_at(reader, point.index).line.to_str()
 		for walk in point_walks(judging, { point, owner }) {
 			roots = KavaCostSyntax.size_roots(reader, walk.range) ?? []
@@ -1723,7 +955,7 @@ parameter_walks = |judging, { span, name }| {
 	reader = judging.reader
 	owner = KavaCostSyntax.owner_named(judging, { span, name })
 	var $found = []
-	for point in points(judging, span) {
+	for point in KavaCostPoints.points(judging, span) {
 		line = KavaState.token_at(reader, point.index).line.to_str()
 		at_line = "`${name}` at line ${line}"
 		walks = match point.kind {
@@ -1934,7 +1166,7 @@ point_walks = |judging, { point, owner }| {
 			Err(_) => []
 		}
 		Walked(method) => {
-			receiver = if is_constant_size(reader, point.index) {
+			receiver = if KavaCostPoints.is_constant_size(reader, point.index) {
 				[]
 			} else {
 				[
@@ -1945,14 +1177,14 @@ point_walks = |judging, { point, owner }| {
 					},
 				]
 			}
-			arguments = if walks_arguments(method) {
-				whole(arguments_at(reader, point.index + 1))
+			arguments = if KavaCostPoints.walks_arguments(method) {
+				whole(KavaCostPoints.arguments_at(reader, point.index + 1))
 			} else {
 				[]
 			}
 			receiver.concat(arguments)
 		}
-		Built(_) => whole(arguments_at(reader, point.index + 1))
+		Built(_) => whole(KavaCostPoints.arguments_at(reader, point.index + 1))
 		Spread => match KavaCostSyntax.rest_source(reader, point.index) {
 			Ok({ span, each }) => [{ range: span, is_array: True, each }]
 			Err(NotRest) => {
@@ -1969,47 +1201,6 @@ point_walks = |judging, { point, owner }| {
 		_ => []
 	}
 }
-
-## A call's arguments, the call's `(` at `opened`, each a walked array
-## but one of a constant size (`is_constant_piece`).
-arguments_at : KavaState.State, U64 -> List({ range : KavaCostTypes.Span, is_array : Bool })
-arguments_at = |reader, opened| {
-	if KavaState.token_at(reader, opened).kind != Punct("(") {
-		return []
-	}
-	closed = KavaState.past_closing(reader, opened)
-	pieces = KavaCostSyntax.split_spans_at(
-		reader,
-		{ span: { first: opened + 1, past: closed.minus_saturated(1) }, separators: [","] },
-	)
-	pieces
-		.drop_if(|piece| is_constant_piece(reader, piece))
-		.map(|piece| { range: piece, is_array: True })
-}
-
-## Whether a piece is a string or an array written out in place.
-is_constant_piece : KavaState.State, KavaCostTypes.Span -> Bool
-is_constant_piece = |reader, piece| {
-	last = piece.past.minus_saturated(1)
-	match KavaState.token_at(reader, piece.first).kind {
-		Text(_) => piece.past == piece.first + 1
-		TemplateWhole(_) => piece.past == piece.first + 1
-		Punct("[") => {
-			is_closed = KavaState.token_at(reader, last).kind == Punct("]")
-			is_closed and KavaCostSyntax.opening_of(
-				reader,
-				last,
-			) == piece.first and KavaCostSyntax.is_array_literal(reader, last)
-		}
-		_ => False
-	}
-}
-
-## Whether the cost table charges a method its arguments' lengths too.
-walks_arguments : Str -> Bool
-walks_arguments = |method| KavaCost.builtins.any(
-	|builtin| builtin.method == method and builtin.measure == ReceiverAndArgumentLengths,
-)
 
 ## What a loop at its keyword walks: a `for (... of e)`'s `e`, an array;
 ## or a counting loop's trips, read from its init, test and update
@@ -2195,7 +1386,7 @@ length_held = |judging, { span, own }| {
 	reader = judging.reader
 	kind = |at| KavaState.token_at(reader, at).kind
 	var $spans = [span]
-	for name in reached_by(judging.reaches, own).to_list() {
+	for name in KavaCostSummaries.reached_by(judging.reaches, own).to_list() {
 		$spans = $spans.concat(judging.flow.spans.get(name) ?? [])
 	}
 	for each in $spans {
@@ -2283,84 +1474,6 @@ record_written = |{ reader, own, at }| {
 	}
 }
 
-## The judging with each top-level function's summaries made, callees
-## first, so a caller's read finds its callees' summaries made: whether
-## it keeps, and holds, what each parameter is given, read with that
-## parameter's family alone (a top-level function captures no caller's
-## local).
-with_summaries : KavaCostTypes.Judging, Dict(Str, List(Str)) -> KavaCostTypes.Judging
-with_summaries = |judging, calls| {
-	ordered = callee_first_functions(judging.reader, calls)
-	var $judging = judging
-	for declared in ordered {
-		name = declared.name
-		match $judging.flow.scopes.get(name) ?? [] {
-			[scope] if $judging.flow.top_functions.contains(name) => {
-				var $position = 0
-				while $position < scope.parameters.len() {
-					nothing = {
-						arrays: Set.empty(),
-						holders: Set.empty(),
-						numbers: Set.empty(),
-						guarded: Set.empty(),
-					}
-					kept = callee_keeps(
-						$judging,
-						{
-							callee: name,
-							position: $position,
-							growth: nothing,
-							visited: Set.empty(),
-						},
-					)
-					held = callee_holds(
-						$judging,
-						{
-							callee: name,
-							position: $position,
-							members: Set.empty(),
-							walked: Set.empty(),
-							visited: Set.empty(),
-						},
-					)
-					flow = $judging.flow
-					at = $position.to_str()
-					$judging = {
-						..$judging,
-						flow: {
-							..flow,
-							keeps: flow.keeps.insert("${name}@${at}", kept),
-							holds: flow.holds.insert("${name}#${at}", held),
-						},
-					}
-					$position = $position + 1
-				}
-			}
-			_ => {}
-		}
-	}
-	$judging
-}
-
-## The sets a loop's growth is judged by: the arrays its walk reads, or
-## whose length its bound holds, with every alias of one (`arrays`);
-## every value that holds one of those at any depth (an object or array
-## literal, a Map or Set made of one, a destructuring, a function that
-## captures one: `holders`), whose elements are arrays of the family
-## again; the locals its bound is a number held in (`numbers`); and,
-## when it walks a parameter, the family of each other parameter the
-## loop uses as an array (`guarded`), which a call may pass the same
-## array for.
-Growth : {
-	arrays : Set(Str),
-	holders : Set(Str),
-	numbers : Set(Str),
-	guarded : Set(Str),
-}
-
-## A family: its arrays and its holders.
-Family : { arrays : Set(Str), holders : Set(Str) }
-
 ## Nothing, or why a loop's walk may grow while it runs, judged as one
 ## allow-list (`array_use`) over every array and holder of the walk's
 ## family and of the guarded parameters', inside the loop's body and in
@@ -2386,7 +1499,7 @@ unchanged_in_body = |judging, { keyword, walked, owner }| {
 					} else {
 						$numbers = $numbers.insert(key)
 					}
-					lineage = bound_lineage(judging, key)
+					lineage = KavaCostFamily.bound_lineage(judging, key)
 					$seeds = $seeds.union(lineage.family)
 					$numbers = $numbers.union(lineage.numbers)
 				}
@@ -2394,7 +1507,7 @@ unchanged_in_body = |judging, { keyword, walked, owner }| {
 			Err(Unresolved) => {}
 		}
 	}
-	family = family_of(judging, $seeds.remove(""))
+	family = KavaCostFamily.family_of(judging, $seeds.remove(""))
 	head_past = KavaState.past_closing(reader, keyword + 1)
 	found = KavaCostSyntax.first_at(
 		judging.index.bodies,
@@ -2422,7 +1535,7 @@ unchanged_in_body = |judging, { keyword, walked, owner }| {
 		used = used_as_arrays(judging, span)
 		var $others = Set.empty()
 		for key in parameters {
-			own = family_of(judging, Set.empty().insert(key))
+			own = KavaCostFamily.family_of(judging, Set.empty().insert(key))
 			members = own.arrays.union(own.holders).to_list()
 			is_used = members.any(|member| used.contains(member))
 			if !family.arrays.contains(key) and is_used {
@@ -2433,18 +1546,18 @@ unchanged_in_body = |judging, { keyword, walked, owner }| {
 	} else {
 		Set.empty()
 	}
-	guarded_family = family_of(judging, others)
+	guarded_family = KavaCostFamily.family_of(judging, others)
 	growth = {
 		arrays: family.arrays,
 		holders: family.holders.union(guarded_family.holders),
 		numbers: $numbers.remove(""),
 		guarded: guarded_family.arrays.union(guarded_family.holders),
 	}
-	growth_in(judging, { growth, span, visited: Set.empty() })?
+	KavaCostGrowth.growth_in(judging, { growth, span, visited: Set.empty() })?
 	# The walked family may escape nowhere in the function, before, in or
 	# after the loop, nor in anything it reaches.
 	members = family.arrays.union(family.holders)
-	escaped = escape_in(
+	escaped = KavaCostEscape.escape_in(
 		judging,
 		{
 			members,
@@ -2457,242 +1570,6 @@ unchanged_in_body = |judging, { keyword, walked, owner }| {
 		Ok({}) => Ok({})
 		Err(Escapes(why)) => Err(Grows(why))
 	}
-}
-
-## Whether the program declares a function of the name.
-is_declared_name : KavaCostTypes.Judging, Str -> Bool
-is_declared_name = |judging, name| judging.flow.spans.contains(name)
-
-## The builtin methods that store what they are given.
-storing_methods : List(Str)
-storing_methods = ["push", "unshift", "splice", "set", "add", "fill"]
-
-## Nothing, or how a member of the walked family escapes a span of code
-## (and every declared function it reaches by a call): stored by a
-## storing method, assigned (`=`, `||=`, ...) to anything but a plain
-## local declaration that joins the family, written into an array or
-## object literal that isn't such a declaration's value, or passed to a
-## call that lets it escape, read by the same rule, or that kava can't
-## see into. Once escaped, an array may be grown from anywhere.
-escape_in : KavaCostTypes.Judging,
-{
-	members : Set(Str),
-	walked : Set(Str),
-	span : KavaCostTypes.Span,
-	visited : Set(Str),
-} -> Try({}, [Escapes(Str)])
-escape_in = |judging, { members, walked, span, visited }| {
-	capture_family = members
-	reader = judging.reader
-	kind = |at| KavaState.token_at(reader, at).kind
-	var $visited = visited
-	var $at = span.first
-	while $at < span.past {
-		before = kind($at.minus_saturated(1))
-		is_member = before == Punct(".") or before == Punct("?.")
-		match kind($at) {
-			Name(word) if !is_member => {
-				after = kind($at + 1)
-				# A read through it (`x.length`, `x[i]`, `x.m()`) hands nothing on.
-				is_reached = after == Punct(".") or after == Punct("?.") or after == Punct("[")
-				if !is_reached and members.contains(KavaCostSyntax.key_at(judging, $at)) {
-					spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
-					line = KavaState.token_at(reader, $at).line.to_str()
-					grown = "where anything may grow it"
-					placed_at = "at line ${line}, ${grown}"
-					escapes = |how| Err(Escapes("`${spelled}`, which ${how} ${placed_at}"))
-					is_stepped = before == Punct("++") or before == Punct("--")
-					is_assigned = KavaCostSyntax.is_writing(before) and !is_stepped
-					# A plain write of a local of the walk's own family (`a = zs = xs`)
-					# keeps it in the family.
-					target = $at.minus_saturated(2)
-					target_before = kind(target.minus_saturated(1))
-					is_plain_write = [
-						"=",
-						"&&=",
-						"||=",
-						"??=",
-					].any(|operator| before == Punct(operator))
-					is_family_write = is_plain_write and match kind(target) {
-						Name(_) => {
-							is_field = [Punct("."), Punct("?.")].contains(target_before)
-							is_plain = !is_field
-							is_plain and walked.contains(KavaCostSyntax.key_at(judging, target))
-						}
-						_ => False
-					}
-					is_kept = is_family_write or is_declared_value(reader, $at)
-					if is_assigned and !is_kept {
-						return escapes("the function assigns away")
-					}
-					if is_stored_in_literal(reader, $at) {
-						return escapes("the function writes into a literal it hands on")
-					}
-					match KavaCostSyntax.call_of_argument(judging, $at) {
-						Builtin(method) if storing_methods.contains(method) => {
-							return escapes("the function stores by `${method}`")
-						}
-						# A name the program doesn't declare is unpriced, refused
-						# where its call is.
-						Declared(name, _) if !is_declared_name(judging, name) => {}
-						Declared(callee, position) => {
-							kept = callee_holds(
-								judging,
-								{
-									callee,
-									position,
-									members,
-									walked,
-									visited: $visited,
-								},
-							)
-							if !kept {
-								passed = "the function passes to `${callee}`"
-								return escapes("${passed}, which lets it escape")
-							}
-						}
-						Opaque => {
-							unseen = "a call kava can't see into"
-							return escapes("the function passes to ${unseen}")
-						}
-						_ => {}
-					}
-				}
-				# A declared function called here, which may capture the family.
-				is_called = before != Name("function")
-				is_function = KavaCostSyntax.callee_at(judging, $at) == Function
-				is_capturing = !KavaCostFlow.is_beyond_capture(
-					judging,
-					{ callee: word, family: capture_family },
-				)
-				is_entered = is_called and is_function and is_capturing
-				if is_entered and !$visited.contains(word) {
-					match KavaCostSyntax.declared_span(judging, word) {
-						Ok(called) => {
-							$visited = $visited.insert(word)
-							escape_in(
-								judging,
-								{
-									members,
-									walked,
-									span: called,
-									visited: $visited,
-								},
-							)?
-						}
-						Err(NotDeclared) => {}
-					}
-				}
-			}
-			_ => {}
-		}
-		$at = $at + 1
-	}
-	Ok({})
-}
-
-## Whether a declared function keeps the array its parameter at
-## `position` is given from escaping (`escape_in` inside it, the
-## parameter's family with the caller's members). A name declared twice,
-## a position past its parameters, or a rest parameter holds nothing.
-callee_holds : KavaCostTypes.Judging,
-{
-	callee : Str,
-	position : U64,
-	members : Set(Str),
-	walked : Set(Str),
-	visited : Set(Str),
-} -> Bool
-callee_holds = |judging, { callee, position, members, walked, visited }| {
-	marker = "${callee}#${position.to_str()}"
-	if visited.contains(marker) {
-		return True
-	}
-	reached = members.union(walked)
-	if KavaCostFlow.is_beyond_capture(judging, { callee, family: reached }) {
-		match judging.flow.holds.get(marker) {
-			Ok(held) => return held
-			Err(_) => {}
-		}
-	}
-	scopes = judging.flow.scopes.get(callee) ?? []
-	match (scopes, KavaCostSyntax.declared_span(judging, callee)) {
-		([scope], Ok(span)) if position < scope.parameters.len() => {
-			if KavaCostSyntax.has_rest_parameter(judging.reader, span) {
-				return False
-			}
-			seed = KavaBindings.key_of({ scope: scope.serial, index: position })
-			family = family_of(judging, Set.empty().insert(seed))
-			inside = members.union(family.arrays).union(family.holders)
-			escaped = escape_in(
-				judging,
-				{
-					members: inside,
-					walked,
-					span,
-					visited: visited.insert(marker).insert(callee),
-				},
-			)
-			escaped.is_ok()
-		}
-		_ => False
-	}
-}
-
-## Whether the name at `at` is a plain local declaration's value, `const
-## z = x` (or `let`, `var`): it joins the family, and is read with it.
-is_declared_value : KavaState.State, U64 -> Bool
-is_declared_value = |reader, at| {
-	kind = |index| KavaState.token_at(reader, index).kind
-	is_named = match kind(at.minus_saturated(2)) {
-		Name(_) => True
-		_ => False
-	}
-	# The statement's start, back over its declarators.
-	var $index = at.minus_saturated(2)
-	var $declares = False
-	var $going = True
-	while $going and $index > 0 {
-		$index = $index - 1
-		here = kind($index)
-		if ["const", "let", "var"].any(|word| here == Name(word)) {
-			$declares = True
-			$going = False
-		} else if here == Punct(")") or here == Punct("]") or here == Punct("}") {
-			open = KavaCostSyntax.opening_of(reader, $index)
-			$going = kind(open) != Punct("{")
-			$index = open
-		} else if here == Punct(";") or here == Punct("{") or here == Punct("(") {
-			$going = False
-		}
-	}
-	kind(at.minus_saturated(1)) == Punct("=") and is_named and $declares
-}
-
-## Whether the name at `at` is written into an array or object literal
-## (`[x]`, `{ a: x }`, any depth) that isn't a plain local declaration's
-## value, so it ends up somewhere the family doesn't follow.
-is_stored_in_literal : KavaState.State, U64 -> Bool
-is_stored_in_literal = |reader, at| {
-	kind = |index| KavaState.token_at(reader, index).kind
-	if kind(at.minus_saturated(1)) == Punct("...") {
-		return False
-	}
-	var $outermost = at
-	var $is_literal = False
-	var $going = True
-	while $going {
-		match KavaCostSyntax.opener_of(reader, $outermost) {
-			Ok(open) if KavaCostSyntax.is_literal_opener(reader, open) => {
-				$outermost = open
-				$is_literal = True
-			}
-			_ => {
-				$going = False
-			}
-		}
-	}
-	$is_literal and !is_declared_value(reader, $outermost)
 }
 
 ## The names a span uses as an array: read through `.`, `?.` or `[`, or
@@ -2720,570 +1597,6 @@ used_as_arrays = |judging, span| {
 		$at = $at + 1
 	}
 	$used
-}
-
-## The locals a bound's number comes through, and the arrays whose
-## length it holds, by its plain values: `m = xs.length` puts `m` in
-## `numbers` and `xs` in `family`.
-bound_lineage : KavaCostTypes.Judging, Str -> { family : Set(Str), numbers : Set(Str) }
-bound_lineage = |judging, start| {
-	bindings = judging.bindings
-	var $waiting = [start]
-	var $seen = Set.empty()
-	var $family = Set.empty()
-	var $numbers = Set.empty()
-	while !$waiting.is_empty() {
-		key = $waiting.last() ?? crash "KavaCostCheck.bound_lineage: one waiting"
-		$waiting = $waiting.drop_last(1)
-		if !$seen.contains(key) {
-			$seen = $seen.insert(key)
-			for write in judging.flow.writes.get(key) ?? [] {
-				match write.assigned {
-					Given(value) => {
-						for source in KavaBindings.sources(value) ?? [] {
-							place = KavaBindings.place_at(
-								bindings,
-								{ at: source.at, name: source.name },
-							)
-							reached = match place {
-								Bound(variable) => KavaBindings.key_of(variable)
-								Free(free) => "free ${free}"
-							}
-							if source.lengthed {
-								$family = $family.insert(reached)
-							} else {
-								$numbers = $numbers.insert(reached)
-								$waiting = $waiting.append(reached)
-							}
-						}
-					}
-					Mixed(_, _) => {}
-					Counted(_, _, _) => {}
-					ItemOf(_) => {}
-				}
-			}
-		}
-	}
-	{ family: $family, numbers: $numbers }
-}
-
-## A family grown from its seeds to a fixed point over the bindings: a
-## local given an array of it (a plain alias or copy, `zs = xs`) is an
-## array of it, and so is a local given an element of a holder
-## (`holder[0]`, `m.get(0)`); a local whose value holds one anywhere
-## else (`[xs]`, `{ a: xs }`, `new Map([[0, xs]])`, a destructuring of
-## one, a function capturing one) is a holder. A value that can't hold
-## one (`joined_by`) joins nothing, and a number never does.
-family_of : KavaCostTypes.Judging, Set(Str) -> Family
-family_of = |judging, seeds| {
-	flow = judging.flow
-	var $arrays = seeds
-	var $holders = Set.empty()
-	var $waiting = seeds.to_list()
-	while !$waiting.is_empty() {
-		key = $waiting.last() ?? crash "KavaCostCheck.family_of: one waiting"
-		$waiting = $waiting.drop_last(1)
-		# A plain copy an array of the family was made from is one too.
-		if $arrays.contains(key) {
-			for write in flow.writes.get(key) ?? [] {
-				match write.assigned {
-					Given(value) => {
-						for source in KavaBindings.sources(value) ?? [] {
-							place = KavaBindings.place_at(
-								judging.bindings,
-								{ at: source.at, name: source.name },
-							)
-							copied = KavaCostFlow.place_key(place)
-							is_member = $arrays.contains(copied) or $holders.contains(copied)
-							if !source.lengthed and !is_member {
-								$arrays = $arrays.insert(copied)
-								$waiting = $waiting.append(copied)
-							}
-						}
-					}
-					Mixed(_, _) => {}
-					Counted(_, _, _) => {}
-					ItemOf(_) => {}
-				}
-			}
-		}
-		# Each variable that reads it, joined by its writes.
-		for held in flow.readers.get(key) ?? [] {
-			if !flow.numeric.contains(held) {
-				for write in flow.writes.get(held) ?? [] {
-					family = { arrays: $arrays, holders: $holders }
-					is_member = |member| $arrays.contains(member) or $holders.contains(member)
-					joins = match write.assigned {
-						Given(value) => joined_by(
-							judging,
-							{ assigned: value, family, reads: write.reads },
-						)
-						Mixed(_, _) if write.reads.any(is_member) => Holder
-						Mixed(_, _) => Nothing
-						Counted(_, _, _) if write.reads.any(is_member) => Holder
-						Counted(_, _, _) => Nothing
-						# An element of an array of the family holds none.
-						ItemOf(_) => Nothing
-					}
-					match joins {
-						Array if !$arrays.contains(held) => {
-							$arrays = $arrays.insert(held)
-							$holders = $holders.remove(held)
-							$waiting = $waiting.append(held)
-						}
-						Holder if !is_member(held) => {
-							$holders = $holders.insert(held)
-							$waiting = $waiting.append(held)
-						}
-						_ => {}
-					}
-				}
-			}
-		}
-	}
-	{ arrays: $arrays, holders: $holders }
-}
-
-## What a local given `value` becomes in a family: an array of it (an
-## alias, or an element of a holder), a holder of it (a value reading it
-## otherwise), or nothing (a value that can't hold one).
-joined_by : KavaCostTypes.Judging,
-{
-	assigned : Ast.Expression,
-	family : Family,
-	reads : List(Str),
-} -> [Array, Holder, Nothing]
-joined_by = |judging, { assigned, family, reads }| {
-	value = assigned
-	bindings = judging.bindings
-	is_member = |key| family.arrays.contains(key) or family.holders.contains(key)
-	is_aliased = (KavaBindings.sources(value) ?? []).any(
-		|source| {
-			place = KavaBindings.place_at(bindings, { at: source.at, name: source.name })
-			!source.lengthed and family.arrays.contains(KavaCostFlow.place_key(place))
-		},
-	)
-	is_holder_element = match value {
-		Index(receiver, _, _) => is_holder_value(judging, { tree: receiver, family })
-		Call(
-			Member(receiver, method, _),
-			_,
-			_,
-		) => {
-			is_element = !KavaCostSyntax.counting_methods.contains(method)
-			is_element and is_holder_value(judging, { tree: receiver, family })
-		}
-		_ => False
-	}
-	is_read = reads.any(is_member)
-	reads_family = |tree| KavaBindings.places_in(tree).any(
-		|at| is_member(KavaCostFlow.place_key(bindings.at.get(at) ?? Free(""))),
-	)
-	# A Map or a Set made of copies, or of nothing of the family, holds
-	# none of it; made of an array of the family itself, it holds it.
-	is_copied_new = match value {
-		New(
-			Name(name, _, _),
-			arguments,
-			_,
-		) if KavaCost.constructors.contains(name) => {
-			arguments.all(
-				|argument| match argument {
-					Single(tree) => is_items_copy(tree) or !reads_family(tree)
-					Spread(tree, _) => is_items_copy(tree) or !reads_family(tree)
-				},
-			)
-		}
-		_ => False
-	}
-	if is_aliased or is_holder_element {
-		Array
-	} else if !is_read or is_copied_new or is_counted(judging.flow, value) {
-		Nothing
-	} else if is_items_copy(value) {
-		# A copy of the walked array holds its items, not the array.
-		Nothing
-	} else {
-		Holder
-	}
-}
-
-## Whether a value is a holder of the family, or an element of one.
-is_holder_value : KavaCostTypes.Judging, { tree : Ast.Expression, family : Family } -> Bool
-is_holder_value = |judging, { tree, family }| match tree {
-	Name(name, _, at) => {
-		place = KavaBindings.place_at(judging.bindings, { at, name })
-		family.holders.contains(KavaCostFlow.place_key(place))
-	}
-	Index(receiver, _, _) => is_holder_value(judging, { tree: receiver, family })
-	_ => False
-}
-
-## Whether a value can't hold an array whatever it reads: a number
-## (`is_number_value`, an array's or a string's length among them), a
-## counting method's result, or an element of an array of the family
-## (its items, the open question of nested arrays aside).
-is_counted : KavaCostTypes.ProgramFlow, Ast.Expression -> Bool
-is_counted = |flow, value| match value {
-	Index(
-		Name(_, _, _),
-		_,
-		_,
-	) => True
-	Call(
-		Member(_, method, _),
-		_,
-		_,
-	) => KavaCostSyntax.counting_methods.contains(method)
-	_ => KavaCostFlow.is_number_value(flow, value)
-}
-
-## Whether a value is a copy of an array of the family's items: a keeping
-## method's result on a name (`xs.slice()`, `xs.map(f)`), whose arguments
-## hold no family member but by a callback's reads.
-is_items_copy : Ast.Expression -> Bool
-is_items_copy = |value| match value {
-	Call(
-		Member(
-			Name(_, _, _),
-			method,
-			_,
-		),
-		_,
-		_,
-	) => KavaCostSyntax.keeping_methods.contains(method)
-	_ => False
-}
-
-## Nothing, or why a span of code may grow the walk: each use of an array
-## or a holder of the family or of a guarded parameter's, held to
-## `array_use`; each write of a number of the bound; and each declared
-## function the span calls, read the same way, to the end of the calls
-## it reaches (`visited` holds the functions read, so recursion ends).
-growth_in : KavaCostTypes.Judging,
-{
-	growth : Growth,
-	span : KavaCostTypes.Span,
-	visited : Set(Str),
-} -> Try({}, [Grows(Str), Rebound(Str)])
-growth_in = |judging, { growth, span, visited }| {
-	capture_family = growth.arrays.union(growth.holders).union(growth.guarded)
-	reader = judging.reader
-	kind = |at| KavaState.token_at(reader, at).kind
-	var $visited = visited
-	var $at = span.first
-	while $at < span.past {
-		before = kind($at.minus_saturated(1))
-		is_member = before == Punct(".") or before == Punct("?.")
-		match kind($at) {
-			Name(word) if !is_member => {
-				key = KavaCostSyntax.key_at(judging, $at)
-				spelled = KavaState.one_line(reader, { first: $at, past: $at + 1 })
-				line = KavaState.token_at(reader, $at).line.to_str()
-				is_family = growth.arrays.contains(key) or growth.holders.contains(key)
-				if is_family or growth.guarded.contains(key) {
-					used = array_use(judging, { at: $at, growth, visited: $visited })
-					match used {
-						Ok({}) => {}
-						Err(_) if !is_family => {
-							grown = "another parameter its body may grow at line ${line}"
-							aliased = "which a call may pass the walked array for"
-							return Err(Grows("`${spelled}`, ${grown}, ${aliased}"))
-						}
-						Err(Grows(why)) => {
-							return Err(Grows("`${spelled}`, ${why} at line ${line}"))
-						}
-						Err(Passed) => {
-							call = "a call at line ${line}"
-							passed = "which its body passes to ${call} that may grow it"
-							return Err(Grows("`${spelled}`, ${passed}"))
-						}
-					}
-				} else if growth.numbers.contains(key) {
-					is_stepped = before == Punct("++") or before == Punct("--")
-					written = KavaCostSyntax.is_writing(kind($at + 1)) or is_stepped
-					if written {
-						rebound = "a bound its body writes at line ${line}"
-						return Err(Rebound("`${spelled}`, ${rebound}"))
-					}
-				}
-				# A declared function called here, which may capture the family.
-				is_called = before != Name("function")
-				is_function = KavaCostSyntax.callee_at(judging, $at) == Function
-				is_capturing = !KavaCostFlow.is_beyond_capture(
-					judging,
-					{ callee: word, family: capture_family },
-				)
-				is_entered = is_called and is_function and is_capturing
-				if is_entered and !$visited.contains(word) {
-					match KavaCostSyntax.declared_span(judging, word) {
-						Ok(called) => {
-							$visited = $visited.insert(word)
-							growth_in(judging, { growth, span: called, visited: $visited })?
-						}
-						Err(NotDeclared) => {}
-					}
-				}
-			}
-			_ => {}
-		}
-		$at = $at + 1
-	}
-	Ok({})
-}
-
-## Whether the name at `at` declares a parameter, inside the brackets
-## after `function` (and its name), followed by `,`, `)`, `:` or `=`.
-is_parameter_declaration : KavaState.State, U64 -> Bool
-is_parameter_declaration = |reader, at| {
-	kind = |index| KavaState.token_at(reader, index).kind
-	leads = [Punct("("), Punct(",")].contains(kind(at.minus_saturated(1)))
-	follows = leads and [
-		Punct(","),
-		Punct(")"),
-		Punct(":"),
-		Punct("="),
-	].contains(kind(at + 1))
-	match KavaCostSyntax.opener_of(reader, at) {
-		Ok(open) => {
-			named = kind(open.minus_saturated(2)) == Name("function")
-			anonymous = kind(open.minus_saturated(1)) == Name("function")
-			follows and kind(open) == Punct("(") and (named or anonymous)
-		}
-		Err(Unopened) => False
-	}
-}
-
-## Whether the token at `at` stands in an assignment's target that takes
-## a value apart: inside `[...]` or `{...}` patterns, any depth, the
-## outermost followed by `=` (`[xs.length] = v`, `({ v: xs } = o)`,
-## `[...xs] = v`).
-is_in_target : KavaState.State, U64 -> Bool
-is_in_target = |reader, at| {
-	kind = |index| KavaState.token_at(reader, index).kind
-	var $at = at
-	var $going = True
-	var $found = False
-	while $going {
-		match KavaCostSyntax.opener_of(reader, $at) {
-			Ok(open) => {
-				here = kind(open)
-				before = kind(open.minus_saturated(1))
-				# A `)` that closes a statement's head (`if (c) [x] = v`) ends
-				# no value.
-				closes_head = match KavaCostSyntax.opening_of(reader, open.minus_saturated(1)) {
-					head_open => match kind(head_open.minus_saturated(1)) {
-						Name(word) => ["if", "while", "for"].contains(word)
-						_ => False
-					}
-				}
-				is_index = here == Punct("[") and match before {
-					Name(word) => !KavaCostSyntax.value_keywords.contains(word)
-					Punct(")") => !closes_head
-					Punct("]") => True
-					_ => False
-				}
-				if here == Punct("(") or is_index {
-					$going = False
-				} else if kind(KavaState.past_closing(reader, open)) == Punct("=") {
-					$found = True
-					$going = False
-				} else {
-					$at = open
-				}
-			}
-			Err(Unopened) => {
-				$going = False
-			}
-		}
-	}
-	$found
-}
-
-## Nothing, or why a use of an array or a holder of the family may grow
-## it. Allowed, and nothing else: its `.length` read; an element read
-## (`x[i]`), which for a holder is an array of the family again, held to
-## the same rule; a keeping method called on it (a holder's element
-## method gives such an element); an argument of a keeping method or of
-## a builtin that copies it; `for (... of x)` or a spread `...x` in a
-## value; a parameter's own declaration; and an argument of a declared
-## function that keeps it (`callee_keeps`). A use in a destructuring
-## target is a write, and so is `++` or `--` before it.
-array_use : KavaCostTypes.Judging,
-{
-	at : U64,
-	growth : Growth,
-	visited : Set(Str),
-} -> Try({}, [Grows(Str), Passed])
-array_use = |judging, { at, growth, visited }| {
-	reader = judging.reader
-	kind = |index| KavaState.token_at(reader, index).kind
-	before = kind(at.minus_saturated(1))
-	if is_in_target(reader, at) {
-		return Err(Grows("which its body writes in a destructuring"))
-	}
-	if before == Punct("++") or before == Punct("--") {
-		return Err(Grows("which its body writes"))
-	}
-	if before == Name("of") or before == Punct("...") {
-		return Ok({})
-	}
-	is_declared = ["const", "let", "var"].any(|word| before == Name(word))
-	if is_declared or is_parameter_declaration(reader, at) {
-		return Ok({})
-	}
-	is_holder = growth.holders.contains(KavaCostSyntax.key_at(judging, at))
-	match reach_after(judging, { end: at, is_holder }) {
-		Reached(Ok({})) => Ok({})
-		Reached(Err(why)) => Err(Grows(why))
-		Bare => argument_use(judging, { at, growth, visited })
-	}
-}
-
-## What follows a value of the family ending at `end`: a reach that is
-## allowed or not (`Reached`), or nothing, a bare value (`Bare`). An
-## element of a holder, or a holder's element method's result, is read
-## on by the same rule.
-reach_after : KavaCostTypes.Judging,
-{
-	end : U64,
-	is_holder : Bool,
-} -> [Reached(Try({}, Str)), Bare]
-reach_after = |judging, { end, is_holder }| {
-	reader = judging.reader
-	kind = |index| KavaState.token_at(reader, index).kind
-	after = kind(end + 1)
-	if after == Punct("?.") {
-		return Reached(Err("on which its body calls through `?.`"))
-	}
-	if after == Punct(".") and kind(end + 2) == Name("length") {
-		return if KavaCostSyntax.is_writing(kind(end + 3)) {
-			Reached(Err("whose length its body writes"))
-		} else {
-			Reached(Ok({}))
-		}
-	}
-	if after == Punct("[") {
-		closed = KavaState.past_closing(reader, end + 1)
-		is_overwrite = closed == end + 4 and is_counter_index(
-			judging,
-			{ array: end, index: end + 2 },
-		)
-		return if KavaCostSyntax.is_writing(kind(closed)) and !is_overwrite {
-			Reached(Err("which its body writes through"))
-		} else if is_holder {
-			element_reach(judging, closed.minus_saturated(1))
-		} else {
-			Reached(Ok({}))
-		}
-	}
-	if after == Punct(".") {
-		return match (kind(end + 2), kind(end + 3)) {
-			(Name(method), Punct("(")) if KavaCostSyntax.keeping_methods.contains(method) => {
-				is_element = is_holder and !KavaCostSyntax.counting_methods.contains(method)
-				if is_element {
-					call_end = KavaState.past_closing(reader, end + 3).minus_saturated(1)
-					element_reach(judging, call_end)
-				} else {
-					Reached(Ok({}))
-				}
-			}
-			(Name(method), _) if ["push", "unshift", "splice"].contains(method) => {
-				Reached(Err("which its body grows"))
-			}
-			(Name(method), Punct("(")) => Reached(Err("on which its body calls `${method}`"))
-			(Name(field), _) => Reached(Err("whose field `${field}` its body reaches"))
-			_ => Reached(Err("which its body may grow"))
-		}
-	}
-	Bare
-}
-
-## What follows an element of a holder, an array of the family, ending
-## at `end`: the reach an array may have; as a bare value, a hand-on,
-## refused.
-element_reach : KavaCostTypes.Judging, U64 -> [Reached(Try({}, Str)), Bare]
-element_reach = |judging, end| match reach_after(judging, { end, is_holder: False }) {
-	Bare => Reached(Err("an element of which its body hands on"))
-	reached => reached
-}
-
-## Whether a bare value of the family is an argument a call keeps.
-argument_use : KavaCostTypes.Judging,
-{
-	at : U64,
-	growth : Growth,
-	visited : Set(Str),
-} -> Try({}, [Grows(Str), Passed])
-argument_use = |
-	judging,
-	{ at, growth, visited },
-| match KavaCostSyntax.call_of_argument(judging, at) {
-	Builtin("") => Ok({})
-	Builtin(method) if KavaCostSyntax.keeping_methods.contains(method) => Ok({})
-	Declared(callee, position) => {
-		if callee_keeps(judging, { callee, position, growth, visited }) {
-			Ok({})
-		} else {
-			Err(Passed)
-		}
-	}
-	NotPassed => Err(Grows("which its body hands on"))
-	# Refused where the call is written, so it is no growth.
-	Refused => Ok({})
-	_ => Err(Passed)
-}
-
-## Whether a declared function keeps what its parameter at `position`
-## is given, read by `growth_in` with the parameter in the family (and
-## the caller's family, which it may capture). A name declared twice, a
-## position past its parameters, or a rest parameter (which collects
-## arguments into a holder) keeps nothing. A function already being read
-## for that parameter is taken to keep it: that read judges its body.
-callee_keeps : KavaCostTypes.Judging,
-{
-	callee : Str,
-	position : U64,
-	growth : Growth,
-	visited : Set(Str),
-} -> Bool
-callee_keeps = |judging, { callee, position, growth, visited }| {
-	marker = "${callee}@${position.to_str()}"
-	if visited.contains(marker) {
-		return True
-	}
-	reached = growth.arrays.union(growth.holders).union(growth.guarded)
-	if KavaCostFlow.is_beyond_capture(judging, { callee, family: reached }) {
-		match judging.flow.keeps.get(marker) {
-			Ok(kept) => return kept
-			Err(_) => {}
-		}
-	}
-	scopes = judging.flow.scopes.get(callee) ?? []
-	match (scopes, KavaCostSyntax.declared_span(judging, callee)) {
-		([scope], Ok(span)) if position < scope.parameters.len() => {
-			if KavaCostSyntax.has_rest_parameter(judging.reader, span) {
-				return False
-			}
-			seed = KavaBindings.key_of({ scope: scope.serial, index: position })
-			family = family_of(judging, growth.arrays.insert(seed))
-			grown = {
-				..growth,
-				arrays: family.arrays,
-				holders: growth.holders.union(family.holders),
-			}
-			read = growth_in(
-				judging,
-				{
-					growth: grown,
-					span,
-					visited: visited.insert(marker).insert(callee),
-				},
-			)
-			read.is_ok()
-		}
-		_ => False
-	}
 }
 
 ## The first size an expression reaches that the claim doesn't bound,
@@ -3689,38 +2002,6 @@ size_term = |name, lengthed|
 		name
 	}
 
-## Whether the tokens `x[i]` at `array` and `index` write below `x`'s
-## length: `i` the counter of `for (let i = start; i < x.length; i++)`,
-## as KavaCostReachedArrays.is_below_length reads it, so the write never lengthens
-## `x`.
-is_counter_index : KavaCostTypes.Judging, { array : U64, index : U64 } -> Bool
-is_counter_index = |judging, { array, index }| {
-	named = |at| {
-		token = KavaState.token_at(judging.reader, at)
-		match token.kind {
-			Name(word) => {
-				placed = { line: token.line, column: token.column }
-				Ok({
-					word,
-					place: KavaBindings.place_at(judging.bindings, { at: placed, name: word }),
-					at: placed,
-				})
-			}
-			_ => Err(Unnamed)
-		}
-	}
-	match (named(array), named(index)) {
-		(Ok(arrayed), Ok(counter)) => match arrayed.place {
-			Bound(variable) => KavaCostReachedArrays.is_below_length(
-				judging.bindings,
-				{ key: Name(counter.word, Unresolved, counter.at), variable },
-			)
-			Free(_) => False
-		}
-		_ => False
-	}
-}
-
 ## A reached array's line as a fault says it, between `before` and
 ## `after`; nothing for the name itself, which needs no line.
 source_line : KavaCostTypes.SourceLine, { before : Str, after : Str } -> Str
@@ -3782,319 +2063,4 @@ is_own_term = |judging, { owner, range, term }| {
 		}
 		_ => False
 	}
-}
-
-## What the loops round a point run, one inside the other.
-trips_of : List(KavaCostTypes.Repeat) -> KavaCostTypes.Degree
-trips_of = |enclosing_loops| {
-	var $sum = KavaCostTypes.constant
-	for repeat in enclosing_loops {
-		$sum = KavaCostTypes.plus($sum, repeat.trips)
-	}
-	$sum
-}
-
-## The loops round a point, as a fault names them.
-loops_text : List(KavaCostTypes.Repeat) -> Str
-loops_text = |enclosing_loops| {
-	lines = enclosing_loops.map(|repeat| repeat.line.to_str())
-	last = match lines.last() {
-		Ok(line) => line
-		Err(_) => crash "KavaCostCheck.loops_text: a point inside no loop names none"
-	}
-	is_plain_one = |repeat| repeat.kind == Loop and repeat.trips == KavaCostTypes.linear
-	is_plain = enclosing_loops.all(is_plain_one)
-	if lines.len() == 1 and is_plain {
-		"the loop at line ${last} runs n times"
-	} else if is_plain {
-		firsts = Str.join_with(lines.drop_last(1), ", ")
-		"the loops at lines ${firsts} and ${last} run n times each, one inside the other,"
-	} else {
-		said = enclosing_loops.map(repeat_text)
-		Str.join_with(said, ", and inside it ")
-	}
-}
-
-## One span that runs again, as a fault names it: a loop or a callback,
-## its line and how often it runs (a halving loop log n times, a sort's
-## comparator n log n times).
-repeat_text : KavaCostTypes.Repeat -> Str
-repeat_text = |repeat| {
-	line = repeat.line.to_str()
-	times = match (repeat.trips.power, repeat.trips.logs) {
-		(0, 0) => "a bounded number of"
-		(1, 0) => "n"
-		(0, 1) => "log n"
-		(1, 1) => "n log n"
-		(power, 0) => "n^${power.to_str()}"
-		(power, logs) => "n^${power.to_str()} log^${logs.to_str()} n"
-	}
-	what = match repeat.kind {
-		Loop => "the loop at line ${line}"
-		Callback(method) => "`${method}`'s callback at line ${line}"
-	}
-	"${what} runs ${times} times"
-}
-
-## The fault at a point that costs more than its function's claim, with
-## the claim that would hold or, past the enforced classes, the point to
-## move.
-excess_text : KavaCostTypes.Judging,
-{
-	point : KavaCostTypes.Point,
-	enclosing_loops : List(KavaCostTypes.Repeat),
-	costed : KavaState.Costed,
-} -> Str
-excess_text = |judging, found| {
-	point = found.point
-	degree = KavaCostTypes.plus(trips_of(found.enclosing_loops), point.degree)
-	declared = KavaCostTypes.class_text(found.costed.claim)
-	said = point_text(judging, point)
-	is_loop = point.kind == Trips
-	# A callback (a sort's comparator) is named as one, never as a loop.
-	is_callback = |repeat| repeat.kind != Loop
-	noun = if !is_loop and found.enclosing_loops.all(is_callback) {
-		"callback"
-	} else {
-		"loop"
-	}
-	loops = if found.enclosing_loops.len() + (
-		if is_loop {
-			1
-		} else {
-			0
-		}
-	) > 1 {
-		"the ${noun}s"
-	} else {
-		"the ${noun}"
-	}
-	(head, whole) = if found.enclosing_loops.is_empty() {
-		named = if found.costed.name == "" {
-			"the function"
-		} else {
-			"`${found.costed.name}`"
-		}
-		(said, named)
-	} else {
-		item = if is_loop {
-			line = KavaState.token_at(judging.reader, point.index).line.to_str()
-			"the loop at line ${line} inside it runs n times each time"
-		} else {
-			"${said} each time"
-		}
-		("${loops_text(found.enclosing_loops)} and ${item}", loops)
-	}
-	moved = match point.kind {
-		Trips => if found.enclosing_loops.is_empty() {
-			"the loop"
-		} else {
-			"the inner loop"
-		}
-		Walked(method) => KavaCostSyntax.receiver_text(
-			judging.reader,
-			{ index: point.index, method: method },
-		).0
-		Spread => "the spread"
-		Grown(name) => "the growing of `${name}`"
-		Calls(name) => "the call of `${name}`"
-		Built(name) => "`new ${name}(...)`"
-		Unpriced(unpriced) => unpriced.text
-	}
-	is_logarithmic = match found.costed.claim.over {
-		Over({ class: Logarithmic, .. }) => True
-		_ => False
-	}
-	where_from = if is_loop and is_logarithmic {
-		literal = "bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
-		halved = "halve a gap in it as a binary search does"
-		"${literal}, or ${halved}, in a shape LANGUAGE.md 2.11 names"
-	} else if is_loop {
-		"bound ${moved} by a literal, `for (let i = 0; i < 3; i++)`"
-	} else if found.enclosing_loops.is_empty() {
-		"take ${moved} out"
-	} else {
-		"take ${moved} out of the ${noun}"
-	}
-	size = size_text(judging.reader, { point: point, claim: found.costed.claim })
-	fix = match KavaCostTypes.class_holding(degree) {
-		Ok(class) => {
-			word = KavaCostTypes.degree_word(class)
-			if size == "size" {
-				"claim `cost ${word}(...)` of the size it walks, or ${where_from}"
-			} else {
-				"claim `cost ${word}(${size})`, or ${where_from}"
-			}
-		}
-		Err(PastQuadratic) => "no class past quadratic is enforced, so ${where_from}"
-	}
-	grown = KavaCostTypes.degree_word(degree)
-	"${head}, so ${whole} can be ${grown}, not the declared ${declared}: ${fix}"
-}
-
-## The size a fix's claim is over: the claim's own, or for a `constant`
-## claim the size the point walks.
-size_text : KavaState.State, { point : KavaCostTypes.Point, claim : KavaState.Claim } -> Str
-size_text = |reader, found| match found.claim.over {
-	Over({ size, .. }) => size.text
-	Constant => match found.point.kind {
-		Walked(method) => {
-			(_, walked) = KavaCostSyntax.receiver_text(
-				reader,
-				{ index: found.point.index, method: method },
-			)
-			if walked == "the length of its receiver" {
-				"size"
-			} else {
-				walked
-			}
-		}
-		Grown(name) => "${name}.length"
-		Trips => loop_size(reader, found.point.index)
-		Spread => spread_size(reader, found.point.index)
-		_ => "size"
-	}
-}
-
-## What a spread at its `...` copies, as a size: `xs.length` for `...xs`,
-## and for a rest, the name its pattern takes apart, `const [...r] = xs`
-## or `for (const [...r] of xs)`; else `size`.
-spread_size : KavaState.State, U64 -> Str
-spread_size = |reader, dots| {
-	kind = |at| KavaState.token_at(reader, at).kind
-	is_bare = |at| match kind(at) {
-		Punct(".") => False
-		Punct("?.") => False
-		Punct("(") => False
-		Punct("[") => False
-		_ => True
-	}
-	var $at = dots + 1
-	while kind($at) != Punct("]") and kind($at) != Punct(")") and kind($at) != End {
-		$at = $at + 1
-	}
-	closed = $at
-	match (
-		kind(dots + 1),
-		kind(closed),
-		kind(closed + 1),
-		kind(closed + 2),
-	) {
-		(
-			Name(_),
-			Punct("]"),
-			Punct("="),
-			Name(source),
-		) if is_bare(closed + 3) => "${source}.length"
-		(
-			Name(_),
-			Punct("]"),
-			Name("of"),
-			Name(source),
-		) if is_bare(closed + 3) => "${source}.length"
-		(Name(operand), _, _, _) if is_bare(dots + 2) => "${operand}.length"
-		_ => "size"
-	}
-}
-
-## What a loop at its keyword runs over, as a size: `xs.length` for `for
-## (const x of xs)`, `e` for `i < e`, else `size`.
-loop_size : KavaState.State, U64 -> Str
-loop_size = |reader, keyword| {
-	kind = |offset| KavaState.token_at(reader, keyword + offset).kind
-	is_for = kind(0) == Name("for")
-	if is_for and kind(4) == Name("of") and kind(6) == Punct(")") {
-		match kind(5) {
-			Name(iterated) => "${iterated}.length"
-			_ => "size"
-		}
-	} else if is_for and kind(6) == Punct(";") and KavaCostSyntax.is_bound(kind(8)) {
-		var $at = keyword + 9
-		is_open = |at| KavaState.token_at(reader, at).kind != Punct(";")
-		while is_open($at) and KavaState.token_at(reader, $at).kind != End {
-			$at = $at + 1
-		}
-		KavaState.one_line(reader, { first: keyword + 9, past: $at })
-	} else {
-		"size"
-	}
-}
-
-## The fault at a call the cost table doesn't price, in a claimed
-## function or in a function `within` that it calls ("" for none), by
-## its `call` there.
-unpriced_text : KavaCostTypes.Unpriced,
-{
-	costed : KavaState.Costed,
-	within : Str,
-	call : Str,
-} -> Str
-unpriced_text = |unpriced, found| {
-	claimed = if found.costed.name == "" {
-		"the function it's in"
-	} else {
-		"`${found.costed.name}`"
-	}
-	named = match unpriced.what {
-		Method => "a method the table names"
-		Receiver => "it on a parameter, a typed local, or a local given an array or a string"
-		Function => "a function the program declares or one the table names"
-		Value => "a function the program declares, by its name"
-	}
-	inside = if found.within == "" {
-		""
-	} else {
-		" in `${found.within}`"
-	}
-	line = unpriced.line.to_str()
-	# Why it has no cost: a method priced on an array, a string, a Set or
-	# a Map has none on a receiver kava can't trace to one.
-	why = match unpriced.what {
-		Receiver => {
-			kinds = "an array, a string, a Set or a Map"
-			"is priced only on ${kinds}, and kava can't trace its receiver to one"
-		}
-		Value => "calls a value kava can't resolve to a function, so it has no cost"
-		_ => "has no cost in kava's table"
-	}
-	unknown = if found.within == "" {
-		"${unpriced.text} at line ${line} ${why}"
-	} else {
-		called = "${found.call} calls ${unpriced.text} at line ${line}"
-		"${called}, which ${why}"
-	}
-	fix = "give ${claimed} no cost claim, or call ${named}${inside}"
-	"${unknown}: ${fix} (see kava/README.md's cost table)"
-}
-
-## The fault at a call that reaches a function calling itself.
-recursive_text : KavaCostTypes.Judging, { point : KavaCostTypes.Point, name : Str } -> Str
-recursive_text = |judging, found| {
-	called = match found.point.kind {
-		Calls(name) => name
-		_ => found.name
-	}
-	line = KavaState.token_at(judging.reader, found.point.index).line.to_str()
-	reaching = if called == found.name {
-		"which calls itself"
-	} else {
-		"which reaches `${found.name}`, which calls itself"
-	}
-	unbounded = "has no cost the check can bound"
-	recursive = "a recursive function's cost isn't enforced yet"
-	rewritten = "so write `${found.name}` with a loop"
-	"`${called}` at line ${line}, ${reaching}, ${unbounded}: ${recursive}, ${rewritten}"
-}
-
-## `includes` and `splice` walk their receiver.
-expect walks_receiver("includes") and walks_receiver("splice")
-
-## `slice` copies what it returns, and a Set's `has` is hashed.
-expect walks_receiver("slice") and !walks_receiver("has")
-
-## `push`, O(1) amortized, walks nothing, and `flatMap`, which the table
-## doesn't name, is no method it prices.
-expect {
-	is_push_priced = !walks_receiver("push") and KavaCost.is_costed_method("push")
-	is_push_priced and !KavaCost.is_costed_method("flatMap")
 }
