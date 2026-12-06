@@ -846,19 +846,23 @@ items_setup = |program, { versions, limits, proved }| {
 	# and declared functions, owned appends and the rest are the same in
 	# every pass, so they are found once.
 	# Each code's index sums and hoistable products (TypedLowering's
-	# `index_sums_of`), found once from its instructions.
+	# `index_sums_of`) and its `%`s that share a `divTrunc`'s `idiv`
+	# (`remainder_pairs_of`), found once from its instructions.
 	sums_by_code = program.codes.map(
-		|code|
-			TypedLowering.index_sums_of(
-				code,
-				{ traps: proved.traps, landed: LoopInvariants.landings(code.ops) },
-			),
+		|code| {
+			landed = LoopInvariants.landings(code.ops)
+			{
+				sums: TypedLowering.index_sums_of(code, { traps: proved.traps, landed }),
+				pairs: TypedLowering.remainder_pairs_of(code, landed),
+			}
+		},
 	)
 	sums_of = |index| sums_by_code.get(index) ?? crash "Lowering.items_setup: a code's sums"
 	contexts = program.codes.map_with_index(
 		|code, index| {
 			cells = KnownFunctions.celled_slots(known, index)
-			sums = sums_of(index)
+			found = sums_of(index)
+			sums = found.sums
 			# A program with a `try` makes no `Integer` (`trying`), so it has no
 			# integer slot. A versioned loop's fast copy names a twin in place of
 			# each slot it renames (Versioning's `twins`), which keeps that
@@ -914,6 +918,7 @@ items_setup = |program, { versions, limits, proved }| {
 				index_sums: sums.sums,
 				product_sums: sums.products,
 				compared: sums.compared,
+			remainder_pairs: found.pairs,
 				emitting: False,
 			}
 		},
@@ -928,7 +933,7 @@ items_setup = |program, { versions, limits, proved }| {
 					trying,
 					field_slots,
 					versions: versions.get(index) ?? LoweringBasics.plain_versions,
-					products: sums_of(index).hoistable,
+					products: sums_of(index).sums.hoistable,
 				},
 			),
 	)

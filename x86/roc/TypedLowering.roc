@@ -51,7 +51,6 @@
 ## without its trap.
 import js.Ast
 import js.Bytecode
-import js.Successors
 import Assembly
 import Boxing
 import Emit
@@ -1172,7 +1171,7 @@ TypedLowering :: [].{
 	## call of two arguments, `SetLocal(q)` of a third slot (a declaration's,
 	## which takes the quotient off the stack), `LoadLocal(a)`,
 	## `LoadLocal(b)` and the `%`, and no jump lands on any place from the set
-	## to the `%` (Successors' `jump_landing`), so each slot holds at the `%`
+	## to the `%` (`remainder_pairs_of`, once a code), so each slot holds at the `%`
 	## what it held at the call. The call's `idiv` then keeps its remainder in
 	## the divisor's place, which nothing between writes (the set reads the
 	## quotient's place below it, and the two loads write the two places below
@@ -1191,66 +1190,76 @@ TypedLowering :: [].{
 		left : LoweringBasics.Kind,
 		right : LoweringBasics.Kind,
 	} -> Try(TypedLowering.TrappedInteger, [NotShared])
-	shared_remainder = |site, { at, left, right }| {
-		instructions = site.code.ops
-		if at < 7 {
-			return Err(NotShared)
-		}
-		back_by = |back| instructions.get(at - back) ?? Pop
-		operator_at = match (
-			back_by(7),
-			back_by(6),
-			back_by(5),
-			back_by(4),
-			back_by(3),
-			back_by(2),
-			back_by(1),
-			back_by(0),
-		) {
-			(
-				MissingName({ name, at: _ }),
-				LoadLocal(dividend),
-				LoadLocal(divisor),
-				Call(
+	shared_remainder = |site, { at, left, right }|
+		match site.context.remainder_pairs.get(at) {
+			Ok(operator_at) =>
+				match TypedLowering.trapped_integer(
+					site,
 					{
-						count: 2,
-						written: _,
-						at: _,
+						operator: Remainder,
+						at: operator_at,
+						left,
+						right,
 					},
-				),
-				SetLocal(quotient),
-				LoadLocal(again),
-				LoadLocal(by),
-				Binary(Remainder, written),
-			) if
-			name == "divTrunc"
-				and again == dividend
-				and by == divisor
-				and quotient != dividend
-				and quotient != divisor => written
-			_ => return Err(NotShared)
+				) {
+					Ok(answer) => Ok(answer)
+					Err(NotInteger) => Err(NotShared)
+				}
+			Err(_) => Err(NotShared)
 		}
-		for (
-			instruction,
-			from,
-		) in instructions.map_with_index(|instruction, from| (instruction, from)) {
-			match Successors.jump_landing(Successors.of(instruction, from)) {
-				Ok(landing) if landing >= at - 3 and landing <= at => return Err(NotShared)
+
+	## The `%`s of a code whose instructions share a `divTrunc`'s `idiv`
+	## (`shared_remainder`), each by its place, with the place its trap
+	## names: found in one pass over the code, `landed` saying where a jump
+	## lands (LoopInvariants' `landings`), so each lookup is a `get`.
+	remainder_pairs_of : Bytecode.Code, List(Bool) -> Dict(U64, Ast.Where)
+	remainder_pairs_of = |code, landed| {
+		instructions = code.ops
+		lands = |place| landed.get(place) ?? True
+		var $pairs = Dict.empty()
+		for at in 7..<instructions.len() {
+			back_by = |back| instructions.get(at - back) ?? Pop
+			matched = match (
+				back_by(7),
+				back_by(6),
+				back_by(5),
+				back_by(4),
+				back_by(3),
+				back_by(2),
+				back_by(1),
+				back_by(0),
+			) {
+				(
+					MissingName({ name, at: _ }),
+					LoadLocal(dividend),
+					LoadLocal(divisor),
+					Call(
+						{
+							count: 2,
+							written: _,
+							at: _,
+						},
+					),
+					SetLocal(quotient),
+					LoadLocal(again),
+					LoadLocal(by),
+					Binary(Remainder, written),
+				) if
+				name == "divTrunc"
+					and again == dividend
+					and by == divisor
+					and quotient != dividend
+					and quotient != divisor => Ok(written)
+				_ => Err(NoPair)
+			}
+			match matched {
+				Ok(written) if [3, 2, 1, 0].all(|back| !lands(at - back)) => {
+					$pairs = $pairs.insert(at, written)
+				}
 				_ => {}
 			}
 		}
-		match TypedLowering.trapped_integer(
-			site,
-			{
-				operator: Remainder,
-				at: operator_at,
-				left,
-				right,
-			},
-		) {
-			Ok(answer) => Ok(answer)
-			Err(NotInteger) => Err(NotShared)
-		}
+		$pairs
 	}
 
 

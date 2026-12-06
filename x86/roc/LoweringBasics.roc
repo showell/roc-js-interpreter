@@ -171,6 +171,9 @@ LoweringBasics :: [].{
 		# The chains of sums whose range tests move to the length compare that
 		# ends them, each operator's place to the compare's (the same).
 		compared : Dict(U64, U64),
+		# The `%`s that share a `divTrunc`'s `idiv`, each by its place, with the
+		# place its trap names (TypedLowering's `remainder_pairs_of`).
+		remainder_pairs : Dict(U64, Ast.Where),
 		# Whether this walk writes code (Lowering's `Emitting`): an analysis
 		# walk runs the state transfers alone, and asks no emitter
 		# (`site_items`).
