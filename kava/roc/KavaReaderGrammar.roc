@@ -1158,13 +1158,14 @@ KavaReaderGrammar :: [].{
 		inside = KavaReaderGrammar.statements(opened)?
 		closing = KavaState.token(inside)
 		closed = KavaState.expect_punct(inside, "}")?
+		stretch = { first: first, past: inside.at }
 		KavaReaderFunctions.closed_body(
 			closed,
 			{
 				costing,
 				open,
 				closing: closing.start,
-				stretch: { first: first, past: inside.at },
+				stretch,
 			},
 		)
 	}
