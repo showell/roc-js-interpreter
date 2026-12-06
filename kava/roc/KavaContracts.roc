@@ -40,7 +40,7 @@ import KavaBindings
 import KavaLengths
 import KavaState
 import KavaTypes
-import KavaTyping
+import KavaTypingSyntax
 
 KavaContracts :: [].{
 
@@ -945,7 +945,7 @@ KavaContracts :: [].{
 				match number.floor_to_i64_try() {
 					Ok(whole) => KavaContracts.constant(whole)
 					Err(_) => {
-						spelled = KavaTyping.number_text(number)
+						spelled = KavaTypingSyntax.number_text(number)
 						Outside("`${spelled}` is no integer kava bounds")
 					}
 				}
@@ -1478,9 +1478,9 @@ KavaContracts :: [].{
 	spelling_of : Ast.Expression -> Str
 	spelling_of = |expression| match expression {
 		Name(name, _, _) => name
-		Number(number) => KavaTyping.number_text(number)
+		Number(number) => KavaTypingSyntax.number_text(number)
 		Binary(operator, left, right, _) => {
-			spelled = KavaTyping.operator_spelling(operator)
+			spelled = KavaTypingSyntax.operator_spelling(operator)
 			"${KavaContracts.spelling_of(left)} ${spelled} ${KavaContracts.spelling_of(right)}"
 		}
 		Member(inner, field, _) => "${KavaContracts.spelling_of(inner)}.${field}"
