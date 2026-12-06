@@ -452,12 +452,18 @@ called! = |host, program, machine, calling| {
 	match target {
 		Closure(environment) => Instructions.closure_entered(program, machine, { environment: environment, calling: calling })
 		Native(native) => native_called!(host, program, machine, { native: native, calling: calling })
-		NoFunction => {
-			shown = match calling.naming {
-				Written(written) => written
-				Shown => ValueRules.shown_value(machine.cells, callee)
+		NoFunction => match ValueRules.builtin_constructor(machine.cells, callee) {
+			Ok(name) => {
+				note = ValueRules.line_note(calling.at)
+				Machine.with_fault(machine, "unsupported: calling the builtin `${name}`${note}")
 			}
-			Machine.with_error(machine, TypeError, "${shown} is not a function", calling.at)
+			Err(NotBuiltin) => {
+				shown = match calling.naming {
+					Written(written) => written
+					Shown => ValueRules.shown_value(machine.cells, callee)
+				}
+				Machine.with_error(machine, TypeError, "${shown} is not a function", calling.at)
+			}
 		}
 	}
 }

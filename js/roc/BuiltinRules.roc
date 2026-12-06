@@ -40,12 +40,18 @@ BuiltinRules :: [].{
 					machine,
 					"unsupported: `new` on a function of the program (constructors and prototypes)${ValueRules.line_note(site)}",
 				)
-				Nothing => ValueRules.error_got(
-					machine,
-					TypeError,
-					"${ValueRules.source_text(callee)} is not a constructor",
-					site,
-				)
+				Nothing => match ValueRules.builtin_constructor(machine.cells, maker) {
+					Ok(name) => ValueRules.fault_got(
+						machine,
+						"unsupported: `new` of the builtin `${name}`${ValueRules.line_note(site)}",
+					)
+					Err(NotBuiltin) => ValueRules.error_got(
+						machine,
+						TypeError,
+						"${ValueRules.source_text(callee)} is not a constructor",
+						site,
+					)
+				}
 			}
 		}
 

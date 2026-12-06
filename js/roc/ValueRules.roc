@@ -336,6 +336,20 @@ ValueRules :: [].{
 			ValueRules.text_of(cells, subject)
 		}
 
+	# The name of a builtin node can call or make with `new` but the subset
+	# holds only as an object of its methods (`Number`, `Array`, `Object`)
+	# or as a function it doesn't construct with (`String`), or Err: such a
+	# call stops by name, never node's TypeError for a value no function.
+	builtin_constructor : List(Heap.Cell), Heap.Value -> Try(Str, [NotBuiltin])
+	builtin_constructor = |cells, subject| match subject {
+		Reference(id) => match Heap.cell_at(cells, id) {
+			Namespace(name, _) if ["Object", "Array", "Number"].contains(name) => Ok(name)
+			Builtin(StringOf, _) => Ok("String")
+			_ => Err(NotBuiltin)
+		}
+		_ => Err(NotBuiltin)
+	}
+
 	# The property key a value names, as `o[k]` reads it.
 	key_of : Heap.Value -> Try(Str, [Unsupported(Str)])
 	key_of = |subject| match subject {
