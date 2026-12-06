@@ -18,7 +18,7 @@
 --     counter of its work), prints under node what the program prints, with
 --     the same exit; each transcript is cut at its first line naming the file
 --     node ran, where an uncaught error's trace begins, which quotes the
---     written line. COUNTED_WORDING holds the one line a program's counted
+--     written line. COUNTED_WORDING holds each line a program's counted
 --     build prints differently, an error's wording that quotes the counter;
 --   - **kava/tests/:** each `.kava` program is written in strip, checked and
 --     counted modes and run by node, and what node printed and its exit code
@@ -90,9 +90,20 @@ const MODES = {"strip", "checked"}
 const WANT_DRAFTS = "kava: the drafts harness, built here"
 -- The lines a counted build prints differently from its program, each an
 -- error's message that quotes the expression it failed on, which counted
--- mode writes through the counter: `[...5]` spreads `$kava_spread[n] = 5`.
+-- mode writes through the counter: `[...5]` spreads `$kava_spread[n] = 5`,
+-- and a counted method's call `v.push(x)` is `v[$kava_key[n]](x)`, so an
+-- `undefined` or `null` receiver's TypeError reads the site's Symbol where
+-- node's reads the method's name. A program may hold several, each
+-- replaced wherever it stands.
 const COUNTED_WORDING = {
   {path = "js/tests/42-runtime-errors.js", node = "TypeError | 5 is not iterable", counted = "TypeError | $kava_spread[6] is not iterable"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'push')", counted = "(reading 'Symbol(kava site 3)')"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'includes')", counted = "(reading 'Symbol(kava site 4)')"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'get')", counted = "(reading 'Symbol(kava site 5)')"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'has')", counted = "(reading 'Symbol(kava site 6)')"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 7)')"},
+  {path = "x86/tests/method-lookup-nullish.js", node = "(reading 'indexOf')", counted = "(reading 'Symbol(kava site 8)')"},
+  {path = "x86/tests/string-methods-value-receiver.js", node = "(reading 'charCodeAt')", counted = "(reading 'Symbol(kava site 18)')"},
 }
 local wording_paths = {} for w in COUNTED_WORDING do push(wording_paths, w.path) end named_files(WHO, "COUNTED_WORDING", wording_paths)
 -- The corpus programs kava refuses, each by its whole last line after
@@ -229,11 +240,13 @@ function first_difference(want, got)
   return "the same lines"
 end
 
-function wording_of(path)
+-- COUNTED_WORDING's lines for `path`, none or more.
+function wordings_of(path)
+  local out = {}
   for w in COUNTED_WORDING do
-    if w.path == path then return w end
+    if w.path == path then push(out, w) end
   end
-  return nil
+  return out
 end
 
 -- Every corpus program, written by counted mode, prints what it prints.
@@ -255,9 +268,8 @@ function counted_corpus(exe, out_dir)
         replace(js, r.out)
         local want = cut_transcript(f)
         local got = cut_transcript(js)
-        local w = wording_of(f)
-        if w ~= nil then
-          if not contains(want, w.node) or not contains(got, w.counted) then push(wrong, f .. ": COUNTED_WORDING's line is no longer the difference") end
+        for w in wordings_of(f) do
+          if not contains(want, w.node) or not contains(got, w.counted) then push(wrong, f .. ": COUNTED_WORDING's line `" .. w.counted .. "` is no longer a difference") end
           got = substitute(got, w.counted, w.node, {missing_ok = true})
         end
         if got ~= want then push(wrong, f .. ": " .. first_difference(want, got)) end
